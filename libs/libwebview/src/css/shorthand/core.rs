@@ -17,6 +17,7 @@ fn is_expandable_shorthand(p: &Property) -> bool {
             | Property::Gap
             | Property::Overflow
             | Property::Background
+            | Property::Mask
             | Property::TextDecoration
             | Property::Inset
             | Property::GridTemplate
@@ -64,7 +65,8 @@ fn expand_shorthand(property: Property, value_str: &str) -> Vec<Declaration> {
         Property::Flex => expand_flex_shorthand(value_str),
         Property::Gap => expand_gap_shorthand(value_str),
         Property::Overflow => expand_overflow_shorthand(value_str),
-        Property::Background => expand_background_shorthand(value_str),
+        Property::Background => expand_layer_shorthand(value_str, false),
+        Property::Mask => expand_layer_shorthand(value_str, true),
         Property::BorderTop => expand_border_side_shorthand(
             value_str,
             Property::BorderTopWidth,
@@ -142,6 +144,11 @@ fn expand_box_shorthand(
     let v_l = parse_property_value_ast(&left, l);
     v.push(Declaration { property: left, value: v_l, important: false });
     v
+}
+
+/// Words of a value; spaces inside of functions do not separate.
+pub(crate) fn split_words(value: &str) -> Vec<&str> {
+    split_top_level_whitespace(value)
 }
 
 fn split_top_level_whitespace(value_str: &str) -> Vec<&str> {

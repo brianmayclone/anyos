@@ -4725,23 +4725,16 @@ fn start_image_loading(
                 infos.push((abs_url, src, target_w, target_h, i, priority_y));
             }
         }
-        for (i, _) in dom.nodes.iter().enumerate() {
-            let Some(style) = wv.resolved_style_ref(i) else {
-                continue;
-            };
-            let bg_src = match &style.background_image {
-                libwebview::style::BackgroundImageVal::Url(src) if !src.is_empty() => src,
-                _ => continue,
-            };
-            if bg_src.starts_with("data:") || wv.has_decoded_image(bg_src) {
+        for (i, bg_src, _) in wv.style_image_urls() {
+            if wv.has_decoded_image(bg_src) {
                 continue;
             }
-            if !seen.insert(bg_src.clone()) {
+            if !seen.insert(bg_src.to_string()) {
                 continue;
             }
             let abs_url = resolve_url(base_url, bg_src);
             let priority_y = wv.node_bounds(i).map(|(_, y, _, _)| y).unwrap_or(i32::MAX);
-            infos.push((abs_url, bg_src.clone(), None, None, i, priority_y));
+            infos.push((abs_url, bg_src.to_string(), None, None, i, priority_y));
         }
         infos
     };

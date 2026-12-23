@@ -174,7 +174,7 @@ pub fn apply_declaration(
             }
             _ => {}
         },
-        Property::BackgroundColor | Property::Background => match decl.value {
+        Property::BackgroundColor | Property::Background | Property::Mask => match decl.value {
             CssValue::Color(c) => {
                 style.background_color_specified = true;
                 style.background_color = c;
@@ -1584,98 +1584,11 @@ pub fn apply_declaration(
             }
         }
         // Background extensions
-        Property::BackgroundImage => {
-            if matches!(decl.value, CssValue::None) {
-                style.background_image = BackgroundImageVal::None;
-            } else if let CssValue::Keyword(ref kw) = decl.value {
-                if let Some(parsed) = parse_background_image_val(kw) {
-                    style.background_image = parsed;
-                }
-            }
-        }
-        Property::BackgroundSize => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                style.background_size = match kw.as_str() {
-                    "cover" => BackgroundSizeVal::Cover,
-                    "contain" => BackgroundSizeVal::Contain,
-                    "auto" => BackgroundSizeVal::Auto,
-                    _ => {
-                        // Try "Wpx Hpx" or "W% H%"
-                        let parts: Vec<&str> = kw.split_whitespace().collect();
-                        if parts.len() >= 2 {
-                            let w = parse_bg_size_dim(parts[0], parent_fs, root_fs);
-                            let h = parse_bg_size_dim(parts[1], parent_fs, root_fs);
-                            BackgroundSizeVal::Explicit(w, h)
-                        } else if parts.len() == 1 {
-                            let w = parse_bg_size_dim(parts[0], parent_fs, root_fs);
-                            BackgroundSizeVal::Explicit(w, -1)
-                        } else {
-                            BackgroundSizeVal::Auto
-                        }
-                    }
-                };
-            }
-            if matches!(decl.value, CssValue::Auto) {
-                style.background_size = BackgroundSizeVal::Auto;
-            }
-        }
-        Property::BackgroundRepeat => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                style.background_repeat = match kw.as_str() {
-                    "repeat-x" => BackgroundRepeatVal::RepeatX,
-                    "repeat-y" => BackgroundRepeatVal::RepeatY,
-                    "no-repeat" => BackgroundRepeatVal::NoRepeat,
-                    _ => BackgroundRepeatVal::Repeat,
-                };
-            }
-        }
-        Property::BackgroundClip => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                style.background_clip = match kw.as_str() {
-                    "padding-box" => BackgroundClipVal::PaddingBox,
-                    "content-box" => BackgroundClipVal::ContentBox,
-                    "text" => BackgroundClipVal::Text,
-                    _ => BackgroundClipVal::BorderBox,
-                };
-            }
-        }
-        Property::BackgroundPositionX | Property::BackgroundPositionY => {
-            let horizontal = matches!(decl.property, Property::BackgroundPositionX);
-            let (value, percent) = match &decl.value {
-                CssValue::Keyword(kw) => match (horizontal, kw.as_str()) {
-                    (true, "left") | (false, "top") => (0, true),
-                    (_, "center") => (5000, true),
-                    (true, "right") | (false, "bottom") => (10000, true),
-                    _ => return,
-                },
-                CssValue::Length(v, Unit::Percent) | CssValue::Percentage(v) => (*v, true),
-                other => {
-                    let Some(px) = resolve_length(other, parent_fs, root_fs) else { return };
-                    (px, false)
-                }
-            };
-            if horizontal {
-                style.background_position_x = value;
-                style.background_position_x_is_percent = percent;
-            } else {
-                style.background_position_y = value;
-                style.background_position_y_is_percent = percent;
-            }
-        }
-        Property::BackgroundPosition => {
-            let (x, x_pct, y, y_pct) = match &decl.value {
-                CssValue::Keyword(kw) => parse_position_pair(kw, parent_fs, root_fs, 5000, true, 5000, true),
-                CssValue::Length(v, Unit::Percent) | CssValue::Percentage(v) => (*v, true, 5000, true),
-                other => {
-                    let Some(px) = resolve_length(other, parent_fs, root_fs) else { return };
-                    (px, false, 5000, true)
-                }
-            };
-            style.background_position_x = x;
-            style.background_position_y = y;
-            style.background_position_x_is_percent = x_pct;
-            style.background_position_y_is_percent = y_pct;
-        }
+        Property::BackgroundImage | Property::BackgroundSize | Property::BackgroundRepeat | Property::BackgroundClip
+        | Property::BackgroundOrigin | Property::BackgroundPosition | Property::BackgroundPositionX
+        | Property::BackgroundPositionY | Property::MaskImage | Property::MaskSize | Property::MaskRepeat
+        | Property::MaskClip | Property::MaskOrigin | Property::MaskPosition =>
+            apply_layer_list(style, decl, parent_fs, root_fs),
         // Content
         Property::Content => {
             if matches!(decl.value, CssValue::None) {
@@ -2383,80 +2296,6 @@ pub fn apply_declaration(
         Property::SvgFill | Property::SvgStroke => {}
         Property::CustomProperty(_) => {
             // Custom properties stored separately in resolve_styles; no-op here.
-        }
-        Property::MaskImage => {
-            if matches!(decl.value, CssValue::None) {
-                style.mask_image = BackgroundImageVal::None;
-            } else if let CssValue::Keyword(ref kw) = decl.value {
-                if let Some(parsed) = parse_background_image_val(kw) {
-                    style.mask_image = parsed;
-                }
-            }
-        }
-        Property::MaskSize => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                style.mask_size = match kw.as_str() {
-                    "cover" => BackgroundSizeVal::Cover,
-                    "contain" => BackgroundSizeVal::Contain,
-                    "auto" => BackgroundSizeVal::Auto,
-                    _ => {
-                        let parts: Vec<&str> = kw.split_whitespace().collect();
-                        if parts.len() >= 2 {
-                            let w = parse_bg_size_dim(parts[0], parent_fs, root_fs);
-                            let h = parse_bg_size_dim(parts[1], parent_fs, root_fs);
-                            BackgroundSizeVal::Explicit(w, h)
-                        } else if parts.len() == 1 {
-                            let w = parse_bg_size_dim(parts[0], parent_fs, root_fs);
-                            BackgroundSizeVal::Explicit(w, -1)
-                        } else {
-                            BackgroundSizeVal::Auto
-                        }
-                    }
-                };
-            }
-            if matches!(decl.value, CssValue::Auto) {
-                style.mask_size = BackgroundSizeVal::Auto;
-            }
-        }
-        Property::MaskRepeat => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                style.mask_repeat = match kw.as_str() {
-                    "repeat-x" => BackgroundRepeatVal::RepeatX,
-                    "repeat-y" => BackgroundRepeatVal::RepeatY,
-                    "no-repeat" => BackgroundRepeatVal::NoRepeat,
-                    _ => BackgroundRepeatVal::Repeat,
-                };
-            }
-        }
-        Property::MaskClip => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                style.mask_clip = match kw.as_str() {
-                    "padding-box" => BackgroundClipVal::PaddingBox,
-                    "content-box" => BackgroundClipVal::ContentBox,
-                    "text" => BackgroundClipVal::Text,
-                    _ => BackgroundClipVal::BorderBox,
-                };
-            }
-        }
-        Property::MaskOrigin => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                style.mask_origin = match kw.as_str() {
-                    "padding-box" => BackgroundClipVal::PaddingBox,
-                    "content-box" => BackgroundClipVal::ContentBox,
-                    "text" => BackgroundClipVal::Text,
-                    _ => BackgroundClipVal::BorderBox,
-                };
-            }
-        }
-        Property::MaskPosition => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                let (x, x_is_percent, y, y_is_percent) =
-                    parse_position_pair(kw, parent_fs, root_fs, 0, true, 0, true);
-                style.mask_position_x = x;
-                style.mask_position_x_is_percent = x_is_percent;
-                style.mask_position_y = y;
-                style.mask_position_y_is_percent = y_is_percent;
-            }
         }
         Property::PointerEvents => {
             match decl.value {

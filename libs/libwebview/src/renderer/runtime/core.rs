@@ -4,11 +4,15 @@ impl Renderer {
     ) -> alloc::collections::BTreeSet<&str> {
         let top = self.last_scroll_y;
         let bottom = top.saturating_add(height as i32);
-        self.display_list.cmds.iter().filter_map(|cmd| {
-            let DrawKind::Image { src, .. } = &cmd.kind else { return None };
-            (cmd.y < bottom && cmd.y.saturating_add(cmd.h) > top
-                && cmd.x < width as i32 && cmd.x.saturating_add(cmd.w) > 0)
-                .then_some(src.as_str())
+        let visible = |cmd: &&DrawCmd| cmd.y < bottom && cmd.y.saturating_add(cmd.h) > top
+            && cmd.x < width as i32 && cmd.x.saturating_add(cmd.w) > 0;
+        self.display_list.cmds.iter().filter(visible).flat_map(|cmd| {
+            let layer = match &cmd.kind {
+                DrawKind::Image { src, .. } => Some(src.as_str()),
+                DrawKind::Layer(layer) => layer.image.url(),
+                _ => None,
+            };
+            layer.into_iter().chain(cmd.masks.iter().filter_map(|mask| mask.image.url()))
         }).collect()
     }
 

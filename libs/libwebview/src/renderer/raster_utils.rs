@@ -151,8 +151,12 @@ pub(super) fn interpolate_gradient_color(stops: &[crate::style::GradientStop], t
     // Find the two stops that bracket `t`.
     let t_clamped = t.max(0).min(10000);
     let mut prev = &stops[0];
+    if t_clamped < prev.position {
+        return prev.color;
+    }
     for stop in &stops[1..] {
-        if stop.position >= t_clamped {
+        // Where colors change at once, the later one begins.
+        if stop.position > t_clamped {
             // Interpolate between prev and stop.
             let range = stop.position - prev.position;
             if range <= 0 {

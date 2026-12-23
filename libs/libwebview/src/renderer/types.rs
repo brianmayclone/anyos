@@ -112,6 +112,10 @@ pub(super) struct MaskLayer {
     pub(super) position_x_is_percent: bool,
     pub(super) position_y: i32,
     pub(super) position_y_is_percent: bool,
+    /// Pixels added to the position.
+    pub(super) offset: [i32; 2],
+    /// Transform of the element in thousandths. The rectangles include it.
+    pub(super) scale: [i32; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -123,6 +127,8 @@ pub(super) struct RoundedClip {
 }
 
 pub(super) enum DrawKind {
+    /// A background image that repeats or has its own positioning area.
+    Layer(alloc::boxed::Box<MaskLayer>),
     /// Read pixels already painted beneath this clipped tile region.
     BackdropBlur { radius: i32, radii: [i32; 4] },
     /// Fill a rectangle with a solid or alpha-blended color.

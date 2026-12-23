@@ -32,196 +32,128 @@ fn expand_border_shorthand(value_str: &str) -> Vec<Declaration> {
         .map(|(property, value)| Declaration { property, value, important: false }).into()
 }
 
-fn expand_background_shorthand(value_str: &str) -> Vec<Declaration> {
-    let s = value_str.trim();
-    let lower = to_ascii_lower(s);
-    if lower == "none" || lower == "transparent" {
-        let mut v = Vec::new();
-        v.push(Declaration {
-            property: Property::BackgroundColor,
-            value: CssValue::Color(0x00000000),
-            important: false,
-        });
-        return v;
-    }
-    if lower == "inherit" {
-        let mut v = Vec::new();
-        v.push(Declaration {
-            property: Property::BackgroundColor,
-            value: CssValue::Inherit,
-            important: false,
-        });
-        return v;
-    }
-    if lower.starts_with("var(") {
-        let var_val = parse_var_value(&Property::BackgroundColor, s);
-        let mut v = Vec::new();
-        v.push(Declaration {
-            property: Property::BackgroundColor,
-            value: var_val,
-            important: false,
-        });
-        return v;
-    }
-    let mut found_color: Option<u32> = None;
-    let mut found_var: Option<CssValue> = None;
-    let mut found_image: Option<String> = None;
-    let mut found_repeat: Option<String> = None;
-    let mut position_parts: Vec<String> = Vec::new();
-    let raw_parts: Vec<&str> = split_background_tokens(s);
-    let parts = reassemble_var_parts(&raw_parts.iter().map(|s| *s).collect::<Vec<&str>>());
-    for part in &parts {
-        let pl = to_ascii_lower(part);
-        if pl.starts_with("var(") {
-            found_var = Some(parse_var_value(&Property::BackgroundColor, part));
-            continue;
+/// `background` and `mask`: https://www.w3.org/TR/css-backgrounds-3/#background
+/// Every longhand the value leaves out returns to its initial value. A value
+/// with an unknown part is ignored as a whole.
+fn expand_layer_shorthand(value: &str, mask: bool) -> Vec<Declaration> {
+    let layers = split_layers(value);
+    let mut color = CssValue::Color(0);
+    let mut lists: [Vec<String>; 6] = Default::default();
+    for (index, layer) in layers.iter().enumerate() {
+        let mut tokens = Vec::new();
+        for part in split_top_level_whitespace(layer) {
+            split_slashes(part, &mut tokens);
         }
-        if pl.starts_with("url(")
-            || pl.starts_with("image-set(")
-            || pl.starts_with("-webkit-image-set(")
-            || pl.starts_with("linear-gradient(")
-            || pl.starts_with("radial-gradient(")
-            || pl.starts_with("conic-gradient(")
-            || pl.starts_with("repeating-")
-        {
-            found_image = Some((*part).to_string());
-            continue;
-        }
-        if matches!(
-            pl.as_str(),
-            "no-repeat" | "repeat" | "repeat-x" | "repeat-y"
-        ) {
-            found_repeat = Some(pl);
-            continue;
-        }
-        if matches!(pl.as_str(), "center" | "left" | "right" | "top" | "bottom")
-            || matches!(try_parse_dimension(&pl), Some(CssValue::Length(..) | CssValue::Percentage(_)))
-        {
-            if position_parts.len() < 2 {
-                position_parts.push((*part).to_string());
+        let (mut image, mut repeat, mut position, mut size, mut boxes) =
+            (None, Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut after_slash = false;
+        for token in tokens {
+            let lower = to_ascii_lower(token);
+            let name = lower.split('(').next().unwrap_or("");
+            let math = lower.contains('(') && is_math_function(name);
+            let length = math || matches!(try_parse_dimension(&lower), Some(CssValue::Length(..) | CssValue::Percentage(_) | CssValue::Number(0)));
+            if token == "/" {
+                after_slash = true;
+            } else if after_slash && size.len() < 2 && (length || matches!(lower.as_str(), "auto" | "cover" | "contain")) {
+                size.push(lower);
+            } else if lower == "none" || lower.contains('(') && (matches!(name, "url" | "image" | "cross-fade" | "element" | "paint")
+                || name.ends_with("image-set") || name.ends_with("gradient"))
+            {
+                image = Some(String::from(token));
+            } else if matches!(lower.as_str(), "repeat" | "no-repeat" | "repeat-x" | "repeat-y" | "space" | "round") {
+                repeat.push(lower);
+            } else if length || matches!(lower.as_str(), "left" | "right" | "top" | "bottom" | "center") {
+                position.push(lower);
+            } else if matches!(lower.as_str(), "border-box" | "padding-box" | "content-box" | "text" | "no-clip"
+                | "fill-box" | "stroke-box" | "view-box")
+            {
+                boxes.push(lower);
+            } else if matches!(lower.as_str(), "scroll" | "fixed" | "local")
+                || mask && matches!(lower.as_str(), "alpha" | "luminance" | "match-source" | "add" | "subtract"
+                    | "intersect" | "exclude" | "source-over" | "source-in" | "source-out" | "xor")
+            {
+            } else if !mask && index + 1 == layers.len() {
+                color = match lower.as_str() {
+                    "currentcolor" => CssValue::CurrentColor,
+                    "transparent" => CssValue::Color(0),
+                    _ => match try_parse_color(token).or_else(|| named_color(&lower)) {
+                        Some(color) => CssValue::Color(color),
+                        None => return Vec::new(),
+                    },
+                };
+            } else {
+                return Vec::new();
             }
-            continue;
         }
-        if matches!(
-            pl.as_str(),
-            "cover"
-                | "contain"
-                | "fixed"
-                | "scroll"
-                | "local"
-                | "border-box"
-                | "padding-box"
-                | "content-box"
-        ) {
-            continue;
-        }
-        if pl == "transparent" {
-            found_color = Some(0x00000000);
-            continue;
-        }
-        if pl == "currentcolor" {
-            let mut v = Vec::new();
-            v.push(Declaration {
-                property: Property::BackgroundColor,
-                value: CssValue::CurrentColor,
-                important: false,
-            });
-            return v;
-        }
-        if let Some(c) = try_parse_color(part) {
-            found_color = Some(c);
-            continue;
-        }
-        if let Some(c) = named_color(&pl) {
-            found_color = Some(c);
-            continue;
-        }
+        let joined = |parts: Vec<String>, initial: &str| {
+            if parts.is_empty() { String::from(initial) } else { parts.join(" ") }
+        };
+        lists[0].push(image.unwrap_or_else(|| String::from("none")));
+        lists[1].push(joined(position, "0% 0%"));
+        lists[2].push(joined(size, "auto"));
+        lists[3].push(joined(repeat, "repeat"));
+        // The first box is the origin, the last one clips.
+        lists[4].push(boxes.first().filter(|name| *name != "text").cloned()
+            .unwrap_or_else(|| String::from(if mask { "border-box" } else { "padding-box" })));
+        lists[5].push(boxes.pop().unwrap_or_else(|| String::from("border-box")));
     }
-    let mut v = Vec::new();
-    // A bare position (commonly `background: 0 0` in minified styles)
-    // resets omitted layers, unlike the background-position longhand.
-    if !position_parts.is_empty() && position_parts.len() == parts.len() && !s.contains(',') {
-        for (property, value) in [
-            (Property::BackgroundColor, CssValue::Color(0)),
-            (Property::BackgroundImage, CssValue::None),
-            (Property::BackgroundSize, CssValue::Auto),
-            (Property::BackgroundRepeat, CssValue::Keyword("repeat".into())),
-            (Property::BackgroundClip, CssValue::Keyword("border-box".into())),
-        ] {
-            v.push(Declaration { property, value, important: false });
-        }
+    let properties = if mask {
+        [Property::MaskImage, Property::MaskPosition, Property::MaskSize, Property::MaskRepeat,
+            Property::MaskOrigin, Property::MaskClip]
+    } else {
+        [Property::BackgroundImage, Property::BackgroundPosition, Property::BackgroundSize,
+            Property::BackgroundRepeat, Property::BackgroundOrigin, Property::BackgroundClip]
+    };
+    let mut decls: Vec<Declaration> = properties.into_iter().zip(lists)
+        .map(|(property, list)| Declaration { property, value: CssValue::Keyword(list.join(",")), important: false })
+        .collect();
+    if !mask {
+        decls.push(Declaration { property: Property::BackgroundColor, value: color, important: false });
     }
-    if let Some(image) = found_image {
-        v.push(Declaration {
-            property: Property::BackgroundImage,
-            value: CssValue::Keyword(image),
-            important: false,
-        });
-    }
-    if let Some(repeat) = found_repeat {
-        v.push(Declaration {
-            property: Property::BackgroundRepeat,
-            value: CssValue::Keyword(repeat),
-            important: false,
-        });
-    }
-    if !position_parts.is_empty() {
-        v.push(Declaration {
-            property: Property::BackgroundPosition,
-            value: CssValue::Keyword(position_parts.join(" ")),
-            important: false,
-        });
-    }
-    if let Some(c) = found_color {
-        v.push(Declaration {
-            property: Property::BackgroundColor,
-            value: CssValue::Color(c),
-            important: false,
-        });
-    } else if let Some(var_val) = found_var {
-        v.push(Declaration {
-            property: Property::BackgroundColor,
-            value: var_val,
-            important: false,
-        });
-    }
-    v
+    decls
 }
 
-fn split_background_tokens(s: &str) -> Vec<&str> {
-    let mut tokens = Vec::new();
-    let bytes = s.as_bytes();
-    let mut start = 0;
-    let mut depth = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'(' => depth += 1,
-            b')' => {
-                if depth > 0 {
-                    depth -= 1;
-                }
-            }
-            b' ' | b'\t' if depth == 0 => {
-                if start < i {
-                    tokens.push(&s[start..i]);
-                }
-                start = i + 1;
-            }
-            b',' if depth == 0 => {
-                if start < i {
-                    tokens.push(&s[start..i]);
-                }
-                start = i + 1;
+/// Split at the commas between layers.
+fn split_layers(value: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut start, mut depth, mut quote) = (0, 0i32, None);
+    for (at, byte) in value.bytes().enumerate() {
+        match (quote, byte) {
+            (Some(open), _) => if byte == open { quote = None },
+            (None, b'"' | b'\'') => quote = Some(byte),
+            (None, b'(') => depth += 1,
+            (None, b')') => depth -= 1,
+            (None, b',') if depth == 0 => {
+                parts.push(value[start..at].trim());
+                start = at + 1;
             }
             _ => {}
         }
-        i += 1;
     }
-    if start < bytes.len() {
-        tokens.push(&s[start..]);
+    parts.push(value[start..].trim());
+    parts
+}
+
+/// `center/cover` needs no spaces around the slash.
+fn split_slashes<'a>(part: &'a str, tokens: &mut Vec<&'a str>) {
+    let (mut start, mut depth) = (0, 0i32);
+    for (at, byte) in part.bytes().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b'/' if depth == 0 => {
+                if start < at {
+                    tokens.push(&part[start..at]);
+                }
+                tokens.push("/");
+                start = at + 1;
+            }
+            _ => {}
+        }
     }
-    tokens
+    if start < part.len() {
+        tokens.push(&part[start..]);
+    }
 }
 
 fn expand_border_side_shorthand(

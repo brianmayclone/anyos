@@ -604,6 +604,15 @@ pub enum BackgroundImageVal {
     },
 }
 
+impl BackgroundImageVal {
+    pub fn url(&self) -> Option<&str> {
+        match self {
+            Self::Url(url) if !url.is_empty() => Some(url),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct GradientStop {
     /// Linear gradient lengths can only be resolved once the paint box is known.
@@ -618,6 +627,106 @@ pub enum BackgroundSizeVal {
     Cover,
     Contain,
     Explicit(i32, i32),
+    /// At least one percentage of the positioning area.
+    Relative(LayerLength, LayerLength),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LayerLength {
+    Auto,
+    Px(i32),
+    /// Hundredths of a percent.
+    Percent(i32),
+}
+
+/// One image of a background.
+#[derive(Clone, PartialEq)]
+pub struct ImageLayer {
+    pub image: BackgroundImageVal,
+    pub size: BackgroundSizeVal,
+    pub repeat: BackgroundRepeatVal,
+    pub clip: BackgroundClipVal,
+    pub origin: BackgroundClipVal,
+    pub x: LayerPosition,
+    pub y: LayerPosition,
+}
+
+/// A percentage or a length, plus pixels as in `right 10px`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct LayerPosition {
+    pub value: i32,
+    pub percent: bool,
+    pub offset: i32,
+}
+
+/// The values after the first one of each list for layered backgrounds.
+#[derive(Clone, PartialEq, Default)]
+pub struct LayerTails {
+    pub images: Vec<BackgroundImageVal>,
+    pub sizes: Vec<BackgroundSizeVal>,
+    pub repeats: Vec<BackgroundRepeatVal>,
+    pub clips: Vec<BackgroundClipVal>,
+    pub origins: Vec<BackgroundClipVal>,
+    pub xs: Vec<LayerPosition>,
+    pub ys: Vec<LayerPosition>,
+}
+
+impl ComputedStyle {
+    pub(crate) fn first_background_layer(&self) -> ImageLayer {
+        ImageLayer {
+            image: self.background_image.clone(),
+            size: self.background_size,
+            repeat: self.background_repeat,
+            clip: self.background_clip,
+            origin: self.background_origin,
+            x: LayerPosition {
+                value: self.background_position_x,
+                percent: self.background_position_x_is_percent,
+                offset: self.background_offset[0],
+            },
+            y: LayerPosition {
+                value: self.background_position_y,
+                percent: self.background_position_y_is_percent,
+                offset: self.background_offset[1],
+            },
+        }
+    }
+
+    /// The layers below the first one. Shorter lists start over.
+    pub(crate) fn lower_background_layers(&self) -> Vec<ImageLayer> {
+        let Some(tails) = &self.background_rest else { return Vec::new() };
+        let first = self.first_background_layer();
+        fn pick<T: Clone>(first: &T, tail: &[T], index: usize) -> T {
+            match index % (tail.len() + 1) {
+                0 => first.clone(),
+                at => tail[at - 1].clone(),
+            }
+        }
+        (1..=tails.images.len()).map(|index| ImageLayer {
+            image: tails.images[index - 1].clone(),
+            size: pick(&first.size, &tails.sizes, index),
+            repeat: pick(&first.repeat, &tails.repeats, index),
+            clip: pick(&first.clip, &tails.clips, index),
+            origin: pick(&first.origin, &tails.origins, index),
+            x: pick(&first.x, &tails.xs, index),
+            y: pick(&first.y, &tails.ys, index),
+        }).filter(|layer| layer.image != BackgroundImageVal::None).collect()
+    }
+
+    pub(crate) fn has_images(&self) -> bool {
+        self.background_rest.is_some() || self.background_image.url().is_some() || self.mask_image.url().is_some()
+    }
+
+    /// Addresses of all images the background and the mask need, with the
+    /// size to decode them at.
+    pub fn image_urls(&self, bounds: Option<(i32, i32)>) -> impl Iterator<Item = (&str, Option<(i32, i32)>)> {
+        let url = BackgroundImageVal::url;
+        // Lower layers and masks can use the image at another size.
+        let single = self.background_rest.is_none();
+        url(&self.background_image).map(|src| (src, self.background_size.decode_target(bounds).filter(|_| single))).into_iter()
+            .chain(self.background_rest.iter().flat_map(|tails| &tails.images).filter_map(url).map(|src| (src, None)))
+            .chain(url(&self.mask_image).map(|src| (src, None)))
+    }
 }
 
 impl BackgroundSizeVal {
@@ -627,8 +736,19 @@ impl BackgroundSizeVal {
         match self {
             Self::Explicit(w, h) if w > 0 && h > 0 => Some((w, h)),
             Self::Contain | Self::Cover => bounds.filter(|&(w, h)| w > 0 && h > 0),
-            Self::Auto | Self::Explicit(..) => None,
+            Self::Auto | Self::Explicit(..) | Self::Relative(..) => None,
         }
+    }
+
+    /// Without percentages, for a positioning area of this size.
+    pub(crate) fn resolved(self, width: i32, height: i32) -> Self {
+        let Self::Relative(w, h) = self else { return self };
+        let px = |length, area: i32| match length {
+            LayerLength::Auto => -1,
+            LayerLength::Px(px) => px,
+            LayerLength::Percent(part) => ((area as i64 * part as i64 + 5000) / 10000) as i32,
+        };
+        Self::Explicit(px(w, width), px(h, height))
     }
 }
 
@@ -824,6 +944,11 @@ pub struct ComputedStyle {
     pub mask_image: BackgroundImageVal,
     pub background_size: BackgroundSizeVal,
     pub background_repeat: BackgroundRepeatVal,
+    pub background_origin: BackgroundClipVal,
+    /// Pixels added to the position, horizontal and vertical.
+    pub background_offset: [i32; 2],
+    pub mask_offset: [i32; 2],
+    pub background_rest: Option<alloc::boxed::Box<LayerTails>>,
     pub background_clip: BackgroundClipVal,
     pub background_position_x: i32,
     pub background_position_x_is_percent: bool,

@@ -81,6 +81,9 @@ fn parse_property_value_ast(property: &Property, value_str: &str) -> CssValue {
 }
 
 fn lower_property_value_ast(property: &Property, value: &CssValueAst) -> CssValue {
+    if is_layer_list(property) {
+        return parse_value(property, &value.raw);
+    }
     if value.components.len() == 1 {
         match &value.components[0] {
             CssValueComponentAst::Ident(ident) => {

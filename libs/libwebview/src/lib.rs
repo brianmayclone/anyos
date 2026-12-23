@@ -1417,6 +1417,23 @@ impl WebView {
         Self::generated_image_sources(&self.resolved_styles_cache, &self.resolved_pseudo_styles)
     }
 
+    /// Images of backgrounds and masks, also those of pseudo-elements, with
+    /// their element and the size to decode them at.
+    pub fn style_image_urls(&self) -> impl Iterator<Item = (usize, &str, Option<(i32, i32)>)> {
+        let count = self.dom_val.as_ref().map_or(0, |dom| dom.nodes.len());
+        let generated = [&self.resolved_pseudo_styles.before, &self.resolved_pseudo_styles.after];
+        let generated = generated.into_iter().flat_map(|styles| styles.iter().enumerate())
+            .filter_map(|(id, style)| Some((id, style.as_deref()?)))
+            .flat_map(|(id, style)| style.image_urls(None).map(move |(src, size)| (id, src, size)));
+        let own = (0..count).filter_map(|id| Some((id, self.resolved_style_ref(id)?)))
+            .filter(|(_, style)| style.has_images())
+            .flat_map(|(id, style)| {
+                let bounds = self.node_bounds(id).map(|(_, _, w, h)| (w, h));
+                style.image_urls(bounds).map(move |(src, size)| (id, src, size))
+            });
+        generated.chain(own)
+    }
+
     fn generated_image_sources<'a>(
         nodes: &'a [style::ComputedStyle],
         styles: &'a style::PseudoStyles,
@@ -7786,7 +7803,7 @@ mod tests {
         ] {
             let mut view = WebView::new_headless(120, 80);
             view.set_html_no_js(&alloc::format!(
-                "<style>body{{margin:0}}</style><body><div style='width:80px;height:40px;background-image:url(icon.png);background-size:20px 10px;background-position:{position}'></div></body>"
+                "<style>body{{margin:0}}</style><body><div style='width:80px;height:40px;background-image:url(icon.png);background-size:20px 10px;background-repeat:no-repeat;background-position:{position}'></div></body>"
             ));
             view.add_image("icon.png", alloc::vec![0xffaabbcc; 200], 20, 10);
             view.relayout();
@@ -7797,6 +7814,42 @@ mod tests {
                 let inside = (x..x+20).contains(&(i%120)) && (y..y+10).contains(&(i/120));
                 assert_eq!(*px == 0xffaabbcc, inside, "{position} pixel {i}");
             }
+        }
+    }
+
+    /// Colors at some points of a page 100 pixels wide and 40 high.
+    #[cfg(test)]
+    fn painted(css: &str, points: &[(usize, usize)]) -> Vec<u32> {
+        let mut view = WebView::new_headless(100, 40);
+        view.set_html_no_js(&alloc::format!(
+            "<style>body{{margin:0;background:#fff}}div{{width:80px;height:40px;box-sizing:border-box;{css}}}</style><body><div></div></body>"
+        ));
+        assert!(!css.contains("url(") || css.ends_with("background:blue") || view.style_image_urls().any(|(_, src, _)| src == "a.png"), "{css}");
+        view.add_image("a.png", alloc::vec![0xffff0000; 200], 20, 10);
+        view.relayout();
+        view.render_viewport_at(0);
+        let mut pixels = alloc::vec![0; 100 * 40];
+        view.snapshot_viewport_pixels(&mut pixels, 100, 40, 0);
+        points.iter().map(|(x, y)| pixels[y * 100 + x] & 0xffffff).collect()
+    }
+
+    #[test]
+    fn layered_backgrounds_and_masks_follow_their_shorthands() {
+        let (red, blue, green, white) = (0xff0000, 0x0000ff, 0x008000, 0xffffff);
+        for (css, points, colors) in [
+            ("background:url(a.png)", [(1, 1), (79, 39), (81, 1)], [red, red, white]),
+            ("background:blue url(a.png) repeat-y right", [(1, 1), (70, 1), (70, 39)], [blue, red, red]),
+            ("background:url(a.png) right 10px bottom 5px no-repeat", [(69, 34), (71, 34), (69, 36)], [red, white, white]),
+            ("background:url(a.png) 0 0/50% auto no-repeat", [(39, 19), (41, 19), (39, 21)], [red, white, white]),
+            ("background:url(a.png) no-repeat,linear-gradient(blue,blue) 100% 0/10px 10px no-repeat green",
+                [(1, 1), (75, 5), (40, 30)], [red, blue, green]),
+            ("background:url(a.png);background:blue", [(1, 1), (40, 20), (79, 39)], [blue; 3]),
+            ("background:blue;mask:url(a.png) center/20px no-repeat", [(40, 20), (28, 20), (40, 10)], [blue, white, white]),
+            ("background:blue;-webkit-mask:url(a.png) 0 0/10px 10px repeat-x", [(1, 1), (79, 9), (1, 11)], [blue, blue, white]),
+            ("padding:10px;background:url(a.png) content-box no-repeat", [(1, 1), (11, 11), (31, 11)], [white, red, white]),
+            ("background:linear-gradient(90deg,red 50%,blue 50%)", [(1, 1), (30, 1), (60, 1)], [red, red, blue]),
+        ] {
+            assert_eq!(painted(css, &points), colors, "{css}");
         }
     }
 

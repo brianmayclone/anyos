@@ -325,16 +325,65 @@ impl DisplayList {
         }
     }
 
-    fn emit_background_image(&mut self, abs_x: i32, abs_y: i32, bx: &LayoutBox) {
+    /// Whether one tile, placed in the painted area itself, is all there is.
+    fn fills_area(layer: &crate::style::ImageLayer, bx: &LayoutBox) -> bool {
+        use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, LayerLength};
+        let borders = bx.border_top_width | bx.border_right_width | bx.border_bottom_width | bx.border_left_width;
+        let padding = bx.padding.top | bx.padding.right | bx.padding.bottom | bx.padding.left;
+        let same_area = layer.clip == layer.origin || match (layer.clip, layer.origin) {
+            (BackgroundClipVal::ContentBox, _) | (_, BackgroundClipVal::ContentBox) => borders | padding == 0,
+            _ => borders == 0,
+        };
+        if !same_area || layer.x.offset != 0 || layer.y.offset != 0 {
+            return false;
+        }
+        match (&layer.image, layer.size) {
+            (_, BackgroundSizeVal::Cover) => true,
+            (BackgroundImageVal::Url(_), BackgroundSizeVal::Auto | BackgroundSizeVal::Contain) =>
+                layer.repeat == BackgroundRepeatVal::NoRepeat,
+            (BackgroundImageVal::Url(_), BackgroundSizeVal::Explicit(w, h)) =>
+                w > 0 && h > 0 && layer.repeat == BackgroundRepeatVal::NoRepeat,
+            (BackgroundImageVal::Url(_), BackgroundSizeVal::Relative(..)) => false,
+            (_, BackgroundSizeVal::Auto | BackgroundSizeVal::Contain) => true,
+            (_, BackgroundSizeVal::Relative(LayerLength::Percent(10000), LayerLength::Percent(10000))) => true,
+            _ => false,
+        }
+    }
+
+    fn emit_background_layer(&mut self, abs_x: i32, abs_y: i32, bx: &LayoutBox, layer: &crate::style::ImageLayer) {
         use crate::style::BackgroundImageVal;
-        if matches!(bx.background_clip, BackgroundClipVal::Text) {
+        if matches!(layer.clip, BackgroundClipVal::Text) {
             return;
         }
-        let (bg_x, bg_y, bg_w, bg_h) = self.background_paint_rect(abs_x, abs_y, bx);
+        let (bg_x, bg_y, bg_w, bg_h) = self.box_area_rect(abs_x, abs_y, bx, layer.clip);
         if bg_w <= 0 || bg_h <= 0 {
             return;
         }
-        match &bx.background_image {
+        if !Self::fills_area(layer, bx) {
+            let scaled = |(x, y, w, h): (i32, i32, i32, i32)| {
+                (x, y, (w as i64 * bx.transform_sx as i64 / 1000) as i32, (h as i64 * bx.transform_sy as i64 / 1000) as i32)
+            };
+            let clip_rect = scaled((bg_x, bg_y, bg_w, bg_h));
+            let mut kind = crate::renderer::MaskLayer {
+                clip_rect,
+                origin_rect: scaled(self.box_area_rect(abs_x, abs_y, bx, layer.origin)),
+                image: layer.image.clone(),
+                size: layer.size,
+                repeat: layer.repeat,
+                position_x: layer.x.value,
+                position_x_is_percent: layer.x.percent,
+                position_y: layer.y.value,
+                position_y_is_percent: layer.y.percent,
+                offset: [layer.x.offset, layer.y.offset],
+                scale: [bx.transform_sx, bx.transform_sy],
+            };
+            crate::renderer::raster::resolve_layer_stops(&mut kind);
+            if clip_rect.2 > 0 && clip_rect.3 > 0 {
+                self.push(clip_rect.0, clip_rect.1, clip_rect.2, clip_rect.3, DrawKind::Layer(alloc::boxed::Box::new(kind)));
+            }
+            return;
+        }
+        match &layer.image {
             BackgroundImageVal::LinearGradient { angle_deg, stops } => {
                 if stops.len() < 2 {
                     return;
@@ -397,9 +446,9 @@ impl DisplayList {
                     // A sized SVG viewport keeps the default xMidYMid meet
                     // transform even when CSS specifies both dimensions.
                     // Position the viewport first and center its artwork inside.
-                    let fit_svg = matches!(bx.background_size, crate::style::BackgroundSizeVal::Explicit(w, h) if w > 0 && h > 0)
+                    let fit_svg = matches!(layer.size, crate::style::BackgroundSizeVal::Explicit(w, h) if w > 0 && h > 0)
                         && src.starts_with("data:image/svg+xml");
-                    let (img_w, img_h, object_fit) = match bx.background_size {
+                    let (img_w, img_h, object_fit) = match layer.size {
                         crate::style::BackgroundSizeVal::Explicit(w, h) => (
                             if w > 0 { w } else { bg_w },
                             if h > 0 { h } else { bg_h },
@@ -411,14 +460,14 @@ impl DisplayList {
                         crate::style::BackgroundSizeVal::Contain => {
                             (bg_w, bg_h, crate::style::ObjectFit::Contain)
                         }
-                        crate::style::BackgroundSizeVal::Auto => {
+                        crate::style::BackgroundSizeVal::Auto | crate::style::BackgroundSizeVal::Relative(..) => {
                             (bg_w, bg_h, crate::style::ObjectFit::None)
                         }
                     };
                     // Intrinsic and fitted images are positioned at raster time,
                     // once the source dimensions are known. Moving the clip box
                     // itself would cull sprites whose origin lies outside it.
-                    let explicit = matches!(bx.background_size, crate::style::BackgroundSizeVal::Explicit(..));
+                    let explicit = matches!(layer.size, crate::style::BackgroundSizeVal::Explicit(..));
                     let intrinsic_scale = [bx.transform_sx, bx.transform_sy];
                     let scale = |n: i32, factor: i32| {
                         (n as i64 * factor as i64 / 1000).clamp(i32::MIN as i64, i32::MAX as i64) as i32
@@ -440,10 +489,10 @@ impl DisplayList {
                         }
                     };
                     let (img_x, object_position_x, object_position_x_is_percent) = position(
-                        bg_x, bg_w - img_w, bx.background_position_x, bx.background_position_x_is_percent, bx.transform_sx,
+                        bg_x, bg_w - img_w, layer.x.value, layer.x.percent, bx.transform_sx,
                     );
                     let (img_y, object_position_y, object_position_y_is_percent) = position(
-                        bg_y, bg_h - img_h, bx.background_position_y, bx.background_position_y_is_percent, bx.transform_sy,
+                        bg_y, bg_h - img_h, layer.y.value, layer.y.percent, bx.transform_sy,
                     );
                     self.push_clip((bg_x, bg_y, bg_w, bg_h), [0; 4]);
                     self.push(

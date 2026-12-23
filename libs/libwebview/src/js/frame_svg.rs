@@ -57,21 +57,15 @@ impl WebView {
             handler.hashes.iter().map(|(&id, &hash)| (hash, id)).collect();
         for id in super::selector::tree_order(dom, 0, true) {
             if let Some(decode) = handler.data_image {
-                fn background(style: &crate::style::ComputedStyle) -> Option<&str> {
-                    match &style.background_image {
-                        crate::style::BackgroundImageVal::Url(url) => Some(url.as_str()),
-                        _ => None,
-                    }
-                }
                 let generated = &self.resolved_pseudo_styles;
-                for source in [
-                    self.resolved_styles_cache.get(id).and_then(|style| background(style)),
-                    generated.before.get(id).and_then(|s| s.as_deref()).and_then(background),
-                    generated.after.get(id).and_then(|s| s.as_deref()).and_then(background),
-                    dom.image_source(id).map(|src| src.url),
-                ]
-                    .into_iter()
-                    .flatten()
+                let styles = [
+                    self.resolved_styles_cache.get(id),
+                    generated.before.get(id).and_then(|s| s.as_deref()),
+                    generated.after.get(id).and_then(|s| s.as_deref()),
+                ];
+                for source in styles.into_iter().flatten()
+                    .flat_map(|style| style.image_urls(None).map(|(src, _)| src))
+                    .chain(dom.image_source(id).map(|src| src.url))
                 {
                     if !source.starts_with("data:image/") || self.images.has_pixels_for(source) {
                         continue;

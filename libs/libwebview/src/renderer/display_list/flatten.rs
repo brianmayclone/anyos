@@ -452,14 +452,10 @@ impl DisplayList {
                     position_x_is_percent: bx.mask_position_x_is_percent,
                     position_y: bx.mask_position_y,
                     position_y_is_percent: bx.mask_position_y_is_percent,
+                    offset: bx.mask_offset,
+                    scale: [1000; 2],
                 };
-                if matches!(mask.image, BackgroundImageVal::LinearGradient { .. }) {
-                    let (_, _, w, h) = crate::renderer::raster::resolve_mask_image_rect(&mask, None);
-                    if let BackgroundImageVal::LinearGradient { angle_deg, stops } = &mut mask.image {
-                        let length = crate::renderer::raster::gradient_axis(*angle_deg, w, h).2;
-                        crate::style::GradientStop::resolve_lengths(stops, length);
-                    }
-                }
+                crate::renderer::raster::resolve_layer_stops(&mut mask);
                 self.mask_stack.push(mask);
                 pushed_mask = true;
             }
@@ -583,16 +579,15 @@ impl DisplayList {
 
         // A gradient can emit many narrow stripes. Clip those stripes as
         // one rounded background, even when child overflow stays visible.
-        let round_gradient = has_bg_radius && matches!(bx.background_image,
-            BackgroundImageVal::LinearGradient { .. } |
-            BackgroundImageVal::RadialGradient { .. } |
-            BackgroundImageVal::ConicGradient { .. });
-        if round_gradient {
-            self.push_clip((bg_x, bg_y, bg_w, bg_h), bg_radii);
-        }
-        self.emit_background_image(abs_x, abs_y, bx);
-        if round_gradient {
-            self.pop_clip();
+        for layer in bx.background_layers().rev() {
+            let plain = matches!(layer.image, BackgroundImageVal::Url(_)) && Self::fills_area(&layer, bx);
+            if has_bg_radius && !plain {
+                self.push_clip((bg_x, bg_y, bg_w, bg_h), bg_radii);
+            }
+            self.emit_background_layer(abs_x, abs_y, bx, &layer);
+            if has_bg_radius && !plain {
+                self.pop_clip();
+            }
         }
         if pushed_bg_clip {
             self.pop_clip();

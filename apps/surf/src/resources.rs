@@ -1109,7 +1109,7 @@ pub(crate) fn queue_images(
         let st = crate::state();
         if tab_index < st.tabs.len() {
             let webview = &st.tabs[tab_index].webview;
-            for (i, bg_src, size) in css_images(webview, dom.nodes.len()) {
+            for (i, bg_src, size) in css_images(webview) {
                 if inline_image(bg_src) {
                     if webview.has_decoded_image(bg_src)
                         || st.tabs[tab_index]
@@ -1196,23 +1196,11 @@ pub(crate) fn queue_images(
 /// its intrinsic pixels first so a background sharing the URL cannot shrink it.
 fn css_images(
     view: &libwebview::WebView,
-    node_count: usize,
 ) -> impl Iterator<Item = (usize, &str, Option<(i32, i32)>)> {
     let generated = view.generated_image_urls()
         .filter(|(_, src)| !src.is_empty())
         .map(|(id, src)| (id, src, None));
-    let backgrounds = (0..node_count).filter_map(move |id| {
-        let style = view.resolved_style_ref(id)?;
-        match &style.background_image {
-            libwebview::style::BackgroundImageVal::Url(src) if !src.is_empty() => {
-                let clip = view.node_bounds(id).map(|(_, _, w, h)| (w, h));
-                let size = style.background_size.decode_target(clip);
-                Some((id, src.as_str(), size))
-            }
-            _ => None,
-        }
-    });
-    generated.chain(backgrounds)
+    generated.chain(view.style_image_urls())
 }
 
 pub(crate) fn queue_background_images(
@@ -1232,7 +1220,7 @@ pub(crate) fn queue_background_images(
             return 0;
         };
         let webview = &st.tabs[tab_index].webview;
-        for (i, bg_src, size) in css_images(webview, dom.nodes.len()) {
+        for (i, bg_src, size) in css_images(webview) {
             if inline_image(bg_src) {
                 if webview.has_decoded_image(bg_src)
                     || st.tabs[tab_index]

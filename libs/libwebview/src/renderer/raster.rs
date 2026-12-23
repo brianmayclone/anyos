@@ -264,6 +264,7 @@ pub(super) fn blur_backdrop(
             tmp[(row - top) as usize * width + (col - x0) as usize] = average(sum, hi - lo);
         }
     }
+    let masks: Vec<_> = cmd.masks.iter().map(|mask| LayerSampler::new(images, mask)).collect();
     for col in x0..x1 {
         let src = |row: i32| unpack(tmp[(row - top) as usize * width + (col - x0) as usize]);
         let mut lo = top;
@@ -281,7 +282,7 @@ pub(super) fn blur_backdrop(
             let doc_y = row + tile_y;
             if !rounded_clips_contain(col, doc_y, &cmd.rounded_clips) { continue; }
             let coverage = rounded_rect_coverage(col, doc_y, cmd.x, cmd.y, cmd.w, cmd.h, radii);
-            let weight = combined_mask_alpha(images, col, doc_y, &cmd.masks)
+            let weight = combined_mask_alpha(col, doc_y, &masks)
                 * cmd.opacity as u32 * coverage / (255 * 4);
             let pixel = &mut pixels[row as usize * stride as usize + col as usize];
             let blurred = average(sum, hi - lo);
@@ -436,6 +437,7 @@ fn rasterize_draw_cmd_basic(
                 }
             }
         }
+        DrawKind::Layer(layer) => paint_layer(images, layer, cmd, buf, stride, buf_h, (draw_x, draw_y), clip),
         DrawKind::Image {
             src,
             radii,
@@ -722,6 +724,7 @@ fn composite_masked_scratch(
     if col_start >= col_end || row_start >= row_end {
         return;
     }
+    let masks: Vec<_> = masks.iter().map(|mask| LayerSampler::new(images, mask)).collect();
     unsafe {
         for row in row_start..row_end {
             let dst_row = y + row;
@@ -743,7 +746,7 @@ fn composite_masked_scratch(
                     if coverage == 0 { break; }
                 }
                 if coverage == 0 { continue; }
-                let mask_a = combined_mask_alpha(images, doc_x, doc_y, masks) * coverage / 4;
+                let mask_a = combined_mask_alpha(doc_x, doc_y, &masks) * coverage / 4;
                 if mask_a == 0 {
                     continue;
                 }
@@ -760,15 +763,15 @@ fn composite_masked_scratch(
     }
 }
 
-fn combined_mask_alpha(images: &ImageCache, doc_x: i32, doc_y: i32, masks: &[MaskLayer]) -> u32 {
+fn combined_mask_alpha(doc_x: i32, doc_y: i32, masks: &[LayerSampler]) -> u32 {
     let mut alpha = 255u32;
     for mask in masks {
-        let (clip_x, clip_y, clip_w, clip_h) = mask.clip_rect;
+        let (clip_x, clip_y, clip_w, clip_h) = mask.layer.clip_rect;
         if doc_x < clip_x || doc_y < clip_y || doc_x >= clip_x + clip_w || doc_y >= clip_y + clip_h
         {
             return 0;
         }
-        alpha = alpha * sample_mask_alpha(images, mask, doc_x, doc_y) / 255;
+        alpha = alpha * (mask.color(doc_x, doc_y) >> 24) / 255;
         if alpha == 0 {
             return 0;
         }
@@ -833,94 +836,122 @@ fn inside_corner(px: i32, py: i32, cx: i32, cy: i32, r: i32) -> bool {
     dx as i64 * dx as i64 + dy as i64 * dy as i64 <= r as i64 * r as i64
 }
 
-fn sample_mask_alpha(images: &ImageCache, mask: &MaskLayer, doc_x: i32, doc_y: i32) -> u32 {
-    match &mask.image {
-        BackgroundImageVal::None => 255,
-        BackgroundImageVal::Url(src) => {
-            let Some(entry) = images.get_ref(src) else {
-                return 0;
-            };
-            if !entry.has_pixels() {
-                return 0;
-            }
-            let (mx, my, mw, mh) = resolve_mask_image_rect(mask, Some((entry.width, entry.height)));
-            if mw <= 0 || mh <= 0 {
-                return 0;
-            }
-            let rel_x = doc_x - mx;
-            let rel_y = doc_y - my;
-            if !mask_repeats_at(mask.repeat, rel_x, rel_y, mw, mh) {
-                return 0;
-            }
-            let tiled_x = wrap_repeat(rel_x, mw);
-            let tiled_y = wrap_repeat(rel_y, mh);
-            if entry.width as u64 * entry.height as u64 > entry.pixels.len() as u64 {
-                return 0;
-            }
-            // Keep the mask footprint bounded even for a repeated 1px tile.
-            let x = sampling::Span::linear(tiled_x as u32, entry.width, mw as u32);
-            let y = sampling::Span::linear(tiled_y as u32, entry.height, mh as u32);
-            sampling::sample(&entry.pixels, entry.width, x, y) >> 24
+/// One image layer with everything that is the same for all of its pixels.
+struct LayerSampler<'a> {
+    layer: &'a MaskLayer,
+    entry: Option<&'a super::ImageEntry>,
+    /// First tile, and where the artwork lies within each tile.
+    tile: (i32, i32, i32, i32),
+    art: (i32, i32, i32, i32),
+}
+
+impl<'a> LayerSampler<'a> {
+    fn new(images: &'a ImageCache, layer: &'a MaskLayer) -> Self {
+        let entry = match &layer.image {
+            BackgroundImageVal::Url(src) => images.get_ref(src).filter(|entry| {
+                entry.has_pixels() && entry.width as u64 * entry.height as u64 <= entry.pixels.len() as u64
+            }),
+            _ => None,
+        };
+        let mut sampler = Self { layer, entry, tile: (0, 0, 0, 0), art: (0, 0, 0, 0) };
+        match (&layer.image, entry) {
+            (BackgroundImageVal::None, _) | (BackgroundImageVal::Url(_), None) => return sampler,
+            _ => {}
         }
-        BackgroundImageVal::LinearGradient { angle_deg, stops } => {
-            let (mx, my, mw, mh) = resolve_mask_image_rect(mask, None);
-            if mw <= 0 || mh <= 0 {
-                return 0;
-            }
-            let rel_x = doc_x - mx;
-            let rel_y = doc_y - my;
-            if !mask_repeats_at(mask.repeat, rel_x, rel_y, mw, mh) {
-                return 0;
-            }
-            let tiled_x = wrap_repeat(rel_x, mw);
-            let tiled_y = wrap_repeat(rel_y, mh);
-            let t = gradient_position(angle_deg, tiled_x, tiled_y, mw, mh);
-            (interpolate_gradient_color(stops, t) >> 24) & 0xFF
+        let mut sized = layer.clone();
+        // A vector with only a ratio fills the area as far as that allows.
+        if entry.is_some_and(|entry| entry.ratio_only) && sized.size == BackgroundSizeVal::Auto {
+            sized.size = BackgroundSizeVal::Contain;
         }
-        BackgroundImageVal::RadialGradient {
-            center_x,
-            center_y,
-            radii_pct,
-            stops,
-        } => {
-            let (mx, my, mw, mh) = resolve_mask_image_rect(mask, None);
-            if mw <= 0 || mh <= 0 {
-                return 0;
+        sampler.tile = resolve_mask_image_rect(&sized, entry.map(|entry| (entry.width, entry.height)));
+        let (_, _, w, h) = sampler.tile;
+        sampler.art = (0, 0, w, h);
+        // The viewport of a vector takes the size, its artwork keeps the ratio.
+        if let (BackgroundImageVal::Url(src), Some(entry)) = (&layer.image, entry) {
+            if src.starts_with("data:image/svg+xml") || src.split(['?', '#']).next().is_some_and(|path| path.ends_with(".svg")) {
+                let (fit_w, fit_h) = fit_contain_size(w, h, entry.width, entry.height);
+                sampler.art = ((w - fit_w) / 2, (h - fit_h) / 2, fit_w, fit_h);
             }
-            let rel_x = doc_x - mx;
-            let rel_y = doc_y - my;
-            if !mask_repeats_at(mask.repeat, rel_x, rel_y, mw, mh) {
-                return 0;
-            }
-            let tiled_x = wrap_repeat(rel_x, mw);
-            let tiled_y = wrap_repeat(rel_y, mh);
-            let t = radial_gradient_position(
-                *center_x, *center_y, *radii_pct, tiled_x, tiled_y, mw, mh,
-            );
-            (interpolate_gradient_color(stops, t) >> 24) & 0xFF
         }
-        BackgroundImageVal::ConicGradient {
-            from_deg,
-            center_x,
-            center_y,
-            stops,
-        } => {
-            let (mx, my, mw, mh) = resolve_mask_image_rect(mask, None);
-            if mw <= 0 || mh <= 0 {
-                return 0;
-            }
-            let rel_x = doc_x - mx;
-            let rel_y = doc_y - my;
-            if !mask_repeats_at(mask.repeat, rel_x, rel_y, mw, mh) {
-                return 0;
-            }
-            let tiled_x = wrap_repeat(rel_x, mw);
-            let tiled_y = wrap_repeat(rel_y, mh);
-            let cx = ((mw as i64 * *center_x as i64) / 10000) as i32;
-            let cy = ((mh as i64 * *center_y as i64) / 10000) as i32;
-            let t = conic_gradient_position(*from_deg, tiled_x - cx, tiled_y - cy);
-            (interpolate_gradient_color(stops, t) >> 24) & 0xFF
+        sampler
+    }
+
+    /// Color without premultiplied alpha at a document position.
+    fn color(&self, doc_x: i32, doc_y: i32) -> u32 {
+        let (x, y, w, h) = self.tile;
+        if w <= 0 || h <= 0 || !mask_repeats_at(self.layer.repeat, doc_x - x, doc_y - y, w, h) {
+            return 0;
         }
+        let tiled_x = wrap_repeat(doc_x - x, w);
+        let tiled_y = wrap_repeat(doc_y - y, h);
+        match &self.layer.image {
+            BackgroundImageVal::None => 0,
+            BackgroundImageVal::Url(_) => {
+                let Some(entry) = self.entry else { return 0 };
+                let (ax, ay, aw, ah) = self.art;
+                let (tiled_x, tiled_y) = (tiled_x - ax, tiled_y - ay);
+                if tiled_x < 0 || tiled_y < 0 || tiled_x >= aw || tiled_y >= ah {
+                    return 0;
+                }
+                let span = |at: i32, source: u32, size: i32| {
+                    // Strong reductions need every source pixel.
+                    if source <= 2 * size as u32 {
+                        sampling::Span::linear(at as u32, source, size as u32)
+                    } else {
+                        sampling::Span::new(at as u32, source, size as u32)
+                    }
+                };
+                sampling::sample(&entry.pixels, entry.width, span(tiled_x, entry.width, aw), span(tiled_y, entry.height, ah))
+            }
+            BackgroundImageVal::LinearGradient { angle_deg, stops } =>
+                interpolate_gradient_color(stops, gradient_position(angle_deg, tiled_x, tiled_y, w, h)),
+            BackgroundImageVal::RadialGradient { center_x, center_y, radii_pct, stops } =>
+                interpolate_gradient_color(
+                    stops, radial_gradient_position(*center_x, *center_y, *radii_pct, tiled_x, tiled_y, w, h),
+                ),
+            BackgroundImageVal::ConicGradient { from_deg, center_x, center_y, stops } => {
+                let cx = ((w as i64 * *center_x as i64) / 10000) as i32;
+                let cy = ((h as i64 * *center_y as i64) / 10000) as i32;
+                interpolate_gradient_color(stops, conic_gradient_position(*from_deg, tiled_x - cx, tiled_y - cy))
+            }
+        }
+    }
+}
+
+fn paint_layer(
+    images: &ImageCache,
+    layer: &MaskLayer,
+    cmd: &DrawCmd,
+    buf: *mut u32,
+    stride: u32,
+    buf_h: u32,
+    (draw_x, draw_y): (i32, i32),
+    clip: (i32, i32, i32, i32),
+) {
+    let sampler = LayerSampler::new(images, layer);
+    let x0 = draw_x.max(clip.0).max(0);
+    let y0 = draw_y.max(clip.1).max(0);
+    let x1 = draw_x.saturating_add(cmd.src_w).min(clip.0.saturating_add(clip.2)).min(stride as i32);
+    let y1 = draw_y.saturating_add(cmd.src_h).min(clip.1.saturating_add(clip.3)).min(buf_h as i32);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let color = sampler.color(x - draw_x + cmd.src_x, y - draw_y + cmd.src_y);
+            if color >> 24 != 0 {
+                unsafe { blend_pixel(buf.add(y as usize * stride as usize + x as usize), color) };
+            }
+        }
+    }
+}
+
+/// Pixel positions of gradient stops need the size of the tile.
+pub(super) fn resolve_layer_stops(layer: &mut MaskLayer) {
+    if !matches!(layer.image, BackgroundImageVal::LinearGradient { .. }) {
+        return;
+    }
+    let (_, _, w, h) = resolve_mask_image_rect(layer, None);
+    if let BackgroundImageVal::LinearGradient { angle_deg, stops } = &mut layer.image {
+        let length = gradient_axis(*angle_deg, w, h).2;
+        crate::style::GradientStop::resolve_lengths(stops, length);
     }
 }
 
@@ -929,9 +960,16 @@ pub(super) fn resolve_mask_image_rect(
     intrinsic: Option<(u32, u32)>,
 ) -> (i32, i32, i32, i32) {
     let (ox, oy, ow, oh) = mask.origin_rect;
-    let (mw, mh) = match mask.size {
+    let scale = |n: i32, axis: usize| if mask.scale[axis] == 1000 { n } else { (n as i64 * mask.scale[axis] as i64 / 1000) as i32 };
+    let size = match mask.size.resolved(ow, oh) {
+        // Percentages refer to the area, which is scaled already.
+        BackgroundSizeVal::Explicit(w, h) if matches!(mask.size, BackgroundSizeVal::Explicit(..)) =>
+            BackgroundSizeVal::Explicit(if w < 0 { w } else { scale(w, 0) }, if h < 0 { h } else { scale(h, 1) }),
+        size => size,
+    };
+    let (mw, mh) = match size {
         BackgroundSizeVal::Auto => intrinsic
-            .map(|(w, h)| (w as i32, h as i32))
+            .map(|(w, h)| (scale(w as i32, 0).max(1), scale(h as i32, 1).max(1)))
             .unwrap_or((ow.max(1), oh.max(1))),
         BackgroundSizeVal::Cover => intrinsic
             .map(|(w, h)| fit_cover_size(ow.max(1), oh.max(1), w, h))
@@ -961,15 +999,21 @@ pub(super) fn resolve_mask_image_rect(
             } else {
                 h
             };
-            (rw.max(1), rh.max(1))
+            // Zero hides the image; anything smaller than a pixel rounds up.
+            (if w == 0 { 0 } else { rw.max(1) }, if h == 0 { 0 } else { rh.max(1) })
         }
+        BackgroundSizeVal::Relative(..) => (0, 0),
     };
-    let free_x = (ow - mw).max(0);
-    let free_y = (oh - mh).max(0);
+    let place = |free, value, percent, axis: usize| {
+        resolve_object_position_offset(free, if percent { value } else { scale(value, axis) }, percent)
+            + scale(mask.offset[axis], axis)
+    };
+    let free_x = ow - mw;
+    let free_y = oh - mh;
     let px =
-        ox + resolve_object_position_offset(free_x, mask.position_x, mask.position_x_is_percent);
+        ox + place(free_x, mask.position_x, mask.position_x_is_percent, 0);
     let py =
-        oy + resolve_object_position_offset(free_y, mask.position_y, mask.position_y_is_percent);
+        oy + place(free_y, mask.position_y, mask.position_y_is_percent, 1);
     (px, py, mw, mh)
 }
 

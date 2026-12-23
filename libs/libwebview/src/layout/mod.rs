@@ -187,6 +187,11 @@ pub struct LayoutBox {
     pub background_size: crate::style::BackgroundSizeVal,
     pub background_repeat: crate::style::BackgroundRepeatVal,
     pub background_clip: crate::style::BackgroundClipVal,
+    pub(crate) background_origin: crate::style::BackgroundClipVal,
+    pub(crate) background_offset: [i32; 2],
+    pub(crate) mask_offset: [i32; 2],
+    /// Images below the first one, top to bottom.
+    pub(crate) background_rest: Vec<crate::style::ImageLayer>,
     /// Inline-run bounds for `background-clip:text` gradients.
     ///
     /// Text layout splits inline text into fragments (usually words).  CSS paints
@@ -404,6 +409,54 @@ pub struct Edges {
 // ---------------------------------------------------------------------------
 
 impl LayoutBox {
+    /// Take over the images of a style. The canvas gets its background from
+    /// the root element, but not the mask.
+    fn set_image_layers(&mut self, background: &crate::style::ComputedStyle, mask: &crate::style::ComputedStyle) {
+        self.background_image = background.background_image.clone();
+        self.mask_image = mask.mask_image.clone();
+        self.background_size = background.background_size;
+        self.background_repeat = background.background_repeat;
+        self.background_clip = background.background_clip;
+        self.background_position_x = background.background_position_x;
+        self.background_position_x_is_percent = background.background_position_x_is_percent;
+        self.background_position_y = background.background_position_y;
+        self.background_position_y_is_percent = background.background_position_y_is_percent;
+        self.mask_size = mask.mask_size;
+        self.mask_repeat = mask.mask_repeat;
+        self.mask_clip = mask.mask_clip;
+        self.mask_origin = mask.mask_origin;
+        self.mask_position_x = mask.mask_position_x;
+        self.mask_position_x_is_percent = mask.mask_position_x_is_percent;
+        self.mask_position_y = mask.mask_position_y;
+        self.mask_position_y_is_percent = mask.mask_position_y_is_percent;
+        self.background_origin = background.background_origin;
+        self.background_offset = background.background_offset;
+        self.mask_offset = mask.mask_offset;
+        self.background_rest = background.lower_background_layers();
+    }
+
+    /// All images of the background, top to bottom.
+    pub(crate) fn background_layers(&self) -> impl DoubleEndedIterator<Item = crate::style::ImageLayer> + '_ {
+        let first = (self.background_image != crate::style::BackgroundImageVal::None).then(|| crate::style::ImageLayer {
+            image: self.background_image.clone(),
+            size: self.background_size,
+            repeat: self.background_repeat,
+            clip: self.background_clip,
+            origin: self.background_origin,
+            x: crate::style::LayerPosition {
+                value: self.background_position_x,
+                percent: self.background_position_x_is_percent,
+                offset: self.background_offset[0],
+            },
+            y: crate::style::LayerPosition {
+                value: self.background_position_y,
+                percent: self.background_position_y_is_percent,
+                offset: self.background_offset[1],
+            },
+        });
+        first.into_iter().chain(self.background_rest.iter().cloned())
+    }
+
     fn isolates_fixed_layers(&self) -> bool {
         self.creates_stacking_context
             || self.is_fixed
@@ -548,6 +601,7 @@ impl LayoutBox {
             || self.border_bottom_left_radius > 0
             || !self.box_shadows.is_empty()
             || !matches!(self.background_image, crate::style::BackgroundImageVal::None)
+            || !self.background_rest.is_empty()
     }
 
     /// The native text editor already reserves eight pixels on either side.
@@ -666,6 +720,10 @@ impl LayoutBox {
             background_size: crate::style::BackgroundSizeVal::Auto,
             background_repeat: crate::style::BackgroundRepeatVal::Repeat,
             background_clip: crate::style::BackgroundClipVal::BorderBox,
+            background_origin: crate::style::BackgroundClipVal::PaddingBox,
+            background_offset: [0; 2],
+            mask_offset: [0; 2],
+            background_rest: Vec::new(),
             text_clip_origin_x: 0,
             text_clip_width: 0,
             background_position_x: 0,
@@ -1492,28 +1550,13 @@ pub fn layout_with_budget(
     };
     // The body replaces the normal block box at the root. Carry its image
     // and positioning onto that box just as we do for the canvas color.
-    let canvas = if body_bg_color == 0 && matches!(style.background_image, crate::style::BackgroundImageVal::None) {
+    let canvas = if body_bg_color == 0 && matches!(style.background_image, crate::style::BackgroundImageVal::None)
+        && style.background_rest.is_none() {
         html_style.unwrap_or(style)
     } else {
         style
     };
-    root.background_image = canvas.background_image.clone();
-    root.background_size = canvas.background_size;
-    root.background_repeat = canvas.background_repeat;
-    root.background_clip = canvas.background_clip;
-    root.background_position_x = canvas.background_position_x;
-    root.background_position_x_is_percent = canvas.background_position_x_is_percent;
-    root.background_position_y = canvas.background_position_y;
-    root.background_position_y_is_percent = canvas.background_position_y_is_percent;
-    root.mask_image = style.mask_image.clone();
-    root.mask_size = style.mask_size;
-    root.mask_repeat = style.mask_repeat;
-    root.mask_clip = style.mask_clip;
-    root.mask_origin = style.mask_origin;
-    root.mask_position_x = style.mask_position_x;
-    root.mask_position_x_is_percent = style.mask_position_x_is_percent;
-    root.mask_position_y = style.mask_position_y;
-    root.mask_position_y_is_percent = style.mask_position_y_is_percent;
+    root.set_image_layers(canvas, style);
     root.color = style.color;
     root.accent_color = style.accent_color;
     root.uses_dark_color_scheme = style.color_scheme == crate::style::ColorSchemeVal::Dark;

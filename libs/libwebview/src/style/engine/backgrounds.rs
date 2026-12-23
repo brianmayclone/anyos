@@ -1035,17 +1035,210 @@ fn resolve_border_radius(value: &CssValue, parent_fs: i32, root_fs: i32) -> Opti
     }
 }
 
-fn parse_bg_size_dim(s: &str, parent_fs: i32, root_fs: i32) -> i32 {
-    let s = s.trim();
-    if s == "auto" {
-        return -1;
+/// The entries of a layered property. An invalid entry voids the declaration.
+fn apply_layer_list(style: &mut ComputedStyle, decl: &Declaration, parent_fs: i32, root_fs: i32) {
+    let text = match &decl.value {
+        CssValue::Keyword(text) => text.as_str(),
+        CssValue::None => "none",
+        CssValue::Auto => "auto",
+        _ => return,
+    };
+    let entries = split_comma_respecting_parens(text);
+    fn all<T>(entries: &[&str], parse: impl Fn(&str) -> Option<T>) -> Option<Vec<T>> {
+        entries.iter().map(|entry| parse(entry.trim())).collect()
     }
-    if let Some(dim) = crate::css::try_parse_dimension_pub(s) {
-        if let Some(px) = resolve_length(&dim, parent_fs, root_fs) {
-            return px;
+    macro_rules! store {
+        ($values:expr, $tail:ident, $first:expr) => {{
+            let Some(mut values) = $values else { return };
+            let tail = values.split_off(1.min(values.len()));
+            let Some(first) = values.pop() else { return };
+            if !tail.is_empty() || style.background_rest.is_some() {
+                style.background_rest.get_or_insert_with(Default::default).$tail = tail;
+            }
+            $first(style, first);
+        }};
+    }
+    let image = |entry: &str| match parse_background_image_val(entry) {
+        // One image of an unknown kind must not take the others with it.
+        None if entries.len() > 1 => Some(BackgroundImageVal::None),
+        parsed => parsed,
+    };
+    let size = |entry: &str| parse_layer_size(entry, parent_fs, root_fs);
+    let position = |entry: &str| parse_layer_position(entry, parent_fs, root_fs);
+    let axis = |entry: &str| {
+        let horizontal = matches!(decl.property, Property::BackgroundPositionX);
+        let wrong: [&str; 2] = if horizontal { ["top", "bottom"] } else { ["left", "right"] };
+        if entry.split_ascii_whitespace().any(|word| wrong.contains(&word)) {
+            return None;
         }
+        let edge = |word| matches!(word, "left" | "right" | "top" | "bottom");
+        let mut words = entry.split_ascii_whitespace();
+        match (words.next()?, words.next()) {
+            (side, Some(offset)) if edge(side) => position_from_edge(side, offset, parent_fs, root_fs),
+            (word, None) => layer_position(word, parent_fs, root_fs),
+            _ => None,
+        }
+    };
+    let set_x = |style: &mut ComputedStyle, x: LayerPosition| {
+        (style.background_position_x, style.background_position_x_is_percent, style.background_offset[0]) = (x.value, x.percent, x.offset);
+    };
+    let set_y = |style: &mut ComputedStyle, y: LayerPosition| {
+        (style.background_position_y, style.background_position_y_is_percent, style.background_offset[1]) = (y.value, y.percent, y.offset);
+    };
+    match decl.property {
+        Property::BackgroundImage => store!(all(&entries, image), images, |s: &mut ComputedStyle, v| s.background_image = v),
+        Property::BackgroundSize => store!(all(&entries, size), sizes, |s: &mut ComputedStyle, v| s.background_size = v),
+        Property::BackgroundRepeat => store!(all(&entries, parse_layer_repeat), repeats, |s: &mut ComputedStyle, v| s.background_repeat = v),
+        Property::BackgroundClip => store!(all(&entries, parse_layer_box), clips, |s: &mut ComputedStyle, v| s.background_clip = v),
+        Property::BackgroundOrigin => store!(all(&entries, parse_layer_box), origins, |s: &mut ComputedStyle, v| s.background_origin = v),
+        Property::BackgroundPositionX => store!(all(&entries, axis), xs, set_x),
+        Property::BackgroundPositionY => store!(all(&entries, axis), ys, set_y),
+        Property::BackgroundPosition => {
+            let Some(pairs) = all(&entries, position) else { return };
+            store!(Some(pairs.iter().map(|pair| pair[0]).collect::<Vec<_>>()), xs, set_x);
+            store!(Some(pairs.iter().map(|pair| pair[1]).collect::<Vec<_>>()), ys, set_y);
+        }
+        // Only the first mask is applied.
+        Property::MaskImage => if let Some(value) = image(entries[0].trim()) { style.mask_image = value },
+        Property::MaskSize => if let Some(value) = size(entries[0].trim()) { style.mask_size = value },
+        Property::MaskRepeat => if let Some(value) = parse_layer_repeat(entries[0].trim()) { style.mask_repeat = value },
+        Property::MaskClip => if let Some(value) = parse_layer_box(entries[0].trim()) { style.mask_clip = value },
+        Property::MaskOrigin => if let Some(value) = parse_layer_box(entries[0].trim()) { style.mask_origin = value },
+        Property::MaskPosition => if let Some([x, y]) = position(entries[0].trim()) {
+            (style.mask_position_x, style.mask_position_x_is_percent) = (x.value, x.percent);
+            (style.mask_position_y, style.mask_position_y_is_percent) = (y.value, y.percent);
+            style.mask_offset = [x.offset, y.offset];
+        },
+        _ => {}
     }
-    -1
+}
+
+fn parse_layer_repeat(entry: &str) -> Option<BackgroundRepeatVal> {
+    let mut words = entry.split_ascii_whitespace();
+    let first = words.next()?;
+    // Spacing and rounding only change how whole tiles are fitted.
+    let repeats = |word| match word {
+        "repeat" | "space" | "round" => Some(true),
+        "no-repeat" => Some(false),
+        _ => None,
+    };
+    let (x, y) = match (first, words.next()) {
+        ("repeat-x", None) => (true, false),
+        ("repeat-y", None) => (false, true),
+        (both, None) => (repeats(both)?, repeats(both)?),
+        (x, Some(y)) => (repeats(x)?, repeats(y)?),
+    };
+    Some(match (x, y) {
+        (true, true) => BackgroundRepeatVal::Repeat,
+        (true, false) => BackgroundRepeatVal::RepeatX,
+        (false, true) => BackgroundRepeatVal::RepeatY,
+        (false, false) => BackgroundRepeatVal::NoRepeat,
+    })
+}
+
+fn parse_layer_box(entry: &str) -> Option<BackgroundClipVal> {
+    Some(match entry {
+        "border-box" | "no-clip" | "stroke-box" | "view-box" => BackgroundClipVal::BorderBox,
+        "padding-box" => BackgroundClipVal::PaddingBox,
+        "content-box" | "fill-box" => BackgroundClipVal::ContentBox,
+        "text" => BackgroundClipVal::Text,
+        _ => return None,
+    })
+}
+
+fn layer_length(word: &str, parent_fs: i32, root_fs: i32) -> Option<LayerLength> {
+    if word == "auto" {
+        return Some(LayerLength::Auto);
+    }
+    let value = crate::css::parse_value(&Property::Width, word);
+    match value {
+        CssValue::Length(part, Unit::Percent) | CssValue::Percentage(part) => Some(LayerLength::Percent(part)),
+        CssValue::Keyword(_) => None,
+        value => resolve_length(&value, parent_fs, root_fs).map(LayerLength::Px),
+    }
+}
+
+fn parse_layer_size(entry: &str, parent_fs: i32, root_fs: i32) -> Option<BackgroundSizeVal> {
+    match entry {
+        "cover" => return Some(BackgroundSizeVal::Cover),
+        "contain" => return Some(BackgroundSizeVal::Contain),
+        _ => {}
+    }
+    let mut words = crate::css::split_words(entry).into_iter();
+    let width = layer_length(words.next()?, parent_fs, root_fs)?;
+    let height = words.next().map_or(Some(LayerLength::Auto), |word| layer_length(word, parent_fs, root_fs))?;
+    let px = |length| match length {
+        LayerLength::Auto => Some(-1),
+        LayerLength::Px(px) => Some(px.max(0)),
+        LayerLength::Percent(_) => None,
+    };
+    Some(match (px(width), px(height)) {
+        (Some(-1), Some(-1)) => BackgroundSizeVal::Auto,
+        (Some(width), Some(height)) => BackgroundSizeVal::Explicit(width, height),
+        _ => BackgroundSizeVal::Relative(width, height),
+    })
+}
+
+fn layer_position(word: &str, parent_fs: i32, root_fs: i32) -> Option<LayerPosition> {
+    let part = |value| Some(LayerPosition { value, percent: true, offset: 0 });
+    match word {
+        "left" | "top" => part(0),
+        "center" => part(5000),
+        "right" | "bottom" => part(10000),
+        _ => match layer_length(word, parent_fs, root_fs)? {
+            LayerLength::Percent(value) => part(value),
+            LayerLength::Px(value) => Some(LayerPosition { value, percent: false, offset: 0 }),
+            LayerLength::Auto => None,
+        },
+    }
+}
+
+/// `right 10px`: a distance from the named edge.
+fn position_from_edge(side: &str, offset: &str, parent_fs: i32, root_fs: i32) -> Option<LayerPosition> {
+    let mut at = layer_position(offset, parent_fs, root_fs)?;
+    if matches!(side, "right" | "bottom") {
+        at = if at.percent {
+            LayerPosition { value: 10000 - at.value, ..at }
+        } else {
+            LayerPosition { value: 10000, percent: true, offset: -at.value }
+        };
+    }
+    Some(at)
+}
+
+/// https://www.w3.org/TR/css-backgrounds-3/#background-position
+fn parse_layer_position(entry: &str, parent_fs: i32, root_fs: i32) -> Option<[LayerPosition; 2]> {
+    let words = crate::css::split_words(entry);
+    let horizontal = |word: &str| matches!(word, "left" | "right");
+    let vertical = |word: &str| matches!(word, "top" | "bottom");
+    let at = |word: &str| layer_position(word, parent_fs, root_fs);
+    let center = LayerPosition { value: 5000, percent: true, offset: 0 };
+    match words[..] {
+        [word] if vertical(word) => Some([center, at(word)?]),
+        [word] => Some([at(word)?, center]),
+        [first, second] if vertical(first) || horizontal(second) => Some([at(second)?, at(first)?]),
+        [first, second] => Some([at(first)?, at(second)?]),
+        [_, _, _] | [_, _, _, _] => {
+            let (mut x, mut y) = (None, None);
+            let mut index = 0;
+            while index < words.len() {
+                let word = words[index];
+                index += 1;
+                if word == "center" {
+                    continue;
+                }
+                if !horizontal(word) && !vertical(word) {
+                    return None;
+                }
+                let offset = words.get(index).copied().filter(|next| *next != "center" && !horizontal(next) && !vertical(next));
+                index += offset.is_some() as usize;
+                let place = offset.map_or_else(|| at(word), |offset| position_from_edge(word, offset, parent_fs, root_fs))?;
+                *(if horizontal(word) { &mut x } else { &mut y }) = Some(place);
+            }
+            Some([x.unwrap_or(center), y.unwrap_or(center)])
+        }
+        _ => None,
+    }
 }
 
 fn parse_position_component(

@@ -272,6 +272,7 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "text-shadow" => Some(Property::TextShadow),
         // Background extensions
         "background-image" => Some(Property::BackgroundImage),
+        "background-origin" | "-webkit-background-origin" => Some(Property::BackgroundOrigin),
         "background-position" => Some(Property::BackgroundPosition),
         "background-position-x" => Some(Property::BackgroundPositionX),
         "background-position-y" => Some(Property::BackgroundPositionY),
@@ -335,7 +336,8 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "grid-row-end" => Some(Property::GridRowEnd),
         "grid-area" => Some(Property::GridArea),
         // Mask
-        "mask-image" | "-webkit-mask-image" | "mask" | "-webkit-mask" => Some(Property::MaskImage),
+        "mask" | "-webkit-mask" => Some(Property::Mask),
+        "mask-image" | "-webkit-mask-image" => Some(Property::MaskImage),
         "mask-position" | "-webkit-mask-position" => Some(Property::MaskPosition),
         "mask-repeat" | "-webkit-mask-repeat" => Some(Property::MaskRepeat),
         "mask-size" | "-webkit-mask-size" => Some(Property::MaskSize),

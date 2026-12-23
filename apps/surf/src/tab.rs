@@ -181,12 +181,8 @@ fn load_local_images(tab_index: usize, document_path: &str) -> bool {
                     keys.insert(src);
                 }
             }
-            if let Some(style) = view.resolved_style_ref(id) {
-                if let libwebview::style::BackgroundImageVal::Url(src) = &style.background_image {
-                    keys.insert(src.clone());
-                }
-            }
         }
+        keys.extend(view.style_image_urls().map(|(_, src, _)| String::from(src)));
     }
     let mut changed = false;
     for key in keys {

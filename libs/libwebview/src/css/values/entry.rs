@@ -16,6 +16,11 @@ pub fn parse_value(property: &Property, value_str: &str) -> CssValue {
     if lower.starts_with("var(") {
         return parse_var_value(property, s);
     }
+    // One entry per layer. Only addresses depend on the case.
+    if is_layer_list(property) {
+        let image = matches!(property, Property::BackgroundImage | Property::MaskImage);
+        return CssValue::Keyword(if image { String::from(s) } else { lower });
+    }
     if lower.contains("var(") {
         return CssValue::Keyword(String::from(s));
     }
@@ -78,6 +83,16 @@ pub fn parse_value(property: &Property, value_str: &str) -> CssValue {
     } else {
         CssValue::Keyword(lower)
     }
+}
+
+fn is_layer_list(property: &Property) -> bool {
+    matches!(
+        property,
+        Property::BackgroundImage | Property::BackgroundSize | Property::BackgroundRepeat | Property::BackgroundClip
+            | Property::BackgroundOrigin | Property::BackgroundPosition | Property::BackgroundPositionX
+            | Property::BackgroundPositionY | Property::MaskImage | Property::MaskSize | Property::MaskRepeat
+            | Property::MaskClip | Property::MaskOrigin | Property::MaskPosition
+    )
 }
 
 fn is_entire_css_function(s: &str, name: &str) -> bool {
