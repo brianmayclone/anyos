@@ -223,9 +223,11 @@ static void drop(Http *p, int *claim) {
     if (last)
         dispose(p);
 }
+// Success also sets the last error. Callers read it after getting a handle.
 static int finish(Http *p, u32 error) {
     drop(p, &p->busy);
-    return error ? fail(error) : 1;
+    SetLastError(error);
+    return !error;
 }
 static Http *begin(Handle h) {
     Http *p = get(h, REQUEST);
@@ -241,7 +243,8 @@ static Http *begin(Handle h) {
 }
 static int end(Http *p, u32 error) {
     drop(p, &p->pending);
-    return error ? fail(error) : 1;
+    SetLastError(error);
+    return !error;
 }
 static void created(Http *p) {
     Notify cb = (p->mask & 0x400) ? p->notify : NULL; // STATUS_HANDLE_CREATED
@@ -260,6 +263,7 @@ static Handle publish(Http *p) {
             table[i] = p;
             leave();
             created(p);
+            SetLastError(0);
             return h;
         }
     leave();

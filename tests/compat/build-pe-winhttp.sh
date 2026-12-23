@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 build() {
     local machine=$1 target=$2 arch=$3 out=$4 dll
     declare -A names=(
-        [kernel32]="ExitProcess@4 Sleep@4 GetLastError@0 GetTickCount@0 GetCurrentThreadId@0 CreateEventW@16 SetEvent@4 WaitForSingleObject@8"
+        [kernel32]="ExitProcess@4 Sleep@4 GetLastError@0 SetLastError@4 GetTickCount@0 GetCurrentThreadId@0 CreateEventW@16 SetEvent@4 WaitForSingleObject@8"
         [winhttp]="WinHttpOpen@20 WinHttpConnect@16 WinHttpOpenRequest@28 WinHttpAddRequestHeaders@16 WinHttpSetOption@16 WinHttpQueryOption@16 WinHttpSetStatusCallback@16 WinHttpSendRequest@28 WinHttpWriteData@16 WinHttpReceiveResponse@8 WinHttpQueryHeaders@24 WinHttpQueryDataAvailable@8 WinHttpReadData@16 WinHttpQueryAuthSchemes@16 WinHttpSetCredentials@24 WinHttpGetProxyForUrl@16 WinHttpCloseHandle@4"
     )
     for dll in "${!names[@]}"; do

@@ -384,7 +384,8 @@ static int operate(Http *p, u32 op, void *data, u32 size, u32 *n) {
         if (n && !e)
             *n = count;
         announce(p, op, e, data, count);
-        return e ? fail(e) : 1;
+        SetLastError(e);
+        return !e;
     }
     int internet = p->internet;
     if (!p->threaded) {
@@ -412,7 +413,8 @@ static int operate(Http *p, u32 op, void *data, u32 size, u32 *n) {
     p->op = op;
     SetEvent(p->wake);
     leave();
-    return internet ? fail(997) : 1; // ERROR_IO_PENDING
+    SetLastError(internet ? 997 : 0); // ERROR_IO_PENDING
+    return !internet;
 }
 static int submit(Handle h, const u16 *headers, u32 n, const void *body, u32 size, u32 total, uintptr_t ctx,
                   u32 op) {

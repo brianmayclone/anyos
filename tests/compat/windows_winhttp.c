@@ -9,6 +9,7 @@ typedef uintptr_t H;
 API(void) ExitProcess(U);
 API(void) Sleep(U);
 API(U) GetLastError(void);
+API(void) SetLastError(U);
 API(U) GetTickCount(void);
 API(U) GetCurrentThreadId(void);
 API(H) CreateEventW(void *, int, int, const W *);
@@ -61,6 +62,12 @@ static void synchronous(void) {
     CHECK(2, WinHttpSetOption(session, 83, &value, 4));
     connection = WinHttpConnect(session, L"10.0.2.2", 8791, 0);
     CHECK(1, connection);
+    // Success clears the last error.
+    SetLastError(2);
+    H fresh = request(0, L"/");
+    CHECK(27, fresh && !GetLastError());
+    SetLastError(2);
+    CHECK(28, WinHttpSetOption(fresh, 83, &value, 4) && !GetLastError() && WinHttpCloseHandle(fresh));
     value = 7;
     CHECK(3, !WinHttpSetOption(session, 88, &value, 4) && GetLastError() == 87);
     H r = request(0, L"/moved");
