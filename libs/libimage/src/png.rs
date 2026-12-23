@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
 
-//! PNG decoder (non-interlaced RGB/RGBA/Grayscale and indexed-color PNGs).
+//! PNG decoder (RGB/RGBA/Grayscale and indexed-color PNGs, also interlaced).
 
 use crate::types::*;
 use crate::deflate;
@@ -40,6 +40,33 @@ fn raw_row_bytes(width: usize, bit_depth: u8, color_type: u8) -> Option<usize> {
     }
 }
 
+/// First column and row, and the distance to the next ones, of the seven
+/// smaller pictures of an interlaced file.
+const PASSES: [(usize, usize, usize, usize); 7] =
+    [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)];
+
+fn pass_size(width: usize, height: usize, (x, y, dx, dy): (usize, usize, usize, usize)) -> (usize, usize) {
+    (width.saturating_sub(x).div_ceil(dx), height.saturating_sub(y).div_ceil(dy))
+}
+
+/// Bytes of all rows with their filter bytes. `method` is the last byte of IHDR.
+fn filtered_size(width: usize, height: usize, bit_depth: u8, color_type: u8, method: u8) -> Option<usize> {
+    match method {
+        0 => (raw_row_bytes(width, bit_depth, color_type)? + 1).checked_mul(height),
+        1 => {
+            let mut total = 0usize;
+            for pass in PASSES {
+                let (w, h) = pass_size(width, height, pass);
+                if w > 0 {
+                    total = total.checked_add((raw_row_bytes(w, bit_depth, color_type)? + 1).checked_mul(h)?)?;
+                }
+            }
+            Some(total)
+        }
+        _ => None,
+    }
+}
+
 /// Probe a PNG file.
 pub fn probe(data: &[u8]) -> Option<ImageInfo> {
     if data.len() < 33 || data[0..8] != PNG_SIG {
@@ -60,7 +87,6 @@ pub fn probe(data: &[u8]) -> Option<ImageInfo> {
     if width == 0 || height == 0 || width > 16384 || height > 16384 {
         return None;
     }
-    let row_bytes = raw_row_bytes(width as usize, bit_depth, color_type)?;
     if color_type != CT_PALETTE && bpp(color_type) == 0 {
         return None;
     }
@@ -77,7 +103,7 @@ pub fn probe(data: &[u8]) -> Option<ImageInfo> {
     }
 
     // Scratch: 32K deflate window + decompressed scanlines + IDAT compressed data
-    let decompressed_size = (row_bytes + 1) * height as usize;
+    let decompressed_size = filtered_size(width as usize, height as usize, bit_depth, color_type, data[28])?;
     let scratch = 32768 + decompressed_size + idat_total.max(1024);
 
     Some(ImageInfo {
@@ -149,8 +175,9 @@ pub fn decode(data: &[u8], out: &mut [u32], scratch: &mut [u8]) -> i32 {
     }
 
     // We need scratch for: deflate window (32K) + decompressed data + row buffer
-    let scanline_size = row_bytes + 1; // +1 for filter byte
-    let decompressed_size = scanline_size * height;
+    let Some(decompressed_size) = filtered_size(width, height, bit_depth, color_type, data[28]) else {
+        return ERR_UNSUPPORTED;
+    };
     let needed = 32768 + decompressed_size + row_bytes;
     if scratch.len() < needed {
         return ERR_SCRATCH_TOO_SMALL;
@@ -217,8 +244,15 @@ pub fn decode(data: &[u8], out: &mut [u32], scratch: &mut [u8]) -> i32 {
         return ERR_INVALID_DATA;
     }
     let decompressed_len = decompressed_len as usize;
-    if decompressed_len < scanline_size * height {
+    if decompressed_len < decompressed_size {
         return ERR_INVALID_DATA;
+    }
+
+    if data[28] == 1 {
+        let decomp = unsafe {
+            core::slice::from_raw_parts_mut(scratch_ptr.add(decomp_area_start), decompressed_len)
+        };
+        return reconstruct_interlaced(decomp, width, height, bit_depth, color_type, &palette[..palette_len], out);
     }
 
     if color_type == CT_PALETTE {
@@ -233,6 +267,72 @@ pub fn decode(data: &[u8], out: &mut [u32], scratch: &mut [u8]) -> i32 {
         core::slice::from_raw_parts(scratch_ptr.add(decomp_area_start) as *const u8, decompressed_len)
     };
     reconstruct_and_convert(decomp, width, height, color_type, out)
+}
+
+/// The seven pictures of an interlaced file, each with its own rows and filters.
+fn reconstruct_interlaced(
+    mut data: &mut [u8],
+    width: usize,
+    height: usize,
+    bit_depth: u8,
+    color_type: u8,
+    palette: &[u32],
+    out: &mut [u32],
+) -> i32 {
+    let step = bpp(color_type).max(1);
+    for pass in PASSES {
+        let (w, h) = pass_size(width, height, pass);
+        let Some(row_bytes) = raw_row_bytes(w, bit_depth, color_type) else {
+            return ERR_UNSUPPORTED;
+        };
+        if w == 0 || h == 0 {
+            continue;
+        }
+        let size = row_bytes + 1;
+        let (rows, rest) = data.split_at_mut(size * h);
+        data = rest;
+        for y in 0..h {
+            let (before, row) = rows.split_at_mut(y * size);
+            let above = if y > 0 { &before[(y - 1) * size + 1..] } else { &[][..] };
+            let (filter, row) = (row[0], &mut row[1..size]);
+            for i in 0..row_bytes {
+                let up = above.get(i).copied().unwrap_or(0);
+                let (left, corner) = if i >= step {
+                    (row[i - step], above.get(i - step).copied().unwrap_or(0))
+                } else {
+                    (0, 0)
+                };
+                row[i] = row[i].wrapping_add(match filter {
+                    0 => 0,
+                    1 => left,
+                    2 => up,
+                    3 => ((left as u16 + up as u16) / 2) as u8,
+                    4 => paeth(left, up, corner),
+                    _ => return ERR_INVALID_DATA,
+                });
+            }
+            let line = &mut out[(pass.1 + y * pass.3) * width..][..width];
+            for x in 0..w {
+                let p = &row[if color_type == CT_PALETTE { 0 } else { x * step }..];
+                let argb = |a: u8, r: u8, g: u8, b: u8| u32::from_be_bytes([a, r, g, b]);
+                line[pass.0 + x * pass.2] = match color_type {
+                    CT_GRAY => argb(255, p[0], p[0], p[0]),
+                    CT_GRAY_ALPHA => argb(p[1], p[0], p[0], p[0]),
+                    CT_RGB => argb(255, p[0], p[1], p[2]),
+                    CT_RGBA => argb(p[3], p[0], p[1], p[2]),
+                    _ => {
+                        let bits = bit_depth as usize;
+                        let index = p[x * bits / 8] as usize >> (8 - bits - x * bits % 8) & ((1 << bits) - 1);
+                        match palette.get(index) {
+                            Some(&color) => color,
+                            None => return ERR_INVALID_DATA,
+                        }
+                    }
+                };
+            }
+        }
+    }
+    ERR_OK
 }
 
 fn reconstruct_indexed(
