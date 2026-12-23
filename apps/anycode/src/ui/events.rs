@@ -851,19 +851,7 @@ pub fn wire_ai_panel() {
 // ── Extensions panel ───────────────────────────────────────────
 
 pub fn wire_extensions_panel() {
-    app().extensions_panel.btn_refresh.on_click(|_| {
-        let s = app();
-        s.plugin_mgr.scan_and_load();
-        s.extensions_panel.update(&s.plugin_mgr);
-    });
-
-    app().extensions_panel.tree.on_selection_changed(|e| {
-        let s = app();
-        if let Some(name) = s.extensions_panel.plugin_name_for_node(e.index) {
-            let name_owned = String::from(name);
-            s.extensions_panel.show_detail(&s.plugin_mgr, &name_owned);
-        }
-    });
+    app().extensions_panel.wire();
 }
 
 // ── Problems panel ─────────────────────────────────────────────
@@ -1024,12 +1012,7 @@ pub fn wire_editor() {
         let s = app();
         let idx = e.index as usize;
         if idx < s.file_mgr.count() {
-            s.file_mgr.set_active(idx);
-            assist::hide_offer();
-            s.editor_view.set_active(idx);
-            assist::attend(idx);
-            commands::update_status();
-            commands::refresh_symbols();
+            commands::activate_tab(idx);
         }
     });
 
@@ -1212,7 +1195,15 @@ pub fn wire_command_palette() {
 }
 
 fn execute_palette_command(cmd_id: u32) {
+    use crate::logic::extensions;
     match cmd_id {
+        crate::ui::command_palette::EXTENSIONS.. => {
+            extensions::run((cmd_id - crate::ui::command_palette::EXTENSIONS) as usize)
+        }
+        201 => extensions::open_settings(),
+        202 => extensions::choose_log(),
+        203 => extensions::install_file(),
+        204 => assist::restart_extensions(),
         100 => commands::new_file(),
         99 => commands::new_text_file(),
         101 => commands::open_folder(),

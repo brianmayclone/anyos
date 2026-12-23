@@ -24,9 +24,8 @@ pub struct Config {
     pub inspector_visible: bool,
     // Path settings (auto-discovered on first launch)
     pub syntax_dir: String,
-    pub plugin_dir: String,
-    pub system_plugin_dir: String,
-    pub user_plugin_dir: String,
+    /// Set for all users: false forbids to install extensions.
+    pub allow_extensions: bool,
     pub temp_dir: String,
     pub crust_path: String,
     pub ccargo_path: String,
@@ -43,6 +42,8 @@ pub struct Config {
     pub node_auto_install_on_open: bool,
     pub last_project: String,
     pub recent_projects: Vec<String>,
+    /// Folders whose programs extensions may run.
+    pub trusted_projects: Vec<String>,
     pub session_project: String,
     pub session_files: Vec<String>,
     pub session_active_file: String,
@@ -72,14 +73,6 @@ const ANYCODE_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
 const ANYCODE_SCHEMA: ServiceSchema<'static> = ServiceSchema::new("anycode", &ANYCODE_MANIFEST);
 
 const ANYCODE_SYSTEM_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
-    default_string(
-        "config/system_plugin_dir",
-        "/System/Library/anycode/plugins",
-    ),
-    default_string(
-        "config/user_plugin_dir",
-        "/Users/Shared/Library/anycode/plugins",
-    ),
     default_string("config/allowed_ai_providers", "openai"),
     default_bool("config/allow_user_plugins", true),
 ];
@@ -195,9 +188,7 @@ impl Config {
             inspector_visible: json_bool(&val, "inspector_visible", defaults.inspector_visible),
             // Always derive syntax_dir from current bundle (path changes between installs)
             syntax_dir: defaults.syntax_dir,
-            plugin_dir: json_str(&val, "plugin_dir", &defaults.plugin_dir),
-            system_plugin_dir: json_str(&val, "system_plugin_dir", &defaults.system_plugin_dir),
-            user_plugin_dir: json_str(&val, "user_plugin_dir", &defaults.user_plugin_dir),
+            allow_extensions: true,
             temp_dir: json_str(&val, "temp_dir", &defaults.temp_dir),
             crust_path: json_str(&val, "crust_path", ""),
             ccargo_path: json_str(&val, "ccargo_path", ""),
@@ -217,6 +208,7 @@ impl Config {
             ),
             last_project: json_str(&val, "last_project", ""),
             recent_projects: json_str_array(&val, "recent_projects"),
+            trusted_projects: json_str_array(&val, "trusted_projects"),
             session_project: json_str(&val, "session_project", ""),
             session_files: json_str_array(&val, "session_files"),
             session_active_file: json_str(&val, "session_active_file", ""),
@@ -293,15 +285,6 @@ impl Config {
         );
         obj.set("inspector_visible", Value::Bool(self.inspector_visible));
         obj.set("syntax_dir", Value::String(self.syntax_dir.clone()));
-        obj.set("plugin_dir", Value::String(self.plugin_dir.clone()));
-        obj.set(
-            "system_plugin_dir",
-            Value::String(self.system_plugin_dir.clone()),
-        );
-        obj.set(
-            "user_plugin_dir",
-            Value::String(self.user_plugin_dir.clone()),
-        );
         obj.set("temp_dir", Value::String(self.temp_dir.clone()));
         obj.set("crust_path", Value::String(self.crust_path.clone()));
         obj.set("ccargo_path", Value::String(self.ccargo_path.clone()));
@@ -320,6 +303,7 @@ impl Config {
         );
         obj.set("last_project", Value::String(self.last_project.clone()));
         obj.set("recent_projects", json_string_array(&self.recent_projects));
+        obj.set("trusted_projects", json_string_array(&self.trusted_projects));
         obj.set(
             "session_project",
             Value::String(self.session_project.clone()),
@@ -382,11 +366,7 @@ impl Config {
             inspector_width: 30,
             inspector_visible: false,
             syntax_dir,
-            plugin_dir: String::from(
-                "/System/Library/anycode/plugins|/Users/Shared/Library/anycode/plugins",
-            ),
-            system_plugin_dir: String::from("/System/Library/anycode/plugins"),
-            user_plugin_dir: String::from("/Users/Shared/Library/anycode/plugins"),
+            allow_extensions: true,
             temp_dir: String::from("/tmp"),
             crust_path: String::new(),
             ccargo_path: String::new(),
@@ -402,6 +382,7 @@ impl Config {
             node_auto_install_on_open: true,
             last_project: String::new(),
             recent_projects: Vec::new(),
+            trusted_projects: Vec::new(),
             session_project: String::new(),
             session_files: Vec::new(),
             session_active_file: String::new(),
@@ -414,11 +395,8 @@ impl Config {
     }
 
     fn apply_scoped_confd(&mut self) {
-        if let Some(dir) = ANYCODE_SYSTEM_SCHEMA.read_string("config/system_plugin_dir") {
-            self.system_plugin_dir = dir;
-        }
-        if let Some(dir) = ANYCODE_SYSTEM_SCHEMA.read_string("config/user_plugin_dir") {
-            self.user_plugin_dir = dir;
+        if let Some(allowed) = ANYCODE_SYSTEM_SCHEMA.read_bool("config/allow_user_plugins") {
+            self.allow_extensions = allowed;
         }
         if let Some(v) = ANYCODE_RUST_SCHEMA.read_bool("config/check_on_save") {
             self.rust_check_on_save = v;
@@ -453,7 +431,6 @@ impl Config {
         if let Some(v) = ANYCODE_LAYOUT_SCHEMA.read_bool("config/inspector_visible") {
             self.inspector_visible = v;
         }
-        self.plugin_dir = format!("{}|{}", self.system_plugin_dir, self.user_plugin_dir);
     }
 
     fn layout_json(&self) -> String {

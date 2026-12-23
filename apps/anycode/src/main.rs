@@ -26,7 +26,7 @@ use libanyui_client as anyui;
 
 use crate::logic::{
     ai, build, config, diagnostic_pipeline, diagnostics,
-    file_manager, git, plugin, project, solution, symbol_index, tasks,
+    file_manager, git, project, solution, symbol_index, tasks,
 };
 use crate::ui::{
     activity_bar, ai_panel, command_palette, editor_view, events, extensions_panel, git_panel,
@@ -53,7 +53,6 @@ fn main() {
 
     // ── Configuration ──
     let config = config::Config::load();
-    let plugin_mgr = plugin::load_plugins(&config.plugin_dir);
 
     // ── Detect project from command-line args ──
     let mut args_buf = [0u8; 256];
@@ -72,13 +71,12 @@ fn main() {
     };
 
     // ── Build UI, init state, wire events, run ──
-    build_and_run(config, plugin_mgr, open_folder, open_file);
+    build_and_run(config, open_folder, open_file);
 }
 
 /// Build the full UI, initialize state, wire events, and run.
 fn build_and_run(
     config: config::Config,
-    plugin_mgr: plugin::PluginManager,
     open_folder: Option<String>,
     open_file: Option<String>,
 ) {
@@ -267,7 +265,7 @@ fn build_and_run(
             machine_panel,
             performance_panel,
             profiling: None,
-            plugin_mgr,
+            extensions: Default::default(),
             ai_client: ai::AiClient::new(),
             build_process: None,
             run_after_build: None,
@@ -459,11 +457,23 @@ fn build_and_run(
     events::wire_keyboard(&win);
     events::wire_menu(&menu);
     events::wire_toolbar(&app().toolbar);
-    win.on_resize(|_| app().fit_workspace());
+    win.on_resize(|_| {
+        let s = app();
+        s.fit_workspace();
+        if s.sidebar_view == 6 {
+            s.extensions_panel.fit();
+        }
+    });
     win.on_close_request(|_| logic::commands::quit());
     app()
         .sidebar_split
-        .on_split_changed(|e| app().config.sidebar_width = e.value.clamp(18, 40));
+        .on_split_changed(|e| {
+            let s = app();
+            s.config.sidebar_width = e.value.clamp(18, 40);
+            if s.sidebar_view == 6 {
+                s.extensions_panel.fit();
+            }
+        });
     app().workbench_split.on_split_changed(|e| {
         if e.value < 100 {
             app().config.inspector_width = 100 - e.value;
@@ -507,8 +517,6 @@ fn build_and_run(
             s.run_panel.show_no_project();
             logic::commands::refresh_run_config_selector();
         }
-
-        s.extensions_panel.update(&s.plugin_mgr);
 
         if let Some(ref proj) = s.current_project {
             s.status.set_project_type(&proj.display_context());

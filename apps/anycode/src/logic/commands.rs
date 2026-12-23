@@ -231,6 +231,15 @@ pub fn new_text_file() {
     update_status();
 }
 
+/// Opens a text that is no file yet.
+pub fn show_text(text: &str) {
+    new_text_file();
+    let s = app();
+    if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+        editor.set_text(text);
+    }
+}
+
 pub fn open_manifest() {
     if let Some(file) = libanyui_client::FileDialog::open_file() {
         if super::workspace::manifest(path::basename(&file)) && path::exists(&file) {
@@ -2715,7 +2724,22 @@ pub fn open_active_file_to_side() {
     }
 }
 
+/// Shows an open file and everything that belongs to it.
+pub fn activate_tab(index: usize) {
+    let s = app();
+    s.file_mgr.set_active(index);
+    super::assist::hide_offer();
+    s.editor_view.set_active(index);
+    super::assist::attend(index);
+    update_status();
+    refresh_symbols();
+}
+
 pub fn close_tab(index: usize) {
+    if app().file_mgr.files.get(index).is_some_and(|f| f.modified) {
+        // The user sees what the question is about.
+        activate_tab(index);
+    }
     crate::ui::unsaved_dialog::before(Some(index), move || close_confirmed(index));
 }
 
@@ -2827,6 +2851,18 @@ fn save_all_files(s: &mut AppState) {
             save_index(s, i);
         }
     }
+}
+
+/// Saves an open file. False if that did not work.
+pub fn save_path(file: &str) -> bool {
+    let s = app();
+    let Some(index) = s.file_mgr.find_open(file) else {
+        return false;
+    };
+    save_index(s, index);
+    s.editor_view
+        .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+    s.file_mgr.files.get(index).is_some_and(|f| !f.modified)
 }
 
 fn save_index(s: &mut AppState, index: usize) {
@@ -4047,4 +4083,7 @@ pub fn switch_sidebar_view(index: u32) {
         libanyui_client::Control::from_id(panel_id).set_visible(i as u32 == index);
     }
     s.activity_bar.set_active(index);
+    if index == 6 {
+        super::extensions::show();
+    }
 }

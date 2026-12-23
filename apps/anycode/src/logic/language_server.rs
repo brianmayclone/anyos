@@ -18,6 +18,8 @@ pub enum Kind {
     Clangd,
     RustAnalyzer,
     Python,
+    /// The host of all extensions. It looks at every kind of file.
+    Extensions,
 }
 
 impl Kind {
@@ -35,6 +37,7 @@ impl Kind {
             Self::Clangd => "clangd",
             Self::RustAnalyzer => "rust-analyzer",
             Self::Python => "pylsp",
+            Self::Extensions => "Extensions",
         }
     }
 
@@ -54,7 +57,13 @@ impl Kind {
                     )
                 }),
             Self::Python => exists("/usr/bin/pylsp").then(|| String::from("/usr/bin/pylsp")),
+            Self::Extensions => super::extensions::host(),
         }
+    }
+
+    /// Whether the server wants to know this file.
+    pub fn reads(self, file: &str) -> bool {
+        self == Self::Extensions || Self::for_file(file) == Some(self)
     }
 }
 
@@ -103,6 +112,9 @@ fn rust_options(root: &str, allowed: bool) -> Value {
 /// would then miss the others. The sources are listed for it. This runs
 /// nothing from the project.
 fn options(kind: Kind, root: &str, allowed: bool) -> Value {
+    if kind == Kind::Extensions {
+        return super::extensions::options(allowed);
+    }
     if kind == Kind::RustAnalyzer {
         return rust_options(root, allowed);
     }
@@ -187,7 +199,10 @@ impl Server {
         if directory.contains(' ') || !path::exists("/System/bin/lxe") {
             return None;
         }
-        let command = kind.command()?;
+        let mut command = kind.command()?;
+        if kind == Kind::Extensions {
+            command = format!("{command} {directory}");
+        }
         let tool = LinuxTool::start(
             kind.name(),
             &format!("run --user /usr/bin/env -C {directory} {command}"),
@@ -198,6 +213,7 @@ impl Server {
             language_id,
             options(kind, root, allowed),
         );
+        let client = if kind == Kind::Extensions { client.open() } else { client };
         Some(Self { kind, client, tool })
     }
 
@@ -237,23 +253,45 @@ pub struct Servers {
 }
 
 impl Servers {
-    /// The server for a file, once it can answer.
+    /// The server for a file, once it can answer. Extensions stand in where
+    /// no language server looks after the file.
     pub fn ready(&mut self, file: &str) -> Option<&mut Server> {
-        let kind = Kind::for_file(file)?;
-        self.running
-            .iter_mut()
-            .find(|s| s.kind == kind && s.client.is_open(file))
+        let own = Kind::for_file(file);
+        let known = |s: &Server| s.client.is_open(file);
+        let index = self
+            .running
+            .iter()
+            .position(|s| Some(s.kind) == own && known(s))
+            .or_else(|| self.running.iter().position(|s| s.kind == Kind::Extensions && known(s)))?;
+        self.running.get_mut(index)
+    }
+
+    pub fn of(&mut self, kind: Kind) -> Option<&mut Server> {
+        self.running.iter_mut().find(|s| s.kind == kind)
     }
 
     pub fn first(&mut self) -> Option<&mut Server> {
         self.running.iter_mut().find(|s| s.client.ready())
     }
 
+    /// Starts the host when there are extensions.
+    pub fn ensure_extensions(&mut self, root: &str) -> bool {
+        self.start(root, Kind::Extensions)
+    }
+
+    pub fn end(&mut self, kind: Kind) {
+        if let Some(i) = self.running.iter().position(|s| s.kind == kind) {
+            self.running.remove(i).close();
+        }
+        self.crashes.retain(|c| c.0 != kind);
+    }
+
     /// Starts what the file needs. False when no server can be used for it.
     pub fn ensure(&mut self, root: &str, file: &str) -> bool {
-        let Some(kind) = Kind::for_file(file) else {
-            return false;
-        };
+        Kind::for_file(file).is_some_and(|kind| self.start(root, kind))
+    }
+
+    fn start(&mut self, root: &str, kind: Kind) -> bool {
         if self.root != root {
             self.stop();
             self.root = String::from(root);
@@ -268,7 +306,9 @@ impl Servers {
         {
             return false;
         }
-        match Server::start(kind, root, self.allowed.iter().any(|r| r == root)) {
+        let allowed = self.allowed.iter().any(|r| r == root)
+            || kind == Kind::Extensions && super::extensions::trusted(root);
+        match Server::start(kind, root, allowed) {
             Some(server) => {
                 self.running.push(server);
                 true
@@ -283,6 +323,10 @@ impl Servers {
             return false;
         }
         self.allowed.push(String::from(root));
+        if let Some(host) = self.of(Kind::Extensions) {
+            host.client.tell("anycode/trusted", lsp::object(&[]));
+            host.flush();
+        }
         let running = self.running.iter().position(|s| s.kind == Kind::RustAnalyzer);
         if let Some(i) = running {
             self.running.remove(i).close();

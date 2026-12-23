@@ -5,6 +5,15 @@ use ui::Widget;
 
 /// `title` is the question, `detail` what happens, `accept` the button.
 pub fn show(window: &str, title: &str, detail: &str, accept: &str, done: impl Fn() + 'static) {
+    open(window, title, detail, accept, ui::theme::colors().destructive, done);
+}
+
+/// The same for something that is not lost but gained.
+pub fn ask(window: &str, title: &str, detail: &str, accept: &str, done: impl Fn() + 'static) {
+    open(window, title, detail, accept, ui::theme::colors().accent, done);
+}
+
+fn open(window: &str, title: &str, detail: &str, accept: &str, color: u32, done: impl Fn() + 'static) {
     let tc = ui::theme::colors();
     let win = ui::Window::new(window, -1, -1, 428, 148);
     win.set_modal(&crate::app().main_window());
@@ -33,7 +42,7 @@ pub fn show(window: &str, title: &str, detail: &str, accept: &str, done: impl Fn
         button
     };
     let cancel = button(t("Cancel"), 190, tc.control_bg);
-    let accept = button(accept, 304, tc.destructive);
+    let accept = button(accept, 304, color);
     cancel.on_click(move |_| ui::Window::from_id(id).destroy());
     win.on_key_down(move |e| {
         if e.keycode == ui::KEY_ESCAPE {

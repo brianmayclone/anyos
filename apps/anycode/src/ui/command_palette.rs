@@ -3,6 +3,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use libanyui_client as ui;
 
+/// Numbers from here on belong to extensions.
+pub const EXTENSIONS: u32 = 10_000;
+
 /// A command in the palette.
 #[derive(Clone)]
 pub struct PaletteCommand {
@@ -204,6 +207,10 @@ impl CommandPalette {
             (136, "Previous Problem", "Analyze", "Shift+F8"),
             (160, "Preferences: Open Settings", "Settings", "Ctrl+,"),
             (161, "Preferences: AI Settings", "Settings", ""),
+            (201, "Extensions: Settings", "Extensions", ""),
+            (202, "Extensions: Show Output...", "Extensions", ""),
+            (203, "Extensions: Install from File...", "Extensions", ""),
+            (204, "Extensions: Restart", "Extensions", ""),
             (199, "About anyOS Code", "Help", ""),
         ];
 
@@ -213,6 +220,19 @@ impl CommandPalette {
                 label: String::from(label),
                 category: String::from(category),
                 shortcut: String::from(shortcut),
+            });
+        }
+    }
+
+    /// Commands of extensions follow our own. The number is their index.
+    pub fn set_extension_commands(&mut self, commands: Vec<(String, String)>) {
+        self.commands.retain(|c| c.id < EXTENSIONS);
+        for (i, (label, category)) in commands.into_iter().enumerate() {
+            self.commands.push(PaletteCommand {
+                id: EXTENSIONS + i as u32,
+                label,
+                category,
+                shortcut: String::new(),
             });
         }
     }

@@ -225,6 +225,8 @@ impl OutputPanel {
 
     /// Clear all output.
     pub fn clear(&self) {
+        // Whoever clears it wants to write. The log of an extension is over.
+        crate::app().extensions.shown.clear();
         self.output_area.clear();
     }
 

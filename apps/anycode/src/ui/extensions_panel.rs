@@ -1,23 +1,41 @@
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
+//! Finds, installs and removes extensions.
+use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
+use anyos_std::i18n::{t, tf};
+use core::cell::Cell;
 use libanyui_client as ui;
+use ui::Widget;
 
-use crate::logic::plugin::{PluginCapability, PluginManager, PluginState};
+use super::notice::{fitted, wrap};
+use crate::logic::extensions::{self, Entry};
+use crate::logic::workloads;
 
-const STYLE_BOLD: u32 = 1;
+const CARD: u32 = 86;
+/// Room for the picture on the left and the scrollbar on the right.
+const LEFT: i32 = 56;
+const RIGHT: i32 = 14;
 
-// ════════════════════════════════════════════════════════════════
-//  Extensions panel — browse and manage plugins
-// ════════════════════════════════════════════════════════════════
+struct Card {
+    id: String,
+    installed: bool,
+    state: ui::Label,
+    button: ui::Button,
+    more: ui::PlainButton,
+}
 
 pub struct ExtensionsPanel {
     pub panel: ui::View,
-    pub search_field: ui::TextField,
-    pub tree: ui::TreeView,
-    pub btn_refresh: ui::Button,
-    pub detail_label: ui::Label,
-    plugin_names: Vec<String>,
+    header: ui::View,
+    search: ui::SearchField,
+    btn_file: ui::PlainButton,
+    btn_settings: ui::PlainButton,
+    trust: ui::View,
+    trust_text: ui::Label,
+    btn_trust: ui::Button,
+    list: ui::ScrollView,
+    cards: Vec<Card>,
+    width: Cell<u32>,
+    /// Decoded pictures by file, None for those that cannot be shown.
+    pictures: BTreeMap<String, Option<ui::Icon>>,
 }
 
 impl ExtensionsPanel {
@@ -27,199 +45,318 @@ impl ExtensionsPanel {
         panel.set_dock(ui::DOCK_FILL);
         panel.set_color(tc.sidebar_bg);
 
-        let t = anyos_std::i18n::t;
-
-        // Header
-        let header = ui::Label::new(t("EXTENSIONS"));
+        let header = ui::View::new();
         header.set_dock(ui::DOCK_TOP);
-        header.set_size(200, 20);
-        header.set_font_size(11);
-        header.set_text_color(tc.text_secondary);
-        header.set_margin(8, 6, 0, 2);
+        header.set_size(200, 32);
+        header.set_color(tc.sidebar_bg);
         panel.add(&header);
+        let tool = |icon: &str, tip: &str| {
+            let button = ui::PlainButton::new("");
+            button.set_dock(ui::DOCK_RIGHT);
+            button.set_size(28, 28);
+            button.set_margin(0, 2, 4, 2);
+            button.set_system_icon(icon, ui::IconType::Outline, tc.text_secondary, 16);
+            button.set_tooltip(tip);
+            header.add(&button);
+            button
+        };
+        let btn_settings = tool("settings", t("Extension Settings"));
+        let btn_file = tool("file-import", t("Install from File..."));
+        let title = ui::Label::new(t("EXTENSIONS"));
+        title.set_position(12, 9);
+        title.set_size(120, 16);
+        title.set_font_size(11);
+        title.set_text_color(tc.text_secondary);
+        header.add(&title);
 
-        // Search field
-        let search_field = ui::TextField::new();
-        search_field.set_dock(ui::DOCK_TOP);
-        search_field.set_size(200, 28);
-        search_field.set_margin(4, 2, 4, 2);
-        search_field.set_placeholder(t("Search extensions..."));
-        search_field.set_font_size(12);
-        search_field.set_color(tc.control_bg);
-        search_field.set_text_color(tc.text);
-        panel.add(&search_field);
+        let search = ui::SearchField::new();
+        search.set_dock(ui::DOCK_TOP);
+        search.set_size(200, 30);
+        search.set_margin(10, 2, 10, 6);
+        search.set_placeholder(t("Search extensions..."));
+        panel.add(&search);
 
-        // Refresh button
-        let btn_bar = ui::FlowPanel::new();
-        btn_bar.set_dock(ui::DOCK_TOP);
-        btn_bar.set_size(200, 30);
-        btn_bar.set_color(tc.sidebar_bg);
-        panel.add(&btn_bar);
+        let trust = ui::View::new();
+        trust.set_dock(ui::DOCK_TOP);
+        trust.set_size(200, 40);
+        trust.set_color(tc.sidebar_bg);
+        trust.set_visible(false);
+        panel.add(&trust);
+        let btn_trust = ui::Button::new(t("Trust"));
+        btn_trust.set_dock(ui::DOCK_RIGHT);
+        btn_trust.set_size(84, 26);
+        btn_trust.set_margin(4, 6, 10, 8);
+        btn_trust.set_font_size(12);
+        btn_trust.set_color(tc.accent);
+        btn_trust.set_tooltip(t("Some extensions run programs of the project. They start when you trust it."));
+        trust.add(&btn_trust);
+        let trust_text = ui::Label::new("");
+        trust_text.set_position(12, 12);
+        trust_text.set_size(100, 18);
+        trust_text.set_font_size(12);
+        trust_text.set_text_color(tc.text_secondary);
+        trust.add(&trust_text);
 
-        let btn_refresh = ui::Button::new(t("Refresh"));
-        btn_refresh.set_size(65, 24);
-        btn_bar.add(&btn_refresh);
-
-        // Tree view for installed extensions
-        let tree = ui::TreeView::new(200, 250);
-        tree.set_dock(ui::DOCK_FILL);
-        tree.set_indent_width(16);
-        tree.set_row_height(24);
-        panel.add(&tree);
-
-        // Detail label at bottom
-        let detail_label = ui::Label::new("");
-        detail_label.set_dock(ui::DOCK_BOTTOM);
-        detail_label.set_size(200, 40);
-        detail_label.set_font_size(11);
-        detail_label.set_text_color(tc.text_secondary);
-        detail_label.set_margin(8, 4, 0, 4);
-        panel.add(&detail_label);
+        let list = ui::ScrollView::new();
+        list.set_dock(ui::DOCK_FILL);
+        list.set_color(tc.sidebar_bg);
+        panel.add(&list);
 
         Self {
             panel,
-            search_field,
-            tree,
-            btn_refresh,
-            detail_label,
-            plugin_names: Vec::new(),
+            header,
+            search,
+            btn_file,
+            btn_settings,
+            trust,
+            trust_text,
+            btn_trust,
+            list,
+            cards: Vec::new(),
+            width: Cell::new(0),
+            pictures: BTreeMap::new(),
         }
     }
 
-    /// Update the extension list from the plugin manager.
-    pub fn update(&mut self, plugin_mgr: &PluginManager) {
+    pub fn wire(&self) {
+        self.search.on_text_changed(|e| {
+            let mut buf = [0u8; 256];
+            let n = ui::Control::from_id(e.id).get_text(&mut buf) as usize;
+            extensions::typed(core::str::from_utf8(&buf[..n.min(buf.len())]).unwrap_or(""));
+        });
+        self.btn_file.on_click(|_| extensions::install_file());
+        self.btn_settings.on_click(|_| extensions::open_settings());
+        self.btn_trust.on_click(|_| extensions::trust());
+    }
+
+    pub fn search(&self, words: &str) {
+        self.search.set_text(words);
+        extensions::typed(words);
+    }
+
+    /// Texts are cut to the width of the view.
+    pub fn fit(&mut self) {
+        if self.panel.get_size().0 != self.width.get() {
+            self.update();
+        }
+    }
+
+    /// Shows the lists again.
+    pub fn update(&mut self) {
+        let width = self.panel.get_size().0;
+        self.width.set(width);
+        let scroll = self.list.scroll_offsets();
+        self.list.clear();
+        self.cards.clear();
+        let ready = extensions::available();
+        self.search.set_visible(ready);
+        self.btn_file.set_visible(ready);
+        self.btn_settings.set_visible(ready);
+        self.header.set_visible(true);
+        if ready {
+            self.fill(width);
+        } else {
+            self.offer(width);
+        }
+        self.list.set_scroll_offsets(scroll.0, scroll.1);
+        self.refresh();
+    }
+
+    /// The environment is missing. One button leads to its installation.
+    fn offer(&self, width: u32) {
         let tc = ui::theme::colors();
-        self.tree.clear();
-        self.plugin_names.clear();
-
-        if plugin_mgr.plugins.is_empty() {
-            let t = anyos_std::i18n::t;
-            let node = self.tree.add_root(t("No extensions installed"));
-            self.tree.set_node_text_color(node, tc.text_secondary);
-            self.plugin_names.push(String::new());
-
-            let hint = self.tree.add_root(t("Place plugins in:"));
-            self.tree.set_node_text_color(hint, tc.text_secondary);
-            self.plugin_names.push(String::new());
-
-            let path_node = self.tree.add_root(&plugin_mgr.plugin_dir);
-            self.tree.set_node_text_color(path_node, tc.text_secondary);
-            self.plugin_names.push(String::new());
-            return;
+        let middle = |w: u32| (width.saturating_sub(w) / 2) as i32;
+        if let Some(icon) = ui::Icon::system("puzzle", ui::IconType::Outline, tc.accent, 40) {
+            let image = icon.into_image_view(40, 40);
+            image.set_position(middle(40), 36);
+            self.list.add(&image);
         }
+        let mut y = 92;
+        let mut line = |text: &str, size: u16, color: u32| {
+            let w = ui::measure_text(text, 0, size).0;
+            let label = ui::Label::new(text);
+            label.set_position(middle(w), y);
+            label.set_size(w + 4, 20);
+            label.set_font_size(size as u32);
+            label.set_text_color(color);
+            self.list.add(&label);
+            y += 20;
+        };
+        line(t("Add what you need"), 15, tc.text);
+        let text = t("Extensions bring languages, formatters and checks. They run in the Linux environment.");
+        for part in wrap(text, width.saturating_sub(32), 12, 6) {
+            line(&part, 12, tc.text_secondary);
+        }
+        let button = ui::Button::new(t("Set Up..."));
+        button.set_size(120, 32);
+        button.set_position(middle(120), y + 14);
+        button.set_color(tc.accent);
+        button.on_click(|_| super::workloads_dialog::offer(workloads::EXTENSIONS));
+        self.list.add(&button);
+    }
 
-        // Installed section
-        let t = anyos_std::i18n::t;
-        let installed_label = format!("{} ({})", t("Installed"), plugin_mgr.count());
-        let installed_node = self.tree.add_root(&installed_label);
-        self.tree.set_node_style(installed_node, STYLE_BOLD);
-        self.tree.set_node_text_color(installed_node, tc.text);
-        self.plugin_names.push(String::new());
-        self.tree.set_expanded(installed_node, true);
-
-        for plugin in &plugin_mgr.plugins {
-            let state_badge = match plugin.state {
-                PluginState::Active => "\u{2713}",    // ✓
-                PluginState::Installed => "\u{2713}", // ✓
-                PluginState::Disabled => "\u{2717}",  // ✗
-                PluginState::Error => "\u{2716}",     // ✖
-            };
-
-            let caps = format_capabilities(&plugin.capabilities);
-            let label = format!(
-                "{} {} v{}",
-                state_badge, plugin.display_name, plugin.version
-            );
-            let node = self.tree.add_child(installed_node, &label);
-
-            let color = match plugin.state {
-                PluginState::Active | PluginState::Installed => tc.success,
-                PluginState::Disabled => tc.text_secondary,
-                PluginState::Error => tc.destructive,
-            };
-            self.tree.set_node_text_color(node, color);
-            self.plugin_names.push(plugin.name.clone());
-
-            // Add capability sub-items
-            if !caps.is_empty() {
-                let cap_node = self.tree.add_child(node, &format!("  {}", caps));
-                self.tree.set_node_text_color(cap_node, tc.text_secondary);
-                self.plugin_names.push(String::new());
+    fn fill(&mut self, width: u32) {
+        let state = &crate::app().extensions;
+        if !state.note.is_empty() {
+            let lines = wrap(&state.note, width.saturating_sub(32), 12, 4);
+            self.text(&lines, ui::theme::colors().warning);
+        }
+        let words = state.query.as_str();
+        if words.is_empty() && !state.installed.is_empty() {
+            self.section(&tf("Installed ({})", &[&state.installed.len()]));
+            for entry in &state.installed {
+                self.card(entry, true, width);
             }
+        }
+        let known = |e: &Entry| state.installed.iter().any(|i| i.id.eq_ignore_ascii_case(&e.id));
+        let found: Vec<&Entry> = state.found.iter().filter(|e| !words.is_empty() || !known(e)).collect();
+        if !found.is_empty() {
+            self.section(t(if words.is_empty() { "Popular" } else { "Results" }));
+        } else if !words.is_empty() && !extensions::searching() {
+            self.text(&[String::from(t("Nothing found"))], ui::theme::colors().text_secondary);
+        }
+        for entry in found {
+            self.card(entry, known(entry), width);
+        }
+    }
 
-            // Show file extensions
-            if !plugin.extensions.is_empty() {
-                let exts = plugin
-                    .extensions
-                    .iter()
-                    .map(|e| format!(".{}", e))
-                    .collect::<Vec<_>>();
-                let mut ext_str = String::from("  Files: ");
-                for (i, e) in exts.iter().enumerate() {
-                    if i > 0 {
-                        ext_str.push_str(", ");
-                    }
-                    ext_str.push_str(e);
+    fn text(&self, lines: &[String], color: u32) {
+        let area = ui::View::new();
+        area.set_dock(ui::DOCK_TOP);
+        area.set_size(200, lines.len() as u32 * 18 + 16);
+        area.set_color(ui::theme::colors().sidebar_bg);
+        for (i, line) in lines.iter().enumerate() {
+            let label = ui::Label::new(line);
+            label.set_position(12, 8 + i as i32 * 18);
+            label.set_size(200, 18);
+            label.set_font_size(12);
+            label.set_text_color(color);
+            area.add(&label);
+        }
+        self.list.add(&area);
+    }
+
+    fn section(&self, title: &str) {
+        let label = ui::Label::new(title);
+        label.set_dock(ui::DOCK_TOP);
+        label.set_size(200, 18);
+        label.set_margin(12, 8, 0, 2);
+        label.set_font_size(12);
+        label.set_text_color(ui::theme::colors().text_secondary);
+        self.list.add(&label);
+    }
+
+    fn card(&mut self, entry: &Entry, installed: bool, width: u32) {
+        let tc = ui::theme::colors();
+        let row = ui::View::new();
+        row.set_dock(ui::DOCK_TOP);
+        row.set_size(width, CARD);
+        row.set_color(tc.sidebar_bg);
+        let picture = (!entry.icon.is_empty())
+            .then(|| self.pictures.entry(entry.icon.clone()).or_insert_with(|| picture(&entry.icon)))
+            .and_then(|p| p.as_ref());
+        let plain = || ui::Icon::system("puzzle", ui::IconType::Outline, tc.text_secondary, 32);
+        let image = ui::ImageView::new(32, 32);
+        match picture {
+            Some(icon) => icon.apply_to(&image),
+            None => {
+                if let Some(icon) = plain() {
+                    icon.apply_to(&image);
                 }
-                let ext_node = self.tree.add_child(node, &ext_str);
-                self.tree.set_node_text_color(ext_node, tc.text_secondary);
-                self.plugin_names.push(String::new());
             }
         }
+        image.set_position(12, 12);
+        row.add(&image);
+        let room = (width as i32 - LEFT - RIGHT).max(40) as u32;
+        let line = |text: &str, y: i32, size: u16, room: u32, color: u32| {
+            let label = ui::Label::new(&fitted(text, room, size));
+            label.set_position(LEFT, y);
+            label.set_size(room, 18);
+            label.set_font_size(size as u32);
+            label.set_text_color(color);
+            label.set_tooltip(text);
+            row.add(&label);
+            label
+        };
+        line(&entry.title, 8, 13, room, tc.text);
+        line(&entry.about, 28, 12, room, tc.text_secondary);
+        let below = match installed {
+            true => entry.version.clone(),
+            false => readable(entry.downloads),
+        };
+        let state = line(&below, 55, 11, room.saturating_sub(120), tc.text_secondary);
+        if !installed {
+            state.set_tooltip(&tf("Downloads: {}", &[&entry.downloads]));
+        }
+
+        let button = ui::Button::new("");
+        button.set_size(80, 24);
+        button.set_position(width as i32 - RIGHT - 80, 51);
+        button.set_font_size(12);
+        row.add(&button);
+        let more = ui::PlainButton::new("");
+        more.set_size(26, 24);
+        more.set_position(width as i32 - RIGHT - 80 - 30, 51);
+        more.set_system_icon("world", ui::IconType::Outline, tc.text_secondary, 15);
+        more.set_tooltip(t("Show in the catalogue"));
+        row.add(&more);
+        let id = entry.id.clone();
+        more.on_click(move |_| extensions::open_catalog_page(&id));
+        let (id, title) = (entry.id.clone(), entry.title.clone());
+        let publisher = entry.publisher.clone();
+        button.on_click(move |_| {
+            let id = id.clone();
+            if installed {
+                super::confirm_dialog::show(
+                    t("Remove Extension"),
+                    &fitted(&tf("Remove {}?", &[&title]), 388, 17),
+                    t("Its settings are kept."),
+                    t("Remove"),
+                    move || extensions::remove(&id),
+                );
+            } else {
+                let title = fitted(&tf("Install {}?", &[&title]), 388, 17);
+                extensions::ask(&title, &publisher, move || extensions::install(&id));
+            }
+        });
+        self.list.add(&row);
+        self.cards.push(Card { id: entry.id.clone(), installed, state, button, more });
     }
 
-    /// Get the plugin name for a tree node selection.
-    pub fn plugin_name_for_node(&self, index: u32) -> Option<&str> {
-        self.plugin_names
-            .get(index as usize)
-            .filter(|s| !s.is_empty())
-            .map(|s| s.as_str())
-    }
-
-    /// Show detail for the selected extension.
-    pub fn show_detail(&self, plugin_mgr: &PluginManager, name: &str) {
-        if let Some(plugin) = plugin_mgr.plugins.iter().find(|p| p.name == name) {
-            let detail = format!(
-                "{}\n{}\nby {}",
-                plugin.display_name,
-                plugin.description,
-                if plugin.author.is_empty() {
-                    "Unknown"
-                } else {
-                    &plugin.author
-                },
-            );
-            self.detail_label.set_text(&detail);
+    /// Only what changes while something is installed.
+    pub fn refresh(&self) {
+        let tc = ui::theme::colors();
+        for card in &self.cards {
+            let progress = extensions::progress(&card.id);
+            card.button.set_enabled(progress.is_none());
+            card.more.set_visible(progress.is_none());
+            card.state.set_visible(true);
+            card.button.set_color(if card.installed || progress.is_some() { tc.control_bg } else { tc.accent });
+            match progress {
+                Some(Some(percent)) => card.button.set_text(&format!("{percent} %")),
+                Some(None) => card.button.set_text(t("Waiting...")),
+                None => card.button.set_text(t(if card.installed { "Remove" } else { "Install" })),
+            }
+        }
+        let trust = extensions::wants_trust();
+        self.trust.set_visible(trust);
+        if trust {
+            let room = self.width.get().saturating_sub(12 + 104);
+            self.trust_text.set_text(&fitted(t("Trust this project?"), room, 12));
         }
     }
 }
 
-fn format_capabilities(caps: &[PluginCapability]) -> String {
-    let mut parts = Vec::new();
-    for cap in caps {
-        let label = match cap {
-            PluginCapability::Syntax => "Syntax",
-            PluginCapability::Language => "Language",
-            PluginCapability::Build => "Build",
-            PluginCapability::Theme => "Theme",
-            PluginCapability::Formatter => "Formatter",
-            PluginCapability::Linter => "Linter",
-            PluginCapability::Snippets => "Snippets",
-            PluginCapability::ProjectType => "Project",
-            PluginCapability::Command => "Command",
-            PluginCapability::Panel => "Panel",
-            PluginCapability::CodeAction => "Code Action",
-            PluginCapability::Test => "Test",
-            PluginCapability::AiTool => "AI Tool",
-        };
-        parts.push(label);
+fn picture(file: &str) -> Option<ui::Icon> {
+    let data = anyos_std::fs::read_to_vec(file).ok()?;
+    ui::Icon::from_bytes(&data)?.scaled(32)
+}
+
+/// Downloads for people: 774 K, 1.2 M.
+fn readable(count: u64) -> String {
+    match count {
+        0..=999 => format!("{count}"),
+        1000..=999_999 => format!("{} K", count / 1000),
+        _ => format!("{}.{} M", count / 1_000_000, count / 100_000 % 10),
     }
-    let mut result = String::new();
-    for (i, p) in parts.iter().enumerate() {
-        if i > 0 {
-            result.push_str(", ");
-        }
-        result.push_str(p);
-    }
-    result
 }

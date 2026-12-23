@@ -3,7 +3,7 @@ use libanyui_client as anyui;
 
 use crate::logic::{
     ai, build, config, debugging, designer, diagnostic_pipeline, diagnostics,
-    file_manager, git, plugin, project, solution, symbol_index, tasks, test_explorer,
+    file_manager, git, project, solution, symbol_index, tasks, test_explorer,
 };
 use crate::ui::{
     activity_bar, ai_panel, command_palette, editor_view, extensions_panel, git_panel,
@@ -30,7 +30,7 @@ pub struct AppState {
     pub machine_panel: crate::ui::machine_panel::MachinePanel,
     pub performance_panel: crate::ui::performance_panel::PerformancePanel,
     pub profiling: Option<crate::logic::profiling::Profiling>,
-    pub plugin_mgr: plugin::PluginManager,
+    pub extensions: crate::logic::extensions::Extensions,
     pub ai_client: ai::AiClient,
 
     // Build
@@ -165,5 +165,6 @@ impl AppState {
         self.workbench_split.set_resizable(inspect);
         self.inspector_panel.panel.set_visible(inspect);
         self.command_palette.fit(w, h);
+        crate::ui::notice::fit();
     }
 }

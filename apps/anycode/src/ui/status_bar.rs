@@ -1,7 +1,9 @@
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 use anyos_std::i18n::t;
 use core::cell::{Cell, RefCell};
 use libanyui_client as ui;
+
+const SLOTS: usize = 3;
 
 pub struct StatusBar {
     pub panel: ui::View,
@@ -13,6 +15,9 @@ pub struct StatusBar {
     project: ui::Label,
     problems: ui::Label,
     analysis: ui::Label,
+    /// Places for extensions and what stands in them.
+    slots: [ui::PlainButton; SLOTS],
+    items: RefCell<Vec<(String, String, String)>>,
     status_text: RefCell<String>,
     last_position: Cell<Option<(u32, u32)>>,
 }
@@ -42,6 +47,24 @@ impl StatusBar {
             cursor: item("", 114, ui::DOCK_RIGHT, tc.text),
             encoding: item("UTF-8", 44, ui::DOCK_RIGHT, tc.text_secondary),
             language: item("", 90, ui::DOCK_RIGHT, tc.text_secondary),
+            slots: core::array::from_fn(|i| {
+                let button = ui::PlainButton::new("");
+                button.set_dock(ui::DOCK_RIGHT);
+                button.set_size(60, 22);
+                button.set_margin(2, 1, 2, 4);
+                button.set_font_size(11);
+                button.set_text_color(tc.text_secondary);
+                button.set_visible(false);
+                button.on_click(move |_| {
+                    let id = crate::app().status.items.borrow().get(i).map(|x| x.0.clone());
+                    if let Some(id) = id {
+                        crate::logic::extensions::clicked(&id);
+                    }
+                });
+                panel.add(&button);
+                button
+            }),
+            items: RefCell::new(Vec::new()),
             file: item("", 126, ui::DOCK_LEFT, tc.text),
             problems: item("", 170, ui::DOCK_LEFT, tc.text_secondary),
             branch: item("", 104, ui::DOCK_LEFT, tc.accent),
@@ -101,6 +124,44 @@ impl StatusBar {
                 .set_text(&anyos_std::i18n::tf("Errors: {}   Warnings: {}", &[&errors, &warnings]));
         }
     }
+    /// Something an extension wants to show. An empty text takes it away.
+    pub fn set_item(&self, id: &str, text: &str, tip: &str) {
+        let mut items = self.items.borrow_mut();
+        let known = items.iter().position(|i| i.0 == id);
+        match (known, text.is_empty()) {
+            (Some(i), true) => {
+                items.remove(i);
+            }
+            (Some(i), false) => {
+                items[i].1 = String::from(text);
+                items[i].2 = String::from(tip);
+            }
+            (None, false) => items.push((String::from(id), String::from(text), String::from(tip))),
+            (None, true) => return,
+        }
+        drop(items);
+        self.show_items();
+    }
+
+    pub fn clear_items(&self) {
+        self.items.borrow_mut().clear();
+        self.show_items();
+    }
+
+    fn show_items(&self) {
+        let items = self.items.borrow();
+        for (i, slot) in self.slots.iter().enumerate() {
+            let item = items.get(i);
+            slot.set_visible(item.is_some());
+            if let Some((_, text, tip)) = item {
+                let text = super::notice::fitted(text, 110, 11);
+                slot.set_size(ui::measure_text(&text, 0, 11).0 + 16, 22);
+                slot.set_text(&text);
+                slot.set_tooltip(if tip.is_empty() { &text } else { tip });
+            }
+        }
+    }
+
     pub fn analysis_status(&self) -> String {
         self.status_text.borrow().clone()
     }

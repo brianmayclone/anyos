@@ -16,7 +16,7 @@ const SUGGESTIONS: usize = 100;
 pub enum Offer {
     Nothing,
     Words(Vec<Completion>),
-    Actions(Context, Vec<lsp::Action>),
+    Actions(Context, Vec<(Kind, lsp::Action)>),
 }
 
 pub struct Assist {
@@ -26,6 +26,8 @@ pub struct Assist {
     calm: u32,
     /// Everything servers reported, for quick fixes.
     problems: Vec<(Kind, String, Vec<lsp::Problem>)>,
+    /// Suggestions for one place. Several servers may add to them.
+    found: Option<(Context, Vec<(Kind, Vec<Completion>)>)>,
     hovered: Option<(u32, u32)>,
     hover_asked: bool,
     progress: Vec<(Kind, String)>,
@@ -41,6 +43,7 @@ impl Assist {
             timer: 0,
             calm: 0,
             problems: Vec::new(),
+            found: None,
             hovered: None,
             hover_asked: false,
             progress: Vec::new(),
@@ -77,15 +80,41 @@ pub fn attend(index: usize) -> bool {
     else {
         return false;
     };
-    if file.is_untitled
-        || super::installer::installing()
-        || !s.assist.servers.ensure(&project.root, &file.path)
-    {
+    if file.is_untitled || super::installer::installing() {
         return false;
     }
-    s.assist.calm = 0;
+    let own = s.assist.servers.ensure(&project.root, &file.path);
+    let more = s.assist.servers.ensure_extensions(&project.root);
+    if own || more {
+        s.assist.calm = 0;
+        start_timer(30);
+    }
+    own
+}
+
+/// Extensions were installed or removed, or the user wants a new start.
+pub fn restart_extensions() {
+    let s = app();
+    s.assist.servers.end(Kind::Extensions);
+    forget(Kind::Extensions);
+    super::extensions::ended();
+    commands::refresh_problem_views();
+    let active = s.file_mgr.active;
+    attend(active);
+}
+
+/// Drops everything a server has reported.
+fn forget(kind: Kind) {
+    let s = app();
+    s.assist.progress.retain(|p| p.0 != kind);
+    s.assist.problems.retain(|p| p.0 != kind);
+    s.diagnostics.remove_source(kind.name());
+}
+
+/// An answer is expected soon.
+pub fn hurry() {
+    app().assist.calm = 0;
     start_timer(30);
-    true
 }
 
 fn start_timer(interval: u32) {
@@ -103,9 +132,10 @@ pub fn stop() {
         anyui::kill_timer(s.assist.timer);
         s.assist.timer = 0;
     }
-    for kind in [Kind::Clangd, Kind::RustAnalyzer, Kind::Python] {
+    for kind in [Kind::Clangd, Kind::RustAnalyzer, Kind::Python, Kind::Extensions] {
         s.diagnostics.remove_source(kind.name());
     }
+    super::extensions::ended();
     s.assist.problems.clear();
     s.assist.progress.clear();
     hide_offer();
@@ -124,13 +154,10 @@ pub fn restart() {
 
 /// The user built or ran the project. From now on the Rust server may also
 /// run its build scripts and macros, which it needs for complete results.
+/// Extensions may do the same.
 pub fn allow_project_code() {
     let s = app();
-    let cargo = s
-        .current_project
-        .as_ref()
-        .filter(|p| p.project_type == super::project::ProjectType::Cargo);
-    if cargo.is_some_and(|p| s.assist.servers.allow(&p.root)) {
+    if s.current_project.as_ref().is_some_and(|p| s.assist.servers.allow(&p.root)) {
         let active = s.file_mgr.active;
         attend(active);
     }
@@ -141,7 +168,7 @@ pub fn saved(index: usize) {
     synchronize();
     let s = app();
     let path = s.file_mgr.files[index].path.clone();
-    if let Some(server) = s.assist.servers.ready(&path) {
+    for server in s.assist.servers.each().filter(|x| x.kind.reads(&path)) {
         server.client.saved(&path);
         server.flush();
         start_timer(30);
@@ -156,11 +183,8 @@ fn synchronize() {
             let f = &s.file_mgr.files[index];
             (f.path.clone(), f.version)
         };
-        let Some(kind) = Kind::for_file(&file_path) else {
-            continue;
-        };
         let stale = s.assist.servers.each().any(|server| {
-            server.kind == kind
+            server.kind.reads(&file_path)
                 && server.client.ready()
                 && server.client.version(&file_path) != Some(version)
         });
@@ -168,9 +192,15 @@ fn synchronize() {
             let Some(text) = editor_text(index) else {
                 continue;
             };
-            for server in s.assist.servers.each().filter(|x| x.kind == kind) {
+            for server in s.assist.servers.each().filter(|x| x.kind.reads(&file_path)) {
                 server.client.sync(&file_path, version, &text);
             }
+        }
+    }
+    if let Some(host) = s.assist.servers.of(Kind::Extensions) {
+        if let Some(file) = s.file_mgr.active_file() {
+            let (line, column) = s.editor_view.get_cursor(s.file_mgr.active);
+            host.client.look(&file.path, Position { line, column });
         }
     }
     for server in s.assist.servers.each() {
@@ -189,9 +219,10 @@ fn tick() {
         handle(kind, event);
     }
     for kind in ended {
-        s.assist.progress.retain(|p| p.0 != kind);
-        s.assist.problems.retain(|p| p.0 != kind);
-        s.diagnostics.remove_source(kind.name());
+        forget(kind);
+        if kind == Kind::Extensions {
+            super::extensions::ended();
+        }
         s.status
             .set_analysis_status(&tf("{} stopped unexpectedly", &[&kind.name()]));
         let active = s.file_mgr.active;
@@ -224,6 +255,7 @@ fn tick() {
 fn handle(kind: Kind, event: Event) {
     let s = app();
     match event {
+        Event::Ready if kind == Kind::Extensions => {}
         Event::Ready => s
             .status
             .set_analysis_status(&tf("{} is ready", &[&kind.name()])),
@@ -238,7 +270,7 @@ fn handle(kind: Kind, event: Event) {
             }
         }
         Event::Problems { path, problems } => show_problems(kind, path, problems),
-        Event::Completions(context, list) => show_words(context, list),
+        Event::Completions(context, list) => show_words(kind, context, list),
         Event::Hover(context, text) => {
             // The pointer may have moved on to another word.
             let at = (context.position.line, context.position.column);
@@ -257,6 +289,10 @@ fn handle(kind: Kind, event: Event) {
             _ => show_references(&list),
         },
         Event::Edits(_, context, files) => {
+            // An action that ran a command has made its changes itself.
+            if files.iter().all(|f| f.edits.is_empty()) {
+                return;
+            }
             // Edits refer to the text the server knew.
             let changed = s
                 .file_mgr
@@ -270,9 +306,37 @@ fn handle(kind: Kind, event: Event) {
                 apply(&files);
             }
         }
+        Event::Apply { id, edits, current } => {
+            let mut known = |path: &str| s.assist.servers.of(kind).and_then(|x| x.client.version(path));
+            let current = current
+                && edits.iter().all(|e| {
+                    let open = s.file_mgr.files.iter().find(|f| f.path == e.path);
+                    open.map_or(true, |f| known(&e.path).map_or(true, |v| v == f.version))
+                });
+            let applied = current && apply(&edits);
+            if !current {
+                s.status
+                    .set_analysis_status(t("The file changed meanwhile. Please try again."));
+            }
+            // The next change of the server builds on the new text.
+            synchronize();
+            if let Some(server) = s.assist.servers.of(kind) {
+                let mut result = anyos_std::json::Value::new_object();
+                result.set("applied", anyos_std::json::Value::Bool(applied));
+                server.client.answer(id, result);
+                server.flush();
+            }
+        }
+        Event::Asked { id, method, params } => super::extensions::asked(id, &method, &params),
+        Event::Told { method, params } => super::extensions::told(&method, &params),
         Event::Actions(context, list) => {
             if current(&context).is_none() {
                 return;
+            }
+            let mut list: Vec<_> = list.into_iter().map(|a| (kind, a)).collect();
+            if let Offer::Actions(_, more) = core::mem::replace(&mut s.assist.offer, Offer::Nothing) {
+                // Another server has answered for the same place.
+                list.extend(more.into_iter().filter(|a| a.0 != kind));
             }
             if list.is_empty() {
                 s.status.set_analysis_status(t("No quick actions here"));
@@ -281,7 +345,7 @@ fn handle(kind: Kind, event: Event) {
             let tint = anyui::theme::colors().warning;
             let rows: Vec<_> = list
                 .iter()
-                .map(|a| ("bulb", tint, a.title.as_str()))
+                .map(|a| ("bulb", tint, a.1.title.as_str()))
                 .collect();
             s.editor_view.show_completions(s.file_mgr.active, &rows, "");
             s.assist.offer = Offer::Actions(context, list);
@@ -311,12 +375,20 @@ fn current(context: &Context) -> Option<&'static anyui::TextEditor> {
 
 fn show_problems(kind: Kind, file: String, problems: Vec<lsp::Problem>) {
     let s = app();
-    if s.file_mgr.files.iter().any(|f| f.path == file) {
+    if kind != Kind::Extensions && s.file_mgr.files.iter().any(|f| f.path == file) {
         s.diagnostics.replace_file(&file);
     } else {
         s.diagnostics.remove_source_for_file(kind.name(), &file);
     }
-    for p in &problems {
+    s.assist.problems.retain(|x| x.0 != kind || x.1 != file);
+    if !problems.is_empty() {
+        s.assist.problems.push((kind, file.clone(), problems));
+    }
+    // Replacing took away what the extensions had found.
+    let shown = s.assist.problems.iter().filter(|x| {
+        x.1 == file && (x.0 == kind || kind != Kind::Extensions && x.0 == Kind::Extensions)
+    });
+    for (kind, p) in shown.flat_map(|x| x.2.iter().map(|p| (x.0, p))) {
         s.diagnostics.diagnostics.push(diagnostics::Diagnostic {
             severity: match p.severity {
                 1 => diagnostics::Severity::Error,
@@ -334,26 +406,29 @@ fn show_problems(kind: Kind, file: String, problems: Vec<lsp::Problem>) {
             source: String::from(kind.name()),
         });
     }
-    s.assist.problems.retain(|x| x.0 != kind || x.1 != file);
-    if !problems.is_empty() {
-        s.assist.problems.push((kind, file, problems));
-    }
     commands::refresh_problem_views();
 }
 
-/// Asks the server about the caret. False when none looks after the file.
-fn ask(run: impl FnOnce(&mut lsp::Client, &str, Position) -> bool) -> bool {
+/// Asks about the caret, the best server or everyone who knows the file. False
+/// when there is none.
+fn ask(everyone: bool, mut run: impl FnMut(&mut lsp::Client, &str, Position) -> bool) -> bool {
     let s = app();
     let Some(file) = s.file_mgr.active_file().map(|f| f.path.clone()) else {
         return false;
     };
     synchronize();
     let (line, column) = s.editor_view.get_cursor(s.file_mgr.active);
-    let Some(server) = s.assist.servers.ready(&file) else {
-        return false;
-    };
-    let asked = run(&mut server.client, &file, Position { line, column });
-    server.flush();
+    let at = Position { line, column };
+    let mut asked = false;
+    if everyone {
+        for server in s.assist.servers.each() {
+            asked |= run(&mut server.client, &file, at);
+            server.flush();
+        }
+    } else if let Some(server) = s.assist.servers.ready(&file) {
+        asked = run(&mut server.client, &file, at);
+        server.flush();
+    }
     if asked {
         s.assist.calm = 0;
         start_timer(30);
@@ -362,12 +437,13 @@ fn ask(run: impl FnOnce(&mut lsp::Client, &str, Position) -> bool) -> bool {
 }
 
 pub fn request(what: Request) -> bool {
-    ask(|client, file, at| client.request(what, file, at))
+    ask(what == Request::Completion, |client, file, at| client.request(what, file, at))
 }
 
 /// Quick fixes and refactorings for the caret.
 pub fn request_actions() {
-    let asked = ask(|client, file, at| {
+    hide_offer();
+    let asked = ask(true, |client, file, at| {
         let here: Vec<lsp::Problem> = app()
             .assist
             .problems
@@ -412,7 +488,7 @@ pub fn request_rename() {
         return;
     }
     crate::ui::rename_dialog::show(&word, |name| {
-        if !ask(|client, file, at| client.rename(file, at, name)) {
+        if !ask(false, |client, file, at| client.rename(file, at, name)) {
             no_server();
         }
     });
@@ -460,7 +536,7 @@ pub fn typed() -> bool {
     true
 }
 
-fn show_words(context: Context, list: Vec<Completion>) {
+fn show_words(kind: Kind, context: Context, list: Vec<Completion>) {
     let s = app();
     if current(&context).is_none()
         || s.editor_view.get_cursor(s.file_mgr.active)
@@ -471,6 +547,14 @@ fn show_words(context: Context, list: Vec<Completion>) {
     let Some((line, column)) = line_before_caret() else {
         return;
     };
+    let mut all = match s.assist.found.take() {
+        Some((place, all)) if place == context => all,
+        _ => Vec::new(),
+    };
+    all.retain(|f| f.0 != kind);
+    all.push((kind, list));
+    let list = all.iter().flat_map(|f| f.1.iter().cloned()).collect();
+    s.assist.found = Some((context, all));
     let word = &line[suggest::word_start(&line, column)..column];
     let words = suggest::select(word, list, SUGGESTIONS);
     if words.is_empty() || (words.len() == 1 && words[0].insert == word) {
@@ -517,8 +601,8 @@ pub fn accept(index: usize) -> bool {
         }
         Offer::Actions(context, mut list) => {
             if index < list.len() && current(&context).is_some() {
-                let action = list.swap_remove(index);
-                if let Some(server) = s.assist.servers.ready(&context.path) {
+                let (kind, action) = list.swap_remove(index);
+                if let Some(server) = s.assist.servers.of(kind) {
                     let edits = server.client.choose(&context, action);
                     server.flush();
                     apply(&edits);
@@ -573,7 +657,7 @@ pub fn changed(index: usize) {
 
 /// Open files change in their editor and can be undone there. Others are
 /// written directly. Every new text is computed before the first write.
-fn apply(files: &[FileEdit]) {
+fn apply(files: &[FileEdit]) -> bool {
     let s = app();
     let mut texts = Vec::new();
     for file in files.iter().filter(|f| !f.edits.is_empty()) {
@@ -585,9 +669,9 @@ fn apply(files: &[FileEdit]) {
         let Some(old) = old else {
             s.status
                 .set_analysis_status(&tf("{} cannot be changed", &[&path::basename(&file.path)]));
-            return;
+            return false;
         };
-        texts.push((open, &file.path, lsp::apply(&old, &file.edits), old));
+        texts.push((open, &file.path, file.apply(&old), old));
     }
     let count = texts.len();
     for (open, file, new, old) in texts {
@@ -603,13 +687,15 @@ fn apply(files: &[FileEdit]) {
         } else if !file_manager::write_file(file, new.as_bytes()) {
             s.status
                 .set_analysis_status(&tf("{} cannot be changed", &[&path::basename(file)]));
-            return;
+            return false;
         }
     }
-    if count > 0 {
-        s.status
-            .set_analysis_status(&tf("{} files changed", &[&count]));
+    match count {
+        0 => {}
+        1 => s.status.set_analysis_status(t("One file changed")),
+        _ => s.status.set_analysis_status(&tf("{} files changed", &[&count])),
     }
+    true
 }
 
 pub fn open_at(file: &str, at: Position) {

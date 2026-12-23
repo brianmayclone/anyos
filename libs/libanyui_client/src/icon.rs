@@ -298,15 +298,19 @@ impl Icon {
     /// Uses the matching frame when the file has one and scales the closest
     /// frame otherwise.
     pub fn load_scaled(path: &str, size: u32) -> Option<Self> {
-        let icon = Self::load(path, size)?;
-        if icon.width == size && icon.height == size {
-            return Some(icon);
+        Self::load(path, size)?.scaled(size)
+    }
+
+    /// Fits the picture into `size` x `size` pixels.
+    pub fn scaled(self, size: u32) -> Option<Self> {
+        if self.width == size && self.height == size {
+            return Some(self);
         }
         let mut pixels = vec![0u32; (size as usize) * (size as usize)];
         libimage_client::scale_image(
-            &icon.pixels,
-            icon.width,
-            icon.height,
+            &self.pixels,
+            self.width,
+            self.height,
             &mut pixels,
             size,
             size,
@@ -337,6 +341,10 @@ impl Icon {
     pub fn from_bytes(data: &[u8]) -> Option<Self> {
         let info = libimage_client::probe(data)?;
         let pixel_count = (info.width as usize) * (info.height as usize);
+        // A small file can claim to be a huge picture.
+        if pixel_count > 16 << 20 {
+            return None;
+        }
         let mut pixels = vec![0u32; pixel_count];
         let mut scratch = vec![0u8; info.scratch_needed as usize];
         libimage_client::decode(data, &mut pixels, &mut scratch).ok()?;

@@ -23,8 +23,8 @@ was not operated for this list.
 | Editing | Suggestions with types and symbols | works | C, clangd |
 | Editing | Problems and suggestions, Rust | works | rust-analyzer. Build scripts and macros only run after the first build in a session |
 | Editing | Description under the pointer | works | |
-| Editing | Quick actions | partly | request works, no fix was offered in the test so far |
-| Editing | Format document | unchecked | |
+| Editing | Quick actions | works | tested with the spell checker extension |
+| Editing | Format document | works | tested with the Prettier extension |
 | Editing | Characters outside ASCII | works | umlauts typed in a guest. Wide characters count as one column |
 | Editing | Tabs, indenting selected lines, word moves, undo per word | works | files that indent with tabs keep them |
 | Navigation | Go to definition, across files | works | |
@@ -39,6 +39,9 @@ was not operated for this list.
 | Projects | Create, rename and delete files in the explorer | works | open files follow a new name. Deleted files are not kept anywhere |
 | Projects | New driver | works | Run builds the driver, starts it in a small virtual machine and shows its output. Stop unloads it and reports what is left. Loading into the running system is offered only where the host of a virtual machine allows it |
 | Projects | New anyOS kernel | works | the first build loads the sources of the running kernel, about 3 minutes in a virtual machine. Run starts the own kernel in a small virtual machine and shows its output. There is no command that installs it |
+| Extensions | Find, install and remove | works | from Open VSX or a `.vsix` file. The file dialog is unchecked. See [extensions](anycode-extensions.md) |
+| Extensions | Languages, formatters, checks, commands, messages, settings, snippets | works | seven extensions tested on a host, Prettier, Pyrefly and Code Spell Checker in anyCode |
+| Extensions | Colour themes, grammars, debuggers, side views, terminals, tests, web views | missing | |
 | Tool setup | See which tools exist | works | |
 | Tool setup | Install tools from anyCode | partly | building or debugging offers what is missing. C and C++ as well as Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |
 | Tool setup | Sources matching the running system | partly | the kernel names its commit (`/System/bin/uname -v`). The first build of a driver project fetches exactly this commit through Git and says so when it is not published. An app project loads the libraries of the same commit, about 2 MB, a kernel project the kernel with its drivers and CoreFS |

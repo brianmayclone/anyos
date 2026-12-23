@@ -86,6 +86,25 @@ pub struct TextEdit {
 pub struct FileEdit {
     pub path: String,
     pub edits: Vec<TextEdit>,
+    /// The text was not known here, so the columns still count UTF-16.
+    pub utf16: bool,
+}
+
+impl FileEdit {
+    /// The text of the file with these edits.
+    pub fn apply(&self, text: &str) -> String {
+        if !self.utf16 {
+            return apply(text, &self.edits);
+        }
+        let lines: Vec<&str> = text.split('\n').collect();
+        let mut edits = self.edits.clone();
+        for at in edits.iter_mut().flat_map(|e| [&mut e.range.start, &mut e.range.end]) {
+            if let Some(line) = lines.get(at.line as usize) {
+                at.column = from_utf16(line, at.column);
+            }
+        }
+        apply(text, &edits)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -141,6 +160,7 @@ pub enum Request {
     Actions,
     ResolveAction,
     WorkspaceSymbols,
+    Command,
 }
 
 /// The position a request was made for. Late answers are recognised by it.
@@ -165,6 +185,12 @@ pub enum Event {
     /// What the server is busy with, empty when done.
     Progress(String),
     Failed(Request, String),
+    /// Only from the host of extensions. It waits for `Client::answer`.
+    /// The server wants to change files and waits for the result. `current` is
+    /// false if it did not know the latest text.
+    Apply { id: Value, edits: Vec<FileEdit>, current: bool },
+    Asked { id: Value, method: String, params: Value },
+    Told { method: String, params: Value },
 }
 
 struct Document {
@@ -192,6 +218,9 @@ pub struct Client {
     pending: Vec<Pending>,
     documents: Vec<Document>,
     progress: Vec<(String, String)>,
+    /// Passes on what is no part of the usual protocol.
+    open: bool,
+    focus: Option<(String, Position)>,
 }
 
 impl Client {
@@ -214,6 +243,8 @@ impl Client {
             pending: Vec::new(),
             documents: Vec::new(),
             progress: Vec::new(),
+            open: false,
+            focus: None,
         };
         let uri = client.uri(root);
         let mut params = parse(
@@ -248,8 +279,45 @@ impl Client {
         client
     }
 
+    /// For the host of extensions, which can do more than language servers.
+    pub fn open(mut self) -> Self {
+        self.open = true;
+        self
+    }
+
     pub fn ready(&self) -> bool {
         self.ready
+    }
+
+    pub fn answer(&mut self, id: Value, result: Value) {
+        self.send(object(&[("jsonrpc", "2.0".into()), ("id", id), ("result", result)]));
+    }
+
+    pub fn tell(&mut self, method: &str, params: Value) {
+        self.notify(method, params);
+    }
+
+    /// Runs a command of an extension.
+    pub fn execute(&mut self, command: &str) {
+        let params = object(&[("command", command.into())]);
+        self.call("workspace/executeCommand", params, Some(Request::Command), Context::none());
+    }
+
+    /// The file and place the user looks at.
+    pub fn look(&mut self, path: &str, at: Position) {
+        if self.is_open(path) && self.focus.as_ref() != Some(&(String::from(path), at)) {
+            self.focus = Some((String::from(path), at));
+            let selection = self.range_value(path, Range { start: at, end: at });
+            let uri = self.uri(path);
+            self.notify("anycode/focus", object(&[("uri", uri.into()), ("selection", selection)]));
+        }
+    }
+
+    /// The file and place of a "window/showDocument".
+    pub fn place(&self, params: &Value) -> Option<Location> {
+        let path = self.native(params["uri"].as_str()?)?;
+        let range = self.range(&path, &params["selection"]);
+        Some(Location { path, range })
     }
 
     /// Whether an answer is outstanding, so the host can look more often.
@@ -452,6 +520,27 @@ impl Client {
             (Some(method), true) => self.notified(method, &message["params"], events),
             (Some(method), false) => {
                 let params = &message["params"];
+                if method == "workspace/applyEdit" {
+                    let edits = self.file_edits(&params["edit"]);
+                    // Our extension host names the texts its edit was made for.
+                    let current = params["versions"].as_object().map_or(true, |known| {
+                        known.iter().all(|(uri, version)| {
+                            self.native(uri)
+                                .and_then(|path| self.version(&path))
+                                .map_or(true, |v| version.as_i64() == Some(v as i64))
+                        })
+                    });
+                    events.push(Event::Apply { id: message["id"].clone(), edits, current });
+                    return;
+                }
+                if self.open {
+                    events.push(Event::Asked {
+                        id: message["id"].clone(),
+                        method: String::from(method),
+                        params: params.clone(),
+                    });
+                    return;
+                }
                 let result = match method {
                     "workspace/configuration" => Value::Array(
                         items(&params["items"])
@@ -459,15 +548,6 @@ impl Client {
                             .map(|_| Value::Null)
                             .collect(),
                     ),
-                    "workspace/applyEdit" => {
-                        let edits = self.file_edits(&params["edit"]);
-                        events.push(Event::Edits(
-                            Request::ResolveAction,
-                            Context::none(),
-                            edits,
-                        ));
-                        object(&[("applied", Value::Bool(true))])
-                    }
                     _ => Value::Null,
                 };
                 self.send(object(&[
@@ -538,6 +618,10 @@ impl Client {
                         .unwrap_or_default(),
                 ));
             }
+            _ if self.open => events.push(Event::Told {
+                method: String::from(method),
+                params: params.clone(),
+            }),
             _ => {}
         }
     }
@@ -596,7 +680,7 @@ impl Client {
                 let files = if edits.is_empty() {
                     Vec::new()
                 } else {
-                    Vec::from([FileEdit { path, edits }])
+                    Vec::from([FileEdit { path, edits, utf16: false }])
                 };
                 Event::Edits(request, context, files)
             }
@@ -633,6 +717,7 @@ impl Client {
                     })
                     .collect(),
             ),
+            Request::Command => return,
         });
     }
 
@@ -705,14 +790,16 @@ impl Client {
             let uri = change["textDocument"]["uri"].as_str();
             if let Some(path) = uri.and_then(|u| self.native(u)) {
                 let edits = self.text_edits(&path, &change["edits"]);
-                out.push(FileEdit { path, edits });
+                let utf16 = !self.utf8 && !self.is_open(&path);
+                out.push(FileEdit { path, edits, utf16 });
             }
         }
         if let Some(changes) = value["changes"].as_object().filter(|_| out.is_empty()) {
             for (uri, edits) in changes.iter() {
                 if let Some(path) = self.native(uri) {
                     let edits = self.text_edits(&path, edits);
-                    out.push(FileEdit { path, edits });
+                    let utf16 = !self.utf8 && !self.is_open(&path);
+                    out.push(FileEdit { path, edits, utf16 });
                 }
             }
         }

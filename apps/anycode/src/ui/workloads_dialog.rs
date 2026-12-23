@@ -289,6 +289,9 @@ fn finished(message: &str, installed: bool) {
         crate::logic::commands::update_status();
     }
     assist::restart();
+    if crate::app().sidebar_view == 6 {
+        crate::logic::extensions::show();
+    }
     crate::app().status.set_analysis_status(message);
     refresh(message);
 }

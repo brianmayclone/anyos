@@ -14,6 +14,8 @@ pub struct Workload {
     /// Debian package and a file which shows that it is installed.
     packages: &'static [(&'static str, &'static str)],
     rust: bool,
+    /// The Node.js for extensions of anyCode.
+    node: bool,
 }
 
 pub const ALL: &[Workload] = &[
@@ -31,6 +33,7 @@ pub const ALL: &[Workload] = &[
             ("clangd", "/usr/bin/clangd"),
         ],
         rust: false,
+        node: false,
     },
     Workload {
         title: "Rust",
@@ -42,6 +45,7 @@ pub const ALL: &[Workload] = &[
             ("gdb", "/usr/bin/gdb"),
         ],
         rust: true,
+        node: false,
     },
     Workload {
         title: "Node.js",
@@ -49,6 +53,7 @@ pub const ALL: &[Workload] = &[
         icon: "hexagon",
         packages: &[("nodejs", "/usr/bin/node"), ("npm", "/usr/bin/npm")],
         rust: false,
+        node: false,
     },
     Workload {
         title: "anyOS Drivers",
@@ -64,6 +69,7 @@ pub const ALL: &[Workload] = &[
             ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt"),
         ],
         rust: false,
+        node: false,
     },
     Workload {
         title: "anyOS Apps",
@@ -77,6 +83,7 @@ pub const ALL: &[Workload] = &[
             ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt"),
         ],
         rust: true,
+        node: false,
     },
     Workload {
         title: "anyOS Kernel",
@@ -93,6 +100,15 @@ pub const ALL: &[Workload] = &[
             ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt"),
         ],
         rust: true,
+        node: false,
+    },
+    Workload {
+        title: "Extensions",
+        detail: "Runs extensions for languages, formatters and checks",
+        icon: "puzzle",
+        packages: &[],
+        rust: false,
+        node: true,
     },
 ];
 
@@ -105,6 +121,8 @@ pub const DRIVERS: usize = 3;
 pub const APPS: usize = 4;
 /// Index of the tools for the anyOS kernel.
 pub const KERNEL: usize = 5;
+/// Index of the environment for extensions.
+pub const EXTENSIONS: usize = 6;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -118,7 +136,9 @@ fn rust_present() -> bool {
 
 impl Workload {
     pub fn installed(&self) -> bool {
-        self.packages.iter().all(|(_, file)| present(file)) && (!self.rust || rust_present())
+        self.packages.iter().all(|(_, file)| present(file))
+            && (!self.rust || rust_present())
+            && (!self.node || super::extensions::available())
     }
 }
 
@@ -127,13 +147,14 @@ impl Workload {
 pub struct Needs {
     pub packages: Vec<&'static str>,
     pub rust: bool,
+    pub node: bool,
 }
 
 pub fn needs(chosen: &[usize]) -> Needs {
-    collect(chosen, |file| present(file), rust_present())
+    collect(chosen, |file| present(file), rust_present(), super::extensions::available())
 }
 
-fn collect(chosen: &[usize], present: impl Fn(&str) -> bool, rust: bool) -> Needs {
+fn collect(chosen: &[usize], present: impl Fn(&str) -> bool, rust: bool, node: bool) -> Needs {
     let mut needs = Needs::default();
     for workload in chosen.iter().filter_map(|&i| ALL.get(i)) {
         for (package, file) in workload.packages {
@@ -142,13 +163,14 @@ fn collect(chosen: &[usize], present: impl Fn(&str) -> bool, rust: bool) -> Need
             }
         }
         needs.rust |= workload.rust && !rust;
+        needs.node |= workload.node && !node;
     }
     needs
 }
 
 impl Needs {
     pub fn is_empty(&self) -> bool {
-        self.packages.is_empty() && !self.rust
+        self.packages.is_empty() && !self.rust && !self.node
     }
 
     pub fn commands(&self, verb: &str) -> Vec<String> {
@@ -162,6 +184,9 @@ impl Needs {
         }
         if self.rust {
             out.push(format!("lxe --progress toolchain {verb} rust"));
+        }
+        if self.node {
+            out.push(format!("lxe --progress toolchain {verb} node"));
         }
         debug_assert!(out.iter().all(|c| c.len() <= MAX_ARGS));
         out
@@ -245,18 +270,18 @@ mod tests {
 
     #[test]
     fn packages_are_listed_once_and_only_if_missing() {
-        let all = collect(&[0, 1], |file| file == "/usr/bin/make", false);
+        let all = collect(&[0, 1], |file| file == "/usr/bin/make", false, false);
         assert_eq!(all.packages.iter().filter(|p| **p == "gcc").count(), 1);
         assert!(!all.packages.contains(&"make"));
         assert!(all.rust);
-        assert!(collect(&[0, 1, 2], |_| true, true).is_empty());
-        assert!(collect(&[9], |_| false, false).is_empty());
+        assert!(collect(&[0, 1, 2], |_| true, true, true).is_empty());
+        assert!(collect(&[9], |_| false, false, false).is_empty());
     }
 
     #[test]
     fn every_choice_fits_into_one_command() {
         let all: Vec<usize> = (0..ALL.len()).collect();
-        for command in collect(&all, |_| false, false).commands("install") {
+        for command in collect(&all, |_| false, false, false).commands("install") {
             assert!(command.len() <= MAX_ARGS, "{command}");
         }
     }
@@ -266,6 +291,7 @@ mod tests {
         assert_eq!(ALL[DRIVERS].title, "anyOS Drivers");
         assert_eq!(ALL[KERNEL].title, "anyOS Kernel");
         assert_eq!(ALL[APPS].title, "anyOS Apps");
+        assert_eq!(ALL[EXTENSIONS].title, "Extensions");
     }
 
     #[test]
