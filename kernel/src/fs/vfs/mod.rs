@@ -80,6 +80,12 @@ fn slot_writer(slot_id: FileDescriptor) -> Result<SlotWriter, FsError> {
 }
 
 const EXFAT_APPEND_BUFFER_MAX: usize = 256 * 1024;
+
+/// Bytes a buffer starting at `offset` takes, so that it ends on a boundary.
+/// A flush in the middle of a cluster writes that cluster twice.
+pub(crate) const fn append_limit(offset: u64) -> usize {
+    EXFAT_APPEND_BUFFER_MAX - (offset % (64 * 1024)) as usize
+}
 // Read-ahead window/cap tuning. `pub(crate)` so the kunit `vfs_readahead`
 // suite asserts the *policy* (min window, doubling, per-tier caps) against these
 // named constants rather than hard-coded magic numbers that rot on each retune.
@@ -4653,6 +4659,19 @@ fn flush_exfat_append_locked(
     finish_exfat_append_flush(slot_id, &pending, result)
 }
 
+/// What still fits into a partly filled append buffer, if `len` is more.
+/// Data of O_APPEND writers stays in one piece, others append to that file too.
+fn append_room(slot_id: FileDescriptor, len: usize) -> Option<usize> {
+    let vfs = vfs_lock();
+    let file = vfs.as_ref()?.open_files.get(slot_id as usize)?.as_ref()?;
+    let used = file.append_buffer.len();
+    if used == 0 || file.flags.append {
+        return None;
+    }
+    let room = append_limit(file.append_buffer_offset).checked_sub(used)?;
+    (room != 0 && room < len && len - room <= EXFAT_APPEND_BUFFER_MAX / 2).then_some(room)
+}
+
 fn prepare_exfat_append_buffer_write(
     slot_id: FileDescriptor,
     buf: &[u8],
@@ -4678,8 +4697,12 @@ fn prepare_exfat_append_buffer_write(
             && !file.flags.sync
             && file.file_type != FileType::Directory
             && file.position == file.size;
-        let append_buffer_would_fit =
-            file.append_buffer.len().saturating_add(buf.len()) <= EXFAT_APPEND_BUFFER_MAX;
+        let limit = append_limit(if file.append_buffer.is_empty() {
+            file.position
+        } else {
+            file.append_buffer_offset
+        });
+        let append_buffer_would_fit = file.append_buffer.len().saturating_add(buf.len()) <= limit;
         let can_append_existing = !file.append_buffer.is_empty()
             && is_exfat_append
             && file.append_buffer_offset + file.append_buffer.len() as u64 == file.position
@@ -4718,7 +4741,7 @@ fn prepare_exfat_append_buffer_write(
         file.position = file.position.saturating_add(buf.len() as u64);
         file.size = file.size.max(file.position);
         file.readahead.reset(file.position);
-        break file.append_buffer.len() >= EXFAT_APPEND_BUFFER_MAX;
+        break file.append_buffer.len() >= limit;
     };
     // Free the replaced allocation outside VFS, before allocating a flush snapshot.
     drop(spare);
@@ -5159,6 +5182,18 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
         writer = slot_writer(slot_id)?;
         if flushed.is_err() {
             break;
+        }
+    }
+    // Fill the buffer to its end first if the data does not fit.
+    if let Some(room) = append_room(slot_id, buf.len()) {
+        if let ExFatAppendBufferWrite::Buffered(first) =
+            prepare_exfat_append_buffer_write(slot_id, &buf[..room], &writer)?
+        {
+            return Ok(match prepare_exfat_append_buffer_write(slot_id, &buf[room..], &writer) {
+                Ok(ExFatAppendBufferWrite::Buffered(rest)) => first + rest,
+                // A short write. The caller sees the error with the next one.
+                _ => first,
+            });
         }
     }
     match prepare_exfat_append_buffer_write(slot_id, buf, &writer)? {
