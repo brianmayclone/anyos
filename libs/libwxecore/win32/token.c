@@ -389,7 +389,6 @@ static void list_identities(u32 *out, u32 set, u32 disabled, u32 principal, u32 
         id += identity_size(bit) / 4;
     }
 }
-#ifndef _M_IX86
 // Access to a new object without a descriptor: user and administrators
 static u32 standard_acl(u32 *out, u32 principal) {
     out[0] = 2 | (8 + 2 * 24) << 16;
@@ -402,7 +401,6 @@ static u32 standard_acl(u32 *out, u32 principal) {
     }
     return 8 + 2 * 24;
 }
-#endif
 
 int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 *out, u32 cap, u32 *length) {
     if (!length)
@@ -436,9 +434,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     u32 value = token.principal, disabled = token.limits & 255;
     u32 only = token.limits & 1 << 16 ? token.limits >> 8 & 255 : 0;
     u32 uid = value & 65535, gid = value >> 16, set = 0;
-#ifndef _M_IX86
     u32 acl[14];
-#endif
     if (kind == 2 || kind == 28) {
         set = TOKEN_GROUP_ID | TOKEN_EVERYONE | (uid ? 0 : TOKEN_ADMINS);
         if (desktop_member(value)) {
@@ -473,10 +469,10 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
             return error(87);
         *length = 4;
         break;
-#ifndef _M_IX86
     case 6: // TokenDefaultDacl
         *length = sizeof(uintptr_t) + (token.acl ? token.acl[0] >> 16 : standard_acl(acl, value));
         break;
+#ifndef _M_IX86
     case 10: // TokenStatistics
         *length = 56;
         break;
@@ -533,7 +529,6 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         sid(id, 22, kind == 4 ? 1 : 2, kind == 4 ? uid : gid);
         break;
     }
-#ifndef _M_IX86
     case 6: {
         const u32 *from = token.acl ? token.acl : acl;
         u32 *to = (u32 *)((uintptr_t *)out + 1);
@@ -541,7 +536,6 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         for (u32 i = 0; i < from[0] >> 18; ++i) to[i] = from[i];
         break;
     }
-#endif
     case 3:
         if (!token.traverse) break;
         out[0] = 1;

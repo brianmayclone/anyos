@@ -7,8 +7,8 @@ trap 'rm -rf "$work"' EXIT
 build() {
     local machine=$1 target=$2 arch=$3 out=$4 dll
     declare -A names=(
-        [kernel32]="ExitProcess@4 GetLastError@0"
-        [advapi32]="CreatePrivateObjectSecurityWithMultipleInheritance@36 SetPrivateObjectSecurityEx@24 DestroyPrivateObjectSecurity@4 IsValidSecurityDescriptor@4"
+        [kernel32]="ExitProcess@4 GetLastError@0 GetCurrentProcess@0 CloseHandle@4"
+        [advapi32]="CreatePrivateObjectSecurityWithMultipleInheritance@36 SetPrivateObjectSecurityEx@24 DestroyPrivateObjectSecurity@4 CreatePrivateObjectSecurity@24 SetPrivateObjectSecurity@20 GetPrivateObjectSecurity@20 OpenProcessToken@12 IsValidSecurityDescriptor@4"
         [ntdll]="RtlNumberOfSetBits@4 RtlFindNextForwardRunClear@12"
     )
     for dll in "${!names[@]}"; do

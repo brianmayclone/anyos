@@ -145,6 +145,42 @@ static int pack_sd(WxeDescriptor *view, u32 **out) {
     return 1;
 }
 
+// What the token of the creator contributes. The result is a TOKEN_* block
+// to be freed by the caller.
+static void *token_part(uintptr_t token, u32 kind) {
+    u32 bytes = 0;
+    if (!token) return error(1008), NULL;
+    GetTokenInformation(token, kind, NULL, 0, &bytes);
+    void *block = bytes ? sid_alloc(bytes) : NULL;
+    if (block && !GetTokenInformation(token, kind, block, bytes, &bytes)) {
+        sid_free(block);
+        block = NULL;
+    }
+    return block;
+}
+
+// An owner must be the user, the default owner, or a group of the token that
+// may own objects.
+static int may_own(uintptr_t token, const u8 *sid) {
+    typedef struct { const u8 *sid; } Holder;
+    typedef struct { u32 count; struct { const u8 *sid; u32 flags; } group[]; } Groups;
+    int allowed = 0;
+    for (u32 kind = 1; kind <= 4 && !allowed; ++kind) {
+        if (kind == 3) continue;
+        void *block = token_part(token, kind);
+        if (!block) return 0;
+        if (kind == 2) {
+            const Groups *groups = block;
+            for (u32 i = 0; i < groups->count; ++i)
+                if ((groups->group[i].flags & 8) && EqualSid(groups->group[i].sid, sid)) allowed = 1;
+        } else {
+            allowed = EqualSid(((const Holder *)block)->sid, sid);
+        }
+        sid_free(block);
+    }
+    return allowed || error(1307);
+}
+
 int WIN(CreatePrivateObjectSecurityWithMultipleInheritance, 36)
 CreatePrivateObjectSecurityWithMultipleInheritance(
     const WxeDescriptor *parent, const WxeDescriptor *creator, u32 **out,
@@ -152,21 +188,39 @@ CreatePrivateObjectSecurityWithMultipleInheritance(
     uintptr_t token, const u32 *mapping) {
     if (!out) return error(87);
     *out = NULL;
-    // The caller checks privileges and owners itself. Nothing here does.
-    if (types || count || token || (flags & 0x18) != 0x18 || (flags & ~0x107fu)) return error(50);
+    if (types || count || (flags & ~0x107fu)) return error(50);
     if (!mapping) return error(87);
     if ((parent && !descriptor_length(parent)) || (creator && !descriptor_length(creator))) return error(1338);
     WxeDescriptor above = sd_view(parent), given = sd_view(creator), child = {.revision = 1};
     child.owner = given.owner ? given.owner : (flags & 0x20) ? above.owner : NULL;
     child.group = given.group ? given.group : (flags & 0x40) ? above.group : NULL;
-    // The remaining defaults would come from a token.
-    if (!child.owner || !child.group) return error(50);
+    if (!(flags & 0x10) && given.owner && !may_own(token, given.owner)) return 0;
+    if (!(flags & 8) && (given.control & 16)) return error(1314); // needs SeSecurityPrivilege
+    // The remaining defaults come from the token.
+    struct { const u8 *sid; } *owner = NULL, *group = NULL;
+    struct { const WxeAcl *acl; } *access = NULL;
+    int ok = 0;
+    if (!child.owner) {
+        if (!(owner = token_part(token, 4))) return 0;
+        child.owner = (u8 *)owner->sid;
+    }
+    if (!child.group) {
+        if (!(group = token_part(token, 5))) goto done;
+        child.group = (u8 *)group->sid;
+    }
     AclBuilder b = {child.owner, child.group, mapping, directory, 0, NULL};
-    if (!inherit_acl(&b, &given, given.dacl, above.dacl, 4, 0x1000, flags & 1, &child.control, &child.dacl)) return 0;
-    int ok = (child.control & 4) || error(50);
-    if (ok)
-        ok = inherit_acl(&b, &given, given.sacl, above.sacl, 16, 0x2000, !!(flags & 2), &child.control, &child.sacl) &&
-             pack_sd(&child, out);
+    if (!inherit_acl(&b, &given, given.dacl, above.dacl, 4, 0x1000, flags & 1, &child.control, &child.dacl)) goto done;
+    if (!(child.control & 4)) {
+        if (!(access = token_part(token, 6))) goto done;
+        child.control |= 4;
+        if (access->acl && !(child.dacl = merge_acl(&b, access->acl, ACE_ALL, NULL, 0))) goto done;
+    }
+    ok = inherit_acl(&b, &given, given.sacl, above.sacl, 16, 0x2000, !!(flags & 2), &child.control, &child.sacl) &&
+         pack_sd(&child, out);
+done:
+    if (owner) sid_free(owner);
+    if (group) sid_free(group);
+    if (access) sid_free(access);
     if (child.dacl) sid_free(child.dacl);
     if (child.sacl) sid_free(child.sacl);
     return ok;
@@ -191,12 +245,14 @@ int WIN(SetPrivateObjectSecurityEx, 24)
 SetPrivateObjectSecurityEx(u32 info, const WxeDescriptor *change, u32 **object, u32 flags, const u32 *mapping,
                            uintptr_t token) {
     if (!object || !*object || !change || !mapping) return error(87);
-    if ((info & 0x0ffffff0u) || (flags & ~0x1bu) || token) return error(50);
+    if ((info & 0x0ffffff0u) || (flags & ~0x1bu)) return error(50);
     // Without a token there is nobody to check the owner or the audit right.
-    if ((info & 9) && !(flags & 8)) return error(1008);
+    if ((info & 9) && !(flags & 8) && !token) return error(1008);
+    if ((info & 8) && !(flags & 8)) return error(1314); // needs SeSecurityPrivilege
     if (!descriptor_length(change) || !descriptor_length((const WxeDescriptor *)*object)) return error(1338);
     WxeDescriptor given = sd_view(change), next = sd_view((const WxeDescriptor *)*object);
     if ((info & 1) && !given.owner) return error(1307);
+    if ((info & 1) && !(flags & 0x18) && !may_own(token, given.owner)) return 0;
     if ((info & 2) && !given.group) return error(1308);
     if (info & 1) next.owner = given.owner, next.control &= ~1u;
     if (info & 2) next.group = given.group, next.control &= ~2u;
@@ -214,6 +270,34 @@ SetPrivateObjectSecurityEx(u32 info, const WxeDescriptor *change, u32 **object, 
     sid_free(*object);
     *object = result;
     return 1;
+}
+
+int WIN(CreatePrivateObjectSecurityEx, 32)
+CreatePrivateObjectSecurityEx(const WxeDescriptor *parent, const WxeDescriptor *creator, u32 **out, const void *type,
+                              int directory, u32 flags, uintptr_t token, const u32 *mapping) {
+    return CreatePrivateObjectSecurityWithMultipleInheritance(parent, creator, out, type ? &type : NULL, type != NULL,
+                                                              directory, flags, token, mapping);
+}
+int WIN(CreatePrivateObjectSecurity, 24)
+CreatePrivateObjectSecurity(const WxeDescriptor *parent, const WxeDescriptor *creator, u32 **out, int directory,
+                            uintptr_t token, const u32 *mapping) {
+    return CreatePrivateObjectSecurityEx(parent, creator, out, NULL, directory, 0, token, mapping);
+}
+int WIN(SetPrivateObjectSecurity, 20)
+SetPrivateObjectSecurity(u32 info, const WxeDescriptor *change, u32 **object, const u32 *mapping, uintptr_t token) {
+    return SetPrivateObjectSecurityEx(info, change, object, 0, mapping, token);
+}
+int WIN(GetPrivateObjectSecurity, 20)
+GetPrivateObjectSecurity(const WxeDescriptor *object, u32 info, u32 *out, u32 capacity, u32 *length) {
+    if (!length) return error(87);
+    if (!descriptor_length(object)) return error(1338);
+    WxeDescriptor all = sd_view(object), part = {.revision = 1};
+    if (info & 1) part.owner = all.owner, part.control |= all.control & 1;
+    if (info & 2) part.group = all.group, part.control |= all.control & 2;
+    if (info & 4) part.dacl = all.dacl, part.control |= all.control & 0x150c;
+    if (info & 8) part.sacl = all.sacl, part.control |= all.control & 0x2a30;
+    *length = out ? capacity : 0;
+    return MakeSelfRelativeSD(&part, out, length);
 }
 
 int WIN(DestroyPrivateObjectSecurity, 4) DestroyPrivateObjectSecurity(void **object) {

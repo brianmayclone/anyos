@@ -10,6 +10,12 @@ API(int) CreatePrivateObjectSecurityWithMultipleInheritance(const void *, const 
                                                             u32, void *, const u32 *);
 API(int) SetPrivateObjectSecurityEx(u32, const void *, u32 **, u32, const u32 *, void *);
 API(int) DestroyPrivateObjectSecurity(u32 **);
+API(int) CreatePrivateObjectSecurity(const void *, const void *, u32 **, int, void *, const u32 *);
+API(int) SetPrivateObjectSecurity(u32, const void *, u32 **, const u32 *, void *);
+API(int) GetPrivateObjectSecurity(const void *, u32, u32 *, u32, u32 *);
+API(int) OpenProcessToken(void *, u32, void **);
+API(void *) GetCurrentProcess(void);
+API(int) CloseHandle(void *);
 API(int) IsValidSecurityDescriptor(const void *);
 API(u32) RtlNumberOfSetBits(const void *);
 API(u32) RtlFindNextForwardRunClear(const void *, u32, u32 *);
@@ -93,5 +99,19 @@ void __stdcall start(void) {
     CHECK(RtlFindNextForwardRunClear(&map, 16, &at) == 4 && at == 66);
     map.size = 66;
     CHECK(!RtlFindNextForwardRunClear(&map, 16, &at) && RtlNumberOfSetBits(&map) == 54);
+    // Owner, group and access list of a new object come from the token.
+    void *token = 0;
+    u32 bytes = 0, part[64];
+    CHECK(OpenProcessToken(GetCurrentProcess(), 0xa, &token));
+    sd = 0;
+    CHECK(!CreatePrivateObjectSecurity(0, 0, &sd, 0, 0, mapping) && GetLastError() == 1008 && !sd);
+    CHECK(CreatePrivateObjectSecurity(0, 0, &sd, 0, token, mapping) && IsValidSecurityDescriptor(sd));
+    CHECK(sd[1] && sd[2] && sd[4] && entries(sd));
+    CHECK(!GetPrivateObjectSecurity(sd, 1, 0, 0, &bytes) && GetLastError() == 122 && bytes > 20 && bytes <= sizeof part);
+    CHECK(GetPrivateObjectSecurity(sd, 1, part, sizeof part, &bytes) && part[1] && !part[2] && !part[4]);
+    CHECK(owner(part) == owner(sd));
+    CHECK(SetPrivateObjectSecurity(4, ownerless, &sd, mapping, token) && entries(sd) == 1);
+    CHECK(!SetPrivateObjectSecurity(8, audit, &sd, mapping, token) && GetLastError() == 1314);
+    CHECK(DestroyPrivateObjectSecurity(&sd) && CloseHandle(token));
     ExitProcess(0);
 }
