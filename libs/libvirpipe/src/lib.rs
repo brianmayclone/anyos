@@ -377,7 +377,11 @@ impl<T: Stream> Client<T> {
                 let layers = if target == 0 && array == 0 { 1 } else { array };
                 let desc = [target, format, bind, w, h, depth, layers, last, samples];
                 let mapped = self.small_mappings && small_mapping(&desc, bytes);
-                let charge = resource_charge(self.shared && bytes != 0 && !mapped, &desc);
+                let charge = if mapped {
+                    mapped_charge()
+                } else {
+                    resource_charge(self.shared && bytes != 0, &desc)
+                };
                 let reject = if !shared_size_fits(target, bytes) {
                     Some("shared resource too large")
                 } else if !self.can_share(bytes) {

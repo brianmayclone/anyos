@@ -617,19 +617,23 @@ fn volume_put_validates_all_layers_before_submission() {
 #[test]
 fn small_texture_budget_preserves_large_allocation_limit() {
     let image = [2, 108, 8, 64, 64, 1, 1, 6, 0];
-    assert_eq!(RESOURCE_BUDGET / resource_charge(false, &image), 4096);
+    assert_eq!(RESOURCE_BUDGET / resource_charge(false, &image), 65536);
+    let full = [2, 108, 8, 1024, 1024, 1, 1, 10, 0];
+    assert_eq!(RESOURCE_BUDGET / resource_charge(false, &full), 4096);
     assert_eq!(RESOURCE_BUDGET / resource_charge(true, &image), 682);
     let mut buffer = [0, 64, 32, 1_048_576, 1, 1, 1, 0, 0];
-    assert_eq!(resource_charge(false, &buffer), 1);
+    assert_eq!(resource_charge(false, &buffer), FULL_CHARGE / 8);
     assert_eq!(resource_charge(true, &buffer), FULL_CHARGE);
-    buffer[3] += 1;
+    buffer[3] = 131_072;
+    assert_eq!(resource_charge(false, &buffer), 2);
+    buffer[3] = 1_048_577;
     assert_eq!(resource_charge(false, &buffer), FULL_CHARGE);
     for (field, value) in [(0, 3), (3, 1025), (4, 1025), (5, 2), (6, 6), (8, 4)] {
         let mut other = image;
         other[field] = value;
         assert_eq!(RESOURCE_BUDGET / resource_charge(false, &other), 512);
     }
-    assert_eq!(500 * FULL_CHARGE + 96 * resource_charge(false, &image), RESOURCE_BUDGET);
+    assert_eq!(500 * FULL_CHARGE + 96 * resource_charge(false, &full), RESOURCE_BUDGET);
 }
 
 #[test]
@@ -693,13 +697,13 @@ fn shared_render_target_can_exceed_a_single_transfer() {
 fn tiny_shared_icons_leave_descriptor_headroom() {
     let mut icon = [2, 104, 10, 16, 16, 1, 1, 0, 0];
     let cost = resource_charge(true, &icon);
-    assert_eq!(cost, 5);
+    assert_eq!(cost, FULL_CHARGE / 8 * 5);
     assert!(RESOURCE_BUDGET / cost < 1024 - 200);
     icon[3] = 65;
-    assert_eq!(resource_charge(true, &icon), 6);
+    assert_eq!(resource_charge(true, &icon), FULL_CHARGE / 8 * 6);
     icon[3] = 16;
     icon[7] = 1;
-    assert_eq!(resource_charge(true, &icon), 6);
+    assert_eq!(resource_charge(true, &icon), FULL_CHARGE / 8 * 6);
 }
 
 #[test]
@@ -711,13 +715,13 @@ fn mapped_small_resources_do_not_exhaust_the_descriptor_budget() {
     assert!(small_mapping(&[2, 105, 8, 256, 256, 1, 1, 8, 0], 43704));
     let mut budget = ResourceBudget::default();
     for _ in 0..850 {
-        for desc in [&icon, &geometry] {
-            let charge = resource_charge(false, desc);
+        for _ in [&icon, &geometry] {
+            let charge = mapped_charge();
             assert!(budget.fits(charge));
             budget.record(charge);
         }
     }
-    assert_eq!(budget.used(), 1700);
+    assert_eq!(budget.used(), 1700 * mapped_charge());
     for bytes in [0, 1_048_577, u32::MAX] {
         assert!(!small_mapping(&icon, bytes));
     }

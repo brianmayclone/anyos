@@ -662,16 +662,36 @@ impl Blob {
 /// tiny single-level icons at most 4096 / 5 = 819 slots, leaving over
 /// 200 of 1024 descriptors for other uses on a single stream. The
 /// independent byte budget still applies to every shared mapping.
-pub const FULL_CHARGE: u32 = 8;
+pub const FULL_CHARGE: u32 = 8 * SMALL_CHARGE;
 pub const RESOURCE_BUDGET: u32 = 512 * FULL_CHARGE;
+/// Price of a small object, in units of 64 KiB.
+const SMALL_CHARGE: u32 = 16;
+
 pub fn resource_charge(shared: bool, desc: &[u32; 9]) -> u32 {
+    let class = SMALL_CHARGE * resource_class(shared, desc);
+    if shared || class != SMALL_CHARGE {
+        return class;
+    }
+    // A Direct3D 9 game keeps thousands of small vertex buffers and textures.
+    // They hold no descriptor or mapping here, so charge their size only.
+    let texels = desc[3] as u64 * desc[4] as u64;
+    let bytes = if desc[0] == 0 { texels } else { texels * if desc[7] == 0 { 4 } else { 6 } };
+    (bytes.div_ceil(65536) as u32).clamp(1, SMALL_CHARGE)
+}
+
+/// Every mapping takes address space in both processes, whatever its size.
+pub fn mapped_charge() -> u32 {
+    SMALL_CHARGE
+}
+
+fn resource_class(shared: bool, desc: &[u32; 9]) -> u32 {
     match *desc {
         [0, _, _, 1..=1_048_576, 1, 1, 1, 0, 0] if !shared => 1,
         [2, _, _, 1..=1024, 1..=1024, 1, 1, _, 0 | 1] if !shared => 1,
         [2, _, _, 1..=64, 1..=64, 1, 1, 0, 0] if shared => 5,
         [0, _, _, 1..=262_144, 1, 1, 1, 0, 0]
         | [2, _, _, 1..=512, 1..=512, 1, 1, _, 0 | 1] if shared => 6,
-        _ => FULL_CHARGE,
+        _ => 8,
     }
 }
 
@@ -679,7 +699,7 @@ pub fn resource_charge(shared: bool, desc: &[u32; 9]) -> u32 {
 /// mappings. Their residency remains bounded by the aggregate byte limit,
 /// and they no longer need descriptors in the native endpoint.
 pub fn small_mapping(desc: &[u32; 9], bytes: u32) -> bool {
-    (1..=1_048_576).contains(&bytes) && resource_charge(false, desc) == 1
+    (1..=1_048_576).contains(&bytes) && resource_class(false, desc) == 1
 }
 
 /// Live resource charges for one vtest stream. Scratch reads only check
