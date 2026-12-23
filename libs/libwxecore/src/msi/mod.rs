@@ -9,6 +9,7 @@ mod duplicate;
 mod folders;
 mod installshield;
 mod lifecycle;
+mod media;
 mod metadata;
 mod native_image;
 mod options;
@@ -17,6 +18,7 @@ mod resources;
 mod schedule;
 mod selfreg;
 mod sequence;
+mod shortcut;
 pub mod stream;
 pub use sequence::Preview;
 
@@ -110,6 +112,8 @@ pub mod install;
 #[cfg(not(feature = "host"))]
 pub(crate) mod transaction;
 #[cfg(not(feature = "host"))]
+pub(crate) mod external;
+#[cfg(not(feature = "host"))]
 pub(crate) mod staged;
 #[cfg(not(feature = "host"))]
 pub(crate) mod scratch;
@@ -138,6 +142,8 @@ pub struct Package<T = Vec<u8>> {
     pub directory: String,
     pub folders: Vec<String>,
     pub files: Vec<(String, T)>,
+    /// Shortcuts and their icons, written by the installer itself.
+    pub generated: Vec<(String, Vec<u8>)>,
 }
 
 fn checksum(bytes: &[u8]) -> u32 {
@@ -373,7 +379,7 @@ fn safe_leaf(name: &str) -> bool {
         && !name.ends_with(['.', ' '])
         && name
             .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b" ._-()+".contains(&c))
+            .all(|c| c.is_ascii_alphanumeric() || b" ._-()+'&,!{}".contains(&c))
         && !matches!(stem.as_str(), "CON" | "AUX" | "PRN" | "NUL")
         && !(stem.len() == 4
             && (stem.starts_with("COM") || stem.starts_with("LPT"))
@@ -498,6 +504,10 @@ fn relative_dir<'a>(
     Some(parts.join("/"))
 }
 
+fn string_bytes(text: &str) -> Vec<u8> {
+    text.encode_utf16().chain(core::iter::once(0)).flat_map(u16::to_le_bytes).collect()
+}
+
 // Component attributes that affect key paths and registry view.
 const REG_KEY: usize = 4;
 const SHARED_DLL: usize = 8;
@@ -536,9 +546,7 @@ fn targets<'a>(
         // DisallowAdvertise and UIDisallowAbsent constrain advertising
         // and UI choices only. This engine performs local transactions.
         const LOCAL_FLAGS: usize = 0x04 | 0x08 | 0x10;
-        if word(feature, 2 * (features + i))? != 0
-            || (word(feature, 2 * (7 * features + i))? ^ 0x8000) & !LOCAL_FLAGS != 0
-        {
+        if (word(feature, 2 * (7 * features + i))? ^ 0x8000) & !LOCAL_FLAGS != 0 {
             return None;
         }
     }
@@ -688,15 +696,21 @@ fn select_architecture<T: Content>(files: &mut Vec<(String, T)>, versions: &[&st
 }
 
 fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
-    plan_with(db, options, |cab| {
-        Some(cabinet(db.get(cab)?)?.into_iter().map(|(k, v)| (k.into(), v)).collect())
+    plan_with(db, options, |media| {
+        let mut files = BTreeMap::new();
+        for medium in media {
+            for (id, data) in cabinet(db.get(medium.cabinet.strip_prefix('#')?)?)? {
+                files.insert(id.into(), data).is_none().then_some(())?;
+            }
+        }
+        Some(files)
     })
 }
 
 fn plan_with<T: Content>(
     db: &Streams,
     options: &options::Options,
-    source: impl FnOnce(&str) -> Option<BTreeMap<String, T>>,
+    source: impl FnOnce(&[media::Medium]) -> Option<BTreeMap<String, T>>,
 ) -> Option<Package<T>> {
     for (key, value) in db {
         if !value.is_empty()
@@ -711,12 +725,15 @@ fn plan_with<T: Content>(
                     | "!_Tables"
                     | "!_StringData"
                     | "!_StringPool"
-                    | "!Property"
+                    | "!Property" | "!Shortcut" | "!RemoveFile"
                     | "!Icon" | "!ModuleComponents" | "!ModuleSignature"
                     | "!Directory"
                     | "!DuplicateFile"
                     // Presentation tables do not participate in the execute sequence.
                     | "!ActionText" | "!Control" | "!ControlCondition" | "!ControlEvent"
+                    | "!CheckBox" | "!ComboBox" | "!ListBox" | "!ListView" | "!Billboard"
+                    // Notes of the authoring tool without an effect at run time.
+                    | "!ISCustomActionReference" | "!ISDFLInfo"
                     | "!Dialog" | "!EventMapping" | "!RadioButton" | "!TextStyle" | "!UIText"
                     | "!CreateFolder"
                     | "!ServiceInstall"
@@ -779,6 +796,7 @@ fn plan_with<T: Content>(
     let mut remove_folders = false;
     let mut publish = false;
     let mut unpublish = false;
+    let (mut create_shortcuts, mut remove_files) = (false, false);
     let (mut publish_assembly, mut unpublish_assembly) = (false, false);
     let (mut register_class, mut unregister_class) = (false, false);
     let (mut register_progid, mut unregister_progid) = (false, false);
@@ -808,6 +826,14 @@ fn plan_with<T: Content>(
             "LaunchConditions" | "FindRelatedProducts" | "CCPSearch" | "RMCCPSearch" | "IsolateComponents") {
             continue;
         }
+        // Removal keeps its own rollback data and never honours this switch.
+        if matches!(step.name, "DisableRollback" | "CCPSearch" | "RMCCPSearch")
+            && !custom_action
+            && step.order > 0
+            && sequence::inactive(&step, options)
+        {
+            continue;
+        }
         // The preflight table allowlist excludes
         // all other unsupported data tables. Costing verifies InstallFiles
         // and ResolveSource conditions. The private assembly index follows
@@ -832,6 +858,8 @@ fn plan_with<T: Content>(
             "AppSearch" if !finalized => {}
             "RemoveFolders" if finalized => remove_folders = true,
             "CreateFolders" if finalized && !install => create_folders = true,
+            "CreateShortcuts" if install => create_shortcuts = true,
+            "RemoveFiles" if finalized => remove_files = true,
             "RemoveRegistryValues" if !publish => unpublish = true,
             "DuplicateFiles" if install && !duplicate_files => duplicate_files = true,
             "InstallServices" if install && !install_services => install_services = true,
@@ -845,7 +873,7 @@ fn plan_with<T: Content>(
             // Nonempty Upgrade and LaunchCondition tables already fail preflight.
             "FindRelatedProducts" | "LaunchConditions" if !finalized => {}
             "CostInitialize" | "FileCost" | "ValidateProductID" | "InstallValidate"
-            | "InstallInitialize" | "ProcessComponents" | "UnpublishFeatures" | "RemoveFiles"
+            | "InstallInitialize" | "ProcessComponents" | "UnpublishFeatures"
             | "RegisterUser" | "RegisterProduct" | "PublishFeatures" | "PublishProduct"
             | "InstallFinalize" => {}
             // The source is already opened and validated. Only one
@@ -927,7 +955,13 @@ fn plan_with<T: Content>(
         return None;
     }
     // A selected destination is independent of the single application root.
-    let single = if preview.overrides.is_empty() {
+    let filled = |name: &str| db.get(name).is_some_and(|t| !t.is_empty());
+    let media = media::table(db, &pool)?;
+    let shortcuts = filled("!Shortcut");
+    if (shortcuts && !create_shortcuts) || (filled("!RemoveFile") && !remove_files) {
+        return None;
+    }
+    let single = if preview.overrides.is_empty() && !shortcuts && !media::external(&media) {
         targets(db, &pool, &selection, &preview.components, &preview.aliases, &preview.overrides, false)
     } else {
         None
@@ -971,54 +1005,26 @@ fn plan_with<T: Content>(
             }
         }
     }
-    if let Some(table) = db.get("!CreateFolder") {
-        // A null KeyPath can designate the component directory itself.
-        for r in 0..table.len() / 4 {
-            let owner = text(table, table.len() / 2 + 2 * r)?;
-            if paths.get(owner)?.1.is_empty() {
-                missing.remove(owner);
-            }
-        }
-    }
-    let media = db.get("!Media")?;
-    if !matches!(media.len(), 12 | 14) || word(media, 0)? != 0x8001 {
-        return None;
-    }
-    let cab = text(media, media.len() - 6)?.strip_prefix('#')?;
-    if !safe(cab) {
-        return None;
-    }
-    let mut data = source(cab)?;
+    // A null KeyPath designates the component directory itself. Such a
+    // component can consist of shortcuts, registry rows or nothing at all.
+    missing.retain(|_, (_, key, _, _)| !key.is_empty());
+    let mut data = source(&media)?;
     let table = db.get("!File")?;
-    let rows = data.len();
-    let width = table.len().checked_div(rows)?;
-    if !matches!(width, 18 | 20) || table.len() != width * rows {
-        return None;
-    }
-    let last = if media.len() == 14 {
-        long(media, 2)? ^ 0x80000000
-    } else {
-        word(media, 2)? ^ 0x8000
-    };
-    if last != rows {
+    let sequences = media::sequences(db, &pool)?;
+    let rows = sequences.len();
+    if data.len() != rows || media.last()?.last < rows {
         return None;
     }
     let mut hashes = file_hashes(db, &pool, rows)?;
     let require_hash = !hashes.is_empty();
-    let mut seen = alloc::vec![false;rows];
+    let mut seen = alloc::collections::BTreeSet::new();
     let mut files: Vec<(String, T)> = Vec::new();
     let mut versions = Vec::new();
     for r in 0..rows {
-        let sequence = if width == 20 {
-            long(table, 16 * rows + 4 * r)? ^ 0x80000000
-        } else {
-            word(table, 16 * rows + 2 * r)? ^ 0x8000
-        };
-        let visited = seen.get_mut(sequence.checked_sub(1)?)?;
-        if *visited {
+        let sequence = sequences[r];
+        if sequence == 0 || sequence > media.last()?.last || !seen.insert(sequence) {
             return None;
         }
-        *visited = true;
         let id = text(table, 2 * r)?;
         let file = target_name(text(table, 4 * rows + 2 * r)?, false)?;
         let owner = text(table, 2 * rows + 2 * r)?;
@@ -1032,12 +1038,12 @@ fn plan_with<T: Content>(
             alloc::format!("{subdir}/{file}")
         };
         let attributes = word(table, 14 * rows + 2 * r)?;
-        let readonly = matches!(attributes, 0x8001 | 0xc001) && options.registry && options.deferred;
+        // Vital, checksum and the two compression bits need no action here.
+        // The Media table already determines where each payload comes from.
+        let attributes = if attributes == 0 { 0 } else { (attributes ^ 0x8000) & !0x6600 };
+        let readonly = attributes == 1 && options.registry && options.deferred;
         if path.len() > 220
-            || (!readonly && !matches!(
-                attributes,
-                0 | 0x8000 | 0x8200 | 0x8400 | 0xc000 | 0xc200 | 0xc400
-            ))
+            || (!readonly && attributes != 0)
         {
             return None;
         }
@@ -1053,7 +1059,7 @@ fn plan_with<T: Content>(
             return None;
         }
         if *active {
-            if readonly || !modules.is_empty() || registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
+            if readonly || shortcuts || !modules.is_empty() || registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
                 let target = if multi_root {
                     alloc::format!(r"C:\{}", path.replace('/', "\\"))
                 } else {
@@ -1115,7 +1121,7 @@ fn plan_with<T: Content>(
     select_architecture(&mut files, &versions)?;
     let mut directories = BTreeMap::new();
     let mut component_dirs = BTreeMap::new();
-    if registry_rows {
+    if registry_rows || shortcuts {
         let table = db.get("!Directory")?;
         let n = table.len() / 6;
         let mut tree = BTreeMap::new();
@@ -1148,6 +1154,12 @@ fn plan_with<T: Content>(
             }
         }
     }
+    let generated = if shortcuts {
+        let taken = files.iter().map(|(path, _)| path.to_ascii_lowercase()).collect();
+        shortcut::plan(db, &pool, code, &paths, &installed, &directories, &component_dirs, taken)?
+    } else {
+        Vec::new()
+    };
     let scope = options.get("ALLUSERS");
     let all_users = match scope.or(prop("ALLUSERS")) {
         Some("") => None,
@@ -1214,6 +1226,7 @@ fn plan_with<T: Content>(
         directory,
         folders,
         files,
+        generated,
     })
 }
 

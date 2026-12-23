@@ -14,7 +14,8 @@ impl Content for Input<'_> {
     fn len(&self) -> usize {
         match self {
             Self::Memory(bytes) => bytes.len(),
-            Self::Staged { len, .. } => *len,
+            Self::Staged { len, .. } | Self::External { len, .. } => *len,
+            Self::Manifest(_) => 0,
         }
     }
 
@@ -27,6 +28,7 @@ impl Content for Input<'_> {
             Self::Staged { at, read_at, .. } => {
                 read_at(at.checked_add(offset)?, out).then_some(())?;
             }
+            Self::External { .. } | Self::Manifest(_) => return None,
         }
         Some(())
     }
@@ -34,6 +36,10 @@ impl Content for Input<'_> {
     // Re-check the actual scratch content, never just the hash observed
     // while decompressing the cabinet before the caller flushed the spool.
     fn digest(&self) -> Option<[u8; 16]> {
+        // Checked against the recorded hash while the file is written.
+        if let Self::External { id, files, .. } = self {
+            return files.hash(id);
+        }
         let mut md5 = anyos_std::crypto::Md5::new();
         let mut buf = vec![0; self.len().min(32768)];
         let mut at = 0;
@@ -64,6 +70,7 @@ pub(super) fn receipt(source: Input<'_>, selection: &str) -> Option<Vec<u8>> {
             }
             hash.finalize()
         }
+        _ => return None,
     };
     let mut result = digest.to_vec();
     if !selection.is_empty() {
@@ -73,6 +80,8 @@ pub(super) fn receipt(source: Input<'_>, selection: &str) -> Option<Vec<u8>> {
     }
     Some(result)
 }
+
+pub(super) const MANIFEST: &str = "wxe-files.txt";
 
 pub(super) fn cache_name(code: &str) -> String {
     format!("wxe-{}.msi", code[1..37].to_ascii_lowercase())
@@ -140,6 +149,18 @@ pub(crate) fn apply_phased<T: Source>(
         .iter()
         .map(|(name, data)| (name, data.input()))
         .collect();
+    for (name, data) in &package.generated {
+        files.push((name, Input::Memory(data)));
+    }
+    let manifest = in_cache(MANIFEST);
+    let external = package.files.iter().find_map(|(_, data)| match data.input() {
+        Input::External { files, .. } => Some(files),
+        _ => None,
+    });
+    if let Some(external) = external {
+        // Written last among the payloads, when every digest is known.
+        files.push((&manifest, Input::Manifest(external)));
+    }
     files.push((&record, Input::Memory(&receipt)));
     files.push((&cached, source));
     apply_inputs_phased(
@@ -182,6 +203,7 @@ mod tests {
             directory: "Demo".into(),
             folders: vec!["Empty".into()],
             files: vec![("sub/data".into(), b"payload".to_vec())],
+            generated: vec![],
         };
         let run = |mode, hook: &mut dyn FnMut(Phase) -> bool| {
             apply_phased(

@@ -65,6 +65,46 @@ impl Drop for Scratch {
     }
 }
 
+/// Files on their way out. Moving within the volume is cheap and keeps the
+/// contents until the removal has succeeded. Whatever remains is deleted.
+pub(crate) struct Trash {
+    dir: String,
+    taken: core::cell::RefCell<alloc::collections::BTreeSet<usize>>,
+}
+
+impl Drop for Trash {
+    fn drop(&mut self) {
+        for index in self.taken.borrow().iter() {
+            fs::unlink(&format!("{}/{index}", self.dir));
+        }
+        fs::unlink(&self.dir);
+    }
+}
+
+impl Trash {
+    pub(crate) fn new(drive: &str) -> Option<Self> {
+        let parent = format!("{drive}/Windows/Temp");
+        check(&parent, 1)?;
+        let dir = format!("{parent}/.msi-{:032x}", nonce()?);
+        if fs::lstat(&dir, &mut [0; 7]) == 0 || fs::mkdir(&dir) != 0 {
+            return None;
+        }
+        let trash = Self { dir, taken: Default::default() };
+        (check(&trash.dir, 1).is_some() && private(&trash.dir, true)).then_some(trash)
+    }
+
+    pub(crate) fn take(&self, index: usize, path: &str) -> bool {
+        let moved = fs::rename(path, &format!("{}/{index}", self.dir)) == 0;
+        moved && self.taken.borrow_mut().insert(index)
+    }
+
+    pub(crate) fn restore(&self, index: usize, path: &str) -> bool {
+        self.taken.borrow_mut().remove(&index)
+            && fs::lstat(path, &mut [0; 7]) != 0
+            && fs::rename(&format!("{}/{index}", self.dir), path) == 0
+    }
+}
+
 impl Scratch {
     pub(crate) fn new(drive: &str) -> Option<Self> {
         let windows = format!("{drive}/Windows");

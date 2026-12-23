@@ -4629,7 +4629,7 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
         .is_ok_and(|bytes| bytes.as_slice() == MANAGED_HOST) {
         return false;
     }
-    for (path, image) in MSCOREE {
+    for (path, image) in MSCOREE.into_iter().chain(MSIEXEC) {
         if !fs::read_to_vec(&join(&config.drive_c, path)).is_ok_and(|bytes| bytes.as_slice() == image) {
             return false;
         }
@@ -4833,6 +4833,11 @@ const MSCOREE: [(&str, &[u8]); 2] = [
     ("Windows/System32/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree64.dll"))),
     ("Windows/SysWOW64/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree32.dll"))),
 ];
+/// Windows Installer front end for each width.
+const MSIEXEC: [(&str, &[u8]); 2] = [
+    ("Windows/System32/msiexec.exe", include_bytes!(concat!(env!("OUT_DIR"), "/msiexec64.exe"))),
+    ("Windows/SysWOW64/msiexec.exe", include_bytes!(concat!(env!("OUT_DIR"), "/msiexec32.exe"))),
+];
 const DISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dism.exe"));
 /// 32-bit setups find the same program through their own system directory.
 const DISM_PATHS: [&str; 2] = ["Windows/System32/dism.exe", "Windows/SysWOW64/dism.exe"];
@@ -4907,7 +4912,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     ok &= fs::write_bytes(&join(&config.system32(), "services.exe"), SERVICES).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "wxemanaged.exe"), MANAGED_HOST).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "schtasks.exe"), SCHTASKS).is_ok();
-    for (path, image) in MSCOREE {
+    for (path, image) in MSCOREE.into_iter().chain(MSIEXEC) {
         ok &= fs::write_bytes(&join(&config.drive_c, path), image).is_ok();
     }
     for path in DISM_PATHS {

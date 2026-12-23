@@ -52,6 +52,12 @@ pub(super) fn callbacks<'a>(db: &Streams, pool: &[&'a str]) -> Option<[Vec<&'a s
     if !steps.iter().any(|s| HOOKS.iter().any(|h| s.name == h.0)) {
         return Some(empty);
     }
+    if !steps.iter().any(|s| HOOKS[..3].iter().any(|h| s.name == h.0)) {
+        // Setups without InstallScript only remove their extracted helpers.
+        // installshield::validate has checked the entry point and its order.
+        let step = steps.last().filter(|s| s.name == HOOKS[3].0 && s.condition.is_empty())?;
+        return Some([Vec::new(), vec![step.name]]);
+    }
     // A separate execution boundary could run the deferred script before
     // GeneratedMSIScript. This host supports one execution at InstallFinalize.
     if steps

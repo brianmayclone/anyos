@@ -1,7 +1,7 @@
 //! Component costing for Windows Installer previews and file transactions.
 //! Never run a custom-action binary or assume an unknown condition is true.
 use super::{folders, word, Streams};
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec::Vec};
 
 pub(super) struct Step<'a> {
     pub name: &'a str,
@@ -64,7 +64,7 @@ pub(super) fn identifier(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_'))
 }
 
-type Props<'a> = BTreeMap<&'a str, &'a str>;
+type Props<'a> = BTreeMap<&'a str, Cow<'a, str>>;
 
 fn public_inputs<'a>(expr: &'a str, props: &mut Props<'a>) {
     for word in expr.split([' ', '(', ')']) {
@@ -74,7 +74,7 @@ fn public_inputs<'a>(expr: &'a str, props: &mut Props<'a>) {
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
             && !matches!(word, "AND" | "OR" | "NOT")
         {
-            props.entry(word).or_insert("");
+            props.entry(word).or_insert(Cow::Borrowed(""));
         }
     }
 }
@@ -100,7 +100,7 @@ fn atom(s: &str, props: &Props) -> Option<bool> {
         if insensitive {
             left.to_ascii_uppercase().cmp(&value.to_ascii_uppercase())
         } else {
-            (*left).cmp(value)
+            left.as_ref().cmp(value)
         }
     } else {
         let number = rhs.parse::<i32>().ok()?;
@@ -119,6 +119,21 @@ fn atom(s: &str, props: &Props) -> Option<bool> {
         ">" => order.is_gt(),
         _ => order.is_lt(),
     })
+}
+
+/// Whether a fresh installation passes over an optional standard action.
+/// Accepts only conditions on state that the installer itself determines.
+pub(super) fn inactive(step: &Step, options: &super::options::Options) -> bool {
+    let mut props: Props = [("Installed", ""), ("CCP_TEST", ""), ("CCP_SUCCESS", "")]
+        .into_iter()
+        .map(|(k, v)| (k, Cow::Borrowed(v)))
+        .collect();
+    for (key, value) in props.iter_mut() {
+        if let Some(v) = options.get(key) {
+            *value = Cow::Owned(v.into());
+        }
+    }
+    condition(step.condition, &props) == Some(false)
 }
 
 fn condition(s: &str, props: &Props) -> Option<bool> {
@@ -203,7 +218,7 @@ fn selected<'a>(
     }
     let level = props
         .get("INSTALLLEVEL")
-        .unwrap_or(&"1")
+        .map_or("1", |v| v.as_ref())
         .parse::<i32>()
         .ok()?;
     let mut selections = BTreeMap::new();
@@ -252,7 +267,7 @@ fn selected<'a>(
     }
     let mut result = Vec::new();
     for (id, l) in selections {
-        let matches = |list: Option<&&str>| {
+        let matches = |list: Option<&Cow<str>>| {
             list.is_some_and(|s| s.eq_ignore_ascii_case("ALL") || s.split(',').any(|v| v == id))
         };
         let state = if matches(remove) {
@@ -262,21 +277,100 @@ fn selected<'a>(
         };
         result.push((id, state));
     }
+    let requested = add.is_some_and(|v| !v.is_empty());
+    inherit(table, pool, rows, requested, &mut result)?;
     Some(result)
 }
 
-// Type 51 copies an already formatted value. Only accept literals and
-// single property references. File, environment and component references
-// require a later phase and must not silently become empty strings.
-fn formatted<'a>(value: &'a str, props: &Props<'a>) -> Option<&'a str> {
-    if !value.contains(['[', ']', '{', '}']) {
-        return Some(value);
+// A feature needs its whole parent chain. A feature that the caller named
+// brings its parents along. Otherwise an absent parent removes its children.
+fn inherit<'a>(
+    table: &[u8],
+    pool: &[&'a str],
+    rows: usize,
+    requested: bool,
+    states: &mut [(&'a str, Option<bool>)],
+) -> Option<()> {
+    let mut parents = BTreeMap::new();
+    for r in 0..rows {
+        let parent = *pool.get(word(table, 2 * (rows + r))?)?;
+        if !parent.is_empty() {
+            let id = *pool.get(word(table, 2 * r)?)?;
+            parents.insert(id, states.binary_search_by_key(&parent, |s| s.0).ok()?);
+        }
     }
-    let id = value.strip_prefix('[')?.strip_suffix(']')?;
-    if !identifier(id) {
+    // The depth of a valid tree cannot exceed the number of its rows.
+    for id in parents.keys() {
+        let mut current = *id;
+        let mut depth = 0;
+        while let Some(&i) = parents.get(current) {
+            depth += 1;
+            if depth > 16 {
+                return None;
+            }
+            current = states[i].0;
+        }
+    }
+    for _ in 0..=16 {
+        let mut changed = false;
+        for i in 0..states.len() {
+            let Some(&p) = parents.get(states[i].0) else {
+                continue;
+            };
+            let (child, parent) = (states[i].1, states[p].1);
+            let (child, parent) = match (child, parent) {
+                (Some(true), Some(false)) if requested => (child, Some(true)),
+                (_, Some(false)) => (Some(false), parent),
+                (Some(true), None) => (None, parent),
+                _ => continue,
+            };
+            changed |= states[i].1 != child || states[p].1 != parent;
+            states[i].1 = child;
+            states[p].1 = parent;
+        }
+        if !changed {
+            return Some(());
+        }
+    }
+    None
+}
+
+// Type 51 formats its value once. Replace property references only. File,
+// environment and component references require a later phase and must not
+// silently become empty strings. A replacement is never expanded again.
+fn formatted<'a>(value: &'a str, props: &Props<'a>) -> Option<Cow<'a, str>> {
+    template(value, |id| props.get(id).cloned())
+}
+
+fn template<'a>(
+    value: &'a str,
+    property: impl Fn(&str) -> Option<Cow<'a, str>>,
+) -> Option<Cow<'a, str>> {
+    if !value.contains(['[', ']', '{', '}']) {
+        return Some(Cow::Borrowed(value));
+    }
+    if value.contains(['{', '}']) {
         return None;
     }
-    props.get(id).copied()
+    let mut result = String::new();
+    let mut rest = value;
+    while let Some((literal, tail)) = rest.split_once('[') {
+        let (id, tail) = tail.split_once(']')?;
+        if literal.contains(']') || !identifier(id) {
+            return None;
+        }
+        result.push_str(literal);
+        result.push_str(&property(id)?);
+        if result.len() > 32768 {
+            return None;
+        }
+        rest = tail;
+    }
+    if rest.contains(']') {
+        return None;
+    }
+    result.push_str(rest);
+    Some(Cow::Owned(result))
 }
 
 // ADVERTISE is processed after ADDLOCAL. Keep the two states separate
@@ -288,7 +382,7 @@ fn advertise<'a>(
     features: &mut [(&'a str, Option<bool>)],
 ) -> Option<Vec<&'a str>> {
     let mut advertised = Vec::new();
-    let list = props.get("ADVERTISE").copied().unwrap_or("");
+    let list = props.get("ADVERTISE").map_or("", |v| v.as_ref());
     let default_selection = list.is_empty()
         && !props.contains_key("ADDLOCAL")
         && !props.contains_key("REINSTALL")
@@ -348,6 +442,25 @@ pub(super) fn local_components<'a>(
         };
     }
     Some(local)
+}
+
+// The resolved guest path of a Directory row, with a closing backslash.
+fn directory_path(db: &Streams, pool: &[&str], costed: &Preview, id: &str) -> Option<String> {
+    let dirs = db.get("!Directory")?;
+    let n = dirs.len() / 6;
+    let mut tree = BTreeMap::new();
+    for i in 0..n {
+        let field = |col: usize| pool.get(word(dirs, 2 * (col * n + i))?).copied();
+        if tree.insert(field(0)?, (field(1)?, field(2)?)).is_some() {
+            return None;
+        }
+    }
+    let path = super::drive_dir(&tree, &costed.aliases, &costed.overrides, id)?;
+    let mut full = alloc::format!("C:\\{}", path.replace('/', "\\"));
+    if !full.ends_with('\\') {
+        full.push('\\');
+    }
+    Some(full)
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -430,7 +543,7 @@ fn cost_for_user<'a>(
     let pool = super::strings(db)?;
     let actions = ordered_steps(db, &pool)?;
     // Windows 10's Windows Installer compatibility value (Microsoft KB 3202260).
-    let mut props = Props::from([
+    let mut props: Props = [
         ("VersionNT", "603"),
         ("VersionNT64", "603"),
         ("WindowsVolume", r"C:\"),
@@ -439,7 +552,7 @@ fn cost_for_user<'a>(
         ("CommonFilesFolder", r"C:\Program Files (x86)\Common Files\"),
         ("ProgramFiles64Folder", r"C:\Program Files\"),
         ("CommonFiles64Folder", r"C:\Program Files\Common Files\"),
-    ]);
+    ].into_iter().map(|(k, v)| (k, Cow::Borrowed(v))).collect();
     if let Some(data) = db.get("!Property") {
         let n = data.len() / 4;
         if data.len() != n * 4 {
@@ -448,7 +561,7 @@ fn cost_for_user<'a>(
         for i in 0..n {
             let key = *pool.get(word(data, 2 * i)?)?;
             let value = *pool.get(word(data, 2 * (n + i))?)?;
-            props.entry(key).or_insert(value);
+            props.entry(key).or_insert(Cow::Borrowed(value));
         }
     }
     let overrides = match folders::overrides(db, &pool, &options.values) {
@@ -457,20 +570,20 @@ fn cost_for_user<'a>(
         None => folders::Overrides::new(),
     };
     for (key, value) in &options.values {
-        props.insert(key.as_str(), value.as_str());
+        props.insert(key.as_str(), Cow::Borrowed(value.as_str()));
     }
     // Do not infer identity from package properties or caller overrides.
-    props.insert("Version9X", "");
+    props.insert("Version9X", Cow::Borrowed(""));
     for key in ["AdminUser", "Privileged"] {
-        props.insert(key, if admin { "1" } else { "" });
+        props.insert(key, Cow::Borrowed(if admin { "1" } else { "" }));
     }
-    if props.get("ALLUSERS") == Some(&"2") {
-        let machine = admin && props.get("MSIINSTALLPERUSER") != Some(&"1");
-        props.insert("ALLUSERS", if machine { "1" } else { "" });
+    if props.get("ALLUSERS").is_some_and(|v| v == "2") {
+        let machine = admin && !props.get("MSIINSTALLPERUSER").is_some_and(|v| v == "1");
+        props.insert("ALLUSERS", Cow::Borrowed(if machine { "1" } else { "" }));
     }
     // A fresh install has no removal selection, including in packages
     // whose feature levels test REMOVE~<>"ALL" during CostFinalize.
-    props.entry("REMOVE").or_insert("");
+    props.entry("REMOVE").or_insert(Cow::Borrowed(""));
     let mut custom = BTreeMap::new();
     if let Some(table) = db.get("!CustomAction") {
         let width = super::action_width(db, &pool)?;
@@ -490,9 +603,9 @@ fn cost_for_user<'a>(
             // the action occurs in this execution sequence. A declaration
             // used exclusively by the UI sequence does not run here.
             if strict
+                && actions.iter().any(|a| a.name == name)
                 && ((!matches!(ty, 35 | 51)
-                    && !(matches!(ty, 1 | 193 | 257)
-                        && (options.immediate || !actions.iter().any(|a| a.name == name)))
+                    && !(matches!(ty, 1 | 193 | 257) && options.immediate)
                     && !super::resources::empty_scheduler(db, name, ty, source, target)
                     && !(options.deferred && super::deferred::supported(ty)))
                     || (width == 12 && super::long(table, 8 * rows + r * 4)? != 0))
@@ -522,10 +635,10 @@ fn cost_for_user<'a>(
                 }
                 for (key, value) in &search.values {
                     if let Some(v) = value {
-                        props.insert(key.as_str(), v.as_str());
+                        props.insert(key.as_str(), Cow::Borrowed(v.as_str()));
                     } else {
                         // An unsuccessful lookup leaves an existing property alone.
-                        props.entry(key.as_str()).or_insert("");
+                        props.entry(key.as_str()).or_insert(Cow::Borrowed(""));
                     }
                 }
                 searched = true;
@@ -571,7 +684,7 @@ fn cost_for_user<'a>(
                     if action.condition.is_empty() {
                         assignments.insert(action.name, folder);
                     }
-                    props.insert(key, folders::resolve(folder)?);
+                    props.insert(key, Cow::Borrowed(folders::resolve(folder)?));
                 }
                 Some(false) => (),
                 None if strict => return None,
@@ -627,11 +740,11 @@ fn cost_for_user<'a>(
     // including the native-image preflight using the same options.
     if options.registry {
         // WXE does not provide a Fusion runtime version.
-        props.entry("MsiNetAssemblySupport").or_insert("");
-        props.entry("Installed").or_insert("");
+        props.entry("MsiNetAssemblySupport").or_insert(Cow::Borrowed(""));
+        props.entry("Installed").or_insert(Cow::Borrowed(""));
         // Some merge modules use the absent property named "false"
         // to disable a component. An explicit property value still wins.
-        props.entry("false").or_insert("");
+        props.entry("false").or_insert(Cow::Borrowed(""));
         if let Some(table) = db.get("!Condition") {
             let n = table.len() / 6;
             if n > 4096 || table.len() != 6 * n {
@@ -671,7 +784,7 @@ fn cost_for_user<'a>(
             for clause in step.condition.split([' ', '(']) {
                 if let Some((id, _)) = clause.split_once("=\"") {
                     if identifier(id) && !id.as_bytes()[0].is_ascii_digit() {
-                        input.entry(id).or_insert("");
+                        input.entry(id).or_insert(Cow::Borrowed(""));
                     }
                 }
             }
@@ -742,7 +855,7 @@ fn cost_for_user<'a>(
             }
         }
         for (key, state) in &states {
-            after.insert(key.as_str(), *state);
+            after.insert(key.as_str(), Cow::Borrowed(*state));
         }
         let callbacks = if strict && options.immediate && options.cost_action.is_some() {
             super::lifecycle::callbacks(db, &pool)?
@@ -827,7 +940,7 @@ fn cost_for_user<'a>(
                         }
                         let folder = folder?;
                         result.aliases.insert(key, folder);
-                        after.insert(key, folders::resolve(folder)?);
+                        after.insert(key, Cow::Borrowed(folders::resolve(folder)?));
                     }
                     Some(false) => (),
                     None if strict => return None,
@@ -846,21 +959,7 @@ fn cost_for_user<'a>(
                     }
                     if !options.replay {
                         let id = value.strip_prefix('[')?.strip_suffix(']')?;
-                        let dirs = db.get("!Directory")?;
-                        let n = dirs.len() / 6;
-                        let mut tree = BTreeMap::new();
-                        for i in 0..n {
-                            let field =
-                                |col: usize| pool.get(word(dirs, 2 * (col * n + i))?).copied();
-                            if tree.insert(field(0)?, (field(1)?, field(2)?)).is_some() {
-                                return None;
-                            }
-                        }
-                        let path = super::drive_dir(&tree, &result.aliases, &result.overrides, id)?;
-                        let mut expected = alloc::format!("C:\\{}", path.replace('/', "\\"));
-                        if !expected.ends_with('\\') {
-                            expected.push('\\');
-                        }
+                        let expected = directory_path(db, &pool, &result, id)?;
                         if options.get(key)? != expected {
                             return None;
                         }
@@ -885,9 +984,27 @@ fn cost_for_user<'a>(
                     result.handled_actions.push(step.name);
                 }
                 let first = written.insert(key);
-                match (active, formatted(value, &after)) {
+                let text = template(value, |id| {
+                    if let Some(v) = after.get(id) {
+                        return Some(v.clone());
+                    }
+                    if written.contains(id) {
+                        return None;
+                    }
+                    if let Some(path) = directory_path(db, &pool, &result, id) {
+                        return Some(Cow::Owned(path));
+                    }
+                    // An absent public property is empty once the search and
+                    // every earlier action have delivered their values.
+                    (strict && options.registry && known_inputs
+                        && id.bytes().all(|c| {
+                            c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_'
+                        }))
+                    .then_some(Cow::Borrowed(""))
+                });
+                match (active, text) {
                     (Some(false), _) if known_inputs && first => {
-                        after.entry(key).or_insert("");
+                        after.entry(key).or_insert(Cow::Borrowed(""));
                     }
                     (Some(false), _) => (),
                     (Some(true), Some(v)) => {
@@ -909,16 +1026,16 @@ fn cost_for_user<'a>(
                         // Registry and class writes form one atomic publication.
                         // Never let a callback observe only part of that batch.
                         let publication = |a: &&Step<'_>| {
-                            matches!(
-                                a.name,
-                                "WriteRegistryValues"
-                                    | "RegisterClassInfo"
-                                    | "RegisterProgIdInfo"
-                                    | "MsiPublishAssemblies"
-                            ) || (a.name == "SelfRegModules"
-                                && db.get("!SelfReg").is_some_and(|t| !t.is_empty()))
-                                || (a.name == "InstallServices"
-                                && db.get("!ServiceInstall").is_some_and(|t| !t.is_empty()))
+                            let table = match a.name {
+                                "WriteRegistryValues" => "!Registry",
+                                "RegisterClassInfo" => "!Class",
+                                "RegisterProgIdInfo" => "!ProgId",
+                                "MsiPublishAssemblies" => "!MsiAssembly",
+                                "SelfRegModules" => "!SelfReg",
+                                "InstallServices" => "!ServiceInstall",
+                                _ => return false,
+                            };
+                            db.get(table).is_some_and(|t| !t.is_empty())
                         };
                         let mut writes = actions.iter().filter(publication);
                         let phase = if !installed {
@@ -938,11 +1055,9 @@ fn cost_for_user<'a>(
                         } else {
                             Phase::Late
                         };
-                        // Rollback/commit handlers are only armed in the late
-                        // batch. DuplicateFile rows share the file write batch.
+                        // DuplicateFile rows share the file write batch.
                         if result.script.len() >= 128
                             || result.script.last().is_some_and(|prev| prev.phase > phase)
-                            || (phase != Phase::Late && ty & 768 != 0)
                             || (installed
                                 && db.get("!DuplicateFile").is_some_and(|t| !t.is_empty())
                                 && actions
@@ -954,13 +1069,18 @@ fn cost_for_user<'a>(
                         if written.contains(step.name) && !after.contains_key(step.name) {
                             return None;
                         }
-                        let data = after.get(step.name).copied().unwrap_or("");
+                        let data = after.get(step.name).map_or("", |v| v.as_ref());
                         let mut action = super::deferred::Action::new(step.name, ty, data)?;
                         action.phase = phase;
                         result.script.push(action);
                     }
                 }
-            } else if active != Some(false) {
+            } else if active == Some(false) {
+                // A proven inactive action, usually one for removal only.
+                if strict {
+                    result.handled_actions.push(step.name);
+                }
+            } else {
                 // A later immediate DLL can change arbitrary properties.
                 known_inputs = false;
                 after.clear();
@@ -989,10 +1109,14 @@ fn cost_for_user<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn set<const N: usize>(items: [(&'static str, &'static str); N]) -> Props<'static> {
+        items.into_iter().map(|(k, v)| (k, Cow::Borrowed(v))).collect()
+    }
+
     #[test]
     fn deferred_stages_and_unknown_conditions() {
         let mut d = Deferred::default();
-        let properties = Props::from([("VersionNT", "603"), ("$Local", "3")]);
+        let properties = set([("VersionNT", "603"), ("$Local", "3")]);
         for (kind, expr) in [
             (3073, "VersionNT<600 AND $Unknown=2"),
             (3137, "$Local > 2"),
@@ -1034,9 +1158,9 @@ mod tests {
         let db = Streams::from([("!Feature".into(), table)]);
         for (props, local, advertised) in [
             (Props::new(), false, true),
-            (Props::from([("ADDLOCAL", "ALL")]), true, false),
-            (Props::from([("REMOVE", "ALL")]), false, false),
-            (Props::from([("ADVERTISE", "Feature")]), false, true),
+            (set([("ADDLOCAL", "ALL")]), true, false),
+            (set([("REMOVE", "ALL")]), false, false),
+            (set([("ADVERTISE", "Feature")]), false, true),
         ] {
             let mut selected = selected(&db, &pool, &props).unwrap();
             let names = advertise(&db, &pool, &props, &mut selected).unwrap();
@@ -1047,7 +1171,7 @@ mod tests {
 
     #[test]
     fn transaction_properties_leave_non_property_state_unresolved() {
-        let mut p = Props::from([("PUBLIC", "1")]);
+        let mut p = set([("PUBLIC", "1")]);
         let expr = "OTHER OR (PUBLIC AND NOT EXTRA)";
         public_inputs(expr, &mut p);
         assert_eq!(condition(expr, &p), Some(true));
@@ -1057,7 +1181,7 @@ mod tests {
 
     #[test]
     fn version_and_constant_properties() {
-        let p = Props::from([
+        let p = set([
             ("VersionNT", "603"),
             ("VersionNT64", "603"),
             ("OPTION", "TRUE"),
@@ -1084,12 +1208,12 @@ mod tests {
     }
     #[test]
     fn copy_property_without_expanding_twice() {
-        let p = Props::from([("Source", "[Nested]"), ("Nested", "text")]);
-        assert_eq!(formatted("[Source]", &p), Some("[Nested]"));
-        assert_eq!(formatted("[Nested]", &p), Some("text"));
+        let p = set([("Source", "[Nested]"), ("Nested", "text")]);
+        assert_eq!(formatted("[Source]", &p).as_deref(), Some("[Nested]"));
+        assert_eq!(formatted("[Nested]", &p).as_deref(), Some("text"));
+        assert_eq!(formatted("/a=[Nested] [Source]", &p).as_deref(), Some("/a=text [Nested]"));
         for invalid in [
             "[Unknown]",
-            "[Source][Nested]",
             "[#File]",
             "[%TEMP]",
             "[~]",
@@ -1109,12 +1233,12 @@ mod tests {
             words(&[1, 0, 0, 0, 0, 0x8014, 0, 0x8018]),
         );
         db.insert("!Condition".into(), words(&[1, 0x8001, 2]));
-        let mut props = Props::from([("REMOVE", "")]);
+        let mut props = set([("REMOVE", "")]);
         assert_eq!(
             selected(&db, &pool, &props).unwrap(),
             [("Extra", Some(true))]
         );
-        props.insert("ADDLOCAL", "Main");
+        props.insert("ADDLOCAL", Cow::Borrowed("Main"));
         assert_eq!(
             selected(&db, &pool, &props).unwrap(),
             [("Extra", Some(false))]

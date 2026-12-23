@@ -156,6 +156,14 @@ pub(crate) enum Input<'a> {
         len: usize,
         read_at: &'a dyn Fn(usize, &mut [u8]) -> bool,
     },
+    /// A payload outside the package. Known by its digest once installed.
+    External {
+        id: &'a str,
+        len: usize,
+        files: &'a dyn super::external::Files,
+    },
+    /// The digests of all external payloads.
+    Manifest(&'a dyn super::external::Files),
 }
 
 impl Input<'_> {
@@ -200,6 +208,11 @@ impl Input<'_> {
 
     pub(super) fn matches(self, path: &str) -> bool {
         match self {
+            Self::External { id, files, .. } => files.matches(id, path),
+            Self::Manifest(files) => {
+                let bytes = files.manifest();
+                read(path, bytes.len()).as_deref() == Some(&bytes)
+            }
             Self::Memory(bytes) => read(path, bytes.len()).as_deref() == Some(bytes),
             Self::Staged { len, .. } => {
                 if check(path, 0) != Some(len) {
@@ -215,7 +228,18 @@ impl Input<'_> {
         }
     }
 
+    // Media may be gone when a product is removed. Move such files aside
+    // instead of deleting them, so that a rollback can bring them back.
+    fn external(self) -> bool {
+        matches!(self, Self::External { .. })
+    }
+
     fn create(self, path: &str) -> Result<(), &'static str> {
+        match self {
+            Self::External { id, files, .. } => return files.create(id, path),
+            Self::Manifest(files) => return Input::Memory(&files.manifest()).create(path),
+            _ => (),
+        }
         if fs::lstat(path, &mut [0; 7]) == 0 {
             return Err(IO);
         }
@@ -225,7 +249,7 @@ impl Input<'_> {
         }
         let ok = match self {
             Self::Memory(bytes) => bytes.is_empty() || fs::write(fd, bytes) as usize == bytes.len(),
-            Self::Staged { .. } => self.transfer(fd, false),
+            _ => self.transfer(fd, false),
         };
         if fs::close(fd) == 0 && ok && self.matches(path) {
             return Ok(());
@@ -246,6 +270,13 @@ pub(crate) fn apply_inputs(
     publish: impl FnOnce() -> bool,
 ) -> Result<(), &'static str> {
     apply_inputs_phased(dir, cache, files, explicit, mode, progress, publish_only(publish))
+}
+
+fn discard(trash: Option<&super::scratch::Trash>, data: Input, index: usize, path: &str) -> bool {
+    match trash {
+        Some(trash) if data.external() => trash.take(index, path),
+        _ => fs::unlink(path) == 0,
+    }
 }
 
 pub(super) fn apply_inputs_phased(
@@ -374,6 +405,11 @@ pub(super) fn apply_inputs_phased(
     }
     let remove = matches!(mode, Mode::Remove);
     let mut done = 0;
+    let trash = if remove && files.iter().any(|(_, data)| data.external()) {
+        Some(super::scratch::Trash::new(dir).ok_or(IO)?)
+    } else {
+        None
+    };
     let result = (|| {
         if !remove {
             if !hook(Phase::BeforeFolders) {
@@ -408,7 +444,7 @@ pub(super) fn apply_inputs_phased(
                     replace(&path, builtin, data)?;
                 }
             } else if remove {
-                if fs::unlink(&path) != 0 {
+                if !discard(trash.as_ref(), data, done, &path) {
                     return Err(IO);
                 }
             } else {
@@ -443,7 +479,7 @@ pub(super) fn apply_inputs_phased(
             restored &= fs::mkdir(path) == 0;
         }
     }
-    for (name, data) in files[..done].iter().rev() {
+    for (index, (name, data)) in files[..done].iter().enumerate().rev() {
         let path = format!("{dir}/{name}");
         restored &=
             if let (Some(builtin), Input::Memory(data)) = (defaults.get(name.as_str()), *data) {
@@ -453,7 +489,10 @@ pub(super) fn apply_inputs_phased(
                     replace(&path, data, builtin).is_ok()
                 }
             } else if remove {
-                data.create(&path).is_ok()
+                match &trash {
+                    Some(trash) if data.external() => trash.restore(index, &path),
+                    _ => data.create(&path).is_ok(),
+                }
             } else {
                 fs::unlink(&path) == 0
             };

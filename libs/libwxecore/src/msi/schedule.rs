@@ -219,6 +219,8 @@ pub(super) fn cost_prefix<'a>(
             {
                 ()
             }
+            // This prefix only runs for a product that is not installed.
+            "DisableRollback" if cond == "Installed" => continue,
             "FindRelatedProducts"
                 if phase == 0
                     && empty("!Upgrade")
@@ -369,11 +371,18 @@ pub(super) fn early_for(
         match step.condition.trim() {
             "0" => continue,
             "" | "1" => (),
-            condition if condition.eq_ignore_ascii_case("Not Installed") => {
+            condition
+                if condition.eq_ignore_ascii_case("Not Installed")
+                    || condition == "Installed" =>
+            {
                 if let Some(check) = is_new.take() {
                     if !check(product_code(db, &pool)?)? {
                         return None;
                     }
+                }
+                // An action for maintenance only.
+                if condition == "Installed" {
+                    continue;
                 }
             }
             _ => return None,

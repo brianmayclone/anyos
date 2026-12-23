@@ -44,57 +44,92 @@ pub(super) fn supported(kind: usize) -> bool {
     matches!(kind & !(64 | 2048 | 8192), 1025 | 1281 | 1537)
 }
 
-pub(super) fn execute_phase(
-    actions: &[Action],
-    phase: Phase,
-    call: impl FnMut(&Action) -> Result<u32, u32>,
-) -> Result<(), u32> {
-    let first = actions.partition_point(|a| a.phase < phase);
-    let last = actions.partition_point(|a| a.phase <= phase);
-    execute(&actions[first..last], call)
+/// One installation script. Rollback actions stay armed across every later
+/// phase, commit actions wait for the last one. The caller ends a failed
+/// transaction with `rollback`, wherever the failure occurred.
+pub(super) struct Script<'a> {
+    actions: &'a [Action],
+    next: usize,
+    undo: Vec<&'a Action>,
+    commit: Vec<&'a Action>,
 }
 
-fn execute(
-    actions: &[Action],
-    mut call: impl FnMut(&Action) -> Result<u32, u32>,
-) -> Result<(), u32> {
-    let mut undo = Vec::new();
-    let mut commit = Vec::new();
-    let mut run = |action: &Action| {
-        let result = call(action)?;
-        if result == 0 || action.kind & 64 != 0 {
-            Ok(())
-        } else {
-            Err(match result {
-                1602 | 1604 | 1633 => result,
-                _ => 1603,
-            })
-        }
-    };
-    let result = (|| {
-        for action in actions {
+type Call<'c> = &'c mut dyn FnMut(&Action) -> Result<u32, u32>;
+
+fn run(action: &Action, call: Call) -> Result<(), u32> {
+    let result = call(action)?;
+    if result == 0 || action.kind & 64 != 0 {
+        return Ok(());
+    }
+    Err(match result {
+        1602 | 1604 | 1633 => result,
+        _ => 1603,
+    })
+}
+
+impl<'a> Script<'a> {
+    pub fn new(actions: &'a [Action]) -> Self {
+        Self { actions, next: 0, undo: Vec::new(), commit: Vec::new() }
+    }
+
+    pub fn advance(&mut self, phase: Phase, call: Call) -> Result<(), u32> {
+        while let Some(action) = self.actions.get(self.next).filter(|a| a.phase <= phase) {
+            self.next += 1;
             match action.kind & 768 {
-                256 => undo.push(action),
-                512 => commit.push(action),
-                _ => run(action)?,
+                256 => self.undo.push(action),
+                512 => self.commit.push(action),
+                _ => run(action, call)?,
             }
         }
-        for action in commit {
-            run(action)?;
+        if phase == Phase::Late {
+            for action in core::mem::take(&mut self.commit) {
+                run(action, call)?;
+            }
         }
         Ok(())
-    })();
-    if result.is_err() {
-        for action in undo.into_iter().rev() {
-            let _ = run(action);
+    }
+
+    pub fn rollback(&mut self, call: Call) {
+        while let Some(action) = self.undo.pop() {
+            let _ = run(action, call);
         }
     }
-    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn execute(
+        actions: &[Action],
+        mut call: impl FnMut(&Action) -> Result<u32, u32>,
+    ) -> Result<(), u32> {
+        let mut script = Script::new(actions);
+        let result = script.advance(Phase::Late, &mut call);
+        if result.is_err() {
+            script.rollback(&mut call);
+        }
+        result
+    }
+
+    #[test]
+    fn earlier_phases_stay_armed_until_the_end() {
+        let mut arm = Action::new("Undo", 1281, "").unwrap();
+        arm.phase = Phase::BeforeRegistry;
+        let script = [arm, Action::new("Late", 1025, "").unwrap()];
+        let mut calls = Vec::new();
+        let mut call = |a: &Action| {
+            calls.push(a.name.clone());
+            Ok(if a.name == "Late" { 1 } else { 0 })
+        };
+        let mut run = Script::new(&script);
+        assert_eq!(run.advance(Phase::BeforeFiles, &mut call), Ok(()));
+        assert_eq!(run.advance(Phase::BeforeRegistry, &mut call), Ok(()));
+        assert_eq!(run.advance(Phase::Late, &mut call), Err(1603));
+        run.rollback(&mut call);
+        run.rollback(&mut call);
+        assert_eq!(calls, ["Late", "Undo"]);
+    }
     #[test]
     fn commits_last_and_unwinds_only_reached_actions() {
         let make = |name, kind| Action::new(name, kind, "data").unwrap();

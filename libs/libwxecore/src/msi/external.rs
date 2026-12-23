@@ -1,0 +1,460 @@
+//! Payloads next to the package, in external cabinets or uncompressed.
+//! Nothing is staged. A file is decoded straight to its destination within
+//! the transaction and has to match the size and hash from the package.
+//! The product keeps a digest per file for queries, repair and removal, as
+//! its original media may be gone by then.
+use super::{
+    checksum, file_hashes, long, matches_file_hash, media,
+    sequence::identifier,
+    stream::block,
+    target_name,
+    transaction::{check, Input, IO, ROLLBACK},
+    word, Streams,
+};
+use alloc::{
+    collections::BTreeMap,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+use anyos_std::{crypto::Md5, fs};
+use core::cell::RefCell;
+#[cfg(not(test))]
+use libtls::crypto::sha256::Sha256;
+#[cfg(test)]
+use super::sha256::Sha256;
+
+/// Read-only access below the directory of the package.
+pub(crate) trait Source {
+    fn size(&self, path: &str) -> Option<usize>;
+    fn read(&self, path: &str, at: usize, out: &mut [u8]) -> Option<()>;
+}
+
+/// What the transaction needs to know about a file outside the package.
+pub(crate) trait Files {
+    fn create(&self, id: &str, path: &str) -> Result<(), &'static str>;
+    fn matches(&self, id: &str, path: &str) -> bool;
+    fn hash(&self, id: &str) -> Option<[u8; 16]>;
+    fn manifest(&self) -> Vec<u8>;
+}
+
+struct Folder {
+    start: usize,
+    blocks: usize,
+    method: usize,
+}
+
+struct Cabinet {
+    path: String,
+    size: usize,
+    folders: Vec<Folder>,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    Packed { cabinet: usize, folder: usize, offset: usize },
+    Loose(String),
+    /// Known only by the digest of an earlier installation.
+    Installed,
+}
+
+struct Item {
+    place: Place,
+    len: usize,
+    hash: Option<[u8; 16]>,
+}
+
+// Position within one folder. Files usually follow each other.
+struct Cursor {
+    cabinet: usize,
+    folder: usize,
+    block: usize,
+    at: usize,
+    offset: usize,
+    ready: usize,
+    history: Vec<u8>,
+}
+
+pub(crate) struct Payload<S> {
+    source: Option<S>,
+    cabinets: Vec<Cabinet>,
+    items: BTreeMap<String, Item>,
+    digests: RefCell<BTreeMap<String, [u8; 32]>>,
+    cursor: RefCell<Option<Cursor>>,
+}
+
+fn cabinet(source: &impl Source, path: &str) -> Option<(Cabinet, Vec<(usize, usize, usize, String)>)> {
+    let size = source.size(path)?;
+    let mut head = [0; 36];
+    source.read(path, 0, &mut head)?;
+    let folders = word(&head, 26)?;
+    let rows = word(&head, 28)?;
+    let flags = word(&head, 30)?;
+    // A cabinet that continues in another one has flag 1 or 2.
+    if &head[..4] != b"MSCF" || long(&head, 8)? > size || folders == 0 || flags & !4 != 0 {
+        return None;
+    }
+    let mut at = 36;
+    let (mut per_folder, mut per_block) = (0, 0);
+    if flags & 4 != 0 {
+        let mut reserve = [0; 4];
+        source.read(path, at, &mut reserve)?;
+        per_folder = reserve[2] as usize;
+        per_block = reserve[3] as usize;
+        at += 4 + word(&reserve, 0)?;
+    }
+    if per_block != 0 {
+        return None;
+    }
+    let mut data = vec![0; folders * (8 + per_folder)];
+    source.read(path, at, &mut data)?;
+    let mut list = Vec::with_capacity(folders);
+    for row in data.chunks_exact(8 + per_folder) {
+        let method = word(row, 6)?;
+        if !matches!(method, 0 | 1) {
+            return None;
+        }
+        list.push(Folder { start: long(row, 0)?, blocks: word(row, 4)?, method });
+    }
+    let first = long(&head, 16)?;
+    let table = list.iter().map(|f| f.start).min()?.checked_sub(first)?;
+    if table > rows * (16 + 257) + 4096 || table > size {
+        return None;
+    }
+    let mut files = vec![0; table];
+    source.read(path, first, &mut files)?;
+    let mut rest = files.as_slice();
+    let mut entries = Vec::with_capacity(rows);
+    for _ in 0..rows {
+        let (len, offset, folder) = (long(rest, 0)?, long(rest, 4)?, word(rest, 8)?);
+        rest = rest.get(16..)?;
+        let end = rest.iter().position(|&b| b == 0)?;
+        let id = core::str::from_utf8(&rest[..end]).ok()?;
+        if folder >= folders {
+            return None;
+        }
+        entries.push((folder, offset, len, id.to_string()));
+        rest = &rest[end + 1..];
+    }
+    Some((Cabinet { path: path.into(), size, folders: list }, entries))
+}
+
+// The source layout follows the second part of DefaultDir.
+fn source_dir<'a>(tree: &BTreeMap<&'a str, (&'a str, &'a str)>, mut id: &'a str) -> Option<String> {
+    let mut parts = Vec::new();
+    for _ in 0..32 {
+        let &(parent, name) = tree.get(id)?;
+        if parent.is_empty() || parent == id {
+            parts.reverse();
+            return Some(parts.join("/"));
+        }
+        let name = name.split_once(':').map_or(name, |(_, source)| source);
+        if name != "." {
+            parts.push(target_name(name, true)?);
+        }
+        id = parent;
+    }
+    None
+}
+
+impl<S: Source> Payload<S> {
+    /// Locate every File row on the media. Reads cabinet directories only.
+    pub fn open(db: &Streams, pool: &[&str], source: S) -> Option<Self> {
+        let media = media::table(db, pool)?;
+        let mut cabinets = Vec::new();
+        let mut packed = BTreeMap::new();
+        for (i, medium) in media.iter().enumerate() {
+            if medium.cabinet.is_empty() {
+                continue;
+            }
+            // A package may not mix its own streams with external cabinets.
+            if !super::safe(&medium.cabinet.replace('~', "_")) {
+                return None;
+            }
+            let (cab, entries) = cabinet(&source, medium.cabinet)?;
+            for (folder, offset, len, id) in entries {
+                let place = Place::Packed { cabinet: cabinets.len(), folder, offset };
+                if packed.insert(id, (i, place, len)).is_some() {
+                    return None;
+                }
+            }
+            cabinets.push(cab);
+        }
+        let mut items = BTreeMap::new();
+        rows(db, pool, |id, file, dir, tree, len, sequence, hash| {
+            let medium = media.iter().position(|m| sequence <= m.last)?;
+            let place = if media[medium].cabinet.is_empty() {
+                let parent = source_dir(tree, dir)?;
+                let mut names = [target_name(file, false)?, file.split('|').next()?].into_iter();
+                Place::Loose(names.find_map(|name| {
+                    let path = if parent.is_empty() {
+                        name.into()
+                    } else {
+                        format!("{parent}/{name}")
+                    };
+                    (source.size(&path) == Some(len)).then_some(path)
+                })?)
+            } else {
+                let (found, place, size) = packed.remove(id)?;
+                (found == medium && size == len).then_some(place)?
+            };
+            items.insert(id.into(), Item { place, len, hash }).is_none().then_some(())
+        })?;
+        packed.is_empty().then_some(Self {
+            source: Some(source),
+            cabinets,
+            items,
+            digests: RefCell::default(),
+            cursor: RefCell::default(),
+        })
+    }
+
+    /// Describe an installed product from its digests, without any media.
+    pub fn installed(db: &Streams, pool: &[&str], manifest: &[u8]) -> Option<Self> {
+        let mut digests = BTreeMap::new();
+        for line in core::str::from_utf8(manifest).ok()?.lines() {
+            let (hex, id) = line.split_once(' ')?;
+            if hex.len() != 64 || !hex.is_ascii() {
+                return None;
+            }
+            let mut digest = [0; 32];
+            for (byte, pair) in digest.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+                *byte = u8::from_str_radix(core::str::from_utf8(pair).ok()?, 16).ok()?;
+            }
+            digests.insert(id.into(), digest).is_none().then_some(())?;
+        }
+        let mut items = BTreeMap::new();
+        rows(db, pool, |id, _, _, _, len, _, hash| {
+            let item = Item { place: Place::Installed, len, hash };
+            items.insert(id.into(), item).is_none().then_some(())
+        })?;
+        Some(Self {
+            source: None,
+            cabinets: Vec::new(),
+            items,
+            digests: RefCell::new(digests),
+            cursor: RefCell::default(),
+        })
+    }
+
+    pub fn inputs(&self) -> BTreeMap<String, Input<'_>> {
+        self.items
+            .iter()
+            .map(|(id, item)| (id.clone(), Input::External { id, len: item.len, files: self }))
+            .collect()
+    }
+
+    /// Sort key that reads every cabinet once from front to back.
+    pub fn order(&self, input: &Input) -> Option<impl Ord + '_> {
+        match input {
+            Input::External { id, .. } => self.items.get(*id).map(|item| &item.place),
+            _ => None,
+        }
+    }
+
+    fn extract(&self, id: &str, mut sink: impl FnMut(&[u8]) -> Option<()>) -> Option<()> {
+        let source = self.source.as_ref()?;
+        let item = self.items.get(id)?;
+        let (cabinet, folder, offset) = match &item.place {
+            Place::Installed => return None,
+            Place::Loose(path) => {
+                let mut chunk = vec![0; item.len.min(65536)];
+                let mut at = 0;
+                while at < item.len {
+                    let n = chunk.len().min(item.len - at);
+                    source.read(path, at, &mut chunk[..n])?;
+                    sink(&chunk[..n])?;
+                    at += n;
+                }
+                return Some(());
+            }
+            &Place::Packed { cabinet, folder, offset } => (cabinet, folder, offset),
+        };
+        let cab = &self.cabinets[cabinet];
+        let info = &cab.folders[folder];
+        // Take the position out. A failure then leaves none behind.
+        let mut cursor = self
+            .cursor
+            .borrow_mut()
+            .take()
+            .filter(|c| c.cabinet == cabinet && c.folder == folder && c.offset <= offset)
+            .unwrap_or_else(|| Cursor {
+                cabinet,
+                folder,
+                block: 0,
+                at: info.start,
+                offset: 0,
+                ready: 0,
+                history: Vec::with_capacity(32768),
+            });
+        let mut packet = vec![0; 65535 + 8];
+        let mut input = Vec::with_capacity(65535 + 32768 + 5);
+        let mut left = item.len;
+        while left != 0 {
+            if cursor.ready == 0 {
+                if cursor.block == info.blocks {
+                    return None;
+                }
+                source.read(&cab.path, cursor.at, &mut packet[..8])?;
+                let bytes = word(&packet, 4)?;
+                let length = word(&packet, 6)?;
+                if !(1..=32768).contains(&length)
+                    || (cursor.block + 1 < info.blocks && length != 32768)
+                    || cursor.at + 8 + bytes > cab.size
+                {
+                    return None;
+                }
+                source.read(&cab.path, cursor.at + 8, &mut packet[8..8 + bytes])?;
+                let sum = long(&packet, 0)? as u32;
+                if sum != 0 && checksum(&packet[4..8 + bytes]) != sum {
+                    return None;
+                }
+                block(info.method, &packet[8..8 + bytes], length, &mut cursor.history, &mut input)?;
+                cursor.at += 8 + bytes;
+                cursor.block += 1;
+                cursor.ready = length;
+            }
+            let start = cursor.history.len() - cursor.ready;
+            // Pass over files that belong to an absent feature.
+            let skip = (offset.max(cursor.offset) - cursor.offset).min(cursor.ready);
+            let take = if skip != 0 { skip } else { cursor.ready.min(left) };
+            if skip == 0 {
+                sink(&cursor.history[start..start + take])?;
+                left -= take;
+            }
+            cursor.ready -= take;
+            cursor.offset += take;
+        }
+        *self.cursor.borrow_mut() = Some(cursor);
+        Some(())
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn rows<'a>(
+    db: &'a Streams,
+    pool: &[&'a str],
+    mut visit: impl FnMut(
+        &'a str, &'a str, &'a str, &BTreeMap<&'a str, (&'a str, &'a str)>, usize, usize,
+        Option<[u8; 16]>,
+    ) -> Option<()>,
+) -> Option<()> {
+    let text = |b: &[u8], i: usize| pool.get(word(b, i)?).copied();
+    let dirs = db.get("!Directory")?;
+    let n = dirs.len() / 6;
+    let mut tree = BTreeMap::new();
+    for r in 0..n {
+        let row = (text(dirs, 2 * (n + r))?, text(dirs, 2 * (2 * n + r))?);
+        tree.insert(text(dirs, 2 * r)?, row);
+    }
+    let components = db.get("!Component")?;
+    let n = components.len() / 12;
+    let mut owners = BTreeMap::new();
+    for r in 0..n {
+        owners.insert(text(components, 2 * r)?, text(components, 2 * (2 * n + r))?);
+    }
+    let files = db.get("!File")?;
+    let sequences = media::sequences(db, pool)?;
+    let n = sequences.len();
+    let mut hashes = file_hashes(db, pool, n)?;
+    for (r, &sequence) in sequences.iter().enumerate() {
+        let id = text(files, 2 * r)?;
+        let len = long(files, 6 * n + 4 * r)? ^ 0x80000000;
+        if !identifier(id) || len > i32::MAX as usize {
+            return None;
+        }
+        let dir = *owners.get(text(files, 2 * (n + r))?)?;
+        visit(id, text(files, 2 * (2 * n + r))?, dir, &tree, len, sequence, hashes.remove(id))?;
+    }
+    hashes.is_empty().then_some(())
+}
+
+fn write(fd: u32, mut data: &[u8]) -> Option<()> {
+    while !data.is_empty() {
+        let n = fs::write(fd, data) as usize;
+        if n == 0 || n > data.len() {
+            return None;
+        }
+        data = &data[n..];
+    }
+    Some(())
+}
+
+fn digest(path: &str, len: usize) -> Option<[u8; 32]> {
+    if check(path, 0)? != len {
+        return None;
+    }
+    let fd = fs::open(path, 0);
+    if fd == u32::MAX {
+        return None;
+    }
+    let mut hash = Sha256::new();
+    let mut chunk = vec![0; 65536];
+    let mut total = 0;
+    loop {
+        let n = fs::read(fd, &mut chunk) as usize;
+        if n == 0 || n > chunk.len() {
+            break;
+        }
+        hash.update(&chunk[..n]);
+        total += n;
+    }
+    (fs::close(fd) == 0 && total == len).then(|| hash.finalize())
+}
+
+impl<S: Source> Files for Payload<S> {
+    fn create(&self, id: &str, path: &str) -> Result<(), &'static str> {
+        let item = self.items.get(id).ok_or(IO)?;
+        if fs::lstat(path, &mut [0; 7]) == 0 {
+            return Err(IO);
+        }
+        let fd = fs::open(path, fs::O_CREATE | fs::O_WRITE);
+        if fd == u32::MAX {
+            return Err(IO);
+        }
+        let mut hash = Sha256::new();
+        let mut md5 = item.hash.map(|_| Md5::new());
+        let done = self.extract(id, |chunk| {
+            hash.update(chunk);
+            if let Some(md5) = &mut md5 {
+                md5.update(chunk);
+            }
+            write(fd, chunk)
+        });
+        let valid = match (md5, item.hash) {
+            (Some(md5), Some(expected)) => matches_file_hash(item.len, md5.finish(), expected),
+            _ => true,
+        };
+        let sum = hash.finalize();
+        // Read the file back, so that a storage error cannot go unnoticed.
+        if fs::close(fd) == 0 && done.is_some() && valid && digest(path, item.len) == Some(sum) {
+            self.digests.borrow_mut().insert(id.into(), sum);
+            return Ok(());
+        }
+        Err(if fs::unlink(path) == 0 { IO } else { ROLLBACK })
+    }
+
+    fn matches(&self, id: &str, path: &str) -> bool {
+        let Some(item) = self.items.get(id) else {
+            return false;
+        };
+        let expected = self.digests.borrow().get(id).copied();
+        expected.is_some() && digest(path, item.len) == expected
+    }
+
+    fn hash(&self, id: &str) -> Option<[u8; 16]> {
+        self.items.get(id)?.hash
+    }
+
+    fn manifest(&self) -> Vec<u8> {
+        let mut text = String::new();
+        for (id, digest) in self.digests.borrow().iter() {
+            for byte in digest {
+                text.push_str(&format!("{byte:02x}"));
+            }
+            text.push_str(&format!(" {id}\n"));
+        }
+        text.into_bytes()
+    }
+}

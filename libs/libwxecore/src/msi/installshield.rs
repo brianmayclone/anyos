@@ -197,6 +197,16 @@ impl Actions {
     }
 }
 
+fn scripted(db: &Streams, pool: &[&str]) -> Option<bool> {
+    let binaries = Rows::new(db, "!Binary", 4)?;
+    for r in 0..binaries.n {
+        if binaries.text(pool, r, 0)? == "ISScriptBridge.dll" {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 pub(super) fn validate(db: &Streams, pool: &[&str]) -> Option<()> {
     let mut actions = Actions::default();
     let mut types = BTreeSet::new();
@@ -214,7 +224,8 @@ pub(super) fn validate(db: &Streams, pool: &[&str]) -> Option<()> {
         if rows.n > 4096 {
             return None;
         }
-        if key != "!ISSetupFile" {
+        // Component filters only take effect through the script engine.
+        if key != "!ISSetupFile" && (key != "!ISComponentExtended" || scripted(db, pool)?) {
             actions.bridge = true;
         }
         if !matches!(key, "!ISSetupTypeFeatures" | "!ISSetupType") {
@@ -243,12 +254,13 @@ pub(super) fn validate(db: &Streams, pool: &[&str]) -> Option<()> {
                 let mut filters = BTreeSet::new();
                 for r in 0..rows.n {
                     let filter = rows.text(pool, r, 4)?;
-                    if !components.contains(rows.text(pool, r, 0)?)
+                    // The authoring tool leaves rows of deleted components.
+                    if (actions.bridge && !components.contains(rows.text(pool, r, 0)?))
                         || long(rows.data, 2 * rows.n + 4 * r)? != 0
                         || rows.raw(r, 3)? != 0
                         || filter.len() > 72
                         || !identifier(filter)
-                        || !filters.insert(filter)
+                        || (!filters.insert(filter) && actions.bridge)
                     {
                         return None;
                     }

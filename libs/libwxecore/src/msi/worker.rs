@@ -749,6 +749,22 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
         fs::write(2, b"[wxe-msi] package plan rejected\n");
         BAD_PACKAGE
     };
+    let pool = super::strings(&db).ok_or(BAD_PACKAGE)?;
+    if super::media::table(&db, &pool).is_some_and(|m| super::media::external(&m)) {
+        let directory = match &existing {
+            Some((directory, _, _)) => Some(directory.clone()),
+            None => installed_code(&db, &pool)
+                .map(|code| cached(drive.as_str(), code))
+                .transpose()?
+                .flatten()
+                .map(|(directory, _, _)| directory),
+        };
+        let payload = external(&db, op, &drive, directory.as_deref())?;
+        let mut package =
+            super::plan_with(&db, &options, |_| Some(payload.inputs())).ok_or_else(rejected)?;
+        package.files.sort_by(|a, b| payload.order(&a.1).cmp(&payload.order(&b.1)));
+        return complete(package, Input::Memory(&bytes), op, existing, &drive, line, response);
+    }
     let package = super::plan(&db, &options).ok_or_else(rejected)?;
     drop(db);
     complete(
@@ -852,7 +868,124 @@ fn file_request(path: &str, opcode: u32, mode: u32) -> Result<(), u32> {
     }
 }
 
+fn installed_code<'a>(db: &super::Streams, pool: &[&'a str]) -> Option<&'a str> {
+    let table = db.get("!Property")?;
+    let n = table.len() / 4;
+    let text = |i: usize| pool.get(super::word(table, 2 * i)?).copied();
+    let row = (0..n).find(|&r| text(r) == Some("ProductCode"))?;
+    text(n + row).filter(|code| super::product_code(code))
+}
+
 const READONLY: u32 = 0x5256473a;
+const LOCATION: u32 = 0x5256473b;
+
+/// The directory of the package on the guest drive. Its cabinets are read
+/// with the identity of the caller, which already holds the package open.
+struct Media {
+    root: String,
+    open: core::cell::RefCell<Option<(String, u32, usize)>>,
+}
+
+impl Drop for Media {
+    fn drop(&mut self) {
+        if let Some((_, fd, _)) = self.open.borrow_mut().take() {
+            fs::close(fd);
+        }
+    }
+}
+
+impl Media {
+    fn request(drive: &str) -> Result<Self, u32> {
+        send(&LOCATION.to_le_bytes())?;
+        let mut units = [0; 4];
+        receive(&mut units)?;
+        let units = u32::from_le_bytes(units) as usize;
+        if units > 260 {
+            return Err(INVALID);
+        }
+        let mut raw = vec![0; 2 * units];
+        receive(&mut raw)?;
+        let words: Vec<_> = raw.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+        let path = String::from_utf16(&words).map_err(|_| INVALID)?;
+        let path = super::folders::guest_path(&path).ok_or_else(|| {
+            fs::write(2, b"[wxe-msi] package has no usable media directory\n");
+            1612u32
+        })?;
+        let root = format!("{drive}/{path}");
+        Ok(Self { root: root.trim_end_matches('/').into(), open: Default::default() })
+    }
+
+    // Packages and discs disagree about the case of names.
+    fn resolve(&self, path: &str) -> Option<String> {
+        let mut full = self.root.clone();
+        for part in path.split('/') {
+            let direct = format!("{full}/{part}");
+            if fs::lstat(&direct, &mut [0; 7]) == 0 {
+                full = direct;
+                continue;
+            }
+            let entry = fs::read_dir(&full).ok()?.find(|e| e.name.eq_ignore_ascii_case(part))?;
+            full = format!("{full}/{}", entry.name);
+        }
+        Some(full)
+    }
+}
+
+impl super::external::Source for Media {
+    fn size(&self, path: &str) -> Option<usize> {
+        check(&self.resolve(path)?, 0)
+    }
+
+    fn read(&self, path: &str, at: usize, mut out: &mut [u8]) -> Option<()> {
+        let mut open = self.open.borrow_mut();
+        if open.as_ref().is_none_or(|(name, _, _)| name != path) {
+            if let Some((_, fd, _)) = open.take() {
+                fs::close(fd);
+            }
+            let fd = fs::open(&self.resolve(path)?, 0);
+            if fd == u32::MAX {
+                return None;
+            }
+            *open = Some((path.into(), fd, 0));
+        }
+        let (_, fd, position) = open.as_mut()?;
+        if *position != at && fs::lseek64(*fd, at as i64, 0)? != at as u64 {
+            return None;
+        }
+        *position = at;
+        while !out.is_empty() {
+            let n = fs::read(*fd, out) as usize;
+            if n == 0 || n > out.len() {
+                return None;
+            }
+            *position += n;
+            out = &mut out[n..];
+        }
+        Some(())
+    }
+}
+
+// The cache directory of a product holds the digests of its payloads.
+fn external(
+    db: &super::Streams,
+    op: u16,
+    drive: &str,
+    directory: Option<&str>,
+) -> Result<super::external::Payload<Media>, u32> {
+    let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+    if let Some(directory) = directory {
+        let path = format!("{drive}/Program Files (x86)/{directory}/{}", super::staged::MANIFEST);
+        let manifest = read(&path, 4 * 1024 * 1024).ok_or(FAILED)?;
+        return super::external::Payload::installed(db, &pool, &manifest).ok_or(FAILED);
+    }
+    if op != 1 {
+        return Err(FAILED);
+    }
+    super::external::Payload::open(db, &pool, Media::request(drive)?).ok_or_else(|| {
+        fs::write(2, b"[wxe-msi] package media are missing or do not match\n");
+        1612u32
+    })
+}
 
 // If a later action fails, clear the DOS attribute before file rollback.
 // Compensation must include a failed readback after a successful write.
@@ -967,6 +1100,7 @@ fn complete<T: super::staged::Source>(
     }
     let mut failure = FAILED;
     use super::{deferred, staged};
+    let mut script = deferred::Script::new(&package.script);
     // A previous callback or partial rollback may have modified an image.
     // Recheck the selected file against its staged bytes before every call.
     let dispatch = |path: &str, remove| {
@@ -1027,9 +1161,7 @@ fn complete<T: super::staged::Source>(
                         staged::Phase::BeforeFiles => deferred::Phase::BeforeFiles,
                         staged::Phase::AfterFiles => deferred::Phase::BeforeRegistry,
                     };
-                    if let Err(status) =
-                        deferred::execute_phase(&package.script, phase, run_deferred)
-                    {
+                    if let Err(status) = script.advance(phase, &mut run_deferred) {
                         failure = status;
                         return false;
                     }
@@ -1051,11 +1183,7 @@ fn complete<T: super::staged::Source>(
                 if op == 1 {
                     let registered = super::selfreg::apply(&package.selfreg, false, dispatch);
                     let actions = registered.and_then(|_| {
-                        deferred::execute_phase(
-                            &package.script,
-                            deferred::Phase::Late,
-                            run_deferred,
-                        )
+                        script.advance(deferred::Phase::Late, &mut run_deferred)
                     });
                     if let Err(status) = actions {
                         if registered.is_ok() {
@@ -1076,6 +1204,9 @@ fn complete<T: super::staged::Source>(
         )
         .map_err(|_| failure)
     })();
+    if result.is_err() {
+        script.rollback(&mut run_deferred);
+    }
     if op == 2 && result.is_err() {
         for path in &package.readonly {
             if file_request(path, READONLY, 1).is_err() {

@@ -21,6 +21,41 @@ pub struct Payload {
     pub hashes: usize,
 }
 
+// Decode one stored or MSZIP block. The history receives its output and
+// serves as the dictionary of the next block in the same folder.
+pub(super) fn block(
+    method: usize,
+    data: &[u8],
+    length: usize,
+    history: &mut Vec<u8>,
+    input: &mut Vec<u8>,
+) -> Option<()> {
+    match method {
+        0 if data.len() == length => {
+            history.clear();
+            history.extend_from_slice(data);
+        }
+        1 => {
+            input.clear();
+            let len = history.len() as u16;
+            input.push(0);
+            input.extend_from_slice(&len.to_le_bytes());
+            input.extend_from_slice(&(!len).to_le_bytes());
+            input.extend_from_slice(history);
+            input.extend_from_slice(data.strip_prefix(b"CK")?);
+            let count = history.len() + length;
+            let decoded = inflate::inflate_with_output_capacity(input, count, count)?;
+            if decoded.len() != count {
+                return None;
+            }
+            history.clear();
+            history.extend_from_slice(&decoded[count - length..]);
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
 /// Append untrusted chunks to a private, initially empty scratch stream.
 /// Only a fully validated cabinet yields a file index. Discard the scratch
 /// stream on failure, including a failed flush or close by the caller.
@@ -139,31 +174,7 @@ pub fn stage(
                     if sum != 0 && checksum(&packet[4..8 + bytes]) != sum {
                         return None;
                     }
-                    let data = &packet[8..8 + bytes];
-                    match method {
-                        0 if bytes == length => {
-                            history.clear();
-                            history.extend_from_slice(data);
-                        }
-                        1 => {
-                            input.clear();
-                            let len = history.len() as u16;
-                            input.push(0);
-                            input.extend_from_slice(&len.to_le_bytes());
-                            input.extend_from_slice(&(!len).to_le_bytes());
-                            input.extend_from_slice(&history);
-                            input.extend_from_slice(data.strip_prefix(b"CK")?);
-                            let count = history.len() + length;
-                            let decoded =
-                                inflate::inflate_with_output_capacity(&input, count, count)?;
-                            if decoded.len() != count {
-                                return None;
-                            }
-                            history.clear();
-                            history.extend_from_slice(&decoded[count - length..]);
-                        }
-                        _ => return None,
-                    }
+                    block(method, &packet[8..8 + bytes], length, &mut history, &mut input)?;
                     pos += 8 + bytes;
                     frame += 1;
                     available = length;

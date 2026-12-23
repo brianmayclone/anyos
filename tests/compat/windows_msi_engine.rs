@@ -21,7 +21,7 @@ mod config {
 
 mod fs {
     pub use super::host::{
-        chmod, close, fsync, lseek64, lstat, mkdir, open, O_CREATE, O_EXLOCK, O_WRITE,
+        chmod, close, fsync, lseek64, lstat, mkdir, open, rename, O_CREATE, O_EXLOCK, O_WRITE,
     };
     // Adapt host directory metadata to the native ReadDir shape.
     pub struct Entry {
@@ -1312,3 +1312,6 @@ fn streamed_worker_forwards_binary_action_and_cancellation() {
 
 #[path = "windows_msi_phases.rs"]
 mod windows_msi_phases;
+
+#[path = "windows_msi_media.rs"]
+mod windows_msi_media;

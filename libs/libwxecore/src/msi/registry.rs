@@ -44,7 +44,7 @@ fn encode_value(
             .collect::<Option<Vec<_>>>()?;
         return Some((3, data));
     }
-    let (kind, mut rest) = if let Some(s) = text.strip_prefix("#%") {
+    let (kind, rest) = if let Some(s) = text.strip_prefix("#%") {
         (2, s)
     } else if text.starts_with("##") {
         (1, &text[1..])
@@ -57,6 +57,22 @@ fn encode_value(
     } else {
         (1, text)
     };
+    let expanded = expand(rest, files, directories, components)?;
+    let bytes = expanded
+        .encode_utf16()
+        .chain(core::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    (bytes.len() <= 8192).then_some((kind, bytes))
+}
+
+/// Resolve file, component and directory references in a formatted value.
+pub(super) fn expand(
+    mut rest: &str,
+    files: &BTreeMap<&str, String>,
+    directories: &BTreeMap<&str, String>,
+    components: &BTreeMap<&str, String>,
+) -> Option<String> {
     let mut expanded = String::new();
     while let Some((literal, next)) = rest.split_once('[') {
         let (token, tail) = next.split_once(']')?;
@@ -89,12 +105,7 @@ fn encode_value(
         return None;
     }
     expanded.push_str(rest);
-    let bytes = expanded
-        .encode_utf16()
-        .chain(core::iter::once(0))
-        .flat_map(u16::to_le_bytes)
-        .collect::<Vec<_>>();
-    (bytes.len() <= 8192).then_some((kind, bytes))
+    Some(expanded)
 }
 
 pub(super) fn plan(

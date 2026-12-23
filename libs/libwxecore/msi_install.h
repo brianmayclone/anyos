@@ -131,7 +131,21 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
 // Operation 10 (8 plus client-side action support) sends package and property bytes
 // but only on demand. A worker that cannot open its private scratch (or
 // predates this protocol) can reject the header without a blocked writer.
-enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_SELFREG, MSI_READONLY, MSI_BLOCK = 65536 };
+enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_SELFREG, MSI_READONLY, MSI_LOCATION, MSI_BLOCK = 65536 };
+IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);
+
+// Cabinets and loose files next to the package belong to it. The worker
+// accepts only a directory on drive C and reads it with the caller's rights.
+static int location_request(unsigned out, const Unit *file) {
+    Unit path[261];
+    unsigned n = file ? GetFullPathNameW(file, 261, path, NULL) : 0;
+    if (n > 260)
+        n = 0;
+    while (n && path[n - 1] != '\\')
+        --n;
+    return send_bytes(out, (const Byte *)&n, sizeof n) &&
+           send_bytes(out, (const Byte *)path, n * 2);
+}
 static int send_package_block(unsigned out, uintptr_t file, Byte *buf, unsigned *remaining) {
     unsigned count = *remaining < MSI_BLOCK ? *remaining : MSI_BLOCK;
     if (!count)
@@ -183,7 +197,7 @@ static int session_range(unsigned input, unsigned output, unsigned session,
 
 static unsigned worker_request(unsigned action, const Byte *data, unsigned size, Unit *local,
                                const Unit *properties, unsigned length, unsigned session,
-                               unsigned revision, uintptr_t *file) {
+                               unsigned revision, uintptr_t *file, const Unit *location) {
     int stream = action == 1 && !data;
     int ranges = action == 5 && size > 16 * LIMIT;
     if (stream && (size <= 16 * LIMIT || size > 1024u * LIMIT || !file || *file == UINTPTR_MAX))
@@ -233,6 +247,10 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
                 ok = 0;
             break;
         }
+        if (status == MSI_LOCATION) {
+            ok = action == 1 && location && location_request(in[1], location);
+            continue;
+        }
         if (status == MSI_READONLY) {
             ok = (action == 1 || action == 2) && readonly_request(out[0], in[1]);
             continue;
@@ -253,7 +271,7 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
 #ifdef _M_IX86
         // Reopening a cached product (3) may run AppSearch just like a
         // session query (5). The common guard below rejects writes for both.
-        if (action != 1 && action != 3 && action != 5 && status >= REG_QUERY && status <= LOCATE) {
+        if (action != 1 && action != 2 && action != 3 && action != 5 && status >= REG_QUERY && status <= LOCATE) {
             ok = 0;
             break;
         }
@@ -299,7 +317,7 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
 }
 
 static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit *local,
-                         const Unit *properties, uintptr_t *file) {
+                         const Unit *properties, uintptr_t *file, const Unit *location) {
     unsigned length = 0;
     while (properties && properties[length]) {
         if (length == 8192) {
@@ -308,7 +326,7 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
         }
         ++length;
     }
-    return worker_request(action, data, size, local, properties, length, 0, 0, file);
+    return worker_request(action, data, size, local, properties, length, 0, 0, file, location);
 }
 
 // A read-only AppSearch request has no file transaction and is not
@@ -320,7 +338,7 @@ static unsigned session_search(unsigned session) {
         return result;
     const struct Database *db = slots[session % SLOTS].db;
     result = props.units > 8192 ? NOT_SUPPORTED :
-        worker_request(5, db->bytes, db->size, NULL, props.text, props.units, session, props.revision, 0);
+        worker_request(5, db->bytes, db->size, NULL, props.text, props.units, session, props.revision, 0, NULL);
     discard(props.text);
     return result;
 }
@@ -335,7 +353,7 @@ unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
     unsigned status = 1620;
     if (GetFileSizeEx(f, &size) && size >= 512 && size <= 1024u * LIMIT) {
         if (size > 16 * LIMIT) {
-            status = transact(1, NULL, (unsigned)size, NULL, properties, &f);
+            status = transact(1, NULL, (unsigned)size, NULL, properties, &f, file);
             if (f != UINTPTR_MAX)
                 CloseHandle(f);
             return status;
@@ -351,7 +369,7 @@ unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
             got += n;
         }
         if (got == size)
-            status = transact(1, data, got, NULL, properties, 0);
+            status = transact(1, data, got, NULL, properties, 0, file);
         discard(data);
     }
     CloseHandle(f);
@@ -398,7 +416,6 @@ unsigned API MsiInstallProductA(const char *file, const char *properties) {
 }
 #endif
 
-#ifdef _M_X64
 unsigned API MsiConfigureProductExW(const Unit *code, int level, int state,
                                     const Unit *properties) {
     if (!guid(code))
@@ -410,10 +427,8 @@ unsigned API MsiConfigureProductExW(const Unit *code, int level, int state,
     Byte guid_bytes[38];
     for (unsigned i = 0; i < 38; ++i)
         guid_bytes[i] = (Byte)code[i];
-    return transact(2, guid_bytes, sizeof(guid_bytes), NULL, properties, 0);
+    return transact(2, guid_bytes, sizeof(guid_bytes), NULL, properties, 0, NULL);
 }
-
-#endif
 
 // Process-global installation UI policy and parent window, protected as one
 // pair so concurrent callers always receive a consistent previous setting.
@@ -456,7 +471,7 @@ static unsigned local_package(const Unit *product, Unit *path) {
     Byte code[38];
     for (unsigned i = 0; i < 38; ++i)
         code[i] = (Byte)product[i];
-    return worker_request(3, code, sizeof code, path, NULL, 0, 0, 0, 0);
+    return worker_request(3, code, sizeof code, path, NULL, 0, 0, 0, 0, NULL);
 }
 // Resolve through the installer inventory, never an arbitrary source path.
 // A cached MSI opens as an independent session and keeps its database alive.
@@ -613,7 +628,7 @@ int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
     if (missing_local_package(product))
         status = UNKNOWN_PRODUCT;
     else
-        status = transact(4, code, sizeof(code), NULL, feature, 0);
+        status = transact(4, code, sizeof(code), NULL, feature, 0, NULL);
     if (status == UNKNOWN_PRODUCT) {
         struct Index index;
         if (!load(&index)) {
