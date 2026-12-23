@@ -131,6 +131,11 @@ static int allocate(u32 identity, u32 rights, u32 type, u32 level, u32 session, 
     leave();
     return error(4);
 }
+// MAXIMUM_ALLOWED stands for every right the caller could ask for by name.
+static u32 requested(u32 rights, u32 available) {
+    const u32 maximum = 0x02000000;
+    return rights & maximum ? (rights & ~maximum) | available : rights;
+}
 int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, uintptr_t *out) {
     if (!out)
         return error(87);
@@ -147,6 +152,7 @@ int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, ui
 #else
     const u32 known = 0xf01ff; // TOKEN_ALL_ACCESS
 #endif
+    rights = requested(rights, known);
     if (!(rights & known) || (rights & ~known))
         return error(5);
     return allocate(owner[0], rights, 1, 0, owner[1], out);
@@ -439,6 +445,7 @@ int WIN(OpenThreadToken, 16) OpenThreadToken(uintptr_t thread, u32 access, int s
     u32 identity, level, session;
     if (!thread_identity(&identity, &level, &session))
         return error(1008);
+    access = requested(access, 0x2000e);
     if (!(access & 14) || (access & ~0x2000eu))
         return error(5);
     return allocate(identity, access, 2, level, session, out);

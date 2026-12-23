@@ -398,6 +398,12 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, int above,
                   const StartupAttributes *attributes);
+// Attributes that ask for nothing beyond the default: no access list and a
+// handle that is not inherited. As in Windows the length does not matter.
+static int default_security(const void *attributes) {
+    const struct { u32 length; const void *descriptor; int inherit; } *a = attributes;
+    return !a || (!a->descriptor && !a->inherit);
+}
 static int spawn(const void *app, const void *line, void *pa, void *ta, int inherit, u32 flags,
                  const void *env, const void *cwd, const Startup *startup, Result *out, int wide) {
     if (!startup || startup->size < sizeof(*startup) || !out || (!app && !line)) {
@@ -436,7 +442,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     // A fresh PE32 process already initializes its error mode to zero.
     allowed |= 0x04000000u; // CREATE_DEFAULT_ERROR_MODE
 #endif
-    if (pa || ta || (flags & ~allowed) || (env && !(flags & unicode_environment)) ||
+    if (!default_security(pa) || !default_security(ta) || (flags & ~allowed) || (env && !(flags & unicode_environment)) ||
         (startup->flags & ~(use_show | no_feedback | use_std)) ||
         ((startup->flags & use_show) && startup->show != 1)) {
         SetLastError(50);

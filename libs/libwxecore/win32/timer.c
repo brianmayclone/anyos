@@ -29,7 +29,7 @@ typedef struct {
 } SecurityAttributes;
 
 static DispatchHandle create(const SecurityAttributes *attrs, int manual, const void *name) {
-    if (name || (attrs && (attrs->length != sizeof(*attrs) || attrs->descriptor || attrs->inherit)))
+    if (name || (attrs && (attrs->descriptor || attrs->inherit)))
         return fail(50);
     enter();
     for (unsigned i = 0; i < COUNT; i++) {

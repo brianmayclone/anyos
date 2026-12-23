@@ -175,6 +175,7 @@ masked: dd 0x1f80
 
 ; void RtlRestoreContext(CONTEXT *, EXCEPTION_RECORD *)
 extern wxe_restore_consolidated
+extern wxe_abandon_dispatch
 global RtlRestoreContext
 RtlRestoreContext:
     test rdx, rdx
@@ -182,6 +183,13 @@ RtlRestoreContext:
     cmp dword [rdx], 0x80000029 ; STATUS_UNWIND_CONSOLIDATE
     je wxe_restore_consolidated
 .plain:
+    ; The caller may leave an exception handler for good this way.
+    sub rsp, 40
+    mov [rsp + 32], rcx
+    mov rcx, [rcx + 152]
+    call wxe_abandon_dispatch
+    mov rcx, [rsp + 32]
+    add rsp, 40
     mov r11, rcx
     test byte [rcx + 48], 8 ; CONTEXT_FLOATING_POINT
     jnz restore

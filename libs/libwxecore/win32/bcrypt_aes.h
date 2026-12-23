@@ -21,7 +21,7 @@ BCryptSetProperty(uintptr_t h, const u16 *name, const void *value, u32 length, u
     lock();
     Algorithm algorithm = algorithms[h & 31];
     int key = h && aes_keys[h & 31].id == h;
-    int hash = h && hashes[h & 63].id == h;
+    int hash = h && hashes[h & (HASHES - 1)].id == h;
     unlock();
     if (!h || (!key && !hash && h != algorithm.id)) return INVALID_HANDLE;
     if (!key && (hash || algorithm.kind != AES)) return NOT_SUPPORTED;

@@ -26,7 +26,7 @@ make_imports advapi32 RegOpenKeyA@12 RegOpenKeyExA@20 RegCreateKeyExA@36 RegSetV
 make_imports version GetFileVersionInfoSizeA@8 GetFileVersionInfoSizeW@8 GetFileVersionInfoA@16 \
     GetFileVersionInfoW@16 VerQueryValueA@16 VerQueryValueW@16 GetFileVersionInfoSizeExW@12 \
     GetFileVersionInfoSizeExA@12 GetFileVersionInfoExW@20 GetFileVersionInfoExA@20
-make_imports bcrypt BCryptOpenAlgorithmProvider@16 BCryptCloseAlgorithmProvider@8 BCryptCreateHash@28 \
+make_imports bcrypt BCryptHash@28 BCryptDuplicateHash@20 BCryptDeriveKeyPBKDF2@40 BCryptOpenAlgorithmProvider@16 BCryptCloseAlgorithmProvider@8 BCryptCreateHash@28 \
     BCryptHashData@16 BCryptFinishHash@16 BCryptDestroyHash@4 BCryptGetProperty@24 BCryptGenRandom@16
 make_imports msdelta ApplyDeltaB@36 CreateDeltaB@96 DeltaFree@4
 make_imports rstrtmgr RmStartSession@12 RmRegisterResources@28 RmGetList@20 RmEndSession@4

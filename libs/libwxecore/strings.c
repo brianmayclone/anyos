@@ -204,23 +204,28 @@ API(CompareStringOrdinal, 20) int CompareStringOrdinal(const Unit *a, int na, co
     return compare(a, na, b, nb, fold, 0);
 }
 
-// WXE currently exposes one locale. Support its default and invariant
-// comparisons and reject unsupported collation options explicitly.
+#ifdef _M_IX86
+unsigned __stdcall LocaleNameToLCID(const Unit *, unsigned);
+#else
+unsigned LocaleNameToLCID(const Unit *, unsigned);
+#endif
+// All known locales share one order. Reject unknown locales and unsupported
+// collation options explicitly.
 API(CompareStringEx, 36) int CompareStringEx(const Unit *locale, unsigned flags, const Unit *a, int na,
                            const Unit *b, int nb, const void *version,
                            const void *reserved, intptr_t param) {
-    enum { STRING_SORT = 0x1000 };
-    if (version || reserved || param ||
-        (locale && *locale && CompareStringOrdinal(locale, -1, L"en-US", -1, 1) != EQUAL &&
-         CompareStringOrdinal(locale, -1, L"!x-sys-default-locale", -1, 1) != EQUAL)) {
+    // Linguistic case folding differs from the file system's only for Turkic
+    // and a few other scripts, for which there are no locales here.
+    enum { LINGUISTIC_IGNORE_CASE = 0x10, STRING_SORT = 0x1000, LINGUISTIC_CASING = 0x08000000 };
+    if (version || reserved || param || (locale && *locale && !LocaleNameToLCID(locale, 0x08000000))) {
         SetLastError(INVALID_PARAMETER);
         return 0;
     }
-    if (flags & ~(IGNORE_CASE | STRING_SORT)) {
+    if (flags & ~(IGNORE_CASE | LINGUISTIC_IGNORE_CASE | STRING_SORT | LINGUISTIC_CASING)) {
         SetLastError(INVALID_FLAGS);
         return 0;
     }
-    return compare(a, na, b, nb, flags & IGNORE_CASE, 1);
+    return compare(a, na, b, nb, flags & (IGNORE_CASE | LINGUISTIC_IGNORE_CASE) ? IGNORE_CASE : 0, 1);
 }
 
 // Keep the LCID and locale-name APIs on the same comparison path on

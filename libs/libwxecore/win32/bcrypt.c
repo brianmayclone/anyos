@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// CNG SHA-256 and RNG subsets for PE32 and PE32+. No provider fallback
-// for named providers, keyed hashing, kernel dispatch or other algorithms.
+// CNG digests, HMAC, PBKDF2 and RNG for PE32 and PE32+. No provider fallback
+// for named providers, kernel dispatch or other algorithms.
 #include "dispatcher.h"
 #include <bearssl.h>
 
@@ -125,11 +125,84 @@ enum {
     NOT_SUPPORTED = 0xc00000bbu,
     NOT_FOUND = 0xc0000225u,
     UNSUCCESSFUL = 0xc0000001u,
+    KEYED = 8, // BCRYPT_ALG_HANDLE_HMAC_FLAG
     REUSABLE = 0x20,
-    SHA256 = 1,
-    RNG = 2,
-    AES = 3,
+    RNG = 1,
+    AES = 2,
+    DIGEST = 16, // DIGEST + index into digests
+    HASHES = 256,
+    OBJECT = sizeof(br_hash_compat_context), // size asked of a caller that brings its own memory
 };
+
+typedef struct {
+    const u16 *name;
+    const br_hash_class *type;
+    u32 size, block;
+    u32 plain, keyed; // fixed handles that need no provider
+} Digest;
+static const Digest digests[] = {
+    {L"MD5", &br_md5_vtable, 16, 64, 0x21, 0x91},
+    {L"SHA1", &br_sha1_vtable, 20, 64, 0x31, 0xa1},
+    {L"SHA256", &br_sha256_vtable, 32, 64, 0x41, 0xb1},
+    {L"SHA384", &br_sha384_vtable, 48, 128, 0x51, 0xc1},
+    {L"SHA512", &br_sha512_vtable, 64, 128, 0x61, 0xd1},
+};
+enum { DIGESTS = sizeof digests / sizeof *digests };
+
+// Without a key only `inner` is used. HMAC keeps the states after both
+// padded keys, so that a reusable object starts again without the key.
+typedef struct {
+    const Digest *digest;
+    u32 keyed;
+    br_hash_compat_context inner, start, outer;
+} State;
+
+static void wipe(void *p, size_t n) {
+    volatile uint8_t *bytes = p;
+    while (n--) *bytes++ = 0;
+}
+static void state_init(State *s, const Digest *d, int keyed, const uint8_t *key, u32 length) {
+    s->digest = d;
+    s->keyed = keyed;
+    d->type->init(&s->start.vtable);
+    if (keyed) {
+        uint8_t pad[128] = {0};
+        if (length > d->block) {
+            d->type->update(&s->start.vtable, key, length);
+            d->type->out(&s->start.vtable, pad);
+            d->type->init(&s->start.vtable);
+        } else if (length) {
+            memcpy(pad, key, length);
+        }
+        for (u32 i = 0; i < d->block; ++i) pad[i] ^= 0x36;
+        d->type->update(&s->start.vtable, pad, d->block);
+        for (u32 i = 0; i < d->block; ++i) pad[i] ^= 0x36 ^ 0x5c;
+        d->type->init(&s->outer.vtable);
+        d->type->update(&s->outer.vtable, pad, d->block);
+        wipe(pad, sizeof pad);
+    }
+    memcpy(&s->inner, &s->start, sizeof s->inner);
+}
+static void state_update(State *s, const void *data, u32 length) {
+    if (length) s->digest->type->update(&s->inner.vtable, data, length);
+}
+// Leaves the state ready for the next message.
+static void state_finish(State *s, uint8_t *out) {
+    const br_hash_class *type = s->digest->type;
+    if (s->keyed) {
+        uint8_t inner[64];
+        br_hash_compat_context outer;
+        type->out(&s->inner.vtable, inner);
+        memcpy(&outer, &s->outer, sizeof outer);
+        type->update(&outer.vtable, inner, s->digest->size);
+        type->out(&outer.vtable, out);
+        wipe(&outer, sizeof outer);
+        wipe(inner, sizeof inner);
+    } else {
+        type->out(&s->inner.vtable, out);
+    }
+    memcpy(&s->inner, &s->start, sizeof s->inner);
+}
 
 typedef struct {
     uintptr_t id;
@@ -139,12 +212,11 @@ typedef struct {
 typedef struct {
     uintptr_t id;
     u32 reusable, done;
-    uint8_t *external;
-    br_sha256_context context;
+    State state;
 } Hash;
 
 static Algorithm algorithms[32];
-static Hash hashes[64];
+static Hash hashes[HASHES];
 static u32 generation;
 static uint8_t busy;
 
@@ -171,13 +243,15 @@ u32 WIN(BCryptOpenAlgorithmProvider, 16)
     *out = 0;
     if (!name || !*name)
         return INVALID_PARAMETER;
-    u32 kind = equal(name, L"SHA256") ? SHA256 : equal(name, L"RNG") ? RNG : 0;
+    u32 kind = equal(name, L"RNG") ? RNG : 0;
+    for (u32 i = 0; i < DIGESTS; ++i)
+        if (equal(name, digests[i].name)) kind = DIGEST + i;
 #ifdef _WIN64
     if (equal(name, L"AES")) kind = AES;
 #endif
     if (!kind || provider)
         return NOT_FOUND;
-    if (flags & ~(kind == SHA256 ? REUSABLE : 0u))
+    if (flags & ~(kind >= DIGEST ? REUSABLE | KEYED : 0u))
         return NOT_SUPPORTED;
     lock();
     for (u32 i = 0; i < 32; i++) {
@@ -206,13 +280,29 @@ u32 WIN(BCryptCloseAlgorithmProvider, 8) BCryptCloseAlgorithmProvider(uintptr_t 
     return valid ? 0 : INVALID_HANDLE;
 }
 
+// The digest behind an algorithm handle, or NULL. Call it with the lock held.
+static const Digest *digest_of(uintptr_t h, u32 *flags) {
+    for (u32 i = 0; i < DIGESTS; ++i)
+        if (h == digests[i].plain || h == digests[i].keyed) {
+            *flags = h == digests[i].keyed ? KEYED : 0;
+            return &digests[i];
+        }
+    const Algorithm *a = &algorithms[h & 31];
+    if (!h || a->id != h || a->kind < DIGEST) return NULL;
+    *flags = a->flags;
+    return &digests[a->kind - DIGEST];
+}
+
 u32 WIN(BCryptGetProperty, 24)
     BCryptGetProperty(uintptr_t h, const u16 *key, void *out, u32 size, u32 *required, u32 flags) {
     if (!required || !key || flags)
         return INVALID_PARAMETER;
     lock();
     Algorithm a = algorithms[h & 31];
-    u32 kind = a.id == h ? a.kind : hashes[h & 63].id == h ? SHA256 : 0;
+    u32 kind = a.id == h ? a.kind : 0, ignored;
+    const Hash *hash = &hashes[h & (HASHES - 1)];
+    const Digest *digest = hash->id == h ? hash->state.digest : digest_of(h, &ignored);
+    if (digest) kind = DIGEST;
 #ifdef _WIN64
     if (h && aes_keys[h & 31].id == h) kind = AES;
 #endif
@@ -223,8 +313,9 @@ u32 WIN(BCryptGetProperty, 24)
     const void *data = &value;
     u32 length = sizeof(value);
     if (equal(key, L"AlgorithmName")) {
-        data = kind == SHA256 ? L"SHA256" : kind == AES ? L"AES" : L"RNG";
-        length = kind == SHA256 ? sizeof(L"SHA256") : sizeof(L"RNG");
+        const u16 *name = digest ? digest->name : kind == AES ? L"AES" : L"RNG";
+        for (length = 2; name[length / 2 - 1]; length += 2) {}
+        data = name;
 #ifdef _WIN64
     } else if (kind == AES && equal(key, L"ObjectLength")) {
         value = sizeof(br_aes_ct_cbcdec_keys);
@@ -234,12 +325,12 @@ u32 WIN(BCryptGetProperty, 24)
         data = L"ChainingModeCBC";
         length = sizeof(L"ChainingModeCBC");
 #endif
-    } else if (kind == SHA256 && equal(key, L"ObjectLength"))
-        value = sizeof(br_sha256_context);
-    else if (kind == SHA256 && equal(key, L"HashDigestLength"))
-        value = 32;
-    else if (kind == SHA256 && equal(key, L"HashBlockLength"))
-        value = 64;
+    } else if (digest && equal(key, L"ObjectLength"))
+        value = OBJECT;
+    else if (digest && equal(key, L"HashDigestLength"))
+        value = digest->size;
+    else if (digest && equal(key, L"HashBlockLength"))
+        value = digest->block;
     else
         return NOT_SUPPORTED;
     *required = length;
@@ -251,99 +342,179 @@ u32 WIN(BCryptGetProperty, 24)
     return 0;
 }
 
-u32 WIN(BCryptCreateHash, 28)
-    BCryptCreateHash(uintptr_t h, uintptr_t *out, uint8_t *object, u32 length,
-                     const uint8_t *key, u32 key_length, u32 flags) {
-    if (!out)
-        return INVALID_PARAMETER;
-    *out = 0;
-    if ((flags & ~REUSABLE) || key || key_length)
-        return NOT_SUPPORTED;
-    if (!object && length)
-        return INVALID_PARAMETER;
-    if (object && length < sizeof(br_sha256_context))
-        return BUFFER_TOO_SMALL;
+static u32 store_hash(const State *state, u32 reusable, uintptr_t *out) {
     lock();
-    Algorithm a = algorithms[h & 31];
-    if (!h || a.id != h || a.kind != SHA256) {
-        unlock();
-        return INVALID_HANDLE;
-    }
-    for (u32 i = 0; i < 64; i++) {
+    for (u32 i = 0; i < HASHES; i++) {
         Hash *hash = &hashes[i];
         if (hash->id)
             continue;
-        uintptr_t token = 0x52800000u | ((++generation & 0x1ffffu) << 6) | i;
-        hash->id = token;
+        hash->id = 0x52800000u | ((++generation & 0x7fffu) << 8) | i;
         hash->done = 0;
-        hash->reusable = (flags | a.flags) & REUSABLE;
-        hash->external = object;
-        br_sha256_init(&hash->context);
-        if (object)
-            memcpy(object, &hash->context, sizeof hash->context);
+        hash->reusable = reusable;
+        memcpy(&hash->state, state, sizeof *state);
+        *out = hash->id;
         unlock();
-        *out = token;
         return 0;
     }
     unlock();
     return NO_MEMORY;
 }
 
-// Copy through aligned storage when the caller supplied a byte buffer.
-// The table owns the handle and lifecycle, not the caller's allocation.
+// The state lives here. A caller's own memory is accepted but not needed.
+u32 WIN(BCryptCreateHash, 28)
+    BCryptCreateHash(uintptr_t h, uintptr_t *out, uint8_t *object, u32 length,
+                     const uint8_t *key, u32 key_length, u32 flags) {
+    if (!out)
+        return INVALID_PARAMETER;
+    *out = 0;
+    if (flags & ~REUSABLE)
+        return NOT_SUPPORTED;
+    if ((!object && length) || (!key && key_length))
+        return INVALID_PARAMETER;
+    if (object && length < OBJECT)
+        return BUFFER_TOO_SMALL;
+    u32 mode;
+    lock();
+    const Digest *digest = digest_of(h, &mode);
+    unlock();
+    if (!digest)
+        return INVALID_HANDLE;
+    if (!(mode & KEYED) && key_length)
+        return NOT_SUPPORTED;
+    State state;
+    state_init(&state, digest, mode & KEYED, key, key_length);
+    u32 status = store_hash(&state, (flags | mode) & REUSABLE, out);
+    wipe(&state, sizeof state);
+    return status;
+}
+
+// Call these with the lock held.
+static Hash *find_hash(uintptr_t h) {
+    Hash *hash = &hashes[h & (HASHES - 1)];
+    return h && hash->id == h ? hash : NULL;
+}
+
+u32 WIN(BCryptDuplicateHash, 20)
+    BCryptDuplicateHash(uintptr_t h, uintptr_t *out, uint8_t *object, u32 length, u32 flags) {
+    if (!out || flags || (!object && length))
+        return INVALID_PARAMETER;
+    *out = 0;
+    if (object && length < OBJECT)
+        return BUFFER_TOO_SMALL;
+    State state;
+    u32 reusable = 0;
+    lock();
+    const Hash *hash = find_hash(h);
+    int valid = hash && !hash->done;
+    if (valid) {
+        memcpy(&state, &hash->state, sizeof state);
+        reusable = hash->reusable;
+    }
+    unlock();
+    if (!valid)
+        return INVALID_HANDLE;
+    u32 status = store_hash(&state, reusable, out);
+    wipe(&state, sizeof state);
+    return status;
+}
+
 u32 WIN(BCryptHashData, 16) BCryptHashData(uintptr_t h, const void *data, u32 count, u32 flags) {
     if ((!data && count) || flags)
         return INVALID_PARAMETER;
     lock();
-    Hash *hash = &hashes[h & 63];
-    if (!h || hash->id != h || hash->done) {
+    Hash *hash = find_hash(h);
+    if (!hash || hash->done) {
         unlock();
         return INVALID_HANDLE;
     }
-    if (count) {
-        if (hash->external)
-            memcpy(&hash->context, hash->external, sizeof hash->context);
-        br_sha256_update(&hash->context, data, count);
-        if (hash->external)
-            memcpy(hash->external, &hash->context, sizeof hash->context);
-    }
+    state_update(&hash->state, data, count);
     unlock();
     return 0;
 }
 
 u32 WIN(BCryptFinishHash, 16) BCryptFinishHash(uintptr_t h, void *out, u32 length, u32 flags) {
-    if (!out || length != 32 || flags)
+    if (!out || flags)
         return INVALID_PARAMETER;
     lock();
-    Hash *hash = &hashes[h & 63];
-    if (!h || hash->id != h || hash->done) {
-        unlock();
-        return INVALID_HANDLE;
+    Hash *hash = find_hash(h);
+    u32 status = !hash || hash->done ? INVALID_HANDLE
+               : length != hash->state.digest->size ? INVALID_PARAMETER : 0;
+    if (!status) {
+        state_finish(&hash->state, out);
+        if (!hash->reusable)
+            hash->done = 1;
     }
-    if (hash->external)
-        memcpy(&hash->context, hash->external, sizeof hash->context);
-    br_sha256_out(&hash->context, out);
-    if (hash->reusable) {
-        br_sha256_init(&hash->context);
-        if (hash->external)
-            memcpy(hash->external, &hash->context, sizeof hash->context);
-    } else
-        hash->done = 1;
     unlock();
-    return 0;
+    return status;
 }
 
 u32 WIN(BCryptDestroyHash, 4) BCryptDestroyHash(uintptr_t h) {
     lock();
-    Hash *hash = &hashes[h & 63];
-    if (!h || hash->id != h) {
-        unlock();
-        return INVALID_HANDLE;
-    }
-    if (hash->external)
-        memset(hash->external, 0, sizeof hash->context);
-    memset(hash, 0, sizeof *hash);
+    Hash *hash = find_hash(h);
+    if (hash)
+        wipe(hash, sizeof *hash);
     unlock();
+    return hash ? 0 : INVALID_HANDLE;
+}
+
+u32 WIN(BCryptHash, 28)
+    BCryptHash(uintptr_t h, const uint8_t *key, u32 key_length, const void *data, u32 count,
+               void *out, u32 length) {
+    if ((!key && key_length) || (!data && count) || !out)
+        return INVALID_PARAMETER;
+    u32 mode;
+    lock();
+    const Digest *digest = digest_of(h, &mode);
+    unlock();
+    if (!digest)
+        return INVALID_HANDLE;
+    if (!(mode & KEYED) && key_length)
+        return NOT_SUPPORTED;
+    if (length != digest->size)
+        return INVALID_PARAMETER;
+    State state;
+    state_init(&state, digest, mode & KEYED, key, key_length);
+    state_update(&state, data, count);
+    state_finish(&state, out);
+    wipe(&state, sizeof state);
+    return 0;
+}
+
+u32 WIN(BCryptDeriveKeyPBKDF2, 40)
+    BCryptDeriveKeyPBKDF2(uintptr_t h, const uint8_t *password, u32 password_length, const uint8_t *salt,
+                          u32 salt_length, uint64_t rounds, uint8_t *out, u32 length, u32 flags) {
+    if ((!password && password_length) || (!salt && salt_length) || !rounds || !out || !length || flags)
+        return INVALID_PARAMETER;
+    u32 mode;
+    lock();
+    const Digest *digest = digest_of(h, &mode);
+    unlock();
+    if (!digest)
+        return INVALID_HANDLE;
+    if (!(mode & KEYED))
+        return INVALID_PARAMETER;
+    State state;
+    uint8_t turn[64], block[64];
+    state_init(&state, digest, 1, password, password_length);
+    for (u32 index = 1; length; ++index) {
+        const uint8_t number[4] = {(uint8_t)(index >> 24), (uint8_t)(index >> 16), (uint8_t)(index >> 8), (uint8_t)index};
+        state_update(&state, salt, salt_length);
+        state_update(&state, number, 4);
+        state_finish(&state, turn);
+        memcpy(block, turn, digest->size);
+        for (uint64_t round = 1; round < rounds; ++round) {
+            state_update(&state, turn, digest->size);
+            state_finish(&state, turn);
+            for (u32 i = 0; i < digest->size; ++i) block[i] ^= turn[i];
+        }
+        u32 part = length < digest->size ? length : digest->size;
+        memcpy(out, block, part);
+        out += part;
+        length -= part;
+    }
+    wipe(&state, sizeof state);
+    wipe(turn, sizeof turn);
+    wipe(block, sizeof block);
     return 0;
 }
 

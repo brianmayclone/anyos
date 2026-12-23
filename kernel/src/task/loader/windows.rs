@@ -932,6 +932,7 @@ fn wow64_environment(mut vars: Vec<String>, wow64: bool) -> Vec<String> {
 /// Never include private overrides from the caller's process environment.
 pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<String> {
     let mut entries = Vec::new();
+    entries.push(String::from("OS=Windows_NT"));
     entries.push(String::from("COMSPEC=C:\\Windows\\System32\\cmd.exe"));
     entries.push(String::from("SystemDrive=C:"));
     entries.push(String::from("SystemRoot=C:\\Windows"));

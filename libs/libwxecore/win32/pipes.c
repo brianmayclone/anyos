@@ -78,7 +78,7 @@ WIN(WxeDispatchRead, 20) int WxeDispatchRead(uintptr_t h, void *data, u32 bytes,
 
 int WIN(CreatePipe, 16) CreatePipe(uintptr_t *read, uintptr_t *write, const SecurityAttributes *attrs, u32 hint) {
     (void)hint; // Anonymous pipes have a kernel-managed capacity.
-    if (!read || !write || read == write || (attrs && attrs->length < sizeof(*attrs))) {
+    if (!read || !write || read == write) {
         SetLastError(87);
         return 0;
     }

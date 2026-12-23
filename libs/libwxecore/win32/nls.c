@@ -177,7 +177,18 @@ static const struct {
                {0x407, L"de-DE"}, {0x807, L"de-CH"}, {0xc07, L"de-AT"}, {0x40c, L"fr-FR"}, {0xc0c, L"fr-CA"},
                {0x410, L"it-IT"}, {0xc0a, L"es-ES"}, {0x80a, L"es-MX"}, {0x413, L"nl-NL"}, {0x415, L"pl-PL"},
                {0x416, L"pt-BR"}, {0x816, L"pt-PT"}, {0x419, L"ru-RU"}, {0x411, L"ja-JP"}, {0x412, L"ko-KR"},
-               {0x804, L"zh-CN"}, {0x404, L"zh-TW"}, {0x41d, L"sv-SE"}, {0x406, L"da-DK"}, {0x41f, L"tr-TR"}};
+               {0x804, L"zh-CN"}, {0x404, L"zh-TW"}, {0x41d, L"sv-SE"}, {0x406, L"da-DK"}, {0x41f, L"tr-TR"},
+               {0x405, L"cs-CZ"}};
+// Chinese has neutral locales for both scripts between the language and its
+// regions, and its own identifiers for all of them.
+static const struct { u16 id, region; const u16 *name, *parent; } scripts[] = {
+    {0x7804, 0x804, L"zh", L""}, {4, 0x804, L"zh-Hans", L"zh"}, {0x7c04, 0x404, L"zh-Hant", L"zh"}};
+enum { SCRIPTS = sizeof scripts / sizeof *scripts };
+static int same_name(const u16 *a, const u16 *b) {
+    int n = 0;
+    while (a[n] && (a[n] == b[n] || ((a[n] | 32) >= 'a' && (a[n] | 32) <= 'z' && (a[n] | 32) == (b[n] | 32)))) n++;
+    return !a[n] && !b[n];
+}
 static int locale_copy(const u16 *name, int n, u16 *out, int cap) {
     if (cap < 0 || (cap && !out)) {
         SetLastError(87);
@@ -201,6 +212,12 @@ int WIN(LCIDToLocaleName, 16) LCIDToLocaleName(u32 id, u16 *out, int cap, u32 fl
     }
     if (id == 0x400 || id == 0x800 || id == 0)
         id = id == 0x800 ? 0x409 : user_language(0);
+    for (unsigned i = 0; i < SCRIPTS; i++) {
+        if (id != scripts[i].id) continue;
+        if (flags) return locale_copy(scripts[i].name, i ? 7 : 2, out, cap);
+        id = scripts[i].region;
+        break;
+    }
     for (unsigned i = 0; i < sizeof locales / sizeof locales[0]; i++) {
         if (id == locales[i].id)
             return locale_copy(locales[i].name, id == 0x7f ? 0 : 5, out, cap);
@@ -217,6 +234,9 @@ u32 WIN(LocaleNameToLCID, 8) LocaleNameToLCID(const u16 *name, u32 flags) {
     }
     if (!name)
         return user_language(0);
+    for (unsigned i = 0; i < SCRIPTS; i++)
+        if (same_name(name, scripts[i].name))
+            return flags ? scripts[i].id : scripts[i].region;
     for (unsigned i = 0; i < sizeof locales / sizeof locales[0]; i++) {
         const u16 *a = locales[i].name;
         int n = 0;
@@ -572,7 +592,7 @@ int WIN(EnumSystemLocalesEx, 16)
             unsigned j = 1;
             while (j < i && (locales[j].id & 0x3ff) != (locales[i].id & 0x3ff))
                 j++;
-            if (j == i) {
+            if (j == i && (locales[i].id & 0x3ff) != 4) {
                 locale_copy(locales[i].name, 2, name, 6);
                 if (!callback(name, 1 | 16, param))
                     return 1;
@@ -581,8 +601,14 @@ int WIN(EnumSystemLocalesEx, 16)
         if (!(flags & 48) || (flags & 32)) {
             locale_copy(locales[i].name, 5, name, 6);
             if (!callback(name, 1 | 32, param))
-                break;
+                return 1;
         }
+    }
+    for (unsigned i = 0; i < SCRIPTS && (!(flags & 48) || (flags & 16)); i++) {
+        u16 name[9];
+        locale_copy(scripts[i].name, i ? 7 : 2, name, 9);
+        if (!callback(name, 1 | 16, param))
+            return 1;
     }
     return 1;
 }
@@ -612,7 +638,7 @@ static u32 locale_calendar_field(u32 field) {
 #include "locale_regions.h"
 
 static int locale_info(u32 id, u32 type, u16 *out, int cap) {
-    u16 name[6], number[12];
+    u16 name[9], number[12];
     if (cap < 0 || (cap && !out)) {
         SetLastError(87);
         return 0;
@@ -623,9 +649,21 @@ static int locale_info(u32 id, u32 type, u16 *out, int cap) {
         goto invalid;
     if (id == 0 || id == 0x400 || id == 0x800)
         id = id == 0x800 ? 0x409 : user_language(0);
-    int n = LCIDToLocaleName(id, name, 6, 0x08000000);
+    int n = LCIDToLocaleName(id, name, 9, 0x08000000);
     if (!n)
         return 0;
+    const u16 *parent = NULL;
+    for (unsigned i = 0; i < SCRIPTS; i++) {
+        if (id == scripts[i].id) {
+            if (field == 0x6d) return locale_copy(scripts[i].parent, i ? 2 : 0, out, cap);
+            if (field == 0x71 && !numeric) return locale_copy(L"1", 1, out, cap);
+            if (field == 0x5a) return locale_copy(L"", 0, out, cap);
+            if (field == 0x71) n = 3; // neutral
+        } else if (i && (id == 0x804 ? i == 1 : (id == 0x404 && i == 2))) {
+            parent = scripts[i].name;
+        }
+    }
+    if (parent && field == 0x6d) return locale_copy(parent, 7, out, cap);
     u32 calendar = locale_calendar_field(field);
     if (calendar) {
         const u16 *pattern = calendar_text(id, calendar);
@@ -1130,8 +1168,53 @@ int WIN(GetStringTypeA, 20) GetStringTypeA(u32 locale, u32 type, const char *s, 
 int WIN(GetStringTypeExA, 20) GetStringTypeExA(u32 locale, u32 type, const char *s, int n, u16 *out) {
     return GetStringTypeA(locale, type, s, n, out);
 }
+// Sort keys and hashes follow CompareStringEx in strings.c: upper case letters
+// decide first, then the first difference in case, where capitals come last.
+u16 wxe_uppercase(u16);
+static u32 key_unit(u8 *out, u32 at, u32 cap, u32 value) {
+    // Three bytes above the separators 0 and 1
+    const u8 bytes[3] = {(u8)((value >> 14) + 2), (u8)((value >> 7 & 127) + 2), (u8)((value & 127) + 2)};
+    for (u32 i = 0; i < 3; i++, at++)
+        if (at < cap) out[at] = bytes[i];
+    return at;
+}
+static int sort_key(u32 flags, const u16 *src, int n, u8 *out, int cap) {
+    enum { HASH = 0x40000, IGNORE = 1 | 0x10 };
+    int fold = flags & IGNORE;
+    if (flags & HASH) {
+        u32 hash = 2166136261u;
+        for (int i = 0; i < n; i++) hash = (hash ^ (fold ? wxe_uppercase(src[i]) : src[i])) * 16777619u;
+        if (cap && cap < 4) {
+            SetLastError(122);
+            return 0;
+        }
+        for (u32 i = 0; cap && i < 4; i++) out[i] = (u8)(hash >> 8 * i);
+        return 4;
+    }
+    if (n > (INT32_MAX - 3) / 6) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 at = 0;
+    for (int i = 0; i < n; i++) at = key_unit(out, at, cap, wxe_uppercase(src[i]));
+    if (at < (u32)cap) out[at] = 1;
+    at++;
+    for (int i = 0; i < n && !fold; i++)
+        at = key_unit(out, at, cap, src[i] == wxe_uppercase(src[i]) ? 0x10000 : src[i]);
+    if (at < (u32)cap) out[at] = 1;
+    at++;
+    if (at < (u32)cap) out[at] = 0;
+    at++;
+    if (cap && at > (u32)cap) {
+        SetLastError(122);
+        return 0;
+    }
+    return at;
+}
+
 int WIN(LCMapStringEx, 36) LCMapStringEx(const u16 *locale, u32 flags, const u16 *src, int n, u16 *out,
                                          int cap, const void *version, void *reserved, intptr_t sort) {
+    int terminated = n < 0;
     n = length(src, n);
     if (!n || cap < 0 || (cap && !out) || version || reserved || sort) {
         SetLastError(87);
@@ -1140,6 +1223,9 @@ int WIN(LCMapStringEx, 36) LCMapStringEx(const u16 *locale, u32 flags, const u16
     u32 id = LocaleNameToLCID(locale, 0);
     if (!id)
         return 0;
+    // LCMAP_SORTKEY or LCMAP_HASH with the comparison flags known there
+    if ((flags & ~0x08001011u) == 0x400 || (flags & ~0x08001011u) == 0x40000)
+        return sort_key(flags, src, n - terminated, (u8 *)out, cap);
     u32 mode = flags & ~0x01000000u;
     if (mode != 0x100 && mode != 0x200) {
         SetLastError(1004);

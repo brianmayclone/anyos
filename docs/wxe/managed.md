@@ -30,3 +30,25 @@ Mixed-mode or 32-bit-only executables cannot use this Win64 path.
 [Managed runtime support](https://github.com/brianmayclone/anyos/issues/141)
 and [Visual Studio installation](https://github.com/brianmayclone/anyos/issues/570)
 remain open.
+
+## CoreCLR and the .NET SDK
+
+Unmodified .NET 10 files run without an installer or registration: place the
+Win64 SDK in `C:\Program Files\dotnet` and start `dotnet.exe` with WXE. The
+downloaded files are not part of anyOS. A guest run covered these commands of
+SDK 10.0.405:
+
+```sh
+wxe run -- "/System/var/wxe/drive_c/Program Files/dotnet/dotnet.exe" -- new console -o C:/t1 --no-restore
+wxe run -- "/System/var/wxe/drive_c/Program Files/dotnet/dotnet.exe" -- build C:/t1/t1.csproj
+wxe run -- "/System/var/wxe/drive_c/Program Files/dotnet/dotnet.exe" -- run --project C:/t1/t1.csproj
+```
+
+The build restores the project, compiles it with `csc.exe` in a child process
+and writes `t1.exe`, which then starts. Packages from a server, WPF, Windows
+Forms, ASP.NET and debugging have not been checked. Only x64 is supported.
+
+`tests/compat/windows_coreclr.c` checks the Windows services behind this:
+function tables from callbacks, unwinding from prologues and epilogues, leaving
+an exception for good, directory queries by handle, maximum access rights,
+redirected children, sort keys and hashes.

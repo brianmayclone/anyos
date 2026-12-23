@@ -739,12 +739,17 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         }
         return 0;
     }
-    if let Some(fd) = map_fd_handle(obj).filter(|fd| sharing::io(*fd).is_some()) {
-        // This path supports only same-access, noninheritable file handles.
-        if flags != 2 || stack_arg(regs, 6).map(|v| v as u32) != Some(0) {
-            return fail(50);
+    if let Some(fd) = map_fd_handle(obj).filter(|fd| sharing::duplicable(*fd)) {
+        // Files and anonymous pipes keep their rights. DUPLICATE_CLOSE_SOURCE
+        // closes the source even if the copy fails.
+        let Some(inherit) = stack_arg(regs, 6).map(|v| v as u32 != 0) else { return fail(87) };
+        let result = if flags & !3 != 0 { Err(87) }
+            else if flags & 2 == 0 { Err(50) }
+            else { sharing::duplicate_file(fd, inherit) };
+        if flags & 1 != 0 && fd > 2 {
+            sharing::close(fd);
         }
-        let copy = match sharing::duplicate_file(fd) {
+        let copy = match result {
             Ok(copy) => copy,
             Err(error) => return fail(error),
         };
@@ -955,10 +960,13 @@ fn semaphore_options(regs: &SyscallRegs, arg: u64) -> Option<(u64, u32, u32)> {
 // owner, count, maximum or reset mode never changes on a reopen.
 pub(super) fn sync_object(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     let result = sync_handle(regs, nr, a1, a2, a3, a4);
-    if result == 0 && nr == CREATE_EVENT_EX_W && a1 != 0 {
+    if result == 0 && nr == CREATE_EVENT_EX_W {
         // Report only a bounded error code, never the object's name or ACL.
         if let Some(error) = read_user_u32(last_error_address()) {
-            crate::serial_verbose_println!("wxe event: CreateEventExW with attributes failed code={}", error);
+            crate::serial_verbose_println!(
+                "wxe event: CreateEventExW failed code={} attributes={} named={} flags={:#x} access={:#x}",
+                error, a1 != 0, a2 != 0, a3 as u32, a4 as u32
+            );
         }
     }
     result
@@ -1006,9 +1014,13 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
     if inherit && !transferable {
         return fail(50);
     }
-    let Some(access) = kind.access(desired) else {
+    // The creator of an object holds every right. Otherwise its access list
+    // decides, see named_object.
+    let maximum = desired & security::MAXIMUM_ALLOWED;
+    let Some(requested) = kind.access(desired & !security::MAXIMUM_ALLOWED) else {
         return fail(87);
     };
+    let access = if maximum != 0 { kind.all() } else { requested };
     if kind == Kind::Semaphore && !opening {
         let (initial, maximum) = (a2 as i32, a3 as i32);
         if flags != 0 || initial < 0 || maximum <= 0 || initial > maximum {
@@ -1056,7 +1068,7 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         Ok(name) => name,
         Err(error) => return fail(error),
     };
-    let (object, existed) = match named_object(name, kind, access, || {
+    let (object, existed) = match named_object(name, kind, requested | maximum, || {
         if opening {
             return Err(2);
         }
@@ -1117,9 +1129,21 @@ pub(super) fn named_object(
     let existing = names
         .iter()
         .find(|m| m.uid == uid && m.name == name)
-        .and_then(|m| Some((m.state.upgrade(access)?, &m.policy)));
-    if let Some(((actual, object), policy)) = existing {
-        let allowed = policy.permits_sync(uid, gid, logged_in, access);
+        .and_then(|m| {
+            let mut granted = access & !security::MAXIMUM_ALLOWED;
+            if granted != access {
+                for right in (0..21).map(|bit| 1 << bit).filter(|right| kind.all() & right != 0) {
+                    if m.policy.permits_sync(uid, gid, logged_in, right) {
+                        granted |= right;
+                    }
+                }
+            }
+            Some((m.state.upgrade(granted)?, &m.policy, granted))
+        });
+    if let Some(((actual, object), policy, granted)) = existing {
+        // Explicitly requested rights must be granted in any case, and a
+        // handle without a single right is a refusal.
+        let allowed = granted != 0 && policy.permits_sync(uid, gid, logged_in, granted);
         // A section may own the final reference to a file.
         drop(names);
         if kind != actual {

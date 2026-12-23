@@ -499,6 +499,11 @@ impl View {
 
     // The pinned object survives CloseHandle. Only persist dirty pages and
     // never copy the zero-filled tail past the requested file range.
+    /// The view as VirtualQuery reports it, in whole pages.
+    fn pages(&self) -> u64 {
+        self.bytes.next_multiple_of(PAGE_SIZE)
+    }
+
     fn flush(&self, start: u64, end: u64) -> Option<()> {
         if self.mode != ViewMode::SharedWrite {
             return Some(());
@@ -538,12 +543,12 @@ fn writeback(addr: u64, count: u64, remove: bool) -> Result<u64, u32> {
     let v = with_views(|views| {
         let v = views
             .iter_mut()
-            .find(|v| addr >= v.base && addr - v.base < v.bytes)
+            .find(|v| addr >= v.base && addr - v.base < v.pages())
             .ok_or(487u32)?;
         if v.busy {
             return Err(170u32);
         }
-        if (remove && addr != v.base) || count > v.bytes - (addr - v.base) {
+        if (remove && addr != v.base) || count > v.pages() - (addr - v.base) {
             return Err(87);
         }
         v.busy = true;
@@ -551,7 +556,7 @@ fn writeback(addr: u64, count: u64, remove: bool) -> Result<u64, u32> {
     })
     .ok_or(487u32)??;
     let start = addr - v.base;
-    let end = if count == 0 { v.bytes } else { start + count };
+    let end = if count == 0 { v.bytes } else { (start + count).min(v.bytes) };
     let result = if v.flush(start, end).is_none() {
         Err(29)
     } else if remove && !v.unmap() {

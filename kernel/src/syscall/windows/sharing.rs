@@ -266,16 +266,25 @@ impl Drop for Reservation {
 
 /// Duplicate only a registered local file, retaining both the native open
 /// description and WXE's I/O serialization. Never acquire a new share grant.
-pub(super) fn duplicate_file(fd: u32) -> Result<u32, u32> {
+pub(super) fn duplicable(fd: u32) -> bool {
+    use crate::fs::fd_table::FdKind::{PipeRead, PipeWrite};
+    io(fd).is_some() || crate::task::scheduler::current_fd_get(fd)
+        .is_some_and(|entry| matches!(entry.kind, PipeRead { .. } | PipeWrite { .. }))
+}
+
+pub(super) fn duplicate_file(fd: u32, inherit: bool) -> Result<u32, u32> {
     use crate::task::scheduler::{current_fd_duplicate, DupTarget};
 
-    let state = io(fd).ok_or(6u32)?;
+    let Some(state) = io(fd) else {
+        // An anonymous pipe has no share mode, position or range locks.
+        return current_fd_duplicate(fd, DupTarget::AtLeast(3), !inherit).map_err(|_| 4u32);
+    };
     let _guard = state.position.lock();
     let pd = current_process_pd().ok_or(6u32)?;
     if !io(fd).is_some_and(|s| Arc::ptr_eq(&s, &state)) {
         return Err(6);
     }
-    let copy = current_fd_duplicate(fd, DupTarget::AtLeast(3), true).map_err(|_| 4u32)?;
+    let copy = current_fd_duplicate(fd, DupTarget::AtLeast(3), !inherit).map_err(|_| 4u32)?;
     {
         let mut table = WXE_PROCESSES.lock();
         // Keep one share reservation and one set of byte-range locks
@@ -389,6 +398,7 @@ pub(super) fn close(fd: u32) -> u32 {
     let _guard = state.as_ref().map(|s| s.position.lock());
     let reservation = Reservation::closing(fd);
     let doomed = reservation.as_ref().and_then(Reservation::doomed);
+    super::files::end_listing(fd);
     let result = crate::syscall::handlers::sys_close_deferred(fd);
     if let Some(path) = doomed {
         // CloseHandle has no way to report a failed deletion.

@@ -20,10 +20,17 @@ static int reject(unsigned error) {
     return 0;
 }
 
+IMPORT unsigned GetProcessId(uintptr_t);
+IMPORT unsigned GetCurrentProcessId(void);
+// The pseudo handle or a real handle to the calling process
+static int own_process(uintptr_t process) {
+    return process == GetCurrentProcess() || (process && GetProcessId(process) == GetCurrentProcessId());
+}
+
 static unsigned module_path(uintptr_t process, uintptr_t module, void *out, unsigned cap, int wide) {
     if (!out || !cap)
         return reject(87);
-    if (process != GetCurrentProcess()) {
+    if (!own_process(process)) {
         // The modules of another process are not readable, its program is.
         if (module || !process) return reject(6);
         uintptr_t own = process >> 24 == 0x51 << 8 ? wxe_child_process(process, 0x1000, 0) : process;

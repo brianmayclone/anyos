@@ -11,6 +11,8 @@ const NOT_SUPPORTED: u32 = 50;
 const READ_CONTROL: u32 = 0x20000;
 const WRITE_DAC: u32 = 0x40000;
 pub(super) const SYNCHRONIZE: u32 = 0x100000;
+/// Asks for every right the object's access list grants the caller.
+pub(super) const MAXIMUM_ALLOWED: u32 = 0x200_0000;
 pub(super) const EVENT_MODIFY_STATE: u32 = 2;
 pub(super) const SEMAPHORE_MODIFY_STATE: u32 = 2;
 
@@ -107,7 +109,7 @@ impl Kind {
     }
 }
 
-/// Validate the ABI of SECURITY_ATTRIBUTES separately from its descriptor.
+/// Read SECURITY_ATTRIBUTES separately from its descriptor.
 /// An existing named object keeps its original descriptor.
 pub(super) fn attributes(attrs: u64) -> Result<(u64, bool), u32> {
     if attrs == 0 {
@@ -116,9 +118,9 @@ pub(super) fn attributes(attrs: u64) -> Result<(u64, bool), u32> {
     let narrow = crate::task::scheduler::current_thread_abi()
         == crate::task::abi::AbiPersonality::WindowsI386;
     let slot = if narrow { 4 } else { 8 };
-    if read_user_u32(attrs) != Some(3 * slot as u32) {
-        return Err(87);
-    }
+    // Windows does not check nLength, and .NET leaves it at zero when it maps
+    // a file. The structure still has to be readable.
+    read_user_u32(attrs).ok_or(87u32)?;
     let ptr = attrs.checked_add(slot).ok_or(87u32)?;
     let inherit = ptr.checked_add(slot).and_then(read_user_u32).ok_or(87u32)?;
     let descriptor = if narrow {

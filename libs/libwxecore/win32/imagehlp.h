@@ -73,6 +73,12 @@ ImageDirectoryEntryToData(uintptr_t base, uint8_t mapped, u16 index, u32 *size) 
 }
 
 DISPATCH_IMPORT uintptr_t GetCurrentProcess(void);
+DISPATCH_IMPORT u32 GetCurrentProcessId(void);
+#ifdef _M_IX86
+u32 __stdcall GetProcessId(uintptr_t);
+#else
+DISPATCH_IMPORT u32 GetProcessId(uintptr_t);
+#endif
 typedef struct {
     uintptr_t base;
     u32 size;
@@ -83,8 +89,12 @@ _Static_assert(sizeof(ModuleInfo) == 24, "Win64 MODULEINFO");
 WIN(K32GetModuleInformation, 16) int
 K32GetModuleInformation(uintptr_t process, uintptr_t base, ModuleInfo *out, u32 bytes) {
     if (process != GetCurrentProcess()) {
-        SetLastError(6);
-        return 0;
+        u32 id = GetProcessId(process);
+        if (id != GetCurrentProcessId()) {
+            // The modules of another process are not readable.
+            if (id) SetLastError(5);
+            return 0;
+        }
     }
     if (!out || bytes < sizeof(*out)) {
         SetLastError(out ? 122 : 87);

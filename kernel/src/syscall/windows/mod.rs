@@ -266,6 +266,8 @@ struct WxeProcessState {
     #[cfg(target_arch = "x86_64")]
     exception_entry: u64,
     find_slots: Vec<Option<files::CrtSearch>>,
+    /// Listings of open directory handles, dropped with the handle
+    listings: Vec<(u32, files::CrtSearch)>,
     crt_searches: Vec<Option<files::CrtSearch>>,
     accelerators: [Option<(u64, u64)>; 8],
 }
@@ -346,6 +348,7 @@ pub fn register_process(init: WxeProcessInit) {
         #[cfg(target_arch = "x86_64")]
         exception_entry: 0,
         find_slots: Vec::new(),
+        listings: Vec::new(),
         crt_searches: Vec::new(),
         accelerators: [None; 8],
         modules,
@@ -998,6 +1001,11 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             write_user_u32(last_error_address(), error);
             0
         }),
+        files::LIST_DIRECTORY => return files::list_directory(a1, a2, a3, a4).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
+        files::SYSTEM_TIMES => return files::system_times(a1),
         0x0313 => return files::set_handle_info(a1, a2 as u32, a3, a4 as u32).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
             0
@@ -1035,7 +1043,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return files::crt_descriptor(nr, a1, a2).unwrap_or(u64::MAX);
         }
         WXE_PRIV_GET_FILE_SIZE => return files::file_size(a1, a2, false).unwrap_or(u32::MAX as u64),
-        WXE_PRIV_SET_END_OF_FILE => return files::set_end(a1).unwrap_or_else(|error| {
+        WXE_PRIV_SET_END_OF_FILE => return files::set_end(a1, None).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
             0
         }),
@@ -2301,7 +2309,27 @@ fn nt_query_information_file(
     file_info: u64,
     length: u64,
 ) -> u32 {
-    let class = stack_arg(regs, 5).unwrap_or(5);
+    let class = stack_arg(regs, 5).unwrap_or(5) as u32;
+    if class == 16 {
+        // FileModeInformation: whether the handle waits for its transfers
+        const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x20;
+        let overlapped = match (named_pipe::lookup(file_handle), map_fd_handle(file_handle)) {
+            (Some(end), _) => Some(end.overlapped),
+            (None, Some(fd)) => sharing::io(fd).map(|io| io.overlapped)
+                .or_else(|| (fd <= 2 || crate::task::scheduler::current_fd_get(fd).is_some()).then_some(false)),
+            _ => None,
+        };
+        let status = match overlapped {
+            None => STATUS_INVALID_HANDLE,
+            Some(_) if length < 4 => 0xc000_0004, // STATUS_INFO_LENGTH_MISMATCH
+            Some(overlapped) => {
+                let mode = if overlapped { 0 } else { FILE_SYNCHRONOUS_IO_NONALERT };
+                if write_user_u32(file_info, mode) { STATUS_SUCCESS } else { STATUS_ACCESS_VIOLATION }
+            }
+        };
+        write_io_status(io_status, status, if status == STATUS_SUCCESS { 4 } else { 0 });
+        return status;
+    }
     if class != 5 {
         write_io_status(io_status, STATUS_NOT_IMPLEMENTED, 0);
         return STATUS_NOT_IMPLEMENTED;

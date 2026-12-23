@@ -341,7 +341,8 @@ void mainCRTStartup(void) {
   char *edit = (char *)MapViewOfFile(section, 2, 0, 0, 0);
   view = MapViewOfFile(section, 4, 0, 0, 0);
   if (!section || !edit || !view) ExitProcess(82);
-  if (FlushViewOfFile(edit + 1, sizeof(data)) || GetLastError() != 87)
+  // A view consists of whole pages, also behind the end of a short file.
+  if (!FlushViewOfFile(edit, 4096) || FlushViewOfFile(edit + 1, 4096) || GetLastError() != 87)
     ExitProcess(87);
   edit[0] = 'Z';
   test_section_inheritance(section);

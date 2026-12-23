@@ -38,7 +38,7 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     let mut verification = Vec::new();
     for unit in [
         "symcipher/aes_ct", "symcipher/aes_ct_dec", "symcipher/aes_ct_cbcdec",
-        "hash/md5", "codec/dec32le", "codec/enc32le",
+        "hash/md5", "hash/sha1", "codec/dec32le", "codec/enc32le",
         "hash/sha2small", "codec/ccopy", "codec/dec32be", "codec/enc32be",
         "rsa/rsa_i31_pkcs1_vrfy", "rsa/rsa_i31_pub", "rsa/rsa_pkcs1_sig_unpad",
         "int/i31_decode", "int/i31_decmod", "int/i31_encode", "int/i31_ninv31",
@@ -53,6 +53,8 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
         "int/i31_rshift", "int/i31_modpow", "int/i31_moddiv",
     ] {
         if suffix != "64" && unit.starts_with("symcipher/") { continue; }
+        // PE32+ already links SHA-1 for its TLS client.
+        if suffix == "64" && unit == "hash/sha1" { continue; }
         let name = format!("bear_{}{suffix}.obj", unit.replace('/', "_"));
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
             .args([

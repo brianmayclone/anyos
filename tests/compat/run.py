@@ -42,6 +42,9 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     subprocess.run([HERE / "build-pe.sh", root / "System/bin/hello.exe"], check=True)
     subprocess.run([HERE / "build-pe32.sh", root / "System/bin/i386.exe"], check=True)
     subprocess.run([HERE / "build-pe-faults.sh", root / "System/bin"], check=True)
+    drive = root / "System/var/wxe/drive_c"
+    drive.mkdir(parents=True, exist_ok=True)
+    subprocess.run([HERE / "build-pe-coreclr.sh", drive / "coreclr.exe"], check=True)
     if xml_probe:
         subprocess.run([HERE / "build-pe-xml.sh", root / "System/bin/xml.exe",
                         root / "System/bin/xml64.exe"], check=True)
@@ -142,7 +145,7 @@ class Guest:
 
     def enter(self, text):
         keys = {" ": "spc", ".": "dot", "/": "shift-7", "-": "slash", "_": "shift-slash",
-                "+": "bracket_right", ":": "shift-dot", "*": "shift-bracket_right", "?": "shift-minus", "=": "shift-0", "&": "shift-6", ">": "shift-less", "<": "less", "y": "z", "z": "y"}
+                "+": "bracket_right", ":": "shift-dot", "*": "shift-bracket_right", "?": "shift-minus", "=": "shift-0", "&": "shift-6", '"': "shift-2", ">": "shift-less", "<": "less", "y": "z", "z": "y"}
         for char in text:
             self.key("shift-" + keys.get(char.lower(), char.lower()) if char.isascii() and char.isupper() else keys.get(char, char))
         self.key("ret")
@@ -269,6 +272,9 @@ class Guest:
             result = re.search(rb"wxe run: process \d+ exited with (\d+)", faults)
             check(b"faults passed" in faults and result and int(result[1]) == expected,
                   f"PE{bits} processor exception or stack overflow test failed")
+        services = self.command("wxe run /System/var/wxe/drive_c/coreclr.exe")
+        check(b"coreclr services passed" in services and re.search(rb"wxe run: process \d+ exited with 0\b", services),
+              "services of CoreCLR and the .NET SDK failed")
         pe32 = self.command("wxe run /system/bin/i386.exe alpha beta")
         check(b"WXE32_I386_OK" in pe32 and re.search(rb"wxe run: process \d+ exited with 32", pe32),
               "PE32 compatibility mode, TLS or runtime test failed")

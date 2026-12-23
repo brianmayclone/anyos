@@ -130,7 +130,8 @@ pub(super) fn seek(
     Some(pos as u32 as u64)
 }
 
-pub(super) fn set_end(handle: u64) -> Result<u64, u32> {
+/// Resizes to the file position, or to `size` without moving the position.
+pub(super) fn set_end(handle: u64, size: Option<u64>) -> Result<u64, u32> {
     use crate::fs::vfs;
     let fd = map_fd_handle(handle).ok_or(6u32)?;
     let io = sharing::io(fd).ok_or(6u32)?;
@@ -147,11 +148,12 @@ pub(super) fn set_end(handle: u64) -> Result<u64, u32> {
     if vfs::get_fd_flags(id).map_err(file_error)?.append {
         return Err(5);
     }
-    let (_, size, pos, _) = vfs::fstat(id).map_err(file_error)?;
-    if sharing::ranges::resize_denied(&io, size, pos) {
+    let (_, old, pos, _) = vfs::fstat(id).map_err(file_error)?;
+    let new = size.unwrap_or(pos.into());
+    if sharing::ranges::resize_denied(&io, old.into(), new) {
         return Err(33); // ERROR_LOCK_VIOLATION
     }
-    vfs::ftruncate_to(id, pos).map_err(file_error)?;
+    vfs::ftruncate_to(id, new).map_err(file_error)?;
     Ok(1)
 }
 
@@ -266,12 +268,15 @@ pub(super) fn attributes_ex(ptr: u64, level: u32, out: u64) -> Result<u64, u32> 
 }
 
 pub(super) fn set_attributes(ptr: u64, attrs: u32, wide: bool) -> Result<u64, u32> {
+    set_path_attributes(&query_path(ptr, wide)?, attrs)
+}
+
+fn set_path_attributes(path: &str, attrs: u32) -> Result<u64, u32> {
     use crate::fs::{exfat::DOS_MASK, permissions, vfs};
-    let path = query_path(ptr, wide)?;
     if !path.starts_with("/System/var/wxe/drive_c/") {
         return Err(5);
     }
-    let st = query_stat(&path)?;
+    let st = query_stat(path)?;
     if st.is_symlink || !permissions::check_permission(st.uid, st.gid, st.mode, permissions::PERM_MODIFY) {
         return Err(5);
     }
@@ -281,7 +286,7 @@ pub(super) fn set_attributes(ptr: u64, attrs: u32, wide: bool) -> Result<u64, u3
         return Err(50);
     }
     let selected = attrs as u8 & DOS_MASK;
-    vfs::dos::set_attributes(&path, selected, (st.uid, st.gid, st.mode)).map_err(|err| match err {
+    vfs::dos::set_attributes(path, selected, (st.uid, st.gid, st.mode)).map_err(|err| match err {
         vfs::FsError::NotSupported => 50,
         _ => file_error(err),
     })?;
@@ -317,11 +322,11 @@ fn attributes(stat: &crate::fs::vfs::StatResult) -> [u8; 36] {
     data
 }
 
-fn time_argument(addr: u64) -> Result<Option<(u32, u32)>, u32> {
-    if addr == 0 {
-        return Ok(None);
-    }
-    let raw = read_user_u64(addr).ok_or(998u32)?;
+fn time_argument(addr: u64) -> Result<u64, u32> {
+    if addr == 0 { Ok(0) } else { read_user_u64(addr).ok_or(998) }
+}
+
+fn time_value(raw: u64) -> Result<Option<(u32, u32)>, u32> {
     if raw == 0 {
         return Ok(None);
     }
@@ -337,6 +342,10 @@ fn time_argument(addr: u64) -> Result<Option<(u32, u32)>, u32> {
 }
 
 pub(super) fn set_file_time(handle: u64, created: u64, access: u64, modified: u64) -> Result<u64, u32> {
+    set_times(handle, time_argument(created)?, time_argument(access)?, time_argument(modified)?)
+}
+
+fn set_times(handle: u64, created: u64, access: u64, modified: u64) -> Result<u64, u32> {
     use crate::fs::{permissions, timestamps::TimeUpdate, vfs};
     let fd = map_fd_handle(handle).ok_or(6u32)?;
     let io = sharing::io(fd).ok_or(6u32)?;
@@ -345,12 +354,12 @@ pub(super) fn set_file_time(handle: u64, created: u64, access: u64, modified: u6
     }
     // anyOS exFAT stores GID and mode at the creation-time offset.
     // Reject the whole request before changing any field.
-    if time_argument(created)?.is_some() {
+    if time_value(created)?.is_some() {
         return Err(50);
     }
     let change = TimeUpdate {
-        atime: time_argument(access)?.map(|t| t.0),
-        mtime: time_argument(modified)?,
+        atime: time_value(access)?.map(|t| t.0),
+        mtime: time_value(modified)?,
     };
     let _guard = io.position.lock();
     if !sharing::io(fd).is_some_and(|s| alloc::sync::Arc::ptr_eq(&s, &io)) {
@@ -413,11 +422,37 @@ pub(super) fn open_reparse_point(name: &str, access: u64, share: u32) -> Option<
     Some(open())
 }
 
+/// Zero keeps a field. So does -1, which also stops later writes through this
+/// handle from changing it. That is not supported and rarely visible.
+fn set_basic_info(handle: u64, fd: u32, data: u64, bytes: u32) -> Result<u64, u32> {
+    if bytes < 40 { return Err(24); }
+    let info = helpers::copy_user_bytes(data, 40, 40).ok_or(998u32)?;
+    let field = |i: usize| u64::from_le_bytes(info[i * 8..i * 8 + 8].try_into().unwrap());
+    let time = |raw: u64| if raw == u64::MAX { 0 } else { raw };
+    let attrs = u32::from_le_bytes(info[32..36].try_into().unwrap());
+    // The time of the last metadata change (field 3) is not kept separately.
+    set_times(handle, time(field(0)), time(field(1)), time(field(2)))?;
+    if attrs != 0 {
+        let id = regular_file(fd).ok_or(6u32)?;
+        let path = crate::fs::vfs::path_for_times(id, false).map_err(file_error)?;
+        set_path_attributes(&path, attrs)?;
+    }
+    Ok(1)
+}
+
 /// SetFileInformationByHandle: FileDispositionInfo removes the name with the
 /// last handle, FileDispositionInfoEx with POSIX semantics removes it now.
 pub(super) fn set_handle_info(handle: u64, class: u32, data: u64, bytes: u32) -> Result<u64, u32> {
     use crate::fs::{file::FileType, vfs};
     let fd = map_fd_handle(handle).ok_or(6u32)?;
+    if class == 6 { // FileEndOfFileInfo
+        if bytes < 8 { return Err(24); }
+        let size = read_user_u64(data).ok_or(998u32)?;
+        return if size > i64::MAX as u64 { Err(87) } else { set_end(handle, Some(size)) };
+    }
+    if class == 0 { // FileBasicInfo
+        return set_basic_info(handle, fd, data, bytes);
+    }
     let flags = match class {
         4 if bytes >= 1 => u32::from(helpers::copy_user_bytes(data, 1, 1).ok_or(998u32)?[0] != 0),
         21 if bytes >= 4 => read_user_u32(data).ok_or(998u32)?,
@@ -625,7 +660,7 @@ fn search_entries(path: &str) -> Result<CrtSearch, u32> {
         }
     }
     entries.retain(|entry| matches_name(pattern, &entry.name));
-    if entries.len() > 4098 {
+    if entries.len() > 65536 {
         return Err(8);
     }
     entries.shrink_to_fit();
@@ -700,6 +735,73 @@ pub(super) fn find_next(handle: u64, out: u64) -> Option<u64> {
     };
     write_find_entry(&entry, out)?;
     Some(1)
+}
+
+pub(super) const LIST_DIRECTORY: u32 = 0x031a;
+
+/// Mode 0 describes the next entry of an open directory without taking it,
+/// 1 starts again with `pattern` before that, and 2 takes the entry.
+pub(super) fn list_directory(handle: u64, mode: u64, pattern: u64, out: u64) -> Result<u64, u32> {
+    let pd = current_process_pd().ok_or(6u32)?;
+    let fd = map_fd_handle(handle).ok_or(6u32)?;
+    let slot = regular_file(fd).ok_or(6u32)?;
+    let known = {
+        let mut table = WXE_PROCESSES.lock();
+        let process = table.iter_mut().find(|p| p.pd == pd).ok_or(6u32)?;
+        let listing = process.listings.iter_mut().find(|l| l.0 == fd);
+        if mode == 2 {
+            return Ok(listing.and_then(|l| l.1.next()).is_some() as u64);
+        }
+        listing.is_some()
+    };
+    if mode == 1 || !known {
+        let mut path = crate::fs::vfs::get_fd_path(slot).map_err(file_error)?;
+        path.push_str("/*");
+        let mut search = search_entries(&path)?;
+        if pattern != 0 {
+            let name = read_wxe_string(pattern, true).ok_or(87u32)?;
+            let mut entries: Vec<_> = search.collect();
+            entries.retain(|entry| in_expression(&name, &entry.name));
+            search = entries.into_iter();
+        }
+        let mut table = WXE_PROCESSES.lock();
+        let listings = &mut table.iter_mut().find(|p| p.pd == pd).ok_or(6u32)?.listings;
+        listings.retain(|l| l.0 != fd);
+        listings.push((fd, search));
+    }
+    let entry = {
+        let table = WXE_PROCESSES.lock();
+        table.iter().find(|p| p.pd == pd)
+            .and_then(|p| p.listings.iter().find(|l| l.0 == fd))
+            .and_then(|l| l.1.as_slice().first().cloned())
+    };
+    write_find_entry(&entry.ok_or(18u32)?, out).ok_or(87u32)?;
+    Ok(1)
+}
+
+pub(super) fn end_listing(fd: u32) {
+    let Some(pd) = current_process_pd() else { return };
+    let mut table = WXE_PROCESSES.lock();
+    if let Some(process) = table.iter_mut().find(|p| p.pd == pd) {
+        process.listings.retain(|l| l.0 != fd);
+    }
+}
+
+pub(super) const SYSTEM_TIMES: u32 = 0x031b;
+
+/// Idle and total time of all processors in units of 100 nanoseconds
+pub(super) fn system_times(out: u64) -> u64 {
+    use crate::task::scheduler;
+    let unit = WINDOWS_TICK_HZ / crate::arch::hal::timer_frequency_hz().max(1);
+    let (mut idle, mut total) = (0u64, 0u64);
+    for cpu in 0..crate::arch::hal::cpu_count() {
+        idle += u64::from(scheduler::per_cpu_idle_ticks(cpu)) * unit;
+        total += u64::from(scheduler::per_cpu_total_ticks(cpu)) * unit;
+    }
+    let mut bytes = [0u8; 16];
+    bytes[..8].copy_from_slice(&idle.to_le_bytes());
+    bytes[8..].copy_from_slice(&total.max(idle).to_le_bytes());
+    helpers::copy_to_user_bytes(out, &bytes, 16) as u64
 }
 
 pub(super) fn find_close(handle: u64) -> Option<u64> {
@@ -853,6 +955,45 @@ const CRT_FIND_NEXT_W: u32 = 0x026b;
 pub(super) const CRT_FIND_CLOSE: u32 = 0x026c;
 const CRT_HANDLE: u64 = 0x3_0000_0000;
 pub(super) type CrtSearch = alloc::vec::IntoIter<crate::fs::file::DirEntry>;
+
+/// Name matching of the NT directory query. Besides * and ? there are three
+/// wildcards into which Win32 translates DOS patterns: < stops before the
+/// last dot, > matches no dot but nothing at a dot or the end, and " is a dot
+/// or the end.
+pub(super) fn in_expression(pattern: &str, name: &str) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let last_dot = name.chars().count() - name.chars().rev().position(|c| c == '.').map_or(0, |i| i + 1);
+    let has_dot = name.contains('.');
+    // Which prefixes of the pattern match the name so far
+    let mut states = alloc::vec![false; pattern.len() + 1];
+    states[0] = true;
+    for (i, c) in name.chars().map(Some).chain(core::iter::once(None)).enumerate() {
+        for (j, &p) in pattern.iter().enumerate() {
+            let empty = match p {
+                '*' | '<' => true,
+                '>' => matches!(c, None | Some('.')),
+                '"' => c.is_none(),
+                _ => false,
+            };
+            if states[j] && empty { states[j + 1] = true; }
+        }
+        let Some(c) = c else { break };
+        let mut next = alloc::vec![false; pattern.len() + 1];
+        for (j, &p) in pattern.iter().enumerate() {
+            if !states[j] { continue; }
+            match p {
+                '*' => next[j] = true,
+                '<' => next[j] |= !(has_dot && i == last_dot),
+                '?' => next[j + 1] = true,
+                '>' => next[j + 1] |= c != '.',
+                '"' => next[j + 1] |= c == '.',
+                _ => next[j + 1] |= p == c || p.to_uppercase().eq(c.to_uppercase()),
+            }
+        }
+        states = next;
+    }
+    states[pattern.len()]
+}
 
 fn matches_name(pattern: &str, name: &str) -> bool {
     if pattern == "*.*" || pattern == "*" {
