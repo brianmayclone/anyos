@@ -418,7 +418,10 @@ fn trace_service(nr: u32, op: u64, size: u64) -> bool {
     }
     // Keep service counters independent. One message pump can poll TlsGetValue
     // millions of times while another thread creates its first window.
-    static COUNTS: [AtomicU32; 0x310] = [const { AtomicU32::new(0) }; 0x310];
+    static COUNTS: [AtomicU32; 0x340] = [const { AtomicU32::new(0) }; 0x340];
+    // Rare services stay complete. A program that calls one of them for every
+    // frame must not spend its time in the serial port.
+    let mut complete = 4;
     match nr {
         // Preserve lifecycle and readiness signals, including integration
         // tests waiting for an application's first blocking message loop.
@@ -446,12 +449,12 @@ fn trace_service(nr: u32, op: u64, size: u64) -> bool {
         | handles::TLS_GET | handles::TLS_SET | handles::FLS_SET
         | 0x0290..=0x0293 | 0x0295 | 0x0297 | 0x0299 | 0x029a | 0x029d
         | 0x02a2..=0x02a5 | 0x02a8 | 0x02aa | 0x02b4 | 0x02c3 | 0x02d2 | 0x02d3 => {}
-        _ => return true,
+        _ => complete = 256,
     }
     let Some(counter) = COUNTS.get(nr as usize) else { return true };
     let interval = if matches!(nr, handles::TLS_GET | 0x0309) { 262144 } else { 4096 };
-    let Some(count) = trace::sample(counter, interval) else { return false };
-    if count > 4 {
+    let Some(count) = trace::sample_after(counter, complete, interval) else { return false };
+    if count > complete {
         crate::serial_verbose_println!("wxe service {:#06x} total={}", nr, count);
     }
     true

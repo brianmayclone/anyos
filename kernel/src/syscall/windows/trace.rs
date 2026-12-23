@@ -24,8 +24,13 @@ pub(super) fn poll_index(nr: u32, op: u64, size: u64) -> Option<usize> {
 }
 
 pub(super) fn sample(counter: &AtomicU32, interval: u32) -> Option<u32> {
+    sample_after(counter, 4, interval)
+}
+
+/// Report the first `complete` calls and then one call per interval.
+pub(super) fn sample_after(counter: &AtomicU32, complete: u32, interval: u32) -> Option<u32> {
     let count = counter.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-    (count <= 4 || count % interval == 0).then_some(count)
+    (count <= complete || count % interval == 0).then_some(count)
 }
 
 pub(super) fn poll(index: usize) -> Option<u32> {
@@ -66,5 +71,12 @@ mod tests {
         let emitted = (0..10000).filter_map(|_| sample(&a, 4096));
         assert!(emitted.eq([1, 2, 3, 4, 4096, 8192]));
         assert_eq!(sample(&b, 4096), Some(1));
+    }
+
+    #[test]
+    fn frequent_services_are_sampled_after_their_first_calls() {
+        let counter = AtomicU32::new(0);
+        let seen = (0..10_000).filter(|_| sample_after(&counter, 256, 4096).is_some()).count();
+        assert_eq!(seen, 256 + 2);
     }
 }
