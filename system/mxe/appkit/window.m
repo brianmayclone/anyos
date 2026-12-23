@@ -56,18 +56,26 @@ SIMPLE(NSInteger, level, setLevel, _level) SIMPLE(NSSize, maxSize, setMaxSize, _
   if (_exists) return; NSRect r = [NSWindow contentRectForFrameRect:_frame styleMask:_style]; uint32_t f = 0; if (!(_style & NSWindowStyleMaskTitled)) f |= PANE_BORDERLESS | (_shadow ? PANE_SHADOW : 0); if (!(_style & NSWindowStyleMaskResizable)) f |= PANE_FIXED | PANE_NO_MAXIMIZE; if (!(_style & NSWindowStyleMaskClosable)) f |= PANE_NO_CLOSE; if (!(_style & NSWindowStyleMaskMiniaturizable)) f |= PANE_NO_MINIMIZE; if (_level > 0) f |= PANE_ON_TOP; if ([self isKindOfClass:[NSPanel class]]) f |= PANE_HELPER; if (![self canBecomeKeyWindow]) f |= PANE_NO_ACTIVATE;
   int x = -1, y = -1; if (_moved) { x = (int)fmax(0, _frame.origin.x); y = (int)fmax(display.y, display.height - NSMaxY(_frame)); } display_create((uint32_t)_number, x, y, (int)r.size.width, (int)r.size.height, f, [_title UTF8String]); _exists = YES; [self _limits]; [_content _moveTo:self]; [self _bars]; [_strip _moveTo:self]; if (_background) control_set(_content, SET_COLOR, argb(_background)); menu_changed();
 }
+// Without a wish of the program, a window that gets the keyboard for the first time
+// gives it to its first view that takes keys. Of the controls only fields do.
+static NSView *wanting_keys(NSView *v) {
+  if (!v || [v isHidden]) return nil; BOOL field = [v isKindOfClass:[NSTextField class]] && [(NSTextField *)v isEditable]; if ((field || ![v isKindOfClass:[NSControl class]]) && [v acceptsFirstResponder]) return v;
+  for (NSView *c in [v subviews]) { NSView *f = wanting_keys(c); if (f) return f; } return nil;
+}
 - (void)_key:(BOOL)on {
   NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; if (!on) { if (key_window != self) return; key_window = nil; [c postNotificationName:NSWindowDidResignKeyNotification object:self]; [c postNotificationName:NSWindowDidResignMainNotification object:self]; return; }
-  if (key_window == self || ![self canBecomeKeyWindow]) return; [key_window _key:NO]; key_window = self; if (!_first && _initial) [self makeFirstResponder:_initial]; [c postNotificationName:NSWindowDidBecomeKeyNotification object:self]; if ([self canBecomeMainWindow]) [c postNotificationName:NSWindowDidBecomeMainNotification object:self]; menu_changed();
+  if (key_window == self || ![self canBecomeKeyWindow]) return; [key_window _key:NO]; key_window = self; if (!_first || _first == self) { NSView *v = _initial ? _initial : _asked ? nil : wanting_keys(_content); if (v) [self makeFirstResponder:v]; } _asked = YES; [c postNotificationName:NSWindowDidBecomeKeyNotification object:self]; if ([self canBecomeMainWindow]) [c postNotificationName:NSWindowDidBecomeMainNotification object:self]; menu_changed();
 }
 - (void)orderFrontRegardless { [[self retain] autorelease]; NSMutableArray *a = open_windows(); [a removeObjectIdenticalTo:self]; [a insertObject:self atIndex:0]; BOOL had = _exists; [self _open]; if (had && !_visible) display_words(MESSAGE_VISIBLE, (uint32_t)_number, 1, 1); _visible = YES; [_content displayIfNeeded]; }
 - (void)orderFront:(id)s { [self orderFrontRegardless]; } - (void)orderBack:(id)s { [self orderFrontRegardless]; }
 - (void)orderWindow:(NSInteger)p relativeTo:(NSInteger)n { p ? [self orderFrontRegardless] : [self orderOut:nil]; }
-- (void)orderOut:(id)s { if (!_visible) return; _visible = NO; if (_exists) display_words(MESSAGE_VISIBLE, (uint32_t)_number, 1, 0); [self _key:NO]; }
+- (void)orderOut:(id)s { if (!_visible) return; _visible = NO; if (_exists) display_words(MESSAGE_VISIBLE, (uint32_t)_number, 1, 0); [self _passKey]; }
+// The next window in front gets the keyboard.
+- (void)_passKey { if (key_window != self) return; [self _key:NO]; for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w != self && w->_visible && [w canBecomeKeyWindow] && !key_window) [w _key:YES]; }
 - (void)makeKeyWindow { [self _key:YES]; } - (void)makeMainWindow { } - (void)makeKeyAndOrderFront:(id)s { [self orderFrontRegardless]; [self _key:YES]; }
 - (void)becomeKeyWindow { } - (void)resignKeyWindow { }
 - (void)close {
-  if (_closing) return; _closing = YES; [self retain]; [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:self]; BOOL was = _visible; _visible = NO; [self _key:NO]; [self _gone]; _closing = NO; if (_releases) [self autorelease]; [self release]; if (!was) return;
+  if (_closing) return; _closing = YES; [self retain]; [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:self]; BOOL was = _visible; _visible = NO; [self _passKey]; [self _gone]; _closing = NO; if (_releases) [self autorelease]; [self release]; if (!was) return;
   for (NSWindow *w in open_windows()) if (w->_visible && ![w isKindOfClass:[NSPanel class]]) return; id d = [NSApp delegate]; if ([d respondsToSelector:@selector(applicationShouldTerminateAfterLastWindowClosed:)] && [d applicationShouldTerminateAfterLastWindowClosed:NSApp]) [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0];
 }
 - (void)performClose:(id)s { if ([_delegate respondsToSelector:@selector(windowShouldClose:)]) { if (![_delegate windowShouldClose:self]) return; } else if ([self respondsToSelector:@selector(windowShouldClose:)] && ![(id)self windowShouldClose:self]) return; [self close]; }

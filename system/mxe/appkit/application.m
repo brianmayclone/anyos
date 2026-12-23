@@ -43,11 +43,17 @@ static NSEvent *mouse_event(const Event *e, NSView *v) {
 }
 
 // ---- Loop
-static NSMutableArray *queue; static BOOL redraw, menus; static NSString *copied; static NSInteger changes; static void arrived(void); static void popup_used(int n); static void send_menu(void);
+static NSMutableArray *queue; static BOOL redraw, menus; static NSString *copied; static NSInteger changes; static void arrived(void); static void popup_used(int n); static void send_menu(BOOL always);
 void redraw_later(void) { redraw = YES; CFRunLoopWakeUp(CFRunLoopGetMain()); } static BOOL asking;
 // While the menu is put together, programs set titles and marks. That is part of the answer.
 void menu_changed(void) { if (asking) return; menus = YES; redraw_later(); }
-static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i) { if (!redraw) return; redraw = NO; if (menus) { menus = NO; send_menu(); } for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w->_visible) [w displayIfNeeded]; }
+// macOS asks for the state of the items when a menu opens. The desktop has the menu
+// already then, so the items are asked again shortly after the program did something,
+// and after input the menus are told that they open.
+static BOOL check_due, opening;
+static void check_menu(CFRunLoopTimerRef t, void *i) { check_due = NO; @autoreleasepool { send_menu(NO); } }
+static void check_later(void) { if (check_due || asking) return; check_due = YES; CFRunLoopTimerRef t = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + .3, 0, 0, 0, check_menu, NULL); CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes); CFRelease(t); }
+static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i) { if (!redraw) return; redraw = NO; if (menus) { menus = NO; send_menu(YES); } check_later(); for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w->_visible) [w displayIfNeeded]; }
 // The connection cannot be read again from inside of its own callback, but an
 // action may well open a message that waits. So all of them take their turn
 // in the queue.
@@ -57,7 +63,7 @@ static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i)
 - (void)dealloc { [_run release]; [super dealloc]; }
 @end
 static void later(void (^b)(void)) { Turn *t = [[Turn alloc] init]; t->_run = [b copy]; [queue addObject:t]; [t release]; }
-static void received(const Event *event, const char *text) { @autoreleasepool {
+static void received(const Event *event, const char *text) { opening = YES; check_later(); @autoreleasepool {
   const Event copy = *event, *e = &copy; if (e->kind == EVENT_CLIPBOARD) { [copied release]; copied = [[NSString alloc] initWithUTF8String:text]; changes++; return; } if (e->kind == EVENT_MENU) { later(^{ if (copy.v[1]) popup_used(copy.v[0]); else [(id)NSApp _menu:copy.v[0]]; }); return; }
   if (e->kind == EVENT_PICKED) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ NSWindow *w = [NSApp windowWithWindowNumber:copy.window]; if ([w isKindOfClass:[NSSavePanel class]]) [(NSSavePanel *)w _picked:t]; }); return; }
   for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if ([w windowNumber] == (NSInteger)e->window) { [[w retain] autorelease]; if (e->kind == EVENT_KEY) [queue addObject:key_event(e, w)]; else later(^{ [w _event:&copy]; }); return; }
@@ -159,7 +165,8 @@ ITEM(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierMa
 static void number(NSMutableData *d, uint32_t n) { [d appendBytes:&n length:4]; }
 static void label(NSMutableData *d, NSString *s) { while (strlen([s UTF8String]) > 64) s = [s substringToIndex:[s rangeOfComposedCharacterSequenceAtIndex:[s length] - 1].location]; const char *t = [s UTF8String]; size_t n = strlen(t); number(d, (uint32_t)n); [d appendBytes:t length:n]; [d increaseLengthBy:(4 - n % 4) % 4]; }
 static NSString *keys(NSMenuItem *i) { NSString *k = i.keyEquivalent; if (![k length]) return @""; unichar c = [k characterAtIndex:0]; NSEventModifierFlags m = i.keyEquivalentModifierMask; NSMutableString *s = [NSMutableString stringWithString:@"\t"]; if (m & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) [s appendString:@"Ctrl+"]; if (m & NSEventModifierFlagOption) [s appendString:@"Alt+"]; if (m & NSEventModifierFlagShift || ![k isEqual:[k lowercaseString]]) [s appendString:@"Shift+"]; [s appendString:c == '\r' ? @"Enter" : c == 0x7f || c == 8 ? @"Backspace" : c == 27 ? @"Esc" : c == '\t' ? @"Tab" : c == ' ' ? @"Space" : c == NSUpArrowFunctionKey ? @"Up" : c == NSDownArrowFunctionKey ? @"Down" : c == NSLeftArrowFunctionKey ? @"Left" : c == NSRightArrowFunctionKey ? @"Right" : c >= NSF1FunctionKey && c < NSF1FunctionKey + 12 ? [NSString stringWithFormat:@"F%d", c - NSF1FunctionKey + 1] : c >= 0xF700 && c < 0xF900 ? @"" : [k uppercaseString]]; return s; }
-static uint32_t items(NSMutableData *d, NSMenu *m, NSMutableArray *shown, NSString *before) { uint32_t n = 0; [m update]; for (NSMenuItem *i in [m itemArray]) { if (i.hidden || [shown count] > 2000) continue; [shown addObject:i]; number(d, i.separatorItem ? 0 : (uint32_t)[shown count]); number(d, i.separatorItem ? 2 : (i.submenu || !i.enabled ? 1 : 0) | (i.state ? 4 : 0)); label(d, i.separatorItem ? @"" : [NSString stringWithFormat:@"%@%@%@", before, i.title, keys(i)]); n++; if (i.submenu) n += items(d, i.submenu, shown, [before stringByAppendingString:@"    "]); } return n; }
+static BOOL telling;
+static uint32_t items(NSMutableData *d, NSMenu *m, NSMutableArray *shown, NSString *before) { uint32_t n = 0; id t = [[m.delegate retain] autorelease]; if (telling && [t respondsToSelector:@selector(menuWillOpen:)]) [t performSelector:@selector(menuWillOpen:) withObject:m]; [m update]; for (NSMenuItem *i in [m itemArray]) { if (i.hidden || [shown count] > 2000) continue; [shown addObject:i]; number(d, i.separatorItem ? 0 : (uint32_t)[shown count]); number(d, i.separatorItem ? 2 : (i.submenu || !i.enabled ? 1 : 0) | (i.state ? 4 : 0)); label(d, i.separatorItem ? @"" : [NSString stringWithFormat:@"%@%@%@", before, i.title, keys(i)]); n++; if (i.submenu) n += items(d, i.submenu, shown, [before stringByAppendingString:@"    "]); } if (telling && [t respondsToSelector:@selector(menuDidClose:)]) [t performSelector:@selector(menuDidClose:) withObject:m]; return n; }
 // A menu under the pointer. It is asked for its items when it opens. An item
 // with a menu of its own opens that one in the same place.
 static NSMutableArray *offered; static NSMenu *popped; static struct { NSInteger window; int x, y; } opened;
@@ -170,9 +177,10 @@ void popup_menu(NSMenu *m, int skip, NSWindow *w, int x, int y) {
 }
 void popup_below(NSMenu *m, int skip, NSWindow *w, NSPoint p) { popup_menu(m, skip, w, (int)fmax(0, p.x), (int)fmax(0, [[w contentView] frame].size.height + w->_top - p.y)); }
 static void popup_used(int n) { NSMenu *m = [[popped retain] autorelease]; NSMenuItem *i = n > 0 && (NSUInteger)n <= [offered count] ? [[[offered objectAtIndex:(NSUInteger)n - 1] retain] autorelease] : nil; if ([m.delegate respondsToSelector:@selector(menuDidClose:)]) [m.delegate performSelector:@selector(menuDidClose:) withObject:m]; if (i.submenu) { popup_menu(i.submenu, 0, [NSApp windowWithWindowNumber:opened.window], opened.x, opened.y); return; } if (i && !i.separatorItem && i.enabled) { [NSApp sendAction:i.action to:i.target from:i]; menu_changed(); } }
-static void send_menu(void) {
-  NSMenu *m = [NSApp mainMenu]; if (!m) return; NSMutableData *d = [NSMutableData data]; NSMutableArray *shown = [NSMutableArray array]; asking = YES; number(d, 0x4D454E55); number(d, 0); uint32_t n = 0; for (NSMenuItem *i in [m itemArray]) { if (!i.submenu || i.hidden) continue; NSString *t = [i.submenu.title length] ? i.submenu.title : i.title; if (!n && ![t length]) t = [[NSProcessInfo processInfo] processName]; label(d, t); NSUInteger at = [d length]; number(d, 0); uint32_t k = items(d, i.submenu, shown, @""); [d replaceBytesInRange:NSMakeRange(at, 4) withBytes:&k]; n++; } [d replaceBytesInRange:NSMakeRange(4, 4) withBytes:&n]; asking = NO;
-  NSApplication *a = NSApp; [a->_shown release]; a->_shown = [shown retain]; for (NSWindow *w in open_windows()) if (w->_exists && [w canBecomeKeyWindow]) display_send(MESSAGE_MENU, (uint32_t)[w windowNumber], [d bytes], [d length]);
+static void send_menu(BOOL always) {
+  static NSData *last;
+  NSMenu *m = [NSApp mainMenu]; if (!m) return; NSMutableData *d = [NSMutableData data]; NSMutableArray *shown = [NSMutableArray array]; asking = YES; telling = !always && opening; if (!always) opening = NO; number(d, 0x4D454E55); number(d, 0); uint32_t n = 0; for (NSMenuItem *i in [m itemArray]) { if (!i.submenu || i.hidden) continue; NSString *t = [i.submenu.title length] ? i.submenu.title : i.title; if (!n && ![t length]) t = [[NSProcessInfo processInfo] processName]; label(d, t); NSUInteger at = [d length]; number(d, 0); uint32_t k = items(d, i.submenu, shown, @""); [d replaceBytesInRange:NSMakeRange(at, 4) withBytes:&k]; n++; } [d replaceBytesInRange:NSMakeRange(4, 4) withBytes:&n]; asking = telling = NO;
+  NSApplication *a = NSApp; [a->_shown release]; a->_shown = [shown retain]; if (!always && [d isEqualToData:last]) return; [last release]; last = [d copy]; for (NSWindow *w in open_windows()) if (w->_exists && [w canBecomeKeyWindow]) display_send(MESSAGE_MENU, (uint32_t)[w windowNumber], [d bytes], [d length]);
 }
 
 // ---- Clipboard

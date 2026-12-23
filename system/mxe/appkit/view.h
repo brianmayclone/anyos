@@ -50,14 +50,14 @@
 @end
 @interface NSWindow () {
 @public
-  NSRect _frame; NSWindowStyleMask _style; NSString *_title; NSView *_content; id _delegate; NSResponder *_first; NSView *_initial, *_tracked; NSInteger _level, _number; NSSize _least, _most; NSColor *_background; CGFloat _alpha;
+  NSRect _frame; NSWindowStyleMask _style; NSString *_title; NSView *_content; id _delegate; NSResponder *_first; NSView *_initial, *_tracked; BOOL _asked; NSInteger _level, _number; NSSize _least, _most; NSColor *_background; CGFloat _alpha;
   BOOL _releases, _visible, _shadow, _moved, _edited, _hides, _opaque, _exists, _resizing, _closing, _laying;
   // Above the content: height of all, the view with it, toolbar and accessories.
   NSSize _fitting; CGFloat _top; NSView *_strip; NSToolbar *_toolbar; NSMutableArray *_accessories; NSInteger _barStyle, _titleHidden; NSString *_subtitle, *_saveName; NSUInteger _behavior;
   NSWindow *_sheet, *_parent, *_over; void (^_answer)(NSModalResponse); NSMutableArray *_sheets, *_children, *_inside; NSViewController *_controller;
 }
 - (void)_event:(const Event *)e;
-- (void)_key:(BOOL)on;
+- (void)_key:(BOOL)on; - (void)_passKey;
 - (void)_size:(NSSize)s;
 - (void)_bars; // places what is above the content
 @end
