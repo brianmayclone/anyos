@@ -38,6 +38,9 @@ fn resolve_command(cmd: &str) -> String {
 /// Maximum command line passed to a spawned program (spawn truncates at 256).
 const MAX_CMDLINE: usize = 240;
 
+/// Programs take this many file names; `anyos_std::args` drops the others.
+const MAX_ITEMS: usize = 32;
+
 /// Builds and runs commands as items arrive (streaming, like real xargs:
 /// input of any size is split into as many invocations as needed).
 struct Runner<'a> {
@@ -99,6 +102,7 @@ impl<'a> Runner<'a> {
         let base_len = self.fixed_line().len();
         if !self.batch.is_empty()
             && (base_len + self.batch_len + 1 + item.len() > MAX_CMDLINE
+                || self.fixed_args.len() + self.batch.len() >= MAX_ITEMS
                 || (self.max_args > 0 && self.batch.len() >= self.max_args))
         {
             self.flush();
