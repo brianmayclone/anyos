@@ -121,6 +121,8 @@ final class Services {
             if (call == null) {
                 String key = descriptor + "." + name;
                 if (reported.add(key)) Log.i(TAG, "AXE_UNIMPLEMENTED " + key);
+                // Registrations succeed: the event they wait for never happens.
+                if (m.getReturnType() == boolean.class && name.matches("(un)?(register|add|remove|set|start|stop).*")) return true;
                 return neutral(m.getReturnType());
             }
             try {

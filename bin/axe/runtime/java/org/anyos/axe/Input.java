@@ -61,6 +61,7 @@ final class Input {
 
     private static MotionEvent motion(int action, long at, float x, float y, int source) {
         MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
+        p.id = 0;
         p.toolType = MotionEvent.TOOL_TYPE_FINGER;
         MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
         c.x = x;
@@ -87,6 +88,7 @@ final class Input {
         Windows.Win w = Windows.hit(x, y);
         if (w == null) return;
         MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
+        p.id = 0;
         p.toolType = MotionEvent.TOOL_TYPE_MOUSE;
         MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
         c.x = x - w.frame.left;

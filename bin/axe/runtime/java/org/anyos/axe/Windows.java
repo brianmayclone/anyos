@@ -35,7 +35,7 @@ final class Windows {
     private static SurfaceControl root;
     private static final WindowLayout layout = new WindowLayout();
     private static Win focused;
-    private static java.lang.reflect.Field windowField;
+    private static java.lang.reflect.Field windowField, rootsField;
 
     static void install() {
         // Windows draw in software until a graphics driver is connected.
@@ -115,10 +115,12 @@ final class Windows {
         try {
             if (windowField == null) {
                 windowField = ViewRootImpl.class.getDeclaredField("mWindow");
+                rootsField = WindowManagerGlobal.class.getDeclaredField("mRoots");
                 windowField.setAccessible(true);
+                rootsField.setAccessible(true);
             }
-            for (ViewRootImpl v : WindowManagerGlobal.getInstance().getRootViews(null))
-                if (((IWindow) windowField.get(v)).asBinder() == w.client.asBinder()) return v;
+            for (Object v : ((ArrayList<?>) rootsField.get(WindowManagerGlobal.getInstance())).toArray())
+                if (((IWindow) windowField.get(v)).asBinder() == w.client.asBinder()) return (ViewRootImpl) v;
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }

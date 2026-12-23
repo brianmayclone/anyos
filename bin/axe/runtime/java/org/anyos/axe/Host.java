@@ -13,7 +13,7 @@ final class Host {
 
     static void install() {
         for (Class<?> c : new Class<?>[] {android.view.SurfaceControl.class, android.view.SurfaceSession.class,
-                android.graphics.BLASTBufferQueue.class, android.view.DisplayEventReceiver.class})
+                android.graphics.BLASTBufferQueue.class})
             for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
                 if (!java.lang.reflect.Modifier.isNative(m.getModifiers())) continue;
                 StringBuilder s = new StringBuilder("(");

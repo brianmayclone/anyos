@@ -430,21 +430,6 @@ jlong surface_from_queue(JNIEnv *e, jclass c, jlong current, jlong p) {
 
 jlong session_create(JNIEnv *, jclass) { return 1; }
 
-// Frame clock, implemented in Vsync.java.
-jclass vsync;
-jmethodID vsync_latest, vsync_create, vsync_schedule, vsync_destroy;
-jlong v_init(JNIEnv *e, jclass, jobject r, jobject d, jobject, jint, jint, jlong) {
-  return e->CallStaticLongMethod(vsync, vsync_create, r, d);
-}
-void v_free(void *p) {
-  JNIEnv *e;
-  if (vm->GetEnv((void **)&e, JNI_VERSION_1_6) == JNI_OK) e->CallStaticVoidMethod(vsync, vsync_destroy, (jlong)p);
-}
-jlong v_finalizer(JNIEnv *, jclass) { return (jlong)v_free; }
-void v_schedule(JNIEnv *e, jclass, jlong p) { e->CallStaticVoidMethod(vsync, vsync_schedule, p); }
-
-jobject v_latest(JNIEnv *e, jclass, jlong p) { return e->CallStaticObjectMethod(vsync, vsync_latest, p); }
-
 void bind(JNIEnv *e, const char *name, const std::vector<JNINativeMethod> &methods) {
   jclass c = e->FindClass(name);
   for (auto &m : methods) if (e->RegisterNatives(c, &m, 1)) {
@@ -476,21 +461,11 @@ void redirect(JNIEnv *e, const char *name, void (*f)(void *)) {
 }
 
 void host_bind(JNIEnv *e, jclass) {
-  vsync = (jclass)e->NewGlobalRef(e->FindClass("org/anyos/axe/Vsync"));
-  vsync_create = e->GetStaticMethodID(vsync, "create", "(Ljava/lang/ref/WeakReference;Ljava/lang/ref/WeakReference;)J");
-  vsync_latest = e->GetStaticMethodID(vsync, "latest", "(J)Landroid/view/DisplayEventReceiver$VsyncEventData;");
-  vsync_schedule = e->GetStaticMethodID(vsync, "schedule", "(J)V");
-  vsync_destroy = e->GetStaticMethodID(vsync, "destroy", "(J)V");
   bind(e, "android/view/Surface", {
       {"nativeGetFromBlastBufferQueue", "(JJ)J", (void *)surface_from_queue},
       {"nativeGetFromSurfaceControl", "(JJ)J", (void *)zero},
       {"nativeCreateFromSurfaceControl", "(J)J", (void *)zero}});
   bind(e, "android/view/SurfaceSession", {{"nativeCreate", "()J", (void *)session_create}});
-  bind(e, "android/view/DisplayEventReceiver", {
-      {"nativeInit", "(Ljava/lang/ref/WeakReference;Ljava/lang/ref/WeakReference;Landroid/os/MessageQueue;IIJ)J", (void *)v_init},
-      {"nativeGetDisplayEventReceiverFinalizer", "()J", (void *)v_finalizer},
-      {"nativeGetLatestVsyncEventData", "(J)Landroid/view/DisplayEventReceiver$VsyncEventData;", (void *)v_latest},
-      {"nativeScheduleVsync", "(J)V", (void *)v_schedule}});
   bind(e, "android/graphics/BLASTBufferQueue", {
       {"nativeCreate", "(Ljava/lang/String;Z)J", (void *)q_create},
       {"nativeGetSurface", "(JZ)Landroid/view/Surface;", (void *)q_surface},
@@ -527,7 +502,6 @@ void host_bind(JNIEnv *e, jclass) {
       {"nativeSetBuffer", "(JJLandroid/hardware/HardwareBuffer;JLjava/util/function/Consumer;)V", (void *)t_buffer}});
   redirect(e, "android/view/SurfaceControl", sc_free);
   redirect(e, "android/view/SurfaceControl$Transaction", t_free);
-  redirect(e, "android/view/DisplayEventReceiver", v_free);
 }
 void host_root(JNIEnv *, jclass, jlong l) { std::lock_guard<std::mutex> g(mutex); root = (Layer *)l; retain(root); }
 jboolean host_connect(JNIEnv *, jclass) {

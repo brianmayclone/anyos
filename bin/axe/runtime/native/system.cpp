@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -69,8 +70,8 @@ static void init_props() {
       {"dalvik.vm.heaptargetutilization", "0.75"}, {"dalvik.vm.dex2oat-Xms", "64m"}, {"dalvik.vm.dex2oat-Xmx", "512m"},
       {"dalvik.vm.extra-opts", "-Xnorelocate"}, {"dalvik.vm.lockprof.threshold", "500"},
       {"persist.sys.locale", "en-US"}, {"persist.sys.timezone", "UTC"}, {"ro.config.low_ram", "false"},
-      {"sys.boot_completed", "1"}, {"dev.bootcomplete", "1"}, {"init.svc.bootanim", "stopped"},
-      {"ro.opengles.version", "131072"}, {"debug.stagefright.ccodec", "4"}, {"ro.crypto.state", "encrypted"},
+      {"sys.boot_completed", "1"}, {"servicemanager.ready", "true"}, {"hwservicemanager.ready", "true"}, {"sys.use_memfd", "true"}, {"dev.bootcomplete", "1"}, {"init.svc.bootanim", "stopped"},
+      {"ro.opengles.version", "196609"}, {"ro.hardware.egl", "angle"}, {"ro.hardware.vulkan", "pastel"}, {"debug.stagefright.ccodec", "4"}, {"ro.crypto.state", "encrypted"},
       {"ro.vndk.version", "34"}, {"ro.surface_flinger.running_without_sync_framework", "true"},
   };
   for (auto &v : values) put(v[0], v[1]);
@@ -112,6 +113,13 @@ EXPORT int __system_property_foreach(void (*cb)(const prop_info *, void *), void
 }
 EXPORT uint32_t __system_property_serial(const prop_info *p) { return p->serial; }
 EXPORT uint32_t __system_property_area_serial() { READY(); return count; }
+// Values never change on their own, so a wait lasts until its timeout.
+EXPORT bool __system_property_wait(const prop_info *, uint32_t old, uint32_t *serial, const timespec *timeout) {
+  timespec t = {1, 0};
+  nanosleep(timeout ? timeout : &t, nullptr);
+  if (serial) *serial = old;
+  return !timeout;
+}
 
 // A Binder endpoint without other processes. The service manager answers
 // pings and reports every service as absent. All other targets are dead.
@@ -401,3 +409,123 @@ NONE(17, "21dumpBufferToSystemLogEPK13native_handleb")
 NONE(18, "22getPixelFormatModifierEPK13native_handlePm")
 NONE(19, "23getPixelFormatRequestedEPK13native_handlePNS_8hardware8graphics6common4V1_211PixelFormatE")
 NONE(20, "7getNameEPK13native_handlePNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEE")
+
+// There is no audio server. Callers treat a null service as "no audio device".
+#define NO_AUDIO(n, sym) V void **n(void **out) __asm__("_ZN7android11AudioSystem" sym); void **n(void **out) { *out = nullptr; return out; }
+NO_AUDIO(no_flinger, "17get_audio_flingerEv")
+NO_AUDIO(no_policy, "24get_audio_policy_serviceEv")
+
+// Frame clock. Android receives display events through a descriptor that
+// SurfaceFlinger writes to. Here a timer descriptor takes that place. Android's
+// libraries inline parts of the channel, so a genuine object holds the timer.
+#include <sys/timerfd.h>
+#include <new>
+#include <time.h>
+struct timeline { int64_t id, deadline, present; };
+struct vsync_data { int64_t interval; uint32_t preferred, length; timeline lines[7]; };
+struct tube { void *table; int send, receive; };
+struct receiver { void *connection; tube *channel; uint64_t error; };
+struct dispatcher { void *table, *looper; receiver input; };
+enum : int64_t { FRAME = 16666667 };
+static int64_t now() {
+  timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+static void fill(vsync_data *v, int64_t at) {
+  static int64_t id;
+  *v = {};
+  v->interval = FRAME;
+  v->length = 1;
+  v->lines[0] = {__atomic_add_fetch(&id, 1, __ATOMIC_RELAXED), at + FRAME, at + 2 * FRAME};
+}
+#define R(name) __asm__("_ZN7android20DisplayEventReceiver" name)
+#define RC(name) __asm__("_ZNK7android20DisplayEventReceiver" name)
+#define INIT "ENS_3gui16ISurfaceComposer11VsyncSourceENS_3ftl5FlagsINS2_17EventRegistrationEEERKNS_2spINS_7IBinderEEE"
+extern "C" void tube_init(tube *, uint32_t) __asm__("_ZN7android3gui7BitTubeC1ENS1_15DefaultSizeTypeE");
+V void receiver_init(receiver *r, int, uint32_t, void *) R("C1" INIT);
+void receiver_init(receiver *r, int, uint32_t, void *) {
+  *r = {nullptr, (tube *)::operator new(64), 0};
+  tube_init(r->channel, 0);
+  int fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+  dup3(fd, r->channel->receive, O_CLOEXEC);
+  close(fd);
+}
+V void receiver_init2(receiver *r, int a, uint32_t b, void *c) R("C2" INIT);
+void receiver_init2(receiver *r, int a, uint32_t b, void *c) { receiver_init(r, a, b, c); }
+
+#define D(name) __asm__("_ZN7android22DisplayEventDispatcher" name)
+V int dispatcher_schedule(dispatcher *) D("13scheduleVsyncEv");
+int dispatcher_schedule(dispatcher *d) {
+  int fd = d->input.channel->receive;
+  itimerspec t = {};
+  timerfd_gettime(fd, &t);
+  if (t.it_value.tv_sec || t.it_value.tv_nsec) return 0;
+  int64_t at = (now() / FRAME + 1) * FRAME;
+  t.it_value = {at / 1000000000, at % 1000000000};
+  return timerfd_settime(fd, TFD_TIMER_ABSTIME, &t, nullptr);
+}
+V int dispatcher_handle(dispatcher *, int, int, void *) D("11handleEventEiiPv");
+int dispatcher_handle(dispatcher *d, int, int events, void *) {
+  static uint32_t count;
+  uint64_t fired;
+  if (events & 0xc) return 0;  // The descriptor was closed.
+  if (read(d->input.channel->receive, &fired, sizeof fired) != sizeof fired) return 1;
+  int64_t at = now() / FRAME * FRAME;
+  vsync_data v;
+  fill(&v, at);
+  // dispatchVsync is the fourth virtual method.
+  auto dispatch = (*(void (***)(dispatcher *, int64_t, uint64_t, uint32_t, vsync_data))d)[3];
+  dispatch(d, at, 0, __atomic_add_fetch(&count, 1, __ATOMIC_RELAXED), v);
+  return 1;
+}
+V int dispatcher_latest(const dispatcher *, void **) __asm__("_ZNK7android22DisplayEventDispatcher23getLatestVsyncEventDataEPNS_3gui24ParcelableVsyncEventDataE");
+int dispatcher_latest(const dispatcher *, void **out) { fill((vsync_data *)(out + 1), now() / FRAME * FRAME); return 0; }
+V int receiver_latest(const receiver *, void **) RC("23getLatestVsyncEventDataEPNS_3gui24ParcelableVsyncEventDataE");
+int receiver_latest(const receiver *, void **out) { return dispatcher_latest(nullptr, out); }
+
+// Native services. No other process will ever publish one, so every lookup ends
+// at once. SurfaceFlinger's clients expect an object: a plain Binder object
+// refuses each request as unknown, which they handle.
+extern "C" void ref_acquire(const void *base, const void *owner) __asm__("_ZNK7android7RefBase9incStrongEPKv");
+extern "C" void binder_init(void *) __asm__("_ZN7android7BBinderC1Ev");
+static void hold(void *object) {  // RefBase is a virtual base; its offset precedes the virtual methods.
+  ref_acquire((char *)object + (*(intptr_t **)object)[-3], object);
+}
+static void lookup(void **out, const char16_t *name) {
+  static const char16_t prefix[] = u"SurfaceFlinger";
+  *out = nullptr;
+  for (int i = 0; prefix[i]; i++) if (name[i] != prefix[i]) return;
+  static void *flinger = [] {
+    void *b = calloc(1, 256);
+    binder_init(b);
+    hold(b);
+    return b;
+  }();
+  hold(flinger);
+  *out = flinger;
+}
+#define LOOKUP(n, sym) V void **n(void **out, void *, const char16_t **name) __asm__(sym "ServiceERKNS_8String16E"); \
+  void **n(void **out, void *, const char16_t **name) { lookup(out, *name); return out; }
+LOOKUP(service_get, "_ZNK7android18ServiceManagerShim10get")
+LOOKUP(service_check, "_ZNK7android18ServiceManagerShim12check")
+LOOKUP(service_wait, "_ZN7android18ServiceManagerShim14waitFor")
+V int no_sensors(void *) __asm__("_ZN7android13SensorManager20waitForSensorServiceEPNS_2spINS_13ISensorServerEEE");
+int no_sensors(void *) { return -2; }
+
+// Without a media service the list of codecs is empty, not absent.
+#include <dlfcn.h>
+V void **codecs(void **out) __asm__("_ZN7android14MediaCodecList11getInstanceEv");
+void **codecs(void **out) {
+  static void *list = [] {
+    void *lib = dlopen("libstagefright.so", RTLD_NOW);
+    auto init = (void (*)(void *, void **))dlsym(lib, "_ZN7android14MediaCodecListC1ENSt3__16vectorIPNS_25MediaCodecListBuilderBaseENS1_9allocatorIS4_EEEE");
+    void *none[3] = {}, *l = calloc(1, 1024);
+    init(l, none);
+    hold(l);
+    return l;
+  }();
+  hold(list);
+  *out = list;
+  return out;
+}

@@ -232,6 +232,39 @@ final class Packages {
         return system;
     }
 
+    static final String WEBVIEW = "com.android.webview";
+    private static PackageInfo webview;
+
+    /** The browser engine package, read when an app first asks for it. */
+    static synchronized PackageInfo webview() {
+        File apk = new File("/product/app/webview/webview.apk");
+        if (webview != null || !apk.exists()) return webview;
+        try {
+            PackageParser parser = new PackageParser();
+            parser.setDisplayMetrics(Display.metrics());
+            PackageParser.Package p = parser.parsePackage(apk, 0);
+            ApplicationInfo a = p.applicationInfo;
+            a.uid = 10001;
+            a.flags |= ApplicationInfo.FLAG_SYSTEM;
+            a.metaData = p.mAppMetaData;
+            a.sourceDir = a.publicSourceDir = apk.getPath();
+            a.setCodePath(apk.getPath());
+            a.setBaseCodePath(apk.getPath());
+            a.dataDir = a.credentialProtectedDataDir = a.deviceProtectedDataDir = app.dataDir;
+            a.primaryCpuAbi = Build.SUPPORTED_64_BIT_ABIS[0];
+            a.nativeLibraryDir = apk.getParent() + "/lib/x86_64";
+            a.processName = a.packageName;
+            for (PackageParser.Service s : p.services) { s.info.applicationInfo = a; s.info.metaData = s.metaData; }
+            webview = PackageParser.generatePackageInfo(p, new int[0], PackageManager.GET_META_DATA
+                    | PackageManager.GET_SERVICES, 0, 0, new java.util.HashSet<>(),
+                    android.content.pm.pkg.FrameworkPackageUserState.DEFAULT);
+            webview.applicationInfo = a;
+        } catch (PackageParser.PackageParserException e) {
+            android.util.Log.w("AXE", "webview", e);
+        }
+        return webview;
+    }
+
     static final class Manager {
         private final Map<String, Object> cache = new ArrayMap<>();
 
@@ -257,6 +290,7 @@ final class Packages {
 
         PackageInfo getPackageInfo(String name, long flags, int user) {
             if (mine(name)) return info(flags);
+            if (WEBVIEW.equals(name)) return webview();
             if (!"android".equals(name)) return null;
             PackageInfo p = new PackageInfo();
             p.packageName = name;
@@ -303,6 +337,7 @@ final class Packages {
             return getPackageInfo(v.getPackageName(), flags, user);
         }
         ApplicationInfo getApplicationInfo(String name, long flags, int user) {
+            if (WEBVIEW.equals(name)) return webview() == null ? null : webview().applicationInfo;
             return mine(name) ? app : "android".equals(name) ? system() : null;
         }
         ActivityInfo getActivityInfo(ComponentName n, long flags, int user) {

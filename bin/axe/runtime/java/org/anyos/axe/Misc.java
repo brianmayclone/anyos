@@ -292,8 +292,12 @@ final class Misc {
 
     static final class WebViews {
         android.webkit.WebViewProviderResponse waitForAndGetProvider() {
-            return new android.webkit.WebViewProviderResponse(null, android.webkit.WebViewFactory.LIBLOAD_WRONG_PACKAGE_NAME);
+            android.content.pm.PackageInfo p = Packages.webview();
+            return new android.webkit.WebViewProviderResponse(p, p == null
+                    ? android.webkit.WebViewFactory.LIBLOAD_FAILED_LISTING_WEBVIEW_PACKAGES : android.webkit.WebViewFactory.LIBLOAD_SUCCESS);
         }
+        android.content.pm.PackageInfo getCurrentWebViewPackage() { return Packages.webview(); }
+        String getCurrentWebViewPackageName() { return Packages.webview() == null ? null : Packages.WEBVIEW; }
         android.webkit.WebViewProviderInfo[] getValidWebViewPackages() { return new android.webkit.WebViewProviderInfo[0]; }
         android.webkit.WebViewProviderInfo[] getAllWebViewPackages() { return getValidWebViewPackages(); }
     }
@@ -325,7 +329,14 @@ final class Misc {
         }
     }
     static final class InputDevices {
-        int[] getInputDeviceIds() { return new int[0]; }
+        int[] getInputDeviceIds() { return new int[] {android.view.KeyCharacterMap.VIRTUAL_KEYBOARD}; }
+        android.view.InputDevice getInputDevice(int id) {
+            return id == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD ? Keys.device() : null;
+        }
+        boolean hasKeys(int device, int source, int[] codes, boolean[] present) {
+            java.util.Arrays.fill(present, true);
+            return true;
+        }
         String getVelocityTrackerStrategy() { return "default"; }
         android.hardware.input.HostUsiVersion getHostUsiVersionFromDisplayConfig(int d) { return null; }
     }
