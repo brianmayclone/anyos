@@ -364,7 +364,9 @@ fn main() {
     detail_label.set_size(670, 80);
     detail_panel.add(&detail_label);
 
-    let btn_close_detail = anyui::Button::new("X");
+    let btn_close_detail = anyui::IconButton::new("");
+    btn_close_detail.set_system_icon("x", anyui::IconType::Outline, tc.text, 16);
+    btn_close_detail.set_tooltip(i18n::t("Close"));
     btn_close_detail.set_position(668, 4);
     btn_close_detail.set_size(24, 24);
     detail_panel.add(&btn_close_detail);

@@ -182,13 +182,22 @@ fn main() {
 
     let palette_y = 12 + 4 * 42 + 12;
     for (i, &color) in PALETTE.iter().enumerate() {
+        // Without a rim, white is lost on a light and black on a dark sidebar.
+        let rim = ui::View::new();
+        rim.set_position(13 + (i as i32 % 3) * 28, palette_y + (i as i32 / 3) * 28);
+        rim.set_size(22, 22);
+        rim.set_color(tc.input_border);
+        rim.set_style(ui::STYLE_RADIUS, 11);
+        sidebar.add(&rim);
         let swatch = ui::View::new();
-        swatch.set_position(13 + (i as i32 % 3) * 28, palette_y + (i as i32 / 3) * 28);
-        swatch.set_size(22, 22);
+        swatch.set_position(1, 1);
+        swatch.set_size(20, 20);
         swatch.set_color(color);
-        swatch.set_style(ui::STYLE_RADIUS, 11);
-        sidebar.add(&swatch);
-        swatch.on_click_raw(palette_click_handler, color as u64);
+        swatch.set_style(ui::STYLE_RADIUS, 10);
+        rim.add(&swatch);
+        for part in [&rim, &swatch] {
+            part.on_click_raw(palette_click_handler, color as u64);
+        }
     }
 
     // The background colour lies half below the drawing colour.

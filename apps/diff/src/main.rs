@@ -3447,17 +3447,23 @@ fn main() {
     search_field.set_size(300, 26);
     search_panel.add(&search_field);
 
-    let btn_search_prev = anyui::Button::new("<");
+    let btn_search_prev = anyui::IconButton::new("");
+    btn_search_prev.set_system_icon("chevron-up", anyui::IconType::Outline, tc.text, 16);
+    btn_search_prev.set_tooltip("Previous match");
     btn_search_prev.set_position(360, 3);
     btn_search_prev.set_size(28, 26);
     search_panel.add(&btn_search_prev);
 
-    let btn_search_next = anyui::Button::new(">");
+    let btn_search_next = anyui::IconButton::new("");
+    btn_search_next.set_system_icon("chevron-down", anyui::IconType::Outline, tc.text, 16);
+    btn_search_next.set_tooltip("Next match");
     btn_search_next.set_position(392, 3);
     btn_search_next.set_size(28, 26);
     search_panel.add(&btn_search_next);
 
-    let btn_search_close = anyui::Button::new("X");
+    let btn_search_close = anyui::IconButton::new("");
+    btn_search_close.set_system_icon("x", anyui::IconType::Outline, tc.text, 16);
+    btn_search_close.set_tooltip("Close");
     btn_search_close.set_position(430, 3);
     btn_search_close.set_size(28, 26);
     search_panel.add(&btn_search_close);
@@ -3487,7 +3493,9 @@ fn main() {
     btn_goto_go.set_size(36, 26);
     goto_panel.add(&btn_goto_go);
 
-    let btn_goto_close = anyui::Button::new("X");
+    let btn_goto_close = anyui::IconButton::new("");
+    btn_goto_close.set_system_icon("x", anyui::IconType::Outline, tc.text, 16);
+    btn_goto_close.set_tooltip("Close");
     btn_goto_close.set_position(222, 3);
     btn_goto_close.set_size(28, 26);
     goto_panel.add(&btn_goto_close);

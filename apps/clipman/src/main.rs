@@ -887,6 +887,7 @@ fn main() {
 
     let settings_lbl = anyui::Label::new(i18n::t("Retention (days, 0=unlimited):"));
     settings_lbl.set_position(8, 9);
+    settings_lbl.set_size(264, 18);
     settings_lbl.set_text_color(tc.text);
     settings_lbl.set_font_size(13);
     settings_panel.add(&settings_lbl);
@@ -901,7 +902,9 @@ fn main() {
     btn_apply.set_size(40, 26);
     settings_panel.add(&btn_apply);
 
-    let btn_cancel = anyui::Button::new("X");
+    let btn_cancel = anyui::IconButton::new("");
+    btn_cancel.set_system_icon("x", anyui::IconType::Outline, tc.text, 16);
+    btn_cancel.set_tooltip(i18n::t("Close"));
     btn_cancel.set_position(396, 4);
     btn_cancel.set_size(28, 26);
     settings_panel.add(&btn_cancel);

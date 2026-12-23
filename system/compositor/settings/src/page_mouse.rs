@@ -89,6 +89,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         write_int("natural_scroll", i64::from(e.checked));
     });
 
+    layout::build_separator(&buttons_card);
     let left_now = read_int("left_handed", 0) != 0;
     let left_row =
         layout::build_setting_row(&buttons_card, i18n::t("Left-handed (swap buttons)"), false);
@@ -175,7 +176,7 @@ fn build_int_stepper<F>(
 ) where
     F: Fn(i64) -> String + Copy + 'static,
 {
-    let btn_minus = ui::IconButton::new("-");
+    let btn_minus = ui::IconButton::new("−");
     btn_minus.set_dock(ui::DOCK_RIGHT);
     btn_minus.set_margin(6, 7, 0, 7);
     btn_minus.set_size(36, 30);
@@ -195,6 +196,7 @@ fn build_int_stepper<F>(
     value_label.set_size(80, 20);
     value_label.set_text_color(layout::text());
     value_label.set_font_size(13);
+    value_label.set_text_align(ui::TEXT_ALIGN_CENTER);
     unsafe {
         *label_slot = value_label.id();
     }
