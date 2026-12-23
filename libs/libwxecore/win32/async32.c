@@ -20,6 +20,10 @@ extern u32 __stdcall WaitForSingleObjectEx(u32, u32, int);
 extern u32 __stdcall WaitForMultipleObjects(u32, const u32 *, int, u32);
 extern u32 __stdcall CreateThread(const u32 *, u32, u32 (__stdcall *)(void *), void *, u32, u32 *);
 
+extern u32 __stdcall GetThreadId(u32);
+extern u32 __stdcall GetProcessIdOfThread(u32);
+extern u32 __stdcall GetCurrentProcessId(void);
+
 static int fail(u32 error) {
     SetLastError(error);
     return 0;
@@ -76,12 +80,64 @@ int wxe_run_apcs(void) {
         ran = 1;
     }
 }
-// A wait of another thread cannot be interrupted, so only the caller's own
-// queue accepts a routine.
+// Threads that sleep until a routine arrives, each with its own event.
+typedef struct Sleeper {
+    struct Sleeper *next;
+    u32 thread, event;
+} Sleeper;
+static Sleeper *sleepers;
+
+// Sleep until a routine for this thread is due or the time is over.
+u32 wxe_alertable_sleep(u32 ms) {
+    Sleeper me = {NULL, GetCurrentThreadId(), CreateEventW(NULL, 0, 0, NULL)};
+    if (!me.event) return 0;
+    enter();
+    me.next = sleepers;
+    sleepers = &me;
+    leave();
+    // A routine queued before this point is still found by the first look.
+    int ran = wxe_run_apcs();
+    if (!ran && !WaitForSingleObject(me.event, ms)) ran = wxe_run_apcs();
+    enter();
+    Sleeper **link = &sleepers;
+    while (*link != &me) link = &(*link)->next;
+    *link = me.next;
+    leave();
+    CloseHandle(me.event);
+    return ran ? 0xc0 : 0; // WAIT_IO_COMPLETION
+}
+// The thread runs the routine in its next alertable wait. What a thread has
+// not run when it ends is dropped with it.
+void wxe_drop_apcs(void) {
+    if (!__atomic_load_n(&queued, __ATOMIC_ACQUIRE)) return;
+    u32 me = GetCurrentThreadId();
+    enter();
+    for (Apc **link = &first; *link;) {
+        Apc *apc = *link;
+        if (apc->thread != me) {
+            link = &apc->next;
+            continue;
+        }
+        if (!(*link = apc->next)) last = link;
+        __atomic_sub_fetch(&queued, 1, __ATOMIC_RELEASE);
+        HeapFree(GetProcessHeap(), 0, apc);
+    }
+    leave();
+}
 u32 WIN(QueueUserAPC, 12) QueueUserAPC(void *proc, u32 thread, u32 data) {
     if (!proc) return fail(87);
-    if (thread != UINT32_MAX - 1) return fail(120);
-    return queue_apc(GetCurrentThreadId(), proc, 0, data, 0, 0);
+    u32 id = GetThreadId(thread);
+    if (!id) return 0;
+    if (thread != UINT32_MAX - 1) {
+        if (GetProcessIdOfThread(thread) != GetCurrentProcessId()) return fail(5);
+        if (WaitForSingleObject(thread, 0) != 258) return fail(31); // it has ended
+    }
+    if (!queue_apc(id, proc, 0, data, 0, 0)) return 0;
+    enter();
+    for (Sleeper *s = sleepers; s; s = s->next)
+        if (s->thread == id) SetEvent(s->event);
+    leave();
+    return 1;
 }
 
 // ---- Overlapped files

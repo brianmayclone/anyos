@@ -15,7 +15,8 @@ lib kernel32 ExitProcess@4 GetLastError@0 CreateFileW@28 WriteFile@20 ReadFile@2
     GetOverlappedResult@16 CancelIo@4 CloseHandle@4 SleepEx@8 CreateEventW@16 SetEvent@4 WaitForSingleObject@8 \
     WaitForSingleObjectEx@12 WaitForMultipleObjectsEx@20 SignalObjectAndWait@16 QueueUserAPC@12 \
     RegisterWaitForSingleObject@24 UnregisterWaitEx@8 GetTickCount@0 CreateToolhelp32Snapshot@8 \
-    Process32First@8 Process32Next@8 GetCurrentProcessId@0 GetCurrentThreadId@0
+    Process32First@8 Process32Next@8 GetCurrentProcessId@0 GetCurrentThreadId@0 \
+    CreateThread@24 GetExitCodeThread@8
 lib winmm timeSetEvent@20 timeKillEvent@4
 lib user32 EnumDisplaySettingsA@12
 # WSOCK32 is imported by ordinal in most programs.

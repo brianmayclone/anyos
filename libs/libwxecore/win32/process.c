@@ -47,12 +47,20 @@ int WIN(CloseHandle, 4) CloseHandle(u32 h) {
     return close_child(h);
 }
 
-// Routines are only queued by the waiting thread itself (async32.c), so
-// one look before the wait is enough.
+// Another thread may queue a routine during an alertable wait (async32.c).
+// The object wakes the wait at once, a routine within one slice.
+enum { APC_SLICE = 10 };
 int wxe_run_apcs(void);
 u32 WIN(WaitForSingleObjectEx, 12) WaitForSingleObjectEx(u32 h, u32 ms, int alertable) {
-    if (alertable && wxe_run_apcs()) return 0xc0; // WAIT_IO_COMPLETION
-    return WaitForSingleObject(h, ms);
+    if (!alertable) return WaitForSingleObject(h, ms);
+    u32 start = GetTickCount();
+    for (;;) {
+        if (wxe_run_apcs()) return 0xc0; // WAIT_IO_COMPLETION
+        u32 spent = GetTickCount() - start;
+        u32 left = ms == UINT32_MAX ? ms : spent < ms ? ms - spent : 0;
+        u32 status = WaitForSingleObject(h, left < APC_SLICE ? left : APC_SLICE);
+        if (status != 258 || left <= APC_SLICE) return status;
+    }
 }
 
 // Kernel WXE objects share the Win64 namespace, access checks and errors.
@@ -130,13 +138,19 @@ u32 WIN(WaitForMultipleObjectsEx, 20)
         SetLastError(87);
         return UINT32_MAX;
     }
-    if (alertable && wxe_run_apcs()) return 0xc0;
     if (count == 1)
         return WaitForSingleObjectEx(handles[0], ms, alertable);
-    if (all)
-        return wxe_call(0x2e3, count, U(handles), ms, 0);
     u32 start = GetTickCount();
+    while (all) {
+        if (alertable && wxe_run_apcs()) return 0xc0;
+        u32 spent = GetTickCount() - start;
+        u32 left = ms == UINT32_MAX ? ms : spent < ms ? ms - spent : 0;
+        u32 slice = alertable && left > APC_SLICE ? APC_SLICE : left;
+        u32 status = wxe_call(0x2e3, count, U(handles), slice, 0);
+        if (status != 258 || slice == left) return status;
+    }
     for (;;) {
+        if (alertable && wxe_run_apcs()) return 0xc0;
         for (u32 i = 0; i < count; i++) {
             u32 status = WaitForSingleObject(handles[i], 0);
             if (status == UINT32_MAX)

@@ -235,11 +235,12 @@ int WIN(QueryPerformanceFrequency, 4) QueryPerformanceFrequency(int64_t *f) {
 }
 void WIN(GetSystemTimeAsFileTime, 4) GetSystemTimeAsFileTime(int64_t *t) { wxe_call(7, U(t), 0, 0, 0); }
 u32 WIN(SleepEx, 8) SleepEx(u32 ms, int alertable) {
-    if (alertable && wxe_run_apcs()) return 0xc0;
+    extern u32 wxe_alertable_sleep(u32);
+    if (alertable && ms) return wxe_alertable_sleep(ms);
+    if (alertable && wxe_run_apcs()) return 0xc0; // WAIT_IO_COMPLETION
     do {
         int64_t interval = -(int64_t)(ms == UINT32_MAX ? 3600000 : ms) * 10000;
-        u32 status = wxe_call(6, !!alertable, U(&interval), 0, 0);
-        if (alertable && status == 0xc0) return 0xc0; // WAIT_IO_COMPLETION
+        wxe_call(6, 0, U(&interval), 0, 0);
     } while (ms == UINT32_MAX);
     return 0;
 }
@@ -483,6 +484,8 @@ __declspec(noreturn) void WIN(ExitThread, 4) ExitThread(u32 status) {
         ExitProcess(status);
     if (!DWORD(teb() + 0x814)) {
         DWORD(teb() + 0x814) = 1;
+        extern void wxe_drop_apcs(void);
+        wxe_drop_apcs();
         for (u32 i = 1; i < 128; i++) {
             lock_slots();
             u32 *p = (fls[i].epoch & 1) ? slot_value(fls, i) : NULL;

@@ -13,6 +13,8 @@ int API WriteFileEx(U, const void *, U, void *, void *);
 int API GetOverlappedResult(U, void *, U *, int);
 int API CancelIo(U);
 int API CloseHandle(U);
+U API CreateThread(void *, U, U (__stdcall *)(void *), void *, U, U *);
+int API GetExitCodeThread(U, U *);
 U API SleepEx(U, int);
 U API CreateEventW(const U *, int, int, const W *);
 int API SetEvent(U);
@@ -98,6 +100,31 @@ static void files(void) {
     check(WaitForMultipleObjectsEx(1, &event, 0, 0, 1) == 0xc0 && in[1] == 'X' && in[2] == 'Y' && in[3] == '3', 17);
     check(CancelIo(h) && CloseHandle(h) && CloseHandle(event), 18);
 }
+// Routines from another thread end each kind of alertable wait.
+static volatile U woken, stage;
+static void __stdcall wake(U value) { woken += value; }
+static U __stdcall sleeper(void *arg) {
+    U never[2] = {CreateEventW(0, 1, 0, 0), CreateEventW(0, 1, 0, 0)};
+    (void)arg;
+    U a = SleepEx(~0u, 1);
+    stage = 1;
+    U b = WaitForSingleObjectEx(never[0], ~0u, 1);
+    stage = 2;
+    U c = WaitForMultipleObjectsEx(2, never, 0, 5000, 1);
+    stage = 3;
+    U d = WaitForMultipleObjectsEx(2, never, 1, 5000, 1);
+    return a == 0xc0 && b == 0xc0 && c == 0xc0 && d == 0xc0 && CloseHandle(never[0]) && CloseHandle(never[1]) ? 5 : 6;
+}
+static void other_thread(void) {
+    U code = 0, thread = CreateThread(0, 0, sleeper, 0, 0, 0);
+    for (U i = 0; i < 4; ++i) {
+        for (U k = 0; k < 400 && stage != i; ++k) SleepEx(5, 0);
+        SleepEx(20, 0);
+        check(woken == i && QueueUserAPC(wake, thread, 1), 28);
+    }
+    check(!WaitForSingleObject(thread, 5000) && GetExitCodeThread(thread, &code) && code == 5 && woken == 4, 29);
+    check(!QueueUserAPC(wake, thread, 1) && GetLastError() == 31 && CloseHandle(thread), 29);
+}
 static void waits(void) {
     U a = CreateEventW(0, 0, 0, 0), b = CreateEventW(0, 0, 1, 0), handle, value = 7;
     check(QueueUserAPC(apc, ~0u - 1, 1) && QueueUserAPC(apc, ~0u - 1, 2) && !order, 20);
@@ -114,6 +141,7 @@ static void waits(void) {
     SleepEx(60, 0);
     check(waited == after, 27);
 
+    other_thread();
     U id = timeSetEvent(5, 1, (U)tick, 1, 1 | 0x100);
     check(id != 0, 30);
     for (U i = 0; i < 200 && ticks < 5; ++i) SleepEx(5, 0);
