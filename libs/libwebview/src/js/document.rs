@@ -728,8 +728,9 @@ pub(super) fn base_uri(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let history = bridge.history.clone();
     let dom = bridge.dom();
     let mut first = None;
-    if (0..dom.nodes.len()).any(|i| dom.tag(i) == Some(Tag::Base))
-        || bridge.virtual_nodes.iter().any(|node| node.tag.eq_ignore_ascii_case("base"))
+    // Every address a script reads asks for it, hence the notes.
+    if *bridge.base.get_or_init(|| (0..dom.nodes.len()).any(|i| dom.tag(i) == Some(Tag::Base)))
+        || bridge.virtual_nodes.has_base()
     {
         Query::Css(selector::Selector::new("base[href]")).visit(bridge, None, |id| {
             first = Some(id);
@@ -1230,7 +1231,7 @@ pub(super) fn change_fragment(
 fn frag_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let child = args.first().cloned().unwrap_or(JsValue::Null);
     if child.get_property("parentNode").strict_eq(&vm.current_this) {
-        element::js_remove_child(&vm.current_this, element::extract_node_id_pub(&child));
+        element::js_remove_child(&vm.current_this, element::extract_node_id_pub(&child), Some(&child));
         element::clear_js_parent_links(&child);
     }
     child

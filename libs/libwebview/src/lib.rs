@@ -5437,6 +5437,12 @@ impl WebView {
         styles: &[style::ComputedStyle],
         mutations: &[js::DomMutation],
     ) -> Option<IncrementalRelayoutPlan> {
+        // Every target looks at all children of its parent. After many
+        // changes a pass over the page, which keeps what is unchanged, is
+        // cheaper. Boxes in a shadow tree do not follow the document's order.
+        if mutations.len() > 64 || (0..dom.nodes.len()).any(|id| dom.is_shadow_root(id)) {
+            return None;
+        }
         let mut single_target = None;
         let mut single_parent = None;
         let mut target_nodes = Vec::new();
@@ -5483,8 +5489,7 @@ impl WebView {
         styles: &[style::ComputedStyle],
         parent_node: usize,
     ) -> bool {
-        // Boxes inside a shadow tree do not follow the order of the document.
-        if parent_node >= styles.len() || (0..dom.nodes.len()).any(|id| dom.is_shadow_root(id)) {
+        if parent_node >= styles.len() {
             return false;
         }
         let parent_style = &styles[parent_node];

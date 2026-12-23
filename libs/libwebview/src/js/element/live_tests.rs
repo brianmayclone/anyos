@@ -227,3 +227,25 @@ fn frame_scripts_read_geometry_of_their_latest_changes() {
         window.later=5;return out.join()})()`),f.contentWindow.later)"#.into()]);
     assert_eq!(page.js_console().join(""), "300,30,30,50,40,0 5");
 }
+
+#[test]
+fn moves_among_text_and_elements_keep_both_child_lists() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main>a<b id=b class=x>1</b>c<i id=i>2</i>d</main>");
+    page.execute_js(&[String::from(r#"
+        const m = document.querySelector('main'), b = m.children[0], i = m.children[1];
+        const show = () => console.log([...m.childNodes].map(n => n.id || n.data).join(''), [...m.children].map(n => n.id).join(''));
+        const n = document.createElement('u'); n.id = 'u';
+        m.insertBefore(n, m.childNodes[2]); show();
+        m.insertBefore(n, m.lastChild); show();
+        m.insertBefore(i, b); show();
+        m.insertBefore(document.createTextNode('e'), i); show();
+        m.replaceChild(n, b); show();
+        m.removeChild(m.firstChild); i.remove(); m.append(b); show();
+        b.setAttribute('title', 't'); b.className = 'y'; b.removeAttribute('id'); b.id = 'z';
+        const c = b.cloneNode(true);
+        console.log([...c.attributes].map(a => a.name + a.value).join(), c.textContent);
+    "#)]);
+    assert_eq!(page.js_console().join("|"),
+        "abucid bui|abciud biu|aibcud ibu|aeibcud ibu|aeiucd iu|eucdb ub|classy,titlet,idz 1");
+}

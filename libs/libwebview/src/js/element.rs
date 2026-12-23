@@ -2863,27 +2863,10 @@ fn node_attributes(vm: &mut Vm, id: i64) -> Vec<(String, String)> {
         return bridge.get_virtual(id).map(|node| node.attrs.iter()
             .filter(|(name, _)| !name.starts_with('\0')).cloned().collect()).unwrap_or_default();
     };
-    let Some(node) = bridge.dom().nodes.get(real) else { return Vec::new() };
-    let crate::dom::NodeType::Element { attrs, .. } = &node.node_type else { return Vec::new() };
-    let mut list: Vec<(String, String)> = attrs.iter().filter(|a| !a.name.starts_with('\0'))
+    // With what scripts changed before the next commit.
+    let query = super::selector::Query::live(bridge, 0);
+    let list: Vec<(String, String)> = query.pending.attributes(bridge.dom(), real).iter().filter(|a| !a.name.starts_with('\0'))
         .map(|a| (a.name.clone(), a.value.clone())).collect();
-    // Script can remove attributes in a loop before the next commit.
-    for mutation in &bridge.mutations {
-        match mutation {
-            DomMutation::SetAttribute {node_id, name, value} if !name.starts_with('\0')
-                && bridge.resolve_node_id(*node_id) == Some(real) => {
-                if let Some((_, current)) = list.iter_mut().find(|(key,_)| key==name) {
-                    *current = value.clone();
-                } else {
-                    list.push((name.clone(), value.clone()));
-                }
-            }
-            DomMutation::RemoveAttribute {node_id,name} if bridge.resolve_node_id(*node_id) == Some(real) => {
-                list.retain(|(key,_)|key != name);
-            }
-            _ => {}
-        }
-    }
     list
 }
 
@@ -3832,7 +3815,7 @@ fn el_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     let parent = vm.current_this.clone();
-    js_remove_child(&parent, child_id);
+    js_remove_child(&parent, child_id, Some(&child));
     clear_js_parent_links(&child);
     slots::children_changed(vm, &parent);
     components::removed(vm, &child);
@@ -3904,7 +3887,7 @@ fn el_replace_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let parent = vm.current_this.clone();
     js_insert_before(vm, &parent, new_node, &old_node);
-    js_remove_child(&parent, old_id);
+    js_remove_child(&parent, old_id, Some(&old_node));
     clear_js_parent_links(&old_node);
     components::removed(vm, &old_node);
     components::inserted(vm, &parent, new_id);
@@ -4569,7 +4552,7 @@ fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) ->
         if let Some(bridge) = get_bridge(vm) {
             bridge.mutations.push(DomMutation::RemoveChild { parent_id, child_id });
         }
-        js_remove_child(&parent, child_id);
+        js_remove_child(&parent, child_id, Some(&source));
         clear_js_parent_links(&source);
         components::removed(vm, &source);
     }
@@ -5345,11 +5328,20 @@ fn js_children(parent: &JsValue) -> (JsValue, JsValue) {
     }
 }
 
-fn child_index(array: &JsValue, id: i64) -> Option<usize> {
+/// Where a node is in a list. `node` may be missing when only the ID is known.
+fn child_index(array: &JsValue, id: i64, node: Option<&JsValue>) -> Option<usize> {
     let JsValue::Array(arr) = array else {
         return None;
     };
     let arr = arr.borrow();
+    // Nearly always the list holds the same object, which is found without
+    // reading a property of every sibling.
+    if let Some(JsValue::Object(node)) = node {
+        let found = arr.elements.iter().find(|(_, v)| matches!(v, JsValue::Object(v) if Rc::ptr_eq(v, node)));
+        if let Some((&index, _)) = found {
+            return Some(index);
+        }
+    }
     arr.elements
         .iter()
         .find(|(_, v)| extract_node_id(v) == id)
@@ -5417,15 +5409,15 @@ fn splice_child(
     }
 }
 
-pub(super) fn js_remove_child(parent: &JsValue, child_id: i64) {
+pub(super) fn js_remove_child(parent: &JsValue, child_id: i64, child: Option<&JsValue>) {
     if child_id == -9999 {
         return;
     }
     let (nodes, elements) = js_children(parent);
-    if let Some(index) = child_index(&nodes, child_id) {
+    if let Some(index) = child_index(&nodes, child_id, child) {
         splice_child(parent, &nodes, index, None, false);
     }
-    if let Some(index) = child_index(&elements, child_id) {
+    if let Some(index) = child_index(&elements, child_id, child) {
         splice_child(parent, &elements, index, None, true);
     }
 }
@@ -5449,7 +5441,7 @@ fn js_detach_from_old_parent(vm: &mut Vm, child: &JsValue) {
         .unwrap_or_else(|| if id >= 0 { make_element(vm, id) } else { link });
     if !parent.is_null() && !parent.is_undefined() {
         ensure_children(vm, &parent);
-        js_remove_child(&parent, child_id);
+        js_remove_child(&parent, child_id, Some(child));
         slots::children_changed(vm, &parent);
     }
     clear_js_parent_links(child);
@@ -5478,7 +5470,7 @@ pub(super) fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, re
     let index = if ref_id == -9999 {
         None
     } else {
-        child_index(&nodes, ref_id)
+        child_index(&nodes, ref_id, Some(ref_child))
     }
     .unwrap_or_else(|| arr.borrow().length);
     if let JsValue::Object(obj) = &child {
@@ -5487,15 +5479,11 @@ pub(super) fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, re
     if is_element(&child) {
         if let JsValue::Array(elems) = &elements {
             let count = elems.borrow().length;
-            let position = if index == arr.borrow().length {
-                count
-            } else {
-                arr.borrow()
-                    .elements
-                    .range(..index)
-                    .filter(|(_, c)| is_element(c))
-                    .count()
-            };
+            // It goes before the next element.
+            let next = arr.borrow().elements.range(index..).map(|(_, c)| c).find(|c| is_element(c)).cloned();
+            let position = next
+                .and_then(|next| child_index(&elements, extract_node_id(&next), Some(&next)))
+                .unwrap_or(count);
             splice_child(parent, &elements, position.min(count), Some(&child), true);
         }
     }

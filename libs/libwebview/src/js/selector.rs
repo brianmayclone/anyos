@@ -129,6 +129,14 @@ impl Pending {
         }
     }
 
+    /// All attributes of a committed node as the script sees them.
+    pub(super) fn attributes<'a>(&'a self, dom: &'a Dom, node: usize) -> &'a [crate::dom::Attr] {
+        match (self.attributes.get(&node), dom.nodes.get(node).map(|node| &node.node_type)) {
+            (Some(attrs), _) | (None, Some(NodeType::Element { attrs, .. })) => attrs,
+            _ => &[],
+        }
+    }
+
     /// The committed nodes with changed attributes.
     pub(super) fn changed(&self) -> impl Iterator<Item = usize> + '_ {
         self.attributes.keys().copied()
@@ -173,9 +181,13 @@ impl Pending {
         let Some(node) = bridge.dom().nodes.get(real) else { return };
         let NodeType::Element { attrs, .. } = &node.node_type else { return };
         let attrs = self.attributes.entry(real).or_insert_with(|| attrs.clone());
-        attrs.retain(|a| !a.name.eq_ignore_ascii_case(name));
-        if let Some(value) = value {
-            attrs.push(crate::dom::Attr { name: name.to_ascii_lowercase(), value: value.clone() });
+        let known = attrs.iter().position(|a| a.name.eq_ignore_ascii_case(name));
+        match (known, value) {
+            // A new value keeps the attribute's place.
+            (Some(known), Some(value)) => attrs[known].value.clone_from(value),
+            (Some(known), None) => { attrs.remove(known); }
+            (None, Some(value)) => attrs.push(crate::dom::Attr { name: name.clone(), value: value.clone() }),
+            (None, None) => {}
         }
     }
 }
