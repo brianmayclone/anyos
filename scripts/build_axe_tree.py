@@ -6,7 +6,9 @@ Everything comes from the AOSP system image without Google apps, from
 SwiftShader and from bin/axe/runtime. Host tools never enter the output.
 """
 import argparse
+import fcntl
 import hashlib
+import inspect
 import os
 from pathlib import Path
 import shutil
@@ -15,6 +17,7 @@ import struct
 import subprocess
 import tarfile
 import tempfile
+import time
 from zipfile import ZipFile
 
 from build_axe import D8, JDK, SDK, acquire
@@ -117,15 +120,45 @@ def unzip(archive, target, prefix):
                     path.chmod(mode & 0o777)
 
 
-def swiftshader(cache, ndk, work, jobs):
-    """Vulkan on the processor. The result is kept for the next build."""
-    patch = RUNTIME / "swiftshader.patch"
-    key = hashlib.sha256(patch.read_bytes() + SWIFTSHADER[1].encode() + NDK[2].encode()).hexdigest()[:24]
-    kept = cache / f"swiftshader-{key}"
-    if (kept / "LICENSE.txt").is_file():
-        return kept
+def key(*parts):
+    """Name of a cache entry: everything that decides about its content."""
+    found = hashlib.sha256()
+    for part in parts:
+        data = part.read_bytes() if isinstance(part, Path) else str(part).encode()
+        found.update(len(data).to_bytes(8, "little") + data)
+    return found.hexdigest()[:24]
+
+
+def keep(cache, name, build):
+    """A finished folder of the cache. Only the first caller builds it."""
+    kept = cache / name
+    if not kept.is_dir():
+        with tempfile.TemporaryDirectory(prefix="work-", dir=cache) as tmp:
+            out = Path(tmp) / "out"
+            out.mkdir()
+            build(Path(tmp), out)
+            out.rename(kept)
+    os.utime(kept)
+    return kept
+
+
+def link(src, dst):
+    """Repeat a folder without using its space again."""
+    def one(a, b):
+        # Never write into a file that the cache may share.
+        Path(b).unlink(missing_ok=True)
+        try:
+            os.link(a, b, follow_symlinks=False)
+        except OSError:
+            shutil.copy2(a, b, follow_symlinks=False)
+    shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True, copy_function=one)
+
+
+def swiftshader(ndk, work, out, jobs):
+    """Vulkan on the processor."""
     if os.getenv("ANYOS_AXE_OFFLINE") == "1":
         raise RuntimeError("offline AXE cache has no SwiftShader build")
+    patch = RUNTIME / "swiftshader.patch"
     source, build = work / "swiftshader", work / "swiftshader-build"
     run("git", "init", "-q", source)
     run("git", "-C", source, "fetch", "-q", "--depth=1", SWIFTSHADER[0], SWIFTSHADER[1])
@@ -147,14 +180,8 @@ def swiftshader(cache, ndk, work, jobs):
         f"-DCMAKE_TOOLCHAIN_FILE={toolchain}", "-DREACTOR_BACKEND=Subzero",
         *(f"-DSWIFTSHADER_{name}=0" for name in off), stdout=subprocess.DEVNULL)
     run("ninja", "-C", build, f"-j{jobs}", "vk_swiftshader", stdout=subprocess.DEVNULL)
-    with tempfile.TemporaryDirectory(dir=cache) as tmp:
-        part = Path(tmp) / "part"
-        part.mkdir()
-        run(ndk / "llvm-strip", "-o", part / "vulkan.pastel.so", build / "libvk_swiftshader.so")
-        shutil.copyfile(source / "LICENSE.txt", part / "LICENSE.txt")
-        shutil.rmtree(kept, ignore_errors=True)
-        part.rename(kept)
-    return kept
+    run(ndk / "llvm-strip", "-o", out / "vulkan.pastel.so", build / "libvk_swiftshader.so")
+    shutil.copyfile(source / "LICENSE.txt", out / "LICENSE.txt")
 
 
 def host_library(ndk, root, out):
@@ -220,11 +247,6 @@ def assemble(root, tree):
         for part in parts:
             copy(module / part, target / part)
     copy(root / "apex/com.android.art/bin/dex2oat64", tree / "apex/com.android.art/bin/dex2oat64")
-    config = tree / "linkerconfig"
-    config.mkdir()
-    (config / "apex.libraries.config.txt").touch()
-    for name in ("ld.config.txt", "environment"):
-        shutil.copyfile(RUNTIME / name, config / name)
 
 
 def main():
@@ -232,40 +254,71 @@ def main():
     parser.add_argument("destination", type=Path)
     parser.add_argument("--cache", type=Path,
                         default=os.getenv("ANYOS_AXE_CACHE", Path.home() / ".cache/anyos/axe"))
-    parser.add_argument("--work", type=Path, help="folder for temporary files, on the volume of the destination")
     parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
+    os.umask(0o022)  # The same rights in every checkout.
     args.cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     cache, dest = args.cache.resolve(), args.destination.resolve()
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    # Not in /tmp: the unpacked image needs several gigabytes.
-    with tempfile.TemporaryDirectory(prefix="axe-", dir=args.work or dest.parent) as tmp:
-        work, out = Path(tmp), Path(tmp) / "out"
-        tree, licenses = out / "tree", out / "licenses"
-        licenses.mkdir(parents=True)
+    prefix = "android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/"
+
+    def toolchain(work):
+        if not (work / prefix).is_dir():
+            unzip(acquire(cache, NDK), work, prefix)
+        return work / prefix / "bin"
+
+    def graphics(work, out):
+        print("AXE: building the graphics library", flush=True)
+        swiftshader(toolchain(work), work, out, args.jobs)
+
+    def android(work, out):
         print("AXE: unpacking Android", flush=True)
         sdk = acquire(cache, SDK)
         root = extract(sdk, work)
-        prefix = "android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/"
-        unzip(acquire(cache, NDK), work, prefix)
-        ndk = work / prefix / "bin"
-        print("AXE: building the graphics library", flush=True)
-        graphics = swiftshader(cache, ndk, work, args.jobs)
-        print("AXE: building the host layer", flush=True)
-        assemble(root, tree)
-        copy(graphics / "vulkan.pastel.so", tree / "vendor/lib64/hw/vulkan.pastel.so")
-        host_library(ndk, root, tree / "system/lib64/libaxe.so")
-        host_classes(cache, root, work, tree / "system/framework/axe.jar")
-        run(os.getenv("CC", "cc"), "-static", "-O2", "-s", "-Wall", RUNTIME / "launcher/enter.c", "-o", out / "enter")
-        shutil.copyfile(graphics / "LICENSE.txt", licenses / "SwiftShader.txt")
+        assemble(root, out / "tree")
+        licenses = out / "licenses"
+        licenses.mkdir()
         for part in ("system", "product", "vendor"):
             copy(root / part / "etc/NOTICE.xml.gz", licenses / f"android-{part}.xml.gz")
         with ZipFile(sdk) as archive:
             (licenses / "android.txt").write_bytes(archive.read("x86_64/NOTICE.txt"))
-        (licenses / "sources.tsv").write_text("".join(f"{n}\t{h}\t{u}\n" for n, u, h in (SDK, NDK, D8, JDK))
-                                              + f"SwiftShader\t{SWIFTSHADER[1]}\t{SWIFTSHADER[0]}\n")
-        shutil.rmtree(dest, ignore_errors=True)
-        out.rename(dest)
+
+    def host(work, out):
+        print("AXE: building the host layer", flush=True)
+        ndk, tree = toolchain(work), base / "tree"
+        (out / "tree/system/lib64").mkdir(parents=True)
+        (out / "tree/system/framework").mkdir()
+        (out / "tree/linkerconfig").mkdir()
+        host_library(ndk, tree, out / "tree/system/lib64/libaxe.so")
+        host_classes(cache, tree, work, out / "tree/system/framework/axe.jar")
+        (out / "tree/linkerconfig/apex.libraries.config.txt").touch()
+        for name in ("ld.config.txt", "environment"):
+            shutil.copyfile(RUNTIME / name, out / "tree/linkerconfig" / name)
+        run(os.getenv("CC", "cc"), "-static", "-O2", "-s", "-Wall", RUNTIME / "launcher/enter.c", "-o", out / "enter")
+
+    # Several checkouts share this cache. Building twice at once would only
+    # write gigabytes twice.
+    with (cache / "tree.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        vulkan = keep(cache, "swiftshader-" + key(RUNTIME / "swiftshader.patch", SWIFTSHADER[1], NDK[2]), graphics)
+        base = keep(cache, "android-" + key(SDK[2], PARTITIONS, *map(inspect.getsource, (partitions, extract, copy, assemble))), android)
+        sources = sorted(p for p in RUNTIME.rglob("*") if p.is_file())
+        layer = keep(cache, "host-" + key(inspect.getsource(host_library), inspect.getsource(host_classes), base.name, NDK[2], D8[2], JDK[2], *sources), host)
+        for old in [*cache.glob("android-*"), *cache.glob("host-*")]:
+            if old.is_dir() and time.time() - old.stat().st_mtime > 30 * 86400:
+                shutil.rmtree(old, ignore_errors=True)
+        # A checkout that has this base only gets the small parts again.
+        listed = dest / "licenses/sources.tsv"
+        mark = f"Android tree\t{base.name}\t{vulkan.name}\n"
+        if not listed.is_file() or mark not in listed.read_text():
+            shutil.rmtree(dest, ignore_errors=True)
+            dest.mkdir(parents=True)
+            link(base, dest)
+            copy(vulkan / "vulkan.pastel.so", dest / "tree/vendor/lib64/hw/vulkan.pastel.so")
+            copy(vulkan / "LICENSE.txt", dest / "licenses/SwiftShader.txt")
+        listed.unlink(missing_ok=True)
+        link(layer, dest)
+        listed.write_text("".join(f"{n}\t{h}\t{u}\n" for n, u, h in (SDK, NDK, D8, JDK))
+                          + f"SwiftShader\t{SWIFTSHADER[1]}\t{SWIFTSHADER[0]}\n" + mark)
     print(f"AXE: {sum(1 for p in dest.rglob('*') if p.is_file())} files ready", flush=True)
 
 

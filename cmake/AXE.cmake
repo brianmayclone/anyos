@@ -54,7 +54,7 @@ if(ANYOS_AXE_RUNTIME)
     COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/var/lxe/rootfs/opt"
     COMMAND ${CMAKE_COMMAND} -E env
             "PATH=${AXE_DEBUGFS_DIR}:$ENV{PATH}" PYTHONDONTWRITEBYTECODE=1
-            "${Python3_EXECUTABLE}" "${AXE_TREE_SCRIPT}" "${AXE_TREE}" --work "${CMAKE_BINARY_DIR}"
+            "${Python3_EXECUTABLE}" "${AXE_TREE_SCRIPT}" "${AXE_TREE}"
     COMMAND ${CMAKE_COMMAND} -E touch "${AXE_TREE_STAMP}"
     DEPENDS "${AXE_TREE_SCRIPT}" "${AXE_BUILD_SCRIPT}" ${AXE_TREE_SOURCES}
     COMMENT "Building the Android 14 tree for AXE"
