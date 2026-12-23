@@ -102,25 +102,29 @@ impl Control for Expander {
         }
     }
 
+    /// Folds or unfolds, for the user as well as for the program.
+    fn set_state(&mut self, state: u32) {
+        let b = &mut self.text_base.base;
+        let (before, now) = (b.state != 0, state != 0);
+        if before == now {
+            return;
+        }
+        if before {
+            self.expanded_height = b.h;
+        }
+        b.h = if now { self.expanded_height } else { HEADER_HEIGHT };
+        b.state = now as u32;
+        b.mark_dirty();
+        crate::mark_needs_layout();
+    }
+
     fn is_interactive(&self) -> bool {
         true
     }
 
     fn handle_click(&mut self, _lx: i32, ly: i32, _button: u32) -> EventResponse {
         if ly < HEADER_HEIGHT as i32 {
-            let expanded = self.text_base.base.state != 0;
-            if expanded {
-                // Collapsing: save current height, shrink to header only
-                self.expanded_height = self.text_base.base.h;
-                self.text_base.base.h = HEADER_HEIGHT;
-                self.text_base.base.state = 0;
-            } else {
-                // Expanding: restore saved height
-                self.text_base.base.h = self.expanded_height;
-                self.text_base.base.state = 1;
-            }
-            self.text_base.base.mark_dirty();
-            crate::mark_needs_layout();
+            self.set_state((self.text_base.base.state == 0) as u32);
             EventResponse::CHANGED
         } else {
             EventResponse::IGNORED
