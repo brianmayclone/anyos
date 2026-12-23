@@ -960,6 +960,11 @@ impl Desktop {
                 }
                 if let Some(idx) = self.windows.iter().position(|w| w.id == modal_id) {
                     self.windows[idx].modal_owner = owner_id;
+                    // The key of the slot belongs to program windows.
+                    if owner_id != 0 && self.windows[idx].shortcut_slot != 0 {
+                        self.release_fkey_slot(modal_id);
+                        self.render_titlebar(modal_id);
+                    }
                     // The dialog moves directly above its owner.
                     self.raise_with_dialogs(modal_id);
                     self.ensure_top_layers();

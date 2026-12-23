@@ -896,6 +896,7 @@ impl Desktop {
                 .iter()
                 .find(|w| {
                     w.id != win_id && w.shortcut_slot == 0 && !w.is_borderless() && w.owner_tid != 0
+                        && w.modal_owner == 0
                 })
                 .map(|w| w.id);
             if let Some(cand_id) = candidate {
