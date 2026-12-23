@@ -253,3 +253,14 @@ NTAPI void RtlGetUnloadEventTraceEx(u32 **size, u32 **count, void **trace) {
     static void *first = events;
     *size = &event_size, *count = &event_count, *trace = &first;
 }
+// No kernel debugger listens. Windows then drops the text, too.
+NTAPI u32 DbgPrintEx(u32 component, u32 level, const char *format, ...) {
+    (void)component, (void)level, (void)format;
+    return 0;
+}
+NTAPI u32 DbgPrompt(const char *prompt, char *answer, u32 size) {
+    (void)prompt;
+    if (answer && size) *answer = 0;
+    return 0; // characters read
+}
+NTAPI void DbgBreakPoint(void) { __debugbreak(); }

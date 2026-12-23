@@ -102,6 +102,20 @@ QueryServiceObjectSecurity(Handle h, u32 info, void *out, u32 cap, u32 *need) {
     void *data = HeapAlloc(heap, 0, MAX_CONFIG);
     u32 size, allowed, err = data ? read_descriptor(key, data, &size, &allowed) : 8;
     RegCloseKey(key);
+    // Without a list of its own a service has the one that Windows gives:
+    // SYSTEM, administrators, and interactive and service logons that may query.
+    static const u32 usual[] = {
+        0x80040001, 0, 0, 0, 20, 0x005c0002, 4,
+        0x00140000, 0x000201fd, 0x00000101, 0x05000000, 18,
+        0x00180000, 0x000f01ff, 0x00000201, 0x05000000, 32, 544,
+        0x00140000, 0x0002018d, 0x00000101, 0x05000000, 4,
+        0x00140000, 0x0002018d, 0x00000101, 0x05000000, 6};
+    _Static_assert(sizeof usual == 20 + 0x5c, "size of the list");
+    if (err == 2) {
+        size = sizeof usual;
+        __builtin_memcpy(data, usual, size);
+        err = 0;
+    }
     if (!err) {
         *need = size;
         if (cap < size)
@@ -113,8 +127,7 @@ QueryServiceObjectSecurity(Handle h, u32 info, void *out, u32 cap, u32 *need) {
     }
     if (data)
         HeapFree(heap, 0, data);
-    // No serialized descriptor is available for implicit machine policy.
-    return err ? fail(err == 2 ? UNSUPPORTED : err) : 1;
+    return err ? fail(err) : 1;
 }
 
 long __stdcall RegDeleteValueW(Handle, const u16 *);

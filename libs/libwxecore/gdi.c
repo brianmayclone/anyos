@@ -538,6 +538,26 @@ EXPORT int UpdateLayeredWindow(Handle window, Handle screen, const int *place, c
   if (!ok) SetLastError(31);
   return ok;
 }
+typedef struct {
+  unsigned size;
+  Handle screen;
+  const int *place, *extent;
+  Handle source;
+  const int *origin;
+  Color key;
+  const unsigned char *blend;
+  unsigned flags;
+  const Rect *dirty;
+} LayerUpdate;
+_Static_assert(sizeof(LayerUpdate) == 80, "UPDATELAYEREDWINDOWINFO");
+// The changed part is a hint. The whole picture is always at hand.
+EXPORT int UpdateLayeredWindowIndirect(Handle window, const LayerUpdate *u) {
+  if (!u || u->size != sizeof *u) {
+    SetLastError(87);
+    return 0;
+  }
+  return UpdateLayeredWindow(window, u->screen, u->place, u->extent, u->source, u->origin, u->key, u->blend, u->flags);
+}
 #endif
 void wxe_repaint_layer(Handle id) {
   Surface *slot = find_surface(id);

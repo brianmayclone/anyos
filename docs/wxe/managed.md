@@ -76,11 +76,18 @@ registration of its classes. A program for .NET Framework then starts in the
 installed runtime. Without one, the Mono host above is used.
 
 The 64-bit C# compiler of that runtime writes programs, including the
-resources that it hands to `cvtres.exe`. A 32-bit console program made with it
-runs completely: P/Invoke, exceptions, tasks, regular expressions, files and
-garbage collection. The same program does not start as a 64-bit process yet.
-WPF, Windows Forms and native images made by `ngen` have not been checked with
-this runtime.
+resources that it hands to `cvtres.exe`. Console programs made with it run as
+32-bit and 64-bit processes: P/Invoke, exceptions, tasks, regular expressions,
+files and garbage collection. 64-bit programs also abort computing threads,
+unload application domains and calculate with `decimal`. HTTPS works through
+`HttpWebRequest`, `WebClient` and `HttpClient`, and refuses servers with a
+wrong name, an expired or an unknown certificate.
+
+64-bit WPF programs open windows, react to clicks and may draw their own title
+bar with `WindowChrome`. 32-bit programs have no TLS through SSPI yet. Windows
+Forms and native images made by `ngen` have not been checked.
+
+These results come from own test programs in a virtual machine.
 
 A runtime maps its assemblies with `SEC_IMAGE`. Such views are read-only here
 and cannot run native code.

@@ -36,6 +36,20 @@ static int test_service_security(uintptr_t sc, const uint16_t *name, uintptr_t o
     };
     unsigned bytes, status[7], copy[sizeof sd / 4];
     uintptr_t all = OpenServiceW(sc, name, 0xf01ff);
+    // Without a list of its own a service reports the one of Windows. The list
+    // can be written back through the calls that serve every kind of object.
+    unsigned (__stdcall *get_info)(uintptr_t, unsigned, unsigned, void **, void **, void **, void **, void **) =
+        GetProcAddress(module, "GetSecurityInfo");
+    unsigned (__stdcall *set_info)(uintptr_t, unsigned, unsigned, const void *, const void *, const void *, const void *) =
+        GetProcAddress(module, "SetSecurityInfo");
+    unsigned short *list = NULL;
+    void *held = NULL;
+    // 32-bit programs have no SetSecurityInfo for services yet.
+    if (sizeof(void *) == 8 && (!all || !get_info || !set_info || get_info(all, 2, 4, NULL, NULL, (void **)&list, NULL, &held) || !held ||
+        !list || list[1] != 92 || list[2] != 4 || set_info(all, 2, 1, sd, NULL, NULL, NULL) != 50 ||
+        set_info(0, 2, 4, NULL, NULL, list, NULL) != 6 || set_info(all, 2, 4, NULL, NULL, list, NULL) ||
+        query(all, 4, copy, 0, &bytes) || bytes != 112))
+        return 566;
     if (!all || !set || !query || !change || !config || set(all, 8, sd) || GetLastError() != 50 ||
         !set(all, 4, sd) || !QueryServiceStatus(old, status) || OpenServiceW(sc, name, 4) ||
         GetLastError() != 5 || query(old, 4, NULL, 0, &bytes) || GetLastError() != 5 ||

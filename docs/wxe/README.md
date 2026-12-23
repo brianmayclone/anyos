@@ -48,11 +48,10 @@ the client reported **100%** progress. A worker still exited unexpectedly. Word 
 separate runs. Neither has opened an editor.
 
 [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570)
-opens its bootstrapper and requests .NET Framework 4.7.2 or later.
-In a separate WXE run, the official .NET Framework 4.8 installer extracted
-its files, loaded localized resources and [selected the x64 packages](https://github.com/brianmayclone/anyos/issues/694).
-The [AnyCPU test](managed.md) runs with a separate Mono installation.
-Installing the framework and launching the IDE remain open. For a tested
+needs .NET Framework, whose original setup [installs in WXE](managed.md). The
+bootstrapper then downloads and starts the Visual Studio Installer, which loads
+the product catalog. Installing the workloads and launching the IDE remain
+open. For a tested
 editor, see [Visual Studio Code in the App Store](../lxe/vendor-desktops.md).
 
 ## Windows Installer packages
