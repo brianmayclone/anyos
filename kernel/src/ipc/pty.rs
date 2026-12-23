@@ -69,6 +69,10 @@ struct Pty {
     signals: bool,
     /// Signals typed since they were last sent, a bit for each number.
     typed_signals: u32,
+    /// Ctrl+D on an empty line: the next read ends once.
+    eof: bool,
+    /// The terminal has closed its side. Reads end after what is left.
+    closed: bool,
     dynamic: Option<multiplexer::State>,
 }
 
@@ -100,6 +104,7 @@ pub fn create(input_pipe: u32, output_pipe: u32) -> u32 {
     if input_pipe == 0 || output_pipe == 0 {
         return 0;
     }
+    remove_unused();
     let id = NEXT_PTY_ID.fetch_add(1, Ordering::Relaxed);
     PTYS.lock().push(Pty {
         id,
@@ -113,9 +118,46 @@ pub fn create(input_pipe: u32, output_pipe: u32) -> u32 {
         foreground: 0,
         signals: false,
         typed_signals: 0,
+        eof: false,
+        closed: false,
         dynamic: None,
     });
     id
+}
+
+/// Terminals whose window side is closed go once no program has them.
+fn remove_unused() {
+    // Asking the scheduler takes its lock, so not under PTYS.
+    let closed: Vec<u32> = PTYS.lock().iter().filter(|pty| pty.closed).map(|pty| pty.id).collect();
+    for id in closed {
+        if !crate::task::scheduler::pty_in_use(id) {
+            destroy(id);
+        }
+    }
+}
+
+/// The named pipe with the input of a terminal was closed.
+pub fn input_closed(input_pipe: u32) {
+    if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.input_pipe == input_pipe && input_pipe != 0) {
+        pty.closed = true;
+    }
+}
+
+/// What was typed for programs that have ended without reading it. The
+/// terminal gets it back for its command line.
+pub fn take_unread(input_pipe: u32, buf: &mut [u8]) -> u32 {
+    let find = |pty: &Pty| {
+        input_pipe != 0 && pty.input_pipe == input_pipe && !(pty.read_buf.is_empty() && pty.line_buf.is_empty())
+    };
+    let Some(id) = PTYS.lock().iter().find(|pty| find(pty)).map(|pty| pty.id) else { return 0 };
+    if crate::task::scheduler::pty_in_use(id) {
+        return 0;
+    }
+    let mut ptys = PTYS.lock();
+    let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) else { return 0 };
+    let line = core::mem::take(&mut pty.line_buf);
+    pty.read_buf.extend(line);
+    pty.copy_ready(buf)
 }
 
 pub fn foreground(id: u32) -> u32 {
@@ -242,17 +284,19 @@ pub fn read_slave(id: u32, buf: &mut [u8], blocking: bool) -> u32 {
     }
 
     loop {
-        let (n, typed) = {
+        let (n, ended, typed) = {
             let mut ptys = PTYS.lock();
             let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) else {
                 return 0;
             };
             pty.pump_master_input();
-            (pty.copy_ready(buf), pty.take_typed())
+            let n = pty.copy_ready(buf);
+            let ended = n == 0 && (pty.closed || core::mem::take(&mut pty.eof));
+            (n, ended, pty.take_typed())
         };
         typed.send();
 
-        if n != 0 {
+        if n != 0 || ended {
             return n;
         }
         if !blocking || crate::task::scheduler::user_retirement_requested() {
@@ -280,6 +324,12 @@ pub fn bytes_available(id: u32) -> u32 {
     };
     typed.send();
     n
+}
+
+/// Whether a read returns at once, also because the input has ended.
+pub fn readable(id: u32) -> bool {
+    bytes_available(id) != 0
+        || PTYS.lock().iter().find(|pty| pty.id == id).map_or(true, |pty| pty.eof || pty.closed)
 }
 
 pub fn write_slave(id: u32, data: &[u8]) -> u32 {
@@ -347,6 +397,14 @@ impl Pty {
 
         if (self.termios.lflag & ICANON) != 0 {
             match byte {
+                // Native programs get the key, as with Ctrl+C.
+                byte if self.signals && byte != 0 && byte == self.termios.cc[4] => {
+                    if self.line_buf.is_empty() {
+                        self.eof = true;
+                    } else {
+                        self.read_buf.extend(self.line_buf.drain(..));
+                    }
+                }
                 0x08 | 0x7f => {
                     if self.line_buf.pop().is_some() && (self.termios.lflag & ECHO) != 0 {
                         self.echo(b"\x08 \x08");

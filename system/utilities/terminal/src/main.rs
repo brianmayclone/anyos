@@ -444,6 +444,11 @@ struct ForegroundProcess {
     command: String,
 }
 
+/// Tells the program with this input how much room it has.
+fn fit(stdin_pipe: u32, buf: &TerminalBuffer) {
+    ipc::pty_set_winsize(stdin_pipe, buf.cols.min(1000) as u16, buf.visible_rows.min(1000) as u16);
+}
+
 fn foreground_local_echo_enabled(fp: &ForegroundProcess, buf: &TerminalBuffer) -> bool {
     let cmd = fp.command.trim();
     let shell_like = cmd == "bash"
@@ -2241,6 +2246,9 @@ impl TerminalApp {
                     let new_rows = (rect.h.saturating_sub(TEXT_PAD * 2) / ch) as usize;
                     sess.buf.cols = new_cols.max(1);
                     sess.buf.visible_rows = new_rows.max(1);
+                    if let Some(fp) = &sess.fg_proc {
+                        fit(fp.stdin_pipe, &sess.buf);
+                    }
                     // Clamp scroll_offset so cursor stays visible
                     sess.buf.clamp_scroll();
                 }
@@ -2739,6 +2747,7 @@ impl Shell {
                             job.finished = true;
                         }
                     }
+                    fit(stdin_pipe, buf);
                     // Always return as ForegroundProcess so the event loop
                     // can handle Ctrl+C / Ctrl+Z while waiting for exit.
                     return (
@@ -2936,6 +2945,7 @@ impl Shell {
                         buf.write_str(bg_cmd);
                         buf.write_str(anyos_std::i18n::t("\nType 'help' for available commands.\n"));
                     } else {
+                        fit(stdin_pipe, buf);
                         // If there's input redirection, write file contents to stdin pipe
                         if let Some(ref data) = input_data {
                             ipc::pipe_write(stdin_pipe, data.as_bytes());
@@ -5081,7 +5091,7 @@ fn type_ahead(sess: &mut Session, input: &[u8]) {
     let Ok(text) = core::str::from_utf8(input) else { return };
     for c in text.chars() {
         let key = match c {
-            '\n' => KEY_ENTER,
+            '\r' | '\n' => KEY_ENTER,
             '\x7f' => KEY_BACKSPACE,
             // Cursor keys and mouse reports were meant for the program.
             c if c.is_control() => return,
@@ -5468,7 +5478,10 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                 let local_echo = foreground_local_echo_enabled(fp, &sess.buf);
                 match key_code {
                     KEY_ENTER => {
-                        ipc::pipe_write(kbd_target, b"\n");
+                        // The line discipline turns this into a line end
+                        // unless the program reads single keys.
+                        let key: &[u8] = if fp.stdin_pipe != 0 { b"\r" } else { b"\n" };
+                        ipc::pipe_write(kbd_target, key);
                         if local_echo {
                             sess.buf.write_char('\n');
                             sess.dirty = true;

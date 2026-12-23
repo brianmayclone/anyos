@@ -225,6 +225,7 @@ pub fn close(pipe_id: u32) {
         let pipe = pipes.swap_remove(index);
         drop(pipes);
         wake_readers(pipe.readers);
+        crate::ipc::pty::input_closed(pipe_id);
     }
 }
 

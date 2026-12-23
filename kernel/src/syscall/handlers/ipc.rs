@@ -44,7 +44,15 @@ pub fn sys_pipe_read(pipe_id: u32, buf_ptr: u64, len: u32) -> u32 {
             (crate::ipc::pipe::read(pipe_id, &mut large), &large[..])
         }
     };
-    if ret == u32::MAX || ret == 0 {
+    if ret == 0 {
+        // A terminal takes its input out of the pipe at once.
+        let n = crate::ipc::pty::take_unread(pipe_id, &mut inline[..cap.min(PIPE_INLINE)]);
+        if n != 0 && !copy_to_user_bytes(buf_ptr, &inline[..n as usize], cap) {
+            return 0;
+        }
+        return n;
+    }
+    if ret == u32::MAX {
         return ret;
     }
     // Validate the actual output range after releasing the pipe lock.

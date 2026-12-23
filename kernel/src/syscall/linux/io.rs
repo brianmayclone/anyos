@@ -1518,7 +1518,7 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
         }
         crate::fs::fd_table::FdKind::PtySlave { pty_id } => {
             let mut revents = 0;
-            if (events & POLLIN) != 0 && crate::ipc::pty::bytes_available(pty_id) != 0 {
+            if (events & POLLIN) != 0 && crate::ipc::pty::readable(pty_id) {
                 revents |= POLLIN;
             }
             if (events & POLLOUT) != 0 {
