@@ -1006,3 +1006,22 @@ impl PseudoStyles {
         }
     }
 }
+
+impl ComputedStyle {
+    /// Whether a form control still has the border and background of the
+    /// default stylesheet. Only then does it get the look of the browser.
+    pub fn keeps_native_look(&self) -> bool {
+        let sides = [&self.border_top, &self.border_right, &self.border_bottom, &self.border_left];
+        let default_side = |side: &BorderSide| side.color == 0xFF767676 && match side.style {
+            BorderStyleVal::Inset | BorderStyleVal::Outset => side.width == 2,
+            BorderStyleVal::Solid => side.width == 1,
+            _ => false,
+        };
+        self.appearance != AppearanceVal::None
+            && sides.iter().all(|side| default_side(side))
+            && matches!(self.background_color, 0xFFFFFFFF | 0xFFEFEFEF | 0xFF3B3B3B | 0xFF6B6B6B)
+            && matches!(self.background_image, BackgroundImageVal::None)
+            && self.border_radius == 0 && self.border_top_left_radius == 0 && self.border_top_right_radius == 0
+            && self.border_bottom_left_radius == 0 && self.border_bottom_right_radius == 0
+    }
+}

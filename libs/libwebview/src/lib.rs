@@ -737,6 +737,12 @@ impl WebView {
         Self::new_with_views(scroll_view, content_view, w, h)
     }
 
+    /// For embedders without widgets: values and choices of form controls
+    /// become part of the page.
+    pub fn paint_controls(&mut self) {
+        self.renderer.paints_controls = true;
+    }
+
     /// Create a WebView that never creates or touches compositor controls.
     ///
     /// Safe to construct and render off the UI thread (e.g. iframe snapshot
@@ -2619,27 +2625,6 @@ impl WebView {
         None
     }
 
-    pub fn canvas_checkbox_hit(&self, control_id: u32) -> Option<usize> {
-        if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_checkbox_at(mx, doc_y).filter(|&id| self.interactive_target(id));
-        }
-        None
-    }
-
-    pub fn canvas_select_hit(&self, control_id: u32) -> Option<usize> {
-        if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_select_at(mx, doc_y).filter(|&id| self.interactive_target(id));
-        }
-        None
-    }
-
-    pub fn canvas_radio_hit(&self, control_id: u32) -> Option<usize> {
-        if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_radio_at(mx, doc_y).filter(|&id| self.interactive_target(id));
-        }
-        None
-    }
-
     pub fn canvas_range_hit(&self, control_id: u32) -> Option<usize> {
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
             return self.renderer.hit_test_range_at(mx, doc_y).filter(|&id| self.interactive_target(id));
@@ -2665,191 +2650,136 @@ impl WebView {
         out
     }
 
-    pub fn advance_select_for_canvas(&mut self, control_id: u32) -> bool {
-        let Some(node_id) = self.canvas_select_hit(control_id) else {
+    /// Keep what the markup said, for resetting the form.
+    fn remember_default(dom: &mut dom::Dom, node: usize, name: &str) {
+        let default = alloc::format!("data-webview-default-{name}");
+        if dom.attr(node, &default).is_none() {
+            let value = if dom.attr(node, name).is_some() { "1" } else { "0" };
+            dom.set_attr(node, &default, value);
+        }
+    }
+
+    fn set_flag(dom: &mut dom::Dom, node: usize, name: &str, on: bool) {
+        Self::remember_default(dom, node, name);
+        if on {
+            dom.set_attr(node, name, "");
+        } else {
+            dom.remove_attr(node, name);
+        }
+    }
+
+    /// Select the entry of a list that a user picked. Group labels count as
+    /// entries but cannot be chosen.
+    fn choose_option(&mut self, select: usize, entry: usize) -> bool {
+        let Some(dom) = self.dom_val.as_mut() else { return false };
+        let mut entries = Vec::new();
+        for &child in &dom.get(select).children {
+            match dom.tag(child) {
+                Some(dom::Tag::Option) => entries.push(Some(child)),
+                Some(dom::Tag::Optgroup) => {
+                    entries.push(None);
+                    entries.extend(dom.get(child).children.iter().copied()
+                        .filter(|&id| dom.tag(id) == Some(dom::Tag::Option)).map(Some));
+                }
+                _ => {}
+            }
+        }
+        let Some(Some(chosen)) = entries.get(entry).copied() else { return false };
+        if dom.attr(chosen, "disabled").is_some() {
             return false;
-        };
-        {
-            let Some(dom) = self.dom_val.as_mut() else {
-                return false;
-            };
-            let option_nodes = Self::select_option_nodes(dom, node_id);
-            if option_nodes.is_empty() {
-                return false;
-            }
-
-            let mut enabled_nodes = Vec::new();
-            let mut selected_enabled_idx = None;
-            for option_id in option_nodes.iter().copied() {
-                if let dom::NodeType::Element { ref mut attrs, .. } =
-                    dom.get_mut(option_id).node_type
-                {
-                    if attrs
-                        .iter()
-                        .all(|a| a.name != "data-webview-default-selected")
-                    {
-                        attrs.push(dom::Attr {
-                            name: String::from("data-webview-default-selected"),
-                            value: if attrs.iter().any(|a| a.name == "selected") {
-                                String::from("1")
-                            } else {
-                                String::from("0")
-                            },
-                        });
-                    }
-                }
-                if dom.attr(option_id, "disabled").is_some() {
-                    continue;
-                }
-                if dom.attr(option_id, "selected").is_some() {
-                    selected_enabled_idx = Some(enabled_nodes.len());
-                }
-                enabled_nodes.push(option_id);
-            }
-            if enabled_nodes.is_empty() {
-                return false;
-            }
-
-            let next_idx = selected_enabled_idx
-                .map(|idx| (idx + 1) % enabled_nodes.len())
-                .unwrap_or(0);
-            let next_node = enabled_nodes[next_idx];
-
-            for option_id in option_nodes {
-                if let dom::NodeType::Element { ref mut attrs, .. } =
-                    dom.get_mut(option_id).node_type
-                {
-                    if option_id == next_node {
-                        if attrs.iter().all(|a| a.name != "selected") {
-                            attrs.push(dom::Attr {
-                                name: String::from("selected"),
-                                value: String::new(),
-                            });
-                        }
-                    } else if let Some(pos) = attrs.iter().position(|a| a.name == "selected") {
-                        attrs.remove(pos);
-                    }
-                }
+        }
+        if dom.attr(select, "multiple").is_some() {
+            let on = dom.attr(chosen, "selected").is_none();
+            Self::set_flag(dom, chosen, "selected", on);
+        } else {
+            for option in entries.into_iter().flatten() {
+                Self::set_flag(dom, option, "selected", option == chosen);
             }
         }
         self.relayout();
         true
     }
 
-    pub fn toggle_checkbox_for_canvas(&mut self, control_id: u32) -> bool {
-        let Some(node_id) = self.canvas_checkbox_hit(control_id) else {
-            return false;
-        };
-        {
-            let Some(dom) = self.dom_val.as_mut() else {
-                return false;
-            };
-            if let dom::NodeType::Element { ref mut attrs, .. } = dom.get_mut(node_id).node_type {
-                if attrs
-                    .iter()
-                    .all(|a| a.name != "data-webview-default-checked")
-                {
-                    attrs.push(dom::Attr {
-                        name: String::from("data-webview-default-checked"),
-                        value: if attrs.iter().any(|a| a.name == "checked") {
-                            String::from("1")
-                        } else {
-                            String::from("0")
-                        },
-                    });
-                }
-                if let Some(pos) = attrs.iter().position(|a| a.name == "checked") {
-                    attrs.remove(pos);
-                } else {
-                    attrs.push(dom::Attr {
-                        name: String::from("checked"),
-                        value: String::new(),
-                    });
-                }
-            }
-        }
-        self.relayout();
-        true
+    fn is_choice(dom: &dom::Dom, node: usize) -> bool {
+        dom.tag(node) == Some(dom::Tag::Input) && dom.attr(node, "type")
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("checkbox") || kind.eq_ignore_ascii_case("radio"))
     }
 
-    pub fn toggle_radio_for_canvas(&mut self, control_id: u32) -> bool {
-        let Some(node_id) = self.canvas_radio_hit(control_id) else {
-            return false;
-        };
-        {
-            let Some(dom) = self.dom_val.as_mut() else {
-                return false;
-            };
-
-            let radio_name = String::from(dom.attr(node_id, "name").unwrap_or(""));
-            let form_node = Self::find_form_for_node_in_dom(dom, node_id);
-
-            for other_id in 0..dom.nodes.len() {
-                if dom.tag(other_id) != Some(dom::Tag::Input) || other_id == node_id {
-                    continue;
-                }
-                if !dom
-                    .attr(other_id, "type")
-                    .map(|t| t.eq_ignore_ascii_case("radio"))
-                    .unwrap_or(false)
-                {
-                    continue;
-                }
-                let other_name = dom.attr(other_id, "name").unwrap_or("");
-                if other_name != radio_name {
-                    continue;
-                }
-                let same_form = { Self::find_form_for_node_in_dom(dom, other_id) == form_node };
-                if !same_form {
-                    continue;
-                }
-                if let dom::NodeType::Element { ref mut attrs, .. } =
-                    dom.get_mut(other_id).node_type
-                {
-                    if attrs
-                        .iter()
-                        .all(|a| a.name != "data-webview-default-checked")
-                    {
-                        attrs.push(dom::Attr {
-                            name: String::from("data-webview-default-checked"),
-                            value: if attrs.iter().any(|a| a.name == "checked") {
-                                String::from("1")
-                            } else {
-                                String::from("0")
-                            },
-                        });
+    /// The check box or radio button that a click on `node` reaches, directly
+    /// or through its label.
+    fn choice_for(&self, mut node: usize) -> Option<usize> {
+        use dom::Tag;
+        let dom = self.dom_val.as_ref()?;
+        loop {
+            match dom.tag(node) {
+                Some(Tag::Input) => return Self::is_choice(dom, node).then_some(node),
+                Some(Tag::A | Tag::Button | Tag::Select | Tag::Textarea) => return None,
+                Some(Tag::Label) => break,
+                _ => node = dom.get(node).parent?,
+            }
+        }
+        let control = match dom.attr(node, "for") {
+            Some(id) => self.find_node_by_id(id)?,
+            None => {
+                let mut stack = dom.get(node).children.clone();
+                stack.reverse();
+                loop {
+                    let next = stack.pop()?;
+                    if matches!(dom.tag(next), Some(Tag::Input | Tag::Button | Tag::Select | Tag::Textarea)) {
+                        break next;
                     }
-                    if let Some(pos) = attrs.iter().position(|a| a.name == "checked") {
-                        attrs.remove(pos);
-                    }
+                    stack.extend(dom.get(next).children.iter().rev());
                 }
             }
+        };
+        Self::is_choice(dom, control).then_some(control)
+    }
 
-            if let dom::NodeType::Element { ref mut attrs, .. } = dom.get_mut(node_id).node_type {
-                if attrs
-                    .iter()
-                    .all(|a| a.name != "data-webview-default-checked")
+    /// Click a check box or radio button. It changes before the page hears
+    /// of the click and changes back if the page cancels it (HTML 4.10.5.4).
+    fn activate_choice(&mut self, node: usize, data: &js::EventData) {
+        let Some(dom) = self.dom_val.as_mut() else { return };
+        if dom.attr(node, "disabled").is_some() {
+            return;
+        }
+        let radio = dom.attr(node, "type").is_some_and(|kind| kind.eq_ignore_ascii_case("radio"));
+        let was_checked = dom.attr(node, "checked").is_some();
+        let mut before = None;
+        if radio {
+            let name = dom.attr(node, "name").filter(|name| !name.is_empty()).map(String::from);
+            let form = Self::find_form_for_node_in_dom(dom, node);
+            for other in 0..dom.nodes.len() {
+                if other != node && name.is_some() && Self::is_choice(dom, other)
+                    && dom.attr(other, "checked").is_some() && dom.attr(other, "name") == name.as_deref()
+                    && dom.attr(other, "type").is_some_and(|kind| kind.eq_ignore_ascii_case("radio"))
+                    && Self::find_form_for_node_in_dom(dom, other) == form
                 {
-                    attrs.push(dom::Attr {
-                        name: String::from("data-webview-default-checked"),
-                        value: if attrs.iter().any(|a| a.name == "checked") {
-                            String::from("1")
-                        } else {
-                            String::from("0")
-                        },
-                    });
-                }
-                if attrs.iter().all(|a| a.name != "checked") {
-                    attrs.push(dom::Attr {
-                        name: String::from("checked"),
-                        value: String::new(),
-                    });
+                    Self::set_flag(dom, other, "checked", false);
+                    before = Some(other);
                 }
             }
         }
-
+        let checked = radio || !was_checked;
+        Self::set_flag(dom, node, "checked", checked);
         self.relayout();
-        true
+        let allowed = self.dispatch_dom_event_and_apply(node, "click", data);
+        if checked == was_checked {
+            return;
+        }
+        if allowed {
+            self.announce_change(node);
+        } else if let Some(dom) = self.dom_val.as_mut() {
+            Self::set_flag(dom, node, "checked", was_checked);
+            if let Some(other) = before {
+                Self::set_flag(dom, other, "checked", true);
+            }
+            self.relayout();
+        }
+    }
+
+    fn announce_change(&mut self, node: usize) {
+        self.dispatch_dom_event_and_apply(node, "input", &js::EventData::None);
+        self.dispatch_dom_event_and_apply(node, "change", &js::EventData::None);
     }
 
     pub fn set_range_for_canvas(&mut self, control_id: u32) -> bool {
@@ -2913,6 +2843,7 @@ impl WebView {
             }
         }
         self.relayout();
+        self.announce_change(node_id);
         true
     }
 
@@ -3429,9 +3360,19 @@ impl WebView {
         if modal.is_some() && !self.interactive_target(id) {
             return false;
         }
+        let data = Self::mouse_data(x, y, scroll, false);
+        let choice = self.choice_for(id);
+        if choice == Some(id) {
+            self.activate_choice(id, &data);
+            return false;
+        }
         self.set_video_click_activation(true);
-        let allowed = self.dispatch_dom_event_and_apply(id, "click", &Self::mouse_data(x, y, scroll, false));
+        let allowed = self.dispatch_dom_event_and_apply(id, "click", &data);
         self.set_video_click_activation(false);
+        if let Some(choice) = choice.filter(|_| allowed) {
+            self.activate_choice(choice, &data);
+            return false;
+        }
         if allowed && self.toggle_details(id) {
             return false;
         }
@@ -3710,6 +3651,12 @@ impl WebView {
         let printable = core::mem::take(char_code);
         let event = if down { "keydown" } else { "keyup" };
         let allowed = self.dispatch_dom_event_and_apply(target, event, &data);
+        // The space bar clicks when it is released.
+        if !down && allowed && matches!(&data, js::EventData::Keyboard { key_code: 32, .. })
+            && self.dom_val.as_ref().is_some_and(|dom| Self::is_choice(dom, target))
+        {
+            self.activate_choice(target, &Self::mouse_data(0, 0, 0, false));
+        }
         if down && allowed && printable != 0 {
             if let js::EventData::Keyboard { char_code, which, key_code, .. } = &mut data {
                 *char_code = printable;
@@ -3732,6 +3679,23 @@ impl WebView {
             ControlInput::Blur => {
                 self.finish_edit(node);
                 self.dispatch_dom_event_and_apply(node, "blur", &js::EventData::MoveFocus { to: false });
+            }
+            ControlInput::Text if kind == FormFieldKind::Select => {
+                let entry = ui::Control::from_id(control_id).get_state() as usize;
+                if self.choose_option(node, entry) {
+                    self.announce_change(node);
+                }
+            }
+            ControlInput::Text if matches!(kind, FormFieldKind::Range | FormFieldKind::Color) => {
+                // The widget also reports the release, with the same value.
+                let Some(mut dom) = self.dom_val.take() else { return };
+                let before = dom.attr(node, "value").map(String::from);
+                self.sync_native_form_controls_into_dom(&mut dom);
+                let changed = dom.attr(node, "value") != before.as_deref();
+                self.dom_val = Some(dom);
+                if changed {
+                    self.announce_change(node);
+                }
             }
             ControlInput::Text => {
                 self.edited_node = Some(node);
@@ -8450,7 +8414,7 @@ mod tests {
         for id in ["plain", "custom", "rounded", "solid"] {
             let bx = find_layout_box_by_node(root, find_node_by_id(dom, id)).unwrap();
             assert!(matches!(bx.form_field, Some(FormFieldKind::TextInput)));
-            assert_eq!(bx.styled_search_input(), id != "plain", "{id}");
+            assert_eq!(bx.native_look, id == "plain", "{id}");
         }
     }
 
@@ -8767,6 +8731,27 @@ blockquote, figure { margin: 1em 40px; }
 hr { margin: 0.5em auto; border: 1px inset gray; }
 strong, b { font-weight: bold; }
 em, i, cite, dfn, var, address { font-style: italic; }
+input, select, button, textarea {
+  margin: 0; font: 13.3333px sans-serif; letter-spacing: normal; word-spacing: normal; text-transform: none;
+  text-indent: 0; text-align: start; color: FieldText; background-color: Field; border: 2px inset #767676;
+}
+input, textarea { padding: 1px 2px; }
+textarea { padding: 2px; font-family: monospace; white-space: pre-wrap; border: 1px solid #767676; }
+select { box-sizing: border-box; border: 1px solid #767676; white-space: pre; }
+input[type=search i], input[type=checkbox i], input[type=radio i], input[type=color i] { box-sizing: border-box; }
+button, input[type=submit i], input[type=reset i], input[type=button i], input[type=image i], input[type=color i] {
+  box-sizing: border-box; text-align: center; color: ButtonText; background-color: ButtonFace;
+  border: 2px outset #767676; padding: 1px 6px;
+}
+input[type=color i] { padding: 1px 2px; border: 1px solid #767676; width: 50px; height: 27px; }
+input[type=checkbox i], input[type=radio i], input[type=range i], input[type=image i], input[type=file i] {
+  padding: 0; border: 0; background-color: transparent;
+}
+input[type=checkbox i] { margin: 3px 3px 3px 4px; }
+input[type=radio i] { margin: 3px 3px 0 5px; }
+input[type=range i] { margin: 2px; }
+input:disabled, select:disabled, textarea:disabled, button:disabled { color: #10101080; }
+progress, meter { box-sizing: border-box; vertical-align: -0.2em; }
 marquee { display: inline-block; overflow: hidden; white-space: nowrap; }
 ";
 

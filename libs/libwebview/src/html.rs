@@ -825,6 +825,54 @@ fn pop_to(dom: &Dom, stack: &mut Vec<NodeId>, tag: Tag) {
     }
 }
 
+/// Close the elements whose end tag may be left out before a start tag
+/// (HTML spec §13.2.6.4.7).
+fn close_implied(dom: &Dom, stack: &mut Vec<NodeId>, tag: Tag) {
+    use Tag::{Button, Dd, Dt, Hr, Li, Optgroup, H1, H2, H3, H4, H5, H6};
+    let top = |stack: &[NodeId]| stack.last().and_then(|&id| node_tag(dom, id));
+    match tag {
+        Li | Dd | Dt => {
+            // Another list in between keeps the outer item open.
+            for index in (0..stack.len()).rev() {
+                let Some(open) = node_tag(dom, stack[index]) else { continue };
+                if open == Li && tag == Li || matches!(open, Dd | Dt) && tag != Li {
+                    stack.truncate(index);
+                    return;
+                }
+                let special = is_button_scope_marker(open)
+                    || matches!(open, Tag::Body | Tag::Select | Tag::Tr | Tag::Tbody | Tag::Thead | Tag::Tfoot)
+                    || closes_p(open) && !matches!(open, Tag::Address | Tag::Div | Tag::P);
+                if special {
+                    return;
+                }
+            }
+        }
+        Tag::Option | Optgroup | Hr => {
+            if top(stack) == Some(Tag::Option) {
+                stack.pop();
+            }
+            if tag != Tag::Option && top(stack) == Some(Optgroup) {
+                stack.pop();
+            }
+        }
+        H1 | H2 | H3 | H4 | H5 | H6 => {
+            if matches!(top(stack), Some(H1 | H2 | H3 | H4 | H5 | H6)) {
+                stack.pop();
+            }
+        }
+        Button => {
+            for index in (0..stack.len()).rev() {
+                match node_tag(dom, stack[index]) {
+                    Some(Button) => return stack.truncate(index),
+                    Some(open) if is_button_scope_marker(open) => return,
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Close the parts of a table that end where a new one starts, and create
 /// the row and row group an author may leave out (HTML spec §13.2.6.4.9-15).
 fn open_table_part(dom: &mut Dom, stack: &mut Vec<NodeId>, tag: Tag) {
@@ -1201,57 +1249,7 @@ pub fn parse(html: &str) -> Dom {
                     pop_to(&dom, &mut stack, Tag::P);
                 }
 
-                // Auto-close <li> when another <li> opens
-                if tag == Tag::Li {
-                    if let Some(&top) = stack.last() {
-                        if node_tag(&dom, top) == Some(Tag::Li) {
-                            stack.pop();
-                        }
-                    }
-                }
-
-                // Auto-close <dd>/<dt> when another <dd> or <dt> opens
-                // (HTML spec §13.2.6.4.7: "dd"/"dt" close open dd/dt in scope)
-                if tag == Tag::Dd || tag == Tag::Dt {
-                    // Walk the stack to find an open dd/dt (stop at scope markers)
-                    let mut close_idx = None;
-                    for (si, &sid) in stack.iter().enumerate().rev() {
-                        if let Some(t) = node_tag(&dom, sid) {
-                            if t == Tag::Dd || t == Tag::Dt {
-                                close_idx = Some(si);
-                                break;
-                            }
-                            // Scope markers that stop the search (HTML spec §13.2.4.2)
-                            if matches!(
-                                t,
-                                Tag::Html
-                                    | Tag::Table
-                                    | Tag::Template
-                                    | Tag::Caption
-                                    | Tag::Td
-                                    | Tag::Th
-                                    | Tag::Object
-                            ) {
-                                break;
-                            }
-                        }
-                    }
-                    if let Some(idx) = close_idx {
-                        stack.truncate(idx);
-                    }
-                }
-
-                // Auto-close <dd>/<dt> when <div> opens inside <dl>
-                // (HTML spec allows <div> to wrap <dt>/<dd> pairs in <dl>)
-                if tag == Tag::Div && stack_has(&dom, &stack, Tag::Dl) {
-                    if let Some(&top) = stack.last() {
-                        let top_tag = node_tag(&dom, top);
-                        if top_tag == Some(Tag::Dd) || top_tag == Some(Tag::Dt) {
-                            stack.pop();
-                        }
-                    }
-                }
-
+                close_implied(&dom, &mut stack, tag);
                 open_table_part(&mut dom, &mut stack, tag);
 
                 // Determine parent
@@ -1446,14 +1444,7 @@ fn parse_fragment_inner(html: &str, context: Tag, mut comments: Option<&mut allo
                     pop_to(&dom, &mut stack, Tag::P);
                 }
 
-                // Auto-close <li>/<td>/<th>/<tr> as in full parser.
-                if tag == Tag::Li {
-                    if let Some(&top) = stack.last() {
-                        if node_tag(&dom, top) == Some(Tag::Li) {
-                            stack.pop();
-                        }
-                    }
-                }
+                close_implied(&dom, &mut stack, tag);
                 open_table_part(&mut dom, &mut stack, tag);
 
                 let parent = stack.last().copied().unwrap_or(root);

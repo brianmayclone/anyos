@@ -72,7 +72,7 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
             s.justify_content = JustifyContent::Center;
             s.box_sizing = BoxSizing::BorderBox;
         }
-        Tag::Input | Tag::Select | Tag::Textarea => {
+        Tag::Input | Tag::Select | Tag::Textarea | Tag::Progress | Tag::Meter => {
             s.display = Display::InlineBlock;
         }
         Tag::Table => {

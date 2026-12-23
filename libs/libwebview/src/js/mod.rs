@@ -483,20 +483,6 @@ fn dom_property_hook(data: *mut u8, key: &str, value: &JsValue) {
                 value: value.to_js_string(),
             });
         }
-        "checked" | "disabled" => {
-            if value.to_boolean() {
-                mutations.push(DomMutation::SetAttribute {
-                    node_id,
-                    name: String::from(key),
-                    value: String::new(),
-                });
-            } else {
-                mutations.push(DomMutation::RemoveAttribute {
-                    node_id,
-                    name: String::from(key),
-                });
-            }
-        }
         "scrollTop" => {
             if node_id >= 0 {
                 let n = match value {

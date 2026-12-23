@@ -418,12 +418,18 @@ pub(super) fn measure_max_content(
     images: &ImageCache,
     viewport_w: i32,
 ) -> i32 {
+    // Out of flow, so it adds nothing to its parent.
+    if matches!(styles[node_id].position, Position::Absolute | Position::Fixed) {
+        return 0;
+    }
     pseudo.reuse.width(node_id, false, viewport_w, || {
         max_content_width(dom, styles, pseudo, node_id, images, viewport_w)
     })
 }
 
-fn max_content_width(
+/// The width the box itself would like, also for a positioned box that adds
+/// nothing to its parent.
+pub(super) fn max_content_width(
     dom: &Dom,
     styles: &[ComputedStyle],
     pseudo: &PseudoStyles,
@@ -452,10 +458,6 @@ fn max_content_width(
         }
     }
 
-    // Absolute/fixed → 0 (out of flow).
-    if matches!(st.position, Position::Absolute | Position::Fixed) {
-        return 0;
-    }
     if st.display == Display::None {
         return 0;
     }
@@ -567,6 +569,11 @@ fn max_content_width(
             w
         };
         return clamp_intrinsic_outer_width(st, content_w + pad_border, pad_border, viewport_w);
+    }
+
+    if matches!(dom.tag(node_id), Some(Tag::Canvas | Tag::Iframe | Tag::Video)) {
+        let width = dom.attr(node_id, "width").and_then(super::parse_attr_int).unwrap_or(300);
+        return clamp_intrinsic_outer_width(st, width.saturating_add(pad_border), pad_border, viewport_w);
     }
 
     let children = pseudo.children(dom, node_id);

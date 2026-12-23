@@ -62,15 +62,11 @@ impl Renderer {
         y: i32,
         w: i32,
         h: i32,
-        hit_kind: HitKind,
+        hit_kind: Option<HitKind>,
     ) {
-        self.hit_regions.push(HitRegion {
-            x,
-            y,
-            w,
-            h,
-            kind: hit_kind,
-        });
+        if let Some(kind) = hit_kind {
+            self.hit_regions.push(HitRegion { x, y, w, h, kind });
+        }
 
         if let Some(fc) = self.find_control_mut(node_id, kind) {
             if fc.control_id != 0 {
@@ -111,7 +107,7 @@ impl Renderer {
             control_id,
             node_id,
             kind,
-            name: String::new(),
+            items: String::new(),
             seen: true,
             covered: false,
             transparent: false,

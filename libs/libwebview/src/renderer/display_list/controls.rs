@@ -6,39 +6,6 @@ impl DisplayList {
             String::from("Submit")
         };
 
-        // Default web button bg + border if no CSS styling.
-        if !bx.author_text_surface() && bx.border_width == 0 {
-            self.push(
-                x,
-                y,
-                bx.width,
-                bx.height,
-                DrawKind::Rect { color: 0xFFE0E0E0 },
-            );
-            self.push(x, y, bx.width, 1, DrawKind::Rect { color: 0xFF808080 });
-            self.push(
-                x,
-                y + bx.height - 1,
-                bx.width,
-                1,
-                DrawKind::Rect { color: 0xFF808080 },
-            );
-            self.push(
-                x,
-                y + 1,
-                1,
-                (bx.height - 2).max(0),
-                DrawKind::Rect { color: 0xFF808080 },
-            );
-            self.push(
-                x + bx.width - 1,
-                y + 1,
-                1,
-                (bx.height - 2).max(0),
-                DrawKind::Rect { color: 0xFF808080 },
-            );
-        }
-
         // Center text in button.
         let font_size = bx.font_size.max(1) as u16;
         let text_color = self.default_control_fg(bx);
@@ -70,89 +37,47 @@ impl DisplayList {
         self.pop_clip();
     }
 
-    /// Draw a text input / search / password field.
+    /// Draw the value or the placeholder of an editor.
     fn emit_text_input(&mut self, x: i32, y: i32, bx: &LayoutBox) {
-        let bg = self.default_control_bg(bx);
-        let border_color = self.default_control_border(bx);
-        if !bx.author_text_surface() {
-            self.push(x, y, bx.width, bx.height, DrawKind::Rect { color: bg });
-            self.push(
-                x,
-                y,
-                bx.width,
-                1,
-                DrawKind::Rect {
-                    color: border_color,
-                },
-            );
-            self.push(
-                x,
-                y + bx.height - 1,
-                bx.width,
-                1,
-                DrawKind::Rect {
-                    color: border_color,
-                },
-            );
-            self.push(
-                x,
-                y,
-                1,
-                bx.height,
-                DrawKind::Rect {
-                    color: border_color,
-                },
-            );
-            self.push(
-                x + bx.width - 1,
-                y,
-                1,
-                bx.height,
-                DrawKind::Rect {
-                    color: border_color,
-                },
-            );
-        }
         // The editable widget owns its live text. A second copy in the
         // underlying tile shows through transparent fields after editing.
         if !self.headless {
             return;
         }
-        // Show placeholder or value text.
-        let text = if let Some(ref v) = bx.form_value {
-            if !v.is_empty() {
-                Some((v.clone(), if bx.color != 0 { bx.color } else { 0xFF000000 }))
-            } else if let Some(ref ph) = bx.form_placeholder {
-                Some((ph.clone(), 0xFF999999))
-            } else {
-                None
+        let value = bx.form_value.as_deref().filter(|value| !value.is_empty());
+        let color = if value.is_some() { self.default_control_fg(bx) } else { 0xFF757575 };
+        let Some(text) = value.or(bx.form_placeholder.as_deref()).filter(|text| !text.is_empty()) else { return };
+        let password = bx.form_field == Some(FormFieldKind::Password) && value.is_some();
+        let (line, _) = crate::layout::font_metrics(bx.font_size, bx.custom_font_id, bx.bold, bx.italic);
+        let left = x + bx.border_left_width + bx.padding.left;
+        let width = bx.width - (left - x) - bx.border_right_width - bx.padding.right;
+        let top = bx.border_top_width + bx.padding.top;
+        let height = bx.height - top - bx.border_bottom_width - bx.padding.bottom;
+        self.push_clip((left, y, width.max(0), bx.height), [0; 4]);
+        if bx.form_field == Some(FormFieldKind::Textarea) {
+            for (row, part) in text.split('\n').enumerate() {
+                self.control_text(left, y + top + row as i32 * line, width, part, color, bx);
             }
-        } else if let Some(ref ph) = bx.form_placeholder {
-            Some((ph.clone(), 0xFF999999))
+        } else if password {
+            let dots: String = text.chars().map(|_| '\u{2022}').collect();
+            self.control_text(left, y + top + (height - line) / 2, width, &dots, color, bx);
         } else {
-            None
-        };
-        if let Some((txt, color)) = text {
-            let font_size = bx.font_size.max(1) as u16;
-            let font_id = crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic);
-            let tx = x + bx.padding.left.max(4);
-            let ty = y + (bx.height - font_size as i32) / 2;
-            self.push(
-                tx,
-                ty,
-                (bx.width - bx.padding.left.max(4) - bx.padding.right.max(4)).max(0),
-                font_size as i32,
-                DrawKind::Text {
-                    color,
-                    font_id,
-                    font_size,
-                    scale_x_percent: 100,
-                    letter_spacing: 0,
-                    synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
-                    text: txt,
-                },
-            );
+            self.control_text(left, y + top + (height - line) / 2, width, text, color, bx);
         }
+        self.pop_clip();
+    }
+
+    fn control_text(&mut self, x: i32, y: i32, width: i32, text: &str, color: u32, bx: &LayoutBox) {
+        let (line, _) = crate::layout::font_metrics(bx.font_size, bx.custom_font_id, bx.bold, bx.italic);
+        self.push(x, y, width.max(0), line, DrawKind::Text {
+            color,
+            font_id: crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic),
+            font_size: bx.font_size.max(1) as u16,
+            scale_x_percent: 100,
+            letter_spacing: 0,
+            synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
+            text: String::from(text),
+        });
     }
 
     /// Draw a checkbox as a small square box.
@@ -170,12 +95,8 @@ impl DisplayList {
         } else {
             self.default_control_border(bx)
         };
-        self.push(cx, cy, sz, sz, DrawKind::Rect { color: bg });
-        // Border.
-        self.push(cx, cy, sz, 1, DrawKind::Rect { color: border });
-        self.push(cx, cy + sz - 1, sz, 1, DrawKind::Rect { color: border });
-        self.push(cx, cy, 1, sz, DrawKind::Rect { color: border });
-        self.push(cx + sz - 1, cy, 1, sz, DrawKind::Rect { color: border });
+        self.push(cx, cy, sz, sz, DrawKind::RoundedRect { color: bg, radii: [2; 4] });
+        self.push(cx, cy, sz, sz, DrawKind::RoundedBorder { color: border, radii: [2; 4], widths: [1; 4] });
         if bx.form_checked && sz >= 10 {
             let check = 0xFFFFFFFF;
             self.push(cx + 3, cy + sz / 2, 2, 1, DrawKind::Rect { color: check });
@@ -228,24 +149,8 @@ impl DisplayList {
                 radii: [r, r, r, r],
             },
         );
-        // Border ring.
-        let border = self.default_control_border(bx);
-        self.push(cx + 1, cy, sz - 2, 1, DrawKind::Rect { color: border });
-        self.push(
-            cx + 1,
-            cy + sz - 1,
-            sz - 2,
-            1,
-            DrawKind::Rect { color: border },
-        );
-        self.push(cx, cy + 1, 1, sz - 2, DrawKind::Rect { color: border });
-        self.push(
-            cx + sz - 1,
-            cy + 1,
-            1,
-            sz - 2,
-            DrawKind::Rect { color: border },
-        );
+        let border = if bx.form_checked { self.effective_accent_color(bx) } else { self.default_control_border(bx) };
+        self.push(cx, cy, sz, sz, DrawKind::RoundedBorder { color: border, radii: [r; 4], widths: [1; 4] });
         if bx.form_checked && sz >= 8 {
             let inner = (sz / 2).max(4);
             let inset = (sz - inner) / 2;
@@ -263,56 +168,35 @@ impl DisplayList {
         }
     }
 
-    /// Draw a simple single-select dropdown for `appearance: none`.
-    fn emit_select_canvas(&mut self, x: i32, y: i32, bx: &LayoutBox) {
-        let bg = self.default_control_bg(bx);
-        let border = self.default_control_border(bx);
+    /// Draw the chosen option of a list, or the rows of a list box.
+    fn emit_select(&mut self, x: i32, y: i32, bx: &LayoutBox) {
         let fg = self.default_control_fg(bx);
-        self.push(x, y, bx.width, bx.height, DrawKind::Rect { color: bg });
-        self.push(x, y, bx.width, 1, DrawKind::Rect { color: border });
-        self.push(
-            x,
-            y + bx.height - 1,
-            bx.width,
-            1,
-            DrawKind::Rect { color: border },
-        );
-        self.push(x, y, 1, bx.height, DrawKind::Rect { color: border });
-        self.push(
-            x + bx.width - 1,
-            y,
-            1,
-            bx.height,
-            DrawKind::Rect { color: border },
-        );
-
-        if let Some(text) = bx.text.as_deref() {
-            if !text.is_empty() {
-                let font_size = bx.font_size.max(1) as u16;
-                let ty = y + (bx.height - font_size as i32) / 2;
-                self.push(
-                    x + 6,
-                    ty,
-                    (bx.width - 22).max(0),
-                    font_size as i32,
-                    DrawKind::Text {
-                        color: fg,
-                        font_id: 0,
-                        font_size,
-                        scale_x_percent: 100,
-                        letter_spacing: 0,
-                        synthesis: Default::default(),
-                        text: String::from(text),
-                    },
-                );
+        let (line, _) = crate::layout::font_metrics(bx.font_size, bx.custom_font_id, bx.bold, bx.italic);
+        let inset = if bx.appearance_none { 0 } else { 4 };
+        let left = x + bx.border_left_width + bx.padding.left + inset;
+        let right = x + bx.width - bx.border_right_width - bx.padding.right;
+        let top = bx.border_top_width + bx.padding.top;
+        let height = bx.height - top - bx.border_bottom_width - bx.padding.bottom;
+        if bx.form_size > 1 {
+            self.push_clip((x, y, bx.width, bx.height), [0; 4]);
+            let step = (height / bx.form_size as i32).max(1);
+            for (row, text) in bx.form_options.as_deref().unwrap_or("").split('|').take(bx.form_size as usize).enumerate() {
+                self.control_text(left, y + top + row as i32 * step, right - left, text, fg, bx);
+            }
+            self.pop_clip();
+            return;
+        }
+        let arrow = if bx.appearance_none { 0 } else { 16 };
+        self.push_clip((left, y, (right - left - arrow).max(0), bx.height), [0; 4]);
+        self.control_text(left, y + top + (height - line) / 2, right - left - arrow, bx.text.as_deref().unwrap_or(""), fg, bx);
+        self.pop_clip();
+        if arrow > 0 {
+            let (arrow_x, arrow_y) = (right - 13, y + bx.height / 2 - 2);
+            for row in 0..4 {
+                self.push(arrow_x + row, arrow_y + row, 2, 1, DrawKind::Rect { color: fg });
+                self.push(arrow_x + 7 - row, arrow_y + row, 2, 1, DrawKind::Rect { color: fg });
             }
         }
-
-        let arrow_x = x + bx.width - 12;
-        let arrow_y = y + bx.height / 2 - 1;
-        self.push(arrow_x, arrow_y, 5, 1, DrawKind::Rect { color: fg });
-        self.push(arrow_x + 1, arrow_y + 1, 3, 1, DrawKind::Rect { color: fg });
-        self.push(arrow_x + 2, arrow_y + 2, 1, 1, DrawKind::Rect { color: fg });
     }
 
     /// Draw an `<input type="range">` as a track with a thumb indicator.
@@ -385,35 +269,6 @@ impl DisplayList {
                 radii: [thumb_r, thumb_r, thumb_r, thumb_r],
             },
         );
-        // Thumb border.
-        self.push(
-            thumb_x + 1,
-            thumb_y,
-            thumb_sz - 2,
-            1,
-            DrawKind::Rect { color: accent },
-        );
-        self.push(
-            thumb_x + 1,
-            thumb_y + thumb_sz - 1,
-            thumb_sz - 2,
-            1,
-            DrawKind::Rect { color: accent },
-        );
-        self.push(
-            thumb_x,
-            thumb_y + 1,
-            1,
-            thumb_sz - 2,
-            DrawKind::Rect { color: accent },
-        );
-        self.push(
-            thumb_x + thumb_sz - 1,
-            thumb_y + 1,
-            1,
-            thumb_sz - 2,
-            DrawKind::Rect { color: accent },
-        );
     }
 
     /// Draw a `<progress>` element as a track with a colored fill bar.
@@ -477,12 +332,10 @@ impl DisplayList {
         let color = parse_color_value(val);
         let w = bx.width;
         let h = bx.height;
-        // Border.
-        self.push(x, y, w, h, DrawKind::Rect { color: 0xFF767676 });
-        // Inner swatch (2px border).
-        if w > 4 && h > 4 {
-            self.push(x + 2, y + 2, w - 4, h - 4, DrawKind::Rect { color });
-        }
+        let (left, top) = (bx.border_left_width + bx.padding.left, bx.border_top_width + bx.padding.top);
+        let w = w - left - bx.border_right_width - bx.padding.right;
+        let h = h - top - bx.border_bottom_width - bx.padding.bottom;
+        self.push(x + left, y + top, w.max(0), h.max(0), DrawKind::Rect { color });
     }
 
     /// Draw a `<meter>` element — like progress but with green/yellow/red coloring.
@@ -542,87 +395,6 @@ impl DisplayList {
                     radii: [r, fr, fr, r],
                 },
             );
-        }
-    }
-
-    /// Draw a `<select>` dropdown as a text field with a dropdown arrow.
-    fn emit_select(&mut self, x: i32, y: i32, bx: &LayoutBox) {
-        let bg = self.default_control_bg(bx);
-        let border_color = self.default_control_border(bx);
-
-        // Background fill.
-        self.push(x, y, bx.width, bx.height, DrawKind::Rect { color: bg });
-        // 1px border.
-        self.push(
-            x,
-            y,
-            bx.width,
-            1,
-            DrawKind::Rect {
-                color: border_color,
-            },
-        );
-        self.push(
-            x,
-            y + bx.height - 1,
-            bx.width,
-            1,
-            DrawKind::Rect {
-                color: border_color,
-            },
-        );
-        self.push(
-            x,
-            y,
-            1,
-            bx.height,
-            DrawKind::Rect {
-                color: border_color,
-            },
-        );
-        self.push(
-            x + bx.width - 1,
-            y,
-            1,
-            bx.height,
-            DrawKind::Rect {
-                color: border_color,
-            },
-        );
-
-        // Draw the selected option text.
-        if let Some(ref txt) = bx.text {
-            let font_size = bx.font_size.max(1) as u16;
-            let text_color = if bx.color != 0 { bx.color } else { 0xFF000000 };
-            let tx = x + 6;
-            let ty = y + (bx.height - font_size as i32) / 2;
-            self.push(
-                tx,
-                ty,
-                bx.width - 30,
-                font_size as i32,
-                DrawKind::Text {
-                    color: text_color,
-                    font_id: 0,
-                    font_size,
-                    scale_x_percent: 100,
-                    letter_spacing: 0,
-                    synthesis: Default::default(),
-                    text: txt.clone(),
-                },
-            );
-        }
-
-        // Dropdown arrow indicator (small downward-pointing triangle).
-        let arrow_x = x + bx.width - 20;
-        let arrow_y = y + bx.height / 2 - 2;
-        // Draw a simple 8x5 downward triangle using horizontal lines.
-        for i in 0..5i32 {
-            let lx = arrow_x + i;
-            let lw = (8 - i * 2).max(0);
-            if lw > 0 {
-                self.push(lx, arrow_y + i, lw, 1, DrawKind::Rect { color: 0xFF555555 });
-            }
         }
     }
 

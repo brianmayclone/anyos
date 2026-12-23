@@ -1542,7 +1542,8 @@ fn stylesheet_sized_text_buttons_use_their_css_boxes() {
     assert_eq!((w, h), (135, 42));
     let (_, _, w, h) = rect(&view, "block");
     assert_eq!((w, h), (140, 40));
-    assert_eq!(rect(&view, "plain").3, 28);
+    // A line of 16 pixels with the default border and padding.
+    assert_eq!(rect(&view, "plain").3, 22);
 }
 
 #[test]
@@ -2704,4 +2705,97 @@ fn slots_and_contents_show_the_flat_tree() {
     view.eval_js_for_devtools("host.removeAttribute('open')");
     view.relayout();
     assert_eq!(rect(&view, "h").1, 35);
+}
+
+#[test]
+fn left_out_end_tags_are_implied() {
+    let mut view = WebView::new_headless(400, 300);
+    let html = "<select><option>a<option selected>b<optgroup label=g><option>c<optgroup label=h></select>\
+        <ul><li><b>x</b><ul><li>y<li>z</ul><li><div>w<li>v</ul><dl><dt>1<dd><div>2</div>3<dt>4</dl>\
+        <button>k<button>l</button><h2>m<h3>n</h3>";
+    let expected = "SELECT(OPTION(a)OPTION(b)OPTGROUP(OPTION(c))OPTGROUP())\
+        UL(LI(B(x)UL(LI(y)LI(z)))LI(DIV(w))LI(v))DL(DT(1)DD(DIV(2)3)DT(4))BUTTON(k)BUTTON(l)H2(m)H3(n)";
+    view.set_html_no_js(&alloc::format!("<body>{html}</body>"));
+    fn outline(dom: &crate::dom::Dom, id: usize, out: &mut String) {
+        for &child in &dom.nodes[id].children {
+            if let crate::dom::NodeType::Text(text) = &dom.nodes[child].node_type {
+                out.push_str(text.trim());
+            } else if let Some(tag) = dom.tag(child) {
+                out.push_str(tag.tag_name());
+                out.push('(');
+                outline(dom, child, out);
+                out.push(')');
+            }
+        }
+    }
+    let dom = view.dom().unwrap();
+    let body = (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(crate::dom::Tag::Body)).unwrap();
+    let mut out = String::new();
+    outline(dom, body, &mut out);
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn form_controls_follow_the_box_model() {
+    let mut view = WebView::new_headless(600, 400);
+    view.set_html_no_js(r#"<style>body{margin:0;line-height:30px}input,select,button,textarea{font-size:20px}</style>
+        <input id=a style="line-height:24px"><input id=b style="box-sizing:border-box;width:200px;padding:9px;line-height:24px">
+        <div style="display:flex;width:400px;height:50px"><input id=c style="flex:1;margin:0 5px"><select id=d style="width:80px;min-height:40px"><option>x</select></div>
+        <textarea id=e rows=3 style="display:block;line-height:25px;width:100px;border:0;padding:0"></textarea>
+        <input id=f type=checkbox style="display:block"><button id=g style="display:block;line-height:24px;width:90px">x</button>"#);
+    let size = |id| { let (_, _, w, h) = rect(&view, id); (w, h) };
+    assert_eq!(size("a").1, 30);
+    assert_eq!(size("b"), (200, 46));
+    assert_eq!(size("c"), (310, 50));
+    assert_eq!(size("d"), (80, 50));
+    assert_eq!(size("e"), (100, 75));
+    assert_eq!(size("f"), (13, 13));
+    assert_eq!(size("g"), (90, 30));
+}
+
+#[test]
+fn choices_change_before_their_click_and_tell_the_page() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html(r#"<form><input type=checkbox id=a><label id=l for=a>A</label>
+        <label><b id=m>R</b><input type=radio name=g id=r1></label><input type=radio name=g id=r2 checked>
+        <input type=checkbox id=no onclick="return false"></form><script>
+        const log=[];
+        for (const type of ['click','input','change']) document.addEventListener(type, e =>
+            e.target.type && log.push(type[0]+e.target.id+(e.target.checked?1:0)));
+        document.getElementById('no').addEventListener('click', e => e.preventDefault());
+        setInterval(()=>{},1000);
+        window.report=()=>console.log(log.join(' ')+'|'+[...document.querySelectorAll('input')].map(i=>+i.checked).join(''));
+        </script>"#);
+    let node = |view: &WebView, name: &str| {
+        let dom = view.dom().unwrap();
+        (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some(name)).unwrap()
+    };
+    for name in ["a", "l", "a", "m", "no"] {
+        let target = node(&view, name);
+        view.dispatch_click(Some(target), 1, 1, 0);
+    }
+    view.execute_js(&[String::from("report()")]);
+    let lines = view.js_runtime().console.clone();
+    assert!(lines.iter().any(|line| line.contains(
+        "ca1 ia1 ca1 ca0 ia0 ca0 ca1 ia1 ca1 cr11 ir11 cr11 cno1|1100")), "{lines:?}");
+}
+
+#[test]
+fn positioned_boxes_are_as_wide_as_their_content() {
+    let mut view = WebView::new_headless(800, 300);
+    view.set_html_no_js(r#"<style>*{margin:0} body>*{position:absolute}</style>
+        <input type=checkbox id=a><input type=range id=b><input id=c size=10>
+        <label id=d><input type=checkbox> Text</label><span id=e>Text</span>"#);
+    let width = |name: &str| {
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some(name)).unwrap();
+        fn find(bx: &crate::layout::LayoutBox, id: usize) -> Option<i32> {
+            if bx.node_id == Some(id) { Some(bx.width) } else { bx.children.iter().find_map(|child| find(child, id)) }
+        }
+        find(view.layout_root_ref().unwrap(), id).unwrap()
+    };
+    assert_eq!(width("a"), 13);
+    assert!(width("b") > 100 && width("c") > 60, "{} {}", width("b"), width("c"));
+    // The box, a space and the text share one line.
+    assert!(width("d") > 13 + width("e"), "{} {}", width("d"), width("e"));
 }

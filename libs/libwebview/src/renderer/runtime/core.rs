@@ -103,6 +103,7 @@ impl Renderer {
             display_list_y_range: None,
             controls_walk_pending: false,
             headless: false,
+            paints_controls: false,
             frame_canvas: None,
             selection: None,
         }
@@ -250,7 +251,7 @@ impl Renderer {
         self.submit_cb_ud = 0;
         self.last_scroll_y = 0;
         self.display_list = DisplayList::new();
-        self.display_list.headless = self.headless;
+        self.display_list.headless = self.headless || self.paints_controls;
         self.display_list_complete = true;
         self.display_list_y_range = None;
         self.controls_walk_pending = false;

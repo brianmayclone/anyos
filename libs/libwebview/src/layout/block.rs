@@ -16,7 +16,7 @@ use super::grid::{layout_grid, GridSpace};
 use super::{
     apply_transform_translation, edges_from, font_size_px, image_dimensions, is_bold, is_italic,
     layout_children_ex_with_budget, link_href, list_marker_for,
-    textarea_should_use_single_line_search, BoxType, FormFieldKind, LayoutBox,
+    BoxType, FormFieldKind, LayoutBox,
 };
 
 // CSS percentage padding on all four sides uses the containing inline size.
@@ -317,6 +317,8 @@ pub(super) fn styled_box(dom: &Dom, node_id: NodeId, style: &ComputedStyle, ordi
     bx.accent_color = style.accent_color;
     bx.uses_dark_color_scheme = style.color_scheme == crate::style::ColorSchemeVal::Dark;
     bx.appearance_none = style.appearance == crate::style::AppearanceVal::None;
+    bx.native_look = matches!(dom.tag(node_id), Some(Tag::Button | Tag::Input | Tag::Select | Tag::Textarea))
+        && style.keeps_native_look();
     bx.border_width = style.border_width;
     bx.border_color = style.border_color;
     bx.border_radius = style.border_radius;
@@ -360,6 +362,11 @@ pub(super) fn styled_box(dom: &Dom, node_id: NodeId, style: &ComputedStyle, ordi
     bx.border_top_right_radius = style.border_top_right_radius;
     bx.border_bottom_right_radius = style.border_bottom_right_radius;
     bx.border_bottom_left_radius = style.border_bottom_left_radius;
+    if bx.native_look {
+        bx.border_radius = 3;
+        (bx.border_top_left_radius, bx.border_top_right_radius) = (3, 3);
+        (bx.border_bottom_left_radius, bx.border_bottom_right_radius) = (3, 3);
+    }
     // Outline
     bx.outline_width = style.outline_width;
     bx.outline_style = style.outline_style;
@@ -536,22 +543,29 @@ fn build_block_fresh(
         None
     };
 
-    // A textarea's column count supplies only its intrinsic auto width.
-    // Resolve it before min/max constraints and flex sizing, just like CSS widths.
+    // Controls keep their natural width as blocks. As items of a flex or grid
+    // container their alignment decides instead.
     let explicit_w = explicit_w.or_else(|| {
-        if tag != Some(Tag::Textarea) {
-            return None;
-        }
-        let cols = dom.attr(node_id, "cols")
-            .and_then(|s| s.parse::<i32>().ok())
-            .filter(|&n| n > 0)
-            .unwrap_or(20);
-        let edges = if is_border_box {
-            bx.padding.left + bx.padding.right + horizontal_border
+        let item = || dom.get(node_id).parent.and_then(|id| styles.get(id)).is_some_and(|parent| matches!(
+            parent.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+        ));
+        let edges = bx.padding.left + bx.padding.right + horizontal_border;
+        let outer = if tag == Some(Tag::Button) {
+            if matches!(style.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid)
+                || matches!(style.position, Position::Absolute | Position::Fixed) || item()
+            {
+                return None;
+            }
+            super::flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w)
         } else {
-            0
+            let content = super::controls::content_width(dom, style, node_id)?;
+            if tag != Some(Tag::Textarea) && item() {
+                return None;
+            }
+            content + edges
         };
-        Some((cols.min(65535) * 8).max(80) + edges)
+        let outer = outer.min((available_width - bx.margin.left - bx.margin.right).max(edges));
+        Some(if is_border_box { outer } else { outer - edges })
     });
 
     // Compute outer-box width.
@@ -1009,173 +1023,13 @@ fn build_block_fresh(
         return bx;
     }
 
-    // Handle replaced/form elements as flex items or block-level boxes.
-    // These have intrinsic sizes that build_block wouldn't otherwise know about.
-    if tag == Some(Tag::Input) {
-        let input_type = dom.attr(node_id, "type").unwrap_or("text");
-        let input_type_lower = input_type.to_ascii_lowercase();
-        let input_type = input_type_lower.as_str();
-        if input_type == "hidden" {
-            bx.width = 0;
-            bx.height = 0;
+    let control = super::controls::kind(dom, node_id);
+    if let Some(kind) = control {
+        super::controls::describe(dom, node_id, kind, &mut bx);
+        if kind == FormFieldKind::Hidden {
+            (bx.width, bx.height) = (0, 0);
             return bx;
         }
-        let control_height = |fallback: i32| match style.height {
-            Some(h) if is_border_box => h.max(vertical_non_content),
-            h => h.unwrap_or(fallback).saturating_add(vertical_non_content),
-        };
-        match input_type {
-            "checkbox" => {
-                let sz = if let Some(h) = style.height { h } else { 16 };
-                bx.width = if let Some(w) = style.width { w } else { sz };
-                bx.height = sz + bx.padding.top + bx.padding.bottom + vertical_border;
-                bx.form_field = Some(FormFieldKind::Checkbox);
-                bx.form_checked = dom.attr(node_id, "checked").is_some();
-                bx.form_disabled = dom.attr(node_id, "disabled").is_some();
-            }
-            "radio" => {
-                let sz = if let Some(h) = style.height { h } else { 16 };
-                bx.width = if let Some(w) = style.width { w } else { sz };
-                bx.height = sz + bx.padding.top + bx.padding.bottom + vertical_border;
-                bx.form_field = Some(FormFieldKind::Radio);
-                bx.form_checked = dom.attr(node_id, "checked").is_some();
-                bx.form_disabled = dom.attr(node_id, "disabled").is_some();
-            }
-            "submit" | "button" => {
-                bx.height = control_height(30);
-                bx.form_field = Some(if input_type == "button" {
-                    FormFieldKind::ButtonEl
-                } else {
-                    FormFieldKind::Submit
-                });
-                bx.form_value = dom.attr(node_id, "value").map(|s| String::from(s));
-                bx.text = bx
-                    .form_value
-                    .clone()
-                    .or_else(|| Some(String::from("Submit")));
-            }
-            "reset" => {
-                bx.height = control_height(30);
-                bx.form_field = Some(FormFieldKind::Reset);
-                bx.form_value = dom.attr(node_id, "value").map(|s| String::from(s));
-                bx.text = bx
-                    .form_value
-                    .clone()
-                    .or_else(|| Some(String::from("Reset")));
-            }
-            "password" => {
-                bx.height = control_height(28);
-                bx.form_field = Some(FormFieldKind::Password);
-                bx.form_placeholder = dom.attr(node_id, "placeholder").map(|s| String::from(s));
-            }
-            "range" => {
-                bx.width = if let Some(w) = style.width { w } else { 200 };
-                bx.height = control_height(28);
-                bx.form_field = Some(FormFieldKind::Range);
-                bx.form_disabled = dom.attr(node_id, "disabled").is_some();
-                // Compute percentage and encode as 0..1000 in form_value.
-                let min_v: f32 = dom
-                    .attr(node_id, "min")
-                    .and_then(|s| s.parse::<f32>().ok())
-                    .unwrap_or(0.0);
-                let max_v: f32 = dom
-                    .attr(node_id, "max")
-                    .and_then(|s| s.parse::<f32>().ok())
-                    .unwrap_or(100.0);
-                let cur_v: f32 = dom
-                    .attr(node_id, "value")
-                    .and_then(|s| s.parse::<f32>().ok())
-                    .unwrap_or(50.0);
-                let pct = if max_v > min_v {
-                    ((cur_v - min_v) / (max_v - min_v)).min(1.0).max(0.0)
-                } else {
-                    0.5
-                };
-                let pct_i = (pct * 1000.0) as i32;
-                let mut val_str = String::new();
-                if pct_i >= 1000 {
-                    val_str.push('X');
-                } else {
-                    val_str.push((b'0' + (pct_i / 100 % 10) as u8) as char);
-                    val_str.push((b'0' + (pct_i / 10 % 10) as u8) as char);
-                    val_str.push((b'0' + (pct_i % 10) as u8) as char);
-                }
-                bx.form_value = Some(val_str);
-            }
-            _ => {
-                bx.height = control_height(28);
-                let kind = match input_type {
-                    "number" => FormFieldKind::Number,
-                    "color" => FormFieldKind::Color,
-                    "file" => FormFieldKind::File,
-                    "date" => FormFieldKind::Date,
-                    "time" => FormFieldKind::Time,
-                    "datetime-local" => FormFieldKind::DatetimeLocal,
-                    "month" => FormFieldKind::Month,
-                    "week" => FormFieldKind::Week,
-                    _ => FormFieldKind::TextInput,
-                };
-                bx.form_field = Some(kind);
-                bx.form_is_search = input_type == "search";
-                bx.form_placeholder = dom.attr(node_id, "placeholder").map(|s| String::from(s));
-                bx.form_value = dom.attr(node_id, "value").map(|s| String::from(s));
-                bx.form_disabled = dom.attr(node_id, "disabled").is_some();
-                bx.form_readonly = dom.attr(node_id, "readonly").is_some();
-                bx.form_required = dom.attr(node_id, "required").is_some();
-            }
-        }
-        return bx;
-    }
-    if tag == Some(Tag::Button) && super::button_uses_native_control(dom, node_id, &styles[node_id]) {
-        let btn_h = if let Some(h) = style.height { h } else { 45 };
-        bx.height = btn_h + bx.padding.top + bx.padding.bottom + vertical_border;
-        // Extract button text from children.
-        let text = dom.visible_text_content(node_id);
-        let label = text.trim();
-        if !label.is_empty() {
-            bx.text = Some(String::from(label));
-        }
-        let btn_type = dom.attr(node_id, "type").unwrap_or("submit");
-        bx.form_field = Some(match btn_type {
-            "button" => FormFieldKind::ButtonEl,
-            "reset" => FormFieldKind::Reset,
-            _ => FormFieldKind::Submit,
-        });
-        return bx;
-    }
-    if tag == Some(Tag::Textarea) {
-        let rows = dom
-            .attr(node_id, "rows")
-            .and_then(|s| s.parse::<i32>().ok())
-            .unwrap_or(2);
-        let ta_h = if let Some(h) = style.height {
-            h
-        } else {
-            (rows * 18).max(28)
-        };
-        bx.height = ta_h + bx.padding.top + bx.padding.bottom + vertical_border;
-        bx.form_placeholder = dom.attr(node_id, "placeholder").map(String::from);
-        bx.form_value = dom.attr(node_id, "value").map(String::from).or_else(|| {
-            let text = dom.text_content(node_id);
-            let trimmed = text.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(String::from(trimmed))
-            }
-        });
-        if textarea_should_use_single_line_search(dom, node_id) {
-            let input_h = if let Some(h) = style.height { h } else { 28 };
-            bx.height = input_h + bx.padding.top + bx.padding.bottom + vertical_border;
-            bx.form_field = Some(FormFieldKind::TextInput);
-            bx.form_is_search = false;
-            bx.form_disabled = dom.attr(node_id, "disabled").is_some();
-            bx.form_readonly = dom.attr(node_id, "readonly").is_some();
-            bx.form_required = dom.attr(node_id, "required").is_some();
-        } else {
-            bx.form_field = Some(FormFieldKind::Textarea);
-        }
-        return bx;
     }
 
     // list-style-position: inside — reserve MARKER_W px at the start of the
@@ -1304,7 +1158,9 @@ fn build_block_fresh(
             .map(|ps| is_block_pseudo(ps) && !is_positioned_pseudo(ps) && !uses_inline_run(ps))
             .unwrap_or(false);
 
-    let content_h = if matches!(style.display, Display::Flex | Display::InlineFlex) {
+    let content_h = if let Some(kind) = control {
+        bx.border_top_width + bx.padding.top + super::controls::content_height(dom, style, node_id, kind)
+    } else if matches!(style.display, Display::Flex | Display::InlineFlex) {
         layout_flex(
             dom,
             styles,

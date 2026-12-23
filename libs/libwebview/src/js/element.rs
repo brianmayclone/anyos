@@ -776,8 +776,6 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
         }
     };
 
-    let checked = !matches!(read_attribute(vm, node_id, "checked"), JsValue::Null);
-    let disabled = !matches!(read_attribute(vm, node_id, "disabled"), JsValue::Null);
 
     // Build the element object.
     let mut obj = JsObject::new();
@@ -830,8 +828,6 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
     );
     // Reflected getters read the current DOM on demand. In particular,
     // creating a collection must not serialize every descendant's subtree.
-    obj.set(String::from("checked"), JsValue::Bool(checked));
-    obj.set(String::from("disabled"), JsValue::Bool(disabled));
     // The muted attribute supplies the initial state. Script may subsequently
     // unmute playback without removing that attribute.
     if tag_name == "DIALOG" { dialog::install(&mut obj); }
@@ -1070,10 +1066,6 @@ fn element_from_template(vm: &mut Vm, node_id: i64, tag_name: &str) -> Option<Js
     obj.prototype = Some(constructor.borrow().prototype.clone()?);
     obj.set_hook = None;
     put(&mut obj, "__nodeId", JsValue::Number(node_id as f64));
-    for name in ["checked", "disabled"] {
-        let set = !read_attribute(vm, node_id, name).is_null();
-        put(&mut obj, name, JsValue::Bool(set));
-    }
     if matches!(tag_name, "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON") {
     }
     if matches!(tag_name, "INPUT" | "TEXTAREA" | "SELECT" | "BUTTON" | "FIELDSET" | "OUTPUT") {
@@ -1393,7 +1385,7 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
         }
         return JsValue::String(String::new().into());
     }
-    if name == "loop" {
+    if matches!(name.as_str(), "loop" | "checked" | "disabled") {
         return el_has_attribute(vm, &[JsValue::String(name.into())]);
     }
     if name == "async" {
@@ -1504,12 +1496,12 @@ fn is_attribute_only(name: &str) -> bool {
 pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsValue {
     let mut value = args.first().cloned().unwrap_or(JsValue::Undefined);
     if matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_))
-        && !matches!(name.as_str(), "noModule" | "async" | "loop" | "contentWindow" | "contentDocument")
+        && !matches!(name.as_str(), "noModule" | "async" | "loop" | "checked" | "disabled" | "contentWindow" | "contentDocument")
     {
         let Some(text) = vm.string_of(&value) else { return JsValue::Undefined };
         value = JsValue::String(text.into());
     }
-    if matches!(name.as_str(), "noModule" | "async" | "loop") {
+    if matches!(name.as_str(), "noModule" | "async" | "loop" | "checked" | "disabled") {
         if name == "async" {
             vm.current_this.delete_property("__forceAsync");
         }
@@ -1944,9 +1936,6 @@ pub(super) fn queue_attribute(bridge: &mut super::DomBridge, nid: i64, name: Str
 pub(super) fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(vm, args, 0);
-    if name.eq_ignore_ascii_case("disabled") {
-        vm.current_this.set_property("disabled".into(), JsValue::Bool(true));
-    }
     let old = super::live_attribute(vm,nid,&name);
     let value = arg_string(vm, args, 1);
     if vm.pending_exception.is_some() {
@@ -2856,9 +2845,6 @@ fn el_toggle_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub(super) fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(vm, args, 0);
-    if name.eq_ignore_ascii_case("disabled") {
-        vm.current_this.set_property("disabled".into(), JsValue::Bool(false));
-    }
     if name == "className" {
         name = String::from("class");
     }
@@ -3308,7 +3294,7 @@ fn el_click(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     if matches!(read_tag_name(vm, nid).as_str(), "INPUT" | "SELECT" | "BUTTON" | "TEXTAREA")
-        && target.get_property("disabled").to_boolean()
+        && !super::live_attribute(vm, nid, "disabled").is_null()
     {
         return JsValue::Undefined;
     }

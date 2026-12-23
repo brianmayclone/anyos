@@ -152,7 +152,11 @@ impl Control for ListBox {
         if ctx.focused && !ctx.disabled {
             crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
         }
-        crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
+        // A transparent list stands on a surface drawn by its parent.
+        let embedded = b.color_set && b.color >> 24 == 0;
+        if !embedded {
+            crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
+        }
 
         // Clip to inner area.
         let pad = crate::theme::scale_i32(2);
@@ -198,7 +202,7 @@ impl Control for ListBox {
 
             // Selection highlight.
             if selected && !self.item_text().is_empty() {
-                let color = if ctx.focused {
+                let color = if ctx.focused || embedded {
                     tc.accent
                 } else {
                     crate::theme::darken(tc.control_bg, 12)
@@ -217,12 +221,12 @@ impl Control for ListBox {
             if !label.is_empty() {
                 let ty = item_y + offset;
                 if ty >= inner_y - font_size as i32 && ty < inner_y + inner_h {
-                    let text_color = if selected && ctx.focused {
+                    let text_color = if selected && (ctx.focused || embedded) {
                         0xFFFFFFFF // white on accent
                     } else if ctx.disabled {
                         tc.text_disabled
                     } else {
-                        tc.text
+                        self.text_base.effective_text_color()
                     };
                     crate::draw::draw_text_sized(
                         &clip,

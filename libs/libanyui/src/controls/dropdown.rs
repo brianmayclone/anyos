@@ -79,6 +79,10 @@ impl Control for DropDown {
 
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
         let b = &self.text_base.base;
+        // A transparent list is drawn by its parent and only opens the popup.
+        if b.color_set && b.color >> 24 == 0 {
+            return;
+        }
         let ctx = prepare_render(b, ax, ay);
         let (x, y, w, h) = (ctx.x, ctx.y, ctx.w, ctx.h);
         let tc = crate::theme::colors();

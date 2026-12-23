@@ -155,6 +155,8 @@ const REFLECTED: &[(&str, Kind, &str)] = &[
     ("HTMLButtonElement", Kind::Flag, "formNoValidate"),
     ("HTMLOptionElement", Kind::Flag, "defaultSelected"),
     ("HTMLOptGroupElement", Kind::Text, "label"),
+    ("HTMLOptGroupElement", Kind::Flag, "disabled"),
+    ("HTMLFieldSetElement", Kind::Flag, "disabled"),
     ("HTMLLabelElement", Kind::Text, "htmlFor"),
     ("HTMLDetailsElement", Kind::Flag, "open"),
     ("HTMLOListElement", Kind::Flag, "reversed"),

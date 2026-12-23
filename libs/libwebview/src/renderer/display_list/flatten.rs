@@ -624,7 +624,14 @@ impl DisplayList {
             || bx.border_right_width > 0
             || bx.border_bottom_width > 0
             || bx.border_left_width > 0;
-        if has_per_side {
+        if bx.native_look {
+            // One thin line stands for the two of the default stylesheet.
+            self.push(abs_x, abs_y, draw_w, draw_h, DrawKind::RoundedBorder {
+                color: bx.border_top_color,
+                radii,
+                widths: [1; 4],
+            });
+        } else if has_per_side {
             // Scale each edge on its perpendicular axis. A CSS chevron
             // often shrinks its six-pixel borders along with the box.
             let top = scaled_border(bx.border_top_width, bx.transform_sy, draw_h);
@@ -1055,9 +1062,13 @@ impl DisplayList {
                 FormFieldKind::Submit | FormFieldKind::ButtonEl | FormFieldKind::Reset => {
                     self.emit_submit(abs_x, abs_y, bx);
                 }
-                FormFieldKind::TextInput | FormFieldKind::Password => {
+                FormFieldKind::TextInput | FormFieldKind::Password | FormFieldKind::Number
+                | FormFieldKind::Textarea | FormFieldKind::Date | FormFieldKind::Time
+                | FormFieldKind::DatetimeLocal | FormFieldKind::Month | FormFieldKind::Week => {
                     self.emit_text_input(abs_x, abs_y, bx);
                 }
+                // Without an appearance the styles of the page show them.
+                FormFieldKind::Checkbox | FormFieldKind::Radio if bx.appearance_none => {}
                 FormFieldKind::Checkbox => {
                     self.emit_checkbox(abs_x, abs_y, bx);
                 }
@@ -1077,12 +1088,12 @@ impl DisplayList {
                     self.emit_color_swatch(abs_x, abs_y, bx);
                 }
                 FormFieldKind::Select => {
-                    if bx.appearance_none && !bx.form_multiple && bx.form_size <= 1 {
-                        self.emit_select_canvas(abs_x, abs_y, bx);
+                    if self.headless || bx.form_size <= 1 {
+                        self.emit_select(abs_x, abs_y, bx);
                     }
                 }
                 FormFieldKind::Range => {
-                    if bx.appearance_none {
+                    if self.headless || bx.appearance_none {
                         self.emit_range(abs_x, abs_y, bx);
                     }
                 }

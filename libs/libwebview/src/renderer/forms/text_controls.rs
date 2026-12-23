@@ -12,7 +12,8 @@ impl Renderer {
         submit_cb_ud: u64,
     ) {
         let node_id = bx.node_id.unwrap_or(0);
-        let bg = if bx.author_text_surface() { 0 } else { self.default_control_bg(bx) };
+        // The page shows border and background.
+        let bg = 0;
         let fg = self.default_control_fg(bx);
         let (x, w) = bx.text_editor_bounds(x);
         let h = bx.height;
@@ -65,25 +66,6 @@ impl Renderer {
             }
             parent.add(&atf);
             atf.id()
-        } else if kind == FormFieldKind::TextInput && bx.form_is_search && !bx.styled_search_input() {
-            let sf = ui::SearchField::new();
-            sf.set_position(x, y);
-            sf.set_size(w as u32, h as u32);
-            sf.set_color(bg);
-            sf.set_text_color(fg);
-            sf.set_font_size(font_size);
-            sf.set_enabled(!bx.form_disabled);
-            if let Some(ref ph) = bx.form_placeholder {
-                sf.set_placeholder(ph);
-            }
-            if let Some(ref val) = bx.form_value {
-                sf.set_text(val);
-            }
-            if let Some(cb) = submit_cb {
-                sf.on_submit_raw(cb, submit_cb_ud);
-            }
-            parent.add(&sf);
-            sf.id()
         } else {
             let tf = ui::TextField::new();
             if kind == FormFieldKind::Password {
@@ -113,7 +95,7 @@ impl Renderer {
             control_id: id,
             node_id,
             kind,
-            name: String::new(),
+            items: String::new(),
             seen: true,
             covered: false,
             transparent: false,
@@ -133,7 +115,8 @@ impl Renderer {
         parent: &ui::View,
     ) {
         let node_id = bx.node_id.unwrap_or(0);
-        let bg = if bx.author_text_surface() { 0 } else { self.default_control_bg(bx) };
+        // The page shows border and background.
+        let bg = 0;
         let fg = self.default_control_fg(bx);
         let w = bx.width;
         let h = bx.height;
@@ -177,7 +160,7 @@ impl Renderer {
             control_id: id,
             node_id,
             kind,
-            name: String::new(),
+            items: String::new(),
             seen: true,
             covered: false,
             transparent: false,
@@ -209,9 +192,9 @@ impl Renderer {
         submit_cb_ud: u64,
     ) {
         let node_id = bx.node_id.unwrap_or(0);
-        let bg = self.default_control_bg(bx);
+        let bg = 0;
         let fg = self.default_control_fg(bx);
-        let w = bx.width;
+        let (x, w) = bx.text_editor_bounds(x);
         let h = bx.height;
         let font_size = form_control_font_size(bx);
 
@@ -259,7 +242,7 @@ impl Renderer {
             control_id: id,
             node_id,
             kind,
-            name: String::new(),
+            items: String::new(),
             seen: true,
             covered: false,
             transparent: false,
@@ -348,7 +331,7 @@ impl Renderer {
             control_id,
             node_id,
             kind,
-            name: String::new(),
+            items: String::new(),
             seen: true,
             covered: false,
             transparent: false,

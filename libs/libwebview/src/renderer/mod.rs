@@ -135,6 +135,8 @@ pub(crate) struct Renderer {
     /// touch compositor controls (canvases, form controls). Required when a
     /// WebView runs off the UI thread (e.g. iframe snapshot rendering).
     headless: bool,
+    /// The embedder has no widgets, so the page paints its controls.
+    pub(crate) paints_controls: bool,
     /// Premultiplied canvas clear color for an embedded child document.
     pub(crate) frame_canvas: Option<u32>,
     /// Active mouse text selection in document coordinates.

@@ -1,82 +1,6 @@
 use super::*;
 
 impl Renderer {
-    fn emit_checkbox_control(
-        &mut self,
-        kind: FormFieldKind,
-        bx: &LayoutBox,
-        x: i32,
-        y: i32,
-        parent: &ui::View,
-    ) {
-        let node_id = bx.node_id.unwrap_or(0);
-        let w = bx.width;
-        let h = bx.height;
-        if bx.appearance_none {
-            self.track_canvas_only_control(kind, node_id, x, y, w, h, HitKind::Checkbox(node_id));
-            return;
-        }
-
-        let accent = self.effective_accent_color(bx);
-        if let Some(fc) = self.find_control_mut(node_id, kind) {
-            let ctrl = ui::Control::from_id(fc.control_id);
-            ctrl.set_position(x, y);
-            ctrl.set_size(w as u32, h as u32);
-            ctrl.set_color(accent);
-            ctrl.set_state(if bx.form_checked { 1 } else { 0 });
-            ctrl.set_enabled(!bx.form_disabled);
-            Self::update_control_bounds(fc, x, y, w, h);
-            return;
-        }
-
-        let cb = ui::Checkbox::new("");
-        cb.set_position(x, y);
-        cb.set_size(w as u32, h as u32);
-        cb.set_color(accent);
-        cb.set_state(if bx.form_checked { 1 } else { 0 });
-        cb.set_enabled(!bx.form_disabled);
-        parent.add(&cb);
-        self.push_form_control(cb.id(), node_id, kind, x, y, w, h);
-    }
-
-    fn emit_radio_control(
-        &mut self,
-        kind: FormFieldKind,
-        bx: &LayoutBox,
-        x: i32,
-        y: i32,
-        parent: &ui::View,
-    ) {
-        let node_id = bx.node_id.unwrap_or(0);
-        let w = bx.width;
-        let h = bx.height;
-        if bx.appearance_none {
-            self.track_canvas_only_control(kind, node_id, x, y, w, h, HitKind::Radio(node_id));
-            return;
-        }
-
-        let accent = self.effective_accent_color(bx);
-        if let Some(fc) = self.find_control_mut(node_id, kind) {
-            let ctrl = ui::Control::from_id(fc.control_id);
-            ctrl.set_position(x, y);
-            ctrl.set_size(w as u32, h as u32);
-            ctrl.set_color(accent);
-            ctrl.set_state(if bx.form_checked { 1 } else { 0 });
-            ctrl.set_enabled(!bx.form_disabled);
-            Self::update_control_bounds(fc, x, y, w, h);
-            return;
-        }
-
-        let rb = ui::RadioButton::new("");
-        rb.set_position(x, y);
-        rb.set_size(w as u32, h as u32);
-        rb.set_color(accent);
-        rb.set_state(if bx.form_checked { 1 } else { 0 });
-        rb.set_enabled(!bx.form_disabled);
-        parent.add(&rb);
-        self.push_form_control(rb.id(), node_id, kind, x, y, w, h);
-    }
-
     fn emit_select_control(
         &mut self,
         kind: FormFieldKind,
@@ -88,12 +12,8 @@ impl Renderer {
         let node_id = bx.node_id.unwrap_or(0);
         let w = bx.width;
         let h = bx.height;
-        if bx.appearance_none && !bx.form_multiple && bx.form_size <= 1 {
-            self.track_canvas_only_control(kind, node_id, x, y, w, h, HitKind::Select(node_id));
-            return;
-        }
-
-        let bg = self.default_control_bg(bx);
+        // The page shows the list; the widget only takes the choice.
+        let bg = 0;
         let fg = self.default_control_fg(bx);
         let use_listbox = bx.form_multiple || bx.form_size > 1;
         if let Some(fc) = self.find_control_mut(node_id, kind) {
@@ -103,6 +23,19 @@ impl Renderer {
             ctrl.set_color(bg);
             ctrl.set_text_color(fg);
             ctrl.set_enabled(!bx.form_disabled);
+            let items = bx.form_options.as_deref().unwrap_or("");
+            if fc.items != items {
+                fc.items = String::from(items);
+                let mut text = String::from(if bx.form_multiple { "multi:" } else { "" });
+                text.push_str(items);
+                ctrl.set_text(&text);
+            }
+            // Without a choice no row is marked.
+            if !bx.form_multiple
+                && ctrl.get_state() != bx.form_selected_index as u32
+            {
+                ctrl.set_state(bx.form_selected_index as u32);
+            }
             Self::update_control_bounds(fc, x, y, w, h);
             return;
         }
@@ -117,7 +50,7 @@ impl Renderer {
             lb.set_size(w as u32, h as u32);
             lb.set_color(bg);
             lb.set_text_color(fg);
-            if bx.form_selected_index >= 0 {
+            if !bx.form_multiple {
                 lb.set_selected_index(bx.form_selected_index as u32);
             }
             lb.set_enabled(!bx.form_disabled);
@@ -137,7 +70,11 @@ impl Renderer {
             dd.id()
         };
 
+        self.watch_text(id);
         self.push_form_control(id, node_id, kind, x, y, w, h);
+        if let Some(fc) = self.form_controls.last_mut() {
+            fc.items = String::from(items);
+        }
     }
 
     fn emit_range_control(
@@ -152,7 +89,7 @@ impl Renderer {
         let w = bx.width;
         let h = bx.height;
         if bx.appearance_none {
-            self.track_canvas_only_control(kind, node_id, x, y, w, h, HitKind::Range(node_id));
+            self.track_canvas_only_control(kind, node_id, x, y, w, h, Some(HitKind::Range(node_id)));
             return;
         }
 
@@ -184,6 +121,7 @@ impl Renderer {
         slider.set_color(accent);
         slider.set_enabled(!bx.form_disabled);
         parent.add(&slider);
+        self.watch_text(slider.id());
         self.push_form_control(slider.id(), node_id, kind, x, y, w, h);
     }
 
@@ -199,7 +137,7 @@ impl Renderer {
         let w = bx.width;
         let h = bx.height;
         if bx.appearance_none {
-            self.track_canvas_only_control(kind, node_id, x, y, w, h, HitKind::ColorInput(node_id));
+            self.track_canvas_only_control(kind, node_id, x, y, w, h, Some(HitKind::ColorInput(node_id)));
             return;
         }
 
@@ -221,6 +159,7 @@ impl Renderer {
             cw.set_enabled(false);
         }
         parent.add(&cw);
+        self.watch_text(cw.id());
         self.push_form_control(cw.id(), node_id, kind, x, y, w, h);
     }
 }

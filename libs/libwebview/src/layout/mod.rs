@@ -32,6 +32,7 @@ use crate::style::{TablePart,
 use crate::ImageCache;
 
 mod children;
+mod controls;
 mod reuse;
 
 // Re-export sub-module public items.
@@ -88,6 +89,8 @@ pub struct LayoutBox {
     pub accent_color: u32,
     pub uses_dark_color_scheme: bool,
     pub appearance_none: bool,
+    /// A control that keeps the border and background of the browser.
+    pub native_look: bool,
     pub border_color: u32,
     pub border_radius: i32,
     pub text_decoration: TextDeco,
@@ -599,28 +602,10 @@ impl LayoutBox {
 
     /// Keep the native editor for input, selection and the caret, but let
     /// the CSS box own its surface. A transparent background is intentional.
-    pub(crate) fn author_text_surface(&self) -> bool {
-        self.appearance_none
-            || self.background_color_specified
-            || self.bg_color != 0
-            || self.border_top_width > 0
-            || self.border_right_width > 0
-            || self.border_bottom_width > 0
-            || self.border_left_width > 0
-            || self.border_radius > 0
-            || self.border_top_left_radius > 0
-            || self.border_top_right_radius > 0
-            || self.border_bottom_right_radius > 0
-            || self.border_bottom_left_radius > 0
-            || !self.box_shadows.is_empty()
-            || !matches!(self.background_image, crate::style::BackgroundImageVal::None)
-            || !self.background_rest.is_empty()
-    }
-
     /// The native text editor already reserves eight pixels on either side.
     /// Keep any additional CSS inset clear for page-supplied icons.
     pub(crate) fn text_editor_bounds(&self, x: i32) -> (i32, i32) {
-        if !self.author_text_surface() || self.form_datalist.is_some() {
+        if self.form_datalist.is_some() {
             return (x, self.width);
         }
         let left = (self.padding.left + self.border_left_width - 8).max(0);
@@ -629,10 +614,6 @@ impl LayoutBox {
             return (x, self.width);
         }
         (x + left, self.width - left - right)
-    }
-
-    pub(crate) fn styled_search_input(&self) -> bool {
-        self.form_is_search && self.author_text_surface()
     }
 
     pub(super) fn new(node_id: Option<NodeId>, box_type: BoxType) -> Self {
@@ -661,6 +642,7 @@ impl LayoutBox {
             accent_color: 0,
             uses_dark_color_scheme: false,
             appearance_none: false,
+            native_look: false,
             border_color: 0,
             border_radius: 0,
             text_decoration: TextDeco::None,
@@ -1348,61 +1330,6 @@ pub(super) fn ascii_lower_str<'a>(s: &str, buf: &'a mut [u8; 16]) -> &'a str {
     core::str::from_utf8(&buf[..len]).unwrap_or("")
 }
 
-pub(super) fn size_attr_width(dom: &Dom, node_id: NodeId, default: i32) -> i32 {
-    if let Some(size) = dom.attr(node_id, "size") {
-        if let Some(s) = parse_attr_int(size) {
-            return (s * 8).max(40).min(600);
-        }
-    }
-    default
-}
-
-fn button_uses_native_control(dom: &Dom, node_id: NodeId, style: &ComputedStyle) -> bool {
-    // ID, attribute and ancestor selectors can size otherwise plain buttons.
-    // The intrinsic native widget does not implement these CSS constraints.
-    if style.width.is_some() || style.height.is_some()
-        || style.width_pct.is_some() || style.height_pct.is_some()
-        || style.width_calc.is_some() || style.height_calc.is_some()
-        || style.min_width > 0 || style.min_height > 0
-        || style.max_width.is_some() || style.max_height.is_some()
-        || style.min_width_calc.is_some() || style.min_height_calc.is_some()
-        || style.max_width_calc.is_some() || style.max_height_calc.is_some()
-    {
-        return false;
-    }
-
-    // Modern sites style even text-only <button>s through classes. Treating
-    // those as fixed native controls gives them the wrong intrinsic height and
-    // ignores CSS padding/line-height (CoreVM nav, Speedometer start button).
-    if dom
-        .attr(node_id, "class")
-        .is_some_and(|class| !class.trim().is_empty())
-        || dom
-            .attr(node_id, "style")
-            .is_some_and(|style| !style.trim().is_empty())
-    {
-        return false;
-    }
-
-    let children = &dom.get(node_id).children;
-    if children.is_empty() {
-        return true;
-    }
-    let mut saw_nonempty_text = false;
-    for &cid in children {
-        match &dom.get(cid).node_type {
-            crate::dom::NodeType::Comment(_) => continue,
-            crate::dom::NodeType::Text(t) => {
-                if !t.trim().is_empty() {
-                    saw_nonempty_text = true;
-                }
-            }
-            crate::dom::NodeType::Element { .. } => return false,
-        }
-    }
-    saw_nonempty_text
-}
-
 pub(super) fn intrinsic_form_control_width(
     dom: &Dom,
     styles: &[ComputedStyle],
@@ -1411,65 +1338,7 @@ pub(super) fn intrinsic_form_control_width(
 ) -> Option<i32> {
     let style = styles.get(node_id)?;
     let pad_border = inline_edges(style);
-    let custom_font_id = style
-        .font_family
-        .as_ref()
-        .and_then(|family| crate::lookup_web_font_variant(family, style.font_weight.0, is_italic(style)))
-        .unwrap_or(0);
-    let measured_label_width = |label: &str| {
-        let (w, _) = measure_text(
-            label,
-            font_size_px(style),
-            custom_font_id,
-            is_bold(style),
-            is_italic(style),
-        );
-        w
-    };
-    let width = match dom.tag(node_id)? {
-        Tag::Input => {
-            let input_type = dom.attr(node_id, "type").unwrap_or("text");
-            let mut lower_buf = [0u8; 16];
-            match ascii_lower_str(input_type, &mut lower_buf) {
-                "hidden" => return Some(0),
-                "checkbox" | "radio" => 20,
-                "submit" | "button" => {
-                    let label = dom.attr(node_id, "value").unwrap_or("Submit");
-                    (measured_label_width(label) + 24).max(60)
-                }
-                "reset" => {
-                    let label = dom.attr(node_id, "value").unwrap_or("Reset");
-                    (measured_label_width(label) + 24).max(60)
-                }
-                "password" => size_attr_width(dom, node_id, 200),
-                "range" => 200,
-                "number" => size_attr_width(dom, node_id, 150),
-                "color" => 44,
-                "file" => (measured_label_width("Choose File") + 24).max(120),
-                "date" => 160,
-                "time" => 120,
-                "datetime-local" => 230,
-                "month" | "week" => 140,
-                _ => size_attr_width(dom, node_id, 200),
-            }
-        }
-        Tag::Button if button_uses_native_control(dom, node_id, &styles[node_id]) => {
-            let text = dom.visible_text_content(node_id);
-            let label = text.trim();
-            let label = if label.is_empty() { "Button" } else { label };
-            (measured_label_width(label) + 24).max(60)
-        }
-        Tag::Textarea => {
-            let cols = dom
-                .attr(node_id, "cols")
-                .and_then(parse_attr_int)
-                .unwrap_or(20)
-                .max(1);
-            (cols * 8).max(120)
-        }
-        Tag::Select => 160,
-        _ => return None,
-    };
+    let width = controls::content_width(dom, style, node_id)?;
     // During intrinsic sizing the containing block's width is still unknown.
     // Resolve percentage control widths later, when laying out the control.
     let percentage = style.width_pct.is_some()
@@ -1477,7 +1346,9 @@ pub(super) fn intrinsic_form_control_width(
     // A percentage-sized control can shrink below its preferred widget size.
     // Its definite minimum and border still contribute to the column minimum.
     let intrinsic = if minimum && percentage { 0 } else { width };
-    let width = style.width.unwrap_or(intrinsic).max(style.min_width).max(1);
+    let inside = if style.box_sizing == BoxSizing::BorderBox { pad_border } else { 0 };
+    let specified = |width: i32| (width - inside).max(0);
+    let width = style.width.map_or(intrinsic, specified).max(specified(style.min_width));
     Some(width + pad_border)
 }
 
@@ -3821,63 +3692,17 @@ fn measure_abs_auto_width(
         crate::dom::NodeType::Element { .. } => {}
     }
 
-    // Replaced elements get their intrinsic width from the resource, not
-    // from ordinary flow children. A script-built SVG can have thousands of
-    // paths but contributes no measurable HTML text.
-    let intrinsic = match dom.tag(node_id) {
-        Some(Tag::Svg) => Some(svg_intrinsic_dimensions(dom, images, node_id).0.saturating_add(pad_border)),
-        tag if tag == Some(Tag::Img) || style.content_url.is_some() => Some(
-            image_dimensions(dom, node_id, max_width, images, style.content_url.as_deref())
-                .0.saturating_add(pad_border),
-        ),
-        Some(Tag::Canvas | Tag::Iframe | Tag::Video) => Some(
-            dom.attr(node_id, "width").and_then(parse_attr_int).unwrap_or(300)
-                .saturating_add(pad_border),
-        ),
-        _ => None,
-    };
-    if let Some(width) = intrinsic {
-        return width.min(max_width).max(1);
+    // An image may be known by its attributes before it has loaded.
+    if dom.tag(node_id) == Some(Tag::Img) || style.content_url.is_some() {
+        return image_dimensions(dom, node_id, max_width, images, style.content_url.as_deref())
+            .0.saturating_add(pad_border).min(max_width).max(1);
     }
-
-    let children = pseudo.children(dom, node_id);
-    let is_row_flex = matches!(style.display, Display::Flex | Display::InlineFlex)
-        && matches!(
-            style.flex_direction,
-            FlexDirection::Row | FlexDirection::RowReverse
-        );
-    let mut content_w = 0;
-    let mut count = 0;
-
-    for &cid in children {
-        let child_style = &styles[cid];
-        if child_style.display == Display::None
-            || matches!(child_style.position, Position::Absolute | Position::Fixed)
-        {
-            continue;
-        }
-
-        let child_w = flex::measure_max_content(dom, styles, pseudo, cid, images, viewport_w)
-            + child_style.margin_left
-            + child_style.margin_right;
-        if is_row_flex {
-            if child_w > 0 {
-                if count > 0 {
-                    content_w += style.column_gap;
-                }
-                content_w += child_w;
-                count += 1;
-            }
-        } else if child_w > content_w {
-            content_w = child_w;
-        }
-    }
-
+    let content = flex::max_content_width(dom, styles, pseudo, node_id, images, viewport_w);
     // build_block takes an available width and deducts the item's own
     // margins. Include them here so a shrink-to-fit group does not lose
     // that space a second time before its children are laid out.
     let (_, right, _, left) = resolve_margins(style, max_width);
-    (content_w + pad_border).saturating_add(left).saturating_add(right)
+    content.max(pad_border).saturating_add(left).saturating_add(right)
         .min(max_width).max(1)
 }
 

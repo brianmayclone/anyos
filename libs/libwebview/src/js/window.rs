@@ -1446,6 +1446,14 @@ fn install_html_element_constructor(
                 }
                 _ => {}
             }
+            if matches!(name, "HTMLInputElement" | "HTMLButtonElement" | "HTMLSelectElement" | "HTMLTextAreaElement"
+                | "HTMLOptionElement" | "HTMLLinkElement" | "HTMLStyleElement")
+            {
+                super::element::install_reflected_accessors_value(&proto_val, &["disabled"]);
+            }
+            if name == "HTMLInputElement" {
+                super::element::install_reflected_accessors_value(&proto_val, &["checked"]);
+            }
             if name == "HTMLAnchorElement" || name == "HTMLAreaElement" {
                 proto_val.set_property(String::from("href"), JsValue::String(String::new().into()));
             }

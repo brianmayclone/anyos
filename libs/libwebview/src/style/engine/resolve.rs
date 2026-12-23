@@ -627,6 +627,17 @@ fn resolve_styles_prepared_impl(
             set_flags |= SET_COLOR;
         }
 
+        // Controls with the look of the browser follow the colour scheme.
+        if style.color_scheme == ColorSchemeVal::Dark
+            && matches!(node.node_type, NodeType::Element { tag: Tag::Input | Tag::Button | Tag::Select | Tag::Textarea, .. })
+            && style.keeps_native_look()
+        {
+            style.background_color = if style.background_color == 0xFFFFFFFF { 0xFF3B3B3B } else { 0xFF6B6B6B };
+            if style.color == 0xFF000000 {
+                style.color = 0xFFFFFFFF;
+            }
+        }
+
         // Phase 4: Inherit inheritable properties NOT explicitly set.
         if let Some(pid) = parent {
             inherit_unset(&mut style, &styles[pid], set_flags);

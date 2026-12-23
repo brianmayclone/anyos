@@ -25,8 +25,10 @@ impl Renderer {
             | FormFieldKind::DatetimeLocal
             | FormFieldKind::Month
             | FormFieldKind::Week => self.emit_date_like_control(kind, bx, x, y, parent),
-            FormFieldKind::Checkbox => self.emit_checkbox_control(kind, bx, x, y, parent),
-            FormFieldKind::Radio => self.emit_radio_control(kind, bx, x, y, parent),
+            // The page paints them, and a click arrives like any other.
+            FormFieldKind::Checkbox | FormFieldKind::Radio => {
+                self.track_canvas_only_control(kind, bx.node_id.unwrap_or(0), x, y, bx.width, bx.height, None);
+            }
             FormFieldKind::Select => self.emit_select_control(kind, bx, x, y, parent),
             FormFieldKind::Range => self.emit_range_control(kind, bx, x, y, parent),
             FormFieldKind::Color => self.emit_color_control(kind, bx, x, y, parent),

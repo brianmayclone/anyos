@@ -21,9 +21,6 @@ pub enum HitKind {
     Submit(usize),
     /// Reset button — node_id of the reset element.
     Reset(usize),
-    Select(usize),
-    Checkbox(usize),
-    Radio(usize),
     Range(usize),
     /// File input — node_id of the `<input type="file">` element.
     FileInput(usize),
@@ -39,7 +36,8 @@ pub struct FormControl {
     pub control_id: u32,
     pub node_id: usize,
     pub kind: FormFieldKind,
-    pub name: String,
+    /// The entries a list was filled with.
+    pub(super) items: String,
     pub(super) seen: bool,
     pub(super) covered: bool,
     pub(super) transparent: bool,
@@ -54,7 +52,7 @@ pub struct FormControl {
 impl FormControl {
     pub(crate) fn test_text(control_id: u32, node_id: usize) -> Self {
         Self {
-            control_id, node_id, kind: FormFieldKind::TextInput, name: String::new(),
+            control_id, node_id, kind: FormFieldKind::TextInput, items: String::new(),
             seen: true, covered: false, transparent: false, doc_x: 0, doc_y: 0, doc_w: 100, doc_h: 20,
         }
     }

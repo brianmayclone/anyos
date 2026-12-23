@@ -1976,6 +1976,7 @@ fn main() {
 
     // Create WebView
     let mut wv = libwebview::WebView::new(width, height);
+    wv.paint_controls();
 
     // Pre-register system font aliases so CSS font-family generic keywords and
     // common font names resolve to real fonts without @font-face declarations.
