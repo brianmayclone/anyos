@@ -53,7 +53,28 @@ pub(crate) const NODE: Toolchain = Toolchain {
     only: &["bin/node", "LICENSE"],
 };
 
-pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE];
+/// Shows which lines of Rust programs their tests reach. The programs load the
+/// LLVM library of `RUST`, so both have the same version.
+pub(crate) const COVERAGE: Toolchain = Toolchain {
+    name: "coverage",
+    title: "Rust test coverage",
+    version: RUST.version,
+    folder: "/opt/rust-coverage",
+    source: RUST.source,
+    archives: &[Archive {
+        name: "llvm-tools-nightly-x86_64-unknown-linux-gnu",
+        size: 39219484,
+        checksum: "5eacc7b9478c5eb562eff9729663c0546e59ecfec6b37a7489eaa0dc230e9359",
+        installed: 639720 + 666984,
+    }],
+    programs: &["llvm-cov", "llvm-profdata"],
+    only: &[
+        "llvm-tools-preview/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-cov",
+        "llvm-tools-preview/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata",
+    ],
+};
+
+pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE, &COVERAGE];
 
 pub(crate) struct Archive {
     pub name: &'static str,
@@ -145,7 +166,9 @@ impl Toolchain {
         }
         if !self.only.is_empty() {
             let rel = name.split_once('/').map_or("", |parts| parts.1);
-            return Some(self.only.contains(&rel).then_some(rel));
+            // Programs go to "bin", wherever the archive has them.
+            let at = rel.rfind("/bin/").map_or(0, |n| n + 1);
+            return Some(self.only.contains(&rel).then(|| &rel[at..]));
         }
         let rel = name.splitn(3, '/').nth(2).unwrap_or("");
         let skip = matches!(rel, "" | "manifest.in")
@@ -234,6 +257,10 @@ mod tests {
         assert_eq!(NODE.target("node/bin/node"), Some(Some("bin/node")));
         assert_eq!(NODE.target("node/bin/npm"), Some(None));
         assert_eq!(NODE.target("node/../bin/node"), None);
+        assert_eq!(NODE.target("node/LICENSE"), Some(Some("LICENSE")));
+        let tool = "a/llvm-tools-preview/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-cov";
+        assert_eq!(COVERAGE.target(tool), Some(Some("bin/llvm-cov")));
+        assert_eq!(COVERAGE.target(&format!("{tool}x")), Some(None));
         assert_eq!(target("a/rustc/bin/rustc"), Some(Some("bin/rustc")));
         assert_eq!(target("a/rustc/lib/"), Some(Some("lib")));
         for ignored in [

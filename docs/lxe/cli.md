@@ -28,7 +28,7 @@ lxe snap ls <file.snap> [directory]
 lxe desktop-install <claude-desktop|chatgpt> [local.deb]
 lxe apt install <package> [package...]
 lxe apt plan <package> [package...]
-lxe toolchain <plan|install> <rust|node>
+lxe toolchain <plan|install> <rust|node|coverage>
 ```
 
 ## Sizes before an installation
@@ -53,6 +53,12 @@ Add `/opt/rust/bin` to `PATH` to use it in a shell.
 `lxe toolchain install node` installs a pinned Node.js in `/opt/node` in the
 same way. anyCode runs extensions with it. It holds only the program itself.
 For projects use `lxe apt install nodejs npm`.
+
+## Test coverage for Rust
+
+`lxe toolchain install coverage` installs `llvm-cov` and `llvm-profdata` in
+`/opt/rust-coverage`. They need the library in `/opt/rust/lib`, so start them
+with `LD_LIBRARY_PATH=/opt/rust/lib`.
 
 ## Inspect a local Snap
 
