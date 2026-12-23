@@ -28,12 +28,11 @@ app was not tried there. 31 apps were.
 
 ## Known limits
 
-- Apps can use several processes. Processes that an app wants isolated run
-  with the same rights as the app itself, so that extra protection is missing.
-  Firefox uses it for web pages.
+- Apps can use several processes. Processes that an app declares as isolated
+  run with the same rights as the app itself. Of the packages here, Firefox and
+  DuckDuckGo declare some. The processes in which Firefox loaded pages are not
+  among them, so they have the rights of the app on a phone as well.
 - Firefox needs about 3 GB of memory for one page.
-- ARM64 programs that an app runs as a separate process do not run. ARM64
-  libraries do.
 - Google Play services are unavailable. Encrypted packages and separate data
   files (OBB) are not supported.
 - Recording sound is not available.
