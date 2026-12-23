@@ -844,6 +844,7 @@ fn main() {
     toolbar.set_padding(12, 4, 12, 4);
     let mailbox_title = toolbar.add_label(t("Inbox"));
     mailbox_title.set_size(135, 32);
+    mailbox_title.set_padding(0, 5, 0, 0);
     mailbox_title.set_font(1);
     mailbox_title.set_font_size(18);
     mailbox_title.set_text_color(colors.text);

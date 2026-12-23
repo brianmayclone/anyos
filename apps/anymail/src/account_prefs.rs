@@ -200,7 +200,7 @@ pub(crate) fn open(idx: usize) {
     y += 32;
     style::note(&p, t("Removed bodies stay in the list and are downloaded again when you open the message."), 20, y, W - 40);
     y += 30;
-    p.set_size(W - 8, y as u32);
+    p.set_size(W - 16, y as u32);
 
     let save = Pill::new(&foot, (W - 236) as i32, 12, 100, 32, t("Save"), Kind::Primary);
     let cancel = Pill::new(&foot, (W - 128) as i32, 12, 108, 32, t("Cancel"), Kind::Secondary);

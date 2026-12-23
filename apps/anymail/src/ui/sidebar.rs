@@ -36,7 +36,7 @@ pub(crate) fn build_panel(
     head.set_color(colors.sidebar_bg);
     panel.add(&head);
     let title = anyui::Label::new(tr("Mailboxes"));
-    title.set_position(15, 15);
+    title.set_position(15, 19);
     title.set_size(116, 25);
     title.set_text_color(colors.text_secondary);
     title.set_font(1);

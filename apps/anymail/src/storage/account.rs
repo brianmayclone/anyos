@@ -6,7 +6,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::json::Value;
-use libconf_schema::{ConfClient, RegistryScope};
+use libconf_schema::{ConfClient, ConfValue, RegistryScope};
 
 use crate::storage::schema::schema;
 
@@ -386,16 +386,19 @@ impl MailConfig {
         // Keep the legacy blob authoritative until every credential and
         // every structured account field has been acknowledged.
         save_accounts_to_confd(&local)?;
-        schema().write_bool("config/check_on_startup", self.check_on_startup).ok()?;
-        schema().write_i64("config/check_interval_minutes", self.check_interval_minutes as i64).ok()?;
-        schema().write_string("config/theme", &self.theme).ok()?;
-        schema().write_bool("config/notify_new_mail", self.notify_new_mail).ok()?;
-        schema().write_i64("config/remote_images", self.remote_images as i64).ok()?;
-        schema().write_string("config/image_senders", &self.image_senders).ok()?;
-        schema().write_bool("config/filter_fetch_bodies", self.filter_fetch_bodies).ok()?;
-        schema().write_i64("config/active_account", self.local_active_index() as i64).ok()?;
-        schema().write_i64("config/accounts_count", local.len() as i64).ok()?;
-        schema().write_i64("config/accounts_schema_version", 1).ok()?;
+        let values: Vec<(String, ConfValue)> = [
+            ("config/check_on_startup", ConfValue::Bool(self.check_on_startup)),
+            ("config/check_interval_minutes", ConfValue::Int(self.check_interval_minutes as i64)),
+            ("config/theme", ConfValue::String(self.theme.clone())),
+            ("config/notify_new_mail", ConfValue::Bool(self.notify_new_mail)),
+            ("config/remote_images", ConfValue::Int(self.remote_images as i64)),
+            ("config/image_senders", ConfValue::String(self.image_senders.clone())),
+            ("config/filter_fetch_bodies", ConfValue::Bool(self.filter_fetch_bodies)),
+            ("config/active_account", ConfValue::Int(self.local_active_index() as i64)),
+            ("config/accounts_count", ConfValue::Int(local.len() as i64)),
+            ("config/accounts_schema_version", ConfValue::Int(1)),
+        ].into_iter().map(|(path, value)| (schema().full_path(path), value)).collect();
+        ConfClient::connect("anymail").ok()?.set_all(RegistryScope::User, &values).ok()?;
         // An unavailable value is still referenced. Only explicitly cleared
         // fields may release their old keyring entry after the marker commit.
         for account in local {
@@ -784,80 +787,47 @@ fn save_accounts_to_confd(accounts: &[&Account]) -> Option<()> {
     let _ = client.mkdir(scope, &root);
 
     for (index, account) in accounts.iter().enumerate() {
-        let prefix = schema().full_path(&account_prefix(index));
-        let _ = client.mkdir(scope, &prefix);
-        write_account_field(index, "id", &account.id)?;
-        write_account_field(index, "display_name", &account.display_name)?;
-        write_account_field(index, "email", &account.email)?;
-        write_account_field(
-            index,
-            "incoming_protocol",
-            account.protocol_id(),
-        )?;
-        write_account_field(index, "incoming_host", &account.incoming_host)?;
-        schema().write_i64(
-            &join_path(&account_prefix(index), "incoming_port"),
-            account.incoming_port as i64,
-        ).ok()?;
-        write_account_field(
-            index,
-            "incoming_security",
-            security_str(account.incoming_security),
-        )?;
-        write_account_field(index, "incoming_user", &account.incoming_user)?;
-        write_account_field(index, "smtp_host", &account.smtp_host)?;
-        schema().write_i64(
-            &join_path(&account_prefix(index), "smtp_port"),
-            account.smtp_port as i64,
-        ).ok()?;
-        write_account_field(index, "smtp_security", security_str(account.smtp_security))?;
-        write_account_field(index, "smtp_user", &account.smtp_user)?;
-        write_account_field(index, "oauth_provider", &account.oauth_provider)?;
-        schema().write_i64(
-            &join_path(&account_prefix(index), "check_interval_secs"),
-            account.check_interval_secs as i64,
-        ).ok()?;
-        write_account_field(index, "signature", &account.signature)?;
-        schema().write_bool(
-            &join_path(&account_prefix(index), "leave_on_server"),
-            account.leave_on_server,
-        ).ok()?;
-        write_account_field(index, "folder_sent", &account.folder_sent)?;
-        write_account_field(index, "folder_drafts", &account.folder_drafts)?;
-        write_account_field(index, "folder_trash", &account.folder_trash)?;
-        write_account_field(index, "folder_archive", &account.folder_archive)?;
-        write_account_field(index, "folder_junk", &account.folder_junk)?;
-        write_account_field(index, "reply_to", &account.reply_to)?;
-        write_account_field(index, "auto_bcc", &account.auto_bcc)?;
-        write_account_field(index, "identities", &account.identities)?;
-        schema().write_bool(
-            &join_path(&account_prefix(index), "reply_below"),
-            account.reply_below,
-        ).ok()?;
-        schema().write_bool(
-            &join_path(&account_prefix(index), "notify"),
-            account.notify,
-        ).ok()?;
-        schema().write_bool(
-            &join_path(&account_prefix(index), "headers_only"),
-            account.headers_only,
-        ).ok()?;
-        schema().write_i64(
-            &join_path(&account_prefix(index), "max_local_mb"),
-            account.max_local_mb as i64,
-        ).ok()?;
-        schema().write_i64(
-            &join_path(&account_prefix(index), "keep_days"),
-            account.keep_days as i64,
-        ).ok()?;
-        schema().write_bool(
-            &join_path(&account_prefix(index), "full_sync"),
-            account.full_sync,
-        ).ok()?;
+        // One write for the whole account. A row of single ones would keep the
+        // window waiting for the disk each time.
+        let mut values: Vec<(String, ConfValue)> = Vec::new();
+        let mut put = |field: &str, value: ConfValue| {
+            values.push((schema().full_path(&join_path(&account_prefix(index), field)), value));
+        };
+        put("id", ConfValue::String(String::from(&account.id)));
+        put("display_name", ConfValue::String(String::from(&account.display_name)));
+        put("email", ConfValue::String(String::from(&account.email)));
+        put("incoming_protocol", ConfValue::String(String::from(account.protocol_id())));
+        put("incoming_host", ConfValue::String(String::from(&account.incoming_host)));
+        put("incoming_port", ConfValue::Int(account.incoming_port as i64));
+        put("incoming_security", ConfValue::String(String::from(security_str(account.incoming_security))));
+        put("incoming_user", ConfValue::String(String::from(&account.incoming_user)));
+        put("smtp_host", ConfValue::String(String::from(&account.smtp_host)));
+        put("smtp_port", ConfValue::Int(account.smtp_port as i64));
+        put("smtp_security", ConfValue::String(String::from(security_str(account.smtp_security))));
+        put("smtp_user", ConfValue::String(String::from(&account.smtp_user)));
+        put("oauth_provider", ConfValue::String(String::from(&account.oauth_provider)));
+        put("check_interval_secs", ConfValue::Int(account.check_interval_secs as i64));
+        put("signature", ConfValue::String(String::from(&account.signature)));
+        put("leave_on_server", ConfValue::Bool(account.leave_on_server));
+        put("folder_sent", ConfValue::String(String::from(&account.folder_sent)));
+        put("folder_drafts", ConfValue::String(String::from(&account.folder_drafts)));
+        put("folder_trash", ConfValue::String(String::from(&account.folder_trash)));
+        put("folder_archive", ConfValue::String(String::from(&account.folder_archive)));
+        put("folder_junk", ConfValue::String(String::from(&account.folder_junk)));
+        put("reply_to", ConfValue::String(String::from(&account.reply_to)));
+        put("auto_bcc", ConfValue::String(String::from(&account.auto_bcc)));
+        put("identities", ConfValue::String(String::from(&account.identities)));
+        put("reply_below", ConfValue::Bool(account.reply_below));
+        put("notify", ConfValue::Bool(account.notify));
+        put("headers_only", ConfValue::Bool(account.headers_only));
+        put("max_local_mb", ConfValue::Int(account.max_local_mb as i64));
+        put("keep_days", ConfValue::Int(account.keep_days as i64));
+        put("full_sync", ConfValue::Bool(account.full_sync));
         for (i, (kind, secret)) in credentials(account).into_iter().enumerate() {
             let marker = if !secret.is_empty() || account.unavailable[i] { KEYRING_MARKER } else { "" };
-            write_account_field(index, &format!("{}_pass", kind), marker)?;
+            put(&format!("{}_pass", kind), ConfValue::String(String::from(marker)));
         }
+        client.set_all(scope, &values).ok()?;
     }
 
     if let Ok(children) = client.list_children(scope, &root) {
@@ -875,11 +845,6 @@ fn save_accounts_to_confd(accounts: &[&Account]) -> Option<()> {
 
 fn credentials(account: &Account) -> [(&'static str, &str); 3] {
     [("incoming", &account.incoming_pass), ("smtp", &account.smtp_pass), ("oauth", &account.oauth_refresh)]
-}
-
-fn write_account_field(index: usize, field: &str, value: &str) -> Option<()> {
-    schema().write_string(&join_path(&account_prefix(index), field), value).ok()?;
-    Some(())
 }
 
 const KEYRING_MARKER: &str = "keyring:v1";
@@ -914,7 +879,7 @@ fn resolve_secret(index: usize, account_id: &str, kind: &str, stored: &str) -> S
         if keyring.store(&name, stored.as_bytes()).is_ok()
             && keyring.load(&name).ok().as_deref() == Some(stored.as_bytes())
         {
-            let _ = write_account_field(index, &format!("{}_pass", kind), KEYRING_MARKER);
+            let _ = schema().write_string(&join_path(&account_prefix(index), &format!("{}_pass", kind)), KEYRING_MARKER);
         }
     }
     String::from(stored)
