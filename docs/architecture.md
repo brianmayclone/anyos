@@ -322,10 +322,12 @@ has been restored.
 
 The BSP assigns dense indices from 0 to 63 to online logical CPUs. These
 indices identify bits in rescheduling, TLB acknowledgment and Linux thread
-retirement masks. APIC IDs can have gaps. The MMIO xAPIC driver accepts
+retirement masks. APIC IDs can have gaps. The local APIC driver accepts
 IDs 0 through 254 from enabled MADT type 0 or 9 entries. It skips duplicate
 IDs, reserves 255 for broadcasts and caps enumeration at 64 online CPUs.
-Systems that require x2APIC MSR mode or higher IDs need further driver work.
+Firmware can hand over in x2APIC mode. The kernel returns to registers in
+memory, or stays in x2APIC mode on processors that lock it. Higher IDs need
+interrupt remapping, which is not implemented.
 
 Each idle thread has a guarded 256 KiB stack. Application processors
 start sequentially on a temporary stack and acknowledge startup only

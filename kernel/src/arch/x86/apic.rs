@@ -53,11 +53,21 @@ const LAPIC_VIRT_BASE: u64 = 0xFFFF_FFFF_D010_0000;
 static LAPIC_PHYS: AtomicU32 = AtomicU32::new(0);
 static LAPIC_INITIALIZED: AtomicBool = AtomicBool::new(false);
 
-/// Firmware of recent computers can hand over in x2APIC mode. The registers
-/// are then no longer in memory, where the whole kernel expects them. The way
-/// back leads through the disabled state. Each processor calls this before
-/// its first access.
-pub(super) fn leave_x2apic() {
+/// The registers are MSRs instead of memory. Set once by the BSP and read by
+/// the entry paths in assembly.
+#[no_mangle]
+static X2APIC_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[inline(always)]
+fn x2apic() -> bool {
+    X2APIC_ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Firmware of recent computers can hand over in x2APIC mode. Go back to
+/// registers in memory where the processor permits it: that leads through the
+/// disabled state. Some lock the mode, and all processors then stay in it.
+/// Each processor calls this before its first access.
+pub(super) fn select_mode() {
     use super::cpuid::cpuid;
     use super::virt::{rdmsr, wrmsr};
     const ENABLED: u64 = 1 << 11;
@@ -67,13 +77,22 @@ pub(super) fn leave_x2apic() {
     }
     unsafe {
         let base = rdmsr(APIC_BASE);
+        if x2apic() {
+            enter_x2apic(base | ENABLED | EXTENDED);
+            return;
+        }
         if base & EXTENDED == 0 {
             return;
         }
         let capabilities = cpuid(0, 0).0 >= 7 && cpuid(7, 0).3 & 1 << 29 != 0;
         let lockable = capabilities && rdmsr(0x10A) & 1 << 21 != 0;
         if lockable && rdmsr(0xBD) & 1 != 0 {
-            panic!("This processor is locked in x2APIC mode. Please turn off x2APIC in the firmware settings.");
+            // Interrupts from devices carry eight bits of the destination.
+            if rdmsr(0x802) >= 255 {
+                panic!("The boot processor has an APIC ID above 254, which needs interrupt remapping.");
+            }
+            X2APIC_ACTIVE.store(true, Ordering::SeqCst);
+            return;
         }
         wrmsr(APIC_BASE, base & !(ENABLED | EXTENDED));
         wrmsr(APIC_BASE, base & !EXTENDED | ENABLED);
@@ -82,10 +101,20 @@ pub(super) fn leave_x2apic() {
 }
 static LEFT_X2APIC: AtomicBool = AtomicBool::new(false);
 
+/// The way into x2APIC mode leads through the enabled xAPIC mode.
+unsafe fn enter_x2apic(base: u64) {
+    use super::virt::{rdmsr, wrmsr};
+    const EXTENDED: u64 = 1 << 10;
+    if rdmsr(APIC_BASE) & EXTENDED == 0 {
+        wrmsr(APIC_BASE, base & !EXTENDED);
+    }
+    wrmsr(APIC_BASE, base);
+}
+
 /// Map and initialize the BSP's Local APIC.
 pub fn init_bsp(lapic_phys: u32) {
     LAPIC_PHYS.store(lapic_phys, Ordering::SeqCst);
-    leave_x2apic();
+    select_mode();
 
     // Map LAPIC MMIO page (4K is sufficient, LAPIC register space is 1 page)
     use crate::memory::address::{PhysAddr, VirtAddr};
@@ -118,6 +147,8 @@ pub fn init_bsp(lapic_phys: u32) {
     let version = unsafe { read(LAPIC_VERSION) } & 0xFF;
     if LEFT_X2APIC.load(Ordering::Relaxed) {
         crate::serial_println!("  LAPIC: left the x2APIC mode of the firmware");
+    } else if x2apic() {
+        crate::serial_println!("  LAPIC: x2APIC mode is locked, using it");
     }
     crate::serial_verbose_println!(
         "  LAPIC: BSP id={} version={:#x} at virt {:#010x}",
@@ -246,7 +277,10 @@ pub(crate) fn set_timer(every: u32) {
 
 /// Get this CPU's LAPIC ID.
 pub fn lapic_id() -> u8 {
-    unsafe { ((read(LAPIC_ID) >> 24) & 0xFF) as u8 }
+    // The whole register holds the ID in x2APIC mode. Processors above 254
+    // are never started.
+    let id = unsafe { read(LAPIC_ID) };
+    if x2apic() { id as u8 } else { (id >> 24) as u8 }
 }
 
 /// Send End of Interrupt (EOI) to the Local APIC.
@@ -261,6 +295,15 @@ pub fn eoi() {
 /// ICR_HIGH and ICR_LOW are a single command. A timer or wakeup IRQ
 /// issuing its own IPI in the middle must not replace the destination.
 fn send_command(target_apic_id: u8, command: u32) {
+    if x2apic() {
+        unsafe {
+            // This write does not wait for earlier stores, but the target
+            // must see what it is called for.
+            core::arch::asm!("mfence", "lfence", options(nostack, preserves_flags));
+            super::virt::wrmsr(msr(LAPIC_ICR_LOW), u64::from(target_apic_id) << 32 | u64::from(command));
+        }
+        return;
+    }
     let saved = crate::arch::hal::save_and_disable_interrupts();
     unsafe {
         wait_icr_idle();
@@ -274,7 +317,9 @@ fn send_command(target_apic_id: u8, command: u32) {
 /// Send an INIT IPI to a target processor.
 pub fn send_init(target_apic_id: u8) {
     send_command(target_apic_id, ICR_INIT | ICR_LEVEL | ICR_ASSERT);
-    send_command(target_apic_id, ICR_INIT | ICR_LEVEL | ICR_DEASSERT);
+    if !x2apic() {
+        send_command(target_apic_id, ICR_INIT | ICR_LEVEL | ICR_DEASSERT);
+    }
 }
 
 /// Send a STARTUP IPI to the trampoline at physical address vector_page << 12.
@@ -317,24 +362,42 @@ pub(super) fn save() -> Saved {
     unsafe {
         Saved {
             base: super::virt::rdmsr(APIC_BASE),
-            kept: KEPT.map(|r| read(r)),
+            kept: KEPT.map(|r| if exists(r) { read(r) } else { 0 }),
             count: read(LAPIC_TIMER_INIT),
         }
     }
 }
 pub(super) fn restore(saved: &Saved) {
     unsafe {
-        super::virt::wrmsr(APIC_BASE, saved.base);
+        if x2apic() {
+            enter_x2apic(saved.base);
+        } else {
+            super::virt::wrmsr(APIC_BASE, saved.base);
+        }
         for (r, v) in KEPT.iter().zip(saved.kept) {
-            write(*r, v);
+            if exists(*r) {
+                write(*r, v);
+            }
         }
         write(LAPIC_TIMER_INIT, saved.count);
     }
 }
 
+/// The logical destination cannot be set in x2APIC mode.
+fn exists(reg: u32) -> bool {
+    !(x2apic() && matches!(reg, 0x0D0 | 0x0E0))
+}
+
+const fn msr(reg: u32) -> u32 {
+    0x800 + (reg >> 4)
+}
+
 /// Read a LAPIC register.
 #[inline(always)]
 unsafe fn read(reg: u32) -> u32 {
+    if x2apic() {
+        return super::virt::rdmsr(msr(reg)) as u32;
+    }
     let addr = LAPIC_VIRT_BASE + reg as u64;
     core::ptr::read_volatile(addr as *const u32)
 }
@@ -342,6 +405,10 @@ unsafe fn read(reg: u32) -> u32 {
 /// Write a LAPIC register.
 #[inline(always)]
 unsafe fn write(reg: u32, value: u32) {
+    if x2apic() {
+        super::virt::wrmsr(msr(reg), u64::from(value));
+        return;
+    }
     let addr = LAPIC_VIRT_BASE + reg as u64;
     core::ptr::write_volatile(addr as *mut u32, value);
 }

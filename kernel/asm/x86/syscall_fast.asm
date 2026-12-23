@@ -27,6 +27,7 @@
 
 extern syscall_dispatch_64
 extern LAPIC_TO_PERCPU
+extern X2APIC_ACTIVE
 
 ; LAPIC virtual address: LAPIC_VIRT_BASE(0xFFFFFFFFD0100000) + LAPIC_ID(0x20)
 ; In x86-64 kernel code model, this address fits in sign-extended 32-bit.
@@ -75,6 +76,8 @@ syscall_fast_entry:
     ; user stack (safe — user was executing code, stack is valid).
     mov [gs:24], rax                ; save syscall number to PERCPU scratch (no stack needed)
 .check_lapic:
+    cmp byte [rel X2APIC_ACTIVE], 0
+    jne .check_x2apic
     mov rax, LAPIC_ID_ADDR
     mov eax, [rax]                  ; read LAPIC ID register (UC MMIO, per-CPU)
     shr eax, 24                     ; EAX = this CPU's LAPIC ID (bits 31:24)
@@ -211,6 +214,18 @@ syscall_fast_entry:
 ; via LAPIC_ID → PERCPU lookup table, then retry the entire entry sequence.
 ; Since we never switched to the kernel stack, no kernel state was corrupted.
 
+; The registers of the LAPIC are not in memory. RDMSR overwrites the return
+; IP (RCX) and argument 3 (RDX), like RDTSCP above.
+.check_x2apic:
+    mov [gs:32], rcx
+    mov [gs:40], rdx
+    mov ecx, 0x802                  ; IA32_X2APIC_APICID
+    rdmsr
+    cmp al, byte [gs:16]
+    mov rcx, [gs:32]
+    mov rdx, [gs:40]
+    je .verified
+
 .repair_percpu:
     ; Step 1: Restore RAX and undo SWAPGS
     mov rax, [gs:24]                ; restore syscall number from PERCPU scratch
@@ -224,9 +239,16 @@ syscall_fast_entry:
     push rdx                        ; save user arg3
 
     ; Re-read LAPIC ID (EAX was restored to syscall number above)
+    cmp byte [rel X2APIC_ACTIVE], 0
+    jne .repair_x2apic
     mov rax, LAPIC_ID_ADDR
     mov eax, [rax]
     shr eax, 24
+    jmp .repair_found
+.repair_x2apic:
+    mov ecx, 0x802                  ; IA32_X2APIC_APICID
+    rdmsr
+.repair_found:
     movzx eax, al                   ; EAX = LAPIC ID (zero-extended for table index)
 
     ; Look up correct PERCPU address

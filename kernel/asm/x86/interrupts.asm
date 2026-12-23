@@ -17,6 +17,7 @@ extern irq_handler
 extern bad_rsp_recovery
 extern bad_kernel_iret_recovery
 extern LAPIC_TO_PERCPU
+extern X2APIC_ACTIVE
 
 ; Global variable to save the corrupt RSP for diagnostics.
 ; Defined in Rust (scheduler.rs) as #[no_mangle] pub static.
@@ -39,9 +40,17 @@ extern SAVED_FAULT_ES
     ; Resolve the current CPU's PERCPU block through the LAPIC lookup table
     ; instead of using SWAPGS. Interrupts can arrive with either user-GS or
     ; kernel-GS active, so blindly swapping here can select the wrong base.
+    ; The interrupted thread is lost, so RCX and RDX are free.
+    cmp byte [rel X2APIC_ACTIVE], 0
+    jne %%x2apic
     mov rax, LAPIC_ID_ADDR
     mov eax, [rax]
     shr eax, 24
+    jmp %%found
+%%x2apic:
+    mov ecx, 0x802                 ; IA32_X2APIC_APICID
+    rdmsr
+%%found:
     movzx eax, al
     lea rbx, [rel LAPIC_TO_PERCPU]
     mov rbx, [rbx + rax*8]

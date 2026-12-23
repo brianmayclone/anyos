@@ -282,7 +282,7 @@ extern "C" fn ap_entry() -> ! {
     // in start_aps() on the BSP side).
     core::sync::atomic::fence(Ordering::SeqCst);
 
-    crate::arch::x86::apic::leave_x2apic();
+    crate::arch::x86::apic::select_mode();
 
     // Read CPU ID first (trampoline wrote it before jumping here)
     let cpu_id = unsafe { core::ptr::read_volatile(AP_COMM_CPUID as *const u32) } as usize;
