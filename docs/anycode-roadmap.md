@@ -38,10 +38,10 @@ was not operated for this list.
 | Projects | New anyOS app from a template | works | a window with a form. Run builds the app and starts it, a click on a control of the form leads to its code. Node.js apps are unchecked. There is no command yet that installs the app |
 | Projects | Create, rename and delete files in the explorer | works | open files follow a new name. Deleted files are not kept anywhere |
 | Projects | New driver | works | Run builds the driver, starts it in a small virtual machine and shows its output. Stop unloads it and reports what is left. Loading into the running system is offered only where the host of a virtual machine allows it |
-| Projects | New kernel workspace | missing | |
+| Projects | New anyOS kernel | works | the first build loads the sources of the running kernel, about 3 minutes in a virtual machine. Run starts the own kernel in a small virtual machine and shows its output. There is no command that installs it |
 | Tool setup | See which tools exist | works | |
 | Tool setup | Install tools from anyCode | partly | building or debugging offers what is missing. C and C++ as well as Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |
-| Tool setup | Sources matching the running system | partly | the kernel names its commit (`/System/bin/uname -v`). The first build of a driver project fetches exactly this commit through Git and says so when it is not published. An app project loads the libraries of the same commit, about 2 MB. The kernel is open |
+| Tool setup | Sources matching the running system | partly | the kernel names its commit (`/System/bin/uname -v`). The first build of a driver project fetches exactly this commit through Git and says so when it is not published. An app project loads the libraries of the same commit, about 2 MB, a kernel project the kernel with its drivers and CoreFS |
 | Debugger | Breakpoints with conditions, stepping, pause, restart | works | C, C++ and Rust in LXE. Breakpoints belong to a project and are kept |
 | Debugger | Call stack, threads, variables, change values, watches | works | strings and lists of C++ and Rust are readable |
 | Debugger | Registers, instructions, memory, GDB console | works | |
@@ -50,11 +50,11 @@ was not operated for this list.
 | Debugger | Crash dumps | missing | |
 | Debugger | Native anyOS programs | works | apps made from the template: breakpoints, steps, variables. Functions inside the system libraries have no names |
 | Debugger | Drivers in a test VM | works | breakpoints from the first line of the driver, steps, variables, names of kernel functions, stop at the faulty line of a crash. Tested on AMD-V |
-| Debugger | Kernel in a test VM | partly | GDB can connect to AVM, anyCode does not offer it yet |
+| Debugger | Kernel in a test VM | works | breakpoints, steps, variables, watches and the call stack down to the first instruction. After a panic it shows the line that caused it. Breakpoints with conditions and Release builds are unchecked here. Tested on AMD-V |
 | Profiling | CPU, memory, system calls, kernel events | missing | |
 | Testing | Test list and run | unchecked | |
 | Testing | Coverage | missing | |
-| Git | Status, commit, history | unchecked | |
+| Git | Status, commit, history | works | asks once for name and email address. Projects in LXE use the Git there. Files can only be staged all together, push and pull are unchecked |
 | Git | Merge view | missing | |
 
 ## Stages

@@ -37,6 +37,9 @@ pub struct Config {
     pub node_path: String,
     pub npm_path: String,
     pub eslint_path: String,
+    /// Used for repositories that name no author.
+    pub git_name: String,
+    pub git_email: String,
     pub node_auto_install_on_open: bool,
     pub last_project: String,
     pub recent_projects: Vec<String>,
@@ -205,6 +208,8 @@ impl Config {
             node_path: json_str(&val, "node_path", ""),
             npm_path: json_str(&val, "npm_path", ""),
             eslint_path: json_str(&val, "eslint_path", ""),
+            git_name: json_str(&val, "git_name", ""),
+            git_email: json_str(&val, "git_email", ""),
             node_auto_install_on_open: json_bool(
                 &val,
                 "node_auto_install_on_open",
@@ -307,6 +312,8 @@ impl Config {
         obj.set("node_path", Value::String(self.node_path.clone()));
         obj.set("npm_path", Value::String(self.npm_path.clone()));
         obj.set("eslint_path", Value::String(self.eslint_path.clone()));
+        obj.set("git_name", Value::String(self.git_name.clone()));
+        obj.set("git_email", Value::String(self.git_email.clone()));
         obj.set(
             "node_auto_install_on_open",
             Value::Bool(self.node_auto_install_on_open),
@@ -390,6 +397,8 @@ impl Config {
             node_path: String::new(),
             npm_path: String::new(),
             eslint_path: String::new(),
+            git_name: String::new(),
+            git_email: String::new(),
             node_auto_install_on_open: true,
             last_project: String::new(),
             recent_projects: Vec::new(),

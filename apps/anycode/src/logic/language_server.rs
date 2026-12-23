@@ -70,9 +70,23 @@ fn language_id(file: &str) -> &'static str {
 
 /// Build scripts, macros and checks run code of the project. Opening a folder
 /// must not do that. The separate folder keeps builds from waiting.
-fn rust_options(allowed: bool) -> Value {
+fn rust_options(root: &str, allowed: bool) -> Value {
     let enable = || lsp::object(&[("enable", Value::Bool(allowed))]);
+    // The sources of anyOS lie below the project folder.
+    let manifest = path::join(root, super::kernel_project::MANIFEST);
+    let mut linked = Value::new_array();
+    let mut included = Value::new_array();
+    if let Some(manifest) = workspace::relative(&manifest, workspace::LINUX).filter(|_| path::exists(&manifest)) {
+        linked.push(manifest.into());
+        for folder in super::kernel_project::OUTSIDE {
+            if let Some(folder) = workspace::relative(&path::join(root, folder), workspace::LINUX) {
+                included.push(folder.into());
+            }
+        }
+    }
     lsp::object(&[
+        ("linkedProjects", linked),
+        ("vfs", lsp::object(&[("extraIncludes", included)])),
         (
             "cargo",
             lsp::object(&[
@@ -90,7 +104,7 @@ fn rust_options(allowed: bool) -> Value {
 /// nothing from the project.
 fn options(kind: Kind, root: &str, allowed: bool) -> Value {
     if kind == Kind::RustAnalyzer {
-        return rust_options(allowed);
+        return rust_options(root, allowed);
     }
     let database = |dir: &str| path::exists(&path::join(dir, "compile_commands.json"));
     if kind != Kind::Clangd || database(root) || database(&path::join(root, "build")) {

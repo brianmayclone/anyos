@@ -20,6 +20,7 @@ mod util;
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use anyui::Widget;
 use libanyui_client as anyui;
 
@@ -279,6 +280,9 @@ fn build_and_run(
             git_process: None,
             git_pending_op: None,
             git_timer_id: 0,
+            git_idle: 0,
+            git_next: None,
+            sidebar_view: 0,
             editor_view,
             side_editor_view,
             welcome,
@@ -477,15 +481,9 @@ fn build_and_run(
     {
         let s = app();
 
-        if !s.config.has_git() {
-            s.git_panel.show_not_installed();
-            s.activity_bar.set_git_change_count(0);
-        } else if !s.git_state.is_repo {
-            s.git_panel.show_no_repo();
-            s.activity_bar.set_git_change_count(0);
-        } else {
-            trigger_git_refresh();
-            s.git_timer_id = anyui::set_timer(5000, poll_git);
+        match s.current_project.as_ref().map(|p| p.root.clone()) {
+            Some(root) => logic::commands::find_repository(&root),
+            None => s.git_panel.show_no_repo(),
         }
 
         if s.current_project.is_some() {
@@ -754,104 +752,111 @@ fn poll_designer_event() {
 //  Git timer (called from events.rs)
 // ════════════════════════════════════════════════════════════════
 
-pub fn trigger_git_refresh() {
+/// The timer has to notice quickly when a command has ended.
+const GIT_TICK: u32 = 200;
+/// Ticks between looking for changes made elsewhere, with and without the view.
+const GIT_SHOWN: u32 = 25;
+const GIT_HIDDEN: u32 = 150;
+
+/// Starts a Git command in the repository of the project.
+pub fn run_git(op: git::GitOp, args: &str) -> bool {
     let s = app();
-    if s.git_process.is_some() || !s.config.has_git() {
-        return;
+    if s.git_process.is_some() || !s.git_state.is_repo {
+        return false;
     }
-    if let Some(ref proj) = s.current_project {
-        let repo_root = match git::find_repository_root(&proj.root) {
-            Some(root) => root,
-            None => {
-                s.git_state = git::GitState::empty();
-                s.git_panel.show_no_repo();
-                s.activity_bar.set_git_change_count(0);
-                return;
-            }
-        };
-        s.git_state.is_repo = true;
-        s.git_state.root = repo_root.clone();
-        anyos_std::fs::chdir(&repo_root);
-        s.git_process = git::GitProcess::spawn(&s.config.git_path, "branch --show-current");
-        s.git_pending_op = Some(git::GitOp::Branch);
-        if s.git_timer_id == 0 {
-            s.git_timer_id = anyui::set_timer(5000, poll_git);
-        }
+    start_git(op, git::GitProcess::run(&s.config.git_path, &s.git_state.root, args))
+}
+
+pub fn start_git(op: git::GitOp, process: Option<git::GitProcess>) -> bool {
+    let s = app();
+    s.git_process = process;
+    s.git_pending_op = Some(op);
+    if s.git_timer_id == 0 {
+        s.git_timer_id = anyui::set_timer(GIT_TICK, poll_git);
     }
+    s.git_process.is_some()
+}
+
+/// Runs a request of the user now, or after the command that is running. Only
+/// the latest one waits.
+pub fn when_git_is_free(request: fn()) {
+    let s = app();
+    if s.git_process.is_some() {
+        s.git_next = Some(request);
+    } else {
+        request();
+    }
+}
+
+pub fn trigger_git_refresh() {
+    app().git_idle = 0;
+    run_git(git::GitOp::Branch, "branch --show-current");
 }
 
 fn poll_git() {
     let s = app();
+    let Some(process) = &mut s.git_process else {
+        s.git_idle += 1;
+        let pause = if s.sidebar_view == 1 { GIT_SHOWN } else { GIT_HIDDEN };
+        if s.git_idle >= pause {
+            trigger_git_refresh();
+        }
+        return;
+    };
+    process.poll();
+    let Some(code) = process.check_finished() else { return };
+    let output = String::from(process.output_str());
+    s.git_process = None;
+    finish_git(code, output);
+    // A refresh is a chain of commands, which has started the next one.
+    let s = app();
+    if s.git_process.is_none() {
+        if let Some(request) = s.git_next.take() {
+            request();
+        }
+    }
+}
 
-    if let Some(ref mut proc) = s.git_process {
-        proc.poll();
-        if let Some(_exit_code) = proc.check_finished() {
-            let output = String::from(proc.output_str());
-            let op = s.git_pending_op.take().unwrap_or(git::GitOp::Status);
-            s.git_process = None;
-
-            match op {
-                git::GitOp::Branch => {
-                    s.git_state.branch = git::parse_branch(&output);
-                    s.status.set_branch(&s.git_state.branch);
-                    if let Some(ref proj) = s.current_project {
-                        if let Some(repo_root) = git::find_repository_root(&proj.root) {
-                            anyos_std::fs::chdir(&repo_root);
-                            s.git_process =
-                                git::GitProcess::spawn(&s.config.git_path, "status --porcelain");
-                            s.git_pending_op = Some(git::GitOp::Status);
-                        }
-                    }
-                }
-                git::GitOp::Status => {
-                    s.git_state.changed_files = git::parse_status_porcelain(&output);
-                    s.activity_bar
-                        .set_git_change_count(s.git_state.changed_files.len());
-                    if let Some(ref proj) = s.current_project {
-                        if let Some(repo_root) = git::find_repository_root(&proj.root) {
-                            anyos_std::fs::chdir(&repo_root);
-                            s.git_process = git::GitProcess::spawn(
-                                &s.config.git_path,
-                                "log --graph --decorate --oneline --all -n 32",
-                            );
-                            s.git_pending_op = Some(git::GitOp::Timeline);
-                        } else {
-                            s.git_panel.update(&s.git_state);
-                        }
-                    } else {
-                        s.git_panel.update(&s.git_state);
-                    }
-                }
-                git::GitOp::Timeline => {
-                    s.git_state.timeline = git::parse_timeline(&output);
-                    s.git_panel.update(&s.git_state);
-                }
-                git::GitOp::Init => {
-                    if !output.is_empty() {
-                        s.output.append(&output);
-                    }
-                    if let Some(ref proj) = s.current_project {
-                        if let Some(repo_root) = git::find_repository_root(&proj.root) {
-                            s.git_state.is_repo = true;
-                            s.git_state.root = repo_root;
-                        }
-                    }
-                    s.output.append_line("\n[Repository initialized]");
-                    trigger_git_refresh();
-                }
-                git::GitOp::Add | git::GitOp::Commit => {
-                    trigger_git_refresh();
-                }
-                git::GitOp::Push | git::GitOp::Pull => {
-                    if !output.is_empty() {
-                        s.output.append(&output);
-                    }
-                    s.output.append_line("\n[Done]");
-                    trigger_git_refresh();
-                }
+fn finish_git(code: u32, output: String) {
+    let s = app();
+    let op = s.git_pending_op.take().unwrap_or(git::GitOp::Status);
+    let failed = code != 0;
+    match op {
+        git::GitOp::Branch => {
+            s.git_state.branch = if failed { String::new() } else { git::parse_branch(&output) };
+            s.status.set_branch(&s.git_state.branch);
+            run_git(git::GitOp::Status, "status --porcelain");
+        }
+        git::GitOp::Status => {
+            s.git_state.error = if failed { String::from(output.trim()) } else { String::new() };
+            s.git_state.changed_files = if failed { Vec::new() } else { git::parse_status_porcelain(&output) };
+            s.activity_bar.set_git_change_count(s.git_state.changed_files.len());
+            if failed || !run_git(git::GitOp::Timeline, "log --graph --decorate --oneline -n 32") {
+                s.git_panel.update(&s.git_state);
             }
         }
-    } else if s.git_state.is_repo && s.config.has_git() {
-        trigger_git_refresh();
+        git::GitOp::Timeline => {
+            // There is no history before the first commit.
+            if !failed {
+                s.git_state.timeline = git::parse_timeline(&output);
+            }
+            s.git_panel.update(&s.git_state);
+        }
+        git::GitOp::Init | git::GitOp::Add | git::GitOp::Commit | git::GitOp::Push | git::GitOp::Pull => {
+            if failed && op == git::GitOp::Commit && git::author_missing(&output) {
+                return ui::events::commit_with_author();
+            }
+            if failed || matches!(op, git::GitOp::Push | git::GitOp::Pull) {
+                s.output.show_output();
+                s.output.append(&output);
+                s.output.append_line(anyos_std::i18n::t(if failed { "Git could not do this." } else { "Git is done." }));
+            }
+            if op == git::GitOp::Commit && !failed {
+                s.git_panel.commit_field.set_text("");
+            }
+            if let Some(root) = s.current_project.as_ref().map(|p| p.root.clone()) {
+                logic::commands::find_repository(&root);
+            }
+        }
     }
 }

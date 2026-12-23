@@ -1,17 +1,18 @@
 //! Toolchain probes are read-only and use the same locations as launch.
 use super::{
     app_project,
-    driver_project,
+    driver_project, kernel_project,
     language_server::RUST,
     project::{BuildConfiguration, Project, ProjectType, TargetKind},
     tasks::{Task, TaskCategory},
-    workloads::{ALL, APPS, C_TOOLS, DRIVERS, NODE_TOOLS, RUST_TOOLS},
+    workloads::{ALL, APPS, C_TOOLS, DRIVERS, KERNEL, NODE_TOOLS, RUST_TOOLS},
     workspace::*,
 };
 use crate::util::path;
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 
 pub const TEST_DRIVER: &str = "Test Driver";
+pub const RUN_KERNEL: &str = "Start Kernel";
 pub const RUN_APP: &str = "Run App";
 pub const LOAD_DRIVER: &str = "Load driver";
 const UNLOAD_DRIVER: &str = "Unload driver";
@@ -114,21 +115,25 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             task
         })
     };
+    if project.kernel {
+        if !own_rust() || !["make", "git", "nasm", "clang", "gcc"].iter().all(|tool| linux(tool)) {
+            return Some("The kernel tools are missing. Choose Build > Install Tools.");
+        }
+        add_make(project, tasks);
+        if path::exists(driver_project::TESTER) {
+            let args = format!("kernel {} -", kernel_project::disk(root));
+            let mut run = Task::new(RUN_KERNEL, Run, driver_project::TESTER, &args, root);
+            run.display_label = String::from("avm kernel ./build/kernel.img");
+            run.program = Some(kernel_project::program(root, release));
+            tasks.push(run);
+        }
+        return None;
+    }
     if let Some(name) = &project.app {
         if !own_rust() || !["make", "git"].iter().all(|tool| linux(tool)) {
             return Some("The app tools are missing. Choose Build > Install Tools.");
         }
-        let version = anyos_std::sys::kernel_source().map_or(Default::default(), |s| s.id);
-        let profile = if release { "release" } else { "debug" };
-        for (category, label, arguments) in [
-            (Build, "Build", format!("ANYOS={version} PROFILE={profile}")),
-            (Clean, "Clean", String::from("clean")),
-        ] {
-            let Some(args) = rust_command(root, RUST, &format!("make {arguments}")) else { continue };
-            let mut task = Task::new(label, category, "/System/bin/lxe", &args, root);
-            task.display_label = format!("LXE · make {arguments}");
-            tasks.push(task);
-        }
+        add_make(project, tasks);
         // Started like this, its output arrives here.
         let program = app_project::program(root, name);
         let mut run = Task::new(RUN_APP, Run, &program, "", &app_project::bundle(root, name));
@@ -291,6 +296,22 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
     }
 }
 
+/// Building with the sources of the running anyOS, and cleaning up.
+fn add_make(project: &Project, tasks: &mut Vec<Task>) {
+    let root = &project.root;
+    let version = anyos_std::sys::kernel_source().map_or(Default::default(), |s| s.id);
+    let profile = if project.active_configuration == BuildConfiguration::Release { "release" } else { "debug" };
+    for (category, label, arguments) in [
+        (TaskCategory::Build, "Build", format!("ANYOS={version} PROFILE={profile}")),
+        (TaskCategory::Clean, "Clean", String::from("clean")),
+    ] {
+        let Some(args) = rust_command(root, RUST, &format!("make {arguments}")) else { continue };
+        let mut task = Task::new(label, category, "/System/bin/lxe", &args, root);
+        task.display_label = format!("LXE · make {arguments}");
+        tasks.push(task);
+    }
+}
+
 /// One way to run each program that the build has made.
 fn built_programs(
     project: &Project,
@@ -318,6 +339,7 @@ pub fn missing_for(project: &Project) -> Option<usize> {
     let index = match project.project_type {
         _ if project.driver.is_some() => DRIVERS,
         _ if project.app.is_some() => APPS,
+        _ if project.kernel => KERNEL,
         ProjectType::Cargo => RUST_TOOLS,
         ProjectType::NodeJS => NODE_TOOLS,
         ProjectType::CMake | ProjectType::Make => C_TOOLS,

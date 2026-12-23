@@ -221,7 +221,7 @@ impl Sidebar {
                 .tree
                 .add_child(root, &anyos_std::i18n::tf("Startup Form: {}", &[&(solution.startup_form)]));
             self.remember_virtual(form);
-            self.set_system_icon(form, "panel-top", tc.text_secondary);
+            self.set_system_icon(form, "app-window", tc.text_secondary);
         }
 
         if !solution.startup_storyboard.is_empty() {
@@ -238,7 +238,7 @@ impl Sidebar {
             &anyos_std::i18n::tf("Build Order ({})", &[&(solution.build_order.len())]),
         );
         self.remember_virtual(order);
-        self.set_system_icon(order, "list-ordered", tc.text_secondary);
+        self.set_system_icon(order, "list-numbers", tc.text_secondary);
         for name in &solution.build_order {
             let node = self.tree.add_child(order, name);
             self.remember_virtual(node);
@@ -264,7 +264,7 @@ impl Sidebar {
         self.set_system_icon(crates_node, "package", tc.accent);
         let manage_node = self.tree.add_child(crates_node, anyos_std::i18n::t("Manage Crates..."));
         self.remember_path(manage_node, "anycode://manage-crates", true);
-        self.set_system_icon(manage_node, "package-search", tc.text_secondary);
+        self.set_system_icon(manage_node, "package", tc.text_secondary);
 
         for kind in [
             crate::logic::crates::DependencyKind::Normal,
@@ -273,7 +273,7 @@ impl Sidebar {
         ] {
             let section = self.tree.add_child(crates_node, kind.display_name());
             self.remember_virtual(section);
-            self.set_system_icon(section, "boxes", tc.text_secondary);
+            self.set_system_icon(section, "packages", tc.text_secondary);
             for dep in deps.iter().filter(|dep| dep.kind == kind) {
                 let node = self.tree.add_child(
                     section,
@@ -299,7 +299,7 @@ impl Sidebar {
         self.set_system_icon(packages_node, "package", tc.accent);
         let manage_node = self.tree.add_child(packages_node, anyos_std::i18n::t("Manage NPM Packages..."));
         self.remember_path(manage_node, "anycode://manage-crates", true);
-        self.set_system_icon(manage_node, "package-search", tc.text_secondary);
+        self.set_system_icon(manage_node, "package", tc.text_secondary);
 
         for kind in [
             crate::logic::node_packages::NodeDependencyKind::Runtime,
@@ -308,7 +308,7 @@ impl Sidebar {
         ] {
             let section = self.tree.add_child(packages_node, kind.display_name());
             self.remember_virtual(section);
-            self.set_system_icon(section, "boxes", tc.text_secondary);
+            self.set_system_icon(section, "packages", tc.text_secondary);
             for package in packages.iter().filter(|package| package.kind == kind) {
                 let node = self
                     .tree
@@ -735,7 +735,7 @@ impl Sidebar {
             let label = format!("{}{}", prefix, config.display_name());
             let node = self.tree.add_child(root, &label);
             self.remember_virtual(node);
-            self.set_system_icon(node, "sliders-horizontal", tc.text_secondary);
+            self.set_system_icon(node, "adjustments-horizontal", tc.text_secondary);
             self.tree.set_node_text_color(
                 node,
                 if *config == project.active_configuration {
@@ -777,7 +777,7 @@ impl Sidebar {
             self.tree.set_node_style(member_node, STYLE_BOLD);
             self.tree
                 .set_node_text_color(member_node, tc.text_secondary);
-            self.set_system_icon(member_node, "folder-git-2", tc.text_secondary);
+            self.set_system_icon(member_node, "git-branch", tc.text_secondary);
             for target in &member.targets {
                 let label = format!("{} {}", target.kind.label(), target.name);
                 let node = self.tree.add_child(member_node, &label);

@@ -53,6 +53,12 @@ pub struct AppState {
     pub git_process: Option<git::GitProcess>,
     pub git_pending_op: Option<git::GitOp>,
     pub git_timer_id: u32,
+    /// Ticks since Git was last asked for changes.
+    pub git_idle: u32,
+    /// What the user wants from Git once the running command has ended.
+    pub git_next: Option<fn()>,
+    /// The view shown beside the editor.
+    pub sidebar_view: u32,
 
     // UI panels
     pub editor_view: editor_view::EditorView,

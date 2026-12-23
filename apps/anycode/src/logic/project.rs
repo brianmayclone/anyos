@@ -155,6 +155,8 @@ pub struct Project {
     pub make_targets: Vec<MakeTarget>,
     /// Name of the anyOS driver that the Makefile builds.
     pub driver: Option<String>,
+    /// The Makefile builds the anyOS kernel.
+    pub kernel: bool,
     /// Name of the anyOS app that the Makefile builds with Cargo.
     pub app: Option<String>,
 
@@ -239,6 +241,7 @@ impl Project {
             is_workspace: false,
             make_targets: Vec::new(),
             driver: None,
+            kernel: false,
             app: None,
             npm_scripts: Vec::new(),
             build_type: match project_type {
@@ -252,7 +255,12 @@ impl Project {
 
     /// Whether the first build has to load anyOS sources.
     pub fn needs_sources(&self) -> bool {
-        self.driver.is_some() || self.app.is_some()
+        self.driver.is_some() || self.app.is_some() || self.kernel
+    }
+
+    /// A file that is there once these sources are loaded.
+    pub fn sources_mark(&self) -> &'static str {
+        if self.kernel { "corefs/Cargo.toml" } else { "sdk/commit" }
     }
 
     pub fn display_context(&self) -> String {
@@ -613,6 +621,7 @@ impl Project {
         };
 
         self.driver = super::driver_project::driver_name(&content);
+        self.kernel = super::kernel_project::is_kernel(&content);
         let mut phony_targets: Vec<String> = Vec::new();
 
         for line in content.split('\n') {
@@ -657,6 +666,10 @@ impl Project {
                         continue; // Skip .PHONY, .SUFFIXES, etc.
                     }
                     let is_phony = phony_targets.iter().any(|p| p == target);
+                    // The single files of the kernel are of no interest.
+                    if self.kernel && !is_phony {
+                        continue;
+                    }
                     self.make_targets.push(MakeTarget {
                         name: String::from(target),
                         is_phony,
@@ -844,6 +857,18 @@ pub fn valid_entry(path: &str) -> bool {
 /// The project that a file belongs to: the nearest folder that can be built.
 pub fn around(file: &str) -> Option<String> {
     let mut folder = path::parent(file);
+    // The checkouts of a kernel project have manifests of their own.
+    let mut outer = folder;
+    while !matches!(outer, "" | "/" | ".") {
+        let parent = path::parent(outer);
+        if matches!(path::basename(outer), "anyos" | "corefs")
+            && anyos_std::fs::read_to_string(&path::join(parent, "Makefile"))
+                .is_ok_and(|text| super::kernel_project::is_kernel(&text))
+        {
+            return Some(String::from(parent));
+        }
+        outer = parent;
+    }
     while path::is_directory(folder) && !matches!(folder, "" | "/" | ".") {
         let names = ["Cargo.toml", "CMakeLists.txt", "Makefile", "package.json"];
         if names.iter().any(|name| path::exists(&path::join(folder, name))) {

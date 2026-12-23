@@ -12,6 +12,7 @@ pub mod linux_tool;
 pub mod designer;
 pub mod app_project;
 pub mod driver_project;
+pub mod kernel_project;
 pub mod diagnostic_pipeline;
 pub mod diagnostics;
 pub mod file_manager;

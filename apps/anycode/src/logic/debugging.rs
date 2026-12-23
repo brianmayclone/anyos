@@ -145,6 +145,8 @@ pub fn start(stop_at_main: bool) {
             workloads::DRIVERS
         } else if project.app.is_some() {
             workloads::APPS
+        } else if project.kernel {
+            workloads::KERNEL
         } else if project.project_type == super::project::ProjectType::Cargo {
             workloads::RUST_TOOLS
         } else {
@@ -227,7 +229,10 @@ fn run(program: &str, stop_at_main: bool) {
         return;
     }
     let Some(project) = s.current_project.as_ref() else { return };
-    let target = if project.driver.is_some() {
+    let disk = super::kernel_project::disk(&project.root);
+    let target = if project.kernel {
+        Target::Kernel { program, disk: &disk, stop_at_main }
+    } else if project.driver.is_some() {
         Target::Driver { module: program, stop_at_init: stop_at_main }
     } else if project.app.is_some() {
         Target::Native { program, arguments: s.debug.arguments(program), stop_at_main }
@@ -282,7 +287,7 @@ fn begin(target: Target) {
     let s = app();
     let attaching = matches!(target, Target::Attach { .. });
     let server = target.server();
-    let driver = matches!(target, Target::Driver { .. });
+    let machine = matches!(target, Target::Driver { .. } | Target::Kernel { .. });
     let Some((session, arguments)) = Debugger::start(target, &s.debug.breakpoints) else {
         status(t("The debugger cannot start. The path or the arguments may be too long."));
         return;
@@ -309,7 +314,7 @@ fn begin(target: Target) {
     crate::start_build_timer();
     s.output.show_output();
     commands::switch_sidebar_view(3);
-    status(match (attaching, driver) {
+    status(match (attaching, machine) {
         (true, _) => t("Attaching to the program"),
         (_, true) => t("Starting the test machine"),
         _ => t("Starting the program"),
@@ -476,12 +481,15 @@ fn poll() {
 // ── Showing ────────────────────────────────────────────────────
 
 /// Shows where the program stopped. In a library without source text the
-/// first caller with source is more useful.
+/// first caller with source is more useful. After a panic, it is the first
+/// one that does not belong to handling it.
 fn arrive() {
     let s = app();
     let Some(session) = &mut s.debug.session else { return };
     let known = |f: &&super::gdb::Frame| !f.file_path.is_empty() && path::exists(&f.file_path);
-    if let Some(frame) = session.gdb.frames.iter().find(known).cloned() {
+    let frames = &session.gdb.frames;
+    let cause = frames.iter().filter(|f| session.gdb.aborted && !f.handles_failure()).find(known);
+    if let Some(frame) = cause.or_else(|| frames.iter().find(known)).cloned() {
         if frame.level != session.gdb.frame {
             session.gdb.select_frame(frame.level);
         }

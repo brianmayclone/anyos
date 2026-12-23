@@ -12,7 +12,9 @@ const STYLE_BOLD: u32 = 1;
 pub struct GitPanel {
     pub panel: ui::View,
     pub branch_label: ui::Label,
-    pub repo_label: ui::Label,
+    repo_bar: ui::View,
+    btn_bar: ui::FlowPanel,
+    init_bar: ui::FlowPanel,
     pub changes_label: ui::Label,
     pub commit_field: ui::TextField,
     pub btn_commit: ui::PlainButton,
@@ -43,36 +45,26 @@ impl GitPanel {
         header.set_margin(8, 6, 0, 2);
         panel.add(&header);
 
-        let repo_bar = ui::FlowPanel::new();
+        // Branch and what concerns the whole repository
+        let repo_bar = ui::View::new();
         repo_bar.set_dock(ui::DOCK_TOP);
         repo_bar.set_size(200, 30);
         repo_bar.set_color(tc.sidebar_bg);
-        repo_bar.set_padding(6, 0, 6, 0);
         panel.add(&repo_bar);
-
-        let repo_label = ui::Label::new(t("Repository"));
-        repo_label.set_size(88, 26);
-        repo_label.set_font_size(11);
-        repo_label.set_text_color(tc.text_secondary);
-        repo_bar.add(&repo_label);
-
         let btn_refresh = icon_button("refresh", tc.text_secondary, t("Refresh"));
-        repo_bar.add(&btn_refresh);
-
-        let btn_pull = icon_button("arrow-down-to-line", tc.text_secondary, t("Pull"));
-        repo_bar.add(&btn_pull);
-
-        let btn_push = icon_button("arrow-up-from-line", tc.text_secondary, t("Push"));
-        repo_bar.add(&btn_push);
-
-        // Branch label
+        let btn_push = icon_button("arrow-bar-to-up", tc.text_secondary, t("Push"));
+        let btn_pull = icon_button("arrow-bar-to-down", tc.text_secondary, t("Pull"));
+        for button in [&btn_refresh, &btn_push, &btn_pull] {
+            button.set_dock(ui::DOCK_RIGHT);
+            button.set_margin(0, 3, 4, 3);
+            repo_bar.add(button);
+        }
         let branch_label = ui::Label::new("");
-        branch_label.set_dock(ui::DOCK_TOP);
-        branch_label.set_size(200, 20);
-        branch_label.set_font_size(11);
+        branch_label.set_dock(ui::DOCK_FILL);
+        branch_label.set_font_size(12);
         branch_label.set_text_color(tc.text);
-        branch_label.set_margin(8, 0, 0, 5);
-        panel.add(&branch_label);
+        branch_label.set_margin(8, 7, 4, 0);
+        repo_bar.add(&branch_label);
 
         // Commit message field
         let commit_field = ui::TextField::new();
@@ -121,7 +113,7 @@ impl GitPanel {
         panel.add(&init_bar);
 
         let btn_init = action_button(
-            "folder-git-2",
+            "git-branch",
             t("Initialize Repository"),
             tc.accent,
             178,
@@ -160,7 +152,9 @@ impl GitPanel {
         Self {
             panel,
             branch_label,
-            repo_label,
+            repo_bar,
+            btn_bar,
+            init_bar,
             changes_label,
             commit_field,
             btn_commit,
@@ -180,24 +174,8 @@ impl GitPanel {
         let tc = ui::theme::colors();
         let t = anyos_std::i18n::t;
 
-        // Branch name
-        if state.branch.is_empty() {
-            self.branch_label.set_text(t("No branch"));
-        } else {
-            let text = format!("{}: {}", t("Branch"), state.branch);
-            self.branch_label.set_text(&text);
-        }
-        self.repo_label.set_text(if state.is_repo {
-            t("Repository")
-        } else {
-            t("No repository")
-        });
-        self.btn_init.set_enabled(!state.is_repo);
-        self.btn_commit.set_enabled(state.is_repo);
-        self.btn_stage_all.set_enabled(state.is_repo);
-        self.btn_pull.set_enabled(state.is_repo);
-        self.btn_push.set_enabled(state.is_repo);
-        self.btn_refresh.set_enabled(state.is_repo);
+        self.branch_label.set_text(if state.branch.is_empty() { t("No branch") } else { &state.branch });
+        self.show_controls(true, false);
 
         // Rebuild tree
         self.tree.clear();
@@ -245,13 +223,27 @@ impl GitPanel {
             self.tree.set_expanded(root, true);
         }
 
-        if staged.is_empty() && unstaged.is_empty() && state.is_repo {
+        if !state.error.is_empty() {
+            for line in state.error.lines() {
+                let node = self.tree.add_root(line);
+                self.tree.set_node_text_color(node, tc.text_secondary);
+                self.file_paths.push(String::new());
+            }
+        } else if staged.is_empty() && unstaged.is_empty() {
             let node = self.tree.add_root(t("No changes detected"));
             self.tree.set_node_text_color(node, tc.text_secondary);
             self.file_paths.push(String::new());
         }
 
         self.update_timeline(state);
+    }
+
+    /// Only what can be used now is there.
+    fn show_controls(&self, repository: bool, create: bool) {
+        self.repo_bar.set_visible(repository);
+        self.commit_field.set_visible(repository);
+        self.btn_bar.set_visible(repository);
+        self.init_bar.set_visible(create);
     }
 
     /// Get the file path for a tree node index.
@@ -266,15 +258,8 @@ impl GitPanel {
     pub fn show_not_installed(&mut self) {
         let tc = ui::theme::colors();
         let t = anyos_std::i18n::t;
-        self.branch_label.set_text(t("git not found"));
-        self.repo_label.set_text(t("Source Control"));
         self.changes_label.set_text(t("CHANGES"));
-        self.btn_init.set_enabled(false);
-        self.btn_commit.set_enabled(false);
-        self.btn_stage_all.set_enabled(false);
-        self.btn_pull.set_enabled(false);
-        self.btn_push.set_enabled(false);
-        self.btn_refresh.set_enabled(false);
+        self.show_controls(false, false);
         self.tree.clear();
         self.file_paths.clear();
         let node = self
@@ -292,15 +277,8 @@ impl GitPanel {
     pub fn show_no_repo(&mut self) {
         let tc = ui::theme::colors();
         let t = anyos_std::i18n::t;
-        self.branch_label.set_text(t("No repository"));
-        self.repo_label.set_text(t("No repository"));
         self.changes_label.set_text(t("CHANGES"));
-        self.btn_init.set_enabled(true);
-        self.btn_commit.set_enabled(false);
-        self.btn_stage_all.set_enabled(false);
-        self.btn_pull.set_enabled(false);
-        self.btn_push.set_enabled(false);
-        self.btn_refresh.set_enabled(false);
+        self.show_controls(false, true);
         self.tree.clear();
         self.file_paths.clear();
         let node = self

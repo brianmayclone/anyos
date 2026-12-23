@@ -52,7 +52,7 @@ pub const ALL: &[Workload] = &[
     },
     Workload {
         title: "anyOS Drivers",
-        detail: "Compiler, debugger, code assistance and Git for the matching sources",
+        detail: "Compiler, debugger and the matching sources",
         icon: "cpu",
         // Drivers do not use the C library, so its headers are not needed.
         packages: &[
@@ -67,10 +67,26 @@ pub const ALL: &[Workload] = &[
     },
     Workload {
         title: "anyOS Apps",
-        detail: "Rust, debugger, code assistance and Git for the matching libraries",
+        detail: "Rust, debugger and the matching libraries",
         icon: "app-window",
         // Programs for anyOS are linked by Rust alone.
         packages: &[
+            ("make", "/usr/bin/make"),
+            ("gdb", "/usr/bin/gdb"),
+            ("git", "/usr/bin/git"),
+            ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt"),
+        ],
+        rust: true,
+    },
+    Workload {
+        title: "anyOS Kernel",
+        detail: "Rust, assembler, debugger and the matching sources",
+        icon: "stack",
+        packages: &[
+            ("gcc", "/usr/bin/gcc"),
+            ("libc6-dev", "/usr/include/stdio.h"),
+            ("clang", "/usr/bin/clang"),
+            ("nasm", "/usr/bin/nasm"),
             ("make", "/usr/bin/make"),
             ("gdb", "/usr/bin/gdb"),
             ("git", "/usr/bin/git"),
@@ -87,6 +103,8 @@ pub const NODE_TOOLS: usize = 2;
 pub const DRIVERS: usize = 3;
 /// Index of the tools for anyOS apps.
 pub const APPS: usize = 4;
+/// Index of the tools for the anyOS kernel.
+pub const KERNEL: usize = 5;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -246,6 +264,7 @@ mod tests {
     #[test]
     fn drivers_and_apps_have_their_tools() {
         assert_eq!(ALL[DRIVERS].title, "anyOS Drivers");
+        assert_eq!(ALL[KERNEL].title, "anyOS Kernel");
         assert_eq!(ALL[APPS].title, "anyOS Apps");
     }
 

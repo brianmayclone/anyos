@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use crate::app;
 use crate::app_state::DesignerHistoryEntry;
 use crate::logic::{
-    ai, app_project, assist, build, crates, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense,
+    ai, app_project, assist, build, crates, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense, kernel_project,
     language, language_service, live_analysis, lsp, suggest, node_packages, node_project, project, search,
     storyboard, subsystem, symbols, tasks,
 };
@@ -111,6 +111,19 @@ pub fn create_driver_project_named(project_name: String, project_root: String) -
     }
     if open_new_project(project_root, "src/driver.c") {
         first_build(super::workloads::DRIVERS);
+    }
+    true
+}
+
+/// The kernel of the running anyOS. Its first build loads the sources.
+pub fn create_kernel_project_named(project_name: String, project_root: String) -> bool {
+    let project_root = project_root.trim();
+    let files = kernel_project::files().map(|(name, text)| (name, String::from(text)));
+    if !new_linux_project(project_name.trim(), project_root) || !write_project(project_root, &[".cargo"], &files) {
+        return false;
+    }
+    if open_new_project(project_root, "Makefile") {
+        first_build(super::workloads::KERNEL);
     }
     true
 }
@@ -257,6 +270,7 @@ pub fn save_tab(active: usize) {
     s.editor_view
         .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
     update_status();
+    s.git_idle = u32::MAX / 2;
     schedule_live_check(active);
 }
 
@@ -264,6 +278,7 @@ pub fn save_all() {
     let s = app();
     let count = s.file_mgr.count();
     save_all_files(s);
+    s.git_idle = u32::MAX / 2;
     update_status();
     s.editor_view
         .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
@@ -384,7 +399,7 @@ pub fn run() {
         repair_node_generated_files_on_open();
         // Starting an old version after a change would only be confusing.
         let build = s.task_mgr.selected_build().cloned();
-        if let Some(build) = build.filter(|_| matches!(task_clone.name.as_str(), subsystem::LOAD_DRIVER | subsystem::TEST_DRIVER | subsystem::RUN_APP)) {
+        if let Some(build) = build.filter(|_| matches!(task_clone.name.as_str(), subsystem::LOAD_DRIVER | subsystem::TEST_DRIVER | subsystem::RUN_APP | subsystem::RUN_KERNEL)) {
             execute_task_direct(&build);
             s.run_after_build = s.build_process.is_some().then(|| with_arguments(task_clone));
             return;
@@ -3347,6 +3362,27 @@ pub fn execute_task(task_idx: usize) {
     }
 }
 
+/// Shows the changes of the project in the Git view.
+pub fn find_repository(root: &str) {
+    let s = app();
+    // The kernel is a checkout below the project folder.
+    let kernel = s.current_project.as_ref().is_some_and(|p| p.kernel);
+    let sources = crate::util::path::join(root, kernel_project::SOURCES);
+    if let Some(found) = git::find_repository_root(if kernel { &sources } else { root }) {
+        s.git_state.is_repo = true;
+        s.git_state.root = found;
+    }
+    if !git::available(&s.config.git_path, root) {
+        s.git_panel.show_not_installed();
+        s.activity_bar.set_git_change_count(0);
+    } else if s.git_state.is_repo {
+        crate::trigger_git_refresh();
+    } else {
+        s.git_panel.show_no_repo();
+        s.activity_bar.set_git_change_count(0);
+    }
+}
+
 /// Goes on with what waited for the build.
 pub fn build_finished(mut good: bool) {
     // The first build of an app or driver brings the anyOS sources. The language
@@ -3356,6 +3392,12 @@ pub fn build_finished(mut good: bool) {
         if !app().sources_wanted {
             refresh_project_metadata();
             super::assist::restart();
+            let kernel = app().current_project.as_ref().filter(|p| p.kernel).map(|p| p.root.clone());
+            if let Some(root) = kernel {
+                find_repository(&root);
+                open_file(&crate::util::path::join(&root, kernel_project::MAIN));
+                update_status();
+            }
         }
     }
     if let Some(task) = app().next_step.take().filter(|_| good) {
@@ -3375,7 +3417,7 @@ pub fn build_finished(mut good: bool) {
 
 fn sources_present() -> bool {
     app().current_project.as_ref().is_none_or(|p| {
-        !p.needs_sources() || crate::util::path::exists(&crate::util::path::join(&p.root, "sdk/commit"))
+        !p.needs_sources() || crate::util::path::exists(&crate::util::path::join(&p.root, p.sources_mark()))
     })
 }
 
@@ -3790,19 +3832,7 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     repair_node_generated_files_on_open();
     refresh_run_config_selector();
     s.git_state = git::GitState::empty();
-    if let Some(repo_root) = git::find_repository_root(&workspace_root) {
-        s.git_state.is_repo = true;
-        s.git_state.root = repo_root;
-    }
-    if !s.config.has_git() {
-        s.git_panel.show_not_installed();
-        s.activity_bar.set_git_change_count(0);
-    } else if s.git_state.is_repo {
-        crate::trigger_git_refresh();
-    } else {
-        s.git_panel.show_no_repo();
-        s.activity_bar.set_git_change_count(0);
-    }
+    find_repository(&workspace_root);
     check_crate_updates_on_open();
     s.symbol_index.rebuild(&workspace_root);
     let indexed_symbols = s.symbol_index.count();
@@ -4004,6 +4034,10 @@ fn severity_to_editor(severity: diagnostics::Severity) -> u32 {
 
 pub fn switch_sidebar_view(index: u32) {
     let s = app();
+    s.sidebar_view = index;
+    if index == 1 {
+        crate::trigger_git_refresh();
+    }
     for (i, &panel_id) in s.panel_ids.iter().enumerate() {
         libanyui_client::Control::from_id(panel_id).set_visible(i as u32 == index);
     }

@@ -932,97 +932,73 @@ pub fn wire_git_panel() {
         .btn_refresh
         .on_click(|_| crate::trigger_git_refresh());
 
-    app().git_panel.btn_init.on_click(|_| {
-        let s = app();
-        if s.git_process.is_some() || !s.config.has_git() {
-            return;
-        }
-        if let Some(ref proj) = s.current_project {
-            if git::find_repository_root(&proj.root).is_some() {
-                crate::trigger_git_refresh();
-                return;
-            }
-            anyos_std::fs::chdir(&proj.root);
-            s.git_process = git::GitProcess::spawn(&s.config.git_path, "init");
-            s.git_pending_op = Some(git::GitOp::Init);
-            s.output.clear();
-            s.output.append_line("$ git init");
-        }
+    let panel = &app().git_panel;
+    panel.btn_init.on_click(|_| crate::when_git_is_free(init_repository));
+    panel.btn_stage_all.on_click(|_| {
+        crate::when_git_is_free(|| {
+            crate::run_git(git::GitOp::Add, "add -A");
+        })
     });
+    panel.commit_field.on_submit(|_| crate::when_git_is_free(commit));
+    panel.btn_commit.on_click(|_| crate::when_git_is_free(commit));
+    panel.btn_push.on_click(|_| crate::when_git_is_free(|| exchange(git::GitOp::Push, "push")));
+    panel.btn_pull.on_click(|_| crate::when_git_is_free(|| exchange(git::GitOp::Pull, "pull")));
+}
 
-    app().git_panel.btn_stage_all.on_click(|_| {
-        let s = app();
-        if s.git_process.is_some() {
-            return;
-        }
-        if let Some(ref proj) = s.current_project {
-            if let Some(repo_root) = git::find_repository_root(&proj.root) {
-                anyos_std::fs::chdir(&repo_root);
-                s.git_process = git::GitProcess::spawn(&s.config.git_path, "add -A");
-                s.git_pending_op = Some(git::GitOp::Add);
-            }
-        }
-    });
+fn init_repository() {
+    let s = app();
+    if let Some(project) = s.current_project.as_ref().filter(|_| !s.git_state.is_repo) {
+        let process = git::GitProcess::run(&s.config.git_path, &project.root, "init -q");
+        crate::start_git(git::GitOp::Init, process);
+    }
+}
 
-    app().git_panel.btn_commit.on_click(|_| {
-        let s = app();
-        if s.git_process.is_some() {
-            return;
-        }
-        let mut msg_buf = [0u8; 512];
-        let len = s.git_panel.commit_field.get_text(&mut msg_buf);
-        if len == 0 {
-            return;
-        }
-        let msg = match core::str::from_utf8(&msg_buf[..len as usize]) {
-            Ok(m) => m,
-            Err(_) => return,
-        };
-        if msg.trim().is_empty() {
-            return;
-        }
-        if let Some(ref proj) = s.current_project {
-            if let Some(repo_root) = git::find_repository_root(&proj.root) {
-                let args = format!("commit -m \"{}\"", msg.trim());
-                anyos_std::fs::chdir(&repo_root);
-                s.git_process = git::GitProcess::spawn(&s.config.git_path, &args);
-                s.git_pending_op = Some(git::GitOp::Commit);
-                s.git_panel.commit_field.set_text("");
-            }
-        }
-    });
+fn exchange(op: git::GitOp, command: &str) {
+    if crate::run_git(op, command) {
+        app().output.clear();
+        app().output.append_line(&anyos_std::format!("$ git {command}"));
+    }
+}
 
-    app().git_panel.btn_push.on_click(|_| {
+/// Git needs a name for the commit. It is asked for once.
+pub fn commit_with_author() {
+    let s = app();
+    let (name, email) = (s.config.git_name.clone(), s.config.git_email.clone());
+    if !name.is_empty() && !email.is_empty() && git::set_author(&s.git_state.root, &name, &email) {
+        return commit();
+    }
+    super::author_dialog::show(&name, &email, |name, email| {
         let s = app();
-        if s.git_process.is_some() {
-            return;
-        }
-        if let Some(ref proj) = s.current_project {
-            if let Some(repo_root) = git::find_repository_root(&proj.root) {
-                anyos_std::fs::chdir(&repo_root);
-                s.git_process = git::GitProcess::spawn(&s.config.git_path, "push");
-                s.git_pending_op = Some(git::GitOp::Push);
-                s.output.clear();
-                s.output.append_line("$ git push");
-            }
+        if git::set_author(&s.git_state.root, name, email) {
+            s.config.git_name = String::from(name);
+            s.config.git_email = String::from(email);
+            s.config.save();
+            crate::when_git_is_free(commit);
+        } else {
+            s.status.set_analysis_status(anyos_std::i18n::t("The settings of the repository cannot be changed"));
         }
     });
+}
 
-    app().git_panel.btn_pull.on_click(|_| {
-        let s = app();
-        if s.git_process.is_some() {
-            return;
-        }
-        if let Some(ref proj) = s.current_project {
-            if let Some(repo_root) = git::find_repository_root(&proj.root) {
-                anyos_std::fs::chdir(&repo_root);
-                s.git_process = git::GitProcess::spawn(&s.config.git_path, "pull");
-                s.git_pending_op = Some(git::GitOp::Pull);
-                s.output.clear();
-                s.output.append_line("$ git pull");
-            }
-        }
-    });
+fn commit() {
+    let s = app();
+    let mut text = [0u8; 512];
+    let len = s.git_panel.commit_field.get_text(&mut text) as usize;
+    let message = core::str::from_utf8(&text[..len]).unwrap_or("").trim();
+    if !s.git_state.is_repo {
+        return;
+    }
+    if message.is_empty() {
+        s.status.set_analysis_status(anyos_std::i18n::t("Describe the change first"));
+        s.git_panel.commit_field.focus();
+        return;
+    }
+    if s.git_state.staged_count() == 0 {
+        s.status.set_analysis_status(anyos_std::i18n::t("Stage the changes first"));
+        return;
+    }
+    let process = git::GitProcess::commit(&s.config.git_path, &s.git_state.root, message);
+    crate::start_git(git::GitOp::Commit, process);
 }
 
 // ── Editor tab bar + modification tracking ─────────────────────

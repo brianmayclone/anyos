@@ -226,6 +226,17 @@ pub struct Frame {
     pub address: String,
 }
 
+impl Frame {
+    /// Part of ending the program after a failure. Its cause is in a caller.
+    pub fn handles_failure(&self) -> bool {
+        let name = self.function.split(['<', '(']).next().unwrap_or("");
+        let mut parts = name.split("::");
+        matches!(parts.next(), Some("core" | "std" | "alloc" | "abort" | "raise" | "panic" | "rust_panic"))
+            || parts.any(|p| matches!(p, "panicking" | "rust_begin_unwind"))
+            || name.starts_with("__")
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Thread {
     pub id: u32,
@@ -361,6 +372,8 @@ pub struct Gdb {
     stop_at_main: bool,
     /// The first function, with options for its breakpoint.
     entry: &'static str,
+    /// The program ended itself after a failure, as a panic does.
+    pub aborted: bool,
     /// Symbols of a kernel, which the machine provides before it waits.
     kernel: Option<String>,
     socket: String,
@@ -408,6 +421,15 @@ impl Gdb {
         gdb
     }
 
+    /// A machine that starts the kernel `program`.
+    pub fn kernel(mount: &str, program: &str, socket: &str, breakpoints: &[Breakpoint]) -> Self {
+        let mut gdb = Self::prepared(mount, socket, breakpoints);
+        gdb.send(Ask::Ignore, "-gdb-set osabi none");
+        gdb.send(Ask::Program, &format!("-file-exec-and-symbols {}", quote(program)));
+        gdb.entry = "kernel_main";
+        gdb
+    }
+
     fn prepared(mount: &str, socket: &str, breakpoints: &[Breakpoint]) -> Self {
         let mut gdb = Self {
             outgoing: Vec::new(),
@@ -439,6 +461,7 @@ impl Gdb {
             attached: false,
             stop_at_main: false,
             entry: "main",
+            aborted: false,
             kernel: None,
             socket: String::from(socket),
             symbols: false,
@@ -1200,6 +1223,7 @@ impl Gdb {
             self.state = State::Running;
             return;
         }
+        self.aborted = answer.text("signal-name") == "SIGABRT";
         self.place_breakpoints();
         self.thread = answer.number("thread-id").max(1);
         self.frame = 0;
@@ -1278,6 +1302,17 @@ mod tests {
         assert_eq!(readable("anyos_kernel[85ffd465cda5e294]::task::run"), "task::run");
         assert_eq!(readable("<[u8; 4] as core[85ffd465cda5e294]::fmt::Debug>::fmt"), "<[u8; 4] as core::fmt::Debug>::fmt");
         assert_eq!(readable("operator[]"), "operator[]");
+    }
+
+    #[test]
+    fn frames_that_handle_a_failure() {
+        let handles = |function: &str| Frame { function: function.into(), ..Default::default() }.handles_failure();
+        for name in ["panic::panic", "core::panicking::panic_fmt", "std::panicking::begin_panic_handler::{closure#0}", "abort", "__pthread_kill_implementation", "core::option::unwrap_failed"] {
+            assert!(handles(name), "{name}");
+        }
+        for name in ["main", "drivers::usb::uhci::init_controller", "tasks::panic", "<Store as core::ops::Drop>::drop", ""] {
+            assert!(!handles(name), "{name}");
+        }
     }
 
     #[test]

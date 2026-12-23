@@ -2,7 +2,7 @@
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::process;
 
-use super::{app_project, driver_project};
+use super::{app_project, driver_project, kernel_project};
 use super::gdb::{Breakpoint, Event, Gdb};
 use super::language_server::RUST;
 use super::linux_tool::LinuxTool;
@@ -24,7 +24,7 @@ pub struct Debugger {
 }
 
 pub fn available(project: &Project) -> bool {
-    let server = if project.driver.is_some() { driver_project::TESTER } else { SERVER };
+    let server = if project.driver.is_some() || project.kernel { driver_project::TESTER } else { SERVER };
     path::exists(server) && path::exists(&format!("{}{GDB}", workspace::LINUX))
 }
 
@@ -42,6 +42,10 @@ pub fn supports(project: &Project) -> bool {
 /// Built programs of the project, the most likely one first.
 pub fn programs(project: &Project) -> Vec<String> {
     let root = project.root.as_str();
+    if project.kernel {
+        let program = kernel_project::program(root, project.active_configuration == BuildConfiguration::Release);
+        return if path::exists(&program) { alloc::vec![program] } else { Vec::new() };
+    }
     if let Some(name) = &project.driver {
         let module = driver_project::module(root, name);
         return if path::exists(&module) { alloc::vec![module] } else { Vec::new() };
@@ -143,13 +147,15 @@ pub enum Target<'a> {
     Attach { id: u32, program: &'a str },
     /// In a virtual machine, which starts for this.
     Driver { module: &'a str, stop_at_init: bool },
+    /// Also in a virtual machine, which starts it from `disk`.
+    Kernel { program: &'a str, disk: &'a str, stop_at_main: bool },
 }
 
 impl Target<'_> {
     /// The program that GDB connects to.
     pub fn server(&self) -> &'static str {
         match self {
-            Self::Driver { .. } => driver_project::TESTER,
+            Self::Driver { .. } | Self::Kernel { .. } => driver_project::TESTER,
             _ => SERVER,
         }
     }
@@ -161,7 +167,7 @@ impl Debugger {
         // Only this user may enter the folder, so nobody else can connect.
         let socket = format!("/home/lxe-{}/.anycode-{}", process::getuid(), process::getpid());
         let native = match target {
-            Target::Launch { program, .. } | Target::Native { program, .. } | Target::Attach { program, .. } => program,
+            Target::Launch { program, .. } | Target::Native { program, .. } | Target::Attach { program, .. } | Target::Kernel { program, .. } => program,
             Target::Driver { module, .. } => module,
         };
         let program = workspace::relative(native, workspace::LINUX)?;
@@ -186,6 +192,7 @@ impl Debugger {
             }
             Target::Attach { id, .. } => arguments.push_str(&format!("--attach {id}")),
             Target::Driver { module, .. } => arguments = format!("driver {module} {socket}"),
+            Target::Kernel { disk, .. } => arguments = format!("kernel {disk} {socket}"),
         }
         // The name of the server comes on top.
         if arguments.len() > 240 {
@@ -195,11 +202,12 @@ impl Debugger {
         let tool = LinuxTool::start("gdb", &format!("run --user {GDB} -q -nx --interpreter=mi3"))?;
         let mut gdb = match target {
             Target::Driver { .. } => Gdb::driver(workspace::LINUX, path::parent(program), &socket, breakpoints),
+            Target::Kernel { .. } => Gdb::kernel(workspace::LINUX, program, &socket, breakpoints),
             _ => Gdb::new(workspace::LINUX, program, &socket, breakpoints),
         };
         match target {
             Target::Driver { stop_at_init: true, .. } => gdb = gdb.stop_at_main(),
-            Target::Launch { stop_at_main: true, .. } | Target::Native { stop_at_main: true, .. } => gdb = gdb.stop_at_main(),
+            Target::Launch { stop_at_main: true, .. } | Target::Native { stop_at_main: true, .. } | Target::Kernel { stop_at_main: true, .. } => gdb = gdb.stop_at_main(),
             Target::Attach { .. } => gdb = gdb.attached(),
             _ => {}
         }
