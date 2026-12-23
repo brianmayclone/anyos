@@ -1,0 +1,34 @@
+package org.anyos.axe;
+
+import android.content.pm.PermissionInfo;
+
+/** Runtime permission state. Nothing sensitive is granted by default. */
+final class Permissions {
+    private static final java.util.Set<String> DANGEROUS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "READ_CALENDAR", "WRITE_CALENDAR", "CAMERA", "READ_CONTACTS", "WRITE_CONTACTS", "GET_ACCOUNTS",
+            "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION", "RECORD_AUDIO",
+            "READ_PHONE_STATE", "READ_PHONE_NUMBERS", "CALL_PHONE", "ANSWER_PHONE_CALLS", "READ_CALL_LOG",
+            "WRITE_CALL_LOG", "USE_SIP", "PROCESS_OUTGOING_CALLS", "BODY_SENSORS", "SEND_SMS", "RECEIVE_SMS",
+            "READ_SMS", "RECEIVE_WAP_PUSH", "RECEIVE_MMS", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE",
+            "ACCESS_MEDIA_LOCATION", "ACTIVITY_RECOGNITION", "BLUETOOTH_SCAN", "BLUETOOTH_CONNECT",
+            "BLUETOOTH_ADVERTISE", "NEARBY_WIFI_DEVICES", "POST_NOTIFICATIONS", "READ_MEDIA_IMAGES",
+            "READ_MEDIA_VIDEO", "READ_MEDIA_AUDIO", "READ_MEDIA_VISUAL_USER_SELECTED", "UWB_RANGING",
+            "SYSTEM_ALERT_WINDOW", "WRITE_SETTINGS", "MANAGE_EXTERNAL_STORAGE", "REQUEST_INSTALL_PACKAGES",
+            "PACKAGE_USAGE_STATS", "SCHEDULE_EXACT_ALARM"));
+
+    static boolean dangerous(String name) {
+        return name.startsWith("android.permission.") && DANGEROUS.contains(name.substring(19));
+    }
+
+    PermissionInfo getPermissionInfo(String name, String caller, int flags) {
+        if (!name.startsWith("android.permission.")) return null;
+        PermissionInfo p = new PermissionInfo();
+        p.name = name;
+        p.packageName = "android";
+        p.protectionLevel = dangerous(name) ? PermissionInfo.PROTECTION_DANGEROUS : PermissionInfo.PROTECTION_NORMAL;
+        return p;
+    }
+    int getPermissionFlags(String name, String permission, int user) { return 0; }
+    boolean shouldShowRequestPermissionRationale(String name, String permission, int user) { return false; }
+    boolean isPermissionRevokedByPolicy(String name, String permission, int user) { return false; }
+}

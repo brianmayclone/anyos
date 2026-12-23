@@ -1,0 +1,585 @@
+// The layer tree of one app and its connection to an anyOS window. JNI entry
+// points replace those that would contact a separate SurfaceFlinger process.
+#include <android/hardware_buffer.h>
+#include <android/log.h>
+#include <android/native_window_jni.h>
+#include <errno.h>
+#include <jni.h>
+#include <media/NdkImageReader.h>
+#include <string.h>
+#include <stdlib.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include "protocol.h"
+
+#define LOG(...) __android_log_print(ANDROID_LOG_INFO, "AXE", __VA_ARGS__)
+
+namespace {
+JavaVM *vm;
+std::mutex mutex;  // Guards the tree and every buffer reference.
+std::condition_variable changed;
+bool dirty, acknowledged = true;
+int out_fd = -1, in_fd = -1;
+
+struct Rect { int l = 0, t = 0, r = -1, b = -1; bool valid() const { return r > l && b > t; } };
+struct Layer {
+  std::atomic<int> refs{1};
+  Layer *parent = nullptr, *relative = nullptr;
+  std::vector<Layer *> children;
+  int z = 0;
+  float x = 0, y = 0, a = 1, b = 0, c = 0, d = 1, alpha = 1;
+  float color[3] = {-1, -1, -1};
+  bool hidden = false, opaque = false, solid = false;
+  Rect crop, dest, source;
+  AHardwareBuffer *buffer = nullptr;
+};
+Layer *root;
+
+void retain(Layer *l) { if (l) l->refs++; }
+void attach(Layer *l, Layer *parent) {
+  if (l->parent) {
+    auto &v = l->parent->children;
+    v.erase(std::remove(v.begin(), v.end(), l), v.end());
+  }
+  l->parent = parent;
+  if (parent) parent->children.push_back(l);
+}
+void release(Layer *l) {  // Caller holds the mutex.
+  if (!l || --l->refs) return;
+  for (Layer *c : l->children) c->parent = nullptr;
+  attach(l, nullptr);
+  release(l->relative);
+  if (l->buffer) AHardwareBuffer_release(l->buffer);
+  delete l;
+}
+
+// Painting. Pixels are premultiplied RGBA.
+struct Target { uint32_t *pixels; int width, height; };
+struct Matrix { float a = 1, b = 0, c = 0, d = 1, x = 0, y = 0; };
+
+inline uint32_t scale(uint32_t p, uint32_t f) {  // f in 0..256
+  return ((p & 0xff00ff) * f >> 8 & 0xff00ff) | ((p >> 8 & 0xff00ff) * f & 0xff00ff00);
+}
+inline uint32_t over(uint32_t s, uint32_t d) {
+  uint32_t a = s >> 24;
+  return a == 255 ? s : s + scale(d, 256 - a - (a >> 7));
+}
+Rect intersect(Rect a, Rect b) { return {std::max(a.l, b.l), std::max(a.t, b.t), std::min(a.r, b.r), std::min(a.b, b.b)}; }
+Rect bounds(const Matrix &m, float l, float t, float r, float b) {
+  float xs[] = {m.a * l + m.c * t, m.a * r + m.c * t, m.a * l + m.c * b, m.a * r + m.c * b};
+  float ys[] = {m.b * l + m.d * t, m.b * r + m.d * t, m.b * l + m.d * b, m.b * r + m.d * b};
+  auto x = std::minmax_element(xs, xs + 4), y = std::minmax_element(ys, ys + 4);
+  return {(int)floorf(*x.first + m.x + .5f), (int)floorf(*y.first + m.y + .5f),
+          (int)floorf(*x.second + m.x + .5f), (int)floorf(*y.second + m.y + .5f)};
+}
+
+void draw(const Target &t, Layer *l, const Matrix &m, Rect clip, float alpha) {
+  uint32_t f = (uint32_t)(alpha * 256 + .5f);
+  if (l->solid && l->color[0] >= 0 && l->crop.valid()) {
+    Rect r = intersect(clip, bounds(m, l->crop.l, l->crop.t, l->crop.r, l->crop.b));
+    uint32_t p = 0xff000000u;
+    for (int i = 0; i < 3; i++) p |= (uint32_t)(std::clamp(l->color[i], 0.f, 1.f) * 255 + .5f) << (8 * i);
+    p = scale(p, f);
+    for (int y = r.t; y < r.b; y++) for (int x = r.l; x < r.r; x++) {
+      uint32_t &d = t.pixels[y * t.width + x];
+      d = over(p, d);
+    }
+  }
+  if (!l->buffer) return;
+  AHardwareBuffer_Desc desc;
+  AHardwareBuffer_describe(l->buffer, &desc);
+  void *base;
+  if (AHardwareBuffer_lock(l->buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &base)) return;
+  Rect src = l->source.valid() ? l->source : Rect{0, 0, (int)desc.width, (int)desc.height};
+  Rect dst = l->dest.valid() ? l->dest : Rect{0, 0, src.r - src.l, src.b - src.t};
+  Rect r = intersect(clip, bounds(m, dst.l, dst.t, dst.r, dst.b));
+  bool rgb565 = desc.format == AHARDWAREBUFFER_FORMAT_R5G6B5_UNORM;
+  bool solid = l->opaque || rgb565 || desc.format == AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM;
+  float sx = (float)(src.r - src.l) / (dst.r - dst.l), sy = (float)(src.b - src.t) / (dst.b - dst.t);
+  float det = m.a * m.d - m.b * m.c;
+  bool plain = !rgb565 && m.a == 1 && m.d == 1 && !m.b && !m.c && sx == 1 && sy == 1;
+  int px = (int)floorf(m.x + .5f), py = (int)floorf(m.y + .5f);
+  for (int y = r.t; det && y < r.b; y++) {
+    uint32_t *d = t.pixels + (size_t)y * t.width;
+    if (plain) {
+      auto *s = (const uint32_t *)base + (size_t)(y - py - dst.t + src.t) * desc.stride - px - dst.l + src.l;
+      if (solid && f == 256) for (int x = r.l; x < r.r; x++) d[x] = s[x] | 0xff000000u;
+      else if (f == 256) for (int x = r.l; x < r.r; x++) d[x] = over(s[x], d[x]);
+      else for (int x = r.l; x < r.r; x++) d[x] = over(scale(solid ? s[x] | 0xff000000u : s[x], f), d[x]);
+      continue;
+    }
+    for (int x = r.l; x < r.r; x++) {
+      float dx = x + .5f - m.x, dy = y + .5f - m.y;
+      float u = ((m.d * dx - m.c * dy) / det - dst.l) * sx, v = ((m.a * dy - m.b * dx) / det - dst.t) * sy;
+      int ix = std::clamp((int)u + src.l, src.l, src.r - 1), iy = std::clamp((int)v + src.t, src.t, src.b - 1);
+      uint32_t s;
+      if (rgb565) {
+        uint16_t q = ((const uint16_t *)base)[(size_t)iy * desc.stride + ix];
+        s = 0xff000000u | (q >> 11) * 255 / 31 | (q >> 5 & 63) * 255 / 63 << 8 | (q & 31) * 255 / 31 << 16;
+      } else s = ((const uint32_t *)base)[(size_t)iy * desc.stride + ix];
+      if (solid) s |= 0xff000000u;
+      d[x] = over(f == 256 ? s : scale(s, f), d[x]);
+    }
+  }
+  AHardwareBuffer_unlock(l->buffer, nullptr);
+}
+
+void paint(const Target &t, Layer *l, Matrix m, Rect clip, float alpha) {
+  if (l->hidden) return;
+  Matrix n;
+  n.a = m.a * l->a + m.c * l->c; n.c = m.a * l->b + m.c * l->d;
+  n.b = m.b * l->a + m.d * l->c; n.d = m.b * l->b + m.d * l->d;
+  n.x = m.x + m.a * l->x + m.c * l->y;
+  n.y = m.y + m.b * l->x + m.d * l->y;
+  if (l->crop.valid()) clip = intersect(clip, bounds(n, l->crop.l, l->crop.t, l->crop.r, l->crop.b));
+  if (!clip.valid()) return;
+  alpha *= l->alpha;
+  std::vector<Layer *> order(l->children);
+  std::stable_sort(order.begin(), order.end(), [](Layer *a, Layer *b) { return a->z < b->z; });
+  size_t i = 0;
+  for (; i < order.size() && order[i]->z < 0; i++) paint(t, order[i], n, clip, alpha);
+  if (alpha > 0) draw(t, l, n, clip, alpha);
+  for (; i < order.size(); i++) paint(t, order[i], n, clip, alpha);
+}
+
+bool transfer(int fd, void *p, size_t n, bool in) {
+  auto *c = (char *)p;
+  while (n) {
+    ssize_t r = in ? read(fd, c, n) : write(fd, c, std::min(n, (size_t)65536));
+    if (r < 0 && errno == EINTR) continue;
+    if (r <= 0) return false;
+    c += r;
+    n -= r;
+  }
+  return true;
+}
+std::mutex out_mutex;
+int width = 420, height = 800;
+
+void present() {
+  std::vector<uint32_t> frame, last;
+  int lw = 0, lh = 0;
+  timespec previous = {};
+  for (;;) {
+    int w, h;
+    {
+      std::unique_lock<std::mutex> g(mutex);
+      changed.wait(g, [] { return dirty && acknowledged; });
+      w = width;
+      h = height;
+      timespec now;
+      clock_gettime(CLOCK_MONOTONIC, &now);
+      int64_t gap = (now.tv_sec - previous.tv_sec) * 1000000000LL + now.tv_nsec - previous.tv_nsec;
+      if (gap < 15000000) {
+        g.unlock();
+        timespec rest = {0, 15000000 - gap};
+        nanosleep(&rest, nullptr);
+        g.lock();
+      }
+      clock_gettime(CLOCK_MONOTONIC, &previous);
+      dirty = false;
+      frame.assign((size_t)w * h, 0xff000000u);
+      if (root) paint({frame.data(), w, h}, root, {}, {0, 0, w, h}, 1);
+    }
+    int top = 0, bottom = h, left = 0, right = w;
+    if (w == lw && h == lh) {
+      size_t row = (size_t)w * 4;
+      while (top < bottom && !memcmp(&frame[(size_t)top * w], &last[(size_t)top * w], row)) top++;
+      while (bottom > top && !memcmp(&frame[(size_t)(bottom - 1) * w], &last[(size_t)(bottom - 1) * w], row)) bottom--;
+      if (top == bottom) continue;
+      left = w; right = 0;
+      for (int y = top; y < bottom; y++) {
+        const uint32_t *a = &frame[(size_t)y * w], *b = &last[(size_t)y * w];
+        int x = 0;
+        while (x < left && a[x] == b[x]) x++;
+        left = std::min(left, x);
+        x = w;
+        while (x > right && a[x - 1] == b[x - 1]) x--;
+        right = std::max(right, x);
+      }
+    }
+    axe_frame f = {(uint32_t)w, (uint32_t)h, (uint32_t)left, (uint32_t)top, (uint32_t)(right - left), (uint32_t)(bottom - top)};
+    size_t bytes = (size_t)f.width * f.height * 4;
+    axe_message m = {AXE_FRAME, (uint32_t)(sizeof f + bytes)};
+    std::vector<uint32_t> packed((size_t)f.width * f.height);
+    for (uint32_t y = 0; y < f.height; y++)
+      memcpy(&packed[(size_t)y * f.width], &frame[(size_t)(top + y) * w + left], f.width * 4);
+    {
+      std::lock_guard<std::mutex> g(mutex);
+      acknowledged = false;
+    }
+    std::lock_guard<std::mutex> g(out_mutex);
+    if (!transfer(out_fd, &m, sizeof m, false) || !transfer(out_fd, &f, sizeof f, false) ||
+        !transfer(out_fd, packed.data(), bytes, false)) return;
+    last.swap(frame);
+    lw = w;
+    lh = h;
+  }
+}
+void invalidate() { dirty = true; changed.notify_all(); }
+
+struct Transaction {
+  std::vector<std::function<void()>> steps;
+  std::vector<jobject> committed;
+};
+inline Transaction *T(jlong t) { return (Transaction *)t; }
+template <class F> void step(jlong t, jlong layer, F f) {
+  auto *l = (Layer *)layer;
+  if (!l) return;
+  retain(l);
+  T(t)->steps.push_back([l, f] { f(l); release(l); });
+}
+
+jlong zero() { return 0; }
+
+// SurfaceControl
+jlong sc_create(JNIEnv *, jclass, jobject, jstring, jint, jint, jint, jint flags, jlong parent, jobject) {
+  std::lock_guard<std::mutex> g(mutex);
+  auto *l = new Layer;
+  l->hidden = flags & 4;
+  l->opaque = flags & 0x400;
+  l->solid = (flags & 0xf0000) == 0x20000;
+  attach(l, (Layer *)parent);
+  return (jlong)l;
+}
+void sc_free(void *p) { std::lock_guard<std::mutex> g(mutex); release((Layer *)p); invalidate(); }
+jlong sc_finalizer(JNIEnv *, jclass) { return (jlong)sc_free; }
+jlong sc_copy(JNIEnv *, jclass, jlong l) { retain((Layer *)l); return l; }
+jlong sc_handle(JNIEnv *, jclass, jlong l) { return l; }
+void sc_disconnect(JNIEnv *, jclass, jlong) {}
+void t_free(void *p) {
+  auto *t = (Transaction *)p;
+  JNIEnv *e;
+  if (!t->committed.empty() && vm->GetEnv((void **)&e, JNI_VERSION_1_6) == JNI_OK)
+    for (jobject o : t->committed) e->DeleteGlobalRef(o);
+  delete t;
+}
+jlong t_create(JNIEnv *, jclass) { return (jlong) new Transaction; }
+jlong t_finalizer(JNIEnv *, jclass) { return (jlong)t_free; }
+void t_apply(JNIEnv *e, jclass, jlong t, jboolean) {
+  {
+    std::lock_guard<std::mutex> g(mutex);
+    for (auto &f : T(t)->steps) f();
+    T(t)->steps.clear();
+    invalidate();
+  }
+  std::vector<jobject> done;
+  done.swap(T(t)->committed);
+  for (jobject o : done) {
+    jclass c = e->GetObjectClass(o);
+    e->CallVoidMethod(o, e->GetMethodID(c, "onTransactionCommitted", "()V"));
+    e->DeleteGlobalRef(o);
+  }
+}
+void t_merge(JNIEnv *, jclass, jlong t, jlong o) {
+  for (auto &f : T(o)->steps) T(t)->steps.push_back(std::move(f));
+  for (jobject c : T(o)->committed) T(t)->committed.push_back(c);
+  T(o)->steps.clear();
+  T(o)->committed.clear();
+}
+void t_clear(JNIEnv *, jclass, jlong t) { T(t)->steps.clear(); }
+void t_committed(JNIEnv *e, jclass, jlong t, jobject l) { T(t)->committed.push_back(e->NewGlobalRef(l)); }
+void t_layer(JNIEnv *, jclass, jlong t, jlong l, jint z) { step(t, l, [=](Layer *o) { o->z = z; }); }
+void t_relative(JNIEnv *, jclass, jlong t, jlong l, jlong, jint z) { step(t, l, [=](Layer *o) { o->z = z; }); }
+void t_position(JNIEnv *, jclass, jlong t, jlong l, jfloat x, jfloat y) { step(t, l, [=](Layer *o) { o->x = x; o->y = y; }); }
+void t_scale(JNIEnv *, jclass, jlong t, jlong l, jfloat x, jfloat y) { step(t, l, [=](Layer *o) { o->a = x; o->d = y; o->b = o->c = 0; }); }
+void t_matrix(JNIEnv *, jclass, jlong t, jlong l, jfloat a, jfloat b, jfloat c, jfloat d) {
+  step(t, l, [=](Layer *o) { o->a = a; o->c = b; o->b = c; o->d = d; });
+}
+void t_alpha(JNIEnv *, jclass, jlong t, jlong l, jfloat a) { step(t, l, [=](Layer *o) { o->alpha = a; }); }
+void t_color(JNIEnv *e, jclass, jlong t, jlong l, jfloatArray a) {
+  float c[3];
+  e->GetFloatArrayRegion(a, 0, 3, c);
+  float r = c[0], g = c[1], b = c[2];
+  step(t, l, [=](Layer *o) { o->color[0] = r; o->color[1] = g; o->color[2] = b; });
+}
+void t_flags(JNIEnv *, jclass, jlong t, jlong l, jint f, jint mask) {
+  step(t, l, [=](Layer *o) { if (mask & 1) o->hidden = f & 1; if (mask & 2) o->opaque = f & 2; });
+}
+void t_crop(JNIEnv *, jclass, jlong t, jlong l, jint a, jint b, jint c, jint d) { step(t, l, [=](Layer *o) { o->crop = {a, b, c, d}; }); }
+void t_dest(JNIEnv *, jclass, jlong t, jlong l, jint a, jint b, jint c, jint d) { step(t, l, [=](Layer *o) { o->dest = {a, b, c, d}; }); }
+void t_reparent(JNIEnv *, jclass, jlong t, jlong l, jlong p) {
+  retain((Layer *)p);
+  step(t, l, [=](Layer *o) { attach(o, (Layer *)p); release((Layer *)p); });
+}
+void set_buffer(Layer *l, AHardwareBuffer *b) {  // Takes ownership of b.
+  if (l->buffer) AHardwareBuffer_release(l->buffer);
+  l->buffer = b;
+}
+extern "C" AHardwareBuffer *AHardwareBuffer_fromHardwareBuffer(JNIEnv *, jobject);
+void t_buffer(JNIEnv *e, jclass, jlong t, jlong l, jobject hb, jlong, jobject) {
+  AHardwareBuffer *b = hb ? AHardwareBuffer_fromHardwareBuffer(e, hb) : nullptr;
+  if (b) AHardwareBuffer_acquire(b);
+  step(t, l, [=](Layer *o) { set_buffer(o, b); });
+}
+
+// BLASTBufferQueue: the consumer end of a window surface.
+struct Queue {
+  AImageReader *reader = nullptr;
+  ANativeWindow *window = nullptr;
+  AImage *current = nullptr;
+  Layer *layer = nullptr;
+  int width = 0, height = 0;
+  bool fit, closed = false;
+  int64_t frames = 0;
+  std::function<void()> wake;
+};
+void available(void *context, AImageReader *reader) {
+  auto *q = (Queue *)context;
+  AImage *image = nullptr;
+  if (AImageReader_acquireLatestImage(reader, &image) != AMEDIA_OK || !image) return;
+  AHardwareBuffer *b = nullptr;
+  AImage_getHardwareBuffer(image, &b);
+  AImage *old;
+  {
+    std::lock_guard<std::mutex> g(mutex);
+    old = q->current;
+    q->current = image;
+    q->frames++;
+    if (q->layer && b && !q->closed) {
+      AHardwareBuffer_acquire(b);
+      set_buffer(q->layer, b);
+      invalidate();
+    }
+  }
+  if (old) AImage_delete(old);
+}
+jlong q_create(JNIEnv *, jclass, jstring, jboolean fit) { auto *q = new Queue; q->fit = fit; return (jlong)q; }
+void q_update(JNIEnv *, jclass, jlong p, jlong layer, jlong w, jlong h, jint) {
+  auto *q = (Queue *)p;
+  w = std::max<jlong>(w, 1);
+  h = std::max<jlong>(h, 1);
+  if (!q->reader) {
+    AImageReader_newWithUsage(w, h, AIMAGE_FORMAT_RGBA_8888,
+        AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, 3, &q->reader);
+    if (!q->reader) return;
+    AImageReader_getWindow(q->reader, &q->window);
+    AImageReader_ImageListener listener = {q, available};
+    AImageReader_setImageListener(q->reader, &listener);
+  } else if (q->width != w || q->height != h) {
+    ANativeWindow_setBuffersGeometry(q->window, w, h, 0);
+  }
+  q->width = w;
+  q->height = h;
+  std::lock_guard<std::mutex> g(mutex);
+  if (q->layer != (Layer *)layer) {
+    release(q->layer);
+    q->layer = (Layer *)layer;
+    retain(q->layer);
+  }
+  if (q->fit && q->layer) q->layer->dest = {0, 0, (int)w, (int)h};
+}
+jobject q_surface(JNIEnv *e, jclass, jlong p, jboolean) {
+  auto *q = (Queue *)p;
+  return q->window ? ANativeWindow_toSurface(e, q->window) : nullptr;
+}
+void q_destroy(JNIEnv *, jclass, jlong p) {
+  auto *q = (Queue *)p;
+  AImage *old;
+  {
+    std::lock_guard<std::mutex> g(mutex);
+    q->closed = true;
+    old = q->current;
+    q->current = nullptr;
+    release(q->layer);
+    q->layer = nullptr;
+  }
+  if (q->reader) {
+    AImageReader_setImageListener(q->reader, nullptr);
+    if (old) AImage_delete(old);
+    AImageReader_delete(q->reader);
+  }
+  delete q;
+}
+jlong q_frame(JNIEnv *, jclass, jlong p) { return ((Queue *)p)->frames; }
+jboolean q_same(JNIEnv *, jclass, jlong p, jlong l) { return ((Queue *)p)->layer == (Layer *)l; }
+void q_merge(JNIEnv *e, jclass c, jlong, jlong t, jlong) { t_apply(e, c, t, false); }
+jboolean q_sync(JNIEnv *e, jclass, jlong, jobject consumer, jboolean) {
+  // Frames need no cross-process synchronization. Complete it at once.
+  jclass tc = e->FindClass("android/view/SurfaceControl$Transaction");
+  jobject t = e->NewObject(tc, e->GetMethodID(tc, "<init>", "()V"));
+  jclass cc = e->FindClass("java/util/function/Consumer");
+  e->CallVoidMethod(consumer, e->GetMethodID(cc, "accept", "(Ljava/lang/Object;)V"), t);
+  return true;
+}
+jobject q_gather(JNIEnv *e, jclass, jlong, jlong) {
+  jclass tc = e->FindClass("android/view/SurfaceControl$Transaction");
+  return e->NewObject(tc, e->GetMethodID(tc, "<init>", "()V"));
+}
+
+// Moves the native reference of a new Surface object to the caller.
+jlong surface_from_queue(JNIEnv *e, jclass c, jlong current, jlong p) {
+  jobject s = q_surface(e, c, p, false);
+  if (!s) return 0;
+  jfieldID field = e->GetFieldID(c, "mNativeObject", "J");
+  jlong native = e->GetLongField(s, field);
+  if (native != current) e->SetLongField(s, field, 0);
+  e->CallVoidMethod(s, e->GetMethodID(c, "release", "()V"));
+  e->DeleteLocalRef(s);
+  return native;
+}
+
+jlong session_create(JNIEnv *, jclass) { return 1; }
+
+// Frame clock, implemented in Vsync.java.
+jclass vsync;
+jmethodID vsync_latest, vsync_create, vsync_schedule, vsync_destroy;
+jlong v_init(JNIEnv *e, jclass, jobject r, jobject d, jobject, jint, jint, jlong) {
+  return e->CallStaticLongMethod(vsync, vsync_create, r, d);
+}
+void v_free(void *p) {
+  JNIEnv *e;
+  if (vm->GetEnv((void **)&e, JNI_VERSION_1_6) == JNI_OK) e->CallStaticVoidMethod(vsync, vsync_destroy, (jlong)p);
+}
+jlong v_finalizer(JNIEnv *, jclass) { return (jlong)v_free; }
+void v_schedule(JNIEnv *e, jclass, jlong p) { e->CallStaticVoidMethod(vsync, vsync_schedule, p); }
+
+jobject v_latest(JNIEnv *e, jclass, jlong p) { return e->CallStaticObjectMethod(vsync, vsync_latest, p); }
+
+void bind(JNIEnv *e, const char *name, const std::vector<JNINativeMethod> &methods) {
+  jclass c = e->FindClass(name);
+  for (auto &m : methods) if (e->RegisterNatives(c, &m, 1)) {
+    e->ExceptionClear();
+    LOG("cannot replace %s.%s", name, m.name);
+  }
+}
+void stub(JNIEnv *e, jclass, jclass type, jstring name, jstring sig) {
+  const char *n = e->GetStringUTFChars(name, nullptr), *s = e->GetStringUTFChars(sig, nullptr);
+  JNINativeMethod m = {n, s, (void *)zero};
+  if (e->RegisterNatives(type, &m, 1)) e->ExceptionClear();
+  e->ReleaseStringUTFChars(name, n);
+  e->ReleaseStringUTFChars(sig, s);
+}
+
+// The framework may have created its registries before the replacements above
+// were installed. Point them at the matching release functions.
+void redirect(JNIEnv *e, const char *name, void (*f)(void *)) {
+  jclass c = e->FindClass(name), k = e->FindClass("java/lang/Class"), fc = e->FindClass("java/lang/reflect/Field");
+  jclass rc = e->FindClass("libcore/util/NativeAllocationRegistry");
+  auto fields = (jobjectArray)e->CallObjectMethod(c, e->GetMethodID(k, "getDeclaredFields", "()[Ljava/lang/reflect/Field;"));
+  jmethodID type = e->GetMethodID(fc, "getType", "()Ljava/lang/Class;"), mods = e->GetMethodID(fc, "getModifiers", "()I");
+  for (jsize i = 0; i < e->GetArrayLength(fields); i++) {
+    jobject field = e->GetObjectArrayElement(fields, i);
+    if (!e->IsSameObject(e->CallObjectMethod(field, type), rc) || !(e->CallIntMethod(field, mods) & 8)) continue;
+    jobject r = e->GetStaticObjectField(c, e->FromReflectedField(field));
+    if (r) e->SetLongField(r, e->GetFieldID(rc, "freeFunction", "J"), (jlong)f);
+  }
+}
+
+void host_bind(JNIEnv *e, jclass) {
+  vsync = (jclass)e->NewGlobalRef(e->FindClass("org/anyos/axe/Vsync"));
+  vsync_create = e->GetStaticMethodID(vsync, "create", "(Ljava/lang/ref/WeakReference;Ljava/lang/ref/WeakReference;)J");
+  vsync_latest = e->GetStaticMethodID(vsync, "latest", "(J)Landroid/view/DisplayEventReceiver$VsyncEventData;");
+  vsync_schedule = e->GetStaticMethodID(vsync, "schedule", "(J)V");
+  vsync_destroy = e->GetStaticMethodID(vsync, "destroy", "(J)V");
+  bind(e, "android/view/Surface", {
+      {"nativeGetFromBlastBufferQueue", "(JJ)J", (void *)surface_from_queue},
+      {"nativeGetFromSurfaceControl", "(JJ)J", (void *)zero},
+      {"nativeCreateFromSurfaceControl", "(J)J", (void *)zero}});
+  bind(e, "android/view/SurfaceSession", {{"nativeCreate", "()J", (void *)session_create}});
+  bind(e, "android/view/DisplayEventReceiver", {
+      {"nativeInit", "(Ljava/lang/ref/WeakReference;Ljava/lang/ref/WeakReference;Landroid/os/MessageQueue;IIJ)J", (void *)v_init},
+      {"nativeGetDisplayEventReceiverFinalizer", "()J", (void *)v_finalizer},
+      {"nativeGetLatestVsyncEventData", "(J)Landroid/view/DisplayEventReceiver$VsyncEventData;", (void *)v_latest},
+      {"nativeScheduleVsync", "(J)V", (void *)v_schedule}});
+  bind(e, "android/graphics/BLASTBufferQueue", {
+      {"nativeCreate", "(Ljava/lang/String;Z)J", (void *)q_create},
+      {"nativeGetSurface", "(JZ)Landroid/view/Surface;", (void *)q_surface},
+      {"nativeDestroy", "(J)V", (void *)q_destroy},
+      {"nativeSyncNextTransaction", "(JLjava/util/function/Consumer;Z)Z", (void *)q_sync},
+      {"nativeUpdate", "(JJJJI)V", (void *)q_update},
+      {"nativeMergeWithNextTransaction", "(JJJ)V", (void *)q_merge},
+      {"nativeGetLastAcquiredFrameNum", "(J)J", (void *)q_frame},
+      {"nativeIsSameSurfaceControl", "(JJ)Z", (void *)q_same},
+      {"nativeGatherPendingTransactions", "(JJ)Landroid/view/SurfaceControl$Transaction;", (void *)q_gather}});
+  bind(e, "android/view/SurfaceControl", {
+      {"nativeCreate", "(Landroid/view/SurfaceSession;Ljava/lang/String;IIIIJLandroid/os/Parcel;)J", (void *)sc_create},
+      {"nativeCopyFromSurfaceControl", "(J)J", (void *)sc_copy},
+      {"nativeGetNativeSurfaceControlFinalizer", "()J", (void *)sc_finalizer},
+      {"nativeDisconnect", "(J)V", (void *)sc_disconnect},
+      {"nativeGetHandle", "(J)J", (void *)sc_handle},
+      {"nativeCreateTransaction", "()J", (void *)t_create},
+      {"nativeGetNativeTransactionFinalizer", "()J", (void *)t_finalizer},
+      {"nativeApplyTransaction", "(JZ)V", (void *)t_apply},
+      {"nativeMergeTransaction", "(JJ)V", (void *)t_merge},
+      {"nativeClearTransaction", "(J)V", (void *)t_clear},
+      {"nativeAddTransactionCommittedListener", "(JLandroid/view/SurfaceControl$TransactionCommittedListener;)V", (void *)t_committed},
+      {"nativeSetLayer", "(JJI)V", (void *)t_layer},
+      {"nativeSetRelativeLayer", "(JJJI)V", (void *)t_relative},
+      {"nativeSetPosition", "(JJFF)V", (void *)t_position},
+      {"nativeSetScale", "(JJFF)V", (void *)t_scale},
+      {"nativeSetMatrix", "(JJFFFF)V", (void *)t_matrix},
+      {"nativeSetAlpha", "(JJF)V", (void *)t_alpha},
+      {"nativeSetColor", "(JJ[F)V", (void *)t_color},
+      {"nativeSetFlags", "(JJII)V", (void *)t_flags},
+      {"nativeSetWindowCrop", "(JJIIII)V", (void *)t_crop},
+      {"nativeSetDestinationFrame", "(JJIIII)V", (void *)t_dest},
+      {"nativeReparent", "(JJJ)V", (void *)t_reparent},
+      {"nativeSetBuffer", "(JJLandroid/hardware/HardwareBuffer;JLjava/util/function/Consumer;)V", (void *)t_buffer}});
+  redirect(e, "android/view/SurfaceControl", sc_free);
+  redirect(e, "android/view/SurfaceControl$Transaction", t_free);
+  redirect(e, "android/view/DisplayEventReceiver", v_free);
+}
+void host_root(JNIEnv *, jclass, jlong l) { std::lock_guard<std::mutex> g(mutex); root = (Layer *)l; retain(root); }
+jboolean host_connect(JNIEnv *, jclass) {
+  const char *in = getenv("AXE_IN_FD"), *out = getenv("AXE_OUT_FD");
+  if (!in || !out) return false;
+  in_fd = atoi(in);
+  out_fd = atoi(out);
+  std::thread(present).detach();
+  return true;
+}
+void host_size(JNIEnv *, jclass, jint w, jint h) {
+  std::lock_guard<std::mutex> g(mutex);
+  width = w;
+  height = h;
+  invalidate();
+}
+jlongArray host_next(JNIEnv *e, jclass) {
+  axe_event v;
+  for (;;) {
+    if (!transfer(in_fd, &v, sizeof v, true)) return nullptr;
+    if (v.type != AXE_FRAME_DONE) break;
+    std::lock_guard<std::mutex> g(mutex);
+    acknowledged = true;
+    changed.notify_all();
+  }
+  if (v.type == AXE_RESIZE) host_size(e, nullptr, v.a, v.b);
+  jlong values[] = {v.type, v.a, v.b, v.c, v.d};
+  jlongArray a = e->NewLongArray(5);
+  e->SetLongArrayRegion(a, 0, 5, values);
+  return a;
+}
+void host_send(JNIEnv *e, jclass, jint type, jbyteArray data) {
+  if (out_fd < 0) return;
+  axe_message m = {(uint32_t)type, (uint32_t)e->GetArrayLength(data)};
+  std::vector<jbyte> b(m.length);
+  e->GetByteArrayRegion(data, 0, m.length, b.data());
+  std::lock_guard<std::mutex> g(out_mutex);
+  if (transfer(out_fd, &m, sizeof m, false)) transfer(out_fd, b.data(), m.length, false);
+}
+}  // namespace
+
+extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, void *) {
+  vm = v;
+  JNIEnv *e;
+  if (v->GetEnv((void **)&e, JNI_VERSION_1_6)) return -1;
+  bind(e, "org/anyos/axe/Host", {
+      {"bind", "()V", (void *)host_bind},
+      {"stub", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V", (void *)stub},
+      {"connect", "()Z", (void *)host_connect},
+      {"next", "()[J", (void *)host_next},
+      {"send", "(I[B)V", (void *)host_send},
+      {"size", "(II)V", (void *)host_size},
+      {"setRoot", "(J)V", (void *)host_root}});
+  return e->ExceptionCheck() ? -1 : JNI_VERSION_1_6;
+}

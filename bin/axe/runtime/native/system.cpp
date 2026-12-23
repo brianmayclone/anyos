@@ -1,0 +1,403 @@
+// Replacements for Android platform services that need a device: system
+// properties, the Binder driver and graphics memory. Loaded ahead of the
+// system libraries, whose calls resolve here first.
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/android/binder.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/system_properties.h>
+#include <unistd.h>
+
+#define EXPORT extern "C" __attribute__((visibility("default")))
+
+// Properties live in a fixed table. Entries are never removed.
+struct prop_info { char name[96]; char value[PROP_VALUE_MAX * 4]; uint32_t serial; };
+static prop_info props[1024];
+static int count;
+static pthread_once_t once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+static prop_info *lookup(const char *name) {
+  for (int i = 0; i < count; i++)
+    if (!strcmp(props[i].name, name)) return &props[i];
+  return nullptr;
+}
+static void put(const char *name, const char *value) {
+  prop_info *p = lookup(name);
+  if (!p) {
+    if (count == 1024 || strlen(name) >= sizeof p->name) return;
+    p = &props[count];
+    strcpy(p->name, name);
+    count++;
+  }
+  strlcpy(p->value, value, sizeof p->value);
+  p->serial += 2;
+}
+static void load(const char *path) {
+  FILE *f = fopen(path, "re");
+  char line[1024];
+  while (f && fgets(line, sizeof line, f)) {
+    line[strcspn(line, "\r\n")] = 0;
+    char *eq = strchr(line, '=');
+    if (line[0] == '#' || !eq) continue;
+    *eq = 0;
+    put(line, eq + 1);
+  }
+  if (f) fclose(f);
+}
+static void init_props() {
+  load("/system/build.prop");
+  static const char *const values[][2] = {
+      {"ro.product.model", "anyOS"}, {"ro.product.brand", "anyOS"}, {"ro.product.name", "axe"},
+      {"ro.product.device", "axe"}, {"ro.product.manufacturer", "anyOS"}, {"ro.product.board", "axe"},
+      {"ro.hardware", "axe"}, {"ro.board.platform", "axe"}, {"ro.build.characteristics", "default"},
+      {"ro.build.fingerprint", "anyOS/axe/axe:14/UE1A.230829.036.A1/1:user/release-keys"},
+      {"ro.build.type", "user"}, {"ro.build.tags", "release-keys"}, {"ro.debuggable", "0"}, {"ro.secure", "1"},
+      {"ro.product.cpu.abi", "x86_64"}, {"ro.product.cpu.abilist", "x86_64"},
+      {"ro.product.cpu.abilist64", "x86_64"}, {"ro.product.cpu.abilist32", ""},
+      {"ro.zygote", "zygote64"}, {"ro.bionic.arch", "x86_64"}, {"ro.dalvik.vm.isa.arm64", "x86_64"},
+      {"dalvik.vm.isa.x86_64.variant", "x86_64"}, {"dalvik.vm.usejit", "true"},
+      {"dalvik.vm.heapsize", "512m"}, {"dalvik.vm.heapgrowthlimit", "384m"},
+      {"dalvik.vm.heapstartsize", "16m"}, {"dalvik.vm.heapminfree", "2m"}, {"dalvik.vm.heapmaxfree", "16m"},
+      {"dalvik.vm.heaptargetutilization", "0.75"}, {"dalvik.vm.dex2oat-Xms", "64m"}, {"dalvik.vm.dex2oat-Xmx", "512m"},
+      {"dalvik.vm.extra-opts", "-Xnorelocate"}, {"dalvik.vm.lockprof.threshold", "500"},
+      {"persist.sys.locale", "en-US"}, {"persist.sys.timezone", "UTC"}, {"ro.config.low_ram", "false"},
+      {"sys.boot_completed", "1"}, {"dev.bootcomplete", "1"}, {"init.svc.bootanim", "stopped"},
+      {"ro.opengles.version", "131072"}, {"debug.stagefright.ccodec", "4"}, {"ro.crypto.state", "encrypted"},
+      {"ro.vndk.version", "34"}, {"ro.surface_flinger.running_without_sync_framework", "true"},
+  };
+  for (auto &v : values) put(v[0], v[1]);
+  if (const char *extra = getenv("AXE_PROPERTIES")) load(extra);
+}
+#define READY() pthread_once(&once, init_props)
+
+EXPORT const prop_info *__system_property_find(const char *name) {
+  READY();
+  pthread_mutex_lock(&lock);
+  prop_info *p = lookup(name);
+  pthread_mutex_unlock(&lock);
+  return p;
+}
+EXPORT int __system_property_get(const char *name, char *value) {
+  const prop_info *p = __system_property_find(name);
+  value[0] = 0;
+  return p ? strlcpy(value, p->value, PROP_VALUE_MAX) : 0;
+}
+EXPORT void __system_property_read_callback(const prop_info *p,
+    void (*cb)(void *, const char *, const char *, uint32_t), void *cookie) {
+  cb(cookie, p->name, p->value, p->serial);
+}
+EXPORT int __system_property_read(const prop_info *p, char *name, char *value) {
+  if (name) strlcpy(name, p->name, PROP_NAME_MAX);
+  return strlcpy(value, p->value, PROP_VALUE_MAX);
+}
+EXPORT int __system_property_set(const char *name, const char *value) {
+  READY();
+  pthread_mutex_lock(&lock);
+  put(name, value ? value : "");
+  pthread_mutex_unlock(&lock);
+  return 0;
+}
+EXPORT int __system_property_foreach(void (*cb)(const prop_info *, void *), void *cookie) {
+  READY();
+  for (int i = 0; i < count; i++) cb(&props[i], cookie);
+  return 0;
+}
+EXPORT uint32_t __system_property_serial(const prop_info *p) { return p->serial; }
+EXPORT uint32_t __system_property_area_serial() { READY(); return count; }
+
+// A Binder endpoint without other processes. The service manager answers
+// pings and reports every service as absent. All other targets are dead.
+static int binder = -1;
+#define __openat(d, p, f, m) syscall(__NR_openat, d, p, f, m)
+
+static bool is_binder(const char *path) {
+  return path && (!strcmp(path, "/dev/binder") || !strcmp(path, "/dev/hwbinder") || !strcmp(path, "/dev/vndbinder"));
+}
+static int open_binder() {
+  int fd = syscall(__NR_memfd_create, "binder", 1);
+  if (fd >= 0) ftruncate(fd, 2 << 20);
+  return binder = fd;
+}
+EXPORT int open(const char *path, int flags, ...) {
+  mode_t mode = 0;
+  if (flags & (O_CREAT | O_TMPFILE)) { va_list a; va_start(a, flags); mode = va_arg(a, int); va_end(a); }
+  if (is_binder(path)) return open_binder();
+  return __openat(AT_FDCWD, path, flags, mode);
+}
+EXPORT int __open_2(const char *path, int flags) {
+  if (is_binder(path)) return open_binder();
+  return __openat(AT_FDCWD, path, flags, 0);
+}
+
+static int transact(binder_write_read *b) {
+  static const struct __attribute__((packed)) { int32_t status; flat_binder_object object; int32_t stability; } none = {
+      0, {{BINDER_TYPE_BINDER}, 0, {0}, 0}, 0};
+  auto *in = (const uint8_t *)b->write_buffer + b->write_consumed;
+  auto *end = (const uint8_t *)b->write_buffer + b->write_size;
+  static thread_local uint8_t pending[256];
+  static thread_local size_t queued;
+  while (in + 4 <= end) {
+    uint32_t cmd;
+    memcpy(&cmd, in, 4);
+    in += 4;
+    if (cmd == BC_TRANSACTION || cmd == BC_TRANSACTION_SG) {
+      binder_transaction_data t;
+      memcpy(&t, in, sizeof t);
+      uint8_t *out = pending;
+      auto word = [&](uint32_t v) { memcpy(out, &v, 4); out += 4; };
+      if (t.target.handle == 0) {
+        word(BR_TRANSACTION_COMPLETE);
+        if (!(t.flags & TF_ONE_WAY)) {
+          binder_transaction_data r = {};
+          if (t.code != 0x5f504e47) {  // PING
+            r.data_size = sizeof none;
+            r.data.ptr.buffer = (binder_uintptr_t)&none;
+          }
+          word(BR_REPLY);
+          memcpy(out, &r, sizeof r);
+          out += sizeof r;
+        }
+      } else {
+        word(BR_DEAD_REPLY);
+      }
+      queued = out - pending;
+    }
+    in += _IOC_SIZE(cmd);
+  }
+  b->write_consumed = b->write_size;
+  if (b->read_size) {
+    if (!queued) for (;;) pause();  // Pool threads wait for work that never comes.
+    size_t n = queued < b->read_size ? queued : b->read_size;
+    memcpy((void *)b->read_buffer, pending, n);
+    b->read_consumed = n;
+    queued = 0;
+  }
+  return 0;
+}
+EXPORT int ioctl(int fd, int op, ...) {
+  va_list a;
+  va_start(a, op);
+  void *arg = va_arg(a, void *);
+  va_end(a);
+  if (fd == binder && fd >= 0 && ((op >> 8) & 255) == 'b') {
+    if ((unsigned)op == BINDER_VERSION) { ((binder_version *)arg)->protocol_version = 8; return 0; }
+    if ((unsigned)op == BINDER_WRITE_READ) return transact((binder_write_read *)arg);
+    return 0;
+  }
+  return syscall(__NR_ioctl, fd, op, arg);
+}
+
+// Graphics buffers are ordinary shared memory. A handle carries one
+// descriptor and the integers below.
+struct native_handle { int version, numFds, numInts, data[0]; };
+enum { MAGIC = 0x41584547, INTS = 14 };
+struct buffer { int fd, magic, width, height, stride, format, layers, size, usage_lo, usage_hi, id_lo, id_hi, map_lo, map_hi, bpp; };
+typedef const native_handle *handle_t;
+
+static buffer *info(handle_t h) {
+  auto *b = h ? (buffer *)h->data : nullptr;
+  return b && h->numFds == 1 && h->numInts == INTS && b->magic == MAGIC ? b : nullptr;
+}
+static void *address(buffer *b) { return (void *)((uint64_t)(uint32_t)b->map_lo | (uint64_t)(uint32_t)b->map_hi << 32); }
+static void map(buffer *b) {
+  void *p = mmap(nullptr, b->size, PROT_READ | PROT_WRITE, MAP_SHARED, b->fd, 0);
+  if (p == MAP_FAILED) p = nullptr;
+  b->map_lo = (uint32_t)(uint64_t)p;
+  b->map_hi = (uint64_t)p >> 32;
+}
+static native_handle *make() {
+  auto *h = (native_handle *)malloc(sizeof(native_handle) + sizeof(buffer));
+  h->version = sizeof(native_handle);
+  h->numFds = 1;
+  h->numInts = INTS;
+  return h;
+}
+static int bytes(int format) {
+  switch (format) {
+    case 1: case 2: case 5: case 43: case 34: return 4;
+    case 3: return 3;
+    case 4: case 48: return 2;
+    case 22: return 8;
+    case 33: case 53: case 0x38: case 0x20203859: return 1;
+    case 0x32315659: case 35: case 17: return 0;  // Planar 4:2:0.
+    case 54: return 2;
+    default: return 4;
+  }
+}
+static int allocate(uint32_t w, uint32_t h, int format, uint32_t layers, uint64_t usage, handle_t *out, uint32_t *stride) {
+  static int next;
+  if (!w || !h) w = h = 1;
+  if (w > 16384 && format != 33) return -22;
+  int bpp = bytes(format);
+  uint32_t row = format == 33 ? w : (w + 15) & ~15u;
+  uint64_t size = bpp ? (uint64_t)row * h * bpp : (uint64_t)row * h + (uint64_t)row * ((h + 1) / 2);
+  size *= layers ? layers : 1;
+  size = (size + 4095) & ~4095ull;
+  if (size > (1u << 30)) return -12;
+  int fd = syscall(__NR_memfd_create, "gralloc", 1);
+  if (fd < 0 || ftruncate(fd, size)) { if (fd >= 0) close(fd); return -12; }
+  native_handle *n = make();
+  auto *b = (buffer *)n->data;
+  *b = {fd, MAGIC, (int)w, (int)h, (int)row, format, (int)layers, (int)size, (int)usage, (int)(usage >> 32),
+        __atomic_add_fetch(&next, 1, __ATOMIC_RELAXED), getpid(), 0, 0, bpp};
+  map(b);
+  if (!address(b)) { close(fd); free(n); return -12; }
+  *out = n;
+  *stride = row;
+  return 0;
+}
+static int release(handle_t h) {
+  buffer *b = info(h);
+  if (!b) return -22;
+  if (address(b)) munmap(address(b), b->size);
+  close(b->fd);
+  free((void *)h);
+  return 0;
+}
+static int import(handle_t raw, handle_t *out) {
+  buffer *b = info(raw);
+  if (!b) return -22;
+  native_handle *n = make();
+  auto *c = (buffer *)n->data;
+  *c = *b;
+  c->fd = fcntl(b->fd, F_DUPFD_CLOEXEC, 0);
+  map(c);
+  if (c->fd < 0 || !address(c)) { free(n); return -12; }
+  *out = n;
+  return 0;
+}
+struct rect { int left, top, right, bottom; };
+struct ycbcr { void *y, *cb, *cr; size_t ystride, cstride, step; uint32_t reserved[8]; };
+static void fence(int fd) {
+  if (fd >= 0) close(fd);  // The software renderer completes work before queueing.
+}
+static int plane(handle_t h, const rect &r, ycbcr *y) {
+  buffer *b = info(h);
+  if (!b || b->bpp) return -22;
+  auto *p = (uint8_t *)address(b);
+  uint8_t *chroma = p + b->stride * b->height;
+  *y = {};
+  y->y = p;
+  y->ystride = b->stride;
+  if (b->format == 0x32315659) {  // YV12
+    y->cr = chroma;
+    y->cb = chroma + b->stride / 2 * ((b->height + 1) / 2);
+    y->cstride = b->stride / 2;
+    y->step = 1;
+  } else {
+    y->cr = chroma;
+    y->cb = chroma + 1;
+    y->cstride = b->stride;
+    y->step = 2;
+  }
+  return 0;
+}
+
+#define M(name) __asm__("_ZN7android19GraphicBufferMapper" name)
+#define A(name) __asm__("_ZN7android22GraphicBufferAllocator" name)
+#define V __attribute__((visibility("default")))
+struct mapper { void *implementation; int version; };
+V void mapper_init(mapper *m) M("C1Ev");
+void mapper_init(mapper *m) { m->implementation = nullptr; m->version = 4; }
+V void mapper_init2(mapper *m) M("C2Ev");
+void mapper_init2(mapper *m) { mapper_init(m); }
+V void mapper_preload() M("10preloadHalEv");
+void mapper_preload() {}
+V void allocator_init(void *) A("C1Ev");
+void allocator_init(void *) {}
+V void allocator_init2(void *) A("C2Ev");
+void allocator_init2(void *) {}
+V int allocator_help(void *, uint32_t w, uint32_t h, int f, uint32_t l, uint64_t u, handle_t *o, uint32_t *s, void *, bool)
+    A("14allocateHelperEjjijmPPK13native_handlePjNSt3__112basic_stringIcNS6_11char_traitsIcEENS6_9allocatorIcEEEEb");
+int allocator_help(void *, uint32_t w, uint32_t h, int f, uint32_t l, uint64_t u, handle_t *o, uint32_t *s, void *, bool) {
+  return allocate(w, h, f, l, u, o, s);
+}
+V int allocator_free(void *, handle_t h) A("4freeEPK13native_handle");
+int allocator_free(void *, handle_t h) { return release(h); }
+V int mapper_import(void *, handle_t raw, uint32_t, uint32_t, uint32_t, int, uint64_t, uint32_t, handle_t *out)
+    M("12importBufferEPK13native_handlejjjimjPS3_");
+int mapper_import(void *, handle_t raw, uint32_t, uint32_t, uint32_t, int, uint64_t, uint32_t, handle_t *out) { return import(raw, out); }
+V int mapper_import2(void *, handle_t raw, handle_t *out) M("22importBufferNoValidateEPK13native_handlePS3_");
+int mapper_import2(void *, handle_t raw, handle_t *out) { return import(raw, out); }
+V int mapper_free(void *, handle_t h) M("10freeBufferEPK13native_handle");
+int mapper_free(void *, handle_t h) { return release(h); }
+V void mapper_transport(void *, handle_t h, uint32_t *fds, uint32_t *ints) M("16getTransportSizeEPK13native_handlePjS4_");
+void mapper_transport(void *, handle_t h, uint32_t *fds, uint32_t *ints) { *fds = h->numFds; *ints = h->numInts; }
+static int lock_buffer(handle_t h, void **out, int f, int *bpp, int *bps) {
+  buffer *b = info(h);
+  if (!b) return -22;
+  fence(f);
+  *out = address(b);
+  if (bpp) *bpp = b->bpp ? b->bpp : -1;
+  if (bps) *bps = b->bpp ? b->bpp * b->stride : -1;
+  return 0;
+}
+V int mapper_lock(void *, handle_t h, uint32_t, const rect &, void **o, int *p, int *s) M("4lockEPK13native_handlejRKNS_4RectEPPvPiS9_");
+int mapper_lock(void *, handle_t h, uint32_t, const rect &, void **o, int *p, int *s) { return lock_buffer(h, o, -1, p, s); }
+V int mapper_lock2(void *, handle_t h, uint32_t, const rect &, void **o, int f, int *p, int *s) M("9lockAsyncEPK13native_handlejRKNS_4RectEPPviPiS9_");
+int mapper_lock2(void *, handle_t h, uint32_t, const rect &, void **o, int f, int *p, int *s) { return lock_buffer(h, o, f, p, s); }
+V int mapper_lock3(void *, handle_t h, uint64_t, uint64_t, const rect &, void **o, int f, int *p, int *s) M("9lockAsyncEPK13native_handlemmRKNS_4RectEPPviPiS9_");
+int mapper_lock3(void *, handle_t h, uint64_t, uint64_t, const rect &, void **o, int f, int *p, int *s) { return lock_buffer(h, o, f, p, s); }
+V int mapper_yuv(void *, handle_t h, uint32_t, const rect &r, ycbcr *y) M("9lockYCbCrEPK13native_handlejRKNS_4RectEP13android_ycbcr");
+int mapper_yuv(void *, handle_t h, uint32_t, const rect &r, ycbcr *y) { return plane(h, r, y); }
+V int mapper_yuv2(void *, handle_t h, uint32_t, const rect &r, ycbcr *y, int f) M("14lockAsyncYCbCrEPK13native_handlejRKNS_4RectEP13android_ycbcri");
+int mapper_yuv2(void *, handle_t h, uint32_t, const rect &r, ycbcr *y, int f) { fence(f); return plane(h, r, y); }
+V int mapper_unlock(void *, handle_t) M("6unlockEPK13native_handle");
+int mapper_unlock(void *, handle_t) { return 0; }
+V int mapper_unlock2(void *, handle_t, int *f) M("11unlockAsyncEPK13native_handlePi");
+int mapper_unlock2(void *, handle_t, int *f) { if (f) *f = -1; return 0; }
+V int mapper_supported(void *, uint32_t, uint32_t, int, uint32_t, uint64_t, bool *out) M("11isSupportedEjjijmPb");
+int mapper_supported(void *, uint32_t, uint32_t, int, uint32_t, uint64_t, bool *out) { *out = true; return 0; }
+#define GET(fn, sym, type, field) \
+  V int fn(void *, handle_t h, type *out) M(sym); \
+  int fn(void *, handle_t h, type *out) { buffer *b = info(h); if (!b) return -22; *out = (type)(field); return 0; }
+GET(get_id, "11getBufferIdEPK13native_handlePm", uint64_t, ((uint64_t)b->id_hi << 32 | (uint32_t)b->id_lo))
+GET(get_width, "8getWidthEPK13native_handlePm", uint64_t, b->width)
+GET(get_height, "9getHeightEPK13native_handlePm", uint64_t, b->height)
+GET(get_layers, "13getLayerCountEPK13native_handlePm", uint64_t, b->layers)
+GET(get_usage, "8getUsageEPK13native_handlePm", uint64_t, ((uint64_t)b->usage_hi << 32 | (uint32_t)b->usage_lo))
+GET(get_size, "17getAllocationSizeEPK13native_handlePm", uint64_t, b->size)
+GET(get_protected, "19getProtectedContentEPK13native_handlePm", uint64_t, 0)
+GET(get_dataspace, "12getDataspaceEPK13native_handlePNS_8hardware8graphics6common4V1_29DataspaceE", int, 0)
+
+// Android lets an app raise its own threads back to normal priority. Without
+// that right the request has no effect instead of ending the app.
+#include <sys/resource.h>
+EXPORT int setpriority(int which, id_t who, int value) {
+  if (syscall(__NR_setpriority, which, who, value) && errno != EACCES && errno != EPERM) return -1;
+  return 0;
+}
+
+// Metadata that ordinary memory does not have.
+V int set_dataspace(void *, handle_t, int) M("12setDataspaceEPK13native_handleNS_8hardware8graphics6common4V1_29DataspaceE");
+int set_dataspace(void *, handle_t, int) { return 0; }
+#define NONE(n, sym) V int none##n() M(sym); int none##n() { return -38; }
+NONE(0, "11getCta861_3EPK13native_handlePNSt3__18optionalIN4aidl7android8hardware8graphics6common8Cta861_3EEE")
+NONE(1, "11setCta861_3EPK13native_handleNSt3__18optionalIN4aidl7android8hardware8graphics6common8Cta861_3EEE")
+NONE(2, "12getBlendModeEPK13native_handlePN4aidl7android8hardware8graphics6common9BlendModeE")
+NONE(3, "12getSmpte2086EPK13native_handlePNSt3__18optionalIN4aidl7android8hardware8graphics6common9Smpte2086EEE")
+NONE(4, "12setSmpte2086EPK13native_handleNSt3__18optionalIN4aidl7android8hardware8graphics6common9Smpte2086EEE")
+NONE(5, "13getInterlacedEPK13native_handlePN4aidl7android8hardware8graphics6common10InterlacedE")
+NONE(6, "13getInterlacedEPK13native_handlePN4aidl7android8hardware8graphics6common14ExtendableTypeE")
+NONE(7, "14getCompressionEPK13native_handlePN4aidl7android8hardware8graphics6common11CompressionE")
+NONE(8, "14getCompressionEPK13native_handlePN4aidl7android8hardware8graphics6common14ExtendableTypeE")
+NONE(9, "15getChromaSitingEPK13native_handlePN4aidl7android8hardware8graphics6common12ChromaSitingE")
+NONE(10, "15getChromaSitingEPK13native_handlePN4aidl7android8hardware8graphics6common14ExtendableTypeE")
+NONE(11, "15getPlaneLayoutsEPK13native_handlePNSt3__16vectorIN4aidl7android8hardware8graphics6common11PlaneLayoutENS4_9allocatorISB_EEEE")
+NONE(12, "15getSmpte2094_10EPK13native_handlePNSt3__18optionalINS4_6vectorIhNS4_9allocatorIhEEEEEE")
+NONE(13, "15getSmpte2094_40EPK13native_handlePNSt3__18optionalINS4_6vectorIhNS4_9allocatorIhEEEEEE")
+NONE(14, "15setSmpte2094_10EPK13native_handleNSt3__18optionalINS4_6vectorIhNS4_9allocatorIhEEEEEE")
+NONE(15, "15setSmpte2094_40EPK13native_handleNSt3__18optionalINS4_6vectorIhNS4_9allocatorIhEEEEEE")
+NONE(16, "20getPixelFormatFourCCEPK13native_handlePj")
+NONE(17, "21dumpBufferToSystemLogEPK13native_handleb")
+NONE(18, "22getPixelFormatModifierEPK13native_handlePm")
+NONE(19, "23getPixelFormatRequestedEPK13native_handlePNS_8hardware8graphics6common4V1_211PixelFormatE")
+NONE(20, "7getNameEPK13native_handlePNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEE")

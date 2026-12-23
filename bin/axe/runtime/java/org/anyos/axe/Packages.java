@@ -1,0 +1,395 @@
+package org.anyos.axe;
+
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.*;
+import android.os.Build;
+import android.os.UserHandle;
+import android.util.ArrayMap;
+import com.android.internal.content.NativeLibraryHelper;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Package metadata for the one app in this process, parsed from its APK. */
+final class Packages {
+    static PackageInfo info;
+    static ApplicationInfo app;
+    static PackageParser.Package pkg;
+    static final Map<ComponentName, Integer> states = new HashMap<>();
+    static final java.util.Set<String> granted = new java.util.HashSet<>();
+    private static ApplicationInfo system;
+
+    static final int ALL = PackageManager.GET_ACTIVITIES | PackageManager.GET_SERVICES
+            | PackageManager.GET_PROVIDERS | PackageManager.GET_RECEIVERS | PackageManager.GET_META_DATA
+            | PackageManager.GET_PERMISSIONS | PackageManager.GET_SIGNATURES
+            | PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SHARED_LIBRARY_FILES
+            | PackageManager.MATCH_DISABLED_COMPONENTS | PackageManager.GET_CONFIGURATIONS;
+
+    static void install(File apk) throws Exception {
+        PackageParser parser = new PackageParser();
+        parser.setDisplayMetrics(Display.metrics());
+        parser.setCallback(new PackageParser.Callback() {
+            @Override public boolean hasFeature(String feature) { return Packages.hasFeature(feature); }
+        });
+        pkg = parser.parsePackage(apk, 0);
+        try {
+            PackageParser.collectCertificates(pkg, true);
+        } catch (PackageParser.PackageParserException e) {
+            android.util.Log.w("AXE", "certificates", e);
+        }
+        app = pkg.applicationInfo;
+        app.metaData = pkg.mAppMetaData;
+        app.uid = android.os.Process.myUid();
+        app.sourceDir = app.publicSourceDir = apk.getPath();
+        app.setCodePath(apk.getPath());
+        app.setBaseCodePath(apk.getPath());
+        app.dataDir = app.credentialProtectedDataDir = "/data/user/0/" + app.packageName;
+        app.deviceProtectedDataDir = "/data/user_de/0/" + app.packageName;
+        app.seInfo = "default";
+        app.targetSandboxVersion = 1;
+        app.processName = app.processName == null ? app.packageName : app.processName;
+        for (String dir : new String[] {app.dataDir, app.deviceProtectedDataDir}) {
+            new File(dir, "cache").mkdirs();
+            new File(dir, "code_cache").mkdirs();
+            new File(dir, "files").mkdirs();
+        }
+        new File("/data/media/0").mkdirs();
+        libraries(apk);
+        sharedLibraries();
+        for (PackageParser.Activity a : pkg.activities) fix(a.info, a.metaData);
+        for (PackageParser.Activity a : pkg.receivers) fix(a.info, a.metaData);
+        for (PackageParser.Service s : pkg.services) fix(s.info, s.metaData);
+        for (PackageParser.Provider p : pkg.providers) fix(p.info, p.metaData);
+        // Install-time permissions are granted. Dangerous ones need the user.
+        for (String p : pkg.requestedPermissions) if (!Permissions.dangerous(p)) granted.add(p);
+        info = PackageParser.generatePackageInfo(pkg, new int[] {3003}, ALL,
+                apk.lastModified(), apk.lastModified(), granted, android.content.pm.pkg.FrameworkPackageUserState.DEFAULT);
+        info.applicationInfo = app;
+        Services.add("android.content.pm.IPackageManager", new Manager());
+        Services.add("android.permission.IPermissionManager", new Permissions());
+    }
+
+    private static void fix(ComponentInfo c, android.os.Bundle meta) {
+        c.metaData = meta;
+        c.applicationInfo = app;
+        if (c.processName == null) c.processName = app.processName;
+    }
+
+    private static void sharedLibraries() {
+        ArrayList<String> files = new ArrayList<>();
+        ArrayList<SharedLibraryInfo> infos = new ArrayList<>();
+        ArrayList<String> names = new ArrayList<>();
+        if (pkg.usesLibraries != null) names.addAll(pkg.usesLibraries);
+        if (pkg.usesOptionalLibraries != null) names.addAll(pkg.usesOptionalLibraries);
+        if (app.targetSdkVersion < Build.VERSION_CODES.P) names.add("org.apache.http.legacy");
+        if (app.targetSdkVersion < Build.VERSION_CODES.R) names.add("android.test.base");
+        for (String name : names) {
+            String path = "/system/framework/" + name + ".jar";
+            if (files.contains(path) || !new File(path).exists()) continue;
+            files.add(path);
+            infos.add(new SharedLibraryInfo(path, null, null, name, 0L, SharedLibraryInfo.TYPE_BUILTIN,
+                    new VersionedPackage("android", 0L), null, null, false));
+        }
+        if (files.isEmpty()) return;
+        app.sharedLibraryFiles = files.toArray(new String[0]);
+        app.sharedLibraryInfos = infos;
+    }
+
+    private static void libraries(File apk) throws Exception {
+        String root = "/data/app/" + app.packageName + "/lib";
+        try (NativeLibraryHelper.Handle handle = NativeLibraryHelper.Handle.create(apk)) {
+            int abi = NativeLibraryHelper.findSupportedAbi(handle, Build.SUPPORTED_ABIS);
+            app.primaryCpuAbi = abi >= 0 ? Build.SUPPORTED_ABIS[abi] : null;
+            app.nativeLibraryRootDir = root;
+            app.nativeLibraryRootRequiresIsa = true;
+            String isa = abi >= 0 && Build.SUPPORTED_ABIS[abi].startsWith("arm64") ? "arm64" : "x86_64";
+            app.nativeLibraryDir = root + "/" + isa;
+            if (abi < 0) return;
+            File dir = new File(app.nativeLibraryDir), stamp = new File(dir, ".source");
+            String identity = apk.length() + ":" + apk.lastModified();
+            boolean extract = (app.flags & ApplicationInfo.FLAG_EXTRACT_NATIVE_LIBS) != 0;
+            dir.mkdirs();
+            if (!extract || (stamp.exists() && identity.equals(android.os.FileUtils.readTextFile(stamp, 0, null)))) return;
+            int status = NativeLibraryHelper.copyNativeBinaries(handle, dir, Build.SUPPORTED_ABIS[abi]);
+            if (status != PackageManager.INSTALL_SUCCEEDED) throw new IllegalStateException("native libraries " + status);
+            android.os.FileUtils.stringToFile(stamp, identity);
+        }
+    }
+
+    static boolean hasFeature(String name) {
+        switch (name) {
+            case "android.hardware.touchscreen": case "android.hardware.touchscreen.multitouch":
+            case "android.hardware.touchscreen.multitouch.distinct": case "android.hardware.faketouch":
+            case "android.hardware.screen.portrait": case "android.hardware.screen.landscape":
+            case "android.hardware.wifi": case "android.hardware.ethernet": case "android.hardware.audio.output":
+            case "android.hardware.ram.normal": case "android.hardware.type.pc":
+            case "android.software.webview": case "android.software.input_methods":
+            case "android.software.activities_on_secondary_displays": case "android.software.freeform_window_management":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static boolean mine(String name) { return app.packageName.equals(name); }
+
+    /** The launcher activity, or the first enabled activity. */
+    static ActivityInfo launcher() {
+        for (String category : new String[] {Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_INFO}) {
+            Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(category);
+            List<ResolveInfo> found = activities(intent, null);
+            if (!found.isEmpty()) return found.get(0).activityInfo;
+        }
+        return null;
+    }
+
+    static boolean enabled(ComponentInfo c) {
+        Integer state = states.get(c.getComponentName());
+        if (state == null || state == 0) return c.enabled && app.enabled;
+        return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+    }
+
+    private static int match(Intent intent, String type, IntentFilter f) {
+        return f.match(intent.getAction(), type != null ? type : intent.getType(), intent.getScheme(),
+                intent.getData(), intent.getCategories(), "AXE");
+    }
+
+    private interface Fill<I extends ComponentInfo> { void set(ResolveInfo r, I info); }
+
+    private static <C extends PackageParser.Component<? extends PackageParser.IntentInfo>, I extends ComponentInfo>
+            List<ResolveInfo> query(List<C> components, java.util.function.Function<C, I> get, Fill<I> fill,
+            Intent intent, String type) {
+        ArrayList<ResolveInfo> out = new ArrayList<>();
+        ComponentName target = intent.getComponent();
+        if (target == null && intent.getSelector() != null) {
+            intent = intent.getSelector();
+            target = intent.getComponent();
+        }
+        String only = target != null ? target.getPackageName() : intent.getPackage();
+        if (only != null && !mine(only)) return out;
+        for (C c : components) {
+            I info = get.apply(c);
+            if (!enabled(info)) continue;
+            ResolveInfo r = new ResolveInfo();
+            if (target != null) {
+                if (!target.getClassName().equals(info.name)) continue;
+            } else {
+                PackageParser.IntentInfo best = null;
+                int score = 0;
+                for (PackageParser.IntentInfo f : c.intents) {
+                    int m = match(intent, type, f);
+                    if (m > score) { score = m; best = f; }
+                }
+                if (best == null) continue;
+                r.filter = best;
+                r.match = score;
+                r.priority = best.getPriority();
+                r.isDefault = best.hasDefault;
+                r.labelRes = best.labelRes;
+                r.nonLocalizedLabel = best.nonLocalizedLabel;
+                r.icon = best.icon;
+            }
+            r.resolvePackageName = info.packageName;
+            fill.set(r, info);
+            out.add(r);
+        }
+        out.sort((a, b) -> Integer.compare(b.priority, a.priority));
+        return out;
+    }
+
+    static List<ResolveInfo> activities(Intent i, String type) {
+        return query(pkg.activities, c -> c.info, (r, c) -> r.activityInfo = c, i, type);
+    }
+    static List<ResolveInfo> receivers(Intent i, String type) {
+        return query(pkg.receivers, c -> c.info, (r, c) -> r.activityInfo = c, i, type);
+    }
+    static List<ResolveInfo> services(Intent i, String type) {
+        return query(pkg.services, c -> c.info, (r, c) -> r.serviceInfo = c, i, type);
+    }
+    static List<ResolveInfo> providers(Intent i, String type) {
+        return query(pkg.providers, c -> c.info, (r, c) -> r.providerInfo = c, i, type);
+    }
+
+    static ProviderInfo authority(String name) {
+        for (PackageParser.Provider p : pkg.providers) {
+            if (p.info.authority == null || !enabled(p.info)) continue;
+            for (String a : p.info.authority.split(";")) if (a.equals(name)) return p.info;
+        }
+        return null;
+    }
+
+    static ApplicationInfo system() {
+        if (system == null) {
+            system = new ApplicationInfo(((android.content.Context) android.app.ActivityThread
+                    .currentActivityThread().getSystemContext()).getApplicationInfo());
+            system.targetSdkVersion = Build.VERSION.SDK_INT;
+            system.flags |= ApplicationInfo.FLAG_SYSTEM;
+        }
+        return system;
+    }
+
+    static final class Manager {
+        private final Map<String, Object> cache = new ArrayMap<>();
+
+        boolean isSafeMode() { return false; }
+        boolean isPackageAvailable(String name, int user) { return mine(name) || "android".equals(name); }
+        boolean isInstantApp(String name, int user) { return false; }
+        boolean canRequestPackageInstalls(String name, int user) { return false; }
+        boolean hasSystemFeature(String name, int version) { return hasFeature(name); }
+        ParceledListSlice getSystemAvailableFeatures() {
+            ArrayList<FeatureInfo> out = new ArrayList<>();
+            for (String n : new String[] {"android.hardware.touchscreen", "android.hardware.faketouch",
+                    "android.hardware.wifi", "android.hardware.audio.output"}) {
+                FeatureInfo f = new FeatureInfo();
+                f.name = n;
+                out.add(f);
+            }
+            FeatureInfo gl = new FeatureInfo();
+            gl.reqGlEsVersion = 0x20000;
+            out.add(gl);
+            return new ParceledListSlice<>(out);
+        }
+        String[] getSystemSharedLibraryNames() { return new String[] {"org.apache.http.legacy", "android.test.base"}; }
+
+        PackageInfo getPackageInfo(String name, long flags, int user) {
+            if (mine(name)) return info(flags);
+            if (!"android".equals(name)) return null;
+            PackageInfo p = new PackageInfo();
+            p.packageName = name;
+            p.versionName = Build.VERSION.RELEASE;
+            p.setLongVersionCode(Build.VERSION.SDK_INT);
+            p.applicationInfo = system();
+            return p;
+        }
+        private PackageInfo info(long flags) {
+            // Apps rely on unrequested sections being null.
+            PackageInfo p = new PackageInfo();
+            p.packageName = info.packageName;
+            p.versionName = info.versionName;
+            p.setLongVersionCode(info.getLongVersionCode());
+            p.applicationInfo = app;
+            p.firstInstallTime = info.firstInstallTime;
+            p.lastUpdateTime = info.lastUpdateTime;
+            p.sharedUserId = info.sharedUserId;
+            p.gids = info.gids;
+            p.splitNames = info.splitNames;
+            if ((flags & PackageManager.GET_ACTIVITIES) != 0) p.activities = info.activities;
+            if ((flags & PackageManager.GET_SERVICES) != 0) p.services = info.services;
+            if ((flags & PackageManager.GET_RECEIVERS) != 0) p.receivers = info.receivers;
+            if ((flags & PackageManager.GET_PROVIDERS) != 0) p.providers = info.providers;
+            if ((flags & PackageManager.GET_CONFIGURATIONS) != 0) {
+                p.reqFeatures = info.reqFeatures;
+                p.configPreferences = info.configPreferences;
+            }
+            if ((flags & PackageManager.GET_SIGNATURES) != 0) p.signatures = info.signatures;
+            if ((flags & PackageManager.GET_SIGNING_CERTIFICATES) != 0) p.signingInfo = info.signingInfo;
+            if ((flags & PackageManager.GET_PERMISSIONS) != 0) {
+                p.permissions = info.permissions;
+                p.requestedPermissions = info.requestedPermissions;
+                if (info.requestedPermissions != null) {
+                    p.requestedPermissionsFlags = new int[info.requestedPermissions.length];
+                    for (int i = 0; i < p.requestedPermissionsFlags.length; i++)
+                        p.requestedPermissionsFlags[i] = granted.contains(info.requestedPermissions[i])
+                                ? PackageInfo.REQUESTED_PERMISSION_GRANTED : 0;
+                }
+            }
+            return p;
+        }
+        PackageInfo getPackageInfoVersioned(VersionedPackage v, long flags, int user) {
+            return getPackageInfo(v.getPackageName(), flags, user);
+        }
+        ApplicationInfo getApplicationInfo(String name, long flags, int user) {
+            return mine(name) ? app : "android".equals(name) ? system() : null;
+        }
+        ActivityInfo getActivityInfo(ComponentName n, long flags, int user) {
+            if (mine(n.getPackageName())) for (PackageParser.Activity a : pkg.activities)
+                if (a.info.name.equals(n.getClassName())) return a.info;
+            return null;
+        }
+        ActivityInfo getReceiverInfo(ComponentName n, long flags, int user) {
+            if (mine(n.getPackageName())) for (PackageParser.Activity a : pkg.receivers)
+                if (a.info.name.equals(n.getClassName())) return a.info;
+            return null;
+        }
+        ServiceInfo getServiceInfo(ComponentName n, long flags, int user) {
+            if (mine(n.getPackageName())) for (PackageParser.Service s : pkg.services)
+                if (s.info.name.equals(n.getClassName())) return s.info;
+            return null;
+        }
+        ProviderInfo getProviderInfo(ComponentName n, long flags, int user) {
+            if (mine(n.getPackageName())) for (PackageParser.Provider p : pkg.providers)
+                if (p.info.name.equals(n.getClassName())) return p.info;
+            return null;
+        }
+        ProviderInfo resolveContentProvider(String name, long flags, int user) { return authority(name); }
+        ParceledListSlice queryContentProviders(String process, int uid, long flags, String meta) {
+            ArrayList<ProviderInfo> out = new ArrayList<>();
+            for (PackageParser.Provider p : pkg.providers) if (enabled(p.info)) out.add(p.info);
+            return new ParceledListSlice<>(out);
+        }
+        ResolveInfo resolveIntent(Intent i, String type, long flags, int user) {
+            List<ResolveInfo> l = activities(i, type);
+            return l.isEmpty() ? null : l.get(0);
+        }
+        ResolveInfo resolveService(Intent i, String type, long flags, int user) {
+            List<ResolveInfo> l = services(i, type);
+            return l.isEmpty() ? null : l.get(0);
+        }
+        ParceledListSlice queryIntentActivities(Intent i, String type, long flags, int user) {
+            return new ParceledListSlice<>(activities(i, type));
+        }
+        ParceledListSlice queryIntentReceivers(Intent i, String type, long flags, int user) {
+            return new ParceledListSlice<>(receivers(i, type));
+        }
+        ParceledListSlice queryIntentServices(Intent i, String type, long flags, int user) {
+            return new ParceledListSlice<>(services(i, type));
+        }
+        ParceledListSlice queryIntentContentProviders(Intent i, String type, long flags, int user) {
+            return new ParceledListSlice<>(providers(i, type));
+        }
+        ParceledListSlice getInstalledPackages(long flags, int user) {
+            ArrayList<PackageInfo> out = new ArrayList<>();
+            out.add(info(flags));
+            return new ParceledListSlice<>(out);
+        }
+        ParceledListSlice getInstalledApplications(long flags, int user) {
+            ArrayList<ApplicationInfo> out = new ArrayList<>();
+            out.add(app);
+            return new ParceledListSlice<>(out);
+        }
+        List<String> getAllPackages() { return new ArrayList<>(java.util.Arrays.asList(app.packageName)); }
+        int getPackageUid(String name, long flags, int user) { return mine(name) ? app.uid : "android".equals(name) ? 1000 : -1; }
+        String[] getPackagesForUid(int uid) { return uid == app.uid ? new String[] {app.packageName} : null; }
+        String getNameForUid(int uid) { return uid == app.uid ? app.packageName : null; }
+        int checkPermission(String perm, String name, int user) { return granted.contains(perm) ? 0 : -1; }
+        int checkUidPermission(String perm, int uid) { return uid == app.uid && granted.contains(perm) ? 0 : -1; }
+        int checkSignatures(String a, String b, int user) {
+            return a.equals(b) ? PackageManager.SIGNATURE_MATCH : PackageManager.SIGNATURE_NO_MATCH;
+        }
+        int getComponentEnabledSetting(ComponentName n, int user) { return states.getOrDefault(n, 0); }
+        void setComponentEnabledSetting(ComponentName n, int state, int flags, int user, String caller) {
+            if (mine(n.getPackageName())) states.put(n, state);
+        }
+        void setComponentEnabledSettings(List<PackageManager.ComponentEnabledSetting> list, int user, String caller) {
+            for (PackageManager.ComponentEnabledSetting s : list) states.put(s.getComponentName(), s.getEnabledState());
+        }
+        int getApplicationEnabledSetting(String name, int user) { return 0; }
+        String getInstallerPackageName(String name) { return null; }
+        int getInstallLocation() { return 1; }
+        String getPermissionControllerPackageName() { return "org.anyos.axe.permissions"; }
+        String getServicesSystemSharedLibraryPackageName() { return "android.ext.services"; }
+        String getSharedSystemSharedLibraryPackageName() { return "android.ext.shared"; }
+        PackageManager.Property getPropertyAsUser(String name, String p, String cls, int user) {
+            return null;
+        }
+        android.content.pm.InstallSourceInfo getInstallSourceInfo(String name) {
+            return new InstallSourceInfo(null, null, null, null);
+        }
+    }
+
+    private Packages() {}
+}

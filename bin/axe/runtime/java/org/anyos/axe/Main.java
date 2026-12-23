@@ -1,0 +1,64 @@
+package org.anyos.axe;
+
+import android.app.ActivityThread;
+import android.content.pm.PackageParser;
+import android.util.Log;
+import java.io.File;
+
+/** Entry point of an app process. Arguments are the APK and its data root. */
+public final class Main {
+    static int width = 420, height = 800, density = 160;
+
+    public static void main(String[] args) throws Throwable {
+        long start = System.nanoTime();
+        try {
+            android.os.Process.setArgV0(args[0]);
+            for (int i = 1; i < args.length; i++) {
+                int eq = args[i].indexOf('=');
+                int n = Integer.parseInt(args[i].substring(eq + 1));
+                switch (args[i].substring(0, eq)) {
+                    case "width": width = n; break;
+                    case "height": height = n; break;
+                    case "density": density = n; break;
+                }
+            }
+            Host.install();
+            Services.install();
+            Display.install();
+            Packages.install(new File(args[0]));
+            Settings.install();
+            Activities.install();
+            Windows.install();
+            Misc.install();
+            Host.size(width, height);
+            if (Host.connect()) Input.start();
+            if (System.getenv("AXE_WATCH") != null) watch(Thread.currentThread());
+            Log.i("AXE", "AXE_BIND " + Packages.info.packageName + " " + (System.nanoTime() - start) / 1000000 + " ms");
+            ActivityThread.main(new String[] {"seq=1"});
+        } catch (Throwable t) {
+            Log.e("AXE", "AXE_START_FAILED", t);
+            Host.send(Host.FAILED, String.valueOf(t));
+            Runtime.getRuntime().halt(70);
+        }
+    }
+
+    /** Report a main thread that stops handling messages. */
+    private static void watch(Thread main) {
+        Thread t = new Thread(() -> {
+            while (Activities.main == null) android.os.SystemClock.sleep(50);
+            boolean[] alive = {true};
+            while (true) {
+                if (!alive[0]) {
+                    Throwable stack = new Throwable("main thread is busy");
+                    stack.setStackTrace(main.getStackTrace());
+                    Log.e("AXE", "AXE_BUSY", stack);
+                }
+                alive[0] = false;
+                Activities.main.post(() -> alive[0] = true);
+                android.os.SystemClock.sleep(1500);
+            }
+        }, "axe-watch");
+        t.setDaemon(true);
+        t.start();
+    }
+}

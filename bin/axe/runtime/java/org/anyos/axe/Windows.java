@@ -1,0 +1,292 @@
+package org.anyos.axe;
+
+import android.content.res.Configuration;
+import android.graphics.Point;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.os.IBinder;
+import android.util.MergedConfiguration;
+import android.view.*;
+import android.window.ClientWindowFrames;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Window placement for the one app on this display. */
+final class Windows {
+    static final class Win {
+        final IWindow client;
+        final IBinder token;
+        WindowManager.LayoutParams attrs;
+        SurfaceControl surface, dim;
+        final Rect frame = new Rect();
+        int visibility = View.VISIBLE, width, height;
+        boolean shown;
+        final long order = ++sequence;
+        Win(IWindow c, WindowManager.LayoutParams a) {
+            client = c;
+            token = a.token;
+            attrs = new WindowManager.LayoutParams();
+            attrs.copyFrom(a);
+        }
+    }
+    private static long sequence;
+    private static final ArrayList<Win> windows = new ArrayList<>();
+    private static final SurfaceSession session = new SurfaceSession();
+    private static SurfaceControl root;
+    private static final WindowLayout layout = new WindowLayout();
+    private static Win focused;
+    private static java.lang.reflect.Field windowField;
+
+    static void install() {
+        // Windows draw in software until a graphics driver is connected.
+        android.view.ThreadedRenderer.sRendererEnabled = false;
+        root = new SurfaceControl.Builder(session).setName("desktop").setContainerLayer().setCallsite("AXE").build();
+        Host.setRoot(root.mNativeObject);
+        try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.show(root).apply(); }
+        Services.add("android.view.IWindowSession", new Session());
+        Services.add("android.view.IWindowManager", new Manager());
+    }
+
+    static synchronized Win find(IWindow w) {
+        for (Win x : windows) if (x.client.asBinder() == w.asBinder()) return x;
+        return null;
+    }
+
+    static InsetsState insets() {
+        InsetsState s = new InsetsState();
+        s.setDisplayFrame(new Rect(0, 0, Main.width, Main.height));
+        return s;
+    }
+
+    /** Order by window type, then by activity, then by creation. */
+    private static long rank(Win w) {
+        int type = w.attrs.type;
+        if (type >= WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW) return (1L << 40) + w.order;
+        Activities.Record r = Activities.find(w.token);
+        if (r == null) for (Win p : windows)
+            if (p.client.asBinder() == w.token) { r = Activities.find(p.token); break; }
+        int index = r == null ? 1000 : Activities.stack.indexOf(r) + 1;
+        int sub = type >= WindowManager.LayoutParams.FIRST_SUB_WINDOW
+                && type <= WindowManager.LayoutParams.LAST_SUB_WINDOW ? 1 : 0;
+        if (type == WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA
+                || type == WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA_OVERLAY) sub = -1;
+        return ((long) index << 24) + w.order * 4 + sub;
+    }
+
+    static synchronized void refresh() {
+        ArrayList<Win> order = new ArrayList<>(windows);
+        order.sort((a, b) -> Long.compare(rank(a), rank(b)));
+        try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+            int z = 10;
+            Win top = null;
+            for (Win w : order) {
+                if (w.surface == null) continue;
+                Activities.Record r = Activities.find(w.token);
+                boolean visible = w.visibility == View.VISIBLE
+                        && (r == null || r.state == Activities.State.RESUMED || r.state == Activities.State.PAUSING);
+                z += 10;
+                t.setLayer(w.surface, z).setPosition(w.surface, w.frame.left, w.frame.top)
+                        .setAlpha(w.surface, w.attrs.alpha).setVisibility(w.surface, visible);
+                boolean dim = visible && (w.attrs.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0;
+                if (dim && w.dim == null) w.dim = new SurfaceControl.Builder(session).setName("dim").setColorLayer()
+                        .setParent(root).setCallsite("AXE").build();
+                if (w.dim != null) t.setLayer(w.dim, z - 1).setColor(w.dim, new float[] {0, 0, 0})
+                        .setAlpha(w.dim, w.attrs.dimAmount).setWindowCrop(w.dim, Main.width, Main.height)
+                        .setVisibility(w.dim, dim);
+                if (visible && (w.attrs.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0
+                        && w.attrs.type != WindowManager.LayoutParams.TYPE_TOAST) top = w;
+            }
+            t.apply();
+            if (top != focused) {
+                Win old = focused;
+                focused = top;
+                if (old != null) focus(old, false);
+                if (top != null) focus(top, true);
+            }
+        }
+    }
+
+    private static void focus(Win w, boolean on) {
+        ViewRootImpl v = view(w);
+        if (v != null) v.windowFocusChanged(on);
+    }
+
+    static ViewRootImpl view(Win w) {
+        try {
+            if (windowField == null) {
+                windowField = ViewRootImpl.class.getDeclaredField("mWindow");
+                windowField.setAccessible(true);
+            }
+            for (ViewRootImpl v : WindowManagerGlobal.getInstance().getRootViews(null))
+                if (((IWindow) windowField.get(v)).asBinder() == w.client.asBinder()) return v;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+        return null;
+    }
+
+    static synchronized Win focused() { return focused; }
+
+    /** The topmost touchable window at a point. Modal windows take all input. */
+    static synchronized Win hit(float x, float y) {
+        ArrayList<Win> order = new ArrayList<>(windows);
+        order.sort((a, b) -> Long.compare(rank(b), rank(a)));
+        for (Win w : order) {
+            if (w.surface == null || w.visibility != View.VISIBLE) continue;
+            if ((w.attrs.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0) continue;
+            if (w.frame.contains((int) x, (int) y)) return w;
+            if ((w.attrs.flags & WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH) != 0) outside(w, x, y);
+            if ((w.attrs.flags & (WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)) == 0) return w;
+        }
+        return null;
+    }
+
+    private static void outside(Win w, float x, float y) {
+        if (!Input.pressing) return;
+        ViewRootImpl v = view(w);
+        long now = android.os.SystemClock.uptimeMillis();
+        if (v != null) v.dispatchInputEvent(MotionEvent.obtain(now, now, MotionEvent.ACTION_OUTSIDE,
+                x - w.frame.left, y - w.frame.top, 0));
+    }
+
+    static void resized() {
+        ArrayList<Win> all;
+        synchronized (Windows.class) { all = new ArrayList<>(windows); }
+        for (Win w : all) try {
+            ClientWindowFrames f = new ClientWindowFrames();
+            place(w, f);
+            Configuration c = Display.configuration();
+            w.client.resized(f, true, new MergedConfiguration(c, new Configuration()), insets(), true, false, 0, 0, false);
+        } catch (android.os.RemoteException e) { /* closed */ }
+    }
+
+    private static void place(Win w, ClientWindowFrames out) {
+        Rect bounds = new Rect(0, 0, Main.width, Main.height);
+        for (Win p : windows) if (p.client.asBinder() == w.token) out.attachedFrame = new Rect(p.frame);
+        layout.computeFrames(w.attrs, insets(), new Rect(-100000, -100000, 100000, 100000), bounds,
+                android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN, w.width, w.height,
+                WindowInsets.Type.defaultVisible(), 1f, out);
+        w.frame.set(out.frame);
+    }
+
+    static final class Session {
+        int addToDisplayAsUser(IWindow c, WindowManager.LayoutParams a, int visibility, int display, int user, int types,
+                InputChannel input, InsetsState state, InsetsSourceControl.Array controls, Rect attached, float[] scale) {
+            Win w = new Win(c, a);
+            w.visibility = visibility;
+            synchronized (Windows.class) {
+                windows.add(w);
+                attached.set(0, 0, -1, -1);
+                for (Win p : windows) if (p.client.asBinder() == a.token) attached.set(p.frame);
+            }
+            if (input != null) {
+                // Events arrive through dispatchInputEvent. The view root still
+                // expects a connected channel.
+                InputChannel[] pair = InputChannel.openInputChannelPair("AXE");
+                pair[1].copyTo(input);
+                pair[1].dispose();
+            }
+            state.set(insets());
+            scale[0] = 1f;
+            return WindowManagerGlobal.ADD_OKAY | WindowManagerGlobal.ADD_FLAG_IN_TOUCH_MODE
+                    | WindowManagerGlobal.ADD_FLAG_APP_VISIBLE | WindowManagerGlobal.ADD_FLAG_USE_BLAST;
+        }
+        int addToDisplayWithoutInputChannel(IWindow c, WindowManager.LayoutParams a, int visibility, int display,
+                InsetsState state, Rect attached, float[] scale) {
+            return addToDisplayAsUser(c, a, visibility, display, 0, 0, null, state, null, attached, scale);
+        }
+        int relayout(IWindow c, WindowManager.LayoutParams a, int width, int height, int visibility, int flags, int seq,
+                int sync, ClientWindowFrames frames, MergedConfiguration config, SurfaceControl out, InsetsState state,
+                InsetsSourceControl.Array controls, Bundle bundle) {
+            Win w = find(c);
+            if (w == null) throw new IllegalArgumentException("window is not attached");
+            int result = 0;
+            synchronized (Windows.class) {
+                if (a != null) w.attrs.copyFrom(a);
+                w.width = width;
+                w.height = height;
+                w.visibility = visibility;
+                int oldWidth = w.frame.width(), oldHeight = w.frame.height();
+                place(w, frames);
+                if (visibility == View.VISIBLE) {
+                    if (!w.shown) result |= WindowManagerGlobal.RELAYOUT_RES_FIRST_TIME;
+                    w.shown = true;
+                    Point size = new Point();
+                    WindowLayout.computeSurfaceSize(w.attrs, new Rect(0, 0, Main.width, Main.height), width, height,
+                            w.frame, false, size);
+                    if (w.surface == null || oldWidth != w.frame.width() || oldHeight != w.frame.height()) {
+                        if (w.surface != null) drop(w.surface);
+                        w.surface = new SurfaceControl.Builder(session).setName(String.valueOf(w.attrs.getTitle()))
+                                .setBLASTLayer().setParent(root).setFormat(w.attrs.format)
+                                .setBufferSize(size.x, size.y).setCallsite("AXE").build();
+                        result |= WindowManagerGlobal.RELAYOUT_RES_SURFACE_CHANGED;
+                    }
+                    out.copyFrom(w.surface, "AXE");
+                } else {
+                    w.shown = false;
+                    if (w.surface != null) drop(w.surface);
+                    w.surface = null;
+                    out.release();
+                }
+            }
+            config.setConfiguration(Display.configuration(), new Configuration());
+            state.set(insets());
+            refresh();
+            return result;
+        }
+        void relayoutAsync(IWindow c, WindowManager.LayoutParams a, int width, int height, int visibility, int flags,
+                int seq, int sync) {
+            Win w = find(c);
+            if (w == null) return;
+            synchronized (Windows.class) {
+                if (a != null) w.attrs.copyFrom(a);
+                w.width = width;
+                w.height = height;
+                w.visibility = visibility;
+                place(w, new ClientWindowFrames());
+            }
+            refresh();
+        }
+        void finishDrawing(IWindow c, SurfaceControl.Transaction t, int seq) { if (t != null) t.apply(); }
+        void remove(IWindow c) {
+            Win w = find(c);
+            if (w == null) return;
+            synchronized (Windows.class) {
+                windows.remove(w);
+                if (w.surface != null) drop(w.surface);
+                if (w.dim != null) drop(w.dim);
+                w.surface = null;
+                if (focused == w) focused = null;
+            }
+            refresh();
+        }
+        boolean cancelDraw(IWindow c) { return false; }
+        boolean outOfMemory(IWindow c) { return false; }
+        IWindowId getWindowId(IBinder b) { return null; }
+        boolean performHapticFeedback(int effect, boolean always) { return false; }
+    }
+
+    private static void drop(SurfaceControl s) {
+        try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.remove(s).apply(); }
+    }
+
+    static final class Manager {
+        private final IWindowSession local = Services.local(IWindowSession.class);
+        IWindowSession openSession(IWindowSessionCallback c) { return local; }
+        boolean useBLAST() { return true; }
+        boolean isInTouchMode(int display) { return true; }
+        boolean hasNavigationBar(int display) { return false; }
+        boolean getWindowInsets(int display, IBinder token, InsetsState out) { out.set(insets()); return false; }
+        Configuration attachWindowContextToDisplayArea(IBinder t, int type, int display, Bundle o) { return Display.configuration(); }
+        Configuration attachToDisplayContent(IBinder t, int display) { return Display.configuration(); }
+        void getInitialDisplaySize(int d, Point p) { p.set(Main.width, Main.height); }
+        void getBaseDisplaySize(int d, Point p) { p.set(Main.width, Main.height); }
+        int getInitialDisplayDensity(int d) { return Main.density; }
+        int getBaseDisplayDensity(int d) { return Main.density; }
+        float getAnimationScale(int which) { return 1f; }
+        float[] getAnimationScales() { return new float[] {1f, 1f, 1f}; }
+        float getCurrentAnimatorScale() { return 1f; }
+    }
+    private Windows() {}
+}
