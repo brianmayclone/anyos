@@ -91,16 +91,36 @@ pub fn draw_interactive(
     mut palette: Palette,
     focus: bool,
 ) {
-    if focus {
-        let ring = if palette.fill == palette.focus_ring {
-            contrast_text(palette.fill)
-        } else {
-            palette.focus_ring
-        };
-        palette.border = ring;
+    // On an accent button the ring lies inside the edge. A light ring at the
+    // edge itself would disappear on a light window.
+    let inside = focus && palette.fill == palette.focus_ring;
+    if focus && !inside {
+        palette.border = palette.focus_ring;
     }
-    let thickness = if focus { 2 } else { 1 };
+    let thickness = if focus && !inside { 2 } else { 1 };
     surface_layers(s, x, y, w, h, r, palette, crate::theme::scale(thickness));
+    let gap = crate::theme::scale(2);
+    if inside && w > 4 * gap && h > 4 * gap {
+        let ring = contrast_text(palette.fill);
+        for step in 0..crate::theme::scale(1) {
+            let d = gap + step;
+            crate::draw::draw_rounded_border(
+                s, x + d as i32, y + d as i32, w - 2 * d, h - 2 * d, r.saturating_sub(d), ring,
+            );
+        }
+    }
+}
+
+/// The hint in an empty field ends with an ellipsis if it does not fit.
+pub fn draw_placeholder(s: &Surface, x: i32, y: i32, color: u32, text: &[u8], size: u16, width: u32) {
+    let measure = |t: &str| crate::draw::measure_text_ex(t.as_bytes(), 0, size).0;
+    if let Ok(line) = core::str::from_utf8(text) {
+        if measure(line) > width + 2 {
+            let short = crate::dialogs::layout::shorten(line, width, measure);
+            return crate::draw::draw_text_sized(s, x, y, color, short.as_bytes(), size);
+        }
+    }
+    crate::draw::draw_text_sized(s, x, y, color, text, size);
 }
 
 /// Draw the cue in the same clipped coordinates as the rendered glyph.

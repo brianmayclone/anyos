@@ -186,13 +186,14 @@ impl Control for SearchField {
         let text_y = crate::draw::caption_y(y, h, 0, font_size);
 
         if self.text_base.text.is_empty() {
-            crate::draw::draw_text_sized(
+            crate::controls::chrome::draw_placeholder(
                 &clipped,
                 x + text_left,
                 text_y,
                 tc.text_secondary,
                 &self.placeholder,
                 font_size,
+                area_w,
             );
         } else {
             // Selection highlight.

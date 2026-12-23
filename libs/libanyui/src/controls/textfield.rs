@@ -496,13 +496,14 @@ impl Control for TextField {
             return;
         }
         if self.text_base.text.is_empty() && !self.placeholder.is_empty() {
-            crate::draw::draw_text_sized(
+            crate::controls::chrome::draw_placeholder(
                 &clipped,
                 x + text_left,
                 text_y,
                 if b.style.inactive_text != 0 { b.style.inactive_text } else { tc.text_secondary },
                 &self.placeholder,
                 font_size,
+                area_w,
             );
         } else {
             let display = self.display_text();
