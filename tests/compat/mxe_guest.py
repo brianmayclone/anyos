@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Run macOS programs on anyOS through the MXE host.
+
+The interface test comes from tests/mxe. Real programs are optional and
+supplied locally: --program NAME=FILE copies a Mach-O file into the guest.
+"""
+from pathlib import Path
+import re
+import subprocess
+
+from common_base import DISK, ROOT, overlay
+from linux_gui import boot, parser
+from overlay_files import inject_esp_kernel
+from run import check
+
+GUEST = "/System/var/lxe/rootfs/opt/mxe"
+
+# Shell commands for programs that --program may supply, and their output.
+WORK = {
+    "jq": [("mac jq -M -c -n '[3,1,2]|sort|map(.*2)'", "[2,4,6]"),
+           ("echo '{\"a\":\"x\"}' | mac jq -r .a", "x"),
+           ("mac jq -M -n '1700000000|todate'", '"2023-11-14T22:13:20Z"')],
+    "rg": [("mac rg -c '^root:' /etc/passwd", "1"),
+           ("mac rg -l --sort path 'root:x:0' /etc | tail -1", "/etc/passwd")],
+    "fd": [("mac fd -uu --color never '^passwd$' /etc | sort | tail -1", "/etc/passwd"),
+           ("mac fd -uu '^passwd$' /etc -x basename | sort -u", "passwd")],
+    "bat": [("mac bat -pp /etc/passwd | cut -d: -f1-6 | head -1", "root:x:0:0:root:/root")],
+    "gh": [("mac gh --version | cut -c1-10 | head -1", "gh version")],
+}
+HEADER = """cd /opt/mxe
+mac() { name=$1; shift; timeout 25 bin/mxe-host --argv0 "$name" "/opt/mxe/$name" "$@"; }
+"""
+
+
+def main():
+    cli = parser()
+    cli.add_argument("--host", type=Path, required=True, help="mxe-host executable")
+    cli.add_argument("--tests", type=Path, required=True, help="output directory of tests/mxe/build.sh")
+    cli.add_argument("--base", type=Path, default=ROOT / "current", help="published LXE baseline")
+    cli.add_argument("--program", action="append", default=[], metavar="NAME=FILE")
+    args = cli.parse_args()
+    programs = dict(item.split("=", 1) for item in args.program)
+    check(set(programs) <= set(WORK), f"known programs are {', '.join(WORK)}")
+    base = args.base.resolve(strict=True)
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True)
+    disk = args.output / "test.qcow2"
+    files = [(args.host.resolve(strict=True), f"{GUEST}/bin/mxe-host")]
+    files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("abi-chained", "abi-opcodes")]
+    files += [(Path(path).resolve(strict=True), f"{GUEST}/{name}") for name, path in programs.items()]
+    checks = [(f"mac {name} | grep -i -e checks -e fail", "141 checks, 0 failures") for name in ("abi-chained", "abi-opcodes")]
+    checks += [item for name in programs for item in WORK[name]]
+    # One script in the guest: typed commands are slow and lose quotes.
+    script = args.output / "run.sh"
+    script.write_text(HEADER + "".join(
+        f"echo MXE-BEGIN {n}; {{ {command}; }} 2>&1; echo MXE-END {n}\n" for n, (command, _) in enumerate(checks))
+        + "echo MXE-DONE\n")
+    files.append((script, f"{GUEST}/run.sh"))
+    overlay(base, disk, files)
+    if args.kernel:
+        flat = args.output / "kernel.bin"
+        subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
+        inject_esp_kernel(base / DISK, disk, flat)
+    failures = []
+    with boot(args, disk, fresh=True) as guest:
+        out = guest.command("lxe run /bin/sh /opt/mxe/run.sh", 240).decode(errors="replace")
+    check("MXE-DONE" in out, f"the guest script did not finish, see {guest.log}")
+    for n, (command, wanted) in enumerate(checks):
+        text = out.partition(f"MXE-BEGIN {n}\n")[2].partition(f"MXE-END {n}\n")[0]
+        # Kernel messages share the serial port and start with a time stamp.
+        lines = [line.strip() for line in text.splitlines() if not re.match(r"\s*(\[(\d+\] |cursor-hb)|GPU-|MGMT-)", line)]
+        good = wanted in lines
+        print("PASS" if good else "FAIL", command, "" if good else lines[-6:], flush=True)
+        if not good:
+            failures.append(command)
+    check(not failures, f"failed: {', '.join(failures)}")
+
+
+if __name__ == "__main__":
+    main()

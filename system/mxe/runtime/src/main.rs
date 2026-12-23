@@ -33,6 +33,15 @@ pub fn fail(message: std::fmt::Arguments) -> ! {
 
 #[no_mangle]
 unsafe extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
+    let top = sys::pthread::map_main_stack();
+    std::arch::asm!(
+        "mov rsp, {top}", "xor ebp, ebp", "call {start}", "ud2",
+        top = in(reg) top, start = sym start,
+        in("rdi") argc as usize, in("rsi") argv, options(noreturn)
+    )
+}
+
+unsafe extern "C" fn start(argc: c_int, argv: *const *const c_char) -> ! {
     DEBUG.store(std::env::var_os("MXE_DEBUG").is_some(), Relaxed);
     let mut args: Vec<&CStr> = (1..argc as usize).map(|i| CStr::from_ptr(*argv.add(i))).collect();
     let mut argv0 = None;

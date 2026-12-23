@@ -8,7 +8,7 @@ use super::errno;
 use std::arch::asm;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void, CStr};
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::Mutex;
 
 const SLOTS: usize = 768;
@@ -48,6 +48,9 @@ unsafe fn enter(t: *mut Thread) {
         crate::fail(format_args!("this kernel does not provide a second thread pointer"));
     }
     (*t).native = libc::pthread_self();
+}
+
+unsafe fn find_stack(t: *mut Thread) {
     let mut attr = std::mem::zeroed();
     let (mut base, mut size) = (std::ptr::null_mut(), 0);
     if libc::pthread_getattr_np((*t).native, &mut attr) == 0 {
@@ -57,16 +60,33 @@ unsafe fn enter(t: *mut Thread) {
     (*t).stack = (base as usize, size);
 }
 
+const MAIN_STACK: usize = 8 << 20;
+static MAIN_BASE: AtomicUsize = AtomicUsize::new(0);
+
+/// The program gets a main stack of fixed size, as on macOS. Runtimes put
+/// their own guard page at its end, which a growing stack does not allow.
+pub unsafe fn map_main_stack() -> usize {
+    const GUARD: usize = 64 << 10;
+    let base = libc::mmap(
+        std::ptr::null_mut(),
+        GUARD + MAIN_STACK,
+        libc::PROT_READ | libc::PROT_WRITE,
+        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
+        -1,
+        0,
+    );
+    if base == libc::MAP_FAILED || libc::mprotect(base, GUARD, libc::PROT_NONE) != 0 {
+        crate::fail(format_args!("no memory for the main stack"));
+    }
+    MAIN_BASE.store(base as usize + GUARD, Release);
+    base as usize + GUARD + MAIN_STACK
+}
+
 pub fn init_main() {
     unsafe {
         let t = new_thread();
         enter(t);
-        // The main stack grows on demand. Report its limit, not its present size.
-        let mut limit = std::mem::zeroed::<libc::rlimit>();
-        libc::getrlimit(libc::RLIMIT_STACK, &mut limit);
-        let size = (limit.rlim_cur as usize).clamp(1 << 20, 8 << 20);
-        let top = (*t).stack.0 + (*t).stack.1;
-        (*t).stack = (top - size, size);
+        (*t).stack = (MAIN_BASE.load(Acquire), MAIN_STACK);
         MAIN.store(t as u64, Release);
     }
 }
@@ -124,6 +144,7 @@ extern "C" fn run(t: *mut c_void) -> *mut c_void {
     unsafe {
         let t = t as *mut Thread;
         enter(t);
+        find_stack(t);
         let result = (*t).start.unwrap()((*t).argument);
         finish_thread();
         result
