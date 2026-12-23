@@ -410,7 +410,8 @@ int WIN(IsWindow, 4) IsWindow(uintptr_t h) {
     int valid = h && raw_owner(h) != 0;
     leave();
     PeerInfo peer;
-    return valid || peer_info(h, &peer);
+    int wxe_is_departing(uintptr_t);
+    return valid || (h && wxe_is_departing(h)) || peer_info(h, &peer);
 }
 
 // Process awareness is independent of per-thread overrides.
@@ -571,7 +572,8 @@ static uintptr_t caption_button(uintptr_t h, int down, uintptr_t hit, uintptr_t 
 int WIN(GetSystemMetrics, 4) GetSystemMetrics(int);
 static void client_frame(uintptr_t h, u32 serial, u32 style) {
     // Resizable, captioned, non-popup root. The proposed outer rectangle
-    // becomes the entire client only when the class leaves it unchanged.
+    // becomes the entire client only when the class leaves it unchanged. The
+    // result just tells how to redraw (WVR_*), WPF asks for all of it.
     if ((style & 0xc0c40000u) != 0x00c40000u) return;
     struct { uintptr_t h, after; int x, y, width, height; u32 flags; } pos = {.h = h};
     struct { int r[3][4]; void *pos; } params = {.pos = &pos};
@@ -583,7 +585,7 @@ static void client_frame(uintptr_t h, u32 serial, u32 style) {
     pos.height = (u32)r[3] - r[1];
     __builtin_memcpy(params.r[1], r, sizeof params.r[0]);
     __builtin_memcpy(params.r[2], r, sizeof params.r[0]);
-    uintptr_t result = call_bound(h, serial, 0x83, 1, (uintptr_t)&params);
+    call_bound(h, serial, 0x83, 1, (uintptr_t)&params);
     uint64_t inset = (u16)((u32)r[0] - pos.x) | (uint64_t)(u16)((u32)r[1] - pos.y) << 16 |
         (uint64_t)(u16)((u32)pos.x + pos.width - r[2]) << 32 |
         (uint64_t)(u16)((u32)pos.y + pos.height - r[3]) << 48;
@@ -593,7 +595,7 @@ static void client_frame(uintptr_t h, u32 serial, u32 style) {
     uint64_t border = (u16)(GetSystemMetrics(33) + GetSystemMetrics(92));
     if (IsZoomed(h) && border && inset == border * 0x0001000100010001u)
         inset = (border + (u16)GetSystemMetrics(4)) << 16;
-    if (WxeClientFrame(h, !result && !inset, inset, style)) {
+    if (WxeClientFrame(h, !inset, inset, style)) {
         enter();
         Window64 *b = binding(h);
         if (b && b->serial == serial) b->caption = (u16)(inset >> 16);

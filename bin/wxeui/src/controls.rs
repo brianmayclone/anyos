@@ -461,12 +461,8 @@ impl Controls {
         let pos = |v: u32| dpi::logical_edge((v as i32).clamp(-4096, 4096), scale);
         let size = |v: u32| dpi::logical_size(v.min(4096), scale).max(u32::from(v != 0));
         if op == WINDOW_REGION && target == self.parent && a <= 3 {
-            // Decorated windows also have compositor-owned title pixels that
-            // cannot be clipped by the client. Never claim a partial change.
-            let style = surface.window_style.load(Ordering::Acquire);
-            if style & 0x80000000 == 0 || style & 0x00c00000 == 0x00c00000 {
-                return None;
-            }
+            // The kernel has refused regions that cut a native title bar and
+            // passes client coordinates.
             let rect = (a & 1 != 0).then_some([b as i32, c as i32, d as i32, e as i32]);
             if !win.set_clip(rect, scale) {
                 return None;

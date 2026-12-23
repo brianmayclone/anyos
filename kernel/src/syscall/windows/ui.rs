@@ -780,7 +780,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             } else {
                 [b as u32, (b >> 32) as u32, c as u32, (c >> 32) as u32]
             };
-            let [l, t, r, bottom] = edges;
+            let [l, t, r, bottom] = if a & 1 != 0 { s.clip_region(surface, edges)? } else { edges };
             let result = send(nr, &[a as u32 & 3, l, t, r, bottom], "")?;
             if result != 0 {
                 state(current_process_pd()?, s.shm, |w| w.region = (a & 1 != 0).then_some(edges))?;
@@ -1350,6 +1350,19 @@ impl Frame {
     fn client(self, width: u32, height: u32) -> (u32, u32) {
         (width.saturating_sub(2 * self.side), height.saturating_sub(self.top + self.bottom))
     }
+
+    /// Whether a window region contains the whole title bar.
+    fn keeps_caption(self, client_width: u32, region: [u32; 4]) -> bool {
+        let [l, t, r, b] = region.map(|v| i64::from(v as i32));
+        self.top != 0 && l <= 0 && t <= 0 && b >= i64::from(self.top)
+            && r >= i64::from(client_width) + 2 * i64::from(self.side)
+    }
+
+    /// Edges are signed and may lie outside the window.
+    fn to_client(self, [l, t, r, b]: [u32; 4]) -> [u32; 4] {
+        let shift = |v: u32, by: u32| (v as i32).saturating_sub(by as i32) as u32;
+        [shift(l, self.side), shift(t, self.top), shift(r, self.side), shift(b, self.top)]
+    }
 }
 
 impl WindowState {
@@ -1371,6 +1384,20 @@ impl WindowState {
         let y = ((pos >> 32) as u32).wrapping_add(self.frame.top);
         let base = peers::client_origin(self.container());
         x.wrapping_add(base.0 as u32) as u64 | ((y.wrapping_add(base.1 as u32) as u64) << 32)
+    }
+
+    /// Convert a window region, whose origin is the corner of the frame, to
+    /// client coordinates. The compositor paints a native title bar, which
+    /// cannot be cut. A region that leaves it whole is still valid: programs
+    /// with their own caption set one before they give up the native frame.
+    fn clip_region(&self, surface: &Surface, edges: [u32; 4]) -> Option<[u32; 4]> {
+        let native = surface.client_frame.load(Ordering::Acquire) <= 1
+            && !borderless_window(surface.window_style.load(Ordering::Acquire),
+                                  surface.window_ex_style.load(Ordering::Acquire));
+        if native && !self.frame.keeps_caption(self.width, edges) {
+            return None;
+        }
+        Some(self.frame.to_client(edges))
     }
 
     /// Window of another process that contains this one.
@@ -2764,7 +2791,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                     && left < target.frame.side && bottom < target.frame.bottom;
                 let custom = (regs.rdx != 0 || caption)
                     && surface_size(width, height).is_some_and(|size| size <= target.capacity);
-                return desktop(pd, |d| {
+                let done = desktop(pd, |d| {
                     let Some(w) = d.windows.iter_mut().find(|w| w.shm == target.shm) else { return 0 };
                     let value = if custom { width | (height << 16) } else { 0 };
                     if custom && caption && w.creation[6] & 0x80000 != 0 {
@@ -2778,6 +2805,11 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                     }
                     custom as u64
                 }).unwrap_or(0);
+                // Client and window coordinates are the same from now on.
+                if let (1, Some([l, t, r, b])) = (done, target.region) {
+                    let _ = request(surface, target.shm, WINDOW_REGION, &[1, l, t, r, b], "");
+                }
+                return done;
             }
             SHOW => {
                 let mode = regs.rdx as u32;

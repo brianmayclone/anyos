@@ -92,6 +92,9 @@ static int key_text(int l, void *out, int cap, int wide) {
 int WIN(GetKeyNameTextW, 12) GetKeyNameTextW(int l, u16 *out, int cap) { return key_text(l, out, cap, 1); }
 int WIN(GetKeyNameTextA, 12) GetKeyNameTextA(int l, char *out, int cap) { return key_text(l, out, cap, 0); }
 
-// The key state follows the native keyboard, not each queued message.
+// Keys follow the native keyboard, not each queued message. Mouse buttons do.
 short __stdcall GetAsyncKeyState(int);
-short WIN(GetKeyState, 4) GetKeyState(int vk) { return (short)(GetAsyncKeyState(vk) & 0x8000); }
+short WIN(GetKeyState, 4) GetKeyState(int vk) {
+    int down = vk > 0 && vk != 3 && vk < 7 ? queue_button(vk) : -1;
+    return down < 0 ? (short)(GetAsyncKeyState(vk) & 0x8000) : (short)(down << 15);
+}

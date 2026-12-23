@@ -453,9 +453,11 @@ u32 WIN(GetDesktopWindow, 0) GetDesktopWindow(void) { return 1; }
 int WIN(IsWindowVisible, 4) IsWindowVisible(u32 hwnd) {
     return hwnd == GetDesktopWindow() || (hwnd && wxe_call(0x130, hwnd, 0, 0, 0));
 }
+int __stdcall WxeClientRect(u32, int *);
+int __stdcall WxeWindowRect(u32, int *);
 static int window_rect(u32 service, u32 hwnd, int *rect) {
     if (hwnd != GetDesktopWindow())
-        return wxe_call(service, hwnd, U(rect), 0, 0);
+        return service == 0x11d ? WxeClientRect(hwnd, rect) : WxeWindowRect(hwnd, rect);
     if (!rect) {
         SetLastError(87);
         return 0;
@@ -928,6 +930,8 @@ int WIN(SendDlgItemMessageA, 20) SendDlgItemMessageA(u32 hwnd, int id, u32 msg, 
     return child ? SendMessageA(child, msg, w, l) : 0;
 }
 
+void wxe_depart(uintptr_t);
+void wxe_departed(uintptr_t);
 int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
     if (!hwnd) { SetLastError(1400); return 0; }
     Session *s = dialog_for(hwnd);
@@ -940,6 +944,7 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
         return 0;
     if (active == &modeless && modeless.owner == hwnd && !modeless.done)
         close_session(&modeless);
+    wxe_depart(hwnd);
     u32 result = wxe_call(0x119, hwnd, 0, 0, 0);
     if (result > 65535) {
         DialogProc proc = window_proc(hwnd);
@@ -949,6 +954,7 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
         if (proc)
             proc(hwnd, 0x82, 0, 0);
     }
+    wxe_departed(hwnd);
     if (result)
         unbind_window(hwnd);
     return result != 0;

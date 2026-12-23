@@ -632,6 +632,8 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *plac
 }
 // The native thunk detaches the surface before dispatching WM_DESTROY.
 // Preserve the final placement until WM_NCDESTROY releases this binding.
+void wxe_depart(uintptr_t);
+void wxe_departed(uintptr_t);
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -644,7 +646,9 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
         if (b->serial == serial) b->destroying = last;
         leave();
     }
+    if (serial) wxe_depart(h);
     int ok = WxeDestroyWindow(h);
+    if (serial) wxe_departed(h);
     if (ok) wxe_gdi_destroy(h);
     enter();
     if (serial && b->serial == serial) b->destroying.length = 0;

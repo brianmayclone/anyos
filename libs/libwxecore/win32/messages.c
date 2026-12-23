@@ -30,6 +30,11 @@ static u32 last_input_ticks;
 static u32 last_message_time[THREADS], last_device[THREADS];
 static u32 last_position[THREADS], native_position[THREADS];
 static unsigned queue_slot(u32 tid);
+// Mouse buttons as of the last mouse message that a thread removed, in the
+// MK_ layout of its wParam. BUTTONS_KNOWN is set by the first one.
+enum { BUTTONS_KNOWN = 0x10000 };
+static u32 queue_buttons[THREADS];
+static int queue_button(int vk);
 #ifdef _M_X64
 static unsigned char queue_keys[THREADS][256];
 #endif
@@ -168,6 +173,7 @@ static int ensure_queue(void) {
         threads[free_slot] = tid;
         last_message_time[free_slot] = last_device[free_slot] = 0;
         last_position[free_slot] = native_position[free_slot] = 0;
+        queue_buttons[free_slot] = 0;
 #ifdef _M_X64
         __builtin_memset(queue_keys[free_slot], 0, 256);
 #endif
@@ -176,11 +182,13 @@ static int ensure_queue(void) {
     return free_slot >= 0 ? 1 : fail(8);
 }
 #ifdef _M_IX86
+int __stdcall WxeClientToScreen(u32, void *);
+int __stdcall WxeScreenToClient(u32, void *);
 int WIN(ClientToScreen, 8) ClientToScreen(u32 h, void *point) {
-    return wxe_call(0x165, h, U(point), 0, 0);
+    return WxeClientToScreen(h, point);
 }
 int WIN(ScreenToClient, 8) ScreenToClient(u32 h, void *point) {
-    return wxe_call(0x13d, h, U(point), 0, 0);
+    return WxeScreenToClient(h, point);
 }
 static Owner *find_window(u32 h) {
     for (unsigned i = 0; h && i < WINDOWS; ++i)
@@ -2110,6 +2118,25 @@ int WIN(GetInputState, 0) GetInputState(void) {
     return queue_status(1 | 4, 0) != 0; // QS_KEY | QS_MOUSEBUTTON
 }
 
+static u32 buttons_after(u32 msg, u32 w, u32 before) {
+    if (msg >= 0x200 && msg <= 0x20e) return (w & 0x73) | BUTTONS_KNOWN;
+    static const u32 buttons[] = {1, 2, 0x10};
+    // WM_NCLBUTTONDOWN to WM_NCMBUTTONDBLCLK: down, up, double click.
+    if (msg < 0xa1 || msg > 0xa9) return before;
+    u32 bit = buttons[(msg - 0xa1) / 3];
+    return ((msg - 0xa1) % 3 == 1 ? before & ~bit : before | bit) | BUTTONS_KNOWN;
+}
+// A program that handles a press late must still see the button down, even if
+// the user has released it since. Returns -1 before the first mouse message.
+static int queue_button(int vk) {
+    static const unsigned char mask[] = {0, 1, 2, 0, 0x10, 0x20, 0x40};
+    enter();
+    unsigned slot = queue_slot(me());
+    u32 state = slot < THREADS ? queue_buttons[slot] : 0;
+    leave();
+    return state ? (state & mask[vk]) != 0 : -1;
+}
+
 // COM modal waits can leave input for the outer attached queue while
 // reaching a posted command behind it. Ordinary peeks always pass zero.
 static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 mask,
@@ -2182,6 +2209,11 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
                     }
             }
 #endif
+            if (m->category == 2 || m->category == 4) {
+                for (unsigned j = 0; j < THREADS; ++j)
+                    if (threads[j] && shared_input(tid, threads[j]))
+                        queue_buttons[j] = buttons_after(out->msg, (u32)out->w, queue_buttons[j]);
+            }
             for (int j = 0; j < THREADS; ++j)
                 if (threads[j] == tid) {
                     last_message_time[j] = out->ticks;

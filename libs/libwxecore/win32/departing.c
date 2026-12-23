@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT
+// WM_DESTROY and WM_NCDESTROY arrive while a window still exists for its
+// program. The native surface is already gone then, so the last geometry is
+// kept until DestroyWindow returns.
+#include "dispatcher.h"
+typedef uintptr_t Window;
+typedef struct {
+    Window h;
+    int client[4], frame[4], origin[2];
+} Departing;
+enum { DEPARTING = 64 };
+static Departing departing[DEPARTING];
+static volatile int guard;
+static void lock(void) {
+    while (__atomic_exchange_n(&guard, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause();
+}
+static void unlock(void) { __atomic_store_n(&guard, 0, __ATOMIC_RELEASE); }
+
+#ifdef _M_IX86
+#define API(name, bytes) WIN(name, bytes) name
+static int client_rect(Window h, void *r) { return wxe_call(0x11d, h, U(r), 0, 0); }
+static int window_rect(Window h, void *r) { return wxe_call(0x11e, h, U(r), 0, 0); }
+static int to_screen(Window h, void *p) { return wxe_call(0x165, h, U(p), 0, 0); }
+static int to_client(Window h, void *p) { return wxe_call(0x13d, h, U(p), 0, 0); }
+#else
+#define API(name, bytes) __declspec(dllexport) name
+DISPATCH_IMPORT int WxeNativeClientRect(Window, void *);
+DISPATCH_IMPORT int WxeNativeWindowRect(Window, void *);
+DISPATCH_IMPORT int WxeNativeClientToScreen(Window, void *);
+DISPATCH_IMPORT int WxeNativeScreenToClient(Window, void *);
+#define client_rect WxeNativeClientRect
+#define window_rect WxeNativeWindowRect
+#define to_screen WxeNativeClientToScreen
+#define to_client WxeNativeScreenToClient
+#endif
+
+void wxe_depart(Window h) {
+    Departing d = {h, {0}, {0}, {0}};
+    if (!h || !window_rect(h, d.frame) || !client_rect(h, d.client) || !to_screen(h, d.origin)) return;
+    lock();
+    Departing *slot = NULL;
+    for (unsigned i = 0; i < DEPARTING; ++i) {
+        if (departing[i].h == h) { slot = &departing[i]; break; }
+        if (!departing[i].h && !slot) slot = &departing[i];
+    }
+    if (slot) *slot = d;
+    unlock();
+}
+void wxe_departed(Window h) {
+    lock();
+    for (unsigned i = 0; h && i < DEPARTING; ++i)
+        if (departing[i].h == h) departing[i].h = 0;
+    unlock();
+}
+static int find(Window h, Departing *d) {
+    int found = 0;
+    lock();
+    for (unsigned i = 0; h && i < DEPARTING && !found; ++i)
+        if (departing[i].h == h) { *d = departing[i]; found = 1; }
+    unlock();
+    return found;
+}
+
+int API(WxeClientRect, 8)(Window h, int *r) {
+    Departing d;
+    if (client_rect(h, r)) return 1;
+    if (!r || !find(h, &d)) return 0;
+    __builtin_memcpy(r, d.client, 16);
+    return 1;
+}
+int API(WxeWindowRect, 8)(Window h, int *r) {
+    Departing d;
+    if (window_rect(h, r)) return 1;
+    if (!r || !find(h, &d)) return 0;
+    __builtin_memcpy(r, d.frame, 16);
+    return 1;
+}
+int API(WxeClientToScreen, 8)(Window h, int *p) {
+    Departing d;
+    if (to_screen(h, p)) return 1;
+    if (!p || !find(h, &d)) return 0;
+    p[0] += d.origin[0];
+    p[1] += d.origin[1];
+    return 1;
+}
+int API(WxeScreenToClient, 8)(Window h, int *p) {
+    Departing d;
+    if (to_client(h, p)) return 1;
+    if (!p || !find(h, &d)) return 0;
+    p[0] -= d.origin[0];
+    p[1] -= d.origin[1];
+    return 1;
+}
+
+int wxe_is_departing(Window h) {
+    Departing d;
+    return find(h, &d);
+}
