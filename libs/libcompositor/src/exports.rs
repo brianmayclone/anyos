@@ -34,6 +34,7 @@ const CMD_REQUEST_FULLSCREEN: u32 = 0x1031;
 const CMD_EXIT_FULLSCREEN: u32 = 0x1032;
 const CMD_SET_MENUBAR_VISIBLE: u32 = 0x1036;
 const RESP_WINDOW_CREATED: u32 = 0x2001;
+const CREATE_WINDOW_TIMEOUT_MS: u32 = 30_000;
 const RESP_VRAM_WINDOW_CREATED: u32 = 0x2004;
 const RESP_VRAM_WINDOW_FAILED: u32 = 0x2005;
 const RESP_WINDOW_POS: u32 = 0x2006;
@@ -469,9 +470,11 @@ extern "C" fn export_create_window(
 
     // Poll for RESP_WINDOW_CREATED — drain ALL queued events per iteration
     // to avoid stalling behind mouse/keyboard events for other windows.
-    // 400 × 5ms = 2 seconds timeout (verbose mode can delay compositor responses)
+    // The desktop can stand still for seconds while a session starts on a slow
+    // disk. A program that gives up then keeps running without its window.
     let mut response = [0u32; 5];
-    for _ in 0..400 {
+    let start = syscall::uptime_ms();
+    while syscall::uptime_ms().wrapping_sub(start) < CREATE_WINDOW_TIMEOUT_MS {
         // Drain entire queue looking for our response
         while poll_response(sub_id, &mut response) {
             if response[0] == RESP_WINDOW_CREATED && response[3] == tid {
