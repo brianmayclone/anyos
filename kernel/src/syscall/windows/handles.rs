@@ -583,6 +583,10 @@ pub(super) fn object_info(handle: u64, op: u64) -> u64 {
         (0 | 1, _, Some(Object::Thread { tid, access, .. })) if access & THREAD_QUERY != 0 =>
             if op == 0 { Ok(tid) } else { own().ok_or(6) },
         (0 | 1, _, Some(Object::Thread { .. })) => Err(5),
+        // The thread that a user APC can be queued to.
+        (7, NT_CURRENT_THREAD, _) => Ok(crate::task::scheduler::current_tid()),
+        (7, _, Some(Object::Thread { access, .. })) if access & 0x10 == 0 => Err(5), // THREAD_SET_CONTEXT
+        (7, _, Some(Object::Thread { tid, .. })) => if crate::task::scheduler::thread_exists(tid) { Ok(tid) } else { Err(31) },
         (2, NT_CURRENT_PROCESS, _) => count_handles(None),
         (2, _, Some(Object::Process { access, status, .. })) if access & (QUERY | LIMITED_QUERY) != 0 =>
             count_handles(Some(&status)),

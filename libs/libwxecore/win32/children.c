@@ -770,6 +770,12 @@ static u32 thread_info(uintptr_t h, u32 op) {
 }
 u32 WIN(GetThreadId, 4) GetThreadId(uintptr_t h) { return thread_info(h, 0); }
 u32 WIN(GetProcessIdOfThread, 4) GetProcessIdOfThread(uintptr_t h) { return thread_info(h, 1); }
+// The thread of this process that takes user APCs through a handle, or 0.
+u32 wxe_apc_thread(uintptr_t h) {
+    if (!is_child(h)) return WxeObjectInfo(h, 7);
+    if (thread_info(h, 0)) SetLastError(5); // It belongs to another process.
+    return 0;
+}
 int WIN(GetProcessHandleCount, 8) GetProcessHandleCount(uintptr_t h, u32 *out) {
     if (!out) {
         SetLastError(87);

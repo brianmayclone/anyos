@@ -2346,9 +2346,7 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
         fail(87);
         return UINT32_MAX;
     }
-#ifdef _M_IX86
     extern int wxe_run_apcs(void);
-#endif
     if (n && (flags & 1)) {
         fail(50);
         return UINT32_MAX;
@@ -2357,9 +2355,7 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
         return UINT32_MAX;
     u32 start = GetTickCount();
     for (;;) {
-#ifdef _M_IX86
         if ((flags & 2) && wxe_run_apcs()) return 0xc0;
-#endif
         if (n) {
             u32 status = WaitForMultipleObjectsEx(n, handles, 0, 0, flags & 2);
             if (status != 258)

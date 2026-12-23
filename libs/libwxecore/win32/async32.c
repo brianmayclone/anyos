@@ -20,125 +20,13 @@ extern u32 __stdcall WaitForSingleObjectEx(u32, u32, int);
 extern u32 __stdcall WaitForMultipleObjects(u32, const u32 *, int, u32);
 extern u32 __stdcall CreateThread(const u32 *, u32, u32 (__stdcall *)(void *), void *, u32, u32 *);
 
-extern u32 __stdcall GetThreadId(u32);
-extern u32 __stdcall GetProcessIdOfThread(u32);
-extern u32 __stdcall GetCurrentProcessId(void);
 
 static int fail(u32 error) {
     SetLastError(error);
     return 0;
 }
-static u32 lock;
-static void enter(void) {
-    while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE)) Sleep(0);
-}
-static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
-
-// ---- User APCs of this process, in the order of their arrival.
-typedef struct Apc {
-    struct Apc *next;
-    u32 thread;
-    void *proc;
-    u32 args[3];
-    int io;
-} Apc;
-static Apc *first, **last = &first;
-static u32 queued;
-
-static int queue_apc(u32 thread, void *proc, int io, u32 a, u32 b, u32 c) {
-    Apc *apc = HeapAlloc(GetProcessHeap(), 0, sizeof *apc);
-    if (!apc) return fail(8);
-    *apc = (Apc){NULL, thread, proc, {a, b, c}, io};
-    enter();
-    *last = apc;
-    last = &apc->next;
-    __atomic_add_fetch(&queued, 1, __ATOMIC_RELEASE);
-    leave();
-    return 1;
-}
-// Run what is due for the calling thread. Routines run outside the lock and
-// may queue further ones, which belong to the same alertable wait.
-int wxe_run_apcs(void) {
-    int ran = 0;
-    if (!__atomic_load_n(&queued, __ATOMIC_ACQUIRE)) return 0;
-    u32 me = GetCurrentThreadId();
-    for (;;) {
-        enter();
-        Apc **link = &first;
-        while (*link && (*link)->thread != me) link = &(*link)->next;
-        Apc *apc = *link;
-        if (apc) {
-            if (!(*link = apc->next)) last = link;
-            __atomic_sub_fetch(&queued, 1, __ATOMIC_RELEASE);
-        }
-        leave();
-        if (!apc) return ran;
-        Apc copy = *apc;
-        HeapFree(GetProcessHeap(), 0, apc);
-        if (copy.io) ((void (__stdcall *)(u32, u32, u32))copy.proc)(copy.args[0], copy.args[1], copy.args[2]);
-        else ((void (__stdcall *)(u32))copy.proc)(copy.args[0]);
-        ran = 1;
-    }
-}
-// Threads that sleep until a routine arrives, each with its own event.
-typedef struct Sleeper {
-    struct Sleeper *next;
-    u32 thread, event;
-} Sleeper;
-static Sleeper *sleepers;
-
-// Sleep until a routine for this thread is due or the time is over.
-u32 wxe_alertable_sleep(u32 ms) {
-    Sleeper me = {NULL, GetCurrentThreadId(), CreateEventW(NULL, 0, 0, NULL)};
-    if (!me.event) return 0;
-    enter();
-    me.next = sleepers;
-    sleepers = &me;
-    leave();
-    // A routine queued before this point is still found by the first look.
-    int ran = wxe_run_apcs();
-    if (!ran && !WaitForSingleObject(me.event, ms)) ran = wxe_run_apcs();
-    enter();
-    Sleeper **link = &sleepers;
-    while (*link != &me) link = &(*link)->next;
-    *link = me.next;
-    leave();
-    CloseHandle(me.event);
-    return ran ? 0xc0 : 0; // WAIT_IO_COMPLETION
-}
-// The thread runs the routine in its next alertable wait. What a thread has
-// not run when it ends is dropped with it.
-void wxe_drop_apcs(void) {
-    if (!__atomic_load_n(&queued, __ATOMIC_ACQUIRE)) return;
-    u32 me = GetCurrentThreadId();
-    enter();
-    for (Apc **link = &first; *link;) {
-        Apc *apc = *link;
-        if (apc->thread != me) {
-            link = &apc->next;
-            continue;
-        }
-        if (!(*link = apc->next)) last = link;
-        __atomic_sub_fetch(&queued, 1, __ATOMIC_RELEASE);
-        HeapFree(GetProcessHeap(), 0, apc);
-    }
-    leave();
-}
-u32 WIN(QueueUserAPC, 12) QueueUserAPC(void *proc, u32 thread, u32 data) {
-    if (!proc) return fail(87);
-    u32 id = GetThreadId(thread);
-    if (!id) return 0;
-    if (thread != UINT32_MAX - 1) {
-        if (GetProcessIdOfThread(thread) != GetCurrentProcessId()) return fail(5);
-        if (WaitForSingleObject(thread, 0) != 258) return fail(31); // it has ended
-    }
-    if (!queue_apc(id, proc, 0, data, 0, 0)) return 0;
-    enter();
-    for (Sleeper *s = sleepers; s; s = s->next)
-        if (s->thread == id) SetEvent(s->event);
-    leave();
-    return 1;
-}
+typedef u32 ApcHandle;
+#include "apc.h"
 
 // ---- Overlapped files
 typedef struct {

@@ -30,6 +30,10 @@ u32 WIN(GetThreadId, 4) GetThreadId(u32 thread) {
     return thread == UINT32_MAX - 1 ? GetCurrentThreadId() : wxe_call(0x311, thread, 0, 0, 0);
 }
 u32 WIN(GetProcessIdOfThread, 4) GetProcessIdOfThread(u32 thread) { return wxe_call(0x311, thread, 1, 0, 0); }
+// The thread of this process that takes user APCs through a handle, or 0.
+u32 wxe_apc_thread(u32 thread) {
+    return thread == UINT32_MAX - 1 ? GetCurrentThreadId() : wxe_call(0x311, thread, 7, 0, 0);
+}
 
 // As on i386 Windows the frame of the caller is left out: the stored position
 // is the return address of the function that calls this one.

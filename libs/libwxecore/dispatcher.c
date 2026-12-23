@@ -36,10 +36,11 @@ EXPORT u32 WaitForSingleObject(DispatchHandle h, u32 ms) {
     return dispatch_wait(h, ms);
 }
 
+int wxe_run_apcs(void); // win32/apc.h
+u32 wxe_alertable_sleep(u32 ms);
 EXPORT u32 SleepEx(u32 ms, int alertable) {
-    // WXE has no APC producers yet. Use the same scheduler path as Sleep
-    // and repeat an infinite interval instead of reporting finite expiry.
-    (void)alertable;
+    if (alertable && ms) return wxe_alertable_sleep(ms);
+    if (alertable && wxe_run_apcs()) return 0xc0; // WAIT_IO_COMPLETION
     do {
         Sleep(ms);
     } while (ms == UINT32_MAX);
@@ -47,10 +48,16 @@ EXPORT u32 SleepEx(u32 ms, int alertable) {
 }
 
 EXPORT u32 WaitForSingleObjectEx(DispatchHandle h, u32 ms, int alertable) {
-    // With no APC producers the queue is empty, just as on PE32.
-    // Alertable callers must still observe signalled objects and timeouts.
-    (void)alertable;
-    return WaitForSingleObject(h, ms);
+    // The object wakes the wait at once, a routine within one slice.
+    enum { SLICE = 10 };
+    if (!alertable) return WaitForSingleObject(h, ms);
+    u32 start = GetTickCount();
+    for (;;) {
+        if (wxe_run_apcs()) return 0xc0;
+        u32 spent = GetTickCount() - start, left = ms == UINT32_MAX ? ms : spent < ms ? ms - spent : 0;
+        u32 status = WaitForSingleObject(h, left < SLICE ? left : SLICE);
+        if (status != 258 || left <= SLICE) return status;
+    }
 }
 
 // Wait-any consumes just the first signaled object, in array order.
@@ -62,13 +69,18 @@ EXPORT u32 WaitForMultipleObjectsEx(u32 count, const DispatchHandle *handles,
         SetLastError(87);
         return UINT32_MAX;
     }
-    if (all && count > 1)
+    if (all && count > 1 && !alertable)
         return WxeWaitAll(count, handles, ms);
     if (count == 1)
         return WaitForSingleObjectEx(handles[0], ms, alertable);
     u32 start = GetTickCount();
     for (;;) {
-        for (u32 i = 0; i < count; ++i) {
+        if (alertable && wxe_run_apcs()) return 0xc0;
+        if (all) {
+            u32 status = WxeWaitAll(count, handles, 0);
+            if (status != 258) return status;
+        }
+        for (u32 i = 0; !all && i < count; ++i) {
             u32 status = WaitForSingleObject(handles[i], 0);
             if (status == 0 || status == 0x80)
                 return status + i;
