@@ -1217,10 +1217,15 @@ fn run_linux_process(config: &LxeConfig, label: &str, path: &str, args: &str) ->
         log_error!("{}: wait failed for process {}", label, tid);
         None
     } else {
-        if code != 0 {
-            log_error!("{}: '{}' exited with status {}", label, path, code);
+        let status = crate::exit_status::shell_status(code);
+        match status {
+            0 | crate::exit_status::INTERRUPTED => {}
+            _ if status != code => {
+                log_error!("{}: '{}' was ended by signal {}", label, path, status - 128)
+            }
+            _ => log_error!("{}: '{}' exited with status {}", label, path, code),
         }
-        Some(code)
+        Some(status)
     }
 }
 
