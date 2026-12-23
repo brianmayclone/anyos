@@ -31,6 +31,12 @@ I int DeleteObject(H);
 I int DeleteDC(H);
 #define CHECK(n, x) do { if (!(x)) ExitProcess(n); } while (0)
 enum { WIDE = 320, HIGH = 200 };
+static int sized, moved;
+static H watch(H h, U m, H w, H l) {
+    if (m == 5 && !sized++ && l != (70 | 40 << 16)) sized = 100;
+    if (m == 3) ++moved;
+    return DefWindowProcW(h, m, w, l);
+}
 void mainCRTStartup(void) {
     H self = GetModuleHandleW(0);
     Class cls = {.size = sizeof cls, .proc = DefWindowProcW, .instance = self, .name = L"WxeLayered"};
@@ -38,6 +44,11 @@ void mainCRTStartup(void) {
     H plain = CreateWindowExW(0, cls.name, L"", 0x80000000, 0, 0, 50, 50, 0, 0, self, 0);
     H h = CreateWindowExW(0x80000, cls.name, L"", 0x80000000, 60, 60, 100, 100, 0, 0, self, 0);
     CHECK(1, h && plain);
+    // A window that is created visible has its size before the call returns.
+    cls.proc = watch;
+    cls.name = L"WxeVisible";
+    H seen = RegisterClassExW(&cls) ? CreateWindowExW(0, cls.name, L"", 0x90000000, 20, 40, 70, 40, 0, 0, self, 0) : 0;
+    CHECK(13, seen && sized == 1 && moved == 1 && DestroyWindow(seen));
     int info[11] = {40, WIDE, -HIGH, 1 | 32 << 16};
     U *bits;
     H screen = GetDC(0), dc = CreateCompatibleDC(screen), bitmap = CreateDIBSection(dc, info, 0, (void **)&bits, 0, 0);

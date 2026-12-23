@@ -601,6 +601,7 @@ static void client_frame(uintptr_t h, u32 serial, u32 style) {
     }
 }
 
+static void first_show(uintptr_t h, int created);
 uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -625,6 +626,7 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     if (m == 15)
         draw_buttons(h, serial);
     int cancelled = creating && (u32)result == UINT32_MAX;
+    if (creating && !cancelled) first_show(h, 1);
     if (cancelled || (m == 2 && !WxeWindowOwner(h))) {
         if (cancelled && accepted)
             call_bound(h, serial, 2, 0, 0);
