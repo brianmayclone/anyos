@@ -47,6 +47,12 @@ impl Kind {
         (mask & !self.all() == 0).then_some(mask)
     }
 
+    /// The rights of a copied handle. DuplicateHandle leaves out bits that the
+    /// object type does not know, where opening an object refuses them.
+    pub(super) fn copied(self, requested: u32) -> u32 {
+        self.map(requested) & self.all()
+    }
+
     // Map generic bits before comparing requests, ACEs and per-handle rights.
     fn map(self, bits: u32) -> u32 {
         let mut mask = bits & 0x0fff_ffff;

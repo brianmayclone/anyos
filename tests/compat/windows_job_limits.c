@@ -33,6 +33,9 @@ I void Sleep(u32);
 I P GetStdHandle(u32);
 I int GetConsoleMode(P, u32 *);
 I int GetProcessMitigationPolicy(P, u32, void *, P);
+I int SetProcessMitigationPolicy(u32, const void *, P);
+I void *AddVectoredExceptionHandler(u32, int (*)(u32 **));
+I u32 NtClose(P);
 I int InitializeProcThreadAttributeList(void *, u32, u32, P *);
 I int UpdateProcThreadAttribute(void *, u32, P, const void *, P, void *, P *);
 I void DeleteProcThreadAttributeList(void *);
@@ -57,6 +60,11 @@ typedef struct {
 _Static_assert(sizeof(Limits) == 144, "JOBOBJECT_EXTENDED_LIMIT_INFORMATION");
 enum { MIB = 1 << 20, LIMIT = 64 * MIB };
 static W path[300], line[340];
+static u32 raised;
+static int count_invalid(u32 **info) {
+    raised += *info[0] == 0xc0000008;
+    return -1; // Go on behind the call
+}
 static u32 step;
 void *memset(void *out, int value, P size) {
     for (P i = 0; i < size; ++i) ((volatile char *)out)[i] = (char)value;
@@ -246,5 +254,18 @@ void mainCRTStartup(void) {
     CHECK(GetQueuedCompletionStatus(port, &size, &key, &pid, 5000) && size == 7);
     CHECK(GetQueuedCompletionStatus(port, &size, &key, &pid, 5000) && size == 4 && !pid);
     CHECK(CloseHandle(job) && CloseHandle(port));
+
+    // Strict handle checks turn a bad handle into an exception for good.
+    u32 strict = 9;
+    CHECK(AddVectoredExceptionHandler(1, count_invalid));
+    CHECK(!CloseHandle(port) && GetLastError() == 6 && !raised);
+    CHECK(GetProcessMitigationPolicy((P)-1, 3, &strict, 4) && !strict);
+    CHECK(!SetProcessMitigationPolicy(3, &(u32){2}, 4) && GetLastError() == 87);
+    CHECK(SetProcessMitigationPolicy(3, &(u32){3}, 4) && GetProcessMitigationPolicy((P)-1, 3, &strict, 4) && strict == 3);
+    CHECK(!SetProcessMitigationPolicy(3, &(u32){0}, 4) && GetLastError() == 5);
+    CHECK(!CloseHandle(port) && raised == 1);
+    CHECK(WaitForSingleObject(port, 0) == 0xffffffffu && raised == 2);
+    CHECK(NtClose(port) == 0xc0000008 && raised == 3);
+    CHECK((job = CreateJobObjectW(0, 0)) && CloseHandle(job) && raised == 3);
     ExitProcess(0);
 }

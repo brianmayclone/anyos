@@ -213,7 +213,8 @@ static void test_process(void) {
         set_policy(10, &unsupported, 4) || GetLastError() != 50 ||
         get_policy(self, 10, &image, (1ull << 32) + 4) || GetLastError() != 87 ||
         get_policy(0, 10, &image, 4) || GetLastError() != 87 ||
-        get_policy(self, 8, &image, 4) || GetLastError() != 50 ||
+        !get_policy(self, 8, &image, 4) || image ||
+        get_policy(self, 4, &image, 4) || GetLastError() != 50 ||
         !get_policy(self, 10, &image, 4) || image != 4)
         ExitProcess(1837);
     uintptr_t (*open_process)(unsigned, int, unsigned) = GetProcAddress(module, "OpenProcess");

@@ -37,6 +37,7 @@ u32 WIN(RtlNtStatusToDosError, 4) RtlNtStatusToDosError(u32 status) {
     case 0xc0000139: return 127;
     case 0xc0000181: return 1021;
     case 0xc0000225: return 1168;
+    case 0xc0000604: return 1655;
     default: return 317; // ERROR_MR_MID_NOT_FOUND
     }
 }

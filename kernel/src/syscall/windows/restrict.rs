@@ -28,6 +28,9 @@ const ACTING_SHIFT: u32 = 20;
 /// (`jobs::ANY` for no limit),
 /// 12 count them, 13 end them with the status `bits`, 14 close the job. Its limits stay
 /// in force for the members.
+///
+/// 15 adds the `RULE_` bits to this process and returns all of its rules. They cannot be
+/// taken back.
 pub(super) fn dispatch(op: u32, handle: u64, bits: u64) -> u64 {
     match run(op, handle, bits) {
         Ok(value) => value,
@@ -36,6 +39,33 @@ pub(super) fn dispatch(op: u32, handle: u64, bits: u64) -> u64 {
             0
         }
     }
+}
+
+/// ProhibitDynamicCode: private memory and image pages do not become executable.
+pub(super) const RULE_FIXED_CODE: u32 = 1;
+/// MicrosoftSignedOnly: libraries come from System32, or their signature was
+/// checked by the loader of the process (`APPROVED`).
+pub(super) const RULE_SIGNED_IMAGES: u32 = 2;
+/// Flag of a load request in the bits above those of LoadLibraryEx
+pub(super) const APPROVED: u64 = 1 << 31;
+
+fn rules(add: u32) -> Option<u32> {
+    let pd = current_process_pd()?;
+    let mut table = super::WXE_PROCESSES.lock();
+    let process = table.iter_mut().find(|p| p.pd == pd)?;
+    process.rules |= add;
+    Some(process.rules)
+}
+
+/// Whether the rules of this process keep `protection` from being given to memory
+pub(super) fn code_blocked(protection: u32) -> bool {
+    protection & 0xf0 != 0 && rules(0).is_some_and(|rules| rules & RULE_FIXED_CODE != 0)
+}
+
+pub(super) fn image_blocked(path: &str, approved: bool) -> bool {
+    const SYSTEM: &str = "/System/var/wxe/drive_c/Windows/System32/";
+    !approved && !(path.starts_with(SYSTEM) && !path.contains("/../"))
+        && rules(0).is_some_and(|rules| rules & RULE_SIGNED_IMAGES != 0)
 }
 
 fn run(op: u32, handle: u64, bits: u64) -> Result<u64, u32> {
@@ -56,6 +86,8 @@ fn run(op: u32, handle: u64, bits: u64) -> Result<u64, u32> {
             scheduler::restrict_process(current_process_pd().ok_or(6u32)?, more);
             Ok(1)
         }
+        15 if bits & !u64::from(RULE_FIXED_CODE | RULE_SIGNED_IMAGES) == 0 =>
+            rules(bits as u32).map(|rules| u64::from(rules) | VALID).ok_or(6),
         5 => set(handles::first_thread(handle, SET_INFORMATION)?, Some(more)),
         6 if bits & !u64::from(JOB_ALL) == 0 => {
             scheduler::restrict_job(handles::first_thread(handle, JOIN_JOB)?, bits as u32).ok_or(6u32)?;

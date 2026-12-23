@@ -16,6 +16,12 @@ lld-link /dll /nodefaultlib /entry:attach /base:0x292000000 /out:"$out/bin64/sib
 "${compile[@]}" -DPROVIDER "$here/windows_dll_directory.c" -o "$tmp/provider.obj"
 lld-link /dll /nodefaultlib /entry:attach /base:0x293000000 /out:"$out/bin64/provider.dll" \
     /implib:"$tmp/provider.lib" "$tmp/provider.obj" "$tmp/sibling.lib"
+mkdir -p "$out/extra"
+base=0x294000000
+for copy in extra/extra beside unsigned; do
+    lld-link /dll /nodefaultlib /entry:attach /base:$base /out:"$out/$copy.dll" /implib:"$tmp/copy.lib" "$tmp/sibling.obj"
+    base=$((base + 0x1000000))
+done
 "${compile[@]}" "$here/windows_dll_directory.c" -o "$tmp/client.obj"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$out/directory.exe" \
     "$tmp/client.obj" "$tmp/kernel32.lib"

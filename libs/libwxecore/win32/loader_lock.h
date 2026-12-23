@@ -3,7 +3,8 @@
 // initializers and DllMain. Kernel mapping itself has a separate short lock.
 DISPATCH_IMPORT u32 GetCurrentThreadId(void);
 DISPATCH_IMPORT uintptr_t WxeLoadLibraryA(const char *);
-DISPATCH_IMPORT uintptr_t WxeLoadLibraryW(const u16 *, uintptr_t, u32);
+// The upper half of the flags holds the default directories, if any were set.
+DISPATCH_IMPORT uintptr_t WxeLoadLibraryW(const u16 *, uintptr_t, uint64_t);
 DISPATCH_IMPORT int WxeFreeLibrary(uintptr_t);
 
 static struct {
@@ -66,6 +67,8 @@ u32 WIN(LdrUnlockLoaderLock, 8) LdrUnlockLoaderLock(u32 flags, uintptr_t cookie)
 
 DISPATCH_IMPORT u32 GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
 DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+DISPATCH_IMPORT u32 GetFileAttributesW(const u16 *);
+DISPATCH_IMPORT u32 GetModuleFileNameW(uintptr_t, u16 *, u32);
 
 // Only explicitly selected locations are searched. A relative directory is
 // resolved once, before publication under the same lock as LoadLibrary.
@@ -117,10 +120,76 @@ int WIN(SetDllDirectoryA, 4) SetDllDirectoryA(const char *name) {
     return SetDllDirectoryW(path);
 }
 
-static uintptr_t directory_load(unsigned op, const void *name) {
+// LOAD_LIBRARY_SEARCH_*: what LoadLibrary searches without own flags, and
+// the directories of AddDllDirectory. The cookie is the place in the table.
+enum { SEARCH_USER = 0x400, SEARCH_DEFAULT = 0x1000, SEARCH_ALL = 0x1f00, SEARCH_DIRECTORIES = 0x1e00, ADDED = 16 };
+static u32 default_directories;
+static struct {
+    u32 length;
+    u16 path[520];
+} added[ADDED];
+
+int WIN(SetDefaultDllDirectories, 4) SetDefaultDllDirectories(u32 flags) {
+    uintptr_t cookie;
+    if (!flags || (flags & ~(u32)SEARCH_DIRECTORIES) || LdrLockLoaderLock(0, NULL, &cookie)) {
+        SetLastError(87);
+        return 0;
+    }
+    default_directories = flags;
+    LdrUnlockLoaderLock(0, cookie);
+    return 1;
+}
+
+WIN(AddDllDirectory, 4) void *AddDllDirectory(const u16 *name) {
+    u32 n = 0;
+    while (name && n < 520 && name[n]) ++n;
+    // Only an absolute path is accepted.
+    if (n < 3 || n == 520 || !((name[1] == ':' && name[2] == '\\') || (name[0] == '\\' && name[1] == '\\'))) {
+        SetLastError(87);
+        return NULL;
+    }
+    u32 attributes = GetFileAttributesW(name);
+    if (attributes == UINT32_MAX || !(attributes & 16)) {
+        SetLastError(2);
+        return NULL;
+    }
+    uintptr_t cookie;
+    if (LdrLockLoaderLock(0, NULL, &cookie)) {
+        SetLastError(8);
+        return NULL;
+    }
+    u32 at = 0;
+    while (at < ADDED && added[at].length) ++at;
+    if (at < ADDED) {
+        for (u32 i = 0; i < n; ++i) added[at].path[i] = name[i];
+        added[at].length = n;
+    }
+    LdrUnlockLoaderLock(0, cookie);
+    if (at < ADDED) return &added[at];
+    SetLastError(8);
+    return NULL;
+}
+
+int WIN(RemoveDllDirectory, 4) RemoveDllDirectory(void *entry) {
+    uintptr_t cookie;
+    if (LdrLockLoaderLock(0, NULL, &cookie)) {
+        SetLastError(8);
+        return 0;
+    }
+    int found = 0;
+    for (u32 i = 0; i < ADDED; ++i)
+        if (entry == &added[i] && added[i].length) {
+            added[i].length = 0;
+            found = 1;
+        }
+    LdrUnlockLoaderLock(0, cookie);
+    if (!found) SetLastError(87);
+    return found;
+}
+
+static __declspec(noinline) uintptr_t directory_load(unsigned op, const void *name, const u16 *directory, u32 n) {
     u16 full[1280];
-    u32 n = directory_length;
-    for (u32 i = 0; i < n; ++i) full[i] = dll_directory[i];
+    for (u32 i = 0; i < n; ++i) full[i] = directory[i];
     if (full[n - 1] != '\\') full[n++] = '\\';
     if (!op) {
         if (!MultiByteToWideChar(0, 0, name, -1, full + n, 256)) return 0;
@@ -139,22 +208,59 @@ static uintptr_t directory_load(unsigned op, const void *name) {
     return WxeLoadLibraryW(full, 0, 0xb00);
 }
 
+// MicrosoftSignedOnly: outside of System32 the kernel only maps files whose
+// signature was checked here. A library they need has to be loaded first.
+enum { HASH_ERROR = 577, APPROVED = 0x80000000u };
+int wxe_microsoft_file(const u16 *);
+static __declspec(noinline) uintptr_t approved_load(const u16 *name, uintptr_t file, u32 flags, u32 chosen) {
+    u16 full[1280];
+    u32 n = 0, bare = 1;
+    for (u32 i = 0; name[i]; ++i) bare &= name[i] != ':' && name[i] != '/' && name[i] != '\\';
+    if (bare) { // It was found beside the program.
+        n = GetModuleFileNameW(0, full, 1024);
+        while (n && full[n - 1] != '\\') --n;
+    }
+    u32 i = 0;
+    for (; name[i] && n + i < 1279; ++i) full[n + i] = name[i];
+    full[n + i] = 0;
+    if (name[i] || !wxe_microsoft_file(full)) return 0;
+    return WxeLoadLibraryW(full, file, flags | (uint64_t)(chosen | APPROVED) << 32);
+}
+
 static uintptr_t library_operation(unsigned op, const void *name, uintptr_t file, u32 flags) {
     uintptr_t cookie;
     if (LdrLockLoaderLock(0, NULL, &cookie)) {
         SetLastError(8);
         return 0;
     }
+    // Own search flags replace the default of the process.
+    u32 chosen = flags & SEARCH_ALL ? 0 : default_directories;
+    static u16 wide[1024]; // The lock is held.
+    if (!op && chosen && name && MultiByteToWideChar(0, 0, name, -1, wide, 1024)) {
+        op = 1;
+        name = wide;
+    }
     uintptr_t result = op == 0 ? WxeLoadLibraryA(name)
-                     : op == 1 ? WxeLoadLibraryW(name, file, flags)
+                     : op == 1 ? WxeLoadLibraryW(name, file, flags | ((uint64_t)chosen << 32))
                                : (uintptr_t)WxeFreeLibrary(file);
     u32 error = GetLastError();
+    if (!result && error == HASH_ERROR && op == 1 && name) {
+        result = approved_load(name, file, flags, chosen);
+        error = result ? GetLastError() : HASH_ERROR;
+    }
     // Give system and application providers priority. Never redirect a
     // failed explicit path or a request with restricted loader flags.
-    if (!result && error == 126 && op < 2 && !flags && !file && name && directory_length) {
-        result = directory_load(op, name);
+    u32 search = flags & SEARCH_ALL ? flags : chosen;
+    int user = (search & (SEARCH_USER | SEARCH_DEFAULT)) != 0;
+    if (!result && error == 126 && op < 2 && !file && name && directory_length && (search ? user : !flags)) {
+        result = directory_load(op, name, dll_directory, directory_length);
         if (result) error = GetLastError();
     }
+    for (u32 i = 0; !result && error == 126 && op < 2 && !file && name && user && i < ADDED; ++i)
+        if (added[i].length) {
+            result = directory_load(op, name, added[i].path, added[i].length);
+            if (result) error = GetLastError();
+        }
     LdrUnlockLoaderLock(0, cookie);
     SetLastError(error);
     return result;
@@ -177,7 +283,7 @@ WIN(WxeLockedFree, 4) int WxeLockedFree(uintptr_t module) {
 // already prefer System32. That loader invariant cannot be switched off.
 // Do not report other mitigation flags unless the loader enforces them.
 enum { DEP_POLICY = 0, ASLR_POLICY = 1, OPTIONS_MASK = 5, EXTENSION_POINT_POLICY = 6,
-       IMAGE_LOAD_POLICY = 10, PREFER_SYSTEM32_IMAGES = 4 };
+       IMAGE_LOAD_POLICY = 10, DYNAMIC_CODE_POLICY = 2, STRICT_HANDLE_POLICY = 3, SIGNATURE_POLICY = 8, PREFER_SYSTEM32_IMAGES = 4 };
 // What holds for every PE32+ process: pages without execute rights never
 // run, allocations start at a random address, nothing loads AppInit or hook
 // DLLs into it. CreateProcess accepts exactly these creation options.
@@ -185,6 +291,12 @@ const uint64_t wxe_mitigation_options[2] = {
     1 | 1ull << 16 | 1ull << 32 | 1ull << 60, // DEP, bottom-up ASLR, extension points, System32 first
     2ull << 28,                                // USER_SHADOW_STACKS_ALWAYS_OFF
 };
+extern u32 wxe_strict_handles; // dispatcher.c
+// Rules that the kernel keeps for this process, see kernel restrict.rs.
+DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
+static u32 kernel_rule(u32 kind) {
+    return kind == DYNAMIC_CODE_POLICY ? 1 : kind == SIGNATURE_POLICY ? 2 : 0;
+}
 static int constant_policy(u32 kind) {
     return kind == IMAGE_LOAD_POLICY ? PREFER_SYSTEM32_IMAGES
          : kind == DEP_POLICY || kind == ASLR_POLICY || kind == EXTENSION_POINT_POLICY;
@@ -204,6 +316,14 @@ GetProcessMitigationPolicy(uintptr_t process, u32 kind, u32 *state, size_t bytes
         }
         return 1;
     }
+    if (kind == STRICT_HANDLE_POLICY) {
+        *state = __atomic_load_n(&wxe_strict_handles, __ATOMIC_RELAXED);
+        return 1;
+    }
+    if (kernel_rule(kind)) {
+        *state = (WxeRestrict(15, 0, 0) & kernel_rule(kind)) != 0;
+        return 1;
+    }
     if (!constant_policy(kind)) {
         SetLastError(50);
         return 0;
@@ -217,6 +337,31 @@ SetProcessMitigationPolicy(u32 kind, const u32 *state, size_t bytes) {
     if (!state || bytes != (kind == DEP_POLICY ? 8 : sizeof *state)) {
         SetLastError(87);
         return 0;
+    }
+    if (kind == STRICT_HANDLE_POLICY) {
+        // Raise and keep raising. The second needs the first, and nobody
+        // can turn them off again.
+        u32 now = __atomic_load_n(&wxe_strict_handles, __ATOMIC_RELAXED);
+        if ((*state & ~3u) || *state == 2 || (now & ~*state)) {
+            SetLastError(*state & ~3u || *state == 2 ? 87 : 5);
+            return 0;
+        }
+        __atomic_fetch_or(&wxe_strict_handles, *state, __ATOMIC_RELAXED);
+        return 1;
+    }
+    if (kernel_rule(kind)) {
+        // Only ProhibitDynamicCode and MicrosoftSignedOnly, without the
+        // exceptions for threads and remote processes.
+        if (*state > 1) {
+            SetLastError(50);
+            return 0;
+        }
+        uint64_t now = WxeRestrict(15, 0, *state ? kernel_rule(kind) : 0);
+        if (!*state && (now & kernel_rule(kind))) {
+            SetLastError(5);
+            return 0;
+        }
+        return now != 0;
     }
     u32 always = (u32)constant_policy(kind);
     if (!always || (*state & ~always)) {

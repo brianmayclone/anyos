@@ -116,6 +116,13 @@ pub(super) struct Open {
 /// Lets the ordinary read and write skip the process table.
 static REDUCED: AtomicUsize = AtomicUsize::new(0);
 
+impl Open {
+    /// The handles of the program to this open file.
+    pub(super) fn descriptors(&self) -> impl Iterator<Item = u32> + '_ {
+        self.fd.into_iter().chain(self.aliases.iter().copied())
+    }
+}
+
 impl Drop for Open {
     fn drop(&mut self) {
         if !self.reduced.is_empty() {

@@ -95,6 +95,14 @@ static H send_readonly(H child, H event, const W *file_path) {
         DuplicateHandle(UINTPTR_MAX, reduced, child, &target, 2, 0, 0) ||
         !DuplicateHandle(UINTPTR_MAX, reduced, child, &target, 0, 0, 3) || CloseHandle(reduced))
         ExitProcess(14);
+    // A bit that events do not know is left out of the copy's rights. The
+    // Chromium sandbox copies a mutex with EVENT_MODIFY_STATE this way.
+    H partial = 0;
+    if (!DuplicateHandle(UINTPTR_MAX, event, child, &partial, 0x100010, 0, 0) ||
+        !DuplicateHandle(child, partial, UINTPTR_MAX, &partial, 0, 0, 3) || SetEvent(partial) || GetLastError() != 5 ||
+        !CloseHandle(partial) || !DuplicateHandle(UINTPTR_MAX, event, UINTPTR_MAX, &partial, 0x100010, 0, 0) ||
+        SetEvent(partial) || !CloseHandle(partial))
+        ExitProcess(39);
     *box = target;
     H file = CreateFileW(file_path, 0x80000000u, 1, NULL, 3, 0, 0);
     if (file == UINTPTR_MAX || !DuplicateHandle(UINTPTR_MAX, file, child, &target, 0, 0, 2))

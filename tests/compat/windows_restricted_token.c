@@ -18,6 +18,8 @@ I u32 ResumeThread(P);
 I u32 GetLastError(void);
 I P OpenProcess(u32, int, u32);
 I u32 GetCurrentProcessId(void);
+I int GlobalMemoryStatusEx(void *);
+I u32 NtQueryInformationProcess(P, u32, void *, u32, u32 *);
 I P CreateFileW(const W *, u32, u32, void *, u32, u32, P);
 I int DeleteFileW(const W *);
 I P CreateEventW(void *, int, int, const W *);
@@ -106,6 +108,17 @@ static void privileges(void) {
     CHECK(CloseHandle(copy) && CloseHandle(token));
 }
 
+// What a sandboxed process reads about itself: the size of the memory and
+// the list of its handles.
+static int knows_itself(P event) {
+    u32 memory[16] = {64}, table[512], bytes = 0, found = 0;
+    if (!GlobalMemoryStatusEx(memory) || !memory[2]) return 0;
+    if (NtQueryInformationProcess((P)-1, 58, table, 0, &bytes) != 0xc0000004 || !bytes) return 0;
+    if (NtQueryInformationProcess((P)-1, 58, table, sizeof table, &bytes) || bytes % 4) return 0;
+    for (u32 i = 0; i < bytes / 4; ++i) found += table[i] == (u32)event;
+    return found == 1;
+}
+
 // Nothing is left but the handles it was given.
 static void locked(P event, u32 parent) {
     u32 step = 100, code = 0, n;
@@ -134,6 +147,7 @@ static void locked(P event, u32 parent) {
     CHECK(GetTokenInformation(token, 11, data, sizeof data, &n) && !*(u32 *)data);
     CHECK(!SetTokenInformation(token, 25, &(Entry){&medium, 0x20}, sizeof(Entry)) && GetLastError() == 1314);
     CHECK(CheckTokenMembership(0, &everyone, &member) && !member);
+    CHECK(knows_itself(event));
     CHECK(GetExitCodeProcess((P)-1, &code));
     CHECK(SetEvent(event));
     ExitProcess(42);

@@ -505,3 +505,23 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
         CloseHandle(handle);
     return status;
 }
+
+#ifdef _WIN64
+// Is this file signed below one of Microsoft's roots? The answer for the
+// loader, which like Windows does not ask for revocation lists: they are the
+// last step, so AUTH_OFFLINE means that everything before them was right.
+int wxe_microsoft_file(const u16 *path) {
+    uintptr_t file = CreateFileW(path, 0x80000000u, 1, NULL, 3, 0, 0);
+    if (file == UINTPTR_MAX) return 0;
+    int64_t size;
+    u32 status = AUTH_NOT_READABLE;
+    if (GetFileSizeEx(file, &size) && size >= 0 && size <= UINT32_MAX) {
+        AuthStore store = {0};
+        wxe_load_trust(&store);
+        status = auth_file((void *)file, read_exact, (u32)size, &store);
+        wxe_free_trust(&store);
+    }
+    CloseHandle(file);
+    return !status || status == (u32)AUTH_OFFLINE;
+}
+#endif

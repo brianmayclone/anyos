@@ -476,6 +476,9 @@ unsigned NT_API(NtNotifyChangeKey, 40)
 }
 #endif
 
+#ifndef _M_IX86
+void wxe_check_handle(Handle); // dispatcher.c
+#endif
 unsigned NT_API(NtClose, 4) NtClose(Handle h) {
     if (h >= BASE && h < BASE + 0x1000000) return key_status(close_key(h));
 #ifdef _M_IX86
@@ -486,6 +489,11 @@ unsigned NT_API(NtClose, 4) NtClose(Handle h) {
         return close_keyed_event(h) ? 0 : NT_BAD_HANDLE;
     if ((h & ~DISPATCH_ID_MASK) == DISPATCH_AFD)
         return close_afd(h) ? 0 : NT_BAD_HANDLE;
-    return WxeNtClose(h);
+    unsigned status = WxeNtClose(h);
+    if (status == NT_BAD_HANDLE) {
+        SetLastError(INVALID_HANDLE);
+        wxe_check_handle(h);
+    }
+    return status;
 #endif
 }

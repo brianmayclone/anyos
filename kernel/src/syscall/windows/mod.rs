@@ -56,6 +56,8 @@ mod sharing;
 mod small_heap;
 mod ui;
 
+/// The answer to a request against `restrict::RULE_FIXED_CODE`
+const STATUS_DYNAMIC_CODE_BLOCKED: u32 = 0xc000_0604;
 const STATUS_SUCCESS: u32 = 0x0000_0000;
 const STATUS_ACCESS_VIOLATION: u32 = 0xC000_0005;
 const STATUS_INVALID_HANDLE: u32 = 0xC000_0008;
@@ -247,6 +249,8 @@ struct WxeProcessState {
     pe32_imports: Option<Pe32Imports>,
     identity: Option<(u32, u16)>,
     session: u32,
+    /// `RULE_` bits, see `restrict`
+    rules: u32,
     console_modes: [u32; 2],
     created_filetime: u64,
     pd: u64,
@@ -337,6 +341,7 @@ pub fn register_process(init: WxeProcessInit) {
         pe32_imports: init.pe32_imports,
         identity: None,
         session: init.session,
+        rules: 0,
         console_modes: [0x1f7, 3],
         created_filetime,
         pd: init.pd,
@@ -795,7 +800,9 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         }
         // Expose the aggregate capacities in KiB, never firmware pointers
         // or DIMM identifiers. The PE runtime owns Win32 error semantics.
-        0x02b0 if super::syscall_capability_allowed(super::SYS_SYSINFO) => {
+        // Windows answers restricted processes as well: the reply holds sums
+        // and the caller's own counters, nothing about another process.
+        0x02b0 => {
             // A distinct request size selects current-process counters. No
             // process ID or foreign page directory can be supplied here.
             if matches!(a2, 72 | 80) {
@@ -1198,11 +1205,16 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_NT_FREE_VIRTUAL_MEMORY => nt_free_virtual_memory(a1, a2, a3, a4),
         WXE_NT_PROTECT_VIRTUAL_MEMORY => nt_protect_virtual_memory(regs, a1, a2, a3, a4),
         WXE_NT_QUERY_INFORMATION_PROCESS => {
-            let status = nt_query_information_process(a1, a2, a3, a4);
-            // PROCESS_BASIC_INFORMATION is the only class so far.
-            if a2 == 0 && matches!(status, STATUS_SUCCESS | 0xc000_0004) {
+            const HANDLE_TABLE: u64 = 58;
+            let (status, size) = match a2 {
+                #[cfg(target_arch = "x86_64")]
+                HANDLE_TABLE if a1 == NT_CURRENT_PROCESS => write_handle_table(a3, a4),
+                _ => (nt_query_information_process(a1, a2, a3, a4), 48),
+            };
+            // The other known class is PROCESS_BASIC_INFORMATION.
+            if matches!(a2, 0 | HANDLE_TABLE) && matches!(status, STATUS_SUCCESS | 0xc000_0004) {
                 if let Some(length) = stack_arg(regs, 5).filter(|&p| p != 0) {
-                    if !write_user_u32(length, 48) {
+                    if !write_user_u32(length, size) {
                         return STATUS_ACCESS_VIOLATION as u64;
                     }
                 }
@@ -1494,6 +1506,9 @@ fn nt_allocate_virtual_memory(
     // used on subsequent demand faults. PAGE_WRITECOPY belongs to mapped
     // views, not to private memory.
     let supported = matches!(protect, 1 | 2 | 4 | 0x10 | 0x20 | 0x40);
+    if restrict::code_blocked(protect) {
+        return STATUS_DYNAMIC_CODE_BLOCKED;
+    }
     if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) || !supported {
         return STATUS_INVALID_PARAMETER;
     }
@@ -1776,6 +1791,9 @@ fn nt_protect_virtual_memory(
     };
     let old_protect_ptr = stack_arg(regs, 5).unwrap_or(0);
     let new_protect = u64::from(page_protection(new_protect as u32));
+    if restrict::code_blocked(new_protect as u32) {
+        return STATUS_DYNAMIC_CODE_BLOCKED;
+    }
     // PE images have private frames.
     #[cfg(target_arch = "x86_64")]
     if let Some((_, limit)) = current_process_pd().and_then(|pd| image_region(pd, addr)) {
@@ -1966,6 +1984,8 @@ fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64
     if base != 0 && retain_module(base, false) {
         return base;
     }
+    #[allow(unused_mut)]
+    let mut error = 126; // ERROR_MOD_NOT_FOUND
     #[cfg(target_arch = "x86_64")]
     if let Some(name) = read_wxe_string(name_ptr, wide) {
         let contract = unmapped_contract(&name);
@@ -1983,11 +2003,12 @@ fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64
         // LOAD_WITH_ALTERED_SEARCH_PATH and LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
         // look for dependencies beside the loaded DLL first.
         let search_parent = wide && flags as u32 & 0x108 != 0;
-        if let Some(base) = load_plugin(&name, callback, search_parent, flags, !wide || flags == 0) {
+        if let Some(base) = load_plugin(&name, callback, search_parent, flags, !wide || flags as u32 == 0,
+            if wide { flags >> 32 } else { 0 }, &mut error) {
             return base;
         }
     }
-    write_user_u32(last_error_address(), 126); // ERROR_MOD_NOT_FOUND
+    write_user_u32(last_error_address(), error);
     0
 }
 
@@ -2014,7 +2035,8 @@ pub(crate) fn application_d3d11(pd: u64, name: &str) -> bool {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bare: bool) -> Option<u64> {
+fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bare: bool, default: u64,
+    error: &mut u32) -> Option<u64> {
     if name.is_empty() || !crate::syscall::handlers::helpers::is_user_range_writable(callback, 8) {
         return None;
     }
@@ -2023,6 +2045,9 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
         let processes = WXE_PROCESSES.lock();
         processes.iter().find(|p| p.pd == pd)?.app_dir.clone()
     };
+    // `default` is what SetDefaultDllDirectories chose. Without
+    // APPLICATION_DIR and DEFAULT_DIRS the program's directory is left out.
+    let system_only = default & 0x1e00 != 0 && default & 0x1200 == 0;
     let dll = normalize_module_name(name);
     let path = if name.contains(['/', '\\', ':']) {
         let path = dos_path_to_native(name)?;
@@ -2039,7 +2064,7 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
             system
         } else if let Some(bound) = assembly_native(pd, &dll) {
             bound
-        } else if !app_dir.is_empty() {
+        } else if !app_dir.is_empty() && !system_only {
             package_or_local(pd, &app_dir, &dll)
         } else {
             return None;
@@ -2108,6 +2133,12 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
             table.iter().find(|p| p.pd == pd)?.modules.len()
         };
         if index + pending.len() > MAX_WXE_DYNAMIC_MODULES64 {
+            return None;
+        }
+        let approved = pending.len() == 1 && default & restrict::APPROVED != 0;
+        if restrict::image_blocked(path, approved) {
+            crate::serial_verbose_println!("wxe: LoadLibrary '{}' refused, signature unchecked", path);
+            *error = 577; // ERROR_INVALID_IMAGE_HASH
             return None;
         }
         let mut missing = None;
@@ -2614,6 +2645,21 @@ fn nt_query_information_process(
         0 => write_process_basic_info(info_ptr, info_len),
         _ => STATUS_NOT_IMPLEMENTED,
     }
+}
+
+/// ProcessHandleTable: the handle values of the caller as 32-bit numbers.
+/// Returns the status and the bytes that the whole list takes.
+#[cfg(target_arch = "x86_64")]
+fn write_handle_table(ptr: u64, len: u64) -> (u32, u32) {
+    let bytes: Vec<u8> = handles::own_handles().into_iter().flat_map(u32::to_le_bytes).collect();
+    let status = if len < bytes.len() as u64 {
+        0xc000_0004 // STATUS_INFO_LENGTH_MISMATCH
+    } else if !crate::syscall::handlers::helpers::copy_to_user_bytes(ptr, &bytes, bytes.len()) {
+        STATUS_ACCESS_VIOLATION
+    } else {
+        STATUS_SUCCESS
+    };
+    (status, bytes.len() as u32)
 }
 
 fn nt_query_information_thread(

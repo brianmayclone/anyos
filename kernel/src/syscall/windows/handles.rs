@@ -599,6 +599,17 @@ pub(super) fn object_info(handle: u64, op: u64) -> u64 {
     result.map_or_else(fail, u64::from)
 }
 
+/// The open handles of the calling process, as many as `count_handles` finds.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn own_handles() -> Vec<u32> {
+    let (pd, tag) = (current_process_pd(), base());
+    let table = WXE_PROCESSES.lock();
+    let Some(process) = table.iter().find(|p| Some(p.pd) == pd) else { return Vec::new() };
+    let objects = process.handles.slots.iter().enumerate()
+        .filter(|(_, slot)| slot.is_some()).map(|(i, _)| slot_handle(tag, i) as u32);
+    objects.chain(process.open_files.iter().flatten().flat_map(sharing::Open::descriptors)).collect()
+}
+
 #[cfg(target_arch = "x86_64")]
 fn count_handles(status: Option<&Arc<Life>>) -> Result<u32, u32> {
     let pd = current_process_pd();
@@ -624,16 +635,15 @@ fn duplicating(handle: u64) -> Result<(u32, Arc<Life>), u32> {
 /// Reduce a copied handle to the requested rights. A copy never gains any.
 fn restrict(object: &mut Object, desired: u32) -> Result<(), u32> {
     let (access, wanted) = match object {
-        Object::Process { access, .. } => (access, process_access(desired)),
+        Object::Process { access, .. } => (access, process_access(desired & (PROCESS_ALL | 0xf000_0000)).ok_or(87u32)?),
         #[cfg(target_arch = "x86_64")]
-        Object::Section(_, access) => (access, Kind::Section.access(desired)),
-        Object::Thread { access, .. } => (access, Kind::Thread.access(desired)),
-        Object::Mutex { access, .. } => (access, Kind::Mutex.access(desired)),
-        Object::Event { access, .. } => (access, Kind::Event.access(desired)),
-        Object::Semaphore { access, .. } => (access, Kind::Semaphore.access(desired)),
+        Object::Section(_, access) => (access, Kind::Section.copied(desired)),
+        Object::Thread { access, .. } => (access, Kind::Thread.copied(desired)),
+        Object::Mutex { access, .. } => (access, Kind::Mutex.copied(desired)),
+        Object::Event { access, .. } => (access, Kind::Event.copied(desired)),
+        Object::Semaphore { access, .. } => (access, Kind::Semaphore.copied(desired)),
         _ => return Err(50),
     };
-    let wanted = wanted.ok_or(87u32)?;
     if wanted & !*access != 0 {
         return Err(5);
     }
@@ -857,7 +867,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             return fail(50);
         }
         if flags & 2 == 0 { // DUPLICATE_SAME_ACCESS
-            let Some(desired) = stack_arg(regs, 5).and_then(|n| kind.access(n as u32)) else {
+            let Some(desired) = stack_arg(regs, 5).map(|n| kind.copied(n as u32)) else {
                 return fail(87);
             };
             if desired & !*access != 0 {

@@ -6,7 +6,20 @@
 
 void cancel_watches(DispatchHandle handle);
 int close_transaction(DispatchHandle handle);
-EXPORT int WxeDispatchClose(DispatchHandle h) {
+
+// ProcessStrictHandleCheckPolicy: closing or waiting for a handle that does
+// not exist raises an exception instead of returning an error. The pseudo
+// handles of the process and thread are exempt.
+u32 wxe_strict_handles;
+__declspec(dllexport) void RaiseException(u32, u32, u32, const uintptr_t *);
+DISPATCH_IMPORT u32 GetLastError(void);
+void wxe_check_handle(DispatchHandle h) {
+    enum { INVALID = 6 };
+    if (__atomic_load_n(&wxe_strict_handles, __ATOMIC_RELAXED) && GetLastError() == INVALID && h < (DispatchHandle)-16)
+        RaiseException(0xc0000008, 0, 0, NULL); // STATUS_INVALID_HANDLE
+}
+
+static int close_any(DispatchHandle h) {
     cancel_watches(h);
     switch (h & ~DISPATCH_ID_MASK) {
     case 0x6000000000ull: return close_transaction(h);
@@ -26,6 +39,11 @@ EXPORT int WxeDispatchClose(DispatchHandle h) {
         return dispatch_close(h);
     }
 }
+EXPORT int WxeDispatchClose(DispatchHandle h) {
+    int closed = close_any(h);
+    if (!closed) wxe_check_handle(h);
+    return closed;
+}
 
 EXPORT u32 WaitForSingleObject(DispatchHandle h, u32 ms) {
     if ((h & ~DISPATCH_ID_MASK) == DISPATCH_CHILD)
@@ -33,7 +51,9 @@ EXPORT u32 WaitForSingleObject(DispatchHandle h, u32 ms) {
     if ((h & ~DISPATCH_ID_MASK) == DISPATCH_TIMER)
         return wait_timer(h, ms);
     // The kernel distinguishes invalid handles from denied access.
-    return dispatch_wait(h, ms);
+    u32 status = dispatch_wait(h, ms);
+    if (status == UINT32_MAX) wxe_check_handle(h);
+    return status;
 }
 
 int wxe_run_apcs(void); // win32/apc.h

@@ -1147,6 +1147,8 @@ fn virtual_alloc_stub() -> Vec<u8> {
     out.extend_from_slice(&[0xBA, 8, 0, 0, 0]); // mov edx, 8
     out.extend_from_slice(&[0x3D, 0x17, 0, 0, 0xC0]); // cmp eax, 0xc0000017
     out.extend_from_slice(&[0x0F, 0x44, 0xCA]); // cmove ecx, edx
+    out.extend_from_slice(&CODE_BLOCKED);
+    out.extend_from_slice(&[0x0F, 0x44, 0xCA]); // cmove ecx, edx
     out.extend_from_slice(&[0x65, 0x89, 0x0C, 0x25, 0x68, 0, 0, 0]); // LastErrorValue
     out.extend_from_slice(&[0x31, 0xC0]);
     out.extend_from_slice(&[0x48, 0x83, 0xC4, 0x58, 0xC3]);
@@ -1179,9 +1181,16 @@ fn virtual_protect_stub() -> Vec<u8> {
     out.extend_from_slice(&[0x48, 0x8D, 0x54, 0x24, 0x40]);
     out.extend_from_slice(&[0x4C, 0x8D, 0x44, 0x24, 0x48]);
     append_syscall(&mut out, 11);
+    // The other failures leave the last error as it is.
+    out.extend_from_slice(&CODE_BLOCKED);
+    out.extend_from_slice(&[0x75, 8]); // jne over the store
+    out.extend_from_slice(&[0x65, 0x89, 0x14, 0x25, 0x68, 0, 0, 0]); // LastErrorValue
     append_status_bool_return(&mut out, 0x58);
     out
 }
+
+/// mov edx, ERROR_DYNAMIC_CODE_BLOCKED; cmp eax, STATUS_DYNAMIC_CODE_BLOCKED
+const CODE_BLOCKED: [u8; 10] = [0xBA, 0x77, 0x06, 0, 0, 0x3D, 0x04, 0x06, 0, 0xC0];
 
 fn nt_syscall_stub_without_ret(id: u32) -> Vec<u8> {
     let mut out = Vec::new();
