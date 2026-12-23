@@ -1,0 +1,430 @@
+diff --git a/src/gallium/auxiliary/pipe-loader/pipe_loader_sw.c b/src/gallium/auxiliary/pipe-loader/pipe_loader_sw.c
+index ebbbbac..c59dc0e 100644
+--- a/src/gallium/auxiliary/pipe-loader/pipe_loader_sw.c
++++ b/src/gallium/auxiliary/pipe-loader/pipe_loader_sw.c
+@@ -79,7 +79,7 @@ static const struct sw_driver_descriptor driver_descriptors = {
+          .create_winsys_kms_dri = kms_dri_create_winsys,
+       },
+ #endif
+-#if !DETECT_OS_ANDROID
++#if 1 /* Lavapipe has no other window system on Android either. */
+       {
+          .name = "null",
+          .create_winsys = null_sw_create,
+@@ -108,7 +108,7 @@ static const struct sw_driver_descriptor kopper_driver_descriptors = {
+          .create_winsys_kms_dri = kms_dri_create_winsys,
+       },
+ #endif
+-#if !DETECT_OS_ANDROID
++#if 1 /* Lavapipe has no other window system on Android either. */
+       {
+          .name = "null",
+          .create_winsys = null_sw_create,
+diff --git a/src/gallium/drivers/llvmpipe/lp_screen.c b/src/gallium/drivers/llvmpipe/lp_screen.c
+index df865f3..0f8dbb5 100644
+--- a/src/gallium/drivers/llvmpipe/lp_screen.c
++++ b/src/gallium/drivers/llvmpipe/lp_screen.c
+@@ -849,7 +849,7 @@ llvmpipe_destroy_screen(struct pipe_screen *_screen)
+    }
+ #endif
+ 
+-#if DETECT_OS_LINUX
++#if LP_SHARED_MEMORY
+    util_vma_heap_finish(&screen->mem_heap);
+ 
+    close(screen->fd_mem_alloc);
+@@ -1099,7 +1099,7 @@ llvmpipe_create_screen(struct sw_winsys *winsys)
+    if (!os_get_page_size(&alignment))
+       alignment = 256;
+ 
+-#if DETECT_OS_LINUX
++#if LP_SHARED_MEMORY
+    (void) mtx_init(&screen->mem_mutex, mtx_plain);
+ 
+    util_vma_heap_init(&screen->mem_heap, alignment, UINT64_MAX - alignment);
+diff --git a/src/gallium/drivers/llvmpipe/lp_screen.h b/src/gallium/drivers/llvmpipe/lp_screen.h
+index 63ce25d..745fbac 100644
+--- a/src/gallium/drivers/llvmpipe/lp_screen.h
++++ b/src/gallium/drivers/llvmpipe/lp_screen.h
+@@ -45,6 +45,12 @@
+ struct sw_winsys;
+ struct lp_cs_tpool;
+ 
++/* Memory for sparse resources comes from one file that can be mapped in many
++ * places. AXE has no sparse resources and takes ordinary memory, which is
++ * only occupied where it is used.
++ */
++#define LP_SHARED_MEMORY (DETECT_OS_LINUX && !DETECT_OS_ANDROID)
++
+ struct llvmpipe_screen
+ {
+    struct pipe_screen base;
+@@ -79,7 +85,7 @@ struct llvmpipe_screen
+    int udmabuf_fd;
+ #endif
+ 
+-#if DETECT_OS_LINUX
++#if LP_SHARED_MEMORY
+    int fd_mem_alloc;
+    mtx_t mem_mutex;
+    uint64_t mem_file_size;
+diff --git a/src/gallium/drivers/llvmpipe/lp_texture.c b/src/gallium/drivers/llvmpipe/lp_texture.c
+index f207738..26890b9 100644
+--- a/src/gallium/drivers/llvmpipe/lp_texture.c
++++ b/src/gallium/drivers/llvmpipe/lp_texture.c
+@@ -322,7 +322,7 @@ llvmpipe_resource_create_all(struct pipe_screen *_screen,
+             goto fail;
+ 
+          if (templat->flags & PIPE_RESOURCE_FLAG_SPARSE) {
+-#if DETECT_OS_LINUX
++#if LP_SHARED_MEMORY
+             lpr->tex_data = os_mmap(NULL, lpr->size_required, PROT_READ|PROT_WRITE, MAP_ANONYMOUS|MAP_SHARED,
+                                     -1, 0);
+             madvise(lpr->tex_data, lpr->size_required, MADV_DONTNEED);
+@@ -369,7 +369,7 @@ llvmpipe_resource_create_all(struct pipe_screen *_screen,
+       if (templat->flags & PIPE_RESOURCE_FLAG_SPARSE) {
+          os_get_page_size(&alignment);
+          lpr->size_required = align64(lpr->size_required, alignment);
+-#if DETECT_OS_LINUX
++#if LP_SHARED_MEMORY
+          lpr->data = os_mmap(NULL, lpr->size_required, PROT_READ|PROT_WRITE, MAP_ANONYMOUS|MAP_SHARED,
+                              -1, 0);
+          madvise(lpr->data, lpr->size_required, MADV_DONTNEED);
+@@ -589,7 +589,7 @@ llvmpipe_resource_destroy(struct pipe_screen *pscreen,
+ #endif
+ 
+    if (lpr->base.flags & PIPE_RESOURCE_FLAG_SPARSE) {
+-#if DETECT_OS_LINUX
++#if LP_SHARED_MEMORY
+       if (llvmpipe_resource_is_texture(pt))
+          munmap(lpr->tex_data, lpr->size_required);
+       else
+@@ -1312,7 +1312,7 @@ llvmpipe_allocate_memory(struct pipe_screen *_screen, uint64_t size)
+ 
+    mem->size = align64(size, alignment);
+ 
+-#if DETECT_OS_LINUX
++#if LP_SHARED_MEMORY
+    struct llvmpipe_screen *screen = llvmpipe_screen(_screen);
+ 
+    mem->cpu_addr = MAP_FAILED;
+@@ -1334,6 +1334,12 @@ llvmpipe_allocate_memory(struct pipe_screen *_screen, uint64_t size)
+    }
+ 
+    mtx_unlock(&screen->mem_mutex);
++#elif DETECT_OS_ANDROID
++   mem->cpu_addr = mmap(NULL, mem->size, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
++   if (mem->cpu_addr == MAP_FAILED) {
++      FREE(mem);
++      return NULL;
++   }
+ #else
+    mem->cpu_addr = malloc(mem->size);
+ #endif
+@@ -1348,7 +1354,7 @@ llvmpipe_free_memory(struct pipe_screen *pscreen,
+ {
+    struct llvmpipe_memory_allocation *mem = (struct llvmpipe_memory_allocation *)pmem;
+ 
+-#if DETECT_OS_LINUX
++#if LP_SHARED_MEMORY
+    struct llvmpipe_screen *screen = llvmpipe_screen(pscreen);
+ 
+    if (mem->fd) {
+@@ -1359,6 +1365,8 @@ llvmpipe_free_memory(struct pipe_screen *pscreen,
+ 
+    if (mem->cpu_addr != MAP_FAILED)
+       munmap(mem->cpu_addr, mem->size);
++#elif DETECT_OS_ANDROID
++   munmap(mem->cpu_addr, mem->size);
+ #else
+    free(mem->cpu_addr);
+ #endif
+@@ -1549,7 +1557,7 @@ llvmpipe_map_memory(struct pipe_screen *screen,
+ {
+    struct llvmpipe_memory_allocation *mem = (struct llvmpipe_memory_allocation *)pmem;
+ 
+-#if DETECT_OS_LINUX
++#if LP_SHARED_MEMORY
+    if (mem->cpu_addr != MAP_FAILED)
+       return mem->cpu_addr;
+ 
+@@ -1585,7 +1593,7 @@ llvmpipe_resource_bind_backing(struct pipe_screen *pscreen,
+       return false;
+ 
+    if ((lpr->base.flags & PIPE_RESOURCE_FLAG_SPARSE) && offset < lpr->size_required) {
+-#if DETECT_OS_LINUX
++#if LP_SHARED_MEMORY
+       struct llvmpipe_memory_allocation *mem = (struct llvmpipe_memory_allocation *)pmem;
+       if (mem) {
+          if (llvmpipe_resource_is_texture(&lpr->base)) {
+diff --git a/src/gallium/frontends/lavapipe/lvp_device.c b/src/gallium/frontends/lavapipe/lvp_device.c
+index 934c501..2748467 100644
+--- a/src/gallium/frontends/lavapipe/lvp_device.c
++++ b/src/gallium/frontends/lavapipe/lvp_device.c
+@@ -45,6 +45,8 @@
+ #include "nir.h"
+ #include "nir_builder.h"
+ 
++#define LVP_SPARSE (DETECT_OS_LINUX && !DETECT_OS_ANDROID)
++
+ #if DETECT_OS_LINUX
+ #include <sys/mman.h>
+ #include <sys/resource.h>
+@@ -345,8 +347,8 @@ lvp_get_features(const struct lvp_physical_device *pdevice,
+       .alphaToOne                               = true,
+       .multiViewport                            = true,
+       .samplerAnisotropy                        = true,
+-      .textureCompressionETC2                   = false,
+-      .textureCompressionASTC_LDR               = false,
++      .textureCompressionETC2                   = true,
++      .textureCompressionASTC_LDR               = true,
+       .textureCompressionBC                     = true,
+       .occlusionQueryPrecise                    = true,
+       .pipelineStatisticsQuery                  = true,
+@@ -369,12 +371,12 @@ lvp_get_features(const struct lvp_physical_device *pdevice,
+       .shaderInt16                              = (min_shader_param(pdevice->pscreen, PIPE_SHADER_CAP_INT16) == 1),
+       .variableMultisampleRate                  = false,
+       .inheritedQueries                         = false,
+-      .sparseBinding                            = DETECT_OS_LINUX,
+-      .sparseResidencyBuffer                    = DETECT_OS_LINUX,
+-      .sparseResidencyImage2D                   = DETECT_OS_LINUX,
+-      .sparseResidencyImage3D                   = DETECT_OS_LINUX,
+-      .sparseResidencyAliased                   = DETECT_OS_LINUX,
+-      .shaderResourceResidency                  = DETECT_OS_LINUX,
++      .sparseBinding                            = LVP_SPARSE,
++      .sparseResidencyBuffer                    = LVP_SPARSE,
++      .sparseResidencyImage2D                   = LVP_SPARSE,
++      .sparseResidencyImage3D                   = LVP_SPARSE,
++      .sparseResidencyAliased                   = LVP_SPARSE,
++      .shaderResourceResidency                  = LVP_SPARSE,
+ 
+       /* Vulkan 1.1 */
+       .storageBuffer16BitAccess            = true,
+@@ -671,8 +673,8 @@ lvp_get_features(const struct lvp_physical_device *pdevice,
+       .shaderSharedFloat64AtomicAdd =  false,
+       .shaderImageFloat32Atomics =     true,
+       .shaderImageFloat32AtomicAdd =   true,
+-      .sparseImageFloat32Atomics =     DETECT_OS_LINUX,
+-      .sparseImageFloat32AtomicAdd =   DETECT_OS_LINUX,
++      .sparseImageFloat32Atomics =     LVP_SPARSE,
++      .sparseImageFloat32AtomicAdd =   LVP_SPARSE,
+ 
+       /* VK_EXT_shader_atomic_float2 */
+       .shaderBufferFloat16Atomics      = false,
+@@ -1504,7 +1506,7 @@ VKAPI_ATTR void VKAPI_CALL lvp_GetPhysicalDeviceQueueFamilyProperties2(
+          .queueFlags = VK_QUEUE_GRAPHICS_BIT |
+          VK_QUEUE_COMPUTE_BIT |
+          VK_QUEUE_TRANSFER_BIT |
+-         (DETECT_OS_LINUX ? VK_QUEUE_SPARSE_BINDING_BIT : 0),
++         (LVP_SPARSE ? VK_QUEUE_SPARSE_BINDING_BIT : 0),
+          .queueCount = 1,
+          .timestampValidBits = 64,
+          .minImageTransferGranularity = (VkExtent3D) { 1, 1, 1 },
+diff --git a/src/gallium/frontends/lavapipe/lvp_execute.c b/src/gallium/frontends/lavapipe/lvp_execute.c
+index 70d76d9..df9a008 100644
+--- a/src/gallium/frontends/lavapipe/lvp_execute.c
++++ b/src/gallium/frontends/lavapipe/lvp_execute.c
+@@ -2288,6 +2288,11 @@ static void handle_copy_image_to_buffer2(struct vk_cmd_queue_entry *cmd,
+    struct pipe_transfer *src_t, *dst_t;
+    uint8_t *src_data, *dst_data;
+ 
++   if (lvp_format_is_unpacked(src_image->vk.format)) {
++      mesa_logw_once("lavapipe: reading back packed ETC2 or ASTC texels is not supported");
++      return;
++   }
++
+    for (uint32_t i = 0; i < copycmd->regionCount; i++) {
+       const VkBufferImageCopy2 *region = &copycmd->pRegions[i];
+       const VkImageAspectFlagBits aspects = copycmd->pRegions[i].imageSubresource.aspectMask;
+@@ -2410,7 +2415,13 @@ static void handle_copy_buffer_to_image(struct vk_cmd_queue_entry *cmd,
+ 
+       const struct vk_image_buffer_layout buffer_layout =
+          vk_image_buffer_copy_layout(&dst_image->vk, &copycmd->pRegions[i]);
+-      if (src_format != dst_format) {
++      if (lvp_format_is_unpacked(dst_image->vk.format)) {
++         for (int z = 0; z < box.depth; z++)
++            lvp_unpack_texels(vk_format_to_pipe_format(dst_image->vk.format),
++                              (uint8_t *)dst_data + z * dst_t->layer_stride, dst_t->stride,
++                              (const uint8_t *)src_data + z * buffer_layout.image_stride_B,
++                              buffer_layout.row_stride_B, box.width, box.height);
++      } else if (src_format != dst_format) {
+          copy_depth_box(dst_data, dst_format,
+                         dst_t->stride, dst_t->layer_stride,
+                         0, 0, 0,
+diff --git a/src/gallium/frontends/lavapipe/lvp_formats.c b/src/gallium/frontends/lavapipe/lvp_formats.c
+index 2f2f3a1..2fffac3 100644
+--- a/src/gallium/frontends/lavapipe/lvp_formats.c
++++ b/src/gallium/frontends/lavapipe/lvp_formats.c
+@@ -94,6 +94,18 @@ lvp_physical_device_get_format_properties(struct lvp_physical_device *physical_d
+       return;
+    }
+ 
++   if (lvp_format_is_unpacked(format)) {
++      out_properties->linearTilingFeatures = 0;
++      out_properties->optimalTilingFeatures =
++         (VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT |
++          VK_FORMAT_FEATURE_2_BLIT_SRC_BIT |
++          VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
++          VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT |
++          VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
++      out_properties->bufferFeatures = 0;
++      return;
++   }
++
+    if (util_format_is_compressed(pformat)) {
+       if (pscreen->is_format_supported(pscreen, pformat, PIPE_TEXTURE_2D, 0, 0,
+                                        PIPE_BIND_SAMPLER_VIEW)) {
+diff --git a/src/gallium/frontends/lavapipe/lvp_private.h b/src/gallium/frontends/lavapipe/lvp_private.h
+index 81b85cc..e8b531f 100644
+--- a/src/gallium/frontends/lavapipe/lvp_private.h
++++ b/src/gallium/frontends/lavapipe/lvp_private.h
+@@ -77,6 +77,7 @@ typedef uint32_t xcb_window_t;
+ #include "vk_shader_module.h"
+ #include "vk_util.h"
+ #include "vk_format.h"
++#include "lvp_texcompress.h"
+ #include "vk_cmd_queue.h"
+ #include "vk_command_buffer.h"
+ #include "vk_command_pool.h"
+@@ -765,9 +766,19 @@ lvp_vk_format_to_pipe_format(VkFormat format)
+    case VK_FORMAT_R10X6G10X6_UNORM_2PACK16:
+    case VK_FORMAT_R12X4G12X4_UNORM_2PACK16:
+       return PIPE_FORMAT_R16G16_UNORM;
+-   default:
+-      return vk_format_to_pipe_format(format);
++   default: {
++      enum pipe_format pformat = vk_format_to_pipe_format(format);
++      enum pipe_format unpacked = lvp_unpacked_format(pformat);
++      return unpacked != PIPE_FORMAT_NONE ? unpacked : pformat;
+    }
++   }
++}
++
++/* Whether images of this format are unpacked on upload. */
++static inline bool
++lvp_format_is_unpacked(VkFormat format)
++{
++   return lvp_unpacked_format(vk_format_to_pipe_format(format)) != PIPE_FORMAT_NONE;
+ }
+ 
+ void
+diff --git a/src/gallium/frontends/lavapipe/lvp_texcompress.cpp b/src/gallium/frontends/lavapipe/lvp_texcompress.cpp
+new file mode 100644
+index 0000000..5734bd7
+--- /dev/null
++++ b/src/gallium/frontends/lavapipe/lvp_texcompress.cpp
+@@ -0,0 +1,47 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * ETC2, EAC and ASTC (LDR) for lavapipe.  llvmpipe cannot sample them, so
++ * their images keep unpacked texels and uploads go through Mesa's decoders.
++ */
++#include "util/format/u_format.h"
++#include "main/formats.h"
++
++extern "C" {
++#include "lvp_texcompress.h"
++
++/* The part of main/formats.c the decoders need. */
++bool _mesa_is_format_astc_2d(mesa_format format)
++{
++   return util_format_description((enum pipe_format)format)->layout == UTIL_FORMAT_LAYOUT_ASTC;
++}
++
++bool _mesa_is_format_srgb(mesa_format format)
++{
++   return util_format_is_srgb((enum pipe_format)format);
++}
++
++void _mesa_get_format_block_size(mesa_format format, unsigned *bw, unsigned *bh)
++{
++   *bw = util_format_get_blockwidth((enum pipe_format)format);
++   *bh = util_format_get_blockheight((enum pipe_format)format);
++}
++
++void _mesa_unpack_etc2_format(uint8_t *dst_row, unsigned dst_stride,
++                              const uint8_t *src_row, unsigned src_stride,
++                              unsigned src_width, unsigned src_height,
++                              mesa_format format, bool bgra);
++}
++
++#include "main/texcompress_astc.cpp"
++
++extern "C" void
++lvp_unpack_texels(enum pipe_format format, uint8_t *dst, unsigned dst_stride,
++                  const uint8_t *src, unsigned src_stride,
++                  unsigned width, unsigned height)
++{
++   if (util_format_description(format)->layout == UTIL_FORMAT_LAYOUT_ASTC)
++      _mesa_unpack_astc_2d_ldr(dst, dst_stride, src, src_stride, width, height, (mesa_format)format);
++   else
++      _mesa_unpack_etc2_format(dst, dst_stride, src, src_stride, width, height, (mesa_format)format, false);
++}
+diff --git a/src/gallium/frontends/lavapipe/lvp_texcompress.h b/src/gallium/frontends/lavapipe/lvp_texcompress.h
+new file mode 100644
+index 0000000..17fe19c
+--- /dev/null
++++ b/src/gallium/frontends/lavapipe/lvp_texcompress.h
+@@ -0,0 +1,34 @@
++/* SPDX-License-Identifier: MIT */
++#ifndef LVP_TEXCOMPRESS_H
++#define LVP_TEXCOMPRESS_H
++
++#include "util/format/u_format.h"
++
++/* The format an image of a packed format is kept in, or PIPE_FORMAT_NONE when
++ * llvmpipe handles the format itself.
++ */
++static inline enum pipe_format
++lvp_unpacked_format(enum pipe_format format)
++{
++   switch (format) {
++   case PIPE_FORMAT_ETC2_R11_UNORM: return PIPE_FORMAT_R16_UNORM;
++   case PIPE_FORMAT_ETC2_R11_SNORM: return PIPE_FORMAT_R16_SNORM;
++   case PIPE_FORMAT_ETC2_RG11_UNORM: return PIPE_FORMAT_R16G16_UNORM;
++   case PIPE_FORMAT_ETC2_RG11_SNORM: return PIPE_FORMAT_R16G16_SNORM;
++   default: break;
++   }
++   const struct util_format_description *desc = util_format_description(format);
++   if (desc->layout == UTIL_FORMAT_LAYOUT_ETC ||
++       (desc->layout == UTIL_FORMAT_LAYOUT_ASTC && desc->block.depth == 1))
++      return util_format_is_srgb(format) ? PIPE_FORMAT_R8G8B8A8_SRGB : PIPE_FORMAT_R8G8B8A8_UNORM;
++   return PIPE_FORMAT_NONE;
++}
++
++#ifdef __cplusplus
++extern "C"
++#endif
++void lvp_unpack_texels(enum pipe_format format, uint8_t *dst, unsigned dst_stride,
++                       const uint8_t *src, unsigned src_stride,
++                       unsigned width, unsigned height);
++
++#endif
+diff --git a/src/gallium/frontends/lavapipe/meson.build b/src/gallium/frontends/lavapipe/meson.build
+index 06adc5a..9795ff4 100644
+--- a/src/gallium/frontends/lavapipe/meson.build
++++ b/src/gallium/frontends/lavapipe/meson.build
+@@ -35,7 +35,9 @@ liblvp_files = files(
+     'lvp_pipeline_cache.c',
+     'lvp_query.c',
+     'lvp_ray_tracing_pipeline.c',
++    'lvp_texcompress.cpp',
+     'lvp_wsi.c')
++liblvp_files += files('../../../mesa/main/texcompress_etc.c')
+ 
+ if with_platform_android
+   liblvp_files += 'lvp_android.c'
+@@ -55,9 +57,10 @@ endif
+ liblavapipe_st = static_library(
+   'lavapipe_st',
+   [liblvp_files, lvp_entrypoints, sha1_h],
+-  c_args : [ c_msvc_compat_args, lvp_flags],
++  cpp_args : ['-ffunction-sections'],
++  c_args : ['-ffunction-sections', c_msvc_compat_args, lvp_flags],
+   gnu_symbol_visibility : 'hidden',
+-  include_directories : [ inc_include, inc_src, inc_util, inc_gallium, inc_gallium_aux, inc_llvmpipe ],
++  include_directories : [ inc_include, inc_src, inc_util, inc_gallium, inc_gallium_aux, inc_llvmpipe, include_directories('../../../mesa') ],
+   dependencies : [ dep_llvm, idep_nir, idep_mesautil, idep_vulkan_util, idep_vulkan_wsi,
+                    idep_vulkan_runtime, lvp_deps ]
+ )

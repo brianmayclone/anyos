@@ -3,7 +3,7 @@
 
 Output: DEST/enter (launcher), DEST/tree (system files), DEST/licenses.
 Everything comes from the AOSP system image without Google apps, from
-SwiftShader and from bin/axe/runtime. Host tools never enter the output.
+Mesa and from bin/axe/runtime. Host tools never enter the output.
 """
 import argparse
 import fcntl
@@ -26,7 +26,6 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "bin/axe/runtime"
 NDK = ("android-ndk-r27c-linux.zip", "https://dl.google.com/android/repository/android-ndk-r27c-linux.zip",
        "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc")
-SWIFTSHADER = ("https://swiftshader.googlesource.com/SwiftShader", "8c473a111d30c193683b93600b6f571940800d08")
 SUPER = 2 << 20
 PARTITIONS = ("system", "system_ext", "product", "vendor")
 
@@ -154,34 +153,16 @@ def link(src, dst):
     shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True, copy_function=one)
 
 
-def swiftshader(ndk, work, out, jobs):
-    """Vulkan on the processor."""
-    if os.getenv("ANYOS_AXE_OFFLINE") == "1":
-        raise RuntimeError("offline AXE cache has no SwiftShader build")
-    patch = RUNTIME / "swiftshader.patch"
-    source, build = work / "swiftshader", work / "swiftshader-build"
-    run("git", "init", "-q", source)
-    run("git", "-C", source, "fetch", "-q", "--depth=1", SWIFTSHADER[0], SWIFTSHADER[1])
-    run("git", "-C", source, "checkout", "-q", "--detach", SWIFTSHADER[1])
-    run("git", "-C", source, "apply", patch)
-    # Its build files download a commit hook unless there is one.
-    (source / ".git/hooks").mkdir(exist_ok=True)
-    (source / ".git/hooks/commit-msg").touch()
-    toolchain = work / "android.cmake"
+def cmake_toolchain(ndk, work):
+    """The file that makes CMake build for Android."""
+    file = work / "android.cmake"
     lines = ["set(CMAKE_SYSTEM_NAME Android)", "set(CMAKE_SYSTEM_VERSION 1)", "set(CMAKE_SYSTEM_PROCESSOR x86_64)",
              f'set(CMAKE_C_COMPILER "{ndk}/x86_64-linux-android34-clang")',
              f'set(CMAKE_CXX_COMPILER "{ndk}/x86_64-linux-android34-clang++")',
-             "set(CMAKE_ASM_COMPILER ${CMAKE_C_COMPILER})", "set(CMAKE_POSITION_INDEPENDENT_CODE ON)",
-             'set(CMAKE_SHARED_LINKER_FLAGS_INIT "-static-libstdc++ -Wl,-Bsymbolic")']
+             "set(CMAKE_ASM_COMPILER ${CMAKE_C_COMPILER})", "set(CMAKE_POSITION_INDEPENDENT_CODE ON)"]
     lines += [f'set(CMAKE_{tool.upper()} "{ndk}/llvm-{tool}")' for tool in ("ar", "ranlib", "strip")]
-    toolchain.write_text("\n".join(lines) + "\n")
-    off = ("BUILD_TESTS", "BUILD_PVR", "WARNINGS_AS_ERRORS", "BUILD_WSI_XCB", "BUILD_WSI_WAYLAND", "BUILD_BENCHMARKS")
-    run("cmake", "-S", source, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-        f"-DCMAKE_TOOLCHAIN_FILE={toolchain}", "-DREACTOR_BACKEND=Subzero",
-        *(f"-DSWIFTSHADER_{name}=0" for name in off), stdout=subprocess.DEVNULL)
-    run("ninja", "-C", build, f"-j{jobs}", "vk_swiftshader", stdout=subprocess.DEVNULL)
-    run(ndk / "llvm-strip", "-o", out / "vulkan.pastel.so", build / "libvk_swiftshader.so")
-    shutil.copyfile(source / "LICENSE.txt", out / "LICENSE.txt")
+    file.write_text("\n".join(lines) + "\n")
+    return file
 
 
 def host_library(ndk, root, out):
@@ -277,6 +258,7 @@ def main():
     args = parser.parse_args()
     os.umask(0o022)  # The same rights in every checkout.
     import build_a64  # which needs this module
+    import build_axe_lavapipe as lavapipe
     args.cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     cache, dest = args.cache.resolve(), args.destination.resolve()
     prefix = "android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/"
@@ -288,7 +270,8 @@ def main():
 
     def graphics(work, out):
         print("AXE: building the graphics library", flush=True)
-        swiftshader(toolchain(work), work, out, args.jobs)
+        ndk = toolchain(work)
+        lavapipe.library(cache, ndk, cmake_toolchain(ndk, work), args.jobs, work, out)
 
     def android(work, out):
         print("AXE: unpacking Android", flush=True)
@@ -325,7 +308,7 @@ def main():
     # write gigabytes twice.
     with (cache / "tree.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        vulkan = keep(cache, "swiftshader-" + key(RUNTIME / "swiftshader.patch", SWIFTSHADER[1], NDK[2]), graphics)
+        vulkan = keep(cache, lavapipe.name(), graphics)
         base = keep(cache, "android-" + key(SDK[2], PARTITIONS, *map(inspect.getsource, (partitions, extract, copy, assemble, tidy))), android)
         sources = sorted(p for p in RUNTIME.rglob("*") if p.is_file())
         layer = keep(cache, "host-" + key(inspect.getsource(host_library), inspect.getsource(host_classes), inspect.getsource(bridge_library), build_a64.name(), base.name, NDK[2], D8[2], JDK[2], *sources), host)
@@ -339,12 +322,12 @@ def main():
             shutil.rmtree(dest, ignore_errors=True)
             dest.mkdir(parents=True)
             link(base, dest)
-            copy(vulkan / "vulkan.pastel.so", dest / "tree/vendor/lib64/hw/vulkan.pastel.so")
-            copy(vulkan / "LICENSE.txt", dest / "licenses/SwiftShader.txt")
+            copy(vulkan / "vulkan.lavapipe.so", dest / "tree/vendor/lib64/hw/vulkan.lavapipe.so")
+            for text in (vulkan / "licenses").iterdir():
+                copy(text, dest / "licenses" / f"lavapipe-{text.name}")
         listed.unlink(missing_ok=True)
         link(layer, dest)
-        listed.write_text("".join(f"{n}\t{h}\t{u}\n" for n, u, h in (SDK, NDK, D8, JDK))
-                          + f"SwiftShader\t{SWIFTSHADER[1]}\t{SWIFTSHADER[0]}\n"
+        listed.write_text("".join(f"{n}\t{h}\t{u}\n" for n, u, h in (SDK, NDK, D8, JDK, *lavapipe.SOURCES))
                           + f"dynarmic\t{build_a64.DYNARMIC[1]}\t{build_a64.DYNARMIC[0]}\n"
                           + "\t".join((build_a64.BOOST[0], build_a64.BOOST[2], build_a64.BOOST[1])) + "\n" + mark)
     print(f"AXE: {sum(1 for p in dest.rglob('*') if p.is_file())} files ready", flush=True)

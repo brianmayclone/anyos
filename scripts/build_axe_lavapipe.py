@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Build lavapipe, Mesa's Vulkan on the processor, for the Android tree of AXE.
+
+build_axe_lavapipe.py OUTPUT --ndk BIN
+OUTPUT receives vulkan.lavapipe.so and the licenses. LLVM is linked in,
+because lavapipe compiles shaders to machine code with it.
+"""
+import argparse
+import inspect
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+
+from build_axe import acquire
+from build_axe_tree import NDK, keep, key, run
+
+RUNTIME = Path(__file__).resolve().parents[1] / "bin/axe/runtime"
+MESA = ("mesa-25.0.7.tar.xz", "https://archive.mesa3d.org/mesa-25.0.7.tar.xz",
+        "592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6")
+LLVM = ("llvm-project-19.1.7.src.tar.xz",
+        "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/llvm-project-19.1.7.src.tar.xz",
+        "82401fea7b79d0078043f7598b835284d6650a75b93e64b6f761ea7b63097501")
+DRM = ("libdrm-2.4.124.tar.xz", "https://dri.freedesktop.org/libdrm/libdrm-2.4.124.tar.xz",
+       "ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379")
+SOURCES = (MESA, LLVM, DRM)
+PYTHON = ("meson==1.6.1", "mako==1.3.10", "pyyaml==6.0.2", "packaging==25.0")
+# Program and the Debian or Ubuntu package it comes from.
+TOOLS = {"m4": "m4", "bison": "bison", "flex": "flex", "glslangValidator": "glslang-tools"}
+
+
+def unpack(archive, target, *folders):
+    """The top folder of an archive becomes TARGET."""
+    with tarfile.open(archive) as source:
+        top = source.next().name.split("/")[0]
+    with tarfile.open(archive) as source:
+        wanted = [m for m in source if not folders or m.name.startswith(tuple(f"{top}/{f}/" for f in folders))]
+        source.extractall(target.parent / "unpack", wanted, filter="data")
+    (target.parent / "unpack" / top).rename(target)
+
+
+def tools(work):
+    """The environment with every host program that Mesa's build runs."""
+    env = dict(os.environ)
+    python = work / "python"
+    run(sys.executable, "-m", "venv", python)
+    run(python / "bin/pip", "-q", "--disable-pip-version-check", "install", *PYTHON)
+    env["PATH"] = f"{python}/bin:{env['PATH']}"
+    missing = [package for program, package in TOOLS.items() if not shutil.which(program)]
+    if missing:
+        # Unpacked for this build only; needs no rights.
+        packages, root = work / "packages", work / "tools"
+        packages.mkdir()
+        try:
+            run("apt-get", "download", "-qq", *missing, cwd=packages)
+            for package in packages.glob("*.deb"):
+                run("dpkg", "-x", package, root)
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise RuntimeError(f"building AXE needs these packages: {' '.join(missing)}") from error
+        env["PATH"] = f"{root}/usr/bin:{env['PATH']}"
+        if "bison" in missing:
+            env["BISON_PKGDATADIR"] = f"{root}/usr/share/bison"
+        env["M4"] = shutil.which("m4", path=env["PATH"])
+    return env
+
+
+def llvm(cache, toolchain, jobs, work, out):
+    source, build = work / "llvm", work / "llvm-build"
+    unpack(acquire(cache, LLVM), source, "llvm", "cmake", "third-party")
+    off = ("ENABLE_ZLIB", "ENABLE_ZSTD", "ENABLE_LIBXML2", "ENABLE_LIBEDIT", "ENABLE_RTTI", "ENABLE_ASSERTIONS",
+           "INCLUDE_TESTS", "INCLUDE_EXAMPLES", "INCLUDE_BENCHMARKS", "INCLUDE_DOCS", "BUILD_TOOLS", "BUILD_UTILS")
+    run("cmake", "-S", source / "llvm", "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+        f"-DCMAKE_TOOLCHAIN_FILE={toolchain}", f"-DCMAKE_INSTALL_PREFIX={out}", "-DLLVM_TARGETS_TO_BUILD=X86", "-DLLVM_TARGET_ARCH=X86_64",
+        "-DLLVM_HOST_TRIPLE=x86_64-unknown-linux-android34", "-DLLVM_DEFAULT_TARGET_TRIPLE=x86_64-unknown-linux-android34",
+        # llvm-config has to run here, so it must not need Android's libraries.
+        "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libstdc++",
+        "-DCROSS_TOOLCHAIN_FLAGS_NATIVE=-DCMAKE_C_COMPILER=cc;-DCMAKE_CXX_COMPILER=c++",
+        *(f"-DLLVM_{name}=OFF" for name in off), stdout=subprocess.DEVNULL)
+    run("ninja", "-C", build, f"-j{jobs}", "llvm-config", "llvm-libraries", stdout=subprocess.DEVNULL)
+    run("ninja", "-C", build, "install-llvm-libraries", "install-llvm-headers", stdout=subprocess.DEVNULL)
+    (out / "bin").mkdir()
+    shutil.copy2(build / "bin/llvm-config", out / "bin/llvm-config")  # finds the rest from where it lies
+    shutil.copyfile(source / "llvm/LICENSE.TXT", out / "LICENSE.TXT")
+
+
+def library(cache, ndk, toolchain, jobs, work, out):
+    if os.getenv("ANYOS_AXE_OFFLINE") == "1":
+        raise RuntimeError("offline AXE cache has no lavapipe build")
+    env = tools(work)
+    unpack(acquire(cache, MESA), work / "mesa")
+    unpack(acquire(cache, DRM), work / "drm")
+    run("git", "apply", "--directory=mesa", RUNTIME / "lavapipe.patch", cwd=work, env={**env, "GIT_CEILING_DIRECTORIES": str(work.parent)})
+    # Apart, so that a change to the patch does not build it again.
+    compiler = keep(cache, "llvm-" + key(inspect.getsource(llvm), LLVM[2], NDK[2]),
+                    lambda work, out: llvm(cache, toolchain, jobs, work, out))
+    config = compiler / "bin/llvm-config"
+    # Only what this build made, never a library of this computer.
+    packages, finder = work / "pkgconfig", work / "pkg-config"
+    packages.mkdir()
+    finder.write_text(f"#!/bin/sh\nPKG_CONFIG_LIBDIR={shlex.quote(str(packages))} PKG_CONFIG_PATH= exec {shutil.which('pkg-config')} \"$@\"\n")
+    finder.chmod(0o755)
+    hidden = ":".join(["libc++_static.a", "libc++abi.a", *sorted(p.name for p in compiler.glob("lib/libLLVM*.a"))])
+    flags = f"['-static-libstdc++', '-Wl,-Bsymbolic', '-Wl,--gc-sections', '-Wl,--exclude-libs,{hidden}']"
+    cross = work / "cross.ini"
+    cross.write_text(f"""[binaries]
+c = '{ndk}/x86_64-linux-android34-clang'
+cpp = '{ndk}/x86_64-linux-android34-clang++'
+ar = '{ndk}/llvm-ar'
+strip = '{ndk}/llvm-strip'
+llvm-config = '{config}'
+pkg-config = '{finder}'
+[built-in options]
+c_args = ['-Wno-everything']
+cpp_args = ['-Wno-everything']
+c_link_args = {flags}
+cpp_link_args = {flags}
+[host_machine]
+system = 'android'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'
+""")
+    quiet = dict(env=env, stdout=subprocess.DEVNULL)
+    prefix = work / "drm-out"
+    run("meson", "setup", work / "drm-build", work / "drm", f"--cross-file={cross}", "--buildtype=release", "--default-library=static",
+        f"--prefix={prefix}", "--libdir=lib", *(f"-D{name}=disabled" for name in (
+            "intel", "radeon", "amdgpu", "nouveau", "vmwgfx", "freedreno", "etnaviv", "vc4", "man-pages", "cairo-tests", "valgrind")),
+        "-Dtests=false", **quiet)
+    run("ninja", "-C", work / "drm-build", "install", **quiet)
+    shutil.copyfile(prefix / "lib/pkgconfig/libdrm.pc", packages / "libdrm.pc")
+    build = work / "mesa-build"
+    run("meson", "setup", build, work / "mesa", f"--cross-file={cross}", "--buildtype=release", "-Db_ndebug=true",
+        "-Dplatforms=android", "-Dplatform-sdk-version=34", "-Dandroid-stub=true", "-Dandroid-strict=false",
+        "-Dgallium-drivers=llvmpipe", "-Dvulkan-drivers=swrast", "-Dllvm=enabled", "-Dshared-llvm=disabled", "-Dcpp_rtti=false",
+        "-Dopengl=false", "-Dbuild-tests=false", "-Dvideo-codecs=", *(f"-D{name}=disabled" for name in (
+            "android-libbacktrace", "egl", "gles1", "gles2", "gbm", "glx", "shared-glapi", "zstd", "xmlconfig", "expat")), **quiet)
+    built = "src/gallium/targets/lavapipe/libvulkan_lvp.so"
+    run("ninja", "-C", build, f"-j{jobs}", built, **quiet)
+    run(ndk / "llvm-strip", "-o", out / "vulkan.lavapipe.so", build / built)
+    licenses = out / "licenses"
+    licenses.mkdir()
+    shutil.copyfile(work / "mesa/docs/license.rst", licenses / "mesa.txt")
+    shutil.copyfile(compiler / "LICENSE.TXT", licenses / "llvm.txt")
+    text = (work / "drm/xf86drm.h").read_text()
+    (licenses / "libdrm.txt").write_text(next(c for c in re.findall(r"/\*.*?\*/", text, re.S) if "Permission is" in c) + "\n")
+
+
+def name():
+    """Of the cache entry: everything that decides about its content."""
+    return "lavapipe-" + key(Path(__file__), RUNTIME / "lavapipe.patch", NDK[2])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--ndk", type=Path, required=True)
+    parser.add_argument("--work", type=Path, required=True, help="an empty folder")
+    parser.add_argument("--cache", type=Path, default=os.getenv("ANYOS_AXE_CACHE", Path.home() / ".cache/anyos/axe"))
+    parser.add_argument("--jobs", type=int, default=6)
+    args = parser.parse_args()
+    from build_axe_tree import cmake_toolchain
+    for folder in (args.output, args.work):
+        folder.mkdir(parents=True, exist_ok=True)
+    work, ndk = args.work.resolve(), args.ndk.resolve()
+    library(args.cache.resolve(), ndk, cmake_toolchain(ndk, work), args.jobs, work, args.output.resolve())
+
+
+if __name__ == "__main__":
+    main()

@@ -57,7 +57,7 @@ jobs:
           if [[ ! -s "$source_list" ]]; then source_list=/etc/apt/sources.list; fi
           apt_opts=(-o "Dir::Etc::sourcelist=$source_list" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
           sudo apt-get "${apt_opts[@]}" update -q
-          sudo apt-get "${apt_opts[@]}" install -y cmake ninja-build nasm clang lld llvm zstd xorriso python3-pil exfatprogs libasound2-dev acpica-tools autoconf automake libtool ntfs-3g gcc-mingw-w64-i686-posix g++-mingw-w64-i686-posix meson bison flex python3-mako python3-yaml python3-packaging
+          sudo apt-get "${apt_opts[@]}" install -y cmake ninja-build nasm clang lld llvm zstd xorriso python3-pil exfatprogs libasound2-dev acpica-tools autoconf automake libtool ntfs-3g gcc-mingw-w64-i686-posix g++-mingw-w64-i686-posix meson bison flex glslang-tools python3-mako python3-yaml python3-packaging
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src --component llvm-tools-preview
           # Use matching COFF import-library and linker implementations.
           ln -s "$(rustc --print target-libdir)/../bin/rust-lld" "$RUNNER_TEMP/lld-link"

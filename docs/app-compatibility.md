@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [Report a result](#updating-this-page)
 
-**135 app and platform combinations** · 89 Linux · 32 Windows · 14 Android
+**137 app and platform combinations** · 89 Linux · 32 Windows · 16 Android
 
 Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -175,6 +175,8 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Feudal Tactics 1.5.5](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Recruited units, conquered territory and played a turn against the AI. |
 | [Orbit](../tests/compat/axe_guest.py) | Android · AXE | ? | ✓ | Played the bundled APK, scored with pointer input and restored the window from the Dock. |
 | [Disc Tracker 0.28.1](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. React Native. Showed the empty bag and its first dialog. Nothing was entered. |
+| [Flicky Bee 1.3](axe/graphics.md) | Android · AXE | ✓ | ✓ | ARM64. Godot with Vulkan. Installed as a package of several APKs, which was made from the original for this test. Opened the menu. The 3D level was played with the original APK. |
+| [GravityMark 1.90](axe/graphics.md) | Android · AXE | ? | ? | ARM64. Vulkan. Showed its menu. The benchmark is too heavy without a graphics processor. |
 | [Keycard Pal 1.19.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. React Native. Finished the welcome screen and opened the main menu. The app needs a hardware wallet for its purpose. |
 | [Kid3 3.10.2](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Qt. Opened the tag editor. No file was edited. |
 | [Materializr 1.8.1-beta.1](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. SDL. Showed its start dialogs, which are made for larger windows. Nothing was modelled. |

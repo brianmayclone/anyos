@@ -72,7 +72,7 @@ static void init_props() {
       {"dalvik.vm.extra-opts", "-Xnorelocate"}, {"dalvik.vm.lockprof.threshold", "500"},
       {"persist.sys.locale", "en-US"}, {"persist.sys.timezone", "UTC"}, {"ro.config.low_ram", "false"},
       {"sys.boot_completed", "1"}, {"servicemanager.ready", "true"}, {"hwservicemanager.ready", "true"}, {"sys.use_memfd", "true"}, {"dev.bootcomplete", "1"}, {"init.svc.bootanim", "stopped"},
-      {"ro.opengles.version", "196609"}, {"ro.hardware.egl", "angle"}, {"ro.hardware.vulkan", "pastel"}, {"debug.stagefright.ccodec", "4"}, {"ro.crypto.state", "encrypted"},
+      {"ro.opengles.version", "196609"}, {"ro.hardware.egl", "angle"}, {"ro.hardware.vulkan", "lavapipe"}, {"debug.stagefright.ccodec", "4"}, {"ro.crypto.state", "encrypted"},
       {"ro.vndk.version", "34"}, {"ro.surface_flinger.running_without_sync_framework", "true"},
   };
   for (auto &v : values) put(v[0], v[1]);
@@ -249,6 +249,8 @@ static int allocate(uint32_t w, uint32_t h, int format, uint32_t layers, uint64_
   uint32_t row = format == 33 ? w : (w + 15) & ~15u;
   uint64_t size = bpp ? (uint64_t)row * h * bpp : (uint64_t)row * h + (uint64_t)row * ((h + 1) / 2);
   size *= layers ? layers : 1;
+  // Graphics drivers read and write whole blocks of 4 by 4 pixels.
+  if (bpp && format != 33) size += (uint64_t)row * bpp * 3;
   size = (size + 4095) & ~4095ull;
   if (size > (1u << 30)) return -12;
   int fd = syscall(__NR_memfd_create, "gralloc", 1);

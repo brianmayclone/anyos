@@ -135,5 +135,4 @@ in anyOS itself are in the [compatibility list](../app-compatibility.md).
    Kid3 may report a destroyed mutex of a system library while it closes.
 2. Crash handlers of an app are not called for faults in translated code.
 3. C++ exceptions cannot cross native functions, `dlclose` does nothing.
-4. Vulkan games run on the processor and are slow: Flicky Bee (Godot, 3D)
-   shows two or three frames per second on the Linux host.
+4. Vulkan runs on the processor, see [graphics](graphics.md).
