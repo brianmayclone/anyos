@@ -133,4 +133,14 @@ fn edges_without_text() {
     assert_eq!(found("_f_more"), Some(ExportKind::Regular(5)));
     assert_eq!(found("_"), None);
     assert_eq!(found("_f_mor"), None);
+
+    // The longer name goes on behind the edge without text, beside one with text.
+    let trie = b"\0\x01_f\0\x06\0\x02L\0\x0d\0\x11\x02\0\x05\0\x02\0\x07\x01M\0\x0d";
+    data[at..at + trie.len()].copy_from_slice(trie);
+    let image = Image::parse(&data).unwrap();
+    let found = |name| image.export(name).unwrap().map(|e| e.kind);
+    assert_eq!(found("_f"), Some(ExportKind::Regular(7)));
+    assert_eq!(found("_fL"), Some(ExportKind::Regular(5)));
+    assert_eq!(found("_fM"), Some(ExportKind::Regular(5)));
+    assert_eq!(found("_fN"), None);
 }

@@ -61,28 +61,37 @@ impl<'a> Image<'a> {
         }
         let (mut node, mut rest) = (0usize, name.as_bytes());
         // Each step consumes at least one byte or ends the search, except for
-        // edges without text. Newer linkers write them where one name ends and
-        // another goes on. Their number is limited here.
+        // edges without text. Newer linkers write them, also in front of the
+        // rest of longer names. They are tried after the others, and their
+        // number is limited here.
+        let mut later: Vec<(usize, &[u8])> = Vec::new();
         let mut empty = 0;
-        'node: loop {
+        loop {
             let (export, mut at) = terminal(trie, node)?;
-            if rest.is_empty() && (export.is_some() || empty == 16) {
+            if rest.is_empty() && export.is_some() {
                 return Ok(export);
             }
             let count = *trie.get(at).ok_or(Error::Truncated)?;
             at += 1;
+            let mut found = None;
             for _ in 0..count {
                 let edge = cstr(trie, at)?.as_bytes();
                 at += edge.len() + 1;
                 let next = uleb(trie, &mut at)? as usize;
-                if edge.is_empty() == rest.is_empty() && rest.starts_with(edge) {
-                    empty += edge.is_empty() as u32;
-                    rest = &rest[edge.len()..];
-                    node = next;
-                    continue 'node;
+                if edge.is_empty() {
+                    empty += 1;
+                    if empty > 64 {
+                        return Err(Error::Malformed("export trie loops"));
+                    }
+                    later.push((next, rest));
+                } else if found.is_none() && rest.starts_with(edge) {
+                    found = Some((next, &rest[edge.len()..]));
                 }
             }
-            return Ok(None);
+            match found.or_else(|| later.pop()) {
+                Some(step) => (node, rest) = step,
+                None => return Ok(None),
+            }
         }
     }
 
