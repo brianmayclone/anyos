@@ -13,6 +13,13 @@ u32 __stdcall GetCurrentDirectoryW(u32, u16 *);
 int __stdcall SetEnvironmentVariableW(const u16 *, const u16 *);
 int __stdcall IsBadReadPtr(const void *, u32);
 void __stdcall OutputDebugStringA(const char *);
+u32 __stdcall CreateFileA(const char *, u32, u32, const u32 *, u32, u32, u32);
+int __stdcall ReadFile(u32, void *, u32, u32 *, void *);
+int __stdcall WriteFile(u32, const void *, u32, u32 *, void *);
+int __stdcall SetEndOfFile(u32);
+int __stdcall CloseHandle(u32);
+u32 __stdcall SetFilePointer(u32, int, int *, u32);
+int __stdcall GetVolumeInformationW(const u16 *, u16 *, u32, u32 *, u32 *, u32 *, u16 *, u32);
 void __declspec(noreturn) __stdcall ExitProcess(u32);
 
 typedef struct {
@@ -374,4 +381,44 @@ u32 WIN(GetCurrentProcessorNumber, 0) GetCurrentProcessorNumber(void) {
     u32 a = 1, b, c, d;
     __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d));
     return b >> 24;
+}
+
+// File functions of 16-bit Windows. The linker drops the underscore of names
+// exported here, build.rs lists them.
+u32 __stdcall _lopen(const char *path, int mode) {
+    static const u32 access[4] = {0x80000000u, 0x40000000u, 0xc0000000u, 0}, share[8] = {3, 0, 1, 2, 3, 3, 3, 3};
+    if (!path || (mode & 3) == 3) return fail(87) - 1u;
+    return CreateFileA(path, access[mode & 3], share[mode >> 4 & 7], NULL, 3, 0x80, 0);
+}
+u32 __stdcall _lcreat(const char *path, int attributes) {
+    if (!path) return fail(87) - 1u;
+    return CreateFileA(path, 0xc0000000u, 3, NULL, 2, attributes & 7 ? (u32)attributes & 7 : 0x80, 0);
+}
+u32 __stdcall _lread(u32 file, void *data, u32 bytes) {
+    u32 done = 0;
+    return ReadFile(file, data, bytes, &done, NULL) ? done : UINT32_MAX;
+}
+u32 __stdcall _lwrite(u32 file, const void *data, u32 bytes) {
+    u32 done = 0;
+    if (!bytes) return SetEndOfFile(file) ? 0 : UINT32_MAX;
+    return WriteFile(file, data, bytes, &done, NULL) ? done : UINT32_MAX;
+}
+u32 __stdcall _llseek(u32 file, int offset, int origin) {
+    return SetFilePointer(file, offset, NULL, (u32)origin);
+}
+u32 __stdcall _lclose(u32 file) { return CloseHandle(file) ? 0 : UINT32_MAX; }
+
+int WIN(GetVolumeInformationA, 32)
+GetVolumeInformationA(const char *root, char *name, u32 room, u32 *serial, u32 *longest, u32 *flags, char *system,
+                      u32 system_room) {
+    u16 label[261], kind[261];
+    int units;
+    u16 *wide = root ? widen(root, -1, &units) : NULL;
+    if (root && !wide) return fail(87);
+    int ok = GetVolumeInformationW(wide, label, 261, serial, longest, flags, kind, 261);
+    free(wide);
+    if (!ok) return 0;
+    if (name && !WideCharToMultiByte(0, 0, label, -1, name, (int)room, NULL, NULL)) return fail(234);
+    if (system && !WideCharToMultiByte(0, 0, kind, -1, system, (int)system_room, NULL, NULL)) return fail(234);
+    return 1;
 }

@@ -301,7 +301,10 @@ fn decode_storage(
     {
         return None;
     }
-    let sectors = size / sector - 1;
+    // Sectors that the FAT does not describe belong to no stream. Some packages
+    // have such a tail.
+    let described = long(b, 44)?.checked_mul(sector / 4)?;
+    let sectors = (size / sector - 1).min(described);
     let mut fat = read_fat(b, sector, sectors, read_at)?;
     let mut read = |offset: usize, out: &mut [u8]| read_at(offset.checked_add(sector)?, out);
     let dir = chain(

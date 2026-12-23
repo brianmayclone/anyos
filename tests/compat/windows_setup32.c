@@ -38,6 +38,13 @@ static U run(const char *text, U *code) {
     return waited || !ok ? 1 : 0;
 }
 
+static U languages;
+static int CALL language(U module, U type, U name, W id, U data) {
+    (void)module, (void)name;
+    if (type == 10 && id == 0x407) languages += data;
+    return 1;
+}
+
 void mainCRTStartup(void) {
     U msi = LoadLibraryA("msi.dll"), common = LoadLibraryA("comctl32"), gdi = LoadLibraryA("gdi32.dll");
     U reg = LoadLibraryA("advapi32.dll"), rpc = LoadLibraryA("rpcrt4.dll");
@@ -76,6 +83,31 @@ void mainCRTStartup(void) {
     CHECK(NdrProxyErrorHandler(5) == 0x80070005u && NdrProxyErrorHandler(0xc0000005u) == 0xc0000005u);
     GET(F2, gdi, SelectClipRgn);
     CHECK(!SelectClipRgn(0, 0));
+
+    // File functions of 16-bit Windows, volume names, resource languages
+    U kernel = LoadLibraryA("kernel32.dll");
+    GET(F2, kernel, _lcreat);
+    GET(F2, kernel, _lopen);
+    GET(F3, kernel, _lwrite);
+    GET(F3, kernel, _lread);
+    GET(F3, kernel, _llseek);
+    GET(F1, kernel, _lclose);
+    U file = _lcreat(P("C:\\setup32.tmp"), 0);
+    CHECK(file != ~0u && _lwrite(file, P("0123456789"), 10) == 10 && !_lclose(file));
+    file = _lopen(P("C:\\setup32.tmp"), 0);
+    CHECK(file != ~0u && _llseek(file, (U)-4, 2) == 6 && _lread(file, P(text), 32) == 4 && text[0] == '6');
+    CHECK(_lwrite(file, P("x"), 1) == ~0u && !_lclose(file) && _lopen(P("C:\\setup32.no"), 0) == ~0u);
+    GET(F1, kernel, DeleteFileA);
+    CHECK(DeleteFileA(P("C:\\setup32.tmp")));
+    typedef U(CALL * F8)(U, U, U, U, U, U, U, U);
+    GET(F8, kernel, GetVolumeInformationA);
+    U longest = 0;
+    CHECK(GetVolumeInformationA(P("C:\\"), 0, 0, 0, P(&longest), 0, P(text), 32) && longest == 255 && text[0]);
+    typedef U(CALL * F5)(U, U, U, U, U);
+    GET(F5, kernel, EnumResourceLanguagesA);
+    CHECK(!EnumResourceLanguagesA(0, 16, 999, P(language), 0) && !languages);
+    CHECK(EnumResourceLanguagesA(0, 10, 7, P(language), 5) && languages == 5);
+    CHECK(EnumResourceLanguagesA(0, 10, P("Named"), P(language), 7) && languages == 12);
 
     // /y is not supported. The quiet program reports that and shows nothing.
     U code = 0;

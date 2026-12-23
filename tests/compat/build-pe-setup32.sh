@@ -12,5 +12,7 @@ printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS LoadLibraryA@4 GetProcAddress@8 Win
 llvm-dlltool -m i386 -k -d "$work/k.def" -l "$work/k.lib"
 clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -fno-builtin \
     -Wall -Wextra -Werror -c "$src/windows_setup32.c" -o "$work/setup.obj"
+printf '%s\n' 'LANGUAGE 7, 1' '7 RCDATA { "one" }' 'Named RCDATA { "two" }' >"$work/setup.rc"
+llvm-rc /fo "$work/setup.res" "$work/setup.rc"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$out/setup32.exe" \
-    "$work/setup.obj" "$work/k.lib"
+    "$work/setup.obj" "$work/setup.res" "$work/k.lib"

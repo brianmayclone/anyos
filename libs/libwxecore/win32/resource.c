@@ -160,6 +160,82 @@ FindResourceExW(uintptr_t module, const u16 *type, const u16 *name, u16 language
     return find_resource(module, name, type, language);
 }
 #endif
+#ifdef _M_IX86
+// ---- Languages of a resource, read from the directory in the mapped image
+typedef struct {
+    const uint8_t *data;
+    u32 size;
+} Directory;
+static u32 get32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
+
+// Offset of the entry `key` below the directory at `at`, or 0.
+static u32 resource_child(Directory d, u32 at, uintptr_t key) {
+    if (at > d.size || d.size - at < 16) return 0;
+    u32 counts = get32(d.data + at + 12), all = (counts & 0xffff) + (counts >> 16);
+    if (all > (d.size - at - 16) / 8) return 0;
+    for (u32 i = 0; i < all; ++i) {
+        const uint8_t *entry = d.data + at + 16 + i * 8;
+        u32 name = get32(entry), next = get32(entry + 4);
+        if (!(next >> 31)) continue;
+        next &= 0x7fffffff;
+        if (!(name >> 31)) {
+            if (key <= 65535 && name == key) return next;
+            continue;
+        }
+        name &= 0x7fffffff;
+        if (key <= 65535 || name > d.size - 2) continue;
+        u32 units = d.data[name] | d.data[name + 1] << 8, n = 0;
+        if (units > (d.size - name - 2) / 2) continue;
+        const u16 *want = ADDR(key);
+        for (; n < units && want[n]; ++n) {
+            u16 c = (u16)(d.data[name + 2 + n * 2] | d.data[name + 3 + n * 2] << 8), w = want[n];
+            if (c >= 'a' && c <= 'z') c -= 32;
+            if (w >= 'a' && w <= 'z') w -= 32;
+            if (c != w) break;
+        }
+        if (n == units && !want[n]) return next;
+    }
+    return 0;
+}
+typedef int(__stdcall *EnumLanguages)(uintptr_t, const void *, const void *, u16, intptr_t);
+static int enum_languages(uintptr_t module, const u16 *type, const u16 *name, const void *kind, const void *label,
+                          EnumLanguages call, intptr_t data) {
+    uintptr_t base = (module ? module : image()) & ~(uintptr_t)3, t = identifier(type), n = identifier(name);
+    if (!call || t == UINTPTR_MAX || n == UINTPTR_MAX) {
+        SetLastError(87);
+        return 0;
+    }
+    // The kernel checks the handle and that the resource exists.
+    if (!find_resource(module, name, type, 0)) return 0;
+    const uint8_t *header = (const uint8_t *)ADDR(base) + get32((const uint8_t *)ADDR(base) + 60) + 24;
+    const uint8_t *entry = header + (header[1] == 2 ? 128 : 112);
+    Directory d = {(const uint8_t *)ADDR(base) + get32(entry), get32(entry + 4)};
+    u32 at = resource_child(d, 0, t);
+    at = at ? resource_child(d, at, n) : 0;
+    if (!at || at > d.size || d.size - at < 16) {
+        SetLastError(1814);
+        return 0;
+    }
+    u32 counts = get32(d.data + at + 12), all = (counts & 0xffff) + (counts >> 16);
+    if (all > (d.size - at - 16) / 8) return 0;
+    for (u32 i = 0; i < all; ++i)
+        if (!call(module, kind, label, (u16)get32(d.data + at + 16 + i * 8), data)) return 0;
+    return 1;
+}
+int WIN(EnumResourceLanguagesW, 20)
+EnumResourceLanguagesW(uintptr_t module, const u16 *type, const u16 *name, EnumLanguages call, intptr_t data) {
+    return enum_languages(module, type, name, type, name, call, data);
+}
+int WIN(EnumResourceLanguagesA, 20)
+EnumResourceLanguagesA(uintptr_t module, const char *type, const char *name, EnumLanguages call, intptr_t data) {
+    u16 kind[256], label[256];
+    if ((ID(type) > 65535 && !MultiByteToWideChar(0, 0, type, -1, kind, 256)) ||
+        (ID(name) > 65535 && !MultiByteToWideChar(0, 0, name, -1, label, 256)))
+        return 0;
+    return enum_languages(module, ID(type) > 65535 ? kind : ADDR(type), ID(name) > 65535 ? label : ADDR(name), type,
+                          name, call, data);
+}
+#endif
 ResourceHandle WIN(FindResourceA, 12) FindResourceA(uintptr_t module, const char *name, const char *type) {
     u16 label[256], kind[256];
     if (ID(name) > 65535 && !MultiByteToWideChar(0, 0, name, -1, label, 256))
