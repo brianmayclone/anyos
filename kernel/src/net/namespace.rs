@@ -16,10 +16,12 @@ use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 static STACKS: Spinlock<Vec<Weak<NetworkNamespace>>> = Spinlock::new(Vec::new());
-pub(super) static INITIAL: NetworkNamespace = NetworkNamespace::empty(0);
+pub(super) static INITIAL: NetworkNamespace = NetworkNamespace::empty(0, 0);
 
 pub struct NetworkNamespace {
     id: u32,
+    /// User namespace that created the stack, 0 for the initial one.
+    pub(crate) owner: u32,
     /// Never forward transit traffic until enabled by a network administrator.
     forward_ipv4: AtomicBool,
     loopback_up: AtomicBool,
@@ -73,9 +75,10 @@ impl NetworkNamespace {
         true
     }
 
-    const fn empty(id: u32) -> Self {
+    const fn empty(id: u32, owner: u32) -> Self {
         Self {
             id,
+            owner,
             forward_ipv4: AtomicBool::new(false),
             loopback_up: AtomicBool::new(true),
             echo_range: AtomicU64::new(1 << 32), // empty interval [1,0]
@@ -98,11 +101,11 @@ impl NetworkNamespace {
         }
     }
 
-    pub fn create() -> Option<Arc<Self>> {
+    pub fn create(owner: u32) -> Option<Arc<Self>> {
         let id = NEXT_ID
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .ok()?;
-        let ns = Arc::new(Self::empty(id));
+        let ns = Arc::new(Self::empty(id, owner));
         let mut table = Vec::new();
         table.try_reserve_exact(tcp::tcb::MAX_CONNECTIONS).ok()?;
         table.resize_with(tcp::tcb::MAX_CONNECTIONS, || None);

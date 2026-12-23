@@ -758,7 +758,10 @@ fn mount_devpts(ns: &MountNamespace, target: u64, flags: u64, data: u64) -> Resu
     if flags & required != required || flags & !(required | MS_SILENT | MS_RELATIME) != 0 || data == 0 {
         return Err(EOPNOTSUPP);
     }
-    if scheduler::current_linux_identity().scope.is_some() || scheduler::current_thread_uid() != 0 {
+    // A user namespace may add terminals to the root that it has built.
+    if if scheduler::current_linux_identity().scope.is_some() { !pivoted(&ns.bindings.lock()) }
+        else { scheduler::current_thread_uid() != 0 }
+    {
         return Err(EPERM);
     }
     let mut opts = Instance { ptmxmode: 0, ..Instance::DEFAULT };
@@ -819,7 +822,12 @@ fn mount_virtual(ns: &MountNamespace, target: u64, flags: u64, data: u64, sysfs:
     }
     let identity = scheduler::current_linux_identity();
     let owner = identity.pids.ok_or(EPERM)?;
-    if identity.scope.is_some() { return Err(EPERM); }
+    if let Some(user) = &identity.scope {
+        // Processes of its own only, in memory that it has mounted. The proc
+        // of an older PID namespace can have masks that this would remove.
+        if sysfs || owner.owner != user.id { return Err(EPERM); }
+        return attach_proc(ns, &bind_path(target)?);
+    }
     let target = bind_path(target)?;
     let path = canonical(&target)?;
     let pin = crate::fs::vfs::file_bind::pin(path).map_err(fs_errno)?;
@@ -890,6 +898,11 @@ fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32>
     if source == "/" || target == "/" || pseudo(source) != "/proc" {
         return Err(EPERM);
     }
+    attach_proc(ns, target)
+}
+
+/// Show the processes that the caller sees in a memory tree after a pivot.
+fn attach_proc(ns: &MountNamespace, target: &str) -> Result<(), i32> {
     require_directory(target)?;
     let mut table = ns.bindings.lock();
     if table.len() == MAX_BINDS {
@@ -919,7 +932,7 @@ fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32>
 
 /// The harmless endpoints that a container builds its own /dev from.
 fn bindable_device(name: &str) -> bool {
-    matches!(name, "/dev/null" | "/dev/zero" | "/dev/full" | "/dev/random" | "/dev/urandom")
+    matches!(name, "/dev/null" | "/dev/zero" | "/dev/full" | "/dev/random" | "/dev/urandom" | "/dev/tty")
 }
 
 /// Attach one visible endpoint to a regular file in memory. The entry only

@@ -246,17 +246,23 @@ pub(super) fn write_addr(ptr: u64, len_ptr: u64, port: u32, groups: u32) -> u64 
 }
 
 // Explicit bind and implicit bind at the first send share a port space
-// for one protocol. Port zero is reserved for the kernel.
+// for one protocol. Port zero is reserved for the kernel. The first socket
+// of a process gets its PID, which programs expect in replies.
 fn allocate_port(
     table: &[LinuxSocketEntry],
     id: u32,
     protocol: u16,
     want: u32,
+    pid: u32,
 ) -> Result<u32, i32> {
-    let mut port = if want == 0 { 0x80000000 | id } else { want };
-    while table.iter().any(|e| {
+    let taken = |port: u32| table.iter().any(|e| {
         e.network == table[id as usize - 1].network && e.protocol == protocol && matches!(e.state, LinuxSocketState::Route(s) if s.port == port)
-    }) {
+    });
+    if want == 0 && pid != 0 && !taken(pid) {
+        return Ok(pid);
+    }
+    let mut port = if want == 0 { 0x80000000 | id } else { want };
+    while taken(port) {
         if want != 0 {
             return Err(EADDRINUSE);
         }
@@ -274,6 +280,7 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64) -> u64 {
     let Some(index) = socket_index(id) else {
         return linux_err(EBADF);
     };
+    let pid = crate::task::scheduler::linux_pid_visible(crate::task::scheduler::linux_process_id());
     let isolated = netns::current_id() != 0;
     if !isolated && groups & RTMGRP_LINK != 0 && socket_entry(id).is_some_and(|e| e.protocol == 0) {
         changes::sample_link();
@@ -294,7 +301,7 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64) -> u64 {
     if r.port != 0 {
         return linux_err(EINVAL);
     }
-    let port = match allocate_port(&*table, id, protocol, want) {
+    let port = match allocate_port(&*table, id, protocol, want, pid) {
         Ok(port) => port,
         Err(errno) => return linux_err(errno),
     };
@@ -336,6 +343,26 @@ fn loopback_query(buf: &[u8], index: u32) -> bool {
         attrs = &attrs[padded..];
     }
     attrs.is_empty() && (index == LO || named)
+}
+
+/// Whether an RTM_NEWADDR message names 127.0.0.1/8 on the loopback only.
+fn loopback_address(buf: &[u8]) -> bool {
+    if buf.len() < 24 || buf[16] != 2 || buf[17] != 8 || buf[20..24] != LO.to_le_bytes() {
+        return false;
+    }
+    let mut attrs = &buf[24..];
+    let mut local = false;
+    while attrs.len() >= 4 {
+        let size = u16::from_le_bytes([attrs[0], attrs[1]]) as usize;
+        let kind = u16::from_le_bytes([attrs[2], attrs[3]]);
+        // IFA_ADDRESS and IFA_LOCAL.
+        if size != 8 || attrs.len() < 8 || !matches!(kind, 1 | 2) || attrs[4..8] != [127, 0, 0, 1] {
+            return false;
+        }
+        local |= kind == 2;
+        attrs = &attrs[8..];
+    }
+    local && attrs.is_empty()
 }
 
 pub(super) const AUDIT: u16 = 9;
@@ -394,8 +421,15 @@ pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64
     if entry.protocol == AUDIT {
         return audit_user(id, entry.stream_key, kind, flags, &buf);
     }
-    let single = flags == 1 || flags == 5; // NLM_F_REQUEST, optional NLM_F_ACK
-    if single && len >= 32 {
+    let mut single = flags == 1 || flags == 5; // NLM_F_REQUEST, optional NLM_F_ACK
+    if kind == RTM_NEWADDR && flags & !0x600 == 5 {
+        // NLM_F_CREATE and NLM_F_EXCL. A private loopback always has its
+        // address, so there is nothing to add.
+        if !loopback_address(&buf) || netns::current_id() == 0 { return linux_err(EOPNOTSUPP); }
+        let up = crate::net::namespace::current().loopback_up();
+        if let Err(errno) = super::set_loopback(up) { return linux_err(errno); }
+        single = true;
+    } else if single && len >= 32 {
         match kind {
             RTM_GETLINK if loopback_query(&buf, word(20)) => {}
             // Only bring up an existing private loopback. Link creation
@@ -419,6 +453,7 @@ fn queue_reply(id: u32, key: u64, protocol: u16, buf: &[u8], kind: u16, single: 
     let Some(index) = socket_index(id) else {
         return linux_err(EBADF);
     };
+    let pid = crate::task::scheduler::linux_pid_visible(crate::task::scheduler::linux_process_id());
     let mut table = LINUX_SOCKETS.lock();
     if table[index].protocol != protocol || table[index].stream_key != key {
         return linux_err(EBADF);
@@ -430,7 +465,7 @@ fn queue_reply(id: u32, key: u64, protocol: u16, buf: &[u8], kind: u16, single: 
         return linux_err(EBUSY);
     }
     if r.port == 0 {
-        r.port = match allocate_port(&*table, id, protocol, 0) {
+        r.port = match allocate_port(&*table, id, protocol, 0, pid) {
             Ok(port) => port,
             Err(errno) => return linux_err(errno),
         };
@@ -531,7 +566,7 @@ pub(super) fn recv(
         match request.kind {
             _ if entry.protocol == AUDIT && request.ack.is_some() => {}
             RTM_GETLINK => dump.links(),
-            RTM_NEWLINK if request.single => {}
+            RTM_NEWLINK | RTM_NEWADDR if request.single => {}
             RTM_GETADDR => dump.addresses(),
             _ => return linux_err(EINVAL),
         }

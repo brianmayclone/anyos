@@ -133,7 +133,8 @@ pub(super) fn create(fresh_user: Option<&crate::task::linux_identity::LinuxIdent
     if !may_create(fresh_user) {
         return Err(EPERM);
     }
-    NetworkNamespace::create().ok_or(ENOMEM)
+    let owner = fresh_user.and_then(|id| id.scope.as_ref()).map_or(0, |user| user.id);
+    NetworkNamespace::create(owner).ok_or(ENOMEM)
 }
 
 pub(super) fn setns(fd: u32, kind: u64) -> Result<u32, i32> {

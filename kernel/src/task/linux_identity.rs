@@ -231,6 +231,8 @@ pub struct PidNamespace {
     pub init: AtomicU32,
     parent: Option<Arc<PidNamespace>>,
     depth: u8,
+    /// User namespace of its creator, 0 for the initial one.
+    pub owner: u32,
 }
 
 impl PidNamespace {
@@ -447,6 +449,7 @@ impl LinuxIdentity {
             init: AtomicU32::new(0),
             parent: self.pids.take(),
             depth,
+            owner: self.scope.as_ref().map_or(0, |user| user.id),
         }));
         true
     }

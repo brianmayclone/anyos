@@ -2305,11 +2305,17 @@ fn close_socket_state(state: LinuxSocketState) {
 fn set_loopback(up: bool) -> Result<(), i32> {
     use crate::task::{linux_identity::CAP_NET_ADMIN, scheduler};
     let identity = scheduler::current_linux_identity();
-    if identity.scope.is_some() || identity.sealed() || current_linux_id(true) != 0
-        || identity.root_effective & CAP_NET_ADMIN == 0 {
+    let network = crate::net::namespace::current();
+    let allowed = match &identity.scope {
+        // The creator of a stack administers it, but no stack around it.
+        Some(user) => network.owner == user.id && identity.may_admin_mounts(current_linux_id(true)),
+        None => !identity.sealed() && current_linux_id(true) == 0
+            && identity.root_effective & CAP_NET_ADMIN != 0,
+    };
+    if !allowed {
         return Err(EPERM);
     }
-    if !crate::net::namespace::current().set_loopback_up(up) { return Err(EPERM); }
+    if !network.set_loopback_up(up) { return Err(EPERM); }
     Ok(())
 }
 
