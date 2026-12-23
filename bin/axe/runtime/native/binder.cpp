@@ -878,6 +878,7 @@ bool axe_ask_restart();
 namespace {
 std::atomic<bool> again;
 std::atomic<int> again_width, again_height;
+char **successor;
 
 void restart() {
   if (self != FIRST || !again.exchange(false) || command.empty() || !axe_hold_output()) return;
@@ -894,6 +895,17 @@ void restart() {
   sigprocmask(SIG_SETMASK, &none, nullptr);
   unsetenv("AXE_OPEN");  // the document was for the first start
   for (int f : {1, 2}) if (output[f] >= 0) dup2(output[f], f);
+  if (gettid() != getpid()) {
+    // The new program must be the process that the launcher waits for. In LXE
+    // it is that only if the first thread starts it.
+    successor = args.data();
+    struct sigaction run = {};
+    run.sa_flags = SA_NODEFER;  // The new program starts with the mask of this thread.
+    run.sa_handler = [](int) { execve(successor[0], successor, environ); };
+    sigaction(SIGURG, &run, nullptr);
+    syscall(__NR_tgkill, getpid(), getpid(), SIGURG);
+    sleep(3);
+  }
   execve(args[0], args.data(), environ);
   WARN("no restart: %s", strerror(errno));
 }
