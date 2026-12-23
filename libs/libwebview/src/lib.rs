@@ -195,6 +195,11 @@ pub struct JsExecutionState {
 }
 
 impl JsExecutionState {
+    /// Time spent on layouts that scripts asked for since the program started.
+    pub fn forced_layout_ms() -> u32 {
+        js::forced::total_ms()
+    }
+
     /// Scope cancellation to the detached worker execution.
     pub fn set_cancellation(&mut self, signal: Option<Arc<core::sync::atomic::AtomicBool>>) {
         self.runtime.engine().vm().set_cancellation(signal);
@@ -681,6 +686,8 @@ pub struct WebView {
     /// Previous resolved styles — kept for CSS transition change detection.
     prev_styles: Arc<Vec<style::ComputedStyle>>,
     style_reuse: style::StyleReuse,
+    /// Complete layouts so far, for tests and measurements.
+    layout_passes: u64,
     animated_styles: animated_styles::AnimatedStyles,
     layout_reuse: Option<alloc::boxed::Box<layout::LayoutReuse>>,
     /// Last fully resolved styles used for layout. Reused for safe local DOM
@@ -839,6 +846,7 @@ impl WebView {
             system_fonts: Arc::new(Vec::new()),
             prev_styles: Arc::default(),
             style_reuse: Default::default(),
+            layout_passes: 0,
             animated_styles: Default::default(),
             layout_reuse: None,
             resolved_styles_cache: Arc::default(),
@@ -2274,6 +2282,7 @@ impl WebView {
 
     /// Re-run layout and rendering with current DOM/stylesheets.
     pub fn relayout(&mut self) {
+        self.layout_passes += 1;
         // Need to temporarily take the DOM to avoid borrow conflict.
         if let Some(mut d) = self.dom_val.take() {
             // Apply any pending JS mutations before re-rendering.
@@ -2561,7 +2570,8 @@ impl WebView {
                 .js_runtime
                 .advance_animations(delta_ms, &self.keyframes);
             if !overrides.is_empty() {
-                if !self.paint_animation_frame(&overrides) {
+                let seen = self.seen_animations(&overrides);
+                if !seen.is_empty() && !self.paint_animation_frame(&seen) {
                     self.anim_overrides = overrides;
                     self.relayout();
                     self.anim_overrides.clear();

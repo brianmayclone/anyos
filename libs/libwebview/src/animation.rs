@@ -4,7 +4,7 @@ use super::{
     css::{CssValue, Declaration, Property},
     LayoutBox, WebView,
 };
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{collections::{BTreeMap, BTreeSet}, vec::Vec};
 
 #[derive(Default)]
 struct Paint {
@@ -69,6 +69,72 @@ impl WebView {
             }
         }
         true
+    }
+
+    /// The part of a frame that can show. A spinner in a hidden player turns
+    /// forever, and each of its frames would lay out the whole page. Frames
+    /// that move other content count, and so does the end of an animation.
+    pub(super) fn seen_animations(&self, frame: &[(usize, Vec<Declaration>)]) -> Vec<(usize, Vec<Declaration>)> {
+        let quiet = |declarations: &[Declaration]| !declarations.is_empty()
+            && declarations.iter().all(|declaration| match (&declaration.property, &declaration.value) {
+                (Property::Opacity | Property::BackgroundColor | Property::Color | Property::BorderColor, _) => true,
+                (Property::Transform, CssValue::Keyword(text)) => super::js::stays_in_place(text),
+                _ => false,
+            });
+        let (Some(root), Some(dom)) = (self.layout_root.as_ref(), self.dom()) else { return frame.to_vec() };
+        if self.js_runtime.animation_ended
+            || self.inline_sheets_dirty || self.keyframes_dirty
+            || !self.js_runtime.mutations.is_empty()
+            || self.resolved_styles_cache.len() != dom.nodes.len()
+            || !frame.iter().any(|(_, declarations)| quiet(declarations))
+        {
+            return frame.to_vec();
+        }
+        let hidden = |id: usize| {
+            let mut at = Some(id);
+            while let Some(node) = at {
+                let Some(style) = self.resolved_styles_cache.get(node) else { return false };
+                if matches!(style.display, super::style::Display::None) {
+                    return true;
+                }
+                at = dom.nodes[node].parent;
+            }
+            false
+        };
+        let mut seen: Vec<_> = frame.iter()
+            .filter(|(id, declarations)| !quiet(declarations) || !hidden(*id))
+            .cloned()
+            .collect();
+        if seen.iter().any(|(_, declarations)| quiet(declarations)) {
+            // Whether each animated element with a box is near the viewport.
+            let mut boxes: BTreeMap<usize, bool> = BTreeMap::new();
+            let animated = seen.iter().map(|(id, _)| *id).collect();
+            self.locate(root, 0, false, &animated, &mut boxes);
+            seen.retain(|(id, declarations)| !quiet(declarations) || boxes.get(id) != Some(&false));
+        }
+        seen
+    }
+
+    fn locate(&self, bx: &LayoutBox, parent_y: i32, unsure: bool, animated: &BTreeSet<usize>, boxes: &mut BTreeMap<usize, bool>) {
+        let y = parent_y.saturating_add(bx.y);
+        // The position of these on the screen depends on more than the flow.
+        let unsure = unsure || bx.is_fixed || bx.is_sticky;
+        if let Some(id) = bx.node_id.filter(|id| animated.contains(id)) {
+            let above = bx.subtree_top.min(0).saturating_neg();
+            let below = bx.subtree_bottom.max(bx.height).max(1);
+            // Turned or enlarged content reaches beyond its box.
+            let reach = above.saturating_add(below).max(bx.width);
+            let near = unsure || bx.subtree_has_viewport_positioned || self.y_range_intersects_viewport(
+                y.saturating_sub(above).saturating_sub(reach),
+                above.saturating_add(below).saturating_add(reach.saturating_mul(2)),
+            );
+            *boxes.entry(id).or_default() |= near;
+        }
+        let unsure = unsure || (bx.node_id.is_none_or(|id| !animated.contains(&id))
+            && (bx.transform_rotate != 0 || bx.transform_sx != 1000 || bx.transform_sy != 1000));
+        for child in &bx.children {
+            self.locate(child, y.saturating_sub(bx.scroll_top), unsure, animated, boxes);
+        }
     }
 
     pub(super) fn paint_animation_frame(&mut self, frame: &[(usize, Vec<Declaration>)]) -> bool {
@@ -209,6 +275,40 @@ mod tests {
         view.render_viewport_at(0);
         view.snapshot_viewport_pixels(&mut pixels, width, height, 0);
         pixels[(y + h / 2) as usize * width + (x + w / 2) as usize]
+    }
+
+    fn layouts(view: &mut WebView, ticks: usize) -> u64 {
+        let before = view.layout_passes;
+        for _ in 0..ticks {
+            view.tick_visual_only(16);
+        }
+        view.layout_passes - before
+    }
+
+    #[test]
+    fn a_spinner_that_does_not_show_costs_no_layout() {
+        let css = "@keyframes spin { to { transform: rotate(360deg) } } @keyframes grow { to { width: 90px } }
+            @keyframes slide { from { transform: translateY(-3000px) } to { transform: none } }
+            i { display: block; width: 40px; height: 40px; background: red; animation: spin 1s linear infinite }";
+        let page = |body: &str| {
+            let mut view = WebView::new(240, 160);
+            view.set_html_no_js(&format!("<style>{css}</style>{body}"));
+            view.tick_visual_only(16);
+            view
+        };
+        assert_eq!(layouts(&mut page("<div style='display:none'><i></i></div>"), 5), 0);
+        assert_eq!(layouts(&mut page("<div style='height:3000px'></div><i></i>"), 5), 0);
+        for body in [
+            "<i></i>",
+            "<div style='height:3000px'></div><i style='position:fixed;top:0'></i>",
+            "<div style='height:3000px'></div><i style='animation-name:grow'></i>",
+            "<div style='height:3000px'></div><i style='animation-name:slide'></i>",
+        ] {
+            assert_eq!(layouts(&mut page(body), 5), 5, "{body}");
+        }
+        // The end has to reach the page, wherever the element is.
+        let mut view = page("<div style='height:3000px'></div><i style='animation:spin 100ms forwards'></i>");
+        assert_eq!(layouts(&mut view, 20), 1);
     }
 
     #[test]

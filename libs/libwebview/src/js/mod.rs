@@ -1806,6 +1806,8 @@ pub struct JsRuntime {
     event_sources: Rc<RefCell<event_source::EventSources>>,
     /// Currently running `@keyframes` animations.
     pub active_animations: Vec<ActiveAnimation>,
+    /// The last step finished an animation or a transition.
+    pub(crate) animation_ended: bool,
     /// Avoid restarting a finite animation on each restyle. Only forward
     /// fills contribute declarations after the active interval.
     pub(crate) completed_animations: Vec<(NodeId, String, Vec<Declaration>)>,
@@ -2167,6 +2169,7 @@ impl JsRuntime {
             ws_registry: Vec::new(),
             event_sources: Rc::default(),
             active_animations: Vec::new(),
+            animation_ended: false,
             completed_animations: Vec::new(),
             active_transitions: Vec::new(),
             active_style_animations: Vec::new(),
@@ -5087,6 +5090,7 @@ impl JsRuntime {
     ) -> (bool, Vec<(NodeId, Vec<Declaration>)>) {
         let mut overrides: Vec<(NodeId, Vec<Declaration>)> = Vec::new();
         let mut any_active = false;
+        let mut ended = false;
 
         // ── Keyframe animations ──────────────────────────────────────────────
         let completed = &mut self.completed_animations;
@@ -5124,6 +5128,7 @@ impl JsRuntime {
             } else {
                 interpolate_keyframe(kf, apply_timing(anim.timing, t).clamp(0, 1000))
             };
+            ended |= finished;
             if finished {
                 completed.push((anim.node_id, anim.keyframe_name.clone(), decls.clone()));
             }
@@ -5154,9 +5159,12 @@ impl JsRuntime {
             if t_raw < 1000 {
                 any_active = true;
                 keep_transitions.push(tr);
+            } else {
+                ended = true;
             }
         }
         self.active_transitions = keep_transitions;
+        self.animation_ended = ended;
 
         (any_active, overrides)
     }
@@ -9403,6 +9411,14 @@ fn interpolate_transform_value(from: &str, to: &str, t: i32) -> Option<String> {
         sy as f32 / 1000.0,
         rotate as f32 / 100.0
     ))
+}
+
+/// Whether a transform leaves its element where it is.
+pub(crate) fn stays_in_place(transform: &str) -> bool {
+    parse_transform_parts(transform).is_some_and(|parts| {
+        (parts.tx, parts.ty, parts.tx_pct, parts.ty_pct) == (0, 0, 0, 0)
+            && parts.sx.abs() <= 2000 && parts.sy.abs() <= 2000
+    })
 }
 
 fn parse_transform_parts(s: &str) -> Option<TransformParts> {

@@ -329,6 +329,7 @@ fn worker_entry() {
         }
         req.state.set_cancellation(Some(req.cancelled.clone()));
         let start_ms = anyos_std::sys::uptime_ms();
+        let layout_start = libwebview::JsExecutionState::forced_layout_ms();
         let kind = match req.job {
             JsWorkerJob::Script {
                 debug,
@@ -381,7 +382,8 @@ fn worker_entry() {
         last_active = anyos_std::sys::uptime_ms();
         let exec_ms = script_end.wrapping_sub(start_ms);
         if exec_ms >= 250 {
-            crate::surf_log!("[surf-perf] long script task: tab={} exec_ms={}", req.tab_index, exec_ms);
+            crate::surf_log!("[surf-perf] long script task: tab={} exec_ms={} layout_ms={} timer={}",
+                req.tab_index, exec_ms, libwebview::JsExecutionState::forced_layout_ms().wrapping_sub(layout_start), matches!(&kind, JsWorkerResultKind::Timer { .. }));
         }
         if option_env!("SURF_TRACE_WORKERS").is_some() && prepared != 0 {
             crate::surf_log!(

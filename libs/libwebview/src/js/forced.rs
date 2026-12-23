@@ -49,6 +49,13 @@ pub(super) struct Copy {
     commit: Option<u64>,
 }
 
+static TOTAL_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Time spent on layouts that scripts asked for, for measurements.
+pub fn total_ms() -> u32 {
+    TOTAL_MS.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 /// Progress within one script turn.
 #[derive(Default)]
 pub(super) struct Turn {
@@ -320,7 +327,10 @@ impl DomBridge {
                 }
             }
         }
+        // Only the cascade keeps the old styles, so it can change them in
+        // place. Any other owner makes it copy those of the whole page.
         view.prev_styles = Default::default();
+        view.resolved_styles_cache = Default::default();
         view.js_runtime.active_animations.clear();
         view.js_runtime.completed_animations.clone_from(&self.completed_animations);
         if let Some(images) = &page.images {
@@ -344,7 +354,9 @@ impl DomBridge {
         view.dom_val = Some(dom);
         self.geometry = view.js_runtime.geometry.clone();
         *self.forced.slot.borrow_mut() = Some(copy);
-        self.forced.spent_ms += anyos_std::sys::uptime_ms().wrapping_sub(started) as u32;
+        let took = anyos_std::sys::uptime_ms().wrapping_sub(started) as u32;
+        self.forced.spent_ms += took;
+        TOTAL_MS.fetch_add(took, core::sync::atomic::Ordering::Relaxed);
         #[cfg(feature = "host")]
         if std::env::var_os("LIBWEBVIEW_TIMING").is_some() {
             std::eprintln!("[webview] layout for script: {} ms, {} in this turn", anyos_std::sys::uptime_ms().wrapping_sub(started), self.forced.spent_ms);
