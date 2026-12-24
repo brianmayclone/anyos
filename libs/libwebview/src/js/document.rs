@@ -393,8 +393,6 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
         "fullscreenEnabled".into(),
         Property::accessor(Some(native_fn("fullscreenEnabled", super::media::fullscreen::enabled)), None),
     );
-    obj.set("onfullscreenchange".into(), JsValue::Null);
-    obj.set("onfullscreenerror".into(), JsValue::Null);
     obj.properties.insert(
         "fullscreenElement".into(),
         Property::accessor(Some(native_fn("fullscreenElement", super::media::fullscreen::current)), None),
@@ -559,10 +557,6 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     obj.set(
         String::from("addEventListener"),
         native_fn("addEventListener", doc_add_event_listener),
-    );
-    obj.set(
-        String::from("installListener"),
-        native_fn("installListener", doc_add_event_listener),
     );
     obj.set(
         String::from("removeEventListener"),

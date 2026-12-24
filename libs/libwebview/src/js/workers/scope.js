@@ -20,8 +20,8 @@
     'getComputedStyle', 'matchMedia', 'scroll', 'scrollTo', 'scrollBy', 'scrollX', 'scrollY', 'pageXOffset', 'pageYOffset', 'innerWidth',
     'innerHeight', 'outerWidth', 'outerHeight', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'devicePixelRatio', 'moveTo', 'moveBy',
     'resizeTo', 'resizeBy', 'postMessage', 'onmessage', 'onload', 'external', 'clientInformation', 'menubar', 'toolbar', 'locationbar',
-    'personalbar', 'scrollbars', 'statusbar', 'status', 'event', 'gbar_', 'ScheduleJSWork', 'clarity', 'renderClarity', 'getRequestUUID',
-    'getCookie', 'getParameterByName', 'clearEventListeners', 'requestIdleCallback', 'cancelIdleCallback'
+    'personalbar', 'scrollbars', 'statusbar', 'status', 'event', 
+    'requestIdleCallback', 'cancelIdleCallback'
   ].forEach(function (name) { native('hide', name); });
   Object.setPrototypeOf(w, DedicatedWorkerGlobalScope.prototype);
   hidden(w, 'name', native('name'));

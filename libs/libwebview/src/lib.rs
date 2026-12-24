@@ -77,6 +77,7 @@ pub mod dom;
 mod fonts;
 mod late;
 mod hit_test;
+mod hover;
 mod fragment;
 pub mod html;
 pub mod inline_svg;
@@ -716,6 +717,8 @@ pub struct WebView {
     pending_image_updates: Vec<String>,
     detached_video_events: Vec<js::media::VideoUpdate>,
     detached_image_events: Vec<(String, bool, (u32, u32))>,
+    /// The element that was last told that the mouse is over it.
+    mouse_over: Option<usize>,
     /// Viewport width used when `resolved_styles_cache` was built.
     resolved_styles_viewport_width: i32,
     /// Viewport height used when `resolved_styles_cache` was built.
@@ -873,6 +876,7 @@ impl WebView {
             pending_image_updates: Vec::new(),
             detached_video_events: Vec::new(),
             detached_image_events: Vec::new(),
+            mouse_over: None,
             resolved_styles_viewport_width: 0,
             resolved_styles_viewport_height: 0,
             resolved_pseudo_styles: style::PseudoStyles::empty(0),
@@ -1128,6 +1132,7 @@ impl WebView {
         self.pending_image_updates.clear();
         self.detached_video_events.clear();
         self.detached_image_events.clear();
+        self.mouse_over = None;
         // Clear DOM and layout tree.
         self.dom_val = None;
         self.layout_root = None;
@@ -2529,7 +2534,7 @@ impl WebView {
         // Short-circuits internally when no timers exist (zero allocation).
         if run_js_timers && self.js_runtime.has_pending_js_work() {
             let quiet_throttled = self.js_quiet_timer_ticks >= JS_QUIET_TIMER_TICKS_BEFORE_THROTTLE
-                && !self.has_animation_frame_callbacks();
+                && !self.has_animation_frame_callbacks() && !self.js_runtime.has_style_events();
             let mut timer_delta_ms = delta_ms;
             let mut run_js_timers = true;
             if quiet_throttled {
@@ -3502,25 +3507,6 @@ impl WebView {
         self.hit_test_node_document(vx, scroll_y + vy)
     }
 
-    fn mouse_data(x: i32, y: i32, scroll_y: i32, pressed: bool) -> js::EventData {
-        js::EventData::Mouse {
-            client_x: x as f64,
-            client_y: y as f64,
-            page_x: x as f64,
-            page_y: (scroll_y + y) as f64,
-            screen_x: x as f64,
-            screen_y: y as f64,
-            offset_x: 0.0,
-            offset_y: 0.0,
-            button: 0,
-            buttons: pressed as u8,
-            ctrl_key: false,
-            shift_key: false,
-            alt_key: false,
-            meta_key: false,
-        }
-    }
-
     fn mouse_target(&self, hit: Option<usize>) -> Option<usize> {
         let dom = self.dom_val.as_ref()?;
         let mut id = hit?;
@@ -3556,7 +3542,7 @@ impl WebView {
         if modal.is_some() && !self.interactive_target(id) {
             return false;
         }
-        let data = Self::mouse_data(x, y, scroll, false);
+        let data = hover::MouseAt { x, y, scroll, pressed: false }.mouse(None);
         let choice = self.choice_for(id);
         if choice == Some(id) {
             self.activate_choice(id, &data);
@@ -3723,98 +3709,18 @@ impl WebView {
         }
         self.js_runtime.mouse_pointer.set(mouse);
         let target = mouse.capture.or_else(|| self.mouse_target(hit));
-        let (pointer_name, mouse_name) = match button_change {
-            Some(true) => ("pointerdown", "mousedown"),
-            Some(false) => ("pointerup", "mouseup"),
-            None => ("pointermove", "mousemove"),
-        };
+        let at = hover::MouseAt { x, y, scroll, pressed: mouse.pressed };
+        let Some(down) = button_change else { return self.move_mouse(target, at) };
+        let (pointer_name, mouse_name) = if down { ("pointerdown", "mousedown") } else { ("pointerup", "mouseup") };
         let mut changed = false;
-        if let (Some(id), Some(dom)) = (target, &self.dom_val) {
-            if self.js_runtime.has_event_listener_for_node_path(dom, id, pointer_name) {
-                let pointer = js::EventData::Pointer {
-                    client_x: x as f64,
-                    client_y: y as f64,
-                    page_x: x as f64,
-                    page_y: (scroll + y) as f64,
-                    screen_x: x as f64,
-                    screen_y: y as f64,
-                    pointer_id: 1,
-                    pointer_type: String::from("mouse"),
-                    pressure: if mouse.pressed { 0.5 } else { 0.0 },
-                    tilt_x: 0.0,
-                    tilt_y: 0.0,
-                    is_primary: true,
-                    button: if button_change.is_some() { 0 } else { -1 },
-                    buttons: mouse.pressed as u8,
-                    ctrl_key: false,
-                    shift_key: false,
-                    alt_key: false,
-                    meta_key: false,
-                };
-                self.dispatch_dom_event_and_apply(id, pointer_name, &pointer);
-                changed = true;
-            }
+        if let Some(id) = target {
+            changed |= self.dispatch_mouse_event_if_listened(id, pointer_name, &at.pointer(true, None));
         }
-        if button_change == Some(false) {
+        if !down {
             self.js_runtime.mouse_pointer.set(js::MousePointer::default());
         }
-        let data = Self::mouse_data(x, y, scroll, mouse.pressed);
-        if button_change.is_none() {
-            changed |= self.apply_hover_transition(self.selector_state.hovered_node, target, &data);
-        } else if let Some(id) = target {
-            changed |= self.dispatch_mouse_event_if_listened(id, mouse_name, &data);
-        }
-        changed
-    }
-
-    fn apply_hover_transition(
-        &mut self,
-        old_hovered: Option<usize>,
-        new_hovered: Option<usize>,
-        data: &js::EventData,
-    ) -> bool {
-        let mut changed = false;
-        let dom_len = self.dom_val.as_ref().map(|d| d.nodes.len()).unwrap_or(0);
-        if old_hovered != new_hovered {
-            // mouseenter/leave do not bubble. Snapshot both paths before
-            // callbacks mutate the DOM, then omit their common ancestors.
-            let mut departed = Vec::new();
-            let mut entered = Vec::new();
-            if self.js_runtime.event_listeners.iter()
-                .any(|l| matches!(l.event.as_str(), "mouseenter" | "mouseleave"))
-            {
-                if let Some(dom) = &self.dom_val {
-                    for (mut node, path) in [(old_hovered, &mut departed), (new_hovered, &mut entered)] {
-                        while let Some(id) = node {
-                            let Some(n) = dom.nodes.get(id) else { break };
-                            if matches!(n.node_type, dom::NodeType::Element { .. }) {
-                                path.push(id);
-                            }
-                            node = n.parent;
-                        }
-                    }
-                    while !departed.is_empty() && departed.last() == entered.last() {
-                        departed.pop();
-                        entered.pop();
-                    }
-                }
-            }
-            if let Some(old_id) = old_hovered.filter(|id| *id < dom_len) {
-                changed |= self.dispatch_mouse_event_if_listened(old_id, "mouseout", data);
-            }
-            for id in departed {
-                changed |= self.dispatch_mouse_event_if_listened(id, "mouseleave", data);
-            }
-            changed |= self.set_hovered_node(new_hovered);
-            if let Some(new_id) = new_hovered.filter(|id| *id < dom_len) {
-                changed |= self.dispatch_mouse_event_if_listened(new_id, "mouseover", data);
-            }
-            for id in entered.into_iter().rev() {
-                changed |= self.dispatch_mouse_event_if_listened(id, "mouseenter", data);
-            }
-        }
-        if let Some(node_id) = new_hovered.filter(|id| *id < dom_len) {
-            changed |= self.dispatch_mouse_event_if_listened(node_id, "mousemove", data);
+        if let Some(id) = target {
+            changed |= self.dispatch_mouse_event_if_listened(id, mouse_name, &at.mouse(None));
         }
         changed
     }
@@ -3851,7 +3757,7 @@ impl WebView {
         if !down && allowed && matches!(&data, js::EventData::Keyboard { key_code: 32, .. })
             && self.dom_val.as_ref().is_some_and(|dom| Self::is_choice(dom, target))
         {
-            self.activate_choice(target, &Self::mouse_data(0, 0, 0, false));
+            self.activate_choice(target, &hover::MouseAt { x: 0, y: 0, scroll: 0, pressed: false }.mouse(None));
         }
         if down && allowed && printable != 0 {
             if let js::EventData::Keyboard { char_code, which, key_code, .. } = &mut data {
@@ -8726,10 +8632,10 @@ mod tests {
         let dom = view.dom().unwrap();
         let find = |name| (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(name)).unwrap();
         let (one, two) = (Some(find("one")), Some(find("two")));
-        let data = WebView::mouse_data(1, 1, 0, false);
-        view.apply_hover_transition(None, one, &data);
-        view.apply_hover_transition(one, two, &data);
-        view.apply_hover_transition(two, None, &data);
+        let at = hover::MouseAt { x: 1, y: 1, scroll: 0, pressed: false };
+        for target in [one, two, None] {
+            view.move_mouse(target, at);
+        }
         assert_eq!(view.js_console().join(" "), "+bar +one -one +two -two -bar");
     }
 

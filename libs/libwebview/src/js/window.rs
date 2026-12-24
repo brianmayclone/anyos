@@ -447,10 +447,6 @@ pub fn make_window(
     );
 
     // Standard event methods are inherited from EventTarget below.
-    obj.set(
-        String::from("installListener"),
-        native_fn("installListener", win_add_event_listener),
-    );
 
     // Base64 encoding/decoding (W3C HTML §8.3).
     obj.set(String::from("atob"), native_fn("atob", win_atob));
@@ -734,27 +730,6 @@ pub fn make_window(
     obj.set(
         String::from("structuredClone"),
         native_fn("structuredClone", libjs::vm::native_es2024::structured_clone),
-    );
-    obj.set(
-        String::from("getCookie"),
-        native_fn("getCookie", win_get_cookie),
-    );
-    obj.set(
-        String::from("getParameterByName"),
-        native_fn("getParameterByName", win_get_parameter_by_name),
-    );
-    obj.set(
-        String::from("clearEventListeners"),
-        native_fn("clearEventListeners", win_noop),
-    );
-    obj.set(String::from("clarity"), native_fn("clarity", win_noop));
-    obj.set(
-        String::from("renderClarity"),
-        native_fn("renderClarity", win_noop),
-    );
-    obj.set(
-        String::from("getRequestUUID"),
-        native_fn("getRequestUUID", win_get_request_uuid),
     );
     let parser = make_native_constructor(vm, "DOMParser", win_dom_parser, None);
     if let JsValue::Function(ctor) = &parser {
@@ -1094,14 +1069,8 @@ pub fn make_window(
     super::document::stylesheets::populate_prototype(&sheet_proto);
     obj.set("CSSStyleSheet".into(), sheet_ctor);
 
-    // GlobalEventHandlers and WindowEventHandlers (HTML, 8.1.8.2).
-    for name in ["abort", "blur", "cancel", "change", "click", "close", "contextmenu", "dblclick", "error", "focus",
-        "input", "invalid", "keydown", "keypress", "keyup", "load", "mousedown", "mouseenter", "mouseleave", "mousemove",
-        "mouseout", "mouseover", "mouseup", "pointercancel", "pointerdown", "pointermove", "pointerup", "reset", "resize",
-        "scroll", "select", "submit", "wheel", "afterprint", "beforeprint", "beforeunload", "hashchange", "languagechange",
-        "message", "messageerror", "offline", "online", "pagehide", "pageshow", "popstate", "rejectionhandled", "storage",
-        "unhandledrejection", "unload"] {
-        obj.set(alloc::format!("on{name}"), JsValue::Null);
+    for name in super::handlers::GLOBAL.iter().chain(super::handlers::WINDOW) {
+        obj.set((*name).into(), JsValue::Null);
     }
 
     for (name, property) in obj.properties.iter() {
@@ -3050,16 +3019,6 @@ fn parse_cookie_value(cookie_string: &str, name: &str) -> Option<String> {
     None
 }
 
-fn win_get_cookie(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(vm, args, 0);
-    if name.is_empty() {
-        return JsValue::Null;
-    }
-    parse_cookie_value(&document_cookie_string(vm), &name)
-        .map(JsValue::string)
-        .unwrap_or(JsValue::Null)
-}
-
 fn extract_query_string(url: &str) -> &str {
     match url.find('?') {
         Some(start) => {
@@ -3071,31 +3030,6 @@ fn extract_query_string(url: &str) -> &str {
         }
         None => url,
     }
-}
-
-fn win_get_parameter_by_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(vm, args, 0);
-    if name.is_empty() {
-        return JsValue::Null;
-    }
-    let url = args
-        .get(1)
-        .map(|v| v.to_js_string())
-        .filter(|s| !s.is_empty() && s != "undefined")
-        .unwrap_or_else(|| {
-            vm.get_global("location")
-                .get_property("href")
-                .to_js_string()
-        });
-    let query = extract_query_string(&url);
-    for pair in query.split('&').filter(|s| !s.is_empty()) {
-        let mut parts = pair.splitn(2, '=');
-        let key = url_decode(parts.next().unwrap_or(""));
-        if key == name {
-            return JsValue::String(url_decode(parts.next().unwrap_or("")).into());
-        }
-    }
-    JsValue::Null
 }
 
 #[cfg(feature = "host")]

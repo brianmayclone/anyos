@@ -171,10 +171,6 @@ pub fn populate_element_prototype(proto: &JsValue) {
         native_fn("hasAttribute", el_has_attribute),
     );
     proto.set_property(
-        String::from("installListener"),
-        native_fn("installListener", el_add_event_listener),
-    );
-    proto.set_property(
         String::from("querySelector"),
         native_fn("querySelector", el_query_selector),
     );
@@ -1134,40 +1130,6 @@ fn html_constructor_for_tag_name(tag_name: &str) -> &'static str {
     }
 }
 
-const EVENT_HANDLER_PROPERTIES: &[&str] = &[
-    "onabort",
-    "onauxclick",
-    "onblur",
-    "oncancel",
-    "onchange",
-    "onclick",
-    "onclose",
-    "oncontextmenu",
-    "ondblclick",
-    "onerror",
-    "onfocus",
-    "oninput",
-    "onkeydown",
-    "onkeypress",
-    "onkeyup",
-    "onload",
-    "onmousedown",
-    "onmouseenter",
-    "onmouseleave",
-    "onmousemove",
-    "onmouseout",
-    "onmouseover",
-    "onmouseup",
-    "onreadystatechange",
-    "onscroll",
-    "onsubmit",
-    "ontouchstart",
-    "ontouchmove",
-    "ontouchend",
-    "onvolumechange",
-    "onwheel",
-];
-
 const NODE_REFLECTED_PROPERTIES: &[&str] = &["textContent"];
 
 // DOM collection queries create many wrappers whose style, classList and
@@ -1641,7 +1603,7 @@ pub fn install_event_handler_accessors_value(value: &JsValue) {
 }
 
 fn install_event_handler_accessors(obj: &mut JsObject) {
-    for name in EVENT_HANDLER_PROPERTIES {
+    for name in super::handlers::GLOBAL.iter().chain(super::handlers::NODES) {
         obj.properties.insert(
             String::from(*name),
             Property::accessor(
@@ -3348,7 +3310,7 @@ pub(super) fn dispatch_synthetic_event(
         } else {
             super::EventData::Mouse {
                 client_x: 0.0, client_y: 0.0, page_x: 0.0, page_y: 0.0,
-                screen_x: 0.0, screen_y: 0.0, offset_x: 0.0, offset_y: 0.0,
+                screen_x: 0.0, screen_y: 0.0, offset_x: 0.0, offset_y: 0.0, related: None,
                 button: 0, buttons: 0, ctrl_key: false, shift_key: false,
                 alt_key: false, meta_key: false,
             }
@@ -3434,7 +3396,7 @@ pub(super) fn dispatch_synthetic_event(
 fn synthetic_event_bubbles(event_name: &str) -> bool {
     !matches!(
         event_name,
-        "close" | "cancel" | "focus" | "blur" | "scroll" | "load" | "unload" | "error" | "mouseenter" | "mouseleave"
+        "close" | "cancel" | "focus" | "blur" | "scroll" | "load" | "unload" | "error" | "mouseenter" | "mouseleave" | "pointerenter" | "pointerleave"
     )
 }
 

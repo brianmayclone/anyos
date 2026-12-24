@@ -1077,6 +1077,7 @@ fn event_data(name: &str, e: &JsValue) -> EventData {
             screen_y: number("screenY"),
             offset_x: number("offsetX"),
             offset_y: number("offsetY"),
+            related: None,
             button: number("button") as u8,
             buttons: number("buttons") as u8,
             ctrl_key: flag("ctrlKey"),

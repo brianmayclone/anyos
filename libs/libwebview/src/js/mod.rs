@@ -28,6 +28,8 @@ pub(crate) mod selector;
 pub use selector::find_first as query_selector;
 mod selection;
 mod storage;
+mod handlers;
+mod style_events;
 mod wrappers;
 use wrappers::Wrappers;
 mod late;
@@ -1150,6 +1152,8 @@ pub enum EventData {
         screen_y: f64,
         offset_x: f64,
         offset_y: f64,
+        /// Where the mouse came from or goes to.
+        related: Option<usize>,
         /// 0=main, 1=aux, 2=secondary
         button: u8,
         /// Bitmask of currently pressed buttons.
@@ -1221,6 +1225,7 @@ pub enum EventData {
         tilt_x: f64,
         tilt_y: f64,
         is_primary: bool,
+        related: Option<usize>,
         button: i16,
         buttons: u8,
         ctrl_key: bool,
@@ -1228,6 +1233,8 @@ pub enum EventData {
         alt_key: bool,
         meta_key: bool,
     },
+    /// TransitionEvent or AnimationEvent.
+    Style { transition: bool, name: String, elapsed_ms: u64 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1680,6 +1687,8 @@ pub struct ActiveAnimation {
     pub elapsed_ms: u64,
     /// Current iteration number (0-based).
     pub current_iteration: u32,
+    /// Whether the delay is over and the start was reported.
+    pub started: bool,
 }
 
 /// A running CSS transition for one property on one DOM node.
@@ -1691,6 +1700,7 @@ pub struct ActiveTransition {
     pub timing: TimingFunction,
     pub delay_ms: u32,
     pub elapsed_ms: u64,
+    pub started: bool,
     /// Declarations that represent the *from* state of the property.
     pub from_decl: Option<Declaration>,
     /// Declarations that represent the *to* state of the property.
@@ -1752,6 +1762,7 @@ pub struct JsRuntime {
     pub(super) video_events: alloc::collections::VecDeque<media::VideoUpdate>,
     pub(super) scroll_events: BTreeMap<usize, (i32, i32)>,
     image_events: alloc::collections::VecDeque<usize>,
+    style_events: alloc::collections::VecDeque<style_events::StyleEvent>,
     image_outcomes: BTreeMap<usize, (String, &'static str)>,
     image_sizes: images::Sizes,
     late: late::Late,
@@ -2272,6 +2283,7 @@ impl JsRuntime {
             video_events: Default::default(),
             scroll_events: BTreeMap::new(),
             image_events: Default::default(),
+            style_events: Default::default(),
             image_outcomes: BTreeMap::new(),
             image_sizes: images::Sizes::default(),
             http_get: None,
@@ -2700,12 +2712,6 @@ impl JsRuntime {
         let nodes = Self::script_nodes(dom);
         let script_count = scripts.len().min(limits.max_scripts);
         for (idx, script) in scripts.iter().take(script_count).enumerate() {
-            // Some site loaders replace ScheduleJSWork with their own queued
-            // scheduler.  In Surf's current screenshot/AnyOS turn model that can
-            // strand server-render payloads behind timers that are never reached
-            // before the first paint.  Keep the host bridge deterministic per
-            // script until JS runs on its own event loop thread.
-            reinstall_schedule_js_work(self.engine.vm());
             #[cfg(feature = "host")]
             if std::env::var_os("LIBWEBVIEW_DEBUG_SCRIPT_GLOBALS").is_some() {
                 let d = self.engine.vm().get_global("__d").type_of();
@@ -2985,10 +2991,6 @@ impl JsRuntime {
         self.media.borrow_mut().exception_proto = Some(
             vm.get_property_with_proto(&win.get_property("DOMException"), "prototype")
         );
-        win.set_property(
-            String::from("ScheduleJSWork"),
-            native_fn("ScheduleJSWork", native_schedule_js_work),
-        );
         js_trace!("[js] setup native api: window make done");
         js_trace!("[js] setup native api: global window begin");
         // The global bindings and their Window properties must refer to the
@@ -3008,21 +3010,6 @@ impl JsRuntime {
         vm.set_global("globalThis", win.clone());
         js_trace!("[js] setup native api: global globalThis done");
 
-        // Google's gbar bootstrap installs a diagnostic `_DumpException`
-        // hook early and then calls it from many catch blocks.  Provide the
-        // browser-global namespace up front so a missing diagnostics hook does
-        // not turn recoverable site exceptions into fatal script failures.
-        let gbar = JsValue::Object(Rc::new(RefCell::new(JsObject::new())));
-        gbar.set_property(
-            String::from("_DumpException"),
-            native_fn("_DumpException", |_, _| JsValue::Undefined),
-        );
-        win.set_property(String::from("gbar_"), gbar.clone());
-        vm.set_global("gbar_", gbar);
-        vm.set_global(
-            "_DumpException",
-            native_fn("_DumpException", |_, _| JsValue::Undefined),
-        );
 
         // Browser semantics: `globalThis` is the Window object, so built-in
         // constructors and namespaces must also be visible as window properties.
@@ -3186,7 +3173,6 @@ impl JsRuntime {
             "ReadableStreamDefaultReader",
             "ReadableStreamDefaultController",
             "queueMicrotask",
-            "ScheduleJSWork",
             "TextEncoder",
             "TextDecoder",
             "URL",
@@ -3257,12 +3243,6 @@ impl JsRuntime {
             "Response",
             "confirm",
             "prompt",
-            "getCookie",
-            "getParameterByName",
-            "clearEventListeners",
-            "clarity",
-            "renderClarity",
-            "getRequestUUID",
             "Crypto",
             "crypto",
         ];
@@ -3487,6 +3467,7 @@ impl JsRuntime {
         self.intersections = Rc::default();
         self.observers = Rc::default();
         self.image_events.clear();
+        self.style_events.clear();
         self.image_outcomes.clear();
         self.image_sizes = Default::default();
         self.http_get = None;
@@ -4067,6 +4048,7 @@ impl JsRuntime {
         let bubbles = !matches!(
             event_name,
             "focus" | "blur" | "scroll" | "load" | "unload" | "error" | "volumechange" | "mouseenter" | "mouseleave"
+                | "pointerenter" | "pointerleave"
         );
         let cancelable = !matches!(event_name, "scroll" | "load" | "unload" | "volumechange");
 
@@ -4297,9 +4279,13 @@ impl JsRuntime {
             || self.media.borrow().metadata_pending() || self.media.borrow().opening_pending()
     }
 
+    pub(crate) fn has_style_events(&self) -> bool {
+        !self.style_events.is_empty()
+    }
+
     pub fn has_pending_js_work(&self) -> bool {
         self.intersections.borrow().dirty || self.late.pending() || self.xhr_queue().is_some_and(|queue| queue.pending())
-            || !self.scroll_events.is_empty()
+            || !self.scroll_events.is_empty() || self.has_style_events()
             || self.document_ready_pending || self.page_scroll_pending || self.window_load_pending || self.has_pending_media_events() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
             || self.live_frames.values().any(|frame| frame.has_pending_js_work()) || self.workers_pending()
     }
@@ -4513,6 +4499,10 @@ impl JsRuntime {
                 self.dispatch_event(dom, id, "scroll", &EventData::None);
                 fired += 1;
             }
+        }
+        // Events queued by a listener belong to the next turn.
+        for _ in 0..self.style_events.len().min(event_budget.saturating_sub(fired)) {
+            fired += usize::from(self.deliver_style_event(dom));
         }
         if fired < event_budget && self.deliver_page_scroll(dom) {
             fired += 1;
@@ -4790,7 +4780,7 @@ impl JsRuntime {
 
     pub fn next_timer_delay_ms(&self) -> Option<u64> {
         if self.intersections.borrow().dirty || self.late.pending() || self.window_load_pending || self.has_pending_media_events()
-            || !self.image_events.is_empty() || !self.scroll_events.is_empty() {
+            || !self.image_events.is_empty() || !self.scroll_events.is_empty() || self.has_style_events() {
             return Some(0);
         }
         self.timers
@@ -4875,6 +4865,7 @@ impl JsRuntime {
                         }
                         let old = self.active_transitions.remove(index);
                         let elapsed = old.elapsed_ms.saturating_sub(u64::from(old.delay_ms));
+                        self.note_style_event(node_id, "transitioncancel", || style_events::css_name(prop), elapsed);
                         let duration = u64::from(old.duration_ms.max(1));
                         let fraction = (elapsed.min(duration) * 1000 / duration) as i32;
                         let t = apply_timing(old.timing, fraction).clamp(0, 1000);
@@ -4888,6 +4879,7 @@ impl JsRuntime {
                         from
                     };
 
+                    self.note_style_event(node_id, "transitionrun", || style_events::css_name(prop), 0);
                     self.active_transitions.push(ActiveTransition {
                         node_id,
                         property: tdef.property.clone(),
@@ -4895,6 +4887,7 @@ impl JsRuntime {
                         timing: tdef.timing,
                         delay_ms: tdef.delay_ms,
                         elapsed_ms: 0,
+                        started: false,
                         from_decl: Some(from),
                         to_decl: to,
                     });
@@ -4921,7 +4914,17 @@ impl JsRuntime {
         };
         let present = |node: usize, name: &str| styles.get(node).is_some_and(|s|
             s.effects.animations.iter().any(|a| a.name == name && a.duration_ms > 0)) && rendered(node);
-        self.active_animations.retain(|a| present(a.node_id, &a.keyframe_name));
+        let mut cancelled = Vec::new();
+        self.active_animations.retain(|a| {
+            let stays = present(a.node_id, &a.keyframe_name);
+            if !stays && a.started {
+                cancelled.push((a.node_id, a.keyframe_name.clone(), a.elapsed_ms.saturating_sub(u64::from(a.delay_ms))));
+            }
+            stays
+        });
+        for (node, name, elapsed) in cancelled {
+            self.note_style_event(node, "animationcancel", || name, elapsed);
+        }
         self.completed_animations.retain(|(node, name, _)| present(*node, name));
         for (node_id, style) in styles.iter().enumerate() {
             if style.effects.animations.is_empty() || !rendered(node_id) {
@@ -4955,6 +4958,7 @@ impl JsRuntime {
                     fill_backwards: adef.fill_backwards,
                     elapsed_ms: 0,
                     current_iteration: 0,
+                    started: false,
                 });
             }
         }
@@ -5082,6 +5086,7 @@ impl JsRuntime {
         let mut ended = false;
 
         // ── Keyframe animations ──────────────────────────────────────────────
+        let mut events = Vec::new();
         let completed = &mut self.completed_animations;
         self.active_animations.retain_mut(|anim| {
             let Some(kf) = keyframe_sets.iter().find(|k| k.name == anim.keyframe_name) else {
@@ -5108,6 +5113,17 @@ impl JsRuntime {
             } else {
                 (elapsed / duration, ((elapsed % duration) * 1000 / duration) as i32)
             };
+            if anim.elapsed_ms >= delay {
+                let name = &anim.keyframe_name;
+                if !core::mem::replace(&mut anim.started, true) {
+                    events.push((anim.node_id, "animationstart", name.clone(), 0));
+                } else if iteration as u32 != anim.current_iteration {
+                    events.push((anim.node_id, "animationiteration", name.clone(), duration * iteration));
+                }
+                if finished {
+                    events.push((anim.node_id, "animationend", name.clone(), duration * iterations));
+                }
+            }
             anim.current_iteration = iteration as u32;
             let reverse = anim.reverse ^ (anim.alternate && iteration % 2 == 1);
             let t = if reverse { 1000 - progress } else { progress };
@@ -5139,6 +5155,13 @@ impl JsRuntime {
             let elapsed = tr.elapsed_ms.saturating_sub(tr.delay_ms as u64);
             let t_raw = ((elapsed * 1000) / tr.duration_ms as u64).min(1000) as i32;
             let t = apply_timing(tr.timing, t_raw).clamp(0, 1000);
+            let mut report = |event, elapsed| events.push((tr.node_id, event, style_events::css_name(&tr.to_decl.property), elapsed));
+            if tr.elapsed_ms >= u64::from(tr.delay_ms) && !core::mem::replace(&mut tr.started, true) {
+                report("transitionstart", 0);
+            }
+            if t_raw >= 1000 {
+                report("transitionend", u64::from(tr.duration_ms));
+            }
 
             let decl = interpolate_decl(tr.from_decl.as_ref(), &tr.to_decl, t);
             if let Some(d) = decl {
@@ -5153,6 +5176,9 @@ impl JsRuntime {
             }
         }
         self.active_transitions = keep_transitions;
+        for (node, event, name, elapsed) in events {
+            self.note_style_event(node, event, || name, elapsed);
+        }
         self.animation_ended = ended;
 
         (any_active, overrides)
@@ -5447,6 +5473,11 @@ fn dispatch_resize(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+fn set_related_target(vm: &mut Vm, event: &JsValue, related: Option<usize>) {
+    let related = related.map_or(JsValue::Null, |id| element::make_element(vm, id as i64));
+    event.set_property("relatedTarget".into(), related);
+}
+
 /// Build a fully-populated W3C event object for `dispatch_event`.
 ///
 /// Sets the common `Event` interface properties and then overlays the
@@ -5466,6 +5497,7 @@ pub(super) fn build_event_object(
         EventData::Focus { .. } => "FocusEvent",
         EventData::Wheel { .. } => "WheelEvent",
         EventData::Pointer { .. } => "PointerEvent",
+        EventData::Style { transition, .. } => if *transition { "TransitionEvent" } else { "AnimationEvent" },
         EventData::DialogSubmit { .. } | EventData::MoveFocus { .. } => "Event",
         EventData::None => match event_name {
             "click" => "MouseEvent",
@@ -5495,6 +5527,12 @@ pub(super) fn build_event_object(
     // ── Type-specific properties ─────────────────────────────────────────
     match data {
         EventData::None | EventData::MoveFocus { .. } => {}
+        EventData::Style { transition, name, elapsed_ms } => {
+            let key = if *transition { "propertyName" } else { "animationName" };
+            evt.set_property(key.into(), JsValue::String(name.clone().into()));
+            evt.set_property("elapsedTime".into(), JsValue::Number(*elapsed_ms as f64 / 1000.0));
+            evt.set_property("pseudoElement".into(), JsValue::String("".into()));
+        }
         EventData::DialogSubmit { submitter } => {
             let button = submitter.map(|id| element::make_element(vm, id)).unwrap_or(JsValue::Null);
             evt.set_property("submitter".into(), button);
@@ -5509,6 +5547,7 @@ pub(super) fn build_event_object(
             screen_y,
             offset_x,
             offset_y,
+            related,
             button,
             buttons,
             ctrl_key,
@@ -5534,7 +5573,7 @@ pub(super) fn build_event_object(
             evt.set_property(String::from("metaKey"), JsValue::Bool(*meta_key));
             evt.set_property(String::from("movementX"), JsValue::Number(0.0));
             evt.set_property(String::from("movementY"), JsValue::Number(0.0));
-            evt.set_property(String::from("relatedTarget"), JsValue::Null);
+            set_related_target(vm, &evt, *related);
         }
 
         EventData::Keyboard {
@@ -5652,6 +5691,7 @@ pub(super) fn build_event_object(
             tilt_x,
             tilt_y,
             is_primary,
+            related,
             button,
             buttons,
             ctrl_key,
@@ -5689,7 +5729,7 @@ pub(super) fn build_event_object(
             evt.set_property(String::from("isPrimary"), JsValue::Bool(*is_primary));
             evt.set_property(String::from("width"), JsValue::Number(1.0));
             evt.set_property(String::from("height"), JsValue::Number(1.0));
-            evt.set_property(String::from("relatedTarget"), JsValue::Null);
+            set_related_target(vm, &evt, *related);
             evt.set_property(
                 String::from("getCoalescedEvents"),
                 native_fn("getCoalescedEvents", |_, _| make_array(Vec::new())),
@@ -9086,27 +9126,6 @@ fn formdata_foreach(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
     let (form, entries) = (vm.current_this.clone(), formdata_read_entries(vm));
     each_pair(vm, entries, &callback, args.get(1), &form)
-}
-
-fn reinstall_schedule_js_work(vm: &mut Vm) {
-    let schedule = native_fn("ScheduleJSWork", native_schedule_js_work);
-    vm.set_global("ScheduleJSWork", schedule.clone());
-    let win = vm.get_global("window");
-    if !win.is_undefined() {
-        win.set_property(String::from("ScheduleJSWork"), schedule);
-    }
-}
-
-fn native_schedule_js_work(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let cb = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if matches!(cb, JsValue::Function(_)) {
-        // Meta's loader treats ScheduleJSWork as a wrapper factory:
-        //   ScheduleJSWork(callback)(...args)
-        // Returning the callback itself keeps the work synchronous in our
-        // current single-turn VM, but preserves the observable contract.
-        return cb;
-    }
-    JsValue::Undefined
 }
 
 // ═══════════════════════════════════════════════════════════
