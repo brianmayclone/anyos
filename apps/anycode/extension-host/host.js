@@ -27,6 +27,7 @@ const { Colors } = require('./colors.js');
 const { Debug } = require('./debug.js');
 const { Terminals } = require('./terminals.js');
 const { Tests } = require('./tests.js');
+const { NodeTests } = require('./node-tests.js');
 const { Views } = require('./views.js');
 const { WebViews } = require('./webviews.js');
 const { Editors } = require('./editors.js');
@@ -65,6 +66,7 @@ class Host {
     this.views = new Views(this);
     this.terminals = new Terminals(this);
     this.tests = new Tests(this);
+    this.nodeTests = new NodeTests(this);
     this.webviews = new WebViews(this);
     this.editors = new Editors(this);
     this.backups = new Backups(this);

@@ -245,14 +245,18 @@ fn launch(begin: Begin) {
 }
 
 /// Debugs what the selected run task starts, with all programs that follow.
+/// Without one the open file is meant.
 fn launch_node(begin: Begin) {
     let s = app();
-    let (Some(project), Some(task)) = (s.current_project.as_ref(), s.task_mgr.selected_run()) else {
-        return status(t("Choose what to run first"));
+    let Some(project) = s.current_project.as_ref() else { return };
+    let (words, what) = match (s.task_mgr.selected_run(), debugger::open_script(project)) {
+        (Some(task), _) => (super::subsystem::node_arguments(task), task.name.clone()),
+        (None, Some(script)) => (alloc::vec![script.clone()], String::from(path::basename(&script))),
+        _ => return status(t("Choose what to run first")),
     };
     let Some(folder) = super::workspace::relative(&project.root, super::workspace::LINUX) else { return };
-    let words = super::subsystem::node_arguments(task).iter().map(|w| w.as_str().into()).collect();
-    let name = format!("{} ({})", project.name, task.name);
+    let words = words.iter().map(|w| w.as_str().into()).collect();
+    let name = format!("{} ({what})", project.name);
     let configuration = lsp::object(&[
         ("type", "anycode-node".into()),
         ("request", "launch".into()),
@@ -263,7 +267,7 @@ fn launch_node(begin: Begin) {
     ]);
     // The program reads the files from the disk.
     commands::save_all();
-    if !super::extensions::prepare_debugger() {
+    if !super::extensions::prepare_node() {
         return status(t("The debugger cannot start"));
     }
     let run = begin_remote(&name, false);

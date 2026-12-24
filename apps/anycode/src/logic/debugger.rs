@@ -58,6 +58,17 @@ pub fn runs_node(project: &Project) -> bool {
         && workspace::relative(&project.root, workspace::LINUX).is_some()
 }
 
+/// The open file as the Linux environment names it, if Node.js can run it.
+pub fn open_script(project: &Project) -> Option<String> {
+    if !runs_node(project) {
+        return None;
+    }
+    let file = &crate::app().file_mgr.active_file()?.path;
+    let script = matches!(path::extension(file), Some("js" | "mjs" | "cjs"));
+    let own = workspace::relative(file, &project.root).is_some();
+    workspace::relative(file, workspace::LINUX).filter(|_| script && own).map(String::from)
+}
+
 /// Built programs of the project, the most likely one first.
 pub fn programs(project: &Project) -> Vec<String> {
     let root = project.root.as_str();

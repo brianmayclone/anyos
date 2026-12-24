@@ -503,6 +503,14 @@ pub fn run() {
         execute_task_direct(&with_arguments(task_clone));
         return;
     }
+    let script = s.current_project.as_ref().and_then(|p| {
+        let script = super::debugger::open_script(p).filter(|f| !f.contains(' '))?;
+        subsystem::linux_task(p, super::tasks::TaskCategory::Run, "node", &script)
+    });
+    if let Some(task) = script {
+        execute_task_direct(&task);
+        return;
+    }
     if !s.extensions.debuggers.is_empty() {
         debugging::choose_profile(debugging::Begin::Plain, false);
         return;
@@ -510,7 +518,7 @@ pub fn run() {
     if offer_missing_tools() {
         return;
     }
-    s.status.set_analysis_status("Choose what to run first");
+    s.status.set_analysis_status(t("Choose what to run first"));
     if !s.task_mgr.tasks.is_empty() {
         return;
     }
@@ -3556,6 +3564,7 @@ pub fn update_action_state() {
     let has_run = has_project
         && (s.task_mgr.selected_run().is_some()
             || !s.extensions.debuggers.is_empty()
+            || s.current_project.as_ref().is_some_and(super::debugger::runs_node)
             || (s.task_mgr.tasks.is_empty() && can_use_legacy_build_fallback(s)));
     let has_tests = has_project
         && (super::testing::possible() || s.task_mgr

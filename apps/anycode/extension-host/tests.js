@@ -173,7 +173,8 @@ class Tests {
         }
       };
       add(controller.api.items.items, 0);
-      return { id: controller.number, label: words(controller.api.label) || controller.api.id, tests };
+      const covers = [...controller.profiles].some((p) => p.kind === 3);
+      return { id: controller.number, label: words(controller.api.label) || controller.api.id, covers, tests };
     });
     this.host.connection.notify('anycode/tests', { controllers });
   }
@@ -206,8 +207,7 @@ class Tests {
         const fitting = [...(controller?.profiles ?? [])].filter((p) => p.kind === kind);
         const profile = fitting.find((p) => p.isDefault) ?? fitting[0];
         if (!profile) {
-          const what = { 1: 'run', 2: 'debug', 3: 'measure the coverage of' }[kind];
-          problem = `This extension cannot ${what} tests`;
+          problem = { 1: 'These tests cannot be run', 2: 'These tests cannot be debugged', 3: 'The coverage of these tests cannot be measured' }[kind];
           return;
         }
         const chosen = new Set(tests.map((id) => this.items.get(id)).filter(Boolean));

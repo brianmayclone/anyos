@@ -12,7 +12,7 @@ use super::lsp::{self, Position};
 use super::project::{Project, ProjectType};
 use super::tasks::{Task, TaskCategory};
 use super::test_list::{self, Case, Follower, Group, Kind, Package, Place, State, Tests};
-use super::{assist, commands, debugging, driver_project, extensions, subsystem, workloads, workspace};
+use super::{assist, commands, debugger, debugging, driver_project, extensions, subsystem, workloads, workspace};
 use crate::app;
 use crate::ui::workloads_dialog;
 use crate::util::path;
@@ -53,6 +53,8 @@ pub struct Testing {
     current: Option<bool>,
     /// Extensions run tests.
     remote: bool,
+    /// Their coverage can be measured.
+    covers: bool,
     started: bool,
     /// What the user started. Empty means all.
     chosen: Vec<(Kind, Vec<String>)>,
@@ -104,9 +106,10 @@ fn driver(project: &Project) -> bool {
     project.driver_program && driver_project::can_test()
 }
 
-/// Programs in the test system of a driver cannot count.
+/// Whether lines can be counted while the tests run.
 pub fn can_cover() -> bool {
-    app().current_project.as_ref().is_some_and(|p| !driver(p))
+    let s = app();
+    s.testing.covers || s.current_project.as_ref().is_some_and(|p| cargo(p) || cmake(p))
 }
 
 /// Looks through the sources again if somebody sees the result.
@@ -124,6 +127,7 @@ pub fn look_again() {
 }
 
 pub fn saved(file: &str) {
+    // The host sees by itself when a file with tests of Node.js was saved.
     if matches!(path::extension(file), Some("rs" | "toml" | "txt" | "cmake" | "c")) {
         changed();
     }
@@ -144,6 +148,10 @@ pub fn look() {
         return show();
     }
     let Some(project) = s.current_project.as_ref() else { return show() };
+    if debugger::runs_node(project) {
+        // The host has the tests of Node.js too.
+        extensions::prepare_node();
+    }
     let mut groups = Vec::new();
     let list = |folder: &str| -> Vec<String> {
         fs::read_dir(folder).map(|all| all.into_iter().map(|e| String::from(e.name.as_str())).filter(|n| n != "." && n != "..").collect()).unwrap_or_default()
@@ -687,6 +695,7 @@ pub fn told(method: &str, params: &Value) {
     let testing = &mut s.testing;
     match method {
         "anycode/tests" => {
+            testing.covers = list(&params["controllers"]).iter().any(|c| c["covers"].as_bool() == Some(true) && !list(&c["tests"]).is_empty());
             let groups = list(&params["controllers"]).iter().map(|c| {
                 let mut above: Vec<String> = Vec::new();
                 let cases = list(&c["tests"]).iter().map(|item| {
@@ -740,7 +749,7 @@ pub fn told(method: &str, params: &Value) {
             let problem = text(&params["problem"]);
             if !problem.is_empty() {
                 testing.started = false;
-                status(problem);
+                status(t(problem));
             }
             if core::mem::take(&mut testing.remote) && testing.current.is_none() {
                 return finish();
