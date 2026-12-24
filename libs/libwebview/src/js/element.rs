@@ -3322,7 +3322,6 @@ pub(super) fn dispatch_synthetic_event(
         b.immediate_stopped = false;
         saved
     });
-    evt.set_property("composedPath".into(), native_fn("composedPath", composed_path));
     for entry in path.iter().skip(1).rev() {
         if synthetic_event_stopped(vm) {
             break;
@@ -4916,6 +4915,9 @@ pub(super) fn css_declaration_constructor(vm: &mut Vm) -> JsValue {
         "setProperty".into(),
         native_fn("setProperty", style_set_property),
     );
+    if let JsValue::Object(prototype) = &prototype {
+        inline_style::install_text(&mut prototype.borrow_mut());
+    }
     prototype.set_property(
         "getPropertyValue".into(),
         native_fn("getPropertyValue", style_get_property_value),
@@ -4986,7 +4988,6 @@ fn make_css_style_declaration(vm: &mut Vm, node_id: i64) -> JsValue {
     // `__nodeId` so native methods can find the element.
     sobj.set(String::from("__nodeId"), JsValue::Number(node_id as f64));
 
-    inline_style::install_text(&mut sobj);
     // length
     sobj.set(String::from("length"), JsValue::Number(0.0));
     // Common CSSOM properties return an empty string on inline style objects

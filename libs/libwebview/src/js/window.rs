@@ -12,7 +12,9 @@ use libjs::vm::{native_ctor_fn, native_fn, native_promise, native_symbol};
 use libjs::JsValue;
 use libjs::Vm;
 
+mod event;
 pub(super) mod exception;
+pub(super) mod messages;
 mod url;
 pub(super) mod idle;
 use super::fetch;
@@ -607,7 +609,7 @@ pub fn make_window(
     obj.set(String::from("prompt"), native_fn("prompt", win_prompt));
     obj.set(
         String::from("postMessage"),
-        native_fn("postMessage", win_post_message),
+        native_fn("postMessage", messages::post_to_self),
     );
 
     // Media queries.
@@ -676,12 +678,14 @@ pub fn make_window(
     };
     let event = event_type("Event", win_event, None);
     if let Some(proto) = &event {
-        proto.borrow_mut().set_hidden("composedPath".into(), native_fn("composedPath", super::element::composed_path));
+        event::install(&mut proto.borrow_mut());
     }
     event_type("AnimationEvent", win_animation_event, event.clone());
     event_type("TransitionEvent", win_transition_event, event.clone());
     event_type("CustomEvent", win_custom_event, event.clone());
-    event_type("MessageEvent", win_message_event, event.clone());
+    if let Some(proto) = event_type("MessageEvent", messages::constructor, event.clone()) {
+        messages::install(&mut proto.borrow_mut());
+    }
     event_type("PopStateEvent", win_popstate_event, event.clone());
     let ui = event_type("UIEvent", win_ui_event, event);
     event_type("KeyboardEvent", win_keyboard_event, ui.clone());
@@ -793,10 +797,13 @@ pub fn make_window(
         String::from("getRequestUUID"),
         native_fn("getRequestUUID", win_get_request_uuid),
     );
-    obj.set(
-        String::from("DOMParser"),
-        native_ctor_fn("DOMParser", win_dom_parser),
-    );
+    let parser = make_native_constructor(vm, "DOMParser", win_dom_parser, None);
+    if let JsValue::Function(ctor) = &parser {
+        if let Some(proto) = &ctor.borrow().prototype {
+            proto.borrow_mut().set("parseFromString".into(), native_fn("parseFromString", super::element::parsed::parse_from_string));
+        }
+    }
+    obj.set("DOMParser".into(), parser);
     let crypto_ctor = make_native_constructor(vm, "Crypto", illegal_constructor, None);
     let mut crypto = JsObject::with_tag("Crypto");
     if let JsValue::Object(proto) = vm.get_property_with_proto(&crypto_ctor, "prototype") {
@@ -2050,22 +2057,6 @@ pub(super) fn make_dom_rect(x: f64, y: f64, width: f64, height: f64) -> JsValue 
     rect
 }
 
-fn win_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let data = args.first().cloned().unwrap_or(JsValue::Null);
-    let window = vm.get_global("window");
-    let evt = browser_message(vm, window.clone(), data);
-    evt.set_property("source".into(), window.clone());
-    evt.set_property(
-        String::from("origin"),
-        vm.get_global("location").get_property("origin"),
-    );
-
-    for listener in super::element::synthetic_event_callbacks(vm, usize::MAX, "message", None) {
-        listener.invoke(vm, &evt, &window);
-    }
-    JsValue::Undefined
-}
-
 fn navigator_permissions_query(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let result = JsValue::new_object();
     result.set_property(
@@ -2177,36 +2168,6 @@ fn event_metadata_is_scoped_to_the_constructor_prototype() {
             new FocusEvent('focus') instanceof UIEvent);
     "#)]);
     assert_eq!(page.js_console().join(" "), "true true true 7 true true true true true true true true true true true true");
-}
-
-fn win_message_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let event = win_event(vm, args);
-    let options = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    for key in ["data", "source"] {
-        let value = options.get_property(key);
-        event.set_property(key.into(), if value.is_undefined() { JsValue::Null } else { value });
-    }
-    for key in ["origin", "lastEventId"] {
-        event.set_property(key.into(), opt_str(options.get_property(key), ""));
-    }
-    let ports = options.get_property("ports");
-    let ports = match ports {
-        JsValue::Array(a) => a.borrow().values_vec(),
-        _ => Vec::new(),
-    };
-    event.set_property("ports".into(), JsValue::new_array(ports));
-    event
-}
-
-pub(super) fn browser_message(vm: &mut Vm, target: JsValue, data: JsValue) -> JsValue {
-    let event = super::build_event_object(vm, "message", &super::EventData::None, target, false, false);
-    event.set_property("composed".into(), JsValue::Bool(false));
-    event.set_property("data".into(), data);
-    event.set_property("origin".into(), JsValue::String(String::new().into()));
-    event.set_property("lastEventId".into(), JsValue::String(String::new().into()));
-    event.set_property("source".into(), JsValue::Null);
-    event.set_property("ports".into(), JsValue::new_array(Vec::new()));
-    event
 }
 
 fn win_popstate_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -2621,29 +2582,6 @@ fn make_base_event(typ: &str, opts: &JsValue) -> JsValue {
     evt.set_property(String::from("currentTarget"), JsValue::Null);
     evt.set_property(String::from("eventPhase"), JsValue::Number(0.0));
     evt.set_property(String::from("timeStamp"), JsValue::Number(0.0));
-    evt.set_property(String::from("NONE"), JsValue::Number(0.0));
-    evt.set_property(String::from("CAPTURING_PHASE"), JsValue::Number(1.0));
-    evt.set_property(String::from("AT_TARGET"), JsValue::Number(2.0));
-    evt.set_property(String::from("BUBBLING_PHASE"), JsValue::Number(3.0));
-    evt.set_property(
-        String::from("preventDefault"),
-        native_fn("preventDefault", super::native_prevent_default),
-    );
-    evt.set_property(
-        String::from("stopPropagation"),
-        native_fn("stopPropagation", super::native_stop_propagation),
-    );
-    evt.set_property(
-        String::from("stopImmediatePropagation"),
-        native_fn(
-            "stopImmediatePropagation",
-            super::native_stop_immediate_propagation,
-        ),
-    );
-    evt.set_property(
-        String::from("composedPath"),
-        native_fn("composedPath", |_, _| super::make_array(Vec::new())),
-    );
     evt
 }
 
@@ -2715,11 +2653,10 @@ fn port_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     let data = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let data = if matches!(data, JsValue::Object(_) | JsValue::Array(_)) {
-        libjs::vm::native_es2024::structured_clone(vm, &[data])
-    } else {
-        data
-    };
+    let data = messages::cloned(vm, data);
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
+    }
     if let JsValue::Array(queue) = peer.get_property("__pending") {
         if queue.borrow().len() < super::MAX_PENDING_TIMERS {
             queue.borrow_mut().push(data);
@@ -2728,6 +2665,10 @@ fn port_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         schedule_message(vm, &peer, data);
     }
     JsValue::Undefined
+}
+
+fn is_message_port(value: &JsValue) -> bool {
+    matches!(value, JsValue::Object(object) if object.borrow().internal_tag.as_deref() == Some("MessagePort"))
 }
 
 fn schedule_message(vm: &mut Vm, port: &JsValue, data: JsValue) {
@@ -2755,7 +2696,7 @@ fn port_deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     let data = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let event = browser_message(vm, vm.current_this.clone(), data);
+    let event = messages::event(vm, vm.current_this.clone(), data);
     super::event_target::dispatch_event(vm, "message", event);
     JsValue::Undefined
 }
@@ -2898,13 +2839,8 @@ fn win_queue_microtask(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 
-fn win_dom_parser(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let parser = JsValue::new_object();
-    parser.set_property(
-        String::from("parseFromString"),
-        native_fn("parseFromString", super::element::parsed::parse_from_string),
-    );
-    parser
+fn win_dom_parser(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    vm.current_this.clone()
 }
 
 // ═══════════════════════════════════════════════════════════

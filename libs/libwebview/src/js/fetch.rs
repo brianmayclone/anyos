@@ -286,6 +286,9 @@ fn set_request_instance_prototype(vm: &mut Vm, obj: &mut JsObject) {
     }
 }
 
+/// Slot for the address of a response.
+const ADDRESS: &str = "\0url";
+
 /// Create the `Response` constructor function, including common static helpers.
 pub fn make_response_constructor() -> JsValue {
     let ctor = native_ctor_fn("Response", native_response_ctor);
@@ -293,6 +296,8 @@ pub fn make_response_constructor() -> JsValue {
         if let Some(proto) = f.borrow().prototype.as_ref() {
             let mut proto = proto.borrow_mut();
             install_body_accessors(&mut proto);
+            let get = libjs::vm::accessor_fn("url", false, |vm, _| vm.current_this.get_property(ADDRESS));
+            proto.properties.insert("url".into(), libjs::value::Property::accessor(Some(get), None));
         }
     }
     ctor.set_property(
@@ -630,7 +635,7 @@ fn make_response(vm: &mut Vm, status: f64, status_text: &str, url: &str, body: O
         String::from("statusText"),
         JsValue::String(String::from(status_text).into()),
     );
-    obj.set(String::from("url"), JsValue::String(String::from(url).into()));
+    obj.set_hidden(ADDRESS.into(), JsValue::String(String::from(url).into()));
     obj.set(String::from("redirected"), JsValue::Bool(false));
     obj.set(String::from("type"), JsValue::String(String::from("basic").into()));
     if let JsValue::Function(ctor) = vm.get_global("Response") {
@@ -733,7 +738,7 @@ fn resp_clone(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         vm,
         source.get_property("status").to_number(),
         &source.get_property("statusText").to_js_string(),
-        &source.get_property("url").to_js_string(),
+        &source.get_property(ADDRESS).to_js_string(),
         data.as_ref().map(|bytes| bytes.as_slice()),
     );
     for key in ["type", "redirected"] {

@@ -116,17 +116,10 @@ fn deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     let data = json_parse(vm, &args[1..2]);
     let window = vm.get_global("window");
-    let evt = js::window::browser_message(vm, window.clone(), data);
-    evt.set_property("origin".into(), args[0].clone());
-    evt.set_property("source".into(), source);
-    let callbacks = js::element::synthetic_event_callbacks(vm, usize::MAX, "message", None);
-    let handler = vm.get_property_invoking_getter(&window, "onmessage");
-    if !callbacks.iter().any(|cb| cb.callback.strict_eq(&handler)) {
-        js::call_event_listener(vm, &handler, &evt, &window);
-    }
-    for cb in callbacks {
-        cb.invoke(vm, &evt, &window);
-    }
+    let evt = js::window::messages::event(vm, window.clone(), data);
+    js::window::messages::set_field(&evt, "origin", args[0].clone());
+    js::window::messages::set_field(&evt, "source", source);
+    js::window::messages::deliver(vm, &evt);
     JsValue::Undefined
 }
 

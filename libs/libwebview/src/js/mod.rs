@@ -5538,32 +5538,6 @@ pub(super) fn build_event_object(
     evt.set_property(String::from("timeStamp"), JsValue::Number(0.0));
     // eventPhase: 0=NONE before dispatch; updated per phase inside dispatch_event.
     evt.set_property(String::from("eventPhase"), JsValue::Number(0.0));
-    evt.set_property(String::from("NONE"), JsValue::Number(0.0));
-    evt.set_property(String::from("CAPTURING_PHASE"), JsValue::Number(1.0));
-    evt.set_property(String::from("AT_TARGET"), JsValue::Number(2.0));
-    evt.set_property(String::from("BUBBLING_PHASE"), JsValue::Number(3.0));
-
-    // Control methods — implementations read/write DomBridge via vm.userdata.
-    evt.set_property(
-        String::from("preventDefault"),
-        native_fn("preventDefault", native_prevent_default),
-    );
-    evt.set_property(
-        String::from("stopPropagation"),
-        native_fn("stopPropagation", native_stop_propagation),
-    );
-    evt.set_property(
-        String::from("stopImmediatePropagation"),
-        native_fn(
-            "stopImmediatePropagation",
-            native_stop_immediate_propagation,
-        ),
-    );
-    evt.set_property(
-        String::from("composedPath"),
-        native_fn("composedPath", |_, _| make_array(Vec::new())),
-    );
-
     // ── Type-specific properties ─────────────────────────────────────────
     match data {
         EventData::None | EventData::MoveFocus { .. } => {}
@@ -7372,9 +7346,13 @@ mod tests {
                 received = e instanceof MessageEvent && e.data===42 && e.target===window &&
                     e.source===window && this===window && e.ports!==init.ports;
             });
+            window.postMessage(41, 'https://elsewhere.test');
             window.postMessage(42, '*');
+            valid = valid && !received;
+            try { postMessage(43, 'nowhere'); valid = false; } catch (e) { valid = valid && e.name === 'SyntaxError'; }
         "#)]);
         assert!(runtime.engine.vm().get_global("valid").to_boolean());
+        runtime.tick(&dom, 1);
         assert!(runtime.engine.vm().get_global("received").to_boolean());
     }
 

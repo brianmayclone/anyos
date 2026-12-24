@@ -120,6 +120,28 @@ fn interface_members_live_on_prototypes() {
 }
 
 #[test]
+fn events_styles_and_forms_answer_through_their_interfaces() {
+    let out = run(r#"
+        document.body.innerHTML = '<form id="f" action="x/y" method="POST"><button id="k" formmethod="dialog"></button></form><form id="g"></form><p id="p"><b id="b"></b></p>';
+        const get = (type, name) => Object.getOwnPropertyDescriptor(type.prototype, name);
+        let seen = 0, patched = 0;
+        p.addEventListener('go', () => seen++);
+        b.addEventListener('go', e => e.stopPropagation());
+        const old = document.createEvent('Event'); old.initEvent('go', true, true); b.dispatchEvent(old);
+        const stop = Event.prototype.stopPropagation;
+        Event.prototype.stopPropagation = function () { patched++; return stop.call(this); };
+        b.dispatchEvent(new Event('go', { bubbles: true }));
+        console.log('A', seen, patched, Event.AT_TARGET, get(MessageEvent, 'data').get.call(new MessageEvent('m', { data: 5 })));
+        get(CSSStyleDeclaration, 'cssText').set.call(p.style, 'width: 5px');
+        console.log('B', p.style.cssText, '[' + getComputedStyle(p).cssText + ']', typeof DOMParser.prototype.parseFromString, new DOMParser() instanceof DOMParser);
+        console.log('C', f.action.endsWith('/x/y'), g.action === document.URL, f.method, g.method, g.enctype, k.formMethod, k.formEnctype === '', k.formAction === document.URL);
+    "#);
+    assert!(out.contains("A 0 1 2 5"), "{out}");
+    assert!(out.contains("B width: 5px; [] function true"), "{out}");
+    assert!(out.contains("C true true post get application/x-www-form-urlencoded dialog true true"), "{out}");
+}
+
+#[test]
 fn slots_report_changed_assignments_once_per_turn() {
     let out = run(r#"
         const host = document.createElement('div'), item = document.createElement('i');

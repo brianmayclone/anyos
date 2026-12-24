@@ -94,7 +94,9 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
     ]),
     (include_str!("forms.js"), &[
         ("", "ValidityState"),
-        ("HTMLFormElement.prototype", "elements length checkValidity reportValidity"),
+        ("HTMLFormElement.prototype", "elements length checkValidity reportValidity action method enctype encoding"),
+        ("HTMLInputElement.prototype", "formAction formMethod formEnctype"),
+        ("HTMLButtonElement.prototype", "formAction formMethod formEnctype"),
         ("HTMLInputElement.prototype", FIELD), ("HTMLTextAreaElement.prototype", FIELD),
         ("HTMLSelectElement.prototype", FIELD), ("HTMLButtonElement.prototype", FIELD),
         ("HTMLInputElement.prototype", "defaultChecked valueAsNumber valueAsDate stepUp stepDown list files \
@@ -197,8 +199,7 @@ const REFLECTED: &[(&str, Kind, &str)] = &[
     ("HTMLVideoElement", Kind::Number(0), "width height"),
     ("HTMLFormElement", Kind::Text, "acceptCharset autocomplete"),
     ("HTMLFormElement", Kind::Flag, "noValidate"),
-    ("HTMLInputElement", Kind::Text, "accept autocomplete max min pattern step dirName formTarget formMethod \
-        formEnctype"),
+    ("HTMLInputElement", Kind::Text, "accept autocomplete max min pattern step dirName formTarget"),
     ("HTMLInputElement", Kind::Flag, "multiple readOnly required formNoValidate"),
     ("HTMLInputElement", Kind::Number(-1), "maxLength minLength"),
     ("HTMLInputElement", Kind::Number(20), "size"),
@@ -210,7 +211,7 @@ const REFLECTED: &[(&str, Kind, &str)] = &[
     ("HTMLSelectElement", Kind::Text, "autocomplete"),
     ("HTMLSelectElement", Kind::Flag, "multiple required"),
     ("HTMLSelectElement", Kind::Number(0), "size"),
-    ("HTMLButtonElement", Kind::Text, "formTarget formMethod formEnctype"),
+    ("HTMLButtonElement", Kind::Text, "formTarget"),
     ("HTMLButtonElement", Kind::Flag, "formNoValidate"),
     ("HTMLOptionElement", Kind::Flag, "defaultSelected"),
     ("HTMLOptGroupElement", Kind::Text, "label"),

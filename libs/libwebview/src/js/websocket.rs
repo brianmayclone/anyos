@@ -268,8 +268,8 @@ impl JsRuntime {
                 super::build_event_object(vm, name, &super::EventData::None, target.clone(), false, false)
             };
             let message = |vm: &mut Vm, data: JsValue| {
-                let event = super::window::browser_message(vm, target.clone(), data);
-                event.set_property("origin".into(), JsValue::String(origin.clone().into()));
+                let event = super::window::messages::event(vm, target.clone(), data);
+                super::window::messages::set_field(&event, "origin", JsValue::String(origin.clone().into()));
                 event
             };
             let mut events = Vec::new();

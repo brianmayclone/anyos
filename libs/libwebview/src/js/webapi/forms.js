@@ -82,6 +82,21 @@
     return collection(found);
   });
   property(form, 'length', function () { return this.elements.length; });
+  // Addresses and keywords of a submission (HTML 4.10.19.6).
+  function submission(proto, prefix, fallback) {
+    function name(key) { return prefix ? prefix + key[0].toUpperCase() + key.slice(1) : key; }
+    function word(key, known) {
+      property(proto, name(key), function () { var v = this.getAttribute(prefix + key); if (v === null) return fallback ? known[0] : ''; v = v.toLowerCase(); return known.indexOf(v) < 0 ? known[0] : v; },
+        function (v) { this.setAttribute(prefix + key, v); });
+    }
+    property(proto, name('action'), function () { var v = this.getAttribute(prefix + 'action'); if (!v) return document.URL; try { return new URL(v, document.baseURI).href; } catch (e) { return v; } },
+      function (v) { this.setAttribute(prefix + 'action', v); });
+    word('method', ['get', 'post', 'dialog']);
+    var types = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
+    word('enctype', types);
+    if (!prefix) Object.defineProperty(proto, 'encoding', Object.getOwnPropertyDescriptor(proto, 'enctype'));
+  }
+  submission(form, '', true); submission(P('Input'), 'form', false); submission(P('Button'), 'form', false);
   method(form, 'checkValidity', function () { return this.elements.map(function (n) { return n.checkValidity ? n.checkValidity() : true; }).every(Boolean); });
   method(form, 'reportValidity', function () { var bad = this.elements.filter(function (n) { return n.checkValidity && !n.checkValidity(); }); if (bad[0]) bad[0].focus(); return !bad.length; });
 

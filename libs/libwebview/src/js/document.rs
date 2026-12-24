@@ -1106,22 +1106,6 @@ fn doc_create_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     evt.set_property(String::from("eventPhase"), JsValue::Number(0.0));
     evt.set_property(String::from("timeStamp"), JsValue::Number(0.0));
     evt.set_property(
-        String::from("preventDefault"),
-        native_fn("preventDefault", super::native_prevent_default),
-    );
-    evt.set_property(
-        String::from("stopPropagation"),
-        native_fn("stopPropagation", doc_noop),
-    );
-    evt.set_property(
-        String::from("stopImmediatePropagation"),
-        native_fn("stopImmediatePropagation", doc_noop),
-    );
-    evt.set_property(
-        String::from("composedPath"),
-        native_fn("composedPath", |_, _| make_array(Vec::new())),
-    );
-    evt.set_property(
         String::from("initEvent"),
         native_fn("initEvent", |vm, args| {
             let typ = arg_string(vm, args, 0);

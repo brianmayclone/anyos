@@ -339,17 +339,16 @@ impl JsRuntime {
             let vm = engine.vm();
             vm.steps = 0;
             let evt = if let Some(message) = message {
-                let event = super::window::browser_message(
+                let event = super::window::messages::event(
                     vm,
                     target.clone(),
                     JsValue::String(message.data.into()),
                 );
                 event.set_property("type".into(), JsValue::String(name.into()));
-                event.set_property(
-                    "lastEventId".into(),
+                super::window::messages::set_field(&event, "lastEventId",
                     JsValue::String(String::from(message.last_id.as_ref()).into()),
                 );
-                event.set_property("origin".into(), JsValue::String(origin.into()));
+                super::window::messages::set_field(&event, "origin", JsValue::String(origin.into()));
                 event
             } else {
                 super::build_event_object(

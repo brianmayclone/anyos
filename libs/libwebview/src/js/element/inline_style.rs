@@ -72,6 +72,11 @@ fn set_text(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn text(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let inline = matches!(&vm.current_this, JsValue::Object(o) if o.borrow().internal_tag.as_deref() == Some("CSSStyleDeclaration"));
+    if !inline {
+        // A computed style has no text.
+        return JsValue::String(String::new().into());
+    }
     let id = this_node_id(vm);
     let raw = super::super::live_attribute(vm, id, "style");
     let mut css = match raw {
