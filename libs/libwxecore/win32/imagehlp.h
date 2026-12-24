@@ -45,10 +45,10 @@ WIN(ImageNtHeader, 4) const uint8_t * ImageNtHeader(uintptr_t base) {
     const uint8_t *nt = image_span(base, offset, 24);
     if (!nt || offset < 64 || image_u32(nt) != 0x4550)
         return NULL;
-    u32 optional = image_u16(nt + 20);
-    if (optional < 112 || !image_span(base, offset, 24 + optional) ||
-        image_u16(nt + 24) != 0x20b)
-        return NULL;
+    // A .NET program for any processor keeps its PE32 header in a Win64 process.
+    u32 optional = image_u16(nt + 20), magic = optional >= 96 ? image_u16(nt + 24) : 0;
+    if ((magic != 0x20b || optional < 112) && magic != 0x10b) return NULL;
+    if (!image_span(base, offset, 24 + optional)) return NULL;
     return nt;
 }
 
@@ -59,10 +59,11 @@ ImageDirectoryEntryToData(uintptr_t base, uint8_t mapped, u16 index, u32 *size) 
     // The certificate directory uses file offsets and is never mapped.
     if (!mapped || index == 4) return NULL;
     const uint8_t *nt = ImageNtHeader(base);
-    if (!nt || index >= image_u32(nt + 24 + 108) ||
-        112u + 8u * (index + 1u) > image_u16(nt + 20))
+    u32 first = nt && image_u16(nt + 24) == 0x10b ? 96 : 112;
+    if (!nt || index >= image_u32(nt + 24 + first - 4) ||
+        first + 8u * (index + 1u) > image_u16(nt + 20))
         return NULL;
-    const uint8_t *entry = nt + 24 + 112 + index * 8;
+    const uint8_t *entry = nt + 24 + first + index * 8;
     u32 offset = image_u32(entry), bytes = image_u32(entry + 4);
     u32 image_size = image_u32(nt + 24 + 56);
     if (!offset || offset >= image_size || bytes > image_size - offset)
