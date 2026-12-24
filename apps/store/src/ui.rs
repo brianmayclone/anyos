@@ -687,7 +687,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
     }
     if let Some(app) = &pkg.android {
         let message = if app.runnable {
-            t("Experimental, without sound for now. Your data stays on this computer until you remove the app.")
+            t("Experimental. Your data stays on this computer until you remove the app.")
         } else {
             t("AXE cannot run this app yet.")
         };

@@ -1294,7 +1294,7 @@
   "Tested": "Getestet",
   "Tested, limited": "Getestet, eingeschränkt",
   "Not supported yet": "Noch nicht unterstützt",
-  "Experimental, without sound for now. Your data stays on this computer until you remove the app.": "Experimentell, derzeit ohne Ton. Deine Daten bleiben auf diesem Computer, bis du die App entfernst.",
+  "Experimental. Your data stays on this computer until you remove the app.": "Experimentell. Deine Daten bleiben auf diesem Computer, bis du die App entfernst.",
   "AXE cannot run this app yet.": "AXE kann diese App noch nicht starten.",
   "Official release": "Offizielle Version",
   "Loading Android apps…": "Android-Apps werden geladen…",

@@ -20,6 +20,8 @@ pub struct Icons {
     index: BTreeMap<String, Icon>,
     attempted: BTreeSet<String>,
     pending: Vec<Pending>,
+    /// Pictures on the current page that still show the placeholder.
+    waiting: Vec<(String, libanyui_client::ImageView)>,
     sequence: u32,
     dir: String,
 }
@@ -66,7 +68,24 @@ impl Icons {
         }
     }
 
-    pub fn request(&mut self, id: &str) -> Option<Vec<u8>> {
+    /// Show the icon of an app, now or as soon as it has arrived.
+    pub fn show(&mut self, id: &str, view: libanyui_client::ImageView) -> bool {
+        if let Some(bytes) = self.request(id) {
+            view.load_from_bytes(&bytes);
+            if view.image_size().0 > 0 {
+                return true;
+            }
+        }
+        self.waiting.push((id.into(), view));
+        false
+    }
+
+    /// The page is about to be replaced.
+    pub fn forget(&mut self) {
+        self.waiting.clear();
+    }
+
+    fn request(&mut self, id: &str) -> Option<Vec<u8>> {
         let expected = self.index.get(id)?;
         let dest = format!("{}/axe-{}.png", self.dir, expected.digest);
         if let Some(data) = verified(&dest, expected) {
@@ -100,7 +119,9 @@ impl Icons {
         None
     }
 
-    pub fn poll(&mut self) -> bool {
+    /// Only the pictures change. A new page would swallow a click that is
+    /// just being made.
+    pub fn poll(&mut self) {
         let before = self.pending.len();
         self.pending.retain(|job| {
             let code = process::try_waitpid(job.pid);
@@ -113,6 +134,10 @@ impl Icons {
             let _ = fs::unlink(&job.temp);
             false
         });
-        self.pending.len() != before
+        if self.pending.len() != before {
+            for (id, view) in core::mem::take(&mut self.waiting) {
+                self.show(&id, view);
+            }
+        }
     }
 }

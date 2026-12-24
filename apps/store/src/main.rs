@@ -306,6 +306,7 @@ impl AppState {
         self.catalog_ring = None;
         self.android_filter.set_visible(self.tab == ANDROID && self.detail.is_none() && !self.starting);
         self.rings.get_mut().clear();
+        self.artwork.android.get_mut().forget();
         self.content.clear();
         let (w, h) = self.win.get_size();
         let w = w.max(MIN_W);
@@ -693,9 +694,7 @@ fn poll() {
         }
         return;
     }
-    if state.artwork.android.get_mut().poll() {
-        state.render();
-    }
+    state.artwork.android.get_mut().poll();
     // Never change a selected package while the user is confirming it.
     if state.detail.is_some() {
         return;
