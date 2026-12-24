@@ -107,9 +107,9 @@ pub(super) fn prepare(
         return Err("storage");
     }
     if change.mode != 0 && !change.boot {
-        let mode = change.mode & 0o777;
-        if stat(&change.temp)?.is_some_and(|s| s[5] & 0o777 != mode)
-            && fs::chmod(&change.temp, mode as u16) != 0
+        // The stored mode has 16 bits, unlike Unix permissions.
+        if stat(&change.temp)?.is_some_and(|s| s[5] != change.mode)
+            && fs::chmod(&change.temp, change.mode as u16) != 0
         {
             return Err("storage");
         }

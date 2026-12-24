@@ -13,6 +13,37 @@
 
 extern long _syscall(long num, long a1, long a2, long a3, long a4, long a5);
 
+/* The same conversion as libs/stdlib/src/posix.rs: anyOS keeps read, modify,
+ * delete and create per class, bit 15 marks modes with execute bits 12-14. */
+#define MODE_POSIX 0x8000u
+
+unsigned int __mode_from_unix(unsigned int bits, int directory) {
+    unsigned int mode = MODE_POSIX;
+    if (directory && (bits & 01000)) mode |= 0x400;
+    for (int i = 0; i < 3; i++) {
+        unsigned int rwx = (bits >> (3 * i)) & 7;
+        unsigned int own = (rwx >> 2) | (rwx & 2);
+        if (directory && (rwx & 3) == 3) own |= 8;
+        mode |= own << (4 * i) | (rwx & 1) << (12 + i);
+    }
+    return mode;
+}
+
+static unsigned int mode_to_unix(unsigned int mode, int directory) {
+    unsigned int bits = 0;
+    for (int i = 0; i < 3; i++) {
+        unsigned int own = mode >> (4 * i), rwx;
+        if (mode & MODE_POSIX)
+            rwx = (own & 1) << 2 | (own & 2) | ((mode >> (12 + i)) & 1);
+        else if (directory)
+            rwx = (own & 1) * 5 | (own & 8) >> 2;
+        else /* No execute bit is stored, so whoever may read may also run. */
+            rwx = (own & 1) * 5 | (own & 2);
+        bits |= rwx << (3 * i);
+    }
+    return bits;
+}
+
 int stat(const char *path, struct stat *buf) {
     /* Kernel writes 7 × u32 (4 bytes each); use unsigned int to match. */
     unsigned int info[7]; /* type, size, flags, uid, gid, mode, mtime */
@@ -22,11 +53,11 @@ int stat(const char *path, struct stat *buf) {
         memset(buf, 0, sizeof(*buf));
         unsigned int mode = info[5];
         if (info[0] == 1)
-            buf->st_mode = S_IFDIR | (mode ? (mode & 0777) : 0755);
+            buf->st_mode = S_IFDIR | (mode ? mode_to_unix(mode, 1) : 0755);
         else if (info[0] == 2)
             buf->st_mode = S_IFCHR | 0666;
         else
-            buf->st_mode = S_IFREG | (mode ? (mode & 0777) : 0644);
+            buf->st_mode = S_IFREG | (mode ? mode_to_unix(mode, 0) : 0644);
         buf->st_size = (off_t)info[1];
         buf->st_nlink = 1;
         buf->st_uid = (uid_t)info[3];

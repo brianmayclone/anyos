@@ -209,7 +209,7 @@ impl Metadata {
             file_type: raw[0],
             size: raw[1] as u64,
             mtime: raw[6] as u64,
-            mode: raw[5],
+            mode: anyos_std::posix::shown(raw[5] as u16, raw[0] == 1) as u32,
         }
     }
 
@@ -534,7 +534,7 @@ pub fn canonicalize<P: AsRef<Path>>(path: P) -> io::Result<PathBuf> {
 
 /// Set permissions on a file.
 pub fn set_permissions<P: AsRef<Path>>(path: P, perm: Permissions) -> io::Result<()> {
-    let ret = anyos_std::fs::chmod(path.as_ref().as_str(), perm.mode as u16);
+    let ret = anyos_std::fs::chmod_unix(path.as_ref().as_str(), (perm.mode & 0o777) as u16);
     if ret == u32::MAX {
         Err(io::Error::from_kind(io::ErrorKind::NotFound))
     } else {

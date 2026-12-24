@@ -525,8 +525,13 @@ int posix_spawnattr_destroy(posix_spawnattr_t *attr) { (void)attr; return 0; }
 int fsync(int fd) { (void)fd; return 0; }
 int fdatasync(int fd) { (void)fd; return 0; }
 
+extern unsigned int __mode_from_unix(unsigned int bits, int directory);
+
 int chmod(const char *path, unsigned int mode) {
     if (!path) { errno = EINVAL; return -1; }
+    struct stat info;
+    if (stat(path, &info) < 0) return -1;
+    mode = __mode_from_unix(mode, S_ISDIR(info.st_mode));
     long r = _syscall(224 /*SYS_CHMOD*/, (long)path, (long)mode, 0, 0, 0);
     if (r < 0) { errno = (int)-r; return -1; }
     return 0;
