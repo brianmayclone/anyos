@@ -1851,11 +1851,10 @@ int WIN(ExpandEnvironmentStringsForUserW, 16)
 #endif
 }
 
-#ifndef _M_IX86
 // WXE provisions one persistent local profile. Keep this path consistent
 // with CSIDL_PROFILE and never map an unrelated token to the default user.
 static const u16 local_profile[] = L"C:\\Users\\Default";
-DISPATCH_IMPORT u32 GetFileAttributesW(const u16 *);
+DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
 static int current_profile(void) {
     u32 identity;
     if (!WxeCurrentPrincipal(&identity))
@@ -1871,6 +1870,7 @@ int WIN(GetProfileType, 4) GetProfileType(u32 *flags) {
     *flags = 0; // No temporary, mandatory or roaming policy.
     return 1;
 }
+#ifndef _M_IX86
 int WIN(GetUserProfileDirectoryW, 12) GetUserProfileDirectoryW(uintptr_t handle, u16 *dst, u32 *count) {
     Token token;
     if (!count)

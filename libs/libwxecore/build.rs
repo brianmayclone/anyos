@@ -56,6 +56,8 @@ fn main() {
     println!("cargo:rerun-if-changed=registry_notify.h");
     println!("cargo:rerun-if-changed=registry_hive.h");
     println!("cargo:rerun-if-changed=registry_security.h");
+    println!("cargo:rerun-if-changed=win32/variant_time.h");
+    println!("cargo:rerun-if-changed=win32/system_time.h");
     println!("cargo:rerun-if-changed=win32/key_security.h");
     println!("cargo:rerun-if-changed=registry_hardware.h");
     println!("cargo:rerun-if-changed=win32/smbios.h");
@@ -480,6 +482,7 @@ fn build_graphics() {
         "ntapi64",
         "remote64",
         "dnsquery",
+        "ndr_register",
         "platform64",
         "urlmon64",
         "processor64",
@@ -511,7 +514,7 @@ fn build_graphics() {
             | "departing" | "decimal64"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl"
-            | "xml_parser" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "dnsquery" | "platform64" | "urlmon64" | "processor64" | "console64" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser64" | "ole_embed64" | "credentials" | "protected_memory" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" => {
+            | "xml_parser" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "dnsquery" | "ndr_register" | "platform64" | "urlmon64" | "processor64" | "console64" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser64" | "ole_embed64" | "credentials" | "protected_memory" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),

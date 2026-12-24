@@ -865,10 +865,12 @@ static int execute(ShellInfo *info, int wide) {
     // Direct executable launches are synchronous up to process creation.
     // No implicit association or class activation. Web pages open in the browser.
     enum { KEEP_PROCESS = 0x40, CONNECT_DRIVE = 0x80, NO_ASYNC = 0x100, EXPAND_ENV = 0x200, NO_UI = 0x400, UNICODE_INFO = 0x4000,
-           NO_CONSOLE = 0x8000, ASYNC_OK = 0x100000, NO_ZONE_CHECKS = 0x800000 };
-    // Files here carry no zone that a check could look at. Shares are reached by their path and need no drive letter first.
+           NO_CONSOLE = 0x8000, ASYNC_OK = 0x100000, NO_ZONE_CHECKS = 0x800000,
+           LOG_USAGE = 0x4000000 /* The start menu counts nothing. */ };
+    // Files here carry no zone that a check could look at. Shares are
+    // reached by their path and need no drive letter first.
     if (info->mask & ~(KEEP_PROCESS | CONNECT_DRIVE | NO_ASYNC | NO_UI | UNICODE_INFO | NO_CONSOLE | ASYNC_OK | NO_ZONE_CHECKS |
-                       (wide ? EXPAND_ENV : 0)))
+                       LOG_USAGE | (wide ? EXPAND_ENV : 0)))
         return shell_error(info, 50, 31);
     if (info->verb && unit(info->verb, 0, wide) && !shell_equal(info->verb, 0, wide, "open")) {
         if (!shell_equal(info->verb, 0, wide, "runas"))

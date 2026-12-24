@@ -975,39 +975,7 @@ static const char *msi_export(u32 ordinal) {
 
 static const char *automation_export(u32 ordinal) {
     switch (ordinal) {
-    case 2: return "SysAllocString";
-    case 4: return "SysAllocStringLen";
-    case 5: return "SysReAllocStringLen";
-    case 6: return "SysFreeString";
-    case 7: return "SysStringLen";
-    case 8: return "VariantInit";
-    case 9: return "VariantClear";
-    case 10: return "VariantCopy";
-    case 11: return "VariantCopyInd";
-    case 12: return "VariantChangeType";
-    case 15: return "SafeArrayCreate";
-    case 16: return "SafeArrayDestroy";
-    case 17: return "SafeArrayGetDim";
-    case 19: return "SafeArrayGetUBound";
-    case 20: return "SafeArrayGetLBound";
-    case 25: return "SafeArrayGetElement";
-    case 26: return "SafeArrayPutElement";
-    case 27: return "SafeArrayCopy";
-    case 28: return "DispGetParam";
-    case 40: return "SafeArrayRedim";
-    case 147: return "VariantChangeTypeEx";
-    case 149: return "SysStringByteLen";
-    case 150: return "SysAllocStringByteLen";
-    case 161: return "LoadTypeLib";
-    case 162: return "LoadRegTypeLib";
-    case 163: return "RegisterTypeLib";
-    case 200: return "GetErrorInfo";
-    case 201: return "SetErrorInfo";
-    case 202: return "CreateErrorInfo";
-    case 283: return "BSTR_UserSize";
-    case 284: return "BSTR_UserMarshal";
-    case 285: return "BSTR_UserUnmarshal";
-    case 286: return "BSTR_UserFree";
+#include "oleaut32_ordinals.h" // from oleaut32.def
     case 287: return "VARIANT_UserSize";
     case 288: return "VARIANT_UserMarshal";
     case 289: return "VARIANT_UserUnmarshal";

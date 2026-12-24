@@ -333,7 +333,6 @@ u32 __stdcall VariantCopyInd(Variant *dest, const Variant *src) {
     return hr ? hr : VariantCopy(dest, &value);
 }
 
-#ifdef _M_IX86
 typedef struct {
     const Variant *args;
     const u32 *ids;
@@ -355,5 +354,44 @@ u32 __stdcall DispGetParam(const AutoParams *p, u32 position, u16 type, Variant 
     if (hr && error) *error = index;
     return hr;
 }
+
+// Numbers in text, for programs that do not hold it in a BSTR
+u32 __stdcall VarUI4FromStr(const u16 *text, u32 lcid, u32 flags, u32 *out) {
+    (void)lcid, (void)flags;
+    if (!out) return AUTO_INVALID;
+    if (!text) return 0x80020005u; // DISP_E_TYPEMISMATCH
+    Variant from = {.type = VT_BSTR}, to = {0};
+    if (!(from.string = SysAllocString(text))) return 0x8007000eu;
+    u32 hr = VariantChangeType(&to, &from, 0, VT_UI4);
+    if (!hr) *out = (u32)to.bits;
+    SysFreeString(from.string);
+    return hr;
+}
+#ifdef _M_IX86
+#define OLE_TIME(name, bytes) int __stdcall name
+#include "variant_time.h"
+int __stdcall CompareStringW(u32, u32, const u16 *, int, const u16 *, int);
+u32 __stdcall VarBstrCat(const u16 *a, const u16 *b, u16 **out) {
+    if (!out) return AUTO_INVALID;
+    u32 n = SysStringByteLen(a), m = SysStringByteLen(b);
+    u16 *s = SysAllocStringByteLen(NULL, n + m);
+    if (!s) return 0x8007000eu;
+    if (n) __builtin_memcpy(s, a, n);
+    if (m) __builtin_memcpy((char *)s + n, b, m);
+    *out = s;
+    return 0;
+}
+u32 __stdcall VarBstrCmp(const u16 *a, const u16 *b, u32 lcid, u32 flags) {
+    u32 n = SysStringLen(a), m = SysStringLen(b);
+    if (!n || !m) return n == m ? 1 : n ? 2 : 0; // VARCMP_EQ, GT, LT
+    int order = CompareStringW(lcid ? lcid : 0x400, flags, a, (int)n, b, (int)m);
+    return order ? (u32)order - 1 : AUTO_INVALID;
+}
+#define SHARE(name, bytes) __pragma(comment(linker, "/export:" #name "=_" #name "@" #bytes))
+SHARE(VarUI4FromStr, 16) SHARE(VarBstrCat, 12) SHARE(VarBstrCmp, 16)
+SHARE(VariantTimeToSystemTime, 12) SHARE(SystemTimeToVariantTime, 8)
+SHARE(SafeArrayGetElemsize, 4) SHARE(SafeArrayGetVartype, 8) SHARE(SafeArrayLock, 4) SHARE(SafeArrayUnlock, 4)
+SHARE(SafeArrayAccessData, 8) SHARE(SafeArrayUnaccessData, 4) SHARE(SafeArrayPtrOfIndex, 12)
+SHARE(SafeArrayCreateVector, 12) SHARE(SafeArrayDestroyData, 4) SHARE(SafeArrayAllocData, 4)
 #endif
 #include "create_error.h"

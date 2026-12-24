@@ -111,3 +111,5 @@ EXPORTS
     VarDecFromI8=wxegdi.VarDecFromI8 @374
     VarDecFromUI8=wxegdi.VarDecFromUI8 @375
     VarUI8FromDec=wxegdi.VarUI8FromDec @441
+    DispGetParam @28
+    VarUI4FromStr @277

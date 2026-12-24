@@ -96,6 +96,15 @@ pub fn build() {
     let inflate = inflater(&dir, "i686-pc-windows-msvc", "32");
     let bear = "../../third_party/bearssl";
     let verification = verification(&dir, "i686-pc-windows-msvc", "32");
+    println!("cargo:rerun-if-changed=oleaut32.def");
+    let definitions = std::fs::read_to_string("oleaut32.def").expect("oleaut32.def");
+    let cases: String = definitions.lines().filter_map(|line| line.split_once('@'))
+        .map(|(name, number)| {
+            let name = name.split('=').next().unwrap().trim();
+            format!("    case {}: return \"{name}\";\n", number.trim())
+        })
+        .collect();
+    std::fs::write(dir.join("oleaut32_ordinals.h"), cases).unwrap();
     for unit in [
         "runtime",
         "exception",
@@ -129,6 +138,7 @@ pub fn build() {
         "nt_avl",
         "ndr_explicit",
         "ndr_proxy",
+        "ndr_register",
         "ndr_explicit_types",
         "gdi",
         "d3d9_32",
@@ -301,6 +311,7 @@ pub fn build() {
                 "ndr32.obj",
                 "ndr_explicit32.obj",
                 "ndr_proxy32.obj",
+                "ndr_register32.obj",
                 "ndr_explicit_types32.obj",
                 "/export:_libm_sse2_pow_precise",
                 "/export:_libm_sse2_exp_precise",

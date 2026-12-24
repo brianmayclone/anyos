@@ -335,7 +335,6 @@ u32 __stdcall SafeArrayCopy(SafeArray *src, SafeArray **out) {
     return hr;
 }
 
-#ifdef _WIN64
 u32 __stdcall SafeArrayGetElemsize(const SafeArray *a) { return a ? a->width : 0; }
 u32 __stdcall SafeArrayGetVartype(const SafeArray *a, u16 *type) {
     if (!a || !type) return AUTO_INVALID;
@@ -407,4 +406,3 @@ u32 __stdcall SafeArrayAllocData(SafeArray *a) {
     a->data = h->data;
     return 0;
 }
-#endif

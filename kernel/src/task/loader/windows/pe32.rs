@@ -115,6 +115,14 @@ fn exports(data: &[u8], info: &PeImageInfo) -> Result<BTreeMap<String, u32>, &'s
     Ok(result)
 }
 
+/// Name behind an ordinal of oleaut32.dll. The file also defines the PE32+ DLL.
+fn automation_name(ordinal: u32) -> Option<&'static str> {
+    include_str!("../../../../../libs/libwxecore/oleaut32.def").lines().find_map(|line| {
+        let (name, number) = line.split_once('@')?;
+        (number.trim().parse() == Ok(ordinal)).then(|| name.split('=').next().unwrap_or(name).trim())
+    })
+}
+
 fn system(dll: &str) -> bool {
     matches!(
         dll,
@@ -286,38 +294,6 @@ fn link(
                 .copied()
             } else if dll == "oleaut32.dll" {
                 match raw & 0x7fff_ffff {
-                    2 => exports.get("SysAllocString"),
-                    4 => exports.get("SysAllocStringLen"),
-                    5 => exports.get("SysReAllocStringLen"),
-                    6 => exports.get("SysFreeString"),
-                    7 => exports.get("SysStringLen"),
-                    8 => exports.get("VariantInit"),
-                    9 => exports.get("VariantClear"),
-                    10 => exports.get("VariantCopy"),
-                    11 => exports.get("VariantCopyInd"),
-                    12 => exports.get("VariantChangeType"),
-                    15 => exports.get("SafeArrayCreate"),
-                    16 => exports.get("SafeArrayDestroy"),
-                    17 => exports.get("SafeArrayGetDim"),
-                    19 => exports.get("SafeArrayGetUBound"),
-                    20 => exports.get("SafeArrayGetLBound"),
-                    25 => exports.get("SafeArrayGetElement"),
-                    26 => exports.get("SafeArrayPutElement"),
-                    27 => exports.get("SafeArrayCopy"),
-                    28 => exports.get("DispGetParam"),
-                    40 => exports.get("SafeArrayRedim"),
-                    149 => exports.get("SysStringByteLen"),
-                    150 => exports.get("SysAllocStringByteLen"),
-                    161 => exports.get("LoadTypeLib"),
-                    162 => exports.get("LoadRegTypeLib"),
-                    163 => exports.get("RegisterTypeLib"),
-                    200 => exports.get("GetErrorInfo"),
-                    201 => exports.get("SetErrorInfo"),
-                    202 => exports.get("CreateErrorInfo"),
-                    283 => exports.get("BSTR_UserSize"),
-                    284 => exports.get("BSTR_UserMarshal"),
-                    285 => exports.get("BSTR_UserUnmarshal"),
-                    286 => exports.get("BSTR_UserFree"),
                     287 => exports.get("VARIANT_UserSize"),
                     288 => exports.get("VARIANT_UserMarshal"),
                     289 => exports.get("VARIANT_UserUnmarshal"),
@@ -326,7 +302,7 @@ fn link(
                     292 => exports.get("LPSAFEARRAY_UserMarshal"),
                     293 => exports.get("LPSAFEARRAY_UserUnmarshal"),
                     294 => exports.get("LPSAFEARRAY_UserFree"),
-                    _ => None,
+                    n => automation_name(n).and_then(|name| exports.get(name)),
                 }
                 .copied()
             } else if dll == "msi.dll" {
