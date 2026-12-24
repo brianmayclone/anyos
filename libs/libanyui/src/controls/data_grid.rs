@@ -195,6 +195,8 @@ pub struct DataGrid {
     editing_col: Option<usize>,
     edit_buffer: Vec<u8>,
     edit_cursor: usize,
+    /// The whole text of the cell is selected: typing replaces it.
+    edit_all: bool,
     /// Per data-row editor kind used by property-grid style value columns.
     /// 0=text, 1=int, 2=bool, 3=color, 4=enum.
     row_editor_kinds: Vec<u8>,
@@ -252,6 +254,7 @@ impl DataGrid {
             editing_col: None,
             edit_buffer: Vec::new(),
             edit_cursor: 0,
+            edit_all: false,
             row_editor_kinds: Vec::new(),
             row_editor_options: Vec::new(),
             manual_sort: false,
@@ -606,6 +609,7 @@ impl DataGrid {
         }
         self.edit_buffer = self.get_cell(data_row, logical_col).to_vec();
         self.edit_cursor = self.edit_buffer.len();
+        self.edit_all = !self.edit_buffer.is_empty();
         self.editing_row = Some(data_row);
         self.editing_col = Some(logical_col);
         self.clear_selection();
@@ -632,6 +636,29 @@ impl DataGrid {
         self.base.state = row as u32;
         self.base.mark_dirty();
         true
+    }
+
+    /// Removes the selected text. Any key but a modifier ends the selection.
+    fn drop_edit_selection(&mut self) -> bool {
+        let all = core::mem::take(&mut self.edit_all);
+        if all {
+            self.edit_buffer.clear();
+            self.edit_cursor = 0;
+            self.base.mark_dirty();
+        }
+        all
+    }
+
+    /// Text without line breaks at the caret, or instead of the selection.
+    fn insert_edit_text(&mut self, text: &str) {
+        self.drop_edit_selection();
+        let color = self.editing_row.is_some_and(|row| self.row_editor_kind(row) == 3);
+        for ch in text.chars().filter(|c| !c.is_control() && (!color || is_argb_editor_char(*c as u32))) {
+            let at = self.edit_cursor.min(self.edit_buffer.len());
+            self.edit_buffer.splice(at..at, ch.encode_utf8(&mut [0; 4]).bytes());
+            self.edit_cursor = at + ch.len_utf8();
+        }
+        self.base.mark_dirty();
     }
 
     fn cancel_edit(&mut self) {
@@ -1435,6 +1462,11 @@ impl Control for DataGrid {
                                 None
                             };
                             let shown = &text[..cut.unwrap_or(text.len())];
+                            if editing_this_cell && self.edit_all {
+                                let width = crate::draw::text_size_at(shown, fs).0 + 2;
+                                let height = rh_u.saturating_sub(10);
+                                crate::draw::fill_rect(&cell_clip, text_x - 1, row_y + 5, width, height, tc.selection);
+                            }
                             crate::draw::draw_text_sized(
                                 &cell_clip, text_x, text_y, default_color, shown, fs,
                             );
@@ -1987,6 +2019,9 @@ impl Control for DataGrid {
                     return EventResponse::CONSUMED;
                 }
                 KEY_BACKSPACE => {
+                    if self.drop_edit_selection() {
+                        return EventResponse::CHANGED;
+                    }
                     if self.edit_cursor > 0 {
                         let start = previous_char(&self.edit_buffer, self.edit_cursor);
                         self.edit_buffer.drain(start..self.edit_cursor);
@@ -1997,6 +2032,9 @@ impl Control for DataGrid {
                     return EventResponse::CONSUMED;
                 }
                 KEY_DELETE => {
+                    if self.drop_edit_selection() {
+                        return EventResponse::CHANGED;
+                    }
                     if self.edit_cursor < self.edit_buffer.len() {
                         let end = next_char(&self.edit_buffer, self.edit_cursor);
                         self.edit_buffer.drain(self.edit_cursor..end);
@@ -2006,25 +2044,33 @@ impl Control for DataGrid {
                     return EventResponse::CONSUMED;
                 }
                 KEY_LEFT => {
-                    if self.edit_cursor > 0 {
+                    if core::mem::take(&mut self.edit_all) {
+                        self.edit_cursor = 0;
+                        self.base.mark_dirty();
+                    } else if self.edit_cursor > 0 {
                         self.edit_cursor = previous_char(&self.edit_buffer, self.edit_cursor);
                         self.base.mark_dirty();
                     }
                     return EventResponse::CONSUMED;
                 }
                 KEY_RIGHT => {
-                    if self.edit_cursor < self.edit_buffer.len() {
+                    if core::mem::take(&mut self.edit_all) {
+                        self.edit_cursor = self.edit_buffer.len();
+                        self.base.mark_dirty();
+                    } else if self.edit_cursor < self.edit_buffer.len() {
                         self.edit_cursor = next_char(&self.edit_buffer, self.edit_cursor);
                         self.base.mark_dirty();
                     }
                     return EventResponse::CONSUMED;
                 }
                 KEY_HOME => {
+                    self.edit_all = false;
                     self.edit_cursor = 0;
                     self.base.mark_dirty();
                     return EventResponse::CONSUMED;
                 }
                 KEY_END => {
+                    self.edit_all = false;
                     self.edit_cursor = self.edit_buffer.len();
                     self.base.mark_dirty();
                     return EventResponse::CONSUMED;
@@ -2032,19 +2078,29 @@ impl Control for DataGrid {
                 _ => {}
             }
             let ctrl = _modifiers & MOD_CTRL != 0;
-            if let Some(ch) = char::from_u32(_char_code).filter(|c| !ctrl && !c.is_control()) {
-                if self
-                    .editing_row
-                    .map(|row| self.row_editor_kind(row) == 3 && !is_argb_editor_char(_char_code))
-                    .unwrap_or(false)
-                {
-                    return EventResponse::CONSUMED;
+            let key = char::from_u32(_char_code).map_or('\0', |c| c.to_ascii_lowercase());
+            match key {
+                'a' if ctrl => {
+                    self.edit_all = !self.edit_buffer.is_empty();
+                    self.base.mark_dirty();
                 }
-                let at = self.edit_cursor.min(self.edit_buffer.len());
-                let mut bytes = [0; 4];
-                self.edit_buffer.splice(at..at, ch.encode_utf8(&mut bytes).bytes());
-                self.edit_cursor = at + ch.len_utf8();
-                self.base.mark_dirty();
+                'c' | 'x' if ctrl && self.edit_all => {
+                    crate::compositor::clipboard_set(&self.edit_buffer);
+                    if key == 'x' {
+                        self.drop_edit_selection();
+                        return EventResponse::CHANGED;
+                    }
+                }
+                'v' if ctrl => {
+                    if let Some(bytes) = crate::compositor::clipboard_get() {
+                        self.insert_edit_text(core::str::from_utf8(&bytes).unwrap_or(""));
+                        return EventResponse::CHANGED;
+                    }
+                }
+                _ => {}
+            }
+            if let Some(ch) = char::from_u32(_char_code).filter(|c| !ctrl && !c.is_control()) {
+                self.insert_edit_text(ch.encode_utf8(&mut [0; 4]));
                 return EventResponse::CHANGED;
             }
             return EventResponse::CONSUMED;

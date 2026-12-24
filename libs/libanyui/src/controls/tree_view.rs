@@ -331,6 +331,15 @@ impl TreeView {
     }
 }
 
+/// A symbol of one colour in another one. Pictures stay as they are.
+fn recoloured_symbol(pixels: &[u32], color: u32) -> Option<Vec<u32>> {
+    let own = pixels.iter().max_by_key(|p| **p >> 24).filter(|p| **p >> 24 != 0)?;
+    let near = |p: u32, shift: u32| ((p >> shift & 0xFF) as i32 - (own >> shift & 0xFF) as i32).abs() <= 12;
+    let same = |p: &u32| *p >> 24 < 64 || [0, 8, 16].iter().all(|shift| near(*p, *shift));
+    let color = color & 0x00FF_FFFF;
+    pixels.iter().all(same).then(|| pixels.iter().map(|p| p & 0xFF00_0000 | color).collect())
+}
+
 impl Control for TreeView {
     fn recolor(&mut self, change: &crate::theme::PaletteChange) {
         for node in &mut self.nodes {
@@ -440,6 +449,11 @@ impl Control for TreeView {
 
             // Icon
             if let Some(pixels) = node.icon_pixels.as_deref() {
+                // A symbol in the accent colour would vanish on the selection.
+                let light = (is_selected && b.style.active_bg == 0)
+                    .then(|| recoloured_symbol(pixels, tc.toggle_thumb))
+                    .flatten();
+                let pixels = light.as_deref().unwrap_or(pixels);
                 let icon_y = row_y + (rh - node.icon_h as i32) / 2;
                 crate::draw::blit_argb(
                     &clipped,
