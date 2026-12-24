@@ -492,7 +492,10 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
         "tooltips_class32" => TOOLTIP,
         _ if parent == 0 || regs.r9 & 0x40000000 == 0 => return None,
         "edit" => EDIT,
-        "richedit20a" | "richedit20w" | "richedit50w" => RICHEDIT,
+        // The library of a program that registers these classes itself wins
+        // over the simple control of the desktop.
+        "richedit20a" | "richedit20w" | "richedit50w"
+            if class_info(pd, regs.rdx, wide, stack_arg(regs, 11)?, ClassUse::Create).is_err() => RICHEDIT,
         "rebarwindow32" => REBAR,
         "combobox" | "comboboxex32" => COMBO,
         // Animations of setup programs stay an empty area. Refusing the control
@@ -1590,6 +1593,8 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
     Some(window.procedure)
 }
 
+const WS_CAPTION: u32 = 0x00c0_0000;
+
 fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64> {
     let (class_atom, procedure) = match class_info(pd, regs.rdx, wide, stack_arg(regs, 11)?, ClassUse::Create) {
         Ok(info) => info,
@@ -1629,8 +1634,12 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     // Non-activating hidden popups can be message sinks with logical
     // coordinates too large for a canvas. Keep their full CREATESTRUCT.
     // Ordinary drawable windows still go through window_capacity below.
+    // A title bar tells a dialog that gets its size after its controls. PE32
+    // programs keep the older rule.
+    let unsized_dialog = regs.r9 & WS_CAPTION as u64 == WS_CAPTION as u64
+        && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386;
     let hidden_popup = regs.r9 & 0x9000_0000 == 0x8000_0000
-        && ((width == 0 && height == 0)
+        && ((width == 0 && height == 0 && !unsized_dialog)
             || (regs.r10 & 0x0800_0000 != 0
                 && (width as i32) > 0 && (height as i32) > 0
                 && window_capacity(width, height).is_none()));
@@ -1653,6 +1662,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     }
     let frame = Frame::overlapped(s.metrics((0, 0)), regs.r9 as u32, regs.r10 as u32, creation[2] != 0);
     let (width, height) = frame.client(width, height);
+    let (width, height) = if unsized_dialog { (width.max(1), height.max(1)) } else { (width, height) };
     let mut size = window_capacity(width, height)?;
     // Borderless application popups can transition to fullscreen via
     // SetWindowPos even without a resize frame. Exclude tools and children.
@@ -1665,7 +1675,6 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     let lender = style & 0xd000_0000 == 0x8000_0000 && creation[3] <= 1; // none or the desktop
     // Programs also size windows without a resize frame after they created
     // them: main windows around their content, dialogs that unfold.
-    const WS_CAPTION: u32 = 0x00c0_0000;
     let titled = style & WS_CAPTION == WS_CAPTION;
     // Neither popup nor child: the program may add its frame later.
     let overlapped = style & 0xc000_0000 == 0;
