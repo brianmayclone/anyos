@@ -155,6 +155,7 @@ fn is_color_property(p: &Property) -> bool {
             | Property::BorderBottomColor
             | Property::BorderLeftColor
             | Property::OutlineColor
+            | Property::ColumnRuleColor
             | Property::TextDecorationColor
             | Property::AccentColor
     )

@@ -13,6 +13,8 @@ fn is_expandable_shorthand(p: &Property) -> bool {
             | Property::BorderWidth
             | Property::BorderStyle
             | Property::Outline
+            | Property::Columns
+            | Property::ColumnRule
             | Property::Flex
             | Property::Gap
             | Property::Overflow
@@ -121,6 +123,13 @@ fn expand_shorthand(property: Property, value_str: &str) -> Vec<Declaration> {
         ),
         Property::BorderRadius => expand_border_radius_shorthand(value_str),
         Property::Outline => expand_outline_shorthand(value_str),
+        Property::ColumnRule => expand_border_side_shorthand(
+            value_str,
+            Property::ColumnRuleWidth,
+            Property::ColumnRuleStyle,
+            Property::ColumnRuleColor,
+        ),
+        Property::Columns => expand_columns_shorthand(value_str),
         Property::TextDecoration => expand_text_decoration_shorthand(value_str),
         Property::BorderInline => [Property::BorderLeft, Property::BorderRight]
             .into_iter().flat_map(|side| expand_shorthand(side, value_str)).collect(),

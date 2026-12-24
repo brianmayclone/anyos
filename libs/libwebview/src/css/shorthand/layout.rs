@@ -48,6 +48,21 @@ fn expand_gap_shorthand(value_str: &str) -> Vec<Declaration> {
     decls
 }
 
+/// `<column-width> || <column-count>`, with `auto` for either.
+fn expand_columns_shorthand(value_str: &str) -> Vec<Declaration> {
+    let (mut width, mut count) = (CssValue::Auto, CssValue::Auto);
+    for part in split_top_level_whitespace(value_str) {
+        match parse_property_value_ast(&Property::ColumnWidth, part) {
+            CssValue::Auto => {}
+            found @ CssValue::Number(_) => count = found,
+            found @ (CssValue::Length(..) | CssValue::Calc(..) | CssValue::ViewportMath(_)) => width = found,
+            _ => return Vec::new(),
+        }
+    }
+    [(Property::ColumnWidth, width), (Property::ColumnCount, count)]
+        .map(|(property, value)| Declaration { property, value, important: false }).into()
+}
+
 fn expand_overflow_shorthand(value_str: &str) -> Vec<Declaration> {
     let parts: Vec<&str> = value_str.split_whitespace().collect();
     let mut decls = Vec::new();

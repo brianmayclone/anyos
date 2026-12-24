@@ -883,12 +883,18 @@ fn build_block_fresh(
             None
         };
 
+        // Columns first get their content as one tall column.
+        let columns = super::columns::Columns::new(style, inner_w);
+        let full_width = bx.width;
+        if let Some(columns) = &columns {
+            bx.width -= inner_w - columns.width;
+        }
         let ch = layout_children_ex_with_budget(
             dom,
             styles,
             pseudo,
             children,
-            inner_w,
+            columns.map_or(inner_w, |columns| columns.width),
             &mut bx,
             node_id,
             images,
@@ -898,10 +904,18 @@ fn build_block_fresh(
             before_box,
             after_box,
             abs_y,
-            layout_budget_bottom,
+            layout_budget_bottom.filter(|_| columns.is_none()),
         );
 
         let mut ch = ch;
+        if let Some(columns) = &columns {
+            bx.width = full_width;
+            let most = style.max_height.filter(|&most| most > 0)
+                .map(|most| if is_border_box { (most - vertical_non_content).max(0) } else { most });
+            ch = super::columns::distribute(
+                dom, styles, pseudo, images, viewport_w, &mut bx, node_id, columns, ch, definite_parent_content_h.or(most),
+            );
+        }
         // ── Parent-last-child bottom margin collapse (CSS §8.3.1) ──────────────
         // With auto height, no bottom border/padding and no BFC, the bottom
         // margin of the last in-flow child escapes the parent: it collapses

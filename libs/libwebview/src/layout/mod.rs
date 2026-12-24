@@ -35,6 +35,7 @@ use crate::ImageCache;
 
 mod breaks;
 mod children;
+mod columns;
 mod controls;
 pub mod rare;
 mod reuse;
@@ -2303,6 +2304,8 @@ fn establishes_block_formatting_context(style: &ComputedStyle) -> bool {
         || style.float != FloatVal::None
         || matches!(style.position, Position::Absolute | Position::Fixed)
         || !style.align_content_is_normal
+        || columns::is_container(style)
+        || style.columns.span_all
 }
 
 /// The same for a node in its place. Items of flex and grid containers keep

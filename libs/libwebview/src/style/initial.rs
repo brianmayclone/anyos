@@ -141,5 +141,6 @@ pub(super) fn default_style() -> ComputedStyle {
         effects: Rare::default(),
         generated: Rare::default(),
         mixed: Rare::default(),
+        columns: Rare::default(),
     }
 }

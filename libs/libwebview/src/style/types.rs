@@ -1052,6 +1052,7 @@ pub struct ComputedStyle {
     pub effects: Rare<StyleEffects>,
     pub generated: Rare<StyleGenerated>,
     pub mixed: Rare<StyleMixed>,
+    pub columns: Rare<super::rare::ColumnParts>,
 }
 
 #[derive(Clone, PartialEq)]

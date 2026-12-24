@@ -241,6 +241,18 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "row-gap" | "grid-row-gap" => Some(Property::RowGap),
         "column-gap" | "grid-column-gap" => Some(Property::ColumnGap),
         "order" => Some(Property::Order),
+        "columns" => Some(Property::Columns),
+        "column-count" => Some(Property::ColumnCount),
+        "column-width" => Some(Property::ColumnWidth),
+        "column-fill" => Some(Property::ColumnFill),
+        "column-span" => Some(Property::ColumnSpan),
+        "column-rule" => Some(Property::ColumnRule),
+        "column-rule-width" => Some(Property::ColumnRuleWidth),
+        "column-rule-style" => Some(Property::ColumnRuleStyle),
+        "column-rule-color" => Some(Property::ColumnRuleColor),
+        "break-before" | "page-break-before" | "-webkit-column-break-before" => Some(Property::BreakBefore),
+        "break-after" | "page-break-after" | "-webkit-column-break-after" => Some(Property::BreakAfter),
+        "break-inside" | "page-break-inside" | "-webkit-column-break-inside" => Some(Property::BreakInside),
         // Box model
         "box-sizing" => Some(Property::BoxSizing),
         // Float
@@ -436,7 +448,7 @@ pub(crate) fn is_webkit_alias(name: &str) -> bool {
         | "background-origin" | "background-size" | "backdrop-filter" | "border-radius" | "border-top-left-radius"
         | "border-top-right-radius" | "border-bottom-left-radius" | "border-bottom-right-radius" | "box-shadow"
         | "box-sizing" | "clip-path" | "filter" | "flex" | "justify-content" | "order")
-        || ["animation", "transition", "transform", "mask", "flex-"].iter().any(|start| name.starts_with(start))
+        || ["animation", "transition", "transform", "mask", "flex-", "column"].iter().any(|start| name.starts_with(start))
 }
 
 #[cfg(test)]

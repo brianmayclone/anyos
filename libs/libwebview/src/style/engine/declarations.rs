@@ -1131,11 +1131,65 @@ pub fn apply_declaration(
         Property::RowGap => {
             if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.row_gap = px;
+            } else if matches!(&decl.value, CssValue::Keyword(word) if word.eq_ignore_ascii_case("normal")) {
+                style.row_gap = 0;
             }
         }
         Property::ColumnGap => {
             if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.column_gap = px;
+                set_rare!(style, columns, zero_gap, px == 0);
+            } else if matches!(&decl.value, CssValue::Keyword(word) if word.eq_ignore_ascii_case("normal")) {
+                style.column_gap = 0;
+                set_rare!(style, columns, zero_gap, false);
+            }
+        }
+        Property::ColumnCount => match decl.value {
+            CssValue::Auto => set_rare!(style, columns, count, 0),
+            // Numbers are kept in hundredths.
+            CssValue::Number(count) if count >= 100 && count % 100 == 0 => set_rare!(style, columns, count, count / 100),
+            _ => {}
+        },
+        Property::ColumnWidth => if matches!(decl.value, CssValue::Auto) {
+            set_rare!(style, columns, width, 0);
+        } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
+            set_rare!(style, columns, width, px.max(1));
+        },
+        Property::ColumnFill => set_rare!(style, columns, fill_auto, matches!(decl.value, CssValue::Auto)),
+        Property::ColumnSpan =>
+            set_rare!(style, columns, span_all, matches!(&decl.value, CssValue::Keyword(word) if word.eq_ignore_ascii_case("all"))),
+        Property::ColumnRuleWidth => {
+            let mut width = style.columns.rule.width;
+            resolve_border_width(&decl.value, parent_fs, root_fs, &mut width);
+            set_rare!(style, columns, rule, BorderSide { width, ..style.columns.rule });
+        }
+        Property::ColumnRuleStyle =>
+            set_rare!(style, columns, rule, BorderSide { style: resolve_border_style_val(&decl.value), ..style.columns.rule }),
+        Property::ColumnRuleColor => if let Some(color) = match decl.value {
+            CssValue::Color(color) => Some(color),
+            CssValue::CurrentColor => Some(style.color),
+            _ => None,
+        } {
+            set_rare!(style, columns, rule, BorderSide { color, ..style.columns.rule });
+        },
+        Property::BreakBefore | Property::BreakAfter | Property::BreakInside => {
+            let word = match &decl.value {
+                CssValue::Keyword(word) => word.to_ascii_lowercase(),
+                CssValue::Auto => String::from("auto"),
+                _ => return,
+            };
+            let avoid = matches!(word.as_str(), "avoid" | "avoid-column");
+            let forced = matches!(word.as_str(), "column" | "always" | "all");
+            match decl.property {
+                Property::BreakBefore => {
+                    set_rare!(style, columns, avoid_before, avoid);
+                    set_rare!(style, columns, break_before, forced);
+                }
+                Property::BreakAfter => {
+                    set_rare!(style, columns, avoid_after, avoid);
+                    set_rare!(style, columns, break_after, forced);
+                }
+                _ => set_rare!(style, columns, keep_together, avoid),
             }
         }
         Property::Order => {
@@ -2232,7 +2286,8 @@ pub fn apply_declaration(
                 }
             }
         }
-        Property::BorderStyle | Property::Flex | Property::Cursor | Property::Outline => {}
+        Property::BorderStyle | Property::Flex | Property::Cursor | Property::Outline | Property::Columns
+        | Property::ColumnRule => {}
         Property::Gap => {
             // gap: <row-gap> <column-gap>?
             // Single value → both row and column gap

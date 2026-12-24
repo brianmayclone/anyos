@@ -40,6 +40,38 @@ usual!(GridParts {
     grid_row_end: GridLine::Auto,
 });
 
+/// Columns of an element, and breaks between those of its container.
+#[derive(Clone, PartialEq)]
+pub struct ColumnParts {
+    /// Zero stands for `auto`, also for the width.
+    pub count: i32,
+    pub width: i32,
+    /// `column-gap: 0` differs from `normal` here.
+    pub zero_gap: bool,
+    pub fill_auto: bool,
+    pub span_all: bool,
+    pub rule: BorderSide,
+    pub break_before: bool,
+    pub break_after: bool,
+    pub avoid_before: bool,
+    pub avoid_after: bool,
+    pub keep_together: bool,
+}
+
+usual!(ColumnParts {
+    count: 0,
+    width: 0,
+    zero_gap: false,
+    fill_auto: false,
+    span_all: false,
+    rule: BorderSide::none(),
+    break_before: false,
+    break_after: false,
+    avoid_before: false,
+    avoid_after: false,
+    keep_together: false,
+});
+
 /// The mask of an element.
 #[derive(Clone, PartialEq)]
 pub struct StyleMask {
@@ -246,6 +278,7 @@ impl ComputedStyle {
         self.effects.settle();
         self.generated.settle();
         self.mixed.settle();
+        self.columns.settle();
     }
 }
 
