@@ -20,8 +20,7 @@ use crate::gradient::{self, Bounds};
 
 /// Render a parsed [`SvgDoc`] into an ARGB8888 pixel buffer.
 ///
-/// The SVG is scaled uniformly to fit `(out_w, out_h)` and centred
-/// (letterboxed) when the aspect ratio differs.
+/// `preserveAspectRatio` places the drawing where the ratio differs.
 pub fn render(
     doc: &SvgDoc,
     out: &mut [u32],
@@ -46,20 +45,8 @@ pub fn render(
 
     if vb_w <= 0.0 || vb_h <= 0.0 { return; }
 
-    // Compute uniform scale and offset (preserve aspect ratio)
-    let scale_x = out_w as f32 / vb_w;
-    let scale_y = out_h as f32 / vb_h;
-    let scale = scale_x.min(scale_y);
-    let off_x = (out_w as f32 - vb_w * scale) * 0.5;
-    let off_y = (out_h as f32 - vb_h * scale) * 0.5;
-
-    // Compose viewBox transform: translate by -vb_origin, scale, then offset for centering
-    let vb_xform = Transform([
-        scale, 0.0,
-        0.0,   scale,
-        -vb_x * scale + off_x,
-        -vb_y * scale + off_y,
-    ]);
+    let vb_xform = doc.fit.transform([vb_x, vb_y, vb_w, vb_h], out_w as f32, out_h as f32);
+    let scale = vb_xform.0[0].min(vb_xform.0[3]);
 
     let mut ctx = RenderCtx {
         pixels: out,
@@ -597,6 +584,21 @@ mod tests {
             render(&doc, &mut pixels, 40, 20, 0);
             assert!([0, 39, 40 * 19, 40 * 20 - 1].iter().all(|&at| pixels[at] >> 24 == 255), "{size}");
         }
+    }
+
+    #[test]
+    fn the_root_places_its_view_box() {
+        let sides = |fit: &str| {
+            let text = alloc::format!("<svg viewBox='0 0 10 10' preserveAspectRatio='{fit}'><rect width='10' height='10'/></svg>");
+            let mut pixels = vec![0u32; 40 * 20];
+            render(&parser::parse(text.as_bytes()).unwrap(), &mut pixels, 40, 20, 0);
+            [1, 12, 27, 38].map(|x| pixels[10 * 40 + x] >> 24 == 255)
+        };
+        assert_eq!(sides("xMidYMid"), [false, true, true, false]);
+        assert_eq!(sides("xMinYMid meet"), [true, true, false, false]);
+        assert_eq!(sides("xMaxYMax"), [false, false, true, true]);
+        assert_eq!(sides("none"), [true; 4]);
+        assert_eq!(sides("xMidYMid slice"), [true; 4]);
     }
 
     #[test]

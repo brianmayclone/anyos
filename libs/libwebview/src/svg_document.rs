@@ -8,7 +8,11 @@ use alloc::string::String;
 pub fn natural_document(data: &[u8]) -> (Cow<'_, [u8]>, bool) {
     let Ok(text) = core::str::from_utf8(data) else { return (Cow::Borrowed(data), false) };
     let Some((at, tag)) = open_tag(text, "svg") else { return (Cow::Borrowed(data), false) };
-    if attribute(tag, "width").is_some() || attribute(tag, "height").is_some() {
+    // Percentages and `auto` name no size of the drawing itself.
+    let sized = |name| attribute(tag, name).is_some_and(|value| {
+        value.trim_start().starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '+')) && !value.trim_end().ends_with('%')
+    });
+    if sized("width") || sized("height") {
         return (Cow::Borrowed(data), false);
     }
     if attribute(tag, "viewBox").is_some() {
@@ -92,6 +96,7 @@ mod tests {
             (r##"<svg viewBox="0 0 2 2"><path/></svg>"##, true),
             (r##"<svg viewBox="0 0 2 2" preserveAspectRatio="none"><path/></svg>"##, false),
             (r##"<svg width="9" viewBox="0 0 2 2"><path/></svg>"##, false),
+            (r##"<svg width="100%" height="auto" viewBox="0 0 2 2"><path/></svg>"##, true),
             (r##"<svg><path stroke-width="2"/></svg>"##, false),
             (r##"<svg><symbol id="a" viewBox="0 0 2 2"></symbol><use href="#a" width="5"/></svg>"##, false),
             (r##"<svg><symbol id="a" viewBox="0 0 2 2"></symbol><use href="#a"/><path/></svg>"##, false),

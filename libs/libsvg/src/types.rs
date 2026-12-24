@@ -310,6 +310,44 @@ pub enum Element {
     },
 }
 
+/// `preserveAspectRatio` (SVG 2, 8.7).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fit {
+    /// The share of the free space on the left and at the top, or None to stretch.
+    pub align: Option<(f32, f32)>,
+    /// Cover the viewport instead of staying inside.
+    pub slice: bool,
+}
+
+impl Fit {
+    pub fn parse(text: Option<&str>) -> Fit {
+        let mut fit = Fit { align: Some((0.5, 0.5)), slice: false };
+        for word in text.unwrap_or("").split_ascii_whitespace() {
+            let share = |min: &str, max: &str| if word.contains(min) { 0.0 } else if word.contains(max) { 1.0 } else { 0.5 };
+            match word {
+                "none" => fit.align = None,
+                "slice" => fit.slice = true,
+                _ if word.starts_with('x') => fit.align = Some((share("xMin", "xMax"), share("YMin", "YMax"))),
+                _ => {}
+            }
+        }
+        fit
+    }
+
+    /// The transform that brings the view box into a viewport of this size.
+    pub fn transform(&self, [x, y, w, h]: [f32; 4], width: f32, height: f32) -> Transform {
+        let (mut sx, mut sy) = (width / w, height / h);
+        let (mut left, mut top) = (0.0, 0.0);
+        if let Some((across, down)) = self.align {
+            sx = if self.slice { sx.max(sy) } else { sx.min(sy) };
+            sy = sx;
+            (left, top) = ((width - w * sx) * across, (height - h * sy) * down);
+        }
+        Transform([sx, 0.0, 0.0, sy, left - x * sx, top - y * sy])
+    }
+}
+
+
 /// Top-level parsed SVG document.
 pub struct SvgDoc {
     /// Declared width in pixels (after unit conversion).
@@ -318,6 +356,8 @@ pub struct SvgDoc {
     pub height: f32,
     /// Optional `viewBox="x y w h"`.
     pub view_box: Option<[f32; 4]>,
+    /// How the view box is placed in the picture.
+    pub fit: Fit,
     /// Root-level elements.
     pub elements: Vec<Element>,
     /// Named definitions (gradients, etc.) from `<defs>`.

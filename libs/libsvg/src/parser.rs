@@ -50,6 +50,7 @@ struct Parser {
     width: f32,
     height: f32,
     view_box: Option<[f32; 4]>,
+    fit: Fit,
     viewport: (f32, f32),
     // Inside <defs> block
     in_defs: usize,
@@ -108,6 +109,7 @@ impl Parser {
             width: 0.0,
             height: 0.0,
             view_box: None,
+            fit: Fit::parse(None),
             viewport: (0.0, 0.0),
             in_defs: 0,
             pending_grad: None,
@@ -454,6 +456,7 @@ impl Parser {
             width: self.width,
             height: self.height,
             view_box: self.view_box,
+            fit: self.fit,
             elements,
             defs: self.defs,
         })
@@ -461,6 +464,7 @@ impl Parser {
 
     fn parse_svg_root(&mut self, attrs: &[Attr]) {
         self.view_box = parse_view_box_attr(attrs);
+        self.fit = fit_of(attrs);
         self.width  = parse_svg_length(attr_str(attrs, "width" ).as_deref(), self.view_box.map(|v| v[2]));
         self.height = parse_svg_length(attr_str(attrs, "height").as_deref(), self.view_box.map(|v| v[3]));
         // One size alone brings the other along by the ratio.
@@ -491,19 +495,7 @@ impl Parser {
         let view_box = parse_view_box_attr(attrs).filter(|v| v[2] > 0.0 && v[3] > 0.0);
         let mut transform = Transform([1.0, 0.0, 0.0, 1.0, x, y]);
         if let Some([bx, by, bw, bh]) = view_box {
-            let (mut sx, mut sy) = (w / bw, h / bh);
-            let stretch = attr_str(attrs, "preserveaspectratio")
-                .or_else(|| attr_str(attrs, "preserveAspectRatio"))
-                .is_some_and(|value| value.trim() == "none");
-            if !stretch {
-                sx = sx.min(sy);
-                sy = sx;
-            }
-            transform = Transform([
-                sx, 0.0, 0.0, sy,
-                x + (w - bw * sx) * 0.5 - bx * sx,
-                y + (h - bh * sy) * 0.5 - by * sy,
-            ]);
+            transform = transform.concat(&fit_of(attrs).transform([bx, by, bw, bh], w, h));
         }
         self.stack.push(GroupFrame {
             elements: Vec::new(),
@@ -833,6 +825,11 @@ fn attr_by_name<'a>(attrs: &'a [Attr], key: &str) -> Option<&'a str> {
                 k.ends_with(key) && k.len() > key.len() && k.as_bytes()[k.len()-key.len()-1] == b':'
             })
             .map(|a| a.value.as_str()))
+}
+
+fn fit_of(attrs: &[Attr]) -> Fit {
+    let text = attr_str(attrs, "preserveaspectratio").or_else(|| attr_str(attrs, "preserveAspectRatio"));
+    Fit::parse(text.as_deref())
 }
 
 fn attr_str(attrs: &[Attr], key: &str) -> Option<String> {
