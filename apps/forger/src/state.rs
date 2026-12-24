@@ -14,6 +14,8 @@ pub enum AppMode {
     MainMenu,
     WorldSelect,
     Settings,
+    /// The world stands still behind a menu.
+    Paused,
     InGame,
 }
 
@@ -28,12 +30,6 @@ pub struct MiningTarget {
 pub struct GameState {
     pub canvas: libanyui_client::Canvas,
     pub window: libanyui_client::Window,
-    pub mode_label: libanyui_client::Label,
-    pub shadow_label: libanyui_client::Label,
-    pub rt_label: libanyui_client::Label,
-    pub rt_toggle: libanyui_client::Toggle,
-    pub mode_toggle: libanyui_client::Toggle,
-    pub shadow_toggle: libanyui_client::Toggle,
     pub menu_ui: MenuUi,
     pub app_mode: AppMode,
     pub settings: GameSettings,
@@ -46,6 +42,9 @@ pub struct GameState {
     pub fb_h: u32,
     pub render_divisor: u32,
     pub world: World,
+    pub bodies: crate::physics::bodies::Bodies,
+    pub flow: crate::physics::flow::Flow,
+    pub demo: Option<crate::demo::Demo>,
     pub renderer: Renderer,
     pub player: Player,
     pub inventory: Inventory,
@@ -53,8 +52,6 @@ pub struct GameState {
     pub fps_frame_count: u32,
     pub fps_last_ms: u32,
     pub fps_display: u32,
-    pub fps_label: libanyui_client::Label,
-    pub sun_debug_label: libanyui_client::Label,
     pub upscale_buffer: Vec<u32>,
     pub clock: crate::survival::Clock,
     pub vitals: crate::survival::Vitals,
@@ -64,7 +61,10 @@ pub struct GameState {
     pub rescue_notice: u32,
     pub mouse_captured: bool,
     pub fullscreen: bool,
-    pub shadows_enabled: bool,
+    /// A world is loaded, whatever menu lies over it.
+    pub in_world: bool,
+    /// Height of the camera behind the start page, zero before the first picture.
+    pub preview_height: f32,
     pub mining_active: bool,
     pub mining_target: Option<MiningTarget>,
     pub mining_progress: f32,
@@ -88,9 +88,9 @@ pub fn apply_settings(s: &mut GameState) {
         };
     s.fb_w = (s.canvas_w / s.render_divisor).max(1);
     s.fb_h = (s.canvas_h / s.render_divisor).max(1);
-    s.shadows_enabled = s.settings.shadows_enabled;
-    s.shadow_toggle
-        .set_state(if s.settings.shadows_enabled { 1 } else { 0 });
+    s.renderer.set_reflections(s.settings.reflections);
+    s.player.look_speed = s.settings.look_speed();
+    crate::render::set_day_length(s.settings.day_seconds());
     s.renderer.set_view_quality(s.settings.fog_distance());
     s.renderer.set_shadow_quality(
         s.settings.shadow_strength(),
@@ -108,6 +108,8 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     world.ensure_chunks_around(spawn_x, spawn_z, 2);
 
     s.world = world;
+    s.bodies = crate::physics::bodies::Bodies::new(s.world.seed);
+    s.flow = Default::default();
     s.renderer.clear_chunks();
     let keys: Vec<(i32, i32)> = s.world.chunks.keys().copied().collect();
     for (cx, cz) in keys {
@@ -143,11 +145,9 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     s.player.pitch = snapshot.player.pitch;
     s.player
         .set_flying(snapshot.player.flying && !s.vitals.survival);
-    s.mode_toggle.set_enabled(!s.vitals.survival);
-    s.mode_toggle
-        .set_state(if s.player.is_flying() { 1 } else { 0 });
     crate::game::sync_selected_block(&s.inventory, &mut s.player);
 
+    s.in_world = true;
     s.current_world_id = snapshot.summary.id;
     s.current_world_name = snapshot.summary.name;
     s.autosave_at_ms = anyos_std::sys::uptime_ms().wrapping_add(4000);

@@ -35,6 +35,13 @@ pub fn set_day(seconds: u32, hour: f32) {
     let start = (hour / 24.0 + 1.75 - passed) * 65536.0;
     DAY_START.store(start as u32 % 65536, Ordering::Relaxed);
 }
+/// Change the length of a day and stay at the present hour.
+pub fn set_day_length(seconds: u32) {
+    if DAY_LENGTH_MS.load(Ordering::Relaxed) != seconds * 1000 {
+        let now = day_phase(anyos_std::sys::uptime_ms());
+        set_day(seconds, now * 24.0 + 6.0);
+    }
+}
 const SUN_VISIBLE_SIZE: f32 = 0.9985;
 const SUN_HIDDEN_SIZE: f32 = 2.0;
 
@@ -46,6 +53,8 @@ const SUN_HIDDEN_SIZE: f32 = 2.0;
 mod shaders;
 #[path = "render/gpu_shaders.rs"]
 mod gpu_shaders;
+#[path = "render/movers.rs"]
+pub mod movers;
 #[path = "render/lamps.rs"]
 mod lamps;
 #[path = "render/post.rs"]
@@ -117,6 +126,9 @@ pub struct Renderer {
     pub u_aspect: i32,
     pub a_sky_pos: i32,
     chunk_vbos: BTreeMap<(i32, i32), ChunkBuffer>,
+    /// Everything that moves, filled before each picture.
+    pub movers: movers::Movers,
+    movers_vbo: u32,
     // Camera
     pub yaw: f32,
     pub pitch: f32,
@@ -498,6 +510,8 @@ impl Renderer {
             shadow_strength: 0.72,
             shadow_softness_scale: 1.5,
             shadow_cache: None,
+            movers: Default::default(),
+            movers_vbo: { let mut id = [0u32; 1]; gl::gen_buffers(1, &mut id); id[0] },
         }
     }
 
@@ -583,6 +597,12 @@ impl Renderer {
             self.rebuild();
         }
 
+        if !self.movers.vertices.is_empty() {
+            gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.movers_vbo);
+            gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.movers.vertices, gl::GL_STATIC_DRAW);
+        }
+        let shadow_age = if self.movers.vertices.is_empty() { 100 } else { 30 };
+
         // ── Day/Night cycle ──────────────────────────────────────────
         let day_progress = day_phase(now);
         let sun = compute_sun_state(day_progress);
@@ -609,7 +629,7 @@ impl Renderer {
         if !shadows_enabled || sun.elevation <= 0.02 {
             self.shadow_cache = None;
         } else if !self.shadow_cache.is_some_and(|(stamp, target, radius, _)| {
-            now.wrapping_sub(stamp) < 100
+            now.wrapping_sub(stamp) < shadow_age
                 && (radius - shadow_radius).abs() <= 1.0
                 && (0..3).all(|i| (shadow_target[i] - target[i]).abs() <= 1.0)
                 && gl::shadow_available()
@@ -926,6 +946,7 @@ impl Renderer {
         let old = core::mem::replace(self, fresh);
         self.chunk_vbos = old.chunk_vbos;
         self.surface.chunks = old.surface.chunks;
+        self.movers = old.movers;
         self.yaw = old.yaw;
         self.pitch = old.pitch;
         self.fog_distance = old.fog_distance;
@@ -979,6 +1000,11 @@ impl Renderer {
             );
             gl::draw_arrays(gl::GL_TRIANGLES, first as i32, solid_count as i32);
         }
+        if !self.movers.vertices.is_empty() {
+            gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.movers_vbo);
+            gl::vertex_attrib_pointer(self.a_shadow_position as u32, 3, gl::GL_FLOAT, false, stride, 0);
+            gl::draw_arrays(gl::GL_TRIANGLES, 0, (self.movers.vertices.len() / FLOATS_PER_VERTEX) as i32);
+        }
         gl::disable_vertex_attrib_array(self.a_shadow_position as u32);
     }
 
@@ -992,21 +1018,22 @@ impl Renderer {
                 continue;
             }
 
-            gl::bind_buffer(gl::GL_ARRAY_BUFFER, chunk.vbo);
-            gl::vertex_attrib_pointer(self.a_position as u32, 3, gl::GL_FLOAT, false, stride, 0);
-            gl::vertex_attrib_pointer(self.a_texcoord as u32, 2, gl::GL_FLOAT, false, stride, 12);
-            gl::vertex_attrib_pointer(self.a_light as u32, 1, gl::GL_FLOAT, false, stride, 20);
-            gl::vertex_attrib_pointer(self.a_normal as u32, 3, gl::GL_FLOAT, false, stride, 24);
-            gl::vertex_attrib_pointer(
-                self.a_translucency as u32,
-                1,
-                gl::GL_FLOAT,
-                false,
-                stride,
-                36,
-            );
-            gl::draw_arrays(gl::GL_TRIANGLES, first as i32, vert_count as i32);
+            self.draw_triangles(chunk.vbo, first as i32, vert_count as i32, stride);
         }
+        if !water_pass && !self.movers.vertices.is_empty() {
+            let count = self.movers.vertices.len() / FLOATS_PER_VERTEX;
+            self.draw_triangles(self.movers_vbo, 0, count as i32, stride);
+        }
+    }
+
+    fn draw_triangles(&self, vbo: u32, first: i32, count: i32, stride: i32) {
+        gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
+        gl::vertex_attrib_pointer(self.a_position as u32, 3, gl::GL_FLOAT, false, stride, 0);
+        gl::vertex_attrib_pointer(self.a_texcoord as u32, 2, gl::GL_FLOAT, false, stride, 12);
+        gl::vertex_attrib_pointer(self.a_light as u32, 1, gl::GL_FLOAT, false, stride, 20);
+        gl::vertex_attrib_pointer(self.a_normal as u32, 3, gl::GL_FLOAT, false, stride, 24);
+        gl::vertex_attrib_pointer(self.a_translucency as u32, 1, gl::GL_FLOAT, false, stride, 36);
+        gl::draw_arrays(gl::GL_TRIANGLES, first, count);
     }
 
     pub fn adapt_view_distance(&mut self, fps: f32) {

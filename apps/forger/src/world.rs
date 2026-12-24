@@ -8,7 +8,7 @@ const CHUNK_Z: usize = 16;
 const CHUNK_SIZE: usize = CHUNK_X * CHUNK_Y * CHUNK_Z;
 pub(crate) const SEA_LEVEL: i32 = 64;
 
-fn terrain_height(wx: i32, wz: i32, seed: u32) -> i32 {
+pub fn terrain_height(wx: i32, wz: i32, seed: u32) -> i32 {
     let seed_fx = seed_offset(seed ^ 0xA511_E9B3, 4096.0);
     let seed_fz = seed_offset(seed ^ 0x63D8_35D7, 4096.0);
     let world_x = wx as f32;
@@ -131,6 +131,17 @@ impl World {
         }
     }
 
+    /// Highest cell of a column that is not empty, zero outside the chunks.
+    pub fn top(&self, x: i32, z: i32) -> i32 {
+        let Some(chunk) = self.chunks.get(&(chunk_coord(x), chunk_coord(z))) else {
+            return 0;
+        };
+        (0..=chunk.max_y)
+            .rev()
+            .find(|&y| chunk.get(local_coord(x), y, local_coord(z)) != block::AIR)
+            .unwrap_or(0) as i32
+    }
+
     /// Pick the closest surface with headroom, preferring dry ground.
     /// Search only the preloaded spawn area. A submerged start needs a
     /// free surface so the player can swim towards land.
@@ -213,6 +224,11 @@ impl World {
 
     pub fn is_solid(&self, x: i32, y: i32, z: i32) -> bool {
         block::is_solid(self.get_block(x, y, z))
+    }
+
+    /// An empty chunk for the column, to fill by hand.
+    pub fn bare_chunk(&mut self, x: i32, z: i32) {
+        self.chunks.entry((chunk_coord(x), chunk_coord(z))).or_insert_with(Chunk::new);
     }
 
     pub fn generate_chunk(&mut self, cx: i32, cz: i32) {

@@ -1,6 +1,6 @@
 use alloc::string::String;
 use anyos_std::json::Value;
-use libconf_schema::{default_bool, default_string, manifest, RegistryScope, ServiceSchema};
+use libconf_schema::{default_bool, default_int, default_string, manifest, RegistryScope, ServiceSchema};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum GraphicsQuality {
@@ -21,18 +21,35 @@ pub struct GameSettings {
     pub graphics_quality: GraphicsQuality,
     pub shadows_enabled: bool,
     pub shadow_quality: ShadowQuality,
+    pub reflections: bool,
+    pub day_length: DayLength,
+    /// Speed of the view, 50 is the middle.
+    pub mouse_speed: u32,
+    pub show_fps: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DayLength {
+    Short,
+    Normal,
+    Long,
 }
 
 const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/graphics_quality", "balanced"),
-    default_bool("config/shadows_enabled", false),
+    // "auto" follows the graphics card until the player decides.
+    default_string("config/shadows", "auto"),
     default_string("config/shadow_quality", "balanced"),
+    default_string("config/reflections", "auto"),
+    default_string("config/day_length", "normal"),
+    default_int("config/mouse_speed", 50),
+    default_bool("config/show_fps", false),
 ];
 const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
 const FORGER_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/forger",
     RegistryScope::User,
-    1,
+    2,
     &["config"],
     FORGER_SETTINGS_DEFAULTS,
     FORGER_SETTINGS_MIGRATIONS,
@@ -43,29 +60,78 @@ fn schema() -> ServiceSchema<'static> {
 }
 
 impl GameSettings {
-    pub fn defaults() -> Self {
+    /// `gpu` decides what stays on where the player has not chosen.
+    pub fn load(gpu: bool) -> Self {
+        let _ = schema().register();
+        let text = |path| schema().read_string(path).unwrap_or_default();
+        let choice = |path| match text(path).as_str() {
+            "on" => true,
+            "off" => false,
+            _ => gpu,
+        };
         Self {
-            graphics_quality: GraphicsQuality::Balanced,
-            shadows_enabled: false,
-            shadow_quality: ShadowQuality::Balanced,
+            graphics_quality: match text("config/graphics_quality").as_str() {
+                "fast" => GraphicsQuality::Fast,
+                "fancy" => GraphicsQuality::Fancy,
+                _ => GraphicsQuality::Balanced,
+            },
+            shadows_enabled: choice("config/shadows"),
+            shadow_quality: match text("config/shadow_quality").as_str() {
+                "soft" => ShadowQuality::Soft,
+                "crisp" => ShadowQuality::Crisp,
+                _ => ShadowQuality::Balanced,
+            },
+            reflections: choice("config/reflections"),
+            day_length: match text("config/day_length").as_str() {
+                "short" => DayLength::Short,
+                "long" => DayLength::Long,
+                _ => DayLength::Normal,
+            },
+            mouse_speed: schema().read_i64("config/mouse_speed").unwrap_or(50).clamp(0, 100) as u32,
+            show_fps: schema().read_bool("config/show_fps").unwrap_or(false),
         }
     }
 
-    pub fn load() -> Self {
+    /// Keep what differs from `old`, so untouched choices stay automatic.
+    pub fn save(&self, old: &Self) {
+        let switch = |on| if on { "on" } else { "off" };
         let _ = schema().register();
-        if let Some(settings) = load_from_confd() {
-            return settings;
+        if self.graphics_quality != old.graphics_quality {
+            let _ = schema().write_string("config/graphics_quality", self.graphics_quality_key());
         }
-        let settings = Self::defaults();
-        settings.save();
-        settings
+        if self.shadows_enabled != old.shadows_enabled {
+            let _ = schema().write_string("config/shadows", switch(self.shadows_enabled));
+        }
+        if self.shadow_quality != old.shadow_quality {
+            let _ = schema().write_string("config/shadow_quality", self.shadow_quality_key());
+        }
+        if self.reflections != old.reflections {
+            let _ = schema().write_string("config/reflections", switch(self.reflections));
+        }
+        if self.day_length != old.day_length {
+            let key = ["short", "normal", "long"][self.day_length as usize];
+            let _ = schema().write_string("config/day_length", key);
+        }
+        if self.mouse_speed != old.mouse_speed {
+            let _ = schema().write_i64("config/mouse_speed", self.mouse_speed as i64);
+        }
+        if self.show_fps != old.show_fps {
+            let _ = schema().write_bool("config/show_fps", self.show_fps);
+        }
     }
 
-    pub fn save(&self) {
-        let _ = schema().register();
-        let _ = schema().write_string("config/graphics_quality", self.graphics_quality_key());
-        let _ = schema().write_bool("config/shadows_enabled", self.shadows_enabled);
-        let _ = schema().write_string("config/shadow_quality", self.shadow_quality_key());
+    pub fn day_seconds(&self) -> u32 {
+        match self.day_length {
+            DayLength::Short => 300,
+            DayLength::Normal => 600,
+            DayLength::Long => 1800,
+        }
+    }
+
+    /// Factor on the ordinary speed of the view, 0.25 to 4.
+    pub fn look_speed(&self) -> f32 {
+        let x = self.mouse_speed as f32 / 50.0;
+        if x < 1.0 { 0.25 + 0.75 * x } else { 1.0 + 3.0 * (x - 1.0) }
     }
 
     pub fn graphics_quality_index(&self) -> u32 {
@@ -81,22 +147,6 @@ impl GameSettings {
             ShadowQuality::Soft => 0,
             ShadowQuality::Balanced => 1,
             ShadowQuality::Crisp => 2,
-        }
-    }
-
-    pub fn graphics_quality_label(&self) -> &'static str {
-        match self.graphics_quality {
-            GraphicsQuality::Fast => "Schnell",
-            GraphicsQuality::Balanced => "Normal",
-            GraphicsQuality::Fancy => "Hoch",
-        }
-    }
-
-    pub fn shadow_quality_label(&self) -> &'static str {
-        match self.shadow_quality {
-            ShadowQuality::Soft => "Weich",
-            ShadowQuality::Balanced => "Normal",
-            ShadowQuality::Crisp => "Scharf",
         }
     }
 
@@ -163,25 +213,4 @@ impl GameSettings {
             ShadowQuality::Crisp => "crisp",
         }
     }
-}
-
-fn load_from_confd() -> Option<GameSettings> {
-    let graphics_quality = match schema().read_string("config/graphics_quality")?.as_str() {
-        "fast" => GraphicsQuality::Fast,
-        "fancy" => GraphicsQuality::Fancy,
-        _ => GraphicsQuality::Balanced,
-    };
-    let shadows_enabled = schema()
-        .read_bool("config/shadows_enabled")
-        .unwrap_or(false);
-    let shadow_quality = match schema().read_string("config/shadow_quality")?.as_str() {
-        "soft" => ShadowQuality::Soft,
-        "crisp" => ShadowQuality::Crisp,
-        _ => ShadowQuality::Balanced,
-    };
-    Some(GameSettings {
-        graphics_quality,
-        shadows_enabled,
-        shadow_quality,
-    })
 }

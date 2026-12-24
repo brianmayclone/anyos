@@ -1,0 +1,18 @@
+//! What holds, what falls and how it moves. The rules work on the world
+//! alone, without window or renderer.
+
+#[path = "physics/bodies.rs"]
+pub mod bodies;
+#[path = "physics/flow.rs"]
+pub mod flow;
+#[path = "physics/structure.rs"]
+pub mod structure;
+
+pub type Cell = [i32; 3];
+
+/// The six neighbours of a cell. Below comes first, above second.
+pub const SIDES: [Cell; 6] = [[0, -1, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+
+pub fn step(a: Cell, b: Cell) -> Cell {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}

@@ -38,6 +38,8 @@ pub struct Player {
     pub look_right: bool,
     pub look_up: bool,
     pub look_down: bool,
+    /// Chosen by the player, 1 is the ordinary speed.
+    pub look_speed: f32,
 }
 
 impl Player {
@@ -59,6 +61,7 @@ impl Player {
             look_right: false,
             look_up: false,
             look_down: false,
+            look_speed: 1.0,
         }
     }
 
@@ -80,6 +83,7 @@ impl Player {
             look_right: false,
             look_up: false,
             look_down: false,
+            look_speed: 1.0,
         }
     }
 
@@ -197,7 +201,7 @@ impl Player {
     }
 
     pub fn mouse_move(&mut self, dx: f32, dy: f32) {
-        self.look_by(dx * MOUSE_SENS, dy * MOUSE_SENS);
+        self.look_by(dx * MOUSE_SENS * self.look_speed, dy * MOUSE_SENS * self.look_speed);
     }
 
     pub fn look_by(&mut self, dx: f32, dy: f32) {
