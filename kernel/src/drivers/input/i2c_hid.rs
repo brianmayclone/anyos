@@ -625,6 +625,16 @@ fn run_device(
         }
         sleep(2);
     }
+    if !reset && !matches!(line, InputLine::Poll(_)) {
+        // The touchpad may be ready and only its line silent. It then answers
+        // a read, and works without the line.
+        line.mask();
+        if transfer(&[], &mut input).is_some() && event::input(&input) == Some(event::Input::Reset) {
+            crate::serial_println!("I2C-HID: the interrupt stays silent, polling the touchpad");
+            *line = InputLine::Poll(event::Interval::new());
+            reset = true;
+        }
+    }
     if !reset {
         crate::serial_verbose_println!("I2C-HID: reset timed out");
         return None;
