@@ -2121,6 +2121,7 @@ pub(super) fn resource_limits(resource: u64) -> (u64, u64) {
             let capacity = crate::fs::fd_table::MAX_FDS as u64;
             (capacity, capacity)
         }
+        8 => (8 * 1024 * 1024, 8 * 1024 * 1024), // RLIMIT_MEMLOCK, not for the administrator
         _ => (u64::MAX, u64::MAX),
     }
 }

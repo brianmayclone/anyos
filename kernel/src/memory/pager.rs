@@ -71,12 +71,18 @@ impl SwapMap {
 }
 
 /// Keep the pages of a page-aligned range resident, or allow eviction again.
-/// Locks do not nest. False means the range could not be recorded.
-pub fn set_locked(start: u64, end: u64, lock: bool) -> bool {
+/// Locks do not nest. False means the range could not be recorded, or that the
+/// process would have more than `most` bytes locked. Then nothing changes.
+pub fn set_locked(start: u64, end: u64, lock: bool, most: u64) -> bool {
     scheduler::current_thread_page_directory()
         .and_then(|pd| vma::with_swap(pd, |m| {
-            m.locked.remove(start, end);
-            !lock || m.locked.insert(start, end)
+            let mut locked = m.locked.clone();
+            locked.remove(start, end);
+            if lock && (locked.bytes() + (end - start) > most || !locked.insert(start, end)) {
+                return false;
+            }
+            m.locked = locked;
+            true
         }))
         .unwrap_or(false)
 }

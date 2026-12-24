@@ -430,9 +430,8 @@ pub(super) fn process_vm(pid: u32, local: [u64; 2], remote: [u64; 2], flags: u64
     const CHUNK: usize = 4096;
     if flags != 0 || local[1] > MAX_IOV || remote[1] > MAX_IOV { return linux_err(EINVAL); }
     let Some(tid) = scheduler::linux_pid_native(pid) else { return linux_err(ESRCH) };
-    if scheduler::thread_page_directory(tid).is_none()
-        || scheduler::thread_page_directory(tid) != scheduler::current_thread_page_directory()
-    {
+    let Some(space) = scheduler::thread_page_directory(tid) else { return linux_err(ESRCH) };
+    if Some(space) != scheduler::current_thread_page_directory() {
         return linux_err(EPERM);
     }
     let vectors = |[ptr, count]: [u64; 2]| -> Option<alloc::vec::Vec<(u64, u64)>> {
@@ -880,11 +879,12 @@ pub(super) fn linux_mlock(addr: u64, len: u64, flags: u64) -> u64 {
         return 0;
     }
     // Lock first, so that no page is evicted while the later ones load.
-    if !crate::memory::pager::set_locked(start, end, true) {
+    let most = if crate::task::scheduler::current_thread_uid() == 0 { u64::MAX } else { super::process::resource_limits(8).0 };
+    if !crate::memory::pager::set_locked(start, end, true, most) {
         return linux_err(ENOMEM);
     }
     if flags & MLOCK_ONFAULT == 0 && !handlers::helpers::is_user_range_accessible(start, end - start) {
-        crate::memory::pager::set_locked(start, end, false);
+        crate::memory::pager::set_locked(start, end, false, 0);
         return linux_err(ENOMEM);
     }
     0
@@ -893,7 +893,7 @@ pub(super) fn linux_mlock(addr: u64, len: u64, flags: u64) -> u64 {
 #[cfg(target_arch = "x86_64")]
 pub(super) fn linux_munlock(addr: u64, len: u64) -> u64 {
     match locked_range(addr, len) {
-        Ok((start, end)) if start < end && !crate::memory::pager::set_locked(start, end, false) => linux_err(ENOMEM),
+        Ok((start, end)) if start < end && !crate::memory::pager::set_locked(start, end, false, 0) => linux_err(ENOMEM),
         Ok(_) => 0,
         Err(errno) => linux_err(errno),
     }

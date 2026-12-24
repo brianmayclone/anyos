@@ -56,6 +56,10 @@ impl Ranges {
         self.next(addr).is_some_and(|(lo, _)| lo <= addr)
     }
 
+    pub(super) fn bytes(&self) -> u64 {
+        self.0.iter().map(|&(lo, hi)| hi - lo).sum()
+    }
+
     pub(super) fn next(&self, addr: u64) -> Option<(u64, u64)> {
         let i = self.0.partition_point(|&(_, end)| end <= addr);
         self.0.get(i).copied()

@@ -6,7 +6,7 @@
  *   access tree FOLDER            hash of an installed bundle
  *   access check DIR       as root: every attack runs as user 1000 */
 #include "abi.h"
-int setuid(uint32_t); int setgid(uint32_t); int setgroups(int, const uint32_t *); uint32_t getuid(void); uint32_t geteuid(void);
+int dup2(int, int); int setuid(uint32_t); int setgid(uint32_t); int setgroups(int, const uint32_t *); uint32_t getuid(void); uint32_t geteuid(void);
 int chmod(const char *, uint16_t); int chown(const char *, uint32_t, uint32_t); int link(const char *, const char *);
 int rename(const char *, const char *); int truncate(const char *, off_t); int utimes(const char *, const struct timeval *);
 int mkfifo(const char *, uint16_t); ssize_t readlink(const char *, char *, size_t);
@@ -44,10 +44,58 @@ static int holds(const char *path, const char *text) {
   close(fd);
   return n == (ssize_t)strlen(text) && !memcmp(out, text, n);
 }
-static long raw(long nr, long a, long b, long c) {
+static long raw6(long nr, long a, long b, long c, long d, long e, long f) {
   long r;
-  __asm__ volatile("syscall" : "=a"(r) : "a"(nr), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory");
+  register long r10 __asm__("r10") = d, r8 __asm__("r8") = e, r9 __asm__("r9") = f;
+  __asm__ volatile("syscall" : "=a"(r) : "a"(nr), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
   return r;
+}
+static long raw(long nr, long a, long b, long c) { return raw6(nr, a, b, c, 0, 0, 0); }
+
+/* Memory of other processes, descriptors and locked memory. */
+static void limits(void) {
+  static char here[4096], there[4096] = "original";
+  struct { void *at; size_t size; } to = {here, 8}, from = {there, 8}, kernel = {(void *)0xffffffff80000000, 8};
+  long me = raw(39, 0, 0, 0);
+  CHECK(raw6(310, me, (long)&to, 1, (long)&from, 1, 0) == 8 && !memcmp(here, "original", 8));
+  CHECK(raw6(310, me, (long)&to, 1, (long)&kernel, 1, 0) == -14 && raw6(311, me, (long)&to, 1, (long)&kernel, 1, 0) == -14);
+  CHECK(raw6(310, me, (long)&to, 1, (long)&from, 1, 1) == -22 && raw6(310, me, (long)&to, 5000, (long)&from, 1, 0) == -22);
+  int ready[2], go[2];
+  char c = 0;
+  CHECK(pipe(ready) == 0 && pipe(go) == 0);
+  pid_t child = fork();
+  if (!child) {
+    memcpy(there, "secret!!", 8);
+    write(ready[1], &c, 1);
+    read(go[0], &c, 1);
+    exit(memcmp(there, "secret!!", 8) != 0);
+  }
+  CHECK(read(ready[0], &c, 1) == 1);
+  memset(here, 0, 8);
+  CHECK(raw6(310, child, (long)&to, 1, (long)&from, 1, 0) == -1 && !here[0]); /* a child, of the same user */
+  CHECK(raw6(311, child, (long)&to, 1, (long)&from, 1, 0) == -1);
+  long parent = raw(110, 0, 0, 0);
+  CHECK(raw6(310, parent, (long)&to, 1, (long)&from, 1, 0) < 0 && raw6(311, parent, (long)&to, 1, (long)&from, 1, 0) < 0);
+  CHECK(raw6(310, 999999, (long)&to, 1, (long)&from, 1, 0) == -3);
+  int status;
+  CHECK(write(go[1], &c, 1) == 1 && waitpid(child, &status, 0) == child && status == 0);
+
+  int fd = dup(1);
+  CHECK(fd > 2);
+  CHECK(raw(436, fd, fd - 1, 0) == -22 && raw(436, fd, fd, 8) == -22 && raw(436, fd, fd, 1) == -22);
+  CHECK(raw(436, 0x7fffffff, -1, 0) == 0 && raw(436, 100000, 0xffffffff, 0) == 0);
+  CHECK(dup2(fd, fd) == fd);                           /* all of that closed nothing */
+  CHECK(raw(436, fd, fd, 0) == 0 && dup2(fd, fd) == -1);
+
+  size_t size = 16 << 20;
+  char *p = mmap(0, size, 3, 0x1002, -1, 0);
+  CHECK(p != (char *)-1);
+  CHECK(raw(149, (long)p, 4 << 20, 0) == 0 && raw(149, (long)p + (8 << 20), 4 << 20, 0) == 0);
+  CHECK(raw(149, (long)p + (4 << 20), 4096, 0) == -12); /* more than 8 MB */
+  CHECK(raw(149, (long)p, 2 << 20, 0) == 0);            /* the same again counts once */
+  CHECK(raw(150, (long)p, 4 << 20, 0) == 0 && raw(149, (long)p + (4 << 20), 4 << 20, 0) == 0);
+  CHECK(raw(149, (long)p, size, 0) == -12 && raw(149, -4096, 8192, 0) < 0 && raw(149, 0xffffffff80000000, 4096, 0) < 0);
+  CHECK(munmap(p, size) == 0);
 }
 
 static void attack(void) {
@@ -101,6 +149,8 @@ static void attack(void) {
   DENIED(open("/System/users/new", 1 | 0x200, 0666));
   DENIED(unlink("/System/mxe/bin/mxe-host"));
   CHECK(open("/dev/hda", 0) == -1 && open("/dev/sda", 0) == -1);
+  CHECK((fd = open("/etc/resolv.conf", 0)) >= 0 && close(fd) == 0); /* from the network configuration */
+  DENIED(open("/etc/resolv.conf", 1));
   /* Calls that the host never issues, and programs that are not the host. */
   long watcher = raw(294, 0, 0, 0); CHECK(watcher >= 0 && raw(254, watcher, (long)dir, 0x100) > 0);
   CHECK(raw(254, watcher, (long)in("closed"), 0x100) == -13 && raw(254, watcher, (long)in("secret"), 2) == -13); /* names and changes */
@@ -114,6 +164,7 @@ static void attack(void) {
   CHECK(raw(0x41595043, 1, (long)in, 4097) < 0);
   CHECK(raw(0x41594750, 0, 0, 0) == -38 && raw(0x4159564e, 0, 0, 0) == -38); /* graphics card */
   CHECK(raw(56, 0x10000000, 0, 0) == -38);             /* new user namespace */
+  limits();
   char *args[] = {"ls", 0};
   CHECK(raw(59, (long)"/System/bin/ls", (long)args, (long)environ) == -13);
 }
