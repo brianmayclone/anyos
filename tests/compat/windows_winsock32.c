@@ -383,11 +383,32 @@ static void network_events(void) {
 #ifdef _M_IX86
 #include "windows_addrinfo.h"
 #endif
+// Options of a datagram socket, set before it has a port. A broadcast needs
+// SO_BROADCAST. SO_KEEPALIVE and TCP options belong to streams only.
+static void datagram_options(void) {
+    Handle udp = socket(2, 2, 17);
+    Address all = {2, 0x0900, 0xffffffff, {0}};
+    int names[] = {4, 0x20, 0x1001, 0x1002}, on = 1, off = 0, size = 40000, value, len;
+    if (udp == UINTPTR_MAX || sendto(udp, "x", 1, 0, &all, sizeof all) != -1 || WSAGetLastError() != 10013)
+        ExitProcess(110);
+    for (int i = 0; i < 4; ++i) {
+        value = 0, len = 4;
+        int *want = i < 2 ? &on : &size;
+        if (setsockopt(udp, 0xffff, names[i], want, 4) ||
+            getsockopt(udp, 0xffff, names[i], &value, &len) || len != 4 || value != *want)
+            ExitProcess(111 + i);
+    }
+    if (sendto(udp, "x", 1, 0, &all, sizeof all) != 1) ExitProcess(115);
+    if (setsockopt(udp, 0xffff, 0x20, &off, 4) || sendto(udp, "x", 1, 0, &all, sizeof all) != -1 ||
+        setsockopt(udp, 0xffff, 8, &on, 4) != -1 || WSAGetLastError() != 10042 || closesocket(udp))
+        ExitProcess(116);
+}
 void mainCRTStartup(void) {
     U data[102];
     if (socket(2, 1, 0) != UINTPTR_MAX || WSAGetLastError() != 10093 ||
         WSAStartup(0x202, data) || socket(2, 3, 0) != UINTPTR_MAX || WSAGetLastError() != 10044)
         ExitProcess(1);
+    datagram_options();
 #ifdef _M_IX86
     test_ansi_lookup();
 #else

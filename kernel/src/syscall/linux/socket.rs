@@ -2,6 +2,7 @@ use super::*;
 pub(super) mod unix;
 mod blocking;
 mod datagram;
+mod datagram_options;
 mod dual_stack;
 mod message;
 mod ipv4_errors;
@@ -158,6 +159,7 @@ struct LinuxSocketEntry {
     v6only: bool,
     stream_key: u64,
     tcp_options: stream::Options,
+    datagram_options: datagram_options::Options,
     errors: ipv4_errors::Queue,
     /// SO_RCVTIMEO and SO_SNDTIMEO in milliseconds, 0 without a limit.
     timeouts: [u32; 2],
@@ -178,6 +180,7 @@ impl LinuxSocketEntry {
         v6only: false,
         stream_key: 0,
         tcp_options: stream::Options::DEFAULT,
+        datagram_options: datagram_options::Options::DEFAULT,
         errors: ipv4_errors::Queue::EMPTY,
         timeouts: [0; 2],
         kind: LinuxSocketKind::Empty,
@@ -795,11 +798,12 @@ pub(super) fn linux_sendto(
                 Some(data) => data,
                 None => return linux_err(EFAULT),
             };
-            if crate::net::udp::send(remote_ip, local_port, remote_port, &data) {
-                crate::task::scheduler::record_net_tx(data.len() as u64);
-                data.len() as u64
-            } else {
-                linux_err(EAGAIN)
+            match datagram_options::send(&entry, remote_ip, local_port, remote_port, &data) {
+                Ok(()) => {
+                    crate::task::scheduler::record_net_tx(data.len() as u64);
+                    data.len() as u64
+                }
+                Err(errno) => linux_err(errno),
             }
         }
         LinuxSocketState::UdpV6 { .. } => {
@@ -1446,6 +1450,9 @@ pub(super) fn linux_setsockopt(
     if level == IPPROTO_TCP || (level == SOL_SOCKET && optname == SO_KEEPALIVE) {
         return set_tcp_option(id, level, optname, optval, optlen).unwrap_or_else(linux_err);
     }
+    if socket_entry(id).is_some_and(|s| datagram_options::handles(s.kind, level, optname)) {
+        return datagram_options::configure(id, optname, optval, optlen).unwrap_or_else(linux_err);
+    }
     if level == 0 && optname == ipv4_errors::IP_RECVERR {
         return ipv4_errors::configure(id, optval, optlen).unwrap_or_else(linux_err);
     }
@@ -1511,7 +1518,9 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
     let Some(socket) = socket_entry(socket_id) else {
         return linux_err(EBADF);
     };
-    let value = if level == IPPROTO_TCP || (level == SOL_SOCKET && matches!(optname, SO_KEEPALIVE | SO_REUSEADDR)) {
+    let value = if datagram_options::handles(socket.kind, level, optname) {
+        datagram_options::get(&socket, optname).unwrap_or(0)
+    } else if level == IPPROTO_TCP || (level == SOL_SOCKET && matches!(optname, SO_KEEPALIVE | SO_REUSEADDR)) {
         if !matches!(socket.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream) {
             return linux_err(ENOPROTOOPT);
         }
@@ -1945,6 +1954,7 @@ fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: 
                 v6only: false,
                 stream_key: NEXT_STREAM_KEY.fetch_add(1, Ordering::Relaxed),
                 tcp_options,
+                datagram_options: datagram_options::Options::DEFAULT,
                 errors: ipv4_errors::Queue::EMPTY,
                 timeouts: [0; 2],
                 kind,
@@ -2479,7 +2489,10 @@ fn socket_send_iov(fd: u32, msg: &Message, flags: u64, socket_kind: LinuxSocketK
             if !udp_has_route(remote_ip) {
                 return linux_err(ENETUNREACH);
             }
-            crate::net::udp::send(remote_ip, local_port, remote_port, &datagram)
+            if let Err(errno) = datagram_options::send(&entry, remote_ip, local_port, remote_port, &datagram) {
+                return linux_err(errno);
+            }
+            true
         };
         if sent {
             crate::task::scheduler::record_net_tx(datagram.len() as u64);
@@ -2667,6 +2680,9 @@ pub(crate) fn native_inet(op: u64, fd: u32, [a, b, c, d]: [u64; 4]) -> u64 {
             | (SOL_SOCKET, SO_KEEPALIVE | SO_ERROR | SO_SNDBUF | SO_RCVBUF | SO_RCVTIMEO | SO_SNDTIMEO)) =>
             linux_getsockopt(fd, a, b, c, d),
         7 if a == SOL_SOCKET && b == SO_REUSEADDR && tcp => linux_getsockopt(fd, a, b, c, d),
+        7 if datagram_options::handles(entry.kind, a, b) => linux_getsockopt(fd, a, b, c, d),
+        21 if datagram_options::handles(entry.kind, a, b) =>
+            datagram_options::configure(socket_id, b, c, d).unwrap_or_else(linux_err),
         21 if a == SOL_SOCKET && matches!(b, SO_REUSEADDR | SO_SNDBUF) =>
             set_tcp_option(socket_id, a, b, c, d).unwrap_or_else(linux_err),
         // Winsock SO_EXCLUSIVEADDRUSE. bind_tcp already permits overlap
