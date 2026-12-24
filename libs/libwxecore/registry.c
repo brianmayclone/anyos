@@ -496,6 +496,8 @@ static void shared_key(Key *key) {
 static int package_key(const Key *key);
 static unsigned full_name(const Key *key, Unit *out);
 
+static int users_rights(const Key *, unsigned *);
+static int list_file(const Key *, unsigned, Unit *);
 static int open_direct(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
     if (!out || ((access & 0x300) == 0x300))
         return INVALID;
@@ -528,8 +530,8 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
     int protected_write = key.root != USER && (create || (access & 6));
     if ((protected_write || (key.root == USER && !*key.path)) && !principal(&uid))
         return DENIED;
-    if (protected_write && uid != 0)
-        return DENIED;
+    // Without administrator rights, the lists of the keys decide.
+    int limited = protected_write && uid != 0;
     int system = key.root == MACHINE && !key.path[0] ? system_key(name) : 0;
     if (system && (create || (access & 6)))
         return DENIED;
@@ -586,11 +588,26 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
             key.system = hardware;
         } else if (!key.system) {
             shared_key(&key);
+            if (limited && create && !is_directory(path)) {
+                Unit tail[2] = {path[marker - 1], 0};
+                unsigned rights = 0;
+                if (key.temporary || !tail[0]) return DENIED;
+                path[marker - 1] = 0;
+                err = users_rights(&key, &rights);
+                path[marker - 1] = tail[0];
+                if (err) return err;
+                if (!(rights & ACCESS_CREATE)) return DENIED;
+            }
             err = key_component(&key, marker, create, &disposition);
             if (err && (err != MISSING || create || !package_key(&key)))
                 return err;
             key.package = err == MISSING;
         }
+    }
+    if (limited && (access & 6)) {
+        unsigned rights;
+        if ((err = users_rights(&key, &rights))) return err;
+        if (access & 6 & ~rights) return DENIED;
     }
     err = publish(&key, out);
     if (!err && disp)
@@ -1232,6 +1249,8 @@ static int staging_file(int temporary, Unit *temp, Handle *file) {
     return 80;
 }
 
+#include "registry_security.h"
+
 // Changes reach the disk within about a second, as the lazy writer of
 // Windows does it. This call returns only after all of them are there.
 static int flush_key(const Key *key) {
@@ -1330,6 +1349,8 @@ static int remove_contents(Key *key, int tree, int keep, int can_set) {
         }
         if (n == start && keep)
             return 0;
+        Unit list[MAX_PATH_UNITS];
+        if (!list_file(key, n, list)) DeleteFileW(list);
         if (!RemoveDirectoryW(key->path)) {
             unsigned error = GetLastError();
             return error == 3 ? MISSING : error ? (int)error : DENIED;

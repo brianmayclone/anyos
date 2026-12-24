@@ -55,6 +55,8 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/profile.rc");
     println!("cargo:rerun-if-changed=registry_notify.h");
     println!("cargo:rerun-if-changed=registry_hive.h");
+    println!("cargo:rerun-if-changed=registry_security.h");
+    println!("cargo:rerun-if-changed=win32/key_security.h");
     println!("cargo:rerun-if-changed=registry_hardware.h");
     println!("cargo:rerun-if-changed=win32/smbios.h");
     println!("cargo:rerun-if-changed=registry_transaction.h");

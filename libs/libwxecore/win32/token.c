@@ -1053,6 +1053,9 @@ void WIN(BuildTrusteeWithSidW, 8) BuildTrusteeWithSidW(Trustee *trustee, const v
     // No multiple trustee, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN
     if (trustee) *trustee = (Trustee){0, 0, 0, 0, id};
 }
+static int key_object(u32);
+static u32 set_key_list(uintptr_t, u32, const u8 *, const WxeAcl *, int);
+static u32 set_named_key_list(const u16 *, u32, u32, const u8 *, const WxeAcl *);
 enum { SE_SERVICE = 2 };
 #ifdef _M_IX86
 DISPATCH_IMPORT u32 __stdcall GetLastError(void);
@@ -1061,8 +1064,9 @@ int WIN(SetServiceObjectSecurity, 12) SetServiceObjectSecurity(uintptr_t, u32, c
 int WIN(QueryServiceObjectSecurity, 20) QueryServiceObjectSecurity(uintptr_t, u32, void *, u32, u32 *);
 u32 WIN(SetSecurityInfo, 28) SetSecurityInfo(uintptr_t object, u32 type, u32 info, const void *owner, const void *group, const void *dacl,
                     const void *sacl) {
-    (void)owner, (void)group, (void)sacl;
+    (void)group, (void)sacl;
     if (!object) return 6;
+    if (key_object(type)) return set_key_list(object, info, owner, dacl, 1);
     // Services keep a list. The upper bits say whether it is protected from
     // inheritance, of which there is none.
     if (type != SE_SERVICE || (info & 0x0fffffffu) != 4) return 50;
@@ -1088,8 +1092,9 @@ int WIN(AddConditionalAce, 32) AddConditionalAce(WxeAcl *acl, u32 revision, u32 
 }
 u32 WIN(SetNamedSecurityInfoW, 28) SetNamedSecurityInfoW(const u16 *name, u32 type, u32 info, const void *owner, const void *group, const void *dacl,
                           const void *sacl) {
-    (void)type, (void)info, (void)owner, (void)group, (void)dacl, (void)sacl;
-    return name ? 50 : 87;
+    (void)group, (void)sacl;
+    if (!name) return 87;
+    return key_object(type) ? set_named_key_list(name, type, info, owner, dacl) : 50;
 }
 // HKEY_CURRENT_USER is resolved again for every call, nothing is cached.
 u32 WIN(RegDisablePredefinedCache, 0) RegDisablePredefinedCache(void) { return 0; }
@@ -1382,6 +1387,7 @@ u32 WIN(SetNamedSecurityInfoW, 28) SetNamedSecurityInfoW(const u16 *name, u32 ty
     enum { FILE_OBJECT = 1, OWNER = 1, DACL = 4, UNPROTECTED = 0x20000000, PROTECTED = 0x80000000 };
     (void)group, (void)sacl;
     if (!name) return 87;
+    if (key_object(type)) return set_named_key_list(name, type, info, owner, dacl);
     if (type != FILE_OBJECT || !(info & DACL) || (info & ~(OWNER | DACL | UNPROTECTED | PROTECTED))) return 50;
     if (info & OWNER) {
         if (!owner) return 87;
@@ -1701,6 +1707,7 @@ int WIN(GetFileSecurityA, 20) GetFileSecurityA(const char *name, u32 info,
     return GetFileSecurityW(path, info, out, capacity, needed);
 }
 #endif
+#include "key_security.h"
 u32 WIN(GetNamedSecurityInfoW, 32) GetNamedSecurityInfoW(const u16 *name, u32 type, u32 info,
         void **owner, void **group, void **dacl, void **sacl, void **descriptor) {
     if (descriptor) *descriptor = NULL;
@@ -1709,6 +1716,7 @@ u32 WIN(GetNamedSecurityInfoW, 32) GetNamedSecurityInfoW(const u16 *name, u32 ty
     if (dacl) *dacl = NULL;
     if (sacl) *sacl = NULL;
     if (!name || !descriptor || !info) return 87;
+    if (key_object(type)) return named_key_descriptor(name, type, info, owner, group, dacl, descriptor);
     if (type != 1 || (info & ~3u)) return 50;
     u32 identity;
     u32 status = file_principal(name, &identity);
@@ -1728,6 +1736,7 @@ u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 inf
     if (sacl) *sacl = NULL;
     if (!object) return 6;
     if (!descriptor || !info) return 87;
+    if (key_object(type)) return key_descriptor(object, info, owner, group, dacl, descriptor);
     if (type == SE_SERVICE && info == 4) {
         u32 size = 0;
         if (QueryServiceObjectSecurity(object, 4, NULL, 0, &size) || GetLastError() != 122) return GetLastError();
