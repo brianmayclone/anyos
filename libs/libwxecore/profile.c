@@ -109,56 +109,13 @@ EXPORT int IsWow64Process2(uintptr_t process, uint16_t *machine, uint16_t *nativ
 }
 
 uintptr_t WxeLockedLoadExW(const uint16_t *, uintptr_t, unsigned);
-// Use the WXE loader including its TLS and DllMain callbacks. Data files go
-// the same way as those of LoadLibraryExW.
 EXPORT uintptr_t LoadLibraryExA(const char *name, uintptr_t file, unsigned flags) {
-  static const char prefix[] = "C:\\Windows\\System32\\";
-  enum { ALTERED_SEARCH_PATH = 8, SEARCH_SYSTEM32 = 0x800, SEARCH_DEFAULT_DIRS = 0x1000 };
-  if (name && *name && !file && (flags & 0x62)) {
-    uint16_t wide[1024];
-    return MultiByteToWideChar(0, 0, name, -1, wide, 1024) ? WxeLockedLoadExW(wide, 0, flags) : 0;
-  }
-  if (!name || !*name || file ||
-      (flags != ALTERED_SEARCH_PATH && (flags & ~(SEARCH_SYSTEM32 | SEARCH_DEFAULT_DIRS)))) {
+  uint16_t wide[1024];
+  if (!name || !*name) {
     SetLastError(87);
     return 0;
   }
-  if (flags == ALTERED_SEARCH_PATH) {
-    // WXE already resolves dependencies in System32 first. The altered
-    // order is equivalent only for modules directly in that directory.
-    for (size_t i = 0; i < sizeof prefix - 1; ++i) {
-      unsigned char c = *name++, expected = prefix[i];
-      if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-      if (expected >= 'A' && expected <= 'Z') expected += 'a' - 'A';
-      if (c != expected) {
-        SetLastError(87);
-        return 0;
-      }
-    }
-    if (!*name || *name == '.') {
-      SetLastError(87);
-      return 0;
-    }
-  } else if (flags != SEARCH_SYSTEM32) {
-    return LoadLibraryA(name);
-  }
-  char path[260];
-  size_t i = 0;
-  for (; i < sizeof prefix - 1; i++)
-    path[i] = prefix[i];
-  for (; *name; name++) {
-    if (*name == '/' || *name == '\\' || *name == ':') {
-      SetLastError(87);
-      return 0;
-    }
-    if (i == sizeof path - 1) {
-      SetLastError(206);
-      return 0;
-    }
-    path[i++] = *name;
-  }
-  path[i] = 0;
-  return LoadLibraryA(path);
+  return MultiByteToWideChar(0, 0, name, -1, wide, 1024) ? WxeLockedLoadExW(wide, file, flags) : 0;
 }
 EXPORT const Unit *wcsrchr(const Unit *s, Unit c) {
   const Unit *last = NULL;

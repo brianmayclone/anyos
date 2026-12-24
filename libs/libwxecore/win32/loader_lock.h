@@ -298,6 +298,11 @@ WIN(WxeLockedLoadW, 4) uintptr_t WxeLockedLoadW(const u16 *name) {
     return library_operation(1, name, 0, 0);
 }
 WIN(WxeLockedLoadExW, 12) uintptr_t WxeLockedLoadExW(const u16 *name, uintptr_t file, u32 flags) {
+    // LOAD_WITH_ALTERED_SEARCH_PATH does not go with directories to search.
+    if (file || (flags & 8 && flags & SEARCH_ALL)) {
+        SetLastError(87);
+        return 0;
+    }
     return library_operation(1, name, file, flags);
 }
 WIN(WxeLockedFree, 4) int WxeLockedFree(uintptr_t module) {

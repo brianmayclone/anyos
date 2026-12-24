@@ -192,8 +192,8 @@ void mainCRTStartup(void) {
     ExitProcess(29);
   if (!LoadLibraryExA("kernel32.dll", 0, 0x800) ||
       !LoadLibraryExA("C:\\Windows\\System32\\kernel32.dll", 0, 8) ||
-      LoadLibraryExA("kernel32.dll", 0, 8) || GetLastError() != 87 ||
-      LoadLibraryExA("C:\\Windows\\System32\\..\\kernel32.dll", 0, 8) || GetLastError() != 87 ||
+      !LoadLibraryExA("kernel32.dll", 0, 8) ||
+      LoadLibraryExA("C:\\Windows\\System32\\..\\kernel32.dll", 0, 8) || GetLastError() != 126 ||
       LoadLibraryExA("C:\\Windows\\System32\\kernel32.dll", 0, 0x808) || GetLastError() != 87 ||
       LoadLibraryExA("missing-data.dll", 0, 2) || GetLastError() != 2 ||
       LoadLibraryExA("plugin.dll", 0, 0x800))
