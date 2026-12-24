@@ -77,13 +77,13 @@ tried. **✗** means that it did not get that far.
 | Couch & Cookies | 2.0.1 | ARM64 | ✓ | **?** Godot. Opened the main menu. |
 | Dacit | 3.0.7 | x86-64 | ✓ | **?** Opened an exercise. The recordings for it were not loaded. |
 | Daily Crossword | 1.0.2 | x86-64 | ✓ | **✓** Entered the first word of the daily puzzle. |
-| Dima Defense ⚔️ | 1.4.1 | x86-64 | ✓ | **?** Opened the options from the main menu. Nothing was played. |
+| Dima Defense ⚔️ | 1.4.1 | x86-64 | ✓ | **✓** Played the first level of the campaign: placed a figure and let a wave of monsters run. |
 | Disc Tracker | 0.28.1 | ARM64 | ✓ | **✓** Added a disc, which then showed in the collection. |
 | Dolphin Emulator | 2603a | x86-64 | ✓ | **✗** Ends at start on processors with AVX-512, which anyOS does not offer to programs yet. |
 | Dungeon Crawl Stone Soup | 0.35.0-2-g68a83ab4c3 | x86-64 | ✓ | **✓** Created a character, explored the first floor by keyboard and met two monsters. |
 | Easter Eggs | 5.8.2 | x86-64 | ✓ | **?** Opened the entry of a version with its time line. No egg was started. |
 | Echo Tiles - Play Your Music | 1.0.2 | x86-64 | ✓ | **?** Started the included song up to its first tile. It was not played. |
-| Endless Sky | 0.11.4-64 | ARM64 | ✓ | **?** Opened the main menu. No game was started. |
+| Endless Sky | 0.11.4-64 | ARM64 | ✓ | **✓** Created a pilot, bought and named a ship, went through a conversation, departed and steered in space. |
 | Forkyz | 88 | x86-64 | ✓ | **?** Opened the start page and its menu to add puzzles. No puzzle was loaded. |
 | GoDroid | 1.6.1 | ARM64 | ✓ | **✓** Played moves against GNU Go, which runs as an ARM64 program of its own. |
 | Goose: Tap & Fly Arcade | 1.0.1 | x86-64 | ✓ | **✓** Played a round up to its end. |
@@ -121,7 +121,7 @@ tried. **✗** means that it did not get that far.
 | SuperTuxKart | 1.4 | x86-64 | ✓ | **✓** 3D. Clicked through the menus and drove in the tutorial race with music. |
 | TheXTech | 1.7.4.3 | x86-64 | ✓ | **?** Opened the start screen. |
 | Torch Client | 0.1.16 | ARM64 | ✓ | **?** Opened. It needs game data from another company, which was not loaded. |
-| Unciv | 5.0.7 | x86-64 | ✓ | **?** Opened the choice of the language. This version was not played. |
+| Unciv | 5.0.7 | x86-64 | ✓ | **✓** Quick start in German: played a turn of a new game. |
 | Water Sort | 1.0.27 | x86-64 | ✓ | **✓** Poured a first color into the empty glass. |
 
 ## Apps
@@ -145,7 +145,7 @@ tried. **✗** means that it did not get that far.
 | Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **✓** Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
 | Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. Listening was not tried. |
 | Droid-ify | 0.7.8 | x86-64 | ✓ | **?** Loaded the list of apps from the internet, which took about a minute. No app was installed. |
-| DuckDuckGo Privacy Browser | 5.306.0 | x86-64 | ✓ | **?** Went through two pages of the introduction. No web page was opened. |
+| DuckDuckGo Privacy Browser | 5.306.0 | x86-64 | ✓ | **✓** Went through the introduction and opened two web pages. |
 | Element Classic | 1.6.62 | x86-64 | ✓ | **?** Opened the start page and the sign-in page. No sign-in. |
 | Element X - Secure Chat & Call | 26.12.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
 | F-Droid | 2.1.0-alpha1 | x86-64 | ✓ | **?** Loaded the list of apps from the internet and went through the first start. No app was installed. |
@@ -186,11 +186,11 @@ tried. **✗** means that it did not get that far.
 | Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
 | Nextcloud Notes | 35.1.0 | x86-64 | ✓ | **?** Opened the start page. No account was added. |
 | NotallyX - Quick Notes/Tasks | 7.11.4 | x86-64 | ✓ | **✓** Wrote a note, saved a backup to the desktop and imported it again. |
-| Obtainium | 1.7.4 | ARM64 | ✓ | **?** Flutter. Went through the notes at the first start. No app was added. |
+| Obtainium | 1.7.4 | ARM64 | ✓ | **✓** Flutter. Added an app by its GitHub address; the current version and its packages were shown. Installing with it was not completed. |
 | Open Camera | 1.57 | none | ✓ | **✓** Took a photo and recorded 12 seconds of video with sound after anyOS had asked for camera and microphone. The camera was an emulated one. |
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ | **✓** Created a key for a test person. |
-| Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **?** Started and reported the missing connection. No map was loaded. |
+| Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✗** Downloaded the world map. The file was damaged on the way to the disk, and the app then ended with an error ([#2297](https://github.com/brianmayclone/anyos/issues/2297)). |
 | OsmAnd~ | 5.5.4 | ARM64 | ✓ | **?** Opened the welcome page with a suggested map. No map was loaded. |
 | OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ | **?** Opened the start page and its import menu. No document was read. |
 | Pachli for Mastodon | 3.11.0 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |

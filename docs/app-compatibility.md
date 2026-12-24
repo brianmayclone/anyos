@@ -219,7 +219,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Thunderbird: Free Your Inbox 26.1](axe/apps.md) | Android · AXE | ? | ? | Went from the welcome page to the page for a new account. |
 | [Element X - Secure Chat & Call 26.12.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
 | [VLC 3.7.2](axe/apps.md) | Android · AXE | ? | ✓ | Played a local video that was opened from the Finder. The sound was not checked. |
-| [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ? | Started and reported the missing connection. No map was loaded. |
+| [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ✗ | Downloaded the world map. The file was damaged on the way to the disk, and the app then ended with an error ([#2297](https://github.com/brianmayclone/anyos/issues/2297)). |
 | [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ? | Opened the pages for subscriptions. No video was played. |
 | [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ? | ✓ | Played a live video with picture and used its controls. |
 | [Fossify Calendar 1.12.2](axe/apps.md) | Android · AXE | ? | ✓ | Entered an event with a title, the month shows it. |
@@ -228,7 +228,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Tor VPN Beta 1.10.0Beta](axe/apps.md) | Android · AXE | ? | ? | ARM64. Go and Rust. Opened the welcome page. No connection was made. |
 | [Element Classic 1.6.62](axe/apps.md) | Android · AXE | ? | ? | Opened the start page and the sign-in page. No sign-in. |
 | [LibreOffice Viewer 26.2.7.3](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Showed a text document that was opened from Finder. |
-| [DuckDuckGo Privacy Browser 5.306.0](axe/apps.md) | Android · AXE | ? | ? | Went through two pages of the introduction. No web page was opened. |
+| [DuckDuckGo Privacy Browser 5.306.0](axe/apps.md) | Android · AXE | ? | ✓ | Went through the introduction and opened two web pages. |
 | [Joplin 3.7.14](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, the list shows it. The first start takes about ten seconds. |
 | [Breezy Weather 6.2.3_freenet](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a place and showed its weather and the forecast, also after a restart. |
 | [Immich 3.4.3](axe/apps.md) | Android · AXE | ? | ? | Flutter. Opened the settings. It needs an own server. |
@@ -253,7 +253,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [KDE Connect 1.37.6](axe/apps.md) | Android · AXE | ? | ? | Opened its menu. No device was paired. |
 | [Open Sudoku 5.0.6](axe/apps.md) | Android · AXE | ? | ✓ | Solved a whole puzzle. |
 | [Dungeon Crawl Stone Soup 0.35.0-2-g68a83ab4c3](axe/apps.md) | Android · AXE | ? | ✓ | Created a character, explored the first floor by keyboard and met two monsters. |
-| [Obtainium 1.7.4](axe/apps.md) | Android · AXE | ? | ? | ARM64. Flutter. Went through the notes at the first start. No app was added. |
+| [Obtainium 1.7.4](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Flutter. Added an app by its GitHub address; the current version and its packages were shown. Installing with it was not completed. |
 | [OSS Document Scanner 2.00.3.169](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page and its import menu. No document was read. |
 | [LibreTorrent 4.1.1](axe/apps.md) | Android · AXE | ? | ? | Opened the empty list. Nothing was loaded. |
 | [Ruffle 0.261214](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No file was opened. |
@@ -290,10 +290,10 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Como 3.0.1](axe/apps.md) | Android · AXE | ? | ? | Showed the current state from the internet. No sign-in. |
 | [Dacit 3.0.7](axe/apps.md) | Android · AXE | ? | ? | Opened an exercise. The recordings for it were not loaded. |
 | [Daily Crossword 1.0.2](axe/apps.md) | Android · AXE | ? | ✓ | Entered the first word of the daily puzzle. |
-| [Dima Defense ⚔️ 1.4.1](axe/apps.md) | Android · AXE | ? | ? | Opened the options from the main menu. Nothing was played. |
+| [Dima Defense ⚔️ 1.4.1](axe/apps.md) | Android · AXE | ? | ✓ | Played the first level of the campaign: placed a figure and let a wave of monsters run. |
 | [Easter Eggs 5.8.2](axe/apps.md) | Android · AXE | ? | ? | Opened the entry of a version with its time line. No egg was started. |
 | [Echo Tiles - Play Your Music 1.0.2](axe/apps.md) | Android · AXE | ? | ? | Started the included song up to its first tile. It was not played. |
-| [Endless Sky 0.11.4-64](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the main menu. No game was started. |
+| [Endless Sky 0.11.4-64](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Created a pilot, bought and named a ship, went through a conversation, departed and steered in space. |
 | [Goose: Tap & Fly Arcade 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Played a round up to its end. |
 | [HyleX (Entropy / Hyle 7) 1.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Placed a stone in a game against the computer. |
 | [Idle Fantasy 2.3.6](axe/apps.md) | Android · AXE | ? | ✓ | Created a character and sent it mining. |
@@ -310,7 +310,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Quiet Grid: Logic Puzzles 1.17.0](axe/apps.md) | Android · AXE | ? | ✓ | Played some moves of 2048 with swipes. |
 | [Shikaku 1.0.3](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
 | [Torch Client 0.1.16](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened. It needs game data from another company, which was not loaded. |
-| [Unciv 5.0.7](axe/apps.md) | Android · AXE | ? | ? | Opened the choice of the language. This version was not played. |
+| [Unciv 5.0.7](axe/apps.md) | Android · AXE | ? | ✓ | Quick start in German: played a turn of a new game. |
 | [Water Sort 1.0.27](axe/apps.md) | Android · AXE | ? | ✓ | Poured a first color into the empty glass. |
 | [Aegis Authenticator 3.4.3](axe/apps.md) | Android · AXE | ? | ✓ | Set up a vault with a password and added an entry with test data, its code is shown. |
 | [AndStatus 62.03](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add an account. No account was added. |
