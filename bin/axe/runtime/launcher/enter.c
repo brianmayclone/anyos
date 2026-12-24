@@ -106,7 +106,8 @@ static int code_for(const char* apk) {
 }
 
 // The data of all apps of one user lies in /home/axe-uid, closed to others.
-// Everyone can create folders in /home, so never trust what is there.
+// Only root creates folders in /home now. Older systems let everyone do it,
+// so never trust what is there.
 static void private_directory(const char* path, mode_t mode, uid_t uid, uid_t owner) {
   struct stat s;
   if (mkdir(path, mode) && errno != EEXIST) die(path);
