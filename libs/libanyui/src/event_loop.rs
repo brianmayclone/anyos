@@ -2760,6 +2760,11 @@ fn maybe_begin_drag(
         }
     };
 
+    // The row that was grabbed counts, not the one the pointer has reached.
+    if let Some(idx) = control::find_idx(&st.controls, source_id) {
+        let (ax, ay) = control::abs_position(&st.controls, source_id);
+        st.controls[idx].handle_mouse_move(st.press_mouse_x - ax, st.press_mouse_y - ay);
+    }
     begin_drag_session(st, source_id, mx, my);
     fire_event_callback(&st.controls, source_id, control::EVENT_DRAG_START, pending);
 

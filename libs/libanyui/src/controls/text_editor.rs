@@ -67,6 +67,8 @@ pub(crate) struct SyntaxDef {
     block_comment_end: Vec<u8>,
     string_delimiters: Vec<u8>,
     char_delimiter: u8,
+    /// Names behind `<` and `</` are keywords.
+    tags: bool,
     keyword_color: u32,
     type_color: u32,
     builtin_color: u32,
@@ -87,6 +89,7 @@ impl SyntaxDef {
             block_comment_end: Vec::new(),
             string_delimiters: Vec::new(),
             char_delimiter: b'\'',
+            tags: false,
             keyword_color: 0xFFFF6B6B,
             type_color: 0xFF4ECDC4,
             builtin_color: 0xFFDCDCAA,
@@ -130,6 +133,8 @@ impl SyntaxDef {
                     if !val.is_empty() {
                         syn.char_delimiter = val[0];
                     }
+                } else if key == b"tags" {
+                    syn.tags = val == b"1";
                 } else if key == b"keyword_color" {
                     if let Some(c) = parse_hex_color(val) {
                         syn.keyword_color = c;
@@ -2020,7 +2025,8 @@ fn tokenize_line(line: &[u8], in_block_comment: bool, syn: &SyntaxDef) -> (Vec<C
                 i += 1;
             }
             let word = &line[start..i];
-            let color = if syn.keywords.iter().any(|k| k.as_slice() == word) {
+            let tag = syn.tags && (line[..start].ends_with(b"<") || line[..start].ends_with(b"</"));
+            let color = if tag || syn.keywords.iter().any(|k| k.as_slice() == word) {
                 syn.keyword_color
             } else if syn.types.iter().any(|t| t.as_slice() == word) {
                 syn.type_color

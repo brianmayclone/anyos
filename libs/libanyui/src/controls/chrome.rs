@@ -386,8 +386,25 @@ pub fn draw_choice(
     }
     let x = ctx.x;
     let y = ctx.y + ((ctx.h - size) / 2) as i32;
-    let mut palette = field_palette(0, ctx.hovered, false, ctx.disabled);
-    let accent = accent_palette(tc.accent, ctx.hovered, false, ctx.disabled);
+    draw_mark(surface, x, y, size, amount, radio, (ctx.hovered, ctx.focused, ctx.disabled));
+    let indent = size + gap;
+    draw_caption(
+        surface,
+        text,
+        x + indent as i32,
+        ctx.y,
+        ctx.w.saturating_sub(indent),
+        ctx.h,
+        false,
+        tc.text,
+    );
+}
+
+/// The box or circle of a choice without its text.
+pub fn draw_mark(surface: &Surface, x: i32, y: i32, size: u32, amount: u32, radio: bool, (hovered, focused, disabled): (bool, bool, bool)) {
+    let tc = crate::theme::colors();
+    let mut palette = field_palette(0, hovered, false, disabled);
+    let accent = accent_palette(tc.accent, hovered, false, disabled);
     palette.fill = blend(palette.fill, accent.fill, amount);
     palette.border = blend(palette.border, accent.border, amount);
     let corner = if radio {
@@ -403,7 +420,7 @@ pub fn draw_choice(
         size,
         corner,
         palette,
-        ctx.focused && !ctx.disabled,
+        focused && !disabled,
     );
     if amount > 0 && size >= 10 {
         let ink = blend(palette.fill, tc.check_mark, amount);
@@ -440,17 +457,6 @@ pub fn draw_choice(
             }
         }
     }
-    let indent = size + gap;
-    draw_caption(
-        surface,
-        text,
-        x + indent as i32,
-        ctx.y,
-        ctx.w.saturating_sub(indent),
-        ctx.h,
-        false,
-        tc.text,
-    );
 }
 
 #[derive(Clone, Copy)]

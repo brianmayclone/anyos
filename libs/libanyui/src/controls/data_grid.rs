@@ -211,6 +211,8 @@ pub struct DataGrid {
 }
 
 /// Width of a triangle, before scaling.
+/// Size of the check box in a cell.
+const CHECK_BOX: u32 = 16;
 const DISCLOSURE_WIDTH: i32 = 16;
 
 impl DataGrid {
@@ -504,6 +506,18 @@ impl DataGrid {
     /// or closes it by setting its rows again.
     pub fn take_toggled(&mut self) -> Option<usize> {
         self.toggled.take()
+    }
+
+    /// Row and column of the check box at this place.
+    fn check_box_at(&self, lx: i32, ly: i32) -> Option<(usize, usize)> {
+        let row = self.data_row(self.row_at_y(ly)?);
+        let column = self.column_at_x(lx)?;
+        let logical = self.display_order[column];
+        if logical != 1 || self.row_editor_kind(row) != 2 || !self.is_col_editable(logical) {
+            return None;
+        }
+        let start = self.display_order[..column].iter().map(|&c| self.columns[c].width as i32).sum::<i32>() - self.scroll_x;
+        (lx < start + CHECK_BOX as i32 + 16).then_some((row, logical))
     }
 
     fn disclosure_at(&self, lx: i32, ly: i32) -> Option<usize> {
@@ -1360,6 +1374,8 @@ impl Control for DataGrid {
                         } else {
                             0
                         };
+                        // The check box says it all.
+                        let text = if editor_kind == 2 { &[] } else { text };
                         let text_x = match col.align {
                             CellAlign::Left => col_x + lead_pad(disp_col) + icon_offset,
                             CellAlign::Center => {
@@ -1969,6 +1985,10 @@ impl Control for DataGrid {
         } else {
             // Track clicked column
             self.last_click_col = self.column_at_x(lx).map(|c| c as i32).unwrap_or(-1);
+            if let Some((row, column)) = self.check_box_at(lx, ly) {
+                self.toggle_bool_cell(row, column);
+                return EventResponse::SUBMIT;
+            }
             EventResponse::CONSUMED
         }
     }
@@ -2216,6 +2236,10 @@ impl Control for DataGrid {
     }
 
     fn handle_double_click(&mut self, lx: i32, ly: i32, _button: u32) -> EventResponse {
+        // The click before it has switched the check box already.
+        if self.check_box_at(lx, ly).is_some() {
+            return EventResponse::CONSUMED;
+        }
         // Double-click on a data row → SUBMIT
         if ly >= self.header_height as i32 && self.disclosure_at(lx, ly).is_none() {
             if let (Some(vis_row), Some(display_col)) = (self.row_at_y(ly), self.column_at_x(lx)) {
@@ -2267,16 +2291,11 @@ fn draw_cell_editor_decorator(
 ) -> i32 {
     match kind {
         2 => {
-            let size = crate::theme::scale_i32(14);
-            let bx = x + w as i32 - crate::theme::scale_i32(22);
-            let by = y + (h as i32 - size) / 2;
-            crate::draw::draw_border(surface, bx, by, size as u32, size as u32, tc.separator);
-            if ascii_eq_ignore_case(text, b"true") || text == b"1" {
-                crate::draw::fill_rect(surface, bx + 3, by + size / 2, 3, 2, tc.accent);
-                crate::draw::fill_rect(surface, bx + 5, by + size / 2 - 2, 2, 4, tc.accent);
-                crate::draw::fill_rect(surface, bx + 7, by + size / 2 - 4, 5, 2, tc.accent);
-            }
-            22
+            let size = crate::theme::scale(CHECK_BOX).min(h);
+            let on = ascii_eq_ignore_case(text, b"true") || text == b"1";
+            let left = x + crate::theme::scale_i32(8);
+            super::chrome::draw_mark(surface, left, y + (h - size) as i32 / 2, size, if on { 255 } else { 0 }, false, (false, false, false));
+            0
         }
         3 => {
             let color = parse_argb_color(text).unwrap_or(tc.control_bg);
