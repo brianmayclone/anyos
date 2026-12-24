@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Play Forger inside anyOS and record pictures and frame rates.
+
+The guest runs the ordinary system: Forger, libgl, the graphics driver and the
+kernel of the image. --put replaces single files of it with a new build.
+--host-gpu shares a graphics card of the host through VirGL, which needs the
+consent of its owner. Without it Mesa draws the virtual 3D card on the
+processor. --software gives the guest a plain card without 3D.
+"""
+import os
+from pathlib import Path
+import re
+from statistics import median
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/compat"))
+import linux_gui
+from run import check
+
+DISPLAY = ":87"
+FPS = re.compile(rb"\[forger/fps\][^\r\n]*?fps=(\d+) hw=(\d) game=(\d) size=(\d+x\d+)[^\r\n]*")
+
+
+def software_gl():
+    """Let QEMU draw on a private X server with Mesa's software renderer."""
+    os.environ.pop("WAYLAND_DISPLAY", None)
+    os.environ.update(DISPLAY=DISPLAY, SDL_VIDEODRIVER="x11", LIBGL_ALWAYS_SOFTWARE="1",
+                      GALLIUM_DRIVER="llvmpipe", __GLX_VENDOR_LIBRARY_NAME="mesa",
+                      __EGL_VENDOR_LIBRARY_FILENAMES="/usr/share/glvnd/egl_vendor.d/50_mesa.json")
+    server = subprocess.Popen(["Xvfb", DISPLAY, "-screen", "0", "1024x768x24", "-nolisten", "tcp"],
+                              stderr=subprocess.DEVNULL)
+    time.sleep(1)
+    check(server.poll() is None, f"Xvfb {DISPLAY} did not start")
+    return server
+
+
+def main():
+    cli = linux_gui.parser()
+    cli.add_argument("--software", action="store_true", help="a card without 3D")
+    cli.add_argument("--seconds", type=int, default=6, help="play time per view")
+    cli.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
+    cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
+    args = cli.parse_args()
+    if args.software and args.host_gpu:
+        cli.error("--software and --host-gpu exclude each other")
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True, exist_ok=True)
+    mine = subprocess.run(["pgrep", "-af", "qemu-system.*" + re.escape(str(ROOT))],
+                          capture_output=True, text=True).stdout
+    check(not mine, f"a VM of this worktree is still running: {mine}")
+    disk = args.output / "guest.qcow2"
+    disk.unlink(missing_ok=True)
+    put = [part for pair in args.put for part in ("--put", *pair)]
+    subprocess.run([sys.executable, ROOT / "tests/compat/common_base.py", "--root",
+                    os.environ.get("ANYOS_BASE_ROOT", ROOT / "build/common-base"),
+                    "overlay", *put, disk], check=True)
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Forger/" + ("CPU" if args.software else "VirGL " + (args.host_gpu or "Mesa")))
+
+    def card(cmd):
+        at = cmd.index("-display")
+        cmd[at:at + 4] = ["-display", "sdl,gl=on", "-vga", "none",
+                          "-device", "virtio-vga-gl,xres=1024,yres=768"]
+        return cmd
+
+    server = None
+    if not args.software and not args.host_gpu:
+        server = software_gl()
+        args.adjust_qemu = card
+    try:
+        with linux_gui.boot(args, disk) as guest:
+            def picture(name):
+                if not server:
+                    return guest.screenshot(name)
+                subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "x11grab",
+                                "-video_size", "1024x768", "-i", DISPLAY, "-frames:v", "1",
+                                args.output / f"verify-{name}.png"], check=True)
+            picture("desktop")
+            guest.enter("/Applications/Forger.app " + args.options)
+            try:
+                guest.wait(FPS.pattern, 90)
+            finally:
+                picture("start")
+            for name, keys in (("view", ()), ("turned", ("right 500",)), ("walked", ("w 1500",))):
+                for key in keys:
+                    guest.send("sendkey " + key)
+                begin = guest.log.stat().st_size
+                time.sleep(args.seconds)
+                picture(name)
+                found = FPS.findall(guest.log.read_bytes()[begin:])
+                check(found, "Forger reports no frames")
+                rates = [int(f[0]) for f in found]
+                print(name, "median fps", median(rates), rates, "hw", found[-1][1].decode(),
+                      found[-1][3].decode(), flush=True)
+            check(not re.search(rb"EXCEPTION:|Thread Crash Report|PANIC", guest.log.read_bytes()),
+                  "guest diagnostic")
+    finally:
+        if server:
+            server.terminate()
+            server.wait(timeout=10)
+        disk.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()
