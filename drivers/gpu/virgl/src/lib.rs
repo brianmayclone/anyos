@@ -1523,7 +1523,9 @@ pub extern "C" fn drv_shadow_begin(width: u32, height: u32) -> u32 {
     }
 
     // Switch framebuffer to shadow RT + depth. Keeping a color attachment
-    // avoids depth-only FBO issues on some virgl hosts.
+    // avoids depth-only FBO issues on some virgl hosts. No other texture is
+    // the target now, so releasing one cannot switch to the window.
+    s.target = (0, 0);
     s.cmd.push_cmd(VIRGL_CCMD_SET_FRAMEBUFFER_STATE, 0, 3);
     s.cmd.push(1); // nr_cbufs = 1
     s.cmd.push(s.shadow_depth_surface_h); // zsurf

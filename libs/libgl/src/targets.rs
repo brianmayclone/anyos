@@ -24,12 +24,32 @@ fn kind(t: &GlTexture) -> u32 {
 /// Resource of a texture that is attached to a framebuffer, 0 on failure.
 pub fn resource(drv: &GpuDrv, id: u32, t: &GlTexture) -> u32 {
     let Some(create) = drv.drv_target_create else { return 0 };
-    let found = create(id, t.width, t.height, kind(t));
+    let complete = t.data.len() >= t.width as usize * t.height as usize;
+    let pixels = if complete { t.data.as_ptr() } else { core::ptr::null() };
+    let found = create(id, t.width, t.height, kind(t), pixels);
     if found != 0 || kind(t) != RGBA16F {
         return found;
     }
     // Without a float format the picture is coarser but complete.
-    create(id, t.width, t.height, RGBA8)
+    create(id, t.width, t.height, RGBA8, pixels)
+}
+
+/// Replace a rectangle `[x, y, w, h]` of an attached texture from its own
+/// pixels. What the graphics card has drawn around it stays.
+pub fn replace(drv: &GpuDrv, id: u32, t: &GlTexture, [x, y, w, h]: [u32; 4]) -> bool {
+    let Some(update) = drv.drv_replace_rect.filter(|_| kind(t) == RGBA8) else { return false };
+    let handle = resource(drv, id, t);
+    let rect = libgpu::Update2d { width: t.width, height: t.height, x, y, w, h };
+    // SAFETY: both borrows outlive the call, the driver checks the rectangle.
+    handle != 0 && unsafe { update(handle, t.data.as_ptr(), t.data.len() as u32, &rect) != 0 }
+}
+
+/// The size of a texture has changed. Framebuffers it belongs to follow, a
+/// second attachment has to get the same size before the next use.
+pub fn resized(ctx: &mut GlContext, id: u32, width: u32, height: u32) {
+    for fbo in ctx.fbos.iter_mut().filter(|f| id != 0 && (f.color_tex == id || f.depth_tex == id)) {
+        (fbo.width, fbo.height) = (width, height);
+    }
 }
 
 /// Whether framebuffer objects work on the active backend.
