@@ -318,6 +318,11 @@ fn open(rows: u32) -> View {
     button.on_click(|_| dismiss());
     win.add(&button);
     win.on_close(|_| dismiss());
+    win.on_key_down(|e| {
+        if e.keycode == ui::KEY_ENTER || e.keycode == ui::KEY_ESCAPE {
+            dismiss();
+        }
+    });
     (view.win, view.button) = (Some(win), Some(button));
     view
 }

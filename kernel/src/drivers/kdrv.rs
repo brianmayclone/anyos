@@ -460,7 +460,10 @@ pub fn missing_pci_devices() -> Vec<[u8; 8]> {
     let mut bound = hal::bound_pci_devices();
     // Not even a graphics driver that gave up is missing.
     #[cfg(target_arch = "x86_64")]
-    bound.extend(devices.iter().filter(|d| crate::drivers::gpu::picture::module_runs(d).is_some()).cloned());
+    bound.extend(devices.iter().filter(|d| {
+        crate::drivers::gpu::picture::module_runs(d).is_some()
+            || crate::drivers::module::own::serves((d.bus, d.device, d.function))
+    }).cloned());
     missing::records(
         &devices,
         &bound,

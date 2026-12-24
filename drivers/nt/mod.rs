@@ -229,7 +229,11 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     let idle = units.as_ref().is_some_and(|u| u.idle());
     let units = units.map(Remappers::into_owned);
     let devices = hardware_list();
-    let wanted: Vec<_> = devices.iter().filter_map(|p| Some((p, choose(p)?))).collect();
+    let wanted: Vec<_> = devices
+        .iter()
+        .filter_map(|p| Some((p, choose(p)?)))
+        .filter(|(p, package)| !served(p, package))
+        .collect();
     if !idle || (!wanted.is_empty() && !safe_to_start()) {
         let why = match idle {
             true => "left out once after two failed starts",
@@ -260,6 +264,14 @@ fn unregistered(p: &PciDevice) -> bool {
     use crate::drivers::network::{iwl_wifi, rtw89};
     iwl_wifi::uses(p) || rtw89::uses(p)
 }
+/// A built-in driver that works keeps its device unless the user decided
+/// otherwise. One that left the device alone gives way.
+fn served(p: &PciDevice, package: &Package) -> bool {
+    !package.replace && !usb::is(p) && (bound(p) || unregistered(p))
+}
+fn bound(p: &PciDevice) -> bool {
+    hal::bound_pci_devices().iter().any(|b| place(b) == place(p))
+}
 fn launch(package: Package, p: &PciDevice) -> bool {
     if usb::is(p) {
         usb::claim(p);
@@ -267,13 +279,10 @@ fn launch(package: Package, p: &PciDevice) -> bool {
         JOBS.lock().push((package, p.clone()));
         return scheduler::spawn_worker(worker, 60, "nt_driver") != 0;
     }
-    let taken = hal::bound_pci_devices().iter().any(|b| place(b) == place(p));
-    // A built-in driver that works keeps its device unless the user decided
-    // otherwise. One that left the device alone gives way.
-    if (taken || unregistered(p)) && !package.replace {
+    if served(p, &package) {
         return false;
     }
-    if taken {
+    if bound(p) {
         if !take_over(&package, p) {
             report(p, "the built-in driver of this device cannot be replaced".into());
             return false;

@@ -481,6 +481,9 @@ pub fn pci_inventory(devices: &[PciDevice], extended: bool) -> Vec<u8> {
             if let Some(runs) = crate::drivers::gpu::picture::module_runs(dev) {
                 row[3] = if runs { 1 } else { 3 };
                 row[12..25].copy_from_slice(b"Driver module");
+            } else if crate::drivers::module::own::serves((dev.bus, dev.device, dev.function)) {
+                row[3] = 1;
+                row[12..25].copy_from_slice(b"Driver module");
             }
         }
         if extended {

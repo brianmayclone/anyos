@@ -49,6 +49,14 @@ done
 
 version="$(python3 "${PROJECT_DIR}/scripts/version.py")"
 
+LOG=""
+# The next ordinary build in this directory must not contain the tests.
+cleanup() {
+    [ -z "$LOG" ] || rm -f "$LOG"
+    cmake -B "$BUILD_DIR" -DANYOS_KUNIT=OFF "$PROJECT_DIR" >/dev/null || true
+}
+trap cleanup EXIT
+
 echo -e "${BOLD}[run-kunit] configure (ANYOS_KUNIT=ON)…${NC}"
 cmake -B "$BUILD_DIR" -G Ninja \
     -DANYOS_KUNIT=ON \
@@ -63,7 +71,6 @@ IMG="${BUILD_DIR}/anyos-kunit.img"
 [ -f "$IMG" ] || { echo -e "${RED}kunit image not built: $IMG${NC}"; exit 1; }
 
 LOG="$(mktemp /tmp/anyos-kunit-XXXXXX.log)"
-trap 'rm -f "$LOG"' EXIT
 echo -e "${BOLD}[run-kunit] boot headless (UEFI/OVMF, timeout ${TIMEOUT}s)…${NC}"
 
 set +e

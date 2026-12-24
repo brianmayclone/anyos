@@ -198,6 +198,16 @@ fn outcome(name: &str) -> Outcome {
         None => Outcome::Failed("It could not be loaded".into()),
     }
 }
+/// A driver of the owner has set up this device. Not every such driver names
+/// its card for the sleep of the computer. Which of several drivers did it is
+/// not known, so all of them have to run.
+pub(crate) fn serves(at: (u8, u8, u8)) -> bool {
+    services::power::touched_by_own(at)
+        && with(|drivers| {
+            let mut started = drivers.iter().filter(|d| d.started);
+            started.all(|d| !matches!(outcome(&d.entry.name), Outcome::Failed(_)))
+        })
+}
 fn finish(drivers: &mut [Driver], leaving: bool) {
     let mut changed = false;
     for driver in drivers.iter_mut().filter(|d| d.entry.state == State::Trial) {
