@@ -689,6 +689,27 @@ mod layout_regression_tests {
     }
 
     #[test]
+    fn custom_properties_in_a_cycle_have_no_value() {
+        let dom = crate::html::parse("<div><p></p></div>");
+        let node = |tag| dom.nodes.iter().position(|node| matches!(node.node_type, NodeType::Element { tag: t, .. } if t == tag)).unwrap();
+        // Widths as Chrome computes them, 0 for `auto`.
+        for (rules, expected) in [
+            ("p{--a:var(--a,10px);width:var(--a,20px)}", Some(20)),
+            ("p{--a:var(--a,10px);width:var(--a)}", None),
+            ("div{--a:5px} p{--a:var(--a,10px);width:var(--a,20px)}", Some(20)),
+            ("div{--a:var(--a,10px)} p{width:var(--a,20px)}", Some(20)),
+            ("p{--a:var(--b,1px);--b:var(--a,2px);width:var(--a,20px)}", Some(20)),
+            ("p{--a:var(--b,1px);--b:var(--c,2px);--c:var(--b,3px);width:var(--a,20px)}", Some(1)),
+            ("p{--a:var(--b,1px);--b:var(--b);width:calc(var(--a) + var(--a))}", Some(2)),
+            ("div{--a:5px;--b:var(--a,7px)} p{--a:var(--b);width:var(--a,20px)}", Some(5)),
+        ] {
+            let sheet = crate::css::parse_stylesheet(rules);
+            let (styles, _) = resolve_styles(&dom, &[&sheet], 1280, 900, &mut Vec::new());
+            assert_eq!(styles[node(Tag::P)].width, expected, "{rules}");
+        }
+    }
+
+    #[test]
     fn custom_property_chain_resolves_nested_var_inside_calc() {
         let dom = crate::html::parse(r#"<svg id="icon" class="icon"></svg>"#);
         let stylesheet = crate::css::parse_stylesheet(

@@ -1653,7 +1653,7 @@ pub(crate) fn custom_property_value(name: &str, dom: &Dom, node: NodeId, all: &[
     let own = all.get(node).map_or(&[][..], |own| own);
     let (value, owner) = lookup_custom_property(name, own, dom, node, all)
         .filter(|(value, _)| !custom_property_is_wide_keyword(value))?;
-    resolve_nested_vars(value, dom, owner, if owner == node { own } else { &all[owner] }, all).map(|value| String::from(value.trim()))
+    resolve_property_vars(name, value, dom, owner, if owner == node { own } else { &all[owner] }, all).map(|value| String::from(value.trim()))
 }
 
 /// Store a custom property in a node's custom property list.
@@ -1793,7 +1793,7 @@ fn fix_lengths(
     let mut list = own.to_vec();
     for (name, value) in &mut list {
         if relative(name, value) {
-            if let Some(resolved) = resolve_nested_vars(value, dom, node, own, all) {
+            if let Some(resolved) = resolve_property_vars(name, value, dom, node, own, all) {
                 *value = in_pixels(&resolved, font_size);
             }
         }
@@ -1870,61 +1870,113 @@ fn resolve_nested_vars(
     node_cp: &[(String, String)],
     ancestors_cp: &[Variables],
 ) -> Option<String> {
-    // Bound the expansion of cyclic or repeatedly nested references.
-    resolve_nested_vars_inner(&mut 512, 0, value, dom, node_id, node_cp, ancestors_cp)
+    Expansion { budget: 512, cycle: usize::MAX }.run(None, value, dom, node_id, node_cp, ancestors_cp)
 }
 
-fn resolve_nested_vars_inner(
-    budget: &mut usize,
-    depth: usize,
+/// As above for the value of a custom property, which may refer to itself.
+fn resolve_property_vars(
+    name: &str,
     value: &str,
     dom: &Dom,
     node_id: NodeId,
     node_cp: &[(String, String)],
     ancestors_cp: &[Variables],
 ) -> Option<String> {
-    if *budget == 0 || depth > 24 {
-        return None;
-    }
-    *budget -= 1;
-    let mut result = String::with_capacity(value.len());
-    let mut rest = value;
-    while let Some(start) = rest.find("var(") {
-        result.push_str(&rest[..start]);
-        let inner = &rest[start + 4..];
-        let mut open = 1;
-        let end = inner.bytes().position(|byte| {
-            open += match byte { b'(' => 1, b')' => -1, _ => 0 };
-            open == 0
-        }).unwrap_or(inner.len());
-        rest = inner.get(end + 1..).unwrap_or("");
-        let (name, fallback) = match inner[..end].split_once(',') {
-            Some((name, fallback)) => (name.trim(), Some(fallback.trim())),
-            None => (inner[..end].trim(), None),
-        };
-        // `initial` is the value of a variable without any.
-        let known = lookup_custom_property(name, node_cp, dom, node_id, ancestors_cp)
-            .filter(|(value, _)| !custom_property_is_wide_keyword(value));
-        let mut expand = |value: &str, owner: NodeId| {
-            let own = if owner == node_id { node_cp } else { &ancestors_cp[owner] };
-            resolve_nested_vars_inner(budget, depth + 1, value, dom, owner, own, ancestors_cp)
-        };
-        let value = known.and_then(|(value, owner)| expand(value, owner))
-            .or_else(|| fallback.and_then(|value| expand(value, node_id)))?;
-        // Adjacent tokens stay separate.
-        if !value.is_empty() && result.ends_with(|c: char| c.is_ascii_alphanumeric()) {
-            result.push(' ');
-        }
-        result.push_str(&value);
-        if !value.is_empty() && rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '#' || c == '.') {
-            result.push(' ');
-        }
-        if result.len() > 1 << 16 {
+    let open = Open { name, owner: node_id, depth: 0, outer: None };
+    Expansion { budget: 512, cycle: usize::MAX }.run(Some(&open), value, dom, node_id, node_cp, ancestors_cp)
+}
+
+/// A custom property whose value is being expanded.
+struct Open<'a> {
+    name: &'a str,
+    owner: NodeId,
+    depth: usize,
+    outer: Option<&'a Open<'a>>,
+}
+
+struct Expansion {
+    /// Bounds the work for repeatedly nested references.
+    budget: usize,
+    /// Depth of the outermost property found to refer to itself. All those in
+    /// such a cycle have no value, whatever their fallbacks are.
+    /// https://www.w3.org/TR/css-variables-1/#cycles
+    cycle: usize,
+}
+
+impl Expansion {
+
+    fn run(
+        &mut self,
+        within: Option<&Open>,
+        value: &str,
+        dom: &Dom,
+        node_id: NodeId,
+        node_cp: &[(String, String)],
+        ancestors_cp: &[Variables],
+    ) -> Option<String> {
+        let depth = within.map_or(0, |property| property.depth + 1);
+        if self.budget == 0 || depth > 24 {
             return None;
         }
+        self.budget -= 1;
+        let mut result = String::with_capacity(value.len());
+        let mut rest = value;
+        while let Some(start) = rest.find("var(") {
+            result.push_str(&rest[..start]);
+            let inner = &rest[start + 4..];
+            let mut open = 1;
+            let end = inner.bytes().position(|byte| {
+                open += match byte { b'(' => 1, b')' => -1, _ => 0 };
+                open == 0
+            }).unwrap_or(inner.len());
+            rest = inner.get(end + 1..).unwrap_or("");
+            let (name, fallback) = match inner[..end].split_once(',') {
+                Some((name, fallback)) => (name.trim(), Some(fallback.trim())),
+                None => (inner[..end].trim(), None),
+            };
+            // `initial` is the value of a variable without any.
+            let known = lookup_custom_property(name, node_cp, dom, node_id, ancestors_cp)
+                .filter(|(value, _)| !custom_property_is_wide_keyword(value));
+            let mut found = None;
+            if let Some((value, owner)) = known {
+                let mut outer = within;
+                while let Some(property) = outer {
+                    if property.owner == owner && property.name == name {
+                        self.cycle = self.cycle.min(property.depth);
+                        return None;
+                    }
+                    outer = property.outer;
+                }
+                let own = if owner == node_id { node_cp } else { &ancestors_cp[owner] };
+                let inner = Open { name, owner, depth, outer: within };
+                found = self.run(Some(&inner), value, dom, owner, own, ancestors_cp);
+                if self.cycle < depth {
+                    return None;
+                }
+                if self.cycle == depth {
+                    (self.cycle, found) = (usize::MAX, None);
+                }
+            }
+            let value = match (found, fallback) {
+                (Some(value), _) => value,
+                (None, Some(fallback)) => self.run(within, fallback, dom, node_id, node_cp, ancestors_cp)?,
+                (None, None) => return None,
+            };
+            // Adjacent tokens stay separate.
+            if !value.is_empty() && result.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+                result.push(' ');
+            }
+            result.push_str(&value);
+            if !value.is_empty() && rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '#' || c == '.') {
+                result.push(' ');
+            }
+            if result.len() > 1 << 16 {
+                return None;
+            }
+        }
+        result.push_str(rest);
+        Some(result)
     }
-    result.push_str(rest);
-    Some(result)
 }
 
 // ---------------------------------------------------------------------------
