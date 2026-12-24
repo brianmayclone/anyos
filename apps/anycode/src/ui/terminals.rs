@@ -78,7 +78,7 @@ fn terminals() -> &'static mut Terminals {
 
 /// Whether Linux programs of this folder can have a shell of their own.
 fn linux_shell() -> bool {
-    crate::util::path::exists(&format!("{}/bin/bash", workspace::LINUX))
+    crate::logic::linux_base::ready()
 }
 
 impl Terminals {

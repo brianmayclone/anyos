@@ -3,7 +3,7 @@ use alloc::{boxed::Box, format, string::String, vec::Vec};
 use anyos_std::{ipc, process};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
-use super::workloads::{error_text, plan, progress, Failure, Needs, Size, Step};
+use super::workloads::{error_text, plan, progress, Failure, Needs, Size, Step, SETUP};
 
 const LXE: &str = "/System/bin/lxe";
 /// Exit status of lxe when the administrator did not approve.
@@ -18,6 +18,8 @@ pub enum Outcome {
 struct Request {
     commands: Vec<String>,
     install: bool,
+    /// Without the Linux environment there is no list of packages.
+    unknown_size: bool,
 }
 
 // One job at a time. The worker only shares these values with the UI.
@@ -30,6 +32,8 @@ const NETWORK: &[&str] = &["download failed", "failed to download", "Unable to r
 /// Only the UI thread uses this.
 static mut WORKER: Option<process::Thread> = None;
 static INSTALLING: AtomicBool = AtomicBool::new(false);
+/// The Linux environment is being installed, the tools follow.
+static SETTING_UP: AtomicBool = AtomicBool::new(false);
 static BLOCKED: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -53,6 +57,10 @@ pub fn installing() -> bool {
 /// Other Linux programs run and LXE waits until they are closed.
 pub fn blocked() -> bool {
     BLOCKED.load(Ordering::Acquire)
+}
+
+pub fn setting_up() -> bool {
+    SETTING_UP.load(Ordering::Acquire)
 }
 
 pub fn state() -> (Step, u32) {
@@ -85,11 +93,12 @@ pub fn start(needs: &Needs, install: bool) -> bool {
     drop(take(&RESULT));
     CANCEL.store(false, Ordering::Release);
     BLOCKED.store(false, Ordering::Release);
+    SETTING_UP.store(false, Ordering::Release);
     INSTALLING.store(install, Ordering::Release);
     STEP.store(0, Ordering::Release);
     PERCENT.store(0, Ordering::Release);
     let commands = needs.commands(if install { "install" } else { "plan" });
-    let request = Request { commands, install };
+    let request = Request { commands, install, unknown_size: needs.setup };
     REQUEST.store(Box::into_raw(Box::new(request)), Ordering::Release);
     let thread = process::Thread::spawn_with_stack(worker, 256 * 1024, "anycode-tools").ok();
     let ok = thread.is_some();
@@ -121,9 +130,13 @@ fn work(request: &Request) -> Outcome {
     if request.install && !online() {
         return Outcome::Failed(Failure::Network, String::new());
     }
+    if !request.install && request.unknown_size {
+        return Outcome::Planned(None);
+    }
     let mut size = Some(Size::default());
     let count = request.commands.len().max(1) as u32;
     for (index, command) in request.commands.iter().enumerate() {
+        SETTING_UP.store(command == SETUP, Ordering::Release);
         let mut planned = None;
         let mut detail = String::new();
         let code = run(command, |line| {

@@ -6,7 +6,7 @@ use libanyui_client as ui;
 use ui::Widget;
 
 use crate::app;
-use crate::logic::workspace::{LINUX, WINDOWS};
+use crate::logic::{workloads, workspace::{LINUX, WINDOWS}};
 
 const DLG_W: u32 = 528;
 const DLG_H: u32 = 308;
@@ -137,7 +137,7 @@ pub fn show() {
     let template_id = template_combo.id();
     // Keep the suggestions in sync until something else is entered.
     let suggested = Rc::new(RefCell::new((default_name, default_path)));
-    let follow = suggested.clone();
+    let (follow, offered) = (suggested.clone(), suggested.clone());
     name_field.on_text_changed(move |_| {
         let path = &mut follow.borrow_mut().1;
         if read_string(path_id) == *path {
@@ -163,10 +163,21 @@ pub fn show() {
     });
     let error_id = error.id();
     let create = move || {
+        let template = ui::Control::from_id(template_id).get_state();
+        if let Some(tools) = tools_for(template).filter(|_| !crate::logic::linux_base::ready()) {
+            ui::Control::from_id(error_id).set_text(t("Install the tools for this project first."));
+            return super::workloads_dialog::offer(tools);
+        }
         let name = read_string(name_id);
+        // The own folder may only exist since the tools were installed.
+        let suggestion = &mut offered.borrow_mut().1;
+        if read_string(path_id) == *suggestion {
+            *suggestion = default_project_path(&name, template);
+            ui::Control::from_id(path_id).set_text(suggestion);
+        }
         let location = read_string(path_id);
         use crate::logic::{commands, program_project::Language};
-        let created = match ui::Control::from_id(template_id).get_state() {
+        let created = match template {
             DRIVER => commands::create_driver_project_named(name, location),
             KERNEL => commands::create_kernel_project_named(name, location),
             C => commands::create_program_project_named(Language::C, name, location),
@@ -186,8 +197,9 @@ pub fn show() {
             ui::Control::from_id(error_id).set_text(t(&app().status.analysis_status()));
         }
     };
-    btn_create.on_click(move |_| create());
-    name_field.on_submit(move |_| create());
+    let (by_button, by_name) = (create.clone(), create.clone());
+    btn_create.on_click(move |_| by_button());
+    name_field.on_submit(move |_| by_name());
     path_field.on_submit(move |_| create());
     btn_cancel.on_click(move |_| ui::Window::from_id(win_id).destroy());
     win.on_key_down(move |e| {
@@ -196,6 +208,20 @@ pub fn show() {
         }
     });
     name_field.focus();
+}
+
+/// The tools for a template that lives in the Linux environment.
+fn tools_for(template: u32) -> Option<usize> {
+    Some(match template {
+        NODE | WINDOWS_FORM => return None,
+        DRIVER => workloads::DRIVERS,
+        KERNEL => workloads::KERNEL,
+        C | CPP => workloads::C_TOOLS,
+        RUST => workloads::RUST_TOOLS,
+        CSHARP => workloads::DOTNET,
+        C_WINDOW | CPP_WINDOW | RUST_WINDOW => workloads::WINDOWS,
+        _ => workloads::APPS,
+    })
 }
 
 /// Title and explanation for a template.

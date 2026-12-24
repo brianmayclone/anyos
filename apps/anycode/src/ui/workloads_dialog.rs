@@ -32,6 +32,7 @@ struct Row {
 
 struct Dialog {
     window: u32,
+    intro: ui::Label,
     groups: Vec<ui::Expander>,
     rows: Vec<Row>,
     status: ui::Label,
@@ -104,7 +105,7 @@ fn open_with(index: usize) {
     content.set_color(tc.editor_bg);
     win.add(&content);
 
-    let intro = ui::Label::new(t("The tools are installed in the Linux environment of anyOS."));
+    let intro = ui::Label::new("");
     intro.set_position(24, 20);
     intro.set_size(WIDTH - 48, 18);
     intro.set_text_color(tc.text_secondary);
@@ -170,7 +171,7 @@ fn open_with(index: usize) {
         }
     });
 
-    s.dialog = Some(Dialog { window: id, groups, rows, status, progress, cancel, install });
+    s.dialog = Some(Dialog { window: id, intro, groups, rows, status, progress, cancel, install });
     if s.phase != Phase::Install {
         s.chosen.clear();
         s.size = None;
@@ -313,16 +314,26 @@ fn tick() {
     }
 }
 
+fn introduce(d: &Dialog, linux: bool) {
+    d.intro.set_text(t(if linux {
+        "The tools are installed in the Linux environment of anyOS."
+    } else {
+        "The Linux environment of anyOS is still missing. It is installed first."
+    }));
+}
+
 fn show_progress() {
     let (step, percent) = installer::state();
     let text = match step {
         _ if installer::blocked() => t("Please close other Linux programs to continue."),
+        _ if installer::setting_up() => t("Setting up the Linux environment..."),
         Step::Prepare => t("Preparing..."),
         Step::Download => t("Downloading..."),
         Step::Install => t("Installing..."),
     };
     crate::app().status.set_analysis_status(&format!("{text} {percent} %"));
     if let Some(d) = &state().dialog {
+        introduce(d, !installer::setting_up());
         d.status.set_text(text);
         d.progress.set_state(percent);
         d.cancel.set_enabled(installer::can_cancel());
@@ -416,6 +427,9 @@ fn refresh(message: &str) {
         row.state.set_text(if installed { t("Installed") } else { "" });
         row.check.set_state((installed || s.chosen.contains(&index)) as u32);
         row.check.set_enabled(!installed && !installing);
+    }
+    if !installing {
+        introduce(d, crate::logic::linux_base::ready());
     }
     d.status.set_text(message);
     d.progress.set_visible(installing);

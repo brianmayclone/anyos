@@ -190,12 +190,16 @@ impl Workload {
 /// What has to be installed for a choice of workloads.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Needs {
+    /// The Linux environment itself is missing and comes first.
+    pub setup: bool,
     pub packages: Vec<&'static str>,
     pub toolchains: Vec<&'static str>,
 }
 
 pub fn needs(chosen: &[usize]) -> Needs {
-    collect(chosen, present, toolchain)
+    let mut needs = collect(chosen, present, toolchain);
+    needs.setup = !needs.is_empty() && !super::linux_base::ready();
+    needs
 }
 
 fn collect(chosen: &[usize], present: impl Fn(&str) -> bool, toolchain: impl Fn(&str) -> bool) -> Needs {
@@ -222,6 +226,9 @@ impl Needs {
 
     pub fn commands(&self, verb: &str) -> Vec<String> {
         let mut out = Vec::new();
+        if self.setup && verb == "install" {
+            out.push(String::from(SETUP));
+        }
         if !self.packages.is_empty() {
             let yes = if verb == "install" { " -y" } else { "" };
             out.push(format!(
@@ -234,6 +241,8 @@ impl Needs {
         out
     }
 }
+
+pub const SETUP: &str = "lxe --progress setup";
 
 /// Sizes in bytes. None if the package list is not available offline.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -318,6 +327,17 @@ mod tests {
         assert_eq!(all.toolchains, ["rust"]);
         assert!(collect(&[0, 1, 2], |_| true, |_| true).is_empty());
         assert!(collect(&[99], |_| false, |_| false).is_empty());
+    }
+
+    #[test]
+    fn linux_is_set_up_before_the_tools() {
+        let mut needs = collect(&[RUST_TOOLS], |_| false, |_| false);
+        assert!(!needs.commands("install").contains(&String::from(SETUP)));
+        needs.setup = true;
+        let commands = needs.commands("install");
+        assert_eq!(commands[0], SETUP);
+        assert_eq!(commands.len(), 3);
+        assert!(!needs.commands("plan").contains(&String::from(SETUP)));
     }
 
     #[test]

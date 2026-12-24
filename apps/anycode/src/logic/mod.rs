@@ -32,6 +32,7 @@ pub mod intellisense;
 pub mod language;
 pub mod extensions;
 pub mod language_server;
+pub mod linux_base;
 pub mod language_service;
 pub mod live_analysis;
 pub mod lsp;
