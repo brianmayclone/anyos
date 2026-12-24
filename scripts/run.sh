@@ -459,7 +459,7 @@ for arg in "$@"; do
                 QEMU_BIN_ESC=$(printf '%q' "$QEMU_BIN")
                 if ! command -v "$QEMU_BIN" &>/dev/null; then
                     echo "Error: --virgl requires native Linux QEMU (not Windows .exe)"
-                    echo "Install with: sudo apt-get install qemu-system-x86"
+                    echo "Install it with: scripts/setup_toolchain.sh --install"
                     exit 1
                 fi
             fi
@@ -531,13 +531,16 @@ for arg in "$@"; do
                     CPU_FLAGS=""
                     KVM_LABEL=", KVM enabled"
                 elif [ -e /dev/kvm ]; then
-                    echo "Error: /dev/kvm exists but is not accessible."
-                    echo "Fix permissions: sudo usermod -aG kvm $(whoami) && newgrp kvm"
+                    echo "Error: your account may not use hardware virtualization (/dev/kvm)."
+                    echo "  Allow it once:  sudo usermod -aG kvm $(whoami)"
+                    echo "  Then log out and in again. Until then you can start without --kvm, which is slow."
                     exit 1
                 else
-                    echo "Error: /dev/kvm not found. KVM is not available."
-                    echo "Enable with: sudo modprobe kvm && sudo modprobe kvm_intel  (or kvm_amd)"
-                    echo "Install with: sudo apt-get install qemu-kvm"
+                    echo "Error: this computer offers no hardware virtualization (/dev/kvm is missing)."
+                    echo "  Turn on Intel VT-x or AMD-V (SVM) in the firmware setup. Inside a virtual"
+                    echo "  machine, enable nested virtualization. If it is on, load the module:"
+                    echo "  sudo modprobe kvm_intel   or   sudo modprobe kvm_amd"
+                    echo "  You can also start without --kvm, which is slow."
                     exit 1
                 fi
             fi
@@ -1091,7 +1094,7 @@ elif [ "$UEFI_MODE" = true ]; then
             fi
         done
         OVMF_FW="${OVMF_FW:-/usr/share/OVMF/OVMF_CODE.fd}"
-        OVMF_HINT="Install with: sudo apt-get install ovmf"
+        OVMF_HINT="Install it with: scripts/setup_toolchain.sh --install"
     fi
 
     BIOS_FLAGS="-drive if=pflash,format=raw,readonly=on,file=$OVMF_FW"
