@@ -179,19 +179,20 @@ impl Panel<'_> {
     fn title(&self, x: i32, y: i32, text: &str) {
         self.text(x, y, self.p.text, 1, 16, t(text));
     }
-    fn problem(&self, x: i32, y: i32, right: i32, text: &str) {
+    fn problem(&mut self, x: i32, y: i32, right: i32, text: &str) {
         // Up to two lines around the place of a single one
-        let (text, width) = (t(text), (right - x) as u32);
+        let (text, width) = (t(text), (right - x - 20) as u32);
         let fits = |line: &str| self.s.text_width(0, 12, line) <= width;
         let split = text.match_indices(' ').map(|(at, _)| at).take_while(|at| fits(&text[..*at])).last();
         let lines = match split {
             Some(at) if !fits(text) => [&text[..at], &text[at + 1..]],
             _ => [text, ""],
         };
+        self.s.shape(x + 7, y + 7, crate::marks::REACH, self.p.error, crate::marks::failed);
         let y = if lines[1].is_empty() { y } else { y - 7 };
         for (n, line) in lines.into_iter().enumerate() {
             let line = fitted(&self.s, String::from(line), width, 0, 12);
-            self.text(x, y + 15 * n as i32, self.p.error, 0, 12, &line);
+            self.text(x + 20, y + 15 * n as i32, self.p.text, 0, 12, &line);
         }
     }
     fn hint(&self, x: i32, y: i32, text: &str) {

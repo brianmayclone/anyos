@@ -342,7 +342,7 @@ fn main() -> u32 {
     back.set_size(back_width, 28);
     win.add(&back);
     let error = label(&win, "", 0, 0, sw, 24, 14, 1);
-    error.set_text_color(0xFFFFC4BF);
+    error.set_mark(ui::Mark::Error);
 
     unsafe {
         SCREEN = Some(Screen {

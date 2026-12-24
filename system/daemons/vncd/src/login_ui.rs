@@ -35,7 +35,7 @@ const BOX_BG: u32 = 0xFF2C2C2E; // dialog box background
 const BOX_BORDER: u32 = 0xFF3A3A3C; // box border
 const TEXT_WHITE: u32 = 0xFFFFFFFF; // primary text
 const TEXT_GRAY: u32 = 0xFF8E8E93; // label text
-const TEXT_RED: u32 = 0xFFFF453A; // error message
+const ERROR_RED: u32 = 0xFFFF453A; // symbol of an error
 const TEXT_BLUE: u32 = 0xFF0A84FF; // title accent
 const CURSOR_COLOR: u32 = 0xFF0A84FF; // text cursor
 
@@ -217,13 +217,18 @@ pub fn render(fb: &mut [u32], state: &LoginState<'_>) {
     // 6. Error message (if any).
     if !state.error_msg.is_empty() {
         let err_y = pass_label_y + font::GLYPH_H + 20;
-        let err_px = state.error_msg.len() * font::GLYPH_W;
+        // A symbol and then the text in its normal colour
+        let lead = font::GLYPH_W * 3;
+        let err_px = state.error_msg.len() * font::GLYPH_W + lead;
         let err_x = if err_px < BOX_W {
             BOX_X + (BOX_W - err_px) / 2
         } else {
             BOX_X + 8
         };
-        font::draw_str(fb, LOGIN_W, state.error_msg, err_x, err_y, TEXT_RED, BOX_BG);
+        let side = font::GLYPH_H + 4;
+        fill_rect(fb, LOGIN_W, err_x, err_y - 2, side, side, ERROR_RED);
+        font::draw_str(fb, LOGIN_W, b"!", err_x + (side - font::GLYPH_W) / 2, err_y, TEXT_WHITE, ERROR_RED);
+        font::draw_str(fb, LOGIN_W, state.error_msg, err_x + lead, err_y, TEXT_WHITE, BOX_BG);
     }
 
     // 7. Hint text at the bottom of the box.

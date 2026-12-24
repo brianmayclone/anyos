@@ -492,16 +492,17 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
         } else {
             "Pair…"
         });
+        let left = 294 - s.text_width(0, 12, state) as i32;
+        if active && !hovered {
+            let green = if model.light { 0xff34c759 } else { 0xff30d158 };
+            s.shape(left - 13, y, crate::marks::REACH, green, crate::marks::worked);
+        }
         label(
             &s,
-            294 - s.text_width(0, 12, state) as i32,
+            left,
             y,
             if active && !hovered {
-                if model.light {
-                    0xff177046
-                } else {
-                    0xff65d994
-                }
+                c.text
             } else if hovered {
                 c.accent
             } else {

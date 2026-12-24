@@ -12,6 +12,10 @@ use anyos_std::{
     ui::window::{font_measure, font_render_buf},
 };
 
+#[path = "../../../shared/src/marks.rs"]
+#[allow(dead_code)]
+mod marks;
+
 const W: u32 = 456;
 const H: u32 = 326;
 const ICON: u32 = 68;
@@ -358,12 +362,13 @@ impl Dialog {
         };
         panel(p, caret.0, caret.1, 2, 18, 1, focus);
         if self.failed {
+            mark(p, 35, 251);
             text(
                 p,
-                28,
+                48,
                 244,
                 12,
-                if is_light() { 0xffc42626 } else { 0xffff9a87 },
+                fg,
                 tr(
                     "Check the administrator name and password.",
                     "Administratorkonto und Passwort prüfen.",
@@ -399,6 +404,19 @@ fn text(p: &mut [u32], x: i32, y: i32, size: u16, color: u32, label: &str) {
         color,
         label,
     );
+}
+
+/// Cross in a circle for a failed attempt, around a point
+fn mark(p: &mut [u32], cx: i32, cy: i32) {
+    for y in -marks::REACH..=marks::REACH {
+        for x in -marks::REACH..=marks::REACH {
+            let hits = (0..16)
+                .filter(|n| marks::failed(x * 16 + n % 4 * 4 + 2, y * 16 + n / 4 * 4 + 2))
+                .count() as u32;
+            let at = ((cy + y) as u32 * W + (cx + x) as u32) as usize;
+            p[at] = alpha_blend(hits * 255 / 16 << 24 | 0xff453a, p[at]);
+        }
+    }
 }
 
 fn lock(p: &mut [u32], x: i32, y: i32, fg: u32, bg: u32) {
