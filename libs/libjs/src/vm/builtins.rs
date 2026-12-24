@@ -1869,9 +1869,10 @@ fn global_eval(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if vm.frames.last().map(|f| f.chunk.strict).unwrap_or(false) {
         compiler.is_strict = true;
     }
-    let chunk = compiler.compile_eval(&program);
+    let mut chunk = compiler.compile_eval(&program);
+    vm.names.adopt(&mut chunk);
 
-    let result = run_global_chunk(vm, chunk, "eval");
+    let result = run_global_chunk(vm, alloc::rc::Rc::new(chunk), "eval");
     if let Some(error) = vm.last_exception.take() {
         vm.throw_native(error);
         return JsValue::Undefined;
@@ -1889,7 +1890,7 @@ pub fn run_inserted_script(vm: &mut Vm, src: &str) -> Result<(), String> {
 
 /// The same for a script that was compiled ahead.
 pub fn run_prepared_script(vm: &mut Vm, script: crate::prepared::Prepared) -> Result<(), String> {
-    let chunk = script.into_chunk()?;
+    let chunk = vm.prepared_code(script)?;
     let outer = vm.last_exception.take();
     let handler_depth = vm.try_handlers.len();
     run_global_chunk(vm, chunk, "<script>");
@@ -1901,8 +1902,7 @@ pub fn run_prepared_script(vm: &mut Vm, script: crate::prepared::Prepared) -> Re
     }
 }
 
-fn run_global_chunk(vm: &mut Vm, mut chunk: crate::bytecode::Chunk, name: &str) -> JsValue {
-    vm.names.adopt(&mut chunk);
+fn run_global_chunk(vm: &mut Vm, chunk: alloc::rc::Rc<crate::bytecode::Chunk>, name: &str) -> JsValue {
     // Run inline in the current VM. Browser pages also rely on indirect eval
     // (`(0, eval)(...)`) observing the global object as `this`; using the
     // configured `globalThis` here keeps generated bootstraps such as Google's
@@ -1919,7 +1919,7 @@ fn run_global_chunk(vm: &mut Vm, mut chunk: crate::bytecode::Chunk, name: &str) 
         &JsValue::Function(alloc::rc::Rc::new(core::cell::RefCell::new(
             crate::value::JsFunction {
                 name: Some(String::from(name).into()),
-                kind: crate::value::FnKind::Bytecode(alloc::rc::Rc::new(chunk)),
+                kind: crate::value::FnKind::Bytecode(chunk),
                 object_proto: None,
                 this_binding: None,
                 upvalues: Captures::default(),
@@ -2096,29 +2096,23 @@ pub(super) fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<J
 
         // Compile the module source.
         let module_base = module_base_url_for(vm, lookup_key, &source);
-        let mut parser = crate::parser::Parser::for_module(source.as_str(), &module_base);
-        let program = parser.parse_program();
-        if !parser.errors.is_empty() {
-            #[cfg(feature = "host")]
-            if std::env::var_os("LIBJS_DEBUG_MODULES").is_some() {
-                std::eprintln!(
-                    "[libjs-module] parse error {}: {}",
-                    specifier,
-                    parser.errors[0]
-                );
+        let chunk = match vm.shared_code(&source, crate::library::Kind::Module(module_base.clone())) {
+            Ok(chunk) => chunk,
+            Err(message) => {
+                #[cfg(feature = "host")]
+                if std::env::var_os("LIBJS_DEBUG_MODULES").is_some() {
+                    std::eprintln!("[libjs-module] parse error {}: {}", specifier, message);
+                }
+                vm.set_global("__exports__", prev_exports);
+                return Err(vm.make_syntax_error(&message));
             }
-            vm.set_global("__exports__", prev_exports);
-            return Err(vm.make_syntax_error(&parser.errors[0]));
-        }
-        let mut compiler = crate::compiler::Compiler::new();
-        let mut chunk = compiler.compile_module(&program);
-        vm.names.adopt(&mut chunk);
+        };
 
         // Execute the module body.
         let module_fn = JsValue::Function(alloc::rc::Rc::new(core::cell::RefCell::new(
             crate::value::JsFunction {
                 name: Some(alloc::format!("<module:{}>", specifier).into()),
-                kind: crate::value::FnKind::Bytecode(alloc::rc::Rc::new(chunk)),
+                kind: crate::value::FnKind::Bytecode(chunk),
                 object_proto: None,
                 this_binding: None,
                 upvalues: Captures::default(),

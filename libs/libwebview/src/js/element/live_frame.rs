@@ -1,6 +1,6 @@
 //! A same-origin child owns a separate VM, DOM and headless renderer.
 //! Parent objects are handles to nodes. Child JS objects and callbacks never
-//! enter the parent VM. Changes travel back to the compositor as pixels.
+//! enter the parent VM, and texts are copied. Changes travel back to the compositor as pixels.
 use super::super::{push_pending_timer, EventData, HookScope, PendingTimer};
 use super::{get_bridge, iframe_set_attribute_on, make_array};
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
     JsExecutionState, WebView,
 };
 use alloc::{boxed::Box, collections::BTreeMap, string::String};
-use libjs::{vm::native_fn, JsValue, Vm};
+use libjs::{library::detached, vm::native_fn, JsValue, Vm};
 
 pub(in crate::js) mod messages;
 
@@ -680,7 +680,7 @@ impl LiveFrame {
             // Scripts assign variables at any time, e.g. a Promise resolver.
             let get = self.handle(name, child_window_value);
             let mut exports = exports.borrow_mut();
-            exports.properties.insert(name.clone().into(), libjs::value::Property::accessor(Some(get), None));
+            exports.properties.insert(String::from(name.as_str()), libjs::value::Property::accessor(Some(get), None));
             exports.invalidate_shape();
         }
     }
@@ -701,7 +701,7 @@ impl LiveFrame {
             return self.handle(name, call_child_window);
         }
         if is_scalar(&value) {
-            return value;
+            return detached(&value);
         }
         self.node_number(&value).map_or(JsValue::Undefined, |id| self.proxy(parent, id))
     }
@@ -728,7 +728,7 @@ impl LiveFrame {
         let mut params = alloc::vec::Vec::with_capacity(args.len());
         for arg in args {
             if is_scalar(arg) {
-                params.push(arg.clone());
+                params.push(detached(arg));
             } else if let Some(id) = proxy_id(&self.nodes, arg) {
                 let Some(node) = runtime.element_wrappers.get(&(id as i64)) else {
                     return JsValue::Undefined;
@@ -772,7 +772,7 @@ impl LiveFrame {
             return JsValue::Undefined;
         }
         if is_scalar(&result) {
-            return result;
+            return detached(&result);
         }
         result_id.map_or(JsValue::Undefined, |id| self.proxy(parent, id))
     }

@@ -51,6 +51,7 @@ pub mod lexer;
 mod native;
 pub(crate) mod name;
 pub mod parser;
+pub mod library;
 pub mod prepared;
 pub mod regexp;
 pub mod table;
@@ -86,6 +87,20 @@ impl JsEngine {
     /// Evaluate JavaScript source code with a source name used in stack traces.
     pub fn eval_named(&mut self, source: &str, name: Option<&str>) -> JsValue {
         self.execute_source(source, name, true)
+    }
+
+    /// Evaluate a script of a page. Its code may come from the library.
+    pub fn eval_shared(&mut self, source: &str) -> JsValue {
+        if self.vm.library.is_none() || self.vm.debug_hook.is_some() {
+            return self.eval(source);
+        }
+        match self.vm.shared_code(source, library::Kind::Value) {
+            Ok(chunk) => self.vm.execute_shared(chunk),
+            Err(message) => {
+                self.vm.last_exception = Some(self.vm.make_syntax_error(&message));
+                JsValue::Undefined
+            }
+        }
     }
 
     /// Execute JavaScript as a classic script with a source name used in stack traces.

@@ -4568,18 +4568,8 @@ impl Compiler {
 
                 // Compile each literal site to its own frozen array. Repeated
                 // calls must produce the same identity for template caches.
-                use crate::value::{JsValue, Property};
-                let strings = JsValue::new_array(texts.iter().map(|(text, _)| JsValue::string(text.clone())).collect());
-                let raw = JsValue::new_array(texts.iter().map(|(_, raw)| JsValue::string(raw.clone())).collect());
-                crate::vm::native_object::freeze_value(Some(&raw));
-                if let JsValue::Array(a) = &strings {
-                    let mut prop = Property::hidden(raw);
-                    prop.writable = false;
-                    prop.configurable = false;
-                    a.borrow_mut().properties.insert("raw".into(), prop);
-                }
-                crate::vm::native_object::freeze_value(Some(&strings));
-                let site = self.add_const(Constant::Template(strings));
+                let texts = texts.iter().map(|(text, raw)| (text.clone().into(), raw.clone().into())).collect();
+                let site = self.add_const(Constant::Template(Rc::new(texts)));
                 self.emit(Op::LoadConst(site));
 
                 // Compile each expression as additional arguments

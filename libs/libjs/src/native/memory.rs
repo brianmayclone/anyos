@@ -144,7 +144,12 @@ impl Arena {
             if self.missed <= patience {
                 return Some(false);
             }
-            self.publish();
+            // Code of an earlier page waits in a block of that page.
+            if self.block.as_ref().is_some_and(|block| Rc::ptr_eq(block, &code.block)) {
+                self.publish();
+            } else {
+                code.block.publish();
+            }
         }
         let ready = code.offset < code.block.executable.get();
         ready.then_some(true)

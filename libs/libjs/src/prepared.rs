@@ -25,8 +25,12 @@ pub(crate) fn is_kept(text: &str) -> bool {
     (MIN_KEPT..=MAX_KEPT).contains(&text.len())
 }
 
-/// A compiled classic script, or its first syntax error.
-pub struct Prepared(Result<Chunk, String>);
+/// A classic script, compiled or ready to be compiled.
+pub struct Prepared {
+    text: Rc<str>,
+    /// The code or the first syntax error.
+    done: Option<Result<Chunk, String>>,
+}
 
 // SAFETY: Compiling shares nothing with other threads, and nobody else holds a
 // part of the result: `Chunk::separate` makes a copy without common parts.
@@ -44,10 +48,10 @@ impl Prepared {
             return Self::compile(text, result);
         }
         if let Some(kept) = KEPT.with(|kept| kept.find(text, result)).flatten() {
-            return Self(Ok(kept));
+            return kept;
         }
         let prepared = Self::compile(text, result);
-        if let Ok(chunk) = &prepared.0 {
+        if let Some(Ok(chunk)) = &prepared.done {
             let source = text.into();
             if let Some(chunk) = chunk.separate(&source) {
                 KEPT.with(|kept| kept.add(Entry { chunk, source, result }));
@@ -56,19 +60,32 @@ impl Prepared {
         prepared
     }
 
+    /// Leave the work to the engine, which may know the script already.
+    pub fn later(text: &str) -> Self {
+        Self { text: text.into(), done: None }
+    }
+
     /// Without a look at what is kept.
     pub(crate) fn compile(text: &str, result: bool) -> Self {
         let mut parser = crate::parser::Parser::from_source(text);
         let program = parser.parse_program();
-        Self(match parser.errors.first() {
+        let done = match parser.errors.first() {
             Some(message) => Err(message.clone()),
             None if result => Ok(crate::compiler::Compiler::new().compile_eval(&program)),
             None => Ok(crate::compiler::Compiler::new().compile(&program)),
-        })
+        };
+        Self { text: parser.source().unwrap_or_else(|| text.into()), done: Some(done) }
+    }
+
+    pub(crate) fn text(&self) -> &Rc<str> {
+        &self.text
     }
 
     pub(crate) fn into_chunk(self) -> Result<Chunk, String> {
-        self.0
+        match self.done {
+            Some(done) => done,
+            None => Self::new(&self.text).done.unwrap_or_else(|| Err(String::new())),
+        }
     }
 }
 
@@ -84,14 +101,15 @@ struct Kept {
 }
 
 impl Kept {
-    fn find(&mut self, text: &str, result: bool) -> Option<Chunk> {
+    fn find(&mut self, text: &str, result: bool) -> Option<Prepared> {
         let at = self.entries.iter().position(|entry| {
             entry.result == result && entry.source.len() == text.len() && *entry.source == *text
         })?;
         let entry = self.entries.remove(at);
-        let copy = entry.chunk.separate(&text.into());
+        let text: Rc<str> = text.into();
+        let copy = entry.chunk.separate(&text);
         self.entries.push(entry);
-        copy
+        Some(Prepared { text, done: Some(Ok(copy?)) })
     }
 
     fn add(&mut self, entry: Entry) {
@@ -102,24 +120,30 @@ impl Kept {
     }
 }
 
-struct Shared {
+/// What all threads of the program may use.
+pub(crate) struct Shared<S> {
     busy: AtomicBool,
-    kept: UnsafeCell<Kept>,
+    value: UnsafeCell<S>,
 }
 
-// SAFETY: `with` lets one thread in at a time.
-unsafe impl Sync for Shared {}
+// SAFETY: `with` lets one thread in at a time. Users only store what nobody
+// else holds a part of.
+unsafe impl<S> Sync for Shared<S> {}
 
-static KEPT: Shared = Shared { busy: AtomicBool::new(false), kept: UnsafeCell::new(Kept { entries: Vec::new() }) };
+static KEPT: Shared<Kept> = Shared::new(Kept { entries: Vec::new() });
 
-impl Shared {
+impl<S> Shared<S> {
+    pub const fn new(value: S) -> Self {
+        Self { busy: AtomicBool::new(false), value: UnsafeCell::new(value) }
+    }
+
     /// Nobody waits: compiling again is as good as an answer.
-    fn with<T>(&self, action: impl FnOnce(&mut Kept) -> T) -> Option<T> {
+    pub fn with<T>(&self, action: impl FnOnce(&mut S) -> T) -> Option<T> {
         if self.busy.swap(true, Ordering::Acquire) {
             return None;
         }
         // SAFETY: `busy` was not set, so no other thread is in here.
-        let result = action(unsafe { &mut *self.kept.get() });
+        let result = action(unsafe { &mut *self.value.get() });
         self.busy.store(false, Ordering::Release);
         Some(result)
     }
@@ -136,7 +160,7 @@ impl Chunk {
                 Constant::String(text) => Constant::String(JsStr::new(text.as_str().into())),
                 Constant::Function(function) => Constant::Function(Rc::new(function.separate(source)?)),
                 Constant::BigInt(digits) => Constant::BigInt(digits.clone()),
-                Constant::Template(_) => return None,
+                Constant::Template(texts) => Constant::Template(Rc::new(texts.as_ref().clone())),
             });
         }
         let mut declared_globals = crate::table::Table::new();

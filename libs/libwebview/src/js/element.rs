@@ -5721,7 +5721,7 @@ fn prepare_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         super::webapi::modules::start(vm, script, &address, Some(text));
         return;
     }
-    execute_classic_script(vm, script, Prepared::new(&text));
+    execute_classic_script(vm, script, Prepared::later(&text));
 }
 
 fn execute_classic_script(vm: &mut Vm, script: &JsValue, source: Prepared) {
@@ -5805,7 +5805,7 @@ pub(super) fn complete_external_script(vm: &mut Vm, script: JsValue, reply: Opti
         ((200..300).contains(&response.status)
             && runs_as_script(&response.headers)
             && super::webapi::integrity_matches(&integrity, &response.body, kind != "opaque"))
-            .then(|| reply.script.unwrap_or_else(|| Prepared::new(&String::from_utf8_lossy(&response.body))))
+            .then(|| reply.script.unwrap_or_else(|| Prepared::later(&String::from_utf8_lossy(&response.body))))
     });
     let event = if let Some(source) = source {
         execute_classic_script(vm, &script, source);

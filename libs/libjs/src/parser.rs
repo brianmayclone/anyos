@@ -165,6 +165,10 @@ impl Parser {
         parser
     }
 
+    pub(crate) fn source(&self) -> Option<alloc::rc::Rc<str>> {
+        self.source.clone()
+    }
+
     /// Parse a module. An unknown address stands for the document's.
     pub fn for_module(source: &str, url: &str) -> Self {
         let mut parser = Self::from_source(source);
@@ -555,6 +559,10 @@ impl Parser {
             TokenKind::Debugger => {
                 self.pos += 1;
                 String::from("debugger")
+            }
+            TokenKind::Undefined => {
+                self.pos += 1;
+                String::from("undefined")
             }
             _ => {
                 self.pos += 1;
@@ -982,7 +990,13 @@ impl Parser {
         match self.peek() {
             TokenKind::LBracket => self.parse_array_pattern(),
             TokenKind::LBrace => self.parse_object_pattern(),
-            _ => Pattern::Ident(self.ident_str()),
+            _ => {
+                let name = self.ident_str();
+                if name == "_error_" {
+                    self.syntax_error("Expected the name of a variable");
+                }
+                Pattern::Ident(name)
+            }
         }
     }
 

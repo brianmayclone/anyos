@@ -1779,6 +1779,8 @@ pub struct JsRuntime {
     owns_realm: bool,
     native_api_initialized: bool,
     native_api_url: String,
+    /// Has to be dropped after everything that belongs to the engine.
+    shelf: libjs::library::Shelf,
 }
 
 /// WHATWG MIME Sniffing §4.6 JavaScript MIME type essence match.
@@ -2287,6 +2289,7 @@ impl JsRuntime {
             owns_realm: false,
             native_api_initialized: false,
             native_api_url: String::new(),
+            shelf: Default::default(),
         }
     }
 
@@ -2685,6 +2688,8 @@ impl JsRuntime {
             "[js] setup mutation interception done: mutation_target=true virtual_nodes_target=true"
         );
 
+        self.shelf.open(self.engine.vm(), &extract_origin(url));
+
         // Execute each script (with limits to keep UI responsive).
         let nodes = Self::script_nodes(dom);
         let script_count = scripts.len().min(limits.max_scripts);
@@ -2767,7 +2772,7 @@ impl JsRuntime {
             doc.set_property(String::from("currentScript"), current);
             let result = match (hook.take(), slot) {
                 (Some(callback), Some(index)) => self.engine.eval_debug(script, index as u32, callback),
-                _ => self.engine.eval(script),
+                _ => self.engine.eval_shared(script),
             };
             doc.set_property(String::from("currentScript"), JsValue::Null);
             let finish = self.engine.vm().get_property_with_proto(&doc, "__endWrite");

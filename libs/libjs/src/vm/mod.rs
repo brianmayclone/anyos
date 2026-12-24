@@ -83,6 +83,7 @@ pub mod profile;
 pub mod iter;
 pub(crate) mod iterators;
 mod dense;
+mod templates;
 pub mod native_array;
 mod native_bigint;
 pub mod native_console;
@@ -282,6 +283,9 @@ pub struct Vm {
     /// Reuse storage across nested calls, never live cells or JS references.
     spare_locals: Vec<Vec<LocalSlot>>,
     pub(crate) names: crate::bytecode::SharedNames,
+    /// Compiled scripts of this page and of earlier ones.
+    pub(crate) library: Option<crate::library::Handle>,
+    templates: templates::Templates,
     /// Room for machine code, and the runs of a function before it gets some.
     #[cfg(target_arch = "x86_64")]
     native_code: crate::native::Arena,
@@ -482,6 +486,8 @@ impl Vm {
             spare_locals: Vec::new(),
             left_code: None,
             names: Default::default(),
+            library: None,
+            templates: Default::default(),
             #[cfg(target_arch = "x86_64")]
             native_code: Default::default(),
             #[cfg(all(target_arch = "x86_64", not(feature = "host")))]
@@ -1011,11 +1017,15 @@ impl Vm {
 
     pub fn execute(&mut self, mut chunk: Chunk) -> JsValue {
         self.names.adopt(&mut chunk);
+        self.execute_shared(Rc::new(chunk))
+    }
+
+    /// Run a script whose names are known to the engine.
+    pub(crate) fn execute_shared(&mut self, chunk: Rc<Chunk>) -> JsValue {
         self.steps = 0;
         self.next_check = STEP_CHECK_INTERVAL;
         self.last_exception = None;
         self.pending_exception = None;
-        let chunk = Rc::new(chunk);
         let locals = Self::make_locals(&chunk);
         let global_this = self.global_this_value();
         let frame = CallFrame {
@@ -4831,7 +4841,7 @@ impl Vm {
     pub fn load_constant(&self, frame_idx: usize, idx: u16) -> JsValue {
         match &self.frames[frame_idx].chunk.constants[idx as usize] {
             Constant::Number(n) => JsValue::Number(*n),
-            Constant::Template(object) => object.clone(),
+            Constant::Template(texts) => self.templates.object(texts),
             Constant::String(s) => JsValue::String(s.clone()),
             Constant::BigInt(s) => {
                 JsValue::BigInt(native_bigint::parse(s).unwrap_or_else(JsBigInt::zero).into())

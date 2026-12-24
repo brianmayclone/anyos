@@ -647,6 +647,9 @@ impl Chunk {
     }
 }
 
+/// Text of each part, first with its escapes resolved and then as written.
+pub type TemplateTexts = Vec<(String, String)>;
+
 /// Constant pool entry.
 #[derive(Debug, Clone)]
 pub enum Constant {
@@ -654,8 +657,8 @@ pub enum Constant {
     String(crate::text::JsStr),
     /// A nested function prototype.
     Function(Rc<Chunk>),
-    /// Frozen strings object, unique to this tagged-template call site.
-    Template(crate::value::JsValue),
+    /// Texts of one tagged template. Each engine makes its own frozen object.
+    Template(Rc<TemplateTexts>),
     /// BigInt literal (decimal string representation).
     BigInt(String),
 }
