@@ -74,6 +74,14 @@ void mainCRTStartup(void) {
     NEED(other == ds && M(ds, 2)(ds) == 1);
     // DSDEVID_DefaultPlayback
     static const U standard[] = {0xdef00000, 0x47ed9c6d, 0xda4df1aa, 0x035c2b8f};
+    U(__stdcall *resolve)(const U *, U *) = GetProcAddress(dll, "GetDeviceID");
+    U found[4] = {0}, unknown[4] = {0};
+    NEED(resolve && resolve(0, found) == 0x80070057 && resolve(standard, 0) == 0x80070057);
+    NEED(resolve(nobody, unknown) == 0x88780078 && !unknown[0]);
+    OK(resolve(standard, found));
+    NEED(found[0] && found[0] != standard[0]);
+    OK(create(found, &other, 0));
+    NEED(M(other, 2)(other) == 0);
     OK(create(standard, &other, 0));
     NEED(M(other, 2)(other) == 0);
     U caps[24] = {96};

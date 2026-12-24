@@ -405,6 +405,7 @@ fn link(
                     6 => exports.get("DirectSoundCaptureCreate"),
                     7 => exports.get("DirectSoundCaptureEnumerateA"),
                     8 => exports.get("DirectSoundCaptureEnumerateW"),
+                    9 => exports.get("GetDeviceID"),
                     11 => exports.get("DirectSoundCreate8"),
                     12 => exports.get("DirectSoundCaptureCreate8"),
                     _ => None,

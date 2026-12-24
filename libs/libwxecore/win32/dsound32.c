@@ -991,6 +991,14 @@ u32 WIN(DirectSoundCaptureCreate, 12) DirectSoundCaptureCreate(const u32 *guid, 
 u32 WIN(DirectSoundCaptureCreate8, 12) DirectSoundCaptureCreate8(const u32 *guid, void **out, void *outer) {
     return DirectSoundCaptureCreate(guid, out, outer);
 }
+// Turns one of the DSDEVID_Default identifiers into that of a device. The
+// native mixer plays for both roles, and there is no recording device.
+u32 WIN(GetDeviceID, 8) GetDeviceID(const u32 *from, u32 *to) {
+    if (!from || !to) return BAD;
+    if (!playback_device(from) || same(from, (const u32[4]){0}) || !available()) return NO_DRIVER;
+    __builtin_memcpy(to, speaker, sizeof speaker);
+    return 0;
+}
 typedef int(CALL *EnumDevice)(const u32 *, const void *, const void *, void *);
 static u32 enumerate(EnumDevice callback, void *context, int wide) {
     static const char text[2][24] = {"Primary Sound Driver", "anyOS Audio"};
