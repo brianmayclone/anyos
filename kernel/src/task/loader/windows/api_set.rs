@@ -19,6 +19,7 @@ const HOSTS: &[(&str, &str)] = &[
     ("mm-time", "winmm.dll"),
     ("ntuser", "user32.dll"),
     ("power", "powrprof.dll"),
+    ("ro-typeresolution", "wintypes.dll"),
     ("security", "advapi32.dll"),
     ("service", "advapi32.dll"),
     ("shcore", "shcore.dll"),

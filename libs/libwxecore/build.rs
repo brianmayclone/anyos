@@ -13,6 +13,7 @@ mod win32;
 mod schannel_build;
 mod keyboard_tables;
 mod msix_catalog;
+mod winmd;
 mod root_certificates;
 #[path = "../libhttps/anchors.rs"]
 mod anchors;
@@ -164,6 +165,7 @@ fn main() {
 fn build_graphics() {
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     msix_catalog::generate(&dir);
+    winmd::generate(&dir);
     println!("cargo:rerun-if-changed=msix_catalog.rs");
     println!("cargo:rerun-if-changed=win32/desktop_package.h");
     println!("cargo:rerun-if-changed=win32/property_value.h");
@@ -451,6 +453,7 @@ fn build_graphics() {
         "typeinfo",
         "apartment",
         "winrt",
+        "ro_metadata",
         "packages",
         "format",
         "com",
@@ -496,7 +499,7 @@ fn build_graphics() {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "setup_inf" | "calendar" | "version"
-            | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "winrt_iid" | "packages" | "format"
+            | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "ro_metadata" | "winrt_iid" | "packages" | "format"
             | "departing" | "decimal64"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl"

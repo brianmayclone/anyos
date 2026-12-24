@@ -45,3 +45,27 @@ static u32 __stdcall network_sort(Object *o, void *pairs, u32 options, void **ou
     (void)pairs; (void)options;
     return unavailable(o, out);
 }
+// As in INetworkCostManager: a wired adapter without a tariff. The type is
+// unknown while the network is down.
+static u32 __stdcall network_cost(PreferredNetwork *p, void **out) {
+    (void)p;
+    if (!out) return POINTER;
+    *out = NULL;
+    return make(CONNECTION_COST, NULL, NULL, out);
+}
+static u32 __stdcall cost_type(Object *o, u32 *out) {
+    (void)o;
+    if (!out) return POINTER;
+    *out = 0;
+    u16 name[17] = {0};
+    u32 state[4], err = wxe_network_state(state, name);
+    if (err) return 0x80070000u | err;
+    *out = state[2] && state[0] ? 1 : 0; // Unrestricted, Unknown
+    return 0;
+}
+static u32 __stdcall cost_flag(Object *o, u8 *out) {
+    (void)o;
+    if (!out) return POINTER;
+    *out = 0;
+    return 0;
+}

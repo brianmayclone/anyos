@@ -157,10 +157,10 @@ void mainCRTStartup(void) {
     Blob dn = {n, buffer};
     CHECK(CertNameToStrW(1, &dn, 3, text, 256) == 27 && same(text, L"O=\"A, \"\"B\"\"\", OU=x + CN=yy", 54));
     U bytes = sizeof text;
-    CHECK(CryptFormatObject(1, 0, 0, NULL, (const char *)7, name, sizeof name, text, &bytes) && bytes == 26 && same(text, L"C=US, CN=\x00e4" L"b", 26));
+    CHECK(CryptFormatObject(1, 0, 0, NULL, (const char *)7, name, sizeof name, text, &bytes) && bytes == 24 && same(text, L"C=US, CN=\x00e4" L"b", 24));
     bytes = sizeof text;
-    CHECK(CryptFormatObject(1, 0, 1, NULL, (const char *)7, name, sizeof name, text, &bytes) && bytes == 30 && same(text, L"C=US\r\nCN=\x00e4" L"b\r\n", 30));
-    CHECK(!CryptFormatObject(1, 0, 0, NULL, (const char *)7, name, sizeof name, text, (bytes = 4, &bytes)) && GetLastError() == 234 && bytes == 26);
+    CHECK(CryptFormatObject(1, 0, 1, NULL, (const char *)7, name, sizeof name, text, &bytes) && bytes == 28 && same(text, L"C=US\r\nCN=\x00e4" L"b\r\n", 28));
+    CHECK(!CryptFormatObject(1, 0, 0, NULL, (const char *)7, name, sizeof name, text, (bytes = 4, &bytes)) && GetLastError() == 234 && bytes == 24);
     bytes = sizeof text;
     CHECK(CryptFormatObject(1, 0, 0, NULL, "1.2.3", id, sizeof id, text, &bytes) && bytes == 24 && same(text, L"04 02 ab cd", 24));
     n = sizeof buffer;

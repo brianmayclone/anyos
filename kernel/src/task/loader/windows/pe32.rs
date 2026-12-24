@@ -146,6 +146,7 @@ fn system(dll: &str) -> bool {
             | "oleaut32.dll"
             | "oleacc.dll"
             | "combase.dll"
+            | "wintypes.dll"
             | "bcrypt.dll"
             | "ncrypt.dll"
             | "bcryptprimitives.dll"

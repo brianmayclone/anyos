@@ -418,6 +418,7 @@ static __declspec(noinline) int test_winrt(void) {
         typedef unsigned (*Listen)(void *, void *, int64_t *);
         typedef unsigned (*Cancel)(void *, int64_t);
         typedef unsigned (*Level)(void *, unsigned *);
+        typedef unsigned (*Flag)(void *, unsigned char *);
         void *profile, *name;
         int64_t token;
         if (RoGetActivationFactory(&net, network_id, &factory) ||
@@ -426,8 +427,17 @@ static __declspec(noinline) int test_winrt(void) {
         if (profile) {
             unsigned level;
             if ((*(Property **)profile)[6](profile, &name) || !WindowsGetStringLen(name) ||
-                WindowsDeleteString(name) || (*(Level **)profile)[7](profile, &level) || level > 3 ||
-                (*(Release **)profile)[2](profile)) return 3331;
+                WindowsDeleteString(name) || (*(Level **)profile)[7](profile, &level) || level > 3)
+                return 3331;
+            void *cost;
+            unsigned kind = 9;
+            unsigned char limits[] = {1, 1, 1, 42};
+            if ((*(Property **)profile)[9](profile, NULL) != 0x80004003 ||
+                (*(Property **)profile)[9](profile, &cost) || (*(Level **)cost)[6](cost, &kind) ||
+                kind != (level ? 1u : 0u) || (*(Flag **)cost)[7](cost, limits) ||
+                (*(Flag **)cost)[8](cost, limits + 1) || (*(Flag **)cost)[9](cost, limits + 2) ||
+                limits[0] || limits[1] || limits[2] || limits[3] != 42 ||
+                (*(Release **)cost)[2](cost) || (*(Release **)profile)[2](profile)) return 3334;
         }
         if ((*(Listen **)factory)[12](factory, &handler, &token) || !token || handler.refs != 2)
             return 3332;

@@ -44,6 +44,7 @@ osppc.dll
 userenv.dll
 api-ms-win-core-path-l1-1-0.dll
 combase.dll
+wintypes.dll
 api-ms-win-core-winrt-l1-1-0.dll
 api-ms-win-core-winrt-error-l1-1-0.dll
 api-ms-win-core-winrt-string-l1-1-0.dll
@@ -271,6 +272,7 @@ api-ms-win-core-winrt-l1-1-0.dll!RoInitialize=forward:wxegdi.dll!RoInitialize
 api-ms-win-core-winrt-l1-1-0.dll!RoUninitialize=forward:wxegdi.dll!RoUninitialize
 api-ms-win-core-winrt-l1-1-0.dll!RoGetActivationFactory=forward:wxegdi.dll!RoGetActivationFactory
 api-ms-win-core-winrt-l1-1-0.dll!RoActivateInstance=forward:wxegdi.dll!RoActivateInstance
+wintypes.dll!RoResolveNamespace=forward:wxegdi.dll!RoResolveNamespace
 combase.dll!CoIncrementMTAUsage=forward:ole32.dll!CoIncrementMTAUsage
 combase.dll!CoDecrementMTAUsage=forward:ole32.dll!CoDecrementMTAUsage
 combase.dll!RoInitialize=forward:wxegdi.dll!RoInitialize
@@ -5163,6 +5165,7 @@ const BASE_DLLS: &[&str] = &[
     "oleaut32.dll",
     "atl.dll",
     "combase.dll",
+    "wintypes.dll",
     "api-ms-win-core-winrt-l1-1-0.dll",
     "api-ms-win-core-winrt-error-l1-1-0.dll",
     "api-ms-win-core-heap-obsolete-l1-1-0.dll",
@@ -5295,6 +5298,11 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
             return false;
         }
     }
+    for path in METADATA_PATHS {
+        if !fs::read_to_vec(&join(&config.drive_c, path)).is_ok_and(|bytes| bytes.as_slice() == METADATA) {
+            return false;
+        }
+    }
     for path in DISM_PATHS {
         if !fs::read_to_vec(&join(&config.drive_c, path))
             .is_ok_and(|bytes| bytes.as_slice() == DISM) {
@@ -5395,6 +5403,8 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
         join(&config.drive_c, "Users/Public/Documents"),
         join(&config.drive_c, "Users/Default/Desktop"),
         join(&config.drive_c, "Users/Default/Documents"),
+        join(&config.drive_c, "Windows/System32/WinMetadata"),
+        join(&config.drive_c, "Windows/SysWOW64/WinMetadata"),
         join(&config.drive_c, "Windows/System32/drivers"),
         join(&config.drive_c, "Windows/System32/drivers/etc"),
         join(&config.drive_c, "Windows/WXERegistry"),
@@ -5501,6 +5511,12 @@ const PROGRAMS: [(&str, &[u8]); 4] = [
     ("Windows/System32/msiexec.exe", include_bytes!(concat!(env!("OUT_DIR"), "/msiexec64.exe"))),
     ("Windows/SysWOW64/msiexec.exe", include_bytes!(concat!(env!("OUT_DIR"), "/msiexec32.exe"))),
 ];
+/// Type descriptions of the Windows Runtime classes that WXE has.
+const METADATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/Windows.Networking.winmd"));
+const METADATA_PATHS: [&str; 2] = [
+    "Windows/System32/WinMetadata/Windows.Networking.winmd",
+    "Windows/SysWOW64/WinMetadata/Windows.Networking.winmd",
+];
 const DISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dism.exe"));
 /// 32-bit setups find the same program through their own system directory.
 const DISM_PATHS: [&str; 2] = ["Windows/System32/dism.exe", "Windows/SysWOW64/dism.exe"];
@@ -5581,6 +5597,9 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     ok &= fs::write_bytes(&join(&config.system32(), "schtasks.exe"), SCHTASKS).is_ok();
     for (path, image) in MSCOREE.into_iter().chain(PROGRAMS) {
         ok &= fs::write_bytes(&join(&config.drive_c, path), image).is_ok();
+    }
+    for path in METADATA_PATHS {
+        ok &= fs::write_bytes(&join(&config.drive_c, path), METADATA).is_ok();
     }
     for path in DISM_PATHS {
         ok &= fs::write_bytes(&join(&config.drive_c, path), DISM).is_ok();
