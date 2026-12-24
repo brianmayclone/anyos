@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Starts an installed macOS application and follows a list of steps:
-  wait SECONDS | expect REGEX | click X Y | right X Y | double X Y | move X Y | drag X Y X Y | key NAME...
+  wait SECONDS | until FILE SECONDS (it exists on this computer) | expect REGEX | click X Y | right X Y | double X Y | move X Y | drag X Y X Y | key NAME...
   type TEXT | text TEXT (without return) | shot NAME
   allow NAME (the recording for which anyOS asks, with --microphone)
 Coordinates are pixels of the 1024x768 screen.
@@ -71,6 +71,13 @@ with boot(args, disk, fresh=True, qmp=q, cpus=args.cpus, online=args.online, sta
             what, rest = step[0], step[1:]
             if what == "wait":
                 time.sleep(float(rest[0]))
+            elif what == "until":
+                end = time.monotonic() + float(rest[1])
+                while not os.path.exists(rest[0]):
+                    if time.monotonic() > end:
+                        guest.screenshot("late")
+                        raise SystemExit(f"too late: {line}")
+                    time.sleep(.5)
             elif what == "expect":
                 guest.wait(rest[0].encode(), float(rest[1]) if len(rest) > 1 else 20)
             elif what in ("click", "double", "move", "right"):
