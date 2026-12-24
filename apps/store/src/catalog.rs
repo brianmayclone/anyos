@@ -176,6 +176,8 @@ impl Entry {
             "libreoffice" => Some(String::from(
                 "lxe apt remove -y libreoffice-core libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-style-colibre",
             )),
+            // As above, for its Python add-ons.
+            "blender" => Some(String::from("lxe apt remove -y blender python3-numpy")),
             "teams-web" => None,
             _ => {
                 self.command()?;

@@ -100,6 +100,7 @@ fn remove_what_was_installed() {
         assert_eq!(find(id).unwrap(), format!("lxe desktop-remove {id}"));
     }
     assert_eq!(find("gimp").unwrap(), "lxe apt remove -y gimp");
+    assert_eq!(find("blender").unwrap(), "lxe apt remove -y blender python3-numpy");
     let suite = find("libreoffice").unwrap();
     assert!(suite.starts_with("lxe apt remove -y libreoffice-core ") && suite.len() < 240);
     for id in ["teams-web", "google-chrome-stable", "geekbench", "mosaic"] {
