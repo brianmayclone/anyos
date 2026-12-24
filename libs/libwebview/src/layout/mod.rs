@@ -1166,15 +1166,15 @@ fn natural_drawing(dom: &Dom, node_id: NodeId, style: &ComputedStyle) -> replace
 /// Outer width a drawing without a size of its own starts with as a flex or
 /// grid item. `cross` is the height it is stretched to.
 pub(super) fn filling_width(
-    dom: &Dom, node_id: NodeId, style: &ComputedStyle, available: i32, cross: Option<i32>,
+    dom: &Dom, node_id: NodeId, images: &ImageCache, style: &ComputedStyle, available: i32, cross: Option<i32>,
 ) -> Option<i32> {
-    if dom.tag(node_id) != Some(Tag::Svg)
+    if !matches!(dom.tag(node_id), Some(Tag::Svg | Tag::Img))
         || style.width.is_some() || style.width_pct.is_some() || style.width_calc.is_some()
         || style.height.is_some() || style.height_calc.is_some()
     {
         return None;
     }
-    let natural = natural_drawing(dom, node_id, style);
+    let natural = natural_size(dom, node_id, images, style.content_url.as_deref(), style);
     let (w, h) = natural.ratio.filter(|_| natural.fills)?;
     let width = match cross {
         Some(cross) => {
@@ -1185,6 +1185,17 @@ pub(super) fn filling_width(
         None => available - style.margin_left - style.margin_right,
     };
     Some(width.max(0))
+}
+
+/// Outer width without margins of a floating or positioned picture that has a
+/// ratio but no size. It fills the space instead of shrinking to nothing.
+fn filled_width(dom: &Dom, node_id: NodeId, images: &ImageCache, style: &ComputedStyle, available: i32) -> Option<i32> {
+    filling_width(dom, node_id, images, style, available, None)?;
+    let natural = natural_size(dom, node_id, images, style.content_url.as_deref(), style);
+    let across = inline_edges(style);
+    let down = style.padding_top + style.padding_bottom + style.border_top.width + style.border_bottom.width;
+    let around = replaced::Surroundings { width: Some(available), height: 0, edges: (across, down) };
+    Some(replaced::used_size(style, natural, around).0.saturating_add(across))
 }
 
 /// Size and ratio a replaced element brings along. The attributes of an
@@ -1213,6 +1224,13 @@ pub(super) fn natural_size(
             ratio: Some(ratio).filter(|_| tag != Some(Tag::Iframe)),
             fills: false,
         };
+    }
+    // A file with a view box alone has a ratio but no size.
+    let source = replacement.or_else(|| dom.image_source(node_id).map(|src| src.url));
+    if let Some(image) = source.and_then(|src| images.peek(src)).filter(|image| image.ratio_only) {
+        let (w, h) = (image.width as i32, image.height as i32);
+        let size = (300, (300 * h as i64 / w.max(1) as i64) as i32);
+        return replaced::Natural { size, ratio: Some((w, h)), fills: true };
     }
     let natural = match replacement {
         Some(src) => images.peek(src).map(|image| (image.width as i32, image.height as i32)),
@@ -3746,7 +3764,7 @@ fn min_content_width(
     let replaced = matches!(dom.tag(node_id), Some(Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe))
         || dom.has_tag_name(node_id, "a-img");
     if replaced && (st.width_pct.is_some() || st.width_calc.is_some_and(|(_, pct)| pct != 0) || st.max_width.is_some_and(|max| max < 0)
-        || filling_width(dom, node_id, st, 0, None).is_some())
+        || filling_width(dom, node_id, images, st, 0, None).is_some())
     {
         return inline_edges(st);
     }
@@ -3915,7 +3933,8 @@ pub(super) fn shrink_to_fit_width(
     // Otherwise, use max-content width (natural width without forced line-wrapping).
     // This is the correct CSS shrink-to-fit algorithm: it prevents block children
     // (like <figcaption>) from expanding the float to the full container width.
-    let mc = flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);
+    let mc = filled_width(dom, node_id, images, style, max_width)
+        .unwrap_or_else(|| flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w));
     let (_, margin_right, _, margin_left) = resolve_margins(style, max_width);
     (mc + margin_left + margin_right)
         .max(1)
@@ -3987,7 +4006,8 @@ fn measure_abs_auto_width(
 
     // An image may be known by its attributes before it has loaded.
     if dom.tag(node_id) == Some(Tag::Img) || style.content_url.is_some() {
-        return replaced_max_content(dom, node_id, style, images).min(max_width).max(1);
+        return filled_width(dom, node_id, images, style, max_width)
+            .unwrap_or_else(|| replaced_max_content(dom, node_id, style, images)).min(max_width).max(1);
     }
     let content = flex::max_content_width(dom, styles, pseudo, node_id, images, viewport_w);
     // build_block takes an available width and deducts the item's own

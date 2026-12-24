@@ -3040,6 +3040,20 @@ fn stretched_column_items_keep_their_limits_and_keywords() {
     assert_eq!(widths, [110, 210, 510, 210, 40, 400]);
 }
 
+/// A picture file with a view box alone has a ratio, but no size.
+#[test]
+fn pictures_without_a_size_fill_their_place() {
+    let mut view = WebView::new_headless(800, 600);
+    view.add_ratio_only_svg("r", vec![0xffff0000; 40 * 20], 40, 20);
+    view.set_html_no_js(r#"<body style="margin:0"><style>div{width:200px}</style><div><img id=a src=r></div>
+        <div style="width:25px"><img id=b src=r></div><div><img id=c src=r style="height:30px"></div>
+        <div><img id=d src=r style="max-width:50px"></div><div style="display:flex"><img id=e src=r></div>
+        <div><img id=f src=r style="float:left"></div><div style="clear:both;position:relative"><img id=g src=r style="position:absolute"></div>
+        <div style="display:flex;height:40px"><img id=h src=r></div><div><img id=i src=r width=50></div>"#);
+    let sizes = ["a", "b", "c", "d", "e", "f", "g", "h", "i"].map(|id| { let r = rect(&view, id); (r.2, r.3) });
+    assert_eq!(sizes, [(200, 100), (25, 13), (60, 30), (50, 25), (200, 100), (200, 100), (200, 100), (80, 40), (50, 25)]);
+}
+
 /// `width: auto` in a rule leaves a drawing the size its attributes name.
 #[test]
 fn drawings_keep_the_size_of_their_attributes() {

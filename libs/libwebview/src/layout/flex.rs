@@ -994,7 +994,7 @@ pub fn layout_flex(
         {
             let fit = match item.generated {
                 Some(ps) => super::block::generated_outer_width(ps, available_width, images, viewport_w),
-                None => super::filling_width(dom, item.node_id, st, available_width, None).unwrap_or_else(
+                None => super::filling_width(dom, item.node_id, images, st, available_width, None).unwrap_or_else(
                     || measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w)),
             };
             item.column_available = fit.saturating_add(across(st, available_width))
@@ -1032,7 +1032,7 @@ pub fn layout_flex(
                     None => {
                         let cross = definite_container_height
                             .filter(|_| matches!(resolve_align(align, st), AlignItems::Stretch));
-                        super::filling_width(dom, item.node_id, st, available_width, cross).unwrap_or_else(
+                        super::filling_width(dom, item.node_id, images, st, available_width, cross).unwrap_or_else(
                             || measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w))
                     }
                 };
