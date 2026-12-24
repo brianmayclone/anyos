@@ -6,6 +6,7 @@ access and about 5 GiB free. Uses the stock 1024x768 guest and DE keymap.
 Logs and screenshots stay in a unique folder under build, never in sysroot.
 """
 import argparse
+import contextlib
 import os
 from pathlib import Path
 import re
@@ -158,8 +159,13 @@ def check(condition, message):
         raise RuntimeError(message)
 
 
+class GuestLost(RuntimeError):
+    """The guest ended or its kernel stopped, so nothing more can be checked."""
+
+
 class Guest:
     def __init__(self, process, monitor, log, tcg):
+        self.failures = []
         self.process, self.monitor, self.log = process, monitor, log
         self.delay = 0.18 if tcg else 0.105
         self.offset = 0
@@ -192,14 +198,15 @@ class Guest:
         # output. Scan only new data, retaining a tail for split markers.
         scan = self.offset
         while time.monotonic() < deadline:
-            check(self.process.poll() is None, "guest stopped")
+            if self.process.poll() is not None:
+                raise GuestLost("guest stopped")
             with self.log.open("rb") as f:
                 f.seek(scan)
                 buf = f.read()
                 match = re.search(pattern, buf)
                 end = match.end() if match else len(buf)
                 if re.search(rb"KERNEL PANIC|END PANIC|panicked at kernel/src/", buf[:end]):
-                    raise RuntimeError(f"kernel panic in {self.log}")
+                    raise GuestLost(f"kernel panic in {self.log}")
                 if match:
                     start = self.offset
                     self.offset = scan + end
@@ -330,6 +337,24 @@ class Guest:
             check(b"[FATAL]" not in out and b"[ERROR]" not in out, f"{command} failed, see {self.log}")
         time.sleep(.65)
         return out
+
+    @contextlib.contextmanager
+    def step(self, what):
+        """One check. A failure is noted for the end, and the run goes on."""
+        try:
+            yield
+        except GuestLost:
+            raise
+        except (RuntimeError, TimeoutError) as error:
+            self.failures.append(f"{what}: {error}")
+            print(f"FAILED {what}: {error}", flush=True)
+            if isinstance(error, TimeoutError):
+                self.open_terminal()  # The old one still waits for the program.
+            time.sleep(1)
+
+    def passes(self, marker, command, what, timeout=90, **options):
+        with self.step(what):
+            check(marker in self.command(command, timeout, **options), f"{command}: no {marker.decode()}, see {self.log}")
 
     def linux_status(self):
         out = self.command("lxe run /opt/missing_test+y", expected_status=1)
@@ -650,20 +675,22 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     check(b"LXE_OK" in out and b"exited with status" not in out, "Linux commands")
                     if b"NO_COMPILER" in out:
                         print("C compiler not checked: the base system has none", flush=True)
-                guest.linux_status()
-                check(b"EVENTS_OK" in guest.command("lxe run /opt/events"), "epoll/eventfd")
-                check(b"EXIT_GROUP_OK rounds=64" in guest.command("lxe run /opt/exitgroup", 240),
-                      "exit_group with a running sibling")
-                check(b"EXIT_GROUP_EXTRA_OK" in guest.command("lxe run /opt/exitgroup extra", 120),
-                      "exit_group and exec with running, waiting and writing siblings")
-                check(b"PT_WALK_OK rounds=16" in guest.command("lxe run /opt/ptwalk", 120),
-                      "concurrent first faults on recycled page tables")
-                check(b"SWAP_OK" in guest.command("lxe run /opt/swap"), "pageout and fault-in")
-                check(b"COW_OK" in guest.command("lxe run /opt/cow"), "fork CoW")
-                check(b"SCHED_DONE" in guest.command("lxe run /opt/sched"), "fork/yield/wait")
+                with guest.step("exit status of Linux programs"):
+                    guest.linux_status()
+                guest.passes(b"EVENTS_OK", "lxe run /opt/events", "epoll/eventfd")
+                guest.passes(b"EXIT_GROUP_OK rounds=64", "lxe run /opt/exitgroup",
+                             "exit_group with a running sibling", 240)
+                guest.passes(b"EXIT_GROUP_EXTRA_OK", "lxe run /opt/exitgroup extra",
+                             "exit_group and exec with running, waiting and writing siblings", 120)
+                guest.passes(b"PT_WALK_OK rounds=16", "lxe run /opt/ptwalk",
+                             "concurrent first faults on recycled page tables", 120)
+                guest.passes(b"SWAP_OK", "lxe run /opt/swap", "pageout and fault-in")
+                guest.passes(b"COW_OK", "lxe run /opt/cow", "fork CoW")
+                guest.passes(b"SCHED_DONE", "lxe run /opt/sched", "fork/yield/wait")
                 if not args.pressure:
-                    check(b"READCACHE_OK" in guest.command("lxe run /opt/readcache"), "positional read coherence")
-                    guest.gui(args.lxe_only)
+                    guest.passes(b"READCACHE_OK", "lxe run /opt/readcache", "positional read coherence")
+                    with guest.step("windows of Linux programs"):
+                        guest.gui(args.lxe_only)
                 if args.tools:
                     if not reboot:
                         guest.command("lxe apt install -y nodejs gh rustc cargo", 1800)
@@ -690,115 +717,119 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         retry = f"AHCI: retrying command (cmd={command}, lba={swap_error_lba},"
                         check(data.count(retry.encode()) == 1, f"expected one {retry}")
                     print(f"SWAP_RECOVERY_OK lba={swap_error_lba}", flush=True)
-                check(b"linux_foreground: PASS" in guest.command("lxe run /opt/linux_foreground"),
-                      "foreground process group of the terminal")
-                check(b"linux_terminal_keys: PASS" in guest.command("lxe run /opt/linux_terminal_keys"),
-                      "LXE keys that send signals")
-                check(b"linux_tty_nonblock: PASS" in guest.command("lxe run /opt/linux_tty_nonblock"),
-                      "reading /dev/tty without waiting")
-                check(b"linux_kill_group: PASS" in guest.command("lxe run /opt/linux_kill_group"),
-                      "signals for a process group")
-                check(b"linux_wait_group: PASS" in guest.command("lxe run /opt/linux_wait_group"),
-                      "waiting for a process group")
-                check(b"linux_wait_signal: PASS" in guest.command("lxe run /opt/linux_wait_signal"),
-                      "signals during wait4 and waitid")
+                guest.passes(b"linux_foreground: PASS", "lxe run /opt/linux_foreground",
+                             "foreground process group of the terminal")
+                guest.passes(b"linux_terminal_keys: PASS", "lxe run /opt/linux_terminal_keys",
+                             "LXE keys that send signals")
+                guest.passes(b"linux_tty_nonblock: PASS", "lxe run /opt/linux_tty_nonblock",
+                             "reading /dev/tty without waiting")
+                guest.passes(b"linux_kill_group: PASS", "lxe run /opt/linux_kill_group",
+                             "signals for a process group")
+                guest.passes(b"linux_wait_group: PASS", "lxe run /opt/linux_wait_group",
+                             "waiting for a process group")
+                guest.passes(b"linux_wait_signal: PASS", "lxe run /opt/linux_wait_signal",
+                             "signals during wait4 and waitid")
                 # The programs after this also show that the kernel thread for the
                 # timers does not depend on the program that started it.
-                check(b"linux_itimer: PASS" in guest.command("lxe run /opt/linux_itimer"),
-                      "alarm and interval timers")
-                check(b"linux_posix_timer: PASS" in guest.command("lxe run /opt/linux_posix_timer"),
-                      "timer_create and CPU time timers")
-                check(b"linux_rt_signal: PASS" in guest.command("lxe run /opt/linux_rt_signal"),
-                      "queued real-time signals")
-                check(b"linux_epoll_edge: PASS" in guest.command("lxe run /opt/linux_epoll_edge"),
-                      "edge-triggered epoll after a drained buffer")
+                guest.passes(b"linux_itimer: PASS", "lxe run /opt/linux_itimer", "alarm and interval timers")
+                guest.passes(b"linux_posix_timer: PASS", "lxe run /opt/linux_posix_timer",
+                             "timer_create and CPU time timers")
+                guest.passes(b"linux_rt_signal: PASS", "lxe run /opt/linux_rt_signal",
+                             "queued real-time signals")
+                guest.passes(b"linux_epoll_edge: PASS", "lxe run /opt/linux_epoll_edge",
+                             "edge-triggered epoll after a drained buffer")
                 # An environment from before the service made the private folders.
-                guest.command("lxe run /bin/rm -rf /home/lxe-0")
-                guest.command("lxe run /bin/chmod 755 /home")
-                guest.command("lxe run --user /usr/bin/test -O /home/lxe-0")
-                check(b"linux_folder_rights: PASS" in guest.command("lxe run --user /opt/linux_folder_rights /tmp"),
-                      "Linux programs changed a folder without permission")
-                check(b"linux_path_race: PASS" in guest.command("lxe run /opt/linux_path_race /tmp/race", 180),
-                      "a new folder was not found after a lookup at the same time")
-                check(b"linux_rename_race: PASS" in guest.command("lxe run /opt/linux_rename_race /tmp/rename", 180),
-                      "programs that replace the same file at the same time")
-                check(b"linux_odd_names: PASS" in guest.command("lxe run /opt/linux_odd_names /tmp/odd"),
-                      "file names with characters that exFAT forbids")
-                check(b"linux_sendfile: PASS" in guest.command("lxe run /opt/linux_sendfile"),
-                      "sendfile into sockets and pipes")
-                check(b"linux_blocking_socket: PASS" in guest.command("lxe run /opt/linux_blocking_socket"),
-                      "blocking sockets and their time limits")
-                check(b"linux_dual_stack: PASS" in guest.command("lxe run /opt/linux_dual_stack"),
-                      "IPv4 connections on IPv6 sockets")
-                check(b"linux_many_sockets: PASS" in guest.command("lxe run /opt/linux_many_sockets"),
-                      "more than 256 sockets at once")
+                with guest.step("private home folders"):
+                    guest.command("lxe run /bin/rm -rf /home/lxe-0")
+                    guest.command("lxe run /bin/chmod 755 /home")
+                    guest.command("lxe run --user /usr/bin/test -O /home/lxe-0")
+                guest.passes(b"linux_folder_rights: PASS", "lxe run --user /opt/linux_folder_rights /tmp",
+                             "Linux programs changed a folder without permission")
+                guest.passes(b"linux_path_race: PASS", "lxe run /opt/linux_path_race /tmp/race",
+                             "a new folder was not found after a lookup at the same time", 180)
+                guest.passes(b"linux_rename_race: PASS", "lxe run /opt/linux_rename_race /tmp/rename",
+                             "programs that replace the same file at the same time", 180)
+                guest.passes(b"linux_odd_names: PASS", "lxe run /opt/linux_odd_names /tmp/odd",
+                             "file names with characters that exFAT forbids")
+                guest.passes(b"linux_sendfile: PASS", "lxe run /opt/linux_sendfile",
+                             "sendfile into sockets and pipes")
+                guest.passes(b"linux_blocking_socket: PASS", "lxe run /opt/linux_blocking_socket",
+                             "blocking sockets and their time limits")
+                guest.passes(b"linux_dual_stack: PASS", "lxe run /opt/linux_dual_stack",
+                             "IPv4 connections on IPv6 sockets")
+                guest.passes(b"linux_many_sockets: PASS", "lxe run /opt/linux_many_sockets",
+                             "more than 256 sockets at once")
                 for app in ("linux_record_lock", "linux_record_lock32"):
-                    check(app.encode() + b": PASS" in guest.command("lxe run /opt/" + app),
-                          "file locks between processes: " + app)
-                check(b"linux_job_control: PASS" in guest.command("lxe run /opt/linux_job_control"),
-                      "stopping and continuing processes")
+                    guest.passes(app.encode() + b": PASS", "lxe run /opt/" + app,
+                                 "file locks between processes: " + app)
+                guest.passes(b"linux_job_control: PASS", "lxe run /opt/linux_job_control",
+                             "stopping and continuing processes")
                 # The base has directories and headers that differ only in letter case.
-                check(b"linux_case_names.pl: PASS" in guest.command("lxe run /usr/bin/perl /opt/linux_case_names.pl"),
-                      "directories that differ in letter case")
-                check(b"linux_exit_threads: PASS" in guest.command("lxe run /opt/linux_exit_threads"),
-                      "wait after the end of a program with threads")
-                check(b"linux_chown: PASS" in guest.command("lxe run /opt/linux_chown"),
-                      "only root gives files away")
-                check(b"linux_fork_threads: PASS" in guest.command("lxe run /opt/linux_fork_threads 4"),
-                      "memory of a program with threads that forks")
-                check(b"linux_fork_order: PASS" in guest.command("lxe run /opt/linux_fork_order 4"),
-                      "all threads see a write to a page copied after a fork")
-                check(b"linux_fork_snapshot: PASS" in guest.command("lxe run /opt/linux_fork_snapshot 4"),
-                      "the child of a fork sees one moment of all threads")
+                guest.passes(b"linux_case_names.pl: PASS", "lxe run /usr/bin/perl /opt/linux_case_names.pl",
+                             "directories that differ in letter case")
+                guest.passes(b"linux_exit_threads: PASS", "lxe run /opt/linux_exit_threads",
+                             "wait after the end of a program with threads")
+                guest.passes(b"linux_chown: PASS", "lxe run /opt/linux_chown", "only root gives files away")
+                guest.passes(b"linux_fork_threads: PASS", "lxe run /opt/linux_fork_threads 4",
+                             "memory of a program with threads that forks")
+                guest.passes(b"linux_fork_order: PASS", "lxe run /opt/linux_fork_order 4",
+                             "all threads see a write to a page copied after a fork")
+                guest.passes(b"linux_fork_snapshot: PASS", "lxe run /opt/linux_fork_snapshot 4",
+                             "the child of a fork sees one moment of all threads")
                 for app in ("linux_sysv", "linux_sysv_pie", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_write_apart", "linux_append_apart"):
                     # They return 0 only on success. Kernel messages can split
                     # the printed result on the shared serial port.
-                    guest.command("lxe run /opt/" + app)
-                terminal_input(guest)
+                    with guest.step(app):
+                        guest.command("lxe run /opt/" + app)
+                with guest.step("keys for a program that reads the terminal"):
+                    terminal_input(guest)
                 # Installing does not wait until no Linux program runs.
-                debs = "lxe pkg install /System/var/lxe/rootfs/opt/held"
-                guest.command("rm -f /System/var/lxe/rootfs/tmp/held-end")
-                guest.command(debs + "1.deb")
-                guest.enter("lxe run /opt/linux_held_file /opt/held/data /tmp/held-end &")
-                guest.wait(b"linux_held_file: READY")
-                time.sleep(.65)
-                guest.command(debs + "2.deb", 60)
-                guest.enter("touch /System/var/lxe/rootfs/tmp/held-end")
-                guest.wait(b"linux_held_file: PASS", 60)
-                guest.wait(guest.done, 30)
-                time.sleep(.65)
+                with guest.step("installing next to a running program"):
+                    debs = "lxe pkg install /System/var/lxe/rootfs/opt/held"
+                    guest.command("rm -f /System/var/lxe/rootfs/tmp/held-end")
+                    guest.command(debs + "1.deb")
+                    guest.enter("lxe run /opt/linux_held_file /opt/held/data /tmp/held-end &")
+                    guest.wait(b"linux_held_file: READY")
+                    time.sleep(.65)
+                    guest.command(debs + "2.deb", 60)
+                    guest.enter("touch /System/var/lxe/rootfs/tmp/held-end")
+                    guest.wait(b"linux_held_file: PASS", 60)
+                    guest.wait(guest.done, 30)
+                    time.sleep(.65)
                 # A large IDE has hundreds of threads. Tools and services list all of them.
-                guest.enter("lxe run /opt/linux_many_threads 40 &")
-                guest.wait(b"linux_many_threads: running")
-                check(guest.command("ps vax").count(b"linux_many_threads") >= 500, "ps next to 500 threads")
-                check(b"crontab: removed" in guest.command("crontab -r"), "settings next to 500 threads")
-                check(b"No process found" in guest.command("killall no_such_program"), "killall next to 500 threads")
-                guest.wait(b"linux_many_threads: PASS", 90)
-                guest.wait(guest.done, 30)
-                time.sleep(.65)
+                with guest.step("500 threads"):
+                    guest.enter("lxe run /opt/linux_many_threads 40 &")
+                    guest.wait(b"linux_many_threads: running")
+                    check(guest.command("ps vax").count(b"linux_many_threads") >= 500, "ps next to 500 threads")
+                    guest.passes(b"crontab: removed", "crontab -r", "settings next to 500 threads")
+                    guest.passes(b"No process found", "killall no_such_program", "killall next to 500 threads")
+                    guest.wait(b"linux_many_threads: PASS", 90)
+                    guest.wait(guest.done, 30)
+                    time.sleep(.65)
                 # The second boot also reads what the first one stored.
                 hard_links = ["check /var/tmp keep"] if reboot else ["run /var/tmp", "keep /var/tmp keep"]
                 for mode in hard_links:
-                    check(b"linux_hard_link: PASS" in guest.command("lxe run /opt/linux_hard_link " + mode),
-                          "hard links: " + mode)
+                    guest.passes(b"linux_hard_link: PASS", "lxe run /opt/linux_hard_link " + mode,
+                                 "hard links: " + mode)
                 guest.command("sync")
-                check(b"linux_socket_names: PASS" in guest.command("lxe run /opt/linux_socket_names"),
-                      "bound sockets in directory listings")
-                check(b"exited with status 32" in guest.command("lxe run /opt/linux_wait_signal32", expected_status=32),
-                      "signals during waitpid on i386")
+                guest.passes(b"linux_socket_names: PASS", "lxe run /opt/linux_socket_names",
+                             "bound sockets in directory listings")
+                guest.passes(b"exited with status 32", "lxe run /opt/linux_wait_signal32",
+                             "signals during waitpid on i386", expected_status=32)
                 errors = guest_diagnostics(data)
                 # The next command hangs if a killed process kept a file system lock.
-                for _ in range(4):
-                    guest.command("lxe run /opt/linux_kill_fs orphan")
-                check(b"linux_kill_fs: PASS" in guest.command("lxe run /opt/linux_kill_fs"),
-                      "SIGKILL during file system calls")
+                with guest.step("killed programs with a file system lock"):
+                    for _ in range(4):
+                        guest.command("lxe run /opt/linux_kill_fs orphan")
+                guest.passes(b"linux_kill_fs: PASS", "lxe run /opt/linux_kill_fs",
+                             "SIGKILL during file system calls")
                 # Both crash children on purpose, so run them after the log check.
-                check(b"linux_exec_shared: PASS" in guest.command("lxe run /opt/linux_exec_shared"),
-                      "processes of one program share its file pages")
-                check(b"linux_crash_wait: PASS" in guest.command("lxe run /opt/linux_crash_wait"),
-                      "wait4, waitid and SIGCHLD for a crashed child")
-                print(f"{name} functional checks passed, diagnostics {errors!r}", flush=True)
-                return errors
+                guest.passes(b"linux_exec_shared: PASS", "lxe run /opt/linux_exec_shared",
+                             "processes of one program share its file pages")
+                guest.passes(b"linux_crash_wait: PASS", "lxe run /opt/linux_crash_wait",
+                             "wait4, waitid and SIGCHLD for a crashed child")
+                print(f"{name} functional checks: {len(guest.failures)} failed, diagnostics {errors!r}", flush=True)
+                return errors + [f"{name}: {failure}" for failure in guest.failures]
             finally:
                 if proc.poll() is None:
                     try:
@@ -868,7 +899,9 @@ if __name__ == "__main__":
             errors.extend(boot(args, disk, True))
         if args.self_host == "image":
             errors.extend(verify_built_image(args, disk))
-        check(not errors, f"guest diagnostics {errors!r} in {work}")
+        for error in errors:
+            print("FAILED", error, flush=True)
+        check(not errors, f"{len(errors)} checks failed in {work}")
     finally:
         if not args.keep_image:
             disk.unlink()
