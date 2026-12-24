@@ -219,6 +219,96 @@ int WIN(WinHttpCrackUrl, 16) WinHttpCrackUrl(const u16 *input, u32 n, u32 flags,
     return crack((Url){input, 2, n}, flags, out, 1);
 }
 
+// The reverse: a URL from its components, for HTTP and HTTPS.
+typedef struct { u16 *out; u32 used, room; int escape; } Joined;
+static void join_unit(Joined *j, u32 c) {
+    if (j->used < j->room) j->out[j->used] = (u16)c;
+    ++j->used;
+}
+static void join(Joined *j, const u16 *s, u32 n, int escape) {
+    static const char digits[] = "0123456789ABCDEF";
+    for (u32 i = 0; i < n; ++i) {
+        u32 c = s[i], count = 1;
+        int unsafe = c <= 32 || c >= 127;
+        for (const char *p = "\"<>^`{|}\\"; *p; ++p) unsafe |= c == (u32)*p;
+        if (!escape || !j->escape || !unsafe) {
+            join_unit(j, c);
+            continue;
+        }
+        if (c >= 0xd800 && c < 0xdc00 && i + 1 < n && s[i + 1] >= 0xdc00 && s[i + 1] < 0xe000)
+            c = 0x10000 + ((c - 0xd800) << 10) + s[++i] - 0xdc00;
+        unsigned char bytes[4] = {(unsigned char)c};
+        if (c >= 128) {
+            count = c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+            for (u32 k = count; k-- > 1; c >>= 6) bytes[k] = 0x80 | (c & 63);
+            bytes[0] = (unsigned char)((0xf00 >> count) | c);
+        }
+        for (u32 k = 0; k < count; ++k) {
+            join_unit(j, '%');
+            join_unit(j, digits[bytes[k] >> 4]);
+            join_unit(j, digits[bytes[k] & 15]);
+        }
+    }
+}
+// Components with a pointer and no length end with their NUL.
+static u32 text_length(const u16 *s, u32 n) {
+    if (s && !n) while (s[n]) ++n;
+    return s ? n : 0;
+}
+int WIN(WinHttpCreateUrl, 16) WinHttpCreateUrl(const Components *c, u32 flags, u16 *out, u32 *size) {
+    const u32 escape = 0x80000000u; // ICU_ESCAPE
+    int error = 0, secure = 0;
+    if (!c || c->size != sizeof *c || !size || (flags & ~escape)) error = 87;
+    if (!error && c->scheme) {
+        const u16 *s = c->scheme;
+        const u32 n = text_length(s, c->scheme_len);
+        secure = n == 5 && (s[4] | 32) == 's';
+        if (n != 4 + (u32)secure) error = 12006;
+        for (u32 i = 0; i < 4 && !error; ++i)
+            if ((s[i] | 32) != (u16)"http"[i]) error = 12006; // ERROR_WINHTTP_UNRECOGNIZED_SCHEME
+    } else if (!error) {
+        secure = c->kind == 2;
+        if (c->kind != 1 && c->kind != 2) error = 12006;
+    }
+    const u32 host = error ? 0 : text_length(c->host, c->host_len);
+    if (!error && (!host || (c->password && !c->user))) error = 87;
+    if (error) {
+        SetLastError(error);
+        return 0;
+    }
+    Joined j = {out, 0, out ? *size : 0, flags == escape};
+    join(&j, L"https", 4 + (u32)secure, 0);
+    join(&j, L"://", 3, 0);
+    if (c->user) {
+        join(&j, c->user, text_length(c->user, c->user_len), 0);
+        if (c->password) {
+            join_unit(&j, ':');
+            join(&j, c->password, text_length(c->password, c->password_len), 0);
+        }
+        join_unit(&j, '@');
+    }
+    join(&j, c->host, host, 0);
+    if (c->port && c->port != (secure ? 443 : 80)) {
+        u32 at = 5;
+        u16 digits[5];
+        for (u32 v = c->port; v; v /= 10) digits[--at] = (u16)('0' + v % 10);
+        join_unit(&j, ':');
+        join(&j, digits + at, 5 - at, 0);
+    }
+    const u32 path = text_length(c->path, c->path_len);
+    if (path && *(const u16 *)c->path != '/') join_unit(&j, '/');
+    join(&j, c->path, path, 1);
+    join(&j, c->extra, text_length(c->extra, c->extra_len), 1);
+    if (j.used >= j.room) {
+        *size = j.used + 1;
+        SetLastError(122);
+        return 0;
+    }
+    out[j.used] = 0;
+    *size = j.used;
+    return 1;
+}
+
 // Zone queries stay conservative. WXE has no local/trusted URL mappings
 // and cannot delegate URL actions to an external policy provider.
 #ifdef _M_IX86
@@ -279,6 +369,23 @@ static u32 __stdcall get_site(Manager *m, void **out) {
     *out = NULL;
     return 1;
 }
+static int slash(u16 c) { return c == '/' || c == '\\'; }
+static int drive_path(const u16 *s) { return (s[0] | 32) >= 'a' && (s[0] | 32) <= 'z' && (s[1] == ':' || s[1] == '|'); }
+// 1 for a file on this computer, 2 for one on another, 0 for anything else.
+static int file_place(const u16 *s) {
+    static const char scheme[] = "file:", self[] = "localhost";
+    u32 i = 0, slashes = 0;
+    if (drive_path(s)) return 1;
+    if (slash(s[0]) && slash(s[1])) return 2;
+    while (i < 5 && (scheme[i] == ':' ? s[i] : s[i] | 32) == scheme[i]) ++i;
+    if (i < 5) return 0;
+    for (s += 5; slash(s[slashes]); ++slashes);
+    s += slashes;
+    if (drive_path(s) || slashes == 1 || slashes == 3) return 1;
+    if (slashes != 2) return slashes > 3 ? 2 : 0;
+    for (i = 0; i < 9 && (s[i] | 32) == self[i]; ++i);
+    return *s ? (i == 9 && slash(s[9]) ? 1 : 2) : 0;
+}
 static u32 __stdcall map_zone(Manager *m, const u16 *input, u32 *zone, u32 flags) {
     (void)m;
     if (!zone)
@@ -288,21 +395,52 @@ static u32 __stdcall map_zone(Manager *m, const u16 *input, u32 *zone, u32 flags
         return E_INVALIDARG;
     if (flags & ~(1u | 0x100u | 0x800u | 0x1000u | 0x4000u))
         return E_NOTIMPL;
+    int place = file_place(input);
+    if (place == 1) {
+        *zone = 0; // URLZONE_LOCAL_MACHINE
+        return 0;
+    }
     Parsed p = {0};
     Url url = {input, 2, 0};
-    if (split_url(&url, &p))
+    if (!place && split_url(&url, &p))
         return 0x800c0002u;
     if (!(flags & 0x100))
         *zone = 3; // URLZONE_INTERNET
     return 0;
 }
-static u32 __stdcall security_id(Manager *m, const u16 *url, void *out, u32 *size, uintptr_t reserved) {
-    (void)m;
-    (void)url;
-    (void)out;
-    (void)size;
-    (void)reserved;
-    return E_NOTIMPL;
+// The scheme, the name of the computer and the zone. Programs compare these
+// bytes to decide whether two addresses belong together.
+static u32 __stdcall security_id(Manager *m, const u16 *url, unsigned char *out, u32 *size, uintptr_t reserved) {
+    static const char file[] = "file";
+    (void)reserved; // an optional suffix of the domain
+    if (!url || !out || !size) return E_INVALIDARG;
+    u32 zone, hr = map_zone(m, url, &zone, 0);
+    if (hr) return hr;
+    Parsed p = {0};
+    Url parsed = {url, 2, 0};
+    const u16 *host = url;
+    u32 length = 0;
+    int place = file_place(url);
+    if (!place) {
+        split_url(&parsed, &p); // map_zone has accepted it
+        host += p.host.at;
+        length = p.host.len;
+    } else if (place == 2) {
+        if (!slash(*host)) host += 5;
+        while (slash(*host)) ++host;
+        while (host[length] && !slash(host[length])) ++length;
+    }
+    u32 scheme = place ? 4 : p.scheme.len, need = scheme + 1 + length + 4;
+    if (*size < need) return 0x8007007au; // ERROR_INSUFFICIENT_BUFFER
+    for (u32 i = 0; i < scheme; ++i) *out++ = place ? (unsigned char)file[i] : (unsigned char)(url[i] | 32);
+    *out++ = ':';
+    for (u32 i = 0; i < length; ++i) {
+        u16 c = host[i];
+        *out++ = c >= 'A' && c <= 'Z' ? (unsigned char)(c | 32) : c < 128 ? (unsigned char)c : '?';
+    }
+    for (u32 i = 0; i < 4; ++i) *out++ = (unsigned char)(zone >> 8 * i);
+    *size = need;
+    return 0;
 }
 static u32 __stdcall action(Manager *m, const u16 *url, u32 id, unsigned char *policy, u32 n, void *context,
                             u32 context_len, u32 flags, u32 reserved) {

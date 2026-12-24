@@ -1559,12 +1559,24 @@ static int url_test(void) {
     u32(__stdcall * query)(void *, const u32 *, void **) = v[0];
     u32(__stdcall * release)(void *) = v[2];
     u32(__stdcall * policy)(void *, const uint16_t *, u32, u32 *, u32, void *, u32, u32, u32) = v[7];
-    u32 unknown[] = {0, 0, 0xc0, 0x46000000}, result = 0;
+    u32(__stdcall * identify)(void *, const uint16_t *, unsigned char *, u32 *, uintptr_t) = v[6];
+    u32 unknown[] = {0, 0, 0xc0, 0x46000000}, result = 0, bytes = 8;
     void *same = 0;
+    unsigned char id[64];
+    if (identify(obj, L"file:///C:/a.xsd", id, &bytes, 0) != 0x8007007a || (bytes = sizeof id, 0) ||
+        identify(obj, L"file:///C:/a.xsd", id, &bytes, 0) || bytes != 9 || id[0] != 'f' || id[4] != ':' || id[5] || id[8] ||
+        (bytes = sizeof id, 0) || identify(obj, L"HTTP://A.org:81/x", id, &bytes, 0) || bytes != 14 || id[5] != 'a' ||
+        id[9] != 'g' || id[10] != 3 || id[13])
+        return 0;
     if (query(obj, unknown, &same) || same != obj || release(same) != 1 ||
         zone(obj, L"https://example.org", &result, 0) || result != 3 ||
         zone(obj, L"https://example.org", &result, 0x100) || result != 4 ||
-        !zone(obj, L"file:///tmp/test", &result, 0) || result != 4 ||
+        zone(obj, L"file:///C:/Program Files/a b.xsd", &result, 0) || result != 0 ||
+        zone(obj, L"C:\\Windows\\win.ini", &result, 0) || result != 0 ||
+        zone(obj, L"file://localhost/C:/a", &result, 0) || result != 0 ||
+        zone(obj, L"file://server/share/a", &result, 0) || result != 3 ||
+        zone(obj, L"\\\\server\\share\\a", &result, 0) || result != 3 ||
+        !zone(obj, L"files:///C:/a", &result, 0) || result != 4 ||
         policy(obj, L"https://example.org", 0x1200, &result, 4, 0, 0, 0, 0) != 1 || result != 3 ||
         release(obj) != 0)
         return 0;
