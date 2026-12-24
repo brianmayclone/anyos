@@ -1,5 +1,6 @@
 // Recording through a unit, a queue and the device. The test bench hears a tone of
-// 1 kHz, on the right side upside down. The desktop has to allow each recording.
+// 1 kHz, on the right side upside down. The desktop has to allow each recording. One
+// that begins within two seconds after another goes on without a question.
 #include "../../system/mxe/small/sound.h"
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -47,7 +48,7 @@ int main(int argc, char **argv) {
     // The queue gives its last piece back unfilled.
     e = (Ear){.rate = 48000}; CHECK(!AudioQueueNewInput(&two, filled, &e, CFRunLoopGetCurrent(), NULL, 0, &q) && q); for (int i = 0; i < 3; i++) { Piece *p = NULL; CHECK(!AudioQueueAllocateBuffer(q, 9600, &p) && !AudioQueueEnqueueBuffer(q, p, 0, NULL)); } CHECK(!AudioQueueStart(q, NULL)); wait(&e); CHECK(!AudioQueueStop(q, true)); CHECK(good(&e, "queue")); CHECK(!AudioQueueDispose(q, true)); CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
 
-    e = (Ear){.rate = 48000}; void *proc = NULL; CHECK(!AudioDeviceCreateIOProcID(d, direct, &e, &proc) && proc); CHECK(!AudioDeviceStart(d, proc)); wait(&e); CHECK(!AudioDeviceStop(d, proc)); CHECK(good(&e, "device")); CHECK(!AudioDeviceDestroyIOProcID(d, proc));
+    usleep(3000000); e = (Ear){.rate = 48000}; void *proc = NULL; CHECK(!AudioDeviceCreateIOProcID(d, direct, &e, &proc) && proc); CHECK(!AudioDeviceStart(d, proc)); wait(&e); CHECK(!AudioDeviceStop(d, proc)); CHECK(good(&e, "device")); CHECK(!AudioDeviceDestroyIOProcID(d, proc));
   }
   printf("record: %d checks, %d failures\n", checks, failures); return failures != 0;
 }

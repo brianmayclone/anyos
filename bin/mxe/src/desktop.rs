@@ -198,8 +198,6 @@ struct State {
     /// Keyboard layout that the program knows.
     layout: Option<u32>,
     helpers: Helpers,
-    /// What the user sees when the program wants to record.
-    name: String,
     microphone: Microphone,
 }
 
@@ -744,14 +742,14 @@ fn spool(data: &[u8]) -> Option<()> {
 fn record(data: &[u8]) -> Option<()> {
     let a = app();
     if word(data, 0)? == 0 {
-        a.microphone.stop();
+        a.microphone.pause();
         return Some(());
     }
     if a.descriptors.is_empty() {
         return None;
     }
     let buffer = LxeBuffer::memory(a.descriptors.remove(0), microphone::BYTES).ok()?;
-    a.microphone.start(buffer, &a.name);
+    a.microphone.start(buffer);
     Some(())
 }
 
@@ -1139,7 +1137,6 @@ fn connect(stream: LxeStream, helpers: Helpers) -> bool {
             gone: false,
             layout: None,
             helpers,
-            name: String::new(),
             microphone: Microphone::default(),
         });
     }
@@ -1215,9 +1212,9 @@ fn show(program: &str, tid: Option<u32>) -> Option<u32> {
         Some(end) => &program[..end],
         None => program,
     };
-    app().name = text(file.rsplit('/').next().unwrap_or(file).as_bytes(), 31);
+    app().microphone.name = text(file.rsplit('/').next().unwrap_or(file).as_bytes(), 31);
     let status = attend(program, tid);
-    app().microphone.stop();
+    app().microphone.end();
     // A program may end right after it has printed.
     while STATE.load(Ordering::Acquire) != IDLE || !app().printing.is_empty() {
         printing();
@@ -1253,8 +1250,8 @@ fn attend(program: &str, tid: Option<u32>) -> Option<u32> {
             }
         }
         printing();
-        if microphone::missed() {
-            ui::show_notification(&app().name, i18n::t("There is no free microphone for this app."), None, 5000);
+        if app().microphone.tend() {
+            ui::show_notification(&app().microphone.name, i18n::t("There is no free microphone for this app."), None, 5000);
         }
         if let Some(wishes) = app().pick.take() {
             pick(wishes);

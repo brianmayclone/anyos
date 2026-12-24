@@ -2,6 +2,7 @@
 """Starts an installed macOS application and follows a list of steps:
   wait SECONDS | expect REGEX | click X Y | right X Y | double X Y | move X Y | drag X Y X Y | key NAME...
   type TEXT | text TEXT (without return) | shot NAME
+  allow NAME (the recording for which anyOS asks, with --microphone)
 Coordinates are pixels of the 1024x768 screen.
 
 Without --host, --command and --root the guest uses what its image contains, and
@@ -18,6 +19,7 @@ from common_base import DISK, ROOT, overlay
 from linux_gui import boot, parser
 from overlay_files import inject_esp_kernel
 from qmp_mouse import pointer
+from synthetic_microphone import answer, microphone
 
 cli = parser()
 cli.add_argument("--base", type=Path, default=ROOT / "current")
@@ -32,6 +34,7 @@ cli.add_argument("--run", help="command line; otherwise the program of --app")
 cli.add_argument("--cpus", type=int, default=2)
 cli.add_argument("--online", action="store_true")
 cli.add_argument("--audio-capture", type=Path, help="WAV file for the sound of the guest")
+cli.add_argument("--microphone", action="store_true", help="the guest hears a tone of 1 kHz")
 cli.add_argument("--netdev", help="an isolated network of the test, as QEMU takes it")
 cli.add_argument("steps", type=Path, help="file with one step in each line")
 args = cli.parse_args()
@@ -51,6 +54,8 @@ if args.kernel:
     flat = args.output / "kernel.bin"
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     inject_esp_kernel(base / DISK, disk, flat)
+if args.microphone:
+    args.adjust_qemu = lambda command: command + microphone(args.output / "sound")
 q = str(args.output / "q")
 with boot(args, disk, fresh=True, qmp=q, cpus=args.cpus, online=args.online, standard_user=True) as guest:
     if app or args.run:
@@ -86,6 +91,8 @@ with boot(args, disk, fresh=True, qmp=q, cpus=args.cpus, online=args.online, sta
                 guest.enter(rest[0])
             elif what == "text":
                 guest.text(rest[0])
+            elif what == "allow":
+                answer(guest, mouse, args.output, rest[0])
             elif what == "shot":
                 guest.screenshot(rest[0])
             else:
