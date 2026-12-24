@@ -7,7 +7,7 @@
 
 enum { EVENT_HELLO = 1, EVENT_MOUSE, EVENT_SCROLL, EVENT_KEY, EVENT_RESIZED, EVENT_CLOSE, EVENT_FOCUS, EVENT_MENU, EVENT_SHOWN, EVENT_CLIPBOARD, EVENT_CONTROL, EVENT_PICKED, EVENT_LAYOUT, EVENT_ELSEWHERE, EVENT_DRAG, EVENT_PRINTED };
 enum { MESSAGE_CREATE = 1, MESSAGE_DESTROY, MESSAGE_TITLE, MESSAGE_BUFFER, MESSAGE_FRAME, MESSAGE_SIZE, MESSAGE_MOVE, MESSAGE_VISIBLE, MESSAGE_MENU, MESSAGE_CLIPBOARD, MESSAGE_LIMITS, MESSAGE_ADD, MESSAGE_REMOVE, MESSAGE_PLACE, MESSAGE_SET, MESSAGE_TEXT, MESSAGE_MODAL, MESSAGE_PICTURE, MESSAGE_PICK, MESSAGE_OPEN, MESSAGE_NOTE };
-enum { MESSAGE_DRAW = 23, MESSAGE_DROPS, MESSAGE_ACCEPT, MESSAGE_DRAG, MESSAGE_PRINT, MESSAGE_SPOOL };
+enum { MESSAGE_DRAW = 23, MESSAGE_DROPS, MESSAGE_ACCEPT, MESSAGE_DRAG, MESSAGE_PRINT, MESSAGE_SPOOL, MESSAGE_RECORD };
 enum { LOOK_PRESSED = 1, LOOK_DISABLED = 2, LOOK_FOCUSED = 4, LOOK_HOVERED = 8 };
 enum { OPEN_PAGE = 1, OPEN_FILE, OPEN_FOLDER };
 enum { PICK_FILES = 1, PICK_FOLDERS = 2, PICK_MANY = 4, PICK_SAVE = 8, PICK_HIDDEN = 16, PICK_PACKAGES = 32 };
@@ -22,7 +22,7 @@ typedef struct { int32_t kind; uint32_t window; int32_t v[6]; } Event; // the la
 // with Option and with both. HIToolbox shows them to programs.
 typedef struct { uint32_t number; uint16_t layer[4][128]; } Keys;
 extern Keys MXEKeys;
-typedef struct { bool online, dark; int scale, width, height, x, y, w, h; } Screen; // scale in percent, x to h: the part for windows
+typedef struct { bool online, dark, microphone; int scale, width, height, x, y, w, h; } Screen; // scale in percent, x to h: the part for windows
 typedef struct { uint32_t *pixels; int width, height; size_t size; } Surface;
 
 // Connects once. Without a desktop, windows exist only in memory.

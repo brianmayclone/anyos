@@ -62,7 +62,7 @@ __attribute__((constructor)) static void american(void) {
   layout(0, 58, "  1234567890-=  qwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./    " "  !@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>?    ");
 }
 void MXESetDisplay(int w, int h, int scale); // CoreGraphics
-static void greeting(const Event *e) { const int32_t *v = e->v; if (v[0] == 1) { display.scale = v[1] >= 50 && v[1] <= 400 ? v[1] : 100; display.width = v[2]; display.height = v[3]; display.dark = v[4]; MXESetDisplay(display.width, display.height, display.scale); } else { display.x = v[1]; display.y = v[2]; display.w = v[3]; display.h = v[4]; } }
+static void greeting(const Event *e) { const int32_t *v = e->v; if (v[0] == 3) display.microphone = v[1]; else if (v[0] == 1) { display.scale = v[1] >= 50 && v[1] <= 400 ? v[1] : 100; display.width = v[2]; display.height = v[3]; display.dark = v[4]; MXESetDisplay(display.width, display.height, display.scale); } else { display.x = v[1]; display.y = v[2]; display.w = v[3]; display.h = v[4]; } }
 bool display_read(void) {
   if (!display.online) return false;
   for (;;) { if (room - have < 4096) { uint8_t *more = realloc(input, room + 65536); if (!more) break; input = more; room += 65536; } ssize_t r = recv(fd, input + have, room - have, MSG_DONTWAIT); if (r > 0) { have += (size_t)r; continue; } if (r < 0 && errno == EINTR) continue; if (r == 0 || errno != EAGAIN) gone(); break; }
@@ -95,6 +95,19 @@ __attribute__((visibility("default"))) bool MXENotify(const char *title, const c
 bool display_print(const void *data, size_t n, int copies) {
   size_t room = (n + 3) & ~3ul; int f = display.online && n ? _mxe_shared_memory(room) : -1; if (f < 0) return false; void *p = mmap(NULL, room, PROT_READ | PROT_WRITE, MAP_SHARED, f, 0); if (p == MAP_FAILED) { close(f); return false; }
   memcpy(p, data, n); munmap(p, room); int32_t v[2] = {(int32_t)n, copies}; message(MESSAGE_SPOOL, 0, v, sizeof v, f); close(f); return display.online;
+}
+// The microphone, for CoreAudio and AudioUnit. The desktop asks the user and
+// then writes frames into a ring; bin/mxe/src/microphone.rs describes it. One
+// recording serves all parts of the program that listen.
+__attribute__((visibility("default"))) bool MXEMicrophone(void) { return display.online && display.microphone; }
+__attribute__((visibility("default"))) const uint32_t *MXEListen(bool on) {
+  static pthread_mutex_t own = PTHREAD_MUTEX_INITIALIZER; static uint32_t *ring; static int memory = -1, users; const size_t n = (16 + 65536) * 4; const uint32_t *r = NULL; pthread_mutex_lock(&own);
+  if (!on) { if (users && !--users) display_words(MESSAGE_RECORD, 0, 1, 0); }
+  else if (MXEMicrophone()) {
+    if (!ring && (memory = _mxe_shared_memory(n)) >= 0) { void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED, memory, 0); if (p != MAP_FAILED) ring = p; else { close(memory); memory = -1; } }
+    if (ring) { if (!users++) { int32_t v = 1; __atomic_store_n(ring, 0, __ATOMIC_RELEASE); message(MESSAGE_RECORD, 0, &v, sizeof v, memory); } r = ring; }
+  }
+  pthread_mutex_unlock(&own); return r;
 }
 void surface_free(Surface *s) { if (s->pixels) munmap(s->pixels, s->size); memset(s, 0, sizeof *s); }
 bool surface_resize(Surface *s, uint32_t window, int width, int height) {

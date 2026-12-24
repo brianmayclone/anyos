@@ -9,9 +9,11 @@
 //! `system/mxe/appkit` has the other side. Nothing here runs before a program connects, so command
 //! line programs need no display.
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
-use anyos_std::{format, fs, i18n, Box, println, process, sys, vec, String, Vec};
+use anyos_std::{audio, format, fs, i18n, Box, println, process, sys, vec, String, Vec};
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use libanyui_client::{self as ui, dpi, Widget};
+
+use crate::microphone::{self, Microphone};
 
 const MAX_EDGE: u32 = 8192;
 const MAX_MESSAGE: usize = 1 << 20;
@@ -146,6 +148,8 @@ mod message {
     pub const PRINT: u32 = 27;
     /// A PDF file for the printer, in shared memory: size and copies.
     pub const SPOOL: u32 = 28;
+    /// 1 begins a recording into shared memory, see `microphone`, 0 ends it.
+    pub const RECORD: u32 = 29;
 }
 
 struct Pane {
@@ -194,6 +198,9 @@ struct State {
     /// Keyboard layout that the program knows.
     layout: Option<u32>,
     helpers: Helpers,
+    /// What the user sees when the program wants to record.
+    name: String,
+    microphone: Microphone,
 }
 
 /// Programs that the program has started can have windows too. Each of them
@@ -733,6 +740,21 @@ fn spool(data: &[u8]) -> Option<()> {
     Some(())
 }
 
+/// The desktop asks the user before any sound comes.
+fn record(data: &[u8]) -> Option<()> {
+    let a = app();
+    if word(data, 0)? == 0 {
+        a.microphone.stop();
+        return Some(());
+    }
+    if a.descriptors.is_empty() {
+        return None;
+    }
+    let buffer = LxeBuffer::memory(a.descriptors.remove(0), microphone::BYTES).ok()?;
+    a.microphone.start(buffer, &a.name);
+    Some(())
+}
+
 type Job = (Vec<u8>, u32);
 /// The job of the thread that talks to the print service, which may take
 /// seconds to answer, and how far it is.
@@ -867,6 +889,7 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
         message::DRAG => return begin_drag(id, data),
         message::PRINT => return print(id, data),
         message::SPOOL => return spool(data),
+        message::RECORD => return record(data),
         message::ACCEPT => {
             pane(id)?;
             match word(data, 0)? {
@@ -1116,11 +1139,15 @@ fn connect(stream: LxeStream, helpers: Helpers) -> bool {
             gone: false,
             layout: None,
             helpers,
+            name: String::new(),
+            microphone: Microphone::default(),
         });
     }
-    // Two events: the screen, and the part of it that windows may use.
+    // Three events: the screen, if there is a microphone, and the part of the
+    // screen that windows may use. The last one ends the greeting.
     send(event::HELLO, 0, [1, app().scale as i32, w as i32, h as i32, (ui::get_theme() == 0) as i32, 0]);
     offer_layout();
+    send(event::HELLO, 0, [3, audio::input_gain(None).is_some() as i32, 0, 0, 0, 0]);
     send(event::HELLO, 0, [2, x as i32, y as i32, aw as i32, ah as i32, 0]);
     true
 }
@@ -1184,7 +1211,13 @@ pub fn help(name: &str, program: &str) {
 /// Until the program ends or closes the connection. Returns its status when it
 /// is known. Without a `tid`, the end of the connection is all there is.
 fn show(program: &str, tid: Option<u32>) -> Option<u32> {
+    let file = match program.find(".app/Contents/") {
+        Some(end) => &program[..end],
+        None => program,
+    };
+    app().name = text(file.rsplit('/').next().unwrap_or(file).as_bytes(), 31);
     let status = attend(program, tid);
+    app().microphone.stop();
     // A program may end right after it has printed.
     while STATE.load(Ordering::Acquire) != IDLE || !app().printing.is_empty() {
         printing();
@@ -1220,6 +1253,9 @@ fn attend(program: &str, tid: Option<u32>) -> Option<u32> {
             }
         }
         printing();
+        if microphone::missed() {
+            ui::show_notification(&app().name, i18n::t("There is no free microphone for this app."), None, 5000);
+        }
         if let Some(wishes) = app().pick.take() {
             pick(wishes);
             continue;

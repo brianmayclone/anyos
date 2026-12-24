@@ -1,7 +1,8 @@
-// Sound output, shared by CoreAudio, AudioUnit and AudioToolbox. The desktop takes
-// 48 kHz, two channels, 16 bits, and mixes the programs.
+// Sound, shared by CoreAudio, AudioUnit and AudioToolbox. The desktop takes and
+// gives 48 kHz, two channels, 16 bits. It mixes the programs.
 #import <Foundation/Foundation.h>
 #include <Block.h>
+#include <dlfcn.h>
 #include <mach/mach_time.h>
 #include <math.h>
 #include <pthread.h>
@@ -79,3 +80,41 @@ static OSStatus player_start(Player *p) {
 }
 // From its own callback a player cannot wait for its end. The next start or the end does.
 static void player_stop(Player *p) { atomic_store(&p->running, false); if (p->joined && !pthread_equal(pthread_self(), p->thread)) { p->joined = false; pthread_join(p->thread, NULL); } }
+
+// ---- Recorder: a thread that passes on what the microphone hears. AppKit has the
+// connection to the desktop, which asks the user. Until then there is silence.
+typedef OSStatus (^Hear)(const Stamp *when, UInt32 frames, float *const sides[2]);
+typedef struct { double rate; UInt32 frames; Hear hear; pthread_t thread; _Atomic bool running; bool joined; double sample; } Recorder;
+// Sound comes in uneven portions, so some is kept back. Too much would be a delay.
+enum { RING = 65536, RESERVE = RATE / 25, STALE = RATE / 5 };
+
+static bool microphone(void) { bool (*f)(void) = dlsym(RTLD_DEFAULT, "MXEMicrophone"); return f && f(); }
+static const uint32_t *ring_of(bool on) { const uint32_t *(*f)(bool) = dlsym(RTLD_DEFAULT, "MXEListen"); return f ? f(on) : NULL; }
+static void *listen_to(void *x) {
+  Recorder *l = x; pthread_setname_np("microphone"); UInt32 n = l->frames; float *side[2] = {calloc(n, 4), calloc(n, 4)}; const uint32_t *ring = ring_of(true);
+  double step = RATE / l->rate, at = 1, last[2] = {0}, next[2] = {0}; uint32_t tail = 0; bool flows = false; UInt64 length = (UInt64)(n * 1e9 / l->rate), due = mach_absolute_time() + length;
+  while (side[0] && side[1] && ring && atomic_load(&l->running)) @autoreleasepool {
+    uint32_t need = (uint32_t)(at + n * step) + 1, have = 0; UInt64 now, end = mach_absolute_time() + 100000000;
+    for (;;) {
+      // A new recording counts from zero again.
+      have = __atomic_load_n(ring, __ATOMIC_ACQUIRE) - tail; if (have > RING / 2) { tail += have; have = 0; flows = false; } else if (have > STALE + need) { tail += have - RESERVE - need; have = RESERVE + need; }
+      now = mach_absolute_time(); if (!flows && have >= RESERVE + need) flows = true; if (flows ? have >= need || now > end : now >= due) break; if (!atomic_load(&l->running)) goto end; usleep(1000);
+    }
+    if (flows && have < need) { flows = false; due = now; }
+    for (UInt32 i = 0; i < n; i++) {
+      if (!flows) { side[0][i] = side[1][i] = 0; continue; }
+      for (; at >= 1; at--) { uint32_t f = __atomic_load_n(ring + 16 + (tail++ & (RING - 1)), __ATOMIC_RELAXED); for (int c = 0; c < 2; c++) { last[c] = next[c]; next[c] = (SInt16)(f >> 16 * c) / 32768.; } }
+      for (int c = 0; c < 2; c++) side[c][i] = (float)(last[c] + (next[c] - last[c]) * at); at += step;
+    }
+    due = flows ? now + length : due + length; if (due + 100000000 < now) due = now;
+    Stamp when = {l->sample, now > length ? now - length : 0, 1, 0, {0}, 7, 0}; l->sample += n; l->hear(&when, n, side);
+  }
+end: if (ring) ring_of(false); free(side[0]); free(side[1]); return NULL;
+}
+static void listener_stop(Recorder *l) { atomic_store(&l->running, false); if (l->joined && !pthread_equal(pthread_self(), l->thread)) { l->joined = false; pthread_join(l->thread, NULL); } }
+static OSStatus listener_start(Recorder *l) {
+  if (atomic_load(&l->running)) return 0; if (l->joined) { l->joined = false; pthread_join(l->thread, NULL); } if (!microphone()) return 'nope'; if (!l->frames || l->frames > SLICE) l->frames = 512; if (!(l->rate >= 1000)) l->rate = RATE;
+  atomic_store(&l->running, true); if (pthread_create(&l->thread, NULL, listen_to, l)) { atomic_store(&l->running, false); return -1; } l->joined = true; return 0;
+}
+// The two sides in the format of the program. More channels stay silent, a single one is the left side.
+static void heard(const Format *f, const Buffers *b, UInt32 from, UInt32 n, float *const side[2]) { static const float none[SLICE]; for (UInt32 c = 0; c < f->channels; c++) store(f, b, c, from, n, c < 2 ? side[c] : none); }

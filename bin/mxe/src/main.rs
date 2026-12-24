@@ -12,6 +12,7 @@ mod desktop;
 mod dock;
 mod install;
 mod keys;
+mod microphone;
 mod window;
 
 anyos_std::entry!(main);

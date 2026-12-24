@@ -264,6 +264,35 @@ pub fn stop_capture() {
     syscall2(SYS_AUDIO_CTL, 13, 0);
 }
 
+/// How a recording ended.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Recorded {
+    /// No longer wanted.
+    Done,
+    /// Refused, ended by the user, or the microphone is gone.
+    Refused,
+    /// There is no microphone, or another program records.
+    Unavailable,
+}
+
+/// Record on this thread, whose name the desktop shows when it asks the user.
+/// `heard` gets PCM S16LE stereo, 48 kHz, once the user has allowed it.
+pub fn record(wanted: impl Fn() -> bool, mut heard: impl FnMut(&[u8])) -> Recorded {
+    if !request_capture() {
+        return Recorded::Unavailable;
+    }
+    let mut sound = [0; 4096];
+    while wanted() {
+        match read_capture(&mut sound) {
+            None => return Recorded::Refused,
+            Some(0) => crate::process::sleep(5),
+            Some(n) => heard(&sound[..n]),
+        }
+    }
+    stop_capture();
+    Recorded::Done
+}
+
 /// Desktop monitor protocol. The kernel binds this to the foreground
 /// session and the compositor's chosen audiomon thread and address space.
 #[derive(Clone, Copy, PartialEq, Eq)]
