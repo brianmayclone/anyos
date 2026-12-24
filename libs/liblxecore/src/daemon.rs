@@ -12,6 +12,7 @@ const PIPE_NAME: &str = "lxed";
 pub(crate) const NOT_RUNNING: &str = "lxed is not running";
 const REQUEST_TIMEOUT_MS: u32 = 8_000;
 const LEASE_TIMEOUT_MS: u32 = 120_000;
+const RELEASE_TIMEOUT_MS: u32 = 30_000;
 
 pub enum LeaseKind {
     Run,
@@ -37,17 +38,7 @@ pub struct RuntimeStatus {
 }
 
 impl RuntimeLease {
-    pub fn release(mut self) {
-        if !self.active {
-            return;
-        }
-        let cmd = match self.kind {
-            LeaseKind::Run => "END_RUN",
-            LeaseKind::Install | LeaseKind::Write => "END_WRITE",
-        };
-        let _ = request(cmd, 2_000);
-        self.active = false;
-    }
+    pub fn release(self) {}
 }
 
 impl Drop for RuntimeLease {
@@ -55,11 +46,12 @@ impl Drop for RuntimeLease {
         if !self.active {
             return;
         }
-        let cmd = match self.kind {
-            LeaseKind::Run => "END_RUN",
-            LeaseKind::Install | LeaseKind::Write => "END_WRITE",
+        let _ = match self.kind {
+            LeaseKind::Run => request("END_RUN", 1_000),
+            // lxed answers after it has looked at the files. Whoever waits for
+            // this program asks for the state of the installation next.
+            LeaseKind::Install | LeaseKind::Write => request("END_WRITE", RELEASE_TIMEOUT_MS),
         };
-        let _ = request(cmd, 1_000);
         self.active = false;
     }
 }
