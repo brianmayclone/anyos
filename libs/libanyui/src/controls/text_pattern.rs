@@ -147,6 +147,14 @@ mod tests {
     }
 
     #[test]
+    fn gives_up_on_endless_work() {
+        // Trying every way to split the letters would take years.
+        assert_eq!(all("(a+)+b", &"a".repeat(5000)), []);
+        assert_eq!(all(r"(\w+\s*)+;", &"some words ".repeat(500)), []);
+        assert_eq!(all("(ab|c)*d", &("ab".repeat(5000) + "d")), [(0, 10001)]);
+    }
+
+    #[test]
     fn groups_in_the_new_text() {
         assert_eq!(replaced(r"(\w+)\((\w*)\)", "f(a)", "$2.$1()"), ["a.f()"]);
         assert_eq!(replaced("a", "a", r"$$1 $& $1 \t\\n\x $"), ["$1 a $1 \t\\n\\x $"]);
