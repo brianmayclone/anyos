@@ -3,6 +3,9 @@
 use super::*;
 use crate::{arch::hal::timer_current_ticks, task::scheduler};
 
+/// Tick counts wrap, so one sleep is at most this long.
+const FAR: u32 = u32::MAX / 2;
+
 pub(super) fn timedwait(set: u64, info: u64, timeout: u64, len: u64, time32: bool) -> u64 {
     if len != 8 {
         return linux_err(EINVAL);
@@ -54,6 +57,7 @@ pub(super) fn timedwait(set: u64, info: u64, timeout: u64, len: u64, time32: boo
         if scheduler::current_signal_interrupts_io() {
             return linux_err(EINTR);
         }
-        crate::net::wait_for_poll_progress();
+        let left = limit.map_or(FAR, |ticks| ticks.saturating_sub(io::waited_ticks(start)).clamp(1, FAR));
+        scheduler::sleep_until_signal_of(mask, timer_current_ticks().wrapping_add(left));
     }
 }

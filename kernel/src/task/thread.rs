@@ -333,6 +333,8 @@ pub struct Thread {
     pub sleep_remaining: u32,
     /// Sleeping in a Linux call that a signal ends early.
     pub(crate) signal_wake: bool,
+    /// Signals that end this sleep although they are blocked, as in sigwait.
+    pub(crate) signal_wait: u64,
     /// PIT tick at which this thread was terminated (for auto-reap grace period).
     pub terminated_at_tick: Option<u32>,
     /// True if this thread shares its page directory with another thread (intra-process child).
@@ -637,6 +639,7 @@ impl Thread {
             wake_at_tick: None,
             sleep_remaining: 0,
             signal_wake: false,
+            signal_wait: 0,
             terminated_at_tick: None,
             pd_shared: false,
             pcid: 0,

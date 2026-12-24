@@ -35,6 +35,11 @@ fn remember_empty(tid: u32, state: &crate::ipc::signal::SignalState) {
     }
 }
 
+/// Whether a queued signal needs handling or is one the thread waits for.
+pub(super) fn signal_ends_sleep(thread: &Thread) -> bool {
+    thread.signals.interrupts_io() || thread.signals.pending() & thread.signal_wait != 0
+}
+
 /// Returns false if the receiver's queue of real-time signals is full.
 pub(super) fn queue_signal(thread: &mut Thread, sig: u32, mut info: SignalInfo) -> bool {
     if thread.abi.is_linux() && info.code != SI_TIMER {
@@ -47,7 +52,7 @@ pub(super) fn queue_signal(thread: &mut Thread, sig: u32, mut info: SignalInfo) 
     let queued = thread.signals.enqueue(sig, info, thread.abi.is_linux());
     // The next timer tick wakes the sleeper. No CPU has to be interrupted
     // here, where some callers hold further state of the scheduler.
-    if thread.signal_wake && thread.state == ThreadState::Blocked && thread.signals.interrupts_io() {
+    if thread.signal_wake && thread.state == ThreadState::Blocked && signal_ends_sleep(thread) {
         super::arm_sleeper(thread, crate::arch::hal::timer_current_ticks());
     }
     queued
@@ -346,7 +351,7 @@ impl super::Scheduler {
                 // If the thread had remaining sleep time, restore it as Blocked
                 // with a new wake_at_tick instead of making it immediately Ready.
                 let interrupted = sched.threads[idx].signal_wake
-                    && sched.threads[idx].signals.interrupts_io();
+                    && signal_ends_sleep(&sched.threads[idx]);
                 if interrupted {
                     sched.threads[idx].sleep_remaining = 0;
                 }
@@ -947,5 +952,14 @@ pub fn kunit_signal_return_cache(ctx: &mut crate::kunit::TestContext) {
         select_return_signal(&mut t) == Some((SIGCHLD, 0, 0)),
         "child exit wakes signal delivery",
     );
+    // sigwait sleeps with its signals blocked. Only those may end it.
+    t.signals.blocked = !0;
+    t.signal_wait = mask;
+    queue_signal(&mut t, SIGCHLD, SignalInfo::empty());
+    ctx.expect_false(signal_ends_sleep(&t), "another blocked signal does not end sigwait");
+    queue_signal(&mut t, SIGUSR1, SignalInfo::empty());
+    ctx.expect_true(signal_ends_sleep(&t), "an awaited signal ends sigwait");
+    t.signal_wait = 0;
+    ctx.expect_false(signal_ends_sleep(&t), "a blocked signal ends no other sleep");
     slot(tid).store(0, Ordering::Release);
 }

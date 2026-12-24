@@ -1144,12 +1144,7 @@ pub(super) fn linux_rt_sigsuspend(mask: u64, sigsetsize: u64) -> u64 {
     if mask == 0 {
         return linux_err(EFAULT);
     }
-    masked_wait(mask, sigsetsize, || {
-        while !crate::task::scheduler::current_has_pending_signal() {
-            crate::net::wait_for_poll_progress();
-        }
-        linux_err(EINTR)
-    })
+    masked_wait(mask, sigsetsize, itimer::pause)
 }
 
 pub(super) fn linux_sigaltstack(ss: u64, old_ss: u64, rsp: u64) -> u64 {

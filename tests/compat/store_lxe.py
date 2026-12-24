@@ -126,12 +126,16 @@ def main():
 
                 def install():
                     click(*action)
-                    click(329, 489)
-                    try:
-                        guest.wait(rb"spawn: '/System/bin/lxe' -> T")
-                    except TimeoutError:
-                        guest.screenshot("no-install")
-                        raise
+                    for last in (False, False, True):
+                        # The page of the app may open late on a busy host.
+                        click(329, 489)
+                        try:
+                            guest.wait(rb"spawn: '/System/bin/lxe' -> T", 20 if last else 8)
+                            break
+                        except TimeoutError:
+                            if last:
+                                guest.screenshot("no-install")
+                                raise
                     time.sleep(1)
 
                 check(b"lxemanager: ui ready" not in guest.log.read_bytes(), "automatic prompt")

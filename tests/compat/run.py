@@ -78,7 +78,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                     "-lXdmcp", "-o", opt / "linux_x11_fullscreen"], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
                 "linux_exec_shared", "linux_crash_wait", "linux_crash_writers", "linux_foreground", "linux_terminal_keys", "linux_tty_nonblock", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
-                "linux_wait_signal", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
+                "linux_wait_signal", "linux_signal_sleep", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
                 "linux_blocking_socket", "linux_sendfile", "linux_folder_rights", "linux_odd_names", "linux_path_race", "linux_rename_race", "linux_held_file", "linux_dual_stack", "linux_hard_link",
                 "linux_sysv", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_terminal_input", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_write_apart", "linux_append_apart",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_order", "linux_fork_snapshot",
@@ -738,6 +738,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                              "waiting for a process group")
                 guest.passes(b"linux_wait_signal: PASS", "lxe run /opt/linux_wait_signal",
                              "signals during wait4 and waitid")
+                guest.passes(b"linux_signal_sleep: PASS", "lxe run /opt/linux_signal_sleep",
+                             "sleeping until a signal")
                 # The programs after this also show that the kernel thread for the
                 # timers does not depend on the program that started it.
                 guest.passes(b"linux_itimer: PASS", "lxe run /opt/linux_itimer", "alarm and interval timers")

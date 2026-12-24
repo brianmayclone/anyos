@@ -739,16 +739,31 @@ pub(crate) fn sleep_until_signal(wake_at: u32) -> bool {
     arm_signal_sleep(None)
 }
 
+/// Sleep like [`sleep_until_signal`], but also end for a signal of `set`, even
+/// if it is blocked. The caller finds out which one with
+/// `current_signalfd_dequeue`.
+pub(crate) fn sleep_until_signal_of(set: u64, wake_at: u32) {
+    if !arm_sleep(Some(wake_at), set) {
+        schedule();
+        arm_sleep(None, 0);
+    }
+}
+
 /// The two halves of [`sleep_until_signal`], for callers that register
 /// themselves as waiting under a lock. After `Some` returned false, call
 /// `schedule()` and then this function with `None`.
 pub(crate) fn arm_signal_sleep(until: Option<u32>) -> bool {
+    arm_sleep(until, 0)
+}
+
+fn arm_sleep(until: Option<u32>, set: u64) -> bool {
     let mut guard = SCHEDULER.lock();
     let cpu_id = get_cpu_id();
     let Some(sched) = guard.as_mut() else { return true };
     let Some(idx) = sched.current_idx(cpu_id) else { return true };
     let thread = &mut sched.threads[idx];
-    let interrupted = thread.retirement_requested() || thread.signals.interrupts_io();
+    thread.signal_wait = set;
+    let interrupted = thread.retirement_requested() || super::signals::signal_ends_sleep(thread);
     thread.signal_wake = until.is_some() && !interrupted;
     if let (Some(wake_at), false) = (until, interrupted) {
         // Same order as in sleep_until().
