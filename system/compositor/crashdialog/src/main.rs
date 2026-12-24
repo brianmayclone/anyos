@@ -12,7 +12,6 @@ const DIALOG_W: u32 = 560;
 const PAD: i32 = 24;
 const ICON: u32 = 64;
 const TEXT_X: i32 = PAD + ICON as i32 + 18;
-const TEXT_W: u32 = DIALOG_W - TEXT_X as u32 - PAD as u32;
 /// Icon and message above the details and the buttons.
 const HEADER_H: u32 = 124;
 const DETAILS_H: u32 = 260;
@@ -315,11 +314,13 @@ fn main() {
     };
 
     let tc = anyui::theme::colors();
+    // The longest line needs about 460; a small screen gets a narrower dialog.
+    let width = DIALOG_W.min(anyui::screen_size().0.saturating_sub(16)).max(460);
     let win = anyui::Window::new_with_flags(
         &title,
         -1,
         -1,
-        DIALOG_W,
+        width,
         HEADER_H + FOOTER_H,
         anyui::WIN_FLAG_ALWAYS_ON_TOP
             | anyui::WIN_FLAG_SKIP_TASKBAR
@@ -338,7 +339,7 @@ fn main() {
 
     let header = anyui::View::new();
     header.set_dock(anyui::DOCK_TOP);
-    header.set_size(DIALOG_W, HEADER_H);
+    header.set_size(width, HEADER_H);
     header.set_color(tc.window_bg);
     win.add(&header);
 
@@ -355,7 +356,7 @@ fn main() {
     ] {
         let label = anyui::Label::new(text);
         label.set_position(TEXT_X, y);
-        label.set_size(TEXT_W, 24);
+        label.set_size(width - TEXT_X as u32 - PAD as u32, 24);
         label.set_font_size(size);
         if bold {
             label.set_font(1);
@@ -380,7 +381,7 @@ fn main() {
         open = !open;
         details.set_visible(open);
         toggle.set_text(t(if open { "Hide Details" } else { "Show Details" }));
-        win.resize(DIALOG_W, HEADER_H + FOOTER_H + if open { DETAILS_H } else { 0 });
+        win.resize(width, HEADER_H + FOOTER_H + if open { DETAILS_H } else { 0 });
     });
 
     win.on_close(|_| anyui::quit());

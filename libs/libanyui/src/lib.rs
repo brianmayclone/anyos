@@ -186,9 +186,9 @@ pub extern "C" fn anyui_set_window_clip(id: u32, scale: u32, l: i32, t: i32, r: 
 pub extern "C" fn anyui_begin_transition(id: ControlId, kind: u32, duration_ms: u32) -> u32 {
     let st = state();
     let Some(control) = control::find_idx(&st.controls, id) else { return 0 };
-    let (_, _, w, h) = {
+    let (w, h) = {
         let b = st.controls[control].base();
-        (b.x, b.y, b.w, b.h)
+        (b.w, b.h)
     };
     let (x, y) = control::abs_position(&st.controls, id);
     let mut root = control;
@@ -203,13 +203,15 @@ pub extern "C" fn anyui_begin_transition(id: ControlId, kind: u32, duration_ms: 
     if kind != transition::FADE {
         window_fit::to_start(st, i);
     }
+    // A scrolled page moves as a whole, up to the scroll bars.
+    let area = window_fit::shown(st, i).unwrap_or((x, y, w, h));
     let win = &mut st.comp_windows[i];
     win.transition = None;
     // The first frame is complete once nothing asks for a full repaint.
     if !motion::enabled() || win.clip.is_some() || win.dirty && win.dirty_rect.is_none() {
         return 0;
     }
-    win.transition = event_loop::scale_and_clamp_rect((x, y, w, h), win.width, win.height)
+    win.transition = event_loop::scale_and_clamp_rect(area, win.width, win.height)
         .and_then(|area| {
             transition::Transition::capture(&win.back_buffer, win.width, area, kind, duration_ms)
         });

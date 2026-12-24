@@ -237,7 +237,7 @@ menu bar and the Dock. This matters on small screens and at a high scale.
   only below its `set_min_size()`, or below the requested size if its controls
   have fixed positions and the program does not handle `EVENT_RESIZE`.
 - Moving on with Tab scrolls the focused control into view. A `Forward` or
-  `Back` page transition starts the new page at the top.
+  `Back` page transition starts the new page at the top and moves the whole view.
 
 Other windows without a frame, such as the Dock, keep exactly the size they ask
 for. Set `set_min_size()` for windows with docked controls that need more room.

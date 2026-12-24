@@ -226,6 +226,16 @@ impl InstallerApp {
     }
 
     fn show(&mut self, step: Page) {
+        if step != self.page {
+            // The choice between new and upgrade follows the welcome page.
+            let order = |p: Page| if p == Page::Choice { 1 } else { 2 * p as usize };
+            let kind = if order(step) < order(self.page) {
+                ui::Transition::Back
+            } else {
+                ui::Transition::Forward
+            };
+            self.pages[self.page as usize].begin_transition(kind);
+        }
         self.page = step;
         self.advanced.set_visible(step == Page::Destination && !self.upgrade_mode);
 

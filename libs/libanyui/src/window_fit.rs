@@ -137,6 +137,13 @@ fn insert(st: &mut AnyuiState, wi: usize, win: ControlId) {
     st.comp_windows[wi].frame = Some(Frame { scroll, page });
 }
 
+/// The part of the window that shows the page, without the scroll bars.
+pub(crate) fn shown(st: &AnyuiState, wi: usize) -> Option<(i32, i32, u32, u32)> {
+    let frame = st.comp_windows[wi].frame?;
+    let base = st.controls[control::find_idx(&st.controls, frame.scroll)?].base();
+    Some((base.x, base.y, base.w.saturating_sub(room::BAR), base.h.saturating_sub(room::BAR)))
+}
+
 /// Another page begins at its top, not where the last one was left.
 pub(crate) fn to_start(st: &mut AnyuiState, wi: usize) {
     let Some(frame) = st.comp_windows[wi].frame else { return };
@@ -144,7 +151,7 @@ pub(crate) fn to_start(st: &mut AnyuiState, wi: usize) {
     if let Some(view) = control::cast_mut::<crate::controls::scroll_view::ScrollView>(
         &mut st.controls[i], ControlKind::ScrollView,
     ) {
-        view.set_scroll_offsets(0, 0);
+        view.set_scroll_offsets(view.scroll_x, 0);
     }
 }
 
