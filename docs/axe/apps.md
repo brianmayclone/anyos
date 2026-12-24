@@ -64,7 +64,7 @@ tried. **✗** means that it did not get that far.
 | Armbat | 0.2.1 | ARM64 | ✓ | **?** Opened its empty start page. No app was added. |
 | Arrow Escape: Infinite Puzzle | 1.0.16 | x86-64 | ✓ | **✓** Sent the first arrows off the board in the first level. |
 | Bati: Fitness RPG | 3.1.0 | ARM64 | ✓ | **?** Went through the introduction to the start page. No training was entered. |
-| Block Blast | 1.0.7 | x86-64 | ✓ | **?** Started the first level. No move was made. |
+| Block Blast | 1.0.7 | x86-64 | ✓ | **✓** Placed a block in the first level and got points for it. |
 | Block Sort - Reassemble Grid | 1.0.1 | x86-64 | ✓ | **✓** Turned a piece and placed it in the first level. |
 | BlockDrop: Block Puzzle | 1.0.82 | x86-64 | ✓ | **✓** Placed blocks in a running game. |
 | Brogue CE Android | 1.16.0.2 | x86-64 | ✓ | **✓** Started a game and walked through the first room. |
@@ -78,9 +78,9 @@ tried. **✗** means that it did not get that far.
 | Dacit | 3.0.7 | x86-64 | ✓ | **?** Opened an exercise. The recordings for it were not loaded. |
 | Daily Crossword | 1.0.2 | x86-64 | ✓ | **✓** Entered the first word of the daily puzzle. |
 | Dima Defense ⚔️ | 1.4.1 | x86-64 | ✓ | **?** Opened the options from the main menu. Nothing was played. |
-| Disc Tracker | 0.28.1 | ARM64 | ✓ | **?** Opened the empty bag. No disc was added. |
+| Disc Tracker | 0.28.1 | ARM64 | ✓ | **✓** Added a disc, which then showed in the collection. |
 | Dolphin Emulator | 2603a | x86-64 | ✓ | **✗** Ends at start on processors with AVX-512, which anyOS does not offer to programs yet. |
-| Dungeon Crawl Stone Soup | 0.35.0-2-g68a83ab4c3 | x86-64 | ✓ | **?** Started the game up to the choice of the kind of game. |
+| Dungeon Crawl Stone Soup | 0.35.0-2-g68a83ab4c3 | x86-64 | ✓ | **✓** Created a character, explored the first floor by keyboard and met two monsters. |
 | Easter Eggs | 5.8.2 | x86-64 | ✓ | **?** Opened the entry of a version with its time line. No egg was started. |
 | Echo Tiles - Play Your Music | 1.0.2 | x86-64 | ✓ | **?** Started the included song up to its first tile. It was not played. |
 | Endless Sky | 0.11.4-64 | ARM64 | ✓ | **?** Opened the main menu. No game was started. |
@@ -89,9 +89,9 @@ tried. **✗** means that it did not get that far.
 | Goose: Tap & Fly Arcade | 1.0.1 | x86-64 | ✓ | **✓** Played a round up to its end. |
 | HyleX (Entropy / Hyle 7) | 1.2.0 | x86-64 | ✓ | **✓** Placed a stone in a game against the computer. |
 | Idle Fantasy | 2.3.6 | x86-64 | ✓ | **✓** Created a character and sent it mining. |
-| Infra Arcana | 24.0.0.2 | x86-64 | ✓ | **?** Started a new journey and reached the choice of background. |
+| Infra Arcana | 24.0.0.2 | x86-64 | ✓ | **✓** Started a journey as a war veteran and walked a few steps by keyboard. |
 | J2ME Loader | 1.9.1 | x86-64 | ✓ | **?** Opened the start page with a question for its folder. No game was loaded. |
-| Lichess | 0.32.4 | ARM64 | ✓ | **?** Flutter. Loaded the start page with current tournaments and opened the puzzles page. No game was played. |
+| Lichess | 0.32.4 | ARM64 | ✓ | **✓** Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
 | Luanti | 5.18.1 | x86-64 | ✓ | **?** 3D. Switched tabs in the main menu. Games must be downloaded first. |
 | Ludo | 1.0.5 | x86-64 | ✓ | **✓** Rolled the dice in a game against three computer players. |
 | MA Word Maker | v2.6.13 | ARM64 | ✓ | **✓** Solved the first level by swiping over the letters. |
@@ -132,14 +132,14 @@ tried. **✗** means that it did not get that far.
 | Amaze File Manager | 3.11.5 | x86-64 | ✓ | **✓** Created a folder in the shared storage of the app. |
 | AndStatus | 62.03 | none | ✓ | **?** Opened the page to add an account. No account was added. |
 | AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✓** Added a card with a front and a back, the deck shows it as due. |
-| AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **?** Added a folder of the user as a podcast. Nothing was played. |
+| AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **✓** Searched for a podcast and played an episode from the internet with sound. A folder of the user can be added as a podcast, it was not played. |
 | App Manager | 4.1.1 | x86-64 | ✓ | **?** Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
 | Audio Recorder | 2.6.0 | x86-64 | ✓ | **✓** Recorded a test tone after anyOS had asked, and saved it as M4A. The app showed the recording. Before the permission and without a microphone it records silence. |
 | Audio Spectrum Analyzer | 3.2 | none | ✓ | **✓** Showed a test tone of 1 kHz at 999.9 Hz. |
 | Aurora Store | 4.8.6 | x86-64 | ✓ | **?** Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | Baby Dots | 1.10.0 | none | ✓ | **?** Showed the moving shapes. |
 | Binary Eye | 1.77.1 | x86-64 | ✓ | **✓** Read a QR code from the camera after anyOS had asked, and showed its text. |
-| Breezy Weather | 6.2.3_freenet | x86-64 | ✓ | **?** Opened the search for a place. No forecast was loaded. |
+| Breezy Weather | 6.2.3_freenet | x86-64 | ✓ | **✓** Searched for a place and showed its weather and the forecast, also after a restart. |
 | Briar | 1.5.24 | x86-64 | ✓ | **?** Created an account that exists only on the computer and opened the contacts. No message was sent. |
 | Camera (Fossify) | 1.5.0 | x86-64 | ✓ | **✓** Took a photo and recorded a video after anyOS had asked. The sound of the video was not checked. |
 | Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **✓** Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
@@ -212,5 +212,5 @@ tried. **✗** means that it did not get that far.
 | VLC | 3.7.2 | x86-64 | ✓ | **✓** Played a local video that was opened from the Finder. The sound was not checked. |
 | Voice Recorder (Fossify) | 1.7.5 | x86-64 | ✓ | **✓** Recorded a test tone into the folder Documents of its storage after anyOS had asked, and listed the recording. |
 | WiFiAnalyzer | 3.3.1 | none | ✓ | **?** Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
-| Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **?** Went through the first pages of the introduction. No article was opened. |
+| Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **✓** Searched, opened the article of the day with its pictures and scrolled in it. |
 | Xtra | 2.61.1 | x86-64 | ✓ | **✓** Opened a live stream from the internet with its chat. |
