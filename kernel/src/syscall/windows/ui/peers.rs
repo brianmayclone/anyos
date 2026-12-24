@@ -202,7 +202,8 @@ const NESTING: usize = 8;
 const WS_DISABLED: u32 = 0x0800_0000;
 
 /// Place a top-level window inside a window of another process, or release it
-/// with a zero parent. Either side may ask: a program can also take in the
+/// with a zero parent. A child of a hidden window can also move into another
+/// top-level window of its own process. Either side may ask: a program can also take in the
 /// window of a process it started. Returns the previous parent or the desktop.
 fn embed(pd: u64, hwnd: u64, parent: u64) -> Result<u64, u32> {
     let tid = scheduler::current_tid();
@@ -217,7 +218,7 @@ fn embed(pd: u64, hwnd: u64, parent: u64) -> Result<u64, u32> {
     let target = holder(hwnd).ok_or(1400u32)?;
     let own = table.iter().find(|p| p.pd == target).and_then(|p| root(&p.ui, hwnd)).ok_or(1400u32)?.shm;
     if parent != 0 {
-        if holder(parent).ok_or(1400u32)? == target {
+        if holder(parent).ok_or(1400u32)? == target && hwnd == own as u64 {
             return Err(50); // Relations inside a process stay with the process.
         }
         let mut above = parent;

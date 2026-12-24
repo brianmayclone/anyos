@@ -47,6 +47,10 @@ typedef struct {
     u32 menu_hash; // of the menu that the desktop shows
     int erased;    // no WM_ERASEBKGND is due
     int told[4];   // outer bounds in the last WM_WINDOWPOSCHANGED
+    // A window without pixels, such as a message-only one, cannot hold its
+    // children itself. Each of them lives in a hidden carrier until SetParent
+    // shows it elsewhere. `carrying` is the carrier of a child in creation.
+    uintptr_t carrier, carrying;
 } Window64;
 static Window64 bindings[WINDOWS];
 static u32 pending_lists;
@@ -486,7 +490,7 @@ int WIN(AreDpiAwarenessContextsEqual, 8) AreDpiAwarenessContextsEqual(intptr_t a
 
 // CREATE_PROC passes a stack-local CREATESTRUCT. Establish the binding
 // before WM_NCCREATE so the app may set GWLP_USERDATA or subclass there.
-static u32 create_binding(uintptr_t h, const uintptr_t *create, uintptr_t *icon) {
+static u32 create_binding(uintptr_t h, uintptr_t *create, uintptr_t *icon) {
     u32 size = 0;
     uintptr_t proc = wxe_class_info(h, &size, icon);
     if (!proc || !create || !ensure_queue())
@@ -497,6 +501,12 @@ static u32 create_binding(uintptr_t h, const uintptr_t *create, uintptr_t *icon)
     if (size)
         __builtin_memset(extra, 0, size);
     enter();
+    for (unsigned i = 0; create[3] && i < WINDOWS; ++i)
+        if (bindings[i].carrying == create[3]) {
+            bindings[i].carrying = 0;
+            create[3] = bindings[i].h; // the parent the program named
+            break;
+        }
     Window64 *b = binding(0);
     if (!b) {
         leave();
@@ -614,7 +624,7 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     int creating = !serial && m == 1;
     uintptr_t icon = 0;
     if (creating) {
-        serial = create_binding(h, (const uintptr_t *)l, &icon);
+        serial = create_binding(h, (uintptr_t *)l, &icon);
         if (!serial)
             return UINTPTR_MAX;
     }
@@ -653,15 +663,18 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
             }
         }
         call_bound(h, serial, 0x82, 0, 0);
+        uintptr_t carrier = 0;
         enter();
         b = binding(h);
         if (b && b->serial == serial) {
+            carrier = b->carrier;
             raw_destroy(h);
             discard(b->tid, h);
             release_children(h);
             release_binding(b);
         }
         leave();
+        if (carrier) WxeDestroyWindow(carrier);
     }
     return result;
 }

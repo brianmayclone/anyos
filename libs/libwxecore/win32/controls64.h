@@ -181,6 +181,9 @@ static uintptr_t announce_control(uintptr_t h, const CreateData *data) {
     return 0;
 }
 
+static uintptr_t make_carrier(uintptr_t parent, u32 style);
+static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier);
+
 #define CREATE_CONTROL(S) \
     DISPATCH_IMPORT uintptr_t WxeCreateWindowEx##S(u32, uintptr_t, const void *, u32, int, int, \
                                                    int, int, uintptr_t, uintptr_t, uintptr_t, void *); \
@@ -191,12 +194,14 @@ static uintptr_t announce_control(uintptr_t h, const CreateData *data) {
         if (class_equals(cls, #S[0] == 'W', "mdiclient")) register_mdi(); \
         if (ex & 0x40) \
             return mdi_create(parent, ex, cls, title, style, x, y, w, height, module, parameter, #S[0] == 'W'); \
-        uintptr_t h = WxeCreateWindowEx##S(ex, cls, title, style, x, y, w, height, parent, \
-                                           id, module, parameter); \
+        uintptr_t carrier = make_carrier(parent, style); \
+        uintptr_t h = WxeCreateWindowEx##S(ex, cls, title, style, x, y, w, height, \
+                                           carrier ? carrier : parent, id, module, parameter); \
         h = remember_control(h, parent, id, module, style, ex, \
             h && (style & 0x4000000f) == 0x4000000b && is_button(cls, #S[0] == 'W'), \
             h && (style & 0x40000000) && edit_class(cls, #S[0] == 'W'), \
             h && (style & 0x40000000) && class_equals(cls, #S[0] == 'W', "syslistview32")); \
+        if (carrier) h = settle_carrier(h, parent, carrier); \
         if (!h || !__atomic_load_n(&hook_count, __ATOMIC_ACQUIRE)) return h; \
         const CreateData data = {parameter, module, id, parent, height, w, y, x, style, title, cls, ex}; \
         return announce_control(h, &data); \
@@ -204,6 +209,35 @@ static uintptr_t announce_control(uintptr_t h, const CreateData *data) {
 CREATE_CONTROL(A)
 CREATE_CONTROL(W)
 #undef CREATE_CONTROL
+
+static uintptr_t make_carrier(uintptr_t parent, u32 style) {
+    if (!(style & 0x40000000) || parent < 0x7ffe0000 || parent == UINTPTR_MAX - 2) return 0;
+    enter();
+    Window64 *b = binding(parent);
+    // Other windows without pixels are hidden popups of no size.
+    u32 serial = b && b->tid == me() && b->parent == UINTPTR_MAX - 2 ? b->serial : 0;
+    leave();
+    if (!serial) return 0;
+    uintptr_t carrier = WxeCreateWindowExW(0, (uintptr_t)L"Static", L"", 0x80000000u, 0, 0, 1, 1, 0, 0, 0, NULL);
+    enter();
+    b = binding(parent);
+    if (b && b->serial == serial) b->carrying = carrier;
+    leave();
+    return carrier;
+}
+static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier) {
+    enter();
+    Window64 *b = binding(parent);
+    if (b && b->carrying == carrier) b->carrying = 0;
+    b = h ? binding(h) : NULL;
+    if (b) {
+        b->carrier = carrier;
+        b->reparented = 1; // its native host does not go with the parent
+    }
+    leave();
+    if (!b) WxeDestroyWindow(carrier);
+    return b ? h : 0;
+}
 
 DISPATCH_IMPORT uintptr_t WxeSendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT uintptr_t WxeSendMessageA(uintptr_t, u32, uintptr_t, uintptr_t);

@@ -19,6 +19,17 @@ uintptr_t WIN(GetParent, 4) GetParent(uintptr_t h) {
 
 // Registered child windows share the native host of their root. Make
 // the native change first, without holding the process queue lock.
+static int move_child(uintptr_t h, uintptr_t parent, uintptr_t carrier) {
+    int shown_elsewhere = WxePeers(PEER_CONTAINER, h, 0, 0) != 0;
+    if (carrier && parent >= 0x7ffe0000)
+        return !shown_elsewhere || WxePeers(PEER_EMBED, h, 0, 0);
+    if (!carrier) {
+        if (shown_elsewhere) WxePeers(PEER_EMBED, h, 0, 0);
+        if (WxeReparentChild(h, parent)) return 1;
+    }
+    // Another top-level window: the hidden host shows its child there.
+    return WxePeers(PEER_EMBED, h, parent, 0) != 0;
+}
 uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
     if (parent == 1) parent = 0;
     sync_container(h);
@@ -81,8 +92,9 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
                     (b->style & 0x40000000 || b->parent == UINTPTR_MAX - 2) ? b->parent : 1;
     if (b->proc && h >= 0x40000000 && h < 0x7ffe0000 && old != parent) {
         u32 serial = b->serial;
+        uintptr_t carrier = b->carrier;
         leave();
-        if (!WxeReparentChild(h, parent)) return fail(50);
+        if (!move_child(h, parent, carrier)) return fail(50);
         enter();
         b = binding(h);
         if (!b || b->serial != serial) {

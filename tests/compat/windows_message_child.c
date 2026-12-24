@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT
+// Children of message-only windows, and their move into a visible window.
+typedef unsigned long long u64;
+typedef unsigned u32;
+typedef unsigned short u16;
+#define IMPORT __declspec(dllimport)
+typedef struct { u32 size, style; void *proc; int class_extra, window_extra; u64 instance, icon, cursor, background; const u16 *menu, *name; u64 small; } Class;
+typedef struct { u64 h; u32 message; u64 w, l; u32 time; int x, y; } Message;
+IMPORT void ExitProcess(u32);
+IMPORT void Sleep(u32);
+IMPORT u64 GetModuleHandleW(const u16 *);
+IMPORT u16 RegisterClassExW(const Class *);
+IMPORT u64 CreateWindowExW(u32, const u16 *, const u16 *, u32, int, int, int, int, u64, u64, u64, void *);
+IMPORT u64 DefWindowProcW(u64, u32, u64, u64);
+IMPORT u64 SendMessageW(u64, u32, u64, u64);
+IMPORT u64 SetParent(u64, u64);
+IMPORT u64 GetParent(u64);
+IMPORT u64 GetAncestor(u64, u32);
+IMPORT int IsChild(u64, u64);
+IMPORT int IsWindow(u64);
+IMPORT int IsWindowVisible(u64);
+IMPORT int ShowWindow(u64, int);
+IMPORT int SetWindowPos(u64, u64, int, int, int, int, u32);
+IMPORT int GetClientRect(u64, int *);
+IMPORT int ClientToScreen(u64, int *);
+IMPORT int DestroyWindow(u64);
+IMPORT int PeekMessageW(Message *, u64, u32, u32, u32);
+IMPORT u64 DispatchMessageW(const Message *);
+IMPORT u64 CreateSolidBrush(u32);
+#define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
+
+static u64 named_parent;
+static int destroyed, painted;
+static u64 procedure(u64 h, u32 m, u64 w, u64 l) {
+    if (m == 0x81) named_parent = ((u64 *)l)[3];
+    if (m == 0x02) ++destroyed;
+    if (m == 0x0f) ++painted;
+    if (m == 0x8001) return w + 1;
+    return DefWindowProcW(h, m, w, l);
+}
+static void pump(void) {
+    Message m;
+    for (int i = 0; i < 40; ++i, Sleep(10))
+        while (PeekMessageW(&m, 0, 0, 0, 1)) DispatchMessageW(&m);
+}
+void mainCRTStartup(void) {
+    u64 instance = GetModuleHandleW(0);
+    Class c = {.size = sizeof c, .proc = procedure, .instance = instance,
+               .background = CreateSolidBrush(0x00ff00), .name = L"WxeMessageChild"};
+    CHECK(1, RegisterClassExW(&c));
+    u64 hidden = CreateWindowExW(0, c.name, 0, 0, 0, 0, 1, 1, (u64)-3, 0, instance, 0);
+    CHECK(2, hidden);
+    u64 child = CreateWindowExW(0, c.name, 0, 0x46010000, 5, 6, 70, 80, hidden, 7, instance, 0);
+    CHECK(3, child);
+    CHECK(4, named_parent == hidden && GetParent(child) == hidden && GetAncestor(child, 1) == hidden);
+    CHECK(5, IsChild(hidden, child) && !IsWindowVisible(child) && SendMessageW(child, 0x8001, 41, 0) == 42);
+    u64 second = CreateWindowExW(0, c.name, 0, 0x46010000, 0, 0, 10, 10, hidden, 0, instance, 0);
+    CHECK(6, second && second != child && GetParent(second) == hidden);
+    u64 grandchild = CreateWindowExW(0, c.name, 0, 0x56000000, 1, 2, 10, 10, child, 0, instance, 0);
+    CHECK(7, grandchild && GetParent(grandchild) == child && IsChild(hidden, grandchild));
+
+    u64 top = CreateWindowExW(0, c.name, L"Child", 0x10cf0000, 60, 60, 400, 300, 0, 0, instance, 0);
+    CHECK(8, top);
+    CHECK(9, SetParent(child, top) == hidden && GetParent(child) == top && GetAncestor(child, 2) == top);
+    CHECK(10, SetWindowPos(child, 0, 20, 30, 200, 100, 0x14) && ShowWindow(child, 5) == 0);
+    pump();
+    int r[4], a[2] = {0, 0}, b[2] = {0, 0};
+    CHECK(11, GetClientRect(child, r) && r[2] == 200 && r[3] == 100);
+    CHECK(12, ClientToScreen(top, a) && ClientToScreen(child, b) && b[0] - a[0] == 20 && b[1] - a[1] == 30);
+    CHECK(13, IsWindowVisible(child));
+    CHECK(14, painted);
+    // Between two top-level windows, and back.
+    u64 other = CreateWindowExW(0, c.name, L"Other", 0x10cf0000, 160, 160, 300, 200, 0, 0, instance, 0);
+    CHECK(15, other && SetParent(child, other) == top && GetParent(child) == other && !IsChild(top, child));
+    CHECK(16, SetParent(child, hidden) == other && GetParent(child) == hidden);
+    CHECK(17, SetParent(child, top) == hidden);
+    destroyed = 0;
+    CHECK(18, DestroyWindow(hidden) && destroyed == 2 && !IsWindow(second) && IsWindow(child));
+    destroyed = 0;
+    CHECK(19, DestroyWindow(top) && destroyed == 3 && !IsWindow(child) && !IsWindow(grandchild));
+    CHECK(20, DestroyWindow(other));
+    ExitProcess(0);
+}
