@@ -74,7 +74,7 @@ fn unpack(text: &str, blocks: &mut BTreeMap<(i32, i32, i32), u8>) {
     for entry in text.split(';') {
         let mut n = entry.split(',').map(|n| n.parse::<i32>().ok());
         if let (Some(Some(x)), Some(Some(y)), Some(Some(z)), Some(Some(id))) = (n.next(), n.next(), n.next(), n.next()) {
-            if (0..block::BLOCK_COUNT as i32).contains(&id) {
+            if u8::try_from(id).is_ok_and(block::known) {
                 blocks.insert((x, y, z), id as u8);
             }
         }

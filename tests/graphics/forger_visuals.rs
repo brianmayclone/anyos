@@ -3,6 +3,12 @@
 extern crate alloc;
 #[path = "../../apps/forger/src/block.rs"]
 mod block;
+#[path = "../../apps/forger/src/circuit.rs"]
+mod circuit;
+#[path = "../../apps/forger/src/math.rs"]
+mod math;
+#[path = "../../apps/forger/src/physics.rs"]
+mod physics;
 #[path = "../../apps/forger/src/mesh.rs"]
 mod mesh;
 #[path = "../../apps/forger/src/noise.rs"]
@@ -304,7 +310,7 @@ fn terrain_ranges_trim_only_clipped_layers_and_never_draw_water_as_solid() {
     chunk.set(8, 67, 8, block::WATER);
     scene.chunks.insert((0, 0), chunk);
     let mesh = mesh::build_chunk_mesh(&scene, 0, 0);
-    let draw = |y, water| mesh.ranges.draw(&camera(y), water, false);
+    let draw = |y, water: bool| mesh.ranges.draw(&camera(y), if water { mesh::Kind::Water } else { mesh::Kind::Terrain }, false);
     assert_eq!(draw(4., false), (0, 36));
     assert_eq!(draw(35., false), (36, 36));
     assert_eq!(draw(67., false), (72, 36));
@@ -364,8 +370,8 @@ fn showcase_visibility_compares_the_same_mesh_and_camera() {
                     mesh.detail_vertex_count
                 };
         }
-        let (first, solid) = mesh.ranges.draw(&mvp, false, include_grass);
-        let (start, water) = mesh.ranges.draw(&mvp, true, false);
+        let (first, solid) = mesh.ranges.draw(&mvp, mesh::Kind::Terrain, include_grass);
+        let (start, water) = mesh.ranges.draw(&mvp, mesh::Kind::Water, false);
         assert!(first + solid <= mesh.solid_vertex_count);
         if water != 0 {
             assert_eq!(start, mesh.solid_vertex_count);
@@ -375,4 +381,25 @@ fn showcase_visibility_compares_the_same_mesh_and_camera() {
     }
     println!("showcase vertices, previous selection={previous}, visible ranges={visible}");
     assert!(visible > 0 && visible < previous);
+}
+
+#[test]
+fn glass_and_parts_of_circuits_have_their_own_passes() {
+    let mut w = world::World::new(1);
+    w.ensure_chunks_around(0, 0, 0);
+    let plain = mesh::build_chunk_mesh(&w, 0, 0);
+    w.set_block(4, 150, 4, block::GLASS);
+    w.set_block(5, 150, 4, block::GLASS);
+    let glass = mesh::build_chunk_mesh(&w, 0, 0);
+    // One block of two panes, nothing between them.
+    assert_eq!(glass.vertex_count - plain.vertex_count, 36);
+    assert_eq!(glass.solid_vertex_count, plain.solid_vertex_count);
+    assert_eq!(glass.water_vertex_count, plain.water_vertex_count);
+    w.set_block(9, 149, 9, block::STONE);
+    w.set_block(9, 150, 9, block::CABLE_ON);
+    w.set_block(9, 150, 8, block::LAMP_ON);
+    let parts = mesh::build_chunk_mesh(&w, 0, 0);
+    assert_eq!(parts.torches.len(), 1);
+    assert_eq!(parts.vertices.len(), parts.vertex_count as usize * mesh::FLOATS_PER_VERTEX);
+    assert!(parts.vertices.iter().all(|v| v.is_finite()));
 }

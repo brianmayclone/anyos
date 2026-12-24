@@ -37,6 +37,8 @@ pub enum News {
     Strike { damage: f32, from: V3 },
     Teleport(V3),
     Hour(f32),
+    /// An explosion here.
+    Blast(V3),
     Said { from: String, text: String },
     /// The game is over for this reason.
     Lost(String),
@@ -173,7 +175,12 @@ impl Client {
                     true
                 });
             }
-            ToGuest::Burst { id, pos, count } => sim.bodies.chips(id, pos, count.min(40) as usize, 2.6),
+            ToGuest::Burst { id, pos, count } => {
+                if id == block::TORCH && count >= 40 {
+                    news.push(News::Blast(pos));
+                }
+                sim.bodies.chips(id, pos, count.min(40) as usize, if count >= 40 { 9.0 } else { 2.6 });
+            }
             ToGuest::Supplies(counts) => news.push(News::Supplies(counts)),
             ToGuest::Strike { damage, from } => news.push(News::Strike { damage, from }),
             ToGuest::Teleport(pos) => news.push(News::Teleport(pos)),
@@ -215,6 +222,7 @@ impl Client {
         }
         sim.bodies.step_chips(&sim.world, dt);
         sim.bodies.bursts.clear();
+        sim.world.sparks.clear();
         self.beat -= dt;
         if self.begun && self.beat <= 0.0 {
             self.beat = BEAT;

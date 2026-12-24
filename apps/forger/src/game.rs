@@ -41,7 +41,6 @@ pub fn update_canvas_size(s: &mut crate::state::GameState) {
         s.fb_h = (cur_h / s.render_divisor).max(1);
         libgl_client::gl_resize(s.fb_w, s.fb_h);
         libgl_client::viewport(0, 0, s.fb_w as i32, s.fb_h as i32);
-        crate::menu::layout(&s.menu_ui, s.canvas_w, s.canvas_h);
     }
 }
 
@@ -244,8 +243,9 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
         s.demo = Some(demo);
     }
     show_movers(s, now);
-    s.renderer.yaw = s.player.yaw;
-    s.renderer.pitch = s.player.pitch;
+    let tremble = s.shake * s.shake * 0.035;
+    s.renderer.yaw = s.player.yaw + tremble * gl::sin(now as f32 * 0.071 % 6.283);
+    s.renderer.pitch = s.player.pitch + tremble * gl::sin(now as f32 * 0.093 % 6.283);
     s.renderer
         .render(ex, ey, ez, s.fb_w, s.fb_h, s.settings.shadows_enabled, now);
     blit_frame_to_canvas(s, true);
@@ -317,7 +317,7 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
 fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
     if draw_hud {
         crate::ui::draw_company(s);
-        let mining_block = s.mining_target.map(|target| target.block_id);
+        let mining_block = s.mining_target.map(|target| block::item(target.block_id));
         crate::ui::draw_hud(
             &s.canvas,
             s.canvas_w,
@@ -330,7 +330,10 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.mouse_captured,
             s.rescue_notice > 0,
             s.settings.show_fps.then_some(s.fps_display),
+            &s.icons,
         );
+    } else {
+        crate::menu::draw(s);
     }
 }
 

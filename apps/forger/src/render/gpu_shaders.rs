@@ -92,13 +92,13 @@ void main() {
     vec3 side = abs(n);
     vec2 face = floor(vTexCoord * 8.0);
     vec2 flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
-    // Smaller texture levels reach further into the neighbour in the atlas.
-    float inset = clamp(vSurface.z * 0.0011, 0.0078125, 0.0625);
-    vec2 uv = (face + fract(flat) * (1.0 - 2.0 * inset) + inset) * 0.125;
+    // Each tile has a border of a tenth of its cell, see with_borders.
+    vec2 uv = (face + fract(flat) * 0.8 + 0.1) * 0.125;
     vec3 right = vec3(1.0 - side.x, 0.0, side.x);
     vec3 down = vec3(0.0, side.y - 1.0, side.y);
     if (vTexCoord.x < 0.0) {
-        uv = vec2(-vTexCoord.x, vTexCoord.y);
+        uv = vec2(-vTexCoord.x, vTexCoord.y) * 8.0;
+        uv = (floor(uv) + fract(uv) * 0.8 + 0.1) * 0.125;
         right = vec3(n.z, 0.0, -n.x);
     }
     vec4 tex = texture2D(uTexture, uv);
@@ -208,6 +208,14 @@ macro_rules! occlusion_tap {
         )
     };
 }
+
+/// The scene as it is, for glass that shows what is behind it.
+pub const FS_COPY: &str = "varying vec2 vUv;
+uniform sampler2D uScene;
+void main() {
+    gl_FragColor = texture2D(uScene, vUv);
+}
+";
 
 /// How much nearby geometry covers each point, from the depth alone.
 pub const FS_OCCLUSION: &str = concat!(

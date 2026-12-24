@@ -82,8 +82,8 @@ fn pour(world: &World, cell: Cell, seen: &mut BTreeSet<Cell>, groups: &mut Vec<G
         group.push((next, at(world, next)));
         next = step(next, SIDES[1]);
     }
-    if at(world, next) == block::TORCH && seen.insert(next) {
-        group.push((next, block::TORCH));
+    if block::is_slim(at(world, next)) && seen.insert(next) {
+        group.push((next, at(world, next)));
     }
     if !group.is_empty() {
         groups.push(group);
@@ -170,8 +170,8 @@ fn split(world: &World, mut loose: BTreeSet<Cell>) -> Vec<Group> {
         crown(world, &mut group);
         for &cell in &cells {
             let above = step(cell, SIDES[1]);
-            if at(world, above) == block::TORCH {
-                group.push((above, block::TORCH));
+            if block::is_slim(at(world, above)) {
+                group.push((above, at(world, above)));
             }
         }
         groups.push(group);

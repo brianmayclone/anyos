@@ -110,6 +110,8 @@ pub struct World {
     /// Changes not told to guests yet. Whoever hosts takes them out.
     pub journal: alloc::vec::Vec<([i32; 3], u8)>,
     pub hosting: bool,
+    /// Places where the power has to look again.
+    pub sparks: alloc::vec::Vec<[i32; 3]>,
 }
 
 impl World {
@@ -121,6 +123,7 @@ impl World {
             modifications: BTreeMap::new(),
             journal: alloc::vec::Vec::new(),
             hosting: false,
+            sparks: alloc::vec::Vec::new(),
         }
     }
 
@@ -163,7 +166,7 @@ impl World {
                     };
                     for y in (0..=chunk.max_y).rev() {
                         let id = chunk.get(local_coord(x), y, local_coord(z));
-                        if id == block::AIR || id == block::TORCH {
+                        if id == block::AIR || block::is_slim(id) {
                             continue;
                         }
                         let point = (x as f32 + 0.5, (y + 1) as f32, z as f32 + 0.5);
@@ -188,6 +191,9 @@ impl World {
     pub fn set_block(&mut self, x: i32, y: i32, z: i32, id: u8) {
         if y < 0 || y >= CHUNK_Y as i32 {
             return;
+        }
+        if block::is_electric(id) || block::is_electric(self.get_block(x, y, z)) || block::is_electric(*self.modifications.get(&(x, y, z)).unwrap_or(&block::AIR)) {
+            self.sparks.push([x, y, z]);
         }
         let cx = chunk_coord(x);
         let cz = chunk_coord(z);

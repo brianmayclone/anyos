@@ -133,6 +133,95 @@ void main() {
 "
 );
 
+/// Same attributes in the same order as the block pass.
+pub const VS_GLASS: &str = "attribute vec3 aPosition;
+attribute vec2 aTexCoord;
+attribute float aLight;
+attribute vec3 aNormal;
+attribute float aTranslucency;
+uniform mat4 uMVP;
+varying vec3 vSurface;
+varying vec3 vNormal;
+varying vec3 vPlace;
+varying vec4 vRim;
+void main() {
+    gl_Position = uMVP * vec4(aPosition, 1.0);
+    vSurface = aPosition;
+    vNormal = aNormal;
+    vPlace = gl_Position.xyw;
+    vRim = vec4(aTexCoord, aLight, aTranslucency);
+}
+";
+
+macro_rules! glass {
+    ($head:expr, $end:expr) => {
+        concat!(
+            atmosphere!(),
+            "uniform sampler2D uClouds;
+uniform vec2 uFog;
+uniform float uBrightness;
+varying vec3 vSurface;
+varying vec3 vNormal;
+varying vec3 vPlace;
+varying vec4 vRim;
+",
+            $head,
+            "void main() {
+    vec3 origin = vSurface;
+    vec3 eyeRay = normalize(vSurface - uEye);
+    vec3 n = normalize(vNormal);
+    n = dot(n, eyeRay) > 0.0 ? -n : n;
+    // Panes are never perfectly even.
+    vec3 uneven = vec3(sin(vSurface.y * 1.9 + vSurface.z * 1.3), sin(vSurface.x * 1.7 + vSurface.z * 2.1), sin(vSurface.y * 1.5 - vSurface.x * 1.1));
+    vec3 bent = normalize(n + uneven * 0.012);
+    vec3 ray = reflect(eyeRay, bent);
+",
+            sky_radiance!(),
+            "    float grazing = 1.0 - clamp(abs(dot(bent, eyeRay)), 0.0, 1.0);
+    float square = grazing * grazing;
+    float fresnel = 0.05 + 0.95 * square * square * grazing;
+    float glint = clamp((dot(ray, uSunDir) - 0.996) * 250.0, 0.0, 1.0) * uSunOpacity;
+    float haze = clamp((vPlace.z - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
+    float open = clamp(uBrightness * 1.4, 0.15, 1.0);
+    // The cut edge of the pane catches the light and looks green.
+    vec2 rest = vRim.zw - abs(vRim.xy);
+    float rim = clamp(1.0 - min(rest.x, rest.y) * 26.0, 0.0, 1.0);
+    vec3 cut = vec3(0.42, 0.72, 0.62) * open;
+",
+            $end,
+            "}
+"
+        )
+    };
+}
+
+/// Blended over the picture, without refraction.
+pub const FS_GLASS: &str = glass!("", "    float alpha = clamp(fresnel * open + 0.07 + glint + rim * 0.55, 0.0, 1.0) * (1.0 - haze);
+    vec3 tint = vec3(0.45, 0.68, 0.62) * uBrightness;
+    vec3 color = mix(tint, sky + uSunColor * glint, clamp((fresnel * open + glint) / (fresnel * open + glint + 0.07), 0.0, 1.0));
+    gl_FragColor = vec4(mix(color, cut, rim), alpha);
+");
+
+/// Reads what lies behind the pane from a copy of the scene and shifts it
+/// the way a thick pane does.
+pub const FS_GLASS_REFRACT: &str = glass!("uniform sampler2D uBehind;
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+", "    vec3 aside = (eyeRay - n * dot(eyeRay, n)) * -0.055 + (bent - n) * 1.6;
+    vec2 shift = vec2(dot(aside, uCamRight), -dot(aside, uCamUp)) / max(vPlace.z, 0.6) * 0.7;
+    vec2 at = vec2(vPlace.x, -vPlace.y) / vPlace.z * 0.5 + 0.5;
+    at = clamp(at + shift, 0.002, 0.998);
+    // A long way through the glass takes more red.
+    float way = 1.0 / max(1.0 - grazing, 0.3);
+    vec3 through = vec3(texture2D(uBehind, at - shift * 0.06).r, texture2D(uBehind, at).g, texture2D(uBehind, at + shift * 0.06).b);
+    through *= vec3(1.0) - vec3(0.075, 0.022, 0.035) * way;
+    through += vec3(0.010, 0.014, 0.014) * open * way;
+    fresnel = 0.06 + fresnel * 0.94;
+    vec3 mirrored = sky * sky * 1.25 * open + uSunColor * glint * 7.0;
+    vec3 color = mix(through, mix(mirrored, through, haze), fresnel) + uSunColor * glint * 0.6;
+    gl_FragColor = vec4(mix(color, cut * cut + through * 0.35, rim * 0.62 * (1.0 - haze)), 1.0);
+");
+
 // Same interleaved layout as the block pass. The third attribute carries
 // normalized water-column depth instead of ambient lighting on these quads.
 pub const VS_WATER: &str = "attribute vec3 aPosition;

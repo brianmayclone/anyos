@@ -1,441 +1,397 @@
-//! Start, worlds, pause and settings, as cards over the picture. The
-//! controls are those of the system and follow its light or dark look.
+//! Start, worlds, games of others, pause and settings, drawn over the world.
 
+use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use anyos_std::i18n::{t, tf};
 use libanyui_client as ui;
-use ui::Widget;
 
+use crate::block;
 use crate::logo;
-use crate::save::WorldSummary;
+use crate::paint::*;
+use crate::session::Session;
 use crate::settings::{DayLength, GameSettings};
-use crate::state::{AppMode, GameState, STATE};
+use crate::state::{AppMode, GameState};
 
-const PAD: i32 = 24;
-const START_W: i32 = 300;
-const WORLDS_W: i32 = 500;
-const SETTINGS_W: i32 = 460;
-const ROW: i32 = 40;
+#[path = "menu/view.rs"]
+mod view;
+use view::{Input, View, ROW};
 
-#[derive(Clone, Copy)]
-pub struct MenuUi {
-    overlay: ui::View,
-    title: ui::ImageView,
-    start: ui::Card,
-    play: ui::Button,
-    together: ui::Button,
-    start_settings: ui::Button,
-    quit: ui::Button,
-    pause: ui::Card,
-    resume: ui::Button,
-    pause_settings: ui::Button,
-    leave: ui::Button,
-    open: ui::Toggle,
-    open_note: ui::Label,
-    games: ui::Card,
-    player_name: ui::TextField,
-    games_scroll: ui::ScrollView,
-    games_list: ui::StackPanel,
-    address: ui::TextField,
-    join: ui::Button,
-    games_back: ui::Button,
-    worlds: ui::Card,
-    worlds_scroll: ui::ScrollView,
-    worlds_list: ui::StackPanel,
-    survival: ui::Toggle,
-    name: ui::TextField,
-    create: ui::Button,
-    worlds_back: ui::Button,
-    settings: ui::Card,
-    graphics: ui::DropDown,
-    shadows: ui::Toggle,
-    shadow_quality: ui::DropDown,
-    reflections: ui::Toggle,
-    day_length: ui::DropDown,
-    mouse_speed: ui::Slider,
-    show_fps: ui::Toggle,
-    fly_label: ui::Label,
-    fly: ui::Toggle,
-    settings_back: ui::Button,
-    status: ui::Label,
+const LEFT: i32 = 44;
+const PANEL_W: i32 = 520;
+/// Height of a line in a list, with its gap.
+const LINE: i32 = 50;
+
+#[derive(Default)]
+pub struct Menu {
+    keys: Vec<(u32, u32)>,
+    clicked: bool,
+    wheel: i32,
+    mouse: (i32, i32),
+    focus: usize,
+    count: usize,
+    writing: bool,
+    scroll: usize,
+    world_name: String,
+    player_name: String,
+    address: String,
+    creative: bool,
+    status: String,
+    logo: Vec<u32>,
+    own_address: String,
 }
 
-fn state() -> &'static mut GameState {
-    unsafe { STATE.as_mut().unwrap() }
+/// What a page wants. Done after drawing, when nothing is borrowed.
+enum Action {
+    Go(AppMode),
+    Resume,
+    Back,
+    Leave,
+    Quit,
+    Create,
+    World(String),
+    Join(String),
+    Open(bool),
+    Settings(GameSettings),
+    Fly(bool),
 }
 
-fn label(parent: &ui::Card, text: &str, x: i32, y: i32, w: i32, size: u32) -> ui::Label {
-    let label = ui::Label::new(text);
-    label.set_position(x, y);
-    label.set_size(w as u32, size + 8);
-    label.set_font_size(size);
-    parent.add(&label);
-    label
+impl Menu {
+    pub fn new(settings: &GameSettings, atlas: &crate::textures::Atlas) -> Self {
+        Self { logo: logo::draw(atlas, 1), player_name: settings.name(), ..Self::default() }
+    }
+
+    pub fn key(&mut self, key: u32, ch: u32) {
+        if self.keys.len() < 64 {
+            self.keys.push((key, ch));
+        }
+    }
+
+    pub fn click(&mut self) {
+        self.clicked = true;
+    }
+
+    pub fn wheel(&mut self, by: i32) {
+        self.wheel += by;
+    }
+
+    /// The next key and the mouse, as the controls understand them.
+    fn input(&mut self, canvas: &ui::Canvas) -> Input {
+        let (x, y, held) = canvas.get_mouse();
+        let mut input = Input {
+            mouse: (x, y),
+            moved: (x, y) != self.mouse,
+            clicked: core::mem::take(&mut self.clicked),
+            held: held != 0,
+            wheel: core::mem::take(&mut self.wheel),
+            ..Input::default()
+        };
+        self.mouse = (x, y);
+        if self.keys.is_empty() {
+            return input;
+        }
+        let (key, ch) = self.keys.remove(0);
+        let last = self.count.max(1);
+        match key {
+            ui::KEY_DOWN | ui::KEY_TAB => {
+                self.focus = (self.focus + 1) % last;
+                input.down = true;
+            }
+            ui::KEY_UP => {
+                self.focus = (self.focus + last - 1) % last;
+                input.up = true;
+            }
+            ui::KEY_LEFT => input.adjust = -1,
+            ui::KEY_RIGHT => input.adjust = 1,
+            ui::KEY_ENTER => input.enter = true,
+            ui::KEY_BACKSPACE => input.erase = true,
+            _ if ch == ' ' as u32 && !self.writing => input.enter = true,
+            _ => input.text = char::from_u32(ch).filter(|c| ch != 0 && !c.is_control()),
+        }
+        input
+    }
 }
 
-fn button(parent: &ui::Card, text: &str, x: i32, y: i32, w: i32) -> ui::Button {
-    let button = ui::Button::new(text);
-    button.set_position(x, y);
-    button.set_size(w as u32, 32);
-    parent.add(&button);
-    button
+/// Draw the menu over the picture and do what was chosen.
+pub fn draw(s: &mut GameState) {
+    let mut m = core::mem::take(&mut s.menu);
+    let action = pages(&mut m, s);
+    s.menu = m;
+    if let Some(action) = action {
+        perform(s, action);
+    }
 }
 
-/// A named row of the settings, its control ends at the right edge.
-fn row(card: &ui::Card, n: i32, name: &str, control: &impl Widget, w: i32, h: i32) -> ui::Label {
-    let y = 64 + n * ROW;
-    let label = label(card, name, PAD, y + 5, 220, 14);
-    let place = ui::Control::from_id(control.id());
-    place.set_position(SETTINGS_W - PAD - w, y + (30 - h) / 2);
-    place.set_size(w as u32, h as u32);
-    card.add(control);
-    label
-}
-
-pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameSettings) -> MenuUi {
-    let overlay = ui::View::new();
-    overlay.set_color(0x50000000);
-    window.add(&overlay);
-
-    let title = ui::ImageView::new(logo::WIDTH, logo::HEIGHT);
-    title.set_scale_mode(ui::SCALE_FIT);
-    let pixels = logo::draw(&crate::textures::generate_atlas(), 2);
-    title.set_pixels(&pixels, logo::WIDTH * 2, logo::HEIGHT * 2);
-    overlay.add(&title);
-
-    let inner = START_W - 2 * PAD;
-    let start = ui::Card::new();
-    overlay.add(&start);
-    let play = button(&start, t("Play"), PAD, PAD, inner);
-    let together = button(&start, t("Play together"), PAD, PAD + 42, inner);
-    let start_settings = button(&start, t("Settings"), PAD, PAD + 84, inner);
-    let quit = button(&start, t("Quit game"), PAD, PAD + 126, inner);
-
-    let pause = ui::Card::new();
-    overlay.add(&pause);
-    label(&pause, t("Paused"), PAD, 18, inner, 18);
-    let resume = button(&pause, t("Resume"), PAD, 60, inner);
-    let pause_settings = button(&pause, t("Settings"), PAD, 102, inner);
-    let leave = button(&pause, t("Main menu"), PAD, 144, inner);
-    label(&pause, t("Open to the local network"), PAD, 194, inner - 50, 14);
-    let open = ui::Toggle::new(false);
-    open.set_position(START_W - PAD - 44, 192);
-    open.set_size(44, 24);
-    pause.add(&open);
-    let open_note = label(&pause, "", PAD, 222, inner, 12);
-    open_note.set_size(inner as u32, 34);
-
-    let games = ui::Card::new();
-    overlay.add(&games);
-    label(&games, t("Play together"), PAD, 18, 220, 18);
-    let w = WORLDS_W - 2 * PAD;
-    label(&games, t("Your name"), PAD, 65, 140, 14);
-    let player_name = ui::TextField::new();
-    player_name.set_position(PAD + 150, 60);
-    player_name.set_size((w - 150) as u32, 32);
-    player_name.set_text(&settings.name());
-    games.add(&player_name);
-    label(&games, t("Games in the local network"), PAD, 106, w, 14);
-    let games_scroll = ui::ScrollView::new();
-    games_scroll.set_position(PAD, 132);
-    games_scroll.set_size(w as u32, 132);
-    games.add(&games_scroll);
-    let games_list = ui::StackPanel::vertical();
-    games_scroll.add(&games_list);
-    let address = ui::TextField::new();
-    address.set_placeholder(t("Address of another game"));
-    address.set_position(PAD, 278);
-    address.set_size((w - 122) as u32, 32);
-    games.add(&address);
-    let join = button(&games, t("Join"), WORLDS_W - PAD - 110, 278, 110);
-    let games_back = button(&games, t("Back"), PAD, 330, 110);
-
-    let worlds = ui::Card::new();
-    overlay.add(&worlds);
-    label(&worlds, t("Worlds"), PAD, 18, 220, 18);
-    label(&worlds, t("Survival"), WORLDS_W - PAD - 150, 22, 90, 14).set_text_align(ui::TEXT_ALIGN_RIGHT);
-    let survival = ui::Toggle::new(true);
-    survival.set_position(WORLDS_W - PAD - 44, 20);
-    worlds.add(&survival);
-    let name = ui::TextField::new();
-    name.set_placeholder(t("Name of the new world"));
-    name.set_position(PAD, 60);
-    name.set_size((WORLDS_W - 2 * PAD - 122) as u32, 32);
-    worlds.add(&name);
-    let create = button(&worlds, t("Create"), WORLDS_W - PAD - 110, 60, 110);
-    let worlds_scroll = ui::ScrollView::new();
-    worlds_scroll.set_position(PAD, 108);
-    worlds.add(&worlds_scroll);
-    let worlds_list = ui::StackPanel::vertical();
-    worlds_scroll.add(&worlds_list);
-    let worlds_back = button(&worlds, t("Back"), PAD, 0, 110);
-
-    let card = ui::Card::new();
-    overlay.add(&card);
-    label(&card, t("Settings"), PAD, 18, 220, 18);
-    let graphics = ui::DropDown::new(t("Fast|Normal|High"));
-    row(&card, 0, t("Graphics quality"), &graphics, 150, 28);
-    let shadows = ui::Toggle::new(settings.shadows_enabled);
-    row(&card, 1, t("Shadows"), &shadows, 44, 24);
-    let shadow_quality = ui::DropDown::new(t("Soft|Normal|Sharp"));
-    row(&card, 2, t("Shadow quality"), &shadow_quality, 150, 28);
-    let reflections = ui::Toggle::new(settings.reflections);
-    row(&card, 3, t("Water reflections"), &reflections, 44, 24);
-    let day_length = ui::DropDown::new(t("Short|Normal|Long"));
-    row(&card, 4, t("Day length"), &day_length, 150, 28);
-    let mouse_speed = ui::Slider::new(settings.mouse_speed);
-    row(&card, 5, t("Mouse speed"), &mouse_speed, 150, 24);
-    let show_fps = ui::Toggle::new(settings.show_fps);
-    row(&card, 6, t("Show frame rate"), &show_fps, 44, 24);
-    let fly = ui::Toggle::new(false);
-    let fly_label = row(&card, 7, t("Fly"), &fly, 44, 24);
-    let settings_back = button(&card, t("Back"), PAD, 0, 110);
-
-    let status = ui::Label::new("");
-    status.set_text_color(0xFFFFFFFF);
-    status.set_text_align(ui::TEXT_ALIGN_CENTER);
-    overlay.add(&status);
-
-    let ui = MenuUi {
-        overlay,
-        title,
-        start,
-        play,
-        together,
-        start_settings,
-        quit,
-        pause,
-        resume,
-        pause_settings,
-        leave,
-        open,
-        open_note,
-        games,
-        player_name,
-        games_scroll,
-        games_list,
-        address,
-        join,
-        games_back,
-        worlds,
-        worlds_scroll,
-        worlds_list,
-        survival,
-        name,
-        create,
-        worlds_back,
-        settings: card,
-        graphics,
-        shadows,
-        shadow_quality,
-        reflections,
-        day_length,
-        mouse_speed,
-        show_fps,
-        fly_label,
-        fly,
-        settings_back,
-        status,
+fn pages(m: &mut Menu, s: &GameState) -> Option<Action> {
+    let input = m.input(&s.canvas);
+    let blink = anyos_std::sys::uptime_ms() / 500 % 2 == 0;
+    let p = Painter::new(&s.canvas);
+    let mut v = View { p, icons: &s.icons, input, focus: m.focus, count: 0, writing: false, blink };
+    let action = match s.app_mode {
+        AppMode::MainMenu => start(m, &mut v),
+        AppMode::Paused => pause_page(m, &mut v, s),
+        AppMode::WorldSelect => worlds(m, &mut v, s),
+        AppMode::Together => together(m, &mut v, s),
+        AppMode::Settings => settings(&mut v, s),
+        AppMode::InGame => None,
     };
-    sync_settings(&ui, settings);
-    layout(&ui, canvas_w, canvas_h);
-    wire_callbacks(ui);
-    ui
-}
-
-/// Centre a card below `top`, moved up where the window is low.
-fn centre(card: &ui::Card, cw: i32, ch: i32, top: i32, w: i32, h: i32) {
-    let y = ((ch - h) / 2).max(top).min(ch - h - 8).max(8);
-    card.set_position((cw - w) / 2, y);
-    card.set_size(w as u32, h as u32);
-}
-
-pub fn layout(ui: &MenuUi, canvas_w: u32, canvas_h: u32) {
-    let (cw, ch) = (canvas_w as i32, canvas_h as i32);
-    ui.overlay.set_position(0, 0);
-    ui.overlay.set_size(canvas_w, canvas_h);
-    let title_y = (ch / 8).max(16);
-    ui.title.set_position((cw - logo::WIDTH as i32) / 2, title_y);
-    ui.title.set_size(logo::WIDTH, logo::HEIGHT);
-
-    centre(&ui.start, cw, ch, title_y + logo::HEIGHT as i32 + 36, START_W, 2 * PAD + 158);
-    centre(&ui.pause, cw, ch, 8, START_W, 262);
-    centre(&ui.games, cw, ch, 8, WORLDS_W, 386);
-
-    let h = (ch - 80).clamp(260, 440);
-    centre(&ui.worlds, cw, ch, 8, WORLDS_W, h);
-    let inner = (WORLDS_W - 2 * PAD) as u32;
-    ui.worlds_scroll.set_size(inner, (h - 108 - 72) as u32);
-    ui.worlds_list.set_size(inner - 12, 80);
-    ui.worlds_back.set_position(PAD, h - PAD - 32);
-
-    let h = 64 + 8 * ROW + 16 + 32 + PAD;
-    centre(&ui.settings, cw, ch, 8, SETTINGS_W, h);
-    ui.settings_back.set_position(SETTINGS_W - PAD - 110, h - PAD - 32);
-
-    ui.status.set_position(0, ch - 34);
-    ui.status.set_size(canvas_w, 22);
-}
-
-fn show_mode(s: &GameState) {
-    let ui = &s.menu_ui;
-    let mode = s.app_mode;
-    ui.overlay.set_visible(mode != AppMode::InGame);
-    ui.title.set_visible(mode == AppMode::MainMenu);
-    ui.start.set_visible(mode == AppMode::MainMenu);
-    ui.pause.set_visible(mode == AppMode::Paused);
-    ui.worlds.set_visible(mode == AppMode::WorldSelect);
-    ui.settings.set_visible(mode == AppMode::Settings);
-    ui.games.set_visible(mode == AppMode::Together);
-    if mode == AppMode::Paused {
-        show_open(s);
+    if !m.status.is_empty() {
+        let w = width(&m.status, 13) + 32;
+        let x = (v.p.w - w) / 2;
+        v.p.fill(x, v.p.h - 48, w, 32, 8, 0xD0101418);
+        v.p.text(x + 16, v.p.h - 41, 13, TEXT, &m.status);
     }
-    // Flying belongs to the open world, and only where it is allowed.
-    let fly = s.in_world && !s.vitals.survival;
-    ui.fly_label.set_visible(fly);
-    ui.fly.set_visible(fly);
-    if fly {
-        ui.fly.set_state(s.player.is_flying() as u32);
-    }
+    (m.focus, m.count, m.writing) = (v.focus, v.count, v.writing);
+    action
 }
 
-/// The switch for others, and where they find this game.
-fn show_open(s: &GameState) {
-    use crate::session::Session;
-    let ui = &s.menu_ui;
-    let guest = matches!(s.session, Session::Guest { .. });
+fn start(m: &Menu, v: &mut View) -> Option<Action> {
+    v.p.curtain((v.p.w * 9 / 10).max(420), 0.9);
+    let entries = [
+        (block::GRASS, "Play", "Your worlds, or a new one", Action::Go(AppMode::WorldSelect)),
+        (block::LAMP, "Play together", "Join a game in the local network", Action::Go(AppMode::Together)),
+        (block::IRON_ORE, "Settings", "Picture, day and controls", Action::Go(AppMode::Settings)),
+        (block::WOOD_LOG, "Quit game", "", Action::Quit),
+    ];
+    let all = logo::HEIGHT as i32 + 36 + entries.len() as i32 * 58;
+    let mut y = ((v.p.h - all) / 2).max(12);
+    v.p.image(LEFT, y, logo::WIDTH as usize, &m.logo, false);
+    y += logo::HEIGHT as i32 + 36;
+    let mut out = None;
+    for (icon, title, note, action) in entries {
+        let note = if note.is_empty() { "" } else { t(note) };
+        if v.entry(LEFT, y, 340, icon, t(title), note) {
+            out = Some(action);
+        }
+        y += 58;
+    }
+    out
+}
+
+fn pause_page(m: &Menu, v: &mut View, s: &GameState) -> Option<Action> {
+    v.p.curtain((v.p.w * 9 / 10).max(420), 0.9);
     let host = matches!(s.session, Session::Host { .. });
-    ui.open.set_enabled(!guest && !s.current_world_id.is_empty());
-    ui.open.set_state(host as u32);
-    let mut config = [0u8; 24];
-    anyos_std::net::get_config(&mut config);
-    ui.open_note.set_text(&match host {
-        true => tf("Others join with {}", &[&alloc::format!("{}.{}.{}.{}", config[0], config[1], config[2], config[3])]),
+    let guest = matches!(s.session, Session::Guest { .. });
+    let own = !guest && !s.current_world_id.is_empty();
+    let mut y = ((v.p.h - 390) / 2).max(12);
+    let name = if s.current_world_name.is_empty() { "Forger" } else { &s.current_world_name };
+    v.p.text(LEFT + 12, y, 14, QUIET, name);
+    v.p.text(LEFT + 12, y + 20, 30, TEXT, t("Paused"));
+    y += 84;
+    let mut out = None;
+    for (icon, title, action) in [
+        (block::GRASS, "Resume", Action::Resume),
+        (block::IRON_ORE, "Settings", Action::Go(AppMode::Settings)),
+        (block::WOOD_LOG, "Main menu", Action::Leave),
+    ] {
+        if v.entry(LEFT, y, 340, icon, t(title), "") {
+            out = Some(action);
+        }
+        y += 58;
+    }
+    y += 14;
+    if own {
+        let mut on = host;
+        if v.switch(LEFT, y, 340, t("Open to the local network"), &mut on) {
+            out = Some(Action::Open(on));
+        }
+        y += ROW;
+    }
+    let note = match host {
+        true => tf("Others join with {}", &[&m.own_address]),
         false if guest => String::from(t("You are a guest in this world")),
         false => String::new(),
-    });
+    };
+    v.p.text(LEFT + 12, y + 4, 12, QUIET, &note);
+    out
 }
 
-fn sync_settings(ui: &MenuUi, settings: &GameSettings) {
-    ui.graphics.set_selected_index(settings.graphics_quality_index());
-    ui.shadows.set_state(settings.shadows_enabled as u32);
-    ui.shadow_quality.set_selected_index(settings.shadow_quality_index());
-    ui.shadow_quality.set_enabled(settings.shadows_enabled);
-    ui.reflections.set_state(settings.reflections as u32);
-    ui.day_length.set_selected_index(settings.day_length as u32);
-    ui.mouse_speed.set_state(settings.mouse_speed);
-    ui.show_fps.set_state(settings.show_fps as u32);
+/// The panel of a page with its title. Returns the inner left edge, the top
+/// of the content, its width and the place of the buttons below.
+fn page(v: &View, title: &str, h: i32) -> (i32, i32, i32, i32) {
+    let w = PANEL_W.min(v.p.w - 24);
+    let h = h.min(v.p.h - 24);
+    let (x, y) = ((v.p.w - w) / 2, (v.p.h - h) / 2);
+    v.p.fill(0, 0, v.p.w, v.p.h, 0, 0x58080C10);
+    v.p.panel(x, y, w, h, 14, 0xE8242B32, 0xF0171C21);
+    v.p.frame(x, y, w, h, 14, 1.0, 0x30FFFFFF);
+    v.p.text(x + 26, y + 20, 22, TEXT, title);
+    v.p.fill(x + 26, y + 54, 34, 3, 1, ACCENT);
+    (x + 24, y + 74, w - 48, y + h - 56)
 }
 
-fn set_status(ui: &MenuUi, text: &str) {
-    ui.status.set_text(text);
-}
-
-fn refresh_world_list(ui: &MenuUi, worlds: &[WorldSummary]) {
-    ui.worlds_list.clear();
-    let w = WORLDS_W - 2 * PAD - 12;
-    let mut height = 0u32;
-    if worlds.is_empty() {
-        let empty = ui::Label::new(t("No worlds yet."));
-        empty.set_size(w as u32, 24);
-        ui.worlds_list.add(&empty);
+/// First line in view of a list with `count` lines and room for `room`.
+/// It follows the wheel and the keyboard. `first` is the control of line 0.
+fn scrolled(m: &mut Menu, v: &mut View, first: usize, count: usize, room: usize) -> usize {
+    let mut at = m.scroll as i32 - v.input.wheel;
+    // Beyond the last line in view the list moves instead of the focus.
+    if v.input.down && v.focus == first + room && m.scroll + room < count {
+        at += 1;
+        v.focus -= 1;
+    } else if v.input.up && first > 0 && v.focus == first - 1 && m.scroll > 0 {
+        at -= 1;
+        v.focus += 1;
     }
-    for summary in worlds {
-        let row = ui::View::new();
-        row.set_size(w as u32, 44);
-        ui.worlds_list.add(&row);
-        let name = ui::Label::new(&summary.name);
-        name.set_position(0, 12);
-        name.set_size((w - 110) as u32, 22);
-        name.set_font_size(14);
-        row.add(&name);
-        let open = ui::Button::new(t("Play"));
-        open.set_position(w - 96, 6);
-        open.set_size(90, 30);
-        let id = summary.id.clone();
-        open.on_click(move |_| open_world(state(), &id));
-        row.add(&open);
-        height += 44;
+    m.scroll = (at.max(0) as usize).min(count.saturating_sub(room));
+    m.scroll
+}
+
+fn bar(v: &View, x: i32, y: i32, at: usize, room: usize, count: usize) {
+    if count > room {
+        let long = room as i32 * LINE - 6;
+        let part = (long * room as i32 / count as i32).max(20);
+        let top = (long - part) * at as i32 / (count - room) as i32;
+        v.p.fill(x, y + top, 4, part, 2, 0x70FFFFFF);
     }
-    ui.worlds_list.set_size(w as u32, height.max(80));
 }
 
-fn read_text(field: &ui::TextField) -> String {
-    let mut buf = [0u8; 128];
-    let len = (field.get_text(&mut buf) as usize).min(buf.len());
-    core::str::from_utf8(&buf[..len])
-        .map(|s| String::from(s.trim_end_matches('\0')))
-        .unwrap_or_default()
+fn worlds(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
+    let mut out = None;
+    let (x, mut y, w, foot) = page(v, t("Worlds"), 520);
+    let mut name = core::mem::take(&mut m.world_name);
+    let enter = v.field(x, y, w - 132, t("Name of the new world"), &mut name, 40);
+    m.world_name = name;
+    if v.button(x + w - 120, y, 120, t("Create"), true) || enter {
+        out = Some(Action::Create);
+    }
+    let mut survival = !m.creative;
+    if v.switch(x, y + 40, w, t("Survival"), &mut survival) {
+        m.creative = !survival;
+    }
+    y += 90;
+    let list = &s.world_summaries;
+    let room = ((foot - 12 - y) / LINE).max(1) as usize;
+    let at = scrolled(m, v, 3, list.len(), room);
+    if list.is_empty() {
+        v.p.text(x + 12, y + 10, 14, QUIET, t("No worlds yet."));
+    }
+    for (i, world) in list.iter().skip(at).take(room).enumerate() {
+        let icon = [block::GRASS, block::SAND, block::SNOW, block::STONE, block::CLAY][world.seed as usize % 5];
+        if v.item(x, y + i as i32 * LINE, w - 10, icon, &world.name, "") {
+            out = Some(Action::World(world.id.clone()));
+        }
+    }
+    bar(v, x + w - 4, y, at, room, list.len());
+    if v.button(x, foot, 120, t("Back"), false) {
+        out = Some(Action::Back);
+    }
+    out
 }
 
-fn go(mode: AppMode) {
-    let s = state();
-    s.app_mode = mode;
-    refresh_menu_state(s);
+fn together(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
+    let mut out = None;
+    let (x, mut y, w, foot) = page(v, t("Play together"), 500);
+    v.p.text(x + 12, y + 8, 14, 0xFFE0E4E8, t("Your name"));
+    let mut name = core::mem::take(&mut m.player_name);
+    v.field(x + 180, y, w - 180, "", &mut name, crate::net::protocol::NAME);
+    m.player_name = name;
+    let mut address = core::mem::take(&mut m.address);
+    let enter = v.field(x, y + 46, w - 132, t("Address of another game"), &mut address, 60);
+    if v.button(x + w - 120, y + 46, 120, t("Join"), true) || enter {
+        out = Some(Action::Join(address.clone()));
+    }
+    m.address = address;
+    v.p.text(x + 12, y + 100, 13, QUIET, t("Games in the local network"));
+    y += 126;
+    let found = s.search.as_ref().map_or(&[][..], |search| &search.found);
+    let room = ((foot - 12 - y) / LINE).max(1) as usize;
+    let at = scrolled(m, v, 3, found.len(), room);
+    if found.is_empty() {
+        v.p.text(x + 12, y + 10, 14, TEXT, t("Looking for games…"));
+    }
+    for (i, (game, _)) in found.iter().skip(at).take(room).enumerate() {
+        let [a, b, c, d] = game.ip;
+        let address = format!("{}.{}.{}.{}", a, b, c, d);
+        let note = tf("{} players, {}", &[&format!("{}", game.players), &address]);
+        if v.item(x, y + i as i32 * LINE, w - 10, block::LAMP, &game.title, &note) {
+            out = Some(Action::Join(address));
+        }
+    }
+    bar(v, x + w - 4, y, at, room, found.len());
+    if v.button(x, foot, 120, t("Back"), false) {
+        out = Some(Action::Back);
+    }
+    out
 }
 
-/// Change a setting. It applies at once and is kept.
-fn change(edit: impl FnOnce(&mut GameSettings)) {
-    let s = state();
-    let old = s.settings.clone();
-    edit(&mut s.settings);
+fn settings(v: &mut View, s: &GameState) -> Option<Action> {
+    let fly = s.in_world && !s.vitals.survival;
+    let rows = 7 + fly as i32;
+    let (x, mut y, w, foot) = page(v, t("Settings"), 74 + rows * ROW + 70);
+    let mut c = s.settings.clone();
+    let mut changed = false;
+    let mut next = || {
+        y += ROW;
+        y - ROW
+    };
+    let mut quality = c.graphics_quality_index();
+    if v.choice(x, next(), w, t("Graphics quality"), t("Fast|Normal|High"), &mut quality) {
+        c.set_graphics_quality_from_index(quality);
+        changed = true;
+    }
+    changed |= v.switch(x, next(), w, t("Shadows"), &mut c.shadows_enabled);
+    let mut shadow = c.shadow_quality_index();
+    if v.choice(x, next(), w, t("Shadow quality"), t("Soft|Normal|Sharp"), &mut shadow) {
+        c.set_shadow_quality_from_index(shadow);
+        changed = true;
+    }
+    changed |= v.switch(x, next(), w, t("Water reflections"), &mut c.reflections);
+    let mut day = c.day_length as u32;
+    if v.choice(x, next(), w, t("Day length"), t("Short|Normal|Long"), &mut day) {
+        c.day_length = [DayLength::Short, DayLength::Normal, DayLength::Long][day as usize % 3];
+        changed = true;
+    }
+    changed |= v.slider(x, next(), w, t("Mouse speed"), &mut c.mouse_speed);
+    changed |= v.switch(x, next(), w, t("Show frame rate"), &mut c.show_fps);
+    let mut out = changed.then(|| Action::Settings(c));
+    if fly {
+        let mut on = s.player.is_flying();
+        if v.switch(x, next(), w, t("Fly"), &mut on) {
+            out = Some(Action::Fly(on));
+        }
+    }
+    if v.button(x, foot, 120, t("Back"), false) {
+        out = Some(Action::Back);
+    }
+    out
+}
+
+fn perform(s: &mut GameState, action: Action) {
+    match action {
+        Action::Go(mode) => {
+            s.app_mode = mode;
+            refresh_menu_state(s);
+        }
+        Action::Resume => resume(s),
+        Action::Back => back(s),
+        Action::Quit => ui::quit(),
+        Action::Leave => {
+            crate::session::leave(s);
+            refresh_menu_state(s);
+        }
+        Action::Create => create_world(s),
+        Action::World(id) => open_world(s, &id),
+        Action::Join(address) => join(s, &address),
+        Action::Open(true) => {
+            if !crate::session::open(s) {
+                s.menu.status = String::from(t("The game could not be opened to others."));
+            }
+        }
+        Action::Open(false) => {
+            if matches!(s.session, Session::Host { .. }) {
+                crate::session::close(s);
+            }
+        }
+        Action::Settings(new) => change(s, new),
+        Action::Fly(on) => s.player.set_flying(on),
+    }
+}
+
+/// Change the settings. They apply at once and are kept.
+fn change(s: &mut GameState, new: GameSettings) {
+    let old = core::mem::replace(&mut s.settings, new);
     s.settings.save(&old);
     crate::state::apply_settings(s);
-    s.menu_ui.shadow_quality.set_enabled(s.settings.shadows_enabled);
-}
-
-fn wire_callbacks(ui: MenuUi) {
-    ui.play.on_click(|_| go(AppMode::WorldSelect));
-    ui.start_settings.on_click(|_| go(AppMode::Settings));
-    ui.quit.on_click(|_| ui::quit());
-    ui.resume.on_click(|_| resume(state()));
-    ui.pause_settings.on_click(|_| go(AppMode::Settings));
-    ui.leave.on_click(|_| {
-        let s = state();
-        crate::session::leave(s);
-        refresh_menu_state(s);
-    });
-    ui.together.on_click(|_| go(AppMode::Together));
-    ui.games_back.on_click(|_| back(state()));
-    ui.join.on_click(|_| join(state(), &read_text(&state().menu_ui.address)));
-    ui.address.on_submit(|_| join(state(), &read_text(&state().menu_ui.address)));
-    ui.open.on_checked_changed(|e| {
-        let s = state();
-        if e.checked {
-            if !crate::session::open(s) {
-                set_status(&s.menu_ui, t("The game could not be opened to others."));
-            }
-        } else if matches!(s.session, crate::session::Session::Host { .. }) {
-            crate::session::close(s);
-        }
-        show_open(s);
-    });
-    ui.worlds_back.on_click(|_| back(state()));
-    ui.settings_back.on_click(|_| back(state()));
-    ui.create.on_click(|_| create_world_from_field(state()));
-    ui.name.on_submit(|_| create_world_from_field(state()));
-
-    ui.graphics.on_selection_changed(|e| change(|c| c.set_graphics_quality_from_index(e.index)));
-    ui.shadows.on_checked_changed(|e| change(|c| c.shadows_enabled = e.checked));
-    ui.shadow_quality.on_selection_changed(|e| change(|c| c.set_shadow_quality_from_index(e.index)));
-    ui.reflections.on_checked_changed(|e| change(|c| c.reflections = e.checked));
-    ui.day_length.on_selection_changed(|e| {
-        change(|c| {
-            c.day_length = match e.index {
-                0 => DayLength::Short,
-                2 => DayLength::Long,
-                _ => DayLength::Normal,
-            }
-        })
-    });
-    ui.mouse_speed.on_value_changed(|e| change(|c| c.mouse_speed = e.value.min(100)));
-    ui.show_fps.on_checked_changed(|e| change(|c| c.show_fps = e.checked));
-    ui.fly.on_checked_changed(|e| {
-        let s = state();
-        if s.in_world && !s.vitals.survival {
-            s.player.set_flying(e.checked);
-        }
-    });
 }
 
 pub fn pause(s: &mut GameState) {
@@ -447,7 +403,6 @@ pub fn pause(s: &mut GameState) {
 fn resume(s: &mut GameState) {
     s.app_mode = AppMode::InGame;
     refresh_menu_state(s);
-    s.canvas.focus();
     crate::capture_mouse(s);
 }
 
@@ -469,13 +424,14 @@ fn join(s: &mut GameState, address: &str) {
     if s.session.online() || address.trim().is_empty() {
         return;
     }
-    let name = read_text(&s.menu_ui.player_name);
-    let name = String::from(crate::net::protocol::clip(name.trim(), crate::net::protocol::NAME));
+    let name = String::from(crate::net::protocol::clip(s.menu.player_name.trim(), crate::net::protocol::NAME));
     if name != s.settings.name() {
-        change(|c| c.player_name = name);
+        let mut new = s.settings.clone();
+        new.player_name = name;
+        change(s, new);
     }
     let called = crate::session::join(s, address);
-    set_status(&s.menu_ui, t(if called { "Connecting…" } else { "There is no game at this address." }));
+    s.menu.status = String::from(t(if called { "Connecting…" } else { "There is no game at this address." }));
 }
 
 /// A game with others is over, or never began.
@@ -485,7 +441,7 @@ pub fn ended(s: &mut GameState, why: &str) {
         crate::session::leave(s);
         refresh_menu_state(s);
     }
-    set_status(&s.menu_ui, why);
+    s.menu.status = String::from(why);
 }
 
 /// Keep the list of games up to date while it is shown.
@@ -494,84 +450,48 @@ pub fn look_for_games(s: &mut GameState, now: u32) {
         s.search = None;
         return;
     }
-    let fresh = s.search.is_none();
-    if fresh {
+    if s.search.is_none() {
         s.search = crate::net::lan::Search::new();
     }
-    let changed = s.search.as_mut().is_some_and(|search| search.step(now));
-    if !fresh && !changed {
-        return;
+    if let Some(search) = &mut s.search {
+        search.step(now);
     }
-    let list = s.menu_ui.games_list;
-    list.clear();
-    let w = WORLDS_W - 2 * PAD - 12;
-    let found = s.search.as_ref().map_or(&[][..], |search| &search.found);
-    if found.is_empty() {
-        let empty = ui::Label::new(t("Looking for games…"));
-        empty.set_size(w as u32, 24);
-        list.add(&empty);
-    }
-    for (game, _) in found {
-        let row = ui::View::new();
-        row.set_size(w as u32, 44);
-        list.add(&row);
-        let name = ui::Label::new(&game.title);
-        name.set_position(0, 4);
-        name.set_size((w - 110) as u32, 20);
-        name.set_font_size(14);
-        row.add(&name);
-        let [a, b, c, d] = game.ip;
-        let address = alloc::format!("{}.{}.{}.{}", a, b, c, d);
-        let note = ui::Label::new(&tf("{} players, {}", &[&alloc::format!("{}", game.players), &address]));
-        note.set_position(0, 24);
-        note.set_size((w - 110) as u32, 16);
-        note.set_font_size(11);
-        row.add(&note);
-        let open = ui::Button::new(t("Join"));
-        open.set_position(w - 96, 6);
-        open.set_size(90, 30);
-        open.on_click(move |_| join(state(), &address));
-        row.add(&open);
-    }
-    list.set_size(w as u32, (found.len() as u32 * 44).max(80));
 }
 
+/// A page has just been opened.
 pub fn refresh_menu_state(s: &mut GameState) {
-    sync_settings(&s.menu_ui, &s.settings);
-    show_mode(s);
-    set_status(&s.menu_ui, "");
-    if s.app_mode == AppMode::Paused {
-        s.menu_ui.resume.focus();
-    }
-    if s.app_mode == AppMode::WorldSelect {
-        refresh_world_list(&s.menu_ui, &s.world_summaries);
-        s.menu_ui.name.focus();
-    }
+    let mut config = [0u8; 24];
+    anyos_std::net::get_config(&mut config);
+    let m = &mut s.menu;
+    m.own_address = format!("{}.{}.{}.{}", config[0], config[1], config[2], config[3]);
+    m.status.clear();
+    m.keys.clear();
+    m.clicked = false;
+    m.focus = 0;
+    m.scroll = 0;
+    m.writing = false;
+    s.canvas.focus();
 }
 
-fn create_world_from_field(s: &mut GameState) {
-    let name = read_text(&s.menu_ui.name);
-    let seed = anyos_std::sys::uptime_ms()
-        .wrapping_mul(1664525)
-        .wrapping_add(1013904223);
-    if let Some(summary) = crate::save::create_world(&name, seed, s.menu_ui.survival.get_state() != 0) {
+fn create_world(s: &mut GameState) {
+    let seed = anyos_std::sys::uptime_ms().wrapping_mul(1664525).wrapping_add(1013904223);
+    let name = core::mem::take(&mut s.menu.world_name);
+    if let Some(summary) = crate::save::create_world(&name, seed, !s.menu.creative) {
         s.world_summaries = crate::save::load_world_summaries();
-        s.menu_ui.name.set_text("");
         open_world(s, &summary.id);
     } else {
-        set_status(&s.menu_ui, t("The world could not be created."));
-        s.menu_ui.name.focus();
+        s.menu.world_name = name;
+        s.menu.status = String::from(t("The world could not be created."));
     }
 }
 
 fn open_world(s: &mut GameState, world_id: &str) {
     let Some(snapshot) = crate::save::load_world(world_id) else {
-        set_status(&s.menu_ui, t("The world could not be loaded."));
+        s.menu.status = String::from(t("The world could not be loaded."));
         return;
     };
     crate::state::load_runtime_world(s, snapshot);
     crate::state::apply_settings(s);
     s.app_mode = AppMode::InGame;
     refresh_menu_state(s);
-    s.canvas.focus();
 }

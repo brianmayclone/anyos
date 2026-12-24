@@ -143,6 +143,8 @@ fn rich_programs_translate_and_fit_one_submission() {
         ("rays", rich::VS_SCREEN, rich::FS_RAYS),
         ("picture", rich::VS_SCREEN, rich::FS_PICTURE),
         ("smooth", rich::VS_SCREEN, rich::FS_SMOOTH),
+        ("copy", rich::VS_SCREEN, rich::FS_COPY),
+        ("glass", forger::VS_GLASS, forger::FS_GLASS_REFRACT),
     ] {
         let v = vertex(vs);
         let tokens = lexer::tokenize(fs).unwrap_or_else(|e| panic!("{name}: {e:?}"));
@@ -175,6 +177,7 @@ fn forger_passes_fit_the_interpreter_and_lower_to_tgsi() {
         ("sky", forger::VS_SKY, forger::FS_SKY, 1),
         ("water", forger::VS_WATER, forger::FS_WATER, 0),
         ("reflection", forger::VS_WATER, forger::FS_REFLECT, 26),
+        ("glass", forger::VS_GLASS, forger::FS_GLASS, 1),
     ] {
         let v = vertex(vs);
         let tokens = lexer::tokenize(fs).unwrap();

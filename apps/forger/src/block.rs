@@ -20,7 +20,65 @@ pub const WATER: u8 = 18;
 pub const CLAY: u8 = 19;
 pub const TORCH: u8 = 20;
 
-pub const BLOCK_COUNT: usize = 21;
+/// Explosive.
+pub const CHARGE: u8 = 21;
+pub const CABLE: u8 = 22;
+pub const BATTERY: u8 = 23;
+pub const SWITCH: u8 = 24;
+pub const LAMP: u8 = 25;
+pub const GATE_AND: u8 = 26;
+pub const GATE_OR: u8 = 27;
+pub const GATE_XOR: u8 = 28;
+pub const GATE_NOT: u8 = 29;
+
+/// Materials to own. Cells know more blocks, the states of parts below.
+pub const BLOCK_COUNT: usize = 30;
+
+pub const CABLE_ON: u8 = 64;
+pub const SWITCH_ON: u8 = 65;
+/// Closed and under power.
+pub const SWITCH_LIVE: u8 = 66;
+pub const LAMP_ON: u8 = 67;
+pub const CHARGE_LIT: u8 = 68;
+/// Gates: kind, direction and output, see `gate_cell`.
+const GATES: u8 = 128;
+const GATES_END: u8 = GATES + 32;
+
+/// A gate in the world: which one, where it looks and whether it is on.
+pub fn gate_cell(kind: u8, direction: u8, on: bool) -> u8 {
+    GATES + (kind - GATE_AND) * 8 + (direction & 3) * 2 + on as u8
+}
+
+pub fn gate(id: u8) -> Option<(u8, u8, bool)> {
+    let n = id.checked_sub(GATES).filter(|n| *n < 32)?;
+    Some((GATE_AND + n / 8, n / 2 % 4, n % 2 == 1))
+}
+
+/// The material a cell is made of.
+pub fn item(id: u8) -> u8 {
+    match id {
+        CABLE_ON => CABLE,
+        SWITCH_ON | SWITCH_LIVE => SWITCH,
+        LAMP_ON => LAMP,
+        CHARGE_LIT => CHARGE,
+        _ => gate(id).map_or(id, |(kind, ..)| kind),
+    }
+}
+
+/// Whether a cell can hold this.
+pub fn known(id: u8) -> bool {
+    (id as usize) < BLOCK_COUNT || matches!(id, CABLE_ON..=CHARGE_LIT | GATES..GATES_END)
+}
+
+/// Small things on the ground that nobody bumps into.
+pub fn is_slim(id: u8) -> bool {
+    matches!(item(id), TORCH | CABLE | SWITCH | GATE_AND..=GATE_NOT)
+}
+
+/// Parts of a circuit.
+pub fn is_electric(id: u8) -> bool {
+    matches!(item(id), CHARGE..=GATE_NOT)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ToolKind {
@@ -62,23 +120,27 @@ pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
     "Water",
     "Clay",
     "Torch",
-];
-
-pub const BLOCK_SHORT_NAMES: [&str; BLOCK_COUNT] = [
-    "--", "STN", "DIR", "GRS", "COB", "PLK", "BED", "SND", "GRV", "LOG", "LVS", "GLS", "IRO",
-    "COL", "GLD", "DIA", "BRK", "SNW", "WTR", "CLY", "TRC",
+    "Explosive",
+    "Cable",
+    "Power cell",
+    "Flip switch",
+    "Lamp",
+    "AND gate",
+    "OR gate",
+    "XOR gate",
+    "NOT gate",
 ];
 
 pub fn is_solid(id: u8) -> bool {
-    !matches!(id, AIR | WATER | TORCH)
+    !matches!(id, AIR | WATER) && !is_slim(id)
 }
 
 pub fn is_transparent(id: u8) -> bool {
-    matches!(id, AIR | WATER | GLASS | LEAVES | TORCH)
+    matches!(id, AIR | WATER | GLASS | LEAVES) || is_slim(id)
 }
 
 pub fn is_light_source(id: u8) -> bool {
-    id == TORCH
+    matches!(id, TORCH | LAMP_ON)
 }
 
 pub fn translucency(id: u8) -> f32 {
@@ -94,12 +156,15 @@ pub fn is_collectible(id: u8) -> bool {
 }
 
 pub fn is_breakable(id: u8) -> bool {
-    (id as usize) < BLOCK_COUNT && !matches!(id, AIR | WATER | BEDROCK)
+    known(id) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn material_kind(id: u8) -> MaterialKind {
-    match id {
+    match item(id) {
         AIR => MaterialKind::Utility,
+        CABLE | SWITCH | LAMP | GATE_AND..=GATE_NOT => MaterialKind::Fragile,
+        BATTERY => MaterialKind::Stone,
+        CHARGE => MaterialKind::Dirt,
         BEDROCK => MaterialKind::Unbreakable,
         WATER => MaterialKind::Liquid,
         LEAVES | SNOW => MaterialKind::Plant,
@@ -132,7 +197,13 @@ pub fn break_time_seconds(id: u8, tool: ToolKind) -> Option<f32> {
 
 /// Block face color (R, G, B) for HW rendering without textures.
 pub fn block_color(id: u8, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
-    match id {
+    match item(id) {
+        CHARGE => (0.62, 0.52, 0.20),
+        CABLE => (0.80, 0.46, 0.26),
+        BATTERY => (0.28, 0.42, 0.34),
+        SWITCH => (0.66, 0.70, 0.74),
+        LAMP => (0.96, 0.92, 0.78),
+        GATE_AND..=GATE_NOT => (0.16, 0.36, 0.30),
         STONE => (0.50, 0.50, 0.50),
         DIRT => (0.55, 0.36, 0.24),
         GRASS if is_top => (0.30, 0.65, 0.18),

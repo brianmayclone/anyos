@@ -292,6 +292,11 @@ impl Server {
                 guest.shown = guest.pos;
                 guest.out.extend(ToGuest::Teleport(guest.pos).encode());
             }
+            ToServer::Touch(c) => {
+                if near(c) {
+                    sim.touch(c);
+                }
+            }
             ToServer::Craft(n) => {
                 guest.inventory.craft(n as usize);
                 guest.supplies = None;

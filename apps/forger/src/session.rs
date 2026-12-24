@@ -132,6 +132,7 @@ pub fn read(s: &mut GameState) {
                 }
                 News::Strike { damage, from } => strike(s, damage, from),
                 News::Teleport([x, y, z]) => s.player.move_to(x, y, z),
+                News::Blast(pos) => shake(s, pos),
                 News::Hour(hour) => render::set_day(s.day_seconds, hour),
                 News::Said { from, text } => say(s, &from, &text),
                 News::Lost(why) => lost = lost.or(Some(String::from(t(&why)))),
@@ -156,6 +157,27 @@ pub fn strike(s: &mut GameState, damage: f32, _from: V3) {
         s.vitals.recovering = 5.0;
         s.struck = 1.0;
     }
+}
+
+/// The picture trembles after an explosion, less from afar.
+fn shake(s: &mut GameState, from: V3) {
+    let far = length(sub(from, place(s)));
+    s.shake = s.shake.max((1.0 - far / 40.0).clamp(0.0, 1.0));
+}
+
+/// Use what is in view: a switch or a charge. False for other blocks.
+pub fn touch(s: &mut GameState, at: Cell) -> bool {
+    let [x, y, z] = at;
+    if !matches!(s.sim.world.get_block(x, y, z), block::SWITCH | block::SWITCH_ON | block::SWITCH_LIVE | block::CHARGE) {
+        return false;
+    }
+    match &mut s.session {
+        Session::Guest { client, .. } => client.send(ToServer::Touch(at)),
+        _ => {
+            s.sim.touch(at);
+        }
+    }
+    true
 }
 
 pub fn say(s: &mut GameState, from: &str, text: &str) {
@@ -193,6 +215,7 @@ pub fn step(s: &mut GameState) {
     let hour = render::hour(now);
     let pos = place(s);
     let (yaw, pitch) = (s.player.yaw, s.player.pitch);
+    s.shake = (s.shake - STEP * 1.6).max(0.0);
     s.struck = (s.struck - STEP * 2.0).max(0.0);
     let mut session = core::mem::replace(&mut s.session, Session::Alone);
     let mut effects = Vec::new();
@@ -221,6 +244,7 @@ pub fn step(s: &mut GameState) {
                     s.inventory.add_block(id);
                 }
             }
+            Effect::Blast(at) => shake(s, at),
             // Falling masonry hurts.
             Effect::Impact(hit) if hit.speed > 5.0 && length(sub(hit.pos, add(pos, [0.0, 0.9, 0.0]))) < 1.4 => {
                 strike(s, hit.speed * 1.5, hit.pos);
@@ -263,13 +287,14 @@ pub fn put(s: &mut GameState, at: Cell) {
         crate::survival::overlaps_player((p[0], p[1], p[2]), player::PLAYER_WIDTH, player::PLAYER_HEIGHT, (x, y, z))
     };
     let by = place(s);
-    if !s.sim.world.can_place(x, y, z) || taken(by) || s.session.others().iter().any(|o| taken(o.pos)) {
+    let loose = block::is_slim(id) && !s.sim.world.is_solid(x, y - 1, z);
+    if loose || !s.sim.world.can_place(x, y, z) || !block::is_slim(id) && taken(by) || s.session.others().iter().any(|o| taken(o.pos)) {
         return;
     }
     match &mut s.session {
         Session::Guest { client, .. } => {
             client.send(ToServer::Place(at, id));
-            s.sim.world.set_block(x, y, z, id);
+            s.sim.world.set_block(x, y, z, crate::sim::placed(id, at, by));
         }
         _ => {
             if !s.sim.put(at, id, by) {

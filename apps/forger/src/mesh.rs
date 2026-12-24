@@ -6,12 +6,13 @@ use crate::textures::{self, Face};
 use crate::world::World;
 use crate::{block, surface};
 
+#[path = "mesh/devices.rs"]
+mod devices;
 #[path = "mesh/vegetation.rs"]
 mod vegetation;
 #[path = "mesh/visibility.rs"]
 mod visibility;
-use visibility::Kind;
-pub use visibility::Ranges;
+pub use visibility::{Kind, Ranges};
 
 pub const FLOATS_PER_VERTEX: usize = 10;
 
@@ -66,6 +67,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
     let mut ranges = Ranges::default();
     let mut layers: [Vec<f32>; CHUNK_Y / 16] = Default::default();
     let mut water_vertices = Vec::with_capacity(8 * 1024);
+    let mut glass: Vec<f32> = Vec::new();
     let mut torches = Vec::new();
     let mut plants = vegetation::Plants::default();
     let mut vertex_count: u32 = 0;
@@ -112,6 +114,9 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
                 if mask_a[idx].is_some_and(|cell| cell.block_id == block::TORCH) {
                     torches.push([wx as f32 + 0.5, wy as f32 + 0.8, wz as f32 + 0.5]);
                 }
+                if world.get_block(wx, wy, wz) == block::LAMP_ON {
+                    torches.push(lamp_glow(world, wx, wy, wz));
+                }
                 mask_b[idx] = plants.scan(world, wx, wy, wz, 1);
             }
         }
@@ -128,6 +133,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
                     &mut vertex_count,
                     &mut water_vertices,
                     &mut water_vertex_count,
+                    &mut glass,
                 );
                 emit_top_quad(
                     out,
@@ -153,6 +159,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
                     &mut vertex_count,
                     &mut water_vertices,
                     &mut water_vertex_count,
+                    &mut glass,
                 );
                 emit_bottom_quad(
                     out,
@@ -197,6 +204,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
                     &mut vertex_count,
                     &mut water_vertices,
                     &mut water_vertex_count,
+                    &mut glass,
                 );
                 emit_east_quad(out, count, wx, y as i32, base_z + z as i32, d, h, cell);
             },
@@ -213,6 +221,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
                     &mut vertex_count,
                     &mut water_vertices,
                     &mut water_vertex_count,
+                    &mut glass,
                 );
                 emit_west_quad(out, count, wx, y as i32, base_z + z as i32, d, h, cell);
             },
@@ -248,6 +257,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
                     &mut vertex_count,
                     &mut water_vertices,
                     &mut water_vertex_count,
+                    &mut glass,
                 );
                 emit_south_quad(out, count, base_x + x as i32, y as i32, wz, w, h, cell);
             },
@@ -264,6 +274,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
                     &mut vertex_count,
                     &mut water_vertices,
                     &mut water_vertex_count,
+                    &mut glass,
                 );
                 emit_north_quad(out, count, base_x + x as i32, y as i32, wz, w, h, cell);
             },
@@ -275,6 +286,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
         vertex_count as usize * FLOATS_PER_VERTEX
             + plants.trees.len()
             + plants.detail.len()
+            + glass.len()
             + water_vertices.len(),
     );
     for layer in &mut layers {
@@ -284,7 +296,11 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
     ranges.append(&mut vertices, &mut plants.detail, Kind::Grass);
     vertex_count = (vertices.len() / FLOATS_PER_VERTEX) as u32;
     let solid_vertex_count = vertex_count;
+    rims(&mut glass);
+    ranges.append(&mut vertices, &mut glass, Kind::Glass);
+    vertex_count = (vertices.len() / FLOATS_PER_VERTEX) as u32;
     ranges.append(&mut vertices, &mut water_vertices, Kind::Water);
+    let water_vertex_count = (vertices.len() / FLOATS_PER_VERTEX) as u32 - vertex_count;
     vertex_count += water_vertex_count;
 
     ChunkMesh {
@@ -299,15 +315,47 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
     }
 }
 
+/// Tell the shader of the glass where a pane ends: each point carries its
+/// place from the middle of the pane and half of the size, in blocks.
+fn rims(glass: &mut [f32]) {
+    for pane in glass.chunks_exact_mut(6 * FLOATS_PER_VERTEX) {
+        let normal = [pane[6], pane[7], pane[8]];
+        let axes = if normal[0].abs() > 0.5 { [2, 1] } else if normal[1].abs() > 0.5 { [0, 2] } else { [0, 1] };
+        for (k, axis) in axes.into_iter().enumerate() {
+            let along = |i: usize| pane[i * FLOATS_PER_VERTEX + axis];
+            let low = (0..6).map(along).fold(f32::MAX, f32::min);
+            let high = (0..6).map(along).fold(f32::MIN, f32::max);
+            for v in pane.chunks_exact_mut(FLOATS_PER_VERTEX) {
+                v[3 + k] = v[axis] - (low + high) * 0.5;
+                v[[5, 9][k]] = (high - low) * 0.5;
+            }
+        }
+    }
+}
+
+/// The point in front of a lamp the light comes from. Its middle is inside
+/// of the block and would leave the lamp dark on the outside.
+fn lamp_glow(world: &World, x: i32, y: i32, z: i32) -> [f32; 3] {
+    let free = [(0, -1, 0), (0, 1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)]
+        .into_iter()
+        .find(|(dx, dy, dz)| block::is_transparent(world.get_block(x + dx, y + dy, z + dz)));
+    let (dx, dy, dz) = free.unwrap_or((0, 0, 0));
+    [x as f32 + 0.5 + dx as f32 * 0.7, y as f32 + 0.5 + dy as f32 * 0.7, z as f32 + 0.5 + dz as f32 * 0.7]
+}
+
 fn output_for_cell<'a>(
     cell: MaskCell,
     solid_vertices: &'a mut Vec<f32>,
     solid_count: &'a mut u32,
     water_vertices: &'a mut Vec<f32>,
     water_count: &'a mut u32,
+    glass: &'a mut Vec<f32>,
 ) -> (&'a mut Vec<f32>, &'a mut u32) {
     if cell.block_id == block::WATER {
         (water_vertices, water_count)
+    } else if cell.block_id == block::GLASS {
+        // Counted with the water, the exact numbers follow from the lengths.
+        (glass, water_count)
     } else {
         (solid_vertices, solid_count)
     }
@@ -337,7 +385,7 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
 
     let (dx, dy, dz) = FACE_DIRS[face];
     let neighbor = world.get_block(wx + dx, wy + dy, wz + dz);
-    if id != block::TORCH && (neighbor == id || !block::is_transparent(neighbor)) {
+    if !block::is_slim(id) && (neighbor == id || !block::is_transparent(neighbor)) {
         return None;
     }
 
@@ -470,6 +518,8 @@ fn emit_quad(
             p[1] = origin[1] + (p[1] - origin[1]) * 0.82;
         }
         5.0
+    } else if cell.block_id == block::LAMP_ON {
+        2.5
     } else if cell.water_depth > 0 {
         cell.water_depth as f32 * 0.125
     } else {

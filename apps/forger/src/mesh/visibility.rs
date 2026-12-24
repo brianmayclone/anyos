@@ -6,9 +6,10 @@ use super::{Vec, FLOATS_PER_VERTEX};
 pub struct Ranges(Vec<Batch>);
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Kind {
+pub enum Kind {
     Terrain,
     Grass,
+    Glass,
     Water,
 }
 
@@ -67,11 +68,12 @@ impl Ranges {
 
     /// Return the smallest single range covering all visible batches.
     /// Grass trails the opaque terrain and water is always drawn separately.
-    pub fn draw(&self, m: &[f32; 16], water: bool, grass: bool) -> (u32, u32) {
+    pub fn draw(&self, m: &[f32; 16], pass: Kind, grass: bool) -> (u32, u32) {
         let mut first = None;
         let mut end = 0;
         for batch in &self.0 {
-            if (batch.kind == Kind::Water) != water || (batch.kind == Kind::Grass && !grass) {
+            let own = if batch.kind == Kind::Grass { Kind::Terrain } else { batch.kind };
+            if own != pass || (batch.kind == Kind::Grass && !grass) {
                 continue;
             }
             if batch.visible(m) {

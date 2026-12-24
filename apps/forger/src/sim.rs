@@ -4,6 +4,8 @@
 use alloc::vec::Vec;
 
 use crate::block;
+use crate::circuit::{Circuit, AHEAD};
+use crate::physics::blast;
 use crate::life::{Deed, Life, Person};
 use crate::math::*;
 use crate::physics::bodies::{Bodies, Impact};
@@ -16,6 +18,7 @@ pub struct Sim {
     pub bodies: Bodies,
     pub flow: Flow,
     pub life: Life,
+    pub circuit: Circuit,
 }
 
 /// What a step does to players.
@@ -24,6 +27,8 @@ pub enum Effect {
     Strike { person: u32, damage: f32, from: V3 },
     Give { person: u32, id: u8, count: u16 },
     Impact(Impact),
+    /// Something went off here.
+    Blast(V3),
 }
 
 /// The cell somebody looks at from the outside, in the middle.
@@ -31,10 +36,26 @@ pub fn middle([x, y, z]: Cell) -> V3 {
     [x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5]
 }
 
+/// The block a material becomes in a cell, seen from `by`.
+pub fn placed(id: u8, at: Cell, by: V3) -> u8 {
+    if !(block::GATE_AND..=block::GATE_NOT).contains(&id) {
+        return id;
+    }
+    let way = sub(middle(at), by);
+    let ahead = (0..4).max_by(|&a, &b| {
+        let along = |d: usize| way[0] * AHEAD[d][0] as f32 + way[2] * AHEAD[d][2] as f32;
+        along(a).total_cmp(&along(b))
+    });
+    block::gate_cell(id, ahead.unwrap_or(0) as u8, false)
+}
+
 impl Sim {
-    pub fn new(world: World) -> Self {
+    pub fn new(mut world: World) -> Self {
         let seed = world.seed;
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed) }
+        // A saved circuit looks at itself once.
+        let parts = world.modifications.iter().filter(|(_, id)| block::is_electric(**id));
+        world.sparks = parts.map(|(&(x, y, z), _)| [x, y, z]).collect();
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default() }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -53,7 +74,7 @@ impl Sim {
         }
         self.world.set_block(x, y, z, block::AIR);
         self.bodies.drop_item(id, middle(at));
-        self.bodies.chips(id, middle(at), 14, 2.4);
+        self.bodies.chips(block::item(id), middle(at), 14, 2.4);
         self.changed(at, by);
     }
 
@@ -62,7 +83,11 @@ impl Sim {
         if !self.world.can_place(x, y, z) || !block::is_collectible(id) {
             return false;
         }
-        self.world.set_block(x, y, z, id);
+        // Small parts lie on the ground, and gates look away from the player.
+        if block::is_slim(id) && !self.world.is_solid(x, y - 1, z) {
+            return false;
+        }
+        self.world.set_block(x, y, z, placed(id, at, by));
         self.changed(at, by);
         true
     }
@@ -70,9 +95,41 @@ impl Sim {
     pub fn step(&mut self, people: &[Person], dark: bool, dt: f32) -> Vec<Effect> {
         self.bodies.step(&mut self.world, &mut self.flow, dt);
         self.flow.step(&mut self.world);
+        let mut blasts = Vec::new();
+        for at in self.circuit.step(&mut self.world, dt) {
+            blasts.extend(self.explode(at, people));
+        }
         let mut out: Vec<Effect> = self.bodies.impacts.drain(..).map(Effect::Impact).collect();
+        out.extend(blasts);
         for deed in self.life.step(&self.world, people, dark, dt) {
             self.carry_out(deed, &mut out);
+        }
+        out
+    }
+
+    /// Flip a switch or light a charge.
+    pub fn touch(&mut self, at: Cell) -> bool {
+        self.circuit.touch(&mut self.world, at)
+    }
+
+    fn explode(&mut self, at: Cell, people: &[Person]) -> Vec<Effect> {
+        let from = middle(at);
+        let mut out = alloc::vec![Effect::Blast(from)];
+        let (gone, lit) = blast::explode(&mut self.world, &mut self.bodies, at);
+        for (i, cell) in lit.into_iter().enumerate() {
+            self.circuit.light(&mut self.world, cell, 0.12 + i as f32 * 0.05);
+        }
+        for &cell in &gone {
+            self.flow.wake(cell);
+        }
+        self.bodies.collapse(&mut self.world, &mut self.flow, &gone, [0.0, 0.0, 1.0]);
+        let hurt = |pos: V3| 95.0 * (1.0 - length(sub(add(pos, [0.0, 0.9, 0.0]), from)) / blast::FELT);
+        for p in people.iter().filter(|p| hurt(p.pos) > 0.0) {
+            out.push(Effect::Strike { person: p.id, damage: hurt(p.pos), from });
+        }
+        let near: Vec<(u32, f32)> = self.life.creatures.iter().map(|c| (c.id, hurt(c.pos))).filter(|(_, d)| *d > 0.0).collect();
+        for (id, damage) in near {
+            out.extend(self.hit(id, damage, from));
         }
         out
     }

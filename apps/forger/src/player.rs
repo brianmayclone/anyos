@@ -237,7 +237,7 @@ impl Player {
 
     pub fn scroll_block(&mut self, delta: i32) {
         let min = 1i32;
-        let max = block::TORCH as i32;
+        let max = block::BLOCK_COUNT as i32 - 1;
         let range = max - min + 1;
         let mut cur = self.selected_block as i32 - min;
         cur = ((cur + delta) % range + range) % range;
@@ -311,7 +311,7 @@ pub fn raycast(world: &World, ox: f32, oy: f32, oz: f32, yaw: f32, pitch: f32) -
 
     loop {
         let b = world.get_block(x, y, z);
-        if block::is_solid(b) || b == block::TORCH {
+        if block::is_solid(b) || block::is_slim(b) {
             return Some(RayHit {
                 x,
                 y,
