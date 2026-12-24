@@ -77,6 +77,7 @@ pub(super) fn init_platform(boot_info: &BootInfo) -> Option<arch::x86::acpi::Acp
         arch::x86::apic::init_bsp(info.lapic_address);
         // IOAPIC routing needs the physical ID of the BSP.
         arch::x86::smp::init_bsp();
+        arch::x86::smp::expect_cpus(info.processors.len());
         arch::x86::ioapic::init(&info.io_apics, &info.isos);
         arch::x86::ioapic::disable_legacy_pic();
         arch::x86::smp::register_halt_ipi();

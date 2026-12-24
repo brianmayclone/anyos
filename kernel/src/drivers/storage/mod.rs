@@ -205,7 +205,7 @@ const MAX_LOCKED_WRITE_SECTORS: u32 = 256;
 const MAX_LOCKED_WRITEBACK_SECTORS: u32 = 256;
 const MAX_LOCKED_DMA_IO_SECTORS: u32 = 1024;
 const MAX_LOCKED_LSI_IO_SECTORS: u32 = 128;
-const MAX_UNLOCKED_AHCI_IO_SECTORS: u32 = 1024;
+const MAX_UNLOCKED_IO_SECTORS: u32 = 1024;
 // Release the cache lock every 32 KiB so interrupts and other CPUs can
 // progress. Let timer preemption decide when to switch away from a hot copy.
 const RESPONSIVE_CACHE_BATCH_SECTORS: u32 = 64;
@@ -445,9 +445,11 @@ fn check_backend_io_bounds(disk_id: u8, lba: u32, count: u32, op: &str) -> bool 
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn hold() {
     io_lock_acquire(IoLockOp::new(IO_OP_UNKNOWN, 0, 0, 0));
+    nvme::pause_requests(None);
 }
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn let_go() {
+    nvme::resume_requests();
     io_lock_release();
 }
 
@@ -603,11 +605,13 @@ fn io_lock_release() {
     }
 }
 
-/// No thread is inside a disk driver that serves one request at a time.
+/// No thread is inside a disk driver that serves one request at a time, or
+/// inside the one for NVMe drives.
 pub(crate) struct DiskQuiet(());
 
 impl Drop for DiskQuiet {
     fn drop(&mut self) {
+        nvme::resume_requests();
         io_lock_release();
     }
 }
@@ -620,6 +624,10 @@ pub(crate) fn try_quiet() -> Option<DiskQuiet> {
     IO_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).ok()?;
     IO_LOCK_OWNER_TID.store(crate::task::scheduler::current_tid(), Ordering::Relaxed);
     IO_LOCK_ACQUIRED_TICK.store(crate::arch::hal::timer_current_ticks(), Ordering::Relaxed);
+    if !nvme::pause_requests(Some(20)) {
+        io_lock_release();
+        return None;
+    }
     Some(DiskQuiet(()))
 }
 
@@ -635,6 +643,10 @@ fn primary_serialized() -> bool {
 fn io_lock_required(disk_id: u8, op_kind: u32) -> bool {
     // Each network session has its own yielding mutex and private buffers.
     if network_block::owns(disk_id) {return false;}
+    // Every processor has its own queue there.
+    if nvme::owns(disk_id) {
+        return false;
+    }
     if disk_id != 0 {
         // An unrelated disk must not stall behind a long cache barrier.
         // USB, legacy drivers and unrecognized devices retain IO_LOCK.
@@ -658,7 +670,7 @@ fn io_lock_required(disk_id: u8, op_kind: u32) -> bool {
 fn locked_io_batch_sectors(disk_id: u8, op_kind: u32) -> u32 {
     if disk_id == 0 {
         match unsafe { BACKEND } {
-            StorageBackend::Nvme | StorageBackend::Ahci => {
+            StorageBackend::Ahci => {
                 if matches!(
                     op_kind,
                     IO_OP_READ | IO_OP_READAHEAD | IO_OP_WRITE | IO_OP_WRITEBACK
@@ -674,7 +686,7 @@ fn locked_io_batch_sectors(disk_id: u8, op_kind: u32) -> u32 {
                     return MAX_LOCKED_LSI_IO_SECTORS;
                 }
             }
-            StorageBackend::Ata => {}
+            StorageBackend::Ata | StorageBackend::Nvme => {}
         }
     }
 
@@ -746,7 +758,7 @@ fn read_sectors_raw_chunked(
     let max_batch = if use_lock {
         locked_io_batch_sectors(disk_id, op_kind)
     } else {
-        MAX_UNLOCKED_AHCI_IO_SECTORS
+        MAX_UNLOCKED_IO_SECTORS
     };
     while done < count {
         let batch = (count - done).min(max_batch);
@@ -783,7 +795,7 @@ fn write_sectors_raw_chunked(attachment: Attachment, lba: u32, count: u32, buf: 
     let max_batch = if use_lock {
         locked_io_batch_sectors(disk_id, op_kind)
     } else {
-        MAX_UNLOCKED_AHCI_IO_SECTORS
+        MAX_UNLOCKED_IO_SECTORS
     };
     while done < count {
         let batch = (count - done).min(max_batch);
@@ -1364,7 +1376,7 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
         return true;
     }
 
-    let use_legacy_lock = nvme || disk_id != 0 && io_lock_required(disk_id, IO_OP_FLUSH);
+    let use_legacy_lock = disk_id != 0 && io_lock_required(disk_id, IO_OP_FLUSH);
     if use_legacy_lock {
         io_lock_acquire(IoLockOp::new(IO_OP_FLUSH, disk_id, 0, 0));
     }

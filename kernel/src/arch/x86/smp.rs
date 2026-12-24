@@ -397,6 +397,15 @@ fn install_trampoline() {
     }
 }
 
+static EXPECTED: AtomicU8 = AtomicU8::new(1);
+/// Processors that the firmware lists. They start after the disks.
+pub(crate) fn expect_cpus(count: usize) {
+    EXPECTED.store(count.clamp(1, MAX_CPUS) as u8, Ordering::Relaxed);
+}
+pub(crate) fn expected_cpus() -> usize {
+    EXPECTED.load(Ordering::Relaxed).into()
+}
+
 /// Get the number of online CPUs.
 pub fn cpu_count() -> u8 {
     CPU_COUNT.load(Ordering::SeqCst)

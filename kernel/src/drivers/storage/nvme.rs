@@ -1,26 +1,32 @@
 //! NVMe (Non-Volatile Memory Express) storage driver.
 //!
-//! Supports NVMe 1.0+ controllers over PCIe. Uses submission/completion queue
-//! pairs for command submission and polled completion.
+//! Every processor has its own pair of queues, as far as the drive offers
+//! them, and answers arrive with an interrupt. A drive without that is asked
+//! in a loop, as is every drive during boot.
 //!
 //! Tested with VirtualBox NVMe (`80EE:4E56`) and QEMU NVMe.
 
 use crate::drivers::pci::{pci_config_read32, pci_config_write32, PciDevice};
+use crate::drivers::{pci_msi, pci_msix::Msix};
 use crate::memory::address::{PhysAddr, VirtAddr};
-use crate::memory::{physical, physmap::ptr, virtual_mem};
-use alloc::boxed::Box;
-use core::sync::atomic::{fence, AtomicBool, Ordering};
+use crate::memory::{physical, physmap, virtual_mem};
+use crate::sync::{mutex::Mutex, spinlock::Spinlock};
+use crate::task::scheduler;
+use alloc::{boxed::Box, vec::Vec};
+use core::sync::atomic::{fence, AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
-// ── MMIO virtual base ───────────────────────────────
-
-const NVME_MMIO_VIRT: u64 = 0xFFFF_FFFF_D014_0000;
-const NVME_MMIO_PAGES: usize = 4; // 16 KiB
+mod queue;
+mod ranges;
+use queue::{Queue, LOST, SLOTS};
+#[cfg(feature = "kunit")]
+pub(crate) use ranges::test_ranges;
 
 // ── NVMe Controller Registers ───────────────────────
 
 const REG_CAP: u64 = 0x00; // Controller Capabilities (64-bit)
 const REG_VS: u64 = 0x08; // Version
 const REG_INTMS: u64 = 0x0C; // Interrupt Mask Set
+const REG_INTMC: u64 = 0x10; // Interrupt Mask Clear
 const REG_CC: u64 = 0x14; // Controller Configuration
 const REG_CSTS: u64 = 0x1C; // Controller Status
 const REG_AQA: u64 = 0x24; // Admin Queue Attributes
@@ -38,26 +44,26 @@ const CC_IOCQES: u32 = 4 << 20; // I/O CQ entry size = 2^4 = 16 bytes
 // CSTS register fields
 const CSTS_RDY: u32 = 1 << 0; // Ready
 
-// ── NVMe Command Opcodes ────────────────────────────
-
 // Admin commands
 const ADMIN_IDENTIFY: u8 = 0x06;
 const ADMIN_CREATE_IO_CQ: u8 = 0x05;
 const ADMIN_CREATE_IO_SQ: u8 = 0x01;
+const ADMIN_SET_FEATURES: u8 = 0x09;
 
 // NVM I/O commands
 const NVM_CMD_READ: u8 = 0x02;
 const NVM_CMD_WRITE: u8 = 0x01;
+
 
 // ── Data Structures ─────────────────────────────────
 
 /// NVMe Submission Queue Entry (64 bytes).
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct NvmeCommand {
+struct Command {
     opcode: u8,
     flags: u8,
-    command_id: u16,
+    id: u16,
     nsid: u32,
     reserved: [u32; 2],
     metadata: u64,
@@ -70,13 +76,14 @@ struct NvmeCommand {
     cdw14: u32,
     cdw15: u32,
 }
+const _: () = assert!(core::mem::size_of::<Command>() == 64);
 
-impl NvmeCommand {
+impl Command {
     const fn zeroed() -> Self {
         Self {
             opcode: 0,
             flags: 0,
-            command_id: 0,
+            id: 0,
             nsid: 0,
             reserved: [0; 2],
             metadata: 0,
@@ -90,196 +97,113 @@ impl NvmeCommand {
             cdw15: 0,
         }
     }
+    fn transfer(opcode: u8, lba: u64, sectors: u32) -> Self {
+        Self {
+            opcode,
+            nsid: 1,
+            cdw10: lba as u32,
+            cdw11: (lba >> 32) as u32,
+            cdw12: sectors - 1,
+            ..Self::zeroed()
+        }
+    }
 }
 
 /// NVMe Completion Queue Entry (16 bytes).
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct NvmeCompletion {
+struct Completion {
     result: u32, // Command-specific result
     reserved: u32,
-    sq_head: u16,    // SQ head pointer
-    sq_id: u16,      // SQ identifier
-    command_id: u16, // Command ID
-    status: u16,     // Status field (bit 0 = phase tag, bits 1-15 = status)
+    sq_head: u16, // SQ head pointer
+    sq_id: u16,   // SQ identifier
+    id: u16,      // Command ID
+    status: u16,  // Status field (bit 0 = phase tag, bits 1-15 = status)
 }
 
-// ── Controller State ────────────────────────────────
+/// Queues for starting the drive and its other queues
+struct Admin {
+    commands: u64,
+    answers: u64,
+    tail: u16,
+    head: u16,
+    phase: bool,
+}
 
-struct NvmeController {
-    mmio_base: u64,
+enum Interrupts {
+    /// Answers are looked for in a loop.
+    None,
+    /// One message for all queues
+    Single,
+    /// One for each queue
+    Each(Msix),
+}
+
+struct Drive {
+    registers: u64,
+    stride: u64,
     /// Number of the disk. The first drive is disk 0.
     disk: u8,
-    /// Takes requests
-    alive: bool,
-    /// Doorbell stride (in bytes). Read from CAP.DSTRD.
-    doorbell_stride: u32,
-    /// Admin SQ/CQ physical addresses
-    asq_phys: u64,
-    acq_phys: u64,
-    /// I/O SQ/CQ physical addresses
-    iosq_phys: u64,
-    iocq_phys: u64,
-    /// Bounce buffer for DMA
-    bounce_phys: u64,
-    bounce_virt: u64,
-    /// PRP list page used when the bounce transfer spans more than two pages.
-    prp_list_phys: u64,
-    prp_list_virt: u64,
-    /// Per in-flight PRP list pages for queued direct I/O.
-    io_prp_list_phys: [u64; NVME_IO_QUEUE_DEPTH],
-    io_prp_list_virt: [u64; NVME_IO_QUEUE_DEPTH],
-    io_depth: usize,
-    /// Queue depths
-    admin_sq_tail: u16,
-    admin_cq_head: u16,
-    admin_phase: bool,
-    io_sq_tail: u16,
-    io_cq_head: u16,
-    io_phase: bool,
-    /// Command ID counter
-    next_cmd_id: u16,
-    /// Namespace 1 sector count
-    ns1_sectors: u64,
+    sectors: u64,
     model: [u8; 40],
-    /// Sector size (usually 512)
-    sector_size: u32,
     /// Maximum number of 512-byte sectors per I/O command.
-    max_transfer_sectors: u32,
+    max_sectors: u32,
     /// The drive keeps written data in memory that needs power.
     volatile_cache: bool,
+    admin: Mutex<Admin>,
+    interrupts: Spinlock<Interrupts>,
+    queues: Vec<Queue>,
+    /// How many of the queues the drive accepted
+    used: AtomicUsize,
+    ranges: ranges::Ranges,
+    /// Memory for buffers that the drive cannot use directly
+    bounce: Mutex<u64>,
+    /// Takes requests
+    alive: AtomicBool,
+    /// Requests under way
+    active: AtomicUsize,
+    paused: AtomicBool,
+    recovering: AtomicBool,
+    /// Starts without a successful request since
+    strikes: AtomicU32,
+}
+
+enum Failure {
+    /// The drive refused it.
+    Refused,
     /// The drive was silent and started again. Its commands are lost.
-    restarted: bool,
-    /// The request runs for the second time. The drive gets no third try.
-    retrying: bool,
+    Lost,
 }
 
-impl NvmeController {
-    /// Wait until the controller runs or stands, as long as it asks for.
-    unsafe fn ready(&self, want: bool) -> bool {
-        let now = || crate::arch::x86::pit::elapsed_100ns() / 10_000;
-        let limit = ((mmio_read64(self.mmio_base, REG_CAP) >> 24 & 0xFF) * 500).max(1000);
-        let start = now();
-        loop {
-            if (mmio_read32(self.mmio_base, REG_CSTS) & CSTS_RDY != 0) == want {
-                return true;
-            }
-            if now().wrapping_sub(start) >= limit {
-                return false;
-            }
-            core::hint::spin_loop();
-        }
-    }
-    /// Reset the controller and give it empty queues.
-    unsafe fn start(&mut self) -> bool {
-        let base = self.mmio_base;
-        let cc = mmio_read32(base, REG_CC);
-        if cc & CC_EN != 0 {
-            mmio_write32(base, REG_CC, cc & !CC_EN);
-        }
-        // Until then the drive may use the memory of the queues.
-        if !self.ready(false) {
-            return false;
-        }
-        for phys in [self.asq_phys, self.acq_phys, self.iosq_phys, self.iocq_phys] {
-            core::ptr::write_bytes(ptr::<u8>(phys), 0, 4096);
-        }
-        (self.admin_sq_tail, self.admin_cq_head, self.admin_phase) = (0, 0, true);
-        (self.io_sq_tail, self.io_cq_head, self.io_phase) = (0, 0, true);
-        fence(Ordering::SeqCst);
-        // Interrupts stay off, the queues are polled.
-        mmio_write32(base, REG_INTMS, 0xFFFF_FFFF);
-        let aqa = ((ADMIN_QUEUE_SIZE - 1) as u32) << 16 | (ADMIN_QUEUE_SIZE - 1) as u32;
-        mmio_write32(base, REG_AQA, aqa);
-        mmio_write64(base, REG_ASQ, self.asq_phys);
-        mmio_write64(base, REG_ACQ, self.acq_phys);
-        let cc_val = CC_EN | CC_CSS_NVM | CC_MPS_4K | CC_AMS_RR | CC_IOSQES | CC_IOCQES;
-        mmio_write32(base, REG_CC, cc_val);
-        self.ready(true)
-    }
-    unsafe fn create_queues(&mut self) -> bool {
-        // The completion queue comes first. The other one names it.
-        for (opcode, phys, flags) in [
-            (ADMIN_CREATE_IO_CQ, self.iocq_phys, 1),
-            (ADMIN_CREATE_IO_SQ, self.iosq_phys, 1 << 16 | 1),
-        ] {
-            let mut cmd = NvmeCommand::zeroed();
-            cmd.opcode = opcode;
-            cmd.command_id = self.next_cmd_id;
-            self.next_cmd_id = self.next_cmd_id.wrapping_add(1);
-            cmd.prp1 = phys;
-            cmd.cdw10 = ((IO_QUEUE_SIZE - 1) as u32) << 16 | 1; // QID=1, Size
-            cmd.cdw11 = flags; // physically contiguous
-            if !admin_submit(self, &cmd).is_some_and(|cqe| cqe_status(&cqe) == 0) {
-                return false;
-            }
-        }
-        true
-    }
-}
+const MAX_DRIVES: usize = 4;
+static DRIVES: [AtomicPtr<Drive>; MAX_DRIVES] = [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_DRIVES];
 
-/// Tell the drive that its power goes. The caller holds the I/O lock, so no
-/// command is under way.
-pub(crate) fn stop() -> bool {
-    controllers().iter_mut().flatten().all(|ctrl| unsafe { power_down(ctrl) })
+/// Drives stay for good.
+fn drives() -> impl Iterator<Item = &'static Drive> {
+    DRIVES.iter().filter_map(|d| unsafe { d.load(Ordering::Acquire).as_ref() })
 }
-unsafe fn power_down(ctrl: &mut NvmeController) -> bool {
-    if !ctrl.alive {
-        return true;
-    }
-    if !flush_once(ctrl) {
-        return false;
-    }
-    let cc = mmio_read32(ctrl.mmio_base, REG_CC);
-    mmio_write32(ctrl.mmio_base, REG_CC, cc & !(3 << 14) | 1 << 14);
-    let now = || crate::arch::x86::pit::elapsed_100ns() / 10_000;
-    let start = now();
-    while mmio_read32(ctrl.mmio_base, REG_CSTS) >> 2 & 3 != 2 {
-        if now() - start > 10_000 {
-            crate::serial_println!("NVMe: the drive did not confirm the shutdown");
-            break;
-        }
-        core::hint::spin_loop();
-    }
-    true
-}
-pub(crate) fn start() {
-    super::vmd::resume();
-    for ctrl in controllers().iter_mut().flatten().filter(|c| c.alive) {
-        ctrl.alive = unsafe { ctrl.start() && ctrl.create_queues() };
-        if !ctrl.alive {
-            crate::serial_println!("NVMe: the drive did not come back");
-        }
-    }
-}
-
-const MAX_CONTROLLERS: usize = 4;
-static mut CONTROLLERS: [Option<NvmeController>; MAX_CONTROLLERS] = [const { None }; MAX_CONTROLLERS];
-
-/// The caller holds the I/O lock, or runs during boot.
-fn controllers() -> &'static mut [Option<NvmeController>; MAX_CONTROLLERS] {
-    unsafe { &mut *(&raw mut CONTROLLERS) }
-}
-fn controller(disk: u8) -> Option<&'static mut NvmeController> {
-    controllers().iter_mut().flatten().find(|c| c.disk == disk)
+fn drive(disk: u8) -> Option<&'static Drive> {
+    drives().find(|d| d.disk == disk)
 }
 /// An NVMe drive has this disk number.
 pub(crate) fn owns(disk: u8) -> bool {
-    controller(disk).is_some()
+    drive(disk).is_some()
 }
 
 // Queue size (entries)
 const ADMIN_QUEUE_SIZE: u16 = 16;
 const IO_QUEUE_SIZE: u16 = 64;
+const MAX_QUEUES: usize = 8;
+/// Vectors are few. Further drives leave them to other devices.
+const QUEUES_OF_FURTHER_DRIVES: usize = 2;
 
 // Bounce buffer: 128 KiB (256 sectors of 512 bytes)
 const BOUNCE_SECTORS: u32 = 256;
-const BOUNCE_SIZE: usize = BOUNCE_SECTORS as usize * 512;
-const BOUNCE_PAGES: usize = BOUNCE_SIZE / 4096; // 32 pages
+const BOUNCE_PAGES: usize = BOUNCE_SECTORS as usize / 8;
 const PRP_LIST_ENTRIES: usize = 512; // one 4 KiB page of u64 PRP entries
-const MAX_DIRECT_PRP_PAGES: usize = PRP_LIST_ENTRIES + 1;
-const NVME_IO_QUEUE_DEPTH: usize = 8;
-const NVME_QUEUED_CMD_SECTORS: u32 = 32;
+/// A long transfer is split into commands that the drive works on side by side.
+const COMMAND_SECTORS: u32 = 128;
+const COMMANDS_AT_ONCE: usize = 8;
 // CDW12.NLB is a 16-bit zero-based block count.
 const MAX_COMMAND_SECTORS: u32 = 65536;
 
@@ -296,126 +220,29 @@ fn max_transfer_sectors(mdts: u8, mpsmin: u8) -> u32 {
         .min(MAX_COMMAND_SECTORS)
 }
 
-#[derive(Clone, Copy)]
-struct NvmeInflight {
-    active: bool,
-    command_id: u16,
+/// Time in units of 100 ns. Runs on with interrupts off, unlike the tick counter.
+fn now() -> u64 {
+    crate::arch::x86::pit::elapsed_100ns()
 }
+const MS: u64 = 10_000;
+/// A drive may take seconds after long writes or when it leaves a power state.
+/// Other systems wait just as long.
+const IO_TIMEOUT: u64 = 30_000 * MS;
+/// Most answers come within this time. Sleeping would take longer.
+const SPIN: u64 = 200; // 20 us
 
-const EMPTY_INFLIGHT: NvmeInflight = NvmeInflight {
-    active: false,
-    command_id: 0,
-};
-
-// ── MMIO Helpers ────────────────────────────────────
-
-/// NVMe MMIO region size: 64 KiB covers registers + doorbells for up to ~500 queues.
-const NVME_MMIO_SIZE: u64 = 0x10000;
-
-#[inline]
-unsafe fn mmio_read32(base: u64, offset: u64) -> u32 {
-    debug_assert!(
-        offset + 4 <= NVME_MMIO_SIZE,
-        "NVMe MMIO read32 out of bounds: offset={:#x}",
-        offset
-    );
-    core::ptr::read_volatile((base + offset) as *const u32)
-}
-
-#[inline]
-unsafe fn mmio_write32(base: u64, offset: u64, val: u32) {
-    debug_assert!(
-        offset + 4 <= NVME_MMIO_SIZE,
-        "NVMe MMIO write32 out of bounds: offset={:#x}",
-        offset
-    );
-    core::ptr::write_volatile((base + offset) as *mut u32, val);
-}
-
-#[inline]
-unsafe fn mmio_read64(base: u64, offset: u64) -> u64 {
-    debug_assert!(
-        offset + 8 <= NVME_MMIO_SIZE,
-        "NVMe MMIO read64 out of bounds: offset={:#x}",
-        offset
-    );
-    // NVMe spec says 64-bit registers can be read as two 32-bit reads
-    let lo = core::ptr::read_volatile((base + offset) as *const u32) as u64;
-    let hi = core::ptr::read_volatile((base + offset + 4) as *const u32) as u64;
-    lo | (hi << 32)
-}
-
-#[inline]
-unsafe fn mmio_write64(base: u64, offset: u64, val: u64) {
-    debug_assert!(
-        offset + 8 <= NVME_MMIO_SIZE,
-        "NVMe MMIO write64 out of bounds: offset={:#x}",
-        offset
-    );
-    core::ptr::write_volatile((base + offset) as *mut u32, val as u32);
-    core::ptr::write_volatile((base + offset + 4) as *mut u32, (val >> 32) as u32);
-}
-
-// ── Doorbell Writes ─────────────────────────────────
-
-/// Doorbell offset = 0x1000 + (2*qid + tail_or_head) * doorbell_stride
-#[inline]
-unsafe fn write_sq_doorbell(ctrl: &NvmeController, qid: u16, tail: u16) {
-    let offset = 0x1000u64 + (2 * qid as u64) * ctrl.doorbell_stride as u64;
-    mmio_write32(ctrl.mmio_base, offset, tail as u32);
-}
-
-#[inline]
-unsafe fn write_cq_doorbell(ctrl: &NvmeController, qid: u16, head: u16) {
-    let offset = 0x1000u64 + (2 * qid as u64 + 1) * ctrl.doorbell_stride as u64;
-    mmio_write32(ctrl.mmio_base, offset, head as u32);
-}
-
-// ── Admin Command Submission ────────────────────────
-
-unsafe fn admin_submit(ctrl: &mut NvmeController, cmd: &NvmeCommand) -> Option<NvmeCompletion> {
-    // Write command to admin SQ
-    let sq_entry = ptr::<NvmeCommand>(ctrl.asq_phys + ctrl.admin_sq_tail as u64 * 64);
-    fence(Ordering::SeqCst);
-    core::ptr::write_volatile(sq_entry, *cmd);
-    fence(Ordering::SeqCst);
-
-    // Advance tail
-    ctrl.admin_sq_tail = (ctrl.admin_sq_tail + 1) % ADMIN_QUEUE_SIZE;
-    write_sq_doorbell(ctrl, 0, ctrl.admin_sq_tail);
-
-    // Poll CQ for completion
-    let cq_entry_ptr = ptr::<NvmeCompletion>(ctrl.acq_phys + ctrl.admin_cq_head as u64 * 16);
-    for _ in 0..1_000_000 {
-        if let Some(cqe) = read_completion(cq_entry_ptr, ctrl.admin_phase) {
-            // Advance CQ head
-            ctrl.admin_cq_head = (ctrl.admin_cq_head + 1) % ADMIN_QUEUE_SIZE;
-            if ctrl.admin_cq_head == 0 {
-                ctrl.admin_phase = !ctrl.admin_phase;
-            }
-            write_cq_doorbell(ctrl, 0, ctrl.admin_cq_head);
-            fence(Ordering::SeqCst);
-            return Some(cqe);
-        }
+/// Let others run while this thread waits for one of them.
+fn pause(attempts: &mut u32) {
+    if scheduler::current_tid() > 0 && crate::arch::hal::interrupts_enabled() {
+        scheduler::contention_backoff(attempts);
+    } else {
         core::hint::spin_loop();
     }
-    crate::serial_verbose_println!("NVMe: admin command timeout");
-    None
-}
-
-unsafe fn io_submit_nowait(ctrl: &mut NvmeController, cmd: &NvmeCommand) {
-    let sq_entry = ptr::<NvmeCommand>(ctrl.iosq_phys + ctrl.io_sq_tail as u64 * 64);
-    fence(Ordering::SeqCst);
-    core::ptr::write_volatile(sq_entry, *cmd);
-    fence(Ordering::SeqCst);
-
-    ctrl.io_sq_tail = (ctrl.io_sq_tail + 1) % IO_QUEUE_SIZE;
-    write_sq_doorbell(ctrl, 1, ctrl.io_sq_tail);
 }
 
 /// The controller publishes a slot by flipping its phase bit. A volatile
 /// struct read can load the previous command ID before seeing the new phase.
-unsafe fn read_completion(slot: *const NvmeCompletion, phase: bool) -> Option<NvmeCompletion> {
+unsafe fn read_completion(slot: *const Completion, phase: bool) -> Option<Completion> {
     let status = core::ptr::read_volatile(core::ptr::addr_of!((*slot).status));
     if (status & 1 != 0) != phase {
         return None;
@@ -424,145 +251,268 @@ unsafe fn read_completion(slot: *const NvmeCompletion, phase: bool) -> Option<Nv
     Some(core::ptr::read_volatile(slot))
 }
 
-unsafe fn io_poll_completion(ctrl: &mut NvmeController) -> Option<NvmeCompletion> {
-    let cq_entry_ptr = ptr::<NvmeCompletion>(ctrl.iocq_phys + ctrl.io_cq_head as u64 * 16);
-    let cqe = read_completion(cq_entry_ptr, ctrl.io_phase)?;
+// ── Starting and stopping ───────────────────────────
 
-    ctrl.io_cq_head = (ctrl.io_cq_head + 1) % IO_QUEUE_SIZE;
-    if ctrl.io_cq_head == 0 {
-        ctrl.io_phase = !ctrl.io_phase;
+impl Drive {
+    fn read32(&self, at: u64) -> u32 {
+        unsafe { ((self.registers + at) as *const u32).read_volatile() }
     }
-    write_cq_doorbell(ctrl, 1, ctrl.io_cq_head);
-    fence(Ordering::SeqCst);
-    Some(cqe)
-}
+    fn write32(&self, at: u64, value: u32) {
+        unsafe { ((self.registers + at) as *mut u32).write_volatile(value) }
+    }
+    // NVMe allows 64-bit registers to be used as two of 32 bits.
+    fn read64(&self, at: u64) -> u64 {
+        u64::from(self.read32(at)) | u64::from(self.read32(at + 4)) << 32
+    }
+    fn write64(&self, at: u64, value: u64) {
+        self.write32(at, value as u32);
+        self.write32(at + 4, (value >> 32) as u32);
+    }
+    fn queues(&self) -> &[Queue] {
+        &self.queues[..self.used.load(Ordering::Acquire)]
+    }
 
-/// A drive may take seconds after long writes or when it leaves a power state.
-/// Other systems wait just as long.
-const IO_TIMEOUT_MS: u64 = 30_000;
+    /// Wait until the controller runs or stands, as long as it asks for.
+    fn ready(&self, want: bool) -> bool {
+        let limit = ((self.read64(REG_CAP) >> 24 & 0xFF) * 500).max(1000) * MS;
+        let start = now();
+        while (self.read32(REG_CSTS) & CSTS_RDY != 0) != want {
+            if now().wrapping_sub(start) >= limit {
+                return false;
+            }
+            core::hint::spin_loop();
+        }
+        true
+    }
+    fn halt(&self) -> bool {
+        let config = self.read32(REG_CC);
+        if config & CC_EN != 0 {
+            self.write32(REG_CC, config & !CC_EN);
+        }
+        // Until then the drive may use the memory of the queues.
+        self.ready(false)
+    }
 
-unsafe fn io_wait_completion(ctrl: &mut NvmeController) -> Option<NvmeCompletion> {
-    // Runs on with interrupts off, unlike the tick counter.
-    let now = || crate::arch::x86::pit::elapsed_100ns() / 10_000;
-    let start = now();
-    for spin in 0usize.. {
-        if let Some(cqe) = io_poll_completion(ctrl) {
-            return Some(cqe);
+    /// Reset the controller and give it empty queues.
+    fn start(&self) -> bool {
+        if !self.halt() {
+            return false;
         }
-        if spin % 1024 == 1023 && now().wrapping_sub(start) >= IO_TIMEOUT_MS {
-            break;
+        {
+            let mut admin = self.admin.lock();
+            for page in [admin.commands, admin.answers] {
+                unsafe { core::ptr::write_bytes(physmap::ptr::<u8>(page), 0, 4096) };
+            }
+            (admin.tail, admin.head, admin.phase) = (0, 0, true);
+            fence(Ordering::SeqCst);
+            // The mask registers are not for drives with a message table.
+            match &*self.interrupts.lock() {
+                Interrupts::None => self.write32(REG_INTMS, u32::MAX),
+                Interrupts::Single => self.write32(REG_INTMC, u32::MAX),
+                Interrupts::Each(_) => {}
+            }
+            self.write32(REG_AQA, u32::from(ADMIN_QUEUE_SIZE - 1) << 16 | u32::from(ADMIN_QUEUE_SIZE - 1));
+            self.write64(REG_ASQ, admin.commands);
+            self.write64(REG_ACQ, admin.answers);
         }
-        if spin % 256 == 0 && crate::task::scheduler::current_tid() > 0 {
-            crate::task::scheduler::schedule();
-        } else {
+        self.write32(REG_CC, CC_EN | CC_CSS_NVM | CC_MPS_4K | CC_AMS_RR | CC_IOSQES | CC_IOCQES);
+        self.ready(true)
+    }
+
+    fn admin(&self, mut command: Command) -> Option<Completion> {
+        let mut admin = self.admin.lock();
+        command.id = admin.tail;
+        let bell = |head: u16, value| self.write32(0x1000 + u64::from(head) * self.stride, u32::from(value));
+        unsafe {
+            physmap::ptr::<Command>(admin.commands + u64::from(admin.tail) * 64).write_volatile(command);
+        }
+        admin.tail = (admin.tail + 1) % ADMIN_QUEUE_SIZE;
+        fence(Ordering::SeqCst);
+        bell(0, admin.tail);
+        let start = now();
+        loop {
+            let at = physmap::ptr::<Completion>(admin.answers + u64::from(admin.head) * 16);
+            if let Some(answer) = unsafe { read_completion(at, admin.phase) } {
+                admin.head = (admin.head + 1) % ADMIN_QUEUE_SIZE;
+                if admin.head == 0 {
+                    admin.phase = !admin.phase;
+                }
+                bell(1, admin.head);
+                return (answer.status >> 1 == 0).then_some(answer);
+            }
+            if now().wrapping_sub(start) >= 5000 * MS {
+                crate::serial_println!("NVMe: no answer to command {:#x}", command.opcode);
+                return None;
+            }
             core::hint::spin_loop();
         }
     }
-    // The drive could still write to memory that its command names. Stop it
-    // before the caller uses that memory again. After a fresh start it gets
-    // the request once more.
-    ctrl.alive = false;
-    let secs = IO_TIMEOUT_MS / 1000;
-    if !ctrl.retrying && ctrl.start() && ctrl.create_queues() {
-        crate::serial_println!("NVMe: no answer for {} s, drive restarted", secs);
-        ctrl.restarted = true;
-        ctrl.alive = true;
-        return None;
-    }
-    let config = mmio_read32(ctrl.mmio_base, REG_CC);
-    mmio_write32(ctrl.mmio_base, REG_CC, config & !CC_EN);
-    ctrl.ready(false);
-    crate::serial_println!("NVMe: no answer for {} s, drive stopped", secs);
-    None
-}
 
-#[inline]
-fn cqe_status(cqe: &NvmeCompletion) -> u16 {
-    (cqe.status >> 1) & 0x7FFF
-}
-
-/// Submit an I/O command and wait for completion.
-unsafe fn io_submit(ctrl: &mut NvmeController, cmd: &NvmeCommand) -> Option<NvmeCompletion> {
-    io_submit_nowait(ctrl, cmd);
-    loop {
-        let cqe = io_wait_completion(ctrl)?;
-        if cqe.command_id == cmd.command_id {
-            let sc = cqe_status(&cqe);
-            if sc != 0 {
-                crate::serial_verbose_println!("NVMe: I/O error, status={:#06x}", sc);
-                return None;
+    /// The drive forgets its queues with every start.
+    fn create_queues(&self) -> bool {
+        let wanted = self.queues.len() as u32 - 1;
+        let granted = self
+            .admin(Command {
+                opcode: ADMIN_SET_FEATURES,
+                cdw10: 7, // Number of Queues
+                cdw11: wanted << 16 | wanted,
+                ..Command::zeroed()
+            })
+            .map_or(0, |a| (a.result & 0xFFFF).min(a.result >> 16)) as usize
+            + 1;
+        let (each, any) = match &*self.interrupts.lock() {
+            Interrupts::None => (0, false),
+            Interrupts::Single => (0, true),
+            Interrupts::Each(msix) => (msix.vectors().count(), true),
+        };
+        let mut used = 0;
+        for (i, queue) in self.queues.iter().enumerate().take(granted) {
+            queue.reset();
+            let size = u32::from(queue.entries - 1) << 16 | u32::from(queue.id);
+            let vector = if each > 0 { i % each } else { 0 } as u32;
+            // The completion queue comes first. The other one names it.
+            let answers = Command {
+                opcode: ADMIN_CREATE_IO_CQ,
+                prp1: queue.answers,
+                cdw10: size,
+                cdw11: vector << 16 | u32::from(any) << 1 | 1, // contiguous
+                ..Command::zeroed()
+            };
+            let commands = Command {
+                opcode: ADMIN_CREATE_IO_SQ,
+                prp1: queue.commands,
+                cdw10: size,
+                cdw11: u32::from(queue.id) << 16 | 1,
+                ..Command::zeroed()
+            };
+            if self.admin(answers).is_none() || self.admin(commands).is_none() {
+                break;
             }
-            return Some(cqe);
+            queue.interrupts.store(any, Ordering::Relaxed);
+            queue.open();
+            used += 1;
         }
-        crate::serial_verbose_println!(
-            "NVMe: ignoring stale completion command_id={} while waiting for {}",
-            cqe.command_id,
-            cmd.command_id
-        );
+        if used > 0 {
+            self.used.store(used, Ordering::Release);
+        }
+        used > 0
     }
-}
 
-/// Wait for one of the commands. None if the drive is gone, otherwise whether
-/// the command succeeded.
-unsafe fn wait_for_known_completion(
-    ctrl: &mut NvmeController,
-    inflight: &mut [NvmeInflight; NVME_IO_QUEUE_DEPTH],
-) -> Option<bool> {
-    loop {
-        let cqe = io_wait_completion(ctrl)?;
-        let sc = cqe_status(&cqe);
-        if sc != 0 {
-            crate::serial_verbose_println!("NVMe: queued I/O error, status={:#06x}", sc);
-        }
-
-        for slot in inflight.iter_mut() {
-            if slot.active && slot.command_id == cqe.command_id {
-                slot.active = false;
-                return Some(sc == 0);
+    /// Ask for interrupts. The drive must stand or have no queues yet.
+    fn enable_interrupts(&'static self, pci: &PciDevice) {
+        let found = if let Some(msix) = Msix::new(pci, self.queues.len(), interrupt) {
+            let count = msix.vectors().count();
+            for (i, vector) in msix.vectors().enumerate() {
+                // Queues share a vector if there are fewer.
+                let queue = if count == self.queues.len() { i as u32 } else { u32::MAX };
+                listen(vector, self, queue);
             }
+            Interrupts::Each(msix)
+        } else if let Some(vector) = pci_msi::enable_msi(pci) {
+            pci_msi::register_msi_handler(vector, interrupt);
+            listen(vector, self, u32::MAX);
+            self.write32(REG_INTMC, u32::MAX);
+            Interrupts::Single
+        } else {
+            return;
+        };
+        *self.interrupts.lock() = found;
+    }
+
+    /// Tell the drive that its power goes.
+    fn power_down(&self) -> bool {
+        if !self.alive.load(Ordering::Acquire) {
+            return true;
         }
+        if self.volatile_cache && self.flush().is_err() {
+            return false;
+        }
+        for queue in &self.queues {
+            queue.close();
+        }
+        let config = self.read32(REG_CC);
+        self.write32(REG_CC, config & !(3 << 14) | 1 << 14);
+        let start = now();
+        while self.read32(REG_CSTS) >> 2 & 3 != 2 {
+            if now() - start > 10_000 * MS {
+                crate::serial_println!("NVMe: the drive did not confirm the shutdown");
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        true
+    }
 
-        crate::serial_verbose_println!(
-            "NVMe: ignoring stale completion command_id={}",
-            cqe.command_id
-        );
+    /// The drive could still write to memory that its commands name. Stop it
+    /// before anybody uses that memory again. After a fresh start it gets the
+    /// requests once more.
+    fn recover(&self, queue: &Queue, mask: u32) {
+        let mut attempts = 0;
+        while self.recovering.swap(true, Ordering::AcqRel) {
+            pause(&mut attempts);
+        }
+        if queue.ended(mask) == 0 {
+            for queue in &self.queues {
+                queue.close();
+            }
+            let again = self.strikes.fetch_add(1, Ordering::AcqRel) == 0;
+            if !self.halt() {
+                crate::serial_println!("NVMe: the drive does not stop");
+            }
+            for queue in &self.queues {
+                queue.lose_all();
+            }
+            let back = again && self.start() && self.create_queues();
+            if !back {
+                self.alive.store(false, Ordering::Release);
+                self.halt();
+            }
+            let what = if back { "restarted" } else { "stopped" };
+            crate::serial_println!("NVMe: no answer for {} s, drive {}", IO_TIMEOUT / MS / 1000, what);
+        }
+        self.recovering.store(false, Ordering::Release);
     }
 }
 
-unsafe fn setup_data_prps(
-    ctrl: &mut NvmeController,
-    cmd: &mut NvmeCommand,
-    byte_count: usize,
-) -> bool {
-    if byte_count == 0 || byte_count > BOUNCE_SIZE {
-        return false;
-    }
+// ── Interrupts ──────────────────────────────────────
 
-    cmd.prp1 = ctrl.bounce_phys;
-    cmd.prp2 = 0;
-
-    let pages = (byte_count + 4095) / 4096;
-    if pages <= 1 {
-        return true;
-    }
-    if pages == 2 {
-        cmd.prp2 = ctrl.bounce_phys + 4096;
-        return true;
-    }
-
-    let list_entries = pages - 1;
-    if list_entries > PRP_LIST_ENTRIES {
-        return false;
-    }
-
-    let list = ctrl.prp_list_virt as *mut u64;
-    core::ptr::write_bytes(list, 0, PRP_LIST_ENTRIES);
-    for page in 1..pages {
-        core::ptr::write_volatile(list.add(page - 1), ctrl.bounce_phys + page as u64 * 4096);
-    }
-    cmd.prp2 = ctrl.prp_list_phys;
-    true
+struct Listener {
+    drive: AtomicPtr<Drive>,
+    /// `u32::MAX` stands for all.
+    queue: AtomicU32,
 }
+static LISTENERS: [Listener; 256] =
+    [const { Listener { drive: AtomicPtr::new(core::ptr::null_mut()), queue: AtomicU32::new(0) } }; 256];
+
+fn listen(vector: u8, drive: &'static Drive, queue: u32) {
+    let listener = &LISTENERS[usize::from(vector)];
+    listener.queue.store(queue, Ordering::Relaxed);
+    listener.drive.store(drive as *const Drive as *mut Drive, Ordering::Release);
+}
+fn interrupt(vector: u8) {
+    let listener = &LISTENERS[usize::from(vector)];
+    let Some(drive) = (unsafe { listener.drive.load(Ordering::Acquire).as_ref() }) else { return };
+    match drive.queues().get(listener.queue.load(Ordering::Relaxed) as usize) {
+        Some(queue) => queue.interrupted(),
+        None => drive.queues().iter().for_each(Queue::interrupted),
+    }
+}
+/// All processors run now. Each gets the answers to its own requests.
+pub(crate) fn spread_interrupts() {
+    for drive in drives() {
+        if let Interrupts::Each(msix) = &mut *drive.interrupts.lock() {
+            msix.spread(crate::arch::x86::smp::lapic_id_for_cpu);
+        }
+        let how = match &*drive.interrupts.lock() {
+            Interrupts::None => "no interrupts",
+            Interrupts::Single => "one interrupt",
+            Interrupts::Each(_) => "an interrupt each",
+        };
+        crate::serial_println!("NVMe: disk {}: {} queues, {}", drive.disk, drive.queues().len(), how);
+    }
+}
+
+// ── Memory of a request ─────────────────────────────
 
 /// PRP1 allows an offset within the first page, but its low two bits
 /// must be zero. Unaligned buffers must use the aligned bounce buffer.
@@ -570,12 +520,11 @@ fn direct_prp1(start: usize) -> Option<u64> {
     virtual_mem::virt_to_phys(VirtAddr::new(start as u64)).filter(|phys| phys & 3 == 0)
 }
 
-unsafe fn setup_data_prps_from_virt(
-    cmd: &mut NvmeCommand,
+unsafe fn set_pages(
+    cmd: &mut Command,
     ptr: *const u8,
     byte_count: usize,
-    prp_list_phys: u64,
-    prp_list_virt: u64,
+    list_phys: u64,
 ) -> bool {
     if byte_count == 0 {
         return false;
@@ -613,11 +562,8 @@ unsafe fn setup_data_prps_from_virt(
         cmd.prp2 = second_phys;
         return true;
     }
-    if prp_list_phys == 0 || prp_list_virt == 0 {
-        return false;
-    }
 
-    let list = prp_list_virt as *mut u64;
+    let list = physmap::ptr::<u64>(list_phys);
     core::ptr::write_bytes(list, 0, PRP_LIST_ENTRIES);
     core::ptr::write_volatile(list, second_phys);
     remaining = remaining.saturating_sub(4096);
@@ -639,7 +585,7 @@ unsafe fn setup_data_prps_from_virt(
         virt += step;
     }
 
-    cmd.prp2 = prp_list_phys;
+    cmd.prp2 = list_phys;
     true
 }
 
@@ -688,9 +634,9 @@ pub(crate) fn test_prp_alignment(ctx: &mut crate::kunit::TestContext) {
             aligned,
             "direct preflight requires DWORD alignment",
         );
-        let mut cmd = NvmeCommand::zeroed();
+        let mut cmd = Command::zeroed();
         ctx.expect_eq(
-            unsafe { setup_data_prps_from_virt(&mut cmd, ptr, 512, 0, 0) },
+            unsafe { set_pages(&mut cmd, ptr, 512, 0) },
             aligned,
             "direct PRP construction requires DWORD alignment",
         );
@@ -700,151 +646,208 @@ pub(crate) fn test_prp_alignment(ctx: &mut crate::kunit::TestContext) {
     }
 }
 
-fn queued_direct_range_mappable(
-    ctrl: &NvmeController,
-    ptr: *const u8,
-    len: usize,
-    count: u32,
-) -> bool {
-    let batch_limit = NVME_QUEUED_CMD_SECTORS.min(ctrl.max_transfer_sectors);
-    if ctrl.io_depth < 2 || count <= NVME_QUEUED_CMD_SECTORS {
-        return false;
-    }
+// ── Requests ────────────────────────────────────────
 
-    let mut offset = 0usize;
-    let mut remaining = count;
-    while remaining > 0 {
-        let batch = remaining.min(batch_limit);
-        let byte_count = batch as usize * ctrl.sector_size as usize;
-        if offset + byte_count > len {
-            return false;
-        }
-        let chunk_ptr = unsafe { ptr.add(offset) };
-        if !direct_prps_mappable(chunk_ptr, byte_count) {
-            return false;
-        }
-        offset += byte_count;
-        remaining -= batch;
+/// A request under way. The drive does not go to sleep meanwhile.
+struct Active<'a>(&'a Drive);
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::AcqRel);
     }
-
-    true
 }
 
-unsafe fn queued_direct_transfer(
-    ctrl: &mut NvmeController,
-    opcode: u8,
-    lba: u32,
-    count: u32,
-    ptr: *const u8,
-    len: usize,
-) -> bool {
-    let depth = ctrl
-        .io_depth
-        .min(NVME_IO_QUEUE_DEPTH)
-        .min((IO_QUEUE_SIZE as usize).saturating_sub(1));
-    if depth < 2 {
-        return false;
+impl Drive {
+    fn enter(&self) -> Active<'_> {
+        let mut attempts = 0;
+        loop {
+            self.active.fetch_add(1, Ordering::SeqCst);
+            let active = Active(self);
+            if !self.paused.load(Ordering::SeqCst) {
+                return active;
+            }
+            drop(active);
+            pause(&mut attempts);
+        }
     }
 
-    let mut inflight = [EMPTY_INFLIGHT; NVME_IO_QUEUE_DEPTH];
-    let mut outstanding = 0usize;
-    let mut offset = 0usize;
-    let mut cur_lba = lba as u64;
-    let mut remaining = count;
-    let batch_limit = NVME_QUEUED_CMD_SECTORS.min(ctrl.max_transfer_sectors);
-
-    // After an error nothing new starts, but every command has to end, because
-    // the drive uses the memory of the caller until then.
-    let mut ok = true;
-    while (ok && remaining > 0) || outstanding > 0 {
-        while ok && remaining > 0 && outstanding < depth {
-            let slot = match inflight[..depth].iter().position(|s| !s.active) {
-                Some(slot) => slot,
-                None => break,
-            };
-
-            let batch = remaining.min(batch_limit);
-            let byte_count = batch as usize * ctrl.sector_size as usize;
-            if offset + byte_count > len {
-                ok = false;
+    /// Wait until one of the commands has ended.
+    fn wait(&self, queue: &Queue, mask: u32) {
+        let mut start = now();
+        let sleeps = scheduler::current_tid() > 0 && crate::arch::hal::interrupts_enabled();
+        let mut round = 0u32;
+        while queue.ended(mask) == 0 {
+            queue.reap(false);
+            if queue.ended(mask) != 0 {
                 break;
             }
-
-            let mut cmd = NvmeCommand::zeroed();
-            if !setup_data_prps_from_virt(
-                &mut cmd,
-                ptr.add(offset),
-                byte_count,
-                ctrl.io_prp_list_phys[slot],
-                ctrl.io_prp_list_virt[slot],
-            ) {
-                ok = false;
-                break;
+            let waited = now().wrapping_sub(start);
+            if waited >= IO_TIMEOUT {
+                self.recover(queue, mask);
+                start = now();
+            } else if waited < SPIN || !sleeps {
+                core::hint::spin_loop();
+            } else if queue.interrupts.load(Ordering::Relaxed) {
+                queue.sleep(mask);
+            } else {
+                round += 1;
+                if round % 256 == 0 {
+                    scheduler::schedule();
+                } else {
+                    core::hint::spin_loop();
+                }
             }
-
-            cmd.opcode = opcode;
-            cmd.command_id = ctrl.next_cmd_id;
-            ctrl.next_cmd_id = ctrl.next_cmd_id.wrapping_add(1);
-            cmd.nsid = 1;
-            cmd.cdw10 = cur_lba as u32;
-            cmd.cdw11 = (cur_lba >> 32) as u32;
-            cmd.cdw12 = batch - 1;
-
-            inflight[slot] = NvmeInflight {
-                active: true,
-                command_id: cmd.command_id,
-            };
-            io_submit_nowait(ctrl, &cmd);
-
-            outstanding += 1;
-            offset += byte_count;
-            cur_lba += batch as u64;
-            remaining -= batch;
         }
-
-        if outstanding == 0 {
-            break;
-        }
-        match wait_for_known_completion(ctrl, &mut inflight) {
-            Some(done) => ok &= done,
-            None => return false,
-        }
-        outstanding -= 1;
     }
 
-    ok
-}
-
-// ── Public API ──────────────────────────────────────
-
-/// Run a request, and once more if the drive had to be started again.
-fn with_retry(disk: u8, mut run: impl FnMut(&mut NvmeController) -> bool) -> bool {
-    let Some(ctrl) = controller(disk).filter(|c| c.alive) else { return false };
-    (ctrl.restarted, ctrl.retrying) = (false, false);
-    if run(ctrl) {
-        return true;
+    /// Run commands until `next` has no more. It gets the page for the list of
+    /// memory pages. A `None` inside means that the memory is unusable.
+    fn run(&self, mut next: impl FnMut(u64) -> Option<Option<Command>>) -> Result<(), Failure> {
+        let queue = &self.queues()[crate::arch::hal::cpu_id() % self.queues().len()];
+        let (mut busy, mut more, mut attempts) = (0u32, true, 0);
+        let mut outcome = Ok(());
+        // After an error nothing new starts, but every command has to end,
+        // because the drive uses the memory of the caller until then.
+        loop {
+            let mut batch = [(0usize, Command::zeroed()); COMMANDS_AT_ONCE];
+            let mut count = 0;
+            while more && outcome.is_ok() && busy.count_ones() as usize + count < COMMANDS_AT_ONCE {
+                let Some(slot) = queue.claim() else { break };
+                match next(queue.list(slot)) {
+                    Some(Some(command)) => {
+                        batch[count] = (slot, command);
+                        count += 1;
+                    }
+                    end => {
+                        queue.release(slot);
+                        more = false;
+                        if end.is_some() {
+                            outcome = Err(Failure::Refused);
+                        }
+                    }
+                }
+            }
+            if count > 0 {
+                queue.push(&batch[..count]);
+                busy = batch[..count].iter().fold(busy, |all, (slot, _)| all | 1 << slot);
+            }
+            if busy == 0 {
+                if !more || outcome.is_err() {
+                    return outcome;
+                }
+                // Other threads use all slots.
+                queue.reap(false);
+                pause(&mut attempts);
+                continue;
+            }
+            // With nothing left to start, only the last command matters.
+            let last = 1 << (31 - busy.leading_zeros());
+            self.wait(queue, if more { busy } else { last });
+            let ended = queue.ended(busy);
+            for slot in (0..SLOTS).filter(|s| ended & 1 << s != 0) {
+                match queue.result(slot) {
+                    0 => {}
+                    LOST => outcome = Err(Failure::Lost),
+                    status => {
+                        crate::serial_verbose_println!("NVMe: I/O error, status={:#06x}", status);
+                        if outcome.is_ok() {
+                            outcome = Err(Failure::Refused);
+                        }
+                    }
+                }
+                queue.release(slot);
+            }
+            busy &= !ended;
+        }
     }
-    if !core::mem::take(&mut ctrl.restarted) {
-        return false;
+
+    fn flush(&self) -> Result<(), Failure> {
+        let mut command = Some(Command { nsid: 1, ..Command::zeroed() }); // opcode 0 is Flush
+        self.run(|_| command.take().map(Some))
     }
-    ctrl.retrying = true;
-    let ok = run(ctrl);
-    (ctrl.restarted, ctrl.retrying) = (false, false);
-    ok
+
+    /// Run a request again if the drive had to be started again meanwhile. That
+    /// may have been because of another one, so a few times. A drive that
+    /// stays silent is stopped long before.
+    fn with_retry(&self, mut run: impl FnMut() -> Result<(), Failure>) -> bool {
+        for _ in 0..5 {
+            if !self.alive.load(Ordering::Acquire) {
+                return false;
+            }
+            match run() {
+                Ok(()) => {
+                    if self.strikes.load(Ordering::Relaxed) != 0 {
+                        self.strikes.store(0, Ordering::Release);
+                    }
+                    return true;
+                }
+                Err(Failure::Refused) => return false,
+                Err(Failure::Lost) => {
+                    // Until then the queues refuse every command.
+                    let mut attempts = 0;
+                    while self.recovering.load(Ordering::Acquire) {
+                        pause(&mut attempts);
+                    }
+                }
+            }
+        }
+        crate::serial_println!("NVMe: a request failed after several starts of the drive");
+        false
+    }
+
+    /// The drive uses the memory of the caller.
+    fn direct(&self, opcode: u8, lba: u64, count: u32, buffer: *const u8) -> Result<(), Failure> {
+        let step = COMMAND_SECTORS.min(self.max_sectors);
+        let mut done = 0;
+        self.run(|list| {
+            if done == count {
+                return None;
+            }
+            let sectors = (count - done).min(step);
+            let mut command = Command::transfer(opcode, lba + u64::from(done), sectors);
+            let at = unsafe { buffer.add(done as usize * 512) };
+            if !unsafe { set_pages(&mut command, at, sectors as usize * 512, list) } {
+                return Some(None);
+            }
+            done += sectors;
+            Some(Some(command))
+        })
+    }
+
+    /// Unusual memory goes through a buffer of the driver.
+    fn bounced(
+        &self, opcode: u8, lba: u64, count: u32, mut copy: impl FnMut(usize, &mut [u8], bool),
+    ) -> Result<(), Failure> {
+        let bounce = self.bounce.lock();
+        let buffer = physmap::ptr::<u8>(*bounce);
+        let mut done = 0;
+        while done < count {
+            let sectors = (count - done).min(BOUNCE_SECTORS);
+            let part = unsafe { core::slice::from_raw_parts_mut(buffer, sectors as usize * 512) };
+            if opcode == NVM_CMD_WRITE {
+                copy(done as usize * 512, part, true);
+            }
+            self.direct(opcode, lba + u64::from(done), sectors, buffer)?;
+            if opcode == NVM_CMD_READ {
+                copy(done as usize * 512, part, false);
+            }
+            done += sectors;
+        }
+        Ok(())
+    }
 }
 
-unsafe fn flush_once(ctrl: &mut NvmeController) -> bool {
-    let mut cmd = NvmeCommand::zeroed(); // opcode 0 is Flush
-    cmd.command_id = ctrl.next_cmd_id;
-    ctrl.next_cmd_id = ctrl.next_cmd_id.wrapping_add(1);
-    cmd.nsid = 1;
-    io_submit(ctrl, &cmd).is_some()
+fn mappable(buffer: *const u8, count: u32) -> bool {
+    let step = COMMAND_SECTORS;
+    (0..count).step_by(step as usize).all(|done| {
+        direct_prps_mappable(unsafe { buffer.add(done as usize * 512) }, (count - done).min(step) as usize * 512)
+    })
 }
 
-/// Move written data from the memory of the drive to its flash. The caller
-/// holds the I/O lock.
+/// Move written data from the memory of the drive to its flash.
 pub(crate) fn flush(disk: u8) -> bool {
-    with_retry(disk, |ctrl| !ctrl.volatile_cache || unsafe { flush_once(ctrl) })
+    let Some(drive) = drive(disk) else { return false };
+    let _active = drive.enter();
+    drive.with_retry(|| if drive.volatile_cache { drive.flush() } else { Ok(()) })
 }
 
 /// Read sectors from the first drive.
@@ -852,91 +855,21 @@ pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
     read_disk(0, lba, count, buf)
 }
 fn read_disk(disk: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
-    with_retry(disk, |ctrl| read_once(ctrl, lba, count, buf))
-}
-
-fn read_once(ctrl: &mut NvmeController, lba: u32, count: u32, buf: &mut [u8]) -> bool {
-    let total_bytes = count as usize * ctrl.sector_size as usize;
-    if total_bytes > buf.len() {
-        return false;
+    let Some(drive) = drive(disk).filter(|_| buf.len() / 512 >= count as usize) else { return false };
+    if count == 0 {
+        return true;
     }
-    if queued_direct_range_mappable(ctrl, buf.as_ptr(), buf.len(), count) {
-        return unsafe {
-            queued_direct_transfer(
-                ctrl,
-                NVM_CMD_READ,
-                lba,
-                count,
-                buf.as_mut_ptr() as *const u8,
-                buf.len(),
-            )
-        };
-    }
-
-    let mut offset = 0usize;
-    let mut remaining = count;
-    let mut cur_lba = lba as u64;
-
-    while remaining > 0 {
-        let mut cmd = NvmeCommand::zeroed();
-        let direct_max_batch =
-            ((MAX_DIRECT_PRP_PAGES * 4096) / ctrl.sector_size as usize).max(1) as u32;
-        let mut batch = remaining
-            .min(direct_max_batch)
-            .min(ctrl.max_transfer_sectors);
-        let mut byte_count = batch as usize * ctrl.sector_size as usize;
-        if offset + byte_count > buf.len() {
-            return false;
+    let lba = u64::from(lba);
+    let direct = mappable(buf.as_ptr(), count);
+    let _active = drive.enter();
+    let _range = drive.ranges.claim(lba, count, false);
+    drive.with_retry(|| {
+        if direct {
+            drive.direct(NVM_CMD_READ, lba, count, buf.as_mut_ptr())
+        } else {
+            drive.bounced(NVM_CMD_READ, lba, count, |at, part, _| buf[at..at + part.len()].copy_from_slice(part))
         }
-
-        let dst = unsafe { buf.as_mut_ptr().add(offset) };
-        let direct = unsafe {
-            setup_data_prps_from_virt(
-                &mut cmd,
-                dst as *const u8,
-                byte_count,
-                ctrl.prp_list_phys,
-                ctrl.prp_list_virt,
-            )
-        };
-        if !direct {
-            let max_batch = (BOUNCE_SIZE / ctrl.sector_size as usize).max(1) as u32;
-            batch = remaining.min(max_batch).min(ctrl.max_transfer_sectors);
-            byte_count = batch as usize * ctrl.sector_size as usize;
-            if offset + byte_count > buf.len() {
-                return false;
-            }
-            if !unsafe { setup_data_prps(ctrl, &mut cmd, byte_count) } {
-                return false;
-            }
-        }
-
-        cmd.opcode = NVM_CMD_READ;
-        cmd.command_id = ctrl.next_cmd_id;
-        ctrl.next_cmd_id = ctrl.next_cmd_id.wrapping_add(1);
-        cmd.nsid = 1;
-        cmd.cdw10 = cur_lba as u32; // Starting LBA (low 32)
-        cmd.cdw11 = (cur_lba >> 32) as u32; // Starting LBA (high 32)
-        cmd.cdw12 = batch - 1; // Number of logical blocks (0-based)
-
-        let ok = unsafe { io_submit(ctrl, &cmd).is_some() };
-        if !ok {
-            return false;
-        }
-
-        if !direct {
-            let src = ctrl.bounce_virt as *const u8;
-            unsafe {
-                core::ptr::copy_nonoverlapping(src, dst, byte_count);
-            }
-        }
-
-        offset += byte_count;
-        cur_lba += batch as u64;
-        remaining -= batch;
-    }
-
-    true
+    })
 }
 
 /// Write sectors to the first drive.
@@ -944,80 +877,58 @@ pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
     write_disk(0, lba, count, buf)
 }
 fn write_disk(disk: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
-    with_retry(disk, |ctrl| write_once(ctrl, lba, count, buf))
+    let Some(drive) = drive(disk).filter(|_| buf.len() / 512 >= count as usize) else { return false };
+    if count == 0 {
+        return true;
+    }
+    let lba = u64::from(lba);
+    let direct = mappable(buf.as_ptr(), count);
+    let _active = drive.enter();
+    let _range = drive.ranges.claim(lba, count, true);
+    drive.with_retry(|| {
+        if direct {
+            drive.direct(NVM_CMD_WRITE, lba, count, buf.as_ptr())
+        } else {
+            drive.bounced(NVM_CMD_WRITE, lba, count, |at, part, _| part.copy_from_slice(&buf[at..at + part.len()]))
+        }
+    })
 }
 
-fn write_once(ctrl: &mut NvmeController, lba: u32, count: u32, buf: &[u8]) -> bool {
-    let total_bytes = count as usize * ctrl.sector_size as usize;
-    if total_bytes > buf.len() {
-        return false;
-    }
-    if queued_direct_range_mappable(ctrl, buf.as_ptr(), buf.len(), count) {
-        return unsafe {
-            queued_direct_transfer(ctrl, NVM_CMD_WRITE, lba, count, buf.as_ptr(), buf.len())
-        };
-    }
+// ── Sleep ───────────────────────────────────────────
 
-    let mut offset = 0usize;
-    let mut remaining = count;
-    let mut cur_lba = lba as u64;
-
-    while remaining > 0 {
-        let mut cmd = NvmeCommand::zeroed();
-        let direct_max_batch =
-            ((MAX_DIRECT_PRP_PAGES * 4096) / ctrl.sector_size as usize).max(1) as u32;
-        let mut batch = remaining
-            .min(direct_max_batch)
-            .min(ctrl.max_transfer_sectors);
-        let mut byte_count = batch as usize * ctrl.sector_size as usize;
-        if offset + byte_count > buf.len() {
+/// Keep requests away from all drives and wait for those under way. Gives up
+/// after `limit_ms`. The caller holds the I/O lock.
+pub(super) fn pause_requests(limit_ms: Option<u64>) -> bool {
+    drives().for_each(|d| d.paused.store(true, Ordering::SeqCst));
+    let start = now();
+    let mut attempts = 0;
+    while drives().any(|d| d.active.load(Ordering::SeqCst) != 0) {
+        if limit_ms.is_some_and(|ms| now().wrapping_sub(start) > ms * MS) {
+            resume_requests();
             return false;
         }
-
-        let src = unsafe { buf.as_ptr().add(offset) };
-        if !unsafe {
-            setup_data_prps_from_virt(
-                &mut cmd,
-                src,
-                byte_count,
-                ctrl.prp_list_phys,
-                ctrl.prp_list_virt,
-            )
-        } {
-            let max_batch = (BOUNCE_SIZE / ctrl.sector_size as usize).max(1) as u32;
-            batch = remaining.min(max_batch).min(ctrl.max_transfer_sectors);
-            byte_count = batch as usize * ctrl.sector_size as usize;
-            if offset + byte_count > buf.len() {
-                return false;
-            }
-            let dst = ctrl.bounce_virt as *mut u8;
-            unsafe {
-                core::ptr::copy_nonoverlapping(src, dst, byte_count);
-            }
-            if !unsafe { setup_data_prps(ctrl, &mut cmd, byte_count) } {
-                return false;
-            }
-        }
-
-        cmd.opcode = NVM_CMD_WRITE;
-        cmd.command_id = ctrl.next_cmd_id;
-        ctrl.next_cmd_id = ctrl.next_cmd_id.wrapping_add(1);
-        cmd.nsid = 1;
-        cmd.cdw10 = cur_lba as u32;
-        cmd.cdw11 = (cur_lba >> 32) as u32;
-        cmd.cdw12 = batch - 1;
-
-        let ok = unsafe { io_submit(ctrl, &cmd).is_some() };
-        if !ok {
-            return false;
-        }
-
-        offset += byte_count;
-        cur_lba += batch as u64;
-        remaining -= batch;
+        pause(&mut attempts);
     }
-
     true
+}
+pub(super) fn resume_requests() {
+    drives().for_each(|d| d.paused.store(false, Ordering::SeqCst));
+}
+
+pub(crate) fn stop() -> bool {
+    drives().all(Drive::power_down)
+}
+pub(crate) fn start() {
+    super::vmd::resume();
+    for drive in drives().filter(|d| d.alive.load(Ordering::Acquire)) {
+        if let Interrupts::Each(msix) = &*drive.interrupts.lock() {
+            msix.program();
+        }
+        if !(drive.start() && drive.create_queues()) {
+            drive.alive.store(false, Ordering::Release);
+            crate::serial_println!("NVMe: the drive did not come back");
+        }
+    }
 }
 
 // ── Init ────────────────────────────────────────────
@@ -1027,317 +938,140 @@ pub fn init_and_register(pci: &PciDevice) {
     // BAR0 = MMIO registers
     let bar0 = pci.bars[0];
     if bar0 & 1 != 0 {
-        crate::serial_verbose_println!("  NVMe: BAR0 is I/O port (expected MMIO)");
+        crate::serial_println!("NVMe: BAR0 is I/O port (expected MMIO)");
         return;
     }
-    let bar_type = (bar0 >> 1) & 0x3;
-    let mmio_phys = if bar_type == 2 {
-        ((pci.bars[1] as u64) << 32) | ((bar0 & !0xF) as u64)
-    } else {
-        (bar0 & !0xF) as u64
-    };
-    if mmio_phys == 0 {
-        crate::serial_verbose_println!("  NVMe: BAR0 is zero, cannot initialize");
+    let high = if bar0 & 6 == 4 { u64::from(pci.bars[1]) << 32 } else { 0 };
+    let registers = high | u64::from(bar0 & !0xF);
+    if registers == 0 {
+        crate::serial_println!("NVMe: BAR0 is zero, cannot initialize");
         return;
     }
-    crate::serial_verbose_println!(
-        "  NVMe: BAR0 MMIO phys={:#014x} ({})",
-        mmio_phys,
-        if bar_type == 2 { "64-bit" } else { "32-bit" }
-    );
-
     // Enable PCI bus mastering + memory
     let cmd = pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
     pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x06);
-    attach(mmio_phys);
+    attach_with(registers, Some(pci));
 }
 
 /// Start the drive whose registers are at this address. The device decodes
-/// memory and may use it already.
-pub(super) fn attach(mmio_phys: u64) {
-    let Some(slot) = controllers().iter().position(Option::is_none) else {
-        crate::serial_println!("NVMe: too many drives");
-        return;
-    };
-    // Map BAR0 MMIO
-    let base = if slot == 0 {
-        for i in 0..NVME_MMIO_PAGES {
-            let virt = VirtAddr::new(NVME_MMIO_VIRT + (i as u64) * 4096);
-            let phys = PhysAddr::new(mmio_phys + (i as u64) * 4096);
-            virtual_mem::map_page(virt, phys, 0x03);
-        }
-        NVME_MMIO_VIRT
-    } else {
-        match virtual_mem::map_mmio(PhysAddr::new(mmio_phys), NVME_MMIO_PAGES) {
-            Some(base) => base.as_u64(),
-            None => return,
-        }
-    };
-
-    // Read capabilities
-    let cap = unsafe { mmio_read64(base, REG_CAP) };
-    let vs = unsafe { mmio_read32(base, REG_VS) };
-    let mqes = (cap & 0xFFFF) as u16 + 1; // Maximum Queue Entries Supported
-    let dstrd = 4 << ((cap >> 32) & 0xF); // Doorbell Stride (bytes)
-    let timeout = ((cap >> 24) & 0xFF) as u32 * 500; // Timeout in ms
-
-    crate::serial_verbose_println!(
-        "  NVMe: version {}.{}.{}, MQES={}, DSTRD={}, timeout={}ms",
-        (vs >> 16) & 0xFF,
-        (vs >> 8) & 0xFF,
-        vs & 0xFF,
-        mqes,
-        dstrd,
-        timeout
-    );
-
-    // Allocate queues
-    // Admin SQ: ADMIN_QUEUE_SIZE * 64 bytes (1 page)
-    let asq_phys = match physical::alloc_frame() {
-        Some(p) => p.as_u64(),
-        None => {
-            crate::serial_verbose_println!("  NVMe: alloc ASQ failed");
-            return;
-        }
-    };
-    // Admin CQ: ADMIN_QUEUE_SIZE * 16 bytes (1 page)
-    let acq_phys = match physical::alloc_frame() {
-        Some(p) => p.as_u64(),
-        None => {
-            crate::serial_verbose_println!("  NVMe: alloc ACQ failed");
-            return;
-        }
-    };
-
-    // Zero queues
-    unsafe {
-        core::ptr::write_bytes(ptr::<u8>(asq_phys), 0, 4096);
-        core::ptr::write_bytes(ptr::<u8>(acq_phys), 0, 4096);
-    }
-
-    // Allocate I/O queues
-    let iosq_phys = match physical::alloc_frame() {
-        Some(p) => p.as_u64(),
-        None => {
-            crate::serial_verbose_println!("  NVMe: alloc IOSQ failed");
-            return;
-        }
-    };
-    let iocq_phys = match physical::alloc_frame() {
-        Some(p) => p.as_u64(),
-        None => {
-            crate::serial_verbose_println!("  NVMe: alloc IOCQ failed");
-            return;
-        }
-    };
-    unsafe {
-        core::ptr::write_bytes(ptr::<u8>(iosq_phys), 0, 4096);
-        core::ptr::write_bytes(ptr::<u8>(iocq_phys), 0, 4096);
-    }
-
-    // Allocate bounce buffer
-    let bounce_phys = match physical::alloc_contiguous(BOUNCE_PAGES) {
-        Some(p) => p.as_u64(),
-        None => {
-            crate::serial_verbose_println!("  NVMe: alloc bounce buffer failed");
-            return;
-        }
-    };
-
-    let prp_list_phys = match physical::alloc_frame() {
-        Some(p) => p.as_u64(),
-        None => {
-            crate::serial_verbose_println!("  NVMe: alloc PRP list failed");
-            return;
-        }
-    };
-    unsafe {
-        core::ptr::write_bytes(ptr::<u8>(prp_list_phys), 0, 4096);
-    }
-
-    let mut io_prp_list_phys = [0u64; NVME_IO_QUEUE_DEPTH];
-    let mut io_prp_list_virt = [0u64; NVME_IO_QUEUE_DEPTH];
-    let mut io_depth = 0usize;
-    for slot in 0..NVME_IO_QUEUE_DEPTH {
-        let phys = match physical::alloc_frame() {
-            Some(p) => p.as_u64(),
-            None => break,
-        };
-        unsafe {
-            core::ptr::write_bytes(ptr::<u8>(phys), 0, 4096);
-        }
-        io_prp_list_phys[slot] = phys;
-        io_prp_list_virt[slot] = ptr::<u8>(phys) as u64;
-        io_depth += 1;
-    }
-    if io_depth < 2 {
-        crate::serial_verbose_println!(
-            "  NVMe: queued direct I/O disabled (PRP lists={})",
-            io_depth
-        );
-    } else {
-        crate::serial_verbose_println!("  NVMe: queued direct I/O depth={}", io_depth);
-    }
-
-    let mut ctrl = NvmeController {
-        mmio_base: base,
-        disk: 0,
-        alive: true,
-        doorbell_stride: dstrd as u32,
-        asq_phys,
-        acq_phys,
-        iosq_phys,
-        iocq_phys,
-        bounce_phys,
-        bounce_virt: ptr::<u8>(bounce_phys) as u64,
-        prp_list_phys,
-        prp_list_virt: ptr::<u8>(prp_list_phys) as u64,
-        io_prp_list_phys,
-        io_prp_list_virt,
-        io_depth,
-        admin_sq_tail: 0,
-        admin_cq_head: 0,
-        admin_phase: true,
-        io_sq_tail: 0,
-        io_cq_head: 0,
-        io_phase: true,
-        next_cmd_id: 1,
-        ns1_sectors: 0,
-        model: [0; 40],
-        sector_size: 512,
-        max_transfer_sectors: MAX_COMMAND_SECTORS,
-        volatile_cache: true,
-        restarted: false,
-        retrying: false,
-    };
-
-    if !unsafe { ctrl.start() } {
-        crate::serial_verbose_println!("  NVMe: controller failed to become ready");
-        return;
-    }
-    crate::serial_verbose_println!("  NVMe: controller enabled and ready");
-
-    // Identify Controller (admin command)
-    let identify_phys = match physical::alloc_frame() {
-        Some(p) => p.as_u64(),
-        None => {
-            crate::serial_verbose_println!("  NVMe: alloc identify failed");
-            return;
-        }
-    };
-    unsafe {
-        core::ptr::write_bytes(ptr::<u8>(identify_phys), 0, 4096);
-    }
-
-    let mut cmd = NvmeCommand::zeroed();
-    cmd.opcode = ADMIN_IDENTIFY;
-    cmd.command_id = ctrl.next_cmd_id;
-    ctrl.next_cmd_id += 1;
-    cmd.prp1 = identify_phys;
-    cmd.cdw10 = 1; // CNS=1 → Identify Controller
-
-    if !unsafe { admin_submit(&mut ctrl, &cmd) }.is_some_and(|cqe| cqe_status(&cqe) == 0) {
-        crate::serial_verbose_println!("  NVMe: Identify Controller failed");
-        return;
-    }
-
-    // Read controller model name (bytes 24-63)
-    let model = unsafe {
-        let ptr = ptr::<u8>(identify_phys + 24);
-        let slice = core::slice::from_raw_parts(ptr, 40);
-        let mut end = 40;
-        while end > 0 && (slice[end - 1] == 0 || slice[end - 1] == b' ') {
-            end -= 1;
-        }
-        ctrl.model[..end].copy_from_slice(&slice[..end]);
-        core::str::from_utf8(&slice[..end]).unwrap_or("NVMe")
-    };
-    crate::serial_verbose_println!("  NVMe: Controller: {}", model);
-    let mdts = unsafe { core::ptr::read_volatile(ptr::<u8>(identify_phys + 77)) };
-    ctrl.volatile_cache =
-        unsafe { core::ptr::read_volatile(ptr::<u8>(identify_phys + 525)) } & 1 != 0;
-    let mpsmin = ((cap >> 48) & 0xf) as u8;
-    ctrl.max_transfer_sectors = max_transfer_sectors(mdts, mpsmin);
-    crate::serial_verbose_println!(
-        "  NVMe: MDTS={} MPSMIN={}, maximum transfer={} sectors",
-        mdts,
-        mpsmin,
-        ctrl.max_transfer_sectors
-    );
-
-    // Identify Namespace 1 (CNS=0, NSID=1)
-    unsafe {
-        core::ptr::write_bytes(ptr::<u8>(identify_phys), 0, 4096);
-    }
-    let mut cmd = NvmeCommand::zeroed();
-    cmd.opcode = ADMIN_IDENTIFY;
-    cmd.command_id = ctrl.next_cmd_id;
-    ctrl.next_cmd_id += 1;
-    cmd.nsid = 1;
-    cmd.prp1 = identify_phys;
-    cmd.cdw10 = 0; // CNS=0 → Identify Namespace
-
-    if unsafe { admin_submit(&mut ctrl, &cmd) }.is_none() {
-        crate::serial_verbose_println!("  NVMe: Identify Namespace 1 failed");
-        return;
-    }
-
-    // Read namespace size (NSZE, bytes 0-7) and LBA format
-    let nsze = unsafe { core::ptr::read_volatile(ptr::<u64>(identify_phys)) };
-    let flbas = unsafe { *ptr::<u8>(identify_phys + 26) }; // Formatted LBA Size
-    let lba_format_idx = (flbas & 0x0F) as usize;
-    // LBA format array starts at byte 128, each entry is 4 bytes
-    let lbaf = unsafe { *ptr::<u32>(identify_phys + 128 + lba_format_idx as u64 * 4) };
-    let lba_ds = (lbaf >> 16) & 0xFF; // LBA Data Size (power of 2)
-    // Every block and partition API currently addresses 512-byte sectors.
-    // Never use a 4Kn namespace with 512-byte offsets or metadata buffers.
-    if nsze == 0 || lba_ds != 9 || lbaf & 0xffff != 0 || flbas & 0x60 != 0 {
-        crate::serial_println!("NVMe: unsupported namespace geometry");
-        return;
-    }
-    let sector_size = 512;
-
-    ctrl.ns1_sectors = nsze;
-    ctrl.sector_size = sector_size;
-
-    let size_mb = nsze * sector_size as u64 / (1024 * 1024);
-    crate::serial_verbose_println!(
-        "  NVMe: NS1: {} sectors, {} bytes/sector, {} MiB",
-        nsze,
-        sector_size,
-        size_mb
-    );
-
-    if !unsafe { ctrl.create_queues() } {
-        crate::serial_verbose_println!("  NVMe: Create I/O queues failed");
-        return;
-    }
-
-    crate::serial_verbose_println!(
-        "[OK] NVMe: I/O queues created (SQ={}, CQ={})",
-        IO_QUEUE_SIZE,
-        IO_QUEUE_SIZE
-    );
-
-    if slot == 0 {
-        controllers()[0] = Some(ctrl);
-        super::set_backend_nvme();
-        crate::serial_verbose_println!("[OK] NVMe storage backend active");
-        return;
-    }
-    let Some(disk) = super::ahci::hotplug::next_disk_id() else {
-        crate::serial_println!("NVMe: no unused disk number");
-        return;
-    };
-    ctrl.disk = disk;
-    let (sectors, label) = (ctrl.ns1_sectors, ctrl.model);
-    controllers()[slot] = Some(ctrl);
-    super::add_disk(disk, sectors, label, super::blockdev::Transport::Nvme, false, read_disk, write_disk);
+/// memory and may use it already. Behind such a controller the interrupts of
+/// the drive are out of reach.
+pub(super) fn attach(registers: u64) {
+    attach_with(registers, None);
 }
 
-/// Called during boot, after controller selection and before asynchronous I/O.
+fn attach_with(registers: u64, pci: Option<&PciDevice>) {
+    if let Err(why) = try_attach(registers, pci) {
+        crate::serial_println!("NVMe: {}", why);
+    }
+}
+
+fn try_attach(phys: u64, pci: Option<&PciDevice>) -> Result<(), &'static str> {
+    let place = DRIVES.iter().position(|d| d.load(Ordering::Acquire).is_null()).ok_or("too many drives")?;
+    let map = |pages| virtual_mem::map_mmio(PhysAddr::new(phys), pages).map(|v| v.as_u64()).ok_or("no room for registers");
+    let first = map(1)?;
+    let cap = {
+        let word = |at| u64::from(unsafe { ((first + at) as *const u32).read_volatile() });
+        word(REG_CAP) | word(REG_CAP + 4) << 32
+    };
+    let stride = 4u64 << (cap >> 32 & 0xF);
+    let entries = ((cap & 0xFFFF) as u32 + 1).min(u32::from(IO_QUEUE_SIZE)) as u16;
+    let most = if place == 0 { MAX_QUEUES } else { QUEUES_OF_FURTHER_DRIVES };
+    let wanted = (crate::arch::x86::smp::expected_cpus().min(most)).max(1);
+    let registers = map((0x1000 + (2 * wanted as u64 + 2) * stride).div_ceil(4096) as usize)?;
+
+    let page = || physical::alloc_frame().map(|p| p.as_u64()).ok_or("no memory");
+    let mut queues = Vec::new();
+    for i in 0..wanted {
+        match Queue::new(i as u16 + 1, entries, registers + 0x1000, stride) {
+            Some(queue) => queues.push(queue),
+            None => break,
+        }
+    }
+    if queues.is_empty() {
+        return Err("no memory");
+    }
+    let mut drive = Drive {
+        registers,
+        stride,
+        disk: 0,
+        sectors: 0,
+        model: [0; 40],
+        max_sectors: MAX_COMMAND_SECTORS,
+        volatile_cache: true,
+        admin: Mutex::new(Admin { commands: page()?, answers: page()?, tail: 0, head: 0, phase: true }),
+        interrupts: Spinlock::new(Interrupts::None),
+        queues,
+        used: AtomicUsize::new(0),
+        ranges: ranges::Ranges::new(),
+        bounce: Mutex::new(physical::alloc_contiguous(BOUNCE_PAGES).ok_or("no memory")?.as_u64()),
+        alive: AtomicBool::new(true),
+        active: AtomicUsize::new(0),
+        paused: AtomicBool::new(false),
+        recovering: AtomicBool::new(false),
+        strikes: AtomicU32::new(0),
+    };
+    if !drive.start() {
+        return Err("controller failed to become ready");
+    }
+
+    let answer = page()?;
+    let bytes = physmap::ptr::<u8>(answer);
+    let identify = |drive: &Drive, nsid, what| {
+        unsafe { core::ptr::write_bytes(bytes, 0, 4096) };
+        drive.admin(Command { opcode: ADMIN_IDENTIFY, nsid, prp1: answer, cdw10: what, ..Command::zeroed() })
+    };
+    let read = |at: usize| unsafe { bytes.add(at).read_volatile() };
+    identify(&drive, 0, 1).ok_or("Identify Controller failed")?;
+    for (i, c) in drive.model.iter_mut().enumerate() {
+        *c = read(24 + i);
+    }
+    for c in drive.model.iter_mut().rev().take_while(|c| matches!(**c, 0 | b' ')) {
+        *c = 0;
+    }
+    drive.volatile_cache = read(525) & 1 != 0;
+    drive.max_sectors = max_transfer_sectors(read(77), (cap >> 48 & 0xF) as u8);
+
+    identify(&drive, 1, 0).ok_or("Identify Namespace 1 failed")?;
+    let number = |at: usize, len: usize| (0..len).fold(0, |n, i| n | u64::from(read(at + i)) << (8 * i));
+    drive.sectors = number(0, 8);
+    let format = read(26);
+    let shape = number(128 + usize::from(format & 0xF) * 4, 4);
+    physical::free_frame(PhysAddr::new(answer));
+    // Every block and partition API currently addresses 512-byte sectors.
+    // Never use a 4Kn namespace with 512-byte offsets or metadata buffers.
+    if drive.sectors == 0 || shape >> 16 & 0xFF != 9 || shape & 0xFFFF != 0 || format & 0x60 != 0 {
+        return Err("unsupported namespace geometry");
+    }
+    if place > 0 {
+        drive.disk = super::ahci::hotplug::next_disk_id().ok_or("no unused disk number")?;
+    }
+
+    let drive: &'static Drive = Box::leak(Box::new(drive));
+    if let Some(pci) = pci {
+        drive.enable_interrupts(pci);
+    }
+    if !drive.create_queues() {
+        drive.halt();
+        return Err("Create I/O queues failed");
+    }
+    DRIVES[place].store(drive as *const Drive as *mut Drive, Ordering::Release);
+    crate::serial_println!(
+        "NVMe: {} MiB, {} queues, {} sectors per command",
+        drive.sectors / 2048, drive.queues().len(), drive.max_sectors
+    );
+    if place == 0 {
+        super::set_backend_nvme();
+    } else {
+        let transport = super::blockdev::Transport::Nvme;
+        super::add_disk(drive.disk, drive.sectors, drive.model, transport, true, read_disk, write_disk);
+    }
+    Ok(())
+}
+
+/// Called during boot, after controller selection.
 pub(super) fn geometry() -> Option<(u64, [u8; 40])> {
-    controllers()[0].as_ref().map(|ctrl| (ctrl.ns1_sectors, ctrl.model))
+    drive(0).map(|drive| (drive.sectors, drive.model))
 }
 
 /// Probe: initialize NVMe and return a HAL driver.

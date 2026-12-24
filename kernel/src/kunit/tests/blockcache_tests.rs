@@ -78,6 +78,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "nvme_sector_ranges",
+            run: crate::drivers::storage::nvme::test_ranges,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "vmd_addresses",
             run: crate::drivers::storage::vmd::test_addresses,
         },

@@ -350,6 +350,12 @@ fn current_is_worker() -> bool {
             .any(|worker| worker.load(Ordering::Acquire) == tid)
 }
 
+/// The drive takes requests from every processor. A worker in between would
+/// only add two thread switches.
+fn direct(disk: u8) -> bool {
+    super::nvme::owns(disk)
+}
+
 fn can_queue() -> bool {
     is_started() && crate::task::scheduler::current_tid() != 0 && !current_is_worker()
 }
@@ -417,7 +423,7 @@ fn complete(completion: Arc<IoCompletion>, ok: bool, bytes: usize) {
 pub fn read_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &mut [u8], op_kind: u32) -> bool {
     let attachment = super::Attachment::capture(disk_id);
     let bytes = count as usize * 512;
-    if count < MIN_FOREGROUND_ASYNC_SECTORS || bytes > buf.len() || !can_queue() {
+    if count < MIN_FOREGROUND_ASYNC_SECTORS || bytes > buf.len() || direct(disk_id) || !can_queue() {
         FALLBACK_SYNC.fetch_add(1, Ordering::Relaxed);
         return super::read_sectors_raw_chunked(attachment, lba, count, buf, op_kind);
     }
@@ -450,7 +456,7 @@ pub fn read_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &mut [u8], op_k
 pub fn write_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &[u8], op_kind: u32) -> bool {
     let attachment = super::Attachment::capture(disk_id);
     let bytes = count as usize * 512;
-    if count < MIN_FOREGROUND_ASYNC_SECTORS || bytes > buf.len() || !can_queue() {
+    if count < MIN_FOREGROUND_ASYNC_SECTORS || bytes > buf.len() || direct(disk_id) || !can_queue() {
         FALLBACK_SYNC.fetch_add(1, Ordering::Relaxed);
         return super::write_sectors_raw_chunked(attachment, lba, count, buf, op_kind);
     }

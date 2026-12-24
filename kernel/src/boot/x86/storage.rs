@@ -102,6 +102,7 @@ pub(super) fn init_storage_and_userspace(
 
     crate::drivers::rsod::stage(&"Secondary CPUs");
     start_application_processors(acpi_info.as_ref());
+    drivers::storage::nvme::spread_interrupts();
     // Modules set up data for every processor, so all of them run by now.
     #[cfg(not(test))]
     drivers::gpu::picture::choose(params);

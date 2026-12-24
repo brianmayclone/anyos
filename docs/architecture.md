@@ -642,11 +642,19 @@ I/O is routed to the active backend, auto-detected at boot:
 |---------|-------------|
 | **ATA PIO** | 28-bit LBA, sector read/write via I/O ports (legacy IDE) |
 | **AHCI DMA** | SATA DMA with direct scatter/gather, per-slot bounce buffers and optional NCQ |
-| **NVMe** | Up to four PCIe NVMe drives. The first one is disk 0, SATA disks follow |
+| **NVMe** | Up to four PCIe NVMe drives with several queues each. The first one is disk 0, SATA disks follow |
 | **Intel VMD** | NVMe drives behind Intel Rapid Storage (`drivers/storage/vmd.rs`); no RAID volumes |
 | **ATAPI** | CD-ROM / ISO 9660 access |
 | **LSI SCSI** | LSI MegaRAID SCSI controller |
 | **SDHCI** | SD Host Controller (PCI class 08:05, SD/SDHC/SDXC cards, DMA with PIO fallback, Realtek/O2 Micro/Genesys Logic) |
+
+The NVMe driver gives every CPU a queue, up to eight on the first drive and two
+on the others. Requests go to the drive at once and do not take the global disk
+lock. Reads may overlap; a write waits for other requests on the same sectors
+(`nvme/ranges.rs`). Each queue has an MSI-X vector on its own CPU. Without
+MSI-X the queues share one MSI, and without that the driver looks for answers
+itself. A drive that stays silent for 30 seconds is started again and the
+requests are repeated.
 
 The primary AHCI port serializes non-queued commands and cache flushes
 inside the driver. This keeps unrelated devices using the legacy `IO_LOCK`
