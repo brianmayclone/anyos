@@ -150,7 +150,7 @@ fn start(m: &Menu, v: &mut View) -> Option<Action> {
     let entries = [
         (block::GRASS, "Play", "Your worlds, or a new one", Action::Go(AppMode::WorldSelect)),
         (block::LAMP, "Play together", "Join a game in the local network", Action::Go(AppMode::Together)),
-        (block::IRON_ORE, "Settings", "Picture, day and controls", Action::Go(AppMode::Settings)),
+        (block::IRON_ORE, "Settings", "Picture, sound and controls", Action::Go(AppMode::Settings)),
         (block::WOOD_LOG, "Quit game", "", Action::Quit),
     ];
     let all = logo::HEIGHT as i32 + 36 + entries.len() as i32 * 58;
@@ -321,7 +321,7 @@ fn together(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
 
 fn settings(v: &mut View, s: &GameState) -> Option<Action> {
     let fly = s.in_world && !s.vitals.survival;
-    let rows = 8 + fly as i32;
+    let rows = 9 + fly as i32;
     let (x, mut y, w, foot) = page(v, t("Settings"), 74 + rows * ROW + 70);
     let mut c = s.settings.clone();
     let mut changed = false;
@@ -347,6 +347,7 @@ fn settings(v: &mut View, s: &GameState) -> Option<Action> {
         changed = true;
     }
     changed |= v.switch(x, next(), w, t("Weather and seasons"), &mut c.weather);
+    changed |= v.slider(x, next(), w, t("Volume"), &mut c.volume);
     changed |= v.slider(x, next(), w, t("Mouse speed"), &mut c.mouse_speed);
     changed |= v.switch(x, next(), w, t("Show frame rate"), &mut c.show_fps);
     let mut out = changed.then(|| Action::Settings(c));
@@ -363,6 +364,9 @@ fn settings(v: &mut View, s: &GameState) -> Option<Action> {
 }
 
 fn perform(s: &mut GameState, action: Action) {
+    if let Some(sound) = s.sound.as_mut().filter(|_| !matches!(action, Action::Settings(_))) {
+        sound.near(crate::audio::sounds::CLICK, 0.6);
+    }
     match action {
         Action::Go(mode) => {
             s.app_mode = mode;

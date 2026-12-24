@@ -1495,6 +1495,7 @@ dependencies = [
  "libconf_schema",
  "libgl_client",
  "libphysics_client",
+ "libsynth",
 ]
 
 [[package]]
@@ -2310,6 +2311,10 @@ version = "0.1.0"
 dependencies = [
  "dynlink",
 ]
+
+[[package]]
+name = "libsynth"
+version = "0.1.0"
 
 [[package]]
 name = "libsyscall"

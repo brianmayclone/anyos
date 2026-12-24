@@ -18,6 +18,7 @@ pub fn game_tick() {
         _ if s.in_world => run_paused_tick(s),
         _ => run_menu_preview_tick(s),
     }
+    crate::audio::tick(s);
 }
 
 pub fn sync_selected_block(inventory: &Inventory, player: &mut player::Player) {
