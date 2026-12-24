@@ -7,7 +7,14 @@ uintptr_t API OpenServiceW(uintptr_t, const uint16_t *, u32);
 int API StartServiceW(uintptr_t, u32, const uint16_t **);
 int API CloseServiceHandle(uintptr_t);
 int API QueryServiceStatus(uintptr_t, u32 *);
+#ifdef _M_IX86
 u32 API GetLastError(void);
+#else
+__declspec(dllimport) u32 GetLastError(void);
+__declspec(dllimport) u32 GetTickCount(void);
+__declspec(dllimport) void Sleep(u32);
+#endif
+int wxe_pump_activation(void);
 
 static long class_string(const uint16_t *key, const uint16_t *name, uint16_t *out, u32 cap) {
     u32 bytes = cap * 2;
@@ -23,8 +30,9 @@ static u32 activation_error(u32 code) {
     return code ? 0x80070000u | (code & 0xffffu) : 0x80080005u;
 }
 
-static u32 registered_class(const Guid *cls, const Guid *iid, void **out) {
-    u32 hr = local_get(cls, iid, out);
+typedef u32 (*ClassSource)(const Guid *, const Guid *, void **);
+static u32 service_class(const Guid *cls, const Guid *iid, void **out, ClassSource get) {
+    u32 hr = get(cls, iid, out);
     if (hr != (u32)CLASS_NOT_REG) return hr;
     uint16_t key[46] = L"CLSID\\", app[39], path[46] = L"AppID\\";
     uint16_t name[257], param[512];
@@ -62,7 +70,7 @@ static u32 registered_class(const Guid *cls, const Guid *iid, void **out) {
                 hr = DENIED;
                 break;
             }
-            hr = local_get(cls, iid, out);
+            hr = get(cls, iid, out);
             if (hr != (u32)CLASS_NOT_REG) break;
             if (!QueryServiceStatus(service, status)) {
                 hr = activation_error(GetLastError());

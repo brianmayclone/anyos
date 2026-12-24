@@ -85,7 +85,7 @@ static u32 rot_remote(LocalMoniker *name, Object **out) {
         local_call(7, ticket, 0);
         return 0x8007000e;
     }
-    *p = (LocalProxy){{&vt}, ticket, 1, 0, NULL};
+    *p = (LocalProxy){{&vt}, ticket, 1, 0, NULL, {{0}}};
     return proxy_wait(p, (void **)out);
 }
 
@@ -423,10 +423,11 @@ static int rot_pump(u32 apt, u32 owner) {
 
 #ifdef _WIN64
 int wxe_pump_activation(void) {
-    if (!__atomic_load_n(&rot_count, __ATOMIC_RELAXED)) return 0;
+    int served = remote_pump();
+    if (!__atomic_load_n(&rot_count, __ATOMIC_RELAXED)) return served;
     u32 apt, owner;
-    if (caller(&apt, &owner) || !apt) return 0;
-    return rot_pump(apt, owner);
+    if (caller(&apt, &owner) || !apt) return served;
+    return rot_pump(apt, owner) | served;
 }
 #endif
 

@@ -141,6 +141,7 @@ CoQueryAuthenticationServices(uint32_t *count, Service **services) {
 typedef struct {
     uint8_t bytes[16];
 } Guid;
+static int remote_pump(void);
 typedef struct Object Object;
 typedef struct {
     uint32_t (API *query)(Object *, const Guid *, void **);
@@ -158,9 +159,9 @@ typedef struct {
 #ifdef _M_IX86
     uint32_t ticket, local;
     Object *instance;
-#else
-    uint32_t context, mode, claimed;
 #endif
+    uint32_t context, mode, claimed;
+    uint32_t published; // other processes can activate it, see remote.h
 } Registration;
 static Registration classes[MAX_CLASSES];
 static uint32_t sequence;
@@ -399,8 +400,12 @@ uint32_t WIN(CoGetObjectContext, 8) CoGetObjectContext(const Guid *iid, void **o
 static Object *detach(Registration *r);
 #ifdef _M_IX86
 #include "local_activation.h"
-static u32 registered_class(const Guid *, const Guid *, void **);
 #endif
+static Object *detach(Registration *);
+static u32 remote_class(const Guid *, const Guid *, void **);
+static u32 remote_publish(const Guid *);
+static void remote_withdraw(const Guid *);
+static void remote_leave(u32);
 
 uint32_t WIN(CoRegisterClassObject, 20)
 CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t mode, uint32_t *cookie) {
@@ -409,58 +414,62 @@ CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t
     *cookie = 0;
     if (!id || !object || !object->vt)
         return INVALID_ARG;
+    uint32_t apt, owner, hr = caller(&apt, &owner);
+    if (hr)
+        return hr;
 #ifdef _M_IX86
     // A server can advertise both local and remote activation. Publish
     // only the local half to the same-user broker.
     if ((context == LOCAL_SERVER || context == (LOCAL_SERVER | 0x10)) &&
-        (mode == 0 || mode == MULTIPLEUSE)) {
-        u32 apt, owner, hr = caller(&apt, &owner);
-        if (hr || !apt) return hr ? hr : NOT_IMPL;
+        (mode == 0 || mode == MULTIPLEUSE) && apt) {
+        // The new way also serves 64-bit clients, and interfaces with proxies
+        // of their own. Its entry is complete before the broker shows the class.
+        const int publish = mode == MULTIPLEUSE && !remote_publish(id);
         object->vt->add_ref(object);
         enter();
         Registration *r = classes;
         while (r != classes + MAX_CLASSES && r->object) ++r;
-        if (r == classes + MAX_CLASSES || sequence == UINT32_MAX) {
-            leave();
-            object->vt->release(object);
-            return 0x8007000e;
+        const int full = r == classes + MAX_CLASSES || sequence == UINT32_MAX;
+        u32 key = 0;
+        if (!full) {
+            key = ++sequence;
+            *r = (Registration){.id = *id, .object = object, .cookie = key, .apartment = apt, .owner = owner,
+                                .local = mode == MULTIPLEUSE ? 2 : 1, .context = context, .mode = mode,
+                                .published = publish};
         }
-        u32 key = ++sequence;
-        r->object = object;
         leave();
-        u32 ticket = local_call(mode == MULTIPLEUSE ? 18 : 1, U(id), 0);
-        enter();
+        u32 ticket = full ? 0x8007000eu : local_call(mode == MULTIPLEUSE ? 18 : 1, U(id), 0);
         if (!ticket || ticket >> 31) {
-            r->object = NULL;
-            leave();
-            object->vt->release(object);
+            Object *drop = full ? object : NULL;
+            if (!full) {
+                enter();
+                r->cookie = 0;
+                drop = detach(r);
+                leave();
+            }
+            if (publish) remote_withdraw(id);
+            if (drop) drop->vt->release(drop);
             return ticket ? ticket : NOT_IMPL;
         }
+        enter();
         r->ticket = ticket;
-        r->id = *id;
-        r->local = mode == MULTIPLEUSE ? 2 : 1;
-        r->apartment = apt;
-        r->owner = owner;
-        *cookie = r->cookie = key;
         __atomic_add_fetch(&local_count, 1, __ATOMIC_RELAXED);
         leave();
+        *cookie = key;
         return 0;
     }
 #endif
 #ifdef _M_IX86
-    if (context != INPROC_SERVER || (mode != MULTIPLEUSE && mode != MULTI_SEPARATE))
+    if ((context != INPROC_SERVER || (mode != MULTIPLEUSE && mode != MULTI_SEPARATE)) &&
+        (apt || !(context & LOCAL_SERVER)))
         return NOT_IMPL;
-#else
-    // A class for other processes serves its own one, too. Nothing carries
-    // the calls of another process yet: there, activation reports that the
-    // class is not registered.
+#endif
+    // A class for other processes serves its own one, too.
     if (!(context & (INPROC_SERVER | LOCAL_SERVER)) || (context & ~0x15u)) return INVALID_ARG;
     if ((mode & ~SUSPENDED) > MULTI_SEPARATE) return NOT_IMPL;
+    const int publish = !!(context & LOCAL_SERVER);
     if ((mode & ~SUSPENDED) == MULTIPLEUSE) context |= INPROC_SERVER;
-#endif
-    uint32_t apt, owner, hr = caller(&apt, &owner);
-    if (hr)
-        return hr;
+    if (publish && (hr = remote_publish(id))) return hr;
     object->vt->add_ref(object);
     enter();
     hr = 0x8007000eu; // E_OUTOFMEMORY
@@ -474,19 +483,20 @@ CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t
         r->apartment = apt;
         r->owner = owner;
         r->id = *id;
-#ifndef _M_IX86
         r->context = context;
         r->mode = mode;
         r->claimed = 0;
-#endif
+        r->published = publish;
         r->cookie = ++sequence;
         *cookie = r->cookie;
         hr = 0;
         break;
     }
     leave();
-    if (hr)
+    if (hr) {
         object->vt->release(object);
+        if (publish) remote_withdraw(id);
+    }
     return hr;
 }
 
@@ -519,6 +529,8 @@ uint32_t WIN(CoRevokeClassObject, 4) CoRevokeClassObject(uint32_t cookie) {
     if (hr)
         return hr;
     Object *object = NULL;
+    Guid published;
+    int withdraw = 0;
     hr = INVALID_ARG;
     enter();
     for (unsigned i = 0; i < MAX_CLASSES; ++i) {
@@ -530,6 +542,8 @@ uint32_t WIN(CoRevokeClassObject, 4) CoRevokeClassObject(uint32_t cookie) {
         else if (r->apartment != apt)
             hr = WRONG_THREAD;
         else {
+            withdraw = r->published;
+            published = r->id;
             r->cookie = 0;
             object = detach(r);
             hr = 0;
@@ -537,12 +551,12 @@ uint32_t WIN(CoRevokeClassObject, 4) CoRevokeClassObject(uint32_t cookie) {
         break;
     }
     leave();
+    if (withdraw) remote_withdraw(&published);
     if (object)
         object->vt->release(object);
     return hr;
 }
 
-#ifndef _M_IX86
 // A server registers its classes suspended, and resumes all of them at once.
 static uint32_t suspend_classes(uint32_t suspended) {
     uint32_t apt, owner, hr = caller(&apt, &owner);
@@ -554,20 +568,19 @@ static uint32_t suspend_classes(uint32_t suspended) {
     leave();
     return 0;
 }
-__declspec(dllexport) uint32_t CoSuspendClassObjects(void) { return suspend_classes(SUSPENDED); }
-__declspec(dllexport) uint32_t CoResumeClassObjects(void) { return suspend_classes(0); }
+uint32_t WIN(CoSuspendClassObjects, 0) CoSuspendClassObjects(void) { return suspend_classes(SUSPENDED); }
+uint32_t WIN(CoResumeClassObjects, 0) CoResumeClassObjects(void) { return suspend_classes(0); }
 
 // The objects and locks of a server. Without any, it takes no new clients.
 static uint32_t server_references;
-__declspec(dllexport) uint32_t CoAddRefServerProcess(void) {
+uint32_t WIN(CoAddRefServerProcess, 0) CoAddRefServerProcess(void) {
     return __atomic_add_fetch(&server_references, 1, __ATOMIC_RELAXED);
 }
-__declspec(dllexport) uint32_t CoReleaseServerProcess(void) {
+uint32_t WIN(CoReleaseServerProcess, 0) CoReleaseServerProcess(void) {
     uint32_t left = __atomic_sub_fetch(&server_references, 1, __ATOMIC_ACQ_REL);
     if (!left) suspend_classes(SUSPENDED);
     return left;
 }
-#endif
 
 #ifdef _M_IX86
 static void marshal_leave(unsigned apartment);
@@ -584,11 +597,13 @@ void wxe_com_leave(int mta) {
     class_leave(apt);
 #endif
     Object *release[MAX_CLASSES];
-    unsigned n = 0;
+    Guid published[MAX_CLASSES];
+    unsigned n = 0, shared = 0;
     enter();
     for (unsigned i = 0; i < MAX_CLASSES; ++i) {
         Registration *r = classes + i;
         if (r->cookie && r->apartment == apt) {
+            if (r->published) published[shared++] = r->id;
             r->cookie = 0;
             Object *object = detach(r);
             if (object)
@@ -596,6 +611,8 @@ void wxe_com_leave(int mta) {
         }
     }
     leave();
+    while (shared) remote_withdraw(&published[--shared]);
+    remote_leave(apt);
     for (unsigned i = 0; i < n; ++i)
         release[i]->vt->release(release[i]);
 }
@@ -637,7 +654,7 @@ static u32 local_class(const Guid *id, const Guid *iid, void **out, u32 apt, u32
     }
     if (match) ++match->readers;
     leave();
-    if (!match) return registered_class(id, iid, out);
+    if (!match) return remote_class(id, iid, out);
 
     // Serialize with the broker before calling arbitrary application code.
     // A competing external activation may already own this ticket.
@@ -738,10 +755,9 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         Registration *r = classes + i;
 #ifdef _M_IX86
         if (r->local) continue;
-#else
+#endif
         if (r->claimed || (r->mode & SUSPENDED) || !(r->context & context & (INPROC_SERVER | LOCAL_SERVER)))
             continue;
-#endif
         if (!r->cookie || !equal_id(&r->id, id))
             continue;
         if (r->owner != owner)
@@ -753,14 +769,13 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     }
     if (match) {
         ++match->readers;
-#ifndef _M_IX86
         // REGCLS_SINGLEUSE. The cookie stays valid until it is revoked.
         match->claimed = !(match->mode & (MULTIPLEUSE | MULTI_SEPARATE));
-#endif
     }
     leave();
 #ifndef _M_IX86
     if (!match && !(context & INPROC_SERVER)) {
+        if (hr == (uint32_t)CLASS_NOT_REG) hr = remote_class(id, iid, out);
         if (hr == (uint32_t)CLASS_NOT_REG) missing_class(id);
         return hr;
     }
@@ -823,6 +838,10 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return local_class(id, iid, out, apt, owner);
 #endif
 #ifndef _M_IX86
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && (context & LOCAL_SERVER) && !(context & ~0x17u)) {
+        hr = remote_class(id, iid, out);
+        if (!hr) return 0;
+    }
     if (!match && hr == (uint32_t)CLASS_NOT_REG)
         missing_class(id);
 #endif
@@ -1034,22 +1053,7 @@ static int progid_char(uint16_t c, unsigned at) {
 }
 
 int API StringFromGUID2(const uint8_t *, uint16_t *, int);
-#ifdef _M_IX86
 #include "win32/com_service.h"
-#else
-static long class_string(const uint16_t *key, const uint16_t *name, uint16_t *out, u32 cap) {
-    u32 bytes = cap * 2;
-    long err = RegGetValueW(0x80000000u, key, name, 2, NULL, out, &bytes);
-    if (err) return err;
-    if (!bytes || bytes > cap * 2 || bytes % 2 || out[bytes / 2 - 1]) return 13;
-    for (u32 i = 0; i + 1 < bytes / 2; ++i)
-        if (!out[i]) return 13;
-    return 0;
-}
-static u32 activation_error(u32 code) {
-    return code ? 0x80070000u | (code & 0xffffu) : 0x80080005u;
-}
-#endif
 
 void *API GetProcAddress(uintptr_t, const char *);
 
@@ -1106,6 +1110,7 @@ static u32 inproc_class(const Guid *id, const Guid *iid, void **out, u32 apt) {
     *out = result;
     return 0;
 }
+#include "remote.h"
 uint32_t API SHStrDupW(const uint16_t *, uint16_t **);
 
 // Look up the class's versioned ProgID, without activating a server,

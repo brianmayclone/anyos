@@ -15,6 +15,9 @@ const BUSY: u32 = 1723;
 const FAILED: u32 = 1726;
 const NOT_LISTENING: u32 = 1715;
 const PORT_CONNECT: u32 = 1;
+/// Endpoints of the COM runtime. Programs cannot reserve names of this form,
+/// and their own listeners neither see nor stop the calls that arrive here.
+const COM_PREFIX: &str = "wxe-com:";
 
 struct Endpoint {
     name: String,
@@ -22,6 +25,7 @@ struct Endpoint {
     owner: u64,
     policy: security::Policy,
     listening: bool,
+    com: bool,
 }
 
 // Exact layout of the architecture-independent WxePacket header. The
@@ -63,6 +67,7 @@ struct Call {
     payload: Arc<[u8]>,
     client: u64,
     server: u64,
+    com: bool,
     phase: Phase,
 }
 
@@ -104,7 +109,7 @@ impl Bus {
         for call in &mut self.calls {
             if call.server == pd
                 && call.phase != Phase::Replied
-                && (exiting || call.phase == Phase::Queued)
+                && (exiting || (call.phase == Phase::Queued && !call.com))
             {
                 call.packet.set(36, FAILED);
                 call.packet.set(32, 0);
@@ -160,8 +165,11 @@ fn send(pd: u64, endpoint: u64, header: u64, input: u64) -> Result<(), u32> {
     if !ep.listening {
         return Err(NOT_LISTENING);
     }
-    let server = ep.owner;
-    if bus.calls.len() >= 32 || bus.calls.iter().filter(|c| c.client == pd).count() >= 16 {
+    let (server, com) = (ep.owner, ep.com);
+    // A COM call can lead to calls back, so these queues are apart, too.
+    let (all, own) = if com { (128, 32) } else { (32, 16) };
+    let waiting = || bus.calls.iter().filter(|c| c.com == com);
+    if waiting().count() >= all || waiting().filter(|c| c.client == pd).count() >= own {
         return Err(BUSY);
     }
     let id = bus.next_id();
@@ -173,6 +181,7 @@ fn send(pd: u64, endpoint: u64, header: u64, input: u64) -> Result<(), u32> {
         payload: bytes,
         client: pd,
         server,
+        com,
         phase: Phase::Queued,
     });
     drop(bus);
@@ -204,13 +213,13 @@ fn reply(pd: u64, header: u64, data: u64) -> Result<(), u32> {
 }
 
 // id zero dequeues a server request. A nonzero id fetches a client reply.
-fn receive(pd: u64, id: u32, header: u64, output: u64) -> Result<(), u32> {
+fn receive(pd: u64, id: u32, header: u64, output: u64, com: bool) -> Result<(), u32> {
     let mut bus = RPC.lock();
     let (packet, bytes) = if id == 0 {
         let call = bus
             .calls
             .iter_mut()
-            .find(|c| c.server == pd && c.phase == Phase::Queued)
+            .find(|c| c.server == pd && c.com == com && c.phase == Phase::Queued)
             .ok_or(PENDING)?;
         call.phase = Phase::Running;
         (call.packet, call.payload.clone())
@@ -249,13 +258,16 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         1 => {
             let uid = current_thread_uid();
             let name = endpoint_name(a)?;
+            if name.starts_with(COM_PREFIX) {
+                return Err(DENIED);
+            }
             let policy = security::Policy::capture(b, security::Kind::Port)?;
             let mut bus = RPC.lock();
             if bus.endpoints.iter().any(|e| e.uid == uid && e.name == name) {
                 return Err(1740); // RPC_S_DUPLICATE_ENDPOINT
             }
-            if bus.endpoints.len() >= 128
-                || bus.endpoints.iter().filter(|e| e.owner == pd).count() >= 16
+            if bus.endpoints.iter().filter(|e| !e.com).count() >= 128
+                || bus.endpoints.iter().filter(|e| e.owner == pd && !e.com).count() >= 16
             {
                 return Err(BUSY);
             }
@@ -265,12 +277,13 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
                 owner: pd,
                 policy,
                 listening: false,
+                com: false,
             });
         }
         2 => {
             let mut bus = RPC.lock();
             let mut found = false;
-            for ep in bus.endpoints.iter_mut().filter(|e| e.owner == pd) {
+            for ep in bus.endpoints.iter_mut().filter(|e| e.owner == pd && !e.com) {
                 found = true;
                 ep.listening = a != 0;
             }
@@ -287,7 +300,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
                     .lock()
                     .endpoints
                     .iter()
-                    .any(|e| e.owner == pd && e.listening)
+                    .any(|e| e.owner == pd && e.listening && !e.com)
                 {
                     return Ok(());
                 }
@@ -310,7 +323,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
             }
         }
         4 => return send(pd, a, b, c),
-        5 => return receive(pd, a as u32, b, c),
+        5 => return receive(pd, a as u32, b, c, false),
         6 => return reply(pd, a, b),
         7 if a != 0 => RPC
             .lock()
@@ -357,7 +370,48 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
                 return Err(DENIED);
             }
         }
+        // 10: open a COM endpoint, 11: take its next call, 12: close it.
+        // Servers can share a name. The oldest one of the user gets the calls.
+        10 => {
+            let name = com_name(a)?;
+            let policy = security::Policy::capture(b, security::Kind::Port)?;
+            let mut bus = RPC.lock();
+            if bus.endpoints.iter().any(|e| e.owner == pd && e.name == name) {
+                return Err(1740); // RPC_S_DUPLICATE_ENDPOINT
+            }
+            let com = || bus.endpoints.iter().filter(|e| e.com);
+            if com().count() >= 512 || com().filter(|e| e.owner == pd).count() >= 128 {
+                return Err(BUSY);
+            }
+            bus.endpoints.push(Endpoint {
+                name,
+                uid: current_thread_uid(),
+                owner: pd,
+                policy,
+                listening: true,
+                com: true,
+            });
+        }
+        11 => return receive(pd, 0, b, c, true),
+        12 => {
+            let name = com_name(a)?;
+            let mut bus = RPC.lock();
+            let before = bus.endpoints.len();
+            bus.endpoints.retain(|e| !(e.owner == pd && e.com && e.name == name));
+            if bus.endpoints.len() == before {
+                return Err(UNAVAILABLE);
+            }
+        }
         _ => return Err(INVALID),
     }
     Ok(())
+}
+
+fn com_name(ptr: u64) -> Result<String, u32> {
+    let name = endpoint_name(ptr)?;
+    if name.starts_with(COM_PREFIX) {
+        Ok(name)
+    } else {
+        Err(1706) // RPC_S_INVALID_ENDPOINT_FORMAT
+    }
 }

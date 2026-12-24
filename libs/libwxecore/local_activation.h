@@ -7,7 +7,10 @@ typedef struct {
     Object base;
     u32 ticket, refs, factory;
     void *automation;
+    Guid class; // of a factory
 } LocalProxy;
+static u32 remote_get(const Guid *, const Guid *, void **);
+uint32_t API CoGetPSClsid(const Guid *, Guid *);
 
 static u32 local_call(u32 op, u32 arg, u32 result) {
     return wxe_call(0x312, op, arg, result, 0);
@@ -64,14 +67,25 @@ static u32 API proxy_create(Object *factory, void *outer, const Guid *iid, void 
     *out = NULL;
     if (outer) return 0x80040110;
     if (!iid) return INVALID_ARG;
+    // Only registered proxies can carry an interface that is not Automation.
+    Guid class;
+    void *remote;
+    if (!equal_id(iid, &local_unknown) && !CoGetPSClsid(iid, &class) &&
+        !remote_get(&((LocalProxy *)factory)->class, &local_factory, &remote)) {
+        u32 made = ((Object *)remote)->vt->create(remote, NULL, iid, out);
+        ((Object *)remote)->vt->release(remote);
+        return made;
+    }
     LocalProxy *p = malloc(sizeof *p);
     if (!p) return 0x8007000e;
     u32 ticket = __atomic_exchange_n(&((LocalProxy *)factory)->ticket, 0, __ATOMIC_ACQ_REL);
-    if (!ticket) {
+    // The first object uses the claim of the factory, each other a new one.
+    if (!ticket) ticket = local_call(2, U(&((LocalProxy *)factory)->class), 0);
+    if (!ticket || ticket >> 31) {
         free(p);
-        return CLASS_NOT_REG;
+        return ticket ? ticket : CLASS_NOT_REG;
     }
-    *p = (LocalProxy){{&vt}, ticket, 1, 0, NULL};
+    *p = (LocalProxy){{&vt}, ticket, 1, 0, NULL, {{0}}};
     u32 hr = local_call(8, ticket, 0);
     if (hr) {
         proxy_release(&p->base);
@@ -89,9 +103,11 @@ static u32 API proxy_create(Object *factory, void *outer, const Guid *iid, void 
 }
 
 static u32 API proxy_lock(Object *obj, int lock) {
-    (void)obj;
-    (void)lock;
-    return NOT_IMPL;
+    void *remote;
+    if (remote_get(&((LocalProxy *)obj)->class, &local_factory, &remote)) return NOT_IMPL;
+    u32 hr = ((u32 (API *)(void *, int))((void *const *)((Object *)remote)->vt)[4])(remote, lock);
+    ((Object *)remote)->vt->release(remote);
+    return hr;
 }
 static u32 local_get(const Guid *cls, const Guid *iid, void **out) {
     static const struct {
@@ -106,7 +122,7 @@ static u32 local_get(const Guid *cls, const Guid *iid, void **out) {
         free(p);
         return ticket ? ticket : CLASS_NOT_REG;
     }
-    *p = (LocalProxy){{&vt.base}, ticket, 1, 1, NULL};
+    *p = (LocalProxy){{&vt.base}, ticket, 1, 1, NULL, *cls};
     *out = p;
     return 0;
 }
@@ -152,7 +168,7 @@ static u32 class_create(Registration *r, Object **instance) {
 // including a reentrant revoke or an apartment shutdown during CreateInstance.
 static int sta_pump(void);
 int wxe_pump_activation(void) {
-    int handled = sta_pump();
+    int handled = sta_pump() | remote_pump();
     if (!__atomic_load_n(&local_count, __ATOMIC_RELAXED) &&
         !__atomic_load_n(&class_client_count, __ATOMIC_RELAXED) &&
         !__atomic_load_n(&rot_count, __ATOMIC_RELAXED)) return handled;

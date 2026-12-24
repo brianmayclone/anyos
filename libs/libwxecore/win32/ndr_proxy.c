@@ -9,9 +9,6 @@ void __stdcall RpcRaiseException(u32 status);
 u32 WIN(NdrProxyErrorHandler, 4) NdrProxyErrorHandler(u32 code) {
     return code & 0x80000000u ? code : 0x80070000u | (code & 0xffff);
 }
-u32 WIN(CoRegisterPSClsid, 8) CoRegisterPSClsid(const void *id, const void *clsid) {
-    return id && clsid ? 0x80004001u : 0x80070057u; // E_NOTIMPL, E_INVALIDARG
-}
 
 #define REMOTE(name) __declspec(noreturn) void WIN(name, 0) name(void) { RpcRaiseException(1764); __builtin_unreachable(); }
 REMOTE(NdrCStdStubBuffer2_Release)

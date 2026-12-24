@@ -66,7 +66,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/process_heap.h");
     println!("cargo:rerun-if-changed=running_table.h");
     println!("cargo:rerun-if-changed=automation_server.h");
-    for header in ["automation_abi.h", "automation_late.h", "automation_lookup.h", "automation_wire.h", "automation_proxy.h", "automation_callback.h", "automation_reader.h"] {
+    for header in ["automation_abi.h", "automation_late.h", "automation_lookup.h", "automation_wire.h", "automation_proxy.h", "automation_callback.h", "automation_reader.h", "remote.h"] {
         println!("cargo:rerun-if-changed={header}");
     }
     println!("cargo:rerun-if-changed=local_activation.h");

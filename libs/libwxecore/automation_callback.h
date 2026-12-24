@@ -85,7 +85,7 @@ static u32 accept_callback(u32 parent, const Guid *type, const WxeMethod *method
     if (!p) return 0x8007000e;
     u32 hr = local_call(21, ref.ticket, parent);
     if (hr) { free(p); return hr; }
-    *p = (LocalProxy){{&vt}, ref.ticket, 1, 0, NULL};
+    *p = (LocalProxy){{&vt}, ref.ticket, 1, 0, NULL, {{0}}};
     hr = proxy_bound_query(p, &iid, (void **)out, &expected);
     proxy_release(&p->base);
     return hr;
