@@ -61,7 +61,7 @@ needed.
 | `Stopped: the system would lack` | Run `scripts/setup_toolchain.sh --install` again. |
 | A compiler is killed, or the build stops without an error | Memory ran out. Use `scripts/build.sh --jobs 2`. |
 | A download fails | Connect to a network and repeat the build. It continues where it stopped. |
-| The installer stops while loading in a QEMU machine with UEFI | Attach the ISO as a SATA drive or USB stick, not as an IDE drive (`-cdrom`). |
+| The installer stops while loading in a QEMU machine without a window | QEMU 10.2.1 can miss the end of a disk read. Run it with a window, or attach the ISO as a SATA drive instead of `-cdrom`. |
 | KVM is missing or not accessible | `run.sh` explains how to turn it on. Without `--kvm` the system runs, but slowly. |
 
 ## Other results

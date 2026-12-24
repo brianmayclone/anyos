@@ -40,12 +40,23 @@ def check_text_keyboard(monitor, out):
     print("PS/2 numeric input echoed at text console", flush=True)
 
 
+def wake(monitor):
+    """QEMU 10.2 without a window can miss the end of a disk read with io_uring
+    and then sleeps until something else happens. A command wakes it."""
+    try:
+        monitor.sendall(b"info name\n")
+        monitor.recv(65536, socket.MSG_DONTWAIT)
+    except BlockingIOError:
+        pass
+
+
 def boot(iso, out, firmware, raw, keys, expected):
     out.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(firmware / "OVMF_VARS_4M.fd", out / "vars.fd")
     serial = out / "serial.log"
     serial.write_bytes(b"")
     (out / "result.ppm").unlink(missing_ok=True)
+    (out / "mon").unlink(missing_ok=True)
     media = ["-cdrom", str(iso)]
     if raw:
         media = ["-drive", f"if=none,id=stick,format=raw,snapshot=on,file={iso}",
@@ -69,17 +80,25 @@ def boot(iso, out, firmware, raw, keys, expected):
         attach(vm, serial)
         try:
             deadline = time.monotonic() + 50
+            monitor.settimeout(4)
+            while True:
+                try:
+                    monitor.connect(str(out / "mon"))
+                    break
+                except (FileNotFoundError, ConnectionRefusedError):
+                    if vm.poll() is not None or time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.1)
             sent = False
             removed = reattached = False
             while time.monotonic() < deadline:
                 if vm.poll() is not None:
                     raise RuntimeError(f"VM terminated during {out.name}")
+                wake(monitor)
                 data = serial.read_bytes()
                 if b"Thread Crash Report" in data or b"KERNEL PANIC" in data:
                     raise RuntimeError(f"Boot fault in {serial}")
                 if not sent and b"[UEFI] Framebuffer:" in data:
-                    monitor.settimeout(4)
-                    monitor.connect(str(out / "mon"))
                     time.sleep(0.5)
                     for key in keys:
                         monitor.sendall(f"sendkey {key}\n".encode())
