@@ -71,6 +71,9 @@ fn open_new_project(root: &str, file: &str) -> bool {
 
 /// Builds a new project, or offers the tools that are missing for it.
 fn first_build(workload: usize) {
+    if restart_due() {
+        return;
+    }
     let s = app();
     if let (Some(_), Some(project)) = (s.task_mgr.hint, &s.current_project) {
         crate::ui::workloads_dialog::offer_for_new(workload, &project.root);
@@ -400,28 +403,41 @@ fn save_project_files() -> bool {
     saved
 }
 
+/// Says so when a driver for the running kernel would be of no use, because
+/// anyOS was updated and has not started again.
+fn restart_due() -> bool {
+    let s = app();
+    let driver = s.current_project.as_ref().is_some_and(|p| p.driver.is_some());
+    if !driver || !driver_project::outdated(&running_kernel()) {
+        return false;
+    }
+    s.output.show_output();
+    s.output.clear();
+    for line in [
+        "anyOS was updated, but the previous version still runs.",
+        "A driver built now would not start. Restart the computer first.",
+        "If this message returns, install the update again.",
+    ] {
+        s.output.append_line(t(line));
+    }
+    s.status.set_analysis_status(t("Restart the computer to go on with drivers"));
+    true
+}
+
+fn running_kernel() -> String {
+    anyos_std::sys::kernel_source().map_or(String::new(), |kernel| kernel.id)
+}
+
 /// Without its tools, a project has no tasks. Shows how to get them.
 /// Says what keeps the project from being built. False when nothing does.
 pub fn offer_missing_tools() -> bool {
-    let s = app();
-    let driver = s.current_project.as_ref().filter(|p| p.driver.is_some());
-    let kernel = driver.and_then(|_| anyos_std::sys::kernel_source()).map_or(String::new(), |kernel| kernel.id);
-    if driver.is_some() && driver_project::outdated(&kernel) {
-        s.output.show_output();
-        s.output.clear();
-        for line in [
-            "anyOS was updated, but the previous version still runs.",
-            "A driver built now would not start. Restart the computer first.",
-            "If this message returns, install the update again.",
-        ] {
-            s.output.append_line(t(line));
-        }
-        s.status.set_analysis_status(t("Restart the computer to go on with drivers"));
+    if restart_due() {
         return true;
     }
-    if let Some(project) = driver {
+    let s = app();
+    if let Some(project) = s.current_project.as_ref().filter(|p| p.driver.is_some()) {
         // The folder may have been deleted meanwhile.
-        driver_project::provide_interface(&project.root, &kernel);
+        driver_project::provide_interface(&project.root, &running_kernel());
     }
     let missing = s.current_project.as_ref().and_then(super::subsystem::missing_for);
     let Some(index) = missing.filter(|_| s.task_mgr.hint.is_some()) else { return false };
