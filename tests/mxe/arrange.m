@@ -114,8 +114,18 @@ static void groups(void) {
     part = g.subitems[0]; [NSApp sendAction:part.action to:part.target from:part];
     CHECK(![g isSelectedAtIndex:0] && [g isSelectedAtIndex:1] && c.calls == 4);
 }
+@interface Source : NSObject @property (copy) NSArray *list; @end
+@implementation Source @end
+// A pop-up button with one empty item gets its items through a binding.
+static void offers(void) {
+    Source *o = [Source new]; o.list = @[@"1"];
+    NSPopUpButton *p = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 80, 24) pullsDown:NO]; [p addItemWithTitle:@""];
+    [p bind:@"content" toObject:o withKeyPath:@"list" options:nil]; CHECK([p.itemTitles isEqual:@[@"1"]]);
+    o.list = @[@"7"]; CHECK([p.itemTitles isEqual:@[@"7"]]); o.list = @[@"7", @"8"]; CHECK([p.itemTitles isEqual:(@[@"7", @"8"])]);
+    [p unbind:@"content"];
+}
 int main(void) { @autoreleasepool {
-    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); groups();
+    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); groups(); offers();
     printf("arrange: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 } }

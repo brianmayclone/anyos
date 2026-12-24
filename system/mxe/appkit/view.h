@@ -85,6 +85,7 @@ PRIVATE void control_paint(NSRect r, int kind, int value, int look, uint32_t col
 @end
 PRIVATE BOOL own(NSView *v, SEL s, Class base); // whether a subclass has its own method
 PRIVATE void menu_changed(void);
+PRIVATE void popups_follow(void); // after changes of their menus
 PRIVATE NSEventModifierFlags modifiers(int m);
 PRIVATE void control_set(NSView *v, int what, int64_t value);
 PRIVATE void control_text(NSView *v, int what, NSString *t);
