@@ -27,13 +27,20 @@ def heard(path):
     start = next((i for i, v in enumerate(pcm) if abs(v) > 500), None)
     if start is None:
         raise SystemExit("no sound")
-    part = pcm[start + 48000:start + 48000 + 96000]
+    end = max(i for i, v in enumerate(pcm) if abs(v) > 500)
+    whole, part = pcm[start + 4800:end - 4800], pcm[end - 100800:end - 4800]
+    # For the first seconds VLC plays up to one percent faster or slower, until the sound
+    # fits the picture. So only the end has the exact tone.
     crossings = sum(a < 0 <= b for a, b in zip(part, part[1:]))
-    jump = max(abs(a - b) for a, b in zip(part, part[1:]))
-    print(f"sound: {len(part)} frames, {crossings / 2} Hz, largest step {jump} of {max(part)}", flush=True)
-    if len(part) < 96000 or abs(crossings / 2 - 440) > 2 or jump > max(part) * .07:
+    jump, silent, quiet = max(abs(a - b) for a, b in zip(whole, whole[1:])), 0, 0
+    for v in whole:
+        quiet = 0 if v else quiet + 1
+        silent = max(silent, quiet)
+    print(f"sound: {len(whole) / 48000:.1f} s, {crossings / 2} Hz at the end, largest step {jump} of {max(whole)}, "
+          f"silent for {silent} frames", flush=True)
+    if len(whole) < 15 * 48000 or abs(crossings / 2 - 440) > 1 or jump > max(whole) * .07 or silent > 20:
         raise SystemExit("wrong sound")
-    print("PASS two seconds of 440 Hz without a gap", flush=True)
+    print("PASS the tone of the video without a gap", flush=True)
 
 
 with tempfile.TemporaryDirectory() as folder:
