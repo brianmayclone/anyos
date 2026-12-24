@@ -604,9 +604,9 @@ function EnumFontFamiliesExW
 .font:
     dd -14,0,0,0,400
     db 0,0,0,1,0,0,0,0
-    dw 'S','F',' ','P','r','o',0
+    dw 'I','n','t','e','r',0
     times 92-($-.font) db 0
-    dw 'S','F',' ','P','r','o',0
+    dw 'I','n','t','e','r',0
     times 348-($-.font) db 0
 .metrics:
     dd 14,11,3,0,0,7,14,400,0,96,96
