@@ -41,7 +41,7 @@ def build(folder):
     bear = REPO / "third_party/bearssl"
     wx = REPO / "libs/libwxecore/win32"
     sources = [
-        "hash/sha2small", "hash/sha2big", "hash/sha1", "codec/dec64be", "codec/enc64be", "codec/ccopy", "codec/dec32be", "codec/enc32be",
+        "hash/sha2small", "hash/sha2big", "hash/sha1", "hash/md5", "codec/dec32le", "codec/enc32le", "codec/dec64be", "codec/enc64be", "codec/ccopy", "codec/dec32be", "codec/enc32be",
         "rsa/rsa_i31_pkcs1_vrfy", "rsa/rsa_i31_pub", "rsa/rsa_pkcs1_sig_unpad",
         "int/i31_decode", "int/i31_decmod", "int/i31_encode", "int/i31_ninv31",
         "int/i31_modpow2", "int/i31_montmul", "int/i31_tmont", "int/i31_fmont",
@@ -267,6 +267,8 @@ def check_legacy(auth, path):
             pos = original.index(pattern, pos) + len(pattern)
         return pos
 
+    # A countersignature of 2006 has an MD5 digest, after its signing time.
+    md5 = bytes.fromhex("06092a864886f70d01090431120410")
     check("valid", 0)
     check("not requested", BAD_MESSAGE, legacy=0)
     check("signed in the future", BAD_TIMESTAMP, date=20000101)
@@ -274,20 +276,31 @@ def check_legacy(auth, path):
     check("messageDigest", BAD_DIGEST, flip=after("06092a864886f70d01090431160414"))
     check("signer signature", BAD_DIGEST, flip=after("300d06092a864886f70d010101050004820100"))
     check("signing time", BAD_TIMESTAMP, flip=after("06092a864886f70d010905310f170d") + 5)
-    check("countersignature", BAD_TIMESTAMP, flip=after("300d06092a864886f70d010105050004820100"))
+    # The time's signature is the last one in the file, with either identifier.
+    pattern = bytes.fromhex("06092a864886f70d010105050004820100" if md5 not in original[start:]
+                            else "06092a864886f70d010101050004820100")
+    check("countersignature", BAD_TIMESTAMP, flip=original.rindex(pattern) + len(pattern))
+    if md5 in original[start:]:
+        check("MD5 messageDigest of the time", BAD_TIMESTAMP, flip=after(md5.hex()))
     root = original.index(b"Microsoft Root Authority", start)
     check("first copy of the root", (0, UNTRUSTED), flip=root)
     damaged = 0
     # Every bit in the certificate signatures and keys counts. The bag repeats
-    # some certificates, so a damaged unused copy may still verify.
-    for i in range(original.count(bytes.fromhex("300d06092a864886f70d01010505000382010100"), start)):
-        flip = after("300d06092a864886f70d01010505000382010100", i)
-        check(f"certificate {i}", (0, BAD_CHAIN, BAD_TIMESTAMP), flip=flip)
-        try:
-            check("", 0, flip=flip)
-        except RuntimeError:
-            damaged += 1
-    if damaged < 3:
+    # some certificates, so a damaged unused copy may still verify. SHA-1 has
+    # two identifiers, and the authorities of 2000 and 2002 are signed with MD5.
+    # The authority for timestamps is signed by a key of 1024 bits.
+    for algorithm in ("300d06092a864886f70d0101050500", "300d06092a864886f70d0101040500",
+                      "300906052b0e03021d0500"):
+        for size in ("0382010100", "03818100"):
+            for i in range(original.count(bytes.fromhex(algorithm + size), start)):
+                flip = after(algorithm + size, i)
+                check(f"certificate {i}", (0, BAD_CHAIN, BAD_TIMESTAMP, UNTRUSTED), flip=flip)
+                try:
+                    check("", 0, flip=flip)
+                except RuntimeError:
+                    damaged += 1
+    # Both signers, both authorities and, in some files, the only root.
+    if damaged < (3 if md5 not in original[start:] else 5):
         raise RuntimeError(f"{path.name}: only {damaged} certificate signatures count")
     print(f"{path.name}: SHA-1 signature and rejection checks passed")
 
@@ -348,7 +361,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--retail-root", type=Path)
     parser.add_argument("--legacy", type=Path, nargs="+", default=[],
-                        help="Cabinets with a SHA-1 signature, such as a 2007 DirectX redistributable")
+                        help="Cabinets with a SHA-1 signature, such as the DirectX redistributables of 2006 and 2007")
     parser.add_argument("--trust-root", type=Path, help="Microsoft Root CA 2010 in DER form")
     parser.add_argument("--trust-crls", type=Path, help="Current DER revocation lists, as for windows_office.py")
     parser.add_argument("--windows-pca2024", type=Path, nargs="+", default=[], metavar="FILE",
