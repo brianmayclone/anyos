@@ -3,13 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Full release draft for local signing or public installation media
+        description: Check only (no release), full release draft for local signing, or public installation media
         type: choice
         options:
+          - check
           - draft
           - installation-media
         required: true
-        default: draft
+        default: check
 
 permissions:
   contents: read
@@ -23,9 +24,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      RUSTUP_TOOLCHAIN: nightly-2026-06-11
+    timeout-minutes: 350
     defaults:
       run:
         working-directory: anyos
@@ -42,33 +41,37 @@ jobs:
           test "$(git rev-parse --is-shallow-repository)" = false
           version=$(python3 scripts/version.py)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Check out CoreFS beside anyOS
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: corevm-team/corefs
-          ref: 75e0d8a6355ce751f49c2eba1ba9c371a3b7f627
-          path: corefs
-          persist-credentials: false
       - name: Install host tools
         run: |
           # Only Ubuntu supplies build dependencies. Ignore unrelated vendor
-          # feeds preconfigured on the hosted runner for these two commands.
+          # feeds preconfigured on the hosted runner.
           source_list=/etc/apt/sources.list.d/ubuntu.sources
           if [[ ! -s "$source_list" ]]; then source_list=/etc/apt/sources.list; fi
-          apt_opts=(-o "Dir::Etc::sourcelist=$source_list" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
-          sudo apt-get "${apt_opts[@]}" update -q
-          sudo apt-get "${apt_opts[@]}" install -y cmake ninja-build nasm clang lld llvm zstd xorriso python3-pil exfatprogs libasound2-dev acpica-tools autoconf automake libtool ntfs-3g gcc-mingw-w64-i686-posix g++-mingw-w64-i686-posix meson bison flex glslang-tools python3-mako python3-yaml python3-packaging
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src --component llvm-tools-preview
-          # Use matching COFF import-library and linker implementations.
-          ln -s "$(rustc --print target-libdir)/../bin/rust-lld" "$RUNNER_TEMP/lld-link"
-          "$RUNNER_TEMP/lld-link" --version
-          echo "LLD_LINK=$RUNNER_TEMP/lld-link" >> "$GITHUB_ENV"
+          printf 'Dir::Etc::sourcelist "%s";\nDir::Etc::sourceparts "-";\nAcquire::Retries "3";\n' "$source_list" |
+            sudo tee /etc/apt/apt.conf.d/99anyos >/dev/null
+          # The same script as for developers. It also fetches CoreFS.
+          bash scripts/setup_toolchain.sh --install --tests --yes
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          df -h / /mnt
       - name: Test, build and package
         run: |
           python3 tests/release_version.py
           bash scripts/ci-x86.sh
+          df -h /
+      - name: Start the built image
+        run: |
+          sudo chmod 666 /dev/kvm
+          timeout 600 python3 tests/compat/boot_image.py build/anyos-uefi.img build/ci-boot
+      - name: Keep the boot screenshot
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boot-check
+          path: anyos/build/ci-boot/*
+          if-no-files-found: ignore
+          retention-days: 10
       - name: Store tested installation media
+        if: inputs.mode != 'check'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: anyos-x86_64
@@ -79,6 +82,8 @@ jobs:
 
   release:
     needs: images
+    # A check never creates or changes a release.
+    if: inputs.mode != 'check'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

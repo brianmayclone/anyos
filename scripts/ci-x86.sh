@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run from the repository root with CoreFS checked out beside anyOS.
 set -euo pipefail
-export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-06-11}"
+. scripts/toolchain_env.sh
 version=$(python3 scripts/version.py)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 if [[ ${GITHUB_REF_TYPE:-} == tag && ${GITHUB_REF_NAME:-} != "v$version" ]]; then
@@ -45,8 +45,12 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume --lib -- --include-ignored
 cargo test --locked --target x86_64-unknown-linux-gnu -p libami --features host --lib
 # Keep public media minimal until the matching source bundle is published.
-cmake -S . -B build -G Ninja -DANYOS_ISO_LXE_BASE=OFF -DRUSTUP_EXECUTABLE=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"
+cmake -S . -B build -G Ninja -DANYOS_ISO_LXE_BASE=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"
 cmake --build build --parallel "${ANYOS_JOBS:-4}" --target iso image bios-image
+# A missing tool only makes CMake leave a part out. Releases need them all.
+for part in share/wxe/d3d9.dll share/wxe/d3d11.dll mxe/bin/mxe-host axe/SHA256SUMS; do
+    test -s "build/sysroot/System/$part" || { echo "The system lacks $part" >&2; exit 1; }
+done
 python3 tests/compat/ntfs_resize_bridge.py build/sysroot/System/libexec/ntfsresize-bridge
 font_header=$(find build/user-target -path '*/libwxecore*/out/font.h' -print -quit)
 test -s "$font_header"
