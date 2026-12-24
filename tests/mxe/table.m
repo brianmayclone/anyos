@@ -103,7 +103,9 @@ static void cards(void) {
   int made = d.made; [t scrollRowToVisible:900]; [w.contentView layoutSubtreeIfNeeded]; c = [t viewAtColumn:0 row:900 makeIfNecessary:NO]; CHECK([c.textField.stringValue isEqual:@"Card 900"]); CHECK(NSContainsRect(s.documentVisibleRect, [t rectOfRow:900]));
   c.needsDisplay = NO; [t reloadDataForRowIndexes:[NSIndexSet indexSetWithIndex:900] columnIndexes:[NSIndexSet indexSetWithIndex:0]]; [w.contentView layoutSubtreeIfNeeded]; CHECK([t viewAtColumn:0 row:900 makeIfNecessary:NO] == c && c.needsDisplay);
   CHECK([t viewAtColumn:0 row:1 makeIfNecessary:NO] == nil && d.made <= made + 12);
-  d.count = 3; [t reloadData]; [w.contentView layoutSubtreeIfNeeded]; CHECK(t.numberOfRows == 3 && s.documentVisibleRect.origin.y == 0 && [t viewAtColumn:0 row:2 makeIfNecessary:NO] != nil && t.subviews.count == 3); [w close];
+  d.count = 3; [t reloadData]; [w.contentView layoutSubtreeIfNeeded]; CHECK(t.numberOfRows == 3 && s.documentVisibleRect.origin.y == 0 && [t viewAtColumn:0 row:2 makeIfNecessary:NO] != nil && t.subviews.count == 3);
+  // Some programs take the rows out before they load again.
+  for (NSView *v in [t.subviews copy]) [v removeFromSuperview]; [t reloadData]; [w.contentView layoutSubtreeIfNeeded]; CHECK(t.subviews.count == 3); [w close];
 }
 
 // A controller for an array, and a table that only knows it.

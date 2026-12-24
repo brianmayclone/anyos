@@ -3,13 +3,13 @@
 #define KEEP(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { [field autorelease]; field = [v retain]; [self _pass:@#get]; }
 #define PLAIN(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
 
-@implementation NSCell { @public NSView *_view; id _value, _object, _formatter, _target; NSFont *_font; NSMenu *_menu; NSControlStateValue _state; NSTextAlignment _alignment; NSInteger _tag; SEL _action; NSLineBreakMode _break; BOOL _disabled, _editable, _selectable, _bordered, _bezeled, _lit, _text; }
+@implementation NSCell { @public NSView *_view; id _value, _object, _formatter, _target; NSFont *_font; NSMenu *_menu; NSControlStateValue _state; NSTextAlignment _alignment; NSInteger _tag; SEL _action; NSLineBreakMode _break; NSUInteger _size; BOOL _disabled, _editable, _selectable, _bordered, _bezeled, _lit, _text; }
 - (id)init { if ((self = [super init])) _alignment = NSTextAlignmentNatural; return self; } - (id)initTextCell:(NSString *)s { if ((self = [self init])) { _value = [s copy]; _text = YES; } return self; } - (id)initImageCell:(id)i { return [self init]; }
 - (void)dealloc { [_value release]; [_object release]; [_formatter release]; [_font release]; [_menu release]; [super dealloc]; }
-- (id)copyWithZone:(NSZone *)z { NSCell *c = [[[self class] alloc] init]; c->_value = [_value retain]; c->_object = [_object retain]; c->_formatter = [_formatter retain]; c->_font = [_font retain]; c->_menu = [_menu retain]; c->_target = _target; c->_action = _action; c->_state = _state; c->_alignment = _alignment; c->_tag = _tag; c->_disabled = _disabled; c->_editable = _editable; c->_selectable = _selectable; c->_bordered = _bordered; c->_bezeled = _bezeled; c->_break = _break; return c; }
+- (id)copyWithZone:(NSZone *)z { NSCell *c = [[[self class] alloc] init]; c->_value = [_value retain]; c->_object = [_object retain]; c->_formatter = [_formatter retain]; c->_font = [_font retain]; c->_menu = [_menu retain]; c->_target = _target; c->_action = _action; c->_state = _state; c->_alignment = _alignment; c->_tag = _tag; c->_disabled = _disabled; c->_editable = _editable; c->_selectable = _selectable; c->_bordered = _bordered; c->_bezeled = _bezeled; c->_break = _break; c->_size = _size; return c; }
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_value forKey:@"NSContents"]; [c encodeObject:_font forKey:@"NSSupport"]; }
 - (id)initWithCoder:(NSCoder *)c {
-  if (!(self = [super init])) return nil; uint32_t a = (uint32_t)[c decodeIntForKey:@"NSCellFlags"], b = (uint32_t)[c decodeIntForKey:@"NSCellFlags2"]; _state = a >> 31; _disabled = a >> 29 & 1; _editable = a >> 28 & 1; _bordered = a >> 23 & 1; _bezeled = a >> 22 & 1; _selectable = a >> 21 & 1; _alignment = (NSTextAlignment)(b >> 26 & 7);
+  if (!(self = [super init])) return nil; uint32_t a = (uint32_t)[c decodeIntForKey:@"NSCellFlags"], b = (uint32_t)[c decodeIntForKey:@"NSCellFlags2"]; _state = a >> 31; _disabled = a >> 29 & 1; _editable = a >> 28 & 1; _bordered = a >> 23 & 1; _bezeled = a >> 22 & 1; _selectable = a >> 21 & 1; _alignment = (NSTextAlignment)(b >> 26 & 7); _size = [c containsValueForKey:@"NSControlSize"] ? (NSUInteger)[c decodeIntegerForKey:@"NSControlSize"] : b >> 17 & 3;
   _value = [[c decodeObjectForKey:@"NSContents"] retain]; _font = [[c decodeObjectForKey:@"NSSupport"] retain]; if (![_font isKindOfClass:[NSFont class]]) { [_font release]; _font = nil; } _formatter = [[c decodeObjectForKey:@"NSFormatter"] retain]; _object = [[c decodeObjectForKey:@"NSRepresentedObject"] retain]; _menu = [[c decodeObjectForKey:@"NSMenu"] retain]; _tag = [c decodeIntegerForKey:@"NSTag"]; _target = [c decodeObjectForKey:@"NSTarget"]; NSString *s = [c decodeObjectForKey:@"NSAction"]; if (s) _action = NSSelectorFromString(s); return self;
 }
 // What a program changes in the cell of a control is for the control.
@@ -33,7 +33,7 @@ PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlign
 - (BOOL)usesSingleLineMode { return NO; } - (void)setUsesSingleLineMode:(BOOL)y { } - (BOOL)truncatesLastVisibleLine { return YES; } - (void)setTruncatesLastVisibleLine:(BOOL)y { }
 @end
 @implementation NSCell (Forwarding)
-- (NSInteger)backgroundStyle { return 0; } - (void)setBackgroundStyle:(NSInteger)b { } - (NSUInteger)controlSize { return 0; } - (void)setControlSize:(NSUInteger)z { }
+- (NSInteger)backgroundStyle { return 0; } - (void)setBackgroundStyle:(NSInteger)b { } - (NSUInteger)controlSize { return _size; } - (void)setControlSize:(NSUInteger)z { _size = z; [self _pass:@"controlSize"]; }
 - (id)forwardingTargetForSelector:(SEL)s { return [_view respondsToSelector:s] ? _view : [super forwardingTargetForSelector:s]; }
 @end
 @implementation NSTextFieldCell { @public NSColor *_colour, *_back; NSString *_hint; BOOL _draws; }
@@ -94,7 +94,7 @@ static char cell_key;
 - (NSCell *)cell { NSCell *c = objc_getAssociatedObject(self, &cell_key); if (!c) { c = [[[[self class] cellClass] alloc] init]; c->_value = [[self objectValue] retain]; [self setCell:c]; [c release]; } return c; }
 - (void)setCell:(NSCell *)c { [c setControlView:self]; objc_setAssociatedObject(self, &cell_key, c, OBJC_ASSOCIATION_RETAIN); }
 - (void)_adopt:(NSCell *)c { if (c->_font) [self setFont:c->_font]; [self setAlignment:c->_alignment]; if (c->_disabled) [self setEnabled:NO]; if (c->_action) [self setAction:c->_action]; if (c->_target) [self setTarget:c->_target]; if (c->_value && ![self isKindOfClass:[NSButton class]]) [self setObjectValue:c->_value]; }
-- (id)initWithCoder:(NSCoder *)c { if (!(self = [super initWithCoder:c])) return nil; if (![c containsValueForKey:@"NSTag"]) [self setTag:0]; NSCell *k = [c decodeObjectForKey:@"NSCell"]; if ([k isKindOfClass:[NSCell class]]) { [self _adopt:k]; [self setCell:k]; } if ([c containsValueForKey:@"NSEnabled"] && ![c decodeBoolForKey:@"NSEnabled"]) [self setEnabled:NO]; NSString *s = [c decodeObjectForKey:@"NSControlAction"]; if ([s isKindOfClass:[NSString class]]) { [self setAction:NSSelectorFromString(s)]; [self setTarget:[c decodeObjectForKey:@"NSControlTarget"]]; } return self; }
+- (id)initWithCoder:(NSCoder *)c { if (!(self = [super initWithCoder:c])) return nil; if (![c containsValueForKey:@"NSTag"]) [self setTag:0]; NSCell *k = [c decodeObjectForKey:@"NSCell"]; if ([k isKindOfClass:[NSCell class]]) { [self setControlSize:k->_size]; [self _adopt:k]; [self setCell:k]; } if ([c containsValueForKey:@"NSEnabled"] && ![c decodeBoolForKey:@"NSEnabled"]) [self setEnabled:NO]; NSString *s = [c decodeObjectForKey:@"NSControlAction"]; if ([s isKindOfClass:[NSString class]]) { [self setAction:NSSelectorFromString(s)]; [self setTarget:[c decodeObjectForKey:@"NSControlTarget"]]; } return self; }
 @end
 @implementation NSTextField (NSCells)
 + (Class)cellClass { return [NSTextFieldCell class]; }

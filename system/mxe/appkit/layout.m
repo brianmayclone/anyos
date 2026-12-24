@@ -23,7 +23,8 @@
 - (BOOL)_slides:(NSRect *)all { if (!_number || [self _kind] != KIND_SCROLL) return NO; NSRect d = [_document frame]; if (![self isFlipped]) d.size.height = fmax(d.size.height, _bounds.size.height); *all = d; return YES; }
 - (void)_describe { _behind = YES; [self setNeedsLayout:YES]; }
 - (void)layout { [super layout]; NSRect d; if (!_behind || ![self _slides:&d]) return; _behind = NO; control_set(self, SET_SCROLL_X, (int)lround(fmax(0, _bounds.origin.x - d.origin.x))); control_set(self, SET_SCROLL_Y, (int)lround(fmax(0, [self isFlipped] ? _bounds.origin.y - d.origin.y : NSMaxY(d) - NSMaxY(_bounds)))); }
-- (void)setBoundsOrigin:(NSPoint)p { if (NSEqualPoints(p, _bounds.origin)) return; [super setBoundsOrigin:p]; if (!_told) { _behind = YES; [self setNeedsLayout:YES]; } [_document _scrolled]; }
+// The origin of a table in a file leaves room for its header, which the grid of the desktop has inside.
+- (void)setBoundsOrigin:(NSPoint)p { if ([_document _scrollsItself]) p = NSZeroPoint; if (NSEqualPoints(p, _bounds.origin)) return; [super setBoundsOrigin:p]; if (!_told) { _behind = YES; [self setNeedsLayout:YES]; } [_document _scrolled]; }
 - (void)_used:(const Event *)e text:(NSString *)t { NSRect d; if (e->v[0] != ACTION_CHANGE || ![self _slides:&d]) return; _told = YES; [self setBoundsOrigin:NSMakePoint(d.origin.x + e->v[3], [self isFlipped] ? d.origin.y + e->v[4] : NSMaxY(d) - e->v[4] - _bounds.size.height)]; _told = NO; }
 // A table or text scrolls by itself, so it is as large as the part that is visible.
 - (void)_fit { if ([_document _scrollsItself]) [_document setFrame:NSMakeRect(0, 0, _frame.size.width, _frame.size.height)]; } - (void)setFrameSize:(NSSize)s { [super setFrameSize:s]; [self _fit]; [_document _scrolled]; }
