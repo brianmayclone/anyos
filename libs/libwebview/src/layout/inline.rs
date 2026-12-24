@@ -1115,6 +1115,9 @@ fn anchor_positioned(
 /// Vertical padding and borders do not change the line (CSS 2.1, 10.6.1).
 fn insert_inline_boxes(line: &mut LayoutBox, origin: &[usize], boxes: &[InlineBox], styles: &[ComputedStyle]) {
     let mut made: Vec<LayoutBox> = Vec::new();
+    // Elements painted as a layer take their content along, or their own
+    // background would cover it.
+    let mut layers: Vec<(core::ops::Range<usize>, i32, bool)> = Vec::new();
     for inline_box in boxes {
         let style = &styles[inline_box.node_id];
         if !paints_inline_box(style) {
@@ -1131,7 +1134,22 @@ fn insert_inline_boxes(line: &mut LayoutBox, origin: &[usize], boxes: &[InlineBo
         }
         bx.text_shadows.clear();
         bx.inline_role = super::InlineRole::Part;
+        if style.position != Position::Static {
+            (bx.z_index, bx.z_index_auto) = (style.z_index, style.z_index_auto);
+        }
+        if bx.is_layer() {
+            layers.push((inline_box.start..inline_box.end, bx.z_index, bx.z_index_auto));
+        } else if let Some((_, z_index, auto)) = layers.iter().rev().find(|(range, ..)| range.contains(&inline_box.start)) {
+            (bx.is_positioned, bx.z_index, bx.z_index_auto) = (true, *z_index, *auto);
+        }
         made.push(bx);
+    }
+    if !layers.is_empty() {
+        for (child, index) in line.children.iter_mut().zip(origin).filter(|(child, _)| !child.is_layer()) {
+            if let Some((_, z_index, auto)) = layers.iter().rev().find(|(range, ..)| range.contains(index)) {
+                (child.is_positioned, child.z_index, child.z_index_auto) = (true, *z_index, *auto);
+            }
+        }
     }
     if !made.is_empty() {
         line.children.splice(0..0, made);

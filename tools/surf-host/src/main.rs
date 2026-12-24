@@ -5519,7 +5519,7 @@ fn decode_svg_at_size(
     let size = tree.size();
     let fallback_w = size.width() as u32;
     let fallback_h = size.height() as u32;
-    let (w, h) = target.or_else(|| svg_intrinsic_raster_size(data)).unwrap_or((fallback_w, fallback_h));
+    let (w, h) = target.or_else(|| libwebview::inline_svg::natural_size(data)).unwrap_or((fallback_w, fallback_h));
     if w == 0 || h == 0 {
         return None;
     }
@@ -5558,7 +5558,7 @@ fn decode_svg_at_size(
 }
 
 fn decode_svg_libsvg(data: &[u8], target: Option<(u32, u32)>) -> Option<(Vec<u32>, u32, u32)> {
-    let (w, h) = target.or_else(|| svg_intrinsic_raster_size(data))
+    let (w, h) = target.or_else(|| libwebview::inline_svg::natural_size(data))
         .or_else(|| {
             let mut out_w = 0.0f32;
             let mut out_h = 0.0f32;
@@ -5736,64 +5736,6 @@ fn parse_svg_root_background(data: &[u8]) -> Option<u32> {
     let svg_tag = &after[..tag_end];
     let style_attr = extract_attr_value(svg_tag, "style")?;
     parse_background_style(style_attr)
-}
-
-fn svg_intrinsic_raster_size(data: &[u8]) -> Option<(u32, u32)> {
-    let text = std::str::from_utf8(data).ok()?;
-    let svg_start = text.find("<svg")?;
-    let after = &text[svg_start..];
-    let tag_end = after.find('>')?;
-    let svg_tag = &after[..tag_end];
-
-    let width = extract_attr_value(svg_tag, "width").and_then(parse_svg_length_px);
-    let height = extract_attr_value(svg_tag, "height").and_then(parse_svg_length_px);
-    let viewbox = extract_attr_value(svg_tag, "viewBox")
-        .or_else(|| extract_attr_value(svg_tag, "viewbox"))
-        .and_then(parse_viewbox_size);
-    let ratio = viewbox.map(|(w, h)| w as f32 / h as f32);
-
-    let (w, h) = match (width, height, viewbox, ratio) {
-        (Some(w), Some(h), _, _) => (w, h),
-        (Some(w), None, _, Some(r)) if r > 0.0 => (w, ((w as f32) / r).round() as u32),
-        (None, Some(h), _, Some(r)) if r > 0.0 => (((h as f32) * r).round() as u32, h),
-        (Some(w), None, _, None) => (w, 150),
-        (None, Some(h), _, None) => (300, h),
-        (None, None, Some((vw, vh)), _) => (vw, vh),
-        _ => return None,
-    };
-
-    Some((w.clamp(1, 4096), h.clamp(1, 4096)))
-}
-
-fn parse_svg_length_px(value: &str) -> Option<u32> {
-    let value = value.trim();
-    if value.is_empty() || value.ends_with('%') {
-        return None;
-    }
-    let value = value.strip_suffix("px").unwrap_or(value).trim();
-    let int_part = value.split('.').next()?.trim();
-    let parsed = int_part.parse::<u32>().ok()?;
-    (parsed > 0).then_some(parsed)
-}
-
-fn parse_viewbox_size(value: &str) -> Option<(u32, u32)> {
-    let mut nums = [0f32; 4];
-    let mut count = 0usize;
-    for part in value
-        .split(|c: char| c.is_ascii_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-    {
-        if count >= 4 {
-            break;
-        }
-        nums[count] = part.parse::<f32>().ok()?;
-        count += 1;
-    }
-    if count == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
-        Some((nums[2].round() as u32, nums[3].round() as u32))
-    } else {
-        None
-    }
 }
 
 fn extract_attr_value<'a>(tag_text: &'a str, name: &str) -> Option<&'a str> {

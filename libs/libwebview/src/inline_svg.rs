@@ -254,6 +254,53 @@ impl PaintKey {
     }
 }
 
+/// Size in pixels that an SVG file asks for by its attributes or its view box.
+pub fn natural_size(data: &[u8]) -> Option<(u32, u32)> {
+    let text = core::str::from_utf8(data).ok()?;
+    let mut from = 0;
+    let mut at = loop {
+        let at = from + text[from..].find("<svg")? + "<svg".len();
+        // Not a longer name that starts the same way.
+        if text.as_bytes().get(at).is_some_and(|b| b.is_ascii_whitespace() || *b == b'>') {
+            break at;
+        }
+        from = at;
+    };
+    let (attrs, _) = crate::html::parse_attrs(data, &mut at);
+    let value = |name: &str| attrs.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.trim());
+    let length = |name| {
+        let text = value(name)?;
+        let unit = text.find(|c: char| c.is_ascii_alphabetic() && !matches!(c, 'e' | 'E') || c == '%').unwrap_or(text.len());
+        let (number, unit) = text.split_at(text[..unit].strip_suffix("e").map_or(unit, str::len));
+        let pixels = match unit.trim() {
+            "" | "px" => 1.0,
+            "pt" => 96.0 / 72.0,
+            "pc" | "em" | "rem" => 16.0,
+            "ex" => 8.0,
+            "mm" => 96.0 / 25.4,
+            "cm" => 96.0 / 2.54,
+            "in" => 96.0,
+            _ => return None,
+        };
+        let length = number.trim().parse::<f32>().ok()? * pixels;
+        (length > 0.0).then_some(length)
+    };
+    let view_box = value("viewBox").and_then(|text| {
+        let mut numbers = text.split(|c: char| c.is_ascii_whitespace() || c == ',').filter(|part| !part.is_empty()).skip(2);
+        let mut next = || numbers.next()?.parse::<f32>().ok().filter(|&size| size > 0.0);
+        Some((next()?, next()?))
+    });
+    let ratio = view_box.map(|(w, h)| w / h);
+    let (w, h) = match (length("width"), length("height"), ratio) {
+        (Some(w), Some(h), _) => (w, h),
+        (Some(w), None, ratio) => (w, ratio.map_or(150.0, |ratio| w / ratio)),
+        (None, Some(h), ratio) => (ratio.map_or(300.0, |ratio| h * ratio), h),
+        (None, None, _) => view_box?,
+    };
+    let whole = |size: f32| ((size + 0.5) as u32).clamp(1, 4096);
+    Some((whole(w), whole(h)))
+}
+
 /// Add matched solid paints to the original XML without round-tripping path
 /// data, mixed-case attribute names or entity references through HTML.
 pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
@@ -832,6 +879,20 @@ mod tests {
             apply_svg_paints(&view, id, svg.into()),
             r##"<svg viewBox="0 0 1 1"><path fill="#ffffff"/><path fill="#123456"/><path class="b" stroke='#ffffff'/></svg>"##
         );
+    }
+
+    #[test]
+    fn files_tell_their_size_in_any_unit() {
+        for (tag, size) in [
+            ("<?xml version='1.0'?><svg stroke-width='3' width='540mm' height=\"406.39999mm\" viewBox='0 0 5 5'>", Some((2041, 1536))),
+            ("<svg width='10' viewBox='0 0 20 40'/>", Some((10, 20))),
+            ("<svg viewBox='0,0,24.2,12'>", Some((24, 12))),
+            ("<svg width='100%' height='1em'>", Some((300, 16))),
+            ("<svg height='2in' width='72pt'>", Some((96, 192))),
+            ("<svg>", None),
+        ] {
+            assert_eq!(super::natural_size(tag.as_bytes()), size, "{tag}");
+        }
     }
 
     #[test]

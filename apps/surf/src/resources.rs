@@ -2111,7 +2111,7 @@ pub(crate) fn decode_svg_no_relayout(data: &[u8], src: &str, tab_idx: usize) {
 }
 
 fn decode_svg_at_size(data: &[u8], src: &str, tab_idx: usize, target: Option<(u32, u32)>) -> Option<(Vec<u32>, u32, u32)> {
-    let intrinsic = target.or_else(|| svg_intrinsic_raster_size(data));
+    let intrinsic = target.or_else(|| libwebview::inline_svg::natural_size(data));
     let probed = if intrinsic.is_none() {
         libsvg_client::probe(data)
     } else {
@@ -2224,64 +2224,6 @@ fn parse_svg_root_background(data: &[u8]) -> Option<u32> {
     let svg_tag = &after[..tag_end];
     let style_attr = extract_attr_value(svg_tag, "style")?;
     parse_background_style(style_attr)
-}
-
-fn svg_intrinsic_raster_size(data: &[u8]) -> Option<(u32, u32)> {
-    let text = core::str::from_utf8(data).ok()?;
-    let svg_start = text.find("<svg")?;
-    let after = &text[svg_start..];
-    let tag_end = after.find('>')?;
-    let svg_tag = &after[..tag_end];
-
-    let width = extract_attr_value(svg_tag, "width").and_then(parse_svg_length_px);
-    let height = extract_attr_value(svg_tag, "height").and_then(parse_svg_length_px);
-    let viewbox = extract_attr_value(svg_tag, "viewBox")
-        .or_else(|| extract_attr_value(svg_tag, "viewbox"))
-        .and_then(parse_viewbox_size);
-    let ratio = viewbox.map(|(w, h)| w as f32 / h as f32);
-
-    let (w, h) = match (width, height, viewbox, ratio) {
-        (Some(w), Some(h), _, _) => (w, h),
-        (Some(w), None, _, Some(r)) if r > 0.0 => (w, (((w as f32) / r) + 0.5) as u32),
-        (None, Some(h), _, Some(r)) if r > 0.0 => ((((h as f32) * r) + 0.5) as u32, h),
-        (Some(w), None, _, None) => (w, 150),
-        (None, Some(h), _, None) => (300, h),
-        (None, None, Some((vw, vh)), _) => (vw, vh),
-        _ => return None,
-    };
-
-    Some((w.clamp(1, 4096), h.clamp(1, 4096)))
-}
-
-fn parse_svg_length_px(value: &str) -> Option<u32> {
-    let value = value.trim();
-    if value.is_empty() || value.ends_with('%') {
-        return None;
-    }
-    let value = value.strip_suffix("px").unwrap_or(value).trim();
-    let int_part = value.split('.').next()?.trim();
-    let parsed = int_part.parse::<u32>().ok()?;
-    (parsed > 0).then_some(parsed)
-}
-
-fn parse_viewbox_size(value: &str) -> Option<(u32, u32)> {
-    let mut nums = [0f32; 4];
-    let mut count = 0usize;
-    for part in value
-        .split(|c: char| c.is_ascii_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-    {
-        if count >= 4 {
-            break;
-        }
-        nums[count] = part.parse::<f32>().ok()?;
-        count += 1;
-    }
-    if count == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
-        Some(((nums[2] + 0.5) as u32, (nums[3] + 0.5) as u32))
-    } else {
-        None
-    }
 }
 
 fn extract_attr_value<'a>(tag_text: &'a str, name: &str) -> Option<&'a str> {
@@ -2462,7 +2404,7 @@ pub(crate) fn decode_raster_to_image(
 pub(crate) fn decode_svg_to_image(data: &[u8]) -> Result<DecodedRasterImage, ()> {
     let (data, ratio_only) = libwebview::svg_document::natural_document(data);
     let data = &*data;
-    let intrinsic = svg_intrinsic_raster_size(data);
+    let intrinsic = libwebview::inline_svg::natural_size(data);
     let probed = if intrinsic.is_none() {
         libsvg_client::probe(data)
     } else {

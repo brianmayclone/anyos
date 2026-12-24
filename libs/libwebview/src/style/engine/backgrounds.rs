@@ -118,7 +118,7 @@ fn parse_background_image_val(s: &str, font_size: i32) -> Option<BackgroundImage
     if lower.starts_with("image-set(") || lower.starts_with("-webkit-image-set(") {
         return css_image_set(trimmed).map(BackgroundImageVal::Url);
     }
-    if lower.contains("-gradient(") && lower.as_bytes()[0] != b'-' {
+    if lower.contains("-gradient(") && (!lower.starts_with('-') || lower.starts_with("-webkit-")) {
         return Gradient::parse(&lower, font_size).map(|gradient| BackgroundImageVal::Gradient(Arc::new(gradient)));
     }
     None
@@ -512,6 +512,8 @@ mod declaration_tests {
     #[test]
     fn invalid_gradient_angle_is_rejected() {
         assert!(parse_background_image_val("linear-gradient(90degree, red, red)", 16).is_none());
+        assert!(parse_background_image_val("-webkit-linear-gradient(#e6e6e6 10%, #d9d9d9 90%)", 16).is_some());
+        assert!(parse_background_image_val("-moz-linear-gradient(#e6e6e6 10%, #d9d9d9 90%)", 16).is_none());
         assert!(parse_background_image_val("linear-gradient(100gradian, red, red)", 16).is_none());
         assert!(parse_background_image_val("linear-gradient(1.57radian, red, red)", 16).is_none());
         assert!(parse_background_image_val("linear-gradient(0.25turns, red, red)", 16).is_none());
