@@ -179,6 +179,7 @@ fn system(dll: &str) -> bool {
             | "winspool.drv"
             | "dwrite.dll"
             | "dwmapi.dll"
+            | "msctf.dll"
             | "uxtheme.dll"
             | "windowscodecs.dll"
             | "rasapi32.dll"

@@ -696,6 +696,8 @@ u32 wxe_sound_factory(const void *id, const void *iid, void **out);
 #endif
 int wxe_netlist_class(const void *id);
 uint32_t wxe_netlist_factory(const void *iid, void **out);
+int wxe_text_services_class(const void *id);
+uint32_t wxe_text_services_factory(const void *iid, void **out);
 int wxe_wbem_class(const void *id);
 int wxe_ribbon_class(const void *id);
 uint32_t wxe_ribbon_factory(const void *iid, void **out);
@@ -840,6 +842,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return kf_make(kf_factory_vt, NULL, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_netlist_class(id))
         return wxe_netlist_factory(iid, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_text_services_class(id))
+        return wxe_text_services_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &acc_props))
         return wxe_acc_factory(iid->bytes, out);
     if (!match && hr == (u32)CLASS_NOT_REG && (context & INPROC_SERVER) && !(context & ~0x17u)) {

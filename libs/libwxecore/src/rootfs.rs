@@ -69,6 +69,7 @@ dwrite.dll
 usp10.dll
 windowscodecs.dll
 dwmapi.dll
+msctf.dll
 gdiplus.dll
 uxtheme.dll
 imm32.dll
@@ -1099,6 +1100,8 @@ usp10.dll!ScriptPlaceOpenType=forward:wxegdi.dll!ScriptPlaceOpenType
 usp10.dll!ScriptItemize=forward:wxegdi.dll!ScriptItemize
 dwrite.dll!DWriteCreateFactory=forward:wxegdi.dll!DWriteCreateFactory
 dwmapi.dll!DwmSetWindowAttribute=win32:unsupported
+msctf.dll!TF_CreateThreadMgr=forward:wxegdi.dll!TF_CreateThreadMgr
+msctf.dll!TF_GetThreadMgr=forward:wxegdi.dll!TF_GetThreadMgr
 dwmapi.dll!DwmIsCompositionEnabled=forward:wxegdi.dll!DwmIsCompositionEnabled
 dwmapi.dll!DwmFlush=forward:wxegdi.dll!DwmFlush
 dwmapi.dll!DwmGetCompositionTimingInfo=forward:wxegdi.dll!DwmGetCompositionTimingInfo
@@ -5674,6 +5677,7 @@ const BASE_DLLS: &[&str] = &[
     "usp10.dll",
     "windowscodecs.dll",
     "dwmapi.dll",
+    "msctf.dll",
     "gdiplus.dll",
     "uxtheme.dll",
     "imm32.dll",
