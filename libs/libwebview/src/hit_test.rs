@@ -7,6 +7,7 @@ use crate::layout::{LayerPlace, LayoutBox, CONTEXT_BOX, PLAIN_CONTENT};
 use crate::renderer;
 
 pub(crate) struct Hit {
+    /// An element, or the text of an inline element.
     pub node: usize,
     fixed: Option<usize>,
     /// Boxes with clipped overflow around the hit, from the inside out.
@@ -125,7 +126,7 @@ impl Search {
         let scroller = bx.node_id.filter(|_| bx.overflow_hidden);
         self.scrollers.extend(scroller);
         if inside && !clipped.flow && !bx.pointer_events_none && !bx.visibility_hidden {
-            if let Some(node) = bx.node_id {
+            if let Some(node) = bx.node_id.or(bx.text_node) {
                 let scrollers = self.scrollers.iter().rev().copied().collect();
                 self.offer(self.place, Hit { node, fixed: around.fixed, scrollers });
             }

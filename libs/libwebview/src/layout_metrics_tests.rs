@@ -3351,3 +3351,45 @@ fn clicks_reach_the_check_box_and_the_button_of_a_form_with_focus() {
         assert!((0..60).any(|y| view.hit_test_submit_viewport(20, y, 0).is_some()), "{submit}");
     }
 }
+
+#[test]
+fn a_click_on_a_label_reaches_its_check_box_or_radio_button() {
+    let mut view = WebView::new_headless(878, 540);
+    view.set_html(r#"<!DOCTYPE html><style>body{font:16px sans-serif;margin:20px}p{margin:0 0 14px;height:24px}</style>
+<form><p><input type=checkbox id=a> <label for=a>Beschriftung mit for</label>
+<p><label><input type=checkbox id=b> Beschriftung umschliesst</label>
+<p><label><input type=checkbox id=c> Ich stimme <a href="/x">zu</a> <span>und mehr</span></label>
+<p><input type=radio name=r id=d> <label for=d>Eins</label>
+<p><label><input type=radio name=r id=e> Zwei</label></form>"#);
+    for _ in 0..5 { view.tick(100); view.render_viewport_at(0); }
+    let id = |view: &WebView, id: &str| {
+        let dom = view.dom().unwrap();
+        (0..dom.nodes.len()).find(|&node| dom.attr(node, "id") == Some(id)).unwrap()
+    };
+    let mut click = |x: i32, row: i32| {
+        let y = 32 + 38 * row;
+        view.mouse_button_click_target(x, y, 0, true);
+        let target = view.mouse_button_click_target(x, y, 0, false);
+        if let Some(target) = target { view.dispatch_click(Some(target), x, y, 0); }
+        ["a", "b", "c", "d", "e"].iter().filter(|name| view.dom().unwrap().attr(id(&view, name), "checked").is_some())
+            .copied().collect::<String>()
+    };
+    assert_eq!([click(100, 0), click(100, 1), click(100, 2), click(60, 3), click(60, 4), click(100, 0)],
+        ["a", "ab", "abc", "abcd", "abce", "bce"]);
+}
+
+#[test]
+fn text_belongs_to_its_inline_element_under_the_pointer() {
+    let mut view = WebView::new_headless(878, 540);
+    view.set_html(r#"<!DOCTYPE html><style>body{font:16px sans-serif;margin:20px}p{margin:0 0 14px;height:24px}</style>
+<p>Ein <a href="/x">langer Verweis im Text</a> endet hier.
+<p>Ein <a href="/y">langer <b>fetter Verweis</b></a>
+<p><span style="pointer-events:none">Durchsichtig</span>
+<p><span style="visibility:hidden">Unsichtbar</span>"#);
+    for _ in 0..5 { view.tick(100); view.render_viewport_at(0); }
+    let tag = |x, row| view.hit_test_node_viewport(x, 32 + 38 * row, 0).and_then(|id| view.dom().unwrap().tag(id)).unwrap();
+    use crate::dom::Tag;
+    assert!([tag(100, 0), tag(30, 0), tag(150, 1), tag(50, 2), tag(50, 3)] == [Tag::A, Tag::P, Tag::B, Tag::P, Tag::P]);
+    assert_eq!(view.hit_test_link_viewport(100, 32, 0), Some("/x"));
+    assert_eq!(view.hit_test_link_viewport(150, 70, 0), Some("/y"));
+}

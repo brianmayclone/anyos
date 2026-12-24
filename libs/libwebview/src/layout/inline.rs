@@ -1542,6 +1542,8 @@ fn collect_inline_fragments(
                 .max(0);
             for frag in &mut out[start_idx..] {
                 frag.layout_box.text_node = Some(node_id);
+                frag.layout_box.pointer_events_none = style.visibility != Visibility::Visible
+                    || matches!(style.pointer_events, crate::style::PointerEventsVal::None);
                 if let Some(text) = frag.layout_box.text.as_deref().filter(|_| style.letter_spacing != 0) {
                     let extent = super::letter_spacing_extent(style.letter_spacing, text);
                     frag.layout_box.letter_spacing = style.letter_spacing;

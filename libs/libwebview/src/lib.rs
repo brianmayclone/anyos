@@ -4224,7 +4224,9 @@ impl WebView {
 
     fn hit_test_node_document(&self, doc_x: i32, doc_y: i32) -> Option<usize> {
         let root = self.layout_root.as_ref()?;
-        hit_test::hit_test(root, doc_x, doc_y).map(|hit| hit.node)
+        let hit = hit_test::hit_test(root, doc_x, doc_y).map(|hit| hit.node);
+        // A script worker can own the document, then no text can be resolved.
+        if self.dom_val.is_some() { self.mouse_target(hit) } else { hit }
     }
 
     /// Read the text content of a form control by its control_id.
@@ -4593,7 +4595,7 @@ impl WebView {
         let Some(hit_test::Hit { node: hit, scrollers, .. }) = hit_test::hit_test(root, x, y) else {
             return false;
         };
-        if self.dom_val.is_some() && self.dispatch_frame_scroll(hit, x, y, pixels) {
+        if self.mouse_target(Some(hit)).is_some_and(|hit| self.dispatch_frame_scroll(hit, x, y, pixels)) {
             return true;
         }
         let Some(root) = self.layout_root.as_ref() else { return false };
