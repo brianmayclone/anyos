@@ -593,7 +593,7 @@ user, which could connect to the private display of another one. A secret
 and its attributes together take at most 16 KiB. Sessions on the bus are
 plain; prompts and further collections do not exist.
 
-`XDG_CURRENT_DESKTOP` is `anyOS:GNOME` for graphical user launches unless
+`XDG_CURRENT_DESKTOP` is `anyOS:XFCE` for graphical user launches unless
 the caller sets it. Chromium and Electron only use the Secret Service on a
 desktop that they know.
 

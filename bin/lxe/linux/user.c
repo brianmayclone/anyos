@@ -149,8 +149,9 @@ __attribute__((noreturn)) void launch(long *stack) {
         child_env[used++] = "QT_QPA_PLATFORMTHEME=gnome";
     // Chromium and Electron only keep secrets in the keyring of a desktop
     // that they know. The first name is ours, the second one has the same
-    // services: org.freedesktop.secrets and GTK's settings.
-    if (graphical && !desktop) child_env[used++] = "XDG_CURRENT_DESKTOP=anyOS:GNOME";
+    // services: org.freedesktop.secrets and icons in the menu bar. With
+    // GNOME, which has none, some programs do not show theirs.
+    if (graphical && !desktop) child_env[used++] = "XDG_CURRENT_DESKTOP=anyOS:XFCE";
     child_env[used++] = home;
     child_env[used++] = user;
     child_env[used++] = login;
