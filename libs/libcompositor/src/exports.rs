@@ -32,7 +32,6 @@ const CMD_SET_MODAL_OWNER: u32 = 0x1024;
 const CMD_SET_FULLSCREEN_CAP: u32 = 0x1030;
 const CMD_REQUEST_FULLSCREEN: u32 = 0x1031;
 const CMD_EXIT_FULLSCREEN: u32 = 0x1032;
-const CMD_SET_MENUBAR_VISIBLE: u32 = 0x1036;
 const RESP_WINDOW_CREATED: u32 = 0x2001;
 const CREATE_WINDOW_TIMEOUT_MS: u32 = 30_000;
 const RESP_VRAM_WINDOW_CREATED: u32 = 0x2004;
@@ -320,8 +319,9 @@ pub struct LibcompositorExports {
     /// Exit fullscreen mode for a window.
     pub exit_fullscreen: extern "C" fn(channel_id: u32, window_id: u32),
 
-    /// Show or hide the global menubar.
-    pub set_menubar_visible: extern "C" fn(channel_id: u32, visible: u32),
+    /// Unused, keeps the position of the entries below. Only the compositor
+    /// decides when its menu bar is visible.
+    pub reserved_menubar: extern "C" fn(channel_id: u32, visible: u32),
 
     /// Return the compositor's acknowledgement, including tray-capacity errors.
     pub try_add_status_icon: extern "C" fn(channel_id: u32, icon_id: u32, pixels: *const u32) -> u32,
@@ -376,7 +376,7 @@ pub static LIBCOMPOSITOR_EXPORTS: LibcompositorExports = LibcompositorExports {
     set_fullscreen_capable: export_set_fullscreen_capable,
     request_fullscreen: export_request_fullscreen,
     exit_fullscreen: export_exit_fullscreen,
-    set_menubar_visible: export_set_menubar_visible,
+    reserved_menubar: export_reserved_menubar,
     try_add_status_icon: export_try_add_status_icon,
     set_clipboard_html: export_set_clipboard_html,
     get_clipboard_html: export_get_clipboard_html,
@@ -1188,8 +1188,4 @@ extern "C" fn export_exit_fullscreen(channel_id: u32, window_id: u32) {
     syscall::evt_chan_emit(channel_id, &cmd);
 }
 
-extern "C" fn export_set_menubar_visible(channel_id: u32, visible: u32) {
-    let tid = syscall::get_tid();
-    let cmd: [u32; 5] = [CMD_SET_MENUBAR_VISIBLE, visible.min(1), tid, 0, 0];
-    syscall::evt_chan_emit(channel_id, &cmd);
-}
+extern "C" fn export_reserved_menubar(_: u32, _: u32) {}

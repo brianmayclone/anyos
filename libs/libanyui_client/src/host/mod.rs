@@ -1245,7 +1245,6 @@ pub fn clipboard_set_html(_html: &str) {}
 pub fn clipboard_get_html() -> Option<alloc::string::String> {
     None
 }
-pub fn set_menubar_visible(_visible: bool) {}
 
 pub fn get_key_info() -> KeyEvent {
     KeyEvent {

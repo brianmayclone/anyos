@@ -448,10 +448,6 @@ impl Desktop {
                 }
                 None
             }
-            proto::CMD_SET_MENUBAR_VISIBLE => {
-                self.set_menubar_visible(cmd[1] != 0);
-                None
-            }
             proto::CMD_REGISTER_SUB => {
                 let app_tid = cmd[1];
                 let sub_id = cmd[2];
