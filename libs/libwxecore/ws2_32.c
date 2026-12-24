@@ -668,6 +668,16 @@ int API inet_pton(int family, const char *text, uint8_t *out) {
     return 1;
 }
 
+int API InetPtonW(int family, const Unit *text, uint8_t *out) {
+    char narrow[46];
+    if (!text) return inet_pton(family, NULL, out);
+    for (unsigned i = 0; i < 46; ++i) {
+        narrow[i] = text[i] > 127 ? '?' : (char)text[i];
+        if (!text[i]) return inet_pton(family, narrow, out);
+    }
+    return inet_pton(family, "?", out); // longer than any address
+}
+
 const char *API inet_ntop(int family, const uint8_t *addr, char *out, size_t cap) {
     Unit text[46];
     if (!InetNtopW(family, addr, out ? text : NULL, cap))

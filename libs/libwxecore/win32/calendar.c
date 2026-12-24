@@ -204,6 +204,8 @@ __declspec(dllexport) int64_t _mktime64(CrtTime *t) {
     *_errno() = 22;
     return -1;
 }
+// The zone above is UTC, so both directions agree.
+__declspec(dllexport) int64_t _mkgmtime64(CrtTime *t) { return _mktime64(t); }
 #endif
 
 __declspec(dllexport) int _localtime64_s(CrtTime *out, const int64_t *seconds) {

@@ -422,6 +422,18 @@ CRT int _wputenv_s(const u16 *name, const u16 *value) {
     if (SetEnvironmentVariableW(name, *value ? value : 0) || (!*value && GetLastError() == 203)) return 0;
     return crt_errno = 22;
 }
+CRT int _putenv_s(const char *name, const char *value) {
+    if (!name || !value) return crt_errno = 22;
+    int n = MultiByteToWideChar(0, 0, name, -1, 0, 0), v = MultiByteToWideChar(0, 0, value, -1, 0, 0);
+    if (n <= 0 || v <= 0) return crt_errno = 22;
+    u16 *wide = malloc(((size_t)n + (size_t)v) * sizeof(u16));
+    if (!wide) return crt_errno = 12;
+    int error = 22;
+    if (MultiByteToWideChar(0, 0, name, -1, wide, n) && MultiByteToWideChar(0, 0, value, -1, wide + n, v))
+        error = _wputenv_s(wide, wide + n);
+    free(wide);
+    return error ? crt_errno = error : 0;
+}
 CRT int _wputenv(const u16 *text) {
     if (!text) return failed(22);
     u32 at = 0;
@@ -580,3 +592,7 @@ CRT int _wsystem(const u16 *command) {
     const u16 *args[] = {L"cmd.exe", L"/c", command, 0};
     return (int)_wspawnve(0, shell, args, 0);
 }
+
+CRT long labs(long value) { return value < 0 ? (long)(0ul - (unsigned long)value) : value; }
+CRT unsigned long _byteswap_ulong(unsigned long value) { return __builtin_bswap32(value); }
+CRT uint64_t _byteswap_uint64(uint64_t value) { return __builtin_bswap64(value); }

@@ -116,6 +116,11 @@ __declspec(dllexport) int RoOriginateErrorW(u32 code, u32 max, const u16 *text) 
 __declspec(dllexport) int RoOriginateError(u32 code, const String *message) {
     return RoOriginateErrorW(code, length(message), data(message));
 }
+// The exception of the language itself is not kept, its error is.
+__declspec(dllexport) int RoOriginateLanguageException(u32 code, const String *message, void *exception) {
+    (void)exception;
+    return RoOriginateError(code, message);
+}
 __declspec(dllexport) int RoTransformError(u32 old, u32 code, const String *message) {
     if (old == code || !((old | code) >> 31)) return 0;
     return code >> 31 ? RoOriginateError(code, message) : !SetRestrictedErrorInfo(NULL);
