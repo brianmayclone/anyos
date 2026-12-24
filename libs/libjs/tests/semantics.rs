@@ -467,3 +467,16 @@ fn in_inside_brackets_of_a_for_loop_is_an_operator() {
         check(&format!("{setup}{code}"), expected);
     }
 }
+
+#[test]
+fn a_class_in_a_block_of_a_script_belongs_to_the_block() {
+    for (code, expected) in [
+        ("var r;{class A{static s=1;m(){return A}}r=A.s+(new A().m()===A)}r+typeof A", "2undefined"),
+        ("var r=[];for(var i=0;i<2;i++){class A{}r.push(A)}''+(r[0]!==r[1])", "true"),
+        ("var r;if(1){class A{}r=typeof A}else{class A{}}r", "function"),
+        ("class A{static v=1}{class A{static v=2}}A.v", "1"),
+        ("var r;try{class A{static v=3}r=()=>A.v}finally{}r()", "3"),
+    ] {
+        check(code, expected);
+    }
+}

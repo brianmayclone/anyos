@@ -1667,7 +1667,7 @@ impl Compiler {
             } => {
                 self.pending_source = source.clone();
                 self.compile_class(Some(name), super_class.as_deref(), body, true);
-                if self.is_global_scope() && self.top_level_bindings_global {
+                if self.is_global_scope() && self.top_level_bindings_global && self.scope().scope_depth == 0 {
                     let ci = self.add_const(Constant::String(name.clone().into()));
                     self.emit(Op::StoreGlobal(ci));
                     self.emit(Op::Pop);
