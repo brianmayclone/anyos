@@ -153,17 +153,33 @@ impl Change {
         self.old.overlaps(key) || self.new.as_ref().is_some_and(|new| new.overlaps(key))
     }
 
+    /// Changes of the same names take turns, as with the directory locks of
+    /// Linux: replacing a file must not fail because another program replaces
+    /// it too. A caller holds one change at most and never waits with it, so
+    /// two of them cannot wait for each other. The limit is for a change whose
+    /// thread was ended and never comes back.
     fn reserve(old: Key<'static>, new: Option<Key<'static>>) -> Result<Arc<Self>, i32> {
+        use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
+        const MOST_SECONDS: u64 = 30;
         let change = Arc::new(Self { old, new });
-        let mut table = CHANGES.lock();
-        table.retain(|c| c.strong_count() != 0);
-        if table.iter().filter_map(Weak::upgrade).any(|c| {
-            c.touches(&change.old) || change.new.as_ref().is_some_and(|p| c.touches(p))
-        }) {
-            return Err(EBUSY);
+        let start = timer_current_ticks();
+        loop {
+            {
+                let mut table = CHANGES.lock();
+                table.retain(|c| c.strong_count() != 0);
+                if !table.iter().filter_map(Weak::upgrade).any(|c| {
+                    c.touches(&change.old) || change.new.as_ref().is_some_and(|p| c.touches(p))
+                }) {
+                    table.push(Arc::downgrade(&change));
+                    return Ok(change);
+                }
+            }
+            let now = timer_current_ticks();
+            if now.wrapping_sub(start) as u64 >= MOST_SECONDS * timer_frequency_hz() as u64 {
+                return Err(EBUSY);
+            }
+            scheduler::sleep_until(now.wrapping_add(1));
         }
-        table.push(Arc::downgrade(&change));
-        Ok(change)
     }
 
     pub(super) fn commit(&self) {
