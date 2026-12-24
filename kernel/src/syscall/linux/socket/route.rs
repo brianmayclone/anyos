@@ -379,7 +379,9 @@ fn audit_user(id: u32, key: u64, kind: u16, flags: u16, buf: &[u8]) -> u64 {
     if !matches!(kind, 1005 | 1100..=1199 | 2100..=2999) || !matches!(flags, 0 | 1 | 5) {
         return linux_err(EOPNOTSUPP);
     }
-    let text = data.strip_suffix(&[0]).unwrap_or(data);
+    // libaudit pads the terminated text to a multiple of four bytes.
+    let end = data.iter().rposition(|&c| c != 0).map_or(0, |last| last + 1);
+    let text = &data[..end];
     if text.is_empty() || text.len() > 512 || !text.iter().all(|c| (32..=126).contains(c)) {
         return linux_err(EINVAL);
     }

@@ -3121,6 +3121,11 @@ static int container_capabilities(void) {
                .nlmsg_flags = NLM_F_REQUEST }, .msg = "abc"
     };
     CHECK(sendto(audit, &record, sizeof record, 0, (void *)&kernel, sizeof kernel) == sizeof record);
+    // libaudit pads the text to four bytes: "ab" and "a" end with more zeros.
+    for (int length = 2; length; length--) {
+        record.msg[length] = 0;
+        CHECK(sendto(audit, &record, sizeof record, 0, (void *)&kernel, sizeof kernel) == sizeof record);
+    }
     // libaudit asks for a kernel acknowledgment after a successful PAM
     // update. A missing ACK would report failure even after the rename.
     struct pollfd ackfd = {audit, POLLIN, 0};
