@@ -254,8 +254,22 @@ VM ohne AMD-Karte. Es liegt nicht im Abbild. Firmware sucht es unter `/System/Dr
 **Stand auf echter Hardware (22.12.2026):** In einer VM mit der durchgereichten
 Grafik eines Ryzen (1002:13c0, GC 10.3.6, DCN 3.1.5) lief der Treiber einmal
 vollständig hoch: Firmware geladen, Speicher, Anzeigekern und alle Ringe
-eingerichtet. Noch nicht geprüft sind Bildausgabe (`picture.c`), Rechenbefehle
-und 3D.
+eingerichtet. Bildausgabe (`picture.c`), Rechenbefehle und 3D sind auf echter
+Hardware noch nicht geprüft.
+
+**Bildausgabe an einer Nachbildung:** [`amd_gpu.py`](../tests/drivers/amd_gpu.py) bildet eine
+Radeon der Reihe RX 6000 (1002:73bf, DCN 3.0) mit einem DisplayPort-Monitor nach:
+
+```bash
+python3 tests/drivers/amd_boot.py --module build/amdgpu/amdgpu.mod --output build/amd-boot
+```
+
+Der Treiber findet die Karte über deren Teileliste und BIOS, liest den Monitor aus und zeigt
+das Testbild in 1920x1080 mit 60 Bildwechseln je Sekunde. Bilder und Unterbrechungen laufen
+über AMDs Anzeigekern. Teileliste, BIOS und Firmware der Nachbildung sind selbst erzeugt.
+Der Anzeigeprozessor (DMUB) nimmt dort jeden Befehl nur an, Leitungen und Takte werden also
+nicht geprüft. 3D, Kopiereinheit und Energiesteuerung lässt der Test weg; dafür ändert er
+Einstellungen in einer Kopie des Moduls.
 
 Wird eine solche VM hart beendet, kann der Grafikkern ohne Strom zurückbleiben,
 alle Register lesen sich dann als Einsen. Ein MODE2-Reset in diesem Zustand hat
@@ -314,8 +328,9 @@ oder das Modul länger als 30 Sekunden braucht: Vor dem Umschalten fragt es mit 
 ob der Desktop noch wartet. Hängen nur die Rechenwerke, zeigt i915 das Bild trotzdem. Antwortet
 das eingebaute Display nicht, gibt i915 auf, bevor es etwas abschaltet, und das Bild der Firmware bleibt. Gespeichert wird nichts, der nächste Start ist wieder normal.
 
-Für AMD gibt es denselben Weg mit `gpu=amdgpu`, ohne Eintrag im Startmenü. Er ist nur
-übersetzt sowie ohne Karte und mit einer toten Karte gestartet. `tests/drivers/dead_cards.sh`
+Für AMD gibt es denselben Weg mit `gpu=amdgpu`, ohne Eintrag im Startmenü. Mit der
+Nachbildung einer Radeon steht der Anmeldebildschirm auf AMDs Anzeigekern. Lehnt der Treiber
+die Karte ab, startet der Desktop auf dem Bild der Firmware. Auf echter Hardware lief das noch nicht. `tests/drivers/dead_cards.sh`
 lädt die Module von AMD und NVIDIA mit Karten, deren Register nur Einsen oder Nullen liefern.
 Beide geben nach wenigen Sekunden auf und nennen den Grund im Protokoll. AMDs Anzeigewerk kann ein stehendes Bild aus einem eigenen
 Zwischenspeicher zeigen. Das Modul lässt deshalb die Bildwechsel-Unterbrechung laufen,

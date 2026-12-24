@@ -81,6 +81,11 @@ work and present their buffers in windows on the desktop, but the model does not
 draw, so no 3D picture has been checked. Nothing
 of this has run on Intel hardware. Other generations were not started at all.
 
+AMD's open amdgpu driver is built the same way, but is not part of any image. On a
+[model](../tests/drivers/amd_gpu.py) of an RX 6000 card (1002:73bf) it shows the anyOS desktop
+through AMD's display engine code. The model has no 3D, copy engine or power control and
+accepts every command to the display processor. No picture has been checked on AMD hardware.
+
 | Generation | PCI recognition, vendor 8086 | Display | Accelerated 2D | Native 3D | Evidence |
 | --- | --- | --- | --- | --- | --- |
 | Gen5 and earlier | Generic | Firmware | Open | Open | — |

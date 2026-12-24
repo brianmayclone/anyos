@@ -63,6 +63,22 @@ def edid():
     return bytes(e)
 
 
+def save(path, data, stride, width, height):
+    """Writes blue, green, red, unused as a PNG file"""
+    rows = b""
+    for y in range(height):
+        row = data[y * stride:y * stride + 4 * width]
+        rgb = bytearray(3 * width)
+        rgb[0::3], rgb[1::3], rgb[2::3] = row[2::4], row[1::4], row[0::4]
+        rows += b"\0" + rgb
+
+    def chunk(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b""))
+
+
 class Monitor:
     """DisplayPort sink on the AUX channel"""
     def __init__(self, panel):
@@ -428,18 +444,7 @@ class Graphics:
                     return print(f"picture: page {page:x} is not in memory, entry {entry:x}")
                 data += part
             self.pointer(pipe, data, stride, width, height)
-            rows = b""
-            for y in range(height):
-                row = data[y * stride:y * stride + 4 * width]
-                rgb = bytearray(3 * width)
-                rgb[0::3], rgb[1::3], rgb[2::3] = row[2::4], row[1::4], row[0::4]
-                rows += b"\0" + rgb
-
-            def chunk(name, body):
-                return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
-            with open(path, "wb") as f:
-                f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-                        + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b""))
+            save(path, data, stride, width, height)
             colours = len(set(struct.unpack(f"<{len(data) // 4}I", data)))
             entry = struct.unpack_from("<Q", self.table, REGISTERS + 8 * (start >> 12))[0] & 0x7FFFFFF000
             whose = ", of the firmware" if self.reserved and RESERVED <= entry < RESERVED + RESERVED_BYTES else ""

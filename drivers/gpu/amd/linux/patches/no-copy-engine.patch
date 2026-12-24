@@ -1,0 +1,31 @@
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
+@@ -3064,7 +3064,7 @@
+ 	if (r)
+ 		goto init_failed;
+ 
+-	if (adev->mman.buffer_funcs_ring->sched.ready)
++	if (adev->mman.buffer_funcs_ring && adev->mman.buffer_funcs_ring->sched.ready)
+ 		amdgpu_ttm_set_buffer_funcs_status(adev, true);
+ 
+ 	/* Don't init kfd if whole hive need to be reset during init */
+@@ -3873,7 +3873,7 @@
+ 
+ 	r = amdgpu_device_ip_resume_phase2(adev);
+ 
+-	if (adev->mman.buffer_funcs_ring->sched.ready)
++	if (adev->mman.buffer_funcs_ring && adev->mman.buffer_funcs_ring->sched.ready)
+ 		amdgpu_ttm_set_buffer_funcs_status(adev, true);
+ 
+ 	if (r)
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_vm.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_vm.c
+@@ -2601,7 +2601,7 @@
+ 
+ error_free_root:
+ 	amdgpu_vm_pt_free_root(adev, vm);
+-	amdgpu_bo_unreserve(vm->root.bo);
++	amdgpu_bo_unreserve(root_bo); /* vm->root.bo is gone by now */;
+ 	amdgpu_bo_unref(&root_bo);
+ 
+ error_free_delayed:

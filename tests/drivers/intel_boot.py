@@ -71,12 +71,12 @@ def choose(path, log, picture, up):
             time.sleep(.15)
 
 
-def run(args, work, image, name, expect, model=(), stop=None):
+def run(args, work, image, name, expect, model=(), stop=None, card="intel_gpu.py"):
     """One start of the guest. `stop`: pull the plug at this line."""
     log, sock = args.output / f"{name}.log", work / "gpu.sock"
     log.write_bytes(b"")
     with (args.output / f"{name}-model.log").open("w") as out:
-        card = subprocess.Popen([sys.executable, ROOT / "tests/drivers/intel_gpu.py", "--socket", sock, "--picture",
+        card = subprocess.Popen([sys.executable, ROOT / "tests/drivers" / card, "--socket", sock, "--picture",
                                  args.output / f"{name}.png", *model], stdout=out, stderr=out)
         try:
             while not sock.exists():
