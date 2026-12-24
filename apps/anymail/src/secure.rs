@@ -188,8 +188,8 @@ pub(crate) fn remove(id: &str) {
 }
 
 fn keyring_store(id: &str, data: &[u8]) -> Result<(), String> {
-    let mut k = libkeyring::Keyring::connect().map_err(|_| String::from("Keyring service is not available."))?;
-    k.store(&secret_name(id), data).map_err(|_| String::from("The key is too large for the keyring or could not be stored."))
+    let mut k = libkeyring::Keyring::connect().map_err(|_| String::from(anyos_std::i18n::t("Keyring service is not available.")))?;
+    k.store(&secret_name(id), data).map_err(|_| String::from(anyos_std::i18n::t("The key is too large for the keyring or could not be stored.")))
 }
 
 fn keyring_load(id: &str) -> Option<Vec<u8>> {

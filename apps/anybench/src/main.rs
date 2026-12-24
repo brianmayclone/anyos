@@ -721,17 +721,17 @@ fn make_label_pair(parent: &anyui::View, name: &str, y: i32) -> (anyui::Label, a
 
     let lbl_name = anyui::Label::new(name);
     lbl_name.set_position(16, y);
-    lbl_name.set_size(200, 20);
+    lbl_name.set_size(180, 20);
     lbl_name.set_text_color(colors.text);
     lbl_name.set_font_size(13);
     parent.add(&lbl_name);
 
     let lbl_score = anyui::Label::new("-");
-    lbl_score.set_position(230, y);
+    lbl_score.set_position(200, y);
     lbl_score.set_size(100, 20);
     lbl_score.set_text_color(colors.text_secondary);
     lbl_score.set_font_size(13);
-    lbl_score.set_state(TEXT_ALIGN_CENTER);
+    lbl_score.set_state(TEXT_ALIGN_RIGHT);
     parent.add(&lbl_score);
 
     (lbl_name, lbl_score)
@@ -819,25 +819,25 @@ fn build_ui() {
     panel_overview.add(&btn_run_all);
 
     let btn_run_cpu = anyui::Button::new(i18n::t("CPU Only"));
-    btn_run_cpu.set_position(70, 165);
+    btn_run_cpu.set_position(85, 165);
     btn_run_cpu.set_size(110, 34);
     btn_run_cpu.set_font_size(13);
     panel_overview.add(&btn_run_cpu);
 
     let btn_run_gpu = anyui::Button::new(i18n::t("GPU Only"));
-    btn_run_gpu.set_position(190, 165);
+    btn_run_gpu.set_position(205, 165);
     btn_run_gpu.set_size(110, 34);
     btn_run_gpu.set_font_size(13);
     panel_overview.add(&btn_run_gpu);
 
     let btn_run_3d = anyui::Button::new(i18n::t("3D Only"));
-    btn_run_3d.set_position(310, 165);
+    btn_run_3d.set_position(325, 165);
     btn_run_3d.set_size(110, 34);
     btn_run_3d.set_font_size(13);
     panel_overview.add(&btn_run_3d);
 
     let btn_run_io = anyui::Button::new(i18n::t("I/O Only"));
-    btn_run_io.set_position(430, 165);
+    btn_run_io.set_position(445, 165);
     btn_run_io.set_size(110, 34);
     btn_run_io.set_font_size(13);
     panel_overview.add(&btn_run_io);
@@ -956,6 +956,7 @@ fn build_ui() {
         let (ln, ls) = make_label_pair(&panel_cpu, i18n::t(CPU_TEST_NAMES[i]), y);
         ln.set_size(200, 16);
         ln.set_font_size(11);
+        ls.set_position(520, y);
         ls.set_size(100, 16);
         ls.set_font_size(11);
         cpu_single_labels[i] = ln;
@@ -970,7 +971,7 @@ fn build_ui() {
     lbl_mc_header.set_text_color(colors.text);
     panel_cpu.add(&lbl_mc_header);
 
-    let lbl_mc_cores = anyui::Label::new(&format!("({} Cores)", num_cpus));
+    let lbl_mc_cores = anyui::Label::new(&i18n::tf("({} cores)", &[&num_cpus]));
     lbl_mc_cores.set_position(220, CPU_MULTI_HEADER_Y);
     lbl_mc_cores.set_size(100, 24);
     lbl_mc_cores.set_font_size(13);
@@ -993,6 +994,7 @@ fn build_ui() {
         let (ln, ls) = make_label_pair(&panel_cpu, i18n::t(CPU_TEST_NAMES[i]), y);
         ln.set_size(200, 16);
         ln.set_font_size(11);
+        ls.set_position(520, y);
         ls.set_size(100, 16);
         ls.set_font_size(11);
         cpu_multi_labels[i] = ln;
@@ -1091,7 +1093,7 @@ fn build_ui() {
     canvas_3d.clear(colors.editor_bg);
     panel_3d.add(&canvas_3d);
 
-    let lbl_3d_canvas_title = anyui::Label::new("3D Render Preview");
+    let lbl_3d_canvas_title = anyui::Label::new(i18n::t("Render Preview"));
     lbl_3d_canvas_title.set_position(320, 200);
     lbl_3d_canvas_title.set_size(300, 16);
     lbl_3d_canvas_title.set_font_size(10);
@@ -1099,7 +1101,7 @@ fn build_ui() {
     lbl_3d_canvas_title.set_state(TEXT_ALIGN_CENTER);
     panel_3d.add(&lbl_3d_canvas_title);
 
-    let lbl_3d_header = anyui::Label::new("3D Benchmark");
+    let lbl_3d_header = anyui::Label::new(i18n::t("3D graphics"));
     lbl_3d_header.set_position(16, 12);
     lbl_3d_header.set_size(200, 24);
     lbl_3d_header.set_font_size(16);
@@ -1132,20 +1134,14 @@ fn build_ui() {
     lbl_3d_info.set_text_color(colors.text_secondary);
     panel_3d.add(&lbl_3d_info);
 
-    let lbl_3d_info2 = anyui::Label::new(i18n::t("Measures OpenGL ES 2.0 pipeline performance:"));
+    let lbl_3d_info2 = anyui::Label::new(i18n::t(
+        "Measures OpenGL ES 2.0: geometry, lighting, textures, depth test and draw calls.",
+    ));
     lbl_3d_info2.set_position(16, 220);
-    lbl_3d_info2.set_size(280, 16);
+    lbl_3d_info2.set_size(280, 34);
     lbl_3d_info2.set_font_size(11);
     lbl_3d_info2.set_text_color(colors.text_secondary);
     panel_3d.add(&lbl_3d_info2);
-
-    let lbl_3d_info3 =
-        anyui::Label::new("vertex transforms, shading, texturing, depth, draw calls");
-    lbl_3d_info3.set_position(16, 238);
-    lbl_3d_info3.set_size(280, 16);
-    lbl_3d_info3.set_font_size(11);
-    lbl_3d_info3.set_text_color(colors.text_secondary);
-    panel_3d.add(&lbl_3d_info3);
 
     // ════════════════════════════════════════════════════════════════
     //  I/O Panel
@@ -1166,7 +1162,7 @@ fn build_ui() {
     panel_io.add(&lbl_io_title);
 
     let lbl_disk_score = anyui::Label::new("–");
-    lbl_disk_score.set_position(400, 12);
+    lbl_disk_score.set_position(420, 12);
     lbl_disk_score.set_size(200, 24);
     lbl_disk_score.set_font_size(18);
     lbl_disk_score.set_font(1);
@@ -1184,16 +1180,16 @@ fn build_ui() {
     panel_io.add(&hdr_test);
 
     let hdr_score = anyui::Label::new(i18n::t("Score"));
-    hdr_score.set_position(230, 50);
+    hdr_score.set_position(320, 50);
     hdr_score.set_size(80, 18);
     hdr_score.set_font_size(11);
     hdr_score.set_font(1);
     hdr_score.set_text_color(colors.text_secondary);
-    hdr_score.set_state(TEXT_ALIGN_CENTER);
+    hdr_score.set_state(TEXT_ALIGN_RIGHT);
     panel_io.add(&hdr_score);
 
     let hdr_throughput = anyui::Label::new(i18n::t("Throughput"));
-    hdr_throughput.set_position(340, 50);
+    hdr_throughput.set_position(480, 50);
     hdr_throughput.set_size(140, 18);
     hdr_throughput.set_font_size(11);
     hdr_throughput.set_font(1);
@@ -1212,18 +1208,18 @@ fn build_ui() {
     });
     let disk_scores: [anyui::Label; NUM_DISK_TESTS] = core::array::from_fn(|i| {
         let s = anyui::Label::new("-");
-        s.set_position(230, 74 + i as i32 * 28);
+        s.set_position(320, 74 + i as i32 * 28);
         s.set_size(80, 20);
         s.set_text_color(colors.text_secondary);
         s.set_font_size(13);
-        s.set_state(TEXT_ALIGN_CENTER);
+        s.set_state(TEXT_ALIGN_RIGHT);
         panel_io.add(&s);
         s
     });
     // Throughput column (MB/s or ops/s)
     let disk_throughput: [anyui::Label; NUM_DISK_TESTS] = core::array::from_fn(|i| {
         let t = anyui::Label::new("-");
-        t.set_position(340, 74 + i as i32 * 28);
+        t.set_position(480, 74 + i as i32 * 28);
         t.set_size(140, 20);
         t.set_text_color(colors.text_secondary);
         t.set_font_size(13);
@@ -1233,20 +1229,14 @@ fn build_ui() {
     });
 
     // Info text
-    let lbl_io_info = anyui::Label::new(i18n::t("Measures filesystem throughput:"));
+    let lbl_io_info = anyui::Label::new(i18n::t(
+        "Measures the file system: reading and writing in sequence, random access, creating and deleting files.",
+    ));
     lbl_io_info.set_position(16, 200);
-    lbl_io_info.set_size(400, 16);
+    lbl_io_info.set_size(604, 34);
     lbl_io_info.set_font_size(11);
     lbl_io_info.set_text_color(colors.text_secondary);
     panel_io.add(&lbl_io_info);
-
-    let lbl_io_info2 =
-        anyui::Label::new("sequential read/write, random access, file create/delete");
-    lbl_io_info2.set_position(16, 218);
-    lbl_io_info2.set_size(400, 16);
-    lbl_io_info2.set_font_size(11);
-    lbl_io_info2.set_text_color(colors.text_secondary);
-    panel_io.add(&lbl_io_info2);
 
     // ── Tab switching ──
     tabs.connect_panels(&[
@@ -1506,7 +1496,7 @@ fn tick_benchmark() {
                 }
                 let name = i18n::t(CPU_TEST_NAMES[a.current_test]);
                 a.lbl_status
-                    .set_text(&format!("CPU Single-Core: {}...", name));
+                    .set_text(&i18n::tf("{}: {}…", &[&i18n::t("CPU Single-Core"), &name]));
                 a.cpu_single_scores[a.current_test].set_text("...");
                 a.cpu_single_scores[a.current_test].set_text_color(tc().accent);
 
@@ -1575,7 +1565,7 @@ fn tick_benchmark() {
                     return;
                 }
                 let name = i18n::t(GPU_TEST_NAMES[a.current_test]);
-                a.lbl_status.set_text(&format!("GPU OnScreen: {}...", name));
+                a.lbl_status.set_text(&i18n::tf("{}: {}…", &[&i18n::t("GPU OnScreen"), &name]));
                 a.gpu_on_scores[a.current_test].set_text("...");
                 a.gpu_on_scores[a.current_test].set_text_color(tc().accent);
                 BENCH_STATE.store(1, Ordering::SeqCst);
@@ -1604,7 +1594,7 @@ fn tick_benchmark() {
                 }
                 let name = i18n::t(GPU_TEST_NAMES[a.current_test]);
                 a.lbl_status
-                    .set_text(&format!("GPU OffScreen: {}...", name));
+                    .set_text(&i18n::tf("{}: {}…", &[&i18n::t("GPU OffScreen"), &name]));
                 a.gpu_off_scores[a.current_test].set_text("...");
                 a.gpu_off_scores[a.current_test].set_text_color(tc().accent);
                 BENCH_STATE.store(1, Ordering::SeqCst);
@@ -1640,7 +1630,7 @@ fn tick_benchmark() {
                     return;
                 }
                 let name = i18n::t(GL3D_TEST_NAMES[a.current_test]);
-                a.lbl_status.set_text(&format!("3D: {}...", name));
+                a.lbl_status.set_text(&i18n::tf("{}: {}…", &[&"3D", &name]));
                 a.gl3d_scores[a.current_test].set_text("...");
                 a.gl3d_scores[a.current_test].set_text_color(tc().accent);
                 BENCH_STATE.store(1, Ordering::SeqCst);
@@ -1661,7 +1651,7 @@ fn tick_benchmark() {
                     return;
                 }
                 let name = i18n::t(DISK_TEST_NAMES[a.current_test]);
-                a.lbl_status.set_text(&format!("Disk I/O: {}...", name));
+                a.lbl_status.set_text(&i18n::tf("{}: {}…", &[&i18n::t("Disk I/O"), &name]));
                 a.disk_scores[a.current_test].set_text("...");
                 a.disk_scores[a.current_test].set_text_color(tc().accent);
                 a.disk_throughput[a.current_test].set_text("...");
@@ -1905,7 +1895,7 @@ fn export_gui_results(format: &str) {
     match anyos_std::fs::write_bytes(path, data.as_bytes()) {
         Ok(()) => app()
             .lbl_status
-            .set_text(&format!("Results written to {}", path)),
+            .set_text(&i18n::tf("Results saved to {}", &[&path])),
         Err(_) => app().lbl_status.set_text(i18n::t("Could not write results file.")),
     }
 }

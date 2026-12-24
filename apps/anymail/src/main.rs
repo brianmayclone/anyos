@@ -815,7 +815,7 @@ fn main() {
     let colors = tc();
     let mut storage_notice = if let Some(old_ref) = stored_ref {
         if old_ref != base_dir {
-            format!("Mail storage path repaired: {}", base_dir)
+            anyos_std::i18n::tf("Mail storage path repaired: {}", &[&base_dir])
         } else {
             String::new()
         }
@@ -824,7 +824,7 @@ fn main() {
     };
     for account in &config.accounts {
         if !maildir::ensure_dirs(&base_dir, &account.id) {
-            storage_notice = format!("Mail storage validation failed under {}", base_dir);
+            storage_notice = anyos_std::i18n::tf("Mail storage validation failed under {}", &[&base_dir]);
         }
     }
 
@@ -1383,7 +1383,7 @@ fn mark_message_seen(idx: usize) {
     save_current_index();
     refresh_grid();
     if let Some(err) = remote_err {
-        set_status(&format!("Seen synced locally, IMAP pending: {}", err));
+        set_status(&anyos_std::i18n::tf("Seen synced locally, IMAP pending: {}", &[&err]));
     }
 }
 
@@ -1540,12 +1540,12 @@ fn on_mark_junk() {
     let account = a.config.accounts[a.current_account].clone();
     if account.is_imap() {
         if let Err(err) = remote_imap_move_many(&account, &a.current_folder, &junk_uids, "Spam") {
-            set_status(&format!("Marked junk locally, IMAP pending: {}", err));
+            set_status(&anyos_std::i18n::tf("Marked junk locally, IMAP pending: {}", &[&err]));
         }
     } else if account.is_exchange() {
         for &uid in &junk_uids {
             if let Err(err) = protocol::exchange::move_message(&account, &a.base_dir, uid, "Spam") {
-                set_status(&format!("Marked junk locally, server sync pending: {}", err));
+                set_status(&anyos_std::i18n::tf("Marked junk locally, server sync pending: {}", &[&err]));
             }
         }
     }
@@ -1650,7 +1650,7 @@ fn mark_messages_flag(indices: &[usize], flag: u32, set: bool) {
         }
     }
     if let Some(err) = remote_err {
-        set_status(&format!("Updated locally, server sync pending: {}", err));
+        set_status(&anyos_std::i18n::tf("Updated locally, server sync pending: {}", &[&err]));
     }
 }
 
@@ -2906,7 +2906,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
                     }
                 }
                 if get_widget_text(&pass_field).is_empty() && oauth_provider_for(provider).is_none() {
-                    set_status("Enter your password, then test and save the account.");
+                    set_status(anyos_std::i18n::t("Enter your password, then test and save the account."));
                 }
                 step.set(2);
                 update_wizard_step(
@@ -3040,28 +3040,24 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
                 &smtp_port,
                 &smtp_sec,
             );
-            set_status(&format!(
-                "Testing {} and {} ...",
-                acc.incoming_host,
-                if acc.smtp_host.is_empty() {
-                    "outgoing server"
+            set_status(&anyos_std::i18n::tf("Testing {} and {}…", &[&acc.incoming_host, &if acc.smtp_host.is_empty() {
+                    anyos_std::i18n::t("outgoing server")
                 } else {
                     &acc.smtp_host
-                }
-            ));
+                }]));
             match test_account_settings(&acc) {
                 Ok(()) => {
                     applog::info(&acc.email, "Connection test successful");
                     set_status(anyos_std::i18n::t("Connection test successful!"));
                     anyui::MessageBox::show(
                         anyui::MessageBoxType::Info,
-                        "Incoming and outgoing login look good.",
+                        anyos_std::i18n::t("Incoming and outgoing login look good."),
                         Some("OK"),
                     );
                 }
                 Err(err) => {
                     applog::error(&acc.email, &format!("Connection test failed: {}", err));
-                    set_status(&format!("Connection failed: {}", err));
+                    set_status(&anyos_std::i18n::tf("Connection failed: {}", &[&err]));
                     anyui::MessageBox::show(anyui::MessageBoxType::Alert, anyos_std::i18n::t(&err), Some("OK"));
                 }
             }

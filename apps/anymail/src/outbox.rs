@@ -71,7 +71,7 @@ fn store_sent_copy(account_idx: usize, account: &Account, data: &[u8], has_attac
     let mut status = String::from(t("Message sent successfully"));
     if account.is_imap() {
         if let Err(err) = crate::remote_imap_append(account, "Sent", data) {
-            status = format!("Sent locally, IMAP append pending: {}", err);
+            status = anyos_std::i18n::tf("Sent locally, IMAP append pending: {}", &[&err]);
         }
     }
     if a.current_account == account_idx && a.current_folder == "Sent" {

@@ -143,7 +143,7 @@ pub fn details(a: &AppState) {
             ];
             for (i, (k, v)) in entries.iter().enumerate() {
                 let y = b.y + i as i32 * 28;
-                s.text(b.x, y, 80, 12, s.theme.text_secondary, k);
+                s.text(b.x, y, 80, 12, s.theme.text_secondary, tr(k));
                 s.right(b.x + 80, y, b.w - 80, 12, s.theme.text, v);
             }
         } else if b.h >= 90 {
@@ -466,7 +466,7 @@ fn metrics(s: &Surface, r: Rect, values: [(&str, String); 4]) {
     let width = r.w / 4;
     for (i, (k, v)) in values.iter().enumerate() {
         let x = r.x + 10 + i as i32 * width;
-        s.text(x, r.y + 8, width - 13, 11, tc.text_secondary, k);
+        s.text(x, r.y + 8, width - 13, 11, tc.text_secondary, tr(k));
         s.text(x, r.y + 26, width - 13, 13, tc.text, v);
     }
 }

@@ -254,10 +254,7 @@ fn sync_imap_async(
     let ss = sync_state();
 
     // ── Phase 1: Connect and Authenticate ────────────────────────
-    set_worker_status(&alloc::format!(
-        "Connecting to {}...",
-        account.incoming_host
-    ));
+    set_worker_status(&anyos_std::i18n::tf("Connecting to {}…", &[&account.incoming_host]));
 
     let mut client = ImapClient::new();
     let use_tls = account.incoming_use_tls();
@@ -301,7 +298,7 @@ fn sync_imap_async(
     // ── Phase 2: Sync Folder Hierarchy ───────────────────────────
     ss.phase
         .store(SyncPhase::SyncingFolders as u32, Ordering::Release);
-    set_worker_status(&alloc::format!("Syncing folders for {}...", account.email));
+    set_worker_status(&anyos_std::i18n::tf("Syncing folders for {}…", &[&account.email]));
 
     // Standard folders (Sent, Trash, ...) may have other names on this server.
     let mut detected = account.clone();
@@ -436,11 +433,7 @@ fn sync_imap_async(
         };
 
         let total = uids_to_fetch.len();
-        set_worker_status(&alloc::format!(
-            "Fetching {} messages from {}...",
-            total,
-            folder_name
-        ));
+        set_worker_status(&anyos_std::i18n::tf("Fetching {} messages from {}…", &[&total, &folder_name]));
         ss.phase
             .store(SyncPhase::FetchingBodies as u32, Ordering::Release);
 
@@ -606,7 +599,7 @@ fn full_sync_folder(
         ss.progress_current = done as u32;
         ss.progress_total = total as u32;
         ss.release();
-        set_worker_status(&alloc::format!("{}: headers", folder_name));
+        set_worker_status(&anyos_std::i18n::tf("{}: headers", &[&folder_name]));
 
         let range = chunk.iter().map(|u| alloc::format!("{}", u)).collect::<Vec<_>>().join(",");
         let mut summaries = match client.fetch_headers(&range) {
@@ -694,7 +687,7 @@ fn full_sync_folder(
         ss.progress_current = (i - batch.len()) as u32;
         ss.progress_total = total as u32;
         ss.release();
-        set_worker_status(&alloc::format!("{}: contents", folder_name));
+        set_worker_status(&anyos_std::i18n::tf("{}: contents", &[&folder_name]));
 
         let set = batch.iter().map(|m| alloc::format!("{}", m.uid)).collect::<Vec<_>>().join(",");
         let mut got: Vec<(u32, Vec<u8>)> = match client.fetch_bodies(&set) {
@@ -742,7 +735,7 @@ fn sync_exchange_async(
 
     let ss = sync_state();
 
-    set_worker_status(&alloc::format!("Connecting to {}...", exchange::label(account)));
+    set_worker_status(&anyos_std::i18n::tf("Connecting to {}…", &[&exchange::label(account)]));
     let mut backend = match exchange::connect(account) {
         Ok(b) => b,
         Err(e) => {
@@ -754,7 +747,7 @@ fn sync_exchange_async(
     // ── Folders ──────────────────────────────────────────────────
     ss.phase
         .store(SyncPhase::SyncingFolders as u32, Ordering::Release);
-    set_worker_status(&alloc::format!("Syncing folders for {}...", account.email));
+    set_worker_status(&anyos_std::i18n::tf("Syncing folders for {}…", &[&account.email]));
     let remote_folders = match backend.list_folders() {
         Ok(f) => f,
         Err(e) => {
@@ -884,7 +877,7 @@ fn sync_exchange_async(
         }
 
         let total = unknown.len();
-        set_worker_status(&alloc::format!("Fetching {} messages from {}...", total, folder_name));
+        set_worker_status(&anyos_std::i18n::tf("Fetching {} messages from {}…", &[&total, &folder_name]));
         ss.phase
             .store(SyncPhase::FetchingBodies as u32, Ordering::Release);
 
@@ -967,10 +960,7 @@ fn sync_pop3_async(
     let ss = sync_state();
 
     // ── Connect ──────────────────────────────────────────────────
-    set_worker_status(&alloc::format!(
-        "Connecting to {}...",
-        account.incoming_host
-    ));
+    set_worker_status(&anyos_std::i18n::tf("Connecting to {}…", &[&account.incoming_host]));
 
     let mut client = Pop3Client::new();
     let use_tls = account.incoming_use_tls();
@@ -1042,7 +1032,7 @@ fn sync_pop3_async(
         return;
     }
 
-    set_worker_status(&alloc::format!("Downloading {} messages...", total));
+    set_worker_status(&anyos_std::i18n::tf("Downloading {} messages…", &[&total]));
     ss.phase
         .store(SyncPhase::FetchingBodies as u32, Ordering::Release);
 

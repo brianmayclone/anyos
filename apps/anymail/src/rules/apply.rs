@@ -756,17 +756,17 @@ fn cross_move(
     remote_targets: &mut Vec<(String, crate::protocol::imap::ImapClient)>,
 ) -> Result<(), String> {
     if target.is_exchange() {
-        return Err(String::from("Moving or copying into Exchange accounts is not supported."));
+        return Err(String::from(anyos_std::i18n::t("Moving or copying into Exchange accounts is not supported.")));
     }
     if src.is_exchange() && remove_source {
-        return Err(String::from("Moving messages out of Exchange accounts is not supported."));
+        return Err(String::from(anyos_std::i18n::t("Moving messages out of Exchange accounts is not supported.")));
     }
     let src_path = maildir::message_path(base_dir, &src.id, src_folder, uid);
-    let raw = maildir::load_message(&src_path).ok_or_else(|| String::from("The message file is missing."))?;
+    let raw = maildir::load_message(&src_path).ok_or_else(|| String::from(anyos_std::i18n::t("The message file is missing.")))?;
     let pos = messages
         .iter()
         .position(|m| m.uid == uid)
-        .ok_or_else(|| String::from("The message is not in the index."))?;
+        .ok_or_else(|| String::from(anyos_std::i18n::t("The message is not in the index.")))?;
     let mut msg = messages[pos].clone();
     msg.flags |= extra_flags & !FLAG_DELETED;
 
@@ -802,7 +802,7 @@ fn cross_move(
                 return Err(format!("{} {}", anyos_std::i18n::t("Target folder missing:"), tfolder));
             }
             if !create_local_folder(base_dir, target, tfolder) {
-                return Err(String::from("Invalid folder name."));
+                return Err(String::from(anyos_std::i18n::t("Invalid folder name.")));
             }
         }
         maildir::ensure_dirs(base_dir, &target.id);
@@ -831,7 +831,7 @@ fn cross_move(
 
 fn quote_id(id: &str) -> Result<String, String> {
     if id.contains(['"', '\\', '\r', '\n']) {
-        return Err(String::from("The Message-ID cannot be searched."));
+        return Err(String::from(anyos_std::i18n::t("The Message-ID cannot be searched.")));
     }
     Ok(format!("HEADER Message-ID \"{}\"", id))
 }
@@ -841,9 +841,9 @@ pub(crate) fn undo(base_dir: &str, accounts: &[Account], e: &log::Entry) -> Resu
     let account = accounts
         .iter()
         .find(|a| a.id == e.account_id)
-        .ok_or_else(|| String::from("The account no longer exists."))?;
+        .ok_or_else(|| String::from(anyos_std::i18n::t("The account no longer exists.")))?;
     if e.message_id.is_empty() {
-        return Err(String::from("The message has no Message-ID."));
+        return Err(String::from(anyos_std::i18n::t("The message has no Message-ID.")));
     }
     let moved = !e.moved_to.is_empty();
     let cur = if moved { e.moved_to.clone() } else { e.folder.clone() };
@@ -852,7 +852,7 @@ pub(crate) fn undo(base_dir: &str, accounts: &[Account], e: &log::Entry) -> Resu
         let mut c = crate::connect_imap_client(account)?;
         c.select(&account.remote_folder(&cur)).map_err(|x| format!("{:?}", x))?;
         let uids = c.search(&quote_id(&e.message_id)?).map_err(|x| format!("{:?}", x))?;
-        let uid = *uids.first().ok_or_else(|| String::from("The message was not found on the server."))?;
+        let uid = *uids.first().ok_or_else(|| String::from(anyos_std::i18n::t("The message was not found on the server.")))?;
         if e.flags & FLAG_SEEN != 0 {
             let _ = c.store_flags(uid, "-FLAGS", "\\Seen");
         }

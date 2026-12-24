@@ -42,10 +42,10 @@ pub(crate) fn access_token(account: &Account) -> Result<String, String> {
         if account.is_graph() {
             return libaccounts::access_token(id, libaccounts::Service::Mail);
         }
-        return Err("System account unavailable.".into());
+        return Err(anyos_std::i18n::t("System account unavailable.").into());
     }
     let Some(provider) = Provider::from_id(&account.oauth_provider) else {
-        return Err(String::from("Account does not use OAuth."));
+        return Err(String::from(anyos_std::i18n::t("Account does not use OAuth.")));
     };
     let (access, new_refresh) =
         libentra::access_token(provider, &account.email, &account.oauth_refresh)?;

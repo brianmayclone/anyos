@@ -67,7 +67,7 @@ pub fn connect(account: &Account) -> Result<Box<dyn Backend>, String> {
     match account.incoming_protocol {
         IncomingProtocol::Graph => Ok(Box::new(super::graph::GraphBackend::new(account)?)),
         IncomingProtocol::Ews => Ok(Box::new(super::ews::EwsBackend::new(account)?)),
-        _ => Err(String::from("Not an Exchange account.")),
+        _ => Err(String::from(anyos_std::i18n::t("Not an Exchange account."))),
     }
 }
 
@@ -81,7 +81,7 @@ pub fn auth_header(account: &Account) -> Result<String, String> {
     } else {
         let user = if account.incoming_user.is_empty() { &account.email } else { &account.incoming_user };
         if account.incoming_pass.is_empty() {
-            return Err(String::from("No password set for this account."));
+            return Err(String::from(anyos_std::i18n::t("No password set for this account.")));
         }
         let raw = format!("{}:{}", user, account.incoming_pass);
         Ok(format!("Authorization: Basic {}", base64::encode_str(raw.as_bytes())))
@@ -107,8 +107,8 @@ pub fn http(
                 .map(|d| String::from_utf8_lossy(&d).chars().take(300).collect::<String>())
                 .unwrap_or_default();
             Err(match status {
-                401 | 403 => format!("Access denied (HTTP {}). Check the credentials or sign in again. {}", status, detail),
-                0 => String::from("Could not reach the server."),
+                401 | 403 => anyos_std::i18n::tf("Access denied (HTTP {}). Check the credentials or sign in again. {}", &[&status, &detail]),
+                0 => String::from(anyos_std::i18n::t("Could not reach the server.")),
                 _ => format!("HTTP {}: {}", status, detail),
             })
         }
@@ -160,7 +160,7 @@ fn folder_id_for(base: &str, account: &Account, backend: &mut Box<dyn Backend>, 
     let folders = backend.list_folders()?;
     store_folders(base, &account.id, &folders);
     remote_map::folder_id(base, &account.id, folder)
-        .ok_or_else(|| format!("Folder {} does not exist on the server.", folder))
+        .ok_or_else(|| anyos_std::i18n::tf("Folder {} does not exist on the server.", &[&folder]))
 }
 
 /// Persist the folder table (name -> server id).
@@ -180,7 +180,7 @@ pub fn apply_flag(
 ) -> Result<(), String> {
     let map = MessageMap::load(base, &account.id);
     let Some(id) = map.remote_id(uid).map(String::from) else {
-        return Err(String::from("Message is not linked to a server item."));
+        return Err(String::from(anyos_std::i18n::t("Message is not linked to a server item.")));
     };
     let mut b = connect(account)?;
     if flag_seen {
@@ -199,7 +199,7 @@ pub fn move_message(
 ) -> Result<(), String> {
     let mut map = MessageMap::load(base, &account.id);
     let Some(id) = map.remote_id(uid).map(String::from) else {
-        return Err(String::from("Message is not linked to a server item."));
+        return Err(String::from(anyos_std::i18n::t("Message is not linked to a server item.")));
     };
     let mut b = connect(account)?;
     let dest = folder_id_for(base, account, &mut b, to_folder)?;

@@ -42,12 +42,12 @@ impl EwsBackend {
     pub fn new(account: &Account) -> Result<Self, String> {
         let endpoint = endpoint_for(account);
         if !endpoint.starts_with("https://") || endpoint.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err("Exchange Server requires an HTTPS endpoint.".into());
+            return Err(anyos_std::i18n::t("Exchange Server requires an HTTPS endpoint.").into());
         }
         if account.is_oauth() && (account.oauth_provider != libentra::Provider::MicrosoftEws.id()
             || endpoint != ONLINE_ENDPOINT)
         {
-            return Err("Use Exchange Online for Microsoft EWS sign-in.".into());
+            return Err(anyos_std::i18n::t("Use Exchange Online for Microsoft EWS sign-in.").into());
         }
         Ok(Self { account: account.clone(), endpoint })
     }
@@ -72,9 +72,9 @@ impl EwsBackend {
             &headers,
         )?;
         let text = String::from_utf8_lossy(&resp);
-        let doc = Document::parse(&text).map_err(|_| String::from("Invalid answer from the Exchange server."))?;
+        let doc = Document::parse(&text).map_err(|_| String::from(anyos_std::i18n::t("Invalid answer from the Exchange server.")))?;
         if let Some(fault) = find_first(&doc.root, "faultstring") {
-            return Err(format!("Exchange error: {}", fault.text_content()));
+            return Err(anyos_std::i18n::tf("Exchange error: {}", &[&fault.text_content()]));
         }
         Ok(doc)
     }
@@ -160,9 +160,9 @@ impl Backend for EwsBackend {
             .iter()
             .find(|(n, _)| n == "msgfolderroot")
             .map(|(_, id)| id.clone())
-            .ok_or_else(|| String::from("The mailbox root folder could not be found."))?;
+            .ok_or_else(|| String::from(anyos_std::i18n::t("The mailbox root folder could not be found.")))?;
         if !distinguished.iter().any(|(n, _)| n == "inbox") {
-            return Err(String::from("The inbox could not be found."));
+            return Err(String::from(anyos_std::i18n::t("The inbox could not be found.")));
         }
 
         let body = format!(
@@ -328,7 +328,7 @@ impl Backend for EwsBackend {
         );
         let doc = self.call_ok(&body)?;
         let mime = find_first(&doc.root, "MimeContent")
-            .ok_or_else(|| String::from("The server returned no message content."))?;
+            .ok_or_else(|| String::from(anyos_std::i18n::t("The server returned no message content.")))?;
         Ok(base64::decode_str(&mime.text_content()))
     }
 
@@ -446,6 +446,6 @@ fn response_error(msg: &Element) -> Option<String> {
         (false, false) => format!("{}: {}", code, text),
         (false, true) => code,
         (true, false) => text,
-        _ => String::from("The Exchange server reported an error."),
+        _ => String::from(anyos_std::i18n::t("The Exchange server reported an error.")),
     })
 }
