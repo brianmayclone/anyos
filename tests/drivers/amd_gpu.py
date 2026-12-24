@@ -216,7 +216,7 @@ class Radeon(Card):
                 return memoryview(view)[address - start:address - start + size]
         return None
 
-    def interrupt(self, source, client=DISPLAY):
+    def interrupt(self, source, client=DISPLAY, space=0, *data):
         """An entry in the ring, the place of the next one, and a message"""
         control = self.get("IH_RB_CNTL")
         if control & 0x20001 != 0x20001:
@@ -228,7 +228,8 @@ class Radeon(Card):
         if entry is None or place is None:
             self.interrupts["without memory"] += 1
             return
-        entry[:] = struct.pack("<8I", client | source << 8, 0, 0, 0, 0, 0, 0, 0)
+        program = self.v.get(self.n.at["IH_VMID_0_LUT"] + space, 0) & 0xFFFF if space else 0
+        entry[:] = struct.pack("<8I", client | source << 8 | space << 24, 0, 0, program, *(*data, 0, 0, 0, 0)[:4])
         self.wptr = (self.wptr + 32) % size
         self.v[self.n.at["IH_RB_WPTR"]] = self.wptr
         place[:] = struct.pack("<I", self.wptr)

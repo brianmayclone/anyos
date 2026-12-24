@@ -44,6 +44,11 @@ def stage(args, folder):
     else:
         shutil.copy(build / "amdgpu" / module, modules / module)
     shutil.copy(build / "sysroot/System/compositor/compositor", root / "System/compositor/compositor")
+    if args.load:
+        program = root / "System/var/lxe/rootfs/opt/load"
+        program.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["clang", "--target=x86_64-linux-gnu", "-static", "-nostdlib", "-ffreestanding", "-fno-stack-protector",
+                        "-fno-pic", "-O1", "-I/usr/include/x86_64-linux-gnu", ROOT / "tests/drivers/amd_load.c", "-o", program], check=True)
     disk = folder / "disk.img"
     with (folder / "mkimage.log").open("w") as log:
         subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader", args.bootloader,
@@ -62,6 +67,7 @@ def main():
     cli.add_argument("--bootloader", type=Path, required=True)
     cli.add_argument("--no-copy", action="store_true", help="start AMD's driver without the copy engine")
     cli.add_argument("--fault", help="passed to the model")
+    cli.add_argument("--load", action="store_true", help="AMD: a program uses and hangs the same engine meanwhile")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -113,6 +119,9 @@ def main():
         keys = ("esc", *["down"] * 20, "up", "up", "ret")
         with linux_gui.boot(args, disk, fresh=True, boot_keys=keys, qmp=args.output / "qmp") as guest:
             good &= look("login")
+            if args.load:
+                guest.enter("lxe run /opt/load &")
+                guest.wait(rb"CLIENT load", 30)
             guest.enter("ls -la /System/bin")
             time.sleep(4)
             good &= look("scrolled")
@@ -133,6 +142,15 @@ def main():
             time.sleep(2)
             good &= look("moved")
             linux_gui.check((args.output / "screen.png").read_bytes() != before, "the window did not move")
+            if args.load:
+                guest.wait(rb"CLIENT nowhere", 60)
+                guest.wait(rb"CLIENT hang", 60)
+                good &= look("addresses")
+                guest.enter("ls -la /System/bin")
+                guest.wait(rb"CLIENT result of the hang", 60)
+                guest.wait(rb"CLIENT result of the hang", 60)
+                good &= look("hang")
+                guest.wait(rb"CLIENT PASS", 60)
             if args.fault:
                 time.sleep(25)  # after 10 s the driver itself deals with a card that hangs
             guest.enter("echo still here")
@@ -151,6 +169,8 @@ def main():
     # What the kernel has to say about the card
     works, wrong, stops = ("copying by the card works" in text, "gives wrong pixels" in text,
                            "stopped copying" in text)
+    if args.load and stops:  # the hang holds up the desktop's copies too
+        args.fault = "stop"
     good &= (works, wrong, stops) == {None: (True, False, False), "wrong": (False, True, False),
                                       "stop": (True, False, True), "dead": (True, False, True), "lose": (True, False, True),
                                       "hang": (False, False, False)}.get(

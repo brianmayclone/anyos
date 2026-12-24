@@ -384,7 +384,10 @@ python3 tests/drivers/desktop_copy.py --card amd --sysroot DIR --bootloader FILE
 Der Test meldet sich an, rollt in einem Terminal und verschiebt dessen Fenster. Nach jedem Schritt
 vergleicht die Nachbildung jeden Bildpunkt auf dem Schirm mit dem Bildspeicher des Compositors.
 Mit `--fault` kopiert die Einheit falsch (`wrong`), bleibt im Betrieb stehen (AMD `stop`, `dead`
-ohne möglichen Neustart, Intel `lose`) oder antwortet nie (Intel `hang`). Auf echter Hardware ist
+ohne möglichen Neustart, Intel `lose`) oder antwortet nie (Intel `hang`). Mit `--load` (AMD) benutzt
+ein Linux-Programm gleichzeitig dieselben Kopiereinheiten über `/dev/dri`, greift auf nicht belegte
+Adressen zu und hängt danach beide Einheiten auf. Die Zugriffe gehen ins Leere, der Schreibtisch
+steht beim Hänger etwa eine Sekunde, und nach dem Neustart der Einheiten rechnet das Programm wieder richtig. Auf echter Hardware ist
 dieser Weg noch nicht gelaufen, und ob er dort schneller ist, ist nicht gemessen.
 
 Für AMD gibt es denselben Weg mit `gpu=amdgpu`, ohne Eintrag im Startmenü. Mit der

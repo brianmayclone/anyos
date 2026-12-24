@@ -11,6 +11,8 @@ FILL, TABLE, REGISTER, CACHE = 11, 12, 14, 17
 LENGTH = {COPY: 7, INDIRECT: 6, FENCE: 4, TRAP: 2, CONDITION: 5, FILL: 5, TABLE: 10, REGISTER: 3, CACHE: 5}
 VALID, SYSTEM, LEAF = 1, 2, 1 << 54
 ADDRESS = 0xFFFFFFFFF000
+WANTS_MISSING = 0x8000  # GCVM_CONTEXT1_CNTL: an interrupt for a page that is not there
+TABLES = 0x1B  # the unit for addresses, as the sender of an interrupt
 COMPARE = [lambda a, b: True, lambda a, b: a < b, lambda a, b: a <= b, lambda a, b: a == b,
            lambda a, b: a != b, lambda a, b: a >= b, lambda a, b: a > b]
 
@@ -19,13 +21,17 @@ class Fault(Exception):
     pass
 
 
+class Missing(Fault):
+    """A program's address that leads nowhere"""
+
+
 class Wait(Exception):
     """A condition is not met yet"""
 
 
 class Engine:
     def __init__(self, card, number, fault=None):
-        self.fault, self.frames, self.frame = fault, 0, None
+        self.fault, self.frames, self.frame, self.lost = fault, 0, None, 0
         self.card, self.number, self.shift = card, number, 0x600 * number
         self.done, self.bytes, self.stopped, self.busy = collections.Counter(), 0, None, False
         self.at = {name: card.n.at[f"SDMA0_{name}"] + self.shift for name in (
@@ -74,37 +80,54 @@ class Engine:
 
         table, number = context("BASE"), (address >> 12) - context("START")
         if not 0 <= number <= context("END") - context("START"):
-            raise Fault(f"address {address:x} is outside the range of space {vmid}")
+            raise Missing(f"address {address:x} is outside the range of space {vmid}")
         control = card.v.get(card.n.at["GCVM_CONTEXT0_CNTL"] + vmid, 0)
         for level in range(control >> 1 & 3, -1, -1):
             index = number >> 9 * level
             if level != control >> 1 & 3:
                 index &= 511
             if not table & VALID:
-                raise Fault(f"address {address:x} of space {vmid} has no table at level {level}")
+                raise Missing(f"address {address:x} of space {vmid} has no table at level {level}")
             entry = self.physical((table & 0xFFFFFFFFFFC0) + 8 * index, table & SYSTEM, 8)
             table = int.from_bytes(entry, "little")
             if level and table & LEAF:
                 break
         if not table & VALID:
-            raise Fault(f"address {address:x} of space {vmid} is not mapped")
+            raise Missing(f"address {address:x} of space {vmid} is not mapped")
         size = 4096 << 9 * level
         within = address & size - 1
         return (table & ADDRESS & -size) + within, bool(table & SYSTEM), rest
 
-    def pieces(self, address, size, vmid):
+    def pieces(self, address, size, vmid, write=False):
         while size:
-            place, system, rest = self.page(address, vmid)
-            n = min(rest, size)
-            yield self.physical(place, system, n)
+            n = min(4096 - (address & 4095), size)
+            try:
+                place, system, _ = self.page(address, vmid)
+                view = self.physical(place, system, n)
+            except Missing:
+                if not vmid:
+                    raise
+                # Reads as zeros, writes are lost, and the engine goes on.
+                view = memoryview(bytearray(n))
+                self.missing(address, vmid, write)
+            yield view
             address, size = address + n, size - n
+
+    def missing(self, address, vmid, write):
+        """Tells the driver, if it wants to know"""
+        card = self.card
+        self.lost += 1
+        if card.v.get(card.n.at["GCVM_CONTEXT0_CNTL"] + vmid, 0) \
+                & WANTS_MISSING:
+            card.v[card.n.at["GCVM_L2_PROTECTION_FAULT_STATUS"]] = 1 << 4 | write << 18 | vmid << 20
+            card.interrupt(0, TABLES, vmid, address >> 12 & 0xFFFFFFFF, address >> 44 & 15 | write << 5)
 
     def load(self, address, size, vmid):
         return b"".join(self.pieces(address, size, vmid))
 
     def store(self, address, data, vmid):
         at = 0
-        for view in self.pieces(address, len(data), vmid):
+        for view in self.pieces(address, len(data), vmid, True):
             view[:] = data[at:at + len(view)]
             at += len(view)
 
@@ -247,4 +270,5 @@ class Engine:
                  POLL: "wait", CONDITION: "condition", FILL: "fill", TABLE: "table", REGISTER: "register", CACHE: "cache"}
         did = ", ".join(f"{who} {names[op]} {n}" for (who, op), n in sorted(self.done.items()) if op != NOP)
         return f"copy engine {self.number}: {self.bytes >> 10} KiB, {self.frames} times to the screen; {did or 'nothing'}" \
+            + (f"; {self.lost} pages that are not there" if self.lost else "") \
             + (f"; stopped: {self.stopped}" if self.stopped else "")
