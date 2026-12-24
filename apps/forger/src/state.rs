@@ -8,12 +8,16 @@ use crate::render::Renderer;
 use crate::save::{PlayerSnapshot, WorldSnapshot, WorldSummary};
 use crate::settings::GameSettings;
 use crate::world::World;
+use crate::sim::Sim;
+use crate::session::Session;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AppMode {
     MainMenu,
     WorldSelect,
     Settings,
+    /// Looking for the games of others.
+    Together,
     /// The world stands still behind a menu.
     Paused,
     InGame,
@@ -41,9 +45,22 @@ pub struct GameState {
     pub fb_w: u32,
     pub fb_h: u32,
     pub render_divisor: u32,
-    pub world: World,
-    pub bodies: crate::physics::bodies::Bodies,
-    pub flow: crate::physics::flow::Flow,
+    pub sim: Sim,
+    pub session: Session,
+    /// Guests of earlier games in this world.
+    pub absent: Vec<crate::net::server::Absent>,
+    pub search: Option<crate::net::lan::Search>,
+    /// Length of a day in the game of somebody else.
+    pub day_seconds: u32,
+    /// Lines of the talk and when they came.
+    pub talk: Vec<(String, u32)>,
+    /// The line being written.
+    pub chat: Option<String>,
+    /// The orders for the helper are open.
+    pub orders: bool,
+    /// Fades from one after a blow.
+    pub struck: f32,
+    pub hit_at: u32,
     pub demo: Option<crate::demo::Demo>,
     pub renderer: Renderer,
     pub player: Player,
@@ -74,7 +91,7 @@ pub struct GameState {
 pub static mut STATE: Option<GameState> = None;
 
 pub extern "C" fn world_query(x: i32, y: i32, z: i32) -> bool {
-    unsafe { STATE.as_ref().map_or(false, |s| s.world.is_solid(x, y, z)) }
+    unsafe { STATE.as_ref().map_or(false, |s| s.sim.world.is_solid(x, y, z)) }
 }
 
 pub fn apply_settings(s: &mut GameState) {
@@ -90,7 +107,9 @@ pub fn apply_settings(s: &mut GameState) {
     s.fb_h = (s.canvas_h / s.render_divisor).max(1);
     s.renderer.set_reflections(s.settings.reflections);
     s.player.look_speed = s.settings.look_speed();
-    crate::render::set_day_length(s.settings.day_seconds());
+    if s.session.guest().is_none() {
+        crate::render::set_day_length(s.settings.day_seconds());
+    }
     s.renderer.set_view_quality(s.settings.fog_distance());
     s.renderer.set_shadow_quality(
         s.settings.shadow_strength(),
@@ -107,18 +126,15 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     let spawn_z = snapshot.player.z as i32;
     world.ensure_chunks_around(spawn_x, spawn_z, 2);
 
-    s.world = world;
-    s.bodies = crate::physics::bodies::Bodies::new(s.world.seed);
-    s.flow = Default::default();
-    s.renderer.clear_chunks();
-    let keys: Vec<(i32, i32)> = s.world.chunks.keys().copied().collect();
-    for (cx, cz) in keys {
-        let mesh = crate::mesh::build_chunk_mesh(&s.world, cx, cz);
-        s.renderer.upload_chunk(cx, cz, mesh);
-        if let Some(chunk) = s.world.chunks.get_mut(&(cx, cz)) {
-            chunk.dirty = false;
-        }
+    s.sim = Sim::new(world);
+    s.absent = snapshot.guests;
+    if let Some(old) = snapshot.helper {
+        let helper = s.sim.life.add(crate::life::Species::Helper, old.pos);
+        helper.master = crate::net::server::HOST;
+        helper.order = old.order;
+        helper.load = old.load;
     }
+    show_land(s);
 
     s.inventory.restore_snapshot(
         snapshot.inventory_counts,
@@ -127,13 +143,42 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     );
 
     let (x, y, z) = if snapshot.player.new_spawn {
-        s.world.spawn()
+        s.sim.world.spawn()
     } else {
         (snapshot.player.x, snapshot.player.y, snapshot.player.z)
     };
-    s.vitals = snapshot.player.vitals;
+    begin(s, snapshot.player.vitals, [x, y, z]);
+    s.player.yaw = snapshot.player.yaw;
+    s.player.pitch = snapshot.player.pitch;
+    s.player
+        .set_flying(snapshot.player.flying && !s.vitals.survival);
+    s.current_world_id = snapshot.summary.id;
+    s.current_world_name = snapshot.summary.name;
+    s.autosave_at_ms = anyos_std::sys::uptime_ms().wrapping_add(4000);
+}
+
+/// Meshes of all land that is there.
+fn show_land(s: &mut GameState) {
+    s.renderer.clear_chunks();
+    let keys: Vec<(i32, i32)> = s.sim.world.chunks.keys().copied().collect();
+    for (cx, cz) in keys {
+        let mesh = crate::mesh::build_chunk_mesh(&s.sim.world, cx, cz);
+        s.renderer.upload_chunk(cx, cz, mesh);
+        if let Some(chunk) = s.sim.world.chunks.get_mut(&(cx, cz)) {
+            chunk.dirty = false;
+        }
+    }
+}
+
+/// Put the player into the world that is there.
+fn begin(s: &mut GameState, vitals: crate::survival::Vitals, [x, y, z]: crate::math::V3) {
+    s.vitals = vitals;
     s.clock = crate::survival::Clock::default();
     s.backpack = false;
+    s.orders = false;
+    s.chat = None;
+    s.talk.clear();
+    s.struck = 0.0;
     s.rescue_notice = 0;
     s.mining_active = false;
     s.inventory_key_down = false;
@@ -141,16 +186,50 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     crate::game::reset_mining(s);
     libphysics_client::physics_init(world_query);
     s.player = Player::new(x, y, z);
-    s.player.yaw = snapshot.player.yaw;
-    s.player.pitch = snapshot.player.pitch;
-    s.player
-        .set_flying(snapshot.player.flying && !s.vitals.survival);
+    s.player.look_speed = s.settings.look_speed();
     crate::game::sync_selected_block(&s.inventory, &mut s.player);
-
     s.in_world = true;
-    s.current_world_id = snapshot.summary.id;
-    s.current_world_name = snapshot.summary.name;
-    s.autosave_at_ms = anyos_std::sys::uptime_ms().wrapping_add(4000);
+}
+
+/// The server let us in, its world is already in `sim`.
+pub fn enter_as_guest(s: &mut GameState, survival: bool, pos: crate::math::V3) {
+    s.current_world_id.clear();
+    s.current_world_name.clear();
+    s.sim.world.ensure_chunks_around(pos[0] as i32, pos[2] as i32, 2);
+    show_land(s);
+    s.inventory = Inventory::new();
+    begin(s, crate::survival::Vitals::new(survival), pos);
+    s.search = None;
+    s.app_mode = AppMode::InGame;
+    crate::menu::refresh_menu_state(s);
+    s.canvas.focus();
+}
+
+/// Everything of the world and the player that is kept.
+pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
+    if s.current_world_id.is_empty() || !s.in_world {
+        return None;
+    }
+    let helper = s.sim.life.creatures.iter().find(|c| {
+        c.species == crate::life::Species::Helper && c.master == crate::net::server::HOST
+    });
+    Some(WorldSnapshot {
+        summary: WorldSummary {
+            id: s.current_world_id.clone(),
+            name: s.current_world_name.clone(),
+            seed: s.sim.world.seed,
+        },
+        player: current_player_snapshot(s)?,
+        inventory_counts: s.inventory.counts_snapshot(),
+        inventory_hotbar: s.inventory.hotbar_snapshot(),
+        inventory_selected_slot: s.inventory.selected_slot(),
+        modifications: s.sim.world.modifications.clone(),
+        guests: match &s.session {
+            Session::Host { server, .. } => crate::net::alone::everybody(server),
+            _ => s.absent.clone(),
+        },
+        helper: helper.map(|c| crate::save::HelperSnapshot { pos: c.pos, order: c.order, load: c.load }),
+    })
 }
 
 pub fn current_player_snapshot(s: &GameState) -> Option<PlayerSnapshot> {

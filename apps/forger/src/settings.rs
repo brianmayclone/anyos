@@ -26,6 +26,8 @@ pub struct GameSettings {
     /// Speed of the view, 50 is the middle.
     pub mouse_speed: u32,
     pub show_fps: bool,
+    /// Name in games with others, empty for the name of the user.
+    pub player_name: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,12 +46,13 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/day_length", "normal"),
     default_int("config/mouse_speed", 50),
     default_bool("config/show_fps", false),
+    default_string("config/player_name", ""),
 ];
 const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
 const FORGER_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/forger",
     RegistryScope::User,
-    2,
+    3,
     &["config"],
     FORGER_SETTINGS_DEFAULTS,
     FORGER_SETTINGS_MIGRATIONS,
@@ -89,6 +92,7 @@ impl GameSettings {
             },
             mouse_speed: schema().read_i64("config/mouse_speed").unwrap_or(50).clamp(0, 100) as u32,
             show_fps: schema().read_bool("config/show_fps").unwrap_or(false),
+            player_name: text("config/player_name"),
         }
     }
 
@@ -115,8 +119,24 @@ impl GameSettings {
         if self.mouse_speed != old.mouse_speed {
             let _ = schema().write_i64("config/mouse_speed", self.mouse_speed as i64);
         }
+        if self.player_name != old.player_name {
+            let _ = schema().write_string("config/player_name", &self.player_name);
+        }
         if self.show_fps != old.show_fps {
             let _ = schema().write_bool("config/show_fps", self.show_fps);
+        }
+    }
+
+    /// Name others see.
+    pub fn name(&self) -> String {
+        if !self.player_name.is_empty() {
+            return self.player_name.clone();
+        }
+        let mut buf = [0u8; 64];
+        let len = anyos_std::env::get("USER", &mut buf) as usize;
+        match buf.get(..len).and_then(|b| core::str::from_utf8(b).ok()) {
+            Some(name) if !name.is_empty() => String::from(name),
+            _ => String::from(anyos_std::i18n::t("Player")),
         }
     }
 

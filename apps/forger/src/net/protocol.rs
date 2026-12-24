@@ -36,6 +36,8 @@ pub enum ToServer {
     CallHelper,
     Craft(u8),
     Chat(String),
+    /// Back to the starting point after an accident.
+    Rescue,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -227,6 +229,7 @@ impl ToServer {
             Self::CallHelper => Out::new(7).done(),
             Self::Craft(n) => Out::new(8).u8(*n).done(),
             Self::Chat(text) => Out::new(9).text(text, CHAT).done(),
+            Self::Rescue => Out::new(10).done(),
         }
     }
 
@@ -248,6 +251,7 @@ impl ToServer {
             7 => Self::CallHelper,
             8 => Self::Craft(r.u8()?),
             9 => Self::Chat(r.text(CHAT)?),
+            10 => Self::Rescue,
             _ => return None,
         };
         r.0.is_empty().then_some(message)

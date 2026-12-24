@@ -7,8 +7,11 @@ use anyos_std::env;
 use anyos_std::json::Value;
 
 use crate::block;
+use crate::life::Order;
+use crate::math::V3;
+use crate::net::server::Absent;
+use core::fmt::Write;
 use crate::inventory::{Inventory, HOTBAR_SLOTS};
-use crate::world::World;
 
 #[derive(Clone)]
 pub struct WorldSummary {
@@ -36,6 +39,46 @@ pub struct WorldSnapshot {
     pub inventory_hotbar: [u8; HOTBAR_SLOTS],
     pub inventory_selected_slot: usize,
     pub modifications: BTreeMap<(i32, i32, i32), u8>,
+    /// Guests of earlier games and what they own.
+    pub guests: Vec<Absent>,
+    pub helper: Option<HelperSnapshot>,
+}
+
+#[derive(Clone, Copy)]
+pub struct HelperSnapshot {
+    pub pos: V3,
+    pub order: Order,
+    pub load: Option<(u8, u16)>,
+}
+
+fn place(v: &Value) -> V3 {
+    ["x", "y", "z"].map(|k| v[k].as_f64().unwrap_or(0.0) as f32)
+}
+
+fn set_place(v: &mut Value, pos: V3) {
+    for (k, n) in ["x", "y", "z"].into_iter().zip(pos) {
+        v.set(k, (n as f64).into());
+    }
+}
+
+/// Changed blocks as "x,y,z,id;" in one text, quick to write and read.
+fn pack(blocks: &BTreeMap<(i32, i32, i32), u8>) -> String {
+    let mut out = String::with_capacity(blocks.len() * 14);
+    for (&(x, y, z), &id) in blocks {
+        let _ = write!(out, "{},{},{},{};", x, y, z, id);
+    }
+    out
+}
+
+fn unpack(text: &str, blocks: &mut BTreeMap<(i32, i32, i32), u8>) {
+    for entry in text.split(';') {
+        let mut n = entry.split(',').map(|n| n.parse::<i32>().ok());
+        if let (Some(Some(x)), Some(Some(y)), Some(Some(z)), Some(Some(id))) = (n.next(), n.next(), n.next(), n.next()) {
+            if (0..block::BLOCK_COUNT as i32).contains(&id) {
+                blocks.insert((x, y, z), id as u8);
+            }
+        }
+    }
 }
 
 pub fn data_root() -> String {
@@ -126,6 +169,8 @@ pub fn fresh_world(seed: u32, survival: bool) -> WorldSnapshot {
         inventory_hotbar: inventory.hotbar_snapshot(),
         inventory_selected_slot: 0,
         modifications: BTreeMap::new(),
+        guests: Vec::new(),
+        helper: None,
     }
 }
 
@@ -221,7 +266,29 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         }
     }
 
+    unpack(root["blocks"].as_str().unwrap_or(""), &mut modifications);
+
+    let mut guests = Vec::new();
+    for item in root["guests"].as_array().into_iter().flatten() {
+        let mut counts = [0u16; block::BLOCK_COUNT];
+        for (n, value) in counts.iter_mut().zip(item["counts"].as_array().into_iter().flatten()) {
+            *n = value.as_u64().unwrap_or(0).min(u16::MAX as u64) as u16;
+        }
+        guests.push(Absent { name: String::from(item["name"].as_str().unwrap_or("")), pos: place(item), counts });
+    }
+    let helper = &root["helper"];
+    let helper = helper["order"].as_u64().and_then(|n| Order::from_u8(n as u8)).map(|order| HelperSnapshot {
+        pos: place(helper),
+        order,
+        load: helper["load"]
+            .as_u64()
+            .filter(|&id| block::is_collectible(id.min(255) as u8))
+            .map(|id| (id as u8, helper["count"].as_u64().unwrap_or(0).min(999) as u16)),
+    });
+
     Some(WorldSnapshot {
+        guests,
+        helper,
         summary: WorldSummary {
             id: String::from(id),
             name: String::from(name),
@@ -238,29 +305,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
     })
 }
 
-pub fn save_runtime_world(
-    world_id: &str,
-    world_name: &str,
-    world: &World,
-    player: &PlayerSnapshot,
-    inventory: &Inventory,
-) -> bool {
-    let snapshot = WorldSnapshot {
-        summary: WorldSummary {
-            id: String::from(world_id),
-            name: String::from(world_name),
-            seed: world.seed,
-        },
-        player: *player,
-        inventory_counts: inventory.counts_snapshot(),
-        inventory_hotbar: inventory.hotbar_snapshot(),
-        inventory_selected_slot: inventory.selected_slot(),
-        modifications: world.modifications.clone(),
-    };
-    save_world_snapshot(&snapshot)
-}
-
-fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
+pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     let world_dir = world_dir_path(&snapshot.summary.id);
     mkdir_p(&world_dir);
 
@@ -300,16 +345,31 @@ fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     );
     root.set("inventory", inventory);
 
-    let mut modifications = Value::new_array();
-    for (&(x, y, z), &block_id) in &snapshot.modifications {
+    root.set("blocks", pack(&snapshot.modifications).into());
+
+    let mut guests = Value::new_array();
+    for guest in &snapshot.guests {
         let mut item = Value::new_object();
-        item.set("x", x.into());
-        item.set("y", y.into());
-        item.set("z", z.into());
-        item.set("id", (block_id as u32).into());
-        modifications.push(item);
+        item.set("name", guest.name.clone().into());
+        set_place(&mut item, guest.pos);
+        let mut counts = Value::new_array();
+        for count in guest.counts {
+            counts.push((count as u32).into());
+        }
+        item.set("counts", counts);
+        guests.push(item);
     }
-    root.set("modifications", modifications);
+    root.set("guests", guests);
+    if let Some(helper) = snapshot.helper {
+        let mut item = Value::new_object();
+        set_place(&mut item, helper.pos);
+        item.set("order", (helper.order as u32).into());
+        if let Some((id, count)) = helper.load {
+            item.set("load", (id as u32).into());
+            item.set("count", (count as u32).into());
+        }
+        root.set("helper", item);
+    }
 
     anyos_std::fs::write_bytes(
         &world_file_path(&snapshot.summary.id),

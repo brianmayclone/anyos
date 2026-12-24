@@ -134,16 +134,16 @@ fn spawn_has_headroom_and_no_cell_can_be_placed_inside_player() {
 #[test]
 fn streaming_evicts_far_chunks_and_replays_player_edits() {
     let mut w = world::World::new(164);
-    w.stream(-1, -1, 1, |_, _| panic!());
+    w.stream_around(&[(-1, -1, 1)], 99, |_, _| panic!());
     w.set_block(-1, 180, -1, block::TORCH);
     assert!(!w.is_solid(-1, 180, -1));
     let mut freed = Vec::new();
     for x in 0..15 {
-        w.stream(x * 16, 0, 1, |x, z| freed.push((x, z)));
+        w.stream_around(&[(x * 16, 0, 1)], 99, |x, z| freed.push((x, z)));
         assert!(w.chunks.len() <= 25);
     }
     assert!(freed.contains(&(-1, -1)));
     assert_eq!(w.get_block(-1, 180, -1), block::AIR);
-    w.stream(-1, -1, 1, |_, _| {});
+    w.stream_around(&[(-1, -1, 1)], 99, |_, _| {});
     assert_eq!(w.get_block(-1, 180, -1), block::TORCH);
 }

@@ -90,11 +90,11 @@ uniform vec4 uLamp7;
 void main() {
     vec3 n = normalize(vNormal);
     vec3 side = abs(n);
-    vec2 face = floor(vTexCoord * 5.0);
+    vec2 face = floor(vTexCoord * 8.0);
     vec2 flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
     // Smaller texture levels reach further into the neighbour in the atlas.
     float inset = clamp(vSurface.z * 0.0011, 0.0078125, 0.0625);
-    vec2 uv = (face + fract(flat) * (1.0 - 2.0 * inset) + inset) * 0.2;
+    vec2 uv = (face + fract(flat) * (1.0 - 2.0 * inset) + inset) * 0.125;
     vec3 right = vec3(1.0 - side.x, 0.0, side.x);
     vec3 down = vec3(0.0, side.y - 1.0, side.y);
     if (vTexCoord.x < 0.0) {

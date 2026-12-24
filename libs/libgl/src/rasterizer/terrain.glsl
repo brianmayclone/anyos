@@ -16,8 +16,8 @@ uniform float uFogEnd;
 uniform vec2 uShadowTexelSize;
 uniform float uShadowStrength;
 void main() {
-    vec2 face = floor(vTexCoord * 5.0);
-    vec2 tiled = (face + fract(vFaceUV.xy) * 0.984375 + 0.0078125) * 0.2;
+    vec2 face = floor(vTexCoord * 8.0);
+    vec2 tiled = (face + fract(vFaceUV.xy) * 0.984375 + 0.0078125) * 0.125;
     if (vTexCoord.x < 0.0) {
         tiled = vec2(-vTexCoord.x, vTexCoord.y);
     }

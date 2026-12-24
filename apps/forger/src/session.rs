@@ -1,0 +1,343 @@
+//! Alone, host or guest: who decides about the world, and how the player of
+//! this machine takes part.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use anyos_std::i18n::{t, tf};
+
+use crate::block;
+use crate::life::{Order, Person, Species};
+use crate::math::*;
+use crate::net::client::{Client, News};
+use crate::net::lan::Door;
+use crate::net::link::{Link, State};
+use crate::net::protocol::{Look, ToServer};
+use crate::net::server::{turned, Notice, Server, HOST};
+use crate::physics::Cell;
+use crate::sim::{Effect, Sim};
+use crate::state::{AppMode, GameState};
+use crate::survival::STEP;
+use crate::{player, render};
+
+/// Milliseconds a line of the talk stays on the picture.
+const TALK: u32 = 9000;
+
+pub enum Session {
+    Alone,
+    Host { door: Door, server: Server },
+    Guest { link: Link, client: Client },
+}
+
+/// Somebody else in the same world, for the picture.
+pub struct Shown {
+    pub id: u32,
+    pub name: String,
+    pub pos: V3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub stride: f32,
+}
+
+impl Session {
+    pub fn online(&self) -> bool {
+        !matches!(self, Self::Alone)
+    }
+
+    pub fn guest(&mut self) -> Option<&mut Client> {
+        match self {
+            Self::Guest { client, .. } => Some(client),
+            _ => None,
+        }
+    }
+
+    pub fn others(&self) -> Vec<Shown> {
+        match self {
+            Self::Alone => Vec::new(),
+            Self::Host { server, .. } => server
+                .guests
+                .iter()
+                .filter_map(|g| {
+                    let name = g.name.clone()?;
+                    Some(Shown { id: g.id, name, pos: g.shown, yaw: g.yaw, pitch: g.pitch, stride: g.stride })
+                })
+                .collect(),
+            Self::Guest { client, .. } => client
+                .seen()
+                .map(|o| Shown { id: o.id, name: o.name.clone(), pos: o.pos, yaw: o.yaw, pitch: o.pitch, stride: o.stride })
+                .collect(),
+        }
+    }
+}
+
+fn place(s: &GameState) -> V3 {
+    let (x, y, z) = s.player.position();
+    [x, y, z]
+}
+
+/// Number of the own player.
+pub fn own(s: &GameState) -> u32 {
+    match &s.session {
+        Session::Guest { client, .. } => client.id,
+        _ => HOST,
+    }
+}
+
+/// Open the present world to the local network.
+pub fn open(s: &mut GameState) -> bool {
+    if s.session.online() {
+        return false;
+    }
+    let Some(door) = Door::open(&s.current_world_name) else { return false };
+    let mut server = Server::new(s.vitals.survival, s.settings.day_seconds(), Some(s.settings.name()));
+    server.absent = s.absent.clone();
+    s.sim.world.journal.clear();
+    s.sim.world.hosting = true;
+    s.sim.bodies.bursts.clear();
+    s.session = Session::Host { door, server };
+    true
+}
+
+/// Leave the game of others, or close the own one.
+pub fn close(s: &mut GameState) {
+    if let Session::Host { server, .. } = &s.session {
+        s.absent = crate::net::alone::everybody(server);
+    }
+    s.sim.world.hosting = false;
+    s.sim.world.journal.clear();
+    s.session = Session::Alone;
+}
+
+pub fn join(s: &mut GameState, address: &str) -> bool {
+    let Some(link) = Link::call(address) else { return false };
+    s.session = Session::Guest { link, client: Client::new(&s.settings.name()) };
+    true
+}
+
+/// Take in what the server sent. Called for every picture.
+pub fn read(s: &mut GameState) {
+    let mut session = core::mem::replace(&mut s.session, Session::Alone);
+    let mut lost = None;
+    if let Session::Guest { link, client } = &mut session {
+        for news in client.receive(&link.read(), &mut s.sim) {
+            match news {
+                News::Begin { survival, spawn, day_seconds, hour } => {
+                    render::set_day(day_seconds, hour);
+                    s.day_seconds = day_seconds;
+                    crate::state::enter_as_guest(s, survival, spawn);
+                }
+                News::Supplies(counts) => {
+                    s.inventory.receive(&counts);
+                    crate::game::sync_selected_block(&s.inventory, &mut s.player);
+                }
+                News::Strike { damage, from } => strike(s, damage, from),
+                News::Teleport([x, y, z]) => s.player.move_to(x, y, z),
+                News::Hour(hour) => render::set_day(s.day_seconds, hour),
+                News::Said { from, text } => say(s, &from, &text),
+                News::Lost(why) => lost = lost.or(Some(String::from(t(&why)))),
+            }
+        }
+        link.write(&mut client.out);
+        if lost.is_none() && link.state() == State::Lost {
+            let why = if client.begun { "The connection to the game was lost." } else { "There is no game at this address." };
+            lost = Some(String::from(t(why)));
+        }
+    }
+    s.session = session;
+    if let Some(why) = lost {
+        close(s);
+        crate::menu::ended(s, &why);
+    }
+}
+
+pub fn strike(s: &mut GameState, damage: f32, _from: V3) {
+    if s.vitals.survival && damage > 0.0 {
+        s.vitals.health -= damage;
+        s.vitals.recovering = 5.0;
+        s.struck = 1.0;
+    }
+}
+
+pub fn say(s: &mut GameState, from: &str, text: &str) {
+    let line = if from.is_empty() { String::from(text) } else { alloc::format!("{}: {}", from, text) };
+    s.talk.push((line, anyos_std::sys::uptime_ms()));
+    if s.talk.len() > 6 {
+        s.talk.remove(0);
+    }
+}
+
+pub fn forget_old_talk(s: &mut GameState, now: u32) {
+    s.talk.retain(|(_, then)| now.wrapping_sub(*then) < TALK);
+}
+
+/// Send a line everybody reads.
+pub fn talk(s: &mut GameState, text: &str) {
+    let text = String::from(text.trim());
+    if text.is_empty() {
+        return;
+    }
+    match &mut s.session {
+        Session::Guest { client, .. } => client.send(ToServer::Chat(text)),
+        Session::Host { server, .. } => {
+            let name = s.settings.name();
+            server.say(&name, &text);
+            say(s, &name, &text);
+        }
+        Session::Alone => {}
+    }
+}
+
+/// One step of everything outside the own player.
+pub fn step(s: &mut GameState) {
+    let now = anyos_std::sys::uptime_ms();
+    let hour = render::hour(now);
+    let pos = place(s);
+    let (yaw, pitch) = (s.player.yaw, s.player.pitch);
+    s.struck = (s.struck - STEP * 2.0).max(0.0);
+    let mut session = core::mem::replace(&mut s.session, Session::Alone);
+    let mut effects = Vec::new();
+    let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), mortal: s.vitals.survival }];
+    match &mut session {
+        Session::Guest { link, client } => {
+            client.step(&mut s.sim, pos, yaw, pitch, STEP);
+            link.write(&mut client.out);
+            s.session = session;
+            return;
+        }
+        Session::Host { door, server } => {
+            effects = door.step(server, &mut s.sim, hour);
+            people.extend(server.people());
+        }
+        Session::Alone => {}
+    }
+    effects.extend(s.sim.step(&people, render::dark(hour), STEP));
+    let inventory = &mut s.inventory;
+    s.sim.bodies.collect(pos, STEP, |id| inventory.add_block(id));
+    for effect in &effects {
+        match *effect {
+            Effect::Strike { person: HOST, damage, from } => strike(s, damage, from),
+            Effect::Give { person: HOST, id, count } => {
+                for _ in 0..count {
+                    s.inventory.add_block(id);
+                }
+            }
+            // Falling masonry hurts.
+            Effect::Impact(hit) if hit.speed > 5.0 && length(sub(hit.pos, add(pos, [0.0, 0.9, 0.0]))) < 1.4 => {
+                strike(s, hit.speed * 1.5, hit.pos);
+            }
+            _ => {}
+        }
+    }
+    if let Session::Host { server, .. } = &mut session {
+        let me = Look { id: HOST, pos, yaw, pitch };
+        server.step(&mut s.sim, &effects, Some(me), hour, STEP);
+        for (name, notice) in core::mem::take(&mut server.news) {
+            match notice {
+                Notice::Joined => say(s, "", &tf("{} joined", &[&name])),
+                Notice::Left => say(s, "", &tf("{} has left", &[&name])),
+                Notice::Said(text) => say(s, &name, &text),
+            }
+        }
+    }
+    s.session = session;
+}
+
+pub fn dig(s: &mut GameState, at: Cell) {
+    let by = place(s);
+    match &mut s.session {
+        Session::Guest { client, .. } => {
+            // Shown at once, the server tells the rest.
+            let [x, y, z] = at;
+            client.send(ToServer::Break(at));
+            s.sim.world.set_block(x, y, z, block::AIR);
+        }
+        _ => s.sim.dig(at, by),
+    }
+}
+
+/// Put the block in hand into a free cell.
+pub fn put(s: &mut GameState, at: Cell) {
+    let Some(id) = s.inventory.selected_block() else { return };
+    let [x, y, z] = at;
+    let taken = |p: V3| {
+        crate::survival::overlaps_player((p[0], p[1], p[2]), player::PLAYER_WIDTH, player::PLAYER_HEIGHT, (x, y, z))
+    };
+    let by = place(s);
+    if !s.sim.world.can_place(x, y, z) || taken(by) || s.session.others().iter().any(|o| taken(o.pos)) {
+        return;
+    }
+    match &mut s.session {
+        Session::Guest { client, .. } => {
+            client.send(ToServer::Place(at, id));
+            s.sim.world.set_block(x, y, z, id);
+        }
+        _ => {
+            if !s.sim.put(at, id, by) {
+                return;
+            }
+        }
+    }
+    s.inventory.consume_selected();
+}
+
+/// Hit the creature in view, if one is nearer than the blocks behind it.
+pub fn hit(s: &mut GameState) -> bool {
+    let (x, y, z) = s.player.eye_position();
+    let eye = [x, y, z];
+    let (sy, cy) = sin_cos(s.player.yaw);
+    let (sp, cp) = sin_cos(s.player.pitch);
+    let Some((id, far)) = s.sim.life.looked_at(eye, [sy * cp, -sp, -cy * cp], 3.6) else { return false };
+    if let Some(wall) = player::raycast(&s.sim.world, x, y, z, s.player.yaw, s.player.pitch) {
+        if length(sub(crate::sim::middle([wall.x, wall.y, wall.z]), eye)) < far {
+            return false;
+        }
+    }
+    let helper = s.sim.life.creatures.iter().any(|c| c.id == id && c.species == Species::Helper);
+    let now = anyos_std::sys::uptime_ms();
+    if helper || now.wrapping_sub(s.hit_at) < 300 {
+        return true;
+    }
+    s.hit_at = now;
+    let by = place(s);
+    match &mut s.session {
+        Session::Guest { client, .. } => client.send(ToServer::Hit(id)),
+        _ => {
+            s.sim.hit(id, 9.0, by);
+        }
+    }
+    true
+}
+
+/// Order of the own helper, None without one.
+pub fn helper(s: &GameState) -> Option<Order> {
+    let own = own(s);
+    s.sim.life.creatures.iter().find(|c| c.species == Species::Helper && c.master == own).map(|c| c.order)
+}
+
+pub fn call_helper(s: &mut GameState) {
+    let pos = place(s);
+    match &mut s.session {
+        Session::Guest { client, .. } => client.send(ToServer::CallHelper),
+        _ => s.sim.life.call_helper(HOST, pos),
+    }
+}
+
+pub fn order(s: &mut GameState, order: Order) {
+    let own = own(s);
+    let Some(c) = s.sim.life.creatures.iter_mut().find(|c| c.species == Species::Helper && c.master == own) else { return };
+    c.order(order);
+    let helper = c.id;
+    if let Some(client) = s.session.guest() {
+        client.send(ToServer::Order { helper, order });
+    }
+}
+
+/// Leave a world whatever it is.
+pub fn leave(s: &mut GameState) {
+    crate::save_if_needed(s);
+    close(s);
+    s.in_world = false;
+    s.chat = None;
+    s.orders = false;
+    s.app_mode = AppMode::MainMenu;
+}

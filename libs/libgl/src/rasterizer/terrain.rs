@@ -41,7 +41,7 @@ impl Terrain {
         } else {
             // A whole greedy quad shares the atlas tile, even after clipping.
             [0, 1].map(|i| {
-                ((v[0][0][i] * 5.0) as u32 as f32 + fract(at(5, i)) * 0.984375 + 0.0078125) * 0.2
+                ((v[0][0][i] * 8.0) as u32 as f32 + fract(at(5, i)) * 0.984375 + 0.0078125) * 0.125
             })
         };
         let color = sample(0, u, v);
