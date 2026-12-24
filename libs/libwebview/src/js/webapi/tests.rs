@@ -42,6 +42,34 @@ fn reflected_attributes_and_form_controls_follow_the_document() {
 }
 
 #[test]
+fn a_form_knows_its_fields_by_name() {
+    let out = run(r#"
+        const div = document.createElement('div');
+        div.innerHTML = '<form id=f><input name=user value=anna><input type=radio name=r value=one><input type=radio name=r value=two checked><img name=logo><input type=checkbox id=ok></form><input form=f name=late>';
+        document.body.append(div);
+        const f = document.forms[document.forms.length - 1], q = (o, k) => o[k];
+        console.log('A', f.user.value, f['ok'] === document.getElementById('ok'), f[0] === f.user, f.logo.localName, f.late.name, typeof f.missing);
+        console.log('B', f.r.value, f.elements.r.value, f.elements.namedItem('r').length, String(f.r), f.r instanceof NodeList, f.r instanceof RadioNodeList);
+        f.r.value = 'one';
+        console.log('C', f.r.value, f.r[0].checked, f.r[1].checked);
+        let seen = ''; for (let i = 0; i < 400; i++) seen = q(f, 'user').name + f.user.type + typeof f.nothing;
+        console.log('D', seen, 'user' in f, 'nothing' in f, typeof f.submit, f.length);
+        f.user = 5; f.own = 1; f.querySelector('input').name = 'other';
+        console.log('E', f.user, f.own, f.other.value, Object.getPrototypeOf(f) === HTMLFormElement.prototype, String(f), String(HTMLFormElement.prototype));
+        const form = document.createElement('form'); form.innerHTML = '<input name=x value=1>';
+        const kinds = document.createElement('p'); kinds.innerHTML = '<input><input type=EMAIL><input type=odd><select></select><select multiple></select><textarea></textarea><input type=radio name=q checked><input type=radio name=q><input type=radio name=z checked>';
+        kinds.children[7].checked = true;
+        console.log('G', [].map.call(kinds.children, n => n.type).join(), kinds.children[6].checked, kinds.children[7].checked, kinds.children[8].checked);
+        console.log('F', form.x.value, document.getElementById('f').x === undefined);
+    "#);
+    for line in ["A anna true true img late undefined", "B two two 2 [object RadioNodeList] true true", "C one true false",
+        "D usertextundefined true false function 5", "E 5 1 anna true [object HTMLFormElement] [object HTMLFormElement]", "F 1 true",
+        "G text,email,text,select-one,select-multiple,textarea,radio,radio,radio false true true"] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
+}
+
+#[test]
 fn dataset_and_attributes_change_together() {
     let out = run(r#"
         const p = document.getElementById('p'), data = p.dataset;

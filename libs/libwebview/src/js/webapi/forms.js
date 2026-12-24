@@ -9,6 +9,24 @@
     Object.defineProperty(out, 'namedItem', { value: function (k) { return items.find(function (n) { return n.id === k || n.getAttribute('name') === k; }) || null; }, configurable: true });
     return out;
   }
+  // Controls with one name count as one (HTML 2.6.2.2).
+  class RadioNodeList {}
+  Object.setPrototypeOf(RadioNodeList.prototype, w.NodeList.prototype);
+  Object.defineProperty(RadioNodeList.prototype, Symbol.toStringTag, { value: 'RadioNodeList', configurable: true });
+  Object.defineProperty(w, 'RadioNodeList', { value: RadioNodeList, writable: true, configurable: true, enumerable: false });
+  function radio(n) { return n.localName === 'input' && n.type === 'radio'; }
+  property(RadioNodeList.prototype, 'value', function () { var on = Array.prototype.find.call(this, function (n) { return radio(n) && n.checked; }); return on ? on.value : ''; },
+    function (v) { var on = Array.prototype.find.call(this, function (n) { return radio(n) && n.value === String(v); }); if (on) on.checked = true; });
+  function named(items, name) {
+    var found = Array.prototype.filter.call(items, function (n) { return n.id === name || n.getAttribute('name') === name; });
+    return found.length > 1 ? Object.setPrototypeOf(found, RadioNodeList.prototype) : found[0] || null;
+  }
+  function controls(items) {
+    var out = collection(items);
+    items.forEach(function (n) { [n.id, n.getAttribute('name')].forEach(function (k) { if (k && Object.prototype.hasOwnProperty.call(out, k) && out[k] !== n && isNaN(k)) Object.defineProperty(out, k, { value: named(items, k), configurable: true }); }); });
+    Object.defineProperty(out, 'namedItem', { value: function (k) { return k === '' ? null : named(items, String(k)); }, configurable: true });
+    return out;
+  }
   function children(node, names) { return Array.prototype.filter.call(node.children, function (c) { return names.indexOf(c.localName) >= 0; }); }
   function index(node) { return node.parentNode ? Array.prototype.indexOf.call(node.parentNode.children, node) : -1; }
 
@@ -79,8 +97,11 @@
   property(form, 'elements', function () {
     var self = this, found = Array.prototype.filter.call(this.querySelectorAll(CONTROLS), function (n) { return n.type !== 'image' && (!n.hasAttribute('form') || n.getAttribute('form') === self.id); });
     if (this.id && this.isConnected) Array.prototype.forEach.call(document.querySelectorAll('[form]'), function (n) { if (n.getAttribute('form') === self.id && n.matches(CONTROLS) && found.indexOf(n) < 0) found.push(n); });
-    return collection(found);
+    return controls(found);
   });
+  Object.defineProperty(form, '\0field', { value: function (fields, name) {
+    return /^\d+$/.test(name) ? fields[name] : named(fields, name) || named(this.querySelectorAll('img'), name);
+  } });
   property(form, 'length', function () { return this.elements.length; });
   // Addresses and keywords of a submission (HTML 4.10.19.6).
   function submission(proto, prefix, fallback) {

@@ -16,6 +16,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::bytecode::{Chunk, Constant, Op};
 use crate::value::*;
+pub use lookup::NAMED_TAG;
 use lookup::{inherited_data, Found};
 
 const MAX_ENGINE_LOG_MESSAGES: usize = 128;
@@ -394,6 +395,9 @@ pub struct Vm {
     /// Last resort for a global name, before it counts as undefined. The
     /// browser finds elements by their id here.
     pub named_global: Option<fn(&mut Vm, &str) -> Option<JsValue>>,
+    /// The same for objects with a prototype marked by `NAMED_TAG`, such as
+    /// the fields of a form.
+    pub named_property: Option<fn(&mut Vm, &JsValue, &str) -> Option<JsValue>>,
     pub module_base_stack: Vec<String>,
     /// The language's own globals as they were before any script ran.
     pub intrinsics: Vec<(String, JsValue)>,
@@ -550,6 +554,7 @@ impl Vm {
             module_sources: BTreeMap::new(),
             list_prototypes: [None, None],
             named_global: None,
+            named_property: None,
             module_base_stack: Vec::new(),
             import_map: None,
             last_subject: None,
@@ -2788,7 +2793,7 @@ impl Vm {
                                 return JsValue::Undefined;
                             }
                         } else {
-                            let val = self.get_property_with_proto(&obj, &key_str);
+                            let val = self.get_or_named(&obj, &key_str);
                             val.push_to(&mut self.stack);
                         }
                     }
@@ -3238,7 +3243,7 @@ impl Vm {
                                 // edge cases (`primitive_value` String wrapper,
                                 // typed-array index access, etc.) that the IC
                                 // helper does not understand.
-                                let val = self.get_property_with_proto(&obj, name.as_str());
+                                let val = self.get_or_named(&obj, name.as_str());
                                 val.push_to(&mut self.stack);
                             }
                         }
@@ -3716,7 +3721,8 @@ impl Vm {
                     let Some(key_str) = self.coerce_property_key(key) else {
                         return JsValue::Undefined;
                     };
-                    let result = self.has_property(&obj, &key_str).unwrap_or(false);
+                    let result = self.has_property(&obj, &key_str).unwrap_or(false)
+                        || self.pending_exception.is_none() && self.find_named_property(&obj, &key_str).is_some();
                     if let Some(error) = self.pending_exception.take() {
                         if !self.handle_exception(error) {
                             return JsValue::Undefined;
@@ -4856,7 +4862,7 @@ impl Vm {
             }
             result
         } else {
-            self.get_property_with_proto(obj, key)
+            self.get_or_named(obj, key)
         }
     }
 

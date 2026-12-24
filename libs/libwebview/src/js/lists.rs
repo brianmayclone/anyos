@@ -95,6 +95,22 @@ pub(super) fn named_global(vm: &mut Vm, name: &str) -> Option<JsValue> {
     }
 }
 
+/// The fields of a form by name or number (HTML, 4.10.3). What the form has
+/// itself wins, unlike in the standard, as scripts here rely on it.
+pub(super) fn named_property(vm: &mut Vm, form: &JsValue, name: &str) -> Option<JsValue> {
+    if name.is_empty() || name.starts_with(['\0', '#']) || name.starts_with("__") {
+        return None;
+    }
+    // This also loads the script that answers.
+    let fields = vm.get_property_invoking_getter(form, "elements");
+    let find = vm.get_property_with_proto(form, "\0field");
+    if !matches!(find, JsValue::Function(_)) {
+        return None;
+    }
+    let found = vm.call_value(&find, &[fields, JsValue::String(name.into())], form.clone());
+    (!found.is_nullish()).then_some(found)
+}
+
 #[cfg(all(test, feature = "host"))]
 #[test]
 fn lists_and_named_elements_follow_the_document() {

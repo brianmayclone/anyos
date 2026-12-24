@@ -1451,6 +1451,7 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
             };
             JsValue::String(if matches!(kind.as_str(), "button" | "reset") { kind } else { "submit".into() }.into())
         }
+        "type" if choice::control_kind(vm).is_some() => choice::control_kind(vm).unwrap_or(JsValue::Undefined),
         "innerHTML" => JsValue::String(read_inner_html(vm, this_node_id(vm)).into()),
         "outerHTML" => JsValue::String(crate::js::read_outer_html(vm, this_node_id(vm)).into()),
         "contentWindow" => vm.get_global("window"),
@@ -1510,6 +1511,9 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: String) -> 
         }
         let attr = JsValue::String(name.to_ascii_lowercase().into());
         return if value.to_boolean() {
+            if name == "checked" {
+                choice::release_group(vm);
+            }
             el_set_attribute(vm, &[attr, JsValue::String(String::new().into())])
         } else {
             el_remove_attribute(vm, &[attr])
@@ -2023,6 +2027,7 @@ fn el_set_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // Same-origin iframe shim
 // ═══════════════════════════════════════════════════════════
 
+mod choice;
 pub(super) mod components;
 mod slots;
 pub(super) mod markup;

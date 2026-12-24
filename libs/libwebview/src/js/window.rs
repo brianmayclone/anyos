@@ -879,6 +879,7 @@ pub fn make_window(
     super::lists::install(vm, super::lists::List::Nodes, &node_list_ctor);
     super::lists::install(vm, super::lists::List::Collection, &html_collection_ctor);
     vm.named_global = Some(super::lists::named_global);
+    vm.named_property = Some(super::lists::named_property);
     let attr_ctor = make_native_constructor(vm, "Attr", win_attr_ctor, node_proto.clone());
     if let JsValue::Function(func) = &attr_ctor {
         if let Some(proto) = func.borrow().prototype.clone() {
@@ -1345,6 +1346,11 @@ fn install_html_element_constructor(
             let proto_val = JsValue::Object(proto);
             super::element::install_event_handler_accessors_value(&proto_val);
             match name {
+                "HTMLFormElement" => {
+                    if let JsValue::Object(o) = &proto_val {
+                        o.borrow_mut().internal_tag = Some(libjs::vm::NAMED_TAG.into());
+                    }
+                }
                 "HTMLAnchorElement" => {
                     super::element::install_reflected_accessors_value(&proto_val, &["href", "text"]);
                 }

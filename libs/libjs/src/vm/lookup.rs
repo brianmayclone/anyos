@@ -195,6 +195,36 @@ impl Vm {
     }
 }
 
+/// Marks a prototype whose objects have further properties, see
+/// `Vm::named_property`. Like any tag, it makes the end of the chain undecided.
+pub const NAMED_TAG: &str = "NamedProperties";
+
+impl Vm {
+    /// What only the host knows about an object without this property.
+    pub(super) fn find_named_property(&mut self, value: &JsValue, name: &str) -> Option<JsValue> {
+        let find = self.named_property?;
+        let JsValue::Object(object) = value else { return None };
+        let mut next = object.borrow().prototype.clone();
+        for _ in 0..MAX_DEPTH {
+            let parent = next?;
+            let parent = parent.borrow();
+            if parent.internal_tag.as_deref() == Some(NAMED_TAG) {
+                drop(parent);
+                return find(self, value, name);
+            }
+            next = parent.prototype.clone();
+        }
+        None
+    }
+
+    pub(super) fn get_or_named(&mut self, value: &JsValue, name: &str) -> JsValue {
+        match self.get_property_with_proto(value, name) {
+            JsValue::Undefined => self.find_named_property(value, name).unwrap_or(JsValue::Undefined),
+            found => found,
+        }
+    }
+}
+
 /// An own property is already known to be missing. Return the inherited data
 /// property, if an ordinary chain can decide it.
 pub(super) fn inherited_data(receiver: &JsObject, name: &str, hash: u32) -> Option<JsValue> {
