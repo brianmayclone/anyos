@@ -963,7 +963,41 @@ fn script_response(status: u16, raw: &str, body: Vec<u8>) -> libwebview::js::Scr
     libwebview::js::ScriptResponse { status, status_text, headers, body }
 }
 
+/// How long a failed attempt may have taken to be worth a second one.
+const RETRY_WITHIN_MS: u32 = 3_000;
+
+/// Fetch, once more if the connection failed before there was an answer. A
+/// page never asks again for a script or a style sheet it did not get.
 fn fetch_inner(
+    url: &Url,
+    cookies: &mut CookieJar,
+    pool: &mut ConnPool,
+    destination: FetchDestination,
+    script: Option<&libwebview::js::ScriptRequest>,
+    mut progress: Option<&mut dyn FnMut(libwebview::js::ScriptResponse, &[u8]) -> bool>,
+) -> Result<Response, FetchError> {
+    let start = anyos_std::sys::uptime_ms();
+    let mut answered = false;
+    let streams = progress.is_some();
+    let mut watch = |response: libwebview::js::ScriptResponse, body: &[u8]| {
+        answered = true;
+        progress.as_mut().is_none_or(|progress| progress(response, body))
+    };
+    let first = fetch_once(url, cookies, pool, destination, script, if streams { Some(&mut watch) } else { None });
+    let lost = matches!(
+        first,
+        Err(FetchError::DnsFailure | FetchError::ConnectFailure | FetchError::SendFailure | FetchError::NoResponse)
+    );
+    let safe = script.is_none_or(|script| matches!(script.method.as_str(), "GET" | "HEAD" | "OPTIONS"));
+    if !lost || !safe || answered || anyos_std::sys::uptime_ms().wrapping_sub(start) > RETRY_WITHIN_MS {
+        return first;
+    }
+    anyos_std::process::sleep(250);
+    anyos_std::println!("[http] trying the request again");
+    fetch_once(url, cookies, pool, destination, script, progress)
+}
+
+fn fetch_once(
     url: &Url,
     cookies: &mut CookieJar,
     pool: &mut ConnPool,
