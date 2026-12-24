@@ -78,6 +78,7 @@ typedef struct {
     unsigned root, access, view;
     int system, temporary, package;
     unsigned tags; // set and read by the owner of the handle
+    int classes; // opened below HKEY_CLASSES_ROOT
 } Key;
 typedef struct {
     unsigned id, generation;
@@ -174,6 +175,7 @@ static int lookup(Handle h, Key *out) {
         out->path[0] = 0;
         out->system = out->temporary = out->package = 0;
         out->tags = 0;
+        out->classes = 0;
         return 0;
     }
     KeySlot *slot = handle_slot(h);
@@ -674,6 +676,7 @@ static long open_nt(Handle h, const Unit *name, unsigned access, int create, Han
         path[n++] = '\\';
         h = 0;
     }
+    const unsigned given = n;
     while (*name) {
         if (n + 1 >= sizeof path / sizeof *path)
             return TOO_LONG;
@@ -682,9 +685,25 @@ static long open_nt(Handle h, const Unit *name, unsigned access, int create, Han
     path[n] = 0;
     NtKeyString text = {(uint16_t)(2 * n), (uint16_t)(2 * n + 2), path};
     NtKeyAttributes a = {.length = sizeof a, .root = h, .name = &text, .flags = 0x40};
-    unsigned status = create ? NtCreateKey(out, access, &a, 0, NULL, create == VOLATILE, disp)
-                             : NtOpenKeyEx(out, access, &a, 0);
-    return key_error(status);
+    if (!create)
+        return key_error(NtOpenKeyEx(out, access, &a, 0));
+    unsigned status = NtCreateKey(out, access, &a, 0, NULL, create == VOLATILE, disp);
+    // NtCreateKey need not make the keys above the last one. A package that
+    // puts its own function in its place relies on getting them one by one.
+    if (status != 0xc0000034u && status != 0xc000003au)
+        return key_error(status);
+    for (unsigned i = given + 1; i < n; ++i) {
+        if (path[i] != '\\')
+            continue;
+        Handle above;
+        text.length = (uint16_t)(2 * i);
+        status = NtCreateKey(&above, 0x20019, &a, 0, NULL, create == VOLATILE, NULL);
+        if (status)
+            return key_error(status);
+        NtClose(above);
+    }
+    text.length = (uint16_t)(2 * n);
+    return key_error(NtCreateKey(out, access, &a, 0, NULL, create == VOLATILE, disp));
 }
 // RegOverridePredefKey puts another key in the place of a hive for this
 // process, so that a program can watch what a component registers.
@@ -694,32 +713,78 @@ static Handle redirected(Handle h) {
     Handle other = root ? __atomic_load_n(&overrides[root & 15], __ATOMIC_ACQUIRE) : 0;
     return other ? other : h;
 }
+// The name of a key that was opened below HKCR, without the hive it is in.
+// Returns its length, or 0 for other keys.
+static unsigned classes_name(Handle h, Unit out[MAX_PATH_UNITS + 64], unsigned *view) {
+    Key key;
+    if (root_id(h) || lookup(h, &key) || !key.classes) return 0;
+    const Unit *name = out;
+    full_name(&key, out);
+    // \REGISTRY\USER\(user)\SOFTWARE\CLASSES, \REGISTRY\MACHINE\SOFTWARE\CLASSES
+    // or \REGISTRY\WXE\80000000. The 32-bit classes of the machine have a node more.
+    int narrow = key.root == MACHINE && key.path[ROOT_UNITS + 9] == '3';
+    for (unsigned i = key.root == USER || narrow ? 6 : key.root == MACHINE ? 5 : 4; i; ++name) {
+        if (!*name) return 0;
+        if (*name == '\\') --i;
+    }
+    unsigned n = 0;
+    while (name[n]) ++n;
+    for (unsigned i = 0; i <= n; ++i) out[i] = name[i];
+    *view = key.view;
+    return n;
+}
+static int missing_key(int err) { return err == MISSING || err == PATH_NOT_FOUND; }
+static int from_classes(int err, const Handle *out) {
+    KeySlot *slot = err ? NULL : handle_slot(*out);
+    if (slot) slot->key.classes = 1; // Nobody else knows the handle yet.
+    return err;
+}
 // A name below HKCR stands for the classes of the user, then for those of the
 // machine, whatever the access. Creating a key opens the one that is there.
 // Return a handle in the actual backing hive to preserve relative opens,
-// account isolation and WOW64 view. New keys stay in the hive of HKCR.
+// account isolation and WOW64 view. New keys stay in the hive of HKCR. The
+// handle remembers where it comes from: its subkeys can be in another hive.
 static int open_key(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
     h = redirected(h);
-    if (root_id(h) != 0x80000000u || !name || !*name)
+    if (!name || !*name)
         return open_nt(h, name, access, create, out, disp);
-    Unit path[MAX_PATH_UNITS] = L"Software\\Classes\\";
-    unsigned n = sizeof(L"Software\\Classes\\") / sizeof(Unit) - 1;
+    Unit path[MAX_PATH_UNITS + 64];
+    unsigned n, view;
+    if ((n = classes_name(h, path, &view))) {
+        int err = open_nt(h, name, access, 0, out, NULL);
+        if (missing_key(err)) {
+            path[n++] = '\\';
+            for (unsigned i = 0; n < MAX_PATH_UNITS && (path[n] = name[i]); ++i) ++n;
+            if (n < MAX_PATH_UNITS)
+                err = open_key(0x80000000u, path, access & (VIEW_64 | VIEW_32) ? access : access | view, 0, out, NULL);
+        }
+        if (create && missing_key(err))
+            return open_nt(h, name, access, create, out, disp);
+        if (create && !err && disp)
+            *disp = 2; // REG_OPENED_EXISTING_KEY
+        return err;
+    }
+    if (root_id(h) != 0x80000000u)
+        return open_nt(h, name, access, create, out, disp);
+    static const Unit classes[] = L"Software\\Classes\\";
+    n = sizeof classes / sizeof(Unit) - 1;
+    copy(path, classes, sizeof classes);
     for (unsigned i = 0; name[i]; ++i) {
         if (n + 1 >= MAX_PATH_UNITS)
-            return open_nt(h, name, access, create, out, disp);
+            return from_classes(open_nt(h, name, access, create, out, disp), out);
         path[n++] = name[i];
     }
     path[n] = 0;
     int err = open_nt(USER, path, access, 0, out, NULL);
-    if (err == MISSING || err == PATH_NOT_FOUND)
+    if (missing_key(err))
         err = open_nt(h, name, access, 0, out, NULL);
-    if (err == MISSING || err == PATH_NOT_FOUND)
+    if (missing_key(err))
         err = open_nt(MACHINE, path, access, 0, out, NULL);
-    if (create && (err == MISSING || err == PATH_NOT_FOUND))
-        return open_nt(h, name, access, create, out, disp);
+    if (create && missing_key(err))
+        return from_classes(open_nt(h, name, access, create, out, disp), out);
     if (create && !err && disp)
         *disp = 2; // REG_OPENED_EXISTING_KEY
-    return err;
+    return from_classes(err, out);
 }
 
 long API(RegOpenKeyExW, 20)
