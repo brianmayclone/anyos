@@ -12,6 +12,10 @@ use core::sync::atomic::{AtomicU64, AtomicUsize};
 const MOST: usize = MAX_OPEN_FILES / 4;
 
 static FILES: Mutex<Vec<Arc<MappedFile>>> = Mutex::new(Vec::new());
+
+pub(super) fn try_files() -> Option<impl Drop> {
+    FILES.try_lock()
+}
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 /// Marks by `inode` of the files above. Writes to all others need no search.
 static MARKS: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];

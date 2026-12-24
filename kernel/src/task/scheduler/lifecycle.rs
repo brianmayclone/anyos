@@ -596,6 +596,12 @@ fn wait_for_linux_workers(tid: u32) {
     }
 }
 
+fn has_live_children(tid: u32) -> bool {
+    SCHEDULER.lock().as_ref().is_some_and(|sched| {
+        sched.threads.iter().any(|t| t.parent_tid == tid && t.state != ThreadState::Terminated)
+    })
+}
+
 /// Terminate the current thread with an exit code. Wakes any waitpid waiter.
 /// Also terminates all child threads (cascade kill) and frees the page directory
 /// once no live threads remain in the address space.
@@ -628,6 +634,8 @@ pub fn exit_current(mut code: u32) {
     let pd_to_destroy: Option<PhysAddr>;
     let mut killed_children: super::cascade::ChildExits;
     let mut wake_kick_cpu: Option<usize> = None;
+    // The threads of this program end in the middle of what they do.
+    let calm = if has_live_children(tid) { crate::fs::vfs::calm() } else { None };
     crate::sched_diag::set(safe_cpu_id(get_cpu_id()), crate::sched_diag::PHASE_EXIT_CURRENT);
 
     {
@@ -664,6 +672,7 @@ pub fn exit_current(mut code: u32) {
             )
         {
             guard.release_no_irq_restore();
+            drop(calm);
             schedule();
             loop {
                 crate::arch::hal::halt();
@@ -764,6 +773,7 @@ pub fn exit_current(mut code: u32) {
     }
 
     kick_after_exit(killed_children.kicks, wake_kick_cpu);
+    drop(calm);
 
     // UART output can take milliseconds under load. Never serialize
     // every CPU behind the exit trace. The snapshot above remains valid
@@ -1130,6 +1140,16 @@ fn terminate_windows(code: u32, find: impl FnOnce(&super::Scheduler) -> Option<u
 
 /// Force a native task exit and cascade to its descendants.
 pub fn kill_thread(tid: u32) -> u32 {
+    end_thread(tid, None)
+}
+
+/// The same for a task that may be writing to a disk. Not for callers that
+/// hold a file system lock or have stopped the other processors.
+pub(crate) fn kill_thread_calmly(tid: u32) -> u32 {
+    end_thread(tid, crate::fs::vfs::calm())
+}
+
+fn end_thread(tid: u32, calm: Option<crate::fs::vfs::Calm>) -> u32 {
     let code = u32::MAX - 1;
     if tid == 0 {
         return u32::MAX;
@@ -1193,6 +1213,11 @@ pub fn kill_thread(tid: u32) -> u32 {
         };
         killed_children = sched.terminate_children(target_idx, tick);
         killed_children.kicks |= signal_kicks;
+        for (cpu, state) in sched.per_cpu.iter().enumerate() {
+            if cpu != cpu_id && state.current_tid == Some(tid) {
+                killed_children.kicks |= 1 << cpu;
+            }
+        }
         sched.threads[target_idx].state.set(ThreadState::Terminated);
         sched.threads[target_idx].exit_code = Some(code);
         sched.threads[target_idx].terminated_at_tick = Some(tick);
@@ -1219,6 +1244,7 @@ pub fn kill_thread(tid: u32) -> u32 {
     }
 
     kick_after_exit(killed_children.kicks, wake_kick_cpu);
+    drop(calm);
 
     if killed_children.count != 0 {
         crate::serial_println!(

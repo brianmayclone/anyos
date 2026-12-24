@@ -2,6 +2,8 @@
 //! Delegates to the mounted filesystem (exFAT or FAT16) and manages the global open file table.
 
 mod cache;
+mod calm;
+pub(crate) use calm::{calm, Calm};
 pub(crate) mod confined;
 mod protected;
 pub(crate) mod foreign;
@@ -57,6 +59,11 @@ struct SlotGate { held: AtomicBool }
 struct SlotWriter(&'static SlotGate);
 
 impl SlotGate {
+    fn try_lock(&'static self) -> Option<SlotWriter> {
+        self.held.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).ok()?;
+        Some(SlotWriter(self))
+    }
+
     fn lock(&'static self) -> SlotWriter {
         let mut attempts = 0;
         while self.held.load(Ordering::Relaxed)

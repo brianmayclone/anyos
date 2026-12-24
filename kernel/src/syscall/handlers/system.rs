@@ -1078,8 +1078,10 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     // Do this BEFORE killing threads so no other CPU can schedule, cascade-kill,
     // or interfere with our shutdown sequence. After this we are single-threaded.
     crate::serial_println!("kernel: halting other CPUs...");
+    let calm = crate::fs::vfs::calm();
     crate::arch::hal::halt_other_cpus();
     crate::arch::hal::disable_interrupts();
+    drop(calm);
 
     // ── Phase 3: Show shutdown/reboot screen ──
     // Write directly to framebuffer. Other CPUs are halted, compositor is frozen,

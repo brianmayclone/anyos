@@ -136,7 +136,7 @@ pub(crate) fn sys_kill_with_info(tid: u32, sig: u32, info: crate::ipc::signal::S
         }
         // Force-kill — existing behavior
         crate::debug_println!("sys_kill({}, SIGKILL)", tid);
-        return crate::task::scheduler::kill_thread(tid);
+        return crate::task::scheduler::kill_thread_calmly(tid);
     }
 
     // Check if thread exists

@@ -168,7 +168,59 @@ struct CaseResult {
     path: String,
 }
 
+/// End programs in the middle of writing. If one takes a lock of the file
+/// system with it, the next access of this program never returns.
+fn kill_writers(rounds: u32) -> bool {
+    let dir = "/tmp/vfsstress-kill";
+    fs::mkdir(dir);
+    for round in 0..rounds {
+        let writers = [0, 1].map(|i| spawn_vfsstress(&format!("--endless-writer {}/{}", dir, i), i));
+        if writers.contains(&u32::MAX) {
+            println!("vfsstress kill-writers FAIL spawn round={}", round);
+            return false;
+        }
+        process::sleep(30 + round * 7 % 40);
+        for tid in writers {
+            process::kill(tid);
+        }
+        let path = format!("{}/check", dir);
+        if fs::write_bytes(&path, &round.to_le_bytes()).is_err()
+            || fs::read_to_vec(&path).ok().as_deref() != Some(&round.to_le_bytes()[..])
+        {
+            println!("vfsstress kill-writers FAIL round={}", round);
+            return false;
+        }
+        for tid in writers {
+            process::waitpid(tid);
+        }
+        if round % 25 == 24 {
+            println!("vfsstress kill-writers round={}", round + 1);
+        }
+    }
+    println!("vfsstress kill-writers PASS rounds={}", rounds);
+    true
+}
+
+fn endless_writer(base: &str) -> ! {
+    let data = [0x5au8; 6000];
+    loop {
+        for i in 0..8 {
+            let path = format!("{}-{}", base, i);
+            let _ = fs::write_bytes(&path, &data);
+            fs::unlink(&path);
+        }
+    }
+}
+
 fn main() {
+    let mut buf = [0u8; 512];
+    let raw = process::args(&mut buf);
+    if let Some(base) = arg_value(raw, "--endless-writer") {
+        endless_writer(base);
+    }
+    if let Some(rounds) = arg_value(raw, "--kill-writers").and_then(|n| n.parse().ok()) {
+        process::exit(!kill_writers(rounds) as u32);
+    }
     if let Some(worker) = parse_perf_worker_config() {
         let code = match run_perf_worker(&worker) {
             Ok(()) => 0,

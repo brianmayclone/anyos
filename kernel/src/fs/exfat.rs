@@ -4275,6 +4275,10 @@ impl ExFatFsDriver {
     pub fn lock_inner(&self) -> crate::sync::mutex::MutexGuard<'_, ExFatFs> {
         self.inner.lock()
     }
+
+    pub(super) fn try_lock_inner(&self) -> Option<crate::sync::mutex::MutexGuard<'_, ExFatFs>> {
+        self.inner.try_lock()
+    }
 }
 
 impl Filesystem for ExFatFsDriver {

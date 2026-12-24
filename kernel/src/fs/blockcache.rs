@@ -51,7 +51,7 @@ const RANGE_SCAN_THRESHOLD: u32 = 1024;
 /// insert if that window is all dirty.
 const CLEAN_INSERT_SCAN_LIMIT: usize = 128;
 
-const MAX_DISKS: usize = 32;
+pub(crate) const MAX_DISKS: usize = 32;
 const KEY_SEAL: u64 = 0xB10C_CACE_D15C_5AFE;
 
 static WRITE_RANGE_START: [AtomicU64; MAX_DISKS] = {
@@ -82,6 +82,13 @@ impl Drop for WritebackGuard {
     }
 }
 
+pub(crate) fn try_enter_writeback(disk_id: usize) -> Option<WritebackGuard> {
+    WRITEBACK_IN_PROGRESS[disk_id]
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_ok()
+        .then(|| WritebackGuard { disk_id }) // built only by its owner, dropping it releases
+}
+
 /// Serialize a dirty snapshot with foreground writes that bypass the cache.
 /// A caller may yield while waiting, so it must hold no spinlock. Internal
 /// writeback and swap bypass this gate to avoid recursive acquisition.
@@ -92,11 +99,8 @@ pub(crate) fn enter_writeback(disk_id: u8) -> Option<WritebackGuard> {
     }
     let mut attempts = 0u32;
     loop {
-        if WRITEBACK_IN_PROGRESS[idx]
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
-        {
-            return Some(WritebackGuard { disk_id: idx });
+        if let Some(guard) = try_enter_writeback(idx) {
+            return Some(guard);
         }
         if crate::task::scheduler::current_tid() > 0 {
             crate::task::scheduler::contention_backoff(&mut attempts);

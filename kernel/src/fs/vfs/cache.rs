@@ -59,3 +59,7 @@ pub fn dir_cache_invalidate() {
         entry.cluster = 0;
     }
 }
+
+pub(super) fn try_directories() -> Option<impl Drop> {
+    DIR_CACHE.try_lock()
+}

@@ -13,6 +13,10 @@ static LIVE: AtomicUsize = AtomicUsize::new(0);
 static STORING: AtomicUsize = AtomicUsize::new(0);
 static FILES: Mutex<Vec<Weak<FilePages>>> = Mutex::new(Vec::new());
 
+pub(super) fn try_files() -> Option<impl Drop> {
+    FILES.try_lock()
+}
+
 pub(crate) struct FilePages {
     /// None once the file is gone. A new file of that name is another one.
     path: Mutex<Option<String>>,

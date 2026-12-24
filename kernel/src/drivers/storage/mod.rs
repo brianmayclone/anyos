@@ -603,6 +603,22 @@ fn io_lock_release() {
     }
 }
 
+/// No thread is inside a disk driver that serves one request at a time.
+pub(crate) struct DiskQuiet(());
+
+impl Drop for DiskQuiet {
+    fn drop(&mut self) {
+        io_lock_release();
+    }
+}
+
+pub(crate) fn try_quiet() -> Option<DiskQuiet> {
+    IO_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).ok()?;
+    IO_LOCK_OWNER_TID.store(crate::task::scheduler::current_tid(), Ordering::Relaxed);
+    IO_LOCK_ACQUIRED_TICK.store(crate::arch::hal::timer_current_ticks(), Ordering::Relaxed);
+    Some(DiskQuiet(()))
+}
+
 /// Keep foreground demand visible in the queue on single-slot controllers,
 /// even if the driver serializes commands internally.
 fn primary_serialized() -> bool {
