@@ -235,6 +235,7 @@ fn build() {
                 let note = heading(&i.page, include_bytes!("introduction/wifi.png"), HERO, &name, t(note));
                 if !i.wifi.message.is_empty() {
                     note.set_mark(ui::Mark::Error);
+                    note.set_text_color(ui::theme::colors().text);
                 }
                 let field = ui::TextField::new();
                 field.set_password_mode(true);
@@ -302,7 +303,9 @@ fn networks() {
         "" => "anyOS uses it to load drivers and updates.",
         message => message,
     }));
-    note.set_mark(if i.wifi.message.is_empty() { ui::Mark::None } else { ui::Mark::Error });
+    let failed = !i.wifi.message.is_empty();
+    note.set_mark(if failed { ui::Mark::Error } else { ui::Mark::None });
+    note.set_text_color(if failed { tc.text } else { tc.text_secondary });
     list.clear();
     list.set_visible(!i.wifi.networks.is_empty());
     for (n, ap) in i.wifi.networks.iter().enumerate() {
@@ -342,8 +345,9 @@ fn networks() {
         } else {
             ""
         };
-        let state = text(state, 306, 172, ui::TEXT_ALIGN_RIGHT, tc.text_secondary);
-        state.set_mark(if i.wifi.current(ap) { ui::Mark::Success } else { ui::Mark::None });
+        let current = i.wifi.current(ap);
+        let state = text(state, 306, 172, ui::TEXT_ALIGN_RIGHT, if current { tc.text } else { tc.text_secondary });
+        state.set_mark(if current { ui::Mark::Success } else { ui::Mark::None });
         if usable && !connected && i.joining.is_none() {
             let hit = ui::Label::new("");
             hit.set_position(0, 0);

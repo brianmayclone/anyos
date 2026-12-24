@@ -455,7 +455,7 @@ fn group_strip(s: &AppState, name: &str, y: i32) {
     });
     v.add(&rename);
     let n = String::from(name);
-    pill(v, LISTW as i32 - 106, y + 26, 90, t("Delete"), tc.control_hover, tc.text, move |_| crate::delete_group(&n)).set_mark(ui::Mark::Delete);
+    pill(v, LISTW as i32 - 116, y + 26, 100, t("Delete"), tc.control_hover, tc.text, move |_| crate::delete_group(&n)).set_mark(ui::Mark::Delete);
 }
 
 // ───────────────────────────── detail ─────────────────────────────

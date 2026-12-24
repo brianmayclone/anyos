@@ -200,7 +200,7 @@ fn update_timer_ui() {
     a.timer_display.set_text_color(tc.text);
     a.timer_status.set_text(status);
     a.timer_status.set_mark(mark);
-    a.timer_status.set_text_color(tc.text_secondary);
+    a.timer_status.set_text_color(tc.text);
     a.start_btn.set_text(action);
     a.start_btn.set_color(tc.accent);
     a.start_btn.set_text_color(0xFFFFFFFF);
@@ -231,7 +231,7 @@ fn submit_timer() {
         input.set_text("");
         start_timer(duration);
     } else {
-        app().timer_status.set_text(t("Use minutes or mm:ss"));
+        app().timer_status.set_text(t("Minutes or mm:ss"));
         app().timer_status.set_mark(ui::Mark::Error);
     }
 }

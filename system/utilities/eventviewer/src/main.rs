@@ -364,7 +364,7 @@ fn main() {
 
     let cols = alloc::vec![
         ui::ColumnDef::new(i18n::t("Time")).width(170),
-        ui::ColumnDef::new(i18n::t("Level")).width(60),
+        ui::ColumnDef::new(i18n::t("Level")).width(92),
         ui::ColumnDef::new(i18n::t("Source")).width(100),
         ui::ColumnDef::new(i18n::t("Message")).width(450),
     ];

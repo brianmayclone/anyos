@@ -89,7 +89,7 @@ fn main() {
 
     let connection = toolbar.add_label(anyos_std::i18n::t("Connecting..."));
     connection.set_font_size(12);
-    connection.set_text_color(tc.text_secondary);
+    connection.set_text_color(tc.text);
     connection.set_size(180, 22);
 
     let status_bar = ui::View::new();

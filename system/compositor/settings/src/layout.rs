@@ -187,7 +187,8 @@ pub fn build_info_row_marked(
     val.set_dock(ui::DOCK_FILL);
     val.set_margin(196, 12, 0, 12);
     val.set_size(340, 20);
-    val.set_text_color(text_dim());
+    // A state is normal text beside its symbol, plain values step back.
+    val.set_text_color(if mark == ui::Mark::None { text_dim() } else { text() });
     val.set_font_size(13);
     val.set_mark(mark);
     row.add(&val);

@@ -212,7 +212,7 @@ pub fn build() -> View {
     let state = ui::StatusIndicator::new("");
     state.set_position(27, 52);
     state.set_size(340, 20);
-    state.set_text_color(tc.text_secondary);
+    state.set_text_color(tc.text);
     names.add(&state);
     header.add(&names);
     win.add(&header);

@@ -89,7 +89,7 @@ pub(crate) fn open() {
     grid.set_dock(anyui::DOCK_FILL);
     grid.set_columns(&[
         anyui::ColumnDef::new(t("Time")).width(150),
-        anyui::ColumnDef::new(t("Level")).width(60),
+        anyui::ColumnDef::new(t("Level")).width(100),
         anyui::ColumnDef::new(t("Account")).width(190),
         anyui::ColumnDef::new(t("Message")).width(560),
     ]);
