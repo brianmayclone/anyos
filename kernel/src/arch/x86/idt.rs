@@ -1429,10 +1429,13 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
         3 => {
             // #BP Breakpoint (INT3) — check for a debugger
             if is_user_mode {
-                if crate::task::debug::breakpoint(frame) || crate::syscall::windows::faults::deliver(frame, 3, 0) {
+                if crate::task::debug::breakpoint(frame)
+                    || crate::syscall::windows::faults::deliver(frame, 3, 0)
+                    || crate::syscall::handlers::deliver_linux_breakpoint(frame)
+                {
                     return;
                 }
-                // Not debug-attached — kill the thread (unexpected INT3)
+                // Nobody wants it — kill the thread (unexpected INT3)
                 let dbg_tid = crate::task::scheduler::debug_current_tid();
                 crate::serial_println!(
                     "EXCEPTION: Breakpoint (INT3) at RIP={:#018x} (TID={})",

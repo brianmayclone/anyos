@@ -305,6 +305,13 @@ pub fn deliver_linux_invalid_opcode(frame: &mut crate::arch::x86::idt::Interrupt
     deliver_linux_fault(frame, crate::ipc::signal::SIGILL, fault)
 }
 
+/// INT3. RIP is behind the instruction, where the handler returns to.
+#[cfg(target_arch = "x86_64")]
+pub fn deliver_linux_breakpoint(frame: &mut crate::arch::x86::idt::InterruptFrame) -> bool {
+    let fault = LinuxFault { addr: 0, code: 0x80, trap: 3, error: 0 }; // SI_KERNEL
+    deliver_linux_fault(frame, crate::ipc::signal::SIGTRAP, fault)
+}
+
 /// A caught synchronous fault must build the signal frame now, before the
 /// faulting instruction can be retried. Never enqueue it as a pending signal.
 #[cfg(target_arch = "x86_64")]
