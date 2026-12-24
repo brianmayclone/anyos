@@ -296,7 +296,7 @@ fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
             let base = if id == FUR { [176, 132, 88] } else { [92, 62, 40] };
             (shade(base, strand / 2 + clump / 2), strand / 2)
         }
-        SKIN => (shade([226, 176, 138], clump / 5 + grain / 10), 0),
+        SKIN => (shade([232, 160, 112], clump / 5 + grain / 10), 0),
         block::GLASS => {
             let sheen = if (x + y) % 64 / 8 == 3 { 18 } else { 0 };
             (shade([178, 214, 216], sheen + patch / 6), 0)

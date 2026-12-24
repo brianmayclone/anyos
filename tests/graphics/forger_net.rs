@@ -344,3 +344,23 @@ fn a_guest_flips_a_switch_and_sees_the_lamp() {
     assert!(g.guests[a].news.iter().any(|n| matches!(n, News::Blast(_))));
     same(&g.sim.world, &g.guests[a].sim.world);
 }
+
+#[test]
+fn guests_see_the_weather_of_the_server_and_start_beside_each_other() {
+    let mut g = game(false);
+    g.sim.weather.set(3.5, weather::Kind::Rain, 0.0, 0.7);
+    g.sim.weather.settle();
+    let a = g.join("Ada");
+    let b = g.join("Bo");
+    for at in [a, b] {
+        let (here, there) = (&g.guests[at].sim.weather, &g.sim.weather);
+        assert_eq!(here.kind, weather::Kind::Rain);
+        assert!((here.season - there.season).abs() < 0.01 && (here.snow - there.snow).abs() < 0.05);
+        assert!(here.fall > 0.5 && here.flakes > 0.9);
+    }
+    let apart = length(sub(g.guests[a].pos, g.guests[b].pos));
+    assert!((0.9..6.0).contains(&apart), "{apart}");
+    g.sim.weather.set(1.5, weather::Kind::Clear, 0.0, 0.0);
+    g.run(6 * 60);
+    assert_eq!(g.guests[a].sim.weather.kind, weather::Kind::Clear);
+}
