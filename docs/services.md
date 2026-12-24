@@ -220,6 +220,18 @@ depends=logd,sshd
 startup_timeout_ms=5000
 ```
 
+### Starting a service and accepting connections
+
+`services/<name>/config/enabled` belongs to `svc`: it says whether the service is
+started automatically. `ftpd` and `vncd` keep a separate value,
+`services/<name>/config/accept_connections`. While it is off the daemon runs but
+opens no port. FTP Settings and VNC Settings change this value; allowing access
+there also turns on the automatic start and starts the daemon if necessary.
+
+Until schema version 2 both meanings shared `enabled`. On an update the old value
+is copied once to `accept_connections`. `httpd` has a switch per site, and `rdpd`
+keeps its own setting under `rdpd/`.
+
 ### Dependencies
 
 Services can declare three kinds of graph edges:

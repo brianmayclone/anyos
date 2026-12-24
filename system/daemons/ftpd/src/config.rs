@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 //! ftpd configuration loader.
 use libconf_schema::{
-    default_bool, default_int, default_string, manifest, RegistryScope, ServiceSchema,
+    default_bool, default_int, default_string, manifest, migration_copy, RegistryScope,
+    ServiceSchema,
 };
 
 pub const MAX_SHARES: usize = 64;
@@ -11,7 +12,7 @@ pub const MAX_USERNAME_LEN: usize = 32;
 
 const FTPD_DIRS: &[&str] = &["config"];
 const FTPD_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
-    default_bool("config/enabled", true),
+    default_bool("config/accept_connections", true),
     default_int("config/port", 21),
     default_bool("config/passive_mode", true),
     default_int("config/passive_port_min", 50_000),
@@ -23,11 +24,14 @@ const FTPD_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/masquerade_ip", ""),
     default_string("config/shares_blob", "*:/users/shared/ftp:r\n"),
 ];
-const FTPD_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
+/// `config/enabled` belongs to `svc` and means "start the service". Before
+/// version 2 it also meant "accept connections".
+const FTPD_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] =
+    &[migration_copy(2, "config/enabled", "config/accept_connections")];
 const FTPD_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "services/ftpd",
     RegistryScope::System,
-    1,
+    2,
     FTPD_DIRS,
     FTPD_DEFAULTS,
     FTPD_MIGRATIONS,
@@ -226,7 +230,7 @@ pub fn register_manifest() {
 fn load_from_confd(cfg: &mut FtpdConfig) -> bool {
     let mut loaded = false;
 
-    if let Some(v) = FTPD_SCHEMA.read_bool("config/enabled") {
+    if let Some(v) = FTPD_SCHEMA.read_bool("config/accept_connections") {
         cfg.enabled = v;
         loaded = true;
     }

@@ -30,7 +30,7 @@ const PIPE_NAME: &str = "ftpd";
 fn print_config(cfg: &config::FtpdConfig) {
     println!("ftpd: --- config ---");
     println!(
-        "ftpd:   enabled       = {}",
+        "ftpd:   connections   = {}",
         if cfg.enabled { "yes" } else { "no" }
     );
     println!("ftpd:   port          = {}", cfg.port);
@@ -155,7 +155,7 @@ fn main() {
             l
         }
     } else {
-        println!("ftpd: disabled (enabled=no in config)");
+        println!("ftpd: running, connections are not accepted");
         u32::MAX
     };
     if let Some(lifecycle) = lifecycle.as_mut() {

@@ -622,6 +622,11 @@ fn cmd_register(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name:
                 if step_version <= applied_version || step_version > schema_version {
                     continue;
                 }
+                // Never registered before: the defaults above are current, there
+                // is no older setting to carry over.
+                if applied_version == 0 {
+                    continue;
+                }
                 if !is_valid_logical_path(from_rel) || !is_valid_logical_path(to_rel) {
                     continue;
                 }

@@ -321,9 +321,9 @@ GUI for managing the ftpd daemon:
 - Passive mode settings (PASV port range)
 - Share directory management (add/remove/edit)
 - User permission control (read/write per share)
-- Start/stop ftpd service
+- Allow or refuse connections (`services/ftpd/config/accept_connections`)
 
-Config files: `/System/etc/ftpd/ftpd.conf`, `/System/etc/ftpd/shares.conf`
+Settings are stored in confd under `services/ftpd/config`.
 
 ---
 
@@ -631,7 +631,7 @@ Plays MJV (Motion JPEG Video) files:
 | Capabilities | filesystem, dll, event, thread, pipe, process, system |
 
 GUI for managing the vncd daemon:
-- Start/stop VNC server
+- Allow or refuse connections (`services/vncd/config/accept_connections`)
 - Port configuration (default: 5900)
 - Password management
 - Allowed user list

@@ -147,7 +147,8 @@ Current manifest operations:
 - `M` — apply versioned migration write
 - `X` — delete a key or subtree
 - `R` — rename a key or subtree
-- `C` — copy a key or subtree
+- `C` — copy a key or subtree to carry an older setting over; skipped when the
+  namespace is registered for the first time, so new installations keep the defaults
 
 This stays intentionally declarative: safe, deterministic, easy to audit, and
 shipped together with the owning binary or bundle resource.

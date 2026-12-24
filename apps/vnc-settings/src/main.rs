@@ -6,10 +6,11 @@
 anyos_std::entry!(main);
 
 use anyos_std::users;
-use anyos_std::{format, i18n, ipc, println, String, Vec};
+use anyos_std::{format, i18n, ipc, println, process, String, Vec};
 use libanyui_client as ui;
 use libconf_schema::{
-    default_bool, default_int, default_string, manifest, RegistryScope, ServiceSchema,
+    default_bool, default_int, default_string, manifest, migration_copy, RegistryScope,
+    ServiceSchema,
 };
 use ui::{form, ColumnDef};
 
@@ -20,17 +21,20 @@ const WIN_W: u32 = 560;
 const WIN_H: u32 = 600;
 const VNC_SETTINGS_DIRS: &[&str] = &["config"];
 const VNC_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
-    default_bool("config/enabled", false),
+    default_bool("config/accept_connections", true),
     default_int("config/port", 5900),
     default_bool("config/allow_root", false),
     default_string("config/password", ""),
     default_string("config/allowed_users_csv", ""),
 ];
-const VNC_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
+/// `config/enabled` belongs to `svc` and means "start the service". Before
+/// version 2 it also meant "accept connections".
+const VNC_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] =
+    &[migration_copy(2, "config/enabled", "config/accept_connections")];
 const VNC_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "services/vncd",
     RegistryScope::System,
-    1,
+    2,
     VNC_SETTINGS_DIRS,
     VNC_SETTINGS_DEFAULTS,
     VNC_SETTINGS_MIGRATIONS,
@@ -64,7 +68,7 @@ impl VncConf {
 
 fn load_conf() -> VncConf {
     let mut cfg = VncConf::default_conf();
-    if let Some(v) = VNC_SETTINGS_SCHEMA.read_bool("config/enabled") {
+    if let Some(v) = VNC_SETTINGS_SCHEMA.read_bool("config/accept_connections") {
         cfg.enabled = v;
     }
     if let Some(port) = VNC_SETTINGS_SCHEMA.read_i64("config/port") {
@@ -91,7 +95,10 @@ fn load_conf() -> VncConf {
 /// Write every value. False when at least one of them could not be stored.
 fn save_conf(cfg: &VncConf) -> bool {
     let schema = &VNC_SETTINGS_SCHEMA;
-    let mut ok = schema.write_bool("config/enabled", cfg.enabled).is_ok();
+    let mut ok = schema.write_bool("config/accept_connections", cfg.enabled).is_ok();
+    if cfg.enabled {
+        ok &= schema.write_bool("config/enabled", true).is_ok();
+    }
     ok &= schema.write_i64("config/port", cfg.port as i64).is_ok();
     ok &= schema.write_bool("config/allow_root", cfg.allow_root).is_ok();
     if !cfg.password.is_empty() {
@@ -187,10 +194,18 @@ fn apply() {
     read_form_into_cfg();
     let ok = save_conf(&app().cfg);
 
-    // Signal running daemon to reload without restarting.
+    // A running daemon reloads its settings.
     let pipe = ipc::pipe_open(VNCD_PIPE);
     if pipe != 0 && pipe != u32::MAX {
         ipc::pipe_write(pipe, b"reload\n");
+    }
+    // Allowing access starts the daemon; `svc` leaves a running one alone. The
+    // pipe says nothing about that, it outlives a stopped daemon.
+    if ok && app().cfg.enabled {
+        let tid = process::spawn("/System/bin/svc", "svc start vncd");
+        if tid != 0 && tid != u32::MAX {
+            let _ = process::detach(tid);
+        }
     }
 
     let s = app();

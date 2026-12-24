@@ -7,10 +7,11 @@
 
 anyos_std::entry!(main);
 
-use anyos_std::{format, i18n, ipc, println, String, Vec};
+use anyos_std::{format, i18n, ipc, println, process, String, Vec};
 use libanyui_client as ui;
 use libconf_schema::{
-    default_bool, default_int, default_string, manifest, RegistryScope, ServiceSchema,
+    default_bool, default_int, default_string, manifest, migration_copy, RegistryScope,
+    ServiceSchema,
 };
 use ui::{form, ColumnDef};
 
@@ -21,7 +22,7 @@ const WIN_W: u32 = 520;
 const WIN_H: u32 = 640;
 const FTP_SETTINGS_DIRS: &[&str] = &["config"];
 const FTP_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
-    default_bool("config/enabled", true),
+    default_bool("config/accept_connections", true),
     default_int("config/port", 21),
     default_bool("config/passive_mode", true),
     default_int("config/passive_port_min", 50_000),
@@ -32,11 +33,14 @@ const FTP_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/chroot_users", false),
     default_string("config/shares_blob", "*:/users/shared/ftp:r\n"),
 ];
-const FTP_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
+/// `config/enabled` belongs to `svc` and means "start the service". Before
+/// version 2 it also meant "accept connections".
+const FTP_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] =
+    &[migration_copy(2, "config/enabled", "config/accept_connections")];
 const FTP_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "services/ftpd",
     RegistryScope::System,
-    1,
+    2,
     FTP_SETTINGS_DIRS,
     FTP_SETTINGS_DEFAULTS,
     FTP_SETTINGS_MIGRATIONS,
@@ -97,7 +101,7 @@ impl FtpConf {
 
 fn load_conf() -> FtpConf {
     let mut cfg = FtpConf::default_conf();
-    if let Some(v) = FTP_SETTINGS_SCHEMA.read_bool("config/enabled") {
+    if let Some(v) = FTP_SETTINGS_SCHEMA.read_bool("config/accept_connections") {
         cfg.enabled = v;
     }
     if let Some(v) = FTP_SETTINGS_SCHEMA.read_i64("config/port") {
@@ -157,16 +161,21 @@ fn load_conf() -> FtpConf {
     cfg
 }
 
+/// Write every value. False when at least one of them could not be stored.
 fn save_conf(cfg: &FtpConf) -> bool {
-    let _ = FTP_SETTINGS_SCHEMA.write_bool("config/enabled", cfg.enabled);
-    let _ = FTP_SETTINGS_SCHEMA.write_i64("config/port", cfg.port as i64);
-    let _ = FTP_SETTINGS_SCHEMA.write_bool("config/passive_mode", cfg.passive_mode);
-    let _ = FTP_SETTINGS_SCHEMA.write_i64("config/passive_port_min", cfg.passive_port_min as i64);
-    let _ = FTP_SETTINGS_SCHEMA.write_i64("config/passive_port_max", cfg.passive_port_max as i64);
-    let _ = FTP_SETTINGS_SCHEMA.write_bool("config/allow_anonymous", cfg.allow_anonymous);
-    let _ = FTP_SETTINGS_SCHEMA.write_string("config/anonymous_root", &cfg.anonymous_root);
-    let _ = FTP_SETTINGS_SCHEMA.write_i64("config/max_clients", cfg.max_clients as i64);
-    let _ = FTP_SETTINGS_SCHEMA.write_bool("config/chroot_users", cfg.chroot_users);
+    let mut ok = true;
+    ok &= FTP_SETTINGS_SCHEMA.write_bool("config/accept_connections", cfg.enabled).is_ok();
+    if cfg.enabled {
+        ok &= FTP_SETTINGS_SCHEMA.write_bool("config/enabled", true).is_ok();
+    }
+    ok &= FTP_SETTINGS_SCHEMA.write_i64("config/port", cfg.port as i64).is_ok();
+    ok &= FTP_SETTINGS_SCHEMA.write_bool("config/passive_mode", cfg.passive_mode).is_ok();
+    ok &= FTP_SETTINGS_SCHEMA.write_i64("config/passive_port_min", cfg.passive_port_min as i64).is_ok();
+    ok &= FTP_SETTINGS_SCHEMA.write_i64("config/passive_port_max", cfg.passive_port_max as i64).is_ok();
+    ok &= FTP_SETTINGS_SCHEMA.write_bool("config/allow_anonymous", cfg.allow_anonymous).is_ok();
+    ok &= FTP_SETTINGS_SCHEMA.write_string("config/anonymous_root", &cfg.anonymous_root).is_ok();
+    ok &= FTP_SETTINGS_SCHEMA.write_i64("config/max_clients", cfg.max_clients as i64).is_ok();
+    ok &= FTP_SETTINGS_SCHEMA.write_bool("config/chroot_users", cfg.chroot_users).is_ok();
 
     let mut shares_out = String::new();
     for share in &cfg.shares {
@@ -182,7 +191,7 @@ fn save_conf(cfg: &FtpConf) -> bool {
         }
         shares_out.push('\n');
     }
-    FTP_SETTINGS_SCHEMA
+    ok & FTP_SETTINGS_SCHEMA
         .write_string("config/shares_blob", &shares_out)
         .is_ok()
 }
@@ -304,9 +313,18 @@ fn apply() {
     read_form_into_cfg();
     let ok = save_conf(&app().cfg);
 
+    // A running daemon reloads its settings.
     let pipe = ipc::pipe_open(FTPD_PIPE);
     if pipe != 0 && pipe != u32::MAX {
         ipc::pipe_write(pipe, b"reload\n");
+    }
+    // Allowing access starts the daemon; `svc` leaves a running one alone. The
+    // pipe says nothing about that, it outlives a stopped daemon.
+    if ok && app().cfg.enabled {
+        let tid = process::spawn("/System/bin/svc", "svc start ftpd");
+        if tid != 0 && tid != u32::MAX {
+            let _ = process::detach(tid);
+        }
     }
 
     let s = app();

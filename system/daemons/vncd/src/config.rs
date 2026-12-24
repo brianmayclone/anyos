@@ -1,6 +1,7 @@
 //! VNC daemon configuration loader and writer.
 use libconf_schema::{
-    default_bool, default_int, default_string, manifest, RegistryScope, ServiceSchema,
+    default_bool, default_int, default_string, manifest, migration_copy, RegistryScope,
+    ServiceSchema,
 };
 
 /// Maximum number of allowed users we track.
@@ -11,17 +12,20 @@ pub const MAX_USERNAME_LEN: usize = 32;
 
 const VNCD_DIRS: &[&str] = &["config"];
 const VNCD_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
-    default_bool("config/enabled", false),
+    default_bool("config/accept_connections", true),
     default_int("config/port", 5900),
     default_bool("config/allow_root", false),
     default_string("config/password", ""),
     default_string("config/allowed_users_csv", ""),
 ];
-const VNCD_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
+/// `config/enabled` belongs to `svc` and means "start the service". Before
+/// version 2 it also meant "accept connections".
+const VNCD_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] =
+    &[migration_copy(2, "config/enabled", "config/accept_connections")];
 const VNCD_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "services/vncd",
     RegistryScope::System,
-    1,
+    2,
     VNCD_DIRS,
     VNCD_DEFAULTS,
     VNCD_MIGRATIONS,
@@ -141,7 +145,7 @@ pub fn register_manifest() {
 
 fn load_from_confd(cfg: &mut VncConfig) -> bool {
     let mut loaded = false;
-    if let Some(v) = VNCD_SCHEMA.read_bool("config/enabled") {
+    if let Some(v) = VNCD_SCHEMA.read_bool("config/accept_connections") {
         cfg.enabled = v;
         loaded = true;
     }

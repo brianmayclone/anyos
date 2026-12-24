@@ -11,7 +11,7 @@
 //! 1. VNC type-2 (DES challenge/response) with the global VNC password.
 //! 2. anyOS OS login screen: username + OS password, verified via `SYS_AUTHENTICATE`.
 //!
-//! The daemon stays running when `enabled=no` — it just refuses connections
+//! The daemon stays running when `accept_connections` is off — it just refuses connections
 //! until a "reload" command re-enables it.
 
 #![no_std]
@@ -102,7 +102,7 @@ fn main() {
             l
         }
     } else {
-        println!("vncd: disabled (enabled=no in config)");
+        println!("vncd: running, connections are not accepted");
         u32::MAX
     };
 
