@@ -13,6 +13,8 @@ API H CreateServiceW(H, const W *, const W *, U, U, U, U, const W *, const W *, 
 API H OpenServiceW(H, const W *, U);
 API int DeleteService(H);
 API int CloseServiceHandle(H);
+API int GetServiceKeyNameW(H, const W *, W *, U *);
+API int GetServiceDisplayNameW(H, const W *, W *, U *);
 API int EnumServicesStatusW(H, U, U, void *, U, U *, U *, U *);
 API int EnumServicesStatusExW(H, U, U, U, void *, U, U *, U *, U *, const W *);
 typedef struct { W *name, *display; U status[7]; } Row;
@@ -72,6 +74,18 @@ void mainCRTStartup(void) {
     CHECK(count == 1 && same(((RowEx *)buffer)->name, L"anyOSListTest") && !((RowEx *)buffer)->status[7]);
     CHECK(EnumServicesStatusExW(sc, 0, 0x0b, 3, buffer, sizeof buffer, &needed, &count, 0, L"anyOSGroup") && !count);
     CHECK(!EnumServicesStatusExW(sc, 1, 0x30, 3, buffer, sizeof buffer, &needed, &count, 0, 0) && GetLastError() == 124);
+    // Between the two names of a service
+    W text[64];
+    U n = 5;
+    CHECK(!GetServiceKeyNameW(limited, L"List test display", text, &n) && GetLastError() == 122 && n == 13);
+    n = 64;
+    CHECK(GetServiceKeyNameW(limited, L"list TEST display", text, &n) && n == 13 && same(text, L"anyOSListTest"));
+    n = 17;
+    CHECK(!GetServiceDisplayNameW(limited, L"anyOSListTest", text, &n) && GetLastError() == 122 && n == 17);
+    n = 18;
+    CHECK(GetServiceDisplayNameW(limited, L"anyOSListTest", text, &n) && n == 17 && same(text, L"List test display"));
+    CHECK(!GetServiceKeyNameW(limited, L"anyOSListTest", text, &n) && GetLastError() == 1060);
+    CHECK(!GetServiceDisplayNameW(limited, L"anyOSNoSuch", text, &n) && GetLastError() == 1060);
     CHECK(DeleteService(service) && CloseServiceHandle(service));
     service = 0;
     CHECK(CloseServiceHandle(limited) && CloseServiceHandle(sc));

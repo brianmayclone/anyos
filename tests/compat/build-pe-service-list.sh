@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' 'LIBRARY KERNEL32.dll' EXPORTS ExitProcess@4 GetLastError@0 >"$tmp/kernel.def"
 printf '%s\n' 'LIBRARY ADVAPI32.dll' EXPORTS OpenSCManagerW@12 CreateServiceW@52 OpenServiceW@12 DeleteService@4 \
-    CloseServiceHandle@4 EnumServicesStatusW@32 EnumServicesStatusExW@40 >"$tmp/services.def"
+    CloseServiceHandle@4 EnumServicesStatusW@32 EnumServicesStatusExW@40 GetServiceKeyNameW@16 GetServiceDisplayNameW@16 >"$tmp/services.def"
 for target in i686 x86_64; do
     arch=i386 output=$1
     if [[ $target == x86_64 ]]; then

@@ -230,6 +230,15 @@ typedef struct {
     u16 *name, *display;
     u32 status[9];
 } EnumEntry;
+// The name shown to people, which is the service name if there is no other.
+static void display_name(Handle key, const u16 *name, u16 display[MAX_NAME + 1]) {
+    u32 kind, size = 2 * (MAX_NAME + 1), n = 0;
+    if (!RegQueryValueExW(key, L"DisplayName", NULL, &kind, display, &size) && kind == 1 && size >= 4 && !(size & 1)) {
+        display[size / 2 - 1] = 0;
+        return;
+    }
+    while ((display[n] = name[n])) ++n;
+}
 static int enumerate(Handle manager, u32 types, u32 states, unsigned char *out, u32 bytes, u32 *needed,
                      u32 *returned, u32 *resume, u32 words, const u16 *group) {
     enum { MORE = 234, NO_MORE = 259 };
@@ -258,12 +267,9 @@ static int enumerate(Handle manager, u32 types, u32 states, unsigned char *out, 
         Handle key;
         if (!service_key(name, &key))
             continue;
-        u32 size = sizeof display, member_size = sizeof member;
+        u32 member_size = sizeof member;
         int known = number(key, L"Type", &type);
-        if (RegQueryValueExW(key, L"DisplayName", NULL, &kind, display, &size) || kind != 1 || size < 4 || (size & 1))
-            __builtin_memcpy(display, name, sizeof display);
-        else
-            display[size / 2 - 1] = 0;
+        display_name(key, name, display);
         if (RegQueryValueExW(key, L"Group", NULL, &kind, member, &member_size) || kind != 1 || member_size < 2)
             member[0] = 0;
         else
@@ -305,6 +311,52 @@ static int enumerate(Handle manager, u32 types, u32 states, unsigned char *out, 
     if (err && err != NO_MORE && err != 2)
         return fail((u32)err);
     return missing ? fail(MORE) : 1;
+}
+// Lengths count characters without the terminator, but it needs room too.
+static int name_result(const u16 *name, u16 *out, u32 *units) {
+    u32 n = 0, room = *units;
+    while (name[n]) ++n;
+    *units = n;
+    if (!out || room <= n) return fail(SMALL);
+    __builtin_memcpy(out, name, 2 * (n + 1));
+    return 1;
+}
+int WIN(GetServiceDisplayNameW, 16) GetServiceDisplayNameW(Handle manager, const u16 *name, u16 *out, u32 *units) {
+    Handle key;
+    u32 type;
+    u16 display[MAX_NAME + 1];
+    if (!units) return fail(INVALID);
+    if (!lookup(manager, MANAGER, 1, NULL) || !service_key(name, &key)) return 0;
+    int ok = number(key, L"Type", &type);
+    if (ok) display_name(key, name, display);
+    RegCloseKey(key);
+    return ok && name_result(display, out, units);
+}
+int WIN(GetServiceKeyNameW, 16) GetServiceKeyNameW(Handle manager, const u16 *display, u16 *out, u32 *units) {
+    if (!units || !display) return fail(INVALID);
+    if (!lookup(manager, MANAGER, 1, NULL)) return 0;
+    if (!*display) return fail(BAD_NAME);
+    Handle root, key;
+    ServicePath path;
+    u32 n = 0, type;
+    for (; prefix[n + 1]; ++n) path[n] = prefix[n];
+    path[n] = 0;
+    long err = RegOpenKeyExW(0x80000002u, path, 0, 0x109, &root);
+    if (err) return fail(err == 2 ? NO_SERVICE : (u32)err);
+    int found = 0;
+    u16 name[MAX_NAME + 1], text[MAX_NAME + 1];
+    for (u32 i = 0; !found; ++i) {
+        u32 count = MAX_NAME + 1;
+        if (RegEnumKeyExW(root, i, name, &count, NULL, NULL, NULL, NULL)) break;
+        if (!service_key(name, &key)) continue;
+        if (number(key, L"Type", &type)) {
+            display_name(key, name, text);
+            found = equal(text, display);
+        }
+        RegCloseKey(key);
+    }
+    RegCloseKey(root);
+    return found ? name_result(name, out, units) : fail(NO_SERVICE);
 }
 int WIN(EnumServicesStatusW, 32)
     EnumServicesStatusW(Handle manager, u32 types, u32 states, void *out, u32 bytes, u32 *needed,
