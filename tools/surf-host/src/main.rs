@@ -2208,8 +2208,8 @@ fn main() {
                 } else { 50 };
                 if live::enabled() {
                     media_clock.tick(&mut wv, step);
-                    sheets.poll(&mut wv, &current_url);
                 }
+                sheets.poll(&mut wv, &current_url);
                 if run_screenshot_timers && wv.has_pending_js_work() {
                     wv.run_timers_with_budget(step, HOST_SCREENSHOT_TIMER_CALLBACK_BUDGET);
                     if let Some(abs) = apply_host_js_mutations(&mut wv, &current_url, &mut cookies)
@@ -5524,6 +5524,12 @@ fn complete_svg_size(data: &[u8]) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(data).ok()?;
     let start = text.find("<svg")? + 4;
     let tag = &text[start..start + text[start..].find('>')?];
+    // Not a length, and an error to the parser.
+    if let Some(at) = tag.find(" height=\"auto\"") {
+        let at = start + at;
+        let text = format!("{}{}", &text[..at], &text[at + " height=\"auto\"".len()..]);
+        return Some(complete_svg_size(text.as_bytes()).unwrap_or(text.into_bytes()));
+    }
     let missing = match (tag.contains(" width="), tag.contains(" height=")) {
         (false, true) => "width",
         (true, false) => "height",
