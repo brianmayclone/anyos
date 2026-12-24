@@ -286,8 +286,9 @@ pub fn deliver_linux_page_fault(
     };
     let (_, entries) = crate::memory::virtual_mem::fault_walk(addr);
     crate::serial_verbose_println!(
-        "lxe linux fault: tid={} rip={:#x} addr={:#x} err={:#x} pde={:#x} pte={:#x}",
-        crate::task::scheduler::current_tid(), frame.rip, addr, frame.err_code, entries[2], entries[3]
+        "lxe linux fault: tid={} rip={:#x} addr={:#x} err={:#x} pde={:#x} pte={:#x} free={} MiB",
+        crate::task::scheduler::current_tid(), frame.rip, addr, frame.err_code, entries[2], entries[3],
+        crate::memory::physical::free_frame_count() / 256,
     );
     // An allowed access to a file mapping only fails for want of the content.
     if frame.err_code & 1 == 0 && crate::memory::vma::lazy_files::allowed(addr) {

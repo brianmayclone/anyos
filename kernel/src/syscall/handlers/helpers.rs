@@ -65,6 +65,10 @@ pub(crate) fn is_valid_user_ptr(ptr: u64, len: u64) -> bool {
     }
 }
 
+/// Another thread can give a page back with MADV_DONTNEED as soon as it is
+/// there. So often is it brought back before the check fails.
+const RETRIES: usize = 8;
+
 /// Check that a user-space address is both in valid user range AND that the
 /// page containing it is actually mapped in the current page table.
 /// This prevents kernel page faults when userspace unmaps pages between
@@ -74,7 +78,15 @@ fn is_user_page_accessible(addr: u64) -> bool {
     if !is_valid_user_ptr(addr, 1) {
         return false;
     }
-    readable_now(addr) || crate::memory::virtual_mem::handle_user_mmap_demand_page(addr) && readable_now(addr)
+    for _ in 0..RETRIES {
+        if readable_now(addr) {
+            return true;
+        }
+        if !crate::memory::virtual_mem::handle_user_mmap_demand_page(addr) {
+            return false;
+        }
+    }
+    readable_now(addr)
 }
 
 /// Memory without access for the program is present as well: pages it has
@@ -155,10 +167,17 @@ pub(crate) fn is_user_range_writable(ptr: u64, len: u64) -> bool {
         // The permission check already walks the page tables and requires a
         // present user mapping. Only a miss needs the demand-paging path.
         for page in ((ptr & !4095)..(ptr + len)).step_by(4096) {
-            if !crate::memory::virtual_mem::user_page_writable(page)
-                && (!is_user_page_accessible(page.max(ptr))
-                    || !crate::memory::virtual_mem::user_page_writable(page))
-            {
+            let mut writable = false;
+            for _ in 0..RETRIES {
+                writable = crate::memory::virtual_mem::user_page_writable(page);
+                if writable {
+                    break;
+                }
+                if !is_user_page_accessible(page.max(ptr)) {
+                    return false;
+                }
+            }
+            if !writable {
                 return false;
             }
         }

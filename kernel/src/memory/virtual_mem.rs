@@ -799,37 +799,17 @@ pub(super) fn mirror_shared_page(addr: u64, data: &[u8]) {
     unlock_page_table_mutation(saved);
 }
 
-/// Clear a tracked private anonymous page without removing its mapping.
-/// With live sibling threads, unmapping and freeing the frame could race
-/// a user copy on a different CPU. Keep the PTE and frame stable under
-/// the same lock as fork, unmap and CoW faults.
-pub(super) fn zero_private_page(virt: VirtAddr) -> bool {
+/// Remove a tracked private anonymous page. None, and nothing changed, if
+/// there is a page that is not private.
+pub(super) fn take_private_page(virt: VirtAddr) -> Option<u64> {
     let saved = lock_page_table_mutation();
     let pte = read_pte(virt);
-    let cleared = if pte & PAGE_PRESENT == 0 {
-        true
-    } else if pte & (PAGE_USER | PTE_USER_NONE) == 0 || pte & (PTE_SHARED | PTE_BORROWED) != 0 {
-        false
-    } else if pte & PTE_COW == 0 {
-        // PROT_NONE restricts user access, not kernel decommit.
-        zero_frame(PhysAddr::new(pte & ADDR_MASK))
-    } else {
-        // Unlike a write fault, decommit is valid on a read-only or
-        // PROT_NONE page. Do not copy the discarded data or grant writes.
-        // Defer releasing our old reference until remote TLBs have flushed.
-        let flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY | PTE_FILE_COW | PTE_COW_SETTLING);
-        let writable = pte & PTE_COW_READONLY == 0 && pte & PAGE_USER != 0;
-        let flags = if writable { flags | PAGE_WRITABLE } else { flags & !PAGE_WRITABLE };
-        physical::alloc_frame_with(physical::FrameAllocPolicy::Any).is_some_and(|new_frame| {
-            if !zero_frame(new_frame) {
-                physical::free_frame(new_frame);
-                return false;
-            }
-            install_private_frame_locked(virt, pte, new_frame, flags, true).is_some()
-        })
-    };
+    let private = pte & PAGE_PRESENT == 0
+        || (pte & (PAGE_USER | PTE_USER_NONE) != 0 && pte & (PTE_SHARED | PTE_BORROWED) == 0);
     unlock_page_table_mutation(saved);
-    cleared
+    // The registry of mappings, which the caller holds, keeps a private page
+    // private.
+    private.then(|| if pte == 0 { 0 } else { take_page(virt) })
 }
 
 /// Unmap a single 4K page.
@@ -3274,14 +3254,36 @@ pub fn handle_heap_demand_page(vaddr: u64) -> bool {
     demand_zero_page(page, PAGE_WRITABLE).is_some()
 }
 
+/// The kernel uses memory of the program it has checked, and a sibling thread
+/// gives the page back with MADV_DONTNEED in between. As for an access of the
+/// program itself, there is a new page of zeros then. Interrupts are off.
+/// The page is not counted, that needs the lock of the scheduler.
+pub(crate) fn handle_returned_page(addr: u64, patient: bool) -> bool {
+    if addr >= 1 << 47 {
+        return false;
+    }
+    let pd = PhysAddr::new(current_cr3() & ADDR_MASK);
+    super::vma::with_returned_page(pd, addr, patient, demand_install(addr, |page, flags, shared| {
+        demand_page(page, flags, shared)
+    }))
+    .is_some()
+}
+
 /// Install the page for a live address with the access its owner allows.
 fn demand_mmap_page(
     pd: PhysAddr,
     addr: u64,
     install: impl FnOnce(VirtAddr, u64, Option<PhysAddr>) -> Option<bool>,
 ) -> Option<bool> {
+    super::vma::with_live_mmap(pd, addr, demand_install(addr, install))
+}
+
+fn demand_install(
+    addr: u64,
+    install: impl FnOnce(VirtAddr, u64, Option<PhysAddr>) -> Option<bool>,
+) -> impl FnOnce(Option<u8>, Option<PhysAddr>) -> Option<bool> {
     let page = VirtAddr::new(addr & !(FRAME_SIZE as u64 - 1));
-    super::vma::with_live_mmap(pd, addr, |protection, shared| {
+    move |protection: Option<u8>, shared: Option<PhysAddr>| {
         // Untracked native mappings retain their previous permissions.
         // Never turn a Linux PROT_NONE reservation into a writable page.
         let prot = protection.unwrap_or(7);
@@ -3292,7 +3294,7 @@ fn demand_mmap_page(
         if prot & 2 != 0 { flags |= PAGE_WRITABLE; }
         if prot & 4 == 0 { flags |= page_nx_flag(); }
         install(page, flags, shared)
-    })
+    }
 }
 
 /// The same for another process. `Some(true)` if this added a page to it.

@@ -645,6 +645,13 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
             Err(crate::memory::swap::SwapError::NotFound) => linux_err(ENOMEM),
             Err(_) => linux_err(EIO),
         },
+        // MADV_FREE: the contents may go at once. Only for private anonymous memory.
+        #[cfg(target_arch = "x86_64")]
+        LINUX_SYS_MADVISE if a3 == 8 => match crate::memory::pager::dontneed(a1, a2) {
+            Ok(()) => 0,
+            Err(crate::memory::swap::SwapError::Busy) => linux_err(EAGAIN),
+            Err(_) => linux_err(EINVAL),
+        },
         LINUX_SYS_MADVISE => 0,
         LINUX_SYS_SCHED_YIELD => linux_sched_yield(),
         LINUX_SYS_PAUSE => itimer::pause(),

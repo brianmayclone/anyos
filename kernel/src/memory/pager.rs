@@ -51,6 +51,11 @@ impl SwapMap {
         Some((start, self.cursor))
     }
 
+    /// Tracked private memory whose contents are not in the swap file.
+    pub(super) fn blank(&self, page: u64) -> bool {
+        self.includes(page) && !self.pages.contains_key(&page)
+    }
+
     fn includes(&self, addr: u64) -> bool {
         self.ranges.contains(addr)
     }
@@ -147,24 +152,7 @@ pub fn dontneed(addr: u64, len: u64) -> Result<(), swap::SwapError> {
     }
     let pd = scheduler::current_thread_page_directory().ok_or(swap::SwapError::Invalid)?;
     if scheduler::has_live_pd_siblings() {
-        // An allocator may decommit memory from any thread. Keep resident
-        // frames mapped while siblings are running. Split private CoW pages
-        // before clearing them, never zero another process's snapshot.
-        for page in (addr..end).step_by(FRAME_SIZE) {
-            let va = VirtAddr::new(page);
-            vma::with_swap(pd, |m| {
-                if !m.includes(page) {
-                    return Err(swap::SwapError::NotFound);
-                }
-                if !vm::zero_private_page(va) {
-                    return Err(swap::SwapError::Busy);
-                }
-                m.pages.remove(&page);
-                Ok(())
-            })
-            .ok_or(swap::SwapError::NotFound)??;
-        }
-        return Ok(());
+        return dontneed_shared(pd, addr, end);
     }
     let mut resident = 0;
     for page in (addr..end).step_by(FRAME_SIZE) {
@@ -191,6 +179,46 @@ pub fn dontneed(addr: u64, len: u64) -> Result<(), swap::SwapError> {
     }
     scheduler::adjust_current_user_pages(-resident);
     Ok(())
+}
+
+/// The same while other threads of the process run. As in munmap, a frame may
+/// only get a new owner when no processor can reach it any more. An access in
+/// the meantime, also by the kernel, takes a new page of zeros.
+fn dontneed_shared(pd: PhysAddr, start: u64, end: u64) -> Result<(), swap::SwapError> {
+    let mut page = start;
+    let mut result = Ok(());
+    while page < end && result.is_ok() {
+        let (mut taken, mut count) = ([0u64; 128], 0);
+        result = vma::with_swap(pd, |m| {
+            // Give others a chance at the registry after 2 MiB.
+            let limit = end.min(page + 512 * PAGE);
+            while page < limit && count < taken.len() {
+                if !m.includes(page) {
+                    return Err(swap::SwapError::NotFound);
+                }
+                if !m.pages.is_empty() {
+                    m.pages.remove(&page);
+                }
+                match vm::take_private_page(VirtAddr::new(page)) {
+                    Some(pte) if pte & 1 != 0 => {
+                        taken[count] = pte;
+                        count += 1;
+                    }
+                    Some(_) => {}
+                    None => return Err(swap::SwapError::Busy),
+                }
+                page += PAGE;
+            }
+            Ok(())
+        })
+        .unwrap_or(Err(swap::SwapError::NotFound));
+        if count != 0 {
+            vm::flush_user_translations();
+            vm::release_user_frames(&taken[..count]);
+            scheduler::adjust_current_user_pages(-(count as i32));
+        }
+    }
+    result
 }
 
 /// Linux MADV_PAGEOUT is advisory. Ineligible mappings stay resident.

@@ -513,6 +513,50 @@ pub(super) fn with_live_mmap<T>(
     f: impl FnOnce(Option<u8>, Option<PhysAddr>) -> Option<T>,
 ) -> Option<T> {
     let mut reg = VMA_REGISTRY.lock();
+    live_mmap(&mut reg, pd, addr, f)
+}
+
+/// The same for a page of private memory that a sibling thread gave back while
+/// the kernel was about to use it. With `patient` the faulting code holds no
+/// spinlock. Otherwise it might hold one that the owner of the registry waits
+/// for, or the registry itself, so this gives up after a while.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn with_returned_page<T>(
+    pd: PhysAddr,
+    addr: u64,
+    patient: bool,
+    f: impl FnOnce(Option<u8>, Option<PhysAddr>) -> Option<T>,
+) -> Option<T> {
+    let mut reg = if patient {
+        VMA_REGISTRY.lock()
+    } else {
+        let cpu = crate::arch::hal::cpu_id() as u32;
+        (0..1 << 20).take_while(|_| !VMA_REGISTRY.is_held_by_cpu(cpu)).find_map(|_| {
+            let guard = VMA_REGISTRY.try_lock();
+            if guard.is_none() {
+                crate::arch::x86::smp::poll_tlb_shootdown();
+                core::hint::spin_loop();
+            }
+            guard
+        })?
+    };
+    let page = addr & !4095;
+    let proc = reg.iter().find(|p| p.pd == pd)?;
+    // Only memory that MADV_DONTNEED accepts, and never in place of contents
+    // that are in the swap file.
+    if !proc.swap.blank(page) {
+        return None;
+    }
+    live_mmap(&mut reg, pd, addr, f)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn live_mmap<T>(
+    reg: &mut Vec<ProcessVmas>,
+    pd: PhysAddr,
+    addr: u64,
+    f: impl FnOnce(Option<u8>, Option<PhysAddr>) -> Option<T>,
+) -> Option<T> {
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
     let index = proc.reservations.partition_point(|r| r.end <= addr);
     if let Some(r) = proc.reservations.get(index) {

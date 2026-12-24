@@ -1929,7 +1929,8 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             }
 
             if err_not_present && !is_user_mode
-                && crate::memory::virtual_mem::present_after_all(cr2, err_write)
+                && (crate::memory::virtual_mem::present_after_all(cr2, err_write)
+                    || crate::memory::virtual_mem::handle_returned_page(cr2, frame.rflags & 0x200 != 0))
             {
                 return;
             }
