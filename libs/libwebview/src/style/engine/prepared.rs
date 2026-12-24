@@ -1193,7 +1193,7 @@ fn resolve_pseudo_matches(
             );
         }
     }
-    if ps.display == Display::None || ps.content.is_none() {
+    if ps.content.is_none() {
         return None;
     }
     resolve_line_height(&mut ps);

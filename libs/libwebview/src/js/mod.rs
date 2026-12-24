@@ -1923,6 +1923,17 @@ impl PartialEq for Source {
 
 impl Eq for Source {}
 
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Generated(pub(super) BTreeMap<(usize, bool), Arc<crate::style::ComputedStyle>>);
+
+impl Eq for Generated {}
+
+impl core::fmt::Debug for Generated {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
+}
+
 /// Keep the inexpensive per-node CSS display values with the corresponding
 /// bounds so that worker handoff and frame history cannot mix revisions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1936,6 +1947,8 @@ pub(super) struct Geometry {
     used: Vec<bool>,
     source: Source,
     pub(super) variables: Vec<crate::style::Variables>,
+    /// Styles of `::before` and, with the flag set, `::after`.
+    pub(super) generated: Generated,
     /// Width and height in the style. Nodes without a box report them (e.g.
     /// behind display:none), never as bounds for offset* or hit testing.
     dimensions: Vec<[Option<i32>; 2]>,
@@ -2068,6 +2081,15 @@ impl Geometry {
         self.controls.extend(new.iter().map(computed::QueryStyle::new));
     }
 
+    fn set_generated(&mut self, pseudo: &crate::style::PseudoStyles) {
+        let generated = &mut self.generated.0;
+        generated.clone_from(&pseudo.hidden);
+        for (after, made) in [(false, &pseudo.before), (true, &pseudo.after)] {
+            let made = made.iter().enumerate().filter_map(|(id, style)| Some(((id, after), style.clone()?)));
+            generated.extend(made);
+        }
+    }
+
     /// The dimensions in the style of a node without a box.
     fn unboxed_size(&self, id: usize) -> Option<[Option<i32>; 2]> {
         let size = *self.dimensions.get(id)?;
@@ -2177,7 +2199,7 @@ impl JsRuntime {
         }
     }
 
-    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], basis: StyleBasis, variables: &[crate::style::Variables], css: Option<Arc<crate::style::PreparedStylesheets>>) {
+    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], basis: StyleBasis, variables: &[crate::style::Variables], pseudo: &crate::style::PseudoStyles, css: Option<Arc<crate::style::PreparedStylesheets>>) {
         self.measurement_css = css;
         self.layout_stale = false;
         self.intersections.borrow_mut().invalidate();
@@ -2185,6 +2207,7 @@ impl JsRuntime {
         snapshot.variables.clear();
         snapshot.variables.extend_from_slice(variables);
         snapshot.set_styles(styles, basis);
+        snapshot.set_generated(pseudo);
         snapshot.measure(root, dom, styles, (self.viewport_width as i32, self.viewport_height as i32));
         #[cfg(test)]
         {

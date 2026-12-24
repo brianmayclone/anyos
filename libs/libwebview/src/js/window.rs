@@ -1644,12 +1644,95 @@ fn win_passthrough(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .unwrap_or(JsValue::String(String::new().into()))
 }
 
+fn display_name(display: crate::style::Display, part: crate::style::TablePart) -> &'static str {
+    use crate::style::{Display, TablePart};
+    match display {
+        Display::InlineBlock if part == TablePart::Table => "inline-table",
+        _ if part == TablePart::Table => "table",
+        _ if part == TablePart::Caption => "table-caption",
+        _ if part == TablePart::ColumnGroup => "table-column-group",
+        _ if part == TablePart::Column => "table-column",
+        _ if part == TablePart::HeaderGroup => "table-header-group",
+        _ if part == TablePart::RowGroup => "table-row-group",
+        _ if part == TablePart::FooterGroup => "table-footer-group",
+        Display::Block => "block",
+        Display::Inline => "inline",
+        Display::InlineBlock => "inline-block",
+        Display::ListItem => "list-item",
+        Display::TableRow => "table-row",
+        Display::TableCell => "table-cell",
+        Display::Flex => "flex",
+        Display::InlineFlex => "inline-flex",
+        Display::Grid => "grid",
+        Display::InlineGrid => "inline-grid",
+        Display::FlowRoot => "flow-root",
+        Display::Contents => "contents",
+        Display::None => "none",
+    }
+}
+
+/// The style of `::before` or `::after`. Without such a pseudo-element it is
+/// that of an empty one, which inherits from the element.
+fn generated_style(vm: &mut Vm, el: &JsValue, after: bool) -> JsValue {
+    let node_id = el.get_property("__nodeId").to_number() as i64;
+    if let Some(bridge) = get_bridge(vm) {
+        bridge.update_layout();
+    }
+    let style = get_bridge(vm).and_then(|bridge| {
+        let id = bridge.geometry_id(node_id)?;
+        bridge.geometry.generated.0.get(&(id, after)).cloned()
+    });
+    let mut obj = JsObject::new();
+    let mut set = |key: &str, value: String| obj.set(key.into(), JsValue::String(value.into()));
+    if let Some(style) = style {
+        use crate::style::{Display, Position};
+        let blockified = matches!(style.position, Position::Absolute | Position::Fixed)
+            || style.float != crate::style::FloatVal::None;
+        let display = match style.display {
+            Display::Inline | Display::InlineBlock if blockified => Display::Block,
+            Display::InlineFlex if blockified => Display::Flex,
+            Display::InlineGrid if blockified => Display::Grid,
+            other => other,
+        };
+        set("display", display_name(display, style.table_part).into());
+        let text = style.content.as_deref().unwrap_or("");
+        set("content", match &style.content_url {
+            Some(url) => alloc::format!("url(\"{url}\")"),
+            None => alloc::format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")),
+        });
+        for (key, size) in [("width", style.width), ("height", style.height)] {
+            if let Some(px) = size {
+                set(key, alloc::format!("{px}px"));
+            }
+        }
+        super::computed::QueryStyle::new(&style).expose(&mut set);
+    } else {
+        set("display", "inline".into());
+        set("content", "none".into());
+        let own = win_get_computed_style(vm, core::slice::from_ref(el));
+        for key in ["color", "fontSize", "fontFamily", "fontWeight", "fontStyle", "lineHeight", "letterSpacing",
+            "textAlign", "textTransform", "whiteSpace", "visibility", "cursor", "wordBreak", "overflowWrap"] {
+            if let JsValue::String(value) = own.get_property(key) {
+                obj.set(key.into(), JsValue::String(value));
+            }
+        }
+    }
+    finish_computed(vm, obj, node_id)
+}
+
 fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // Build a CSSStyleDeclaration-like object with computed values.
     let el = match args.first() {
         Some(el) => el,
         None => return JsValue::new_object(),
     };
+    if let Some(JsValue::String(pseudo)) = args.get(1) {
+        // The old names with one colon stay valid.
+        let name = pseudo.trim_start_matches(':');
+        if pseudo.starts_with(':') && (name.eq_ignore_ascii_case("before") || name.eq_ignore_ascii_case("after")) {
+            return generated_style(vm, el, name.eq_ignore_ascii_case("after"));
+        }
+    }
 
     let mut obj = JsObject::new();
 
@@ -1732,31 +1815,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             Some((display, geometry.table_parts.get(id).copied()?))
         }).or_else(|| get_bridge(vm)?.new_style(node_id).map(|style| style.display));
         if let Some((display, part)) = display {
-            use crate::style::Display;
-            use crate::style::TablePart;
-            let name = match display {
-                Display::InlineBlock if part == TablePart::Table => "inline-table",
-                _ if part == TablePart::Table => "table",
-                _ if part == TablePart::Caption => "table-caption",
-                _ if part == TablePart::ColumnGroup => "table-column-group",
-                _ if part == TablePart::Column => "table-column",
-                _ if part == TablePart::HeaderGroup => "table-header-group",
-                _ if part == TablePart::RowGroup => "table-row-group",
-                _ if part == TablePart::FooterGroup => "table-footer-group",
-                Display::Block => "block",
-                Display::Inline => "inline",
-                Display::InlineBlock => "inline-block",
-                Display::ListItem => "list-item",
-                Display::TableRow => "table-row",
-                Display::TableCell => "table-cell",
-                Display::Flex => "flex",
-                Display::InlineFlex => "inline-flex",
-                Display::Grid => "grid",
-                Display::InlineGrid => "inline-grid",
-                Display::FlowRoot => "flow-root",
-                Display::Contents => "contents",
-                Display::None => "none",
-            };
+            let name = display_name(display, part);
             obj.set("display".into(), JsValue::String(name.into()));
         }
     }
@@ -1844,6 +1903,11 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
+    finish_computed(vm, obj, node_id)
+}
+
+/// Add what every computed style has.
+fn finish_computed(vm: &mut Vm, mut obj: JsObject, node_id: i64) -> JsValue {
     super::element::attach_style_prototype(vm, &mut obj, true);
     obj.set_hidden(String::from(super::element::COMPUTED_NODE), JsValue::Number(node_id as f64));
 

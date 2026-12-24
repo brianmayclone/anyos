@@ -544,3 +544,23 @@ fn computed_values_come_from_the_cascade() {
     assert_eq!(seen.to_js_string(), "rgb(6, 95, 212)|20px|rgb(6, 95, 212)|1px 2px|rgba(1, 2, 3, 0.5)|uppercase|7px|700|\
         rgba(0, 255, 0, 0.5)|3px|rgb(0, 128, 0)|hidden|20px|rgb(255, 0, 0)");
 }
+
+#[test]
+fn computed_values_of_generated_content() {
+    let mut page = crate::WebView::new_headless(500, 400);
+    page.set_html_no_js("<style>body::before{content:'mobile';display:none}@media(min-width:400px){body::before{content:'wide'}}\
+        #a{color:red;font-size:20px}#a::before{content:'\"x';color:blue;position:absolute;width:12px}#a::after{content:'y';font-weight:700}\
+        #a.on::after{content:none}</style><p id=a>text</p><p id=b>text</p>");
+    page.execute_js(&[String::from(r#"
+        const a = document.getElementById('a'), g = (e, p) => getComputedStyle(e, p);
+        const seen = [g(document.body, ':before').content, g(document.body, '::before').display,
+            g(a, '::before').content, g(a, '::before').color, g(a, '::before').display, g(a, '::before').width,
+            g(a, '::before').getPropertyValue('position'), g(a, '::after').color, g(a, '::after').fontWeight,
+            g(b, '::before').content, g(b, '::after').display, g(a, null).color, g(a, '').fontSize];
+        a.className = 'on'; seen.push(g(a, '::after').content, g(a, '::before').content);
+        window.seen = seen.join('|');
+    "#)]);
+    let seen = page.js_runtime.eval_with_dom("window.seen", page.dom_val.as_ref().unwrap());
+    assert_eq!(seen.to_js_string(), "\"wide\"|none|\"\\\"x\"|rgb(0, 0, 255)|block|12px|absolute|rgb(255, 0, 0)|700|\
+        none|inline|rgb(255, 0, 0)|20px|none|\"\\\"x\"");
+}

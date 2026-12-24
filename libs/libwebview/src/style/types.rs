@@ -1064,6 +1064,9 @@ pub struct PseudoStyles {
     /// entries pointer-sized and share immutable styles between layouts.
     pub before: Vec<Option<alloc::sync::Arc<ComputedStyle>>>,
     pub after: Vec<Option<alloc::sync::Arc<ComputedStyle>>>,
+    /// Those with content but without a box, for scripts. The flag tells
+    /// `::after`.
+    pub(crate) hidden: alloc::collections::BTreeMap<(usize, bool), alloc::sync::Arc<ComputedStyle>>,
     /// Layout consults this next to the styles. Empty outside of a pass.
     pub(crate) reuse: crate::layout::ReuseSlot,
     /// Floats on their way to the blocks beside them.
@@ -1078,11 +1081,22 @@ impl PseudoStyles {
         self.flat.children(dom, id)
     }
 
+    pub(crate) fn store(&mut self, id: usize, after: bool, made: Option<alloc::sync::Arc<ComputedStyle>>) {
+        match made {
+            Some(style) if style.display == Display::None => {
+                self.hidden.insert((id, after), style);
+            }
+            made if after => self.after[id] = made,
+            made => self.before[id] = made,
+        }
+    }
+
     pub fn empty(count: usize) -> Self {
         Self {
             reuse: Default::default(),
             around: Default::default(),
             flat: Default::default(),
+            hidden: Default::default(),
             before: alloc::vec![None; count],
             after: alloc::vec![None; count],
         }

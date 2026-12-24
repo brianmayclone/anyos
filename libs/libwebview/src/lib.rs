@@ -5969,7 +5969,7 @@ impl WebView {
         let plain = self.altered_nodes().is_empty() && self.style_reuse.holds(&self.resolved_styles_cache)
             && core::ptr::eq(styles, self.resolved_styles_cache.as_slice());
         let basis = js::StyleBasis::new(&self.style_reuse, plain, Vec::new());
-        self.js_runtime.update_geometry(root, dom, styles, basis, self.style_reuse.variables(), self.prepared_stylesheets.clone());
+        self.js_runtime.update_geometry(root, dom, styles, basis, self.style_reuse.variables(), &self.resolved_pseudo_styles, self.prepared_stylesheets.clone());
 
         #[cfg(feature = "host")]
         if std::env::var_os("SURF_DEBUG_RENDER_REFRESH").is_some() {
@@ -6918,7 +6918,7 @@ impl WebView {
             debug_assert!(self.headless);
             self.bg_color_cached = resolve_root_background_color(d, &styles, self.base_background);
             let basis = js::StyleBasis::new(&self.style_reuse, style_budget.is_none(), self.altered_nodes());
-            self.js_runtime.update_geometry(&root, d, &styles, basis, self.style_reuse.variables(), self.prepared_stylesheets.clone());
+            self.js_runtime.update_geometry(&root, d, &styles, basis, self.style_reuse.variables(), &pseudo_styles, self.prepared_stylesheets.clone());
             self.layout_root = Some(root);
             return;
         }
@@ -7008,7 +7008,7 @@ impl WebView {
         );
 
         let basis = js::StyleBasis::new(&self.style_reuse, style_budget.is_none(), self.altered_nodes());
-        self.js_runtime.update_geometry(&root, d, &styles, basis, self.style_reuse.variables(), self.prepared_stylesheets.clone());
+        self.js_runtime.update_geometry(&root, d, &styles, basis, self.style_reuse.variables(), &pseudo_styles, self.prepared_stylesheets.clone());
         // Cache layout tree for scroll re-renders (no relayout needed on scroll).
         self.layout_root = Some(root);
     }

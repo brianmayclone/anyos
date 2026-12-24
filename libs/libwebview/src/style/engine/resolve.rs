@@ -761,6 +761,10 @@ fn resolve_styles_prepared_impl(
         if pseudo_index.is_none() || plan.as_ref().is_none_or(|plan| plan.restyle[id]) {
             pseudo.before[id] = None;
             pseudo.after[id] = None;
+            if !pseudo.hidden.is_empty() {
+                pseudo.hidden.remove(&(id, false));
+                pseudo.hidden.remove(&(id, true));
+            }
         }
         let (tag, attrs) = match &node.node_type {
             NodeType::Element { tag, attrs } => (*tag, attrs),
@@ -810,7 +814,7 @@ fn resolve_styles_prepared_impl(
                 }
             }
             if before_content {
-                pseudo.before[id] = resolve_pseudo_matches(
+                let made = resolve_pseudo_matches(
                     dom, id, &custom_props,
                     &styles[id],
                     &mut matches,
@@ -820,9 +824,10 @@ fn resolve_styles_prepared_impl(
                     &rule_scopes,
                     &selector_context,
                 );
+                pseudo.store(id, false, made);
             }
             if after_content {
-                pseudo.after[id] = resolve_pseudo_matches(
+                let made = resolve_pseudo_matches(
                     dom, id, &custom_props,
                     &styles[id],
                     &mut after_matches,
@@ -832,6 +837,7 @@ fn resolve_styles_prepared_impl(
                     &rule_scopes,
                     &selector_context,
                 );
+                pseudo.store(id, true, made);
             }
         }
         push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height);
