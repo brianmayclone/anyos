@@ -103,6 +103,8 @@ PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL sy
 - (void)_show;
 - (void)_adopt:(NSCell *)c;
 @end
+@interface NSButton () { @public BOOL _padded; NSString *_title, *_other, *_key; NSEventModifierFlags _keyMask; NSControlStateValue _state; NSButtonType _type; BOOL _mixed, _plain; NSUInteger _bezel; NSImage *_image, *_second; NSCellImagePosition _position; NSColor *_tint; int _made; }
+@end
 @interface NSClipView ()
 - (void)_fit;
 @end
