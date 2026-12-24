@@ -7,13 +7,16 @@ dialog. --replace puts newly built system files into the disposable disk.
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
 from PIL import Image
 
-from desktop import Mouse
 from linux_gui import HERE, boot, check, parser, stage
+
+sys.path.insert(0, str(HERE.parent))
+from desktop import Mouse
 
 
 def area(path, color):
