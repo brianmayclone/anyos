@@ -77,7 +77,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     subprocess.run(["cc", "-static", "-O2", HERE / "linux_x11_fullscreen.c", "-lxcb", "-lXau",
                     "-lXdmcp", "-o", opt / "linux_x11_fullscreen"], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
-                "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_terminal_keys", "linux_tty_nonblock", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
+                "linux_exec_shared", "linux_crash_wait", "linux_crash_writers", "linux_foreground", "linux_terminal_keys", "linux_tty_nonblock", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
                 "linux_wait_signal", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
                 "linux_blocking_socket", "linux_sendfile", "linux_folder_rights", "linux_odd_names", "linux_path_race", "linux_rename_race", "linux_held_file", "linux_dual_stack", "linux_hard_link",
                 "linux_sysv", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_terminal_input", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_write_apart", "linux_append_apart",
@@ -823,11 +823,13 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                         guest.command("lxe run /opt/linux_kill_fs orphan")
                 guest.passes(b"linux_kill_fs: PASS", "lxe run /opt/linux_kill_fs",
                              "SIGKILL during file system calls")
-                # Both crash children on purpose, so run them after the log check.
+                # These crash children on purpose, so run them after the log check.
                 guest.passes(b"linux_exec_shared: PASS", "lxe run /opt/linux_exec_shared",
                              "processes of one program share its file pages")
                 guest.passes(b"linux_crash_wait: PASS", "lxe run /opt/linux_crash_wait",
                              "wait4, waitid and SIGCHLD for a crashed child")
+                guest.passes(b"linux_crash_writers: PASS", "lxe run /opt/linux_crash_writers",
+                             "programs that crash while they write files")
                 print(f"{name} functional checks: {len(guest.failures)} failed, diagnostics {errors!r}", flush=True)
                 return errors + [f"{name}: {failure}" for failure in guest.failures]
             finally:
