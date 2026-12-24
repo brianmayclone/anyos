@@ -156,6 +156,9 @@ u32 wxe_module_at(u32 index) {
     }
     return 0;
 }
+// References of DLLs that the program loads itself, kept by the kernel.
+enum { MODULE_RETAIN, MODULE_PIN, MODULE_RELEASE, MODULE_UNLOAD, MODULE_LAST = 2 };
+static u32 module_reference(u32 base, u32 operation) { return wxe_call(0x323, base, operation, 0, 0); }
 static int application_module(u32 base) {
     if (!base || base == UINT32_MAX) return 0;
     for (u32 i = 0, n = record_count(); i < n; ++i)
@@ -1167,6 +1170,7 @@ again:
     }
     DllRecord *record = &records()[index];
     for (u32 i = 0; i <= count; ++i) {
+        __atomic_store_n(&no_thread_calls[index + i], 0, __ATOMIC_RELAXED);
         record[i].tls = init.tls[i];
         record[i].entry = i == count ? PTR((u32)init.entry) : NULL;
         __atomic_store_n(&record[i].base, PTR(base), __ATOMIC_RELEASE);
@@ -1194,9 +1198,30 @@ again:
 u32 wxe_open_datafile(const void *, int, u32);
 int wxe_close_datafile(u32);
 
-// Resolve leaf names only against the executable directory. Never use
-// the mutable working directory or search PATH for application plug-ins.
-static u32 map_sibling(const void *raw, int wide, u32 datafile) {
+// Resolve leaf names only against the executable and the system directory.
+// Never use the mutable working directory or search PATH.
+// Appends a bare library name, with ".dll" if it has no extension.
+static int append_name(u16 *path, u32 pos, u32 cap, const void *raw, int wide) {
+    u32 start = pos;
+    int dot = 0;
+    for (u32 i = 0; pos < cap; ++i) {
+        u16 ch = wide ? ((const u16 *)raw)[i] : ((const u8 *)raw)[i];
+        if (!ch) {
+            if (pos == start || path[pos - 1] == '.' || path[pos - 1] == ' ') return 0;
+            if (!dot) {
+                if (cap - pos < 5) return 0;
+                for (const char *s = ".dll"; *s; ++s) path[pos++] = (u16)*s;
+            }
+            path[pos] = 0;
+            return 1;
+        }
+        if (ch == '/' || ch == '\\' || ch == ':' || (!wide && ch > 127)) return 0;
+        if (ch == '.') dot = 1;
+        path[pos++] = ch;
+    }
+    return 0;
+}
+static u32 map_sibling(const void *raw, int wide, u32 datafile, u32 search) {
     u16 path[512];
     const u32 cap = sizeof path / sizeof *path;
     u16 name[128];
@@ -1210,33 +1235,36 @@ static u32 map_sibling(const void *raw, int wide, u32 datafile) {
             break;
         }
     }
-    u32 pos = GetModuleFileNameW(0, path, cap);
-    if (!pos || pos >= cap) return 0;
-    while (pos && path[pos - 1] != '\\') --pos;
-    if (!pos) return 0;
-    u32 start = pos;
-    int dot = 0;
-    for (u32 i = 0; pos < cap; ++i) {
-        u16 ch = wide ? ((const u16 *)raw)[i] : ((const u8 *)raw)[i];
-        if (!ch) {
-            if (pos == start || path[pos - 1] == '.' || path[pos - 1] == ' ') return 0;
-            if (!dot) {
-                if (cap - pos < 5) return 0;
-                path[pos++] = '.';
-                path[pos++] = 'd';
-                path[pos++] = 'l';
-                path[pos++] = 'l';
-            }
-            path[pos] = 0;
-            return datafile ? wxe_open_datafile(path, 1, datafile) : map_plugin(path, 1);
+    static const u16 system_folder[] = u"C:\\Windows\\SysWOW64\\";
+    for (int place = 0; place < 2; ++place) {
+        u32 pos = 0;
+        if (place == 0) {
+            pos = GetModuleFileNameW(0, path, cap);
+            if (pos >= cap) return 0;
+            while (pos && path[pos - 1] != '\\') --pos;
+        } else {
+            if (!(search & 0x800)) break;
+            for (; system_folder[pos]; ++pos) path[pos] = system_folder[pos];
         }
-        if (ch == '/' || ch == '\\' || ch == ':' || (!wide && ch > 127)) return 0;
-        if (ch == '.') dot = 1;
-        path[pos++] = ch;
+        if (!pos) return 0;
+        if (!append_name(path, pos, cap, raw, wide)) return 0;
+        u32 base = datafile ? wxe_open_datafile(path, 1, datafile) : map_plugin(path, 1);
+        if (base || GetLastError() == 1114) return base;
     }
     return 0;
 }
 
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+u32 __stdcall GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
+static int relative_path(const void *s, int wide) {
+    for (u32 i = 0;; ++i) {
+        u32 ch = wide ? ((const u16 *)s)[i] : ((const u8 *)s)[i];
+        if (!ch || ch == ':') return 0;
+        if (ch != '/' && ch != '\\') continue;
+        u32 next = wide ? ((const u16 *)s)[i + 1] : ((const u8 *)s)[i + 1];
+        return i || (next != '/' && next != '\\'); // two in front name a share
+    }
+}
 static u32 load(const void *s, int wide, u32 file, u32 flags) {
     // LOAD_WITH_ALTERED_SEARCH_PATH is mutually exclusive with SEARCH_*.
     // The PE32 mapper receives an explicit path after directory selection.
@@ -1246,6 +1274,22 @@ static u32 load(const void *s, int wide, u32 file, u32 flags) {
     if (!s || file || (flags != 8 && (flags & ~0x1f00u))) {
         SetLastError(87);
         return 0;
+    }
+    // A name with a directory is relative to the current one, not searched for.
+    u16 full[260];
+    if (relative_path(s, wide)) {
+        u16 name[260];
+        if (!wide) {
+            if (!MultiByteToWideChar(0, 0, s, -1, name, 260)) return 0;
+            s = name;
+        }
+        u32 n = GetFullPathNameW(s, 260, full, NULL);
+        if (!n || n >= 260) {
+            SetLastError(126); // ERROR_MOD_NOT_FOUND
+            return 0;
+        }
+        s = full;
+        wide = 1;
     }
     u32 search = flags == 8 ? 0xa00 : (flags ? flags : directories);
     if (search & 0x1000)
@@ -1271,10 +1315,11 @@ static u32 load(const void *s, int wide, u32 file, u32 flags) {
     const u32 failure = GetLastError();
     if (!loaded)
         loaded = lookup(s, wide, search, image_policy & 4);
+    if (loaded && application_module(loaded)) module_reference(loaded, MODULE_RETAIN);
     if (!loaded && absolute && !datafile)
         loaded = map_plugin(s, wide);
     else if (!loaded && (search & 0x200))
-        loaded = map_sibling(s, wide, datafile);
+        loaded = map_sibling(s, wide, datafile, search);
     LeaveCriticalSection(&loader_lock);
     if (!loaded && datafile && absolute)
         SetLastError(failure);
@@ -1307,12 +1352,40 @@ u32 WIN(LoadLibraryExA, 12) LoadLibraryExA(const char *s, u32 file, u32 flags) {
 }
 u32 WIN(LoadLibraryW, 4) LoadLibraryW(const u16 *s) { return load(s, 1, 0, 0); }
 u32 WIN(LoadLibraryA, 4) LoadLibraryA(const char *s) { return load(s, 0, 0, 0); }
+// Detaches a DLL after its last reference went away and gives up its image.
+// Called under the loader lock. Records of other DLLs keep their places.
+static void unload_plugin(u32 base) {
+    for (u32 i = record_count(); i--;) {
+        DllRecord *dll = &records()[i];
+        if (U(dll->base) != base) continue;
+        if (i < attached) {
+            if (dll->tls) dll->tls(dll->base, 0, NULL);
+            if (dll->entry) dll->entry(dll->base, 0, NULL);
+        }
+        dll->tls = NULL;
+        dll->entry = NULL;
+        __atomic_store_n(&dll->base, PTR(UINT32_MAX), __ATOMIC_RELEASE);
+    }
+    for (u32 i = record_count(); i && U(records()[i - 1].base) == UINT32_MAX; --i) {
+        __atomic_store_n(&records()[i - 1].base, NULL, __ATOMIC_RELEASE);
+        if (attached >= i) attached = i - 1;
+    }
+    module_reference(base, MODULE_UNLOAD);
+}
 int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     if (base & 3) {
         EnterCriticalSection(&loader_lock);
         int result = wxe_close_datafile(base);
         LeaveCriticalSection(&loader_lock);
         return result;
+    }
+    if (application_module(base) && base != image()) {
+        EnterCriticalSection(&loader_lock);
+        u32 state = module_reference(base, MODULE_RELEASE);
+        // The process may be ending while its DLLs still free each other.
+        if (state == MODULE_LAST && !RtlDllShutdownInProgress()) unload_plugin(base);
+        LeaveCriticalSection(&loader_lock);
+        if (state) return 1;
     }
     // Implicit dependencies stay loaded for the life of the process.
     if (base == U(&__ImageBase) || base == U(&shlwapi_module) ||
@@ -2335,8 +2408,8 @@ static int module_ex(u32 flags, const void *name, u32 *module, int wide) {
         *module = region[1];
     } else
         *module = lookup(name, wide, 0xa00, 1);
-    // Both the executable and the built-in system runtime are pinned
-    // for the process lifetime, including on an unchanged-refcount lookup.
+    // The executable and the built-in system runtime are always pinned.
+    if (application_module(*module) && !(flags & 2)) module_reference(*module, flags & 1 ? MODULE_PIN : MODULE_RETAIN);
     return *module != 0;
 }
 int WIN(GetModuleHandleExW, 12) GetModuleHandleExW(u32 flags, const u16 *name, u32 *module) {

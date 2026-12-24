@@ -636,7 +636,7 @@ pub(super) fn object_info(handle: u64, op: u64) -> u64 {
         };
         let base = WXE_PROCESSES.lock().iter()
             .find(|p| life.as_ref().is_some_and(|life| Arc::ptr_eq(&p.handles.status, life)))
-            .map(|p| p.modules.get((op >> 8) as usize).map(|m| m.base));
+            .map(|p| p.modules.iter().filter(|m| m.base != 0).nth((op >> 8) as usize).map(|m| m.base));
         return match base {
             Some(base) => base.unwrap_or_else(|| fail(259)), // ERROR_NO_MORE_ITEMS
             None => fail(5),

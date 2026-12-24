@@ -932,6 +932,12 @@ pub(crate) fn plugin_dependency32(
     Ok(chain.pop())
 }
 
+/// What decides whether a plug-in, or a DLL it uses, can be unloaded.
+pub(crate) struct Bound {
+    pub static_tls: bool,
+    pub imports: Vec<String>,
+}
+
 /// Map a runtime-linked PE32 plug-in. The caller serializes load operations
 /// and invokes the resulting entry point from the Windows thread in ring 3.
 pub(crate) fn load_plugin32(
@@ -942,9 +948,10 @@ pub(crate) fn load_plugin32(
     records: u64,
     callbacks: u64,
     loaded: &[(String, u64)],
-) -> Result<(WxeProcessModuleInit, u64), &'static str> {
+) -> Result<(WxeProcessModuleInit, u64, Bound), &'static str> {
     let pd = crate::task::scheduler::current_thread_page_directory().ok_or("wxe: no process")?;
     let (mut data, mut info) = read_plugin(path)?;
+    let uses = modules::dependencies(&data, &info, false)?;
     let size = align_up(info.size_of_image as u64, PAGE_SIZE);
     let from = end.max(0x3000_0000);
     let free = |from| crate::memory::vma::image_gap(pd, from, size, RUNTIME);
@@ -1002,5 +1009,5 @@ pub(crate) fn load_plugin32(
         name: native_to_windows_image_path(path),
         base,
         size: info.size_of_image,
-    }, entry))
+    }, entry, Bound { static_tls: index.is_some(), imports: uses }))
 }

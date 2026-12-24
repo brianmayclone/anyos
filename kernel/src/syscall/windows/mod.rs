@@ -33,6 +33,8 @@ mod sections;
 #[cfg(target_arch = "x86_64")]
 mod threads;
 #[cfg(target_arch = "x86_64")]
+mod unload32;
+#[cfg(target_arch = "x86_64")]
 mod remote;
 mod priority;
 #[cfg(target_arch = "x86_64")]
@@ -724,6 +726,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return wxe_load_library(a1, nr == WXE_PRIV_LOAD_LIBRARY_W, a3, a4);
         }
         WXE_PRIV_PLUGIN_FAILURE => return plugin_failure(a1),
+        #[cfg(target_arch = "x86_64")]
+        unload32::SERVICE => return unload32::call(a1, a2),
         0x02ef => {
             use crate::task::scheduler::affinity::{access, Target};
             return match a1 {
@@ -2124,13 +2128,13 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
     let pe32 = {
         let table = WXE_PROCESSES.lock();
         let process = table.iter().find(|p| p.pd == pd)?;
-        if process.pe32_imports.is_some() && process.modules.len() >= MAX_WXE_MODULES_PER_PROCESS {
+        if process.pe32_imports.is_some() && unload32::vacant(process) >= MAX_WXE_MODULES_PER_PROCESS {
             return None;
         }
         process.pe32_imports.clone().map(|imports| {
             let end = process.modules.iter().filter(|m| m.base < 0x6100_0000)
                 .map(|m| m.base + u64::from(m.size)).max().unwrap_or(0);
-            (imports, end, process.modules.len() as u32)
+            (imports, end, unload32::vacant(process) as u32)
         })
     };
     if let Some((mut imports, end, slot)) = pe32 {
@@ -2152,18 +2156,20 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
             .map_err(failed).ok()?;
         let retry = need.is_some();
         let (dll, path) = need.unwrap_or((dll, path));
-        let (module, entry) = crate::task::loader::load_windows_plugin32(
+        let (module, entry, bound) = crate::task::loader::load_windows_plugin32(
             &path, end, &mut imports, slot, records, callback.checked_add(8)?, &loaded,
         ).map_err(failed).ok()?;
         let base = module.base;
+        crate::serial_verbose_println!("wxe pe32: loaded {} at {:#x}", dll, base);
         let mut table = WXE_PROCESSES.lock();
         let process = table.iter_mut().find(|p| p.pd == pd)?;
         process.pe32_imports = Some(imports);
         process.assemblies = assemblies;
-        process.modules.push(WxeProcessModule {
-            explicit_refs: u32::from(!retry), pinned: retry,
+        let system = path.to_ascii_lowercase().starts_with("/system/var/wxe/drive_c/windows/");
+        unload32::publish(process, WxeProcessModule {
+            explicit_refs: u32::from(!retry), pinned: retry || system || bound.static_tls,
             name: dll, path: module.name, size: module.size, base,
-        });
+        }, &bound.imports);
         drop(table);
         // The low bit asks the runtime to attach this dependency and call again.
         return write_user_u64(callback, entry).then_some(base | u64::from(retry));

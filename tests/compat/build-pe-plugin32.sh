@@ -5,7 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS LoadLibraryExW@12 LoadLibraryW@4 LoadLibraryA@4 FreeLibrary@4 \
     CreateThread@24 WaitForSingleObject@8 CloseHandle@4 SetEvent@4 CreateEventW@16 DisableThreadLibraryCalls@4 \
-    SetDefaultDllDirectories@4 GetProcAddress@8 GetModuleHandleW@4 GetLastError@0 ExitProcess@4 GetCurrentThreadId@0 >"$tmp/kernel32.def"
+    SetDefaultDllDirectories@4 GetProcAddress@8 GetModuleHandleW@4 GetModuleHandleExW@12 GetLastError@0 ExitProcess@4 GetCurrentThreadId@0 >"$tmp/kernel32.def"
 llvm-dlltool -m i386 -k -d "$tmp/kernel32.def" -l "$tmp/kernel32.lib"
 extra=()
 if [[ ${2:-} == --sibling ]]; then extra=(-DSIBLING); fi
@@ -17,7 +17,7 @@ for mode in PLUGIN REJECT STATIC; do
     flags=()
     if [[ $mode == STATIC ]]; then flags=(/include:__tls_used); fi
     lld-link /machine:x86 /nodefaultlib /dll /entry:DllMain@12 /out:"$1/${mode,,}32.dll" \
-        "${flags[@]}" /export:Attached=_Attached@0 "$tmp/$mode.obj" "$tmp/kernel32.lib"
+        "${flags[@]}" /export:Attached=_Attached@0 /export:Report=_Report@4 "$tmp/$mode.obj" "$tmp/kernel32.lib"
 done
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1/plugin32.exe" \
     "$tmp/PROBE.obj" "$tmp/kernel32.lib"

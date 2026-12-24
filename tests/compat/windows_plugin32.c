@@ -7,6 +7,7 @@ API U GetCurrentThreadId(void);
 #ifdef PROBE
 API int SetDefaultDllDirectories(U);
 API U GetModuleHandleW(const uint16_t *);
+API int GetModuleHandleExW(U, const uint16_t *, U *);
 API U LoadLibraryExW(const uint16_t *, U, U);
 API U LoadLibraryW(const uint16_t *);
 API U LoadLibraryA(const char *);
@@ -47,6 +48,25 @@ static void check_tls(void) {
     if (!CloseHandle(ready) || !CloseHandle(gate) || !CloseHandle(old) || !CloseHandle(next))
         ExitProcess(15);
 }
+// The last FreeLibrary detaches the DLL. The next load starts afresh, even
+// after more rounds than the module table has room for.
+static void check_unload(U h, const uint16_t *path) {
+    volatile U detached = 0;
+    for (U round = 0; round < 300; ++round) {
+        void (__stdcall *report)(volatile U *) = GetProcAddress(h, "Report");
+        if (!report) ExitProcess(20);
+        detached = 0;
+        report(&detached);
+        if (!FreeLibrary(h) || detached != 1) ExitProcess(21);
+        if (GetModuleHandleW(L"plugin32.dll") || GetProcAddress(h, "Report")) ExitProcess(22);
+        h = LoadLibraryW(path);
+        U (__stdcall *attached)(void) = GetProcAddress(h, "Attached");
+        if (!h || !attached || attached() != GetCurrentThreadId()) ExitProcess(23);
+    }
+    U pinned;
+    if (!GetModuleHandleExW(1, L"plugin32.dll", &pinned) || pinned != h || !FreeLibrary(h) || !FreeLibrary(h) ||
+        GetModuleHandleW(L"plugin32.dll") != h) ExitProcess(24);
+}
 void mainCRTStartup(void) {
     if (GetModuleHandleW(L"plugin32.dll")) ExitProcess(1);
 #ifdef SIBLING
@@ -68,7 +88,12 @@ void mainCRTStartup(void) {
     if (LoadLibraryW(L"C:\\reject32.dll") || GetLastError() != 1114 ||
         GetModuleHandleW(L"reject32.dll")) ExitProcess(5);
     check_tls();
-    ExitProcess(FreeLibrary(h) ? 0 : 6);
+#ifdef SIBLING
+    check_unload(h, L"plugin32.dll");
+#else
+    check_unload(h, L"C:\\plugin32.dll");
+#endif
+    ExitProcess(0);
 }
 #elif defined(STATIC)
 static volatile U slot = UINT32_MAX;
@@ -95,6 +120,7 @@ int __stdcall DllMain(U module, U reason, void *reserved) {
     (void)module; (void)reserved;
     return reason != 1 || (slot && slot < 1024 && data()[0] == 42);
 }
+void __stdcall Report(volatile U *out) { *out = 0; }
 U __stdcall Attached(void) {
     U value = data()[0];
     data()[0] = 0;
@@ -102,8 +128,11 @@ U __stdcall Attached(void) {
 }
 #else
 static U owner;
+static volatile U *gone;
+void __stdcall Report(volatile U *out) { gone = out; }
 int __stdcall DllMain(U module, U reason, void *reserved) {
     (void)module;
+    if (!reason && !reserved && gone) *gone += 1;
     if (reason == 1) {
         if (reserved || owner) return 0;
         owner = GetCurrentThreadId();
