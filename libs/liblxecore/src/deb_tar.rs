@@ -8,6 +8,7 @@ pub(crate) fn sanitize_tar_path(name: &str) -> Option<String> {
     while rel.starts_with("./") {
         rel = rel.trim_start_matches("./");
     }
+    rel = rel.trim_end_matches('/');
     if rel.is_empty() || rel.contains("..") {
         return None;
     }

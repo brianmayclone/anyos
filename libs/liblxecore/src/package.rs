@@ -1899,7 +1899,7 @@ pub(crate) fn install_deb(
     let variants = mount_list().map(|mounts| {
         crate::model::case_variants(&mounts, rootfs, reader.entry_count() as u32, |i| {
             let entry = &reader.entries[i as usize];
-            if entry.is_dir || !matches!(entry.typeflag, 0 | b'0' | b'7') {
+            if !entry.is_dir && !matches!(entry.typeflag, 0 | b'0' | b'5' | b'7') {
                 return None;
             }
             sanitize_tar_path(&entry.name)

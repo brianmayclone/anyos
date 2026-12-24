@@ -60,21 +60,26 @@ pub(crate) fn mount_for<'a>(list: &'a str, path: &str) -> Option<&'a str> {
         .max_by_key(|m| m.len())
 }
 
-/// The regular files to store under a different name, because the target volume
-/// folds their names into the one of another file of the package. Which one
-/// keeps its name does not depend on the order of the archive.
+/// The files and directories to store under a different name, because the
+/// target volume folds their names into the one of another entry of the same
+/// directory in the package. Which one keeps its name does not depend on the
+/// order of the archive.
 pub(crate) fn case_variants(
     mounts: &str,
     root: &str,
     entries: u32,
-    regular_path: impl Fn(u32) -> Option<String>,
+    path: impl Fn(u32) -> Option<String>,
 ) -> alloc::collections::BTreeSet<u32> {
+    let key = |name: &str| {
+        let (dir, last) = name.rsplit_once('/').unwrap_or(("", name));
+        alloc::format!("{dir}/{}", last.to_ascii_lowercase())
+    };
     let mut keepers = alloc::collections::BTreeMap::new();
     let mut variants = alloc::collections::BTreeSet::new();
     for index in 0..entries {
-        let Some(name) = regular_path(index) else { continue };
-        let Some(first) = keepers.insert(name.to_ascii_lowercase(), index) else { continue };
-        let Some(previous) = regular_path(first) else { continue };
+        let Some(name) = path(index) else { continue };
+        let Some(first) = keepers.insert(key(&name), index) else { continue };
+        let Some(previous) = path(first) else { continue };
         if name == previous {
             continue;
         }
@@ -86,7 +91,7 @@ pub(crate) fn case_variants(
             })
         {
             if previous < name {
-                keepers.insert(name.to_ascii_lowercase(), first);
+                keepers.insert(key(&name), first);
                 variants.insert(index);
             } else {
                 variants.insert(first);
@@ -133,6 +138,9 @@ mod tests {
         assert_eq!(check("/root", &["usr/lib/a", "usr/lib/A"]), [0]);
         assert!(check("/root", &["file", "file", "dir/File"]).is_empty());
         assert!(check("/root", &["USR/lib/a", "usr/lib/A"]).is_empty());
+        // Of two directories one gets another name, and what is in them does
+        // not collide any more.
+        assert_eq!(check("/root", &["perl/Sys", "perl/Sys/a", "perl/sys", "perl/sys/A"]), [2]);
     }
     #[test]
     fn cache_and_rootfs_use_their_own_mounts() {
