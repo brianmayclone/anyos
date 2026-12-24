@@ -16,6 +16,7 @@ enum {
   // "ask": may the app know the wireless networks around? The desktop asks the user.
   // "scan": look for them.
   AXE_NEARBY = 17,
+  AXE_NOTIFY = 18,  // text of a notification.
   AXE_RESTART = 14, // only from a further process of the app to the first: start again.
 };
 struct axe_frame { uint32_t surface_width, surface_height, x, y, width, height; };

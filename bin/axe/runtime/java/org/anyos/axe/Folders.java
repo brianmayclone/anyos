@@ -107,9 +107,14 @@ final class Folders extends DocumentsProvider {
             } catch (FileNotFoundException e) {
                 android.util.Log.w("AXE", "AXE_NO_FOLDERS");
             }
+            if (incoming) Shared.list(out);
             return new ParceledListSlice<>(out);
         }
         private static void change(int operation, Uri uri) {
+            if (Shared.AUTHORITY.equals(uri.getAuthority())) {
+                if (DocumentsContract.isTreeUri(uri)) Shared.keep(uri, operation == KEEP);
+                return;
+            }
             if (!AUTHORITY.equals(uri.getAuthority()) || !Processes.first()) return;
             try {
                 ask(operation, DocumentsContract.getTreeDocumentId(uri), "");

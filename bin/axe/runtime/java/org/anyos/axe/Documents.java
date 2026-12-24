@@ -71,6 +71,13 @@ final class Documents extends ContentProvider {
         boolean many = !save && (i.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
                 || i.getIntExtra("android.provider.extra.PICK_IMAGES_MAX", 1) > 1);
         String name = save ? i.getStringExtra(Intent.EXTRA_TITLE) : null;
+        Uri known = folder ? Shared.wanted(i) : null;
+        if (known != null) {
+            Activities.deliver(source, who, request, Activity.RESULT_OK, new Intent().setData(known)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION));
+            return true;
+        }
         int id;
         synchronized (wishes) {
             id = ++next;

@@ -29,7 +29,7 @@ final class Misc {
         Services.add("android.media.IAudioService", new Audio());
         Services.add("android.net.IConnectivityManager", Network_.install());
         Wireless.install();
-        Services.add("android.app.INotificationManager", new Notifications());
+        Services.add("android.app.INotificationManager", new Notices());
         Services.add("android.os.IUserManager", new Users());
         Services.add("android.os.IPowerManager", new Power());
         Services.add("android.app.IAlarmManager", new Alarms());
@@ -158,35 +158,6 @@ final class Misc {
         int requestAudioFocus(AudioAttributes a, int hint, IBinder b, IAudioFocusDispatcher d, String id, String pkg,
                 String tag, int flags, android.media.audiopolicy.IAudioPolicyCallback p, int sdk) { return AudioManager.AUDIOFOCUS_REQUEST_GRANTED; }
         int abandonAudioFocus(IAudioFocusDispatcher d, String id, AudioAttributes a, String pkg) { return AudioManager.AUDIOFOCUS_REQUEST_GRANTED; }
-    }
-
-    static final class Notifications {
-        private final Map<String, NotificationChannel> channels = new HashMap<>();
-        private final Map<String, NotificationChannelGroup> groups = new HashMap<>();
-        void enqueueTextToast(String pkg, IBinder token, CharSequence text, int duration, boolean ui, int display,
-                ITransientNotificationCallback c) { Host.send(Host.TOAST, text.toString()); }
-        void enqueueToast(String pkg, IBinder token, ITransientNotification t, int duration, boolean ui, int display) {
-            try {
-                t.show(new Binder());
-                Activities.main.postDelayed(() -> { try { t.hide(); } catch (RemoteException e) { /* gone */ } },
-                        duration == 1 ? 3500 : 2000);
-            } catch (RemoteException e) { /* gone */ }
-        }
-        boolean areNotificationsEnabled(String p) { return Packages.granted.contains("android.permission.POST_NOTIFICATIONS"); }
-        void createNotificationChannels(String p, ParceledListSlice l) {
-            for (Object o : l.getList()) channels.put(((NotificationChannel) o).getId(), (NotificationChannel) o);
-        }
-        void createNotificationChannelGroups(String p, ParceledListSlice l) {
-            for (Object o : l.getList()) groups.put(((NotificationChannelGroup) o).getId(), (NotificationChannelGroup) o);
-        }
-        NotificationChannel getNotificationChannel(String c, int u, String p, String id) { return channels.get(id); }
-        NotificationChannelGroup getNotificationChannelGroup(String p, String id) { return groups.get(id); }
-        ParceledListSlice getNotificationChannels(String c, String p, int u) { return new ParceledListSlice<>(new ArrayList<>(channels.values())); }
-        ParceledListSlice getNotificationChannelGroups(String p) { return new ParceledListSlice<>(new ArrayList<>(groups.values())); }
-        void deleteNotificationChannel(String p, String id) { channels.remove(id); }
-        void deleteNotificationChannelGroup(String p, String id) { groups.remove(id); }
-        NotificationManager.Policy getNotificationPolicy(String p) { return new NotificationManager.Policy(0, 0, 0); }
-        int getZenMode() { return 0; }
     }
 
     static final class Users {

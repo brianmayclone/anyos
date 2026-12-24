@@ -667,11 +667,14 @@ final class Activities {
         void publishService(IBinder t, Intent i, IBinder s) { Components.publish(t, i, s); }
         void unbindFinished(IBinder t, Intent i, boolean rebind) {}
         void serviceDoneExecuting(IBinder t, int type, int start, int result) {}
-        void setServiceForeground(ComponentName n, IBinder t, int id, Notification note, int flags, int type) {}
+        void setServiceForeground(ComponentName n, IBinder t, int id, Notification note, int flags, int type) {
+            if (note != null && id != 0) Notices.post(null, id, note, true);
+        }
         ContentProviderHolder getContentProvider(IApplicationThread c, String pkg, String name, int user, boolean stable) {
             if ("settings".equals(name)) return Settings.holder();
             if (Documents.AUTHORITY.equals(name))
                 return Processes.first() ? Documents.holder() : Processes.provider(Documents.holder().info);
+            if (Shared.AUTHORITY.equals(name)) return Shared.holder();
             if (Folders.AUTHORITY.equals(name))
                 return Processes.first() ? Folders.holder() : Processes.provider(Folders.holder().info);
             ProviderInfo p = Packages.authority(name);

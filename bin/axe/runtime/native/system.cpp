@@ -874,8 +874,9 @@ void unwatch_right(void *, const void *) {}
 
 extern JavaVM *axe_vm();
 // The mixer tells a recording or a player its device while the start of the same
-// one waits for the mixer. Between two processes this would never wait.
-struct DeviceNews { void (*tell)(void *, int, int); void *who; int io, device; };
+// one waits for the mixer. Between two processes this would never wait. The
+// recorder calls from threads of its own, where no Java code can run.
+struct DeviceNews { void (*tell)(void *, int, int, int); void *who; int a, b, c; };
 static void device_news(DeviceNews news) {
   static auto &lock = *new std::mutex;
   static auto &wake = *new std::condition_variable;
@@ -896,7 +897,7 @@ static void device_news(DeviceNews news) {
           n = all.front();
           all.pop_front();
         }
-        n.tell(n.who, n.io, n.device);
+        n.tell(n.who, n.a, n.b, n.c);
         ref_release((char *)n.who + (*(intptr_t **)n.who)[-3], n.who);
       }
     }).detach();
@@ -906,13 +907,14 @@ static void device_news(DeviceNews news) {
   all.push_back(news);
   wake.notify_one();
 }
-#define DEVICE_NEWS(n, sym) V void n(void *, int, int) __asm__(sym); \
-  void n(void *who, int io, int device) { \
-    static auto tell = (decltype(&n))symbol("libaudioclient.so", sym); \
-    device_news({tell, who, io, device}); \
+#define DEVICE_NEWS(n, library, sym) V void n(void *, int, int, int) __asm__(sym); \
+  void n(void *who, int a, int b, int c) { \
+    static auto tell = (decltype(&n))symbol(library, sym); \
+    device_news({tell, who, a, b, c}); \
   }
-DEVICE_NEWS(record_device, "_ZN7android11AudioRecord19onAudioDeviceUpdateEii")
-DEVICE_NEWS(track_device, "_ZN7android10AudioTrack19onAudioDeviceUpdateEii")
+DEVICE_NEWS(record_device, "libaudioclient.so", "_ZN7android11AudioRecord19onAudioDeviceUpdateEii")
+DEVICE_NEWS(track_device, "libaudioclient.so", "_ZN7android10AudioTrack19onAudioDeviceUpdateEii")
+DEVICE_NEWS(recorder_event, "libmedia.so", "_ZN7android13MediaRecorder6notifyEiii")
 
 // --- Events of the media player ---------------------------------------------
 // The player calls back from its own thread while the app may hold the lock of

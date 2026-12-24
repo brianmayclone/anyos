@@ -482,7 +482,7 @@ final class Packages {
             List<ResolveInfo> found = providers(i, type);
             if (android.provider.DocumentsContract.PROVIDER_INTERFACE.equals(i.getAction())) {
                 found = new ArrayList<>(found);
-                for (ProviderInfo p : new ProviderInfo[] {Documents.info(), Folders.info()}) {
+                for (ProviderInfo p : new ProviderInfo[] {Documents.info(), Folders.info(), Shared.info()}) {
                     ResolveInfo r = new ResolveInfo();
                     r.providerInfo = p;
                     found.add(r);

@@ -22,6 +22,8 @@ final class Permissions {
             "READ_MEDIA_VIDEO", "READ_MEDIA_AUDIO", "ACCESS_MEDIA_LOCATION"));
     /** The microphone needs none here either: anyOS itself asks the user at every recording. */
     static boolean ask(String name) {
+        // The desktop shows the name of the app with each notification and limits their number.
+        if (name.endsWith(".POST_NOTIFICATIONS")) return false;
         return dangerous(name) && !STORAGE.contains(name.substring(19)) && !name.endsWith(".RECORD_AUDIO");
     }
 

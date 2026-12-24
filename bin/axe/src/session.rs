@@ -15,6 +15,9 @@ pub const ROOTFS: &str = "/System/var/lxe/rootfs";
 pub const BASE: &str = "/opt/axe";
 const MAX_EDGE: u32 = 8192;
 const MAX_MESSAGE: usize = 1 << 20;
+/// Notifications an app can show at once. It gets one more every few seconds.
+const MAX_NOTICES: u32 = 5;
+const NOTICE_MS: u32 = 4_000;
 /// Edge of the icon while an app starts.
 const PICTURE: u32 = 96;
 /// After this time a start is slow enough to say so.
@@ -55,6 +58,7 @@ mod message {
     pub const FOLDER: u32 = 15;
     pub const RECORD: u32 = 16;
     pub const NEARBY: u32 = 17;
+    pub const NOTIFY: u32 = 18;
 }
 
 /// The app asks the user for files.
@@ -84,6 +88,10 @@ struct State {
     name: String,
     microphone: Microphone,
     nearby: Nearby,
+    /// Small picture of the app for its notifications.
+    badge: Option<[u32; 256]>,
+    /// How many notifications the app may still show, and since when it waits for one more.
+    notices: (u32, u32),
     failure: String,
     clipboard: String,
     scale: u32,
@@ -253,6 +261,50 @@ fn receive_buffer(data: &[u8]) -> Option<()> {
     Some(())
 }
 
+/// Icon of a notification from one with 128 x 128 pixels.
+fn badge(data: &[u8]) -> [u32; 256] {
+    core::array::from_fn(|i| {
+        let (x, y) = (i % 16 * 8, i / 16 * 8);
+        let mut sum = [0u32; 4];
+        for at in (0..64).map(|p| ((y + p / 8) * 128 + x + p % 8) * 4) {
+            let alpha = data[at + 3] as u32;
+            for c in 0..3 {
+                sum[c] += data[at + c] as u32 * alpha;
+            }
+            sum[3] += alpha;
+        }
+        let color = |c: usize| sum[c] / sum[3].max(1);
+        (sum[3] / 64) << 24 | color(2) << 16 | color(1) << 8 | color(0)
+    })
+}
+
+/// The beginning of a text in at most `limit` bytes.
+fn short(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return String::from(text);
+    }
+    let end = (0..=limit - 3).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+    format!("{}…", text[..end].trim_end())
+}
+
+/// A notification of the app. The title is always its verified name, so that
+/// it cannot pretend to be another one or the system.
+fn notify(text: &str) {
+    let a = app();
+    let now = sys::uptime_ms();
+    if a.notices.0 == MAX_NOTICES {
+        a.notices.1 = now;
+    }
+    let more = now.wrapping_sub(a.notices.1) / NOTICE_MS;
+    a.notices.0 = (a.notices.0 + more).min(MAX_NOTICES);
+    a.notices.1 = a.notices.1.wrapping_add(more * NOTICE_MS);
+    if a.notices.0 == 0 || text.trim().is_empty() {
+        return;
+    }
+    a.notices.0 -= 1;
+    ui::show_notification(&short(&a.name, 64), &short(text.trim(), 128), a.badge.as_ref(), 5000);
+}
+
 /// The app takes the place of its icon.
 fn show() {
     let a = app();
@@ -340,11 +392,13 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
                 nearby::question(&a.name, |yes| app().nearby.answer(yes));
             }
         }
+        message::NOTIFY => notify(&text(data, 200)),
         message::NEARBY => a.nearby.search(),
         message::IME => a.typing = data == b"1",
         message::FAILED => a.failure = text(data, 300),
         message::ICON if data.len() == 128 * 128 * 4 => {
             a.icon = crate::dock_icon::publish(128, 128, data);
+            a.badge = Some(badge(data));
             if !a.shown && !a.closing {
                 let pixels: Vec<u32> = data.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect();
                 a.picture.set_pixels(&pixels, 128, 128);
@@ -784,6 +838,8 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             name: String::from(title),
             microphone: Microphone::default(),
             nearby: Nearby::default(),
+            badge: None,
+            notices: (MAX_NOTICES, 0),
             failure: String::new(),
             clipboard: String::new(),
             scale,
