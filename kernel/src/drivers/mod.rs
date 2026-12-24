@@ -11,6 +11,7 @@ pub mod audio;
 pub mod audio;
 #[cfg(target_arch = "x86_64")]
 pub mod bluetooth;
+pub mod awake;
 pub mod boot_console;
 pub mod framebuffer;
 #[cfg(target_arch = "x86_64")]

@@ -3385,6 +3385,7 @@ kernel32.dll!WxeRawRealloc=raw:realloc
 kernel32.dll!WxeHeapSize=win32:heap:block-size
 kernel32.dll!WxeRpc=win32:rpc
 kernel32.dll!WxeService=win32:service
+kernel32.dll!WxePower=win32:power
 kernel32.dll!WxeGlobalAtom=win32:global-atom
 kernel32.dll!AddAtomW=forward:wxegdi.dll!AddAtomW
 kernel32.dll!AddAtomA=forward:wxegdi.dll!AddAtomA

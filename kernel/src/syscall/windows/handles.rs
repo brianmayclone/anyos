@@ -64,6 +64,8 @@ pub(super) enum Object {
     Section(Arc<super::sections::Section>, u32),
     #[cfg(target_arch = "x86_64")]
     ProcessSnapshot(Arc<super::toolhelp::Snapshot>),
+    #[cfg(target_arch = "x86_64")]
+    Power(Arc<crate::drivers::awake::Request>),
     /// The backing resource remains owned by this process's Venus context.
     #[cfg(target_arch = "x86_64")]
     VenusMemory { resource: u32, bytes: u64, address: u64 },
@@ -147,6 +149,33 @@ pub(super) struct Handles {
     // Win32 TlsAlloc indices are independent of the loader's static PE TLS.
     tls: Vec<Option<Vec<(u32, u64)>>>,
     fls: Vec<Option<FiberSlot>>,
+    /// SetThreadExecutionState of the threads that asked for something.
+    #[cfg(target_arch = "x86_64")]
+    awake: Vec<(u32, u32, crate::drivers::awake::Request)>,
+}
+
+/// Returns the previous state of the calling thread. Flags without
+/// ES_CONTINUOUS leave the state alone.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn thread_state(flags: u32, kinds: u32) -> Option<u32> {
+    const CONTINUOUS: u32 = 0x8000_0000;
+    let tid = crate::task::scheduler::current_tid();
+    with_handles(|h| {
+        let at = h.awake.iter().position(|t| t.0 == tid);
+        let previous = at.map_or(CONTINUOUS, |i| h.awake[i].1);
+        if flags & CONTINUOUS != 0 {
+            if let Some(i) = at {
+                h.awake.swap_remove(i);
+            }
+            if kinds != 0 {
+                h.awake.try_reserve(1).ok()?;
+                let request = crate::drivers::awake::Request::default();
+                request.set(kinds);
+                h.awake.push((tid, flags, request));
+            }
+        }
+        Some(previous)
+    })
 }
 
 fn insert<T>(slots: &mut Vec<Option<T>>, value: T, limit: usize) -> Option<usize> {
@@ -1433,7 +1462,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         return FAILED;
     };
     #[cfg(target_arch = "x86_64")]
-    if matches!(object, Object::Pipe(_) | Object::Section(..) | Object::ProcessSnapshot(_) | Object::VenusMemory { .. }) {
+    if matches!(object, Object::Pipe(_) | Object::Section(..) | Object::ProcessSnapshot(_) | Object::Power(_) | Object::VenusMemory { .. }) {
         write_user_u32(last_error_address(), 6);
         return FAILED;
     }
@@ -1693,6 +1722,7 @@ pub(super) fn remove_tls(tid: u32) {
         for values in h.tls.iter_mut().flatten() {
             values.retain(|p| p.0 != tid);
         }
+        h.awake.retain(|t| t.0 != tid);
         Some(())
     });
 }

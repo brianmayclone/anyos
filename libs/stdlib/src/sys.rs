@@ -1044,6 +1044,23 @@ pub fn power_sources() -> Option<PowerSources> {
     })
 }
 
+/// What programs ask to keep awake.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeepAwake {
+    pub display: bool,
+    pub system: bool,
+}
+
+/// For the one session that decides about rest: requests that count only once
+/// end with this call. Nothing is kept awake on kernels without the call.
+pub fn keep_awake() -> KeepAwake {
+    let kinds = syscall3(SYS_SYSINFO, 23, 0, 0);
+    if kinds > 3 {
+        return KeepAwake::default();
+    }
+    KeepAwake { display: kinds & 1 != 0, system: kinds & 2 != 0 }
+}
+
 /// Default USB interfaces, including unsupported ones. A class name describes
 /// the descriptor and does not imply an operational driver.
 #[derive(Clone, Debug, Eq, PartialEq)]

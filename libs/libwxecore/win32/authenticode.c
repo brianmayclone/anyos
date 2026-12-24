@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Authenticode integrity for PE images, single-volume MSCF cabinets and catalogs. Accept only the
+// Authenticode integrity for PE images, single-volume MSCF cabinets, installer databases and catalogs. Accept only the
 // supported digest/signature suites. Never infer trust from embedded bytes.
 #include "authenticode.h"
 #include <bearssl.h>
@@ -13,6 +13,7 @@ static const uint8_t catalog_oid[] = {43, 6, 1, 4, 1, 130, 55, 12, 1, 1};
 static const uint8_t catalog_v2_oid[] = {43, 6, 1, 4, 1, 130, 55, 12, 1, 3};
 static const uint8_t indirect_oid[] = {43, 6, 1, 4, 1, 130, 55, 2, 1, 4};
 static const uint8_t cabinet_oid[] = {43, 6, 1, 4, 1, 130, 55, 2, 1, 28};
+static const uint8_t installer_oid[] = {43, 6, 1, 4, 1, 130, 55, 2, 1, 30};
 static const uint8_t image_oid[] = {43, 6, 1, 4, 1, 130, 55, 2, 1, 15};
 static const uint8_t sha256_oid[] = {96, 134, 72, 1, 101, 3, 4, 2, 1};
 static const uint8_t rsa_oid[] = {42, 134, 72, 134, 247, 13, 1, 1, 1};
@@ -614,7 +615,7 @@ int wxe_catalog_v2(Bytes fields, Bytes *attrs, Bytes *members) {
     return 1;
 }
 
-enum FileKind { CAB_FILE, PE_FILE, CATALOG_FILE };
+enum FileKind { CAB_FILE, PE_FILE, CATALOG_FILE, MSI_FILE };
 static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const AuthStore *store,
                                enum FileKind kind) {
     Message msg = {0};
@@ -626,7 +627,8 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
     } else {
         Bytes fields = msg.content, object, id, expected;
         if (!der(&fields, 0x30, &object, NULL) || !oid(&object, &id) ||
-            !(kind == PE_FILE ? IS_OID(id, image_oid) : IS_OID(id, cabinet_oid)) ||
+            !(kind == PE_FILE ? IS_OID(id, image_oid) :
+              kind == MSI_FILE ? IS_OID(id, installer_oid) : IS_OID(id, cabinet_oid)) ||
             !digest_info(&fields, &expected) || fields.n)
             return AUTH_BAD_MESSAGE;
         if (memcmp(expected.p, digest, 32))
@@ -690,6 +692,7 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
 }
 
 #include "authenticode_legacy.h"
+#include "authenticode_msi.h"
 
 enum { BUFFER = 65536, MAX_SIGNATURE = 1024 * 1024 };
 typedef struct {
@@ -784,6 +787,19 @@ static uint32_t verify_file(Reader *r, const AuthStore *store) {
         if (!r->read(r->file, r->buf + r->pos, r->size - r->pos))
             return AUTH_NOT_READABLE;
         return verify_message((Bytes){r->buf, r->size}, NULL, store, CATALOG_FILE);
+    }
+    static const uint8_t compound[] = {0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1};
+    if (!memcmp(r->buf, compound, sizeof compound)) {
+        // The digest follows the names, not the order in the file.
+        uint8_t *full = malloc(r->size);
+        if (!full)
+            return AUTH_NO_MEMORY;
+        for (uint32_t i = 0; i < r->pos; i++)
+            full[i] = r->buf[i];
+        uint32_t result = r->read(r->file, full + r->pos, r->size - r->pos) ?
+                              verify_storage(full, r->size, store) : (uint32_t)AUTH_NOT_READABLE;
+        free(full);
+        return result;
     }
     int pe = le16(r->buf) == 0x5a4d;
     if (!pe && memcmp(r->buf, "MSCF", 4))

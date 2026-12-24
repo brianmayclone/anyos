@@ -9,6 +9,7 @@ import ctypes as c
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
+import random
 import struct
 import subprocess
 import tempfile
@@ -357,6 +358,80 @@ def check_second_authority(auth, path, root, crls, listed, root2011=b"", root201
     print(f"{path.name}: SHA-384 certificate and rejection checks passed")
 
 
+def check_installer(auth, path, root, crls, listed, root2011, root2011_crl):
+    """An installer database of Microsoft Code Signing PCA 2024."""
+    original = path.read_bytes()
+    now = datetime.now(timezone.utc)
+
+    def status(data, extra=listed):
+        cursor = 0
+
+        @READ
+        def read(_, target, count):
+            nonlocal cursor
+            if count > len(data) - cursor:
+                return 0
+            c.memmove(target, bytes(data[cursor:cursor + count]), count)
+            cursor += count
+            return 1
+
+        store = Store(Bytes(root, len(root)), int(now.strftime("%Y%m%d")), int(now.strftime("%H%M%S")),
+                      *(Bytes(x, len(x)) for x in crls))
+        store.root2011 = Bytes(root2011, len(root2011))
+        store.root2011_crl = Bytes(root2011_crl, len(root2011_crl))
+        store.signing2024_crl[0] = Bytes(extra, len(extra))
+        return auth(None, read, len(data), c.byref(store))
+
+    def check(label, data, *expected, **options):
+        found = status(data, **options)
+        if found not in expected:
+            raise RuntimeError(f"{path.name} {label}: {found:#x}")
+
+    def flipped(pos, bit=1):
+        data = bytearray(original)
+        data[pos] ^= bit
+        return data
+
+    check("verified and not revoked", original, 0)
+    check("missing list", original, OFFLINE, extra=b"")
+    sector = 1 << struct.unpack_from("<H", original, 30)[0]
+    directory = (struct.unpack_from("<I", original, 48)[0] + 1) * sector
+    names = {}
+    for pos in range(directory, directory + sector, 128):
+        size = struct.unpack_from("<H", original, pos + 64)[0]
+        if size:
+            names[original[pos:pos + size - 2].decode("utf-16le")] = pos
+    signature = names["\5DigitalSignature"]
+    check("renamed signature", flipped(signature + 2), 0x800B0100)
+    if "\5MsiDigitalSignatureEx" in names:
+        check("time of the database", flipped(directory + 96), BAD_DIGEST)
+    check("class", flipped(directory + 80), BAD_DIGEST)
+    large = [pos for name, pos in names.items()
+             if original[pos + 66] == 2 and struct.unpack_from("<I", original, pos + 120)[0] >= 4096 and pos != signature]
+    for pos in large:
+        start = (struct.unpack_from("<I", original, pos + 116)[0] + 1) * sector
+        check("stream contents", flipped(start + 7), BAD_DIGEST)
+    start = (struct.unpack_from("<I", original, signature + 116)[0] + 1) * sector
+    check("signature contents", flipped(start + 200), BAD_MESSAGE, BAD_DIGEST, BAD_CHAIN)
+    check("truncated", original[:len(original) // 2], BAD_MESSAGE, BAD_DIGEST)
+    # Damaged structure must neither pass nor crash. Padding is not signed.
+    chooser, kinds = random.Random(5), {}
+    regions = [(24, 512), (directory, directory + sector)]
+    for i in range(struct.unpack_from("<I", original, 44)[0]):
+        fat = (struct.unpack_from("<I", original, 76 + 4 * i)[0] + 1) * sector
+        regions.append((fat, fat + sector))
+    for _ in range(3000):
+        data = bytearray(original)
+        for _ in range(chooser.randint(1, 4)):
+            pos = chooser.randrange(*chooser.choice(regions)) & ~3
+            struct.pack_into("<I", data, pos, chooser.choice(
+                [0, 1, 2, 0x7FFFFFFF, 0xFFFFFFFE, 0xFFFFFFFF, chooser.randrange(200), chooser.getrandbits(32)]))
+        found = status(data)
+        kinds[found] = kinds.get(found, 0) + 1
+    print(f"{path.name}: installer database and rejection checks passed,",
+          {f"{k:#x}": v for k, v in sorted(kinds.items())})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--retail-root", type=Path)
@@ -368,6 +443,8 @@ def main():
                         help="The DER list of Microsoft Windows Code Signing PCA 2024, then PE files it covers")
     parser.add_argument("--pca2024", type=Path, nargs="+", default=[], metavar="FILE",
                         help="The DER list of Microsoft Code Signing PCA 2024, Root CA 2011, its list, then PE files")
+    parser.add_argument("--installer", type=Path, nargs="+", default=[], metavar="FILE",
+                        help="Like --pca2024, then installer databases")
     parser.add_argument("--payload-cabs", action="store_true",
                         help="Also inspect signed timestamp bindings on pinned x64 media and fail on any rejection")
     args = parser.parse_args()
@@ -375,11 +452,11 @@ def main():
         parser.error("--payload-cabs requires --trust-root and --trust-crls")
     if args.trust_crls and not args.trust_root:
         parser.error("--trust-crls requires --trust-root")
-    for given, least in ((args.windows_pca2024, 2), (args.pca2024, 4)):
+    for given, least in ((args.windows_pca2024, 2), (args.pca2024, 4), (args.installer, 4)):
         if given and (len(given) < least or not args.trust_crls):
-            parser.error("the checks of 2024 require a PE file, --trust-root and --trust-crls")
-    if not (args.retail_root or args.legacy or args.pca2024 or args.windows_pca2024):
-        parser.error("--retail-root, --legacy, --pca2024 or --windows-pca2024 is required")
+            parser.error("the checks of 2024 require a signed file, --trust-root and --trust-crls")
+    if not (args.retail_root or args.legacy or args.installer or args.pca2024 or args.windows_pca2024):
+        parser.error("--retail-root, --legacy, --pca2024, --windows-pca2024 or --installer is required")
     crls = [data for _, data in trust_crls(args.trust_crls)] if args.trust_crls else []
     root = b""
     if args.trust_root:
@@ -393,6 +470,8 @@ def main():
             check_second_authority(auth, path, root, crls, args.windows_pca2024[0].read_bytes())
         for path in args.pca2024[3:]:
             check_second_authority(auth, path, root, crls, *(p.read_bytes() for p in args.pca2024[:3]))
+        for path in args.installer[3:]:
+            check_installer(auth, path, root, crls, *(p.read_bytes() for p in args.installer[:3]))
         if not args.retail_root:
             return
         for relative, kind in RETAIL_FILES.items():

@@ -209,9 +209,7 @@ EXPORT uintptr_t CreateWaitableTimerExW(const void *attrs, const u16 *name, u32 
     return CreateWaitableTimerW(attrs, flags & 1, name);
 }
 
-// Power. Only the desktop session decides about sleep. The previous state is
-// the default. One plan exists, the balanced one.
-EXPORT u32 SetThreadExecutionState(u32 flags) { return flags & ~0x80000043u ? (u32)fail(87) : 0x80000000u; }
+// Power. One plan exists, the balanced one.
 static const u8 balanced[16] = {0x22, 0x42, 0x1b, 0x38, 0x94, 0xf6, 0xf0, 0x41,
                                 0x96, 0x85, 0xff, 0x5b, 0xb2, 0x60, 0xdf, 0x2e};
 EXPORT u32 PowerGetActiveScheme(uintptr_t root, void **out) {

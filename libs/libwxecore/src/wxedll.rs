@@ -540,6 +540,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "raw:size" => priv_syscall_stub(0x0203),
         "win32:rpc" => priv_syscall_stub(0x02c1),
         "win32:service" => priv_syscall_stub(0x02c2),
+        "win32:power" => priv_syscall_stub(0x0321),
         "win32:global-atom" => priv_syscall_stub(0x02c3),
         "win32:restart-list" => priv_syscall_stub(0x02c4),
         "crt:leaf" | "rtl:version" => crt_leaf(name),

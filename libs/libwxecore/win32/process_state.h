@@ -44,21 +44,6 @@ EXPORT int K32GetPerformanceInfo(void *out, u32 bytes) {
     return 1;
 }
 
-// anyOS never sleeps by itself while a program runs. A request is an object
-// of its own all the same, so a wrong handle still gives an error.
-EXPORT uintptr_t PowerCreateRequest(const u32 *reason) {
-    // POWER_REQUEST_CONTEXT_VERSION, then a simple or a detailed text
-    if (!reason || reason[0] || (reason[1] != 1 && reason[1] != 2)) return fail(87), UINTPTR_MAX;
-    uintptr_t request = CreateEventW(NULL, 1, 0, NULL);
-    return request ? request : UINTPTR_MAX;
-}
-static int power_request(uintptr_t request, u32 type) {
-    if (type > 3) return fail(87);
-    return WaitForSingleObjectEx(request, 0, 0) == ~0u ? fail(6) : 1;
-}
-EXPORT int PowerSetRequest(uintptr_t request, u32 type) { return power_request(request, type); }
-EXPORT int PowerClearRequest(uintptr_t request, u32 type) { return power_request(request, type); }
-
 // OVERLAPPED: status, bytes, offset, event
 EXPORT int GetOverlappedResultEx(uintptr_t file, volatile uint64_t *overlapped, u32 *bytes, u32 ms, int alertable) {
     if (!overlapped || !bytes) return fail(87);

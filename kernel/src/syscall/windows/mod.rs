@@ -35,6 +35,8 @@ mod threads;
 #[cfg(target_arch = "x86_64")]
 mod remote;
 mod priority;
+#[cfg(target_arch = "x86_64")]
+mod power;
 mod library;
 mod restrict;
 #[cfg(target_arch = "x86_64")]
@@ -548,6 +550,11 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x0309 => return crate::task::scheduler::yield_to_ready() as u64,
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
         0x0320 => return net::open_page(a1),
+        #[cfg(target_arch = "x86_64")]
+        power::SERVICE => return power::dispatch(a1, a2, a3).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
         0x0301 => return scheduled_task_command(a1),
         #[cfg(target_arch = "x86_64")]
         0x0304 | 0x0305 => {

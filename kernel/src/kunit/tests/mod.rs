@@ -3,6 +3,7 @@ pub mod blockcache_tests;
 pub mod buddy_tests;
 pub mod capabilities_tests;
 pub mod restriction_tests;
+pub mod awake_tests;
 pub mod job_tests;
 pub mod crypto_tests;
 pub mod datetime_tests;

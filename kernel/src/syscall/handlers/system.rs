@@ -669,6 +669,14 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             }
             source.len() as u32
         }
+        // What programs keep awake: 1 display, 2 system. Reading uses up
+        // requests that count once, so this is for the session only.
+        23 => {
+            if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_COMPOSITOR == 0 {
+                return u32::MAX;
+            }
+            crate::drivers::awake::take()
+        }
         _ => u32::MAX,
     }
 }

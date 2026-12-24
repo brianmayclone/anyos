@@ -236,7 +236,3 @@ extern u32 __stdcall GetWindowsDirectoryW(u16 *, u32);
 extern u32 __stdcall GetWindowsDirectoryA(char *, u32);
 u32 WIN(GetSystemWindowsDirectoryW, 8) GetSystemWindowsDirectoryW(u16 *out, u32 n) { return GetWindowsDirectoryW(out, n); }
 u32 WIN(GetSystemWindowsDirectoryA, 8) GetSystemWindowsDirectoryA(char *out, u32 n) { return GetWindowsDirectoryA(out, n); }
-// Only the desktop session decides about sleep. The previous state is the default.
-u32 WIN(SetThreadExecutionState, 4) SetThreadExecutionState(u32 flags) {
-    return flags & ~0x80000043u ? (u32)fail(87) : 0x80000000u;
-}

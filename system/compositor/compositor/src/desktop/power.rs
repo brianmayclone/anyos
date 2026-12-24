@@ -7,6 +7,8 @@ const SETTINGS: &str = "/Applications/Settings.app";
 
 pub(crate) struct State {
     last_input: u32,
+    /// The same for rest of the whole computer, which programs can delay
+    last_need: u32,
     last_check: u32,
     dark: bool,
     /// Level of the microphone before it was muted
@@ -14,7 +16,7 @@ pub(crate) struct State {
 }
 impl State {
     pub(crate) fn new() -> Self {
-        Self { last_input: sys::uptime_ms(), last_check: 0, dark: false, microphone: 80 }
+        Self { last_input: sys::uptime_ms(), last_need: sys::uptime_ms(), last_check: 0, dark: false, microphone: 80 }
     }
 }
 
@@ -145,6 +147,16 @@ impl Desktop {
             self.shutdown_mode = 1;
             return;
         }
+        let awake = sys::keep_awake();
+        if awake.system {
+            self.power.last_need = now;
+        }
+        if awake.display {
+            if core::mem::take(&mut self.power.dark) {
+                power::display_rest(false);
+            }
+            self.power.last_input = now;
+        }
         // A film or music goes on without any input.
         if self.fullscreen_window.is_some() || audio::audio_is_playing() {
             self.power.last_input = now;
@@ -161,7 +173,7 @@ impl Desktop {
         }
         // Only computers with a battery rest by themselves. Others may serve
         // somebody over the network.
-        if sources.is_some_and(|s| s.slots > 0) && due(policy.sleep[column], idle) {
+        if sources.is_some_and(|s| s.slots > 0) && due(policy.sleep[column], idle.min(now.wrapping_sub(self.power.last_need))) {
             self.power.last_input = now;
             self.rest();
         }
