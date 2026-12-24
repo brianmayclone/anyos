@@ -3615,6 +3615,11 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
                     }
                 }
             }
+            // The slot is freed after the commit, without this lock in
+            // between. Nobody may take a new reference to it any more.
+            if let Some(file) = state.open_files[slot_id as usize].as_mut() {
+                file.refcount = 0;
+            }
             free_after_commit = true;
         }
     } // VFS lock released
@@ -3690,7 +3695,7 @@ pub(crate) fn try_incref(slot_id: u32) -> bool {
     let mut vfs = vfs_lock();
     if let Some(state) = vfs.as_mut() {
         if let Some(Some(file)) = state.open_files.get_mut(slot_id as usize) {
-            if let Some(next) = file.refcount.checked_add(1) {
+            if let Some(next) = file.refcount.checked_add(1).filter(|_| file.refcount != 0) {
                 file.refcount = next;
                 return true;
             }

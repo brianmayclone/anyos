@@ -106,6 +106,7 @@ def main():
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    parser.add_argument("--nvme", action="store_true", help="use an NVMe disk, as most PCs have, instead of SATA")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.output is None:
