@@ -60,6 +60,8 @@ int main(void) {
     CHECK(ppid == getppid() && group == getpgrp() && session == getsid(0) && threads == 2);
     pthread_barrier_wait(&hold);
     pthread_join(t, NULL);
+    // The join ends when the thread clears its ID, shortly before it is gone.
+    for (int i = 0; i < 200 && field(me, "Threads:") != 1; i++) usleep(10000);
     CHECK(field(me, "Threads:") == 1);
     puts("linux_proc_threads: PASS");
     return 0;
