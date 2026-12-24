@@ -111,7 +111,7 @@ pub(crate) fn deliver_pending_signal_linux32(frame: &mut InterruptFrame, call: u
         return;
     };
     if !install(frame, sig, action, active, blocked, None) {
-        crate::syscall::handlers::sys_exit(128 + SIGSEGV);
+        super::end_linux_program(SIGSEGV);
     }
 }
 

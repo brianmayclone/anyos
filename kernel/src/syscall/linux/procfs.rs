@@ -1417,7 +1417,7 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "cmdline" => Some((LINUX_PROC_PID_CMDLINE, pid)),
         "comm" => Some((LINUX_PROC_PID_COMM, pid)),
         "statm" => Some((LINUX_PROC_PID_STATM, pid)),
-        "maps" if same_address_space(pid) => Some((LINUX_PROC_MAPS, pid)),
+        "maps" if crate::task::scheduler::linux_visible_space(pid).is_some() => Some((LINUX_PROC_MAPS, pid)),
         "auxv" if same_address_space(pid) => Some((LINUX_PROC_AUXV, pid)),
         "task" => Some((LINUX_PROC_TASK, pid)),
         "ns" => Some((LINUX_PROC_PID_NS, pid)),
@@ -1699,6 +1699,8 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                     proc_inode(LINUX_PROC_AUXV, target_pid),
                     DT_REG,
                 );
+            }
+            if crate::task::scheduler::linux_visible_space(target_pid).is_some() {
                 push_dirent(
                     &mut entries,
                     "maps",
@@ -2556,15 +2558,15 @@ fn linux_proc_auxv(pid: u32) -> Vec<u8> {
 }
 
 fn linux_proc_maps(pid: u32) -> Vec<u8> {
-    use crate::task::scheduler;
-    let Some(pd) = scheduler::current_thread_page_directory() else {
-        return Vec::new();
-    };
-    if scheduler::thread_page_directory(pid) != Some(pd) {
-        return Vec::new();
-    }
+    use crate::task::scheduler::linux_visible_space;
+    // Checked on every read: a descriptor may be passed on.
+    let Some(pd) = linux_visible_space(pid) else { return Vec::new() };
     let mut snapshot = crate::memory::vma::linux_maps::Maps::default();
     crate::memory::vma::edit_maps(pd, |maps| snapshot = maps.clone());
+    // It may have ended meanwhile, and another one got its page directory.
+    if linux_visible_space(pid) != Some(pd) {
+        return Vec::new();
+    }
     let mut out = String::new();
     let root = current_linux_rootfs();
     for m in snapshot.regions {

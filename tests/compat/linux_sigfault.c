@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // cc -O2 -static linux_sigfault.c -o sigfault
 #define _GNU_SOURCE
+#include <errno.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <ucontext.h>
 #include <unistd.h>
 
@@ -54,6 +56,62 @@ static void handler(int sig, siginfo_t *info, void *ctx) {
     __asm__ volatile ("pxor %%xmm0, %%xmm0" ::: "xmm0");
 }
 
+static volatile sig_atomic_t refused;
+
+static void counting(int sig) {
+    (void)sig;
+    // The stack in use cannot be replaced.
+    stack_t other = {.ss_sp = alt, .ss_size = sizeof(alt)};
+    refused = sigaltstack(&other, NULL) == -1 && errno == EPERM;
+    ++caught;
+}
+
+// The signal that ends a child which takes one on this stack, 0 if it lives.
+static int end_on(void *base, size_t size) {
+    pid_t child = fork();
+    if (child == 0) {
+        stack_t stack = {.ss_sp = base, .ss_size = size};
+        struct sigaction action = {.sa_handler = counting, .sa_flags = SA_ONSTACK};
+        if (sigaltstack(&stack, NULL) || sigaction(SIGSEGV, &action, NULL) ||
+            sigaction(SIGUSR1, &action, NULL))
+            _exit(1);
+        caught = 0;
+        raise(SIGUSR1);
+        _exit(caught == 1 && refused ? 0 : 2);
+    }
+    int status;
+    if (child < 0 || waitpid(child, &status, 0) != child)
+        return -1;
+    return WIFSIGNALED(status) ? WTERMSIG(status) : -WEXITSTATUS(status);
+}
+
+// Stacks are taken as they are. Only a signal finds out that one is unusable.
+static int check_stacks(void) {
+    size_t size = 1 << 16;
+    char *memory = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (memory == MAP_FAILED || mprotect(memory, 4096, PROT_NONE))
+        return 1;
+    if (end_on(memory, size) != 0) // a guard page at the lower end, as .NET has it
+        return 2;
+    if (end_on(memory, 4096) != SIGSEGV) // the frame would be on the guard page
+        return 3;
+    if (mprotect(memory, size, PROT_NONE) || end_on(memory, size) != SIGSEGV)
+        return 4;
+    if (munmap(memory, size) || end_on(memory, size) != SIGSEGV)
+        return 5;
+    if (end_on((void *)-8192L, 1 << 20) != SIGSEGV) // ends beyond the last address
+        return 6;
+    if (end_on((void *)4096, -4096L) != 0) // the program is on this stack already
+        return 10;
+    stack_t small = {.ss_sp = alt, .ss_size = 1024};
+    if (sigaltstack(&small, NULL) != -1 || errno != ENOMEM)
+        return 7;
+    stack_t strange = {.ss_sp = alt, .ss_size = sizeof(alt), .ss_flags = 64};
+    if (sigaltstack(&strange, NULL) != -1 || errno != EINVAL)
+        return 8;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && argv[1][0] == 'f') {
         __asm__ volatile ("xor %%eax, %%eax; mov (%%rax), %%eax" ::: "rax", "memory", "cc");
@@ -83,6 +141,11 @@ int main(int argc, char **argv) {
     __asm__ volatile ("ud2; ud2" ::: "memory");
     if (caught != 5)
         return 8;
+    int wrong = check_stacks();
+    if (wrong) {
+        printf("signal stack %d\n", wrong);
+        return 9;
+    }
     puts("LXE_SIGFAULT_OK");
     return 0;
 }

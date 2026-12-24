@@ -4,12 +4,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define CHECK(expr) do { if (!(expr)) { perror(#expr); return 1; } } while (0)
 
+static char maps[32] = "/proc/self/maps";
+
 static int mapping(void *at, const char *perms, const char *path, unsigned long off) {
-    FILE *f = fopen("/proc/self/maps", "r");
+    FILE *f = fopen(maps, "r");
     if (!f) return 0;
     unsigned long addr = (unsigned long)at;
     char line[1024], mode[5];
@@ -24,6 +28,38 @@ static int mapping(void *at, const char *perms, const char *path, unsigned long 
     }
     fclose(f);
     return ok;
+}
+
+// A debugger looks for the libraries of the program it started.
+static int other_process(void) {
+    int ready[2], go[2], status;
+    char byte;
+    CHECK(pipe(ready) == 0 && pipe(go) == 0);
+    pid_t child = fork();
+    CHECK(child >= 0);
+    if (!child) {
+        int fd = open("/opt/maptest", O_RDONLY);
+        char *p = mmap((void *)0x230000000, 4096, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0);
+        if (p == MAP_FAILED || write(ready[1], "1", 1) != 1 || read(go[0], &byte, 1) != 1) _exit(1);
+        // From here on it does not want to be looked at.
+        if (prctl(PR_SET_DUMPABLE, 0) || write(ready[1], "2", 1) != 1) _exit(2);
+        if (read(go[0], &byte, 1) != 1) _exit(3);
+        _exit(0);
+    }
+    void *there = (void *)0x230000000;
+    CHECK(read(ready[0], &byte, 1) == 1);
+    CHECK(!mapping(there, "r--p", "/opt/maptest", 0)); // not in this process
+    snprintf(maps, sizeof maps, "/proc/%d/maps", child);
+    CHECK(mapping(there, "r--p", "/opt/maptest", 0));
+    int early = open(maps, O_RDONLY);
+    CHECK(early >= 0);
+    CHECK(write(go[1], "1", 1) == 1 && read(ready[0], &byte, 1) == 1);
+    if (geteuid()) CHECK(open(maps, O_RDONLY) < 0);
+    CHECK(write(go[1], "2", 1) == 1 && waitpid(child, &status, 0) == child && status == 0);
+    CHECK(read(early, &byte, 1) <= 0); // it is gone
+    CHECK(open(maps, O_RDONLY) < 0);
+    strcpy(maps, "/proc/self/maps");
+    return close(early);
 }
 
 int main(void) {
@@ -43,6 +79,7 @@ int main(void) {
     CHECK(!mapping(p+4096, "---p", "/opt/maptest", 4096));
     CHECK(mapping(p+8192, "r--p", "/opt/maptest", 8192));
     CHECK(munmap(p, 4096) == 0 && munmap(p+8192, 4096) == 0);
+    if (other_process()) return 1;
     puts("LXE_MAPS_OK");
     return 0;
 }

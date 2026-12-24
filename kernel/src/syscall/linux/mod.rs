@@ -154,6 +154,7 @@ const ENOTCONN: i32 = 107;
 const EALREADY: i32 = 114;
 const EINPROGRESS: i32 = 115;
 const EPROTONOSUPPORT: i32 = 93;
+const ESOCKTNOSUPPORT: i32 = 94;
 const ETIMEDOUT: i32 = 110;
 
 const LINUX_SYS_READ: u64 = 0;

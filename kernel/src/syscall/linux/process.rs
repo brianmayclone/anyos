@@ -1176,8 +1176,9 @@ pub(super) fn linux_sigaltstack(ss: u64, old_ss: u64, rsp: u64) -> u64 {
             2 => Some((0, 0)), // SS_DISABLE
             0 if len < 2048 => return linux_err(ENOMEM),
             0 if word == 4 && addr + len > 1u64 << 32 => return linux_err(EFAULT),
-            0 if handlers::helpers::is_user_range_accessible(addr, len) => Some((addr, len)),
-            0 => return linux_err(EFAULT),
+            // The memory is only checked when a signal uses it, as on Linux.
+            // .NET keeps a page without access at the lower end.
+            0 => Some((addr, len)),
             _ => return linux_err(EINVAL),
         }
     };

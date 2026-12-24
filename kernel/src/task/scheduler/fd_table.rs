@@ -130,6 +130,23 @@ fn linux_socket_view(caller: &Thread, target: &Thread) -> bool {
             && a.mounts.as_deref().map(core::ptr::from_ref) == b.mounts.as_deref().map(core::ptr::from_ref)))
 }
 
+/// Address space of a process whose memory layout the caller may see, as a
+/// debugger does: its own, or one of the same user in the same namespaces
+/// with no more rights that did not withdraw the permission.
+pub(crate) fn linux_visible_space(tid: u32) -> Option<crate::memory::address::PhysAddr> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let caller = &sched.threads[sched.current_idx(get_cpu_id())?];
+    let target = &sched.threads[sched.find_idx(tid)?];
+    let (a, b) = (&caller.linux_identity, &target.linux_identity);
+    let own = caller.page_directory == target.page_directory;
+    let more = target.uid == 0 && b.root_permitted & !a.root_effective != 0;
+    if !linux_socket_view(caller, target) || (!own && more) {
+        return None;
+    }
+    target.page_directory
+}
+
 /// A supervisor may inspect a direct child's standard streams even
 /// after CLONE_NEWPID and CLONE_NEWNS. Never return an open description.
 pub(crate) fn linux_child_stdio(tid: u32, fd: u32) -> Option<FdKind> {

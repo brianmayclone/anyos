@@ -268,7 +268,10 @@ pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
         (route::AF_NETLINK, SOCK_DGRAM | 3) if protocol == uevent::PROTOCOL as u64 && netns::current_id() == 0 => LinuxSocketKind::Route,
         (AF_UNIX, SOCK_STREAM) if protocol == 0 => LinuxSocketKind::UnixStream,
         (AF_UNIX, SOCK_SEQPACKET) if protocol == 0 => LinuxSocketKind::UnixSeqpacket,
-        (AF_UNIX, _) => return linux_err(EPROTONOSUPPORT),
+        (AF_UNIX, _) if protocol != 0 => return linux_err(EPROTONOSUPPORT),
+        // Datagrams are missing. .NET takes EPROTONOSUPPORT for them as a
+        // system without any UNIX sockets.
+        (AF_UNIX, _) => return linux_err(ESOCKTNOSUPPORT),
         _ => return linux_err(EAFNOSUPPORT),
     };
 
@@ -1194,8 +1197,11 @@ pub(super) fn linux_socketpair(domain: u64, ty: u64, protocol: u64, sv: u64) -> 
     if domain != AF_UNIX {
         return linux_err(EAFNOSUPPORT);
     }
-    if !matches!(ty & SOCK_TYPE_MASK, SOCK_STREAM | SOCK_SEQPACKET) || protocol != 0 {
+    if protocol != 0 {
         return linux_err(EPROTONOSUPPORT);
+    }
+    if !matches!(ty & SOCK_TYPE_MASK, SOCK_STREAM | SOCK_SEQPACKET) {
+        return linux_err(ESOCKTNOSUPPORT);
     }
     if ty & !(SOCK_TYPE_MASK | SOCK_CLOEXEC | SOCK_NONBLOCK) != 0 {
         return linux_err(EINVAL);

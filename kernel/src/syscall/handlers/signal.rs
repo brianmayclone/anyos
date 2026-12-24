@@ -401,11 +401,22 @@ pub(crate) fn deliver_linux_interrupted(frame: &mut crate::arch::x86::idt::Inter
                 && enter_handler(frame, &regs)
         };
         if !installed {
-            super::sys_exit(128 + crate::ipc::signal::SIGSEGV);
+            end_linux_program(crate::ipc::signal::SIGSEGV);
         }
     }
     crate::memory::virtual_mem::finish_cow_writes();
     crate::arch::hal::disable_interrupts();
+}
+
+/// Ends all threads of a Linux program. Its parent learns the signal.
+fn end_linux_program(sig: u32) {
+    use crate::task::scheduler;
+    let code = scheduler::linux_signal_exit(sig);
+    scheduler::exit_linux_group(code);
+    if let Some(pd) = scheduler::current_thread_page_directory() {
+        crate::syscall::linux::undo_semaphores(pd);
+    }
+    super::sys_exit(code);
 }
 
 type LinuxAction = (u64, u64, u64, u64);
@@ -424,16 +435,10 @@ fn next_linux_handler(spare: impl Fn(u32) -> bool) -> Option<(u32, LinuxAction, 
 
     if handler == SIG_DFL {
         if SignalState::default_is_terminate(sig) {
-            use crate::task::scheduler;
             if spare(sig) {
                 return None;
             }
-            let code = scheduler::linux_signal_exit(sig);
-            scheduler::exit_linux_group(code);
-            if let Some(pd) = scheduler::current_thread_page_directory() {
-                crate::syscall::linux::undo_semaphores(pd);
-            }
-            super::sys_exit(code);
+            end_linux_program(sig);
         }
         if SignalState::default_is_stop(sig) {
             crate::task::scheduler::stop_current_thread(sig);
@@ -484,7 +489,7 @@ pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, mut 
     }
 
     if !install_linux_signal(regs, result, sig, action, active_mask, old_blocked, None) {
-        super::sys_exit(128 + crate::ipc::signal::SIGSEGV);
+        end_linux_program(crate::ipc::signal::SIGSEGV);
         return result;
     }
     0
@@ -540,7 +545,7 @@ fn install_linux_signal(
     let on_stack = regs.rsp.wrapping_sub(alt_base) < alt_size;
     let switch = flags & SA_ONSTACK != 0 && alt_size != 0 && !on_stack;
     let signal_stack_top = if switch {
-        alt_base + alt_size
+        alt_base.wrapping_add(alt_size)
     } else {
         regs.rsp.wrapping_sub(LINUX_X86_64_RED_ZONE_SIZE)
     };
