@@ -3805,12 +3805,9 @@ impl Vm {
                 Op::ForInNext => {
                     // Move each key once instead of cloning it and rewriting
                     // an internal iterator object's index property every time.
-                    let key = match self.stack.last() {
-                        Some(JsValue::Array(keys)) => keys.borrow_mut().elements.pop_first(),
-                        _ => None,
-                    };
+                    let key = self.stack.last().and_then(fast::next_key);
                     let more = key.is_some();
-                    self.stack.push(key.map_or(JsValue::Undefined, |(_, k)| k));
+                    self.stack.push(key.unwrap_or(JsValue::Undefined));
                     JsValue::Bool(more).push_to(&mut self.stack);
                 }
                 Op::IterNext => {

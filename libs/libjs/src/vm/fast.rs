@@ -57,11 +57,27 @@ pub(crate) fn plain_equality(a: &JsValue, b: &JsValue) -> Option<bool> {
         (JsValue::Null | JsValue::Undefined, _) | (_, JsValue::Null | JsValue::Undefined) => {
             Some(a.abstract_eq(b))
         }
-        (JsValue::Number(_), JsValue::Number(_)) | (JsValue::Bool(_), JsValue::Bool(_)) => {
-            Some(a.strict_eq(b))
-        }
+        (JsValue::Number(_), JsValue::Number(_)) | (JsValue::Bool(_), JsValue::Bool(_))
+        | (JsValue::String(_), JsValue::String(_))
+        | (
+            JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_),
+            JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_),
+        ) => Some(a.strict_eq(b)),
         _ => None,
     }
+}
+
+/// Methods for which the complete loop turns a long text into a buffer that
+/// is quick to read.
+pub(crate) fn scans_text(chunk: &crate::bytecode::Chunk, name: u16) -> bool {
+    matches!(chunk.constants.get(name as usize), Some(Constant::String(name)) if name == "charCodeAt" || name == "slice")
+}
+
+/// The next key of a `for`-`in` loop, whose rest is an array.
+#[inline]
+pub(crate) fn next_key(keys: &JsValue) -> Option<JsValue> {
+    let JsValue::Array(keys) = keys else { return None };
+    keys.borrow_mut().elements.pop_first().map(|(_, key)| key)
 }
 
 /// Drop the top value. Most are plain and need no destructor.
@@ -243,7 +259,26 @@ impl Vm {
                         stack.set_len(context.sp.offset_from(start) as usize);
                     }
                     #[cfg(feature = "exit-profile")]
-                    crate::native::count_exit(code.get(pc));
+                    crate::native::count_exit(code.get(pc), || {
+                        let kind = |value: Option<&JsValue>| value.map_or("-", |value| match value {
+                            JsValue::Empty => "empty", JsValue::Undefined => "undefined", JsValue::Null => "null",
+                            JsValue::Bool(_) => "bool", JsValue::Number(_) => "number", JsValue::String(_) => "text",
+                            JsValue::Object(_) => "object", JsValue::Array(_) => "array",
+                            JsValue::Function(_) => "function", JsValue::BigInt(_) => "bigint",
+                        });
+                        let held = match code.get(pc) {
+                            Some(Op::LoadLocal(slot) | Op::LoadUpdateLocal { slot, .. } | Op::LoadMethodLocal { slot, .. }) => {
+                                let shared = matches!(locals.get(*slot as usize), Some(LocalSlot::Cell(_)));
+                                return format!("{shared} {}", kind(locals.get(*slot as usize).map(|slot| slot.get()).as_ref()));
+                            }
+                            Some(Op::LoadUpvalue(slot) | Op::LoadMethodUpvalue { slot, .. }) => {
+                                return kind(cells.get(*slot as usize).map(|cell| cell.borrow().clone()).as_ref()).into();
+                            }
+                            _ => &stack[base..],
+                        };
+                        let at = |from_end: usize| kind(held.len().checked_sub(from_end).and_then(|at| held.get(at)));
+                        format!("{} {} {}", at(3), at(2), at(1))
+                    });
                     // One step of the interpreter before the next attempt.
                     if left <= 3 {
                         break;
@@ -263,10 +298,10 @@ impl Vm {
                     }
                     None => break,
                 },
-                Op::LoadMethodLocal { slot, .. } => {
+                Op::LoadMethodLocal { slot, name } => {
                     let Some(LocalSlot::Direct(value)) = locals.get(slot as usize) else { break };
                     if matches!(value, JsValue::Empty)
-                        || matches!(value, JsValue::String(text) if text.len() >= 256)
+                        || matches!(value, JsValue::String(text) if text.len() >= 256) && scans_text(chunk, name)
                     {
                         break;
                     }
@@ -278,10 +313,12 @@ impl Vm {
                     let value = cell.borrow();
                     push_or_read!(&value)
                 }
-                Op::LoadMethodUpvalue { slot, .. } => {
+                Op::LoadMethodUpvalue { slot, name } => {
                     let Some(cell) = cells.get(slot as usize) else { break };
                     let value = cell.borrow();
-                    if matches!(*value, JsValue::Empty | JsValue::String(_)) {
+                    if matches!(*value, JsValue::Empty)
+                        || matches!(&*value, JsValue::String(text) if text.len() >= 256) && scans_text(chunk, name)
+                    {
                         break;
                     }
                     value.push_copy(stack);
@@ -488,6 +525,17 @@ impl Vm {
                 Op::Not => {
                     let Some(value) = stack.last_mut() else { break };
                     *value = JsValue::Bool(!value.to_boolean());
+                    next!(1);
+                }
+                Op::Pos => {
+                    let Some(JsValue::Number(_)) = stack.last() else { break };
+                    next!(1);
+                }
+                Op::ForInNext => {
+                    let Some(key) = stack.last().map(next_key) else { break };
+                    let more = JsValue::Bool(key.is_some());
+                    key.unwrap_or(JsValue::Undefined).push_to(stack);
+                    more.push_to(stack);
                     next!(1);
                 }
                 Op::GetPropNamed(key) => {

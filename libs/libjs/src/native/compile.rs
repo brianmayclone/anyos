@@ -140,7 +140,7 @@ fn is_supported(chunk: &Chunk, op: Op) -> bool {
             | LoadMethodUpvalue { .. } | Add | Sub | Mul | Div | Mod
             | Neg | BitAnd | BitOr | BitXor | BitNot | Shl | Shr | UShr | Eq | Ne | StrictEq | StrictNe | Lt
             | Le | Gt | Ge | Not | Jump(_) | JumpIfTrue(_) | JumpIfFalse(_) | JumpIfNullish(_) | GetProp
-            | SetProp | LoadThis | Nop | Void | Typeof | NewObject
+            | SetProp | LoadThis | Nop | Void | Typeof | NewObject | Pos | ForInNext
     )
 }
 
@@ -162,7 +162,7 @@ pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena) -> Opti
             continue;
         }
         useful += 1;
-        pushes += if matches!(op, Op::DupPair) { 2 } else { 1 };
+        pushes += if matches!(op, Op::DupPair | Op::ForInNext) { 2 } else { 1 };
         if let Op::Jump(offset) | Op::JumpIfTrue(offset) | Op::JumpIfFalse(offset) | Op::JumpIfNullish(offset) = op {
             let target = jump_target(pc, offset);
             *starts.get_mut(target)? = true;
@@ -714,7 +714,10 @@ impl Compiler<'_> {
         };
         let variable = |operand| !matches!(operand, Operand::Number(_) | Operand::Constant { .. } | Operand::Memory(_));
         let pair = tag_of(b).map(|tag| (tag, a)).or_else(|| tag_of(a).map(|tag| (tag, b)));
-        if let Some((tag, other)) = pair.filter(|&(_, other)| variable(other)) {
+        // An object that equals null also counts as false, so a jump can look
+        // at that first.
+        let jumps = self.following_jump(self.pc + 1).is_some();
+        if let Some((tag, other)) = pair.filter(|&(_, other)| variable(other) && (strict || jumps)) {
             let (base, disp) = self.place(other, RCX);
             if strict {
                 self.drop_top(2);
@@ -725,14 +728,10 @@ impl Compiler<'_> {
             let exit = self.exit();
             self.asm.load32(RAX, base, disp);
             self.asm.cmp32_imm(RAX, OBJECT);
-            if !matches!(self.following_jump(self.pc + 1), Some(_)) {
-                self.asm.jump_if(Cond::Equal, exit);
-            } else {
-                let plain = self.asm.label();
-                self.asm.jump_if(Cond::NotEqual, plain);
-                self.free_object(base, disp, exit);
-                self.asm.bind(plain);
-            }
+            let plain = self.asm.label();
+            self.asm.jump_if(Cond::NotEqual, plain);
+            self.free_object(base, disp, exit);
+            self.asm.bind(plain);
             self.drop_top(2);
             self.asm.sub32_imm(RAX, 1);
             self.asm.cmp32_imm(RAX, 1);
@@ -1268,12 +1267,12 @@ impl Compiler<'_> {
                 let local = self.local(slot)?;
                 self.load(local, false)
             }
-            Op::LoadMethodLocal { slot, .. } => {
+            Op::LoadMethodLocal { slot, name } => {
                 let local = self.local(slot)?;
-                self.load(local, true)
+                self.load(local, scans_text(self.chunk, name))
             }
             Op::LoadUpvalue(slot) => self.load(Operand::Captured(slot), false),
-            Op::LoadMethodUpvalue { slot, .. } => self.load(Operand::Captured(slot), true),
+            Op::LoadMethodUpvalue { slot, name } => self.load(Operand::Captured(slot), scans_text(self.chunk, name)),
             Op::InitLocal(slot) | Op::StoreLocal(slot) => {
                 let initialize = matches!(op, Op::InitLocal(_));
                 match self.local(slot)? {
@@ -1371,6 +1370,22 @@ impl Compiler<'_> {
                     self.asm.imm(RSI, u64::from(matches!(op, Op::ResetLocal(_))));
                     self.asm.call(renew_cell as *const () as usize);
                 }
+                Flow::Next(1)
+            }
+            Op::Pos => {
+                let operand = self.peek(0);
+                let number = self.number(operand);
+                self.drop_top(1);
+                self.operands.push(Operand::Number(number));
+                Flow::Next(1)
+            }
+            Op::ForInNext => {
+                self.spill();
+                self.peek(0);
+                self.asm.mov(RDI, R12);
+                self.asm.call(next_key as *const () as usize);
+                self.push_memory();
+                self.push_memory();
                 Flow::Next(1)
             }
             Op::Void => {

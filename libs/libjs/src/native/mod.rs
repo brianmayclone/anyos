@@ -15,7 +15,7 @@ use crate::bytecode::Chunk;
 use crate::table::{Entry, Offsets, Table};
 use crate::text::JsStr;
 use crate::value::{CapturedCell, JsObject, JsValue, Property};
-use crate::vm::fast::{computed_member, member};
+use crate::vm::fast::{computed_member, member, scans_text};
 use crate::vm::lookup::Protos;
 use crate::vm::{fusion, is_symbol_value, LocalSlot, RealmAllocations, TypeNames, Vm};
 use alloc::boxed::Box;
@@ -80,11 +80,15 @@ impl Slot {
 
 /// Report now and then which instructions end machine code.
 #[cfg(feature = "exit-profile")]
-pub(crate) fn count_exit(op: Option<&crate::bytecode::Op>) {
+pub(crate) fn count_exit(op: Option<&crate::bytecode::Op>, detail: impl FnOnce() -> alloc::string::String) {
     use alloc::{collections::BTreeMap, string::String};
     static EXITS: std::sync::Mutex<(u64, BTreeMap<String, u64>)> = std::sync::Mutex::new((0, BTreeMap::new()));
     let name = alloc::format!("{op:?}");
     let name = String::from(name.trim_start_matches("Some(").split(['(', ' ', ')']).next().unwrap_or(""));
+    let name = match op {
+        Some(crate::bytecode::Op::Call(_) | crate::bytecode::Op::CallMethod(_) | crate::bytecode::Op::Return) => name,
+        _ => name + ":" + &detail(),
+    };
     let mut exits = EXITS.lock().unwrap();
     exits.0 += 1;
     *exits.1.entry(name).or_insert(0) += 1;
@@ -470,6 +474,13 @@ unsafe extern "sysv64" fn new_object(context: *mut Context, out: *mut JsValue) {
     out.write(Vm::plain_object((*context).protos.object, (*context).realm));
 }
 
+/// Push the next key of a `for`-`in` loop and whether there was one.
+unsafe extern "sysv64" fn next_key(end: *mut JsValue) {
+    let key = crate::vm::fast::next_key(&*end.sub(1));
+    end.add(1).write(JsValue::Bool(key.is_some()));
+    end.write(key.unwrap_or(JsValue::Undefined));
+}
+
 /// Replace a value by the name of its type.
 unsafe extern "sysv64" fn type_name(context: *const Context, value: *mut JsValue) {
     let name = (*context).type_names.of(&*value);
@@ -563,6 +574,12 @@ mod tests {
                 (a, b) => { var fs = []; for (let i = 0; i < 3; i++) { let k = i; fs.push(() => k++ + i); } return fs.map(f => f() + f()).join("/"); },
                 (a, b) => { var r = 0; for (var i = 0; i < 9; i++) { if (i == 4) r += later; let later = i; } return r; },
                 (a, b) => a.length, (a, b) => { a.x = 1; return a.x; },
+                (a, b) => +a, (a, b) => { var o = { valueOf() { return a } }; return [+o, +[b]].join(); },
+                (a, b) => { var o = {}, p = [a], f = () => o; return [o == p, o == f(), p == p, p != o, o != null, null == p, f == o].join(); },
+                (a, b) => { var o = { x: a, y: b, 3: a }, s = ""; for (var k in o) { s += k + o[k]; if (k == "x") delete o.y; } return s; },
+                (a, b) => { var s = "", o = [a, b, a]; for (var k in o) for (let m in { p: 1, q: 2 }) { if (m == "q") continue; s += k + m; } return s; },
+                (a, b) => { var t = "text" + a, f = () => t; return t.slice(2) + t.charAt(0) + t.charCodeAt(1) + f().length; },
+                (a, b) => { var t = "ab".repeat(300) + b, f = () => t, n = 0; for (var i = 0; i < 9; i++) n += t.charCodeAt(i); return (() => t.slice(-3) + t.indexOf("b"))() + n; },
             ];
             all.map(f => run(f, values)).join(";")
         "#;
