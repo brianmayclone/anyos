@@ -1,0 +1,158 @@
+//! `<`, `>`, `>>` and `2>`.
+
+use super::words::{tokenize, unquoted};
+use alloc::format;
+use alloc::string::String;
+
+/// Output redirect descriptor.
+#[derive(Clone)]
+pub struct Redirect {
+    pub target: String,
+    pub append: bool,
+    /// `2>`: only the errors go to the file.
+    pub errors: bool,
+    /// The open file after the first output.
+    pub(crate) file: Option<alloc::rc::Rc<crate::fs::File>>,
+}
+
+/// Input redirect descriptor.
+#[derive(Clone)]
+pub struct InputRedirect {
+    pub source: String,
+}
+
+fn find_unquoted(line: &str, pattern: &str) -> Option<usize> {
+    let plain = unquoted(line);
+    line.match_indices(pattern).map(|(pos, _)| pos).find(|&pos| plain[pos])
+}
+
+/// Split "file rest". The name of the file can have quotes.
+fn split_target(text: &str) -> (String, &str) {
+    let plain = unquoted(text);
+    let end = text
+        .char_indices()
+        .find(|&(i, c)| c.is_whitespace() && plain[i])
+        .map_or(text.len(), |(i, _)| i);
+    (tokenize(&text[..end]).concat(), text[end..].trim())
+}
+
+/// Strip output redirect operators from `line` and return (clean_cmd, redirect).
+///
+/// Handles: `>`, `>>`, `2>`, `2>>`, `1>`, `1>>`, `2>&1` (merged to stdout).
+/// Relative paths are resolved against `cwd`.
+pub fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
+    // Check longer patterns first to avoid partial matches
+    let patterns: &[(&str, bool)] = &[
+        ("2>>", true),
+        ("1>>", true),
+        ("2>&1", false), // merge stderr to stdout → /dev/null redirect
+        ("2>", false),
+        ("1>", false),
+        (">>", true),
+        (">", false),
+    ];
+
+    for &(pattern, is_append) in patterns {
+        if let Some(pos) = find_unquoted(line, pattern) {
+            let cmd_part = line[..pos].trim();
+            let after = line[pos + pattern.len()..].trim_start();
+
+            // 2>&1: errors already go the same way as the output.
+            if pattern == "2>&1" {
+                return parse_redirects(format!("{} {}", cmd_part, after).trim_end(), cwd);
+            }
+
+            let (target, rest) = split_target(after);
+            if target.is_empty() {
+                continue;
+            }
+
+            // Anything after "operator target" is part of cmd (shouldn't happen but handle it)
+            let abs_target = resolve_redirect_path(&target, cwd);
+            let clean = if rest.is_empty() {
+                String::from(cmd_part)
+            } else {
+                format!("{} {}", cmd_part, rest)
+            };
+            return (
+                clean,
+                Some(Redirect {
+                    target: abs_target,
+                    append: is_append,
+                    errors: pattern.starts_with('2'),
+                    file: None,
+                }),
+            );
+        }
+    }
+    (String::from(line), None)
+}
+
+/// Strip input redirect `< file` from `line`. Returns (clean_cmd, redirect).
+pub fn parse_input_redirect(line: &str, cwd: &str) -> (String, Option<InputRedirect>) {
+    let bytes = line.as_bytes();
+    let plain = unquoted(line);
+    for i in 0..bytes.len() {
+        if bytes[i] != b'<' || !plain[i] {
+            continue;
+        }
+        // Skip `<<` (here-doc) and `<(`
+        if i + 1 < bytes.len() && (bytes[i + 1] == b'<' || bytes[i + 1] == b'(') {
+            continue;
+        }
+        // Skip `2<` etc.
+        if i > 0 && bytes[i - 1] >= b'0' && bytes[i - 1] <= b'9' {
+            continue;
+        }
+
+        let cmd_part = line[..i].trim();
+        let (target, rest) = split_target(line[i + 1..].trim());
+        if target.is_empty() {
+            continue;
+        }
+        let abs = resolve_redirect_path(&target, cwd);
+        let clean = if rest.is_empty() {
+            String::from(cmd_part)
+        } else {
+            format!("{} {}", cmd_part, rest)
+        };
+        return (clean, Some(InputRedirect { source: abs }));
+    }
+    (String::from(line), None)
+}
+
+fn resolve_redirect_path(target: &str, cwd: &str) -> String {
+    if target.starts_with('/') {
+        String::from(target)
+    } else if cwd == "/" {
+        format!("/{}", target)
+    } else {
+        format!("{}/{}", cwd, target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirects_ignore_quoted_operators() {
+        for line in ["echo \"a < b > c\"", "echo 'a < b > c'", "echo a \\< b \\> c"] {
+            assert!(parse_input_redirect(line, "/").1.is_none(), "{line}");
+            assert!(parse_redirects(line, "/").1.is_none(), "{line}");
+        }
+    }
+
+    #[test]
+    fn redirects_take_quoted_names() {
+        let (line, input) = parse_input_redirect("wc \"<\" < \"my file\" -l", "/tmp");
+        assert_eq!(line, "wc \"<\" -l");
+        assert_eq!(input.unwrap().source, "/tmp/my file");
+        let (line, output) = parse_redirects("echo \"a > b\" >> 'my file'", "/");
+        let output = output.unwrap();
+        assert_eq!((line.as_str(), output.target.as_str(), output.append), ("echo \"a > b\"", "/my file", true));
+        assert!(!output.errors);
+        let (line, output) = parse_redirects("make 2> log", "/");
+        assert!(line == "make" && output.unwrap().errors);
+    }
+}
