@@ -292,7 +292,7 @@ impl App {
             Installation::Partial => {
                 self.page(ScreenMode::Manage);
                 self.title.set_text(t("Finish installing LXE"));
-                self.body.set_text(t("The Linux shell is missing."));
+                self.body.set_text(t("The installation is not complete."));
                 self.hint
                     .set_text(t("Resume to download and install missing packages."));
                 self.primary.set_text(t("Resume"));

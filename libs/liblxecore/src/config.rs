@@ -5,6 +5,9 @@ use libconf_schema::{
     ServiceSchema,
 };
 
+use crate::installation::Installation;
+
+const INSTALLATION: &str = "state/installation";
 const DEFAULT_ROOT: &str = "/System/var/lxe";
 const DEFAULT_ROOTFS: &str = "/System/var/lxe/rootfs";
 const DEFAULT_CACHE: &str = "/System/var/lxe/cache/bookworm";
@@ -36,7 +39,7 @@ fn bootstrap_seed(csv: &str) -> Vec<String> {
     parse_csv(if old_default { DEFAULT_BOOTSTRAP_SEED } else { csv })
 }
 
-const LXE_DIRS: &[&str] = &["paths", "apt", "bootstrap", "tools"];
+const LXE_DIRS: &[&str] = &["paths", "apt", "bootstrap", "tools", "state"];
 const LXE_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("paths/root", DEFAULT_ROOT),
     default_string("paths/rootfs", DEFAULT_ROOTFS),
@@ -118,7 +121,7 @@ const LXE_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[
 const LXE_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "services/lxe",
     RegistryScope::System,
-    13,
+    14,
     LXE_DIRS,
     LXE_DEFAULTS,
     LXE_MIGRATIONS,
@@ -179,6 +182,16 @@ impl LxeConfig {
         let mut cfg = Self { root, rootfs, ..Self::defaults() };
         cfg.normalize();
         cfg
+    }
+
+    /// The state that lxed keeps for all programs.
+    pub fn installation() -> Option<Installation> {
+        Installation::from_name(&LXE_SCHEMA.read_string(INSTALLATION)?)
+    }
+
+    /// Only for lxed. False if the registry did not take it.
+    pub fn store_installation(state: Installation) -> bool {
+        LXE_SCHEMA.write_string(INSTALLATION, state.name()).is_ok()
     }
 
     pub fn load() -> Self {

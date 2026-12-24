@@ -42,6 +42,7 @@ fn main() {
 
     let mut runtime = RuntimeState::new();
     runtime.prepare();
+    runtime.publish_installation();
     let mut details = PublishedDetails::default();
     details.publish(&mut lifecycle, &runtime);
 
@@ -55,9 +56,14 @@ fn main() {
     }
 
     let mut buf = [0u8; 1024];
+    let mut rounds = 0u32;
     loop {
         if handle_requests(&mut runtime, pipe_id, &mut buf) {
             details.publish(&mut lifecycle, &runtime);
+        }
+        rounds = (rounds + 1) % 40;
+        if rounds == 0 {
+            runtime.tick();
         }
         process::sleep(25);
     }

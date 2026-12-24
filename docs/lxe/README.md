@@ -278,6 +278,13 @@ needs them and when the anyOS behavior can be made explicit.
 - `lxe init` writes `<paths/db>/bootstrap-state` while it runs. The file is
   recomputed from validated package markers and lists installed, missing and
   failed bootstrap seed packages so a later `lxe init` can continue.
+- `lxed` keeps the state of the whole environment in `confd` under
+  `services/lxe/state/installation`: `missing`, `changing` (it is being set up,
+  repaired or deleted), `incomplete` or `ready`. It looks at the disk when it
+  starts and after each change, also when the program that made the change was
+  killed. Only `lxed` writes this value. Programs that need Linux ask
+  `liblxecore::readiness::ready()` and offer `lxe setup` first if it is not
+  ready. The App Store, LXE Manager, LXE Shell and anyOS Studio do so.
 - The CLI reads policy and paths from `confd` via the `services/lxe`
   manifest. Built-in defaults exist so a system can bootstrap without a
   pre-existing config tree.

@@ -21,7 +21,7 @@ pub fn offer(win: &ui::Window, availability: &LxeShellAvailability) -> bool {
         ),
         LxeShellAvailability::MissingBash { .. } => (
             "Finish installing LXE",
-            "The Linux shell is missing.",
+            "The installation is not complete.",
             "Resume to download and install missing packages.",
             "Resume",
         ),

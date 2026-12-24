@@ -3,7 +3,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use anyos_std::fs;
-use liblxecore::config::LxeConfig;
+use liblxecore::{
+    config::LxeConfig,
+    installation::{settle, Installation},
+    readiness,
+};
 
 use crate::threads::{account, is_thread_alive};
 
@@ -16,6 +20,10 @@ pub(crate) struct RuntimeState {
     exclusive: bool,
     requests: u32,
     syncs: u32,
+    /// Of the environment, without a change that is under way.
+    installation: Installation,
+    /// What the registry has. None if it still has to be told.
+    stored: Option<Installation>,
 }
 
 struct TrackedProcess {
@@ -25,14 +33,19 @@ struct TrackedProcess {
 
 impl RuntimeState {
     pub(crate) fn new() -> Self {
+        let config = LxeConfig::load();
+        let before = LxeConfig::installation();
+        let installation = settle(before, readiness::look(&config, before));
         Self {
-            config: LxeConfig::load(),
+            config,
             active_runs: Vec::new(),
             active_processes: Vec::new(),
             writer_tid: 0,
             exclusive: false,
             requests: 0,
             syncs: 0,
+            installation,
+            stored: None,
         }
     }
 
@@ -55,6 +68,28 @@ impl RuntimeState {
             .retain(|process| is_thread_alive(process.process_tid));
         if self.writer_tid != 0 && !is_thread_alive(self.writer_tid) {
             self.writer_tid = 0;
+            self.look_again();
+        }
+    }
+
+    /// Called about once a second. A writer that was killed says nothing.
+    pub(crate) fn tick(&mut self) {
+        self.cleanup_dead_leases();
+        self.publish_installation();
+    }
+
+    fn look_again(&mut self) {
+        self.exclusive = false;
+        let before = Some(self.installation);
+        self.installation = settle(before, readiness::look(&self.config, before));
+        self.publish_installation();
+    }
+
+    pub(crate) fn publish_installation(&mut self) {
+        let changing = self.exclusive && self.writer_tid != 0;
+        let state = if changing { Installation::Changing } else { self.installation };
+        if self.stored != Some(state) {
+            self.stored = LxeConfig::store_installation(state).then_some(state);
         }
     }
 
@@ -122,6 +157,7 @@ impl RuntimeState {
         }
         self.writer_tid = tid;
         self.exclusive = true;
+        self.publish_installation();
         self.ok()
     }
 
@@ -129,6 +165,11 @@ impl RuntimeState {
         if self.writer_tid == tid {
             self.writer_tid = 0;
             self.sync_rootfs();
+            // Programs ask as soon as the writer has ended.
+            self.look_again();
+            if self.installation == Installation::Ready {
+                self.prepare_home(tid);
+            }
         }
         self.ok()
     }

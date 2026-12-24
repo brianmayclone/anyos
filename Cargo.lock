@@ -188,6 +188,7 @@ dependencies = [
  "libhttp_client",
  "libimage_client",
  "libkeyring",
+ "liblxecore",
  "libregex",
  "libsvg_client",
  "libterminal",

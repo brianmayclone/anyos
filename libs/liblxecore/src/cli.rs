@@ -546,6 +546,7 @@ fn status(config: &LxeConfig) {
     println!("  abi: linux-x86_64 tier-0");
     println!("  root: {}", config.root);
     println!("  linux-base: {}", config.rootfs);
+    println!("  installation: {}", crate::readiness::installation().name());
     println!(
         "  apt-source: {}/dists/{}/{}/binary-{}/Packages.gz",
         config.apt_base, config.apt_dist, config.apt_component, config.apt_arch
