@@ -604,10 +604,10 @@ final class Activities {
         }
     }
 
-    /** Start with the main window, or with a document. */
-    static void begin(android.net.Uri document) {
-        if (document != null) {
-            Intent view = Documents.view(document);
+    /** Start with the main window, or with documents that are opened or shared. */
+    static void begin(List<android.net.Uri> documents, boolean share) {
+        if (!documents.isEmpty()) {
+            Intent view = share ? Documents.share(documents) : Documents.view(documents.get(0));
             if (view != null) {
                 start(view, view.getType(), null, null, -1, null);
                 return;
@@ -615,7 +615,12 @@ final class Activities {
             Log.w("AXE", "AXE_NO_VIEWER");
             Host.send(Host.TOAST, "This app cannot open the file.");
         }
+        synchronized (Activities.class) {
+            // It already runs and stays as it is.
+            if (!stack.isEmpty()) return;
+        }
         ActivityInfo first = Packages.launcher();
+        if (first == null && Packages.reset()) first = Packages.launcher();
         if (first == null) throw new IllegalStateException("The app has no window");
         start(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).setComponent(first.getComponentName()), null, null, null, -1, null);
@@ -630,8 +635,8 @@ final class Activities {
             bind();
             if (!Processes.first()) { Processes.attached(); return; }
             // The desktop passes a document to begin with.
-            if (System.getenv("AXE_OPEN") != null) Documents.expect();
-            else begin(null);
+            if (System.getenv("AXE_OPEN") != null) Documents.expect("share".equals(System.getenv("AXE_OPEN")));
+            else begin(java.util.Collections.emptyList(), false);
         }
         void finishAttachApplication(long seq) {}
         void handleApplicationCrash(IBinder app, ApplicationErrorReport.ParcelableCrashInfo c) {

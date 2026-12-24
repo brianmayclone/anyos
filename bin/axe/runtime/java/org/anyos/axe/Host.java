@@ -59,7 +59,10 @@ final class Host {
     /** For the installer: also the kinds of files the app can open. */
     static void introduce(android.content.Context app) {
         describe(app);
-        send(OPENS, Documents.viewable());
+        accepted();
+    }
+    static void accepted() {
+        send(OPENS, Documents.viewable() + "\n" + Documents.takes(android.content.Intent.ACTION_SEND) + "\n" + Documents.takes(android.content.Intent.ACTION_SEND_MULTIPLE));
     }
     static void describe() {
         if (described) return;

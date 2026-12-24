@@ -22,15 +22,15 @@ fn main() {
     if id.len() > 220 || !id.contains('.') || !id.split('.').all(part) {
         process::exit(1)
     }
-    // The Finder passes the file to open the app with. AXE reports a path that
-    // does not fit into the arguments.
+    // The Finder passes the file to open the app with, or `--share` and files.
+    // AXE reports a path that does not fit into the arguments.
     let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let file = process::args(&mut buf);
-    let command = if !file.starts_with('/') {
+    let command = if !file.starts_with('/') && !file.starts_with("--share /") {
         anyos_std::format!("axe open {id}")
     } else {
         let command = anyos_std::format!("axe open-with {id} {file}");
-        if command.len() <= 255 { command } else { anyos_std::format!("axe open-with {id}") }
+        if command.len() < process::ARGS_MAX { command } else { anyos_std::format!("axe open-with {id}") }
     };
     let tid = process::spawn("/System/bin/axe", &command);
     if tid == 0 || tid == u32::MAX {

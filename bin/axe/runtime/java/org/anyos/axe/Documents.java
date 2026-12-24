@@ -126,8 +126,11 @@ final class Documents extends ContentProvider {
         return String.join(",", found);
     }
 
-    /** The first event with a file belongs to the start of the app. */
-    static void expect() {
+    private static volatile boolean shared;
+
+    /** The next files come from the desktop, to be opened or shared with the app. */
+    static void expect(boolean share) {
+        shared = share;
         synchronized (wishes) { wishes.put(0, new Wish(null, null, -1, false)); }
     }
 
@@ -138,30 +141,56 @@ final class Documents extends ContentProvider {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         if (!Packages.activities(i, type).isEmpty()) return i;
         // Some apps only take a file that is shared with them.
-        i.setAction(Intent.ACTION_SEND).setDataAndType(null, type).putExtra(Intent.EXTRA_STREAM, uri);
-        i.setClipData(new ClipData("", new String[] {type}, new ClipData.Item(uri)));
+        return share(java.util.Collections.singletonList(uri));
+    }
+
+    /** The intent that shares documents with this app. Null if it does not take them. */
+    static Intent share(List<Uri> documents) {
+        String type = null;
+        ClipData clip = null;
+        ArrayList<Uri> uris = new ArrayList<>();
+        for (Uri document : documents) {
+            // Apps look for the path of a document with a provider they know, and read others.
+            Uri uri = new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("shared").appendPath(document.getPathSegments().get(1)).build();
+            uris.add(uri);
+            String one = instance().getType(uri);
+            type = type == null || type.equals(one) ? one
+                    : type.substring(0, type.indexOf('/')).equals(one.substring(0, one.indexOf('/'))) ? type.substring(0, type.indexOf('/')) + "/*" : "*/*";
+            if (clip == null) clip = new ClipData("", new String[] {one}, new ClipData.Item(uri));
+            else clip.addItem(new ClipData.Item(uri));
+        }
+        Intent i = new Intent(uris.size() == 1 ? Intent.ACTION_SEND : Intent.ACTION_SEND_MULTIPLE)
+                .addCategory(Intent.CATEGORY_DEFAULT).setType(type)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (uris.size() == 1) i.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+        else i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+        i.setClipData(clip);
         return Packages.activities(i, type).isEmpty() ? null : i;
     }
 
     /** Extensions of the files that this app can show, "*" for any. */
-    static String viewable() {
+    static String viewable() { return takes(Intent.ACTION_VIEW); }
+
+    /** Extensions of the files that this app takes with an action, "*" for any. */
+    static String takes(String action) {
         libcore.content.type.MimeMap map = libcore.content.type.MimeMap.getDefault();
         Map<String, Boolean> known = new HashMap<>();
-        if (views("bin", "application/octet-stream")) return "*";
+        if (takes(action, "bin", "application/octet-stream")) return "*";
         TreeSet<String> found = new TreeSet<>();
         for (String e : map.extensions()) {
             String type = map.guessMimeTypeFromExtension(e);
             // Filters can also look at the end of the name.
-            if (type != null && (Boolean.TRUE.equals(known.get(type)) || views(e, type))) {
+            if (type != null && (Boolean.TRUE.equals(known.get(type)) || takes(action, e, type))) {
                 known.put(type, true);
                 found.add(e);
             }
         }
         return String.join(",", found);
     }
-    private static boolean views(String extension, String type) {
+    private static boolean takes(String action, String extension, String type) {
         Uri uri = new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("document").appendPath("1:file." + extension).build();
-        return !Packages.activities(new Intent(Intent.ACTION_VIEW).addCategory(Intent.CATEGORY_DEFAULT).setDataAndType(uri, type), type).isEmpty();
+        return !Packages.activities(new Intent(action).addCategory(Intent.CATEGORY_DEFAULT)
+                .setDataAndType(Intent.ACTION_VIEW.equals(action) ? uri : null, type), type).isEmpty();
     }
 
     /** A chosen file, or the end of the choice without a name. */
@@ -197,7 +226,7 @@ final class Documents extends ContentProvider {
             return;
         }
         if (id == 0) {
-            Activities.begin(w.chosen.isEmpty() ? null : w.chosen.get(0));
+            Activities.begin(w.chosen, shared);
             return;
         }
         Intent data = null;

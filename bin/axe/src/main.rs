@@ -12,6 +12,7 @@ mod library;
 mod nearby;
 mod play;
 mod repo;
+mod running;
 mod session;
 mod signature;
 mod store;

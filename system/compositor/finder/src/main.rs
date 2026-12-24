@@ -1679,7 +1679,16 @@ fn add_to_dock(idx: usize) {
 fn handle_context_action(index: u32) {
     // Use the menu variant that was stored at right-click time (by update_context_menu),
     // NOT the current entry type — the directory or selection may have changed since then.
-    let variant = app().ctx_menu_variant;
+    let mut variant = app().ctx_menu_variant;
+    let mut index = index;
+    if variant == 4 {
+        if index == 2 {
+            show_share_with();
+            return;
+        }
+        variant = 2;
+        index -= (index > 2) as u32;
+    }
 
     // Variant 3 = background menu (no selection), only Paste at index 0
     if variant == 3 {
@@ -1693,6 +1702,7 @@ fn handle_context_action(index: u32) {
     // variant 0: Open|Add to Dock|Show Package Contents|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties
     // variant 1: Open|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties
     // variant 2: Open|Open With...|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties
+    // variant 4: like 2 with Share With... in third place
     let paste_idx = match variant {
         0 => 6u32,
         1 => 4,
@@ -1777,6 +1787,11 @@ fn update_context_menu() {
         (
             i18n::t("Open|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties"),
             1u32,
+        )
+    } else if !sharing_apps(&selected_files()).is_empty() {
+        (
+            i18n::t("Open|Open With...|Share With...|-|Cut|Copy|Paste|-|Rename|Delete|-|Copy Path|Properties"),
+            4u32,
         )
     } else {
         (
@@ -1868,24 +1883,79 @@ struct AppInfo {
     fits: bool,
 }
 
+/// Whether a list of extensions from an app names this one.
+fn names(list: &str, ext: &str) -> bool {
+    list.split(',').any(|e| e == "*" || !ext.is_empty() && e.eq_ignore_ascii_case(ext))
+}
+
 /// Personal apps that say they can open files with this extension.
 fn personal_apps_for(ext: &str) -> Vec<String> {
+    personal_apps(|path| fs::read_to_string(&anyos_std::format!("{path}/Opens")).is_ok_and(|list| names(&list, ext)))
+}
+
+fn personal_apps(fits: impl Fn(&str) -> bool) -> Vec<String> {
     let Some(dir) = personal_applications() else { return Vec::new() };
     let Ok(items) = fs::read_dir(&dir) else { return Vec::new() };
     items.into_iter()
         .filter(|item| item.name.ends_with(".app"))
         .map(|item| anyos_std::format!("{dir}/{}", item.name))
-        .filter(|path| {
-            fs::read_to_string(&anyos_std::format!("{path}/Opens"))
-                .is_ok_and(|list| list.split(',').any(|e| e == "*" || !ext.is_empty() && e.eq_ignore_ascii_case(ext)))
-        })
+        .filter(|path| fits(path))
         .collect()
+}
+
+/// Paths of the selected files. Empty if something else is selected as well.
+fn selected_files() -> Vec<String> {
+    let s = app();
+    let mut paths = Vec::new();
+    for idx in get_selected_indices() {
+        let Some(entry) = s.entries.get(idx) else { continue };
+        if entry.entry_type == TYPE_DIR || entry.is_app_bundle() {
+            return Vec::new();
+        }
+        paths.push(build_full_path(&s.cwd, entry.name_str()));
+    }
+    paths
+}
+
+/// Apps that take all of these files when they are shared with them. They
+/// list the extensions for one file in the first line, for several in the second.
+fn sharing_apps(files: &[String]) -> Vec<AppInfo> {
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let mut apps: Vec<AppInfo> = personal_apps(|path| {
+        fs::read_to_string(&anyos_std::format!("{path}/Shares")).is_ok_and(|text| {
+            text.lines().nth((files.len() > 1) as usize).is_some_and(|list| {
+                files.iter().all(|file| names(list, get_extension(file.rsplit('/').next().unwrap_or("")).unwrap_or("")))
+            })
+        })
+    })
+    .into_iter()
+    .map(|bundle_path| AppInfo { display_name: icons::app_bundle_name(&bundle_path), bundle_path, fits: true })
+    .collect();
+    apps.sort_by(|a, b| a.display_name.as_str().cmp(b.display_name.as_str()));
+    apps
+}
+
+fn show_share_with() {
+    let files = selected_files();
+    let apps = sharing_apps(&files);
+    if apps.is_empty() {
+        return;
+    }
+    let title = match files.as_slice() {
+        [file] => i18n::tf("Share \"{}\" With...", &[&(file.rsplit('/').next().unwrap_or(""))]),
+        _ => i18n::tf("Share {} Files With...", &[&(files.len())]),
+    };
+    // Nothing that a file can be called contains the separator.
+    let list = anyos_std::format!("--share {}", files.join("\u{1f}"));
+    choose_app(&title, i18n::t("Share"), apps, String::new(), list);
 }
 
 /// Arguments that open a file with an app. None if the path does not fit.
 fn open_arguments(app_path: &str, file: &str) -> Option<String> {
     let args = anyos_std::format!("\"{}\" {}", app_path, file);
-    if args.len() <= 255 {
+    if args.len() < process::ARGS_MAX {
         return Some(args);
     }
     ui::MessageBox::show(ui::MessageBoxType::Alert,
@@ -1940,11 +2010,16 @@ fn show_open_with(idx: usize) {
         apps[0].fits = true;
     }
 
-    // ── Build the "Open With" dialog ──
-    let tc = ui::theme::colors();
     let title = i18n::tf("Open \"{}\" With...", &[&(name)]);
+    choose_app(&title, i18n::t("Open"), apps, ext, full_path);
+}
+
+/// Let the user choose one of `apps` and start it with `file`. With an
+/// extension `ext` it can become the usual app for it.
+fn choose_app(title: &str, action: &str, apps: Vec<AppInfo>, ext: String, full_path: String) {
+    let tc = ui::theme::colors();
     let win = ui::Window::new_with_flags(
-        &title,
+        title,
         -1,
         -1,
         380,
@@ -1976,9 +2051,10 @@ fn show_open_with(idx: usize) {
     let chk_default = ui::Checkbox::new(i18n::t("Always use for this file type"));
     chk_default.set_position(12, 8);
     chk_default.set_size(250, 20);
+    chk_default.set_visible(!ext.is_empty());
     bottom.add(&chk_default);
 
-    let ok_btn = ui::Button::new(i18n::t("Open"));
+    let ok_btn = ui::Button::new(action);
     ok_btn.set_size(80, 28);
     ok_btn.set_position(200, 34);
     ok_btn.set_color(tc.accent);

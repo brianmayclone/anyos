@@ -4,7 +4,7 @@ use super::{directory, info, read, Result, AEGIS, TWO_FAS};
 use anyos_std::{format, fs, println, process, String, Vec};
 
 const LAUNCHER: &str = "/System/bin/axelaunch";
-const BUNDLE_FILES: [&str; 4] = ["Launch", "Info.conf", "Icon.ico", "Opens"];
+const BUNDLE_FILES: [&str; 5] = ["Launch", "Info.conf", "Icon.ico", "Opens", "Shares"];
 
 fn applications(store: &str) -> Option<String> {
     if process::getuid() == 0 {
@@ -144,9 +144,28 @@ pub(crate) fn renew(store: &str, id: &str) -> Option<String> {
     Some(entry)
 }
 
+/// Note which files an app takes, for the Finder.
+fn accepts(entry: &str, opens: &str, shares: &[String; 2]) -> bool {
+    let shares = if shares.iter().all(String::is_empty) { String::new() } else { format!("{}\n{}", shares[0], shares[1]) };
+    let note = |name: &str, list: &str| {
+        let path = format!("{entry}/{name}");
+        let old = read(&path, 32 * 1024).unwrap_or_default();
+        old == list.as_bytes() || if list.is_empty() { fs::unlink(&path) == 0 } else { fs::write_bytes(&path, list.as_bytes()).is_ok() }
+    };
+    note("Opens", opens) && note("Shares", &shares)
+}
+
+/// An app takes other files than before, for example since it is set up.
+pub(crate) fn accept(store: &str, id: &str, opens: &str, shares: &[String; 2]) {
+    if let Some(entry) = entry_of(store, id) {
+        accepts(&entry, opens, shares);
+        println!("AXE_ENTRY_FILES {}", id);
+    }
+}
+
 /// Create the shortcut of an installed app under its own name and icon. The
-/// Finder offers it for files with the extensions in `opens`.
-pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>, opens: &str) -> core::result::Result<(), String> {
+/// Finder offers it for files with the extensions in `opens` and `shares`.
+pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>, opens: &str, shares: &[String; 2]) -> core::result::Result<(), String> {
     const FAILED: &str = "The app is installed, but its entry in Applications could not be created.";
     let dir = applications(store).ok_or(FAILED)?;
     directory(&dir)?;
@@ -174,7 +193,7 @@ pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>,
         && fs::chmod(&entry, 0xF11) == 0
         && fs::write_bytes(&format!("{stage}/Info.conf"), meta.as_bytes()).is_ok()
         && fs::write_bytes(&format!("{stage}/Icon.ico"), &icon).is_ok()
-        && (opens.is_empty() || fs::write_bytes(&format!("{stage}/Opens"), opens.as_bytes()).is_ok())
+        && accepts(&stage, opens, shares)
         && fs::rename(&stage, &path) == 0
     {
         println!("AXE_FINDER_PUBLISHED {}", app.id);

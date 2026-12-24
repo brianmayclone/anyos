@@ -40,7 +40,8 @@ enum {
   AXE_NETWORK = 10, // a: address of the name server, 0 without a network.
   // A file the user picked: a: length of the name that follows, b: request.
   // Comes with its descriptor. Without a name the choice is complete.
-  // Request 0 is the document an app starts with, announced by AXE_OPEN=1.
+  // Request 0 are documents from the desktop. AXE_OPEN=1 (open) or share in the
+  // environment announces those an app starts with, AXE_FILES later ones.
   // The value after the request says whether the app may change the file.
   // For a folder the name is its number, 0x1f and its name, without a descriptor.
   AXE_FILE = 11,
@@ -58,6 +59,8 @@ enum {
   // Without a picture b is 0 and there are no more. c: 0 the user refused,
   // 1 the user or the device ended it, 2 there is no free camera.
   AXE_PICTURE = 15,
+  // Files for request 0 follow. a: 1 to open one, 2 to share them with the app.
+  AXE_FILES = 16,
   AXE_FRAME_DONE = 100,
   AXE_SHOW = 101,   // only from the first process of the app to another: draw everything again.
 };

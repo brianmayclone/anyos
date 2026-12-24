@@ -89,6 +89,7 @@ final class Packages {
         info.applicationInfo = app;
         Services.add("android.content.pm.IPackageManager", new Manager());
         Services.add("android.permission.IPermissionManager", new Permissions());
+        load();
     }
 
     private static void fix(ComponentInfo c, android.os.Bundle meta) {
@@ -171,6 +172,48 @@ final class Packages {
             if (!found.isEmpty()) return found.get(0).activityInfo;
         }
         return null;
+    }
+
+    private static final File STATES = new File("/data/misc/axe/components");
+    private static final Runnable accepted = Host::accepted;
+
+    /** What the app has turned on and off, also in earlier runs. */
+    static void load() {
+        try {
+            for (String line : new String(java.nio.file.Files.readAllBytes(STATES.toPath()), java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
+                String[] part = line.split(" ");
+                if (part.length == 2) states.put(new ComponentName(app.packageName, part[0]), Integer.parseInt(part[1]));
+            }
+        } catch (java.io.IOException | NumberFormatException e) { /* Nothing changed yet. */ }
+    }
+
+    /** Forget these changes. False if there are none. */
+    static synchronized boolean reset() {
+        boolean some = !states.isEmpty();
+        states.clear();
+        STATES.delete();
+        return some;
+    }
+
+    private static synchronized void change(Map<ComponentName, Integer> news) {
+        load(); // Another process of the app may have changed something.
+        Map<ComponentName, Integer> old = new HashMap<>(states);
+        states.putAll(news);
+        if (old.equals(states)) return;
+        StringBuilder text = new StringBuilder();
+        for (Map.Entry<ComponentName, Integer> e : states.entrySet())
+            text.append(e.getKey().getClassName()).append(' ').append(e.getValue()).append('\n');
+        File next = new File(STATES.getParentFile(), "components." + android.os.Process.myPid());
+        next.getParentFile().mkdirs();
+        try {
+            java.nio.file.Files.write(next.toPath(), text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if (!next.renameTo(STATES)) next.delete();
+        } catch (java.io.IOException e) { android.util.Log.w("AXE", "component states", e); }
+        // The desktop learns which files the app takes now.
+        if (Processes.first() && Activities.main != null) {
+            Activities.main.removeCallbacks(accepted);
+            Activities.main.postDelayed(accepted, 1000);
+        }
     }
 
     static boolean enabled(ComponentInfo c) {
@@ -515,10 +558,13 @@ final class Packages {
         }
         int getComponentEnabledSetting(ComponentName n, int user) { return states.getOrDefault(n, 0); }
         void setComponentEnabledSetting(ComponentName n, int state, int flags, int user, String caller) {
-            if (mine(n.getPackageName())) states.put(n, state);
+            if (mine(n.getPackageName())) change(java.util.Collections.singletonMap(n, state));
         }
         void setComponentEnabledSettings(List<PackageManager.ComponentEnabledSetting> list, int user, String caller) {
-            for (PackageManager.ComponentEnabledSetting s : list) states.put(s.getComponentName(), s.getEnabledState());
+            Map<ComponentName, Integer> all = new HashMap<>();
+            for (PackageManager.ComponentEnabledSetting s : list)
+                if (mine(s.getComponentName().getPackageName())) all.put(s.getComponentName(), s.getEnabledState());
+            change(all);
         }
         int getApplicationEnabledSetting(String name, int user) { return 0; }
         String getInstallerPackageName(String name) { return null; }

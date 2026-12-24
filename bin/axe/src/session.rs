@@ -6,6 +6,7 @@ use crate::library::{self, Library};
 use crate::camera::{self, Camera};
 use crate::microphone::{Microphone, News};
 use crate::nearby::{self, Nearby};
+use crate::running::Running;
 use anyos_std::i18n::{t, tf};
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
 use anyos_std::{format, fs, println, process, sys, vec, String, Vec};
@@ -44,6 +45,7 @@ mod event {
     pub const SOUND: i32 = 13;
     pub const NEARBY: i32 = 14;
     pub const PICTURE: i32 = 15;
+    pub const OPEN: i32 = 16;
     pub const FRAME_DONE: i32 = 100;
 }
 mod message {
@@ -100,6 +102,12 @@ struct State {
     badge: Option<[u32; 256]>,
     /// How many notifications the app may still show, and since when it waits for one more.
     notices: (u32, u32),
+    package: String,
+    /// How often the app changed which files it takes.
+    changes: u32,
+    /// Files from further starts of the app.
+    requests: Vec<String>,
+    running: Option<Running>,
     failure: String,
     clipboard: String,
     scale: u32,
@@ -425,6 +433,13 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
             }
         }
         message::NOTIFY => notify(&text(data, 200)),
+        message::OPENS if a.changes < 20 => {
+            a.changes += 1;
+            if let Some(store) = libaxe::store_dir() {
+                let (opens, shares) = accepted(data);
+                crate::store::desktop::accept(&store, &a.package, &opens, &shares);
+            }
+        }
         message::NEARBY => a.nearby.search(),
         message::SHARED => {
             let news = if data == b"text" { "The text is in the clipboard." } else { "The file could not be shared." };
@@ -581,6 +596,9 @@ fn resized() {
 }
 
 /// The file an app is opened with.
+/// In front of files that are shared with an app instead of opened.
+pub const SHARE: &str = "--share ";
+
 struct Document {
     fd: u32,
     name: String,
@@ -588,7 +606,17 @@ struct Document {
 }
 
 impl Document {
-    fn open(path: &str) -> Result<Self, String> {
+    /// The files of a start: one to open, or several that are shared.
+    fn all(file: Option<&str>) -> Result<Vec<Self>, String> {
+        match (file, file.and_then(|file| file.strip_prefix(SHARE))) {
+            (_, Some(files)) => files.split('\u{1f}').map(|path| Self::open(path, false)).collect(),
+            (Some(file), None) => Ok(vec![Self::open(file, true)?]),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// A shared file is only read.
+    fn open(path: &str, change: bool) -> Result<Self, String> {
         // Longer arguments do not reach this program.
         if path.is_empty() {
             return Err("The file path is too long. Move the file to a shorter path.".into());
@@ -598,7 +626,7 @@ impl Document {
             return Err("The file could not be opened.".into());
         }
         let name = path.rsplit('/').next().unwrap_or("file").into();
-        for (flags, writable) in [(fs::O_WRITE, true), (0, false)] {
+        for (flags, writable) in [(fs::O_WRITE, true), (0, false)].into_iter().skip(!change as usize) {
             let fd = fs::open(path, flags);
             if fd != u32::MAX {
                 return Ok(Self { fd, name, writable });
@@ -758,6 +786,18 @@ pub struct Description {
     pub icon: Option<Vec<u8>>,
     /// Extensions of the files it can show, separated by commas, or `*`.
     pub opens: String,
+    /// The same for files that are shared with it: one file, and several at once.
+    pub shares: [String; 2],
+}
+
+/// Extensions of the files an app opens, and takes when they are shared with it.
+fn accepted(data: &[u8]) -> (String, [String; 2]) {
+    let mut lists = data.split(|b| *b == b'\n').map(|list| {
+        list.iter().take(8192).map(|b| *b as char)
+            .filter(|c| c.is_ascii_alphanumeric() || "*,-_+".contains(*c)).collect::<String>()
+    });
+    let mut next = || lists.next().unwrap_or_default();
+    (next(), [next(), next()])
 }
 
 /// Read name, icon and file types of a package. Its own code does not run.
@@ -807,7 +847,7 @@ pub fn describe(package: &str, apk: &str) -> Result<Description, String> {
         status = process::try_waitpid(tid);
     }
     fs::unlink(&endpoint);
-    let (mut title, mut icon, mut opens, mut failure) = (String::new(), None, String::new(), String::new());
+    let (mut title, mut icon, mut opens, mut shares, mut failure) = (String::new(), None, String::new(), <[String; 2]>::default(), String::new());
     let mut rest = &input[..];
     while let (Some(kind), Some(length)) = (word(rest, 0), word(rest, 1)) {
         let Some(data) = rest.get(8..).and_then(|r| r.get(..length as usize)) else { break };
@@ -815,8 +855,7 @@ pub fn describe(package: &str, apk: &str) -> Result<Description, String> {
             message::TITLE => title = String::from(text(data, 60).trim()),
             message::ICON if data.len() == 128 * 128 * 4 => icon = Some(data.to_vec()),
             message::OPENS => {
-                opens = data.iter().take(8192).map(|b| *b as char)
-                    .filter(|c| c.is_ascii_alphanumeric() || "*,-_+".contains(*c)).collect();
+                (opens, shares) = accepted(data);
             }
             message::FAILED => failure = text(data, 300),
             _ => {}
@@ -827,7 +866,7 @@ pub fn describe(package: &str, apk: &str) -> Result<Description, String> {
         println!("AXE_DESCRIBE {} {}", status, failure);
         return Err("Android cannot read this app.".into());
     }
-    Ok(Description { title, icon, opens })
+    Ok(Description { title, icon, opens, shares })
 }
 
 /// The name server while there is a connection, 0 without one.
@@ -841,13 +880,19 @@ fn network() -> i32 {
 
 /// Show an app until it ends. The package was verified by the caller. `icon`
 /// is an .ico file for the time until the app shows its own picture. The app
-/// starts with the document `file`, if there is one.
+/// starts with the document `file`, if there is one, or with the files after
+/// `--share `, which a character 31 separates.
 pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Option<&str>) -> Result<(), String> {
     let _ = anyos_std::ui::window::compositor_channel();
     if !ui::init() {
         return Err("Display unavailable".into());
     }
-    let mut document = file.map(Document::open).transpose()?;
+    let shared = file.is_some_and(|file| file.starts_with(SHARE));
+    let mut documents = Document::all(file)?;
+    let Some(running) = Running::enter(package, file.unwrap_or(""))? else {
+        println!("AXE_HANDED_OVER {}", package);
+        return Ok(());
+    };
     let scale = ui::theme::get_scale_factor();
     let area = work_area(scale);
     let ((w, h), wide) = (shape(false, area), shape(true, area));
@@ -889,7 +934,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         anyos_std::net::wifi_available() as u32,
         locale(),
         anyos_std::timezone::system_id(),
-        if document.is_some() { " +OPEN=1" } else { "" },
+        if shared { " +OPEN=share" } else if !documents.is_empty() { " +OPEN=1" } else { "" },
         if ARM64.load(Ordering::Relaxed) { " +ARM64=1" } else { "" },
         anyos_std::camera::available().map_or(String::new(), |m| format!(" +CAMERA={}x{}", m.width, m.height))
     );
@@ -917,6 +962,10 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             library: Library::default(),
             badge: None,
             notices: (MAX_NOTICES, 0),
+            package: String::from(package),
+            changes: 0,
+            requests: Vec::new(),
+            running: Some(running),
             failure: String::new(),
             clipboard: String::new(),
             scale,
@@ -933,6 +982,19 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         });
     }
     connect_window();
+    // A timer, so that an open dialog does not hold up a second start.
+    ui::set_timer(250, || {
+        let a = app();
+        if a.closing || a.gone {
+            return;
+        }
+        for request in a.running.as_ref().map(Running::requests).unwrap_or_default() {
+            ui::focus_by_tid(process::getpid());
+            if !request.is_empty() && a.requests.len() < 8 {
+                a.requests.push(request);
+            }
+        }
+    });
 
     let mut status = process::STILL_RUNNING;
     let mut last = sys::uptime_ms();
@@ -951,8 +1013,18 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         look_around();
         flush();
         if !gone && !a.closing && a.stream.is_some() {
-            if let Some(document) = document.take() {
-                offer(0, Some((document.fd, &document.name)), document.writable);
+            if documents.is_empty() && !a.requests.is_empty() {
+                // Checked by the start that asked for it.
+                let request = a.requests.remove(0);
+                documents = Document::all(Some(&request)).unwrap_or_default();
+                if !documents.is_empty() {
+                    send(event::OPEN, 1 + request.starts_with(SHARE) as i32, 0, 0, 0);
+                }
+            }
+            if !documents.is_empty() {
+                for document in documents.drain(..) {
+                    offer(0, Some((document.fd, &document.name)), document.writable);
+                }
                 offer(0, None, false);
             }
         }
@@ -1015,6 +1087,8 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     }
     fs::unlink(&endpoint);
     let a = app();
+    // The next start may begin while a message is still open here.
+    a.running = None;
     for fd in a.descriptors.drain(..) {
         fs::close(fd);
     }

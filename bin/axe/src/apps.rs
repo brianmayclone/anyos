@@ -249,6 +249,7 @@ pub struct Prepared {
     record: Record,
     /// Extensions of the files it can show.
     opens: String,
+    shares: [String; 2],
     pub icon: Option<Vec<u8>>,
     /// Version that is installed now.
     pub previous: Option<String>,
@@ -316,6 +317,7 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
         },
         icon: None,
         opens: String::new(),
+        shares: Default::default(),
         previous: old.map(|o| o.version),
         staged,
         done: false,
@@ -325,12 +327,13 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
     for (i, part) in app.parts.iter().enumerate() {
         publish(&part_file(&prepared.staged, i + 1), part, READABLE)?;
     }
-    let session::Description { title, icon, opens } = session::describe(prepared.id(), "staged")?;
+    let session::Description { title, icon, opens, shares } = session::describe(prepared.id(), "staged")?;
     if !title.is_empty() {
         prepared.record.title = title;
     }
     prepared.icon = icon;
     prepared.opens = opens;
+    prepared.shares = shares;
     Ok(prepared)
 }
 
@@ -370,7 +373,7 @@ pub fn finish(mut app: Prepared) -> Result<()> {
         return Err("The app could not be saved. Install it again.".into());
     }
     publish(&record_file(&record.id)?, record.write().as_bytes(), PRIVATE)?;
-    crate::store::desktop::add(&store, record, app.icon.as_deref(), &app.opens)
+    crate::store::desktop::add(&store, record, app.icon.as_deref(), &app.opens, &app.shares)
 }
 
 pub fn install(app: Checked) -> Result<()> {
@@ -437,6 +440,7 @@ pub fn remove(id: &str) -> Result<()> {
     if let Some(store) = libaxe::store_dir() {
         crate::store::desktop::drop_entry(&store, &record.id);
         fs::unlink(&format!("{store}/apps/{id}.folders"));
+        fs::unlink(&format!("{store}/running/{id}"));
     }
     // The launcher made this folder, with the same rights. Root needs none.
     if process::getuid() != 0 {
