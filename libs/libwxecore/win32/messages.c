@@ -2152,6 +2152,16 @@ int WIN(ValidateRect, 8) ValidateRect(uintptr_t h, const int *rect) {
     return status != 0;
 }
 extern const void *wxe_region_parts(uintptr_t, unsigned *);
+uintptr_t __stdcall GetParent(uintptr_t);
+// A child is on the screen only while all windows around it are.
+static int on_screen(uintptr_t h) {
+    for (unsigned i = 0; h && i < WINDOWS; ++i) {
+        if (!IsWindowVisible(h)) return 0;
+        if (!((u32)GetWindowLongW(h, -16) & 0x40000000u)) return 1; // not WS_CHILD
+        h = GetParent(h);
+    }
+    return 1;
+}
 int WIN(RedrawWindow, 16) RedrawWindow(uintptr_t h, const int *rect, uintptr_t region, u32 flags) {
     enum { INVALIDATE = 1, INTERNALPAINT = 2, ERASE = 4, VALIDATE = 8,
            NOINTERNALPAINT = 16, NOERASE = 32, ALLCHILDREN = 128, UPDATENOW = 256 };
@@ -2173,7 +2183,9 @@ int WIN(RedrawWindow, 16) RedrawWindow(uintptr_t h, const int *rect, uintptr_t r
     if (!status) return 0;
     int internal = (flags & INTERNALPAINT) && !(flags & NOINTERNALPAINT);
     if (status == 1 && (flags & NOINTERNALPAINT)) native_paint(h, 1);
-    if (flags & UPDATENOW) {
+    if ((flags & UPDATENOW) && !on_screen(h)) {
+        // Nothing is painted before the window is shown. The region stays.
+    } else if (flags & UPDATENOW) {
         if (native_paint(h, 1) || status > 1 || internal) {
             WxeUpdateRegion(h, NULL, 0);
             SendMessageW(h, 15, 0, 0);

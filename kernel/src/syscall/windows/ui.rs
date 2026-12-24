@@ -733,6 +733,25 @@ fn show_window(surface: &Surface, visible: bool) -> u64 {
     (old & WS_VISIBLE != 0) as u64
 }
 
+fn surface_shown(surface: &Surface) -> bool {
+    surface.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0
+}
+
+/// Whether a registered child and all registered windows around it are shown.
+/// A window that is not gets no WM_PAINT, its damage waits until it is.
+fn child_shown(children: &[ChildClass], child: &ChildClass) -> bool {
+    let mut at = child;
+    for _ in 0..CONTROL_LIMIT {
+        if !at.visible {
+            return false;
+        }
+        let parent = at.creation[3] as u32;
+        let Some(up) = children.iter().find(|c| c.hwnd == parent) else { return true };
+        at = up;
+    }
+    false
+}
+
 fn place_window(surface: &Surface, x: u32, y: u32, flags: u32) {
     if flags & 2 == 0 { // !SWP_NOMOVE
         surface.window_position.store(x as u64 | ((y as u64) << 32), Ordering::Release);
@@ -1923,6 +1942,12 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
                     s.modifiers = w & (4 | 8);
                 });
             } else if message == WM_PAINT {
+                if !surface_shown(surface) {
+                    // A hidden window is painted when it is shown.
+                    let bounds = [0, 0, s.width as i32, s.height as i32];
+                    desktop(pd, |d| d.damage.update(s.shm, bounds, None, false));
+                    continue;
+                }
                 desktop(pd, |d| {
                     d.damage.clear(s.shm);
                     if stage {
@@ -1945,7 +1970,7 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
         // Paint is low-priority. Coalesce invalidations without adding a
         // second producer to the native host's single-writer input queue.
         if desktop(pd, |d| {
-            if !s.staged_paint && d.damage.ready(s.shm) {
+            if !s.staged_paint && surface_shown(surface) && d.damage.ready(s.shm) {
                 if !stage { d.damage.clear(s.shm); }
                 true
             } else {
@@ -1960,8 +1985,9 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
         // stay in the PE queue until removal or explicit validation.
         if let Some(hwnd) = desktop(pd, |d| {
             d.children.iter().find(|c| {
-                c.hwnd.wrapping_sub(s.control_base) < CONTROL_LIMIT && c.visible &&
-                    !c.staged_paint && d.damage.ready(c.hwnd)
+                c.hwnd.wrapping_sub(s.control_base) < CONTROL_LIMIT &&
+                    !c.staged_paint && d.damage.ready(c.hwnd) &&
+                    surface_shown(surface) && child_shown(&d.children, c)
             }).map(|c| c.hwnd)
         }).flatten() {
             let result = copy_message(ptr, hwnd, WM_PAINT, 0, 0);
