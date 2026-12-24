@@ -505,6 +505,9 @@ pub(crate) fn start_anim_timer() {
                 .webview
                 .tick_visual_only(delta_ms as u64)
         };
+        if st.tabs.get(active_tab).is_some_and(|tab| tab.webview.has_effect_events()) {
+            schedule_js_runtime_timer();
+        }
         if drain_js_navigation_for_tab(active_tab) {
             unsafe {
                 IDLE_TICKS = 0;

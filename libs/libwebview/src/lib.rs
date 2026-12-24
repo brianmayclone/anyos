@@ -2019,6 +2019,12 @@ impl WebView {
         self.js_runtime.has_pending_js_work()
     }
 
+    /// Whether the start or end of a transition or animation still has to be
+    /// told to the page, which takes a run of its scripts.
+    pub fn has_effect_events(&self) -> bool {
+        self.js_runtime.has_style_events()
+    }
+
     /// Check if visual-only work still needs animation ticks.
     pub fn has_visual_work(&self) -> bool {
         self.pending_tiles
