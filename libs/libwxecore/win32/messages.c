@@ -1667,30 +1667,33 @@ static uintptr_t hit_window(uintptr_t parent, const u32 pos[2], u32 flags, u32 t
     int bounds[4];
     uintptr_t handles[WINDOWS];
     u32 serial[WINDOWS];
+    unsigned char ranks[WINDOWS];
     unsigned n = 0;
+    uintptr_t active = parent ? 0 : GetForegroundWindow();
     enter();
     for (unsigned i = 0; i < WINDOWS; ++i) {
         Window64 *b = bindings + i;
         if (b->h && (!tid || b->tid == tid) && child_parent(b) == parent &&
             !((flags & 4) && (b->extended & 0x20))) {
             handles[n] = b->h;
+            // Topmost windows come first, then the active one below its popups.
+            ranks[n] = parent ? 0 : b->extended & 8 ? 2 : active && (b->h == active || b->parent == active);
             serial[n++] = b->serial;
         }
     }
     leave();
     if (!n) return parent;
-    uintptr_t active = parent ? 0 : GetForegroundWindow();
     uintptr_t hit = parent;
-    u32 newest = 0;
+    u32 newest = 0, highest = 0;
     for (unsigned i = 0; i < n; ++i) {
         uintptr_t h = handles[i];
-        if ((serial[i] <= newest && h != active) || !GetWindowRect(h, bounds) ||
+        if (ranks[i] < highest || (ranks[i] == highest && serial[i] <= newest) || !GetWindowRect(h, bounds) ||
             (int)pos[0] < bounds[0] || (int)pos[1] < bounds[1] ||
             (int)pos[0] >= bounds[2] || (int)pos[1] >= bounds[3] ||
             ((flags & 1) && !IsWindowVisible(h)) || ((flags & 2) && !IsWindowEnabled(h)))
             continue;
         hit = h;
-        if (h == active) break;
+        highest = ranks[i];
         newest = serial[i];
     }
     return hit;
