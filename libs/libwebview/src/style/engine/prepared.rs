@@ -1308,7 +1308,8 @@ fn apply_wide_keyword(
     // Both the browser's own style and the initial values are rarely needed.
     let (origin, origin_flags) = match tag {
         Some(tag) if keyword == WideKeyword::Revert => ua_style_and_flags(tag),
-        _ => (default_style(), 0),
+        // `default_style` starts most elements as a block.
+        _ => (ComputedStyle { display: Display::Inline, ..default_style() }, 0),
     };
     let early = SET_FONT_SIZE | SET_WRITING_MODE | SET_DIRECTION;
     if *property == Property::All {

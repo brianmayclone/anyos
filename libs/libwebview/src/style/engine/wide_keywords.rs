@@ -316,6 +316,17 @@ mod wide_keyword_tests {
     }
 
     #[test]
+    fn initial_display_is_inline() {
+        for value in ["display:initial", "display:unset", "display:var(--q,initial)", "display:var(--q)", "all:initial", "all:unset"] {
+            for tag in ["div", "x-y", "li"] {
+                let style = style_of(&alloc::format!("<{tag} id=t style='{value}'>x</{tag}>"));
+                assert_eq!(style.display, crate::style::Display::Inline, "{tag} {value}");
+            }
+        }
+        assert_eq!(style_of("<div id=t style='display:revert'>x</div>").display, crate::style::Display::Block);
+    }
+
+    #[test]
     fn variables_fill_whole_shorthands() {
         let style = style_of(
             "<style>:root{--c:1,2,3;--b:2px solid;--m:1px 2px;--f:italic 700 20px/2}\
