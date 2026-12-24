@@ -255,6 +255,7 @@ isr_common_stub:
     jz .isr_gs_ready
     swapgs
 .isr_gs_ready:
+    lfence                         ; no guess past this point with the wrong GS
 
     ; Capture DS/ES BEFORE overwriting — for #GP diagnostics.
     ; In 64-bit long mode, DS base is forced to 0, so RIP-relative
@@ -381,6 +382,7 @@ irq_common_stub:
     jz .irq_gs_ready
     swapgs
 .irq_gs_ready:
+    lfence                         ; no guess past this point with the wrong GS
 
     ; Capture DS/ES BEFORE overwriting (same as ISR stub)
     push rax

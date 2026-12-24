@@ -53,6 +53,8 @@ pub struct CpuFeatures {
     pub rdpid: bool,
     // Leaf 7 EBX (supervisor-mode protection)
     pub smep: bool,
+    /// Leaf 7 ECX bit 2: programs cannot read the addresses of kernel tables.
+    pub umip: bool,
     /// Leaf 7 EBX bit 10: INVPCID instruction (targeted PCID invalidation).
     pub invpcid: bool,
     // Leaf 0xD: XSAVE area size (bytes) for all enabled components.
@@ -88,6 +90,7 @@ impl CpuFeatures {
             bmi2: false,
             rdpid: false,
             smep: false,
+            umip: false,
             invpcid: false,
             xsave_size: 0,
         }
@@ -168,6 +171,7 @@ pub fn detect() {
         f.avx2 = ebx & (1 << 5) != 0;
         f.bmi2 = ebx & (1 << 8) != 0;
         f.erms = ebx & (1 << 9) != 0;
+        f.umip = ecx & (1 << 2) != 0;
         f.rdpid = ecx & (1 << 22) != 0;
     }
 
@@ -418,6 +422,19 @@ pub fn enable_smep() {
         core::arch::asm!("mov cr4, {}", in(reg) cr4 | (1u64 << 20), options(nostack, nomem, preserves_flags));
     }
     crate::serial_verbose_println!("  SMEP enabled (CR4.SMEP=1)");
+}
+
+/// Enable UMIP if the CPU has it, see `umip`.
+pub fn enable_umip() {
+    if !features().umip {
+        return;
+    }
+    unsafe {
+        let cr4: u64;
+        core::arch::asm!("mov {}, cr4", out(reg) cr4, options(nostack, nomem, preserves_flags));
+        core::arch::asm!("mov cr4, {}", in(reg) cr4 | (1u64 << 11), options(nostack, nomem, preserves_flags));
+    }
+    crate::serial_verbose_println!("  UMIP enabled (CR4.UMIP=1)");
 }
 
 /// Enable CR0.WP (Write Protect, bit 16).

@@ -1746,6 +1746,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                     }
                     return;
                 }
+                if frame.err_code == 0 && super::umip::emulate(frame) {
+                    return;
+                }
                 if crate::syscall::windows::faults::deliver(frame, 13, 0) {
                     return;
                 }

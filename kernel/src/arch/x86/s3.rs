@@ -184,6 +184,7 @@ impl Cpu {
         for (v, msr) in self.registers.iter().zip(REGISTERS) {
             wrmsr(msr, *v);
         }
+        super::speculation::init_cpu(false);
         smp::restore_index(cpu as u32);
         self.ranges.restore();
         core::arch::asm!("clts", options(nostack));

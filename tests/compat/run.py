@@ -82,7 +82,8 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                 "linux_blocking_socket", "linux_reuse_address", "linux_sendfile", "linux_folder_rights", "linux_odd_names", "linux_path_race", "linux_rename_race", "linux_held_file", "linux_dual_stack", "linux_hard_link",
                 "linux_sysv", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_terminal_input", "linux_mlock", "linux_dontneed", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_write_apart", "linux_append_apart", "linux_pwrite_shared", "linux_kvm_interrupts",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_order", "linux_fork_snapshot",
-                "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads", "linux_many_threads", "linux_vector_state"):
+                "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads", "linux_many_threads", "linux_vector_state",
+                "linux_table_registers"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     # The memory layout of position-independent programs is another one.
     subprocess.run(["cc", "-static-pie", "-fPIE", "-O2", "-pthread", HERE / "linux_sysv.c",
@@ -827,6 +828,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                              "bound sockets in directory listings")
                 guest.passes(b"linux_vector_state: PASS", "lxe run /opt/linux_vector_state",
                              "vector registers across threads and signals")
+                guest.passes(b"linux_table_registers: PASS", "lxe run /opt/linux_table_registers",
+                             "fixed answers instead of table addresses")
                 guest.passes(b"exited with status 32", "lxe run /opt/linux_wait_signal32",
                              "signals during waitpid on i386", expected_status=32)
                 errors = guest_diagnostics(data)
@@ -855,6 +858,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
 
 
 def guest_diagnostics(data):
+    # faults64.exe ends with a fault that nothing handles, on purpose.
+    data = re.sub(rb'EXCEPTION:(?=(?:[^\n]*\n){1,30}[^\n]*Name: +"faults64\.exe")', b"", bytes(data))
     return [error for error in (b"AHCI: command timeout", b"AHCI flush failed",
             b"PANIC", b"vfs-writeerr", b"saved size mismatch", b"EXCEPTION:",
             b"HEAP_LOCK TIMEOUT", b"SER_LOCK TIMEOUT", b"SPIN TIMEOUT") if error in data]

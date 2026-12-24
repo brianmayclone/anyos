@@ -331,6 +331,8 @@ extern "C" fn ap_entry() -> ! {
 
     // Enable SMEP on this AP (CPUID already detected by BSP; features() is global)
     crate::arch::x86::cpuid::enable_smep();
+    crate::arch::x86::cpuid::enable_umip();
+    crate::arch::x86::speculation::init_cpu(false);
     crate::arch::x86::cpuid::enable_write_protect();
 
 

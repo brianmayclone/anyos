@@ -100,6 +100,16 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_slab_cache_reuses_object_slot,
         },
         TestCase { name: "memory_copies_of_all_lengths", run: test_memory_copies },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "answers_instead_of_table_addresses",
+            run: |ctx| ctx.expect_true(crate::arch::x86::umip::kunit_check(), "SGDT and its relatives"),
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "speculation_shield_and_domains",
+            run: |ctx| ctx.expect_true(crate::arch::x86::speculation::kunit_check(), "choice per processor"),
+        },
     ],
 };
 

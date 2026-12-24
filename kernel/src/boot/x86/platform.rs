@@ -29,6 +29,8 @@ pub(super) fn init_cpu() {
         serial_println!("[OK] XSAVE, XCR0={:#x}", arch::x86::cpuid::user_xstate_mask());
     }
     arch::x86::cpuid::enable_smep();
+    arch::x86::cpuid::enable_umip();
+    arch::x86::speculation::init_cpu(true);
     arch::x86::cpuid::enable_write_protect();
     arch::x86::pit::init();
     serial_println!("[OK] PIT configured at {} Hz", arch::x86::pit::TICK_HZ);

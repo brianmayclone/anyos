@@ -3625,16 +3625,21 @@ fn schedule_inner(source: ScheduleSource) -> bool {
     // must not reacquire that lock twice while running with interrupts off
     // and a context that assembly has not saved yet.
     #[cfg(target_arch = "x86_64")]
-    let (fs_base, gs_base, compat_fs, i386_tls) = if switch_info.is_some() {
+    let (fs_base, gs_base, compat_fs, i386_tls, domain) = if switch_info.is_some() {
         let sched = guard.as_ref().unwrap();
-        sched.current_idx(cpu_id).map_or((0, 0, false, false), |idx| {
+        sched.current_idx(cpu_id).map_or((0, 0, false, false, 0), |idx| {
             let thread = &sched.threads[idx];
             (thread.linux_fs_base, thread.user_gs_base,
              thread.abi == crate::task::abi::AbiPersonality::WindowsI386,
-             thread.abi == crate::task::abi::AbiPersonality::LinuxI386)
+             thread.abi == crate::task::abi::AbiPersonality::LinuxI386,
+             thread.page_directory.map_or(0, |pd| crate::arch::x86::speculation::domain(
+                 thread.uid,
+                 !thread.limits.process.is_none() || thread.linux_identity.filters.is_some(),
+                 pd.as_u64(),
+             )))
         })
     } else {
-        (0, 0, false, false)
+        (0, 0, false, false, 0)
     };
 
     // Release lock WITHOUT restoring IF — keeps interrupts disabled through context_switch
@@ -3717,6 +3722,7 @@ fn schedule_inner(source: ScheduleSource) -> bool {
             } else {
                 crate::arch::x86::gdt::restore_kernel_gdt(cpu_id);
             }
+            crate::arch::x86::speculation::enter(cpu_id, domain);
             crate::arch::x86::power::wrmsr(0xC000_0100, fs_base);
             // The ring-3 return SWAPGS restores the incoming thread's TEB
             // or i386 TLS from KERNEL_GS_BASE.

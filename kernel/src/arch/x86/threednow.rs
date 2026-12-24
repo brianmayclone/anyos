@@ -27,7 +27,7 @@ enum Op {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Rm {
+pub(super) enum Rm {
     Mmx(usize),
     Gpr(usize),
     Mem(u64),
@@ -110,6 +110,13 @@ fn decode(code: &[u8], rip: u64, long: bool, gpr: &[u64; 16]) -> Option<Insn> {
         op
     };
     Some(Insn { op, reg, rm, len: at })
+}
+
+/// Register number, operand and size of an instruction whose second opcode byte
+/// is at `second`. It is read as MOVD, which has the same operands.
+pub(super) fn operand(code: &mut [u8], second: usize, rip: u64, long: bool, gpr: &[u64; 16]) -> Option<(usize, Rm, usize)> {
+    *code.get_mut(second)? = 0x6e;
+    decode(code, rip, long, gpr).map(|i| (i.reg, i.rm, i.len))
 }
 
 /// 3DNow! has no infinities and no denormals: results stay at the largest
@@ -274,7 +281,34 @@ mod live {
         hal::restore_interrupt_state(saved);
     }
 
-    fn fetch(rip: u64) -> ([u8; 16], usize) {
+    /// In the order of the instruction encoding
+    pub(in super::super) fn registers(f: &InterruptFrame) -> [u64; 16] {
+        [f.rax, f.rcx, f.rdx, f.rbx, f.rsp, f.rbp, f.rsi, f.rdi, f.r8, f.r9, f.r10, f.r11,
+         f.r12, f.r13, f.r14, f.r15]
+    }
+
+    pub(in super::super) fn register(frame: &mut InterruptFrame, n: usize) -> &mut u64 {
+        match n {
+            0 => &mut frame.rax,
+            1 => &mut frame.rcx,
+            2 => &mut frame.rdx,
+            3 => &mut frame.rbx,
+            4 => &mut frame.rsp,
+            5 => &mut frame.rbp,
+            6 => &mut frame.rsi,
+            7 => &mut frame.rdi,
+            8 => &mut frame.r8,
+            9 => &mut frame.r9,
+            10 => &mut frame.r10,
+            11 => &mut frame.r11,
+            12 => &mut frame.r12,
+            13 => &mut frame.r13,
+            14 => &mut frame.r14,
+            _ => &mut frame.r15,
+        }
+    }
+
+    pub(in super::super) fn fetch(rip: u64) -> ([u8; 16], usize) {
         if let Some(code) = read::<16>(rip) {
             return (code, 16);
         }
@@ -297,13 +331,9 @@ mod live {
             0x2b => true,
             _ => return false,
         };
-        let gprs = |f: &InterruptFrame| {
-            [f.rax, f.rcx, f.rdx, f.rbx, f.rsp, f.rbp, f.rsi, f.rdi, f.r8, f.r9, f.r10, f.r11,
-             f.r12, f.r13, f.r14, f.r15]
-        };
         let next = |f: &InterruptFrame| {
             let (code, len) = fetch(f.rip);
-            decode(&code[..len], f.rip, long, &gprs(f))
+            decode(&code[..len], f.rip, long, &registers(f))
         };
         let Some(first) = next(frame) else { return false };
         if matches!(first.op, Op::Mmx(_)) {
@@ -366,25 +396,7 @@ mod live {
                     true
                 }
                 (_, Rm::Gpr(n)) => {
-                    let r = match n {
-                        0 => &mut frame.rax,
-                        1 => &mut frame.rcx,
-                        2 => &mut frame.rdx,
-                        3 => &mut frame.rbx,
-                        4 => &mut frame.rsp,
-                        5 => &mut frame.rbp,
-                        6 => &mut frame.rsi,
-                        7 => &mut frame.rdi,
-                        8 => &mut frame.r8,
-                        9 => &mut frame.r9,
-                        10 => &mut frame.r10,
-                        11 => &mut frame.r11,
-                        12 => &mut frame.r12,
-                        13 => &mut frame.r13,
-                        14 => &mut frame.r14,
-                        _ => &mut frame.r15,
-                    };
-                    *r = value & 0xffff_ffff;
+                    *register(frame, n) = value & 0xffff_ffff;
                     true
                 }
             };
@@ -426,6 +438,8 @@ mod live {
 }
 #[cfg(not(test))]
 pub use live::emulate;
+#[cfg(not(test))]
+pub(super) use live::{fetch, register, registers};
 
 #[cfg(test)]
 mod tests {

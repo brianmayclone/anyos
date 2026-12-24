@@ -252,7 +252,7 @@ The ARM64 port boots to kernel_main with working MMU, GICv3 interrupts, Generic 
 - LAPIC timer at 1000 Hz (1 ms time slices) for preemption
 - Thread states include `Ready`, `Running`, `Blocked`, `Terminated` and `Stopped`
 - Context switch saves/restores: RAX-RDI, R8-R15, RSP, RBP, RIP, RFLAGS, CR3, FPU state
-- Lazy FPU switching via CR0.TS flag. XSAVE covers x87, SSE, AVX and, where all CPUs have it, AVX-512 (2,688 bytes). XSAVEOPT leaves out what did not change. Without XSAVE the kernel uses FXSAVE
+- Lazy FPU switching via CR0.TS flag. XSAVE covers x87, SSE, AVX and, where all CPUs have it, AVX-512 (2,688 bytes, AMD 2,432). XSAVEOPT leaves out what did not change. Without XSAVE the kernel uses FXSAVE
 - Per-CPU idle threads, one scheduler lock with `try_lock()` contention handling
 - POSIX process model: `fork`, `exec`, `waitpid`, `pipe`, `dup2`, `signals`
 
@@ -412,6 +412,21 @@ After three idle timer interrupts, a CPU other than the first takes only every
 sender, which ends the rest. The first CPU keeps the clock and its 1000 Hz.
 Processors whose local timer stops in deep sleep or whose cycle counter is not
 constant keep the full timer rate and the light sleep state.
+
+### Protection of the kernel by the processor
+
+Each measure is used where the processor has it, otherwise nothing changes.
+
+- SMEP: the kernel never runs code from the pages of a program.
+- UMIP: `SGDT`, `SIDT`, `SLDT`, `SMSW` and `STR` do not tell programs where the
+  kernel keeps its tables. They get fixed answers (`arch/x86/umip.rs`).
+- Permanent IBRS on Intel or automatic IBRS on AMD: programs cannot steer the
+  predictions for jumps in the kernel (`arch/x86/speculation.rs`).
+- IBPB: the predictions are dropped between programs of different users and
+  before and after a sandboxed program.
+
+Not covered yet: SMAP, Meltdown and MDS on Intel processors before 2019, and
+the kernel's jumps on processors without one of the two IBRS modes.
 
 ### Copying memory in the kernel and in programs
 
