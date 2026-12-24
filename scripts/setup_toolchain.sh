@@ -56,7 +56,8 @@ esac
 if [ "$(id -u)" = 0 ] && [ "${MANAGER[0]:-}" = sudo ]; then MANAGER=("${MANAGER[@]:1}"); fi
 
 # group | check | apt | dnf | pacman | brew
-# A check is a program, py:MODULE, inc:HEADER, m4:MACROS, lib:FILE or ovmf. "-" means: not needed
+# A check is a program, py:MODULE, inc:HEADER, m4:MACROS, lib:FILE, ovmf or llvm:PROGRAM
+# (from LLVM 19 or newer, for the C++ library of the macOS runtime). "-" means: not needed
 # or not available there.
 TABLE='
 base|git|git|git|git|git
@@ -84,6 +85,9 @@ base|pkg-config|pkg-config|pkgconf-pkg-config|pkgconf|pkgconf
 base|debugfs|e2fsprogs|e2fsprogs|e2fsprogs|-
 base|qemu-system-x86_64|qemu-system-x86|qemu-system-x86|qemu-desktop|qemu
 base|ovmf|ovmf|edk2-ovmf|edk2-ovmf|qemu
+full|llvm:clang|clang-20|clang|clang|-
+full|llvm:ld64.lld|lld-20|lld|lld|-
+full|llvm:llvm-nm|llvm-20|llvm|llvm|-
 full|i686-w64-mingw32-g++|g++-mingw-w64-i686-posix|mingw32-gcc-c++|mingw-w64-gcc|-
 full|x86_64-w64-mingw32-g++|g++-mingw-w64-x86-64-posix|mingw64-gcc-c++|mingw-w64-gcc|-
 full|meson|meson|meson|meson|-
@@ -112,6 +116,15 @@ present() {
             local dir
             for dir in /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/lib; do
                 [ -f "$dir/${1#lib:}" ] && return
+            done
+            return 1 ;;
+        llvm:*)
+            local dir major
+            major=$(clang -dumpversion 2>/dev/null | cut -d. -f1)
+            if [ "${major:-0}" -ge 19 ] && command -v "${1#llvm:}" >/dev/null; then return; fi
+            # Debian and Ubuntu keep other versions here. toolchain_env.sh uses them.
+            for dir in /usr/lib/llvm-{30..19}/bin; do
+                [ -x "$dir/${1#llvm:}" ] && return
             done
             return 1 ;;
         ovmf)

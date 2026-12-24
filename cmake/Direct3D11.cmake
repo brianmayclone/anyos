@@ -25,9 +25,10 @@ set(_d3d11_files
   "${SYSROOT_DIR}/System/share/licenses/llvm/LICENSE.TXT")
 add_custom_command(
   OUTPUT ${_d3d11_files}
-  COMMAND bash "${_d3d11_src}/stage-d3d11.sh" "${SYSROOT_DIR}" "${CMAKE_BINARY_DIR}/wxe-d3d11"
+  COMMAND ${CMAKE_COMMAND} -E env "JOBS=${ANYOS_HEAVY_JOBS}" bash "${_d3d11_src}/stage-d3d11.sh" "${SYSROOT_DIR}" "${CMAKE_BINARY_DIR}/wxe-d3d11"
   DEPENDS "${_d3d11_src}/stage-d3d11.sh" "${_d3d11_src}/build-d3d11.sh" "${_d3d11_src}/mingw64.ini"
       "${_d3d11_src}/dxvk.patch" "${_d3d11_src}/llvm-config.sh"
+  JOB_POOL heavy
   VERBATIM
   COMMENT "Staging the Direct3D 11 provider for WXE")
 list(APPEND DLL_BINS ${_d3d11_files})

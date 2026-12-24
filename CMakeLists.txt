@@ -132,6 +132,22 @@ if(NOT NPROC OR NPROC EQUAL 0)
 endif()
 message(STATUS "Parallel sub-builds: -j${NPROC}")
 
+# The Android and macOS runtimes and Direct3D compile LLVM or Mesa with builds
+# of their own. Several at once run out of memory even with 12 GiB, so Ninja
+# starts one after the other. Each compiler may need over 1 GiB.
+set_property(GLOBAL APPEND PROPERTY JOB_POOLS heavy=1)
+cmake_host_system_information(RESULT _memory QUERY TOTAL_PHYSICAL_MEMORY)
+math(EXPR _heavy "${_memory} / 1536")
+foreach(_limit ${NPROC} 8)
+  if(_heavy GREATER _limit)
+    set(_heavy ${_limit})
+  endif()
+endforeach()
+if(_heavy LESS 1)
+  set(_heavy 1)
+endif()
+set(ANYOS_HEAVY_JOBS "${_heavy}" CACHE STRING "Parallel jobs inside the builds of LLVM and Mesa")
+
 # ============================================================
 # Module includes (order matters: each may depend on the prior)
 # ============================================================

@@ -33,6 +33,18 @@ if [ -z "${LLD_LINK:-}" ]; then
     fi
 fi
 
+# The C++ library of the macOS runtime needs Clang 19. Ubuntu 24.04 has 18 as
+# the default and newer versions beside it.
+_version="$(clang -dumpversion 2>/dev/null | cut -d. -f1)"
+if [ "${_version:-0}" -lt 19 ]; then
+    for _dir in /usr/lib/llvm-{30..19}/bin; do
+        if [ -x "$_dir/clang" ] && [ -x "$_dir/ld64.lld" ] && [ -x "$_dir/llvm-nm" ]; then
+            PATH="$_dir:$PATH"
+            break
+        fi
+    done
+fi
+
 # Debian and Ubuntu install LLVM tools with a version suffix.
 if [ -z "${LLVM_RC:-}" ] && ! command -v llvm-rc >/dev/null 2>&1; then
     for _version in {30..14}; do

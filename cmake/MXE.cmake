@@ -17,9 +17,17 @@ if(ANYOS_MXE_RUNTIME AND ANYOS_ARCH STREQUAL "x86_64")
   endif()
   # The allocator of the runtime is C.
   find_program(MXE_CLANG clang)
+  if(MXE_CLANG)
+    execute_process(COMMAND "${MXE_CLANG}" -dumpversion OUTPUT_VARIABLE MXE_CLANG_VERSION
+                    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  endif()
   if(NOT MXE_CLANG)
     set(MXE_READY OFF)
     message(STATUS "MXE: no macOS runtime, missing: clang")
+  elseif(MXE_CLANG_VERSION VERSION_LESS 19)
+    # libc++ in third_party/llvm-runtimes needs it.
+    set(MXE_READY OFF)
+    message(STATUS "MXE: no macOS runtime, missing: clang 19 or newer (found ${MXE_CLANG_VERSION})")
   elseif(NOT MXE_READY)
     message(STATUS "MXE: no macOS runtime, missing: rustup target add --toolchain stable ${MXE_TARGET}")
   endif()
@@ -41,10 +49,11 @@ if(MXE_READY)
     add_custom_command(
       OUTPUT "${MXE_A64_FILE}"
       COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
-              "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" "${MXE_A64}" --musl
+              "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" "${MXE_A64}" --musl --jobs ${ANYOS_HEAVY_JOBS}
       COMMAND ${CMAKE_COMMAND} -E touch "${MXE_A64_FILE}"
       DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py" ${MXE_A64_SOURCES}
       COMMENT "Building the ARM64 translator for macOS programs"
+      JOB_POOL heavy
       VERBATIM
     )
   endif()
@@ -56,10 +65,11 @@ if(MXE_READY)
     add_custom_command(
       OUTPUT "${MXE_MESA_FILE}"
       COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
-              "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${MXE_MESA}"
+              "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${MXE_MESA}" --jobs ${ANYOS_HEAVY_JOBS}
       COMMAND ${CMAKE_COMMAND} -E touch "${MXE_MESA_FILE}"
       DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py"
       COMMENT "Building OpenGL for macOS programs"
+      JOB_POOL heavy
       VERBATIM
     )
   endif()
@@ -130,6 +140,7 @@ if(MXE_READY)
                 "${MXE_LLVM}" "${CMAKE_BINARY_DIR}/mxe-libraries-${PROCESSOR}" "${MXE_ROOT_${PROCESSOR}}"
         DEPENDS ${MXE_LIBRARY_FILES} "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py"
         COMMENT "Building the system libraries for macOS programs (${PROCESSOR})"
+        JOB_POOL heavy
         VERBATIM
       )
       list(APPEND MXE_LIBRARIES ${MXE_PROCESSOR_LIBRARIES})

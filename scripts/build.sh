@@ -117,6 +117,7 @@ while [ $i -lt ${#argv[@]} ]; do
                 exit 1
             fi
             NINJA_JOBS=(-j "${argv[$i]}")
+            CMAKE_PASSTHROUGH+=("-DANYOS_HEAVY_JOBS=${argv[$i]}")
             ;;
         --image-size)
             i=$((i + 1))
@@ -322,6 +323,7 @@ else
 
     if [ $BUILD_RC -ne 0 ]; then
         echo "UEFI build failed!"
+        echo "If a compiler was killed or no error is shown, memory may have run out: try --jobs 2."
         exit $BUILD_RC
     fi
 

@@ -21,10 +21,11 @@ set(_nine_files
   "${SYSROOT_DIR}/System/share/licenses/mesa/license.rst")
 add_custom_command(
   OUTPUT ${_nine_files}
-  COMMAND bash "${_nine_src}/stage-nine.sh" "${SYSROOT_DIR}" "${CMAKE_BINARY_DIR}/wxe-nine32"
+  COMMAND ${CMAKE_COMMAND} -E env "JOBS=${ANYOS_HEAVY_JOBS}" bash "${_nine_src}/stage-nine.sh" "${SYSROOT_DIR}" "${CMAKE_BINARY_DIR}/wxe-nine32"
   DEPENDS "${_nine_src}/stage-nine.sh" "${_nine_src}/build-nine.sh" "${_nine_src}/mingw32.ini"
       "${_nine_src}/virpipe.patch" "${_nine_src}/nine.patch" "${_nine_src}/wxe_d3d9.c"
       "${_nine_src}/wxe_present.h" "${_nine_src}/wxe_pipe.h"
+  JOB_POOL heavy
   VERBATIM
   COMMENT "Staging the Direct3D 9 provider for WXE")
 list(APPEND DLL_BINS ${_nine_files})
