@@ -3204,7 +3204,7 @@ pub(super) fn shown_text<'a>(text: &'a str, style: &ComputedStyle) -> alloc::bor
     }
 }
 
-pub(super) fn apply_text_transform(text: &str, transform: TextTransform) -> String {
+pub(crate) fn apply_text_transform(text: &str, transform: TextTransform) -> String {
     match transform {
         TextTransform::None => String::from(text),
         TextTransform::Uppercase => {

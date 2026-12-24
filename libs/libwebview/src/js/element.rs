@@ -801,7 +801,10 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
 
     // Properties.
     obj.set(String::from("nodeType"), JsValue::Number(node_type));
-    obj.set(String::from("tagName"), JsValue::String(tag_name.clone().into()));
+    let svg_name = crate::inline_svg::element_name(&tag_name).filter(|_| node_type == 1.0);
+    // Only elements of HTML documents report capitals (DOM, 4.9).
+    let shown = svg_name.map_or_else(|| tag_name.clone(), String::from);
+    obj.set(String::from("tagName"), JsValue::String(shown.clone().into()));
     let shared_methods = matches!(node_type as u32, 1 | 3 | 8) && obj.prototype.is_some();
     if node_type == 1.0 {
         if !shared_methods {
@@ -812,7 +815,7 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
     // nodeName: W3C DOM §4.4 — Element→tagName, Text→"#text", Comment→"#comment",
     // Document→"#document", DocumentFragment→"#document-fragment".
     let node_name = match node_type as u32 {
-        1 => tag_name.clone(),                    // Element
+        1 => shown,                               // Element
         3 => String::from("#text"),               // Text
         8 => String::from("#comment"),            // Comment
         9 => String::from("#document"),           // Document
@@ -820,7 +823,6 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
         _ => tag_name.clone(),
     };
     obj.set(String::from("nodeName"), JsValue::String(node_name.into()));
-    let svg_name = crate::inline_svg::element_name(&tag_name).filter(|_| node_type == 1.0);
     obj.set(
         String::from("localName"),
         match svg_name {
@@ -1380,6 +1382,13 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
     if name == "noModule" {
         return el_has_attribute(vm, &[JsValue::String("nomodule".into())]);
     }
+    if name == "innerText" && vm.current_this.get_property("nodeType").to_number() == 1.0 {
+        let text = match inner_text::rendered(vm) {
+            Some(text) => text,
+            None => live_descendant_text(vm, &vm.current_this.clone()),
+        };
+        return JsValue::String(text.into());
+    }
     let is_script_text = name == "text" && read_tag_name(vm, this_node_id(vm)).eq_ignore_ascii_case("script");
     if is_script_text
         || name == "textContent" && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11)
@@ -1543,7 +1552,9 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: String) -> 
         }
         return JsValue::Undefined;
     }
-    if name == "textContent" && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11) {
+    if matches!(name.as_str(), "textContent" | "innerText")
+        && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11)
+    {
         // Use the very same Text wrapper for immediate script access and for
         // commit. A string-only mutation would create an unrelated DOM node.
         let parent = vm.current_this.clone();
@@ -1552,7 +1563,9 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: String) -> 
             _ => value.to_js_string(),
         };
         let mut children = Vec::new();
-        if !text.is_empty() {
+        if name == "innerText" {
+            children = inner_text::nodes(vm, &text);
+        } else if !text.is_empty() {
             children.push(super::document::doc_create_text_node(vm, &[JsValue::String(text.into())]));
         }
         if parent.get_property("__nodeId").is_undefined() {
@@ -2036,6 +2049,7 @@ pub(super) mod markup;
 mod live_tests;
 mod position;
 mod frame_dom;
+mod inner_text;
 pub(super) mod live_frame;
 pub(super) mod parsed;
 

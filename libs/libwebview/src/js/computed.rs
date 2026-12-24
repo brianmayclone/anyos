@@ -386,6 +386,11 @@ impl QueryStyle {
         self.holds_absolute
     }
 
+    /// What decides how the text of an element reads.
+    pub(super) fn text_rules(&self) -> (Visibility, WhiteSpace, TextTransform) {
+        (self.visibility, self.white_space, self.transform)
+    }
+
     pub(super) fn position(&self) -> Position {
         self.position
     }

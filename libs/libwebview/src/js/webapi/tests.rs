@@ -369,3 +369,15 @@ fn streams_pipe_transform_and_feed_responses() {
         assert!(out.lines().any(|l| l.ends_with(line)), "{line}: {out}");
     }
 }
+
+#[test]
+fn drawings_keep_the_spelling_of_their_names() {
+    let mut page = crate::WebView::new_headless(300, 200);
+    page.set_html_no_js("<div id=d><svg id=s><linearGradient id=g></linearGradient></svg></div>");
+    page.execute_js(&[r#"
+        const name = id => document.getElementById(id).tagName + document.getElementById(id).nodeName;
+        console.log(name('d'), name('s'), name('g'), document.createElementNS('http://www.w3.org/2000/svg', 'clipPath').tagName);
+        console.log(document.querySelector('svg') instanceof SVGSVGElement, document.createElement('p').tagName);
+    "#.into()]);
+    assert_eq!(page.js_console(), ["DIVDIV svgsvg linearGradientlinearGradient clipPath", "true P"]);
+}
