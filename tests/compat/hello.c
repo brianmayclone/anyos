@@ -195,7 +195,7 @@ void mainCRTStartup(void) {
       LoadLibraryExA("kernel32.dll", 0, 8) || GetLastError() != 87 ||
       LoadLibraryExA("C:\\Windows\\System32\\..\\kernel32.dll", 0, 8) || GetLastError() != 87 ||
       LoadLibraryExA("C:\\Windows\\System32\\kernel32.dll", 0, 0x808) || GetLastError() != 87 ||
-      LoadLibraryExA("plugin.dll", 0, 2) || GetLastError() != 87 ||
+      LoadLibraryExA("missing-data.dll", 0, 2) || GetLastError() != 2 ||
       LoadLibraryExA("plugin.dll", 0, 0x800))
     ExitProcess(30);
   // DbgHelp queries its own image via downlevel API-set imports.

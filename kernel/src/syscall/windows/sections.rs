@@ -313,10 +313,11 @@ fn file_section(
     if kind != crate::fs::file::FileType::Regular {
         return Err(87);
     }
+    let filled = len;
     if limit > len {
         // A writable section extends the file with zeros. Other sections
         // cannot be larger than the file: ERROR_NOT_ENOUGH_MEMORY.
-        if !writable || limit > vfs::shm::MAX_SHM_BYTES {
+        if !writable || !vfs::shm::large_fits(limit) {
             return Err(8);
         }
         vfs::ftruncate_to(id, limit).map_err(files::file_error)?;
@@ -331,11 +332,7 @@ fn file_section(
         return Ok((Backing::Image(Image::new(pin, len)?), None));
     }
     let size = if limit == 0 { len } else { limit };
-    let data = if writable {
-        vfs::shm::Object::load(id, size)
-    } else {
-        vfs::shm::Object::load_read_only(id, size)
-    }.map_err(|_| 8u32)?;
+    let data = vfs::shm::Object::load_section(id, size, filled).map_err(|_| 8u32)?;
     Ok((Backing::Fixed(data), writable.then_some(pin)))
 }
 
@@ -380,9 +377,9 @@ fn fixed(pd: u64, page: u64) -> Option<(u64, u64, u32, u32, bool)> {
     Some((v.base, v.base + v.size, v.mode.protection(), kind, v.changed))
 }
 
-/// The exact range of an image view that begins at `base`.
-pub(super) fn image_view(pd: u64, base: u64) -> Option<u64> {
-    fixed(pd, base).filter(|v| v.0 == base && v.3 == SEC_IMAGE).map(|v| v.1)
+/// End of the view that begins at `base`, and whether it maps an image.
+pub(super) fn view_end(pd: u64, base: u64) -> Option<(u64, bool)> {
+    fixed(pd, base).filter(|v| v.0 == base).map(|v| (v.1, v.3 == SEC_IMAGE))
 }
 
 /// Base, end of the run of equal pages, first and current protection, type.
@@ -623,25 +620,36 @@ impl View {
             return None;
         };
         let id = *id;
-        let mut buf = alloc::vec![0u8; PAGE_SIZE as usize];
+        // Neighbouring dirty pages go to the disk together.
+        const BATCH: usize = 256 << 10;
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(BATCH.min((end - start) as usize + 2 * PAGE_SIZE as usize)).ok()?;
+        let mut first = 0;
+        let mut store = |buf: &mut Vec<u8>, first: u64| {
+            let done = buf.is_empty() || vfs::write_mapped(id, first, buf).ok() == Some(buf.len());
+            buf.clear();
+            done.then_some(())
+        };
         for off in (start & !(PAGE_SIZE - 1)..end).step_by(PAGE_SIZE as usize) {
             if !virtual_mem::pte_is_dirty(VirtAddr::new(self.base + off))? {
+                store(&mut buf, first)?;
                 continue;
             }
             let n = (self.bytes - off).min(PAGE_SIZE) as usize;
             let pos = self.offset + off;
             let frame = data.frames()[(pos / PAGE_SIZE) as usize];
             let src = crate::memory::physmap::phys_to_virt(frame)?;
+            if buf.is_empty() {
+                first = pos;
+            }
             // SAFETY: the Arc pins this frame throughout the copy. Disk I/O
             // gets a kernel-owned snapshot, never a borrowed user slice.
-            unsafe {
-                core::ptr::copy_nonoverlapping(src, buf.as_mut_ptr(), n);
-            }
-            if vfs::write_mapped(id, pos, &buf[..n]).ok()? != n {
-                return None;
+            buf.extend_from_slice(unsafe { core::slice::from_raw_parts(src, n) });
+            if buf.len() + PAGE_SIZE as usize > buf.capacity().min(BATCH) {
+                store(&mut buf, first)?;
             }
         }
-        Some(())
+        store(&mut buf, first)
     }
 }
 

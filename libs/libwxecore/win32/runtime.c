@@ -1180,12 +1180,12 @@ again:
 
 // Read-only PE section views never participate in loader registration,
 // import resolution, executable mapping, TLS or DllMain callbacks.
-u32 wxe_open_datafile(const void *, int);
+u32 wxe_open_datafile(const void *, int, u32);
 int wxe_close_datafile(u32);
 
 // Resolve leaf names only against the executable directory. Never use
 // the mutable working directory or search PATH for application plug-ins.
-static u32 map_sibling(const void *raw, int wide, int datafile) {
+static u32 map_sibling(const void *raw, int wide, u32 datafile) {
     u16 path[512];
     const u32 cap = sizeof path / sizeof *path;
     u16 name[128];
@@ -1195,7 +1195,7 @@ static u32 map_sibling(const void *raw, int wide, int datafile) {
         // A side-by-side manifest binds the name before any directory.
         if (!name[i]) {
             if (i && wxe_call(0x31e, U(name), U(path), cap, 0))
-                return datafile ? wxe_open_datafile(path, 1) : map_plugin(path, 1);
+                return datafile ? wxe_open_datafile(path, 1, datafile) : map_plugin(path, 1);
             break;
         }
     }
@@ -1217,7 +1217,7 @@ static u32 map_sibling(const void *raw, int wide, int datafile) {
                 path[pos++] = 'l';
             }
             path[pos] = 0;
-            return datafile ? wxe_open_datafile(path, 1) : map_plugin(path, 1);
+            return datafile ? wxe_open_datafile(path, 1, datafile) : map_plugin(path, 1);
         }
         if (ch == '/' || ch == '\\' || ch == ':' || (!wide && ch > 127)) return 0;
         if (ch == '.') dot = 1;
@@ -1229,8 +1229,9 @@ static u32 map_sibling(const void *raw, int wide, int datafile) {
 static u32 load(const void *s, int wide, u32 file, u32 flags) {
     // LOAD_WITH_ALTERED_SEARCH_PATH is mutually exclusive with SEARCH_*.
     // The PE32 mapper receives an explicit path after directory selection.
-    int datafile = (flags & 2) != 0;
-    flags &= ~2u;
+    // AS_DATAFILE, AS_IMAGE_RESOURCE and AS_DATAFILE_EXCLUSIVE
+    u32 datafile = flags & 0x62;
+    flags &= ~0x62u;
     if (!s || file || (flags != 8 && (flags & ~0x1f00u))) {
         SetLastError(87);
         return 0;
@@ -1239,7 +1240,6 @@ static u32 load(const void *s, int wide, u32 file, u32 flags) {
     if (search & 0x1000)
         search |= 0xe00;
     EnterCriticalSection(&loader_lock);
-    u32 loaded = lookup(s, wide, search, image_policy & 4);
     // Search directories constrain bare names and dependencies. A fully
     // qualified drive path names the requested image directly. The PE32
     // mapper resolves its imports only against the built-in system APIs.
@@ -1247,11 +1247,26 @@ static u32 load(const void *s, int wide, u32 file, u32 flags) {
     const char *a = s;
     int absolute = wide ? ((w[0] | 32) == 'c' && w[1] == ':' && (w[2] == '\\' || w[2] == '/'))
                         : ((a[0] | 32) == 'c' && a[1] == ':' && (a[2] == '\\' || a[2] == '/'));
-    if (!loaded && absolute)
-        loaded = datafile ? wxe_open_datafile(s, wide) : map_plugin(s, wide);
+    u32 loaded = 0;
+    // A file that is only read can be on any drive and beside anything.
+    for (u32 i = 0; datafile && !absolute && i < 1024; ++i) {
+        const u32 ch = wide ? w[i] : (u8)a[i];
+        if (!ch) break;
+        absolute = ch == ':' || ch == '/' || ch == '\\';
+    }
+    // Its path names this very file, even if one of that name is loaded.
+    if (datafile && absolute)
+        loaded = wxe_open_datafile(s, wide, datafile);
+    const u32 failure = GetLastError();
+    if (!loaded)
+        loaded = lookup(s, wide, search, image_policy & 4);
+    if (!loaded && absolute && !datafile)
+        loaded = map_plugin(s, wide);
     else if (!loaded && (search & 0x200))
         loaded = map_sibling(s, wide, datafile);
     LeaveCriticalSection(&loader_lock);
+    if (!loaded && datafile && absolute)
+        SetLastError(failure);
     if (!loaded && (datafile || GetLastError() == 1114))
         return 0;
     if (!loaded) {
@@ -1282,7 +1297,7 @@ u32 WIN(LoadLibraryExA, 12) LoadLibraryExA(const char *s, u32 file, u32 flags) {
 u32 WIN(LoadLibraryW, 4) LoadLibraryW(const u16 *s) { return load(s, 1, 0, 0); }
 u32 WIN(LoadLibraryA, 4) LoadLibraryA(const char *s) { return load(s, 0, 0, 0); }
 int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
-    if ((base & 3) == 1) {
+    if (base & 3) {
         EnterCriticalSection(&loader_lock);
         int result = wxe_close_datafile(base);
         LeaveCriticalSection(&loader_lock);

@@ -14,11 +14,24 @@ const MAX_UNLINKED_COPY: u64 = 16 << 20;
 const MAX_SPARSE_BYTES: u64 = 1 << 40;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
-// Read-only file snapshots may exceed the writable SHM object limit.
-// Bound the aggregate physical frames occupied by these larger snapshots,
-// including concurrent loads and views that outlive the original handle.
-const LARGE_SNAPSHOT_PAGES: usize = (512 << 20) / PAGE;
+// The sections of files may exceed the SHM object limit. Bound the aggregate
+// physical frames occupied by these larger objects, including concurrent loads
+// and views that outlive the original handle.
 static LARGE_PAGES: AtomicUsize = AtomicUsize::new(0);
+
+/// How many frames all large objects together may occupy: half of the memory,
+/// and at least 512 MiB.
+fn large_limit() -> usize {
+    (physical::total_frames() / 2).max((512 << 20) / PAGE)
+}
+
+/// Whether there is room for one more large object of this size.
+pub(crate) fn large_fits(size: u64) -> bool {
+    let count = size.div_ceil(PAGE as u64);
+    size <= MAX_SHM_BYTES
+        || (count <= (physical::free_frame_count() / 2) as u64
+            && count + LARGE_PAGES.load(Ordering::Acquire) as u64 <= large_limit() as u64)
+}
 
 pub(crate) struct Object {
     // Bytes past the last frame read as zero, see extend.
@@ -50,6 +63,37 @@ impl Object {
         let mut object = Self::empty();
         object.resize(size)?;
         Ok(object)
+    }
+
+    /// Like zeroed, for content that is read-only once it is filled. Above
+    /// MAX_SHM_BYTES it counts towards the limit of large snapshots.
+    pub(crate) fn zeroed_snapshot(size: u64) -> Result<Self, FsError> {
+        if size <= MAX_SHM_BYTES { return Self::zeroed(size); }
+        if !large_fits(size) { return Err(FsError::NoSpace); }
+        let count = (size as usize).div_ceil(PAGE);
+        let mut object = Self::empty();
+        object.charge(count)?;
+        object.frames.try_reserve_exact(count).map_err(|_| FsError::NoSpace)?;
+        for _ in 0..count {
+            let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any).ok_or(FsError::NoSpace)?;
+            object.frames.push(frame);
+            let ptr = physmap::phys_to_virt(frame).ok_or(FsError::IoError)?;
+            // SAFETY: this frame is private to the object until published.
+            unsafe { core::ptr::write_bytes(ptr, 0, PAGE); }
+        }
+        object.size = size;
+        Ok(object)
+    }
+
+    fn charge(&mut self, count: usize) -> Result<(), FsError> {
+        if count > physical::free_frame_count() / 2 {
+            return Err(FsError::NoSpace);
+        }
+        LARGE_PAGES.fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+            used.checked_add(count).filter(|&n| n <= large_limit())
+        }).map_err(|_| FsError::NoSpace)?;
+        self.charged_pages = count;
+        Ok(())
     }
 
     /// Keep a stable slice of a named file alive while MAP_FIXED removes
@@ -192,13 +236,14 @@ impl Object {
         if size > MAX_SHM_BYTES {
             return Err(FsError::NoSpace);
         }
-        Self::load_read_only(slot, size)
+        Self::load_section(slot, size, size)
     }
 
-    /// The caller must pin a readable regular file and forbid writable views
-    /// above MAX_SHM_BYTES. This does not change anonymous or LXE SHM limits.
-    pub(crate) fn load_read_only(slot: u32, size: u64) -> Result<Self, FsError> {
-        if size > (LARGE_SNAPSHOT_PAGES * PAGE) as u64 {
+    /// For sections of files, which can be larger. The caller must pin a
+    /// readable regular file. From `filled` on it is known to hold only zeros.
+    /// This does not change anonymous or LXE SHM limits.
+    pub(crate) fn load_section(slot: u32, size: u64, filled: u64) -> Result<Self, FsError> {
+        if !large_fits(size) {
             return Err(FsError::NoSpace);
         }
         let count = (size as usize).div_ceil(PAGE);
@@ -207,21 +252,17 @@ impl Object {
         LIVE.fetch_add(1, Ordering::Release);
         let mut object = Self { frames, size, charged_pages: 0 };
         if size > MAX_SHM_BYTES {
-            if count > physical::free_frame_count() / 2 {
-                return Err(FsError::NoSpace);
-            }
-            LARGE_PAGES.fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                used.checked_add(count).filter(|&n| n <= LARGE_SNAPSHOT_PAGES)
-            }).map_err(|_| FsError::NoSpace)?;
-            object.charged_pages = count;
+            object.charge(count)?;
         }
         let mut chunk = alloc::vec![0u8; (size as usize).min(128 << 10)];
         let mut offset = 0;
         while offset < size as usize {
             let n = chunk.len().min(size as usize - offset);
+            let known = (filled.saturating_sub(offset as u64)).min(n as u64) as usize;
+            chunk[known..n].fill(0);
             let mut used = 0;
-            while used < n {
-                let read = read_at(slot, (offset + used) as u64, &mut chunk[used..n])?;
+            while used < known {
+                let read = read_at(slot, (offset + used) as u64, &mut chunk[used..known])?;
                 if read == 0 { return Err(FsError::IoError); }
                 used += read;
             }

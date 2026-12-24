@@ -227,11 +227,36 @@ static __declspec(noinline) uintptr_t approved_load(const u16 *name, uintptr_t f
     return WxeLoadLibraryW(full, file, flags | (uint64_t)(chosen | APPROVED) << 32);
 }
 
+// Files that are only read, resource.c. Of a bare name, a loaded module comes
+// first, then the usual search for a file.
+enum { AS_DATA = 0x62 };
+uintptr_t wxe_open_datafile(const void *, int, u32);
+int wxe_close_datafile(uintptr_t);
+DISPATCH_IMPORT uintptr_t GetModuleHandleW(const u16 *);
+u32 __stdcall SearchPathW(const u16 *, const u16 *, const u16 *, u32, u16 *, u16 **);
+static __declspec(noinline) uintptr_t data_load(const u16 *name, u32 flags) {
+    u16 full[1024];
+    int bare = 1;
+    for (u32 i = 0; name[i]; ++i) bare &= name[i] != ':' && name[i] != '/' && name[i] != '\\';
+    if (bare && GetModuleHandleW(name)) return WxeLoadLibraryW(name, 0, 0);
+    const u32 n = SearchPathW(NULL, name, L".dll", 1024, full, NULL);
+    if (n && n < 1024) return wxe_open_datafile(full, 1, flags);
+    SetLastError(n ? 206 : 2);
+    return 0;
+}
+
 static uintptr_t library_operation(unsigned op, const void *name, uintptr_t file, u32 flags) {
     uintptr_t cookie;
     if (LdrLockLoaderLock(0, NULL, &cookie)) {
         SetLastError(8);
         return 0;
+    }
+    if (op == 2 ? file & 3 : op == 1 && name && (flags & AS_DATA)) {
+        uintptr_t done = op == 2 ? (uintptr_t)wxe_close_datafile(file) : data_load(name, flags);
+        u32 code = GetLastError();
+        LdrUnlockLoaderLock(0, cookie);
+        SetLastError(code);
+        return done;
     }
     // Own search flags replace the default of the process.
     u32 chosen = flags & SEARCH_ALL ? 0 : default_directories;

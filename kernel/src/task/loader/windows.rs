@@ -2191,10 +2191,7 @@ pub(crate) fn inspection_image_size(id: u32, file_len: u64) -> Result<u64, u32> 
 pub(crate) fn inspection_image(id: u32, file_len: u64) -> Result<crate::fs::vfs::shm::Object, u32> {
     use crate::fs::vfs;
     let image = inspect_image(id, file_len)?;
-    if image.size > vfs::shm::MAX_SHM_BYTES {
-        return Err(8);
-    }
-    let mut data = vfs::shm::Object::zeroed(image.size).map_err(|_| 8u32)?;
+    let mut data = vfs::shm::Object::zeroed_snapshot(image.size).map_err(|_| 8u32)?;
     data.initialize_at(0, &image.prefix[..image.headers]).map_err(|_| 8u32)?;
     let mut scratch = Vec::new();
     scratch.try_reserve_exact(64 << 10).map_err(|_| 8u32)?;

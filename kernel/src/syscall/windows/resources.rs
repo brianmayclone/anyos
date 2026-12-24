@@ -107,14 +107,14 @@ fn resource(
     } else {
         base
     };
-    // PE32 datafile handles tag the low bit of a read-only image view.
-    // Accept only the exact base of a mapped image in this process.
-    let (base, limit) = if base & 3 == 1 && base <= u32::MAX as u64 {
-        let start = base & !1;
-        let end = sections::image_view(super::current_process_pd()?, start)?;
-        (start, end.checked_sub(start)?)
+    // Handles of LOAD_LIBRARY_AS_DATAFILE and AS_IMAGE_RESOURCE are tagged in
+    // the low bits. Accept only the exact base of a view in this process.
+    let (base, limit, flat) = if base & 3 != 0 {
+        let start = base & !3;
+        let (end, image) = sections::view_end(super::current_process_pd()?, start)?;
+        (start, end.checked_sub(start)?, !image)
     } else {
-        (base, u64::MAX)
+        (base, u64::MAX, false)
     };
     if read_user_u16(base)? != 0x5a4d {
         return None;
@@ -140,10 +140,30 @@ fn resource(
     let image_size = read_user_u32(opt + 56)? as u64;
     let rva = read_user_u32(opt + directories + 16)? as u64;
     let size = read_user_u32(opt + directories + 20)? as u64;
-    if image_size > limit || rva == 0 || rva + size > image_size {
+    if (!flat && image_size > limit) || rva == 0 || rva + size > image_size {
         return None;
     }
-    let root = base + rva;
+    // Where the bytes of an RVA are. A view of the file as it is on disk has
+    // them at the place that the section headers tell.
+    let table = pe + 24 + u64::from(read_user_u16(pe + 20)?);
+    let count = u64::from(read_user_u16(pe + 6)?).min(96);
+    let place = |rva: u64, len: u64| -> Option<u64> {
+        if !flat {
+            return (rva + len <= image_size).then_some(base + rva);
+        }
+        (0..count).find_map(|i| {
+            let header = table + 40 * i;
+            if header + 40 > base + limit {
+                return None;
+            }
+            let start = u64::from(read_user_u32(header + 12)?);
+            let bytes = u64::from(read_user_u32(header + 16)?);
+            let raw = u64::from(read_user_u32(header + 20)?);
+            let inside = rva >= start && rva + len <= start + bytes && raw + bytes <= limit;
+            inside.then(|| base + raw + rva - start)
+        })
+    };
+    let root = place(rva, size)?;
     let mut off = 0;
     let named_kind = if kind > 65535 {
         Some(read_user_utf16_z(kind, 256)?)
@@ -180,10 +200,7 @@ fn resource(
     }
     let addr = read_user_u32(root + leaf)? as u64;
     let len = read_user_u32(root + leaf + 4)? as u64;
-    if addr + len > image_size {
-        return None;
-    }
-    Some((base + addr, len))
+    Some((place(addr, len)?, len))
 }
 
 /// Expose a bounded view of a resource in the calling process's mapped
