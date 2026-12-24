@@ -8,7 +8,7 @@
 use crate::control::{
     prepare_render, Control, ControlBase, ControlKind, EventResponse, TextControlBase,
 };
-use crate::control::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
+use crate::control::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_UP};
 
 pub struct DropDown {
     pub(crate) text_base: TextControlBase,
@@ -199,7 +199,7 @@ impl Control for DropDown {
                     EventResponse::CONSUMED
                 }
             }
-            KEY_ENTER => {
+            KEY_ENTER | KEY_SPACE => {
                 // Open the popup
                 self.open = true;
                 self.text_base.base.mark_dirty();

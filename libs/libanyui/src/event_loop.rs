@@ -377,6 +377,14 @@ pub fn run_once() -> u32 {
                             let keycode = ev[2];
                             if keycode == control::KEY_ESCAPE {
                                 dismiss_popup(st);
+                            } else if keycode == control::KEY_TAB {
+                                // The list closes and the focus moves on from its control.
+                                let window = st.popup.as_ref().and_then(|p| st.windows.get(p.owner_win_idx)).copied();
+                                dismiss_popup(st);
+                                if let Some(window) = window {
+                                    let reverse = (ev[4] | st.tracked_modifiers) & control::MOD_SHIFT != 0;
+                                    cycle_focus(st, window, &mut pending_cbs, reverse);
+                                }
                             } else {
                                 let menu_id = st.popup.as_ref().map(|p| p.menu_id);
                                 let owner_ac = st.popup.as_ref().and_then(|p| p.owner_autocomplete);
@@ -1040,26 +1048,7 @@ pub fn run_once() -> u32 {
                                             crate::controls::toolbar::open(st, target_id);
                                         }
 
-                                        // ── DropDown popup ────────────────────────────────
-                                        // If the clicked control is a DropDown with open==true,
-                                        // create a popup compositor window with a ContextMenu.
-                                        if st.controls[idx2].kind() == ControlKind::DropDown {
-                                            let raw: *mut dyn Control = &mut *st.controls[idx2];
-                                            let dd = unsafe {
-                                                &mut *(raw
-                                                    as *mut crate::controls::dropdown::DropDown)
-                                            };
-                                            if dd.open {
-                                                dd.open = false; // clear immediately; popup takes over
-
-                                                let items = dd.text_base.text.clone();
-                                                // Open on the current choice; arrow keys start there.
-                                                let selected = Some(dd.text_base.base.state);
-                                                dismiss_popup(st);
-                                                let owner = popup::Owner::DropDown(target_id);
-                                                popup::open_list(st, wi, target_id, &items, selected, owner);
-                                            }
-                                        }
+                                        open_dropdown(st, wi, target_id);
 
                                         if st.controls[idx2].kind() == ControlKind::ComboBox {
                                             let (should_open, items_text, cb_w, cb_h, cb_abs) =
@@ -1334,6 +1323,10 @@ pub fn run_once() -> u32 {
                                 }
                             }
                         }
+                    }
+
+                    if let Some(focus_id) = focused {
+                        open_dropdown(st, wi, focus_id);
                     }
 
                     // ── ComboBox popup ─────────────────────────────────
@@ -3311,6 +3304,25 @@ fn forward_popup_key(
     if resp.fire_click {
         accept_popup(st, i, true, pending);
     }
+}
+
+/// Shows the list of a drop-down that a click or a key has opened.
+fn open_dropdown(st: &mut crate::AnyuiState, window: usize, id: ControlId) {
+    let Some(i) = control::find_idx(&st.controls, id) else { return };
+    let Some(list) = control::cast_mut::<crate::controls::dropdown::DropDown>(
+        &mut st.controls[i], ControlKind::DropDown,
+    ) else {
+        return;
+    };
+    // The popup takes over at once.
+    if !core::mem::take(&mut list.open) {
+        return;
+    }
+    let items = list.text_base.text.clone();
+    // Open on the current choice; arrow keys start there.
+    let selected = Some(list.text_base.base.state);
+    dismiss_popup(st);
+    popup::open_list(st, window, id, &items, selected, popup::Owner::DropDown(id));
 }
 
 /// Dismiss the active context menu popup window.

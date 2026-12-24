@@ -1747,9 +1747,10 @@ impl Desktop {
         if down {
             // 0x20 is the key D.
             let focus_dock = if (key_code == KEY_TAB || ctrl && key_code == 0x20) && !alt {
-                // Only if no normal app window is focused
+                // Only if neither a normal app window nor its menu or list is focused
                 match self.focused_window {
                     None => true,
+                    Some(_) if self.popup_parent.is_some() => false,
                     Some(fid) => self
                         .windows
                         .iter()

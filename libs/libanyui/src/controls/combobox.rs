@@ -1,7 +1,7 @@
 use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextControlBase};
 use crate::control::{
     KEY_BACKSPACE, KEY_DELETE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_LEFT,
-    KEY_RIGHT, KEY_TAB, KEY_UP, MOD_CTRL, MOD_SHIFT,
+    KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_UP, MOD_CTRL, MOD_SHIFT,
 };
 use alloc::string::ToString;
 use alloc::vec::Vec;
@@ -332,7 +332,7 @@ impl Control for ComboBox {
             return match keycode {
                 KEY_DOWN => self.move_selection_by(1),
                 KEY_UP => self.move_selection_by(-1),
-                KEY_ENTER | KEY_TAB => {
+                KEY_ENTER | KEY_SPACE => {
                     self.open = true;
                     self.request_popup = true;
                     self.text_base.base.mark_dirty();
@@ -479,7 +479,13 @@ impl Control for ComboBox {
                 self.request_popup = true;
                 EventResponse::CONSUMED
             }
-            KEY_ENTER | KEY_TAB => {
+            // Takes the marked entry of an open list, and the focus moves on.
+            KEY_TAB => {
+                self.popup_accept = self.open;
+                self.request_popup = false;
+                EventResponse::IGNORED
+            }
+            KEY_ENTER => {
                 self.popup_accept = true;
                 self.open = true;
                 self.request_popup = true;
