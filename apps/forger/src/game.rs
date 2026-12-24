@@ -137,7 +137,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     s.world.stream(
         player::floor(px),
         player::floor(pz),
-        view_chunks.min(4),
+        view_chunks.min(s.renderer.max_chunk_radius()),
         |x, z| {
             s.renderer.remove_chunk(x, z);
         },
