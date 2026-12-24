@@ -158,3 +158,4 @@ CFStringRef CGFontCopyGlyphNameForGlyph(CGFontRef f, CGGlyph g) {
   uint32_t at = p + 34 + 2 * u16(f, p + 32), end = p + size; for (k -= 258; k && at < end; k--) at += u8(f, at) + 1; if (at >= end || at + 1 + u8(f, at) > f->size) return NULL; return CFStringCreateWithBytes(NULL, f->p + at + 1, (CFIndex)u8(f, at), kCFStringEncodingMacRoman, false);
 }
 CGGlyph CGFontGetGlyphWithGlyphName(CGFontRef f, CFStringRef n) { if (!f || !n) return 0; for (int g = 1; g < f->glyphs; g++) { CFStringRef s = CGFontCopyGlyphNameForGlyph(f, (CGGlyph)g); bool same = s && CFEqual(s, n); if (s) CFRelease(s); if (same) return (CGGlyph)g; } return 0; }
+CGFontRef CGFontCreateWithPlatformFont(void *p) { return NULL; }

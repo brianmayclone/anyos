@@ -83,3 +83,5 @@ OSStatus UCCompareTextDefault(UInt32 options, const UniChar *a, unsigned long n,
   CFStringRef x = CFStringCreateWithCharacters(NULL, a, (CFIndex)n), y = CFStringCreateWithCharacters(NULL, b, (CFIndex)m); CFStringCompareFlags f = kCFCompareLocalized | kCFCompareNonliteral; if (options & 1) f |= kCFCompareCaseInsensitive; if (options & 2) f |= kCFCompareDiacriticInsensitive; if (options & (1 << 16 | 1 << 17)) f |= kCFCompareNumerically;
   CFComparisonResult r = CFStringCompare(x, y, f); CFRelease(x); CFRelease(y); if (same) *same = r == 0; if (order) *order = (SInt32)r; return 0;
 }
+OSStatus LSOpenCFURLRef(CFURLRef u, CFURLRef *out) { LaunchSpec s = {.items = u ? (CFArrayRef)[NSArray arrayWithObject:(id)u] : NULL}; return u ? LSOpenFromURLSpec(&s, out) : -50; }
+NAME(kMDItemAuthors, "kMDItemAuthors") NAME(kMDItemDescription, "kMDItemDescription") NAME(kMDItemKeywords, "kMDItemKeywords") NAME(kMDItemKind, "kMDItemKind") NAME(kMDItemTitle, "kMDItemTitle")

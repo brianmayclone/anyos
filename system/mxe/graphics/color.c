@@ -140,3 +140,4 @@ CGShadingRef CGShadingCreateRadial(CGColorSpaceRef s, CGPoint a, CGFloat ra, CGP
   return h;
 }
 CGShadingRef CGShadingCreateAxial(CGColorSpaceRef s, CGPoint a, CGPoint b, CGFunctionRef f, bool before, bool after) { CGShadingRef h = CGShadingCreateRadial(s, a, 0, b, 0, f, before, after); if (h) h->radial = false; return h; }
+CGColorSpaceRef CGColorSpaceCreateICCBased(size_t n, const CGFloat *range, CGDataProviderRef p, CGColorSpaceRef other) { if (other) return CGColorSpaceRetain(other); return n == 1 ? CGColorSpaceCreateDeviceGray() : n == 4 ? CGColorSpaceCreateDeviceCMYK() : n == 3 ? CGColorSpaceCreateDeviceRGB() : NULL; }

@@ -113,7 +113,7 @@ if(MXE_READY)
     file(GLOB_RECURSE MXE_LIBRARY_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/include/*.h"
          "${CMAKE_SOURCE_DIR}/system/mxe/objc/*" "${CMAKE_SOURCE_DIR}/system/mxe/system/*"
          "${CMAKE_SOURCE_DIR}/system/mxe/dispatch/*" "${CMAKE_SOURCE_DIR}/system/mxe/foundation/*" "${CMAKE_SOURCE_DIR}/system/mxe/graphics/*" "${CMAKE_SOURCE_DIR}/system/mxe/imageio/*" "${CMAKE_SOURCE_DIR}/system/mxe/quartz/*" "${CMAKE_SOURCE_DIR}/system/mxe/text/*" "${CMAKE_SOURCE_DIR}/system/mxe/appkit/*" "${CMAKE_SOURCE_DIR}/system/mxe/small/*" "${CMAKE_SOURCE_DIR}/system/mxe/opengl/*"
-         "${CMAKE_SOURCE_DIR}/system/mxe/curl/*" "${CMAKE_SOURCE_DIR}/third_party/curl/*" "${CMAKE_SOURCE_DIR}/third_party/zlib/*" "${CMAKE_SOURCE_DIR}/third_party/bearssl/src/*" "${CMAKE_SOURCE_DIR}/third_party/bearssl/inc/*"
+         "${CMAKE_SOURCE_DIR}/system/mxe/curl/*" "${CMAKE_SOURCE_DIR}/system/mxe/xml/*" "${CMAKE_SOURCE_DIR}/system/mxe/ffi/*" "${CMAKE_SOURCE_DIR}/third_party/libxml2/*" "${CMAKE_SOURCE_DIR}/third_party/libxslt/*" "${CMAKE_SOURCE_DIR}/third_party/libffi/*" "${CMAKE_SOURCE_DIR}/third_party/sqlite/*" "${CMAKE_SOURCE_DIR}/third_party/curl/*" "${CMAKE_SOURCE_DIR}/third_party/zlib/*" "${CMAKE_SOURCE_DIR}/third_party/bearssl/src/*" "${CMAKE_SOURCE_DIR}/third_party/bearssl/inc/*"
          "${CMAKE_SOURCE_DIR}/third_party/icu/*" "${CMAKE_SOURCE_DIR}/third_party/corefoundation/*"
          "${MXE_LLVM}/*.cpp" "${MXE_LLVM}/*.c" "${MXE_LLVM}/*.S" "${MXE_LLVM}/*.h" "${MXE_LLVM}/*.hpp")
     set(MXE_LIBRARIES)

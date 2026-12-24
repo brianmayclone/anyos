@@ -90,6 +90,19 @@ pub unsafe extern "C" fn setitimer(which: c_int, new: *const u8, old: *mut u8) -
     r
 }
 
+pub unsafe extern "C" fn getitimer(which: c_int, out: *mut u8) -> c_int {
+    extern "C" {
+        fn getitimer(which: c_int, old: *mut libc::itimerval) -> c_int;
+    }
+    let mut now = std::mem::zeroed::<libc::itimerval>();
+    let r = getitimer(which, &mut now);
+    if r == 0 {
+        put_timeval(out, &now.it_interval);
+        put_timeval(out.add(16), &now.it_value);
+    }
+    r
+}
+
 pub unsafe extern "C" fn select(n: c_int, r: *mut libc::fd_set, w: *mut libc::fd_set, e: *mut libc::fd_set, t: *const u8) -> c_int {
     // Linux would write the remaining time back. macOS does not.
     let mut time = if t.is_null() { std::mem::zeroed() } else { timeval(t) };

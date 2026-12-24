@@ -68,6 +68,9 @@ pub unsafe extern "C" fn tcsetattr(fd: c_int, action: c_int, p: *const u8) -> c_
     // Bit 0x10 asks to leave speed and size alone, which always happens.
     libc::tcsetattr(fd, action & 3, &t)
 }
+pub unsafe extern "C" fn tcflow(fd: c_int, action: c_int) -> c_int {
+    libc::tcflow(fd, action - 1)
+}
 pub unsafe extern "C" fn cfmakeraw(p: *mut u8) {
     let mut t = std::mem::zeroed::<libc::termios>();
     from_mac(p, &mut t);

@@ -43,5 +43,5 @@ struct addrinfo { int ai_flags, ai_family, ai_socktype, ai_protocol; socklen_t a
 extern int h_errno;
 int getaddrinfo(const char *host, const char *service, const struct addrinfo *hints, struct addrinfo **out); void freeaddrinfo(struct addrinfo *a); const char *gai_strerror(int e);
 int getnameinfo(const struct sockaddr *a, socklen_t n, char *host, socklen_t hn, char *service, socklen_t sn, int flags);
-struct hostent *gethostbyname(const char *n), *gethostbyaddr(const void *a, socklen_t n, int family); struct servent *getservbyname(const char *n, const char *p), *getservbyport(int port, const char *p); struct protoent *getprotobyname(const char *n), *getprotobynumber(int n);
+struct hostent *gethostbyname(const char *n), *gethostbyname2(const char *n, int family), *gethostbyaddr(const void *a, socklen_t n, int family); struct servent *getservbyname(const char *n, const char *p), *getservbyport(int port, const char *p); struct protoent *getprotobyname(const char *n), *getprotobynumber(int n);
 __END_DECLS

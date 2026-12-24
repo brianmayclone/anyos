@@ -128,7 +128,7 @@ fn own(t: &mut Table) {
         "CCHmac" => digest::hmac,
         "getifaddrs" => net::getifaddrs, "freeifaddrs" => net::freeifaddrs, "getmntinfo" => fs::getmntinfo,
         "removexattr" => extra::removexattr, "lchmod" => fs::lchmod, "quotactl" => misc::unsupported,
-        "__swbuf" => stream::swbuf, "__srget" => stream::srget, "fopen" => stream::fopen, "fdopen" => stream::fdopen, "freopen" => stream::freopen,
+        "__swbuf" => stream::swbuf, "__srget" => stream::srget, "fopen" => stream::fopen, "fdopen" => stream::fdopen, "fmemopen" => stream::fmemopen, "freopen" => stream::freopen,
         "popen" => stream::popen, "system" => proc::system, "pclose" => stream::pclose, "tmpfile" => stream::tmpfile, "fclose" => stream::fclose, "setvbuf" => stream::setvbuf,
         "setbuf" => stream::setbuf, "setbuffer" => stream::setbuffer, "setlinebuf" => stream::setlinebuf, "__darwin_check_fd_set_overflow" => misc::fd_set_fits,
         "getxattr" => extra::getxattr, "listxattr" => extra::listxattr,
@@ -145,7 +145,7 @@ fn own(t: &mut Table) {
         "mach_absolute_time" => time::mach_absolute_time, "mach_continuous_time" => time::mach_continuous_time,
         "mach_approximate_time" => time::mach_absolute_time,
         "mach_timebase_info" => time::mach_timebase_info, "mach_wait_until" => time::mach_wait_until,
-        "setitimer" => time::setitimer, "select" => time::select, "pselect" => time::pselect,
+        "setitimer" => time::setitimer, "getitimer" => time::getitimer, "tcflow" => tty::tcflow, "select" => time::select, "pselect" => time::pselect,
 
         "sigaction" => signal::sigaction, "signal" => signal::signal, "sigaltstack" => signal::sigaltstack,
         "pthread_sigmask" => signal::pthread_sigmask, "sigprocmask" => signal::sigprocmask,

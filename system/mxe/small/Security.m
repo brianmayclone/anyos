@@ -45,3 +45,6 @@ OSStatus SecKeychainCreate(const char *p, UInt32 n, const void *w, Boolean ask, 
 OSStatus SecRequirementCreateWithString(CFStringRef s, UInt32 f, CFTypeRef *out) { if (out) *out = NULL; return -67062; } OSStatus SecStaticCodeCheckValidityWithErrors(CFTypeRef c, UInt32 f, CFTypeRef r, CFErrorRef *e) { if (e) *e = NULL; return -67062; }
 KEY(kSecImportExportKeychain, "keychain") KEY(kSecImportExportPassphrase, "passphrase") KEY(kSecImportItemCertChain, "chain") KEY(kSecImportItemIdentity, "identity") KEY(kSecPolicyAppleSSL, "1.2.840.113635.100.1.3") KEY(kSecPolicyClient, "SecPolicyClient") KEY(kSecPolicyOid, "SecPolicyOid")
 const CFStringRef kSecImportToMemoryOnly = CFSTR("memory");
+// Certificates are not checked here yet, so none is trusted.
+CFTypeRef SecPolicyCreateSSL(Boolean server, CFStringRef host) { return CFSTR("SSL"); } CFTypeRef SecPolicyCreateRevocation(CFOptionFlags f) { return CFSTR("revocation"); } OSStatus SecTrustCreateWithCertificates(CFTypeRef c, CFTypeRef p, CFTypeRef *out) { if (!c || !out) return -50; *out = CFArrayCreate(NULL, &c, 1, &kCFTypeArrayCallBacks); return 0; }
+bool SecTrustEvaluateWithError(CFTypeRef t, CFErrorRef *e) { if (e) *e = CFErrorCreate(NULL, kCFErrorDomainOSStatus, -67843, NULL); return false; } OSStatus SecTrustSetOCSPResponse(CFTypeRef t, CFTypeRef d) { return 0; }

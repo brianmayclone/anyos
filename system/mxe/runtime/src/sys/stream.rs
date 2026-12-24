@@ -82,6 +82,9 @@ pub unsafe extern "C" fn fdopen(fd: c_int, mode: *const c_char) -> *mut FILE {
 pub unsafe extern "C" fn popen(command: *const c_char, mode: *const c_char) -> *mut FILE {
     made(super::proc::popen(command, mode), mode)
 }
+pub unsafe extern "C" fn fmemopen(data: *mut std::ffi::c_void, len: usize, mode: *const c_char) -> *mut FILE {
+    made(libc::fmemopen(data, len, mode), mode)
+}
 pub unsafe extern "C" fn tmpfile() -> *mut FILE {
     made(libc::tmpfile(), c"w".as_ptr())
 }

@@ -36,6 +36,7 @@ tracked in issue #2224.
 | Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, Audacity, GIMP and Transmission pass in the guest; the code is translated, see below |
 | Services in their own process (`NSXPCConnection`), `SMAppService`, `FileProvider`, GSS | the interfaces exist and report that nothing is there: a connection is invalid from the start, a program cannot add services or start with the desktop |
 | `Network` | the state of the network, connections over TCP can be opened and closed; no transfer of data, no TLS |
+| Libraries of macOS: libcurl, zlib, ncurses, ICU, libxml2, libxslt, SQLite, libffi | built from the free sources |
 | `AVAudioPlayer` | uncompressed WAV files |
 | Installer packages (`.pkg`, also inside a `.dmg`) | the applications in it are installed after a check of the signature; scripts, drivers, services and command line tools of a package are left out; no packages in Apple's newer archive format |
 

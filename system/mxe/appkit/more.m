@@ -22,6 +22,19 @@ NAME(NSPasteboardNameGeneral, "Apple CFPasteboard general") NAME(NSPasteboardNam
 SAME(NSApplicationWillBecomeActiveNotification) SAME(NSApplicationWillResignActiveNotification) SAME(NSFontSetChangedNotification) SAME(NSMenuDidBeginTrackingNotification) SAME(NSPreferredScrollerStyleDidChangeNotification) SAME(NSSystemColorsDidChangeNotification) SAME(NSTextInputContextKeyboardSelectionDidChangeNotification) SAME(NSWindowDidChangeBackingPropertiesNotification) SAME(NSWindowDidChangeScreenNotification) SAME(NSWindowDidEndLiveResizeNotification) SAME(NSWindowDidEnterFullScreenNotification) SAME(NSWindowDidExitFullScreenNotification) SAME(NSWindowWillStartLiveResizeNotification) SAME(NSWorkspaceApplicationKey) SAME(NSWorkspaceDidActivateApplicationNotification) SAME(NSWorkspaceDidDeactivateApplicationNotification) SAME(NSWorkspaceSessionDidResignActiveNotification)
 
 // Nobody reads the screen to the user yet, so announcements go nowhere.
+NAME(NSAccessibilityBackgroundColorTextAttribute, "AXBackgroundColor") NAME(NSAccessibilityColumnsAttribute, "AXColumns") NAME(NSAccessibilityContentsAttribute, "AXContents") NAME(NSAccessibilityCreatedNotification, "AXCreated") NAME(NSAccessibilityDialogSubrole, "AXDialog")
+NAME(NSAccessibilityDisclosingAttribute, "AXDisclosing") NAME(NSAccessibilityEnabledAttribute, "AXEnabled") NAME(NSAccessibilityExpandedAttribute, "AXExpanded") NAME(NSAccessibilityFontFamilyKey, "AXFontFamily") NAME(NSAccessibilityFontNameKey, "AXFontName")
+NAME(NSAccessibilityFontSizeKey, "AXFontSize") NAME(NSAccessibilityFontTextAttribute, "AXFont") NAME(NSAccessibilityForegroundColorTextAttribute, "AXForegroundColor") NAME(NSAccessibilityHelpAttribute, "AXHelp") NAME(NSAccessibilityHorizontalOrientationValue, "AXHorizontalOrientation")
+NAME(NSAccessibilityHorizontalScrollBarAttribute, "AXHorizontalScrollBar") NAME(NSAccessibilityIdentifierAttribute, "AXIdentifier") NAME(NSAccessibilityMaxValueAttribute, "AXMaxValue") NAME(NSAccessibilityMinValueAttribute, "AXMinValue") NAME(NSAccessibilityMisspelledTextAttribute, "AXMisspelled")
+NAME(NSAccessibilityMovedNotification, "AXMoved") NAME(NSAccessibilityNumberOfCharactersAttribute, "AXNumberOfCharacters") NAME(NSAccessibilityOrientationAttribute, "AXOrientation") NAME(NSAccessibilityOutlineRowSubrole, "AXOutlineRow") NAME(NSAccessibilityParentAttribute, "AXParent")
+NAME(NSAccessibilityPickAction, "AXPick") NAME(NSAccessibilityPositionAttribute, "AXPosition") NAME(NSAccessibilityRTFForRangeParameterizedAttribute, "AXRTFForRange") NAME(NSAccessibilityRadioGroupRole, "AXRadioGroup") NAME(NSAccessibilityRangeForIndexParameterizedAttribute, "AXRangeForIndex")
+NAME(NSAccessibilityResizedNotification, "AXResized") NAME(NSAccessibilityRoleAttribute, "AXRole") NAME(NSAccessibilityRoleDescriptionAttribute, "AXRoleDescription") NAME(NSAccessibilityRowCountChangedNotification, "AXRowCountChanged") NAME(NSAccessibilityRowsAttribute, "AXRows")
+NAME(NSAccessibilityScrollAreaRole, "AXScrollArea") NAME(NSAccessibilitySelectedAttribute, "AXSelected") NAME(NSAccessibilitySelectedChildrenAttribute, "AXSelectedChildren") NAME(NSAccessibilitySelectedChildrenChangedNotification, "AXSelectedChildrenChanged") NAME(NSAccessibilitySelectedTextAttribute, "AXSelectedText")
+NAME(NSAccessibilityServesAsTitleForUIElementsAttribute, "AXServesAsTitleForUIElements") NAME(NSAccessibilityShadowTextAttribute, "AXShadow") NAME(NSAccessibilitySharedCharacterRangeAttribute, "AXSharedCharacterRange") NAME(NSAccessibilitySharedTextUIElementsAttribute, "AXSharedTextUIElements") NAME(NSAccessibilitySizeAttribute, "AXSize")
+NAME(NSAccessibilityStrikethroughTextAttribute, "AXStrikethrough") NAME(NSAccessibilitySuperscriptTextAttribute, "AXSuperscript") NAME(NSAccessibilitySystemDialogSubrole, "AXSystemDialog") NAME(NSAccessibilityTabsAttribute, "AXTabs") NAME(NSAccessibilityTextLinkSubrole, "AXTextLink")
+NAME(NSAccessibilityTitleUIElementAttribute, "AXTitleUIElement") NAME(NSAccessibilityTopLevelUIElementAttribute, "AXTopLevelUIElement") NAME(NSAccessibilityUnderlineColorTextAttribute, "AXUnderlineColor") NAME(NSAccessibilityUnderlineTextAttribute, "AXUnderline") NAME(NSAccessibilityUnknownSubrole, "AXUnknown")
+NAME(NSAccessibilityVerticalOrientationValue, "AXVerticalOrientation") NAME(NSAccessibilityVerticalScrollBarAttribute, "AXVerticalScrollBar") NAME(NSAccessibilityVisibleCharacterRangeAttribute, "AXVisibleCharacterRange") NAME(NSAccessibilityVisibleNameKey, "AXVisibleName") NAME(NSAccessibilityWindowAttribute, "AXWindow")
+NSString *NSAccessibilityActionDescription(NSString *a) { return [a hasPrefix:@"AX"] ? [[a substringFromIndex:2] lowercaseString] : a; }
 void NSAccessibilityPostNotification(id e, NSString *n) { } void NSAccessibilityPostNotificationWithUserInfo(id e, NSString *n, NSDictionary *d) { } NSString *NSAccessibilityRoleDescription(NSString *r, NSString *s) { return [(s ? s : r) hasPrefix:@"AX"] ? [[(s ? s : r) substringFromIndex:2] lowercaseString] : @""; }
 id NSAccessibilityUnignoredAncestor(id e) { return e; } id NSAccessibilityUnignoredDescendant(id e) { return e; } NSArray *NSAccessibilityUnignoredChildren(NSArray *a) { return a; } NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id e) { return e ? [NSArray arrayWithObject:e] : [NSArray array]; }
 int NSBestDepth(NSString *s, NSInteger bits, NSInteger all, BOOL flat, BOOL *exact) { if (exact) *exact = bits == 8; return 520; } NSString *NSColorSpaceFromDepth(int d) { return NSCalibratedRGBColorSpace; } NSString *const NSDeviceCMYKColorSpace = @"NSDeviceCMYKColorSpace", *const NSViewGlobalFrameDidChangeNotification = @"NSViewGlobalFrameDidChangeNotification";
@@ -72,3 +85,32 @@ NSInteger NSBitsPerPixelFromDepth(int d) { return 24; } NSInteger NSBitsPerSampl
 + (BOOL)isMouseCoalescingEnabled { return YES; } + (void)setMouseCoalescingEnabled:(BOOL)y { }
 @end
 NAME(NSGeneralPboard, "Apple CFPasteboard general") NAME(NSDragPboard, "Apple CFPasteboard drag")
+
+// An element for screen readers that is no view. Nobody reads them yet, so it only keeps what it is told.
+@interface NSAccessibilityElement : NSObject { NSMutableDictionary *_told; id _above; } @end
+@implementation NSAccessibilityElement
++ (id)accessibilityElementWithRole:(NSString *)r frame:(NSRect)f label:(NSString *)l parent:(id)p { NSAccessibilityElement *e = [[[self alloc] init] autorelease]; [e setAccessibilityRole:r]; [e setAccessibilityLabel:l]; [e setAccessibilityFrame:f]; [e setAccessibilityParent:p]; return e; }
+- (void)dealloc { [_told release]; [super dealloc]; } - (void)_tell:(id)v for:(NSString *)k { if (!_told) _told = [[NSMutableDictionary alloc] init]; if (v) [_told setObject:v forKey:k]; else [_told removeObjectForKey:k]; }
+- (NSString *)accessibilityRole { return [_told objectForKey:@"role"]; } - (void)setAccessibilityRole:(NSString *)r { [self _tell:r for:@"role"]; } - (NSString *)accessibilityLabel { return [_told objectForKey:@"label"]; } - (void)setAccessibilityLabel:(NSString *)l { [self _tell:l for:@"label"]; }
+- (NSRect)accessibilityFrame { return [[_told objectForKey:@"frame"] rectValue]; } - (void)setAccessibilityFrame:(NSRect)f { [self _tell:[NSValue valueWithRect:f] for:@"frame"]; } - (id)accessibilityParent { return _above; } - (void)setAccessibilityParent:(id)p { _above = p; } - (NSArray *)accessibilityChildren { return nil; } - (BOOL)isAccessibilityElement { return YES; }
+@end
+// Spelling: there are no dictionaries, so every text is right.
+@interface NSSpellChecker : NSObject @end
+@implementation NSSpellChecker
++ (id)sharedSpellChecker { static id c; if (!c) c = [[self alloc] init]; return c; } + (BOOL)sharedSpellCheckerExists { return YES; } + (NSInteger)uniqueSpellDocumentTag { static NSInteger n; return ++n; } - (void)closeSpellDocumentWithTag:(NSInteger)t { }
+- (NSArray *)availableLanguages { return [NSArray array]; } - (NSArray *)userPreferredLanguages { return [NSArray array]; } - (NSString *)language { return @"en"; } - (BOOL)setLanguage:(NSString *)l { return NO; } - (BOOL)automaticallyIdentifiesLanguages { return NO; } - (void)setAutomaticallyIdentifiesLanguages:(BOOL)y { }
+- (NSRange)checkSpellingOfString:(NSString *)s startingAt:(NSInteger)i { return NSMakeRange(NSNotFound, 0); } - (NSRange)checkSpellingOfString:(NSString *)s startingAt:(NSInteger)i language:(NSString *)l wrap:(BOOL)w inSpellDocumentWithTag:(NSInteger)t wordCount:(NSInteger *)n { if (n) *n = -1; return NSMakeRange(NSNotFound, 0); }
+- (NSArray *)guessesForWordRange:(NSRange)r inString:(NSString *)s language:(NSString *)l inSpellDocumentWithTag:(NSInteger)t { return nil; } - (NSArray *)completionsForPartialWordRange:(NSRange)r inString:(NSString *)s language:(NSString *)l inSpellDocumentWithTag:(NSInteger)t { return nil; }
+- (BOOL)hasLearnedWord:(NSString *)w { return NO; } - (void)learnWord:(NSString *)w { } - (void)unlearnWord:(NSString *)w { } - (void)ignoreWord:(NSString *)w inSpellDocumentWithTag:(NSInteger)t { } - (NSArray *)ignoredWordsInSpellDocumentWithTag:(NSInteger)t { return nil; }
+@end
+@implementation NSWindow (Asked)
+- (void)setDynamicDepthLimit:(BOOL)y { } - (BOOL)hasDynamicDepthLimit { return NO; } - (void)setDepthLimit:(int)d { } - (int)depthLimit { return 0; } - (BOOL)inLiveResize { return NO; } - (NSDictionary *)deviceDescription { NSScreen *s = [self screen]; return [(s ? s : [NSScreen mainScreen]) deviceDescription]; }
+@end
+@implementation NSView (Asked)
+- (void)displayRect:(NSRect)r { [self setNeedsDisplayInRect:r]; [self displayIfNeeded]; }
+// Drawing outside of `drawRect:` has no surface here, only the colors can be asked for.
+- (void)lockFocus { [NSGraphicsContext saveGraphicsState]; } - (BOOL)lockFocusIfCanDraw { return NO; } - (void)unlockFocus { [NSGraphicsContext restoreGraphicsState]; }
+@end
+@implementation NSColor (Asked)
+- (NSColor *)colorUsingColorSpaceName:(NSString *)n device:(NSDictionary *)d { return [self colorUsingColorSpaceName:n]; } + (NSColor *)selectedMenuItemColor { return [self selectedContentBackgroundColor]; }
+@end

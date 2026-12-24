@@ -286,3 +286,5 @@ TYPE_ID(CTFontCollection)
 CTFontCollectionRef CTFontCollectionCreateWithFontDescriptors(CFArrayRef d, CFDictionaryRef o) { MXEFontCollection *c = [[MXEFontCollection alloc] init]; c->_wanted = [(id)d copy]; return (CTFontCollectionRef)c; }
 CTFontCollectionRef CTFontCollectionCreateFromAvailableFonts(CFDictionaryRef o) { return CTFontCollectionCreateWithFontDescriptors(NULL, o); }
 CFArrayRef CTFontCollectionCreateMatchingFontDescriptors(CTFontCollectionRef c) { NSMutableArray *a = [[NSMutableArray alloc] init]; NSArray *w = ((MXEFontCollection *)c)->_wanted; if (!w) { for (MXEFace *f in all()) [a addObject:matched(f, nil)]; [a addObjectsFromArray:stand_ins()]; } for (id d in w) { CFArrayRef m = CTFontDescriptorCreateMatchingFontDescriptors((CTFontDescriptorRef)d, NULL); for (id x in (NSArray *)m) if (![a containsObject:x]) [a addObject:x]; if (m) CFRelease(m); } return (CFArrayRef)a; }
+const CFStringRef kCTFontVariationAxesAttribute = CFSTR("NSCTFontVariationAxesAttribute");
+CTFontRef CTFontCreateForStringWithLanguage(CTFontRef f, CFStringRef s, CFRange r, CFStringRef language) { return CTFontCreateForString(f, s, r); }

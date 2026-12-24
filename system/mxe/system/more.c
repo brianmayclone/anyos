@@ -357,3 +357,47 @@ static unsigned mxcsr(void) { unsigned v; __asm__ volatile("stmxcsr %0" : "=m"(v
 int fegetround(void) { return (int)(mxcsr() >> 3 & 0xc00); } int fesetround(int r) { if (r & ~0xc00) return -1; unsigned short c; __asm__ volatile("fnstcw %0" : "=m"(c)); c = (unsigned short)((c & ~0xc00) | r); __asm__ volatile("fldcw %0" :: "m"(c)); set_mxcsr((mxcsr() & ~0x6000u) | (unsigned)r << 3); return 0; }
 int fetestexcept(int e) { unsigned short w; __asm__ volatile("fnstsw %0" : "=m"(w)); return (int)(mxcsr() | w) & e & 0x3f; } int feclearexcept(int e) { __asm__ volatile("fnclex"); set_mxcsr(mxcsr() & ~(unsigned)(e & 0x3f)); return 0; }
 #endif
+
+// ---- clocks and facts about the machine, as programs of Mach ask for them
+#include <mach/mach.h>
+#include <netdb.h>
+#include <sys/socket.h>
+#include <sys/sysctl.h>
+#include <time.h>
+#ifndef SYSTEM_CLOCK
+#define SYSTEM_CLOCK 0
+#endif
+enum { CLOCK_PORT = 0x7c10, BAD_ARGUMENT = 4, NOT_ALLOWED = 5 };
+int host_get_clock_service(mach_port_t host, int id, mach_port_t *out) { if (id != 0 && id != 1) return BAD_ARGUMENT; *out = CLOCK_PORT + (mach_port_t)id; return 0; }
+int clock_get_time(mach_port_t p, struct { unsigned s; int ns; } *out) { if (p != CLOCK_PORT && p != CLOCK_PORT + 1) return BAD_ARGUMENT; struct timespec t; clock_gettime(p == CLOCK_PORT ? CLOCK_MONOTONIC : CLOCK_REALTIME, &t); out->s = (unsigned)t.tv_sec; out->ns = (int)t.tv_nsec; return 0; }
+// Only the basic facts, flavor 1.
+int host_info(mach_port_t host, int flavor, int *out, unsigned *count) {
+  if (flavor != 1 || *count < 5) return BAD_ARGUMENT; int n = 1, type = 0, sub = 0; uint64_t memory = 0; size_t z = sizeof n; sysctlbyname("hw.logicalcpu", &n, &z, NULL, 0); z = sizeof type; sysctlbyname("hw.cputype", &type, &z, NULL, 0); z = sizeof sub; sysctlbyname("hw.cpusubtype", &sub, &z, NULL, 0); z = sizeof memory; sysctlbyname("hw.memsize", &memory, &z, NULL, 0);
+  int all[12] = {n, n, (int)(memory > 0x7fffffff ? 0x7fffffff : memory), type, sub, 0, n, n, n, n}; memcpy(all + 10, &memory, 8); if (*count > 12) *count = 12; memcpy(out, all, *count * 4); return 0;
+}
+// A program may look into itself only.
+int task_for_pid(mach_port_t me, int pid, mach_port_t *out) { if (pid != getpid()) { *out = 0; return NOT_ALLOWED; } *out = mach_task_self(); return 0; }
+int __math_errhandling(void) { return 2; } // exceptions, not errno
+
+// ---- network
+int h_errno;
+static struct hostent *answer(const char *name, int family, const void *data, int size) {
+  static _Thread_local struct { struct hostent h; char name[256], bytes[16][16]; char *list[17], *none[1]; } e; e.h = (struct hostent){e.name, e.none, family, size, e.list}; if (name) snprintf(e.name, sizeof e.name, "%s", name); if (data) { memcpy(e.bytes[0], data, (size_t)size); e.list[0] = e.bytes[0]; e.list[1] = NULL; } return &e.h;
+}
+#define ROOM(h, n) ((h)->h_name + 256 + 16 * (n)) // the addresses follow the name
+struct hostent *gethostbyname2(const char *name, int family) {
+  struct addrinfo want = {.ai_family = family, .ai_socktype = SOCK_STREAM}, *all = NULL; if ((family != AF_INET && family != AF_INET6) || getaddrinfo(name, NULL, &want, &all)) { h_errno = 1; return NULL; }
+  struct hostent *h = answer(name, family, NULL, family == AF_INET ? 4 : 16); int n = 0; for (struct addrinfo *a = all; a && n < 16; a = a->ai_next) memcpy(h->h_addr_list[n] = ROOM(h, n), family == AF_INET ? (void *)&((struct sockaddr_in *)a->ai_addr)->sin_addr : (void *)&((struct sockaddr_in6 *)a->ai_addr)->sin6_addr, (size_t)h->h_length), h->h_addr_list[++n] = NULL; freeaddrinfo(all); return n ? h : NULL;
+}
+struct hostent *gethostbyaddr(const void *data, socklen_t size, int family) {
+  struct sockaddr_storage s = {0}; char name[256]; s.ss_family = (sa_family_t)family; if (family == AF_INET && size == 4) { s.ss_len = sizeof(struct sockaddr_in); memcpy(&((struct sockaddr_in *)&s)->sin_addr, data, 4); } else if (family == AF_INET6 && size == 16) { s.ss_len = sizeof(struct sockaddr_in6); memcpy(&((struct sockaddr_in6 *)&s)->sin6_addr, data, 16); } else { h_errno = 3; return NULL; }
+  if (getnameinfo((struct sockaddr *)&s, s.ss_len, name, sizeof name, NULL, 0, 8)) { h_errno = 1; return NULL; } return answer(name, family, data, (int)size); // 8: only real names
+}
+typedef struct { unsigned from_interface; const struct sockaddr *from; socklen_t from_size; const struct sockaddr *to; socklen_t to_size; } Ends;
+int connectx(int s, const Ends *e, unsigned association, unsigned flags, const struct iovec *v, unsigned n, size_t *sent, unsigned *id) {
+  if (!e || !e->to) { errno = EINVAL; return -1; } if (sent) *sent = 0; if (e->from && bind(s, e->from, e->from_size)) return -1; if (connect(s, e->to, e->to_size)) return -1;
+  if (v && n) { ssize_t r = writev(s, v, (int)n); if (r < 0) return -1; if (sent) *sent = (size_t)r; } return 0;
+}
+
+// ---- streams with functions of the program behind them. The host cannot call those.
+FILE *funopen(const void *x, int (*r)(void *, char *, int), int (*w)(void *, const char *, int), fpos_t (*s)(void *, fpos_t, int), int (*c)(void *)) { errno = ENOTSUP; return NULL; }

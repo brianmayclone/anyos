@@ -47,3 +47,13 @@ OSStatus GetEventParameter(void *e, UInt32 n, UInt32 t, UInt32 *was, unsigned lo
 OSStatus RegisterEventHotKey(UInt32 k, UInt32 m, UInt64 id, void *t, UInt32 o, void **out) { if (out) *out = NULL; return -9878; } OSStatus UnregisterEventHotKey(void *h) { return 0; } OSStatus EnableSecureEventInput(void) { return 0; } OSStatus DisableSecureEventInput(void) { return 0; } Boolean IsSecureEventInputEnabled(void) { return false; }
 // Dock and menu bar stay as the desktop shows them.
 OSStatus SetSystemUIMode(UInt32 mode, UInt32 options) { return mode > 4 ? -50 : 0; }
+
+// ---- Parts of the interface that toolkits draw themselves, in the colors of the desktop.
+// Coordinates grow down (orientation 0) or up; for these simple shapes both look the same.
+typedef struct { UInt32 version, kind, state; Boolean focused; } FrameInfo; typedef struct { UInt32 version; UInt16 kind, state; } ItemInfo;
+static void paint(CGContextRef c, CGRect r, NSColor *k) { CGContextSaveGState(c); CGContextSetFillColorWithColor(c, [k CGColor]); CGContextFillRect(c, r); CGContextRestoreGState(c); }
+OSStatus GetThemeMetric(UInt32 which, SInt32 *out) { static const SInt32 known[] = {15, 11, 18, 18, 4, 1, 1, 3, 1, 0, 21, 16, 0, 20, 20, 3, 14, 14, 20, 20, 16, 12, 12, 23, 20, 17}; if (!out) return -50; if (which >= sizeof known / sizeof *known) { *out = 0; return -30560; } *out = known[which]; return 0; }
+OSStatus HIThemeDrawFrame(const CGRect *r, const FrameInfo *i, CGContextRef c, UInt32 o) { if (!r || !i || !c) return -50; CGContextSaveGState(c); CGContextSetStrokeColorWithColor(c, [(i->focused ? [NSColor keyboardFocusIndicatorColor] : [NSColor separatorColor]) CGColor]); CGContextStrokeRectWithWidth(c, CGRectInset(*r, .5, .5), 1); CGContextRestoreGState(c); return 0; }
+OSStatus HIThemeDrawMenuBackground(const CGRect *r, const void *i, CGContextRef c, UInt32 o) { if (!r || !c) return -50; paint(c, *r, [NSColor windowBackgroundColor]); return 0; }
+OSStatus HIThemeDrawMenuItem(const CGRect *menu, const CGRect *r, const ItemInfo *i, CGContextRef c, UInt32 o, CGRect *label) { if (!r || !i || !c) return -50; if (i->state == 1) paint(c, *r, [NSColor selectedContentBackgroundColor]); if (label) *label = CGRectInset(*r, 4, 0); return 0; }
+OSStatus HIThemeDrawTextBox(CFTypeRef s, const CGRect *r, void *i, CGContextRef c, UInt32 o) { return -50; }

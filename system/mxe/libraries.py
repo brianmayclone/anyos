@@ -83,6 +83,8 @@ UMBRELLAS = {
     "Cocoa": ["AppKit", "Foundation", "CoreFoundation"],
     "Carbon": ["HIToolbox", "CoreServices"],
     "ApplicationServices": ["CoreGraphics", "CoreText", "ImageIO", "HIServices", "ColorSync"],
+    "AVFoundation": ["AVFAudio"],
+    "Kerberos": ["GSS"],
     "Quartz": ["QuickLookUI", "QuartzCore", "AppKit"],
 }
 QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "layer", "gl"]}
@@ -256,6 +258,17 @@ class Builder:
                              "-I", party / "zlib", "-I", party / "bearssl/inc", *self.system])
         terminal = self.objects("terminal", [HERE / "terminal/termcap.c"], self.system)
         opengl = self.objects("opengl", [HERE / "opengl/cgl.c"], self.system)
+        xml = [HERE / "xml", party / "libxml2/include", party / "libxslt"]
+        flags = ["-DHAVE_CONFIG_H", *(a for i in xml for a in ("-I", i)), "-I", party / "zlib", *self.system]
+        xslt = self.objects("xslt", sorted((party / "libxslt/libxslt").glob("*.c")), flags)
+        exslt = self.objects("exslt", sorted((party / "libxslt/libexslt").glob("*.c")), flags)
+        xml = self.objects("xml", sorted((party / "libxml2").glob("*.c")), ["-I", party / "libxml2", *flags])
+        ffi, cpu = party / "libffi", "aarch64" if ARCH == "arm64" else "x86"
+        ffi = self.objects("ffi", [*(ffi / f"src/{n}.c" for n in ("closures", "prep_cif", "types", "tramp")), *sorted((ffi / f"src/{cpu}").glob("*.[cS]"))],
+                           ["-I", HERE / "ffi", "-I", ffi / "include", "-I", ffi / "src", "-I", ffi / f"src/{cpu}", *self.system])
+        sqlite = self.objects("sqlite", [party / "sqlite/sqlite3.c"], ["-DSQLITE_THREADSAFE=2", "-DSQLITE_ENABLE_FTS3", "-DSQLITE_ENABLE_FTS3_PARENTHESIS", "-DSQLITE_ENABLE_FTS5", "-DSQLITE_ENABLE_RTREE",
+                               "-DSQLITE_ENABLE_COLUMN_METADATA", "-DSQLITE_ENABLE_SNAPSHOT", "-DSQLITE_ENABLE_PREUPDATE_HOOK", "-DSQLITE_ENABLE_SESSION", "-DSQLITE_ENABLE_MATH_FUNCTIONS", "-DSQLITE_USE_URI",
+                               "-DHAVE_USLEEP=1", "-DSQLITE_ENABLE_LOCKING_STYLE=0", "-DSQLITE_TEMP_STORE=1", *self.system])
         small = {f.stem: self.objects("small", [f], plain) for f in sorted((HERE / "small").glob("*.m"))}
         quartz = {n: self.objects("quartz", [HERE / f"quartz/{f}.m" for f in files], plain) for n, files in QUARTZ.items()}
         if ARCH == "arm64":
@@ -264,11 +277,16 @@ class Builder:
         more = self.objects("more", [HERE / "system/more.c"], [*self.system, "-fno-builtin"])
         self.link("/usr/lib/system/libsystem_more.dylib", more, self.libsystem(more))
         system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit + opengl
-                                + zlib + ssl + curl + terminal + [o for group in (small, quartz) for part in group.values() for o in part])
+                                + zlib + ssl + curl + terminal + xml + xslt + exslt + ffi + sqlite + [o for group in (small, quartz) for part in group.values() for o in part])
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         zlib = self.link("/usr/lib/libz.1.dylib", zlib, system)
         self.link("/usr/lib/libcurl.4.dylib", [*curl, *ssl], "-exported_symbol", "_curl_*", "-dead_strip", zlib, system)
         self.link("/usr/lib/libncurses.5.4.dylib", terminal, system)
+        xml = self.link("/usr/lib/libxml2.2.dylib", xml, zlib, system)
+        xslt = self.link("/usr/lib/libxslt.1.dylib", xslt, xml, system)
+        self.link("/usr/lib/libexslt.0.dylib", exslt, xslt, xml, system)
+        self.link("/usr/lib/libsqlite3.dylib", sqlite, system)
+        self.link("/usr/lib/libffi.dylib", ffi, system)
         roots = self.root / "private/etc/ssl/cert.pem"
         write(roots, (HERE.parent.parent / "apps/anysonar/resources/ca-certificates.crt").read_text())
         abi = self.link("/usr/lib/libc++abi.dylib", abi, system)
@@ -296,12 +314,14 @@ class Builder:
         made = {"AppKit": appkit, "Foundation": kit, "CoreFoundation": core, "CoreGraphics": graphics, "CoreText": text, "ImageIO": imageio,
                 "QuartzCore": layers, "IOSurface": surface}
         for name, objects in small.items():
+            if name in UMBRELLAS:
+                continue
             made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/{name}", objects, "-ObjC", *below)
         write(self.work / "empty.c", "")
         empty = self.objects("small", [self.work / "empty.c"], [])
         for name, parts in UMBRELLAS.items():
             passed = [a for p in parts for a in ("-reexport_library", made[p])]
-            made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/{name}", empty, *passed, *below)
+            made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/{name}", small.get(name, empty), *passed, *below)
 
         # Older programs read the version of the system from here.
         version = lambda name: re.search(name + r': &str = "(\w[\w.]+)"', (HERE / "runtime/src/sys/sysctl.rs").read_text())[1]
@@ -371,6 +391,10 @@ class Builder:
         net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
         parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])
         run("ld64.lld", *common, *parts, *net, self.libsystem(parts, net), "-o", out / "curl")
+        libs = [self.root / f"usr/lib/lib{n}.dylib" for n in ("xml2.2", "xslt.1", "exslt.0", "sqlite3", "ffi")]
+        parts = self.objects("test", [source / "libs.c"], ["-I", HERE / "xml", "-I", party / "libxml2/include", "-I", party / "libxslt", "-I", party / "sqlite",
+                             "-I", HERE / "ffi", "-I", party / f"libffi/src/{'aarch64' if ARCH == 'arm64' else 'x86'}", *self.system])
+        run("ld64.lld", *common, *parts, *libs, self.libsystem(parts, libs), "-o", out / "libs")
         for name in ("signals", "share", "fork", "more"):
             parts = self.objects("test", [source / f"{name}.c"], self.system)
             run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / name)
