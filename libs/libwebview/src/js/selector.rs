@@ -67,7 +67,7 @@ pub(super) fn tree_order(
         };
         if id != root
             && !include_shadow
-            && dom.attr(id, super::element::components::SHADOW).is_some()
+            && dom.is_shadow_root(id)
         {
             continue;
         }

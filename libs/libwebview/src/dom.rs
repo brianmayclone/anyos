@@ -1090,7 +1090,8 @@ impl Dom {
     }
 
     pub(crate) fn is_shadow_root(&self, id: NodeId) -> bool {
-        self.attr(id, "\0shadow").is_some()
+        // No markup can write this name, so it needs no folding of case.
+        matches!(&self.nodes[id].node_type, NodeType::Element { attrs, .. } if attrs.iter().any(|a| a.name == "\0shadow"))
     }
 
     fn collect_text(&self, id: NodeId, out: &mut String) {

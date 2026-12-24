@@ -419,7 +419,7 @@ impl JsRuntime {
         let document = self.sheet_document.clone().unwrap_or_else(|| self.engine.get_global("document"));
         add(None, &document);
         for id in 0..dom.nodes.len() {
-            if dom.attr(id, element::components::SHADOW).is_some() {
+            if dom.is_shadow_root(id) {
                 if let Some(root) = self.element_wrappers.get(&(id as i64)) {
                     add(Some(id), root);
                 }

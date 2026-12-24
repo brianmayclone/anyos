@@ -200,7 +200,7 @@ impl<'a> Query<'a> {
             let (current, template) = if let Some(real) = bridge.resolve_node_id(node) {
                 if real >= dom.nodes.len()
                     || dom.tag(real).is_none()
-                    || dom.attr(real, element::components::SHADOW).is_some()
+                    || dom.is_shadow_root(real)
                 {
                     continue;
                 }

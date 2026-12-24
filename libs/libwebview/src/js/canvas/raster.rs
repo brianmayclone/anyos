@@ -519,6 +519,16 @@ impl Raster {
         let pixels = &mut self.pixels;
         path.cover(state.clip, even_odd, |y, x, coverage| {
             let base = y as usize * width + x as usize;
+            if let (Paint::Solid(color), Blend::Over, None) = (paint, blend, &state.mask) {
+                for (pixel, &c) in pixels[base..].iter_mut().zip(coverage) {
+                    if c >= 0.998 {
+                        *pixel = over(*pixel, *color);
+                    } else if c > 0.002 {
+                        *pixel = over(*pixel, fade(*color, c));
+                    }
+                }
+                return;
+            }
             for (i, &c) in coverage.iter().enumerate() {
                 let at = base + i;
                 let c = state.mask.as_ref().map_or(c, |m| c * m[at] as f32 / 255.);
@@ -670,7 +680,8 @@ impl Path {
         }
         if even_odd { winding % 2 != 0 } else { winding != 0 }
     }
-    /// Report the covered share of every pixel, row by row.
+    /// Report the covered share of the pixels, row by row. Those outside of
+    /// a reported run are not covered.
     fn cover(&self, [l, t, r, b]: [i32; 4], even_odd: bool, mut row: impl FnMut(i32, i32, &[f32])) {
         let bounds = self.bounds();
         let (left, right) = (l.max(bounds[0]), r.min(bounds[2]));
@@ -694,6 +705,9 @@ impl Path {
         }
         edges.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         let mut coverage = vec![0f32; (right - left) as usize];
+        // The part of the row that has values. A line across the whole canvas
+        // touches a few pixels of each row.
+        let mut used = (0, 0);
         let (mut active, mut next): (Vec<usize>, usize) = (Vec::new(), 0);
         let mut crossings: Vec<(f32, i32)> = Vec::new();
         let weight = 1. / ROWS as f32;
@@ -706,7 +720,8 @@ impl Path {
             if active.is_empty() {
                 continue;
             }
-            coverage.fill(0.);
+            coverage[used.0..used.1].fill(0.);
+            used = (coverage.len(), 0);
             for sample in 0..ROWS {
                 let sy = y as f32 + (sample as f32 + 0.5) * weight;
                 crossings.clear();
@@ -716,16 +731,28 @@ impl Path {
                         crossings.push((x + (sy - a) * slope, dir));
                     }
                 }
-                crossings.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+                // They keep their order from one line to the next, mostly.
+                for i in 1..crossings.len() {
+                    let mut at = i;
+                    while at > 0 && crossings[at].0 < crossings[at - 1].0 {
+                        crossings.swap(at, at - 1);
+                        at -= 1;
+                    }
+                }
                 let mut winding = 0;
                 for pair in crossings.windows(2) {
                     winding += pair[0].1;
                     if if even_odd { winding % 2 != 0 } else { winding != 0 } {
-                        span(&mut coverage, pair[0].0 - left as f32, pair[1].0 - left as f32, weight);
+                        let (first, end) = span(&mut coverage, pair[0].0 - left as f32, pair[1].0 - left as f32, weight);
+                        used = (used.0.min(first), used.1.max(end));
                     }
                 }
             }
-            row(y, left, &coverage);
+            if used.0 < used.1 {
+                row(y, left + used.0 as i32, &coverage[used.0..used.1]);
+            } else {
+                used = (0, 0);
+            }
         }
     }
     /// Add one convex piece, turned to the common orientation.
@@ -810,21 +837,23 @@ fn floor(n: f32) -> i32 {
     i - (i as f32 > n) as i32
 }
 
-fn span(coverage: &mut [f32], start: f32, end: f32, weight: f32) {
+/// Add to the covered shares and return the range that changed.
+fn span(coverage: &mut [f32], start: f32, end: f32, weight: f32) -> (usize, usize) {
     let (start, end) = (start.max(0.), end.min(coverage.len() as f32));
     if start >= end {
-        return;
+        return (usize::MAX, 0);
     }
     let (first, last) = (start as usize, end as usize);
     if first == last {
         coverage[first] += (end - start) * weight;
-        return;
+        return (first, first + 1);
     }
     coverage[first] += (first as f32 + 1. - start) * weight;
     coverage[first + 1..last].iter_mut().for_each(|c| *c += weight);
     if let Some(c) = coverage.get_mut(last) {
         *c += (end - last as f32) * weight;
     }
+    (first, coverage.len().min(last + 1))
 }
 
 pub(super) fn fade(color: u32, share: f32) -> u32 {
@@ -845,4 +874,43 @@ fn over(dst: u32, src: u32) -> u32 {
     let channel =
         |shift: u32| (((src >> shift) & 255) * a + ((dst >> shift) & 255) * b + alpha / 2) / alpha;
     (alpha << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+#[test]
+fn runs_of_a_row_cover_what_whole_rows_do() {
+    let mut seed = 7u32;
+    let mut random = move |n: u32| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) % n
+    };
+    for round in 0..400 {
+        let mut path = Path::default();
+        for _ in 0..1 + random(4) {
+            let points = (0..3 + random(5)).map(|_| (random(900) as f32 / 10. - 15., random(900) as f32 / 10. - 15.)).collect();
+            path.parts.push((points, true));
+        }
+        let clip = [random(8) as i32, random(8) as i32, 40 + random(20) as i32, 40 + random(20) as i32];
+        let mut shares = vec![0f32; 60 * 60];
+        let mut last = -1;
+        path.cover(clip, round % 2 == 0, |y, x, coverage| {
+            assert!(y > last && x >= clip[0] && x as usize + coverage.len() <= clip[2] as usize);
+            last = y;
+            let at = y as usize * 60 + x as usize;
+            shares[at..at + coverage.len()].copy_from_slice(coverage);
+        });
+        for (at, &share) in shares.iter().enumerate() {
+            let (x, y) = ((at % 60) as i32, (at / 60) as i32);
+            let inside = x >= clip[0] && x < clip[2] && y >= clip[1] && y < clip[3];
+            // The exact share along the same lines of the pixel.
+            let mut hits = 0;
+            for row in 0..ROWS {
+                for column in 0..64 {
+                    let (px, py) = (x as f32 + (column as f32 + 0.5) / 64., y as f32 + (row as f32 + 0.5) / ROWS as f32);
+                    hits += (inside && path.contains(px, py, round % 2 == 0)) as u32;
+                }
+            }
+            let exact = hits as f32 / (64 * ROWS) as f32;
+            assert!((share - exact).abs() < 0.04, "round {round} pixel {x},{y}: {share} {exact}");
+        }
+    }
 }

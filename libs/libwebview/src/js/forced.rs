@@ -355,7 +355,7 @@ impl DomBridge {
         for id in 0..dom.nodes.len() {
             // Rules edited by script belong to the style element's wrapper,
             // adopted sheets to that of the shadow root.
-            if dom.tag(id) == Some(Tag::Style) || dom.attr(id, super::element::components::SHADOW).is_some() {
+            if dom.tag(id) == Some(Tag::Style) || dom.is_shadow_root(id) {
                 let script = made.get(&id).copied().unwrap_or(id as i64);
                 if let Some(wrapper) = self.element_wrappers.get(&script) {
                     view.js_runtime.element_wrappers.insert(id as i64, wrapper.clone());
