@@ -226,10 +226,24 @@ OLE u32 QueryPathOfRegTypeLib(const TypeGuid *id, u16 major, u16 minor, u32 loca
     if (!find_path(id, major, minor, locale, 0, text)) return TL_UNREGISTERED;
     return (*path = SysAllocString(text)) ? 0 : TL_NO_MEMORY;
 }
+// Programs register the same library at every start. A registry that already
+// says so stays as it is.
+static int has_value(const u16 *key, const u16 *name, const u16 *text, u32 bytes) {
+    uintptr_t h;
+    u16 found[PATH_UNITS];
+    u32 got = sizeof found, type = 0;
+    if (bytes > sizeof found || RegOpenKeyExW(CLASSES, key, 0, 0x20019, &h)) return 0;
+    long error = RegQueryValueExW(h, name, NULL, &type, found, &got);
+    RegCloseKey(h);
+    return !error && type == 1 && got == bytes && !__builtin_memcmp(found, text, bytes);
+}
 static int write_value(const u16 *key, const u16 *name, const u16 *text) {
     uintptr_t h;
+    if (!text) text = L"";
+    u32 bytes = (length(text) + 1) * sizeof *text;
+    if (has_value(key, name, text, bytes)) return 1;
     if (RegCreateKeyExW(CLASSES, key, 0, NULL, 0, 0x20006, NULL, &h, NULL)) return 0;
-    long error = RegSetValueExW(h, name, 0, 1, text ? text : L"", ((text ? length(text) : 0) + 1) * sizeof *text);
+    long error = RegSetValueExW(h, name, 0, 1, text, bytes);
     RegCloseKey(h);
     return !error;
 }
