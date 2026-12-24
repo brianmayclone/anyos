@@ -195,6 +195,13 @@ pub fn rename(source: &str, target: &str) -> Result {
     Ok(())
 }
 
+/// Whether `path` is `/` or one of the folders right below it that belong to
+/// the system. `rm -r $X/*` reaches them when the variable is empty.
+pub fn is_system_folder(path: &str) -> bool {
+    const FOLDERS: [&str; 7] = ["system", "applications", "libraries", "users", "volumes", "boot", "dev"];
+    full(path).is_ok_and(|path| path == "/" || FOLDERS.contains(&path[1..].to_lowercase().as_str()))
+}
+
 /// Removes a file or link, with `folders` also a folder and all in it.
 pub fn remove(path: &str, folders: bool) -> Result {
     let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
