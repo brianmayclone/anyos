@@ -434,7 +434,7 @@ pub fn mount_secondary_disks() {
 }
 
 /// Mount recognized data partitions without touching the root LBA. A raw
-/// exFAT volume without a partition table is also a valid removable disk.
+/// exFAT or FAT volume without a partition table is also a valid removable disk.
 pub fn auto_mount_removable(disk_id: u8) {
     use crate::fs::vfs;
     use crate::ipc::event_bus as bus;
@@ -462,9 +462,11 @@ pub fn auto_mount_removable(disk_id: u8) {
         if !matches!(
             d.part_type,
             PartitionType::Empty | PartitionType::GptBasicData | PartitionType::NtfsExfat
+                | PartitionType::Fat12 | PartitionType::Fat16 | PartitionType::Fat16Lba
+                | PartitionType::Fat32 | PartitionType::Fat32Lba
         ) || mounts
             .iter()
-            .any(|(_, fs, id)| *fs == "exfat" && *id == d.id as u32)
+            .any(|(_, fs, id)| matches!(*fs, "exfat" | "fat16") && *id == d.id as u32)
         {
             continue;
         }
@@ -473,14 +475,16 @@ pub fn auto_mount_removable(disk_id: u8) {
             None => alloc::format!("/Volumes/disk{}", disk_id),
         };
         let mut vbr = [0; 512];
-        if !d.read_sector(0, &mut vbr) || &vbr[3..11] != b"EXFAT   " {
+        if !d.read_sector(0, &mut vbr) {
             continue;
         }
+        let exfat = &vbr[3..11] == b"EXFAT   ";
         let length = u64::from_le_bytes(vbr[72..80].try_into().unwrap());
-        if length == 0 || length > d.size_sectors {
+        if exfat && (length == 0 || length > d.size_sectors) {
             continue;
         }
-        if vfs::mount_fs(&path, &alloc::format!("{}", d.id), 7).is_ok() {
+        // 0 also accepts FAT and refuses everything else.
+        if vfs::mount_fs(&path, &alloc::format!("{}", d.id), if exfat { 7 } else { 0 }).is_ok() {
             crate::serial_println!("  [auto-mount] {} -> {} ({})", d.name(), path, d.id);
             bus::system_emit(bus::EventData::new(
                 bus::EVT_VOLUME_MOUNTED,

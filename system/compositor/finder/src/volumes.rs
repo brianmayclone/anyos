@@ -107,6 +107,28 @@ fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
     list
 }
 
+/// FAT and optical media can be read, but not changed.
+fn is_read_only(mounts: &str, path: &str) -> bool {
+    mounts
+        .split_terminator('\n')
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(mount, _)| {
+            let mount = mount.trim_end_matches('/');
+            path.strip_prefix(mount).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+        .max_by_key(|(mount, _)| mount.len())
+        .is_some_and(|(_, rest)| matches!(rest.split('\t').next(), Some("fat16" | "iso9660")))
+}
+
+#[cfg(not(test))]
+pub fn read_only(path: &str) -> bool {
+    let mut buf = [0; 16384];
+    let n = fs::list_mounts(&mut buf) as usize;
+    buf.get(..n)
+        .and_then(|bytes| core::str::from_utf8(bytes).ok())
+        .is_some_and(|mounts| is_read_only(mounts, path))
+}
+
 #[cfg(not(test))]
 pub fn discover_volumes() -> Vec<Volume> {
     let mut buf = [0; 16384];
@@ -181,6 +203,16 @@ mod tests {
         assert!(list[0].can_eject());
         assert!(!list[1].can_eject());
         assert!(list[2].network);
+    }
+    #[test]
+    fn fat_and_optical_media_are_read_only() {
+        let mounts = "/\texfat\t1\n/Volumes/disk2p1\tfat16\t7\n/Volumes/disk2p10\texfat\t8\n/mnt/cdrom0\tiso9660\t0\n";
+        for path in ["/Volumes/disk2p1", "/Volumes/disk2p1/a/b", "/mnt/cdrom0/x"] {
+            assert!(is_read_only(mounts, path), "{path}");
+        }
+        for path in ["/", "/Users/me", "/Volumes/disk2p10/a", "/Volumes"] {
+            assert!(!is_read_only(mounts, path), "{path}");
+        }
     }
     #[test]
     fn the_maker_is_named_once() {

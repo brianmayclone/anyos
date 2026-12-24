@@ -527,6 +527,7 @@
   "Paste": "Coller",
   "Paste (Ctrl+V)": "Coller (Ctrl+V)",
   "Paste failed": "Échec du collage",
+  "This drive can only be read": "Ce lecteur est accessible en lecture seule",
   "Pasted": "Collé",
   "Pasted from clipboard": "Collé depuis le presse-papiers",
   "Path copied": "Chemin copié",

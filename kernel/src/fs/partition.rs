@@ -160,6 +160,16 @@ where
         };
     }
 
+    // A volume that fills a whole USB stick begins with the same signature, but
+    // has program code in place of the table. Entries are active or not.
+    if (0..4).any(|i| sector[446 + i * 16] & 0x7f != 0) {
+        serial_verbose_println!("[partition] sector 0 holds no partition table");
+        return DiskPartitionTable {
+            scheme: PartitionScheme::None,
+            partitions: Vec::new(),
+        };
+    }
+
     // Check for protective MBR (GPT indicator)
     let mut has_gpt_indicator = false;
     for i in 0..4u8 {

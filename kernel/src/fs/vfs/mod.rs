@@ -9,6 +9,7 @@ mod protected;
 pub(crate) mod foreign;
 pub(crate) use protected::system_image;
 mod esp;
+mod fat_drive;
 mod extent;
 #[cfg(feature = "kunit")]
 pub(crate) mod extent_test;
@@ -793,6 +794,7 @@ struct VfsState {
     exfat_fs: Option<Arc<ExFatFsDriver>>,
     /// FAT12/16/32 root driver.
     fat_fs: Option<FatFsDriver>,
+    fat_drives: Vec<(String, fat_drive::Drive)>,
     esp: Option<esp::Volume>,
     update_esp: Option<esp::Volume>,
     /// NTFS root driver (read-only).
@@ -809,6 +811,7 @@ struct VfsState {
 }
 
 enum DetachedReadBackend {
+    Fat(fat_drive::Drive),
     Esp(esp::Volume),
     CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
@@ -2318,6 +2321,7 @@ pub fn init() {
         corefs_driver: None,
         exfat_fs: None,
         fat_fs: None,
+        fat_drives: Vec::new(),
         esp: None,
         update_esp: None,
         ntfs_fs: None,
@@ -2777,6 +2781,9 @@ fn open_routed(
 fn open_backing(
     path: &str, flags: FileFlags, mode: Option<u16>, required: u16,
 ) -> Result<FileDescriptor, FsError> {
+    if let Some((drive, rest)) = fat_drive::volume(path) {
+        return fat_drive::open(&drive, path, rest, flags);
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::open(&driver, path, rel, flags);
     }
@@ -3783,6 +3790,7 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
                 DetachedReadBackend::CoreFs(driver)
             }
             id @ (esp::ID | esp::UPDATE_ID) => DetachedReadBackend::Esp(esp::handle(state, id, &path)?),
+            fat_drive::ID => DetachedReadBackend::Fat(fat_drive::handle(state, &path)?),
             _ => return Ok(DetachedReadPrep::Unsupported),
         };
         let seek_hint = if file.seek_cache_cluster >= 2 && file.seek_cache_offset <= file.position {
@@ -3887,7 +3895,7 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
                 (Some(read_plan), hint)
             }
         }
-        DetachedReadBackend::CoreFs(_) | DetachedReadBackend::Esp(_) => (None, None),
+        DetachedReadBackend::CoreFs(_) | DetachedReadBackend::Esp(_) | DetachedReadBackend::Fat(_) => (None, None),
     };
 
     {
@@ -4059,6 +4067,7 @@ fn prepare_detached_read_at(
                 DetachedReadBackend::CoreFs(driver)
             }
             id @ (esp::ID | esp::UPDATE_ID) => DetachedReadBackend::Esp(esp::handle(state, id, &path)?),
+            fat_drive::ID => DetachedReadBackend::Fat(fat_drive::handle(state, &path)?),
             _ => return Ok(DetachedReadPrep::Unsupported),
         };
         // Sequential pread/mmap chunks must not walk the FAT from the
@@ -4079,7 +4088,7 @@ fn prepare_detached_read_at(
             let exfat = driver.lock_inner();
             Some(exfat.get_file_read_plan_range(inode, size, offset, reserved, seek_hint))
         }
-        DetachedReadBackend::CoreFs(_) | DetachedReadBackend::Esp(_) => None,
+        DetachedReadBackend::CoreFs(_) | DetachedReadBackend::Esp(_) | DetachedReadBackend::Fat(_) => None,
     };
 
     let exfat_read_hint = exfat_plan.as_ref().and_then(|plan| {
@@ -4164,6 +4173,7 @@ fn execute_detached_read(plan: &DetachedRead, buf: &mut [u8]) -> Result<usize, F
         let offset = plan.position.saturating_add(total as u64);
         let chunk = &mut buf[total..plan.reserved];
         let n = match &plan.backend {
+            DetachedReadBackend::Fat(drive) => drive.lock().read(plan.inode, plan.size as u32, offset, chunk),
             DetachedReadBackend::Esp(driver) => {
                 let driver = driver.lock();
                 let fs = driver.reader();
@@ -5574,6 +5584,9 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
     }
     let path = route.backing(path)?;
     foreign::read(path)?;
+    if let Some((drive, rest)) = fat_drive::volume(path) {
+        return fat_drive::read_dir(&drive, rest);
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::read_dir(&driver, rel);
     }
@@ -5882,6 +5895,9 @@ pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
     }
     let path = route.backing(path)?;
     foreign::read(path)?;
+    if let Some((drive, rest)) = fat_drive::volume(path) {
+        return fat_drive::read_all(&drive, rest);
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::read_all(&driver, rel);
     }
@@ -6513,6 +6529,9 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
         return Ok(volume.node(rel)?.stat());
     }
     let path = route.backing(path)?;
+    if let Some((drive, rest)) = fat_drive::volume(path) {
+        return fat_drive::stat(&drive, rest);
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::stat(&driver, rel);
     }
@@ -7283,6 +7302,16 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
     if esp::volume(mount_path).is_some() {
         return Err(FsError::PermissionDenied);
     }
+    if fs_type_id == 0 {
+        let device = resolve_mount_device(device)?;
+        let mut boot = [0u8; 512];
+        if device.read_sector(0, &mut boot) && &boot[3..11] != b"EXFAT   " {
+            #[cfg(target_arch = "x86_64")]
+            let _guard = crate::drivers::storage::blockdev::try_change(device.disk_id)
+                .ok_or(FsError::PermissionDenied)?;
+            return fat_drive::mount(mount_path, device);
+        }
+    }
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
@@ -7675,7 +7704,7 @@ fn on_volume(path: &str, mount: &str) -> bool {
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>> {
     let belongs = |mp: &MountPoint| {
-        (matches!(mp.fs_type, FsType::ExFat | FsType::CoreFs) || mp.path == esp::UPDATE)
+        matches!(mp.fs_type, FsType::ExFat | FsType::CoreFs | FsType::Fat)
             && ids.contains(&mp.device_id)
             && !matches!(mp.path.as_str(), "/" | "/boot" | "/System")
     };
@@ -7749,6 +7778,7 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
         state.update_esp = None;
     }
     state.mount_points.retain(|mp| !belongs(mp));
+    fat_drive::forget(state, |p| paths.iter().any(|(path, _)| p == path));
     state
         .mounted_exfat
         .retain(|(p, _)| !paths.iter().any(|(path, _)| p == path));
@@ -7820,6 +7850,10 @@ fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
             if !has_other_iso {
                 state.iso9660_fs = None;
             }
+        }
+
+        if mp.fs_type == FsType::Fat {
+            fat_drive::forget(state, |path| path == mount_path);
         }
 
         // If it was mounted exFAT, flush metadata and remove the fs instance
@@ -8494,6 +8528,9 @@ pub fn statfs(path: &str) -> Option<StatFs> {
         let q = &volume.quota;
         let size = ((q.max_pages - q.free_pages()) * tmpfs::PAGE) as u64;
         return Some(StatFs { total_bytes: size, used_bytes: size, free_bytes: 0 });
+    }
+    if let Some((drive, _)) = fat_drive::volume(path) {
+        return Some(fat_drive::space(&drive));
     }
     if let Some((driver, _)) = esp::volume(path) {
         return Some(driver.lock().stats());

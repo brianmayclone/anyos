@@ -626,7 +626,7 @@ This is comparable to Windows DWM (~8-16ms per frame).
 | Filesystem | Mode | Description |
 |------------|------|-------------|
 | **exFAT** | Read/Write | Primary filesystem for disk images (4 KiB clusters, long filenames, contiguous allocation) |
-| **FAT12/16/32** | Read/Write | FAT family with VFAT long filename (LFN) support, DOS datetime conversion |
+| **FAT12/16/32** | Read-only on USB sticks and memory cards, read/write on the boot volume | Long names; FAT volumes appear in `/Volumes` with or without a partition table. `kernel/src/fs/fat/volume.rs` checks every number from the disk before it is used, because nothing on a stick is trusted. |
 | **NTFS** | Read-only | Minimal NTFS driver (MFT parsing, B+ tree index, runlist decoding, fixup arrays) |
 | **ISO 9660** | Read-only | CD-ROM/DVD-ROM filesystem (2048-byte blocks, Primary Volume Descriptor at LBA 16) |
 | **OverlayFS** | Read/Write | Union mount -- writable RamFS layer over read-only ISO 9660 (whiteout support for deletes) |

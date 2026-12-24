@@ -63,7 +63,8 @@ pub fn dos_datetime_to_unix(date: u16, time: u16) -> u32 {
     if month < 1 || month > 12 || day < 1 || day > 31 {
         return 0;
     }
-    days_from_civil(year, month, day) * 86400 + hours * 3600 + mins * 60 + secs
+    // The last year of the format is 2107, 32 bits end in 2106.
+    days_from_civil(year, month, day).saturating_mul(86400).saturating_add(hours * 3600 + mins * 60 + secs)
 }
 
 /// Convert Unix timestamp to DOS (date, time) pair.

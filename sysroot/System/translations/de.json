@@ -850,6 +850,7 @@
   "Paste": "Einfügen",
   "Paste (Ctrl+V)": "Einfügen (Strg+V)",
   "Paste failed": "Einfügen fehlgeschlagen",
+  "This drive can only be read": "Dieses Laufwerk kann nur gelesen werden",
   "Pasted": "Eingefügt",
   "Pasted from clipboard": "Aus Zwischenablage eingefügt",
   "Path copied": "Pfad kopiert",

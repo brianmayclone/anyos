@@ -1297,6 +1297,15 @@ fn cut_selected() {
     s.sb_sel_label.set_text(&msg);
 }
 
+/// Say so when nothing can be changed at this place.
+fn refuse_read_only(path: &str) -> bool {
+    let refuse = volumes::read_only(path);
+    if refuse {
+        app().sb_sel_label.set_text(i18n::t("This drive can only be read"));
+    }
+    refuse
+}
+
 fn paste_entry() {
     let s = app();
     if s.clip_files.is_empty() {
@@ -1308,7 +1317,7 @@ fn paste_entry() {
     let is_cut = s.clip_is_cut;
     let dest_dir = s.cwd.clone();
 
-    if s.copy_op.is_some() { return; }
+    if s.copy_op.is_some() || refuse_read_only(&dest_dir) { return; }
     if sources.len() == 1 {
         let src = &sources[0];
         let ok = if is_cut {
@@ -1512,6 +1521,9 @@ fn confirm_delete() {
         show_protected();
         return;
     }
+    if refuse_read_only(&paths[0]) {
+        return;
+    }
     if transfers::in_directory(&paths[0], &get_trash_dir()) {
         confirm_permanent_delete(paths, i18n::t("This cannot be undone."));
         return;
@@ -1633,7 +1645,9 @@ fn apply_rename() {
     let new_path = build_full_path(&s.cwd, new_name);
 
     if fs::rename(&old_path, &new_path) == u32::MAX {
-        s.sb_sel_label.set_text(i18n::t("Rename failed"));
+        if !refuse_read_only(&old_path) {
+            s.sb_sel_label.set_text(i18n::t("Rename failed"));
+        }
         close_rename();
         return;
     }

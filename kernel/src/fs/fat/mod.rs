@@ -7,6 +7,7 @@
 //! - [`table`]: FAT table operations (cluster allocation, chain management)
 //! - [`file`]: File read/write operations
 //! - [`dir`]: Directory operations (listing, lookup, create, delete)
+//! - [`volume`]: Reads USB sticks and memory cards, whose content is not trusted
 
 pub mod bpb;
 pub mod datetime;
@@ -15,6 +16,7 @@ pub(crate) mod esp;
 mod file;
 pub mod lfn;
 mod table;
+pub(crate) mod volume;
 
 #[allow(unused_imports)]
 pub use bpb::*;
