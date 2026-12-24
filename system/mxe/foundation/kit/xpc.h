@@ -28,6 +28,8 @@ enum { XPC_CALL, XPC_REPLY, XPC_FAILED, XPC_RELEASE };
 // Write and read whole messages. `_MXEReceive` gives nil at the end.
 PRIVATE BOOL _MXESend(int socket, NSDictionary *message, MXEXPCParcel *parcel);
 PRIVATE NSDictionary *_MXEReceive(int socket, MXEXPCParcel *parcel);
+enum { XPC_GREETING = 1 }; // bytes that a service sends first on each connection it takes
+PRIVATE void _MXEServiceDoubt(int process);
 PRIVATE BOOL _MXESendDescriptor(int control, int descriptor, int number);
 PRIVATE int _MXEReceiveDescriptor(int control, int *number);
 PRIVATE void _MXEPair(int ends[2]);

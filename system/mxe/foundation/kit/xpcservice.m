@@ -8,6 +8,7 @@
 #import <Foundation/Foundation.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <spawn.h>
 #include <stdlib.h>
 #include <sys/socket.h>
@@ -36,7 +37,7 @@ static NSBundle *service(NSString *name) {
 }
 BOOL _MXEServiceExists(NSString *name) { return service(name) != nil; }
 
-@interface MXEService : NSObject { @public int _control, _process; }
+@interface MXEService : NSObject { @public int _control, _process; BOOL _doubtful; }
 @end
 @implementation MXEService
 - (void)dealloc {
@@ -85,8 +86,25 @@ BOOL _MXEServiceExists(NSString *name) { return service(name) != nil; }
 }
 @end
 
+static NSMutableDictionary *running; // by name, with the lock of MXEService
+
+// A process that ends closes its sockets one after the other. After the loss of
+// a connection the control socket may still take a new one that nobody will
+// answer, so the next connection waits for its greeting.
+void _MXEServiceDoubt(int process) {
+  @synchronized ([MXEService class]) {
+    for (MXEService *s in [running objectEnumerator]) if (s->_process == process) s->_doubtful = YES;
+  }
+}
+static BOOL greeted(int socket) {
+  enum { LONGEST = 5000 };
+  struct pollfd p = {.fd = socket, .events = POLLIN};
+  int n;
+  while ((n = poll(&p, 1, LONGEST)) < 0 && errno == EINTR);
+  char c;
+  return n == 0 || recv(socket, &c, 1, MSG_PEEK) == 1; // a service that is only slow is not gone
+}
 int _MXEServiceConnect(NSString *name, int *process) {
-  static NSMutableDictionary *running;
   int mine = -1;
   @synchronized ([MXEService class]) {
     if (!running) running = [[NSMutableDictionary alloc] init];
@@ -98,14 +116,16 @@ int _MXEServiceConnect(NSString *name, int *process) {
       int ends[2];
       _MXEPair(ends);
       if (ends[0] < 0) break;
-      if (_MXESendDescriptor(s->_control, ends[1], getpid())) {
+      BOOL taken = _MXESendDescriptor(s->_control, ends[1], getpid());
+      close(ends[1]);
+      if (taken && (!s->_doubtful || greeted(ends[0]))) {
+        s->_doubtful = NO;
         mine = ends[0];
         *process = s->_process;
       } else {
         close(ends[0]);
         [running removeObjectForKey:name];
       }
-      close(ends[1]);
     }
   }
   return mine;
@@ -183,6 +203,7 @@ int _MXEServiceConnect(NSString *name, int *process) {
     @autoreleasepool {
       int process = 0, s = _MXEReceiveDescriptor(_control, &process);
       if (s < 0) break;
+      if (_ofProcess) send(s, "", XPC_GREETING, MSG_NOSIGNAL);
       NSXPCConnection *c = [[[NSXPCConnection alloc] _initWithSocket:s process:process] autorelease];
       if (![_delegate respondsToSelector:@selector(listener:shouldAcceptNewConnection:)] || ![_delegate listener:self shouldAcceptNewConnection:c]) [c invalidate];
     }

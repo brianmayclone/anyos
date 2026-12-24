@@ -3,6 +3,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #include <Block_private.h>
+#include <errno.h>
 #include <sys/socket.h>
 #include <stdatomic.h>
 #include <unistd.h>
@@ -231,7 +232,10 @@ KEPT(id, exportedObject, setExportedObject, _object)
   _reading = YES;
   int s = _socket;
   [NSThread detachNewThreadWithBlock:^{
-    for (;;) {
+    char greeting[XPC_GREETING];
+    ssize_t n = 1;
+    if (_name) while ((n = recv(s, greeting, sizeof greeting, MSG_WAITALL)) < 0 && errno == EINTR);
+    while (n > 0) {
       @autoreleasepool {
         MXEXPCParcel *p = [[[MXEXPCParcel alloc] init] autorelease];
         NSDictionary *m = nil;
@@ -244,6 +248,10 @@ KEPT(id, exportedObject, setExportedObject, _object)
   }];
 }
 - (void)_lost:(int)s {
+  if (_name) _MXEServiceDoubt(_process);
+  // Nobody may still write there: the number can soon belong to another file.
+  shutdown(s, SHUT_RDWR);
+  [_writing lock];
   [_lock lock];
   _reading = NO;
   if (_socket == s) _socket = -1;
@@ -252,6 +260,7 @@ KEPT(id, exportedObject, setExportedObject, _object)
   if (again) [self _failAll:NSXPCConnectionInterrupted];
   else [self _end];
   [_lock unlock];
+  [_writing unlock];
   if (again) dispatch_async(_queue, ^{
     void (^b)(void) = [[_cut retain] autorelease];
     if (b) b();
@@ -331,12 +340,15 @@ KEPT(id, exportedObject, setExportedObject, _object)
 - (BOOL)_write:(NSDictionary *)m {
   MXEXPCParcel *p = [[[MXEXPCParcel alloc] init] autorelease];
   p->_connection = self;
-  [_lock lock];
-  int s = [self _connect] ? _socket : -1;
-  [_lock unlock];
-  if (s < 0) return NO;
   [_writing lock];
-  @try { return _MXESend(s, m, p); } @finally { [_writing unlock]; }
+  @try {
+    [_lock lock];
+    int s = [self _connect] ? _socket : -1;
+    [_lock unlock];
+    return s >= 0 && _MXESend(s, m, p);
+  } @finally {
+    [_writing unlock];
+  }
 }
 - (void)_send:(NSInvocation *)i to:(MXERemote *)r {
   id block = nil;
@@ -403,7 +415,8 @@ KEPT(id, exportedObject, setExportedObject, _object)
     // After the calls that came before.
     dispatch_async(_queue, ^{
       [_lock lock];
-      if (n) [_exports removeObjectForKey:n];
+      // Its end may send a message, which must not happen with the lock.
+      if (n) [[[_exports objectForKey:n] retain] autorelease], [_exports removeObjectForKey:n];
       [_lock unlock];
     });
   } else if (n) {
