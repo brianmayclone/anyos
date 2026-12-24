@@ -2,7 +2,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::inventory::Inventory;
-use crate::menu::MenuUi;
+use crate::menu::Menu;
 use crate::player::Player;
 use crate::render::Renderer;
 use crate::save::{PlayerSnapshot, WorldSnapshot, WorldSummary};
@@ -34,7 +34,7 @@ pub struct MiningTarget {
 pub struct GameState {
     pub canvas: libanyui_client::Canvas,
     pub window: libanyui_client::Window,
-    pub menu_ui: MenuUi,
+    pub menu: Menu,
     pub app_mode: AppMode,
     pub settings: GameSettings,
     pub world_summaries: Vec<WorldSummary>,
@@ -61,6 +61,9 @@ pub struct GameState {
     /// Fades from one after a blow.
     pub struck: f32,
     pub hit_at: u32,
+    /// Trembling of the picture, from one to zero.
+    pub shake: f32,
+    pub icons: crate::icons::Icons,
     pub demo: Option<crate::demo::Demo>,
     pub renderer: Renderer,
     pub player: Player,

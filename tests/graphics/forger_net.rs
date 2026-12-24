@@ -4,6 +4,8 @@
 extern crate alloc;
 #[path = "../../apps/forger/src/block.rs"]
 mod block;
+#[path = "../../apps/forger/src/circuit.rs"]
+mod circuit;
 #[path = "../../apps/forger/src/inventory.rs"]
 mod inventory;
 #[path = "../../apps/forger/src/life.rs"]
@@ -312,4 +314,31 @@ fn every_message_survives_the_way() {
     }
     let (s, c) = sin_cos(100.0);
     assert!((s - 100f32.sin()).abs() < 1e-4 && (c - 100f32.cos()).abs() < 1e-4);
+}
+
+#[test]
+fn a_guest_flips_a_switch_and_sees_the_lamp() {
+    let mut g = game(false);
+    let a = g.join("Ada");
+    let [x, y, z] = below(&g, a);
+    let y = y + 1;
+    for (i, id) in [block::BATTERY, block::SWITCH, block::LAMP].into_iter().enumerate() {
+        g.sim.world.set_block(x + i as i32, y - 1, z, block::STONE);
+        g.sim.world.set_block(x + i as i32, y, z, id);
+    }
+    g.run(20);
+    assert_eq!(g.guests[a].sim.world.get_block(x + 2, y, z), block::LAMP);
+    g.guests[a].client.send(ToServer::Touch([x + 1, y, z]));
+    g.run(40);
+    assert_eq!(g.guests[a].sim.world.get_block(x + 2, y, z), block::LAMP_ON);
+    // A state is nothing to own.
+    g.guests[a].client.send(ToServer::Place([x, y + 1, z], block::LAMP_ON));
+    g.run(10);
+    assert_eq!(g.sim.world.get_block(x, y + 1, z), block::AIR);
+    // And an explosion is heard.
+    g.sim.world.set_block(x, y + 1, z, block::CHARGE);
+    g.guests[a].client.send(ToServer::Touch([x, y + 1, z]));
+    g.run(240);
+    assert!(g.guests[a].news.iter().any(|n| matches!(n, News::Blast(_))));
+    same(&g.sim.world, &g.guests[a].sim.world);
 }

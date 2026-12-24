@@ -38,6 +38,8 @@ pub enum ToServer {
     Chat(String),
     /// Back to the starting point after an accident.
     Rescue,
+    /// Flip a switch or light a charge.
+    Touch(Cell),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -188,7 +190,7 @@ impl In<'_> {
         (inside && (0..256).contains(&c[1])).then_some(c)
     }
     fn block(&mut self) -> Option<u8> {
-        self.u8().filter(|&id| (id as usize) < block::BLOCK_COUNT)
+        self.u8().filter(|&id| block::known(id))
     }
     fn flag(&mut self) -> Option<bool> {
         self.u8().filter(|v| *v < 2).map(|v| v == 1)
@@ -230,6 +232,7 @@ impl ToServer {
             Self::Craft(n) => Out::new(8).u8(*n).done(),
             Self::Chat(text) => Out::new(9).text(text, CHAT).done(),
             Self::Rescue => Out::new(10).done(),
+            Self::Touch(c) => Out::new(11).cell(*c).done(),
         }
     }
 
@@ -252,6 +255,7 @@ impl ToServer {
             8 => Self::Craft(r.u8()?),
             9 => Self::Chat(r.text(CHAT)?),
             10 => Self::Rescue,
+            11 => Self::Touch(r.cell()?),
             _ => return None,
         };
         r.0.is_empty().then_some(message)

@@ -256,7 +256,7 @@ pub fn ground(world: &World, x: i32, z: i32) -> Option<i32> {
 
 /// Whether a torch burns close by.
 fn lit(world: &World, [x, y, z]: Cell) -> bool {
-    (-7..=7).any(|dx| (-7..=7).any(|dz| (-3..=4).any(|dy| world.get_block(x + dx, y + dy, z + dz) == block::TORCH)))
+    (-7..=7).any(|dx| (-7..=7).any(|dz| (-3..=4).any(|dy| block::is_light_source(world.get_block(x + dx, y + dy, z + dz)))))
 }
 
 /// Where a creature wants to go in this step.

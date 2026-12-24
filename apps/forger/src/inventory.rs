@@ -1,7 +1,7 @@
 use crate::block;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [u8; 18] = [
+pub const MATERIALS: [u8; 27] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -20,6 +20,15 @@ pub const MATERIALS: [u8; 18] = [
     block::DIAMOND_ORE,
     block::SNOW,
     block::TORCH,
+    block::LAMP,
+    block::BATTERY,
+    block::CABLE,
+    block::SWITCH,
+    block::GATE_AND,
+    block::GATE_OR,
+    block::GATE_XOR,
+    block::GATE_NOT,
+    block::CHARGE,
 ];
 
 pub struct Recipe {
@@ -29,7 +38,7 @@ pub struct Recipe {
     pub yield_count: u16,
 }
 
-pub const RECIPES: [Recipe; 4] = [
+pub const RECIPES: [Recipe; 13] = [
     Recipe {
         ingredient: block::WOOD_LOG,
         cost: 1,
@@ -54,6 +63,15 @@ pub const RECIPES: [Recipe; 4] = [
         product: block::TORCH,
         yield_count: 1,
     },
+    Recipe { ingredient: block::SAND, cost: 2, product: block::LAMP, yield_count: 1 },
+    Recipe { ingredient: block::IRON_ORE, cost: 1, product: block::CABLE, yield_count: 6 },
+    Recipe { ingredient: block::GOLD_ORE, cost: 1, product: block::BATTERY, yield_count: 1 },
+    Recipe { ingredient: block::IRON_ORE, cost: 1, product: block::SWITCH, yield_count: 2 },
+    Recipe { ingredient: block::CLAY, cost: 1, product: block::GATE_AND, yield_count: 1 },
+    Recipe { ingredient: block::CLAY, cost: 1, product: block::GATE_OR, yield_count: 1 },
+    Recipe { ingredient: block::CLAY, cost: 1, product: block::GATE_XOR, yield_count: 1 },
+    Recipe { ingredient: block::CLAY, cost: 1, product: block::GATE_NOT, yield_count: 1 },
+    Recipe { ingredient: block::COAL_ORE, cost: 3, product: block::CHARGE, yield_count: 1 },
 ];
 
 pub struct Inventory {

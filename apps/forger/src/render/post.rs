@@ -97,6 +97,8 @@ impl Target {
 /// Everything that depends on the size of the picture.
 struct Targets {
     scene: Target,
+    /// Copy of the scene that glass looks through.
+    behind: Target,
     occlusion: Target,
     rays: Target,
     /// Two of a quarter and two of a sixteenth of the size, for blurring.
@@ -109,6 +111,7 @@ impl Targets {
         let part = |n: u32, hdr| Target::new((w / n).max(1), (h / n).max(1), hdr, false);
         Self {
             scene: Target::new(w, h, true, true),
+            behind: part(1, true),
             occlusion: part(2, false),
             rays: part(4, false),
             bloom: [part(4, true), part(4, true), part(16, true), part(16, true)],
@@ -116,9 +119,9 @@ impl Targets {
         }
     }
 
-    fn all(&self) -> [&Target; 8] {
+    fn all(&self) -> [&Target; 9] {
         let [a, b, c, d] = &self.bloom;
-        [&self.scene, &self.occlusion, &self.rays, a, b, c, d, &self.picture]
+        [&self.scene, &self.behind, &self.occlusion, &self.rays, a, b, c, d, &self.picture]
     }
 }
 
@@ -129,6 +132,7 @@ pub struct Post {
     rays: Pass,
     picture: Pass,
     smooth: Pass,
+    copy: Pass,
     targets: Option<Targets>,
 }
 
@@ -166,9 +170,10 @@ impl Post {
             rays: Pass::new(FS_RAYS),
             picture: Pass::new(FS_PICTURE),
             smooth: Pass::new(FS_SMOOTH),
+            copy: Pass::new(FS_COPY),
             targets: None,
         };
-        let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.picture, &post.smooth]
+        let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.picture, &post.smooth, &post.copy]
             .iter()
             .all(|p| gl::get_program_link_status(p.program));
         anyos_std::println!("forger: high quality picture on the graphics card, ready={}", linked);
@@ -187,6 +192,19 @@ impl Post {
         let scene = &self.targets.as_ref().unwrap().scene;
         gl::bind_framebuffer(gl::GL_FRAMEBUFFER, scene.framebuffer);
         gl::viewport(0, 0, width as i32, height as i32);
+    }
+
+    /// Copy what is drawn so far and go on with the scene.
+    pub fn behind(&self, quad: u32) -> u32 {
+        let Some(t) = &self.targets else { return 0 };
+        gl::disable(gl::GL_DEPTH_TEST);
+        gl::disable(gl::GL_BLEND);
+        gl::bind_buffer(gl::GL_ARRAY_BUFFER, quad);
+        self.copy.draw(&t.behind, &[("uScene", t.scene.color)], |_| {});
+        gl::bind_framebuffer(gl::GL_FRAMEBUFFER, t.scene.framebuffer);
+        gl::viewport(0, 0, t.scene.width as i32, t.scene.height as i32);
+        gl::enable(gl::GL_DEPTH_TEST);
+        t.behind.color
     }
 
     /// Finish the picture and leave it in the window.

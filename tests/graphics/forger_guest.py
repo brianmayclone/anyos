@@ -128,7 +128,8 @@ def main():
                 # The keyboard reaches everything: tab moves on, space presses.
                 for name, keys in [("pause", ("esc",)), ("settings", ("tab", "spc")),
                                    ("paused", ("esc",)), ("resumed", ("esc",)),
-                                   ("title", ("esc", "tab", "tab", "spc"))]:
+                                   ("title", ("esc", "down", "down", "ret")),
+                                   ("worlds", ("ret", "o", "l", "a")), ("together", ("esc", "down", "ret"))]:
                     for key in keys:
                         guest.send("sendkey " + key)
                         time.sleep(0.3)

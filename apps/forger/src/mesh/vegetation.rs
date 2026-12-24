@@ -35,6 +35,12 @@ impl Plants {
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
         let cell = visible_face_cell(world, x, y, z, face)?;
         match cell.block_id {
+            id if block::is_slim(id) && id != block::TORCH => {
+                if face == 0 {
+                    super::devices::device(&mut self.trees, world, [x, y, z], id);
+                }
+                return None;
+            }
             block::LEAVES => {
                 crown(&mut self.trees, world, [x, y, z], cell);
                 return None;

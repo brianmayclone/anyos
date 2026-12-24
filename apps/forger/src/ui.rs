@@ -2,7 +2,9 @@ use anyos_std::i18n::{t, tf};
 use alloc::format;
 
 use crate::block;
-use crate::inventory::{Inventory, HOTBAR_SLOTS};
+use crate::paint::{Painter, ACCENT};
+use crate::icons::{self, Icons};
+use crate::inventory::{Inventory, HOTBAR_SLOTS, MATERIALS, RECIPES};
 
 pub fn draw_hud(
     canvas: &libanyui_client::Canvas,
@@ -16,6 +18,7 @@ pub fn draw_hud(
     captured: bool,
     rescued: bool,
     fps: Option<u32>,
+    icons: &Icons,
 ) {
     let cx = canvas_w as i32 / 2;
     let cy = canvas_h as i32 / 2;
@@ -33,9 +36,9 @@ pub fn draw_hud(
             bar(canvas, x, y, t("Breath"), vitals.air / crate::survival::MAX_AIR, 0xFF6CC8F0);
         }
     }
-    draw_hotbar(canvas, canvas_w, canvas_h, inventory);
+    draw_hotbar(canvas, canvas_w, canvas_h, inventory, icons);
     if backpack {
-        draw_backpack(canvas, canvas_w, canvas_h, inventory);
+        draw_backpack(canvas, canvas_w, canvas_h, inventory, icons);
     } else {
         draw_crosshair(canvas, canvas_w, canvas_h);
         draw_mining_overlay(canvas, canvas_w, canvas_h, mining_progress, target_block);
@@ -46,7 +49,7 @@ pub fn draw_hud(
                 t("Click   Look around     E   Inventory     H   Helper     Esc   Pause")
             };
             let w = libanyui_client::measure_text(text, 1, 12).0 as i32;
-            canvas.fill_rect(cx - w / 2 - 14, cy + 54, w as u32 + 28, 26, 0xE2152430);
+            Painter::new(canvas).fill(cx - w / 2 - 14, cy + 54, w + 28, 26, 8, 0xA0161A1E);
             canvas.draw_text(cx - w / 2, cy + 60, 0xFFEDF6E8, 1, 12, text);
         }
     }
@@ -58,56 +61,54 @@ const BAR_W: i32 = 200;
 fn bar(c: &libanyui_client::Canvas, x: i32, y: i32, name: &str, part: f32, color: u32) {
     c.draw_text(x + 1, y - 13, 0x90000000, 1, 11, name);
     c.draw_text(x, y - 14, 0xFFFFFFFF, 1, 11, name);
-    c.fill_rect(x, y + 2, BAR_W as u32, 6, 0x80101418);
-    c.fill_rect(x, y + 2, (BAR_W as f32 * part.clamp(0.0, 1.0)) as u32, 6, color);
+    let p = Painter::new(c);
+    p.fill(x, y + 2, BAR_W, 6, 3, 0x80101418);
+    p.fill(x, y + 2, ((BAR_W as f32 * part.clamp(0.0, 1.0)) as i32).max(6), 6, 3, color);
 }
 
-/// Isometric material chips use the game's own palette.
-fn chip(c: &libanyui_client::Canvas, x: i32, y: i32, id: u8) {
-    let tint = |top, k: f32| {
-        let (r, g, b) = block::block_color(id, top, false);
-        let v = |p: f32| (p * k * 255.0).min(255.0) as u32;
-        0xFF000000 | (v(r) << 16) | (v(g) << 8) | v(b)
-    };
-    let (a, b, top) = (tint(false, 1.05), tint(false, 0.68), tint(true, 1.3));
-    for dx in 0..10 {
-        let dy = dx / 2;
-        c.draw_line(x - dx - 1, y + 4 - dy, x - dx - 1, y + 13 - dy, a);
-        c.draw_line(x + dx, y + 4 - dy, x + dx, y + 13 - dy, b);
-        c.draw_line(x - dx - 1, y - 5 + dy, x - dx - 1, y + 4 - dy, top);
-        c.draw_line(x + dx, y - 5 + dy, x + dx, y + 4 - dy, top);
-    }
-}
+const COLUMNS: i32 = 9;
+const CELL_W: i32 = 74;
+const CELL_H: i32 = 66;
+const BAG_W: i32 = COLUMNS * CELL_W + 32;
+const BAG_H: i32 = 436;
+const RECIPES_Y: i32 = 296;
+const RECIPE_W: i32 = COLUMNS * CELL_W / 3;
+const RECIPE_H: i32 = 26;
 
 fn bag_origin(w: u32, h: u32) -> (i32, i32) {
-    (w as i32 / 2 - 234, h as i32 / 2 - 191)
-}
-pub fn inventory_click(inventory: &mut Inventory, w: u32, h: u32, x: i32, y: i32) -> Option<usize> {
-    let (ox, oy) = bag_origin(w, h);
-    let (dx, dy) = (x - ox - 18, y - oy - 64);
-    if (0..432).contains(&dx) && (0..180).contains(&dy) && dx % 72 < 68 && dy % 60 < 56 {
-        let i = (dy / 60 * 6 + dx / 72) as usize;
-        inventory.bind(crate::inventory::MATERIALS[i]);
-    }
-    let dy = dy - 208;
-    if (0..432).contains(&dx) && (0..60).contains(&dy) && dx % 216 < 212 && dy % 30 < 27 {
-        let recipe = (dy / 30 * 2 + dx / 216) as usize;
-        return inventory.craft(recipe).then_some(recipe);
-    }
-    None
+    ((w as i32 - BAG_W) / 2, ((h as i32 - 60 - BAG_H) / 2).max(4))
 }
 
-fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Inventory) {
+/// Which cell of a table with cells of `cw` by `ch` lies at `x`, `y`.
+fn hit(x: i32, y: i32, cw: i32, ch: i32, columns: i32, count: usize) -> Option<usize> {
+    let inside = x >= 0 && y >= 0 && x < columns * cw && x % cw < cw - 4 && y % ch < ch - 3;
+    let i = (y / ch * columns + x / cw) as usize;
+    (inside && i < count).then_some(i)
+}
+
+pub fn inventory_click(inventory: &mut Inventory, w: u32, h: u32, x: i32, y: i32) -> Option<usize> {
     let (ox, oy) = bag_origin(w, h);
-    c.fill_rect(ox, oy, 468, 348, 0xFF0F1E29);
-    c.draw_rect(ox, oy, 468, 348, 0xFF5C7D85, 1);
-    c.fill_rect(ox + 18, oy + 14, 4, 20, 0xFFF9C46A);
-    c.draw_text(ox + 29, oy + 14, 0xFFFFF1D9, 1, 18, t("Supplies"));
-    c.draw_text(ox + 338, oy + 17, 0xFF9DC5C6, 1, 12, t("E   Close"));
+    let (x, y) = (x - ox - 18, y - oy);
+    if let Some(i) = hit(x, y - 66, CELL_W, CELL_H, COLUMNS, MATERIALS.len()) {
+        inventory.bind(MATERIALS[i]);
+    }
+    let recipe = hit(x, y - RECIPES_Y, RECIPE_W, RECIPE_H, 3, RECIPES.len())?;
+    inventory.craft(recipe).then_some(recipe)
+}
+
+fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Inventory, icons: &Icons) {
+    let (ox, oy) = bag_origin(w, h);
+    let p = Painter::new(c);
+    p.panel(ox, oy, BAG_W, BAG_H, 14, 0xE8242B32, 0xF0171C21);
+    p.frame(ox, oy, BAG_W, BAG_H, 14, 1.0, 0x30FFFFFF);
+    c.draw_text(ox + 18, oy + 14, 0xFFFFFFFF, 1, 18, t("Supplies"));
+    let close = t("E   Close");
+    let cw = libanyui_client::measure_text(close, 1, 12).0 as i32;
+    c.draw_text(ox + BAG_W - 18 - cw, oy + 18, 0xFFA8B0B8, 1, 12, close);
     c.draw_text(
         ox + 18,
-        oy + 41,
-        0xFFB4CFD4,
+        oy + 42,
+        0xFFA8B0B8,
         1,
         12,
         &tf(
@@ -115,43 +116,33 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
             &[&format!("{}", inventory.selected_slot() + 1)],
         ),
     );
-    for (i, &id) in crate::inventory::MATERIALS.iter().enumerate() {
-        let x = ox + 18 + (i % 6) as i32 * 72;
-        let y = oy + 64 + (i / 6) as i32 * 60;
+    for (i, &id) in MATERIALS.iter().enumerate() {
+        let x = ox + 18 + i as i32 % COLUMNS * CELL_W;
+        let y = oy + 66 + i as i32 / COLUMNS * CELL_H;
         let n = inventory.count(id);
-        c.fill_rect(x, y, 68, 56, if n > 0 { 0xFF284652 } else { 0xFF192C3A });
+        let (w, h) = (CELL_W - 4, CELL_H - 3);
+        p.fill(x, y, w, h, 7, if n > 0 { 0x20FFFFFF } else { 0x0CFFFFFF });
         if inventory.selected_block() == Some(id) {
-            c.draw_rect(x, y, 68, 56, 0xFFF9C46A, 2);
+            p.frame(x, y, w, h, 7, 2.0, ACCENT);
         }
-        chip(c, x + 18, y + 15, id);
-        c.draw_text(x + 33, y + 11, 0xFFFDE9B9, 1, 11, &format!("{}", n));
-        c.draw_text(
-            x + 5,
-            y + 35,
-            if n > 0 { 0xFFFFFFFF } else { 0xFFA1B3BC },
-            1,
-            10,
-            t(block::BLOCK_NAMES[id as usize]),
-        );
+        p.image(x + 5, y + 4, icons::SIZE, icons.get(id), n == 0);
+        let count = format!("{}", n);
+        let cw = libanyui_client::measure_text(&count, 1, 12).0 as i32;
+        c.draw_text(x + w - 6 - cw, y + 24, if n > 0 { 0xFFFFFFFF } else { 0xFF7C868E }, 1, 12, &count);
+        c.draw_text(x + 5, y + 44, if n > 0 { 0xFFE4E8EA } else { 0xFF7C868E }, 1, 10, t(block::BLOCK_NAMES[id as usize]));
     }
-    c.draw_text(ox + 18, oy + 249, 0xFFFFE6B3, 1, 13, t("Crafting"));
-    for (i, r) in crate::inventory::RECIPES.iter().enumerate() {
-        let x = ox + 18 + (i % 2) as i32 * 216;
-        let y = oy + 272 + (i / 2) as i32 * 30;
+    c.draw_text(ox + 18, oy + RECIPES_Y - 24, 0xFFFFFFFF, 1, 14, t("Crafting"));
+    for (i, r) in RECIPES.iter().enumerate() {
+        let x = ox + 18 + i as i32 % 3 * RECIPE_W;
+        let y = oy + RECIPES_Y + i as i32 / 3 * RECIPE_H;
         let available = inventory.count(r.ingredient) >= r.cost;
-        c.fill_rect(
-            x,
-            y,
-            212,
-            27,
-            if available { 0xFF326C59 } else { 0xFF1E3441 },
-        );
+        p.fill(x, y, RECIPE_W - 4, RECIPE_H - 3, 6, if available { 0x34FFFFFF } else { 0x0CFFFFFF });
         c.draw_text(
             x + 8,
-            y + 6,
-            if available { 0xFFFFFFFF } else { 0xFF93A9B6 },
+            y + 5,
+            if available { 0xFFFFFFFF } else { 0xFF7C868E },
             1,
-            12,
+            11,
             &format!(
                 "{} {}   →   {} {}",
                 r.cost,
@@ -185,7 +176,9 @@ fn draw_hotbar(
     canvas_w: u32,
     canvas_h: u32,
     inventory: &Inventory,
+    icons: &Icons,
 ) {
+    let p = Painter::new(canvas);
     let slot_w = SLOT_W;
     let slot_h = 44i32;
     let start_x = (canvas_w as i32 - hotbar_width()) / 2;
@@ -194,22 +187,16 @@ fn draw_hotbar(
     for slot in 0..HOTBAR_SLOTS {
         let x = start_x + slot as i32 * (slot_w + SLOT_GAP);
         let selected = slot == inventory.selected_slot();
-        let (w, h) = (slot_w as u32, slot_h as u32);
-        canvas.fill_rect(x, y, w, h, if selected { 0xB0303840 } else { 0x80181C20 });
+        p.fill(x, y, slot_w, slot_h, 8, if selected { 0xB0303840 } else { 0x80181C20 });
         if selected {
-            canvas.draw_rect(x - 1, y - 1, w + 2, h + 2, 0xFFFFFFFF, 2);
+            p.frame(x - 1, y - 1, slot_w + 2, slot_h + 2, 9, 2.0, ACCENT);
         }
         if let Some(block_id) = inventory.slot_block(slot) {
-            chip(canvas, x + slot_w / 2, y + 15, block_id);
+            p.image(x + (slot_w - icons::SIZE as i32) / 2, y + 2, icons::SIZE, icons.get(block_id), inventory.slot_count(slot) == 0);
             let count = alloc::format!("{}", inventory.slot_count(slot));
-            canvas.draw_text(
-                x + slot_w - 5 - count.len() as i32 * 7,
-                y + 28,
-                0xFFFFFFFF,
-                1,
-                11,
-                &count,
-            );
+            let at = x + slot_w - 5 - libanyui_client::measure_text(&count, 1, 11).0 as i32;
+            canvas.draw_text(at + 1, y + 29, 0xC0000000, 1, 11, &count);
+            canvas.draw_text(at, y + 28, 0xFFFFFFFF, 1, 11, &count);
         }
     }
 }
@@ -299,11 +286,12 @@ fn shaded(c: &libanyui_client::Canvas, x: i32, y: i32, text: &str) {
 pub fn draw_company(s: &crate::state::GameState) {
     use crate::math::*;
     let c = &s.canvas;
+    let p = Painter::new(c);
     let (w, h) = (s.canvas_w as i32, s.canvas_h as i32);
     if s.struck > 0.0 {
         let red = ((s.struck * 110.0) as u32) << 24 | 0xC02818;
         for (x, y, w, h) in [(0, 0, w, 18), (0, h - 18, w, 18), (0, 18, 18, h - 36), (w - 18, 18, 18, h - 36)] {
-            c.fill_rect(x, y, w as u32, h as u32, red);
+            p.fill(x, y, w, h, 0, red);
         }
     }
     let (ex, ey, ez) = s.player.eye_position();
@@ -323,7 +311,7 @@ pub fn draw_company(s: &crate::state::GameState) {
         let tw = libanyui_client::measure_text(&other.name, 1, 13).0;
         let x = w / 2 + (dot(to, right) * unit) as i32 - tw as i32 / 2;
         let y = h / 2 - (dot(to, up) * unit) as i32 - 18;
-        c.fill_rect(x - 6, y - 3, tw + 12, 20, 0x70101418);
+        p.fill(x - 6, y - 3, tw as i32 + 12, 20, 5, 0x70101418);
         c.draw_text(x, y, 0xFFFFFFFF, 1, 13, &other.name);
     }
     let mut y = h - 120 - s.talk.len() as i32 * 19;
@@ -332,7 +320,7 @@ pub fn draw_company(s: &crate::state::GameState) {
         y += 19;
     }
     if let Some(line) = &s.chat {
-        c.fill_rect(8, h - 114, w as u32 / 2, 24, 0xB0101418);
+        p.fill(8, h - 114, w / 2, 24, 6, 0xB0101418);
         c.draw_text(14, h - 109, 0xFFFFFFFF, 1, 13, &format!("{}_", line));
     }
     if s.orders {
@@ -345,14 +333,15 @@ fn draw_orders(s: &crate::state::GameState) {
     let now = crate::session::helper(s);
     let names = ["Follow me", "Gather", "Build a hut", "Guard", "Wait here"];
     let (x, y) = (s.canvas_w as i32 - 226, s.canvas_h as i32 / 2 - 100);
-    c.fill_rect(x, y, 212, 196, 0xE2152430);
+    let p = Painter::new(c);
+    p.panel(x, y, 212, 196, 12, 0xE0242B32, 0xE8171C21);
     c.draw_text(x + 14, y + 12, 0xFFFFFFFF, 1, 15, t("Helper"));
     for (i, name) in names.iter().chain(&["Come here"]).enumerate() {
-        let line = y + 40 + i as i32 * 24;
+        let line = y + 42 + i as i32 * 24;
         if now == crate::life::Order::from_u8(i as u8) {
-            c.fill_rect(x + 8, line - 4, 196, 22, 0x40FFFFFF);
+            p.fill(x + 8, line - 4, 196, 22, 6, 0x40FFFFFF);
         }
-        c.draw_text(x + 16, line, 0xFFB4CFD4, 1, 13, &format!("{}", i + 1));
+        c.draw_text(x + 16, line, 0xFFD8DEE2, 1, 13, &format!("{}", i + 1));
         c.draw_text(x + 38, line, 0xFFFFFFFF, 1, 13, t(name));
     }
 }

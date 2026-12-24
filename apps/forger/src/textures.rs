@@ -49,7 +49,27 @@ pub const HUSK: u8 = GLOW + 1;
 pub const RED: u8 = HUSK + 1;
 /// The first of five shirts.
 pub const SHIRT: u8 = RED + 1;
-const TILE_COUNT: usize = SHIRT as usize + 5;
+const SHIRT_END: u8 = SHIRT + 4;
+pub const COPPER_LIVE: u8 = SHIRT + 5;
+const LAMP_LIT: u8 = COPPER_LIVE + 1;
+const TILE_COUNT: usize = LAMP_LIT as usize + 1;
+
+/// Signs on the gates, five by seven dots a letter.
+const SIGNS: [&[[u8; 7]]; 4] = [
+    &[[0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101]],
+    &[[0b01000, 0b00100, 0b00010, 0b00100, 0b01000, 0b00000, 0b01110], ONE],
+    &[[0b00000, 0b00000, 0b01110, 0b00000, 0b01110, 0b00000, 0b00000], ONE],
+    &[ONE],
+];
+const ONE: [u8; 7] = [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110];
+
+fn sign(gate: usize, x: usize, y: usize) -> bool {
+    let letters = SIGNS[gate];
+    let left = 32 - letters.len() * 9;
+    let Some(x) = x.checked_sub(left).map(|x| x / 3) else { return false };
+    let Some(y) = y.checked_sub(20).map(|y| y / 3) else { return false };
+    letters.get(x / 6).is_some_and(|rows| y < 7 && x % 6 < 5 && rows[y] >> (4 - x % 6) & 1 == 1)
+}
 const _: () = assert!(TILE_COUNT <= ATLAS_COLS * ATLAS_ROWS);
 
 fn shade(rgb: [i16; 3], light: i16) -> (u8, u8, u8, u8) {
@@ -123,15 +143,6 @@ fn base_color(id: u8, x: usize, y: usize) -> (u8, u8, u8, u8) {
             }
         }
         block::SNOW => shade([225, 238, 249], blotch / 3 + grain / 4),
-        block::GLASS => {
-            if x == 0 || y == 0 || x == 15 || y == 15 {
-                (127, 182, 191, 170)
-            } else if matches!(x + y, 7 | 8 | 12 | 22) {
-                (232, 249, 253, 130)
-            } else {
-                (166, 215, 227, 52)
-            }
-        }
         block::CLAY => shade([179, 132, 117], grain / 3 + noise(x / 8, y / 2) / 2),
         FLAME => shade([255, 228, 107], grain / 2),
         block::TORCH => match y {
@@ -152,7 +163,9 @@ pub fn face_block_id(id: u8, face: Face) -> u8 {
         (block::WOOD_LOG, Face::Top | Face::Bottom) => CUT_LOG,
         (block::LEAVES, Face::Top) => CANOPY,
         (block::TORCH, Face::Top) => FLAME,
-        _ => id,
+        (block::LAMP_ON, _) => LAMP_LIT,
+        (block::CABLE_ON, _) => COPPER_LIVE,
+        _ => block::item(id),
     }
 }
 
@@ -284,8 +297,65 @@ fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
             (shade(base, strand / 2 + clump / 2), strand / 2)
         }
         SKIN => (shade([226, 176, 138], clump / 5 + grain / 10), 0),
+        block::GLASS => {
+            let sheen = if (x + y) % 64 / 8 == 3 { 18 } else { 0 };
+            (shade([178, 214, 216], sheen + patch / 6), 0)
+        }
+        // A crate with a warning.
+        block::CHARGE => {
+            let edge = x < 4 || x >= 60 || y < 4 || y >= 60;
+            if edge {
+                (shade([74, 66, 44], grain / 4 + clump / 2), 4)
+            } else if (22..42).contains(&y) {
+                let stripe = (x + y) / 9 % 2 == 0;
+                (shade(if stripe { [232, 184, 44] } else { [34, 32, 32] }, clump / 4), 2)
+            } else {
+                let plank = y % 9 == 0;
+                (shade([128, 112, 66], patch / 2 + grain / 4 - plank as i16 * 34), -(plank as i16) * 4)
+            }
+        }
+        block::CABLE => (shade([190, 106, 58], clump / 2 + grain / 6), clump / 3),
+        COPPER_LIVE => (shade([255, 176, 84], clump / 4), 0),
+        block::SWITCH => {
+            let rim = x < 4 || x >= 60 || y < 4 || y >= 60;
+            (shade([168, 176, 184], patch / 4 + grain / 8 - rim as i16 * 40), -(rim as i16) * 5)
+        }
+        block::BATTERY => {
+            let rim = x < 4 || x >= 60 || y < 4 || y >= 60;
+            // A bolt in the middle.
+            let (u, v) = (x as i16 - 32, y as i16 - 32);
+            let bolt = v.abs() < 20 && if v < 0 { (u + v / 2 + 2).abs() < 5 } else { (u + v / 2 - 8).abs() < 5 } || v.abs() < 3 && u.abs() < 9;
+            if bolt {
+                (shade([250, 206, 74], 0), 3)
+            } else if rim {
+                (shade([150, 158, 164], clump / 2), 4)
+            } else {
+                (shade([44, 74, 62], patch / 3 + grain / 6), 0)
+            }
+        }
+        block::LAMP | LAMP_LIT => {
+            let frame = x < 5 || x >= 59 || y < 5 || y >= 59 || (30..34).contains(&x) || (30..34).contains(&y);
+            if frame {
+                (shade([92, 88, 84], clump / 2), 6)
+            } else if id == LAMP_LIT {
+                ((255, 236, 178, 255), 0)
+            } else {
+                (shade([206, 198, 178], patch / 3), 0)
+            }
+        }
+        block::GATE_AND..=block::GATE_NOT => {
+            let rim = x < 3 || x >= 61 || y < 3 || y >= 61;
+            if sign((id - block::GATE_AND) as usize, x, y) {
+                ((238, 244, 236, 255), 1)
+            } else if (28..36).contains(&x) && y < 12 {
+                // Points to the output.
+                (shade([236, 160, 76], 0), 2)
+            } else {
+                (shade([32, 92, 74], patch / 4 + grain / 8 - rim as i16 * 24), 0)
+            }
+        }
         // Woven threads.
-        TROUSERS | RED | SHIRT..=u8::MAX => {
+        TROUSERS | RED | SHIRT..=SHIRT_END => {
             let base = match id {
                 TROUSERS => [62, 74, 108],
                 RED => [208, 62, 50],
@@ -351,6 +421,25 @@ fn foliage(tile: &mut [(Color, i16)], id: u8) {
             }
         }
     }
+}
+
+/// Border around each tile, so smaller levels and smooth edges never mix in
+/// a neighbour.
+const BORDER: usize = 8;
+pub const WIDE: usize = ATLAS_COLS * (TEX_SIZE + 2 * BORDER);
+
+/// The same tiles with their own opposite edges repeated around them.
+pub fn with_borders(pixels: &[u8]) -> Vec<u8> {
+    let step = TEX_SIZE + 2 * BORDER;
+    let mut out = Vec::with_capacity(WIDE * WIDE * 4);
+    let from = |at: usize| at / step * TEX_SIZE + (at % step + TEX_SIZE - BORDER) % TEX_SIZE;
+    for y in 0..WIDE {
+        for x in 0..WIDE {
+            let i = (from(y) * ATLAS_W + from(x)) * 4;
+            out.extend_from_slice(&pixels[i..i + 4]);
+        }
+    }
+    out
 }
 
 pub fn generate_atlas() -> Atlas {

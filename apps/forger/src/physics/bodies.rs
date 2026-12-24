@@ -94,8 +94,16 @@ impl Bodies {
         self.cubes.push(Cube { key: self.next, kind, id, pos, vel, turn: Turn::NONE, spin, half, age: 0.0, resting: 0.0 });
     }
 
+    /// Hurl a loose block away.
+    pub fn throw(&mut self, id: u8, pos: V3, vel: V3) {
+        if self.count(Kind::Loose) < LOOSE {
+            self.cube(Kind::Loose, id, pos, vel, 0.48);
+        }
+    }
+
     /// Let a thing jump out of a broken block.
     pub fn drop_item(&mut self, id: u8, pos: V3) {
+        let id = block::item(id);
         if !block::is_collectible(id) {
             return;
         }
@@ -227,7 +235,7 @@ impl Bodies {
             } else if id == block::WOOD_LOG && body.tips.is_some() {
                 self.drop_item(id, pos);
                 self.chips(id, pos, 2, 2.0);
-            } else if id == block::TORCH {
+            } else if block::is_slim(id) {
                 self.drop_item(id, pos);
             } else if whole {
                 settle(world, flow, cell(pos), id, !whole);
@@ -350,7 +358,7 @@ fn settle(world: &mut World, flow: &mut Flow, [mut x, y, mut z]: Cell, id: u8, s
         (x, z) = (x + side[0], z + side[2]);
     }
     for y in y..y + 12 {
-        if world.can_place(x, y, z) || world.get_block(x, y, z) == block::TORCH {
+        if world.can_place(x, y, z) || block::is_slim(world.get_block(x, y, z)) {
             world.set_block(x, y, z, id);
             flow.wake([x, y + 1, z]);
             return;

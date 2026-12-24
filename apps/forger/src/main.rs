@@ -11,7 +11,9 @@ use alloc::vec::Vec;
 use libgl_client as gl;
 
 mod block;
+mod circuit;
 mod game;
+mod icons;
 mod inventory;
 mod life;
 mod net;
@@ -24,6 +26,7 @@ mod math;
 mod mesh;
 mod noise;
 mod physics;
+mod paint;
 mod player;
 mod render;
 mod save;
@@ -64,6 +67,9 @@ pub(crate) fn release_mouse(s: &mut GameState) {
 fn place_targeted_block(s: &mut GameState) {
     let (ex, ey, ez) = s.player.eye_position();
     if let Some(hit) = player::raycast(&s.sim.world, ex, ey, ez, s.player.yaw, s.player.pitch) {
+        if session::touch(s, [hit.x, hit.y, hit.z]) {
+            return;
+        }
         session::put(s, [hit.prev_x, hit.prev_y, hit.prev_z]);
         game::sync_selected_block(&s.inventory, &mut s.player);
     }
@@ -147,7 +153,7 @@ fn main() {
     let window = libanyui_client::Window::new("Forger", 50, 50, 800, 600);
     let canvas = libanyui_client::Canvas::new(800, 600);
     canvas.set_dock(libanyui_client::DOCK_FILL);
-    canvas.set_interactive(true);
+    canvas.set_console_input();
     window.add(&canvas);
     window.set_visible(true);
 
@@ -200,14 +206,16 @@ fn main() {
         }
     }
 
-    let menu_ui = menu::build(&window, canvas_w, canvas_h, &settings);
+    let atlas = textures::generate_atlas();
+    let menu = menu::Menu::new(&settings, &atlas);
+    let icons = icons::Icons::new(&atlas.color);
     let world_summaries = save::load_world_summaries();
 
     unsafe {
         STATE = Some(GameState {
             canvas,
             window,
-            menu_ui,
+            menu,
             app_mode: AppMode::MainMenu,
             settings,
             world_summaries,
@@ -228,6 +236,8 @@ fn main() {
             orders: false,
             struck: 0.0,
             hit_at: 0,
+            shake: 0.0,
+            icons,
             demo: None,
             renderer,
             player: Player::new_uninit(),
@@ -287,6 +297,9 @@ fn main() {
         if opts.split_whitespace().any(|arg| arg == "--host") {
             session::open(s);
         }
+        if opts.split_whitespace().any(|arg| arg == "--workshop") {
+            demo::workshop(s);
+        }
         if opts.split_whitespace().any(|arg| arg == "--zoo") {
             demo::zoo(s);
         }
@@ -312,6 +325,8 @@ fn main() {
         if s.app_mode != AppMode::InGame {
             if ke.keycode == libanyui_client::KEY_ESCAPE {
                 menu::back(s);
+            } else {
+                s.menu.key(ke.keycode, ke.char_code);
             }
             return;
         }
@@ -406,6 +421,9 @@ fn main() {
     canvas_ref.on_mouse_down(|x, y, button| {
         let s = unsafe { STATE.as_mut().unwrap() };
         if s.app_mode != AppMode::InGame {
+            if button <= 1 {
+                s.menu.click();
+            }
             return;
         }
         if s.backpack {
@@ -446,7 +464,9 @@ fn main() {
 
     canvas_ref.on_wheel(|dz| {
         let s = unsafe { STATE.as_mut().unwrap() };
-        if s.app_mode == AppMode::InGame && s.mouse_captured && dz != 0 {
+        if s.app_mode != AppMode::InGame {
+            s.menu.wheel(-dz.signum());
+        } else if s.mouse_captured && dz != 0 {
             s.inventory.select_next_filled(-dz.signum());
             game::sync_selected_block(&s.inventory, &mut s.player);
         }

@@ -3,7 +3,7 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use libgl_client as gl;
 
-use crate::mesh::{ChunkMesh, FLOATS_PER_VERTEX};
+use crate::mesh::{ChunkMesh, Kind, FLOATS_PER_VERTEX};
 
 // ---------------------------------------------------------------------------
 // Type alias
@@ -100,6 +100,8 @@ pub struct Renderer {
     pub sky_program: u32,
     pub shadow_program: u32,
     pub atlas_tex: u32,
+    /// With borders on graphics cards, else the same as `atlas_tex`.
+    terrain_tex: u32,
     normal_tex: u32,
     pub sky_vbo: u32,
     // Block shader uniform/attrib locations
@@ -126,6 +128,7 @@ pub struct Renderer {
     // Sky shader locations
     sky: Atmosphere,
     water: [Water; 2],
+    glass: Water,
     clouds: u32,
     surface: SurfaceMap,
     white: u32,
@@ -227,7 +230,11 @@ struct Water {
 impl Water {
     fn new(fragment: &str, linear: bool) -> Self {
         let linear = linear.then(|| fragment.replace(gpu_shaders::WATER_END, gpu_shaders::WATER_LINEAR));
-        let program = compile_program(VS_WATER, linear.as_deref().unwrap_or(fragment));
+        Self::of(compile_program(VS_WATER, linear.as_deref().unwrap_or(fragment)))
+    }
+
+    /// The uniforms glass and water have in common.
+    fn of(program: u32) -> Self {
         Self {
             program,
             sky: Atmosphere::new(program),
@@ -378,6 +385,7 @@ impl Renderer {
         let shadow_program = compile_program(VS_SHADOW, FS_SHADOW);
 
         let water = [Water::new(FS_WATER, rich), Water::new(FS_REFLECT, rich)];
+        let glass = Water::of(compile_program(VS_GLASS, if rich { FS_GLASS_REFRACT } else { FS_GLASS }));
         let resolution = crate::textures::CLOUD_SIZE as u32;
         let clouds = texture(
             resolution,
@@ -392,11 +400,19 @@ impl Renderer {
         let atlas_w = crate::textures::ATLAS_W as u32;
         let atlas_h = crate::textures::ATLAS_H as u32;
         let atlas_tex = texture(atlas_w, atlas_h, &atlas.color, gl::GL_LINEAR);
-        let normal_tex = texture(atlas_w, atlas_h, &atlas.normals, gl::GL_LINEAR);
+        let mut terrain_tex = atlas_tex;
+        let normal_tex;
+        if rich {
+            use crate::textures::{with_borders, WIDE};
+            terrain_tex = texture(WIDE as u32, WIDE as u32, &with_borders(&atlas.color), gl::GL_LINEAR);
+            normal_tex = texture(WIDE as u32, WIDE as u32, &with_borders(&atlas.normals), gl::GL_LINEAR);
+        } else {
+            normal_tex = texture(atlas_w, atlas_h, &atlas.normals, gl::GL_LINEAR);
+        }
         if rich {
             // Three smaller levels keep eight texels per tile. Below that
             // neighbouring materials of the atlas would run together.
-            for id in [atlas_tex, normal_tex] {
+            for id in [terrain_tex, normal_tex] {
                 gl::bind_texture(gl::GL_TEXTURE_2D, id);
                 gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MIN_FILTER, gl::GL_LINEAR_MIPMAP_LINEAR as i32);
                 gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MAX_LEVEL, 3);
@@ -475,6 +491,7 @@ impl Renderer {
             sky_program,
             shadow_program,
             atlas_tex,
+            terrain_tex,
             normal_tex,
             sky_vbo,
             u_mvp,
@@ -499,6 +516,7 @@ impl Renderer {
             a_shadow_position,
             sky,
             water,
+            glass,
             clouds,
             surface: SurfaceMap {
                 chunks: BTreeMap::new(),
@@ -801,8 +819,8 @@ impl Renderer {
                     let dz = ccz - cam_z;
                     let d = dx * dx + dz * dz;
                     if d <= self.fog_distance * self.fog_distance {
-                        let (_, terrain) = chunk.ranges.draw(&mvp, false, d < 900.0);
-                        let (_, water) = chunk.ranges.draw(&mvp, true, false);
+                        let (_, terrain) = chunk.ranges.draw(&mvp, Kind::Terrain, d < 900.0);
+                        let (_, water) = chunk.ranges.draw(&mvp, Kind::Water, false);
                         total_verts += terrain + water;
                         if terrain + water > 0 {
                             drawn_chunks += 1;
@@ -876,8 +894,8 @@ impl Renderer {
         gl::enable_vertex_attrib_array(self.a_normal as u32);
         gl::enable_vertex_attrib_array(self.a_translucency as u32);
 
-        gl::bind_texture(gl::GL_TEXTURE_2D, self.atlas_tex);
-        self.draw_chunk_group(cam_x, cam_z, stride, &mvp, false);
+        gl::bind_texture(gl::GL_TEXTURE_2D, self.terrain_tex);
+        self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Terrain);
         // The CPU rasterizer batches triangles across multiple workers.
         // Complete the terrain pass before reading the lake bed underneath.
         gl::flush();
@@ -903,8 +921,35 @@ impl Renderer {
             gl::GL_ONE_MINUS_SRC_ALPHA,
         );
         gl::enable(gl::GL_BLEND);
-        self.draw_chunk_group(cam_x, cam_z, stride, &mvp, true);
+        self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
         gl::disable(gl::GL_BLEND);
+        if self.glass_in_view(cam_x, cam_z, &mvp) {
+            gl::flush();
+            let behind = self.post.as_ref().map(|post| post.behind(self.sky_vbo));
+            // The copy pass uses attributes of its own.
+            for at in [self.a_position, self.a_texcoord, self.a_light, self.a_normal, self.a_translucency] {
+                gl::enable_vertex_attrib_array(at as u32);
+            }
+            let glass = &self.glass;
+            gl::use_program(glass.program);
+            glass.sky.set(&sun, [cam_x, cam_y, cam_z], day_progress, self.clouds);
+            gl::uniform_matrix4fv(glass.mvp, false, &mvp);
+            gl::uniform2f(glass.fog, fog_start, fog_end);
+            gl::uniform1f(glass.brightness, sun.brightness);
+            if let Some(behind) = behind {
+                let at = |name| gl::get_uniform_location(glass.program, name);
+                gl::uniform3f(at("uCamRight"), right[0], right[1], right[2]);
+                gl::uniform3f(at("uCamUp"), up[0], up[1], up[2]);
+                gl::active_texture(gl::GL_TEXTURE0 + 1);
+                gl::bind_texture(gl::GL_TEXTURE_2D, behind);
+                gl::uniform1i(at("uBehind"), 1);
+                gl::active_texture(gl::GL_TEXTURE0);
+            } else {
+                gl::enable(gl::GL_BLEND);
+            }
+            self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Glass);
+            gl::disable(gl::GL_BLEND);
+        }
         gl::disable_vertex_attrib_array(self.a_position as u32);
         gl::disable_vertex_attrib_array(self.a_texcoord as u32);
         gl::disable_vertex_attrib_array(self.a_light as u32);
@@ -925,6 +970,9 @@ impl Renderer {
         let dir = if sun.elevation < -0.06 { sun.dir.map(|v| -v) } else { sun.dir };
         let mut light = square(sun.color, 2.3 * day);
         let mut sky = square(lerp3(sun.sky_top, sun.sky_horizon, 0.5), 1.7);
+        // Squaring makes the blue of the sky stronger than its light is.
+        let grey = sky[0] * 0.3 + sky[1] * 0.6 + sky[2] * 0.1;
+        sky = lerp3(sky, [grey; 3], 0.45);
         let mut bounce = square(sun.sky_horizon, 0.6);
         for (i, tone) in [0.42, 0.58, 1.0].into_iter().enumerate() {
             light[i] += 0.26 * moon * tone;
@@ -995,7 +1043,7 @@ impl Renderer {
         gl::enable_vertex_attrib_array(self.a_shadow_position as u32);
         let stride = (FLOATS_PER_VERTEX * 4) as i32;
         for chunk in self.chunk_vbos.values() {
-            let (first, solid_count) = chunk.ranges.draw(light_mvp, false, false);
+            let (first, solid_count) = chunk.ranges.draw(light_mvp, Kind::Terrain, false);
             if solid_count == 0 {
                 continue;
             }
@@ -1018,19 +1066,25 @@ impl Renderer {
         gl::disable_vertex_attrib_array(self.a_shadow_position as u32);
     }
 
-    fn draw_chunk_group(&self, cam_x: f32, cam_z: f32, stride: i32, mvp: &Mat4, water_pass: bool) {
+    fn glass_in_view(&self, cam_x: f32, cam_z: f32, mvp: &Mat4) -> bool {
+        self.chunk_vbos.iter().any(|(&(cx, cz), chunk)| {
+            self.visible_chunk_delta(cx, cz, cam_x, cam_z).is_some() && chunk.ranges.draw(mvp, Kind::Glass, false).1 > 0
+        })
+    }
+
+    fn draw_chunk_group(&self, cam_x: f32, cam_z: f32, stride: i32, mvp: &Mat4, pass: Kind) {
         for (&(cx, cz), chunk) in &self.chunk_vbos {
             let Some((_, _, dist_sq)) = self.visible_chunk_delta(cx, cz, cam_x, cam_z) else {
                 continue;
             };
-            let (first, vert_count) = chunk.ranges.draw(mvp, water_pass, dist_sq < 900.0);
+            let (first, vert_count) = chunk.ranges.draw(mvp, pass, dist_sq < 900.0);
             if vert_count == 0 {
                 continue;
             }
 
             self.draw_triangles(chunk.vbo, first as i32, vert_count as i32, stride);
         }
-        if !water_pass && !self.movers.vertices.is_empty() {
+        if pass == Kind::Terrain && !self.movers.vertices.is_empty() {
             let count = self.movers.vertices.len() / FLOATS_PER_VERTEX;
             self.draw_triangles(self.movers_vbo, 0, count as i32, stride);
         }
