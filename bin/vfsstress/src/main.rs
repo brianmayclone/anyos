@@ -174,20 +174,34 @@ fn kill_writers(rounds: u32) -> bool {
     let dir = "/tmp/vfsstress-kill";
     fs::mkdir(dir);
     for round in 0..rounds {
-        let writers = [0, 1].map(|i| spawn_vfsstress(&format!("--endless-writer {}/{}", dir, i), i));
+        // Every fourth time they crash while two other threads of theirs write.
+        let crash = round % 4 == 3;
+        let role = if crash { "--crashing-writer" } else { "--endless-writer" };
+        let writers = [0, 1, 2, 3, 4, 5].map(|i| spawn_vfsstress(&format!("{} {}/{}", role, dir, i), i));
         if writers.contains(&u32::MAX) {
             println!("vfsstress kill-writers FAIL spawn round={}", round);
             return false;
         }
         process::sleep(30 + round * 7 % 40);
         for tid in writers {
-            process::kill(tid);
+            if crash {
+                process::waitpid(tid);
+            } else {
+                process::kill(tid);
+            }
         }
-        let path = format!("{}/check", dir);
-        if fs::write_bytes(&path, &round.to_le_bytes()).is_err()
-            || fs::read_to_vec(&path).ok().as_deref() != Some(&round.to_le_bytes()[..])
-        {
-            println!("vfsstress kill-writers FAIL round={}", round);
+        // A lock that is left behind stops only some names. Another program
+        // looks for it, because whoever finds it waits forever.
+        let check = spawn_vfsstress(&format!("--check-names {}/check", dir), 9);
+        let start = sys::uptime_ms();
+        let code = loop {
+            match process::try_waitpid(check) {
+                process::STILL_RUNNING if sys::uptime_ms().wrapping_sub(start) < 20_000 => process::sleep(5),
+                code => break code,
+            }
+        };
+        if code != 0 {
+            println!("vfsstress kill-writers FAIL round={} code={:#x}", round, code);
             return false;
         }
         for tid in writers {
@@ -199,6 +213,28 @@ fn kill_writers(rounds: u32) -> bool {
     }
     println!("vfsstress kill-writers PASS rounds={}", rounds);
     true
+}
+
+/// Create, read and remove enough names to need every lock that depends on one
+fn check_names(base: &str) -> bool {
+    (0..600u32).all(|i| {
+        let path = format!("{}-{}", base, i);
+        fs::write_bytes(&path, &i.to_le_bytes()).is_ok()
+            && fs::read_to_vec(&path).ok().as_deref() == Some(&i.to_le_bytes()[..])
+            && fs::unlink(&path) == 0
+    })
+}
+
+fn crashing_writer() -> ! {
+    fn write() {
+        let mut buf = [0u8; anyos_std::process::ARGS_MAX];
+        let base = arg_value(process::args(&mut buf), "--crashing-writer").unwrap_or("/tmp/vfsstress");
+        endless_writer(&format!("{}-{}", base, process::getpid()))
+    }
+    let _writers = [0, 1].map(|_| process::Thread::spawn(write, "writer"));
+    process::sleep(40);
+    unsafe { core::ptr::null_mut::<u8>().write_volatile(1) };
+    process::exit(1)
 }
 
 fn endless_writer(base: &str) -> ! {
@@ -217,6 +253,12 @@ fn main() {
     let raw = process::args(&mut buf);
     if let Some(base) = arg_value(raw, "--endless-writer") {
         endless_writer(base);
+    }
+    if arg_value(raw, "--crashing-writer").is_some() {
+        crashing_writer();
+    }
+    if let Some(base) = arg_value(raw, "--check-names") {
+        process::exit(!check_names(base) as u32);
     }
     if let Some(rounds) = arg_value(raw, "--kill-writers").and_then(|n| n.parse().ok()) {
         process::exit(!kill_writers(rounds) as u32);
