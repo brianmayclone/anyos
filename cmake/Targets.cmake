@@ -388,7 +388,14 @@ find_program(RUSTUP_EXECUTABLE rustup
   HINTS "$ENV{USERPROFILE}/.cargo/bin" "$ENV{HOME}/.cargo/bin")
 set(UEFI_CARGO_COMMAND ${CARGO_EXECUTABLE})
 if(RUSTUP_EXECUTABLE)
-  set(UEFI_CARGO_COMMAND ${RUSTUP_EXECUTABLE} run nightly cargo)
+  # rust-toolchain.toml holds the only version number.
+  set(UEFI_TOOLCHAIN "$ENV{RUSTUP_TOOLCHAIN}")
+  if(NOT UEFI_TOOLCHAIN)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/rust-toolchain.toml")
+    file(STRINGS "${CMAKE_SOURCE_DIR}/rust-toolchain.toml" UEFI_TOOLCHAIN REGEX "^channel")
+    string(REGEX REPLACE "^channel = \"(.*)\"$" "\\1" UEFI_TOOLCHAIN "${UEFI_TOOLCHAIN}")
+  endif()
+  set(UEFI_CARGO_COMMAND ${RUSTUP_EXECUTABLE} run ${UEFI_TOOLCHAIN} cargo)
 endif()
 if(NOT ANYOS_OVMF_CODE)
   find_file(ANYOS_OVMF_CODE

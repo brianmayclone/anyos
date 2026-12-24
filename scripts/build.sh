@@ -14,34 +14,7 @@ BUILD_START=$(date +%s)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="${SCRIPT_DIR}/.."
 BUILD_ROOT="${PROJECT_DIR}/build"
-# A shell opened before rustup was installed does not have it in PATH yet.
-PATH="$PATH:$HOME/.cargo/bin"
-
-# Use the Rust nightly the CI builds with (see .github/workflows/build.yml).
-# An environment variable, unlike rust-toolchain.toml, also reaches cargo
-# invocations that run outside the checkout (e.g. scripts/build_axe.py).
-export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-06-11}"
-if ! rustup run "$RUSTUP_TOOLCHAIN" rustc --version >/dev/null 2>&1; then
-    echo "Rust toolchain $RUSTUP_TOOLCHAIN is missing. Run: scripts/setup_toolchain.sh --install"
-    exit 1
-fi
-if [ ! -f "$PROJECT_DIR/../corefs/corefs-core/Cargo.toml" ]; then
-    echo "CoreFS is missing beside the anyOS checkout. Run: scripts/setup_toolchain.sh --install"
-    exit 1
-fi
-
-# libwxecore links PE32 helpers with lld-link. Distribution LLD releases can be
-# too old, so use the toolchain's rust-lld (it picks the COFF flavor from the
-# name lld-link), as the CI does.
-if [ -z "$LLD_LINK" ]; then
-    RUST_LLD="$(rustup run "$RUSTUP_TOOLCHAIN" rustc --print target-libdir)/../bin/rust-lld"
-    LLD_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/anyos/lld-${RUSTUP_TOOLCHAIN}"
-    if [ -x "$RUST_LLD" ]; then
-        mkdir -p "$LLD_DIR"
-        ln -sf "$RUST_LLD" "$LLD_DIR/lld-link"
-        export LLD_LINK="$LLD_DIR/lld-link"
-    fi
-fi
+. "$SCRIPT_DIR/toolchain_env.sh"
 
 CLEAN=0
 RESET=0
@@ -59,17 +32,8 @@ SYSTEM_FS="exfat"
 SYSTEM_FS_SIZE_MIB=""
 CMAKE_PASSTHROUGH=()
 BASIC=0
+ALLOW_MISSING=0
 NINJA_JOBS=()
-
-# Debian/Ubuntu install LLVM tools with a version suffix.
-if [ -z "${LLVM_RC:-}" ] && ! command -v llvm-rc >/dev/null 2>&1; then
-    for llvm_version in {30..14}; do
-        if command -v "llvm-rc-${llvm_version}" >/dev/null 2>&1; then
-            export LLVM_RC="$(command -v "llvm-rc-${llvm_version}")"
-            break
-        fi
-    done
-fi
 
 parse_image_size_mib() {
     local raw="$1"
@@ -142,6 +106,9 @@ while [ $i -lt ${#argv[@]} ]; do
             ;;
         --basic)
             BASIC=1
+            ;;
+        --allow-missing)
+            ALLOW_MISSING=1
             ;;
         --jobs)
             i=$((i + 1))
@@ -222,7 +189,7 @@ while [ $i -lt ${#argv[@]} ]; do
             ;;
         *)
             echo "Usage: $0 [--clean] [--reset] [--uefi] [--iso] [--all] [--debug] [--debug-surf] [--no-cross]"
-            echo "       [--basic] [--jobs N]"
+            echo "       [--basic | --allow-missing] [--jobs N]"
             echo "       [--iminor] [--imajor] [--nover] [--arm64] [--image-size SIZE]"
             echo "       [--system-fs exfat]"
             echo "       [-D<VAR>=<VAL> ...]"
@@ -232,6 +199,7 @@ while [ $i -lt ${#argv[@]} ]; do
             echo "  --uefi        Build UEFI disk image (default; accepted for compatibility)"
             echo "  --basic       Leave out the large optional parts: Android and macOS runtimes,"
             echo "                Direct3D for Windows programs, local AI model, offline Debian base"
+            echo "  --allow-missing  Continue when tools for Direct3D or the macOS runtime are missing"
             echo "  --jobs N      Limit parallel compile jobs (use less on small machines)"
             echo "  --iso         Build bootable ISO 9660 image (El Torito, CD-ROM)"
             echo "  --all         Build BIOS, UEFI, and ISO images"
@@ -264,8 +232,6 @@ echo "Version: ${ANYOS_VERSION}"
 
 # CMake flags
 CMAKE_EXTRA_FLAGS="-DANYOS_DEBUG_VERBOSE=$([ "$DEBUG_VERBOSE" -eq 1 ] && echo ON || echo OFF) -DANYOS_DEBUG_SURF=$([ "$DEBUG_SURF" -eq 1 ] && echo ON || echo OFF) -DANYOS_RESET=$([ "$RESET" -eq 1 ] && echo ON || echo OFF) -UANYOS_VERSION -DANYOS_ARCH=${ANYOS_ARCH} -DANYOS_IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB} -DANYOS_BOOT_MODE=uefi"
-# Build the UEFI loader with the pinned toolchain too, not with "nightly".
-CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DRUSTUP_EXECUTABLE=OFF"
 
 # System filesystem.  Force exFAT back into CMake so existing CoreFS caches
 # do not keep using the withdrawn CoreFS-root rollout.
@@ -295,7 +261,30 @@ elif [ -e "$BUILD_DIR/.basic" ]; then
 fi
 
 echo "Configuring build..."
-cmake -B "$BUILD_DIR" -G Ninja $CMAKE_EXTRA_FLAGS "${CMAKE_PASSTHROUGH[@]}" "$PROJECT_DIR" || exit $?
+mkdir -p "$BUILD_DIR"
+cmake -B "$BUILD_DIR" -G Ninja $CMAKE_EXTRA_FLAGS "${CMAKE_PASSTHROUGH[@]}" "$PROJECT_DIR" 2>&1 | tee "$BUILD_DIR/configure.log"
+CMAKE_RC=${PIPESTATUS[0]}
+[ "$CMAKE_RC" -eq 0 ] || exit "$CMAKE_RC"
+
+# CMake leaves out parts whose tools are missing. A complete system needs them,
+# so do not let that pass unnoticed.
+MISSING_PARTS=""
+if [ "$BASIC" -eq 0 ] && [ "$ANYOS_ARCH" = x86_64 ]; then
+    # CMake wraps long warnings, so match across line ends.
+    CONFIGURED="$(tr -s ' \n' ' ' < "$BUILD_DIR/configure.log")"
+    for part in "Direct3D 9 provider" "Direct3D 11 provider"; do
+        case "$CONFIGURED" in *"will not contain the $part"*) MISSING_PARTS="$MISSING_PARTS, $part" ;; esac
+    done
+    case "$CONFIGURED" in *"MXE: no macOS runtime"*|*"MXE: no libraries"*) MISSING_PARTS="$MISSING_PARTS, macOS runtime" ;; esac
+    MISSING_PARTS="${MISSING_PARTS#, }"
+fi
+if [ -n "$MISSING_PARTS" ] && [ "$ALLOW_MISSING" -eq 0 ]; then
+    echo ""
+    echo "Stopped: the system would lack: $MISSING_PARTS"
+    echo "  Install the tools:  scripts/setup_toolchain.sh --install"
+    echo "  Build without them: scripts/build.sh --allow-missing (or --basic)"
+    exit 1
+fi
 
 # Suppress Rust warnings and notes — only show errors
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Awarnings"
@@ -367,5 +356,6 @@ else
     fi
 fi
 
+[ -z "$MISSING_PARTS" ] || echo "Note: this system lacks: $MISSING_PARTS"
 ELAPSED=$(( $(date +%s) - BUILD_START ))
 printf "Build complete in %02d:%02d\n" $((ELAPSED / 60)) $((ELAPSED % 60))

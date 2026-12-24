@@ -36,11 +36,16 @@ bash scripts/build.sh
 bash scripts/run.sh --kvm --std --snapshot
 ```
 
-`build.sh` creates the UEFI disk image. Add `--iso` for an installer or `--all`
-for every image. Run the setup script with `--full` to also cover optional parts
-such as Direct3D for Windows programs. The build names the parts it leaves out. For a first, smaller build use
-`bash scripts/build.sh --basic`. It skips the Android and macOS runtimes, Direct3D,
-the local AI model and the offline Debian base. `--jobs N` limits parallel jobs.
+`build.sh` creates the UEFI disk image of the complete system, including the
+Android and macOS runtimes and Direct3D for Windows programs. Their first build
+compiles LLVM and Mesa and takes long. Finished parts stay in `~/.cache/anyos`.
+When tools for Direct3D or the macOS runtime are missing, the build stops and
+names the parts. Add `--iso` for an installer or `--all` for every image, and
+`--jobs N` to limit parallel jobs.
+
+For quick work on the kernel or native apps, `build.sh --basic` leaves out these
+runtimes, Direct3D, the local AI model and the offline Debian base. The result is
+not the complete system.
 
 The last command requires access to KVM and runs with standard VGA. Snapshot mode
 discards guest writes on exit. Omit `--snapshot` to keep installed packages. Start

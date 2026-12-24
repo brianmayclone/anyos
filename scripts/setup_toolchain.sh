@@ -12,21 +12,24 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: scripts/setup_toolchain.sh [--install] [--full] [--yes]
+Usage: scripts/setup_toolchain.sh [--install] [--basic] [--tests] [--yes]
 
   (no option)  Only check, and name everything that is missing
   --install    Install what is missing. Shows the commands and asks first
-  --full       Also cover the optional parts (Direct3D for Windows programs,
-               macOS runtime, sound and Vulkan for Linux programs)
+  --basic      Only what "build.sh --basic" needs, without Direct3D for Windows
+               programs, the macOS runtime, sound and Vulkan for Linux programs
+  --tests      Also cover the tools of the release checks (scripts/ci-x86.sh)
   --yes        Do not ask before installing
 EOF
 }
 
-INSTALL=0 FULL=0 YES=0
+INSTALL=0 FULL=1 TESTS=0 YES=0
 for arg in "$@"; do
     case "$arg" in
         --install) INSTALL=1 ;;
-        --full) FULL=1 ;;
+        --basic) FULL=0 ;;
+        --full) FULL=1 ;; # the default
+        --tests) TESTS=1 ;;
         --yes|-y) YES=1 ;;
         --help|-h) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
@@ -35,8 +38,7 @@ done
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COREFS_DIR="$(dirname "$PROJECT_DIR")/corefs"
-# Keep both in step with .github/workflows/build.yml.
-RUST_NIGHTLY="${RUSTUP_TOOLCHAIN:-nightly-2026-06-11}"
+RUST_NIGHTLY="${RUSTUP_TOOLCHAIN:-$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$PROJECT_DIR/rust-toolchain.toml")}"
 COREFS_COMMIT=75e0d8a6355ce751f49c2eba1ba9c371a3b7f627
 MUSL=x86_64-unknown-linux-musl
 PATH="$PATH:$HOME/.cargo/bin:/usr/sbin:/sbin"
@@ -94,6 +96,11 @@ full|py:packaging|python3-packaging|python3-packaging|python-packaging|-
 full|inc:alsa/pcm_external.h|libasound2-dev|alsa-lib-devel|alsa-lib|-
 full|inc:vulkan/vk_icd.h|libvulkan-dev|vulkan-headers|vulkan-headers|-
 full|inc:xcb/xcb.h|libxcb1-dev|libxcb-devel|libxcb|-
+tests|iasl|acpica-tools|acpica-tools|acpica|acpica
+tests|xorriso|xorriso|xorriso|libisoburn|xorriso
+tests|zstd|zstd|zstd|zstd|zstd
+tests|mkfs.exfat|exfatprogs|exfatprogs|exfatprogs|-
+tests|mkntfs|ntfs-3g|ntfsprogs|ntfs-3g|-
 '
 
 present() {
@@ -127,7 +134,8 @@ scan() {
         IFS='|' read -r group check _ <<<"$row"
         package=$(cut -d'|' -f"$COLUMN" <<<"$row")
         if [ "$package" = - ] || present "$check"; then continue; fi
-        if [ "$group" = base ] || [ "$FULL" = 1 ]; then
+        if [ "$group" = tests ] && [ "$TESTS" = 0 ]; then continue; fi
+        if [ "$group" != full ] || [ "$FULL" = 1 ]; then
             echo "  missing: $check (package $package)"
             case " ${PACKAGES[*]:-} " in *" $package "*) ;; *) PACKAGES+=("$package") ;; esac
             PROBLEMS=1
@@ -176,7 +184,7 @@ elif [ "$INSTALL" = 1 ]; then
 fi
 FAILED=$PROBLEMS
 if [ ${#OPTIONAL[@]} -gt 0 ]; then
-    echo "  optional parts not covered (use --full): ${OPTIONAL[*]}"
+    echo "  not covered with --basic: ${OPTIONAL[*]}"
 fi
 
 echo "Rust"
@@ -221,9 +229,10 @@ fi
 
 echo
 if [ "$FAILED" = 0 ]; then
-    echo "Ready. Next: scripts/build.sh, then scripts/run.sh --kvm"
+    if [ "$FULL" = 1 ]; then echo "Ready. Next: scripts/build.sh, then scripts/run.sh --kvm"
+    else echo "Ready. Next: scripts/build.sh --basic, then scripts/run.sh --kvm"; fi
 else
-    if [ "$INSTALL" = 0 ]; then echo "Something is missing. Run: scripts/setup_toolchain.sh --install"
+    if [ "$INSTALL" = 0 ]; then echo "Something is missing. Repeat this command with --install"
     else echo "Something is still missing, see above."; fi
     exit 1
 fi
