@@ -36,6 +36,13 @@ impl Volume {
     }
 }
 
+#[cfg(not(test))]
+use anyos_std::i18n::t as tr;
+#[cfg(test)]
+fn tr(name: &str) -> &str {
+    name
+}
+
 fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
     let mut list = Vec::new();
     for line in mounts.split_terminator('\n') {
@@ -65,9 +72,9 @@ fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
             let model = core::str::from_utf8(&model[..end]).unwrap_or("").trim();
             let title = if model.is_empty() || model.starts_with("disk") {
                 if removable {
-                    "USB Drive"
+                    tr("USB drive")
                 } else {
-                    "Disk"
+                    tr("Disk")
                 }
             } else {
                 model

@@ -17,6 +17,7 @@ anyos_std::entry!(main);
 mod drives;
 mod graphics;
 mod grid;
+mod label;
 mod jobs;
 mod paint;
 #[path = "../../../compositor/finder/src/transfers.rs"]

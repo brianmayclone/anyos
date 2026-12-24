@@ -1,10 +1,10 @@
-use super::{ui, HEIGHT, WIDTH};
-use alloc::{string::String, vec};
+use super::{label, ui, HEIGHT, WIDTH};
+use alloc::vec;
 
-fn pill(buf: &mut [u32], stride: u32, x: u32, y: u32, w: u32, h: u32, colour: u32) {
-    let radius = h as i32;
+/// `radius` is given in half pixels, a single line gets round ends.
+fn plate(buf: &mut [u32], stride: u32, (x, y, w, h): (u32, u32, u32, u32), radius: i32, colour: u32) {
     for py in 0..h {
-        let dy = 2 * py as i32 + 1 - radius;
+        let dy = (radius - (2 * py.min(h - 1 - py) + 1) as i32).max(0);
         for px in 0..w {
             let dx = (radius - (2 * px.min(w - 1 - px) + 1) as i32).max(0);
             let d2 = dy * dy + dx * dx;
@@ -44,34 +44,21 @@ pub fn draw(
             }
         }
     }
-    let mut title = String::from(name);
     let font = px(13) as u16;
     let width = |text: &str| ui::measure_text(text, 1, font).0;
     let max = w - px(16);
-    if width(&title) > max {
-        while !title.is_empty() && width(&title) + width("…") > max {
-            title.pop();
-        }
-        title.push('…');
-    }
-    let tw = width(&title).min(max);
-    let label = tw + px(14);
-    pill(
-        &mut pixels,
-        w,
-        (w - label) / 2,
-        px(61),
-        label,
-        px(22),
-        if selected { 0xFF1678E6 } else { 0x6607152D },
-    );
+    let (first, second) = label::lines(name, |line| width(line) <= max);
+    let step = px(15);
+    // One line keeps some distance to the icon, two need the room.
+    let (top, height) = if second.is_some() { (px(58), px(20) + step) } else { (px(61), px(22)) };
+    let text = second.as_deref().map_or(0, width).max(width(&first)).min(max);
+    let plate_width = text + px(14);
+    let colour = if selected { 0xFF1678E6 } else { 0x6607152D };
+    plate(&mut pixels, w, ((w - plate_width) / 2, top, plate_width, height), px(22) as i32, colour);
     canvas.copy_pixels_from(&pixels);
-    canvas.draw_text(
-        ((w - tw) / 2) as i32,
-        px(64) as i32,
-        0xFFFFFFFF,
-        1,
-        font,
-        &title,
-    );
+    let inset = if second.is_some() { px(2) } else { px(3) };
+    for (n, line) in [Some(first), second].into_iter().flatten().enumerate() {
+        let x = w.saturating_sub(width(&line)) / 2;
+        canvas.draw_text(x as i32, (top + inset + n as u32 * step) as i32, 0xFFFFFFFF, 1, font, &line);
+    }
 }
