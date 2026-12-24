@@ -56,8 +56,16 @@ impl Renderer {
             Self::prioritized_tile_rows(first_row, last_row, scroll_y, viewport_h);
         let (visible_first_row, visible_last_row) =
             Self::visible_tile_row_range(scroll_y, viewport_h, doc_h);
-        let immediate_rows =
+        let mut immediate_rows =
             Self::prioritized_tile_rows(visible_first_row, visible_last_row, scroll_y, viewport_h);
+        if self.headless {
+            // Only the view itself becomes a picture.
+            let bottom = scroll_y.max(0) + viewport_h as i32;
+            immediate_rows.retain(|&row| {
+                let top = (row * TILE_HEIGHT) as i32;
+                top < bottom && top + TILE_HEIGHT as i32 > scroll_y
+            });
+        }
 
         let fast_initial_display_list =
             doc_h > viewport_h.saturating_mul(3) || root.subtree_bottom > viewport_h as i32 * 3;
@@ -320,7 +328,10 @@ impl Renderer {
         self.doc_h = doc_h;
         self.last_scroll_y = scroll_y;
 
-        let (prefetch_above, prefetch_below) = if scrolling {
+        let (prefetch_above, prefetch_below) = if self.headless {
+            // Nobody scrolls through these pixels before the next picture.
+            (0, 0)
+        } else if scrolling {
             let delta = scroll_y - previous_scroll_y;
             let directional = (TILE_HEIGHT as i32 * 2).max(512);
             let trailing = (TILE_HEIGHT as i32 / 2).max(128);

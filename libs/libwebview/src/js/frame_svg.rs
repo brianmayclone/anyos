@@ -41,6 +41,18 @@ fn state(dom: &Dom, id: usize, color: Option<u32>) -> u64 {
     hash
 }
 
+/// Whether a walk from the root comes to the node. The content of templates
+/// is no part of the document.
+fn is_connected(dom: &Dom, mut id: usize) -> bool {
+    while let Some(parent) = dom.nodes[id].parent {
+        if dom.tag(parent) == Some(Tag::Template) {
+            return false;
+        }
+        id = parent;
+    }
+    id == 0
+}
+
 impl WebView {
     /// Register the embedder's inline SVG pipeline on a child view. A script
     /// can create an SVG or replace a path long after the document was loaded.
@@ -80,14 +92,24 @@ impl WebView {
         // Lists repeat one icon many times.
         let mut by_markup: BTreeMap<u64, usize> =
             handler.hashes.iter().map(|(&id, known)| (known.markup, id)).collect();
-        for id in super::selector::tree_order(dom, 0, true) {
-            if handler.data_image.is_some() || self.loads_late() {
-                let generated = &self.resolved_pseudo_styles;
-                let styles = [
-                    self.resolved_styles_cache.get(id),
-                    generated.before.get(id).and_then(|s| s.as_deref()),
-                    generated.after.get(id).and_then(|s| s.as_deref()),
-                ];
+        let loads = handler.data_image.is_some() || self.loads_late();
+        let generated = &self.resolved_pseudo_styles;
+        for id in 0..dom.nodes.len() {
+            // This runs for every picture of the frame. Only few nodes have
+            // an image, and only those are worth a closer look.
+            let Some(tag) = dom.tag(id) else { continue };
+            let styles = [
+                self.resolved_styles_cache.get(id),
+                generated.before.get(id).and_then(|s| s.as_deref()),
+                generated.after.get(id).and_then(|s| s.as_deref()),
+            ];
+            let has_image = loads
+                && (matches!(tag, Tag::Img | Tag::Unknown)
+                    || styles.iter().flatten().any(|style| style.image_urls(None).next().is_some()));
+            if tag != Tag::Svg && !has_image || !is_connected(dom, id) {
+                continue;
+            }
+            if has_image {
                 for source in styles.into_iter().flatten()
                     .flat_map(|style| style.image_urls(None).map(|(src, _)| src))
                     .chain(dom.image_source(id).map(|src| src.url))
@@ -105,7 +127,7 @@ impl WebView {
                     }
                 }
             }
-            if dom.tag(id) != Some(Tag::Svg) || layout::is_inside_svg(dom, id) {
+            if tag != Tag::Svg || layout::is_inside_svg(dom, id) {
                 continue;
             }
             let color = self.resolved_style_ref(id).map(|style| style.color);
