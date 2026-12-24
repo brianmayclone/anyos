@@ -60,21 +60,34 @@ impl Control for Label {
         let text_w = w as i32 - pad_left - pad_right;
         let content = surface.with_clip(text_x, y, text_w.max(0) as u32, h);
         // Use the same vertical alignment for captions and right-aligned form labels.
-        let line_count = text.iter().filter(|&&c| c == b'\n').count() + 1;
-        // A single line that does not fit ends with an ellipsis, not within a
-        // letter. Two pixels are left for the rounding of measured sizes, and
+        let mut line_count = text.iter().filter(|&&c| c == b'\n').count() + 1;
+        let mut line_h = fs as i32 + crate::theme::scale_i32(2);
+        // A line that does not fit continues below if the label is high enough.
+        // Otherwise it ends with an ellipsis, not within a letter. Two pixels are left for the rounding of measured sizes, and
         // very small labels hold symbols.
         let shortened;
         if line_count == 1 && text_w >= fs as i32 * 2 {
             let measure = |s: &str| crate::draw::measure_text_ex(s.as_bytes(), fid, fs).0;
             if let Ok(line) = core::str::from_utf8(text) {
                 if measure(line) > text_w as u32 + 2 {
-                    shortened = crate::dialogs::layout::shorten(line, text_w as u32, measure).into_bytes();
+                    let step = fs as i32 * 4 / 3;
+                    let lines = ((h as i32 - pad_top) / step.max(1)).max(0) as usize;
+                    let filled = if b.style.mnemonic == 0 {
+                        crate::dialogs::layout::fill(line, text_w as u32, lines, measure)
+                    } else {
+                        None
+                    };
+                    if let Some(filled) = filled {
+                        line_count = filled.split('\n').count();
+                        line_h = step;
+                        shortened = filled.into_bytes();
+                    } else {
+                        shortened = crate::dialogs::layout::shorten(line, text_w as u32, measure).into_bytes();
+                    }
                     text = &shortened;
                 }
             }
         }
-        let line_h = fs as i32 + crate::theme::scale_i32(2);
         // For centered single-line: measure once and reuse for both vcenter and hcenter
         let single_line_measure = if line_count == 1 && (align == 1 || align == 2) {
             Some(crate::draw::measure_text_ex(text, fid, fs))

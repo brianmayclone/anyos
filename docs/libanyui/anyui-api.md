@@ -507,6 +507,11 @@ Label::new(text: &str) -> Self
 fn set_text_align(&self, align: u32)  // TEXT_ALIGN_LEFT/CENTER/RIGHT
 ```
 
+Text that does not fit continues on the next line, broken between words, if the
+label is high enough for two lines or more. In a low label, and for paths and
+other text without spaces, it ends with an ellipsis. Translations are often
+longer than the English text: give hints the height for a second line.
+
 ### Button
 
 Clickable button.

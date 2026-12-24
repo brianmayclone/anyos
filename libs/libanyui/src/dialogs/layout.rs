@@ -179,6 +179,50 @@ pub fn wrap(text: &str, max_width: u32, measure: impl Fn(&str) -> u32) -> Vec<u8
     lines
 }
 
+/// Break one line of prose between words into at most `max_lines`. The last
+/// line is shortened when more follows. `None` if that is no use: the text
+/// has no words, or one of them is wider than a line, such as a path.
+pub fn fill(
+    text: &str,
+    max_width: u32,
+    max_lines: usize,
+    measure: impl Fn(&str) -> u32,
+) -> Option<String> {
+    if max_lines < 2 || !text.contains(' ') || text.split(' ').any(|word| measure(word) > max_width) {
+        return None;
+    }
+    let mut out = String::new();
+    let mut rest = text;
+    for number in 1..=max_lines {
+        if number > 1 {
+            out.push('\n');
+        }
+        if number == max_lines {
+            out.push_str(&shorten(rest, max_width, &measure));
+            break;
+        }
+        // Both ends of a line are found word by word.
+        let mut end = 0;
+        while end < rest.len() {
+            let next = rest[end..]
+                .char_indices()
+                .skip(1)
+                .find(|(_, ch)| *ch == ' ')
+                .map_or(rest.len(), |(at, _)| end + at);
+            if end > 0 && measure(&rest[..next]) > max_width {
+                break;
+            }
+            end = next;
+        }
+        out.push_str(&rest[..end]);
+        rest = rest[end..].trim_start_matches(' ');
+        if rest.is_empty() {
+            break;
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,6 +307,25 @@ mod tests {
         assert_eq!(shorten("äbcdefg", 4, width), "äbc…");
         assert_eq!(icon_columns(592, 8, 104), 5);
         assert_eq!(icon_columns(0, 8, 104), 1);
+    }
+
+    #[test]
+    fn fills_lines_with_whole_words() {
+        let width = |s: &str| s.chars().count() as u32;
+        let fill = |text, w, n| fill(text, w, n, width);
+        assert_eq!(fill("für alle da", 8, 3).as_deref(), Some("für alle\nda"));
+        assert_eq!(fill("für alle da", 11, 3).as_deref(), Some("für alle da"));
+        // More text than lines
+        assert_eq!(fill("eins zwei drei vier", 6, 2).as_deref(), Some("eins\nzwei …"));
+        // Paths and single words keep one line.
+        assert_eq!(fill("/Users/anna/Documents x", 8, 3), None);
+        assert_eq!(fill("Rechnungen", 4, 3), None);
+        assert_eq!(fill("für alle da", 8, 1), None);
+        for w in 4..20 {
+            let text = fill("ein Satz mit äöü und mehr", w, 9).unwrap();
+            assert!(text.split('\n').all(|line| width(line) <= w), "{w} {text}");
+            assert_eq!(text.replace('\n', " "), "ein Satz mit äöü und mehr");
+        }
     }
 
     #[test]
