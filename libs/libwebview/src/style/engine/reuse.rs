@@ -685,6 +685,89 @@ impl StyleReuse {
     }
 }
 
+impl ReusePlan {
+    /// Note what a new style means for the nodes below.
+    fn settle(
+        &mut self,
+        id: NodeId,
+        known: usize,
+        style: &ComputedStyle,
+        styles: &[ComputedStyle],
+        same_flags: bool,
+        changed_variables: impl FnOnce() -> u64,
+        inline_definitions: bool,
+    ) {
+        let same_style = id < known && same_flags && styles[id] == *style;
+        self.changed[id] = !same_style;
+        // Everything below a new node is new to its place as well.
+        if self.usable && id < known {
+            self.variables[id] |= match changed_variables() {
+                0 => 0,
+                _ if inline_definitions => u64::MAX,
+                bits => bits,
+            };
+        }
+        self.subtree[id] |= !same_style && [style, &styles[id]].iter().any(|style| {
+            matches!(style.container_type, ContainerTypeVal::InlineSize | ContainerTypeVal::Size)
+        });
+    }
+}
+
+/// Nodes that look alike to all rules, below parents that do as well. Lists
+/// repeat the same few elements hundreds of times. Their styles are equal.
+struct Twins {
+    /// The first node of its kind for each node, by default the node itself.
+    stands_for: Vec<NodeId>,
+    /// By the parent and everything the style depends on.
+    known: BTreeMap<(NodeId, u64), NodeId>,
+}
+
+impl Twins {
+    fn new(count: usize) -> Self {
+        Self { stands_for: (0..count).collect(), known: BTreeMap::new() }
+    }
+
+    /// A node before this one in the same pass with the same style.
+    fn find(
+        &mut self,
+        dom: &Dom,
+        id: NodeId,
+        parent: NodeId,
+        print: &Fingerprint,
+        prepared: &PreparedStylesheets,
+        scopes: &[RuleScope],
+        context: &SelectorContext,
+        candidates: &mut Vec<usize>,
+    ) -> Option<NodeId> {
+        let mut key = mix(print.own, print.inline);
+        if let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type {
+            // Images look at the sources beside them.
+            if *tag == Tag::Img || context.state.focused_node == Some(id) || dom.modal_dialogs.contains(&id) {
+                return None;
+            }
+            if print.inline != 0 && dom.attr(id, "style").is_some_and(|style| style.contains('(')) {
+                return None;
+            }
+            if prepared.shows_attributes {
+                key = attrs.iter().fold(key, |key, attr| mix_text(mix_text(key, &attr.name), &attr.value));
+            }
+            key = mix(key, dom.is_closed_details_content(id) as u64);
+            // Selectors made of names give the same answers. Ask the others.
+            key = mix(key, distant_matches(dom, id, prepared, &prepared.beyond_index, scopes, context, true, candidates));
+        }
+        match self.known.entry((self.stands_for[parent], key)) {
+            alloc::collections::btree_map::Entry::Occupied(twin) => {
+                self.stands_for[id] = *twin.get();
+                Some(*twin.get())
+            }
+            alloc::collections::btree_map::Entry::Vacant(place) => {
+                place.insert(id);
+                None
+            }
+        }
+    }
+}
+
 /// Like `resolve_styles_prepared_with_state`, sharing work with the last call.
 pub fn resolve_styles_reusing(
     dom: &Dom,

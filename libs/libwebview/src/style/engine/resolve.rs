@@ -227,6 +227,8 @@ fn resolve_styles_prepared_impl(
     // A pass without `reuse` serves as the reference for the others.
     let mut shared = reuse.is_some().then(SharedRules::default);
     let mut variable_sets = VariableSets::new();
+    // Slots and shadow trees bring rules and parents of their own.
+    let mut twins = plan.as_ref().filter(|_| selector_context.scopes.is_empty()).map(|_| Twins::new(count));
 
     for &id in &order {
         #[cfg(feature = "debug_surf")]
@@ -265,6 +267,29 @@ fn resolve_styles_prepared_impl(
                 push_container(&mut active_containers, depths[id], &styles[id], viewport_width, viewport_height);
                 continue;
             }
+        }
+        let twin = match (twins.as_mut(), plan.as_ref(), parent) {
+            (Some(twins), Some(plan), Some(parent)) =>
+                twins.find(dom, id, parent, &plan.prints[id], prepared, &rule_scopes, &selector_context, &mut candidates),
+            _ => None,
+        };
+        if let Some(twin) = twin {
+            let (style, set_flags) = (styles[twin].clone(), set_flags_by_node[twin]);
+            let variables = custom_props[twin].clone();
+            let old_cp = core::mem::replace(&mut custom_props[id], variables);
+            uses[id] = uses[twin];
+            push_container(&mut active_containers, depths[id], &style, viewport_width, viewport_height);
+            if let Some(plan) = plan.as_mut() {
+                plan.settle(id, known, &style, &styles, set_flags == set_flags_by_node[id], || {
+                    prepared.changed_variables(&old_cp, &custom_props[id])
+                }, inline_definitions);
+            }
+            set_flags_by_node[id] = set_flags;
+            let previous = core::mem::replace(&mut styles[id], style);
+            if id < known && plan.as_ref().is_some_and(|plan| plan.changed[id]) {
+                replaced.push((id, previous));
+            }
+            continue;
         }
         let old_cp = core::mem::take(&mut custom_props[id]);
         let parent_fs = parent.map_or(16, |pid| styles[pid].font_size);
@@ -700,23 +725,9 @@ fn resolve_styles_prepared_impl(
         }
         push_container(&mut active_containers, depths[id], &style, viewport_width, viewport_height);
         if let Some(plan) = plan.as_mut() {
-            let same_style =
-                id < known && styles[id] == style && set_flags_by_node[id] == set_flags;
-            plan.changed[id] = !same_style;
-            // Everything below a new node is new to its place as well.
-            if plan.usable && id < known {
-                plan.variables[id] |= match prepared.changed_variables(&old_cp, &custom_props[id]) {
-                    0 => 0,
-                    _ if inline_definitions => u64::MAX,
-                    bits => bits,
-                };
-            }
-            plan.subtree[id] |= !same_style && [&style, &styles[id]].iter().any(|style| {
-                    matches!(
-                        style.container_type,
-                        ContainerTypeVal::InlineSize | ContainerTypeVal::Size
-                    )
-                });
+            plan.settle(id, known, &style, &styles, set_flags == set_flags_by_node[id], || {
+                prepared.changed_variables(&old_cp, &custom_props[id])
+            }, inline_definitions);
         }
         set_flags_by_node[id] = set_flags;
         let previous = core::mem::replace(&mut styles[id], style);
@@ -778,6 +789,18 @@ fn resolve_styles_prepared_impl(
         }
         let Some(pseudo_index) = pseudo_index else { break };
         if plan.as_ref().is_some_and(|plan| !plan.restyle[id]) {
+            push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height);
+            continue;
+        }
+        if let Some(twin) = twins.as_ref().map(|twins| twins.stands_for[id]).filter(|&twin| twin != id) {
+            uses[id] = uses[twin];
+            pseudo.before[id] = pseudo.before[twin].clone();
+            pseudo.after[id] = pseudo.after[twin].clone();
+            for after in [false, true] {
+                if let Some(style) = pseudo.hidden.get(&(twin, after)).cloned() {
+                    pseudo.hidden.insert((id, after), style);
+                }
+            }
             push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height);
             continue;
         }

@@ -137,6 +137,30 @@ fn is_distant(selector: &Selector) -> bool {
     }
 }
 
+/// Whether more decides than the names and attributes of the element and its
+/// ancestors: siblings, positions, contents or a state.
+fn asks_beyond(selector: &Selector) -> bool {
+    fn simple(part: &SimpleSelector) -> bool {
+        part.pseudo_classes.iter().any(|class| match class {
+            PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().any(asks_beyond),
+            PseudoClass::Link | PseudoClass::Root => false,
+            _ => true,
+        })
+    }
+    match selector {
+        Selector::Universal => false,
+        Selector::Simple(part) => simple(part),
+        Selector::Descendant(left, part) | Selector::Child(left, part) => simple(part) || asks_beyond(left),
+        Selector::AdjacentSibling(..) | Selector::GeneralSibling(..) => true,
+    }
+}
+
+/// Whether generated content can show an attribute through this value.
+fn shows_attribute(decl: &Declaration) -> bool {
+    matches!(decl.property, Property::Content | Property::CustomProperty(_))
+        && custom_property_value_to_string(&decl.value).is_some_and(|text| text.to_ascii_lowercase().contains("attr("))
+}
+
 /// Whether the state of a form decides, which more than attributes tell.
 fn asks_forms(selector: &Selector) -> bool {
     fn simple(part: &SimpleSelector) -> bool {
@@ -579,6 +603,10 @@ pub struct PreparedStylesheets {
     distant_index: RuleIndex,
     /// Selectors that ask for the state of a form.
     forms_index: RuleIndex,
+    /// See `asks_beyond`.
+    beyond_index: RuleIndex,
+    /// Generated content shows attributes.
+    shows_attributes: bool,
     /// The rules that paint an inline SVG, and those that hide parts of it.
     paint_index: RuleIndex,
     hide_index: RuleIndex,
@@ -596,6 +624,8 @@ struct SheetParts {
     pseudo: RuleIndex,
     distant: RuleIndex,
     forms: RuleIndex,
+    beyond: RuleIndex,
+    shows_attributes: bool,
     paint: RuleIndex,
     hide: RuleIndex,
     /// Some rule generates content.
@@ -637,6 +667,8 @@ impl SheetParts {
             pseudo: RuleIndex::default(),
             distant: RuleIndex::default(),
             forms: RuleIndex::default(),
+            beyond: RuleIndex::default(),
+            shows_attributes: rules.iter().flat_map(|rule| rule.declarations.iter()).any(shows_attribute),
             paint: RuleIndex::default(),
             hide: RuleIndex::default(),
             generates: false,
@@ -654,6 +686,7 @@ impl SheetParts {
             parts.pseudo.add(at, rule, |selector| !plain(selector));
             parts.distant.add(at, rule, |selector| is_distant(selector) && !asks_forms(selector));
             parts.forms.add(at, rule, asks_forms);
+            parts.beyond.add(at, rule, asks_beyond);
             parts.generates |= !rule.selectors.iter().all(plain)
                 && rule.declarations.iter().any(|d| matches!(d.property, Property::Content));
             // A page draws hundreds of icons, and few of its rules have
@@ -752,6 +785,8 @@ impl PreparedStylesheets {
             pseudo_index: None,
             distant_index: RuleIndex::default(),
             forms_index: RuleIndex::default(),
+            beyond_index: RuleIndex::default(),
+            shows_attributes: false,
             paint_index: RuleIndex::default(),
             hide_index: RuleIndex::default(),
             layer_count: global_layer_order.len(),
@@ -782,6 +817,8 @@ impl PreparedStylesheets {
             pseudo_index.append(&parts.pseudo, start);
             prepared.distant_index.append(&parts.distant, start);
             prepared.forms_index.append(&parts.forms, start);
+            prepared.beyond_index.append(&parts.beyond, start);
+            prepared.shows_attributes |= parts.shows_attributes;
             prepared.paint_index.append(&parts.paint, start);
             prepared.hide_index.append(&parts.hide, start);
             prepared.rule_references.extend_from_slice(&parts.references);
@@ -806,7 +843,7 @@ impl PreparedStylesheets {
                 cache.0.insert(key, parts);
             }
         }
-        for index in [&mut prepared.rule_index, &mut prepared.distant_index, &mut prepared.forms_index, &mut prepared.paint_index, &mut prepared.hide_index] {
+        for index in [&mut prepared.rule_index, &mut prepared.distant_index, &mut prepared.forms_index, &mut prepared.beyond_index, &mut prepared.paint_index, &mut prepared.hide_index] {
             index.finish();
         }
         prepared.invalidation.finish();
