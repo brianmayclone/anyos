@@ -1,8 +1,11 @@
 //! `MessageEvent` and messages of a window to itself.
 //! https://html.spec.whatwg.org/multipage/web-messaging.html
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+
+use core::cell::RefCell;
 
 use libjs::value::{JsObject, Property};
 use libjs::vm::accessor_fn;
@@ -10,7 +13,7 @@ use libjs::{JsValue, Vm};
 
 use super::super::element::live_frame::same_origin;
 use super::super::{build_event_object, get_bridge, push_pending_timer, EventData, PendingTimer, TimerKind};
-use super::{native_fn, opt_str, win_event};
+use super::{illegal_constructor, make_native_constructor, native_fn, opt_str, win_event};
 
 /// Attributes of a `MessageEvent`. Each value lies in a slot of the event.
 const FIELDS: &[(&str, fn(&mut Vm, &[JsValue]) -> JsValue)] = &[
@@ -101,7 +104,7 @@ pub(super) fn post_to_self(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     let ports: Vec<JsValue> = match transfer {
-        JsValue::Array(list) => list.borrow().values_vec().into_iter().filter(super::is_message_port).collect(),
+        JsValue::Array(list) => list.borrow().values_vec().into_iter().filter(is_message_port).collect(),
         _ => Vec::new(),
     };
     let window = vm.get_global("window");
@@ -140,4 +143,154 @@ pub(in crate::js) fn deliver(vm: &mut Vm, message: &JsValue) {
     for listener in callbacks {
         listener.invoke(vm, message, &window);
     }
+}
+
+// MessageChannel. Schedulers post to a port to run work in the next task, so
+// a message becomes a timer without delay.
+
+pub(super) fn install_channel(vm: &Vm, obj: &mut JsObject, parent: Option<Rc<RefCell<JsObject>>>) {
+    let port_ctor = make_native_constructor(
+        vm,
+        "MessagePort",
+        illegal_constructor,
+        parent,
+    );
+    if let JsValue::Object(proto) = vm.get_property_with_proto(&port_ctor, "prototype") {
+        let mut proto = proto.borrow_mut();
+        super::super::event_target::install(&mut proto);
+        proto.set(
+            "postMessage".into(),
+            native_fn("postMessage", port_post_message),
+        );
+        proto.set("start".into(), native_fn("start", port_start));
+        proto.set("close".into(), native_fn("close", port_close));
+        proto.properties.insert(
+            "onmessage".into(),
+            Property::accessor(
+                Some(native_fn("get onmessage", |vm, _| {
+                    vm.current_this.get_property("__handler")
+                })),
+                Some(native_fn("set onmessage", |vm, args| {
+                    let callback = args
+                        .first()
+                        .filter(|v| v.is_function())
+                        .cloned()
+                        .unwrap_or(JsValue::Null);
+                    vm.current_this
+                        .set_hidden_property("__handler".into(), callback.clone());
+                    if callback.is_function() {
+                        port_start(vm, &[]);
+                    }
+                    JsValue::Undefined
+                })),
+            ),
+        );
+    }
+    obj.set("MessagePort".into(), port_ctor);
+    obj.set(
+        "MessageChannel".into(),
+        make_native_constructor(vm, "MessageChannel", win_message_channel, None),
+    );
+}
+
+fn win_message_channel(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    if !vm.is_in_constructor_call() {
+        vm.throw_native(vm.make_type_error("MessageChannel requires new"));
+        return JsValue::Undefined;
+    }
+    let ctor = vm.get_global("MessagePort");
+    let JsValue::Object(proto) = vm.get_property_with_proto(&ctor, "prototype") else {
+        return JsValue::Undefined;
+    };
+    let make_port = || {
+        let mut port = JsObject::with_tag("MessagePort");
+        port.prototype = Some(proto.clone());
+        let port = JsValue::Object(Rc::new(RefCell::new(port)));
+        port.set_hidden_property("__handler".into(), JsValue::Null);
+        port.set_hidden_property("__pending".into(), JsValue::new_array(Vec::new()));
+        port.set_hidden_property("__deliver".into(), native_fn("deliver", port_deliver));
+        port
+    };
+    let port1 = make_port();
+    let port2 = make_port();
+    port1.set_hidden_property("__peer".into(), port2.clone());
+    port2.set_hidden_property("__peer".into(), port1.clone());
+    vm.current_this.set_property("port1".into(), port1);
+    vm.current_this.set_property("port2".into(), port2);
+    JsValue::Undefined
+}
+
+fn port_start(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let port = vm.current_this.clone();
+    if let JsValue::Array(queue) = port.get_property("__pending") {
+        port.set_hidden_property("__pending".into(), JsValue::Null);
+        for message in queue.borrow().elements.values() {
+            schedule_message(vm, &port, message.clone());
+        }
+    }
+    JsValue::Undefined
+}
+
+fn port_close(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let port = vm.current_this.clone();
+    let peer = port.get_property("__peer");
+    peer.set_hidden_property("__peer".into(), JsValue::Null);
+    port.set_hidden_property("__peer".into(), JsValue::Null);
+    port.set_hidden_property("__pending".into(), JsValue::Null);
+    port.set_hidden_property("__closed".into(), JsValue::Bool(true));
+    JsValue::Undefined
+}
+
+fn port_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let peer = vm.current_this.get_property("__peer");
+    if peer.is_nullish() {
+        return JsValue::Undefined;
+    }
+    let data = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let data = cloned(vm, data);
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
+    }
+    if let JsValue::Array(queue) = peer.get_property("__pending") {
+        if queue.borrow().len() < super::super::MAX_PENDING_TIMERS {
+            queue.borrow_mut().push(data);
+        }
+    } else {
+        schedule_message(vm, &peer, data);
+    }
+    JsValue::Undefined
+}
+
+fn is_message_port(value: &JsValue) -> bool {
+    matches!(value, JsValue::Object(object) if object.borrow().internal_tag.as_deref() == Some("MessagePort"))
+}
+
+fn schedule_message(vm: &mut Vm, port: &JsValue, data: JsValue) {
+    if let Some(bridge) = get_bridge(vm) {
+        let id = bridge.next_timer_id;
+        bridge.next_timer_id += 1;
+        push_pending_timer(
+            &mut bridge.timers,
+            PendingTimer {
+                id,
+                callback: port.get_property("__deliver"),
+                this_arg: port.clone(),
+                args: alloc::vec![data],
+                delay_ms: 0,
+                repeat: false,
+                elapsed_ms: 0,
+                kind: TimerKind::Ordinary,
+            },
+        );
+    }
+}
+
+fn port_deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if vm.current_this.get_property("__closed").to_boolean() {
+        return JsValue::Undefined;
+    }
+    let data = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let event = event(vm, vm.current_this.clone(), data);
+    super::super::event_target::dispatch_event(vm, "message", event);
+    JsValue::Undefined
 }
