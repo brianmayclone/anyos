@@ -1,0 +1,358 @@
+//! The open world: regions with their own ground, plants and weathered
+//! stone, rivers that cut through them, and places people built long ago.
+//! Everything follows from the seed, so chunks can be made in any order.
+
+#[path = "land/places.rs"]
+mod places;
+
+use crate::block;
+use crate::math::sin_cos;
+use crate::noise::{fbm2d, noise2d, noise3d};
+use crate::world::{Chunk, SEA_LEVEL};
+pub use places::{near, Kind, Site};
+
+/// Number of the way land is made. Kept with a world, so that it stays the
+/// same when newer ways follow. 0 is the land of the first worlds.
+pub const NEWEST: u8 = 1;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Region {
+    Meadow,
+    Forest,
+    Desert,
+    Mountains,
+    /// Snow the whole year and pines.
+    North,
+}
+
+#[derive(Clone, Copy)]
+pub struct Column {
+    /// The highest block of the ground.
+    pub height: i32,
+    pub region: Region,
+    /// Trees per hundred places of four by four blocks.
+    trees: f32,
+    /// How far the column belongs to the mountains.
+    rock: f32,
+}
+
+pub fn mix(mut x: u32) -> u32 {
+    x = (x ^ (x >> 16)).wrapping_mul(0x7FEB_352D);
+    x = (x ^ (x >> 15)).wrapping_mul(0x8461_96A5);
+    x ^ (x >> 16)
+}
+
+/// A number for a place that has nothing to do with those around it.
+pub fn dice(seed: u32, x: i32, z: i32, what: u32) -> u32 {
+    mix(mix((x as u32).wrapping_mul(0x9E37_79B1) ^ seed).wrapping_add((z as u32).wrapping_mul(0x85EB_CA77)) ^ what.wrapping_mul(0xC2B2_AE3D))
+}
+
+pub fn unit(n: u32) -> f32 {
+    (n >> 8) as f32 / 16_777_216.0
+}
+
+fn smooth(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The land before anybody built on it.
+fn wild(seed: u32, wx: i32, wz: i32) -> Column {
+    // Every field looks at another part of the noise.
+    let at = |k: u32, scale: f32| {
+        let n = mix(seed ^ k.wrapping_mul(0x9E37_79B9));
+        (wx as f32 * scale + (n & 1023) as f32 + 0.37, wz as f32 * scale + (n >> 10 & 1023) as f32 + 0.71)
+    };
+    let noise = |k, scale| {
+        let (x, z) = at(k, scale);
+        noise2d(x, z)
+    };
+    let layers = |k, scale, n| {
+        let (x, z) = at(k, scale);
+        fbm2d(x, z, n, 0.5)
+    };
+    let fray = noise(9, 0.03) * 0.05;
+    let heat = noise(1, 0.0021) + fray;
+    let rain = noise(2, 0.0025) - fray;
+    let rock = smooth(0.18, 0.58, noise(3, 0.0023) + fray);
+    let desert = smooth(0.16, 0.34, heat) * smooth(-0.28, -0.06, 0.12 - rain) * (1.0 - rock);
+    let north = smooth(0.24, 0.32, -heat);
+
+    let mut height = 69.0 + layers(4, 0.0019, 3) * 13.0 + layers(5, 0.012, 4) * (7.5 - desert * 3.0);
+    if rock > 0.0 {
+        let (x, z) = at(6, 0.0085);
+        let sharp = 1.0 - (noise2d(x, z) * 0.75 + noise2d(x * 2.1 + 40.0, z * 2.1) * 0.25).abs();
+        height += rock * (8.0 + sharp * sharp * 62.0 + layers(7, 0.045, 2) * 7.0 * rock);
+    }
+    if desert > 0.0 {
+        let crest = 1.0 - noise(8, 0.021).abs();
+        height += desert * (3.0 + crest * crest * 7.0);
+    }
+    // A river winds along the line where a field is zero.
+    let (x, z) = at(10, 0.0021);
+    let bend = 0.16;
+    let stream = noise2d(x + noise(11, 0.009) * bend, z + noise(12, 0.009) * bend).abs();
+    let bank = smooth(0.030, 0.105 + rock * 0.05, stream);
+    let bed = 58.5 + smooth(0.0, 0.034, stream) * 5.0;
+    if bank < 1.0 && height > bed {
+        height = bed + (height - bed) * bank;
+    }
+    let region = if rock > 0.5 {
+        Region::Mountains
+    } else if north > 0.5 {
+        Region::North
+    } else if desert > 0.5 {
+        Region::Desert
+    } else if rain > 0.05 {
+        Region::Forest
+    } else {
+        Region::Meadow
+    };
+    let trees = match region {
+        Region::Meadow => 5.0 + smooth(-0.2, 0.05, rain) * 12.0,
+        Region::Forest => 40.0 + smooth(0.05, 0.4, rain) * 32.0,
+        Region::Desert => 7.0,
+        Region::Mountains => 30.0 * (1.0 - smooth(86.0, 104.0, height)),
+        Region::North => 12.0 + smooth(-0.3, 0.3, rain) * 40.0,
+    };
+    Column { height: (height + 0.5).clamp(36.0, 168.0) as i32, region, trees, rock }
+}
+
+/// The ground of a column. `site` is the one of `near` for this place.
+pub fn column(seed: u32, x: i32, z: i32, site: Option<&Site>) -> Column {
+    let mut c = wild(seed, x, z);
+    if let Some(site) = site {
+        let k = site.reach(x, z);
+        if k > 0.0 {
+            let flat = c.height as f32 + (site.pos[1] - c.height) as f32 * k;
+            c.height = (flat + 0.5) as i32;
+            c.trees *= (1.0 - k * 1.5).max(0.0);
+        }
+    }
+    c
+}
+
+pub fn height(seed: u32, x: i32, z: i32) -> i32 {
+    column(seed, x, z, near(seed, x, z).as_ref()).height
+}
+
+/// A good place to begin: dry and not far from a village.
+pub fn start(seed: u32) -> (i32, i32) {
+    for ring in 0i32..8 {
+        for rz in -ring..=ring {
+            for rx in -ring..=ring {
+                if rx.abs().max(rz.abs()) != ring {
+                    continue;
+                }
+                let Some(site) = places::site(seed, rx, rz).filter(|s| s.kind == Kind::Village) else { continue };
+                // Around the village, where nothing hides it.
+                for turn in 0..12 {
+                    let (s, c) = sin_cos(turn as f32 * 0.5236);
+                    let (x, z) = (site.pos[0] + (s * 36.0) as i32, site.pos[2] + (c * 36.0) as i32);
+                    let ground = column(seed, x, z, Some(&site));
+                    if ground.height > SEA_LEVEL + 1 && (ground.height - site.pos[1]).abs() < 5 && ground.trees < 45.0 {
+                        return (x, z);
+                    }
+                }
+            }
+        }
+    }
+    (0, 0)
+}
+
+/// Columns around the chunk that reach into it with a tree.
+const MARGIN: i32 = 3;
+const WIDE: i32 = 16 + 2 * MARGIN;
+
+pub fn fill(seed: u32, cx: i32, cz: i32, chunk: &mut Chunk) {
+    let (x0, z0) = (cx * 16, cz * 16);
+    // Sites keep away from the borders of their regions, which are borders
+    // of chunks too.
+    let site = near(seed, x0, z0);
+    let columns: alloc::vec::Vec<Column> = (0..WIDE * WIDE)
+        .map(|i| column(seed, x0 - MARGIN + i % WIDE, z0 - MARGIN + i / WIDE, site.as_ref()))
+        .collect();
+    let at = |lx: i32, lz: i32| &columns[((lz + MARGIN) * WIDE + lx + MARGIN) as usize];
+    for lz in 0..16 {
+        for lx in 0..16 {
+            let around = [at(lx - 1, lz), at(lx + 1, lz), at(lx, lz - 1), at(lx, lz + 1)];
+            let steep = around.iter().map(|c| (c.height - at(lx, lz).height).abs()).max().unwrap_or(0);
+            ground(seed, x0 + lx, z0 + lz, at(lx, lz), steep, site.as_ref(), chunk, (lx as usize, lz as usize));
+        }
+    }
+    plant(seed, x0, z0, &at, site.as_ref(), chunk);
+    if let Some(site) = &site {
+        places::build(seed, site, x0, z0, chunk);
+    }
+}
+
+fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>, chunk: &mut Chunk, (lx, lz): (usize, usize)) {
+    let h = c.height;
+    let speck = unit(dice(seed, x, z, 1)) * 5.0;
+    let patch = noise2d(x as f32 * 0.06, z as f32 * 0.06);
+    let bare = c.rock > 0.3 && (steep >= 3 || h as f32 > 98.0 + speck + patch * 5.0);
+    // What lies on top, below it and how deep.
+    let (top, under, depth) = if h <= SEA_LEVEL + 1 && c.rock < 0.8 {
+        // River beds and shores.
+        if patch > 0.55 && h < SEA_LEVEL - 1 { (block::CLAY, block::CLAY, 3) } else if c.region == Region::North || patch < -0.5 { (block::GRAVEL, block::GRAVEL, 3) } else { (block::SAND, block::SAND, 4) }
+    } else if c.rock > 0.3 && h as f32 > 116.0 + speck + patch * 4.0 && steep < 5 {
+        (block::SNOW, block::STONE, 1)
+    } else if bare {
+        (if patch > 0.62 { block::GRAVEL } else { block::STONE }, block::STONE, 1)
+    } else {
+        match c.region {
+            Region::Desert => (block::SAND, block::SAND, 4),
+            Region::North => (block::SNOW, block::DIRT, 3),
+            _ => (block::GRASS, block::DIRT, 4),
+        }
+    };
+    chunk.set(lx, 0, lz, block::BEDROCK);
+    let dry = h > SEA_LEVEL + 2;
+    // Tunnels stay below water and below houses.
+    let roof = match site {
+        Some(s) if s.reach(x, z) > 0.0 => h - 9,
+        _ if dry => h,
+        _ => h - 6,
+    };
+    for y in 1..=h {
+        if y > 5 && y <= roof && hollow(seed, x, y, z) {
+            continue;
+        }
+        let id = if y == h {
+            top
+        } else if y > h - depth {
+            under
+        } else if c.region == Region::Desert && y > h - depth - 7 {
+            block::SANDSTONE
+        } else {
+            ore(seed, x, y, z)
+        };
+        chunk.set(lx, y as usize, lz, id);
+    }
+    for y in h + 1..=SEA_LEVEL {
+        chunk.set(lx, y as usize, lz, block::WATER);
+    }
+}
+
+/// Long tunnels where two fields are near zero, and halls deep down.
+fn hollow(seed: u32, x: i32, y: i32, z: i32) -> bool {
+    let shift = (seed & 0xFFF) as f32 * 0.37;
+    let (x, y, z) = (x as f32 + shift, y as f32, z as f32 - shift);
+    let a = noise3d(x * 0.021, y * 0.034, z * 0.021);
+    if a.abs() < 0.075 && noise3d(x * 0.023 + 90.0, y * 0.036, z * 0.023 - 50.0).abs() < 0.095 {
+        return true;
+    }
+    // Only where the first field is high, that keeps halls rare.
+    y < 48.0 && a > 0.52 && noise3d(x * 0.05, y * 0.08 + 30.0, z * 0.05) > -0.25
+}
+
+/// Stone or what is in it, in small veins.
+fn ore(seed: u32, x: i32, y: i32, z: i32) -> u8 {
+    let vein = dice(seed ^ (y >> 1) as u32, x >> 1, z >> 1, 2) % 2000;
+    let id = match vein {
+        0..=4 if y < 18 => block::DIAMOND_ORE,
+        5..=13 if y < 36 => block::GOLD_ORE,
+        14..=35 if y < 76 => block::IRON_ORE,
+        36..=66 if y < 120 => block::COAL_ORE,
+        67..=80 => block::GRAVEL,
+        _ => return block::STONE,
+    };
+    if dice(seed ^ y as u32, x, z, 3) % 4 == 0 { block::STONE } else { id }
+}
+
+fn plant<'a>(seed: u32, x0: i32, z0: i32, at: &dyn Fn(i32, i32) -> &'a Column, site: Option<&Site>, chunk: &mut Chunk) {
+    // One tree at most in every square of four blocks.
+    for qz in (z0 - MARGIN) >> 2..=(z0 + 15 + MARGIN) >> 2 {
+        for qx in (x0 - MARGIN) >> 2..=(x0 + 15 + MARGIN) >> 2 {
+            let n = dice(seed, qx, qz, 4);
+            let (x, z) = (qx * 4 + (n & 3) as i32, qz * 4 + (n >> 2 & 3) as i32);
+            let (lx, lz) = (x - x0, z - z0);
+            if !(-MARGIN..16 + MARGIN).contains(&lx) || !(-MARGIN..16 + MARGIN).contains(&lz) {
+                continue;
+            }
+            let c = at(lx, lz);
+            if unit(mix(n)) * 100.0 >= c.trees || c.height <= SEA_LEVEL + 1 || site.is_some_and(|s| s.reach(x, z) > 0.6) {
+                continue;
+            }
+            // Neither over a hole nor on a cliff.
+            if hollow(seed, x, c.height, z) || hollow(seed, x, c.height - 1, z) {
+                continue;
+            }
+            let steep = |dx: i32, dz: i32| {
+                let (x, z) = ((lx + dx).clamp(-MARGIN, 15 + MARGIN), (lz + dz).clamp(-MARGIN, 15 + MARGIN));
+                (at(x, z).height - c.height).abs() >= 3
+            };
+            if steep(1, 0) || steep(-1, 0) || steep(0, 1) || steep(0, -1) {
+                continue;
+            }
+            let size = (mix(n ^ 77) % 100) as i32;
+            let base = [lx, c.height + 1, lz];
+            match c.region {
+                Region::Desert => cactus(chunk, base, 2 + size % 3),
+                Region::North => pine(chunk, base, 6 + size % 4),
+                Region::Mountains if size < 75 => pine(chunk, base, 5 + size % 4),
+                Region::Forest if size < 18 => pine(chunk, base, 6 + size % 4),
+                _ => oak(chunk, base, 4 + size % 3),
+            }
+        }
+    }
+}
+
+/// Set a block of a plant if it is in the chunk and the place is free.
+fn grow(chunk: &mut Chunk, [x, y, z]: [i32; 3], id: u8) {
+    if (0..16).contains(&x) && (0..16).contains(&z) && (1..250).contains(&y) {
+        let old = chunk.get(x as usize, y as usize, z as usize);
+        if old == block::AIR || id == block::WOOD_LOG && block::is_leaves(old) {
+            chunk.set(x as usize, y as usize, z as usize, id);
+        }
+    }
+}
+
+fn oak(chunk: &mut Chunk, [x, y, z]: [i32; 3], tall: i32) {
+    for i in 0..tall {
+        grow(chunk, [x, y + i, z], block::WOOD_LOG);
+    }
+    let top = y + tall - 1;
+    for (dy, r) in [(-1, 2), (0, 2), (1, 2), (2, 1)] {
+        for dz in -r..=r {
+            for dx in -r..=r {
+                // Round below and above.
+                if r == 2 && dy != 0 && dx * dx == 4 && dz * dz == 4 {
+                    continue;
+                }
+                grow(chunk, [x + dx, top + dy, z + dz], block::LEAVES);
+            }
+        }
+    }
+}
+
+fn pine(chunk: &mut Chunk, [x, y, z]: [i32; 3], tall: i32) {
+    for i in 0..tall {
+        grow(chunk, [x, y + i, z], block::WOOD_LOG);
+    }
+    let top = y + tall;
+    grow(chunk, [x, top, z], block::NEEDLES);
+    grow(chunk, [x, top + 1, z], block::NEEDLES);
+    // Skirts that get wider downwards, two blocks of trunk stay free.
+    for i in 0..tall - 2 {
+        let r: i32 = match i {
+            0 => 1,
+            _ if i % 2 == 0 => 1,
+            _ if i < 3 => 2,
+            _ => 3,
+        };
+        for dz in -r..=r {
+            for dx in -r..=r {
+                if dx.abs() + dz.abs() <= r + (r > 1) as i32 {
+                    grow(chunk, [x + dx, top - 1 - i, z + dz], block::NEEDLES);
+                }
+            }
+        }
+    }
+}
+
+fn cactus(chunk: &mut Chunk, [x, y, z]: [i32; 3], tall: i32) {
+    for i in 0..tall {
+        grow(chunk, [x, y + i, z], block::CACTUS);
+    }
+}

@@ -19,7 +19,7 @@ fn tough(id: u8) -> f32 {
         block::AIR | block::TORCH | block::CABLE => 0.0,
         block::WATER => 1.4,
         block::BEDROCK => 1000.0,
-        block::GLASS | block::LEAVES | block::SNOW => 0.15,
+        block::GLASS | block::LEAVES | block::NEEDLES | block::CACTUS | block::SNOW => 0.15,
         block::STONE | block::COBBLESTONE | block::BRICK => 1.5,
         block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::COAL_ORE => 1.9,
         block::WOOD_LOG | block::WOOD_PLANKS => 0.9,

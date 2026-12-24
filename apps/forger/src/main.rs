@@ -16,6 +16,7 @@ mod circuit;
 mod game;
 mod icons;
 mod inventory;
+mod land;
 mod life;
 mod net;
 mod session;
@@ -193,9 +194,9 @@ fn main() {
     let mut renderer = Renderer::init();
     renderer.phases.on = fps_log;
 
-    let mut preview_world = World::new(42);
+    let mut preview_world = World::with_land(42, land::NEWEST);
     anyos_std::println!("forger: generating preview chunks...");
-    preview_world.ensure_chunks_around(0, 0, 2);
+    preview_world.load_start();
 
     let keys: Vec<(i32, i32)> = preview_world.chunks.keys().copied().collect();
     let mut total_verts: u32 = 0;
@@ -270,8 +271,11 @@ fn main() {
 
     unsafe {
         let s = STATE.as_mut().unwrap();
+        let number = |name: &str| {
+            opts.split_whitespace().find_map(|arg| arg.strip_prefix(name)?.parse::<u32>().ok())
+        };
         if opts.split_whitespace().any(|arg| arg == "--showcase") {
-            state::load_runtime_world(s, save::fresh_world(164, false));
+            state::load_runtime_world(s, save::fresh_world(number("--seed=").unwrap_or(164), number("--land=").unwrap_or(0) as u8, false));
             s.app_mode = AppMode::InGame;
             s.settings.shadows_enabled = true;
             if opts.split_whitespace().any(|arg| arg == "--ruin") {
@@ -279,6 +283,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--year") {
                 s.demo = Some(demo::Demo::year());
+            }
+            if opts.split_whitespace().any(|arg| arg == "--tour") {
+                s.demo = Some(demo::Demo::tour(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--reload") {
                 s.demo = Some(demo::Demo::reload());
@@ -294,9 +301,6 @@ fn main() {
             s.settings.reflections = true;
         }
         state::apply_settings(s);
-        let number = |name: &str| {
-            opts.split_whitespace().find_map(|arg| arg.strip_prefix(name)?.parse::<u32>().ok())
-        };
         // --hour=18 --day=60: begin at six in the evening, a day per minute.
         let (hour, day) = (number("--hour="), number("--day="));
         if hour.is_some() || day.is_some() {

@@ -1,15 +1,18 @@
 use crate::block;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [u8; 27] = [
+pub const MATERIALS: [u8; 30] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
     block::SAND,
+    block::SANDSTONE,
     block::GRAVEL,
     block::CLAY,
     block::WOOD_LOG,
     block::LEAVES,
+    block::NEEDLES,
+    block::CACTUS,
     block::WOOD_PLANKS,
     block::BRICK,
     block::COBBLESTONE,

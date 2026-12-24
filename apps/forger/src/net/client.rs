@@ -100,8 +100,8 @@ impl Client {
 
     fn take(&mut self, message: ToGuest, sim: &mut Sim, news: &mut Vec<News>) {
         match message {
-            ToGuest::Welcome { id, seed, survival, spawn, day_seconds, hour } => {
-                *sim = Sim::new(World::new(seed));
+            ToGuest::Welcome { id, seed, land, survival, spawn, day_seconds, hour } => {
+                *sim = Sim::new(World::with_land(seed, land));
                 self.id = id;
                 self.begun = true;
                 news.push(News::Begin { survival, spawn, day_seconds, hour });

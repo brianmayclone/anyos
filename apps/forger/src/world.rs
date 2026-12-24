@@ -1,5 +1,6 @@
 use crate::block;
 use crate::noise::{fbm2d, noise2d, noise3d};
+use crate::land;
 use alloc::collections::BTreeMap;
 
 const CHUNK_X: usize = 16;
@@ -105,6 +106,10 @@ impl Chunk {
 pub struct World {
     pub chunks: BTreeMap<(i32, i32), Chunk>,
     pub seed: u32,
+    /// How its land is made, see `land`.
+    pub land: u8,
+    /// Players begin near this place.
+    pub start: (i32, i32),
     resident: alloc::vec::Vec<(i32, i32, i32)>,
     pub modifications: BTreeMap<(i32, i32, i32), u8>,
     /// Changes not told to guests yet. Whoever hosts takes them out.
@@ -115,8 +120,15 @@ pub struct World {
 }
 
 impl World {
+    /// A world with the land of the first versions.
     pub fn new(seed: u32) -> Self {
+        Self::with_land(seed, 0)
+    }
+
+    pub fn with_land(seed: u32, land: u8) -> Self {
         World {
+            land,
+            start: if land == 0 { (0, 0) } else { land::start(seed) },
             chunks: BTreeMap::new(),
             seed,
             resident: alloc::vec::Vec::new(),
@@ -156,11 +168,12 @@ impl World {
     pub fn spawn(&self) -> (f32, f32, f32) {
         let mut fallback = None;
         for r in 0i32..=24 {
-            for z in -r..=r {
-                for x in -r..=r {
-                    if x.abs().max(z.abs()) != r {
+            for dz in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs().max(dz.abs()) != r {
                         continue;
                     }
+                    let (x, z) = (self.start.0 + dx, self.start.1 + dz);
                     let Some(chunk) = self.chunks.get(&(chunk_coord(x), chunk_coord(z))) else {
                         continue;
                     };
@@ -170,7 +183,7 @@ impl World {
                             continue;
                         }
                         let point = (x as f32 + 0.5, (y + 1) as f32, z as f32 + 0.5);
-                        if id != block::WATER && id != block::LEAVES && id != block::WOOD_LOG {
+                        if !matches!(id, block::WATER | block::WOOD_LOG | block::CACTUS) && !block::is_leaves(id) {
                             return point;
                         }
                         fallback.get_or_insert(point);
@@ -245,12 +258,30 @@ impl World {
         self.chunks.entry((chunk_coord(x), chunk_coord(z))).or_insert_with(Chunk::new);
     }
 
+    /// Highest block of the ground as it was made.
+    pub fn height(&self, x: i32, z: i32) -> i32 {
+        if self.land == 0 { terrain_height(x, z, self.seed) } else { land::height(self.seed, x, z) }
+    }
+
     pub fn generate_chunk(&mut self, cx: i32, cz: i32) {
         if self.chunks.contains_key(&(cx, cz)) {
             return;
         }
-
         let mut chunk = Chunk::new();
+        if self.land > 0 {
+            land::fill(self.seed, cx, cz, &mut chunk);
+            self.chunks.insert((cx, cz), chunk);
+            self.resident.clear();
+            self.dirty_borders(cx, cz);
+        } else {
+            self.first_land(cx, cz, chunk);
+        }
+        self.apply_changes(cx, cz);
+    }
+
+    /// The land of the first versions. Worlds from then keep it, so this
+    /// must never change.
+    fn first_land(&mut self, cx: i32, cz: i32, mut chunk: Chunk) {
 
         for lz in 0..CHUNK_Z {
             for lx in 0..CHUNK_X {
@@ -424,6 +455,10 @@ impl World {
             }
         }
 
+    }
+
+    /// Put what players changed into a chunk made anew.
+    fn apply_changes(&mut self, cx: i32, cz: i32) {
         if let Some(chunk) = self.chunks.get_mut(&(cx, cz)) {
             let x0 = cx * 16;
             let z0 = cz * 16;
@@ -506,6 +541,11 @@ impl World {
     /// All four neighbours are there, so the borders of a mesh are final.
     pub fn enclosed(&self, cx: i32, cz: i32) -> bool {
         [(cx - 1, cz), (cx + 1, cz), (cx, cz - 1), (cx, cz + 1)].iter().all(|key| self.chunks.contains_key(key))
+    }
+
+    /// Load the land where players begin.
+    pub fn load_start(&mut self) {
+        self.ensure_chunks_around(self.start.0, self.start.1, 2);
     }
 
     pub fn ensure_chunks_around(&mut self, px: i32, pz: i32, radius: i32) {

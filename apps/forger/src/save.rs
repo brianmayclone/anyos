@@ -19,6 +19,8 @@ pub struct WorldSummary {
     pub id: String,
     pub name: String,
     pub seed: u32,
+    /// How the land is made, 0 in saves of the first versions.
+    pub land: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -154,6 +156,7 @@ pub fn load_world_summaries() -> Vec<WorldSummary> {
                     id: String::from(id),
                     name: String::from(name),
                     seed,
+                    land: land_of(item),
                 });
             }
         }
@@ -161,7 +164,11 @@ pub fn load_world_summaries() -> Vec<WorldSummary> {
     out
 }
 
-pub fn fresh_world(seed: u32, survival: bool) -> WorldSnapshot {
+fn land_of(v: &Value) -> u8 {
+    v["land"].as_u64().unwrap_or(0).min(crate::land::NEWEST as u64) as u8
+}
+
+pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
     let mut inventory = Inventory::new();
     if !survival {
         for id in crate::inventory::MATERIALS {
@@ -175,6 +182,7 @@ pub fn fresh_world(seed: u32, survival: bool) -> WorldSnapshot {
             id: String::new(),
             name: String::from("Panorama"),
             seed,
+            land,
         },
         player: PlayerSnapshot {
             new_spawn: true,
@@ -211,9 +219,10 @@ pub fn create_world(name: &str, seed: u32, survival: bool) -> Option<WorldSummar
         id,
         name: String::from(display_name),
         seed,
+        land: crate::land::NEWEST,
     };
 
-    let mut snapshot = fresh_world(seed, survival);
+    let mut snapshot = fresh_world(seed, crate::land::NEWEST, survival);
     snapshot.summary = summary.clone();
 
     if !save_world_snapshot(&snapshot) {
@@ -323,6 +332,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
             id: String::from(id),
             name: String::from(name),
             seed,
+            land: land_of(&root),
         },
         player,
         inventory_counts,
@@ -343,6 +353,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     root.set("id", snapshot.summary.id.clone().into());
     root.set("name", snapshot.summary.name.clone().into());
     root.set("seed", snapshot.summary.seed.into());
+    root.set("land", (snapshot.summary.land as u32).into());
 
     let mut player = Value::new_object();
     player.set("x", (snapshot.player.x as f64).into());
@@ -425,6 +436,7 @@ fn save_world_index(items: &[WorldSummary]) {
         item.set("id", summary.id.clone().into());
         item.set("name", summary.name.clone().into());
         item.set("seed", summary.seed.into());
+        item.set("land", (summary.land as u32).into());
         worlds.push(item);
     }
     root.set("worlds", worlds);

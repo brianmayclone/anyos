@@ -31,8 +31,13 @@ pub const GATE_OR: u8 = 27;
 pub const GATE_XOR: u8 = 28;
 pub const GATE_NOT: u8 = 29;
 
+/// Leaves of pines, green the whole year.
+pub const NEEDLES: u8 = 30;
+pub const SANDSTONE: u8 = 31;
+pub const CACTUS: u8 = 32;
+
 /// Materials to own. Cells know more blocks, the states of parts below.
-pub const BLOCK_COUNT: usize = 30;
+pub const BLOCK_COUNT: usize = 33;
 
 pub const CABLE_ON: u8 = 64;
 pub const SWITCH_ON: u8 = 65;
@@ -73,6 +78,10 @@ pub fn known(id: u8) -> bool {
 /// Small things on the ground that nobody bumps into.
 pub fn is_slim(id: u8) -> bool {
     matches!(item(id), TORCH | CABLE | SWITCH | GATE_AND..=GATE_NOT)
+}
+
+pub fn is_leaves(id: u8) -> bool {
+    matches!(id, LEAVES | NEEDLES)
 }
 
 /// Parts of a circuit.
@@ -129,6 +138,9 @@ pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
     "OR gate",
     "XOR gate",
     "NOT gate",
+    "Pine needles",
+    "Sandstone",
+    "Cactus",
 ];
 
 pub fn is_solid(id: u8) -> bool {
@@ -136,7 +148,7 @@ pub fn is_solid(id: u8) -> bool {
 }
 
 pub fn is_transparent(id: u8) -> bool {
-    matches!(id, AIR | WATER | GLASS | LEAVES) || is_slim(id)
+    matches!(id, AIR | WATER | GLASS | LEAVES | NEEDLES) || is_slim(id)
 }
 
 pub fn is_light_source(id: u8) -> bool {
@@ -147,6 +159,7 @@ pub fn translucency(id: u8) -> f32 {
     match id {
         WATER => 1.0,
         LEAVES => 0.65,
+        NEEDLES => 0.45,
         _ => 0.0,
     }
 }
@@ -167,7 +180,7 @@ pub fn material_kind(id: u8) -> MaterialKind {
         CHARGE => MaterialKind::Dirt,
         BEDROCK => MaterialKind::Unbreakable,
         WATER => MaterialKind::Liquid,
-        LEAVES | SNOW => MaterialKind::Plant,
+        LEAVES | NEEDLES | CACTUS | SNOW => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY => MaterialKind::Dirt,
         WOOD_PLANKS | WOOD_LOG => MaterialKind::Wood,
         IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
@@ -217,6 +230,9 @@ pub fn block_color(id: u8, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         WOOD_LOG if is_top || is_bottom => (0.60, 0.48, 0.28),
         WOOD_LOG => (0.40, 0.28, 0.15),
         LEAVES => (0.20, 0.55, 0.12),
+        NEEDLES => (0.14, 0.34, 0.26),
+        SANDSTONE => (0.80, 0.70, 0.48),
+        CACTUS => (0.27, 0.50, 0.24),
         GLASS => (0.75, 0.85, 0.90),
         IRON_ORE => (0.58, 0.55, 0.50),
         COAL_ORE => (0.30, 0.30, 0.30),

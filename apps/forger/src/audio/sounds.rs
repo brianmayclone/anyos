@@ -71,7 +71,7 @@ pub fn material(id: u8) -> &'static Material {
         block::SAND | block::GRAVEL => &SAND,
         block::SNOW => &SNOW,
         block::WOOD_LOG | block::WOOD_PLANKS | block::TORCH | block::CHARGE => &WOOD,
-        block::LEAVES => &LEAVES,
+        block::LEAVES | block::NEEDLES | block::CACTUS => &LEAVES,
         block::GLASS | block::LAMP => &GLASS,
         block::CABLE..=block::SWITCH | block::GATE_AND..=block::GATE_NOT => &METAL,
         _ => &STONE,

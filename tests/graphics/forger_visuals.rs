@@ -17,6 +17,8 @@ mod noise;
 mod surface;
 #[path = "../../apps/forger/src/textures.rs"]
 mod textures;
+#[path = "../../apps/forger/src/land.rs"]
+mod land;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 

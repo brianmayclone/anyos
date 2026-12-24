@@ -17,6 +17,8 @@ mod physics;
 mod sim;
 #[path = "../../apps/forger/src/weather.rs"]
 mod weather;
+#[path = "../../apps/forger/src/land.rs"]
+mod land;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 

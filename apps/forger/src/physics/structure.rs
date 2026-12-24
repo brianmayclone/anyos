@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use super::{step, Cell, SIDES};
 use crate::block;
-use crate::world::{terrain_height, World};
+use crate::world::World;
 
 /// Larger buildings count as stable, so a change never stalls the game.
 const LIMIT: usize = 4096;
@@ -19,7 +19,7 @@ pub type Group = Vec<(Cell, u8)>;
 fn strength(id: u8) -> u8 {
     match id {
         block::WOOD_LOG | block::WOOD_PLANKS => 8,
-        block::STONE | block::COBBLESTONE | block::BRICK => 6,
+        block::STONE | block::SANDSTONE | block::COBBLESTONE | block::BRICK => 6,
         block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::COAL_ORE => 7,
         block::GLASS => 3,
         block::SAND | block::GRAVEL => 0,
@@ -33,14 +33,14 @@ fn at(world: &World, [x, y, z]: Cell) -> u8 {
 
 /// Whether a block carries others. Leaves only hang on trees.
 fn bears(id: u8) -> bool {
-    block::is_solid(id) && id != block::LEAVES
+    block::is_solid(id) && !block::is_leaves(id)
 }
 
 /// Ground as the world was made, and bedrock. It never falls.
 fn natural(world: &World, cell: Cell) -> bool {
     let [x, y, z] = cell;
     at(world, cell) == block::BEDROCK
-        || y <= terrain_height(x, z, world.seed) && !world.modifications.contains_key(&(x, y, z))
+        || !world.modifications.contains_key(&(x, y, z)) && y <= world.height(x, z)
 }
 
 /// Sand and the like slides at once when nothing is below.
@@ -189,8 +189,9 @@ fn crown(world: &World, group: &mut Group) {
         }
         for side in SIDES {
             let next = step(cell, side);
-            if at(world, next) == block::LEAVES && !other_trunk(world, next, &own) && seen.insert(next) {
-                group.push((next, block::LEAVES));
+            let leaf = at(world, next);
+            if block::is_leaves(leaf) && !other_trunk(world, next, &own) && seen.insert(next) {
+                group.push((next, leaf));
                 open.push_back((next, far + 1));
             }
         }

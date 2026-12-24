@@ -25,9 +25,9 @@ pub fn run(options: &str) {
         return;
     };
     let survival = snapshot.player.vitals.survival;
-    let mut world = World::new(snapshot.summary.seed);
+    let mut world = World::with_land(snapshot.summary.seed, snapshot.summary.land);
     world.modifications = core::mem::take(&mut snapshot.modifications);
-    world.ensure_chunks_around(0, 0, 2);
+    world.load_start();
     world.hosting = true;
     let mut sim = Sim::new(world);
     if let Some(weather) = snapshot.weather {

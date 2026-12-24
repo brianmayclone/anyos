@@ -35,7 +35,8 @@ fn simple_hash(px: usize, py: usize, id: u8) -> i8 {
 const GRASS_BANK: u8 = block::BLOCK_COUNT as u8;
 const CUT_LOG: u8 = GRASS_BANK + 1;
 const CANOPY: u8 = CUT_LOG + 1;
-pub const FLAME: u8 = CANOPY + 1;
+const NEEDLE_TOP: u8 = CANOPY + 1;
+pub const FLAME: u8 = NEEDLE_TOP + 1;
 /// Clothes, skin and fur of figures.
 pub const WOOL: u8 = FLAME + 1;
 pub const SKIN: u8 = WOOL + 1;
@@ -162,6 +163,7 @@ pub fn face_block_id(id: u8, face: Face) -> u8 {
         (block::GRASS, _) => GRASS_BANK,
         (block::WOOD_LOG, Face::Top | Face::Bottom) => CUT_LOG,
         (block::LEAVES, Face::Top) => CANOPY,
+        (block::NEEDLES, Face::Top) => NEEDLE_TOP,
         (block::TORCH, Face::Top) => FLAME,
         (block::LAMP_ON, _) => LAMP_LIT,
         (block::CABLE_ON, _) => COPPER_LIVE,
@@ -255,6 +257,28 @@ fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
                 [38, 85, 42]
             };
             (shade(rgb, patch + clump + grain / 3), clump)
+        }
+        block::NEEDLES | NEEDLE_TOP => {
+            let rgb = if id == NEEDLE_TOP { [50, 94, 74] } else { [26, 58, 50] };
+            (shade(rgb, patch + clump + grain / 3), clump)
+        }
+        block::SANDSTONE => {
+            // Layers of sand, pressed and washed out.
+            let wave = field(x, 0, 16, 1, 41) / 5;
+            let row = (y as i16 + 64 + wave) as usize;
+            let layer = field(0, row, 1, 6, 43);
+            let gap = (row % 21 < 2) as i16;
+            (shade([208, 178, 122], layer + patch / 3 + grain / 3 - gap * 34), layer / 2 - gap * 12)
+        }
+        block::CACTUS => {
+            // Ribs with pale thorns.
+            let rib = [0, 5, 9, 11, 11, 9, 5, 0][x % 8] as i16;
+            let thorn = x % 8 == 3 && (y + x * 3) % 11 < 2;
+            if thorn {
+                (shade([228, 222, 176], grain / 3), 16)
+            } else {
+                (shade([72, 124, 62], rib * 3 - 18 + patch / 3 + grain / 4), rib)
+            }
         }
         block::WOOD_LOG => {
             let bend = field(x, y, 8, 16, 6) / 4;
@@ -409,7 +433,11 @@ fn foliage(tile: &mut [(Color, i16)], id: u8) {
                 let (rgb, light, height) = if grass {
                     ([110 + green, 164, 58], surface + v * 3, 10 + v)
                 } else {
-                    let rgb = if id == CANOPY {
+                    let rgb = if id == NEEDLE_TOP {
+                        [62 + green, 112, 84]
+                    } else if id == block::NEEDLES {
+                        [36 + green / 2, 76, 62]
+                    } else if id == CANOPY {
                         [104 + green, 161, 57]
                     } else {
                         [61 + green, 125, 54]
@@ -455,11 +483,11 @@ pub fn generate_atlas() -> Atlas {
         for (i, pixel) in tile.iter_mut().enumerate() {
             *pixel = material(id, i % TEX_SIZE, i / TEX_SIZE);
         }
-        if matches!(id, block::GRASS | block::LEAVES | CANOPY) {
+        if matches!(id, block::GRASS | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP) {
             foliage(&mut tile, id);
         }
         let tint = match id {
-            block::GRASS | GRASS_BANK | block::LEAVES | CANOPY => 255,
+            block::GRASS | GRASS_BANK | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP => 255,
             block::DIRT | block::SAND | block::WOOD_LOG => 84,
             _ => 0,
         };
@@ -516,6 +544,7 @@ pub fn seasonal(color: &[u8], tones: &[[f32; 4]; 2], snow: f32) -> Vec<u8> {
         (GRASS_BANK, &tones[0], false),
         (block::LEAVES, &tones[1], false),
         (CANOPY, &tones[1], true),
+        (NEEDLE_TOP, &[0.0; 4], true),
     ] {
         let base = id as usize / ATLAS_COLS * TEX_SIZE * ATLAS_W + id as usize % ATLAS_COLS * TEX_SIZE;
         for y in 0..TEX_SIZE {
