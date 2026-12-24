@@ -30,6 +30,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::fs::vfs::extent_test::test,
         },
         TestCase {
+            name: "links_have_rights_of_target",
+            run: crate::fs::vfs::readable_test::test,
+        },
+        TestCase {
             name: "interrupts_enabled",
             run: test_interrupts_enabled,
         },

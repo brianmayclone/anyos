@@ -869,15 +869,13 @@ pub(super) fn load(
 }
 
 fn read_plugin(path: &str) -> Result<(Vec<u8>, PeImageInfo), &'static str> {
-    use crate::fs::{permissions, vfs};
-    let stat = vfs::lstat(path).map_err(|_| "wxe: plugin missing")?;
-    if stat.is_symlink || stat.file_type != crate::fs::file::FileType::Regular
-        || stat.size > 128 << 20
-        || !permissions::check_permission(stat.uid, stat.gid, stat.mode, permissions::PERM_READ)
-    {
-        return Err("wxe: PE32 plugin access denied");
-    }
-    let data = vfs::read_file_to_vec(path).map_err(|_| BAD)?;
+    // Drive C links to libraries of the system.
+    let file = match super::image::Library32::open(path) {
+        Ok(Some(file)) if file.size <= 128 << 20 => file,
+        Ok(None) => return Err("wxe: plugin missing"),
+        _ => return Err("wxe: PE32 plugin access denied"),
+    };
+    let data = file.read().map_err(|_| BAD)?;
     let info = inspect_pe(&data, true)?;
     if !info.i386 || !info.is_dll {
         return Err("wxe: not an i386 DLL");

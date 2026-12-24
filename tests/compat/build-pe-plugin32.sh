@@ -5,7 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS LoadLibraryExW@12 LoadLibraryW@4 LoadLibraryA@4 FreeLibrary@4 \
     CreateThread@24 WaitForSingleObject@8 CloseHandle@4 SetEvent@4 CreateEventW@16 DisableThreadLibraryCalls@4 \
-    SetDefaultDllDirectories@4 GetProcAddress@8 GetModuleHandleW@4 GetModuleHandleExW@12 GetLastError@0 ExitProcess@4 GetCurrentThreadId@0 >"$tmp/kernel32.def"
+    SetDefaultDllDirectories@4 CreateSymbolicLinkW@12 DeleteFileW@4 GetProcAddress@8 GetModuleHandleW@4 GetModuleHandleExW@12 GetLastError@0 ExitProcess@4 GetCurrentThreadId@0 >"$tmp/kernel32.def"
 llvm-dlltool -m i386 -k -d "$tmp/kernel32.def" -l "$tmp/kernel32.lib"
 extra=()
 if [[ ${2:-} == --sibling ]]; then extra=(-DSIBLING); fi

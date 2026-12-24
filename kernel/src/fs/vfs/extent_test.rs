@@ -8,7 +8,7 @@ use crate::sync::spinlock::Spinlock;
 use crate::task::scheduler;
 use alloc::{format, vec};
 
-const MOUNT: &str = "/Volumes/kunit-extent";
+pub(super) const MOUNT: &str = "/Volumes/kunit-extent";
 const WRITERS: usize = 4;
 const PIECE: usize = 1536;
 const PIECES: usize = 480;
@@ -234,15 +234,25 @@ fn round(seed: u64) -> Result<(), String> {
     delete(&path).map_err(fail)
 }
 
-pub(crate) fn test(ctx: &mut TestContext) {
+/// Run something with an empty exFAT volume in memory at `MOUNT`. `None` if it
+/// cannot be mounted.
+pub(super) fn on_test_volume<T>(run: impl FnOnce() -> T) -> Option<T> {
     let own = vfs_lock().is_none();
     if own { init(); }
     crate::drivers::storage::register_device_io(DISK, read, write);
     format();
-    let mut wrong = 0;
-    let mounted = mount().is_ok();
-    ctx.expect_true(mounted, "the test volume is mounted");
-    if mounted {
+    let result = mount().is_ok().then(run);
+    let _ = unmount();
+    crate::fs::blockcache::invalidate_disk(DISK);
+    crate::drivers::storage::unregister_device_io(DISK);
+    MEDIUM.lock().stored = Vec::new();
+    if own { *vfs_lock() = None; }
+    result
+}
+
+pub(crate) fn test(ctx: &mut TestContext) {
+    let wrong = on_test_volume(|| {
+        let mut wrong = 0;
         for seed in 1..=60 {
             if let Err(e) = round(seed).and_then(|_| append_round(seed)) {
                 crate::serial_println!("    several writers, round {}: {}", seed, e);
@@ -250,11 +260,8 @@ pub(crate) fn test(ctx: &mut TestContext) {
                 if wrong == 6 { break; }
             }
         }
-    }
-    ctx.expect_eq(wrong, 0, "no writer changes what another one has written");
-    let _ = unmount();
-    crate::fs::blockcache::invalidate_disk(DISK);
-    crate::drivers::storage::unregister_device_io(DISK);
-    MEDIUM.lock().stored = Vec::new();
-    if own { *vfs_lock() = None; }
+        wrong
+    });
+    ctx.expect_true(wrong.is_some(), "the test volume is mounted");
+    ctx.expect_eq(wrong.unwrap_or(0), 0, "no writer changes what another one has written");
 }

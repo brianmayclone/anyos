@@ -155,19 +155,15 @@ pub(super) fn load(
             let beside = alloc::format!("{}/{}", dir, name);
             if vfs::lstat(&beside).is_ok() { beside } else { alloc::format!("{SYSTEM}/{name}") }
         });
-        let Ok(stat) = vfs::lstat(&local) else {
-            continue;
+        let file = match super::image::Library32::open(&local) {
+            Ok(Some(file)) => file,
+            Ok(None) => continue,
+            Err(()) => return Err("wxe: application DLL permission denied"),
         };
-        if stat.is_symlink
-            || stat.file_type != crate::fs::file::FileType::Regular
-            || !permissions::check_permission(stat.uid, stat.gid, stat.mode, permissions::PERM_READ)
-        {
-            return Err("wxe: application DLL permission denied");
-        }
-        if stat.size > budget || result.len() + pending.len() > MAX_WXE_DLLS {
+        if file.size > budget || result.len() + pending.len() > MAX_WXE_DLLS {
             return Err("wxe: PE32 DLL limit exceeded");
         }
-        let mut data = vfs::read_file_to_vec(&local).map_err(|_| BAD)?;
+        let mut data = file.read().map_err(|_| BAD)?;
         let mut info = inspect_pe(&data, true)?;
         if !info.i386 || !info.is_dll {
             return Err("wxe: expected PE32 DLL");

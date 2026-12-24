@@ -22,6 +22,8 @@ API U WaitForSingleObject(U, U);
 API int SetEvent(U);
 API int CloseHandle(U);
 API int DisableThreadLibraryCalls(U);
+API unsigned char CreateSymbolicLinkW(const uint16_t *, const uint16_t *, U);
+API int DeleteFileW(const uint16_t *);
 static U gate, ready;
 static U (__stdcall *read_tls)(void);
 static U __stdcall worker(void *arg) {
@@ -47,6 +49,18 @@ static void check_tls(void) {
         ExitProcess(14);
     if (!CloseHandle(ready) || !CloseHandle(gate) || !CloseHandle(old) || !CloseHandle(next))
         ExitProcess(15);
+}
+// A symbolic link leads to a DLL like a file, and to an error without one.
+static void check_link(void) {
+    static const uint16_t link[] = L"C:\\linked32.dll";
+    DeleteFileW(link);
+    if (!CreateSymbolicLinkW(link, L"C:\\missing32.dll", 2)) ExitProcess(30);
+    if (LoadLibraryW(link) || GetLastError() != 126 || !DeleteFileW(link)) ExitProcess(31);
+    if (!CreateSymbolicLinkW(link, L"C:\\plugin32.dll", 2)) ExitProcess(32);
+    U h = LoadLibraryW(link);
+    U (__stdcall *attached)(void) = h ? GetProcAddress(h, "Attached") : 0;
+    if (!attached || attached() != GetCurrentThreadId()) ExitProcess(33);
+    if (!FreeLibrary(h) || !DeleteFileW(link)) ExitProcess(34);
 }
 // The last FreeLibrary detaches the DLL. The next load starts afresh, even
 // after more rounds than the module table has room for.
@@ -88,6 +102,7 @@ void mainCRTStartup(void) {
     if (LoadLibraryW(L"C:\\reject32.dll") || GetLastError() != 1114 ||
         GetModuleHandleW(L"reject32.dll")) ExitProcess(5);
     check_tls();
+    check_link();
 #ifdef SIBLING
     check_unload(h, L"plugin32.dll");
 #else

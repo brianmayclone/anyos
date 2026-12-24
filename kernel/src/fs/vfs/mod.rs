@@ -13,6 +13,8 @@ mod fat_drive;
 mod extent;
 #[cfg(feature = "kunit")]
 pub(crate) mod extent_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod readable_test;
 pub(crate) mod file_bind;
 pub(crate) mod links;
 pub(crate) mod ofd;
@@ -2289,8 +2291,8 @@ impl ResolvedEntry {
         use crate::fs::permissions::{check_permission, posix};
         if required != 0
             && self.file_type == FileType::Regular
-            && posix::decode(self.mode).is_some()
-            && !check_permission(self.uid, self.gid, self.mode, required)
+            && (required & NATIVE_RIGHTS != 0 || posix::decode(self.mode).is_some())
+            && !check_permission(self.uid, self.gid, self.mode, required & !NATIVE_RIGHTS)
         {
             return Err(FsError::PermissionDenied);
         }
@@ -2740,6 +2742,15 @@ pub(crate) fn open_posix(
         required |= PERM_MODIFY;
     }
     open_routed(path, flags, mode, required)
+}
+
+/// Part of `required`: files with native rights are checked as well.
+const NATIVE_RIGHTS: u16 = 1 << 15;
+
+/// Open a file that the caller may read, whatever kind of rights it has. A
+/// link counts as the file it leads to, and the path is resolved only once.
+pub(crate) fn open_readable(path: &str) -> Result<FileDescriptor, FsError> {
+    open_routed(path, FileFlags::READ_ONLY, None, crate::fs::permissions::PERM_READ | NATIVE_RIGHTS)
 }
 
 fn open_routed(

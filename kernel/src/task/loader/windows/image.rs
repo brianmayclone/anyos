@@ -66,6 +66,34 @@ pub(super) fn program(path: &str) -> Result<Vec<u8>, &'static str> {
     read(file, grow)
 }
 
+/// An opened PE32 library. The path is resolved once, with links and the read
+/// permission of the file they lead to, so what was checked is what is read.
+pub(super) struct Library32 {
+    file: File,
+    pub(super) size: u64,
+}
+
+impl Library32 {
+    /// `None` if there is no such file.
+    pub(super) fn open(path: &str) -> Result<Option<Self>, ()> {
+        let file = match vfs::open_readable(path) {
+            Ok(slot) => File(slot),
+            Err(vfs::FsError::NotFound) => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        match vfs::fstat(file.0) {
+            Ok((crate::fs::file::FileType::Regular, size, ..)) => Ok(Some(Self { file, size })),
+            _ => Err(()),
+        }
+    }
+
+    pub(super) fn read(self) -> Result<Vec<u8>, &'static str> {
+        let mut data = grow(Vec::new(), self.size as usize)?;
+        read_exact(&self.file, 0, &mut data)?;
+        Ok(data)
+    }
+}
+
 pub(super) struct DllImage(Storage);
 
 enum Storage {
