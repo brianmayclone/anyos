@@ -480,7 +480,14 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
             radio: Capabilities { ccmp: true, ..Default::default() },
         };
         let key = context::outside(|| target.psk(Mode::Wpa2(Cipher::Ccmp128), &credential, || true));
-        Some(key.map_err(|_| "network profile rejected")?)
+        Some(key.map_err(|why| match why {
+            _ if advert.ssid != Some(name) => "network announces another name",
+            _ if advert.security() != WifiSecurity::Wpa2Personal => {
+                "network announces another protection"
+            }
+            Error::Credential => "password does not fit the network",
+            _ => "network demands a protection that is not supported",
+        })?)
     } else {
         None
     };
