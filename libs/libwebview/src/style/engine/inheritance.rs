@@ -8,6 +8,31 @@ fn resolve_line_height(style: &mut ComputedStyle) {
 // Inheritance (only unset inheritable properties)
 // ---------------------------------------------------------------------------
 
+/// Lines run through the content, but not into boxes that stand on their own.
+/// https://www.w3.org/TR/css-text-decor-3/#line-decoration
+fn propagate_decoration(child: &mut ComputedStyle, parent: &ComputedStyle) {
+    let apart = matches!(child.position, Position::Absolute | Position::Fixed)
+        || child.float != FloatVal::None
+        || matches!(child.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid)
+            // Their children are blocks, whatever they ask for.
+            && !matches!(parent.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid);
+    if apart || parent.text_decoration == TextDeco::None {
+        child.text_decoration = TextDeco::None;
+        return;
+    }
+    child.text_decoration = parent.text_decoration;
+    child.text_decoration_style = parent.text_decoration_style;
+    child.text_decoration_thickness = parent.text_decoration_thickness;
+    if child.text_underline_offset == 0 {
+        child.text_underline_offset = parent.text_underline_offset;
+    }
+    // The line keeps the colour of the element that asked for it.
+    child.text_decoration_color = match parent.text_decoration_color {
+        0 if child.color != parent.color => parent.color,
+        color => color,
+    };
+}
+
 fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
     // Script-created descendants can precede their parent in arena order.
     if child.inherit_position {
@@ -58,7 +83,7 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
         child.list_style_position = parent.list_style_position;
     }
     if set & SET_TEXT_DECO == 0 {
-        child.text_decoration = parent.text_decoration;
+        propagate_decoration(child, parent);
     }
     if set & SET_VISIBILITY == 0 {
         child.visibility = parent.visibility;
@@ -134,7 +159,7 @@ fn decl_set_flag(prop: &Property) -> u32 {
         Property::ListStyleType => SET_LIST_STYLE,
         Property::ListStylePosition => SET_LIST_STYLE_POS,
         Property::CaptionSide => SET_CAPTION_SIDE,
-        Property::TextDecoration => SET_TEXT_DECO,
+        Property::TextDecoration | Property::TextDecorationLine => SET_TEXT_DECO,
         Property::Visibility => SET_VISIBILITY,
         Property::TextTransform => SET_TEXT_TRANSFORM,
         Property::LetterSpacing => SET_LETTER_SPACING,

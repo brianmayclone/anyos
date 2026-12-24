@@ -414,7 +414,7 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "color-scheme" => Some(Property::ColorScheme),
         "container-type" => Some(Property::ContainerType),
         "container-name" => Some(Property::ContainerName),
-        "text-decoration-line" => Some(Property::TextDecoration),
+        "text-decoration-line" => Some(Property::TextDecorationLine),
         "scroll-behavior" => Some(Property::ScrollBehavior),
         "resize" => Some(Property::Resize),
         "object-position" => Some(Property::ObjectPosition),

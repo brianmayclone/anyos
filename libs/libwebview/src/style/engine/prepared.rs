@@ -1196,6 +1196,9 @@ fn resolve_pseudo_matches(
     if ps.content.is_none() {
         return None;
     }
+    if flags & SET_TEXT_DECO == 0 {
+        propagate_decoration(&mut ps, base);
+    }
     resolve_line_height(&mut ps);
     Some(alloc::sync::Arc::new(ps))
 }

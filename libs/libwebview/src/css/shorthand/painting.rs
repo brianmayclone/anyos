@@ -171,24 +171,32 @@ fn expand_outline_shorthand(value_str: &str) -> Vec<Declaration> {
     expand_border_side_shorthand(value_str, Property::OutlineWidth, Property::OutlineStyle, Property::OutlineColor)
 }
 
+/// Line, style, colour and thickness in any order; what is missing is reset.
+/// https://www.w3.org/TR/css-text-decor-4/#text-decoration-property
 fn expand_text_decoration_shorthand(value_str: &str) -> Vec<Declaration> {
-    let lower = to_ascii_lower(value_str);
-    let mut decls = Vec::new();
-    let line_kw = if lower.contains("underline") {
-        "underline"
-    } else if lower.contains("line-through") {
-        "line-through"
-    } else if lower.contains("overline") {
-        "overline"
-    } else if lower.contains("none") {
-        "none"
-    } else {
-        "none"
-    };
-    decls.push(Declaration {
-        property: Property::TextDecoration,
-        value: CssValue::Keyword(String::from(line_kw)),
-        important: false,
-    });
-    decls
+    let mut lines: Vec<String> = Vec::new();
+    let mut style = CssValue::Keyword(String::from("solid"));
+    let (mut color, mut thickness) = (CssValue::CurrentColor, CssValue::Auto);
+    for part in split_top_level_whitespace(value_str) {
+        let lower = to_ascii_lower(part);
+        match lower.as_str() {
+            "none" | "underline" | "overline" | "line-through" | "blink" => lines.push(lower),
+            "solid" | "double" | "dotted" | "dashed" | "wavy" => style = CssValue::Keyword(lower),
+            "auto" | "from-font" => thickness = CssValue::Auto,
+            _ => match parse_property_value_ast(&Property::BorderColor, part) {
+                found @ (CssValue::Color(_) | CssValue::CurrentColor) => color = found,
+                found @ (CssValue::Length(..) | CssValue::Percentage(_) | CssValue::Calc(..) | CssValue::Number(0)
+                    | CssValue::ViewportMath(_)) => thickness = found,
+                // Not a valid value: an earlier declaration stays.
+                _ => return Vec::new(),
+            },
+        }
+    }
+    let line = if lines.is_empty() { String::from("none") } else { lines.join(" ") };
+    [
+        (Property::TextDecorationLine, CssValue::Keyword(line)),
+        (Property::TextDecorationStyle, style),
+        (Property::TextDecorationColor, color),
+        (Property::TextDecorationThickness, thickness),
+    ].map(|(property, value)| Declaration { property, value, important: false }).into()
 }

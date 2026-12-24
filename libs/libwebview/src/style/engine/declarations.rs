@@ -312,9 +312,10 @@ pub fn apply_declaration(
                 }
             }
         }
-        Property::TextDecoration => match decl.value {
+        Property::TextDecoration | Property::TextDecorationLine => match decl.value {
             CssValue::Keyword(ref kw) => {
-                style.text_decoration = match kw.as_str() {
+                // Of several lines the first one is drawn.
+                style.text_decoration = match kw.split_whitespace().next().unwrap_or("") {
                     "underline" => TextDeco::Underline,
                     "line-through" => TextDeco::LineThrough,
                     "overline" => TextDeco::Overline,
@@ -1980,9 +1981,12 @@ pub fn apply_declaration(
         }
         // Text decoration sub-properties
         Property::TextDecorationColor => {
-            if let CssValue::Color(c) = decl.value {
-                style.text_decoration_color = c;
-            }
+            style.text_decoration_color = match decl.value {
+                // 0 stands for the colour of the text.
+                CssValue::Color(color) => color.max(1),
+                CssValue::CurrentColor => 0,
+                _ => style.text_decoration_color,
+            };
         }
         Property::TextDecorationStyle => {
             if let CssValue::Keyword(ref kw) = decl.value {
@@ -1999,6 +2003,8 @@ pub fn apply_declaration(
         Property::TextDecorationThickness => {
             if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.text_decoration_thickness = px;
+            } else if matches!(decl.value, CssValue::Auto) {
+                style.text_decoration_thickness = 0;
             }
         }
         Property::ColorScheme => {

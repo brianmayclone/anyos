@@ -390,7 +390,7 @@ fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
     bx.font_size = font_size_px(style);
     bx.bold = is_bold(style);
     bx.italic = is_italic(style);
-    bx.text_decoration = style.text_decoration;
+    bx.set_text_line(style.text_line());
     // Resolve web font ID from font-family.
     if let Some(ref family) = style.font_family {
         if let Some(wf_id) = crate::lookup_web_font_variant(family, style.font_weight.0, bx.italic) {
@@ -455,11 +455,6 @@ fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
     bx.filter = style.filter.clone();
     bx.clip_path = style.clip_path.clone();
     bx.clip_rect = style.clip_rect;
-    // Text decoration sub-properties
-    bx.text_decoration_color = style.text_decoration_color;
-    bx.text_decoration_style = style.text_decoration_style;
-    bx.text_decoration_thickness = style.text_decoration_thickness;
-    bx.text_underline_offset = style.text_underline_offset;
     bx
 }
 
@@ -1585,7 +1580,7 @@ fn build_generated_box(
                 .unwrap_or(0);
             tb.bg_color = 0;
             tb.visibility_hidden = pb.visibility_hidden;
-            tb.text_decoration = ps.text_decoration;
+            tb.set_text_line(ps.text_line());
             tb.x = pb.padding.left + pb.border_left_width;
             tb.y = pb.padding.top + pb.border_top_width;
             // Estimate text width/height
@@ -1642,7 +1637,7 @@ fn build_generated_box(
             .unwrap_or(0);
         tb.bg_color = ps.background_color;
         tb.visibility_hidden = ps.visibility != Visibility::Visible;
-        tb.text_decoration = ps.text_decoration;
+        tb.set_text_line(ps.text_line());
         tb.letter_spacing = ps.letter_spacing;
         Some(tb)
     }

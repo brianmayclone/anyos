@@ -86,6 +86,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::Direction => copy!(direction),
         Property::WritingMode => copy!(writing_mode),
         Property::TextAlign => copy!(text_align, text_align_set),
+        Property::TextDecorationLine => copy!(text_decoration),
         Property::TextDecoration => copy!(
             text_decoration, text_decoration_color, text_decoration_style, text_decoration_thickness,
         ),
@@ -313,6 +314,28 @@ mod wide_keyword_tests {
         assert_eq!(page("font-weight:revert").font_weight.0, 700);
         let all = page("all:unset");
         assert_eq!((all.color, all.margin_left, all.font_weight.0), (0xff010203, 0, 400));
+    }
+
+    #[test]
+    fn decorations_stay_out_of_separate_boxes() {
+        let of = |rule: &str| {
+            let style = style_of(&alloc::format!(
+                "<style>a{{color:#00f;text-decoration:underline}} #t{{color:red;{rule}}}</style><a href=x><span id=t>x</span></a>"
+            ));
+            (style.text_decoration == crate::style::TextDeco::Underline).then_some(style.text_decoration_color)
+        };
+        for rule in ["", "display:block", "position:relative", "display:flex"] {
+            assert_eq!(of(rule), Some(0xff0000ff), "{rule}");
+        }
+        assert_eq!(of("text-decoration:underline"), Some(0));
+        assert_eq!(of("text-decoration:dotted red underline 2px"), Some(0xffff0000));
+        assert_eq!(of("text-decoration-color:green;text-decoration-line:underline"), Some(0xff008000));
+        assert_eq!(of("text-decoration:underline;text-decoration:underline 3 wrong"), Some(0));
+        assert_eq!(of("text-decoration:underline transparent").map(|color| color >> 24), Some(0));
+        assert_eq!(of("text-decoration:none"), None);
+        for rule in ["position:absolute", "position:fixed", "float:left", "display:inline-block", "display:inline-flex"] {
+            assert_eq!(of(rule), None, "{rule}");
+        }
     }
 
     #[test]

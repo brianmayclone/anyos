@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use crate::dom::{Dom, NodeId, NodeType, Tag};
 use crate::style::{
     resolve_inset, resolve_margins, BoxSizing, ComputedStyle, Display, OverflowVal, Position,
-    PseudoStyles, TextAlignVal, TextDeco, TextTransform, VerticalAlign, Visibility, WhiteSpace,
+    PseudoStyles, TextAlignVal, TextTransform, VerticalAlign, Visibility, WhiteSpace,
 };
 use crate::ImageCache;
 
@@ -132,7 +132,7 @@ fn push_generated_fragment(
     text.custom_font_id = font;
     text.bg_color = ps.background_color;
     text.visibility_hidden = ps.visibility != Visibility::Visible;
-    text.text_decoration = ps.text_decoration;
+    text.set_text_line(ps.text_line());
     text.letter_spacing = ps.letter_spacing;
     out.push(InlineFragment {
         width: width + left + right,
@@ -1410,7 +1410,7 @@ fn collect_inline_fragments(
             let italic = is_italic(style);
             let color = style.color;
             let link = inherited_link(dom, node_id);
-            let deco = style.text_decoration;
+            let deco = style.text_line();
 
             // Apply text-transform
             let transformed = if style.text_transform != TextTransform::None {
@@ -1949,7 +1949,7 @@ fn emit_nowrap_fragments(
     italic: bool,
     color: u32,
     link: Option<String>,
-    deco: TextDeco,
+    deco: crate::style::TextLine,
     out: &mut Vec<InlineFragment>,
     text_measure_cache: &mut TextMeasureCache,
 ) {
@@ -1977,7 +1977,7 @@ fn emit_nowrap_fragments(
         let mut wbox = LayoutBox::new_text(String::from(part), font_size, bold, italic, color);
         wbox.custom_font_id = custom_font_id;
         wbox.link_url = link.clone();
-        wbox.text_decoration = deco;
+        wbox.set_text_line(deco);
         out.push(InlineFragment {
             width: w,
             height: h,
@@ -2071,7 +2071,7 @@ fn emit_word_fragments(
     italic: bool,
     color: u32,
     link: Option<String>,
-    deco: TextDeco,
+    deco: crate::style::TextLine,
     word_spacing: i32,
     out: &mut Vec<InlineFragment>,
     text_measure_cache: &mut TextMeasureCache,
@@ -2110,7 +2110,7 @@ fn emit_word_fragments(
                 LayoutBox::new_text(String::from(" "), font_size, bold, italic, color);
             space_box.custom_font_id = font_id;
             space_box.link_url = link.clone();
-            space_box.text_decoration = deco;
+            space_box.set_text_line(deco);
             out.push(InlineFragment {
                 width: sw + word_spacing,
                 height: 0, // No height: whitespace-only nodes must not set line height
@@ -2134,7 +2134,7 @@ fn emit_word_fragments(
         let mut space_box = LayoutBox::new_text(String::from(" "), font_size, bold, italic, color);
         space_box.custom_font_id = font_id;
         space_box.link_url = link.clone();
-        space_box.text_decoration = deco;
+        space_box.set_text_line(deco);
         out.push(InlineFragment {
             width: sw + word_spacing,
             height: sh,
@@ -2157,7 +2157,7 @@ fn emit_word_fragments(
             let mut wbox = LayoutBox::new_text(String::from(word), font_size, bold, italic, color);
             wbox.custom_font_id = font_id;
             wbox.link_url = link.clone();
-            wbox.text_decoration = deco;
+            wbox.set_text_line(deco);
             out.push(InlineFragment {
                 width: ww,
                 height: wh,
@@ -2186,7 +2186,7 @@ fn emit_word_fragments(
             let mut sbox = LayoutBox::new_text(String::from(" "), font_size, bold, italic, color);
             sbox.custom_font_id = space_font_id;
             sbox.link_url = link.clone();
-            sbox.text_decoration = deco;
+            sbox.set_text_line(deco);
             out.push(InlineFragment {
                 width: sw + word_spacing,
                 height: sh,
@@ -2216,7 +2216,7 @@ fn emit_preformatted_fragments(
     italic: bool,
     color: u32,
     link: Option<String>,
-    deco: TextDeco,
+    deco: crate::style::TextLine,
     out: &mut Vec<InlineFragment>,
     text_measure_cache: &mut TextMeasureCache,
 ) {
@@ -2244,7 +2244,7 @@ fn emit_preformatted_fragments(
                     LayoutBox::new_text(String::from(seg), font_size, bold, italic, color);
                 sbox.custom_font_id = custom_font_id;
                 sbox.link_url = link.clone();
-                sbox.text_decoration = deco;
+                sbox.set_text_line(deco);
                 out.push(InlineFragment {
                     width: sw,
                     height: sh,

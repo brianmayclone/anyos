@@ -525,6 +525,29 @@ pub enum TextDeco {
     Overline,
 }
 
+/// The line of a text with everything that shapes it.
+#[derive(Clone, Copy)]
+pub struct TextLine {
+    pub kind: TextDeco,
+    /// 0 for the colour of the text.
+    pub color: u32,
+    pub style: TextDecorationStyle,
+    pub thickness: i32,
+    pub offset: i32,
+}
+
+impl ComputedStyle {
+    pub fn text_line(&self) -> TextLine {
+        TextLine {
+            kind: self.text_decoration,
+            color: self.text_decoration_color,
+            style: self.text_decoration_style,
+            thickness: self.text_decoration_thickness,
+            offset: self.text_underline_offset,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListStyle {
     None,

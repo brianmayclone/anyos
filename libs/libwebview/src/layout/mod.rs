@@ -441,6 +441,15 @@ pub struct Edges {
 // ---------------------------------------------------------------------------
 
 impl LayoutBox {
+    /// Take over the line of a style for its text.
+    pub(crate) fn set_text_line(&mut self, line: crate::style::TextLine) {
+        self.text_decoration = line.kind;
+        self.text_decoration_color = line.color;
+        self.text_decoration_style = line.style;
+        self.text_decoration_thickness = line.thickness;
+        self.text_underline_offset = line.offset;
+    }
+
     /// Take over the images of a style. The canvas gets its background from
     /// the root element, but not the mask.
     fn set_image_layers(&mut self, background: &crate::style::ComputedStyle, mask: &crate::style::ComputedStyle) {

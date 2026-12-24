@@ -488,6 +488,7 @@ pub enum Property {
     InsetInline,
     InsetBlock,
     BorderInline,
+    TextDecorationLine,
     BorderBlock,
     BorderInlineWidth,
     BorderBlockWidth,
