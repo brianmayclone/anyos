@@ -319,10 +319,19 @@ class Guest:
         print(command, flush=True)
         self.enter(command)
         finished = self.done.replace(b"code=0 ", rb"code=(\d+) ")
-        out = self.wait(finished, timeout)
-        status = int(re.search(finished, out)[1])
         # On a busy host the release of a key can come so late that the guest
-        # repeats it. Then another path than the wanted one is missing.
+        # repeats it. Then there is no such command, or another path than the
+        # wanted one is missing.
+        name = command.split()[0]
+        repeated = rf"sys_spawn: FAILED path='/System/bin/(?!{re.escape(name)}')".encode() \
+            + b"".join(re.escape(char).encode() + b"+" for char in name) + b"'"
+        out = self.wait(finished + b"|" + repeated, timeout)
+        if re.search(repeated, out):
+            print("typed again:", command, flush=True)
+            time.sleep(1)
+            self.enter(command)
+            out = self.wait(finished, timeout)
+        status = int(re.search(finished, out)[1])
         path = command.split()[2] if command.startswith("lxe run /") else None
         missing = re.search(rb"lxe run: cannot read '([^']*)'", out)
         if path and missing and not missing[1].endswith(b"/rootfs" + path.encode()):
