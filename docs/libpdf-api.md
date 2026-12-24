@@ -1,4 +1,4 @@
-# libpdf: pages of PDF files
+# libpdf: read and write pages of PDF files
 
 [Back to the documentation](README.md)
 
@@ -42,6 +42,24 @@ password has no pages, `is_locked()` tells it from an empty one.
 Text, tiled patterns, soft masks of the graphics state and files with a password
 are left out. Nesting, sizes and the number of steps have limits, so a damaged file
 gives fewer commands and does not stop the program.
+
+## Writing
+
+`Writer` takes the same commands and makes a file of them. Pictures and states
+that repeat are stored once.
+
+```rust
+let mut file = libpdf::Writer::new();
+file.begin_page([0.0, 0.0, 595.28, 841.89]);
+file.draw(&libpdf::Command::Fill { path, even_odd: false });
+let letter = file.shape(&outline, false);   // drawn many times, stored once
+file.place(letter, [12.0, 0.0, 0.0, 12.0, 72.0, 700.0]);
+file.end_page();
+let data = file.finish("Title");
+```
+
+Text is written as outlines, so it looks the same everywhere but cannot be
+selected or searched.
 
 ```sh
 cd libs/libpdf && cargo +stable test

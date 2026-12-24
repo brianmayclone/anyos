@@ -1427,6 +1427,14 @@ Cancel, Escape and closing the window change nothing. Use `ask` for a
 permission: `on_answer` runs exactly once, with false for the button `refuse`,
 Escape and closing the window.
 
+### Print dialog
+
+`PrintDialog::show(owner, title, options, done)` asks for pages, copies and paper.
+`done` gets `None` after Cancel, otherwise the options and whether the document goes
+to the printer or into a PDF file. The program makes the PDF itself and hands it to
+`anyos_std::printing` from a worker thread. `PrintDialog::page_setup(owner, options,
+done)` asks for the paper alone. See [printing](../printing.md).
+
 Run the host checks with `rustc --edition 2021 --test tests/anyui_modal.rs -o build/anyui-modal && build/anyui-modal`.
 For a full guest check, build the UEFI image and run `python3 tests/graphics/dialogs.py`
 on a KVM host with Pillow and QEMU. The test uses an offline snapshot and
@@ -2108,6 +2116,10 @@ ui::drag_set_text("hello world");
 ui::drag_set_files(&["/home/strati/a.txt", "/home/strati/b.png"],
                    ui::DND_EFFECT_COPY);
 ```
+
+A control that decides itself when a movement becomes a drag calls
+`ui::drag_begin(&control)` while the button is down and installs the payload right
+afterwards. It gets `EVENT_DRAG_END` but no mouse-up.
 
 ### Target flow (DRAG_ENTER → DRAG → DROP)
 

@@ -163,6 +163,12 @@ Use `anyos_std::printing` from a worker thread. Call `printer()`,
 `release(id)` as needed. These calls wait for local replies. Native clients
 can integrate the API directly. AXE, LXE and WXE frontends are pending.
 
+Programs with windows use `PrintDialog` of libanyui: it asks for pages, copies
+and paper and offers a PDF file instead of the printer. `PrintDialog::page_setup`
+asks for the paper alone. macOS programs (MXE) draw their pages into a PDF file.
+The `mxe` command passes it on only after a click on **Print** in this dialog,
+also if the program wants to print without asking.
+
 ## Verification
 
 Run `tests/printing/check.sh` with a Rust toolchain. The offline suite

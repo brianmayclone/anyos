@@ -18,15 +18,17 @@ tracked in issue #2224.
 | Signals while a program computes | registers, AVX state, FS, GS and the 128 bytes below the stack pointer survive in the guest |
 | libdispatch, `os_log` | the libdispatch test passes in the guest; sources for files, memory pressure and Mach ports never fire |
 | CoreFoundation, basic classes of Foundation (texts, numbers, collections, data, dates, URLs, locales, time zones, calendars, timers, run loops, streams, notifications, preferences, threads, locks, key-value coding and observing, files, bundles, starting other programs, regular expressions, predicates, JSON, operation queues, property lists, keyed archives, formatters for numbers, dates, durations and sizes, attributed texts) | the Foundation test passes in the guest; predicates cannot be archived |
-| CoreGraphics (paths, colours, gradients, patterns, images, shadows, layers, masks, glyphs of TrueType and OpenType fonts) in 8-bit bitmaps | the graphics test passes in the guest; pages of PDF files are drawn without their text; no ICC conversion, no variable fonts |
+| CoreGraphics (paths, colours, gradients, patterns, images, shadows, layers, masks, glyphs of TrueType and OpenType fonts) in 8-bit bitmaps | the graphics test passes in the guest; pages of PDF files are drawn without their text; written PDF files have text as outlines and no shadows; no ICC conversion, no variable fonts |
 | CoreText (installed fonts, stand-ins for the fonts of macOS, OpenType rules, both writing directions, line breaks, paragraphs and frames) | the text test passes in the guest; no vertical text, no variable fonts, no colour emoji |
 | ImageIO (PNG, JPEG, GIF, BMP, WebP, ICO, icns, read only) and asset catalogs (`Assets.car`, pictures only) | the image test passes in the guest; catalogs: no vector pictures, colours or dark variants |
-| AppKit (application, windows, interface files, bindings, tables and trees, also with the views of a program as cells, tabs, steppers, segments, views, events, menus, clipboard, images (also in buttons, segments and table cells), text views, scroll views, toolbars, context menus, layout rules, file dialogs, buttons, text fields, sliders, pop-up buttons, progress, boxes, messages, colours, paths, text) | a test program is used by mouse and keyboard in the guest; text views show one font and one colour; file dialogs show no views that a program adds; no drag and drop; of interface files only the compact format (`NIBArchive`) |
+| AppKit (application, windows, interface files, bindings, tables and trees, also with the views of a program as cells, tabs, steppers, segments, views, events, menus, clipboard, images (also in buttons, segments and table cells), text views, scroll views, toolbars, context menus, layout rules, file dialogs, buttons, text fields, sliders, pop-up buttons, progress, boxes, messages, colours, paths, text) | a test program is used by mouse and keyboard in the guest; text views show one font and one colour; file dialogs show no views that a program adds; no dragging out of tables, no promised files; of interface files only the compact format (`NIBArchive`) |
 | Sound output (CoreAudio device and I/O procedures, output units, queues, conversion of PCM) | the sound test passes in the guest, the sound card records the right tones; no recording, no compressed formats, no effect units |
 | Keyboard layout (Carbon) | programs see the layout of anyOS in the documented format and get the right characters; no dead keys, no global hot keys |
 | Memory of a program | [mimalloc](../../third_party/mimalloc); as on macOS, a freed block is filled with zeros |
 | Controls that a program draws itself (`NSCell`, `cacheDisplayInRect:`) | buttons, lists, sliders, steppers, fields, progress bars and boxes as pictures from libanyui |
 | OpenGL (`NSOpenGLView`, `NSOpenGLContext`, CGL) | also in layers (`CAOpenGLLayer`); drawn by the processor with Mesa's llvmpipe, OpenGL 4.x core and 2.1; the test program passes in the guest on both processors; not on the graphics card |
+| Drag and drop with the desktop | files and text into and out of the views of a program; the test passes in the guest |
+| Printing (`NSPrintOperation`, PDF from views, print dialog) | the test prints two copies on a test printer and saves a PDF file in the guest; views that a program adds to the dialog are not shown; not tried with a real printer |
 | Metal | missing |
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
@@ -201,6 +203,8 @@ macOS programs and use them by mouse and keyboard. `tests/compat/mxe_transmissio
 downloads a file with Transmission from a server of its own. Its guest has no
 other network, and no IPv6: Transmission would bind its web client to such an
 address and could not reach a server that only has IPv4.
+`tests/compat/mxe_drag.py` drags files between Finder and a program,
+`tests/compat/mxe_print.py` prints on a test printer of the host.
 `tests/compat/mxe_macvim.py` edits and saves a file with MacVim.
 
 `tests/compat/mxe_dmg.py` installs local images in a guest, compares the

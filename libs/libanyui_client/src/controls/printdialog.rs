@@ -93,7 +93,7 @@ impl PrintDialog {
         if !setup {
             let (_, card) = form::section(&page, t("Printer"));
             state.set_dock(DOCK_FILL);
-            state.set_margin(0, 14, 0, 0);
+            state.set_margin(170, 14, 0, 0);
             state.set_font_size(13);
             state.set_text_color(theme::colors().text_secondary);
             form::line(&card, t("Default printer"), false).add(&state);

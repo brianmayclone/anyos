@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Loopback IPP test queues. Documents are discarded without rendering or output."""
+"""Loopback IPP test queues. Documents are discarded without rendering or output,
+unless a test sets `Sink.keep` to a list, which then receives them."""
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from struct import pack
@@ -19,6 +20,8 @@ def attribute(tag, name, value):
 
 
 class Sink(BaseHTTPRequestHandler):
+    keep = None
+
     def do_POST(self):
         formats = FORMATS.get(self.path)
         size = self.headers.get("Content-Length", "")
@@ -41,6 +44,8 @@ class Sink(BaseHTTPRequestHandler):
             attribute(0x49, b"document-format", fmt) + b"\x03" in request for fmt in formats
         ):
             body += b"\x02" + attribute(0x21, b"job-id", pack(">I", 9))
+            if self.keep is not None:
+                self.keep.append(request[request.index(b"\x03", request.index(b"document-format")) + 1:])
         else:
             self.send_error(400)
             return
