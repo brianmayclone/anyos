@@ -144,6 +144,24 @@ impl<'a> SelectorContext<'a> {
         }
     }
 
+    /// Whether rules of one of these shadow trees may match `node`: it is in
+    /// the tree, its host, or in one of its slots.
+    fn within_reach(&self, node: NodeId, trees: &BTreeSet<NodeId>) -> bool {
+        let near = |root: Option<NodeId>| root.is_some_and(|root| trees.contains(&root));
+        let home = |node: NodeId| self.scopes.get(node).copied().flatten();
+        if near(home(node)) || near(self.slots.root(node)) {
+            return true;
+        }
+        let mut slotted = self.slots.slot(node);
+        while let Some(slot) = slotted {
+            if near(home(slot)) {
+                return true;
+            }
+            slotted = self.slots.slot(slot);
+        }
+        false
+    }
+
     /// The selectors that may match `node`. Style sheets that cannot reach it
     /// are left out: every component of a page brings its own, often with the
     /// same names. Without `named` only those that ask for no name.

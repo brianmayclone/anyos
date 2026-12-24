@@ -283,6 +283,8 @@ struct SheetDelta<'a> {
     removed_scopes: Vec<RuleScope>,
     /// Hosts of the trees that lost rules. The document may no longer tell.
     removed_hosts: BTreeSet<NodeId>,
+    /// The shadow trees these rules belong to. None if some apply elsewhere.
+    trees: Option<BTreeSet<NodeId>>,
 }
 
 /// The rules of several sheets with an index for elements and one for their
@@ -361,7 +363,12 @@ impl<'a> SheetDelta<'a> {
         }
         added.finish();
         removed.finish();
+        let trees = added.scopes.iter().chain(&removed.scopes).map(|scope| match scope {
+            RuleScope::Shadow(root) => Some(*root),
+            _ => None,
+        }).collect();
         Some(Self {
+            trees,
             added: added.indexes,
             added_rules: added.rules,
             added_scopes: added.scopes,
@@ -397,6 +404,9 @@ impl<'a> SheetDelta<'a> {
                 }
                 slotted = context.slots.slot(slot);
             }
+        }
+        if self.trees.as_ref().is_some_and(|trees| trees.is_empty() || !context.within_reach(id, trees)) {
+            return false;
         }
         for index in &self.removed {
             if !index.selectors.is_empty() {
