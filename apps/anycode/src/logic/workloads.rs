@@ -110,6 +110,24 @@ pub const ALL: &[Workload] = &[
         packages: &[],
         toolchains: &["rust", "coverage"],
     },
+    Workload {
+        title: "Desktop Programs",
+        detail: "GTK 4 for programs in C, C++ and Rust",
+        icon: "app-window",
+        packages: &[
+            ("gcc", "/usr/bin/gcc"),
+            ("g++", "/usr/bin/g++"),
+            ("libc6-dev", "/usr/include/stdio.h"),
+            ("make", "/usr/bin/make"),
+            ("cmake", "/usr/bin/cmake"),
+            ("gdb", "/usr/bin/gdb"),
+            ("clangd", "/usr/bin/clangd"),
+            ("pkg-config", "/usr/bin/pkg-config"),
+            ("libgtk-4-dev", "/usr/include/gtk-4.0/gtk/gtk.h"),
+            ("libgtk-4-bin", "/usr/bin/gtk4-builder-tool"),
+        ],
+        toolchains: &[],
+    },
 ];
 
 /// Workloads that belong to one purpose, shown together.
@@ -119,7 +137,7 @@ pub struct Scenario {
 }
 
 pub const SCENARIOS: &[Scenario] = &[
-    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, NODE_TOOLS] },
+    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, WINDOWS, NODE_TOOLS] },
     Scenario { title: "anyOS Development", members: &[APPS, DRIVERS, KERNEL] },
     Scenario { title: "Tests and Extensions", members: &[COVERAGE, EXTENSIONS] },
 ];
@@ -137,6 +155,8 @@ pub const KERNEL: usize = 5;
 pub const EXTENSIONS: usize = 6;
 /// Index of the tools that measure what Rust tests reach.
 pub const COVERAGE: usize = 7;
+/// Index of the tools for windows in the Linux environment.
+pub const WINDOWS: usize = 8;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -304,6 +324,7 @@ mod tests {
         assert_eq!(ALL[APPS].title, "anyOS Apps");
         assert_eq!(ALL[EXTENSIONS].title, "Extensions");
         assert_eq!(ALL[COVERAGE].title, "Rust Test Coverage");
+        assert_eq!(ALL[WINDOWS].title, "Desktop Programs");
     }
 
     #[test]

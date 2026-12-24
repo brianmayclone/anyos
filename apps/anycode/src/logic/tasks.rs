@@ -156,7 +156,7 @@ impl Task {
 
     pub fn toolchain_label(&self) -> &'static str {
         match self.command.as_str() {
-            "/System/bin/lxe" => "LXE",
+            "/System/bin/lxe" | "/System/bin/lxegui" => "LXE",
             "/System/bin/wxe" => "WXE",
             _ => self.toolchain.label(),
         }

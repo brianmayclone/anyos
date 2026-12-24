@@ -6,6 +6,7 @@ use crate::logic::config::Config;
 use crate::logic::designer;
 use crate::logic::storyboard;
 use crate::ui::designer_surface::DesignerSurface;
+use crate::ui::window_surface::WindowSurface;
 use crate::ui::storyboard_surface::StoryboardSurface;
 use crate::util::{path, syntax_map};
 
@@ -71,6 +72,7 @@ fn color(editor: &ui::TextEditor, file_path: &str, syntax_dir: &str) {
 enum EditorTab {
     Text { editor: ui::TextEditor },
     Designer { surface: DesignerSurface },
+    Window { surface: WindowSurface },
     Storyboard { surface: StoryboardSurface },
     Image { panel: ui::View },
     /// A page of an extension. It belongs to `webviews`.
@@ -91,6 +93,7 @@ pub struct EditorView {
     pub find_bar: ui::FindBar,
     breadcrumb_bar: ui::View,
     breadcrumb_label: ui::Label,
+    design: ui::PlainButton,
     editors: Vec<EditorTab>,
 }
 
@@ -118,6 +121,16 @@ impl EditorView {
         breadcrumb_accent.set_size(600, 1);
         breadcrumb_accent.set_color(tc.separator);
         breadcrumb_bar.add(&breadcrumb_accent);
+
+        let design = ui::PlainButton::new("");
+        design.set_dock(ui::DOCK_RIGHT);
+        design.set_size(28, 26);
+        design.set_margin(0, 2, 8, 2);
+        design.set_system_icon("layout", ui::IconType::Outline, tc.text, 18);
+        design.set_tooltip(anyos_std::i18n::t("Show as window"));
+        design.set_visible(false);
+        design.on_click(|_| crate::logic::commands::design_current_file());
+        breadcrumb_bar.add(&design);
 
         let breadcrumb_label = ui::Label::new(anyos_std::i18n::t("No file open"));
         breadcrumb_label.set_dock(ui::DOCK_FILL);
@@ -172,6 +185,7 @@ impl EditorView {
             find_bar,
             breadcrumb_bar,
             breadcrumb_label,
+            design,
             editors: Vec::new(),
         }
     }
@@ -207,6 +221,13 @@ impl EditorView {
                 self.editors.push(EditorTab::Designer { surface });
                 return idx;
             }
+        }
+
+        if let Some(doc) = crate::logic::window_editor::load(file_path) {
+            let surface = WindowSurface::new(file_path, doc);
+            self.panel.add(&surface.panel);
+            self.editors.push(EditorTab::Window { surface });
+            return self.editors.len() - 1;
         }
 
         if storyboard::is_storyboard_file(file_path) {
@@ -352,6 +373,12 @@ impl EditorView {
         let trail = path.replace('/', "   ›   ");
         self.breadcrumb_label.set_text(&trail);
         self.breadcrumb_bar.set_visible(!text.is_empty());
+        self.design.set_visible(false);
+    }
+
+    /// Offers the way back from the text of a window to the window.
+    pub fn offer_design(&self, index: usize, path: &str) {
+        self.design.set_visible(path.ends_with(".ui") && matches!(self.editors.get(index), Some(EditorTab::Text { .. })));
     }
 
     pub fn apply_config(&self, config: &Config) {
@@ -429,7 +456,7 @@ impl EditorView {
         if let Some(tab) = self.editors.get(index) {
             match tab {
                 EditorTab::Text { editor } => editor.get_text(buf),
-                EditorTab::Designer { .. } => 0,
+                EditorTab::Designer { .. } | EditorTab::Window { .. } => 0,
                 EditorTab::Storyboard { .. } => 0,
                 EditorTab::Image { .. } | EditorTab::Page { .. } => 0,
             }
@@ -443,7 +470,7 @@ impl EditorView {
         if let Some(tab) = self.editors.get(index) {
             match tab {
                 EditorTab::Text { editor } => editor.cursor(),
-                EditorTab::Designer { .. } => (0, 0),
+                EditorTab::Designer { .. } | EditorTab::Window { .. } => (0, 0),
                 EditorTab::Storyboard { .. } => (0, 0),
                 EditorTab::Image { .. } | EditorTab::Page { .. } => (0, 0),
             }
@@ -462,7 +489,7 @@ impl EditorView {
     pub fn editor_widget(&self, index: usize) -> Option<&ui::TextEditor> {
         self.editors.get(index).and_then(|tab| match tab {
             EditorTab::Text { editor } => Some(editor),
-            EditorTab::Designer { .. } => None,
+            EditorTab::Designer { .. } | EditorTab::Window { .. } => None,
             EditorTab::Storyboard { .. } => None,
             EditorTab::Image { .. } | EditorTab::Page { .. } => None,
         })
@@ -476,6 +503,13 @@ impl EditorView {
     pub fn designer_surface(&mut self, file_path: &str) -> Option<&mut DesignerSurface> {
         self.editors.iter_mut().find_map(|tab| match tab {
             EditorTab::Designer { surface } if surface.file_path() == file_path => Some(surface),
+            _ => None,
+        })
+    }
+
+    pub fn window_surface(&mut self, file_path: &str) -> Option<&mut WindowSurface> {
+        self.editors.iter_mut().find_map(|tab| match tab {
+            EditorTab::Window { surface } if surface.file_path() == file_path => Some(surface),
             _ => None,
         })
     }
@@ -502,6 +536,7 @@ impl EditorTab {
         match self {
             EditorTab::Text { editor } => editor.set_visible(visible),
             EditorTab::Designer { surface } => surface.set_visible(visible),
+            EditorTab::Window { surface } => surface.panel.set_visible(visible),
             EditorTab::Storyboard { surface } => surface.set_visible(visible),
             EditorTab::Image { panel } | EditorTab::Page { panel } => panel.set_visible(visible),
         }
@@ -511,6 +546,7 @@ impl EditorTab {
         match self {
             EditorTab::Text { editor } => editor.remove(),
             EditorTab::Designer { surface } => surface.remove(),
+            EditorTab::Window { surface } => surface.panel.remove(),
             EditorTab::Storyboard { surface } => surface.remove(),
             EditorTab::Image { panel } => panel.remove(),
             EditorTab::Page { .. } => {}

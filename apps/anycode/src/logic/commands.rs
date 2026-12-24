@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use crate::app;
 use crate::logic::{
-    ai, app_project, assist, build, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense, kernel_project, program_project,
+    ai, app_project, assist, build, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense, kernel_project, program_project, window_project,
     language, language_service, live_analysis, lsp, suggest, node_project, project, search,
     storyboard, subsystem, symbols, tasks,
 };
@@ -69,13 +69,13 @@ fn open_new_project(root: &str, file: &str) -> bool {
 }
 
 /// Builds a new project, or offers the tools that are missing for it.
-fn first_build(workload: usize) {
+fn first_build(workloads: &[usize]) {
     if restart_due() {
         return;
     }
     let s = app();
     if let (Some(_), Some(project)) = (s.task_mgr.hint, &s.current_project) {
-        crate::ui::workloads_dialog::offer_for_new(workload, &project.root);
+        crate::ui::workloads_dialog::offer_for_new(workloads, &project.root);
     } else {
         build();
     }
@@ -98,8 +98,8 @@ pub fn create_rust_ui_project_named(project_name: String, project_root: String) 
         s.status.set_analysis_status(err);
         return false;
     }
-    if open_new_project(project_root, "src/main.rs") {
-        first_build(super::workloads::APPS);
+    if open_new_project(project_root, "src/ui/main_form/MainForm.Designer") {
+        first_build(&[super::workloads::APPS]);
     }
     true
 }
@@ -114,10 +114,30 @@ pub fn create_program_project_named(language: program_project::Language, project
         return false;
     }
     if open_new_project(project_root, program_project::main_file(language)) {
-        first_build(match language {
+        first_build(&[match language {
             program_project::Language::Rust => super::workloads::RUST_TOOLS,
             _ => super::workloads::C_TOOLS,
-        });
+        }]);
+    }
+    true
+}
+
+/// A program with windows for the Linux environment.
+pub fn create_window_project_named(language: program_project::Language, project_name: String, project_root: String) -> bool {
+    let project_root = project_root.trim();
+    let title = project_name.trim();
+    let name = program_project::program_name(&to_crate_name(title));
+    if !new_linux_project(title, project_root)
+        || !write_project(project_root, &["src"], &window_project::files(language, title, &name))
+    {
+        return false;
+    }
+    if open_new_project(project_root, window_project::WINDOW) {
+        let mut needed = vec![super::workloads::WINDOWS];
+        if language == program_project::Language::Rust {
+            needed.push(super::workloads::RUST_TOOLS);
+        }
+        first_build(&needed);
     }
     true
 }
@@ -132,7 +152,7 @@ pub fn create_driver_project_named(project_name: String, project_root: String) -
         return false;
     }
     if open_new_project(project_root, "src/driver.c") {
-        first_build(super::workloads::DRIVERS);
+        first_build(&[super::workloads::DRIVERS]);
     }
     true
 }
@@ -145,7 +165,7 @@ pub fn create_kernel_project_named(project_name: String, project_root: String) -
         return false;
     }
     if open_new_project(project_root, "Makefile") {
-        first_build(super::workloads::KERNEL);
+        first_build(&[super::workloads::KERNEL]);
     }
     true
 }
@@ -542,7 +562,8 @@ pub fn run() {
         repair_node_generated_files_on_open();
         // Starting an old version after a change would only be confusing.
         let build = s.task_mgr.selected_build().cloned();
-        if let Some(build) = build.filter(|_| matches!(task_clone.name.as_str(), subsystem::LOAD_DRIVER | subsystem::TEST_DRIVER | subsystem::RUN_DRIVER_PROGRAM | subsystem::RUN_APP | subsystem::RUN_KERNEL | subsystem::RUN_KERNEL_PARALLEL)) {
+        let cmake = s.current_project.as_ref().is_some_and(|p| p.project_type == project::ProjectType::CMake);
+        if let Some(build) = build.filter(|_| cmake || matches!(task_clone.name.as_str(), subsystem::LOAD_DRIVER | subsystem::TEST_DRIVER | subsystem::RUN_DRIVER_PROGRAM | subsystem::RUN_APP | subsystem::RUN_KERNEL | subsystem::RUN_KERNEL_PARALLEL)) {
             execute_task_direct(&build);
             s.run_after_build = s.build_process.is_some().then(|| with_arguments(task_clone));
             return;
@@ -1070,8 +1091,8 @@ pub fn fold_block_at_cursor() {
 }
 
 pub fn editor_cut() {
-    if super::form_editor::has_keys() {
-        return super::form_editor::cut();
+    if super::design::has_keys() {
+        return super::design::cut();
     }
     let s = app();
     if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
@@ -1080,8 +1101,8 @@ pub fn editor_cut() {
 }
 
 pub fn editor_copy() {
-    if super::form_editor::has_keys() {
-        super::form_editor::copy();
+    if super::design::has_keys() {
+        super::design::copy();
         return;
     }
     let s = app();
@@ -1091,8 +1112,8 @@ pub fn editor_copy() {
 }
 
 pub fn editor_paste() {
-    if super::form_editor::has_keys() {
-        return super::form_editor::paste();
+    if super::design::has_keys() {
+        return super::design::paste();
     }
     let s = app();
     if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
@@ -1101,8 +1122,8 @@ pub fn editor_paste() {
 }
 
 pub fn editor_select_all() {
-    if super::form_editor::has_keys() {
-        return super::form_editor::select_all();
+    if super::design::has_keys() {
+        return super::design::select_all();
     }
     let s = app();
     if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
@@ -1127,6 +1148,9 @@ fn active_editor_context() -> Option<(String, String, u32, u32)> {
 /// Makes a form that can be designed from the controls in the current file.
 pub fn design_current_file() {
     let file = app().file_mgr.active_file().map(|f| f.path.clone());
+    if file.as_deref().is_some_and(|f| f.ends_with(".ui") && super::window_editor::show_window(f)) {
+        return;
+    }
     match file.and_then(|f| designer::try_create_designer_from_rust_ui(&f)) {
         Some(form) => open_file(&form),
         None => app().status.set_analysis_status(anyos_std::i18n::t("This file has no new form to design")),
@@ -1175,6 +1199,9 @@ fn refresh_inspector_for_file(file_path: &str) {
     let s = app();
     if designer::is_designer_file(file_path) {
         return super::form_editor::enter(file_path);
+    }
+    if s.editor_view.window_surface(file_path).is_some() {
+        return super::window_editor::enter(file_path);
     }
     s.inspector_panel.show_file(file_path);
 }
@@ -1232,7 +1259,7 @@ pub(super) fn jump_to_text_in_active_editor(needle: &str) {
 pub fn open_designer_color_picker() {
     let Some((property, value)) = app().inspector_panel.chosen_property() else { return };
     libanyui_client::ColorPickerDialog::show(&value, move |color| {
-        super::form_editor::set_property(&property, &color);
+        super::design::set_property(&property, &color);
         true
     });
 }
@@ -1243,19 +1270,19 @@ pub fn apply_property_from_grid() {
         return apply_storyboard_property_from_grid();
     }
     if let Some((property, value)) = s.inspector_panel.chosen_property() {
-        super::form_editor::set_property(&property, &value);
+        super::design::set_property(&property, &value);
     }
 }
 
 pub fn apply_event_from_grid() {
     if let Some((event, handler)) = app().inspector_panel.chosen_event() {
-        super::form_editor::set_event(&event, &handler);
+        super::design::set_event(&event, &handler);
     }
 }
 
 pub fn delete_selected_element() {
     if !delete_selected_storyboard_segue() {
-        super::form_editor::delete_selected();
+        super::design::delete_selected();
     }
 }
 
@@ -1863,6 +1890,17 @@ pub fn close_tab(index: usize) {
         activate_tab(index);
     }
     crate::ui::unsaved_dialog::before(Some(index), move || close_confirmed(index));
+}
+
+/// Closes the tab in front and opens its file again, with another view.
+pub(super) fn reopen_active() {
+    let index = app().file_mgr.active;
+    let Some(path) = app().file_mgr.active_file().map(|file| file.path.clone()) else { return };
+    if app().file_mgr.files[index].modified {
+        save_tab(index);
+    }
+    close_confirmed(index);
+    open_file(&path);
 }
 
 fn close_confirmed(index: usize) {
@@ -2766,10 +2804,13 @@ pub fn update_status() {
             .and_then(|project| f.path.strip_prefix(project.root.as_str()))
             .unwrap_or(&f.path);
         s.editor_view.set_breadcrumb(path);
+        s.editor_view.offer_design(s.file_mgr.active, path);
     } else {
         s.status.set_filename("");
         s.status.set_language("Plain Text");
         s.editor_view.set_breadcrumb("");
+        s.form_editor.leave();
+        s.inspector_panel.show_file("");
     }
     s.status.set_branch(&s.git_state.branch);
     s.status

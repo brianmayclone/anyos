@@ -20,6 +20,8 @@ pub enum Event {
     DoubleClick { x: i32, y: i32 },
     Drop { x: i32, y: i32, kind: String },
     Add { kind: String },
+    /// Something is dragged over the sheet, or no longer.
+    Hover(Option<(i32, i32)>),
     Zoom(i32),
     Measure,
 }
@@ -179,6 +181,7 @@ fn run_events() {
                 });
                 add_control(&file, &kind, container, None);
             }
+            Event::Hover(_) => {}
             Event::Zoom(delta) => {
                 if let Some(surface) = surface(&file) {
                     surface.zoom_by(delta);

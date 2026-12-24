@@ -192,6 +192,26 @@ pub fn dotnet_command(root: &str, project: &str, run: bool) -> Option<String> {
     ))
 }
 
+/// Whether a project file asks for one of the libraries for windows. A
+/// program that opens none runs with a display as well.
+pub fn uses_windows(manifest: &str) -> bool {
+    const LIBRARIES: [&str; 14] = [
+        "gtk", "gtk4", "gtkmm", "qt5", "qt6", "sdl", "sdl2", "sdl3", "x11", "glfw", "glfw3", "winit", "eframe", "wxwidgets",
+    ];
+    uses(manifest, &LIBRARIES)
+}
+
+/// Whether one of the words stands in a project file outside of comments.
+pub fn uses(manifest: &str, words: &[&str]) -> bool {
+    let lines = manifest.lines().map(|line| line.split('#').next().unwrap_or(""));
+    lines.flat_map(|line| line.split(|c: char| !c.is_ascii_alphanumeric())).any(|word| words.iter().any(|l| word.eq_ignore_ascii_case(l)))
+}
+
+/// What starts a program of the Linux environment, up to its path.
+pub fn launcher(graphical: bool) -> &'static str {
+    if graphical { "/System/bin/lxegui /usr/local/bin/lxe-user" } else { "/System/bin/lxe run --user" }
+}
+
 // spawn_piped includes "lxe " / "wxe " in its 256-byte buffer.
 fn limited(args: String) -> Option<String> {
     (args.len() < 252).then_some(args)
@@ -252,6 +272,15 @@ pub fn windows_status(output: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn knows_programs_with_windows() {
+        assert!(uses_windows("pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk4)"));
+        assert!(uses_windows("find_package(Qt6 COMPONENTS Widgets)"));
+        assert!(uses_windows("gtk = { package = \"gtk4\" }"));
+        assert!(!uses_windows("# gtk4 comes later\nproject(sums C)"));
+        assert!(!uses("gtk+-3.0", &["gtk4"]));
+    }
+
     #[test]
     fn launcher_lines_stay_out_of_the_output() {
         let all = "PE32+ image\n  machine: amd64\n  wxe-tier0: candidate\nName? PE\nwxe\nwxe run: process 5 exited with 0\n";

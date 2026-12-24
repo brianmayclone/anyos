@@ -549,7 +549,10 @@ fn try_parse_python(line: &str) -> Option<Diagnostic> {
 }
 
 fn is_python_error_line(line: &str) -> bool {
-    line.contains("Error:") && !line.starts_with(' ')
+    // Other programs mention errors somewhere in their lines as well.
+    line.split_once(':').is_some_and(|(kind, _)| {
+        kind.ends_with("Error") && kind.starts_with(|c: char| c.is_ascii_alphabetic()) && kind.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ' '))
+    })
 }
 
 fn parse_rust_location(line: &str) -> Option<(String, u32, u32)> {
@@ -619,6 +622,15 @@ pub fn try_parse_location(line: &str, diagnostics: &mut Vec<Diagnostic>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warnings_of_a_toolkit_are_no_python_errors() {
+        let mut found = DiagnosticSet::new();
+        found.parse_output("(greeter:669): Gtk-WARNING **: 13:04:17.841: Unable to acquire the address: GDBus.Error:org.freedesktop.DBus.Error: none");
+        assert!(found.diagnostics.is_empty());
+        found.parse_output("json.decoder.JSONDecodeError: Expecting value");
+        assert_eq!(found.diagnostics.len(), 1);
+    }
 
     #[test]
     fn rust_message_and_location_are_merged() {

@@ -87,7 +87,7 @@ pub fn run(program: &str, arguments: &str) {
         let inside = |file: &str| workspace::relative(file, workspace::LINUX).map(String::from);
         inside(program).zip(inside(&project.root)).map(|(program, folder)| {
             let name = path::basename(&program);
-            format!("{recording} --linux {name} /System/bin/lxe run --user /usr/bin/env -C {folder} {program}")
+            format!("{recording} --linux {name} {} /usr/bin/env -C {folder} {program}", workspace::launcher(project.graphical))
         })
     };
     let Some(mut command) = command.filter(|_| !program.contains(' ')) else {

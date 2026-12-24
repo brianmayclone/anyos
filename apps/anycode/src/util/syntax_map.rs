@@ -17,7 +17,7 @@ fn syntax_filename_for_extension(ext: &str) -> Option<&'static str> {
         "css" | "scss" | "less" => Some("css.syn"),
         "js" | "mjs" | "cjs" | "jsx" => Some("js.syn"),
         "ts" | "tsx" => Some("ts.syn"),
-        "xml" | "svg" | "xsl" => Some("xml.syn"),
+        "xml" | "svg" | "xsl" | "xslt" | "ui" | "csproj" | "props" | "targets" | "slnx" | "xaml" | "config" | "resx" => Some("xml.syn"),
         "yaml" | "yml" => Some("yaml.syn"),
         "md" | "markdown" => Some("markdown.syn"),
         "asm" | "s" | "S" => Some("asm.syn"),
@@ -79,7 +79,7 @@ pub fn language_for_filename(filename: &str) -> &'static str {
         "toml" => "TOML",
         "yaml" | "yml" => "YAML",
         "xml" | "xsl" | "xslt" | "svg" | "csproj" | "props" | "targets" | "slnx" | "xaml"
-        | "config" | "resx" => "XML",
+        | "config" | "resx" | "ui" => "XML",
         "sln" => "Solution",
         "html" | "htm" | "xhtml" => "HTML",
         "css" | "scss" | "less" => "CSS",

@@ -8,21 +8,15 @@ use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 use libanyui_client as ui;
 use anyos_std::i18n::t;
-use ui::{IconType, Widget};
+use ui::Widget;
 
 use crate::logic::designer::{self, is_paged_kind, paged_content_height, paged_content_offset_y, DesignerDocument};
 use crate::logic::designer_arrange::{Align, Edges, Guide, Rect, BOTTOM, LEFT, RIGHT, TOP};
-use crate::logic::form_editor::{self as editor, Event};
-use crate::ui::designer_toolbox::Toolbox;
+use crate::logic::form_editor as editor;
+use crate::ui::design_sheet::{self, Send, BAR_H, BORDER, FORM_X, FORM_Y, HANDLE, TITLE_H};
+use crate::ui::designer_toolbox::{self, Toolbox};
 use crate::ui::form_preview::{scale, scaled, FormPreview};
 
-/// The form's inside on the sheet, before zooming.
-const FORM_X: i32 = 40;
-const FORM_Y: i32 = 68;
-const TITLE_H: i32 = 30;
-const BORDER: i32 = 40;
-const BAR_H: u32 = 38;
-const HANDLE: i32 = 7;
 /// How far beside a handle it can still be caught.
 const REACH: i32 = 6;
 
@@ -64,7 +58,9 @@ impl DesignerSurface {
         panel.set_dock(ui::DOCK_FILL);
         panel.set_color(tc.window_bg);
 
-        let toolbox = Toolbox::new(file_path);
+        let path = String::from(file_path);
+        let send: Send = Rc::new(move |event| editor::queue(&path, event));
+        let toolbox = Toolbox::new(&designer_toolbox::CATEGORIES, designer_toolbox::CONTROLS, &send);
         panel.add(&toolbox.panel);
 
         let work = ui::View::new();
@@ -77,15 +73,6 @@ impl DesignerSurface {
         bar.set_size(800, BAR_H);
         bar.set_color(tc.window_bg);
         work.add(&bar);
-        let button = |icon: &str, hint: &str, left: i32| {
-            let button = ui::PlainButton::new("");
-            button.set_dock(ui::DOCK_LEFT);
-            button.set_size(30, 30);
-            button.set_margin(left, 4, 0, 4);
-            button.set_system_icon(icon, IconType::Outline, tc.text, 18);
-            button.set_tooltip(t(hint));
-            button
-        };
         let tools = [
             (Align::Left, "layout-align-left", "Align left edges"),
             (Align::Center, "layout-align-center", "Align centres"),
@@ -113,42 +100,19 @@ impl DesignerSurface {
         for (how, icon, hint) in tools {
             // A little room before each group.
             let first = matches!(how, Align::Left | Align::Top | Align::SameWidth | Align::SpreadAcross);
-            let tool = button(icon, hint, if first { 8 } else { 0 });
+            let tool = design_sheet::tool(icon, hint, if first { 8 } else { 0 });
             tool.on_click(move |_| editor::align_selected(how));
             arrange.add(&tool);
             line_up.push((how, tool));
         }
         let zoom = Rc::new(Cell::new(100));
-        let zoom_label = ui::Label::new("100%");
-        let zoomer = |icon: &str, hint: &str, delta: i32| {
-            let tool = button(icon, hint, 0);
-            tool.set_dock(ui::DOCK_RIGHT);
-            let path = String::from(file_path);
-            tool.on_click(move |_| editor::queue(&path, Event::Zoom(delta)));
-            tool
-        };
-        let try_out = button("player-play", "Try the form", 0);
-        try_out.set_dock(ui::DOCK_RIGHT);
-        try_out.set_margin(8, 4, 8, 4);
         let path = String::from(file_path);
-        try_out.on_click(move |_| {
+        let try_form = move || {
             if let Some(doc) = designer::load_designer(&path) {
                 crate::ui::form_preview::try_out(&doc);
             }
-        });
-        view_tools.add(&try_out);
-        view_tools.add(&zoomer("plus", "Zoom in", 10));
-        zoom_label.set_dock(ui::DOCK_RIGHT);
-        zoom_label.set_size(44, 30);
-        zoom_label.set_margin(0, 4, 0, 0);
-        zoom_label.set_text_align(ui::TEXT_ALIGN_CENTER);
-        zoom_label.set_font_size(12);
-        zoom_label.set_text_color(tc.text_secondary);
-        zoom_label.set_tooltip(t("Reset zoom"));
-        let path = String::from(file_path);
-        zoom_label.on_click(move |_| editor::queue(&path, Event::Zoom(0)));
-        view_tools.add(&zoom_label);
-        view_tools.add(&zoomer("minus", "Zoom out", -10));
+        };
+        let zoom_label = design_sheet::view_tools(&view_tools, "Try the form", &send, try_form);
 
         let scroll = ui::ScrollView::new();
         scroll.set_dock(ui::DOCK_FILL);
@@ -158,16 +122,7 @@ impl DesignerSurface {
         content.set_color(tc.sidebar_bg);
         scroll.add(&content);
 
-        // The window the form will be shown in.
-        let frame = ui::View::new();
-        frame.set_color(tc.toolbar_bg);
-        frame.set_style(ui::STYLE_BORDER, tc.input_border);
-        frame.set_style(ui::STYLE_RADIUS, 10);
-        content.add(&frame);
-        let title = ui::Label::new(&doc.title);
-        title.set_text_align(ui::TEXT_ALIGN_CENTER);
-        title.set_text_color(tc.text_secondary);
-        frame.add(&title);
+        let (frame, title) = design_sheet::window_frame(&content, &doc.title);
         let root = ui::View::new();
         // The controls look alive but take neither keys nor the Tab focus.
         root.set_enabled(false);
@@ -193,7 +148,7 @@ impl DesignerSurface {
             10 => editor::delete_selected(),
             _ => {}
         });
-        wire_mouse(file_path, sheet, scroll, &zoom, &toolbox);
+        design_sheet::wire_mouse(sheet, scroll, &zoom, &toolbox, &send);
 
         let mut this = Self {
             panel,
@@ -559,83 +514,6 @@ impl DesignerSurface {
     pub fn clear_tool(&self) {
         self.toolbox.choose_pointer();
     }
-}
-
-fn wire_mouse(file_path: &str, sheet: ui::Canvas, scroll: ui::ScrollView, zoom: &Rc<Cell<u32>>, toolbox: &Toolbox) {
-    let to_form = {
-        let zoom = zoom.clone();
-        move |x: i32, y: i32| {
-            let back = |v: i32| (v * 100).div_euclid(zoom.get() as i32);
-            (back(x) - FORM_X, back(y) - FORM_Y)
-        }
-    };
-    // The middle button moves the view.
-    let pan = Rc::new(Cell::new(None::<(i32, i32, i32, i32)>));
-    let path = String::from(file_path);
-    let (place, chosen, held) = (to_form.clone(), toolbox.chosen(), pan.clone());
-    sheet.on_mouse_down(move |x, y, button| {
-        if button & 4 != 0 {
-            let (sx, sy) = scroll.scroll_offsets();
-            held.set(Some((x - sx, y - sy, sx, sy)));
-            return;
-        }
-        sheet.focus();
-        let (x, y) = place(x, y);
-        let more = ui::get_modifiers() & (ui::MOD_SHIFT | ui::MOD_CTRL) != 0;
-        match chosen.take().filter(|_| button & 1 != 0) {
-            Some(kind) => editor::queue(&path, Event::Drop { x, y, kind }),
-            None => editor::queue(&path, Event::Down { x, y, more, drag: button & 1 != 0 }),
-        }
-    });
-    let path = String::from(file_path);
-    let (place, held) = (to_form.clone(), pan.clone());
-    sheet.on_mouse_move(move |x, y| {
-        let (_, _, button) = sheet.get_mouse();
-        if let Some((from_x, from_y, sx, sy)) = held.get() {
-            if button & 4 != 0 {
-                let (now_x, now_y) = scroll.scroll_offsets();
-                scroll.set_scroll_offsets(sx - (x - now_x - from_x), sy - (y - now_y - from_y));
-                return;
-            }
-            held.set(None);
-        }
-        let (x, y) = place(x, y);
-        editor::queue(&path, Event::Move { x, y });
-    });
-    let path = String::from(file_path);
-    let place = to_form.clone();
-    sheet.on_mouse_up(move |x, y, _| {
-        pan.set(None);
-        let (x, y) = place(x, y);
-        editor::queue(&path, Event::Up { x, y });
-    });
-    let path = String::from(file_path);
-    let place = to_form.clone();
-    sheet.on_double_click(move |_| {
-        let (x, y, _) = sheet.get_mouse();
-        let (x, y) = place(x, y);
-        editor::queue(&path, Event::DoubleClick { x, y });
-    });
-    sheet.on_drag_enter(|_| {
-        ui::drag_accept(ui::DND_EFFECT_COPY);
-    });
-    let path = String::from(file_path);
-    sheet.on_drop(move |_| {
-        let (x, y) = match ui::drag_pos() {
-            Some((x, y)) => {
-                let (left, top) = sheet.get_abs_position();
-                (x - left, y - top)
-            }
-            None => {
-                let (x, y, _) = sheet.get_mouse();
-                (x, y)
-            }
-        };
-        let (x, y) = to_form(x, y);
-        if let Some(kind) = crate::ui::designer_toolbox::dragged_kind() {
-            editor::queue(&path, Event::Drop { x, y, kind });
-        }
-    });
 }
 
 impl Widget for DesignerSurface {

@@ -17,10 +17,15 @@ const NODE: u32 = 1;
 const C: u32 = 2;
 const CPP: u32 = 3;
 const RUST: u32 = 4;
-const DRIVER: u32 = 5;
-const KERNEL: u32 = 6;
-const TEMPLATES: [&str; 7] =
-    ["anyOS App", "Node.js UI App", "C Program", "C++ Program", "Rust Program", "anyOS Driver", "anyOS Kernel"];
+const C_WINDOW: u32 = 5;
+const CPP_WINDOW: u32 = 6;
+const RUST_WINDOW: u32 = 7;
+const DRIVER: u32 = 8;
+const KERNEL: u32 = 9;
+const TEMPLATES: [&str; 10] = [
+    "anyOS App", "Node.js UI App", "C Program", "C++ Program", "Rust Program", "C Desktop Program",
+    "C++ Desktop Program", "Rust Desktop Program", "anyOS Driver", "anyOS Kernel",
+];
 
 pub fn show() {
     let t = anyos_std::i18n::t;
@@ -164,6 +169,9 @@ pub fn show() {
             C => commands::create_program_project_named(Language::C, name, location),
             CPP => commands::create_program_project_named(Language::Cpp, name, location),
             RUST => commands::create_program_project_named(Language::Rust, name, location),
+            C_WINDOW => commands::create_window_project_named(Language::C, name, location),
+            CPP_WINDOW => commands::create_window_project_named(Language::Cpp, name, location),
+            RUST_WINDOW => commands::create_window_project_named(Language::Rust, name, location),
             NODE => commands::create_node_ui_project_named(name, location),
             _ => commands::create_rust_ui_project_named(name, location),
         };
@@ -191,6 +199,7 @@ fn describe(template: u32) -> (&'static str, &'static str) {
         DRIVER => ("Driver Project", "Start with a driver in C that can be loaded and unloaded."),
         KERNEL => ("Kernel Project", "Change the kernel of this anyOS and try it in a virtual machine."),
         C | CPP | RUST => ("Program", "Start with a small program for the Linux environment and a test for it."),
+        C_WINDOW | CPP_WINDOW | RUST_WINDOW => ("Desktop Program", "Start with a window for the Linux environment that you can design."),
         _ => ("App Project", "Start with a window and a form that you can design."),
     }
 }

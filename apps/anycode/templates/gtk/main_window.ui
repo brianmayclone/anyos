@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <template class="MainWindow" parent="GtkApplicationWindow">
+    <property name="title">@TITLE@</property>
+    <property name="default-width">420</property>
+    <property name="default-height">260</property>
+    <child>
+      <object class="GtkBox" id="content">
+        <property name="orientation">vertical</property>
+        <property name="spacing">12</property>
+        <property name="margin-top">18</property>
+        <property name="margin-bottom">18</property>
+        <property name="margin-start">18</property>
+        <property name="margin-end">18</property>
+        <child>
+          <object class="GtkLabel" id="greeting">
+            <property name="label">What is your name?</property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkEntry" id="name_entry">
+            <property name="placeholder-text">Name</property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkButton" id="greet_button">
+            <property name="label">Greet</property>
+            <property name="halign">end</property>
+            <signal name="clicked" handler="on_greet_button_clicked"/>
+          </object>
+        </child>
+      </object>
+    </child>
+  </template>
+</interface>

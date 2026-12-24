@@ -162,6 +162,11 @@ pub struct Project {
     /// Name of the anyOS app that the Makefile builds with Cargo.
     pub app: Option<String>,
 
+    /// Its programs open windows of the Linux environment.
+    pub graphical: bool,
+    /// Those windows are made with GTK 4.
+    pub gtk: bool,
+
     // Node.js-specific
     pub npm_scripts: Vec<NpmScript>,
     /// First file of a program with windows of anyOS. Only the Node.js that
@@ -249,6 +254,8 @@ impl Project {
             driver_program: false,
             kernel: false,
             app: None,
+            graphical: false,
+            gtk: false,
             npm_scripts: Vec::new(),
             node_app: None,
             build_type: match project_type {
@@ -340,6 +347,9 @@ impl Project {
             Ok(s) => s,
             Err(_) => return,
         };
+
+        self.graphical = super::workspace::uses_windows(&content);
+        self.gtk = super::workspace::uses(&content, &["gtk4"]);
 
         // Parse package name
         if let Some(name) = toml_value(&content, "package", "name") {
@@ -684,6 +694,9 @@ impl Project {
             Ok(s) => s,
             Err(_) => return,
         };
+
+        self.graphical = super::workspace::uses_windows(&content);
+        self.gtk = super::workspace::uses(&content, &["gtk4"]);
 
         // Extract project name
         for line in content.split('\n') {

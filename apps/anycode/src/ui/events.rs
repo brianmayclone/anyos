@@ -5,7 +5,7 @@ use libanyui_client as anyui;
 use crate::ui::file_actions;
 use crate::app;
 use crate::logic::lsp::Request;
-use crate::logic::{ai, assist, commands, debugging, form_editor, git, tasks};
+use crate::logic::{ai, assist, commands, debugging, design, git, tasks};
 use crate::ui::run_panel::{DebugMenus, Node};
 use crate::ui::sidebar::SidebarContextKind;
 use crate::util::path;
@@ -49,7 +49,7 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
-        if form_editor::has_keys() && form_key(e) {
+        if design::has_keys() && form_key(e) {
             return;
         }
 
@@ -245,23 +245,23 @@ fn format_document() {
 fn form_key(e: &anyui::KeyEvent) -> bool {
     let step = if e.shift() { 8 } else { 1 };
     match e.keycode {
-        anyui::KEY_LEFT => form_editor::nudge(-step, 0, e.ctrl()),
-        anyui::KEY_RIGHT => form_editor::nudge(step, 0, e.ctrl()),
-        anyui::KEY_UP => form_editor::nudge(0, -step, e.ctrl()),
-        anyui::KEY_DOWN => form_editor::nudge(0, step, e.ctrl()),
-        anyui::KEY_DELETE => form_editor::delete_selected(),
-        anyui::KEY_ESCAPE if !app().command_palette.visible => form_editor::escape(),
+        anyui::KEY_LEFT => design::nudge(-step, 0, e.ctrl()),
+        anyui::KEY_RIGHT => design::nudge(step, 0, e.ctrl()),
+        anyui::KEY_UP => design::nudge(0, -step, e.ctrl()),
+        anyui::KEY_DOWN => design::nudge(0, step, e.ctrl()),
+        anyui::KEY_DELETE => design::delete_selected(),
+        anyui::KEY_ESCAPE if !app().command_palette.visible => design::escape(),
         _ if e.ctrl() && !e.alt() => match (e.char_code as u8).to_ascii_uppercase() {
-            b'Z' if e.shift() => form_editor::redo(),
-            b'Z' => form_editor::undo(),
-            b'Y' => form_editor::redo(),
+            b'Z' if e.shift() => design::redo(),
+            b'Z' => design::undo(),
+            b'Y' => design::redo(),
             b'C' => {
-                form_editor::copy();
+                design::copy();
             }
-            b'X' => form_editor::cut(),
-            b'V' => form_editor::paste(),
-            b'D' => form_editor::duplicate(),
-            b'A' => form_editor::select_all(),
+            b'X' => design::cut(),
+            b'V' => design::paste(),
+            b'D' => design::duplicate(),
+            b'A' => design::select_all(),
             _ => return false,
         },
         _ => return false,

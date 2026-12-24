@@ -336,6 +336,7 @@ fn build_and_run(
             sidebar_split: main_split,
             tools,
             form_editor: Default::default(),
+            window_editor: Default::default(),
             selected_storyboard_file: String::new(),
             selected_storyboard_segue: String::new(),
         });

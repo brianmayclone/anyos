@@ -75,8 +75,8 @@ pub fn offer(index: usize) {
 }
 
 /// The same for a project that was just made. It is built afterwards.
-pub fn offer_for_new(index: usize, root: &str) {
-    offer(index);
+pub fn offer_for_new(needed: &[usize], root: &str) {
+    needed.iter().for_each(|index| offer(*index));
     state().new_project = Some(String::from(root));
 }
 

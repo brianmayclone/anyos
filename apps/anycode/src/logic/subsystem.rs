@@ -5,7 +5,7 @@ use super::{
     language_server::RUST,
     project::{BuildConfiguration, Project, ProjectType, TargetKind},
     tasks::{Task, TaskCategory},
-    workloads::{ALL, APPS, C_TOOLS, DRIVERS, KERNEL, NODE_TOOLS, RUST_TOOLS},
+    workloads::{self, ALL, APPS, C_TOOLS, DRIVERS, KERNEL, NODE_TOOLS, RUST_TOOLS},
     workspace::*,
 };
 use crate::util::path;
@@ -77,6 +77,20 @@ pub fn managed(project: &Project) -> bool {
 }
 
 pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> {
+    let hint = find_tasks(project, tasks);
+    if project.graphical {
+        let (program, before) = launcher(true).split_once(' ').unwrap_or_default();
+        for task in tasks.iter_mut().filter(|t| t.category == TaskCategory::Run && t.command == "/System/bin/lxe") {
+            if let Some(rest) = task.args.strip_prefix("run --user ") {
+                task.args = format!("{before} {rest}");
+                task.command = String::from(program);
+            }
+        }
+    }
+    hint
+}
+
+fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> {
     use TaskCategory::*;
     let root = &project.root;
     if let Some(targets) = &project.dotnet {
@@ -111,6 +125,9 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
     }
     if linux_command(root, "cargo", "build").is_none() {
         return Some("LXE needs a short project path without spaces.");
+    }
+    if project.gtk && !file(&format!("{LINUX}/usr/include/gtk-4.0/gtk/gtk.h")) {
+        return Some("The tools for desktop programs are missing. Choose Build > Install Tools.");
     }
     let release = project.active_configuration == BuildConfiguration::Release;
     let task = |category, label: &str, program: &str, arguments: &str| linux_task_named(root, category, label, program, arguments);
@@ -372,7 +389,9 @@ pub fn linux_task(project: &Project, category: TaskCategory, program: &str, argu
 
 /// The workload without which this project cannot be built.
 pub fn missing_for(project: &Project) -> Option<usize> {
-    workload_for(project).filter(|index| !ALL[*index].installed())
+    let gtk = Some(workloads::WINDOWS).filter(|_| project.gtk && managed(project));
+    let missing = |index: &usize| !ALL[*index].installed();
+    workload_for(project).filter(missing).or(gtk.filter(missing))
 }
 
 /// The workload that builds projects like this one.

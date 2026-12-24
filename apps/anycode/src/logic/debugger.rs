@@ -219,7 +219,8 @@ impl Debugger {
         match target {
             Target::Launch { arguments: own, folder, .. } => {
                 let folder = workspace::relative(folder, workspace::LINUX)?;
-                let start = format!("--linux {name} /System/bin/lxe run --user");
+                let graphical = crate::app().current_project.as_ref().is_some_and(|p| p.graphical);
+                let start = format!("--linux {name} {}", workspace::launcher(graphical));
                 let own = own.trim();
                 let direct = format!("{start} /usr/bin/env -C {folder} {program} {own}");
                 if arguments.len() + direct.len() <= MOST {

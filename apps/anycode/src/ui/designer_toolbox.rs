@@ -8,14 +8,17 @@ use core::cell::{Cell, RefCell};
 use libanyui_client as ui;
 use ui::IconType;
 
-use crate::logic::form_editor::{self as editor, Event};
+use crate::logic::form_editor::Event;
+use crate::ui::design_sheet::Send;
 
 /// Groups in the order they are shown, the most used ones first.
-const CATEGORIES: [&str; 6] =
+pub const CATEGORIES: [&str; 6] =
     ["Common Controls", "Containers", "Data", "Menus & Toolbars", "Media", "Feedback"];
 
 /// Kind, name for the user, symbol, group.
-const CONTROLS: &[(&str, &str, &str, &str)] = &[
+pub type Item = (&'static str, &'static str, &'static str, &'static str);
+
+pub const CONTROLS: &[Item] = &[
     ("Alert", "Notice", "alert-triangle", "Feedback"),
     ("Badge", "Badge", "badge", "Feedback"),
     ("StatusIndicator", "Status", "circle-dot", "Feedback"),
@@ -96,7 +99,9 @@ pub struct Toolbox {
 type Rows = Rc<RefCell<Vec<(u32, &'static str)>>>;
 
 impl Toolbox {
-    pub fn new(file_path: &str) -> Self {
+    /// `groups` in the order they are shown.
+    pub fn new(groups: &'static [&'static str], items: &[Item], send: &Send) -> Self {
+        let items: Rc<[Item]> = Rc::from(items);
         let tc = ui::theme::colors();
         let panel = ui::View::new();
         panel.set_dock(ui::DOCK_LEFT);
@@ -128,18 +133,17 @@ impl Toolbox {
         tree.set_draggable(true);
         panel.add(&tree);
         let rows: Rows = Rc::new(RefCell::new(Vec::new()));
-        fill(&tree, &rows, "");
+        fill(&tree, &rows, groups, &items, "");
 
         let chosen = Chosen { kind: Rc::new(Cell::new(None)), tree };
         let kind_of = |rows: &Rows, node: u32| rows.borrow().iter().find(|(n, _)| *n == node).map(|(_, kind)| *kind);
         let (list, pick) = (rows.clone(), chosen.clone());
         tree.on_selection_changed(move |_| pick.kind.set(kind_of(&list, tree.selected())));
         // Without a place: below the others.
-        let path = String::from(file_path);
-        let pick = chosen.clone();
+        let (pick, send) = (chosen.clone(), send.clone());
         let add = move || {
             if let Some(kind) = pick.take() {
-                editor::queue(&path, Event::Add { kind });
+                send(Event::Add { kind });
             }
         };
         let add_on_enter = add.clone();
@@ -153,7 +157,7 @@ impl Toolbox {
             ui::drag_set_text(&text);
             ui::drag_set_payload(ui::DND_FORMAT_TEXT, text.as_bytes(), ui::DND_EFFECT_COPY);
         });
-        search.on_text_changed(move |e| fill(&tree, &rows, &e.text()));
+        search.on_text_changed(move |e| fill(&tree, &rows, groups, &items, &e.text()));
 
         let open = Cell::new(true);
         fold.on_click(move |_| {
@@ -182,7 +186,7 @@ impl Toolbox {
     }
 }
 
-fn fill(tree: &ui::TreeView, rows: &Rows, filter: &str) {
+fn fill(tree: &ui::TreeView, rows: &Rows, groups: &[&'static str], items: &[Item], filter: &str) {
     let tc = ui::theme::colors();
     let filter = filter.trim().to_lowercase();
     let fits = |name: &str, kind: &str| {
@@ -191,8 +195,8 @@ fn fill(tree: &ui::TreeView, rows: &Rows, filter: &str) {
     tree.clear();
     let mut rows = rows.borrow_mut();
     rows.clear();
-    for (index, category) in CATEGORIES.iter().enumerate() {
-        let found: Vec<_> = CONTROLS.iter().filter(|c| c.3 == *category && fits(c.1, c.0)).collect();
+    for (index, category) in groups.iter().enumerate() {
+        let found: Vec<_> = items.iter().filter(|c| c.3 == *category && fits(c.1, c.0)).collect();
         if found.is_empty() {
             continue;
         }

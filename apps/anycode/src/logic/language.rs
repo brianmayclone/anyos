@@ -599,7 +599,7 @@ static LANG_YAML: LanguageInfo = LanguageInfo {
 
 static LANG_XML: LanguageInfo = LanguageInfo {
     id: LanguageId::Xml,
-    extensions: &["xml", "xsl", "xslt", "svg", "csproj", "props", "targets", "slnx", "xaml", "config", "resx"],
+    extensions: &["xml", "xsl", "xslt", "svg", "csproj", "props", "targets", "slnx", "xaml", "config", "resx", "ui"],
     filenames: &[],
     keywords: &[],
     snippets: &[],

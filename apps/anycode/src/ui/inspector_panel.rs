@@ -10,15 +10,60 @@ use ui::IconType;
 
 use crate::logic::designer::{self, DesignerControl, DesignerDocument};
 use crate::logic::designer_arrange::{sides_text, BOTTOM, LEFT, RIGHT, TOP};
-use crate::logic::form_editor as editor;
+use crate::logic::design as editor;
 use crate::logic::storyboard::StoryboardSegue;
 
 const EVENTS: [&str; 4] = ["OnClick", "OnDoubleClick", "OnChanged", "OnSubmit"];
 const WIDTH: u32 = 240;
+const ROW: i32 = 24;
 const PICKER_W: u32 = 84;
 const PICKER_H: u32 = 64;
 
 type Nodes = Rc<RefCell<Vec<(u32, Option<String>)>>>;
+
+/// A line of the properties or events.
+#[derive(Clone)]
+pub struct Row {
+    /// As the file knows it.
+    pub name: String,
+    pub label: String,
+    pub value: String,
+    /// How the value is edited: 0 text, 1 number, 2 switch, 3 colour, 4 choice.
+    pub kind: char,
+    /// Values with what the user reads for them.
+    pub choices: Vec<(String, String)>,
+}
+
+impl Row {
+    fn new(name: &'static str, value: String) -> Self {
+        let choices = choices(name).iter().map(|c| (String::from(*c), String::from(t(c)))).collect();
+        Self { name: name.into(), label: readable(name).into(), value, kind: editor_kind(name), choices }
+    }
+
+    fn shown(&self) -> &str {
+        self.choices.iter().find(|(value, _)| *value == self.value).map_or(&self.value, |(_, shown)| shown)
+    }
+}
+
+/// An entry in the list of elements. Each follows its parent and comes before
+/// the parent's next child.
+pub struct Element {
+    pub parent: Option<usize>,
+    pub key: Option<String>,
+    pub label: String,
+    pub icon: &'static str,
+}
+
+/// Everything about what is selected on a design surface.
+pub struct Details {
+    pub title: String,
+    pub subtitle: String,
+    pub rows: Vec<Row>,
+    pub events: Vec<Row>,
+    pub elements: Vec<Element>,
+    pub selected: Vec<Option<String>>,
+    pub can_delete: bool,
+}
 
 pub struct InspectorPanel {
     pub panel: ui::View,
@@ -37,9 +82,8 @@ pub struct InspectorPanel {
     anchor: ui::Canvas,
     anchor_hint: ui::Label,
     sides: Rc<Cell<u32>>,
-    /// Names of the rows, as the form's file knows them.
-    properties: RefCell<Vec<&'static str>>,
-    events: RefCell<Vec<&'static str>>,
+    properties: RefCell<Vec<Row>>,
+    events: RefCell<Vec<Row>>,
     nodes: Nodes,
     outline: RefCell<String>,
     filling: Rc<Cell<bool>>,
@@ -105,7 +149,7 @@ impl InspectorPanel {
         tree.set_dock(ui::DOCK_BOTTOM);
         tree.set_size(WIDTH, 180);
         tree.set_indent_width(14);
-        tree.set_row_height(24);
+        tree.set_row_height(ROW as u32);
         panel.add(&tree);
         let line = ui::Divider::new();
         line.set_dock(ui::DOCK_BOTTOM);
@@ -148,19 +192,20 @@ impl InspectorPanel {
         anchor_hint.set_text_color(tc.text_secondary);
         anchor_box.add(&anchor_hint);
 
-        let grid = |first: &str, second: &str| {
+        // Beside the names, up to the scroll bar.
+        let grid = |first: &str, second: &str, names: u32| {
             let grid = ui::DataGrid::new(WIDTH, 320);
             grid.set_dock(ui::DOCK_FILL);
-            grid.set_columns(&[ui::ColumnDef::new(t(first)).width(104), ui::ColumnDef::new(t(second)).width(134)]);
+            grid.set_columns(&[ui::ColumnDef::new(t(first)).width(names), ui::ColumnDef::new(t(second)).width(196 - names)]);
             grid.set_row_height(26);
             grid.set_header_height(24);
             grid.set_selection_mode(ui::SELECTION_SINGLE);
             grid.set_editable_columns(1 << 1);
             grid
         };
-        let property_grid = grid("Property", "Value");
+        let property_grid = grid("Property", "Value", 112);
         property_page.add(&property_grid);
-        let event_grid = grid("Event", "Function");
+        let event_grid = grid("Event", "Function", 80);
         event_grid.set_empty_text(t("This control has no events"));
         event_page.add(&event_grid);
 
@@ -240,21 +285,11 @@ impl InspectorPanel {
     pub fn show_form(&self, doc: &DesignerDocument, selected: &[String]) {
         let controls: Vec<&DesignerControl> = selected.iter().filter_map(|name| doc.control(name)).collect();
         let kind = |control: &DesignerControl| t(crate::ui::designer_toolbox::look(control.kind.as_str()).0);
-        match &controls[..] {
-            [] => {
-                self.title.set_text(&doc.form_name);
-                self.subtitle.set_text(t("Form"));
-            }
-            [control] => {
-                self.title.set_text(&control.name);
-                self.subtitle.set_text(kind(control));
-            }
-            all => {
-                self.title.set_text(&tf("{} controls", &[&all.len()]));
-                self.subtitle.set_text(t("Changes apply to all of them"));
-            }
-        }
-        self.btn_delete.set_visible(!controls.is_empty());
+        let (title, subtitle) = match &controls[..] {
+            [] => (doc.form_name.clone(), t("Form")),
+            [control] => (control.name.clone(), kind(control)),
+            all => (tf("{} controls", &[&all.len()]), t("Changes apply to all of them")),
+        };
 
         // Rows all of them have; different values stay empty.
         let mut rows = Vec::new();
@@ -266,77 +301,90 @@ impl InspectorPanel {
                 }
                 let value = first.property_value(name);
                 let same = others.iter().all(|c| c.property_value(name) == value);
-                rows.push((name, if same { value } else { String::new() }));
+                rows.push(Row::new(name, if same { value } else { String::new() }));
             }
         } else {
-            rows.extend(DesignerDocument::form_property_rows().iter().map(|name| (*name, doc.form_property_value(name))));
+            rows.extend(DesignerDocument::form_property_rows().iter().map(|name| Row::new(name, doc.form_property_value(name))));
         }
-        self.fill_properties(&rows);
-
-        let events: Vec<(&'static str, String)> = match &controls[..] {
-            [] => alloc::vec![("OnLoad", doc.on_load.clone())],
+        let events = match &controls[..] {
+            [] => alloc::vec![Row::new("OnLoad", doc.on_load.clone())],
             [control] => EVENTS
                 .into_iter()
                 .filter(|event| designer::supports_event(control, event))
-                .map(|event| (event, control.bound_event(event)))
+                .map(|event| Row::new(event, control.bound_event(event)))
                 .collect(),
             _ => Vec::new(),
         };
-        let mut raw = String::new();
-        for (index, (name, handler)) in events.iter().enumerate() {
-            append_row(&mut raw, index, readable(name), handler);
-        }
-        *self.events.borrow_mut() = events.iter().map(|(name, _)| *name).collect();
-        self.event_grid.set_data_raw(raw.as_bytes());
-
+        self.show_details(Details {
+            title,
+            subtitle: subtitle.into(),
+            rows,
+            events,
+            elements: elements(doc),
+            // The one chosen last; without one it is the form.
+            selected: alloc::vec![selected.last().cloned()],
+            can_delete: !controls.is_empty(),
+        });
         let free: Vec<&&DesignerControl> = controls.iter().filter(|c| doc.is_free(&c.name)).collect();
         if let Some(last) = free.last() {
             self.sides.set(last.sides());
             self.draw_sides();
         }
-        self.arrange(true, true);
         self.anchor_box.set_visible(!free.is_empty());
-        self.property_chosen();
-        self.fill_outline(doc, selected);
     }
 
-    fn fill_properties(&self, rows: &[(&'static str, String)]) {
+    pub fn show_details(&self, details: Details) {
+        self.title.set_text(&details.title);
+        self.subtitle.set_text(&details.subtitle);
+        self.btn_delete.set_visible(details.can_delete);
+        self.fill_properties(details.rows);
+        let mut raw = String::new();
+        for (index, row) in details.events.iter().enumerate() {
+            append_row(&mut raw, index, &row.label, &row.value);
+        }
+        *self.events.borrow_mut() = details.events;
+        self.event_grid.set_data_raw(raw.as_bytes());
+        self.arrange(true, true);
+        self.anchor_box.set_visible(false);
+        self.property_chosen();
+        self.fill_outline(&details.elements, &details.selected);
+    }
+
+    fn fill_properties(&self, rows: Vec<Row>) {
         let before = self.chosen_row(&self.property_grid, &self.properties);
         let scroll = self.property_grid.scroll_offset();
         let (mut raw, mut kinds, mut options) = (String::new(), String::new(), String::new());
-        for (index, (name, value)) in rows.iter().enumerate() {
-            let choices = choices(name);
-            let shown = if choices.contains(&value.as_str()) { t(value) } else { value };
-            append_row(&mut raw, index, readable(name), shown);
+        for (index, row) in rows.iter().enumerate() {
+            append_row(&mut raw, index, &row.label, row.shown());
             if index > 0 {
                 kinds.push('\x1e');
                 options.push('\x1e');
             }
-            kinds.push(editor_kind(name));
-            for (i, choice) in choices.iter().enumerate() {
+            kinds.push(row.kind);
+            for (i, (_, choice)) in row.choices.iter().enumerate() {
                 if i > 0 {
                     options.push('|');
                 }
-                options.push_str(t(choice));
+                options.push_str(choice);
             }
         }
-        let names: Vec<&'static str> = rows.iter().map(|(name, _)| *name).collect();
-        let same = *self.properties.borrow() == names;
-        *self.properties.borrow_mut() = names;
+        let old = self.properties.borrow();
+        let same = old.len() == rows.len() && old.iter().zip(&rows).all(|(a, b)| a.name == b.name);
+        drop(old);
+        let row = before.and_then(|old| rows.iter().position(|row| row.name == old.name)).unwrap_or(0);
+        *self.properties.borrow_mut() = rows;
         self.property_grid.set_data_raw(raw.as_bytes());
         self.property_grid.set_row_editor_kinds(&kinds);
         self.property_grid.set_row_editor_options(&options);
-        let row = before.and_then(|name| rows.iter().position(|(n, _)| *n == name)).unwrap_or(0);
         self.property_grid.set_selected_row(row as u32);
         self.property_grid.set_scroll_offset(if same { scroll } else { 0 });
     }
 
-    /// The list of elements, nested like the form.
-    fn fill_outline(&self, doc: &DesignerDocument, selected: &[String]) {
+    fn fill_outline(&self, elements: &[Element], selected: &[Option<String>]) {
         self.filling.set(true);
-        let mut key = doc.form_name.clone();
-        for control in &doc.controls {
-            for part in [control.name.as_str(), control.kind.as_str(), control.parent_name().unwrap_or("")] {
+        let mut key = String::new();
+        for element in elements {
+            for part in [element.key.as_deref().unwrap_or(""), &element.label, element.icon] {
                 key.push('\x1f');
                 key.push_str(part);
             }
@@ -346,32 +394,33 @@ impl InspectorPanel {
             self.tree.clear();
             let mut nodes = self.nodes.borrow_mut();
             nodes.clear();
-            let icon = |node: u32, name: &str| {
-                if let Some(icon) = ui::Icon::system(name, IconType::Outline, tc.accent, 16) {
+            for element in elements {
+                let node = match element.parent.map(|i| nodes[i].0) {
+                    Some(parent) => {
+                        let node = self.tree.add_child(parent, &element.label);
+                        self.tree.set_expanded(parent, true);
+                        node
+                    }
+                    None => self.tree.add_root(&element.label),
+                };
+                if let Some(icon) = ui::Icon::system(element.icon, IconType::Outline, tc.accent, 16) {
                     self.tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
                 }
-            };
-            let root = self.tree.add_root(&doc.form_name);
-            icon(root, "app-window");
-            nodes.push((root, None));
-            // The tree wants each node right before its content.
-            let below = |name: Option<&str>, node: u32| doc.children(name).into_iter().rev().map(move |name| (name, node));
-            let mut open: Vec<(String, u32)> = below(None, root).collect();
-            while let Some((name, parent)) = open.pop() {
-                let Some(control) = doc.control(&name) else { continue };
-                let node = self.tree.add_child(parent, &name);
-                icon(node, crate::ui::designer_toolbox::look(control.kind.as_str()).1);
-                open.extend(below(Some(&name), node));
-                nodes.push((node, Some(name)));
-                self.tree.set_expanded(parent, true);
+                nodes.push((node, element.key.clone()));
             }
             drop(nodes);
             *self.outline.borrow_mut() = key;
         }
         let last = selected.last();
-        let node = self.nodes.borrow().iter().find(|(_, name)| name.as_ref() == last).map(|(node, _)| *node);
+        let node = self.nodes.borrow().iter().find(|(_, key)| Some(key) == last).map(|(node, _)| *node);
         if let Some(node) = node.filter(|node| *node != self.tree.selected()) {
             self.tree.set_selected(node);
+            // Every element is a row as long as nothing is folded.
+            let row = self.nodes.borrow().iter().position(|(n, _)| *n == node).unwrap_or(0) as i32 * ROW;
+            let (top, height) = (self.tree.scroll(), self.tree.get_size().1 as i32 - 4);
+            if row < top || row + ROW > top + height {
+                self.tree.set_scroll(row - height / 2);
+            }
         }
         self.filling.set(false);
     }
@@ -408,7 +457,7 @@ impl InspectorPanel {
         self.title.set_text(&segue.id);
         self.subtitle.set_text(&alloc::format!("{} \u{2192} {}", segue.from_control, segue.to_form));
         self.btn_delete.set_visible(true);
-        self.fill_properties(&[
+        let rows = [
             ("Id", segue.id.clone()),
             ("FromForm", segue.from_form.clone()),
             ("FromControl", segue.from_control.clone()),
@@ -417,33 +466,49 @@ impl InspectorPanel {
             ("Condition", segue.condition.clone()),
             ("NavigationMode", segue.navigation_mode.clone()),
             ("Handler", segue.handler.clone()),
-        ]);
+        ];
+        self.fill_properties(rows.into_iter().map(|(name, value)| Row::new(name, value)).collect());
         self.arrange(true, false);
     }
 
     /// Another row was chosen: colours get their button.
     pub fn property_chosen(&self) {
-        let name = self.chosen_row(&self.property_grid, &self.properties);
+        let row = self.chosen_row(&self.property_grid, &self.properties);
         let page = self.tabs.get_state() == 0;
-        self.btn_pick_color.set_visible(page && name.is_some_and(|name| editor_kind(name) == '3'));
+        self.btn_pick_color.set_visible(page && row.is_some_and(|row| row.kind == '3'));
     }
 
-    fn chosen_row(&self, grid: &ui::DataGrid, names: &RefCell<Vec<&'static str>>) -> Option<&'static str> {
-        names.borrow().get(grid.selected_row() as usize).copied()
+    fn chosen_row(&self, grid: &ui::DataGrid, rows: &RefCell<Vec<Row>>) -> Option<Row> {
+        rows.borrow().get(grid.selected_row() as usize).cloned()
     }
 
     /// The chosen property and what its field shows.
     pub fn chosen_property(&self) -> Option<(String, String)> {
-        let name = self.chosen_row(&self.property_grid, &self.properties)?;
+        let row = self.chosen_row(&self.property_grid, &self.properties)?;
         let shown = value_of(&self.property_grid);
-        let choice = choices(name).iter().find(|choice| t(choice) == shown);
-        Some((String::from(name), choice.map_or(shown, |choice| String::from(*choice))))
+        let choice = row.choices.into_iter().find(|(_, label)| *label == shown);
+        Some((row.name, choice.map_or(shown, |(value, _)| value)))
     }
 
     pub fn chosen_event(&self) -> Option<(String, String)> {
-        let name = self.chosen_row(&self.event_grid, &self.events)?;
-        Some((String::from(name), value_of(&self.event_grid)))
+        let row = self.chosen_row(&self.event_grid, &self.events)?;
+        Some((row.name, value_of(&self.event_grid)))
     }
+}
+
+/// The form and its controls, nested like on the form.
+fn elements(doc: &DesignerDocument) -> Vec<Element> {
+    let form = Element { parent: None, key: None, label: doc.form_name.clone(), icon: "app-window" };
+    let mut all = alloc::vec![form];
+    let below = |name: Option<&str>, at: usize| doc.children(name).into_iter().rev().map(move |name| (name, at));
+    let mut open: Vec<(String, usize)> = below(None, 0).collect();
+    while let Some((name, parent)) = open.pop() {
+        let Some(control) = doc.control(&name) else { continue };
+        let icon = crate::ui::designer_toolbox::look(control.kind.as_str()).1;
+        open.extend(below(Some(&name), all.len()));
+        all.push(Element { parent: Some(parent), key: Some(name.clone()), label: name, icon });
+    }
+    all
 }
 
 /// The side of the picker at a place, or 0 for its middle.

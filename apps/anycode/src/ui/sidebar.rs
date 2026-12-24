@@ -953,6 +953,7 @@ pub fn file_symbol(name: &str) -> Option<(&'static str, u32)> {
         "C" | "C++" | "TypeScript" => ("code", accent),
         "C#" => ("code", violet),
         "Solution" => ("sitemap", violet),
+        "XML" if name.ends_with(".ui") => ("layout", mint),
         "XML" if !name.ends_with(".svg") => ("code", amber),
         "YAML" | "INI" => ("settings", violet),
         "Assembly" | "Linker Script" => ("cpu", amber),
