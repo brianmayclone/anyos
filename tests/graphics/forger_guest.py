@@ -41,6 +41,7 @@ def main():
     cli = linux_gui.parser()
     cli.add_argument("--software", action="store_true", help="a card without 3D")
     cli.add_argument("--seconds", type=int, default=6, help="play time per view")
+    cli.add_argument("--series", type=int, default=0, help="take this many pictures instead of three views")
     cli.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
     args = cli.parse_args()
@@ -87,7 +88,10 @@ def main():
                 check(FPS.search(seen), f"Forger did not start, see {guest.log}")
             finally:
                 picture("start")
-            for name, keys in (("view", ()), ("turned", ("right 500",)), ("walked", ("w 1500",))):
+            views = [("view", ()), ("turned", ("right 500",)), ("walked", ("w 1500",))]
+            if args.series:
+                views = [(f"series{i}", ()) for i in range(args.series)]
+            for name, keys in views:
                 for key in keys:
                     guest.send("sendkey " + key)
                 begin = guest.log.stat().st_size

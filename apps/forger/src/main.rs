@@ -281,6 +281,14 @@ fn main() {
             state::load_runtime_world(s, save::fresh_world(164, false));
             s.app_mode = AppMode::InGame;
             s.settings.shadows_enabled = true;
+            let number = |name: &str| {
+                opts.split_whitespace().find_map(|arg| arg.strip_prefix(name)?.parse::<u32>().ok())
+            };
+            // --hour=18 --day=60: begin at six in the evening, a day per minute.
+            let (hour, day) = (number("--hour="), number("--day="));
+            if hour.is_some() || day.is_some() {
+                render::set_day(day.unwrap_or(600), hour.unwrap_or(9).min(23) as f32);
+            }
             let reflections = s.renderer.set_reflections(true);
             s.rt_toggle.set_state(reflections as u32);
         }

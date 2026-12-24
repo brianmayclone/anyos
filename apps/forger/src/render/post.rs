@@ -238,7 +238,7 @@ impl Post {
             let c = sun.color.map(|c| c * c * 0.16);
             gl::uniform3f(p.at("uRayColor"), c[0], c[1], c[2]);
             // Eyes adapt to the night, though not completely.
-            gl::uniform1f(p.at("uExposure"), 1.7 - 0.85 * sun.brightness);
+            gl::uniform1f(p.at("uExposure"), 1.7 - 0.95 * sun.brightness);
         });
         let window = Target { width: t.scene.width, height: t.scene.height, ..Target::default() };
         self.smooth.draw(&window, &[("uScene", t.picture.color)], |p| texel(p, &t.picture));
