@@ -3,6 +3,19 @@
 // each image (type 1) starts with its hot spot. Included by icons.c.
 static u32 cursor_distance(u32 have, u32 want) { return have > want ? have - want : want - have; }
 
+// p is the DIB or PNG behind the image, x and y the hot spot in its size.
+static void finish_cursor(Icon *i, const u8 *p, u32 x, u32 y, u32 sw, u32 sh) {
+    u32 w = i->width, h = i->height;
+    // Set in both planes means "invert the screen", which the compositor
+    // cannot do. Such pixels, usually those of a text beam, become black.
+    if (dword(p) == 40 && word(p + 14) < 32)
+        for (u32 n = 0; n < w * h; ++n)
+            if (!(i->pixels[n] >> 24) && i->pixels[n]) i->pixels[n] = 0xff000000;
+    x = x < sw ? x * w / sw : w - 1;
+    y = y < sh ? y * h / sh : h - 1;
+    i->cursor_shape = w | h << 8 | x << 16 | y << 24;
+}
+
 static uintptr_t load_cursor(uintptr_t module, const u16 *key, u32 w, u32 h, u32 flags) {
     Resource *group = FindResourceW(module, key, (const u16 *)12);
     if (!group) return 0;
@@ -41,14 +54,7 @@ static uintptr_t load_cursor(uintptr_t module, const u16 *key, u32 w, u32 h, u32
     u32 x = word(p), y = word(p + 2);
     Icon *i = decode(p + 4, data->length - 4, w, h, sw, sh, 0, 0);
     if (!i) return 0;
-    // Set in both planes means "invert the screen", which the compositor
-    // cannot do. Such pixels, usually those of a text beam, become black.
-    if (dword(p + 4) == 40 && word(p + 18) < 32)
-        for (u32 n = 0; n < w * h; ++n)
-            if (!(i->pixels[n] >> 24) && i->pixels[n]) i->pixels[n] = 0xff000000;
-    x = x < sw ? x * w / sw : w - 1;
-    y = y < sh ? y * h / sh : h - 1;
-    i->cursor_shape = w | h << 8 | x << 16 | y << 24;
+    finish_cursor(i, p + 4, x, y, sw, sh);
     return publish(i, (flags & 0x8000) ? group->address : 0);
 invalid:
     SetLastError(13);

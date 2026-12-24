@@ -21,4 +21,14 @@ at = 6 + 16 * len(images)
 for size, x, y, data in images:
     out += struct.pack("<BBBBHHII", size, size, 2, 0, x, y, len(data), at)
     at += len(data)
-open(sys.argv[1], "wb").write(out + b"".join(i[3] for i in images))
+out += b"".join(i[3] for i in images)
+open(sys.argv[1], "wb").write(out)
+if len(sys.argv) > 2:  # the same as arrays, and as an animated pointer
+    def chunk(name, data):
+        return name + struct.pack("<I", len(data)) + data + b"\0" * (len(data) & 1)
+
+    frames = chunk(b"LIST", b"fram" + chunk(b"icon", out) * 2)
+    animated = chunk(b"RIFF", b"ACON" + chunk(b"anih", bytes(36)) + frames)
+    with open(sys.argv[2], "w") as f:
+        for name, data in ("cursor_file", out), ("animated_file", animated):
+            f.write(f"static const unsigned char {name}[] = {{{','.join(map(str, data))}}};\n")

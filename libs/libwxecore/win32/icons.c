@@ -750,66 +750,14 @@ u32 __stdcall LoadIconWithScaleDown(uintptr_t module, const u16 *name, int w, in
 
 #ifdef _M_IX86
 #include "bitmap32.h"
-
-// A standalone ICO uses 16-byte entries with file offsets instead of
-// the resource IDs in a PE icon group. Reuse the same DIB/PNG decoder.
-static Icon *file_icon(const u8 *p, u32 n, u32 w, u32 h, u32 flags) {
-    if (n < 22 || dword(p) != 0x10000) return NULL;
-    u32 count = word(p + 4);
-    if (!count || count > (n - 6) / 16) return NULL;
-    if (!w) w = flags & 64 ? GetSystemMetrics(11) : (p[6] ? p[6] : 256);
-    if (!h) h = flags & 64 ? GetSystemMetrics(12) : (p[7] ? p[7] : 256);
-    if (!w || !h || w > 256 || h > 256) return NULL;
-    u32 score = UINT32_MAX;
-    const u8 *best = NULL;
-    for (u32 k = 0; k < count; ++k) {
-        const u8 *e = p + 6 + 16 * k;
-        u32 offset = dword(e + 12), size = dword(e + 8);
-        if (!size || offset < 6 + count * 16 || offset > n || size > n - offset)
-            continue;
-        u32 x = e[0] ? e[0] : 256, y = e[1] ? e[1] : 256;
-        u32 diff = (x > w ? x - w : w - x) + (y > h ? y - h : h - y);
-        u32 rank = (x < w || y < h ? 1024 : 0) + diff * 2 + (word(e + 6) != 32);
-        if (rank < score) {
-            score = rank;
-            best = e;
-        }
-    }
-    if (!best) return NULL;
-    return decode(p + dword(best + 12), dword(best + 8), w, h,
-                  best[0] ? best[0] : 256, best[1] ? best[1] : 256, 0, 0);
-}
-
-static u32 load_file_icon(const u16 *name, int w, int h, u32 flags) {
-    if ((uintptr_t)name <= 65535 || (flags & ~0x50u)) {
-        SetLastError(87);
-        return 0;
-    }
-    u32 file = CreateFileW(name, 0x80000000u, 1, NULL, 3, 0, 0);
-    if (file == UINT32_MAX) return 0;
-    int64_t n;
-    u32 got;
-    Icon *image = NULL;
-    if (GetFileSizeEx(file, &n) && n >= 22 && n <= 16 * 1024 * 1024) {
-        u8 *data = malloc((u32)n);
-        if (data && ReadFile(file, data, (u32)n, &got, NULL) && got == (u32)n)
-            image = file_icon(data, got, w, h, flags);
-        free(data);
-    }
-    CloseHandle(file);
-    if (!image) {
-        SetLastError(13);
-        return 0;
-    }
-    return publish(image, 0);
-}
 #endif
+#include "image_file.h"
 #include "extract_icon.h"
 uintptr_t WIN(LoadCursorW, 8) LoadCursorW(uintptr_t, const u16 *);
 uintptr_t WIN(LoadImageW, 24) LoadImageW(uintptr_t module, const u16 *name, u32 kind, int w, int h, u32 flags) {
+    if ((kind == 1 || kind == 2) && (flags & 0x10))
+        return load_image_file(name, kind == 2, w, h, flags);
 #ifdef _M_IX86
-    if (kind == 1 && (flags & 0x10))
-        return load_file_icon(name, w, h, flags);
     if (kind == 0)
         return load_bitmap(module, name, w, h, flags);
 #else
