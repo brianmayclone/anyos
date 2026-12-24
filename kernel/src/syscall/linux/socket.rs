@@ -64,6 +64,7 @@ const SO_SNDTIMEO: u64 = 21;
 const TCP_RECV_COPY_CHUNK: usize = 64 * 1024;
 
 const ENETUNREACH: i32 = 101;
+const EHOSTUNREACH: i32 = 113;
 const EADDRINUSE: i32 = 98;
 
 /// Mirror the IPv4 stack's direct destinations. With no default gateway
@@ -341,44 +342,14 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 _ => {}
             }
 
-            if fd_nonblock(fd) {
-                let tcp_id = crate::net::tcp::connect::connect_start_v6_for_stream(
-                    remote_ip, remote_port, entry.stream_key,
-                );
-                if tcp_id == u32::MAX {
-                    return linux_err(ECONNREFUSED);
-                }
-                if !socket_set_state(
-                    socket_id,
-                    LinuxSocketState::TcpConnectingV6 {
-                        tcp_id,
-                        remote_ip: remote_ip.0,
-                        remote_port,
-                    },
-                ) {
-                    crate::net::tcp::close(tcp_id);
-                    return linux_err(EBADF);
-                }
-                return linux_err(EINPROGRESS);
+            if !datagram::has_route_v6(remote_ip) {
+                return linux_err(ENETUNREACH);
             }
-
-            let timeout_ticks = 10 * crate::arch::hal::timer_frequency_hz() as u32;
-            let tcp_id = crate::net::tcp::connect_v6(remote_ip, remote_port, timeout_ticks);
-            if tcp_id == u32::MAX {
-                return linux_err(ECONNREFUSED);
-            }
-            if !socket_set_state(
-                socket_id,
-                LinuxSocketState::TcpConnectedV6 {
-                    tcp_id,
-                    remote_ip: remote_ip.0,
-                    remote_port,
-                },
-            ) {
-                crate::net::tcp::close(tcp_id);
-                return linux_err(EBADF);
-            }
-            0
+            let tcp_id = crate::net::tcp::connect::connect_start_v6_for_stream(
+                remote_ip, remote_port, entry.stream_key,
+            );
+            let state = LinuxSocketState::TcpConnectingV6 { tcp_id, remote_ip: remote_ip.0, remote_port };
+            blocking::connect_started(socket_id, &entry, fd_nonblock(fd), tcp_id, state)
         }
         LinuxSocketKind::InetDatagram | LinuxSocketKind::Inet6Datagram
             if datagram::address_family(addr_ptr, addr_len) == Ok(datagram::AF_UNSPEC) =>
@@ -435,44 +406,12 @@ fn connect_v4(fd: u32, socket_id: u32, entry: &LinuxSocketEntry, remote_ip: Ipv4
         _ => {}
     }
 
-    if fd_nonblock(fd) {
-        let tcp_id = crate::net::tcp::connect::connect_start_for_stream(
-            remote_ip, remote_port, entry.stream_key,
-        );
-        if tcp_id == u32::MAX {
-            return linux_err(ECONNREFUSED);
-        }
-        if !socket_set_state(
-            socket_id,
-            LinuxSocketState::TcpConnecting {
-                tcp_id,
-                remote_ip: remote_ip.0,
-                remote_port,
-            },
-        ) {
-            crate::net::tcp::close(tcp_id);
-            return linux_err(EBADF);
-        }
-        return linux_err(EINPROGRESS);
-    } else {
-        let timeout_ticks = 10 * crate::arch::hal::timer_frequency_hz() as u32;
-        let tcp_id = crate::net::tcp::connect(remote_ip, remote_port, timeout_ticks);
-        if tcp_id == u32::MAX {
-            return linux_err(ECONNREFUSED);
-        }
-        if !socket_set_state(
-            socket_id,
-            LinuxSocketState::TcpConnected {
-                tcp_id,
-                remote_ip: remote_ip.0,
-                remote_port,
-            },
-        ) {
-            crate::net::tcp::close(tcp_id);
-            return linux_err(EBADF);
-        }
-        0
+    if !udp_has_route(remote_ip) {
+        return linux_err(ENETUNREACH);
     }
+    let tcp_id = crate::net::tcp::connect::connect_start_for_stream(remote_ip, remote_port, entry.stream_key);
+    let state = LinuxSocketState::TcpConnecting { tcp_id, remote_ip: remote_ip.0, remote_port };
+    blocking::connect_started(socket_id, entry, fd_nonblock(fd), tcp_id, state)
 }
 
 // bind(port=0) allocates immediately: programs pass getsockname() to
@@ -2159,82 +2098,33 @@ fn socket_set_state(socket_id: u32, state: LinuxSocketState) -> bool {
 }
 
 fn refresh_tcp_connect(socket_id: u32) -> Result<bool, i32> {
-    let state = match socket_entry(socket_id) {
-        Some(entry) => entry.state,
-        None => return Err(EBADF),
-    };
-    let LinuxSocketState::TcpConnecting {
-        tcp_id,
-        remote_ip,
-        remote_port,
-    } = state
-    else {
-        if let LinuxSocketState::TcpConnectingV6 {
-            tcp_id,
-            remote_ip,
-            remote_port,
-        } = state
-        {
-            crate::net::poll();
-            return match crate::net::tcp::connect_status(tcp_id) {
-                crate::net::tcp::ConnectStatus::Established => {
-                    if socket_set_state(
-                        socket_id,
-                        LinuxSocketState::TcpConnectedV6 {
-                            tcp_id,
-                            remote_ip,
-                            remote_port,
-                        },
-                    ) {
-                        Ok(true)
-                    } else {
-                        crate::net::tcp::close(tcp_id);
-                        Err(EBADF)
-                    }
-                }
-                crate::net::tcp::ConnectStatus::InProgress => Ok(false),
-                crate::net::tcp::ConnectStatus::Failed => {
-                    let _ = socket_set_state(
-                        socket_id,
-                        LinuxSocketState::TcpConnectFailed {
-                            errno: ECONNREFUSED,
-                        },
-                    );
-                    Err(ECONNREFUSED)
-                }
-            };
+    use crate::net::tcp::ConnectFailure;
+    let state = socket_entry(socket_id).ok_or(EBADF)?.state;
+    let (tcp_id, connected) = match state {
+        LinuxSocketState::TcpConnecting { tcp_id, remote_ip, remote_port } => {
+            (tcp_id, LinuxSocketState::TcpConnected { tcp_id, remote_ip, remote_port })
         }
-        return Ok(!matches!(state, LinuxSocketState::TcpConnectFailed { .. }));
+        LinuxSocketState::TcpConnectingV6 { tcp_id, remote_ip, remote_port } => {
+            (tcp_id, LinuxSocketState::TcpConnectedV6 { tcp_id, remote_ip, remote_port })
+        }
+        _ => return Ok(!matches!(state, LinuxSocketState::TcpConnectFailed { .. })),
     };
-
     crate::net::poll();
-    match crate::net::tcp::connect_status(tcp_id) {
-        crate::net::tcp::ConnectStatus::Established => {
-            if socket_set_state(
-                socket_id,
-                LinuxSocketState::TcpConnected {
-                    tcp_id,
-                    remote_ip,
-                    remote_port,
-                },
-            ) {
-                Ok(true)
-            } else {
-                crate::net::tcp::close(tcp_id);
-                Err(EBADF)
-            }
+    let errno = match crate::net::tcp::connect_result(tcp_id) {
+        Ok(true) if socket_set_state(socket_id, connected) => return Ok(true),
+        Ok(true) => {
+            crate::net::tcp::close(tcp_id);
+            return Err(EBADF);
         }
-        crate::net::tcp::ConnectStatus::InProgress => Ok(false),
-        crate::net::tcp::ConnectStatus::Failed => {
-            let _ = socket_set_state(
-                socket_id,
-                LinuxSocketState::TcpConnectFailed {
-                    errno: ECONNREFUSED,
-                },
-            );
-            Err(ECONNREFUSED)
-        }
-    }
+        Ok(false) => return Ok(false),
+        Err(ConnectFailure::Refused) => ECONNREFUSED,
+        Err(ConnectFailure::NetUnreachable) => ENETUNREACH,
+        Err(ConnectFailure::HostUnreachable) => EHOSTUNREACH,
+        Err(ConnectFailure::Prohibited) => EACCES,
+        Err(ConnectFailure::TimedOut) => ETIMEDOUT,
+    };
+    let _ = socket_set_state(socket_id, LinuxSocketState::TcpConnectFailed { errno });
+    Err(errno)
 }
 
 fn socket_update_udp_remote(socket_id: u32, remote_ip: Ipv4Addr, remote_port: u16) -> bool {

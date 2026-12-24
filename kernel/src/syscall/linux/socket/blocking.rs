@@ -43,6 +43,24 @@ pub(super) fn wait(
     }
 }
 
+/// The rest of connect() once the first packet is on its way.
+pub(super) fn connect_started(
+    id: u32, entry: &LinuxSocketEntry, nonblock: bool, tcp_id: u32, state: LinuxSocketState,
+) -> u64 {
+    if tcp_id == u32::MAX {
+        return linux_err(ECONNREFUSED);
+    }
+    if !socket_set_state(id, state) {
+        crate::net::tcp::close(tcp_id);
+        return linux_err(EBADF);
+    }
+    if nonblock {
+        return linux_err(EINPROGRESS);
+    }
+    let result = connect_again(id, entry, false);
+    if result == linux_err(EALREADY) { linux_err(EINPROGRESS) } else { result }
+}
+
 /// connect() on a socket that is already connecting. Programs without poll()
 /// repeat the call until it reports the result.
 pub(super) fn connect_again(id: u32, entry: &LinuxSocketEntry, nonblock: bool) -> u64 {
