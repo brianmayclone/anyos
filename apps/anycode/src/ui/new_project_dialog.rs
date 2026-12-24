@@ -3,6 +3,7 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use core::cell::RefCell;
 use libanyui_client as ui;
+use liblxecore::{config::LxeConfig, daemon, readiness};
 use ui::Widget;
 
 use crate::app;
@@ -275,10 +276,13 @@ fn default_project_path(name: &str, template: u32) -> String {
     format!("{}/{}", base, name)
 }
 
-/// Everything but Node.js is built in the Linux environment. Each user has a folder there
-/// after the first start of a Linux program.
+/// Everything but Node.js is built in the Linux environment. Each user has a folder there.
 pub fn projects_folder() -> String {
     let own = format!("{LINUX}/home/lxe-{}", anyos_std::process::getuid());
+    if !crate::util::path::is_directory(&own) && readiness::ready() {
+        // lxed makes it as soon as somebody wants to start a Linux program.
+        drop(daemon::acquire_run(&mut LxeConfig::load(), "projects"));
+    }
     if crate::util::path::is_directory(&own) {
         own
     } else {
