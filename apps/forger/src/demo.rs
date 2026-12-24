@@ -19,6 +19,15 @@ enum Scene {
     Year,
     /// Save the world, load it from disk and compare.
     Reload,
+    /// Regions and places of the open world, one after the other.
+    Tour(alloc::vec::Vec<Stop>),
+}
+
+/// Where to stand and what to look at.
+#[derive(PartialEq, Clone, Copy)]
+pub struct Stop {
+    from: [f32; 3],
+    to: [f32; 3],
 }
 
 const W: i32 = 6;
@@ -36,6 +45,54 @@ impl Demo {
 
     pub fn year() -> Demo {
         Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Year }
+    }
+
+    pub fn tour(s: &GameState) -> Demo {
+        use crate::land::{self, Kind, Region};
+        let seed = s.sim.world.seed;
+        let (x0, z0) = s.sim.world.start;
+        let mut stops = alloc::vec::Vec::new();
+        for kind in [Kind::Village, Kind::Temple, Kind::Tower] {
+            let near = (0..13 * 13).map(|i| (i % 13 - 6, i / 13 - 6));
+            let site = near.filter_map(|(x, z)| land::near(seed, x0 + x * 192, z0 + z * 192)).filter(|p| p.kind == kind);
+            if let Some(p) = site.min_by_key(|p| (p.pos[0] - x0).abs() + (p.pos[2] - z0).abs()) {
+                let [x, y, z] = p.pos.map(|v| v as f32);
+                let far = if kind == Kind::Village { 30.0 } else { 19.0 };
+                stops.push(Stop { from: [x + far * 0.55, y + far * 0.42, z + far], to: [x, y + 3.0, z] });
+                if kind == Kind::Village {
+                    stops.push(Stop { from: [x + 1.0, y + 2.7, z + 21.0], to: [x, y + 2.5, z] });
+                }
+            }
+        }
+        for region in [Region::North, Region::Mountains, Region::Desert, Region::Forest, Region::Meadow] {
+            let spot = (0..4000i32).find_map(|i| {
+                let (sin, cos) = crate::math::sin_cos(i as f32 * 0.37 % 6.283);
+                let (x, z) = (x0 + (sin * i as f32 * 0.25) as i32, z0 + (cos * i as f32 * 0.25) as i32);
+                let all = [(0, 0), (30, 0), (-30, 0), (0, -30), (0, -60)];
+                let same = all.iter().all(|&(dx, dz)| land::column(seed, x + dx, z + dz, None).region == region);
+                (same && land::height(seed, x, z) > 67).then_some((x, z))
+            });
+            if let Some((x, z)) = spot {
+                let highest = (0..24).map(|i| land::height(seed, x, z - i)).max().unwrap_or(80);
+                let y = highest as f32 + 8.0;
+                stops.push(Stop { from: [x as f32 + 0.5, y, z as f32 + 0.5], to: [x as f32 + 6.0, y - 8.0, z as f32 - 32.0] });
+            }
+        }
+        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Tour(stops) }
+    }
+
+    /// Five seconds at every stop.
+    fn travel(&mut self, s: &mut GameState, second: u32) {
+        let Scene::Tour(stops) = &self.scene else { return };
+        let stage = second / 5 % stops.len().max(1) as u32;
+        let Some(stop) = stops.get(stage as usize).filter(|_| stage != self.stage) else { return };
+        self.stage = stage;
+        s.player.set_flying(true);
+        s.player.move_to(stop.from[0], stop.from[1], stop.from[2]);
+        let way = crate::math::sub(stop.to, stop.from);
+        let level = crate::math::length([way[0], 0.0, way[2]]);
+        s.player.yaw = crate::math::atan2(way[0], -way[2]);
+        s.player.pitch = crate::math::atan2(-way[1], level);
     }
 
     pub fn reload() -> Demo {
@@ -123,6 +180,7 @@ impl Demo {
         match self.scene {
             Scene::Year => return self.show_year(s, second),
             Scene::Reload => return self.check_reload(s, second),
+            Scene::Tour(_) => return self.travel(s, second),
             Scene::Collapse => {}
         }
         let [x0, y0, z0] = self.tower;

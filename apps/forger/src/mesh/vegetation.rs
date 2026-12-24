@@ -36,7 +36,7 @@ pub(super) struct Plants {
 impl Plants {
     pub fn new(world: &World, cx: i32, cz: i32) -> Self {
         let corner = [cx * 16 - 1, cz * 16 - 1];
-        let shuts = |id| block::is_solid(id) && !matches!(id, block::LEAVES | block::GLASS);
+        let shuts = |id| block::is_solid(id) && !block::is_leaves(id) && id != block::GLASS;
         let roofs = (0..18 * 18)
             .map(|i| {
                 let (x, z) = (corner[0] + i % 18, corner[1] + i / 18);
@@ -58,14 +58,14 @@ impl Plants {
                 }
                 return None;
             }
-            block::LEAVES => {
+            block::LEAVES | block::NEEDLES => {
                 crown(&mut self.trees, world, [x, y, z], cell);
                 return None;
             }
             block::WOOD_LOG => {
                 if let Some((base, top)) = tree_column(world, x, y, z) {
                     if face == 2 && y == base {
-                        trunk(&mut self.trees, x, base, z, top);
+                        trunk(&mut self.trees, x, base, z, top, world.get_block(x, base - 1, z));
                     }
                     return None;
                 }
@@ -84,19 +84,16 @@ impl Plants {
 
 // Adjacent faces must choose identical positions. At a convex corner pull
 // the surface toward occupied cells. The sum also gives a smooth normal.
-// Pin chunk seams and contact with other solids to the original grid.
+// Land is only shown with its neighbours there. Pin contact with other solids to the original grid.
 fn corner(world: &World, [x, y, z]: [i32; 3], face: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     let p = [x as f32, y as f32, z as f32];
-    if x % 16 == 0 || z % 16 == 0 {
-        return (p, face);
-    }
     let mut inward = [0.0; 3];
     let mut count = 0;
     for i in 0..8 {
         let [dx, dy, dz] = [i & 1, (i >> 1) & 1, (i >> 2) & 1];
         match world.get_block(x + dx - 1, y + dy - 1, z + dz - 1) {
             block::AIR => {}
-            block::LEAVES => {
+            block::LEAVES | block::NEEDLES => {
                 for (j, d) in [dx, dy, dz].into_iter().enumerate() {
                     inward[j] += d as f32 * 2.0 - 1.0;
                 }
@@ -144,7 +141,7 @@ fn crown(out: &mut Vec<f32>, world: &World, block_pos: [i32; 3], cell: MaskCell)
             uv[i],
             light,
             normal,
-            block::translucency(block::LEAVES),
+            block::translucency(cell.block_id),
         );
     }
 }
@@ -153,25 +150,25 @@ fn crown(out: &mut Vec<f32>, world: &World, block_pos: [i32; 3], cell: MaskCell)
 // Built structures, harvested trees and horizontal logs retain their faces.
 fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32, i32)> {
     let mut base = y;
-    while y - base < 6 && world.get_block(x, base - 1, z) == block::WOOD_LOG {
+    while y - base < 10 && world.get_block(x, base - 1, z) == block::WOOD_LOG {
         base -= 1;
     }
-    if world.get_block(x, base - 1, z) != block::GRASS {
+    if !matches!(world.get_block(x, base - 1, z), block::GRASS | block::SNOW) {
         return None;
     }
     let mut top = base;
-    while top - base < 6 && world.get_block(x, top, z) == block::WOOD_LOG {
+    while top - base < 10 && world.get_block(x, top, z) == block::WOOD_LOG {
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             if !matches!(
                 world.get_block(x + dx, top, z + dz),
-                block::AIR | block::LEAVES
+                block::AIR | block::LEAVES | block::NEEDLES
             ) {
                 return None;
             }
         }
         top += 1;
     }
-    if top - base < 3 || world.get_block(x, top, z) != block::LEAVES {
+    if top - base < 3 || world.get_block(x, top, z) == block::AIR || !block::is_leaves(world.get_block(x, top, z)) {
         return None;
     }
     Some((base, top))
@@ -202,7 +199,7 @@ fn limb(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32) {
     }
 }
 
-fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32) {
+fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: u8) {
     let seed = hash(x, base, z);
     let cx = x as f32 + 0.5;
     let cz = z as f32 + 0.5;
@@ -229,7 +226,7 @@ fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32) {
         limb(out, a, b, 0.19, 0.075);
     }
     // Close the ground previously hidden by the square log.
-    let (u0, v0, u1, v1) = textures::block_uv(block::GRASS);
+    let (u0, v0, u1, v1) = textures::block_uv(ground);
     for (a, b) in [(0, 0), (1, 1), (1, 0), (0, 0), (0, 1), (1, 1)] {
         let p = [(x + a) as f32, base as f32, (z + b) as f32];
         let uv = (if a == 0 { u0 } else { u1 }, if b == 0 { v0 } else { v1 });

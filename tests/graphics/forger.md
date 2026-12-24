@@ -28,6 +28,10 @@ python3 tests/graphics/forger_guest.py --host-gpu nvidia $(tests/graphics/forger
 
 `--series N` takes N pictures in a row, `--options "--showcase --fps-log --hour=16 --day=60"` starts at four in the afternoon with a day per minute, and `--torches` places torches near the start. `--app "open /Applications/GL Demo.app"` checks another program with the same libraries.
 
+More scenes: `--year` shows the weather of a year, `--ruin` lets a tower collapse, `--workshop` shows circuits and glass, `--reload` saves a world and compares it after loading (`[forger/reload] same=true`), `--land=1 --tour` visits the regions, a village, a temple and a tower of the open world. `--season=0..3`, `--weather=0..3`, `--seed=` and `--hour=` set the start. With `--audio` the guest test records `sound.wav`. Without a 3D card `--fps-log` also prints `[forger/phases]`, the time of every pass.
+
+`FORGER_MAP=map.ppm` lets the host test `forger_land` draw a map of the land. Worlds keep the number of the generator that made them (`land` in the save), saves without it use the first one.
+
 The serial line `high quality picture on the graphics card, ready=true` shows that the scene goes through the textures of `render/post.rs`: occlusion, light shafts, glow, tone curve and smoothing. Without it the game uses the simple picture. The frame rate cannot exceed 62, the timer of the game sets this limit.
 
 Build an image containing the current apps, compositor, libanyui, libphysics, libgl and matching video driver. Restart the guest after changing the image. Keep the serial output for the whole run. The GPU label means a guest graphics driver is serving OpenGL commands. VirGL can use a software host renderer such as Mesa llvmpipe. Identify both renderers when reporting results.
@@ -60,8 +64,8 @@ Launch without `--showcase` for the persistent world test. Create a named world 
 
 #### Terrain, trees and ground cover
 
-The showcase generates two 320×320 atlases at startup, with 25 tiles
-of 64×64 texels each. Both atlases occupy 800 KiB in total before any
+The showcase generates two 512×512 atlases at startup, with tiles
+of 64×64 texels each. Both atlases occupy 2 MiB in total before any
 driver copies. The color atlas contains layered blades, leaf veins,
 bark, end grain, soil and sand. Relief comes from a separate height
 field. Central differences wrap inside the same tile. The normal atlas
@@ -70,9 +74,9 @@ color atlas uses spare alpha on natural materials to soften fine
 contrast in the distance. Both the block shader and reflection shader
 inset tile coordinates by half a texel for linear filtering.
 
-The mesher shapes the corners of neighboring leaf blocks together and
-pins chunk seams. A free-standing column of three to six logs rooted in
-grass with leaves above it draws as a tapered trunk with three branches.
+The mesher shapes the corners of neighboring leaf blocks together,
+also across chunks. A free-standing column of three to ten logs rooted in
+grass or snow with leaves above it draws as a tapered trunk with three branches.
 The branch tips and grass are visual details. Walking, block selection,
 saved edits and water rays continue to use the original voxel grid.
 Remove the top leaves to check that the trunk returns to block faces.

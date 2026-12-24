@@ -38,6 +38,23 @@ pub fn cell(p: V3) -> [i32; 3] {
     p.map(floor)
 }
 
+/// Angle of a direction, a few thousandths exact.
+pub fn atan2(y: f32, x: f32) -> f32 {
+    let (a, b) = (x.abs().max(y.abs()), x.abs().min(y.abs()));
+    if a == 0.0 {
+        return 0.0;
+    }
+    let t = b / a;
+    let mut r = t * (0.7854 + 0.273 * (1.0 - t));
+    if y.abs() > x.abs() {
+        r = 1.5708 - r;
+    }
+    if x < 0.0 {
+        r = 3.14159 - r;
+    }
+    if y < 0.0 { -r } else { r }
+}
+
 /// Sine and cosine of any angle, good to five digits.
 pub fn sin_cos(angle: f32) -> (f32, f32) {
     const HALF: f32 = core::f32::consts::FRAC_PI_2;

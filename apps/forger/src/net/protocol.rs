@@ -12,7 +12,7 @@ use crate::math::V3;
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -84,7 +84,7 @@ pub struct Pose {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToGuest {
-    Welcome { id: u32, seed: u32, survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
+    Welcome { id: u32, seed: u32, land: u8, survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
     Refused(String),
     Edits(Vec<(Cell, u8)>),
     Joined { id: u32, name: String },
@@ -267,8 +267,8 @@ impl ToServer {
 impl ToGuest {
     pub fn encode(&self) -> Vec<u8> {
         match self {
-            Self::Welcome { id, seed, survival, spawn, day_seconds, hour } => {
-                Out::new(1).u32(MAGIC).u16(VERSION).u32(*id).u32(*seed).u8(*survival as u8).v3(*spawn).u32(*day_seconds).f32(*hour).done()
+            Self::Welcome { id, seed, land, survival, spawn, day_seconds, hour } => {
+                Out::new(1).u32(MAGIC).u16(VERSION).u32(*id).u32(*seed).u8(*land).u8(*survival as u8).v3(*spawn).u32(*day_seconds).f32(*hour).done()
             }
             Self::Refused(why) => Out::new(2).text(why, CHAT).done(),
             Self::Edits(list) => {
@@ -349,6 +349,7 @@ impl ToGuest {
                 Self::Welcome {
                     id: r.u32()?,
                     seed: r.u32()?,
+                    land: r.u8()?.min(crate::land::NEWEST),
                     survival: r.flag()?,
                     spawn: r.place()?,
                     day_seconds: r.u32()?.clamp(60, 86400),

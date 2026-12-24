@@ -11,6 +11,8 @@ mod math;
 mod noise;
 #[path = "../../apps/forger/src/physics.rs"]
 mod physics;
+#[path = "../../apps/forger/src/land.rs"]
+mod land;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 

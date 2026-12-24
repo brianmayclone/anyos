@@ -24,6 +24,8 @@ mod sim;
 mod survival;
 #[path = "../../apps/forger/src/weather.rs"]
 mod weather;
+#[path = "../../apps/forger/src/land.rs"]
+mod land;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 
@@ -271,7 +273,7 @@ fn broken_and_hostile_bytes_only_end_the_connection() {
 fn a_hostile_server_cannot_harm_a_guest() {
     let mut random = Random(5);
     let messages = [
-        ToGuest::Welcome { id: 2, seed: 1, survival: true, spawn: [0.0; 3], day_seconds: 600, hour: 9.0 }.encode(),
+        ToGuest::Welcome { id: 2, seed: 1, land: 0, survival: true, spawn: [0.0; 3], day_seconds: 600, hour: 9.0 }.encode(),
         ToGuest::Edits(vec![([1, 2, 3], 4); 50]).encode(),
         ToGuest::Body { id: 1, pivot: [0.0; 3], tips: Some([1.0, 0.0, 0.0]), parts: vec![([0, 80, 0], 9); 20] }.encode(),
         ToGuest::Supplies([3; block::BLOCK_COUNT]).encode(),

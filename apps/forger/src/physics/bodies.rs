@@ -154,7 +154,7 @@ impl Bodies {
                 flow.wake([x, y, z]);
             }
             let logs = parts.iter().filter(|(_, id)| *id == block::WOOD_LOG).count();
-            let tree = logs >= 2 && parts.iter().any(|(_, id)| *id == block::LEAVES);
+            let tree = logs >= 2 && parts.iter().any(|(_, id)| block::is_leaves(*id));
             let low = parts.iter().map(|(c, _)| c[1]).filter(|_| true).min().unwrap_or(0);
             let base = parts
                 .iter()
@@ -235,7 +235,7 @@ impl Bodies {
         parts.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
         self.impacts.push(Impact { pos: add(body.pivot, body.moved), speed, id: parts[0].1 });
         for (n, (pos, id)) in parts.into_iter().enumerate() {
-            if id == block::LEAVES && body.tips.is_some() {
+            if block::is_leaves(id) && body.tips.is_some() {
                 self.chips(id, pos, 3, 2.5);
             } else if id == block::WOOD_LOG && body.tips.is_some() {
                 self.drop_item(id, pos);
@@ -393,7 +393,7 @@ impl Cube {
         self.age += dt;
         let [x, y, z] = cell(self.pos);
         let wet = world.get_block(x, y, z) == block::WATER;
-        let floats = matches!(self.id, block::WOOD_LOG | block::WOOD_PLANKS | block::LEAVES) || self.kind == Kind::Item;
+        let floats = matches!(self.id, block::WOOD_LOG | block::WOOD_PLANKS | block::LEAVES | block::NEEDLES) || self.kind == Kind::Item;
         self.vel[1] -= GRAVITY * dt;
         if wet {
             // Wood and small things rise to the surface, stones sink slowly.

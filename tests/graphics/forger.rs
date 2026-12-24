@@ -9,6 +9,10 @@ mod inventory;
 mod noise;
 #[path = "../../apps/forger/src/survival.rs"]
 mod survival;
+#[path = "../../apps/forger/src/math.rs"]
+mod math;
+#[path = "../../apps/forger/src/land.rs"]
+mod land;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 

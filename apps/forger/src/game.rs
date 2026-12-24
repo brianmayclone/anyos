@@ -75,11 +75,15 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     }
     crate::menu::look_for_games(s, now);
     s.renderer.movers.vertices.clear();
-    s.sim.world.stream_around(&[(0, 0, 3)], 1, |x, z| s.renderer.remove_chunk(x, z));
-    mesh_dirty(s, (0, 0), 2);
+    // Around the village next to where players begin.
+    let world = &s.sim.world;
+    let village = (world.land > 0).then(|| crate::land::near(world.seed, world.start.0, world.start.1)).flatten();
+    let (x0, z0) = village.map_or(world.start, |v| (v.pos[0], v.pos[2]));
+    s.sim.world.stream_around(&[(x0, z0, 4)], 1, |x, z| s.renderer.remove_chunk(x, z));
+    mesh_dirty(s, (x0 >> 4, z0 >> 4), 3);
     let orbit = now as f32 * 0.00012;
-    let cam_x = gl::cos(orbit) * 24.0;
-    let cam_z = gl::sin(orbit) * 24.0;
+    let cam_x = x0 as f32 + gl::cos(orbit) * 30.0;
+    let cam_z = z0 as f32 + gl::sin(orbit) * 30.0;
     // Stay above hills and trees on the way.
     let (cx, cz) = (player::floor(cam_x), player::floor(cam_z));
     let top = (-6..=6)
@@ -157,7 +161,7 @@ fn simulate(s: &mut crate::state::GameState) {
         wet,
         submerged,
     ) {
-        s.sim.world.ensure_chunks_around(0, 0, 2);
+        s.sim.world.load_start();
         let (x, y, z) = s.sim.world.spawn();
         libphysics_client::physics_init(crate::state::world_query);
         s.player = player::Player::new(x, y, z);

@@ -292,7 +292,7 @@ impl Server {
                 sim.life.call_helper(id, pos);
             }
             ToServer::Rescue => {
-                sim.world.ensure_chunks_around(0, 0, 2);
+                sim.world.load_start();
                 let (x, y, z) = sim.world.spawn();
                 guest.pos = [x, y, z];
                 guest.shown = guest.pos;
@@ -373,6 +373,7 @@ impl Server {
         let mut out = ToGuest::Welcome {
             id,
             seed: sim.world.seed,
+            land: sim.world.land,
             survival: self.survival,
             spawn: pos,
             day_seconds: self.day_seconds,

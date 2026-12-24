@@ -233,7 +233,7 @@ impl Life {
         let place = add(who.pos, scale(side, far));
         let (x, z) = (floor(place[0]), floor(place[2]));
         let Some(y) = ground(world, x, z) else { return };
-        if world.get_block(x, y - 1, z) != block::GRASS && species != Species::Husk {
+        if world.get_block(x, y - 1, z) != block::GRASS && world.get_block(x, y - 1, z) != block::SNOW && species != Species::Husk {
             return;
         }
         // Lights keep the night walkers away.
@@ -247,7 +247,7 @@ impl Life {
 /// Free cell above the surface of a column on dry land.
 pub fn ground(world: &World, x: i32, z: i32) -> Option<i32> {
     let mut y = world.top(x, z);
-    while y > SEA_LEVEL && matches!(world.get_block(x, y, z), block::AIR | block::LEAVES | block::WOOD_LOG | block::TORCH) {
+    while y > SEA_LEVEL && matches!(world.get_block(x, y, z), block::AIR | block::LEAVES | block::NEEDLES | block::WOOD_LOG | block::TORCH) {
         y -= 1;
     }
     let free = !world.is_solid(x, y + 1, z) && !world.is_solid(x, y + 2, z);
