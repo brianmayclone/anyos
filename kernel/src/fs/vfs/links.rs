@@ -183,6 +183,7 @@ pub(crate) fn create(old: &str, new: &str) -> Result<(), FsError> {
             Ok(_) | Err(FsError::HardLink(_)) => return Err(FsError::AlreadyExists),
             Err(e) => return Err(e),
         }
+        fs.folder_for_new(&path::write_parent(&fs, new_parent, new_name)?, new_name)?;
         let source = parent(&fs, old_parent, old_name)?;
         fs.move_to_store(source, old_name)?
     };

@@ -65,7 +65,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
                 "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_terminal_keys", "linux_tty_nonblock", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
                 "linux_wait_signal", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
-                "linux_blocking_socket", "linux_sendfile", "linux_dual_stack", "linux_hard_link",
+                "linux_blocking_socket", "linux_sendfile", "linux_folder_rights", "linux_dual_stack", "linux_hard_link",
                 "linux_sysv", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_terminal_input", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_order", "linux_fork_snapshot",
                 "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads", "linux_many_threads"):
@@ -668,6 +668,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                       "queued real-time signals")
                 check(b"linux_epoll_edge: PASS" in guest.command("lxe run /opt/linux_epoll_edge"),
                       "edge-triggered epoll after a drained buffer")
+                check(b"linux_folder_rights: PASS" in guest.command("lxe run --user /opt/linux_folder_rights /tmp"),
+                      "Linux programs changed a folder without permission")
                 check(b"linux_sendfile: PASS" in guest.command("lxe run /opt/linux_sendfile"),
                       "sendfile into sockets and pipes")
                 check(b"linux_blocking_socket: PASS" in guest.command("lxe run /opt/linux_blocking_socket"),

@@ -4,6 +4,7 @@
 //! getcwd, chdir, mkdir, unlink, truncate, rename, mount, umount.
 
 use super::helpers::{copy_to_user_bytes, fs_err, read_user_str, resolve_path};
+use crate::fs::permissions::{needed_to_delete, PERM_CREATE};
 use alloc::string::String;
 
 pub fn sys_readdir(path_ptr: u64, buf_ptr: u64, buf_size: u32) -> u32 {
@@ -219,6 +220,9 @@ pub fn sys_symlink(target_ptr: u64, link_path_ptr: u64) -> u32 {
     let raw_link = unsafe { read_user_str(link_path_ptr) };
     let link_path = resolve_path(raw_link);
 
+    if !folder_allows(&link_path, |_| PERM_CREATE) {
+        return u32::MAX;
+    }
     match crate::fs::vfs::create_symlink(&link_path, target) {
         Ok(()) => {
             crate::syscall::linux::invalidate_native_paths(&[&link_path]);
@@ -306,29 +310,28 @@ pub fn sys_chdir(path_ptr: u64) -> u32 {
     }
 }
 
+/// Whether the rights of the folder of `path` permit a change in it. `needed`
+/// gets the mode of the folder.
+fn folder_allows(path: &str, needed: impl Fn(u16) -> u16) -> bool {
+    let folder = match path.rfind('/') {
+        None => return true,
+        Some(0) => "/",
+        Some(end) => &path[..end],
+    };
+    match crate::fs::vfs::get_permissions(folder) {
+        Ok((uid, gid, mode)) => crate::fs::permissions::check_permission(uid, gid, mode, needed(mode)),
+        Err(_) => true, // The change itself reports what is wrong.
+    }
+}
+
 pub fn sys_mkdir(path_ptr: u64) -> u32 {
     if path_ptr == 0 {
         return u32::MAX;
     }
     let path = resolve_path(unsafe { read_user_str(path_ptr) });
 
-    // Permission check: need PERM_CREATE on parent directory
-    if let Some(parent_end) = path.rfind('/') {
-        let parent = if parent_end == 0 {
-            "/"
-        } else {
-            &path[..parent_end]
-        };
-        if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(parent) {
-            if !crate::fs::permissions::check_permission(
-                uid,
-                gid,
-                mode,
-                crate::fs::permissions::PERM_CREATE,
-            ) {
-                return u32::MAX;
-            }
-        }
+    if !folder_allows(&path, |_| PERM_CREATE) {
+        return u32::MAX;
     }
 
     match crate::fs::vfs::mkdir(&path) {
@@ -346,23 +349,8 @@ pub fn sys_unlink(path_ptr: u64) -> u32 {
     }
     let path = resolve_path(unsafe { read_user_str(path_ptr) });
 
-    // Permission check on the parent directory
-    if let Some(parent_end) = path.rfind('/') {
-        let parent = if parent_end == 0 {
-            "/"
-        } else {
-            &path[..parent_end]
-        };
-        if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(parent) {
-            if !crate::fs::permissions::check_permission(
-                uid,
-                gid,
-                mode,
-                crate::fs::permissions::needed_to_delete(mode),
-            ) {
-                return u32::MAX;
-            }
-        }
+    if !folder_allows(&path, needed_to_delete) {
+        return u32::MAX;
     }
 
     match crate::fs::vfs::delete(&path) {
@@ -404,6 +392,13 @@ pub fn sys_rename(old_ptr: u64, new_ptr: u64) -> u32 {
     }
     let old_path = resolve_path(unsafe { read_user_str(old_ptr) });
     let new_path = resolve_path(unsafe { read_user_str(new_ptr) });
+    // Replacing a file also deletes it.
+    let replaces = crate::fs::vfs::lstat(&new_path).is_ok();
+    if !folder_allows(&old_path, needed_to_delete)
+        || !folder_allows(&new_path, |mode| PERM_CREATE | if replaces { needed_to_delete(mode) } else { 0 })
+    {
+        return u32::MAX;
+    }
     match crate::fs::vfs::rename(&old_path, &new_path) {
         Ok(()) => {
             crate::syscall::linux::invalidate_native_paths(&[&old_path, &new_path]);

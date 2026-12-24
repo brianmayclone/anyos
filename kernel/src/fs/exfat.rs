@@ -18,6 +18,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use core::cell::RefCell;
 use crate::fs::file::{DirEntry, FileType};
 use crate::fs::vfs::{FsError, ResolvedEntry};
+use crate::fs::permissions::{needed_to_delete, PERM_CREATE};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
@@ -3626,14 +3627,39 @@ impl ExFatFs {
         Ok(cluster)
     }
 
-    /// Resolve the directory and enforce restricted deletion under the
-    /// same volume lock as the mutation, including a replacement target.
-    fn checked_parent(&self, parent: &str, name: &str) -> Result<u32, FsError> {
+    /// The folder for a new name, if the caller may change it. An existing
+    /// name is reported first: `mkdir -p` relies on that.
+    pub(crate) fn folder_for_new(&self, dir: &ResolvedEntry, name: &str) -> Result<u32, FsError> {
+        if dir.file_type != FileType::Directory {
+            return Err(FsError::NotADirectory);
+        }
+        let (cluster, _) = decode_inode(dir.inode);
+        if !dir.accepts_change(PERM_CREATE) {
+            return Err(match self.lookup_in_dir(cluster, name) {
+                Ok(_) | Err(FsError::HardLink(_)) => FsError::AlreadyExists,
+                Err(FsError::NotFound) => FsError::PermissionDenied,
+                Err(e) => e,
+            });
+        }
+        Ok(cluster)
+    }
+
+    /// Resolve the directory and enforce its rights and restricted deletion
+    /// under the same volume lock as the mutation, including a replacement
+    /// target.
+    fn checked_parent(&self, parent: &str, name: &str, new: bool) -> Result<u32, FsError> {
         let dir = self.lookup_with_metadata(parent).map_err(FsError::as_parent)?;
         if dir.file_type != FileType::Directory {
             return Err(FsError::NotADirectory);
         }
         let (cluster, _) = decode_inode(dir.inode);
+        if !dir.accepts_change(if new { PERM_CREATE } else { needed_to_delete(dir.mode) }) {
+            return Err(match self.lookup_in_dir(cluster, name) {
+                Err(FsError::NotFound) if !new => FsError::NotFound,
+                Ok(_) | Err(FsError::NotFound | FsError::HardLink(_)) => FsError::PermissionDenied,
+                Err(e) => e,
+            });
+        }
         if crate::fs::permissions::posix::sticky(dir.mode) {
             let uid = crate::task::scheduler::current_thread_uid();
             if uid != dir.uid && !crate::fs::permissions::may_override(
@@ -4182,8 +4208,15 @@ impl ExFatFsDriver {
 
     pub(crate) fn delete_at(&self, parent: &str, name: &str) -> Result<(), FsError> {
         let mut fs = self.inner.lock();
-        let cluster = fs.checked_parent(parent, name)?;
+        let cluster = fs.checked_parent(parent, name, false)?;
         fs.delete_file(cluster, name)
+    }
+
+    pub(crate) fn mkdir_at(&self, parent: &str, name: &str, mode: Option<u16>) -> Result<(), FsError> {
+        let mut fs = self.inner.lock();
+        let dir = fs.lookup_with_metadata(parent).map_err(FsError::as_parent)?;
+        let cluster = fs.folder_for_new(&dir, name)?;
+        fs.create_dir_with_mode(cluster, name, mode).map(|_| ())
     }
 
     pub(crate) fn cluster_bytes(&self) -> u32 {
@@ -4364,8 +4397,8 @@ impl Filesystem for ExFatFsDriver {
         let (old_parent, old_name) = split(old_path)?;
         let (new_parent, new_name) = split(new_path)?;
         let mut fs = self.inner.lock();
-        let op_cluster = fs.checked_parent(old_parent, old_name)?;
-        let np_cluster = fs.checked_parent(new_parent, new_name)?;
+        let op_cluster = fs.checked_parent(old_parent, old_name, false)?;
+        let np_cluster = fs.checked_parent(new_parent, new_name, true)?;
         fs.rename_entry(op_cluster, old_name, np_cluster, new_name)
     }
 

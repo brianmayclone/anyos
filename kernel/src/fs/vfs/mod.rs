@@ -1396,16 +1396,12 @@ fn execute_detached_open(
                 }
                 Err(FsError::NotFound) if plan.flags.create => {
                     let (parent_path, filename) = split_parent_name(q)?;
-                    let (pr_inode, pr_type, _) = if plan.fs_id == 3 {
-                        let pr = path::write_parent(&exfat, parent_path, filename)?;
-                        (pr.inode, pr.file_type, pr.size)
+                    let folder = if plan.fs_id == 3 {
+                        path::write_parent(&exfat, parent_path, filename)?
                     } else {
-                        exfat.lookup(parent_path)?
+                        exfat.lookup_with_metadata(parent_path).map_err(FsError::as_parent)?
                     };
-                    if pr_type != FileType::Directory {
-                        return Err(FsError::NotADirectory);
-                    }
-                    let pc = crate::fs::exfat::decode_inode(pr_inode).0;
+                    let pc = exfat.folder_for_new(&folder, filename)?;
                     exfat.create_file_with_mode(pc, filename, mode)?;
                     (0u32, FileType::Regular, 0u64, pc, FileTimes::default(), mode.unwrap_or(0xFFF))
                 }
@@ -1878,21 +1874,7 @@ fn execute_detached_mkdir(plan: DetachedMkdir, mode: Option<u16>) -> Result<(), 
             )?;
             Ok(())
         }
-        DetachedMkdirBackend::ExFat(driver) => {
-            let (parent_inode, parent_type, _) =
-                Filesystem::lookup(driver.as_ref(), &plan.parent_path)?;
-            if parent_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            Filesystem::create_with_mode(
-                driver.as_ref(),
-                parent_inode,
-                &plan.name,
-                FileType::Directory,
-                mode,
-            )?;
-            Ok(())
-        }
+        DetachedMkdirBackend::ExFat(driver) => driver.mkdir_at(&plan.parent_path, &plan.name, mode),
     }
 }
 
@@ -2287,6 +2269,13 @@ impl ResolvedEntry {
             return Err(FsError::PermissionDenied);
         }
         Ok(())
+    }
+
+    /// Whether the caller may add or remove names in this folder. Calls of
+    /// native, Windows and macOS programs check before they get here.
+    pub(crate) fn accepts_change(&self, needed: u16) -> bool {
+        !crate::task::scheduler::current_thread_abi().is_linux()
+            || crate::fs::permissions::check_permission(self.uid, self.gid, self.mode, needed)
     }
 }
 
@@ -2958,11 +2947,8 @@ fn open_backing(
                     }
                     Err(FsError::NotFound) if flags.create => {
                         let (parent_path, filename) = split_parent_name(relative_path)?;
-                        let (pr_inode, pr_type, _) = exfat.lookup(parent_path)?;
-                        if pr_type != FileType::Directory {
-                            return Err(FsError::NotADirectory);
-                        }
-                        let pc = crate::fs::exfat::decode_inode(pr_inode).0;
+                        let folder = exfat.lookup_with_metadata(parent_path).map_err(FsError::as_parent)?;
+                        let pc = exfat.folder_for_new(&folder, filename)?;
                         exfat.create_file_with_mode(pc, filename, mode)?;
                         (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                     }
@@ -3186,10 +3172,7 @@ fn open_backing(
                 Err(FsError::NotFound) if flags.create => {
                     let (parent_path, filename) = split_parent_name(path)?;
                     let pr = path::write_parent(exfat, parent_path, filename)?;
-                    if pr.file_type != FileType::Directory {
-                        return Err(FsError::NotADirectory);
-                    }
-                    let pc = crate::fs::exfat::decode_inode(pr.inode).0;
+                    let pc = exfat.folder_for_new(&pr, filename)?;
                     exfat.create_file_with_mode(pc, filename, mode)?;
                     (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                 }
@@ -6326,14 +6309,7 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
                 .find(|(p, _)| *p == mount_path_owned)
                 .map(|(_, fs)| fs)
                 .ok_or(FsError::IoError)?;
-            let mut exfat = exfat.lock_inner();
-            let (pr_inode, pr_type, _) = exfat.lookup(parent_rel)?;
-            if pr_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            let (pc, _) = crate::fs::exfat::decode_inode(pr_inode);
-            exfat.create_dir_with_mode(pc, dirname, mode)?;
-            return Ok(());
+            return exfat.mkdir_at(parent_rel, dirname, mode);
         }
         return Err(FsError::PermissionDenied); // read-only mount points
     }
@@ -7872,10 +7848,7 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
             }
             let mut exfat = exfat.lock_inner();
             let pr = path::write_parent(&exfat, parent, name)?;
-            if pr.file_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            let (parent_cluster, _) = crate::fs::exfat::decode_inode(pr.inode);
+            let parent_cluster = exfat.folder_for_new(&pr, name)?;
             exfat.create_symlink(parent_cluster, name, target)?;
             return Ok(());
         }
@@ -8021,10 +7994,7 @@ fn execute_detached_symlink(plan: &DetachedSymlink) -> Result<(), FsError> {
         DetachedSymlinkBackend::ExFat(driver) => {
             let mut exfat = driver.lock_inner();
             let pr = path::write_parent(&exfat, parent, name)?;
-            if pr.file_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            let (parent_cluster, _) = crate::fs::exfat::decode_inode(pr.inode);
+            let parent_cluster = exfat.folder_for_new(&pr, name)?;
             exfat.create_symlink(parent_cluster, name, &plan.target)
         }
         DetachedSymlinkBackend::CoreFs(driver) => {
