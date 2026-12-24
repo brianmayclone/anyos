@@ -47,7 +47,7 @@ fn button(win: &ui::Window) -> ui::Button {
     b
 }
 
-pub fn build(installation: Installation) {
+pub fn build(installation: Installation, install: bool) {
     let flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
     let p = Placement::current();
     let win = ui::Window::new_with_flags("LXE Manager", p.x, p.y, p.width, p.height, flags);
@@ -121,6 +121,9 @@ pub fn build(installation: Installation) {
         _ => {}
     });
     a.home();
+    if install && installation != Installation::Ready {
+        a.start(Operation::Install);
+    }
     anyos_std::println!("lxemanager: ui ready");
 }
 

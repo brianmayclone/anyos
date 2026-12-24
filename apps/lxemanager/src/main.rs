@@ -11,8 +11,10 @@ use anyos_std::println;
 anyos_std::entry!(main);
 
 fn main() {
+    let mut buffer = [0u8; 256];
+    let args = anyos_std::process::args(&mut buffer).trim();
     // Older compositors can still send this request during a staged upgrade.
-    if anyos_std::process::args(&mut [0u8; 256]).trim() == "--welcome" {
+    if args == "--welcome" {
         println!("lxemanager: ignored legacy welcome request");
         return;
     }
@@ -21,6 +23,7 @@ fn main() {
         return;
     }
     anyos_std::i18n::init();
-    ui::build(inspect::inspect());
+    // LXE Shell already explained the installation and asked.
+    ui::build(inspect::inspect(), args == "--install");
     libanyui_client::run();
 }

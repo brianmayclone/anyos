@@ -2153,5 +2153,6 @@
   "It was built again after this crash. Lines and variables may not match.": "Une nouvelle version a été générée depuis ce plantage. Les lignes et les variables peuvent ne pas correspondre.",
   "There is no crash to examine. A driver or kernel leaves one behind when it crashes in the test machine.": "Aucun plantage à examiner. Il est conservé lorsqu’un pilote ou un noyau plante dans la machine de test.",
   "\"Examine Last Crash\" in the Debug menu shows the variables at that moment.": "« Examiner le dernier plantage » dans le menu Débogage affiche les variables à cet instant.",
-  "Building": "Compilation en cours"
+  "Building": "Compilation en cours",
+  "Couldn’t open LXE Manager.": "Impossible d'ouvrir LXE Manager."
 }

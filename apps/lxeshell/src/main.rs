@@ -14,6 +14,8 @@ use libanyui_client::{
 use liblxecore::config::LxeConfig;
 use liblxecore::readiness::{shell_availability, LxeShellAvailability};
 
+mod setup;
+
 anyos_std::entry!(main);
 
 const WIN_W: u32 = 900;
@@ -87,6 +89,10 @@ fn main() {
 
     anyos_std::i18n::init();
     let win = anyui::Window::new("LXE Shell", -1, -1, WIN_W, WIN_H);
+    if setup::offer(&win, &shell_availability(&LxeConfig::load())) {
+        anyui::run();
+        return;
+    }
     let canvas = anyui::Canvas::new(WIN_W, WIN_H);
     canvas.set_dock(anyui::DOCK_FILL);
     canvas.clear(BG);
@@ -156,25 +162,9 @@ fn main() {
 }
 
 fn start_lxe_shell() {
-    match shell_availability(&LxeConfig::load()) {
-        LxeShellAvailability::Ready { rootfs, bash } => {
-            push_line(&format!("LXE rootfs: {}", rootfs), DIM);
-            push_line(&format!("bash: {}", bash), DIM);
-        }
-        LxeShellAvailability::MissingRootfs { rootfs } => {
-            push_line(anyos_std::i18n::t("LXE Shell cannot start."), ERROR);
-            push_line(&format!("{} ({})", anyos_std::i18n::t("LXE is not installed."), rootfs), DIM);
-            push_line(anyos_std::i18n::t("Run `lxe init` first."), DIM);
-            return;
-        }
-        LxeShellAvailability::MissingBash { rootfs } => {
-            push_line(anyos_std::i18n::t("LXE Shell cannot start."), ERROR);
-            push_line(&format!("bash is not installed in {}", rootfs), ERROR);
-            push_line(anyos_std::i18n::t("Install bash with `lxe apt install bash` or re-run `lxe init`."),
-                DIM,
-            );
-            return;
-        }
+    if let LxeShellAvailability::Ready { rootfs, bash } = shell_availability(&LxeConfig::load()) {
+        push_line(&format!("LXE rootfs: {}", rootfs), DIM);
+        push_line(&format!("bash: {}", bash), DIM);
     }
 
     let pid = process::getpid();

@@ -2148,5 +2148,6 @@
   "It was built again after this crash. Lines and variables may not match.": "Sit däm Absturz isch nöi bboue worde. Zyle und Variable passe vilech nid.",
   "There is no crash to examine. A driver or kernel leaves one behind when it crashes in the test machine.": "Es git kei Absturz zum Aaluege. Är blybt erhalte, we ne Tryber oder Kernel ir Teschtmaschine abstürzt.",
   "\"Examine Last Crash\" in the Debug menu shows the variables at that moment.": "«Letschte Absturz aaluege» im Menü Debug zeigt d Variable i däm Momänt.",
-  "Building": "Wird erstellt"
+  "Building": "Wird erstellt",
+  "Couldn’t open LXE Manager.": "De LXE Manager het nöd chönne göffnet wärde."
 }
