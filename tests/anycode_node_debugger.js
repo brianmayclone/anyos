@@ -1,0 +1,276 @@
+'use strict';
+// node --test tests/anycode_node_debugger.js
+// Debugs small programs with the Node.js that runs this file.
+const assert = require('node:assert');
+const { execFileSync, spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const { NodeDebugger } = require('../apps/anycode/extension-host/node-debug.js');
+const { SourceMap } = require('../apps/anycode/extension-host/source-map.js');
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const env = { PATH: `${path.dirname(process.execPath)}:${process.env.PATH}` };
+
+function project(files) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'anycode test '));
+  process.on('exit', () => fs.rmSync(folder, { recursive: true, force: true }));
+  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(folder, name), text);
+  return folder;
+}
+
+class Client {
+  constructor() {
+    this.adapter = new NodeDebugger();
+    this.waiting = new Map();
+    this.next = 1;
+    this.events = [];
+    this.output = '';
+    this.adapter.onDidSendMessage((m) => {
+      if (m.type === 'response') this.waiting.get(m.request_seq)(m);
+      else if (m.type === 'event' && m.event === 'output') this.output += m.body.output;
+      else this.events.push(m);
+    });
+  }
+  async ask(command, args = {}) {
+    const seq = this.next++;
+    const answer = new Promise((resolve) => this.waiting.set(seq, resolve));
+    this.adapter.handleMessage({ seq, type: 'request', command, arguments: args });
+    const { success, message, body } = await answer;
+    if (!success) throw new Error(message);
+    return body;
+  }
+  async event(name) {
+    for (let i = 0; i < 500; i++) {
+      const at = this.events.findIndex((e) => e.event === name);
+      if (at >= 0) return this.events.splice(at, 1)[0].body;
+      await wait(20);
+    }
+    throw new Error(`no ${name}: ${JSON.stringify(this.events)} ${this.output}`);
+  }
+  breakpoints(file, ...lines) {
+    const breakpoints = lines.map((line) => (typeof line === 'object' ? line : { line }));
+    return this.ask('setBreakpoints', { source: { path: file }, breakpoints });
+  }
+  async start(cwd, about, stops = {}, request = 'launch') {
+    await this.ask('initialize');
+    await this.event('initialized');
+    for (const [name, lines] of Object.entries(stops)) await this.breakpoints(path.join(cwd, name), ...lines);
+    await this.ask('setExceptionBreakpoints', { filters: ['uncaught'] });
+    const begun = this.ask(request, { cwd, env, ...about });
+    await this.ask('configurationDone');
+    await begun;
+  }
+  /** The place of the next stop, and the variables there. */
+  async stop() {
+    const { threadId, reason, text } = await this.event('stopped');
+    this.thread = { threadId };
+    const { stackFrames } = await this.ask('stackTrace', this.thread);
+    const { scopes } = await this.ask('scopes', { frameId: stackFrames[0].id });
+    const locals = await this.variables(scopes[0].variablesReference);
+    this.frame = stackFrames[0].id;
+    return { reason, text, frames: stackFrames, line: stackFrames[0].line, file: path.basename(stackFrames[0].source.path ?? ''), scopes, locals };
+  }
+  async variables(reference) {
+    const { variables } = await this.ask('variables', { variablesReference: reference });
+    return Object.fromEntries(variables.map((v) => [v.name, v]));
+  }
+  go(command = 'continue') {
+    return this.ask(command, this.thread);
+  }
+  async end(code) {
+    const { exitCode } = await this.event('exited');
+    await this.event('terminated');
+    assert.strictEqual(exitCode, code);
+    assert.ok(!/ebugger|For help/.test(this.output), this.output);
+  }
+}
+
+test('values are shown as the program names them', async () => {
+  const cwd = project({ 'a.js': `class Point { #hidden = 5; constructor() { this.x = 1; this['a b'] = 'two'; } get sum() { return 3; } }
+function look(p) {
+  const map = new Map([['k', { v: 1 }]]);
+  const large = Array.from({ length: 5000 }, (_, i) => i);
+  let text = 'a"b';
+  { const inner = -0; const p = null;
+    debugger;
+  }
+  return [text, map.size, large[7]];
+}
+const outer = 9n;
+console.log(look(new Point()));
+` });
+  const c = new Client();
+  await c.start(cwd, { program: 'a.js' });
+  const at = await c.stop();
+  assert.deepStrictEqual([at.reason, at.line, at.frames.map((f) => f.name)], ['pause', 7, ['look', '(module)']]);
+  const { locals } = at;
+  assert.deepStrictEqual(Object.keys(locals), ['inner', 'p', 'map', 'large', 'text']);
+  assert.deepStrictEqual([locals.inner.value, locals.p.value, locals.text.value], ['-0', 'null', '"a\\"b"']);
+  assert.match(locals.map.value, /^Map\(1\) \{/);
+  assert.match(locals.large.value, /^Array\(5000\) \[0, 1, 2.*…\]$/);
+  const parts = await c.variables(locals.large.variablesReference);
+  assert.strictEqual(Object.keys(parts).length, 1001);
+  assert.strictEqual(parts[7].evaluateName, 'large[7]');
+  await c.ask('setVariable', { variablesReference: locals.large.variablesReference, name: '7', value: '70 + 7' });
+  await c.ask('setVariable', { variablesReference: at.scopes[0].variablesReference, name: 'text', value: '"new"' });
+  const above = (await c.ask('stackTrace', c.thread)).stackFrames[1].id;
+  const { scopes } = await c.ask('scopes', { frameId: above });
+  const file = await c.variables(scopes[0].variablesReference);
+  assert.strictEqual(file.outer.value, '9n');
+  assert.ok(!('require' in file) && !('this' in file));
+  const point = await c.ask('evaluate', { expression: 'new Point()', frameId: above, context: 'watch' });
+  assert.match(point.result, /^Point \{.*x: 1, a b: \"two\"\}/);
+  const members = await c.variables(point.variablesReference);
+  assert.strictEqual(members['a b'].evaluateName, 'new Point()["a b"]');
+  assert.strictEqual(members['#hidden'].value, '5');
+  await assert.rejects(c.ask('evaluate', { expression: 'nothing', frameId: above }), /ReferenceError/);
+  await assert.rejects(c.ask('evaluate', { expression: 'outer2 = 1', frameId: above, context: 'hover' }), /side.effect/i);
+  await c.go();
+  await c.end(0);
+  assert.match(c.output, /\[ 'new', 1, 77 \]/);
+});
+
+test('npm scripts and the programs they start', async () => {
+  const cwd = project({
+    'package.json': '{"name":"x","scripts":{"start":"node main.js one"}}',
+    'main.js': `const { fork } = require('child_process');
+const name = process.argv[2];
+fork('./child.js').on('exit', (code) => {
+  console.log(name, code);
+});
+`,
+    'child.js': 'let n = 4;\nn += 1;\nprocess.exit(n);\n',
+  });
+  const c = new Client();
+  await c.start(cwd, { runtimeExecutable: 'npm', runtimeArgs: ['start'], stopOnEntry: true }, { 'child.js': [2], 'main.js': [4] });
+  let at = await c.stop();
+  assert.deepStrictEqual([at.reason, at.file, at.line], ['entry', 'main.js', 1]);
+  await c.go('next');
+  at = await c.stop();
+  assert.deepStrictEqual([at.reason, at.line], ['step', 2]);
+  await c.go();
+  at = await c.stop();
+  assert.deepStrictEqual([at.file, at.line, at.locals.n.value], ['child.js', 2, '4']);
+  await c.go('next');
+  at = await c.stop();
+  assert.strictEqual(at.locals.n.value, '5');
+  await c.go();
+  at = await c.stop();
+  assert.deepStrictEqual([at.file, at.locals.code.value], ['main.js', '5']);
+  // The functions of Node.js itself are not entered.
+  await c.go('stepIn');
+  at = await c.stop();
+  assert.deepStrictEqual([at.file, at.line], ['main.js', 5]);
+  await c.go();
+  await c.end(0);
+  assert.match(c.output, /one 5/);
+});
+
+test('modules, awaited functions and failures', async () => {
+  const cwd = project({
+    'main.mjs': `import { half } from './half.mjs';
+const list = [8, 3];
+for (const n of list.slice(0, 1)) console.log(await half(n));
+half(list[1]);
+`,
+    'half.mjs': `export async function half(n) {
+  await null;
+  if (n % 2) throw new TypeError('odd');
+  return n / 2;
+}
+`,
+  });
+  const c = new Client();
+  await c.start(cwd, { program: 'main.mjs' }, { 'half.mjs': [{ line: 4, condition: 'n > 5' }], 'main.mjs': [3] });
+  let at = await c.stop();
+  assert.deepStrictEqual([at.file, at.line, at.locals.list.value], ['main.mjs', 3, 'Array(2) [8, 3]']);
+  await c.breakpoints(path.join(cwd, 'main.mjs'));
+  await c.go();
+  at = await c.stop();
+  assert.deepStrictEqual([at.file, at.line, at.reason, at.locals.n.value], ['half.mjs', 4, 'breakpoint', '8']);
+  await c.go();
+  at = await c.stop();
+  assert.deepStrictEqual([at.reason, at.text, at.line], ['exception', 'TypeError: odd', 3]);
+  await c.go();
+  await c.end(1);
+  assert.match(c.output, /TypeError: odd/);
+});
+
+test('sources that were translated', async () => {
+  // Three more lines in the translation, and one that has no code.
+  const names = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const digit = (n) => names[n < 0 ? (-n << 1) | 1 : n << 1];
+  const mappings = `;;;${[0, 1, 1, 2, 1].map((step) => `AA${digit(step)}A`).join(';')}`;
+  const map = JSON.stringify({ version: 3, sources: ['a.ts'], mappings });
+  const running = 'function twice(n) {\n  const all = n * 2;\n  return all;\n}\nconsole.log(twice(4));\n';
+  const make = (address) => ({
+    'a.ts': 'function twice(n: number) {\n  const all: number = n * 2;\n  return all;\n\n}\nconsole.log(twice(4));\n',
+    'a.js': `"use strict";\n\n\n${running}//# sourceMappingURL=${address}\n`,
+    'a.js.map': map,
+  });
+  const parsed = new SourceMap(map, '/x');
+  assert.deepStrictEqual(parsed.original(5, 9), { path: '/x/a.ts', line: 2, column: 0 });
+  assert.strictEqual(parsed.generated('/x/a.ts', 3).original, 4);
+  assert.strictEqual(parsed.generated('/x/b.ts', 3), undefined);
+  for (const address of ['a.js.map', `data:application/json;base64,${Buffer.from(map).toString('base64')}`]) {
+    const cwd = project(make(address));
+    const c = new Client();
+    await c.start(cwd, { program: 'a.js' }, { 'a.ts': [3] });
+    let at = await c.stop();
+    assert.deepStrictEqual([at.file, at.line, at.reason, at.locals.all.value], ['a.ts', 3, 'breakpoint', '8']);
+    assert.strictEqual(at.frames[1].line, 6);
+    await c.breakpoints(path.join(cwd, 'a.ts'));
+    await c.go('stepOut');
+    at = await c.stop();
+    assert.deepStrictEqual([at.file, at.line], ['a.ts', 6]);
+    await c.go();
+    await c.end(0);
+  }
+});
+
+test('pausing, changing breakpoints while it runs, and ending everything', async () => {
+  const cwd = project({ 'a.js': `require('child_process').spawn('sleep', ['98765']);
+let n = 0;
+setInterval(() => {
+  n++;
+}, 10);
+` });
+  const c = new Client();
+  await c.start(cwd, { program: 'a.js' });
+  await c.event('thread');
+  await wait(300);
+  await c.go('pause');
+  let at = await c.stop();
+  assert.strictEqual(at.file, 'a.js');
+  await c.go();
+  const { breakpoints } = await c.breakpoints(path.join(cwd, 'a.js'), 4);
+  assert.deepStrictEqual([breakpoints[0].verified, breakpoints[0].line], [true, 4]);
+  at = await c.stop();
+  assert.deepStrictEqual([at.reason, at.line], ['breakpoint', 4]);
+  const { folder } = c.adapter;
+  assert.ok(fs.existsSync(folder));
+  await c.ask('terminate');
+  await c.ask('disconnect', { terminateDebuggee: true });
+  await wait(200);
+  assert.throws(() => execFileSync('pgrep', ['-f', 'sleep 9876[5]']));
+  assert.ok(!fs.existsSync(folder));
+});
+
+test('a program that waits already', async () => {
+  const cwd = project({ 'a.js': 'let n = 0;\nsetInterval(() => {\n  n++;\n}, 10);\n' });
+  const child = spawn(process.execPath, ['--inspect=127.0.0.1:19337', 'a.js'], { cwd, stdio: 'ignore' });
+  await wait(700);
+  const c = new Client();
+  await c.start(cwd, { port: 19337 }, { 'a.js': [3] }, 'attach');
+  assert.strictEqual((await c.stop()).line, 3);
+  await c.ask('disconnect', {});
+  await wait(300);
+  assert.strictEqual(child.exitCode, null);
+  child.kill();
+  const none = new Client();
+  await assert.rejects(none.start(cwd, { port: 19338 }, {}, 'attach'), /No program waits/);
+  const missing = new Client();
+  await assert.rejects(missing.start(cwd, { runtimeExecutable: 'no-such-program' }), /was not found/);
+});

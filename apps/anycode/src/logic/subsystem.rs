@@ -27,6 +27,17 @@ fn file(p: &str) -> bool {
     path::exists(p) && !path::is_directory(p)
 }
 
+/// Runs a Node.js project without scripts.
+const RUN_INDEX: &str = "Run index.js";
+
+/// What Node.js in the Linux environment gets for a run task of a project.
+pub fn node_arguments(task: &Task) -> Vec<String> {
+    match task.name.as_str() {
+        RUN_INDEX => alloc::vec![String::from("index.js")],
+        script => ["/usr/bin/npm", "run", script].map(String::from).to_vec(),
+    }
+}
+
 pub fn linux(tool: &str) -> bool {
     file("/System/bin/lxe")
         && file(&format!("{LINUX}/usr/local/bin/lxe-user"))
@@ -263,7 +274,7 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
                 }
             }
             if file(&path::join(root, "index.js")) {
-                add(Run, "Run index.js", "node", "index.js");
+                add(Run, RUN_INDEX, "node", "index.js");
             }
             Some("Check npm in LXE and package.json scripts.")
         }

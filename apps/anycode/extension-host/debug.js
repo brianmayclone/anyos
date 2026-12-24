@@ -8,6 +8,16 @@ const net = require('node:net');
 const path = require('node:path');
 const t = require('./types.js');
 const { parse } = require('./settings.js');
+const { NodeDebugger } = require('./node-debug.js');
+
+// Comes with anyCode. An extension for the same programs goes first.
+const NODE = {
+  type: 'anycode-node',
+  label: 'Node.js',
+  languages: ['javascript'],
+  configurationAttributes: { launch: { properties: { program: {} } } },
+};
+const NODE_NAMES = new Set([NODE.type, 'node', 'pwa-node']);
 
 const MAX_FRAMES = 100;
 const MAX_CHILDREN = 200;
@@ -89,7 +99,7 @@ class Session {
     }
     const own = this.executable();
     const factory = this.debug.of(this.debug.factories, type)[0];
-    const adapter = (await factory?.createDebugAdapterDescriptor(this.api, own)) ?? own;
+    const adapter = (await factory?.createDebugAdapterDescriptor(this.api, own)) ?? own ?? this.builtin();
     if (!adapter) throw new Error(`No debugger for "${type}" was found`);
     this.tell('onWillStartSession');
     if (adapter instanceof t.DebugAdapterInlineImplementation) {
@@ -138,10 +148,14 @@ class Session {
     }
   }
 
+  builtin() {
+    return this.debug.debugger(this.configuration.type)?.about === NODE && new t.DebugAdapterInlineImplementation(new NodeDebugger(this.host.root));
+  }
+
   /** The adapter that the extension names in its description. */
   executable() {
     const found = this.debug.debugger(this.configuration.type);
-    if (!found) return undefined;
+    if (!found?.extension) return undefined;
     const { extension, about } = found;
     const { program, runtime, args = [], runtimeArgs = [] } = { ...about, ...about.linux };
     if (!program && !runtime) return undefined;
@@ -396,7 +410,7 @@ class Debug {
       const about = (extension.manifest.contributes?.debuggers ?? []).find((d) => d.type === type);
       if (about) return { extension, about };
     }
-    return undefined;
+    return NODE_NAMES.has(type) ? { about: NODE } : undefined;
   }
 
   /** Messages name the start they belong to, so that none reaches a later one. */
@@ -438,6 +452,7 @@ class Debug {
         if (language && d.languages?.includes(language) && !/deprecated/i.test(d.deprecated ?? '')) found.push(d);
       }
     }
+    if (NODE.languages.includes(language)) found.push(NODE);
     return found;
   }
 
@@ -458,7 +473,7 @@ class Debug {
     this.host.connection.notify('anycode/debugChoices', { choices });
   }
 
-  async start({ run, name, breakpoints, watches, stopAtStart, plain }) {
+  async start({ run, name, configuration, breakpoints, watches, stopAtStart, plain }) {
     // The last one may still be ending.
     await this.root?.stop();
     this.run = run;
@@ -467,7 +482,7 @@ class Debug {
     this.watched = watches ?? [];
     let error;
     try {
-      if (await this.begin(name, stopAtStart)) return;
+      if (await (configuration ? this.launch(configuration, undefined, stopAtStart) : this.begin(name, stopAtStart))) return;
     } catch (problem) {
       error = problem.message;
     }
@@ -517,7 +532,7 @@ class Debug {
     await this.host.activate(`onDebugResolve:${type}`);
     await this.host.activate(`onDebugAdapterProtocolTracker:${type}`);
     const found = this.debugger(type);
-    if (found && found.extension.state !== 'active') await this.host.start(found.extension);
+    if (found?.extension && found.extension.state !== 'active') await this.host.start(found.extension);
     let now = configuration ?? {};
     const pass = async (method) => {
       // The kind of debugger may change on the way.

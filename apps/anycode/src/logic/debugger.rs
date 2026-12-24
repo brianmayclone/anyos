@@ -16,6 +16,7 @@ const SERVER: &str = "/System/bin/dbgserver";
 /// Printed by the server once GDB can connect.
 const WAITING: &str = "Waiting for the debugger";
 const GDB: &str = "/usr/bin/gdb";
+pub const NODE: &str = "/usr/bin/node";
 
 pub struct Debugger {
     pub engine: Box<dyn Engine>,
@@ -31,6 +32,9 @@ pub struct Debugger {
 }
 
 pub fn available(project: &Project) -> bool {
+    if runs_node(project) {
+        return path::exists(&format!("{}{NODE}", workspace::LINUX));
+    }
     let server = if project.driver.is_some() || project.kernel { driver_project::TESTER } else { SERVER };
     path::exists(server) && path::exists(&format!("{}{GDB}", workspace::LINUX))
 }
@@ -44,6 +48,14 @@ pub fn supports(project: &Project) -> bool {
             project.project_type,
             ProjectType::Cargo | ProjectType::CMake | ProjectType::Make | ProjectType::Generic
         )
+}
+
+/// Programs for Node.js in the Linux environment. Our own debugger for them
+/// runs in the host of the extensions.
+pub fn runs_node(project: &Project) -> bool {
+    project.project_type == ProjectType::NodeJS
+        && project.node_app.is_none()
+        && workspace::relative(&project.root, workspace::LINUX).is_some()
 }
 
 /// Built programs of the project, the most likely one first.

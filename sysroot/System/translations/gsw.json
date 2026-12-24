@@ -2209,5 +2209,6 @@
   "Save the project file first.": "Spiichere zersch d Projektdatei.",
   "The project file cannot be read.": "D Projektdatei cha nöd gläse werde.",
   "The project file cannot be changed.": "D Projektdatei cha nöd gänderet werde.",
-  "The project file cannot be saved.": "D Projektdatei cha nöd gspiicheret werde."
+  "The project file cannot be saved.": "D Projektdatei cha nöd gspiicheret werde.",
+  "Choose what to run first": "Wähl zerscht, was gstartet wärde söll"
 }

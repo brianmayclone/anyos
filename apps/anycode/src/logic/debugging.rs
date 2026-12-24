@@ -151,11 +151,12 @@ pub fn start(begin: Begin) {
         status(t("Open a project before debugging"));
         return;
     };
-    if !debugger::supports(project) && begin != Begin::Record && !s.extensions.debuggers.is_empty() {
+    let known = debugger::supports(project) || debugger::runs_node(project);
+    if !known && begin != Begin::Record && !s.extensions.debuggers.is_empty() {
         choose_profile(begin, false);
         return;
     }
-    if !debugger::supports(project) {
+    if !known {
         status(t("Debugging is not available for this project yet"));
         return;
     }
@@ -192,6 +193,8 @@ pub fn ready() -> bool {
             workloads::KERNEL
         } else if project.project_type == super::project::ProjectType::Cargo {
             workloads::RUST_TOOLS
+        } else if debugger::runs_node(project) {
+            workloads::NODE_TOOLS
         } else {
             workloads::C_TOOLS
         });
@@ -224,6 +227,9 @@ pub fn build_finished(good: bool) {
 fn launch(begin: Begin) {
     let s = app();
     let Some(project) = s.current_project.as_ref() else { return };
+    if debugger::runs_node(project) {
+        return launch_node(begin);
+    }
     let programs = debugger::programs(project);
     let selected = s.task_mgr.selected_run().and_then(|task| task.program.clone());
     match (selected.filter(|p| programs.contains(p)), programs.len()) {
@@ -238,12 +244,48 @@ fn launch(begin: Begin) {
     }
 }
 
+/// Debugs what the selected run task starts, with all programs that follow.
+fn launch_node(begin: Begin) {
+    let s = app();
+    let (Some(project), Some(task)) = (s.current_project.as_ref(), s.task_mgr.selected_run()) else {
+        return status(t("Choose what to run first"));
+    };
+    let Some(folder) = super::workspace::relative(&project.root, super::workspace::LINUX) else { return };
+    let words = super::subsystem::node_arguments(task).iter().map(|w| w.as_str().into()).collect();
+    let name = format!("{} ({})", project.name, task.name);
+    let configuration = lsp::object(&[
+        ("type", "anycode-node".into()),
+        ("request", "launch".into()),
+        ("name", name.as_str().into()),
+        ("cwd", folder.into()),
+        ("runtimeExecutable", debugger::NODE.into()),
+        ("runtimeArgs", anyos_std::json::Value::Array(words)),
+    ]);
+    // The program reads the files from the disk.
+    commands::save_all();
+    if !super::extensions::prepare_debugger() {
+        return status(t("The debugger cannot start"));
+    }
+    let run = begin_remote(&name, false);
+    let s = app();
+    super::extensions::debug(run, &name, configuration, begin, &s.debug.breakpoints, &s.debug.watches);
+}
+
 // ── Debuggers of extensions ────────────────────────────────────
 
 /// Whether something in this window can be debugged.
 pub fn possible() -> bool {
     let s = app();
-    s.current_project.as_ref().is_some_and(|p| debugger::supports(p) || !s.extensions.debuggers.is_empty())
+    s.current_project.as_ref().is_some_and(|p| debugger::runs_node(p) || configurable())
+}
+
+/// Whether the user can choose what is debugged. Node.js projects have scripts
+/// for that.
+pub fn configurable() -> bool {
+    let s = app();
+    s.current_project.as_ref().is_some_and(|p| {
+        debugger::supports(p) || !debugger::runs_node(p) && !s.extensions.debuggers.is_empty()
+    })
 }
 
 /// Starts a profile of an extension. Asks if there are several, and if `ask`
@@ -281,7 +323,7 @@ fn run_profile(name: &str, begin: Begin) {
     let s = app();
     s.debug.profile = String::from(name);
     let run = begin_remote(name, matches!(begin, Begin::Plain));
-    super::extensions::debug(run, name, begin, &s.debug.breakpoints, &s.debug.watches);
+    super::extensions::debug(run, name, anyos_std::json::Value::Null, begin, &s.debug.breakpoints, &s.debug.watches);
 }
 
 /// Opens a session whose state the extension host will send.

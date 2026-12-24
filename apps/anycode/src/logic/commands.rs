@@ -3573,7 +3573,7 @@ pub fn update_action_state() {
         .set_enabled(has_build && !process_running);
     s.toolbar
         .btn_run_config
-        .set_enabled(debugging::possible() && !process_running);
+        .set_enabled(debugging::configurable() && !process_running);
     s.toolbar
         .run_config
         .set_enabled(has_project && !process_running);
@@ -3583,7 +3583,7 @@ pub fn update_action_state() {
     s.toolbar.btn_run.set_enabled(has_run && !process_running);
     let supported = debugging::possible();
     s.run_panel.btn_debug.set_visible(supported);
-    s.run_panel.btn_target.set_visible(supported);
+    s.run_panel.btn_target.set_visible(debugging::configurable());
     s.toolbar.btn_debug.set_enabled(!process_running);
     for button in [
         &s.toolbar.btn_debug_continue,

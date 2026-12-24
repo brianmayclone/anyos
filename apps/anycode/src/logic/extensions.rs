@@ -13,13 +13,15 @@ use super::language_server::Kind;
 use super::linux_tool::{self, LinuxTool};
 use super::lsp;
 use super::workspace::LINUX;
-use super::{assist, commands, debugging, installer};
+use super::{assist, commands, debugger, debugging, installer};
 use crate::app;
 use crate::ui::editor_view::{self, Theme};
 use crate::ui::notice;
 use crate::util::path;
 
 const NODE: &str = "/opt/node/bin/node";
+/// Our own debugger also runs with the Node.js of Debian.
+const OTHER_NODE: &str = debugger::NODE;
 const CATALOG: &str = "https://open-vsx.org/extension";
 /// How much output of one extension is kept.
 const LOG: usize = 64 * 1024;
@@ -89,6 +91,8 @@ pub struct Extensions {
     /// Done, but the list of installed ones is still the old one.
     settling: Vec<Task>,
     listed: bool,
+    /// The host also runs without extensions, for our own debugger.
+    debugs: bool,
     percent: u32,
     timer: u32,
     words: String,
@@ -144,8 +148,27 @@ fn any_installed() -> bool {
 /// Program and arguments of the host. The project follows. None when there is
 /// nothing to run.
 pub fn host() -> Option<String> {
-    (available() && any_installed() && prepare())
-        .then(|| format!("{NODE} {0}/host/host.js {0}", home()))
+    let node = if available() {
+        NODE
+    } else if state().debugs && path::exists(&format!("{LINUX}{OTHER_NODE}")) {
+        OTHER_NODE
+    } else {
+        return None;
+    };
+    ((state().debugs || any_installed()) && prepare())
+        .then(|| format!("{node} {0}/host/host.js {0}", home()))
+}
+
+/// Starts the host for our own debugger, if it does not run yet.
+pub fn prepare_debugger() -> bool {
+    let s = app();
+    let Some(project) = s.current_project.as_ref() else { return false };
+    s.extensions.debugs = true;
+    let runs = s.assist.servers.ensure_extensions(&project.root);
+    if runs {
+        assist::hurry();
+    }
+    runs
 }
 
 pub fn options(trusted: bool) -> Value {
@@ -498,6 +521,7 @@ pub fn ended() {
     s.status.clear_items();
     notice::remove(TRUST);
     s.extensions.debuggers.clear();
+    s.extensions.debugs = false;
     super::webviews::ended();
     s.views_panel.set_views(&Value::Null);
     s.activity_bar.offer_views(false);
@@ -530,11 +554,12 @@ pub fn send(messages: Vec<(&'static str, Value)>) {
 }
 
 /// Starts a debugger. Its state comes with the number `run`.
-pub fn debug(run: u32, name: &str, begin: debugging::Begin, breakpoints: &[Breakpoint], watches: &[String]) {
+pub fn debug(run: u32, name: &str, configuration: Value, begin: debugging::Begin, breakpoints: &[Breakpoint], watches: &[String]) {
     let watches = watches.iter().map(|w| w.as_str().into()).collect();
     let params = lsp::object(&[
         ("run", run.into()),
         ("name", name.into()),
+        ("configuration", configuration),
         ("stopAtStart", Value::Bool(begin == debugging::Begin::StopAtMain)),
         ("plain", Value::Bool(begin == debugging::Begin::Plain)),
         ("breakpoints", Remote::breakpoints(LINUX, breakpoints)),
