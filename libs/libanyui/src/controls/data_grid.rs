@@ -1860,8 +1860,13 @@ impl Control for DataGrid {
                 self.base.mark_dirty();
                 return EventResponse::CONSUMED;
             }
+            // Nothing typed, nothing to report. Enter reports in any case.
+            let changed = match (self.editing_row, self.editing_col) {
+                (Some(row), Some(col)) => self.get_cell(row, col) != self.edit_buffer.as_slice(),
+                _ => false,
+            };
             self.commit_edit();
-            return EventResponse::SUBMIT;
+            return if changed { EventResponse::SUBMIT } else { EventResponse::CONSUMED };
         }
 
         // Right-click on a row: select it so context menu targets the right entry
