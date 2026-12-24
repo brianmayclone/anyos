@@ -176,7 +176,7 @@ impl InputBus {
             // Zero the event slot before re-posting so stale data doesn't
             // confuse the parser if the device returns a zero-length write.
             unsafe {
-                core::ptr::write_bytes(phys as *mut u8, 0, EVENT_SIZE);
+                core::ptr::write_bytes(crate::memory::physmap::ptr::<u8>(phys), 0, EVENT_SIZE);
             }
             let writable = [(phys, EVENT_SIZE as u32)];
             match self.eventq.push(&[], &writable) {
@@ -211,7 +211,7 @@ impl InputBus {
 
             if (len as usize) >= EVENT_SIZE {
                 let phys = self.slot_phys(slot);
-                let ev = unsafe { core::ptr::read_volatile(phys as *const VirtioInputEvent) };
+                let ev = unsafe { core::ptr::read_volatile(crate::memory::physmap::ptr::<VirtioInputEvent>(phys)) };
                 self.handle_event(ev);
             }
         }
@@ -788,7 +788,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
         }
     };
     unsafe {
-        core::ptr::write_bytes(event_buf_phys as *mut u8, 0, pages_needed.max(1) * 4096);
+        core::ptr::write_bytes(crate::memory::physmap::ptr::<u8>(event_buf_phys), 0, pages_needed.max(1) * 4096);
     }
 
     // 8. Build the bus.

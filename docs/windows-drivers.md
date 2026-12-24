@@ -320,7 +320,8 @@ failure (event 0xc000138a) on every answer. `NdisMAllocateNetBufferSGList` has
 to list memory from the start of the descriptor, and the driver skips the room
 in front of the frame itself. anyOS had left that room out, so the driver
 skipped it twice and sent from a wrong address. The test driver checks the list
-since then. The connection has not been repeated on that computer yet.
+since then. Since version 0.4.4567 the notebook connects to a protected
+network.
 
 Microsoft publishes KMDF and
 [NetAdapterCx](https://github.com/microsoft/Network-Adapter-Class-Extension)

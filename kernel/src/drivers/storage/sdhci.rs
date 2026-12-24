@@ -461,7 +461,11 @@ fn sdhci_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
                 let ok = transfer_dma(sd.mmio, addr, blocks, true, phys);
                 if ok {
                     unsafe {
-                        core::ptr::copy_nonoverlapping(phys as u64 as *const u8, part.as_mut_ptr(), part.len());
+                        core::ptr::copy_nonoverlapping(
+                            crate::memory::physmap::ptr::<u8>(phys as u64),
+                            part.as_mut_ptr(),
+                            part.len(),
+                        );
                     }
                 }
                 ok
@@ -497,7 +501,11 @@ fn sdhci_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
         let ok = match sd.bounce {
             Some(phys) => {
                 unsafe {
-                    core::ptr::copy_nonoverlapping(part.as_ptr(), phys as u64 as *mut u8, part.len());
+                    core::ptr::copy_nonoverlapping(
+                        part.as_ptr(),
+                        crate::memory::physmap::ptr::<u8>(phys as u64),
+                        part.len(),
+                    );
                 }
                 transfer_dma(sd.mmio, addr, (part.len() / 512) as u16, false, phys)
             }

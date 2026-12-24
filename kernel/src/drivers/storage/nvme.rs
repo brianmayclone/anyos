@@ -7,7 +7,7 @@
 
 use crate::drivers::pci::{pci_config_read32, pci_config_write32, PciDevice};
 use crate::memory::address::{PhysAddr, VirtAddr};
-use crate::memory::{physical, virtual_mem};
+use crate::memory::{physical, physmap::ptr, virtual_mem};
 use alloc::boxed::Box;
 use core::sync::atomic::{fence, AtomicBool, Ordering};
 
@@ -182,7 +182,7 @@ impl NvmeController {
             return false;
         }
         for phys in [self.asq_phys, self.acq_phys, self.iosq_phys, self.iocq_phys] {
-            core::ptr::write_bytes(phys as *mut u8, 0, 4096);
+            core::ptr::write_bytes(ptr::<u8>(phys), 0, 4096);
         }
         (self.admin_sq_tail, self.admin_cq_head, self.admin_phase) = (0, 0, true);
         (self.io_sq_tail, self.io_cq_head, self.io_phase) = (0, 0, true);
@@ -375,8 +375,7 @@ unsafe fn write_cq_doorbell(ctrl: &NvmeController, qid: u16, head: u16) {
 
 unsafe fn admin_submit(ctrl: &mut NvmeController, cmd: &NvmeCommand) -> Option<NvmeCompletion> {
     // Write command to admin SQ
-    let sq_entry = (ctrl.asq_phys + ctrl.admin_sq_tail as u64 * 64) as *mut NvmeCommand;
-    // Use identity-mapped virtual = physical for queue access
+    let sq_entry = ptr::<NvmeCommand>(ctrl.asq_phys + ctrl.admin_sq_tail as u64 * 64);
     fence(Ordering::SeqCst);
     core::ptr::write_volatile(sq_entry, *cmd);
     fence(Ordering::SeqCst);
@@ -386,7 +385,7 @@ unsafe fn admin_submit(ctrl: &mut NvmeController, cmd: &NvmeCommand) -> Option<N
     write_sq_doorbell(ctrl, 0, ctrl.admin_sq_tail);
 
     // Poll CQ for completion
-    let cq_entry_ptr = (ctrl.acq_phys + ctrl.admin_cq_head as u64 * 16) as *const NvmeCompletion;
+    let cq_entry_ptr = ptr::<NvmeCompletion>(ctrl.acq_phys + ctrl.admin_cq_head as u64 * 16);
     for _ in 0..1_000_000 {
         if let Some(cqe) = read_completion(cq_entry_ptr, ctrl.admin_phase) {
             // Advance CQ head
@@ -405,7 +404,7 @@ unsafe fn admin_submit(ctrl: &mut NvmeController, cmd: &NvmeCommand) -> Option<N
 }
 
 unsafe fn io_submit_nowait(ctrl: &mut NvmeController, cmd: &NvmeCommand) {
-    let sq_entry = (ctrl.iosq_phys + ctrl.io_sq_tail as u64 * 64) as *mut NvmeCommand;
+    let sq_entry = ptr::<NvmeCommand>(ctrl.iosq_phys + ctrl.io_sq_tail as u64 * 64);
     fence(Ordering::SeqCst);
     core::ptr::write_volatile(sq_entry, *cmd);
     fence(Ordering::SeqCst);
@@ -426,7 +425,7 @@ unsafe fn read_completion(slot: *const NvmeCompletion, phase: bool) -> Option<Nv
 }
 
 unsafe fn io_poll_completion(ctrl: &mut NvmeController) -> Option<NvmeCompletion> {
-    let cq_entry_ptr = (ctrl.iocq_phys + ctrl.io_cq_head as u64 * 16) as *const NvmeCompletion;
+    let cq_entry_ptr = ptr::<NvmeCompletion>(ctrl.iocq_phys + ctrl.io_cq_head as u64 * 16);
     let cqe = read_completion(cq_entry_ptr, ctrl.io_phase)?;
 
     ctrl.io_cq_head = (ctrl.io_cq_head + 1) % IO_QUEUE_SIZE;
@@ -1092,7 +1091,7 @@ pub(super) fn attach(mmio_phys: u64) {
         timeout
     );
 
-    // Allocate queues (identity-mapped, low memory)
+    // Allocate queues
     // Admin SQ: ADMIN_QUEUE_SIZE * 64 bytes (1 page)
     let asq_phys = match physical::alloc_frame() {
         Some(p) => p.as_u64(),
@@ -1110,15 +1109,10 @@ pub(super) fn attach(mmio_phys: u64) {
         }
     };
 
-    // Identity-map queue pages
-    for &phys in &[asq_phys, acq_phys] {
-        virtual_mem::map_page(VirtAddr::new(phys), PhysAddr::new(phys), 0x03);
-    }
-
     // Zero queues
     unsafe {
-        core::ptr::write_bytes(asq_phys as *mut u8, 0, 4096);
-        core::ptr::write_bytes(acq_phys as *mut u8, 0, 4096);
+        core::ptr::write_bytes(ptr::<u8>(asq_phys), 0, 4096);
+        core::ptr::write_bytes(ptr::<u8>(acq_phys), 0, 4096);
     }
 
     // Allocate I/O queues
@@ -1136,15 +1130,12 @@ pub(super) fn attach(mmio_phys: u64) {
             return;
         }
     };
-    for &phys in &[iosq_phys, iocq_phys] {
-        virtual_mem::map_page(VirtAddr::new(phys), PhysAddr::new(phys), 0x03);
-    }
     unsafe {
-        core::ptr::write_bytes(iosq_phys as *mut u8, 0, 4096);
-        core::ptr::write_bytes(iocq_phys as *mut u8, 0, 4096);
+        core::ptr::write_bytes(ptr::<u8>(iosq_phys), 0, 4096);
+        core::ptr::write_bytes(ptr::<u8>(iocq_phys), 0, 4096);
     }
 
-    // Allocate bounce buffer (identity-mapped)
+    // Allocate bounce buffer
     let bounce_phys = match physical::alloc_contiguous(BOUNCE_PAGES) {
         Some(p) => p.as_u64(),
         None => {
@@ -1152,10 +1143,6 @@ pub(super) fn attach(mmio_phys: u64) {
             return;
         }
     };
-    for i in 0..BOUNCE_PAGES {
-        let p = bounce_phys + (i as u64) * 4096;
-        virtual_mem::map_page(VirtAddr::new(p), PhysAddr::new(p), 0x03);
-    }
 
     let prp_list_phys = match physical::alloc_frame() {
         Some(p) => p.as_u64(),
@@ -1164,13 +1151,8 @@ pub(super) fn attach(mmio_phys: u64) {
             return;
         }
     };
-    virtual_mem::map_page(
-        VirtAddr::new(prp_list_phys),
-        PhysAddr::new(prp_list_phys),
-        0x03,
-    );
     unsafe {
-        core::ptr::write_bytes(prp_list_phys as *mut u8, 0, 4096);
+        core::ptr::write_bytes(ptr::<u8>(prp_list_phys), 0, 4096);
     }
 
     let mut io_prp_list_phys = [0u64; NVME_IO_QUEUE_DEPTH];
@@ -1181,12 +1163,11 @@ pub(super) fn attach(mmio_phys: u64) {
             Some(p) => p.as_u64(),
             None => break,
         };
-        virtual_mem::map_page(VirtAddr::new(phys), PhysAddr::new(phys), 0x03);
         unsafe {
-            core::ptr::write_bytes(phys as *mut u8, 0, 4096);
+            core::ptr::write_bytes(ptr::<u8>(phys), 0, 4096);
         }
         io_prp_list_phys[slot] = phys;
-        io_prp_list_virt[slot] = phys;
+        io_prp_list_virt[slot] = ptr::<u8>(phys) as u64;
         io_depth += 1;
     }
     if io_depth < 2 {
@@ -1208,9 +1189,9 @@ pub(super) fn attach(mmio_phys: u64) {
         iosq_phys,
         iocq_phys,
         bounce_phys,
-        bounce_virt: bounce_phys, // identity-mapped
+        bounce_virt: ptr::<u8>(bounce_phys) as u64,
         prp_list_phys,
-        prp_list_virt: prp_list_phys,
+        prp_list_virt: ptr::<u8>(prp_list_phys) as u64,
         io_prp_list_phys,
         io_prp_list_virt,
         io_depth,
@@ -1244,13 +1225,8 @@ pub(super) fn attach(mmio_phys: u64) {
             return;
         }
     };
-    virtual_mem::map_page(
-        VirtAddr::new(identify_phys),
-        PhysAddr::new(identify_phys),
-        0x03,
-    );
     unsafe {
-        core::ptr::write_bytes(identify_phys as *mut u8, 0, 4096);
+        core::ptr::write_bytes(ptr::<u8>(identify_phys), 0, 4096);
     }
 
     let mut cmd = NvmeCommand::zeroed();
@@ -1267,7 +1243,7 @@ pub(super) fn attach(mmio_phys: u64) {
 
     // Read controller model name (bytes 24-63)
     let model = unsafe {
-        let ptr = (identify_phys + 24) as *const u8;
+        let ptr = ptr::<u8>(identify_phys + 24);
         let slice = core::slice::from_raw_parts(ptr, 40);
         let mut end = 40;
         while end > 0 && (slice[end - 1] == 0 || slice[end - 1] == b' ') {
@@ -1277,9 +1253,9 @@ pub(super) fn attach(mmio_phys: u64) {
         core::str::from_utf8(&slice[..end]).unwrap_or("NVMe")
     };
     crate::serial_verbose_println!("  NVMe: Controller: {}", model);
-    let mdts = unsafe { core::ptr::read_volatile((identify_phys + 77) as *const u8) };
+    let mdts = unsafe { core::ptr::read_volatile(ptr::<u8>(identify_phys + 77)) };
     ctrl.volatile_cache =
-        unsafe { core::ptr::read_volatile((identify_phys + 525) as *const u8) } & 1 != 0;
+        unsafe { core::ptr::read_volatile(ptr::<u8>(identify_phys + 525)) } & 1 != 0;
     let mpsmin = ((cap >> 48) & 0xf) as u8;
     ctrl.max_transfer_sectors = max_transfer_sectors(mdts, mpsmin);
     crate::serial_verbose_println!(
@@ -1291,7 +1267,7 @@ pub(super) fn attach(mmio_phys: u64) {
 
     // Identify Namespace 1 (CNS=0, NSID=1)
     unsafe {
-        core::ptr::write_bytes(identify_phys as *mut u8, 0, 4096);
+        core::ptr::write_bytes(ptr::<u8>(identify_phys), 0, 4096);
     }
     let mut cmd = NvmeCommand::zeroed();
     cmd.opcode = ADMIN_IDENTIFY;
@@ -1307,11 +1283,11 @@ pub(super) fn attach(mmio_phys: u64) {
     }
 
     // Read namespace size (NSZE, bytes 0-7) and LBA format
-    let nsze = unsafe { core::ptr::read_volatile(identify_phys as *const u64) };
-    let flbas = unsafe { *((identify_phys + 26) as *const u8) }; // Formatted LBA Size
+    let nsze = unsafe { core::ptr::read_volatile(ptr::<u64>(identify_phys)) };
+    let flbas = unsafe { *ptr::<u8>(identify_phys + 26) }; // Formatted LBA Size
     let lba_format_idx = (flbas & 0x0F) as usize;
     // LBA format array starts at byte 128, each entry is 4 bytes
-    let lbaf = unsafe { *((identify_phys + 128 + lba_format_idx as u64 * 4) as *const u32) };
+    let lbaf = unsafe { *ptr::<u32>(identify_phys + 128 + lba_format_idx as u64 * 4) };
     let lba_ds = (lbaf >> 16) & 0xFF; // LBA Data Size (power of 2)
     // Every block and partition API currently addresses 512-byte sectors.
     // Never use a 4Kn namespace with 512-byte offsets or metadata buffers.

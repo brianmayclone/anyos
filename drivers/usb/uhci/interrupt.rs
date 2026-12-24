@@ -43,11 +43,11 @@ pub(super) struct Slots {
 impl Slots {
     /// Takes a page below 4 GiB for the life of the controller.
     pub(super) unsafe fn new(base: u64) -> Self {
-        core::ptr::write_bytes(base as *mut u8, 0, 4096);
+        core::ptr::write_bytes(crate::memory::physmap::ptr::<u8>(base), 0, 4096);
         let new = Self { base, slots: [Slot::Free; SLOTS] };
         for i in 0..SLOTS {
             let next = if i + 1 == SLOTS { LP_TERMINATE } else { new.at(i + 1) as u32 | LP_QH };
-            (*(new.at(i) as *mut UhciQh)).head_link = next;
+            (*crate::memory::physmap::ptr::<UhciQh>(new.at(i))).head_link = next;
             write_volatile(new.element(i), LP_TERMINATE);
         }
         new
@@ -60,12 +60,12 @@ impl Slots {
         self.base + i as u64 * STRIDE
     }
     fn element(&self, i: usize) -> *mut u32 {
-        unsafe { addr_of_mut!((*(self.at(i) as *mut UhciQh)).element_link) }
+        unsafe { addr_of_mut!((*crate::memory::physmap::ptr::<UhciQh>(self.at(i))).element_link) }
     }
 
     fn queue(&mut self, i: usize, endpoint: Endpoint, toggle: u8, now: u32) {
         let at = self.at(i) + TD;
-        let td = at as *mut UhciTd;
+        let td = crate::memory::physmap::ptr::<UhciTd>(at);
         let speed = if endpoint.low_speed { TD_LOW_SPEED } else { 0 };
         unsafe {
             (*td).link_ptr = LP_TERMINATE;
@@ -130,7 +130,7 @@ impl Slots {
         if let Slot::Queued { polled, .. } = &mut self.slots[i] {
             *polled = now;
         }
-        let td = (self.at(i) + TD) as *const UhciTd;
+        let td = crate::memory::physmap::ptr::<UhciTd>(self.at(i) + TD);
         let status = unsafe { read_volatile(addr_of!((*td).ctrl_status)) };
         if status & TD_ACTIVE != 0 {
             return Ok(0);
@@ -146,7 +146,7 @@ impl Slots {
         fence(Ordering::Acquire);
         let received = ((status + 1) & 0x7ff) as usize;
         let count = received.min(length as usize).min(out.len());
-        unsafe { copy_nonoverlapping((self.at(i) + BUFFER) as *const u8, out.as_mut_ptr(), count) };
+        unsafe { copy_nonoverlapping(crate::memory::physmap::ptr::<u8>(self.at(i) + BUFFER), out.as_mut_ptr(), count) };
         *toggle = (*toggle & 1) ^ 1;
         self.queue(i, wanted, *toggle, now);
         Ok(count)

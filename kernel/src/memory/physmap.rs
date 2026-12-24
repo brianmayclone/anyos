@@ -227,6 +227,14 @@ pub fn phys_to_virt_or_identity(phys: PhysAddr) -> *mut u8 {
     p as *mut u8
 }
 
+/// Pointer to memory of the kernel that a device knows by `phys`. Valid in
+/// every process: Linux and Windows programs have no identity map, so there
+/// `phys as *mut T` ends the program while it holds the lock of the device.
+#[inline]
+pub fn ptr<T>(phys: u64) -> *mut T {
+    phys_to_virt_or_identity(PhysAddr::new(phys)) as *mut T
+}
+
 /// Stage one owns these identity-mapped frames until late_init. The
 /// boot bitmap keeps them out of the buddy lists. Allocate one page per
 /// table actually used and finish zeroing it before installing its entry.

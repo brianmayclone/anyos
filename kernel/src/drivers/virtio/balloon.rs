@@ -50,7 +50,7 @@ pub fn inflate(count: usize) -> usize {
     };
 
     let batch = count.min(MAX_BATCH);
-    let pfn_buf = dev.pfn_buf_phys as *mut u32;
+    let pfn_buf = crate::memory::physmap::ptr::<u32>(dev.pfn_buf_phys);
     let mut inflated = 0;
 
     for i in 0..batch {
@@ -128,7 +128,7 @@ pub fn probe(pci: &PciDevice) -> Option<alloc::boxed::Box<dyn crate::drivers::ha
     // 6. Allocate PFN buffer (1 page = room for 1024 PFNs = 4 MiB per batch).
     let pfn_buf_phys = physical::alloc_contiguous(1)?.as_u64();
     unsafe {
-        core::ptr::write_bytes(pfn_buf_phys as *mut u8, 0, 4096);
+        core::ptr::write_bytes(crate::memory::physmap::ptr::<u8>(pfn_buf_phys), 0, 4096);
     }
 
     // 7. Store globally.

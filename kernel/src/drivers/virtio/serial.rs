@@ -168,7 +168,7 @@ impl SerialBus {
         if self.control_tx.is_none() {
             return;
         }
-        let buf = self.ctrl_tx_phys as *mut u8;
+        let buf = crate::memory::physmap::ptr::<u8>(self.ctrl_tx_phys);
         unsafe {
             // u32 id (LE) + u16 event (LE) + u16 value (LE)
             core::ptr::write_volatile(buf as *mut u32, port_id);
@@ -223,7 +223,7 @@ impl SerialBus {
             let bytes = (len as usize).min(BUF_SIZE);
             let mut hdr = [0u8; BUF_SIZE];
             unsafe {
-                core::ptr::copy_nonoverlapping(phys as *const u8, hdr.as_mut_ptr(), bytes);
+                core::ptr::copy_nonoverlapping(crate::memory::physmap::ptr::<u8>(phys), hdr.as_mut_ptr(), bytes);
             }
 
             // Re-post immediately so the device always has buffers available.
@@ -359,7 +359,7 @@ impl SerialBus {
             if bytes > 0 {
                 unsafe {
                     core::ptr::copy_nonoverlapping(
-                        p.rx_buf_phys as *const u8,
+                        crate::memory::physmap::ptr::<u8>(p.rx_buf_phys),
                         p.rx_pending.as_mut_ptr(),
                         bytes,
                     );
@@ -409,7 +409,7 @@ impl SerialBus {
             };
             phys = p.tx_buf_phys;
             unsafe {
-                core::ptr::copy_nonoverlapping(buf.as_ptr(), phys as *mut u8, send_len);
+                core::ptr::copy_nonoverlapping(buf.as_ptr(), crate::memory::physmap::ptr::<u8>(phys), send_len);
             }
             let readable = [(phys, send_len as u32)];
             let qidx = tx_queue_idx(port_id);
@@ -634,8 +634,8 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
             }
         };
         unsafe {
-            core::ptr::write_bytes(rx_phys as *mut u8, 0, BUF_SIZE);
-            core::ptr::write_bytes(tx_phys as *mut u8, 0, BUF_SIZE);
+            core::ptr::write_bytes(crate::memory::physmap::ptr::<u8>(rx_phys), 0, BUF_SIZE);
+            core::ptr::write_bytes(crate::memory::physmap::ptr::<u8>(tx_phys), 0, BUF_SIZE);
         }
         ports[port_id as usize] = Some(Port {
             rx_queue: rxq,
@@ -679,7 +679,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn Driver>> {
                         Some(p) => {
                             let phys = p.as_u64();
                             unsafe {
-                                core::ptr::write_bytes(phys as *mut u8, 0, BUF_SIZE);
+                                core::ptr::write_bytes(crate::memory::physmap::ptr::<u8>(phys), 0, BUF_SIZE);
                             }
                             ctrl_rx_phys[slot] = phys;
                         }

@@ -36,13 +36,13 @@ impl Pipes {
     /// `next` is what follows them.
     pub(super) unsafe fn initialize(&self, next: u32) {
         self.stop();
-        (*(self.qh as *mut UhciQh)).head_link = (self.qh + COMMAND_QH) as u32 | LP_QH;
-        (*((self.qh + COMMAND_QH) as *mut UhciQh)).head_link = (self.qh + EVENT_QH) as u32 | LP_QH;
-        (*((self.qh + EVENT_QH) as *mut UhciQh)).head_link = next;
+        (*crate::memory::physmap::ptr::<UhciQh>(self.qh)).head_link = (self.qh + COMMAND_QH) as u32 | LP_QH;
+        (*crate::memory::physmap::ptr::<UhciQh>(self.qh + COMMAND_QH)).head_link = (self.qh + EVENT_QH) as u32 | LP_QH;
+        (*crate::memory::physmap::ptr::<UhciQh>(self.qh + EVENT_QH)).head_link = next;
     }
 
     fn link(&self, offset: u64) -> *mut u32 {
-        unsafe { addr_of_mut!((*((self.qh + offset) as *mut UhciQh)).element_link) }
+        unsafe { addr_of_mut!((*crate::memory::physmap::ptr::<UhciQh>(self.qh + offset)).element_link) }
     }
 
     pub(crate) fn stop(&self) {
@@ -58,14 +58,14 @@ impl Pipes {
         let td_base = self.data + COMMAND_TD;
         self.count = bytes.len().div_ceil(mps as usize) + 2;
         unsafe {
-            write_volatile((self.data + SETUP) as *mut SetupPacket, setup);
+            write_volatile(crate::memory::physmap::ptr::<SetupPacket>(self.data + SETUP), setup);
             copy_nonoverlapping(
                 bytes.as_ptr(),
-                (self.data + PAYLOAD) as *mut u8,
+                crate::memory::physmap::ptr::<u8>(self.data + PAYLOAD),
                 bytes.len(),
             );
             for i in 0..self.count {
-                let td = (td_base as *mut UhciTd).add(i);
+                let td = crate::memory::physmap::ptr::<UhciTd>(td_base).add(i);
                 let last = i + 1 == self.count;
                 let (pid, toggle, len, buffer) = if i == 0 {
                     (PID_SETUP, 0, 8, self.data + SETUP)
@@ -107,7 +107,7 @@ impl Pipes {
     }
 
     pub(crate) fn command_done(&self) -> Result<bool, &'static str> {
-        let base = (self.data + COMMAND_TD) as *const UhciTd;
+        let base = crate::memory::physmap::ptr::<UhciTd>(self.data + COMMAND_TD);
         for i in 0..self.count {
             let td = unsafe { base.add(i) };
             let Some(transferred) = Self::completion(td)? else {
@@ -124,7 +124,7 @@ impl Pipes {
 
     pub(crate) fn listen(&self, addr: u8, ep: u8, toggle: u8, len: u16) {
         assert!((1..=64).contains(&len));
-        let td = (self.qh + EVENT_TD) as *mut UhciTd;
+        let td = crate::memory::physmap::ptr::<UhciTd>(self.qh + EVENT_TD);
         unsafe {
             (*td).link_ptr = LP_TERMINATE;
             (*td).token = make_token(PID_IN, addr, ep, toggle, len);
@@ -136,7 +136,7 @@ impl Pipes {
     }
 
     pub(crate) fn event(&self, dst: &mut [u8]) -> Result<Option<usize>, &'static str> {
-        let td = (self.qh + EVENT_TD) as *const UhciTd;
+        let td = crate::memory::physmap::ptr::<UhciTd>(self.qh + EVENT_TD);
         let Some(len) = Self::completion(td)? else {
             return Ok(None);
         };
@@ -147,7 +147,7 @@ impl Pipes {
             return Err("oversized interrupt IN");
         }
         unsafe {
-            copy_nonoverlapping((self.qh + EVENT_BUFFER) as *const u8, dst.as_mut_ptr(), len);
+            copy_nonoverlapping(crate::memory::physmap::ptr::<u8>(self.qh + EVENT_BUFFER), dst.as_mut_ptr(), len);
         }
         Ok(Some(len))
     }

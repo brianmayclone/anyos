@@ -2,7 +2,7 @@
 //!
 //! I/O port based controller. Uses BAR4 for register access.
 //! Frame list (1024 entries) provides 1ms scheduling granularity.
-//! QH/TD structures in identity-mapped DMA memory.
+//! QH/TD structures in DMA memory, reached through the physical map.
 
 mod hci;
 mod interrupt;
@@ -164,7 +164,7 @@ fn control_transfer(
     // Copy setup packet to data buffer (first 8 bytes)
     let setup_buf_phys = data_buf;
     unsafe {
-        let ptr = setup_buf_phys as *mut [u8; 8];
+        let ptr = crate::memory::physmap::ptr::<[u8; 8]>(setup_buf_phys);
         core::ptr::write_volatile(ptr, setup_bytes);
     }
 
@@ -183,7 +183,7 @@ fn control_transfer(
     let setup_td = td_base;
     let next_td_phys = td_base + 32;
     unsafe {
-        let td = setup_td as *mut UhciTd;
+        let td = crate::memory::physmap::ptr::<UhciTd>(setup_td);
         (*td).link_ptr = next_td_phys as u32 | LP_DEPTH;
         (*td).ctrl_status = active | (3 << 27); // Active, 3 error retries
         (*td).token = make_token(PID_SETUP, dev_addr, 0, 0, 8);
@@ -207,7 +207,7 @@ fn control_transfer(
         };
 
         unsafe {
-            let td = this_td as *mut UhciTd;
+            let td = crate::memory::physmap::ptr::<UhciTd>(this_td);
             (*td).link_ptr = next as u32 | LP_DEPTH;
             (*td).ctrl_status = active | (3 << 27);
             if data_in {
@@ -229,7 +229,7 @@ fn control_transfer(
     let status_pid = if data_in { PID_OUT } else { PID_IN };
     let status_td = td_base + (td_count as u64) * 32;
     unsafe {
-        let td = status_td as *mut UhciTd;
+        let td = crate::memory::physmap::ptr::<UhciTd>(status_td);
         (*td).link_ptr = LP_TERMINATE;
         (*td).ctrl_status = active | TD_IOC | (3 << 27);
         (*td).token = make_token(status_pid, dev_addr, 0, 1, 0); // zero-length status
@@ -239,7 +239,7 @@ fn control_transfer(
 
     // Point QH to first TD
     unsafe {
-        let qh = ctrl.qh_phys as *mut UhciQh;
+        let qh = crate::memory::physmap::ptr::<UhciQh>(ctrl.qh_phys);
         (*qh).element_link = setup_td as u32;
     }
 
@@ -249,7 +249,7 @@ fn control_transfer(
 
     loop {
         let status_ctrl = unsafe {
-            let td = status_td as *mut UhciTd;
+            let td = crate::memory::physmap::ptr::<UhciTd>(status_td);
             core::ptr::read_volatile(&(*td).ctrl_status)
         };
 
@@ -264,7 +264,7 @@ fn control_transfer(
         if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > timeout {
             // Deactivate
             unsafe {
-                let qh = ctrl.qh_phys as *mut UhciQh;
+                let qh = crate::memory::physmap::ptr::<UhciQh>(ctrl.qh_phys);
                 (*qh).element_link = LP_TERMINATE;
             }
             return Err("USB transfer timeout");
@@ -275,7 +275,7 @@ fn control_transfer(
 
     // Deactivate QH
     unsafe {
-        let qh = ctrl.qh_phys as *mut UhciQh;
+        let qh = crate::memory::physmap::ptr::<UhciQh>(ctrl.qh_phys);
         (*qh).element_link = LP_TERMINATE;
     }
 
@@ -284,7 +284,7 @@ fn control_transfer(
     for i in 1..td_count.saturating_sub(1) {
         let td_phys = td_base + (i as u64) * 32;
         let ctrl_status = unsafe {
-            let td = td_phys as *mut UhciTd;
+            let td = crate::memory::physmap::ptr::<UhciTd>(td_phys);
             core::ptr::read_volatile(&(*td).ctrl_status)
         };
         let actual = ((ctrl_status + 1) & 0x7FF) as usize;
@@ -299,7 +299,7 @@ fn read_transfer_data(ctrl: &UhciController, buf: &mut [u8], len: usize) {
     let data_phys = ctrl.data_buf_phys + 64;
     let to_copy = len.min(buf.len());
     unsafe {
-        let src = data_phys as *const u8;
+        let src = crate::memory::physmap::ptr::<u8>(data_phys);
         core::ptr::copy_nonoverlapping(src, buf.as_mut_ptr(), to_copy);
     }
 }
@@ -365,7 +365,7 @@ fn bulk_transfer_inner(
         } // interrupt on last TD
 
         unsafe {
-            let td = this_td as *mut UhciTd;
+            let td = crate::memory::physmap::ptr::<UhciTd>(this_td);
             (*td).link_ptr = next_link;
             (*td).ctrl_status = status;
             (*td).token = make_token(pid, dev_addr, ep_num, *toggle, chunk as u16);
@@ -376,7 +376,7 @@ fn bulk_transfer_inner(
 
     // Point QH to first TD
     unsafe {
-        let qh = ctrl.qh_phys as *mut UhciQh;
+        let qh = crate::memory::physmap::ptr::<UhciQh>(ctrl.qh_phys);
         (*qh).element_link = td_base as u32;
     }
 
@@ -387,7 +387,7 @@ fn bulk_transfer_inner(
 
     loop {
         let status = unsafe {
-            let td = last_td as *mut UhciTd;
+            let td = crate::memory::physmap::ptr::<UhciTd>(last_td);
             core::ptr::read_volatile(&(*td).ctrl_status)
         };
 
@@ -395,7 +395,7 @@ fn bulk_transfer_inner(
             if status & TD_ERR_MASK != 0 {
                 // Deactivate QH
                 unsafe {
-                    let qh = ctrl.qh_phys as *mut UhciQh;
+                    let qh = crate::memory::physmap::ptr::<UhciQh>(ctrl.qh_phys);
                     (*qh).element_link = LP_TERMINATE;
                 }
                 return Err("USB bulk transfer error");
@@ -406,7 +406,7 @@ fn bulk_transfer_inner(
         // Check for short packet on earlier TDs (IN only) — host may have stopped early
         if is_in {
             let qh_elem = unsafe {
-                let qh = ctrl.qh_phys as *mut UhciQh;
+                let qh = crate::memory::physmap::ptr::<UhciQh>(ctrl.qh_phys);
                 core::ptr::read_volatile(&(*qh).element_link)
             };
             if qh_elem & LP_TERMINATE != 0 {
@@ -416,7 +416,7 @@ fn bulk_transfer_inner(
 
         if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > timeout {
             unsafe {
-                let qh = ctrl.qh_phys as *mut UhciQh;
+                let qh = crate::memory::physmap::ptr::<UhciQh>(ctrl.qh_phys);
                 (*qh).element_link = LP_TERMINATE;
             }
             return Err("USB bulk transfer timeout");
@@ -427,7 +427,7 @@ fn bulk_transfer_inner(
 
     // Deactivate QH
     unsafe {
-        let qh = ctrl.qh_phys as *mut UhciQh;
+        let qh = crate::memory::physmap::ptr::<UhciQh>(ctrl.qh_phys);
         (*qh).element_link = LP_TERMINATE;
     }
 
@@ -436,7 +436,7 @@ fn bulk_transfer_inner(
     for i in 0..num_tds {
         let td_phys = td_base + (i as u64) * 32;
         let ctrl_status = unsafe {
-            let td = td_phys as *mut UhciTd;
+            let td = crate::memory::physmap::ptr::<UhciTd>(td_phys);
             core::ptr::read_volatile(&(*td).ctrl_status)
         };
         if ctrl_status & TD_ACTIVE != 0 {
@@ -837,14 +837,14 @@ pub fn init_controller(pci: &PciDevice) {
 
     // Initialize QH
     unsafe {
-        let qh = qh_phys as *mut UhciQh;
+        let qh = crate::memory::physmap::ptr::<UhciQh>(qh_phys);
         (*qh).element_link = LP_TERMINATE;
         Pipes::new(qh_phys, data_buf_phys).initialize(interrupt.link());
     }
 
     // Initialize frame list: all entries point to QH
     unsafe {
-        let fl = frame_list_phys as *mut u32;
+        let fl = crate::memory::physmap::ptr::<u32>(frame_list_phys);
         for i in 0..1024 {
             *fl.add(i) = (qh_phys as u32) | LP_QH;
         }
@@ -852,7 +852,7 @@ pub fn init_controller(pci: &PciDevice) {
 
     // Zero data buffer
     unsafe {
-        let ptr = data_buf_phys as *mut u8;
+        let ptr = crate::memory::physmap::ptr::<u8>(data_buf_phys);
         core::ptr::write_bytes(ptr, 0, 4096);
     }
 

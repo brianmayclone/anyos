@@ -63,7 +63,7 @@ const BOUNCE_PAGES: usize = BOUNCE_SIZE / 4096; // 16 pages = 64 KiB
 // ── Message Frame Structures ──────────────────────────
 
 /// SCSI I/O Request message frame (48 bytes) + 1 SGE (8 bytes) = 56 bytes.
-/// Laid out in a single identity-mapped DMA page.
+/// Laid out in a single DMA page.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct ScsiIoRequest {
@@ -127,13 +127,13 @@ struct IocInitReply {
 
 struct LsiController {
     io_base: u16,
-    /// Physical address of the request frame page (identity-mapped)
+    /// Physical address of the request frame page
     req_frame_phys: u64,
-    /// Physical address of the reply buffer (identity-mapped)
+    /// Physical address of the reply buffer
     reply_buf_phys: u64,
-    /// Physical address of the sense buffer (identity-mapped)
+    /// Physical address of the sense buffer
     sense_buf_phys: u64,
-    /// Bounce buffer physical/virtual address (identity-mapped)
+    /// Bounce buffer physical/virtual address
     bounce_phys: u64,
     /// Message context counter
     next_context: u32,
@@ -261,7 +261,7 @@ pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
         let copy_len = end - offset;
         unsafe {
             core::ptr::copy_nonoverlapping(
-                ctrl.bounce_phys as *const u8,
+                crate::memory::physmap::ptr::<u8>(ctrl.bounce_phys),
                 buf[offset..].as_mut_ptr(),
                 copy_len,
             );
@@ -296,7 +296,7 @@ pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
         unsafe {
             core::ptr::copy_nonoverlapping(
                 buf[offset..].as_ptr(),
-                ctrl.bounce_phys as *mut u8,
+                crate::memory::physmap::ptr::<u8>(ctrl.bounce_phys),
                 copy_len,
             );
         }
@@ -318,7 +318,7 @@ unsafe fn scsi_read_write(ctrl: &mut LsiController, lba: u32, count: u16, is_rea
     let byte_count = count as u32 * 512;
 
     // Build SCSI I/O Request at the request frame page
-    let req = ctrl.req_frame_phys as *mut ScsiIoRequest;
+    let req = crate::memory::physmap::ptr::<ScsiIoRequest>(ctrl.req_frame_phys);
     core::ptr::write_bytes(req as *mut u8, 0, core::mem::size_of::<ScsiIoRequest>());
 
     let ctx = ctrl.next_context;
@@ -438,7 +438,7 @@ pub fn init_and_register(pci: &PciDevice) {
         outl(io_base + REG_HOST_INT_STATUS, 0);
     }
 
-    // Step 3: Allocate DMA pages (identity-mapped)
+    // Step 3: Allocate DMA pages
     let req_phys = match physical::alloc_frame() {
         Some(p) => p.as_u64(),
         None => {
@@ -465,7 +465,7 @@ pub fn init_and_register(pci: &PciDevice) {
     for &phys in &[req_phys, reply_phys, sense_phys] {
         virtual_mem::map_page(VirtAddr::new(phys), PhysAddr::new(phys), 0x03);
         unsafe {
-            core::ptr::write_bytes(phys as *mut u8, 0, 4096);
+            core::ptr::write_bytes(crate::memory::physmap::ptr::<u8>(phys), 0, 4096);
         }
     }
 
@@ -568,7 +568,7 @@ pub fn init_and_register(pci: &PciDevice) {
 
 /// Send TEST UNIT READY to check if a target exists.
 unsafe fn scsi_test_unit_ready(ctrl: &mut LsiController, target_id: u8) -> bool {
-    let req = ctrl.req_frame_phys as *mut ScsiIoRequest;
+    let req = crate::memory::physmap::ptr::<ScsiIoRequest>(ctrl.req_frame_phys);
     core::ptr::write_bytes(req as *mut u8, 0, core::mem::size_of::<ScsiIoRequest>());
 
     let ctx = ctrl.next_context;

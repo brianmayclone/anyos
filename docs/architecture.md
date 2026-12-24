@@ -872,6 +872,9 @@ Speakers on SoundWire or behind smart amplifiers are not supported.
 | Audio buffers (32 x 4 KiB) | 128 KiB | 32 physical frames |
 
 All DMA structures are in identity-mapped memory (physical < 128 MiB).
+Drivers reach them through `memory::physmap::ptr`, never through the physical
+address itself: Linux and Windows programs have no identity map, and a system
+call in one of them runs the driver in its address space.
 
 **QEMU:** `-device AC97,audiodev=audio0 -audiodev coreaudio,id=audio0` (macOS)
 

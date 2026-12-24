@@ -58,7 +58,7 @@ pub fn fill_random(buf: &mut [u8]) -> usize {
             let copy_len = (bytes_written as usize).min(request_len).min(buf.len());
             unsafe {
                 core::ptr::copy_nonoverlapping(
-                    dev.buf_phys as *const u8,
+                    crate::memory::physmap::ptr::<u8>(dev.buf_phys),
                     buf.as_mut_ptr(),
                     copy_len,
                 );
@@ -106,7 +106,7 @@ pub fn probe(pci: &PciDevice) -> Option<alloc::boxed::Box<dyn crate::drivers::ha
     // 6. Allocate DMA buffer.
     let buf_phys = physical::alloc_contiguous(1)?.as_u64();
     unsafe {
-        core::ptr::write_bytes(buf_phys as *mut u8, 0, BUF_SIZE);
+        core::ptr::write_bytes(crate::memory::physmap::ptr::<u8>(buf_phys), 0, BUF_SIZE);
     }
 
     // 7. Store globally.

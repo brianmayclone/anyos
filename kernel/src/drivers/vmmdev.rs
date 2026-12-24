@@ -145,7 +145,7 @@ static mut IO_PORT: u16 = 0;
 /// Must be < 4 GiB for VMMDev compatibility.
 static mut REQ_PAGE_PHYS: u64 = 0;
 
-/// Virtual address of the DMA request page (identity-mapped = phys).
+/// Virtual address of the DMA request page (through the physical map).
 static mut REQ_PAGE_VIRT: u64 = 0;
 
 // ── Public API ──────────────────────────────────────
@@ -280,12 +280,12 @@ pub fn init_and_register(pci: &PciDevice) {
     unsafe {
         IO_PORT = io_base;
         REQ_PAGE_PHYS = req_phys;
-        REQ_PAGE_VIRT = req_phys; // identity-mapped
+        REQ_PAGE_VIRT = crate::memory::physmap::ptr::<u8>(req_phys) as u64;
     }
 
     // Zero the request page
     unsafe {
-        core::ptr::write_bytes(req_phys as *mut u8, 0, 4096);
+        core::ptr::write_bytes(crate::memory::physmap::ptr::<u8>(req_phys), 0, 4096);
     }
 
     // Step 1: Report guest info
