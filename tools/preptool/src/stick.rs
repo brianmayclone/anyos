@@ -232,12 +232,18 @@ mod tests {
         let source = image(CHUNK * 5 + 2048);
         let mut open = system::open(&drive).unwrap();
         write(&mut Cursor::new(&source), &mut open.file, source.len() as u64, system::settle, &Stop::default(), &mut |_, _| {}).unwrap();
-        // Look again through a new access.
-        open.finish();
+        // Look again through a new access. macOS ejects at the end, and a
+        // virtual drive is gone then.
+        if cfg!(target_os = "macos") {
+            drop(open);
+        } else {
+            open.finish();
+        }
         let mut open = system::open(&drive).unwrap();
         let mut b = Buffer::new();
         open.file.seek(SeekFrom::Start(0)).unwrap();
         open.file.read_exact(b.get()).unwrap();
         assert!(b.get()[..] == source[..CHUNK]);
+        open.finish();
     }
 }
