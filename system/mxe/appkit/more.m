@@ -46,3 +46,31 @@ NSInteger NSBitsPerPixelFromDepth(int d) { return 24; } NSInteger NSBitsPerSampl
 @implementation NSDraggingItem - (id)initWithPasteboardWriter:(id)w { if ((self = [super init])) self.item = w; return self; } - (void)setDraggingFrame:(NSRect)r contents:(id)c { self.draggingFrame = r; } - (void)dealloc { [_item release]; [super dealloc]; } @end
 @interface NSImageSymbolConfiguration : NSObject @end
 @implementation NSImageSymbolConfiguration + (id)configurationWithPointSize:(CGFloat)s weight:(CGFloat)w { return [[[self alloc] init] autorelease]; } + (id)configurationWithPointSize:(CGFloat)s weight:(CGFloat)w scale:(NSInteger)k { return [[[self alloc] init] autorelease]; } + (id)configurationWithScale:(NSInteger)k { return [[[self alloc] init] autorelease]; } + (id)configurationWithPaletteColors:(NSArray *)a { return [[[self alloc] init] autorelease]; } + (id)configurationWithHierarchicalColor:(NSColor *)c { return [[[self alloc] init] autorelease]; } + (id)configurationPreferringMonochrome { return [[[self alloc] init] autorelease]; } + (id)configurationPreferringMulticolor { return [[[self alloc] init] autorelease]; } - (id)configurationByApplyingConfiguration:(id)c { return self; } @end
+
+// What toolkits of other systems ask of windows and views.
+@implementation NSView (MXEToolkits)
+// The number of such a rectangle is the address of its area. Zero is none.
+- (NSInteger)addTrackingRect:(NSRect)r owner:(id)o userData:(void *)d assumeInside:(BOOL)y { NSTrackingArea *a = [[[NSTrackingArea alloc] initWithRect:r options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways owner:o userInfo:nil] autorelease]; [self addTrackingArea:a]; return (NSInteger)a; }
+- (void)removeTrackingRect:(NSInteger)n { for (NSTrackingArea *a in [[[self trackingAreas] copy] autorelease]) if ((NSInteger)a == n) [self removeTrackingArea:a]; }
+// Nothing is moved on the screen, so the target is drawn again.
+- (void)scrollRect:(NSRect)r by:(NSSize)d { [self setNeedsDisplayInRect:NSUnionRect(r, NSOffsetRect(r, d.width, d.height))]; }
+- (void)translateRectsNeedingDisplayInRect:(NSRect)r by:(NSSize)d { [self setNeedsDisplayInRect:NSOffsetRect(r, d.width, d.height)]; }
+@end
+@implementation NSWindow (MXEToolkits)
+- (void)disableCursorRects { } - (void)enableCursorRects { } - (BOOL)areCursorRectsEnabled { return YES; }
+// The desktop changes the size of windows and knows no fixed proportions.
+- (NSSize)contentAspectRatio { return NSZeroSize; } - (void)setContentAspectRatio:(NSSize)s { } - (NSSize)aspectRatio { return NSZeroSize; } - (void)setAspectRatio:(NSSize)s { }
++ (BOOL)allowsAutomaticWindowTabbing { return NO; } + (void)setAllowsAutomaticWindowTabbing:(BOOL)y { }
+@end
+@implementation NSApplication (MXEToolkits)
+- (void)arrangeInFront:(id)s { for (NSWindow *w in [self windows]) if ([w isVisible] && w != [self keyWindow]) [w orderFront:s]; [[self keyWindow] orderFront:s]; }
+- (void)miniaturizeAll:(id)s { for (NSWindow *w in [self windows]) if ([w isVisible]) [w miniaturize:s]; }
+- (void)hideOtherApplications:(id)s { } - (void)unhideAllApplications:(id)s { } - (void)orderFrontCharacterPalette:(id)s { } - (void)yieldActivationToApplication:(id)a { }
+@end
+@implementation NSRunningApplication (MXEToolkits)
+- (BOOL)activateFromApplication:(NSRunningApplication *)a options:(NSUInteger)o { return [self activateWithOptions:o]; }
+@end
+@implementation NSEvent (MXEToolkits)
++ (BOOL)isMouseCoalescingEnabled { return YES; } + (void)setMouseCoalescingEnabled:(BOOL)y { }
+@end
+NAME(NSGeneralPboard, "Apple CFPasteboard general") NAME(NSDragPboard, "Apple CFPasteboard drag")

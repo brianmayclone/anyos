@@ -5,7 +5,7 @@
 
 @interface NSEvent () {
 @public
-  NSEventType _type; NSEventModifierFlags _flags; NSTimeInterval _time; NSWindow *_window; NSInteger _number, _clicks, _button, _one, _two; NSPoint _at; CGFloat _dx, _dy; NSString *_text, *_plain; BOOL _again; unsigned short _code; short _subtype; NSView *_view;
+  NSEventType _type; NSEventModifierFlags _flags; NSTimeInterval _time; NSWindow *_window; NSInteger _number, _clicks, _button, _one, _two; NSTrackingArea *_area; NSPoint _at; CGFloat _dx, _dy; NSString *_text, *_plain; BOOL _again; unsigned short _code; short _subtype; NSView *_view;
 }
 - (void)_control;
 + (NSEvent *)_watched:(NSEvent *)e;

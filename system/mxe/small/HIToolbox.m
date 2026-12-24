@@ -45,3 +45,5 @@ CFArrayRef TISCreateInputSourceList(CFDictionaryRef p, Boolean all) { CFTypeRef 
 void *GetApplicationEventTarget(void) { static int t; return &t; } void *GetEventDispatcherTarget(void) { return GetApplicationEventTarget(); } OSStatus InstallEventHandler(void *t, void *f, unsigned long n, const void *l, void *x, void **out) { static int h; if (out) *out = &h; return 0; } OSStatus RemoveEventHandler(void *h) { return 0; }
 OSStatus GetEventParameter(void *e, UInt32 n, UInt32 t, UInt32 *was, unsigned long room, unsigned long *size, void *out) { return -9870; } UInt32 GetEventClass(void *e) { return 0; } UInt32 GetEventKind(void *e) { return 0; }
 OSStatus RegisterEventHotKey(UInt32 k, UInt32 m, UInt64 id, void *t, UInt32 o, void **out) { if (out) *out = NULL; return -9878; } OSStatus UnregisterEventHotKey(void *h) { return 0; } OSStatus EnableSecureEventInput(void) { return 0; } OSStatus DisableSecureEventInput(void) { return 0; } Boolean IsSecureEventInputEnabled(void) { return false; }
+// Dock and menu bar stay as the desktop shows them.
+OSStatus SetSystemUIMode(UInt32 mode, UInt32 options) { return mode > 4 ? -50 : 0; }

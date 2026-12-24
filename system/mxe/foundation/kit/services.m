@@ -170,3 +170,12 @@ NSString *const NSStringEncodingDetectionSuggestedEncodingsKey = @"NSStringEncod
   for (NSNumber *e in a) { NSString *s = [[[NSString alloc] initWithData:d encoding:[e unsignedIntegerValue]] autorelease]; if (s) { if (out) *out = s; return [e unsignedIntegerValue]; } } if (out) *out = nil; return 0;
 }
 @end
+
+// There is no index of the files for programs to search, so a search does not start.
+NSString *const NSMetadataQueryLocalComputerScope = @"kMDQueryScopeComputer", *const NSMetadataQueryUserHomeScope = @"kMDQueryScopeHome", *const NSMetadataQueryDidUpdateNotification = @"NSMetadataQueryDidUpdateNotification", *const NSMetadataQueryDidFinishGatheringNotification = @"NSMetadataQueryDidFinishGatheringNotification";
+@interface NSMetadataQuery : NSObject @property (copy) NSPredicate *predicate; @property (copy) NSArray *searchScopes, *searchItems, *sortDescriptors, *valueListAttributes, *groupingAttributes; @property (assign) id delegate; @property NSTimeInterval notificationBatchingInterval; @end
+@implementation NSMetadataQuery
+- (void)dealloc { [_predicate release]; [_searchScopes release]; [_searchItems release]; [_sortDescriptors release]; [_valueListAttributes release]; [_groupingAttributes release]; [super dealloc]; }
+- (BOOL)startQuery { return NO; } - (void)stopQuery { } - (BOOL)isStarted { return NO; } - (BOOL)isGathering { return NO; } - (BOOL)isStopped { return YES; } - (void)disableUpdates { } - (void)enableUpdates { }
+- (NSUInteger)resultCount { return 0; } - (NSArray *)results { return [NSArray array]; } - (id)resultAtIndex:(NSUInteger)i { [NSException raise:NSRangeException format:@"the search has no results"]; return nil; }
+@end

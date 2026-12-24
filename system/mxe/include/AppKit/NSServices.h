@@ -98,7 +98,7 @@ APPKIT_EXTERN NSString *const NSApplicationLaunchUserNotificationKey, *const NSA
 - (nullable NSString *)typeOfFile:(NSString *)p error:(NSError **)e; - (BOOL)isFilePackageAtPath:(NSString *)p;
 @property (readonly, copy) NSArray<NSRunningApplication *> *runningApplications;
 @property (readonly, strong, nullable) NSRunningApplication *frontmostApplication;
-@property (readonly) BOOL accessibilityDisplayShouldReduceMotion, accessibilityDisplayShouldIncreaseContrast;
+@property (readonly) BOOL accessibilityDisplayShouldReduceMotion, accessibilityDisplayShouldIncreaseContrast, accessibilityDisplayShouldDifferentiateWithoutColor, accessibilityDisplayShouldReduceTransparency, accessibilityDisplayShouldInvertColors;
 @end
 APPKIT_EXTERN NSNotificationName const NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification, NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceDidMountNotification, NSWorkspaceDidUnmountNotification;
 

@@ -114,8 +114,8 @@ static NSView *wanting_keys(NSView *v) {
 // Areas that want to know when the pointer enters and leaves them.
 - (void)_areas:(NSEvent *)e {
   NSMutableArray *now = [NSMutableArray array]; for (NSView *v = [_content hitTest:e->_at]; v; v = v->_superview) for (NSTrackingArea *a in [v trackingAreas]) if ([a options] & NSTrackingInVisibleRect || NSPointInRect([v convertPoint:e->_at fromView:nil], [a rect])) [now addObject:a];
-  NSArray *before = [_inside autorelease]; _inside = [now retain]; NSEventType t = e->_type; for (NSTrackingArea *a in before) if ([now indexOfObjectIdenticalTo:a] == NSNotFound && [a options] & NSTrackingMouseEnteredAndExited && [[a owner] respondsToSelector:@selector(mouseExited:)]) { e->_type = NSEventTypeMouseExited; [[a owner] mouseExited:e]; }
-  for (NSTrackingArea *a in now) if ([before indexOfObjectIdenticalTo:a] == NSNotFound && [a options] & NSTrackingMouseEnteredAndExited && [[a owner] respondsToSelector:@selector(mouseEntered:)]) { e->_type = NSEventTypeMouseEntered; [[a owner] mouseEntered:e]; } e->_type = t;
+  NSArray *before = [_inside autorelease]; _inside = [now retain]; NSEventType t = e->_type; for (NSTrackingArea *a in before) if ([now indexOfObjectIdenticalTo:a] == NSNotFound && [a options] & NSTrackingMouseEnteredAndExited && [[a owner] respondsToSelector:@selector(mouseExited:)]) { e->_type = NSEventTypeMouseExited; e->_area = a; [[a owner] mouseExited:e]; }
+  for (NSTrackingArea *a in now) if ([before indexOfObjectIdenticalTo:a] == NSNotFound && [a options] & NSTrackingMouseEnteredAndExited && [[a owner] respondsToSelector:@selector(mouseEntered:)]) { e->_type = NSEventTypeMouseEntered; e->_area = a; [[a owner] mouseEntered:e]; } e->_type = t; e->_area = nil;
 }
 // ---- Remembered places, and the controller of the content
 - (NSString *)frameAutosaveName { return _saveName ? _saveName : @""; } - (NSString *)_saveKey:(NSString *)n { return [@"NSWindow Frame " stringByAppendingString:n]; }

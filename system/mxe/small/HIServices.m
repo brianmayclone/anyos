@@ -26,3 +26,5 @@ OSStatus PasteboardCopyItemFlavors(CFTypeRef p, void *item, CFArrayRef *out) { i
 OSStatus PasteboardGetItemFlavorFlags(CFTypeRef p, void *item, CFStringRef f, UInt32 *out) { if (!p || !out) return WRONG; *out = [B(p)->_promised containsObject:(id)f] ? 0x200 : 0; return [types(B(p)) containsObject:(id)f] ? 0 : NOTHING; }
 OSStatus PasteboardCopyItemFlavorData(CFTypeRef p, void *item, CFStringRef f, CFDataRef *out) { if (!p || !out) return WRONG; *out = NULL; promise(B(p), (id)f); NSData *d = [B(p)->_board dataForType:(id)f]; if (!d) return NOTHING; *out = (CFDataRef)[d copy]; return 0; }
 OSStatus PlotIconRefInContext(CGContextRef c, const CGRect *r, SInt16 a, SInt16 t, const void *l, UInt32 f, void *i) { return -50; }
+// Programs that start without a bundle ask for a place in the Dock this way.
+OSStatus TransformProcessType(const void *who, UInt32 kind) { NSApplicationActivationPolicy p = kind == 1 ? NSApplicationActivationPolicyRegular : kind == 4 ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyProhibited; return [[NSApplication sharedApplication] setActivationPolicy:p] ? 0 : -50; }

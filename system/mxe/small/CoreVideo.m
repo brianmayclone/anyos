@@ -1,4 +1,5 @@
 // The beat of the display: 60 calls in a second on a thread of its own.
+#include <IOSurface/IOSurface.h>
 #import <Foundation/Foundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdlib.h>
@@ -36,7 +37,7 @@ uint64_t CVGetCurrentHostTime(void) { return mach_absolute_time(); } double CVGe
 
 // ---- Pictures of a video: memory with a format, in one part or in several.
 #define KEY(k, v) const CFStringRef k = CFSTR(v);
-KEY(kCVPixelBufferPixelFormatTypeKey, "PixelFormatType") KEY(kCVPixelBufferWidthKey, "Width") KEY(kCVPixelBufferHeightKey, "Height") KEY(kCVPixelBufferBytesPerRowAlignmentKey, "BytesPerRowAlignment") KEY(kCVPixelBufferIOSurfacePropertiesKey, "IOSurfaceProperties") KEY(kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey, "IOSurfaceOpenGLTextureCompatibility")
+KEY(kCVPixelBufferPixelFormatTypeKey, "PixelFormatType") KEY(kCVPixelBufferWidthKey, "Width") KEY(kCVPixelBufferHeightKey, "Height") KEY(kCVPixelBufferBytesPerRowAlignmentKey, "BytesPerRowAlignment") KEY(kCVPixelBufferIOSurfacePropertiesKey, "IOSurfaceProperties") KEY(kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey, "IOSurfaceOpenGLTextureCompatibility") KEY(kCVPixelBufferIOSurfaceCoreAnimationCompatibilityKey, "IOSurfaceCoreAnimationCompatibility") KEY(kCVPixelBufferIOSurfaceOpenGLFBOCompatibilityKey, "IOSurfaceOpenGLFBOCompatibility")
 KEY(kCVPixelBufferMemoryAllocatorKey, "MemoryAllocator") KEY(kCVPixelBufferExtendedPixelsLeftKey, "ExtendedPixelsLeft") KEY(kCVPixelBufferExtendedPixelsRightKey, "ExtendedPixelsRight") KEY(kCVPixelBufferExtendedPixelsTopKey, "ExtendedPixelsTop") KEY(kCVPixelBufferExtendedPixelsBottomKey, "ExtendedPixelsBottom") KEY(kCVPixelBufferPlaneAlignmentKey, "PlaneAlignment")
 KEY(kCVPixelBufferCGBitmapContextCompatibilityKey, "CGBitmapContextCompatibility") KEY(kCVPixelBufferCGImageCompatibilityKey, "CGImageCompatibility") KEY(kCVPixelBufferOpenGLCompatibilityKey, "OpenGLCompatibility") KEY(kCVPixelBufferMetalCompatibilityKey, "MetalCompatibility") KEY(kCVPixelBufferPoolMinimumBufferCountKey, "MinimumBufferCount") KEY(kCVPixelBufferPoolMaximumBufferAgeKey, "MaximumBufferAge")
 KEY(kCVImageBufferCleanApertureKey, "CVCleanAperture") KEY(kCVImageBufferPixelAspectRatioKey, "CVPixelAspectRatio") KEY(kCVImageBufferPixelAspectRatioHorizontalSpacingKey, "HorizontalSpacing") KEY(kCVImageBufferPixelAspectRatioVerticalSpacingKey, "VerticalSpacing") KEY(kCVImageBufferDisplayDimensionsKey, "CVDisplayDimensions") KEY(kCVImageBufferCGColorSpaceKey, "CGColorSpace") KEY(kCVImageBufferGammaLevelKey, "CVImageBufferGammaLevel")
@@ -55,13 +56,13 @@ static const Format formats[] = {
   {F('L', '0', '0', '8'), 1, {{8, 1, 1}}}, {F('L', '0', '1', '6'), 1, {{16, 1, 1}}}, {F('2', 'v', 'u', 'y'), 1, {{16, 1, 1}}}, {F('y', 'u', 'v', 's'), 1, {{16, 1, 1}}}, {F('y', 'u', 'v', 'f'), 1, {{16, 1, 1}}}, {F('l', '1', '0', 'r'), 1, {{32, 1, 1}}}, {F('R', 'G', 'h', 'A'), 1, {{64, 1, 1}}}, {F('b', '6', '4', 'a'), 1, {{64, 1, 1}}}, {F('L', '0', '0', 'f'), 1, {{32, 1, 1}}}, {F('2', 'C', '0', '8'), 1, {{16, 1, 1}}},
   {F('4', '2', '0', 'v'), 2, {{8, 1, 1}, {16, 2, 2}}}, {F('4', '2', '0', 'f'), 2, {{8, 1, 1}, {16, 2, 2}}}, {F('4', '2', '2', 'v'), 2, {{8, 1, 1}, {16, 2, 1}}}, {F('4', '2', '2', 'f'), 2, {{8, 1, 1}, {16, 2, 1}}}, {F('4', '4', '4', 'v'), 2, {{8, 1, 1}, {16, 1, 1}}}, {F('4', '4', '4', 'f'), 2, {{8, 1, 1}, {16, 1, 1}}},
   {F('x', '4', '2', '0'), 2, {{16, 1, 1}, {32, 2, 2}}}, {F('x', 'f', '2', '0'), 2, {{16, 1, 1}, {32, 2, 2}}}, {F('x', '4', '2', '2'), 2, {{16, 1, 1}, {32, 2, 1}}}, {F('x', '4', '4', '4'), 2, {{16, 1, 1}, {32, 1, 1}}}, {F('y', '4', '2', '0'), 3, {{8, 1, 1}, {8, 2, 2}, {8, 2, 2}}}, {F('f', '4', '2', '0'), 3, {{8, 1, 1}, {8, 2, 2}, {8, 2, 2}}}};
-@interface MXEPixelBuffer : NSObject { @public uint32_t _format; int _parts; size_t _width, _height, _size; Part _part[3]; uint8_t *_memory; void *_outside[3]; void (*_done)(void *, const void *); void (*_doneParts)(void *, const void *, size_t, size_t, const void **); void *_info; NSMutableDictionary *_notes, *_quiet; id _pool; }
+@interface MXEPixelBuffer : NSObject { @public uint32_t _format; int _parts; size_t _width, _height, _size; Part _part[3]; uint8_t *_memory; void *_outside[3]; void (*_done)(void *, const void *); void (*_doneParts)(void *, const void *, size_t, size_t, const void **); void *_info; NSMutableDictionary *_notes, *_quiet; id _pool; IOSurfaceRef _surface; }
 @end
 @interface MXEPixelPool : NSObject { @public NSDictionary *_wanted; NSMutableArray *_free; pthread_mutex_t _lock; size_t _out; }
 - (void)back:(void *)memory size:(size_t)n;
 @end
 @implementation MXEPixelBuffer
-- (void)dealloc { if (_done) _done(_info, _outside[0]); if (_doneParts) _doneParts(_info, _memory, _size, (size_t)_parts, (const void **)_outside); else if (_memory) { if (_pool) [_pool back:_memory size:_size]; else free(_memory); } [_pool release]; [_notes release]; [_quiet release]; [super dealloc]; }
+- (void)dealloc { if (_surface) CFRelease(_surface); if (_done) _done(_info, _outside[0]); if (_doneParts) _doneParts(_info, _memory, _size, (size_t)_parts, (const void **)_outside); else if (_memory) { if (_pool) [_pool back:_memory size:_size]; else free(_memory); } [_pool release]; [_notes release]; [_quiet release]; [super dealloc]; }
 @end
 @implementation MXEPixelPool
 - (id)init { if ((self = [super init])) { _free = [[NSMutableArray alloc] init]; pthread_mutex_init(&_lock, NULL); } return self; }
@@ -76,6 +77,12 @@ static int32_t make(size_t w, size_t h, uint32_t name, NSDictionary *d, MXEPixel
   size_t align = (size_t)[[d objectForKey:(id)kCVPixelBufferBytesPerRowAlignmentKey] integerValue]; if (align < 64 || align > 4096 || align & (align - 1)) align = 64;
   MXEPixelBuffer *b = [[MXEPixelBuffer alloc] init]; b->_format = name; b->_parts = f->parts; b->_width = w; b->_height = h;
   for (int i = 0; i < f->parts; i++) { Part *p = b->_part + i; p->width = (w + f->part[i].across - 1) / f->part[i].across; p->height = (h + f->part[i].down - 1) / f->part[i].down; p->row = (p->width * f->part[i].bits / 8 + align - 1) & ~(align - 1); p->at = b->_size; b->_size += p->row * p->height; }
+  // Such a buffer can be the contents of a layer. Its memory belongs to the surface then.
+  BOOL shared = [d objectForKey:(id)kCVPixelBufferIOSurfacePropertiesKey] || [[d objectForKey:(id)kCVPixelBufferIOSurfaceCoreAnimationCompatibilityKey] boolValue] || [[d objectForKey:(id)kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey] boolValue];
+  if (shared && f->parts == 1) {
+    int bytes = f->part[0].bits / 8; NSDictionary *p = @{(id)kIOSurfaceWidth: @(w), (id)kIOSurfaceHeight: @(h), (id)kIOSurfaceBytesPerElement: @(bytes), (id)kIOSurfaceBytesPerRow: @(b->_part[0].row), (id)kIOSurfacePixelFormat: @(name)};
+    if (!(b->_surface = IOSurfaceCreate((CFDictionaryRef)p))) { [b release]; return NO_MEMORY; } b->_outside[0] = IOSurfaceGetBaseAddress(b->_surface); *out = (CFTypeRef)b; return 0;
+  }
   void *m = [pool take]; if (!m && posix_memalign(&m, 4096, b->_size)) m = NULL; else if (!pool) memset(m, 0, b->_size); b->_memory = m; b->_pool = [pool retain]; if (!m) { [b release]; return NO_MEMORY; }
   *out = (CFTypeRef)b; return 0;
 }
@@ -96,7 +103,11 @@ void *CVPixelBufferGetBaseAddress(CFTypeRef b) { return memory(b, 0); } size_t C
 #define PART(N, x) size_t N(CFTypeRef b, size_t i) { return b && i < (size_t)B(b)->_parts ? B(b)->_part[i].x : 0; }
 PART(CVPixelBufferGetWidthOfPlane, width) PART(CVPixelBufferGetHeightOfPlane, height) PART(CVPixelBufferGetBytesPerRowOfPlane, row) void *CVPixelBufferGetBaseAddressOfPlane(CFTypeRef b, size_t i) { return memory(b, i); }
 void CVPixelBufferGetExtendedPixels(CFTypeRef b, size_t *l, size_t *r, size_t *t, size_t *u) { if (l) *l = 0; if (r) *r = 0; if (t) *t = 0; if (u) *u = 0; } int32_t CVPixelBufferFillExtendedPixels(CFTypeRef b) { return b ? 0 : WRONG; }
-CFTypeRef CVPixelBufferGetIOSurface(CFTypeRef b) { return NULL; } // the memory belongs to this program alone
+IOSurfaceRef CVPixelBufferGetIOSurface(CFTypeRef b) { return b ? B(b)->_surface : NULL; }
+int32_t CVPixelBufferCreateWithIOSurface(CFAllocatorRef a, IOSurfaceRef s, CFDictionaryRef d, CFTypeRef *out) {
+  if (!s || !out) return WRONG; MXEPixelBuffer *b = [[MXEPixelBuffer alloc] init]; b->_surface = (IOSurfaceRef)CFRetain(s); b->_format = IOSurfaceGetPixelFormat(s); b->_parts = 1; b->_width = IOSurfaceGetWidth(s); b->_height = IOSurfaceGetHeight(s); b->_size = IOSurfaceGetAllocSize(s);
+  b->_part[0] = (Part){b->_width, b->_height, IOSurfaceGetBytesPerRow(s), 0}; b->_outside[0] = IOSurfaceGetBaseAddress(s); *out = (CFTypeRef)b; return 0;
+}
 CGSize CVImageBufferGetEncodedSize(CFTypeRef b) { return CGSizeMake(CVPixelBufferGetWidth(b), CVPixelBufferGetHeight(b)); } CGSize CVImageBufferGetDisplaySize(CFTypeRef b) { return CVImageBufferGetEncodedSize(b); } CGRect CVImageBufferGetCleanRect(CFTypeRef b) { CGSize s = CVImageBufferGetEncodedSize(b); return CGRectMake(0, 0, s.width, s.height); } Boolean CVImageBufferIsFlipped(CFTypeRef b) { return true; }
 // Notes on a picture. Those with mode 1 go along to others.
 void CVBufferSetAttachment(CFTypeRef b, CFStringRef k, CFTypeRef v, uint32_t mode) { if (!b || !k || !v) return; @synchronized (B(b)) { [B(b)->_notes removeObjectForKey:(id)k]; [B(b)->_quiet removeObjectForKey:(id)k]; NSMutableDictionary **d = mode == SHARED ? &B(b)->_notes : &B(b)->_quiet; if (!*d) *d = [[NSMutableDictionary alloc] init]; [*d setObject:(id)v forKey:(id)k]; } }
