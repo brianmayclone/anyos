@@ -690,3 +690,29 @@ kernel, `ERROR_CHILD_PROCESS_BLOCKED`), mitigation options that
 `SetPriorityClass` and the power throttling of `SetProcessInformation` work for other
 processes too. The two highest classes report `ERROR_NOT_SUPPORTED`.
 Test: `tests/compat/windows_job_limits.c`.
+
+## COM objects in other processes (PE32 and PE32+)
+
+`CoGetClassObject` and `CoCreateInstance` with `CLSCTX_LOCAL_SERVER` look for a class in
+this order: a running server, the service of its `AppID`, the command line in
+`LocalServer32`, which WXE starts with `-Embedding`. Client and server may differ in width.
+
+- Each process has an endpoint in the kernel's local RPC, and one more for each class that
+  it serves (`kernel/src/syscall/windows/rpc.rs`, `libs/libwxecore/remote.h`). A message
+  names an object by number, never by address.
+- Method calls go through the proxies and stubs that MIDL generates
+  (`Interface\{iid}\ProxyStubClsid32` or `CoRegisterPSClsid`). WXE interprets their format
+  strings (`win32/ndr_com.h`), including `BSTR` and `VARIANT`. Lengths in a message are
+  checked before the server sees it. `IClassFactory` needs no proxy DLL.
+- An object runs in its own apartment. Objects of a single-threaded apartment wait for its
+  message loop, and a waiting client in such an apartment still serves calls itself.
+- References and `LockServer` belong to the client. If it ends without releasing them, the
+  server drops them within a few seconds.
+
+Not supported yet: interface pointers, `SAFEARRAY` and `VT_BYREF` as parameters, interfaces
+that derive from `IDispatch` in MIDL proxies, `[call_as]` methods, and calling a proxy from
+another apartment. A 32-bit client of a 32-bit server with a message loop also uses the older
+way for Automation objects; the two do not share the identity of an object.
+
+Tests: `tests/compat/windows_com_remote.c` (two processes, both widths and apartments),
+`tests/compat/windows_com_stubs.c` (proxy and stub, forged messages).

@@ -941,9 +941,8 @@ fails, it reports a damaged installation or that object linking is unavailable.
   `HKLM\Software\Classes`.
 - `CoRegisterClassObject` of 64-bit programs takes local and remote contexts,
   single, multiple and separate use, and suspended classes. The registering
-  process finds its own classes. **Another process cannot activate them yet**;
-  it gets `REGDB_E_CLASSNOTREG`
-  ([#1997](https://github.com/brianmayclone/anyos/issues/1997)).
+  process finds its own classes, and other processes can
+  [activate them](dlls.md#com-objects-in-other-processes-pe32-and-pe32).
 
 Test: `tests/compat/windows_class_objects.c`.
 
