@@ -57,7 +57,13 @@ static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey
   BOOL start = f >> 20 & 1; _position = !(f >> 19 & 1) ? _image ? NSImageOnly : NSNoImage : f >> 22 & 1 ? NSImageOverlaps : f >> 21 & 1 ? start ? NSImageLeft : NSImageRight : start ? NSImageBelow : NSImageAbove; } return self; } - (void)dealloc { [_key release]; [_image release]; [_second release]; [super dealloc]; } KEEP(NSString *, keyEquivalent, setKeyEquivalent, _key) - (void)setHighlightsBy:(NSUInteger)m { } - (void)setShowsStateBy:(NSUInteger)m { }
 - (NSImage *)image { return _image; } - (void)setImage:(NSImage *)i { [_image autorelease]; _image = [i retain]; }
 @end
-@implementation NSPopUpButtonCell { @public NSMenuItem *_chosen; BOOL _down; }
+@interface NSPopUpButton (Shown)
+- (void)_showItem:(NSMenuItem *)i;
+@end
+@implementation NSPopUpButtonCell { @public NSMenuItem *_chosen, *_shown; BOOL _down, _fixed; }
+// A pull-down can show an item that is not in its menu.
+- (NSMenuItem *)menuItem { return _shown; } - (void)setMenuItem:(NSMenuItem *)i { [i retain]; [_shown release]; _shown = i; if ([_view isKindOfClass:[NSPopUpButton class]]) [(NSPopUpButton *)_view _showItem:i]; }
+- (BOOL)usesItemFromMenu { return !_fixed; } - (void)setUsesItemFromMenu:(BOOL)y { _fixed = !y; } - (void)dealloc { [_shown release]; [super dealloc]; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) _chosen = [c decodeObjectForKey:@"NSMenuItem"], _down = [c decodeBoolForKey:@"NSPullDown"]; return self; }
 @end
 @interface NSImageCell : NSCell { @public NSInteger _scale, _place, _look; }

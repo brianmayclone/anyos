@@ -32,3 +32,6 @@ OSStatus PasteboardCopyItemFlavorData(CFTypeRef p, void *id, CFStringRef f, CFDa
 OSStatus PlotIconRefInContext(CGContextRef c, const CGRect *r, SInt16 a, SInt16 t, const void *l, UInt32 f, void *i) { return -50; }
 // Programs that start without a bundle ask for a place in the Dock this way.
 OSStatus TransformProcessType(const void *who, UInt32 kind) { NSApplicationActivationPolicy p = kind == 1 ? NSApplicationActivationPolicyRegular : kind == 4 ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyProhibited; return [[NSApplication sharedApplication] setActivationPolicy:p] ? 0 : -50; }
+// There is no magnifier that follows the insertion point.
+Boolean UAZoomEnabled(void) { return false; }
+OSStatus UAZoomChangeFocus(const CGRect *r, const CGRect *selected, UInt32 what) { return 0; }

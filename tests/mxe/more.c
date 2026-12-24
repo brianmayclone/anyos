@@ -142,7 +142,7 @@ static void files(void) {
   char a[80], b[80], got[8] = ""; snprintf(a, sizeof a, "%s/from", folder); snprintf(b, sizeof b, "%s/to", folder); FILE *f = fopen(a, "w"); fputs("text", f); fclose(f); chmod(a, 0640);
   struct stat s; CHECK(!copyfile(a, b, NULL, 15) && !stat(b, &s) && s.st_size == 4 && (s.st_mode & 0777) == 0640); CHECK(copyfile(a, b, NULL, 8 | 1 << 17) == -1 && errno == EEXIST);
   CHECK(!copyfile(a, a, NULL, 8) && !stat(a, &s) && s.st_size == 4); CHECK(!copyfile(a, b, NULL, 8 | 1 << 20 | 1 << 21) && access(a, F_OK) && (f = fopen(b, "r")) && fread(got, 1, 8, f) == 4 && !strcmp(got, "text")); if (f) fclose(f);
-  struct dirent **all; int count = scandir(folder, &all, NULL, alphasort), seen = 0; for (int i = 0; i < count; i++) { seen += !strcmp(all[i]->d_name, "to") || !strcmp(all[i]->d_name, "."); CHECK(!i || strcoll(all[i - 1]->d_name, all[i]->d_name) <= 0); free(all[i]); } CHECK(count > 2 && seen == 2); free(all);
+  struct dirent **all; int count = scandir(folder, &all, NULL, alphasort), seen = 0, sorted = 1; for (int i = 0; i < count; i++) { seen += !strcmp(all[i]->d_name, "to") || !strcmp(all[i]->d_name, "."); sorted &= !i || strcoll(all[i - 1]->d_name, all[i]->d_name) <= 0; free(all[i]); } CHECK(count > 2 && seen == 2 && sorted); free(all);
 }
 
 int main(void) {

@@ -23,3 +23,8 @@
 #import <AppKit/NSPromises.h>
 #import <AppKit/NSGrids.h>
 #import <AppKit/NSSplits.h>
+#import <AppKit/NSAccessibility.h>
+#import <AppKit/NSFontDescriptor.h>
+#import <AppKit/NSUndo.h>
+#import <AppKit/NSScrolling.h>
+#import <AppKit/NSTextTables.h>

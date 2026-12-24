@@ -100,6 +100,7 @@ enum { NSControlStateValueMixed = -1, NSControlStateValueOff, NSControlStateValu
 @property (assign, nullable) NSMenu *supermenu;
 @property (assign, nullable) id delegate;
 @property BOOL autoenablesItems;
+@property (null_resettable, strong) NSFont *font;
 - (void)addItem:(NSMenuItem *)i; - (void)insertItem:(NSMenuItem *)i atIndex:(NSInteger)n; - (void)removeItem:(NSMenuItem *)i; - (void)removeItemAtIndex:(NSInteger)n; - (void)removeAllItems;
 - (NSMenuItem *)addItemWithTitle:(NSString *)t action:(nullable SEL)a keyEquivalent:(NSString *)k;
 - (nullable NSMenuItem *)itemAtIndex:(NSInteger)n; - (nullable NSMenuItem *)itemWithTag:(NSInteger)t; - (nullable NSMenuItem *)itemWithTitle:(NSString *)t; - (NSInteger)indexOfItem:(NSMenuItem *)i;

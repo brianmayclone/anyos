@@ -160,6 +160,6 @@ int main(void) {
     extern int waitpid(pid_t, int *, int);
     CHECK(waitpid(child, &status, 0) == child && ((status & 127) == SIGSEGV || (status & 127) == SIGBUS));
 
-    printf("%d checks, %d failures\n", checks, failures);
+    printf("faults: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

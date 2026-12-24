@@ -1,0 +1,54 @@
+// Views that ask to become visible, and what scroll views only remember.
+#import "kit.h"
+
+// The nearest distance that brings a part into sight.
+static CGFloat needed(CGFloat from, CGFloat length, CGFloat at, CGFloat room) {
+  if (from < at) return length > room && from + length >= at + room ? 0 : from - at;
+  CGFloat over = from + length - (at + room);
+  return over <= 0 ? 0 : fmin(over, from - at);
+}
+
+@implementation NSView (NSScrolling)
+- (BOOL)scrollRectToVisible:(NSRect)r {
+  NSScrollView *s = [self enclosingScrollView];
+  NSClipView *c = [s contentView];
+  NSView *d = [c documentView];
+  if (!d || ![self isDescendantOf:d]) return NO;
+  r = [self convertRect:r toView:c];
+  NSRect b = [c bounds];
+  CGFloat x = needed(r.origin.x, r.size.width, b.origin.x, b.size.width), y = needed(r.origin.y, r.size.height, b.origin.y, b.size.height);
+  BOOL moved = x != 0 || y != 0;
+  if (moved) {
+    [c scrollToPoint:NSMakePoint(b.origin.x + x, b.origin.y + y)];
+    [s reflectScrolledClipView:c];
+  }
+  // A scroll view may lie in another one.
+  return [s scrollRectToVisible:[c convertRect:NSIntersectionRect(r, [c bounds]) toView:s]] || moved;
+}
+- (void)scrollPoint:(NSPoint)p {
+  NSScrollView *s = [self enclosingScrollView];
+  NSClipView *c = [s contentView];
+  if (![c documentView] || ![self isDescendantOf:[c documentView]]) return;
+  NSRect b = [c bounds];
+  b.origin = [self convertPoint:p toView:c];
+  [c scrollToPoint:b.origin];
+  [s reflectScrolledClipView:c];
+}
+@end
+
+#define NUMBERED(type, get, set, to, from, normal) \
+  - (type)get { NSNumber *n = objc_getAssociatedObject(self, @selector(get)); return n ? (type)[n from] : normal; } \
+  - (void)set:(type)v { objc_setAssociatedObject(self, @selector(get), [NSNumber to:v], OBJC_ASSOCIATION_RETAIN); }
+@implementation NSClipView (NSScrolling)
+- (NSRect)constrainBoundsRect:(NSRect)r {
+  NSRect d = [[self documentView] frame];
+  r.origin.x = fmax(d.origin.x, fmin(r.origin.x, NSMaxX(d) - r.size.width));
+  r.origin.y = fmax(d.origin.y, fmin(r.origin.y, NSMaxY(d) - r.size.height));
+  return r;
+}
+@end
+@implementation NSScrollView (NSScrollerLook)
+// The bars follow by themselves.
+- (void)reflectScrolledClipView:(NSClipView *)c {}
+NUMBERED(NSInteger, scrollerKnobStyle, setScrollerKnobStyle, numberWithInteger, integerValue, 0)
+@end

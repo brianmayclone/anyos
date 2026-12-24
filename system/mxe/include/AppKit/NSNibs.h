@@ -96,6 +96,8 @@ typedef NS_OPTIONS(NSUInteger, NSCellHitResult) { NSCellHitNone, NSCellHitConten
 @property (copy, nullable) NSString *keyEquivalent;
 @end
 @interface NSPopUpButtonCell : NSButtonCell
+@property (nullable, strong) NSMenuItem *menuItem;
+@property BOOL usesItemFromMenu;
 @end
 @interface NSSliderCell : NSActionCell
 @property double minValue, maxValue;

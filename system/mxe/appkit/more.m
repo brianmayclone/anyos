@@ -35,7 +35,7 @@ NAME(NSAccessibilityStrikethroughTextAttribute, "AXStrikethrough") NAME(NSAccess
 NAME(NSAccessibilityTitleUIElementAttribute, "AXTitleUIElement") NAME(NSAccessibilityTopLevelUIElementAttribute, "AXTopLevelUIElement") NAME(NSAccessibilityUnderlineColorTextAttribute, "AXUnderlineColor") NAME(NSAccessibilityUnderlineTextAttribute, "AXUnderline") NAME(NSAccessibilityUnknownSubrole, "AXUnknown")
 NAME(NSAccessibilityVerticalOrientationValue, "AXVerticalOrientation") NAME(NSAccessibilityVerticalScrollBarAttribute, "AXVerticalScrollBar") NAME(NSAccessibilityVisibleCharacterRangeAttribute, "AXVisibleCharacterRange") NAME(NSAccessibilityVisibleNameKey, "AXVisibleName") NAME(NSAccessibilityWindowAttribute, "AXWindow")
 NSString *NSAccessibilityActionDescription(NSString *a) { return [a hasPrefix:@"AX"] ? [[a substringFromIndex:2] lowercaseString] : a; }
-void NSAccessibilityPostNotification(id e, NSString *n) { } void NSAccessibilityPostNotificationWithUserInfo(id e, NSString *n, NSDictionary *d) { } NSString *NSAccessibilityRoleDescription(NSString *r, NSString *s) { return [(s ? s : r) hasPrefix:@"AX"] ? [[(s ? s : r) substringFromIndex:2] lowercaseString] : @""; }
+void NSAccessibilityPostNotification(id e, NSString *n) { } void NSAccessibilityPostNotificationWithUserInfo(id e, NSString *n, NSDictionary *d) { } 
 id NSAccessibilityUnignoredAncestor(id e) { return e; } id NSAccessibilityUnignoredDescendant(id e) { return e; } NSArray *NSAccessibilityUnignoredChildren(NSArray *a) { return a; } NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id e) { return e ? [NSArray arrayWithObject:e] : [NSArray array]; }
 int NSBestDepth(NSString *s, NSInteger bits, NSInteger all, BOOL flat, BOOL *exact) { if (exact) *exact = bits == 8; return 520; } NSString *NSColorSpaceFromDepth(int d) { return NSCalibratedRGBColorSpace; } NSString *const NSDeviceCMYKColorSpace = @"NSDeviceCMYKColorSpace", *const NSViewGlobalFrameDidChangeNotification = @"NSViewGlobalFrameDidChangeNotification";
 NSInteger NSBitsPerPixelFromDepth(int d) { return 24; } NSInteger NSBitsPerSampleFromDepth(int d) { return 8; }
@@ -86,14 +86,6 @@ NSInteger NSBitsPerPixelFromDepth(int d) { return 24; } NSInteger NSBitsPerSampl
 @end
 NAME(NSGeneralPboard, "Apple CFPasteboard general") NAME(NSDragPboard, "Apple CFPasteboard drag")
 
-// An element for screen readers that is no view. Nobody reads them yet, so it only keeps what it is told.
-@interface NSAccessibilityElement : NSObject { NSMutableDictionary *_told; id _above; } @end
-@implementation NSAccessibilityElement
-+ (id)accessibilityElementWithRole:(NSString *)r frame:(NSRect)f label:(NSString *)l parent:(id)p { NSAccessibilityElement *e = [[[self alloc] init] autorelease]; [e setAccessibilityRole:r]; [e setAccessibilityLabel:l]; [e setAccessibilityFrame:f]; [e setAccessibilityParent:p]; return e; }
-- (void)dealloc { [_told release]; [super dealloc]; } - (void)_tell:(id)v for:(NSString *)k { if (!_told) _told = [[NSMutableDictionary alloc] init]; if (v) [_told setObject:v forKey:k]; else [_told removeObjectForKey:k]; }
-- (NSString *)accessibilityRole { return [_told objectForKey:@"role"]; } - (void)setAccessibilityRole:(NSString *)r { [self _tell:r for:@"role"]; } - (NSString *)accessibilityLabel { return [_told objectForKey:@"label"]; } - (void)setAccessibilityLabel:(NSString *)l { [self _tell:l for:@"label"]; }
-- (NSRect)accessibilityFrame { return [[_told objectForKey:@"frame"] rectValue]; } - (void)setAccessibilityFrame:(NSRect)f { [self _tell:[NSValue valueWithRect:f] for:@"frame"]; } - (id)accessibilityParent { return _above; } - (void)setAccessibilityParent:(id)p { _above = p; } - (NSArray *)accessibilityChildren { return nil; } - (BOOL)isAccessibilityElement { return YES; }
-@end
 // Spelling: there are no dictionaries, so every text is right.
 @interface NSSpellChecker : NSObject @end
 @implementation NSSpellChecker

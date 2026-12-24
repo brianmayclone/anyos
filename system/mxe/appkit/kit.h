@@ -9,3 +9,4 @@
 #define NAMED(k, v) NSString *const k = @v;
 PRIVATE uint32_t argb(NSColor *c);
 PRIVATE uint32_t next_number(void); // for windows and controls
+PRIVATE BOOL undo_item(NSMenuItem *i, NSUndoManager *u); // sets its title too

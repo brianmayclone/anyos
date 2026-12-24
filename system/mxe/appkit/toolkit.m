@@ -64,6 +64,7 @@ NUMBER(BOOL, preventsApplicationTerminationWhenModal, setPreventsApplicationTerm
 @end
 
 @implementation NSMenu (NSToolkit)
+- (NSFont *)font { NSFont *f = objc_getAssociatedObject(self, @selector(font)); return f ? f : [NSFont systemFontOfSize:13]; } - (void)setFont:(NSFont *)f { objc_setAssociatedObject(self, @selector(font), f, OBJC_ASSOCIATION_RETAIN); }
 NUMBER(CGFloat, minimumWidth, setMinimumWidth, numberWithDouble, 0)
 - (NSInteger)indexOfItemWithSubmenu:(NSMenu *)m { NSArray *a = [self itemArray]; for (NSUInteger i = 0; i < [a count]; i++) if ([[a objectAtIndex:i] submenu] == m) return (NSInteger)i; return -1; } - (void)submenuAction:(id)s {}
 @end

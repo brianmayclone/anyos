@@ -1,4 +1,4 @@
-// Grids and split views.
+// Grids, split views, scrolling, undo and what views tell about themselves.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 static int checks, failures;
@@ -41,8 +41,65 @@ static void split(void) {
     [p addSubview:[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)]]; [p addSubview:[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 150, 50)]];
     [p adjustSubviews]; CHECK(p.subviews[0].frame.size.width == 50 && NSMinX(p.subviews[1].frame) == 56);
 }
+// A long document in a scroll view, seen from one of its parts.
+static void scrolling(void) {
+    NSScrollView *s = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    NSView *all = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 1000)], *part = [[NSView alloc] initWithFrame:NSMakeRect(0, 500, 100, 50)];
+    s.documentView = all;
+    [all addSubview:part];
+    CHECK([part scrollRectToVisible:part.bounds]);
+    CHECK(NSContainsRect(s.contentView.documentVisibleRect, part.frame) && s.contentView.bounds.origin.y == 450);
+    CHECK(![part scrollRectToVisible:part.bounds]);
+    [all scrollPoint:NSMakePoint(0, 990)];
+    CHECK(s.contentView.bounds.origin.y == 900);
+}
+
+@interface Keeper : NSObject <NSWindowDelegate>
+@property NSUndoManager *mine;
+@end
+@implementation Keeper
+- (NSUndoManager *)windowWillReturnUndoManager:(NSWindow *)w { return self.mine; }
+@end
+
+static void support(void) {
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+    NSTextField *f = [NSTextField labelWithString:@"text"];
+    [w.contentView addSubview:f];
+    CHECK(f.undoManager && f.undoManager == w.undoManager);
+    NSMenuItem *back = [[NSMenuItem alloc] initWithTitle:@"" action:@selector(undo:) keyEquivalent:@"z"];
+    CHECK(![w validateMenuItem:back]);
+    [w.undoManager registerUndoWithTarget:f handler:^(NSTextField *t) { t.stringValue = @"before"; }];
+    [w.undoManager setActionName:@"Typing"];
+    CHECK([w validateMenuItem:back] && [back.title isEqual:@"Undo Typing"]);
+    [w undo:nil];
+    CHECK([f.stringValue isEqual:@"before"] && !w.undoManager.canUndo);
+    Keeper *k = [Keeper new];
+    k.mine = [NSUndoManager new];
+    w.delegate = k;
+    CHECK(f.undoManager == k.mine);
+
+    f.accessibilityLabel = @"name";
+    CHECK([f.accessibilityLabel isEqual:@"name"] && f.accessibilityEnabled && !f.accessibilityHidden);
+    CHECK([NSAccessibilityRoleDescription(@"AXTextArea", nil) isEqual:@"text area"]);
+
+    NSFontDescriptor *d = [NSFont systemFontOfSize:12].fontDescriptor;
+    CHECK([d fontDescriptorWithSize:20].pointSize == 20);
+    CHECK([d fontDescriptorWithSymbolicTraits:NSFontDescriptorTraitBold].symbolicTraits & NSFontDescriptorTraitBold);
+
+    NSTextTable *t = [NSTextTable new];
+    t.numberOfColumns = 2;
+    NSTextTableBlock *b = [[NSTextTableBlock alloc] initWithTable:t startingRow:1 rowSpan:1 startingColumn:0 columnSpan:2];
+    [b setContentWidth:50 type:NSTextBlockPercentageValueType];
+    [b setWidth:3 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
+    NSTextTableBlock *c = [b copy];
+    CHECK(c.table == t && c.columnSpan == 2 && c.contentWidth == 50 && [c widthForLayer:NSTextBlockPadding edge:NSMaxXEdge] == 3);
+    NSMutableParagraphStyle *p = [NSMutableParagraphStyle new];
+    p.textBlocks = @[b];
+    CHECK(p.textBlocks.count == 1 && ![NSParagraphStyle defaultParagraphStyle].textBlocks.count);
+}
+
 int main(void) { @autoreleasepool {
-    [NSApplication sharedApplication]; grid(); split();
+    [NSApplication sharedApplication]; grid(); split(); scrolling(); support();
     printf("arrange: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 } }
