@@ -2177,6 +2177,9 @@
   "The printer did not take the document.": "De Drucker hät s Dokumänt nöd aagnoh.",
   "Printer": "Drucker",
   "Checking the package": "S Paket wird prüeft",
-  "Only the app is installed. Drivers, services and programs that the package would run are left out.": "Nur d App wird installiert. Triiber, Dienscht und Programm, wo s Paket würd usfüere, bliibed wäg.",
+  "Scripts of the package are not run and files outside of the app are left out. Some functions may be missing.": "Skript vom Paket wärde nid usgfüert, Dateie usserhalb vo dr App bliibed wäg. Es chönd Funktione fähle.",
+  "Scripts of the package are not run. Some functions may be missing.": "Skript vom Paket wärde nid usgfüert. Es chönd Funktione fähle.",
+  "Files outside of the app are left out. Some functions may be missing.": "Dateie usserhalb vo dr App bliibed wäg. Es chönd Funktione fähle.",
+  "This package contains scripts. anyOS did not run them, so some functions may be missing.": "Das Paket het Skript drin. anyOS het si nid usgfüert, drum chönd Funktione fähle.",
   "the package contains no application, only files for the system": "s Paket enthaltet kei App, nur Dateie fürs System"
 }

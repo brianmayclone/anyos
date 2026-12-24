@@ -249,23 +249,30 @@ pub fn parse_line(line: &str) -> Option<(&str, Zone)> {
 
 /// Until someone chooses a zone, the language says where the computer is.
 /// English is spoken in too many zones for a guess.
-fn fallback(language: &str) -> (&'static str, Zone) {
-    let id = match language.trim() {
-        "de" => "Europe/Berlin",
-        "fr" => "Europe/Paris",
-        "it" => "Europe/Rome",
-        "gsw" => "Europe/Zurich",
-        _ => return ("UTC", Zone::UTC),
-    };
-    (id, Zone::parse("CET-1CEST,M3.5.0,M10.5.0/3").unwrap_or(Zone::UTC))
+fn fallback(language: &str) -> &'static str {
+    match language.trim() {
+        "de" => "Europe/Berlin\tCET-1CEST,M3.5.0,M10.5.0/3",
+        "fr" => "Europe/Paris\tCET-1CEST,M3.5.0,M10.5.0/3",
+        "it" => "Europe/Rome\tCET-1CEST,M3.5.0,M10.5.0/3",
+        "gsw" => "Europe/Zurich\tCET-1CEST,M3.5.0,M10.5.0/3",
+        _ => "UTC\tUTC0",
+    }
+}
+
+/// Name, tab and POSIX rule of the zone of this system, for programs that
+/// bring their own code for time zones.
+pub fn system_line() -> String {
+    let line = crate::fs::read_to_string(CONF_PATH).unwrap_or_default();
+    if parse_line(&line).is_some() {
+        return line.trim_end().into();
+    }
+    let language = crate::fs::read_to_string("/System/settings/language.conf");
+    fallback(&language.unwrap_or_default()).into()
 }
 
 fn load() -> (String, Zone) {
-    let line = crate::fs::read_to_string(CONF_PATH).unwrap_or_default();
-    let (id, zone) = parse_line(&line).unwrap_or_else(|| {
-        let language = crate::fs::read_to_string("/System/settings/language.conf");
-        fallback(&language.unwrap_or_default())
-    });
+    let line = system_line();
+    let (id, zone) = parse_line(&line).unwrap_or(("UTC", Zone::UTC));
     (String::from(id), zone)
 }
 

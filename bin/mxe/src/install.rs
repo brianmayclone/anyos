@@ -249,7 +249,7 @@ impl Rest {
             println!("  Left out:   {} files outside of the application", self.files);
         }
         if self.scripts {
-            println!("  Left out:   programs that the package would run during the installation");
+            println!("  Not run:    scripts of the package, some functions may be missing");
         }
     }
 }

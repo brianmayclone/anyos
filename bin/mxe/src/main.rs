@@ -73,6 +73,15 @@ fn environment() -> Vec<String> {
             list.push(format!("{}={}", name, value));
         }
     }
+    // The rule is for the C functions, the name for everything that knows all zones.
+    let zone = anyos_std::timezone::system_line();
+    let mut columns = zone.split('\t');
+    if let Some(tz) = variable("TZ") {
+        list.push(format!("TZ={}", tz));
+    } else if let (Some(name), Some(rule)) = (columns.next(), columns.next()) {
+        list.push(format!("TZ={}", rule));
+        list.push(format!("MXE_ZONE={}", name));
+    }
     list
 }
 

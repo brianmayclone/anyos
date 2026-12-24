@@ -102,7 +102,18 @@ plain! {
     lchown(user: u32, group: u32) -> i32;
     truncate(size: i64) -> i32;
     mkfifo(mode: u16) -> i32;
-    readlink(out: *mut c_char, size: usize) -> isize;
+}
+/// macOS names the zone of the computer by the target of `/etc/localtime`.
+pub unsafe extern "C" fn readlink(path: *const c_char, out: *mut c_char, size: usize) -> isize {
+    if !path.is_null() && matches!(CStr::from_ptr(path).to_bytes(), b"/etc/localtime" | b"/private/etc/localtime") {
+        if let Ok(zone) = std::env::var("MXE_ZONE") {
+            let target = format!("/var/db/timezone/zoneinfo/{zone}");
+            let len = target.len().min(size);
+            std::ptr::copy_nonoverlapping(target.as_ptr(), out as *mut u8, len);
+            return len as isize;
+        }
+    }
+    with(path, |path| libc::readlink(path, out, size))
 }
 pub unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> i32 {
     with(from, |from| with(to, |to| libc::rename(from, to)))

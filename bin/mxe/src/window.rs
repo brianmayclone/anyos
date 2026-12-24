@@ -6,7 +6,7 @@
 //! interface while it is `NEWS_READY`.
 use crate::install::{self, Loaded, Progress, Rest};
 use anyos_std::{format, i18n::{self, t}, process::{self, Thread}, String, Vec};
-use core::sync::atomic::{AtomicU32, Ordering::*};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 use libanyui_client as ui;
 use libmxecore::{signature::Signature, App};
 use ui::Widget;
@@ -154,11 +154,13 @@ fn confirm(v: &ui::View, apps: Vec<(App, Signature)>, rest: Rest) {
     row("Made for", t(install::made_for(app)), 164);
     row("Signed by", t(&install::signer(signature)), 190);
     let y = paragraph(v, t("Install apps only from sources you trust."), 226, c.text_secondary);
-    let more = if rest.scripts || rest.files != 0 {
-        "Only the app is installed. Drivers, services and programs that the package would run are left out."
-    } else {
-        "Not every macOS app works in anyOS yet."
+    let more = match (rest.scripts, rest.files != 0) {
+        (true, true) => "Scripts of the package are not run and files outside of the app are left out. Some functions may be missing.",
+        (true, false) => "Scripts of the package are not run. Some functions may be missing.",
+        (false, true) => "Files outside of the app are left out. Some functions may be missing.",
+        (false, false) => "Not every macOS app works in anyOS yet.",
     };
+    SCRIPTS.store(rest.scripts, Relaxed);
     paragraph(v, t(more), y, c.text_secondary);
     anyos_std::println!("MXE_IMAGE_CONFIRM {}", app.id);
     button(v, t("Cancel"), 1, false, |_| {
@@ -226,6 +228,9 @@ fn open(title: &str) -> (ui::Window, ui::View) {
 /// Progress bar of the page, 0 if it has none.
 static BAR: AtomicU32 = AtomicU32::new(0);
 
+/// Whether the package has scripts, which never run.
+static SCRIPTS: AtomicBool = AtomicBool::new(false);
+
 pub fn show(path: &str) {
     if !ui::init() {
         return;
@@ -260,6 +265,10 @@ pub fn show(path: &str) {
             Some(News::Installed(apps)) => {
                 anyos_std::println!("MXE_IMAGE_SAVED");
                 page(&v, symbol("circle-check", ui::theme::colors().success), t("Installed"), t("You find the app in Applications."));
+                if SCRIPTS.load(Relaxed) {
+                    let text = "This package contains scripts. anyOS did not run them, so some functions may be missing.";
+                    paragraph(&v, t(text), 124, ui::theme::colors().text);
+                }
                 // One app can be opened from here, the usual way with its question for permission.
                 let single = apps.len() == 1;
                 button(&v, t("Done"), single as i32, !single, |_| ui::quit());

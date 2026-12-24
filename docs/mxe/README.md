@@ -108,8 +108,8 @@ an interrupted installation leaves no half application under its name.
 
 Of an installer package MXE takes the applications and nothing else. On macOS a
 package may bring drivers, services and scripts that run with the rights of the
-system. MXE never unpacks or runs those scripts, and the window says that
-something was left out. A package without an application is refused.
+system. MXE never unpacks or runs those scripts, and the window says so
+before and after the installation. `mxe info` lists what is left out. A package without an application is refused.
 
 ### Signatures
 

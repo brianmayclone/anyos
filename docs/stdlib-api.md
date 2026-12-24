@@ -327,6 +327,7 @@ The system clock and all stored times are UTC. A program that shows a time, or a
 | `local(utc: i64) -> DateTime` | A stored time, for example of a file, as people see it |
 | `local_time(buf: &mut [u8; 8]) -> u32` | Same record as `sys::time`, in local time |
 | `system() -> Zone`, `system_id() -> String` | The chosen zone and its name, such as `Europe/Berlin` |
+| `system_line() -> String` | Name, tab and POSIX rule of the chosen zone, for programs with their own time zone code |
 | `set_system(line: &str) -> bool` | Choose a zone by its line in `/System/timezones.tsv` |
 
 `Zone::parse` reads a POSIX rule such as `CET-1CEST,M3.5.0,M10.5.0/3`; `offset_at`, `to_local` and `to_utc` apply it,

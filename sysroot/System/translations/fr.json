@@ -2182,6 +2182,9 @@
   "The printer did not take the document.": "L’imprimante n’a pas accepté le document.",
   "Printer": "Imprimante",
   "Checking the package": "Vérification du paquet",
-  "Only the app is installed. Drivers, services and programs that the package would run are left out.": "Seule l’app est installée. Les pilotes, services et programmes que le paquet exécuterait sont ignorés.",
+  "Scripts of the package are not run and files outside of the app are left out. Some functions may be missing.": "Les scripts du paquet ne sont pas exécutés et les fichiers hors de l’app sont ignorés. Certaines fonctions peuvent manquer.",
+  "Scripts of the package are not run. Some functions may be missing.": "Les scripts du paquet ne sont pas exécutés. Certaines fonctions peuvent manquer.",
+  "Files outside of the app are left out. Some functions may be missing.": "Les fichiers hors de l’app sont ignorés. Certaines fonctions peuvent manquer.",
+  "This package contains scripts. anyOS did not run them, so some functions may be missing.": "Ce paquet contient des scripts. anyOS ne les a pas exécutés, certaines fonctions peuvent donc manquer.",
   "the package contains no application, only files for the system": "le paquet ne contient aucune app, seulement des fichiers pour le système"
 }

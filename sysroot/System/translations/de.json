@@ -6092,6 +6092,9 @@
   "The document is on its way to the printer.": "Das Dokument ist unterwegs zum Drucker.",
   "The printer did not take the document.": "Der Drucker hat das Dokument nicht angenommen.",
   "Checking the package": "Das Paket wird geprüft",
-  "Only the app is installed. Drivers, services and programs that the package would run are left out.": "Nur die App wird installiert. Treiber, Dienste und Programme, die das Paket ausführen würde, bleiben weg.",
+  "Scripts of the package are not run and files outside of the app are left out. Some functions may be missing.": "Skripte des Pakets werden nicht ausgeführt, Dateien außerhalb der App bleiben weg. Einige Funktionen können fehlen.",
+  "Scripts of the package are not run. Some functions may be missing.": "Skripte des Pakets werden nicht ausgeführt. Einige Funktionen können fehlen.",
+  "Files outside of the app are left out. Some functions may be missing.": "Dateien außerhalb der App bleiben weg. Einige Funktionen können fehlen.",
+  "This package contains scripts. anyOS did not run them, so some functions may be missing.": "Dieses Paket enthält Skripte. anyOS hat sie nicht ausgeführt, einige Funktionen können deshalb fehlen.",
   "the package contains no application, only files for the system": "das Paket enthält keine App, nur Dateien für das System"
 }
