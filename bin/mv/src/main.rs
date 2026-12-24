@@ -22,37 +22,72 @@ fn main() {
         return;
     }
 
-    // Copy source to destination
-    let src_fd = anyos_std::fs::open(src, 0);
-    if src_fd == u32::MAX {
-        anyos_std::println!("mv: cannot open '{}'", src);
-        return;
+    if let Err(action) = move_file(src, dst) {
+        anyos_std::println!("mv: cannot {}, '{}' stays", action, src);
+        anyos_std::process::exit(1);
+    }
+}
+
+fn move_file(src: &str, dst: &str) -> Result<(), &'static str> {
+    use anyos_std::fs;
+
+    let (mut from, mut to) = ([0u32; 7], [0u32; 7]);
+    if fs::lstat(src, &mut from) != 0 {
+        return Err("open the source");
+    }
+    let same = fs::same_file(src, dst);
+    let exists = fs::lstat(dst, &mut to) == 0;
+    // Renaming would replace an empty folder.
+    if exists && !same && (from[0] == 1 || to[0] == 1) {
+        return Err("replace a folder");
+    }
+    if fs::rename(src, dst) == 0 {
+        return Ok(());
+    }
+    if same || from[0] == 1 || from[2] & 1 != 0 {
+        return Err("rename");
     }
 
-    let dst_fd = anyos_std::fs::open(
-        dst,
-        anyos_std::fs::O_WRITE | anyos_std::fs::O_CREATE | anyos_std::fs::O_TRUNC,
-    );
-    if dst_fd == u32::MAX {
-        anyos_std::println!("mv: cannot create '{}'", dst);
-        anyos_std::fs::close(src_fd);
-        return;
+    // Another volume. The source is removed when all of it has arrived.
+    let input = fs::open(src, 0);
+    if input == u32::MAX {
+        return Err("open the source");
     }
-
-    let mut buf = [0u8; 512];
-    loop {
-        let n = anyos_std::fs::read(src_fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
+    let output = fs::open(dst, fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC);
+    if output == u32::MAX {
+        fs::close(input);
+        return Err("create the target");
+    }
+    let mut buf = anyos_std::vec![0u8; 256 * 1024];
+    let copied = loop {
+        let len = fs::read(input, &mut buf) as usize;
+        // Errors are far larger than any block.
+        let Some(mut data) = buf.get(..len) else { break Err("read the source") };
+        if data.is_empty() {
+            break Ok(());
         }
-        anyos_std::fs::write(dst_fd, &buf[..n as usize]);
+        while !data.is_empty() {
+            let len = fs::write(output, data) as usize;
+            if len == 0 || len > data.len() {
+                break;
+            }
+            data = &data[len..];
+        }
+        if !data.is_empty() {
+            break Err("write the target");
+        }
+    };
+    fs::close(input);
+    let closed = fs::close(output) == 0;
+    let copied = copied.and(if closed { Ok(()) } else { Err("write the target") });
+    if copied.is_err() {
+        if !exists {
+            fs::unlink(dst);
+        }
+        return copied;
     }
-
-    anyos_std::fs::close(src_fd);
-    anyos_std::fs::close(dst_fd);
-
-    // Remove source
-    if anyos_std::fs::unlink(src) == u32::MAX {
-        anyos_std::println!("mv: warning: copied but could not remove '{}'", src);
+    if fs::unlink(src) == u32::MAX {
+        return Err("remove the source after copying");
     }
+    Ok(())
 }

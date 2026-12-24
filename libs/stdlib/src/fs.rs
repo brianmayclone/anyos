@@ -276,6 +276,28 @@ pub fn remove_tree(path: &str) -> bool {
     unlink(path) == 0
 }
 
+/// Whether two paths lead to one file, also through links at their end. Most
+/// volumes do not tell upper and lower case apart, so neither does this.
+pub fn same_file(a: &str, b: &str) -> bool {
+    let mut cwd = [0u8; 512];
+    let len = getcwd(&mut cwd) as usize;
+    let cwd = cwd.get(..len).and_then(|cwd| core::str::from_utf8(cwd).ok()).unwrap_or("/");
+    let real = |path: &str| {
+        let mut path = crate::path::absolute(path, cwd.trim_end_matches('\0'));
+        for _ in 0..16 {
+            let (mut stat, mut target) = ([0u32; 7], [0u8; 256]);
+            if lstat(&path, &mut stat) != 0 || stat[2] & 1 == 0 {
+                break;
+            }
+            let len = readlink(&path, &mut target) as usize;
+            let Some(Ok(target)) = target.get(..len).map(core::str::from_utf8) else { break };
+            path = crate::path::absolute(target, crate::path::parent(&path));
+        }
+        path.to_lowercase()
+    };
+    real(a) == real(b)
+}
+
 /// Rename (move) a file or directory. Returns 0 on success, u32::MAX on error.
 pub fn rename(old_path: &str, new_path: &str) -> u32 {
     let mut old_buf = [0u8; 257];

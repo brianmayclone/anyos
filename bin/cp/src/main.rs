@@ -22,6 +22,12 @@ fn main() {
         return;
     }
 
+    // Opening the target empties it.
+    if anyos_std::fs::same_file(src, dst) {
+        anyos_std::println!("cp: '{}' and '{}' are the same file", src, dst);
+        anyos_std::process::exit(1);
+    }
+
     // Open source for reading
     let src_fd = anyos_std::fs::open(src, 0);
     if src_fd == u32::MAX {
