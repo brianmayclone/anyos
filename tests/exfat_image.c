@@ -53,8 +53,48 @@ static void filename_roundtrip(void) {
     free(image);
 }
 
+// Directories report whole clusters, also after they have grown.
+static void directory_sizes(void) {
+    uint8_t *image = calloc(1, 16 * 1024 * 1024);
+    assert(image);
+    ExFat fs;
+    exfat_init(&fs, image, 0, 32768, 8);
+    exfat_write_boot(&fs);
+    exfat_init_fs(&fs);
+    exfat_create_dir(&fs, 0, "empty", 0, 0, 0755, 0);
+    uint32_t full = exfat_create_dir(&fs, 0, "full", 0, 0, 0755, 0);
+    for (int i = 0; i < 100; ++i) {
+        char name[40];
+        snprintf(name, sizeof(name), "a file with a longer name %d", i);
+        exfat_add_file(&fs, full, name, (const uint8_t *)"ok", 2, 0, 0, 0644, 0);
+    }
+    exfat_flush(&fs);
+    ExFatNode *tree = exfat_read_dir_tree(&fs, fs.root_cluster);
+    assert(exfat_find_child(tree, "empty")->data_length == 4096);
+    ExFatNode *dir = exfat_find_child(tree, "full");
+    assert(dir->child_count == 100 && dir->data_length == 4 * 4096);
+    uint8_t *entry = image + exfat_abs_offset(&fs, exfat_cluster_to_sector(&fs, dir->dir_cluster))
+                   + dir->entry_offset;
+    assert(read_le16(entry + 2) == exfat_entry_set_checksum(entry, dir->entry_set_len));
+    // Only the last cluster may hold an end marker.
+    for (uint32_t c = full; read_le32(fs.fat_cache + c * 4) < 0xFFFFFFF8u; c = read_le32(fs.fat_cache + c * 4)) {
+        uint8_t *data = image + exfat_abs_offset(&fs, exfat_cluster_to_sector(&fs, c));
+        for (int off = 0; off < 4096; off += 32) assert(data[off]);
+    }
+    exfat_free_tree(tree);
+    const char *out = getenv("EXFAT_IMAGE");  // For fsck.exfat.
+    if (out) {
+        FILE *file = fopen(out, "wb");
+        assert(file && fwrite(image, 1, 16 * 1024 * 1024, file) == 16 * 1024 * 1024);
+        fclose(file);
+    }
+    exfat_free(&fs);
+    free(image);
+}
+
 int main(void) {
     filename_limits();
+    directory_sizes();
     filename_roundtrip();
     const size_t high = (size_t)8 << 30;
     const size_t length = high + 8192;

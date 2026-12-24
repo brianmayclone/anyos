@@ -1313,6 +1313,58 @@ void exfat_populate_sysroot_filtered(ExFat *fs, const char *sysroot_path,
     exfat_populate_dir_filtered(fs, sysroot_path, fs->root_cluster, "", include);
 }
 
+static void exfat_read_cluster(const ExFat *fs, uint32_t cluster, uint8_t *data)
+{
+    uint32_t sector = exfat_cluster_to_sector(fs, cluster);
+    for (uint32_t s = 0; s < fs->spc; ++s)
+        exfat_read_sector(fs, sector + s, data + s * SECTOR_SIZE);
+}
+
+/*
+ * Give every directory below `dir` its real size: whole clusters, as exFAT
+ * requires. Directories grow while they are filled, so this runs at the end.
+ * An end marker ends the entire directory, so unused slots before the last
+ * cluster become inactive entries.
+ */
+static void exfat_finish_dirs(ExFat *fs, const ExFatNode *dir)
+{
+    uint8_t *data = (uint8_t *)malloc(fs->cluster_size);
+    if (!data) fatal("exfat_finish_dirs: malloc failed");
+
+    uint32_t clusters = 1;
+    for (uint32_t cluster = dir->first_cluster;; ++clusters) {
+        uint32_t next = read_le32(fs->fat_cache + cluster * 4);
+        if (next < 2 || next >= fs->cluster_count + 2) break;
+        if (clusters > fs->cluster_count) fatal("exFAT: directory chain has a loop");
+        exfat_read_cluster(fs, cluster, data);
+        for (uint32_t off = 0; off < fs->cluster_size; off += 32)
+            if (data[off] == 0) data[off] = 1;
+        exfat_write_cluster(fs, cluster, data, fs->cluster_size);
+        cluster = next;
+    }
+
+    /* The root directory has no entry of its own. */
+    if (dir->entry_set_len) {
+        uint64_t size = (uint64_t)clusters * fs->cluster_size;
+        if (dir->data_length != size) {
+            exfat_read_cluster(fs, dir->dir_cluster, data);
+            uint8_t *set = data + dir->entry_offset;
+            write_le64(set + 32 + 8, size);
+            write_le64(set + 32 + 24, size);
+            write_le16(set + 2, exfat_entry_set_checksum(set, dir->entry_set_len));
+            exfat_write_cluster(fs, dir->dir_cluster, data, fs->cluster_size);
+        }
+    }
+    free(data);
+
+    for (int i = 0; i < dir->child_count; ++i) {
+        const ExFatNode *child = &dir->children[i];
+        if ((child->attrs & EXFAT_ATTR_DIR) && child->first_cluster >= 2 &&
+            child->first_cluster < fs->cluster_count + 2)
+            exfat_finish_dirs(fs, child);
+    }
+}
+
 /*
  * Write the in-memory FAT cache and allocation bitmap to disk.
  * Mirrors ExFatFormatter.flush_fat_and_bitmap().
@@ -1323,6 +1375,10 @@ void exfat_flush(ExFat *fs)
     uint32_t cluster;
     uint32_t offset;
     uint32_t num_clusters;
+
+    ExFatNode *root = exfat_read_dir_tree(fs, fs->root_cluster);
+    exfat_finish_dirs(fs, root);
+    exfat_free_tree(root);
 
     /* Write FAT sectors */
     for (s = 0; s < fs->fat_length; ++s) {
