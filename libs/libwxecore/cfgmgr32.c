@@ -69,7 +69,8 @@ static U walk(Inventory *inv, Key key, U level, U start) {
         e = RegOpenKeyExW(key, name, 0, READ, &child);
         if (e == 2) continue;
         if (e) return FAILURE;
-        for (U j = 0; j < n; ++j) inv->id[start + j] = name[j];
+        // Device instance identifiers are in capitals, however the key is spelled.
+        for (U j = 0; j < n; ++j) inv->id[start + j] = wxe_uppercase(name[j]);
         inv->id[start + n] = level < 2 ? '\\' : 0;
         U err = level < 2 ? walk(inv, child, level + 1, start + n + 1)
                           : append_id(inv, child, start + n);

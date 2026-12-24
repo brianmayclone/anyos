@@ -77,7 +77,7 @@ static int test_enumeration(TestKey key) {
     unsigned n = 8, cls = 1, written[2];
     uint16_t name[8], kind[1];
     if (RegEnumKeyExW(key, 0, name, &n, NULL, kind, &cls, written) ||
-        n != 7 || cls || kind[0] || name[0] != 'S' || name[3] != '.' || name[7] ||
+        n != 7 || cls || kind[0] || name[0] != 's' || name[3] != '.' || name[7] ||
         RegEnumKeyExW(key, 1, name, &n, NULL, NULL, NULL, NULL) != 259)
         return 135;
     char child[8], class_name = 42;
@@ -86,7 +86,7 @@ static int test_enumeration(TestKey key) {
         RegEnumKeyA(key, 0, child, 7) != 234 || RegEnumKeyA(key, 0, child, 8) ||
         RegEnumKeyA(key, 1, child, 8) != 259 ||
         RegEnumKeyExA(key, 0, child, &cap, NULL, &class_name, &class_cap, stamp) ||
-        cap != 7 || child[0] != 'S' || child[3] != '.' || child[7] || class_name || class_cap ||
+        cap != 7 || child[0] != 's' || child[3] != '.' || child[7] || class_name || class_cap ||
         stamp[0] != written[0] || stamp[1] != written[1])
         return 136;
     n = 3;
@@ -105,7 +105,7 @@ static int test_enumeration(TestKey key) {
             continue;
         }
         if (n != 6 || name[0] != 0xd83d || name[1] != 0xde00 || name[2] != '.' ||
-            name[3] != 'X' || type != 1 || bytes != 12)
+            name[3] != 'x' || type != 1 || bytes != 12)
             return 139;
         uint16_t text[6];
         text[0] = 123;

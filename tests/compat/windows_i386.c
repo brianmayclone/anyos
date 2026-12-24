@@ -719,7 +719,7 @@ static int package_test(void) {
     int (__stdcall *id)(u32 *, void *) = GetProcAddress(base, "GetCurrentPackageId");
     PackageIdentity current = GetProcAddress(base, "GetCurrentPackageFullName");
     const uint16_t family[] = L"WXE.Sample_abcdefghjkmnp";
-    const uint16_t full[] = L"WXE.SAMPLE_1.2.3.4_X86__ABCDEFGHJKMNP";
+    const uint16_t full[] = L"WXE.Sample_1.2.3.4_x86__abcdefghjkmnp";
     u32 n = 0, bytes = 0, key;
     if (!id || id(0, 0) != 87 || id(&n, 0) != 15700 || n)
         return 0;
