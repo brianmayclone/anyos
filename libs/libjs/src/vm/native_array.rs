@@ -27,7 +27,7 @@ fn this_array(vm: &Vm) -> Option<Rc<RefCell<JsArray>>> {
 }
 
 /// Resolve a possibly-negative index against a length.
-fn resolve_index(idx: f64, len: usize) -> usize {
+pub(super) fn resolve_index(idx: f64, len: usize) -> usize {
     let int = if idx.is_nan() {
         0.0
     } else if idx.is_infinite() {
@@ -177,6 +177,10 @@ fn this_array_like_len(vm: &mut Vm) -> Option<(JsValue, usize)> {
 /// Snapshot present array-like entries from `this`.
 fn this_array_like_entries(vm: &mut Vm) -> Option<(JsValue, usize, Vec<(usize, JsValue)>)> {
     let (this_obj, len) = this_array_like_len(vm)?;
+    if let Some(array) = dense_array(vm, &this_obj) {
+        let entries = array.borrow().iter_entries().map(|(at, value)| (at, value.clone())).collect();
+        return Some((this_obj, len, entries));
+    }
     let mut entries = Vec::new();
     if len > SPARSE_INDEX_SCAN_THRESHOLD {
         let mut indices = Vec::new();
@@ -362,7 +366,7 @@ pub fn array_pop(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 /// An array without holes, descriptors or anything that watches its slots.
-fn dense_array(vm: &Vm, value: &JsValue) -> Option<Rc<RefCell<JsArray>>> {
+pub(super) fn dense_array(vm: &Vm, value: &JsValue) -> Option<Rc<RefCell<JsArray>>> {
     let JsValue::Array(array) = value else { return None };
     let plain = {
         let array = array.borrow();
@@ -950,6 +954,9 @@ pub fn array_copy_within(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 
 pub fn array_index_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if let Some(at) = super::dense::position(vm, args, |a, b| a.strict_eq(b)) {
+        return JsValue::Number(at.map_or(-1.0, |at| at as f64));
+    }
     let (_this_obj, len, entries) = match this_array_like_entries(vm) {
         Some(v) => v,
         None => return JsValue::Undefined,
@@ -1013,6 +1020,11 @@ pub fn array_last_index_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn array_includes(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let same = |a: &JsValue, b: &JsValue| a.strict_eq(b)
+        || matches!((a, b), (JsValue::Number(a), JsValue::Number(b)) if a.is_nan() && b.is_nan());
+    if let Some(at) = super::dense::position(vm, args, same) {
+        return JsValue::Bool(at.is_some());
+    }
     let (_this_obj, len, entries) = match this_array_like_entries(vm) {
         Some(v) => v,
         None => return JsValue::Undefined,
@@ -1151,6 +1163,9 @@ fn to_string_vm(vm: &mut Vm, value: &JsValue) -> Option<String> {
 }
 
 pub fn array_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if let Some(copy) = super::dense::slice(vm, args) {
+        return copy;
+    }
     let (this_obj, len, entries) = match this_array_like_entries(vm) {
         Some(v) => v,
         None => return JsValue::Undefined,
@@ -1238,7 +1253,7 @@ fn is_ordinary_array_ctor(vm: &Vm, ctor: &JsValue) -> bool {
         if ctor.borrow().prototype.as_ref().is_some_and(|proto| Rc::ptr_eq(proto, &vm.array_proto)))
 }
 
-fn array_species_create(vm: &mut Vm, original: &JsValue, length: usize) -> Option<JsValue> {
+pub(super) fn array_species_create(vm: &mut Vm, original: &JsValue, length: usize) -> Option<JsValue> {
     let is_array = is_array_value(vm, original)?;
     if !is_array {
         let mut arr = JsArray::new();
@@ -1461,8 +1476,8 @@ fn array_species_create_concat(vm: &mut Vm, original: &JsValue) -> Option<JsValu
     }
 }
 
-fn concat_define_result_index(vm: &mut Vm, target: &JsValue, index: usize, value: JsValue) -> bool {
-    let key = alloc::format!("{}", index);
+pub(super) fn concat_define_result_index(vm: &mut Vm, target: &JsValue, index: usize, value: JsValue) -> bool {
+    let name = || alloc::format!("{}", index);
     match target {
         JsValue::Array(arr) => {
             let mut arr = arr.borrow_mut();
@@ -1476,6 +1491,7 @@ fn concat_define_result_index(vm: &mut Vm, target: &JsValue, index: usize, value
             true
         }
         JsValue::Object(obj) => {
+            let key = name();
             let mut obj = obj.borrow_mut();
             let non_extensible = obj.properties.contains_key("__non_extensible__");
             if let Some(existing) = obj.properties.get(&key) {
@@ -1493,6 +1509,7 @@ fn concat_define_result_index(vm: &mut Vm, target: &JsValue, index: usize, value
             true
         }
         JsValue::Function(f) => {
+            let key = name();
             let mut func = f.borrow_mut();
             if !func.own_props.contains_key(&key)
                 && matches!(
@@ -1515,7 +1532,7 @@ fn concat_define_result_index(vm: &mut Vm, target: &JsValue, index: usize, value
     }
 }
 
-fn concat_set_result_length(target: &JsValue, length: usize) {
+pub(super) fn concat_set_result_length(target: &JsValue, length: usize) {
     match target {
         JsValue::Array(arr) => arr.borrow_mut().length = length,
         JsValue::Object(obj) => {

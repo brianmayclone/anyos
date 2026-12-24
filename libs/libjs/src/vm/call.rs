@@ -1246,6 +1246,9 @@ impl Vm {
         let saved_receiver = self.current_this.clone();
         let saved_depth = self.frames.len();
         let stack_before = self.stack.len();
+        if !construct && self.enter_callback(callee, args, &this_val) {
+            return self.finish_callback(saved_receiver, saved_depth, stack_before);
+        }
         // Handlers of the script around this call must wait for the native
         // caller, also when the callee itself is native.
         let prev_target = core::mem::replace(&mut self.run_target_depth, saved_depth);
@@ -1270,9 +1273,38 @@ impl Vm {
             return result;
         }
 
-        // Bytecode function: run until we're back to saved depth.
-        self.run_target_depth = saved_depth;
-        let result = self.run();
+        self.finish_callback(saved_receiver, saved_depth, stack_before)
+    }
+
+    /// Ordinary script functions start as in a call from script.
+    fn enter_callback(&mut self, callee: &JsValue, args: &[JsValue], this_val: &JsValue) -> bool {
+        let JsValue::Function(function) = callee else { return false };
+        if !matches!(&function.borrow().kind, FnKind::Bytecode(_)) {
+            return false;
+        }
+        let base = self.stack.len();
+        self.stack.push(this_val.clone());
+        self.stack.push(callee.clone());
+        self.stack.extend_from_slice(args);
+        // The native caller may not have looked at an earlier exception yet.
+        let earlier = self.last_exception.take();
+        let entered = self.enter_stack_call(base + 1, true);
+        self.last_exception = earlier;
+        if !entered {
+            self.stack.truncate(base);
+        }
+        entered
+    }
+
+    /// Run what `call_value` has started until its frame is gone.
+    fn finish_callback(&mut self, saved_receiver: JsValue, saved_depth: usize, stack_before: usize) -> JsValue {
+        let prev_target = core::mem::replace(&mut self.run_target_depth, saved_depth);
+        // A calculation may already have left its result.
+        let result = if self.frames.len() > saved_depth {
+            self.run()
+        } else {
+            self.stack.pop().unwrap_or(JsValue::Undefined)
+        };
         self.run_target_depth = prev_target;
         self.current_this = saved_receiver;
         if self.frames.len() > saved_depth {

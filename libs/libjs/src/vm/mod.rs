@@ -82,6 +82,7 @@ pub(crate) mod lookup;
 pub mod profile;
 pub mod iter;
 pub(crate) mod iterators;
+mod dense;
 pub mod native_array;
 mod native_bigint;
 pub mod native_console;
