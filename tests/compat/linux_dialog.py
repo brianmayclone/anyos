@@ -31,7 +31,8 @@ def area(path, color):
 def programs(guest, mouse):
     """Pictures before and after a click into the main window."""
     guest.open_terminal()
-    guest.command("killall lxegui")
+    guest.enter("killall lxegui")  # lxe reports the ended program as an error
+    time.sleep(4)
     guest.command("lxe apt install -y gimp libreoffice-writer libreoffice-gtk3", 1800)
     for name, command, keys in (("gimp", "gimp-2.10 /opt/red.ppm", ["shift-ctrl-s"]),
                                 ("writer", "libreoffice --writer", ["a", "b", "ctrl-q"])):
@@ -48,7 +49,7 @@ def programs(guest, mouse):
         time.sleep(2)
         guest.screenshot(name + "-clicked")
         guest.open_terminal()
-        guest.command("killall lxegui")
+        guest.enter("killall lxegui")
         time.sleep(4)
 
 
