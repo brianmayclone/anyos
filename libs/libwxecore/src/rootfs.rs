@@ -5813,9 +5813,6 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
             return false;
         }
     }
-    if !PROVIDERS.iter().all(|provider| provider.current(config)) {
-        return false;
-    }
     fs::read_to_vec(&dll_routes_path(config)).is_ok_and(|routes| routes == DLL_ROUTES.as_bytes())
         && crate::cmdroutes::cmd_dlls()
             .chain(BASE_DLLS.iter().copied())
@@ -5824,16 +5821,19 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
                 fs::stat(&installed_dll_path(config, dll), &mut st) == 0
                     && st[0] == 0
                     && st[1] >= 512
-        && PROFILE_FOLDERS.iter().all(|dir| path_exists(&join(&config.drive_c, dir)))
             })
         && path_exists(&join(&config.drive_c, "Windows/Fonts"))
         && MENU_FOLDERS.iter().all(|dir| path_exists(&desktop_ini(config, dir)))
+        && PROFILE_FOLDERS.iter().all(|dir| path_exists(&join(&config.drive_c, dir)))
         && path_exists(&join(&config.drive_c, "Users/Public/Desktop"))
         && path_exists(&join(&config.drive_c, "Users/Public/Documents"))
         && path_exists(&join(&config.drive_c, "Program Files/Common Files"))
         && path_exists(&join(&config.drive_c, "Program Files (x86)/Common Files"))
         && path_exists(&join(&config.drive_c, "Users/Default"))
         && path_exists(&join(&config.drive_c, "Users/Default/AppData/Local/Temp"))
+        && path_exists(&join(&config.drive_c, "Windows/Temp"))
+}
+
 /// The other folders of a new profile, each after its parent. The shell
 /// functions only return folders that exist (folder_paths.h, shell_folders.h).
 const PROFILE_FOLDERS: &[&str] = &[
@@ -5874,9 +5874,6 @@ const PROFILE_FOLDERS: &[&str] = &[
     "Users/Default/AppData/Local/Programs",
     "Users/Default/AppData/Local/Programs/Common",
 ];
-
-        && path_exists(&join(&config.drive_c, "Windows/Temp"))
-}
 
 /// Setup programs remove the folders of the start menu that they find empty,
 /// and publish no shortcut if one of these is missing afterwards. Like on
@@ -5958,11 +5955,11 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
     ] {
         if !ensure_dir(&dir) {
             ok = false;
-    for dir in PROFILE_FOLDERS {
-        ok &= ensure_dir(&join(&config.drive_c, dir));
+        }
     }
 
-        }
+    for dir in PROFILE_FOLDERS {
+        ok &= ensure_dir(&join(&config.drive_c, dir));
     }
 
     // Make the installed native font available inside the Windows file
@@ -6104,75 +6101,8 @@ pub(crate) fn redistributable_fallback(name: &str, data: &[u8]) -> Option<alloc:
     Some(crate::wxedll::build_profile_dll(dll, &[DLL_ROUTES, UI_ROUTES], seed))
 }
 
-/// Direct3D providers (scripts/wxe-mesa). Optional in the image. The id names
-/// the build, so a system update replaces the copies on drive C.
-struct Provider {
-    id: &'static str,
-    record: &'static str,
-    files: &'static [(&'static str, &'static str)],
-}
-const PROVIDERS: [Provider; 2] = [
-    Provider {
-        id: "/System/share/wxe/d3d9.id",
-        record: "d3d9-id",
-        files: &[("/System/share/wxe/d3d9.dll", "Windows/SysWOW64/wxe-d3d9.dll")],
-    },
-    Provider {
-        id: "/System/share/wxe/d3d11.id",
-        record: "d3d11-id",
-        files: &[
-            ("/System/share/wxe/d3d11.dll", "Windows/System32/wxe-d3d11.dll"),
-            ("/System/share/wxe/vulkan.dll", "Windows/System32/wxe-vulkan.dll"),
-        ],
-    },
-];
-
-impl Provider {
-    fn current(&self, config: &WxeConfig) -> bool {
-        let Ok(id) = fs::read_to_vec(self.id) else {
-            return true;
-        };
-        self.files.iter().all(|(_, guest)| path_exists(&join(&config.drive_c, guest)))
-            && fs::read_to_vec(&join(&config.db, self.record)).is_ok_and(|have| have == id)
-    }
-
-    fn install(&self, config: &WxeConfig) -> bool {
-        if self.current(config) {
-            return true;
-        }
-        // Record the id last. An interrupted copy is repeated.
-        let Ok(id) = fs::read_to_vec(self.id) else {
-            return false;
-        };
-        self.files.iter().all(|(from, guest)| copy_file(from, &join(&config.drive_c, guest)))
-            && fs::write_bytes(&join(&config.db, self.record), &id).is_ok()
-    }
-}
-
-/// Copy in pieces, providers can be larger than the memory to spare.
-fn copy_file(from: &str, to: &str) -> bool {
-    use fs::{Read, Write};
-    let Ok(mut source) = fs::File::open(from) else {
-        return false;
-    };
-    let Ok(mut target) = fs::File::create(to) else {
-        return false;
-    };
-    let mut block = alloc::vec![0u8; 1 << 20];
-    loop {
-        match source.read(&mut block) {
-            Ok(0) => return true,
-            Ok(count) if target.write_all(&block[..count]).is_ok() => {}
-            _ => return false,
-        }
-    }
-}
-
 pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     let mut ok = true;
-    for provider in &PROVIDERS {
-        ok &= provider.install(config);
-    }
     for path in PE32_RUNTIME_PATHS {
         ok &= fs::write_bytes(&join(&config.drive_c, path), WXE32).is_ok();
     }
@@ -6320,7 +6250,7 @@ fn route_count(manifest: &str) -> usize {
         .count()
 }
 
-fn join(base: &str, rel: &str) -> String {
+pub(crate) fn join(base: &str, rel: &str) -> String {
     if base.ends_with('/') {
         alloc::format!("{}{}", base, rel)
     } else {

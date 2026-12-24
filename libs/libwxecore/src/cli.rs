@@ -60,12 +60,14 @@ pub fn run_cli(raw: &str) {
             {
                 process::exit(1);
             }
+            install_providers(&stock);
             return;
         }
         if !crate::rootfs::runtime_ready(&stock) && !crate::rootfs::ensure_rootfs_layout(&stock) {
             log_warn!("wxe: automatic setup deferred to first launch");
             process::exit(1);
         }
+        install_providers(&stock);
         log_ok!("wxe: offline runtime ready");
         return;
     }
@@ -332,6 +334,7 @@ fn repair(config: &WxeConfig) {
         log_error!("wxe repair: root layout incomplete");
         anyos_std::process::exit(1);
     }
+    install_providers(config);
     log_ok!("wxe repair: ready at {}", config.drive_c);
 }
 
@@ -374,8 +377,16 @@ fn inspect_file(path: &str) -> Result<crate::pe::PeInfo, &'static str> {
     result
 }
 
+/// Programs start without a provider too, so its absence is no error.
+fn install_providers(config: &WxeConfig) {
+    for problem in crate::providers::install(config) {
+        log_warn!("wxe: {}", problem);
+    }
+}
+
 fn ensure_runtime(config: &WxeConfig) -> bool {
     if crate::rootfs::runtime_ready(config) {
+        install_providers(config);
         return true;
     }
     let _approval = maintenance(config, false);
@@ -384,6 +395,7 @@ fn ensure_runtime(config: &WxeConfig) -> bool {
         log_error!("wxe: setup failed. Check free space and run wxe repair.");
         return false;
     }
+    install_providers(config);
     true
 }
 

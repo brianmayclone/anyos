@@ -33,6 +33,8 @@ mod time_zones;
 #[cfg(not(feature = "host"))]
 pub mod rootfs;
 #[cfg(not(feature = "host"))]
+mod providers;
+#[cfg(not(feature = "host"))]
 pub mod wxedll;
 
 #[cfg(not(feature = "host"))]
