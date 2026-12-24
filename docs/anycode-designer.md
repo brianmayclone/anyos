@@ -36,7 +36,7 @@ placed by their container and cannot be moved by hand.
 
 | File in `apps/anycode/src` | Task |
 |---|---|
-| `logic/designer.rs` | the document, its file, the code made from it |
+| `logic/designer/` | the document (`mod.rs`), kinds of controls, values, events, files, generated Rust and JavaScript |
 | `logic/designer_arrange.rs` | geometry: anchors, docking, guides, lining up, copying. No UI, has tests |
 | `logic/form_editor.rs` | selection, dragging, keys, properties, undo |
 | `ui/form_preview.rs` | a form made of real controls, also for trying it out |
