@@ -14,6 +14,7 @@ The **anyos_std** crate is the standard library for user-space Rust programs on 
 - [io -- Printing](#io----printing)
 - [process -- Process Management](#process----process-management)
 - [sys -- System Information](#sys----system-information)
+- [timezone -- Local Time](#timezone----local-time)
 - [heap -- Memory Allocation](#heap----memory-allocation)
 - [fs -- Filesystem Operations](#fs----filesystem-operations)
 - [net -- Networking](#net----networking)
@@ -231,7 +232,7 @@ pub struct Child {
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `time` | `fn time(buf: &mut [u8; 8]) -> u32` | Get current time. Writes `[year_lo, year_hi, month, day, hour, min, sec, 0]`. |
+| `time` | `fn time(buf: &mut [u8; 8]) -> u32` | Get the current time in UTC. Writes `[year_lo, year_hi, month, day, hour, min, sec, 0]`. Use [`timezone`](#timezone----local-time) for a time that people see. |
 | `uptime` | `fn uptime() -> u32` | System uptime in ticks. Divide by `tick_hz()` for seconds. |
 | `tick_hz` | `fn tick_hz() -> u32` | Timer tick frequency (typically 1000 Hz). |
 | `sysinfo` | `fn sysinfo(cmd: u32, buf: &mut [u8]) -> u32` | Command 0 writes memory data, command 1 writes thread entries, command 2 returns CPU count, and commands 4/7 return hardware/NUMA information. Command 9 resolves immutable application identity using a 72-byte buffer: input TID at 0, application ID at 0..64, UID at 64 and capabilities at 68. |
@@ -312,6 +313,29 @@ pub struct ThermalEntry {
 | `i2c_read_byte` | `fn i2c_read_byte(addr: u8, reg: u8) -> Option<u8>` | Read a byte from I2C device. |
 | `i2c_write_byte` | `fn i2c_write_byte(addr: u8, reg: u8, value: u8) -> Result<(), ()>` | Write a byte to I2C device. |
 | `i2c_detect` | `fn i2c_detect(addr: u8) -> bool` | Probe whether an I2C device is present. |
+
+---
+
+## `timezone` -- Local Time
+
+The system clock and all stored times are UTC. A program that shows a time, or asks what "today" is, converts it here.
+
+| Function | Description |
+|----------|-------------|
+| `now() -> DateTime` | Current date and time in the zone of this computer |
+| `now_utc() -> i64` | Seconds since 1970 |
+| `local(utc: i64) -> DateTime` | A stored time, for example of a file, as people see it |
+| `local_time(buf: &mut [u8; 8]) -> u32` | Same record as `sys::time`, in local time |
+| `system() -> Zone`, `system_id() -> String` | The chosen zone and its name, such as `Europe/Berlin` |
+| `set_system(line: &str) -> bool` | Choose a zone by its line in `/System/timezones.tsv` |
+
+`Zone::parse` reads a POSIX rule such as `CET-1CEST,M3.5.0,M10.5.0/3`; `offset_at`, `to_local` and `to_utc` apply it,
+including summer time. `DateTime::from_seconds` and `seconds` convert between fields and seconds.
+
+The choice is stored in `/System/settings/timezone.conf`. Without one, the language of the system decides (German:
+Berlin, French: Paris, Italian: Rome, Swiss German: Zurich, otherwise UTC). Running programs notice a change within three
+seconds. `tools/timezones.py` creates the list from the IANA database. It holds the current rule of every zone, so times
+in years with other rules can be off.
 
 ---
 

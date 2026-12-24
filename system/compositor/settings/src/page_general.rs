@@ -398,9 +398,7 @@ fn build_language_card(panel: &ui::View) {
 // ── Time zone card ──────────────────────────────────────────────────────────
 
 fn build_time_zone_card(panel: &ui::View) {
-    let time = ui::Label::new(&zone_picker::time_text());
-    let lists = zone_picker::build(move |saved| {
-        time.set_text(&zone_picker::time_text());
+    let lists = zone_picker::build(|saved| {
         if !saved {
             ui::show_notification(
                 i18n::t("Settings"),
@@ -422,13 +420,6 @@ fn build_time_zone_card(panel: &ui::View) {
         list.set_size(240, 28);
         row.add(&list);
     }
-    layout::build_separator(&card);
-    let row = row(&card, "Time");
-    time.set_position(196, 12);
-    time.set_size(240, 20);
-    time.set_text_color(layout::text_dim());
-    time.set_font_size(13);
-    row.add(&time);
 }
 
 fn row(card: &ui::Card, title: &str) -> ui::View {

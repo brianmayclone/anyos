@@ -79,9 +79,9 @@ pub fn now_min() -> u32 {
     ((days * 1440 + t[4] as i64 * 60 + t[5] as i64).max(0)) as u32
 }
 
-/// (hour of day, 0 = today) of a minute index, for chart labels.
+/// Local hour of the day of a minute index, for chart labels.
 pub fn hour_of(min: u32) -> u32 {
-    (min / 60) % 24
+    anyos_std::timezone::local(min as i64 * 60).hour as u32
 }
 pub fn label(min: u32) -> String {
     format!("{:02}:{:02}", (min / 60) % 24, min % 60)

@@ -53,6 +53,8 @@ struct Intro {
     password: Option<ui::TextField>,
     /// The network being joined
     joining: Option<anyos_std::net::BssInfo>,
+    /// The time on the page with the time zone
+    clock: Option<ui::Label>,
 }
 static mut INTRO: Option<Intro> = None;
 fn intro() -> Option<&'static mut Intro> {
@@ -111,7 +113,7 @@ pub fn run() {
             win, page, back, skip, next, wifi,
             current: Page::Welcome,
             seen: alloc::vec![Page::Welcome],
-            list: None, note: None, ring: None, password: None, joining: None,
+            list: None, note: None, ring: None, password: None, joining: None, clock: None,
         })
     };
     build();
@@ -202,6 +204,7 @@ fn build() {
     i.next.set_color(tc.accent);
     i.next.set_enabled(true);
     (i.list, i.note, i.ring, i.password) = (None, None, None, None);
+    i.clock = None;
     if i.current == Page::Drivers && new_devices::shown() {
         // Only the palette changed.
         new_devices::detach();
@@ -266,7 +269,7 @@ fn build() {
             }
         }
         Page::Drivers => new_devices::attach(&i.page, PAGE),
-        Page::TimeZone => time_zone(&i.page),
+        Page::TimeZone => i.clock = Some(time_zone(&i.page)),
         Page::Appearance => appearance(&i.page),
     }
     if i.current == Page::Appearance {
@@ -393,6 +396,9 @@ fn join() {
 
 fn poll() {
     let Some(i) = intro() else { return };
+    if let Some(clock) = &i.clock {
+        clock.set_text(&zone_picker::time_text());
+    }
     if i.current != Page::Wifi {
         return;
     }
@@ -422,14 +428,14 @@ fn poll() {
     }
 }
 
-fn time_zone(page: &ui::View) {
+fn time_zone(page: &ui::View) -> ui::Label {
     let tc = ui::theme::colors();
     label(page, t("Where are you?"), 84, 34, 24, tc.text).set_font(1);
     label(page, t("The clock follows your time zone, also in summer."), 122, 22, 14, tc.text_secondary);
     let time = label(page, &zone_picker::time_text(), 178, 84, 64, tc.text);
     time.set_font(2);
     let lists = zone_picker::build(move |_| time.set_text(&zone_picker::time_text()));
-    let Some((area, city)) = lists else { return };
+    let Some((area, city)) = lists else { return time };
     for (n, (title, list)) in [("Time zone", area), ("City", city)].into_iter().enumerate() {
         let x = 44 + n as i32 * 242;
         let title = label(page, t(title), 300, 20, 13, tc.text_secondary);
@@ -440,6 +446,7 @@ fn time_zone(page: &ui::View) {
         list.set_size(230, 32);
         page.add(&list);
     }
+    time
 }
 
 fn appearance(page: &ui::View) {
