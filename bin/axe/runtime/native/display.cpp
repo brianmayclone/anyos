@@ -1,6 +1,9 @@
 // The layer tree of one app and its connection to an anyOS window. JNI entry
 // points replace those that would contact a separate SurfaceFlinger process.
+#include "display.h"
 #include "library.h"
+#include "services.h"
+#include "sound.h"
 #include <dlfcn.h>
 #include <android/hardware_buffer.h>
 #include <android/log.h>
@@ -350,8 +353,6 @@ void present() {
 }  // namespace
 void axe_restart(bool wanted, int width, int height);  // binder.cpp
 void axe_picture(std::vector<uint8_t> &&data, int format, int w, int h);  // camera.cpp
-void axe_heard(const char *sound, size_t size);  // system.cpp
-void axe_may_record(bool yes);
 namespace {
 void invalidate() { dirty = true; changed.notify_all(); }
 
@@ -1026,7 +1027,6 @@ int axe_acquire(void *consumer, void *frame, int64_t when, bool wait) {
   release(consumer, frame, no_fence);
   return 2;  // No buffer available: nothing is left for the reader.
 }
-void keep_log();
 void axe_attach(JavaVM *);
 extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, void *) {
   keep_log();
