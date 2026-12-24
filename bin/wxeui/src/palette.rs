@@ -21,16 +21,17 @@ pub(super) fn publish(to: &SystemColors) {
     // Classic Win32 clients do not opt into a dark client area simply by
     // running on a dark desktop. Their fixed black glyphs (including stock
     // pens) must contrast with COLOR_WINDOW and COLOR_BTNFACE. Keep the
-    // desktop's accent, selection, menu and non-client chrome colors.
+    // desktop's accent, selection and non-client chrome colors. Programs put
+    // the text color of menus on surfaces of their own, so it stays dark too.
     let colors = [
         t.scrollbar_track, // COLOR_SCROLLBAR
         t.window_bg,       // COLOR_BACKGROUND
         t.toolbar_bg,      // COLOR_ACTIVECAPTION
         t.tab_inactive_bg,
-        t.card_bg,  // COLOR_MENU
+        0xfff0f0f0, // COLOR_MENU
         0xffffffff, // COLOR_WINDOW
         t.input_border,
-        t.text, // COLOR_MENUTEXT
+        0xff000000, // COLOR_MENUTEXT
         0xff000000, // COLOR_WINDOWTEXT
         t.text, // COLOR_CAPTIONTEXT
         t.input_focus,
@@ -46,14 +47,14 @@ pub(super) fn publish(to: &SystemColors) {
         0xffffffff, // COLOR_BTNHIGHLIGHT
         0xff696969, // COLOR_3DDKSHADOW
         0xffe3e3e3, // COLOR_3DLIGHT
-        t.text, // COLOR_INFOTEXT
-        t.card_bg,
+        0xff000000, // COLOR_INFOTEXT
+        0xffffffe1, // COLOR_INFOBK
         0,        // Not a defined index.
         t.accent, // COLOR_HOTLIGHT
         t.toolbar_bg,
         t.tab_inactive_bg,
         t.selection,
-        t.toolbar_bg, // COLOR_MENUBAR
+        0xfff0f0f0, // COLOR_MENUBAR
     ];
     to.mode.store(0, Ordering::Release);
     for (out, argb) in to.values.iter().zip(colors) {
