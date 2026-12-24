@@ -58,15 +58,16 @@ def run(*command, **options):
     return subprocess.run([str(c) for c in command], check=True, **options)
 
 
-def patches():
-    folders = [SHARED, *(own for _, own in DRIVERS.values())]
+def patches(folder):
+    folders = [SHARED, *(own for _, own in DRIVERS.values())] if folder.name == "drm-kmod" else [GLUE]
     return [p for own in folders for p in sorted((own / "patches").glob("*.patch"))]
 
 
 def fetch(folder, url, commit, paths=None):
     state = commit + "".join("\n" + p for p in paths or [])
     if folder.name == "drm-kmod":
-        state += "".join("\n" + p for p in GPL_ONLY + [p.read_text() for p in patches()])
+        state += "".join("\n" + p for p in GPL_ONLY)
+    state += "".join("\n" + p.read_text() for p in patches(folder))
     if (folder / ".complete").exists() and (folder / ".complete").read_text() == state:
         return
     folder.mkdir(parents=True, exist_ok=True)
@@ -80,8 +81,8 @@ def fetch(folder, url, commit, paths=None):
     if folder.name == "drm-kmod":
         for path in GPL_ONLY:
             (folder / path).unlink()
-        for patch in patches():
-            run(*git, "apply", patch)
+    for patch in patches(folder):
+        run(*git, "apply", patch)
     (folder / ".complete").write_text(state)
 
 

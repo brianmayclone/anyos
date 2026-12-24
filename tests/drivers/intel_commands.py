@@ -86,7 +86,10 @@ class Engine:
         if cause == USER and v.get(self.base + 0xA8, 0) & USER:
             return
         bit = cause << self.shift
-        v[self.interrupt + 8] = v.get(self.interrupt + 8, 0) | bit & ~v.get(self.interrupt + 4, 0)
+        bit &= ~v.get(self.interrupt + 4, 0)
+        at, again = self.interrupt + 8, self.device.registers.again
+        again[at] = again.get(at, 0) | v.get(at, 0) & bit  # the card keeps a second one
+        v[at] = v.get(at, 0) | bit
 
     def event(self, status, context):
         """Entry in the ring of context events, behind it its write index"""

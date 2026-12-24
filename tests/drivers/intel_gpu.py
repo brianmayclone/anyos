@@ -125,6 +125,7 @@ class Registers:
         self.monitor, self.port = Monitor(panel), 0x64010 if panel else 0x64110
         self.started, self.frames, self.flips = {}, {}, set()
         self.engines, self.dark, self.fault, self.waited = {}, 0, None, 0
+        self.again = {}  # causes that came once more before they were cleared
 
     def pending(self):
         """Causes for the main interrupt register"""
@@ -224,7 +225,8 @@ class Registers:
             v[0x6C060] = v.get(0x6C060, 0) & ~(1 << CLOCKS[at]) | (value >> 31) << CLOCKS[at]
         elif at in (0x44308, 0x44318, 0x44328, 0x44338, 0x44408, 0x44418, 0x44428, 0x44448, 0x44468,
                     0x444E8, 0xC4008, 0x64838):  # interrupt causes, ones clear
-            v[at] = v.get(at, 0) & ~value
+            v[at] = v.get(at, 0) & ~value | self.again.get(at, 0) & value
+            self.again[at] = self.again.get(at, 0) & ~value
         elif at in (0xC4000, 0x9120, 0x42000) or 0x4260 <= at <= 0x4270:  # fixed, or done at once
             pass
         elif 0x64000 <= at < 0x64500 and at & 0xFF == 0x10:

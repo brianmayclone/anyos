@@ -1,0 +1,24 @@
+diff --git a/sys/kern/subr_prf.c b/sys/kern/subr_prf.c
+index 35b5ee8c..159b07d1 100644
+--- a/sys/kern/subr_prf.c
++++ b/sys/kern/subr_prf.c
+@@ -834,6 +834,19 @@ reswitch:	switch (ch = (u_char)*fmt++) {
+ 			base = 8;
+ 			goto handle_nosign;
+ 		case 'p':
++			if (*fmt == 'V') {
++				/* Linux: a format with its arguments inside this one */
++				struct { const char *fmt; va_list *va; } *inner = va_arg(ap, void *);
++				va_list args;
++				fmt++;
++				va_copy(args, *inner->va);
++				n = kvprintf(inner->fmt, func, func != NULL ? arg : d, radix, args);
++				va_end(args);
++				if (func == NULL)
++					d += n;
++				retval += n;
++				break;
++			}
+ 			base = 16;
+ 			sharpflag = (width == 0);
+ 			sign = 0;
