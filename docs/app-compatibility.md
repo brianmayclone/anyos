@@ -227,7 +227,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Nextcloud 35.1.1](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
 | [Tor VPN Beta 1.10.0Beta](axe/apps.md) | Android · AXE | ? | ? | ARM64. Go and Rust. Opened the welcome page. No connection was made. |
 | [Element Classic 1.6.62](axe/apps.md) | Android · AXE | ? | ? | Opened the start page and the sign-in page. No sign-in. |
-| [LibreOffice Viewer 26.2.7.3](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its start page and the file dialog of anyOS. No document was opened. |
+| [LibreOffice Viewer 26.2.7.3](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Showed a text document that was opened from Finder. |
 | [DuckDuckGo Privacy Browser 5.306.0](axe/apps.md) | Android · AXE | ? | ? | Went through two pages of the introduction. No web page was opened. |
 | [Joplin 3.7.14](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, the list shows it. The first start takes about ten seconds. |
 | [Breezy Weather 6.2.3_freenet](axe/apps.md) | Android · AXE | ? | ? | Opened the search for a place. No forecast was loaded. |
@@ -238,8 +238,8 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [K-9 Mail 26.1](axe/apps.md) | Android · AXE | ? | ? | Went from the welcome page to adding an account. No account was added. |
 | [Jellyfin 2.7.3](axe/apps.md) | Android · AXE | ? | ? | Opened the search for servers. It needs an own server. |
 | [Mastodon 2.13.8](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of servers from the internet. No sign-in. |
-| [KeePassDX Passkey Vault 4.6.2](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No vault was created. |
-| [LocalSend 1.19.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Flutter. Opened the settings. No file was sent. |
+| [KeePassDX Passkey Vault 4.6.2](axe/apps.md) | Android · AXE | ? | ✓ | Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. |
+| [LocalSend 1.19.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Flutter. Took over files that were shared from Finder. Nothing was sent. |
 | [Jami 20261208-01](axe/apps.md) | Android · AXE | ? | ? | Opened the page to create an account. No account was created. |
 | [Open Camera 1.57](axe/apps.md) | Android · AXE | ? | ✓ | Took a photo and recorded 12 seconds of video with sound after anyOS had asked for camera and microphone. The camera was an emulated one. |
 | [Briar 1.5.24](axe/apps.md) | Android · AXE | ? | ? | Created an account that exists only on the computer and opened the contacts. No message was sent. |
@@ -265,7 +265,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [App Manager 4.1.1](axe/apps.md) | Android · AXE | ? | ? | Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
 | [Material Files 1.7.5](axe/apps.md) | Android · AXE | ? | ✓ | Created a file, the list shows it. |
 | [WiFiAnalyzer 3.3.1](axe/apps.md) | Android · AXE | ? | ? | Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
-| [Just (Video) Player 0.217](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page. No video was played. |
+| [Just (Video) Player 0.217](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Played a film with sound that was opened from Finder. The position is set by dragging, a click on the bar does nothing. |
 | [openHAB 3.21.1](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction. It needs an own server. |
 | [Pachli for Mastodon 3.11.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |
 | [Tasks.org: Open-source To-Do Lists & Reminders 15.14.2](axe/apps.md) | Android · AXE | ? | ✓ | Added a task, the list shows it. |
@@ -275,7 +275,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Mullvad VPN: privacy is a universal right 2026.14](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and the settings. No connection was made. |
 | [Proton VPN (non-reproducible builds) 5.22.38.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in and no connection. |
 | [OpenKeychain: Easy PGP 6.0.4](axe/apps.md) | Android · AXE | ? | ✓ | Created a key for a test person. |
-| [mpv-android 2026-09-17-release](axe/apps.md) | Android · AXE | ? | ? | Opened the settings. No video was played. |
+| [mpv-android 2026-09-17-release](axe/apps.md) | Android · AXE | ? | ✓ | Played a film with sound that was opened from Finder. |
 | [2048 (Privacy Friendly) 1.4.2](axe/apps.md) | Android · AXE | ? | ✓ | Played some moves with swipes and scored. |
 | [21Life 9.3.2](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page with sign-in and quick game. Nothing was played. |
 | [99Managers Futsal Edition v1.0.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Godot. Reached the choice of the language, the first start takes more than 20 seconds. Nothing was played. |

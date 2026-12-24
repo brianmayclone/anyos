@@ -26,11 +26,12 @@ import java.util.TreeSet;
 
 /**
  * Files the user has picked in the dialog of anyOS. The app gets the open
- * file, never its place. A file stays available until the app ends.
+ * file, never its place. A file stays available until the app ends, or longer
+ * if the app keeps it.
  */
 final class Documents extends ContentProvider {
     static final String AUTHORITY = "org.anyos.files";
-    private static final int SAVE = 1, MANY = 2, FOLDER = 4;
+    private static final int SAVE = 1, MANY = 2, FOLDER = 4, CHANGE = 8;
 
     static final class Entry {
         final ParcelFileDescriptor file;
@@ -89,7 +90,7 @@ final class Documents extends ContentProvider {
         }
         byte[] text = (extensions(types, save) + "\u001f" + (name == null ? "" : name)).getBytes(StandardCharsets.UTF_8);
         Host.send(Host.PICK, java.nio.ByteBuffer.allocate(8 + text.length).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                .putInt(id).putInt((save ? SAVE : 0) | (folder ? FOLDER : many ? MANY : 0)).put(text).array());
+                .putInt(id).putInt((save ? SAVE : 0) | (folder ? FOLDER : many ? MANY : 0) | (action.equals(Intent.ACTION_OPEN_DOCUMENT) ? CHANGE : 0)).put(text).array());
         return true;
     }
 
@@ -209,12 +210,16 @@ final class Documents extends ContentProvider {
                 w.chosen.add(android.provider.DocumentsContract.buildTreeDocumentUri(Folders.AUTHORITY, parts[0] + ":"));
                 return;
             }
-            if (file == null) return;
+            String[] parts = name.split("\u001f", 2);
+            if (file == null || parts.length < 2) {
+                android.os.FileUtils.closeQuietly(file);
+                return;
+            }
             // The path has one part only, with the name for apps that look for an extension.
             String key;
             synchronized (files) {
-                key = files.size() + 1 + ":" + name;
-                files.put(key, new Entry(file, name, w.save || writable));
+                key = parts[0] + ":" + parts[1];
+                files.put(key, new Entry(file, parts[1], w.save || writable));
             }
             w.chosen.add(new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("document").appendPath(key).build());
             return;
@@ -274,11 +279,16 @@ final class Documents extends ContentProvider {
 
     private static Entry entry(Uri uri) throws FileNotFoundException {
         List<String> path = uri.getPathSegments();
-        synchronized (files) {
-            Entry e = path.size() == 2 ? files.get(path.get(1)) : null;
-            if (e == null) throw new FileNotFoundException("This file is not available any more.");
-            return e;
-        }
+        String key = path.size() == 2 ? path.get(1) : "";
+        Entry e;
+        synchronized (files) { e = files.get(key); }
+        if (e != null) return e;
+        // The app may have kept it when it ran before.
+        int colon = key.indexOf(':');
+        e = colon < 0 || !Processes.first() ? null : Folders.reopen(key.substring(0, colon + 1));
+        if (e == null || !e.name.equals(key.substring(colon + 1))) throw new FileNotFoundException("This file is not available any more.");
+        synchronized (files) { files.put(key, e); }
+        return e;
     }
     static String type(String name) {
         int dot = name.lastIndexOf('.');

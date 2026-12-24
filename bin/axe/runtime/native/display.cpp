@@ -1027,9 +1027,11 @@ int axe_acquire(void *consumer, void *frame, int64_t when, bool wait) {
   return 2;  // No buffer available: nothing is left for the reader.
 }
 void keep_log();
+void axe_attach(JavaVM *);
 extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, void *) {
   keep_log();
   vm = v;
+  axe_attach(v);
   JNIEnv *e;
   if (v->GetEnv((void **)&e, JNI_VERSION_1_6)) return -1;
   axe_images(e);

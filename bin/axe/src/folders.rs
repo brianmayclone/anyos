@@ -1,5 +1,5 @@
-//! Folders the user has opened for an Android app. The app never sees where
-//! they are: it names a folder by its number and an entry by its path below.
+//! Folders and files the user has opened for an Android app. The app never sees
+//! where they are: it names them by number and an entry by its path below.
 //! Every request is checked here, links are never followed.
 use anyos_std::{format, fs, println, String, Vec};
 
@@ -27,6 +27,8 @@ struct Folder {
     path: String,
     /// Still open to the app after it was started again.
     kept: bool,
+    /// For a single file: whether the app may change it.
+    file: Option<bool>,
 }
 
 /// Number, operation and folder, then a path, 0x1f and an argument.
@@ -96,7 +98,12 @@ impl Folders {
             .lines()
             .filter_map(|line| {
                 let (id, path) = line.split_once('\t')?;
-                Some(Folder { id: id.parse().ok()?, path: path.into(), kept: true })
+                let (file, path) = match (path.strip_prefix("r\t"), path.strip_prefix("w\t")) {
+                    (Some(path), _) => (Some(false), path),
+                    (_, Some(path)) => (Some(true), path),
+                    _ => (None, path),
+                };
+                Some(Folder { id: id.parse().ok()?, path: path.into(), kept: true, file })
             })
             .collect();
         Self { record, all }
@@ -105,11 +112,22 @@ impl Folders {
     /// Open a folder to the app. Returns its number.
     pub fn add(&mut self, path: &str) -> u32 {
         let path = path.trim_end_matches('/');
-        if let Some(known) = self.all.iter().find(|f| f.path == path) {
+        self.enter(path, None)
+    }
+
+    /// Open a single file to the app. Returns its number.
+    pub fn add_file(&mut self, path: &str, change: bool) -> u32 {
+        self.enter(path, Some(change))
+    }
+
+    fn enter(&mut self, path: &str, file: Option<bool>) -> u32 {
+        if let Some(known) = self.all.iter_mut().find(|f| f.path == path && f.file.is_some() == file.is_some()) {
+            // A file opened once more for reading stays open for changes.
+            known.file = known.file.max(file);
             return known.id;
         }
         let id = self.all.iter().map(|f| f.id).max().unwrap_or(0) + 1;
-        self.all.push(Folder { id, path: path.into(), kept: false });
+        self.all.push(Folder { id, path: path.into(), kept: false, file });
         id
     }
 
@@ -121,13 +139,20 @@ impl Folders {
                 let _ = crate::apps::folder(folder, crate::apps::PRIVATE);
             }
         }
-        let text: String = self.all.iter().filter(|f| f.kept).map(|f| format!("{}\t{}\n", f.id, f.path)).collect();
+        // One line each, so a name with a line break must not get in.
+        let text: String = self.all.iter().filter(|f| f.kept && !f.path.chars().any(char::is_control)).map(|f| {
+            format!("{}\t{}{}\n", f.id, match f.file { None => "", Some(false) => "r\t", Some(true) => "w\t" }, f.path)
+        }).collect();
         fs::write_bytes(path, text.as_bytes()).is_ok()
     }
 
     /// The real path of an entry. Every folder on the way must be a real one.
     fn resolve(&self, id: u32, below: &str) -> Option<String> {
-        let mut path = self.all.iter().find(|f| f.id == id)?.path.clone();
+        let known = self.all.iter().find(|f| f.id == id)?;
+        let mut path = known.path.clone();
+        if known.file.is_some() {
+            return (below.is_empty() && info(&path)?.0 == 0).then_some(path);
+        }
         if info(&path)?.0 != 1 {
             return None;
         }
@@ -148,7 +173,10 @@ impl Folders {
 
     fn perform(&mut self, operation: u32, id: u32, below: &str, argument: &str, file: &mut Option<u32>) -> Option<String> {
         match operation {
-            KEPT => return Some(self.all.iter().filter(|f| f.kept).map(|f| format!("{}\x1e", f.id)).collect()),
+            KEPT => return Some(self.all.iter().filter(|f| f.kept).map(|f| match f.file {
+                None => format!("{}\x1e", f.id),
+                Some(change) => format!("{}\x1f{}\x1f{}\x1e", f.id, f.path.rsplit('/').next().unwrap_or(""), change as u32),
+            }).collect()),
             KEEP | RELEASE => {
                 self.all.iter_mut().find(|f| f.id == id)?.kept = operation == KEEP;
                 if !self.save() {
@@ -178,7 +206,7 @@ impl Folders {
                 Some(out)
             }
             OPEN => {
-                if info(&path)?.0 != 0 {
+                if info(&path)?.0 != 0 || argument == "w" && self.all.iter().any(|f| f.id == id && f.file == Some(false)) {
                     return None;
                 }
                 let fd = fs::open(&path, if argument == "w" { fs::O_WRITE } else { 0 });

@@ -10,7 +10,9 @@ enum {
   AXE_READY = 7, AXE_FAILED = 8, AXE_ICON = 9, AXE_ORIENTATION = 10,
   AXE_BUFFER = 11,  // width, height; comes with a descriptor of BGRA memory.
   AXE_PICK = 12,    // axe_pick, then extensions separated by commas, 0x1f and a name.
-  AXE_OPENS = 13,   // for the installer: extensions the app can show, or an asterisk.
+  // Three lines with extensions, or an asterisk: files the app opens, a single one
+  // and several it takes when they are shared. For the installer and after changes.
+  AXE_OPENS = 13,
   AXE_FOLDER = 15,  // axe_folder, then a path below the folder, 0x1f and an argument.
   AXE_RECORD = 16,  // "1": the app records from now on, "0": no longer. The user is asked first.
   // "ask": may the app know the wireless networks around? The desktop asks the user.
@@ -43,7 +45,7 @@ enum {
   // Request 0 are documents from the desktop. AXE_OPEN=1 (open) or share in the
   // environment announces those an app starts with, AXE_FILES later ones.
   // The value after the request says whether the app may change the file.
-  // For a folder the name is its number, 0x1f and its name, without a descriptor.
+  // The name is the number of the file, 0x1f and its name. A folder has no descriptor.
   AXE_FILE = 11,
   // a: length of the text that follows, b: request, c: 1 if it was carried out.
   AXE_ANSWER = 12,

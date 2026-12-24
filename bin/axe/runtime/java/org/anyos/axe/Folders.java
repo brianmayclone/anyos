@@ -58,6 +58,14 @@ final class Folders extends DocumentsProvider {
         if (a.file == null) throw new FileNotFoundException("The file could not be opened.");
         return a.file;
     }
+    /** A file the app kept, open for changes if the user allowed them. Null if it is gone. */
+    static Documents.Entry reopen(String id) {
+        for (String mode : new String[] {"w", ""}) try {
+            Answer a = ask(OPEN, id, mode);
+            if (a.file != null) return new Documents.Entry(a.file, a.text, mode.equals("w"));
+        } catch (FileNotFoundException e) { /* Perhaps only for reading. */ }
+        return null;
+    }
     private static Answer ask(int operation, String id, String argument) throws FileNotFoundException { return ask(operation, id, argument, 30); }
     private static Answer ask(int operation, String id, String argument, int seconds) throws FileNotFoundException {
         int colon = id.indexOf(':'), request;
@@ -110,8 +118,14 @@ final class Folders extends DocumentsProvider {
             ArrayList<UriPermission> out = new ArrayList<>();
             try {
                 if (incoming && Processes.first()) for (String id : ask(KEPT, "0:", "").text.split("\u001e"))
-                    if (!id.isEmpty()) out.add(new UriPermission(DocumentsContract.buildTreeDocumentUri(AUTHORITY, id + ":"),
-                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION, 1));
+                    if (!id.isEmpty()) {
+                        String[] file = id.split("\u001f");
+                        boolean single = file.length == 3;
+                        out.add(new UriPermission(single ? DocumentsContract.buildDocumentUri(Documents.AUTHORITY, file[0] + ":" + file[1])
+                                : DocumentsContract.buildTreeDocumentUri(AUTHORITY, id + ":"),
+                                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | (single && file[2].equals("0") ? 0 : android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION), 1));
+                    }
             } catch (FileNotFoundException e) {
                 android.util.Log.w("AXE", "AXE_NO_FOLDERS");
             }
@@ -123,11 +137,13 @@ final class Folders extends DocumentsProvider {
                 if (DocumentsContract.isTreeUri(uri)) Shared.keep(uri, operation == KEEP);
                 return;
             }
-            if (!AUTHORITY.equals(uri.getAuthority()) || !Processes.first()) return;
+            boolean single = Documents.AUTHORITY.equals(uri.getAuthority());
+            if (!single && !AUTHORITY.equals(uri.getAuthority()) || !Processes.first()) return;
             try {
-                ask(operation, DocumentsContract.getTreeDocumentId(uri), "");
+                String id = single ? uri.getLastPathSegment() : DocumentsContract.getTreeDocumentId(uri);
+                ask(operation, single ? id.substring(0, id.indexOf(':') + 1) : id, "");
             } catch (FileNotFoundException e) {
-                throw new SecurityException("No permission for this folder.");
+                throw new SecurityException("No permission for this " + (single ? "file." : "folder."));
             }
         }
     }

@@ -73,6 +73,8 @@ mod message {
 struct Wish {
     request: i32,
     save: bool,
+    /// The app may change the files.
+    change: bool,
     many: bool,
     folder: bool,
     kinds: String,
@@ -464,6 +466,7 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
                 request: word(data, 0)? as i32,
                 save: flags & 1 != 0,
                 many: flags & 2 != 0,
+                change: flags & 8 != 0,
                 folder: flags & 4 != 0,
                 kinds: kinds.chars().filter(|c| plain(*c)).take(4096).collect(),
                 name: name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).take(120).collect(),
@@ -601,7 +604,7 @@ pub const SHARE: &str = "--share ";
 
 struct Document {
     fd: u32,
-    name: String,
+    path: String,
     writable: bool,
 }
 
@@ -625,11 +628,10 @@ impl Document {
         if !path.starts_with('/') || fs::stat(path, &mut stat) != 0 || stat[0] != 0 {
             return Err("The file could not be opened.".into());
         }
-        let name = path.rsplit('/').next().unwrap_or("file").into();
         for (flags, writable) in [(fs::O_WRITE, true), (0, false)].into_iter().skip(!change as usize) {
             let fd = fs::open(path, flags);
             if fd != u32::MAX {
-                return Ok(Self { fd, name, writable });
+                return Ok(Self { fd, path: path.into(), writable });
             }
         }
         Err("The file could not be opened.".into())
@@ -644,8 +646,11 @@ impl Drop for Document {
 
 /// Pass one chosen file, or the end of the choice.
 fn offer(request: i32, file: Option<(u32, &str)>, writable: bool) {
-    let name = file.map_or("", |f| f.1);
-    pass([event::FILE, name.len() as i32, request, writable as i32], name, file.map(|f| f.0));
+    // The app learns the name and a number, never the place.
+    let name = file.map_or(String::new(), |(_, path)| {
+        format!("{}\x1f{}", app().folders.add_file(path, writable), path.rsplit('/').next().unwrap_or("file"))
+    });
+    pass([event::FILE, name.len() as i32, request, writable as i32], &name, file.map(|f| f.0));
 }
 
 /// Answer a request about files. No text means that it was refused.
@@ -731,12 +736,14 @@ fn pick(wish: Wish) {
             break;
         }
         let flags = if wish.save { fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC } else { 0 };
-        let fd = fs::open(path, flags);
+        // Some apps want to work on the file, not only to read it.
+        let write = if wish.change { fs::open(path, fs::O_WRITE) } else { u32::MAX };
+        let fd = if write != u32::MAX { write } else { fs::open(path, flags) };
         if fd == u32::MAX {
             println!("AXE_FILE_NOT_OPENED");
             continue;
         }
-        offer(wish.request, Some((fd, path.rsplit('/').next().unwrap_or("file"))), wish.save);
+        offer(wish.request, Some((fd, path)), wish.save || write != u32::MAX);
         fs::close(fd);
     }
     offer(wish.request, None, false);
@@ -1023,7 +1030,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             }
             if !documents.is_empty() {
                 for document in documents.drain(..) {
-                    offer(0, Some((document.fd, &document.name)), document.writable);
+                    offer(0, Some((document.fd, &document.path)), document.writable);
                 }
                 offer(0, None, false);
             }

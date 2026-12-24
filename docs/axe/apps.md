@@ -45,8 +45,8 @@ tried. **✗** means that it did not get that far.
   notification says so when an app asks. Some apps close then.
 - Programs that use AVX-512 without asking the system for it end with an error on
   processors that have it.
-- An app has to ask again for a single file after it was restarted. It can keep a
-  folder that you have opened for it.
+- An app can keep a file or a folder that you have opened for it, also after it
+  was restarted. If you move or rename the file, you have to open it again.
 - Apps for music, pictures and videos can ask for these files of yours. anyOS
   asks you once for each kind while the app runs. The app can read the files, not
   change them. Some apps look as if they had deleted one, but your file stays.
@@ -164,21 +164,21 @@ tried. **✗** means that it did not get that far.
 | Jami | 20261208-01 | x86-64 | ✓ | **?** Opened the page to create an account. No account was created. |
 | Jellyfin | 2.7.3 | x86-64 | ✓ | **?** Opened the search for servers. It needs an own server. |
 | Joplin | 3.7.14 | x86-64 | ✓ | **✓** Wrote a note, the list shows it. The first start takes about ten seconds. |
-| Just (Video) Player | 0.217 | ARM64 | ✓ | **?** Opened the start page. No video was played. |
+| Just (Video) Player | 0.217 | ARM64 | ✓ | **✓** Played a film with sound that was opened from Finder. The position is set by dragging, a click on the bar does nothing. |
 | K-9 Mail | 26.1 | x86-64 | ✓ | **?** Went from the welcome page to adding an account. No account was added. |
 | KDE Connect | 1.37.6 | x86-64 | ✓ | **?** Opened its menu. No device was paired. |
-| KeePassDX Passkey Vault | 4.6.2 | x86-64 | ✓ | **?** Opened the start page. No vault was created. |
+| KeePassDX Passkey Vault | 4.6.2 | x86-64 | ✓ | **✓** Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. |
 | Key Mapper | 4.7.2-foss | x86-64 | ✓ | **?** Opened the list of key maps. The access it needs is not available. |
 | KOReader | v2026.07.1 | ARM64 | ✓ | **✓** Turned the pages of its quick start guide. |
-| LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **?** Opened its start page and the file dialog of anyOS. No document was opened. |
+| LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **✓** Showed a text document that was opened from Finder. |
 | Librera Reader | 10.3.0-fdroid | x86-64 | ✓ | **✓** Opened the included book Alice in Wonderland and showed its first page. |
 | LibreTorrent | 4.1.1 | x86-64 | ✓ | **?** Opened the empty list. Nothing was loaded. |
 | LibreTube | 32.1 | none | ✓ | **?** Opened the pages for subscriptions. No video was played. |
-| LocalSend | 1.19.1 | ARM64 | ✓ | **?** Flutter. Opened the settings. No file was sent. |
+| LocalSend | 1.19.1 | ARM64 | ✓ | **?** Flutter. Took over files that were shared from Finder. Nothing was sent. |
 | Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
 | Material Files | 1.7.5 | x86-64 | ✓ | **✓** Created a file, the list shows it. |
-| mpv-android | 2026-09-17-release | x86-64 | ✓ | **?** Opened the settings. No video was played. |
+| mpv-android | 2026-09-17-release | x86-64 | ✓ | **✓** Played a film with sound that was opened from Finder. |
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ | **?** Opened the sign-in page and the settings. No connection was made. |
 | MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
 | Neo Store | 1.3.3 | x86-64 | ✓ | **?** Opened the setup. No app was installed. |
