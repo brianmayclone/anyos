@@ -1549,7 +1549,7 @@ index 7fc8bea..8d6decb 100644
      IR::U16 ReadMemory16(const IR::U64& vaddr, IR::AccType acc_type);
      IR::U32 ReadMemory32(const IR::U64& vaddr, IR::AccType acc_type);
 diff --git a/src/dynarmic/frontend/A64/decoder/a64.inc b/src/dynarmic/frontend/A64/decoder/a64.inc
-index 23f8b71..9a71504 100644
+index 23f8b71..2e51597 100644
 --- a/src/dynarmic/frontend/A64/decoder/a64.inc
 +++ b/src/dynarmic/frontend/A64/decoder/a64.inc
 @@ -63,7 +63,7 @@ INST(SEVL,                   "SEVL",                                      "11010
@@ -1646,6 +1646,15 @@ index 23f8b71..9a71504 100644
  //INST(LD64B,                  "LD64B",                                     "1111100000111111110100nnnnnttttt") // v8.7
  //INST(ST64B,                  "ST64B",                                     "1111100000111111100100nnnnnttttt") // v8.7
  //INST(ST64BV,                 "ST64BV",                                    "11111000001sssss101100nnnnnttttt") // v8.7
+@@ -968,7 +971,7 @@ INST(FCVTMS_float,           "FCVTMS (scalar)",                           "z0011
+ INST(FCVTMU_float,           "FCVTMU (scalar)",                           "z0011110yy110001000000nnnnnddddd")
+ INST(FCVTZS_float_int,       "FCVTZS (scalar, integer)",                  "z0011110yy111000000000nnnnnddddd")
+ INST(FCVTZU_float_int,       "FCVTZU (scalar, integer)",                  "z0011110yy111001000000nnnnnddddd")
+-//INST(FJCVTZS,                "FJCVTZS",                                   "0001111001111110000000nnnnnddddd")
++INST(FJCVTZS,                "FJCVTZS",                                   "0001111001111110000000nnnnnddddd")
+ 
+ // Data Processing - FP and SIMD - Floating point data processing
+ INST(FMOV_float,             "FMOV (register)",                           "00011110yy100000010000nnnnnddddd")
 diff --git a/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp b/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp
 index 3484a1e..f68d43a 100644
 --- a/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp
@@ -1660,6 +1669,40 @@ index 3484a1e..f68d43a 100644
 +}
 +
  }  // namespace Dynarmic::A64
+diff --git a/src/dynarmic/frontend/A64/translate/impl/floating_point_conversion_integer.cpp b/src/dynarmic/frontend/A64/translate/impl/floating_point_conversion_integer.cpp
+index 2f98ebf..387cc49 100644
+--- a/src/dynarmic/frontend/A64/translate/impl/floating_point_conversion_integer.cpp
++++ b/src/dynarmic/frontend/A64/translate/impl/floating_point_conversion_integer.cpp
+@@ -172,6 +172,29 @@ bool TranslatorVisitor::FCVTZU_float_int(bool sf, Imm<2> type, Vec Vn, Reg Rd) {
+     return FloaingPointConvertUnsignedInteger(*this, sf, type, Vn, Rd, FP::RoundingMode::TowardsZero);
+ }
+ 
++// The integer of JavaScript: modulo 2^32, and Z tells whether nothing was lost.
++bool TranslatorVisitor::FJCVTZS(Vec Vn, Reg Rd) {
++    const IR::U64 bits = IR::U64{V_scalar(64, Vn)};
++    const IR::U64 exponent = IR::U64{ir.And(ir.LogicalShiftRight(bits, ir.Imm8(52)), ir.Imm64(0x7ff))};
++    const IR::U64 mantissa = IR::U64{ir.Or(ir.And(bits, ir.Imm64(0x000fffffffffffff)), ir.Imm64(0x0010000000000000))};
++    // The point is after the mantissa at an exponent of 1075. In the wrong
++    // direction the distance is huge, and a shift by 63 leaves no bit below 32.
++    const auto distance = [&](const IR::U64& a, const IR::U64& b) {
++        return ir.LeastSignificantByte(ir.MinUnsigned(ir.Sub(a, b), ir.Imm64(63)));
++    };
++    const IR::U32U64 smaller = ir.LogicalShiftRight(mantissa, distance(ir.Imm64(1075), exponent));
++    const IR::U32U64 larger = ir.LogicalShiftLeft(mantissa, distance(exponent, ir.Imm64(1075)));
++    const IR::U64 sign = IR::U64{ir.ArithmeticShiftRight(bits, ir.Imm8(63))};
++    const IR::U32 result = ir.LeastSignificantWord(IR::U64{ir.Sub(ir.Eor(ir.Or(smaller, larger), sign), sign)});
++    // Exact if the way back gives the same bits, which -0 does not.
++    const IR::U64 back = ir.FPSignedFixedToDouble(result, 0, FP::RoundingMode::TowardsZero);
++    const IR::U64 lost = IR::U64{ir.Eor(back, bits)};
++    const IR::U64 differs = IR::U64{ir.LogicalShiftRight(ir.Or(lost, ir.Sub(ir.Imm64(0), lost)), ir.Imm8(63))};
++    X(32, Rd, result);
++    ir.SetNZCVRaw(ir.LeastSignificantWord(IR::U64{ir.LogicalShiftLeft(ir.Eor(differs, ir.Imm64(1)), ir.Imm8(30))}));
++    return true;
++}
++
+ bool TranslatorVisitor::FCVTAS_float(bool sf, Imm<2> type, Vec Vn, Reg Rd) {
+     return FloaingPointConvertSignedInteger(*this, sf, type, Vn, Rd, FP::RoundingMode::ToNearest_TieAwayFromZero);
+ }
 diff --git a/src/dynarmic/frontend/A64/translate/impl/impl.cpp b/src/dynarmic/frontend/A64/translate/impl/impl.cpp
 index d0fd938..5c09ecf 100644
 --- a/src/dynarmic/frontend/A64/translate/impl/impl.cpp

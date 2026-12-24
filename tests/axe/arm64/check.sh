@@ -1,7 +1,7 @@
 #!/bin/sh
 # check.sh LIBRARY WORK QEMU OBJDUMP TABLE [CXX [FLAGS]]
 # LIBRARY is the output of scripts/build_a64.py, TABLE dynarmic's a64.inc.
-# Tests the interface, atomics, threads, random instructions and kept code.
+# Tests the interface, atomics, conversions, threads, random instructions and kept code.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 lib=$1 work=$2 qemu=$3 objdump=$4 table=$5
@@ -9,13 +9,15 @@ mkdir -p "$work"
 shift 5
 [ $# -gt 0 ] || set -- "${CXX:-c++}" -fPIE -pie
 "$@" -std=c++20 -O2 "-I$lib" "$here/run.cpp" "$lib/liba64.a" -pthread -o "$work/run"
-for name in atomics threads; do
+for name in atomics convert threads; do
     clang --target=aarch64-linux-gnu -march=armv8.1-a+rcpc -O2 -ffreestanding -fno-builtin -nostdlib -static -fuse-ld=lld -fno-pic "$here/$name.c" -o "$work/$name"
 done
 "$work/run" self
-"$qemu" -cpu max "$work/atomics" > "$work/expected"
-"$work/run" "$work/atomics" | cmp - "$work/expected"
-echo "atomics ok"
+for name in atomics convert; do
+    "$qemu" -cpu max "$work/$name" > "$work/expected"
+    "$work/run" "$work/$name" | cmp - "$work/expected"
+    echo "$name ok"
+done
 n=0
 while [ $n -lt 10 ]; do
     [ "$("$work/run" "$work/threads" 4 | tr '\n' ' ')" = "4000000 4000000 4000000 2000000 2000000 4000000 4000000 " ]
