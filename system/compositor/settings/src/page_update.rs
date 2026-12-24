@@ -80,9 +80,11 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     install.set_size(164, 32);
     install.set_color(layout::accent());
     install.on_click(|_| {
-        if let Some(q) = queue() {
-            q.install(None)
+        let Some(q) = queue() else { return };
+        if restart_due(q) {
+            process::reboot();
         }
+        q.install(None)
     });
     actions.add(&install);
     let check = ui::Button::new(t("Check for Updates"));
@@ -121,6 +123,12 @@ fn refresh() {
     }
 }
 
+/// The new version is in place and nothing else is left to install. Programs
+/// of the new version may need libraries that the running system does not have.
+fn restart_due(q: &Queue) -> bool {
+    !q.busy() && q.has(State::Restart) && !q.items.iter().any(|i| matches!(i.state, State::Offered | State::Failed))
+}
+
 fn render() {
     let Some(p) = (unsafe { (*core::ptr::addr_of!(PAGE)).as_ref() }) else { return };
     let Some(q) = queue() else { return };
@@ -128,8 +136,13 @@ fn render() {
     let offered = q.items.iter().filter(|i| matches!(i.state, State::Offered | State::Failed)).count();
     p.check.set_enabled(!q.busy());
     p.check.set_color(if offered > 0 { ui::theme::colors().control_bg } else { layout::accent() });
-    p.install.set_visible(offered > 0);
-    p.install.set_enabled(root && !q.busy());
+    let restart = restart_due(q);
+    if restart {
+        p.check.set_color(ui::theme::colors().control_bg);
+    }
+    p.install.set_text(t(if restart { "Restart" } else { "Install all" }));
+    p.install.set_visible(offered > 0 || restart);
+    p.install.set_enabled((root || restart) && !q.busy());
     p.progress.set_visible(q.progress.is_some());
     p.progress.set_state(q.progress.unwrap_or(0));
 
@@ -239,10 +252,7 @@ fn row(list: &ui::Card, item: &Item, simple: bool) -> (ui::View, ui::View) {
             let pixels = icons::pixels(kind(d.class), model::Binding::Detected, 32);
             image.set_pixels(&pixels, 32, 32);
             let name = item.name.as_deref().map(|n| if simple { plain(n) } else { n }.into());
-            let name = name.unwrap_or_else(|| match d.new {
-                Some(_) if !simple => format!("{class} {}", d.id),
-                _ => class.into(),
-            });
+            let name = name.unwrap_or_else(|| class.into());
             (Some(image), name, details)
         }
     };

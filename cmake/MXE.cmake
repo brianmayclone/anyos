@@ -42,8 +42,6 @@ if(MXE_READY)
       OUTPUT "${MXE_A64_FILE}"
       COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
               "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" "${MXE_A64}" --musl
-      COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/mxe/licenses"
-      COMMAND ${CMAKE_COMMAND} -E copy_directory "${MXE_A64}/licenses" "${SYSROOT_DIR}/System/mxe/licenses"
       COMMAND ${CMAKE_COMMAND} -E touch "${MXE_A64_FILE}"
       DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py" ${MXE_A64_SOURCES}
       COMMENT "Building the ARM64 translator for macOS programs"
@@ -59,8 +57,6 @@ if(MXE_READY)
       OUTPUT "${MXE_MESA_FILE}"
       COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
               "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${MXE_MESA}"
-      COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/mxe/licenses"
-      COMMAND ${CMAKE_COMMAND} -E copy_directory "${MXE_MESA}/licenses" "${SYSROOT_DIR}/System/mxe/licenses"
       COMMAND ${CMAKE_COMMAND} -E touch "${MXE_MESA_FILE}"
       DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py"
       COMMENT "Building OpenGL for macOS programs"
@@ -70,6 +66,12 @@ if(MXE_READY)
   file(GLOB_RECURSE MXE_FILES CONFIGURE_DEPENDS
        "${MXE_SOURCE}/src/*" "${CMAKE_SOURCE_DIR}/libs/libmacho/src/*.rs"
        "${CMAKE_SOURCE_DIR}/libs/libimage/src/*.rs" "${CMAKE_SOURCE_DIR}/libs/libpdf/src/*.rs" "${CMAKE_SOURCE_DIR}/third_party/mimalloc/*.[ch]")
+  # A new sysroot needs the licence texts even when both libraries are built.
+  set(MXE_LICENSES)
+  foreach(_mxe_part IN LISTS MXE_A64 MXE_MESA)
+    list(APPEND MXE_LICENSES COMMAND ${CMAKE_COMMAND} -E copy_directory
+         "${_mxe_part}/licenses" "${SYSROOT_DIR}/System/mxe/licenses")
+  endforeach()
   add_custom_command(
     OUTPUT "${MXE_HOST}"
     # Paths of the builder do not belong into the image.
@@ -81,6 +83,7 @@ if(MXE_READY)
     COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/mxe/bin"
     COMMAND ${CMAKE_COMMAND} -E copy
             "${CMAKE_BINARY_DIR}/mxe-host/${MXE_TARGET}/release/mxe-host" "${MXE_HOST}"
+    ${MXE_LICENSES}
     DEPENDS ${MXE_FILES} ${MXE_A64_FILE} ${MXE_MESA_FILE} "${MXE_SOURCE}/build.rs" "${MXE_SOURCE}/Cargo.toml" "${MXE_SOURCE}/Cargo.lock"
             "${MXE_SOURCE}/.cargo/config.toml" "${CMAKE_SOURCE_DIR}/libs/libmacho/Cargo.toml"
     WORKING_DIRECTORY "${MXE_SOURCE}"
