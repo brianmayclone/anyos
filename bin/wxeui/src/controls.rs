@@ -238,7 +238,8 @@ impl Controls {
         }
         let native = brightness(ui::theme::colors().text);
         for ch in &mut self.children {
-            if !ch.transparent() || ch.parent != self.parent || !ch.enabled {
+            let group = ch.kind == BUTTON && ch.button_type == 7;
+            if !(group || ch.transparent()) || ch.parent != self.parent || !ch.enabled {
                 continue;
             }
             let (x, y) = ch.ctrl.get_position();
@@ -259,7 +260,17 @@ impl Controls {
             } else {
                 0xfffafafa
             };
-            if ch.label_color != color {
+            if group && ch.label_color != color {
+                // The card of the theme would hide the background that the
+                // labels on it are matched with.
+                let shade = |shift: u32| {
+                    let c = (pixel >> shift) & 255;
+                    if bg >= 128 { c - c * 6 / 255 } else { c + (255 - c) * 14 / 255 }
+                };
+                ch.ctrl.set_color(if color == 0 { 0 } else { 0xff00_0000 | shade(16) << 16 | shade(8) << 8 | shade(0) });
+                ch.ctrl.set_text_color(color);
+                ch.label_color = color;
+            } else if ch.label_color != color {
                 if let Some(links) = &mut ch.links {
                     links.set_label_color(color);
                 } else {

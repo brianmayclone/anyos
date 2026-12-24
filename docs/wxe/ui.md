@@ -610,3 +610,10 @@ without a resize frame. If a program asks for more, WXE cuts the size as
 Windows does, unless the window is a popup or child without such a frame.
 WXE does not send `WM_GETMINMAXINFO` for this. `windows_window_size.c`
 checks it.
+
+## Group boxes and labels on the program's background
+
+Labels and group boxes lie on what the program painted. If the text color of
+the theme would not be readable there, labels turn dark or light, and the
+group box takes the color of the background with a faint edge instead of the
+card color of the theme.

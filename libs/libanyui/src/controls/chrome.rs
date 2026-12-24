@@ -340,6 +340,15 @@ pub fn draw_card(surface: &Surface, x: i32, y: i32, w: u32, h: u32, corner: u32)
     draw_surface(surface, x, y, w, h, corner, palette);
 }
 
+/// The same surface in a color of its own, for a card that lies on a
+/// background outside of the theme.
+pub fn draw_colored_card(surface: &Surface, x: i32, y: i32, w: u32, h: u32, corner: u32, fill: u32) {
+    let green = (fill >> 8) & 0xff; // close enough to the brightness
+    let edge = if green >= 128 { 0xff00_0000 } else { 0xffff_ffff };
+    let palette = Palette { fill, border: blend(fill, edge, 28), ..card_palette() };
+    draw_surface(surface, x, y, w, h, corner, palette);
+}
+
 pub fn fit_choice_caption(text: &mut crate::control::TextControlBase) {
     if text.base.w == 20 && !text.text.is_empty() {
         let style = text.text_style;
