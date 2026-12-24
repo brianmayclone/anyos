@@ -1,6 +1,7 @@
 use super::*;
 pub(super) mod unix;
 mod blocking;
+mod datagram;
 mod dual_stack;
 mod message;
 mod ipv4_errors;
@@ -379,6 +380,11 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             }
             0
         }
+        LinuxSocketKind::InetDatagram | LinuxSocketKind::Inet6Datagram
+            if datagram::address_family(addr_ptr, addr_len) == Ok(datagram::AF_UNSPEC) =>
+        {
+            if datagram::disconnect(socket_id) { 0 } else { linux_err(EBADF) }
+        }
         LinuxSocketKind::InetDatagram => {
             let (remote_ip, remote_port) = match read_sockaddr_in(addr_ptr, addr_len) {
                 Ok(addr) => addr,
@@ -396,10 +402,13 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             0
         }
         LinuxSocketKind::Inet6Datagram => {
-            let (remote_ip, remote_port) = match read_sockaddr_in6(addr_ptr, addr_len) {
+            let (remote_ip, remote_port) = match datagram::destination_v6(&entry, addr_ptr, addr_len) {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
+            if !datagram::has_route_v6(remote_ip) {
+                return linux_err(ENETUNREACH);
+            }
             if ensure_udp_bound(socket_id).is_err() {
                 return linux_err(ENOMEM);
             }
@@ -852,22 +861,13 @@ pub(super) fn linux_sendto(
             }
         }
         LinuxSocketState::UdpV6 { .. } => {
-            let (remote_ip, remote_port) = if addr_ptr != 0 {
-                match read_sockaddr_in6(addr_ptr, addr_len) {
-                    Ok(addr) => addr,
-                    Err(errno) => return linux_err(errno),
-                }
-            } else {
-                match entry.state {
-                    LinuxSocketState::UdpV6 {
-                        remote_ip,
-                        remote_port,
-                        connected: true,
-                        ..
-                    } => (Ipv6Addr(remote_ip), remote_port),
-                    _ => return linux_err(ENOTCONN),
-                }
+            let (remote_ip, remote_port) = match datagram::destination_v6(&entry, addr_ptr, addr_len) {
+                Ok(addr) => addr,
+                Err(errno) => return linux_err(errno),
             };
+            if !datagram::has_route_v6(remote_ip) {
+                return linux_err(ENETUNREACH);
+            }
             let local_port = match ensure_udp_bound(socket_id) {
                 Ok(port) => port,
                 Err(errno) => return linux_err(errno),
@@ -877,12 +877,7 @@ pub(super) fn linux_sendto(
                 Some(data) => data,
                 None => return linux_err(EFAULT),
             };
-            let sent = match dual_stack::embedded(remote_ip) {
-                Some(ip) if !udp_has_route(ip) => return linux_err(ENETUNREACH),
-                Some(ip) => crate::net::udp::send(ip, local_port, remote_port, &data),
-                None => crate::net::udp::send_v6(remote_ip, local_port, remote_port, &data),
-            };
-            if sent {
+            if datagram::send_v6(remote_ip, local_port, remote_port, &data) {
                 crate::task::scheduler::record_net_tx(data.len() as u64);
                 data.len() as u64
             } else {
@@ -1199,15 +1194,9 @@ pub(super) fn linux_getsockname(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
         _ => 0,
     };
     if entry.kind == LinuxSocketKind::Inet6Stream || entry.kind == LinuxSocketKind::Inet6Datagram {
-        let cfg = crate::net::namespace::current().config();
-        let local_ip = if !cfg.ipv6_addr.is_unspecified() {
-            cfg.ipv6_addr
-        } else {
-            cfg.ipv6_link_local
-        };
-        write_sockaddr_in6(addr_ptr, addrlen_ptr, local_ip, port)
+        write_sockaddr_in6(addr_ptr, addrlen_ptr, datagram::source_v6(entry.state), port)
     } else {
-        write_sockaddr_in(addr_ptr, addrlen_ptr, crate::net::namespace::current().config().ip, port)
+        write_sockaddr_in(addr_ptr, addrlen_ptr, datagram::source(entry.state), port)
     }
 }
 
@@ -2435,13 +2424,14 @@ fn ensure_udp_bound(socket_id: u32) -> Result<u16, i32> {
 }
 
 fn read_sockaddr_in(addr_ptr: u64, addr_len: u64) -> Result<(Ipv4Addr, u16), i32> {
-    if addr_ptr == 0 || addr_len < 16 || !handlers::helpers::is_user_range_accessible(addr_ptr, 16)
-    {
+    let family = datagram::address_family(addr_ptr, addr_len)?;
+    if addr_len < 16 {
+        return Err(EINVAL);
+    }
+    if !handlers::helpers::is_user_range_accessible(addr_ptr, 16) {
         return Err(EFAULT);
     }
-    let family =
-        unsafe { u16::from_le_bytes([*(addr_ptr as *const u8), *((addr_ptr + 1) as *const u8)]) };
-    if family as u64 != AF_INET {
+    if family != AF_INET {
         return Err(EAFNOSUPPORT);
     }
     let port = unsafe {
@@ -2474,13 +2464,14 @@ fn write_sockaddr_in(addr_ptr: u64, addrlen_ptr: u64, ip: Ipv4Addr, port: u16) -
 }
 
 fn read_sockaddr_in6(addr_ptr: u64, addr_len: u64) -> Result<(Ipv6Addr, u16), i32> {
-    if addr_ptr == 0 || addr_len < 28 || !handlers::helpers::is_user_range_accessible(addr_ptr, 28)
-    {
+    let family = datagram::address_family(addr_ptr, addr_len)?;
+    if addr_len < 28 {
+        return Err(EINVAL);
+    }
+    if !handlers::helpers::is_user_range_accessible(addr_ptr, 28) {
         return Err(EFAULT);
     }
-    let family =
-        unsafe { u16::from_le_bytes([*(addr_ptr as *const u8), *((addr_ptr + 1) as *const u8)]) };
-    if family as u64 != AF_INET6 {
+    if family != AF_INET6 {
         return Err(EAFNOSUPPORT);
     }
     let port = unsafe {
@@ -2576,23 +2567,14 @@ fn socket_send_iov(fd: u32, msg: &Message, flags: u64, socket_kind: LinuxSocketK
             Err(errno) => return linux_err(errno),
         };
         let sent = if socket_kind == LinuxSocketKind::Inet6Datagram {
-            let (remote_ip, remote_port) = if name != 0 {
-                match read_sockaddr_in6(name, namelen) {
-                    Ok(addr) => addr,
-                    Err(errno) => return linux_err(errno),
-                }
-            } else {
-                match entry.state {
-                    LinuxSocketState::UdpV6 {
-                        remote_ip,
-                        remote_port,
-                        connected: true,
-                        ..
-                    } => (Ipv6Addr(remote_ip), remote_port),
-                    _ => return linux_err(ENOTCONN),
-                }
+            let (remote_ip, remote_port) = match datagram::destination_v6(&entry, name, namelen) {
+                Ok(addr) => addr,
+                Err(errno) => return linux_err(errno),
             };
-            crate::net::udp::send_v6(remote_ip, local_port, remote_port, &datagram)
+            if !datagram::has_route_v6(remote_ip) {
+                return linux_err(ENETUNREACH);
+            }
+            datagram::send_v6(remote_ip, local_port, remote_port, &datagram)
         } else {
             let (remote_ip, remote_port) = match udp4_destination(socket_id, name, namelen) {
                 Ok(addr) => addr,

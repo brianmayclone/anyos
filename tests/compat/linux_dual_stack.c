@@ -83,7 +83,38 @@ static void serve(int server, int family, void *address, socklen_t size, const c
     close(queue);
 }
 
+/* What glibc does to sort the addresses of a host. */
+static void sorting(void) {
+    struct sockaddr_in6 six = v6("::1", 53), name;
+    struct sockaddr_in four = v4("127.0.0.1", 53);
+    struct sockaddr none = {.sa_family = AF_UNSPEC};
+    socklen_t size = sizeof name;
+    int s = socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    check(connect(s, (void *)&six, sizeof six) == 0, "UDP to an IPv6 address");
+    check(connect(s, &none, sizeof none) == 0, "dissolve an IPv6 datagram connection");
+    check(send(s, "x", 1, MSG_NOSIGNAL) == -1, "send without a peer");
+    check(connect(s, (void *)&four, sizeof four) == 0, "UDP over IPv6 socket to an IPv4 address");
+    check(getsockname(s, (void *)&name, &size) == 0 && is(&name, size, "::ffff:127.0.0.1"),
+          "the own address towards an IPv4 address");
+    size = sizeof name;
+    check(getpeername(s, (void *)&name, &size) == 0 && is(&name, size, "::ffff:127.0.0.1"),
+          "the peer of an IPv6 datagram socket");
+    check(connect(s, (void *)&six, 16) == -1 && errno == EINVAL, "short IPv6 address");
+    close(s);
+    int on = 1;
+    s = socket(AF_INET6, SOCK_DGRAM, 0);
+    setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof on);
+    check(connect(s, (void *)&four, sizeof four) == -1 && errno == EAFNOSUPPORT, "IPv4 with IPV6_V6ONLY");
+    close(s);
+    s = socket(AF_INET, SOCK_DGRAM, 0);
+    check(connect(s, (void *)&four, sizeof four) == 0 && connect(s, &none, sizeof none) == 0,
+          "dissolve an IPv4 datagram connection");
+    check(connect(s, (void *)&six, sizeof six) == -1 && errno == EAFNOSUPPORT, "IPv6 address on an IPv4 socket");
+    close(s);
+}
+
 int main(void) {
+    sorting();
     struct sockaddr_in6 any = v6("::", 0);
     int value = -1;
     socklen_t size = sizeof value;
