@@ -3,6 +3,9 @@ extern crate alloc;
 use crate::block;
 use alloc::vec::Vec;
 
+#[path = "textures/fine.rs"]
+mod fine;
+
 // Both block and reflection shaders inset by half a texel on this grid.
 pub const TEX_SIZE: usize = 64;
 pub const ATLAS_COLS: usize = 8;
@@ -498,23 +501,24 @@ fn foliage(tile: &mut [(Color, i16)], id: u8) {
     }
 }
 
-/// Border around each tile, so smaller levels and smooth edges never mix in
-/// a neighbour.
-const BORDER: usize = 8;
-pub const WIDE: usize = ATLAS_COLS * (TEX_SIZE + 2 * BORDER);
+/// Points of a tile on graphics cards. A border of an eighth goes around it,
+/// so smaller levels and smooth edges never mix in a neighbour.
+pub const FINE: usize = 256;
+pub const WIDE: usize = ATLAS_COLS * (FINE + FINE / 4);
 
-/// The same tiles with their own opposite edges repeated around them.
-pub fn with_borders(pixels: &[u8]) -> Vec<u8> {
-    let step = TEX_SIZE + 2 * BORDER;
-    let mut out = Vec::with_capacity(WIDE * WIDE * 4);
-    let from = |at: usize| at / step * TEX_SIZE + (at % step + TEX_SIZE - BORDER) % TEX_SIZE;
-    for y in 0..WIDE {
-        for x in 0..WIDE {
-            let i = (from(y) * ATLAS_W + from(x)) * 4;
-            out.extend_from_slice(&pixels[i..i + 4]);
-        }
+/// All tiles in the large size, one after the other: place, colours, slopes.
+pub fn fine_tiles() -> impl Iterator<Item = ([usize; 2], [Vec<u8>; 2])> {
+    let step = FINE + FINE / 4;
+    (0..TILE_COUNT).map(move |id| ([id % ATLAS_COLS * step, id / ATLAS_COLS * step], fine::framed(id as u8, FINE, softness(id as u8))))
+}
+
+/// How much broad patches of light and dark show on a material.
+fn softness(id: u8) -> u8 {
+    match id {
+        block::GRASS | GRASS_BANK | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP => 255,
+        block::DIRT | block::SAND | block::WOOD_LOG => 84,
+        _ => 0,
     }
-    out
 }
 
 pub fn generate_atlas() -> Atlas {
@@ -527,17 +531,14 @@ pub fn generate_atlas() -> Atlas {
     for id in 0..TILE_COUNT {
         let base = id / ATLAS_COLS * TEX_SIZE * ATLAS_W + id % ATLAS_COLS * TEX_SIZE;
         let id = id as u8;
-        for (i, pixel) in tile.iter_mut().enumerate() {
-            *pixel = material(id, i % TEX_SIZE, i / TEX_SIZE);
+        match fine::reduced(id) {
+            Some(picture) => tile = picture,
+            None => tile.iter_mut().enumerate().for_each(|(i, pixel)| *pixel = material(id, i % TEX_SIZE, i / TEX_SIZE)),
         }
         if matches!(id, block::GRASS | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP) {
             foliage(&mut tile, id);
         }
-        let tint = match id {
-            block::GRASS | GRASS_BANK | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP => 255,
-            block::DIRT | block::SAND | block::WOOD_LOG => 84,
-            _ => 0,
-        };
+        let tint = softness(id);
         for y in 0..TEX_SIZE {
             for x in 0..TEX_SIZE {
                 let i = (base + y * ATLAS_W + x) * 4;

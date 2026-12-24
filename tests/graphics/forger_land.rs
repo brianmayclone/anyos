@@ -148,3 +148,25 @@ fn map() {
     }
     std::fs::write(path, out).unwrap();
 }
+
+/// The trees drawn beyond the blocks are those one finds on arrival.
+#[test]
+fn trees_seen_from_afar_are_there_when_one_arrives() {
+    let (seed, side) = (164, 64);
+    let map = land::Map::new(seed);
+    let (mut seen, mut there) = (0, 0);
+    for (x0, z0) in [(-128, -128), (0, 0), (512, -640), (-1280, 960), (1600, 1600)] {
+        let mut w = world::World::with_land(seed, land::NEWEST);
+        for (cx, cz) in (0..16).map(|i| (x0 / 16 + i % 4, z0 / 16 + i / 4)) {
+            w.generate_chunk(cx, cz);
+        }
+        for tree in map.trees(x0, z0, side) {
+            let [x, y, z] = tree.root;
+            assert!((x0..x0 + side).contains(&x) && (z0..z0 + side).contains(&z));
+            seen += 1;
+            there += matches!(w.get_block(x, y, z), block::WOOD_LOG | block::CACTUS) as i32;
+        }
+    }
+    println!("{there} of {seen} trees");
+    assert!(seen > 100 && there * 100 >= seen * 97, "{there} of {seen}");
+}

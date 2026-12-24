@@ -9,7 +9,7 @@ use crate::block;
 use crate::math::sin_cos;
 use crate::noise::{fbm2d, noise2d, noise3d};
 use crate::world::{Chunk, SEA_LEVEL};
-pub use places::{houses, near, Kind, Site};
+pub use places::{houses, near, shapes, Kind, Shape, Site};
 
 /// Number of the way land is made. Kept with a world, so that it stays the
 /// same when newer ways follow. 0 is the land of the first worlds.
@@ -180,7 +180,7 @@ pub fn fill(seed: u32, cx: i32, cz: i32, chunk: &mut Chunk) {
             ground(seed, x0 + lx, z0 + lz, at(lx, lz), steep, site.as_ref(), chunk, (lx as usize, lz as usize));
         }
     }
-    plant(seed, x0, z0, &at, site.as_ref(), chunk);
+    plant(seed, x0, z0, &|x, z| *at(x, z), site.as_ref(), chunk);
     if let Some(site) = &site {
         places::build(seed, site, x0, z0, chunk);
     }
@@ -262,41 +262,108 @@ fn ore(seed: u32, x: i32, y: i32, z: i32) -> u8 {
     if dice(seed ^ y as u32, x, z, 3) % 4 == 0 { block::STONE } else { id }
 }
 
-fn plant<'a>(seed: u32, x0: i32, z0: i32, at: &dyn Fn(i32, i32) -> &'a Column, site: Option<&Site>, chunk: &mut Chunk) {
-    // One tree at most in every square of four blocks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Growth {
+    Oak,
+    Pine,
+    Cactus,
+}
+
+/// A tree of the untouched land.
+#[derive(Clone, Copy, Debug)]
+pub struct Tree {
+    pub kind: Growth,
+    /// The lowest block of the trunk.
+    pub root: [i32; 3],
+    /// Blocks of the trunk.
+    pub tall: i32,
+}
+
+/// Blocks along the side of a square with one tree at most.
+pub const PLOT: i32 = 4;
+
+/// The spot in a square where a tree could be, and what decides about it.
+fn spot(seed: u32, qx: i32, qz: i32) -> (i32, i32, u32) {
+    let n = dice(seed, qx, qz, 4);
+    (qx * PLOT + (n & 3) as i32, qz * PLOT + (n >> 2 & 3) as i32, n)
+}
+
+/// The tree of a square. `at` gives the columns of the land.
+fn tree(seed: u32, (x, z, n): (i32, i32, u32), at: &dyn Fn(i32, i32) -> Column, site: Option<&Site>) -> Option<Tree> {
+    let c = at(x, z);
+    if unit(mix(n)) * 100.0 >= c.trees || c.height <= SEA_LEVEL + 1 || site.is_some_and(|s| s.reach(x, z) > 0.6) {
+        return None;
+    }
+    // Neither over a hole nor on a cliff.
+    if hollow(seed, x, c.height, z) || hollow(seed, x, c.height - 1, z) {
+        return None;
+    }
+    if [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().any(|(dx, dz)| (at(x + dx, z + dz).height - c.height).abs() >= 3) {
+        return None;
+    }
+    let size = (mix(n ^ 77) % 100) as i32;
+    let (kind, tall) = match c.region {
+        Region::Desert => (Growth::Cactus, 2 + size % 3),
+        Region::North => (Growth::Pine, 6 + size % 4),
+        Region::Mountains if size < 75 => (Growth::Pine, 5 + size % 4),
+        Region::Forest if size < 18 => (Growth::Pine, 6 + size % 4),
+        _ => (Growth::Oak, 4 + size % 3),
+    };
+    Some(Tree { kind, root: [x, c.height + 1, z], tall })
+}
+
+fn plant(seed: u32, x0: i32, z0: i32, at: &dyn Fn(i32, i32) -> Column, site: Option<&Site>, chunk: &mut Chunk) {
+    let near = |v: i32| (-MARGIN..16 + MARGIN).contains(&v);
+    let known = |x: i32, z: i32| at((x - x0).clamp(-MARGIN, 15 + MARGIN), (z - z0).clamp(-MARGIN, 15 + MARGIN));
     for qz in (z0 - MARGIN) >> 2..=(z0 + 15 + MARGIN) >> 2 {
         for qx in (x0 - MARGIN) >> 2..=(x0 + 15 + MARGIN) >> 2 {
-            let n = dice(seed, qx, qz, 4);
-            let (x, z) = (qx * 4 + (n & 3) as i32, qz * 4 + (n >> 2 & 3) as i32);
-            let (lx, lz) = (x - x0, z - z0);
-            if !(-MARGIN..16 + MARGIN).contains(&lx) || !(-MARGIN..16 + MARGIN).contains(&lz) {
+            let spot = spot(seed, qx, qz);
+            if !near(spot.0 - x0) || !near(spot.1 - z0) {
                 continue;
             }
-            let c = at(lx, lz);
-            if unit(mix(n)) * 100.0 >= c.trees || c.height <= SEA_LEVEL + 1 || site.is_some_and(|s| s.reach(x, z) > 0.6) {
-                continue;
-            }
-            // Neither over a hole nor on a cliff.
-            if hollow(seed, x, c.height, z) || hollow(seed, x, c.height - 1, z) {
-                continue;
-            }
-            let steep = |dx: i32, dz: i32| {
-                let (x, z) = ((lx + dx).clamp(-MARGIN, 15 + MARGIN), (lz + dz).clamp(-MARGIN, 15 + MARGIN));
-                (at(x, z).height - c.height).abs() >= 3
-            };
-            if steep(1, 0) || steep(-1, 0) || steep(0, 1) || steep(0, -1) {
-                continue;
-            }
-            let size = (mix(n ^ 77) % 100) as i32;
-            let base = [lx, c.height + 1, lz];
-            match c.region {
-                Region::Desert => cactus(chunk, base, 2 + size % 3),
-                Region::North => pine(chunk, base, 6 + size % 4),
-                Region::Mountains if size < 75 => pine(chunk, base, 5 + size % 4),
-                Region::Forest if size < 18 => pine(chunk, base, 6 + size % 4),
-                _ => oak(chunk, base, 4 + size % 3),
+            let Some(tree) = tree(seed, spot, &known, site) else { continue };
+            let [x, y, z] = tree.root;
+            let base = [x - x0, y, z - z0];
+            match tree.kind {
+                Growth::Cactus => cactus(chunk, base, tree.tall),
+                Growth::Pine => pine(chunk, base, tree.tall),
+                Growth::Oak => oak(chunk, base, tree.tall),
             }
         }
+    }
+}
+
+/// The land seen from afar. Remembers the places people built, which are
+/// the slowest to find.
+pub struct Map {
+    seed: u32,
+    sites: core::cell::RefCell<alloc::collections::BTreeMap<(i32, i32), Option<Site>>>,
+}
+
+impl Map {
+    pub fn new(seed: u32) -> Self {
+        Self { seed, sites: Default::default() }
+    }
+
+    pub fn near(&self, x: i32, z: i32) -> Option<Site> {
+        *self.sites.borrow_mut().entry(places::square(x, z)).or_insert_with(|| near(self.seed, x, z))
+    }
+
+    fn column(&self, x: i32, z: i32) -> Column {
+        column(self.seed, x, z, self.near(x, z).as_ref())
+    }
+
+    /// All trees of a square of the land.
+    pub fn trees(&self, x0: i32, z0: i32, side: i32) -> impl Iterator<Item = Tree> + '_ {
+        let n = side / PLOT;
+        (0..n * n).filter_map(move |i| {
+            let spot = spot(self.seed, x0 / PLOT + i % n, z0 / PLOT + i / n);
+            tree(self.seed, spot, &|x, z| self.column(x, z), self.near(spot.0, spot.1).as_ref())
+        })
+    }
+
+    pub fn outlook(&self, x: i32, z: i32) -> Outlook {
+        outlook(self.seed, x, z, &|x, z| self.column(x, z))
     }
 }
 
@@ -359,37 +426,42 @@ fn cactus(chunk: &mut Chunk, [x, y, z]: [i32; 3], tall: i32) {
     }
 }
 
+const WATER: [f32; 3] = [0.02, 0.11, 0.14];
+/// Height of a closed wood over the ground, in the outlook.
+pub const CROWNS: f32 = 5.5;
+
 /// A place seen from far away.
 pub struct Outlook {
     pub height: f32,
     /// Colour in linear light.
     pub tint: [f32; 3],
+    /// Colour of the ground under trees.
+    pub ground: [f32; 3],
     /// 0 for ground, a half for leaves, 1 for water.
     pub kind: f32,
 }
 
-pub fn outlook(seed: u32, x: i32, z: i32) -> Outlook {
-    let site = near(seed, x, z);
-    let c = column(seed, x, z, site.as_ref());
+fn outlook(seed: u32, x: i32, z: i32, column: &dyn Fn(i32, i32) -> Column) -> Outlook {
+    let c = column(x, z);
     if c.height < SEA_LEVEL {
-        return Outlook { height: SEA_LEVEL as f32 + 0.9, tint: [0.02, 0.11, 0.14], kind: 1.0 };
+        return Outlook { height: SEA_LEVEL as f32 + 0.9, tint: WATER, ground: WATER, kind: 1.0 };
     }
     let h = c.height as f32;
-    let slope = (column(seed, x + 2, z, site.as_ref()).height - c.height).abs().max((column(seed, x, z + 2, site.as_ref()).height - c.height).abs());
+    let slope = (column(x + 2, z).height - c.height).abs().max((column(x, z + 2).height - c.height).abs());
     let n = dice(seed, x, z, 20);
-    let stone = [0.17, 0.175, 0.185];
-    let (tint, leaves) = match c.region {
-        _ if h <= SEA_LEVEL as f32 + 1.0 && c.rock < 0.8 => ([0.66, 0.53, 0.31], None),
-        _ if c.rock > 0.3 && h > 118.0 && slope < 6 => ([0.74, 0.80, 0.88], None),
+    let stone = [0.125, 0.132, 0.148];
+    let (ground, leaves) = match c.region {
+        _ if h <= SEA_LEVEL as f32 + 1.0 && c.rock < 0.8 => ([0.50, 0.37, 0.19], None),
+        _ if c.rock > 0.3 && h > 118.0 && slope < 6 => ([0.58, 0.62, 0.69], None),
         _ if c.rock > 0.3 && (slope >= 5 || h > 100.0) => (stone, None),
-        Region::Desert => ([0.66, 0.53, 0.31], None),
-        Region::North => ([0.74, 0.80, 0.88], Some([0.035, 0.10, 0.065])),
+        Region::Desert => ([0.50, 0.37, 0.19], None),
+        Region::North => ([0.58, 0.62, 0.69], Some([0.035, 0.10, 0.065])),
         Region::Mountains => ([0.13, 0.27, 0.06], Some([0.04, 0.11, 0.065])),
         _ => ([0.13, 0.27, 0.06], Some([0.07, 0.17, 0.035])),
     };
     match leaves {
-        Some(tint) if unit(n) * 100.0 < c.trees * 1.3 => Outlook { height: h + 5.0 + (n & 3) as f32, tint, kind: 0.5 },
-        _ => Outlook { height: h + 1.0, tint, kind: 0.0 },
+        Some(tint) if unit(n) * 100.0 < c.trees * 1.3 => Outlook { height: h + 1.0 + CROWNS, tint, ground, kind: 0.5 },
+        _ => Outlook { height: h + 1.0, tint: ground, ground, kind: 0.0 },
     }
 }
 
@@ -397,9 +469,9 @@ pub fn outlook(seed: u32, x: i32, z: i32) -> Outlook {
 pub fn first_outlook(seed: u32, x: i32, z: i32) -> Outlook {
     let h = crate::world::terrain_height(x, z, seed);
     match h - SEA_LEVEL {
-        i32::MIN..=-1 => Outlook { height: SEA_LEVEL as f32 + 0.9, tint: [0.02, 0.11, 0.14], kind: 1.0 },
-        0 => Outlook { height: h as f32 + 1.0, tint: [0.66, 0.53, 0.31], kind: 0.0 },
-        _ if dice(seed, x, z, 20) % 100 < 26 => Outlook { height: h as f32 + 6.0, tint: [0.07, 0.17, 0.035], kind: 0.5 },
-        _ => Outlook { height: h as f32 + 1.0, tint: [0.13, 0.27, 0.06], kind: 0.0 },
+        i32::MIN..=-1 => Outlook { height: SEA_LEVEL as f32 + 0.9, tint: [0.02, 0.11, 0.14], ground: [0.02, 0.11, 0.14], kind: 1.0 },
+        0 => Outlook { height: h as f32 + 1.0, tint: [0.50, 0.37, 0.19], ground: [0.50, 0.37, 0.19], kind: 0.0 },
+        _ if dice(seed, x, z, 20) % 100 < 26 => Outlook { height: h as f32 + 1.0 + CROWNS, tint: [0.07, 0.17, 0.035], ground: [0.13, 0.27, 0.06], kind: 0.5 },
+        _ => Outlook { height: h as f32 + 1.0, tint: [0.13, 0.27, 0.06], ground: [0.13, 0.27, 0.06], kind: 0.0 },
     }
 }

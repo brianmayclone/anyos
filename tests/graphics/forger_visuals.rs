@@ -500,3 +500,27 @@ fn water_knows_its_shore() {
     }
     assert!(seen[0] > 0 && seen[1] > 0);
 }
+
+#[test]
+fn large_tiles_go_on_in_their_border_and_have_true_slopes() {
+    use textures::*;
+    let (side, border) = (FINE + FINE / 4, FINE / 8);
+    let mut count = 0;
+    for ([x, y], [colors, slopes]) in fine_tiles() {
+        assert!(x + side <= WIDE && y + side <= WIDE);
+        assert_eq!((colors.len(), slopes.len()), (side * side * 4, side * side * 4));
+        for i in (0..side).step_by(7) {
+            for k in 0..border {
+                let at = |x: usize, y: usize| &colors[(y * side + x) * 4..][..3];
+                assert_eq!(at(k, i), at(k + FINE, i));
+                assert_eq!(at(i, k), at(i, k + FINE));
+            }
+        }
+        for n in slopes.chunks_exact(4).step_by(31) {
+            let long: f32 = n[..3].iter().map(|&v| ((v as f32 - 127.5) / 127.0).powi(2)).sum();
+            assert!((0.95..1.05).contains(&long) && n[2] > 127, "{n:?}");
+        }
+        count += 1;
+    }
+    assert!(count > 50);
+}

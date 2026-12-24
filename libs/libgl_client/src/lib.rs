@@ -577,6 +577,11 @@ pub fn tex_parameteri(target: GLenum, pname: GLenum, param: i32) {
     (lib().tex_parameteri)(target, pname, param);
 }
 
+/// Replace a part of the bound texture.
+pub fn tex_sub_image_2d(target: GLenum, level: i32, [x, y]: [i32; 2], [width, height]: [i32; 2], format: GLenum, type_: GLenum, data: &[u8]) {
+    (lib().tex_sub_image_2d)(target, level, x, y, width, height, format, type_, data.as_ptr());
+}
+
 /// Upload texture image data.
 pub fn tex_image_2d(
     target: GLenum,
