@@ -4812,12 +4812,28 @@ impl JsRuntime {
     /// arrays.  Only nodes present in both arrays are compared.
     pub fn start_transitions<'a>(
         &mut self,
-        old_styles: impl Iterator<Item = (usize, &'a crate::style::ComputedStyle)>,
+        dom: &Dom,
+        old_styles: impl Iterator<Item = (usize, &'a crate::style::ComputedStyle)> + Clone,
         new_styles: &[crate::style::ComputedStyle],
     ) {
+        let gone = |style: &crate::style::ComputedStyle| style.display == crate::style::Display::None;
+        // Only elements that are shown before and after have transitions.
+        let was_hidden: BTreeSet<usize> = old_styles.clone().filter(|(_, style)| gone(style)).map(|(id, _)| id).collect();
+        let shown = |node: usize, before: bool| {
+            core::iter::successors(Some(node), |&id| dom.nodes.get(id)?.parent)
+                .all(|id| new_styles.get(id).is_some_and(|style| !gone(style)) && !(before && was_hidden.contains(&id)))
+        };
+        for old in core::mem::take(&mut self.active_transitions) {
+            if shown(old.node_id, false) {
+                self.active_transitions.push(old);
+            } else {
+                let elapsed = old.elapsed_ms.saturating_sub(u64::from(old.delay_ms));
+                self.note_style_event(old.node_id, "transitioncancel", || style_events::css_name(&old.to_decl.property), elapsed);
+            }
+        }
         for (node_id, old_s) in old_styles {
             let Some(new_s) = new_styles.get(node_id) else { continue };
-            if new_s.effects.transitions.is_empty() {
+            if new_s.effects.transitions.iter().all(|known| known.duration_ms == 0) || !shown(node_id, true) {
                 continue;
             }
 

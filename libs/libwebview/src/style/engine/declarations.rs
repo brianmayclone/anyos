@@ -1306,11 +1306,11 @@ pub fn apply_declaration(
             }
         }
         // Transitions
-        Property::Transition => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                set_rare!(style, effects, transitions, parse_transition_shorthand(kw));
-            }
-        }
+        Property::Transition => match decl.value {
+            CssValue::Keyword(ref kw) => set_rare!(style, effects, transitions, parse_transition_shorthand(kw)),
+            CssValue::None => set_rare!(style, effects, transitions, Vec::new()),
+            _ => {}
+        },
         Property::TransitionProperty => {
             // Set property names on existing TransitionDef entries, or create one.
             if let CssValue::Keyword(ref kw) = decl.value {
@@ -1381,10 +1381,13 @@ pub fn apply_declaration(
             }
         }
         // Animations
-        Property::Animation => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                set_rare!(style, effects, animations, parse_animation_shorthand(kw));
-            }
+        Property::Animation => match decl.value {
+            CssValue::Keyword(ref kw) => set_rare!(style, effects, animations, parse_animation_shorthand(kw)),
+            CssValue::None => set_rare!(style, effects, animations, Vec::new()),
+            _ => {}
+        },
+        Property::AnimationName if matches!(decl.value, CssValue::None) => {
+            set_rare!(style, effects, animations, Vec::new());
         }
         Property::AnimationName => {
             if let CssValue::Keyword(ref kw) = decl.value {
