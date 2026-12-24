@@ -7,10 +7,15 @@ extern crate self as anyos_std;
 pub mod sys {
     pub const MAX_CPU_FREQ_CORES: usize = 64;
 }
+#[path = "../../../../libs/stdlib/src/quantity.rs"]
+mod quantity;
 pub mod i18n {
     /// English keys are the English texts.
     pub fn t(key: &str) -> &str {
         key
+    }
+    pub fn decimal(tenths: u64) -> String {
+        super::quantity::decimal(tenths, "en")
     }
 }
 #[path = "../src/format.rs"]
