@@ -806,6 +806,11 @@ pub fn interrupt() -> bool {
     }
     true
 }
+/// Whether this thread is in a function of the host that its program called.
+pub fn waits_outside() -> bool {
+    let t = CURRENT.get();
+    !t.is_null() && unsafe { !(*t).running.load(Relaxed) }
+}
 /// For the profiler, within a signal: the function that translated code returns to.
 pub fn caller() -> Option<usize> {
     let t = CURRENT.get();

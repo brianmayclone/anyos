@@ -270,9 +270,21 @@ unsafe fn run_translated(signal: c_int, handler: usize, info: *mut u8, mask: u32
     crate::arm64::call(handler, &[signal as usize, info as usize, u as usize]);
 }
 
-/// With MXE_DEBUG, SIGPWR shows where a translated program is, which goes on after it.
-unsafe extern "C" fn look(_: c_int) {
-    if crate::arm64::active() && crate::arm64::interrupt() {
+/// With MXE_DEBUG, SIGPWR shows where all threads of a translated program are,
+/// which goes on after it.
+unsafe extern "C" fn look(signal: c_int, info: *mut libc::siginfo_t) {
+    let own = libc::gettid();
+    if (*info).si_code != libc::SI_TKILL {
+        for task in std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten() {
+            if let Some(tid) = task.file_name().to_str().and_then(|t| t.parse::<c_int>().ok()).filter(|t| *t != own) {
+                libc::syscall(libc::SYS_tgkill, libc::getpid(), tid, signal);
+            }
+        }
+    }
+    if crate::arm64::waits_outside() {
+        eprintln!("mxe: thread {own} of process {}", libc::getpid());
+        crate::arm64::report();
+    } else if crate::arm64::active() && crate::arm64::interrupt() {
         WAITING.with(|w| w.fetch_or(1, Relaxed));
     }
 }
@@ -286,7 +298,9 @@ pub fn report_faults() {
         for signal in [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE] {
             libc::sigaction(signal, &action, std::ptr::null_mut());
         }
-        libc::signal(libc::SIGPWR, look as *const () as usize);
+        action.sa_sigaction = look as *const () as usize;
+        action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
+        libc::sigaction(libc::SIGPWR, &action, std::ptr::null_mut());
     }
 }
 unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t) {
