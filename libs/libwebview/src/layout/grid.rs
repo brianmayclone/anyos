@@ -725,6 +725,7 @@ pub(super) fn layout_grid(
     }
     align_baselines(style, &mut items);
     parent.children.extend(items.into_iter().filter_map(|item| item.layout));
+    parent.grid_tracks = Some(alloc::sync::Arc::new([widths, heights]));
     used
 }
 

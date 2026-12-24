@@ -295,7 +295,7 @@ fn tile_signature_follows_commands_images_and_selection() {
     };
     list.cmds.push(super::types::DrawCmd {
         x: 0, y: 0, w: 2, h: 2, src_x: 0, src_y: 0, src_w: 2, src_h: 2, kind: command("a"),
-        clip: None, masks: Vec::new(), rounded_clips: Vec::new(), opacity: 255, grayscale: 0, invert: 0, rotation: None,
+        clip: None, masks: Vec::new(), rounded_clips: Vec::new(), opacity: 255, colors: None, rotation: None,
     });
     let missing = list.tile_signature(&images, 2, 0, 2, 0, None);
     images.add("a".into(), vec![1; 4], 2, 2);

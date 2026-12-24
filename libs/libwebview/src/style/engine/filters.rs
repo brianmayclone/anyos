@@ -1,105 +1,77 @@
 // Filter parsing (litehtml-inspired)
 // ---------------------------------------------------------------------------
 
-/// Parse a CSS `filter` value like `blur(5px) grayscale(50%) brightness(120%)`.
-fn parse_filter_value(s: &str, parent_fs: i32, root_fs: i32) -> FilterVal {
-    let mut f = FilterVal::none();
-    let s = s.trim();
-    if s == "none" {
-        return f;
+/// A CSS `filter` value like `blur(5px) grayscale(50%) brightness(120%)`.
+/// Nothing for a value that is not valid as a whole.
+fn parse_filter_value(text: &str, parent_fs: i32, root_fs: i32) -> Option<FilterVal> {
+    let mut filter = FilterVal::none();
+    let mut rest = text.trim();
+    if rest.eq_ignore_ascii_case("none") {
+        return Some(filter);
     }
-
-    // Tokenize function calls like "blur(5px)" "grayscale(50%)"
-    let mut pos = 0;
-    let bytes = s.as_bytes();
-    while pos < bytes.len() {
-        // Skip whitespace
-        while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
-            pos += 1;
-        }
-        if pos >= bytes.len() {
-            break;
-        }
-
-        // Read function name
-        let name_start = pos;
-        while pos < bytes.len() && bytes[pos] != b'(' && bytes[pos] != b' ' {
-            pos += 1;
-        }
-        let name = &s[name_start..pos];
-        if pos >= bytes.len() || bytes[pos] != b'(' {
-            break;
-        }
-        pos += 1; // skip '('
-
-        // Read argument until ')'
-        let arg_start = pos;
-        while pos < bytes.len() && bytes[pos] != b')' {
-            pos += 1;
-        }
-        let arg = &s[arg_start..pos];
-        if pos < bytes.len() {
-            pos += 1;
-        } // skip ')'
-
-        let arg = arg.trim();
-        match name {
+    while !rest.is_empty() {
+        let open = rest.find('(')?;
+        let mut depth = 0;
+        let close = rest.char_indices().find_map(|(at, c)| {
+            depth += (c == '(') as i32 - (c == ')') as i32;
+            (c == ')' && depth == 0).then_some(at)
+        })?;
+        let (name, arg) = (rest[..open].trim().to_ascii_lowercase(), rest[open + 1..close].trim());
+        rest = rest[close + 1..].trim_start();
+        // An amount left out is a full effect, except for the angle.
+        let amount = || if arg.is_empty() { Some(1.0) } else { filter_amount(arg) };
+        let share = || amount().map(|value: f32| value.min(1.0));
+        filter.active = true;
+        filter.colors.push(match name.as_str() {
             "blur" => {
-                if let Some(dim) = crate::css::try_parse_dimension_pub(arg) {
-                    if let Some(px) = resolve_length(&dim, parent_fs, root_fs) {
-                        f.blur_px = px.max(0);
-                    }
+                if !arg.is_empty() {
+                    let length = crate::css::try_parse_dimension_pub(arg)?;
+                    filter.blur_px = resolve_length(&length, parent_fs, root_fs)?.max(0);
                 }
-            }
-            "brightness" => {
-                f.brightness = parse_filter_pct(arg);
-            }
-            "contrast" => {
-                f.contrast = parse_filter_pct(arg);
-            }
-            "grayscale" => {
-                f.grayscale = parse_filter_pct(arg);
-            }
-            "saturate" => {
-                f.saturate = parse_filter_pct(arg);
-            }
-            "sepia" => {
-                f.sepia = parse_filter_pct(arg);
+                continue;
             }
             "opacity" => {
-                f.opacity = parse_filter_pct(arg);
+                filter.opacity = (filter.opacity as f32 * share()? + 0.5) as i32;
+                continue;
             }
-            "invert" => {
-                f.invert = FilterVal::compose_invert(f.invert, parse_filter_pct(arg));
-            }
+            // Not painted yet.
+            "drop-shadow" | "url" => continue,
+            "brightness" => ColorStep::brightness(amount()?),
+            "contrast" => ColorStep::contrast(amount()?),
+            "saturate" => ColorStep::saturate(amount()?),
+            "grayscale" => ColorStep::grayscale(share()?),
+            "sepia" => ColorStep::sepia(share()?),
+            "invert" => ColorStep::invert(share()?),
             "hue-rotate" => {
-                let deg_str = arg.trim_end_matches("deg").trim();
-                if let Ok(v) = deg_str.parse::<i32>() {
-                    f.hue_rotate = v;
-                }
+                let (sin, cos) = filter_angle(arg)?;
+                ColorStep::hue_rotate(sin, cos)
             }
-            _ => {} // drop-shadow, url() — not supported
-        }
+            _ => return None,
+        });
     }
-    f
+    filter.active.then_some(filter)
 }
 
-/// Parse a filter function argument as percentage (100% = 10000).
-fn parse_filter_pct(s: &str) -> i32 {
-    let s = s.trim();
-    if s.ends_with('%') {
-        let num = &s[..s.len() - 1];
-        if let Ok(v) = num.parse::<i32>() {
-            return v.saturating_mul(100);
-        }
-    }
-    // Try as decimal (0.5 = 5000, 1.0 = 10000)
-    if let Some(dim) = crate::css::try_parse_dimension_pub(s) {
-        if let CssValue::Number(v) = dim {
-            return v.saturating_mul(100); // v is already *100
-        }
-    }
-    10000
+/// A share as a number or percentage; negative ones are not allowed.
+fn filter_amount(text: &str) -> Option<f32> {
+    let value = match text.strip_suffix('%') {
+        Some(number) => number.parse::<f32>().ok()? / 100.0,
+        None => text.parse::<f32>().ok()?,
+    };
+    (value.is_finite() && value >= 0.0).then_some(value)
+}
+
+/// Sine and cosine of an angle.
+fn filter_angle(text: &str) -> Option<(f32, f32)> {
+    let text = text.to_ascii_lowercase();
+    let units = [("grad", 0.9), ("rad", 180.0 / core::f32::consts::PI), ("deg", 1.0), ("turn", 360.0)];
+    let degrees = match units.iter().find_map(|(unit, scale)| Some(text.strip_suffix(unit)?.trim().parse::<f32>().ok()? * scale)) {
+        Some(degrees) => degrees,
+        None if text.is_empty() || text.parse::<f32>() == Ok(0.0) => 0.0,
+        None => return None,
+    };
+    let radians = (degrees % 360.0) as f64 * core::f64::consts::PI / 180.0;
+    degrees.is_finite().then(|| (crate::css::sin_f64(radians) as f32, crate::css::cos_f64(radians) as f32))
 }
 
 /// Parse a simple float/int string to fixed-point * 100 (returns Option).

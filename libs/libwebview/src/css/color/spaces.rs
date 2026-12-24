@@ -39,7 +39,7 @@ fn pow2_approx(n: i32) -> f64 {
     }
 }
 
-fn cos_f64(x: f64) -> f64 {
+pub(crate) fn cos_f64(x: f64) -> f64 {
     let pi2 = 6.283185307179586;
     let mut a = x % pi2;
     if a < 0.0 { a += pi2; }
@@ -49,7 +49,7 @@ fn cos_f64(x: f64) -> f64 {
     sign * (1.0 - a2 * (0.5 - a2 * (1.0/24.0 - a2 * (1.0/720.0 - a2 / 40320.0))))
 }
 
-fn sin_f64(x: f64) -> f64 {
+pub(crate) fn sin_f64(x: f64) -> f64 {
     cos_f64(x - 1.5707963267948966)
 }
 

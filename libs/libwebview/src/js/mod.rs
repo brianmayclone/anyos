@@ -1906,6 +1906,8 @@ pub(super) struct Geometry {
     /// [client width, client height, scroll width, scroll height] in CSS px.
     /// Boxes where all sizes match their border box need no extra storage.
     scroll_sizes: BTreeMap<usize, [i32; 4]>,
+    /// Column and row sizes of grids.
+    grid_tracks: BTreeMap<usize, Arc<[Vec<i32>; 2]>>,
     /// How far the contents of the document reach, right and down.
     extent: [i32; 2],
 }
@@ -1930,6 +1932,9 @@ impl Geometry {
             if let Some(id) = first {
                 out.rects[id] = Some([x, y, b.width.max(0), b.height.max(0)]);
                 out.fixed[id] = fixed;
+                if let Some(tracks) = &b.grid_tracks {
+                    out.grid_tracks.insert(id, tracks.clone());
+                }
                 if let Some(style) = out.controls.get_mut(id).filter(|_| b.box_type != crate::layout::BoxType::Inline) {
                     style.take_used(b);
                 }
@@ -1965,6 +1970,7 @@ impl Geometry {
         out.resize(node_count, None);
         self.fixed.clear();
         self.scroll_sizes.clear();
+        self.grid_tracks.clear();
         self.fixed.resize(node_count, false);
         let mut inline = Vec::new();
         let (right, bottom) = visit(root, 0, 0, false, self, &mut inline);

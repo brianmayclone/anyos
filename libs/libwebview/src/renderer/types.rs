@@ -85,8 +85,8 @@ pub(super) struct DrawCmd {
     pub(super) rounded_clips: Vec<RoundedClip>,
     /// Approximate composited opacity inherited from CSS opacity ancestors.
     pub(super) opacity: u8,
-    pub(super) grayscale: u16,
-    pub(super) invert: u16,
+    /// Colour filters of the element and its ancestors, innermost first.
+    pub(super) colors: Option<alloc::sync::Arc<[crate::style::ColorStep]>>,
     /// Composed rotation inherited from ancestors and this element.
     pub(super) rotation: Option<DrawRotation>,
 }
@@ -223,8 +223,8 @@ pub(crate) struct DisplayList {
     pub(super) rounded_clip_stack: Vec<RoundedClip>,
     /// Current effective opacity during flatten.
     pub(super) opacity_stack: Vec<u8>,
-    pub(super) grayscale: u16,
-    pub(super) invert: u16,
+    /// Colour filters of the element and its ancestors, innermost first.
+    pub(super) colors: Option<alloc::sync::Arc<[crate::style::ColorStep]>>,
     /// Active rotation transforms during flatten.
     pub(super) rotation_stack: Vec<DrawRotation>,
     /// Maximum command height seen — used as search margin for binary search.

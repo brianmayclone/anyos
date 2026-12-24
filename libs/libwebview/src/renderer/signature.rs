@@ -52,10 +52,13 @@ impl Signature {
         // Without `..`, a new field does not compile until it is added here.
         let DrawCmd {
             x, y, w, h, src_x, src_y, src_w, src_h,
-            kind, clip, masks, rounded_clips, opacity, grayscale, invert, rotation,
+            kind, clip, masks, rounded_clips, opacity, colors, rotation,
         } = command;
         self.ints(&[*x, *y, *w, *h, *src_x, *src_y, *src_w, *src_h]);
-        self.ints(&[*opacity as i32, *grayscale as i32, *invert as i32]);
+        self.ints(&[*opacity as i32, colors.as_ref().map_or(0, |steps| steps.len()) as i32]);
+        for row in colors.iter().flat_map(|steps| steps.iter()).flat_map(|step| &step.0) {
+            self.ints(row);
+        }
         match clip {
             Some((x, y, w, h)) => self.ints(&[1, *x, *y, *w, *h]),
             None => self.word(0),

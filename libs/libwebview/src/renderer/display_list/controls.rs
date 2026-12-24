@@ -456,8 +456,7 @@ impl DisplayList {
                     (x.min(right) < radius && y.min(bottom) < radius)
             }).collect(),
             opacity,
-            grayscale: self.grayscale,
-            invert: self.invert,
+            colors: self.colors.clone(),
             rotation,
         });
     }

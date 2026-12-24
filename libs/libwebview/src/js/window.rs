@@ -1765,8 +1765,8 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // that no style pass has seen yet.
     if let Some(style) = get_bridge(vm).and_then(|bridge| {
         let id = bridge.geometry_id(node_id)?;
-        bridge.geometry.controls.get(id).copied()
-    }).or_else(|| get_bridge(vm)?.new_style(node_id).map(|style| style.values)) {
+        bridge.geometry.controls.get(id).cloned()
+    }).or_else(|| get_bridge(vm)?.new_style(node_id).map(|style| style.values.clone())) {
         // A page's layout runs after the script. Until then what the script
         // just wrote is newer than the cascade.
         let pending = get_bridge(vm).is_some_and(|bridge| bridge.style_pending(node_id));
@@ -1783,6 +1783,18 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             };
             obj.set(key.into(), JsValue::String(value.into()));
         });
+    }
+
+    // Grids tell the sizes of their tracks, not what the page wrote.
+    let tracks = get_bridge(vm).and_then(|bridge| {
+        let id = bridge.geometry_id(node_id)?;
+        bridge.geometry.grid_tracks.get(&id).cloned()
+    });
+    for (at, name) in ["gridTemplateColumns", "gridTemplateRows"].into_iter().enumerate() {
+        let sizes = tracks.as_ref().map_or(&[][..], |tracks| &tracks[at]);
+        if !sizes.is_empty() || obj.get(name).is_undefined() {
+            obj.set(name.into(), JsValue::String(super::computed::track_list(sizes).into()));
+        }
     }
 
     // Computed width/height resolve auto and percentages after layout,

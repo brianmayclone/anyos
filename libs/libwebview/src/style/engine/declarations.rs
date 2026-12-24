@@ -1940,7 +1940,9 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::None) {
                 style.filter = FilterVal::none();
             } else if let CssValue::Keyword(ref kw) = decl.value {
-                style.filter = parse_filter_value(kw, parent_fs, root_fs);
+                if let Some(filter) = parse_filter_value(kw, parent_fs, root_fs) {
+                    style.filter = filter;
+                }
             }
         }
         // Aspect ratio
@@ -2375,7 +2377,9 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::None) {
                 style.backdrop_filter = FilterVal::none();
             } else if let CssValue::Keyword(ref kw) = decl.value {
-                style.backdrop_filter = parse_filter_value(kw, parent_fs, root_fs);
+                if let Some(filter) = parse_filter_value(kw, parent_fs, root_fs) {
+                    style.backdrop_filter = filter;
+                }
             }
         }
         Property::Appearance => {

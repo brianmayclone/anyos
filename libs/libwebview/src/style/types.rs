@@ -55,49 +55,95 @@ pub enum FontVariantVal {
 #[derive(Clone, PartialEq)]
 pub struct FilterVal {
     pub blur_px: i32,
-    pub brightness: i32,
-    pub contrast: i32,
-    pub grayscale: i32,
-    pub saturate: i32,
-    pub sepia: i32,
+    /// Fixed point: 100 % = 10_000.
     pub opacity: i32,
-    pub hue_rotate: i32,
-    pub invert: i32,
+    /// Changes of colour, in the order of the value.
+    pub colors: Vec<ColorStep>,
+    /// Any function groups the element, even one that changes nothing.
+    pub active: bool,
 }
 
 impl FilterVal {
-    /// Compose two partial inversions. Each channel maps to (1-2p)*x+p,
-    /// so two complete inversions cancel, even across nested elements.
-    pub(crate) fn compose_invert(a: i32, b: i32) -> i32 {
-        let a = a.clamp(0, 10000);
-        let b = b.clamp(0, 10000);
-        a + b - (2 * a * b + 5000) / 10000
-    }
-
     pub fn none() -> Self {
-        FilterVal {
-            blur_px: 0,
-            brightness: 10000,
-            contrast: 10000,
-            grayscale: 0,
-            saturate: 10000,
-            sepia: 0,
-            opacity: 10000,
-            hue_rotate: 0,
-            invert: 0,
-        }
+        FilterVal { blur_px: 0, opacity: 10000, colors: Vec::new(), active: false }
     }
 
     pub fn is_none(&self) -> bool {
-        self.blur_px == 0
-            && self.brightness == 10000
-            && self.contrast == 10000
-            && self.grayscale == 0
-            && self.saturate == 10000
-            && self.sepia == 0
-            && self.opacity == 10000
-            && self.hue_rotate == 0
-            && self.invert == 0
+        !self.active
+    }
+}
+
+/// One colour function of a filter: a row per channel with the shares of red,
+/// green and blue and a constant, in 1/65536. Every step ends within the range
+/// of a channel, so steps cannot be multiplied into one.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ColorStep(pub [[i32; 4]; 3]);
+
+impl ColorStep {
+    fn new(rows: [[f32; 4]; 3]) -> Self {
+        Self(rows.map(|row| row.map(|value| {
+            let value = value.clamp(-30000.0, 30000.0) * 65536.0;
+            (if value < 0.0 { value - 0.5 } else { value + 0.5 }) as i32
+        })))
+    }
+
+    /// The same change for every channel.
+    fn channels(factor: f32, constant: f32) -> Self {
+        Self::new([[factor, 0.0, 0.0, constant], [0.0, factor, 0.0, constant], [0.0, 0.0, factor, constant]])
+    }
+
+    pub fn brightness(amount: f32) -> Self {
+        Self::channels(amount, 0.0)
+    }
+
+    pub fn contrast(amount: f32) -> Self {
+        Self::channels(amount, 0.5 - 0.5 * amount)
+    }
+
+    pub fn invert(amount: f32) -> Self {
+        Self::channels(1.0 - 2.0 * amount, amount)
+    }
+
+    pub fn saturate(amount: f32) -> Self {
+        Self::new([
+            [0.213 + 0.787 * amount, 0.715 - 0.715 * amount, 0.072 - 0.072 * amount, 0.0],
+            [0.213 - 0.213 * amount, 0.715 + 0.285 * amount, 0.072 - 0.072 * amount, 0.0],
+            [0.213 - 0.213 * amount, 0.715 - 0.715 * amount, 0.072 + 0.928 * amount, 0.0],
+        ])
+    }
+
+    pub fn grayscale(amount: f32) -> Self {
+        let rest = 1.0 - amount;
+        Self::new([
+            [0.2126 + 0.7874 * rest, 0.7152 - 0.7152 * rest, 0.0722 - 0.0722 * rest, 0.0],
+            [0.2126 - 0.2126 * rest, 0.7152 + 0.2848 * rest, 0.0722 - 0.0722 * rest, 0.0],
+            [0.2126 - 0.2126 * rest, 0.7152 - 0.7152 * rest, 0.0722 + 0.9278 * rest, 0.0],
+        ])
+    }
+
+    pub fn sepia(amount: f32) -> Self {
+        let rest = 1.0 - amount;
+        Self::new([
+            [0.393 + 0.607 * rest, 0.769 - 0.769 * rest, 0.189 - 0.189 * rest, 0.0],
+            [0.349 - 0.349 * rest, 0.686 + 0.314 * rest, 0.168 - 0.168 * rest, 0.0],
+            [0.272 - 0.272 * rest, 0.534 - 0.534 * rest, 0.131 + 0.869 * rest, 0.0],
+        ])
+    }
+
+    pub fn hue_rotate(sin: f32, cos: f32) -> Self {
+        Self::new([
+            [0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928, 0.0],
+            [0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.140, 0.072 - cos * 0.072 - sin * 0.283, 0.0],
+            [0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072, 0.0],
+        ])
+    }
+
+    /// Channels and result in 1/65536.
+    pub fn apply(&self, color: [i32; 3]) -> [i32; 3] {
+        self.0.map(|[r, g, b, constant]| {
+            let sum = r as i64 * color[0] as i64 + g as i64 * color[1] as i64 + b as i64 * color[2] as i64;
+            ((sum + 0x8000 >> 16) + constant as i64).clamp(0, 65536) as i32
+        })
     }
 }
 
@@ -322,7 +368,7 @@ pub enum ClearVal {
     Both,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlexDirection {
     Row,
     RowReverse,
@@ -330,14 +376,14 @@ pub enum FlexDirection {
     ColumnReverse,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlexWrap {
     Nowrap,
     Wrap,
     WrapReverse,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JustifyContent {
     Stretch,
     FlexStart,
@@ -348,7 +394,7 @@ pub enum JustifyContent {
     SpaceEvenly,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlignItems {
     FlexStart,
     FlexEnd,
@@ -357,7 +403,7 @@ pub enum AlignItems {
     Baseline,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlignContent {
     FlexStart,
     FlexEnd,
@@ -368,7 +414,7 @@ pub enum AlignContent {
     Stretch,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     Ltr,
     Rtl,
@@ -479,7 +525,7 @@ pub enum TextDeco {
     Overline,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListStyle {
     None,
     Disc,
@@ -494,7 +540,7 @@ pub enum ListStyle {
     UpperRoman,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListStylePosition {
     Outside,
     Inside,
@@ -524,27 +570,27 @@ pub enum BorderStyleVal {
     Hidden,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WordBreak {
     Normal,
     BreakAll,
     KeepAll,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverflowWrapVal {
     Normal,
     BreakWord,
     Anywhere,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextOverflowVal {
     Clip,
     Ellipsis,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjectFit {
     Fill,
     Contain,
@@ -773,7 +819,7 @@ pub enum PointerEventsVal {
     None,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UserSelectVal {
     Auto,
     None,

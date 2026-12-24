@@ -244,6 +244,28 @@ mod tests {
     }
 
     #[test]
+    fn colour_filters_run_in_the_order_of_their_value() {
+        let mut page = WebView::new_child_frame(120, 84);
+        page.set_html_no_js(r#"
+            <style>body{margin:0}a{display:block;width:40px;height:12px;background:#c06030}</style>
+            <body><a style="filter:sepia(1)"></a><a style="filter:contrast(40%)"></a>
+            <a style="filter:hue-rotate(90deg)"></a><a style="filter:brightness(0) invert(1)"></a>
+            <a style="filter:invert(57%) sepia(33%) saturate(6194%) hue-rotate(333deg) brightness(100%) contrast(90%)"></a>
+            <a style="filter:invert(1) bogus(1)"></a>
+            <div style="filter:grayscale(1)"><a style="filter:drop-shadow(0 0 1px rgba(0,0,0,0)) opacity(40%)"></a></div></body>
+        "#);
+        page.render_viewport_at(0);
+        let mut pixels = alloc::vec![0; 120 * 84];
+        page.snapshot_viewport_pixels(&mut pixels, 120, 84, 0);
+        let expected = [[158, 141, 110], [153, 115, 96], [48, 140, 34], [255, 255, 255], [120, 178, 13], [192, 96, 48], [113, 113, 113]];
+        for (row, expected) in expected.into_iter().enumerate() {
+            let pixel = pixels[(row * 12 + 6) * 120 + 5];
+            let color = [16, 8, 0].map(|shift| (pixel >> shift & 255) as i32);
+            assert!(pixel >> 24 == if row == 6 { 102 } else { 255 } && color.iter().zip(expected).all(|(a, b): (_, i32)| (a - b).abs() < 2), "row {row}: {pixel:08x} {color:?}");
+        }
+    }
+
+    #[test]
     fn grayscale_filters_child_icons_without_altering_shared_pixels() {
         let mut page = WebView::new_child_frame(120, 60);
         page.set_html_no_js(

@@ -15,8 +15,7 @@ impl DisplayList {
             mask_stack: Vec::new(),
             rounded_clip_stack: Vec::new(),
             opacity_stack: Vec::new(),
-            grayscale: 0,
-            invert: 0,
+            colors: None,
             rotation_stack: Vec::new(),
             cull_y_range: None,
             selection: None,
@@ -49,8 +48,7 @@ impl DisplayList {
         self.mask_stack.clear();
         self.rounded_clip_stack.clear();
         self.opacity_stack.clear();
-        self.grayscale = 0;
-        self.invert = 0;
+        self.colors = None;
         self.rotation_stack.clear();
         for row in &mut self.tile_cmds {
             row.clear();
@@ -232,7 +230,7 @@ impl DisplayList {
             // parent is opaque and has square corners.
             let clipped_text = matches!(cmd.kind, DrawKind::Text { .. })
                 && (cx, cy, cw, ch) != (cmd.x, draw_y, cmd.w, cmd.h);
-            if cmd.opacity == 255 && cmd.grayscale == 0 && cmd.invert == 0 && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
+            if cmd.opacity == 255 && cmd.colors.is_none() && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
                 && !clipped_text
             {
                 rasterize_draw_cmd(
@@ -418,22 +416,17 @@ impl DisplayList {
             return;
         }
 
-        // Grayscale and inversion are linear on premultiplied RGBA. Filter each
-        // primitive while keeping the page behind the subtree unchanged.
-        let parent_invert = self.invert;
-        if bx.filter.invert != 0 {
-            self.invert = crate::style::FilterVal::compose_invert(
-                i32::from(parent_invert), bx.filter.invert,
-            ) as u16;
+        // Filter each primitive while keeping the page behind the subtree
+        // unchanged.
+        let parent_colors = self.colors.clone();
+        if !bx.filter.colors.is_empty() {
+            let outer = parent_colors.iter().flat_map(|steps| steps.iter());
+            self.colors = Some(bx.filter.colors.iter().chain(outer).copied().collect());
         }
-        let parent_grayscale = self.grayscale;
-        if bx.filter.grayscale > 0 {
-            let amount = bx.filter.grayscale.min(10000) as u32;
-            self.grayscale += (((10000 - self.grayscale as u32) * amount + 5000) / 10000) as u16;
-        }
+        let own_opacity = (bx.opacity.clamp(0, 255) * bx.filter.opacity + 5000) / 10000;
         let parent_opacity = self.opacity_stack.last().copied().unwrap_or(255) as i32;
         let effective_opacity =
-            ((parent_opacity * bx.opacity.clamp(0, 255) + 127) / 255).clamp(0, 255) as u8;
+            ((parent_opacity * own_opacity + 127) / 255).clamp(0, 255) as u8;
         let pushed_opacity = if effective_opacity < 255 || !self.opacity_stack.is_empty() {
             self.opacity_stack.push(effective_opacity);
             true
@@ -1268,8 +1261,7 @@ impl DisplayList {
         if pushed_mask {
             self.mask_stack.pop();
         }
-        self.grayscale = parent_grayscale;
-        self.invert = parent_invert;
+        self.colors = parent_colors;
         if pushed_opacity {
             self.opacity_stack.pop();
         }

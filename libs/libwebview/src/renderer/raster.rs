@@ -603,7 +603,7 @@ pub(super) fn rasterize_masked_cmd(
     // A solid primitive under uniform opacity needs neither a scratch
     // surface nor a second traversal. Spatial masks and transformed shapes
     // still require the generic compositing path.
-    if cmd.grayscale == 0 && cmd.invert == 0 && cmd.rotation.is_none() && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
+    if cmd.colors.is_none() && cmd.rotation.is_none() && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
         && spans::paint_solid(
             buf, stride, buf_h, (cmd.x, draw_y, cmd.w, cmd.h), clip, &cmd.kind, Some(cmd.opacity),
         )
@@ -642,26 +642,8 @@ pub(super) fn rasterize_masked_cmd(
     if cmd.rotation.is_none() {
         premultiply_glyphs(cmd, &mut scratch);
     }
-    if cmd.grayscale != 0 {
-        let amount = u32::from(cmd.grayscale);
-        for px in &mut scratch {
-            let r = (*px >> 16) & 255;
-            let g = (*px >> 8) & 255;
-            let b = *px & 255;
-            let gray = (2126 * r + 7152 * g + 722 * b + 5000) / 10000;
-            let mix = |v| (v * (10000 - amount) + gray * amount + 5000) / 10000;
-            *px = (*px & 0xff000000) | (mix(r) << 16) | (mix(g) << 8) | mix(b);
-        }
-    }
-    if cmd.invert != 0 {
-        let amount = u32::from(cmd.invert);
-        for px in &mut scratch {
-            // Premultiplied channels invert around alpha, preserving coverage.
-            let alpha = *px >> 24;
-            let mix = |v| (v * (10000 - amount) + alpha.saturating_sub(v) * amount + 5000) / 10000;
-            *px = (alpha << 24) | (mix((*px >> 16) & 255) << 16)
-                | (mix((*px >> 8) & 255) << 8) | mix(*px & 255);
-        }
+    if let Some(steps) = &cmd.colors {
+        filter_colors(steps, &mut scratch);
     }
     composite_masked_scratch(
         images,
@@ -678,6 +660,27 @@ pub(super) fn rasterize_masked_cmd(
         &cmd.rounded_clips,
         cmd.opacity as u32,
     );
+}
+
+/// Filters see colours without their coverage.
+fn filter_colors(steps: &[crate::style::ColorStep], pixels: &mut [u32]) {
+    let mut last = (0, 0);
+    for px in pixels {
+        // Neighbours are mostly of one colour.
+        if *px != last.0 {
+            let alpha = (*px >> 24) as i32;
+            let mut color = [16, 8, 0].map(|shift| {
+                let value = (*px >> shift & 255) as i32;
+                if alpha == 0 { 0 } else { ((value << 16) + alpha / 2) / alpha }.min(65536)
+            });
+            for step in steps {
+                color = step.apply(color);
+            }
+            let [r, g, b] = color.map(|value| ((value * alpha + 0x8000) >> 16) as u32);
+            last = (*px, (alpha as u32) << 24 | r << 16 | g << 8 | b);
+        }
+        *px = last.1;
+    }
 }
 
 fn composite_masked_scratch(
@@ -1869,8 +1872,7 @@ mod tests {
             masks: Vec::new(),
             rounded_clips: Vec::new(),
             opacity: 128,
-            grayscale: 0,
-            invert: 0,
+            colors: None,
             rotation: None,
         };
 

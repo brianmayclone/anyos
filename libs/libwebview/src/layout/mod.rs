@@ -73,6 +73,8 @@ pub struct LayoutBox {
     /// own, so it stays apart from `node_id`.
     pub text_node: Option<NodeId>,
     sibling_order: u32,
+    /// Sizes of the columns and rows of a grid.
+    pub(crate) grid_tracks: Option<alloc::sync::Arc<[Vec<i32>; 2]>>,
     pub box_type: BoxType,
     pub x: i32,
     pub y: i32,
@@ -494,8 +496,7 @@ impl LayoutBox {
             || self.is_sticky
             || self.opacity != 255
             || self.transform_rotate != 0
-            || self.filter.invert != 0
-            || self.filter.grayscale != 0
+            || !self.filter.is_none()
             || !matches!(self.mask_image, crate::style::BackgroundImageVal::None)
             || !matches!(self.clip_path, crate::style::ClipPathVal::None)
     }
@@ -517,8 +518,7 @@ impl LayoutBox {
         let effect = self.transform_rotate != 0
             || (self.transform_sx, self.transform_sy) != (1000, 1000)
             || (self.transform_tx_pct, self.transform_ty_pct) != (0, 0)
-            || self.filter.invert != 0
-            || self.filter.grayscale != 0;
+            || !self.filter.is_none();
         (effect || self.is_positioned || self.is_out_of_flow || self.is_fixed || self.is_sticky, effect)
     }
 
@@ -556,6 +556,7 @@ impl LayoutBox {
             node_id,
             text_node: None,
             sibling_order: 0,
+            grid_tracks: None,
             box_type,
             x: 0,
             y: 0,

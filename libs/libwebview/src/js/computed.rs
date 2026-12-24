@@ -1,11 +1,11 @@
 //! Values of the cascade that getComputedStyle() reports.
 
 use crate::style::*;
-use alloc::{format, string::String};
+use alloc::{format, string::String, sync::Arc};
 
 /// A compact copy. The styles themselves belong to the page and may change
 /// while a script runs in its worker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct QueryStyle {
     position: Position,
     visibility: Visibility,
@@ -30,6 +30,291 @@ pub(super) struct QueryStyle {
     border_width: [i32; 4],
     border_style: [BorderStyleVal; 4],
     border_color: [u32; 4],
+    /// Most elements keep the initial values of these.
+    more: Option<Arc<More>>,
+}
+
+/// A length of the cascade: pixels and percent, each times 100.
+type Mixed = Option<(i32, i32)>;
+
+/// Values that only few elements set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct More {
+    flex_direction: FlexDirection,
+    flex_wrap: FlexWrap,
+    flex_share: [i32; 2],
+    flex_basis: Mixed,
+    justify_content: JustifyContent,
+    align_items: AlignItems,
+    align_self: Option<AlignItems>,
+    align_content: AlignContent,
+    gap: [i32; 2],
+    order: i32,
+    grid_flow: (bool, bool),
+    /// Hundredths of a pixel.
+    spacing: [i32; 2],
+    indent: i32,
+    /// Smallest and largest width and height.
+    limits: [Mixed; 4],
+    radius: [i32; 4],
+    object_fit: ObjectFit,
+    ellipsis: TextOverflowVal,
+    word_break: WordBreak,
+    overflow_wrap: OverflowWrapVal,
+    list: (ListStyle, ListStylePosition),
+    direction: Direction,
+    select: UserSelectVal,
+    outline: (i32, BorderStyleVal, u32),
+}
+
+impl More {
+    const INITIAL: Self = Self {
+        flex_direction: FlexDirection::Row,
+        flex_wrap: FlexWrap::Nowrap,
+        flex_share: [0, 100],
+        flex_basis: None,
+        justify_content: JustifyContent::FlexStart,
+        align_items: AlignItems::Stretch,
+        align_self: None,
+        align_content: AlignContent::Stretch,
+        gap: [0; 2],
+        order: 0,
+        grid_flow: (false, false),
+        spacing: [0; 2],
+        indent: 0,
+        limits: [None; 4],
+        radius: [0; 4],
+        object_fit: ObjectFit::Fill,
+        ellipsis: TextOverflowVal::Clip,
+        word_break: WordBreak::Normal,
+        overflow_wrap: OverflowWrapVal::Normal,
+        list: (ListStyle::Disc, ListStylePosition::Outside),
+        direction: Direction::Ltr,
+        select: UserSelectVal::Auto,
+        outline: (3, BorderStyleVal::None, 0),
+    };
+
+    fn new(style: &ComputedStyle) -> Self {
+        // Limits below zero are percentages.
+        let length = |value: i32| if value < 0 { (0, -value) } else { (value * 100, 0) };
+        let px = |value: i32| (value != 0).then(|| length(value));
+        let most = |value: Option<i32>| value.map(length);
+        Self {
+            flex_direction: style.flex_direction,
+            flex_wrap: style.flex_wrap,
+            flex_share: [style.flex_grow, style.flex_shrink],
+            flex_basis: style.flex_basis_calc
+                .or(style.flex_basis_pct.map(|share| (0, share)))
+                .or(most(style.flex_basis)),
+            justify_content: match style.justify_content {
+                JustifyContent::Stretch => JustifyContent::FlexStart,
+                other => other,
+            },
+            align_items: style.align_items,
+            align_self: style.align_self.filter(|_| !style.align_self_is_normal),
+            align_content: if style.align_content_is_normal { AlignContent::Stretch } else { style.align_content },
+            gap: [style.row_gap, style.column_gap],
+            order: style.order,
+            grid_flow: (style.grid_auto_flow_column, style.grid_auto_flow_dense),
+            spacing: [style.letter_spacing, style.word_spacing],
+            indent: style.text_indent,
+            limits: [
+                style.min_width_calc.or(px(style.min_width)),
+                style.min_height_calc.or(px(style.min_height)),
+                style.max_width_calc.or(most(style.max_width)),
+                style.max_height_calc.or(most(style.max_height)),
+            ],
+            radius: [
+                style.border_top_left_radius, style.border_top_right_radius,
+                style.border_bottom_right_radius, style.border_bottom_left_radius,
+            ],
+            object_fit: style.object_fit,
+            ellipsis: style.text_overflow,
+            word_break: style.word_break,
+            overflow_wrap: style.overflow_wrap,
+            list: (style.list_style, style.list_style_position),
+            direction: style.direction,
+            select: style.user_select,
+            outline: match style.outline_style {
+                BorderStyleVal::None => Self::INITIAL.outline,
+                line => (style.outline_width, line, style.outline_color),
+            },
+        }
+    }
+
+    fn expose(&self, set: &mut impl FnMut(&str, String)) {
+        let align = |value| match value {
+            AlignItems::FlexStart => "flex-start",
+            AlignItems::FlexEnd => "flex-end",
+            AlignItems::Center => "center",
+            AlignItems::Stretch => "normal",
+            AlignItems::Baseline => "baseline",
+        };
+        let break_word = match self.overflow_wrap {
+            OverflowWrapVal::Normal => "normal",
+            OverflowWrapVal::BreakWord => "break-word",
+            OverflowWrapVal::Anywhere => "anywhere",
+        };
+        let mut word = |key: &str, value: &str| set(key, String::from(value));
+        word("flexDirection", match self.flex_direction {
+            FlexDirection::Row => "row",
+            FlexDirection::RowReverse => "row-reverse",
+            FlexDirection::Column => "column",
+            FlexDirection::ColumnReverse => "column-reverse",
+        });
+        word("flexWrap", match self.flex_wrap {
+            FlexWrap::Nowrap => "nowrap",
+            FlexWrap::Wrap => "wrap",
+            FlexWrap::WrapReverse => "wrap-reverse",
+        });
+        word("justifyContent", match self.justify_content {
+            // The engine does not keep apart "normal" and "flex-start".
+            JustifyContent::Stretch | JustifyContent::FlexStart => "normal",
+            JustifyContent::FlexEnd => "flex-end",
+            JustifyContent::Center => "center",
+            JustifyContent::SpaceBetween => "space-between",
+            JustifyContent::SpaceAround => "space-around",
+            JustifyContent::SpaceEvenly => "space-evenly",
+        });
+        word("alignItems", align(self.align_items));
+        word("alignSelf", self.align_self.map_or("auto", |value| if value == AlignItems::Stretch { "stretch" } else { align(value) }));
+        word("alignContent", match self.align_content {
+            AlignContent::Stretch => "normal",
+            AlignContent::FlexStart => "flex-start",
+            AlignContent::FlexEnd => "flex-end",
+            AlignContent::Center => "center",
+            AlignContent::SpaceBetween => "space-between",
+            AlignContent::SpaceAround => "space-around",
+            AlignContent::SpaceEvenly => "space-evenly",
+        });
+        word("gridAutoFlow", match self.grid_flow {
+            (false, false) => "row",
+            (false, true) => "row dense",
+            (true, false) => "column",
+            (true, true) => "column dense",
+        });
+        word("objectFit", match self.object_fit {
+            ObjectFit::Fill => "fill",
+            ObjectFit::Contain => "contain",
+            ObjectFit::Cover => "cover",
+            ObjectFit::None => "none",
+            ObjectFit::ScaleDown => "scale-down",
+        });
+        word("textOverflow", if self.ellipsis == TextOverflowVal::Ellipsis { "ellipsis" } else { "clip" });
+        word("wordBreak", match self.word_break {
+            WordBreak::Normal => "normal",
+            WordBreak::BreakAll => "break-all",
+            WordBreak::KeepAll => "keep-all",
+        });
+        word("overflowWrap", break_word);
+        word("wordWrap", break_word);
+        word("listStyleType", match self.list.0 {
+            ListStyle::None => "none",
+            ListStyle::Disc => "disc",
+            ListStyle::Circle => "circle",
+            ListStyle::Square => "square",
+            ListStyle::Decimal => "decimal",
+            ListStyle::LowerAlpha => "lower-alpha",
+            ListStyle::UpperAlpha => "upper-alpha",
+            ListStyle::LowerLatin => "lower-latin",
+            ListStyle::UpperLatin => "upper-latin",
+            ListStyle::LowerRoman => "lower-roman",
+            ListStyle::UpperRoman => "upper-roman",
+        });
+        word("listStylePosition", if self.list.1 == ListStylePosition::Inside { "inside" } else { "outside" });
+        word("direction", if self.direction == Direction::Rtl { "rtl" } else { "ltr" });
+        word("userSelect", match self.select {
+            UserSelectVal::Auto => "auto",
+            UserSelectVal::None => "none",
+            UserSelectVal::Text => "text",
+            UserSelectVal::All => "all",
+        });
+        word("outlineStyle", line_name(self.outline.1));
+        set("outlineWidth", format!("{}px", self.outline.0));
+        if self.outline.1 != BorderStyleVal::None {
+            set("outlineColor", color(self.outline.2));
+        }
+        let [grow, shrink] = self.flex_share.map(hundredths);
+        let basis = self.flex_basis.map_or(String::from("auto"), mixed);
+        set("flex", format!("{grow} {shrink} {basis}"));
+        set("flexGrow", grow);
+        set("flexShrink", shrink);
+        set("flexBasis", basis);
+        set("order", format!("{}", self.order));
+        let [row, column] = self.gap.map(|gap| if gap == 0 { String::from("normal") } else { format!("{gap}px") });
+        set("gap", if row == column { row.clone() } else { format!("{row} {column}") });
+        set("rowGap", row);
+        set("columnGap", column);
+        for (key, value) in ["letterSpacing", "wordSpacing"].iter().zip(self.spacing) {
+            let normal = value == 0 && *key == "letterSpacing";
+            set(key, if normal { String::from("normal") } else { format!("{}px", hundredths(value)) });
+        }
+        set("textIndent", format!("{}px", self.indent));
+        for (at, key) in ["minWidth", "minHeight", "maxWidth", "maxHeight"].iter().enumerate() {
+            set(key, self.limits[at].map_or(String::from(if at < 2 { "0px" } else { "none" }), mixed));
+        }
+        // Negative radii are shares of the box.
+        if self.radius.iter().all(|&radius| radius >= 0) {
+            let corners = self.radius.map(|radius| format!("{radius}px"));
+            for (corner, value) in ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].iter().zip(&corners) {
+                set(&format!("border{corner}Radius"), value.clone());
+            }
+            set("borderRadius", shorthand(&corners));
+        }
+    }
+}
+
+/// A number the engine keeps in hundredths.
+fn hundredths(value: i32) -> String {
+    let (sign, value) = (if value < 0 { "-" } else { "" }, value.unsigned_abs());
+    match (value / 100, value % 100) {
+        (whole, 0) => format!("{sign}{whole}"),
+        (whole, rest) if rest % 10 == 0 => format!("{sign}{whole}.{}", rest / 10),
+        (whole, rest) => format!("{sign}{whole}.{rest:02}"),
+    }
+}
+
+fn mixed((px, share): (i32, i32)) -> String {
+    match (px, share) {
+        (px, 0) => format!("{}px", hundredths(px)),
+        (0, share) => format!("{}%", hundredths(share)),
+        (px, share) => format!("calc({}% {} {}px)", hundredths(share), if px < 0 { '-' } else { '+' }, hundredths(px.saturating_abs())),
+    }
+}
+
+/// Values of the four sides or corners in their shortest form.
+fn shorthand([first, second, third, fourth]: &[String; 4]) -> String {
+    match () {
+        _ if fourth != second => format!("{first} {second} {third} {fourth}"),
+        _ if first != third => format!("{first} {second} {third}"),
+        _ if first != second => format!("{first} {second}"),
+        _ => first.clone(),
+    }
+}
+
+/// Sizes of all tracks, in the notation of `grid-template-columns`.
+pub(super) fn track_list(sizes: &[i32]) -> String {
+    let mut text = String::new();
+    for size in sizes {
+        text.push_str(if text.is_empty() { "" } else { " " });
+        text.push_str(&format!("{size}px"));
+    }
+    if text.is_empty() { String::from("none") } else { text }
+}
+
+fn line_name(style: BorderStyleVal) -> &'static str {
+    match style {
+        BorderStyleVal::None => "none",
+        BorderStyleVal::Hidden => "hidden",
+        BorderStyleVal::Solid => "solid",
+        BorderStyleVal::Dashed => "dashed",
+        BorderStyleVal::Dotted => "dotted",
+        BorderStyleVal::Double => "double",
+        BorderStyleVal::Groove => "groove",
+        BorderStyleVal::Ridge => "ridge",
+        BorderStyleVal::Inset => "inset",
+        BorderStyleVal::Outset => "outset",
+    }
 }
 
 /// CSSOM, 6.7.2: serialize an sRGB component value.
@@ -74,6 +359,7 @@ impl QueryStyle {
             border_width: sides.map(|side| if matches!(side.style, BorderStyleVal::None | BorderStyleVal::Hidden) { 0 } else { side.width }),
             border_style: sides.map(|side| side.style),
             border_color: sides.map(|side| side.color),
+            more: Some(More::new(style)).filter(|more| *more != More::INITIAL).map(Arc::new),
         }
     }
 
@@ -179,31 +465,15 @@ impl QueryStyle {
             set("lineHeight", format!("{}px", self.line_height));
         }
         set("zIndex", self.z_index.map_or(String::from("auto"), |z| format!("{z}")));
-        let styles = self.border_style.map(|style| match style {
-            BorderStyleVal::None => "none",
-            BorderStyleVal::Hidden => "hidden",
-            BorderStyleVal::Solid => "solid",
-            BorderStyleVal::Dashed => "dashed",
-            BorderStyleVal::Dotted => "dotted",
-            BorderStyleVal::Double => "double",
-            BorderStyleVal::Groove => "groove",
-            BorderStyleVal::Ridge => "ridge",
-            BorderStyleVal::Inset => "inset",
-            BorderStyleVal::Outset => "outset",
-        });
+        set("outlineColor", color(self.color));
+        self.more.as_deref().unwrap_or(&More::INITIAL).expose(&mut set);
+        let styles = self.border_style.map(line_name);
         let px = |values: [i32; 4]| values.map(|value| format!("{value}px"));
         let mut sides = |before: &str, after: &str, values: [String; 4]| {
             for (side, value) in ["Top", "Right", "Bottom", "Left"].iter().zip(&values) {
                 set(&format!("{before}{side}{after}"), value.clone());
             }
-            let [top, right, bottom, left] = &values;
-            let text = match () {
-                _ if left != right => format!("{top} {right} {bottom} {left}"),
-                _ if top != bottom => format!("{top} {right} {bottom}"),
-                _ if top != right => format!("{top} {right}"),
-                _ => top.clone(),
-            };
-            set(&format!("{before}{after}"), text);
+            set(&format!("{before}{after}"), shorthand(&values));
         };
         sides("margin", "", px(self.margin));
         sides("padding", "", px(self.padding));
@@ -211,6 +481,24 @@ impl QueryStyle {
         sides("border", "Style", styles.map(String::from));
         sides("border", "Color", self.border_color.map(color));
     }
+}
+
+#[test]
+fn computed_values_of_grids_and_flexible_boxes() {
+    let mut page = crate::WebView::new_headless(600, 400);
+    page.set_html_no_js("<style>body{margin:0}#g{display:grid;width:500px;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:10px 20px;\
+        max-width:80%;letter-spacing:2px}#f{display:flex;flex-flow:column wrap;justify-content:center;align-items:flex-end}\
+        #i{flex:2 1 30%;min-width:12px;order:3;border-radius:4px 8px;object-fit:cover;overflow-wrap:anywhere}</style>\
+        <div id=g><p style='height:30px;margin:0'>a</p></div><div id=f><b id=i>x</b></div>");
+    page.execute_js(&[String::from(r#"
+        const g = id => getComputedStyle(document.getElementById(id));
+        window.seen = [g('g').gridTemplateColumns, g('g').gridTemplateRows, g('g').rowGap, g('g').gap, g('g').maxWidth, g('g').letterSpacing,
+            g('f').flexDirection, g('f').flexWrap, g('f').justifyContent, g('f').alignItems, g('f').gridTemplateColumns, g('f').gap,
+            g('i').flex, g('i').minWidth, g('i').order, g('i').borderRadius, g('i').objectFit, g('i').overflowWrap, g('i').maxHeight].join('|');
+    "#)]);
+    let seen = page.js_runtime.eval_with_dom("window.seen", page.dom_val.as_ref().unwrap());
+    assert_eq!(seen.to_js_string(), "105px 105px 105px 105px|30px|10px|10px 20px|80%|2px|column|wrap|center|flex-end|none|normal|\
+        2 1 30%|12px|3|4px 8px|cover|anywhere|none");
 }
 
 #[test]
