@@ -293,6 +293,28 @@ SignerHandle WIN(WTHelperGetProvSignerFromChain, 16)
     return result;
 }
 
+typedef const ProviderCert *CertHandle;
+CertHandle WIN(WTHelperGetProvCertFromChain, 8) WTHelperGetProvCertFromChain(const ProviderSigner *signer, u32 index) {
+    const ProviderCert *result = NULL;
+    lock();
+    for (u32 i = 0; signer && i < MAX_STATES; i++) {
+        View *v = states[i].view;
+        if (v && signer == &v->signer && index < sizeof v->certs / sizeof *v->certs) result = &v->certs[index];
+    }
+    unlock();
+    return result;
+}
+int wxe_trust_owns(const WxeCertContext *context) {
+    int found = 0;
+    lock();
+    for (u32 i = 0; i < MAX_STATES; i++) {
+        View *v = states[i].view;
+        for (u32 j = 0; v && j < sizeof v->contexts / sizeof *v->contexts; j++) found |= context == &v->contexts[j];
+    }
+    unlock();
+    return found;
+}
+
 typedef struct {
     u32 size, flags;
     const void *extra;

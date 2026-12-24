@@ -938,6 +938,7 @@ int WIN(CryptHashPublicKeyInfo, 28)
 }
 
 #include "cert_query.h"
+#include "cert_name.h"
 #include "cms_verify.h"
 
 int WIN(CryptDecodeObject, 28)

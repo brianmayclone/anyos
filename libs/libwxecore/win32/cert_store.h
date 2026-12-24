@@ -96,8 +96,11 @@ int WIN(CertFreeCertificateContext, 4) CertFreeCertificateContext(const WxeCertC
 }
 
 typedef const WxeCertContext *ContextPointer;
+ContextPointer WIN(CertCreateCertificateContext, 12) CertCreateCertificateContext(u32, const u8 *, u32);
 ContextPointer WIN(CertDuplicateCertificateContext, 4)
 CertDuplicateCertificateContext(const WxeCertContext *value) {
+    if (value && wxe_trust_owns(value)) // ends with the verification, the copy must not
+        return CertCreateCertificateContext(value->encoding, value->encoded, value->size);
     return value && context_ref(value, 1, 0, NULL) ? value : NULL;
 }
 
@@ -148,6 +151,18 @@ CertEnumCertificatesInStore(uintptr_t handle, const WxeCertContext *previous) {
     u32 provider = store->provider;
     if (provider == 10 && index < sizeof root_certificates / sizeof root_certificates[0])
         data = root_certificates[index];
+    if (!provider && __atomic_load_n(&store->ready, __ATOMIC_ACQUIRE) == 1) {
+        // The certificates that came with a signed message
+        Bytes certs = store->parsed.certificates, item;
+        for (u32 i = 0; certs.n;) {
+            if (!der(&certs, 0x30, NULL, &item)) {
+                if (!der(&certs, certs.p[0], NULL, NULL)) break;
+            } else if (i++ == index) {
+                data = item;
+                break;
+            }
+        }
+    }
     if (provider == 2) {
         lock();
         if (index < store->count)
@@ -156,7 +171,7 @@ CertEnumCertificatesInStore(uintptr_t handle, const WxeCertContext *previous) {
     }
     StoreContext *c = data.p ? new_context(data) : NULL;
     drop(store);
-    if (!data.p) error(provider ? 0x80092004u : 50); // CRYPT_E_NOT_FOUND
+    if (!data.p) error(0x80092004u); // CRYPT_E_NOT_FOUND
     return c ? expose(c, handle, index) : NULL;
 }
 

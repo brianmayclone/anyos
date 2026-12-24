@@ -24,6 +24,8 @@ API int CertVerifyTimeValidity(const U *, const void *);
 API const Oid *CryptFindOIDInfo(U, const void *, U);
 API int CryptDecodeObject(U, const char *, const B *, U, U, void *, U *);
 API const Context *CertFindCertificateInStore(H, U, U, U, const void *, const Context *);
+API int CertStrToNameW(U, const W *, U, void *, B *, U *, const W **);
+API U CertNameToStrW(U, const Blob *, U, W *, U);
 API int CertAddCertificateLinkToStore(H, const Context *, U, const Context **);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 
@@ -140,6 +142,28 @@ void mainCRTStartup(void) {
     ++buffer[0];
     CHECK(!CertFindCertificateInStore(my, 1, 0, 0x10000, &hash, NULL));
     CHECK((member = CertFindCertificateInStore(my, 1, 0, 0, NULL, NULL)) && CertFreeCertificateContext(member) && CertCloseStore(my, 0));
+    // Names from text: quotes, joined parts in DER order, encodings, errors.
+    static const B name[] = {0x30, 28, 0x31, 11, 0x30, 9, 6, 3, 85, 4, 6, 0x13, 2, 'U', 'S',
+                             0x31, 13, 0x30, 11, 6, 3, 85, 4, 3, 0x1e, 4, 0, 0xe4, 0, 'b'};
+    const W *where;
+    n = sizeof buffer;
+    CHECK(CertStrToNameW(1, L"C=US, cn = \x00e4" L"b ", 3, NULL, buffer, &n, &where) && !where && n == 30);
+    CHECK(same(buffer, name, sizeof name));
+    n = 5;
+    CHECK(!CertStrToNameW(1, L"C=US", 3, NULL, buffer, &n, NULL) && GetLastError() == 234 && n == 15);
+    n = sizeof buffer;
+    CHECK(CertStrToNameW(1, L"O=\"A, \"\"B\"\"\"; OID.2.5.4.11=x+CN=yy", 3, NULL, buffer, &n, NULL));
+    Blob dn = {n, buffer};
+    CHECK(CertNameToStrW(1, &dn, 3, text, 256) == 27 && same(text, L"O=\"A, \"\"B\"\"\", OU=x + CN=yy", 54));
+    n = sizeof buffer;
+    CHECK(CertStrToNameW(1, L"O=a, C=US", 0x2000003, NULL, buffer, &n, NULL) && buffer[8] == 6);
+    n = sizeof buffer;
+    CHECK(CertStrToNameW(1, L"", 3, NULL, buffer, &n, NULL) && n == 2 && buffer[0] == 0x30 && !buffer[1]);
+    static const W bad[] = L"CN=a, bad";
+    CHECK(!CertStrToNameW(1, bad, 3, NULL, NULL, &n, &where) && GetLastError() == 0x80092023 && where == bad + 6);
+    CHECK(!CertStrToNameW(1, L"CN=\"a", 3, NULL, NULL, &n, NULL) && GetLastError() == 0x80092023);
+    CHECK(!CertStrToNameW(1, L"C=Germany", 3, NULL, NULL, &n, NULL) && GetLastError() == 0x80092022);
+    CHECK((member = CertFindCertificateInStore(root, 1, 0, 0, NULL, NULL)) && CertFreeCertificateContext(member));
     CHECK(CertFreeCertificateContext(copy) && CertFreeCertificateContext(first) && CertCloseStore(root, 0));
     ExitProcess(0);
 }
