@@ -2520,6 +2520,7 @@ dependencies = [
  "libanyui_client",
  "libgl_client",
  "libgpu",
+ "libkeyring",
  "liblxecore",
  "libsyscall",
  "libvirpipe",

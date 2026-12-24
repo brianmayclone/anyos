@@ -2,6 +2,8 @@
 extern crate alloc;
 #[path = "../../bin/lxegui/src/x11/drawable.rs"]
 mod drawable;
+#[path = "../../bin/lxegui/src/x11/keyring.rs"]
+mod keyring;
 #[path = "../../bin/lxegui/src/x11/present.rs"]
 mod present;
 #[path = "../../bin/lxegui/src/x11/protocol.rs"]
@@ -3083,4 +3085,59 @@ fn xkb_describes_the_core_keymap_and_reports_modifiers_before_keys() {
     // Reading the state restarts the comparison.
     ask(&mut state, 4, 8, &[]).unwrap();
     assert!(state.xkb_state(4, 8, 0).is_some());
+}
+
+/// Records of all programs, and whether the keyring answers.
+#[derive(Default)]
+struct Records(std::collections::BTreeMap<String, Vec<u8>>, bool);
+
+impl keyring::Records for Records {
+    fn load(&mut self, name: &str) -> Result<Option<Vec<u8>>, keyring::Failed> {
+        if self.1 { Err(keyring::Failed) } else { Ok(self.0.get(name).cloned()) }
+    }
+    fn store(&mut self, name: &str, data: &[u8]) -> Result<(), keyring::Failed> {
+        assert!(name.len() <= 128 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b)));
+        self.0.insert(name.into(), data.into());
+        Ok(())
+    }
+    fn delete(&mut self, name: &str) -> Result<(), keyring::Failed> {
+        self.0.remove(name);
+        Ok(())
+    }
+}
+
+#[test]
+fn keyring_records_belong_to_one_program() {
+    let mut records = Records::default();
+    let ask = |records: &mut Records, program: &str, minor, number, data: &[u8]| {
+        let mut b = req(keyring::OPCODE, minor, 12 + data.len());
+        put32(&mut b, 4, number);
+        put32(&mut b, 8, data.len() as u32);
+        b[12..12 + data.len()].copy_from_slice(data);
+        let out = keyring::answer(9, &b, program, records);
+        assert_eq!((out[0], word(&out, 2)), (1, 9));
+        (out[1] == 1).then(|| (id(&out, 8), out[32..32 + id(&out, 12) as usize].to_vec()))
+    };
+    let (one, two) = ("/usr/bin/one", "/opt/\u{fc}/one");
+    assert_eq!(ask(&mut records, one, 0, 0, b""), Some((0, vec![])));
+    assert_eq!(ask(&mut records, one, 2, 0, b"first"), Some((1, vec![])));
+    assert_eq!(ask(&mut records, one, 2, 0, b"x"), Some((2, vec![])));
+    assert_eq!(ask(&mut records, one, 2, 1, b"again"), Some((1, vec![])));
+    assert_eq!(ask(&mut records, one, 1, 1, b""), Some((1, b"again".to_vec())));
+    assert_eq!(ask(&mut records, one, 0, 0, b"").unwrap().1, [1, 0, 0, 0, 2, 0, 0, 0]);
+    // The other program has the same file name, but not the same records.
+    assert_eq!(ask(&mut records, two, 1, 1, b""), None);
+    assert_eq!(ask(&mut records, two, 3, 1, b""), None);
+    assert_eq!(ask(&mut records, one, 2, 7, b"unknown"), None);
+    assert_eq!(ask(&mut records, one, 2, 0, &[0; 16385]), None);
+    assert_eq!(ask(&mut records, one, 3, 1, b""), Some((1, vec![])));
+    assert_eq!(ask(&mut records, one, 1, 1, b""), None);
+    // A keyring that does not answer must not look like an empty one.
+    records.1 = true;
+    assert_eq!(ask(&mut records, one, 2, 0, b"lost"), None);
+    records.1 = false;
+    assert_eq!(ask(&mut records, one, 1, 2, b""), Some((2, b"x".to_vec())));
+    let mut short = req(keyring::OPCODE, 2, 12);
+    put32(&mut short, 8, 400);
+    assert_eq!(keyring::answer(9, &short, one, &mut records)[..2], [0, 16]);
 }

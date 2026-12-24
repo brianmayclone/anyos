@@ -16,6 +16,7 @@ mod dock_icon;
 mod buttons;
 mod xi;
 mod drawable;
+mod keyring;
 mod glx;
 mod indirect;
 #[path = "x11/indirect/software.rs"]
@@ -178,6 +179,8 @@ struct TrayItem {
 #[derive(Default)]
 struct Display {
     application: String,
+    /// Path of the program inside of Linux.
+    program: String,
     tray: BTreeMap<u32, TrayItem>,
     tree: Drawables,
     base: u32,
@@ -2033,6 +2036,10 @@ impl Display {
                     send(fd, &out)?;
                 }
             }
+            keyring::OPCODE => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                send(fd, &keyring::answer(seq, b, &self.program, &mut SystemKeyring))?;
+            }
             protocol::XINERAMA => {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 let valid = b.len() >= 8 && (id(b, 4) == ROOT || self.tree.get(id(b, 4)).is_ok());
@@ -2561,11 +2568,33 @@ fn refuse_connection(fd: u32) {
     let _ = send(fd, &reply);
 }
 
+/// Connected per request: few programs use the keyring, and rarely.
+struct SystemKeyring;
+
+impl keyring::Records for SystemKeyring {
+    fn load(&mut self, name: &str) -> core::result::Result<Option<Vec<u8>>, keyring::Failed> {
+        match libkeyring::Keyring::connect().and_then(|mut k| k.load(name)) {
+            Ok(data) => Ok(Some(data)),
+            Err(libkeyring::Error::NotFound) => Ok(None),
+            Err(_) => Err(keyring::Failed),
+        }
+    }
+
+    fn store(&mut self, name: &str, data: &[u8]) -> core::result::Result<(), keyring::Failed> {
+        libkeyring::Keyring::connect().and_then(|mut k| k.store(name, data)).map_err(|_| keyring::Failed)
+    }
+
+    fn delete(&mut self, name: &str) -> core::result::Result<(), keyring::Failed> {
+        libkeyring::Keyring::connect().and_then(|mut k| k.delete(name)).map_err(|_| keyring::Failed)
+    }
+}
+
 pub(super) fn serve(
     listener: Socket,
     mut mesa: Option<crate::virpipe::Server>,
     child: &mut super::Client,
     application: &str,
+    program: &str,
 ) -> Result<()> {
     let mut clients: Vec<Connection> = Vec::new();
     let mut selections = protocol::Selections::default();
@@ -2597,6 +2626,7 @@ pub(super) fn serve(
                 idle_ms = 5;
                 let mut connection = Connection::new(socket, next << 21);
                 connection.display.application = String::from(application);
+                connection.display.program = String::from(program);
                 if let Some(first) = clients.first() {
                     connection.display.state.share_atoms(&first.display.state);
                 }

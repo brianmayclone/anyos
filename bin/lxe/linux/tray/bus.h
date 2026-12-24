@@ -33,6 +33,11 @@ int sd_bus_object_path_is_valid(const char *);
 int sd_bus_service_name_is_valid(const char *);
 int sd_bus_add_match(sd_bus *, sd_bus_slot **, const char *, sd_bus_message_handler_t, void *);
 int sd_bus_add_object(sd_bus *, sd_bus_slot **, const char *, sd_bus_message_handler_t, void *);
+int sd_bus_add_fallback(sd_bus *, sd_bus_slot **, const char *, sd_bus_message_handler_t, void *);
+int sd_bus_message_append_array(sd_bus_message *, char, const void *, size_t);
+int sd_bus_message_skip(sd_bus_message *, const char *);
+int sd_bus_message_at_end(sd_bus_message *, int);
+int sd_bus_wait(sd_bus *, uint64_t);
 int sd_bus_call_method_async(sd_bus *, sd_bus_slot **, const char *, const char *,
                             const char *, const char *, sd_bus_message_handler_t, void *, const char *, ...);
 sd_bus_slot *sd_bus_slot_unref(sd_bus_slot *);

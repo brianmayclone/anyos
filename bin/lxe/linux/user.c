@@ -116,9 +116,9 @@ __attribute__((noreturn)) void launch(long *stack) {
     for (const char *s = "/tmp"; *s; ++s) *end++ = *s;
     int custom_tmp = 0;
     unsigned size = 0, used = 0;
-    int graphical = 0, session = 0, core_events = 0, qt_theme = 0;
+    int graphical = 0, session = 0, core_events = 0, qt_theme = 0, desktop = 0;
     while (env[size]) ++size;
-    char *child_env[size + 8];
+    char *child_env[size + 9];
     for (char **p = env; *p; ++p) {
         if (starts_with(*p, "TMPDIR=")) {
             if (!(*p)[sizeof("TMPDIR=") - 1]) continue;
@@ -126,6 +126,7 @@ __attribute__((noreturn)) void launch(long *stack) {
         }
         if (starts_with(*p, "GDK_CORE_DEVICE_EVENTS=")) core_events = 1;
         if (starts_with(*p, "QT_QPA_PLATFORMTHEME=")) qt_theme = 1;
+        if (starts_with(*p, "XDG_CURRENT_DESKTOP=")) desktop = 1;
         if (starts_with(*p, "DISPLAY=") && (*p)[sizeof("DISPLAY=") - 1]) graphical = 1;
         if (starts_with(*p, "DBUS_SESSION_BUS_ADDRESS=") && (*p)[sizeof("DBUS_SESSION_BUS_ADDRESS=") - 1]) session = 1;
         if (starts_with(*p, "HOME=") || starts_with(*p, "USER=") ||
@@ -146,6 +147,10 @@ __attribute__((noreturn)) void launch(long *stack) {
     if (graphical && !qt_theme &&
         !call(SYS_access, (long)"/usr/share/icons/Adwaita/index.theme", 4, 0))
         child_env[used++] = "QT_QPA_PLATFORMTHEME=gnome";
+    // Chromium and Electron only keep secrets in the keyring of a desktop
+    // that they know. The first name is ours, the second one has the same
+    // services: org.freedesktop.secrets and GTK's settings.
+    if (graphical && !desktop) child_env[used++] = "XDG_CURRENT_DESKTOP=anyOS:GNOME";
     child_env[used++] = home;
     child_env[used++] = user;
     child_env[used++] = login;

@@ -575,6 +575,27 @@ To run the tray checks in a disposable guest, build with these libraries,
 install libsystemd-dev on the build host and add `--tray-test --sni-test`
 to the usual `tests/compat/linux_gui.py` invocation.
 
+Linux programs keep passwords and tokens in the anyOS keyring. The
+session bus starts `lxe-secrets` when a program asks for
+`org.freedesktop.secrets`. The service has one collection, `login`, which
+is open while the user is signed in. It hands the records to `lxegui`
+through the private X11 extension `ANYOS-KEYRING`, and `lxegui` stores them
+with `keyringd` under `lxe/<program>-<hash of its path>/`. A program
+therefore finds its own secrets again, also after a restart, but not those
+of another program. This separation keeps programs apart that use the
+Secret Service. It does not protect against a hostile program of the same
+user, which could connect to the private display of another one. A secret
+and its attributes together take at most 16 KiB. Sessions on the bus are
+plain; prompts and further collections do not exist.
+
+`XDG_CURRENT_DESKTOP` is `anyOS:GNOME` for graphical user launches unless
+the caller sets it. Chromium and Electron only use the Secret Service on a
+desktop that they know.
+
+`tests/compat/linux_secrets.py` checks the service on the host with
+libsecret, `tests/compat/linux_secrets_guest.py` with the real keyring in a
+guest.
+
 A graphical user launch with no application arguments starts in the Linux
 home directory when its initial directory is `/`. This gives file dialogs
 a writable starting point. Commands with arguments keep their initial

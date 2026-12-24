@@ -111,6 +111,7 @@ pub(super) fn query_extension(seq: u16, b: &[u8], local: bool) -> Vec<u8> {
         b"DRI3" if local => out[8..12].copy_from_slice(&[1, shared::DRI3, 0, 0]),
         b"SYNC" if local => out[8..12].copy_from_slice(&[1, shared::SYNC, shared::SYNC_EVENT, shared::SYNC_ERROR]),
         b"XKEYBOARD" => out[8..12].copy_from_slice(&[1, xkb::OPCODE, xkb::EVENT, xkb::ERROR]),
+        super::keyring::NAME => out[8..12].copy_from_slice(&[1, super::keyring::OPCODE, 0, 0]),
         b"XINERAMA" => out[8..12].copy_from_slice(&[1, XINERAMA, 0, 0]),
         _ => {}
     }

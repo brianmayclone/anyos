@@ -40,6 +40,12 @@ cannot select or cross application namespaces.
 
 The service is started by `svc` from `/System/etc/svc/keyringd`.
 
+## Linux programs
+
+Linux programs reach the keyring through the Secret Service interface. All of
+them belong to the application `lxegui`, which separates them by name. See
+`docs/lxe/cli.md`.
+
 ## anyMail migration
 
 anyMail stores incoming and SMTP passwords and OAuth refresh tokens under its own application namespace.

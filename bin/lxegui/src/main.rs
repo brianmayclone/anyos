@@ -156,7 +156,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
     let application = name.as_deref().unwrap_or_else(|| {
         program.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("LXE")
     });
-    let result = x11::serve(listener, mesa, &mut client, application);
+    let result = x11::serve(listener, mesa, &mut client, application, program);
     let code = client.exit.unwrap_or_else(|| {
         if let Err(message) = &result {
             let code = process::try_waitpid(tid);

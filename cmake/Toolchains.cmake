@@ -114,6 +114,25 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
       COMMENT "Building LXE StatusNotifierItem bridge"
       VERBATIM
     )
+    # The session bus starts the Secret Service when a program asks for it.
+    set(LXE_SECRETS_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux/secrets")
+    set(LXE_SECRETS_ELF "${LXE_USER_DIR}/lxe-secrets")
+    set(LXE_SECRETS_DIR "${SYSROOT_DIR}/System/var/lxe/rootfs/usr/local/share/dbus-1/services")
+    add_custom_command(
+      OUTPUT "${LXE_SECRETS_ELF}" "${LXE_SECRETS_DIR}/org.freedesktop.secrets.service"
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_USER_DIR}" "${LXE_SECRETS_DIR}"
+      COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -s "-I${LXE_XCB_INCLUDE_DIR}"
+        "${LXE_SECRETS_SRC}/service.c" "${LXE_SECRETS_SRC}/store_x11.c"
+        "${LXE_XCB_LIBRARY}" "${LXE_BUS_LIBRARY}" -o "${LXE_SECRETS_ELF}"
+      COMMAND ${CMAKE_COMMAND} -E copy "${LXE_SECRETS_SRC}/org.freedesktop.secrets.service" "${LXE_SECRETS_DIR}/"
+      COMMAND chmod 0755 "${LXE_SECRETS_ELF}"
+      DEPENDS "${LXE_SECRETS_SRC}/service.c" "${LXE_SECRETS_SRC}/store_x11.c" "${LXE_SECRETS_SRC}/store.h"
+        "${LXE_SECRETS_SRC}/org.freedesktop.secrets.service" "${LXE_TRAY_SRC}/bus.h"
+      COMMENT "Building LXE Secret Service"
+      VERBATIM
+    )
+    list(APPEND C_TOOLCHAIN_DEPS "${LXE_SECRETS_ELF}")
+
     add_custom_target(lxe-tray DEPENDS "${LXE_TRAY_ELF}" "${LXE_SESSION_ELF}" "${LXE_USER_ELF}")
     list(APPEND C_TOOLCHAIN_DEPS "${LXE_TRAY_ELF}" "${LXE_SESSION_ELF}")
   endif()
