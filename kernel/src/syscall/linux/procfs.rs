@@ -659,6 +659,8 @@ pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
     let path = trim_proc_path(path);
     if path.starts_with(mqueue::PREFIX) { return mqueue::lookup(path); }
     if path.starts_with(devices::MOUNT) { return devices::lookup(path); }
+    #[cfg(target_arch = "x86_64")]
+    if mac::is_resolver(path) { return Some((mac::RESOLVER, 0)); }
     if path == "/proc/cgroups" { return Some((devices::CONTROLLERS, 0)); }
     if path.starts_with("/dev/fd/") {
         // Share numeric validation and the caller's own descriptor table.
@@ -889,6 +891,8 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
     if loopdev::is_device(file) { return Some(loopdev::path(file)); }
     match file {
         LINUX_PROC_ROOT_DIR => Some(String::from("/proc")),
+        #[cfg(target_arch = "x86_64")]
+        mac::RESOLVER => Some(String::from("/etc/resolv.conf")),
         LINUX_PROC_NET => Some(String::from("/proc/net")),
         LINUX_PROC_NET_TCP => Some(String::from("/proc/net/tcp")),
         LINUX_PROC_NET_TCP6 => Some(String::from("/proc/net/tcp6")),
@@ -1028,6 +1032,8 @@ pub(super) fn linux_proc_content(file: u16, pid: u32) -> Vec<u8> {
         return devices::content(file, pid);
     }
     match file {
+        #[cfg(target_arch = "x86_64")]
+        mac::RESOLVER => mac::resolver(),
         LINUX_PROC_NET_TCP => socket::proc_net::tcp_table(false),
         LINUX_PROC_NET_TCP6 => socket::proc_net::tcp_table(true),
         LINUX_PROC_FILESYSTEMS => b"nodev\tsysfs\n\

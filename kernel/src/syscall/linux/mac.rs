@@ -10,6 +10,27 @@ use crate::task::capabilities::*;
 const THREAD_CALL: u64 = 0x10000; // CLONE_THREAD
 const NEW_NAMESPACES: u64 = 0x7e02_0000;
 
+/// The file that tells programs which name server the network has. macOS
+/// keeps it up to date, so it is made from the configuration on each access.
+pub(super) const RESOLVER: u16 = 0x3a00;
+
+pub(super) fn is_resolver(path: &str) -> bool {
+    matches!(path, "/etc/resolv.conf" | "/private/etc/resolv.conf" | "/var/run/resolv.conf" | "/private/var/run/resolv.conf")
+        && crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::MacX86_64
+}
+
+pub(super) fn resolver() -> Vec<u8> {
+    let config = crate::net::config();
+    let mut text = String::new();
+    if config.dns.0 != [0; 4] {
+        text += &alloc::format!("nameserver {}\n", config.dns);
+    }
+    if !config.ipv6_dns.is_unspecified() {
+        text += &alloc::format!("nameserver {}\n", config.ipv6_dns);
+    }
+    text.into_bytes()
+}
+
 /// `None` closes the call.
 fn required(nr: u64, a1: u64, a2: u64, a3: u64) -> Option<CapSet> {
     Some(match nr {
@@ -17,6 +38,7 @@ fn required(nr: u64, a1: u64, a2: u64, a3: u64) -> Option<CapSet> {
         0 | 1 | 3 | 5 | 7..=20 | 23..=28 | 32..=40 | 63 | 72..=75 | 77 | 79 | 95..=100 | 102 | 104..=121
         | 124 | 127 | 128 | 130 | 131 | 138 | 140 | 142..=147 | 158 | 160 | 162 | 186 | 201 | 202 | 204
         | 213 | 218 | 221 | 228..=233 | 270 | 271 | 273 | 281 | 283..=287 | 290..=292 | 302 | 318 => 0,
+        149 | 150 | 310 | 311 | 436 => 0, // keep in memory, copy within the own address space, close many
         60 | 61 | 247 => 0, // exit and waiting for own children
         0x4159_5043 if a1 <= 2 => CAP_AUDIO, // output of sound
         157 if matches!(a1, 3 | 4 | 15 | 16) => 0, // prctl: dumpable, name
