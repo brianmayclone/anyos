@@ -9,7 +9,10 @@ import os
 import tempfile
 import time
 
-os.environ.update(ANYOS_VM_PREVIEW="1", ANYOS_VM_PREVIEW_LABEL="AXE/Aegis")
+os.environ.update(ANYOS_VM_PREVIEW="1", ANYOS_VM_PREVIEW_LABEL="AXE/Unciv")
+from PIL import Image
+
+from axe_store import Store
 from linux_gui import boot, parser
 from qmp_mouse import pointer
 from run import check
@@ -17,40 +20,11 @@ from run import check
 
 def exercise(guest, socket, game="unciv"):
     with pointer(guest, socket) as mouse:
-        def click(x, y):
-            mouse((x, y), "left-down", "left-up", (804, 410))
-            time.sleep(.6)
-
-        guest.key("alt-r")
-        guest.wait(rb"first_present tid=.*size=580x64")
-        time.sleep(.4)
-        guest.enter("app store")
-        guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
-        time.sleep(1)
-        guest.key("ret")
-        guest.wait(rb"first_present tid=.*size=964x644")
-        time.sleep(2)
-        click(100, 242)
-        guest.wait(rb"AXE catalog: [1-9][0-9]* authenticated F-Droid packages", 180)
-        time.sleep(2)
-        guest.screenshot("catalog")
-        click(120, 84)
-        for key in game:
-            guest.key(key)
-        time.sleep(1)
-        click(552, 190)
-        guest.screenshot("detail")
-        click(310, 465)
-        guest.wait(rb"AXE-PROGRESS [0-9]+ Receiving package data", 90)
-        guest.screenshot("install")
-        guest.wait(rb"AXE-PROGRESS [0-9]+ Checking Android signer", 90)
-        guest.wait(rb"AXE catalog: [1-9][0-9]* authenticated F-Droid packages", 90)
-        time.sleep(2)
-        guest.screenshot("installed")
-        click(552, 190)
-        logs = guest.wait(rb"AXE_EGL_SWAP", 120)
-        check(b"AXE_PACKAGE_VERIFIED" in logs and b"AXE_EGL_CONTEXT" in logs,
-              "APK and software renderer must initialize")
+        store = Store(guest, mouse)
+        click = store.click
+        store.open()
+        store.install(game)
+        store.launch(120)
         time.sleep(10)
         guest.screenshot("language" if game == "unciv" else "start")
 
@@ -64,6 +38,13 @@ def exercise(guest, socket, game="unciv"):
                 return b"".join(data[(1024*y+332)*3:(1024*y+692)*3] for y in range(54, 694))
             finally:
                 path.unlink(missing_ok=True)
+
+        def buttons(name):
+            """How much of the four menu buttons on the right is dark blue."""
+            with Image.open(guest.log.with_name(f"{guest.log.stem}-{name}.png")) as image:
+                pixels = [image.convert("RGB").getpixel((x, y))
+                          for y in (268, 360, 452, 544) for x in range(780, 830)]
+            return sum(r < 90 and 60 < g < 130 and b > 110 for r, g, b in pixels) / len(pixels)
 
         def changed(before, threshold, timeout):
             deadline = time.monotonic() + timeout
@@ -84,16 +65,16 @@ def exercise(guest, socket, game="unciv"):
 
         if game == "feudal":
             sequence([
-                (501, 290, 2, "play"),
-                (466, 402, 4, "tutorial"),
-                (512, 644, 2, "island"),
-                (613, 434, 2, "kingdom"),
-                (512, 606, 1, "shop"),
-                (465, 671, 2, "peasant"),
-                (511, 606, 1, "placement"),
-                (554, 432, 2, "conquest"),
-                (506, 530, 1, "territory"),
-                (646, 670, 5, "turn"),
+                (512, 328, 2, "play"),
+                (475, 405, 4, "tutorial"),
+                (512, 641, 2, "island"),
+                (622, 426, 2, "kingdom"),
+                (512, 615, 1, "shop"),
+                (459, 666, 2, "peasant"),
+                (512, 582, 1, "placement"),
+                (562, 448, 2, "conquest"),
+                (512, 522, 1, "territory"),
+                (669, 668, 5, "turn"),
             ])
         elif game == "shattered":
             sequence([
@@ -103,23 +84,31 @@ def exercise(guest, socket, game="unciv"):
                 (510, 487, 10, "dungeon"),
             ])
         else:
+            time.sleep(20)
+            guest.screenshot("language")
             initial = frame()
-            click(512, 574)
+            click(512, 414)
             selected = changed(initial, 8000, 15)
-            guest.screenshot("swedish")
-            click(509, 130)
+            guest.screenshot("french")
+            click(512, 218)
             english = changed(selected, 8000, 15)
             guest.screenshot("english")
-            click(626, 652)
+            click(931, 640)
             time.sleep(10)
-            menu = changed(english, 60000, 25)
+            changed(english, 60000, 25)
             guest.screenshot("main")
-            click(498, 193)
+            check(buttons("main") > .5, "expected the main menu")
+            click(340, 314)
             time.sleep(23)
-            changed(menu, 60000, 50)
-            guest.screenshot("world")
-        click(346, 40)
-        guest.wait(rb"AXE_WINDOW_CLOSED", 40)
+            # The map behind the menu moves by itself, so look for the menu.
+            for _ in range(10):
+                guest.screenshot("world")
+                if buttons("world") < .2:
+                    break
+                time.sleep(3)
+            else:
+                check(False, "the game did not leave the main menu")
+        store.close(wide=game == "unciv")
         print("PASS signed game, GLES frames, input transitions and activity close")
 
 

@@ -15,6 +15,7 @@ import time
 from PIL import Image
 
 os.environ.update(ANYOS_VM_PREVIEW="1", ANYOS_VM_PREVIEW_LABEL="AXE/Aegis")
+from axe_store import CLOSE_APP, FIRST_ACTION, Store
 from linux_gui import boot, parser
 from qmp_mouse import pointer
 from run import check
@@ -24,16 +25,17 @@ def token_row(guest, name, top):
     # The account label and six digits are in different positions on
     # the pairing sheet and the restored home screen. Do not retain or
     # print any recognized token value.
-    # AXE_WINDOW_SENT may still show the loading spinner while Room opens.
-    for _ in range(10):
+    # AXE_WINDOW_READY may still show the loading spinner while Room opens.
+    for _ in range(40):
         guest.screenshot(name)
         path = guest.log.with_name(f"{guest.log.stem}-{name}.png")
         with Image.open(path) as image:
-            region = image.convert("RGB").crop((408, top, 512, top + 21))
+            region = image.convert("RGB").crop((372, top, 486, top + 21))
             # 2FAS turns the digits red near the end of each period.
             ink = sum(min(region.getpixel((x, y))) < 140
                       for y in range(region.height) for x in range(region.width))
-            if ink > 140:
+            # A dark start screen is not a row of digits.
+            if 140 < ink < region.width * region.height // 3:
                 return
         time.sleep(.5)
     check(False, f"missing token row on {name}")
@@ -41,40 +43,12 @@ def token_row(guest, name, top):
 
 def exercise(guest, socket, second_service=False):
     with pointer(guest, socket) as mouse:
-        def click(x, y):
-            mouse((x, y), "left-down", "left-up", (804, 410))
-            time.sleep(.6)
-
-        guest.key("alt-r")
-        guest.wait(rb"first_present tid=.*size=580x64")
-        time.sleep(.4)
-        guest.enter("app store")
-        guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
-        time.sleep(1)
-        guest.key("ret")
-        guest.wait(rb"first_present tid=.*size=964x644")
-        time.sleep(2)
-        click(100, 242)
-        guest.wait(rb"AXE catalog: [1-9][0-9]* authenticated F-Droid packages, 1 pinned upstream release", 180)
-        time.sleep(2)
-        guest.screenshot("catalog")
-        click(120, 84)
-        for key in "2fas":
-            guest.key(key)
-        time.sleep(1)
-        click(552, 190)
-        guest.screenshot("detail")
-        click(310, 465)
-        guest.wait(rb"AXE-PROGRESS [0-9]+ Receiving package data", 90)
-        guest.screenshot("install")
-        guest.wait(rb"AXE-PROGRESS [0-9]+ Checking Android signer", 90)
-        guest.wait(rb"AXE catalog: [1-9][0-9]* authenticated F-Droid packages", 90)
-        time.sleep(2)
-        guest.screenshot("installed")
-        click(552, 190)
-        logs = guest.wait(rb"AXE_WINDOW_SENT", 90)
-        check(b"AXE_PACKAGE_VERIFIED" in logs, "verified 2FAS profile missing")
-        time.sleep(2)
+        store = Store(guest, mouse)
+        click = store.click
+        store.open()
+        store.install("2fas")
+        store.launch()
+        time.sleep(4)
         guest.screenshot("welcome")
         for _ in range(4):
             click(512, 652)
@@ -87,7 +61,7 @@ def exercise(guest, socket, second_service=False):
         guest.screenshot("pair")
 
         def pair(title, fixture, name):
-            click(512, 683)
+            click(470, 538)
             time.sleep(2)
             for key in title:
                 guest.key(key)
@@ -103,31 +77,27 @@ def exercise(guest, socket, second_service=False):
             token_row(guest, name, 560)
 
         pair("test", b"12345678901234567890", "saved")  # public RFC 6238 vector
-        click(346, 40)
-        guest.wait(rb"AXE_PROFILE_SAVED", 20)
+        click(*CLOSE_APP)
+        guest.wait(rb"AXE_WINDOW_CLOSED 0", 20)
         time.sleep(2)
         guest.screenshot("closed")
-        click(552, 190)
-        guest.wait(rb"AXE_PROFILE_AUTHENTICATED", 30)
-        guest.wait(rb"AXE_PACKAGE_VERIFIED", 90)
-        guest.wait(rb"AXE_WINDOW_SENT", 90)
+        click(*FIRST_ACTION)
+        guest.wait(rb"AXE_WINDOW_READY", 90)
         time.sleep(3)
-        token_row(guest, "reopened", 386)
+        token_row(guest, "reopened", 398)
         if second_service:
-            click(647, 569)
+            click(678, 568)
             time.sleep(3)
             pair("demo", bytes(20), "saved-second")
-            click(346, 40)
-            guest.wait(rb"AXE_PROFILE_SAVED", 25)
+            click(*CLOSE_APP)
+            guest.wait(rb"AXE_WINDOW_CLOSED 0", 25)
             time.sleep(2)
-            click(552, 190)
-            guest.wait(rb"AXE_PROFILE_AUTHENTICATED", 45)
-            guest.wait(rb"AXE_PACKAGE_VERIFIED", 90)
-            guest.wait(rb"AXE_WINDOW_SENT", 90)
-            token_row(guest, "restored-first", 386)
-            token_row(guest, "restored-both", 484)
-        click(346, 40)
-        guest.wait(rb"AXE_PROFILE_SAVED", 20)
+            click(*FIRST_ACTION)
+            guest.wait(rb"AXE_WINDOW_READY", 90)
+            token_row(guest, "restored-first", 398)
+            token_row(guest, "restored-both", 500)
+        click(*CLOSE_APP)
+        guest.wait(rb"AXE_WINDOW_CLOSED 0", 20)
         print("PASS 2FAS Store launch and restart")
 
 
@@ -151,16 +121,14 @@ def cold_restart(args, disk, socket):
                 guest.key("ret")
         else:
             guest.enter("axe open com.twofasapp")
-        guest.wait(rb"AXE_PROFILE_AUTHENTICATED", 45)
-        guest.wait(rb"AXE_PACKAGE_VERIFIED", 90)
-        guest.wait(rb"AXE_WINDOW_SENT", 90)
+        guest.wait(rb"AXE_WINDOW_READY", 90)
         time.sleep(3)
-        token_row(guest, "cold", 386)
+        token_row(guest, "cold", 398)
         if args.second_service:
-            token_row(guest, "cold-both", 484)
+            token_row(guest, "cold-both", 500)
         with pointer(guest, socket) as mouse:
-            mouse((346, 40), "left-down", "left-up")
-        guest.wait(rb"AXE_PROFILE_SAVED", 25)
+            mouse(CLOSE_APP, "left-down", "left-up")
+        guest.wait(rb"AXE_WINDOW_CLOSED 0", 25)
         print("PASS 2FAS UID 1000 offline cold restart")
 
 

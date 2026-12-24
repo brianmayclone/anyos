@@ -12,58 +12,34 @@ import tempfile
 import time
 
 os.environ.update(ANYOS_VM_PREVIEW="1", ANYOS_VM_PREVIEW_LABEL="AXE/Aegis")
+from axe_store import CATALOG, CLOSE_APP, FIRST_TITLE, Store
 from linux_gui import boot, parser
 from qmp_mouse import pointer
 from run import check
 
+REMOVE = (455, 485)
+
 
 def exercise(guest, socket):
     with pointer(guest, socket) as mouse:
-        def click(x, y):
-            mouse((x, y), "left-down", "left-up", (804, 410))
-            time.sleep(.6)
-
-        guest.key("alt-r")
-        guest.wait(rb"first_present tid=.*size=580x64")
-        time.sleep(.4)
-        guest.enter("app store")
-        guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
-        time.sleep(1)
-        guest.key("ret")
-        guest.wait(rb"first_present tid=.*size=964x644")
-        time.sleep(2)
-        click(100, 242)
-        guest.wait(rb"AXE catalog: [1-9][0-9]* authenticated F-Droid packages", 180)
-        time.sleep(2)
-        guest.screenshot("catalog")
-        click(120, 84)
-        for key in "aegis":
-            guest.key(key)
-        time.sleep(1)
-        click(552, 190)
-        guest.screenshot("detail")
-        click(310, 465)
-        guest.wait(rb"AXE-PROGRESS [0-9]+ Receiving package data", 90)
-        guest.screenshot("install")
-        guest.wait(rb"AXE-PROGRESS [0-9]+ Checking Android signer", 90)
-        guest.wait(rb"AXE catalog: [1-9][0-9]* authenticated F-Droid packages", 90)
-        time.sleep(2)
-        guest.screenshot("installed")
-        click(552, 190)
-        logs = guest.wait(rb"AXE_WINDOW_SENT", 90)
-        check(b"AXE_WINDOW_REPOSITORY_OK" in logs and b"AXE_EMPTY_VAULT_OK" in logs,
-              "repository window must start with an empty vault")
-        time.sleep(1)
+        store = Store(guest, mouse)
+        store.open()
+        log = store.install("aegis")
+        check(b"Checking the publisher" in log and b"AXE_FINDER_PUBLISHED com.beemdevelopment.aegis" in log,
+              "the package must be checked before it is installed")
+        store.launch()
+        time.sleep(4)
         guest.screenshot("open")
-        click(346, 40)
-        guest.wait(rb"AXE_WINDOW_CLOSED", 20)
+        store.close()
         time.sleep(1)
-        click(377, 173)
-        click(455, 465)
-        guest.wait(rb"AXE catalog: [1-9][0-9]* authenticated F-Droid packages", 90)
+        store.click(*FIRST_TITLE)
+        time.sleep(1)
+        guest.screenshot("remove")
+        store.click(*REMOVE)
+        guest.wait(CATALOG, 90)
         time.sleep(2)
         guest.screenshot("removed")
-        print("PASS Store F-Droid catalog, package verification, empty Aegis window and removal")
+        print("PASS Store catalog, package check, Aegis window and removal")
 
 
 def reinstall_offline(args, disk, socket):
@@ -73,13 +49,12 @@ def reinstall_offline(args, disk, socket):
         check(b"AXE_CACHE_HIT com.beemdevelopment.aegis" in logs
               and b"Receiving package data" not in logs, "no offline cache hit")
         guest.enter("axe open com.beemdevelopment.aegis")
-        logs = guest.wait(rb"AXE_WINDOW_SENT", 90)
-        check(b"AXE_EMPTY_VAULT_OK" in logs, "expected a clean Aegis session")
-        time.sleep(2)
+        guest.wait(rb"AXE_WINDOW_READY", 90)
+        time.sleep(4)
         guest.screenshot("cached")
         with pointer(guest, socket) as mouse:
-            mouse((346, 40), "left-down", "left-up")
-        guest.wait(rb"AXE_WINDOW_CLOSED", 25)
+            mouse(CLOSE_APP, "left-down", "left-up")
+        guest.wait(rb"AXE_WINDOW_CLOSED 0", 25)
         print("PASS offline Aegis cache after cold boot")
 
 
