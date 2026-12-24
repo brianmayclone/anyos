@@ -2877,6 +2877,16 @@ fn read_wxe_string(ptr: u64, wide: bool) -> Option<String> {
     }
 }
 
+/// CreateProcess accepts 32767 characters and the terminator.
+const MAX_COMMAND_LINE: usize = 32768;
+fn read_command_line(ptr: u64, wide: bool) -> Option<String> {
+    if wide {
+        read_user_utf16_z(ptr, MAX_COMMAND_LINE)
+    } else {
+        read_user_cstr_owned(ptr, MAX_COMMAND_LINE)
+    }
+}
+
 fn read_user_cstr_owned(ptr: u64, max_len: usize) -> Option<String> {
     let mut data = files::terminated(ptr, max_len, false)?;
     data.pop();
@@ -3086,7 +3096,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
     };
     let args = if tail == 0 {
         String::new()
-    } else if let Some(s) = read_wxe_string(tail, wide) {
+    } else if let Some(s) = read_command_line(tail, wide) {
         s
     } else {
         return 0;

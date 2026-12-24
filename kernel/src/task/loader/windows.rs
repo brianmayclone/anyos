@@ -79,14 +79,15 @@ const WXE_ARGC_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x08;
 const WXE_ARGV_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x10;
 const WXE_ENVP_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x200;
 const WXE_WARGV_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x18;
-// The process parameters occupy the first 0x900 bytes of their page.
-// Each pointer array has 112 slots, including the terminating null.
-const WXE_ARGV_ARRAY_ADDR: u64 = WXE_PROCESS_PARAMS_BASE + 0x900;
-const WXE_WARGV_ARRAY_ADDR: u64 = WXE_PROCESS_PARAMS_BASE + 0xc80;
-const WXE_ARGV_STRINGS: u64 = WXE_CRT_SCRATCH_BASE + 0x800;
-const WXE_WARGV_STRINGS: u64 = WXE_STRINGS_BASE + 0x1800;
+/// Command line and CRT arguments of a 64-bit process, as large as needed.
+/// Lies between the process block and the TLS templates of plugins.
+const WXE_ARGUMENTS_BASE: u64 = WXE_PROCESS_BLOCK_BASE + 0x0800_0000;
+/// Longest command line of CreateProcess, including its terminator.
+const WXE_COMMAND_LINE_UNITS: usize = 32768;
 const WXE_WENVP_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x400;
 const WXE_CRT_DATA: u64 = WXE_CRT_SCRATCH_BASE + 0x600;
+/// Pointers for GetCommandLineA and GetCommandLineW.
+const WXE_CMDLINE_PTRS: u64 = WXE_CRT_SCRATCH_BASE + 0x800;
 /// Executable page holding the shared unresolved-import stub, placed right
 /// after the process block. One page, `xor eax,eax; ret`.
 const WXE_IMPORT_STUB_ADDR: u64 = WXE_PROCESS_BLOCK_BASE + WXE_PROCESS_BLOCK_SIZE as u64;
@@ -592,18 +593,16 @@ fn install_wxe_process_block(
     let mut block = alloc::vec![0u8; WXE_PROCESS_BLOCK_SIZE];
     let image_path = native_to_windows_image_path(path);
     let command_line = build_windows_command_line(&image_path, args);
-    write_ascii_z(
-        &mut block,
-        WXE_CMDLINE_A_ADDR,
-        &command_line,
-        WXE_MAX_STRING_BYTES,
+    let arguments = args::Block::new(WXE_ARGUMENTS_BASE, &command_line, &image_path, args)
+        .ok_or("wxe: command line too long")?;
+    let argument_pages = virtual_mem::map_pages_range_in_pd(
+        pd_phys,
+        VirtAddr::new(WXE_ARGUMENTS_BASE),
+        (arguments.bytes.len() as u64).div_ceil(PAGE_SIZE),
+        PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
+        true,
     )?;
-    let command_line_w_len = write_utf16_z(
-        &mut block,
-        WXE_CMDLINE_W_ADDR,
-        &command_line,
-        WXE_MAX_STRING_BYTES,
-    )?;
+    copy_to_user_pd(pd_phys, WXE_ARGUMENTS_BASE, &arguments.bytes);
 
     let env_entries = environment.unwrap_or_else(|| default_environment_entries(false));
     write_env_a(&mut block, WXE_ENV_A_ADDR, &env_entries, WXE_MAX_ENV_BYTES)?;
@@ -628,9 +627,9 @@ fn install_wxe_process_block(
 
     // MinGW also imports writable MSVCRT variables directly through the IAT.
     put_block_u64(&mut block, WXE_CRT_DATA, WXE_WENVP_ADDR);
-    put_block_u64(&mut block, WXE_CRT_DATA + 8, WXE_CMDLINE_W_ADDR);
+    put_block_u64(&mut block, WXE_CRT_DATA + 8, arguments.line_w);
     put_block_u64(&mut block, WXE_CRT_DATA + 24, WXE_ENVP_ADDR);
-    put_block_u64(&mut block, WXE_CRT_DATA + 32, WXE_CMDLINE_A_ADDR);
+    put_block_u64(&mut block, WXE_CRT_DATA + 32, arguments.line_a);
     put_block_u32(&mut block, WXE_CRT_DATA + 40, 1); // MB_CUR_MAX in the C locale
     // C-locale lconv with '.' decimal separator and empty monetary fields.
     let locale = WXE_CRT_SCRATCH_BASE + 0x680;
@@ -644,34 +643,13 @@ fn install_wxe_process_block(
     write_teb(&mut block, stack_top, stack_bottom);
     let nt_build = crate::syscall::windows::child_nt_build();
     write_peb(&mut block, info.image_base, nt_build);
-    write_process_parameters(&mut block, command_line_w_len, &image_path)?;
+    write_process_parameters(&mut block, arguments.line_w, 2 * command_line.encode_utf16().count(), &image_path)?;
 
-    // Keep CRT arguments independent of the writable GetCommandLine
-    // buffers. Windows applications may tokenize those buffers in place.
-    let arguments = args::split(args);
-    let argc = 1 + arguments.len();
-    if argc >= 112 {
-        return Err("wxe: too many CRT arguments");
-    }
-    put_block_u32(&mut block, WXE_ARGC_ADDR, argc as u32);
-    put_block_u64(&mut block, WXE_ARGV_PTR_ADDR, WXE_ARGV_ARRAY_ADDR);
-    put_block_u64(&mut block, WXE_WARGV_PTR_ADDR, WXE_WARGV_ARRAY_ADDR);
-    let (mut narrow, mut wide) = (WXE_ARGV_STRINGS, WXE_WARGV_STRINGS);
-    for (i, arg) in core::iter::once(&image_path).chain(&arguments).enumerate() {
-        let n = arg.len() + 1;
-        let w = 2 * (arg.encode_utf16().count() + 1);
-        if narrow + n as u64 > WXE_ARGV_STRINGS + 0x800
-            || wide + w as u64 > WXE_WARGV_STRINGS + 0x800
-        {
-            return Err("wxe: CRT arguments exceed process block");
-        }
-        put_block_u64(&mut block, WXE_ARGV_ARRAY_ADDR + 8 * i as u64, narrow);
-        put_block_u64(&mut block, WXE_WARGV_ARRAY_ADDR + 8 * i as u64, wide);
-        write_ascii_z(&mut block, narrow, arg, n)?;
-        write_utf16_z(&mut block, wide, arg, w)?;
-        narrow += n as u64;
-        wide += w as u64;
-    }
+    put_block_u64(&mut block, WXE_CMDLINE_PTRS, arguments.line_a);
+    put_block_u64(&mut block, WXE_CMDLINE_PTRS + 8, arguments.line_w);
+    put_block_u32(&mut block, WXE_ARGC_ADDR, arguments.count);
+    put_block_u64(&mut block, WXE_ARGV_PTR_ADDR, arguments.argv);
+    put_block_u64(&mut block, WXE_WARGV_PTR_ADDR, arguments.wargv);
 
     copy_to_user_pd(pd_phys, WXE_PROCESS_BLOCK_BASE, &block);
 
@@ -705,8 +683,8 @@ fn install_wxe_process_block(
         teb_base: WXE_TEB_BASE,
         main_stack: (stack_bottom, stack_top),
         main_image_base: info.image_base,
-        command_line_a: WXE_CMDLINE_A_ADDR,
-        command_line_w: WXE_CMDLINE_W_ADDR,
+        command_line_a: arguments.line_a,
+        command_line_w: arguments.line_w,
         environment_a: WXE_ENV_A_ADDR,
         environment_w: WXE_ENV_W_ADDR,
         image_path: image_path.clone(),
@@ -724,9 +702,9 @@ fn install_wxe_process_block(
     }
 
     Ok(WxeRuntimePointers {
-        pages,
-        command_line_a: WXE_CMDLINE_A_ADDR,
-        command_line_w: WXE_CMDLINE_W_ADDR,
+        pages: pages + argument_pages,
+        command_line_a: arguments.line_a,
+        command_line_w: arguments.line_w,
         environment_a: WXE_ENV_A_ADDR,
         environment_w: WXE_ENV_W_ADDR,
     })
@@ -767,6 +745,7 @@ fn write_peb(block: &mut [u8], image_base: u64, nt_build: u32) {
 
 fn write_process_parameters(
     block: &mut [u8],
+    command_line_w: u64,
     command_line_w_len: usize,
     image_path: &str,
 ) -> Result<(), &'static str> {
@@ -785,7 +764,7 @@ fn write_process_parameters(
     put_unicode_string(
         block,
         WXE_PROCESS_PARAMS_BASE + 0x70,
-        WXE_CMDLINE_W_ADDR,
+        command_line_w,
         command_line_w_len,
     );
     put_block_u64(block, WXE_PROCESS_PARAMS_BASE + 0x80, WXE_ENV_W_ADDR);

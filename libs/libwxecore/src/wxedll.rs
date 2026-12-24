@@ -29,8 +29,6 @@ const EXPORT_DIR_INDEX: usize = 0;
 const DATA_DIR_COUNT: usize = 16;
 const WXE_PROCESS_BLOCK_BASE: u64 = 0x0000_7FFE_E000_0000;
 const WXE_PEB_BASE: u64 = 0x0000_7FFE_E000_1000;
-const WXE_CMDLINE_A_ADDR: u64 = 0x0000_7FFE_E000_3000;
-const WXE_CMDLINE_W_ADDR: u64 = 0x0000_7FFE_E000_3800;
 const WXE_ENV_A_ADDR: u64 = 0x0000_7FFE_E000_5000;
 const WXE_ENV_W_ADDR: u64 = 0x0000_7FFE_E000_6000;
 // CRT scratch area inside the process block (must match `task::loader::windows`).
@@ -38,6 +36,9 @@ const WXE_CRT_SCRATCH_BASE: u64 = WXE_PROCESS_BLOCK_BASE + 0x7000;
 const WXE_ERRNO_ADDR: u64 = WXE_CRT_SCRATCH_BASE;
 const WXE_ARGC_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x08;
 const WXE_ARGV_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x10;
+/// Pointers to the command lines, which lie outside the process block.
+const WXE_CMDLINE_A_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x800;
+const WXE_CMDLINE_W_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x808;
 const WXE_ENVP_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x200;
 const WXE_IOB_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x80;
 const WXE_CRT_DATA: u64 = WXE_CRT_SCRATCH_BASE + 0x600;
@@ -361,8 +362,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:last-error:get" => read_teb_dword(0x68),
         // mov dword ptr gs:[0x68], ecx; ret
         "win32:last-error:set" => vec![0x65, 0x89, 0x0C, 0x25, 0x68, 0, 0, 0, 0xC3],
-        "win32:process:cmdline-a" => return_u64(WXE_CMDLINE_A_ADDR),
-        "win32:process:cmdline-w" => return_u64(WXE_CMDLINE_W_ADDR),
+        "win32:process:cmdline-a" => return_u64_at(WXE_CMDLINE_A_PTR_ADDR),
+        "win32:process:cmdline-w" => return_u64_at(WXE_CMDLINE_W_PTR_ADDR),
         "win32:env:block-a" => return_u64(WXE_ENV_A_ADDR),
         "win32:env:block-w" => return_u64(WXE_ENV_W_ADDR),
         "win32:env:free" => return_u32(1),
@@ -1253,6 +1254,14 @@ fn return_u32(value: u32) -> Vec<u8> {
 
 fn return_i64(value: i64) -> Vec<u8> {
     return_u64(value as u64)
+}
+
+/// The value stored at a fixed address of the process.
+fn return_u64_at(address: u64) -> Vec<u8> {
+    let mut code = vec![0x48, 0xb8]; // mov rax, address
+    code.extend_from_slice(&address.to_le_bytes());
+    code.extend_from_slice(&[0x48, 0x8b, 0x00, 0xc3]); // mov rax, [rax]; ret
+    code
 }
 
 fn return_u64(value: u64) -> Vec<u8> {

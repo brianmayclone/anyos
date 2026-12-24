@@ -454,7 +454,7 @@ pub(super) fn module_filename_of(pd: u64, module: u64, buf: u64, size: usize, wi
 /// CommandLineToArgvW returns one LocalFree-able allocation containing
 /// both the pointer array and the writable UTF-16 strings.
 pub(super) fn command_line_argv(ptr: u64, argc: u64) -> u64 {
-    let Some(command) = read_user_utf16_z(ptr, MAX_WXE_STRING) else {
+    let Some(command) = super::read_command_line(ptr, true) else {
         return 0;
     };
     let mut args = crate::task::loader::split_windows_command_line(&command);

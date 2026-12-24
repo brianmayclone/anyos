@@ -2,6 +2,53 @@
 //! argv[0] comes from the independently resolved executable path.
 use alloc::{string::String, vec::Vec};
 
+/// Both command lines and the argument vectors of the CRT, laid out for
+/// `base`. The vectors have their own strings: programs may tokenize the
+/// buffers of GetCommandLine in place.
+pub(super) struct Block {
+    pub bytes: Vec<u8>,
+    pub count: u32,
+    pub line_a: u64,
+    pub line_w: u64,
+    pub argv: u64,
+    pub wargv: u64,
+}
+
+impl Block {
+    pub(super) fn new(base: u64, line: &str, image: &str, args: &str) -> Option<Self> {
+        if line.encode_utf16().count() >= super::WXE_COMMAND_LINE_UNITS {
+            return None;
+        }
+        let words = split(args);
+        let count = words.len() + 1;
+        let vector = (count + 1) * 8;
+        let mut bytes = alloc::vec![0; vector * 2];
+        let wide = |bytes: &mut Vec<u8>, text: &str| {
+            let at = base + bytes.len() as u64;
+            bytes.extend(text.encode_utf16().chain(core::iter::once(0)).flat_map(u16::to_le_bytes));
+            at
+        };
+        // All wide strings first keeps them aligned.
+        let line_w = wide(&mut bytes, line);
+        for (i, word) in core::iter::once(image).chain(words.iter().map(String::as_str)).enumerate() {
+            let at = wide(&mut bytes, word);
+            bytes[vector + i * 8..][..8].copy_from_slice(&at.to_le_bytes());
+        }
+        let narrow = |bytes: &mut Vec<u8>, text: &str| {
+            let at = base + bytes.len() as u64;
+            bytes.extend_from_slice(text.as_bytes());
+            bytes.push(0);
+            at
+        };
+        let line_a = narrow(&mut bytes, line);
+        for (i, word) in core::iter::once(image).chain(words.iter().map(String::as_str)).enumerate() {
+            let at = narrow(&mut bytes, word);
+            bytes[i * 8..][..8].copy_from_slice(&at.to_le_bytes());
+        }
+        Some(Self { bytes, count: count as u32, line_a, line_w, argv: base, wargv: base + vector as u64 })
+    }
+}
+
 pub(crate) fn split(args: &str) -> Vec<String> {
     let mut result = Vec::new();
     let mut chars = args.chars().peekable();
