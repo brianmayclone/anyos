@@ -37,8 +37,8 @@ pub fn activate() {
 
 /// Functions that need registers of the program, written in its machine code.
 pub const JUMP: &str = "/usr/lib/system/libmxe_jump.dylib";
-pub const JUMP_NAMES: [&str; 8] = ["_setjmp", "__setjmp", "_sigsetjmp", "_longjmp", "__longjmp", "_siglongjmp",
-    "____chkstk_darwin", "__tlv_bootstrap"];
+pub const JUMP_NAMES: [&str; 9] = ["_setjmp", "__setjmp", "_sigsetjmp", "_longjmp", "__longjmp", "_siglongjmp",
+    "____chkstk_darwin", "___chkstk_darwin", "__tlv_bootstrap"];
 
 #[repr(C)]
 struct Cpu([u8; 0]);

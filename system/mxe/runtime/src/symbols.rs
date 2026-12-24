@@ -399,7 +399,10 @@ fn own(t: &mut Table) {
     }
     // Large stack frames are probed by a function that must keep all
     // registers. The guard page below the stack does the same work.
-    t.insert("___chkstk_darwin", keep_registers as *const () as usize);
+    // Compilers write its name in two ways.
+    for name in ["___chkstk_darwin", "__chkstk_darwin"] {
+        t.insert(name, keep_registers as *const () as usize);
+    }
 }
 
 std::arch::global_asm!(".globl mxe_nothing", "mxe_nothing: ret");
