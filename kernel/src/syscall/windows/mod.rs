@@ -49,7 +49,7 @@ mod toolhelp;
 pub(crate) use threads::{register_module, register_plugin, register_plugin32, ThreadModule, NORMAL_PRIORITY};
 pub(crate) mod registry;
 #[cfg(target_arch = "x86_64")]
-mod appv;
+pub(crate) mod appv;
 mod resources;
 mod object_path;
 mod activation;
@@ -231,6 +231,8 @@ pub struct WxeProcessInit {
     /// DOS path of the main image (e.g. `C:\Windows\System32\cmd.exe`).
     pub image_path: String,
     pub app_dir: String,
+    /// Library directories of the App-V package, if they are known already.
+    pub package_dirs: Option<Vec<String>>,
     /// DLL name and native path of files bound by side-by-side manifests.
     pub assemblies: Vec<(String, String)>,
     pub modules: Vec<WxeProcessModuleInit>,
@@ -373,7 +375,7 @@ pub fn register_process(init: WxeProcessInit) {
         image_path: init.image_path,
         app_dir: init.app_dir,
         assemblies: init.assemblies,
-        package_dirs: None,
+        package_dirs: init.package_dirs,
         ui,
         open_files: Vec::new(),
         pool: small_heap::Pool::default(),
@@ -2121,7 +2123,10 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
         alloc::format!("{app_dir}/{dll}")
     } else {
         let system = alloc::format!("{}/Windows/System32/{}", WXE_DRIVE_C_ROOT, dll);
-        if crate::fs::vfs::stat(&system).is_ok() {
+        let packaged = if system_only { None } else { appv::instead_of_system(pd, &app_dir, &dll) };
+        if let Some(packaged) = packaged {
+            packaged
+        } else if crate::fs::vfs::stat(&system).is_ok() {
             system
         } else if let Some(bound) = assembly_native(pd, &dll) {
             bound

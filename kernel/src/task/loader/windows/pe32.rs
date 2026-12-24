@@ -828,6 +828,7 @@ pub(super) fn load(
         app_dir: path
             .rsplit_once('/')
             .map_or(String::new(), |(dir, _)| dir.into()),
+        package_dirs: None,
         modules: alloc::vec![
             WxeProcessModuleInit {
                 name: windows_basename(&image),

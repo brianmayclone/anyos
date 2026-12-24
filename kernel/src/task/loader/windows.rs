@@ -138,6 +138,8 @@ struct WxeLoadedModule {
 #[cfg(target_arch = "x86_64")]
 struct WxeLoadContext {
     app_dir: String,
+    /// Library directories of the App-V package of the program.
+    package_dirs: Vec<String>,
     private: Vec<(String, String)>,
     local_d3d11: bool,
     // Postorder, so dependencies receive PROCESS_ATTACH before their importers.
@@ -476,6 +478,7 @@ fn load_pe_image_into_pd(
         app_dir: path
             .rsplit_once('/')
             .map_or(String::new(), |(dir, _)| dir.into()),
+        package_dirs: Vec::new(),
         private: Vec::new(),
         init_order: Vec::new(),
         depth: 0,
@@ -505,7 +508,10 @@ fn load_pe_image_into_pd(
         None
     };
     // The RichEdit class implementation itself lives in the native UI host.
-    if find_loaded_module(&imports, "user32.dll").is_some() {
+    // A package with a complete library of that name loads its own.
+    let (package_dirs, own_rich_edit) = crate::syscall::windows::appv::of_program(&imports.app_dir, path);
+    imports.package_dirs = package_dirs;
+    if find_loaded_module(&imports, "user32.dll").is_some() && !own_rich_edit {
         let _ = ensure_wxe_module_loaded(&mut imports, pd_phys, "riched20.dll");
     }
 
@@ -685,6 +691,7 @@ fn install_wxe_process_block(
         environment_w: variables.wide,
         image_path: image_path.clone(),
         app_dir: imports.app_dir.clone(),
+        package_dirs: Some(imports.package_dirs.clone()),
         modules,
     });
 

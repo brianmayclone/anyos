@@ -158,6 +158,15 @@ fn discover(app: &str, image: &str) -> Option<Vec<String>> {
     )
 }
 
+/// The library directories of the package that a program belongs to, and
+/// whether one of them holds a complete riched20.dll.
+#[cfg(not(test))]
+pub(crate) fn of_program(app: &str, image: &str) -> (Vec<String>, bool) {
+    let dirs = discover(app, image).unwrap_or_default();
+    let rich_edit = dirs.iter().any(|dir| regular(&format!("{dir}/riched20.dll")).is_some());
+    (dirs, rich_edit)
+}
+
 /// The library directories of the package of a process, read once.
 #[cfg(not(test))]
 fn directories(pd: u64, app: &str) -> Option<Vec<String>> {
@@ -219,6 +228,16 @@ pub(super) fn view(native: String) -> String {
         Ok(st) if !st.is_symlink => inside,
         _ => native,
     }
+}
+
+/// WXE's riched20.dll only stands for the window classes of USER32 and has no
+/// text services. It must not hide the complete library of a package.
+#[cfg(not(test))]
+pub(super) fn instead_of_system(pd: u64, app: &str, dll: &str) -> Option<String> {
+    if app.is_empty() || dll != "riched20.dll" {
+        return None;
+    }
+    find(pd, app, dll)
 }
 
 #[cfg(not(test))]
