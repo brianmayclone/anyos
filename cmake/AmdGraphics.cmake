@@ -19,14 +19,13 @@ endif()
 file(GLOB_RECURSE _amdgpu_sources CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/drivers/linuxkpi/*" "${CMAKE_SOURCE_DIR}/drivers/gpu/linux/*"
   "${CMAKE_SOURCE_DIR}/drivers/gpu/amd/linux/*" "${CMAKE_SOURCE_DIR}/drivers/module/include/*")
-set(_amdgpu_files
-  "${SYSROOT_DIR}/System/Drivers/modules/amdgpu.mod"
-  "${SYSROOT_DIR}/System/Drivers/modules/amdgpu.licences.txt"
-  "${SYSROOT_DIR}/System/Drivers/firmware/amdgpu/LICENSE.amdgpu")
+# Only written when the driver is there. Without a network the build warns,
+# goes on without the driver and tries again next time.
+set(_amdgpu_stamp "${CMAKE_BINARY_DIR}/amdgpu.stamp")
 add_custom_command(
-  OUTPUT ${_amdgpu_files}
-  COMMAND ${PYTHON_EXECUTABLE} "${_amdgpu}" "${SYSROOT_DIR}" "${CMAKE_BINARY_DIR}/amdgpu"
+  OUTPUT "${_amdgpu_stamp}"
+  COMMAND ${PYTHON_EXECUTABLE} "${_amdgpu}" "${SYSROOT_DIR}" "${CMAKE_BINARY_DIR}/amdgpu" "${_amdgpu_stamp}"
   DEPENDS "${SYSROOT_DIR}/.stamp" "${_amdgpu}" "${CMAKE_SOURCE_DIR}/scripts/build_drm_module.py" ${_amdgpu_sources}
   VERBATIM
   COMMENT "Staging AMD's graphics driver and firmware")
-list(APPEND NETWORK_FIRMWARE ${_amdgpu_files})
+list(APPEND NETWORK_FIRMWARE "${_amdgpu_stamp}")

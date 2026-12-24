@@ -7,7 +7,8 @@ Needs clang, git, awk and binutils on x86-64 Linux. The driver comes from
 FreeBSD's port of the Linux graphics code, the Linux functions it calls from
 FreeBSD's linuxkpi, and everything below that from drivers/linuxkpi. Both
 sources are fetched once at a fixed commit, see third_party/ORIGINS.md. Files
-under the GPL alone are deleted after the download. The result is
+under the GPL alone are deleted after the download. If the download fails, the
+script ends with status 75. The result is
 DIRECTORY/<driver>.mod. Cards also need the firmware files of their maker.
 """
 import argparse
@@ -372,9 +373,15 @@ def main():
     parser.add_argument("--test", type=Path, help="Link this C file instead of the graphics driver")
     args = parser.parse_args()
     build = Build(args.output.resolve(), args.driver)
-    fetch(build.drm, "https://github.com/freebsd/drm-kmod.git", DRM_COMMIT)
-    fetch(build.sys.parent, "https://github.com/freebsd/freebsd-src.git", SYS_COMMIT,
-          [f"/sys/{p}" for p in SYS_PATHS])
+    try:
+        fetch(build.drm, "https://github.com/freebsd/drm-kmod.git", DRM_COMMIT)
+        fetch(build.sys.parent, "https://github.com/freebsd/freebsd-src.git", SYS_COMMIT,
+              [f"/sys/{p}" for p in SYS_PATHS])
+    except subprocess.CalledProcessError as error:
+        if "fetch" not in error.cmd and "checkout" not in error.cmd:
+            raise
+        print("The driver sources could not be downloaded", file=sys.stderr)
+        sys.exit(75)
     build.generate()
     jobs = list(build.jobs(args.test is not None))
     if args.test:

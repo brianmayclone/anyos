@@ -2,11 +2,13 @@
 """Put AMD's open graphics driver and its firmware into a system root.
 
     scripts/stage_amdgpu.py --check           can this machine provide them?
-    scripts/stage_amdgpu.py SYSROOT WORKDIR   build or reuse them, then copy
+    scripts/stage_amdgpu.py SYSROOT WORKDIR STAMP   build or reuse them, then copy
     scripts/stage_amdgpu.py --remove SYSROOT
 
 The driver is built by build_drm_module.py. The firmware comes unchanged from
 linux-firmware, and drivers/gpu/amd/linux/firmware.sha256 names each file.
+Without a network the system root stays without the driver: a warning, status 0
+and no STAMP, so the next build tries again. Any other failure is an error.
 Finished builds live in ANYOS_CACHE (default ~/.cache/anyos), named after what
 they were made from.
 """
@@ -29,7 +31,13 @@ MIRRORS = ["https://gitlab.com/kernel-firmware/linux-firmware.git",
            "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git"]
 CACHE = Path(os.environ.get("ANYOS_CACHE") or
              Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "anyos") / "amdgpu"
+# A dead connection ends after half a minute.
+NETWORK = {"GIT_HTTP_LOW_SPEED_LIMIT": "1000", "GIT_HTTP_LOW_SPEED_TIME": "30", "GIT_TERMINAL_PROMPT": "0"}
 MODULE = ("amdgpu.mod", "amdgpu.licences.txt")
+
+
+class Offline(Exception):
+    pass
 
 
 def digest(data):
@@ -74,8 +82,11 @@ def publish(target, fill):
 
 def build_module(work):
     def fill(part):
-        subprocess.run([sys.executable, ROOT / "scripts/build_drm_module.py", "--driver", "amdgpu",
-                        "--output", work], check=True)
+        built = subprocess.run([sys.executable, ROOT / "scripts/build_drm_module.py", "--driver", "amdgpu",
+                                "--output", work])
+        if built.returncode == 75:
+            raise Offline("the sources of the driver could not be downloaded")
+        built.check_returncode()
         for name in MODULE:
             shutil.copyfile(work / name, part / name)
         (part / "SHA256SUMS").write_text("".join(f"{digest((part / n).read_bytes())} {n}\n" for n in MODULE))
@@ -103,7 +114,7 @@ def fetch_firmware(part):
                 (part / name).parent.mkdir(exist_ok=True)
                 shutil.copyfile(Path(work) / name, part / name)
             return
-    sys.exit("AMD's firmware could not be downloaded")
+    raise Offline("the firmware could not be downloaded")
 
 
 def remove(sysroot):
@@ -118,6 +129,7 @@ def main():
     parser.add_argument("--remove", action="store_true")
     parser.add_argument("sysroot", type=Path, nargs="?")
     parser.add_argument("work", type=Path, nargs="?")
+    parser.add_argument("stamp", type=Path, nargs="?")
     args = parser.parse_args()
     if args.remove:
         return remove(args.sysroot)
@@ -128,14 +140,21 @@ def main():
         if missing and not recorded(module):
             sys.exit("missing " + ", ".join(missing))
         return
+    os.environ.update(NETWORK)
+    if args.stamp:
+        args.stamp.unlink(missing_ok=True)
+    remove(args.sysroot)
     CACHE.mkdir(parents=True, exist_ok=True)
     with (CACHE / "lock").open("w") as lock:  # other builds wait for the result
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not recorded(module):
-            publish(module, build_module(args.work.resolve()))
-        if not intact(blobs, firmware()):
-            publish(blobs, fetch_firmware)
-    remove(args.sysroot)
+        try:
+            if not intact(blobs, firmware()):
+                publish(blobs, fetch_firmware)
+            if not recorded(module):
+                publish(module, build_module(args.work.resolve()))
+        except Offline as why:
+            print(f"WARNING: The image will not contain AMD's graphics driver: {why}", file=sys.stderr)
+            return
     modules = args.sysroot / "System/Drivers/modules"
     target = args.sysroot / "System/Drivers/firmware/amdgpu"
     modules.mkdir(parents=True, exist_ok=True)
@@ -144,6 +163,8 @@ def main():
         shutil.copyfile(module / name, modules / name)
     for _, name in firmware():
         shutil.copyfile(blobs / name, target / Path(name).name)
+    if args.stamp:
+        args.stamp.touch()
 
 
 if __name__ == "__main__":

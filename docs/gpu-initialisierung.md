@@ -269,8 +269,8 @@ Lizenztexte und unverändert AMDs Firmware aus linux-firmware 20250917
 ([Liste mit Prüfsummen](../drivers/gpu/amd/linux/firmware.sha256), 82 MiB): Polaris, Vega, RDNA 1 bis 4
 und die Ryzen-Grafik dieser Jahre. Karten vor 2016 und Rechenbeschleuniger ohne Bildausgang fehlen.
 Der fertige Bau liegt in `~/.cache/anyos/amdgpu` und wird wiederverwendet. `-DANYOS_AMDGPU=OFF`
-lässt alles weg und entfernt es aus einem vorhandenen Bauverzeichnis. Fehlt clang, warnt CMake und
-baut das Abbild ohne den Treiber.
+lässt alles weg und entfernt es aus einem vorhandenen Bauverzeichnis. Fehlt clang oder das
+Netz, warnt der Bau und lässt den Treiber weg. Der nächste Bau versucht es erneut.
 
 **Stand auf echter Hardware (22.12.2026):** In einer VM mit der durchgereichten
 Grafik eines Ryzen (1002:13c0, GC 10.3.6, DCN 3.1.5) lief der Treiber einmal
