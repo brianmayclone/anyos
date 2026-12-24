@@ -2037,6 +2037,9 @@ fn finish_package(
             println!("lxe apt: could not generate Debian CA bundle");
             return false;
         }
+        if info.package == "podman" {
+            crate::rootfs::containers::defaults(rootfs);
+        }
         mark_installed(config, info, rootfs, files, manifest);
         progress.package_done(files);
         if progress.verbose() {

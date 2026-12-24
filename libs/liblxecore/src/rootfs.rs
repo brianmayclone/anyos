@@ -1,4 +1,5 @@
 pub(crate) mod certificates;
+pub(crate) mod containers;
 mod machine_id;
 pub(crate) mod resolver;
 use crate::config::LxeConfig;

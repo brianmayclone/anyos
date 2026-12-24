@@ -1358,7 +1358,28 @@ pub(super) fn pair_write(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bo
     pair_send(tx, packet, ptr, len, nonblock, 0)
 }
 
+/// Bytes to send: from the memory of the program or read by the kernel.
+#[derive(Clone, Copy)]
+pub(super) enum Payload<'a> {
+    User(u64),
+    Kernel(&'a [u8]),
+}
+
+impl<'a> Payload<'a> {
+    fn part(&self, at: u64, len: usize) -> Option<alloc::borrow::Cow<'a, [u8]>> {
+        use alloc::borrow::Cow;
+        match *self {
+            Self::User(ptr) => handlers::helpers::copy_user_bytes(ptr.wrapping_add(at), len, len).map(Cow::Owned),
+            Self::Kernel(data) => data.get(at as usize..at as usize + len).map(Cow::Borrowed),
+        }
+    }
+}
+
 fn pair_send(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bool, flags: u64) -> u64 {
+    pair_send_data(tx, packet, Payload::User(ptr), len, nonblock, flags)
+}
+
+pub(super) fn pair_send_data(tx: u32, packet: bool, data: Payload, len: u64, nonblock: bool, flags: u64) -> u64 {
     let nonblock = nonblock || flags & 0x40 != 0;
     let nosignal = packet || flags & MSG_NOSIGNAL != 0;
     let info = if packet {
@@ -1386,7 +1407,7 @@ fn pair_send(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bool, flags: u
         anon_pipe::PIPE_BUF_SIZE as u64
     };
     let n = len.min(limit) as usize;
-    let Some(bytes) = handlers::helpers::copy_user_bytes(ptr, n, n) else {
+    let Some(bytes) = data.part(0, n) else {
         return linux_err(EFAULT);
     };
     match anon_pipe::write_with_info(tx, &bytes, nonblock, true, info, nosignal) {
@@ -1701,6 +1722,11 @@ pub(super) fn socket_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
 }
 
 fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
+    socket_write_data(fd, Payload::User(buf_ptr), len, flags)
+}
+
+pub(super) fn socket_write_data(fd: u32, payload: Payload, len: u64, flags: u64) -> u64 {
+    let buf_ptr = if let Payload::User(ptr) = payload { Some(ptr) } else { None };
     let socket_id = match fd_socket_id(fd) {
         Ok(id) => id,
         Err(errno) => return linux_err(errno),
@@ -1715,12 +1741,13 @@ fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
         None => return linux_err(EBADF),
     };
     match entry.state {
-        LinuxSocketState::Echo { .. } => linux_sendto(fd, buf_ptr, len, flags, 0, 0),
-        LinuxSocketState::Route(_) => linux_sendto(fd, buf_ptr, len, flags, 0, 0),
+        LinuxSocketState::Echo { .. } | LinuxSocketState::Route(_) => {
+            buf_ptr.map_or_else(|| linux_err(EINVAL), |ptr| linux_sendto(fd, ptr, len, flags, 0, 0))
+        }
         LinuxSocketState::UnixPair { tx, packet, .. } => {
             let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
             match blocking::limit_pair(socket_id, &entry, Side::Send, nonblock, tx) {
-                Ok(()) => pair_send(tx, packet, buf_ptr, len, nonblock, flags),
+                Ok(()) => pair_send_data(tx, packet, payload, len, nonblock, flags),
                 Err(errno) => linux_err(errno),
             }
         }
@@ -1730,11 +1757,7 @@ fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
             let mut total = 0usize;
             while total < len as usize {
                 let chunk_len = ((len as usize) - total).min(64 * 1024);
-                let data = match handlers::helpers::copy_user_bytes(
-                    buf_ptr.wrapping_add(total as u64),
-                    chunk_len,
-                    64 * 1024,
-                ) {
+                let data = match payload.part(total as u64, chunk_len) {
                     Some(data) => data,
                     None => {
                         return if total > 0 {
@@ -1771,7 +1794,9 @@ fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
                     break;
                 }
             }
-            super::trace::trace_socket_io("net-tx", fd, socket_id, len, total as u64, buf_ptr);
+            if let Some(ptr) = buf_ptr {
+                super::trace::trace_socket_io("net-tx", fd, socket_id, len, total as u64, ptr);
+            }
             total as u64
         }
         LinuxSocketState::Udp {
@@ -1779,7 +1804,7 @@ fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
         }
         | LinuxSocketState::UdpV6 {
             connected: true, ..
-        } => linux_sendto(fd, buf_ptr, len, 0, 0, 0),
+        } => buf_ptr.map_or_else(|| linux_err(EINVAL), |ptr| linux_sendto(fd, ptr, len, 0, 0, 0)),
         _ => linux_err(ENOTCONN),
     }
 }

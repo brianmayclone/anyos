@@ -200,6 +200,9 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
             duplicate(fd, DupTarget::AtLeast(arg as u32), cmd == 1030)
         }
         F_GETFL => linux_fcntl_getfl(fd),
+        // F_SETOWN. No SIGIO is sent here, as with O_ASYNC. Servers such as
+        // nginx set it for their workers, which wait with epoll anyway.
+        8 if linux_fd_is_socket(fd) => 0,
         1031 | 1032 => { // F_SETPIPE_SZ, F_GETPIPE_SZ
             use crate::{fs::fd_table::FdKind, ipc::anon_pipe};
             let Some(entry) = crate::task::scheduler::current_fd_get(fd) else { return linux_err(EBADF) };
@@ -256,6 +259,11 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
             ret => anyos_u32_ret(ret),
         },
     }
+}
+
+fn linux_fd_is_socket(fd: u32) -> bool {
+    crate::task::scheduler::current_fd_get(fd)
+        .is_some_and(|e| matches!(e.kind, crate::fs::fd_table::FdKind::LinuxSocket { .. }))
 }
 
 pub(super) fn linux_ofd_lock(fd: u32, cmd: u32, arg: u64, check_pid: bool) -> u64 {
@@ -739,65 +747,93 @@ pub(super) fn linux_pwrite64(fd: u32, buf_ptr: u64, len: u64, offset: u64) -> u6
     }
 }
 
+/// Write data that the kernel read for sendfile.
+fn write_payload(fd: u32, data: &[u8]) -> Result<usize, i32> {
+    use crate::fs::fd_table::FdKind;
+    let entry = crate::task::scheduler::current_fd_get(fd).ok_or(EBADF)?;
+    let payload = socket::Payload::Kernel(data);
+    let sent = match entry.kind {
+        FdKind::File { .. } => return linux_write_fd_kernel(fd, data, None),
+        FdKind::LinuxSocket { .. } => socket::socket_write_data(fd, payload, data.len() as u64, 0),
+        FdKind::PipeWrite { pipe_id } | FdKind::PipeReadWrite { pipe_id }
+            if !crate::ipc::anon_pipe::packet_mode(pipe_id) =>
+        {
+            socket::pair_send_data(pipe_id, false, payload, data.len() as u64, entry.flags.nonblock, 0)
+        }
+        FdKind::PipeRead { .. } => return Err(EBADF),
+        _ => return Err(EINVAL),
+    };
+    if (sent as i64) < 0 { Err((sent as i64).unsigned_abs() as i32) } else { Ok(sent as usize) }
+}
+
 pub(super) fn linux_sendfile(out_fd: u32, in_fd: u32, offset_ptr: u64, count: u64) -> u64 {
-    if count == 0 {
-        return 0;
-    }
-    if offset_ptr != 0 && !handlers::helpers::is_user_range_accessible(offset_ptr, 8) {
+    use crate::fs::{fd_table::FdKind, vfs};
+    let get = crate::task::scheduler::current_fd_get;
+    let (Some(source), Some(_)) = (get(in_fd), get(out_fd)) else {
+        return linux_err(EBADF);
+    };
+    // Programs copy by hand when the source cannot be read at a position.
+    let FdKind::File { global_id } = source.kind else {
+        return linux_err(EINVAL);
+    };
+    if offset_ptr != 0 && !handlers::helpers::is_user_range_writable(offset_ptr, 8) {
         return linux_err(EFAULT);
     }
-    let mut explicit_offset = if offset_ptr != 0 {
-        let raw = unsafe { read_u64(offset_ptr, 0) } as i64;
-        if raw < 0 {
+    let start = if offset_ptr != 0 {
+        let raw = unsafe { read_u64(offset_ptr, 0) };
+        if raw > i64::MAX as u64 {
             return linux_err(EINVAL);
         }
-        Some(raw as u64)
+        raw
     } else {
-        None
+        match vfs::lseek(global_id, 0, 1) {
+            Ok(position) => position as u64,
+            Err(e) => return linux_fs_err(e),
+        }
     };
 
-    let mut total = 0usize;
-    let limit = count.min(u32::MAX as u64) as usize;
-    let mut buf = [0u8; LINUX_COPY_CHUNK];
-    while total < limit {
-        let want = core::cmp::min(buf.len(), limit - total);
-        let read_offset = explicit_offset;
-        let nread = match linux_read_fd_kernel(in_fd, &mut buf[..want], read_offset) {
+    let limit = count.min(TRANSFER_LIMIT);
+    let mut buf = alloc::vec![0u8; limit.min(4 * LINUX_COPY_CHUNK as u64) as usize];
+    let mut total = 0u64;
+    let mut failed = None;
+    'copy: while total < limit {
+        let want = (buf.len() as u64).min(limit - total) as usize;
+        let nread = match linux_read_fd_kernel(in_fd, &mut buf[..want], Some(start + total)) {
             Ok(0) => break,
             Ok(n) => n,
             Err(errno) => {
-                return if total > 0 {
-                    total as u64
-                } else {
-                    linux_err(errno)
-                };
+                failed = Some(errno);
+                break;
             }
         };
-        let nwritten = match linux_write_fd_kernel(out_fd, &buf[..nread], None) {
-            Ok(n) => n,
-            Err(errno) => {
-                return if total > 0 {
-                    total as u64
-                } else {
-                    linux_err(errno)
-                };
+        let mut done = 0;
+        while done < nread {
+            match write_payload(out_fd, &buf[done..nread]) {
+                Ok(0) => break 'copy,
+                Ok(n) => {
+                    done += n;
+                    total += n as u64;
+                }
+                Err(errno) => {
+                    failed = Some(errno);
+                    break 'copy;
+                }
             }
-        };
-        if let Some(off) = explicit_offset {
-            explicit_offset = Some(off.saturating_add(nwritten as u64));
-        }
-        total += nwritten;
-        if nwritten < nread {
-            break;
         }
     }
 
-    if let Some(off) = explicit_offset {
-        unsafe {
-            write_u64(offset_ptr, 0, off);
+    // Only what the receiver took counts, for the position as well.
+    if offset_ptr != 0 {
+        if !handlers::helpers::copy_to_user_bytes(offset_ptr, &(start + total).to_ne_bytes(), 8) {
+            return linux_err(EFAULT);
         }
+    } else if total != 0 {
+        let _ = vfs::lseek(global_id, (start + total) as i64, 0);
     }
-    total as u64
+    match failed {
+        Some(errno) if total == 0 => linux_err(errno),
+        _ => total,
+    }
 }
 
 pub(super) fn linux_copy_file_range(
@@ -1797,6 +1833,10 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             let nonblock = bytes.iter().any(|&v| v != 0);
             crate::task::scheduler::current_fd_set_nonblock(fd, nonblock);
             event::set_nonblock(fd, nonblock);
+            0
+        }
+        0x5452 if linux_fd_is_socket(fd) => { // FIOASYNC, see F_SETOWN
+            if handlers::helpers::copy_user_bytes(arg, 4, 4).is_none() { return linux_err(EFAULT); }
             0
         }
         FIONREAD => {

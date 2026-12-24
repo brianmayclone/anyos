@@ -9,6 +9,7 @@ from linux_gui import boot, check, parser, stage
 def prepare(_root, opt):
     # The daemon listens only on this guest's UNIX socket. Avoid a bridge
     # because the official hello-world image needs no runtime network.
+    (opt / "podman-test.sh").write_text(PODMAN)
     (opt / "docker-test.sh").write_text("""#!/bin/sh
 set -u
 /usr/sbin/dockerd --storage-driver=vfs --iptables=false --bridge=none &
@@ -29,6 +30,30 @@ test "$pull" = 0 && test "$run" = 0
 """)
 
 
+# Without options: the settings that LXE writes for Podman have to be enough.
+PODMAN = r"""#!/bin/sh
+fail() { echo "podman test: FAILED $1"; exit 1; }
+A=docker.io/library/alpine:3.20
+V=/tmp/podman-volume
+mkdir -p $V && echo host > $V/in
+printf 'server { listen 8099; root /usr/share/nginx/html; }' > $V/default.conf
+podman pull -q $A || fail pull
+podman run --rm -v $V:/data $A sh -c 'cat /data/in && echo guest > /data/out && chown 101:101 /data/out' || fail volume
+grep -q guest $V/out || fail 'volume content'
+podman run --rm -v $V:/data:ro $A sh -c 'echo no > /data/bad' 2>/dev/null && fail 'read-only volume'
+test ! -e $V/bad || fail 'write through a read-only volume'
+podman run --rm -v kept:/d $A sh -c 'mkdir /d/s && echo named > /d/s/f && mv /d/s /d/t' || fail 'named volume'
+test "$(podman run --rm -v kept:/d $A cat /d/t/f)" = named || fail 'named volume content'
+test "$(podman run --rm -u 1000:1000 $A id -u)" = 1000 || fail user
+test "$(podman run --rm $A sh -c 'echo text 2>&1 >/dev/stderr' 2>&1)" = text || fail /dev/stderr
+podman run -d --name web -v $V/default.conf:/etc/nginx/conf.d/default.conf docker.io/library/nginx:alpine || fail nginx
+sleep 5
+curl -s http://127.0.0.1:8099/ | grep -q nginx || fail 'page from nginx'
+podman rm -f web
+echo "podman test: PASS"
+"""
+
+
 def main():
     cli = parser()
     cli.description = __doc__
@@ -37,13 +62,15 @@ def main():
                       help="run the previously pulled image in a prepared guest using private loopback")
     mode.add_argument("--hello-world", action="store_true",
                      help="also test both local runtimes with the official Docker Hub image")
+    mode.add_argument("--podman", action="store_true",
+                      help="install Podman and check volumes, users and a web server with its default settings")
     args = cli.parse_args()
     if args.podman_offline and not args.image:
         cli.error("--podman-offline requires --image with Podman and the official image already installed")
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     disk = args.image or stage(args, prepare)
-    with boot(args, disk, install=not args.image, online=args.hello_world) as guest:
+    with boot(args, disk, install=not args.image, online=args.hello_world or args.podman) as guest:
         tool = "lxe run /usr/bin/podman --storage-driver vfs"
         offline = tool + " run --pull never --rm --network none docker.io/library/hello-world"
         if args.podman_offline:
@@ -53,7 +80,11 @@ def main():
             return
         if not args.image:
             check(b"bootstrap complete" in guest.command("lxe setup", 1800), "LXE setup failed")
-            guest.command("lxe apt install -y podman docker.io", 1200)
+            guest.command("lxe apt install -y podman " + ("curl" if args.podman else "docker.io"), 1200)
+        if args.podman:
+            check(b"podman test: PASS" in guest.command("lxe run /bin/sh /opt/podman-test.sh", 900), "Podman containers")
+            print("Podman volumes, users and a web server passed")
+            return
         for binary, marker in [
             ("bin/podman", rb"podman version [0-9]"),
             ("bin/docker", rb"Docker version [0-9]"),

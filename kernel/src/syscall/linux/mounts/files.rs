@@ -30,7 +30,7 @@ pub(super) fn pin_path(
     Ok((pin, mount))
 }
 
-/// Before pivot_root an OCI runtime attaches regular configuration files
+/// Before pivot_root an OCI runtime attaches configuration files and volumes
 /// from the original root. Reserve both names until the last namespace
 /// releases the binding. Neither lookup may follow a replacement symlink.
 pub(super) fn bind_before_pivot(
@@ -49,13 +49,20 @@ pub(super) fn bind_before_pivot(
         }
         let pin = file_bind::pin(native).map_err(fs_errno)?;
         let stat = vfs::lstat(&canonical(path)?).map_err(fs_errno)?;
-        if stat.file_type != FileType::Regular || stat.is_symlink {
+        if !matches!(stat.file_type, FileType::Regular | FileType::Directory) || stat.is_symlink {
             return Err(EOPNOTSUPP);
         }
-        Ok(pin)
+        Ok((pin, stat.file_type == FileType::Directory))
     };
-    let source_pin = pin(source)?;
-    let covered = pin(target)?;
+    let (source_pin, directory) = pin(source)?;
+    let (covered, onto) = pin(target)?;
+    if directory != onto {
+        return Err(ENOTDIR);
+    }
+    // LXE makes up what these show. Their directories on the disk are empty.
+    if directory && (source == "/" || ["/proc", "/sys", "/dev"].iter().any(|p| linux_path_under_rootfs(p, source))) {
+        return Err(EOPNOTSUPP);
+    }
     let mut table = ns.bindings.lock();
     if table.len() == MAX_BINDS {
         return Err(ENOMEM);
@@ -66,7 +73,8 @@ pub(super) fn bind_before_pivot(
             .is_some_and(|parent| disk_ancestor(parent, target) && parent.master == 0)
         || table
             .iter()
-            .any(|b| linux_path_under_rootfs(target, &b.target))
+            .any(|b| linux_path_under_rootfs(target, &b.target)
+                || (directory && linux_path_under_rootfs(source, &b.target)))
     {
         return Err(EBUSY);
     }
@@ -80,9 +88,10 @@ pub(super) fn bind_before_pivot(
         target: Arc::from(target),
         flags: 0,
         ram: None,
-        entry: Some(BindEntry::PinnedFile {
-            source: source_pin,
-            _covered: covered,
+        entry: Some(if directory {
+            BindEntry::PinnedDirectory { _source: source_pin, _covered: covered }
+        } else {
+            BindEntry::PinnedFile { source: source_pin, _covered: covered }
         }),
     });
     Ok(())

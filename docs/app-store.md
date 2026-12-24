@@ -72,8 +72,31 @@ results and system information to the vendor.
 ## Container tools
 
 Search for **Podman** or **Docker Engine** to install the Debian packages.
-The command-line tools passed their version checks in LXE. Neither engine
-has successfully run a local container yet.
+Podman runs containers. Docker Engine does not yet.
+
+### Podman
+
+```sh
+lxe run /usr/bin/podman run --rm -v /tmp/data:/data docker.io/library/alpine:3.20 ls /data
+```
+
+Folders of the host (`-v`), read-only folders, named volumes, `-u` and
+background containers such as nginx work. LXE writes two settings files when
+it installs Podman, unless they exist:
+
+| File | Setting | Reason |
+|---|---|---|
+| `/etc/containers/storage.conf` | `driver = "vfs"` | LXE has no overlayfs. Each container is a full copy of its image. |
+| `/etc/containers/containers.conf` | `netns = "host"`, `cgroups = "disabled"` | There is no [network bridge](https://github.com/brianmayclone/anyos/issues/372) yet. |
+
+**Containers share the network with anyOS.** They reach its local services,
+and a port they open is open on anyOS. `-p` has no effect. Use
+`--network none` for a container without network.
+
+`podman build` and `podman exec` do not work yet. To repeat the checks, run
+`tests/compat/linux_containers.py --podman`.
+
+### Earlier checks
 
 | Tool | Official `docker.io/library/hello-world:latest` pull | Separate start with `--pull never` |
 |---|---|---|

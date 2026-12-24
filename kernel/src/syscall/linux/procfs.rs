@@ -1838,6 +1838,19 @@ fn linux_proc_pid_status(pid: u32) -> String {
         gid, gid, gid, gid,
         threads,
     );
+    // Container tools and entry scripts read their own privileges here.
+    if pid == crate::task::scheduler::current_tid() {
+        let id = crate::task::scheduler::current_linux_identity();
+        let (permitted, effective) = if id.scope.is_none() && thread.uid == 0 {
+            (id.root_permitted, id.root_effective)
+        } else {
+            (id.permitted, id.effective)
+        };
+        status.push_str(&format!(
+            "CapInh:\t{:016x}\nCapPrm:\t{:016x}\nCapEff:\t{:016x}\nCapBnd:\t{:016x}\nCapAmb:\t{:016x}\nNoNewPrivs:\t{}\n",
+            0, permitted, effective, id.bounding, 0, id.no_new_privs as u8,
+        ));
+    }
     #[cfg(target_arch = "x86_64")]
     if same_address_space(pid) {
         if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {

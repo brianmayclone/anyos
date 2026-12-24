@@ -99,6 +99,8 @@ pub(crate) enum BindEntry {
         source: Arc<crate::fs::vfs::file_bind::Pin>,
         _covered: Arc<crate::fs::vfs::file_bind::Pin>,
     },
+    /// A directory attached before pivot_root, such as a container volume.
+    PinnedDirectory { _source: Arc<crate::fs::vfs::file_bind::Pin>, _covered: Arc<crate::fs::vfs::file_bind::Pin> },
     /// Keep a disk directory hidden by tmpfs from being renamed or
     /// replaced through another alias before the final detach.
     CoveredDirectory { _pin: Arc<crate::fs::vfs::file_bind::Pin> },

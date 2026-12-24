@@ -257,6 +257,9 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
     let resolved_path = match linux_resolve_translated_path(path, !nofollow, file_flags.create) {
         Ok(path) => path,
         Err(errno) => {
+            if let Some(node) = (errno == ENOENT && !nofollow).then(|| link_into_proc(path)).flatten() {
+                return linux_open_linux_path(&node, linux_flags, mode);
+            }
             linux_log_path_error("open-resolve", linux_path, path, path, errno);
             return linux_err(errno);
         }
@@ -265,6 +268,10 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
     if resolved_path != path {
         if let Some(result) = ptmx::open(&resolved_path, linux_flags) {
             return result;
+        }
+        // Creating through a link to /dev/stderr writes there.
+        if file_flags.create && linux_proc_node(&linux_strip_rootfs(&resolved_path)).is_some() {
+            return linux_open_linux_path(&linux_strip_rootfs(&resolved_path), linux_flags, mode);
         }
     }
     if resolved_path.contains("/dev/") && !devices::may_open(&linux_strip_rootfs(&resolved_path), linux_flags) {
@@ -529,7 +536,14 @@ pub(super) fn linux_stat_translated(path: &str, stat_ptr: u64, nofollow: bool) -
     if let Some(ret) = ptmx::stat_path(path, stat_ptr, false) { return ret; }
     let path = match linux_resolve_translated_path(path, !nofollow, false) {
         Ok(path) => path,
-        Err(errno) => return linux_err(errno),
+        Err(errno) => {
+            if let Some(node) = (errno == ENOENT && !nofollow).then(|| link_into_proc(path)).flatten() {
+                if let Some((file, pid)) = linux_proc_stat_node(&node, false) {
+                    return linux_write_proc_stat(stat_ptr, file, pid);
+                }
+            }
+            return linux_err(errno);
+        }
     };
     if let Some((ino, uid, gid, mode)) = socket::unix::metadata(&path) {
         write_linux_stat(stat_ptr, 0, ino as u64, 5, 0, uid, gid, mode, 0);

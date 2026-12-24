@@ -373,7 +373,7 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
             rebase(local, &bind.target, source),
         ));
     }
-    if !pivoted(&table) && !matches!(bind.entry, Some(BindEntry::PinnedFile { .. })) {
+    if !pivoted(&table) && !matches!(bind.entry, Some(BindEntry::PinnedFile { .. } | BindEntry::PinnedDirectory { .. })) {
         return None;
     }
     let source = rebase(local, &bind.target, &bind.source);
@@ -427,10 +427,14 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
     if !pivoted(&table) {
         if let Some(pin) = pin.as_ref() {
             let alias = table.iter().find(|b| Arc::ptr_eq(&b.pin, pin)
-                && matches!(b.entry, Some(BindEntry::PinnedFile { .. })) && b.source.as_ref() == local)?;
-            return Some(rebase(&alias.target, "/", &root));
+                && match b.entry {
+                    Some(BindEntry::PinnedFile { .. }) => b.source.as_ref() == local,
+                    Some(BindEntry::PinnedDirectory { .. }) => linux_path_under_rootfs(&b.source, local),
+                    _ => false,
+                })?;
+            return Some(rebase(&rebase(local, &alias.source, &alias.target), "/", &root));
         }
-        return if covering(&table, local).is_some_and(|b| b.ram.is_some() || matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. } | BindEntry::PinnedFile { .. }))) {
+        return if covering(&table, local).is_some_and(|b| b.ram.is_some() || matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. } | BindEntry::PinnedFile { .. } | BindEntry::PinnedDirectory { .. }))) {
             None
         } else {
             Some(path)
@@ -536,7 +540,7 @@ fn stack_disk(ns: &MountNamespace, new: &str) -> Result<(), i32> {
         if b.ram.is_none() && !core::ptr::eq(b, entry) && !disk_ancestor(b, new)
             && !(linux_path_under_rootfs(new, &b.target) && matches!(b.entry,
                 Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. }
-                    | BindEntry::Mqueue { .. } | BindEntry::PinnedFile { .. })))
+                    | BindEntry::Mqueue { .. } | BindEntry::PinnedFile { .. } | BindEntry::PinnedDirectory { .. })))
         {
             return Err(EBUSY);
         }
@@ -667,7 +671,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         .any(|b| linux_path_under_rootfs(&old, &b.target)
             || (b.ram.is_none() && !core::ptr::eq(b, entry)
                 && !(disk_root && disk_ancestor(b, &new))
-                && !(matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. } | BindEntry::PinnedFile { .. })) && linux_path_under_rootfs(&new, &b.target))))
+                && !(matches!(b.entry, Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. } | BindEntry::Mqueue { .. } | BindEntry::PinnedFile { .. } | BindEntry::PinnedDirectory { .. })) && linux_path_under_rootfs(&new, &b.target))))
     {
         return Err(EBUSY);
     }
@@ -1402,7 +1406,7 @@ fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
     let target = bind_path(target)?;
     let mut table = ns.bindings.lock();
     if !pivoted(&table) && !covering(&table, &target)
-        .is_some_and(|b| matches!(b.entry, Some(BindEntry::PinnedFile { .. }))) {
+        .is_some_and(|b| matches!(b.entry, Some(BindEntry::PinnedFile { .. } | BindEntry::PinnedDirectory { .. }))) {
         return Err(EOPNOTSUPP);
     }
     let entry = table
@@ -1637,6 +1641,13 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
             return mount_ram(&ns, target, options(data, flags, false, char_devices)?, "/");
         }
     }
+    // A new bind takes over the flags of its source. As on Linux, others only
+    // count once a remount asks for them, except for the cases above.
+    let flags = if flags & MS_BIND != 0 && flags & (MS_REMOUNT | PROPAGATION) == 0 {
+        flags & !(MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RELATIME)
+    } else {
+        flags
+    };
     if flags & MS_BIND != 0 && flags & !(MS_BIND | MS_REC | MS_SILENT) == 0 {
         let raw_source = mount_path(source)?;
         if let Some((LINUX_PROC_NS_NET, id)) = linux_proc_node(&raw_source) {
@@ -1735,7 +1746,14 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
 }
 
 pub(super) fn mount(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> u64 {
-    apply(source, target, fs, flags, data).map_or_else(linux_err, |_| 0)
+    apply(source, target, fs, flags, data).map_or_else(|errno| {
+        if errno == EOPNOTSUPP {
+            let name = |p| handlers::helpers::read_user_str_safe(p).unwrap_or("-");
+            crate::serial_println!("lxe linux mount: unsupported source={} target={} type={} flags={:#x}",
+                name(source), name(target), name(fs), flags);
+        }
+        linux_err(errno)
+    }, |_| 0)
 }
 
 pub(super) fn umount(target: u64, flags: u64) -> u64 {

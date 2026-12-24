@@ -377,6 +377,23 @@ fn linux_resolve_translated_path_inner(
     Ok(candidate)
 }
 
+/// The /proc or /dev name behind a symlink on a file system, such as a log file
+/// that points to /dev/stderr. These targets do not exist on any file system.
+pub(super) fn link_into_proc(path: &str) -> Option<String> {
+    let mut path = crate::fs::path::normalize(path);
+    for _ in 0..16 {
+        let (parent, name) = path.rsplit_once('/')?;
+        let parent = linux_resolve_translated_path(parent, true, false).ok()?;
+        let link = linux_join_path(&parent, name);
+        if !crate::fs::vfs::lstat(&link).ok()?.is_symlink { return None; }
+        let target = crate::fs::vfs::readlink(&link).ok()?;
+        let next = linux_resolve_link_target("/", &linux_strip_rootfs(&parent), &target, &[]);
+        if procfs::linux_proc_node(&next).is_some() { return Some(next); }
+        path = linux_translate_absolute_path(&next);
+    }
+    None
+}
+
 pub(super) fn linux_path_under_rootfs(rootfs: &str, path: &str) -> bool {
     path == rootfs || (path.starts_with(rootfs) && path.as_bytes().get(rootfs.len()) == Some(&b'/'))
 }
