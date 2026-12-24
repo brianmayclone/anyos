@@ -34,12 +34,12 @@ def main():
 
     with boot(args, disk, install=True) as guest:
         guest.command("lxe apt install -y libsecret-tools dbus-daemon dbus-bin dbus-session-bus-common", 600)
-        run(guest, "/usr/bin/sh", "write")
-        run(guest, "/usr/bin/dash", "other")
+        run(guest, "/bin/sh", "write")
+        run(guest, "/bin/dash", "other")
         guest.command("sync")
     # The keyring outlives the program, its bus and the system.
     with boot(args, disk) as guest:
-        run(guest, "/usr/bin/sh", "read")
+        run(guest, "/bin/sh", "read")
 
 
 if __name__ == "__main__":
