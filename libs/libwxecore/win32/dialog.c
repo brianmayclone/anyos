@@ -306,25 +306,10 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
         return 1; // WM_NCCREATE, HTCLIENT
     return 0;
 }
-// PE32's ACP and the native text service both use UTF-8. The service
-// limits its copy by bytes, so discard an incomplete final character.
-static int utf8_prefix(const char *text, int n) {
-    if (n <= 0) return 0;
-    int start = n - 1;
-    while (start && ((u8)text[start] & 0xc0) == 0x80) --start;
-    u8 c = text[start];
-    int need = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
-    return n - start < need ? start : n;
-}
 static int native_text_a(u32 h, char *out, int cap) {
     if (!out || cap <= 0) return 0;
     int n = (int)wxe_call(0x123, h, U(out), cap, 0);
-    if (n <= 0 || n >= cap) return 0;
-    if (n == cap - 1) {
-        n = utf8_prefix(out, n);
-        out[n] = 0;
-    }
-    return n;
+    return n > 0 && n < cap ? n : 0;
 }
 int WIN(DefWindowProcA, 16) DefWindowProcA(u32 h, u32 msg, u32 w, u32 l) {
     if (msg == 0x0c) return wxe_call(0x121, h, l, 0, 0);
@@ -365,7 +350,7 @@ static int unicode_text_a(u32 hwnd, char *s, int cap) {
             char *bytes = malloc(3 * n);
             if (bytes) {
                 count = WideCharToMultiByte(0, 0, wide, n, bytes, 3 * n, NULL, NULL);
-                if (count >= cap) count = utf8_prefix(bytes, cap - 1);
+                if (count >= cap) count = cap - 1;
                 for (int i = 0; i < count; ++i) s[i] = bytes[i];
                 s[count] = 0;
                 free(bytes);

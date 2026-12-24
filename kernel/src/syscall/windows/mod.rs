@@ -2947,7 +2947,12 @@ fn read_command_line(ptr: u64, wide: bool) -> Option<String> {
 fn read_user_cstr_owned(ptr: u64, max_len: usize) -> Option<String> {
     let mut data = files::terminated(ptr, max_len, false)?;
     data.pop();
-    String::from_utf8(data).ok()
+    codepage::ansi_decode(data, ansi_only())
+}
+
+/// Whether narrow text of the caller always uses page 1252.
+fn ansi_only() -> bool {
+    crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386
 }
 
 fn read_user_utf16_z(ptr: u64, max_units: usize) -> Option<String> {

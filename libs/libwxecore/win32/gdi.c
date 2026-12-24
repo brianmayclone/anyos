@@ -358,18 +358,6 @@ static const LogicalFont *font_object(u32 h) {
         return NULL;
     return &fonts[i];
 }
-// WXE's PE32 ANSI code page is UTF-8. Never leave a partial scalar at
-// the end of the fixed-size byte field, even when the source has no NUL.
-static int bounded_face(const char *text, int len) {
-    if (len < 31)
-        return len;
-    int start = 30;
-    while (start && (text[start] & 0xc0) == 0x80)
-        start--;
-    u8 c = text[start];
-    int width = c < 0xc0 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
-    return start + width > 31 ? start : 31;
-}
 static u32 create_font(const FontAttributes *attr, const void *face, int wide) {
     LogicalFont value = {.attr = *attr};
     // LF_FACESIZE includes the terminator. Only convert at an ANSI boundary.
@@ -385,7 +373,6 @@ static u32 create_font(const FontAttributes *attr, const void *face, int wide) {
             int len = 0;
             while (len < 31 && name[len])
                 len++;
-            len = bounded_face(name, len);
             if (len && !MultiByteToWideChar(0, 0, name, len, value.face, 31))
                 return 0;
         }
@@ -588,7 +575,7 @@ static int get_object(u32 h, int size, u8 *out, int wide) {
             return 0;
         __builtin_memcpy(out, &font->attr, sizeof(font->attr));
         __builtin_memset(out + sizeof(font->attr), 0, 32);
-        __builtin_memcpy(out + sizeof(font->attr), name, bounded_face(name, n - 1));
+        __builtin_memcpy(out + sizeof(font->attr), name, n - 1);
     }
     return bytes;
 }

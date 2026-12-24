@@ -323,9 +323,9 @@ static int registry_prepare(void) {
     unsigned char ansi[5] = {99};
     u32 count = 1;
     if (RegSetValueExW(key, L"Preis", 0, 1, L"3€", 6) ||
-        RegGetValueA(key, 0, "preis", 0x20000002, &t, ansi, &count) != 234 || ansi[0] || count != 5 ||
-        RegQueryValueExA(key, "PREIS", 0, &t, ansi, &count) || ansi[0] != '3' || ansi[1] != 0xe2 ||
-        ansi[2] != 0x82 || ansi[3] != 0xac || ansi[4] || RegDeleteValueA(key, "Preis"))
+        RegGetValueA(key, 0, "preis", 0x20000002, &t, ansi, &count) != 234 || ansi[0] || count != 3 ||
+        RegQueryValueExA(key, "PREIS", 0, &t, ansi, &count) || ansi[0] != '3' || ansi[1] != 0x80 ||
+        ansi[2] || RegDeleteValueA(key, "Preis"))
         return 61;
     char name[64];
     count = sizeof(name);
@@ -528,15 +528,15 @@ static int font_objects(void) {
     if (!copy || h == copy || DeleteObject(h) || GetObjectW(h, 92, wide) ||
         GetObjectW(copy, 92, wide) != 92 || wide[7] != 0x65e50041 || !DeleteObject(copy))
         return 0;
-    h = CreateFontA(12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, "A\xe2\x82\xac");
-    if (!h || GetObjectA(h, sizeof(ansi), ansi) != 60 || ansi[7] != 0xac82e241 || ansi[15] != 123 ||
+    h = CreateFontA(12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, "A\x80"); // code page 1252
+    if (!h || GetObjectA(h, sizeof(ansi), ansi) != 60 || ansi[7] != 0x8041 || ansi[15] != 123 ||
         !DeleteObject(h))
         return 0;
     h = CreateFontIndirectA(ansi);
     if (!h || GetObjectW(h, 92, wide) != 92 || wide[7] != 0x20ac0041 || !DeleteObject(h))
         return 0;
     h = CreateFontW(12, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0, L"012345678901234567890123456789\x20ac");
-    if (!h || GetObjectA(h, 60, ansi) != 60 || ansi[14] != 0x3938 || !DeleteObject(h))
+    if (!h || GetObjectA(h, 60, ansi) != 60 || ansi[14] != 0x803938 || !DeleteObject(h))
         return 0;
     h = CreateFontW(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, L"012345678901234567890123456789012");
     return h && GetObjectW(h, 92, wide) == 92 && wide[22] == '0' && DeleteObject(h) &&
@@ -1644,8 +1644,8 @@ static int window_test(void) {
     u32 popup = CreateWindowExW(0, atom, L"owned", 0x80000000u, 0, 0, 0, 0, h, 0, loaded, 0);
     int (__stdcall *cp_info)(u32, u32, u32 *) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetCPInfoExW");
     u32 info32[136];
-    if (!cp_info || !cp_info(0, 0, info32) || info32[0] != 4 || info32[5] != 65001 ||
-        !cp_info(1252, 0, info32) || info32[0] != 1 || info32[5] != 1252)
+    if (!cp_info || !cp_info(0, 0, info32) || info32[0] != 1 || info32[5] != 1252 ||
+        !cp_info(65001, 0, info32) || info32[0] != 4 || info32[5] != 65001)
         return 0;
     int (__stdcall *screen)(u32, int *) = GetProcAddress(GetModuleHandleA("user32.dll"), "ClientToScreen");
     int (__stdcall *client)(u32, int *) = GetProcAddress(GetModuleHandleA("user32.dll"), "ScreenToClient");

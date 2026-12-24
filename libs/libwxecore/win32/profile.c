@@ -28,7 +28,7 @@ u32 WIN(GetVersion, 0) GetVersion(void) {
         return 0;
     return (info[1] & 255) | ((info[2] & 255) << 8) | ((info[3] & 0x7fff) << 16);
 }
-u32 WIN(GetACP, 0) GetACP(void) { return 65001; }
+u32 WIN(GetACP, 0) GetACP(void) { return 1252; }
 u32 WIN(GetOEMCP, 0) GetOEMCP(void) { return GetACP(); }
 
 // The MSVCRT C locale represents unspecified monetary attributes with

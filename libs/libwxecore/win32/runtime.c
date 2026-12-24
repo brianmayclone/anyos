@@ -14,7 +14,6 @@ u32 WIN(GetCurrentThreadId, 0) GetCurrentThreadId(void) { return DWORD(teb() + 0
 u32 WIN(GetCurrentProcessId, 0) GetCurrentProcessId(void) { return DWORD(teb() + 0x20); }
 u32 WIN(GetCurrentProcess, 0) GetCurrentProcess(void) { return UINT32_MAX; }
 u32 WIN(GetCurrentThread, 0) GetCurrentThread(void) { return UINT32_MAX - 1; }
-u8 *WIN(GetCommandLineA, 0) GetCommandLineA(void) { return PTR(process_block() + 0x3000); }
 u16 *WIN(GetCommandLineW, 0) GetCommandLineW(void) { return PTR(process_block() + 0x3800); }
 // Use kernel32 as the canonical name of the shared PE32 core image.
 // Keep the real image base for PE header access and FROM_ADDRESS lookups.
@@ -22,7 +21,7 @@ extern const u8 __ImageBase;
 static const char kernel32_path[] = "C:\\Windows\\SysWOW64\\kernel32.dll";
 static const u32 past_module = 3;
 static const char past_path[] = "C:\\Windows\\SysWOW64\\dpnhpast.dll";
-static u32 provider_filename(u32 mod, void *out, u32 n, int wide) {
+static u32 provider_filename(u32 mod, u16 *out, u32 n) {
     const char *path = mod == U(&past_module) ? past_path : kernel32_path;
     u32 size = mod == U(&past_module) ? sizeof past_path : sizeof kernel32_path;
     if (!out || !n) {
@@ -31,9 +30,7 @@ static u32 provider_filename(u32 mod, void *out, u32 n, int wide) {
     }
     u32 count = n < size ? n : size;
     for (u32 i = 0; i < count; ++i) {
-        char c = i + 1 == count ? 0 : path[i];
-        if (wide) ((u16 *)out)[i] = c;
-        else ((char *)out)[i] = c;
+        out[i] = i + 1 == count ? 0 : path[i];
     }
     if (n < size) {
         SetLastError(122);
@@ -41,12 +38,9 @@ static u32 provider_filename(u32 mod, void *out, u32 n, int wide) {
     }
     return count - 1;
 }
-u32 WIN(GetModuleFileNameA, 12) GetModuleFileNameA(u32 mod, char *out, u32 n) {
-    if (mod == U(&__ImageBase) || mod == U(&past_module)) return provider_filename(mod, out, n, 0);
-    return wxe_call(0x227, mod, U(out), n, 0);
-}
+u32 __stdcall GetModuleFileNameA(u32, char *, u32);
 u32 WIN(GetModuleFileNameW, 12) GetModuleFileNameW(u32 mod, u16 *out, u32 n) {
-    if (mod == U(&__ImageBase) || mod == U(&past_module)) return provider_filename(mod, out, n, 1);
+    if (mod == U(&__ImageBase) || mod == U(&past_module)) return provider_filename(mod, out, n);
     return wxe_call(0x223, mod, U(out), n, 0);
 }
 // Win32 keeps its native handle limit. Only DOS used this request to resize it.
@@ -1627,18 +1621,12 @@ u32 WIN(ExpandEnvironmentStringsW, 12) ExpandEnvironmentStringsW(const u16 *src,
 u32 WIN(GetFileAttributesW, 4) GetFileAttributesW(const u16 *name) {
     return wxe_call(0x108, U(name), 0, 0, 0);
 }
-u32 WIN(GetFileAttributesA, 4) GetFileAttributesA(const char *name) {
-    return wxe_call(0x107, U(name), 0, 0, 0);
-}
 u32 WIN(GetEnvironmentVariableW, 12) GetEnvironmentVariableW(const u16 *name, u16 *dst, u32 count) {
     return wxe_call(0x221, U(name), U(dst), count, 0);
 }
 
 int WIN(MessageBoxW, 16) MessageBoxW(u32 owner, const u16 *text, const u16 *caption, u32 flags) {
     return wxe_call(0x10c, owner, U(text), U(caption), flags);
-}
-int WIN(MessageBoxA, 16) MessageBoxA(u32 owner, const char *text, const char *caption, u32 flags) {
-    return wxe_call(0x10b, owner, U(text), U(caption), flags);
 }
 static void system_info(u32 *out, int native) {
     u32 wide[12];
@@ -1844,11 +1832,7 @@ int WIN(LoadStringA, 16) LoadStringA(u32 module, u32 id, char *out, int cap) {
     }
     int n = WideCharToMultiByte(0, 0, text, units, buf, bytes, NULL, NULL);
     if (buf != out) {
-        if (n >= cap) {
-            n = cap - 1;
-            // Do not split a UTF-8 character at the WXE ACP buffer boundary.
-            while (n && (buf[n] & 0xc0) == 0x80) --n;
-        }
+        if (n >= cap) n = cap - 1;
         if (n > 0) __builtin_memcpy(out, buf, n);
         free(buf);
     }
@@ -1994,13 +1978,13 @@ int WIN(CreateDirectoryW, 8) CreateDirectoryW(const u16 *path, const u32 *attrs)
 u32 WIN(GetTempFileNameW, 16) GetTempFileNameW(const u16 *dir, const u16 *prefix, u32 id, u16 *out) {
     return wxe_call(0x299, U(dir), U(prefix), id, U(out));
 }
-static u32 open_file(u32 service, const void *name, u32 access, u32 share, const u32 *attrs,
+static u32 open_file(const u16 *name, u32 access, u32 share, const u32 *attrs,
                      u32 mode, u32 flags, u32 source) {
     if ((attrs && (attrs[0] < 12 || attrs[1])) || source) {
         SetLastError(50);
         return UINT32_MAX;
     }
-    u32 h = wxe_call8(service, U(name), access, share, 0, mode, flags, 0, 0);
+    u32 h = wxe_call8(0x106, U(name), access, share, 0, mode, flags, 0, 0);
     if (h != UINT32_MAX && !SetHandleInformation(h, 1, attrs && attrs[2] ? 1 : 0)) {
         wxe_call(3, h, 0, 0, 0);
         return UINT32_MAX;
@@ -2009,12 +1993,7 @@ static u32 open_file(u32 service, const void *name, u32 access, u32 share, const
 }
 u32 WIN(CreateFileW, 28)
     CreateFileW(const u16 *name, u32 access, u32 share, const u32 *attrs, u32 mode, u32 flags, u32 source) {
-    return open_file(0x106, name, access, share, attrs, mode, flags, source);
-}
-u32 WIN(CreateFileA, 28)
-    CreateFileA(const char *name, u32 access, u32 share, const u32 *attrs, u32 mode, u32 flags, u32 source) {
-    // WXE's ACP is UTF-8, matching the kernel's narrow path decoder.
-    return open_file(0x105, name, access, share, attrs, mode, flags, source);
+    return open_file(name, access, share, attrs, mode, flags, source);
 }
 u32 WIN(OpenFileMappingW, 12) OpenFileMappingW(u32 access, int inherit, const u16 *name) {
     return wxe_call(0x2f8, access, inherit, U(name), 0);

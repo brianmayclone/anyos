@@ -25,6 +25,26 @@ pub(super) fn decode(cp: u32, bytes: &[u8], strict: bool) -> Option<String> {
     }
 }
 
+/// Text of an ANSI call. PE32 always uses page 1252 (`only`). PE32+ programs
+/// may have asked for UTF-8 in their manifest, so their text can be either.
+pub(super) fn ansi_decode(bytes: Vec<u8>, only: bool) -> Option<String> {
+    if only {
+        return decode(0, &bytes, false);
+    }
+    String::from_utf8(bytes).or_else(|e| decode(0, e.as_bytes(), false).ok_or(())).ok()
+}
+
+/// Result of an ANSI call.
+pub(super) fn ansi_encode(text: &str, only: bool) -> Vec<u8> {
+    if only && !text.is_ascii() {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        if let Some((bytes, _)) = encode(0, &units, false, b'?') {
+            return bytes;
+        }
+    }
+    text.as_bytes().to_vec()
+}
+
 pub(super) fn encode(
     cp: u32,
     units: &[u16],

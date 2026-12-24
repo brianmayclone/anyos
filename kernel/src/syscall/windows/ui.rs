@@ -623,7 +623,7 @@ fn command_text(surface: &Surface, wide: bool, dest: Option<(u64, u32)>) -> Opti
         return Some(if wide {
             value.encode_utf16().count()
         } else {
-            value.len()
+            codepage::ansi_encode(&value, super::ansi_only()).len()
         } as u64);
     };
     if cap as i32 <= 0 {
@@ -637,7 +637,8 @@ fn command_text(surface: &Surface, wide: bool, dest: Option<(u64, u32)>) -> Opti
         }
         out.extend_from_slice(&[0, 0]);
     } else {
-        out.extend_from_slice(&value.as_bytes()[..limit.min(value.len())]);
+        out = codepage::ansi_encode(&value, super::ansi_only());
+        out.truncate(limit);
         out.push(0);
     }
     let len = out.len() / (1 + wide as usize) - 1;
