@@ -313,7 +313,12 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
 /// Building with the sources of the running anyOS, and cleaning up.
 fn add_make(project: &Project, tasks: &mut Vec<Task>) {
     let root = &project.root;
-    let version = anyos_std::sys::kernel_source().map_or(Default::default(), |s| s.id);
+    let kernel = || anyos_std::sys::kernel_source().map_or(Default::default(), |s| s.id);
+    let version = if project.app.is_some() {
+        app_project::system_libraries().unwrap_or_else(kernel)
+    } else {
+        kernel()
+    };
     let profile = if project.active_configuration == BuildConfiguration::Release { "release" } else { "debug" };
     for (category, label, arguments) in [
         (TaskCategory::Build, "Build", format!("ANYOS={version} PROFILE={profile}")),

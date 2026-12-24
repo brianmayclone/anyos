@@ -113,6 +113,15 @@ fn main() {
 }
 "#;
 
+/// The commit whose libraries belong to the running system. They can be newer
+/// than its kernel.
+pub fn system_libraries() -> Option<String> {
+    let text = anyos_std::fs::read_to_string("/System/share/anyos/libraries.commit").ok()?;
+    let commit = text.trim();
+    let digits = commit.split('+').next()?;
+    (digits.len() >= 40 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then(|| commit.into())
+}
+
 const INFO: &str = "id=local.@PACKAGE@
 name=@NAME@
 exec=@NAME@
@@ -123,8 +132,8 @@ capabilities=dll,event,thread,pipe,shm
 
 const MAKEFILE: &str = r#"# anyOS app for x86-64
 #
-# ANYOS is the version whose libraries are used, as printed by
-# /System/bin/uname -v. anyOS Studio passes it. The libraries are loaded into sdk/
+# ANYOS is the version whose libraries are used, as in
+# /System/share/anyos/libraries.commit. anyOS Studio passes it. The libraries are loaded into sdk/
 # when they are missing or belong to another version.
 NAME := @NAME@
 PACKAGE := @PACKAGE@

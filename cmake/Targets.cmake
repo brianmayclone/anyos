@@ -95,6 +95,17 @@ if(NOT ANYOS_ARCH STREQUAL "arm64")
     )
     list(APPEND DRIVER_TEST_SYSTEM "${_header}")
   endif()
+  # The commit whose libraries belong to this system, for building apps in it.
+  if(ANYOS_WITH_SOURCE)
+    set(_libraries "${SYSROOT_DIR}/System/share/anyos/libraries.commit")
+    file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/share/anyos")
+    add_custom_target(library-source
+      COMMAND ${ANYOS_WITH_SOURCE} --libraries --stamp ${_libraries}
+      BYPRODUCTS ${_libraries}
+      COMMENT "Checking the commit of the libraries for apps"
+    )
+    list(APPEND DRIVER_TEST_SYSTEM "${_libraries}")
+  endif()
   add_custom_target(driver_test_system DEPENDS ${DRIVER_TEST_SYSTEM})
   add_dependencies(programs driver_test_system)
   list(APPEND PROVISION_DEPS ${DRIVER_TEST_SYSTEM})
