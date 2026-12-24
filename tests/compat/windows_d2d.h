@@ -428,6 +428,7 @@ static int test_factory_device(D2Object *f) {
         create(f, dx, &b) || !b || a == b || D2_QUERY(a, device, &copy) || copy != a)
         return 0;
     D2_DROP(copy);
+    author_level = D2_FN(d, 37, unsigned)(d);
     if (!test_factory2(f, dx) || !test_composition_device(a,b) || !test_context_target(a, d, b)) return 0;
     D2_DROP(dx);
     D2_DROP(d);
@@ -448,11 +449,10 @@ static int test_dxgi(void) {
     uintptr_t d3d = LoadLibraryA("d3d11.dll");
     unsigned (*create)(void *, unsigned, uintptr_t, unsigned, const unsigned *, unsigned,
                        unsigned, void **, unsigned *, void **) = GetProcAddress(d3d, "D3D11CreateDevice");
-    void *device = (void *)1, *context = (void *)1;
+    void *device;
     unsigned level = 1;
     if (!d3d || !create || create(NULL, 1, 0, 0, NULL, 0, 7, NULL, NULL, NULL) != 0x80070057 ||
-        create(NULL, 5, 0, 0, (const unsigned[]){0xb000}, 1, 7, &device, &level, &context) != 0x887a0004 ||
-        device || context || level ||
+        !test_d3d_level(create, 0xb000) || !test_d3d_level(create, 0xa000) ||
         !test_d3d_device(create, 5) || !test_d3d_device(create, 1) ||
         create(NULL, 1, 0, 0, NULL, 0, 0, NULL, &level, NULL) != 0x80070057)
         return 0;

@@ -49,7 +49,7 @@ static int test_d3d_adapter(D3Create create, unsigned driver, D2Object *d, D2Obj
         unsigned flags, pad;
     } one, base;
     _Static_assert(sizeof(struct Desc) == 312, "DXGI_ADAPTER_DESC1");
-    D2Object *dx, *a, *f, *s, *tmp, *second;
+    D2Object *dx, *a, *f, *s, *tmp, *second, *identity;
     if (D2_QUERY(d, dxgi, &dx) || !dx || D2_QUERY(dx, unknown, &tmp) || tmp != d) return 0;
     D2_DROP(tmp);
     if (!test_dxgi_device3(d,dx) || D2_QUERY(dx, device, &tmp) || tmp != d) return 0;
@@ -87,10 +87,12 @@ static int test_d3d_adapter(D3Create create, unsigned driver, D2Object *d, D2Obj
     D2_DROP(f);
     // Retain only the DXGI interface to a second device. Its adapter and
     // canonical IUnknown must survive release of the original D3D reference.
+    // That identity need not be the ID3D11Device pointer itself.
     if (create(a,0,0,0,NULL,0,7,(void **)&second,NULL,NULL) ||
-        D2_QUERY(second,dxgi,&dx)) return 0;
+        D2_QUERY(second,unknown,&identity) || D2_QUERY(second,dxgi,&dx)) return 0;
     D2_DROP(second);
-    if (D2_QUERY(dx,unknown,&tmp) || tmp != second) return 0;
+    D2_DROP(identity);
+    if (D2_QUERY(dx,unknown,&tmp) || tmp != identity) return 0;
     D2_DROP(tmp);
     if (D2_FN(dx,7,unsigned,D2Object **)(dx,&tmp) || tmp != a) return 0;
     D2_DROP(tmp);
@@ -328,6 +330,21 @@ static int test_d3d_format(D3Create create, unsigned driver, unsigned format) {
     if (D2_DROP(c)) return 0;
     if (format != 87) return 1;
     return WriteFile(GetStdHandle((unsigned)-11),driver == 1 ? "D3D_GPU_OK\n" : "D3D_CPU_OK\n",11,&written,NULL);
+}
+
+// A level that nothing in the system can provide gives no objects. Whether
+// there is a device for it depends on the image, see docs/wxe/directx.md.
+static int test_d3d_level(D3Create create, unsigned wanted) {
+    D2Object *d = (void *)1, *c = (void *)1, *owner;
+    unsigned level = 1, hr = create(NULL,5,0,0x20,&wanted,1,7,(void **)&d,&level,(void **)&c);
+    if (hr) return hr == 0x887a0004 && !d && !c && !level;
+    if (!d || !c || level != wanted || D2_FN(d,37,unsigned)(d) != wanted) return 0;
+    D2_FN(c,3,void,D2Object **)(c,&owner);
+    if (owner != d) return 0;
+    D2_DROP(owner);
+    D2_DROP(c);
+    D2_DROP(d);
+    return 1;
 }
 
 static int test_d3d_device(D3Create create, unsigned driver) {

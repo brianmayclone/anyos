@@ -100,6 +100,7 @@ static int test_effects(D2Object *ctx) {
 static D2Object *held_context;
 static unsigned author_refs;
 static float intensity;
+static unsigned author_level; // feature level of the device in use
 static unsigned test_impl_drop(D2Object *self) {
     (void)self;
     if (!--author_refs && held_context) {
@@ -115,7 +116,7 @@ static unsigned test_impl_init(D2Object *self, D2Object *context, D2Object *grap
     D2_FN(context,3,void,float *,float *)(context,&x,&y);
     if (x != 96 || y != 96 ||
         D2_FN(context,5,unsigned,unsigned *,unsigned,unsigned *)(context,levels,2,&maximum) ||
-        maximum != 0x9100 || D2_FN(graph,3,unsigned)(graph) != 1 ||
+        maximum != author_level || D2_FN(graph,3,unsigned)(graph) != 1 ||
         !D2_FN(graph,11,unsigned,unsigned)(graph,1) || D2_FN(graph,11,unsigned,unsigned)(graph,0))
         return 0x80004005;
     static const unsigned node_iid[] = {0xb2efe1e7,0x4102729f,0x5f509f94,0x66f61ba2};
