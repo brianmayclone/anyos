@@ -24,16 +24,40 @@ typedef struct {
 } StartPacket;
 _Static_assert(offsetof(StartPacket, args) == 16 && sizeof(ServiceArgs) == 8192, "WXE service packet");
 
-static u32 launch_service(const u16 *name, const Config *cfg, u32 count, const u16 **args) {
+static u32 start_service(const u16 *name, u32 count, const u16 **args, u32 depth);
+// Start what a service needs and wait until it runs. RPC and the launching of
+// COM servers are part of the runtime and always there.
+static u32 start_needed(const u16 *list, u32 depth) {
+    for (; list && *list; list += length(list, MAX_NAME + 1) + 1) {
+        if (equal(list, L"RpcSs") || equal(list, L"DcomLaunch") || equal(list, L"RpcEptMapper")) continue;
+        if (depth == 8) return 1059; // ERROR_CIRCULAR_DEPENDENCY
+        u32 live[9];
+        if (WxeService(SC_QUERY, (Handle)list, (Handle)live, 0) || live[1] == 1) {
+            u32 err = start_service(list, 0, NULL, depth + 1);
+            if (err == NO_SERVICE) return 1075; // ERROR_SERVICE_DEPENDENCY_DELETED
+            if (err == 1059) return err;
+            if (err && err != 1056) return 1068; // ERROR_SERVICE_DEPENDENCY_FAIL
+        }
+        for (u32 waited = 0;; waited += 20) {
+            if (WxeService(SC_QUERY, (Handle)list, (Handle)live, 0) || live[1] == 1 || waited == 30000) return 1068;
+            if (live[1] == 4) break;
+            Sleep(20);
+        }
+    }
+    return 0;
+}
+
+static u32 launch_service(const u16 *name, const Config *cfg, u32 count, const u16 **args, u32 depth) {
     if (cfg->start == 4)
         return 1058;
-    if (cfg->type != 16 || (cfg->start != 2 && cfg->start != 3) ||
-        (cfg->dependencies && *cfg->dependencies))
+    if (cfg->type != 16 || (cfg->start != 2 && cfg->start != 3))
         return UNSUPPORTED;
     if (cfg->account && *cfg->account && !equal(cfg->account, L"LocalSystem"))
         return 1057;
     if (!cfg->binary || !*cfg->binary)
         return BAD_DATA;
+    u32 needed = start_needed(cfg->dependencies, depth);
+    if (needed) return needed;
     Handle heap = GetProcessHeap();
     StartPacket *packet = HeapAlloc(heap, 8, sizeof(StartPacket) + MAX_CONFIG);
     if (!packet)
@@ -74,15 +98,10 @@ static u32 launch_service(const u16 *name, const Config *cfg, u32 count, const u
     return err;
 }
 
-int WIN(StartServiceW, 12) StartServiceW(Handle h, u32 count, const u16 **args) {
-    u16 name[MAX_NAME + 1];
-    if (!lookup(h, SERVICE, 0x10, name))
-        return 0;
-    if (count > ARGUMENTS || (count && !args))
-        return fail(INVALID);
+static u32 start_service(const u16 *name, u32 count, const u16 **args, u32 depth) {
     Handle key;
     if (!service_key(name, &key))
-        return 0;
+        return GetLastError();
     Handle heap = GetProcessHeap();
     Config *cfg = HeapAlloc(heap, 8, MAX_CONFIG);
     u32 need;
@@ -90,9 +109,18 @@ int WIN(StartServiceW, 12) StartServiceW(Handle h, u32 count, const u16 **args) 
     u32 err = !cfg ? 8 : !ok ? GetLastError() : 0;
     RegCloseKey(key);
     if (!err)
-        err = launch_service(name, cfg, count, args);
+        err = launch_service(name, cfg, count, args, depth);
     if (cfg)
         HeapFree(heap, 0, cfg);
+    return err;
+}
+int WIN(StartServiceW, 12) StartServiceW(Handle h, u32 count, const u16 **args) {
+    u16 name[MAX_NAME + 1];
+    if (!lookup(h, SERVICE, 0x10, name))
+        return 0;
+    if (count > ARGUMENTS || (count && !args))
+        return fail(INVALID);
+    u32 err = start_service(name, count, args, 0);
     return err ? fail(err) : 1;
 }
 

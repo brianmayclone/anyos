@@ -470,6 +470,20 @@ static long dword(Handle key, const u16 *name, u32 value) {
     return RegSetValueExW(key, name, 0, 4, &value, sizeof value);
 }
 
+// The names in a list of dependencies, with both terminators, or 0. Groups,
+// marked with a plus sign, have no order here.
+static u32 dependency_units(const u16 *list) {
+    u32 n = 0;
+    while (list[n]) {
+        ServicePath path;
+        if (list[n] == '+') return (u32)fail(UNSUPPORTED);
+        if (!service_path(list + n, path)) return 0;
+        n += length(list + n, MAX_NAME + 1) + 1;
+        if (n > MAX_CONFIG / 4) return (u32)fail(INVALID);
+    }
+    return n + 1;
+}
+
 // Install executable WXE services in the existing machine hive. The
 // native anyOS service manager and its accounts are never modified.
 Handle WIN(CreateServiceW, 52)
@@ -482,8 +496,10 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
         return 0;
     if (!binary || !*binary || start < 2 || start > 4 || error > 3)
         return fail(INVALID);
-    if (type != 16 || tag || (dependencies && *dependencies) || password)
+    if (type != 16 || tag || password)
         return fail(UNSUPPORTED);
+    u32 needs = dependencies && *dependencies ? dependency_units(dependencies) : 0;
+    if (dependencies && *dependencies && !needs) return 0;
     if (account && *account && !equal(account, L"LocalSystem"))
         return fail(1057); // ERROR_INVALID_SERVICE_ACCOUNT
     if (!display || !*display)
@@ -491,7 +507,7 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
     if (!group || !*group)
         group = NULL;
     u32 title = length(display, 257), load_group = group ? length(group, 257) : 0;
-    u32 chars = length(binary, MAX_CONFIG / 2) + title + load_group + (group ? 3 : 2);
+    u32 chars = length(binary, MAX_CONFIG / 2) + title + load_group + (group ? 3 : 2) + needs;
     if (title > 256 || load_group > 256 || 64 + 2 * chars + sizeof(L"LocalSystem") > MAX_CONFIG)
         return fail(INVALID);
 
@@ -517,6 +533,8 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
         err = text_value(key, L"ObjectName", 1, L"LocalSystem");
     if (!err && group)
         err = text_value(key, L"Group", 1, group);
+    if (!err && needs)
+        err = RegSetValueExW(key, L"DependOnService", 0, 7, dependencies, 2 * needs);
     if (!err)
         err = dword(key, L"Start", start);
     if (!err)
@@ -531,6 +549,38 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
         return fail(err);
     }
     return h;
+}
+
+long __stdcall RegDeleteValueW(Handle, const u16 *);
+// Only what is given changes. A running service sees it at its next start.
+int WIN(ChangeServiceConfigW, 44)
+ChangeServiceConfigW(Handle h, u32 type, u32 start, u32 error, const u16 *binary, const u16 *group, u32 *tag,
+                     const u16 *dependencies, const u16 *account, const u16 *password, const u16 *display) {
+    const u32 KEEP = UINT32_MAX;
+    u16 name[MAX_NAME + 1];
+    if (!lookup(h, SERVICE, 2, name)) return 0;
+    if ((start != KEEP && (start < 2 || start > 4)) || (error != KEEP && error > 3) || (binary && !*binary))
+        return fail(INVALID);
+    if ((type != KEEP && type != 16) || tag || (password && *password)) return fail(UNSUPPORTED);
+    if (account && !equal(account, L"LocalSystem")) return fail(1057);
+    if ((binary && length(binary, MAX_CONFIG / 4) == MAX_CONFIG / 4) || (group && length(group, 257) > 256) ||
+        (display && length(display, 257) > 256))
+        return fail(INVALID);
+    u32 needs = dependencies && *dependencies ? dependency_units(dependencies) : 0;
+    if (dependencies && *dependencies && !needs) return 0;
+    Handle key;
+    if (!open_key(name, 2, &key)) return 0;
+    long err = 0;
+    if (start != KEEP) err = dword(key, L"Start", start);
+    if (!err && error != KEEP) err = dword(key, L"ErrorControl", error);
+    if (!err && binary) err = text_value(key, L"ImagePath", 2, binary);
+    if (!err && display) err = text_value(key, L"DisplayName", 1, *display ? display : name);
+    if (!err && group && *group) err = text_value(key, L"Group", 1, group);
+    if (!err && group && !*group && (err = RegDeleteValueW(key, L"Group")) == 2) err = 0;
+    if (!err && needs) err = RegSetValueExW(key, L"DependOnService", 0, 7, dependencies, 2 * needs);
+    if (!err && dependencies && !needs && (err = RegDeleteValueW(key, L"DependOnService")) == 2) err = 0;
+    RegCloseKey(key);
+    return err ? fail((u32)err) : 1;
 }
 
 int WIN(DeleteService, 4) DeleteService(Handle h) {

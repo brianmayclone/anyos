@@ -655,11 +655,20 @@ static long open_nt(Handle h, const Unit *name, unsigned access, int create, Han
                              : NtOpenKeyEx(out, access, &a, 0);
     return key_error(status);
 }
+// RegOverridePredefKey puts another key in the place of a hive for this
+// process, so that a program can watch what a component registers.
+static Handle overrides[16];
+static Handle redirected(Handle h) {
+    unsigned root = root_id(h);
+    Handle other = root ? __atomic_load_n(&overrides[root & 15], __ATOMIC_ACQUIRE) : 0;
+    return other ? other : h;
+}
 // A name below HKCR stands for the classes of the user, then for those of the
 // machine, whatever the access. Creating a key opens the one that is there.
 // Return a handle in the actual backing hive to preserve relative opens,
 // account isolation and WOW64 view. New keys stay in the hive of HKCR.
 static int open_key(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
+    h = redirected(h);
     if (root_id(h) != 0x80000000u || !name || !*name)
         return open_nt(h, name, access, create, out, disp);
     Unit path[MAX_PATH_UNITS] = L"Software\\Classes\\";
@@ -690,6 +699,18 @@ long API(RegOpenKeyExW, 20)
 }
 long API(RegOpenKeyW, 12) RegOpenKeyW(Handle key, const Unit *name, Handle *out) {
     return open_key(key, name, 0x20019, 0, out, NULL);
+}
+long API(RegOverridePredefKey, 8) RegOverridePredefKey(Handle hive, Handle key) {
+    unsigned root = root_id(hive);
+    if (!root) return INVALID_HANDLE;
+    Handle own = 0;
+    if (key) { // The caller may close its handle.
+        Key source;
+        int err = root_id(key) ? INVALID_HANDLE : lookup(key, &source);
+        if (err || (err = publish(&source, &own))) return err;
+    }
+    own = __atomic_exchange_n(&overrides[root & 15], own, __ATOMIC_ACQ_REL);
+    return own ? RegCloseKey(own) : 0;
 }
 long API(RegCreateKeyExW, 36)
     RegCreateKeyExW(Handle key, const Unit *name, unsigned reserved, Unit *cls, unsigned options,
@@ -1372,6 +1393,7 @@ static long delete_subkey(Handle h, const Unit *name, unsigned view, int tree) {
     if ((!tree && !name) || (name && !*name))
         return INVALID;
     Key parent;
+    h = redirected(h);
     int err = lookup(h, &parent);
     if (err)
         return err;
