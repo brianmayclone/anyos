@@ -13,6 +13,8 @@ pub struct PlainButton {
     pub(crate) text_base: TextControlBase,
     pressed: bool,
     pub(crate) icon_pixels: Vec<u32>,
+    /// Which symbol of the system the pixels show, to draw it again in another size
+    pub(crate) symbol: Option<super::icon_button::Symbol>,
     pub(crate) icon_w: u32,
     pub(crate) icon_h: u32,
 }
@@ -23,6 +25,7 @@ impl PlainButton {
             text_base,
             pressed: false,
             icon_pixels: Vec::new(),
+            symbol: None,
             icon_w: 0,
             icon_h: 0,
         }
@@ -33,6 +36,7 @@ impl PlainButton {
         if data.len() < expected {
             return;
         }
+        self.symbol = None;
         self.icon_pixels.clear();
         self.icon_pixels.extend_from_slice(&data[..expected]);
         self.icon_w = w;
@@ -44,6 +48,11 @@ impl PlainButton {
 impl Control for PlainButton {
     fn recolor(&mut self, change: &crate::theme::PaletteChange) {
         change.symbol(&mut self.icon_pixels);
+        if let Some(symbol) = &mut self.symbol {
+            if let Some(shown) = self.icon_pixels.iter().find(|p| **p >> 24 != 0) {
+                symbol.color = symbol.color & 0xFF00_0000 | shown & 0x00FF_FFFF;
+            }
+        }
     }
 
     fn base(&self) -> &ControlBase {

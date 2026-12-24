@@ -238,6 +238,9 @@ pub fn run_once() -> u32 {
                 fire_event_callback(&st.controls, win_id, control::EVENT_RESIZE, &mut pending_cbs);
             }
         }
+        for control in &mut st.controls {
+            crate::controls::icon_button::redraw_symbol(control);
+        }
         st.needs_layout = true;
     }
 
@@ -2091,6 +2094,7 @@ pub fn run_once() -> u32 {
     // ── Phase 3.5: Layout (skipped when no layout-affecting changes) ──
     if st.needs_layout {
         for wi in 0..st.windows.len() {
+            crate::window_fit::before_layout(st, wi);
             let win_id = st.windows[wi];
             crate::layout::perform_layout(&mut st.controls, win_id);
         }

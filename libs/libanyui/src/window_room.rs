@@ -22,6 +22,15 @@ pub fn view(wanted: Size, room: Size) -> Size {
     )
 }
 
+/// A page below that is shorter than this is no help any more.
+const PAGE: u32 = 96;
+
+/// The size `wanted` for a window whose middle scrolls by itself. The rows
+/// above and below it, `fixed` in total, then always stay in sight.
+pub fn elastic(wanted: Size, fixed: u32) -> Size {
+    (wanted.0, wanted.1.min(fixed + PAGE))
+}
+
 /// The size of the content in a window of the size `view` that is smaller
 /// than `wanted` in at least one direction.
 pub fn page(view: Size, wanted: Size) -> Size {

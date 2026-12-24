@@ -2294,6 +2294,23 @@ pub extern "C" fn anyui_iconbutton_set_pixels(id: ControlId, data: *const u32, w
     }
 }
 
+/// A symbol of the system by name, `size` in logical pixels. The button draws
+/// it again when the scale of the display changes.
+#[no_mangle]
+pub extern "C" fn anyui_iconbutton_set_symbol(
+    id: ControlId, name: *const u8, len: u32, filled: u32, color: u32, size: u32,
+) {
+    if name.is_null() || len > 128 || size > 512 {
+        return;
+    }
+    let name = unsafe { core::slice::from_raw_parts(name, len as usize) };
+    let Ok(name) = core::str::from_utf8(name) else { return };
+    let symbol = controls::icon_button::Symbol { name: name.into(), filled: filled != 0, color, size };
+    if let Some(control) = state().controls.iter_mut().find(|c| c.id() == id) {
+        controls::icon_button::set_symbol(control, symbol);
+    }
+}
+
 /// Enable or disable flat toolbar-style rendering for an IconButton.
 #[no_mangle]
 pub extern "C" fn anyui_iconbutton_set_flat(id: ControlId, flat: u32) {

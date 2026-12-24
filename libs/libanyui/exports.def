@@ -283,6 +283,7 @@ anyui_marshal_set_text
     anyui_datagrid_set_disclosure
     anyui_segmented_set_icon
     anyui_iconbutton_set_centered
+    anyui_iconbutton_set_symbol
     anyui_datagrid_take_toggled
     anyui_datagrid_set_row_selected
     anyui_datagrid_get_click_col

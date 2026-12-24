@@ -91,13 +91,65 @@ pub(crate) fn arrange(st: &mut AnyuiState, wi: usize, view: Size, wanted: Size) 
         insert(st, wi, win);
     }
     let Some(frame) = st.comp_windows[wi].frame else { return };
-    let page = if short { room::page(view, wanted) } else { view };
-    for (id, (w, h)) in [(frame.scroll, view), (frame.page, page)] {
-        if let Some(i) = control::find_idx(&st.controls, id) {
-            st.controls[i].set_size(w, h);
+    if let Some(i) = control::find_idx(&st.controls, frame.scroll) {
+        st.controls[i].set_size(view.0, view.1);
+    }
+    settle(st, wi, wanted);
+    st.needs_layout = true;
+}
+
+/// Size the page. The controls of a window come after the window itself, so
+/// this runs again before every layout.
+fn settle(st: &mut AnyuiState, wi: usize, wanted: Size) {
+    let Some(frame) = st.comp_windows[wi].frame else { return };
+    let Some(scroll) = control::find_idx(&st.controls, frame.scroll) else { return };
+    let view = st.controls[scroll].size();
+    let middle = middle(st, frame.page);
+    let least = middle.map_or(wanted, |(_, fixed)| room::elastic(wanted, fixed));
+    let short = view.0 < least.0 || view.1 < least.1;
+    let page = if short { room::page(view, least) } else { view };
+    if let Some(i) = control::find_idx(&st.controls, frame.page) {
+        if st.controls[i].size() != page {
+            st.controls[i].set_size(page.0, page.1);
         }
     }
-    st.needs_layout = true;
+    let Some((id, _)) = middle else { return };
+    let Some(i) = control::find_idx(&st.controls, id) else { return };
+    if let Some(inner) = control::cast_mut::<crate::controls::scroll_view::ScrollView>(
+        &mut st.controls[i], ControlKind::ScrollView,
+    ) {
+        // It takes over from the bar of the window.
+        inner.always_show_bars = view.1 < wanted.1;
+    }
+}
+
+pub(crate) fn before_layout(st: &mut AnyuiState, wi: usize) {
+    if st.comp_windows[wi].frame.is_some() {
+        let least = least(st, wi);
+        settle(st, wi, least);
+    }
+}
+
+/// The scroll view that fills the window between docked rows, and the height
+/// of these rows.
+fn middle(st: &AnyuiState, page: ControlId) -> Option<(ControlId, u32)> {
+    let mut found = None;
+    let mut fixed = 0;
+    for &id in &st.controls[control::find_idx(&st.controls, page)?].base().children {
+        let Some(i) = control::find_idx(&st.controls, id) else { continue };
+        let base = st.controls[i].base();
+        if !base.visible || st.controls[i].kind() == ControlKind::Tooltip {
+            continue;
+        }
+        match base.dock {
+            DockStyle::Top | DockStyle::Bottom => {
+                fixed += base.h + (base.margin.top + base.margin.bottom).max(0) as u32;
+            }
+            DockStyle::Fill if st.controls[i].kind() == ControlKind::ScrollView => found = Some(id),
+            _ => return None,
+        }
+    }
+    found.map(|id| (id, fixed))
 }
 
 fn insert(st: &mut AnyuiState, wi: usize, win: ControlId) {

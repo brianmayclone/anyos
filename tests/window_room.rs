@@ -28,3 +28,18 @@ fn both_directions_and_tiny_screens() {
     // The content fills a window that is larger in the other direction.
     assert_eq!(page((800, 200), (400, 300)), (788, 300));
 }
+
+#[test]
+fn a_page_in_the_middle_scrolls_instead_of_the_window() {
+    // The print dialog at 200 % on 1024 x 768
+    let wanted = (460, 392);
+    let small = view(wanted, (512, 256));
+    assert_eq!(small, (472, 256));
+    let least = elastic(wanted, 56);
+    assert_eq!(page(small, least), small);
+    // Too little is left for the page: the window scrolls after all.
+    let tiny = view(wanted, (512, 120));
+    assert_eq!(page(tiny, elastic(wanted, 56)), (460, 152));
+    // Never larger than the program asked for
+    assert_eq!(elastic((300, 100), 80), (300, 100));
+}

@@ -233,6 +233,9 @@ menu bar and the Dock. This matters on small screens and at a high scale.
 - A window with a fixed size, or a dialog without a frame but with
   `WIN_FLAG_SHADOW`, gets smaller and its contents scroll. Controls keep their
   positions, and `get_size()` still returns the requested size.
+  If its middle is a `ScrollView` with `DOCK_FILL` and everything else is docked at
+  the top or bottom, as with `form::page` and `form::footer`, only that view
+  scrolls and the buttons stay in sight.
 - A resizable window shrinks and lays out its docked controls again. It scrolls
   only below its `set_min_size()`, or below the requested size if its controls
   have fixed positions and the program does not handle `EVENT_RESIZE`.
@@ -746,6 +749,9 @@ btn.set_size(34, 34);
 btn.set_system_icon("device-floppy", IconType::Outline, 0xFFCCCCCC, 24);
 btn.set_tooltip("Save");
 ```
+
+The size is in logical pixels. The button draws the symbol again when the scale of the display changes. Pictures set with
+`set_pixels` keep their pixels.
 
 ### Badge
 

@@ -1,6 +1,47 @@
 use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextControlBase};
 use alloc::vec::Vec;
 
+/// A symbol from ico.pak, its size in logical pixels
+#[derive(Clone)]
+pub(crate) struct Symbol {
+    pub name: alloc::string::String,
+    pub filled: bool,
+    pub color: u32,
+    pub size: u32,
+}
+
+/// Show the symbol, sharp at the current scale of the display.
+pub(crate) fn set_symbol(control: &mut alloc::boxed::Box<dyn Control>, symbol: Symbol) {
+    let size = crate::theme::scale(symbol.size);
+    let mut pixels = alloc::vec![0; (size * size) as usize];
+    if size == 0 || libimage_client::iconpack_render_cached(
+        &symbol.name, symbol.filled, size, symbol.color, &mut pixels,
+    ).is_err() {
+        return;
+    }
+    if let Some(b) = crate::control::cast_mut::<IconButton>(control, ControlKind::IconButton) {
+        b.set_icon_pixels(&pixels, size, size);
+        b.symbol = Some(symbol);
+    } else if let Some(b) = crate::control::cast_mut::<super::plain_button::PlainButton>(control, ControlKind::PlainButton) {
+        b.set_icon_pixels(&pixels, size, size);
+        b.symbol = Some(symbol);
+    }
+}
+
+/// After a change of the scale
+pub(crate) fn redraw_symbol(control: &mut alloc::boxed::Box<dyn Control>) {
+    let symbol = match control.kind() {
+        ControlKind::IconButton => crate::control::cast_mut::<IconButton>(control, ControlKind::IconButton)
+            .and_then(|b| b.symbol.take()),
+        ControlKind::PlainButton => crate::control::cast_mut::<super::plain_button::PlainButton>(control, ControlKind::PlainButton)
+            .and_then(|b| b.symbol.take()),
+        _ => None,
+    };
+    if let Some(symbol) = symbol {
+        set_symbol(control, symbol);
+    }
+}
+
 pub struct IconButton {
     pub(crate) text_base: TextControlBase,
     motion: crate::motion::Interaction,
@@ -10,6 +51,8 @@ pub struct IconButton {
     pub(crate) centered: bool,
     /// Pre-rendered ARGB icon pixels (from SVG rasterizer).
     pub(crate) icon_pixels: Vec<u32>,
+    /// Which symbol of the system the pixels show, to draw it again in another size
+    pub(crate) symbol: Option<Symbol>,
     pub(crate) icon_w: u32,
     pub(crate) icon_h: u32,
 }
@@ -23,6 +66,7 @@ impl IconButton {
             flat: false,
             centered: false,
             icon_pixels: Vec::new(),
+            symbol: None,
             icon_w: 0,
             icon_h: 0,
         }
@@ -42,6 +86,7 @@ impl IconButton {
         if data.len() < expected {
             return;
         }
+        self.symbol = None;
         self.icon_pixels.clear();
         self.icon_pixels.extend_from_slice(&data[..expected]);
         self.icon_w = w;
@@ -79,6 +124,11 @@ impl IconButton {
 impl Control for IconButton {
     fn recolor(&mut self, change: &crate::theme::PaletteChange) {
         change.symbol(&mut self.icon_pixels);
+        if let Some(symbol) = &mut self.symbol {
+            if let Some(shown) = self.icon_pixels.iter().find(|p| **p >> 24 != 0) {
+                symbol.color = symbol.color & 0xFF00_0000 | shown & 0x00FF_FFFF;
+            }
+        }
     }
 
     fn base(&self) -> &ControlBase {
