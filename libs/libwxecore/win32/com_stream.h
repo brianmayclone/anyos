@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Process-local stream transfers for PE32. A stream contains an opaque key,
+// Process-local stream transfers. A stream contains an opaque key,
 // never a guest address. The table owns one reference until consumption or
 // explicit release. Do not call a COM method under the table lock.
 uint32_t API CoCreateGuid(void *);
@@ -8,13 +8,28 @@ struct MarshalEntry {
     Guid key;
     Object *value;
     unsigned apartment, owner, strong, readers;
-    int revoked;
+    int revoked, agile;
     Guid iid;
 };
 static struct MarshalEntry marshal_entries[256];
 
 static void marshal_drop(struct MarshalEntry *entry);
+#ifdef _M_IX86
 #include "sta_proxy.h"
+#else
+// PE32+ has no proxies between the apartments of one process yet.
+static uint32_t sta_unmarshal(const Guid *key, const Guid *iid, void **out) {
+    (void)iid;
+    *out = NULL;
+    unsigned found = 0;
+    enter();
+    for (unsigned i = 0; i < 256; ++i)
+        if (marshal_entries[i].value && !marshal_entries[i].revoked && equal_id(&marshal_entries[i].key, key)) found = 1;
+    leave();
+    return found ? WRONG_THREAD : 0x800401fdu; // CO_E_OBJNOTCONNECTED
+}
+static void sta_disconnect(unsigned apartment) { (void)apartment; }
+#endif
 
 static void marshal_leave(unsigned apartment) {
     Object *pending[256];
@@ -48,8 +63,9 @@ static Object *marshal_take(const Guid *key, int revoke, struct MarshalEntry **l
         if (!entry->value || entry->revoked || !equal_id(&entry->key, key))
             continue;
         // Direct interface calls are only valid inside the originating
-        // apartment. All MTA threads share apartment zero.
-        if (entry->owner != owner || entry->apartment != apartment)
+        // apartment. All MTA threads share apartment zero. Agile objects
+        // may be called from everywhere.
+        if (entry->owner != owner || (entry->apartment != apartment && !entry->agile))
             break;
         obj = entry->value;
         ++entry->readers;
@@ -98,6 +114,10 @@ static uint32_t marshal_write(ClassStream *stream, const Guid *iid, Object *obj,
     hr = obj->vt->query(obj, iid, &value);
     if (hr || !value)
         return hr ? hr : 0x80004002u;
+    static const Guid agile_iid = {{0x94, 0x2b, 0xea, 0x94, 0xcc, 0xe9, 0xe0, 0x49, 0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
+    void *marker = NULL;
+    int agile = !obj->vt->query(obj, &agile_iid, &marker) && marker;
+    if (agile) ((Object *)marker)->vt->release(marker);
     // QueryInterface can re-enter COM and tear down the calling apartment.
     unsigned current, principal_id;
     hr = caller(&current, &principal_id);
@@ -111,7 +131,7 @@ static uint32_t marshal_write(ClassStream *stream, const Guid *iid, Object *obj,
     while (i < 256 && marshal_entries[i].value)
         ++i;
     if (i < 256)
-        marshal_entries[i] = (struct MarshalEntry){*key, value, apartment, owner, flags, 0, 0, *iid};
+        marshal_entries[i] = (struct MarshalEntry){*key, value, apartment, owner, flags, 0, 0, agile, *iid};
     leave();
     if (i == 256) {
         Object *held = value;

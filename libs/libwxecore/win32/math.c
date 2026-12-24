@@ -490,3 +490,24 @@ CRT short _ldclass(double x) {
     return bits > INF ? 2 : bits == INF ? 1 : !bits ? 0 : bits >> 52 ? -1 : -2;
 }
 CRT int _ldsign(double x) { return (Real){.x = x}.bits >> 63 ? 0x8000 : 0; }
+
+// Stirling's series above 10, reached with the recurrence. The reflection
+// formula covers what is below 1/2.
+CRT double lgamma(double x) {
+    static const double pi = 3.14159265358979323846, half_log_tau = 0.91893853320467274178;
+    if (_isnan(x)) return x;
+    if (!_finite(x)) return __builtin_inf();
+    if (x <= 0 && floor(x) == x) return range(__builtin_inf());
+    if (x < 0.5) return log(pi / fabs(sin(pi * (x - floor(x))))) - lgamma(1 - x);
+    if (x > 2.5e305) return range(__builtin_inf());
+    double product = 1;
+    for (; x < 10; x += 1) product *= x;
+    double r = 1 / x, s = r * r;
+    double tail = r * (1. / 12 - s * (1. / 360 - s * (1. / 1260 - s * (1. / 1680 - s * (1. / 1188 -
+                  s * (691. / 360360 - s / 156))))));
+    return (x - 0.5) * log(x) - x + half_log_tau + tail - (product == 1 ? 0 : log(product));
+}
+CRT float lgammaf(float x) { return (float)lgamma(x); }
+#ifndef _M_IX86
+CRT double lgammal(double x) { return lgamma(x); } // long double is double
+#endif

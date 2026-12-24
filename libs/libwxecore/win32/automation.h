@@ -19,8 +19,7 @@ typedef struct {
         int16_t boolean;
         int32_t number;
         void *object;
-        // The size of the union includes the two pointers of VT_RECORD
-        // even though record destruction is not implemented.
+        // VT_RECORD: the data and its IRecordInfo, see record_info.h
         struct { void *record, *info; } record;
     };
 } Variant;

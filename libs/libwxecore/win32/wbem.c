@@ -97,18 +97,6 @@ static u32 security_set(void *f, void *proxy, u32 authn, u32 authz, u16 *name, u
 }
 static const void *const security_table[] = {security_query, security_add, security_release, unsupported, security_set,
                                              unsupported};
-__declspec(dllexport) u32 CoSetProxyBlanket(void *proxy, u32 authn, u32 authz, u16 *name, u32 level, u32 imp,
-                                            void *auth, u32 caps) {
-    if (!proxy) return 0x80070057u;
-    void *face;
-    u32 hr = ((u32(*)(void *, const Guid *, void **))(*(void ***)proxy)[0])(proxy, &client_security, &face);
-    if (hr) return hr;
-    void **v = *(void ***)face;
-    hr = ((u32(*)(void *, void *, u32, u32, u16 *, u32, u32, void *, u32))v[4])(face, proxy, authn, authz, name, level,
-                                                                              imp, auth, caps);
-    ((u32(*)(void *))v[2])(face);
-    return hr;
-}
 
 // Properties
 

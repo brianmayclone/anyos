@@ -48,6 +48,7 @@ _Static_assert(sizeof(RPC_MESSAGE) == (sizeof(void *) == 8 ? 80 : 44), "RPC mess
 _Static_assert(sizeof(RPC_SERVER_INTERFACE) == (sizeof(void *) == 8 ? 96 : 68), "RPC interface ABI");
 
 enum { WXE_RPC_MAX_BYTES = 256 * 1024 };
+enum { WXE_COM_REFERENCE = 140 }; // an object in a message, see remote.h
 void *wxe_rpc_alloc(uint32_t bytes);
 void wxe_rpc_free(void *ptr);
 // On success the client owns *output and must call wxe_rpc_free on it.

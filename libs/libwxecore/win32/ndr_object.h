@@ -5,12 +5,12 @@
 //
 // An object travels in two passes. The first holds its fixed part, with a
 // referent marker for each embedded pointer, the second the pointees in the
-// same order. Full pointers are treated as unique ones, without aliases.
+// same order. Interface pointers travel as references of the COM runtime. Full pointers are treated as unique ones, without aliases.
 #pragma once
 
 enum {
     T_BYTE = 1, T_CHAR, T_SMALL, T_USMALL, T_WCHAR, T_SHORT, T_USHORT, T_LONG, T_ULONG,
-    T_FLOAT, T_HYPER, T_DOUBLE, T_ENUM16, T_ENUM32, T_ERROR = 0x10,
+    T_FLOAT, T_HYPER, T_DOUBLE, T_ENUM16, T_ENUM32, T_ERROR = 0x10, T_IP = 0x2f, T_CONSTANT_IID = 0x5a,
     T_RP = 0x11, T_UP, T_OP, T_FP,
     T_STRUCT = 0x15, T_BOGUS_STRUCT = 0x1a, T_CARRAY = 0x1b, T_SMFARRAY = 0x1d, T_LGFARRAY = 0x1e,
     T_BOGUS_ARRAY = 0x21, T_CSTRING = 0x22, T_WSTRING = 0x25,
@@ -62,6 +62,7 @@ typedef struct {
     int local;      // the next allocation belongs to the interpreter
     int request;    // and here all of them do
     const UserRoutines *users;
+    int com;        // interface pointers can occur
 } Ndr;
 
 static unsigned word16(const uint8_t *p) { return p[0] | p[1] << 8; }
@@ -94,6 +95,10 @@ static uint8_t *take(Stream *s, unsigned align, unsigned n, int writing) {
 }
 
 static const uint8_t *relative(const uint8_t *p) { return p + (int16_t)word16(p); }
+// Objects of the COM runtime, see remote.h. The results are HRESULTs.
+uint32_t wxe_com_pack(void *object, const void *iid, uint8_t *data);
+uint32_t wxe_com_unpack(const uint8_t *data, void **object);
+static int is_user(unsigned kind) { return kind == T_USER || kind == T_IP; } // with routines of its own
 static int is_pointer(unsigned kind) { return kind >= T_RP && kind <= T_FP; }
 static int is_string(unsigned kind) { return kind == T_CSTRING || kind == T_WSTRING; }
 static const uint8_t *pointee(const uint8_t *t) { return t[1] & P_SIMPLE ? t + 2 : relative(t + 2); }
@@ -120,7 +125,7 @@ static const uint8_t *array_element(const Ndr *c, const uint8_t *t) {
     return e[0] == T_EMBEDDED ? relative(e + 2) : e;
 }
 static unsigned memory_size(const Ndr *c, const uint8_t *t) {
-    if (is_pointer(t[0]))
+    if (is_pointer(t[0]) || t[0] == T_IP)
         return sizeof(void *);
     switch (t[0]) {
     case T_STRUCT: case T_BOGUS_STRUCT: case T_SMFARRAY: return word16(t + 2);
@@ -157,6 +162,12 @@ static int known(const Ndr *c, const uint8_t *t, unsigned depth) {
         return t[1] == T_PAD || (t[1] == T_SIZED && correlation_known(t + 2));
     case T_USER: // inline, or behind the marker of a unique pointer
         return c->users && !(t[1] & 0x70) && (t[1] & 15) < 8 && word16(t + 4);
+    case T_IP:
+        // Its IID is part of the type, or a pointer to it is another
+        // parameter or member, which can also give the address of one.
+        return c->com && (t[1] == T_CONSTANT_IID ||
+                          (t[1] == T_PAD && ((t[2] & 0xf0) == 0x10 || (t[2] & 0xf0) == 0x20) &&
+                           (!t[3] || t[3] == T_DEREF)));
     case T_RANGE:
         return base_memory(t[1] & 15) && base_memory(t[1] & 15) <= 4;
     case T_STRUCT:
@@ -209,7 +220,7 @@ static int known(const Ndr *c, const uint8_t *t, unsigned depth) {
     return 0;
 }
 static int holds_user(const Ndr *c, const uint8_t *t) {
-    if (t[0] == T_USER)
+    if (is_user(t[0]))
         return 1;
     if (is_pointer(t[0]))
         return holds_user(c, pointee(t));
@@ -233,7 +244,7 @@ static int holds_user(const Ndr *c, const uint8_t *t) {
 }
 // A second pass follows for the type.
 static int holds_pointers(const Ndr *c, const uint8_t *t) {
-    if (is_pointer(t[0]) || (t[0] == T_USER && t[1] & 0x80))
+    if (is_pointer(t[0]) || t[0] == T_IP || (t[0] == T_USER && t[1] & 0x80))
         return 1;
     if (t[0] == T_BOGUS_ARRAY)
         return holds_pointers(c, array_element(c, t));
@@ -370,8 +381,44 @@ static UserCall user_call(const uint8_t *t) {
     return (UserCall){.flags = 0x100000, .signature = 0x43525355, .format = t, .type = relative(t + 8)};
 }
 static void user_release(const Ndr *c, const uint8_t *t, void *memory) {
+    if (t[0] == T_IP) {
+        uint8_t *object = load(memory);
+        store(memory, NULL);
+        if (object)
+            (*(uint32_t(__stdcall *const **)(void *))object)[2](object);
+        return;
+    }
     UserCall call = user_call(t);
     c->users[word16(t + 2)].release(&call.flags, memory);
+}
+static const uint8_t *interface_id(const Ndr *c, const uint8_t *t) {
+    if (t[1] == T_CONSTANT_IID)
+        return t + 2;
+    int top = (t[2] & 0xf0) == 0x20;
+    const uint8_t *from = top ? (const uint8_t *)c->stack : c->memory;
+    unsigned offset = word16(t + 4);
+    if (!from || (top && (offset % sizeof(Word) || offset >= c->stack_bytes)))
+        return NULL;
+    from = load(from + offset);
+    return from && t[3] ? load(from) : from;
+}
+// MInterfacePointer: the length twice, then the reference.
+static unsigned write_interface(Ndr *c, const uint8_t *t, uint8_t *memory, Mode mode) {
+    const uint8_t *iid = interface_id(c, t);
+    uint8_t *p = take(c->stream, 4, 8 + WXE_COM_REFERENCE, mode == WRITE);
+    if (!iid)
+        return NULL_REFERENCE;
+    if (!p)
+        return BAD_BOUND;
+    if (mode == WRITE) {
+        put32(p, WXE_COM_REFERENCE);
+        put32(p + 4, WXE_COM_REFERENCE);
+        return wxe_com_pack(load(memory), iid, p + 8);
+    }
+    for (unsigned i = 0; i < 16; ++i) // the reference begins with its IID
+        if (p[8 + i] != iid[i])
+            return BAD_STUB;
+    return 0;
 }
 static unsigned write_user(Ndr *c, const uint8_t *t, uint8_t *memory, Mode mode) {
     const UserRoutines *user = &c->users[word16(t + 2)];
@@ -379,6 +426,8 @@ static unsigned write_user(Ndr *c, const uint8_t *t, uint8_t *memory, Mode mode)
         user_release(c, t, memory);
         return 0;
     }
+    if (t[0] == T_IP)
+        return load(memory) ? write_interface(c, t, memory, mode) : 0;
     if (!take(c->stream, t[1] & 0x80 ? 8 : (t[1] & 15) + 1, 0, mode == WRITE))
         return BAD_BOUND;
     unsigned start = c->stream->pos;
@@ -417,7 +466,7 @@ static unsigned write_fixed(Ndr *c, const uint8_t *t, uint8_t *memory, Mode mode
             put32(mark, 0x72657355); // "User"
         return 0;
     }
-    if (is_pointer(t[0])) {
+    if (is_pointer(t[0]) || t[0] == T_IP) {
         if (mode == RELEASE)
             return 0;
         const uint8_t *p = load(memory);
@@ -480,7 +529,7 @@ static unsigned write_deferred(Ndr *c, const uint8_t *t, uint8_t *memory, Mode m
         return write_pointee(c, t, load(memory), mode);
     if (!holds_pointers(c, t))
         return 0;
-    if (t[0] == T_USER)
+    if (is_user(t[0]))
         return write_user(c, t, memory, mode);
     if (t[0] == T_BOGUS_STRUCT)
         return members(c, t, memory, mode, write_deferred);
@@ -536,7 +585,29 @@ static void discard(Ndr *c, int all) {
     }
 }
 
+static unsigned read_interface(Ndr *c, const uint8_t *t, uint8_t *memory) {
+    int present = load(memory) != NULL;
+    store(memory, NULL);
+    // A method can store an object where the caller passed none. The block
+    // makes sure that this one is released, too.
+    Block *block = wxe_rpc_alloc(sizeof *block);
+    if (!block)
+        return OUT_OF_MEMORY;
+    *block = (Block){c->blocks, memory, 0, t, 0, 0};
+    c->blocks = block;
+    if (!present)
+        return 0;
+    uint8_t *p = take(c->stream, 4, 8 + WXE_COM_REFERENCE, 0);
+    if (!p || word32(p) != WXE_COM_REFERENCE || word32(p + 4) != WXE_COM_REFERENCE)
+        return BAD_STUB;
+    void *object = NULL;
+    unsigned error = wxe_com_unpack(p + 8, &object);
+    store(memory, error ? NULL : object);
+    return error;
+}
 static unsigned read_user(Ndr *c, const uint8_t *t, uint8_t *memory) {
+    if (t[0] == T_IP)
+        return read_interface(c, t, memory);
     if (!take(c->stream, t[1] & 0x80 ? 8 : (t[1] & 15) + 1, 0, 0))
         return BAD_STUB;
     Block *block = wxe_rpc_alloc(sizeof *block);
@@ -566,7 +637,7 @@ static unsigned read_fixed(Ndr *c, const uint8_t *t, uint8_t *memory, Mode mode)
             return read_user(c, t, memory);
         return (p = take(c->stream, 4, 4, 0)) && word32(p) ? 0 : BAD_STUB;
     }
-    if (is_pointer(t[0])) {
+    if (is_pointer(t[0]) || t[0] == T_IP) {
         // Until the second pass the pointer only records the marker.
         if (!(p = take(c->stream, 4, 4, 0)))
             return BAD_STUB;
@@ -606,7 +677,7 @@ static unsigned read_deferred(Ndr *c, const uint8_t *t, uint8_t *memory, Mode mo
     }
     if (!holds_pointers(c, t))
         return 0;
-    if (t[0] == T_USER)
+    if (is_user(t[0]))
         return read_user(c, t, memory);
     return t[0] == T_BOGUS_STRUCT ? members(c, t, memory, mode, read_deferred)
                                   : elements(c, t, memory, word16(t + 2), mode, read_deferred);

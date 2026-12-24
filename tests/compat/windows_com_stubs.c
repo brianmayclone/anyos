@@ -29,7 +29,9 @@ static const H channel_methods[] = {(H)c_query, (H)c_add, (H)c_release, (H)c_get
                                     (H)c_context, (H)c_connected};
 
 void __stdcall start(void) {
-    offsets[3] = P3, offsets[4] = P4, offsets[5] = P5, offsets[6] = P6, offsets[7] = P7;
+    set_offsets();
+    check_dispatch((Object *)&hosting); // the reference for a proxy
+    CHECK(server.refs == 1);
     CHECK(procedures[P4] == 0x33 && procedures[P5] == 0x33 && procedures[P6] == 0x33 && procedures[P7] == 0x33);
     Object *factory, *buffer, *proxy, *other;
     CHECK(NdrDllGetClassObject(unknown, psfactory, (void **)&factory, files, class, factory_space) == 0x80040111u && !factory);

@@ -73,7 +73,7 @@ static unsigned describe(Frame *f, const Stub *stub, const uint8_t *fmt) {
     Ndr *c = &f->ndr;
     *c = (Ndr){.stack = f->args, .stack_bytes = f->words * sizeof(Word), .correlation = head[3] & 1 ? 6 : 4,
                .allocate = stub->allocate, .release = stub->release,
-               .users = f->object ? stub->users : NULL};
+               .users = f->object ? stub->users : NULL, .com = f->object};
     unsigned next = 1;
     const uint8_t *d = head + 2 + head[2];
     for (unsigned i = 0; i < f->count; ++i, d += 6) {
@@ -111,15 +111,15 @@ static unsigned describe(Frame *f, const Stub *stub, const uint8_t *fmt) {
             continue;
         const uint8_t *t = p->type;
         int slot = !(p->flags & SIMPLE_REF) && is_pointer(t[0]);
-        if (slot && t[0] != T_RP)
+        if ((slot && t[0] != T_RP) || (t[0] == T_IP && !(p->flags & SIMPLE_REF)))
             return UNSUPPORTED_TYPE;
         if (slot)
             t = pointee(t);
         // An unsized string output has no known capacity. Pointers inside
         // an object that travels both ways would need their old memory.
         if ((is_string(t[0]) && t[1] != T_SIZED) ||
-            (t[0] != T_USER && (p->flags & IN) && holds_user(c, t)) ||
-            (t[0] != T_USER && holds_pointers(c, t) && ((p->flags & IN) || !c->allocate || !c->release)))
+            (!is_user(t[0]) && (p->flags & IN) && holds_user(c, t)) ||
+            (!is_user(t[0]) && holds_pointers(c, t) && ((p->flags & IN) || !c->allocate || !c->release)))
             return UNSUPPORTED_TYPE;
     }
     return next == f->words ? 0 : BAD_STUB;
@@ -129,7 +129,7 @@ static unsigned describe(Frame *f, const Stub *stub, const uint8_t *fmt) {
 // or an address that the format leaves out.
 static int in_slot(const Param *p) {
     return (p->flags & BY_VALUE) || ((p->flags & BASE) && !(p->flags & SIMPLE_REF)) ||
-           (!(p->flags & (BASE | SIMPLE_REF)) && is_pointer(p->type[0]));
+           (!(p->flags & (BASE | SIMPLE_REF)) && (is_pointer(p->type[0]) || p->type[0] == T_IP));
 }
 
 static unsigned encode(Frame *f, Stream *s, unsigned direction, Mode mode) {
@@ -205,7 +205,7 @@ static unsigned decode(Frame *f, Stream *s, unsigned direction) {
             else if (!error) {
                 // The new value replaces the one that the caller passed in.
                 const uint8_t *t = in_slot(p) ? pointee(p->type) : p->type;
-                if ((p->flags & IN) && t[0] == T_USER)
+                if ((p->flags & IN) && is_user(t[0]))
                     user_release(c, t, to);
                 bytes(to, p->data, p->bytes);
             }

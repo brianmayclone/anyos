@@ -181,6 +181,12 @@ static const Guid free_document60 = {{0x06, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 
                                       0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
 static const Guid schema_cache60 = {{0x07, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
                                      0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
+static const Guid sax_reader60 = {{0x0c, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
+                                   0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
+static const Guid sax_attributes60 = {{0x0e, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
+                                       0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
+static const Guid sax_writer60 = {{0x0f, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
+                                   0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
 static const Guid xsl_template60 = {{0x08, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
                                      0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
 #ifndef _M_IX86
@@ -193,6 +199,7 @@ static uint32_t file_dialog_factory(const Guid *, void **, int);
 static const Guid wic_class = {{0x62,0xf2,0xca,0xca,0x70,0x93,0x15,0x46,0xa1,0x3b,0x9f,0x55,0x39,0xda,0x4c,0x0a}};
 uint32_t wxe_wic_factory(const uint8_t *, void **);
 uint32_t wxe_xsl_factory(const uint8_t *, void **);
+uint32_t wxe_sax_factory(const uint8_t *, const void *, void **);
 uint32_t wxe_xml_schema_factory(const uint8_t *, void **);
 uint32_t wxe_xml_factory(const uint8_t *, void **, int, int);
 static const Guid acc_props = {{0x0b, 0x35, 0xf8, 0xb5, 0x48, 0x05, 0xb1, 0x48,
@@ -582,16 +589,12 @@ uint32_t WIN(CoReleaseServerProcess, 0) CoReleaseServerProcess(void) {
     return left;
 }
 
-#ifdef _M_IX86
 static void marshal_leave(unsigned apartment);
-#endif
 static void rot_leave(uint32_t apt);
 void wxe_com_leave(int mta) {
     uint32_t apt = mta ? 0 : GetCurrentThreadId();
     context_leave(apt);
-#ifdef _M_IX86
     marshal_leave(apt);
-#endif
     rot_leave(apt);
 #ifdef _M_IX86
     class_leave(apt);
@@ -797,6 +800,10 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return wxe_xml_schema_factory(iid->bytes, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &xsl_template60))
         return wxe_xsl_factory(iid->bytes, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG) {
+        uint32_t sax = wxe_sax_factory(id->bytes, iid, out);
+        if (sax != (uint32_t)CLASS_NOT_REG) return sax;
+    }
 #ifndef _M_IX86
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &file_open_class))
         return file_dialog_factory(iid, out, 0);
@@ -952,8 +959,8 @@ uint32_t WIN(WriteClassStm, 8) WriteClassStm(ClassStream *stream, const Guid *id
     return n == sizeof *id ? 0 : 0x8003001du; // STG_E_WRITEFAULT
 }
 
-#ifdef _M_IX86
 #include "win32/com_stream.h"
+#ifdef _M_IX86
 #include "win32/typeinfo.h"
 #endif
 
@@ -1047,7 +1054,10 @@ static const struct {
     {L"Msxml2.DOMDocument.6.0", &dom_document60},
     {L"Msxml2.FreeThreadedDOMDocument.6.0", &free_document60},
     {L"Msxml2.XMLSchemaCache.6.0", &schema_cache60},
-    {L"Msxml2.XSLTemplate.6.0", &xsl_template60}
+    {L"Msxml2.XSLTemplate.6.0", &xsl_template60},
+    {L"Msxml2.SAXXMLReader.6.0", &sax_reader60},
+    {L"Msxml2.SAXAttributes.6.0", &sax_attributes60},
+    {L"Msxml2.MXXMLWriter.6.0", &sax_writer60}
 };
 static const uint32_t class_roots[] = {0x80000001u, 0x80000000u, 0x80000002u};
 

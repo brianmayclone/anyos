@@ -10,6 +10,13 @@ API(u32) CoRegisterPSClsid(const void *, const void *);
 API(u32) CoRegisterClassObject(const void *, void *, u32, u32, u32 *);
 API(u32) CoRevokeClassObject(u32);
 API(u32) CoCreateInstance(const void *, void *, u32, const void *, void **);
+API(u32) CoSetProxyBlanket(void *, u32, u32, u16 *, u32, u32, void *, u32);
+API(u32) CoQueryProxyBlanket(void *, u32 *, u32 *, u16 **, u32 *, u32 *, void **, u32 *);
+API(u32) CoImpersonateClient(void);
+API(int) OpenThreadToken(H, u32, int, H *);
+API(int) DuplicateTokenEx(H, u32, void *, u32, u32, H *);
+API(u32) CoRevertToSelf(void);
+API(u32) CoGetCallContext(const void *, void **);
 API(u32) CoGetClassObject(const void *, u32, void *, const void *, void **);
 API(long) RegCreateKeyExW(H, const u16 *, u32, u16 *, u32, u32, void *, H *, u32 *);
 API(long) RegSetValueExW(H, const u16 *, u32, u32, const void *, u32);
@@ -20,6 +27,7 @@ API(H) CreateEventW(void *, int, int, const u16 *);
 API(int) SetEvent(H);
 API(int) ResetEvent(H);
 API(int) CloseHandle(H);
+API(u32) GetLastError(void);
 API(int) CreateProcessW(const u16 *, u16 *, void *, void *, int, u32, void *, const u16 *, void *, void *);
 API(u32) WaitForSingleObject(H, u32);
 API(u32) MsgWaitForMultipleObjects(u32, const H *, int, u32, u32);
@@ -59,9 +67,27 @@ static void use_proxies(void) {
     void *factory;
     u32 cookie;
     CHECK(!NdrDllGetClassObject(class, psfactory, &factory, files, class, factory_space));
-    CHECK(!CoRegisterClassObject(class, factory, 1, 1, &cookie) && !CoRegisterPSClsid(calc, class));
+    CHECK(!CoRegisterClassObject(class, factory, 1, 1, &cookie) && !CoRegisterPSClsid(calc, class) &&
+          !CoRegisterPSClsid(host, class));
+}
+static const u8 server_security[16] = {0x3e, 1, [8] = 0xc0, [15] = 0x46};
+// What the client allows: 1 to identify it, 2 to act for it, 0 for an error
+static int impersonate(void) {
+    Object *call;
+    H token = 0, copy = 0;
+    if (CoGetCallContext(server_security, (void **)&call) || CALL(call, 6, (void *))) return 0;
+    if (CoImpersonateClient() || CALL(call, 6, (void *)) != 1) return 0;
+    if (!OpenThreadToken((H)-2, 0xf01ff, 1, &token)) return 0; // TOKEN_ALL_ACCESS
+    const int acting = DuplicateTokenEx(token, 0xf01ff, 0, 0, 1, &copy); // to a primary token
+    if (!acting && GetLastError() != 1346) return 0;
+    if (acting) CloseHandle(copy);
+    CloseHandle(token);
+    if ( CoRevertToSelf() || CALL(call, 6, (void *))) return 0;
+    RELEASE(call);
+    return 1 + acting;
 }
 static void serve(int sta, H done) {
+    during_use = impersonate;
     u32 cookie;
     CHECK(!CoInitializeEx(0, sta ? 2 : 0));
     use_proxies();
@@ -92,7 +118,7 @@ void __stdcall start(void) {
     const u16 *line = GetCommandLineW();
     int sta = has(line, " sta"), other = has(line, " other");
     served[15] = (u8)(1 + sta + 2 * other);
-    offsets[3] = P3, offsets[4] = P4, offsets[5] = P5, offsets[6] = P6, offsets[7] = P7;
+    set_offsets();
     H done = CreateEventW(0, 1, 0, L"WxeComRemoteDone");
     CHECK(done);
     if (has(line, "-Embedding")) {
@@ -152,8 +178,34 @@ void __stdcall start(void) {
     CHECK(SysStringLen(text) == 18 && copy.type == 8 && SysStringLen(copy.text) == 6);
     VariantClear(&v), VariantClear(&copy), SysFreeString(text);
     CHECK(!server.calls);
+    server.refs = 1;
 
     CHECK(!QUERY(object, unknown, &identity) && !QUERY(identity, calc, &second) && second == object);
+    // Interface pointers in both directions
+    Object *hosted = 0, *given = 0;
+    CHECK(!QUERY(object, host, &hosted) && !QUERY(object, dispatch_id, &given));
+    check_dispatch(given); // the proxy of Windows itself
+    check_dispatch(hosted); // that of an interface derived from it
+    RELEASE(given);
+    sum = 0;
+    CHECK(!CALL(hosted, 7, (void *, void *, int *), &server, &sum) && sum == 23 && server.calls == 1); // called back
+    CHECK(CALL(hosted, 7, (void *, void *, int *), 0, &sum) == 1);
+    CHECK(!CALL(hosted, 7, (void *, void *, int *), object, &sum) && sum == 23 && server.calls == 1); // its own object
+    CHECK(!CALL(hosted, 8, (void *, const void *, void **), calc, (void **)&given) && given == object);
+    RELEASE(given);
+    CHECK(!CALL(hosted, 8, (void *, const void *, void **), unknown, (void **)&given) && given == identity);
+    RELEASE(given);
+    CHECK(CALL(hosted, 8, (void *, const void *, void **), other_iid, (void **)&given) == 0x80004002u && !given);
+    CHECK(!CALL(hosted, 9, (void *, void **), (void **)&given) && given == object);
+    CHECK(!CALL(hosted, 9, (void *, void **), (void **)&given) && !given);
+    // Security of the proxy
+    u32 level = 0, imp = 0;
+    CHECK(!CoSetProxyBlanket(hosted, ~0u, ~0u, 0, 6, 3, 0, 0x40));
+    CHECK(!CoQueryProxyBlanket(hosted, 0, 0, 0, &level, &imp, 0, 0) && level == 6 && imp == 3);
+    CHECK(CALL(hosted, 7, (void *, void *, int *), 0, &sum) == 2); // now the server may act for this client
+    CHECK(CoSetProxyBlanket(hosted, 10, 0, 0, 9, 3, 0, 0) == 0x80070057u);
+    CHECK(CoSetProxyBlanket(&server, 10, 0, 0, 6, 3, 0, 0) == 0x80004002u && CoImpersonateClient() == 0x80010117u);
+    RELEASE(hosted);
     CHECK(QUERY(object, other_iid, &second) == 0x80004002u && !second);
     RELEASE(object), RELEASE(identity);
     // 32-bit programs reach a 32-bit server with a message loop in two ways,

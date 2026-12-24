@@ -27,7 +27,8 @@ static u32 bus(u32 op, const void *a, const void *b, const void *c) {
 enum {
     BUS_PROBE = 3, BUS_SEND = 4, BUS_RECEIVE = 5, BUS_REPLY = 6, BUS_OPEN = 10, BUS_NEXT = 11, BUS_CLOSE = 12,
     BUS_PENDING = 997, BUS_UNAVAILABLE = 1722, BUS_LIMIT = 256 * 1024,
-    OP_ACTIVATE = 1, OP_QUERY, OP_CREATE, OP_LOCK, OP_RELEASE,
+    OP_ACTIVATE = 1, OP_QUERY, OP_CREATE, OP_LOCK, OP_RELEASE, OP_PASS, OP_CLAIM,
+    TRANSIT_TIME = 300000, // a reference in a message that nobody received
     REMOTE_NAME = 48, REMOTE_WORKERS = 32,
     GONE = 0x80010108u, NO_IID = 0x80004002u, NO_PROXY = 0x80040155u, NO_MEMORY = 0x8007000eu
 };
@@ -38,7 +39,12 @@ typedef struct {
 _Static_assert(sizeof(BusPacket) == 48, "RPC packet");
 typedef struct { u32 object, count; Guid iid, class; uint16_t client[REMOTE_NAME]; } Control;
 typedef struct { u32 status, object, identity; uint16_t server[REMOTE_NAME]; } Reference;
-typedef struct { u32 object, status; } CallHeader; // before the NDR data
+typedef struct { u32 object, status; } CallHeader; // before the NDR data; in a request, the RPC_C_IMP_LEVEL
+// An interface pointer in a message. Its token holds the object until the
+// receiver claims the reference for itself.
+typedef struct { Guid iid, token; u32 magic, object, identity; uint16_t server[REMOTE_NAME]; } Packed;
+enum { PACKED = 0x46455257, WXE_COM_REFERENCE = 140 };
+_Static_assert(sizeof(Packed) == WXE_COM_REFERENCE, "size of a packed reference, also in rpc.h");
 
 static const Guid remote_unknown = {{[8] = 0xc0, [15] = 0x46}};
 static const Guid remote_factory = {{1, [8] = 0xc0, [15] = 0x46}};
@@ -51,6 +57,10 @@ static int own_state; // 0 none, 1 being opened, 2 open
 static void endpoint_of(const Guid *id, uint16_t *out) {
     __builtin_memcpy(out, L"wxe-com:", 16);
     StringFromGUID2(id->bytes, out + 8, 39);
+}
+static void token_of(const Guid *id, uint16_t *out) {
+    endpoint_of(id, out);
+    __builtin_memcpy(out, L"wxe-ref:", 16);
 }
 static int same_name(const uint16_t *a, const uint16_t *b) {
     for (u32 i = 0; i < REMOTE_NAME; ++i) {
@@ -78,6 +88,8 @@ uint32_t WIN(CoRegisterPSClsid, 8) CoRegisterPSClsid(const Guid *iid, const Guid
     leave();
     return 0;
 }
+#include "win32/dispatch_rpc.h"
+static const Guid dispatch_proxy = {WXE_DISPATCH_PROXY};
 uint32_t WIN(CoGetPSClsid, 8) CoGetPSClsid(const Guid *iid, Guid *class) {
     if (!iid || !class) return INVALID_ARG;
     enter();
@@ -86,6 +98,11 @@ uint32_t WIN(CoGetPSClsid, 8) CoGetPSClsid(const Guid *iid, Guid *class) {
     if (p) *class = p->class;
     leave();
     if (p) return 0;
+    static const Guid dispatch = {{0, 4, 2, [8] = 0xc0, [15] = 0x46}};
+    if (equal_id(iid, &dispatch)) {
+        *class = dispatch_proxy;
+        return 0;
+    }
     uint16_t key[80] = L"Interface\\", text[39];
     if (StringFromGUID2(iid->bytes, key + 10, 39) != 39) return INVALID_ARG;
     __builtin_memcpy(key + 48, L"\\ProxyStubClsid32", sizeof L"\\ProxyStubClsid32");
@@ -100,13 +117,14 @@ static u32 proxy_factory(const Guid *iid, Object **out) {
     Guid class;
     void *found = NULL;
     u32 hr = CoGetPSClsid(iid, &class);
-    if (!hr) hr = CoGetClassObject(&class, INPROC_SERVER, NULL, &proxy_factory_id, &found);
+    if (!hr && equal_id(&class, &dispatch_proxy)) found = wxe_dispatch_factory();
+    else if (!hr) hr = CoGetClassObject(&class, INPROC_SERVER, NULL, &proxy_factory_id, &found);
     *out = found;
     return hr ? hr : found ? 0 : NO_PROXY;
 }
 
 // ---- Server: exported interfaces
-typedef struct Holder { struct Holder *next; u32 refs, locks; uint16_t client[REMOTE_NAME]; } Holder;
+typedef struct Holder { struct Holder *next; u32 refs, locks, since; uint16_t client[REMOTE_NAME]; } Holder;
 typedef struct Export {
     struct Export *next;
     u32 id, identity, apartment, busy, dead;
@@ -178,7 +196,7 @@ static int export_hold(Export *e, const uint16_t *client) {
     while (h && !same_name(h->client, client)) h = h->next;
     if (h) return h->refs != UINT32_MAX && ++h->refs;
     if (!(h = malloc(sizeof *h))) return 0;
-    *h = (Holder){e->holders, 1, 0, {0}};
+    *h = (Holder){e->holders, 1, 0, GetTickCount(), {0}};
     __builtin_memcpy(h->client, client, sizeof h->client);
     e->holders = h;
     return 1;
@@ -253,17 +271,19 @@ static void export_drop(u32 id, const uint16_t *client, u32 count) {
 static void export_sweep(void) {
     for (u32 skip = 0;; ++skip) {
         uint16_t name[REMOTE_NAME];
-        u32 n = 0, id = 0;
+        u32 n = 0, id = 0, since = 0;
         enter();
         for (Export *e = exports; e && !id; e = e->next)
             for (Holder *h = e->holders; h && !id; h = h->next)
                 if (n++ == skip) {
                     id = e->id;
+                    since = h->since;
                     __builtin_memcpy(name, h->client, sizeof name);
                 }
         leave();
         if (!id) break;
-        if (bus(BUS_PROBE, name, NULL, NULL) == BUS_UNAVAILABLE) {
+        const int transit = name[4] == 'r'; // not "wxe-com:"
+        if (transit ? GetTickCount() - since > TRANSIT_TIME : bus(BUS_PROBE, name, NULL, NULL) == BUS_UNAVAILABLE) {
             export_drop(id, name, UINT32_MAX);
             --skip;
         }
@@ -328,7 +348,8 @@ typedef struct Job {
     BusPacket *packet;
     uint8_t *data, *reply;
     u32 apartment, size, state; // 0 waits, 1 runs, 2 done
-    u32 thread, answered;       // that runs a call for the multithreaded apartment
+    u32 thread, answered;       // that runs the call
+    u32 impersonating, level;   // SecurityIdentification or SecurityImpersonation
 } Job;
 static Job *jobs;
 
@@ -363,6 +384,26 @@ static u32 job_control(const Control *c, u32 op, u32 apartment, Reference *out) 
         export_drop(c->object, c->client, c->count);
         export_collect(apartment);
         return 0;
+    }
+    if (op == OP_PASS || op == OP_CLAIM) { // the class field is the token
+        uint16_t token[REMOTE_NAME] = {0};
+        token_of(&c->class, token);
+        hr = GONE;
+        enter();
+        for (Export *e = exports; e; e = e->next) {
+            if (e->id != c->object || e->dead) continue;
+            Holder *h = e->holders;
+            while (h && !same_name(h->client, token)) h = h->next;
+            if (op == OP_CLAIM && !h) break;
+            out->object = e->id;
+            out->identity = e->identity;
+            hr = export_hold(e, op == OP_CLAIM ? c->client : token) ? 0 : NO_MEMORY;
+            break;
+        }
+        leave();
+        if (!hr && op == OP_CLAIM) export_drop(c->object, token, 1);
+        __builtin_memcpy(out->server, own_name, sizeof own_name);
+        return hr;
     }
     enter();
     Export *e = export_pin(c->object);
@@ -410,6 +451,8 @@ static void job_run(Job *j) {
     }
     CallHeader *head = (CallHeader *)j->data;
     ReplyChannel channel = {reply_methods, NULL};
+    // The kernel tells in the service field whether the caller is restricted.
+    j->level = p->service || head->status < IMP_IMPERSONATE ? 1 : 2;
     OleMessage m = {.representation = 0x10, .buffer = head + 1, .bytes = p->size - sizeof *head, .method = p->proc};
     u32 hr = outside_calls();
     Export *e = NULL;
@@ -454,7 +497,7 @@ static int remote_pump(void) {
         enter();
         Job *j = jobs;
         while (j && (j->apartment != apartment || j->state)) j = j->next;
-        if (j) j->state = 1;
+        if (j) j->state = 1, j->thread = apartment;
         leave();
         if (!j) break;
         job_run(j);
@@ -475,7 +518,7 @@ static u32 job_admit(Job *j) {
         Registration *r = class_find(&((const Control *)j->data)->class);
         if (r) j->apartment = r->apartment;
         else hr = CLASS_NOT_REG;
-    } else {
+    } else if (!equal_id(&p->iid, &control_id) || (p->proc != OP_PASS && p->proc != OP_CLAIM)) {
         Export *e = exports;
         while (e && (e->id != id || e->dead)) e = e->next;
         if (e) j->apartment = e->apartment;
@@ -654,6 +697,7 @@ typedef struct Facet {
     void *iface;
 } Facet;
 typedef struct { const void *const *vt; Remote *owner; u32 object; } RemoteFactory;
+typedef struct { const void *const *vt; Remote *owner; u32 authentication, impersonation, capabilities; } Blanket;
 struct Remote { // the identity of an object in another process
     Object base;
     Remote *next;
@@ -661,6 +705,7 @@ struct Remote { // the identity of an object in another process
     uint16_t server[REMOTE_NAME];
     Facet *facets;
     RemoteFactory factory;
+    Blanket blanket;
 };
 static Remote *remotes;
 static u32 remote_apartment(void) {
@@ -668,7 +713,7 @@ static u32 remote_apartment(void) {
     return CoGetApartmentType(&type, &qualifier) || type == 1 ? 0 : GetCurrentThreadId();
 }
 
-typedef struct { const void *const *vt; u32 refs, object, apartment; Guid iid; uint16_t server[REMOTE_NAME]; } CallChannel;
+typedef struct { const void *const *vt; Remote *owner; u32 refs, object, apartment; Guid iid; uint16_t server[REMOTE_NAME]; } CallChannel;
 static u32 API call_add(CallChannel *c) { return __atomic_add_fetch(&c->refs, 1, __ATOMIC_RELAXED); }
 static u32 API call_release(CallChannel *c) {
     u32 n = __atomic_sub_fetch(&c->refs, 1, __ATOMIC_ACQ_REL);
@@ -693,7 +738,8 @@ static u32 API call_send(CallChannel *c, OleMessage *m, u32 *status) {
     uint8_t *reply = NULL;
     u32 bytes = 0, hr = c->apartment != remote_apartment() ? (u32)WRONG_THREAD : 0;
     CallHeader *head = (CallHeader *)((uint8_t *)m->buffer - sizeof *head);
-    *head = (CallHeader){c->object, 0};
+    // The caller holds the proxy and with it the owner of this channel.
+    *head = (CallHeader){c->object, c->owner->blanket.impersonation};
     if (!hr) hr = remote_call(c->server, &c->iid, m->method, head, m->bytes + sizeof *head, &reply, &bytes);
     call_free(c, m);
     if (!hr && bytes < sizeof *head) hr = 0x800706f7u;
@@ -783,7 +829,7 @@ static u32 remote_attach(Remote *r, const Reference *ref, const Guid *iid) {
             CallChannel *c = malloc(sizeof *c);
             hr = c ? 0 : NO_MEMORY;
             if (c) {
-                *c = (CallChannel){call_methods, 1, ref->object, r->apartment, *iid, {0}};
+                *c = (CallChannel){call_methods, r, 1, ref->object, r->apartment, *iid, {0}};
                 __builtin_memcpy(c->server, r->server, sizeof c->server);
                 hr = ((u32 (API *)(void *, void *))((void *const *)((Object *)buffer)->vt)[3])(buffer, c); // Connect
                 call_release(c);
@@ -800,6 +846,8 @@ static u32 remote_attach(Remote *r, const Reference *ref, const Guid *iid) {
     if (hr || have) facet_free(r, f);
     return hr;
 }
+static const Guid client_security_id = {{0x3d, 1, [8] = 0xc0, [15] = 0x46}},
+                  server_security_id = {{0x3e, 1, [8] = 0xc0, [15] = 0x46}};
 static u32 API remote_query(Object *o, const Guid *iid, void **out) {
     // About the proxy itself, not about the object behind it
     static const Guid marshal = {{3, [8] = 0xc0, [15] = 0x46}},
@@ -809,6 +857,11 @@ static u32 API remote_query(Object *o, const Guid *iid, void **out) {
     *out = NULL;
     if (!iid || equal_id(iid, &marshal) || equal_id(iid, &agile)) return NO_IID;
     if (r->apartment != remote_apartment()) return WRONG_THREAD;
+    if (equal_id(iid, &client_security_id)) {
+        remote_add(o);
+        *out = &r->blanket;
+        return 0;
+    }
     for (int asked = 0;; ++asked) {
         enter();
         Facet *f = facet_find(r, iid);
@@ -830,13 +883,15 @@ static u32 API remote_query(Object *o, const Guid *iid, void **out) {
 }
 static const Vtable remote_methods = {remote_query, remote_add, remote_release, NULL};
 
-static const void *const factory_methods[];
+static const void *const factory_methods[], *const blanket_methods[];
 static u32 remote_import(const Reference *ref, const Guid *iid, void **out) {
     u32 apartment = remote_apartment();
     Remote *fresh = malloc(sizeof *fresh);
     if (!fresh) return NO_MEMORY;
     *fresh = (Remote){.base = {&remote_methods}, .refs = 1, .apartment = apartment, .identity = ref->identity};
     fresh->factory = (RemoteFactory){factory_methods, fresh, 0};
+    fresh->blanket = (Blanket){blanket_methods, fresh, 6, IMP_IDENTIFY, 0};
+    if (policy.authentication) fresh->blanket.impersonation = policy.impersonation;
     __builtin_memcpy(fresh->server, ref->server, sizeof fresh->server);
     enter();
     Remote *r = remotes;
@@ -877,6 +932,239 @@ static u32 API factory_lock(RemoteFactory *f, int lock) {
     return remote_control(f->owner->server, OP_LOCK, &c, &ref);
 }
 static const void *const factory_methods[] = {factory_query, factory_add, factory_release, factory_create, factory_lock};
+
+// ---- Interface pointers in messages
+u32 wxe_com_pack(Object *object, const Guid *iid, uint8_t *data) {
+    void *unknown = NULL, *face = NULL;
+    Reference ref = {0};
+    Packed p = {.iid = *iid, .magic = PACKED};
+    uint16_t token[REMOTE_NAME] = {0};
+    u32 hr = remote_open();
+    if (!hr) hr = CoCreateGuid(&p.token);
+    if (!hr) hr = object->vt->query(object, &remote_unknown, &unknown);
+    if (hr >> 31 || !unknown) return hr >> 31 ? hr : NO_IID;
+    if (((Object *)unknown)->vt == &remote_methods) {
+        // A proxy: the receiver gets a reference to the object itself.
+        Remote *r = unknown;
+        hr = remote_query(&r->base, iid, &face);
+        Control c = {.class = p.token};
+        enter();
+        Facet *f = hr ? NULL : facet_find(r, iid);
+        if (!f && !hr) f = r->facets; // IUnknown, through any interface
+        if (f) c.object = f->object;
+        leave();
+        const int exact = f && equal_id(&f->iid, iid);
+        if (!hr && !exact) { // the server has to export IUnknown as well
+            Reference more;
+            Control ask = {.object = c.object, .iid = *iid};
+            hr = remote_control(r->server, OP_QUERY, &ask, &more);
+            if (!hr) hr = remote_attach(r, &more, iid);
+            if (!hr) c.object = more.object;
+        }
+        if (!hr) hr = remote_control(r->server, OP_PASS, &c, &ref);
+        if (face) ((Object *)face)->vt->release(face);
+    } else {
+        token_of(&p.token, token);
+        hr = export_object(object, iid, token, remote_apartment(), &ref);
+    }
+    ((Object *)unknown)->vt->release(unknown);
+    if (hr) return hr;
+    p.object = ref.object;
+    p.identity = ref.identity;
+    __builtin_memcpy(p.server, ref.server, sizeof p.server);
+    __builtin_memcpy(data, &p, sizeof p);
+    return 0;
+}
+u32 wxe_com_unpack(const uint8_t *data, void **out) {
+    Packed p;
+    __builtin_memcpy(&p, data, sizeof p);
+    *out = NULL;
+    p.server[REMOTE_NAME - 1] = 0;
+    for (u32 i = 0; i < 8; ++i)
+        if (p.server[i] != L"wxe-com:"[i]) return 0x800706f7u;
+    if (p.magic != PACKED) return 0x800706f7u;
+    u32 hr = remote_open();
+    if (hr) return hr;
+    if (same_name(p.server, own_name)) { // an object of this process comes home
+        const u32 apartment = remote_apartment();
+        uint16_t token[REMOTE_NAME] = {0};
+        token_of(&p.token, token);
+        enter();
+        Export *e = export_pin(p.object);
+        leave();
+        if (!e) return GONE;
+        const int here = e->apartment == apartment && equal_id(&e->iid, &p.iid);
+        if (here) {
+            e->iface->vt->add_ref(e->iface);
+            *out = e->iface;
+        }
+        export_unpin(e);
+        if (here) {
+            export_drop(p.object, token, 1);
+            export_collect(apartment);
+            return 0;
+        }
+    }
+    Control c = {.object = p.object, .class = p.token};
+    Reference ref;
+    hr = remote_control(p.server, OP_CLAIM, &c, &ref);
+    return hr ? hr : remote_import(&ref, &p.iid, out);
+}
+
+// ---- Security of calls. They stay inside this computer and this account,
+// and the kernel names the caller, so every level is that of privacy.
+static u32 API blanket_query(Blanket *b, const Guid *iid, void **out) { return remote_query(&b->owner->base, iid, out); }
+static u32 API blanket_add(Blanket *b) { return remote_add(&b->owner->base); }
+static u32 API blanket_release(Blanket *b) { return remote_release(&b->owner->base); }
+static u32 API blanket_read(Blanket *b, void *proxy, u32 *service, u32 *authorization, uint16_t **name, u32 *level, u32 *imp,
+                            void **identity, u32 *caps) {
+    if (!proxy) return INVALID_ARG;
+    if (service) *service = 10; // RPC_C_AUTHN_WINNT
+    if (authorization) *authorization = 0;
+    if (name) *name = NULL;
+    if (level) *level = b->authentication;
+    if (imp) *imp = b->impersonation;
+    if (identity) *identity = NULL;
+    if (caps) *caps = b->capabilities;
+    return 0;
+}
+static u32 API blanket_write(Blanket *b, void *proxy, u32 service, u32 authorization, uint16_t *name, u32 level, u32 imp,
+                             void *identity, u32 caps) {
+    const u32 usual = UINT32_MAX; // RPC_C_AUTHN_DEFAULT and the like
+    (void)name; // a default or a proposal, there is one server
+    if (!proxy || (level != usual && level > 6) || (imp != usual && imp > 4)) return INVALID_ARG;
+    if ((service != usual && service != 0 && service != 9 && service != 10) ||
+        (authorization != usual && authorization != 0) || (identity && identity != (void *)(uintptr_t)-1) ||
+        (caps != 0x800 && (caps & ~0x63u)))
+        return NOT_IMPL; // other packages, other accounts
+    if (level != usual && level) b->authentication = level;
+    if (imp != usual && imp) b->impersonation = imp;
+    if (caps != 0x800) b->capabilities = caps;
+    return 0;
+}
+static u32 API blanket_copy(Blanket *b, void *proxy, void **copy) {
+    (void)b; (void)proxy;
+    if (copy) *copy = NULL;
+    return NOT_IMPL;
+}
+static const void *const blanket_methods[] = {blanket_query, blanket_add, blanket_release, blanket_read, blanket_write,
+                                              blanket_copy};
+typedef u32 (API *BlanketRead)(void *, void *, u32 *, u32 *, uint16_t **, u32 *, u32 *, void **, u32 *);
+typedef u32 (API *BlanketWrite)(void *, void *, u32, u32, uint16_t *, u32, u32, void *, u32);
+typedef u32 (API *BlanketCopy)(void *, void *, void **);
+static u32 blanket_of(Object *proxy, Object **face) {
+    void *found = NULL;
+    if (!proxy) return INVALID_ARG;
+    u32 hr = proxy->vt->query(proxy, &client_security_id, &found);
+    *face = found;
+    return hr >> 31 ? hr : found ? 0 : NO_IID;
+}
+uint32_t WIN(CoSetProxyBlanket, 32) CoSetProxyBlanket(Object *proxy, u32 service, u32 authorization, uint16_t *name, u32 level,
+                                                      u32 imp, void *identity, u32 caps) {
+    Object *face;
+    u32 hr = blanket_of(proxy, &face);
+    if (hr) return hr;
+    hr = ((BlanketWrite)((void *const *)face->vt)[4])(face, proxy, service, authorization, name, level, imp, identity, caps);
+    face->vt->release(face);
+    return hr;
+}
+uint32_t WIN(CoQueryProxyBlanket, 32) CoQueryProxyBlanket(Object *proxy, u32 *service, u32 *authorization, uint16_t **name,
+                                                          u32 *level, u32 *imp, void **identity, u32 *caps) {
+    Object *face;
+    u32 hr = blanket_of(proxy, &face);
+    if (hr) return hr;
+    hr = ((BlanketRead)((void *const *)face->vt)[3])(face, proxy, service, authorization, name, level, imp, identity, caps);
+    face->vt->release(face);
+    return hr;
+}
+uint32_t WIN(CoCopyProxy, 8) CoCopyProxy(Object *proxy, void **copy) {
+    Object *face;
+    u32 hr = blanket_of(proxy, &face);
+    if (hr) return hr;
+    hr = ((BlanketCopy)((void *const *)face->vt)[5])(face, proxy, copy);
+    face->vt->release(face);
+    return hr;
+}
+// The call that this thread is running, innermost first. The lock is held.
+static Job *call_here(void) {
+    Job *j = jobs;
+    while (j && (j->state != 1 || j->thread != GetCurrentThreadId())) j = j->next;
+    return j;
+}
+int wxe_com_call_identity(u32 *out) {
+    if (!__atomic_load_n(&jobs, __ATOMIC_ACQUIRE)) return 0;
+    enter();
+    Job *j = call_here();
+    const int found = j && j->impersonating;
+    if (found) *out = j->packet->principal;
+    leave();
+    return found;
+}
+u32 wxe_com_call_level(void) {
+    enter();
+    Job *j = call_here();
+    const u32 level = j && j->level ? j->level : 1;
+    leave();
+    return level;
+}
+static u32 call_impersonate(int on) {
+    u32 own, hr = 0x80010117u; // RPC_E_CALL_COMPLETE
+    const int known = principal(&own);
+    enter();
+    Job *j = call_here();
+    if (j) hr = on && (!known || own != j->packet->principal) ? DENIED : 0;
+    if (j && !hr) j->impersonating = on;
+    leave();
+    return hr;
+}
+void wxe_com_call_revert(void) { call_impersonate(0); }
+uint32_t WIN(CoImpersonateClient, 0) CoImpersonateClient(void) { return call_impersonate(1); }
+uint32_t WIN(CoRevertToSelf, 0) CoRevertToSelf(void) { return call_impersonate(0); }
+uint32_t WIN(CoQueryClientBlanket, 28) CoQueryClientBlanket(u32 *service, u32 *authorization, uint16_t **name, u32 *level,
+                                                            u32 *imp, void **privileges, u32 *caps) {
+    enter();
+    const int inside = call_here() != NULL;
+    leave();
+    if (!inside) return 0x80010117u;
+    if (privileges) return NOT_IMPL; // the name of the account, see RpcBindingInqAuthClientW
+    if (service) *service = 10;
+    if (authorization) *authorization = 0;
+    if (name) *name = NULL;
+    if (level) *level = 6;
+    if (imp) *imp = IMP_IMPERSONATE;
+    if (caps) *caps = 0;
+    return 0;
+}
+// IServerSecurity acts on the call of the thread that uses it.
+static u32 API server_security_query(Object *o, const Guid *iid, void **out) {
+    if (!out) return BAD_PTR;
+    const int known = iid && (equal_id(iid, &remote_unknown) || equal_id(iid, &server_security_id));
+    *out = known ? o : NULL;
+    return known ? 0 : NO_IID;
+}
+static u32 API server_security_blanket(void *o, u32 *service, u32 *authorization, uint16_t **name, u32 *level, u32 *imp,
+                               void **privileges, u32 *caps) {
+    (void)o;
+    return CoQueryClientBlanket(service, authorization, name, level, imp, privileges, caps);
+}
+static u32 API server_security_impersonate(void *o) { (void)o; return CoImpersonateClient(); }
+static u32 API server_security_revert(void *o) { (void)o; return CoRevertToSelf(); }
+static int API server_security_state(void *o) {
+    u32 id;
+    (void)o;
+    return wxe_com_call_identity(&id);
+}
+uint32_t WIN(CoGetCallContext, 8) CoGetCallContext(const Guid *iid, void **out) {
+    static const void *const methods[] = {server_security_query, reply_refs, reply_refs, server_security_blanket, server_security_impersonate,
+                                          server_security_revert, server_security_state};
+    static const void *const *context = methods;
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    enter();
+    const int inside = call_here() != NULL;
+    leave();
+    return inside ? server_security_query((Object *)&context, iid, out) : 0x80010117u;
+}
 
 static u32 remote_get(const Guid *class, const Guid *iid, void **out) {
     if (!equal_id(iid, &remote_unknown) && !equal_id(iid, &remote_factory)) return NO_IID;

@@ -187,6 +187,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/ndr_object.h");
     println!("cargo:rerun-if-changed=win32/ndr_com.h");
     println!("cargo:rerun-if-changed=win32/user_marshal.h");
+    println!("cargo:rerun-if-changed=win32/dispatch_rpc.h");
     println!("cargo:rerun-if-changed=win32/proxy32.asm");
     println!("cargo:rerun-if-changed=proxy64.asm");
     println!("cargo:rerun-if-changed=win32/registry_api.h");
@@ -536,6 +537,7 @@ fn build_graphics() {
         "dnsquery",
         "ndr_register",
         "user_marshal",
+        "dispatch_rpc",
         "platform64",
         "urlmon64",
         "processor64",

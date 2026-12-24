@@ -570,17 +570,26 @@ static int matching_principal(const Call *current) {
     u32 local;
     return current->service == WINNT && WxeCurrentPrincipal(&local) && local == current->principal;
 }
+int wxe_com_call_identity(u32 *out); // in remote.h, for calls of COM objects
+void wxe_com_call_revert(void);
 int wxe_rpc_thread_identity(u32 *out) {
     Call *current = active_binding(0);
+    if (!current)
+        return wxe_com_call_identity(out);
     if (!current || !current->impersonating || !matching_principal(current))
         return 0;
     *out = current->principal;
     return 1;
 }
+u32 wxe_com_call_level(void);
+// The level of the caller's token. Callers of plain RPC are only identified.
+u32 wxe_rpc_thread_level(void) { return active_binding(0) ? 1 : wxe_com_call_level(); }
 void wxe_rpc_revert(void) {
     Call *current = active_binding(0);
     if (current)
         current->impersonating = 0;
+    else
+        wxe_com_call_revert();
 }
 u32 WIN(RpcBindingInqAuthClientW, 24)
     RpcBindingInqAuthClientW(Handle id, void **privs, u16 **name, u32 *level, u32 *service, u32 *authz) {

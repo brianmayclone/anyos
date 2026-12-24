@@ -194,11 +194,7 @@ DuplicateTokenEx(uintptr_t handle, u32 access, const void *attributes, u32 level
         return error(5);
     if (!access)
         access = token.rights;
-#ifdef _M_IX86
-    const u32 known = TOKEN_LOGON_RIGHTS;
-#else
     const u32 known = 0xf01ff; // TOKEN_ALL_ACCESS
-#endif
     access = requested(access, known);
     if (access & ~known)
         return error(5);

@@ -237,6 +237,33 @@ static uint32_t __stdcall buffer_release(void *b) {
     return refs;
 }
 
+// Interfaces derived from IDispatch leave its four methods to the proxy of
+// IDispatch. Their messages keep the derived interface's own IID.
+#include "dispatch_rpc.h"
+static const uint8_t iid_dispatch[16] = {0, 4, 2, [8] = 0xc0, [15] = 0x46};
+static int foreign_base(const ProxyFile *file, unsigned at) {
+    const uint8_t *base = file->delegated ? (const uint8_t *)file->delegated[at] : NULL;
+    return !base ? 0 : same_id(base, iid_dispatch) ? 7 : -1;
+}
+#define OVER_CHANNEL(call)                                                                                             \
+    Channel *c = p->channel;                                                                                           \
+    if (!c) return DISCONNECTED;                                                                                       \
+    c->vt->base.add(c);                                                                                                \
+    uint32_t hr = call;                                                                                                \
+    c->vt->base.release(c);                                                                                            \
+    return hr
+static uint32_t __stdcall base_count(Proxy *p, uint32_t *n) { OVER_CHANNEL(wxe_dispatch_count(c, p->iid, n)); }
+static uint32_t __stdcall base_info(Proxy *p, uint32_t i, uint32_t lcid, void **out) {
+    OVER_CHANNEL(wxe_dispatch_info(c, p->iid, i, lcid, out));
+}
+static uint32_t __stdcall base_names(Proxy *p, const void *iid, uint16_t **names, uint32_t n, uint32_t lcid, int32_t *ids) {
+    OVER_CHANNEL(wxe_dispatch_names(c, p->iid, iid, names, n, lcid, ids));
+}
+static uint32_t __stdcall base_invoke(Proxy *p, int32_t id, const void *iid, uint32_t lcid, uint16_t flags, void *in,
+                                      void *result, void *exception, uint32_t *bad) {
+    OVER_CHANNEL(wxe_dispatch_invoke(c, p->iid, id, iid, lcid, flags, in, result, exception, bad));
+}
+
 static uint32_t __stdcall create_proxy(Factory *f, Unknown *outer, const uint8_t *iid, void **buffer, void **out) {
     static const void *const methods[] = {buffer_query, buffer_add, buffer_release, buffer_connect, buffer_disconnect};
     if (buffer) *buffer = NULL;
@@ -246,8 +273,9 @@ static uint32_t __stdcall create_proxy(Factory *f, Unknown *outer, const uint8_t
     unsigned at;
     const StubHeader *stub = lookup_id(f, iid, &file, &at);
     if (!stub || !file->proxies[at]) return NO_INTERFACE_HR;
-    // The methods of a base interface such as IDispatch belong to its proxy.
-    if (file->delegated && file->delegated[at]) return NOT_IMPL_HR;
+    static const void *const dispatch[] = {base_count, base_info, base_names, base_invoke};
+    const int base = foreign_base(file, at);
+    if (base < 0 || (int)stub->methods < base) return NOT_IMPL_HR;
     if (stub->methods < 3 || stub->methods > STUBLESS_LIMIT) return NOT_IMPL_HR;
     const Word *header = file->proxies[at];
     const ProxyInfo *info = file->version >= 2 ? (const ProxyInfo *)header[0] : NULL;
@@ -260,6 +288,10 @@ static uint32_t __stdcall create_proxy(Factory *f, Unknown *outer, const uint8_t
     p->table[2] = (Word)IUnknown_Release_Proxy;
     for (unsigned i = 3; i < stub->methods; ++i) {
         p->table[i] = given[i];
+        if ((int)i < base && !given[i]) {
+            p->table[i] = (Word)dispatch[i - 3];
+            continue;
+        }
         if (given[i] && given[i] != (Word)-1) continue;
         if (!info || info->offsets[i] == 0xffff) {
             wxe_rpc_free(p);
@@ -379,6 +411,20 @@ long WIN(NdrStubCall2, 16) NdrStubCall2(ComStub *s, Channel *channel, RPC_MESSAG
     else if (hr) RaiseException(hr, 0, 0, NULL);
     return 0;
 }
+// Stands in a stub's table for the methods of a base in another proxy file.
+void WIN(NdrStubForwardingFunction, 16)
+    NdrStubForwardingFunction(ComStub *s, Channel *channel, RPC_MESSAGE *m, uint32_t *phase) {
+    Unknown *server = s->server;
+    if (phase) *phase = 1;
+    uint32_t hr = server ? wxe_dispatch_serve(server, channel, m, header_of(s)->iid) : DISCONNECTED;
+    if (phase) *phase = 2;
+    Outcome *o = m->ReservedForRuntime;
+    if (o && o->magic == OUTCOME) o->error = hr;
+    else if (hr) RaiseException(hr, 0, 0, NULL);
+}
+uint32_t WIN(NdrCStdStubBuffer2_Release, 8) NdrCStdStubBuffer2_Release(ComStub *s, Factory *f) {
+    return NdrCStdStubBuffer_Release(s, f);
+}
 uint32_t WIN(CStdStubBuffer_Invoke, 12) CStdStubBuffer_Invoke(ComStub *s, RPC_MESSAGE *m, Channel *channel) {
     typedef void (__stdcall *Routine)(ComStub *, Channel *, RPC_MESSAGE *, uint32_t *);
     if (!m || !channel) return 0x80070057u;
@@ -407,7 +453,7 @@ static uint32_t __stdcall create_stub(Factory *f, const uint8_t *iid, Unknown *s
     unsigned at;
     const StubHeader *header = iid ? lookup_id(f, iid, &file, &at) : NULL;
     if (!header) return NO_INTERFACE_HR;
-    if (file->delegated && file->delegated[at]) return NOT_IMPL_HR;
+    if (foreign_base(file, at) < 0) return NOT_IMPL_HR;
     ComStub *s = wxe_rpc_alloc(sizeof *s);
     if (!s) return MEMORY_HR;
     *s = (ComStub){.vt = s->table, .refs = 1, .factory = f, .header = *header};

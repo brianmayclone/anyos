@@ -99,6 +99,7 @@ int WIN(SetTokenInformation, 16) SetTokenInformation(uintptr_t handle, u32 kind,
     Token token;
     if (!lookup(handle, &token)) return error(6);
     if (!(token.rights & ADJUST_DEFAULT)) return error(5);
+    if (token.borrowed) return error(50);
     if (kind == DEFAULT_DACL) {
         // Kept with the token and returned again. New objects do not use it,
         // they get the standard access of user and administrators.

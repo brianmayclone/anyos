@@ -4,19 +4,42 @@
 #pragma once
 extern long __stdcall RegOpenCurrentUser(u32, uintptr_t *);
 extern long __stdcall RegCloseKey(uintptr_t);
+#ifdef _M_IX86
+u16 *__stdcall GetEnvironmentStringsW(void);
+int __stdcall FreeEnvironmentStringsW(u16 *);
+static int WxeExpandProfileEnvironment(const u16 *text, u16 *out, u32 count, u32 profile) {
+    return wxe_call(0x02d9, U(text), U(out), count, profile);
+}
+// See kernel64.c: no policy writer to exclude.
+extern u32 __stdcall CreateMutexW(const void *, int, const u16 *);
+u32 WIN(EnterCriticalPolicySection, 4) EnterCriticalPolicySection(int machine) { return (void)machine, CreateMutexW(NULL, 0, NULL); }
+int WIN(LeaveCriticalPolicySection, 4) LeaveCriticalPolicySection(u32 section) { return dispatch_close(section); }
+// Tokens of 32-bit programs carry no limits of their own.
+int wxe_own_primary_token(uintptr_t handle, uint64_t *limits) {
+    Token token;
+    u32 current;
+    if (!lookup(handle, &token)) return error(6);
+    if ((token.rights & 9) != 9) return error(5);
+    if (token.type != 1) return error(1309); // ERROR_BAD_TOKEN_TYPE
+    if (!WxeCurrentPrincipal(&current) || current != token.principal) return error(1314);
+    *limits = 0;
+    return 1;
+}
+#else
 DISPATCH_IMPORT u32 WxeEnvironmentBlock(const void *, void *, u32);
 #define ENV_ALLOC sid_alloc
 #define ENV_FREE sid_free
 #define ENV_QUERY(dst, request) WxeEnvironmentBlock(NULL, dst, request)
 #include "environment.h"
 EnvironmentA WIN(GetEnvironmentStringsA, 0) GetEnvironmentStringsA(void) { return copy_environment(1); }
+#endif
 
 typedef struct {
     u32 size, flags;
     const u16 *user, *roaming, *fallback, *server, *policy;
     uintptr_t key;
 } ProfileInfo;
-_Static_assert(sizeof(ProfileInfo) == 56, "PROFILEINFOW");
+_Static_assert(sizeof(ProfileInfo) == (sizeof(void *) == 8 ? 56 : 32), "PROFILEINFOW");
 
 // Full query and impersonation rights, and never another user's profile.
 static int profile_token(uintptr_t handle) {

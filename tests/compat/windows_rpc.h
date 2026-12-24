@@ -77,7 +77,8 @@ static int rpc_identity(uintptr_t binding) {
             return 0;
     uintptr_t user[8], process[8];
     if (!RpcImpersonateClient(binding + 1) || RpcImpersonateClient(binding) ||
-        OpenThreadToken(thread, 0x20, 1, &temp) || GetLastError() != 5 ||
+        OpenThreadToken(thread, 0x1000000, 1, &temp) || GetLastError() != 5 ||
+        !OpenThreadToken(thread, 0xf01ff, 1, &temp) || !CloseHandle(temp) || // TOKEN_ALL_ACCESS
         !OpenThreadToken(thread, 8, 1, &token) ||
         !GetTokenInformation(token, 8, &type, sizeof type, &n) || type != 2 ||
         !GetTokenInformation(token, 1, user, sizeof user, &n) ||

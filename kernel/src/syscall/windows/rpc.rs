@@ -145,6 +145,8 @@ fn send(pd: u64, endpoint: u64, header: u64, input: u64) -> Result<(), u32> {
     let name = endpoint_name(endpoint)?;
     let uid = current_thread_uid();
     let (_, gid, limits) = current_thread_credentials();
+    let process = crate::task::scheduler::thread_limits(crate::task::scheduler::current_tid());
+    let limited = !limits.is_none() || process.is_none_or(|l| !l.process.is_none());
     let mut packet = Packet::read(header)?;
     // On ncalrpc the caller can request the local authentication service
     // or none. Identity and transport protection come only from the kernel.
@@ -166,6 +168,11 @@ fn send(pd: u64, endpoint: u64, header: u64, input: u64) -> Result<(), u32> {
         return Err(NOT_LISTENING);
     }
     let (server, com) = (ep.owner, ep.com);
+    if com {
+        // Whether the caller runs with fewer rights than its account. A
+        // server must not lend such a caller its own token.
+        packet.set(24, u32::from(limited));
+    }
     // A COM call can lead to calls back, so these queues are apart, too.
     let (all, own) = if com { (128, 32) } else { (32, 16) };
     let waiting = || bus.calls.iter().filter(|c| c.com == com);

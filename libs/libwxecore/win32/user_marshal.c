@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 // The NDR forms of BSTR and VARIANT. MIDL's tables name these routines for
 // parameters of those types. A routine returns no position, or a size of 0,
-// for a value that it cannot carry. SAFEARRAYs, references and interface
-// pointers are not among those that it can.
+// for a value that it cannot carry. SAFEARRAYs and references are not among
+// those that it can.
 #include "dispatcher.h"
 #include "automation.h"
 #include "user_marshal.h"
+#include "rpc.h"
+u32 wxe_com_pack(void *object, const void *iid, uint8_t *data);
+u32 wxe_com_unpack(const uint8_t *data, void **object);
 
 // The routines get no length. The interpreter announces the end of the data
 // that it received, under the address of the flags it passes.
@@ -87,9 +90,14 @@ static u32 value_width(u16 type) {
     }
     return UINT32_MAX;
 }
+// An object: whether there is one, then its reference
+static const uint8_t dispatch_iid[16] = {0, 4, 2, [8] = 0xc0, [15] = 0x46}, unknown_iid[16] = {[8] = 0xc0, [15] = 0x46};
+static int is_object(u16 type) { return type == VT_DISPATCH || type == VT_UNKNOWN; }
+static const uint8_t *iid_of(u16 type) { return type == VT_DISPATCH ? dispatch_iid : unknown_iid; }
 u32 WIN(VARIANT_UserSize, 12) VARIANT_UserSize(u32 *flags, u32 start, Variant *v) {
     u32 at = (u32)ALIGN(start, 8) + sizeof(WireVariant), n = value_width(v->type);
     if (v->type == VT_BSTR) return BSTR_UserSize(flags, at, &v->string);
+    if (is_object(v->type)) return at + 4 + (v->object ? WXE_COM_REFERENCE : 0);
     if (n == UINT32_MAX) return 0;
     return n ? (u32)ALIGN(at, n) + n : at;
 }
@@ -100,6 +108,12 @@ uintptr_t WIN(VARIANT_UserMarshal, 12) VARIANT_UserMarshal(u32 *flags, uint8_t *
     WireVariant w = {(size + 7) / 8, 0, v->type, {v->reserved[0], v->reserved[1], v->reserved[2]}, v->type};
     __builtin_memcpy(start, &w, sizeof w);
     if (v->type == VT_BSTR) return BSTR_UserMarshal(flags, at, &v->string);
+    if (is_object(v->type)) {
+        const u32 some = v->object != NULL;
+        __builtin_memcpy(at, &some, 4);
+        if (some && wxe_com_pack(v->object, iid_of(v->type), at + 4)) return 0;
+        return (uintptr_t)at + 4 + (some ? WXE_COM_REFERENCE : 0);
+    }
     if (n) {
         uint8_t *to = (uint8_t *)ALIGN((uintptr_t)at, n);
         while (at < to) *at++ = 0;
@@ -114,11 +128,20 @@ uintptr_t WIN(VARIANT_UserUnmarshal, 12) VARIANT_UserUnmarshal(u32 *flags, uint8
     __builtin_memcpy(&w, (void *)at, sizeof w);
     at += sizeof w;
     u32 n = value_width(w.type);
-    if (w.kind != w.type || (n == UINT32_MAX && w.type != VT_BSTR)) return 0;
+    if (w.kind != w.type || (n == UINT32_MAX && w.type != VT_BSTR && !is_object(w.type))) return 0;
     Variant value = {.type = w.type, .reserved = {w.words[0], w.words[1], w.words[2]}};
     if (w.type == VT_BSTR) {
         value.string = NULL;
         if (!(at = BSTR_UserUnmarshal(flags, (uint8_t *)at, &value.string))) return 0;
+    } else if (is_object(w.type)) {
+        u32 some;
+        if (!inside(at, 4, end)) return 0;
+        __builtin_memcpy(&some, (void *)at, 4);
+        at += 4;
+        value.object = NULL;
+        if (some > 1 || (some && !inside(at, WXE_COM_REFERENCE, end))) return 0;
+        if (some && wxe_com_unpack((const uint8_t *)at, &value.object)) return 0;
+        if (some) at += WXE_COM_REFERENCE;
     } else if (n) {
         at = ALIGN(at, n);
         if (!inside(at, n, end)) return 0;

@@ -24,6 +24,7 @@ static void sid_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 #endif
 
 extern int wxe_rpc_thread_identity(u32 *out);
+extern u32 wxe_rpc_thread_level(void);
 extern void wxe_rpc_revert(void);
 // TEB.IsImpersonating holds the impersonation level of this thread, or 0,
 // and above it the session of the token.
@@ -44,7 +45,7 @@ DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
 #endif
 static int thread_identity(u32 *out, u32 *level, u32 *session) {
     if (wxe_rpc_thread_identity(out)) {
-        *level = 1;
+        *level = wxe_rpc_thread_level();
         *session = own_session();
         return 1;
     }
@@ -68,6 +69,7 @@ typedef struct {
     uintptr_t handle;
     u32 principal, rights, type, level, session;
     u32 traverse; // attributes of SeChangeNotifyPrivilege, 0 once removed
+    u32 borrowed; // from a thread, which would not see changes
     u32 live; // stands for the token of this process, not for a copy
     u32 inherit; // HANDLE_FLAG_INHERIT, see wxe_duplicate_token
     uint64_t limits;
@@ -149,7 +151,7 @@ static int allocate(u32 identity, u32 rights, u32 type, u32 level, u32 session, 
         tokens[idx].type = type;
         tokens[idx].level = level;
         tokens[idx].session = session;
-        tokens[idx].live = tokens[idx].inherit = 0;
+        tokens[idx].live = tokens[idx].inherit = tokens[idx].borrowed = 0;
         tokens[idx].traverse = BY_DEFAULT | ENABLED;
         tokens[idx].limits = 0x4000ull << 32; // none
         tokens[idx].acl = NULL;
@@ -277,6 +279,7 @@ int wxe_duplicate_token(uintptr_t source, uintptr_t handle, uintptr_t target, ui
     Token *copy = &tokens[*out % MAX_TOKENS];
     if (copy->handle == *out) {
         copy->live = token.live;
+        copy->borrowed = token.borrowed;
         copy->inherit = !!inherit;
         copy->traverse = token.traverse;
         copy->limits = token.limits;
@@ -646,7 +649,8 @@ int WIN(OpenThreadToken, 16) OpenThreadToken(uintptr_t thread, u32 access, int s
     if (!out)
         return error(87);
     *out = 0;
-    access = requested(access, 0x2000e);
+    const u32 known = 0xf01ff; // TOKEN_ALL_ACCESS
+    access = requested(access, known);
 #ifndef _M_IX86
     if (wxe_is_child(thread))
         return (access & 14) && !(access & ~0x2000eu) ? open_first_thread(thread, access, out) : error(5);
@@ -656,9 +660,12 @@ int WIN(OpenThreadToken, 16) OpenThreadToken(uintptr_t thread, u32 access, int s
     u32 identity, level, session;
     if (!thread_identity(&identity, &level, &session))
         return error(1008);
-    if (!(access & 14) || (access & ~0x2000eu))
+    if (!(access & known) || (access & ~known))
         return error(5);
     if (!allocate(identity, access, 2, level, session, out)) return 0;
+    enter();
+    if (tokens[*out % MAX_TOKENS].handle == *out) tokens[*out % MAX_TOKENS].borrowed = 1;
+    leave();
 #ifndef _M_IX86
     set_limits(*out, WxeRestrict(LIMITS_THREAD, 0, 0) & ~VALID, 0);
 #endif
@@ -1273,6 +1280,7 @@ AdjustTokenPrivileges(uintptr_t handle, int disable_all, const u32 *next, u32 by
             previous[3] = token.traverse;
         }
     }
+    if (state != token.traverse && token.borrowed) return error(50);
     if (state != token.traverse) set_traverse(handle, state);
     SetLastError(missing ? 1300 : 0); // ERROR_NOT_ALL_ASSIGNED
     return 1;
@@ -1866,6 +1874,4 @@ int WIN(IsUserAnAdmin, 0) IsUserAnAdmin(void) {
 
 #include "session.h"
 #include "absolute_sd.h"
-#ifndef _M_IX86
 #include "user_environment.h"
-#endif
