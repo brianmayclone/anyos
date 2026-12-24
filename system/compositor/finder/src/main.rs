@@ -2405,7 +2405,7 @@ fn set_quick_access_drop_preview(target_idx: Option<usize>, append: bool) {
             .set_text(i18n::t("Drop to add at end of Favorites"));
     } else if let Some(idx) = target_idx {
         if idx < s.locations.len() {
-            let text = i18n::tf("Drop before \"{}\"", &[&(s.locations[idx].name)]);
+            let text = i18n::tf("Drop before \"{}\"", &[&i18n::t(&s.locations[idx].name)]);
             s.sb_sel_label.set_text(&text);
         } else {
             s.sb_sel_label.set_text(i18n::t("Drop into Favorites"));
@@ -2479,7 +2479,7 @@ fn draw_path() {
         let name = if let Some((_, _, name)) = share { name.as_str() }
             else if root { "anyOS HD" }
             // The same name as in the sidebar
-            else if let Some(place) = s.locations.iter().find(|l| l.path == path) { place.name.as_str() }
+            else if let Some(place) = s.locations.iter().find(|l| l.path == path) { i18n::t(&place.name) }
             else { path.rsplit('/').next().unwrap_or("") };
         let mut label = String::from(name);
         let mut w = ui::measure_text(&label, 0, 13).0 + 5;
