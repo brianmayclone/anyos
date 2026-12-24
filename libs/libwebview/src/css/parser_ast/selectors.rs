@@ -21,6 +21,7 @@ fn parse_selector_list_ast(input: &str) -> Vec<CssSelectorAst> {
             continue;
         }
         match ch {
+            b'\\' => i = escape_end(bytes, i),
             b'"' | b'\'' => {
                 string_quote = ch;
                 i += 1;
@@ -94,6 +95,7 @@ fn parse_selector_ast(input: &str) -> Option<CssSelectorAst> {
         }
 
         match ch {
+            b'\\' => i = escape_end(bytes, i),
             b'"' | b'\'' => {
                 string_quote = ch;
                 i += 1;

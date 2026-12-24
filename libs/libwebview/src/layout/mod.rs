@@ -4204,3 +4204,17 @@ fn widths_of_blocks_flex_items_and_fieldsets() {
         assert_eq!(places, expected, "{html}");
     }
 }
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn escaped_class_names_select() {
+    let mut view = crate::WebView::new_headless(900, 547);
+    view.set_html_no_js("<style>body { margin:0; width:600px } .\\32 xl\\:a { width:1px } .p > .\\32 xl\\:b { width:2px }
+        .x,.\\32 xl\\:c,.y { width:3px } .g { &.\\32 n { width:4px } } .a\\,b { width:5px } .\\[ { width:6px } .z { width:7px }</style>
+        <b class='2xl:a'></b><div class=p><b class='2xl:b'></b></div><b class='2xl:c'></b><b class='g 2n'></b><b class='a,b'></b>
+        <b class='['></b><b class=z></b><style>b { display:block }</style>");
+    let dom = view.dom().unwrap();
+    let widths: Vec<i32> = (0..dom.nodes.len()).filter(|&id| dom.tag(id) == Some(Tag::B))
+        .filter_map(|id| view.node_bounds(id)).map(|place| place.2).collect();
+    assert_eq!(widths, [1, 2, 3, 4, 5, 6, 7]);
+}

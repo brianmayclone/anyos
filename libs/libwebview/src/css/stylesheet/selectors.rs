@@ -105,6 +105,7 @@ fn split_selector_list_text(input: &str) -> Vec<String> {
         }
 
         match ch {
+            b'\\' => i = escape_end(bytes, i),
             b'"' | b'\'' => {
                 string_quote = ch;
                 i += 1;

@@ -34,7 +34,7 @@ fn read_ident_at(input: &str, i: &mut usize) -> String {
                     *i += 1;
                     count += 1;
                 }
-                if *i < bytes.len() && bytes[*i] == b' ' {
+                if *i < bytes.len() && bytes[*i].is_ascii_whitespace() {
                     *i += 1;
                 }
                 if let Ok(s) = core::str::from_utf8(&bytes[hex_start..hex_start + count]) {
@@ -59,6 +59,15 @@ fn read_ident_at(input: &str, i: &mut usize) -> String {
         }
     }
     result
+}
+
+/// The end of the escape that starts at `i`. A space after a hexadecimal
+/// number belongs to it (https://www.w3.org/TR/css-syntax-3/#consume-escaped-code-point).
+fn escape_end(bytes: &[u8], i: usize) -> usize {
+    let digits = bytes[(i + 1).min(bytes.len())..].iter().take(6).take_while(|b| b.is_ascii_hexdigit()).count();
+    let end = i + 1 + digits.max(1);
+    let space = digits > 0 && bytes.get(end).is_some_and(u8::is_ascii_whitespace);
+    (end + usize::from(space)).min(bytes.len())
 }
 
 fn read_quoted_string_at(input: &str, i: &mut usize) -> String {
