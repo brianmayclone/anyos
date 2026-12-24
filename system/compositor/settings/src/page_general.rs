@@ -432,10 +432,10 @@ fn build_time_zone_card(panel: &ui::View) {
                 3500,
             );
         } else if e.checked {
+            // The pipe belongs to the service. Closing it here would destroy it.
             let pipe = ipc::pipe_open("ntpd");
             if pipe != 0 && pipe != u32::MAX {
                 ipc::pipe_write(pipe, b"sync");
-                ipc::pipe_close(pipe);
             }
         }
     });

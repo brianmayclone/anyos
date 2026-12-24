@@ -134,7 +134,7 @@ fn send_command(cmd: &str) {
         return;
     }
     let written = ipc::pipe_write(pipe_id, cmd.as_bytes());
-    ipc::pipe_close(pipe_id);
+    // The pipe belongs to the service. Closing it here would destroy it.
     if written == u32::MAX {
         println!("Failed to send command to ntpd.");
     } else {
