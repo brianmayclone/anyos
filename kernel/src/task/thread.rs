@@ -481,16 +481,18 @@ impl Thread {
         Self::with_stack(entry, priority, name, KERNEL_STACK_SIZE)
     }
 
-    /// Workers that never run the executable loader can use a smaller
-    /// guarded stack. CLONE_THREAD workers use the fork trampoline with a
-    /// caller-supplied user stack. Kernel workers must opt in explicitly.
+    /// Threads that join a running program, and kernel workers that opt in,
+    /// use a smaller guarded stack. Stacks come from the kernel heap, which
+    /// is much smaller than the RAM, so their size limits the threads of all
+    /// programs together. A browser needs hundreds of them. The deepest use
+    /// measured there, with DLL loading and process creation, was 86 KiB.
     pub(super) fn new_worker(
         entry: extern "C" fn(),
         priority: u8,
         name: &str,
     ) -> Option<Self> {
         let size = if cfg!(target_arch = "x86_64") {
-            1024 * 1024
+            512 * 1024
         } else {
             KERNEL_STACK_SIZE
         };

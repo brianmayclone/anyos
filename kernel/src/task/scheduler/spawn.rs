@@ -56,7 +56,8 @@ fn spawn_blocked_inner(entry: extern "C" fn(), priority: u8, name: &str, start: 
     let tid = {
         // Allocate the Thread object BEFORE acquiring SCHEDULER — same
         // reasoning as spawn().
-        let mut thread = match Thread::new(entry, priority, name).and_then(alloc_thread_box) {
+        let build = if start == WorkerStart::Normal { Thread::new } else { Thread::new_worker };
+        let mut thread = match build(entry, priority, name).and_then(alloc_thread_box) {
             Some(thread) => thread,
             None => return 0,
         };
