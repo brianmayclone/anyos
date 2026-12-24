@@ -1774,6 +1774,8 @@ pub struct JsRuntime {
     pub(crate) stuck: Arc<Vec<(usize, i32)>>,
     measurement_css: Option<Arc<crate::style::PreparedStylesheets>>,
     layout_owner: Option<forced::Owner>,
+    /// The document a copy for scripts takes the adopted style sheets from.
+    sheet_document: Option<JsValue>,
     layout_copy: forced::Slot,
     pub(super) layout_stale: bool,
     commits: u64,
@@ -2081,9 +2083,10 @@ impl JsRuntime {
 
     /// Keep a compact geometry snapshot with the JS worker. Layout trees are
     /// owned by the UI and can be replaced while a script is running.
-    fn forced_turn(&self) -> forced::Turn {
+    fn forced_turn(&mut self) -> forced::Turn {
         forced::Turn {
             owner: self.layout_owner.clone(),
+            document: Some(self.engine.get_global("document")),
             slot: self.layout_copy.clone(),
             stale: self.layout_stale,
             commit: self.commits,
@@ -2185,6 +2188,7 @@ impl JsRuntime {
             stuck: Arc::default(),
             measurement_css: None,
             layout_owner: None,
+            sheet_document: None,
             layout_copy: Default::default(),
             layout_stale: false,
             commits: 0,
@@ -4008,6 +4012,7 @@ impl JsRuntime {
         // bridge collects additions and removals. Filter in registration
         // order once instead of rescanning every unrelated handler for every
         // ancestor during both capture and bubbling.
+        let forced = self.forced_turn();
         let listeners: Vec<_> = self.event_listeners.iter()
             .filter(|listener| listener.on_path(&path, event_name))
             // The load of an element never visits the window.
@@ -4046,7 +4051,7 @@ impl JsRuntime {
             geometry: self.geometry.clone(),
             stuck: self.stuck.clone(),
             measurement: measurement::PendingLayout::new(self),
-            forced: self.forced_turn(),
+            forced,
             completed_animations: self.completed_animations.clone(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),

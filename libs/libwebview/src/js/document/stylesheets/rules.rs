@@ -375,8 +375,11 @@ fn changed(vm: &mut Vm) {
 }
 
 fn announce(vm: &mut Vm) {
+    let document = vm.get_global("document");
     if let Some(b) = get_bridge(vm) {
-        if !matches!(b.mutations.last(), Some(DomMutation::StyleSheetChanged)) {
+        b.forced.document = Some(document);
+        // A layout for the script may have seen the last change already.
+        if b.forced.applied >= b.mutations.len() || !matches!(b.mutations.last(), Some(DomMutation::StyleSheetChanged)) {
             b.mutations.push(DomMutation::StyleSheetChanged);
         }
     }
@@ -413,7 +416,8 @@ impl JsRuntime {
                 }
             }
         };
-        add(None, &self.engine.get_global("document"));
+        let document = self.sheet_document.clone().unwrap_or_else(|| self.engine.get_global("document"));
+        add(None, &document);
         for id in 0..dom.nodes.len() {
             if dom.attr(id, element::components::SHADOW).is_some() {
                 if let Some(root) = self.element_wrappers.get(&(id as i64)) {
@@ -421,7 +425,7 @@ impl JsRuntime {
                 }
             }
         }
-        if let JsValue::String(rules) = self.engine.get_global("document").get_property(REGISTERED) {
+        if let JsValue::String(rules) = document.get_property(REGISTERED) {
             found.push((None, String::from(&*rules)));
         }
         found
@@ -526,4 +530,30 @@ fn shadow_roots_adopt_sheets_for_their_own_tree() {
         .filter(|&n| dom.attr(n, "class") == Some("x") || dom.attr(n, "id") == Some("host")).collect();
     let widths: alloc::vec::Vec<i32> = ids.iter().map(|&id| page.node_bounds(id).map_or(-1, |b| b.2)).collect();
     assert!(widths[0] < 70 && widths[1..] == [88, 77], "{widths:?}");
+}
+
+// Components set their sheets and measure at once, long before the page does.
+#[test]
+fn layouts_for_scripts_know_adopted_and_edited_sheets() {
+    let mut page = crate::WebView::new_headless(900, 547);
+    page.set_html("<body><div id=host></div><p id=x>o</p></body>");
+    page.execute_js(&[String::from(r#"
+        const log = [], host = document.getElementById('host'), x = document.getElementById('x');
+        const sheet = text => { const made = new CSSStyleSheet(); made.replaceSync(text); return made };
+        const root = host.attachShadow({ mode: 'open' });
+        root.innerHTML = '<b id=b><i>1</i><i>2</i></b>';
+        const grid = root.getElementById('b'), columns = () => log.push(getComputedStyle(grid).gridTemplateColumns);
+        columns();
+        root.adoptedStyleSheets = [sheet('b{display:grid;width:300px;grid-template-columns:repeat(auto-fill,100px)}')];
+        columns();
+        document.adoptedStyleSheets = [sheet('p{width:123px}')]; log.push(x.offsetWidth);
+        const style = document.head.appendChild(document.createElement('style'));
+        style.sheet.insertRule('#x{width:77px}'); log.push(x.offsetWidth);
+        setTimeout(() => { x.textContent = 'new'; grid.style.width = '200px'; columns(); log.push(x.offsetWidth); console.log(log.join('|')) });
+    "#)]);
+    for _ in 0..5 {
+        page.tick(20);
+    }
+    let out = page.js_console().join(" ");
+    assert!(out.contains("none|100px 100px 100px|123|77|100px 100px|77"), "{out}");
 }

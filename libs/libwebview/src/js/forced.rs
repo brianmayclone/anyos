@@ -60,6 +60,7 @@ pub fn total_ms() -> u32 {
 #[derive(Default)]
 pub(super) struct Turn {
     pub(super) owner: Option<Owner>,
+    pub(super) document: Option<libjs::JsValue>,
     pub(super) slot: Slot,
     /// The committed document has changes its last layout does not include.
     pub(super) stale: bool,
@@ -345,15 +346,18 @@ impl DomBridge {
 
         view.inline_style_cache.clear();
         view.inline_sheets_dirty = true;
-        view.js_runtime.element_wrappers = Default::default();
+        let made: BTreeMap<usize, i64> = self.forced.ids.iter().map(|(&script, &id)| (id, script)).collect();
         for id in 0..dom.nodes.len() {
-            // Rules edited by script belong to the style element's wrapper.
-            if dom.tag(id) == Some(Tag::Style) {
-                if let Some(wrapper) = self.element_wrappers.get(&(id as i64)) {
+            // Rules edited by script belong to the style element's wrapper,
+            // adopted sheets to that of the shadow root.
+            if dom.tag(id) == Some(Tag::Style) || dom.attr(id, super::element::components::SHADOW).is_some() {
+                let script = made.get(&id).copied().unwrap_or(id as i64);
+                if let Some(wrapper) = self.element_wrappers.get(&script) {
                     view.js_runtime.element_wrappers.insert(id as i64, wrapper.clone());
                 }
             }
         }
+        view.js_runtime.sheet_document = self.forced.document.clone();
         // Only the cascade keeps the old styles, so it can change them in
         // place. Any other owner makes it copy those of the whole page.
         view.prev_styles = Default::default();
@@ -381,6 +385,9 @@ impl DomBridge {
         } else {
             view.layout_document(&dom, None, false);
         }
+        // The copy outlives the turn and must not hold on to its objects.
+        view.js_runtime.element_wrappers = Default::default();
+        view.js_runtime.sheet_document = None;
         view.dom_val = Some(dom);
         self.geometry = view.js_runtime.geometry.clone();
         *self.forced.slot.borrow_mut() = Some(copy);
