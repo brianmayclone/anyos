@@ -123,7 +123,7 @@ fn build_system_shortcuts_card(panel: &ui::View) {
     let card = layout::build_auto_card(panel);
 
     for (i, &(combo, desc)) in SYSTEM_SHORTCUTS.iter().enumerate() {
-        let row = layout::build_setting_row(&card, combo, i == 0);
+        let row = layout::build_setting_row(&card, i18n::t(combo), i == 0);
         let val = ui::Label::new(i18n::t(desc));
         val.set_position(200, 12);
         val.set_size(340, 20);

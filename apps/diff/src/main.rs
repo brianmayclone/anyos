@@ -2113,9 +2113,9 @@ fn set_text_filter(filter: &str) {
     let s = app();
     s.text_filter = String::from(filter);
     if filter.is_empty() {
-        s.status_label.set_text("Text filter cleared");
+        s.status_label.set_text(i18n::t("Text filter cleared"));
     } else {
-        let msg = anyos_std::format!("Filter: \"{}\"", filter);
+        let msg = i18n::tf("Filter: \"{}\"", &[&filter]);
         s.status_label.set_text(&msg);
     }
     recompute();
@@ -2126,13 +2126,13 @@ fn cycle_theme() {
     // Detect current theme by checking one field
     if s.theme.bg_added == THEME_DARK.bg_added {
         s.theme = THEME_LIGHT;
-        s.status_label.set_text("Theme: Light");
+        s.status_label.set_text(i18n::t("Theme: Light"));
     } else if s.theme.bg_added == THEME_LIGHT.bg_added {
         s.theme = THEME_HIGH_CONTRAST;
-        s.status_label.set_text("Theme: High Contrast");
+        s.status_label.set_text(i18n::t("Theme: High Contrast"));
     } else {
         s.theme = THEME_DARK;
-        s.status_label.set_text("Theme: Dark");
+        s.status_label.set_text(i18n::t("Theme: Dark"));
     }
     populate_grid(s);
 }
@@ -2144,7 +2144,7 @@ fn cycle_tab_width() {
         4 => 8,
         _ => 2,
     };
-    let msg = anyos_std::format!("Tab Width: {}", s.tab_width);
+    let msg = i18n::tf("Tab Width: {}", &[&s.tab_width]);
     s.status_label.set_text(&msg);
     populate_grid(s);
 }
@@ -2155,7 +2155,7 @@ fn increase_font_size() {
         s.font_size += 1;
         s.grid.set_font_size(s.font_size);
         s.grid.set_row_height(s.font_size + 7);
-        let msg = anyos_std::format!("Font Size: {}", s.font_size);
+        let msg = i18n::tf("Font Size: {}", &[&s.font_size]);
         s.status_label.set_text(&msg);
     }
 }
@@ -2166,7 +2166,7 @@ fn decrease_font_size() {
         s.font_size -= 1;
         s.grid.set_font_size(s.font_size);
         s.grid.set_row_height(s.font_size + 7);
-        let msg = anyos_std::format!("Font Size: {}", s.font_size);
+        let msg = i18n::tf("Font Size: {}", &[&s.font_size]);
         s.status_label.set_text(&msg);
     }
 }
@@ -2174,8 +2174,8 @@ fn decrease_font_size() {
 fn toggle_whitespace() {
     let s = app();
     s.show_whitespace = !s.show_whitespace;
-    let state = if s.show_whitespace { "ON" } else { "OFF" };
-    let msg = anyos_std::format!("Show Whitespace: {}", state);
+    let state = i18n::t(if s.show_whitespace { "ON" } else { "OFF" });
+    let msg = i18n::tf("Show Whitespace: {}", &[&state]);
     s.status_label.set_text(&msg);
     populate_grid(s);
 }
@@ -2790,7 +2790,7 @@ fn do_search() {
         s.grid.set_selected_row(row as u32);
     }
     let count = s.search_matches.len();
-    let info = anyos_std::format!("{} matches", count);
+    let info = i18n::tf("{} matches", &[&count]);
     s.status_label.set_text(&info);
 }
 
@@ -2899,7 +2899,7 @@ fn do_goto_line() {
                 }
             }
         }
-        let msg = anyos_std::format!("Line {} not found", line_num);
+        let msg = i18n::tf("Line {} not found", &[&line_num]);
         s.status_label.set_text(&msg);
     }
 }
@@ -3008,7 +3008,7 @@ fn save_output() {
         }
     }
     if anyos_std::fs::write_bytes(&s.output_path, output.as_bytes()).is_ok() {
-        let msg = anyos_std::format!("Output saved to {}", s.output_path);
+        let msg = i18n::tf("Output saved to {}", &[&s.output_path]);
         s.status_label.set_text(&msg);
     }
 }
@@ -3038,7 +3038,7 @@ fn copy_selected_line() {
         text.push_str(&s.right_lines[ri]);
     }
     anyui::clipboard_set(&text);
-    s.status_label.set_text("Copied to clipboard");
+    s.status_label.set_text(i18n::t("Copied to clipboard"));
 }
 
 // ── Keyboard handler ────────────────────────────────────────────────────────
@@ -3522,9 +3522,9 @@ fn main() {
         anyui::ColumnDef::new(heading(&cli.right_label, i18n::t("Right"))).width(330),
     ]);
     // ── Context menu on grid ──
-    let ctx_menu = anyui::ContextMenu::new(
-        "Save As Left|Save As Right|-|Ignore Whitespace|Ignore Blank Lines|Ignore Comments|-|Insert > Above|< Insert Above|-|Cycle Theme|Tab Width 2/4/8|Show Whitespace"
-    );
+    let ctx_menu = anyui::ContextMenu::new(&i18n::t_items(
+        "Save As Left|Save As Right|-|Ignore Whitespace|Ignore Blank Lines|Ignore Comments|-|Insert > Above|< Insert Above|-|Cycle Theme|Tab Width 2/4/8|Show Whitespace",
+    ));
     grid.set_context_menu(&ctx_menu);
 
     win.add(&grid);

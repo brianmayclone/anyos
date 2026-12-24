@@ -249,7 +249,7 @@ impl Data {
             }
         }
         if d.calendars.is_empty() {
-            d.add_calendar(Calendar::local(0, "Personal", PALETTE[0]));
+            d.add_calendar(Calendar::local(0, anyos_std::i18n::t("Personal"), PALETTE[0]));
             d.changed = true;
         }
         d

@@ -953,7 +953,7 @@ fn build_ui() {
     let mut cpu_single_scores = [anyui::Label::new(""); NUM_CPU_TESTS];
     for i in 0..NUM_CPU_TESTS {
         let y = CPU_ROW_START + i as i32 * CPU_ROW_STEP;
-        let (ln, ls) = make_label_pair(&panel_cpu, CPU_TEST_NAMES[i], y);
+        let (ln, ls) = make_label_pair(&panel_cpu, i18n::t(CPU_TEST_NAMES[i]), y);
         ln.set_size(200, 16);
         ln.set_font_size(11);
         ls.set_size(100, 16);
@@ -990,7 +990,7 @@ fn build_ui() {
     let mut cpu_multi_scores = [anyui::Label::new(""); NUM_CPU_TESTS];
     for i in 0..NUM_CPU_TESTS {
         let y = CPU_MULTI_ROW_START + i as i32 * CPU_ROW_STEP;
-        let (ln, ls) = make_label_pair(&panel_cpu, CPU_TEST_NAMES[i], y);
+        let (ln, ls) = make_label_pair(&panel_cpu, i18n::t(CPU_TEST_NAMES[i]), y);
         ln.set_size(200, 16);
         ln.set_font_size(11);
         ls.set_size(100, 16);
@@ -1044,7 +1044,7 @@ fn build_ui() {
     let mut gpu_on_scores = [anyui::Label::new(""); NUM_GPU_TESTS];
     for i in 0..NUM_GPU_TESTS {
         let y = 44 + i as i32 * 28;
-        let (ln, ls) = make_label_pair(&panel_gpu, GPU_TEST_NAMES[i], y);
+        let (ln, ls) = make_label_pair(&panel_gpu, i18n::t(GPU_TEST_NAMES[i]), y);
         gpu_on_labels[i] = ln;
         gpu_on_scores[i] = ls;
     }
@@ -1070,7 +1070,7 @@ fn build_ui() {
     let mut gpu_off_scores = [anyui::Label::new(""); NUM_GPU_TESTS];
     for i in 0..NUM_GPU_TESTS {
         let y = 262 + i as i32 * 28;
-        let (ln, ls) = make_label_pair(&panel_gpu, GPU_TEST_NAMES[i], y);
+        let (ln, ls) = make_label_pair(&panel_gpu, i18n::t(GPU_TEST_NAMES[i]), y);
         gpu_off_labels[i] = ln;
         gpu_off_scores[i] = ls;
     }
@@ -1120,7 +1120,7 @@ fn build_ui() {
     let mut gl3d_scores = [anyui::Label::new(""); NUM_GL3D_TESTS];
     for i in 0..NUM_GL3D_TESTS {
         let y = 44 + i as i32 * 28;
-        let (ln, ls) = make_label_pair(&panel_3d, GL3D_TEST_NAMES[i], y);
+        let (ln, ls) = make_label_pair(&panel_3d, i18n::t(GL3D_TEST_NAMES[i]), y);
         gl3d_labels[i] = ln;
         gl3d_scores[i] = ls;
     }
@@ -1202,7 +1202,7 @@ fn build_ui() {
     panel_io.add(&hdr_throughput);
 
     let disk_labels: [anyui::Label; NUM_DISK_TESTS] = core::array::from_fn(|i| {
-        let l = anyui::Label::new(DISK_TEST_NAMES[i]);
+        let l = anyui::Label::new(i18n::t(DISK_TEST_NAMES[i]));
         l.set_position(16, 74 + i as i32 * 28);
         l.set_size(200, 20);
         l.set_text_color(colors.text);
@@ -1504,7 +1504,7 @@ fn tick_benchmark() {
                         .set_text(i18n::t("Starting CPU Multi-Core tests..."));
                     return;
                 }
-                let name = CPU_TEST_NAMES[a.current_test];
+                let name = i18n::t(CPU_TEST_NAMES[a.current_test]);
                 a.lbl_status
                     .set_text(&format!("CPU Single-Core: {}...", name));
                 a.cpu_single_scores[a.current_test].set_text("...");
@@ -1539,7 +1539,7 @@ fn tick_benchmark() {
                         .set_text(i18n::t("Starting GPU OnScreen tests..."));
                     return;
                 }
-                let name = CPU_TEST_NAMES[a.current_test];
+                let name = i18n::t(CPU_TEST_NAMES[a.current_test]);
                 a.lbl_status.set_text(&format!(
                     "{} ({}T): {}...",
                     i18n::t("CPU Multi-Core"),
@@ -1574,7 +1574,7 @@ fn tick_benchmark() {
                         .set_text(i18n::t("Starting GPU OffScreen tests..."));
                     return;
                 }
-                let name = GPU_TEST_NAMES[a.current_test];
+                let name = i18n::t(GPU_TEST_NAMES[a.current_test]);
                 a.lbl_status.set_text(&format!("GPU OnScreen: {}...", name));
                 a.gpu_on_scores[a.current_test].set_text("...");
                 a.gpu_on_scores[a.current_test].set_text_color(tc().accent);
@@ -1602,7 +1602,7 @@ fn tick_benchmark() {
                     a.lbl_status.set_text(i18n::t("Starting 3D tests..."));
                     return;
                 }
-                let name = GPU_TEST_NAMES[a.current_test];
+                let name = i18n::t(GPU_TEST_NAMES[a.current_test]);
                 a.lbl_status
                     .set_text(&format!("GPU OffScreen: {}...", name));
                 a.gpu_off_scores[a.current_test].set_text("...");
@@ -1639,7 +1639,7 @@ fn tick_benchmark() {
                     a.lbl_status.set_text(i18n::t("Starting Disk I/O tests..."));
                     return;
                 }
-                let name = GL3D_TEST_NAMES[a.current_test];
+                let name = i18n::t(GL3D_TEST_NAMES[a.current_test]);
                 a.lbl_status.set_text(&format!("3D: {}...", name));
                 a.gl3d_scores[a.current_test].set_text("...");
                 a.gl3d_scores[a.current_test].set_text_color(tc().accent);
@@ -1660,7 +1660,7 @@ fn tick_benchmark() {
                     finish_benchmark();
                     return;
                 }
-                let name = DISK_TEST_NAMES[a.current_test];
+                let name = i18n::t(DISK_TEST_NAMES[a.current_test]);
                 a.lbl_status.set_text(&format!("Disk I/O: {}...", name));
                 a.disk_scores[a.current_test].set_text("...");
                 a.disk_scores[a.current_test].set_text_color(tc().accent);

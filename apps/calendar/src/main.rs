@@ -122,7 +122,7 @@ impl App {
     }
 
     pub fn set_status(&mut self, s: &str) {
-        self.status.set_text(s);
+        self.status.set_text(anyos_std::i18n::t(s));
         self.status_ticks = 20;
     }
 
@@ -410,7 +410,7 @@ impl App {
             self.paint_side();
             if !sync::busy() {
                 let t = fmt_time(data::now());
-                self.set_status(&msg.unwrap_or_else(|| format!("Synchronised {}", t)));
+                self.set_status(&msg.unwrap_or_else(|| anyos_std::i18n::tf("Synchronised {}", &[&t])));
             } else if let Some(m) = msg {
                 self.set_status(&m);
             }

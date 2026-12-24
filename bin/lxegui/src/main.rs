@@ -64,16 +64,18 @@ fn launch(args: &str) -> Result<(), &'static str> {
     let lease = daemon::acquire_gui(&mut config, || {
         use ui::Widget;
         wait_window.get_or_insert_with(|| {
-            let win = ui::Window::new("Linux application", -1, -1, 396, 120);
-            let label = ui::Label::new("LXE is updating the Linux environment.");
+            use anyos_std::i18n::{self, t};
+            i18n::init();
+            let win = ui::Window::new(t("Linux application"), -1, -1, 396, 120);
+            let label = ui::Label::new(t("LXE is updating the Linux environment."));
             label.set_position(16, 12);
             label.set_size(364, 22);
             win.add(&label);
-            let next = ui::Label::new("Your app will open when the update finishes.");
+            let next = ui::Label::new(t("Your app will open when the update finishes."));
             next.set_position(16, 36);
             next.set_size(364, 22);
             win.add(&next);
-            let cancel = ui::Button::new("Cancel launch");
+            let cancel = ui::Button::new(t("Cancel launch"));
             cancel.set_position(242, 74);
             cancel.set_size(138, 30);
             cancel.on_click(|_| ui::quit());

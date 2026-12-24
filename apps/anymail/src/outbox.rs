@@ -91,7 +91,7 @@ pub(crate) fn send_now(
     let a = app();
     let account = a.config.accounts.get(account_idx).ok_or_else(|| String::from("Unknown account"))?.clone();
     let via = if account.is_exchange() { crate::protocol::exchange::label(&account).into() } else { account.smtp_host.clone() };
-    set_status(&format!("Sending via {}...", via));
+    set_status(&anyos_std::i18n::tf("Sending via {}...", &[&via]));
     if let Err(e) = transmit(&account, recipients, bcc, data) {
         applog::error(&account.email, &format!("Send failed: {}", e));
         set_status(&format!("{}: {}", t("Send failed"), e));

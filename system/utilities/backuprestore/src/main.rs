@@ -398,13 +398,14 @@ fn create_backup_archive(path: &str) -> Result<BackupOutcome, String> {
 
 fn backup_warning_text(outcome: &BackupOutcome) -> String {
     let count = outcome.skipped_refs.len();
-    let mut text = format!(
-        "Backup created, but {} reference{} could not be exported.\n\nThis can lead to missing app data when restoring this backup.",
-        count,
-        if count == 1 { "" } else { "s" },
+    let mut text = i18n::tf(
+        "Backup created. Not included: {}.\n\nApp data can be missing after a restore.",
+        &[&count],
     );
     if let Some(first) = outcome.skipped_refs.first() {
-        text.push_str("\n\nExample target:\n");
+        text.push_str("\n\n");
+        text.push_str(i18n::t("Example:"));
+        text.push('\n');
         text.push_str(&first.target_path);
     }
     text

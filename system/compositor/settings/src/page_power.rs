@@ -205,7 +205,7 @@ fn build_status_card(panel: &ui::View) {
     layout::build_info_row(
         &card,
         i18n::t("Profile"),
-        profile_label(info.profile),
+        i18n::t(profile_label(info.profile)),
         false,
     );
     layout::build_separator(&card);
@@ -235,7 +235,7 @@ fn build_profile_card(panel: &ui::View, profile: u32) {
     let card = layout::build_auto_card(panel);
     let row = layout::build_setting_row(&card, i18n::t("Energy Profile"), true);
 
-    let dd = ui::DropDown::new(PROFILE_ITEMS);
+    let dd = ui::DropDown::new(&i18n::t_items(PROFILE_ITEMS));
     dd.set_dock(ui::DOCK_FILL);
     dd.set_margin(196, 8, 0, 8);
     dd.set_size(220, 28);
@@ -253,7 +253,7 @@ fn build_scheduler_card(panel: &ui::View) {
 
     let placement_row = layout::build_setting_row(&card, i18n::t("Task Placement"), true);
     let placement = read_placement();
-    let dd = ui::DropDown::new(PLACEMENT_ITEMS);
+    let dd = ui::DropDown::new(&i18n::t_items(PLACEMENT_ITEMS));
     dd.set_dock(ui::DOCK_FILL);
     dd.set_margin(196, 8, 0, 8);
     dd.set_size(220, 28);

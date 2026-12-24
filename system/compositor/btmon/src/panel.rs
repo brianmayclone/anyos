@@ -1,6 +1,10 @@
 use super::{Action, Monitor, Popup, State, WIDTH};
 use crate::tray::Surface;
-use anyos_std::{format, String};
+use anyos_std::{
+    format,
+    i18n::{t, tf},
+    String,
+};
 
 struct Palette {
     bg: u32,
@@ -75,7 +79,9 @@ fn label(s: &Surface, x: i32, center: i32, color: u32, bold: bool, size: u16, te
     s.text(x, center - h / 2, color, id, size, text);
 }
 
+/// Centered and translated
 fn centered(s: &Surface, cx: i32, y: i32, color: u32, bold: bool, size: u16, text: &str) {
+    let text = t(text);
     let width = s.text_width(bold as u32, size, text) as i32;
     label(s, cx - width / 2, y, color, bold, size, text);
 }
@@ -213,7 +219,7 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
     let rune = if model.available() { 0xFFFFFFFF } else { c.dim };
     mark(&mut s, 34, 33, rune);
     label(&s, 64, 24, c.text, true, 16, "Bluetooth");
-    label(&s, 64, 44, c.dim, false, 12, status(model));
+    label(&s, 64, 44, c.dim, false, 12, t(status(model)));
     if let Some(action) = model.action() {
         let color = if model.pressed == Some(action) {
             0xFF005DC6
@@ -243,7 +249,7 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
     if model.hover == Some(Action::Settings) {
         s.fill_rounded_rect_aa(10, footer - 16, 300, 32, 8, c.tint)
     }
-    label(&s, 20, footer, c.text, false, 13, "Bluetooth Settings…");
+    label(&s, 20, footer, c.text, false, 13, t("Bluetooth Settings…"));
     for i in -4i32..=4 {
         s.fill_rect(295 - i.abs(), footer + i, 2, 1, c.dim)
     }
@@ -266,7 +272,7 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
             .selected
             .as_ref()
             .map(|d| fit_name(&s, &d.display_name()))
-            .unwrap_or_else(|| "Current device".into());
+            .unwrap_or_else(|| t("Current device").into());
         centered(
             &s,
             160,
@@ -274,7 +280,7 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
             c.dim,
             false,
             12,
-            &format!("{} will disconnect.", current),
+            &tf("{} will disconnect.", &[&current]),
         );
         for (x, yes, title) in [(16, false, "Cancel"), (166, true, "Switch")] {
             let action = Some(Action::Switch(yes));
@@ -384,11 +390,11 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
         c.dim,
         true,
         12,
-        if model.known() > 0 {
+        t(if model.known() > 0 {
             "My devices"
         } else {
             "Nearby devices"
-        },
+        }),
     );
     if model.total > 4 {
         let text = format!(
@@ -415,7 +421,7 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
     if let Some(n) = model.split() {
         let h = 34 * n as u32;
         s.fill_rounded_rect_aa(12, 90, 296, h, 10, c.card);
-        label(&s, 16, 105 + h as i32, c.dim, true, 12, "Other devices");
+        label(&s, 16, 105 + h as i32, c.dim, true, 12, t("Other devices"));
         s.fill_rounded_rect_aa(12, 120 + h as i32, 296, win.height - 174 - h, 10, c.card);
     } else {
         s.fill_rounded_rect_aa(12, 90, 296, win.height - 144, 10, c.card);
@@ -473,7 +479,7 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
         );
         let name = fit_name(&s, &device.display_name());
         label(&s, 56, y, c.text, false, 13, &name);
-        let state = if active {
+        let state = t(if active {
             if hovered {
                 "Disconnect"
             } else {
@@ -485,7 +491,7 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
             "Connect"
         } else {
             "Pair…"
-        };
+        });
         label(
             &s,
             294 - s.text_width(0, 12, state) as i32,

@@ -1,6 +1,7 @@
 //! Signed private SMB mounts and explicitly approved public guest shares.
 //! Referrals always open an empty form. No credentials follow a redirect.
 use super::{app, end_edit, open_directory, read_entries, ui, unc::Share, FileEntry, Widget};
+use anyos_std::i18n::{t, tf};
 use anyos_std::{format, fs, net, process::Thread, sys, vec, Box, String, Vec};
 use core::{
     ptr,
@@ -126,7 +127,7 @@ fn referral(share: Share, mut seen: Vec<String>, data: &[u8], signed: bool) -> O
 }
 
 fn alert(text: &str) {
-    ui::MessageBox::show(ui::MessageBoxType::Alert, text, None)
+    ui::MessageBox::show(ui::MessageBoxType::Alert, t(text), None)
 }
 
 pub fn open(text: &str) {
@@ -140,11 +141,11 @@ pub fn open(text: &str) {
 
 fn confirm(share: Share, seen: Vec<String>, signed_only: bool) {
     let tc = ui::theme::colors();
-    let title = if seen.is_empty() {
+    let title = t(if seen.is_empty() {
         "Connect to server"
     } else {
         "Follow DFS referral?"
-    };
+    });
     // Never truncate the referred hostname in an authentication prompt.
     let endpoint = format!(r"\{}", share.request());
     let mut lines = Vec::new();
@@ -179,7 +180,7 @@ fn confirm(share: Share, seen: Vec<String>, signed_only: bool) {
         let f = ui::TextField::new();
         f.set_position(20, y);
         f.set_size(448, 34);
-        f.set_placeholder(hint);
+        f.set_placeholder(t(hint));
         win.add(&f);
         f
     };
@@ -187,7 +188,7 @@ fn confirm(share: Share, seen: Vec<String>, signed_only: bool) {
         label(line, 14 + i as i32 * 21, 15);
     }
     label(
-        "Your account uses SMB signing. File data is not encrypted.",
+        t("Your account uses SMB signing. File data is not encrypted."),
         43 + extra,
         13,
     );
@@ -195,15 +196,15 @@ fn confirm(share: Share, seen: Vec<String>, signed_only: bool) {
     let password = field("Password", 120 + extra);
     password.set_password_mode(true);
     label(
-        if signed_only {
+        t(if signed_only {
             "Sign in separately. Your previous credentials were not sent."
         } else {
             "Guest access is unsigned and visible to all local users."
-        },
+        }),
         183 + extra,
         13,
     );
-    let cancel = ui::Button::new("Cancel");
+    let cancel = ui::Button::new(t("Cancel"));
     cancel.set_position(242, 244 + extra);
     cancel.set_size(98, 34);
     cancel.on_click(move |_| {
@@ -212,7 +213,7 @@ fn confirm(share: Share, seen: Vec<String>, signed_only: bool) {
     });
     win.add(&cancel);
     if !signed_only {
-        let guest = ui::Button::new("Connect as Guest");
+        let guest = ui::Button::new(t("Connect as Guest"));
         guest.set_position(20, 244 + extra);
         guest.set_size(154, 34);
         let target = share.clone();
@@ -232,7 +233,7 @@ fn confirm(share: Share, seen: Vec<String>, signed_only: bool) {
         });
         win.add(&guest);
     }
-    let button = ui::Button::new("Connect");
+    let button = ui::Button::new(t("Connect"));
     button.set_position(348, 244 + extra);
     button.set_size(120, 34);
     button.set_color(tc.accent);
@@ -286,7 +287,7 @@ fn begin(job: Job) {
     match Thread::spawn_with_stack(worker, 256 * 1024, "Finder SMB") {
         Ok(thread) => {
             app().network_task = Some(thread);
-            app().sb_items_label.set_text("Connecting…");
+            app().sb_items_label.set_text(t("Connecting…"));
         }
         Err(_) => {
             let p = REQUEST.swap(ptr::null_mut(), Ordering::Acquire);
@@ -306,7 +307,7 @@ pub fn poll() {
     drop(app().network_task.take());
     let result = unsafe { Box::from_raw(p) };
     let count = app().entries.len();
-    app().sb_items_label.set_text(&format!("{count} items"));
+    app().sb_items_label.set_text(&tf("{} items", &[&count]));
     match *result {
         Ok(Connected::Directory(root, path, share, entries)) => {
             app().share_names.push((root, share.host, share.share));

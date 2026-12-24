@@ -84,6 +84,18 @@ pub fn t(key: &str) -> &str {
     key
 }
 
+/// Translate the entries of a menu or list that are separated by `|`.
+pub fn t_items(items: &str) -> String {
+    let mut out = String::new();
+    for (i, item) in items.split('|').enumerate() {
+        if i > 0 {
+            out.push('|');
+        }
+        out.push_str(t(item));
+    }
+    out
+}
+
 /// Translate a template and fill its `{}` places in order.
 ///
 /// The whole sentence is one key, so a translation can phrase it freely.

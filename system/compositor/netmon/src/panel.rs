@@ -5,7 +5,11 @@ use crate::{
     wireless::{name, View},
     Action, Menu, Popup, ROWS, ROW_H, Y_LIST,
 };
-use anyos_std::{format, String};
+use anyos_std::{
+    format,
+    i18n::{t, tf},
+    String,
+};
 
 #[derive(Clone, Copy)]
 struct Theme {
@@ -49,7 +53,7 @@ const GREEN: u32 = 0xff34c759;
 fn label(ap: &net::BssInfo) -> String {
     let bytes = name(ap);
     if bytes.is_empty() {
-        return String::from("Hidden network");
+        return String::from(t("Hidden network"));
     }
     if let Ok(s) = core::str::from_utf8(bytes) {
         if !s
@@ -152,17 +156,21 @@ struct Panel<'a> {
     m: &'a Menu,
 }
 impl Panel<'_> {
-    fn text(&self, x: i32, y: i32, c: u32, font: u32, size: u16, t: &str) {
-        self.s.text(x, y, c, font, size, t);
+    /// Text as it is, such as the name of a network. The other functions
+    /// translate what they draw.
+    fn text(&self, x: i32, y: i32, c: u32, font: u32, size: u16, text: &str) {
+        self.s.text(x, y, c, font, size, text);
     }
-    fn right(&self, x: i32, y: i32, c: u32, t: &str) {
-        self.text(x - self.s.text_width(0, 12, t) as i32, y, c, 0, 12, t);
+    fn right(&self, x: i32, y: i32, c: u32, text: &str) {
+        let text = t(text);
+        self.text(x - self.s.text_width(0, 12, text) as i32, y, c, 0, 12, text);
     }
-    fn title(&self, x: i32, y: i32, t: &str) {
-        self.text(x, y, self.p.text, 1, 16, t);
+    fn title(&self, x: i32, y: i32, text: &str) {
+        self.text(x, y, self.p.text, 1, 16, t(text));
     }
-    fn hint(&self, x: i32, y: i32, t: &str) {
-        self.text(x, y, self.p.dim, 0, 12, t);
+    fn hint(&self, x: i32, y: i32, text: &str) {
+        let text = fitted(&self.s, String::from(t(text)), (304 - x) as u32, 0, 12);
+        self.text(x, y, self.p.dim, 0, 12, &text);
     }
     fn card(&mut self, y: i32, h: u32, hover: bool) {
         self.s.fill_rounded_rect_aa(
@@ -192,7 +200,7 @@ impl Panel<'_> {
         y: i32,
         w: u32,
         action: Action,
-        t: &str,
+        text: &str,
         primary: bool,
         enabled: bool,
     ) {
@@ -218,18 +226,21 @@ impl Panel<'_> {
             self.p.text
         };
         self.s.fill_rounded_rect_aa(x, y, w, 32, 8, bg);
+        let text = t(text);
         self.text(
-            x + (w as i32 - self.s.text_width(0, 13, t) as i32) / 2,
+            x + (w as i32 - self.s.text_width(0, 13, text) as i32) / 2,
             y + 7,
             fg,
             0,
             13,
-            t,
+            text,
         );
     }
     fn header(&self, name: &str) {
-        self.text(18, 16, self.p.accent, 0, 13, "‹  Back");
-        self.title(94, 14, name);
+        let back = format!("‹  {}", t("Back"));
+        self.text(18, 16, self.p.accent, 0, 13, &back);
+        let x = 94.max(18 + self.s.text_width(0, 13, &back) as i32 + 18);
+        self.title(x, 14, name);
     }
     fn pair(&self, y: i32, key: &str, value: &str) {
         self.hint(28, y, key);
@@ -276,7 +287,7 @@ impl Panel<'_> {
         let p = self.p;
         self.title(18, 14, "Network");
         let active = icon_state(self.m).0 != crate::status::Link::Offline;
-        let state = if active { "Connected" } else { "Offline" };
+        let state = t(if active { "Connected" } else { "Offline" });
         let start = 302 - self.s.text_width(0, 12, state) as i32;
         self.text(start, 17, p.dim, 0, 12, state);
         let x = start - 10;
@@ -341,11 +352,11 @@ impl Panel<'_> {
                 p.text,
                 1,
                 13,
-                if w.detected {
+                t(if w.detected {
                     "Adapter detected"
                 } else {
                     "No Wi-Fi adapter"
-                },
+                }),
             );
             self.hint(
                 70,
@@ -433,7 +444,7 @@ impl Panel<'_> {
             );
             let name = fitted(&self.s, label(ap), 164, 0, 13);
             self.text(62, y + 4, p.text, 0, 13, &name);
-            self.text(62, y + 21, p.dim, 0, 11, ap.security.label());
+            self.text(62, y + 21, p.dim, 0, 11, t(ap.security.label()));
             if selected {
                 self.right(289, y + 11, p.accent, "Joined");
             } else if w.known(ap) {
@@ -451,11 +462,9 @@ impl Panel<'_> {
             self.hint(
                 18,
                 386,
-                &format!(
+                &tf(
                     "{}–{} of {}",
-                    1 + w.offset,
-                    w.offset + count,
-                    w.networks.len()
+                    &[&(1 + w.offset), &(w.offset + count), &w.networks.len()],
                 ),
             );
         }
@@ -503,7 +512,7 @@ impl Panel<'_> {
             }
             self.s
                 .fill_rect(27 + n.min(29) as i32 * 9, 137, 1, 16, self.p.accent);
-            self.text(18, 179, self.p.text, 0, 13, "Auto-join this session");
+            self.text(18, 179, self.p.text, 0, 13, t("Auto-join this session"));
             self.toggle(177, *remember);
             if w.message.is_empty() && ap.security == net::WifiSecurity::Wpa2Personal {
                 self.hint(18, 207, "8–63 ASCII characters or 64 hex digits");

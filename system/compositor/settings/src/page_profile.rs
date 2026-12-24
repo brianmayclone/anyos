@@ -97,7 +97,11 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     } else {
         let msg = ui::Label::new(if de { "Als root verwalten" } else { "Manage as root" });
         msg.set_dock(ui::DOCK_RIGHT);
-        msg.set_size(170, 36);
+        msg.set_size(170, 20);
+        msg.set_margin(8, 12, 0, 0);
+        msg.set_text_align(ui::TEXT_ALIGN_RIGHT);
+        msg.set_padding(0, 2, 0, 0);
+        msg.set_font_size(13);
         msg.set_text_color(layout::text_dim());
         row.add(&msg);
     }
@@ -148,7 +152,7 @@ fn build_avatar_card(panel: &ui::View) {
 
     let reset = ui::Button::new(i18n::t("Reset"));
     reset.set_position(278, 70);
-    reset.set_size(90, 28);
+    reset.set_size(110, 28);
     reset.on_click(|_| clear_avatar());
     row.add(&reset);
 

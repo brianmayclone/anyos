@@ -161,7 +161,7 @@ pub(crate) fn open(start: Page) {
     let img_combo = anyui::ComboBox::new();
     img_combo.set_position(230, 244);
     img_combo.set_size(220, 26);
-    img_combo.set_items("Ask each time|Always load|Never load");
+    img_combo.set_items(&anyos_std::i18n::t_items("Ask each time|Always load|Never load"));
     img_combo.set_selected_index(Some(crate::app().config.remote_images.min(2)));
     p_gen.add(&img_combo);
     style::note(&p_gen, t("Remote images can tell the sender that you read the mail."), 44, 282, 540);

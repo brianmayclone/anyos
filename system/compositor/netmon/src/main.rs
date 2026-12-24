@@ -268,9 +268,14 @@ impl Menu {
             let before = self.lans.iter().find(|a| a.mac == lan.mac);
             if before.is_some_and(|a| up(a) != up(lan)) {
                 if up(lan) {
-                    client.show_notification("Ethernet connected", &ip(lan.ip), None, 2600);
+                    client.show_notification(anyos_std::i18n::t("Ethernet connected"), &ip(lan.ip), None, 2600);
                 } else {
-                    client.show_notification("Ethernet disconnected", "Link is down", None, 2600);
+                    client.show_notification(
+                        anyos_std::i18n::t("Ethernet disconnected"),
+                        anyos_std::i18n::t("Link is down"),
+                        None,
+                        2600,
+                    );
                 }
             }
         }
@@ -303,6 +308,7 @@ fn main() {
     if !libfont_client::init() {
         return;
     }
+    anyos_std::i18n::init();
     let Some(client) = TrayClient::init() else {
         return;
     };

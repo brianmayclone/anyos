@@ -1,4 +1,5 @@
 //! Modal dialogs: event editor, account / calendar dialog, settings.
+use anyos_std::i18n::{t, t_items, tf};
 use crate::data::PALETTE;
 use crate::date::*;
 use crate::model::*;
@@ -13,7 +14,7 @@ fn tx(w: &impl Widget) -> String {
 }
 
 fn label(win: &ui::Window, s: &str, x: i32, y: i32, w: u32) -> ui::Label {
-    let l = ui::Label::new(s);
+    let l = ui::Label::new(t(s));
     l.set_position(x, y);
     l.set_size(w, 18);
     l.set_font_size(12);
@@ -31,7 +32,7 @@ fn field(win: &ui::Window, x: i32, y: i32, w: u32) -> ui::TextField {
 }
 
 fn button(win: &ui::Window, s: &str, x: i32, y: i32, w: u32) -> ui::Button {
-    let b = ui::Button::new(s);
+    let b = ui::Button::new(t(s));
     b.set_position(x, y);
     b.set_size(w, 30);
     win.add(&b);
@@ -87,13 +88,13 @@ impl Editor {
         }
         let cal_rec = a.data.cal(ev.cal);
         let readonly = cal_rec.is_some_and(|c| c.readonly);
-        let win = ui::Window::new(if is_new { "New event" } else { "Edit event" }, -1, -1, 480, 612);
+        let win = ui::Window::new(t(if is_new { "New event" } else { "Edit event" }), -1, -1, 480, 612);
         win.set_modal(&a.win);
         let tc = ui::theme::colors();
         let _ = tc;
 
         let title = field(&win, 20, 16, 440);
-        title.set_placeholder("Add title");
+        title.set_placeholder(t("Add title"));
         title.set_text(&ev.title);
 
         label(&win, "Calendar", 20, 56, 100);
@@ -105,7 +106,7 @@ impl Editor {
         cal.set_selected_index(cal_ids.iter().position(|&i| i == ev.cal).unwrap_or(0) as u32);
         win.add(&cal);
 
-        let allday = ui::Checkbox::new("All day");
+        let allday = ui::Checkbox::new(t("All day"));
         allday.set_position(130, 92);
         allday.set_size(200, 24);
         ui::Control::from_id(allday.id()).set_state(ev.all_day as u32);
@@ -139,7 +140,7 @@ impl Editor {
         etime.set_visible(!ev.all_day);
 
         label(&win, "Repeat", 20, 208, 100);
-        let rep = ui::DropDown::new(REPEAT);
+        let rep = ui::DropDown::new(&t_items(REPEAT));
         rep.set_position(130, 204);
         rep.set_size(200, 28);
         rep.set_selected_index(match ev.rule.freq {
@@ -152,7 +153,7 @@ impl Editor {
         win.add(&rep);
 
         let ends_label = label(&win, "Ends", 20, 246, 100);
-        let ends = ui::DropDown::new(ENDS);
+        let ends = ui::DropDown::new(&t_items(ENDS));
         ends.set_position(130, 242);
         ends.set_size(150, 28);
         ends.set_selected_index(if ev.rule.count > 0 { 1 } else if ev.rule.until != i64::MAX { 2 } else { 0 });
@@ -166,7 +167,7 @@ impl Editor {
         win.add(&until);
 
         label(&win, "Reminder", 20, 286, 100);
-        let rem = ui::DropDown::new(REMIND);
+        let rem = ui::DropDown::new(&t_items(REMIND));
         rem.set_position(130, 282);
         rem.set_size(200, 28);
         rem.set_selected_index(REMIND_MIN.iter().position(|&m| m == ev.reminder).unwrap_or(0) as u32);
@@ -417,7 +418,7 @@ impl RecurDlg {
             Pending::Save { .. } => ("Edit recurring event", "Apply the changes to this event only or to all events?"),
             Pending::Delete { .. } => ("Delete recurring event", "Delete only this event or all events of the series?"),
         };
-        let win = ui::Window::new(title, -1, -1, 420, 150);
+        let win = ui::Window::new(t(title), -1, -1, 420, 150);
         match a.editor.as_ref() {
             Some(e) if from_editor => win.set_modal(&e.win),
             _ => win.set_modal(&a.win),
@@ -529,11 +530,11 @@ impl AccountDlg {
             old.win.destroy();
         }
         let existing = edit.and_then(|id| a.data.cal(id)).cloned();
-        let win = ui::Window::new(if edit.is_some() { "Calendar settings" } else { "Add calendar" }, -1, -1, 500, 470);
+        let win = ui::Window::new(t(if edit.is_some() { "Calendar settings" } else { "Add calendar" }), -1, -1, 500, 470);
         win.set_modal(&a.win);
 
         label(&win, "Type", 20, 24, 100);
-        let kind = ui::DropDown::new("CalDAV account (iCloud, Nextcloud, Fastmail…)|Subscribe to ICS / webcal URL|Local calendar|Google Calendar (sign in with Google)|Exchange Online (Microsoft 365)");
+        let kind = ui::DropDown::new(&t_items("CalDAV account (iCloud, Nextcloud, Fastmail…)|Subscribe to ICS / webcal URL|Local calendar|Google Calendar (sign in with Google)|Exchange Online (Microsoft 365)"));
         kind.set_position(130, 20);
         kind.set_size(350, 28);
         kind.set_selected_index(match existing.as_ref().map(|c| c.kind) {
@@ -597,7 +598,7 @@ impl AccountDlg {
             }
             if c.last_sync > 0 {
                 let (y, m, d, hh, mm) = split(c.last_sync);
-                status.set_text(&format!("Last synchronised {:02}.{:02}.{} {:02}:{:02}", d, m, y, hh, mm));
+                status.set_text(&tf("Last synchronised {}", &[&format_args!("{:02}.{:02}.{} {:02}:{:02}", d, m, y, hh, mm)]));
             }
         }
 
@@ -651,7 +652,7 @@ impl AccountDlg {
         self.pass.set_visible(show_pass);
         self.lbl_pass.set_visible(show_pass);
         self.user.set_enabled(self.edit.is_none() || k < 3);
-        self.lbl_user.set_text(if k == 4 { "Microsoft" } else if k == 3 { "Google account" } else { "User" });
+        self.lbl_user.set_text(t(if k == 4 { "Microsoft" } else if k == 3 { "Google account" } else { "User" }));
         self.user.set_placeholder(match k {
             4 => "name@company.com", 3 => "you@gmail.com", _ => "",
         });
@@ -661,9 +662,9 @@ impl AccountDlg {
             self.set_status("");
         }
         self.url.set_placeholder(if k == 1 { "webcal://calendar.example.com/feed.ics" } else { "https://caldav.example.com/dav/" });
-        self.ok.set_text(if k == 4 { "Accounts" } else if self.edit.is_some() { "Save" } else if k >= 3 { "Sign in" } else if remote { "Connect" } else { "Add" });
+        self.ok.set_text(t(if k == 4 { "Accounts" } else if self.edit.is_some() { "Save" } else if k >= 3 { "Sign in" } else if remote { "Connect" } else { "Add" }));
         if self.edit.is_none() && self.name.id() != 0 && k == 2 && tx(&self.name).is_empty() {
-            self.name.set_text("New calendar");
+            self.name.set_text(t("New calendar"));
         }
     }
 
@@ -675,7 +676,7 @@ impl AccountDlg {
     }
 
     pub fn set_status(&self, s: &str) {
-        self.status.set_text(s);
+        self.status.set_text(t(s));
     }
 
     pub fn submit() {
@@ -747,7 +748,7 @@ impl AccountDlg {
                     d.set_status("Enter the calendar URL.");
                     return;
                 }
-                let mut c = Calendar::local(0, if name.trim().is_empty() { "Subscribed calendar" } else { name.trim() }, color);
+                let mut c = Calendar::local(0, if name.trim().is_empty() { t("Subscribed calendar") } else { name.trim() }, color);
                 c.kind = Kind::Ics;
                 c.readonly = true;
                 c.url = crate::caldav::normalize_url(&url);
@@ -763,7 +764,7 @@ impl AccountDlg {
                 a.set_status("Synchronising…");
             }
             _ => {
-                let id = a.data.add_calendar(Calendar::local(0, if name.trim().is_empty() { "New calendar" } else { name.trim() }, color));
+                let id = a.data.add_calendar(Calendar::local(0, if name.trim().is_empty() { t("New calendar") } else { name.trim() }, color));
                 let _ = id;
                 AccountDlg::close();
                 a.after_edit(&[]);

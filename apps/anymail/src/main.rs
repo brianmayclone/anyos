@@ -108,7 +108,7 @@ pub(crate) fn now_string() -> String {
 }
 
 fn set_status(text: &str) {
-    app().status_label.set_text(text);
+    app().status_label.set_text(anyos_std::i18n::t(text));
 }
 
 fn tc() -> &'static anyui::theme::ThemeColors {
@@ -148,7 +148,7 @@ fn oauth_tick() {
 }
 
 fn provider_items() -> &'static str {
-    "iCloud|Google Gmail|Microsoft Outlook|Yahoo Mail|Fastmail|GMX|WEB.DE|Exchange (EWS)|Microsoft Graph|Custom"
+    "iCloud|Google Gmail|Microsoft Outlook|Yahoo Mail|Fastmail|GMX|WEB.DE|Exchange (EWS)|Microsoft Graph|Other"
 }
 
 fn provider_from_index(index: u32) -> AccountProvider {
@@ -438,9 +438,9 @@ fn update_provider_copy(
     note: &anyui::Label,
 ) {
     let (heading, subheading, guidance) = provider_heading(provider);
-    title.set_text(heading);
-    subtitle.set_text(subheading);
-    note.set_text(guidance);
+    title.set_text(anyos_std::i18n::t(heading));
+    subtitle.set_text(anyos_std::i18n::t(subheading));
+    note.set_text(anyos_std::i18n::t(guidance));
 }
 
 fn update_wizard_step(
@@ -458,9 +458,9 @@ fn update_wizard_step(
     btn_back.set_visible(step > 0);
     btn_test.set_visible(step == 2);
     match step {
-        0 => btn_next.set_text("Continue"),
-        1 => btn_next.set_text("Review"),
-        _ => btn_next.set_text("Save Account"),
+        0 => btn_next.set_text(anyos_std::i18n::t("Continue")),
+        1 => btn_next.set_text(anyos_std::i18n::t("Review")),
+        _ => btn_next.set_text(anyos_std::i18n::t("Save Account")),
     }
 }
 
@@ -2345,7 +2345,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     let title = if convert.is_some() {
         t("Convert to IMAP account")
     } else if first_run || add_new {
-        "Add Mail Account"
+        t("Add Mail Account")
     } else {
         t("Account Settings")
     };
@@ -2367,46 +2367,45 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     let root = anyui::View::new();
     root.set_dock(anyui::DOCK_FILL);
     root.set_color(colors.window_bg);
-    root.set_padding(20, 20, 20, 20);
 
     let hero = anyui::View::new();
     hero.set_position(0, 0);
-    hero.set_size(580, 92);
+    hero.set_size(620, 92);
     hero.set_color(colors.sidebar_bg);
     root.add(&hero);
 
     let hero_title = anyui::Label::new(if first_run {
-        "Welcome to anyMail"
+        t("Welcome to anyMail")
     } else if add_new {
-        "Add another account"
+        t("Add another account")
     } else {
-        "Refine your mail account"
+        t("Refine your mail account")
     });
-    hero_title.set_position(18, 16);
-    hero_title.set_size(360, 28);
+    hero_title.set_position(24, 16);
+    hero_title.set_size(572, 32);
     hero_title.set_font_size(24);
     hero_title.set_text_color(colors.text);
     hero.add(&hero_title);
 
     let hero_subtitle = anyui::Label::new(if first_run {
-        "Choose a provider and let anyMail prepare a clean account setup."
+        t("Choose a provider and let anyMail prepare a clean account setup.")
     } else if add_new {
-        "Connect an additional mailbox. All accounts appear side by side in the folder list."
+        t("Connect an additional mailbox. All accounts appear side by side in the folder list.")
     } else {
-        "Adjust provider defaults, credentials and transport settings in one guided flow."
+        t("Adjust provider defaults, credentials and transport settings in one guided flow.")
     });
-    hero_subtitle.set_position(18, 48);
-    hero_subtitle.set_size(540, 24);
+    hero_subtitle.set_position(24, 52);
+    hero_subtitle.set_size(572, 24);
     hero_subtitle.set_text_color(colors.text_secondary);
     hero.add(&hero_subtitle);
 
     let page_provider = anyui::View::new();
-    page_provider.set_position(0, 108);
+    page_provider.set_position(20, 108);
     page_provider.set_size(580, 340);
     page_provider.set_color(colors.window_bg);
     root.add(&page_provider);
 
-    let provider_intro = anyui::Label::new("Mail provider");
+    let provider_intro = anyui::Label::new(t("Mail provider"));
     provider_intro.set_position(4, 0);
     provider_intro.set_size(160, 22);
     provider_intro.set_font_size(18);
@@ -2414,14 +2413,14 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     page_provider.add(&provider_intro);
 
     let provider_help = anyui::Label::new(
-        "Pick the provider you want to connect. You can still fine-tune server settings before saving.",
+        t("Pick the provider you want to connect. You can still fine-tune server settings before saving."),
     );
     provider_help.set_position(4, 28);
     provider_help.set_size(560, 22);
     provider_help.set_text_color(colors.text_secondary);
     page_provider.add(&provider_help);
 
-    let provider_list = anyui::ListBox::new(provider_items());
+    let provider_list = anyui::ListBox::new(&anyos_std::i18n::t_items(provider_items()));
     provider_list.set_position(4, 66);
     provider_list.set_size(240, 220);
     page_provider.add(&provider_list);
@@ -2435,13 +2434,13 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
 
     let provider_card_subtitle = anyui::Label::new("");
     provider_card_subtitle.set_position(272, 104);
-    provider_card_subtitle.set_size(280, 54);
+    provider_card_subtitle.set_size(296, 54);
     provider_card_subtitle.set_text_color(colors.text_secondary);
     page_provider.add(&provider_card_subtitle);
 
     let provider_card_note = anyui::Label::new("");
     provider_card_note.set_position(272, 176);
-    provider_card_note.set_size(280, 88);
+    provider_card_note.set_size(296, 88);
     provider_card_note.set_text_color(colors.text);
     page_provider.add(&provider_card_note);
 
@@ -2456,13 +2455,13 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     page_provider.add(&btn_export);
 
     let page_login = anyui::View::new();
-    page_login.set_position(0, 108);
+    page_login.set_position(20, 108);
     page_login.set_size(580, 340);
     page_login.set_color(colors.window_bg);
     page_login.set_visible(false);
     root.add(&page_login);
 
-    let login_title = anyui::Label::new("Sign in");
+    let login_title = anyui::Label::new(t("Sign in"));
     login_title.set_position(4, 0);
     login_title.set_size(160, 22);
     login_title.set_font_size(18);
@@ -2529,7 +2528,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     y += row_h + 12;
 
     let autofill_note = anyui::Label::new(
-        "You can review the server settings before saving.",
+        t("You can review the server settings before saving."),
     );
     autofill_note.set_position(8, y);
     autofill_note.set_size(548, 44);
@@ -2543,13 +2542,13 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     page_login.add(&btn_oauth);
 
     let page_review = anyui::View::new();
-    page_review.set_position(0, 108);
+    page_review.set_position(20, 108);
     page_review.set_size(580, 340);
     page_review.set_color(colors.window_bg);
     page_review.set_visible(false);
     root.add(&page_review);
 
-    let review_title = anyui::Label::new("Review server settings");
+    let review_title = anyui::Label::new(t("Review server settings"));
     review_title.set_position(4, 0);
     review_title.set_size(240, 22);
     review_title.set_font_size(18);
@@ -2557,7 +2556,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     page_review.add(&review_title);
 
     let review_note = anyui::Label::new(
-        "Provider defaults are ready below. Fine-tune anything you need before saving the account.",
+        t("Provider defaults are ready below. Fine-tune anything you need before saving the account."),
     );
     review_note.set_position(4, 30);
     review_note.set_size(560, 40);
@@ -2603,12 +2602,12 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     let in_sec = anyui::ComboBox::new();
     in_sec.set_position(160, y);
     in_sec.set_size(220, 26);
-    in_sec.set_items("TLS|STARTTLS|None");
+    in_sec.set_items(&anyos_std::i18n::t_items("TLS|STARTTLS|None"));
     in_sec.set_selected_index(Some(0));
     page_review.add(&in_sec);
     y += row_h + 10;
 
-    let smtp_header = anyui::Label::new("Outgoing (SMTP)");
+    let smtp_header = anyui::Label::new(t("Outgoing (SMTP)"));
     smtp_header.set_position(8, y);
     smtp_header.set_size(220, 22);
     smtp_header.set_font_size(18);
@@ -2641,29 +2640,29 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     let smtp_sec = anyui::ComboBox::new();
     smtp_sec.set_position(160, y);
     smtp_sec.set_size(220, 26);
-    smtp_sec.set_items("TLS|STARTTLS|None");
+    smtp_sec.set_items(&anyos_std::i18n::t_items("TLS|STARTTLS|None"));
     smtp_sec.set_selected_index(Some(1));
     page_review.add(&smtp_sec);
 
     let footer = anyui::View::new();
-    footer.set_position(0, 462);
+    footer.set_position(20, 462);
     footer.set_size(580, 56);
     footer.set_color(colors.window_bg);
     root.add(&footer);
 
-    let btn_back = anyui::Button::new("Back");
-    btn_back.set_position(230, 10);
+    let btn_back = anyui::Button::new(t("Back"));
+    btn_back.set_position(204, 10);
     btn_back.set_size(100, 32);
     btn_back.set_visible(false);
     footer.add(&btn_back);
 
     let btn_test = anyui::Button::new(t("Test Connection"));
-    btn_test.set_position(340, 10);
-    btn_test.set_size(120, 32);
+    btn_test.set_position(312, 10);
+    btn_test.set_size(148, 32);
     btn_test.set_visible(false);
     footer.add(&btn_test);
 
-    let btn_next = anyui::Button::new("Continue");
+    let btn_next = anyui::Button::new(t("Continue"));
     btn_next.set_position(470, 10);
     btn_next.set_size(110, 32);
     footer.add(&btn_next);
@@ -2687,7 +2686,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
         &provider_card_subtitle,
         &provider_card_note,
     );
-    login_note.set_text(provider_heading(initial_provider).2);
+    login_note.set_text(anyos_std::i18n::t(provider_heading(initial_provider).2));
     btn_oauth.set_visible(oauth_provider_for(initial_provider).is_some());
     if initial_provider == AccountProvider::MicrosoftGraph {
         btn_oauth.set_text(t("Sign in with Microsoft"));
@@ -2729,7 +2728,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
             let provider = provider_from_selector(&provider_list);
             btn_oauth.set_visible(oauth_provider_for(provider).is_some());
             let graph = provider == AccountProvider::MicrosoftGraph;
-            btn_oauth.set_text(if graph { "Sign in with Microsoft" } else { "Sign in with browser" });
+            btn_oauth.set_text(anyos_std::i18n::t(if graph { "Sign in with Microsoft" } else { "Sign in with browser" }));
             lbl_pass.set_visible(!graph);
             pass_field.set_visible(!graph);
             lbl_user.set_visible(!graph);
@@ -2740,7 +2739,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
                 &provider_card_subtitle,
                 &provider_card_note,
             );
-            login_note.set_text(provider_heading(provider).2);
+            login_note.set_text(anyos_std::i18n::t(provider_heading(provider).2));
         }
     });
 
@@ -2768,7 +2767,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
             if email.is_empty() {
                 anyui::MessageBox::show(
                     anyui::MessageBoxType::Warning,
-                    "Please enter an email address before signing in.",
+                    anyos_std::i18n::t("Please enter an email address before signing in."),
                     Some("OK"),
                 );
                 return;
@@ -2778,7 +2777,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
             };
             match oauth::start_login(provider, &email) {
                 Ok(()) => set_status(anyos_std::i18n::t("Waiting for the browser sign-in...")),
-                Err(e) => anyui::MessageBox::show(anyui::MessageBoxType::Alert, &e, Some("OK")),
+                Err(e) => anyui::MessageBox::show(anyui::MessageBoxType::Alert, anyos_std::i18n::t(&e), Some("OK")),
             }
         }
     });
@@ -2856,7 +2855,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
                 if email.is_empty() {
                     anyui::MessageBox::show(
                         anyui::MessageBoxType::Warning,
-                        "Please enter an email address before continuing.",
+                        anyos_std::i18n::t("Please enter an email address before continuing."),
                         Some("OK"),
                     );
                     return;
@@ -2937,7 +2936,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
                 if acc.email.is_empty() {
                     anyui::MessageBox::show(
                         anyui::MessageBoxType::Warning,
-                        "Please complete the email address before saving.",
+                        anyos_std::i18n::t("Please complete the email address before saving."),
                         Some("OK"),
                     );
                     return;
@@ -3063,7 +3062,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
                 Err(err) => {
                     applog::error(&acc.email, &format!("Connection test failed: {}", err));
                     set_status(&format!("Connection failed: {}", err));
-                    anyui::MessageBox::show(anyui::MessageBoxType::Alert, &err, Some("OK"));
+                    anyui::MessageBox::show(anyui::MessageBoxType::Alert, anyos_std::i18n::t(&err), Some("OK"));
                 }
             }
         }

@@ -301,6 +301,7 @@ fn main() {
     if !libfont_client::init() {
         return;
     }
+    anyos_std::i18n::init();
     let Some(client) = TrayClient::init() else {
         return;
     };
