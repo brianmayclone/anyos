@@ -596,9 +596,13 @@ fn wait_for_linux_workers(tid: u32) {
     }
 }
 
-fn has_live_children(tid: u32) -> bool {
+/// Children that end where they stand. Linux children leave the kernel first
+/// or get another parent.
+fn has_abrupt_children(tid: u32) -> bool {
     SCHEDULER.lock().as_ref().is_some_and(|sched| {
-        sched.threads.iter().any(|t| t.parent_tid == tid && t.state != ThreadState::Terminated)
+        sched.threads.iter().any(|t| {
+            t.parent_tid == tid && t.state != ThreadState::Terminated && !t.abi.is_linux()
+        })
     })
 }
 
@@ -635,7 +639,7 @@ pub fn exit_current(mut code: u32) {
     let mut killed_children: super::cascade::ChildExits;
     let mut wake_kick_cpu: Option<usize> = None;
     // The threads of this program end in the middle of what they do.
-    let calm = if has_live_children(tid) { crate::fs::vfs::calm() } else { None };
+    let calm = if has_abrupt_children(tid) { crate::fs::vfs::calm() } else { None };
     crate::sched_diag::set(safe_cpu_id(get_cpu_id()), crate::sched_diag::PHASE_EXIT_CURRENT);
 
     {
