@@ -78,6 +78,9 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
     if set & SET_OVERFLOW_WRAP == 0 {
         child.overflow_wrap = parent.overflow_wrap;
     }
+    if set & SET_TEXT_WRAP_STYLE == 0 {
+        child.balances_lines = parent.balances_lines;
+    }
     if set & SET_ACCENT_COLOR == 0 {
         child.accent_color = parent.accent_color;
     }
@@ -138,6 +141,8 @@ fn decl_set_flag(prop: &Property) -> u32 {
         Property::WordSpacing => SET_WORD_SPACING,
         Property::WordBreak => SET_WORD_BREAK,
         Property::OverflowWrap => SET_OVERFLOW_WRAP,
+        Property::TextWrapMode => SET_WHITE_SPACE,
+        Property::TextWrapStyle => SET_TEXT_WRAP_STYLE,
         Property::PointerEvents => SET_POINTER_EVENTS,
         _ => 0,
     }

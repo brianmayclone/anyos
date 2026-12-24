@@ -197,6 +197,8 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::WordSpacing => copy!(word_spacing),
         Property::WordBreak => copy!(word_break),
         Property::OverflowWrap => copy!(overflow_wrap),
+        Property::TextWrapMode => copy!(white_space),
+        Property::TextWrapStyle => copy!(balances_lines),
         Property::TextOverflow => copy!(text_overflow),
         Property::LineClamp | Property::WebkitLineClamp => copy!(line_clamp, legacy_clamp),
         Property::WebkitBoxOrient => copy!(legacy_vertical),

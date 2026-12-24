@@ -925,6 +925,8 @@ pub struct ComputedStyle {
     pub vertical_align: VerticalAlign,
     pub word_break: WordBreak,
     pub overflow_wrap: OverflowWrapVal,
+    /// `text-wrap-style: balance`
+    pub balances_lines: bool,
     pub text_overflow: TextOverflowVal,
     pub line_clamp: Option<usize>,
     pub legacy_clamp: bool,

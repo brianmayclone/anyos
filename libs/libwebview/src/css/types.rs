@@ -371,6 +371,8 @@ pub enum Property {
     WordSpacing,
     WordBreak,
     OverflowWrap,
+    TextWrapMode,
+    TextWrapStyle,
     TextOverflow,
     LineClamp,
     WebkitLineClamp,

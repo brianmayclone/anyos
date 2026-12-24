@@ -1457,6 +1457,18 @@ pub fn apply_declaration(
                 };
             }
         }
+        Property::TextWrapMode => {
+            if let CssValue::Keyword(ref kw) = decl.value {
+                style.white_space = match (kw.as_str(), style.white_space) {
+                    ("nowrap", WhiteSpace::Normal) => WhiteSpace::Nowrap,
+                    ("nowrap", WhiteSpace::PreWrap) => WhiteSpace::Pre,
+                    ("wrap", WhiteSpace::Nowrap) => WhiteSpace::Normal,
+                    ("wrap", WhiteSpace::Pre) => WhiteSpace::PreWrap,
+                    (_, same) => same,
+                };
+            }
+        }
+        Property::TextWrapStyle => style.balances_lines = matches!(&decl.value, CssValue::Keyword(kw) if kw == "balance"),
         Property::OverflowWrap => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 style.overflow_wrap = match kw.as_str() {

@@ -144,6 +144,14 @@ impl Gradient {
             Some(kind) => (true, kind),
             None => (false, name),
         };
+        // The older spelling counts angles from the right against the clock
+        // and names the side it starts from (Compatibility, section 3.2).
+        let old = name.strip_prefix("-webkit-").and_then(|name| match name {
+            "linear-gradient" => Some(false),
+            "repeating-linear-gradient" => Some(true),
+            _ => None,
+        });
+        let (repeating, kind) = old.map_or((repeating, kind), |repeating| (repeating, "linear-gradient"));
         let parts = split_comma_respecting_parens(inner);
         let conic = kind == "conic-gradient";
         let mut words = split_transform_component_list(parts.first()?);
@@ -164,6 +172,23 @@ impl Gradient {
             _ => (&words[..], middle),
         };
         let shape = match kind {
+            "linear-gradient" if old.is_some() => {
+                let has = |side| before.contains(&side);
+                prelude = true;
+                match before {
+                    [turn] if angle(turn).is_some() => Shape::Angle((450.0 - angle(turn)? % 360.0) % 360.0),
+                    ["top"] => Shape::Angle(180.0),
+                    ["right"] => Shape::Angle(270.0),
+                    ["bottom"] => Shape::Angle(0.0),
+                    ["left"] => Shape::Angle(90.0),
+                    [_, _] if has("left") != has("right") && has("top") != has("bottom") => Shape::Corner(has("left"), has("top")),
+                    ["to", ..] => return None,
+                    _ => {
+                        prelude = false;
+                        Shape::Angle(180.0)
+                    }
+                }
+            }
             "linear-gradient" => match before {
                 [turn] if angle(turn).is_some() => {
                     prelude = true;
@@ -527,6 +552,19 @@ mod tests {
         for wrong in ["linear-gradient(red, 20%)", "linear-gradient(to top bottom, red, blue)", "linear-gradient(red 1px 2px 3px, blue)"] {
             assert!(Gradient::parse(wrong, 16).is_none(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn the_older_spelling_starts_from_the_named_side() {
+        let place = |css: &str| Gradient::parse(css, 16).map(|gradient| gradient.place(20, 10, 0xFF000000));
+        for (old, new) in [("top", "to bottom"), ("left", "to right"), ("top left", "to bottom right"), ("315deg", "135deg"),
+            ("0deg", "90deg"), ("90deg", "0deg"), ("red", "red")] {
+            let (old, new) = (format!("-webkit-linear-gradient({old}, red, blue)"), format!("linear-gradient({new}, red, blue)"));
+            let same = place(&old).is_some_and(|old| old == place(&new).unwrap());
+            assert!(same, "{old}");
+        }
+        assert!(place("-webkit-linear-gradient(to top, red, blue)").is_none());
+        assert!(place("-webkit-repeating-linear-gradient(top, red, blue 2px)").is_some());
     }
 
     #[test]

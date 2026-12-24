@@ -349,6 +349,9 @@ fn resolve_styles_prepared_impl(
             if set_flags & SET_OVERFLOW_WRAP == 0 {
                 style.overflow_wrap = parent.overflow_wrap;
             }
+            if set_flags & SET_TEXT_WRAP_STYLE == 0 {
+                style.balances_lines = parent.balances_lines;
+            }
             style.text_indent = parent.text_indent;
             style.tab_size = parent.tab_size;
             if dom.tag(id) != Some(Tag::Table) {

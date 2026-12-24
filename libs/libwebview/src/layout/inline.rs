@@ -678,6 +678,9 @@ pub fn layout_inline_content_with_pseudo(
     let mut origin: Vec<usize> = Vec::new();
     let mut starts: Vec<i32> = Vec::new();
     let can_break = break_opportunities(dom, &fragments, &leading, &trailing, styles);
+    let balanced = child_ids.first().and_then(|&id| dom.get(id).parent).and_then(|id| styles.get(id))
+        .filter(|style| style.balances_lines && beside.is_none())
+        .and_then(|_| balanced_width(&fragments, &can_break, text_indent, available_width));
     for (frag_index, frag) in fragments.drain(..).enumerate() {
         let fw = frag.width;
         let fh = frag.height;
@@ -725,7 +728,7 @@ pub fn layout_inline_content_with_pseudo(
         // Check if we need to wrap. The line ends at the last opportunity
         // before the overflow; without one it stays as long as it is.
         if line_x > 0
-            && line_x + fw > line.width + INLINE_WRAP_EPSILON_PX
+            && line_x + fw > balanced.unwrap_or(line.width) + INLINE_WRAP_EPSILON_PX
             && !line.children.is_empty()
             // A forced break ends the line it stands on, however long.
             && !(frag.breaks_after && fw == 0)
@@ -1136,6 +1139,44 @@ fn insert_inline_boxes(line: &mut LayoutBox, origin: &[usize], boxes: &[InlineBo
 }
 
 /// Whether a line may end before each fragment (CSS Text 3, section 5).
+/// The least width that gives as many lines as the whole width, for
+/// `text-wrap: balance` (CSS Text 4, section 6.3). None if it changes nothing.
+fn balanced_width(fragments: &[InlineFragment], can_break: &[bool], indent: i32, whole: i32) -> Option<i32> {
+    // Other browsers balance short texts only, too.
+    const MOST_LINES: usize = 6;
+    if fragments.len() > 400 || fragments.iter().any(|f| f.breaks_after || f.layout_box.is_out_of_flow) {
+        return None;
+    }
+    // Number of lines, None if something sticks out.
+    let count = |width: i32| {
+        let (mut lines, mut x, mut since) = (1usize, indent, None);
+        for (fragment, &can_break) in fragments.iter().zip(can_break) {
+            let space = fragment.layout_box.text.as_deref() == Some(" ");
+            if can_break {
+                since = Some(x);
+            }
+            if x > 0 && x + fragment.width > width + INLINE_WRAP_EPSILON_PX {
+                x -= since.take()?;
+                lines += 1;
+            }
+            if !(space && x == 0) {
+                x += fragment.width;
+            }
+            if !space && x > width + INLINE_WRAP_EPSILON_PX {
+                return None;
+            }
+        }
+        Some(lines)
+    };
+    let lines = count(whole).filter(|lines| (2..=MOST_LINES).contains(lines))?;
+    let (mut low, mut high) = (whole / lines as i32 / 2, whole);
+    while low < high {
+        let middle = (low + high) / 2;
+        if count(middle) == Some(lines) { high = middle } else { low = middle + 1 }
+    }
+    (high < whole).then_some(high)
+}
+
 fn break_opportunities(
     dom: &Dom,
     fragments: &[InlineFragment],

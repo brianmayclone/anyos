@@ -258,6 +258,8 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "word-spacing" => Some(Property::WordSpacing),
         "word-break" => Some(Property::WordBreak),
         "overflow-wrap" | "word-wrap" => Some(Property::OverflowWrap),
+        "text-wrap-mode" => Some(Property::TextWrapMode),
+        "text-wrap" | "text-wrap-style" => Some(Property::TextWrapStyle),
         "text-overflow" => Some(Property::TextOverflow),
         "line-clamp" => Some(Property::LineClamp),
         "-webkit-line-clamp" => Some(Property::WebkitLineClamp),

@@ -131,6 +131,7 @@ pub(super) fn default_style() -> ComputedStyle {
         vertical_align: VerticalAlign::Baseline,
         word_break: WordBreak::Normal,
         overflow_wrap: OverflowWrapVal::Normal,
+        balances_lines: false,
         text_overflow: TextOverflowVal::Clip,
         line_clamp: None,
         legacy_clamp: false,

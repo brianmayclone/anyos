@@ -48,6 +48,7 @@ const SET_WRITING_MODE: u32 = 1 << 20;
 const SET_POINTER_EVENTS: u32 = 1 << 21;
 const SET_FONT_VARIANT: u32 = 1 << 22;
 const SET_CAPTION_SIDE: u32 = 1 << 23;
+const SET_TEXT_WRAP_STYLE: u32 = 1 << 24;
 
 include!("engine/ua.rs");
 include!("engine/prepared.rs");

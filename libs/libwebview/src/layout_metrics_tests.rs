@@ -3065,3 +3065,15 @@ fn floats_count_beside_the_line_in_shrink_to_fit_boxes() {
     let widths = ["a", "b", "c", "d", "e", "f", "g", "h", "k"].map(|id| rect(&view, id).2);
     assert_eq!(widths, [110, 160, 80, 60, 110, 120, 150, 110, 400]);
 }
+
+#[test]
+fn balanced_text_has_lines_of_similar_length() {
+    let mut view = WebView::new_headless(800, 600);
+    view.set_html_no_js(r#"<style>body{margin:0}p{margin:0;width:330px;font-size:0}b{display:inline-block;width:50px;height:10px}span{font-size:1px}</style>
+        <p id=a><b></b><b></b><b></b><b></b><b></b><b></b><b id=last></b></p>
+        <p style="text-wrap:balance"><b></b><b></b><b></b><b></b><b id=fifth></b><b></b><b></b></p>
+        <p style="font:10px Inter;width:60px;text-wrap:nowrap"><span id=n>eins zwei drei vier</span></p>"#);
+    assert_eq!((rect(&view, "last").0, rect(&view, "last").1), (0, 10));
+    assert_eq!((rect(&view, "fifth").0, rect(&view, "fifth").1), (0, 30));
+    assert!(rect(&view, "n").3 < 20);
+}

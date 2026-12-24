@@ -28,6 +28,20 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
         }
         return;
     }
+    if name.eq_ignore_ascii_case("text-wrap") && !is_deferred(&lower) {
+        // The parts left out get their initial value (CSS Text 4, section 6.4).
+        let (mut mode, mut style) = if wide { (lower.as_str(), lower.as_str()) } else { ("wrap", "auto") };
+        for word in lower.split_ascii_whitespace().filter(|_| !wide) {
+            match word {
+                "wrap" | "nowrap" => mode = word,
+                "auto" | "balance" | "pretty" | "stable" => style = word,
+                _ => return,
+            }
+        }
+        push(Property::TextWrapMode, mode);
+        push(Property::TextWrapStyle, style);
+        return;
+    }
     let is_font = name.eq_ignore_ascii_case("font");
     if is_font && wide {
         for property in [
@@ -93,6 +107,8 @@ pub(crate) fn is_unknown_keyword(property: &Property, lower: &str) -> bool {
         ],
         Property::WordBreak => &["normal", "break-all", "keep-all", "break-word", "auto-phrase"],
         Property::OverflowWrap => &["normal", "break-word", "anywhere"],
+        Property::TextWrapMode => &["wrap", "nowrap"],
+        Property::TextWrapStyle => &["auto", "balance", "pretty", "stable", "wrap", "nowrap"],
         Property::TextOverflow => &["clip", "ellipsis"],
         Property::FontStyle => &["normal", "italic", "oblique"],
         Property::Direction => &["ltr", "rtl"],
