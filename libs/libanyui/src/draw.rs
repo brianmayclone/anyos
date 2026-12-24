@@ -12,7 +12,7 @@ mod argb;
 mod coverage;
 
 #[inline]
-fn over(src: u32, dst: u32) -> u32 {
+pub(crate) fn over(src: u32, dst: u32) -> u32 {
     argb::Color::from_u32(src).blend_over(argb::Color::from_u32(dst)).to_u32()
 }
 

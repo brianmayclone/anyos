@@ -287,6 +287,10 @@ fn blit_scaled_crop(
 /// Simple alpha blend: src over dst.
 #[inline]
 fn alpha_blend(src: u32, dst: u32) -> u32 {
+    // A window without a background color keeps the opacity of its picture.
+    if dst >> 24 != 255 {
+        return crate::draw::over(src, dst);
+    }
     let sa = (src >> 24) & 0xFF;
     let sr = (src >> 16) & 0xFF;
     let sg = (src >> 8) & 0xFF;
