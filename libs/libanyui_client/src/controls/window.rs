@@ -163,6 +163,14 @@ impl Window {
         (lib().set_modal)(self.container.ctrl.id, owner.container.ctrl.id);
     }
 
+    /// Keep this window directly above `owner` and open it over its middle.
+    /// Unlike `set_modal`, `owner` stays usable. Call it before the first frame.
+    pub fn keep_above(&self, owner: &Window) {
+        if let Some(keep) = lib().keep_above {
+            keep(self.container.ctrl.id, owner.container.ctrl.id);
+        }
+    }
+
     /// Register a typed key-down handler on this window.
     /// The closure receives a `KeyEvent` with keycode, char_code, and modifiers.
     /// This fires for unhandled key events that bubble up to the window.

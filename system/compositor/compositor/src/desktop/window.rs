@@ -472,6 +472,8 @@ pub struct WindowInfo {
     /// If this window is a modal child, the compositor window ID of its owner.
     /// 0 = no owner (normal window). Set via CMD_SET_MODAL_OWNER.
     pub modal_owner: u32,
+    /// The owner still takes input. Such a window only stays above it.
+    pub owner_usable: bool,
     /// Set while the window lives inside a window of another program.
     pub(super) embedded: Option<super::embedding::Embedded>,
     /// The glass surface inside a window with transparent margins, in logical pixels.
@@ -826,6 +828,7 @@ impl Desktop {
             shm_height: 0,
             needs_frame_ack: false,
             modal_owner: 0,
+            owner_usable: false,
             embedded: None,
             surface: None,
             fullscreen: false,
@@ -1166,6 +1169,27 @@ impl Desktop {
         }
     }
 
+    /// A modal dialog of this window takes the input instead of it.
+    pub(crate) fn blocked_by_dialog(&self, id: u32) -> bool {
+        self.windows.iter().any(|w| w.modal_owner == id && !w.owner_usable)
+    }
+
+    /// Put a window over the middle of its owner, inside the work area.
+    pub(crate) fn center_over(&mut self, idx: usize, owner: u32) {
+        let Some(below) = self.windows.iter().find(|w| w.id == owner && w.minimized_at.is_none()) else { return };
+        let win = &self.windows[idx];
+        let (w, h) = (win.content_width, win.full_height());
+        let at = (
+            below.x + (below.content_width as i32 - w as i32) / 2,
+            below.y + (below.full_height() as i32 - h as i32) / 2,
+        );
+        let placed = super::work_area::place(self.work_area(), at, w, h, false);
+        let layer = win.layer_id;
+        self.windows[idx].x = placed.x;
+        self.windows[idx].y = placed.y;
+        self.compositor.move_layer(layer, placed.x, placed.y);
+    }
+
     /// Focus a window (bring to front and set focused style).
     /// If the target window has a modal child, redirect focus to the modal instead.
     pub fn focus_window(&mut self, id: u32) {
@@ -1178,7 +1202,7 @@ impl Desktop {
             if let Some(modal_child_id) = self
                 .windows
                 .iter()
-                .find(|w| w.modal_owner != 0 && family.contains(&w.modal_owner))
+                .find(|w| w.modal_owner != 0 && !w.owner_usable && family.contains(&w.modal_owner))
                 .map(|w| w.id)
             {
                 target_id = modal_child_id;
@@ -2298,6 +2322,7 @@ impl Desktop {
             shm_height: content_h,
             needs_frame_ack: false,
             modal_owner: 0,
+            owner_usable: false,
             embedded: None,
             surface: None,
             fullscreen: false,
@@ -2385,6 +2410,7 @@ impl Desktop {
             shm_height: content_h,
             needs_frame_ack: false,
             modal_owner: 0,
+            owner_usable: false,
             embedded: None,
             surface: None,
             fullscreen: false,
@@ -2482,6 +2508,7 @@ impl Desktop {
             shm_height: content_h,
             needs_frame_ack: false,
             modal_owner: 0,
+            owner_usable: false,
             embedded: None,
             surface: None,
             fullscreen: false,

@@ -251,6 +251,8 @@ Minimize a window (move off-screen, save bounds for later restore).
 
 Set a window as a modal child of another window. The modal window will stay above its owner, and clicking the owner re-focuses the modal. Pass `owner_window_id=0` to clear the modal relationship.
 
+The command `CMD_SET_MODAL_OWNER` also takes the flag `OWNER_USABLE` (1): the window only stays above its owner, opens over its middle, and the owner keeps its input. anyUI offers this as `Window::keep_above(owner)`; the windows of Linux programs use it for `WM_TRANSIENT_FOR`.
+
 ### `set_fullscreen_capable(channel_id, window_id, auto_enter)`
 
 Mark a window as fullscreen-capable. If `auto_enter=1`, the window immediately enters fullscreen mode.

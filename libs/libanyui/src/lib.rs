@@ -4736,6 +4736,23 @@ pub extern "C" fn anyui_set_modal(modal_id: ControlId, owner_id: ControlId) {
     }
 }
 
+/// Keep a window directly above another window of this program and open it
+/// over its middle. Both windows stay usable. Call it before the first frame.
+#[no_mangle]
+pub extern "C" fn anyui_keep_above(id: ControlId, owner_id: ControlId) {
+    let st = state();
+    let native = |id| {
+        let index = st.windows.iter().position(|&w| w == id)?;
+        Some((index, st.comp_windows[index].window_id))
+    };
+    if let (Some((index, window)), Some((_, owner))) = (native(id), native(owner_id)) {
+        compositor::keep_above(st.channel_id, window, owner);
+        let (x, y) = compositor::get_window_position(st.channel_id, st.sub_id, window);
+        st.comp_windows[index].frame_x = x;
+        st.comp_windows[index].frame_y = y;
+    }
+}
+
 /// Clear the modal relationship for a window.
 /// Called automatically by anyui_destroy_window.
 #[no_mangle]

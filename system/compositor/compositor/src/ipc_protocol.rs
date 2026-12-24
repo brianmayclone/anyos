@@ -250,10 +250,13 @@ pub const CMD_INJECT_KEY: u32 = 0x1022;
 pub const CMD_INJECT_POINTER: u32 = 0x1023;
 
 /// Set a window as a modal child of another window.
-/// [CMD, modal_window_id, owner_window_id, requester_tid, 0]
+/// [CMD, modal_window_id, owner_window_id, requester_tid, flags]
 /// The modal window will stay above its owner and clicking the owner re-focuses the modal.
+/// With OWNER_USABLE it only stays above: the owner keeps its input. The
+/// window is then centred over its owner.
 /// owner_window_id=0 clears the modal relationship.
 pub const CMD_SET_MODAL_OWNER: u32 = 0x1024;
+pub const OWNER_USABLE: u32 = 1;
 
 // ── App → Compositor: Fullscreen Commands ─────────────────────────────
 

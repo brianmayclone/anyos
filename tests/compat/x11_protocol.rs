@@ -1926,7 +1926,11 @@ fn managed_dialog_reflows_inside_work_area_without_scaling_other_windows() {
     };
     let fit = |state: &State, w, h| state.fit_dialog(7, (w, h), (1024, 661), 28);
     assert_eq!(fit(&state, 1200, 900), (1200, 900));
+    install(&mut state, transient, 33, &[0]);
+    assert_eq!(state.transient_for(7), None);
     install(&mut state, transient, 33, &[8]);
+    assert_eq!(state.transient_for(7), Some(8));
+    assert_eq!(state.transient_for(8), None);
     assert_eq!(fit(&state, 1200, 900), (1024, 633));
     install(&mut state, kind, 4, &[splash]);
     assert_eq!(fit(&state, 1200, 900), (1200, 900));

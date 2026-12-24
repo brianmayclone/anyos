@@ -396,6 +396,11 @@ impl Display {
                 }
             }
         };
+        if !surface.override_redirect {
+            if let Some(owner) = self.owner_view(xid) {
+                win.keep_above(&owner.window);
+            }
+        }
         win.on_key_down(keys(inputs.clone(), 2));
         win.on_key_up(keys(inputs.clone(), 3));
         // anyUI sends a wheel callback immediately followed by a legacy
@@ -496,6 +501,22 @@ impl Display {
             self.publish_icon(xid);
         }
         Ok(())
+    }
+
+    /// The open window that a dialog belongs to. Programs may name a window
+    /// inside of it.
+    fn owner_view(&self, dialog: u32) -> Option<&View> {
+        let mut owner = self.state.transient_for(dialog)?;
+        for _ in 0..32 {
+            if owner == dialog {
+                return None;
+            }
+            if let Some(view) = self.views.get(&owner) {
+                return Some(view);
+            }
+            owner = self.tree.get(owner).ok()?.parent;
+        }
+        None
     }
 
     fn publish_icon(&mut self, xid: u32) {

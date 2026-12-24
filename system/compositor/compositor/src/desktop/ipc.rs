@@ -956,6 +956,10 @@ impl Desktop {
                 }
                 if let Some(idx) = self.windows.iter().position(|w| w.id == modal_id) {
                     self.windows[idx].modal_owner = owner_id;
+                    self.windows[idx].owner_usable = cmd[4] & proto::OWNER_USABLE != 0;
+                    if owner_id != 0 && self.windows[idx].owner_usable {
+                        self.center_over(idx, owner_id);
+                    }
                     // The key of the slot belongs to program windows.
                     if owner_id != 0 && self.windows[idx].shortcut_slot != 0 {
                         self.release_fkey_slot(modal_id);

@@ -1357,10 +1357,16 @@ impl State {
             return p.kind == 4 && p.format == 32 && p.bytes.len() >= 4
                 && self.atom(b"_NET_WM_WINDOW_TYPE_DIALOG") == Some(id(&p.bytes, 0));
         }
+        self.transient_for(window).is_some()
+    }
+
+    /// The window that a dialog belongs to, as its program names it.
+    pub(super) fn transient_for(&self, window: u32) -> Option<u32> {
         self.atom(b"WM_TRANSIENT_FOR")
             .and_then(|kind| self.properties.get(&(window, kind)))
-            .is_some_and(|p| p.kind == 33 && p.format == 32 && p.bytes.len() == 4
-                && id(&p.bytes, 0) != 0)
+            .filter(|p| p.kind == 33 && p.format == 32 && p.bytes.len() == 4)
+            .map(|p| id(&p.bytes, 0))
+            .filter(|owner| *owner != 0)
     }
 
     pub(super) fn fit_dialog(

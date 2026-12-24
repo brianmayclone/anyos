@@ -334,6 +334,14 @@ pub fn set_modal_owner(channel_id: u32, modal_window_id: u32, owner_window_id: u
     (exports().set_modal_owner)(channel_id, modal_window_id, owner_window_id);
 }
 
+/// Keep a window above and centred over another one that stays usable.
+pub fn keep_above(channel_id: u32, window_id: u32, owner_window_id: u32) {
+    const CMD_SET_MODAL_OWNER: u32 = 0x1024;
+    const OWNER_USABLE: u32 = 1;
+    let cmd = [CMD_SET_MODAL_OWNER, window_id, owner_window_id, libsyscall::get_tid(), OWNER_USABLE];
+    libsyscall::evt_chan_emit(channel_id, &cmd);
+}
+
 /// Get a window's content area screen position.
 /// Returns (content_x, content_y) or (0, 0) on failure/timeout.
 pub fn get_window_position(channel_id: u32, sub_id: u32, window_id: u32) -> (i32, i32) {

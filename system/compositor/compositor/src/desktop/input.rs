@@ -941,8 +941,7 @@ impl Desktop {
             if let Some((win_id, hit_test)) = self.topmost_window_hit(mx, my, false) {
                 // If the clicked window has a modal child, block the click and
                 // redirect focus to the modal child instead.
-                let has_modal_child = self.windows.iter().any(|w| w.modal_owner == win_id);
-                if has_modal_child {
+                if self.blocked_by_dialog(win_id) {
                     // focus_window will walk the chain to the topmost modal
                     self.focus_window(win_id);
                     return;
@@ -1089,7 +1088,7 @@ impl Desktop {
                     self.render_titlebar(id);
                     if action != 0 && hit == Some((id, HitTest::TitleAction(action)))
                         && self.focused_window == Some(id)
-                        && !self.windows.iter().any(|w| w.modal_owner == id)
+                        && !self.blocked_by_dialog(id)
                     {
                         if let Some(win) = self.windows.iter().find(|w| w.id == id) {
                             if win.commands.iter().any(|b| b.action.id == action && b.action.is_enabled()) {
@@ -1107,7 +1106,7 @@ impl Desktop {
                     self.hover_caption(Self::caption_hit(hit));
                     self.render_titlebar(wid);
                     if self.btn_hover == Some((wid, btn))
-                        && !self.windows.iter().any(|w| w.modal_owner == wid)
+                        && !self.blocked_by_dialog(wid)
                     {
                         self.hover_caption(None);
                         match btn {
