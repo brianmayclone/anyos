@@ -527,6 +527,21 @@ impl Vm {
                     *value = JsValue::Bool(!value.to_boolean());
                     next!(1);
                 }
+                Op::Update { increment, postfix } => {
+                    let Some(&JsValue::Number(old)) = stack.last() else { break };
+                    let new = JsValue::Number(if increment { old + 1.0 } else { old - 1.0 });
+                    let below = usize::from(postfix.unwrap_or(0));
+                    if stack.len() <= base + below {
+                        break;
+                    }
+                    if postfix.is_some() {
+                        stack.insert(stack.len() - 1 - below, JsValue::Number(old));
+                    }
+                    if let Some(top) = stack.last_mut() {
+                        *top = new;
+                    }
+                    next!(1);
+                }
                 Op::Pos => {
                     let Some(JsValue::Number(_)) = stack.last() else { break };
                     next!(1);

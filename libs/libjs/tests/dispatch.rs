@@ -510,11 +510,13 @@ fn cancellation_is_confined_to_one_vm_and_preserves_ordinary_budgets() {
     assert_eq!(previous.eval(WORK).to_number(), 10000.);
     stale.store(true, Ordering::Relaxed);
     assert!(matches!(previous.eval(WORK), libjs::JsValue::Undefined));
-    assert_eq!(previous.vm().steps, 1024);
+    // Machine code finishes the block it is in.
+    assert!((1024..1040).contains(&previous.vm().steps), "{}", previous.vm().steps);
 
     let mut next = JsEngine::new();
     assert_eq!(next.eval(WORK).to_number(), 10000.);
     next.set_step_limit(2048);
     assert!(matches!(next.eval(WORK), libjs::JsValue::Undefined));
-    assert_eq!(next.vm().steps, 3072);
+    // The first check beyond the limit ends it.
+    assert!((2049..=3072).contains(&next.vm().steps), "{}", next.vm().steps);
 }

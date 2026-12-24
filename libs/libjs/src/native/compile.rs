@@ -117,16 +117,13 @@ fn is_supported(chunk: &Chunk, op: Op) -> bool {
         _ => None,
     };
     let local = |slot: u16| slot < chunk.local_count;
-    let shared = |slot: u16| chunk.captured_locals.get(slot as usize) == Some(&true);
     let writable = |flags: &[bool], slot: u16| flags.get(slot as usize) != Some(&false);
     match op {
         LoadConst(index) => return matches!(chunk.constants.get(index as usize), Some(Constant::Number(_) | Constant::String(_))),
         LoadLocal(slot) | InitLocal(slot) | LoadMethodLocal { slot, .. } => return local(slot),
         StoreLocal(slot) => return local(slot) && writable(&chunk.local_mutable, slot),
         LoadUpdateLocal { slot, .. } => return local(slot) && writable(&chunk.local_mutable, slot),
-        // A plain slot needs no renewal. Resetting it is rare.
-        CloneLocal(slot) => return local(slot),
-        ResetLocal(slot) => return local(slot) && shared(slot),
+        CloneLocal(slot) | ResetLocal(slot) => return local(slot),
         StoreUpvalue(slot) => return writable(&chunk.upvalue_mutable, slot),
         LoadGlobal(name) | GetPropNamed(name) => return text(name).is_some(),
         SetPropNamed(name) => {
@@ -141,6 +138,7 @@ fn is_supported(chunk: &Chunk, op: Op) -> bool {
             | Neg | BitAnd | BitOr | BitXor | BitNot | Shl | Shr | UShr | Eq | Ne | StrictEq | StrictNe | Lt
             | Le | Gt | Ge | Not | Jump(_) | JumpIfTrue(_) | JumpIfFalse(_) | JumpIfNullish(_) | GetProp
             | SetProp | LoadThis | Nop | Void | Typeof | NewObject | Pos | ForInNext
+            | Update { .. }
     )
 }
 
@@ -1021,6 +1019,62 @@ impl Compiler<'_> {
         Some(Flow::Next(tail))
     }
 
+    /// Add to the number on top, and leave the old one below the operands
+    /// that say where it came from.
+    fn update(&mut self, increment: bool, postfix: Option<u8>) -> Flow {
+        let below = usize::from(postfix.unwrap_or(0));
+        let hidden = below == 0 || self.operands.len() > below;
+        if !hidden {
+            self.spill();
+        }
+        self.peek(below);
+        let operand = self.peek(0);
+        let old = self.number(operand);
+        let new = self.free_number();
+        self.asm.imm(RAX, 1f64.to_bits());
+        self.asm.bits_to_f64(SPARE, RAX);
+        self.asm.mov_f64(new, old);
+        self.asm.math(if increment { ADDSD } else { SUBSD }, new, SPARE);
+        self.drop_top(1);
+        if postfix.is_some() && hidden {
+            self.operands.insert(self.operands.len() - below, Operand::Number(old));
+        } else if postfix.is_some() {
+            for at in 1..=below as i32 {
+                self.asm.load(RAX, R12, -16 * at);
+                self.asm.load(RDX, R12, -16 * at + 8);
+                self.asm.store(R12, -16 * at + 16, RAX);
+                self.asm.store(R12, -16 * at + 24, RDX);
+            }
+            let place = -16 * below as i32;
+            self.asm.store_imm(R12, place, NUMBER);
+            self.asm.store_f64(R12, place + 8, old);
+            self.push_memory();
+        }
+        self.operands.push(Operand::Number(new));
+        Flow::Next(1)
+    }
+
+    /// Take the value out of a variable whose block starts again.
+    fn reset_local(&mut self, slot: u16) {
+        let (base, disp) = (R13, i32::from(slot) * 16);
+        if self.operands.contains(&Operand::Local(slot)) {
+            self.spill();
+        }
+        if self.known[slot as usize] != Known::Number {
+            self.free_registers();
+            let exit = self.exit();
+            self.asm.load(RAX, base, disp);
+            self.asm.cmp32_imm(RAX, BIGINT);
+            self.asm.jump_if(Cond::Equal, exit);
+            self.asm.load(RDX, base, disp + 8);
+            self.asm.store_imm(base, disp, EMPTY);
+            self.release_loaded();
+        } else {
+            self.asm.store_imm(base, disp, EMPTY);
+        }
+        self.known[slot as usize] = Known::Nothing;
+    }
+
     // ── Properties ──
 
     fn site(&mut self, constant: u16) -> Option<u64> {
@@ -1363,12 +1417,15 @@ impl Compiler<'_> {
                 }
                 self.arithmetic(ADDSD)
             }
+            Op::Update { increment, postfix } => self.update(increment, postfix),
             Op::CloneLocal(slot) | Op::ResetLocal(slot) => {
                 if let Operand::SharedLocal(_) = self.local(slot)? {
                     self.spill();
                     self.asm.lea(RDI, R13, i32::from(slot) * 16 + 8);
                     self.asm.imm(RSI, u64::from(matches!(op, Op::ResetLocal(_))));
                     self.asm.call(renew_cell as *const () as usize);
+                } else if matches!(op, Op::ResetLocal(_)) {
+                    self.reset_local(slot);
                 }
                 Flow::Next(1)
             }

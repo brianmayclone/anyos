@@ -235,6 +235,7 @@ pub(super) struct Layout {
     missing: i8,
 }
 
+pub(super) const EMPTY: i32 = 0;
 pub(super) const UNDEFINED: i32 = 1;
 pub(super) const NULL: i32 = 2;
 pub(super) const BOOL: i32 = 3;
@@ -574,6 +575,10 @@ mod tests {
                 (a, b) => { var fs = []; for (let i = 0; i < 3; i++) { let k = i; fs.push(() => k++ + i); } return fs.map(f => f() + f()).join("/"); },
                 (a, b) => { var r = 0; for (var i = 0; i < 9; i++) { if (i == 4) r += later; let later = i; } return r; },
                 (a, b) => a.length, (a, b) => { a.x = 1; return a.x; },
+                (a, b) => { var o = { n: b }, r = [o.n++, ++o.n, o.n--, --o.n]; r[1]++; r[r.n = 2]--; return r.join() + o.n; },
+                (a, b) => { var n = b, f = () => n++, s = 0; for (var i = 0; i < 5; i++) s += f() + ++n; return [s, n, n--, i++ + i].join(); },
+                (a, b) => { var x = a, y = [b], i = 0; y[i++]++; return [x++, x, ++x, x-- + y[0]++, y[0], i].join(); },
+                (a, b) => { var s = ""; for (var i = 0; i < 3; i++) { let t, u = i ? a : [b]; s += t + u; t = u; const v = { t }; s += v.t; } return s; },
                 (a, b) => +a, (a, b) => { var o = { valueOf() { return a } }; return [+o, +[b]].join(); },
                 (a, b) => { var o = {}, p = [a], f = () => o; return [o == p, o == f(), p == p, p != o, o != null, null == p, f == o].join(); },
                 (a, b) => { var o = { x: a, y: b, 3: a }, s = ""; for (var k in o) { s += k + o[k]; if (k == "x") delete o.y; } return s; },

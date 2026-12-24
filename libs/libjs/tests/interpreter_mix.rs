@@ -135,7 +135,8 @@ fn fused_operations_respect_instruction_budget() {
     let mut engine = JsEngine::new();
     engine.set_step_limit(1024);
     engine.eval("function f() { let n = 0; while(n < 10000) n++; } f()");
-    assert_eq!(engine.vm().steps, 2048);
+    // Machine code finishes the block it is in.
+    assert!((2048..2080).contains(&engine.vm().steps), "{}", engine.vm().steps);
 }
 
 #[test]
