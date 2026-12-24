@@ -412,7 +412,10 @@ static u32 __stdcall query(Stream *s, const void *iid, void **out) {
     __builtin_memcpy(id, iid, sizeof id);
     // IUnknown, IStream and ISequentialStream have the same vtable prefix.
     if (!(((id[0] == 0 || id[0] == 12) && !id[1] && id[2] == 0xc0 && id[3] == 0x46000000) ||
-          (id[0] == 0x0c733a30 && id[1] == 0x11ce2a1c && id[2] == 0xaa00e5ad && id[3] == 0x3d774400)))
+          (id[0] == 0x0c733a30 && id[1] == 0x11ce2a1c && id[2] == 0xaa00e5ad && id[3] == 0x3d774400) ||
+          // IAgileObject has no methods. The lock of the block admits any thread.
+          (s->methods == &methods && id[0] == 0x94ea2b94 && id[1] == 0x49e0e9cc && id[2] == 0x64eeffc0 &&
+           id[3] == 0x905b8fca)))
         return NO_INTERFACE;
     add(s);
     *out = s;

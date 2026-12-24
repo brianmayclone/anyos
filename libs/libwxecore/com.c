@@ -195,6 +195,8 @@ static int equal_id(const Guid *a, const Guid *b) {
 #include "taskbar_com.h"
 #ifdef _WIN64
 #include "free_marshaler.h"
+__declspec(dllimport) void OutputDebugStringA(const char *);
+#include "global_table.h"
 #endif
 
 // IGlobalOptions is process-wide. The exception policy concerns inbound
@@ -668,7 +670,6 @@ uint32_t wxe_browser_factory(const void *iid, void **out);
 #endif
 #ifndef _M_IX86
 // The debugger output names the class, like the loader names missing DLLs.
-__declspec(dllimport) void OutputDebugStringA(const char *);
 static void missing_class(const Guid *id) {
     static const char digits[] = "0123456789abcdef";
     static const uint8_t order[] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
@@ -770,6 +771,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return file_dialog_factory(iid, out, 0);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &file_save_class))
         return file_dialog_factory(iid, out, 1);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &gt_class))
+        return gt_factory_query((void *)&gt_factory, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_mlang_class(id))
         return wxe_mlang_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_browser_class(id))
