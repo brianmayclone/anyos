@@ -74,8 +74,8 @@ downloads have not been tested. Longer games have not been tested.
 
 The Store retains verified F-Droid APKs in the current user's
 `~/.axe-store/fdroid-cache`. The cache holds up to 24 packages and
-128 MiB. Removing an app can leave its APK cached for reinstallation.
-This cache contains no account data. The separate 2FAS publisher release
+128 MiB. Packages above 64 MiB are not kept. Removing an app can leave
+its APK cached for reinstallation. This cache contains no account data. The separate 2FAS publisher release
 uses its own pinned download.
 
 On reinstall AXE requires a signed, unexpired index and checks the file

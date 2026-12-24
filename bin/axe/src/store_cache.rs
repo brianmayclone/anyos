@@ -99,7 +99,8 @@ pub(super) fn lookup(dir: &str, p: &Package) -> Option<Vec<u8>> {
 // The installed file has already been published. Cache write errors must
 // never change installation success or cause removal of the working copy.
 pub(super) fn remember(dir: &str, packages: &[Package], p: &Package, verified: &[u8]) {
-    if p.id == TWO_FAS {
+    // A very large package would push all others out.
+    if p.id == TWO_FAS || p.size > MAX_BYTES / 2 {
         return;
     }
     let root = folder(dir);

@@ -401,10 +401,17 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
     match action {
         "install" if general(&dir, id) => {
             if crate::apps::find(id).is_none_or(|app| app.digest != p.digest) {
-                let download = fetch(&p.url(), &file, p.size)?;
-                println!("AXE-PROGRESS 82 Checking the publisher");
-                let verified = repo::verify_apk(read(&download.0, p.size)?, p)?;
-                drop(download);
+                let verified = match cache::lookup(&dir, p) {
+                    Some(bytes) => bytes,
+                    None => {
+                        let download = fetch(&p.url(), &file, p.size)?;
+                        println!("AXE-PROGRESS 82 Checking the publisher");
+                        let verified = repo::verify_apk(read(&download.0, p.size)?, p)?;
+                        drop(download);
+                        cache::remember(&dir, &packages, p, &verified);
+                        verified
+                    }
+                };
                 println!("AXE-PROGRESS 87 Installing");
                 crate::apps::install(crate::apps::Checked::from_bytes(verified)?)?;
             }
