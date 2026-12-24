@@ -119,7 +119,10 @@ pub unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> i32 {
     with(from, |from| with(to, |to| libc::rename(from, to)))
 }
 pub unsafe extern "C" fn link(from: *const c_char, to: *const c_char) -> i32 {
-    with(from, |from| with(to, |to| libc::link(from, to)))
+    with(from, |from| with(to, |to| {
+        // macOS follows a symbolic link here, Linux does not.
+        libc::linkat(libc::AT_FDCWD, from, libc::AT_FDCWD, to, libc::AT_SYMLINK_FOLLOW)
+    }))
 }
 /// The target stays as it is, it may not exist yet.
 pub unsafe extern "C" fn symlink(target: *const c_char, path: *const c_char) -> i32 {

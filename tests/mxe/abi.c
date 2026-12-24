@@ -42,6 +42,7 @@ static void files(void) {
   CHECK(symlink("file", in_dir("link")) == 0);
   CHECK(lstat(in_dir("link"), &t) == 0 && (t.st_mode & 0170000) == 0120000);
   CHECK(open(in_dir("link"), 0x100) == -1 && errno == 62); /* NOFOLLOW, ELOOP */
+  { int link(const char *, const char *); char *strdup(const char *), *from = strdup(in_dir("link")); CHECK(link(from, in_dir("second")) == 0 && lstat(in_dir("second"), &t) == 0 && (t.st_mode & 0170000) == 0100000 && unlink(in_dir("second")) == 0); }
   CHECK(open(in_dir("file"), 0x100000) == -1 && errno == 20);
   CHECK(mkdir(in_dir("sub"), 0755) == 0);
   void *d = opendir(dir); int seen = 0; struct dirent *e;
