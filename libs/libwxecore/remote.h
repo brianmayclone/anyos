@@ -1188,6 +1188,8 @@ static u32 server_get(const Guid *class, const Guid *iid, void **out) {
     return remote_get(class, iid, out);
 }
 // LocalServer32: the command line of a program that registers the class.
+// A large program on a busy machine takes its time; Windows waits two minutes.
+enum { SERVER_START_MS = 120000 };
 static u32 remote_launch(const Guid *class, const Guid *iid, void **out) {
     uint16_t key[64] = L"CLSID\\", line[540];
     if (StringFromGUID2(class->bytes, key + 6, 39) != 39) return INVALID_ARG;
@@ -1208,7 +1210,7 @@ static u32 remote_launch(const Guid *class, const Guid *iid, void **out) {
         hr = server_get(class, iid, out);
         if (hr != (u32)CLASS_NOT_REG) break;
         u32 code = 259;
-        if (!GetExitCodeProcess(made.process, &code) || code != 259 || GetTickCount() - start >= 30000) {
+        if (!GetExitCodeProcess(made.process, &code) || code != 259 || GetTickCount() - start >= SERVER_START_MS) {
             hr = 0x80080005u; // CO_E_SERVER_EXEC_FAILURE
             break;
         }
