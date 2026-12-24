@@ -5,7 +5,7 @@
 //! access to a file waits forever. Whoever ends threads therefore takes these
 //! locks first.
 
-use super::{cache, extent, file_pages, mapped, ExFatFsDriver, SlotGate, SlotWriter, VfsState, NAME_GATES, SLOT_WRITERS, VFS};
+use super::{cache, extent, fat_drive, file_pages, mapped, ExFatFsDriver, SlotGate, SlotWriter, VfsState, NAME_GATES, SLOT_WRITERS, VFS};
 use crate::fs::blockcache::{self, WritebackGuard};
 use crate::fs::exfat::ExFatFs;
 use crate::sync::mutex::MutexGuard;
@@ -26,6 +26,9 @@ pub(crate) struct Calm {
     // Released before the drivers that they point into.
     _volumes: Vec<MutexGuard<'static, ExFatFs>>,
     _drivers: Vec<Arc<ExFatFsDriver>>,
+    // Again before the drives that they point into.
+    _sticks: Vec<fat_drive::Guard>,
+    _drives: Vec<fat_drive::Drive>,
     _lists: [Box<dyn Drop>; 3],
     _vfs: MutexGuard<'static, Option<VfsState>>,
     _gates: Vec<SlotWriter>,
@@ -111,6 +114,15 @@ fn in_order() -> Result<Calm, Stuck> {
         let driver: &'static ExFatFsDriver = unsafe { &*Arc::as_ptr(driver) };
         volumes.push(step(|| driver.try_lock_inner()).ok_or_else(|| ("volume", driver.inner_owner()))?);
     }
+    let drives: Vec<fat_drive::Drive> = vfs.as_ref().map_or(Vec::new(), |state| {
+        state.fat_drives.iter().map(|(_, drive)| drive.clone()).collect()
+    });
+    let mut sticks = Vec::with_capacity(drives.len());
+    for drive in &drives {
+        // SAFETY: as above, the drive outlives its guard.
+        let drive = unsafe { fat_drive::outlived(drive) };
+        sticks.push(step(|| drive.try_lock()).ok_or_else(|| ("USB stick", drive.owner()))?);
+    }
     let mut writeback = Vec::with_capacity(blockcache::MAX_DISKS);
     for disk in 0..blockcache::MAX_DISKS {
         writeback.push(step(|| blockcache::try_enter_writeback(disk)).ok_or(("writeback", None))?);
@@ -122,6 +134,8 @@ fn in_order() -> Result<Calm, Stuck> {
         _writeback: writeback,
         _volumes: volumes,
         _drivers: drivers,
+        _sticks: sticks,
+        _drives: drives,
         _lists: lists,
         _vfs: vfs,
         _gates: gates,

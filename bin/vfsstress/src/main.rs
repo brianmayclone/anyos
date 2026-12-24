@@ -225,6 +225,57 @@ fn check_names(base: &str) -> bool {
     })
 }
 
+/// End programs that read one file, such as one on a USB stick. Its volume
+/// has a lock of its own that must not stay taken.
+fn kill_readers(path: &str) -> bool {
+    for round in 0..40u32 {
+        let readers = [0, 1, 2].map(|i| spawn_vfsstress(&format!("--endless-reader {}", path), i));
+        if readers.contains(&u32::MAX) {
+            println!("vfsstress kill-readers FAIL spawn round={}", round);
+            return false;
+        }
+        process::sleep(40 + round * 7 % 40);
+        for tid in readers {
+            process::kill(tid);
+        }
+        let check = spawn_vfsstress(&format!("--read-once {}", path), 9);
+        let start = sys::uptime_ms();
+        let code = loop {
+            match process::try_waitpid(check) {
+                process::STILL_RUNNING if sys::uptime_ms().wrapping_sub(start) < 20_000 => process::sleep(5),
+                code => break code,
+            }
+        };
+        if code != 0 {
+            println!("vfsstress kill-readers FAIL round={} code={:#x}", round, code);
+            return false;
+        }
+        for tid in readers {
+            process::waitpid(tid);
+        }
+    }
+    println!("vfsstress kill-readers PASS");
+    true
+}
+
+fn read_through(path: &str) -> bool {
+    let fd = fs::open(path, 0);
+    if fd == u32::MAX {
+        return false;
+    }
+    let mut buf = [0u8; 65536];
+    let mut total = 0u64;
+    let ok = loop {
+        match fs::read(fd, &mut buf) {
+            0 => break total != 0,
+            u32::MAX => break false,
+            n => total += n as u64,
+        }
+    };
+    fs::close(fd);
+    ok
+}
+
 fn crashing_writer() -> ! {
     fn write() {
         let mut buf = [0u8; anyos_std::process::ARGS_MAX];
@@ -262,6 +313,16 @@ fn main() {
     }
     if let Some(rounds) = arg_value(raw, "--kill-writers").and_then(|n| n.parse().ok()) {
         process::exit(!kill_writers(rounds) as u32);
+    }
+    if let Some(path) = arg_value(raw, "--kill-readers") {
+        process::exit(!kill_readers(path) as u32);
+    }
+    if let Some(path) = arg_value(raw, "--read-once") {
+        process::exit(!read_through(path) as u32);
+    }
+    if let Some(path) = arg_value(raw, "--endless-reader") {
+        while read_through(path) {}
+        process::exit(1);
     }
     if let Some(worker) = parse_perf_worker_config() {
         let code = match run_perf_worker(&worker) {

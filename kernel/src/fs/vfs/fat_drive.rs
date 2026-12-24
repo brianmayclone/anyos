@@ -23,6 +23,13 @@ impl Medium for Disk {
 }
 
 pub(super) type Drive = Arc<Mutex<Volume<Disk>>>;
+pub(super) type Guard = crate::sync::mutex::MutexGuard<'static, Volume<Disk>>;
+
+/// # Safety
+/// The caller keeps the drive longer than the reference and its guards.
+pub(super) unsafe fn outlived(drive: &Drive) -> &'static Mutex<Volume<Disk>> {
+    unsafe { &*Arc::as_ptr(drive) }
+}
 
 /// Most systems have no such volume. Then a path costs nothing here.
 static MOUNTED: AtomicU32 = AtomicU32::new(0);
