@@ -23,6 +23,9 @@
 
 ## Build and boot
 
+[Build anyOS step by step](building.md) covers new and existing checkouts and
+common problems. This is the short version.
+
 Use an x86-64 Linux host. The setup script checks the required packages, the
 pinned Rust nightly and [CoreFS](https://github.com/corevm-team/corefs), which
 belongs next to the anyOS checkout. Without an option it changes nothing. With
@@ -44,8 +47,8 @@ names the parts. Add `--iso` for an installer or `--all` for every image, and
 `--jobs N` to limit parallel jobs.
 
 Measured on a new Ubuntu 26.04 virtual machine with 8 virtual CPUs and 12 GB of
-memory: setup took 2 minutes and the first `build.sh --all` 52 minutes, with up
-to 7 GB of memory in use. The build folder grew to 16 GB, and `~/.cache` and
+memory: setup took 2 to 3 minutes and the first `build.sh --all` 43 and 52 minutes in
+two runs, with up to 7 GB of memory in use. The build folder grew to 16 GB, and `~/.cache` and
 `~/.rustup` to 5 GB together. Keep 30 GB free. AMD's graphics driver needs a
 network during the build. Without one the build continues and names the missing
 driver at the end.
