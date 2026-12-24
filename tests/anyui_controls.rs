@@ -185,7 +185,8 @@ mod draw {
         if font_id == 8 {
             return (text.len() as u32 * 8, size as u32 + 3);
         }
-        assert_eq!(font_id, 7);
+        // Font 0 is the system font, controls without their own font use it.
+        assert!(font_id == 7 || font_id == 0);
         (size as u32 * 3, size as u32 + 3)
     }
     pub fn draw_text_ex(_: &Surface, x: i32, y: i32, _: u32, _: &[u8], font_id: u16, size: u16) {
