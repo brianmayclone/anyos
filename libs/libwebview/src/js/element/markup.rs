@@ -109,7 +109,7 @@ pub(super) fn live_html(vm: &mut Vm, outer: bool) -> Option<String> {
         bridge.get_virtual(root)?;
     }
     let tag = read_tag_name(vm, root);
-    if !outer && matches!(tag.as_str(), "STYLE" | "SCRIPT" | "TITLE" | "TEXTAREA") {
+    if !outer && matches!(tag.as_str(), "TITLE" | "TEXTAREA") {
         return None;
     }
     let mut out = String::new();
@@ -120,7 +120,7 @@ pub(super) fn live_html(vm: &mut Vm, outer: bool) -> Option<String> {
         markup_children(vm, root, &tag)
             .into_iter()
             .rev()
-            .map(|id| Item::Node(id, false))
+            .map(|id| Item::Node(id, matches!(tag.as_str(), "STYLE" | "SCRIPT")))
             .collect()
     };
     while let Some(item) = stack.pop() {

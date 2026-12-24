@@ -1379,7 +1379,10 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
     if name == "noModule" {
         return el_has_attribute(vm, &[JsValue::String("nomodule".into())]);
     }
-    if name == "textContent" && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11) {
+    let is_script_text = name == "text" && read_tag_name(vm, this_node_id(vm)).eq_ignore_ascii_case("script");
+    if is_script_text
+        || name == "textContent" && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11)
+    {
         return JsValue::String(live_descendant_text(vm, &vm.current_this.clone()).into());
     }
     if name == "innerHTML" || name == "outerHTML" {
@@ -1489,7 +1492,10 @@ fn is_attribute_only(name: &str) -> bool {
         | "alt" | "target" | "rel" | "title" | "lang" | "content" | "httpEquiv")
 }
 
-pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsValue {
+pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: String) -> JsValue {
+    if name == "text" && read_tag_name(vm, this_node_id(vm)).eq_ignore_ascii_case("script") {
+        name = "textContent".into();
+    }
     let mut value = args.first().cloned().unwrap_or(JsValue::Undefined);
     if matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_))
         && !matches!(name.as_str(), "noModule" | "async" | "loop" | "checked" | "disabled" | "contentWindow" | "contentDocument")
@@ -1569,7 +1575,12 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
         }
         // Document queries and child collections must see the replacement
         // during this JS turn. Commit the same nodes that those queries return.
-        if !matches!(tag.as_str(), "SCRIPT" | "STYLE" | "TITLE" | "TEXTAREA") {
+        if matches!(tag.as_str(), "SCRIPT" | "STYLE") {
+            // Their markup is plain text, the same as `textContent`.
+            vm.current_this.delete_property(&reflected_storage_name(&name));
+            return reflected_set(vm, &[JsValue::String(value.to_js_string().into())], "textContent".into());
+        }
+        if !matches!(tag.as_str(), "TITLE" | "TEXTAREA") {
             let context = crate::dom::Tag::from_str(&tag.to_ascii_lowercase());
             let fragment = components::parse_within(vm, &value.to_js_string(), context);
             return el_replace_children(vm, &[fragment]);

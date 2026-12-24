@@ -1535,6 +1535,29 @@ mod tests {
     }
 }
 
+/// Consent dialogs write their rules as text and add to them as markup.
+#[test]
+fn style_text_and_markup_are_the_same() {
+    let mut page = crate::WebView::new_headless(300, 200);
+    page.set_html("<head></head><p id=p>x</p>");
+    page.execute_js(&[String::from(r#"
+        const css = '#p{color:rgb(1,2,3)}/*a<b&c*/', seen = [];
+        const e = document.createElement('style');
+        e.id = 's'; e.textContent = css; seen.push(e.innerHTML === css);
+        document.head.append(e);
+        const again = document.head.querySelector('#s');
+        again.innerHTML = again.innerHTML + '#p{top:1px}';
+        seen.push(again.textContent === css + '#p{top:1px}', again.childNodes.length);
+        again.textContent = css + ' '; seen.push(again.innerHTML === css + ' ');
+        const s = document.createElement('script');
+        s.innerHTML = 'window.ran = 1 < 2 && 3'; document.head.append(s);
+        seen.push(s.text, window.ran, getComputedStyle(document.getElementById('p')).color);
+        window.seen = seen.join('|');
+    "#)]);
+    let seen = page.js_runtime.eval_with_dom("window.seen", page.dom_val.as_ref().unwrap());
+    assert_eq!(seen.to_js_string(), "true|true|1|true|window.ran = 1 < 2 && 3|3|rgb(1, 2, 3)");
+}
+
 #[test]
 fn detached_inner_html_follows_children_across_moves() {
     let mut page = crate::WebView::new(300, 200);
