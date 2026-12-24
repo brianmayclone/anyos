@@ -108,6 +108,10 @@ mod sltg;
 mod msft;
 #[path = "../../libs/libwxecore/src/automation_abi.rs"]
 mod automation_abi;
+#[path = "../../libs/libwxecore/src/apartment_abi.rs"]
+mod apartment_abi;
+#[path = "../../libs/libwxecore/src/shell_link.rs"]
+mod shell_link;
 
 // Host fixture for the generated WXE DLL. The production resolver verifies
 // the architecture and file format of the replacement as well.
