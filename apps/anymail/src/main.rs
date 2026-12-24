@@ -995,6 +995,7 @@ fn main() {
     let category_summary = anyui::Label::new("");
     category_summary.set_dock(anyui::DOCK_RIGHT);
     category_summary.set_size(380, 18);
+    category_summary.set_text_align(anyui::TEXT_ALIGN_RIGHT);
     category_summary.set_text_color(colors.text_secondary);
     category_summary.set_font_size(12);
     status_bar.add(&category_summary);
@@ -1161,6 +1162,8 @@ fn main() {
     app().sync_poll_timer_id = sync_poll_timer;
     anyui::set_timer(500, oauth_tick);
     anyui::set_timer(1000, || columns::tick(&app().base_dir));
+    app().win.on_resize(|_| layout::fit(app().win.get_size().0));
+    layout::fit(app().win.get_size().0);
     anyui::set_timer(40, search::tick);
     anyui::set_timer(1000, outbox::tick);
     anyui::set_timer(3000, vacation::tick);

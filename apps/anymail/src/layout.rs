@@ -55,6 +55,8 @@ struct Panes {
     content_split: anyui::SplitView,
     preview: anyui::View,
     current: Layout,
+    /// Width of a window too narrow for three panes side by side, else 0
+    narrow: u32,
 }
 
 static mut PANES: Option<Panes> = None;
@@ -101,6 +103,7 @@ pub(crate) fn init(
             content_split: content_split.clone(),
             preview: preview.clone(),
             current: layout,
+            narrow: 0,
         });
     }
     // Remember splitter positions the user dragged to (saved by columns::tick).
@@ -112,6 +115,9 @@ pub(crate) fn init(
 /// Store a dragged splitter ratio for the current layout.
 fn remember(main: Option<u32>, content: Option<u32>) {
     let Some(p) = panes() else { return };
+    if p.narrow > 0 {
+        return;
+    }
     let key = p.current.key();
     let (m0, c0) = crate::columns::split_for(key).unwrap_or_else(|| default_split(p.current));
     crate::columns::set_split(key, main.unwrap_or(m0).min(100), content.unwrap_or(c0).min(100));
@@ -127,6 +133,17 @@ fn default_split(layout: Layout) -> (u32, u32) {
     (main, content)
 }
 
+/// Called for every size of the window. A narrow one shows the list above the
+/// preview and keeps the folders readable. The chosen layout does not change.
+pub(crate) fn fit(width: u32) {
+    let Some(p) = panes() else { return };
+    let narrow = if width < 700 { width } else { 0 };
+    if p.narrow != narrow {
+        p.narrow = narrow;
+        apply(p.current, false);
+    }
+}
+
 /// Switch to `layout`; `persist` stores the choice.
 pub(crate) fn apply(layout: Layout, persist: bool) {
     let Some(p) = panes() else { return };
@@ -135,13 +152,14 @@ pub(crate) fn apply(layout: Layout, persist: bool) {
     let sidebar = layout != Layout::TwoPane;
     p.sidebar.set_visible(sidebar);
     let (main_ratio, content_ratio) = crate::columns::split_for(layout.key()).unwrap_or_else(|| default_split(layout));
+    let main_ratio = if p.narrow > 0 { (16000 / p.narrow).max(main_ratio) } else { main_ratio };
     p.main_split.set_split_ratio(if sidebar { main_ratio.clamp(5, 60) } else { 0 });
     p.main_split.set_resizable(sidebar);
 
     let preview = layout != Layout::ListOnly;
     p.preview.set_visible(preview);
     p.content_split.set_resizable(preview);
-    if layout == Layout::Wide {
+    if layout == Layout::Wide && p.narrow == 0 {
         p.content_split.set_orientation(anyui::ORIENTATION_HORIZONTAL);
         p.content_split.set_split_ratio(content_ratio.clamp(10, 90));
     } else {
