@@ -37,6 +37,8 @@ pub(super) struct QueryStyle {
     more: Option<Arc<More>>,
 }
 
+mod effects;
+
 /// A length of the cascade: pixels and percent, each times 100.
 type Mixed = Option<(i32, i32)>;
 
@@ -68,6 +70,8 @@ struct More {
     direction: Direction,
     select: UserSelectVal,
     outline: (i32, BorderStyleVal, u32),
+    transitions: Vec<TransitionDef>,
+    animations: Vec<AnimationDef>,
 }
 
 /// Names without spaces lose their quotes.
@@ -109,6 +113,8 @@ impl More {
         direction: Direction::Ltr,
         select: UserSelectVal::Auto,
         outline: (3, BorderStyleVal::None, 0),
+        transitions: Vec::new(),
+        animations: Vec::new(),
     };
 
     fn new(style: &ComputedStyle) -> Self {
@@ -156,10 +162,13 @@ impl More {
                 BorderStyleVal::None => Self::INITIAL.outline,
                 line => (style.effects.outline_width, line, style.effects.outline_color),
             },
+            transitions: style.effects.transitions.iter().filter(|known| !known.property.is_empty()).cloned().collect(),
+            animations: style.effects.animations.iter().filter(|known| !known.name.is_empty()).cloned().collect(),
         }
     }
 
     fn expose(&self, set: &mut impl FnMut(&str, String)) {
+        effects::expose(&self.transitions, &self.animations, set);
         let align = |value| match value {
             AlignItems::FlexStart => "flex-start",
             AlignItems::FlexEnd => "flex-end",
@@ -671,7 +680,6 @@ pub(super) const DEFAULTS: &[(&str, &str)] = &[
     ("bottom", "auto"),
     ("left", "auto"),
     ("transform", "none"),
-    ("transition", "all 0s ease 0s"),
     ("verticalAlign", "baseline"),
 ];
 

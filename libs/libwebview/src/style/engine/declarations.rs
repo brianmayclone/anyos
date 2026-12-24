@@ -1311,73 +1311,27 @@ pub fn apply_declaration(
             CssValue::None => set_rare!(style, effects, transitions, Vec::new()),
             _ => {}
         },
-        Property::TransitionProperty => {
-            // Set property names on existing TransitionDef entries, or create one.
-            if let CssValue::Keyword(ref kw) = decl.value {
-                let names: Vec<&str> = kw.split(',').map(|s| s.trim()).collect();
-                let count = names.len().max(style.effects.transitions.len());
-                style.effects.transitions.resize_with(count, || TransitionDef {
-                        property: String::new(),
-                        duration_ms: 0,
-                        timing: TimingFunction::Ease,
-                        delay_ms: 0,
-                    });
-                for (i, name) in names.iter().enumerate() {
-                    if i < style.effects.transitions.len() {
-                        style.effects.transitions[i].property = name.to_ascii_lowercase();
-                    }
-                }
+        Property::TransitionProperty => match decl.value {
+            CssValue::Keyword(ref kw) => {
+                set_names(&mut style.effects.transitions, kw, || UNNAMED_TRANSITION, |entry, name| entry.property = name);
             }
-        }
+            CssValue::None => set_rare!(style, effects, transitions, Vec::new()),
+            _ => {}
+        },
         Property::TransitionDuration => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                let ms = parse_time_ms(kw);
-                if style.effects.transitions.is_empty() {
-                    style.effects.transitions.push(TransitionDef {
-                        property: String::from("all"),
-                        duration_ms: ms,
-                        timing: TimingFunction::Ease,
-                        delay_ms: 0,
-                    });
-                } else {
-                    for t in &mut style.effects.transitions {
-                        t.duration_ms = ms;
-                    }
-                }
+                set_transitions(&mut style.effects.transitions, kw, parse_time_ms, |entry, ms| entry.duration_ms = *ms);
             }
         }
         Property::TransitionTimingFunction => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                let tf = parse_timing_function(kw);
-                if style.effects.transitions.is_empty() {
-                    style.effects.transitions.push(TransitionDef {
-                        property: String::from("all"),
-                        duration_ms: 0,
-                        timing: tf,
-                        delay_ms: 0,
-                    });
-                } else {
-                    for t in &mut style.effects.transitions {
-                        t.timing = tf;
-                    }
-                }
+                set_transitions(&mut style.effects.transitions, kw, parse_timing_function,
+                    |entry, timing| entry.timing = timing.unwrap_or(TimingFunction::Ease));
             }
         }
         Property::TransitionDelay => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                let ms = parse_time_ms(kw);
-                if style.effects.transitions.is_empty() {
-                    style.effects.transitions.push(TransitionDef {
-                        property: String::from("all"),
-                        duration_ms: 0,
-                        timing: TimingFunction::Ease,
-                        delay_ms: ms,
-                    });
-                } else {
-                    for t in &mut style.effects.transitions {
-                        t.delay_ms = ms;
-                    }
-                }
+                set_transitions(&mut style.effects.transitions, kw, parse_time_ms, |entry, ms| entry.delay_ms = *ms);
             }
         }
         // Animations
@@ -1391,97 +1345,51 @@ pub fn apply_declaration(
         }
         Property::AnimationName => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                let names: Vec<&str> = kw.split(',').map(|s| s.trim()).collect();
-                let count = names.len().max(style.effects.animations.len());
-                style.effects.animations.resize_with(count, || AnimationDef {
-                        name: String::new(),
-                        duration_ms: 0,
-                        timing: TimingFunction::Ease,
-                        delay_ms: 0,
-                        iteration_count: 1,
-                        alternate: false,
-                        reverse: false,
-                        fill_backwards: false,
-                        fill_forwards: false,
-                    });
-                for (i, name) in names.iter().enumerate() {
-                    if i < style.effects.animations.len() {
-                        style.effects.animations[i].name = name.to_ascii_lowercase();
-                    }
-                }
+                set_names(&mut style.effects.animations, kw, || UNNAMED_ANIMATION, |entry, name| entry.name = name);
             }
         }
         Property::AnimationDuration => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                let ms = parse_time_ms(kw);
-                if style.effects.animations.is_empty() {
-                    style.effects.animations.push(AnimationDef {
-                        name: String::new(),
-                        duration_ms: ms,
-                        timing: TimingFunction::Ease,
-                        delay_ms: 0,
-                        iteration_count: 1,
-                        alternate: false,
-                        reverse: false,
-                        fill_backwards: false,
-                        fill_forwards: false,
-                    });
-                } else {
-                    for a in &mut style.effects.animations {
-                        a.duration_ms = ms;
-                    }
-                }
+                set_each(&mut style.effects.animations, kw, || UNNAMED_ANIMATION, parse_time_ms, |entry, ms| entry.duration_ms = *ms);
             }
         }
         Property::AnimationTimingFunction => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                let tf = parse_timing_function(kw);
-                for a in &mut style.effects.animations {
-                    a.timing = tf;
-                }
+                set_each(&mut style.effects.animations, kw, || UNNAMED_ANIMATION, parse_timing_function,
+                    |entry, timing| entry.timing = timing.unwrap_or(TimingFunction::Ease));
             }
         }
         Property::AnimationDelay => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                let ms = parse_time_ms(kw);
-                for a in &mut style.effects.animations {
-                    a.delay_ms = ms;
-                }
+                set_each(&mut style.effects.animations, kw, || UNNAMED_ANIMATION, parse_time_ms, |entry, ms| entry.delay_ms = *ms);
             }
         }
         Property::AnimationIterationCount => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                let count = if kw == "infinite" {
-                    0
-                } else {
-                    kw.parse::<u32>().unwrap_or(1)
-                };
-                for a in &mut style.effects.animations {
-                    a.iteration_count = count;
-                }
+                set_each(&mut style.effects.animations, kw, || UNNAMED_ANIMATION,
+                    |count| if count == "infinite" { 0 } else { count.parse::<u32>().unwrap_or(1) },
+                    |entry, count| entry.iteration_count = *count);
             } else if let CssValue::Number(v) = decl.value {
-                let count = (v / 100) as u32;
-                for a in &mut style.effects.animations {
-                    a.iteration_count = count;
-                }
+                set_each(&mut style.effects.animations, "1", || UNNAMED_ANIMATION, |_| (v / 100) as u32,
+                    |entry, count| entry.iteration_count = *count);
             }
         }
         Property::AnimationDirection => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                let alt = kw == "alternate" || kw == "alternate-reverse";
-                for a in &mut style.effects.animations {
-                    a.alternate = alt;
-                    a.reverse = kw == "reverse" || kw == "alternate-reverse";
-                }
+                set_each(&mut style.effects.animations, kw, || UNNAMED_ANIMATION,
+                    |way| (way.starts_with("alternate"), way.ends_with("reverse")),
+                    |entry, way| (entry.alternate, entry.reverse) = *way);
             }
         }
         Property::AnimationFillMode => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                for a in &mut style.effects.animations {
-                    a.fill_forwards = matches!(kw.as_str(), "both" | "forwards");
-                    a.fill_backwards = matches!(kw.as_str(), "both" | "backwards");
-                }
-            }
+            let list = match decl.value {
+                CssValue::Keyword(ref kw) => kw.as_str(),
+                CssValue::None => "none",
+                _ => return,
+            };
+            set_each(&mut style.effects.animations, list, || UNNAMED_ANIMATION,
+                |mode| (matches!(mode, "both" | "forwards"), matches!(mode, "both" | "backwards")),
+                |entry, mode| (entry.fill_forwards, entry.fill_backwards) = *mode);
         }
         Property::AnimationPlayState => {}
         Property::TextIndent => {

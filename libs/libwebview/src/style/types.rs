@@ -185,18 +185,28 @@ pub enum ClipPathVal {
     },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimingFunction {
     Linear,
     Ease,
     EaseIn,
     EaseOut,
     EaseInOut,
-    StepStart,
-    StepEnd,
+    /// Both points of a curve, in thousandths.
+    Bezier([i16; 4]),
+    Steps(u16, StepPlace),
 }
 
-#[derive(Clone, PartialEq)]
+/// Where the first or last step is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepPlace {
+    End,
+    Start,
+    None,
+    Both,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransitionDef {
     pub property: String,
     pub duration_ms: u32,
@@ -204,7 +214,7 @@ pub struct TransitionDef {
     pub delay_ms: u32,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnimationDef {
     pub name: String,
     pub duration_ms: u32,
