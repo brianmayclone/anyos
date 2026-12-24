@@ -335,11 +335,12 @@ fn resolve_styles_prepared_impl(
         // inheritance will preserve.
         if let Some(parent) = parent_style {
             if set_flags & SET_FONT_SIZE == 0 {
-                style.font_size = parent.font_size;
+                (style.font_size, style.font_size_basis) = (parent.font_size, parent.font_size_basis);
             }
             // font-size: smaller
             if matches!(dom.tag(id), Some(Tag::Sub | Tag::Sup | Tag::Small)) {
                 style.font_size = (parent.font_size * 5 + 3) / 6;
+                style.font_size_basis = parent.font_size_basis;
                 set_flags |= SET_FONT_SIZE;
             }
             if set_flags & SET_COLOR == 0 {
@@ -1105,6 +1106,9 @@ fn apply_author_rules(
         (NORMAL, false),
         (IMPORTANT, true),
     ] {
+        if phase == NORMAL {
+            fit_monospace_size(style, parent_style, &mut set_flags);
+        }
         if phases & phase == 0 && !mixed {
             continue;
         }
@@ -1137,6 +1141,27 @@ fn apply_author_rules(
         }
     }
     (set_flags, mixed)
+}
+
+/// The font family `monospace` alone has a default size of 13 pixels instead
+/// of 16. Lengths of the page are not affected.
+fn fit_monospace_size(style: &mut ComputedStyle, parent: Option<&ComputedStyle>, set_flags: &mut u32) {
+    let monospace = |style: &ComputedStyle| style.font_family.as_deref()
+        .is_some_and(|family| family.trim().eq_ignore_ascii_case("monospace"));
+    let before = parent.is_some_and(monospace);
+    let now = if *set_flags & SET_FONT_FAMILY != 0 { monospace(style) } else { before };
+    let basis = style.font_size_basis;
+    if basis == FontSizeBasis::OwnKeyword {
+        style.font_size_basis = FontSizeBasis::Keyword;
+    }
+    let (size, scaled) = match basis {
+        FontSizeBasis::Length => return,
+        FontSizeBasis::OwnKeyword if now => (style.font_size, true),
+        FontSizeBasis::Keyword if now != before => (style.font_size, now),
+        _ => return,
+    };
+    style.font_size = if scaled { (size * 13 + 8) / 16 } else { (size * 16 + 6) / 13 };
+    *set_flags |= SET_FONT_SIZE;
 }
 
 /// Custom properties by the rules that set them, each with its importance.
@@ -1188,11 +1213,12 @@ fn apply_embedded_attributes(style: &mut ComputedStyle, dom: &Dom, id: NodeId, t
     if !matches!(tag, Tag::Img | Tag::Iframe | Tag::Video | Tag::Embed | Tag::Object) {
         return;
     }
-    let percent = |name: &str| dom.attr(id, name).is_some_and(|text| text.trim().ends_with('%'));
-    if let Some(width) = number_attribute(dom, id, "width") {
+    let sized = dom.image_dimensions(id);
+    let percent = |name: &str| dom.attr(sized, name).is_some_and(|text| text.trim().ends_with('%'));
+    if let Some(width) = number_attribute(dom, sized, "width") {
         if percent("width") { style.width_pct = Some(width * 100) } else { style.width = Some(width) }
     }
-    if let Some(height) = number_attribute(dom, id, "height") {
+    if let Some(height) = number_attribute(dom, sized, "height") {
         if percent("height") { style.height_pct = Some(height * 100) } else { style.height = Some(height) }
     }
     if tag == Tag::Video {

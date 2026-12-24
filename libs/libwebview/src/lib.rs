@@ -8955,7 +8955,8 @@ fn default_stylesheet() -> css::Stylesheet {
 
 /// Browser default CSS, following "Rendering" in the HTML standard (§15.3).
 const DEFAULT_CSS: &str = "
-head, script, style, link, meta, title { display: none; }
+head, script, style, link, meta, title, area, base, basefont, datalist, noembed, noframes, param, rp,
+audio:not([controls]) { display: none; }
 html, body { display: block; }
 body { margin: 8px; }
 h1 { font-size: 2em; font-weight: bold; margin: 0.67em 0; }
@@ -8965,11 +8966,15 @@ h4 { font-weight: bold; margin: 1.33em 0; }
 h5 { font-size: 0.83em; font-weight: bold; margin: 1.67em 0; }
 h6 { font-size: 0.67em; font-weight: bold; margin: 2.33em 0; }
 p, dl { margin: 1em 0; }
-ul, ol { margin: 1em 0; padding-left: 40px; }
+ul, ol, menu, dir { margin: 1em 0; padding-left: 40px; }
+menu, dir { display: block; list-style-type: disc; }
 ul ul, ul ol, ol ul, ol ol, dl ul, dl ol { margin: 0; }
 a[href] { color: #0000ee; text-decoration: underline; }
 pre, code, kbd, samp, tt { font-family: monospace; }
 pre { margin: 1em 0; }
+big { font-size: larger; }
+nobr { white-space: nowrap; }
+optgroup { font-weight: bold; }
 blockquote, figure { margin: 1em 40px; }
 hr { margin: 0.5em auto; border: 1px inset gray; }
 fieldset { margin: 0 2px; border: 2px groove #c0c0c0; padding: 0.35em 0.75em 0.625em; min-width: min-content; }

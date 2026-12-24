@@ -728,6 +728,16 @@ pub struct LayerPosition {
     pub offset: i32,
 }
 
+/// Where a font size comes from. Sizes that go back to a keyword are smaller
+/// in a monospace font (CSS Fonts 4, section 2.5, as in all browsers).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FontSizeBasis {
+    Keyword,
+    Length,
+    /// The keyword stands on this very element.
+    OwnKeyword,
+}
+
 /// The values after the first one of each list for layered backgrounds.
 #[derive(Clone, PartialEq, Default)]
 pub struct LayerTails {
@@ -913,6 +923,7 @@ pub struct ComputedStyle {
     pub background_color_specified: bool,
     pub accent_color: u32,
     pub font_size: i32,
+    pub font_size_basis: FontSizeBasis,
     pub font_weight: FontWeight,
     pub font_style: FontStyleVal,
     pub direction: Direction,

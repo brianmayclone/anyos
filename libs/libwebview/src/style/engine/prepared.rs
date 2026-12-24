@@ -15,7 +15,7 @@ const BASIS_IMPORTANT: u8 = 32;
 /// Relative lengths need the final font size, logical sizes the final axes
 /// and light-dark() the final color scheme.
 fn is_basis(property: &Property) -> bool {
-    matches!(property, Property::FontSize | Property::WritingMode | Property::ColorScheme | Property::Font)
+    matches!(property, Property::FontSize | Property::FontFamily | Property::WritingMode | Property::ColorScheme | Property::Font)
 }
 
 /// A selector list can match different targets with different specificities.

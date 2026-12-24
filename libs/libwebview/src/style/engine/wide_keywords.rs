@@ -87,7 +87,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
             BackgroundOrigin,
         ),
         Property::Mask => each!(MaskImage, MaskPosition, MaskRepeat, MaskSize, MaskClip, MaskOrigin, MaskComposite),
-        Property::FontSize => copy!(font_size),
+        Property::FontSize => copy!(font_size, font_size_basis),
         Property::FontWeight => copy!(font_weight),
         Property::FontStyle => copy!(font_style),
         Property::FontVariant => copy!(font_variant),

@@ -42,7 +42,7 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
         child.color = parent.color;
     }
     if set & SET_FONT_SIZE == 0 {
-        child.font_size = parent.font_size;
+        (child.font_size, child.font_size_basis) = (parent.font_size, parent.font_size_basis);
     }
     if set & SET_FONT_WEIGHT == 0 {
         child.font_weight = parent.font_weight;

@@ -252,6 +252,11 @@ pub fn apply_declaration(
             };
             if let Some(size) = px.filter(|&size| size >= 0) {
                 style.font_size = size;
+                style.font_size_basis = match decl.value {
+                    CssValue::Percentage(_) | CssValue::Length(_, Unit::Percent | Unit::Em) =>
+                        parent_style.map_or(FontSizeBasis::Keyword, |parent| parent.font_size_basis),
+                    _ => FontSizeBasis::Length,
+                };
             }
             if let CssValue::Keyword(ref kw) = decl.value {
                 style.font_size = match kw.as_str() {
@@ -264,7 +269,12 @@ pub fn apply_declaration(
                     "xx-large" => 32,
                     "smaller" => (parent_fs * 5 + 3) / 6, // ~0.833x
                     "larger" => (parent_fs * 6 + 2) / 5,  // ~1.2x
-                    _ => style.font_size,
+                    _ => return,
+                };
+                style.font_size_basis = if matches!(kw.as_str(), "smaller" | "larger") {
+                    parent_style.map_or(FontSizeBasis::Keyword, |parent| parent.font_size_basis)
+                } else {
+                    FontSizeBasis::OwnKeyword
                 };
             }
         }

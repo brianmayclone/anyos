@@ -53,7 +53,10 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
             // This allows `list-style: none` on the parent to propagate via CSS inheritance.
             s.list_style = ListStyle::Disc; // fallback if orphan (no <ul>/<ol> parent)
         }
-        Tag::Img | Tag::Svg | Tag::Picture | Tag::Br | Tag::Span | Tag::Label => {
+        Tag::Canvas | Tag::Iframe | Tag::Video | Tag::Audio | Tag::Embed | Tag::Object | Tag::Map | Tag::Track => {
+            s.display = Display::Inline;
+        }
+        Tag::Img | Tag::Svg | Tag::Picture | Tag::Source | Tag::Br | Tag::Span | Tag::Label => {
             s.display = Display::Inline;
         }
         Tag::Button => {
