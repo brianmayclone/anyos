@@ -287,6 +287,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--tour") {
                 s.demo = Some(demo::Demo::tour(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--pond") {
+                s.demo = Some(demo::pond(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--reload") {
                 s.demo = Some(demo::Demo::reload());
             }

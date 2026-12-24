@@ -59,6 +59,29 @@ macro_rules! lamp {
     };
 }
 
+/// Way of the light from the nearest flame to `spot`, and how much of the
+/// lamps' light can have come this way. Outside the volume all of it.
+macro_rules! flood {
+    () => {
+        "    vec3 cell = spot - uFloodFrom;
+    vec3 rest = min(cell, vec3(64.0, 32.0, 64.0) - cell);
+    float inside = clamp((min(rest.x, min(rest.y, rest.z)) - 1.0) * 0.2, 0.0, 1.0);
+    float height = clamp(cell.y - 0.5, 0.0, 30.99);
+    float slice = floor(height);
+    vec2 place = clamp(cell.xz, 0.5, 63.5) * vec2(0.001953125, 0.00390625);
+    vec4 below = texture2D(uFlood, place + vec2(fract(slice * 0.125), floor(slice * 0.125) * 0.25));
+    slice += 1.0;
+    vec4 above = texture2D(uFlood, place + vec2(fract(slice * 0.125), floor(slice * 0.125) * 0.25));
+    vec4 reached = mix(below, above, height - slice + 1.0);
+    float nearness = reached.r / max(reached.a, 0.01);
+    float way = max(15.0 - nearness * 15.0 - 1.2, 0.0);
+    float limit = clamp(nearness * 5.0, 0.0, 1.0) * 1.6 / (0.6 + way * way * 0.26);
+    limit = reached.a < 0.02 ? 9.0 : limit;
+    warm = mix(warm, min(warm, limit), inside);
+"
+    };
+}
+
 pub const FS_TERRAIN: &str = concat!(
     "varying vec2 vTexCoord;
 varying vec3 vWorld;
@@ -90,6 +113,8 @@ uniform vec4 uLamp4;
 uniform vec4 uLamp5;
 uniform vec4 uLamp6;
 uniform vec4 uLamp7;
+uniform sampler2D uFlood;
+uniform vec3 uFloodFrom;
 void main() {
     vec3 n = normalize(vNormal);
     vec3 side = abs(n);
@@ -158,7 +183,8 @@ void main() {
 ",
     lamp!("uLamp0"), lamp!("uLamp1"), lamp!("uLamp2"), lamp!("uLamp3"),
     lamp!("uLamp4"), lamp!("uLamp5"), lamp!("uLamp6"), lamp!("uLamp7"),
-    "    vec3 eye = vWorld - uEye;
+    "    vec3 spot = vWorld + n * 0.5;
+", flood!(), "    vec3 eye = vWorld - uEye;
     float distance = length(eye);
     vec3 ray = eye / max(distance, 0.001);
     vec3 halfway = normalize(uSunDir - ray);
@@ -459,3 +485,79 @@ void main() {
     gl_FragColor = vec4(mix(color, air, haze), 1.0);
 }
 ";
+
+/// Over the finished water, see `shore.rs`. The attributes in the order of
+/// the block pass, the position computed exactly as in the water pass.
+pub const VS_SHORE: &str = "attribute vec3 aPosition;
+attribute vec2 aTexCoord;
+attribute float aLight;
+uniform mat4 uMVP;
+varying vec3 vWorld;
+varying float vShore;
+void main() {
+    gl_Position = uMVP * vec4(aPosition, 1.0);
+    vWorld = aPosition;
+    vShore = aTexCoord.x + aLight * 0.0;
+}
+";
+
+macro_rules! mirrored_lamp {
+    ($name:literal) => {
+        concat!(
+            "    beam = ", $name, ".xyz - vWorld;
+    far = dot(beam, beam);
+    beam = beam * inversesqrt(far + 0.01);
+    shine += ", $name, ".w * pow(max(dot(ray, beam), 0.001), 90.0) * clamp(1.0 - far * 0.0016, 0.0, 1.0);
+    warm += ", $name, ".w * max(beam.y, 0.0) * clamp(1.0 - far * 0.0045, 0.0, 1.0) / (0.6 + far * 0.32);
+"
+        )
+    };
+}
+
+pub const FS_SHORE: &str = concat!(
+    "varying vec3 vWorld;
+varying float vShore;
+uniform sampler2D uVariation;
+uniform sampler2D uFlood;
+uniform vec3 uFloodFrom;
+uniform vec3 uEye;
+uniform vec3 uLight;
+uniform vec2 uFog;
+uniform float uTime;
+uniform vec4 uLamp0;
+uniform vec4 uLamp1;
+uniform vec4 uLamp2;
+uniform vec4 uLamp3;
+void main() {
+    vec3 eye = vWorld - uEye;
+    float distance = length(eye);
+    float a = sin(vWorld.x * 2.2 + vWorld.z * 1.4 + uTime * 11.0);
+    float b = cos(vWorld.z * 3.3 - vWorld.x * 1.2 - uTime * 15.0);
+    float c = cos(vWorld.x * 5.6 + vWorld.z * 4.8 + uTime * 23.0);
+    vec3 n = normalize(vec3(0.058 * a + 0.03 * c, 1.0, 0.046 * b - 0.03 * c));
+    vec3 ray = reflect(eye / max(distance, 0.001), n);
+    // Waves run ashore, their edge is torn.
+    float torn = texture2D(uVariation, fract(vWorld.xz * 0.19 + vec2(a, b) * 0.012)).r;
+    float bubbles = texture2D(uVariation, fract(vWorld.zx * 0.83 + uTime * 0.25)).r;
+    float beach = vShore + (torn - 0.45) * 0.55 + 0.10 * sin(uTime * 9.0 + torn * 7.0);
+    float line = clamp((beach - 0.66) * 7.0, 0.0, 1.0);
+    float foam = line * (0.45 + 0.75 * bubbles) * clamp(vShore * 8.0, 0.0, 1.0);
+    vec3 beam;
+    float far;
+    float warm = 0.0;
+    float shine = 0.0;
+",
+    mirrored_lamp!("uLamp0"), mirrored_lamp!("uLamp1"), mirrored_lamp!("uLamp2"), mirrored_lamp!("uLamp3"),
+    "    vec3 spot = vWorld + vec3(0.0, 0.5, 0.0);
+", flood!(), "    shine *= clamp(nearness * 4.0, 0.0, 1.0) * inside;
+    float haze = 1.0 - pow(0.36788, distance * distance * uFog.x);
+    haze = max(haze, clamp((distance - uFog.y * 0.8) / (uFog.y * 0.2), 0.0, 1.0));
+    foam = clamp(foam, 0.0, 0.85) * (1.0 - haze);
+    float glow = clamp(shine * 0.9 + warm * 0.22, 0.0, 0.9) * (1.0 - haze);
+    float alpha = clamp(foam + glow, 0.0, 1.0);
+    vec3 flame = vec3(1.0, 0.46, 0.15);
+    vec3 color = (uLight + flame * warm * 1.5) * 0.8 * foam + flame * (shine * 2.4 + warm * 0.35) * (1.0 - haze);
+    gl_FragColor = vec4(color / max(alpha, 0.01), alpha);
+}
+"
+);

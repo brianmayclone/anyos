@@ -95,7 +95,7 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     let goal = top.max(70) as f32 + 9.0;
     s.preview_height += (goal - s.preview_height) * if s.preview_height == 0.0 { 1.0 } else { 0.02 };
     let cam_y = s.preview_height;
-    show_weather(s, cam_x, cam_z, now);
+    show_weather(s, [cam_x, cam_y, cam_z], now);
     // Look back toward the generated chunks as the camera orbits them.
     s.renderer.yaw = orbit - gl::PI * 0.5;
     s.renderer.pitch = 0.36;
@@ -130,7 +130,7 @@ fn run_paused_tick(s: &mut crate::state::GameState) {
         show_movers(s, now);
     }
     let (x, y, z) = s.player.eye_position();
-    show_weather(s, x, z, now);
+    show_weather(s, [x, y, z], now);
     s.renderer.yaw = s.player.yaw;
     s.renderer.pitch = s.player.pitch;
     s.renderer.render(x, y, z, s.fb_w, s.fb_h, s.settings.shadows_enabled, now);
@@ -251,7 +251,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
         s.demo = Some(demo);
     }
     show_movers(s, now);
-    show_weather(s, ex, ez, now);
+    show_weather(s, [ex, ey, ez], now);
     let tremble = s.shake * s.shake * 0.035;
     s.renderer.yaw = s.player.yaw + tremble * gl::sin(now as f32 * 0.071 % 6.283);
     s.renderer.pitch = s.player.pitch + tremble * gl::sin(now as f32 * 0.093 % 6.283);
@@ -274,10 +274,12 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
 }
 
 /// Hand the weather of the world to the picture.
-fn show_weather(s: &mut crate::state::GameState, x: f32, z: f32, now: u32) {
+fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
+    let [x, _, z] = eye;
     let weather = s.settings.weather.then_some(&s.sim.weather);
     s.renderer.set_weather(weather, &s.sim.world, x, z, now);
     s.renderer.look_far(&s.sim.world, x, z);
+    s.renderer.spread_light(&s.sim.world, eye, now);
 }
 
 fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
