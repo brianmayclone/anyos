@@ -112,6 +112,7 @@ pub fn build() {
         })
         .collect();
     std::fs::write(dir.join("oleaut32_ordinals.h"), cases).unwrap();
+    let mut jobs = super::compile_jobs::Jobs::new();
     for unit in [
         "runtime",
         "exception",
@@ -251,7 +252,8 @@ pub fn build() {
         "registry",
         "ws2_32",
     ] {
-        run(
+        jobs.start(
+            unit.to_owned(),
             Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
                 .args([
                     "--target=i686-pc-windows-msvc",
@@ -284,6 +286,7 @@ pub fn build() {
                 .arg(dir.join(format!("{unit}32.obj"))),
         );
     }
+    jobs.finish();
     run(
         Command::new(env::var_os("LLVM_RC").unwrap_or_else(|| "llvm-rc".into()))
             .arg("/fo")

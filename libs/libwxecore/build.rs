@@ -7,6 +7,7 @@ mod ttf;
 mod font_tables;
 use std::{env, path::PathBuf, process::Command};
 
+mod compile_jobs;
 #[path = "win32/build.rs"]
 mod win32;
 #[path = "win32/schannel_build.rs"]
@@ -402,6 +403,7 @@ fn build_graphics() {
         "/export:RaiseException",
         "/export:_CxxThrowException",
     ]);
+    let mut jobs = compile_jobs::Jobs::new();
     for source in [
         "exception",
         "resource_write",
@@ -619,7 +621,8 @@ fn build_graphics() {
         };
         let obj = format!("{}.obj", source.replace('/', "_"));
         println!("cargo:rerun-if-changed={file}");
-        let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+        let mut compile = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()));
+        compile
             .args(env::var_os("WXE_GRAPHICS_STATS").filter(|v| v == "1").map(|_| "-DWXE_GRAPHICS_STATS"))
             .args(match source {
                 // A failed reference cast unwinds through both the C++
@@ -648,10 +651,8 @@ fn build_graphics() {
             .arg("-c")
             .arg(&file)
             .arg("-o")
-            .arg(dir.join(&obj))
-            .status()
-            .expect("WXE requires clang");
-        assert!(status.success(), "compiling {file}");
+            .arg(dir.join(&obj));
+        jobs.start(file, &mut compile);
         let base = match source {
             "secur32" => "/base:0x231000000",
             "locale" => "/base:0x232000000",
@@ -666,6 +667,7 @@ fn build_graphics() {
                 continue;
             }
         };
+        jobs.finish(); // this library is linked right away
         let source = if source == "automation" { "oleaut32" } else { source };
         let mut dll = Command::new(&linker);
         dll.current_dir(&dir).args([
@@ -735,6 +737,7 @@ fn build_graphics() {
         }
         assert!(dll.status().expect("linking WXE runtime library").success());
     }
+    jobs.finish();
     build_msi_service(&dir);
     build_programs(&dir);
     build_service_starter(&dir);
