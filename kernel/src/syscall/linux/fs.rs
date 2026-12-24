@@ -290,7 +290,7 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
         && (crate::fs::vfs::stat(&resolved_path).is_ok()
             || crate::fs::vfs::lstat(&resolved_path).is_ok())
     {
-        return linux_err(EEXIST);
+        return exists_already(&resolved_path);
     }
 
     if socket::unix::metadata(&resolved_path).is_some() {
@@ -1103,7 +1103,7 @@ fn linux_renameat_impl(
     if (flags & RENAME_NOREPLACE) != 0
         && (crate::fs::vfs::stat(&new_path).is_ok() || crate::fs::vfs::lstat(&new_path).is_ok())
     {
-        return linux_err(EEXIST);
+        return exists_already(&new_path);
     }
     #[cfg(target_arch = "x86_64")]
     let renamed = crate::fs::vfs::shm::rename(&old_path, &new_path);
@@ -1181,7 +1181,7 @@ fn linux_link_translated(old_path: &str, new_path: &str, nofollow: bool) -> u64 
         };
     }
     if crate::fs::vfs::stat(&new_resolved).is_ok() || crate::fs::vfs::lstat(&new_resolved).is_ok() {
-        return linux_err(EEXIST);
+        return exists_already(&new_resolved);
     }
 
     let st = match if nofollow {
@@ -1320,6 +1320,7 @@ fn linux_symlink_translated(target_ptr: u64, link_path: &str) -> u64 {
             linux_resolve_cache_invalidate_path(link_path);
             0
         }
+        Err(crate::fs::vfs::FsError::AlreadyExists) => exists_already(link_path),
         Err(e) => linux_fs_err(e),
     }
 }
@@ -1359,8 +1360,22 @@ fn linux_mkdir_translated(path: &str, mode: u64) -> u64 {
             }
             0
         }
+        Err(crate::fs::vfs::FsError::AlreadyExists) => {
+            if resolved != path {
+                linux_resolve_cache_invalidate_path(path);
+            }
+            exists_already(&resolved)
+        }
         Err(e) => linux_fs_err(e),
     }
+}
+
+/// EEXIST tells a program that the name is there. Whoever created it may not
+/// have dropped the cached misses yet, so do it here: `mkdir -p` goes on with
+/// the next folder at once.
+fn exists_already(path: &str) -> u64 {
+    linux_resolve_cache_invalidate_path(path);
+    linux_err(EEXIST)
 }
 
 pub(super) fn linux_unlink_path(path_ptr: u64) -> u64 {
