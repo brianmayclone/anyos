@@ -199,6 +199,16 @@ impl Region {
         true
     }
 
+    /// Access to a range that is private, committed and protected alike.
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn whole(&self, start: u64, end: u64) -> Option<u8> {
+        let (protection, limit) = self.protection(start);
+        (!self.releasing && self.shared.is_none() && self.base <= start && limit >= end
+            && self.discarding.iter().all(|&(lo, hi)| hi <= start || end <= lo)
+            && self.committed.next(start).is_some_and(|(lo, hi)| lo <= start && end <= hi))
+            .then_some(access(protection))
+    }
+
     #[cfg(target_arch = "x86_64")]
     pub(super) fn fault(&self, addr: u64) -> Option<(u8, Option<PhysAddr>)> {
         if self.releasing {

@@ -33,6 +33,10 @@ impl Table {
         self.find(addr).is_some()
     }
 
+    pub(super) fn overlaps(&self, start: u64, end: u64) -> bool {
+        self.0.get(self.0.partition_point(|m| m.end <= start)).is_some_and(|m| m.start < end)
+    }
+
     /// The registry of files has a reference of its own, so nothing is
     /// closed here.
     pub(super) fn remove(&mut self, start: u64, end: u64) {

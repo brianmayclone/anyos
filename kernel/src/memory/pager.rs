@@ -60,6 +60,11 @@ impl SwapMap {
         self.ranges.contains(addr)
     }
 
+    /// Whether any page of the range is swapped out.
+    pub(super) fn holds(&self, start: u64, end: u64) -> bool {
+        self.pages.range(start..end).next().is_some()
+    }
+
     fn evictable(&self, addr: u64) -> bool {
         self.includes(addr) && !self.locked.contains(addr)
     }

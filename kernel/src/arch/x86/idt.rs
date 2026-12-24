@@ -1919,6 +1919,12 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 return;
             }
 
+            if err_present && is_user_mode && !reserved_bit && frame.err_code & 0x10 != 0
+                && crate::memory::virtual_mem::blocks::open_for_code(cr2)
+            {
+                return;
+            }
+
             // Demand paging: if page not present and address is in committed heap range,
             // allocate a frame and map it transparently, then retry the instruction.
             let err_not_present = !err_present && !reserved_bit;

@@ -73,10 +73,11 @@ IMG="${BUILD_DIR}/anyos-kunit.img"
 LOG="$(mktemp /tmp/anyos-kunit-XXXXXX.log)"
 echo -e "${BOLD}[run-kunit] boot headless (UEFI/OVMF, timeout ${TIMEOUT}s)…${NC}"
 
+# The family of qemu64 is so old that the kernel avoids 2 MiB pages on it.
 set +e
 timeout "$TIMEOUT" qemu-system-x86_64 \
     -machine q35 \
-    -cpu qemu64,+sse3,+ssse3,+sse4.1,+sse4.2,+popcnt \
+    -cpu qemu64,family=23,+sse3,+ssse3,+sse4.1,+sse4.2,+popcnt \
     -drive if=pflash,format=raw,readonly=on,file="$OVMF" \
     -device ich9-ahci,id=ahci0 \
     -drive id=disk0,file="$IMG",format=raw,if=none \

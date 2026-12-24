@@ -273,6 +273,13 @@ pub(crate) fn discard_process_pages(start: u64, end: u64) -> i32 {
         let virt = VirtAddr::new(addr);
         #[cfg(target_arch = "x86_64")]
         {
+            if let Some(block) = vm::blocks::take(virt, end) {
+                vm::flush_user_translations();
+                vm::blocks::release(block);
+                freed += vm::blocks::PAGES as i32;
+                addr += vm::blocks::SIZE;
+                continue;
+            }
             let (pte, next) = vm::take_page_and_next(virt);
             addr = next;
             if pte & 1 == 0 {
@@ -745,6 +752,13 @@ fn sys_mmap_impl(size: u64, high: bool, extra_flags: u64) -> u64 {
     let mut frames = physical::UserFrames::new(num_pages);
     let mut addr = base;
     while addr < base + aligned_size {
+        #[cfg(target_arch = "x86_64")]
+        if extra_flags & !virtual_mem::PAGE_NX == 0
+            && virtual_mem::blocks::populate(VirtAddr::new(addr), base + aligned_size, extra_flags)
+        {
+            addr += virtual_mem::blocks::SIZE;
+            continue;
+        }
         let mapped = frames.take().is_some_and(|phys| {
             if virtual_mem::zero_frame(phys)
                 && virtual_mem::map_page(VirtAddr::new(addr), phys, 0x06 | extra_flags)

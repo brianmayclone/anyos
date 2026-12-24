@@ -125,6 +125,17 @@ impl Ranges {
         (addr.checked_add(size)? <= limit).then_some(addr)
     }
 
+    /// Lowest free start on a boundary of `align`, a power of two.
+    fn gap_on(&self, align: u64, mut addr: u64, size: u64, limit: u64) -> Option<u64> {
+        loop {
+            let found = self.gap(addr, size, limit)?;
+            addr = found.next_multiple_of(align);
+            if addr == found {
+                return Some(addr);
+            }
+        }
+    }
+
     /// Highest free start on a boundary of `align`, a power of two.
     fn gap_down(&self, low: u64, size: u64, mut limit: u64, align: u64) -> Option<u64> {
         let mut i = self.0.partition_point(|&(lo, _)| lo < limit);
@@ -317,6 +328,8 @@ pub(crate) fn image_gap(pd: PhysAddr, from: u64, size: u64, limit: u64) -> Optio
     }
 }
 
+const LARGE: u64 = 2 << 20;
+
 fn alloc_region_in(pd: PhysAddr, size: u64, high: bool) -> Option<u64> {
     if size == 0 {
         return None;
@@ -341,9 +354,11 @@ fn alloc_region_in(pd: PhysAddr, size: u64, high: bool) -> Option<u64> {
     }
 
     let hint = hint.clamp(base, limit);
-    let addr = proc
-        .vmas
-        .gap(hint, size, limit)
+    // Large requests start where a 2 MiB page can. There is plenty of room.
+    let addr = (high && size >= LARGE)
+        .then(|| proc.vmas.gap_on(LARGE, hint, size, limit))
+        .flatten()
+        .or_else(|| proc.vmas.gap(hint, size, limit))
         .or_else(|| proc.vmas.gap(base, size, limit))?;
     let end = addr + size;
     if !proc.vmas.insert(addr, end) {
@@ -581,6 +596,43 @@ fn live_mmap<T>(
     let regions = &proc.maps.regions;
     let i = regions.partition_point(|m| m.end <= addr);
     f(regions.get(i).filter(|m| m.start <= addr).map(|m| m.prot), None)
+}
+
+/// The same for the 2 MiB from `base`: private anonymous memory that the
+/// program may write everywhere, without any page that is swapped out.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn with_block<T>(pd: PhysAddr, base: u64, f: impl FnOnce(u8) -> Option<T>) -> Option<T> {
+    let end = base + crate::memory::virtual_mem::blocks::SIZE;
+    let mut reg = VMA_REGISTRY.lock();
+    let proc = reg.iter_mut().find(|p| p.pd == pd)?;
+    if !proc.vmas.next(base).is_some_and(|(lo, hi)| lo <= base && end <= hi)
+        || proc.lazy.overlaps(base, end)
+        || devices::overlaps(&proc.devices, base, end)
+        || proc.swap.holds(base, end)
+    {
+        return None;
+    }
+    let reserved = proc.reservations.get(proc.reservations.partition_point(|r| r.end <= base))
+        .filter(|r| r.base < end);
+    let protection = if let Some(region) = reserved {
+        region.whole(base, end)?
+    } else {
+        let regions = &proc.maps.regions;
+        match regions.get(regions.partition_point(|m| m.end <= base)).filter(|m| m.start < end) {
+            Some(m) if m.start <= base && end <= m.end && !m.shared && m.name.is_none() => m.prot,
+            Some(_) => return None,
+            None => 7,
+        }
+    };
+    if protection & 2 == 0 {
+        return None;
+    }
+    let counted = reserved.is_some();
+    let mapped = f(protection);
+    if counted && mapped.is_some() {
+        proc.usage.fault();
+    }
+    mapped
 }
 
 /// Return true if `addr` lies inside a live mmap VMA for `pd`.

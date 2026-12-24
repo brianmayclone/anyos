@@ -403,6 +403,27 @@ references, and releases pages in a batch across arena boundaries.
 4. Thread starts at entry point in Ring 3 via `iret` (ASLR-randomised stack)
 5. `sys_exit(code)` -- Thread terminates, pages freed
 
+### 2 MiB pages for programs on x86-64
+
+Private anonymous memory is mapped with 2 MiB pages where a whole aligned
+block of it is writable. `mmap` does so at once, reserved memory at the first
+access to the block. This saves 511 page faults and most TLB misses. The code
+is in `memory/virtual_mem/blocks.rs`.
+
+Everything else keeps working with 4 KiB entries. `read_pte` and its relatives
+return the entry that a page of the block stands for. Code that changes less
+than a block (`munmap`, `mprotect`, `fork`, swapping, pinning for a device)
+splits it first into a table with 512 entries. That table is allocated
+together with the block, so splitting never fails. Shared memory, files,
+devices and protected or partly committed ranges never use blocks.
+
+The kernel falls back to 4 KiB pages when no free 2 MiB block exists, when
+less than a quarter of the memory is free, on processors without NX and on
+AMD processors before family 15h, whose TLB does not tolerate a change of the
+page size. Blocks are never executable, because some Intel processors stop
+with a machine check otherwise. The first instruction fetched from one splits
+it, if the program may run code there.
+
 ### Copy-on-write fork on x86-64
 
 `fork()` walks one 2 MiB page-table range at a time through the kernel's

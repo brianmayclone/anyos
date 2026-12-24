@@ -35,6 +35,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "user_2mib_pages",
+            run: crate::memory::virtual_mem::blocks::test_blocks,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "cow_fork_and_fault",
             run: test_cow_fork_and_fault,
         },

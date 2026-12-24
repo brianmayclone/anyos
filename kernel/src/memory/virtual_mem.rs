@@ -638,11 +638,44 @@ pub(crate) fn clear_device_pages(pd: PhysAddr, start: u64, end: u64) -> bool {
 fn map_page_locked(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
     // The tables above a page without access must let mprotect open it later.
     let tables = if flags & PTE_USER_NONE != 0 { PAGE_USER } else { flags & PAGE_USER };
+    if !ensure_directory(virt, tables) {
+        return false;
+    }
+    let pdi = virt.pd_index();
+    let pti = virt.pt_index();
+
+    unsafe {
+        // Ensure PT exists
+        let pd_ptr = recursive_pd_base(virt) as *mut u64;
+        blocks::split_slot(pd_ptr.add(pdi), virt);
+        let pde = pd_ptr.add(pdi).read_volatile();
+        if pde & PAGE_PRESENT == 0 {
+            if install_empty_table(pd_ptr.add(pdi), tables).is_none() {
+                return false;
+            }
+            asm!("invlpg [{}]", in(reg) recursive_pt_base(virt), options(nostack, preserves_flags));
+        } else if tables != 0 && pde & PAGE_USER == 0 {
+            // Promote existing entry to user-accessible
+            pd_ptr.add(pdi).write_volatile(pde | PAGE_USER);
+        }
+
+        // Set the PTE
+        let pt_ptr = recursive_pt_base(virt) as *mut u64;
+        publish_leaf(pt_ptr.add(pti), virt, phys, flags);
+    }
+    true
+}
+
+/// Page directory of a user address in the active address space.
+fn make_directory(virt: VirtAddr) -> bool {
+    ensure_directory(virt, PAGE_USER)
+}
+
+/// The levels above the page directory entry, under PAGE_TABLE_LOCK.
+fn ensure_directory(virt: VirtAddr, tables: u64) -> bool {
     let pml4_ptr = RECURSIVE_PML4_BASE as *mut u64;
     let pml4i = virt.pml4_index();
     let pdpti = virt.pdpt_index();
-    let pdi = virt.pd_index();
-    let pti = virt.pt_index();
 
     unsafe {
         // Ensure PDPT exists
@@ -669,23 +702,6 @@ fn map_page_locked(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
             // Promote existing entry to user-accessible
             pdpt_ptr.add(pdpti).write_volatile(pdpte | PAGE_USER);
         }
-
-        // Ensure PT exists
-        let pd_ptr = recursive_pd_base(virt) as *mut u64;
-        let pde = pd_ptr.add(pdi).read_volatile();
-        if pde & PAGE_PRESENT == 0 {
-            if install_empty_table(pd_ptr.add(pdi), tables).is_none() {
-                return false;
-            }
-            asm!("invlpg [{}]", in(reg) recursive_pt_base(virt), options(nostack, preserves_flags));
-        } else if tables != 0 && pde & PAGE_USER == 0 {
-            // Promote existing entry to user-accessible
-            pd_ptr.add(pdi).write_volatile(pde | PAGE_USER);
-        }
-
-        // Set the PTE
-        let pt_ptr = recursive_pt_base(virt) as *mut u64;
-        publish_leaf(pt_ptr.add(pti), virt, phys, flags);
     }
     true
 }
@@ -861,6 +877,9 @@ pub(crate) fn take_page_and_next(virt: VirtAddr) -> (u64, u64) {
 
         // Check PD
         let pd_ptr = recursive_pd_base(virt) as *mut u64;
+        if virt.as_u64() < 1 << 47 {
+            blocks::split_slot(pd_ptr.add(pdi), virt);
+        }
         let pde = pd_ptr.add(pdi).read_volatile();
         if pde & (PAGE_PRESENT | PAGE_HUGE) != PAGE_PRESENT {
             unlock_page_table_mutation(saved_flags);
@@ -987,6 +1006,9 @@ fn detach_empty_tables(mut addr: u64, end_addr: u64, pending: &mut [PhysAddr]) -
 /// Check if a virtual address is mapped in the current page directory.
 /// Walks the 4-level page table via recursive mapping.
 pub fn is_page_mapped(virt: VirtAddr) -> bool {
+    if let Some((entry, _, _)) = user_walk(virt) {
+        return entry & PAGE_PRESENT != 0;
+    }
     let pml4i = virt.pml4_index();
     let pdpti = virt.pdpt_index();
     let pdi = virt.pd_index();
@@ -1055,6 +1077,9 @@ pub(crate) fn current_resident_pages(mut start: u64, end: u64) -> u64 {
             }
             // SAFETY: the upper indices are limited to one page of entries.
             entry = unsafe { table.add(index).read_volatile() };
+            if shift == 21 && blocks::is_block(entry) {
+                pages += ((start | (blocks::SIZE - 1)) + 1).min(end) - start >> 12;
+            }
             if entry & (PAGE_PRESENT | PAGE_USER | PAGE_HUGE) != PAGE_PRESENT | PAGE_USER {
                 break;
             }
@@ -1123,6 +1148,12 @@ fn resident_user_word(addr: u64) -> Option<(*mut u8, bool, bool)> {
         let table = physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK))?;
         // SAFETY: the active page tables are stable under PAGE_TABLE_LOCK.
         entry = unsafe { (table as *const u64).add(index).read_volatile() };
+        if level == 2 && blocks::is_block(entry) {
+            entry = blocks::leaf(entry, va.pt_index());
+            writable &= entry & PAGE_WRITABLE != 0;
+            nx |= entry & PAGE_NX != 0;
+            break;
+        }
         writable &= entry & PAGE_WRITABLE != 0;
         nx |= entry & PAGE_NX != 0;
         if entry & (PAGE_USER | PAGE_PRESENT) != PAGE_USER | PAGE_PRESENT
@@ -1258,11 +1289,47 @@ pub fn read_pte(virt: VirtAddr) -> u64 {
     lookup_pte(virt, 0).0
 }
 
+/// Entry of a user address, with its size as a shift and the slot of a 4 KiB
+/// entry. A page of a block appears as such an entry without a slot. The other
+/// result is what the levels above allow. Reads through the direct map: a
+/// recursive address may still lead a processor to an earlier table or block.
+/// None before there is a direct map, and for addresses of the kernel.
+#[inline(always)]
+fn user_walk(virt: VirtAddr) -> Option<(u64, u32, (u64, Option<*mut u64>))> {
+    if virt.as_u64() >= 1 << 47 {
+        return None;
+    }
+    let mut entry = current_cr3();
+    let mut allowed = !0;
+    for (shift, index) in [(39, virt.pml4_index()), (30, virt.pdpt_index()), (21, virt.pd_index())] {
+        let table = physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK))?.cast::<u64>();
+        // SAFETY: page tables of the active address space.
+        entry = unsafe { table.add(index).read_volatile() };
+        if entry & PAGE_PRESENT == 0 {
+            return Some((0, shift, (0, None)));
+        }
+        if shift < 39 && entry & PAGE_HUGE != 0 {
+            if blocks::is_block(entry) {
+                return Some((blocks::leaf(entry, virt.pt_index()), 12, (0, None)));
+            }
+            return Some((entry, shift, (0, None)));
+        }
+        allowed &= entry;
+    }
+    let table = physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK))?.cast::<u64>();
+    let slot = unsafe { table.add(virt.pt_index()) };
+    Some((unsafe { slot.read_volatile() }, 12, (allowed, Some(slot))))
+}
+
 /// Return the entry and, for an existing 4 KiB table with sufficient
 /// ancestor permissions, its slot. Only reuse the slot while continuously
 /// holding the page-table mutation lock in the same address space.
 #[inline(always)]
 fn lookup_pte(virt: VirtAddr, flags: u64) -> (u64, Option<*mut u64>) {
+    if let Some((entry, _, (allowed, slot))) = user_walk(virt) {
+        let required = flags & (PAGE_USER | PAGE_WRITABLE);
+        return (entry, slot.filter(|_| allowed & required == required));
+    }
     let pml4i = virt.pml4_index();
     let pdpti = virt.pdpt_index();
     let pdi = virt.pd_index();
@@ -1359,6 +1426,10 @@ pub fn pte_is_dirty(virt: VirtAddr) -> Option<bool> {
 ///
 /// The page offset is preserved: `phys = (pte & ADDR_MASK) | (virt & 0xFFF)`.
 pub fn virt_to_phys(virt: VirtAddr) -> Option<u64> {
+    if let Some((entry, shift, _)) = user_walk(virt) {
+        let inside = (1u64 << shift) - 1;
+        return (entry & PAGE_PRESENT != 0).then_some(entry & ADDR_MASK & !inside | virt.as_u64() & inside);
+    }
     let pml4i = virt.pml4_index();
     let pdpti = virt.pdpt_index();
     let pdi = virt.pd_index();
@@ -1715,6 +1786,7 @@ mod forking;
 pub use forking::{ForkGate, LayoutChange};
 pub(crate) mod debug_access;
 pub(crate) mod foreign;
+pub(crate) mod blocks;
 /// A genuinely read-only user mapping (for example ELF text). Share and
 /// account it like writable data but never grant it write access on a fault.
 const PTE_COW_READONLY: u64 = 1 << 11;
@@ -1800,6 +1872,7 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
             return;
         }
         let saved = lock_page_table_mutation();
+        blocks::split(virt);
         let required = PAGE_PRESENT | PAGE_USER | PAGE_WRITABLE;
         let (mut pte, mut leaf) = lookup_pte(virt, PAGE_USER | PAGE_WRITABLE);
         // A fork before KVM registration leaves even writable anonymous RAM
@@ -2395,6 +2468,7 @@ fn change_user_protection(mut addr: u64, end: u64, prot: u64, restrict_shared: b
     while addr < end && allowed {
         let saved = lock_page_table_mutation();
         let va = VirtAddr::new(addr);
+        blocks::split(va);
         // SAFETY: active recursive page tables cannot be removed while
         // the page-table mutation lock is held.
         unsafe {
@@ -2451,6 +2525,7 @@ fn change_user_protection(mut addr: u64, end: u64, prot: u64, restrict_shared: b
 /// Rewrite the leaf PTE for `virt` in the current address space and
 /// invalidate the local TLB entry. Returns false if the walk fails.
 fn write_leaf_pte(virt: VirtAddr, new_pte: u64) -> bool {
+    blocks::split(virt);
     let pml4i = virt.pml4_index();
     let pdpti = virt.pdpt_index();
     let pdi = virt.pd_index();
@@ -2789,6 +2864,10 @@ fn fork_page_table(
     let mut child = physmap::phys_to_virt(child_pd)?.cast::<u64>();
     for shift in [39, 30, 21] {
         let index = ((base >> shift) & 511) as usize;
+        if shift == 21 {
+            // SAFETY: the directory entry of `base`, and the lock is held.
+            unsafe { blocks::split_slot(parent.add(index), VirtAddr::new(base)) };
+        }
         let entry = unsafe { parent.add(index).read_volatile() };
         if entry & PAGE_PRESENT == 0 {
             // Sparse mappings can leave hundreds of adjacent entries empty.
@@ -2802,7 +2881,7 @@ fn fork_page_table(
             return Some(((base >> shift) + (next - index) as u64) << shift);
         }
         if entry & PAGE_HUGE != 0 {
-            // User huge pages require different ownership and splitting.
+            // Not one of the blocks of a program.
             return None;
         }
         parent = physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK))?.cast();
@@ -3056,26 +3135,7 @@ pub fn is_mapped_in_pd(pd_phys: PhysAddr, virt: VirtAddr) -> bool {
         let old_cr3 = current_cr3();
         asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
 
-        let pml4_ptr = RECURSIVE_PML4_BASE as *const u64;
-        let pml4e = pml4_ptr.add(virt.pml4_index()).read_volatile();
-        let mapped = if pml4e & PAGE_PRESENT != 0 {
-            let pdpt_ptr = recursive_pdpt_base(virt) as *const u64;
-            let pdpte = pdpt_ptr.add(virt.pdpt_index()).read_volatile();
-            if pdpte & PAGE_PRESENT != 0 {
-                let pd_ptr = recursive_pd_base(virt) as *const u64;
-                let pde = pd_ptr.add(virt.pd_index()).read_volatile();
-                if pde & PAGE_PRESENT != 0 {
-                    let pt_ptr = recursive_pt_base(virt) as *const u64;
-                    pt_ptr.add(virt.pt_index()).read_volatile() & PAGE_PRESENT != 0
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+        let mapped = is_page_mapped(virt);
 
         asm!("mov cr3, {}", in(reg) old_cr3);
         asm!("push {}; popfq", in(reg) rflags, options(nomem));
@@ -3158,8 +3218,8 @@ pub fn destroy_user_page_directory(pml4_phys: PhysAddr) {
             let pdpt = table(pdpt_frame);
             for pdpti in 0..ENTRIES_PER_TABLE {
                 let pdpte = pdpt.add(pdpti).read_volatile();
-                // User huge pages are unsupported. Never interpret a leaf
-                // (e.g. a device mapping) as a table of physical addresses.
+                // Never interpret a leaf (e.g. a device mapping) as a table
+                // of physical addresses.
                 if pdpte & (PAGE_PRESENT | PAGE_HUGE) != PAGE_PRESENT {
                     continue;
                 }
@@ -3167,6 +3227,10 @@ pub fn destroy_user_page_directory(pml4_phys: PhysAddr) {
                 let pd = table(pd_frame);
                 for pdi in 0..ENTRIES_PER_TABLE {
                     let pde = pd.add(pdi).read_volatile();
+                    if blocks::is_block(pde) {
+                        blocks::retire(&mut batch, pde);
+                        continue;
+                    }
                     if pde & (PAGE_PRESENT | PAGE_HUGE) != PAGE_PRESENT
                         || is_kernel_low_identity_pde(pml4i, pdpti, pdi, pde)
                     {
@@ -3320,6 +3384,10 @@ pub fn handle_user_mmap_demand_page(vaddr: u64) -> bool {
     }
     if let Some(loaded) = super::vma::lazy_files::fault(pd, page.as_u64()) {
         return loaded;
+    }
+    if blocks::fault(pd, vaddr) {
+        crate::task::scheduler::adjust_current_user_pages(blocks::PAGES as i32);
+        return true;
     }
     let result = demand_mmap_page(pd, vaddr, |page, flags, shared| demand_page(page, flags, shared));
     if result == Some(true) {
