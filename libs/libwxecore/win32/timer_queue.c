@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Default process timer queue. A single scheduler sleeps on an auto-reset
+// The default timer queue of the process and those that it creates. A single scheduler sleeps on an auto-reset
 // event until the nearest deadline. Client code always runs outside the lock.
 #include "dispatcher.h"
 typedef DispatchHandle Handle;
@@ -13,7 +13,7 @@ extern uint64_t __stdcall GetTickCount64(void);
 
 enum { CAPACITY = 64, TIMER_THREAD = 0x20, LONG_WORK = 0x10, ONLY_ONCE = 8 };
 typedef struct {
-    Handle id, completion;
+    Handle id, queue, completion;
     CallbackProc proc;
     void *context;
     uint64_t deadline;
@@ -29,6 +29,9 @@ typedef struct {
 static Entry entries[CAPACITY];
 static Work tasks[CAPACITY];
 static Handle changed;
+// A queue that is being deleted signals its event after its last callback.
+typedef struct { Handle id, completion; int deleting; } Queue;
+static Queue queues[CAPACITY];
 static u32 generation, lock;
 static void enter(void) {
     while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
@@ -36,6 +39,26 @@ static void enter(void) {
 }
 static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
 static int fail(u32 e) { SetLastError(e); return 0; }
+
+static Queue *queue_of(Handle id) {
+    for (u32 i = 0; i < CAPACITY; ++i)
+        if (id && queues[i].id == id && !queues[i].deleting)
+            return &queues[i];
+    return NULL;
+}
+// Under the lock. Gives the event of a deleted queue that has become empty.
+static Handle queue_done(Handle id) {
+    for (u32 i = 0; i < CAPACITY; ++i)
+        if (id && entries[i].id && entries[i].queue == id)
+            return 0;
+    for (u32 i = 0; i < CAPACITY; ++i)
+        if (id && queues[i].id == id && queues[i].deleting) {
+            Handle signal = queues[i].completion;
+            queues[i] = (Queue){0};
+            return signal;
+        }
+    return 0;
+}
 
 static u32 __stdcall invoke(void *arg) {
     Work *work = arg;
@@ -47,12 +70,16 @@ static u32 __stdcall invoke(void *arg) {
 
     enter();
     *work = (Work){0};
-    Handle signal = 0;
+    Handle signal = 0, last = 0;
     if (!--t->active && t->deleting) {
+        Handle queue = t->queue;
         signal = t->completion;
         *t = (Entry){0};
+        last = queue_done(queue);
     }
     leave();
+    if (last)
+        SetEvent(last);
     if (signal)
         SetEvent(signal);
     return 0;
@@ -134,11 +161,13 @@ int WIN(CreateTimerQueueTimer, 28)
                           u32 period, u32 flags) {
     if (!out || !proc || ((flags & ONLY_ONCE) && period))
         return fail(87);
-    if (queue)
-        return fail(6);
     if (flags & ~(TIMER_THREAD | LONG_WORK | ONLY_ONCE))
         return fail(50);
     enter();
+    if (queue && !queue_of(queue)) {
+        leave();
+        return fail(6);
+    }
     for (u32 i = 0; i < CAPACITY; ++i) {
         Handle h = DISPATCH_QUEUE_TIMER | (generation++ & DISPATCH_ID_MASK);
         Entry *t = &entries[h % CAPACITY];
@@ -158,7 +187,7 @@ int WIN(CreateTimerQueueTimer, 28)
         } else {
             SetEvent(changed);
         }
-        *t = (Entry){.id = h, .proc = proc, .context = ctx, .deadline = GetTickCount64() + due,
+        *t = (Entry){.id = h, .queue = queue, .proc = proc, .context = ctx, .deadline = GetTickCount64() + due,
                      .period = period, .flags = flags, .armed = 1};
         *out = h;
         leave();
@@ -169,12 +198,12 @@ int WIN(CreateTimerQueueTimer, 28)
 }
 
 int WIN(DeleteTimerQueueTimer, 12) DeleteTimerQueueTimer(Handle queue, Handle h, Handle completion) {
-    if (queue || !h)
+    if (!h)
         return fail(6);
     int wait = completion == UINTPTR_MAX;
     enter();
     Entry *t = &entries[h % CAPACITY];
-    if (t->id != h || t->deleting) {
+    if (t->id != h || t->queue != queue || t->deleting) {
         leave();
         return fail(6);
     }
@@ -209,3 +238,63 @@ int WIN(DeleteTimerQueueTimer, 12) DeleteTimerQueueTimer(Handle queue, Handle h,
     dispatch_close(completion);
     return status == 0;
 }
+
+WIN(CreateTimerQueue, 0) Handle CreateTimerQueue(void) {
+    enter();
+    for (u32 i = 0; i < CAPACITY; ++i) {
+        if (queues[i].id)
+            continue;
+        Handle h = DISPATCH_QUEUE_TIMER | (generation++ & DISPATCH_ID_MASK);
+        queues[i] = (Queue){.id = h};
+        leave();
+        return h;
+    }
+    leave();
+    return (Handle)fail(8);
+}
+// An event is signalled after the last callback, UINTPTR_MAX waits for it.
+int WIN(DeleteTimerQueueEx, 8) DeleteTimerQueueEx(Handle queue, Handle completion) {
+    const int wait = completion == UINTPTR_MAX;
+    const u32 tid = GetCurrentThreadId();
+    enter();
+    Queue *q = queue_of(queue);
+    if (!q) {
+        leave();
+        return fail(6);
+    }
+    for (u32 i = 0; wait && i < CAPACITY; ++i)
+        if (tasks[i].owner && tasks[i].owner->queue == queue && tasks[i].tid == tid) {
+            leave();
+            return fail(1131); // ERROR_POSSIBLE_DEADLOCK
+        }
+    Handle event = wait ? CreateEventW(NULL, 0, 0, NULL) : completion;
+    if (wait && !event) {
+        leave();
+        return fail(8);
+    }
+    q->deleting = 1;
+    q->completion = event;
+    for (u32 i = 0; i < CAPACITY; ++i) {
+        Entry *t = &entries[i];
+        if (!t->id || t->queue != queue)
+            continue;
+        t->armed = 0;
+        if (!t->active)
+            *t = (Entry){0};
+        else
+            t->deleting = 1;
+    }
+    queue_done(queue); // at once without a running callback
+    const int pending = q->id == queue;
+    if (changed)
+        SetEvent(changed);
+    leave();
+    if (!wait && pending)
+        return fail(997);
+    if (!wait)
+        return !completion || SetEvent(completion);
+    u32 status = pending ? dispatch_wait(event, UINT32_MAX) : 0;
+    dispatch_close(event);
+    return status == 0;
+}
+int WIN(DeleteTimerQueue, 4) DeleteTimerQueue(Handle queue) { return DeleteTimerQueueEx(queue, 0); }

@@ -83,6 +83,8 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
 pub fn build() {
     println!("cargo:rerun-if-changed=win32");
     println!("cargo:rerun-if-changed=../../third_party/minimp3");
+    println!("cargo:rerun-if-changed=threadpool.c");
+    println!("cargo:rerun-if-changed=threadpool_timer.h");
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let run = |cmd: &mut Command| {
         let status = cmd.status().expect("running the PE32 runtime toolchain");
@@ -132,6 +134,7 @@ pub fn build() {
         "sax_attributes",
         "sax_reader",
         "sax_writer",
+        "threadpool",
         "calendar",
         "strtod",
         "math",
@@ -251,7 +254,7 @@ pub fn build() {
                 .arg(
                     if matches!(
                         unit,
-                        "com" | "wic" | "apartment" | "once" | "rtl_bitmap" | "strings" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
+                        "com" | "threadpool" | "wic" | "apartment" | "once" | "rtl_bitmap" | "strings" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
                     ) {
                         format!("{unit}.c")
                     } else {
@@ -321,6 +324,7 @@ pub fn build() {
                 "sax_attributes32.obj",
                 "sax_reader32.obj",
                 "sax_writer32.obj",
+                "threadpool32.obj",
                 "calendar32.obj",
                 "strtod32.obj",
                 "math32.obj",

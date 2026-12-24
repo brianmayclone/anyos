@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
-// Win64 work objects. The pool retains its event until its final worker
+// Work objects of both widths. The pool retains its event until its final worker
 // and work object have both gone away. Never run user code under the lock.
 #include "win32/dispatcher.h"
 typedef DispatchHandle Handle;
-typedef u32 (*Worker)(void *);
-DISPATCH_IMPORT Handle CreateThread(const u32 *, uintptr_t, Worker, void *, u32, u32 *);
-DISPATCH_IMPORT Handle CreateEventW(const u32 *, int, int, const u16 *);
-DISPATCH_IMPORT int SetEvent(Handle);
-DISPATCH_IMPORT int ResetEvent(Handle);
-DISPATCH_IMPORT Handle GetProcessHeap(void);
-DISPATCH_IMPORT void *HeapAlloc(Handle, u32, size_t);
-DISPATCH_IMPORT int HeapFree(Handle, u32, void *);
+typedef u32(__stdcall *Worker)(void *);
+DISPATCH_IMPORT Handle __stdcall CreateThread(const u32 *, uintptr_t, Worker, void *, u32, u32 *);
+DISPATCH_IMPORT Handle __stdcall CreateEventW(const u32 *, int, int, const u16 *);
+DISPATCH_IMPORT int __stdcall SetEvent(Handle);
+DISPATCH_IMPORT int __stdcall ResetEvent(Handle);
+DISPATCH_IMPORT Handle __stdcall GetProcessHeap(void);
+DISPATCH_IMPORT void *__stdcall HeapAlloc(Handle, u32, size_t);
+DISPATCH_IMPORT int __stdcall HeapFree(Handle, u32, void *);
 
 typedef struct Pool {
     Handle wake;
@@ -21,9 +21,9 @@ typedef struct {
     int used, draining;
 } Group;
 typedef struct Work Work;
-typedef void (*Callback)(void *, void *, Work *);
-typedef void (*Cleanup)(void *, void *);
-typedef void (*Finalize)(void *, void *);
+typedef void(__stdcall *WorkProc)(void *, void *, Work *);
+typedef void(__stdcall *Cleanup)(void *, void *);
+typedef void(__stdcall *Finalize)(void *, void *);
 typedef struct {
     u32 version;
     Pool *pool;
@@ -33,11 +33,11 @@ typedef struct {
     Finalize finalize;
     u32 flags, priority, size;
 } Environment;
-_Static_assert(sizeof(Environment) == 72, "TP_CALLBACK_ENVIRON_V3");
+_Static_assert(sizeof(Environment) == (sizeof(void *) == 8 ? 72 : 40), "TP_CALLBACK_ENVIRON_V3");
 struct Work {
     Pool *pool;
     Group *group;
-    Callback callback;
+    WorkProc callback;
     Cleanup cleanup;
     Finalize finalize;
     void *context;
@@ -51,8 +51,8 @@ struct Work {
     Handle target;
 };
 enum { WORK, TIMER, WAIT, SIMPLE };
-typedef void (*WaitProc)(void *, void *, Work *, u32);
-typedef void (*SimpleProc)(void *, void *);
+typedef void(__stdcall *WaitProc)(void *, void *, Work *, u32);
+typedef void(__stdcall *SimpleProc)(void *, void *);
 // Actions that a callback requests for the moment it returns.
 typedef struct {
     Work *work;
@@ -60,8 +60,8 @@ typedef struct {
     uintptr_t module;
     void *section;
 } Instance;
-DISPATCH_IMPORT int FreeLibrary(uintptr_t);
-DISPATCH_IMPORT void LeaveCriticalSection(void *);
+DISPATCH_IMPORT int __stdcall FreeLibrary(uintptr_t);
+DISPATCH_IMPORT void __stdcall LeaveCriticalSection(void *);
 
 enum { NPOOL = 32, NGROUP = 64, NWORK = 1024 };
 static Pool pools[NPOOL]; // slot zero is the default process pool
@@ -118,7 +118,7 @@ static Work *next(Pool *p) {
     return NULL;
 }
 static int start(Pool *p);
-static u32 run(void *arg) {
+static u32 __stdcall run(void *arg) {
     Pool *p = arg;
     int timeout = 0;
     enter();
@@ -154,9 +154,9 @@ static u32 run(void *arg) {
         // Each invocation has a distinct callback-instance lifetime.
         Instance instance = {.work = w};
         if (w->kind == WAIT)
-            ((WaitProc)w->callback)(&instance, w->context, w, w->result);
+            ((WaitProc)(void *)w->callback)(&instance, w->context, w, w->result);
         else if (w->kind == SIMPLE)
-            ((SimpleProc)w->callback)(&instance, w->context);
+            ((SimpleProc)(void *)w->callback)(&instance, w->context);
         else
             w->callback(&instance, w->context, w);
         if (w->finalize)
@@ -187,7 +187,7 @@ static int start(Pool *p) {
     dispatch_close(h);
     return 1;
 }
-__declspec(dllexport) Pool *CreateThreadpool(void *reserved) {
+WIN(CreateThreadpool, 4) Pool *CreateThreadpool(void *reserved) {
     if (reserved) {
         SetLastError(87);
         return NULL;
@@ -204,7 +204,7 @@ __declspec(dllexport) Pool *CreateThreadpool(void *reserved) {
     SetLastError(8);
     return NULL;
 }
-__declspec(dllexport) int SetThreadpoolThreadMinimum(Pool *p, u32 count) {
+WIN(SetThreadpoolThreadMinimum, 8) int SetThreadpoolThreadMinimum(Pool *p, u32 count) {
     enter();
     if (!valid(p) || count > p->max) {
         leave();
@@ -223,7 +223,7 @@ __declspec(dllexport) int SetThreadpoolThreadMinimum(Pool *p, u32 count) {
     leave();
     return 1;
 }
-__declspec(dllexport) void SetThreadpoolThreadMaximum(Pool *p, u32 count) {
+WIN(SetThreadpoolThreadMaximum, 8) void SetThreadpoolThreadMaximum(Pool *p, u32 count) {
     enter();
     if (valid(p) && count && count >= p->min) {
         p->max = count;
@@ -233,7 +233,7 @@ __declspec(dllexport) void SetThreadpoolThreadMaximum(Pool *p, u32 count) {
         SetLastError(87);
     leave();
 }
-__declspec(dllexport) void CloseThreadpool(Pool *p) {
+WIN(CloseThreadpool, 4) void CloseThreadpool(Pool *p) {
     enter();
     if (valid(p) && p != pools) {
         p->closed = 1;
@@ -241,7 +241,7 @@ __declspec(dllexport) void CloseThreadpool(Pool *p) {
     }
     leave();
 }
-__declspec(dllexport) Group *CreateThreadpoolCleanupGroup(void) {
+WIN(CreateThreadpoolCleanupGroup, 0) Group *CreateThreadpoolCleanupGroup(void) {
     enter();
     for (u32 i = 0; i < NGROUP; ++i) {
         if (groups[i].used)
@@ -254,7 +254,7 @@ __declspec(dllexport) Group *CreateThreadpoolCleanupGroup(void) {
     SetLastError(8);
     return NULL;
 }
-__declspec(dllexport) Work *CreateThreadpoolWork(Callback fn, void *ctx, const Environment *env) {
+WIN(CreateThreadpoolWork, 12) Work *CreateThreadpoolWork(WorkProc fn, void *ctx, const Environment *env) {
     if (!fn || (env && env->version != 1 && env->version != 3)) {
         SetLastError(87);
         return NULL;
@@ -305,7 +305,7 @@ static int submit(Work *w) {
     SetEvent(p->wake);
     return 1;
 }
-__declspec(dllexport) void SubmitThreadpoolWork(Work *w) {
+WIN(SubmitThreadpoolWork, 4) void SubmitThreadpoolWork(Work *w) {
     enter();
     int ok = available(w) && w->kind == WORK;
     if (ok)
@@ -328,13 +328,13 @@ static void wait_work(Work *w, int cancel) {
     --w->waiters;
     settle(w);
 }
-__declspec(dllexport) void WaitForThreadpoolWorkCallbacks(Work *w, int cancel) {
+WIN(WaitForThreadpoolWorkCallbacks, 8) void WaitForThreadpoolWorkCallbacks(Work *w, int cancel) {
     enter();
     if (available(w))
         wait_work(w, cancel);
     leave();
 }
-__declspec(dllexport) void CloseThreadpoolWork(Work *w) {
+WIN(CloseThreadpoolWork, 4) void CloseThreadpoolWork(Work *w) {
     enter();
     if (available(w)) {
         w->closed = 1;
@@ -350,14 +350,14 @@ typedef struct {
     Worker function;
     void *context;
 } Item;
-static void run_item(void *instance, void *context, Work *w) {
+static void __stdcall run_item(void *instance, void *context, Work *w) {
     (void)instance;
     Item item = *(Item *)context;
     HeapFree(GetProcessHeap(), 0, context);
     item.function(item.context);
     CloseThreadpoolWork(w);
 }
-__declspec(dllexport) int QueueUserWorkItem(Worker function, void *context, u32 flags) {
+WIN(QueueUserWorkItem, 12) int QueueUserWorkItem(Worker function, void *context, u32 flags) {
     (void)flags;
     if (!function) {
         SetLastError(87);
@@ -378,14 +378,14 @@ __declspec(dllexport) int QueueUserWorkItem(Worker function, void *context, u32 
     return 1;
 }
 // TRUE while the pool can still serve other callbacks.
-__declspec(dllexport) int CallbackMayRunLong(void *instance) {
+WIN(CallbackMayRunLong, 4) int CallbackMayRunLong(void *instance) {
     (void)instance;
     enter();
     int spare = pools->busy < pools->max;
     leave();
     return spare;
 }
-__declspec(dllexport) void CloseThreadpoolCleanupGroupMembers(Group *g, int cancel, void *ctx) {
+WIN(CloseThreadpoolCleanupGroupMembers, 12) void CloseThreadpoolCleanupGroupMembers(Group *g, int cancel, void *ctx) {
     enter();
     if (!SLOT(groups, g) || !g->used || g->draining) {
         leave();
@@ -422,7 +422,7 @@ __declspec(dllexport) void CloseThreadpoolCleanupGroupMembers(Group *g, int canc
     g->draining = 0;
     leave();
 }
-__declspec(dllexport) void CloseThreadpoolCleanupGroup(Group *g) {
+WIN(CloseThreadpoolCleanupGroup, 4) void CloseThreadpoolCleanupGroup(Group *g) {
     enter();
     if (SLOT(groups, g) && g->used && !g->draining) {
         for (u32 i = 0; i < NWORK; ++i) {
@@ -439,6 +439,7 @@ __declspec(dllexport) void CloseThreadpoolCleanupGroup(Group *g) {
 
 #include "threadpool_timer.h"
 
+#ifndef _M_IX86 // which has them in win32/async32.c
 // A registration owns one wait worker. The caller retains the target and
 // completion handles. A one-shot worker can exit before it is unregistered.
 typedef void (*WaitCallback)(void *, unsigned char);
@@ -558,3 +559,4 @@ __declspec(dllexport) int UnregisterWaitEx(Handle id, Handle completion) {
 __declspec(dllexport) int UnregisterWait(Handle id) {
     return UnregisterWaitEx(id, 0);
 }
+#endif

@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: MIT
 // Timer and wait objects of the thread pool. One scheduler thread sleeps until
 // the nearest deadline or the first signalled object and submits the work.
-u32 WaitForMultipleObjectsEx(u32, const Handle *, int, u32, int);
-extern uint64_t GetTickCount64(void);
-DISPATCH_IMPORT void GetSystemTimeAsFileTime(int64_t *);
+u32 __stdcall WaitForMultipleObjectsEx(u32, const Handle *, int, u32, int);
+extern uint64_t __stdcall GetTickCount64(void);
+DISPATCH_IMPORT void __stdcall GetSystemTimeAsFileTime(int64_t *);
 
 enum { SLICE = 63 };
 static Handle scheduler;
+
+// The 32-bit runtime has no 64-bit division.
+static uint64_t quotient(uint64_t n, u32 by) {
+#ifdef _M_IX86
+    u32 high = (u32)(n >> 32) / by, rest = (u32)(n >> 32) % by, low;
+    __asm__("divl %4" : "=a"(low), "=d"(rest) : "a"((u32)n), "d"(rest), "r"(by));
+    return (uint64_t)high << 32 | low;
+#else
+    return n / by;
+#endif
+}
 
 // FILETIME: negative is relative, positive an absolute time, in 100 ns.
 static uint64_t deadline(int64_t time) {
@@ -15,14 +26,14 @@ static uint64_t deadline(int64_t time) {
         GetSystemTimeAsFileTime(&now);
         time = now >= time ? 0 : now - time;
     }
-    return GetTickCount64() + ((uint64_t)-time + 9999) / 10000;
+    return GetTickCount64() + quotient((uint64_t)-time + 9999, 10000);
 }
 
 static void fire(Work *w, u32 result) {
     if (w->kind == TIMER && w->period) {
         // Keep the phase and let a slow callback skip elapsed periods.
         uint64_t late = GetTickCount64() - w->due;
-        w->due += (uint64_t)w->period * (late / w->period + 1);
+        w->due += (uint64_t)w->period * (quotient(late, w->period) + 1);
         if (w->pending)
             return;
     } else
@@ -31,7 +42,7 @@ static void fire(Work *w, u32 result) {
     submit(w);
 }
 
-static u32 schedule(void *arg) {
+static u32 __stdcall schedule(void *arg) {
     (void)arg;
     Handle handles[SLICE + 1] = {scheduler};
     Work *owners[SLICE + 1];
@@ -113,50 +124,50 @@ static int arm(Work *w, int kind, const int64_t *time, u32 period, Handle target
     return before;
 }
 
-static Work *create(int kind, Callback fn, void *context, const Environment *env) {
+static Work *create(int kind, WorkProc fn, void *context, const Environment *env) {
     Work *w = CreateThreadpoolWork(fn, context, env);
     if (w)
         w->kind = kind;
     return w;
 }
-__declspec(dllexport) Work *CreateThreadpoolTimer(Callback fn, void *context, const Environment *env) {
+WIN(CreateThreadpoolTimer, 12) Work *CreateThreadpoolTimer(WorkProc fn, void *context, const Environment *env) {
     return create(TIMER, fn, context, env);
 }
-__declspec(dllexport) Work *CreateThreadpoolWait(WaitProc fn, void *context, const Environment *env) {
-    return create(WAIT, (Callback)fn, context, env);
+WIN(CreateThreadpoolWait, 12) Work *CreateThreadpoolWait(WaitProc fn, void *context, const Environment *env) {
+    return create(WAIT, (WorkProc)(void *)fn, context, env);
 }
 // A window only permits a later call, which coalesces timers.
-__declspec(dllexport) int SetThreadpoolTimerEx(Work *w, const int64_t *time, u32 period, u32 window) {
+WIN(SetThreadpoolTimerEx, 16) int SetThreadpoolTimerEx(Work *w, const int64_t *time, u32 period, u32 window) {
     (void)window;
     return arm(w, TIMER, time, period, 0, time != NULL);
 }
-__declspec(dllexport) void SetThreadpoolTimer(Work *w, const int64_t *time, u32 period, u32 window) {
+WIN(SetThreadpoolTimer, 16) void SetThreadpoolTimer(Work *w, const int64_t *time, u32 period, u32 window) {
     SetThreadpoolTimerEx(w, time, period, window);
 }
-__declspec(dllexport) int IsThreadpoolTimerSet(Work *w) {
+WIN(IsThreadpoolTimerSet, 4) int IsThreadpoolTimerSet(Work *w) {
     enter();
     int set = available(w) && w->kind == TIMER && w->armed;
     leave();
     return set;
 }
-__declspec(dllexport) int SetThreadpoolWaitEx(Work *w, Handle target, const int64_t *time, void *reserved) {
+WIN(SetThreadpoolWaitEx, 16) int SetThreadpoolWaitEx(Work *w, Handle target, const int64_t *time, void *reserved) {
     (void)reserved;
     return arm(w, WAIT, time, 0, target, target != 0);
 }
-__declspec(dllexport) void SetThreadpoolWait(Work *w, Handle target, const int64_t *time) {
+WIN(SetThreadpoolWait, 12) void SetThreadpoolWait(Work *w, Handle target, const int64_t *time) {
     SetThreadpoolWaitEx(w, target, time, NULL);
 }
-__declspec(dllexport) void WaitForThreadpoolTimerCallbacks(Work *w, int cancel) {
+WIN(WaitForThreadpoolTimerCallbacks, 8) void WaitForThreadpoolTimerCallbacks(Work *w, int cancel) {
     WaitForThreadpoolWorkCallbacks(w, cancel);
 }
-__declspec(dllexport) void WaitForThreadpoolWaitCallbacks(Work *w, int cancel) {
+WIN(WaitForThreadpoolWaitCallbacks, 8) void WaitForThreadpoolWaitCallbacks(Work *w, int cancel) {
     WaitForThreadpoolWorkCallbacks(w, cancel);
 }
-__declspec(dllexport) void CloseThreadpoolTimer(Work *w) { CloseThreadpoolWork(w); }
-__declspec(dllexport) void CloseThreadpoolWait(Work *w) { CloseThreadpoolWork(w); }
+WIN(CloseThreadpoolTimer, 4) void CloseThreadpoolTimer(Work *w) { CloseThreadpoolWork(w); }
+WIN(CloseThreadpoolWait, 4) void CloseThreadpoolWait(Work *w) { CloseThreadpoolWork(w); }
 
-__declspec(dllexport) int TrySubmitThreadpoolCallback(SimpleProc fn, void *context, const Environment *env) {
-    Work *w = create(SIMPLE, (Callback)fn, context, env);
+WIN(TrySubmitThreadpoolCallback, 12) int TrySubmitThreadpoolCallback(SimpleProc fn, void *context, const Environment *env) {
+    Work *w = create(SIMPLE, (WorkProc)(void *)fn, context, env);
     if (!w)
         return 0;
     enter();
@@ -167,12 +178,12 @@ __declspec(dllexport) int TrySubmitThreadpoolCallback(SimpleProc fn, void *conte
     leave();
     return ok;
 }
-__declspec(dllexport) void SetEventWhenCallbackReturns(Instance *instance, Handle event) {
+WIN(SetEventWhenCallbackReturns, 8) void SetEventWhenCallbackReturns(Instance *instance, Handle event) {
     instance->event = event;
 }
-__declspec(dllexport) void FreeLibraryWhenCallbackReturns(Instance *instance, uintptr_t module) {
+WIN(FreeLibraryWhenCallbackReturns, 8) void FreeLibraryWhenCallbackReturns(Instance *instance, uintptr_t module) {
     instance->module = module;
 }
-__declspec(dllexport) void LeaveCriticalSectionWhenCallbackReturns(Instance *instance, void *section) {
+WIN(LeaveCriticalSectionWhenCallbackReturns, 8) void LeaveCriticalSectionWhenCallbackReturns(Instance *instance, void *section) {
     instance->section = section;
 }
