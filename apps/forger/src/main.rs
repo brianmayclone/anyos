@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 use libgl_client as gl;
 
+mod audio;
 mod block;
 mod circuit;
 mod game;
@@ -240,6 +241,7 @@ fn main() {
             hit_at: 0,
             shake: 0.0,
             icons,
+            sound: Some(audio::Sound::new()),
             demo: None,
             renderer,
             player: Player::new_uninit(),

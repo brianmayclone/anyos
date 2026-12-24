@@ -64,6 +64,8 @@ pub struct GameState {
     /// Trembling of the picture, from one to zero.
     pub shake: f32,
     pub icons: crate::icons::Icons,
+    /// None only while it listens.
+    pub sound: Option<crate::audio::Sound>,
     pub demo: Option<crate::demo::Demo>,
     pub renderer: Renderer,
     pub player: Player,

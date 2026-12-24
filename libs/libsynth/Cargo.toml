@@ -1,0 +1,8 @@
+[package]
+name = "libsynth"
+version = "0.1.0"
+edition = "2021"
+description = "Sound effects and ambient noise made from simple tones"
+
+[lib]
+name = "libsynth"

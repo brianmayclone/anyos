@@ -41,6 +41,7 @@ def main():
     cli = linux_gui.parser()
     cli.add_argument("--software", action="store_true", help="a card without 3D")
     cli.add_argument("--seconds", type=int, default=6, help="play time per view")
+    cli.add_argument("--audio", action="store_true", help="record what the guest plays as sound.wav")
     cli.add_argument("--series", type=int, default=0, help="take this many pictures instead of three views")
     cli.add_argument("--menus", action="store_true", help="also show pause, settings and the start page")
     cli.add_argument("--app", help="only open this program and take a picture, to check other users of libgl")
@@ -72,6 +73,8 @@ def main():
                           "-device", "virtio-vga-gl,xres=1024,yres=768"]
         return cmd
 
+    if args.audio:
+        args.audio_capture = args.output / "sound.wav"
     server = None
     if not args.software and not args.host_gpu:
         server = software_gl()

@@ -76,12 +76,14 @@ pub struct Bodies {
     pub random: Random,
     /// Dust of this step for guests: material, place and amount.
     pub bursts: Vec<(u8, V3, usize)>,
+    /// The same for the ears of the player.
+    pub heard: Vec<(u8, V3, usize)>,
     next: u32,
 }
 
 impl Bodies {
     pub fn new(seed: u32) -> Self {
-        Self { cubes: Vec::new(), bodies: Vec::new(), impacts: Vec::new(), random: Random(seed), bursts: Vec::new(), next: 1 }
+        Self { cubes: Vec::new(), bodies: Vec::new(), impacts: Vec::new(), random: Random(seed), bursts: Vec::new(), heard: Vec::new(), next: 1 }
     }
 
     fn count(&self, kind: Kind) -> usize {
@@ -117,6 +119,9 @@ impl Bodies {
     }
 
     pub fn chips(&mut self, id: u8, pos: V3, amount: usize, force: f32) {
+        if self.heard.len() < 16 {
+            self.heard.push((id, pos, amount));
+        }
         if self.bursts.len() < 64 {
             self.bursts.push((id, pos, amount));
         }

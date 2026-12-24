@@ -1,0 +1,140 @@
+//! What everything in the world sounds like.
+
+use libsynth::{Ambience, Layer, Wave};
+
+use crate::block;
+use crate::life::Species;
+
+use Wave::{Sine, Square, Triangle};
+
+const fn n(low: f32, high: f32, length: f32, gain: f32) -> Layer {
+    Layer::noise(low, high, length, gain)
+}
+
+const fn t(wave: Wave, from: f32, to: f32, length: f32, gain: f32) -> Layer {
+    Layer::tone(wave, from, to, length, gain)
+}
+
+/// A foot or a hand on a material, and a block of it that breaks or lands.
+pub struct Material {
+    pub touch: &'static [Layer],
+    pub smash: &'static [Layer],
+}
+
+const STONE: Material = Material {
+    touch: &[n(700.0, 3800.0, 0.05, 1.1), t(Sine, 210.0, 120.0, 0.05, 0.3)],
+    smash: &[n(260.0, 3200.0, 0.2, 1.5), n(900.0, 5000.0, 0.07, 1.0).after(0.05), n(500.0, 3000.0, 0.1, 0.8).after(0.13), t(Sine, 130.0, 60.0, 0.12, 0.6)],
+};
+const EARTH: Material = Material {
+    touch: &[n(90.0, 750.0, 0.09, 1.7), t(Sine, 95.0, 60.0, 0.06, 0.3)],
+    smash: &[n(80.0, 1000.0, 0.22, 2.2), n(200.0, 1600.0, 0.12, 0.9).after(0.07), t(Sine, 90.0, 45.0, 0.12, 0.5)],
+};
+const GRASS: Material = Material {
+    touch: &[n(500.0, 3200.0, 0.1, 0.65).swell(0.02), n(90.0, 600.0, 0.07, 1.0)],
+    smash: &[n(500.0, 4200.0, 0.2, 1.0).swell(0.02), n(80.0, 800.0, 0.18, 1.7)],
+};
+const SAND: Material = Material {
+    touch: &[n(1100.0, 5200.0, 0.13, 0.65).swell(0.03), n(120.0, 600.0, 0.06, 0.6)],
+    smash: &[n(900.0, 5200.0, 0.32, 1.0).swell(0.04), n(120.0, 700.0, 0.12, 1.0)],
+};
+const SNOW: Material = Material {
+    touch: &[n(900.0, 2600.0, 0.05, 0.8).swell(0.015), n(1300.0, 3600.0, 0.09, 0.8).after(0.045).swell(0.02)],
+    smash: &[n(600.0, 2800.0, 0.2, 1.1).swell(0.03), n(1200.0, 3600.0, 0.12, 0.6).after(0.09)],
+};
+const WOOD: Material = Material {
+    touch: &[t(Triangle, 250.0, 175.0, 0.08, 0.6), n(300.0, 1700.0, 0.04, 0.9)],
+    smash: &[t(Triangle, 190.0, 95.0, 0.16, 0.8), n(400.0, 3000.0, 0.07, 1.3), n(500.0, 3600.0, 0.06, 1.0).after(0.06), t(Triangle, 310.0, 210.0, 0.07, 0.5).after(0.09)],
+};
+const LEAVES: Material = Material {
+    touch: &[n(1800.0, 7500.0, 0.12, 0.5).swell(0.03)],
+    smash: &[n(1500.0, 7500.0, 0.26, 0.8).swell(0.05), n(2200.0, 8000.0, 0.14, 0.5).after(0.12).swell(0.03)],
+};
+const GLASS: Material = Material {
+    touch: &[t(Sine, 2100.0, 2050.0, 0.09, 0.25), n(2500.0, 8000.0, 0.025, 0.6)],
+    smash: &[
+        n(2400.0, 11000.0, 0.26, 1.2),
+        t(Sine, 3150.0, 3100.0, 0.34, 0.2).after(0.02),
+        t(Sine, 4270.0, 4240.0, 0.28, 0.16).after(0.07),
+        t(Sine, 2480.0, 2440.0, 0.3, 0.16).after(0.12),
+        t(Sine, 5230.0, 5190.0, 0.2, 0.12).after(0.17),
+    ],
+};
+const METAL: Material = Material {
+    touch: &[t(Triangle, 820.0, 800.0, 0.12, 0.25), n(1500.0, 6000.0, 0.03, 0.7)],
+    smash: &[t(Triangle, 610.0, 590.0, 0.28, 0.35), t(Sine, 1490.0, 1470.0, 0.22, 0.2), n(900.0, 6000.0, 0.09, 1.1)],
+};
+
+pub fn material(id: u8) -> &'static Material {
+    match block::item(id) {
+        block::DIRT | block::CLAY => &EARTH,
+        block::GRASS => &GRASS,
+        block::SAND | block::GRAVEL => &SAND,
+        block::SNOW => &SNOW,
+        block::WOOD_LOG | block::WOOD_PLANKS | block::TORCH | block::CHARGE => &WOOD,
+        block::LEAVES => &LEAVES,
+        block::GLASS | block::LAMP => &GLASS,
+        block::CABLE..=block::SWITCH | block::GATE_AND..=block::GATE_NOT => &METAL,
+        _ => &STONE,
+    }
+}
+
+pub const SNOWY: &[Layer] = SNOW.touch;
+pub const CLICK: &[Layer] = &[n(1200.0, 6000.0, 0.02, 0.5), t(Sine, 520.0, 380.0, 0.05, 0.25)];
+pub const SWITCH: &[Layer] = &[n(1500.0, 7000.0, 0.02, 1.3), t(Triangle, 340.0, 240.0, 0.05, 0.5), n(1500.0, 6000.0, 0.015, 0.8).after(0.05)];
+pub const PICK_UP: &[Layer] = &[t(Sine, 420.0, 880.0, 0.09, 0.28)];
+pub const BLOW: &[Layer] = &[t(Sine, 150.0, 60.0, 0.16, 1.2), n(200.0, 1500.0, 0.07, 1.2)];
+pub const SPLASH: &[Layer] = &[n(350.0, 4200.0, 0.55, 1.3).swell(0.02), n(1200.0, 7000.0, 0.4, 0.5).after(0.1).swell(0.06), t(Sine, 190.0, 420.0, 0.14, 0.25).after(0.16)];
+pub const PADDLE: &[Layer] = &[n(300.0, 2400.0, 0.4, 0.5).swell(0.12), t(Sine, 260.0, 480.0, 0.08, 0.1).after(0.2)];
+pub const EXPLOSION: &[Layer] = &[
+    n(1000.0, 9000.0, 0.09, 2.2),
+    n(20.0, 420.0, 1.9, 7.0),
+    t(Sine, 95.0, 24.0, 0.9, 3.0),
+    n(200.0, 1800.0, 0.8, 1.4).after(0.06),
+    n(40.0, 260.0, 2.6, 2.4).after(0.35).swell(0.3),
+];
+pub const THUNDER: &[Layer] = &[
+    n(300.0, 4000.0, 0.35, 0.9),
+    n(25.0, 300.0, 1.6, 4.0).after(0.08).swell(0.06),
+    n(20.0, 170.0, 3.8, 5.0).after(0.5).swell(0.5),
+    n(25.0, 220.0, 2.6, 2.6).after(1.7).swell(0.7),
+];
+pub const CRACKLE: &[Layer] = &[n(1500.0, 7000.0, 0.018, 0.6), n(900.0, 5000.0, 0.012, 0.4).after(0.07)];
+/// A bird, higher or lower with the speed.
+pub const BIRDS: [&[Layer]; 3] = [
+    &[t(Sine, 3100.0, 3900.0, 0.1, 0.1).swell(0.02), t(Sine, 3500.0, 2900.0, 0.13, 0.1).after(0.14).swell(0.02), t(Sine, 3300.0, 4100.0, 0.09, 0.08).after(0.31).swell(0.02)],
+    &[t(Sine, 2500.0, 2300.0, 0.24, 0.1).swell(0.05), t(Sine, 2050.0, 1900.0, 0.34, 0.1).after(0.3).swell(0.05)],
+    &[t(Sine, 3600.0, 3700.0, 0.42, 0.08).swell(0.08).trembling(24.0, 0.13)],
+];
+pub const CRICKET: &[Layer] = &[
+    t(Sine, 4300.0, 4300.0, 0.05, 0.05).swell(0.015),
+    t(Sine, 4300.0, 4300.0, 0.05, 0.05).after(0.07).swell(0.015),
+    t(Sine, 4300.0, 4300.0, 0.05, 0.05).after(0.14).swell(0.015),
+];
+
+const WOOLLY: &[Layer] = &[
+    t(Triangle, 320.0, 235.0, 0.6, 0.5).swell(0.07).trembling(11.0, 0.07).within(180.0, 1500.0),
+    t(Square, 322.0, 236.0, 0.5, 0.18).swell(0.08).trembling(11.0, 0.07).within(300.0, 1900.0),
+];
+const HOPPER: &[Layer] = &[t(Sine, 1250.0, 1750.0, 0.07, 0.25), t(Sine, 1550.0, 1150.0, 0.09, 0.2).after(0.1)];
+const HUSK: &[Layer] = &[
+    t(Square, 72.0, 48.0, 1.1, 0.7).swell(0.2).trembling(17.0, 0.2).within(40.0, 520.0),
+    n(120.0, 800.0, 1.0, 0.7).swell(0.3),
+];
+const HELPER: &[Layer] = &[t(Sine, 620.0, 780.0, 0.1, 0.25).swell(0.02), t(Sine, 780.0, 930.0, 0.12, 0.22).after(0.13).swell(0.02)];
+
+/// The voice of a creature, and what it says when hit.
+pub fn voice(species: Species) -> &'static [Layer] {
+    match species {
+        Species::Woolly => WOOLLY,
+        Species::Hopper => HOPPER,
+        Species::Husk => HUSK,
+        Species::Helper => HELPER,
+    }
+}
+
+/// Endless noises and their places in the mixer.
+pub const RAIN: (usize, Ambience) = (0, Ambience { band: (700.0, 7500.0), waves: (0.13, 0.25) });
+pub const WIND: (usize, Ambience) = (1, Ambience { band: (90.0, 520.0), waves: (0.09, 0.75) });
+pub const WATER: (usize, Ambience) = (2, Ambience { band: (240.0, 1500.0), waves: (0.31, 0.6) });
+pub const DEEP: (usize, Ambience) = (3, Ambience { band: (35.0, 150.0), waves: (0.06, 0.6) });
+pub const FIRE: (usize, Ambience) = (4, Ambience { band: (140.0, 900.0), waves: (1.7, 0.5) });

@@ -162,6 +162,9 @@ pub fn strike(s: &mut GameState, damage: f32, _from: V3) {
 /// The picture trembles after an explosion, less from afar.
 fn shake(s: &mut GameState, from: V3) {
     let far = length(sub(from, place(s)));
+    if let Some(sound) = &mut s.sound {
+        sound.explosion(from);
+    }
     s.shake = s.shake.max((1.0 - far / 40.0).clamp(0.0, 1.0));
 }
 
@@ -170,6 +173,9 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     let [x, y, z] = at;
     if !matches!(s.sim.world.get_block(x, y, z), block::SWITCH | block::SWITCH_ON | block::SWITCH_LIVE | block::CHARGE) {
         return false;
+    }
+    if let Some(sound) = &mut s.sound {
+        sound.near(crate::audio::sounds::SWITCH, 0.6);
     }
     match &mut s.session {
         Session::Guest { client, .. } => client.send(ToServer::Touch(at)),
@@ -303,6 +309,9 @@ pub fn put(s: &mut GameState, at: Cell) {
         }
     }
     s.inventory.consume_selected();
+    if let Some(sound) = &mut s.sound {
+        sound.at(crate::audio::sounds::material(id).touch, crate::sim::middle(at), 1.0, 8.0);
+    }
 }
 
 /// Hit the creature in view, if one is nearer than the blocks behind it.

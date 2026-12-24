@@ -25,6 +25,8 @@ pub struct GameSettings {
     pub day_length: DayLength,
     /// Speed of the view, 50 is the middle.
     pub mouse_speed: u32,
+    /// Volume of the game, 0 to 100.
+    pub volume: u32,
     pub show_fps: bool,
     /// Seasons, clouds, rain and snow. Without them it is always summer.
     pub weather: bool,
@@ -47,6 +49,7 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/reflections", "auto"),
     default_string("config/day_length", "normal"),
     default_int("config/mouse_speed", 50),
+    default_int("config/volume", 70),
     default_bool("config/show_fps", false),
     default_bool("config/weather", true),
     default_string("config/player_name", ""),
@@ -55,7 +58,7 @@ const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[
 const FORGER_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/forger",
     RegistryScope::User,
-    4,
+    5,
     &["config"],
     FORGER_SETTINGS_DEFAULTS,
     FORGER_SETTINGS_MIGRATIONS,
@@ -94,6 +97,7 @@ impl GameSettings {
                 _ => DayLength::Normal,
             },
             mouse_speed: schema().read_i64("config/mouse_speed").unwrap_or(50).clamp(0, 100) as u32,
+            volume: schema().read_i64("config/volume").unwrap_or(70).clamp(0, 100) as u32,
             show_fps: schema().read_bool("config/show_fps").unwrap_or(false),
             weather: schema().read_bool("config/weather").unwrap_or(true),
             player_name: text("config/player_name"),
@@ -128,6 +132,9 @@ impl GameSettings {
         }
         if self.weather != old.weather {
             let _ = schema().write_bool("config/weather", self.weather);
+        }
+        if self.volume != old.volume {
+            let _ = schema().write_i64("config/volume", self.volume as i64);
         }
         if self.show_fps != old.show_fps {
             let _ = schema().write_bool("config/show_fps", self.show_fps);
