@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #include <CoreText/CoreText.h>
 #include "shape.h"
+#include "../foundation/type.h"
 
 // A font inside a file.
 @interface MXEFace : NSObject {
@@ -30,6 +31,3 @@
 @end
 // The font that shows a character: `f` itself, or one that has it.
 PRIVATE NSFont *font_for(NSFont *f, uint32_t c);
-// Gives a class its CFTypeID.
-#define CF_TYPE(Name) static CFTypeID Name##_id; CFTypeID Name##GetTypeID(void) { static dispatch_once_t o; dispatch_once(&o, ^{ static const CFRuntimeClass k = {.className = #Name}; Name##_id = _CFRuntimeRegisterClass(&k); }); return Name##_id; }
-#define TYPE_ID(Name) - (CFTypeID)_cfTypeID { return Name##GetTypeID(); }

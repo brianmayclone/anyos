@@ -1,6 +1,7 @@
 // The beat of the display: 60 calls in a second on a thread of its own.
 #include <IOSurface/IOSurface.h>
 #import <Foundation/Foundation.h>
+#include "../foundation/type.h"
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,7 +62,9 @@ static const Format formats[] = {
 @interface MXEPixelPool : NSObject { @public NSDictionary *_wanted; NSMutableArray *_free; pthread_mutex_t _lock; size_t _out; }
 - (void)back:(void *)memory size:(size_t)n;
 @end
+CF_TYPE(CVPixelBuffer)
 @implementation MXEPixelBuffer
+TYPE_ID(CVPixelBuffer)
 - (void)dealloc { if (_surface) CFRelease(_surface); if (_done) _done(_info, _outside[0]); if (_doneParts) _doneParts(_info, _memory, _size, (size_t)_parts, (const void **)_outside); else if (_memory) { if (_pool) [_pool back:_memory size:_size]; else free(_memory); } [_pool release]; [_notes release]; [_quiet release]; [super dealloc]; }
 @end
 @implementation MXEPixelPool
@@ -95,7 +98,6 @@ int32_t CVPixelBufferCreateWithPlanarBytes(CFAllocatorRef a, size_t w, size_t h,
 }
 static bool planar(CFTypeRef b) { return b && (B(b)->_parts > 1); }
 static void *memory(CFTypeRef b, size_t i) { return !b || i >= (size_t)B(b)->_parts ? NULL : B(b)->_outside[i] ? B(b)->_outside[i] : B(b)->_memory + B(b)->_part[i].at; }
-unsigned long CVPixelBufferGetTypeID(void) { return CFGetTypeID((CFTypeRef)[MXEPixelBuffer class]); }
 CFTypeRef CVBufferRetain(CFTypeRef b) { return b ? CFRetain(b) : NULL; } void CVBufferRelease(CFTypeRef b) { if (b) CFRelease(b); } CFTypeRef CVPixelBufferRetain(CFTypeRef b) { return CVBufferRetain(b); } void CVPixelBufferRelease(CFTypeRef b) { CVBufferRelease(b); }
 int32_t CVPixelBufferLockBaseAddress(CFTypeRef b, uint64_t f) { return b ? 0 : WRONG; } int32_t CVPixelBufferUnlockBaseAddress(CFTypeRef b, uint64_t f) { return b ? 0 : WRONG; }
 size_t CVPixelBufferGetWidth(CFTypeRef b) { return b ? B(b)->_width : 0; } size_t CVPixelBufferGetHeight(CFTypeRef b) { return b ? B(b)->_height : 0; } uint32_t CVPixelBufferGetPixelFormatType(CFTypeRef b) { return b ? B(b)->_format : 0; } size_t CVPixelBufferGetDataSize(CFTypeRef b) { return b ? B(b)->_size : 0; }

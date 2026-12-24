@@ -8,7 +8,7 @@ NAMED(NSToolbarWillAddItemNotification, "NSToolbarWillAddItemNotification") NAME
 #define VALUE(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
 #define COPIED(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { if (v != field) { [field autorelease]; field = [v copy]; } [self _changed]; }
 
-@interface NSToolbarItem () { @public NSString *_name, *_label, *_palette, *_title, *_tip; NSToolbar *_toolbar; id _target; SEL _action; NSImage *_image; NSView *_view, *_shown; NSButton *_button; NSMenuItem *_menu; NSInteger _tag, _priority; NSSize _least, _most; BOOL _disabled, _border, _leads, _manual; }
+@interface NSToolbarItem () { @public NSString *_name, *_label, *_palette, *_title, *_tip; NSToolbar *_toolbar; id _target; SEL _action; NSImage *_image; NSView *_view, *_shown; NSButton *_button; NSMenuItem *_menu; NSInteger _tag, _priority; NSSize _least, _most; BOOL _disabled, _border, _leads, _manual;  NSSet *_possible; }
 - (NSView *)_control; - (NSSize)_size; - (void)_changed;
 @end
 @interface NSToolbar () { @public NSString *_name, *_chosen, *_centre; NSMutableArray *_items; id _delegate; NSWindow *_window; BOOL _hidden, _filled, _custom, _saves, _line, _extends; NSToolbarDisplayMode _mode; NSToolbarSizeMode _size; }
@@ -18,11 +18,11 @@ NAMED(NSToolbarWillAddItemNotification, "NSToolbarWillAddItemNotification") NAME
 @implementation NSToolbarItem
 - (id)init { return [self initWithItemIdentifier:@""]; }
 - (id)initWithItemIdentifier:(NSString *)i { if ((self = [super init])) { _name = [i copy]; _label = _palette = _title = @""; } return self; }
-- (void)dealloc { [_button setTarget:nil]; [_name release]; [_label release]; [_palette release]; [_title release]; [_tip release]; [_image release]; [_view release]; [_button release]; [_menu release]; [super dealloc]; }
+- (void)dealloc { [_button setTarget:nil]; [_name release]; [_possible release]; [_label release]; [_palette release]; [_title release]; [_tip release]; [_image release]; [_view release]; [_button release]; [_menu release]; [super dealloc]; }
 - (id)copyWithZone:(NSZone *)z { NSToolbarItem *i = [[[self class] alloc] initWithItemIdentifier:_name]; i->_label = [_label copy]; i->_palette = [_palette copy]; i->_title = [_title copy]; i->_tip = [_tip copy]; i->_target = _target; i->_action = _action; i->_image = [_image retain]; i->_tag = _tag; i->_disabled = _disabled; i->_border = _border; i->_manual = _manual; i->_least = _least; i->_most = _most; return i; }
 - (void)_changed { [_toolbar _changed]; }
 - (NSString *)itemIdentifier { return _name; } - (NSToolbar *)toolbar { return _toolbar; } - (BOOL)allowsDuplicatesInToolbar { return NO; }
-COPIED(NSString *, label, setLabel, _label) COPIED(NSString *, paletteLabel, setPaletteLabel, _palette) COPIED(NSString *, title, setTitle, _title)
+COPIED(NSSet *, possibleLabels, setPossibleLabels, _possible) COPIED(NSString *, label, setLabel, _label) COPIED(NSString *, paletteLabel, setPaletteLabel, _palette) COPIED(NSString *, title, setTitle, _title)
 - (NSString *)toolTip { return _tip; } - (void)setToolTip:(NSString *)t { [_tip autorelease]; _tip = [t copy]; [_button setToolTip:_tip ? _tip : _label]; [_view setToolTip:t]; }
 // An item with a control of the program passes these on to it.
 - (NSControl *)_inner { return [_view isKindOfClass:[NSControl class]] ? (NSControl *)_view : nil; }

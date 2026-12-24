@@ -88,6 +88,17 @@ APPKIT_EXTERN NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCharacterPi
 @property (nullable, copy) NSString *collapsedRepresentationLabel;
 @property BOOL showsCloseButton;
 @end
+@interface NSGroupTouchBarItem : NSTouchBarItem
++ (NSGroupTouchBarItem *)groupItemWithIdentifier:(NSString *)i items:(NSArray<NSTouchBarItem *> *)all;
+@property (retain) NSTouchBar *groupTouchBar;
+@end
+@interface NSSliderTouchBarItem : NSTouchBarItem
+@property (retain) NSSlider *slider;
+@property (nullable, copy) NSString *label;
+@property (nullable, assign) id target;
+@property (nullable) SEL action;
+@property double doubleValue;
+@end
 @interface NSTouchBar : NSObject
 @property (nullable, copy) NSArray *defaultItemIdentifiers, *customizationAllowedItemIdentifiers;
 @property (nullable, copy) NSString *customizationIdentifier;
@@ -127,5 +138,9 @@ APPKIT_EXTERN NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCharacterPi
 @interface NSColor (NSColorComponents)
 @property (readonly) NSInteger numberOfComponents;
 - (void)getComponents:(CGFloat *)c;
+@end
+@interface NSApplication (NSTouchBarCustomization)
+@property (getter=isAutomaticCustomizeTouchBarMenuItemEnabled) BOOL automaticCustomizeTouchBarMenuItemEnabled;
+- (IBAction)toggleTouchBarCustomizationPalette:(nullable id)sender;
 @end
 NS_ASSUME_NONNULL_END

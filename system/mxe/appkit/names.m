@@ -12,6 +12,7 @@ NAMED(NSAnimateBinding, "animate") NAMED(NSContentBinding, "content") NAMED(NSCo
 NAMED(NSDocumentEditedBinding, "documentEdited") NAMED(NSEditableBinding, "editable") NAMED(NSImageBinding, "image")
 NAMED(NSSelectedValueBinding, "selectedValue") NAMED(NSSelectionIndexesBinding, "selectionIndexes") NAMED(NSToolTipBinding, "toolTip")
 NAMED(NSContinuouslyUpdatesValueBindingOption, "NSContinuouslyUpdatesValue") NAMED(NSNullPlaceholderBindingOption, "NSNullPlaceholder")
+NAMED(NSValueTransformerBindingOption, "NSValueTransformer")
 NAMED(NSObservedObjectKey, "NSObservedObject") NAMED(NSObservedKeyPathKey, "NSObservedKeyPath")
 
 NAMED(NSImageNameActionTemplate, "NSActionTemplate") NAMED(NSImageNameRefreshTemplate, "NSRefreshTemplate")
@@ -20,6 +21,11 @@ NAMED(NSImageNameTouchBarBookmarksTemplate, "NSTouchBarBookmarksTemplate") NAMED
 NAMED(NSImageNameTouchBarGoBackTemplate, "NSTouchBarGoBackTemplate") NAMED(NSImageNameTouchBarGoForwardTemplate, "NSTouchBarGoForwardTemplate")
 NAMED(NSImageNameTouchBarGoUpTemplate, "NSTouchBarGoUpTemplate") NAMED(NSImageNameTouchBarGoDownTemplate, "NSTouchBarGoDownTemplate")
 
+NAMED(NSImageNameTouchBarEnterFullScreenTemplate, "NSTouchBarEnterFullScreenTemplate") NAMED(NSImageNameTouchBarExitFullScreenTemplate, "NSTouchBarExitFullScreenTemplate")
+NAMED(NSImageNameTouchBarPauseTemplate, "NSTouchBarPauseTemplate") NAMED(NSImageNameTouchBarPlayTemplate, "NSTouchBarPlayTemplate")
+NAMED(NSImageNameTouchBarQuickLookTemplate, "NSTouchBarQuickLookTemplate") NAMED(NSImageNameTouchBarRecordStopTemplate, "NSTouchBarRecordStopTemplate")
+
+NAMED(NSBackingPropertyOldScaleFactorKey, "NSBackingPropertyOldScaleFactorKey")
 NAMED(NSPopUpButtonWillPopUpNotification, "NSPopUpButtonWillPopUpNotification")
 NAMED(NSWindowDidMiniaturizeNotification, "NSWindowDidMiniaturizeNotification")
 NAMED(NSWindowDidDeminiaturizeNotification, "NSWindowDidDeminiaturizeNotification")

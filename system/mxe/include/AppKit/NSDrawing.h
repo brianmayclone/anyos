@@ -155,6 +155,7 @@ typedef NS_ENUM(NSInteger, NSTextAlignment) { NSTextAlignmentLeft, NSTextAlignme
 typedef NS_ENUM(NSUInteger, NSLineBreakMode) { NSLineBreakByWordWrapping, NSLineBreakByCharWrapping, NSLineBreakByClipping, NSLineBreakByTruncatingHead, NSLineBreakByTruncatingTail, NSLineBreakByTruncatingMiddle };
 typedef NS_ENUM(NSInteger, NSWritingDirection) { NSWritingDirectionNatural = -1, NSWritingDirectionLeftToRight, NSWritingDirectionRightToLeft };
 typedef NS_OPTIONS(NSInteger, NSStringDrawingOptions) { NSStringDrawingUsesLineFragmentOrigin = 1, NSStringDrawingUsesFontLeading = 2, NSStringDrawingUsesDeviceMetrics = 8, NSStringDrawingTruncatesLastVisibleLine = 32 };
+@class NSTextTab;
 @interface NSParagraphStyle : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
 @end
 @interface NSParagraphStyle (AppKit)
@@ -163,6 +164,7 @@ typedef NS_OPTIONS(NSInteger, NSStringDrawingOptions) { NSStringDrawingUsesLineF
 @property (readonly) NSLineBreakMode lineBreakMode;
 @property (readonly) CGFloat lineSpacing, paragraphSpacing, headIndent, tailIndent, firstLineHeadIndent, minimumLineHeight, maximumLineHeight, lineHeightMultiple, paragraphSpacingBefore, defaultTabInterval;
 @property (readonly) NSWritingDirection baseWritingDirection;
+@property (readonly, copy) NSArray<NSTextTab *> *tabStops;
 @end
 @interface NSMutableParagraphStyle : NSParagraphStyle
 @end
@@ -172,6 +174,8 @@ typedef NS_OPTIONS(NSInteger, NSStringDrawingOptions) { NSStringDrawingUsesLineF
 @property CGFloat lineSpacing, paragraphSpacing, headIndent, tailIndent, firstLineHeadIndent, minimumLineHeight, maximumLineHeight, lineHeightMultiple, paragraphSpacingBefore, defaultTabInterval;
 @property NSWritingDirection baseWritingDirection;
 - (void)setParagraphStyle:(NSParagraphStyle *)p;
+@property (null_resettable, copy) NSArray<NSTextTab *> *tabStops;
+- (void)addTabStop:(NSTextTab *)t; - (void)removeTabStop:(NSTextTab *)t;
 @end
 @interface NSString (NSStringDrawing)
 - (NSSize)sizeWithAttributes:(nullable NSDictionary<NSAttributedStringKey, id> *)a;

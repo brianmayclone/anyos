@@ -28,4 +28,6 @@
 #import <AppKit/NSUndo.h>
 #import <AppKit/NSScrolling.h>
 #import <AppKit/NSMenus.h>
+#import <AppKit/NSComboButton.h>
+#import <AppKit/NSTrees.h>
 #import <AppKit/NSTextTables.h>

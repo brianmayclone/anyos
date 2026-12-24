@@ -25,6 +25,17 @@ TYPE_ID(CTTextTab)
 - (id)copyWithZone:(NSZone *)z { return [self retain]; }
 - (void)dealloc { [_options release]; [super dealloc]; }
 - (NSUInteger)hash { return (NSUInteger)_location; }
+// The older way: left, right, centered and decimal, which stands for right here.
+- (id)initWithType:(NSUInteger)type location:(CGFloat)at {
+  static const CTTextAlignment sides[] = {kCTTextAlignmentLeft, kCTTextAlignmentRight, kCTTextAlignmentCenter, kCTTextAlignmentRight};
+  if ((self = [super init])) {
+    _alignment = sides[type & 3];
+    _location = at;
+    _options = [[NSDictionary alloc] init];
+  }
+  return self;
+}
+- (NSUInteger)tabStopType { return _alignment == kCTTextAlignmentRight ? 1 : _alignment == kCTTextAlignmentCenter ? 2 : 0; }
 - (BOOL)isEqual:(id)o { return o == self || ([o isKindOfClass:[NSTextTab class]] && ((NSTextTab *)o)->_location == _location && ((NSTextTab *)o)->_alignment == _alignment); }
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeDouble:_location forKey:@"NSLocation"]; [c encodeInt:_alignment forKey:@"NSAlignment"]; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super init])) { _location = [c decodeDoubleForKey:@"NSLocation"]; _alignment = (CTTextAlignment)[c decodeIntForKey:@"NSAlignment"]; } return self; }
@@ -46,6 +57,7 @@ TYPE_ID(CTParagraphStyle)
   p->_tabs = [_tabs copy]; return p; }
 - (id)copyWithZone:(NSZone *)z { return [self isKindOfClass:[NSMutableParagraphStyle class]] ? [self _copy:[NSParagraphStyle class]] : [self retain]; }
 - (id)mutableCopyWithZone:(NSZone *)z { return [self _copy:[NSMutableParagraphStyle class]]; }
+- (NSArray *)tabStops { return _tabs ? _tabs : [NSArray array]; }
 - (void)dealloc { [_tabs release]; [super dealloc]; }
 - (NSUInteger)hash { return (NSUInteger)(_alignment + _mode * 8 + _spacing * 64 + _head * 512); }
 - (BOOL)isEqual:(id)o { if (o == self) return YES; if (![o isKindOfClass:[NSParagraphStyle class]]) return NO; NSParagraphStyle *p = o;
@@ -66,6 +78,18 @@ TYPE_ID(CTParagraphStyle)
   } return self; }
 @end
 @implementation NSMutableParagraphStyle
+- (void)setTabStops:(NSArray *)a {
+  [_tabs autorelease];
+  _tabs = [[a sortedArrayUsingComparator:^NSComparisonResult(NSTextTab *x, NSTextTab *y) {
+    return x->_location < y->_location ? NSOrderedAscending : x->_location > y->_location ? NSOrderedDescending : NSOrderedSame;
+  }] copy];
+}
+- (void)addTabStop:(NSTextTab *)t { [self setTabStops:_tabs ? [_tabs arrayByAddingObject:t] : [NSArray arrayWithObject:t]]; }
+- (void)removeTabStop:(NSTextTab *)t {
+  NSMutableArray *a = [NSMutableArray arrayWithArray:_tabs];
+  [a removeObject:t];
+  [self setTabStops:a];
+}
 @end
 static void *field(NSParagraphStyle *p, CTParagraphStyleSpecifier s, size_t *size) {
   *size = sizeof(CGFloat); switch (s) {

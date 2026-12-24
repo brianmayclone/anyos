@@ -134,6 +134,22 @@ static int64_t whole(Value *v) { return !v || v->kind == VALUE_BYTES || v->kind 
 @implementation NSNibControlConnector
 - (void)_connect { if (![_source respondsToSelector:@selector(setAction:)]) return; [_source setTarget:_destination]; [_source setAction:NSSelectorFromString(_label)]; }
 @end
+// The text that appears when the pointer rests on a view.
+@interface NSIBHelpConnector : NSNibConnector { NSString *_marker, *_text; }
+@end
+@implementation NSIBHelpConnector
+- (id)initWithCoder:(NSCoder *)c {
+  if ((self = [super initWithCoder:c])) {
+    _marker = [[c decodeObjectForKey:@"NSMarker"] copy];
+    _text = [[c decodeObjectForKey:@"NSFile"] copy];
+  }
+  return self;
+}
+- (void)dealloc { [_marker release]; [_text release]; [super dealloc]; }
+- (void)_connect {
+  if ([_marker isEqual:@"NSToolTipHelpKey"] && [_destination respondsToSelector:@selector(setToolTip:)]) [_destination setToolTip:_text];
+}
+@end
 @interface NSIBUserDefinedRuntimeAttributesConnector : NSObject { id _object; NSArray *_paths, *_values; }
 @end
 @implementation NSIBUserDefinedRuntimeAttributesConnector

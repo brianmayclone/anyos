@@ -21,6 +21,7 @@ arrow.up.circle circle-arrow-up
 arrow.up.circle.fill circle-arrow-up*
 arrow.uturn.backward arrow-back-up
 arrow.uturn.forward arrow-forward-up
+backward.end.alt.fill player-skip-back*
 bell bell
 bell.fill bell*
 bolt bolt
@@ -30,6 +31,7 @@ bookmark bookmark
 bookmark.fill bookmark*
 calendar calendar
 camera camera
+character.textbox text-recognition
 chart.bar chart-bar
 checkmark check
 checkmark.circle circle-check
@@ -66,14 +68,18 @@ exclamationmark.triangle.fill alert-triangle*
 externaldrive device-floppy
 eye eye
 eye.slash eye-off
+film movie
+film.fill movie
 flag flag
 flag.fill flag*
 folder folder
 folder.badge.plus folder-plus
 folder.fill folder*
+forward.end.alt.fill player-skip-forward*
 gauge gauge
 gear settings
 gearshape settings
+gearshape.2 settings
 gearshape.fill settings*
 globe world
 hammer hammer
@@ -95,11 +101,11 @@ lock.fill lock*
 lock.open lock-open
 macwindow app-window
 magnifyingglass search
+mic microphone
 minus minus
 minus.circle circle-minus
 minus.circle.fill circle-minus
 moon moon
-mic microphone
 music.note music
 network network
 nosign ban
@@ -116,6 +122,10 @@ person.2 users
 person.crop.circle user-circle
 person.fill user*
 photo photo
+photo.badge.plus photo-plus
+photo.stack library-photo
+pin pin
+pin.fill pin*
 play player-play
 play.circle player-play
 play.circle.fill player-play*
@@ -135,7 +145,12 @@ sidebar.left layout-sidebar
 sidebar.right layout-sidebar-right
 slider.horizontal.3 adjustments-horizontal
 speaker volume-3
+speaker.slash.fill volume-off
+speaker.wave.1.fill volume-2
 speaker.wave.2 volume
+speaker.wave.2.fill volume
+speaker.wave.3.fill volume
+speedometer gauge
 square square
 square.and.arrow.down download
 square.and.arrow.up share
@@ -153,6 +168,7 @@ sun.max sun
 tag tag
 tag.fill tag*
 terminal terminal
+text.viewfinder text-scan-2
 textformat typography
 tortoise gauge
 trash trash
@@ -166,6 +182,3 @@ xmark x
 xmark.circle circle-x
 xmark.circle.fill circle-x*
 xmark.square square-x
-speedometer gauge
-pin pin
-pin.fill pin*
