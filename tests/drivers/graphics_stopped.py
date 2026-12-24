@@ -5,8 +5,13 @@
         --bootloader FILE --output DIR
 
 The card is there, but all its registers read as ones. The third last entry of
---bootloader has to ask for its driver. Look at first.png and desktop.png.
+--bootloader has to ask for its driver, with "verbose" instead of "bootlog".
+Look at first.png and desktop.png.
+
+--later: the first start does not ask for the driver, the next two do. Only the
+second one shows a notification, see second.png.
 """
+import contextlib
 import os
 from pathlib import Path
 import shutil
@@ -23,12 +28,55 @@ CARDS = {"intel": ("i915.mod", ["intel_gpu.py", "--fault", "gone"]),
          "nvidia": ("nvidia.mod", ["dead_card.py", "--card", "10de:2b85"])}
 
 
+def later(args, disk, card, keys):
+    overlay, seen = args.output / "disk.qcow2", []
+    overlay.unlink(missing_ok=True)
+    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", disk, overlay], check=True)
+    args.persistent_overlay = True
+
+    class Guest(linux_gui.Guest):
+        def open_terminal(self):
+            if not seen:
+                # The first sign-in looks for a driver and finds no server.
+                self.wait(rb"first_present tid=\d+ win=\d+ size=560x", 20)
+                time.sleep(12)
+            time.sleep(3)
+            self.screenshot(("first", "second", "third")[len(seen)])
+            if not seen:
+                self.send("mouse_move 0 0")
+                for key in ("tab", "ret"):
+                    self.key(key)
+            time.sleep(4)
+            super().open_terminal()
+            history = "/tmp/.notification_history.json"
+            self.command(f"touch {history}", 30)
+            shown = self.command(f"cat {history}", 30).count(b"Graphics acceleration did not")
+            self.command(f"rm {history}", 30)
+            self.command("sync", 30)
+            text = self.log.read_text(errors="replace")
+            seen.append((shown, "size=560x" in text, "no picture for the desktop" in text))
+
+    linux_gui.Guest = Guest
+    try:
+        for start in range(3):
+            with card(), linux_gui.boot(args, overlay, fresh=not start, boot_keys=keys if start else ("v",)):
+                pass
+    finally:
+        disk.unlink(missing_ok=True)
+        overlay.unlink(missing_ok=True)
+    print("notifications, setup window, driver gave up:", seen)
+    good = [s[0] for s in seen] == [0, 1, 0] and not seen[1][1] and not seen[2][1] and seen[1][2] and seen[2][2]
+    print("one notification:", "PASS" if good else "FAIL")
+    return not good
+
+
 def main():
     cli = linux_gui.parser()
     cli.add_argument("--card", choices=CARDS, required=True)
     cli.add_argument("--module", type=Path, help="without it the driver is missing altogether")
     cli.add_argument("--sysroot", type=Path, required=True)
     cli.add_argument("--bootloader", type=Path, required=True)
+    cli.add_argument("--later", action="store_true", help="the driver gives up after the first sign-in")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -43,11 +91,24 @@ def main():
                    stdout=subprocess.DEVNULL, check=True)
     place.unlink(missing_ok=True)
     socket = args.output / "card.sock"
-    socket.unlink(missing_ok=True)
     os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", f"GPU/{args.card} driver gives up")
-    with (args.output / "model.log").open("w") as log:
-        card = subprocess.Popen([sys.executable, ROOT / "tests/drivers" / model[0], "--socket", socket, *model[1:]],
-                                stdout=log, stderr=log)
+
+    @contextlib.contextmanager
+    def card():
+        socket.unlink(missing_ok=True)
+        with (args.output / "model.log").open("w") as log:
+            process = subprocess.Popen([sys.executable, ROOT / "tests/drivers" / model[0], "--socket", socket,
+                                        *model[1:]], stdout=log, stderr=log)
+        try:
+            while not socket.exists():
+                linux_gui.check(process.poll() is None, "the model did not start")
+                time.sleep(.05)
+            yield
+        finally:
+            try:
+                process.wait(5)
+            except subprocess.TimeoutExpired:
+                process.kill()
 
     def adjust(command):
         command = [c + ",addr=4" if c == "ahci,id=ahci0" else
@@ -72,19 +133,14 @@ def main():
                 self.key(key)
             super().open_terminal()
 
+    keys = ("esc", *["down"] * 20, "up", "up", "ret")
+    if args.later:
+        return later(args, disk, card, keys)
     linux_gui.Guest = Guest
     try:
-        while not socket.exists():
-            linux_gui.check(card.poll() is None, "the model did not start")
-            time.sleep(.05)
-        keys = ("esc", *["down"] * 20, "up", "up", "ret")
-        with linux_gui.boot(args, disk, fresh=True, boot_keys=keys) as guest:
+        with card(), linux_gui.boot(args, disk, fresh=True, boot_keys=keys) as guest:
             guest.screenshot("desktop")
     finally:
-        try:
-            card.wait(5)
-        except subprocess.TimeoutExpired:
-            card.kill()
         disk.unlink(missing_ok=True)
     text = (args.output / "verify.log").read_text(errors="replace")
     good = bool(first) and "no picture for the desktop" in text

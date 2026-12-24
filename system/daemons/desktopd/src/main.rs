@@ -15,6 +15,7 @@ use ui::Widget;
 anyos_std::entry!(main);
 
 mod drives;
+mod graphics;
 mod grid;
 mod jobs;
 mod paint;
@@ -469,7 +470,15 @@ fn main() {
     }
     desktop().refresh(true);
     let mut ticks = 0;
+    // The notification service starts together with the desktop.
+    let mut wait = 10;
     ui::set_timer(300, move || {
+        if wait > 0 {
+            wait -= 1;
+            if wait == 0 {
+                graphics::check();
+            }
+        }
         desktop().poll();
         ticks += 1;
         if (volumes::mounts_changed(subscription) || ticks >= 6) && !ui::drag_is_active() {

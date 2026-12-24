@@ -91,6 +91,11 @@ fn start() -> bool {
         return false;
     }
     let since = sys::uptime_ms();
+    // The desktop does not say it again.
+    if let Some(t) = missing().iter().find(|t| t.graphics_stopped) {
+        let id = format!("{:04X}:{:04X}", t.id[0], t.id[1]);
+        let _ = libconf_schema::profile("settings").write_string("graphics_notice", &id);
+    }
     // For graphics there is nothing to search for.
     let search = devices.iter().any(|i| i.state != State::Stopped);
     let stage = if search { Stage::Connecting } else { Stage::Installing };

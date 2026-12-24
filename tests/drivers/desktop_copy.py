@@ -7,7 +7,7 @@ Logs in, scrolls in a terminal and drags its window. After each step the picture
 on the screen is compared with the compositor's finished frame, pixel by pixel.
 --fault: the card copies wrongly or stops, and the desktop has to go on with the
 processor. --bootloader is one whose third last entry starts with the driver
-(gpu=i915 is there, for AMD the source has to be changed). --sysroot is changed.
+("verbose gpu=i915" instead of "bootlog gpu=i915", or with gpu=amdgpu). --sysroot is changed.
 """
 import os
 from pathlib import Path
