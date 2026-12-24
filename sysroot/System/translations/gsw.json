@@ -2224,5 +2224,11 @@
   "The project file cannot be changed.": "D Projektdatei cha nöd gänderet werde.",
   "The project file cannot be saved.": "D Projektdatei cha nöd gspiicheret werde.",
   "Choose what to run first": "Wähl zerscht, was gstartet wärde söll",
-  "Automatic time": "Uhrziit automatisch"
+  "Automatic time": "Uhrziit automatisch",
+  "English (US)": "Änglisch (USA)",
+  "German": "Dütsch",
+  "German (Switzerland)": "Dütsch (Schwiiz)",
+  "French": "Französisch",
+  "Polish": "Polnisch",
+  "USB drive": "USB-Laufwerk"
 }

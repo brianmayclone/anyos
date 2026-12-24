@@ -819,6 +819,7 @@ pub struct LayoutInfo {
 | `get_layout` | `fn get_layout() -> u32` | Get active keyboard layout ID. |
 | `set_layout` | `fn set_layout(id: u32) -> u32` | Switch keyboard layout. |
 | `list_layouts` | `fn list_layouts(buf: &mut [LayoutInfo]) -> u32` | List available layouts. Returns count. |
+| `layout_name` | `fn layout_name(info: &LayoutInfo) -> &str` | Name of a layout for people to read, in the language of the program. |
 | `label_str` | `fn label_str(label: &[u8; 4]) -> &str` | Convert label bytes to string (trims nulls). |
 | `code_str` | `fn code_str(code: &[u8; 8]) -> &str` | Convert code bytes to string (trims nulls). |
 

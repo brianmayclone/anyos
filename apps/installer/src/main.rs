@@ -57,6 +57,9 @@ impl InstallerApp {
         // The menu bar takes the application's name from the window title.
         self.win.set_title(t("Install anyOS"));
         install_menu(self.win.id());
+        let layout = self.keyboard.selected_index();
+        self.keyboard.set_items(&view::layout_names());
+        self.keyboard.set_selected_index(layout);
         for (label, key) in &self.captions {
             label.set_text(t(key));
         }

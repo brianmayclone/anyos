@@ -2229,5 +2229,11 @@
   "The project file cannot be changed.": "Le fichier du projet ne peut pas être modifié.",
   "The project file cannot be saved.": "Le fichier du projet ne peut pas être enregistré.",
   "Choose what to run first": "Choisissez d’abord ce qui doit être lancé",
-  "Automatic time": "Heure automatique"
+  "Automatic time": "Heure automatique",
+  "English (US)": "Anglais (États-Unis)",
+  "German": "Allemand",
+  "German (Switzerland)": "Allemand (Suisse)",
+  "French": "Français",
+  "Polish": "Polonais",
+  "USB drive": "Clé USB"
 }

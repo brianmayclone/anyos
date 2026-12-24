@@ -2229,5 +2229,11 @@
   "The project file cannot be changed.": "Impossibile modificare il file del progetto.",
   "The project file cannot be saved.": "Impossibile salvare il file del progetto.",
   "Choose what to run first": "Scegli prima che cosa avviare",
-  "Automatic time": "Ora automatica"
+  "Automatic time": "Ora automatica",
+  "English (US)": "Inglese (USA)",
+  "German": "Tedesco",
+  "German (Switzerland)": "Tedesco (Svizzera)",
+  "French": "Francese",
+  "Polish": "Polacco",
+  "USB drive": "Unità USB"
 }

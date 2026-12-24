@@ -6156,5 +6156,11 @@
   "The project file cannot be changed.": "Die Projektdatei kann nicht geändert werden.",
   "The project file cannot be saved.": "Die Projektdatei kann nicht gespeichert werden.",
   "Automatic time": "Uhrzeit automatisch",
-  "Active control": "Aktive Regelung"
+  "Active control": "Aktive Regelung",
+  "English (US)": "Englisch (USA)",
+  "German": "Deutsch",
+  "German (Switzerland)": "Deutsch (Schweiz)",
+  "French": "Französisch",
+  "Polish": "Polnisch",
+  "USB drive": "USB-Laufwerk"
 }

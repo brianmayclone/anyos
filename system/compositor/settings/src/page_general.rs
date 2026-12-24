@@ -278,8 +278,7 @@ fn build_keyboard_card(panel: &ui::View) {
             items.push('|');
         }
         let info = &layout_buf[i];
-        let display = kbd::label_str(&info.label);
-        items.push_str(display);
+        items.push_str(kbd::layout_name(info));
         if info.id == current_id {
             selected_idx = i as u32;
         }

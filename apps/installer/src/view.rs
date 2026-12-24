@@ -1,6 +1,6 @@
 //! One fixed-size assistant in logical pixels; all pages share the same footer.
 use crate::state::*;
-use anyos_std::{String, Vec};
+use anyos_std::{kbd, String, Vec};
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -388,6 +388,19 @@ fn show_diagnostics(welcome: &ui::View) {
     });
 }
 
+fn layouts() -> ([kbd::LayoutInfo; 32], usize) {
+    let mut layouts = [kbd::LayoutInfo { id: 0, code: [0; 8], label: [0; 4] }; 32];
+    let count = kbd::list_layouts(&mut layouts) as usize;
+    (layouts, count)
+}
+
+/// The keyboard layouts as the items of a list, in the chosen language.
+pub fn layout_names() -> String {
+    let (layouts, count) = layouts();
+    let names: Vec<_> = layouts.iter().take(count).map(kbd::layout_name).collect();
+    names.join("|")
+}
+
 pub fn build() -> InstallerApp {
     let mut captions = Vec::new();
     let tc = ui::theme::colors();
@@ -441,29 +454,16 @@ pub fn build() -> InstallerApp {
             LANGUAGE.store(e.index as u32, core::sync::atomic::Ordering::Release);
             anyos_std::env::set("LANG", LANG_CODES[e.index as usize]);
             anyos_std::i18n::init();
+            // The clock in the menu bar takes the time zone from the language.
+            // This file is in the memory of the running installation medium.
+            let _ = anyos_std::fs::write_bytes("/System/settings/language.conf", LANG_CODES[e.index as usize].as_bytes());
             a.refresh_language();
         }
     });
-    use anyos_std::kbd;
-    let mut layouts = [kbd::LayoutInfo {
-        id: 0,
-        code: [0; 8],
-        label: [0; 4],
-    }; 32];
-    let count = kbd::list_layouts(&mut layouts) as usize;
+    let (layouts, count) = layouts();
     let available = layouts.get(..count).unwrap_or_default();
-    let mut items = String::new();
-    let mut selected = 0;
-    for (i, l) in available.iter().enumerate() {
-        if i > 0 {
-            items.push('|');
-        }
-        if l.id == kbd::get_layout() {
-            selected = i as u32;
-        }
-        items.push_str(kbd::code_str(&l.code));
-    }
-    let keyboard = ui::DropDown::new(&items);
+    let selected = available.iter().position(|l| l.id == kbd::get_layout()).unwrap_or(0) as u32;
+    let keyboard = ui::DropDown::new(&layout_names());
     keyboard.set_selected_index(selected);
     keyboard.set_enabled(!available.is_empty());
     keyboard.on_selection_changed(move |e| {
@@ -692,6 +692,7 @@ pub fn build() -> InstallerApp {
 
     InstallerApp {
         win,
+        keyboard,
         captions,
         pages,
         steps,

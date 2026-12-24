@@ -120,6 +120,7 @@ pub struct Row {
 
 pub struct InstallerApp {
     pub win: ui::Window,
+    pub keyboard: ui::DropDown,
     pub captions: Vec<(ui::Label, &'static str)>,
     pub upgrade_mode: bool,
     pub has_upgrades: bool,

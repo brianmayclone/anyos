@@ -123,7 +123,7 @@ fn draw_popup(
     let mut y = PAD;
 
     // Title
-    surface.text(PAD, y + 4, ink, 0, FONT_SIZE_LARGE, "Keyboard");
+    surface.text(PAD, y + 4, ink, 0, FONT_SIZE_LARGE, anyos_std::i18n::t("Keyboard"));
     y += 28;
 
     // Divider
@@ -151,46 +151,11 @@ fn draw_popup(
         }
 
         // Label text
-        let code = anyos_std::kbd::code_str(&layouts[i].code);
-        let label_text = anyos_std::kbd::label_str(&layouts[i].label);
-        let mut text_buf = [0u8; 16];
-        let tlen = fmt_layout_text(label_text, code, &mut text_buf);
-        let text = core::str::from_utf8(&text_buf[..tlen]).unwrap_or("");
+        let text = anyos_std::kbd::layout_name(&layouts[i]);
         surface.text(PAD + 28, y + 8, ink, 0, FONT_SIZE_NORMAL, text);
 
         y += ROW_H;
     }
-}
-
-fn fmt_layout_text<'a>(label: &str, code: &str, buf: &'a mut [u8; 16]) -> usize {
-    let mut pos = 0;
-    for &b in label.as_bytes() {
-        if pos < 16 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    while pos < 4 {
-        if pos < 16 {
-            buf[pos] = b' ';
-            pos += 1;
-        }
-    }
-    if pos < 16 {
-        buf[pos] = b' ';
-        pos += 1;
-    }
-    if pos < 16 {
-        buf[pos] = b' ';
-        pos += 1;
-    }
-    for &b in code.as_bytes() {
-        if pos < 16 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    pos
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────────

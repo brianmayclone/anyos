@@ -19,6 +19,18 @@ pub fn system_layout() -> u32 {
         .unwrap_or(1)
 }
 
+/// The name of a layout for people to read, in the language of the program.
+pub fn layout_name(info: &LayoutInfo) -> &str {
+    match code_str(&info.code) {
+        "en-US" => crate::i18n::t("English (US)"),
+        "de-DE" => crate::i18n::t("German"),
+        "de-CH" => crate::i18n::t("German (Switzerland)"),
+        "fr-FR" => crate::i18n::t("French"),
+        "pl-PL" => crate::i18n::t("Polish"),
+        code => code,
+    }
+}
+
 /// Get the currently active keyboard layout ID.
 pub fn get_layout() -> u32 {
     syscall0(SYS_KBD_GET_LAYOUT)
