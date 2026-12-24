@@ -20,9 +20,11 @@ use crate::format;
 use crate::String;
 use crate::Vec;
 use crate::{env, fs, icons, ipc, process};
+use crate::shell_line::{split_marked, unmark, LITERAL};
 
 pub use crate::shell_line::{
-    parse_input_redirect, parse_redirects, tokenize, InputRedirect, Redirect,
+    parse_input_redirect, parse_redirects, split_logical_operators, split_pipe_segments, tokenize,
+    unquoted, InputRedirect, LogicalOp, Redirect,
 };
 
 // ─── Public types ─────────────────────────────────────────────────────────────
@@ -276,7 +278,13 @@ pub fn expand_vars(token: &str) -> String {
     let mut result = String::new();
     let mut i = 0;
     while i < len {
-        if bytes[i] == b'$' && i + 1 < len {
+        if bytes[i] == LITERAL as u8 && i + 1 < len {
+            // Quoted: the mark stays for the expansions that follow.
+            result.push(LITERAL);
+            let c = token[i + 1..].chars().next().unwrap_or(' ');
+            result.push(c);
+            i += 1 + c.len_utf8();
+        } else if bytes[i] == b'$' && i + 1 < len {
             if bytes[i + 1] == b'(' && i + 2 < len && bytes[i + 2] == b'(' {
                 let start = i + 3;
                 let mut end = start;
@@ -308,7 +316,7 @@ pub fn expand_vars(token: &str) -> String {
                     }
                 }
                 if depth == 0 {
-                    result.push_str(&capture_command_output(&token[start..end]));
+                    result.push_str(&capture_command_output(&unmark(&token[start..end])));
                     i = end + 1;
                 } else {
                     result.push('$');
@@ -418,7 +426,7 @@ pub fn expand_vars(token: &str) -> String {
                 end += 1;
             }
             if end < len {
-                result.push_str(&capture_command_output(&token[start..end]));
+                result.push_str(&capture_command_output(&unmark(&token[start..end])));
                 i = end + 1;
             } else {
                 result.push('`');
@@ -628,7 +636,7 @@ pub fn has_glob_chars(s: &str) -> bool {
     let b = s.as_bytes();
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'\\' && i + 1 < b.len() {
+        if (b[i] == b'\\' || b[i] == LITERAL as u8) && i + 1 < b.len() {
             i += 2;
         } else if b[i] == b'*' || b[i] == b'?' || b[i] == b'[' {
             return true;
@@ -689,6 +697,9 @@ pub fn glob_match(name: &str, pattern: &str) -> bool {
             } else {
                 ni += 1;
             }
+        } else if pi + 1 < pat.len() && pat[pi] == LITERAL as u8 && pat[pi + 1] == nam[ni] {
+            pi += 2;
+            ni += 1;
         } else if pi < pat.len() && pat[pi] == nam[ni] {
             pi += 1;
             ni += 1;
@@ -708,10 +719,10 @@ pub fn glob_match(name: &str, pattern: &str) -> bool {
 
 fn expand_glob_token(token: &str, cwd: &str) -> Vec<String> {
     let (dir_to_read, pattern, user_prefix) = if let Some(pos) = token.rfind('/') {
-        let dir_part = &token[..=pos];
+        let dir_part = unmark(&token[..=pos]);
         let pat_part = &token[pos + 1..];
         let full_dir = if dir_part.starts_with('/') {
-            String::from(dir_part)
+            dir_part.clone()
         } else if cwd == "/" {
             format!("/{}", dir_part)
         } else {
@@ -719,7 +730,7 @@ fn expand_glob_token(token: &str, cwd: &str) -> Vec<String> {
         };
         (full_dir, pat_part, dir_part)
     } else {
-        (String::from(cwd), token, "")
+        (String::from(cwd), token, String::new())
     };
     if pattern.is_empty() {
         return Vec::new();
@@ -778,39 +789,41 @@ pub fn create_job_pipe() -> u32 {
 
 // ─── Command substitution ────────────────────────────────────────────────────
 
-/// Spawn `cmd`, capture stdout, return as String (trailing newlines stripped).
+/// Run `cmd` in a shell of its own and return its output without the line
+/// ends at the end.
 pub fn capture_command_output(cmd: &str) -> String {
     let cmd = cmd.trim();
     if cmd.is_empty() {
         return String::new();
     }
-    let mut parts = cmd.splitn(2, ' ');
-    let prog = parts.next().unwrap_or("");
-    let args_str = parts.next().unwrap_or("");
-    let path = resolve_cmd_path(prog, "/");
-    let full_args = if args_str.is_empty() {
-        String::from(prog)
-    } else {
-        format!("{} {}", prog, args_str)
-    };
     let pipe_id = create_job_pipe();
-    let tid = process::spawn_piped(&path, &full_args, pipe_id);
-    if tid == u32::MAX {
+    let args = join(&[String::from("sh"), String::from("-c"), String::from(cmd)]);
+    let tid = process::spawn_piped("/System/bin/sh", &args, pipe_id);
+    if tid == 0 || tid >= process::STOPPED {
         ipc::pipe_close(pipe_id);
         return String::new();
     }
-    let mut output = String::new();
-    let mut buf = [0u8; 1024];
+    let mut output = Vec::new();
+    let mut buf = [0u8; 4096];
     loop {
-        let n = ipc::pipe_read(pipe_id, &mut buf);
-        if n == 0 || n == u32::MAX {
+        // Look at the program first: what it wrote before its end is then in
+        // the pipe. An empty pipe alone does not mean that it has finished.
+        let code = process::try_waitpid(tid);
+        let ended = code != process::STILL_RUNNING && code != process::STOPPED;
+        loop {
+            let n = ipc::pipe_read(pipe_id, &mut buf);
+            if n == 0 || n == u32::MAX {
+                break;
+            }
+            output.extend_from_slice(&buf[..n as usize]);
+        }
+        if ended {
             break;
         }
-        if let Ok(s) = core::str::from_utf8(&buf[..n as usize]) {
-            output.push_str(s);
-        }
+        process::sleep(2);
     }
     ipc::pipe_close(pipe_id);
+    let mut output = String::from_utf8_lossy(&output).into_owned();
     while output.ends_with('\n') {
         output.pop();
     }
@@ -824,14 +837,30 @@ pub fn capture_command_output(cmd: &str) -> String {
 
 /// Tokenize + expand vars + expand tildes + expand globs.
 /// This is the canonical POSIX-style argument expansion pipeline.
+/// Quoted text stays as it is, only `"$x"` still expands variables.
 pub fn expand_args(raw: &str, cwd: &str) -> Vec<String> {
     if raw.is_empty() {
         return Vec::new();
     }
-    let tokens = tokenize(raw);
+    let tokens = split_marked(raw);
     let tokens = expand_vars_vec(tokens);
     let tokens = expand_tildes_vec(tokens);
-    expand_globs_vec(tokens, cwd)
+    expand_globs_vec(tokens, cwd).iter().map(|token| unmark(token)).collect()
+}
+
+/// `NAME=value` as the whole line, with the expanded value. Quotes and
+/// `$(command)` may contain spaces.
+pub fn assignment(line: &str) -> Option<(String, String)> {
+    let tokens = split_marked(line);
+    let [token] = tokens.as_slice() else { return None };
+    let (name, value) = token.split_once('=')?;
+    let mut chars = name.chars();
+    if !chars.next().is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+        || !chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    Some((String::from(name), unmark(&expand_tilde(&expand_vars(value)))))
 }
 
 // ─── Pipeline execution ──────────────────────────────────────────────────────
@@ -1028,42 +1057,6 @@ impl InputFeed {
             self.sent = usize::MAX;
         }
     }
-}
-
-/// Split on unquoted `|` characters (respects single/double quoting).
-pub fn split_pipe_segments(line: &str) -> Vec<&str> {
-    let bytes = line.as_bytes();
-    let len = bytes.len();
-    let mut segments: Vec<&str> = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    let mut in_sq = false;
-    let mut in_dq = false;
-    while i < len {
-        match bytes[i] {
-            b'\'' if !in_dq => {
-                in_sq = !in_sq;
-                i += 1;
-            }
-            b'"' if !in_sq => {
-                in_dq = !in_dq;
-                i += 1;
-            }
-            b'\\' if !in_sq => {
-                i += 2;
-            }
-            b'|' if !in_sq && !in_dq => {
-                segments.push(&line[start..i]);
-                start = i + 1;
-                i += 1;
-            }
-            _ => {
-                i += 1;
-            }
-        }
-    }
-    segments.push(&line[start..]);
-    segments
 }
 
 /// Returns true if `line` contains an unquoted `|` character.

@@ -2352,83 +2352,7 @@ fn run_startup_command(command: &str) {
 
 // ─── Logical Operators for Command Chaining ──────────────────────────────────
 
-#[derive(Clone, Copy, PartialEq)]
-enum LogicalOp {
-    None,      // first command
-    And,       // &&
-    Or,        // ||
-    Semicolon, // ;
-}
-
-/// Split a command line on `&&`, `||`, and `;` operators.
-/// Returns None if there is only a single command (no operators found).
-/// Respects quoting: operators inside quotes are not split.
-fn split_logical_operators(line: &str) -> Option<Vec<(LogicalOp, String)>> {
-    let bytes = line.as_bytes();
-    let len = bytes.len();
-    let mut result: Vec<(LogicalOp, String)> = Vec::new();
-    let mut current_op = LogicalOp::None;
-    let mut start = 0;
-    let mut i = 0;
-    let mut found_op = false;
-    let mut in_single_quote = false;
-    let mut in_double_quote = false;
-
-    while i < len {
-        match bytes[i] {
-            b'\'' if !in_double_quote => {
-                in_single_quote = !in_single_quote;
-                i += 1;
-            }
-            b'"' if !in_single_quote => {
-                in_double_quote = !in_double_quote;
-                i += 1;
-            }
-            b'\\' if !in_single_quote => {
-                i += 2;
-            } // skip escaped char
-            b'&' if !in_single_quote && !in_double_quote && i + 1 < len && bytes[i + 1] == b'&' => {
-                let cmd = String::from(line[start..i].trim());
-                result.push((current_op, cmd));
-                current_op = LogicalOp::And;
-                i += 2;
-                start = i;
-                found_op = true;
-            }
-            b'|' if !in_single_quote && !in_double_quote && i + 1 < len && bytes[i + 1] == b'|' => {
-                let cmd = String::from(line[start..i].trim());
-                result.push((current_op, cmd));
-                current_op = LogicalOp::Or;
-                i += 2;
-                start = i;
-                found_op = true;
-            }
-            b';' if !in_single_quote && !in_double_quote => {
-                let cmd = String::from(line[start..i].trim());
-                result.push((current_op, cmd));
-                current_op = LogicalOp::Semicolon;
-                i += 1;
-                start = i;
-                found_op = true;
-            }
-            _ => {
-                i += 1;
-            }
-        }
-    }
-
-    if !found_op {
-        return None;
-    }
-
-    // Add final segment
-    let cmd = String::from(line[start..].trim());
-    if !cmd.is_empty() {
-        result.push((current_op, cmd));
-    }
-
-    Some(result)
-}
+use anyos_std::shell::{split_logical_operators, LogicalOp};
 
 // ─── Background Job ──────────────────────────────────────────────────────────
 
@@ -2613,8 +2537,8 @@ impl Shell {
             buf.capture = Some(String::new());
         }
 
-        if let Some((key, val)) = libshellcommon::parse_assignment(line.trim()) {
-            anyos_std::env::set(key, val);
+        if let Some((key, val)) = anyos_std::shell::assignment(line.trim()) {
+            anyos_std::env::set(&key, &val);
             if let Some(captured) = buf.capture.take() {
                 if let Some(ref mut redir) = redirect {
                     write_redirect(redir, &captured);

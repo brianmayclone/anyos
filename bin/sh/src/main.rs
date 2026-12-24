@@ -139,6 +139,10 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
     if let Some(status) = libshellcommon::test_command::run(line, &state.cwd, &mut |message| eprintln!("{}", message)) {
         return status;
     }
+    if let Some((name, value)) = shell::assignment(line) {
+        anyos_std::env::set(&name, &value);
+        return 0;
+    }
     if let Some(value) = line.strip_prefix("exit ") {
         process::exit(value.trim().parse().unwrap_or(2));
     }

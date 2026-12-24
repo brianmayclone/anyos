@@ -31,73 +31,7 @@ pub const HISTORY_MAX: usize = 500;
 /// Default history file name (relative to $HOME).
 const HISTORY_FILENAME: &str = ".anysh_history";
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum LogicalOp {
-    None,
-    And,
-    Or,
-    Semicolon,
-}
-
-/// Split a command line on unquoted `&&`, `||`, and `;` list operators.
-pub fn split_logical_operators(line: &str) -> Option<Vec<(LogicalOp, String)>> {
-    let bytes = line.as_bytes();
-    let len = bytes.len();
-    let mut result: Vec<(LogicalOp, String)> = Vec::new();
-    let mut current_op = LogicalOp::None;
-    let mut start = 0usize;
-    let mut i = 0usize;
-    let mut found_op = false;
-    let mut in_single_quote = false;
-    let mut in_double_quote = false;
-
-    while i < len {
-        match bytes[i] {
-            b'\'' if !in_double_quote => {
-                in_single_quote = !in_single_quote;
-                i += 1;
-            }
-            b'"' if !in_single_quote => {
-                in_double_quote = !in_double_quote;
-                i += 1;
-            }
-            b'\\' if !in_single_quote => {
-                i += 2;
-            }
-            b'&' if !in_single_quote && !in_double_quote && i + 1 < len && bytes[i + 1] == b'&' => {
-                result.push((current_op, String::from(line[start..i].trim())));
-                current_op = LogicalOp::And;
-                i += 2;
-                start = i;
-                found_op = true;
-            }
-            b'|' if !in_single_quote && !in_double_quote && i + 1 < len && bytes[i + 1] == b'|' => {
-                result.push((current_op, String::from(line[start..i].trim())));
-                current_op = LogicalOp::Or;
-                i += 2;
-                start = i;
-                found_op = true;
-            }
-            b';' if !in_single_quote && !in_double_quote => {
-                result.push((current_op, String::from(line[start..i].trim())));
-                current_op = LogicalOp::Semicolon;
-                i += 1;
-                start = i;
-                found_op = true;
-            }
-            _ => i += 1,
-        }
-    }
-
-    if !found_op {
-        return None;
-    }
-    let tail = line[start..].trim();
-    if !tail.is_empty() {
-        result.push((current_op, String::from(tail)));
-    }
-    Some(result)
-}
+pub use anyos_std::shell::{split_logical_operators, LogicalOp};
 
 // ─── File / Directory Helpers ───────────────────────────────────────────────
 
@@ -1140,39 +1074,21 @@ fn push_control_aware_command(out: &mut Vec<String>, part: &str) {
 }
 
 fn split_script_semicolons(line: &str) -> Vec<String> {
-    let bytes = line.as_bytes();
+    let plain = anyos_std::shell::unquoted(line);
     let mut out = Vec::new();
     let mut start = 0usize;
-    let mut i = 0usize;
-    let mut in_single = false;
-    let mut in_double = false;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\'' if !in_double => {
-                in_single = !in_single;
-                i += 1;
-            }
-            b'"' if !in_single => {
-                in_double = !in_double;
-                i += 1;
-            }
-            b'\\' if !in_single => {
-                i += 2;
-            }
-            b';' if !in_single && !in_double => {
-                let part = line[start..i].trim();
-                if !part.is_empty() {
-                    out.push(String::from(part));
-                }
-                if i + 1 < bytes.len() && bytes[i + 1] == b';' {
-                    out.push(String::from(";;"));
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-                start = i;
-            }
-            _ => i += 1,
+    for (i, _) in line.match_indices(';') {
+        if !plain[i] || i < start {
+            continue;
+        }
+        let part = line[start..i].trim();
+        if !part.is_empty() {
+            out.push(String::from(part));
+        }
+        start = i + 1;
+        if line[start..].starts_with(';') {
+            out.push(String::from(";;"));
+            start += 1;
         }
     }
     let tail = line[start..].trim();
@@ -1237,20 +1153,6 @@ fn get_env_string(name: &str) -> Option<String> {
     core::str::from_utf8(&buf[..len as usize])
         .ok()
         .map(String::from)
-}
-
-/// Return KEY=VALUE assignments that are valid standalone shell statements.
-pub fn parse_assignment(line: &str) -> Option<(&str, &str)> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() || trimmed.contains(' ') || trimmed.contains('\t') {
-        return None;
-    }
-    let eq = trimmed.find('=')?;
-    let key = &trimmed[..eq];
-    if !is_valid_assignment_name(key) {
-        return None;
-    }
-    Some((key, &trimmed[eq + 1..]))
 }
 
 fn read_file_to_vec(path: &str) -> Option<Vec<u8>> {

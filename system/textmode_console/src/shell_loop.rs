@@ -132,8 +132,8 @@ fn execute_command_line(
         return ExecResult::Continue(0);
     }
 
-    if let Some((key, val)) = libshellcommon::parse_assignment(cmd_line) {
-        env::set(key, val);
+    if let Some((key, val)) = shell::assignment(cmd_line) {
+        env::set(&key, &val);
         return ExecResult::Continue(0);
     }
 
