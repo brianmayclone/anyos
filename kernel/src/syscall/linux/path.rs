@@ -1,6 +1,7 @@
 use super::*;
 use crate::fs::vfs::mount_generation;
 use crate::sync::spinlock::Spinlock;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 mod cache;
 type Resolved = cache::Cache<LxeResolveCacheEntry, 32>;
@@ -25,6 +26,21 @@ struct LxeNegativePathEntry {
 
 static LXE_RESOLVE_CACHE: Spinlock<Resolved> = Spinlock::new(Resolved::new());
 static LXE_NEGATIVE_PATH_CACHE: Spinlock<Negative> = Spinlock::new(Negative::new());
+
+/// Counts removals from the caches. A lookup that began before a change may
+/// end after its removal: it notes the count first and stores its result only
+/// while the count is the same.
+static REMOVALS: AtomicU64 = AtomicU64::new(0);
+
+/// Drop the entries that a change affects, once the change is visible.
+/// Misses go first and are counted separately, because a lookup can turn a
+/// miss that is about to go into a new resolved entry.
+fn forget_paths(kept: impl Fn(&str, &str) -> bool) {
+    REMOVALS.fetch_add(1, Ordering::SeqCst);
+    LXE_NEGATIVE_PATH_CACHE.lock().retain(|e| kept(&e.rootfs, &e.path));
+    REMOVALS.fetch_add(1, Ordering::SeqCst);
+    LXE_RESOLVE_CACHE.lock().retain(|e| kept(&e.rootfs, &e.path));
+}
 
 pub(super) fn linux_translate_user_path(path_ptr: u64) -> Result<String, i32> {
     let path = super::handlers::helpers::read_user_str_safe(path_ptr).ok_or(EFAULT)?;
@@ -163,6 +179,7 @@ pub(super) fn linux_resolve_translated_path(
     // A lookup racing a mount may still finish after it. Tag results
     // with the generation observed before resolving, never on insertion.
     let generation = mount_generation();
+    let removals = REMOVALS.load(Ordering::SeqCst);
     if let Some(result) =
         linux_resolve_cache_get(generation, rootfs, &normalized, follow_last, allow_missing_final)
     {
@@ -176,6 +193,7 @@ pub(super) fn linux_resolve_translated_path(
         0,
     );
     linux_resolve_cache_put(
+        removals,
         generation,
         String::from(rootfs),
         normalized.into_owned(),
@@ -197,8 +215,7 @@ pub(crate) fn invalidate_native_paths(paths: &[&str]) {
                 && matches!(path.as_bytes().get(root.len()), None | Some(b'/'))
         })
     };
-    LXE_RESOLVE_CACHE.lock().retain(|e| unaffected(&e.rootfs));
-    LXE_NEGATIVE_PATH_CACHE.lock().retain(|e| unaffected(&e.rootfs));
+    forget_paths(|root, _| unaffected(root));
 }
 
 pub(super) fn linux_resolve_cache_invalidate_path(path: &str) {
@@ -209,23 +226,10 @@ pub(super) fn linux_resolve_cache_invalidate_path(path: &str) {
     case_names::changed(path);
     let normalized = crate::fs::path::normalize(path);
     let shown = case_names::shown_path(normalized.clone());
-    let mut cache = LXE_RESOLVE_CACHE.lock();
-    cache.retain(|entry| {
-        if entry.rootfs != rootfs {
-            return true;
-        }
-        !linux_cache_path_affected(&entry.path, &normalized)
-            && !linux_cache_path_affected(&entry.path, &shown)
-    });
-    drop(cache);
-
-    let mut negative = LXE_NEGATIVE_PATH_CACHE.lock();
-    negative.retain(|entry| {
-        if entry.rootfs != rootfs {
-            return true;
-        }
-        !linux_cache_path_affected(&entry.path, &normalized)
-            && !linux_cache_path_affected(&entry.path, &shown)
+    forget_paths(|root, cached| {
+        root != rootfs
+            || !linux_cache_path_affected(cached, &normalized)
+                && !linux_cache_path_affected(cached, &shown)
     });
 }
 
@@ -259,6 +263,7 @@ fn linux_resolve_cache_get(
 }
 
 fn linux_resolve_cache_put(
+    removals: u64,
     generation: u64,
     rootfs: String,
     path: String,
@@ -268,7 +273,9 @@ fn linux_resolve_cache_put(
 ) {
     let index = Resolved::bucket(&path);
     let item = LxeResolveCacheEntry { generation, rootfs, path, follow_last, allow_missing_final, result };
-    LXE_RESOLVE_CACHE.lock().insert(index, item, |old, new| {
+    let mut cache = LXE_RESOLVE_CACHE.lock();
+    if REMOVALS.load(Ordering::SeqCst) != removals { return; }
+    cache.insert(index, item, |old, new| {
         old.rootfs == new.rootfs && old.path == new.path
             && old.follow_last == new.follow_last
             && old.allow_missing_final == new.allow_missing_final
@@ -282,10 +289,12 @@ fn linux_negative_path_cache_contains(generation: u64, rootfs: &str, path: &str)
         .any(|entry| entry.generation == generation && entry.rootfs == rootfs && entry.path == path)
 }
 
-fn linux_negative_path_cache_put(generation: u64, rootfs: &str, path: &str) {
+fn linux_negative_path_cache_put(removals: u64, generation: u64, rootfs: &str, path: &str) {
     let index = Negative::bucket(path);
     let item = LxeNegativePathEntry { generation, rootfs: String::from(rootfs), path: String::from(path) };
-    LXE_NEGATIVE_PATH_CACHE.lock().insert(index, item, |old, new| {
+    let mut cache = LXE_NEGATIVE_PATH_CACHE.lock();
+    if REMOVALS.load(Ordering::SeqCst) != removals { return; }
+    cache.insert(index, item, |old, new| {
         old.rootfs == new.rootfs && old.path == new.path
     });
 }
@@ -311,6 +320,7 @@ fn linux_resolve_translated_path_inner(
     candidate.push_str(rootfs);
     let cacheable = mounts::current().is_none() && !rootfs.is_empty();
     let generation = mount_generation();
+    let removals = REMOVALS.load(Ordering::SeqCst);
     if components.is_empty() {
         if candidate.is_empty() {
             candidate.push('/');
@@ -364,11 +374,11 @@ fn linux_resolve_translated_path_inner(
                 return if is_last { Ok(candidate) } else { Err(ENOTDIR) };
             }
             Err(crate::fs::vfs::FsError::NotFound) if is_last && allow_missing_final => {
-                if cacheable { linux_negative_path_cache_put(generation, rootfs, &candidate); }
+                if cacheable { linux_negative_path_cache_put(removals, generation, rootfs, &candidate); }
                 return Ok(candidate);
             }
             Err(crate::fs::vfs::FsError::NotFound) => {
-                if cacheable { linux_negative_path_cache_put(generation, rootfs, &candidate); }
+                if cacheable { linux_negative_path_cache_put(removals, generation, rootfs, &candidate); }
                 return Err(ENOENT);
             }
             Err(e) => return Err(fs_errno(e)),
