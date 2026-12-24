@@ -1,6 +1,9 @@
 // A TextureView shows what a decoder, a camera or a game draws into a texture.
 // Android draws it with the graphics driver. Windows are drawn in software here,
 // so this takes the finished buffer of the texture and gives its pixels to Java.
+#include "textures.h"
+#include "images.h"
+
 #include <android/bitmap.h>
 #include <android/hardware_buffer.h>
 #include <android/rect.h>
@@ -13,8 +16,6 @@
 #include <poll.h>
 #include <vector>
 
-// display.cpp
-bool axe_pixels(AHardwareBuffer *b, ARect crop, int dataspace, bool opaque, std::vector<uint32_t> &out, int &width, int &height);
 
 namespace {
 struct Texture;  // ASurfaceTexture

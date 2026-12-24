@@ -1,5 +1,9 @@
 // Pictures of the camera. The desktop sends them after the user has agreed.
 // Here they get the size and format an app has asked for.
+#include "camera.h"
+#include "protocol.h"
+#include "stream.h"
+
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 #include <algorithm>
@@ -11,8 +15,6 @@
 #include <jni.h>
 #include <mutex>
 #include <vector>
-
-void axe_send(uint32_t type, const char *text);  // display.cpp
 
 namespace {
 constexpr int MAX_EDGE = 8192;
@@ -99,7 +101,7 @@ void want(JNIEnv *, jclass, jboolean on) {
     state = on ? WAITING : NONE;
     latest.data.clear();
   }
-  axe_send(20, on ? "1" : "0");
+  axe_send(AXE_CAMERA, on ? "1" : "0");
 }
 
 /// Wait for a picture after the given one. 0: none yet, below 0: no more.

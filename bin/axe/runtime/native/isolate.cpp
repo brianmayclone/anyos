@@ -1,6 +1,8 @@
 // A process that an app wants isolated: it sees neither the data of the app nor
 // its other processes, has no network and cannot reach into another process. What
 // it may ask the app for is decided in Processes.java.
+#include "isolate.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/audit.h>

@@ -1,5 +1,7 @@
 // Windows draw in software. Images that only a graphics processor could draw
 // become ordinary ones, or an app would end when it shows one of them.
+#include "images.h"
+
 #include <dlfcn.h>
 #include <jni.h>
 #include <string.h>

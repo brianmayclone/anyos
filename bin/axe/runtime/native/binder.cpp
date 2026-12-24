@@ -6,6 +6,7 @@
 // An object belongs to the process that made it and is named by process and
 // address everywhere. Its owner counts how often others were given it, they
 // say how many of these they no longer need.
+#include "binder.h"
 #include "library.h"
 
 #include <dlfcn.h>
@@ -38,7 +39,6 @@
 #define EXPORT extern "C" __attribute__((visibility("default")))
 #define WARN(...) __android_log_print(ANDROID_LOG_WARN, "AXE", "binder: " __VA_ARGS__)
 
-extern char **environ;
 
 namespace {
 using u32 = uint32_t;
@@ -107,9 +107,6 @@ std::map<u32, Link *> links;
 u32 self = FIRST, next_process = FIRST + 1;
 u64 next_call = 1, root_object, root_cookie;
 int ready, requested, started, most = 15;
-std::vector<std::string> command;
-pid_t main_process;
-int output[3] = {-1, -1, -1};  // The app may put its own in the place of 1 and 2.
 
 Thread &thread() {
   // Not destroyed, as other destructors of the thread may still use Binder.
@@ -750,22 +747,6 @@ void attach(u32 process, int fd, pid_t pid, bool isolated = false) {
   std::thread(serve, process, l).detach();
 }
 
-// The command line as it was, before the app gives itself a name.
-__attribute__((constructor)) void remember() {
-  main_process = getpid();
-  for (int f : {1, 2}) output[f] = fcntl(f, F_DUPFD_CLOEXEC, 210);
-  setenv("ANDROID_DNS_MODE", "local", 1);
-  FILE *f = fopen("/proc/self/cmdline", "re");
-  if (!f) return;
-  std::string all;
-  char part[4096];
-  for (size_t n; (n = fread(part, 1, sizeof part, f)) > 0;) all.append(part, n);
-  fclose(f);
-  for (size_t at = 0; at < all.size();) {
-    command.emplace_back(all.c_str() + at);
-    at += command.back().size() + 1;
-  }
-}
 }  // namespace
 
 #define __openat(d, p, f, m) syscall(__NR_openat, d, p, f, m)
@@ -819,121 +800,6 @@ int axe_binder_parent() {
   attach(FIRST, f, 0);
   return 1;
 }
-namespace {
-// The command line for a window of this size.
-std::vector<std::string> sized(int width, int height) {
-  const std::string size[] = {"width=" + std::to_string(width), "height=" + std::to_string(height)};
-  std::vector<std::string> out = command;
-  for (auto &a : out) for (auto &s : size) if (!a.compare(0, s.find('=') + 1, s, 0, s.find('=') + 1)) a = s;
-  return out;
-}
-}  // namespace
-// Start this program again as another process of the app. Returns its number.
-const char *axe_isolate(int keep);
-// It reaches the desktop over the stream `screen`, or not at all with -1.
-int axe_binder_spawn(const char *name, bool isolated, int screen, int width, int height) {
-  enum { THERE = 200, SCREEN = 201 };
-  int pair[2];
-  if (self != FIRST || command.empty() || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return -1;
-  int size = 1 << 20;
-  for (int f : pair) setsockopt(f, SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
-  u32 number;
-  { Lock g(lock); number = next_process++; }
-  std::vector<std::string> values = {std::string("AXE_PROCESS=") + name, "AXE_BINDER_FD=" + std::to_string(THERE),
-                                     "AXE_BINDER_SELF=" + std::to_string(number)};
-  std::vector<char *> env, args;
-  std::vector<std::string> wired;
-  for (char **e = environ; *e; e++)
-    if (strncmp(*e, "AXE_IN_FD=", 10) && strncmp(*e, "AXE_OUT_FD=", 11)) env.push_back(*e);
-  for (auto &v : values) env.push_back(v.data());
-  if (screen >= 0) for (const char *n : {"AXE_IN_FD=", "AXE_OUT_FD="}) wired.push_back(n + std::to_string(SCREEN));
-  for (auto &v : wired) env.push_back(v.data());
-  std::vector<std::string> now = sized(width, height);
-  for (auto &a : now) args.push_back(a.data());
-  env.push_back(nullptr);
-  args.push_back(nullptr);
-  // Not posix_spawn: it asks for the action of SIGKILL, which LXE refuses.
-  const pid_t pid = fork();
-  if (!pid) {
-    sigset_t none;
-    sigemptyset(&none);
-    sigprocmask(SIG_SETMASK, &none, nullptr);
-    for (int f : {1, 2}) if (output[f] >= 0) dup2(output[f], f);
-    if (dup2(pair[1], THERE) != THERE || (screen >= 0 && dup2(screen, SCREEN) != SCREEN)) syscall(__NR_exit_group, 127);
-    if (const char *problem = isolated ? axe_isolate(THERE) : nullptr) {
-      // Rather no process than one with the rights of the app.
-      dprintf(2, "AXE_ISOLATION_FAILED %s: %s\n", problem, strerror(errno));
-      if (!getenv("AXE_WEAK_ISOLATION")) syscall(__NR_exit_group, 126);
-    }
-    execve(args[0], args.data(), env.data());
-    syscall(__NR_exit_group, 127);
-  }
-  const int e = pid < 0 ? errno : 0;
-  close(pair[1]);
-  if (e) { WARN("%s does not start: %s", name, strerror(e)); close(pair[0]); return -1; }
-  attach(number, pair[0], pid, isolated);
-  return number;
-}
-
-// An app restarts itself by asking for its first activity and ending. It
-// becomes a new program then and keeps its window.
-bool axe_hold_output();
-bool axe_ask_restart();
-namespace {
-std::atomic<bool> again;
-std::atomic<int> again_width, again_height;
-char **successor;
-
-void restart() {
-  if (self != FIRST || !again.exchange(false) || command.empty() || !axe_hold_output()) return;
-  __android_log_print(ANDROID_LOG_INFO, "AXE", "AXE_RESTART");
-  const char *in = getenv("AXE_IN_FD"), *out = getenv("AXE_OUT_FD");
-  const int keep[] = {in ? atoi(in) : -1, out ? atoi(out) : -1};
-  for (int f = 3, n = sysconf(_SC_OPEN_MAX); f < n; f++) if (f != keep[0] && f != keep[1]) fcntl(f, F_SETFD, FD_CLOEXEC);
-  std::vector<std::string> now = sized(again_width, again_height);
-  std::vector<char *> args;
-  for (auto &a : now) args.push_back(a.data());
-  args.push_back(nullptr);
-  sigset_t none;
-  sigemptyset(&none);
-  sigprocmask(SIG_SETMASK, &none, nullptr);
-  unsetenv("AXE_OPEN");  // the document was for the first start
-  for (int f : {1, 2}) if (output[f] >= 0) dup2(output[f], f);
-  if (gettid() != getpid()) {
-    // The new program must be the process that the launcher waits for. In LXE
-    // it is that only if the first thread starts it.
-    successor = args.data();
-    struct sigaction run = {};
-    run.sa_flags = SA_NODEFER;  // The new program starts with the mask of this thread.
-    run.sa_handler = [](int) { execve(successor[0], successor, environ); };
-    sigaction(SIGURG, &run, nullptr);
-    syscall(__NR_tgkill, getpid(), getpid(), SIGURG);
-    sleep(3);
-  }
-  execve(args[0], args.data(), environ);
-  WARN("no restart: %s", strerror(errno));
-}
-template <class F> F next(const char *name) { return (F)dlsym(RTLD_NEXT, name); }
-}  // namespace
-void axe_restart(bool wanted, int width, int height) {
-  again_width = width;
-  again_height = height;
-  again = wanted;
-}
-EXPORT void exit(int status) {
-  if (getpid() == main_process) restart();
-  next<void (*)(int)>("exit")(status);
-  __builtin_unreachable();
-}
-EXPORT void _exit(int status) {
-  // After fork this is another program in the making.
-  if (getpid() == main_process) restart();
-  syscall(__NR_exit_group, status);
-  __builtin_unreachable();
-}
-EXPORT int kill(pid_t pid, int signal) {
-  if (pid == getpid() && pid == main_process && (signal == SIGKILL || signal == SIGTERM || signal == SIGQUIT)) restart();
-  // An activity of another process ends the app to start it again.
-  if (self != FIRST && pid == getppid() && signal == SIGKILL && axe_ask_restart()) return 0;
-  return syscall(__NR_kill, pid, signal);
-}
+bool axe_binder_first() { return self == FIRST; }
+unsigned axe_binder_number() { Lock g(lock); return next_process++; }
+void axe_binder_attach(unsigned process, int fd, pid_t pid, bool isolated) { attach(process, fd, pid, isolated); }

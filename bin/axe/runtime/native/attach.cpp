@@ -5,6 +5,8 @@
 // libandroid_runtime takes for granted that the thread is known to the Java
 // machine, and would follow a null pointer.
 
+#include "attach.h"
+
 #include <jni.h>
 #include <link.h>
 #include <string.h>
