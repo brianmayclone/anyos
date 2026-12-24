@@ -3004,6 +3004,7 @@ pub extern "C" fn anyui_texteditor_set_show_line_numbers(id: ControlId, show: u3
             let new_val = show != 0;
             if te.show_line_numbers != new_val {
                 te.show_line_numbers = new_val;
+                te.update_gutter_width();
                 te.base.mark_dirty();
             }
         }

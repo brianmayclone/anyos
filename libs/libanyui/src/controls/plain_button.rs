@@ -101,7 +101,7 @@ impl Control for PlainButton {
         }
 
         // ── Focus ring ──
-        if b.focused && !disabled {
+        if b.focused && !disabled && crate::control::focus_by_keys() {
             crate::draw::draw_rounded_border(surface, x, y, w, h, corner, 0xFF2D8CFF);
         }
 
@@ -123,7 +123,12 @@ impl Control for PlainButton {
                 0
             };
             let content_w = self.icon_w as i32 + gap + tw as i32;
-            let ix = x + (w as i32 - content_w).max(0) / 2;
+            // State 1: a column of buttons with their symbols below each other
+            let ix = if has_text && b.state == 1 {
+                x + crate::theme::scale_i32(8)
+            } else {
+                x + (w as i32 - content_w).max(0) / 2
+            };
             let iy = y + (h as i32 - self.icon_h as i32) / 2;
             super::icon_button::blit_alpha_opacity(
                 surface,

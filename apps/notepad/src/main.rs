@@ -19,9 +19,10 @@ anyos_std::entry!(main);
 
 struct AppState {
     editor: anyui::TextEditor,
-    status_file: anyui::Label,
     status_cursor: anyui::Label,
-    status_encoding: anyui::Label,
+    find_bar: anyui::FindBar,
+    line_numbers: bool,
+    menu: Option<anyui::MenuBar>,
     file_path: String,
     modified: bool,
     win: anyui::Window,
@@ -59,114 +60,88 @@ fn main() {
 
     let title = make_title(&initial_path, false);
 
-    // ── Create window ──
-    let win = anyui::Window::new(&title, -1, -1, 700, 500);
-
-    // ── Toolbar (DOCK_TOP) ──
+    let win = anyui::Window::new(&title, -1, -1, 760, 540);
     let tc = anyui::theme::colors();
+
+    // ── Toolbar, with the measures of the Finder ──
     let toolbar = anyui::Toolbar::new();
     toolbar.set_dock(anyui::DOCK_TOP);
-    toolbar.set_size(700, 42);
-    toolbar.set_color(tc.sidebar_bg);
-    toolbar.set_padding(4, 4, 4, 4);
-
-    let btn_new = toolbar.add_icon_button("");
-    btn_new.set_size(34, 34);
-    btn_new.set_system_icon("file-plus", IconType::Outline, tc.text, 24);
-    btn_new.set_tooltip(i18n::t("New"));
-
-    let btn_open = toolbar.add_icon_button("");
-    btn_open.set_size(34, 34);
-    btn_open.set_system_icon("folder-open", IconType::Outline, tc.text, 24);
-    btn_open.set_tooltip(i18n::t("Open"));
-
-    let btn_save = toolbar.add_icon_button("");
-    btn_save.set_size(34, 34);
-    btn_save.set_system_icon("device-floppy", IconType::Outline, tc.text, 24);
-    btn_save.set_tooltip(i18n::t("Save"));
-
-    let btn_save_as = toolbar.add_icon_button("");
-    btn_save_as.set_size(34, 34);
-    btn_save_as.set_system_icon("file-export", IconType::Outline, tc.text, 24);
-    btn_save_as.set_tooltip(i18n::t("Save As"));
-
-    let btn_print = toolbar.add_icon_button("");
-    btn_print.set_size(34, 34);
-    btn_print.set_system_icon("printer", IconType::Outline, tc.text, 24);
-    btn_print.set_tooltip(i18n::t("Print (Ctrl+P)"));
-
-    // Separator
-    toolbar.add_separator();
-
-    let btn_cut = toolbar.add_icon_button("");
-    btn_cut.set_size(34, 34);
-    btn_cut.set_system_icon("cut", IconType::Outline, tc.text, 24);
-    btn_cut.set_tooltip(i18n::t("Cut (Ctrl+X)"));
-
-    let btn_copy = toolbar.add_icon_button("");
-    btn_copy.set_size(34, 34);
-    btn_copy.set_system_icon("copy", IconType::Outline, tc.text, 24);
-    btn_copy.set_tooltip(i18n::t("Copy (Ctrl+C)"));
-
-    let btn_paste = toolbar.add_icon_button("");
-    btn_paste.set_size(34, 34);
-    btn_paste.set_system_icon("clipboard", IconType::Outline, tc.text, 24);
-    btn_paste.set_tooltip(i18n::t("Paste (Ctrl+V)"));
-
+    toolbar.set_size(760, 46);
+    toolbar.set_color(tc.toolbar_bg);
+    toolbar.set_padding(9, 8, 9, 8);
     win.add(&toolbar);
+    let tool = |glyph: &str, tip: &str, action: fn()| {
+        let button = toolbar.add_icon_button("");
+        button.set_size(32, 30);
+        button.set_system_icon(glyph, IconType::Outline, tc.text, 19);
+        button.set_tooltip(i18n::t(tip));
+        button.on_click(move |_| action());
+    };
+    tool("file-plus", "New (Ctrl+N)", new_file);
+    tool("folder-open", "Open (Ctrl+O)", open_file);
+    tool("device-floppy", "Save (Ctrl+S)", save_current);
+    tool("printer", "Print (Ctrl+P)", print);
+    toolbar.add_separator();
+    tool("scissors", "Cut (Ctrl+X)", cut);
+    tool("copy", "Copy (Ctrl+C)", copy);
+    tool("clipboard", "Paste (Ctrl+V)", paste);
+    toolbar.add_separator();
+    tool("search", "Find (Ctrl+F)", || app().find_bar.open(false));
 
-    // ── Status bar (DOCK_BOTTOM) ──
-    let status_panel = anyui::View::new();
-    status_panel.set_color(anyui::theme::colors().sidebar_bg);
-    status_panel.set_size(700, 22);
-    status_panel.set_dock(anyui::DOCK_BOTTOM);
+    // ── Status bar ──
+    let status_bar = anyui::View::new();
+    status_bar.set_dock(anyui::DOCK_BOTTOM);
+    status_bar.set_size(760, 28);
+    status_bar.set_color(tc.card_bg);
+    win.add(&status_bar);
+    let status = |dock, width, align| {
+        let label = anyui::Label::new("");
+        label.set_dock(dock);
+        label.set_size(width, 28);
+        label.set_padding(0, 6, 0, 0);
+        label.set_margin(16, 0, 16, 0);
+        label.set_font_size(12);
+        label.set_text_color(tc.text_secondary);
+        label.set_text_align(align);
+        status_bar.add(&label);
+        label
+    };
+    status(anyui::DOCK_RIGHT, 60, anyui::TEXT_ALIGN_RIGHT).set_text("UTF-8");
+    let status_cursor = status(anyui::DOCK_FILL, 300, anyui::TEXT_ALIGN_LEFT);
 
-    let status_file = anyui::Label::new(&display_filename(&initial_path));
-    status_file.set_dock(anyui::DOCK_FILL);
-    status_file.set_padding(12, 3, 8, 0);
-    status_file.set_font_size(11);
-    status_file.set_text_color(anyui::theme::colors().text_secondary);
-
-    let status_cursor = anyui::Label::new(&format!("{} 1, {} 1", i18n::t("Ln"), i18n::t("Col")));
-    status_cursor.set_dock(anyui::DOCK_RIGHT);
-    status_cursor.set_size(150, 22);
-    status_cursor.set_padding(0, 3, 0, 0);
-    status_cursor.set_font_size(11);
-    status_cursor.set_text_color(anyui::theme::colors().text_secondary);
-
-    let status_encoding = anyui::Label::new("UTF-8");
-    status_encoding.set_dock(anyui::DOCK_RIGHT);
-    status_encoding.set_size(60, 22);
-    status_encoding.set_padding(0, 3, 0, 0);
-    status_encoding.set_font_size(11);
-    status_encoding.set_text_color(anyui::theme::colors().text_secondary);
-    status_panel.add(&status_encoding);
-    status_panel.add(&status_cursor);
-    status_panel.add(&status_file);
-
-    win.add(&status_panel);
-
-    // ── TextEditor (DOCK_FILL) ──
+    // ── Text ──
+    let find_bar = anyui::FindBar::new();
+    win.add(&find_bar);
+    // The space around the text belongs to the page.
+    let page = anyui::View::new();
+    page.set_dock(anyui::DOCK_FILL);
+    page.set_color(tc.editor_bg);
+    win.add(&page);
     let editor = anyui::TextEditor::new(700, 400);
     editor.set_dock(anyui::DOCK_FILL);
+    editor.set_margin(16, 12, 4, 0);
     // The editor places its caret by columns, which needs a fixed-width font.
-    editor.set_editor_font(4, 13);
+    editor.set_editor_font(4, 14);
+    editor.set_line_height(22);
     editor.set_tab_width(4);
-    editor.set_show_line_numbers(true);
-
+    editor.set_show_line_numbers(false);
+    // A page of text has no marked line: a colour without opacity, as 0 is
+    // the usual one.
+    editor.set_palette([0, 0, 0, 1, 0]);
     if let Some(ref data) = initial_content {
         editor.set_text_bytes(data);
     }
-
-    win.add(&editor);
+    page.add(&editor);
+    find_bar.attach(Some(&editor));
 
     // ── Initialize global state ──
     unsafe {
         APP = Some(AppState {
             editor,
-            status_file,
             status_cursor,
-            status_encoding,
+            find_bar,
+            line_numbers: false,
+            menu: None,
             file_path: initial_path,
             modified: false,
             win,
@@ -177,53 +152,14 @@ fn main() {
     //  Event wiring
     // ════════════════════════════════════════════════════════════════
 
-    // ── New ──
-    btn_new.on_click(|_| new_file());
-
-    // ── Open ──
-    btn_open.on_click(|_| open_file());
-
-    // ── Save ──
-    btn_save.on_click(|_| {
-        save_current();
-    });
-
-    // ── Save As ──
-    btn_save_as.on_click(|_| {
-        save_as();
-    });
-
-    btn_print.on_click(|_| print());
-
-    // ── Clipboard toolbar buttons ──
-    btn_copy.on_click(|_| {
-        app().editor.copy();
-    });
-
-    btn_cut.on_click(|_| {
-        if app().editor.cut() {
-            let s = app();
-            if !s.modified {
-                s.modified = true;
-                update_title(s);
-            }
-        }
-    });
-
-    btn_paste.on_click(|_| {
-        if app().editor.paste() > 0 {
-            let s = app();
-            if !s.modified {
-                s.modified = true;
-                update_title(s);
-            }
-        }
-    });
-
     // ── Keyboard shortcuts ──
     // Note: Ctrl+C/V/X/A are handled internally by the TextEditor widget.
     // The window on_key_down only receives keys NOT consumed by the focused control.
+    app().find_bar.on_replaced(edited);
     app().win.on_key_down(|ke| {
+        if app().find_bar.handle_key(&ke) {
+            return;
+        }
         if ke.ctrl() {
             match ke.char_code {
                 0x73 => save_current(), // Ctrl+S
@@ -238,22 +174,28 @@ fn main() {
     // ── Menu bar ──
     let mut mb = anyui::MenuBarBuilder::new()
         .menu(i18n::t("File"))
-        .item(1, i18n::t("New"), 0)
-        .item(2, i18n::t("Open..."), 0)
+        .item_with_keys(1, i18n::t("New"), &keys("Ctrl+N"), 0)
+        .item_with_keys(2, i18n::t("Open..."), &keys("Ctrl+O"), 0)
         .separator()
-        .item(3, i18n::t("Save"), 0)
+        .item_with_keys(3, i18n::t("Save"), &keys("Ctrl+S"), 0)
         .item(4, i18n::t("Save As..."), 0)
         .separator()
-        .item(6, i18n::t("Print…"), 0)
+        .item_with_keys(6, i18n::t("Print…"), &keys("Ctrl+P"), 0)
         .separator()
         .item(5, i18n::t("Quit"), 0)
         .end_menu()
         .menu(i18n::t("Edit"))
-        .item(10, i18n::t("Cut"), 0)
-        .item(11, i18n::t("Copy"), 0)
-        .item(12, i18n::t("Paste"), 0)
+        .item_with_keys(10, i18n::t("Cut"), &keys("Ctrl+X"), 0)
+        .item_with_keys(11, i18n::t("Copy"), &keys("Ctrl+C"), 0)
+        .item_with_keys(12, i18n::t("Paste"), &keys("Ctrl+V"), 0)
         .separator()
-        .item(13, i18n::t("Select All"), 0)
+        .item_with_keys(13, i18n::t("Select All"), &keys("Ctrl+A"), 0)
+        .separator()
+        .item_with_keys(14, i18n::t("Find"), &keys("Ctrl+F"), 0)
+        .item_with_keys(15, i18n::t("Replace"), &keys("Ctrl+H"), 0)
+        .end_menu()
+        .menu(i18n::t("View"))
+        .item(20, i18n::t("Line Numbers"), 0)
         .end_menu();
     let menu_data = mb.build();
     let menu = anyui::MenuBar::set(win.id(), menu_data);
@@ -265,31 +207,32 @@ fn main() {
             4 => save_as(),
             6 => print(),
             5 => unless_unsaved(|| anyui::quit()),
-            10 => {
-                app().editor.cut();
-            }
-            11 => {
-                app().editor.copy();
-            }
-            12 => {
-                app().editor.paste();
-            }
-            13 => {
-                app().editor.select_all();
+            10 => cut(),
+            11 => copy(),
+            12 => paste(),
+            13 => app().editor.select_all(),
+            14 => app().find_bar.open(false),
+            15 => app().find_bar.open(true),
+            20 => {
+                let s = app();
+                s.line_numbers = !s.line_numbers;
+                s.editor.set_show_line_numbers(s.line_numbers);
+                if let Some(menu) = &s.menu {
+                    menu.update_item(20, if s.line_numbers { anyui::MENU_FLAG_CHECKED } else { 0 });
+                }
             }
             _ => {}
         }
     });
 
+    app().menu = Some(menu);
+
     win.on_close_request(|_| unless_unsaved(|| anyui::quit()));
 
     // ── Text change tracking ──
     app().editor.on_text_changed(|_| {
-        let s = app();
-        if !s.modified {
-            s.modified = true;
-            update_title(s);
-        }
+        edited();
+        app().find_bar.refresh();
     });
 
     // ── Cursor position timer (500ms) ──
@@ -318,6 +261,35 @@ fn main() {
 //  Helper functions
 // ════════════════════════════════════════════════════════════════
 
+fn edited() {
+    let s = app();
+    if !s.modified {
+        s.modified = true;
+        update_title(s);
+    }
+}
+
+fn copy() {
+    app().editor.copy();
+}
+
+fn cut() {
+    if app().editor.cut() {
+        edited();
+    }
+}
+
+fn paste() {
+    if app().editor.paste() > 0 {
+        edited();
+    }
+}
+
+/// The names of the keys in the language of the user.
+fn keys(combination: &str) -> String {
+    combination.split('+').map(i18n::t).collect::<alloc::vec::Vec<_>>().join("+")
+}
+
 /// Goes on at once, or after the user agrees to lose the changes.
 fn unless_unsaved(then: impl FnOnce() + 'static) {
     if !app().modified {
@@ -337,7 +309,6 @@ fn show(path: String, data: &[u8]) {
     s.file_path = path;
     s.modified = false;
     update_title(s);
-    s.status_file.set_text(&display_filename(&s.file_path));
 }
 
 fn new_file() {
@@ -387,7 +358,6 @@ fn save_to(path: String) {
     s.file_path = path;
     s.modified = false;
     update_title(s);
-    s.status_file.set_text(&display_filename(&s.file_path));
 }
 
 /// Prints the text as it is in the window, saved or not.
@@ -406,20 +376,14 @@ fn update_title(s: &AppState) {
     s.win.set_title(&title);
 }
 
+/// The menu names the program, the title only the document.
 fn make_title(path: &str, modified: bool) -> String {
-    let name = if path.is_empty() {
-        i18n::t("Untitled")
-    } else {
-        basename(path)
-    };
-    let mut t = String::new();
+    let name = display_filename(path);
     if modified {
-        t.push_str("* ");
+        i18n::tf("{} — Edited", &[&name])
+    } else {
+        name
     }
-    t.push_str(name);
-    t.push_str(" - ");
-    t.push_str(i18n::t("Notepad"));
-    t
 }
 
 fn display_filename(path: &str) -> String {

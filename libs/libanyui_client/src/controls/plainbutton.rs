@@ -41,6 +41,11 @@ impl PlainButton {
         self.ctrl.set_state(icon_id);
     }
 
+    /// Puts symbol and text to the left edge, for buttons that stand below each other.
+    pub fn set_left_aligned(&self, left: bool) {
+        self.set_state(left as u32);
+    }
+
     pub fn on_click(&self, mut f: impl FnMut(&ClickEvent) + 'static) {
         let (thunk, ud) = events::register(move |id, _| f(&ClickEvent { id }));
         (lib().on_click_fn)(self.ctrl.id, thunk, ud);

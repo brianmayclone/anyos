@@ -216,7 +216,7 @@ impl Control for IconButton {
                     crate::theme::with_alpha(tc.text, alpha),
                 );
             }
-            if focused && !disabled {
+            if focused && !disabled && crate::control::focus_by_keys() {
                 crate::draw::draw_rounded_border(surface, x, y, w, h, corner, tc.accent);
             }
         } else {

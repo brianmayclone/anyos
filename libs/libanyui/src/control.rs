@@ -73,6 +73,18 @@ pub const EVENT_RESTORED: u32 = 32;
 /// One-based event IDs map to zero-based slots.
 const NUM_CALLBACK_SLOTS: usize = EVENT_RESTORED as usize;
 
+/// Whether the keys chose the focused control. Small buttons only show the
+/// focus then: after a click it is clear where one is.
+static FOCUS_BY_KEYS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
+
+pub fn set_focus_by_keys(keys: bool) {
+    FOCUS_BY_KEYS.store(keys, core::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn focus_by_keys() -> bool {
+    FOCUS_BY_KEYS.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 // ── Key codes (must match compositor's encode_scancode output) ───────
 
 pub const KEY_ENTER: u32 = 0x100;

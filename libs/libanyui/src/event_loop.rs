@@ -782,6 +782,7 @@ pub fn run_once() -> u32 {
                             }
                             if let Some(idx) = control::find_idx(&st.controls, new_focus) {
                                 if st.controls[idx].accepts_focus() {
+                                    control::set_focus_by_keys(false);
                                     st.controls[idx].handle_focus();
                                     st.focused = Some(new_focus);
                                     fire_event_callback(
@@ -2932,6 +2933,7 @@ fn cycle_focus(
 
     // Focus new
     if let Some(idx) = control::find_idx(&st.controls, next_id) {
+        control::set_focus_by_keys(true);
         st.controls[idx].handle_focus();
         st.controls[idx].base_mut().mark_dirty();
         st.focused = Some(next_id);

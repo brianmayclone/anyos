@@ -195,6 +195,8 @@ pub const MARK_CONDITION: u32 = 4;
 pub const MARK_HERE: u32 = 8;
 /// The line that called the one above it on the stack.
 pub const MARK_CALLER: u32 = 16;
+/// Between the line right of the numbers and the text.
+const TEXT_GAP: u32 = 8;
 const MARK_COLUMN: u32 = 18;
 
 /// A diagnostic range rendered as a colored underline and gutter marker.
@@ -823,7 +825,7 @@ impl TextEditor {
         self.base.mark_dirty();
     }
 
-    fn update_gutter_width(&mut self) {
+    pub(crate) fn update_gutter_width(&mut self) {
         if !self.show_line_numbers {
             self.gutter_width = 0;
             return;
@@ -840,7 +842,7 @@ impl TextEditor {
             5
         };
         // Marks, the arrow that folds, the number and some space.
-        self.gutter_width = self.mark_column() + 15 + digits * self.char_width + 8;
+        self.gutter_width = self.mark_column() + 15 + digits * self.char_width + 8 + TEXT_GAP;
     }
 
     fn ensure_cursor_visible(&mut self) {
@@ -1329,7 +1331,7 @@ impl Control for TextEditor {
             }
 
             // Current line highlight (cursor line, only when focused)
-            if row == self.cursor_row && self.focused {
+            if row == self.cursor_row && self.focused && tc.editor_line_hl >> 24 != 0 {
                 crate::draw::fill_rect(
                     &clipped,
                     x + 1 + s_gutter_w as i32,
@@ -1394,7 +1396,7 @@ impl Control for TextEditor {
                 let num_len = format_line_number(row + 1, &mut num_buf);
                 let num_text = &num_buf[..num_len];
                 let (nw, _) = crate::draw::measure_text_ex(num_text, self.font_id, s_font_size);
-                let gutter_pad = crate::theme::scale_i32(8);
+                let gutter_pad = crate::theme::scale_i32(8 + TEXT_GAP as i32);
                 let gutter_text_x = x + 1 + s_gutter_w as i32 - nw as i32 - gutter_pad;
                 let line_num_color = if row == self.cursor_row {
                     tc.text_secondary
@@ -1533,7 +1535,7 @@ impl Control for TextEditor {
         if self.show_line_numbers && self.gutter_width > 0 {
             crate::draw::fill_rect(
                 &clipped,
-                x + s_gutter_w as i32,
+                x + s_gutter_w as i32 - crate::theme::scale_i32(TEXT_GAP as i32),
                 y + 1,
                 1,
                 h.saturating_sub(2),
@@ -1541,9 +1543,11 @@ impl Control for TextEditor {
             );
         }
 
-        // The caret and the marked line show the focus. A coloured frame
-        // around a whole document would only distract.
-        crate::draw::draw_border(surface, x, y, w, h, tc.card_border);
+        // The caret and the marked line show the focus. A document that fills
+        // its place meets its neighbours without a frame.
+        if b.dock != crate::control::DockStyle::Fill {
+            crate::draw::draw_border(surface, x, y, w, h, tc.card_border);
+        }
 
         // Vertical scrollbar
         let s_content_h = crate::theme::scale_i32(self.content_height());
