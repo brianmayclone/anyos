@@ -23,7 +23,7 @@ mod identity;
 mod types;
 #[path = "../system/compositor/dock/src/starting.rs"]
 mod starting;
-#[path = "../system/compositor/dock/src/pe.rs"]
+#[path = "../libs/libpeinfo/src/lib.rs"]
 mod pe;
 #[path = "../system/compositor/shared/src/program_start.rs"]
 mod program_start;

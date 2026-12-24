@@ -8,9 +8,15 @@ mod iwl;
 
 #[test]
 fn installed_intel_tlv_files() {
+    let mut tested = 0;
     for (name, api) in iwl::FILES {
-        let path = format!("sysroot/System/Drivers/wifi/{name}");
-        let mut bytes = std::fs::read(path).unwrap();
+        // The build downloads some files. A plain checkout has only the others.
+        let file = format!("sysroot/System/Drivers/wifi/{name}");
+        let Ok(mut bytes) = std::fs::read(&file).or_else(|_| std::fs::read(format!("build/{file}"))) else {
+            println!("not staged: {name}");
+            continue;
+        };
+        tested += 1;
         let image = iwl::inspect(&bytes, api).unwrap();
         assert!(image.cpu_sections.iter().all(|n| *n > 0));
         assert!(iwl::inspect(&bytes, api + 1).is_err());
@@ -23,6 +29,7 @@ fn installed_intel_tlv_files() {
         bytes[7] = 0;
         assert_eq!(iwl::inspect(&bytes, api), Err("wrong TLV magic"));
     }
+    assert!(tested >= 4);
 }
 
 #[path = "../../kernel/src/drivers/input/pointer.rs"]

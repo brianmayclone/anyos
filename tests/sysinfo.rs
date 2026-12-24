@@ -70,7 +70,7 @@ mod raw {
         assert_eq!(n, SYS_SYSINFO);
         match cmd {
             0 => 0,
-            1 => 79,                // The total exceeds the 64 records that fit in sysinfo.
+            1 => 200,               // More than fit in the first buffer of sys::threads.
             2 => super::CPUS.get(), // No write to the buffer.
             4 => {
                 assert_eq!(size, 96);
@@ -130,18 +130,18 @@ fn uname_and_std_use_the_return_value() {
 fn neofetch_uses_the_return_value() {
     for cpus in [1, 4, 16, 33, 64] {
         CPUS.set(cpus);
-        assert!(neofetch::run().contains(&format!("{cpus} x x86_64 (79 threads)")));
+        assert!(neofetch::run().contains(&format!("{cpus} x x86_64 (200 threads)")));
     }
 }
 
 #[test]
-fn sysinfo_shows_cpus_and_limits_threads_to_the_buffer() {
+fn sysinfo_shows_cpus_and_all_threads() {
     for cpus in [1, 4, 16, 33, 64] {
         CPUS.set(cpus);
         let info = sysinfo::run();
         assert!(info.contains(&format!("{:<11}: {cpus}\n", "CPUs")));
-        assert!(info.contains("Threads (79)"));
-        assert!(info.contains("... (+15)"));
+        assert!(info.contains("Threads (200)"));
+        assert_eq!(info.matches("Ready").count(), 200);
     }
 }
 
@@ -194,6 +194,14 @@ fn installer_excludes_mounted_disks_and_rejects_incomplete_mount_lists() {
 }
 
 // Dependencies of the CLI, installer helpers and std::thread.
+/// The library re-exports its keyboard helpers. No program here reads keys.
+mod keys {}
+/// The simulated system runs in UTC.
+mod timezone {
+    pub fn local_time(buf: &mut [u8; 8]) -> u32 {
+        crate::sys::time(buf)
+    }
+}
 mod fs {
     pub fn list_mounts(buf: &mut [u8]) -> u32 {
         let Some(mounts) = super::MOUNTS.get() else {
@@ -249,6 +257,7 @@ mod io {
     }
 }
 mod process {
+    pub const ARGS_MAX: usize = 4096;
     pub fn args(_: &mut [u8]) -> &str {
         "-a"
     }

@@ -1,6 +1,10 @@
-//! rustc +stable --edition 2021 --crate-type rlib --crate-name libaxe -o /tmp/liblibaxe.rlib libs/libaxe/src/source.rs
-//! rustc +stable --edition 2021 --test tests/compat/store.rs --extern libaxe=/tmp/liblibaxe.rlib -o /tmp/store-test
+//! rustc --edition 2021 --test tests/compat/store.rs -o /tmp/store-test
 extern crate alloc;
+// The Store names its source list as a crate.
+extern crate self as libaxe;
+#[path = "../../libs/libaxe/src/source.rs"]
+mod axe_source;
+pub use axe_source::{source, UPSTREAM};
 #[path = "../../apps/store/src/catalog.rs"]
 mod catalog;
 #[path = "../../apps/store/src/source.rs"]

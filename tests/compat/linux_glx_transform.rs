@@ -14,6 +14,8 @@ mod drawable;
 mod glx;
 #[path = "../../bin/lxegui/src/x11/indirect.rs"]
 mod indirect;
+#[path = "../../bin/lxegui/src/x11/keyring.rs"]
+mod keyring;
 #[path = "../../bin/lxegui/src/x11/protocol.rs"]
 mod protocol;
 #[path = "../../bin/lxegui/src/x11/shared.rs"]

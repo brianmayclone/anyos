@@ -97,7 +97,7 @@ fn shrink(t: &mut Tcb, seq: u32, mtu: usize, now: u32) -> bool {
 }
 
 /// "Packet too big" for a TCP packet of ours. `quoted` starts at its TCP header.
-pub(in crate::net) fn too_big(
+pub(crate) fn too_big(
     stack: &NetworkNamespace,
     local: crate::net::types::IpAddr,
     remote: crate::net::types::IpAddr,
@@ -117,7 +117,7 @@ pub(in crate::net) fn too_big(
 
 /// "Destination unreachable" for a TCP packet of ours. It ends an attempt to
 /// connect. An open connection survives it: the path may come back.
-pub(in crate::net) fn unreachable(
+pub(crate) fn unreachable(
     stack: &NetworkNamespace,
     local: crate::net::types::IpAddr,
     remote: crate::net::types::IpAddr,
