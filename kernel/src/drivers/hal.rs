@@ -475,12 +475,13 @@ pub fn pci_inventory(devices: &[PciDevice], extended: bool) -> Vec<u8> {
         row[4..6].copy_from_slice(&dev.vendor_id.to_le_bytes());
         row[6..8].copy_from_slice(&dev.device_id.to_le_bytes());
         row[8..12].copy_from_slice(&[dev.class_code, dev.subclass, dev.prog_if, dev.revision_id]);
-        // Loaded modules, for example for graphics, do not register devices. They
-        // name a card for the sleep of the computer once it has started.
+        // Loaded modules, for example for graphics, do not register devices.
         #[cfg(target_arch = "x86_64")]
-        if row[3] == 2 && crate::drivers::module::power::covers((dev.bus, dev.device, dev.function)) {
-            row[3] = 1;
-            row[12..25].copy_from_slice(b"Driver module");
+        if row[3] == 2 {
+            if let Some(runs) = crate::drivers::gpu::picture::module_runs(dev) {
+                row[3] = if runs { 1 } else { 3 };
+                row[12..25].copy_from_slice(b"Driver module");
+            }
         }
         if extended {
             row[80..83].copy_from_slice(&[dev.header_type, dev.interrupt_pin, dev.interrupt_line]);

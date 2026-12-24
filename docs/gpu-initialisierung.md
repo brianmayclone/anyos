@@ -356,6 +356,12 @@ oder das Modul länger als 30 Sekunden braucht: Vor dem Umschalten fragt es mit 
 ob der Desktop noch wartet. Hängen nur die Rechenwerke, zeigt i915 das Bild trotzdem. Antwortet
 das eingebaute Display nicht, gibt i915 auf, bevor es etwas abschaltet, und das Bild der Firmware bleibt. Gespeichert wird nichts, der nächste Start ist wieder normal.
 
+Läuft der gewählte Treiber nicht, sagt ein Fenster nach der Anmeldung als Administrator, dass die
+Grafikbeschleunigung nicht gestartet ist und der Bildschirm ohne sie funktioniert. Nach einem
+Treiber gesucht wird dann nicht. Der Grund steht nur im Protokoll. Das gilt für i915, amdgpu und den
+NVIDIA-Treiber, geprüft mit Karten, deren Register sich nur als Einsen lesen
+([`graphics_stopped.py`](../tests/drivers/graphics_stopped.py)).
+
 #### Kopieren für den Desktop
 
 Für AMD und Intel gilt derselbe Weg: Der Compositor zeichnet mit dem Prozessor in einen Bildspeicher

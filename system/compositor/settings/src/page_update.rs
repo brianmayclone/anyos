@@ -277,6 +277,7 @@ fn state_label(state: State) -> ui::Label {
         State::Done => ("Installed", 0xFF2C_B07E),
         State::Restart => ("Restart required", 0xFFE8_8B39),
         State::Nothing => ("No suitable driver", layout::text_dim()),
+        State::Stopped => ("Not started", layout::text_dim()),
         State::Reverted => ("Did not start, undone", layout::text_dim()),
         State::Failed => ("Failed", ui::theme::colors().destructive),
     };

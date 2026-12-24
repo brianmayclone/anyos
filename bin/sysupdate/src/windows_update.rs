@@ -57,7 +57,7 @@ fn devices() -> Result<Vec<Device>> {
             address: format!("{bus:02x}:{device:02x}.{function}"),
             at: t.place,
             id: t.id,
-            missing: t.missing,
+            missing: t.missing && !t.graphics_stopped,
             hw: model::Hardware::Pci { location: t.place, id: t.id, class: t.class },
             board: libinf::Hardware {
                 usb: t.usb,

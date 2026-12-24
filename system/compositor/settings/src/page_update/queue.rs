@@ -22,6 +22,8 @@ pub enum State {
     Done,
     Restart,
     Nothing,
+    /// A graphics driver that gave up, the screen works without
+    Stopped,
     Reverted,
     Failed,
 }

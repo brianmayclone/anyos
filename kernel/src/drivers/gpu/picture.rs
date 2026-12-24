@@ -9,7 +9,8 @@ use super::GpuDriver;
 use crate::drivers::framebuffer;
 use crate::memory::{address::VirtAddr, virtual_mem, FRAME_SIZE};
 use alloc::{boxed::Box, string::String, vec::Vec};
-use core::sync::atomic::{fence, Ordering};
+use crate::{drivers::pci::PciDevice, sync::spinlock::Spinlock};
+use core::sync::atomic::{fence, AtomicU16, Ordering};
 
 /// The mapping window of the compositor
 const MOST: usize = 64 << 20;
@@ -190,6 +191,31 @@ impl<H: Send> GpuDriver for Picture<H> {
     }
 }
 
+/// Vendor of the card whose full driver the start menu asked for, or 0
+static CHOSEN: AtomicU16 = AtomicU16::new(0);
+/// The card that shows the desktop through its driver
+static SHOWING: Spinlock<Option<(u8, u8, u8)>> = Spinlock::new(None);
+
+pub(crate) fn choose(params: &str) {
+    let vendor = params.split_whitespace().find_map(|p| match p {
+        "gpu=i915" => Some(0x8086),
+        "gpu=amdgpu" => Some(0x1002),
+        "gpu=nvidia-open" => Some(0x10de),
+        _ => None,
+    });
+    CHOSEN.store(vendor.unwrap_or(0), Ordering::Relaxed);
+}
+/// Whether a driver module runs this device. Some(false): the full driver of a
+/// graphics card was asked for and does not run.
+pub(crate) fn module_runs(device: &PciDevice) -> Option<bool> {
+    let at = (device.bus, device.device, device.function);
+    // Modules name a card for the sleep of the computer once it has started.
+    if crate::drivers::module::power::covers(at) || *SHOWING.lock() == Some(at) {
+        return Some(true);
+    }
+    (device.class_code == 3 && device.vendor_id == CHOSEN.load(Ordering::Relaxed)).then_some(false)
+}
+
 /// `kernel` is a write-combining mapping of the whole picture, 32 bits each.
 /// `owner` is the card. Only before the desktop has started.
 pub(crate) fn show<H: Send + 'static>(
@@ -220,6 +246,7 @@ pub(crate) fn show<H: Send + 'static>(
         broken: false, frame: None, copies: 0, copied: 0, _hold: hold,
     }), None);
     framebuffer::update_of(Some(owner), kernel, pitch, width, height, 32);
+    *SHOWING.lock() = Some(owner);
     super::update_cursor_bounds(width, height);
     crate::drivers::input::vmmouse::update_screen_size(width, height);
     crate::drivers::vmmdev::set_screen_size(width as u16, height as u16);

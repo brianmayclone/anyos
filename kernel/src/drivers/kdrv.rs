@@ -458,11 +458,9 @@ pub fn missing_pci_devices() -> Vec<[u8; 8]> {
     let devices = crate::drivers::pci::devices();
     #[allow(unused_mut)]
     let mut bound = hal::bound_pci_devices();
-    // Modules name a card for the sleep of the computer once it has started.
+    // Not even a graphics driver that gave up is missing.
     #[cfg(target_arch = "x86_64")]
-    bound.extend(devices.iter().filter(|d| {
-        crate::drivers::module::power::covers((d.bus, d.device, d.function))
-    }).cloned());
+    bound.extend(devices.iter().filter(|d| crate::drivers::gpu::picture::module_runs(d).is_some()).cloned());
     missing::records(
         &devices,
         &bound,

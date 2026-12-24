@@ -83,7 +83,7 @@ fn start() -> bool {
                 old: None,
                 new: None,
             }));
-            item.state = State::Looking;
+            item.state = if t.graphics_stopped { State::Stopped } else { State::Looking };
             item
         })
         .collect();
@@ -91,11 +91,16 @@ fn start() -> bool {
         return false;
     }
     let since = sys::uptime_ms();
+    // For graphics there is nothing to search for.
+    let search = devices.iter().any(|i| i.state != State::Stopped);
+    let stage = if search { Stage::Connecting } else { Stage::Installing };
     unsafe {
-        SETUP = Some(Setup { stage: Stage::Connecting, since, online: None, devices, view: None, dismissed: false, offline: false })
+        SETUP = Some(Setup { stage, since, online: None, devices, view: None, dismissed: false, offline: false })
     };
     queue::open(changed);
-    ui::set_timer_raw(200, connect, 0);
+    if search {
+        ui::set_timer_raw(200, connect, 0);
+    }
     true
 }
 pub fn run() {
@@ -215,7 +220,7 @@ fn changed() {
         // The catalog lists equal devices once.
         q.items.iter().find(|i| matches!(&i.kind, Kind::Driver(d) if d.id == own.id))
     };
-    for item in &mut s.devices {
+    for item in s.devices.iter_mut().filter(|i| i.state != State::Stopped) {
         match found(item) {
             Some(i) => {
                 item.state = i.state;
@@ -269,6 +274,9 @@ fn render() {
         _ if has(State::Done) => ("Your devices are ready", "You can use them right away."),
         _ if has(State::Reverted) => {
             ("The driver did not start", "anyOS undid the change. Your system is unchanged.")
+        }
+        _ if has(State::Stopped) => {
+            ("Graphics acceleration did not start", "Your screen works without it.")
         }
         _ => match q.error.as_deref() {
             Some(code) => ("Drivers could not be loaded", message(code)),

@@ -104,6 +104,7 @@ pub(super) fn init_storage_and_userspace(
     start_application_processors(acpi_info.as_ref());
     // Modules set up data for every processor, so all of them run by now.
     #[cfg(not(test))]
+    drivers::gpu::picture::choose(params);
     drivers::module::start(params);
     // Before the desktop asks for acceleration, after modules took their cards.
     #[cfg(not(test))]

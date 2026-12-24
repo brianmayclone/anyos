@@ -1306,6 +1306,9 @@ pub struct DriverTarget {
     /// No driver serves it fully. A Bluetooth adapter needs firmware, which
     /// only the package of its vendor has.
     pub missing: bool,
+    /// The graphics driver that this start asked for gave up. There is no
+    /// package for it, and the screen works without.
+    pub graphics_stopped: bool,
 }
 pub fn driver_targets() -> alloc::vec::Vec<DriverTarget> {
     let pci = pci_devices().unwrap_or_default();
@@ -1320,6 +1323,7 @@ pub fn driver_targets() -> alloc::vec::Vec<DriverTarget> {
             subsystem: p.subsystem,
             revision: p.revision.into(),
             missing: matches!(p.binding, 2 | 3),
+            graphics_stopped: p.binding == 3 && p.driver == "Driver module",
         })
         .collect();
     let usb = usb_interfaces_with_details().unwrap_or_default();
@@ -1341,6 +1345,7 @@ impl UsbInterfaceInfo {
             subsystem: None,
             revision: self.details.as_ref().map_or(0, |d| d.device_revision),
             missing: !state.is_some_and(|[_, s]| s == "running" || s == "starting"),
+            graphics_stopped: false,
         })
     }
 }
