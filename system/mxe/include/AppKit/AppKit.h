@@ -24,6 +24,7 @@
 #import <AppKit/NSGrids.h>
 #import <AppKit/NSSplits.h>
 #import <AppKit/NSAccessibility.h>
+#import <AppKit/NSActivities.h>
 #import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSUndo.h>
 #import <AppKit/NSScrolling.h>
