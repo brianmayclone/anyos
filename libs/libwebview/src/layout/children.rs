@@ -16,6 +16,21 @@ pub struct Children {
     pub(super) settled: bool,
 }
 
+impl Children {
+    /// Another tree or a store holds the same list.
+    pub(super) fn is_shared(&self) -> bool {
+        self.list.as_ref().is_some_and(|list| Arc::strong_count(list) > 1)
+    }
+
+    /// The very same list, or none in both.
+    pub(super) fn is_same(&self, other: &Self) -> bool {
+        match (&self.list, &other.list) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        }
+    }
+}
+
 struct Nothing(Vec<LayoutBox>);
 // SAFETY: The list is empty and never changes.
 unsafe impl Sync for Nothing {}

@@ -63,6 +63,16 @@ const MIN_NODES: u32 = 3;
 /// Flex and grid measure an item before its final layout.
 const KEPT_PER_NODE: usize = 3;
 
+/// Children of a positioned box after the out-of-flow ones among them got
+/// their places. The box contains all of them, so where it is does not matter.
+struct Placed {
+    /// The list as layout had left it.
+    from: super::Children,
+    /// Width and height of the box and of the viewport.
+    room: [i32; 4],
+    children: super::Children,
+}
+
 #[derive(Default)]
 pub(crate) struct LayoutReuse {
     prints: Vec<u64>,
@@ -79,10 +89,14 @@ pub(crate) struct LayoutReuse {
     surroundings: u64,
     accepts: Vec<bool>,
     boxes: Vec<Vec<(Input, LayoutBox)>>,
+    /// Only for nodes whose `boxes` would still be correct.
+    placed: BTreeMap<NodeId, Placed>,
     /// Measured max-content and min-content widths with their viewport.
     widths: Vec<[Option<(i32, i32)>; 2]>,
     #[cfg(test)]
     found: core::cell::Cell<usize>,
+    #[cfg(test)]
+    placed_again: core::cell::Cell<usize>,
 }
 
 fn mix(hash: u64, value: u64) -> u64 {
@@ -197,6 +211,7 @@ impl LayoutReuse {
         }
         if surroundings != self.surroundings || previous != self.pass {
             self.boxes.clear();
+            self.placed.clear();
             self.widths.clear();
         }
         self.surroundings = surroundings;
@@ -246,6 +261,7 @@ impl LayoutReuse {
             self.accepts[id] = nodes[id] >= MIN_NODES;
             if !own[id] || slots.parent(dom, id).is_some_and(|parent| !same[parent]) {
                 self.boxes[id] = Vec::new();
+                self.placed.remove(&id);
                 self.widths[id] = [None; 2];
             }
         }
@@ -331,6 +347,24 @@ impl ReuseSlot {
         }
         kept.push((input, made.clone()));
     }
+
+    /// The children of `bx` with all of them in place, if known.
+    pub(super) fn placed(&self, id: NodeId, bx: &LayoutBox, viewport: [i32; 2]) -> Option<super::Children> {
+        let slot = self.0.borrow();
+        let reuse = slot.as_ref()?;
+        let room = [bx.width, bx.height, viewport[0], viewport[1]];
+        let known = reuse.placed.get(&id).filter(|known| known.room == room && known.from.is_same(&bx.children))?;
+        #[cfg(test)]
+        reuse.placed_again.set(reuse.placed_again.get() + 1);
+        Some(known.children.clone())
+    }
+
+    pub(super) fn keep_placed(&self, id: NodeId, from: super::Children, bx: &LayoutBox, viewport: [i32; 2]) {
+        if let Some(reuse) = self.0.borrow_mut().as_mut() {
+            let room = [bx.width, bx.height, viewport[0], viewport[1]];
+            reuse.placed.insert(id, Placed { from, room, children: bx.children.clone() });
+        }
+    }
 }
 
 impl PseudoStyles {
@@ -348,6 +382,7 @@ impl PseudoStyles {
                 let mut changed = (!same).then_some(id);
                 while let Some(id) = changed.filter(|&id| id < dom.nodes.len()) {
                     reuse.boxes[id] = Vec::new();
+                    reuse.placed.remove(&id);
                     reuse.widths[id] = [None; 2];
                     changed = self.flat.slots.parent(dom, id);
                 }
@@ -381,29 +416,41 @@ mod tests {
         page.set_html(
             "<style>.f{display:flex;gap:4px}.g{display:grid;grid-template-columns:1fr 2fr}\
              .l{float:left;width:80px}.p{position:relative;left:3px}.a{position:absolute;right:0}\
-             .h{display:none}.w{width:60%;padding:2%}ol{margin:9px}.c::before{content:'x '}ul,.f{list-style:lower-roman}</style>\
+             .q{position:relative;padding:3px}.q::after{content:'y';position:absolute;right:1px;bottom:2px}\
+             .x{position:fixed;left:5px;bottom:9px}.h{display:none}.w{width:60%;padding:2%}ol{margin:9px}.c::before{content:'x '}ul,.f{list-style:lower-roman}</style>\
              <body><div id=r></div><script>var ready=1</script>",
         );
         page.eval_js_for_devtools(
             "var r=document.getElementById('r'),seed=7,all=[];\
              function rnd(n){seed=(seed*1103515245+12345)%2147483648;return Math.floor(seed/65536)%n}\
              function make(d){var e=document.createElement(['div','p','ol','li','a','span','table','ul','li'][rnd(9)]);\
-               e.className='fglpahwc'[rnd(8)];e.appendChild(document.createTextNode('word '.repeat(rnd(9))));\
+               e.className='fglpahwcqqax'[rnd(12)];e.appendChild(document.createTextNode('word '.repeat(rnd(9))));\
                all.push(e);for(var i=0;d&&i<3;i++)e.appendChild(make(d-1));return e}\
              for(var i=0;i<5;i++)r.appendChild(make(3));\
              function step(){var e=all[rnd(all.length)];switch(rnd(8)){\
-               case 0:e.className='fglpahwc'[rnd(8)];break;case 1:e.firstChild.data='other text '+rnd(99);break;\
+               case 0:e.className='fglpahwcqqax'[rnd(12)];break;case 1:e.firstChild.data='other text '+rnd(99);break;\
                case 2:e.appendChild(make(1));break;case 3:if(e.lastChild)e.removeChild(e.lastChild);break;\
                case 6:e.setAttribute(['title','align','start'][rnd(3)],['center','3','right'][rnd(3)]);break;\
                case 7:var o=all[rnd(all.length)];if(!e.contains(o)&&!o.contains(e))e.insertBefore(o,e.childNodes[rnd(3)]||null);break;\
                case 4:e.style.height=rnd(90)+'px';break;case 5:e.href='/'+rnd(9);r.insertBefore(make(1),r.firstChild)}}",
         );
         page.relayout();
-        for _ in 0..400 {
+        let (mut found, mut placed) = (0, 0);
+        for step in 0..600 {
             page.eval_js_for_devtools("step()");
             page.relayout();
+            if step % 6 != 5 {
+                continue;
+            }
+            // `verify` sees boxes before out-of-flow ones get their places.
+            let reuse = page.layout_reuse.take().unwrap();
+            found += reuse.found.get();
+            placed += reuse.placed_again.get();
+            let made = page.layout_root.take();
+            page.relayout();
+            assert!(made == page.layout_root, "step {step}");
         }
-        assert!(page.layout_reuse.as_ref().is_some_and(|reuse| reuse.found.get() > 100));
+        assert!(found > 100 && placed > 100, "{found} {placed}");
     }
 
     // Long pages end at a budget at first. What it cut off is no box to keep.
@@ -482,6 +529,14 @@ mod tests {
         page.layout_reuse = None;
         page.relayout();
         assert!(made == page.layout_root, "{html} {change}");
+    }
+
+    #[test]
+    fn generated_boxes_of_empty_elements_follow_their_styles() {
+        let html = "<style>.q,.r{position:relative;height:20px}.q::after,.r::after{content:'y';position:absolute;right:1px}\
+            .r::after{right:30px}</style><p>x</p><p>y</p><div id=a class=q></div>";
+        check(html, "a.className='r'");
+        check(html, "a.style.paddingRight='9px'");
     }
 
     #[test]

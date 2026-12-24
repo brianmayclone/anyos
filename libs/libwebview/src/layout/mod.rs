@@ -1924,6 +1924,8 @@ fn insert_positioned_pseudo<'a>(
     Some(style)
 }
 
+/// Place the out-of-flow boxes below `bx`. Tells whether one of them is fixed
+/// to the viewport, so that its place depends on that of `bx`.
 fn resolve_absolute_alignment_rec(
     dom: &Dom,
     bx: &mut LayoutBox,
@@ -1938,10 +1940,20 @@ fn resolve_absolute_alignment_rec(
     cb_h: i32,
     viewport_w: i32,
     viewport_h: i32,
-) {
+) -> bool {
     if bx.children.settled && !bx.subtree_needs_alignment {
-        return;
+        return false;
     }
+    // All absolute boxes below a positioned one stay within its reach.
+    let contains = bx.node_id.filter(|&id| styles[id].position != Position::Static);
+    if let Some(children) = contains.and_then(|id| pseudo.reuse.placed(id, bx, [viewport_w, viewport_h])) {
+        bx.children = children;
+        return false;
+    }
+    // Lists of this pass alone will not be met again.
+    let unplaced = contains.filter(|_| bx.children.is_empty() || bx.children.is_shared())
+        .map(|id| (id, bx.children.clone()));
+    let mut any_fixed = false;
     let mut next_cb_abs_x = cb_abs_x;
     let mut next_cb_abs_y = cb_abs_y;
     let mut next_cb_w = cb_w;
@@ -2026,6 +2038,7 @@ fn resolve_absolute_alignment_rec(
             if let Some(style) = child.node_id.map(|id| &styles[id]).or(generated) {
                 if style.position == Position::Absolute || style.position == Position::Fixed {
                     let is_fixed = style.position == Position::Fixed;
+                    any_fixed |= is_fixed;
                     let justify = if style.justify_self_is_normal {
                         AlignItems::FlexStart
                     } else {
@@ -2290,7 +2303,7 @@ fn resolve_absolute_alignment_rec(
             }
         }
 
-        resolve_absolute_alignment_rec(
+        any_fixed |= resolve_absolute_alignment_rec(
             dom,
             child,
             styles,
@@ -2306,6 +2319,11 @@ fn resolve_absolute_alignment_rec(
             viewport_h,
         );
     }
+    if let Some((id, from)) = unplaced.filter(|_| !any_fixed && !bx.children.is_empty()) {
+        compute_subtree_bottom(bx, None);
+        pseudo.reuse.keep_placed(id, from, bx, [viewport_w, viewport_h]);
+    }
+    any_fixed
 }
 
 /// Compute subtree extents for every node in the tree.
