@@ -43,7 +43,8 @@ pub use substitution::capture_command_output;
 pub fn join(tokens: &[String]) -> String {
     let mut parts: Vec<String> = Vec::new();
     for token in tokens {
-        if token.contains(' ')
+        if token.is_empty()
+            || token.contains(' ')
             || token.contains('\t')
             || token.contains('"')
             || token.contains('\'')

@@ -11,6 +11,13 @@ pub(crate) const LITERAL: char = '\u{1}';
 /// there stays one word.
 pub(crate) const QUOTED: char = '\u{2}';
 
+/// The word `""`. Unlike an empty variable it stays an argument.
+pub(crate) const EMPTY: char = '\u{4}';
+
+fn is_mark(c: char) -> bool {
+    matches!(c, LITERAL | QUOTED | EMPTY)
+}
+
 /// Tokenize a shell command line respecting POSIX quoting rules.
 ///
 /// - Single quotes `'...'`: literal content, no escaping.
@@ -29,14 +36,24 @@ pub(crate) fn split_marked(input: &str) -> Vec<String> {
 
 /// Remove the marks after all expansions.
 pub(crate) fn unmark(token: &str) -> String {
-    token.chars().filter(|c| !matches!(*c, LITERAL | QUOTED)).collect()
+    token.chars().filter(|&c| !is_mark(c)).collect()
 }
 
 fn split(input: &str, mark: bool) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
-    let mut chars = input.chars().filter(|c| !mark || !matches!(*c, LITERAL | QUOTED)).peekable();
+    let mut chars = input.chars().filter(|&c| !mark || !is_mark(c)).peekable();
     let mut token = String::new();
     let mut quote = None;
+    let mut had_quotes = false;
+    let mut end = |token: &mut String, had_quotes: &mut bool| {
+        if token.is_empty() && *had_quotes && mark {
+            token.push(EMPTY);
+        }
+        if !token.is_empty() || *had_quotes {
+            tokens.push(core::mem::take(token));
+        }
+        *had_quotes = false;
+    };
     while let Some(c) = chars.next() {
         let next = chars.peek().copied();
         if mark && quote == Some('"') && matches!(c, '$' | '`') {
@@ -65,13 +82,12 @@ fn split(input: &str, mark: bool) -> Vec<String> {
         }
         let (c, special) = match quote {
             None if c == ' ' || c == '\t' => {
-                if !token.is_empty() {
-                    tokens.push(core::mem::take(&mut token));
-                }
+                end(&mut token, &mut had_quotes);
                 continue;
             }
             None if c == '\'' || c == '"' => {
                 quote = Some(c);
+                had_quotes = true;
                 continue;
             }
             Some(q) if c == q => {
@@ -92,9 +108,7 @@ fn split(input: &str, mark: bool) -> Vec<String> {
         }
         token.push(c);
     }
-    if !token.is_empty() {
-        tokens.push(token);
-    }
+    end(&mut token, &mut had_quotes);
     tokens
 }
 
@@ -168,6 +182,8 @@ mod tests {
         assert_eq!(marked("\"it's\" 'say \"$x\"' `a` '`a`'"), "it's|say \"^$x\"|`a`|^`a^`");
         assert_eq!(marked("a $(echo 'b c' (d) e) \"$(f g)\" `h i`j '$(k l)'"), "a|$(echo 'b c' (d) e)|\"$(f g)|`h i`j|^$(k l)");
         assert_eq!(split_marked("'$ä' ü\\*").iter().map(|t| unmark(t)).collect::<Vec<_>>(), ["$ä", "ü*"]);
+        assert_eq!(tokenize("a '' \"\" b''"), ["a", "", "", "b"]);
+        assert_eq!(marked("a \"\" '' ").replace(EMPTY, "0"), "a|0|0");
         assert_eq!(tokenize("'$a' \"\\$b\" end\\"), ["$a", "\\$b", "end\\"]);
     }
 }

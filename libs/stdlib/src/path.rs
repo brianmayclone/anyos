@@ -52,3 +52,36 @@ pub fn join(dir: &str, name: &str) -> String {
         format!("{}/{}", dir, name)
     }
 }
+
+/// The path from the root on, without `.`, `..` and double slashes.
+pub fn absolute(path: &str, cwd: &str) -> String {
+    let mut out = String::new();
+    let start = if path.starts_with('/') { "" } else { cwd };
+    for part in start.split('/').chain(path.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => out.truncate(out.rfind('/').unwrap_or(0)),
+            _ => {
+                out.push('/');
+                out.push_str(part);
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push('/');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::absolute;
+
+    #[test]
+    fn absolute_paths() {
+        assert_eq!(absolute("a/./b//../c/", "/x/y"), "/x/y/a/c");
+        assert_eq!(absolute("../../../..", "/x"), "/");
+        assert_eq!(absolute("/a/..", "/x"), "/");
+        assert_eq!(absolute(".", "/x"), "/x");
+    }
+}

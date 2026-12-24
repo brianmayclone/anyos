@@ -173,8 +173,11 @@ pub fn tokenize(raw: &str) -> Vec<String> {
         }
 
         let mut token: Vec<u8> = Vec::new();
+        // "" is an argument too.
+        let mut quoted = false;
         while i < len && bytes[i] != b' ' && bytes[i] != b'\t' {
             if bytes[i] == b'\'' {
+                quoted = true;
                 i += 1;
                 while i < len && bytes[i] != b'\'' {
                     token.push(bytes[i]);
@@ -184,6 +187,7 @@ pub fn tokenize(raw: &str) -> Vec<String> {
                     i += 1;
                 }
             } else if bytes[i] == b'"' {
+                quoted = true;
                 i += 1;
                 while i < len && bytes[i] != b'"' {
                     if bytes[i] == b'\\' && i + 1 < len {
@@ -209,13 +213,34 @@ pub fn tokenize(raw: &str) -> Vec<String> {
                 i += 1;
             }
         }
-        if !token.is_empty() {
+        if quoted || !token.is_empty() {
             // Cut only next to ASCII characters, so it is still valid text.
             tokens.push(String::from_utf8_lossy(&token).into_owned());
         }
     }
 
     tokens
+}
+
+/// Options and names of files for commands that change files. Quotes are
+/// resolved, and an option that is not in `allowed` is an error, so nothing
+/// happens by mistake. `--` ends the options.
+pub fn options_and_files(raw: &str, allowed: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
+    let mut options = Vec::new();
+    let mut files = Vec::new();
+    let mut ended = false;
+    for word in tokenize(raw) {
+        if ended || word.len() < 2 || !word.starts_with('-') {
+            files.push(word);
+        } else if word == "--" {
+            ended = true;
+        } else if word[1..].bytes().all(|option| allowed.contains(&option)) {
+            options.extend(word[1..].bytes());
+        } else {
+            return Err(crate::format!("unknown option '{}'", word));
+        }
+    }
+    Ok((options, files))
 }
 
 /// Parse a raw argument string into flags, options, and positional args.
@@ -325,5 +350,13 @@ mod tests {
         assert!(args.has(b'v'));
         assert_eq!(parse("-n 5 a", b"n").opt(b'n'), Some("5"));
         assert_eq!(parse("", b"").positional[3], "");
+    }
+
+    #[test]
+    fn files_are_never_options() {
+        let files = |raw| options_and_files(raw, b"rf").map(|(o, f)| (String::from_utf8(o).unwrap(), f.join("|")));
+        assert_eq!(files("-rf 'a b' \"c \\\"d\\\\\" '' - ./-r"), Ok(("rf".into(), "a b|c \"d\\||-|./-r".into())));
+        assert_eq!(files("-- -r -x"), Ok(("".into(), "-r|-x".into())));
+        assert!(files("a -x").is_err());
     }
 }

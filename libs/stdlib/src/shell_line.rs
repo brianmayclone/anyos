@@ -8,4 +8,4 @@ pub use operators::{split_logical_operators, split_pipe_segments, LogicalOp};
 pub use redirects::{InputRedirect, Redirect};
 pub(crate) use redirects::{parse_input_redirect, parse_redirects};
 pub use words::{tokenize, unquoted};
-pub(crate) use words::{split_marked, unmark, LITERAL, QUOTED};
+pub(crate) use words::{split_marked, unmark, EMPTY, LITERAL, QUOTED};

@@ -1,6 +1,6 @@
 //! Variables, `~` and whole argument lists.
 
-use crate::shell_line::{split_marked, tokenize, unmark, LITERAL, QUOTED};
+use crate::shell_line::{split_marked, tokenize, unmark, EMPTY, LITERAL, QUOTED};
 use crate::{env, format, process, String, Vec};
 use super::arithmetic::eval_arithmetic;
 use super::glob::expand_globs_vec;
@@ -305,7 +305,7 @@ fn expand_vars_vec(tokens: Vec<String>) -> Vec<String> {
         let expanded = expand_inserted(&token, true);
         if expanded.contains(FIELD) {
             words.extend(expanded.split(FIELD).filter(|word| !word.is_empty()).map(String::from));
-        } else {
+        } else if !expanded.is_empty() || token.contains([QUOTED, EMPTY]) {
             words.push(expanded);
         }
     }

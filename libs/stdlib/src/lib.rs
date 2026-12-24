@@ -125,6 +125,8 @@ pub mod power;
 pub mod prelude;
 mod shell_line;
 #[cfg(not(feature = "host"))]
+pub mod file_ops;
+#[cfg(not(feature = "host"))]
 pub mod shell;
 #[cfg(not(feature = "host"))]
 pub mod ui;

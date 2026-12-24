@@ -121,7 +121,10 @@ fn expand_glob_token(token: &str, cwd: &str) -> Vec<String> {
             continue;
         }
         if glob_match(name, pattern) {
-            if user_prefix.is_empty() {
+            if user_prefix.is_empty() && name.starts_with('-') {
+                // A file must not become an option of the command.
+                matches.push(format!("./{}", name));
+            } else if user_prefix.is_empty() {
                 matches.push(String::from(name));
             } else {
                 matches.push(format!("{}{}", user_prefix, name));

@@ -1,58 +1,50 @@
 #![no_std]
 #![no_main]
 
+use anyos_std::{args, file_ops, process};
+
 anyos_std::entry!(main);
 
-fn main() {
-    let mut _help_buf = [0u8; 256];
-    let _help_raw = anyos_std::process::args(&mut _help_buf);
-    if _help_raw.contains("--help") {
-        anyos_std::println!("mv - Move or rename files\n\nUsage: mv SOURCE DEST");
-        return;
+const HELP: &str = "mv - Move or rename files
+
+Usage: mv [--] SOURCE TARGET
+       mv [--] SOURCE... FOLDER
+
+Options:
+  --             What follows is a file, also if it begins with -";
+
+fn main() -> u32 {
+    let mut buf = [0u8; process::ARGS_MAX];
+    let raw = process::args(&mut buf);
+    if raw.trim() == "--help" {
+        anyos_std::println!("{}", HELP);
+        return 0;
     }
-
-    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
-    let args = anyos_std::process::args(&mut args_buf).trim();
-    let mut parts = args.splitn(2, ' ');
-    let src = parts.next().unwrap_or("");
-    let dst = parts.next().unwrap_or("").trim();
-
-    if src.is_empty() || dst.is_empty() {
-        anyos_std::println!("Usage: mv <source> <destination>");
-        return;
-    }
-
-    // Copy source to destination
-    let src_fd = anyos_std::fs::open(src, 0);
-    if src_fd == u32::MAX {
-        anyos_std::println!("mv: cannot open '{}'", src);
-        return;
-    }
-
-    let dst_fd = anyos_std::fs::open(
-        dst,
-        anyos_std::fs::O_WRITE | anyos_std::fs::O_CREATE | anyos_std::fs::O_TRUNC,
-    );
-    if dst_fd == u32::MAX {
-        anyos_std::println!("mv: cannot create '{}'", dst);
-        anyos_std::fs::close(src_fd);
-        return;
-    }
-
-    let mut buf = [0u8; 512];
-    loop {
-        let n = anyos_std::fs::read(src_fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
+    let (_, files) = match args::options_and_files(raw, b"f") {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            anyos_std::eprintln!("mv: {}", error);
+            return 2;
         }
-        anyos_std::fs::write(dst_fd, &buf[..n as usize]);
+    };
+    let [sources @ .., target] = files.as_slice() else {
+        anyos_std::eprintln!("Usage: mv SOURCE... TARGET");
+        return 2;
+    };
+    if sources.is_empty() {
+        anyos_std::eprintln!("Usage: mv SOURCE... TARGET");
+        return 2;
     }
-
-    anyos_std::fs::close(src_fd);
-    anyos_std::fs::close(dst_fd);
-
-    // Remove source
-    if anyos_std::fs::unlink(src) == u32::MAX {
-        anyos_std::println!("mv: warning: copied but could not remove '{}'", src);
+    if sources.len() > 1 && !file_ops::is_folder(target) {
+        anyos_std::eprintln!("mv: '{}' is not a folder", target);
+        return 1;
     }
+    let mut status = 0;
+    for source in sources {
+        if let Err(error) = file_ops::rename(source, target) {
+            anyos_std::eprintln!("mv: {}", error);
+            status = 1;
+        }
+    }
+    status
 }
