@@ -405,8 +405,8 @@ impl JsRuntime {
     }
 
     /// Adopted sheets in cascade order: the shadow root, or None for the
-    /// document, and the text.
-    pub(crate) fn adopted_sheets(&mut self, dom: &crate::dom::Dom) -> alloc::vec::Vec<(Option<usize>, String)> {
+    /// document, and the text. `roots` are all shadow roots.
+    pub(crate) fn adopted_sheets(&mut self, roots: alloc::vec::Vec<usize>) -> alloc::vec::Vec<(Option<usize>, String)> {
         let mut found = alloc::vec::Vec::new();
         let mut add = |tree: Option<usize>, owner: &JsValue| {
             let JsValue::Array(sheets) = owner.get_property(ADOPTED) else { return };
@@ -418,11 +418,9 @@ impl JsRuntime {
         };
         let document = self.sheet_document.clone().unwrap_or_else(|| self.engine.get_global("document"));
         add(None, &document);
-        for id in 0..dom.nodes.len() {
-            if dom.is_shadow_root(id) {
-                if let Some(root) = self.element_wrappers.get(&(id as i64)) {
-                    add(Some(id), root);
-                }
+        for id in roots {
+            if let Some(root) = self.element_wrappers.get(&(id as i64)) {
+                add(Some(id), root);
             }
         }
         if let JsValue::String(rules) = document.get_property(REGISTERED) {

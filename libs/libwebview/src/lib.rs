@@ -71,6 +71,7 @@ mod animated_styles;
 mod animation;
 pub mod css;
 mod nodes;
+mod sheet_nodes;
 pub mod dom;
 mod fonts;
 mod late;
@@ -632,6 +633,7 @@ pub struct WebView {
     link_media: Vec<(usize, String, css::MediaList)>,
     /// Whether inline sheets need re-parsing (set by JS mutations, cleared after parse).
     inline_sheets_dirty: bool,
+    sheet_nodes: sheet_nodes::SheetNodes,
     /// Whether the keyframes collection needs rebuilding from sheets.
     keyframes_dirty: bool,
     /// Cached parsed inline `style="..."` declarations per node_id.
@@ -819,6 +821,7 @@ impl WebView {
             inline_sheet_sources: Vec::new(),
             link_media: Vec::new(),
             inline_sheets_dirty: true,
+            sheet_nodes: Default::default(),
             keyframes_dirty: true,
             inline_style_cache: Vec::new(),
             prepared_stylesheets: None,
@@ -1175,7 +1178,9 @@ impl WebView {
         let previous = known.len();
         let mut reused = 0;
         let known_media = core::mem::take(&mut self.link_media);
-        for (i, node) in dom.nodes.iter().enumerate() {
+        self.sheet_nodes.update(dom);
+        for i in self.sheet_nodes.owners() {
+            let node = &dom.nodes[i];
             if matches!(node.node_type, dom::NodeType::Element { tag: dom::Tag::Link, .. }) && dom.is_connected(i) {
                 let rel = dom.attr(i, "rel").unwrap_or("").to_ascii_lowercase();
                 let alternate = rel.split_ascii_whitespace().any(|word| word == "alternate")
@@ -1211,7 +1216,7 @@ impl WebView {
                 }
             }
         }
-        for (at, (tree, text)) in self.js_runtime.adopted_sheets(dom).into_iter().enumerate() {
+        for (at, (tree, text)) in self.js_runtime.adopted_sheets(self.sheet_nodes.roots()).into_iter().enumerate() {
             // They follow all sheets of the document.
             let order = usize::MAX - 65536 + at;
             let source = (order, tree.map_or(String::new(), |id| alloc::format!("{id}")), text);

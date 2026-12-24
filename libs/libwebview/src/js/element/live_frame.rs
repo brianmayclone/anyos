@@ -35,6 +35,7 @@ pub(crate) struct LiveFrame {
     layout_pending: bool,
     paint_pending: bool,
     projection: Option<LayoutProjection>,
+    dense: Dense,
     /// Window properties seen when exposing them last.
     exported: usize,
 }
@@ -83,6 +84,30 @@ const PROJECTION_THRESHOLD: usize = 8192;
 /// costs little in each pass, but a new copy needs every style again.
 const PROJECTION_GARBAGE: usize = 4096;
 
+/// Counting the connected nodes takes a walk through the document. After it
+/// had too many of them for a copy, wait before counting again.
+#[derive(Default)]
+struct Dense {
+    /// Number of nodes that makes a copy possible even if all new ones are
+    /// detached.
+    until: usize,
+    passes: u8,
+}
+
+impl Dense {
+    /// Nodes can also be detached without new ones.
+    const PASSES: u8 = 16;
+
+    fn skip(&mut self, nodes: usize) -> bool {
+        self.passes = self.passes.saturating_sub(1);
+        self.passes > 0 && nodes < self.until
+    }
+
+    fn found(&mut self, connected: usize) {
+        *self = Self { until: connected * 2, passes: Self::PASSES };
+    }
+}
+
 fn same_node(a: &NodeType, b: &NodeType) -> bool {
     match (a, b) {
         (NodeType::Element { tag, attrs }, NodeType::Element { tag: other, attrs: others }) => {
@@ -99,13 +124,14 @@ impl LayoutProjection {
     /// Copy the connected nodes of a document that mostly consists of
     /// detached ones. An earlier copy is brought up to date instead, so its
     /// styles and measurements can be reused.
-    fn build(previous: Option<Self>, page: &mut WebView, paint: bool) -> Option<Self> {
+    fn build(previous: Option<Self>, dense: &mut Dense, page: &mut WebView, paint: bool) -> Option<Self> {
         let nodes = page.dom()?.nodes.len();
-        if nodes < PROJECTION_THRESHOLD {
+        if nodes < PROJECTION_THRESHOLD || dense.skip(nodes) {
             return None;
         }
         let order: alloc::vec::Vec<usize> = selector::tree_order(page.dom()?, 0, true).collect();
         if order.len() > nodes / 2 {
+            dense.found(order.len());
             return None;
         }
         let sheets = page.current_stylesheets()?;
@@ -329,6 +355,7 @@ impl WebView {
             layout_pending: unfinished,
             paint_pending: false,
             projection: None,
+            dense: Dense::default(),
             exported: 0,
         };
         document.set_hidden_property("__frameId".into(), JsValue::Number(id as f64));
@@ -526,7 +553,7 @@ impl LiveFrame {
         if self.layout_pending {
             self.layout_pending = false;
             self.page.js_runtime.layout_stale = false;
-            self.projection = LayoutProjection::build(self.projection.take(), &mut self.page, paint);
+            self.projection = LayoutProjection::build(self.projection.take(), &mut self.dense, &mut self.page, paint);
             self.paint_pending = self.projection.is_some() && !paint;
             if self.projection.is_none() {
                 // The budget brings the first picture of a long page forward.
