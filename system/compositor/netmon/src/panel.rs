@@ -21,6 +21,7 @@ struct Theme {
     accent: u32,
     over: u32,
     off: u32,
+    error: u32,
 }
 fn palette(light: bool) -> Theme {
     if light {
@@ -33,6 +34,7 @@ fn palette(light: bool) -> Theme {
             accent: 0xff007aff,
             over: 0xffddeaff,
             off: 0xffb7bac2,
+            error: 0xffd70015,
         }
     } else {
         Theme {
@@ -44,6 +46,7 @@ fn palette(light: bool) -> Theme {
             accent: 0xff0a84ff,
             over: 0xff424d61,
             off: 0xff686971,
+            error: 0xffff6961,
         }
     }
 }
@@ -167,6 +170,10 @@ impl Panel<'_> {
     }
     fn title(&self, x: i32, y: i32, text: &str) {
         self.text(x, y, self.p.text, 1, 16, t(text));
+    }
+    fn problem(&self, x: i32, y: i32, text: &str) {
+        let text = fitted(&self.s, String::from(t(text)), (304 - x) as u32, 0, 12);
+        self.text(x, y, self.p.error, 0, 12, &text);
     }
     fn hint(&self, x: i32, y: i32, text: &str) {
         let text = fitted(&self.s, String::from(t(text)), (304 - x) as u32, 0, 12);
@@ -457,7 +464,7 @@ impl Panel<'_> {
             }
         }
         if !w.message.is_empty() {
-            self.hint(18, 386, w.message);
+            self.problem(18, 386, w.message);
         } else if w.networks.len() > ROWS {
             self.hint(
                 18,
@@ -512,10 +519,10 @@ impl Panel<'_> {
             }
             self.s
                 .fill_rect(27 + n.min(29) as i32 * 9, 137, 1, 16, self.p.accent);
-            self.text(18, 179, self.p.text, 0, 13, t("Auto-join this session"));
+            self.text(18, 179, self.p.text, 0, 13, t("Connect automatically"));
             self.toggle(177, *remember);
-            if w.message.is_empty() && ap.security == net::WifiSecurity::Wpa2Personal {
-                self.hint(18, 207, "8–63 ASCII characters or 64 hex digits");
+            if w.message.is_empty() && !ap.security.accepts(b"a") {
+                self.hint(18, 207, "The password has at least 8 characters.");
             }
         } else {
             self.card(126, 70, false);
@@ -531,7 +538,7 @@ impl Panel<'_> {
             }
         }
         if !w.message.is_empty() {
-            self.hint(18, 207, w.message);
+            self.problem(18, 207, w.message);
         }
         self.button(16, 236, 117, Action::Back, "Cancel", false, true);
         self.button(144, 236, 160, Action::Join, button, true, valid);

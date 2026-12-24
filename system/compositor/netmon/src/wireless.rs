@@ -84,7 +84,8 @@ pub struct Wireless {
     known: Vec<Profile>,
     /// Networks without a saved password, so nobody asks for them twice
     strange: Vec<BssInfo>,
-    pending: Option<Profile>,
+    /// The network being joined with a typed password, and whether to keep it
+    pending: Option<(Profile, bool)>,
     auto: bool,
     last_scan: Option<u32>,
     last_attempt: Option<u32>,
@@ -241,7 +242,7 @@ impl Wireless {
         }
         if let View::Prompt { key, .. } = &self.view {
             if !ap.security.accepts(key.value()) {
-                self.message = "Check the password length";
+                self.message = "The password has at least 8 characters.";
                 return;
             }
         }
@@ -265,13 +266,9 @@ impl Wireless {
         }
         self.auto = true;
         self.last_attempt = Some(now);
-        if let View::Prompt {
-            ap,
-            key,
-            remember: true,
-        } = core::mem::replace(&mut self.view, View::List)
+        if let View::Prompt { ap, key, remember } = core::mem::replace(&mut self.view, View::List)
         {
-            self.pending = Some(Profile { ap, key });
+            self.pending = Some((Profile { ap, key }, remember));
         }
         self.message = "";
         self.status = radio::wifi_status();
@@ -282,8 +279,14 @@ impl Wireless {
         if self.busy() {
             return;
         }
-        if let Some(profile) = self.pending.take() {
-            if self.current(&profile.ap) {
+        if let Some((profile, remember)) = self.pending.take() {
+            if !self.current(&profile.ap) {
+                // Ask again, most likely the password was wrong.
+                if profile.ap.security.personal() {
+                    self.message = "Could not connect. Check the password.";
+                    self.view = View::Prompt { ap: profile.ap, key: Secret::new(), remember };
+                }
+            } else if remember {
                 self.last_attempt = None;
                 if let Ok(mut keyring) = libkeyring::Keyring::connect() {
                     let _ = keyring.store(&profile_name(&profile.ap), profile.key.value());
@@ -381,6 +384,7 @@ impl Wireless {
         }
         if matches!(old, WifiState::Authenticating | WifiState::Associating)
             && self.status.state == WifiState::Disconnected
+            && self.message.is_empty()
         {
             self.message = "Connection failed";
         }
