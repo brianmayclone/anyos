@@ -4,8 +4,28 @@
 #include <stdio.h>
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
+// An error goes from a view over its window to the application, and each may change it.
+@interface NSResponder (Errors)
+- (BOOL)presentError:(NSError *)e;
+- (void)presentError:(NSError *)e modalForWindow:(NSWindow *)w delegate:(id)d didPresentSelector:(SEL)s contextInfo:(void *)x;
+@end
+@interface Pane : NSView @end
+@implementation Pane
+- (NSError *)willPresentError:(NSError *)e { return [NSError errorWithDomain:e.domain code:e.code + 1 userInfo:nil]; }
+@end
+@interface Judge : NSObject <NSApplicationDelegate> { @public NSInteger seen, told; } @end
+@implementation Judge
+- (NSError *)application:(NSApplication *)a willPresentError:(NSError *)e { seen = e.code; return [NSError errorWithDomain:NSCocoaErrorDomain code:3072 userInfo:nil]; }
+- (void)presented:(BOOL)y context:(void *)x { told = y ? -1 : *(int *)x; }
+@end
+static void errors(void) {
+    Judge *j = [Judge new]; NSApp.delegate = j; Pane *p = [[Pane alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)]; NSError *e = [NSError errorWithDomain:@"test" code:7 userInfo:nil]; int number = 5;
+    CHECK(![p presentError:e] && j->seen == 8); j->seen = 0;
+    [p presentError:e modalForWindow:nil delegate:j didPresentSelector:@selector(presented:context:) contextInfo:&number]; CHECK(j->seen == 8 && j->told == 5);
+    NSApp.delegate = nil;
+}
 int main(void) { @autoreleasepool {
-    [NSApplication sharedApplication];
+    [NSApplication sharedApplication]; errors();
     NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagShift timestamp:12.5 windowNumber:0 context:nil characters:@"\u00c4" charactersIgnoringModifiers:@"\u00c4" isARepeat:YES keyCode:39];
     CGEventRef c = e.CGEvent; UniChar text[4]; unsigned long n = 0; CGEventKeyboardGetUnicodeString(c, 4, &n, text);
     CHECK(CFGetTypeID(c) == CGEventGetTypeID() && CGEventGetType(c) == kCGEventKeyDown && CGEventGetFlags(c) == kCGEventFlagMaskShift && CGEventGetTimestamp(c) == 12500000000);
