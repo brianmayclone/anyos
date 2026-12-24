@@ -14,14 +14,19 @@ BUILD_START=$(date +%s)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="${SCRIPT_DIR}/.."
 BUILD_ROOT="${PROJECT_DIR}/build"
+# A shell opened before rustup was installed does not have it in PATH yet.
+PATH="$PATH:$HOME/.cargo/bin"
 
 # Use the Rust nightly the CI builds with (see .github/workflows/build.yml).
 # An environment variable, unlike rust-toolchain.toml, also reaches cargo
 # invocations that run outside the checkout (e.g. scripts/build_axe.py).
 export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-06-11}"
 if ! rustup run "$RUSTUP_TOOLCHAIN" rustc --version >/dev/null 2>&1; then
-    echo "Rust toolchain $RUSTUP_TOOLCHAIN is missing. Install it with:"
-    echo "  rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal --component rust-src --component llvm-tools-preview"
+    echo "Rust toolchain $RUSTUP_TOOLCHAIN is missing. Run: scripts/setup_toolchain.sh --install"
+    exit 1
+fi
+if [ ! -f "$PROJECT_DIR/../corefs/corefs-core/Cargo.toml" ]; then
+    echo "CoreFS is missing beside the anyOS checkout. Run: scripts/setup_toolchain.sh --install"
     exit 1
 fi
 
@@ -53,6 +58,8 @@ IMAGE_SIZE_MIB="4096"
 SYSTEM_FS="exfat"
 SYSTEM_FS_SIZE_MIB=""
 CMAKE_PASSTHROUGH=()
+BASIC=0
+NINJA_JOBS=()
 
 # Debian/Ubuntu install LLVM tools with a version suffix.
 if [ -z "${LLVM_RC:-}" ] && ! command -v llvm-rc >/dev/null 2>&1; then
@@ -133,6 +140,17 @@ while [ $i -lt ${#argv[@]} ]; do
         --arm64)
             ANYOS_ARCH="arm64"
             ;;
+        --basic)
+            BASIC=1
+            ;;
+        --jobs)
+            i=$((i + 1))
+            if [[ ! "${argv[$i]:-}" =~ ^[1-9][0-9]*$ ]]; then
+                echo "Error: --jobs expects a positive number"
+                exit 1
+            fi
+            NINJA_JOBS=(-j "${argv[$i]}")
+            ;;
         --image-size)
             i=$((i + 1))
             next="${argv[$i]:-}"
@@ -204,6 +222,7 @@ while [ $i -lt ${#argv[@]} ]; do
             ;;
         *)
             echo "Usage: $0 [--clean] [--reset] [--uefi] [--iso] [--all] [--debug] [--debug-surf] [--no-cross]"
+            echo "       [--basic] [--jobs N]"
             echo "       [--iminor] [--imajor] [--nover] [--arm64] [--image-size SIZE]"
             echo "       [--system-fs exfat]"
             echo "       [-D<VAR>=<VAL> ...]"
@@ -211,6 +230,9 @@ while [ $i -lt ${#argv[@]} ]; do
             echo "  --clean       Force full rebuild of all components"
             echo "  --reset       Force fresh disk image (destroy runtime data)"
             echo "  --uefi        Build UEFI disk image (default; accepted for compatibility)"
+            echo "  --basic       Leave out the large optional parts: Android and macOS runtimes,"
+            echo "                Direct3D for Windows programs, local AI model, offline Debian base"
+            echo "  --jobs N      Limit parallel compile jobs (use less on small machines)"
             echo "  --iso         Build bootable ISO 9660 image (El Torito, CD-ROM)"
             echo "  --all         Build BIOS, UEFI, and ISO images"
             echo "  --debug       Enable verbose kernel debug prints"
@@ -242,6 +264,8 @@ echo "Version: ${ANYOS_VERSION}"
 
 # CMake flags
 CMAKE_EXTRA_FLAGS="-DANYOS_DEBUG_VERBOSE=$([ "$DEBUG_VERBOSE" -eq 1 ] && echo ON || echo OFF) -DANYOS_DEBUG_SURF=$([ "$DEBUG_SURF" -eq 1 ] && echo ON || echo OFF) -DANYOS_RESET=$([ "$RESET" -eq 1 ] && echo ON || echo OFF) -UANYOS_VERSION -DANYOS_ARCH=${ANYOS_ARCH} -DANYOS_IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB} -DANYOS_BOOT_MODE=uefi"
+# Build the UEFI loader with the pinned toolchain too, not with "nightly".
+CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DRUSTUP_EXECUTABLE=OFF"
 
 # System filesystem.  Force exFAT back into CMake so existing CoreFS caches
 # do not keep using the withdrawn CoreFS-root rollout.
@@ -260,6 +284,16 @@ if [ "$CLEAN" -eq 1 ]; then
     rm -rf "$BUILD_DIR" || exit $?
 fi
 
+# The marker lets a later full build return to CMake's defaults.
+OPTIONAL_PARTS=(ANYOS_AXE_RUNTIME ANYOS_MXE_RUNTIME ANYOS_WXE_D3D9 ANYOS_WXE_D3D11 ANYOS_MCP_MODEL ANYOS_ISO_LXE_BASE)
+if [ "$BASIC" -eq 1 ]; then
+    for part in "${OPTIONAL_PARTS[@]}"; do CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -D$part=OFF"; done
+    mkdir -p "$BUILD_DIR" && touch "$BUILD_DIR/.basic"
+elif [ -e "$BUILD_DIR/.basic" ]; then
+    for part in "${OPTIONAL_PARTS[@]}"; do CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -U$part"; done
+    rm -f "$BUILD_DIR/.basic"
+fi
+
 echo "Configuring build..."
 cmake -B "$BUILD_DIR" -G Ninja $CMAKE_EXTRA_FLAGS "${CMAKE_PASSTHROUGH[@]}" "$PROJECT_DIR" || exit $?
 
@@ -272,7 +306,7 @@ if [ "$ANYOS_ARCH" = "arm64" ]; then
 
     # Build kernel
     echo "  Building ARM64 kernel..."
-    ninja -C "$BUILD_DIR" kernel-arm64
+    ninja "${NINJA_JOBS[@]}" -C "$BUILD_DIR" kernel-arm64
     BUILD_RC=$?
     if [ $BUILD_RC -ne 0 ]; then
         echo "ARM64 kernel build failed!"
@@ -281,7 +315,7 @@ if [ "$ANYOS_ARCH" = "arm64" ]; then
 
     # Build ARM64 disk image (mkimage --arm64 with sysroot)
     echo "  Building ARM64 disk image..."
-    ninja -C "$BUILD_DIR" arm64-image
+    ninja "${NINJA_JOBS[@]}" -C "$BUILD_DIR" arm64-image
     BUILD_RC=$?
     if [ $BUILD_RC -ne 0 ]; then
         echo "ARM64 disk image build failed!"
@@ -294,7 +328,7 @@ else
 
     # Build default x86_64 image (UEFI).
     echo "Building anyOS (UEFI)..."
-    ninja -C "$BUILD_DIR" image
+    ninja "${NINJA_JOBS[@]}" -C "$BUILD_DIR" image
     BUILD_RC=$?
 
     if [ $BUILD_RC -ne 0 ]; then
@@ -307,7 +341,7 @@ else
     # Build legacy BIOS image only as part of --all.
     if [ "$BUILD_ALL" -eq 1 ]; then
         echo "Building anyOS (legacy BIOS)..."
-        ninja -C "$BUILD_DIR" bios-image
+        ninja "${NINJA_JOBS[@]}" -C "$BUILD_DIR" bios-image
         BIOS_RC=$?
 
         if [ $BIOS_RC -ne 0 ]; then
@@ -321,7 +355,7 @@ else
     # Build ISO image if requested
     if [ "$BUILD_ISO" -eq 1 ] || [ "$BUILD_ALL" -eq 1 ]; then
         echo "Building anyOS (ISO 9660, El Torito)..."
-        ninja -C "$BUILD_DIR" iso
+        ninja "${NINJA_JOBS[@]}" -C "$BUILD_DIR" iso
         ISO_RC=$?
 
         if [ $ISO_RC -ne 0 ]; then

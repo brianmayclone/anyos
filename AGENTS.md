@@ -49,7 +49,7 @@ Markdown index alongside the JSON.
 
 - **Build**: `cd build && cmake .. -G Ninja && ninja`
 - **Rebuild after .asm changes**: Cargo may not detect .asm changes -- run `touch kernel/build.rs` then rebuild if needed
-- **Cross-compiler**: `i686-elf-gcc` / `i686-elf-ar` must be in PATH (`$HOME/opt/cross/bin`)
+- **Setup**: `scripts/setup_toolchain.sh` names missing host tools, `--install` adds them. No i686-elf cross-compiler is needed
 - **Host tools** (anyld, mkimage, anyelf): Built with `cc -std=c99`; on Linux add `-D_POSIX_C_SOURCE=200809L` (defined via `POSIX_FLAG` in CMakeLists.txt -- must be set BEFORE tool definitions)
 
 ## Shared anyOS compatibility VMs

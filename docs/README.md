@@ -23,27 +23,28 @@
 
 ## Build and boot
 
-Use a Linux host with Git, rustup, CMake, Ninja, Make, NASM, a C/C++ toolchain,
-Clang, LLD, LLVM including `llvm-dlltool`, Python 3, Pillow, QEMU for x86 and OVMF.
-Keep [CoreFS](https://github.com/corevm-team/corefs) next to the anyOS checkout.
-The example uses the CoreFS revision and Rust nightly used for the x86-64 tests.
+Use an x86-64 Linux host. The setup script checks the required packages, the
+pinned Rust nightly and [CoreFS](https://github.com/corevm-team/corefs), which
+belongs next to the anyOS checkout. Without an option it changes nothing. With
+`--install` it adds what is missing and asks before it uses the package manager.
 
 ```bash
-git clone https://github.com/corevm-team/corefs.git
-git -C corefs checkout --detach 75e0d8a
 git clone https://github.com/brianmayclone/anyos.git
 cd anyos
-rustup toolchain install nightly-2026-06-11 --component rust-src --component llvm-tools-preview
-export RUSTUP_TOOLCHAIN=nightly-2026-06-11
-cmake -S . -B build -G Ninja -DANYOS_OVMF_CODE=/usr/share/qemu/OVMF.fd -DRUSTUP_EXECUTABLE=OFF
-ninja -C build -j 6 image bios-image iso
-bash scripts/run.sh --uefi --kvm --std --snapshot
+bash scripts/setup_toolchain.sh --install
+bash scripts/build.sh
+bash scripts/run.sh --kvm --std --snapshot
 ```
 
-Adjust the firmware path for your distribution. The last command requires
-access to KVM and runs with standard VGA. Snapshot mode discards guest writes
-on exit. Omit `--snapshot` to keep installed packages. Start with a virtual
-machine and keep backups of data you care about.
+`build.sh` creates the UEFI disk image. Add `--iso` for an installer or `--all`
+for every image. Run the setup script with `--full` to also cover optional parts
+such as Direct3D for Windows programs. The build names the parts it leaves out. For a first, smaller build use
+`bash scripts/build.sh --basic`. It skips the Android and macOS runtimes, Direct3D,
+the local AI model and the offline Debian base. `--jobs N` limits parallel jobs.
+
+The last command requires access to KVM and runs with standard VGA. Snapshot mode
+discards guest writes on exit. Omit `--snapshot` to keep installed packages. Start
+with a virtual machine and keep backups of data you care about.
 
 ## Testing
 

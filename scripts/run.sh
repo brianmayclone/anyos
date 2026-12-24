@@ -76,6 +76,9 @@
 #   --kvm         Enable hardware virtualization (KVM on Linux, HVF on macOS).
 #                   Significant speedup. Requires /dev/kvm (Linux) or HV framework (macOS).
 #
+#   --gdb         Wait for GDB on port 1234 before the guest starts. Then run:
+#                   gdb -ex 'target remote :1234' build/kernel/x86_64-anyos/release/anyos_kernel.elf
+#
 # ── Audio ─────────────────────────────────────────────────────────────────────
 #   --audio       Enable AC'97 audio device (PulseAudio on Linux, CoreAudio on macOS)
 #
@@ -504,6 +507,9 @@ for arg in "$@"; do
         --uefi)
             UEFI_MODE=true
             ;;
+        --gdb)
+            GDB_FLAGS="-s -S"
+            ;;
         --bios)
             UEFI_MODE=false
             ;;
@@ -703,12 +709,9 @@ fi
 # ── VMware Workstation mode ─────────────────────────────────────────────────
 
 if [ "$VMWARE_WS" = true ]; then
-    # In WSL: delegate to PowerShell script (uses Windows named pipes, not Unix sockets)
     if [[ "$QEMU_BIN" == *.exe ]]; then
-        PS1_SCRIPT="$(to_win_path "${SCRIPT_DIR}/run.ps1")"
-        # Remove Windows Zone.Identifier (UNC paths from WSL are flagged as "Internet")
-        powershell.exe -NoProfile -Command "Unblock-File -Path '$PS1_SCRIPT'" 2>/dev/null
-        exec powershell.exe -ExecutionPolicy Bypass -NoProfile -Command "& { . '$PS1_SCRIPT' -VMwareWS }"
+        echo "Error: --vmware-ws needs a Linux or macOS host. Under WSL use QEMU instead."
+        exit 1
     fi
 
     BUILD_DIR="${SCRIPT_DIR}/../build"
@@ -1078,6 +1081,8 @@ elif [ "$UEFI_MODE" = true ]; then
         for path in \
             /usr/share/OVMF/OVMF_CODE.fd \
             /usr/share/edk2/x64/OVMF_CODE.fd \
+            /usr/share/edk2/x64/OVMF_CODE.4m.fd \
+            /usr/share/edk2/ovmf/OVMF_CODE.fd \
             /usr/share/qemu/OVMF.fd \
             /usr/share/edk2-ovmf/OVMF_CODE.fd; do
             if [ -f "$path" ]; then
@@ -1605,6 +1610,7 @@ QEMU_CMD="$QEMU_BIN_ESC \
     $USB_FLAGS \
     $INPUT_FLAGS \
     $SPICE_FLAGS \
-    $POWER_FLAGS"
+    $POWER_FLAGS \
+    ${GDB_FLAGS:-}"
 
 eval "$QEMU_CMD"

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Copyright (c) 2024-2026 Christian Moeller
 #
 # This project is open source and community-driven.
@@ -6,175 +6,224 @@
 #
 # SPDX-License-Identifier: MIT
 
-set -e
+# Check what this computer needs to build anyOS, and install it on request.
+# Without --install nothing is changed. Safe to run repeatedly.
+set -euo pipefail
 
-echo "Setting up anyOS development toolchain..."
-echo ""
+usage() {
+    cat <<'EOF'
+Usage: scripts/setup_toolchain.sh [--install] [--full] [--yes]
 
-# ── Detect OS ─────────────────────────────────────────────────────────────────
-
-OS="$(uname -s)"
-case "$OS" in
-    Darwin) PLATFORM="macos" ;;
-    Linux)  PLATFORM="linux" ;;
-    *)
-        echo "Error: Unsupported OS '$OS'. anyOS builds on macOS and Linux."
-        exit 1
-        ;;
-esac
-
-echo "Detected platform: $PLATFORM"
-echo ""
-
-# ── Helper: install a package ────────────────────────────────────────────────
-
-install_pkg() {
-    local name="$1"         # human-readable name
-    local brew_pkg="$2"     # Homebrew package name
-    local apt_pkg="$3"      # apt package name
-
-    echo "Installing $name..."
-    if [ "$PLATFORM" = "macos" ]; then
-        if command -v brew &> /dev/null; then
-            brew install "$brew_pkg"
-        else
-            echo "Error: Homebrew not found. Install from https://brew.sh"
-            exit 1
-        fi
-    else
-        if command -v apt-get &> /dev/null; then
-            sudo apt-get install -y "$apt_pkg"
-        else
-            echo "Error: apt-get not found. Please install $name manually."
-            exit 1
-        fi
-    fi
+  (no option)  Only check, and name everything that is missing
+  --install    Install what is missing. Shows the commands and asks first
+  --full       Also cover the optional parts (Direct3D for Windows programs,
+               macOS runtime, sound and Vulkan for Linux programs)
+  --yes        Do not ask before installing
+EOF
 }
 
-# ── Rust nightly ──────────────────────────────────────────────────────────────
+INSTALL=0 FULL=0 YES=0
+for arg in "$@"; do
+    case "$arg" in
+        --install) INSTALL=1 ;;
+        --full) FULL=1 ;;
+        --yes|-y) YES=1 ;;
+        --help|-h) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
 
-echo "--- Rust nightly ---"
-if ! command -v rustup &> /dev/null; then
-    echo "Installing rustup..."
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-    source "$HOME/.cargo/env"
-fi
-rustup install nightly
-rustup component add rust-src llvm-tools-preview --toolchain nightly
-echo ""
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+COREFS_DIR="$(dirname "$PROJECT_DIR")/corefs"
+# Keep both in step with .github/workflows/build.yml.
+RUST_NIGHTLY="${RUSTUP_TOOLCHAIN:-nightly-2026-06-11}"
+COREFS_COMMIT=75e0d8a6355ce751f49c2eba1ba9c371a3b7f627
+MUSL=x86_64-unknown-linux-musl
+PATH="$PATH:$HOME/.cargo/bin:/usr/sbin:/sbin"
 
-# ── NASM ──────────────────────────────────────────────────────────────────────
+case "$(uname -s)" in
+    Darwin) COLUMN=6; MANAGER=(brew install) ;;
+    Linux)
+        if command -v apt-get >/dev/null; then COLUMN=3; MANAGER=(sudo apt-get install -y)
+        elif command -v dnf >/dev/null; then COLUMN=4; MANAGER=(sudo dnf install -y)
+        elif command -v pacman >/dev/null; then COLUMN=5; MANAGER=(sudo pacman -S --needed --noconfirm)
+        else COLUMN=3; MANAGER=()
+        fi ;;
+    *) echo "Unsupported system. Use Linux, macOS, or WSL2 on Windows." >&2; exit 1 ;;
+esac
+if [ "$(id -u)" = 0 ] && [ "${MANAGER[0]:-}" = sudo ]; then MANAGER=("${MANAGER[@]:1}"); fi
 
-echo "--- NASM ---"
-if ! command -v nasm &> /dev/null; then
-    install_pkg "NASM" "nasm" "nasm"
-fi
-echo ""
+# group | check | apt | dnf | pacman | brew
+# A check is a program, py:MODULE, inc:HEADER, m4:MACROS, lib:FILE or ovmf. "-" means: not needed
+# or not available there.
+TABLE='
+base|git|git|git|git|git
+base|curl|curl|curl|curl|curl
+base|cc|build-essential|gcc|base-devel|-
+base|c++|build-essential|gcc-c++|base-devel|-
+base|make|make|make|make|-
+base|patch|patch|patch|patch|-
+base|cmake|cmake|cmake|cmake|cmake
+base|ninja|ninja-build|ninja-build|ninja|ninja
+base|nasm|nasm|nasm|nasm|nasm
+base|clang|clang|clang|clang|llvm
+base|ld.lld|lld|lld|lld|lld
+base|llvm-ar|llvm|llvm|llvm|llvm
+base|llvm-dlltool|llvm|llvm|llvm|llvm
+base|python3|python3|python3|python|python3
+base|py:ensurepip|python3-venv|python3-pip|python|python3
+base|py:PIL|python3-pil|python3-pillow|python-pillow|pillow
+base|autoconf|autoconf|autoconf|autoconf|-
+base|automake|automake|automake|automake|-
+base|libtoolize|libtool|libtool|libtool|-
+base|m4:libgcrypt|libgcrypt20-dev|libgcrypt-devel|libgcrypt|-
+base|lib:libc.a|libc6-dev|glibc-static|glibc|-
+base|pkg-config|pkg-config|pkgconf-pkg-config|pkgconf|pkgconf
+base|debugfs|e2fsprogs|e2fsprogs|e2fsprogs|-
+base|qemu-system-x86_64|qemu-system-x86|qemu-system-x86|qemu-desktop|qemu
+base|ovmf|ovmf|edk2-ovmf|edk2-ovmf|qemu
+full|i686-w64-mingw32-g++|g++-mingw-w64-i686-posix|mingw32-gcc-c++|mingw-w64-gcc|-
+full|x86_64-w64-mingw32-g++|g++-mingw-w64-x86-64-posix|mingw64-gcc-c++|mingw-w64-gcc|-
+full|meson|meson|meson|meson|-
+full|bison|bison|bison|bison|-
+full|flex|flex|flex|flex|-
+full|glslangValidator|glslang-tools|glslang|glslang|-
+full|py:mako|python3-mako|python3-mako|python-mako|-
+full|py:yaml|python3-yaml|python3-pyyaml|python-yaml|-
+full|py:packaging|python3-packaging|python3-packaging|python-packaging|-
+full|inc:alsa/pcm_external.h|libasound2-dev|alsa-lib-devel|alsa-lib|-
+full|inc:vulkan/vk_icd.h|libvulkan-dev|vulkan-headers|vulkan-headers|-
+full|inc:xcb/xcb.h|libxcb1-dev|libxcb-devel|libxcb|-
+'
 
-# ── CMake ─────────────────────────────────────────────────────────────────────
+present() {
+    case "$1" in
+        py:*) python3 -c "import ${1#py:}" 2>/dev/null ;;
+        inc:*) [ -f "/usr/include/${1#inc:}" ] ;;
+        m4:*) [ -f "/usr/share/aclocal/${1#m4:}.m4" ] ;;
+        lib:*)
+            local dir
+            for dir in /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/lib; do
+                [ -f "$dir/${1#lib:}" ] && return
+            done
+            return 1 ;;
+        ovmf)
+            local file
+            for file in /usr/share/{OVMF,ovmf,qemu,edk2/ovmf,edk2/x64,edk2-ovmf}/{OVMF_CODE,OVMF_CODE_4M,OVMF_CODE.4m,OVMF}.fd \
+                {/opt/homebrew,/usr/local}/share/qemu/edk2-x86_64-code.fd; do
+                [ -f "$file" ] && return
+            done
+            return 1 ;;
+        *) command -v "$1" >/dev/null ;;
+    esac
+}
 
-echo "--- CMake ---"
-if ! command -v cmake &> /dev/null; then
-    install_pkg "CMake" "cmake" "cmake"
-fi
-echo ""
+PACKAGES=() OPTIONAL=() PROBLEMS=0
+scan() {
+    local row group check package
+    PACKAGES=() OPTIONAL=() PROBLEMS=0
+    while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        IFS='|' read -r group check _ <<<"$row"
+        package=$(cut -d'|' -f"$COLUMN" <<<"$row")
+        if [ "$package" = - ] || present "$check"; then continue; fi
+        if [ "$group" = base ] || [ "$FULL" = 1 ]; then
+            echo "  missing: $check (package $package)"
+            case " ${PACKAGES[*]:-} " in *" $package "*) ;; *) PACKAGES+=("$package") ;; esac
+            PROBLEMS=1
+        else
+            OPTIONAL+=("$check")
+        fi
+    done <<<"$TABLE"
+}
 
-# ── Ninja ─────────────────────────────────────────────────────────────────────
+confirm() {
+    echo "  > $*"
+    [ "$YES" = 1 ] && return
+    local answer=
+    read -r -p "  Run this? [y/N] " answer || true
+    [[ $answer == [yYjJ]* ]]
+}
 
-echo "--- Ninja ---"
-if ! command -v ninja &> /dev/null; then
-    install_pkg "Ninja" "ninja" "ninja-build"
-fi
-echo ""
+rust_ready() {
+    local parts
+    parts=$(rustup component list --toolchain "$RUST_NIGHTLY" --installed 2>/dev/null) || return 1
+    [[ $parts == *rust-src* && $parts == *llvm-tools* ]]
+}
+musl_ready() {
+    local targets
+    targets=$(rustup target list --toolchain stable --installed 2>/dev/null) || return 1
+    [[ $targets == *"$MUSL"* ]]
+}
+corefs_ready() {
+    [ "$(git -C "$COREFS_DIR" rev-parse HEAD 2>/dev/null)" = "$COREFS_COMMIT" ]
+}
 
-# ── QEMU ──────────────────────────────────────────────────────────────────────
-
-echo "--- QEMU ---"
-if ! command -v qemu-system-x86_64 &> /dev/null; then
-    install_pkg "QEMU" "qemu" "qemu-system-x86"
-fi
-echo ""
-
-# ── i686-elf cross-compiler (for libc + TCC) ─────────────────────────────────
-
-echo "--- i686-elf-gcc cross-compiler ---"
-if ! command -v i686-elf-gcc &> /dev/null; then
-    echo "i686-elf-gcc not found."
-    if [ "$PLATFORM" = "macos" ]; then
-        echo "Installing via Homebrew tap..."
-        brew tap nativeos/i386-elf-toolchain
-        brew install i386-elf-binutils i386-elf-gcc
-        # Create symlinks: i386-elf-* -> i686-elf-*
-        BREW_PREFIX="$(brew --prefix)"
-        for tool in gcc ar as ld objcopy objdump; do
-            if [ -f "$BREW_PREFIX/bin/i386-elf-$tool" ] && [ ! -f "$BREW_PREFIX/bin/i686-elf-$tool" ]; then
-                ln -sf "$BREW_PREFIX/bin/i386-elf-$tool" "$BREW_PREFIX/bin/i686-elf-$tool"
-            fi
-        done
-    else
-        echo ""
-        echo "On Ubuntu/Debian, you can build from source or use a prebuilt toolchain:"
-        echo ""
-        echo "  Option 1 — Build from source (takes ~15 min):"
-        echo "    sudo apt-get install -y build-essential bison flex libgmp-dev"
-        echo "    libmpc-dev libmpfr-dev texinfo"
-        echo "    ./scripts/build_cross_compiler.sh"
-        echo ""
-        echo "  Option 2 — Use a prebuilt toolchain:"
-        echo "    Download from https://github.com/lordmilko/i686-elf-tools/releases"
-        echo "    Extract and add to PATH"
-        echo ""
-        echo "  The cross-compiler is needed for the C library (libc) and TCC."
-        echo "  If you only work on Rust programs, you can skip this for now."
-        echo ""
+echo "Packages"
+scan
+if [ "$PROBLEMS" = 0 ]; then
+    echo "  complete"
+elif [ "$INSTALL" = 1 ]; then
+    if [ ${#MANAGER[@]} = 0 ]; then
+        echo "  No supported package manager (apt, dnf, pacman, brew). Install them yourself." >&2
+    elif confirm "${MANAGER[@]}" "${PACKAGES[@]}"; then
+        if [[ " ${MANAGER[*]} " == *" apt-get "* ]]; then
+            "${MANAGER[@]:0:${#MANAGER[@]}-2}" update -q
+        fi
+        "${MANAGER[@]}" "${PACKAGES[@]}"
+        scan
     fi
-else
-    echo "i686-elf-gcc found: $(i686-elf-gcc --version | head -1)"
 fi
-echo ""
+FAILED=$PROBLEMS
+if [ ${#OPTIONAL[@]} -gt 0 ]; then
+    echo "  optional parts not covered (use --full): ${OPTIONAL[*]}"
+fi
 
-# ── OVMF firmware (UEFI boot, optional) ──────────────────────────────────────
-
-echo "--- OVMF firmware (optional, for UEFI boot) ---"
-if [ "$PLATFORM" = "macos" ]; then
-    OVMF_PATH="/opt/homebrew/share/qemu/edk2-x86_64-code.fd"
-    if [ -f "$OVMF_PATH" ]; then
-        echo "OVMF found at $OVMF_PATH"
-    else
-        echo "OVMF not found. Install QEMU via Homebrew to get OVMF firmware."
-        echo "  (UEFI boot is optional — BIOS boot works without it)"
-    fi
-else
-    OVMF_PATH="/usr/share/OVMF/OVMF_CODE.fd"
-    if [ -f "$OVMF_PATH" ]; then
-        echo "OVMF found at $OVMF_PATH"
-    else
-        echo "OVMF not found. Install with: sudo apt-get install ovmf"
-        echo "  (UEFI boot is optional — BIOS boot works without it)"
+echo "Rust"
+if ! command -v rustup >/dev/null; then
+    echo "  missing: rustup"
+    if [ "$INSTALL" = 1 ] && confirm "download https://sh.rustup.rs and run it for your account"; then
+        installer=$(mktemp)
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o "$installer"
+        sh "$installer" -y --profile minimal --default-toolchain none
+        rm -f "$installer"
     fi
 fi
-echo ""
-
-# ── Summary ───────────────────────────────────────────────────────────────────
-
-echo "========================================"
-echo "Toolchain versions:"
-echo "  rustc: $(rustc +nightly --version 2>/dev/null || echo 'not found')"
-echo "  nasm:  $(nasm --version 2>/dev/null || echo 'not found')"
-echo "  cmake: $(cmake --version 2>/dev/null | head -1 || echo 'not found')"
-echo "  ninja: $(ninja --version 2>/dev/null || echo 'not found')"
-echo "  qemu:  $(qemu-system-x86_64 --version 2>/dev/null | head -1 || echo 'not found')"
-if command -v i686-elf-gcc &> /dev/null; then
-    echo "  i686-elf-gcc: $(i686-elf-gcc --version 2>/dev/null | head -1)"
-else
-    echo "  i686-elf-gcc: not installed (needed for libc/TCC only)"
+if ! rust_ready; then
+    echo "  missing: $RUST_NIGHTLY with rust-src and llvm-tools-preview"
+    if [ "$INSTALL" = 1 ] && command -v rustup >/dev/null; then
+        rustup toolchain install "$RUST_NIGHTLY" --profile minimal --component rust-src --component llvm-tools-preview
+    fi
 fi
-echo "========================================"
-echo ""
-echo "Toolchain setup complete!"
-echo ""
-echo "Next steps:"
-echo "  mkdir -p build && cd build"
-echo "  cmake .. -G Ninja"
-echo "  ninja          # Build everything"
-echo "  ninja run      # Run in QEMU"
+if rust_ready; then echo "  $RUST_NIGHTLY complete"; else FAILED=1; fi
+if [ "$FULL" = 1 ] && [ "$(uname -s)" = Linux ]; then
+    if ! musl_ready && [ "$INSTALL" = 1 ] && command -v rustup >/dev/null; then
+        rustup toolchain install stable --profile minimal --target "$MUSL"
+    fi
+    if musl_ready; then echo "  stable with $MUSL complete"
+    else echo "  missing: stable with target $MUSL"; FAILED=1; fi
+fi
+
+echo "CoreFS"
+if [ ! -e "$COREFS_DIR" ] && [ "$INSTALL" = 1 ]; then
+    git clone -q https://github.com/corevm-team/corefs.git "$COREFS_DIR"
+    git -C "$COREFS_DIR" checkout -q --detach "$COREFS_COMMIT"
+fi
+if corefs_ready; then
+    echo "  complete: $COREFS_DIR"
+elif [ -e "$COREFS_DIR" ]; then
+    # Never change a checkout that may contain somebody's work.
+    echo "  warning: $COREFS_DIR is not at the tested commit $COREFS_COMMIT"
+else
+    echo "  missing: $COREFS_DIR"
+    FAILED=1
+fi
+
+echo
+if [ "$FAILED" = 0 ]; then
+    echo "Ready. Next: scripts/build.sh, then scripts/run.sh --kvm"
+else
+    if [ "$INSTALL" = 0 ]; then echo "Something is missing. Run: scripts/setup_toolchain.sh --install"
+    else echo "Something is still missing, see above."; fi
+    exit 1
+fi
