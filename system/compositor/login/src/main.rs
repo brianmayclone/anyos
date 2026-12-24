@@ -392,6 +392,14 @@ fn main() -> u32 {
     });
     back.on_click(|_| screen().close());
     win.on_key_down(|key| screen().key(key));
+    // Typing always goes to the password. A click on the background leaves
+    // the text cursor there, too.
+    win.on_click(|_| {
+        let s = screen();
+        if s.selected.is_some() && s.pending.is_none() {
+            s.field.focus();
+        }
+    });
     if has_last_user {
         screen().open(current, false);
     }
