@@ -196,6 +196,12 @@ pub struct Function {
     pub total: u64,
 }
 
+impl Module {
+    pub fn holds(&self, address: u64) -> bool {
+        (self.start..self.end).contains(&address)
+    }
+}
+
 impl Sample {
     pub fn in_program(&self) -> bool {
         self.call == IN_PROGRAM
@@ -705,7 +711,7 @@ pub fn segments(elf: &[u8]) -> Vec<(u64, u64, u64)> {
 /// What the file calls the address, `None` if it lies elsewhere. `segments`
 /// belong to the file of the module.
 pub fn file_address(address: u64, module: &Module, segments: &[(u64, u64, u64)]) -> Option<u64> {
-    if !(module.start..module.end).contains(&address) {
+    if !module.holds(address) {
         return None;
     }
     let offset = address - module.start + module.offset;

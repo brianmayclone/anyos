@@ -147,7 +147,7 @@ pub fn ended() -> bool {
         if profiling.kind == Kind::Kernel {
             profile.mark_driver(|_| false);
         }
-        searches(&profile, &profiling.program, profiling.kind != Kind::Linux, &mut profiling.places)
+        searches(&profile, &profiling.program, profiling.kind, &mut profiling.places)
     };
     let places = core::mem::take(&mut profiling.places);
     profiling.finder = Some(Finder::new("profile", searches, places, profiling.kind == Kind::Linux));
@@ -249,7 +249,8 @@ pub fn forget() {
 
 /// Sorts the addresses by the files they belong to. What belongs to no file
 /// gets a name at once.
-fn searches(profile: &Profile, program: &str, native: bool, places: &mut Places) -> Vec<Search> {
+fn searches(profile: &Profile, program: &str, kind: Kind, places: &mut Places) -> Vec<Search> {
+    let native = kind != Kind::Linux;
     let mut files: Vec<(Search, Vec<(u64, u64, u64)>)> = Vec::new();
     let mut add = |file: String| {
         let host = if native { file.clone() } else { format!("{}{file}", workspace::LINUX) };
@@ -277,7 +278,15 @@ fn searches(profile: &Profile, program: &str, native: bool, places: &mut Places)
             }
         }
         if !found {
-            places.insert(address, unknown(t("Code of the system"), ""));
+            // The libraries of anyOS have no names inside.
+            let library = profile.modules.iter().find(|m| native && m.holds(address));
+            let text = match library {
+                Some(_) => t("Code of {}"),
+                // The start before the kernel, and what runs on it.
+                None if kind == Kind::Kernel => t("Firmware and programs"),
+                None => t("Code of the system"),
+            };
+            places.insert(address, unknown(text, library.map_or("", |m| &m.file)));
         }
     }
     files.into_iter().map(|f| f.0).filter(|s| !s.addresses.is_empty() && !s.file.contains(' ')).collect()

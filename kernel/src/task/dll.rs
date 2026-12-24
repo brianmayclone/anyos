@@ -1228,6 +1228,20 @@ fn load_dlib_v3_dynamic(data: &[u8], path: &str) -> Option<u64> {
     Some(base)
 }
 
+/// All loaded libraries, one line each: first and last address of their code,
+/// offset in the file, name. They have the same place in every process.
+pub fn list() -> alloc::string::String {
+    let dlls = LOADED_DLLS.lock();
+    let mut out = alloc::string::String::new();
+    for dll in dlls.iter() {
+        let end = dll.base_vaddr + dll.ro_pages.len() as u64 * crate::memory::FRAME_SIZE as u64;
+        let name = dll.name.split(|&b| b == 0).next().unwrap_or(&[]);
+        let name = alloc::string::String::from_utf8_lossy(name);
+        out.push_str(&alloc::format!("{:x} {:x} 0 /Libraries/{}\n", dll.base_vaddr, end, name));
+    }
+    out
+}
+
 /// Get the base address of a loaded DLIB by path name.
 pub fn get_dll_base(path: &str) -> Option<u64> {
     let name = path.rsplit('/').next().unwrap_or(path);

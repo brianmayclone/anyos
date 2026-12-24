@@ -238,8 +238,9 @@ pub fn record_totals(tid: u32, buf: &mut [u8]) -> Option<usize> {
     record(tid, 3, buf)
 }
 
-/// The mapped program files of a Linux process, one line each: first and last
-/// address and offset in the file, all hexadecimal, and the name.
+/// The mapped program files of a Linux process, or the shared libraries of
+/// anyOS for other programs, one line each: first and last address and offset in
+/// the file, all hexadecimal, and the name.
 pub fn record_files(tid: u32, buf: &mut [u8]) -> Option<usize> {
     record(tid, 4, buf)
 }

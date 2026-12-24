@@ -424,8 +424,9 @@ pub fn ended(tid: u32) -> Option<String> {
     }).collect())
 }
 
-/// The mapped program files of a Linux process, one line each: first and last
-/// address, offset in the file, name.
+/// The mapped program files of a Linux process, or the libraries that programs
+/// of anyOS itself share, one line each: first and last address, offset in the
+/// file, name.
 pub fn files(tid: u32) -> Option<String> {
     let space = session(tid, |s| s.space)?;
     remember_files(space);
@@ -441,11 +442,15 @@ fn remember_files(space: PhysAddr) {
         let Some(name) = region.name.as_deref().filter(|_| region.prot as u32 & EXECUTABLE != 0) else { continue };
         text.push_str(&format!("{:x} {:x} {:x} {}\n", region.start, region.end, region.offset, name));
     }
-    if text.is_empty() {
-        return;
+    // An ending Linux program has no files any more. Those seen before stay.
+    let shared = text.is_empty();
+    if shared {
+        text = crate::task::dll::list();
     }
     let mut state = STATE.lock();
     if let Some(record) = state.of_space(space).and_then(|s| s.record.as_mut()) {
-        record.files = text;
+        if !shared || record.files.is_empty() {
+            record.files = text;
+        }
     }
 }

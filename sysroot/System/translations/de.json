@@ -4231,5 +4231,7 @@
   "Save Recording...": "Aufzeichnung speichern …",
   "Save Recording": "Aufzeichnung speichern",
   "This file is not a recording": "Diese Datei ist keine Aufzeichnung",
-  "Saved {}": "{} gespeichert"
+  "Saved {}": "{} gespeichert",
+  "Code of {}": "Code von {}",
+  "Firmware and programs": "Firmware und Programme"
 }

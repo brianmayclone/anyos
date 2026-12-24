@@ -2121,5 +2121,7 @@
   "Save Recording...": "Enregistrer les mesures…",
   "Save Recording": "Enregistrer les mesures",
   "This file is not a recording": "Ce fichier n’est pas un enregistrement",
-  "Saved {}": "{} enregistré"
+  "Saved {}": "{} enregistré",
+  "Code of {}": "Code de {}",
+  "Firmware and programs": "Micrologiciel et programmes"
 }
