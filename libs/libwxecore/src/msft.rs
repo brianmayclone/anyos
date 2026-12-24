@@ -35,12 +35,52 @@ pub fn lookup<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<TypeInfo<'a>> {
     resolve(image, iid, None)
 }
 
+/// What a user-defined type refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Interface([u8; 16]),
+    Record,
+    Other,
+}
+
 /// References from an interface to other interfaces.
 #[derive(Default)]
 struct Links {
     base: Option<[u8; 16]>,
     /// Interfaces behind typed results, by vtable slot.
     results: Vec<(u16, [u8; 16])>,
+    /// User-defined types by vtable slot and argument.
+    targets: Vec<(u16, u8, Target)>,
+}
+
+/// The complete table with inherited methods in slot order, and the type
+/// behind every user-defined argument by slot and index.
+pub fn lookup_apartment<'a>(
+    image: &'a [u8],
+    iid: &[u8; 16],
+) -> Option<(TypeInfo<'a>, Vec<(u16, u8, Target)>)> {
+    let mut links = Links::default();
+    let mut info = resolve(image, iid, Some(&mut links))?;
+    let mut targets = core::mem::take(&mut links.targets);
+    for _ in 0..16 {
+        let first = (info.vtable_slots as usize).checked_sub(info.methods.len())?;
+        // The methods of IUnknown and IDispatch are known to every proxy.
+        let dispatch = links.base == Some(IDISPATCH) || info.kind == 4 || info.flags & 0x1040 != 0;
+        if first == 3 && links.base == Some(IUNKNOWN) || first == 7 && dispatch {
+            info.methods.sort_unstable_by_key(|m| m.slot);
+            return Some((info, targets));
+        }
+        let mut next = Links::default();
+        let base = resolve(image, &links.base?, Some(&mut next))?;
+        if first <= 3 || base.vtable_slots as usize != first {
+            return None;
+        }
+        info.methods.extend(base.methods);
+        info.flags |= base.flags & 0x1040;
+        targets.extend(next.targets);
+        links.base = next.base;
+    }
+    None
 }
 
 /// The complete table with inherited methods, and the interface behind every
@@ -191,6 +231,7 @@ fn resolve<'a>(
                 return None;
             }
             let mut typed = Vec::new();
+            let mut targets = Vec::new();
             info.methods = methods(
                 image.get(start..)?,
                 names,
@@ -199,8 +240,10 @@ fn resolve<'a>(
                 funcs + vars,
                 info.vtable_slots,
                 &mut typed,
+                &mut targets,
             )?;
             if let Some(links) = links {
+                links.targets = targets;
                 for (slot, href) in typed {
                     links.results.push((slot, refs.interface(href)?));
                 }
@@ -240,6 +283,7 @@ fn methods<'a>(
     total: usize,
     slots: u16,
     typed: &mut Vec<(u16, u32)>,
+    targets: &mut Vec<(u16, u8, Target)>,
 ) -> Option<Vec<Method<'a>>> {
     let len = long(data, 0)? as usize;
     let (records, tables) = data.get(4..)?.split_at_checked(len)?;
@@ -297,6 +341,9 @@ fn methods<'a>(
                 flags |= 16;
             }
             let (arg, href) = refs.parameter(long(p, 0)?, flags)?;
+            if let (29, Some(slot), Some(href)) = (arg.vt, slot, href) {
+                targets.push((slot, index as u8, refs.target(href)));
+            }
             // [out, retval] with a pointer to an interface pointer.
             if let (29, 2, 10, Some(slot), Some(href)) =
                 (arg.vt, arg.pointers, arg.flags, slot, href)
@@ -342,6 +389,7 @@ struct References<'a> {
 }
 
 const IUNKNOWN: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46];
+const IDISPATCH: [u8; 16] = [0, 4, 2, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46];
 
 /// OLE_COLOR of the standard library, an alias for a DWORD.
 const OLE_COLOR: [u8; 16] = [
@@ -381,6 +429,34 @@ impl References<'_> {
             return None;
         }
         Some((info >> 24 & 15, self.guid(long(import, 8)?)?))
+    }
+
+    fn target(&self, mut href: u32) -> Target {
+        if let Some(iid) = self.interface(href) {
+            return Target::Interface(iid);
+        }
+        for _ in 0..8 {
+            let kind = if href & 3 == 0 {
+                self.local(href).and_then(|ty| long(ty, 0))
+            } else {
+                // A record needs no GUID to be told from an interface.
+                self.imports.get(href as usize & !3..).and_then(|i| long(i, 0)).map(|i| i >> 24)
+            };
+            match kind.map(|k| k & 15) {
+                Some(1 | 7) => return Target::Record,
+                // An alias: continue with the type it stands for.
+                Some(6) if href & 3 == 0 => {
+                    let code = self.local(href).and_then(|ty| long(ty, 84)).unwrap_or(u32::MAX);
+                    let next = self.descs.get(code as usize..).and_then(|d| Some((word(d, 0)?, long(d, 4)?)));
+                    match next {
+                        Some((29, h)) => href = h,
+                        _ => return Target::Other,
+                    }
+                }
+                _ => return Target::Other,
+            }
+        }
+        Target::Other
     }
 
     fn interface(&self, href: u32) -> Option<[u8; 16]> {
@@ -425,6 +501,20 @@ impl References<'_> {
         None
     }
 
+    /// The VARTYPE of an array: VT_ARRAY with the type of its elements, or
+    /// without one if they have no simple type.
+    fn array(&self, code: u32) -> u16 {
+        let element = if code & 0x8000_0000 != 0 {
+            Some(code as u16 & 0xfff)
+        } else {
+            self.descs
+                .get(code as usize..)
+                .and_then(|d| Some((word(d, 0)?, long(d, 4)?)))
+                .and_then(|(vt, href)| if vt == 29 { self.simple(href) } else { None })
+        };
+        0x2000 | element.unwrap_or(0)
+    }
+
     /// The second value is the reference of a user-defined type.
     fn parameter(&self, mut code: u32, flags: u16) -> Option<(Param, Option<u32>)> {
         // The high bit selects an immediate VARTYPE. Otherwise follow a bounded
@@ -446,12 +536,17 @@ impl References<'_> {
                 if vt == 29 {
                     href = Some(long(desc, 4)?);
                 }
-                href.and_then(|h| self.simple(h)).unwrap_or(vt)
+                if vt == 27 {
+                    self.array(long(desc, 4)?)
+                } else {
+                    href.and_then(|h| self.simple(h)).unwrap_or(vt)
+                }
             };
             let width = match vt {
                 24 => Some(0),
                 5..=7 | 20 | 21 => Some(8),
                 12 | 14 => Some(16),
+                0x2000..=0x2fff => Some(4),
                 2..=4 | 8..=11 | 13 | 16..=19 | 22 | 23 | 25 | 30 | 31 => Some(4),
                 29 if code & 0x8000_0000 == 0 => None,
                 _ => return None,

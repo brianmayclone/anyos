@@ -135,8 +135,8 @@ int wxe_callback_read(const void *iid, int server, unsigned slot, unsigned index
     return n > 16 ? n : 0;
 }
 
-// Use only TYPELIB resources of modules in this process. No registry lookup,
-// sibling files or peer-supplied metadata are allowed for direct calls.
+// The TYPELIB resource of a module in this process. Metadata supplied by a
+// peer is never used for direct calls.
 static const Byte *module_library(uintptr_t module, unsigned *len) {
     *len = 0;
 #ifdef _M_X64
@@ -151,6 +151,11 @@ int wxe_module_type_metadata(uintptr_t module, const void *iid, void *target, un
     return read_automation_metadata(iid, 15u, target, capacity, resource, len, NULL);
 }
 
+// The caller owns the bytes of a library that is registered on this system.
+int wxe_library_metadata(const void *data, unsigned len, const void *iid, unsigned op, void *target, unsigned capacity) {
+    return read_automation_metadata(iid, op, target, capacity, data, len, NULL);
+}
+
 #ifdef _M_IX86
 int wxe_type_metadata(const void *iid, void *target, unsigned capacity) {
     unsigned len;
@@ -161,12 +166,13 @@ int wxe_type_metadata(const void *iid, void *target, unsigned capacity) {
 // A component loaded into this process describes its own interfaces, also
 // when the program that loaded it has a type library or none at all.
 unsigned wxe_module_at(unsigned index);
-int wxe_automation_read_local(const void *iid, void *target, unsigned capacity) {
+#include "win32/automation_registered.h"
+static int read_local_metadata(const void *iid, unsigned op, void *target, unsigned capacity) {
     if (!iid || !target || !capacity) return 0;
     const Byte *asked = NULL;
     unsigned asked_len = 0;
     for (unsigned i = 0, module = 0;; module = wxe_module_at(i++)) {
-        if (i && !module) return 0;
+        if (i && !module) return wxe_registered_interface(iid, op, target, capacity);
         unsigned len;
         const Byte *resource = module_library(module, &len);
         // Installers load the same component again and again.
@@ -174,8 +180,15 @@ int wxe_automation_read_local(const void *iid, void *target, unsigned capacity) 
         for (unsigned j = 0; same && resource && j < len; ++j) same = resource[j] == asked[j];
         if (same) continue;
         if (resource) asked = resource, asked_len = len;
-        int n = resource ? read_automation_metadata(iid, 11u, target, capacity, resource, len, NULL) : 0;
+        int n = resource ? read_automation_metadata(iid, op, target, capacity, resource, len, NULL) : 0;
         if (n) return n;
     }
+}
+int wxe_automation_read_local(const void *iid, void *target, unsigned capacity) {
+    return read_local_metadata(iid, 11u, target, capacity);
+}
+// For sta_shape.c. Knows more signatures, but only of MSFT libraries.
+int wxe_apartment_metadata(const void *iid, void *target, unsigned capacity) {
+    return read_local_metadata(iid, 16u, target, capacity);
 }
 #endif

@@ -540,6 +540,9 @@ fn msft_type_info(lib: &[u8], iid: &[u8; 16]) -> Option<Vec<u8>> {
             && (m.result.vt, m.result.pointers) == (25, 0)
             && m.arguments.len() <= 12
             && m.arguments.iter().all(|p| match p.pointers {
+                0 | 1 if p.vt & 0x2000 != 0 => {
+                    matches!(p.vt & 0xfff, 2..=13 | 16..=23) && (p.pointers == 1 || p.flags & 2 == 0)
+                }
                 0 => matches!(p.vt, 2 | 3 | 6 | 8..=13 | 16..=23) && p.flags & 2 == 0,
                 1 => matches!(p.vt, 2..=13 | 16..=23),
                 _ => false,
@@ -550,7 +553,8 @@ fn msft_type_info(lib: &[u8], iid: &[u8; 16]) -> Option<Vec<u8>> {
         payload.extend_from_slice(&[slot as u8, m.invoke, arguments.len() as u8, 0]);
         for p in arguments {
             let words = p.stack_bytes.map_or(0, |b| b / 4) as u8;
-            payload.extend_from_slice(&[p.vt as u8, p.flags as u8, p.pointers, words]);
+            let array = if p.vt & 0x2000 != 0 { 0x80 } else { 0 };
+            payload.extend_from_slice(&[p.vt as u8, p.flags as u8, p.pointers | array, words]);
         }
         append_method_name(&mut payload, m.name)?;
     }
@@ -650,6 +654,9 @@ fn automation(response: &mut Vec<u8>, size: usize, op: u16) -> Result<(), u32> {
         local_type_info(lib, &iid)
     } else if op == 15 {
         msft_type_info(lib, &iid)
+    } else if op == 16 {
+        crate::msft::lookup_apartment(lib, &iid)
+            .and_then(|(info, targets)| crate::apartment_abi::encode(&iid, &info, &targets))
     } else if op == 11 && lib.starts_with(b"SLTG") {
         crate::automation_abi::encode_sltg_local(&iid, lib)
     } else if op == 11 && lib.starts_with(b"MSFT") {
@@ -675,11 +682,11 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
     receive(&mut header)?;
     let op = u16::from_le_bytes(header[..2].try_into().unwrap());
     let units = u16::from_le_bytes(header[2..4].try_into().unwrap()) as usize;
-    if units > 8192 || (matches!(op, 3 | 12..=15) && units != 0) {
+    if units > 8192 || (matches!(op, 3 | 12..=16) && units != 0) {
         return Err(INVALID);
     }
     let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-    if matches!(op, 6 | 7 | 11..=15) && units == 0 {
+    if matches!(op, 6 | 7 | 11..=16) && units == 0 {
         return automation(response, size, op);
     }
     let drive = crate::config::WxeConfig::defaults().drive_c;

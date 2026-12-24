@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-// The MSFT type library inside a module of the running program: the parts of
-// ITypeInfo that a class needs to answer its own IDispatch. The metadata
-// comes from src/msi/worker.rs, checked and without pointers. Libraries in
-// files of others never supply slots to call.
+// The MSFT type library inside a module of the running program or in a file
+// this program opened by path or registration: the parts of ITypeInfo that a
+// class needs to answer its own IDispatch. The metadata comes from
+// src/msi/worker.rs, checked and without pointers.
 #pragma once
+#include "automation_registered.h"
 #ifdef _M_IX86
 #define API __stdcall
 #else
@@ -21,7 +22,8 @@ typedef struct {
 } TypeObject;
 // GUID, versions and method count, then for each method its DISPID, slot,
 // INVOKEKIND, argument count, one spare byte, arguments and name. Slot zero
-// marks a signature that cannot be called. "words" counts Win32 stack words.
+// marks a signature that cannot be called. The high bit of "pointers" marks
+// an array of "vt". "words" counts Win32 stack words.
 typedef struct { uint8_t vt, flags, pointers, words; } TypeArg;
 typedef struct {
     int32_t id;
@@ -47,10 +49,13 @@ static u32 API to_query(TypeObject *o, const u32 *iid, void **out) {
     return 0;
 }
 
-static u32 to_make(uintptr_t module, void *const *vt, const void *iid, TypeObject **out) {
+// Without the bytes of a library, use the one inside the module.
+typedef struct { uintptr_t module; const void *data; u32 bytes; } TypeSource;
+static u32 to_make(TypeSource from, void *const *vt, const void *iid, TypeObject **out) {
     TypeObject *o = malloc(sizeof *o + TL_BYTES);
     if (!o) return NO_MEMORY;
-    int n = wxe_module_type_metadata(module, iid, o->data, TL_BYTES);
+    int n = from.data ? wxe_library_metadata(from.data, from.bytes, iid, 15u, o->data, TL_BYTES)
+                      : wxe_module_type_metadata(from.module, iid, o->data, TL_BYTES);
     if (n < 24) {
         free(o);
         return TL_MISSING;
@@ -95,7 +100,9 @@ static u32 API ti_names(TypeObject *info, const u16 **names, u32 count, int32_t 
     return 0x80020006u; // DISP_E_UNKNOWNNAME
 }
 
+static u32 ti_type(const TypeArg *p) { return p->vt | (p->pointers & 0x80 ? VT_ARRAY : 0); }
 static u32 ti_width(u32 vt) {
+    if (vt & VT_ARRAY) return sizeof(void *);
     return vt == 16 || vt == 17 ? 1 : vt == 2 || vt == 11 || vt == 18 ? 2 :
            vt == 5 || vt == 6 || vt == 7 || vt == 20 || vt == 21 || vt == 8 || vt == 9 || vt == 13 ? 8 :
            vt == 3 || vt == 4 || vt == 10 || vt == 19 || vt == 22 || vt == 23 ? 4 : 0;
@@ -143,7 +150,10 @@ static u32 API ti_invoke(TypeObject *info, void *self, int32_t id, u16 flags, Pa
     } while (m.id != id || !(m.invoke & flags));
     if (!m.slot) return NOT_IMPLEMENTED;
 #ifdef _M_IX86
-    for (u32 i = 0; i < m.count; ++i) if (m.args[i].words != 1) return NOT_IMPLEMENTED;
+    for (u32 i = 0; i < m.count; ++i) {
+        u32 words = m.args[i].words;
+        if (words != 1 && words != 2 && (words != 4 || m.args[i].vt != VT_VARIANT)) return NOT_IMPLEMENTED;
+    }
 #endif
     // DISPID_PROPERTYPUT names the new value, which is the last argument.
     if (params->named && !(params->named == 1 && params->ids && params->ids[0] == -3 && (m.invoke & 12)))
@@ -152,17 +162,18 @@ static u32 API ti_invoke(TypeObject *info, void *self, int32_t id, u16 flags, Pa
     uintptr_t a[TL_ARGS] = {0};
     for (u32 i = 0; i < m.count && !hr; ++i) {
         const TypeArg *p = &m.args[i];
+        const u32 vt = ti_type(p);
         if (p->flags & LCID) {
             a[i] = 0x400;
             continue;
         }
         if (p->flags & RETVAL) {
-            value.type = p->vt == VT_VARIANT ? VT_EMPTY : p->vt;
-            a[i] = p->vt == VT_VARIANT ? (uintptr_t)&value : (uintptr_t)&value.bits;
+            value.type = vt == VT_VARIANT ? VT_EMPTY : vt;
+            a[i] = vt == VT_VARIANT ? (uintptr_t)&value : (uintptr_t)&value.bits;
             continue;
         }
         if (used == count) { // Omitted arguments must be optional.
-            if (!(p->flags & OPTIONAL) || p->vt != VT_VARIANT) hr = 0x8002000eu; // DISP_E_BADPARAMCOUNT
+            if (!(p->flags & OPTIONAL) || vt != VT_VARIANT) hr = 0x8002000eu; // DISP_E_BADPARAMCOUNT
             cells[i].type = VT_ERROR;
             cells[i].number = (int32_t)0x80020004u;
             a[i] = (uintptr_t)&cells[i];
@@ -171,27 +182,42 @@ static u32 API ti_invoke(TypeObject *info, void *self, int32_t id, u16 flags, Pa
         u32 index = count - ++used;
         const Variant *arg = &params->args[index];
         u32 plain = arg->type & ~(u32)VT_BYREF;
-        if (p->pointers) {
+        if (p->pointers & 0x7f) {
             // Values changed by the method must reach the caller's storage.
             if ((arg->type & VT_BYREF) && arg->object &&
-                (plain == p->vt || (ti_width(plain) == 4 && ti_width(p->vt) == 4 && plain != VT_R4 && p->vt != VT_R4)))
+                (plain == vt || (ti_width(plain) == 4 && ti_width(vt) == 4 && plain != VT_R4 && vt != VT_R4)))
                 a[i] = (uintptr_t)arg->object;
-            else if (p->vt == VT_VARIANT && !(p->flags & OUT) && !(hr = VariantCopy(&cells[i], arg)))
+            else if (vt == VT_VARIANT && !(p->flags & OUT) && !(hr = VariantCopy(&cells[i], arg)))
                 a[i] = (uintptr_t)&cells[i];
             else if (!hr) hr = MISMATCH;
-        } else if (p->vt == VT_VARIANT) {
+        } else if (vt == VT_VARIANT) {
             hr = VariantCopy(&cells[i], arg);
             a[i] = (uintptr_t)&cells[i];
         } else {
-            hr = arg->type == p->vt ? VariantCopy(&cells[i], arg) : WxeVariantChangeType(&cells[i], arg, 0, p->vt);
-            u32 width = ti_width(p->vt);
+            hr = arg->type == vt ? VariantCopy(&cells[i], arg) : WxeVariantChangeType(&cells[i], arg, 0, vt);
+            u32 width = ti_width(vt);
+            if (width > sizeof a[i]) width = sizeof a[i];
             __builtin_memcpy(&a[i], &cells[i].bits, width);
         }
         if (hr && bad) *bad = index;
     }
     if (!hr && used != count) hr = 0x8002000eu;
     if (!hr) {
-        hr = own_call((*(void ***)self)[m.slot], self, a, m.count);
+#ifdef _M_IX86
+        // Values wider than a stack word are passed in place.
+        uintptr_t stack[TL_ARGS * 4];
+        u32 words = 0;
+        for (u32 i = 0; i < m.count; ++i) {
+            const void *from = m.args[i].words == 1 ? (void *)&a[i] :
+                               m.args[i].words == 2 ? (void *)&cells[i].bits : (void *)&cells[i];
+            __builtin_memcpy(stack + words, from, m.args[i].words * sizeof *stack);
+            words += m.args[i].words;
+        }
+#else
+        const uintptr_t *stack = a;
+        u32 words = m.count;
+#endif
+        hr = own_call((*(void ***)self)[m.slot], self, stack, words);
         if (hr >> 31) {
             if (exception) *exception = (TypeError){.status = hr};
             hr = 0x80020009u; // DISP_E_EXCEPTION
@@ -224,10 +250,10 @@ static void *const type_info_methods[22] = {
 };
 
 // Fails if the library was replaced since its identity was read.
-static u32 own_type_info(uintptr_t module, const void *library, const void *iid, TypeObject **out) {
+static u32 own_type_info(TypeSource from, const void *library, const void *iid, TypeObject **out) {
     if (!out) return 0x80004003u;
     *out = NULL;
-    u32 hr = iid ? to_make(module, type_info_methods, iid, out) : BAD_ARG;
+    u32 hr = iid ? to_make(from, type_info_methods, iid, out) : BAD_ARG;
     if (!hr && __builtin_memcmp(library, (*out)->data, 20)) {
         to_release(*out);
         *out = NULL;

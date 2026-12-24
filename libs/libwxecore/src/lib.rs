@@ -6,6 +6,7 @@ pub mod config;
 pub mod typelib;
 pub mod sltg;
 pub mod msft;
+pub mod apartment_abi;
 pub mod automation_abi;
 pub mod msi;
 pub mod shell_link;

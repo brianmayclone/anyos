@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Direct calls through the type library of a module loaded into a Win32
-// program. See typelib_own.h.
+// Direct calls through a type library opened by a Win32 program. See
+// typelib_own.h.
 #include "automation.h"
 
 typedef struct { Variant *args; int32_t *ids; u32 count, named; } Params;
@@ -13,6 +13,6 @@ extern void free(void *);
 #define WxeVariantChangeType VariantChangeType
 #include "typelib_own.h"
 
-u32 wxe_module_type_info(u32 module, const void *library, const void *iid, void **out) {
-    return own_type_info(module, library, iid, (TypeObject **)out);
+u32 wxe_library_type_info(const void *data, u32 bytes, const void *library, const void *iid, void **out) {
+    return own_type_info((TypeSource){.data = data, .bytes = bytes}, library, iid, (TypeObject **)out);
 }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Load a raw type library or the default TYPELIB resource without executing
 // the image. Keep the validated metadata separate from local SLTG dispatch.
-// Only the library of a module of this process describes slots to call.
 #pragma once
 #include "msft_library.h"
 #include "resource.h"
+#include "typelib_registry.h"
 u32 API LoadLibraryExW(const u16 *, u32, u32);
 u32 API CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, u32);
 int API GetFileSizeEx(u32, int64_t *);
@@ -17,16 +17,24 @@ long API RegCloseKey(u32);
 typedef struct {
     LocalTypeLib base;
     MsftMetadata metadata;
-    u32 module;
+    u8 *bytes;
+    u32 length;
 } MsftLibrary;
-u32 API GetModuleHandleW(const u16 *);
-u32 wxe_module_type_info(u32, const void *, const void *, void **);
+u32 wxe_library_type_info(const void *, u32, const void *, const void *, void **);
+static u32 API msft_release(MsftLibrary *lib) {
+    u32 refs = __atomic_sub_fetch(&lib->base.refs, 1, __ATOMIC_ACQ_REL);
+    if (!refs) {
+        free(lib->bytes);
+        free(lib);
+    }
+    return refs;
+}
 static u32 API msft_info(MsftLibrary *lib, const Guid *iid, void **out) {
     if (!out) return BAD_PTR;
     *out = NULL;
     // GUID and both versions, as they start the metadata.
     struct { Guid id; u16 major, minor; } key = {lib->base.id, lib->base.major, lib->base.minor};
-    return lib->module ? wxe_module_type_info(lib->module, &key, iid, out) : NOT_IMPL;
+    return wxe_library_type_info(lib->bytes, lib->length, &key, iid, out);
 }
 static u32 API msft_kind(MsftLibrary *lib, u32 i, u32 *kind) {
     if (!kind) return BAD_PTR;
@@ -59,7 +67,7 @@ static u32 API msft_docs(MsftLibrary *lib, int index, u16 **name, u16 **doc, u32
     return 0;
 }
 static void *const msft_methods[13] = {
-    tl_query, tl_add, tl_release, tl_count, tl_no3, msft_kind, msft_info, msft_attr, tl_no2,
+    tl_query, tl_add, msft_release, tl_count, tl_no3, msft_kind, msft_info, msft_attr, tl_no2,
     msft_docs, tl_no4, tl_no6, msft_release_attr
 };
 
@@ -67,7 +75,9 @@ static int absolute_library(const u16 *p) {
     return p && ti_lower(p[0]) == 'c' && p[1] == ':' && (p[2] == '\\' || p[2] == '/') && p[3];
 }
 
-static u32 msft_read(const u16 *path, MsftMetadata *metadata) {
+// On success the library owns a copy of the file or resource.
+static u32 msft_read(const u16 *path, MsftLibrary *lib) {
+    MsftMetadata *metadata = &lib->metadata;
     const u32 failed = 0x80029c4a; // TYPE_E_CANTLOADLIBRARY
     u32 file = CreateFileW(path, 0x80000000, 7, NULL, 3, 0, 0);
     if (file == UINT32_MAX) return failed;
@@ -81,9 +91,14 @@ static u32 msft_read(const u16 *path, MsftMetadata *metadata) {
         u32 module = LoadLibraryExW(path, 0, 2);
         if (!module) return failed;
         Resource *r = FindResourceW(module, (const u16 *)1, L"TYPELIB");
-        int ok = r && msft_metadata(PTR(r->address), r->length, metadata);
+        u32 hr = r && msft_metadata(PTR(r->address), r->length, metadata) ? 0 : failed;
+        if (!hr) {
+            lib->bytes = malloc(lib->length = r->length);
+            if (lib->bytes) __builtin_memcpy(lib->bytes, PTR(r->address), r->length);
+            else hr = 0x8007000e;
+        }
         FreeLibrary(module);
-        return ok ? 0 : failed;
+        return hr;
     }
     int64_t size;
     u32 hr = failed;
@@ -96,7 +111,8 @@ static u32 msft_read(const u16 *path, MsftMetadata *metadata) {
             while (pos < size && ReadFile(file, bytes + pos, (u32)size - pos, &got, NULL) &&
                    got && got <= (u32)size - pos) pos += got;
             if (pos == size && msft_metadata(bytes, pos, metadata)) hr = 0;
-            free(bytes);
+            if (hr) free(bytes);
+            else lib->bytes = bytes, lib->length = pos;
         }
     }
     CloseHandle(file);
@@ -110,13 +126,18 @@ u32 WIN(LoadTypeLib, 8) LoadTypeLib(const u16 *path, void **out) {
     if (!absolute_library(path)) return 0x80029c4a;
     MsftLibrary *lib = malloc(sizeof *lib);
     if (!lib) return 0x8007000e;
-    u32 hr = msft_read(path, &lib->metadata);
+    u32 hr = msft_read(path, lib);
     if (hr) { free(lib); return hr; }
     LibraryAttr *a = &lib->metadata.attr;
     lib->base = (LocalTypeLib){msft_methods, 1, a->id, a->major, a->minor, lib->metadata.count};
-    lib->module = GetModuleHandleW(path);
     *out = lib;
     return 0;
+}
+
+const void *wxe_library_bytes(const void *library, u32 *length) {
+    const MsftLibrary *lib = library;
+    *length = lib->length;
+    return lib->bytes;
 }
 
 static u16 *msft_hex(u16 *to, u32 x) {
@@ -174,6 +195,11 @@ u32 WIN(RegisterTypeLib, 12) RegisterTypeLib(LocalTypeLib *lib, const u16 *path,
     int written = msft_write(key, help, msft_len(help));
     free(dir);
     if (!written) return error;
+    u16 version[16];
+    u16 *dot = msft_hex(version, lib->major);
+    *dot = L'.';
+    msft_hex(dot + 1, lib->minor);
+    if (!wxe_register_interfaces(lib, lib->id.bytes, version)) return error;
     p = msft_hex(p, m->attr.locale);
     __builtin_memcpy(p, L"\\win32", sizeof L"\\win32");
     return msft_write(key, path, n) ? 0 : error;

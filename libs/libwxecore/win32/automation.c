@@ -2,18 +2,22 @@
 // OLE Automation strings carry a byte count independent of embedded NULs.
 // The linker exports the public names and the OLEAUT32 import ordinals.
 #include "automation.h"
+#ifdef _M_IX86
+#include "typelib_registry.h"
+#endif
 
 extern void *malloc(size_t);
 extern void free(void *);
 
 #ifdef _M_IX86
-// The PE32 loader can resolve the current image's embedded library.
+// The library of the program itself needs no registration.
 u32 __stdcall LoadRegTypeLib(const void *id, u16 major, u16 minor, u32 locale, void **out) {
     extern u32 wxe_load_type_library(const void *, u16, u16, void **);
-    (void)locale;
     if (!out) return 0x80070057u; // E_INVALIDARG
     *out = NULL;
-    return id ? wxe_load_type_library(id, major, minor, out) : 0x80070057u;
+    if (!id) return 0x80070057u;
+    u32 hr = wxe_load_type_library(id, major, minor, out);
+    return hr ? wxe_load_registered_library(id, major, minor, locale, out) : 0;
 }
 #endif
 
@@ -284,6 +288,14 @@ u32 __stdcall VariantChangeType(Variant *dest, const Variant *src, u16 flags, u1
     Variant result = {.type = target};
     if (target == VT_EMPTY || target == VT_NULL)
         return replace_variant(dest, result);
+    if ((v.type == VT_DISPATCH && target == VT_UNKNOWN) || (v.type == VT_UNKNOWN && target == VT_DISPATCH)) {
+        // An object converts by asking it for the other interface.
+        const u32 id[4] = {target == VT_DISPATCH ? 0x20400 : 0, 0, 0xc0, 0x46000000};
+        typedef u32 (__stdcall *Query)(void *, const u32 *, void **);
+        if (v.object && ((*(Query **)v.object)[0](v.object, id, &result.object) >> 31))
+            return AUTO_TYPE;
+        return replace_variant(dest, result);
+    }
     int64_t number;
     hr = read_number(&v, target, &number);
     if (hr)
