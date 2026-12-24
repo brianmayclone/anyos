@@ -10,7 +10,8 @@ tiles of the picture. `lavapipe-micromap.patch` adds an extension that Mesa lack
 driver, `VK_EXT_opacity_micromap`: maps that tell for the parts of a triangle whether a ray
 passes through. `tests/axe/micromap` compares it with the reference code of the extension.
 `lavapipe-samplers.patch` shares one table of functions between all textures. Mesa keeps
-32 KiB for every combination of texture type and sampler, which had grown to 256 MB in Solar Bay.
+32 KiB for every combination of texture type and sampler, now only for those in use. Solar Bay
+still reaches 256 MB of them in anyOS; the cause is open.
 `lavapipe-window.patch` keeps the address of a closed window's images valid, since apps such as
 RetroArch still draw into them for a moment.
 
