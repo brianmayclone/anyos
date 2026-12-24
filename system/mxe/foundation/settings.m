@@ -136,3 +136,6 @@ static CFStringRef domain(NSString *n) { return [n isEqualToString:NSGlobalDomai
 }
 - (void)removeAllObjects { LOCK; NSArray *old = _order; _order = [[NSMutableArray alloc] init]; CFDictionaryRemoveAllValues(_items); _cost = 0; UNLOCK; [old release]; }
 @end
+
+// Nobody prescribes settings here.
+Boolean CFPreferencesAppValueIsForced(CFStringRef key, CFStringRef app) { return false; }

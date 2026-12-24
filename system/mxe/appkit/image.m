@@ -232,3 +232,11 @@ NSData *picture_data(NSImage *i, NSSize most, NSColor *tint) {
 void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL symbol, NSData *p) {
   if (!v->_number) return; static const int32_t none[2]; int32_t head[3] = {(int32_t)column, (int32_t)row, symbol}; NSMutableData *d = [NSMutableData dataWithBytes:head length:sizeof head]; if (p) [d appendData:p]; else [d appendBytes:none length:sizeof none]; display_send(MESSAGE_PICTURE, v->_number, [d bytes], [d length]);
 }
+@implementation NSImage (Files)
+- (NSData *)TIFFRepresentation { CGImageRef i = [self CGImageForProposedRect:NULL context:nil hints:nil]; return i ? [[[[NSBitmapImageRep alloc] initWithCGImage:i] autorelease] TIFFRepresentation] : nil; }
+- (NSData *)TIFFRepresentationUsingCompression:(NSUInteger)c factor:(float)f { return [self TIFFRepresentation]; }
+@end
+// Pictures of buttons are always shown as large as they fit, which is what this value usually asks for.
+@implementation NSButton (Scaling)
+- (NSImageScaling)imageScaling { return NSImageScaleProportionallyDown; } - (void)setImageScaling:(NSImageScaling)s { }
+@end

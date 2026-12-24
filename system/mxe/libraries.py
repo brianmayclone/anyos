@@ -364,7 +364,7 @@ class Builder:
         video = self.root / f"{FRAMEWORKS}/CoreVideo.framework/CoreVideo".lstrip("/")
         parts = self.objects("test", [source / "video.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
         run("ld64.lld", *common, *parts, video, core, objc, self.libsystem(parts, [cxx, abi, objc, core, video]), "-o", out / "video")
-        for name in ("network", "remote"):
+        for name in ("network", "remote", "service"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)
         party = HERE.parent.parent / "third_party"

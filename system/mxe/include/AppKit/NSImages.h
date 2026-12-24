@@ -104,4 +104,8 @@ typedef NS_ENUM(NSUInteger, NSImageFrameStyle) { NSImageFrameNone, NSImageFrameP
 @interface NSBundle (NSBundleImageExtension)
 - (nullable NSImage *)imageForResource:(NSString *)n;
 @end
+@interface NSImage (Files)
+@property (readonly, copy, nullable) NSData *TIFFRepresentation; // the best picture alone
+- (nullable NSData *)TIFFRepresentationUsingCompression:(NSUInteger)c factor:(float)f;
+@end
 NS_ASSUME_NONNULL_END

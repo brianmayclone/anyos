@@ -366,7 +366,7 @@ fn own(t: &mut Table) {
         "pthread_testcancel" => share::nothing, "getcontext" => share::no_context, "setcontext" => share::no_context,
         "makecontext" => share::nothing, "swapcontext" => share::no_context, "vm_remap" => share::vm_remap, "mach_vm_remap" => share::vm_remap,
         "res_9_ninit" => share::no_resolver, "res_9_nclose" => share::nothing, "res_9_nmkquery" => share::no_resolver,
-        "res_9_nsend" => share::no_resolver, "res_9_setservers" => share::nothing,
+        "res_9_nsend" => share::no_resolver, "res_9_nquery" => share::no_resolver, "res_9_ndestroy" => share::nothing, "res_9_setservers" => share::nothing,
         "__sincosf_stret" => share::sincosf_stret, "pthread_attr_setscope" => pthread::success, "pthread_atfork" => libc::pthread_atfork,
         "posix_spawn_file_actions_addchdir" => proc::actions_chdir,
 

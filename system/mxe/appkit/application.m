@@ -200,3 +200,4 @@ static void send_menu(BOOL always) {
 
 // ---- Clipboard
 NSInteger clipboard_changes; NSString *clipboard_arrived(void) { NSString *s = [copied autorelease]; copied = nil; return s; }
+BOOL NSApplicationLoad(void) { return [NSApplication sharedApplication] != nil; }

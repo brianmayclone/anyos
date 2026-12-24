@@ -51,3 +51,14 @@ static bool (*show(void))(const char *, const char *) { static bool (*f)(const c
 }
 - (void)removeAllDeliveredNotifications { } - (void)removeAllPendingNotificationRequests { } - (void)removeDeliveredNotificationsWithIdentifiers:(NSArray *)a { } - (void)removePendingNotificationRequestsWithIdentifiers:(NSArray *)a { }
 @end
+@interface UNTextInputNotificationAction : UNNotificationAction { NSString *_button, *_hint; }
+@end
+@implementation UNTextInputNotificationAction
++ (id)actionWithIdentifier:(NSString *)n title:(NSString *)t options:(NSUInteger)o textInputButtonTitle:(NSString *)b textInputPlaceholder:(NSString *)p { UNTextInputNotificationAction *a = [self actionWithIdentifier:n title:t options:o]; a->_button = [b copy]; a->_hint = [p copy]; return a; }
+- (NSString *)textInputButtonTitle { return _button; } - (NSString *)textInputPlaceholder { return _hint; } - (void)dealloc { [_button release]; [_hint release]; [super dealloc]; }
+@end
+@interface UNTimeIntervalNotificationTrigger : NSObject { @public NSTimeInterval _wait; BOOL _again; }
+@end
+@implementation UNTimeIntervalNotificationTrigger
++ (id)triggerWithTimeInterval:(NSTimeInterval)t repeats:(BOOL)y { UNTimeIntervalNotificationTrigger *r = [[[self alloc] init] autorelease]; r->_wait = t; r->_again = y; return r; } - (NSTimeInterval)timeInterval { return _wait; } - (BOOL)repeats { return _again; } - (id)copyWithZone:(NSZone *)z { return [self retain]; }
+@end

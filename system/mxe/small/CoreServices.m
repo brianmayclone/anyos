@@ -70,3 +70,16 @@ CFArrayRef LSCopyAllHandlersForURLScheme(CFStringRef s) { return NULL; } CFStrin
 CFArrayRef LSCopyApplicationURLsForBundleIdentifier(CFStringRef i, CFErrorRef *e) { if (e) *e = CFErrorCreate(NULL, kCFErrorDomainOSStatus, -10814, NULL); return NULL; }
 CFStringRef UTTypeCopyDescription(CFStringRef n) { return (CFStringRef)[[type(n) localizedDescription] copy]; }
 NAME(kUTTypeVolume, "public.volume") NAME(kUTTypeXML, "public.xml") NAME(kMDItemFSName, "kMDItemFSName") NAME(kMDItemTextContent, "kMDItemTextContent")
+
+// ---- Opening, comparing names, and the lists of the Finder, which programs find empty.
+@interface NSObject (Opening)
++ (id)sharedWorkspace; - (BOOL)openURL:(NSURL *)u; - (BOOL)openURLs:(NSArray *)a withApplicationAtURL:(NSURL *)u options:(NSUInteger)o configuration:(NSDictionary *)d error:(NSError **)e;
+@end
+typedef struct { CFURLRef app; CFArrayRef items; const void *extra; UInt32 flags; void *x; } LaunchSpec;
+OSStatus LSOpenFromURLSpec(const LaunchSpec *s, CFURLRef *out) { if (out) *out = NULL; if (!s) return -50; id w = [NSClassFromString(@"NSWorkspace") sharedWorkspace]; BOOL y = w != nil; if (s->app) return y && [w openURLs:s->items ? (id)s->items : [NSArray array] withApplicationAtURL:(NSURL *)s->app options:0 configuration:[NSDictionary dictionary] error:NULL] ? 0 : -10810; for (NSURL *u in (NSArray *)s->items) y &= [w openURL:u]; return y ? 0 : -10810; }
+NAME(kLSSharedFileListFavoriteItems, "com.apple.LSSharedFileList.FavoriteItems") NAME(kLSSharedFileListSessionLoginItems, "com.apple.LSSharedFileList.SessionLoginItems") const CFStringRef kLSSharedFileListItemLast = CFSTR("last"), kLSSharedFileListItemBeforeFirst = CFSTR("first");
+CFTypeRef LSSharedFileListCreate(CFAllocatorRef a, CFStringRef k, CFTypeRef o) { return NULL; } CFTypeRef LSSharedFileListInsertItemURL(CFTypeRef l, CFTypeRef after, CFStringRef n, void *icon, CFURLRef u, CFDictionaryRef s, CFArrayRef c) { return NULL; } CFArrayRef LSSharedFileListCopySnapshot(CFTypeRef l, UInt32 *seed) { return NULL; } OSStatus LSSharedFileListItemRemove(CFTypeRef l, CFTypeRef i) { return -50; }
+OSStatus UCCompareTextDefault(UInt32 options, const UniChar *a, unsigned long n, const UniChar *b, unsigned long m, Boolean *same, SInt32 *order) {
+  CFStringRef x = CFStringCreateWithCharacters(NULL, a, (CFIndex)n), y = CFStringCreateWithCharacters(NULL, b, (CFIndex)m); CFStringCompareFlags f = kCFCompareLocalized | kCFCompareNonliteral; if (options & 1) f |= kCFCompareCaseInsensitive; if (options & 2) f |= kCFCompareDiacriticInsensitive; if (options & (1 << 16 | 1 << 17)) f |= kCFCompareNumerically;
+  CFComparisonResult r = CFStringCompare(x, y, f); CFRelease(x); CFRelease(y); if (same) *same = r == 0; if (order) *order = (SInt32)r; return 0;
+}
