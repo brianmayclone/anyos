@@ -568,6 +568,8 @@ impl Screen {
         if self.selected.is_some() {
             if key.keycode == ui::KEY_ESCAPE {
                 self.close();
+            } else {
+                self.type_ahead(key);
             }
             return;
         }
@@ -593,6 +595,30 @@ impl Screen {
             ui::KEY_LEFT | ui::KEY_RIGHT | ui::KEY_ENTER => self.open(active, true),
             _ => {}
         }
+    }
+
+    /// A click beside the field takes the focus away. What is typed next is
+    /// still the password, so it goes there and the field gets the focus back.
+    fn type_ahead(&mut self, key: &ui::KeyEvent) {
+        let shortcut = (key.ctrl() || key.alt()) && !key.altgr();
+        let typed = char::from_u32(key.char_code).filter(|c| !c.is_control());
+        let Some(typed) = typed.filter(|_| !shortcut && self.pending.is_none()) else {
+            return;
+        };
+        let mut text = [0u8; 514];
+        let len = (self.field.get_text(&mut text) as usize).min(text.len());
+        let end = len + typed.len_utf8();
+        if end <= text.len() {
+            typed.encode_utf8(&mut text[len..]);
+            if let Ok(password) = core::str::from_utf8(&text[..end]) {
+                self.field.set_text(password);
+            }
+        }
+        directory::wipe(&mut text);
+        self.field.focus();
+        self.field.set_cursor(end as u32);
+        self.error.set_text("");
+        self.mark_submit();
     }
 
     fn highlight(&mut self, idx: usize, strength: i32) {
