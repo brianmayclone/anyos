@@ -50,6 +50,9 @@ pub(super) struct End {
     read_messages: AtomicBool,
     // PIPE_NOWAIT: nothing on this end waits.
     nowait: AtomicBool,
+    // A wait for the handle itself: the last transfer without an event of its
+    // own has ended. Clear while an overlapped operation is under way.
+    signaled: AtomicBool,
     sizes: [u32; 2],
     timeout: u32,
     server: Option<Weak<End>>,
@@ -134,6 +137,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
         direction,
         read_messages: AtomicBool::new(mode & 2 != 0),
         nowait: AtomicBool::new(mode & 1 != 0),
+        signaled: AtomicBool::new(true),
         sizes: [size(arg(3)), size(arg(4))],
         timeout: if arg(5) == 0 { 50 } else { arg(5) },
         server: None,
@@ -223,6 +227,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64, overlapped: bool) -> Re
                 direction: direction,
                 read_messages: AtomicBool::new(!server.byte_stream),
                 nowait: AtomicBool::new(false),
+                signaled: AtomicBool::new(true),
                 sizes: server.sizes,
                 timeout: server.timeout,
                 server: Some(Arc::downgrade(&server)),
@@ -299,6 +304,14 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
         let buf = super::read_user_u64(attrs).ok_or(998u32)?;
         let len = attrs.checked_add(8).and_then(super::read_user_u32).ok_or(998u32)?;
         return end.transfer(buf, len, true).map(|(bytes, _)| (1 << 32) | u64::from(bytes));
+    }
+    if op == 17 && end.overlapped {
+        // Start (0) or end (1) of an operation, for waits on the handle.
+        if end.ticket != arg {
+            return Err(995);
+        }
+        end.signaled.store(attrs != 0, Ordering::Release);
+        return Ok(1);
     }
     if op == 15 {
         return Ok(1); // It is a named pipe.
@@ -438,6 +451,9 @@ impl Drop for End {
 }
 
 impl End {
+    pub(super) fn is_signaled(&self) -> bool {
+        self.signaled.load(Ordering::Acquire)
+    }
     /// FILE_GENERIC_READ and FILE_GENERIC_WRITE, by the direction of this end.
     pub(super) fn access(&self) -> u32 {
         (if self.direction & 1 != 0 { 0x12_0089 } else { 0 }) | (if self.direction & 2 != 0 { 0x12_0116 } else { 0 })

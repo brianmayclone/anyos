@@ -1365,6 +1365,8 @@ pub(super) fn wait_all(count: u32, ptr: u64, ms: u32) -> u64 {
             Object::Mutex { state, access } => (*access, (3, Arc::as_ptr(state) as usize)),
             Object::Semaphore { count, access, .. } => (*access, (4, Arc::as_ptr(count) as usize)),
             #[cfg(target_arch = "x86_64")]
+            Object::Pipe(end) => (SYNCHRONIZE, (5, Arc::as_ptr(end) as usize)),
+            #[cfg(target_arch = "x86_64")]
             _ => return wait_error(6),
         };
         if access & SYNCHRONIZE == 0 {
@@ -1391,6 +1393,8 @@ pub(super) fn wait_all(count: u32, ptr: u64, ms: u32) -> u64 {
         let ready = objects.iter().all(|obj| match obj {
             Object::Thread { tid, .. } => !thread_exists(*tid),
             Object::Process { status, .. } => status.load(Ordering::Acquire) & EXITED != 0,
+            #[cfg(target_arch = "x86_64")]
+            Object::Pipe(end) => end.is_signaled(),
             Object::Mutex { state, .. } => {
                 let old = state.load(Ordering::Acquire);
                 let owner = (old >> 32) as u32;
@@ -1462,7 +1466,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         return FAILED;
     };
     #[cfg(target_arch = "x86_64")]
-    if matches!(object, Object::Pipe(_) | Object::Section(..) | Object::ProcessSnapshot(_) | Object::Power(_) | Object::VenusMemory { .. }) {
+    if matches!(object, Object::Section(..) | Object::ProcessSnapshot(_) | Object::Power(_) | Object::VenusMemory { .. }) {
         write_user_u32(last_error_address(), 6);
         return FAILED;
     }
@@ -1494,6 +1498,10 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         return 0;
     }
     loop {
+        #[cfg(target_arch = "x86_64")]
+        if matches!(&object, Object::Pipe(end) if end.is_signaled()) {
+            return 0;
+        }
         if let Object::Process { status, .. } = &object {
             if status.load(Ordering::Acquire) & EXITED != 0 {
                 return 0;

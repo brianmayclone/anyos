@@ -208,6 +208,14 @@ static void lock_reads(void) {
 }
 static void unlock_reads(void) { __atomic_store_n(&pending_lock, 0, __ATOMIC_RELEASE); }
 
+// Without an event of its own, an operation is awaited on the pipe handle:
+// clear while it is under way, set at its end.
+static void signal_pipe(const PipeRead *r, uintptr_t set) {
+    u32 before = GetLastError();
+    WxeNamedPipe(17, r->file, r->ticket, (void *)set);
+    SetLastError(before);
+}
+
 int wxe_queue_transfer(u32 thread, void *routine, u32 error, u32 bytes, void *ov);
 static void finish_read(PipeRead *r, u32 bytes, u32 error) {
     uintptr_t status = !error ? 0 : error == 995 ? 0xc0000120u :
@@ -219,6 +227,7 @@ static void finish_read(PipeRead *r, u32 bytes, u32 error) {
         return;
     }
     if (r->event) SetEvent(r->event);
+    else signal_pipe(r, 1);
     if (r->port) post_packet(r->port, bytes, r->key, (uintptr_t)r->ov, error);
 }
 
@@ -276,6 +285,7 @@ static u32 __stdcall service_reads(void *unused) {
 static int prepare(PipeRead *r) {
     if (r->event & 1) r->port = 0;
     r->event &= ~(uintptr_t)1;
+    signal_pipe(r, 0);
     return !r->event || ResetEvent(r->event);
 }
 // Called with the lock held, which it releases.

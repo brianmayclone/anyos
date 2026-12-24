@@ -26,6 +26,8 @@ I int API WriteFile(H, const void *, U, U *, Overlapped *);
 I int API CloseHandle(H);
 I H API CreateEventW(void *, int, int, const W *);
 I U API WaitForSingleObject(H, U);
+I U API WaitForMultipleObjects(U, const H *, int, U);
+I int API SetEvent(H);
 I int API GetOverlappedResult(H, Overlapped *, U *, int);
 I int API CancelIoEx(H, Overlapped *);
 I H API CreateIoCompletionPort(H, H, uintptr_t, U);
@@ -135,6 +137,23 @@ void entry(void) {
     CHECK(40, GetQueuedCompletionStatus(port, &n, &key, &done, 5000) && done == &ov && n == 4);
     CHECK(41, ReadFile(client, text, 16, &n, 0) && n == 4 && text[3] == 'k');
     CloseHandle(port);
+    CloseHandle(client);
+    CloseHandle(server);
+
+    // Without an event the pipe handle itself is signaled at the end of an
+    // operation, alone and among several objects.
+    server = CreateNamedPipeW(PIPE, DUPLEX | OVERLAPPED_FLAG, MESSAGES, 1, 4096, 4096, 0, 0);
+    CHECK(42, server != NONE && !ConnectNamedPipe(server, &ov) && GetLastError() == 997);
+    CHECK(43, WaitForSingleObject(server, 50) == 258);
+    client = CreateFileW(PIPE, GENERIC, 0, 0, 3, 0, 0);
+    CHECK(44, client != NONE && !WaitForSingleObject(server, 5000) && GetOverlappedResult(server, &ov, &n, 0));
+    H both[2] = {CreateEventW(0, 1, 0, 0), server};
+    CHECK(45, !ReadFile(server, text, 8, 0, &ov) && GetLastError() == 997);
+    CHECK(46, WaitForMultipleObjects(2, both, 0, 50) == 258);
+    CHECK(47, WriteFile(client, "handle", 6, &n, 0) && WaitForMultipleObjects(2, both, 0, 5000) == 1);
+    CHECK(48, WaitForMultipleObjects(2, both, 1, 20) == 258 && SetEvent(both[0]) && !WaitForMultipleObjects(2, both, 1, 5000));
+    CHECK(49, GetOverlappedResult(server, &ov, &n, 0) && n == 6 && text[5] == 'e');
+    CloseHandle(both[0]);
     CloseHandle(client);
     CloseHandle(server);
 
