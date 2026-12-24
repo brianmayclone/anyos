@@ -2070,16 +2070,6 @@ pub(crate) fn flush_user_translations() {
     crate::arch::hal::restore_interrupt_state(saved);
 }
 
-/// The same after pages of this process got other rights. Without PCID this
-/// still wakes every processor.
-pub(crate) fn flush_user_protection() {
-    if pcid_enabled() {
-        flush_user_translations();
-    } else {
-        crate::arch::x86::smp::flush_shared_kernel_mappings();
-    }
-}
-
 /// Called outside IRQ-disabling locks before returning from a syscall.
 /// A single atomic read is the entire cost when there are no deferred pins.
 pub(crate) fn finish_cow_writes() {
@@ -2392,7 +2382,7 @@ pub(crate) fn restrict_shared_user_pages(addr: u64, end: u64, prot: u64) -> bool
 fn apply_user_protection(addr: u64, end: u64, prot: u64, restrict_shared: bool) -> bool {
     let (changed, allowed) = change_user_protection(addr, end, prot, restrict_shared);
     if changed {
-        flush_user_protection();
+        flush_user_translations();
     }
     allowed
 }

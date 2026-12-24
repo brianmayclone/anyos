@@ -79,7 +79,7 @@ impl FilePages {
         drop(frames);
         if !replaced.is_empty() {
             // MAP_FIXED can replace a range that other threads look at.
-            virtual_mem::flush_user_protection();
+            virtual_mem::flush_user_translations();
             replaced.into_iter().for_each(virtual_mem::release_shared_frame);
         }
         true
