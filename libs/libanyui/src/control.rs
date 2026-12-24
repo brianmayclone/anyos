@@ -85,6 +85,110 @@ pub fn focus_by_keys() -> bool {
     FOCUS_BY_KEYS.load(core::sync::atomic::Ordering::Relaxed)
 }
 
+/// Tab index of a row that Tab passes over, for programs that move a
+/// selection with the keys themselves.
+pub(crate) const NO_TAB_STOP: u32 = u32::MAX;
+
+/// Whether Tab stops at this control. A view or card with a click handler is a
+/// button to the user, unless it contains controls that can be reached.
+pub(crate) fn tab_stop(controls: &[Box<dyn Control>], id: ControlId) -> bool {
+    let Some(i) = find_idx(controls, id) else { return false };
+    match controls[i].kind() {
+        // It does not listen to keys. Focused controls inside scroll into view.
+        ControlKind::ScrollView => false,
+        ControlKind::View | ControlKind::Card => {
+            let base = controls[i].base();
+            base.w > 0
+                && base.h > 0
+                && base.tab_index != NO_TAB_STOP
+                && !base.children.is_empty()
+                && controls[i].get_event_callback(EVENT_CLICK).is_some()
+                && !base.children.iter().any(|&child| reachable(controls, child))
+        }
+        _ => controls[i].accepts_focus(),
+    }
+}
+
+fn reachable(controls: &[Box<dyn Control>], id: ControlId) -> bool {
+    let Some(i) = find_idx(controls, id) else { return false };
+    let base = controls[i].base();
+    base.visible
+        && !base.disabled
+        && (tab_stop(controls, id) || base.children.iter().any(|&child| reachable(controls, child)))
+}
+
+/// Rows next to each other are one stop, like the entries of a list: the one
+/// with the focus, or else the first. The arrow keys lead to the others.
+pub(crate) fn one_stop_per_group(
+    controls: &[Box<dyn Control>], stops: &mut Vec<ControlId>, focused: Option<ControlId>,
+) {
+    let group = |id| find_idx(controls, id)
+        .filter(|&i| is_row(&*controls[i]))
+        .map(|i| controls[i].parent_id());
+    let current = focused.and_then(|id| Some((id, group(id)?)));
+    let mut seen: Vec<ControlId> = Vec::new();
+    stops.retain(|&id| {
+        let Some(parent) = group(id) else { return true };
+        if let Some((row, _)) = current.filter(|c| c.1 == parent) {
+            return id == row;
+        }
+        let first = !seen.contains(&parent);
+        if first {
+            seen.push(parent);
+        }
+        first
+    });
+}
+
+fn is_row(control: &dyn Control) -> bool {
+    matches!(control.kind(), ControlKind::View | ControlKind::Card)
+}
+
+/// The row that an arrow key leads to from the row `id`.
+pub(crate) fn next_row(controls: &[Box<dyn Control>], id: ControlId, key: u32) -> Option<ControlId> {
+    let from = &controls[find_idx(controls, id)?];
+    if !is_row(&**from) {
+        return None;
+    }
+    let from = from.base();
+    let parent = &controls[find_idx(controls, from.parent)?];
+    // Along the key, and across it
+    let place = |b: &ControlBase| {
+        let (x, y) = (b.x + b.w as i32 / 2, b.y + b.h as i32 / 2);
+        match key {
+            KEY_UP => Some((-y, x)),
+            KEY_DOWN => Some((y, x)),
+            KEY_LEFT => Some((-x, y)),
+            KEY_RIGHT => Some((x, y)),
+            _ => None,
+        }
+    };
+    let start = place(from)?;
+    let sideways = key == KEY_LEFT || key == KEY_RIGHT;
+    parent.base().children.iter()
+        .filter_map(|&id| Some((id, controls[find_idx(controls, id)?].base())))
+        .filter(|(row, base)| {
+            *row != id && base.visible && !base.disabled
+                && !(sideways && (base.y >= from.y + from.h as i32 || from.y >= base.y + base.h as i32))
+        })
+        .filter_map(|(row, base)| {
+            let at = place(base)?;
+            (at.0 > start.0).then_some((at.0 - start.0, (at.1 - start.1).abs(), row))
+        })
+        .filter(|&(_, _, row)| find_idx(controls, row).is_some_and(|i| is_row(&*controls[i])) && tab_stop(controls, row))
+        .min()
+        .map(|(_, _, row)| row)
+}
+
+/// Enter or Space on a focused row clicks it.
+pub(crate) fn row_key(control: &dyn Control, key: u32) -> EventResponse {
+    if (key == KEY_ENTER || key == KEY_SPACE) && control.get_event_callback(EVENT_CLICK).is_some() {
+        EventResponse::CLICK
+    } else {
+        EventResponse::IGNORED
+    }
+}
+
 // ── Key codes (must match compositor's encode_scancode output) ───────
 
 pub const KEY_ENTER: u32 = 0x100;

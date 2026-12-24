@@ -2707,6 +2707,7 @@ fn populate_icon_view() {
         cell.set_size(GRID_CELL_W, GRID_CELL_H);
         cell.set_tooltip(display_name);
         cell.set_color(0x00000000); // transparent
+        cell.set_style(ui::STYLE_RADIUS, 8);
 
         // Icon (centered at top of cell)
         let iv = ui::ImageView::new(ICON_SIZE_LARGE, ICON_SIZE_LARGE);
@@ -2737,6 +2738,8 @@ fn populate_icon_view() {
         cell.on_double_click_raw(icon_item_dblclick_handler, i as u64);
         cell.on_event_raw(ui::EVENT_CONTEXT_MENU, icon_item_context_handler, i as u64);
         cell.set_context_menu(&s.ctx_menu);
+        // The arrow keys move the selection, see the keys of the window.
+        cell.set_tab_index(u32::MAX);
         cell.set_draggable(true);
         cell.on_drag_start_raw(icon_item_drag_start_handler, i as u64);
 

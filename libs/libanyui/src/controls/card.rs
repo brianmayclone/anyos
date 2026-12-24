@@ -21,6 +21,10 @@ impl Control for Card {
         ControlKind::Card
     }
 
+    fn handle_key_down(&mut self, key: u32, _char: u32, _modifiers: u32) -> crate::control::EventResponse {
+        crate::control::row_key(self, key)
+    }
+
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
         let b = self.base();
         let ctx = prepare_render(b, ax, ay);
@@ -34,5 +38,8 @@ impl Control for Card {
             ctx.h,
             corner,
         );
+        if b.focused && crate::control::focus_by_keys() {
+            crate::draw::draw_rounded_border(surface, ctx.x, ctx.y, ctx.w, ctx.h, corner, crate::theme::colors().accent);
+        }
     }
 }

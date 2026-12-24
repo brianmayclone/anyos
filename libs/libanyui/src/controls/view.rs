@@ -21,6 +21,10 @@ impl Control for View {
         ControlKind::View
     }
 
+    fn handle_key_down(&mut self, key: u32, _char: u32, _modifiers: u32) -> crate::control::EventResponse {
+        crate::control::row_key(self, key)
+    }
+
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
         if self.base.color != 0 {
             let b = self.base();
@@ -31,6 +35,12 @@ impl Control for View {
             } else {
                 crate::draw::fill_rounded_rect(surface, p.x, p.y, p.w, p.h, radius, b.color);
             }
+        }
+        if self.base.focused && crate::control::focus_by_keys() {
+            let b = self.base();
+            let p = crate::draw::scale_bounds(ax, ay, b.x, b.y, b.w, b.h);
+            let radius = crate::theme::scale(b.style.radius.max(6)).min(p.w.min(p.h) / 2);
+            crate::draw::draw_rounded_border(surface, p.x, p.y, p.w, p.h, radius, crate::theme::colors().accent);
         }
         if self.base.drop_hover {
             draw_drop_hover_border(surface, ax, ay, self.base());

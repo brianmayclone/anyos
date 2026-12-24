@@ -396,6 +396,15 @@ fn from_id(id: u32) -> Self             // Wrap existing control ID
 fn id(&self) -> u32                      // Get control ID
 ```
 
+Tab goes through all controls that react to keys. A `View` or `Card` with a click
+handler counts as one too, as long as it has children and none of them can be
+reached by Tab: it then shows a ring, and Enter or Space clicks it. Rows made of
+labels and pictures need nothing else for the keyboard.
+
+Rows with the same parent are one stop. The arrow keys move between them, also in
+a grid. A program that moves a selection with the keys itself takes its rows out
+with `set_tab_index(u32::MAX)`.
+
 ---
 
 ## Container Base Class

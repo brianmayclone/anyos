@@ -1446,6 +1446,14 @@ pub fn run_once() -> u32 {
                         }
                     }
 
+                    let row = focused
+                        .filter(|_| !handled && modifiers == 0)
+                        .and_then(|id| control::next_row(&st.controls, id, keycode));
+                    if let Some(row) = row {
+                        move_focus(st, row, &mut pending_cbs);
+                        handled = true;
+                    }
+
                     if !handled {
                         // Remote consoles need Tab for their own focus traversal.
                         // Decide before queuing callbacks so a following Space
@@ -2893,7 +2901,7 @@ fn cycle_focus(
     // Collect all focusable controls that belong to this window (with insertion index for stable sort)
     let mut focusable: Vec<(ControlId, usize)> = Vec::new();
     for (ins_idx, c) in st.controls.iter().enumerate() {
-        if c.accepts_focus() && c.id() != win_id && accepts_input(&st.controls, win_id, c.id()) {
+        if c.id() != win_id && control::tab_stop(&st.controls, c.id()) && accepts_input(&st.controls, win_id, c.id()) {
             focusable.push((c.id(), ins_idx));
         }
     }
@@ -2909,25 +2917,26 @@ fn cycle_focus(
         ka.cmp(&kb)
     });
 
-    let ids: Vec<ControlId> = focusable.iter().map(|f| f.0).collect();
+    let mut ids: Vec<ControlId> = focusable.iter().map(|f| f.0).collect();
+    control::one_stop_per_group(&st.controls, &mut ids, st.focused);
 
     // Find current focused index
     let cur_idx = st
         .focused
-        .and_then(|fid| ids.iter().position(|&id| id == fid))
-        .unwrap_or(0);
+        .and_then(|fid| ids.iter().position(|&id| id == fid));
 
-    let next_idx = if reverse {
-        if cur_idx == 0 {
-            ids.len() - 1
-        } else {
-            cur_idx - 1
-        }
-    } else {
-        (cur_idx + 1) % ids.len()
+    // Without a focus it begins at the first control.
+    let next_idx = match (cur_idx, reverse) {
+        (None | Some(0), true) => ids.len() - 1,
+        (Some(i), true) => i - 1,
+        (None, false) => 0,
+        (Some(i), false) => (i + 1) % ids.len(),
     };
-    let next_id = ids[next_idx];
+    move_focus(st, ids[next_idx], pending);
+}
 
+/// The keys give the focus to another control.
+fn move_focus(st: &mut crate::AnyuiState, next_id: ControlId, pending: &mut Vec<PendingCallback>) {
     // Blur old
     if let Some(old_id) = st.focused {
         if let Some(idx) = control::find_idx(&st.controls, old_id) {

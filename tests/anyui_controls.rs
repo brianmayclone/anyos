@@ -91,6 +91,8 @@ mod syscall {
 }
 #[path = "../libs/libanyui/src/controls/scroll_view.rs"]
 mod scroll_view;
+#[path = "../libs/libanyui/src/controls/view.rs"]
+mod view;
 #[path = "../libs/libanyui/src/controls/slider.rs"]
 mod slider;
 mod controls {
@@ -773,4 +775,74 @@ fn a_docked_label_is_as_high_as_its_text() {
         assert_eq!(all[1].base().h, height, "width {width}");
         assert_eq!(all[2].base().y, all[1].base().y + height as i32, "width {width}");
     }
+}
+
+#[test]
+fn tab_reaches_rows_that_can_be_clicked() {
+    use control::{Control, ControlBase, TextControlBase, EVENT_CLICK};
+    extern "C" fn click(_: u32, _: u32, _: u64) {}
+    let row = |id, children: &[u32], clicks| {
+        let mut base = ControlBase::new(id, 1, 0, 0, 200, 40);
+        base.children.extend(children.iter().copied());
+        let mut row = view::View::new(base);
+        if clicks {
+            row.set_event_callback(EVENT_CLICK, click, 0);
+        }
+        Box::new(row) as Box<dyn Control>
+    };
+    let label = |id| Box::new(Sentence(TextControlBase::new(ControlBase::new(id, 2, 0, 0, 50, 20)))) as Box<dyn Control>;
+    let mut all = vec![
+        row(2, &[3], true),   // a row with a label
+        label(3),
+        row(4, &[5], false),  // only shows something
+        label(5),
+        row(6, &[2], true),   // contains a row of its own
+        row(7, &[], true),    // an empty area that takes clicks
+        Box::new(scroll_view::ScrollView::new(ControlBase::new(8, 1, 0, 0, 200, 90))),
+    ];
+    let stops: Vec<u32> = (2..9).filter(|&id| control::tab_stop(&all, id)).collect();
+    assert_eq!(stops, [2]);
+    assert!(all[0].handle_key_down(control::KEY_ENTER, 0, 0).fire_click);
+    assert!(all[0].handle_key_down(control::KEY_SPACE, 0, 0).fire_click);
+    assert!(!all[0].handle_key_down(b'a' as u32, 0, 0).consumed);
+    // The outer row takes over once the inner one cannot be used.
+    all[0].base_mut().disabled = true;
+    assert!(control::tab_stop(&all, 6));
+}
+
+#[test]
+fn arrow_keys_move_between_the_rows_of_a_list() {
+    use control::{next_row, one_stop_per_group, Control, ControlBase, TextControlBase};
+    use control::{EVENT_CLICK, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_UP};
+    extern "C" fn click(_: u32, _: u32, _: u64) {}
+    // Three rows of two cells each, 2 to 7, with a label inside every cell
+    let mut root = ControlBase::new(1, 0, 0, 0, 200, 120);
+    root.children.extend(2..8);
+    let mut all: Vec<Box<dyn Control>> = vec![Box::new(view::View::new(root))];
+    for id in 2..8u32 {
+        let at = id as i32 - 2;
+        let mut base = ControlBase::new(id, 1, at % 2 * 100, at / 2 * 40, 100, 40);
+        base.children.push(id + 10);
+        let mut cell = view::View::new(base);
+        cell.set_event_callback(EVENT_CLICK, click, 0);
+        all.push(Box::new(cell));
+        all.push(Box::new(Sentence(TextControlBase::new(ControlBase::new(id + 10, id, 0, 0, 50, 20)))));
+    }
+    let stops = |focused| {
+        let mut stops: Vec<u32> = (2..8).collect();
+        one_stop_per_group(&all, &mut stops, focused);
+        stops
+    };
+    assert_eq!(stops(None), [2]);
+    assert_eq!(stops(Some(5)), [5]);
+    assert_eq!(next_row(&all, 2, KEY_DOWN), Some(4));
+    assert_eq!(next_row(&all, 5, KEY_UP), Some(3));
+    assert_eq!(next_row(&all, 2, KEY_RIGHT), Some(3));
+    assert_eq!(next_row(&all, 4, KEY_LEFT), None);
+    assert_eq!(next_row(&all, 7, KEY_DOWN), None);
+    assert_eq!(next_row(&all, 2, b'a' as u32), None);
+    all[3].base_mut().visible = false;
+    assert_eq!(next_row(&all, 2, KEY_RIGHT), None);
+    all[1].base_mut().tab_index = control::NO_TAB_STOP;
+    assert!(!control::tab_stop(&all, 2));
 }
