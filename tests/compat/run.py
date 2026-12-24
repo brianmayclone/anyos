@@ -243,12 +243,18 @@ class Guest:
                 self.key("down")
             self.key("right")
             time.sleep(.5)
-        self.key("ret")
-        if standard_user:
-            # Startup logs can interleave with the first compositor message.
-            self.wait(rb"(?:authentication complete, uid=|identity switched to uid=)1000\b")
-        else:
-            self.wait(rb"authenticated as root|authentication complete, uid=0|dock: screen_size=")
+        # Startup logs can interleave with the first compositor message.
+        done = (rb"(?:authentication complete, uid=|identity switched to uid=)1000\b" if standard_user else
+                rb"authenticated as root|authentication complete, uid=0|dock: screen_size=")
+        # The login ignores Enter until the field is in place, on a busy host for seconds.
+        for attempt in range(3):
+            self.key("ret")
+            try:
+                self.wait(done, 12 if attempt < 2 else 60)
+                break
+            except TimeoutError:
+                if attempt == 2:
+                    raise
         self.start_preview()
         time.sleep(3.5)
         if not standard_user:
