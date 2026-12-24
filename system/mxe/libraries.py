@@ -406,7 +406,7 @@ class Builder:
         appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/AppKit".lstrip("/")
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/ImageIO".lstrip("/")
         layers, surface, opengl = (self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface", "OpenGL"))
-        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "arrange", "layers", "cells", "values", "drag", "print", "opengl"):
+        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "arrange", "events", "layers", "cells", "values", "drag", "print", "opengl"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, opengl, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, opengl, appkit]), "-o", out / name)
         sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
@@ -421,6 +421,9 @@ class Builder:
         for name in ("network", "remote", "service", "undo", "xpc"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)
+        services = self.root / f"{FRAMEWORKS}/CoreServices.framework/CoreServices".lstrip("/")
+        parts = self.objects("test", [source / "watch.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+        run("ld64.lld", *common, *parts, services, core, objc, self.libsystem(parts, [cxx, abi, objc, core, services]), "-o", out / "watch")
         security = self.root / f"{FRAMEWORKS}/Security.framework/Security".lstrip("/")
         parts = self.objects("test", [source / "keychain.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants"])
         run("ld64.lld", *common, *parts, security, core, objc, self.libsystem(parts, [cxx, abi, objc, core, security]), "-o", out / "keychain")

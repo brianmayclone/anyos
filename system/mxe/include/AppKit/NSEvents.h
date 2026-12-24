@@ -172,4 +172,8 @@ APPKIT_EXTERN NSPasteboardType const NSFilenamesPboardType;
 - (BOOL)setData:(nullable NSData *)d forType:(NSPasteboardType)t; - (nullable NSData *)dataForType:(NSPasteboardType)t;
 - (nullable NSPasteboardType)availableTypeFromArray:(NSArray<NSPasteboardType> *)t;
 @end
+@interface NSEvent (NSCoreGraphics)
+@property (readonly, nullable) struct __CGEvent *CGEvent;
++ (nullable NSEvent *)eventWithCGEvent:(struct __CGEvent *)e;
+@end
 NS_ASSUME_NONNULL_END

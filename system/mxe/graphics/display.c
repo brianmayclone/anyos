@@ -32,8 +32,6 @@ double CGDisplayModeGetRefreshRate(CGDisplayModeRef m) { return m ? 60 : 0; } bo
 // Programs do not see or control the windows and input of others.
 const CFStringRef kCGWindowNumber = CFSTR("kCGWindowNumber"), kCGWindowLayer = CFSTR("kCGWindowLayer"), kCGWindowName = CFSTR("kCGWindowName"), kCGWindowOwnerName = CFSTR("kCGWindowOwnerName"), kCGWindowOwnerPID = CFSTR("kCGWindowOwnerPID"), kCGWindowBounds = CFSTR("kCGWindowBounds"), kCGWindowIsOnscreen = CFSTR("kCGWindowIsOnscreen"), kCGWindowAlpha = CFSTR("kCGWindowAlpha");
 CFArrayRef CGWindowListCopyWindowInfo(uint32_t o, uint32_t w) { return CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks); }
-CFTypeRef CGEventCreateKeyboardEvent(CFTypeRef s, uint16_t k, bool down) { return NULL; } CFTypeRef CGEventCreateMouseEvent(CFTypeRef s, uint32_t t, CGPoint p, uint32_t b) { return NULL; } void CGEventKeyboardSetUnicodeString(CFTypeRef e, unsigned long n, const UniChar *s) {}
-void CGEventPost(uint32_t t, CFTypeRef e) {} void CGEventSetFlags(CFTypeRef e, uint64_t f) {} 
 // A program may watch its own events. Its windows get them first, so nothing arrives here.
 CFMachPortRef CGEventTapCreateForPid(int p, uint32_t w, uint32_t o, uint64_t m, void *f, void *i) { if (p != getpid()) return NULL; CFMachPortContext c = {0, i}; return CFMachPortCreate(NULL, NULL, &c, NULL); }
  CFMachPortRef CGEventTapCreate(uint32_t t, uint32_t w, uint32_t o, uint64_t m, void *f, void *i) { return NULL; } void CGEventTapEnable(CFMachPortRef p, bool y) {} bool CGEventTapIsEnabled(CFMachPortRef p) { return false; }

@@ -15,16 +15,6 @@ Boolean UTTypeConformsTo(CFStringRef a, CFStringRef b) { return UTTypeEqual(a, b
 CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef k, CFStringRef v, CFStringRef above) { Class c = NSClassFromString(@"UTType"); return (CFStringRef)[[(CFEqual(k, kUTTagClassMIMEType) ? [c typeWithMIMEType:(id)v] : [c typeWithFilenameExtension:(id)v]) identifier] copy]; }
 CFStringRef UTTypeCopyPreferredTagWithClass(CFStringRef n, CFStringRef k) { return (CFStringRef)[(CFEqual(k, kUTTagClassMIMEType) ? [type(n) preferredMIMEType] : [type(n) preferredFilenameExtension]) copy]; }
 
-// Streams of changes in folders. They never report one: the kernel does not
-// tell programs of this kind yet.
-#include <dispatch/dispatch.h>
-typedef struct { int references; CFArrayRef paths; } Stream;
-Stream *FSEventStreamCreate(CFAllocatorRef a, void *f, void *c, CFArrayRef paths, uint64_t since, double latency, uint32_t flags) { Stream *s = calloc(1, sizeof *s); s->references = 1; s->paths = paths ? CFRetain(paths) : NULL; return s; }
-void FSEventStreamRetain(Stream *s) { if (s) s->references++; } void FSEventStreamRelease(Stream *s) { if (s && !--s->references) { if (s->paths) CFRelease(s->paths); free(s); } }
-void FSEventStreamSetDispatchQueue(Stream *s, dispatch_queue_t q) {} void FSEventStreamScheduleWithRunLoop(Stream *s, CFRunLoopRef l, CFStringRef m) {}
-Boolean FSEventStreamStart(Stream *s) { return true; } void FSEventStreamStop(Stream *s) {} void FSEventStreamInvalidate(Stream *s) {}
-uint64_t FSEventsGetCurrentEventId(void) { return 1; }
-
 // Encodings of the Text Encoding Converter. Its numbers are those of
 // CFStringEncoding; variant 2 of Unicode means decomposed characters.
 typedef struct { UInt32 from, to; } Converter;
@@ -42,7 +32,7 @@ OSStatus LocaleRefGetPartString(void *l, UInt32 parts, unsigned long room, char 
 }
 OSStatus AESendMessage(const void *e, void *reply, SInt32 mode, long timeout) { return -600; } // no such process
 CFURLRef LSCopyDefaultApplicationURLForURL(CFURLRef u, UInt32 r, CFErrorRef *e) { if (e) *e = CFErrorCreate(NULL, kCFErrorDomainOSStatus, -10814, NULL); return NULL; } CFURLRef LSCopyDefaultApplicationURLForContentType(CFStringRef t, UInt32 r, CFErrorRef *e) { return LSCopyDefaultApplicationURLForURL(NULL, r, e); } // the desktop opens it
-void FSEventStreamFlushSync(Stream *s) {} void FSEventStreamFlushAsync(Stream *s) {} OSStatus GetIconRef(SInt16 v, UInt32 c, UInt32 t, void **out) { if (out) *out = NULL; return -2580; } OSStatus ReleaseIconRef(void *i) { return 0; }
+OSStatus GetIconRef(SInt16 v, UInt32 c, UInt32 t, void **out) { if (out) *out = NULL; return -2580; } OSStatus ReleaseIconRef(void *i) { return 0; }
 // Layouts have the documented format of `UCKeyboardLayout`, see HIToolbox.m. No key is dead.
 OSStatus UCKeyTranslate(const void *l, UInt16 k, UInt16 a, UInt32 m, UInt32 t, UInt32 o, UInt32 *dead, unsigned long room, unsigned long *n, UniChar *out) {
   if (n) *n = 0; if (!l || !n || (room && !out)) return -50; const uint8_t *b = l;

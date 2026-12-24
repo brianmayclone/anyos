@@ -30,6 +30,7 @@ pub mod sysctl;
 pub mod time;
 pub mod tlv;
 pub mod tty;
+pub mod watch;
 
 /// Prepares the calling thread as the main thread.
 pub fn init() {

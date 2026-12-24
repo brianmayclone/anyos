@@ -133,6 +133,7 @@ fn own(t: &mut Table) {
         "setbuf" => stream::setbuf, "setbuffer" => stream::setbuffer, "setlinebuf" => stream::setlinebuf, "__darwin_check_fd_set_overflow" => misc::fd_set_fits,
         "getxattr" => extra::getxattr, "listxattr" => extra::listxattr,
 
+        "mxe_watch_open" => watch::mxe_watch_open, "mxe_watch_add" => watch::mxe_watch_add, "mxe_watch_remove" => watch::mxe_watch_remove,
         "mxe_catalog_picture" => catalog::mxe_catalog_picture,
         "mxe_pdf_open" => pdf::mxe_pdf_open, "mxe_pdf_close" => pdf::mxe_pdf_close, "mxe_pdf_about" => pdf::mxe_pdf_about, "mxe_pdf_page" => pdf::mxe_pdf_page,
         "mxe_pdf_draw" => pdf::mxe_pdf_draw, "mxe_pdf_picture" => pdf::mxe_pdf_picture, "mxe_pdf_drawn" => pdf::mxe_pdf_drawn,

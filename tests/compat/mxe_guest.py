@@ -19,7 +19,7 @@ NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
 TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
          "values", "editor", "panel", "layout", "arrange", "layers", "network", "remote", "curl", "signals", "faults",
-         "share", "sound", "more", "video", "drag", "print", "service", "keychain", "undo", "xpc", "cells", "libs")
+         "share", "sound", "more", "video", "drag", "print", "service", "keychain", "undo", "xpc", "cells", "watch", "events", "libs")
 ACCESS = "/tmp/mxe-access"
 
 # Shell commands for programs that --program may supply, and their output.
