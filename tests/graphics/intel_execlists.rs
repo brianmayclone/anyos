@@ -5,6 +5,10 @@ use crate::{CARD, SCREEN};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+fn probe(dev: &PciDevice, fb: &FramebufferInfo, io: Mock) -> Result<Box<dyn Blitter>, &'static str> {
+    super::probe(dev, fb, io, false)
+}
+
 const DEV: PciDevice = PciDevice {
     bus: 0,
     device: 2,
@@ -98,6 +102,12 @@ impl Hardware for Mock {
             }
             BLT_MOCS => {
                 assert_ne!(*m.regs.get(&MODE).unwrap_or(&0), 0);
+                m.regs.insert(reg, v);
+            }
+            PRIVATE_PAT => {
+                // Only the spare entry, while the engine is ours
+                assert_ne!(*m.regs.get(&MODE).unwrap_or(&0), 0);
+                assert_eq!((m.regs[&reg] ^ v) & 0xff_ffff, 0);
                 m.regs.insert(reg, v);
             }
             MASK | HWS | INVALIDATE => {
@@ -846,8 +856,52 @@ fn pixels_bypass_caches_and_the_policy_is_restored() {
     }
     let io = Mock::new(false);
     io.0.lock().unwrap().regs.extend([(PRIVATE_PAT, 0x0707_0707), (PRIVATE_PAT + 4, 0x0707_0707)]);
-    assert_eq!(probe(&COMET, &FB, io.clone()).err(), Some("no uncached PAT entry"));
-    assert_eq!(io.0.lock().unwrap().submissions, 0);
+    assert_eq!(probe(&COMET, &FB, io.clone()).err(), Some(NEEDS_TEST));
+    let m = io.0.lock().unwrap();
+    assert_eq!((m.submissions, m.regs[&PRIVATE_PAT]), (0, 0x0707_0707));
+}
+
+#[test]
+fn the_test_entry_uses_the_spare_memory_type_and_gives_it_back() {
+    // As a ThinkPad P15s starts: everything cached, blitter follows the page tables
+    let start = || {
+        let io = Mock::new(false);
+        io.0.lock().unwrap().regs.extend([
+            (PRIVATE_PAT, 0x0303_0303), (PRIVATE_PAT + 4, 0x0303_0303), (BLT_MOCS, 0x30), (0x701ac, 0x200020),
+        ]);
+        io
+    };
+    let pat = |io: &Mock| {
+        let m = io.0.lock().unwrap();
+        (m.regs[&PRIVATE_PAT], m.regs[&(PRIVATE_PAT + 4)])
+    };
+    let io = start();
+    let mut blit = super::probe(&COMET, &FB, io.clone(), true).unwrap();
+    assert_eq!(pat(&io), (0x0003_0303, 0x0303_0303));
+    assert_eq!(io.load(PT + 1, 0), 0x200003 | 0x18);
+    assert!(blit.fill(1, 1, 4, 4, 1));
+    drop(blit);
+    assert_eq!(pat(&io), (0x0303_0303, 0x0303_0303));
+    assert_eq!(io.0.lock().unwrap().regs[&BLT_MOCS], 0x30);
+    // Somebody else changes the table: no further job, and we leave it alone.
+    let io = start();
+    let mut blit = super::probe(&COMET, &FB, io.clone(), true).unwrap();
+    let jobs = io.0.lock().unwrap().submissions;
+    io.0.lock().unwrap().regs.insert(PRIVATE_PAT, 0x0503_0303);
+    assert!(!blit.ready() && !blit.fill(1, 1, 4, 4, 1));
+    drop(blit);
+    assert_eq!((pat(&io).0, io.0.lock().unwrap().submissions), (0x0503_0303, jobs));
+    // A failed self-test gives it back, a table with a free entry is not touched.
+    let io = start();
+    io.0.lock().unwrap().bad_readback = true;
+    assert_eq!(super::probe(&COMET, &FB, io.clone(), true).err(), Some("scratch fill readback mismatch"));
+    assert_eq!(pat(&io).0, 0x0303_0303);
+    let io = start();
+    io.0.lock().unwrap().regs.insert(PRIVATE_PAT, 0x0003_0303);
+    let blit = super::probe(&COMET, &FB, io.clone(), true).unwrap();
+    assert_eq!(pat(&io).0, 0x0003_0303);
+    drop(blit);
+    assert_eq!(pat(&io).0, 0x0003_0303);
 }
 
 #[test]

@@ -176,7 +176,7 @@ struct BootEntry {
     params: &'static [u8],
 }
 
-const BOOT_ENTRIES: [BootEntry; 17] = [
+const BOOT_ENTRIES: [BootEntry; 18] = [
     BootEntry {
         title: "anyOS",
         params: b"",
@@ -234,6 +234,10 @@ const BOOT_ENTRIES: [BootEntry; 17] = [
     BootEntry {
         title: "anyOS (Verbose, PS/2 notebook keyboard)",
         params: b"bootlog probeps2",
+    },
+    BootEntry {
+        title: "anyOS (Intel 2D acceleration test)",
+        params: b"bootlog gpu=intel2d",
     },
     BootEntry {
         title: "anyOS (Intel 3D driver test)",

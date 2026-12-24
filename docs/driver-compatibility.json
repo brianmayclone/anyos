@@ -306,7 +306,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. The mouse pointer of the display engine is a separate start menu entry. Models only, never confirmed on hardware. Off after two failed starts in a row. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. With the separate i915 module, which is not part of the image: checked against a model only.",
+    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Where the firmware caches all graphics memory, as on a ThinkPad P15s, it starts only with the entry \"Intel 2D acceleration test\". The mouse pointer of the display engine is a separate start menu entry too. Models only: on that ThinkPad the driver has read the registers and stayed off so far. Off after two failed starts in a row. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. With the separate i915 module, which is not part of the image: checked against a model only.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",

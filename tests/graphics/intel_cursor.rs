@@ -185,6 +185,12 @@ fn the_display_buffer_is_shared_without_overlap() {
 }
 
 #[test]
+fn only_the_address_of_the_live_surface_counts() {
+    assert!(Mock::new(891 << 16).set(PLANE_LIVE, 0x20).start().is_ok());
+    assert_eq!(Mock::new(891 << 16).set(PLANE_LIVE, 0x1020).refused(), "pending flip");
+}
+
+#[test]
 fn doubtful_screens_stay_untouched() {
     for (reg, value, why) in [
         (PLANE, 0, "no screen"),

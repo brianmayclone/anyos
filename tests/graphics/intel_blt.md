@@ -100,6 +100,10 @@ stay untouched and a display that does not answer.
 [intel_boot.py](../drivers/intel_boot.py) starts a guest with the emulated card
 and a kernel built with `intel-boot-guest-test`. It covers visible pixels, a
 refused layout, an engine that hangs or stops later, and two frozen starts.
+With the values a ThinkPad P15s starts with it checks that a usual start leaves
+the memory types alone and that the entry "Intel 2D acceleration test" changes
+only the spare one. The model does not have caches. `kunit` covers the start
+entries and that a copy left in a cache is noticed.
 
 These tests model registers and memory. A standard VGA guest verifies the
 software fallback. Neither check demonstrates real Intel acceleration.

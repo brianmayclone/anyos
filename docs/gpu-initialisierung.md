@@ -99,7 +99,20 @@ anderer Farbreihenfolge oder um 180 Grad gedreht, denn er schreibt dieselben Byt
 an dieselbe Stelle wie der Prozessor. Gekachelte, komprimierte oder verschobene
 Bilder lehnt er ab. Pixel schreibt er am Cache vorbei, weil die Anzeige ihn nicht
 mitliest. Die Zeilen `Intel pipe`, `Intel buffer`, `Intel wanted` und `Intel firmware picture not
-usable` im Protokoll nennen die gelesenen Register und den Grund.
+usable` im Protokoll nennen die gelesenen Register und den Grund. Ist die
+Bildkompression oder die Selbstauffrischung des Bildschirms an, bleibt der Treiber
+ebenfalls weg, denn beide könnten ein älteres Bild weiter zeigen.
+
+Manche Firmware lässt die Karte allen Speicher über den Cache lesen und schreiben, so
+auf einem ThinkPad P15s. Dann fehlt ein Speichertyp für Pixel am Cache vorbei. Der
+Startmenüpunkt „Intel 2D acceleration test“ (`gpu=intel2d`) erlaubt dem Treiber, dafür
+den unbenutzten Eintrag 3 der Tabelle (PAT) zu ändern, wie es auch i915 tut. Er prüft
+den Eintrag vor jedem Auftrag und stellt ihn zurück, wenn er aufgibt, außer die Karte
+hängt noch an einem Auftrag. Danach kopiert die Karte 16 Bildpunkte in der ersten
+Zeile, und der Prozessor liest sie aus dem Bildspeicher nach. Stimmen sie nicht, bleibt
+die Beschleunigung aus. Im normalen Start ändert der Treiber die Tabelle nie und nennt
+den Menüpunkt im Protokoll. Der tiefe Ruhezustand betrifft den Eintrag nicht: anyOS
+lehnt ihn ab, solange nur dieser Treiber die Anzeige hat.
 
 Von Skylake bis Comet Lake kann die Anzeige den Mauszeiger selbst einblenden. Beim
 Bewegen muss der Prozessor dann keine Bildteile neu zeichnen. Der

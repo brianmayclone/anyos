@@ -3,17 +3,68 @@
 //! gets its first job and forgets it once the system has run for a while. A
 //! computer that froze meanwhile finds the note at its next start.
 
+use super::super::firmware::Blitter;
+
 /// Attempts in a row that may end without success.
 const ATTEMPTS: u8 = 2;
 
 /// The number of the attempt to note now, or None to stay with the CPU.
-pub(super) fn next(note: Option<&[u8]>) -> Option<u8> {
+pub(crate) fn next(note: Option<&[u8]>) -> Option<u8> {
     let failed = match note {
         None | Some([]) => 0,
         Some([digit @ b'0'..=b'9', ..]) => digit - b'0',
         Some(_) => ATTEMPTS,
     };
     (failed < ATTEMPTS).then_some(failed + 1)
+}
+
+/// What the start menu asks for
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Wish {
+    /// Only what leaves the firmware's settings alone
+    Usual,
+    /// "Intel 2D acceleration test": may give the spare memory type a use
+    Test,
+    /// The pointer of the display engine, which no real computer has shown
+    /// yet. One that stays invisible does not look like a failed start.
+    Pointer,
+    Nothing,
+}
+
+pub(crate) fn wish(params: &str) -> Wish {
+    let mut wish = Wish::Usual;
+    for word in params.split_whitespace() {
+        wish = match word {
+            "gpu=intel2d" => Wish::Test,
+            "gpu=pointer" => Wish::Pointer,
+            "setup" => return Wish::Nothing,
+            word if word.starts_with("gpu=") => return Wish::Nothing,
+            _ => continue,
+        };
+    }
+    wish
+}
+
+/// Pixels of the check below
+const PROBE: u32 = 16;
+
+/// Copies a few pixels in the first row and looks for them on the screen.
+/// `read` and `write` have to reach the memory that the display reads, past
+/// all caches. The row looks as before afterwards.
+pub(crate) fn first_copy(
+    blitter: &mut dyn Blitter,
+    read: impl Fn(u32) -> u32,
+    mut write: impl FnMut(u32, u32),
+) -> bool {
+    let old: [u32; 3 * PROBE as usize] = core::array::from_fn(|x| read(x as u32));
+    let pixel = |x: u32| 0xff10_2030 + 0x0705_0b * x;
+    (0..PROBE).for_each(|x| write(x, pixel(x)));
+    let right = (0..PROBE).all(|x| read(x) == pixel(x))
+        && blitter.copy(0, 0, 2 * PROBE, 0, PROBE, 1)
+        && (0..PROBE).all(|x| read(2 * PROBE + x) == pixel(x))
+        && (PROBE..2 * PROBE).all(|x| read(x) == old[x as usize]);
+    (0..).zip(old).for_each(|(x, pixel)| write(x, pixel));
+    right
 }
 
 #[cfg(test)]

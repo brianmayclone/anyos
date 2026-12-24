@@ -11,7 +11,7 @@ mod contexts;
 #[path = "../../../../drivers/gpu/displayport.rs"]
 pub mod displayport;
 pub(crate) mod fill;
-mod firmware;
+pub(crate) mod firmware;
 pub(crate) mod native;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod video;

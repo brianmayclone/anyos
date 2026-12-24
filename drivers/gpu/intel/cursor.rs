@@ -175,13 +175,15 @@ impl<H: LogicalIo> Overlay<H> {
             return Err("no room in the display buffer");
         }
         let surface = self.read(PLANE_SURFACE);
-        if surface != self.read(PLANE_LIVE) {
+        // The address is in bits 31:12. A P15s has bit 5 of SURFLIVE set.
+        let shown = |live: u32| (surface ^ live) & !(PAGE as u32 - 1) == 0;
+        if !shown(self.read(PLANE_LIVE)) {
             return Err("pending flip");
         }
         self.before = Some(value);
         self.write(PLANE_BUFFER, less.start | (less.end - 1) << 16);
         self.write(PLANE_SURFACE, surface);
-        if self.frames() && self.read(PLANE_LIVE) == surface {
+        if self.frames() && shown(self.read(PLANE_LIVE)) {
             return Ok(last);
         }
         Err("the plane keeps its display buffer")

@@ -7,6 +7,8 @@ pub mod job_tests;
 pub mod crypto_tests;
 pub mod datetime_tests;
 pub mod heap_stress_tests;
+#[cfg(target_arch = "x86_64")]
+pub mod intel_2d_tests;
 pub mod ipc_tests;
 pub mod memory_tests;
 pub mod net_hardening_tests;

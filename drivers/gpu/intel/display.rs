@@ -17,7 +17,7 @@ mod execlists;
 mod cursor;
 #[cfg(target_arch = "x86_64")]
 #[path = "trial.rs"]
-mod trial;
+pub(crate) mod trial;
 #[cfg(all(target_arch = "x86_64", not(test)))]
 #[path = "native.rs"]
 pub(crate) mod native;

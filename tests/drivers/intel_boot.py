@@ -5,7 +5,8 @@
     python3 tests/drivers/intel_boot.py --build BUILD --output DIR
 
 The kernel takes the model's picture as the one of the firmware. Checked are a
-normal start, a plane with other harmless settings, a tiled one, an engine that
+normal start, a plane with other harmless settings, a tiled one, a notebook whose
+firmware caches all graphics memory without and with the entry for that, an engine that
 never answers or stops later, and a computer that freezes at each attempt: after two of those
 the system has to start without the card. The last entry of the
 start menu leaves the card alone. With --desktop the pointer is tested too. One guest runs at a time.
@@ -89,7 +90,7 @@ def run(args, work, image, name, expect, model=(), stop=None, card="intel_gpu.py
                        "-drive", f"if=none,id=os,format=raw,cache=unsafe,file={image}", "-device", "ide-hd,drive=os,bus=ide.0",
                        "-device", '{"driver":"vfio-user-pci","addr":"2.0","socket":{"type":"unix","path":"%s"}}' % sock]
             monitor = work / "qmp"
-            up = {"menu": 0, "pointer": 1, "module": 2}.get(name.split("-")[0])
+            up = {"menu": 0, "pointer": 1, "module": 2, "2d": 3}.get(name.split("-")[0])
             if up is not None:
                 command += ["-qmp", f"unix:{monitor},server=on,wait=off"]
             attach = vm_preview.standalone_monitor(command)
@@ -166,6 +167,15 @@ def main():
         ("lose", GOOD + r"[\s\S]*pattern: (?!60)\d+ fills, copied false" + ran + "BCS submission or completion lost",
          ["--firmware", "--fault", "lose"], None),
         ("menu", r"gpu=off[\s\S]*2D acceleration: not wanted at this start", ["--firmware"], None),
+        ("notebook", r"live=20[\s\S]*caches all graphics memory" + ran + "the firmware caches all",
+         ["--firmware", "--notebook"], None),
+        ("2d", r"gpu=intel2d[\s\S]*memory types: 03030303 before, 00030303 now[\s\S]*first copy on the screen: correct"
+         r"[\s\S]*pattern: 60 fills, copied true, 4800 of 4800 pixels, 0 outside" + ran + "running",
+         ["--firmware", "--notebook"], None),
+        ("2d-hang", "scratch fill did not complete" + ran + "scratch fill",
+         ["--firmware", "--notebook", "--fault", "hang"], None),
+        ("2d-lose", r"first copy on the screen: correct" + ran + "BCS submission or completion lost",
+         ["--firmware", "--notebook", "--fault", "lose"], None),
         ("freeze1", "", ["--firmware"], GOOD),
         ("freeze2", "", ["--firmware"], GOOD),
         ("after", off, ["--firmware"], None),

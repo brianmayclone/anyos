@@ -28,6 +28,8 @@ static UNIT_SUITES: &[&TestSuite] = &[
     &super::tests::datetime_tests::SUITE,
     &super::tests::capabilities_tests::SUITE,
     &super::tests::restriction_tests::SUITE,
+    #[cfg(target_arch = "x86_64")]
+    &super::tests::intel_2d_tests::SUITE,
     &super::tests::job_tests::SUITE,
     &super::tests::syscall_safety_tests::SUITE,
     &super::tests::user_access_tests::SUITE,

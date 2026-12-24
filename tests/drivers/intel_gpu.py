@@ -295,6 +295,7 @@ class Graphics:
         self.table = mmap.mmap(self.shared[0], BARS[0])
         self.ram = []
         self.irq, self.raised = None, False
+        self.as_found = {}  # registers that the firmware left otherwise
         self.registers.engines = {base: Engine(self, base) for base in ENGINES}
         c = bytearray(4096)
         struct.pack_into("<HHHHI", c, 0, 0x8086, ident, 0, 0x10, 0x030000 << 8 | 2)
@@ -327,6 +328,7 @@ class Graphics:
         if self.firmware is None:
             return
         self.registers.firmware(self.firmware)
+        self.registers.values |= self.as_found
         if self.stolen is None:
             self.stolen = mmap.mmap(self.shared[2], 4 * MIB)
             self.ram.append((STOLEN, 4 * MIB, self.stolen))
@@ -534,6 +536,8 @@ def main():
     p.add_argument("--panel", action="store_true", help="built-in display instead of a monitor")
     p.add_argument("--firmware", type=lambda v: int(v, 16), metavar="CONTROL", nargs="?", const=0x84000000,
                    help="start with a picture, whose plane has this control word")
+    p.add_argument("--notebook", action="store_true", help="with --firmware: memory types, blitter policy, scaler"
+                   " and self refresh as a ThinkPad P15s starts")
     p.add_argument("--reserved", action="store_true", help="64 MiB set aside by the firmware, as on real machines")
     p.add_argument("--save", help="write the registers to this file at the end")
     p.add_argument("--lit", help="the screen is on from the start, with the registers of such a file")
@@ -550,6 +554,10 @@ def main():
     print("ready", flush=True)
     device = Graphics(args.id, args.trace, args.panel, args.firmware, args.fault, args.reserved,
                       args.lit and {int(at): v for at, v in json.loads(open(args.lit).read()).items()})
+    if args.notebook:
+        device.as_found = {0x40E0: 0x03030303, 0x40E4: 0x03030303, 0xCC00: 0x30, 0x68180: 0x90800000,
+                           0x6F800: 0x00100001, 0x6F900: 0x00002811}
+        device.registers.values |= device.as_found
     connection = listener.accept()[0]
     try:
         while True:

@@ -366,9 +366,6 @@ impl execlists::LogicalIo for Device {
 
 /// Holds the number of starts that did not get through, see `trial`.
 const NOTE: &str = "/System/etc/gpu-start";
-/// Asks for the pointer of the display engine, which no real computer has shown
-/// yet. A pointer that stays invisible does not look like a failed start.
-const POINTER: &str = "gpu=pointer";
 /// How long the system has to run before an attempt counts as a success.
 const PROVEN: u32 = 20; // seconds
 
@@ -411,8 +408,8 @@ pub(crate) fn start(params: &str) {
         *FALLBACK.lock() = Some(why);
         crate::serial_println!("Intel {:04x} 2D acceleration: {}", dev.device_id, why);
     };
-    let pointer = params.split_whitespace().any(|p| p == POINTER);
-    if params.split_whitespace().any(|p| p == "setup" || p.starts_with("gpu=") && p != POINTER) {
+    let wish = trial::wish(params);
+    if wish == trial::Wish::Nothing {
         return refuse("not wanted at this start");
     }
     if crate::drivers::module::power::covers((0, 2, 0)) {
@@ -425,7 +422,7 @@ pub(crate) fn start(params: &str) {
     if !note(&[b'0' + attempt, b'\n']) {
         return refuse("the disk cannot note the attempt");
     }
-    if pointer {
+    if wish == trial::Wish::Pointer {
         let grant = PENDING.lock().clone();
         let found = grant
             .ok_or("no DMA admission")
@@ -440,7 +437,25 @@ pub(crate) fn start(params: &str) {
         };
         crate::serial_println!("Intel {:04x} hardware pointer: {}", dev.device_id, state);
     }
-    if let Some(blitter) = logical(&dev, fb) {
+    let test = wish == trial::Wish::Test;
+    let mut blitter = logical(&dev, fb, test);
+    if let Some(b) = blitter.as_deref_mut().filter(|_| test) {
+        let at = |x: u32| (fb.addr + u64::from(4 * x)) as *mut u32;
+        let right = trial::first_copy(
+            b,
+            |x| {
+                fence(Ordering::SeqCst); // write-combined pixels go out first
+                unsafe { at(x).read_volatile() }
+            },
+            |x, pixel| unsafe { at(x).write_volatile(pixel) },
+        );
+        crate::serial_println!("Intel first copy on the screen: {}", if right { "correct" } else { "wrong" });
+        if !right {
+            blitter = None;
+            refuse("the first copy did not reach the screen");
+        }
+    }
+    if let Some(blitter) = blitter {
         let taken = crate::drivers::gpu::with_gpu(|gpu| gpu.attach_blitter(blitter));
         if taken != Some(true) {
             refuse("no display to accelerate");
@@ -471,11 +486,12 @@ pub(crate) fn start(params: &str) {
 fn logical(
     dev: &PciDevice,
     fb: &FramebufferInfo,
+    test: bool,
 ) -> Option<alloc::boxed::Box<dyn super::super::firmware::Blitter>> {
     if Encoding::for_id(dev.device_id) != Some(Encoding::Wide) {
         return None;
     }
-    match Device::take(dev).and_then(|io| execlists::probe(dev, fb, io)) {
+    match Device::take(dev).and_then(|io| execlists::probe(dev, fb, io, test)) {
         Ok(blitter) => {
             *FALLBACK.lock() = None;
             crate::serial_println!(

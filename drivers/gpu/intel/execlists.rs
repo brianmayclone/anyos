@@ -61,6 +61,8 @@ const KEEPERS: [(u32, &str); 3] = [
     (0x6f800, "panel self refresh is on"),
     (0x6f900, "panel self refresh is on"),
 ];
+const NEEDS_TEST: &str =
+    "the firmware caches all graphics memory, choose \"Intel 2D acceleration test\" in the start menu";
 const WAKE: [(u32, u32); 3] = [(0xa188, 0x130044), (0xa278, 0xd84), (0xa270, 0xd88)];
 
 // Ice Lake splits Forcewake by media instance. Never address a fused-off
@@ -100,6 +102,10 @@ struct Logical<H: LogicalIo> {
     /// PTE bits that select an uncached PAT entry.
     uncached: u64,
     old_mocs: Option<u32>,
+    /// The firmware left every PAT entry cached. We may change the spare one.
+    may_change_pat: bool,
+    needs_pat: bool,
+    old_pat: Option<u32>,
     ring: u32,
     wake: usize,
     mapped: usize,
@@ -433,15 +439,48 @@ impl<H: LogicalIo> Logical<H> {
         self.io.read(INVALIDATE) != u32::MAX
     }
 
+    /// Where entry 3 of the PAT lies: register and bits. i915 makes it uncached
+    /// too. GGTT accesses use entry 0 and the display uses none, so with an
+    /// idle engine nobody uses entry 3.
+    fn spare_pat(&self) -> (u32, u32) {
+        if self.icl {
+            (PRIVATE_PAT + 12, 0xff)
+        } else {
+            (PRIVATE_PAT, 0xff << 24)
+        }
+    }
+
+    fn change_pat(&mut self) -> bool {
+        let (register, bits) = self.spare_pat();
+        let old = self.io.read(register);
+        if old == u32::MAX {
+            return false;
+        }
+        self.old_pat = Some(old);
+        self.io.write(register, old & !bits);
+        let new = self.io.read(register);
+        crate::serial_println!("Intel memory types: {:08x} before, {:08x} now", old, new);
+        new == old & !bits && self.invalidate()
+    }
+
+    /// Firmware or another driver may have set its own memory types.
+    fn pat_kept(&self) -> bool {
+        let (register, bits) = self.spare_pat();
+        self.old_pat.is_none_or(|old| self.io.read(register) == old & !bits)
+    }
+
     fn reserve(&mut self) -> Result<u64, &'static str> {
-        // Never change global PAT on a live display.
         let pat = self.io.read(PRIVATE_PAT);
         if pat == u32::MAX {
             return Err("unreadable private PAT");
         }
         self.coherent = matches!(pat & 15, 7 | 15);
         if !self.find_uncached() {
-            return Err("no uncached PAT entry");
+            if !self.may_change_pat {
+                return Err(NEEDS_TEST);
+            }
+            self.needs_pat = true;
+            self.uncached = 3 << 3;
         }
         let first = (self.start / PAGE) as usize;
         let count = self.length.div_ceil(PAGE) as usize;
@@ -547,6 +586,9 @@ impl<H: LogicalIo> Logical<H> {
             return false;
         }
         self.enabled = true;
+        if self.needs_pat && !self.change_pat() {
+            return false;
+        }
         if !self.bdw && !self.icl {
             let mocs = self.io.read(BLT_MOCS);
             if mocs == u32::MAX {
@@ -708,6 +750,13 @@ impl<H: LogicalIo> Logical<H> {
                 self.io
                     .write(CSB, (self.ptr_mask() * 0x101 << 16) | self.old_csb);
             }
+            // Jobs that never end may still use it, then we do not get here.
+            if self.pat_kept() {
+                if let Some(pat) = self.old_pat.take() {
+                    self.io.write(self.spare_pat().0, pat);
+                    self.invalidate();
+                }
+            }
             if let Some(mocs) = self.old_mocs.take() {
                 self.io.write(BLT_MOCS, mocs);
             }
@@ -743,6 +792,7 @@ impl<H: LogicalIo> Queue for Logical<H> {
             && self.status_set
             && !self.in_flight
             && self.own()
+            && self.pat_kept()
             && self.idle_engine()
             && self.io.read(HWS) == self.address(STATUS)
             && self.execlist_mode()
@@ -821,6 +871,7 @@ pub(super) fn probe<H: LogicalIo + 'static>(
     dev: &PciDevice,
     fb: &FramebufferInfo,
     io: H,
+    may_change_pat: bool,
 ) -> Result<Box<dyn Blitter>, &'static str> {
     if dev.vendor_id != 0x8086
         || dev.class_code != 3
@@ -860,6 +911,9 @@ pub(super) fn probe<H: LogicalIo + 'static>(
         coherent: false,
         uncached: 0,
         old_mocs: None,
+        may_change_pat,
+        needs_pat: false,
+        old_pat: None,
         ring: 0,
         wake: 0,
         mapped: 0,
@@ -881,6 +935,8 @@ pub(super) fn probe<H: LogicalIo + 'static>(
     // per pipe. Prefer the original primary plane on every pipe first.
     let gen9 = super::blt::gen9(dev.device_id);
     q.describe();
+    crate::serial_println!("Intel compression={:08x} self refresh={:08x}/{:08x}",
+        q.io.read(KEEPERS[0].0), q.io.read(KEEPERS[1].0), q.io.read(KEEPERS[2].0));
     for (register, why) in KEEPERS {
         if q.io.read(register) & (1 << 31) != 0 {
             return Err(why);
