@@ -1144,7 +1144,8 @@ pub(super) fn linux_link(old_ptr: u64, new_ptr: u64) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    linux_link_translated(&old_path, &new_path, false)
+    // Like linkat without flags: a symbolic link itself gets the second name.
+    linux_link_translated(&old_path, &new_path, true)
 }
 
 pub(super) fn linux_linkat(
