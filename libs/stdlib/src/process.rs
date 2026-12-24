@@ -430,39 +430,43 @@ pub fn detach(child_tid: u32) -> bool {
 /// Launch a `.app` bundle via the Sessionhost process.
 ///
 /// The Sessionhost handles permission checks and shows the PermissionDialog
-/// if needed. Returns the spawned TID, or u32::MAX on failure/denial.
+/// if needed. Returns the spawned TID, or u32::MAX on failure/denial. While
+/// the user is being asked the result is [`LAUNCH_ASKING`]: the caller must
+/// not stand still for that, and it is no failure.
 ///
 /// For non-app binaries, use [`spawn`] directly.
 pub fn launch_app(path: &str, args: &str) -> u32 {
-    launch_app_impl(path, args, true)
+    launch_app_impl(path, args, false)
 }
 
 /// Keep stdout exclusively for structured transports such as MCP.
 pub fn launch_app_quiet_args(path: &str, args: &str) -> u32 {
-    launch_app_impl(path, args, false)
+    launch_app_impl(path, args, true)
 }
 
 pub fn launch_app_quiet(path: &str) -> u32 {
-    launch_app_impl(path, "", false)
+    launch_app_impl(path, "", true)
 }
 
-fn launch_app_impl(path: &str, args: &str, verbose: bool) -> u32 {
-    let Some(launch) = begin_launch(path, args, verbose) else {
+/// The permission dialog is open. The program starts when the user allows it.
+pub const LAUNCH_ASKING: u32 = u32::MAX - 3;
+
+fn launch_app_impl(path: &str, args: &str, wait: bool) -> u32 {
+    let Some(launch) = begin_launch(path, args) else {
         return u32::MAX;
     };
     // Wait for response (with timeout)
     for _ in 0..600 {
         // 600 * 50ms = 30s timeout
-        if let Some(tid) = launch.poll() {
-            if verbose {
-                crate::println!("[launch_app] done tid={}", tid);
+        match launch.next() {
+            // This caller needs the TID itself.
+            Some(LAUNCH_ASKING) if wait => {}
+            Some(tid) => {
+                return tid;
             }
-            return tid;
+            None => {}
         }
         sleep(50);
-    }
-    if verbose {
-        crate::println!("[launch_app] timeout waiting for sessionhost");
     }
     u32::MAX
 }
@@ -477,6 +481,15 @@ pub struct PendingLaunch {
 impl PendingLaunch {
     /// The thread ID once the program runs, `u32::MAX` if it was not started.
     pub fn poll(&self) -> Option<u32> {
+        loop {
+            match self.next()? {
+                LAUNCH_ASKING => {}
+                tid => return Some(tid),
+            }
+        }
+    }
+
+    fn next(&self) -> Option<u32> {
         const EVT_LAUNCH_RESULT: u32 = 0x5002;
         let mut evt = [0u32; 5];
         while crate::ipc::evt_chan_poll(self.chan, self.sub, &mut evt) {
@@ -496,22 +509,17 @@ impl Drop for PendingLaunch {
 
 /// Like [`launch_app`], but returns at once.
 pub fn launch_app_async(path: &str, args: &str) -> Option<PendingLaunch> {
-    begin_launch(path, args, true)
+    begin_launch(path, args)
 }
 
-fn begin_launch(path: &str, args: &str, verbose: bool) -> Option<PendingLaunch> {
+fn begin_launch(path: &str, args: &str) -> Option<PendingLaunch> {
     use crate::ipc;
-    macro_rules! trace {
-        ($($arg:tt)*) => { if verbose { crate::println!($($arg)*); } };
-    }
-    trace!("[launch_app] start path='{}' args='{}'", path, args);
     const CMD_LAUNCH_APP: u32 = 0x5001;
     const EVT_LAUNCH_RESULT: u32 = 0x5002;
 
     // Open the sessionhost channel
     let chan = ipc::evt_chan_create("sessionhost");
     let sub = ipc::evt_chan_subscribe(chan, EVT_LAUNCH_RESULT);
-    trace!("[launch_app] sessionhost chan={} sub={}", chan, sub);
 
     // Write "path\x1Fargs" into shared memory
     let total_len = path.len() + 1 + args.len() + 1; // +1 separator, +1 null
@@ -522,19 +530,15 @@ fn begin_launch(path: &str, args: &str, verbose: bool) -> Option<PendingLaunch> 
     };
     let shm_id = ipc::shm_create(shm_size);
     if shm_id == 0 {
-        trace!("[launch_app] shm_create failed");
         ipc::evt_chan_unsubscribe(chan, sub);
         return None;
     }
-    trace!("[launch_app] shm_id={} size={}", shm_id, shm_size);
     let addr = ipc::shm_map(shm_id);
     if addr == 0 {
-        trace!("[launch_app] shm_map failed for shm_id={}", shm_id);
         ipc::shm_destroy(shm_id);
         ipc::evt_chan_unsubscribe(chan, sub);
         return None;
     }
-    trace!("[launch_app] shm mapped at 0x{:x}", addr);
 
     let dst = addr as *mut u8;
     let mut pos = 0usize;
@@ -561,16 +565,10 @@ fn begin_launch(path: &str, args: &str, verbose: bool) -> Option<PendingLaunch> 
     }
 
     ipc::shm_unmap(shm_id);
-    trace!("[launch_app] request prepared shm_id={}", shm_id);
 
     // Send CMD_LAUNCH_APP: [cmd, our_sub_id, shm_id, 0, 0]
     let request = [CMD_LAUNCH_APP, sub, shm_id, 0, 0];
     ipc::evt_chan_emit(chan, &request);
-    trace!(
-        "[launch_app] request emitted shm_id={} requester_sub={}",
-        shm_id,
-        sub
-    );
 
     Some(PendingLaunch { chan, sub })
 }

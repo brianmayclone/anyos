@@ -234,7 +234,7 @@ impl Monitor {
     fn activate(&mut self, action: Action) {
         match action {
             Action::Settings => {
-                process::launch_app_quiet_args(
+                process::launch_app(
                     "/Applications/Settings.app",
                     "settings --bluetooth",
                 );

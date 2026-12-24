@@ -55,7 +55,7 @@ pub fn run() -> Result<()> {
 
     // Sessionhost resolves the bundle and enforces the normal permission UI.
     let existing = processes()?;
-    let pid = process::launch_app(APP, "");
+    let pid = process::launch_app_quiet(APP);
     if pid == 0 || pid >= 0x8000_0000 {
         return Err("Calculator failed to start");
     }
@@ -324,7 +324,7 @@ pub fn live_views() -> Result<()> {
         {
             return Err("Use a fresh session without existing app instances");
         }
-        let pid = process::launch_app(b.path, "");
+        let pid = process::launch_app_quiet(b.path);
         if pid == 0
             || pid >= 0x8000_0000
             || existing

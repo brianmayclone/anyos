@@ -2903,7 +2903,7 @@ impl Shell {
                         buf.write_str(anyos_std::i18n::t("Unknown command: "));
                         buf.write_str(bg_cmd);
                         buf.write_str("\n");
-                    } else {
+                    } else if tid != process::LAUNCH_ASKING {
                         let job_id = self.next_job_id;
                         self.next_job_id += 1;
                         self.bg_jobs.push(BackgroundJob {

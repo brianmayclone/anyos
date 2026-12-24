@@ -1376,7 +1376,7 @@ fn main() {
                                                     ipc::pipe_close(stdout_pipe);
                                                     ipc::pipe_close(stdin_pipe);
                                                 }
-                                            } else {
+                                            } else if tid != process::LAUNCH_ASKING {
                                                 shell.add_bg_job(tid, &command);
                                                 let job_id = shell.next_job_id - 1;
                                                 let msg = format!("[{}] {}\n", job_id, tid);

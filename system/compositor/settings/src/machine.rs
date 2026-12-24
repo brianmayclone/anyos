@@ -275,7 +275,7 @@ pub fn run(first: bool) {
     }
     let state = Rc::new(RefCell::new(wizard));
     advanced.on_click(|_| {
-        process::launch_app_quiet_args(
+        process::launch_app(
             "/Applications/Settings.app",
             "settings --directory-advanced",
         );

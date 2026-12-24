@@ -38,15 +38,25 @@ fn main() {
     let mut arg_buf = [0u8; 256];
     let raw_args = anyos_std::process::args(&mut arg_buf);
 
-    // Parse flags and collect the process name pattern.
+    // Flags come first. The rest is the name, which may contain spaces.
     let mut verbose = false;
-    let mut pattern = "";
-    for token in raw_args.split_whitespace() {
-        if token == "-v" || token == "--verbose" {
-            verbose = true;
-        } else if pattern.is_empty() {
-            pattern = token;
+    let mut pattern = raw_args.trim();
+    loop {
+        let (token, rest) = pattern.split_once(' ').unwrap_or((pattern, ""));
+        if token != "-v" && token != "--verbose" {
+            break;
         }
+        verbose = true;
+        pattern = rest.trim_start();
+    }
+    pattern = pattern.trim_matches('"');
+    // The kernel keeps only this much of a name.
+    if pattern.len() >= NAME_LEN {
+        let mut end = NAME_LEN - 1;
+        while !pattern.is_char_boundary(end) {
+            end -= 1;
+        }
+        pattern = &pattern[..end];
     }
 
     if pattern.is_empty() {

@@ -70,8 +70,14 @@ fn main() {
                     requester_sub,
                     shm_id
                 );
-                if let Some(tid) = launch::launch_app(shm_id, requester_sub, &mut asking, &mut announced) {
-                    reply(chan, requester_sub, tid);
+                // Nobody has to stand still while the user is being asked.
+                // The final answer follows for those who wait for it.
+                let tid = launch::launch_app(shm_id, requester_sub, &mut asking, &mut announced)
+                    .unwrap_or(process::LAUNCH_ASKING);
+                reply(chan, requester_sub, tid);
+                // A second request for the same program gets no start of its own.
+                if tid == process::LAUNCH_ASKING && !asking.iter().any(|a| a.requester == requester_sub) {
+                    reply(chan, requester_sub, u32::MAX);
                 }
             }
             continue;

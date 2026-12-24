@@ -203,10 +203,10 @@ impl Menu {
             Select(index) => self.wifi.select(index),
             Back => self.home(),
             Gear => {
-                process::launch_app_quiet_args("/Applications/Settings.app", "settings --network");
+                process::launch_app("/Applications/Settings.app", "settings --network");
             }
             Sonar => {
-                process::launch_app_quiet("/Applications/anysonar.app");
+                process::launch_app("/Applications/anysonar.app", "");
             }
             Renew => {
                 let child = process::spawn("/System/bin/dhcp", &format!("dhcp {}", self.detail().map_or("", |a| &a.name)));

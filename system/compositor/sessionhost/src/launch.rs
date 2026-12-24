@@ -107,7 +107,7 @@ pub fn launch_app(
 
     if asking.iter().any(|a| a.path == path) {
         anyos_std::println!("[sessionhost/launch] already asking");
-        return Some(u32::MAX);
+        return Some(process::LAUNCH_ASKING);
     }
 
     // Programs inherit this environment. The language may have changed since

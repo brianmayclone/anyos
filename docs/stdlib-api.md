@@ -169,7 +169,7 @@ Output goes to file descriptor 1 (stdout) via the `fs::write()` syscall.
 | `set_identity` | `fn set_identity(uid: u16) -> u32` | Switch to a different user identity. |
 | `fork` | `fn fork() -> u32` | Fork the current process. Returns child TID in parent, 0 in child, `u32::MAX` on error. |
 | `exec` | `fn exec(path: &str, args: &str) -> u32` | Replace current process with a new program. On success, never returns. On failure, returns `u32::MAX`. |
-| `launch_app` | `fn launch_app(path: &str, args: &str) -> u32` | Launch a `.app` bundle via the Sessionhost process (handles permission checks). Returns TID or `u32::MAX`. |
+| `launch_app` | `fn launch_app(path: &str, args: &str) -> u32` | Launch a `.app` bundle via the Sessionhost process (handles permission checks). Returns TID or `u32::MAX`, or `LAUNCH_ASKING` as soon as the user is asked for permission: the program starts later, if they allow it. |
 | `launch_app_async` | `fn launch_app_async(path: &str, args: &str) -> Option<PendingLaunch>` | Same, but returns at once. Call `poll()` from a timer: `None` while the user is still being asked, then the TID or `u32::MAX`. |
 | `shutdown` | `fn shutdown() -> !` | Power off the system. Requires `CAP_SYSTEM`. Does not return. |
 | `reboot` | `fn reboot() -> !` | Reboot the system. Requires `CAP_SYSTEM`. Does not return. |
