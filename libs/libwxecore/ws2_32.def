@@ -19,6 +19,8 @@ EXPORTS
     GetAddrInfoW
     InetNtopW
     inet_ntop
+    WSAAddressToStringW
+    WSAStringToAddressW
     inet_pton
     freeaddrinfo
     getaddrinfo

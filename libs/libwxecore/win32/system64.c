@@ -280,3 +280,4 @@ void *GetProcessHeap(void);
 void *HeapAlloc(void *, u32, size_t);
 int HeapFree(void *, u32, void *);
 #include "shell_files.h"
+#include "process_state.h"

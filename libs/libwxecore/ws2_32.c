@@ -678,6 +678,67 @@ int API InetPtonW(int family, const Unit *text, uint8_t *out) {
     return inet_pton(family, "?", out); // longer than any address
 }
 
+// Socket addresses as text: "1.2.3.4:80", "[fe80::1%2]:80". The port and the
+// scope are left out while they are 0.
+int API WSAAddressToStringW(const uint8_t *from, unsigned size, const void *protocol, Unit *out, unsigned *cap) {
+    (void)protocol;
+    if (!from || !out || !cap) return socket_error(WSAEFAULT);
+    int family = size < 2 ? 0 : from[0] | from[1] << 8;
+    if ((family != INET || size < 16) && (family != INET6 || size < 28)) return socket_error(10022);
+    unsigned port = from[2] << 8 | from[3];
+    Unit text[72], *end = text;
+    if (family == INET) {
+        end = format4(end, from + 4);
+    } else {
+        unsigned scope = from[24] | from[25] << 8 | from[26] << 16 | (unsigned)from[27] << 24;
+        if (port) *end++ = '[';
+        end = format6(end, from + 8);
+        if (scope) *end++ = '%', end = digits(end, scope, 10);
+        if (port) *end++ = ']';
+    }
+    if (port) *end++ = ':', end = digits(end, port, 10);
+    *end++ = 0;
+    unsigned need = (unsigned)(end - text), room = *cap;
+    *cap = need;
+    if (room < need) return socket_error(WSAEFAULT);
+    for (unsigned i = 0; i < need; ++i) out[i] = text[i];
+    return 0;
+}
+
+int API WSAStringToAddressW(const Unit *text, int family, const void *protocol, uint8_t *out, int *size) {
+    (void)protocol;
+    if (!text || !out || !size) return socket_error(WSAEFAULT);
+    if (family != INET && family != INET6) return socket_error(10022);
+    int need = family == INET ? 16 : 28;
+    if (*size < need) {
+        *size = need;
+        return socket_error(WSAEFAULT);
+    }
+    Unit host[46];
+    uint8_t address[28] = {(uint8_t)family};
+    unsigned n = 0, port = 0, scope = 0;
+    int bracket = family == INET6 && *text == '[';
+    text += bracket;
+    while (*text && *text != '%' && *text != ']' && !(family == INET && *text == ':')) {
+        if (n == 45) return socket_error(10022);
+        host[n++] = *text++;
+    }
+    host[n] = 0;
+    if (family == INET6 && *text == '%' && (++text, !decimal(&text, ~0u, &scope))) return socket_error(10022);
+    if (bracket && *text++ != ']') return socket_error(10022);
+    if (*text == ':' && (family == INET || bracket) && (++text, !decimal(&text, 65535, &port)))
+        return socket_error(10022);
+    if (*text || !(family == INET ? parse4(host, address + 4) : parse6(host, address + 8)))
+        return socket_error(10022);
+    address[2] = (uint8_t)(port >> 8);
+    address[3] = (uint8_t)port;
+    if (family == INET6)
+        for (unsigned i = 0; i < 4; ++i) address[24 + i] = (uint8_t)(scope >> 8 * i);
+    for (int i = 0; i < need; ++i) out[i] = address[i];
+    *size = need;
+    return 0;
+}
+
 const char *API inet_ntop(int family, const uint8_t *addr, char *out, size_t cap) {
     Unit text[46];
     if (!InetNtopW(family, addr, out ? text : NULL, cap))
