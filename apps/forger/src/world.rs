@@ -263,6 +263,11 @@ impl World {
         if self.land == 0 { terrain_height(x, z, self.seed) } else { land::height(self.seed, x, z) }
     }
 
+    /// The place as it looks from far away.
+    pub fn outlook(&self, x: i32, z: i32) -> land::Outlook {
+        if self.land == 0 { land::first_outlook(self.seed, x, z) } else { land::outlook(self.seed, x, z) }
+    }
+
     pub fn generate_chunk(&mut self, cx: i32, cz: i32) {
         if self.chunks.contains_key(&(cx, cz)) {
             return;

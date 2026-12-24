@@ -86,7 +86,7 @@ fn base_color(id: u8, x: usize, y: usize) -> (u8, u8, u8, u8) {
     match id {
         block::AIR => (0, 0, 0, 0),
         block::STONE => shade(
-            [134, 140, 153],
+            [143, 142, 145],
             grain / 3 + noise((x + y / 3) / 4, y / 2) / 2,
         ),
         block::GRAVEL => shade([140, 130, 126], blotch + grain),
@@ -128,14 +128,14 @@ fn base_color(id: u8, x: usize, y: usize) -> (u8, u8, u8, u8) {
                 let mortar = if id == block::BRICK {
                     [195, 176, 152]
                 } else {
-                    [81, 87, 100]
+                    [86, 87, 92]
                 };
                 shade(mortar, grain / 3)
             } else {
                 let stone = if id == block::BRICK {
                     [177, 80, 57]
                 } else {
-                    [131, 135, 141]
+                    [137, 136, 138]
                 };
                 shade(
                     stone,

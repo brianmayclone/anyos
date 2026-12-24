@@ -61,6 +61,8 @@ const SUN_HIDDEN_SIZE: f32 = 2.0;
 
 #[path = "render/fall.rs"]
 mod fall;
+#[path = "render/far.rs"]
+mod far;
 #[path = "render/phases.rs"]
 mod phases;
 #[path = "render/shaders.rs"]
@@ -104,6 +106,10 @@ pub struct Renderer {
     u_rich: [i32; 10],
     pub weather: Weather,
     fall: fall::Fall,
+    /// Only with the high quality picture.
+    far: Option<far::Far>,
+    /// The land is visible up to the horizon, not only the chunks.
+    wide: bool,
     pub phases: phases::Phases,
     lamps: lamps::Lamps,
     pub block_program: u32,
@@ -508,6 +514,8 @@ impl Renderer {
             u_rich,
             weather: Weather::new(1),
             fall: fall::Fall::new(rich),
+            far: rich.then(far::Far::new),
+            wide: false,
             phases: phases::Phases::default(),
             lamps: lamps::Lamps::new(block_program),
             block_program,
@@ -673,8 +681,9 @@ impl Renderer {
         let fog_speed = 0.02;
         self.fog_distance += (self.target_fog_distance - self.fog_distance) * fog_speed;
 
-        let fog_start = self.fog_distance * 0.41;
-        let fog_end = self.fog_distance;
+        self.wide = self.far.as_ref().is_some_and(far::Far::ready);
+        let clear = 1.0 - 0.55 * self.weather.fall;
+        let (fog_start, fog_end) = if self.wide { (90.0 * clear, far::HORIZON * clear) } else { (self.fog_distance * 0.41, self.fog_distance) };
         let shadow_radius = (self.fog_distance * 0.9).max(18.0).min(42.0);
         // Anchor the shadow volume to the player. Keep its origin stable
         // between texel boundaries instead of shifting it on every step.
@@ -883,9 +892,7 @@ impl Renderer {
         gl::uniform1f(self.u_sun_brightness, sun.brightness);
         gl::uniform3f(self.u_block_sun_dir, sun.dir[0], sun.dir[1], sun.dir[2]);
         gl::uniform_matrix4fv(self.u_light_mvp, false, &light_mvp);
-        if self.post.is_some() {
-            self.set_rich_light(&sun, [cam_x, cam_y, cam_z], now);
-        }
+        let rich = self.post.is_some().then(|| self.set_rich_light(&sun, [cam_x, cam_y, cam_z], now));
         let shadow_map_size = gl::shadow_get_map_size().max(1) as f32;
         gl::uniform2f(
             self.u_shadow_texel_size,
@@ -934,6 +941,14 @@ impl Renderer {
         self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Terrain);
         // The CPU rasterizer batches triangles across multiple workers.
         // Complete the terrain pass before reading the lake bed underneath.
+        if let (Some((dir, fog, light)), Some(far), true) = (rich, &self.far, self.wide) {
+            let scene = far::Scene { mvp: &mvp, eye: [cam_x, cam_y, cam_z], ahead: fwd, sun: dir, light, fog, hole: self.loaded(cam_x, cam_z) - 14.0, clouds: self.clouds };
+            far.draw(&self.weather, &scene);
+            for at in [self.a_position, self.a_texcoord, self.a_light, self.a_normal, self.a_translucency] {
+                gl::enable_vertex_attrib_array(at as u32);
+            }
+            gl::bind_texture(gl::GL_TEXTURE_2D, self.terrain_tex);
+        }
         gl::flush();
         self.phases.mark(3);
         // Both the native driver and the CPU JIT run the water pass.
@@ -1008,7 +1023,8 @@ impl Renderer {
     }
 
     /// Sun or moon, sky and haze in linear light.
-    fn set_rich_light(&self, sun: &SunState, eye: [f32; 3], now: u32) {
+    /// Returns what the distant land needs of it: direction, haze and light.
+    fn set_rich_light(&self, sun: &SunState, eye: [f32; 3], now: u32) -> ([f32; 3], [f32; 2], [[f32; 3]; 5]) {
         let square = |c: [f32; 3], k: f32| c.map(|v| v * v * k);
         let day = smoothstep(-0.05, 0.25, sun.elevation);
         let moon = 1.0 - smoothstep(-0.12, 0.02, sun.elevation);
@@ -1018,7 +1034,7 @@ impl Renderer {
         let mut sky = square(lerp3(sun.sky_top, sun.sky_horizon, 0.5), 1.7);
         // Squaring makes the blue of the sky stronger than its light is.
         let grey = sky[0] * 0.3 + sky[1] * 0.6 + sky[2] * 0.1;
-        sky = lerp3(sky, [grey; 3], 0.45);
+        sky = lerp3(sky, [grey; 3], 0.58);
         let mut bounce = square(sun.sky_horizon, 0.6);
         for (i, tone) in [0.42, 0.58, 1.0].into_iter().enumerate() {
             light[i] += 0.26 * moon * tone;
@@ -1035,9 +1051,10 @@ impl Renderer {
         for (at, v) in self.u_rich.iter().zip([eye, light, sky, bounce, glow]) {
             gl::uniform3f(*at, v[0], v[1], v[2]);
         }
-        let reach = self.fog_distance.max(16.0);
         let w = &self.weather;
-        gl::uniform2f(self.u_rich[5], (1.1 + 4.5 * w.fall + 0.8 * w.cloud) / (reach * reach), reach);
+        let (reach, thick) = if self.wide { (far::HORIZON, 1.5 + 26.0 * w.fall + 3.0 * w.cloud) } else { (self.fog_distance.max(16.0), 1.1 + 4.5 * w.fall + 0.8 * w.cloud) };
+        let air = [thick / (reach * reach), reach];
+        gl::uniform2f(self.u_rich[5], air[0], air[1]);
         for (at, t) in self.u_rich[7..].iter().zip(w.tones()) {
             gl::uniform4f(*at, t[0], t[1], t[2], t[3]);
         }
@@ -1047,6 +1064,24 @@ impl Renderer {
         let gust = 0.75 + 0.45 * gl::sin(turn * 3.0) * gl::sin(turn * 7.0);
         gl::uniform3f(self.u_rich[6], turn * 14.0, turn * 31.0, gust * (1.0 + 0.9 * w.fall));
         self.lamps.set(self.chunk_vbos.values().flat_map(|c| &c.torches), eye, turn);
+        (dir, air, [light, sky, bounce, fog, glow])
+    }
+
+    /// Radius around the camera in which all chunks are there.
+    fn loaded(&self, x: f32, z: f32) -> f32 {
+        let (cx, cz) = (gl::floor(x / 16.0) as i32, gl::floor(z / 16.0) as i32);
+        let r = (self.fog_distance / 16.0) as i32 + 1;
+        let all = (-r..=r).flat_map(|i| (-r..=r).map(move |j| (cx + i, cz + j)));
+        all.filter(|key| !self.chunk_vbos.contains_key(key))
+            .map(|(i, j)| crate::math::length([i as f32 * 16.0 + 8.0 - x, 0.0, j as f32 * 16.0 + 8.0 - z]))
+            .fold(self.fog_distance, f32::min)
+    }
+
+    /// Prepare the distant land around the camera.
+    pub fn look_far(&mut self, world: &World, x: f32, z: f32) {
+        if let Some(far) = &mut self.far {
+            far.follow(world, x, z);
+        }
     }
 
     /// Build all programs and textures again and keep the world.

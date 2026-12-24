@@ -394,3 +394,68 @@ void main() {
     gl_FragColor = vec4(color, 1.0);
 }
 ";
+
+/// The land beyond the blocks, see `far.rs`.
+pub const VS_FAR: &str = "attribute vec3 aPosition;
+attribute vec3 aNormal;
+attribute vec4 aTint;
+uniform mat4 uMVP;
+uniform vec3 uEye;
+uniform float uHole;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec4 vTint;
+void main() {
+    vec3 place = aPosition;
+    // Below the ground where the real blocks are.
+    place.y -= clamp((uHole - length(place.xz - uEye.xz)) * 0.1, 0.0, 1.0) * 90.0;
+    gl_Position = uMVP * vec4(place, 1.0);
+    vWorld = place;
+    vNormal = aNormal;
+    vTint = aTint;
+}
+";
+
+pub const FS_FAR: &str = "varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec4 vTint;
+uniform sampler2D uVariation;
+uniform vec3 uEye;
+uniform vec3 uSunDir;
+uniform vec3 uSunLight;
+uniform vec3 uSkyLight;
+uniform vec3 uBounce;
+uniform vec3 uFogColor;
+uniform vec3 uGlow;
+uniform vec2 uFog;
+uniform vec4 uMeadow;
+uniform vec4 uFoliage;
+uniform vec2 uGround;
+void main() {
+    vec3 n = normalize(vNormal);
+    float wide = texture2D(uVariation, fract(vWorld.xz * 0.0117)).r;
+    float fine = texture2D(uVariation, fract(vWorld.xz * 0.061 + vWorld.y * 0.03)).r;
+    vec3 albedo = vTint.rgb * (0.55 + 0.55 * wide + 0.5 * fine);
+    float green = clamp((sqrt(albedo.g) - sqrt(max(albedo.r, albedo.b))) * 7.0, 0.0, 1.0);
+    vec4 tone = vTint.w > 0.25 ? uFoliage : uMeadow;
+    albedo = mix(albedo, dot(albedo, vec3(0.3, 0.6, 0.1)) * tone.rgb, green * tone.a);
+    float snow = clamp(n.y * 4.0 - 2.4, 0.0, 1.0) * clamp((uGround.x * 1.5 - wide) * 4.0, 0.0, 1.0);
+    albedo = mix(albedo * (1.0 - 0.38 * uGround.y), vec3(0.74, 0.79, 0.87), snow);
+    vec3 eye = vWorld - uEye;
+    float distance = length(eye);
+    vec3 ray = eye / max(distance, 0.001);
+    vec3 light = mix(uBounce, uSkyLight, n.y * 0.5 + 0.5) + uSunLight * max(dot(n, uSunDir), 0.0);
+    vec3 color = albedo * light;
+    // Water mirrors the sky, the more the flatter one looks at it.
+    float slant = clamp(1.0 + ray.y, 0.0, 1.0);
+    float mirror = 0.12 + 0.75 * slant * slant * slant * slant;
+    vec3 water = mix(vec3(0.02, 0.11, 0.14) * light, mix(uSkyLight, uFogColor, slant) * 0.8, mirror);
+    color = mix(color, water, clamp(vTint.w * 4.0 - 3.0, 0.0, 1.0));
+    float low = clamp((82.0 - vWorld.y) * 0.03, 0.35, 1.0);
+    float haze = 1.0 - pow(0.36788, distance * distance * uFog.x * low);
+    haze = max(haze, clamp((distance - uFog.y * 0.8) / (uFog.y * 0.2), 0.0, 1.0));
+    float toward = max(dot(ray, uSunDir), 0.0);
+    vec3 air = uFogColor + uGlow * toward * toward * toward * toward;
+    gl_FragColor = vec4(mix(color, air, haze), 1.0);
+}
+";
