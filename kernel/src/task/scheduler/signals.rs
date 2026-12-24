@@ -152,6 +152,7 @@ impl super::Scheduler {
                 let new_parent = self.threads[target].tid;
                 let child = &mut self.threads[idx];
                 child.parent_tid = new_parent;
+                child.unwatched_helper = false; // a subreaper asks for the status
                 if child.exit_waiter_tid == Some(tid) {
                     child.exit_waiter_tid = None;
                 }

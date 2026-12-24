@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define CHECK(expr) do { if (!(expr)) { perror(#expr); return 1; } } while (0)
@@ -45,8 +46,42 @@ static int project(void) {
     return 0;
 }
 
+// Directories, links and rights: what a file manager follows.
+static int tree(void) {
+    char dir[] = "/tmp/tree-XXXXXX", a[80], b[80], c[80], d[80];
+    CHECK(mkdtemp(dir));
+    snprintf(a, sizeof(a), "%s/a", dir); snprintf(b, sizeof(b), "%s/b", dir);
+    snprintf(c, sizeof(c), "%s/c", dir); snprintf(d, sizeof(d), "%s/d", dir);
+    int in = inotify_init1(IN_NONBLOCK);
+    CHECK(in >= 0 && inotify_add_watch(in, dir, IN_CREATE | IN_DELETE | IN_MOVE | IN_ATTRIB | IN_ONLYDIR) > 0);
+    CHECK(!mkdir(a, 0700) && !rename(a, b) && !chmod(b, 0755) && !symlink("b", c));
+    CHECK(!link(c, d) && !rmdir(b) && !unlink(c) && !unlink(d));
+    static const struct { unsigned mask; char name; } want[] = {
+        {IN_CREATE | IN_ISDIR, 'a'}, {IN_MOVED_FROM | IN_ISDIR, 'a'}, {IN_MOVED_TO | IN_ISDIR, 'b'},
+        {IN_ATTRIB | IN_ISDIR, 'b'}, {IN_CREATE, 'c'}, {IN_CREATE, 'd'},
+        {IN_DELETE | IN_ISDIR, 'b'}, {IN_DELETE, 'c'}, {IN_DELETE, 'd'}};
+    char data[4096] __attribute__((aligned(8)));
+    int bytes = read(in, data, sizeof(data)), at = 0;
+    for (unsigned i = 0; i < sizeof(want) / sizeof(*want); ++i) {
+        // Linux also tells of the changed number of links.
+        struct inotify_event *e;
+        do {
+            e = (void *)(data + at);
+            CHECK(at < bytes);
+            at += sizeof(*e) + e->len;
+        } while (e->mask == IN_ATTRIB);
+        if (e->mask != want[i].mask || e->name[0] != want[i].name) {
+            printf("event %u: %x %s\n", i, e->mask, e->name);
+            return 1;
+        }
+    }
+    CHECK(!close(in) && !rmdir(dir));
+    return 0;
+}
+
 int main(void) {
     CHECK(project() == 0);
+    CHECK(tree() == 0);
     const char *path = "/tmp/watched-file", *renamed = "/tmp/watched-renamed";
     unlink(path);
     unlink(renamed);

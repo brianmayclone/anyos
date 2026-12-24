@@ -197,7 +197,7 @@ fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: b
                 (None, Some(_)) => inotify::MODIFY,
                 _ => inotify::ACCESS,
             };
-            inotify::notify(&path, event);
+            inotify::changed(&path, event);
             0
         }
         Err(e) => linux_fs_err(e),

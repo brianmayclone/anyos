@@ -1161,6 +1161,16 @@ pub(super) fn linux_linkat(
 }
 
 fn linux_link_translated(old_path: &str, new_path: &str, nofollow: bool) -> u64 {
+    let result = link_file(old_path, new_path, nofollow);
+    if result == 0 && inotify::active() {
+        if let Ok(path) = linux_resolve_translated_path(new_path, false, true) {
+            inotify::notify(&path, inotify::CREATE);
+        }
+    }
+    result
+}
+
+fn link_file(old_path: &str, new_path: &str, nofollow: bool) -> u64 {
     let old_resolved = match linux_resolve_translated_path(old_path, !nofollow, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
@@ -1318,6 +1328,7 @@ fn linux_symlink_translated(target_ptr: u64, link_path: &str) -> u64 {
     match crate::fs::vfs::create_symlink(link_path, target) {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(link_path);
+            inotify::notify(link_path, inotify::CREATE);
             0
         }
         Err(crate::fs::vfs::FsError::AlreadyExists) => exists_already(link_path),
@@ -1358,6 +1369,7 @@ fn linux_mkdir_translated(path: &str, mode: u64) -> u64 {
             if resolved != path {
                 linux_resolve_cache_invalidate_path(&resolved);
             }
+            inotify::notify(&resolved, inotify::CREATE | inotify::ISDIR);
             0
         }
         Err(crate::fs::vfs::FsError::AlreadyExists) => {
@@ -1472,7 +1484,7 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
     let ret = match deletion {
         Ok(()) => {
             opath::moved(path, None);
-            inotify::notify(path, inotify::DELETE);
+            inotify::notify(path, inotify::DELETE | if remove_dir { inotify::ISDIR } else { 0 });
             linux_resolve_cache_invalidate_path(path);
             0
         }
@@ -1675,6 +1687,7 @@ pub(super) fn linux_change_mode(path: &str, mode: u64) -> u64 {
     match crate::fs::vfs::set_mode(&path, encoded) {
         Ok(()) => {
             opath::update_mode(&path, encoded);
+            inotify::notify(&path, inotify::ATTRIB | if directory { inotify::ISDIR } else { 0 });
             0
         }
         Err(e) => linux_fs_err(e),
@@ -1712,7 +1725,14 @@ pub(super) fn chmod_file(global_id: u32, mode: u64) -> u64 {
             return linux_err(30);
         }
         let directory = file.node.stat().file_type == crate::fs::file::FileType::Directory;
-        return file.node.chmod(tmpfs::encode_mode(mode as u16, directory)).map_or_else(linux_fs_err, |_| 0);
+        return file.node.chmod(tmpfs::encode_mode(mode as u16, directory)).map_or_else(linux_fs_err, |_| {
+            if inotify::active() {
+                if let Ok(path) = crate::fs::vfs::get_fd_path(global_id) {
+                    inotify::changed(&path, inotify::ATTRIB);
+                }
+            }
+            0
+        });
     }
     let path = match crate::fs::vfs::path_for_metadata(global_id, false, false) {
         Ok(path) => path,
@@ -1863,7 +1883,10 @@ pub(super) fn linux_chown_translated(path: &str, uid: u32, gid: u32) -> u64 {
         Err(errno) => return linux_err(errno),
     };
     match crate::fs::vfs::set_owner(path, uid, gid) {
-        Ok(()) => 0,
+        Ok(()) => {
+            inotify::changed(path, inotify::ATTRIB);
+            0
+        }
         Err(e) => linux_fs_err(e),
     }
 }

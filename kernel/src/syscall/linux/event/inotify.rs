@@ -20,6 +20,8 @@ const ONLYDIR: u32 = 1 << 24;
 const DONT_FOLLOW: u32 = 1 << 25;
 const MASK_CREATE: u32 = 1 << 28;
 const MASK_ADD: u32 = 1 << 29;
+/// The event is about a directory.
+pub(crate) const ISDIR: u32 = 1 << 30;
 const ONE_SHOT: u32 = 1 << 31;
 // Account to the native creator, including watches installed via a
 // duplicated or inherited descriptor. The global bound limits kernel
@@ -162,6 +164,7 @@ impl State {
     }
 
     fn deliver(&mut self, path: &str, event: u32, cookie: u32, new_path: Option<&str>) {
+        let (event, directory) = (event & !ISDIR, event & ISDIR);
         // Only the exact path and its immediate parent can match. Keep
         // delivery cost independent of unrelated project directories.
         if let Some((parent, name)) = path.rsplit_once('/') {
@@ -169,7 +172,7 @@ impl State {
             if let Some(w) = self.watches.get(parent) {
                 if w.directory && w.mask & event != 0 {
                     let (wd, once) = (w.wd, w.mask & ONE_SHOT != 0);
-                    self.push(wd, event, cookie, case_names::shown(name));
+                    self.push(wd, event | directory, cookie, case_names::shown(name));
                     if once {
                         self.remove(wd);
                     }
@@ -188,7 +191,9 @@ impl State {
         };
         let selected = mask & kind != 0;
         if selected {
-            self.push(wd, kind, 0, "");
+            // A directory that goes or moves does not say what it was.
+            let directory = if kind == DELETE_SELF || kind == MOVE_SELF { 0 } else { directory };
+            self.push(wd, kind | directory, 0, "");
         }
         if event == DELETE || selected && mask & ONE_SHOT != 0 {
             self.remove(wd);
@@ -331,6 +336,16 @@ fn emit(path: &str, mask: u32, cookie: u32, new: Option<&str>) {
 pub(in crate::syscall::linux) fn notify(path: &str, mask: u32) {
     emit(path, mask, 0, None);
 }
+fn directory(path: &str) -> u32 {
+    let is = |st: crate::fs::vfs::StatResult| st.file_type == crate::fs::file::FileType::Directory && !st.is_symlink;
+    if crate::fs::vfs::lstat(path).is_ok_and(is) { ISDIR } else { 0 }
+}
+/// Like `notify`, for a path that still exists and can be a directory.
+pub(in crate::syscall::linux) fn changed(path: &str, mask: u32) {
+    if active() {
+        notify(path, mask | directory(path));
+    }
+}
 pub(in crate::syscall::linux) fn modified(id: u32, n: u64) {
     if active() && n > 0 && (n as i64) > 0 {
         if let Ok(path) = crate::fs::vfs::get_fd_path(id) {
@@ -343,6 +358,7 @@ pub(in crate::syscall::linux) fn rename(old: &str, new: &str) {
         return;
     }
     let cookie = COOKIE.fetch_add(1, Ordering::Relaxed);
-    emit(old, 0x40, cookie, Some(new));
-    emit(new, 0x80, cookie, None);
+    let directory = directory(new);
+    emit(old, 0x40 | directory, cookie, Some(new));
+    emit(new, 0x80 | directory, cookie, None);
 }

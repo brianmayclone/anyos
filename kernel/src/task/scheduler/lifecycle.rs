@@ -271,12 +271,16 @@ impl super::Scheduler {
         let Some(new_parent) = adopter else { return };
         let tid = self.threads[parent].tid;
         let old_pd = self.threads[parent].page_directory;
+        let init = self.find_idx(new_parent).is_some_and(|i| self.threads[i].linux_identity.is_init(new_parent));
         for child in &mut self.threads {
             if child.parent_tid == tid && child.page_directory != old_pd
                 && child.abi.is_linux() && !child.pd_shared
                 && !child.linux_retire_requested && child.state != ThreadState::Terminated
             {
                 child.parent_tid = new_parent;
+                // Under Linux the init process would collect it at once. The new
+                // parent does not know it and never asks, only an init does.
+                child.unwatched_helper = !init;
                 if child.exit_waiter_tid == Some(tid) {
                     child.exit_waiter_tid = None;
                 }
