@@ -8,6 +8,7 @@ pub mod aes;
 pub mod bignum;
 pub mod chacha20;
 pub mod chacha20poly1305;
+pub mod ed25519;
 pub mod gcm;
 pub mod hkdf;
 pub mod hmac;

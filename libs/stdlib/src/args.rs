@@ -174,12 +174,12 @@ pub fn tokenize(raw: &str) -> Vec<String> {
             continue;
         }
 
-        let mut token = String::new();
+        let mut token: Vec<u8> = Vec::new();
         while i < len && bytes[i] != b' ' && bytes[i] != b'\t' {
             if bytes[i] == b'\'' {
                 i += 1;
                 while i < len && bytes[i] != b'\'' {
-                    token.push(bytes[i] as char);
+                    token.push(bytes[i]);
                     i += 1;
                 }
                 if i < len {
@@ -191,12 +191,12 @@ pub fn tokenize(raw: &str) -> Vec<String> {
                     if bytes[i] == b'\\' && i + 1 < len {
                         let next = bytes[i + 1];
                         if next == b'"' || next == b'\\' {
-                            token.push(next as char);
+                            token.push(next);
                             i += 2;
                             continue;
                         }
                     }
-                    token.push(bytes[i] as char);
+                    token.push(bytes[i]);
                     i += 1;
                 }
                 if i < len {
@@ -204,15 +204,16 @@ pub fn tokenize(raw: &str) -> Vec<String> {
                 }
             } else if bytes[i] == b'\\' && i + 1 < len {
                 i += 1;
-                token.push(bytes[i] as char);
+                token.push(bytes[i]);
                 i += 1;
             } else {
-                token.push(bytes[i] as char);
+                token.push(bytes[i]);
                 i += 1;
             }
         }
         if !token.is_empty() {
-            tokens.push(token);
+            // Cut only next to ASCII characters, so it is still valid text.
+            tokens.push(String::from_utf8_lossy(&token).into_owned());
         }
     }
 

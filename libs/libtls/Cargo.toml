@@ -9,6 +9,7 @@ host = []
 
 [dependencies]
 p256 = { version = "0.14", default-features = false, features = ["ecdh"] }
+ed25519-dalek = { version = "2.2", default-features = false, features = ["zeroize"] }
 
 [dev-dependencies]
 rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "pem"] }

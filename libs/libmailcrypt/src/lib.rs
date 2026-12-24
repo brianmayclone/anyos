@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //! libmailcrypt: OpenPGP and S/MIME (CMS) for anyMail.
 //!
-//! Pure Rust on top of the libtls primitives (big numbers, SHA-2, X25519).
+//! Pure Rust on top of the libtls primitives (big numbers, SHA-2, X25519, Ed25519).
 //! Private keys are handled as opaque blobs: the caller keeps them in
 //! `keyringd` and hands them in only for the moment of use.
 
@@ -13,7 +13,7 @@ pub mod aes;
 pub mod asn1;
 pub mod cms;
 pub mod codec;
-pub mod ed25519;
+pub use libtls::crypto::ed25519;
 pub mod hash;
 pub mod inflate;
 pub mod keys;

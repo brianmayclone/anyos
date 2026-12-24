@@ -1,0 +1,20 @@
+[package]
+name = "libssh"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+# Connections with questions in the terminal, for programs on anyOS.
+terminal = ["dep:anyos_std"]
+
+[dependencies]
+anyos_std = { path = "../stdlib", optional = true }
+libtls = { path = "../libtls" }
+bcrypt-pbkdf = { version = "0.11", default-features = false, features = ["alloc"] }
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"
