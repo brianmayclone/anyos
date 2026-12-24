@@ -20,12 +20,14 @@ use crate::{
     },
     sync::spinlock::Spinlock,
 };
-use alloc::{sync::Arc, vec::Vec};
+use alloc::{string::String, sync::Arc, vec::Vec};
 use core::sync::atomic::{fence, Ordering};
 
 const MMIO: usize = 0x210000; // 2 MiB of registers followed by 16384 GGTT PTEs
 const PAGE: usize = 4096;
 pub(super) static FALLBACK: Spinlock<Option<&'static str>> = Spinlock::new(None);
+/// Values behind a refused firmware picture, repeated where a photo catches them.
+pub(super) static REPORT: Spinlock<Vec<String>> = Spinlock::new(Vec::new());
 static PENDING: Spinlock<Option<Arc<Admission>>> = Spinlock::new(None);
 
 fn eligible(dev: &PciDevice) -> bool {
@@ -388,6 +390,8 @@ extern "C" fn proven() {
     crate::fs::vfs::sync_all();
     let state = super::fallback_reason().unwrap_or("running");
     crate::serial_println!("Intel 2D acceleration after {} s: {}", PROVEN, state);
+    let lines = core::mem::take(&mut *REPORT.lock());
+    lines.iter().for_each(|line| crate::serial_println!("{}", line));
     crate::task::scheduler::exit_current(0);
 }
 

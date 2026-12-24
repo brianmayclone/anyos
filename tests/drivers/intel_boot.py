@@ -162,7 +162,7 @@ def main():
     checks = [
         ("normal", DRAWN + ran + "running", ["--firmware"], None),
         ("settings", DRAWN + ran + "running", ["--firmware", "c4902030"], None),
-        ("tiled", r"ctl=84000400[\s\S]*tiled or compressed" + ran + "no matching", ["--firmware", "84000400"], None),
+        ("tiled", r"ctl=84000400" + ran + r"firmware picture is tiled or compressed\s[\s\S]*ctl=84000400[\s\S]*wanted: ", ["--firmware", "84000400"], None),
         ("hang", "scratch fill did not complete" + ran + "scratch fill", ["--firmware", "--fault", "hang"], None),
         ("lose", GOOD + r"[\s\S]*pattern: (?!60)\d+ fills, copied false" + ran + "BCS submission or completion lost",
          ["--firmware", "--fault", "lose"], None),
@@ -185,7 +185,7 @@ def main():
         checks = [("pointer", r"gpu=pointer[\s\S]*hardware pointer: running" + ran + "running",
                    ["--firmware"], None),
                   ("with", DRAWN + ran + "running", ["--firmware"], None),
-                  ("without", "tiled or compressed" + ran, ["--firmware", "84000400"], None)]
+                  ("without", ran + "firmware picture is tiled or compressed", ["--firmware", "84000400"], None)]
     if args.desktop and args.module:
         shown = r"gpu=i915[\s\S]*Desktop on Intel graphics driver[\s\S]*Userspace started"
         shown_later = r"[\s\S]*Desktop on Intel graphics driver[\s\S]*Userspace started"

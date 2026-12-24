@@ -311,7 +311,7 @@ fn rejects_active_engine_foreign_mappings_bad_pixels_and_bad_power_before_accele
             [
                 "GT forcewake unavailable",
                 "engine busy or already configured",
-                "no matching stable linear plane",
+                "firmware picture is tiled or compressed",
                 "invalid scanout GGTT entry",
                 "duplicate scanout frames",
                 "GGTT unreadable or aliases DMA pages",
@@ -522,10 +522,10 @@ fn comet_lake_rebuilds_full_non_render_context_before_reuse() {
 #[test]
 fn comet_lake_reports_refusal_stage_without_submitting_work() {
     for (reg, value, reason) in [
-        (0x7019c, 0x400000, "no matching stable linear plane"),
-        (0x7019c, 0x200004, "no matching stable linear plane"),
-        (0x701ac, 0x200024, "no matching stable linear plane"),
-        (0x701ac, 0x201020, "no matching stable linear plane"),
+        (0x7019c, 0x400000, "firmware picture is about to change or protected"),
+        (0x7019c, 0x200004, "firmware picture is about to change or protected"),
+        (0x701ac, 0x200024, "firmware picture is about to change or protected"),
+        (0x701ac, 0x201020, "firmware picture is about to change or protected"),
         (0x43208, 1 << 31, "display compression is on"),
         (0x6f800, 1 << 31, "panel self refresh is on"),
         (0x6f900, 1 << 31, "panel self refresh is on"),
@@ -555,6 +555,39 @@ fn only_the_address_of_the_live_surface_counts() {
         io.0.lock().unwrap().regs.insert(0x701ac, live);
         assert_eq!(blit.ready(), good, "{live:x}");
     }
+}
+
+#[test]
+fn a_refused_picture_names_the_reason_and_the_values() {
+    let same = |v| [(0x7019c, v), (0x701ac, v)];
+    for (changes, reason, shown) in [
+        (vec![(0x70180, 0x8400_0400)], "is tiled or compressed", "ctl=84000400"),
+        (vec![(0x70188, 0x7ff & !(FB.pitch / 64))], "has another row length", "plane 1: ctl=84000000 stride="),
+        (vec![(0x70180, 0x8200_0000)], "has another pixel format", "ctl=82000000"),
+        (vec![(0x701a4, 16)], "does not start at its first pixel", "offset=10"),
+        (same(0x60_0000).to_vec(), "lies at another address", "surf=600000 live=600000"),
+        (same(0x800_0000).to_vec(), "lies at another address", "page=not read"),
+        (vec![(0x70180, 0)], "is on", "wanted: start=200000"),
+    ] {
+        let io = Mock::new(false);
+        io.0.lock().unwrap().regs.extend(changes);
+        let found = probe(&COMET, &FB, io.clone()).err().unwrap();
+        assert!(found.starts_with(if reason == "is on" { "no firmware picture" } else { "firmware picture" }));
+        assert!(found.ends_with(reason), "{found}");
+        let report = super::super::TEST_REPORT.take();
+        assert!(report.iter().any(|line| line.contains(shown)), "{report:?}");
+        assert!(report.iter().all(|line| !line.contains("9b41")));
+        assert_eq!(io.0.lock().unwrap().submissions, 0);
+    }
+    // The fence over the picture is named, others are not.
+    let io = Mock::new(false);
+    io.0.lock().unwrap().regs.extend([
+        (0x70180, 0x8400_0400), (0x100008, 0x20_0001), (0x10000c, 0x9f_f01d), (0x100010, 0x200_0001), (0x100014, 0x2ff_f01d),
+    ]);
+    assert!(probe(&COMET, &FB, io).is_err());
+    let report = super::super::TEST_REPORT.take();
+    assert_eq!(report.iter().filter(|l| l.contains("fence")).count(), 1, "{report:?}");
+    assert!(report.iter().any(|l| l == "Intel fence: 00200001/009ff01d"), "{report:?}");
 }
 
 #[test]

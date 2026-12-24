@@ -8,7 +8,7 @@ use super::{
     legacy::Hardware,
 };
 use crate::drivers::{framebuffer::FramebufferInfo, pci::PciDevice};
-use alloc::{boxed::Box, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::sync::atomic::{fence, Ordering};
 
 const PAGE: u32 = 4096;
@@ -48,6 +48,8 @@ const PRIVATE_PAT: u32 = 0x40e0;
 const BLT_MOCS: u32 = 0xcc00;
 /// Uncached, as i915 programs this entry on Gen9 (LE_1_UC | LE_TC_2_LLC_ELLC).
 const MOCS_UNCACHED: u32 = 9;
+/// 32 pairs: start, tiling in Y (bit 1) and valid (bit 0), then end and row length.
+const FENCES: u32 = 0x100000;
 /// Registers of a plane that must not change while we own the blitter:
 /// CTL, STRIDE, POS, SIZE, SURF, OFFSET and SURFLIVE.
 const PLANE: [u32; 7] = [0, 8, 0xc, 0x10, 0x1c, 0x24, 0x2c];
@@ -232,43 +234,43 @@ impl<H: LogicalIo> Logical<H> {
                 || ctl & (3 << 21) != 0
                 || size != self.size
             {
-                return Err("overlay");
+                return Err("firmware picture is under an overlay");
             }
         }
         // SURF may hold a pending flip, SURFLIVE is the address in use.
         if (surf ^ live) & ADDRESS != 0 || (surf | live) & PROTECTED != 0 {
-            return Err("pending or protected flip");
+            return Err("firmware picture is about to change or protected");
         }
         if offset != 0 {
-            return Err("panned");
+            return Err("firmware picture does not start at its first pixel");
         }
         if ctl & (1 << 9) != 0 {
-            return Err("asynchronous flips");
+            return Err("firmware picture changes without waiting for the screen");
         }
         if self.bdw {
             let mask = (15 << 26) | (1 << 20) | (1 << 15) | (1 << 10);
             if ctl & mask != 6 << 26 {
-                return Err("format, rotation or tiling");
+                return Err("firmware picture has another format, is turned or tiled");
             }
             if stride != self.pitch {
-                return Err("stride");
+                return Err("firmware picture has another row length");
             }
         } else {
             if ctl & (15 << 24 | if self.icl { 1 << 23 } else { 0 }) != 4 << 24 {
-                return Err("pixel format");
+                return Err("firmware picture has another pixel format");
             }
             if ctl & (7 << 10 | 1 << 15) != 0 {
-                return Err("tiled or compressed");
+                return Err("firmware picture is tiled or compressed");
             }
             if ctl & 1 != 0 {
-                return Err("rotated by 90 degrees");
+                return Err("firmware picture is rotated by 90 degrees");
             }
             if self.pitch % 64 != 0 || stride & 0x3ff != self.pitch / 64 {
-                return Err("stride");
+                return Err("firmware picture has another row length");
             }
         }
         if !self.shows(surf & !(PAGE - 1)) {
-            return Err("address");
+            return Err("firmware picture lies at another address");
         }
         Ok(())
     }
@@ -286,8 +288,17 @@ impl<H: LogicalIo> Logical<H> {
                 })
     }
 
+    /// The page behind a GPU address, as the first entries of the table say.
+    fn page(&self, at: u32) -> String {
+        match (at / PAGE) as usize {
+            index if index < PTE_COUNT => format!("{:x}", self.io.pte(index)),
+            _ => "not read".into(),
+        }
+    }
+
     /// Everything needed to understand a refusal from a photo of the log.
-    fn describe(&self) {
+    fn describe(&self) -> Vec<String> {
+        let mut lines = Vec::new();
         for pipe in 0..3 {
             let at = pipe * 0x1000;
             let ps = 0x68180 + pipe * 0x800;
@@ -297,7 +308,7 @@ impl<H: LogicalIo> Logical<H> {
             if conf & (1 << 31) == 0 && !planes.iter().any(on) {
                 continue;
             }
-            crate::serial_println!(
+            lines.push(format!(
                 "Intel pipe {}: conf={:08x} src={:08x} scaler={:08x}/{:08x} cursor={:08x} buffers={:08x}/{:08x}",
                 pipe,
                 conf,
@@ -307,12 +318,12 @@ impl<H: LogicalIo> Logical<H> {
                 self.io.read(0x70080 + at),
                 self.io.read(0x7017c + at),
                 self.io.read(0x7027c + at)
-            );
+            ));
             for (n, p) in planes.iter().enumerate().filter(|(_, p)| on(p)) {
                 let [ctl, stride, pos, size, surf, offset, live] =
                     PLANE.map(|offset| self.io.read(p + offset));
-                crate::serial_println!(
-                    "Intel pipe {} plane {}: ctl={:08x} stride={:x} pos={:x} size={:08x} surf={:x} live={:x} offset={:x}",
+                lines.push(format!(
+                    "Intel pipe {} plane {}: ctl={:08x} stride={:x} pos={:x} size={:08x} surf={:x} live={:x} offset={:x} page={}",
                     pipe,
                     n + 1,
                     ctl,
@@ -321,13 +332,14 @@ impl<H: LogicalIo> Logical<H> {
                     size,
                     surf,
                     live,
-                    offset
-                );
+                    offset,
+                    self.page(live)
+                ));
             }
         }
         // Values for the pointer: levels of the first plane, frames, self refresh
         let levels = [0x70240, 0x70244, 0x7025c, 0x70268].map(|reg| self.io.read(reg));
-        crate::serial_println!(
+        lines.push(format!(
             "Intel buffer: levels={:08x?} y={:08x} frame={:x} refresh={:08x}/{:08x} control={:08x}",
             levels,
             self.io.read(0x70278),
@@ -335,17 +347,31 @@ impl<H: LogicalIo> Logical<H> {
             self.io.read(0x6f800),
             self.io.read(0x6f900),
             self.io.read(0x45008)
-        );
-        crate::serial_println!(
-            "Intel wanted: start={:x} pitch={} size={:08x}, edp={:08x} pat={:08x}/{:08x} mocs={:08x}",
+        ));
+        lines.push(format!(
+            "Intel wanted: start={:x} pitch={} size={:08x} page={}, edp={:08x} pat={:08x}/{:08x} mocs={:08x}",
             self.start,
             self.pitch,
             self.size,
+            self.page(self.start),
             self.io.read(0x7f008),
             self.io.read(PRIVATE_PAT),
             self.io.read(PRIVATE_PAT + 4),
             self.io.read(BLT_MOCS)
-        );
+        ));
+        let [compression, refresh, refresh2] = KEEPERS.map(|(register, _)| self.io.read(register));
+        lines.push(format!(
+            "Intel compression={:08x} self refresh={:08x}/{:08x}",
+            compression, refresh, refresh2
+        ));
+        // A fence shows the CPU plain rows of a picture that is tiled in memory.
+        for fence in (0..32).map(|i| FENCES + 8 * i) {
+            let (low, high) = (self.io.read(fence), self.io.read(fence + 4));
+            if low & 1 != 0 && low != u32::MAX && (low & !4095..=high | 4095).contains(&self.start) {
+                lines.push(format!("Intel fence: {:08x}/{:08x}", low, high));
+            }
+        }
+        lines
     }
 
     /// The display does not read CPU caches, so pixels have to go to memory.
@@ -934,15 +960,15 @@ pub(super) fn probe<H: LogicalIo + 'static>(
     // SKL universal plane registers are spaced 0x100 per plane, 0x1000
     // per pipe. Prefer the original primary plane on every pipe first.
     let gen9 = super::blt::gen9(dev.device_id);
-    q.describe();
-    crate::serial_println!("Intel compression={:08x} self refresh={:08x}/{:08x}",
-        q.io.read(KEEPERS[0].0), q.io.read(KEEPERS[1].0), q.io.read(KEEPERS[2].0));
+    let lines = q.describe();
+    lines.iter().for_each(|line| crate::serial_println!("{}", line));
     for (register, why) in KEEPERS {
         if q.io.read(register) & (1 << 31) != 0 {
+            super::keep_report(lines);
             return Err(why);
         }
     }
-    let mut refused = "no plane is on";
+    let mut refused = "no firmware picture is on";
     for candidate in 0..if gen9 { 6 } else { 3 } {
         q.plane = 0x70180 + (candidate % 3) * 0x1000 + (candidate / 3) * 0x100;
         let admitted = q.admit();
@@ -960,8 +986,8 @@ pub(super) fn probe<H: LogicalIo + 'static>(
             return Ok(Box::new(engine));
         }
     }
-    crate::serial_println!("Intel firmware picture not usable: {}", refused);
-    Err("no matching stable linear plane")
+    super::keep_report(lines);
+    Err(refused)
 }
 
 #[cfg(test)]

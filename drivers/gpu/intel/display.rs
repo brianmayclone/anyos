@@ -25,6 +25,7 @@ pub(crate) mod native;
 #[cfg(test)]
 std::thread_local! {
     static TEST_FALLBACK: core::cell::Cell<Option<&'static str>> = const { core::cell::Cell::new(None) };
+    static TEST_REPORT: core::cell::Cell<Vec<String>> = const { core::cell::Cell::new(Vec::new()) };
 }
 
 /// Last diagnostic for the integrated Intel display (00:02.0). Reading
@@ -36,6 +37,15 @@ pub(crate) fn fallback_reason() -> Option<&'static str> {
     { None }
     #[cfg(test)]
     { TEST_FALLBACK.get() }
+}
+
+/// What the display showed when its picture was refused.
+#[cfg(target_arch = "x86_64")]
+fn keep_report(lines: alloc::vec::Vec<alloc::string::String>) {
+    #[cfg(not(test))]
+    { *native::REPORT.lock() = lines; }
+    #[cfg(test)]
+    TEST_REPORT.set(lines);
 }
 
 #[cfg(target_arch = "x86_64")]
