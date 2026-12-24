@@ -1143,6 +1143,11 @@ impl Desktop {
         let id = self.windows[idx].id;
         self.activate_containers(id);
         self.windows[idx].focused = true;
+        // A program may create its window hidden and without the focus. Once
+        // it is in use it takes over the focus like any other window.
+        if self.windows[idx].flags & WIN_FLAG_DESKTOP == 0 && self.windows[idx].embedded.is_none() {
+            self.windows[idx].flags &= !WIN_FLAG_NO_ACTIVATE;
+        }
         if self.focused_window != Some(id) {
             self.focused_window = Some(id);
             // The shell notification goes to a different channel. Preserve
