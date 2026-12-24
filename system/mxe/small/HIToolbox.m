@@ -24,11 +24,12 @@ static NSData *layout_data(void) {
     if (t == 5 && c >= '@' && c < 0x7f) c &= 31; d.table[t][k] = c ? c : 0xffff; } }
   return [NSData dataWithBytes:&d length:sizeof d];
 }
+extern void MXEDescribeSource(CFMutableDictionaryRef d);
 static CFTypeRef layout(void) {
   static const struct { NSString *code, *name; } known[] = {{@"en-US", @"U.S."}, {@"de-DE", @"German"}, {@"de-CH", @"Swiss German"}, {@"fr-FR", @"French"}, {@"pl-PL", @"Polish"}};
   static NSDictionary *d; static uint32_t number; CFTypeRef r;
   @synchronized([NSApplication class]) {
-    if (!d || number != MXEKeys.number) { [d release]; number = MXEKeys.number; uint32_t n = number < sizeof known / sizeof *known ? number : 0; d = [[NSDictionary alloc] initWithObjectsAndKeys:[@"org.anyos.keylayout." stringByAppendingString:known[n].code], (id)kTISPropertyInputSourceID, known[n].name, (id)kTISPropertyLocalizedName, [NSArray arrayWithObject:[known[n].code substringToIndex:2]], (id)kTISPropertyInputSourceLanguages, layout_data(), (id)kTISPropertyUnicodeKeyLayoutData, nil]; }
+    if (!d || number != MXEKeys.number) { [d release]; number = MXEKeys.number; uint32_t n = number < sizeof known / sizeof *known ? number : 0; d = [[NSMutableDictionary alloc] initWithObjectsAndKeys:[@"org.anyos.keylayout." stringByAppendingString:known[n].code], (id)kTISPropertyInputSourceID, known[n].name, (id)kTISPropertyLocalizedName, [NSArray arrayWithObject:[known[n].code substringToIndex:2]], (id)kTISPropertyInputSourceLanguages, layout_data(), (id)kTISPropertyUnicodeKeyLayoutData, nil]; MXEDescribeSource((CFMutableDictionaryRef)d); }
     r = CFRetain((CFTypeRef)d);
   }
   return r;

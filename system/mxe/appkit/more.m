@@ -115,3 +115,8 @@ NAME(NSGeneralPboard, "Apple CFPasteboard general") NAME(NSDragPboard, "Apple CF
 @implementation NSCell (Asked)
 - (void)drawFocusRingMaskWithFrame:(NSRect)f inView:(NSView *)v { } - (NSRect)focusRingMaskBoundsForFrame:(NSRect)f inView:(NSView *)v { return NSZeroRect; }
 @end
+@implementation NSSpellChecker (Asked)
+// Nothing is corrected, so no hint is ever on the screen.
+- (void)dismissCorrectionIndicatorForView:(NSView *)v { }
+- (void)showCorrectionIndicatorOfType:(NSInteger)t primaryString:(NSString *)p alternativeStrings:(NSArray *)a forStringInRect:(NSRect)r view:(NSView *)v completionHandler:(void (^)(NSString *))done { if (done) done(nil); }
+@end

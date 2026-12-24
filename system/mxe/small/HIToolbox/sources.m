@@ -5,11 +5,24 @@
 const CFStringRef kTISPropertyBundleID = CFSTR("TISPropertyBundleID");
 const CFStringRef kTISPropertyInputSourceIsASCIICapable = CFSTR("TISPropertyInputSourceIsASCIICapable");
 const CFStringRef kTISPropertyInputSourceIsEnabled = CFSTR("TISPropertyInputSourceIsEnabled");
+const CFStringRef kTISPropertyInputSourceIsSelected = CFSTR("TISPropertyInputSourceIsSelected");
+const CFStringRef kTISPropertyInputSourceIsEnableCapable = CFSTR("TISPropertyInputSourceIsEnableCapable");
+const CFStringRef kTISPropertyInputSourceIsSelectCapable = CFSTR("TISPropertyInputSourceIsSelectCapable");
 const CFStringRef kTISPropertyInputSourceType = CFSTR("TISPropertyInputSourceType");
 const CFStringRef kTISPropertyInputSourceCategory = CFSTR("TISPropertyInputSourceCategory");
 const CFStringRef kTISTypeKeyboardInputMode = CFSTR("TISTypeKeyboardInputMode");
 const CFStringRef kTISTypeKeyboardLayout = CFSTR("TISTypeKeyboardLayout");
 const CFStringRef kTISCategoryKeyboardInputSource = CFSTR("TISCategoryKeyboardInputSource");
+
+// What all sources have in common: they are keyboard layouts, in use and right for ASCII.
+void MXEDescribeSource(CFMutableDictionaryRef d) {
+  const CFStringRef yes[] = {kTISPropertyInputSourceIsASCIICapable, kTISPropertyInputSourceIsEnabled, kTISPropertyInputSourceIsSelected,
+      kTISPropertyInputSourceIsEnableCapable, kTISPropertyInputSourceIsSelectCapable};
+  for (size_t i = 0; i < sizeof yes / sizeof *yes; i++) CFDictionarySetValue(d, yes[i], kCFBooleanTrue);
+  CFDictionarySetValue(d, kTISPropertyInputSourceCategory, kTISCategoryKeyboardInputSource);
+  CFDictionarySetValue(d, kTISPropertyInputSourceType, kTISTypeKeyboardLayout);
+  CFDictionarySetValue(d, kTISPropertyBundleID, CFSTR("org.anyos.keylayout"));
+}
 
 extern CFTypeRef TISCopyCurrentKeyboardInputSource(void); extern CFArrayRef TISCreateInputSourceList(CFDictionaryRef, Boolean);
 CFTypeRef TISCopyCurrentASCIICapableKeyboardLayoutInputSource(void) { return TISCopyCurrentKeyboardInputSource(); }
