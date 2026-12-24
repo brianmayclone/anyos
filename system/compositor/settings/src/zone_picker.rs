@@ -27,7 +27,7 @@ impl Zones {
     }
 }
 
-fn id(line: &str) -> &str {
+pub fn id(line: &str) -> &str {
     line.split('\t').next().unwrap_or("")
 }
 
@@ -36,7 +36,7 @@ fn area(line: &str) -> &str {
 }
 
 /// "America/Indiana/Knox" reads "Knox (Indiana)".
-fn city(id: &str) -> String {
+pub fn city(id: &str) -> String {
     let mut parts = id.rsplit('/');
     let name = parts.next().unwrap_or("").replace('_', " ");
     let name = t(&name);
@@ -84,6 +84,20 @@ pub fn build(changed: impl Fn(bool) + Clone + 'static) -> Option<(ui::DropDown, 
         }
     });
     Some((area_list, city_list))
+}
+
+/// Bring both lists to a zone that was chosen elsewhere.
+pub fn show((areas_list, city_list): (ui::DropDown, ui::DropDown), chosen: &str) {
+    let Ok(list) = fs::read_to_string(timezone::LIST_PATH) else { return };
+    let zones = Zones { list };
+    let cities = zones.lines(area(chosen));
+    if let Some(at) = zones.areas().iter().position(|a| *a == area(chosen)) {
+        areas_list.set_selected_index(at as u32);
+        city_list.set_items(&names(cities.iter().copied(), |line| city(id(line))));
+    }
+    if let Some(at) = cities.iter().position(|line| id(line) == chosen) {
+        city_list.set_selected_index(at as u32);
+    }
 }
 
 /// The time in the chosen zone, to see at a glance whether it is right.

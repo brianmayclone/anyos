@@ -160,6 +160,17 @@ unmodified; the settings are in `system/mxe/xml` and `system/mxe/ffi`.
 | `libffi` | [libffi 3.5.2](https://github.com/libffi/libffi/releases/download/v3.5.2/libffi-3.5.2.tar.gz), the parts for x86-64 and ARM64 | `f3a3082a23b37c293a4fcd1053147b371f2ff91fa7ea1b2a52e335676bac82dc` | [MIT](libffi/LICENSE) |
 | `sqlite` | [SQLite 3.55.0](https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip) | `c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782` | public domain |
 
+## Natural Earth
+
+The map of time zones in the guided start (`system/compositor/settings/src/introduction/zones.map`) is computed by
+`tools/zone_map.py` from [Natural Earth 5.1.2](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2), which is
+in the public domain, and from the public domain list of zones of the tz database. The source files are not kept here.
+
+| File | SHA-256 |
+|---|---|
+| `geojson/ne_50m_admin_0_countries.geojson` | `3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb` |
+| `geojson/ne_10m_time_zones.geojson` | `aa52ab97e5f906693f31fe2e625c9d6be78a4e74fcd4142a7261235b355cacfe` |
+
 ## NTFS-3G
 
 The NTFS resize helper uses the unmodified Debian

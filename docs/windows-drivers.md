@@ -110,7 +110,8 @@ loader can load a package itself.
 - **At the first sign-in** of an administrator, a card appears before the
   desktop when devices have no driver; after an installation it is a page of the
   introduction. It does not come back at later starts, however it ended. It searches, installs and starts drivers by itself and shows the state
-  of each device. Without a network the desktop comes after 8 seconds and the
+  of each device. Within the introduction the next page follows by itself: 2.5 seconds
+  after everything works, 5 seconds after any other result. Without a network the desktop comes after 8 seconds and the
   search follows when there is one. A device whose driver the user removed is
   left alone.
 - **Settings, System updates** lists drivers next to releases of anyOS: for

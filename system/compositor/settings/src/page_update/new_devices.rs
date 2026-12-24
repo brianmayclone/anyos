@@ -136,6 +136,15 @@ pub fn attach(parent: &ui::View, height: u32) {
 pub fn shown() -> bool {
     setup().is_some_and(|s| s.view.is_some())
 }
+/// Milliseconds to leave the result on the page once everything is done, longer
+/// if it says more than that all is well. `None` while there is work.
+pub fn settled() -> Option<u32> {
+    let Some(s) = setup() else { return Some(0) };
+    if s.stage != Stage::Installing || queue().is_some_and(|q| q.busy()) {
+        return None;
+    }
+    Some(if s.devices.iter().all(|i| i.state == State::Done) { 2500 } else { 5000 })
+}
 /// The introduction goes on. What runs already goes on without a page.
 pub fn detach() {
     if let Some(s) = setup() {

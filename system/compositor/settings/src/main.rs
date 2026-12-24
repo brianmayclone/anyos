@@ -39,6 +39,7 @@ mod model;
 #[path = "../../../daemons/rdpd/src/config.rs"]
 mod rdp_config;
 mod types;
+mod zone_map;
 mod zone_picker;
 
 use types::*;

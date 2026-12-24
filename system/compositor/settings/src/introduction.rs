@@ -1,7 +1,7 @@
 //! Guided start after the first sign-in on an installed system: welcome,
 //! Wi-Fi, drivers, time zone and appearance. Wi-Fi comes before the drivers because
 //! their download needs a network. The desktop appears when it closes.
-use crate::{layout, page_update::new_devices, zone_picker};
+use crate::{layout, page_update::new_devices, zone_map::Map, zone_picker};
 use alloc::{string::String, vec::Vec};
 use anyos_std::{i18n::t, net::WifiState, process, sys};
 use libanyui_client as ui;
@@ -54,7 +54,9 @@ struct Intro {
     /// The network being joined
     joining: Option<anyos_std::net::BssInfo>,
     /// The time on the page with the time zone
-    clock: Option<ui::Label>,
+    clock: Option<(ui::Label, Option<Map>)>,
+    /// When the drivers page had nothing left to do
+    settled: Option<u32>,
 }
 static mut INTRO: Option<Intro> = None;
 fn intro() -> Option<&'static mut Intro> {
@@ -113,7 +115,7 @@ pub fn run() {
             win, page, back, skip, next, wifi,
             current: Page::Welcome,
             seen: alloc::vec![Page::Welcome],
-            list: None, note: None, ring: None, password: None, joining: None, clock: None,
+            list: None, note: None, ring: None, password: None, joining: None, clock: None, settled: None,
         })
     };
     build();
@@ -396,8 +398,24 @@ fn join() {
 
 fn poll() {
     let Some(i) = intro() else { return };
-    if let Some(clock) = &i.clock {
+    if let Some((clock, map)) = &i.clock {
         clock.set_text(&zone_picker::time_text());
+        if let Some(map) = map {
+            map.refresh();
+        }
+    }
+    if i.current == Page::Drivers {
+        // Goes on by itself, but the result can still be read.
+        let Some(pause) = new_devices::settled() else {
+            i.settled = None;
+            return;
+        };
+        let now = sys::uptime_ms();
+        if now.wrapping_sub(*i.settled.get_or_insert(now)) >= pause {
+            i.settled = None;
+            go_on();
+        }
+        return;
     }
     if i.current != Page::Wifi {
         return;
@@ -422,25 +440,44 @@ fn poll() {
     }
 }
 
-fn time_zone(page: &ui::View) -> ui::Label {
+/// The map at the top, like the pictures of the other pages
+const MAP: u32 = 259;
+
+fn time_zone(page: &ui::View) -> (ui::Label, Option<Map>) {
     let tc = ui::theme::colors();
-    label(page, t("Where are you?"), 84, 34, 24, tc.text).set_font(1);
-    label(page, t("The clock follows your time zone, also in summer."), 122, 22, 14, tc.text_secondary);
-    let time = label(page, &zone_picker::time_text(), 178, 84, 64, tc.text);
+    label(page, t("Where are you?"), MAP + 18, 34, 24, tc.text).set_font(1);
+    label(page, t("Click your region on the map. The clock also follows summer time."), MAP + 54, 22, 14, tc.text_secondary);
+    let time = label(page, &zone_picker::time_text(), MAP + 82, 56, 44, tc.text);
     time.set_font(2);
-    let lists = zone_picker::build(move |_| time.set_text(&zone_picker::time_text()));
-    let Some((area, city)) = lists else { return time };
+    let lists = alloc::rc::Rc::new(core::cell::Cell::new(None));
+    let shown = lists.clone();
+    let map = Map::new(page, W, MAP, move |id| {
+        time.set_text(&zone_picker::time_text());
+        if let Some(lists) = shown.get() {
+            zone_picker::show(lists, id);
+        }
+    });
+    let own = map.clone();
+    let built = zone_picker::build(move |_| {
+        time.set_text(&zone_picker::time_text());
+        if let Some(map) = &own {
+            map.follow();
+        }
+    });
+    lists.set(built);
+    let Some((area, city)) = built else { return (time, map) };
     for (n, (title, list)) in [("Time zone", area), ("City", city)].into_iter().enumerate() {
         let x = 44 + n as i32 * 242;
-        let title = label(page, t(title), 300, 20, 13, tc.text_secondary);
-        title.set_position(x + 2, 300);
+        let y = MAP as i32 + 150;
+        let title = label(page, t(title), 0, 20, 13, tc.text_secondary);
+        title.set_position(x + 2, y);
         title.set_size(228, 20);
         title.set_text_align(ui::TEXT_ALIGN_LEFT);
-        list.set_position(x, 324);
+        list.set_position(x, y + 24);
         list.set_size(230, 32);
         page.add(&list);
     }
-    time
+    (time, map)
 }
 
 fn appearance(page: &ui::View) {

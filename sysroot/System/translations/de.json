@@ -518,7 +518,6 @@
   "Indian": "Indischer Ozean",
   "Pacific": "Pazifik",
   "Where are you?": "Wo bist du?",
-  "The clock follows your time zone, also in summer.": "Die Uhr folgt deiner Zeitzone, auch im Sommer.",
   "Zurich": "Zürich",
   "Vienna": "Wien",
   "Rome": "Rom",
@@ -6162,5 +6161,8 @@
   "German (Switzerland)": "Deutsch (Schweiz)",
   "French": "Französisch",
   "Polish": "Polnisch",
-  "USB drive": "USB-Laufwerk"
+  "USB drive": "USB-Laufwerk",
+  "Shutting down…": "Wird ausgeschaltet …",
+  "Restarting…": "Wird neu gestartet …",
+  "Click your region on the map. The clock also follows summer time.": "Klick auf deine Region. Die Sommerzeit stellt sich selbst um."
 }
