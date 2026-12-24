@@ -213,6 +213,16 @@ pub unsafe extern "C" fn sound(what: c_int, frames: *const c_void, count: usize)
     const ANYOS_SOUND: c_long = 0x4159_5043;
     let n = libc::syscall(ANYOS_SOUND, what as c_long, frames, count.min(4096));
     if n >= 0 {
+        if crate::profile::on() {
+            match what {
+                1 if n > 0 => {
+                    let queued = libc::syscall(ANYOS_SOUND, 2 as c_long, frames, 0usize).max(n);
+                    crate::profile::SOUND.wrote(n as u64, (queued - n) as u64);
+                }
+                2 => crate::profile::SOUND.asked(),
+                _ => {}
+            }
+        }
         return n as c_int;
     }
     static FILE: Mutex<Option<(File, Instant, u64)>> = Mutex::new(None);
@@ -232,9 +242,17 @@ pub unsafe extern "C" fn sound(what: c_int, frames: *const c_void, count: usize)
                 return -1;
             }
             *end = now.max(*end) + n as u64;
+            if crate::profile::on() && n > 0 {
+                crate::profile::SOUND.wrote(n as u64, queued);
+            }
             n as c_int
         }
-        2 => queued as c_int,
+        2 => {
+            if crate::profile::on() {
+                crate::profile::SOUND.asked();
+            }
+            queued as c_int
+        }
         _ => -1,
     }
 }

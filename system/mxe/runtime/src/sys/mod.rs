@@ -16,6 +16,7 @@ pub mod misc;
 pub mod net;
 pub mod pdf;
 pub mod picture;
+pub mod pixels;
 pub mod place;
 pub mod port;
 pub mod proc;

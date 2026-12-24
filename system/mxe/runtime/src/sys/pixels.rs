@@ -1,0 +1,325 @@
+//! Rows of pixels for CoreGraphics. The loops run here, because with ARM64
+//! programs those of the library are translated. Pixels are 0xAARRGGBB with
+//! multiplied colours, as in `system/mxe/graphics/cg.h`.
+use std::arch::x86_64::*;
+
+/// `v * a / 255` rounded, for eight numbers.
+#[inline(always)]
+unsafe fn scale(v: __m128i, a: __m128i) -> __m128i {
+    let t = _mm_add_epi16(_mm_mullo_epi16(v, a), _mm_set1_epi16(128));
+    _mm_srli_epi16(_mm_add_epi16(t, _mm_srli_epi16(t, 8)), 8)
+}
+
+/// Four pixels, each multiplied by the number in all bytes of its place in `a`.
+#[inline(always)]
+unsafe fn scale4(p: __m128i, a: __m128i) -> __m128i {
+    let z = _mm_setzero_si128();
+    _mm_packus_epi16(scale(_mm_unpacklo_epi8(p, z), _mm_unpacklo_epi8(a, z)), scale(_mm_unpackhi_epi8(p, z), _mm_unpackhi_epi8(a, z)))
+}
+
+/// Four bytes, each repeated over a pixel.
+#[inline(always)]
+unsafe fn spread(p: *const u8) -> __m128i {
+    let v = _mm_cvtsi32_si128((p as *const i32).read_unaligned());
+    let v = _mm_unpacklo_epi8(v, v);
+    _mm_unpacklo_epi16(v, v)
+}
+
+/// The alpha of each pixel in all of its bytes.
+#[inline(always)]
+unsafe fn alphas(p: __m128i) -> __m128i {
+    let a = _mm_srli_epi32(p, 24);
+    let a = _mm_or_si128(a, _mm_slli_epi32(a, 8));
+    _mm_or_si128(a, _mm_slli_epi32(a, 16))
+}
+
+#[repr(C)]
+pub struct Over {
+    /// Without a source `solid` is painted.
+    source: *const u32,
+    cover: *const u8,
+    mask: *const u8,
+    solid: u32,
+    alpha: u32,
+}
+
+#[inline(always)]
+unsafe fn over4(o: &Over, i: usize, d: __m128i, s: *const u32, cover: *const u8, mask: *const u8) -> __m128i {
+    let mut q = if s.is_null() { _mm_set1_epi32(o.solid as i32) } else { _mm_loadu_si128(s.add(i).cast()) };
+    if o.alpha < 255 && !s.is_null() {
+        q = scale4(q, _mm_set1_epi8(o.alpha as i8));
+    }
+    let v = match (cover.is_null(), mask.is_null()) {
+        (true, true) => None,
+        (false, true) => Some(spread(cover.add(i))),
+        (true, false) => Some(spread(mask.add(i))),
+        _ => Some(scale4(spread(cover.add(i)), spread(mask.add(i)))),
+    };
+    if let Some(v) = v {
+        q = scale4(q, v);
+    }
+    let rest = _mm_xor_si128(alphas(q), _mm_set1_epi8(-1));
+    _mm_add_epi32(q, scale4(d, rest))
+}
+
+/// Paints a row over `n` pixels at `d`.
+pub unsafe extern "C" fn mxe_pixels_over(d: *mut u32, n: usize, o: *const Over) {
+    let o = &*o;
+    let mut i = 0;
+    while i + 4 <= n {
+        let at = d.add(i).cast();
+        _mm_storeu_si128(at, over4(o, i, _mm_loadu_si128(at), o.source, o.cover, o.mask));
+        i += 4;
+    }
+    let left = n - i;
+    if left > 0 {
+        // The last ones go through a full group.
+        let (mut under, mut from, mut cover, mut mask) = ([0u32; 4], [0u32; 4], [0u8; 4], [0u8; 4]);
+        std::ptr::copy_nonoverlapping(d.add(i), under.as_mut_ptr(), left);
+        let take = |p: *const u8, to: &mut [u8; 4]| {
+            if p.is_null() {
+                return p;
+            }
+            std::ptr::copy_nonoverlapping(p.add(i), to.as_mut_ptr(), left);
+            to.as_ptr()
+        };
+        let (c, m) = (take(o.cover, &mut cover), take(o.mask, &mut mask));
+        let s = if o.source.is_null() {
+            o.source
+        } else {
+            std::ptr::copy_nonoverlapping(o.source.add(i), from.as_mut_ptr(), left);
+            from.as_ptr()
+        };
+        let r = over4(o, 0, _mm_loadu_si128(under.as_ptr().cast()), s, c, m);
+        _mm_storeu_si128(under.as_mut_ptr().cast(), r);
+        std::ptr::copy_nonoverlapping(under.as_ptr(), d.add(i), left);
+    }
+}
+
+#[repr(C)]
+pub struct Image {
+    pixels: *const u32,
+    width: i32,
+    height: i32,
+    tiled: i32,
+    smooth: i32,
+    /// Where the first pixel of the row lies in the picture, and the step to the next.
+    x: f64,
+    y: f64,
+    dx: f64,
+    dy: f64,
+}
+
+#[inline(always)]
+fn floor(v: f64) -> i32 {
+    let t = v as i32;
+    t - (t as f64 > v) as i32
+}
+
+impl Image {
+    #[inline(always)]
+    fn place(&self, v: i32, size: i32) -> usize {
+        (if self.tiled != 0 { v.rem_euclid(size) } else { v.clamp(0, size - 1) }) as usize
+    }
+    #[inline(always)]
+    unsafe fn row(&self, y: i32) -> *const u32 {
+        self.pixels.add(self.place(y, self.height) * self.width as usize)
+    }
+}
+
+/// Reads a row of a picture that may be turned and stretched.
+pub unsafe extern "C" fn mxe_pixels_image(s: *const Image, n: usize, o: *mut u32) {
+    let s = &*s;
+    let (w, half) = (s.width, |v: f64| (v - v.floor() - 0.5).abs() < 1e-4);
+    if s.dx == 1.0 && s.dy == 0.0 && half(s.x) && half(s.y) {
+        let (u, row) = (floor(s.x), s.row(floor(s.y)));
+        if u >= 0 && u as usize + n <= w as usize {
+            std::ptr::copy_nonoverlapping(row.add(u as usize), o, n);
+        } else {
+            (0..n).for_each(|i| *o.add(i) = *row.add(s.place(u.wrapping_add(i as i32), w)));
+        }
+        return;
+    }
+    if s.smooth == 0 {
+        for i in 0..n {
+            let k = i as f64;
+            *o.add(i) = *s.row(floor(s.y + s.dy * k)).add(s.place(floor(s.x + s.dx * k), w));
+        }
+        return;
+    }
+    let z = _mm_setzero_si128();
+    let middle = _mm_set1_epi32(32768);
+    let mut last = i32::MIN;
+    let (mut upper, mut lower) = (s.pixels, s.pixels);
+    for i in 0..n {
+        let k = i as f64;
+        let (u, v) = (s.x + s.dx * k - 0.5, s.y + s.dy * k - 0.5);
+        let (a, b) = (floor(u), floor(v));
+        let (fx, fy) = (((u - a as f64) * 256.0) as i32, ((v - b as f64) * 256.0) as i32);
+        if b != last || i == 0 {
+            (upper, lower, last) = (s.row(b), s.row(b.wrapping_add(1)), b);
+        }
+        let (l, r) = (s.place(a, w), s.place(a.wrapping_add(1), w));
+        // Along the row first, then between the two rows. The sums need 17 bits
+        // with a sign, so they are moved by half their range.
+        let pair = |row: *const u32| {
+            let p = _mm_unpacklo_epi8(_mm_cvtsi32_si128(*row.add(l) as i32), _mm_cvtsi32_si128(*row.add(r) as i32));
+            _mm_sub_epi32(_mm_madd_epi16(_mm_unpacklo_epi8(p, z), _mm_set1_epi32(fx << 16 | (256 - fx))), middle)
+        };
+        let both = _mm_packs_epi32(pair(upper), pair(lower));
+        let both = _mm_unpacklo_epi16(both, _mm_unpackhi_epi64(both, both));
+        let sum = _mm_madd_epi16(both, _mm_set1_epi32(fy << 16 | (256 - fy)));
+        let sum = _mm_srli_epi32(_mm_add_epi32(sum, _mm_set1_epi32(32768 * 256 + 32768)), 16);
+        let sum = _mm_packs_epi32(sum, z);
+        *o.add(i) = _mm_cvtsi128_si32(_mm_packus_epi16(sum, z)) as u32;
+    }
+}
+
+const SWAPPED: u32 = 1;
+const ALPHA_FIRST: u32 = 2;
+const HAS_ALPHA: u32 = 4;
+const MULTIPLIED: u32 = 8;
+
+/// Turns `n` pixels of 32 bits into those of CoreGraphics. SWAPPED: the bytes of
+/// each number lie in the other order than its places are named.
+pub unsafe extern "C" fn mxe_pixels_read(o: *mut u32, p: *const u32, n: usize, kind: u32) {
+    let named = |i: usize| {
+        let v = p.add(i).read_unaligned();
+        let v = if kind & SWAPPED != 0 { v } else { v.swap_bytes() };
+        if kind & ALPHA_FIRST != 0 { v } else { v.rotate_right(8) }
+    };
+    if kind & HAS_ALPHA == 0 {
+        return (0..n).for_each(|i| *o.add(i) = named(i) | 0xFF00_0000);
+    }
+    for i in 0..n {
+        let v = named(i);
+        let a = v >> 24;
+        *o.add(i) = if a == 255 {
+            v
+        } else if kind & MULTIPLIED != 0 {
+            a << 24 | (v >> 16 & 255).min(a) << 16 | (v >> 8 & 255).min(a) << 8 | (v & 255).min(a)
+        } else {
+            let part = |c: u32| {
+                let t = c * a + 128;
+                (t + (t >> 8)) >> 8
+            };
+            a << 24 | part(v >> 16 & 255) << 16 | part(v >> 8 & 255) << 8 | part(v & 255)
+        };
+    }
+}
+
+/// The same written out for one number at a time. `rustc --test` runs this file alone.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Random(u64);
+    impl Random {
+        fn next(&mut self) -> u32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 16) as u32
+        }
+        fn pixel(&mut self) -> u32 {
+            let v = self.next();
+            let a = [0, 255, self.next() & 255][self.next() as usize % 3];
+            scaled(v | 0xFF00_0000, a)
+        }
+        fn byte(&mut self) -> u8 {
+            [0, 255, self.next() as u8][self.next() as usize % 3]
+        }
+    }
+    fn part(c: u32, a: u32) -> u32 {
+        (c as f64 * a as f64 / 255.0).round() as u32
+    }
+    fn scaled(p: u32, a: u32) -> u32 {
+        (0..4).fold(0, |r, i| r | part(p >> (8 * i) & 255, a) << (8 * i))
+    }
+
+    #[test]
+    fn over() {
+        let mut r = Random(1);
+        for round in 0..20000 {
+            let n = r.next() as usize % 23;
+            let (s, d): (Vec<u32>, Vec<u32>) = (0..n).map(|_| (r.pixel(), r.pixel())).unzip();
+            let (c, m): (Vec<u8>, Vec<u8>) = (0..n).map(|_| (r.byte(), r.byte())).unzip();
+            let (solid, alpha) = (r.pixel(), r.byte() as u32);
+            let o = Over {
+                source: if round & 1 == 0 { s.as_ptr() } else { std::ptr::null() },
+                cover: if round & 2 == 0 { c.as_ptr() } else { std::ptr::null() },
+                mask: if round & 4 == 0 { m.as_ptr() } else { std::ptr::null() },
+                solid,
+                alpha,
+            };
+            let mut got = d.clone();
+            unsafe { mxe_pixels_over(got.as_mut_ptr(), n, &o) };
+            for i in 0..n {
+                let mut q = if round & 1 == 0 { scaled(s[i], alpha) } else { solid };
+                let v = if round & 2 == 0 { c[i] as u32 } else { 255 };
+                q = scaled(q, if round & 4 == 0 { part(v, m[i] as u32) } else { v });
+                assert_eq!(got[i], q.wrapping_add(scaled(d[i], 255 - (q >> 24))), "round {round} at {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn image() {
+        let mut r = Random(2);
+        for round in 0..20000 {
+            let (w, h, n) = (1 + (r.next() % 9) as i32, 1 + (r.next() % 9) as i32, r.next() as usize % 20);
+            let px: Vec<u32> = (0..w * h).map(|_| r.pixel()).collect();
+            let mut f = |k: f64| (r.next() as f64 / u32::MAX as f64 - 0.5) * k;
+            let mut s = Image { pixels: px.as_ptr(), width: w, height: h, tiled: round & 1, smooth: round >> 1 & 1, x: f(30.0), y: f(30.0), dx: f(4.0), dy: f(4.0) };
+            if round & 4 != 0 {
+                s.dy = 0.0;
+            }
+            if round & 8 != 0 {
+                (s.x, s.y, s.dx, s.dy) = (s.x.floor() + 0.5, s.y.floor() + 0.5, 1.0, 0.0);
+            }
+            let fetch = |x: i32, y: i32| {
+                let at = |v: i32, n: i32| if round & 1 != 0 { v.rem_euclid(n) } else { v.clamp(0, n - 1) };
+                px[(at(y, h) * w + at(x, w)) as usize]
+            };
+            let mut got = vec![0; n];
+            unsafe { mxe_pixels_image(&s, n, got.as_mut_ptr()) };
+            for i in 0..n {
+                let (x, y) = (s.x + s.dx * i as f64, s.y + s.dy * i as f64);
+                let want = if s.smooth == 0 {
+                    fetch(x.floor() as i32, y.floor() as i32)
+                } else {
+                    let (u, v) = (x - 0.5, y - 0.5);
+                    let (a, b) = (u.floor() as i32, v.floor() as i32);
+                    let (fx, fy) = (((u - u.floor()) * 256.0) as u32, ((v - v.floor()) * 256.0) as u32);
+                    (0..4).fold(0, |p, k| {
+                        let c = |x, y| fetch(x, y) >> (8 * k) & 255;
+                        let t = c(a, b) * (256 - fx) + c(a + 1, b) * fx;
+                        let l = c(a, b + 1) * (256 - fx) + c(a + 1, b + 1) * fx;
+                        p | (t * (256 - fy) + l * fy + 32768) >> 16 << (8 * k)
+                    })
+                };
+                assert_eq!(got[i], want, "round {round} at {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn read() {
+        let mut r = Random(3);
+        for kind in 0..16 {
+            for _ in 0..500 {
+                let v = r.next();
+                let b = if kind & SWAPPED != 0 { v.to_be_bytes() } else { v.to_le_bytes() }.map(u32::from);
+                let first = (kind & ALPHA_FIRST != 0) as usize;
+                let a = if kind & HAS_ALPHA == 0 { 255 } else { b[if first == 1 { 0 } else { 3 }] };
+                let want = (0..3).fold(a << 24, |p, i| {
+                    let c = b[first + i];
+                    p | if kind & MULTIPLIED != 0 { c.min(a) } else { part(c, a) } << (16 - 8 * i)
+                });
+                let mut got = 0;
+                unsafe { mxe_pixels_read(&mut got, &v, 1, kind) };
+                assert_eq!(got, want, "kind {kind}");
+            }
+        }
+    }
+}

@@ -152,10 +152,12 @@ typedef struct { CGContextRef c; const Source *src; Pixel *line, *under; CGBlend
 static void paint(void *info, int y, int x0, int x1, const uint8_t *cover) {
   Paint *p = info; CGContextRef c = p->c; State *s = c->s; Surface *t = c->top; int n = x1 - x0; const uint8_t *mask = s->mask ? s->mask->a + (size_t)(y - s->mask->box.y0) * (size_t)(s->mask->box.x1 - s->mask->box.x0) + (x0 - s->mask->box.x0) : NULL;
   Pixel *d = t ? t->px + (size_t)(y - t->box.y0) * (size_t)(t->box.x1 - t->box.x0) + (x0 - t->box.x0) : c->format == ARGB && !((uintptr_t)(c->data + c->row) & 3) ? (Pixel *)(void *)(c->data + (size_t)y * c->row) + x0 : NULL, *to = d; if (!d) { d = p->under; load(c, y, x0, n, d); }
-  const Source *src = p->src; if (src->row) { src->row(src, x0, y, n, p->line); if (src->alpha < 255) for (int i = 0; i < n; i++) p->line[i] = pixel_scale(p->line[i], src->alpha); }
+  const Source *src = p->src; if (src->row) src->row(src, x0, y, n, p->line);
+  if (p->mode == kCGBlendModeNormal) { mxe_pixels_over(d, (size_t)n, &(PixelsOver){src->row ? p->line : NULL, cover, mask, src->solid, src->alpha}); if (!to) store(c, y, x0, n, d); return; }
+  if (src->row) { if (src->alpha < 255) for (int i = 0; i < n; i++) p->line[i] = pixel_scale(p->line[i], src->alpha); }
   for (int i = 0; i < n; i++) {
     uint32_t v = cover ? cover[i] : 255; if (mask) v = mul255(v, mask[i]); if (!v) continue; Pixel q = src->row ? p->line[i] : src->solid;
-    if (p->mode == kCGBlendModeNormal) { if (v < 255) q = pixel_scale(q, v); if (q) d[i] = over(q, d[i]); } else { Pixel r = blend(p->mode, q, d[i]); d[i] = v == 255 ? r : pixel_scale(r, v) + pixel_scale(d[i], 255 - v); }
+    Pixel r = blend(p->mode, q, d[i]); d[i] = v == 255 ? r : pixel_scale(r, v) + pixel_scale(d[i], 255 - v);
   }
   if (!to) store(c, y, x0, n, d);
 }
@@ -317,15 +319,9 @@ void CGContextReplacePathWithStrokedPath(CGContextRef c) { CGPathRef p = CGConte
 
 // ---- Filling
 
-static inline Pixel fetch(const Source *s, int x, int y) { if (s->tiled) { x %= s->w; y %= s->h; if (x < 0) x += s->w; if (y < 0) y += s->h; } else { x = x < 0 ? 0 : x >= s->w ? s->w - 1 : x; y = y < 0 ? 0 : y >= s->h ? s->h - 1 : y; } return s->px[(size_t)y * (size_t)s->w + (size_t)x]; }
 static void image_row(const Source *s, int x, int y, int n, Pixel *o) {
-  CGPoint p = CGPointApplyAffineTransform(CGPointMake(x + 0.5, y + 0.5), s->back); double dx = s->back.a, dy = s->back.b; if (!isfinite(p.x) || !isfinite(p.y) || fabs(p.x) > 1e8 || fabs(p.y) > 1e8) { memset(o, 0, (size_t)n * 4); return; }
-  if (dx == 1 && dy == 0 && fabs(p.x - floor(p.x) - 0.5) < 1e-4 && fabs(p.y - floor(p.y) - 0.5) < 1e-4) { int u = (int)floor(p.x), v = (int)floor(p.y); for (int i = 0; i < n; i++) o[i] = fetch(s, u + i, v); }
-  else if (!s->smooth) for (int i = 0; i < n; i++) o[i] = fetch(s, (int)floor(p.x + dx * i), (int)floor(p.y + dy * i));
-  else for (int i = 0; i < n; i++) {
-    double u = p.x + dx * i - 0.5, v = p.y + dy * i - 0.5; int a = (int)floor(u), b = (int)floor(v); uint32_t fx = (uint32_t)((u - a) * 256), fy = (uint32_t)((v - b) * 256); Pixel q[4] = {fetch(s, a, b), fetch(s, a + 1, b), fetch(s, a, b + 1), fetch(s, a + 1, b + 1)}, r = 0;
-    for (int k = 0; k < 32; k += 8) { uint32_t t = (q[0] >> k & 255) * (256 - fx) + (q[1] >> k & 255) * fx, w = (q[2] >> k & 255) * (256 - fx) + (q[3] >> k & 255) * fx; r |= ((t * (256 - fy) + w * fy + 32768) >> 16) << k; } o[i] = r;
-  }
+  CGPoint p = CGPointApplyAffineTransform(CGPointMake(x + 0.5, y + 0.5), s->back); if (!isfinite(p.x) || !isfinite(p.y) || fabs(p.x) > 1e8 || fabs(p.y) > 1e8) { memset(o, 0, (size_t)n * 4); return; }
+  mxe_pixels_image(&(PixelsImage){s->px, s->w, s->h, s->tiled, s->smooth, p.x, p.y, s->back.a, s->back.b}, (size_t)n, o);
   if (s->recolor) for (int i = 0; i < n; i++) o[i] = pixel_scale(s->solid, o[i] >> 24);
 }
 static void ramp_row(const Source *s, int x, int y, int n, Pixel *o) {

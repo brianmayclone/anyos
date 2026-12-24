@@ -44,7 +44,7 @@ CGDataConsumerRef CGDataConsumerCreateWithURL(CFURLRef u) { static const CGDataC
 
 // ---- Images
 
-static void image_free(CFTypeRef cf) { CGImageRef i = (CGImageRef)cf; if (i->space) CFRelease(i->space); if (i->provider) CFRelease(i->provider); if (i->masked) CFRelease(i->masked); free(i->decode); free(i->hide); free(i->px); pthread_mutex_destroy(&i->lock); }
+static void image_free(CFTypeRef cf) { CGImageRef i = (CGImageRef)cf; if (i->space) CFRelease(i->space); if (i->provider) CFRelease(i->provider); if (i->masked) CFRelease(i->masked); free(i->decode); free(i->hide); if (!i->given) free(i->px); pthread_mutex_destroy(&i->lock); }
 CG_CLASS(CGImage, image_free, NULL, NULL)
 CG_COUNT(CGImage, CGImageRef)
 static size_t parts(CGImageRef i) { return i->mask ? 1 : CGColorSpaceGetNumberOfComponents(i->space); }
@@ -61,6 +61,11 @@ CGImageRef CGImageCreateCopyWithColorSpace(CGImageRef i, CGColorSpaceRef s) { re
 CGImageRef CGImageCreateWithMask(CGImageRef o, CGImageRef m) { if (!o) return NULL; CGImageRef i = variant(o, o->space); CGImageRelease(i->masked); i->masked = CGImageRetain(m); return i; }
 CGImageRef CGImageCreateWithMaskingColors(CGImageRef o, const CGFloat *c) { if (!o || !c || o->mask) return NULL; CGImageRef i = variant(o, o->space); free(i->hide); i->hide = copy(c, parts(i) * 2 * sizeof(CGFloat)); return i; }
 CGImageRef image_from_pixels(const void *data, size_t w, size_t h, size_t bpc, size_t bpp, size_t row, CGColorSpaceRef s, CGBitmapInfo info) { CFDataRef d = CFDataCreate(NULL, data, (CFIndex)(row * h)); CGDataProviderRef p = CGDataProviderCreateWithCFData(d); CGImageRef i = CGImageCreate(w, h, bpc, bpp, row, s, info, p, NULL, true, 0); CFRelease(d); CGDataProviderRelease(p); return i; }
+static void given(void *info, const void *p, size_t n) { free((void *)p); }
+CGImageRef _MXEImageOfPixels(const Pixel *p, size_t w, size_t h, bool solid) {
+  Pixel *q = malloc(w * h * 4); if (!q) return NULL; if (solid) mxe_pixels_read(q, p, w * h, PIXELS_SWAPPED | PIXELS_ALPHA_FIRST); else memcpy(q, p, w * h * 4); CGDataProviderRef d = CGDataProviderCreateWithData(NULL, q, w * h * 4, given);
+  CGImageRef i = CGImageCreate(w, h, 8, 32, w * 4, space_shared(kCGColorSpaceModelRGB), (solid ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaPremultipliedFirst) | kCGBitmapByteOrder32Little, d, NULL, false, 0); CGDataProviderRelease(d); if (i) { i->px = q; i->given = true; } return i;
+}
 CGImageRef CGImageCreateWithImageInRect(CGImageRef o, CGRect r) {
   if (!o) return NULL; r = CGRectIntersection(CGRectIntegral(r), CGRectMake(0, 0, o->w, o->h)); if (CGRectIsEmpty(r)) return NULL; size_t x = (size_t)r.origin.x, y = (size_t)r.origin.y, w = (size_t)r.size.width, h = (size_t)r.size.height;
   const Pixel *px = image_pixels(o); if (!px) return NULL; Pixel *q = malloc(w * h * 4); for (size_t j = 0; j < h; j++) memcpy(q + j * w, px + (y + j) * o->w + x, w * 4);
@@ -96,6 +101,9 @@ const Pixel *image_pixels(CGImageRef i) {
   CFDataRef d = CGDataProviderCopyData(i->provider); size_t size = d ? (size_t)CFDataGetLength(d) : 0, n = parts(i), order = i->info & kCGBitmapByteOrderMask; const uint8_t *all = d ? CFDataGetBytePtr(d) : NULL; Pixel *px = calloc(i->w * i->h, 4); uint32_t a = i->info & kCGBitmapAlphaInfoMask;
   bool first = a == kCGImageAlphaPremultipliedFirst || a == kCGImageAlphaFirst || a == kCGImageAlphaNoneSkipFirst, real = a == kCGImageAlphaPremultipliedFirst || a == kCGImageAlphaPremultipliedLast || a == kCGImageAlphaFirst || a == kCGImageAlphaLast, pre = a == kCGImageAlphaPremultipliedFirst || a == kCGImageAlphaPremultipliedLast, fl = i->info & kCGBitmapFloatComponents;
   bool plain = i->space && i->space->model == kCGColorSpaceModelRGB && !i->space->linear && !i->space->wide && i->bpc == 8 && i->bpp == 32 && !i->decode && !i->hide; size_t swap = order == kCGBitmapByteOrder32Little ? 3 : order == kCGBitmapByteOrder16Little ? 1 : 0;
+  if (plain && px && swap != 1 && i->w * 4 <= i->row && size >= i->row * (i->h - 1) + i->w * 4) {
+    uint32_t kind = (swap ? PIXELS_SWAPPED : 0) | (first ? PIXELS_ALPHA_FIRST : 0) | (real ? PIXELS_HAS_ALPHA : 0) | (pre ? PIXELS_MULTIPLIED : 0); for (size_t y = 0; y < i->h; y++) mxe_pixels_read(px + y * i->w, all + y * i->row, i->w, kind); size = 0;
+  }
   bool gray = i->space && i->space->model == kCGColorSpaceModelIndexed; uint8_t *line = malloc(i->row + 8);
   for (size_t y = 0; y < i->h && px; y++) {
     size_t from = y * i->row; if (from >= size) break; memset(line, 0, i->row + 8); size_t have = MIN2(i->row, size - from); if (!swap) memcpy(line, all + from, have); else for (size_t k = 0; k < have; k++) if ((k ^ swap) < i->row + 8) line[k ^ swap] = all[from + k];

@@ -67,6 +67,12 @@ The translator, `libs/liba64`, is shared with AXE
   otherwise inherit locks of the translator that nobody releases.
 - `setjmp`, thread-local variables and the messenger of Objective-C are written
   in ARM64 assembly, since they work with registers of the program.
+- Loops over many pixels belong into the runtime (`runtime/src/sys/pixels.rs`),
+  since the code of our own libraries is translated as well. Painting, scaling
+  and converting pictures there reduced the translated code of VLC from 32.9 to
+  12.4 seconds of processor time in runs of 45 seconds with a 720p video, on the
+  development computer under other load. Sound that came late: 19 parts before,
+  3 after.
 
 ## Alternatives and licences
 

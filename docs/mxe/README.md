@@ -192,7 +192,13 @@ MXE_ROOT=ROOT mxe-host OUTPUT/foundation
 ```
 
 The host also runs on Linux: `mxe-host PROGRAM [ARGUMENT...]`. `MXE_DEBUG=1`
-reports loaded images and missing functions. In a guest, on a published LXE
+reports loaded images and missing functions. `MXE_PROFILE=FILE` writes to
+`FILE.PID` where the program spends its processor time (the runtime, translated
+code, code of the program) and how much sound came late; `MXE_SOUND=FILE`
+receives the sound at its real speed. `rustc --test -O
+system/mxe/runtime/src/sys/pixels.rs` builds the test of the loops over pixels.
+
+In a guest, on a published LXE
 baseline (see [compat-vms.md](../compat-vms.md)):
 
 ```sh

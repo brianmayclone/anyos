@@ -9,12 +9,8 @@ typedef struct { uint32_t version; int32_t videoTimeScale; int64_t videoTime; ui
 @end
 extern void glViewport(int x, int y, int w, int h);
 extern int CGLLockContext(CGLContextObj c), CGLUnlockContext(CGLContextObj c);
-static void given(void *info, const void *p, size_t n) { free((void *)p); }
-static void present(void *info, const uint32_t *pixels, int w, int h) {
-  CAOpenGLLayer *l = info; size_t n = (size_t)w * (size_t)h; uint32_t *copy = malloc(n * 4); if (!copy) return; BOOL solid = [l isOpaque]; if (solid) for (size_t i = 0; i < n; i++) copy[i] = pixels[i] | 0xff000000; else memcpy(copy, pixels, n * 4);
-  CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB(); CGDataProviderRef d = CGDataProviderCreateWithData(NULL, copy, n * 4, given); CGImageRef i = CGImageCreate((size_t)w, (size_t)h, 8, 32, (size_t)w * 4, s, (solid ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaPremultipliedFirst) | kCGBitmapByteOrder32Little, d, NULL, false, kCGRenderingIntentDefault); CGDataProviderRelease(d); CGColorSpaceRelease(s);
-  [l setContents:(id)i]; CGImageRelease(i);
-}
+extern CGImageRef _MXEImageOfPixels(const uint32_t *p, size_t w, size_t h, bool solid);
+static void present(void *info, const uint32_t *pixels, int w, int h) { CAOpenGLLayer *l = info; CGImageRef i = _MXEImageOfPixels(pixels, (size_t)w, (size_t)h, [l isOpaque]); [l setContents:(id)i]; CGImageRelease(i); }
 @implementation CAOpenGLLayer
 - (void)dealloc { [_beat invalidate]; if (_context) { MXEGLDrawable(_context, 0, 0, NULL, NULL); [self releaseCGLContext:_context]; } if (_format) [self releaseCGLPixelFormat:_format]; CGColorSpaceRelease(_space); [super dealloc]; }
 - (CGLPixelFormatObj)copyCGLPixelFormatForDisplayMask:(uint32_t)m { static const int32_t plain[] = {8, 24, 11, 8, 12, 24, 73, 0}; CGLPixelFormatObj f = NULL; int32_t n; CGLChoosePixelFormat(plain, &f, &n); return f; } - (void)releaseCGLPixelFormat:(CGLPixelFormatObj)f { CGLReleasePixelFormat(f); }

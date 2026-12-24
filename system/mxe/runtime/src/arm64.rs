@@ -756,6 +756,11 @@ pub fn interrupt() -> bool {
     }
     true
 }
+/// For the profiler, within a signal: the function that translated code returns to.
+pub fn caller() -> Option<usize> {
+    let t = CURRENT.get();
+    (!t.is_null()).then(|| unsafe { (*t).x(LINK) as usize })
+}
 /// General registers, frame, link, stack, program counter.
 pub fn registers() -> [u64; 33] {
     let t = current();

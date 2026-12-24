@@ -53,13 +53,22 @@ PRIVATE CGColorSpaceRef space_shared(CGColorSpaceModel m);
 struct CGColor { CFRuntimeBase base; CGColorSpaceRef space; CGPatternRef pattern; size_t count; CGFloat c[]; };
 PRIVATE Pixel color_pixel(CGColorRef c, double alpha);
 struct CGPattern { CFRuntimeBase base; void *info; CGRect bounds; CGAffineTransform m; CGFloat xstep, ystep; bool colored; CGPatternCallbacks f; };
+// Loops over rows of pixels, done by the runtime (`runtime/src/sys/pixels.rs`).
+typedef struct { const Pixel *source; const uint8_t *cover, *mask; Pixel solid; uint32_t alpha; } PixelsOver;
+extern void mxe_pixels_over(Pixel *d, size_t n, const PixelsOver *o);
+typedef struct { const Pixel *px; int32_t w, h, tiled, smooth; double x, y, dx, dy; } PixelsImage;
+extern void mxe_pixels_image(const PixelsImage *i, size_t n, Pixel *o);
+enum { PIXELS_SWAPPED = 1, PIXELS_ALPHA_FIRST = 2, PIXELS_HAS_ALPHA = 4, PIXELS_MULTIPLIED = 8 };
+extern void mxe_pixels_read(Pixel *o, const void *p, size_t n, uint32_t kind);
 #define RAMP 1024
 struct CGGradient { CFRuntimeBase base; Pixel ramp[RAMP]; };
 struct CGShading { CFRuntimeBase base; Pixel ramp[RAMP]; bool radial; CGPoint a, b; CGFloat ra, rb; uint32_t options; };
 
-struct CGImage { CFRuntimeBase base; size_t w, h, bpc, bpp, row; CGColorSpaceRef space; CGBitmapInfo info; CGDataProviderRef provider; CGFloat *decode; bool mask, smooth; CGColorRenderingIntent intent; CGImageRef masked; CGFloat *hide; pthread_mutex_t lock; Pixel *px; };
+struct CGImage { CFRuntimeBase base; size_t w, h, bpc, bpp, row; CGColorSpaceRef space; CGBitmapInfo info; CGDataProviderRef provider; CGFloat *decode; bool mask, smooth; CGColorRenderingIntent intent; CGImageRef masked; CGFloat *hide; pthread_mutex_t lock; Pixel *px; bool given; /* px belongs to the provider */ };
 // The decoded pixels, kept until the image goes. Alpha of a mask is what it paints.
 PRIVATE const Pixel *image_pixels(CGImageRef i);
+// Finished pixels of a picture, which are copied. `solid`: without their alpha.
+CF_EXPORT CGImageRef _MXEImageOfPixels(const Pixel *p, size_t w, size_t h, bool solid);
 PRIVATE CGImageRef image_from_pixels(const void *data, size_t w, size_t h, size_t bpc, size_t bpp, size_t row, CGColorSpaceRef s, CGBitmapInfo info);
 
 struct CGDataConsumer { CFRuntimeBase base; void *info; CGDataConsumerCallbacks f; };

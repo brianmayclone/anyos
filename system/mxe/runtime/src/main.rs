@@ -11,6 +11,7 @@ mod arm64;
 mod dyld;
 mod entry;
 mod gl;
+mod profile;
 mod sys;
 mod symbols;
 
@@ -49,6 +50,7 @@ unsafe extern "C" fn start(argc: c_int, argv: *const *const c_char) -> ! {
     if DEBUG.load(Relaxed) {
         sys::signal::report_faults();
     }
+    profile::start();
     let mut args: Vec<&CStr> = (1..argc as usize).map(|i| CStr::from_ptr(*argv.add(i))).collect();
     let mut argv0 = None;
     if args.first().is_some_and(|a| *a == c"--argv0") && args.len() > 2 {
