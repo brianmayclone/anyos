@@ -13,11 +13,13 @@ import re
 from statistics import median
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/compat"))
 import linux_gui
+from qmp_mouse import pointer
 from run import check
 
 DISPLAY = ":87"
@@ -47,7 +49,8 @@ def main():
     cli.add_argument("--app", help="only open this program and take a picture, to check other users of libgl")
     cli.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
     cli.add_argument("--keys", nargs=2, action="append", default=[], metavar=("NAME", "KEYS"),
-                     help="press keys, comma separated with an optional time in ms, then take a picture")
+                     help="press keys, comma separated with an optional time in ms, then take a picture; "
+                          "click and rclick are the buttons of the mouse")
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
     args = cli.parse_args()
     if args.software and args.host_gpu:
@@ -79,8 +82,10 @@ def main():
     if not args.software and not args.host_gpu:
         server = software_gl()
         args.adjust_qemu = card
+    sockets = tempfile.TemporaryDirectory()
+    qmp = sockets.name + "/qmp"
     try:
-        with linux_gui.boot(args, disk) as guest:
+        with linux_gui.boot(args, disk, qmp=qmp) as guest:
             def picture(name):
                 if not server:
                     return guest.screenshot(name)
@@ -123,6 +128,11 @@ def main():
                       found[-1][3].decode(), flush=True)
             for name, keys in args.keys:
                 for key in keys.split(","):
+                    if key in ("click", "rclick"):
+                        button = "left" if key == "click" else "right"
+                        with pointer(guest, qmp) as mouse:
+                            mouse((450, 380), button + "-down", button + "-up")
+                        continue
                     guest.send("sendkey " + key)
                     time.sleep(0.2 + (int(key.split()[1]) / 1000 if " " in key else 0))
                 time.sleep(1)
@@ -141,6 +151,7 @@ def main():
             check(not re.search(rb"EXCEPTION:|Thread Crash Report|PANIC", guest.log.read_bytes()),
                   "guest diagnostic")
     finally:
+        sockets.cleanup()
         if server:
             server.terminate()
             server.wait(timeout=10)
