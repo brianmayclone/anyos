@@ -192,6 +192,7 @@ static int lookup(Handle h, Key *out) {
     __atomic_store_n(&slot->id, (unsigned)h, __ATOMIC_RELEASE);
     return 0;
 }
+static void app_count(const Unit *path, int change);
 static int publish(const Key *key, Handle *out) {
     // One immutable starting offset per scan. Two concurrent publishers
     // must not take alternate numbers from a shared counter and miss holes.
@@ -214,6 +215,7 @@ static int publish(const Key *key, Handle *out) {
             __atomic_fetch_add(&used[p], 1, __ATOMIC_RELAXED);
             copy(&slot->key, key, sizeof *key);
             __atomic_store_n(&slot->id, id, __ATOMIC_RELEASE);
+            app_count(key->path, 1);
             *out = id;
             return 0;
         }
@@ -251,16 +253,21 @@ static long close_key(Handle h) {
         return INVALID_HANDLE;
     h &= ~(Handle)(STEP - 1);
     unsigned expected = (unsigned)h;
-    while (!__atomic_compare_exchange_n(&slot->id, &expected, 0, 0, __ATOMIC_RELEASE,
+    while (!__atomic_compare_exchange_n(&slot->id, &expected, 1, 0, __ATOMIC_ACQUIRE,
                                         __ATOMIC_RELAXED)) {
         if (expected != 1)
             return INVALID_HANDLE;
         expected = (unsigned)h;
         __asm__ volatile("pause");
     }
+    Unit path[48]; // enough for the name of the hive
+    copy(path, slot->key.path, sizeof path - sizeof(Unit));
+    path[47] = 0;
+    __atomic_store_n(&slot->id, 0, __ATOMIC_RELEASE);
     __atomic_fetch_sub(&used[(h % HANDLES) / STEP / PAGE_KEYS], 1, __ATOMIC_RELAXED);
     close_cursors(h, NULL, 0);
     signal_watches(h, 0, NULL, 0);
+    app_count(path, -1);
     return 0;
 }
 
@@ -279,6 +286,7 @@ static const Unit ram_root[] = L"C:\\Windows\\WXEVolatile";
 _Static_assert(sizeof(disk_root) == sizeof(ram_root), "registry root lengths");
 enum { ROOT_UNITS = sizeof(disk_root) / sizeof(Unit) - 1, VOLATILE = 2 };
 
+#include "registry_app.h"
 #include "registry_hardware.h"
 
 // Keys of the system itself. Key.system is the index here plus one, or a key
@@ -386,17 +394,17 @@ static int component(Unit *path, unsigned *pos, const Unit **src, int value) {
     return 0;
 }
 static int directory(Unit *path) {
-    if (CreateDirectoryW(path, NULL))
+    if (key_mkdir(path))
         return 0;
     unsigned error = GetLastError();
     if (error != 183)
         return error ? (int)error : DENIED;
-    unsigned attr = GetFileAttributesW(path);
+    unsigned attr = key_attributes(path);
     return attr != ~0u && (attr & 16) ? 0 : DENIED;
 }
 
 static int is_directory(const Unit *path) {
-    unsigned attr = GetFileAttributesW(path);
+    unsigned attr = key_attributes(path);
     return attr != ~0u && (attr & 16);
 }
 
@@ -441,7 +449,7 @@ static int key_component(Key *key, unsigned marker, int create, unsigned *dispos
         return MISSING;
     if (key->temporary && create != VOLATILE)
         return 1021; // ERROR_CHILD_MUST_BE_VOLATILE
-    if (CreateDirectoryW(path, NULL)) {
+    if (key_mkdir(path)) {
         changed(path, 1);
         *disposition = 1;
         return 0;
@@ -753,11 +761,40 @@ static int resolve(Handle h, Key *key, unsigned need) {
 #endif
 
 // WIN32_FIND_DATAW has no pointer-sized fields.
-typedef struct {
+struct FindData {
     unsigned attributes, created[2], accessed[2], written[2], high, low, reserved[2];
     Unit name[260], alternate[14];
-} FindData;
+};
 _Static_assert(sizeof(FindData) == 592, "WIN32_FIND_DATAW");
+static int app_next(Handle search, FindData *data) {
+    app_lock();
+    unsigned i = (unsigned)(search - APP_FIND);
+    App *a = apps + app_finds[i].app;
+    int found = 0;
+    if (a->store) {
+        if (!a->held++) WaitForSingleObject(a->mutex, ~0u);
+        const AppNode *node = app_at(a, app_finds[i].node);
+        if (app_finds[i].next < node->count) {
+            const AppEntry *e = (AppEntry *)app_at(a, node->entries) + app_finds[i].next++;
+            const uint8_t *name = app_at(a, e->name);
+            const unsigned *written = node->written;
+            unsigned n = 0;
+            int directory = *name == 'K' || *name == 'T';
+            if (directory) written = ((AppNode *)app_at(a, e->ref))->written;
+            data->attributes = directory ? 16 : 0x80;
+            copy(data->written, written, sizeof data->written);
+            data->high = 0;
+            data->low = directory ? 0 : e->size;
+            for (; name[n] && n < 259; ++n) data->name[n] = name[n];
+            data->name[n] = 0;
+            found = 1;
+        }
+        if (!--a->held) ReleaseMutex(a->mutex);
+    }
+    app_unlock();
+    if (!found) SetLastError(18); // ERROR_NO_MORE_FILES
+    return found;
+}
 
 typedef struct {
     unsigned subkeys, longest_key, values, longest_value, largest_size;
@@ -895,16 +932,19 @@ static int begin_scan(const Key *key, int shadow, FindData *data, Handle *search
         pattern[n] = key->path[n];
         ++n;
     }
+    pattern[n] = 0;
     if (shadow) {
         copy(pattern, ram_root, ROOT_UNITS * sizeof(Unit));
-        pattern[n] = 0;
         if (!is_directory(pattern))
             return 0;
     }
-    pattern[n++] = '\\';
-    pattern[n++] = '*';
-    pattern[n] = 0;
-    *search = FindFirstFileW(pattern, data);
+    if (in_app(pattern)) *search = app_first(pattern, data);
+    else {
+        pattern[n++] = '\\';
+        pattern[n++] = '*';
+        pattern[n] = 0;
+        *search = FindFirstFileW(pattern, data);
+    }
     if (*search == (Handle)-1) {
         unsigned err = GetLastError();
         // A predefined hive exists before the first write materializes
@@ -936,14 +976,14 @@ static int scan(const Key *key, Inventory *inv, Selection *pick, int shadow) {
         err = add_entry(inv, &data, pick, shadow);
         if (err || (pick && pick->found))
             break;
-        if (!FindNextFileW(search, &data)) {
+        if (!key_find_next(search, &data)) {
             unsigned last = GetLastError();
             if (last != 18) // ERROR_NO_MORE_FILES
                 err = last ? (int)last : DENIED;
             break;
         }
     }
-    if (!FindClose(search) && !err)
+    if (!key_find_close(search) && !err)
         return INVALID_HANDLE;
     return err;
 }
@@ -1089,6 +1129,24 @@ static int query_key(const Key *from, const Unit *name, unsigned *type, void *da
         return err;
     if (key.system)
         return system_value(key.system, name ? name : L"", type, data, bytes);
+    if (in_app(key.path)) {
+        // One access, so that type, size and data belong together.
+        const Unit *rest;
+        App *a = app_enter(key.path, &rest);
+        if (!a) return PATH_NOT_FOUND;
+        AppPlace p = app_walk(a, rest);
+        const AppEntry *e = app_entry(a, &p);
+        if (!e) err = (int)app_missing(&p);
+        else {
+            unsigned n = e->size - 4, cap = data ? *bytes : 0;
+            if (type) *type = *(uint32_t *)app_at(a, e->ref);
+            if (bytes) *bytes = n;
+            if (data && cap < n) err = MORE;
+            else if (data) copy(data, (uint8_t *)app_at(a, e->ref) + 4, n);
+        }
+        app_leave(a);
+        return err;
+    }
     Handle file = CreateFileW(key.path, 0x80000000u, 7, NULL, 3, 0, 0);
     if (file == (Handle)-1)
         return (long)GetLastError();
@@ -1150,7 +1208,7 @@ static void close_cursors(Handle h, const Unit *path, int tree) {
             }
         }
         if (!match) continue;
-        if (c->search != (Handle)-1) FindClose(c->search);
+        if (c->search != (Handle)-1) key_find_close(c->search);
         c->key = 0;
     }
     unlock_cursors();
@@ -1163,7 +1221,7 @@ static int advance(Cursor *c, const Key *key, Selection *pick) {
         if (c->search == (Handle)-1) {
             err = begin_scan(key, c->shadow, &data, &c->search);
             more = c->search != (Handle)-1;
-        } else if (!FindNextFileW(c->search, &data)) {
+        } else if (!key_find_next(c->search, &data)) {
             unsigned last = GetLastError();
             if (last != 18) err = last ? (int)last : DENIED;
             more = 0;
@@ -1178,7 +1236,7 @@ static int advance(Cursor *c, const Key *key, Selection *pick) {
             ++c->next;
             return 0;
         }
-        if (c->search != (Handle)-1) FindClose(c->search);
+        if (c->search != (Handle)-1) key_find_close(c->search);
         c->search = (Handle)-1;
         pick->found = 0;
         if (c->shadow || !c->directory || key->temporary) return 0;
@@ -1208,7 +1266,7 @@ static int select_entry(Handle h, const Key *key, Selection *pick) {
     }
     if (!slot) slot = oldest;
     else if (index && index >= slot->next) goto ready;
-    if (slot->key && slot->search != (Handle)-1) FindClose(slot->search);
+    if (slot->key && slot->search != (Handle)-1) key_find_close(slot->search);
     slot->key = h;
     slot->search = (Handle)-1;
     slot->next = 0;
@@ -1226,7 +1284,7 @@ ready:
         copy(slot->written, pick->written, sizeof slot->written);
         copy(slot->name, pick->name, 2 * (pick->units + 1));
     }
-    if (!slot->key && slot->search != (Handle)-1) FindClose(slot->search);
+    if (!slot->key && slot->search != (Handle)-1) key_find_close(slot->search);
     unlock_cursors();
     pick->index = index;
     return err;
@@ -1274,7 +1332,9 @@ static int staging_file(int temporary, Unit *temp, Handle *file) {
 
 // Changes reach the disk within about a second, as the lazy writer of
 // Windows does it. This call returns only after all of them are there.
+static int app_save(const Unit *path);
 static int flush_key(const Key *key) {
+    if (in_app(key->path)) return app_save(key->path);
     if (key->temporary) return 0;
     int err;
     Unit temp[260];
@@ -1296,6 +1356,11 @@ static int set_key(const Key *to, const Unit *name, unsigned kind, const void *d
     int err = value_path(&key, name, ACCESS_SET);
     if (err)
         return err;
+    if (in_app(key.path)) {
+        if (!app_put(key.path, &kind, 4, data, n)) return (int)GetLastError();
+        changed(key.path, 4);
+        return 0;
+    }
     Unit temp[260];
     Handle file;
     if ((err = staging_file(key.temporary, temp, &file))) return err;
@@ -1362,7 +1427,7 @@ static int remove_contents(Key *key, int tree, int keep, int can_set) {
                 return MISSING;
             if ((err = value_path(key, pick.name, ACCESS_SET)))
                 return err;
-            if (!DeleteFileW(key->path))
+            if (!key_unlink(key->path))
                 return GetLastError() ? (long)GetLastError() : DENIED;
             changed(key->path, 4);
             key->path[n] = 0;
@@ -1371,8 +1436,8 @@ static int remove_contents(Key *key, int tree, int keep, int can_set) {
         if (n == start && keep)
             return 0;
         Unit list[MAX_PATH_UNITS];
-        if (!list_file(key, n, list)) DeleteFileW(list);
-        if (!RemoveDirectoryW(key->path)) {
+        if (!list_file(key, n, list)) key_unlink(list);
+        if (!key_rmdir(key->path)) {
             unsigned error = GetLastError();
             return error == 3 ? MISSING : error ? (int)error : DENIED;
         }
@@ -1450,7 +1515,7 @@ static int delete_value(const Key *from, const Unit *name) {
     int err = value_path(&key, name, ACCESS_SET);
     if (err)
         return err;
-    if (!DeleteFileW(key.path)) return GetLastError();
+    if (!key_unlink(key.path)) return GetLastError();
     changed(key.path, 4);
     return 0;
 }
@@ -1470,6 +1535,15 @@ static int from_ansi(const char *text, Unit *out) {
 long API(RegDeleteKeyA, 8) RegDeleteKeyA(Handle key, const char *name) {
     Unit path[MAX_PATH_UNITS];
     return from_ansi(name, path) ? RegDeleteKeyW(key, name ? path : NULL) : TOO_LONG;
+}
+
+long API(RegDeleteKeyExA, 16) RegDeleteKeyExA(Handle key, const char *name, unsigned view, unsigned reserved) {
+    Unit path[MAX_PATH_UNITS];
+    return from_ansi(name, path) ? RegDeleteKeyExW(key, name ? path : NULL, view, reserved) : TOO_LONG;
+}
+long API(RegDeleteTreeA, 8) RegDeleteTreeA(Handle key, const char *name) {
+    Unit path[MAX_PATH_UNITS];
+    return from_ansi(name, path) ? RegDeleteTreeW(key, name ? path : NULL) : TOO_LONG;
 }
 
 long API(RegSetValueExA, 24)

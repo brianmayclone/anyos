@@ -86,7 +86,7 @@ static int tx_open(RegistryTransaction *t, Handle parent, const Unit *name, unsi
     Key base;
     int err = lookup(parent, &base);
     if (err) return err;
-    if (base.root != USER || base.package || base.temporary) return UNSUPPORTED;
+    if (base.root != USER || base.package || base.temporary || in_app(base.path)) return UNSUPPORTED;
     if (!(base.access & ACCESS_CREATE)) return DENIED;
     Handle opened;
     err = open_key(parent, name, access, 0, &opened, NULL);

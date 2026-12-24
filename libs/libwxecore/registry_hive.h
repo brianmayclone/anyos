@@ -22,6 +22,10 @@ static void move_bytes(void *to, const void *from, size_t n) {
 
 // A new value needs no temporary file: nobody can hold an earlier version.
 static int create_value(const Unit *path, const void *record, unsigned bytes, unsigned mode) {
+    if (in_app(path)) {
+        if (mode == 1 && key_attributes(path) != ~0u) return 80;
+        return app_put(path, record, bytes, NULL, 0) ? 0 : (int)GetLastError();
+    }
     Handle f = CreateFileW(path, 0x40000000u, 0, NULL, mode, 0, 0);
     if (f == (Handle)-1) {
         unsigned error = GetLastError();
@@ -34,6 +38,20 @@ static int create_value(const Unit *path, const void *record, unsigned bytes, un
 }
 
 static int read_all(const Unit *path, unsigned limit, uint8_t **out, unsigned *bytes) {
+    if (in_app(path)) {
+        *out = NULL;
+        for (unsigned room = 0;;) {
+            if (!app_get(path, 0, *out, room, bytes)) {
+                int err = (int)GetLastError();
+                if (*out) HeapFree(GetProcessHeap(), 0, *out);
+                return err;
+            }
+            if (*out && *bytes <= room) return 0;
+            if (*out) HeapFree(GetProcessHeap(), 0, *out);
+            room = *bytes;
+            if (!(*out = HeapAlloc(GetProcessHeap(), 0, room + 1))) return 8;
+        }
+    }
     Handle f = CreateFileW(path, 0x80000000u, 7, NULL, 3, 0, 0);
     if (f == (Handle)-1) return (int)GetLastError();
     uint64_t size = 0;
@@ -215,40 +233,45 @@ static int restore_key(HiveReader *h, Key *key, unsigned end, unsigned at, int r
     return err;
 }
 
-long API(RegRestoreKeyW, 12) RegRestoreKeyW(Handle h, const Unit *file, unsigned flags) {
-    if (!file || !*file) return INVALID;
-    if (flags & ~8u) return UNSUPPORTED; // only REG_FORCE_RESTORE
-    Key key;
-    int err = privileged_key(h, &key);
-    if (err) return err;
+// Replace the contents of a key by those of a file.
+static int load_hive(Key *key, const Unit *file) {
     uint8_t *data;
     unsigned bytes = 0, sum = 0;
-    if ((err = read_all(file, HIVE_LIMIT, &data, &bytes))) return err == CORRUPT ? BAD_HIVE : err;
+    int err = read_all(file, HIVE_LIMIT, &data, &bytes);
+    if (err) return err == CORRUPT ? BAD_HIVE : err;
     err = 1017; // ERROR_NOT_REGISTRY_FILE
     if (bytes >= 8192 && get32(data) == 0x66676572) {
         for (unsigned i = 0; i < 508; i += 4) sum ^= get32(data + i);
         unsigned length = get32(data + 40);
         if (sum == get32(data + 508) && get32(data + 20) == 1 && length >= 4096 && length <= bytes - 4096) {
             HiveReader reader = {.bins = data + 4096, .length = length, .minor = get32(data + 24)};
-            unsigned end = path_units(key.path), root = get32(data + 36);
+            unsigned end = path_units(key->path), root = get32(data + 36);
             // Check everything, including the path lengths, before the old
             // contents go. A damaged file must leave the key as it was.
             reader.budget = length;
-            err = restore_key(&reader, &key, end, root, 1);
-            key.path[end] = 0;
-            if (!err) err = remove_contents(&key, 1, 1, 1);
+            err = restore_key(&reader, key, end, root, 1);
+            key->path[end] = 0;
+            if (!err) err = remove_contents(key, 1, 1, 1);
             if (!err) {
                 reader.write = 1;
                 reader.budget = length;
-                err = restore_key(&reader, &key, end, root, 1);
-                key.path[end] = 0;
-                close_cursors(0, key.path, 1);
-                changed(key.path, 5);
+                err = restore_key(&reader, key, end, root, 1);
+                key->path[end] = 0;
+                close_cursors(0, key->path, 1);
+                changed(key->path, 5);
             }
         }
     }
     HeapFree(GetProcessHeap(), 0, data);
     return err;
+}
+
+long API(RegRestoreKeyW, 12) RegRestoreKeyW(Handle h, const Unit *file, unsigned flags) {
+    if (!file || !*file) return INVALID;
+    if (flags & ~8u) return UNSUPPORTED; // only REG_FORCE_RESTORE
+    Key key;
+    int err = privileged_key(h, &key);
+    return err ? err : load_hive(&key, file);
 }
 
 // ---- Writing a hive in the 1.3 format, which every Windows version reads.
@@ -441,7 +464,7 @@ static int save_key(HiveWriter *w, Key *key, unsigned end, const Unit *name, uns
     ++w->keys;
     put16(w, nk, 0x6b6e);
     put16(w, nk + 2, (uint16_t)((root ? 0x0c : 0) | (compact ? 0x20 : 0)));
-    if (GetFileAttributesExW(key->path, 0, metadata)) copy(w->data + nk + 4, metadata + 5, 8);
+    if (key_times(key->path, metadata)) copy(w->data + nk + 4, metadata + 5, 8);
     put32(w, nk + 16, parent);
     put32(w, nk + 28, ~0u);
     put32(w, nk + 32, ~0u);
@@ -465,13 +488,7 @@ static const uint8_t hive_security[] = {
     0, 2, 20, 0, 0x19, 0, 2, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
 };
 
-long API(RegSaveKeyExW, 16) RegSaveKeyExW(Handle h, const Unit *file, const void *security, unsigned flags) {
-    (void)security;
-    if (!file || !*file || !flags || flags > 4 || (flags & (flags - 1))) return INVALID;
-    Key key;
-    int err = privileged_key(h, &key);
-    if (err) return err;
-    if (GetFileAttributesW(file) != ~0u) return 183; // ERROR_ALREADY_EXISTS
+static int save_hive(Key *key, const Unit *file, unsigned mode) {
     HiveWriter w = {.used = 4096, .limit = 4096};
     unsigned sk = new_cell(&w, 20 + sizeof hive_security), root = 0;
     if (!sk) return 8;
@@ -481,7 +498,7 @@ long API(RegSaveKeyExW, 16) RegSaveKeyExW(Handle h, const Unit *file, const void
     put32(&w, sk + 8, w.security);
     put32(&w, sk + 16, sizeof hive_security);
     copy(w.data + sk + 20, hive_security, sizeof hive_security);
-    err = save_key(&w, &key, path_units(key.path), L"ROOT", 0, &root);
+    int err = save_key(&w, key, path_units(key->path), L"ROOT", 0, &root);
     if (!err) {
         put32(&w, sk + 12, w.keys);
         if (w.limit > w.used) put32(&w, w.used, w.limit - w.used);
@@ -497,12 +514,20 @@ long API(RegSaveKeyExW, 16) RegSaveKeyExW(Handle h, const Unit *file, const void
         unsigned sum = 0;
         for (unsigned i = 0; i < 508; i += 4) sum ^= get32(w.data + i);
         put32(&w, 508, sum);
-        err = create_value(file, w.data, w.limit, 1);
+        err = create_value(file, w.data, w.limit, mode);
         if (err == 29) DeleteFileW(file);
         else if (err == 80) err = 183;
     }
     HeapFree(GetProcessHeap(), 0, w.data);
     return err;
+}
+long API(RegSaveKeyExW, 16) RegSaveKeyExW(Handle h, const Unit *file, const void *security, unsigned flags) {
+    (void)security;
+    if (!file || !*file || !flags || flags > 4 || (flags & (flags - 1))) return INVALID;
+    Key key;
+    int err = privileged_key(h, &key);
+    if (err) return err;
+    return GetFileAttributesW(file) != ~0u ? EXISTS : save_hive(&key, file, 1);
 }
 long API(RegSaveKeyW, 12) RegSaveKeyW(Handle h, const Unit *file, const void *security) {
     return RegSaveKeyExW(h, file, security, 1);
@@ -630,7 +655,7 @@ __attribute__((noinline)) static int rename_key(Handle h, const Unit *fresh) {
     if (equal(path, key.path)) return 0;
     close_cursors(0, key.path, 1);
     if (is_directory(path)) return DENIED;
-    if (!MoveFileExW(key.path, path, 0)) {
+    if (!key_move(key.path, path, 0)) {
         unsigned error = GetLastError();
         return error == 183 ? DENIED : error ? (int)error : DENIED;
     }
@@ -640,7 +665,7 @@ __attribute__((noinline)) static int rename_key(Handle h, const Unit *fresh) {
         copy(to, path, 2 * (n + 1));
         copy(from, ram_root, ROOT_UNITS * sizeof(Unit));
         copy(to, ram_root, ROOT_UNITS * sizeof(Unit));
-        if (is_directory(from) && MoveFileExW(from, to, 0)) retarget_handles(from, units, to);
+        if (!in_app(from) && is_directory(from) && MoveFileExW(from, to, 0)) retarget_handles(from, units, to);
     }
     retarget_handles(key.path, units, path);
     changed(key.path, 1);
@@ -687,4 +712,181 @@ long API(RegDeleteKeyValueW, 12) RegDeleteKeyValueW(Handle h, const Unit *key, c
     err = RegDeleteValueW(opened, name);
     if (opened != h) RegCloseKey(opened);
     return err;
+}
+long API(RegDeleteKeyValueA, 12) RegDeleteKeyValueA(Handle h, const char *key, const char *name) {
+    Unit path[MAX_PATH_UNITS], label[MAX_PATH_UNITS];
+    if (!from_ansi(key, path) || !from_ansi(name, label)) return TOO_LONG;
+    return RegDeleteKeyValueW(h, key ? path : NULL, name ? label : NULL);
+}
+
+// ---- Application hives, see registry_app.h
+static void app_key(const App *a, Key *key) {
+    *key = (Key){.root = USER, .access = 0xf003f, .view = sizeof(Handle) == 8 ? VIEW_64 : VIEW_32};
+    copy(key->path, disk_root, sizeof disk_root);
+    key->path[ROOT_UNITS] = '\\';
+    key->path[ROOT_UNITS + 1] = 'A';
+    copy(key->path + ROOT_UNITS + 2, a->id, sizeof a->id);
+}
+// The old file stays until the new one is complete.
+static int app_write(App *a) {
+    Key key;
+    Unit temp[sizeof a->store->file / sizeof(Unit) + 8];
+    app_key(a, &key);
+    unsigned n = path_units(a->store->file);
+    copy(temp, a->store->file, 2 * n);
+    copy(temp + n, L".new", 10);
+    int err = save_hive(&key, temp, 2);
+    if (!err && !MoveFileExW(temp, a->store->file, 1)) {
+        err = (int)GetLastError();
+        DeleteFileW(temp);
+    }
+    if (!err) a->store->dirty = 0;
+    return err;
+}
+static int app_save(const Unit *path) {
+    const Unit *rest;
+    App *a = app_enter(path, &rest);
+    if (!a) return INVALID_HANDLE;
+    int err = a->store->dirty ? app_write(a) : 0;
+    app_leave(a);
+    return err;
+}
+static void app_drop(App *a) { // held once by the caller
+    UnmapViewOfFile(a->store);
+    CloseHandle(a->section);
+    ReleaseMutex(a->mutex);
+    CloseHandle(a->mutex);
+    *a = (App){0};
+    app_unlock();
+}
+static __attribute__((noinline)) void app_change(const Unit *path, int change) {
+    const Unit *rest;
+    App *a = app_enter(path, &rest);
+    if (!a) return;
+    a->handles += (unsigned)change;
+    if (a->handles || a->held > 1) {
+        app_leave(a);
+        return;
+    }
+    if (a->store->dirty) app_write(a);
+    app_drop(a);
+}
+static void app_count(const Unit *path, int change) {
+    if (in_app(path)) app_change(path, change);
+}
+// The process ends with keys open. The hives go before anyone who waits for
+// the process continues, so that the next one can load them alone.
+void wxe_registry_exit(void) {
+    for (App *a = apps; a < apps + 16; ++a) {
+        if (!__atomic_load_n(&a->store, __ATOMIC_ACQUIRE)) continue;
+        app_lock();
+        if (!a->store) {
+            app_unlock();
+            continue;
+        }
+        if (!a->held++) WaitForSingleObject(a->mutex, ~0u);
+        if (a->store->dirty) app_write(a);
+        if (a->held > 1) app_leave(a); // inside a call of this thread
+        else app_drop(a);
+    }
+}
+
+static __attribute__((noinline)) int app_load(App *a, const Unit *file, unsigned units, unsigned options) {
+    static const Unit mutex[] = L"WXEAppHiveLock-", section[] = L"WXEAppHive-";
+    Unit name[40];
+    unsigned n = sizeof mutex / sizeof(Unit) - 1;
+    copy(name, mutex, sizeof mutex);
+    copy(name + n, a->id, sizeof a->id);
+    if (!(a->mutex = CreateMutexW(NULL, 0, name))) return (int)GetLastError();
+    n = sizeof section / sizeof(Unit) - 1;
+    copy(name, section, sizeof section);
+    copy(name + n, a->id, sizeof a->id);
+    WaitForSingleObject(a->mutex, ~0u);
+    a->held = 1;
+    int err = 0;
+    a->section = CreateFileMappingW((Handle)-1, NULL, 0x04000004, 0, APP_BYTES, name); // SEC_RESERVE
+    AppStore *s = a->section ? MapViewOfFile(a->section, 2, 0, 0, 0) : NULL;
+    if (!s || !VirtualAlloc(s, APP_CHUNK, 0x1000, 4)) err = (int)GetLastError();
+    else if (s->magic == APP_MAGIC) {
+        if (!equal(s->file, file)) err = 1450; // two names with one number
+        else if (s->exclusive || options) err = EXISTS;
+        a->store = s;
+    } else {
+        for (unsigned i = 0; i < APP_CLASSES; ++i) s->spare[i] = 0;
+        s->used = (sizeof *s + 15) & ~15u;
+        s->committed = APP_CHUNK;
+        s->exclusive = options;
+        copy(s->file, file, 2 * (units + 1));
+        a->store = s;
+        s->root = app_node(a);
+        // A new or empty file becomes a hive without keys.
+        unsigned metadata[9];
+        int present = GetFileAttributesExW(file, 0, metadata);
+        if (present && (metadata[7] || metadata[8])) {
+            Key key;
+            app_key(a, &key);
+            err = load_hive(&key, file);
+            s->dirty = 0;
+        } else err = app_write(a);
+        if (!err) s->magic = APP_MAGIC;
+    }
+    if (!err) return 0;
+    a->store = NULL;
+    if (s) UnmapViewOfFile(s);
+    if (a->section) CloseHandle(a->section);
+    ReleaseMutex(a->mutex);
+    CloseHandle(a->mutex);
+    *a = (App){0};
+    return err;
+}
+
+long API(RegLoadAppKeyW, 20) RegLoadAppKeyW(const Unit *file, Handle *out, unsigned access, unsigned options,
+                                            unsigned reserved) {
+    if (!file || !*file || !out || (options & ~1u) || reserved) return INVALID;
+    *out = 0;
+    Unit full[520];
+    unsigned units = GetFullPathNameW(file, 512, full, NULL), uid;
+    if (!units || units >= 512) return units ? TOO_LONG : (long)GetLastError();
+    if (!principal(&uid)) return DENIED;
+    uint64_t id = 0xcbf29ce484222325u ^ uid;
+    for (unsigned i = 0; i < units; ++i) id = (id ^ wxe_uppercase(full[i])) * 0x100000001b3u;
+    Unit text[APP_ID + 1];
+    for (unsigned i = 0; i < APP_ID; ++i, id <<= 4) text[i] = "0123456789ABCDEF"[(unsigned)(id >> 32) >> 28];
+    text[APP_ID] = 0;
+    app_lock();
+    App *a = NULL, *spare = NULL;
+    for (App *p = apps; p < apps + 16; ++p) {
+        if (!p->store) spare = p;
+        else if (equal(p->id, text)) a = p;
+    }
+    int err = 0;
+    if (a) {
+        if (a->store->exclusive || options) err = EXISTS;
+        else if (!equal(a->store->file, full)) err = 1450;
+        else if (!a->held++) WaitForSingleObject(a->mutex, ~0u);
+    } else if ((a = spare)) {
+        copy(a->id, text, sizeof text);
+        err = app_load(a, full, units, options);
+    } else err = 4;
+    if (err) {
+        app_unlock();
+        return err;
+    }
+    // The key goes through the same checks of its access as any other.
+    Key key;
+    Handle whole;
+    app_key(a, &key);
+    err = publish(&key, &whole);
+    if (!--a->held) ReleaseMutex(a->mutex);
+    app_unlock();
+    if (err) return err;
+    long result = open_nt(whole, L"", access, 0, out, NULL);
+    RegCloseKey(whole);
+    return result;
+}
+long API(RegLoadAppKeyA, 20) RegLoadAppKeyA(const char *file, Handle *out, unsigned access, unsigned options,
+                                            unsigned reserved) {
+    Unit path[MAX_PATH_UNITS];
+    if (!file || !from_ansi(file, path)) return file ? TOO_LONG : INVALID;
+    return RegLoadAppKeyW(path, out, access, options, reserved);
 }

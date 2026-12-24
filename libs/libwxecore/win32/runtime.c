@@ -207,6 +207,7 @@ static int dll_notify(u32 reason) {
     return ok;
 }
 void release_children(void);
+void wxe_registry_exit(void);
 // DLL clients skip waiting for worker threads once the process is ending.
 static u8 process_shutdown;
 u8 WIN(RtlDllShutdownInProgress, 0) RtlDllShutdownInProgress(void) {
@@ -216,6 +217,7 @@ __declspec(noreturn) void WIN(ExitProcess, 4) ExitProcess(u32 code) {
     __atomic_store_n(&process_shutdown, 1, __ATOMIC_RELEASE);
     dll_notify(0);
     release_children();
+    wxe_registry_exit();
     wxe_call(1, 0, code, 0, 0);
     __builtin_trap();
 }

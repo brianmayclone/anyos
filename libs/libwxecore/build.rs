@@ -54,6 +54,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/profile.rc");
     println!("cargo:rerun-if-changed=registry_notify.h");
     println!("cargo:rerun-if-changed=registry_hive.h");
+    println!("cargo:rerun-if-changed=registry_app.h");
     println!("cargo:rerun-if-changed=registry_security.h");
     println!("cargo:rerun-if-changed=win32/variant_time.h");
     println!("cargo:rerun-if-changed=win32/system_time.h");

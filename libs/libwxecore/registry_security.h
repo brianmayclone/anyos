@@ -36,6 +36,19 @@ static int find_list(const Key *key, int above, void *out, unsigned *bytes, unsi
         if (level || !above) {
             int err = list_file(key, end, path);
             if (err) return err;
+            if (in_app(path)) {
+                unsigned size, protection;
+                if (app_get(path, 0, &protection, 4, &size) && size > 4 && size <= 4 + KEY_LIST_LIMIT &&
+                    app_get(path, 4, out, KEY_LIST_LIMIT, &size)) {
+                    *bytes = size - 4;
+                    if (level) *facts |= KEY_LIST_ABOVE;
+                    else if (protection) *facts |= KEY_LIST_PROTECTED;
+                    return 0;
+                }
+                if (end <= hive) break;
+                while (key->path[--end] != '\\') {}
+                continue;
+            }
             Handle file = CreateFileW(path, 0x80000000u, 7, NULL, 3, 0, 0);
             if (file != (Handle)-1) {
                 unsigned protection, got = 0;
@@ -87,7 +100,13 @@ int wxe_key_store(Handle h, const void *list, unsigned bytes, unsigned protectio
     while (key.path[end]) ++end;
     Unit path[MAX_PATH_UNITS], temp[260];
     Handle file;
-    if ((err = list_file(&key, end, path)) || (err = staging_file(key.temporary, temp, &file))) return err;
+    if ((err = list_file(&key, end, path))) return err;
+    if (in_app(path)) {
+        if (!app_put(path, &protection, 4, list, bytes)) return (int)GetLastError();
+        changed(key.path, 8);
+        return 0;
+    }
+    if ((err = staging_file(key.temporary, temp, &file))) return err;
     uint32_t record[1 + KEY_LIST_LIMIT / 4];
     record[0] = protection;
     copy(record + 1, list, bytes);

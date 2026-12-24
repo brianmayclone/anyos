@@ -168,10 +168,14 @@ unsigned NT_API(NtOpenKey, 12) NtOpenKey(Handle *out, unsigned access, const NtK
 // The absolute name of an open key, for NtOpenKey. Returns its length.
 static unsigned full_name(const Key *key, Unit out[MAX_PATH_UNITS + 64]) {
     unsigned n = 0, i = ROOT_UNITS + 9;
-    const Unit *prefix = key->root == MACHINE ? L"\\REGISTRY\\MACHINE" : key->root == USER
+    const int app = in_app(key->path); // \REGISTRY\A\{id}
+    const Unit *prefix = app ? L"\\REGISTRY\\A\\{" : key->root == MACHINE ? L"\\REGISTRY\\MACHINE" : key->root == USER
         ? L"\\REGISTRY\\USER\\S-1-22-1-" : key->root == 0x80000003u ? L"\\REGISTRY\\USER" : L"\\REGISTRY\\WXE\\8000000";
     while (*prefix) out[n++] = *prefix++;
-    if (key->root == USER) {
+    if (app) {
+        for (i = ROOT_UNITS + 2; key->path[i] && key->path[i] != '\\'; ++i) out[n++] = key->path[i];
+        out[n++] = '}';
+    } else if (key->root == USER) {
         unsigned uid = 0, digits = 0;
         for (++i; key->path[i] && key->path[i] != '\\'; ++i)
             uid = uid * 16 + (key->path[i] > '9' ? key->path[i] - 'A' + 10 : key->path[i] - '0');
@@ -236,7 +240,7 @@ static int last_write(const Key *key, unsigned written[2]) {
     written[0] = written[1] = 0;
     if (key->system || key->package) return 0;
     // A hive exists before its first key does.
-    if (!GetFileAttributesExW(key->path, 0, metadata))
+    if (!key_times(key->path, metadata))
         return key->path[ROOT_UNITS + 9] && key->path[ROOT_UNITS + 10] ? MISSING : 0;
     copy(written, metadata + 5, 8);
     return 0;

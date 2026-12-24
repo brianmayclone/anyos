@@ -733,7 +733,6 @@ u32 WIN(WinExec, 8) WinExec(const char *line, u32 show) {
 }
 #endif
 
-#ifdef _WIN64
 // Processes always run as their creator. A token of another user is refused,
 // a restricted one limits the new process.
 int wxe_own_primary_token(uintptr_t token, uint64_t *limits);
@@ -742,9 +741,10 @@ CreateProcessAsUserW(uintptr_t token, const u16 *app, u16 *line, void *pa, void 
                      u32 flags, void *env, const u16 *cwd, Startup *si, Result *out) {
     uint64_t limits = 0;
     if (token && !wxe_own_primary_token(token, &limits)) return 0;
-    return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 1, token ? &limits : NULL);
+    return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 1, sizeof(void *) == 8 && token ? &limits : NULL);
 }
 
+#ifdef _WIN64
 DISPATCH_IMPORT u32 WxeObjectInfo(uintptr_t, u32);
 static u32 thread_info(uintptr_t h, u32 op) {
     if (!is_child(h)) return WxeObjectInfo(h, op);
@@ -1203,9 +1203,12 @@ static int WxeTerminateChild(u32 tid, u32 code) { return (int)wxe_call(0x30c, ti
 // Forced termination does not run process detach handlers. Only the
 // current-process pseudo handle and this launcher's live process slots
 // qualify. The scheduler rechecks ownership before retiring a child.
+void wxe_registry_exit(void);
 int WIN(TerminateProcess, 8) TerminateProcess(uintptr_t process, u32 code) {
-    if (process == UINTPTR_MAX)
+    if (process == UINTPTR_MAX) {
+        wxe_registry_exit(); // The system keeps loaded hives, however a process ends.
         WxeExitProcess(code);
+    }
 #ifdef _WIN64
     if (!process) {
         SetLastError(87);
@@ -1238,6 +1241,7 @@ int WIN(TerminateProcess, 8) TerminateProcess(uintptr_t process, u32 code) {
 __declspec(dllexport) __declspec(noreturn) void WxeDispatchExit(u32 code) {
     __atomic_store_n(&process_shutdown, 1, __ATOMIC_RELEASE);
     release_children();
+    wxe_registry_exit();
     WxeExitProcess(code);
 }
 #endif
