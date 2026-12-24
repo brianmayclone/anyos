@@ -534,41 +534,40 @@ impl LiveFrame {
                 if self.page.layout_root.is_some() {
                     self.page.clear_deferred_layout_state();
                 }
-                if let Some(dom) = self.page.dom_val.take() {
-                    self.page.layout_document(&dom, None, paint);
-                    self.page.dom_val = Some(dom);
-                    self.paint_pending = !paint;
-                }
+                self.layout_page();
             }
         }
         if paint {
+            // New images can change the layout. Painting comes last, once.
+            if self.projection.is_none() {
+                if self.page.update_frame_svgs() {
+                    self.layout_page();
+                }
+                if self.page.want_late_fonts() {
+                    self.layout_page();
+                }
+            }
             if self.paint_pending {
                 // A geometry read changed the layout without rebuilding
                 // display commands. Repainting old commands here leaves the
                 // previous frame visible, even with correct JS dimensions.
                 if let Some(projection) = &mut self.projection {
                     core::mem::swap(&mut projection.view.images, &mut self.page.images);
-                    Self::paint_geometry(&mut projection.view);
+                    projection.view.render_cached_geometry();
                     core::mem::swap(&mut projection.view.images, &mut self.page.images);
                 } else {
-                    Self::paint_geometry(&mut self.page);
+                    self.page.render_cached_geometry();
                 }
                 self.paint_pending = false;
-            }
-            if self.projection.is_none() {
-                self.page.refresh_frame_svgs();
-                if self.page.want_late_fonts() {
-                    self.page.relayout();
-                }
             }
         }
     }
 
-    fn paint_geometry(view: &mut WebView) {
-        if let Some(dom) = view.dom_val.take() {
-            let styles = view.resolved_styles_cache.clone();
-            view.refresh_render_surface_for_layout(&dom, &styles);
-            view.dom_val = Some(dom);
+    fn layout_page(&mut self) {
+        if let Some(dom) = self.page.dom_val.take() {
+            self.page.layout_document(&dom, None, false);
+            self.page.dom_val = Some(dom);
+            self.paint_pending = true;
         }
     }
 

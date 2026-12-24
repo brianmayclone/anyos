@@ -4,7 +4,7 @@ use crate::{
     dom::{Dom, Tag},
     layout, WebView,
 };
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{collections::{BTreeMap, BTreeSet}, string::String, vec::Vec};
 
 type Markup = fn(&Dom, usize, Option<u32>) -> Option<String>;
 type DataImage = fn(&str) -> Option<(Vec<u32>, u32, u32)>;
@@ -15,6 +15,11 @@ pub(crate) struct FrameSvg {
     decode: Decode,
     data_image: Option<DataImage>,
     hashes: BTreeMap<usize, Known>,
+    /// Nodes that are an SVG or show an image, connected or not.
+    found: BTreeSet<usize>,
+    /// The nodes and styles `found` was made from.
+    seen: crate::nodes::Seen,
+    pass: u64,
 }
 
 /// What the pixels of an SVG were made from.
@@ -73,18 +78,28 @@ impl WebView {
             markup,
             decode,
             hashes: BTreeMap::new(),
+            found: BTreeSet::new(),
+            seen: Default::default(),
+            pass: 0,
         });
     }
 
     /// Keep a fingerprint only for connected SVG roots. Never retain all the
     /// old charts, or rasterize every child of a nested SVG as a separate image.
     pub fn refresh_frame_svgs(&mut self) {
+        if self.update_frame_svgs() {
+            self.relayout();
+        }
+    }
+
+    /// Whether the images changed, so that the layout is no longer valid.
+    pub(super) fn update_frame_svgs(&mut self) -> bool {
         let Some(mut handler) = self.frame_svg.take() else {
-            return;
+            return false;
         };
         let Some(dom) = self.dom_val.as_ref() else {
             self.frame_svg = Some(handler);
-            return;
+            return false;
         };
         let mut next = BTreeMap::new();
         let mut changed = false;
@@ -94,10 +109,34 @@ impl WebView {
             handler.hashes.iter().map(|(&id, known)| (known.markup, id)).collect();
         let loads = handler.data_image.is_some() || self.loads_late();
         let generated = &self.resolved_pseudo_styles;
-        for id in 0..dom.nodes.len() {
-            // This runs for every picture of the frame. Only few nodes have
-            // an image, and only those are worth a closer look.
-            let Some(tag) = dom.tag(id) else { continue };
+        // This runs for every picture of the frame. Only few nodes have an
+        // image, and only nodes that changed can become one of them.
+        let altered = handler.seen.update(dom);
+        let (pass, replaced) = self.style_reuse.last_pass();
+        let known = self.style_reuse.holds(&self.resolved_styles_cache);
+        let restyled = match replaced {
+            _ if !known || handler.pass == 0 => None,
+            _ if pass == handler.pass => Some(&[][..]),
+            replaced if pass == handler.pass + 1 => replaced,
+            _ => None,
+        };
+        handler.pass = if known { pass } else { 0 };
+        match (altered, restyled) {
+            (Some(altered), Some(restyled)) => {
+                handler.found.extend(altered);
+                handler.found.extend(restyled.iter().map(|(id, _)| *id));
+                for generated in [&generated.before, &generated.after] {
+                    handler.found.extend(generated.iter().enumerate().filter(|(_, style)| style.is_some()).map(|(id, _)| id));
+                }
+            }
+            _ => handler.found = (0..dom.nodes.len()).collect(),
+        }
+        let candidates: Vec<usize> = handler.found.iter().copied().collect();
+        for id in candidates {
+            let Some(tag) = dom.nodes.get(id).and_then(|_| dom.tag(id)) else {
+                handler.found.remove(&id);
+                continue;
+            };
             let styles = [
                 self.resolved_styles_cache.get(id),
                 generated.before.get(id).and_then(|s| s.as_deref()),
@@ -106,7 +145,11 @@ impl WebView {
             let has_image = loads
                 && (matches!(tag, Tag::Img | Tag::Unknown)
                     || styles.iter().flatten().any(|style| style.image_urls(None).next().is_some()));
-            if tag != Tag::Svg && !has_image || !is_connected(dom, id) {
+            if tag != Tag::Svg && !has_image {
+                handler.found.remove(&id);
+                continue;
+            }
+            if !is_connected(dom, id) {
                 continue;
             }
             if has_image {
@@ -177,9 +220,7 @@ impl WebView {
                 self.want_late_image(&source);
             }
         }
-        if changed {
-            self.relayout();
-        }
+        changed
     }
 }
 
@@ -219,6 +260,29 @@ mod tests {
         let mut pixels = alloc::vec![0;240*96];
         page.snapshot_viewport_pixels(&mut pixels, 240, 96, 0);
         assert!(pixels.iter().filter(|&&px| px == 0xffaabbcc).count() >= 2 * 40 * 16);
+    }
+
+    #[test]
+    fn images_of_changed_nodes_and_styles_are_found_later() {
+        let mut page = WebView::new_child_frame(240, 96);
+        page.set_html_no_js("<style>.a{background-image:url('data:image/png;base64,QQ==')}\
+            .b::after{content:'x';background-image:url('data:image/png;base64,Qg==')}</style><body><p>1</p><p>2</p></body>");
+        page.set_frame_image_renderers(|_, _, _| None, |_| None, Some(|_| Some((alloc::vec![1], 1, 1))));
+        page.refresh_frame_svgs();
+        for (code, source) in [
+            ("document.querySelector('p').className = 'a'", "data:image/png;base64,QQ=="),
+            ("document.querySelector('p').className = 'b'", "data:image/png;base64,Qg=="),
+            ("const i = document.createElement('img'); i.src = 'data:image/png;base64,Qw=='; document.body.append(i)", "data:image/png;base64,Qw=="),
+        ] {
+            assert!(!page.has_decoded_image(source));
+            page.execute_js(&[String::from(code)]);
+            page.relayout();
+            page.refresh_frame_svgs();
+            assert!(page.has_decoded_image(source), "{code}");
+            page.refresh_frame_svgs();
+        }
+        let found = &page.frame_svg.as_ref().unwrap().found;
+        assert!(found.len() == 2, "{found:?}");
     }
 
     #[test]
