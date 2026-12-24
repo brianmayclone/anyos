@@ -1565,6 +1565,7 @@
   "You can use them right away.": "Puoi usarli subito.",
   "The driver did not start": "Il driver non si è avviato",
   "Graphics acceleration did not start": "L’accelerazione grafica non si è avviata",
+  "Graphics acceleration is off": "L’accelerazione grafica è disattivata",
   "Your screen works without it.": "Lo schermo funziona anche senza.",
   "Not started": "Non avviato",
   "anyOS undid the change. Your system is unchanged.": "anyOS ha annullato la modifica.",

@@ -473,11 +473,10 @@ fn main() {
     // The notification service starts together with the desktop.
     let mut wait = 10;
     ui::set_timer(300, move || {
-        if wait > 0 {
-            wait -= 1;
-            if wait == 0 {
-                graphics::check();
-            }
+        wait -= 1;
+        if wait == 0 {
+            graphics::check();
+            wait = 60;
         }
         desktop().poll();
         ticks += 1;

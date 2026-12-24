@@ -335,6 +335,9 @@ fn firmware_releases_power_but_retains_dma_on_timeout() {
         io.0 .0.lock().unwrap().stalled = true;
         assert!(!gpu.accel_fill_rect(1, 2, 3, 4, 0));
         assert!(!gpu.has_accel());
+        // The desktop tells its user about this card only.
+        assert!(crate::firmware::lost((DEV.bus, DEV.device, DEV.function)));
+        assert!(!crate::firmware::lost((DEV.bus, DEV.device, DEV.function + 1)));
         assert!(gpu.live_scanout());
         assert_eq!(io.0.read(0x130040), 0);
         assert!(io.0 .0.lock().unwrap().held);

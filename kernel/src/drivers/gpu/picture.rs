@@ -60,6 +60,13 @@ impl<H: Send> Picture<H> {
         (from as *mut u8, (self.kernel + super::damage::scanout_offset(self.pitch, x, y)) as *mut u8)
     }
 
+    /// The desktop tells its user.
+    fn note(&self) {
+        if let Some(card) = *SHOWING.lock() {
+            super::firmware::note_lost(card);
+        }
+    }
+
     fn copy_here(&self, frame: &Frame, x: u32, y: u32, width: u32, height: u32) {
         for y in y..y + height {
             let (from, to) = self.row(frame, x, y);
@@ -146,6 +153,7 @@ impl<H: Send> GpuDriver for Picture<H> {
         let pitch = self.mode[0].0 * 4;
         self.broken = !self.copier.as_mut().is_some_and(|c| c.source(Some(pages), offset, pitch)) || !self.test(&frame);
         if self.broken {
+            self.note();
             // Should the card still read there, that reaches only the screen.
             if let Some(c) = self.copier.as_mut() {
                 c.source(None, 0, 0);
@@ -184,6 +192,7 @@ impl<H: Send> GpuDriver for Picture<H> {
         } else {
             crate::serial_println!("[WARN] {}: the card stopped copying, the processor goes on", self.name);
             self.broken = true;
+            self.note();
             // Nobody knows how far it came.
             self.copy_here(&frame, 0, 0, right, bottom);
         }

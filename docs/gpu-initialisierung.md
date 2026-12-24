@@ -359,9 +359,15 @@ das eingebaute Display nicht, gibt i915 auf, bevor es etwas abschaltet, und das 
 Läuft der gewählte Treiber schon bei der ersten Anmeldung eines Administrators nicht, sagt ein
 Fenster vor dem Desktop, dass die Grafikbeschleunigung nicht gestartet ist und der Bildschirm ohne
 sie funktioniert. Startet er erst später nicht mehr, sagt es eine Benachrichtigung oben rechts, je
-Benutzer und Karte nur einmal. Nach einem Treiber gesucht wird in beiden Fällen nicht. Der Grund steht nur im Protokoll. Das gilt für i915, amdgpu und den
-NVIDIA-Treiber, geprüft mit Karten, deren Register sich nur als Einsen lesen
-([`graphics_stopped.py`](../tests/drivers/graphics_stopped.py)).
+Benutzer und Karte nur einmal. Nach einem Treiber gesucht wird in beiden Fällen nicht. Das gilt für
+i915, amdgpu und den NVIDIA-Treiber.
+
+Fällt die Karte während der Sitzung aus oder kopiert sie falsch, sagt eine zweite Benachrichtigung
+innerhalb von etwa 20 Sekunden, dass die Beschleunigung aus ist, ebenfalls nur einmal je Benutzer und
+Karte. Das gilt auch für den eingebauten 2D-Treiber von Intel. Der Desktopdienst fragt dafür die
+Geräteliste ab. Der Grund steht in allen Fällen nur im Protokoll. Der Start ist geprüft mit Karten, deren Register sich nur als Einsen lesen
+([`graphics_stopped.py`](../tests/drivers/graphics_stopped.py)), der Ausfall in der Sitzung mit
+nachgebildeten Karten ([`desktop_copy.py`](../tests/drivers/desktop_copy.py)).
 
 #### Kopieren für den Desktop
 

@@ -1172,8 +1172,18 @@ pub struct PciDeviceInfo {
     pub interrupt_pin: Option<u8>,
     pub interrupt_line: Option<u8>,
     pub binding: u8,
+    /// The desktop used this graphics card until it failed. The processor
+    /// draws until the next start.
+    pub acceleration_lost: bool,
     pub driver: alloc::string::String,
     pub path: alloc::string::String,
+}
+
+impl PciDeviceInfo {
+    /// The graphics driver that this start asked for gave up.
+    pub fn graphics_stopped(&self) -> bool {
+        self.binding == 3 && self.driver == "Driver module"
+    }
 }
 
 /// Activate an installed managed PCI driver. Requires UID 0 and CAP_DEVICE.
@@ -1324,7 +1334,7 @@ pub fn driver_targets() -> alloc::vec::Vec<DriverTarget> {
             subsystem: p.subsystem,
             revision: p.revision.into(),
             missing: matches!(p.binding, 2 | 3),
-            graphics_stopped: p.binding == 3 && p.driver == "Driver module",
+            graphics_stopped: p.graphics_stopped(),
         })
         .collect();
     let usb = usb_interfaces_with_details().unwrap_or_default();
@@ -1372,13 +1382,14 @@ pub fn pci_devices() -> Option<alloc::vec::Vec<PciDeviceInfo>> {
             vendor: u16::from_le_bytes([row[4], row[5]]),
             product: u16::from_le_bytes([row[6], row[7]]),
             class: [row[8], row[9], row[10]], revision: row[11],
-            subsystem: (cmd == 17 && row[83] == 1).then(|| [
+            subsystem: (cmd == 17 && row[83] & 1 != 0).then(|| [
                 u16::from_le_bytes([row[84], row[85]]),
                 u16::from_le_bytes([row[86], row[87]]),
             ]),
             header_type: (cmd == 17).then(|| row[80]),
             interrupt_pin: (cmd == 17 && (1..=4).contains(&row[81])).then(|| row[81]),
             interrupt_line: (cmd == 17 && (1..=4).contains(&row[81]) && row[82] != 0xff).then(|| row[82]),
+            acceleration_lost: cmd == 17 && row[83] & 2 != 0,
             driver: field(&row[12..48]), path: field(&row[48..80]),
         });
     }

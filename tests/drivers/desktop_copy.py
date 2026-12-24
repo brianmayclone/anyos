@@ -182,6 +182,8 @@ def main():
                 good &= look("unlocked")
             if args.fault:
                 time.sleep(25)  # after 10 s the driver itself deals with a card that hangs
+            guest.enter("cat /tmp/.notification_history.json")
+            time.sleep(2)
             guest.enter("echo still here")
             time.sleep(1)
             linux_gui.check(guest.process.poll() is None, "the guest stopped")
@@ -195,6 +197,10 @@ def main():
     text = (args.output / "verify.log").read_text(errors="replace")
     for line in re.findall(r".*(?:copying by the card|gives wrong pixels|the processor copies|stopped copying|desktop: ).*", text):
         print(line[:160])
+    if not args.load:  # a card that failed is told once
+        told_user = text.count('"title": "Graphics acceleration is off"')
+        print("notifications:", told_user)
+        good &= told_user == bool(args.fault)
     # What the kernel has to say about the card
     works, wrong, stops = ("copying by the card works" in text, "gives wrong pixels" in text,
                            "stopped copying" in text)

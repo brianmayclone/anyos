@@ -493,6 +493,9 @@ pub fn pci_inventory(devices: &[PciDevice], extended: bool) -> Vec<u8> {
                 row[84..86].copy_from_slice(&vendor.to_le_bytes());
                 row[86..88].copy_from_slice(&device.to_le_bytes());
             }
+            if crate::drivers::gpu::firmware::lost((dev.bus, dev.device, dev.function)) {
+                row[83] |= 2;
+            }
         }
     }
     let hal = HAL.lock();

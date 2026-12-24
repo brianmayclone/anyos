@@ -9,6 +9,7 @@ use crate::drivers::pci::PciDevice;
 use crate::memory::FRAME_SIZE;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, Ordering};
 use libgpu_abi::{
     ComputeInfo, Gemv, WEIGHT_BUFFER_BIND, WEIGHT_BUFFER_FORMAT, WEIGHT_BUFFER_TARGET,
 };
@@ -27,6 +28,18 @@ pub trait Pointer: Send {
     fn define(&mut self, width: u32, height: u32, hot: (u32, u32), pixels: &[u32]);
     fn place(&mut self, x: i32, y: i32);
     fn show(&mut self, visible: bool);
+}
+
+/// The card whose acceleration ended while the desktop used it, or 0: bus,
+/// device and function from the lowest byte up, and 1 in the highest. It does
+/// not come back before the next start.
+static LOST: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn note_lost((bus, device, function): (u8, u8, u8)) {
+    LOST.store(u32::from_le_bytes([bus, device, function, 1]), Ordering::Relaxed);
+}
+pub(crate) fn lost((bus, device, function): (u8, u8, u8)) -> bool {
+    LOST.load(Ordering::Relaxed) == u32::from_le_bytes([bus, device, function, 1])
 }
 
 struct FirmwareGpu {
@@ -53,6 +66,8 @@ impl FirmwareGpu {
         // On permanent loss release the queue and its power lease now.
         if !ok && !blitter.ready() {
             self.blitter = None;
+            let [bus, device, function, _] = self.queue.info().location.to_le_bytes();
+            note_lost((bus, device, function));
         }
         ok
     }
