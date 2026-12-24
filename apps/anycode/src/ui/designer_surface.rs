@@ -1,40 +1,60 @@
+//! Where a form is drawn and worked on: the toolbox, the form itself made of
+//! real controls, and a transparent sheet above it that takes the mouse and
+//! shows selection, handles and guides.
+
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use libanyui_client as ui;
-use ui::Widget;
+use anyos_std::i18n::t;
+use ui::{IconType, Widget};
 
-use crate::logic::designer::{DesignerControl, DesignerDocument};
-use crate::ui::designer_toolbox;
+use crate::logic::designer::{self, is_paged_kind, paged_content_height, paged_content_offset_y, DesignerDocument};
+use crate::logic::designer_arrange::{Align, Edges, Guide, Rect, BOTTOM, LEFT, RIGHT, TOP};
+use crate::logic::form_editor::{self as editor, Event};
+use crate::ui::designer_toolbox::Toolbox;
+use crate::ui::form_preview::{scale, scaled, FormPreview};
 
-const SURFACE_H: u32 = 640;
-const DESIGNER_CONTENT_W: u32 = 1280;
-const DESIGNER_CONTENT_H: u32 = 920;
-const FORM_X: i32 = 42;
-const FORM_Y: i32 = 38;
-const FORM_CONTENT_Y: i32 = FORM_Y + 34;
-const HANDLE_SIZE: i32 = 8;
+/// The form's inside on the sheet, before zooming.
+const FORM_X: i32 = 40;
+const FORM_Y: i32 = 68;
+const TITLE_H: i32 = 30;
+const BORDER: i32 = 40;
+const BAR_H: u32 = 38;
+const HANDLE: i32 = 7;
+/// How far beside a handle it can still be caught.
+const REACH: i32 = 6;
 
-pub const DESIGNER_DRAG_NONE: u32 = 0;
-pub const DESIGNER_DRAG_MOVE: u32 = 1;
-pub const DESIGNER_DRAG_RESIZE_NW: u32 = 2;
-pub const DESIGNER_DRAG_RESIZE_NE: u32 = 3;
-pub const DESIGNER_DRAG_RESIZE_SW: u32 = 4;
-pub const DESIGNER_DRAG_RESIZE_SE: u32 = 5;
+/// What the mouse got hold of.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Hit {
+    Nothing,
+    Form,
+    FormEdge(Edges),
+    Control(String),
+    ControlEdge(String, Edges),
+}
 
 pub struct DesignerSurface {
     pub panel: ui::View,
-    _toolbox: ui::TreeView,
-    _scroll: ui::ScrollView,
+    toolbox: Toolbox,
+    scroll: ui::ScrollView,
     content: ui::View,
-    canvas: ui::Canvas,
-    _context_menu: ui::ContextMenu,
-    zoom: Rc<RefCell<u32>>,
+    sheet: ui::Canvas,
+    frame: ui::View,
+    title: ui::Label,
+    zoom: Rc<Cell<u32>>,
     zoom_label: ui::Label,
-    preview_controls: RefCell<Vec<ui::Control>>,
+    line_up: Vec<(Align, ui::PlainButton)>,
+    preview: RefCell<FormPreview>,
+    /// Places a container gave its content, as anyUI laid it out.
+    measured: RefCell<Vec<(String, Rect)>>,
     file_path: String,
     doc: DesignerDocument,
+    selected: Vec<String>,
+    guides: Vec<Guide>,
+    band: Option<Rect>,
 }
 
 impl DesignerSurface {
@@ -42,321 +62,159 @@ impl DesignerSurface {
         let tc = ui::theme::colors();
         let panel = ui::View::new();
         panel.set_dock(ui::DOCK_FILL);
-        panel.set_color(tc.editor_bg);
+        panel.set_color(tc.window_bg);
 
-        let toolbox_panel = ui::View::new();
-        toolbox_panel.set_dock(ui::DOCK_LEFT);
-        toolbox_panel.set_size(210, SURFACE_H);
-        toolbox_panel.set_color(tc.sidebar_bg);
-        panel.add(&toolbox_panel);
+        let toolbox = Toolbox::new(file_path);
+        panel.add(&toolbox.panel);
 
-        let toolbox_header = ui::View::new();
-        toolbox_header.set_dock(ui::DOCK_TOP);
-        toolbox_header.set_size(210, 34);
-        toolbox_header.set_color(tc.sidebar_bg);
-        toolbox_panel.add(&toolbox_header);
+        let work = ui::View::new();
+        work.set_dock(ui::DOCK_FILL);
+        work.set_color(tc.window_bg);
+        panel.add(&work);
 
-        let toolbox_title = ui::Label::new(anyos_std::i18n::t("Toolbox"));
-        toolbox_title.set_position(12, 8);
-        toolbox_title.set_size(150, 20);
-        toolbox_title.set_font_size(13);
-        toolbox_title.set_text_color(tc.text);
-        toolbox_header.add(&toolbox_title);
-
-        let btn_toggle_toolbox = ui::PlainButton::new("");
-        btn_toggle_toolbox.set_position(178, 5);
-        btn_toggle_toolbox.set_size(26, 24);
-        btn_toggle_toolbox.set_system_icon("chevron-left", ui::IconType::Outline, tc.text, 16);
-        btn_toggle_toolbox.set_tooltip(anyos_std::i18n::t("Collapse Toolbox"));
-        toolbox_header.add(&btn_toggle_toolbox);
-
-        let toolbox = ui::TreeView::new(210, SURFACE_H - 34);
-        toolbox.set_dock(ui::DOCK_FILL);
-        toolbox.set_indent_width(14);
-        toolbox.set_row_height(22);
-        toolbox.set_draggable(true);
-        toolbox_panel.add(&toolbox);
-        let toolbox_root = toolbox.add_root(anyos_std::i18n::t("Controls"));
-        toolbox.set_node_text_color(toolbox_root, tc.text);
-        toolbox.set_node_style(toolbox_root, ui::STYLE_BOLD);
-        toolbox.set_expanded(toolbox_root, true);
-        let toolbox_nodes = designer_toolbox::populate_toolbox_tree(&toolbox, toolbox_root);
-
-        // The first control of the list only selects.
-        let pointer = toolbox_root + 2;
-        toolbox.set_selected(pointer);
-        let add_nodes = toolbox_nodes.clone();
-        let add_path = String::from(file_path);
-        let add_selected = move || {
-            if let Some(name) = designer_toolbox::control_name_for_node(&add_nodes, toolbox.selected()) {
-                let payload = alloc::format!("anycode-control:{}", name);
-                toolbox.set_selected(pointer);
-                crate::queue_designer_drop(&add_path, i32::MIN, i32::MIN, &payload);
-            }
+        let bar = ui::View::new();
+        bar.set_dock(ui::DOCK_TOP);
+        bar.set_size(800, BAR_H);
+        bar.set_color(tc.window_bg);
+        work.add(&bar);
+        let button = |icon: &str, hint: &str, left: i32| {
+            let button = ui::PlainButton::new("");
+            button.set_dock(ui::DOCK_LEFT);
+            button.set_size(30, 30);
+            button.set_margin(left, 4, 0, 4);
+            button.set_system_icon(icon, IconType::Outline, tc.text, 18);
+            button.set_tooltip(t(hint));
+            button
         };
-        let add_on_enter = add_selected.clone();
-        toolbox.on_enter(move |_| add_on_enter());
-        toolbox.on_double_click(move |_| add_selected());
-
-        let click_nodes = toolbox_nodes.clone();
-        let drag_nodes = toolbox_nodes.clone();
-        toolbox.on_drag_start(move |_| {
-            let selected = toolbox.selected();
-            let hovered = toolbox.hovered();
-            let node = if hovered != u32::MAX {
-                hovered
-            } else {
-                selected
-            };
-            if let Some(control_name) = designer_toolbox::control_name_for_node(&drag_nodes, node) {
-                let payload = alloc::format!("anycode-control:{}", control_name);
-                ui::drag_set_text(&payload);
-                ui::drag_set_payload(ui::DND_FORMAT_TEXT, payload.as_bytes(), ui::DND_EFFECT_COPY);
-            } else {
-                ui::drag_set_text("");
-            }
-        });
-
-        let toolbox_expanded = RefCell::new(true);
-        let toggle_panel = toolbox_panel;
-        let toggle_header = toolbox_header;
-        let toggle_title = toolbox_title;
-        let toggle_tree = toolbox;
-        let toggle_btn = btn_toggle_toolbox;
-        btn_toggle_toolbox.on_click(move |_| {
-            let expanded = !*toolbox_expanded.borrow();
-            *toolbox_expanded.borrow_mut() = expanded;
-            if expanded {
-                toggle_panel.set_size(210, SURFACE_H);
-                toggle_header.set_size(210, 34);
-                toggle_title.set_visible(true);
-                toggle_tree.set_visible(true);
-                toggle_btn.set_position(178, 5);
-                toggle_btn.set_system_icon("chevron-left", ui::IconType::Outline, tc.text, 16);
-                toggle_btn.set_tooltip(anyos_std::i18n::t("Collapse Toolbox"));
-            } else {
-                toggle_panel.set_size(34, SURFACE_H);
-                toggle_header.set_size(34, 34);
-                toggle_title.set_visible(false);
-                toggle_tree.set_visible(false);
-                toggle_btn.set_position(4, 5);
-                toggle_btn.set_system_icon("chevron-right", ui::IconType::Outline, tc.text, 16);
-                toggle_btn.set_tooltip(anyos_std::i18n::t("Expand Toolbox"));
-            }
-        });
-
-        let work_area = ui::View::new();
-        work_area.set_dock(ui::DOCK_FILL);
-        work_area.set_color(tc.editor_bg);
-        panel.add(&work_area);
-
-        let zoom_bar = ui::View::new();
-        zoom_bar.set_dock(ui::DOCK_TOP);
-        zoom_bar.set_size(DESIGNER_CONTENT_W, 32);
-        zoom_bar.set_color(tc.toolbar_bg);
-        work_area.add(&zoom_bar);
-
-        let btn_zoom_out = ui::PlainButton::new("");
-        btn_zoom_out.set_system_icon("minus", ui::IconType::Outline, tc.text, 16);
-        btn_zoom_out.set_position(10, 4);
-        btn_zoom_out.set_size(28, 24);
-        btn_zoom_out.set_tooltip(anyos_std::i18n::t("Zoom out"));
-        zoom_bar.add(&btn_zoom_out);
-
+        let tools = [
+            (Align::Left, "layout-align-left", "Align left edges"),
+            (Align::Center, "layout-align-center", "Align centres"),
+            (Align::Right, "layout-align-right", "Align right edges"),
+            (Align::Top, "layout-align-top", "Align top edges"),
+            (Align::Middle, "layout-align-middle", "Align middles"),
+            (Align::Bottom, "layout-align-bottom", "Align bottom edges"),
+            (Align::SameWidth, "arrow-autofit-width", "Same width"),
+            (Align::SameHeight, "arrow-autofit-height", "Same height"),
+            (Align::SpreadAcross, "layout-distribute-vertical", "Equal gaps side by side"),
+            (Align::SpreadDown, "layout-distribute-horizontal", "Equal gaps one below the other"),
+        ];
+        // Where it is narrow, the right part covers the end of the left one.
+        let arrange = ui::View::new();
+        arrange.set_dock(ui::DOCK_LEFT);
+        arrange.set_size(340, BAR_H);
+        arrange.set_color(tc.window_bg);
+        bar.add(&arrange);
+        let view_tools = ui::View::new();
+        view_tools.set_dock(ui::DOCK_RIGHT);
+        view_tools.set_size(158, BAR_H);
+        view_tools.set_color(tc.window_bg);
+        bar.add(&view_tools);
+        let mut line_up = Vec::new();
+        for (how, icon, hint) in tools {
+            // A little room before each group.
+            let first = matches!(how, Align::Left | Align::Top | Align::SameWidth | Align::SpreadAcross);
+            let tool = button(icon, hint, if first { 8 } else { 0 });
+            tool.on_click(move |_| editor::align_selected(how));
+            arrange.add(&tool);
+            line_up.push((how, tool));
+        }
+        let zoom = Rc::new(Cell::new(100));
         let zoom_label = ui::Label::new("100%");
-        zoom_label.set_position(44, 7);
-        zoom_label.set_size(52, 18);
+        let zoomer = |icon: &str, hint: &str, delta: i32| {
+            let tool = button(icon, hint, 0);
+            tool.set_dock(ui::DOCK_RIGHT);
+            let path = String::from(file_path);
+            tool.on_click(move |_| editor::queue(&path, Event::Zoom(delta)));
+            tool
+        };
+        let try_out = button("player-play", "Try the form", 0);
+        try_out.set_dock(ui::DOCK_RIGHT);
+        try_out.set_margin(8, 4, 8, 4);
+        let path = String::from(file_path);
+        try_out.on_click(move |_| {
+            if let Some(doc) = designer::load_designer(&path) {
+                crate::ui::form_preview::try_out(&doc);
+            }
+        });
+        view_tools.add(&try_out);
+        view_tools.add(&zoomer("plus", "Zoom in", 10));
+        zoom_label.set_dock(ui::DOCK_RIGHT);
+        zoom_label.set_size(44, 30);
+        zoom_label.set_margin(0, 4, 0, 0);
+        zoom_label.set_text_align(ui::TEXT_ALIGN_CENTER);
         zoom_label.set_font_size(12);
         zoom_label.set_text_color(tc.text_secondary);
-        zoom_bar.add(&zoom_label);
-
-        let btn_zoom_in = ui::PlainButton::new("");
-        btn_zoom_in.set_system_icon("plus", ui::IconType::Outline, tc.text, 16);
-        btn_zoom_in.set_position(102, 4);
-        btn_zoom_in.set_size(28, 24);
-        btn_zoom_in.set_tooltip(anyos_std::i18n::t("Zoom in"));
-        zoom_bar.add(&btn_zoom_in);
-
-        let btn_zoom_reset = ui::PlainButton::new("");
-        btn_zoom_reset.set_system_icon("zoom-reset", ui::IconType::Outline, tc.text, 16);
-        btn_zoom_reset.set_position(136, 4);
-        btn_zoom_reset.set_size(28, 24);
-        btn_zoom_reset.set_tooltip(anyos_std::i18n::t("Reset zoom"));
-        zoom_bar.add(&btn_zoom_reset);
+        zoom_label.set_tooltip(t("Reset zoom"));
+        let path = String::from(file_path);
+        zoom_label.on_click(move |_| editor::queue(&path, Event::Zoom(0)));
+        view_tools.add(&zoom_label);
+        view_tools.add(&zoomer("minus", "Zoom out", -10));
 
         let scroll = ui::ScrollView::new();
         scroll.set_dock(ui::DOCK_FILL);
-        scroll.set_color(tc.editor_bg);
-        work_area.add(&scroll);
-
+        scroll.set_color(tc.sidebar_bg);
+        work.add(&scroll);
         let content = ui::View::new();
-        content.set_position(0, 0);
-        content.set_size(DESIGNER_CONTENT_W, DESIGNER_CONTENT_H);
-        content.set_color(tc.editor_bg);
-        content.set_drop_target(true);
+        content.set_color(tc.sidebar_bg);
         scroll.add(&content);
 
-        let canvas = ui::Canvas::new(DESIGNER_CONTENT_W, DESIGNER_CONTENT_H);
-        canvas.set_position(0, 0);
-        canvas.set_size(DESIGNER_CONTENT_W, DESIGNER_CONTENT_H);
-        canvas.set_interactive(true);
-        canvas.set_drop_target(true);
-        let context_menu = ui::ContextMenu::new(anyos_std::i18n::t("Copy|Paste|-|Delete"));
-        canvas.set_context_menu(&context_menu);
-        content.add(&canvas);
-        content.add(&context_menu);
+        // The window the form will be shown in.
+        let frame = ui::View::new();
+        frame.set_color(tc.toolbar_bg);
+        frame.set_style(ui::STYLE_BORDER, tc.input_border);
+        frame.set_style(ui::STYLE_RADIUS, 10);
+        content.add(&frame);
+        let title = ui::Label::new(&doc.title);
+        title.set_text_align(ui::TEXT_ALIGN_CENTER);
+        title.set_text_color(tc.text_secondary);
+        frame.add(&title);
+        let root = ui::View::new();
+        // The controls look alive but take neither keys nor the Tab focus.
+        root.set_enabled(false);
+        frame.add(&root);
 
-        context_menu.on_item_click(|e| match e.index {
-            0 => {
-                crate::logic::commands::designer_copy_selected_control();
-            }
+        let sheet = ui::Canvas::new(100, 100);
+        sheet.set_interactive(true);
+        sheet.set_drop_target(true);
+        content.add(&sheet);
+        let menu = ui::ContextMenu::new(t("Cut|Copy|Paste|Duplicate|-|Bring to Front|Send to Back|-|Select All|-|Delete"));
+        sheet.set_context_menu(&menu);
+        content.add(&menu);
+        menu.on_item_click(|e| match e.index {
+            0 => editor::cut(),
             1 => {
-                crate::logic::commands::designer_paste_control();
+                editor::copy();
             }
-            3 => {
-                crate::logic::commands::delete_selected_designer_control();
-            }
+            2 => editor::paste(),
+            3 => editor::duplicate(),
+            5 => editor::reorder_selected(true),
+            6 => editor::reorder_selected(false),
+            8 => editor::select_all(),
+            10 => editor::delete_selected(),
             _ => {}
         });
+        wire_mouse(file_path, sheet, scroll, &zoom, &toolbox);
 
-        let zoom = Rc::new(RefCell::new(100u32));
-        let zoom_out_path = String::from(file_path);
-        btn_zoom_out.on_click(move |_| {
-            crate::queue_designer_zoom(&zoom_out_path, -10);
-        });
-        let zoom_in_path = String::from(file_path);
-        btn_zoom_in.on_click(move |_| {
-            crate::queue_designer_zoom(&zoom_in_path, 10);
-        });
-        let zoom_reset_path = String::from(file_path);
-        btn_zoom_reset.on_click(move |_| {
-            crate::queue_designer_zoom(&zoom_reset_path, 0);
-        });
-
-        let pan_state = Rc::new(RefCell::new(None::<(i32, i32, i32, i32)>));
-        let event_zoom = zoom.clone();
-        let down_pan_state = pan_state.clone();
-        let down_scroll = scroll;
-        let click_path = String::from(file_path);
-        canvas.on_mouse_down(move |x, y, button| {
-            if button & 0x04 != 0 {
-                let (sx, sy) = down_scroll.scroll_offsets();
-                *down_pan_state.borrow_mut() = Some((x, y, sx, sy));
-                return;
-            }
-            if button & 0x01 != 0 {
-                let x = unscale_i32(x, zoom_value(&event_zoom));
-                let y = unscale_i32(y, zoom_value(&event_zoom));
-                match designer_toolbox::control_name_for_node(&click_nodes, toolbox.selected()) {
-                    // The chosen control goes where the user clicks.
-                    Some(name) => {
-                        let payload = alloc::format!("anycode-control:{}", name);
-                        toolbox.set_selected(pointer);
-                        crate::queue_designer_drop(&click_path, x, y, &payload);
-                    }
-                    None => crate::queue_designer_click(&click_path, x, y),
-                }
-            }
-        });
-
-        let move_path = String::from(file_path);
-        let event_zoom = zoom.clone();
-        let move_pan_state = pan_state.clone();
-        let move_scroll = scroll;
-        let move_canvas = canvas;
-        canvas.on_mouse_move(move |x, y| {
-            let (_, _, button) = move_canvas.get_mouse();
-            if let Some((start_x, start_y, scroll_x, scroll_y)) = *move_pan_state.borrow() {
-                if button & 0x04 != 0 {
-                    move_scroll
-                        .set_scroll_offsets(scroll_x - (x - start_x), scroll_y - (y - start_y));
-                    return;
-                }
-                *move_pan_state.borrow_mut() = None;
-            }
-            crate::queue_designer_mouse_move(
-                &move_path,
-                unscale_i32(x, zoom_value(&event_zoom)),
-                unscale_i32(y, zoom_value(&event_zoom)),
-            );
-        });
-
-        let up_path = String::from(file_path);
-        let event_zoom = zoom.clone();
-        let up_pan_state = pan_state.clone();
-        canvas.on_mouse_up(move |x, y, button| {
-            if button & 0x04 != 0 || up_pan_state.borrow().is_some() {
-                *up_pan_state.borrow_mut() = None;
-                return;
-            }
-            crate::queue_designer_mouse_up(
-                &up_path,
-                unscale_i32(x, zoom_value(&event_zoom)),
-                unscale_i32(y, zoom_value(&event_zoom)),
-            );
-        });
-
-        let dbl_path = String::from(file_path);
-        let dbl_canvas = canvas;
-        let event_zoom = zoom.clone();
-        canvas.on_double_click(move |_| {
-            let (x, y, _) = dbl_canvas.get_mouse();
-            crate::queue_designer_double_click(
-                &dbl_path,
-                unscale_i32(x, zoom_value(&event_zoom)),
-                unscale_i32(y, zoom_value(&event_zoom)),
-            );
-        });
-
-        let drop_path = String::from(file_path);
-        let drop_content = content;
-        let drop_zoom = zoom.clone();
-        content.on_drag_enter(move |_| {
-            ui::drag_accept(ui::DND_EFFECT_COPY);
-        });
-
-        let content_drop_path = String::from(drop_path);
-        content.on_drop(move |_| {
-            queue_drop_from_drag(
-                &content_drop_path,
-                drop_content,
-                None,
-                zoom_value(&drop_zoom),
-            );
-        });
-
-        let drop_path = String::from(file_path);
-        let drop_content = content;
-        let drop_canvas = canvas;
-        let drop_zoom = zoom.clone();
-        canvas.on_drag_enter(move |_| {
-            ui::drag_accept(ui::DND_EFFECT_COPY);
-        });
-
-        let drop_path = String::from(drop_path);
-        canvas.on_drop(move |_| {
-            queue_drop_from_drag(
-                &drop_path,
-                drop_content,
-                Some(drop_canvas),
-                zoom_value(&drop_zoom),
-            );
-        });
-
-        let this = Self {
+        let mut this = Self {
             panel,
-            _toolbox: toolbox,
-            _scroll: scroll,
+            toolbox,
+            scroll,
             content,
-            canvas,
-            _context_menu: context_menu,
+            sheet,
+            frame,
+            title,
             zoom,
             zoom_label,
-            preview_controls: RefCell::new(Vec::new()),
+            line_up,
+            preview: RefCell::new(FormPreview::new(root, false)),
+            measured: RefCell::new(Vec::new()),
             file_path: String::from(file_path),
             doc,
+            selected: Vec::new(),
+            guides: Vec::new(),
+            band: None,
         };
-        this.render(None);
+        this.render();
         this
     }
 
@@ -368,565 +226,420 @@ impl DesignerSurface {
         self.panel.remove();
     }
 
-    pub fn render(&self, selected_control: Option<&str>) {
-        let tc = ui::theme::colors();
-        let zoom = self.zoom_percent();
-        let canvas_w = scale_u32(DESIGNER_CONTENT_W, zoom).max(1);
-        let canvas_h = scale_u32(DESIGNER_CONTENT_H, zoom).max(1);
-        self.content.set_size(canvas_w, canvas_h);
-        self.canvas.set_size(canvas_w, canvas_h);
-        self.zoom_label.set_text(&alloc::format!("{}%", zoom));
-        self.canvas.clear(tc.editor_bg);
-        draw_grid(&self.canvas, canvas_w, canvas_h, tc.separator);
-
-        let shadow = 0x22000000;
-        self.canvas.fill_rect(
-            scale_i32(FORM_X + 4, zoom),
-            scale_i32(FORM_Y + 4, zoom),
-            scale_u32(self.doc.width, zoom),
-            scale_u32(self.doc.height, zoom),
-            shadow,
-        );
-        self.canvas.fill_rect(
-            scale_i32(FORM_X, zoom),
-            scale_i32(FORM_Y, zoom),
-            scale_u32(self.doc.width, zoom),
-            scale_u32(self.doc.height, zoom),
-            tc.sidebar_bg,
-        );
-        self.canvas.draw_rect(
-            scale_i32(FORM_X, zoom),
-            scale_i32(FORM_Y, zoom),
-            scale_u32(self.doc.width, zoom),
-            scale_u32(self.doc.height, zoom),
-            tc.separator,
-            1,
-        );
-        self.canvas.draw_text(
-            scale_i32(FORM_X + 12, zoom),
-            scale_i32(FORM_Y + 8, zoom),
-            tc.text,
-            1,
-            scale_font(14, zoom),
-            &self.doc.title,
-        );
-        self.canvas.draw_line(
-            scale_i32(FORM_X, zoom),
-            scale_i32(FORM_Y + 32, zoom),
-            scale_i32(FORM_X + self.doc.width as i32, zoom),
-            scale_i32(FORM_Y + 32, zoom),
-            tc.separator,
-        );
-
-        for control in &self.doc.controls {
-            draw_control_outline(&self.canvas, &self.doc, control, selected_control, tc, zoom);
-        }
-        self.render_preview_controls();
-
-        self.canvas.draw_text(
-            16,
-            (canvas_h as i32) - 26,
-            tc.text_secondary,
-            0,
-            11,
-            "Designer Preview - drag controls from Toolbox, move/resize selected components, double-click to open event handler",
-        );
-    }
-
     pub fn file_path(&self) -> &str {
         &self.file_path
     }
 
-    pub fn set_document(&mut self, doc: DesignerDocument, selected_control: Option<&str>) {
+    pub fn document(&self) -> &DesignerDocument {
+        &self.doc
+    }
+
+    /// The sheet has the keys: arrows and Delete belong to the form.
+    pub fn has_focus(&self) -> bool {
+        self.sheet.has_focus()
+    }
+
+    pub fn focus(&self) {
+        self.sheet.focus();
+    }
+
+    pub fn show(&mut self, doc: DesignerDocument, selected: &[String]) {
         self.doc = doc;
-        self.render(selected_control);
+        self.selected = selected.to_vec();
+        self.guides.clear();
+        self.band = None;
+        self.render();
     }
 
-    pub fn zoom_by(&self, delta: i32, selected_control: Option<&str>) {
-        let next = if delta == 0 {
-            100
-        } else {
-            (self.zoom_percent() as i32 + delta).clamp(50, 200) as u32
-        };
-        *self.zoom.borrow_mut() = next;
-        self.render(selected_control);
-    }
-
-    fn zoom_percent(&self) -> u32 {
-        zoom_value(&self.zoom)
-    }
-
-    fn render_preview_controls(&self) {
-        let old_controls = self.preview_controls.replace(Vec::new());
-        for control in old_controls {
-            control.remove();
+    /// While dragging: the document so far with its guides, or a selection band.
+    pub fn show_drag(&mut self, doc: Option<DesignerDocument>, guides: Vec<Guide>, band: Option<Rect>) {
+        self.guides = guides;
+        self.band = band;
+        match doc {
+            Some(doc) => {
+                self.doc = doc;
+                self.render();
+            }
+            None => self.draw_sheet(),
         }
+    }
 
-        for control in &self.doc.controls {
-            let Some(preview) = create_anyui_preview_control(control) else {
-                continue;
+    pub fn zoom_by(&mut self, delta: i32) {
+        let next = if delta == 0 { 100 } else { (self.zoom.get() as i32 + delta).clamp(50, 200) };
+        self.zoom.set(next as u32);
+        self.zoom_label.set_text(&alloc::format!("{}%", next));
+        self.render();
+    }
+
+    fn render(&mut self) {
+        let zoom = self.zoom.get();
+        let (w, h) = (self.doc.width, self.doc.height);
+        let size = (scaled(w + (FORM_X + BORDER) as u32, zoom), scaled(h + (FORM_Y + BORDER) as u32, zoom));
+        self.content.set_size(size.0, size.1);
+        self.sheet.set_size(size.0, size.1);
+        let title_h = scale(TITLE_H, zoom);
+        self.frame.set_position(scale(FORM_X, zoom) - 1, scale(FORM_Y, zoom) - title_h);
+        self.frame.set_size(scaled(w, zoom) + 2, scaled(h, zoom) + title_h as u32 + 1);
+        self.title.set_text(&self.doc.title);
+        self.title.set_font_size(scaled(13, zoom));
+        self.title.set_position(8, scale(7, zoom));
+        self.title.set_size(scaled(w, zoom).saturating_sub(16), scaled(18, zoom));
+        let mut preview = self.preview.borrow_mut();
+        preview.root.set_position(1, title_h);
+        preview.show(&self.doc, zoom);
+        drop(preview);
+        let free = self.selected.iter().filter(|name| self.doc.is_free(name)).count();
+        for (how, button) in &self.line_up {
+            let needed = if matches!(how, Align::SpreadAcross | Align::SpreadDown) { 3 } else { 2 };
+            button.set_enabled(free >= needed);
+        }
+        self.draw_sheet();
+        if self.doc.controls.iter().any(|c| self.doc.placed_by_container(&c.name)) {
+            editor::measure_soon(&self.file_path);
+        }
+    }
+
+    /// anyUI has placed what panels arrange themselves. Read it back.
+    pub fn measure(&mut self) {
+        let preview = self.preview.borrow();
+        let (root_x, root_y) = preview.root.get_abs_position();
+        let zoom = self.zoom.get() as i32;
+        let mut measured = Vec::new();
+        for (name, control) in preview.controls.iter().filter(|(name, _)| self.doc.placed_by_container(name)) {
+            let ((x, y), (w, h)) = (control.get_abs_position(), control.get_size());
+            let back = |v: i32| (v * 100 + zoom / 2).div_euclid(zoom);
+            measured.push((name.clone(), Rect { x: back(x - root_x), y: back(y - root_y), w: back(w as i32), h: back(h as i32) }));
+        }
+        drop(preview);
+        if *self.measured.borrow() != measured {
+            *self.measured.borrow_mut() = measured;
+            self.draw_sheet();
+        }
+    }
+
+    /// Where a control is on the form, or nothing if its page is not shown.
+    pub fn bounds(&self, name: &str) -> Option<Rect> {
+        let mut inner = self.doc.control(name)?;
+        for _ in 0..16 {
+            let Some(outer) = self.doc.container_of(inner) else { break };
+            if is_paged_kind(&outer.kind) {
+                let active = outer.property_value("ActivePage").parse::<u32>().unwrap_or(0);
+                if inner.page_index() != active {
+                    return None;
+                }
+            }
+            inner = outer;
+        }
+        if let Some((_, rect)) = self.measured.borrow().iter().find(|(n, _)| n == name) {
+            if self.doc.placed_by_container(name) {
+                return Some(*rect);
+            }
+        }
+        let (x, y, w, h) = self.doc.control_absolute_bounds(name)?;
+        Some(Rect { x, y, w: w as i32, h: h as i32 })
+    }
+
+    /// The area of the form that holds a container's content.
+    pub fn inside(&self, container: Option<&str>) -> Rect {
+        let form = Rect { x: 0, y: 0, w: self.doc.width as i32, h: self.doc.height as i32 };
+        let Some((control, r)) = container.and_then(|name| self.doc.control(name).zip(self.bounds(name))) else {
+            return form;
+        };
+        if is_paged_kind(&control.kind) {
+            return Rect { y: r.y + paged_content_offset_y(control), h: paged_content_height(control) as i32, ..r };
+        }
+        let header = crate::logic::designer_arrange::header(control);
+        Rect { y: r.y + header, h: r.h - header, ..r }
+    }
+
+    /// The innermost container at a place, except those in `without`.
+    pub fn container_at(&self, x: i32, y: i32, without: &[String]) -> Option<String> {
+        let free = |name: &String| !without.iter().any(|w| w == name || self.doc.is_inside(name, w));
+        let holds = |c: &&designer::DesignerControl| {
+            designer::holds_controls(&c.kind)
+                && free(&c.name)
+                && self.bounds(&c.name).is_some()
+                && self.inside(Some(&c.name)).contains(x, y)
+        };
+        self.doc.controls.iter().filter(holds).max_by_key(|c| self.depth(&c.name)).map(|c| c.name.clone())
+    }
+
+    fn depth(&self, name: &str) -> usize {
+        self.doc.controls.iter().filter(|c| self.doc.is_inside(name, &c.name)).count()
+    }
+
+    pub fn hit(&self, x: i32, y: i32) -> Hit {
+        let reach = REACH * 100 / self.zoom.get() as i32;
+        let near = |a: i32, b: i32| (a - b).abs() <= reach;
+        // Handles of the selected control win over what lies below them.
+        let edges = |r: Rect| {
+            let across = x >= r.x - reach && x <= r.right() + reach;
+            let along = y >= r.y - reach && y <= r.bottom() + reach;
+            let (mx, my) = (near(x, r.x + r.w / 2), near(y, r.y + r.h / 2));
+            let edges = Edges {
+                left: along && near(x, r.x),
+                right: along && near(x, r.right()) && !(near(x, r.x) && r.w < reach),
+                top: across && near(y, r.y),
+                bottom: across && near(y, r.bottom()) && !(near(y, r.y) && r.h < reach),
             };
-            let (abs_x, abs_y, _, _) = self.doc.control_absolute_bounds(&control.name).unwrap_or((
-                control.x,
-                control.y,
-                control.width,
-                control.height,
-            ));
-            let zoom = self.zoom_percent();
-            preview.set_position(
-                scale_i32(FORM_X + abs_x, zoom),
-                scale_i32(FORM_CONTENT_Y + abs_y, zoom),
+            let corner = (edges.left || edges.right) && (edges.top || edges.bottom);
+            let side = ((edges.left || edges.right) && my) || ((edges.top || edges.bottom) && mx);
+            (corner || side).then_some(edges)
+        };
+        if let [name] = &self.selected[..] {
+            // On a small control the handles leave the middle for moving.
+            if let Some(r) = self.bounds(name) {
+                let middle = Rect { x: r.x + reach / 2, y: r.y + reach / 2, w: r.w - reach, h: r.h - reach };
+                let small = r.h <= reach * 3 && middle.contains(x, y);
+                if let Some(edges) = edges(r).filter(|_| !small) {
+                    return Hit::ControlEdge(name.clone(), edges);
+                }
+            }
+        }
+        let form = self.inside(None);
+        let grip = edges(Rect { h: form.h, ..form });
+        if let Some(e) = grip.filter(|e| (e.right || e.bottom) && !e.left && !e.top) {
+            if self.selected.is_empty() {
+                return Hit::FormEdge(e);
+            }
+        }
+        // Lines are thin; a little beside them counts.
+        let slim = |r: Rect| if r.h < 6 { Rect { y: r.y - 3, h: r.h + 6, ..r } } else { r };
+        let on = |c: &&designer::DesignerControl| self.bounds(&c.name).is_some_and(|r| slim(r).contains(x, y));
+        let top = self.doc.controls.iter().enumerate().filter(|(_, c)| on(c));
+        if let Some((_, control)) = top.max_by_key(|(i, c)| (self.depth(&c.name), *i)) {
+            return Hit::Control(control.name.clone());
+        }
+        let whole = Rect { y: -TITLE_H, h: form.h + TITLE_H, ..form };
+        if whole.contains(x, y) { Hit::Form } else { Hit::Nothing }
+    }
+
+    /// Controls a band touches: the outermost ones, containers only as a whole.
+    pub fn in_band(&self, band: Rect) -> Vec<String> {
+        let children = self.doc.children(None);
+        let caught = |name: &String| {
+            let Some(r) = self.bounds(name) else { return false };
+            let container = self.doc.control(name).is_some_and(|c| designer::is_addable_container_kind(&c.kind));
+            let whole = band.contains(r.x, r.y) && band.contains(r.right() - 1, r.bottom() - 1);
+            if container { whole } else { band.touches(&r) }
+        };
+        children.into_iter().filter(caught).collect()
+    }
+
+    fn draw_sheet(&self) {
+        let tc = ui::theme::colors();
+        let zoom = self.zoom.get();
+        let sheet = &self.sheet;
+        sheet.clear(0);
+        let px = |x: i32| scale(FORM_X + x, zoom);
+        let py = |y: i32| scale(FORM_Y + y, zoom);
+        let soft = (tc.accent & 0x00FF_FFFF) | 0x7000_0000;
+        let outline = |r: Rect, color: u32, out: i32| {
+            let (x, y) = (px(r.x) - out, py(r.y) - out);
+            let (w, h) = (px(r.right()) + out - x, py(r.bottom()) + out - y);
+            sheet.draw_rect(x, y, w.max(1) as u32, h.max(1) as u32, color, 1);
+        };
+        // What would be invisible gets a quiet dashed frame.
+        for control in &self.doc.controls {
+            let bare = matches!(
+                control.kind.as_str(),
+                "Panel" | "Canvas" | "ImageView" | "ImageButton" | "ScrollView" | "StackPanel" | "FlowPanel"
+                    | "TableLayout" | "SplitView"
             );
-            preview.set_size(
-                scale_u32(control.width, zoom),
-                scale_u32(control.height, zoom),
-            );
-            preview.set_enabled(false);
-            apply_preview_common_style(&preview, control);
-            self.content.add_child(preview.id());
-            self.preview_controls.borrow_mut().push(preview);
+            if bare || is_paged_kind(&control.kind) {
+                if self.bounds(&control.name).is_some() {
+                    self.dashed(self.inside(Some(&control.name)), tc.separator);
+                }
+            }
         }
+        let handle = |x: i32, y: i32| {
+            let half = HANDLE / 2;
+            sheet.fill_rect(x - half, y - half, HANDLE as u32, HANDLE as u32, tc.accent);
+            sheet.fill_rect(x - half + 1, y - half + 1, HANDLE as u32 - 2, HANDLE as u32 - 2, 0xFFFF_FFFF);
+        };
+        for name in &self.selected {
+            let Some(r) = self.bounds(name) else { continue };
+            outline(r, tc.accent, 1);
+            if self.selected.len() > 1 || !self.doc.is_free(name) {
+                continue;
+            }
+            self.draw_held_sides(name, r, soft);
+            let (left, right, top, bottom) = (px(r.x) - 1, px(r.right()), py(r.y) - 1, py(r.bottom()));
+            let (mx, my) = ((left + right) / 2, (top + bottom) / 2);
+            for (x, y) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
+                handle(x, y);
+            }
+            // Handles in the middle only where there is room for them.
+            if right - left > 40 {
+                handle(mx, top);
+                handle(mx, bottom);
+            }
+            if bottom - top > 40 {
+                handle(left, my);
+                handle(right, my);
+            }
+        }
+        if self.selected.is_empty() {
+            let form = self.inside(None);
+            handle(px(form.w), py(form.h / 2));
+            handle(px(form.w / 2), py(form.h));
+            handle(px(form.w), py(form.h));
+        }
+        for guide in &self.guides {
+            if guide.upright {
+                sheet.draw_line(px(guide.at), py(guide.from), px(guide.at), py(guide.to), tc.accent);
+            } else {
+                sheet.draw_line(px(guide.from), py(guide.at), px(guide.to), py(guide.at), tc.accent);
+            }
+        }
+        if let Some(band) = self.band {
+            let (x, y) = (px(band.x), py(band.y));
+            let (w, h) = ((px(band.right()) - x).max(1) as u32, (py(band.bottom()) - y).max(1) as u32);
+            sheet.fill_rect(x, y, w, h, (tc.accent & 0x00FF_FFFF) | 0x2000_0000);
+            outline(band, tc.accent, 0);
+        }
+    }
+
+    /// Lines to the edges the control keeps its distance to.
+    fn draw_held_sides(&self, name: &str, r: Rect, color: u32) {
+        let Some(control) = self.doc.control(name) else { return };
+        let zoom = self.zoom.get();
+        let room = self.inside(self.doc.container_of(control).map(|c| c.name.as_str()));
+        let (px, py) = (|x: i32| scale(FORM_X + x, zoom), |y: i32| scale(FORM_Y + y, zoom));
+        let (mx, my) = (px(r.x + r.w / 2), py(r.y + r.h / 2));
+        let sides = control.sides();
+        let across = |a: i32, b: i32| {
+            (a..b).step_by(6).for_each(|x| self.sheet.draw_line(x, my, (x + 2).min(b), my, color));
+        };
+        let down = |a: i32, b: i32| {
+            (a..b).step_by(6).for_each(|y| self.sheet.draw_line(mx, y, mx, (y + 2).min(b), color));
+        };
+        if sides & LEFT != 0 {
+            across(px(room.x), px(r.x) - 4);
+        }
+        if sides & RIGHT != 0 {
+            across(px(r.right()) + 4, px(room.right()));
+        }
+        if sides & TOP != 0 {
+            down(py(room.y), py(r.y) - 4);
+        }
+        if sides & BOTTOM != 0 {
+            down(py(r.bottom()) + 4, py(room.bottom()));
+        }
+    }
+
+    fn dashed(&self, r: Rect, color: u32) {
+        let zoom = self.zoom.get();
+        let (x0, y0) = (scale(FORM_X + r.x, zoom), scale(FORM_Y + r.y, zoom));
+        let (x1, y1) = (scale(FORM_X + r.right(), zoom) - 1, scale(FORM_Y + r.bottom(), zoom) - 1);
+        for x in (x0..x1).step_by(8) {
+            for y in [y0, y1] {
+                self.sheet.draw_line(x, y, (x + 3).min(x1), y, color);
+            }
+        }
+        for y in (y0..y1).step_by(8) {
+            for x in [x0, x1] {
+                self.sheet.draw_line(x, y, x, (y + 3).min(y1), color);
+            }
+        }
+    }
+
+    /// Bring a control into view that was chosen in the list of elements.
+    pub fn reveal(&self, name: &str) {
+        let Some(r) = self.bounds(name) else { return };
+        let zoom = self.zoom.get();
+        let (x, y) = (scale(FORM_X + r.x, zoom), scale(FORM_Y + r.y, zoom));
+        let ((sx, sy), (w, h)) = (self.scroll.scroll_offsets(), self.scroll.get_size());
+        let shown = x >= sx && y >= sy && x < sx + w as i32 - 20 && y < sy + h as i32 - 20;
+        if !shown {
+            self.scroll.set_scroll_offsets((x - 40).max(0), (y - 40).max(0));
+        }
+    }
+
+    pub fn clear_tool(&self) {
+        self.toolbox.choose_pointer();
     }
 }
 
-fn queue_drop_from_drag(
-    file_path: &str,
-    content: ui::View,
-    fallback_canvas: Option<ui::Canvas>,
-    zoom: u32,
-) {
-    let (x, y) = if let Some((drag_x, drag_y)) = ui::drag_pos() {
-        let (content_x, content_y) = content.get_abs_position();
-        (drag_x - content_x, drag_y - content_y)
-    } else if let Some(canvas) = fallback_canvas {
-        let (x, y, _) = canvas.get_mouse();
-        (x, y)
-    } else {
-        return;
+fn wire_mouse(file_path: &str, sheet: ui::Canvas, scroll: ui::ScrollView, zoom: &Rc<Cell<u32>>, toolbox: &Toolbox) {
+    let to_form = {
+        let zoom = zoom.clone();
+        move |x: i32, y: i32| {
+            let back = |v: i32| (v * 100).div_euclid(zoom.get() as i32);
+            (back(x) - FORM_X, back(y) - FORM_Y)
+        }
     };
-
-    let mut payload = ui::drag_get_text();
-    if payload.is_empty() {
-        let (bytes, format) = ui::drag_get_payload();
-        if format == ui::DND_FORMAT_TEXT {
-            payload = String::from_utf8_lossy(&bytes).into_owned();
+    // The middle button moves the view.
+    let pan = Rc::new(Cell::new(None::<(i32, i32, i32, i32)>));
+    let path = String::from(file_path);
+    let (place, chosen, held) = (to_form.clone(), toolbox.chosen(), pan.clone());
+    sheet.on_mouse_down(move |x, y, button| {
+        if button & 4 != 0 {
+            let (sx, sy) = scroll.scroll_offsets();
+            held.set(Some((x - sx, y - sy, sx, sy)));
+            return;
         }
-    }
-    crate::queue_designer_drop(
-        file_path,
-        unscale_i32(x, zoom),
-        unscale_i32(y, zoom),
-        &payload,
-    );
-}
-
-fn zoom_value(zoom: &Rc<RefCell<u32>>) -> u32 {
-    (*zoom.borrow()).clamp(50, 200)
-}
-
-fn scale_i32(value: i32, zoom: u32) -> i32 {
-    ((value as i64 * zoom as i64) / 100) as i32
-}
-
-fn unscale_i32(value: i32, zoom: u32) -> i32 {
-    ((value as i64 * 100) / zoom.max(1) as i64) as i32
-}
-
-fn scale_u32(value: u32, zoom: u32) -> u32 {
-    ((value as u64 * zoom as u64) / 100).max(1) as u32
-}
-
-fn scale_font(value: u32, zoom: u32) -> u16 {
-    scale_u32(value, zoom).max(8).min(32) as u16
-}
-
-pub fn hit_test_doc(doc: &DesignerDocument, x: i32, y: i32) -> Option<String> {
-    for control in doc.controls.iter().rev() {
-        let Some((abs_x, abs_y, width, height)) = doc.control_absolute_bounds(&control.name) else {
-            continue;
+        sheet.focus();
+        let (x, y) = place(x, y);
+        let more = ui::get_modifiers() & (ui::MOD_SHIFT | ui::MOD_CTRL) != 0;
+        match chosen.take().filter(|_| button & 1 != 0) {
+            Some(kind) => editor::queue(&path, Event::Drop { x, y, kind }),
+            None => editor::queue(&path, Event::Down { x, y, more, drag: button & 1 != 0 }),
+        }
+    });
+    let path = String::from(file_path);
+    let (place, held) = (to_form.clone(), pan.clone());
+    sheet.on_mouse_move(move |x, y| {
+        let (_, _, button) = sheet.get_mouse();
+        if let Some((from_x, from_y, sx, sy)) = held.get() {
+            if button & 4 != 0 {
+                let (now_x, now_y) = scroll.scroll_offsets();
+                scroll.set_scroll_offsets(sx - (x - now_x - from_x), sy - (y - now_y - from_y));
+                return;
+            }
+            held.set(None);
+        }
+        let (x, y) = place(x, y);
+        editor::queue(&path, Event::Move { x, y });
+    });
+    let path = String::from(file_path);
+    let place = to_form.clone();
+    sheet.on_mouse_up(move |x, y, _| {
+        pan.set(None);
+        let (x, y) = place(x, y);
+        editor::queue(&path, Event::Up { x, y });
+    });
+    let path = String::from(file_path);
+    let place = to_form.clone();
+    sheet.on_double_click(move |_| {
+        let (x, y, _) = sheet.get_mouse();
+        let (x, y) = place(x, y);
+        editor::queue(&path, Event::DoubleClick { x, y });
+    });
+    sheet.on_drag_enter(|_| {
+        ui::drag_accept(ui::DND_EFFECT_COPY);
+    });
+    let path = String::from(file_path);
+    sheet.on_drop(move |_| {
+        let (x, y) = match ui::drag_pos() {
+            Some((x, y)) => {
+                let (left, top) = sheet.get_abs_position();
+                (x - left, y - top)
+            }
+            None => {
+                let (x, y, _) = sheet.get_mouse();
+                (x, y)
+            }
         };
-        let left = FORM_X + abs_x;
-        let top = FORM_CONTENT_Y + abs_y;
-        let right = left + width as i32;
-        let bottom = top + height as i32;
-        if x >= left && x <= right && y >= top && y <= bottom {
-            return Some(control.name.clone());
+        let (x, y) = to_form(x, y);
+        if let Some(kind) = crate::ui::designer_toolbox::dragged_kind() {
+            editor::queue(&path, Event::Drop { x, y, kind });
         }
-    }
-    None
+    });
 }
 
-pub fn hit_test_resize_handle(doc: &DesignerDocument, x: i32, y: i32) -> Option<(String, u32)> {
-    for control in doc.controls.iter().rev() {
-        let Some((abs_x, abs_y, width, height)) = doc.control_absolute_bounds(&control.name) else {
-            continue;
-        };
-        let left = FORM_X + abs_x;
-        let top = FORM_CONTENT_Y + abs_y;
-        let right = left + width as i32;
-        let bottom = top + height as i32;
-        let handle = if near_handle(x, y, left, top) {
-            DESIGNER_DRAG_RESIZE_NW
-        } else if near_handle(x, y, right, top) {
-            DESIGNER_DRAG_RESIZE_NE
-        } else if near_handle(x, y, left, bottom) {
-            DESIGNER_DRAG_RESIZE_SW
-        } else if near_handle(x, y, right, bottom) {
-            DESIGNER_DRAG_RESIZE_SE
-        } else {
-            DESIGNER_DRAG_NONE
-        };
-        if handle != DESIGNER_DRAG_NONE {
-            return Some((control.name.clone(), handle));
-        }
-    }
-    None
-}
-
-pub fn hit_test_container(doc: &DesignerDocument, x: i32, y: i32) -> Option<String> {
-    for control in doc.controls.iter().rev() {
-        if !is_container_kind(control.kind.as_str()) {
-            continue;
-        }
-        let Some((abs_x, abs_y, width, height)) = doc.control_absolute_bounds(&control.name) else {
-            continue;
-        };
-        let left = FORM_X + abs_x;
-        let top = FORM_CONTENT_Y + abs_y;
-        let right = left + width as i32;
-        let bottom = if is_paged_kind(control.kind.as_str()) {
-            top + height as i32 + paged_content_gap(control) + paged_content_height(control) as i32
-        } else {
-            top + height as i32
-        };
-        if x >= left && x <= right && y >= top && y <= bottom {
-            return Some(control.name.clone());
-        }
-    }
-    None
-}
-
-pub fn hit_test_page_index(doc: &DesignerDocument, x: i32, y: i32) -> Option<u32> {
-    for control in doc.controls.iter().rev() {
-        if !is_paged_kind(control.kind.as_str()) {
-            continue;
-        }
-        let Some((abs_x, abs_y, width, height)) = doc.control_absolute_bounds(&control.name) else {
-            continue;
-        };
-        let left = FORM_X + abs_x;
-        let top = FORM_CONTENT_Y + abs_y;
-        let right = left + width as i32;
-        let bottom = top + height as i32;
-        if x >= left && x <= right && y >= top && y <= bottom {
-            let page_count = page_count(control).max(1);
-            let tab_width = (width as i32 / page_count as i32).max(1);
-            return Some(((x - left).max(0) / tab_width) as u32);
-        }
-    }
-    None
-}
-
-/// Where a control goes that was added without a place: below the others.
-pub fn free_place(doc: &DesignerDocument) -> (i32, i32) {
-    let bottom = doc.controls.iter().map(|c| c.y + c.height as i32).max().unwrap_or(8);
-    let y = if bottom + 56 > doc.height as i32 { 24 } else { bottom + 16 };
-    (FORM_X + 24, FORM_CONTENT_Y + y)
-}
-
-pub fn canvas_to_form(x: i32, y: i32) -> (i32, i32) {
-    (x - FORM_X, y - FORM_CONTENT_Y)
-}
-
-fn near_handle(x: i32, y: i32, hx: i32, hy: i32) -> bool {
-    let half = HANDLE_SIZE / 2;
-    x >= hx - half && x <= hx + half && y >= hy - half && y <= hy + half
-}
-
-fn draw_grid(canvas: &ui::Canvas, width: u32, height: u32, color: u32) {
-    let minor = blend_rgb(color, 0x00202020, 50);
-    let major = blend_rgb(color, 0x00202020, 82);
-    let mut x = 0;
-    while x < width as i32 {
-        let line_color = if x % 64 == 0 { major } else { minor };
-        canvas.draw_line(x, 0, x, height as i32, line_color);
-        x += 16;
-    }
-    let mut y = 0;
-    while y < height as i32 {
-        let line_color = if y % 64 == 0 { major } else { minor };
-        canvas.draw_line(0, y, width as i32, y, line_color);
-        y += 16;
-    }
-}
-
-fn blend_rgb(a: u32, b: u32, percent_a: u32) -> u32 {
-    let percent_a = percent_a.min(100);
-    let percent_b = 100 - percent_a;
-    let ar = (a >> 16) & 0xff;
-    let ag = (a >> 8) & 0xff;
-    let ab = a & 0xff;
-    let br = (b >> 16) & 0xff;
-    let bg = (b >> 8) & 0xff;
-    let bb = b & 0xff;
-    let r = (ar * percent_a + br * percent_b) / 100;
-    let g = (ag * percent_a + bg * percent_b) / 100;
-    let blue = (ab * percent_a + bb * percent_b) / 100;
-    0xff000000 | (r << 16) | (g << 8) | blue
-}
-
-fn draw_control_outline(
-    canvas: &ui::Canvas,
-    doc: &DesignerDocument,
-    control: &DesignerControl,
-    selected_control: Option<&str>,
-    tc: &'static ui::theme::ThemeColors,
-    zoom: u32,
-) {
-    let (abs_x, abs_y, _, _) = doc.control_absolute_bounds(&control.name).unwrap_or((
-        control.x,
-        control.y,
-        control.width,
-        control.height,
-    ));
-    let x = scale_i32(FORM_X + abs_x, zoom);
-    let y = scale_i32(FORM_CONTENT_Y + abs_y, zoom);
-    let width = scale_u32(control.width, zoom);
-    let height = scale_u32(control.height, zoom);
-    let selected = selected_control == Some(control.name.as_str());
-    let border = if selected { tc.accent } else { tc.separator };
-    canvas.draw_rect(x, y, width, height, border, if selected { 2 } else { 1 });
-    if is_paged_kind(control.kind.as_str()) {
-        let page_y = y + height as i32 + scale_i32(paged_content_gap(control), zoom);
-        let page_h = scale_u32(paged_content_height(control), zoom);
-        canvas.fill_rect(x, page_y, width, page_h, tc.editor_bg);
-        canvas.draw_rect(
-            x,
-            page_y,
-            width,
-            page_h,
-            if selected { tc.accent } else { tc.separator },
-            1,
-        );
-        canvas.draw_text(
-            x + scale_i32(8, zoom),
-            page_y + scale_i32(7, zoom),
-            tc.text_secondary,
-            0,
-            scale_font(11, zoom),
-            "Page content",
-        );
-    }
-    if selected {
-        draw_handles(canvas, x, y, width, height, tc.accent);
-    }
-}
-
-fn create_anyui_preview_control(control: &DesignerControl) -> Option<ui::Control> {
-    let text = preview_text(control);
-    let items = preview_items(control);
-    let id = match control.kind.as_str() {
-        "Alert" => ui::Alert::new(&text).id(),
-        "AutoCompleteTextField" => {
-            let c = ui::AutoCompleteTextField::new();
-            c.set_placeholder(&text);
-            c.id()
-        }
-        "Badge" => ui::Badge::new(&text).id(),
-        "Button" => ui::Button::new(&text).id(),
-        "Canvas" => ui::Canvas::new(control.width, control.height).id(),
-        "Card" => ui::Card::new().id(),
-        "CheckBox" => ui::Checkbox::new(&text).id(),
-        "ColorWell" => ui::ColorWell::new().id(),
-        "ComboBox" => {
-            let c = ui::ComboBox::new();
-            c.set_items(&items);
-            c.set_placeholder(&text);
-            c.id()
-        }
-        "DataGrid" => {
-            let c = ui::DataGrid::new(control.width, control.height);
-            c.set_columns(&[
-                ui::ColumnDef::new(anyos_std::i18n::t("Property")).width(120),
-                ui::ColumnDef::new(anyos_std::i18n::t("Value")).width(120),
-            ]);
-            c.id()
-        }
-        "DatePicker" => ui::DatePicker::new().id(),
-        "DateTimePicker" => ui::DateTimePicker::new().id(),
-        "Divider" => ui::Divider::new().id(),
-        "DropDown" => ui::DropDown::new(&items).id(),
-        "Expander" => ui::Expander::new(&text).id(),
-        "FlowPanel" => ui::FlowPanel::new().id(),
-        "GroupBox" => ui::GroupBox::new(&text).id(),
-        "IconButton" => ui::IconButton::new("...").id(),
-        "ImageButton" => ui::ImageButton::new(control.width, control.height).id(),
-        "ImageView" => ui::ImageView::new(control.width, control.height).id(),
-        "Label" => ui::Label::new(&text).id(),
-        "LinkLabel" => ui::LinkLabel::new(&text).id(),
-        "ListBox" => ui::ListBox::new(&items).id(),
-        "NavigationBar" => ui::NavigationBar::new(&text).id(),
-        "Panel" => ui::View::new().id(),
-        "PlainButton" => ui::PlainButton::new(&text).id(),
-        "ProgressBar" => ui::ProgressBar::new(preview_value(control)).id(),
-        "RadioButton" => ui::RadioButton::new(&text).id(),
-        "RadioGroup" => {
-            let c = ui::RadioGroup::new();
-            c.set_text(&items);
-            c.id()
-        }
-        "ScrollView" => ui::ScrollView::new().id(),
-        "SearchField" => ui::SearchField::new().id(),
-        "SegmentedControl" => ui::SegmentedControl::new(&items).id(),
-        "Slider" => ui::Slider::new(preview_value(control)).id(),
-        "Spinner" => ui::Spinner::new().id(),
-        "SplitView" => ui::SplitView::new().id(),
-        "StackPanel" => ui::StackPanel::new(ui::ORIENTATION_VERTICAL).id(),
-        "StatusIndicator" => ui::StatusIndicator::new(&text).id(),
-        "Stepper" => ui::Stepper::new().id(),
-        "TabBar" => ui::TabBar::new(&items).id(),
-        "TableLayout" => ui::TableLayout::new(2).id(),
-        "TableView" => ui::TableView::new().id(),
-        "Tag" => ui::Tag::new(&text).id(),
-        "TextArea" => {
-            let c = ui::TextArea::new();
-            c.set_text(&text);
-            c.set_read_only(true);
-            c.id()
-        }
-        "TextEditor" => {
-            let c = ui::TextEditor::new(control.width, control.height);
-            c.set_text(&text);
-            c.set_read_only(true);
-            c.id()
-        }
-        "TextField" => {
-            let c = ui::TextField::new();
-            c.set_text(&text);
-            c.set_read_only(true);
-            c.id()
-        }
-        "TimePicker" => ui::TimePicker::new().id(),
-        "Toggle" => ui::Toggle::new(false).id(),
-        "Toolbar" => ui::Toolbar::new().id(),
-        "Tooltip" => ui::Tooltip::new(&text).id(),
-        _ => return None,
-    };
-    Some(ui::Control::from_id(id))
-}
-
-fn apply_preview_common_style(preview: &ui::Control, control: &DesignerControl) {
-    if let Some(color) = parse_color(&control.property_value("BackgroundColor")) {
-        preview.set_color(color);
-    }
-    if let Some(color) = parse_color(&control.property_value("TextColor")) {
-        preview.set_text_color(color);
-    }
-    if let Some(font_size) = parse_u32(&control.property_value("FontSize")) {
-        preview.set_font_size(font_size);
-    }
-}
-
-fn preview_text(control: &DesignerControl) -> String {
-    if !control.text.is_empty() {
-        return control.text.clone();
-    }
-    let value = control.property_value("Text");
-    if !value.is_empty() {
-        value
-    } else {
-        String::from(control.kind.as_str())
-    }
-}
-
-fn preview_items(control: &DesignerControl) -> String {
-    let items = control.property_value("Items");
-    if !items.is_empty() {
-        items
-    } else if !control.text.is_empty() {
-        control.text.clone()
-    } else {
-        String::from("Item 1|Item 2")
-    }
-}
-
-fn preview_value(control: &DesignerControl) -> u32 {
-    parse_u32(&control.property_value("Value")).unwrap_or(40)
-}
-
-fn parse_u32(value: &str) -> Option<u32> {
-    value.trim().parse::<u32>().ok()
-}
-
-fn parse_color(value: &str) -> Option<u32> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let hex = trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix('#'))?;
-    u32::from_str_radix(hex, 16).ok()
-}
-
-fn is_container_kind(kind: &str) -> bool {
-    matches!(
-        kind,
-        "Card"
-            | "Expander"
-            | "FlowPanel"
-            | "GroupBox"
-            | "Panel"
-            | "ScrollView"
-            | "SegmentedControl"
-            | "SplitView"
-            | "StackPanel"
-            | "TabBar"
-            | "TableLayout"
-    )
-}
-
-fn is_paged_kind(kind: &str) -> bool {
-    matches!(kind, "SegmentedControl" | "TabBar")
-}
-
-fn page_count(control: &DesignerControl) -> u32 {
-    let source = control.property_value("Items");
-    let items = if source.is_empty() {
-        control.text.as_str()
-    } else {
-        source.as_str()
-    };
-    let mut count = 0u32;
-    for item in items.split('|') {
-        if !item.trim().is_empty() {
-            count = count.saturating_add(1);
-        }
-    }
-    count.max(2)
-}
-
-fn paged_content_gap(control: &DesignerControl) -> i32 {
-    if control.height == 0 {
-        0
-    } else {
-        8
-    }
-}
-
-fn paged_content_height(control: &DesignerControl) -> u32 {
-    control
-        .property_value("PageHeight")
-        .parse::<u32>()
-        .ok()
-        .filter(|value| *value > 0)
-        .unwrap_or(220)
-}
-
-fn draw_handles(canvas: &ui::Canvas, x: i32, y: i32, w: u32, h: u32, color: u32) {
-    let right = x + w as i32;
-    let bottom = y + h as i32;
-    for (hx, hy) in [(x, y), (right, y), (x, bottom), (right, bottom)] {
-        canvas.fill_rect(hx - 3, hy - 3, 6, 6, color);
+impl Widget for DesignerSurface {
+    fn id(&self) -> u32 {
+        self.panel.id()
     }
 }

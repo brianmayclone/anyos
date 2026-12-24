@@ -37,6 +37,12 @@ pub const DOCK_BOTTOM: u32 = 2;
 pub const DOCK_LEFT: u32 = 3;
 pub const DOCK_RIGHT: u32 = 4;
 pub const DOCK_FILL: u32 = 5;
+
+/// Sides for `set_anchor`, added up.
+pub const ANCHOR_LEFT: u32 = 1;
+pub const ANCHOR_TOP: u32 = 2;
+pub const ANCHOR_RIGHT: u32 = 4;
+pub const ANCHOR_BOTTOM: u32 = 8;
 pub const ORIENTATION_VERTICAL: u32 = 0;
 pub const ORIENTATION_HORIZONTAL: u32 = 1;
 
@@ -175,6 +181,7 @@ impl Control {
     pub fn set_padding(&self, _l: i32, _t: i32, _r: i32, _b: i32) {}
     pub fn set_margin(&self, _l: i32, _t: i32, _r: i32, _b: i32) {}
     pub fn set_dock(&self, _dock: u32) {}
+    pub fn set_anchor(&self, _sides: u32) {}
     pub fn set_orientation(&self, _orientation: u32) {}
     pub fn set_enabled(&self, _enabled: bool) {}
     pub fn set_auto_size(&self, _enabled: bool) {}

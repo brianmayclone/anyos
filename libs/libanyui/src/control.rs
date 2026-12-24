@@ -273,6 +273,67 @@ pub enum DockStyle {
     Fill = 5,
 }
 
+/// Sides of the parent a control keeps its distance to, see `Anchor::sides`.
+pub const ANCHOR_LEFT: u32 = 1;
+pub const ANCHOR_TOP: u32 = 2;
+pub const ANCHOR_RIGHT: u32 = 4;
+pub const ANCHOR_BOTTOM: u32 = 8;
+
+/// How a control without a dock style follows the size of its parent. Held on
+/// both sides it grows, held on the far side it moves along, held on neither
+/// it stays in the middle of the room.
+#[derive(Clone, Copy)]
+pub struct Anchor {
+    pub sides: u32,
+    /// The place the program gave the control, and the parent's size then.
+    /// Every layout starts from it, so no rounding adds up.
+    home: Option<(i32, i32, u32, u32, u32, u32)>,
+}
+
+impl Default for Anchor {
+    fn default() -> Self {
+        Self { sides: ANCHOR_LEFT | ANCHOR_TOP, home: None }
+    }
+}
+
+impl Anchor {
+    pub fn follows(&self) -> bool {
+        self.sides != ANCHOR_LEFT | ANCHOR_TOP
+    }
+
+    /// Forget the place; the next layout takes the current one.
+    pub fn forget(&mut self) {
+        self.home = None;
+    }
+
+    pub fn remember(&mut self, (x, y, w, h): (i32, i32, u32, u32), (pw, ph): (u32, u32)) {
+        self.home = Some((x, y, w, h, pw, ph));
+    }
+
+    /// Held on both sides, the control gets its length from the parent.
+    pub fn stretches(&self) -> (bool, bool) {
+        let both = |sides| self.sides & sides == sides;
+        (both(ANCHOR_LEFT | ANCHOR_RIGHT), both(ANCHOR_TOP | ANCHOR_BOTTOM))
+    }
+
+    /// The control's place in a parent of this size.
+    pub fn place(&self, (pw, ph): (u32, u32)) -> Option<(i32, i32, u32, u32)> {
+        let (x, y, w, h, old_w, old_h) = self.home?;
+        let axis = |at: i32, len: u32, old: u32, new: u32, near: u32, far: u32| {
+            let more = new as i32 - old as i32;
+            match (self.sides & near != 0, self.sides & far != 0) {
+                (true, true) => (at, (len as i32 + more).max(0) as u32),
+                (true, false) => (at, len),
+                (false, true) => (at + more, len),
+                (false, false) => (at + more / 2, len),
+            }
+        };
+        let (x, w) = axis(x, w, old_w, pw, ANCHOR_LEFT, ANCHOR_RIGHT);
+        let (y, h) = axis(y, h, old_h, ph, ANCHOR_TOP, ANCHOR_BOTTOM);
+        Some((x, y, w, h))
+    }
+}
+
 impl DockStyle {
     pub fn from_u32(v: u32) -> Self {
         match v {
@@ -615,6 +676,7 @@ pub struct ControlBase {
     pub padding: Padding,
     pub margin: Margin,
     pub dock: DockStyle,
+    pub anchor: Anchor,
     pub auto_size: bool,
     pub min_w: u32,
     pub min_h: u32,
@@ -689,6 +751,7 @@ impl ControlBase {
             padding: Padding::default(),
             margin: Margin::default(),
             dock: DockStyle::None,
+            anchor: Anchor::default(),
             auto_size: false,
             min_w: 0,
             min_h: 0,

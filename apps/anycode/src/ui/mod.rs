@@ -7,6 +7,7 @@ pub mod connected_services_dialog;
 pub mod packages_dialog;
 pub mod designer_surface;
 pub mod designer_toolbox;
+pub mod form_preview;
 pub mod editor_view;
 pub mod events;
 pub mod file_actions;

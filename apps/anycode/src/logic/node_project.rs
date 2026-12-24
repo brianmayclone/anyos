@@ -83,6 +83,10 @@ fn anyui_types() -> &'static str {
   export const DOCK_LEFT: number;
   export const DOCK_RIGHT: number;
   export const DOCK_FILL: number;
+  export const ANCHOR_LEFT: number;
+  export const ANCHOR_TOP: number;
+  export const ANCHOR_RIGHT: number;
+  export const ANCHOR_BOTTOM: number;
   export const ORIENTATION_VERTICAL: number;
   export const ORIENTATION_HORIZONTAL: number;
 
@@ -119,6 +123,8 @@ fn anyui_types() -> &'static str {
     setText(text: string): this;
     getText(): string;
     setDock(dock: number): this;
+    /** Sides of the parent to keep the distance to, added up. */
+    setAnchor(sides: number): this;
     setMargin(left: number, top: number, right: number, bottom: number): this;
     setPadding(left: number, top: number, right: number, bottom: number): this;
     setOrientation(orientation: number): this;
@@ -130,6 +136,8 @@ fn anyui_types() -> &'static str {
     setVisible(visible: boolean): this;
     setEnabled(enabled: boolean): this;
     setFontSize(size: number): this;
+    /** 0 regular, 1 bold */
+    setFont(font: number): this;
     setTextColor(color: number | string): this;
     setStyle(key: number, value: number): this;
     setTooltip(text: string): this;

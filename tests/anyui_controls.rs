@@ -418,6 +418,46 @@ fn docked_content_respects_group_titles_and_expander_hit_bounds() {
     }
 }
 
+#[test]
+fn anchored_controls_follow_the_edges_without_drifting() {
+    use control::{Control, ControlBase, TextControlBase, ANCHOR_BOTTOM, ANCHOR_LEFT, ANCHOR_RIGHT, ANCHOR_TOP};
+    let boxed = |id, parent, x, y, w, h| -> Box<dyn Control> {
+        Box::new(button::Button::new(TextControlBase::new(ControlBase::new(id, parent, x, y, w, h))))
+    };
+    let mut controls = vec![boxed(1, 0, 0, 0, 200, 100)];
+    let sides = [
+        ANCHOR_LEFT | ANCHOR_TOP,
+        ANCHOR_LEFT | ANCHOR_RIGHT | ANCHOR_TOP,
+        ANCHOR_RIGHT | ANCHOR_BOTTOM,
+        0,
+        15,
+    ];
+    for (i, sides) in sides.iter().enumerate() {
+        let id = i as u32 + 2;
+        controls[0].add_child(id);
+        controls.push(boxed(id, 1, 10, 10, 50, 20));
+        controls[i + 1].base_mut().anchor.sides = *sides;
+        layout::remember_place(&mut controls, i + 1, 0);
+    }
+    let place = |controls: &Vec<Box<dyn Control>>, i: usize| {
+        let b = controls[i].base();
+        (b.x, b.y, b.w, b.h)
+    };
+    for (w, h) in [(301, 153), (40, 20), (0, 0), (300, 150)] {
+        controls[0].set_size(w, h);
+        layout::perform_layout(&mut controls, 1);
+    }
+    assert_eq!(place(&controls, 1), (10, 10, 50, 20));
+    assert_eq!(place(&controls, 2), (10, 10, 150, 20));
+    assert_eq!(place(&controls, 3), (110, 60, 50, 20));
+    assert_eq!(place(&controls, 4), (60, 35, 50, 20));
+    assert_eq!(place(&controls, 5), (10, 10, 150, 70));
+    // Back at the first size everything is where the program put it.
+    controls[0].set_size(200, 100);
+    layout::perform_layout(&mut controls, 1);
+    assert!((1..=5).all(|i| place(&controls, i) == (10, 10, 50, 20)));
+}
+
 #[path = "../libs/libanyui/src/dialogs/layout.rs"]
 mod dialog_layout;
 mod dialogs {

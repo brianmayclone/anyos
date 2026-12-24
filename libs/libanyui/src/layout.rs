@@ -11,7 +11,8 @@
 //!    - Left: full height at left of remaining area
 //!    - Right: full height at right of remaining area
 //!    - Fill: all remaining area
-//! 3. Children with Dock::None keep their manual (x, y) positions
+//! 3. Children with Dock::None keep their manual (x, y) positions; the ones
+//!    with other anchors than left and top follow the parent's edges
 //! 4. Recurse into all children
 //! 5. After recursion, auto-size controls compute their height from children,
 //!    then dock layout is re-run so subsequent siblings use the correct heights.
@@ -111,10 +112,36 @@ fn dock_layout(controls: &mut Vec<Box<dyn Control>>, parent_idx: usize, children
                 controls[ci].set_size(w, h);
             }
             DockStyle::None => {
-                // Manual positioning — leave x/y as-is
+                // Manual positioning, except for held sides.
+                if !controls[ci].base().anchor.follows() {
+                    continue;
+                }
+                let parent = (controls[parent_idx].base().w, controls[parent_idx].base().h);
+                if let Some((x, y, w, h)) = controls[ci].base().anchor.place(parent) {
+                    // A length the parent does not decide stays the control's own.
+                    let (wide, high) = controls[ci].base().anchor.stretches();
+                    let (own_w, own_h) = controls[ci].size();
+                    controls[ci].set_position(x, y);
+                    controls[ci].set_size(if wide { w } else { own_w }, if high { h } else { own_h });
+                } else {
+                    remember_place(controls, ci, parent_idx);
+                }
             }
         }
     }
+}
+
+/// The control's present place becomes the one its anchors start from. A
+/// parent without a size has no edges yet; the next layout tries again.
+pub fn remember_place(controls: &mut [Box<dyn Control>], idx: usize, parent_idx: usize) {
+    let (pw, ph) = (controls[parent_idx].base().w, controls[parent_idx].base().h);
+    let base = controls[idx].base_mut();
+    if pw == 0 || ph == 0 {
+        base.anchor.forget();
+        return;
+    }
+    let place = (base.x, base.y, base.w, base.h);
+    base.anchor.remember(place, (pw, ph));
 }
 
 /// Auto-size a control's height to fit its children.

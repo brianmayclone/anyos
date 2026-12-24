@@ -1,339 +1,228 @@
+//! The list of controls a form can get.
+
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use anyos_std::i18n::t;
+use core::cell::{Cell, RefCell};
 use libanyui_client as ui;
+use ui::IconType;
 
-#[derive(Clone, Copy, Debug)]
-pub struct ToolboxControl {
-    pub name: &'static str,
-    pub category: &'static str,
-}
-
-#[derive(Clone, Debug)]
-pub struct ToolboxNode {
-    pub node: u32,
-    pub control_name: String,
-}
+use crate::logic::form_editor::{self as editor, Event};
 
 /// Groups in the order they are shown, the most used ones first.
-const CATEGORIES: [&str; 7] = ["General", "Common Controls", "Containers", "Data", "Menus & Toolbars", "Media", "Feedback"];
+const CATEGORIES: [&str; 6] =
+    ["Common Controls", "Containers", "Data", "Menus & Toolbars", "Media", "Feedback"];
 
-pub const TOOLBOX_CONTROLS: &[ToolboxControl] = &[
-    ToolboxControl {
-        name: "Pointer",
-        category: "General",
-    },
-    ToolboxControl {
-        name: "Alert",
-        category: "Feedback",
-    },
-    ToolboxControl {
-        name: "Badge",
-        category: "Feedback",
-    },
-    ToolboxControl {
-        name: "StatusIndicator",
-        category: "Feedback",
-    },
-    ToolboxControl {
-        name: "Spinner",
-        category: "Feedback",
-    },
-    ToolboxControl {
-        name: "Tag",
-        category: "Feedback",
-    },
-    ToolboxControl {
-        name: "Tooltip",
-        category: "Feedback",
-    },
-    ToolboxControl {
-        name: "Button",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "IconButton",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "ImageButton",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "PlainButton",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "Label",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "LinkLabel",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "TextField",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "AutoCompleteTextField",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "SearchField",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "TextArea",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "TextEditor",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "CheckBox",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "RadioButton",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "Toggle",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "ProgressBar",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "Slider",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "Stepper",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "ColorWell",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "DatePicker",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "DateTimePicker",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "TimePicker",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "DropDown",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "ComboBox",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "RadioGroup",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "SegmentedControl",
-        category: "Common Controls",
-    },
-    ToolboxControl {
-        name: "ListBox",
-        category: "Data",
-    },
-    ToolboxControl {
-        name: "TreeView",
-        category: "Data",
-    },
-    ToolboxControl {
-        name: "DataGrid",
-        category: "Data",
-    },
-    ToolboxControl {
-        name: "TableView",
-        category: "Data",
-    },
-    ToolboxControl {
-        name: "Toolbar",
-        category: "Menus & Toolbars",
-    },
-    ToolboxControl {
-        name: "NavigationBar",
-        category: "Menus & Toolbars",
-    },
-    ToolboxControl {
-        name: "TabBar",
-        category: "Menus & Toolbars",
-    },
-    ToolboxControl {
-        name: "Card",
-        category: "Containers",
-    },
-    ToolboxControl {
-        name: "Expander",
-        category: "Containers",
-    },
-    ToolboxControl {
-        name: "FlowPanel",
-        category: "Containers",
-    },
-    ToolboxControl {
-        name: "GroupBox",
-        category: "Containers",
-    },
-    ToolboxControl {
-        name: "ScrollView",
-        category: "Containers",
-    },
-    ToolboxControl {
-        name: "SplitView",
-        category: "Containers",
-    },
-    ToolboxControl {
-        name: "StackPanel",
-        category: "Containers",
-    },
-    ToolboxControl {
-        name: "TableLayout",
-        category: "Containers",
-    },
-    ToolboxControl {
-        name: "Panel",
-        category: "Containers",
-    },
-    ToolboxControl {
-        name: "Divider",
-        category: "Containers",
-    },
-    ToolboxControl {
-        name: "Canvas",
-        category: "Media",
-    },
-    ToolboxControl {
-        name: "ImageView",
-        category: "Media",
-    },
+/// Kind, name for the user, symbol, group.
+const CONTROLS: &[(&str, &str, &str, &str)] = &[
+    ("Alert", "Notice", "alert-triangle", "Feedback"),
+    ("Badge", "Badge", "badge", "Feedback"),
+    ("StatusIndicator", "Status", "circle-dot", "Feedback"),
+    ("Spinner", "Progress Ring", "loader", "Feedback"),
+    ("Tag", "Tag", "tag", "Feedback"),
+    ("Tooltip", "Hint", "message", "Feedback"),
+    ("Button", "Button", "rectangle", "Common Controls"),
+    ("IconButton", "Toolbar Button", "square-rounded", "Common Controls"),
+    ("ImageButton", "Picture Button", "photo", "Common Controls"),
+    ("PlainButton", "Plain Button", "rectangle", "Common Controls"),
+    ("Label", "Text", "typography", "Common Controls"),
+    ("LinkLabel", "Link", "link", "Common Controls"),
+    ("TextField", "Text Field", "forms", "Common Controls"),
+    ("AutoCompleteTextField", "Text with Suggestions", "input-spark", "Common Controls"),
+    ("SearchField", "Search Field", "input-search", "Common Controls"),
+    ("TextArea", "Text Area", "article", "Common Controls"),
+    ("TextEditor", "Code Editor", "file-text", "Common Controls"),
+    ("CheckBox", "Check Box", "checkbox", "Common Controls"),
+    ("RadioButton", "Option", "circle-dot", "Common Controls"),
+    ("Toggle", "Toggle Switch", "toggle-right", "Common Controls"),
+    ("ProgressBar", "Progress Bar", "progress", "Common Controls"),
+    ("Slider", "Slider", "adjustments-horizontal", "Common Controls"),
+    ("Stepper", "Stepper", "plus-minus", "Common Controls"),
+    ("ColorWell", "Colour Field", "palette", "Common Controls"),
+    ("DatePicker", "Date", "calendar", "Common Controls"),
+    ("DateTimePicker", "Date and Time", "calendar", "Common Controls"),
+    ("TimePicker", "Time", "clock", "Common Controls"),
+    ("DropDown", "Drop-down List", "select", "Common Controls"),
+    ("ComboBox", "Combo Box", "selector", "Common Controls"),
+    ("RadioGroup", "Option Group", "list", "Common Controls"),
+    ("SegmentedControl", "Segments", "layout-columns", "Common Controls"),
+    ("ListBox", "List", "list", "Data"),
+    ("TreeView", "Tree", "list-tree", "Data"),
+    ("DataGrid", "Data Table", "table", "Data"),
+    ("TableView", "Simple Table", "table", "Data"),
+    ("Toolbar", "Toolbar", "layout-navbar", "Menus & Toolbars"),
+    ("NavigationBar", "Heading Bar", "layout-navbar", "Menus & Toolbars"),
+    ("TabBar", "Tabs", "browser", "Menus & Toolbars"),
+    ("Card", "Card", "layout-cards", "Containers"),
+    ("Expander", "Expandable Area", "fold-down", "Containers"),
+    ("FlowPanel", "Flow Panel", "layout-grid", "Containers"),
+    ("GroupBox", "Group", "box", "Containers"),
+    ("ScrollView", "Scroll Area", "arrows-vertical", "Containers"),
+    ("SplitView", "Split View", "layout-columns", "Containers"),
+    ("StackPanel", "Stack Panel", "layout-rows", "Containers"),
+    ("TableLayout", "Table Panel", "layout-grid", "Containers"),
+    ("Panel", "Panel", "container", "Containers"),
+    ("Divider", "Line", "separator-horizontal", "Containers"),
+    ("Canvas", "Drawing Area", "brush", "Media"),
+    ("ImageView", "Picture", "photo", "Media"),
 ];
 
-pub fn populate_toolbox_tree(tree: &ui::TreeView, root: u32) -> Vec<ToolboxNode> {
+const WIDTH: u32 = 210;
+const SHUT: u32 = 38;
+const DRAG: &str = "anycode-control:";
+
+/// The kind chosen for the next click on the form.
+#[derive(Clone)]
+pub struct Chosen {
+    kind: Rc<Cell<Option<&'static str>>>,
+    tree: ui::TreeView,
+}
+
+impl Chosen {
+    /// The kind, once. The list shows nothing chosen afterwards.
+    pub fn take(&self) -> Option<String> {
+        let kind = self.kind.take()?;
+        self.tree.set_selected(u32::MAX);
+        Some(String::from(kind))
+    }
+}
+
+pub struct Toolbox {
+    pub panel: ui::View,
+    chosen: Chosen,
+}
+
+type Rows = Rc<RefCell<Vec<(u32, &'static str)>>>;
+
+impl Toolbox {
+    pub fn new(file_path: &str) -> Self {
+        let tc = ui::theme::colors();
+        let panel = ui::View::new();
+        panel.set_dock(ui::DOCK_LEFT);
+        panel.set_size(WIDTH, 600);
+        panel.set_color(tc.sidebar_bg);
+
+        let header = ui::View::new();
+        header.set_dock(ui::DOCK_TOP);
+        header.set_size(WIDTH, 38);
+        header.set_color(tc.sidebar_bg);
+        panel.add(&header);
+        let fold = ui::PlainButton::new("");
+        fold.set_dock(ui::DOCK_RIGHT);
+        fold.set_size(30, 30);
+        fold.set_margin(2, 4, 4, 4);
+        fold.set_system_icon("layout-sidebar-left-collapse", IconType::Outline, tc.text, 18);
+        fold.set_tooltip(t("Collapse Toolbox"));
+        header.add(&fold);
+        let search = ui::SearchField::new();
+        search.set_dock(ui::DOCK_FILL);
+        search.set_margin(8, 5, 0, 5);
+        search.set_textfield_placeholder(t("Controls"));
+        header.add(&search);
+
+        let tree = ui::TreeView::new(WIDTH, 560);
+        tree.set_dock(ui::DOCK_FILL);
+        tree.set_indent_width(12);
+        tree.set_row_height(26);
+        tree.set_draggable(true);
+        panel.add(&tree);
+        let rows: Rows = Rc::new(RefCell::new(Vec::new()));
+        fill(&tree, &rows, "");
+
+        let chosen = Chosen { kind: Rc::new(Cell::new(None)), tree };
+        let kind_of = |rows: &Rows, node: u32| rows.borrow().iter().find(|(n, _)| *n == node).map(|(_, kind)| *kind);
+        let (list, pick) = (rows.clone(), chosen.clone());
+        tree.on_selection_changed(move |_| pick.kind.set(kind_of(&list, tree.selected())));
+        // Without a place: below the others.
+        let path = String::from(file_path);
+        let pick = chosen.clone();
+        let add = move || {
+            if let Some(kind) = pick.take() {
+                editor::queue(&path, Event::Add { kind });
+            }
+        };
+        let add_on_enter = add.clone();
+        tree.on_enter(move |_| add_on_enter());
+        tree.on_double_click(move |_| add());
+        let list = rows.clone();
+        tree.on_drag_start(move |_| {
+            let node = if tree.hovered() != u32::MAX { tree.hovered() } else { tree.selected() };
+            let Some(kind) = kind_of(&list, node) else { return ui::drag_set_text("") };
+            let text = alloc::format!("{}{}", DRAG, kind);
+            ui::drag_set_text(&text);
+            ui::drag_set_payload(ui::DND_FORMAT_TEXT, text.as_bytes(), ui::DND_EFFECT_COPY);
+        });
+        search.on_text_changed(move |e| fill(&tree, &rows, &e.text()));
+
+        let open = Cell::new(true);
+        fold.on_click(move |_| {
+            open.set(!open.get());
+            let open = open.get();
+            panel.set_size(if open { WIDTH } else { SHUT }, 600);
+            search.set_visible(open);
+            tree.set_visible(open);
+            let (icon, hint) = if open {
+                ("layout-sidebar-left-collapse", "Collapse Toolbox")
+            } else {
+                ("layout-sidebar-left-expand", "Expand Toolbox")
+            };
+            fold.set_system_icon(icon, IconType::Outline, tc.text, 18);
+            fold.set_tooltip(t(hint));
+        });
+        Self { panel, chosen }
+    }
+
+    pub fn chosen(&self) -> Chosen {
+        self.chosen.clone()
+    }
+
+    pub fn choose_pointer(&self) {
+        self.chosen.take();
+    }
+}
+
+fn fill(tree: &ui::TreeView, rows: &Rows, filter: &str) {
     let tc = ui::theme::colors();
-    let mut current_category = "";
-    let mut category_node = 0;
-    let mut nodes = Vec::new();
-    let groups = CATEGORIES.iter().flat_map(|c| TOOLBOX_CONTROLS.iter().filter(move |item| item.category == *c));
-    for item in groups {
-        if item.category != current_category {
-            current_category = item.category;
-            category_node = tree.add_child(root, anyos_std::i18n::t(current_category));
-            tree.set_node_text_color(category_node, tc.text_secondary);
-            tree.set_expanded(category_node, true);
+    let filter = filter.trim().to_lowercase();
+    let fits = |name: &str, kind: &str| {
+        filter.is_empty() || t(name).to_lowercase().contains(&filter) || kind.to_lowercase().contains(&filter)
+    };
+    tree.clear();
+    let mut rows = rows.borrow_mut();
+    rows.clear();
+    for (index, category) in CATEGORIES.iter().enumerate() {
+        let found: Vec<_> = CONTROLS.iter().filter(|c| c.3 == *category && fits(c.1, c.0)).collect();
+        if found.is_empty() {
+            continue;
         }
-        let node = tree.add_child(category_node, item.name);
-        tree.set_node_text_color(node, tc.text);
-        set_control_icon(tree, node, item.name, tc.text_secondary);
-        if item.name != "Pointer" {
-            nodes.push(ToolboxNode {
-                node,
-                control_name: String::from(item.name),
-            });
+        let group = tree.add_root(t(category));
+        tree.set_node_text_color(group, tc.text_secondary);
+        for (kind, name, icon, _) in found {
+            let node = tree.add_child(group, t(name));
+            tree.set_node_text_color(node, tc.text);
+            if let Some(icon) = ui::Icon::system(icon, IconType::Outline, tc.accent, 16) {
+                tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
+            }
+            rows.push((node, kind));
+        }
+        tree.set_expanded(group, index < 2 || !filter.is_empty());
+    }
+}
+
+/// The kind that is being dragged from the list.
+pub fn dragged_kind() -> Option<String> {
+    let mut text = ui::drag_get_text();
+    if text.is_empty() {
+        let (bytes, format) = ui::drag_get_payload();
+        if format == ui::DND_FORMAT_TEXT {
+            text = String::from_utf8_lossy(&bytes).into_owned();
         }
     }
-    nodes
+    text.strip_prefix(DRAG).filter(|kind| !kind.is_empty()).map(String::from)
 }
 
-pub fn control_name_for_node(nodes: &[ToolboxNode], node: u32) -> Option<&str> {
-    nodes
-        .iter()
-        .find(|entry| entry.node == node)
-        .map(|entry| entry.control_name.as_str())
-}
-
-pub fn set_control_icon(tree: &ui::TreeView, node: u32, control_name: &str, color: u32) {
-    let icon = ui::Icon::system(
-        icon_name_for_control(control_name),
-        ui::IconType::Outline,
-        color,
-        16,
-    )
-    .or_else(|| {
-        ui::Icon::system(
-            fallback_icon_for_control(control_name),
-            ui::IconType::Outline,
-            color,
-            16,
-        )
-    })
-    .or_else(|| ui::Icon::system("box", ui::IconType::Outline, color, 16));
-    if let Some(icon) = icon {
-        tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-    }
-}
-
-fn fallback_icon_for_control(control_name: &str) -> &'static str {
-    match control_name {
-        "Alert" | "Tooltip" => "info-circle",
-        "Badge" | "Tag" => "tag",
-        "IconButton" | "ImageButton" | "Button" | "PlainButton" => "square",
-        "DataGrid" | "TableView" | "TableLayout" => "grid",
-        "SplitView" => "columns",
-        "StackPanel" => "rows",
-        "FlowPanel" => "layout",
-        "ImageView" => "photo",
-        _ => "box",
-    }
-}
-
-fn icon_name_for_control(control_name: &str) -> &'static str {
-    match control_name {
-        "Pointer" => "mouse-pointer-2",
-        "Alert" => "triangle-alert",
-        "Badge" => "badge",
-        "StatusIndicator" => "circle-dot",
-        "Spinner" => "loader",
-        "Tag" => "tag",
-        "Tooltip" => "message-circle-question",
-        "Button" | "PlainButton" => "rectangle-horizontal",
-        "IconButton" => "badge-icon",
-        "ImageButton" => "image-up",
-        "Label" => "type",
-        "LinkLabel" => "link",
-        "TextField" | "AutoCompleteTextField" | "SearchField" => "text-cursor-input",
-        "TextArea" | "TextEditor" => "file-text",
-        "CheckBox" => "square-check",
-        "RadioButton" | "RadioGroup" => "circle-dot",
-        "Toggle" => "toggle-right",
-        "ProgressBar" => "chart-no-axes-column-increasing",
-        "Slider" => "sliders-horizontal",
-        "Stepper" => "plus-minus",
-        "ColorWell" => "palette",
-        "DatePicker" | "DateTimePicker" | "TimePicker" => "calendar-clock",
-        "DropDown" | "ComboBox" => "list-collapse",
-        "SegmentedControl" | "TabBar" => "panel-top",
-        "ListBox" => "list",
-        "TreeView" => "list-tree",
-        "DataGrid" | "TableView" | "TableLayout" => "table-2",
-        "Toolbar" => "panel-top-open",
-        "NavigationBar" => "navigation",
-        "Card" => "panel-top",
-        "Expander" => "chevrons-up-down",
-        "FlowPanel" => "layout-grid",
-        "GroupBox" => "group",
-        "ScrollView" => "scroll",
-        "SplitView" => "columns-2",
-        "StackPanel" => "rows-3",
-        "Panel" => "panel-left",
-        "Divider" => "separator-horizontal",
-        "Canvas" => "brush",
-        "ImageView" => "image",
-        _ => "box",
-    }
+/// Name and symbol of a kind for the user.
+pub fn look(kind: &str) -> (&'static str, &'static str) {
+    CONTROLS.iter().find(|c| c.0 == kind).map_or(("Control", "box"), |c| (c.1, c.2))
 }

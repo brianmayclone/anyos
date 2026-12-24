@@ -955,6 +955,7 @@ pub extern "C" fn anyui_add_child(parent: ControlId, child: ControlId) {
     st.controls[index].set_parent(parent);
     st.controls[index].base_mut().dirty = true;
     st.controls[destination].add_child(child);
+    layout::remember_place(&mut st.controls, index, destination);
     st.needs_repaint = true;
     mark_needs_layout();
 }
@@ -996,6 +997,28 @@ pub extern "C" fn anyui_set_position(id: ControlId, x: i32, y: i32) {
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
         ctrl.set_position(x, y);
     }
+    placed_by_program(id);
+}
+
+/// A program put the control somewhere: its anchors start from there.
+fn placed_by_program(id: ControlId) {
+    let st = state();
+    let Some(index) = control::find_idx(&st.controls, id) else { return };
+    if let Some(parent) = control::find_idx(&st.controls, st.controls[index].parent_id()) {
+        layout::remember_place(&mut st.controls, index, parent);
+    }
+}
+
+/// Keep the distance to these sides of the parent (`ANCHOR_*`, added up) when
+/// the parent's size changes. The default is left and top.
+#[no_mangle]
+pub extern "C" fn anyui_set_anchor(id: ControlId, sides: u32) {
+    let st = state();
+    if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
+        ctrl.base_mut().anchor.sides = sides & 15;
+        ctrl.base_mut().mark_dirty();
+    }
+    mark_needs_layout();
 }
 
 #[no_mangle]
@@ -1010,6 +1033,7 @@ pub extern "C" fn anyui_set_size(id: ControlId, w: u32, h: u32) {
         }
     }
     if changed {
+        placed_by_program(id);
         mark_needs_layout();
     }
 }

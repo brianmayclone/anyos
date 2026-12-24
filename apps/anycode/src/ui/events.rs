@@ -5,7 +5,7 @@ use libanyui_client as anyui;
 use crate::ui::file_actions;
 use crate::app;
 use crate::logic::lsp::Request;
-use crate::logic::{ai, assist, commands, debugging, git, tasks};
+use crate::logic::{ai, assist, commands, debugging, form_editor, git, tasks};
 use crate::ui::run_panel::{DebugMenus, Node};
 use crate::ui::sidebar::SidebarContextKind;
 use crate::util::path;
@@ -49,30 +49,7 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
-        // Designer undo/redo. Keep this scoped to active Designer tabs so text editors
-        // can keep their own editing semantics.
-        if e.ctrl() && !e.shift() && key == b'Z' as u32 && active_tab_is_selected_designer() {
-            if commands::undo_designer_action() {
-                return;
-            }
-        }
-        if e.ctrl() && key == b'Y' as u32 && active_tab_is_selected_designer() {
-            if commands::redo_designer_action() {
-                return;
-            }
-        }
-        if e.ctrl() && !e.shift() && key == b'C' as u32 && active_tab_is_selected_designer() {
-            commands::designer_copy_selected_control();
-            return;
-        }
-        if e.ctrl() && !e.shift() && key == b'V' as u32 && active_tab_is_selected_designer() {
-            commands::designer_paste_control();
-            return;
-        }
-        if e.ctrl() && !e.shift() && key == b'X' as u32 && active_tab_is_selected_designer() {
-            if commands::designer_copy_selected_control() {
-                commands::delete_selected_designer_control();
-            }
+        if form_editor::has_keys() && form_key(e) {
             return;
         }
 
@@ -225,11 +202,6 @@ pub fn wire_keyboard(win: &anyui::Window) {
         if e.keycode == anyui::KEY_DELETE && commands::delete_selected_storyboard_segue() {
             return;
         }
-        if e.keycode == anyui::KEY_DELETE && active_tab_is_selected_designer() {
-            commands::delete_selected_designer_control();
-            return;
-        }
-
         if e.ctrl() && key == b'O' as u32 {
             commands::open_folder();
             return;
@@ -269,15 +241,32 @@ fn format_document() {
     }
 }
 
-fn active_tab_is_selected_designer() -> bool {
-    let s = app();
-    if s.selected_designer_file.is_empty() {
-        return false;
+/// Keys of the design surface. Anything else goes on to the usual shortcuts.
+fn form_key(e: &anyui::KeyEvent) -> bool {
+    let step = if e.shift() { 8 } else { 1 };
+    match e.keycode {
+        anyui::KEY_LEFT => form_editor::nudge(-step, 0, e.ctrl()),
+        anyui::KEY_RIGHT => form_editor::nudge(step, 0, e.ctrl()),
+        anyui::KEY_UP => form_editor::nudge(0, -step, e.ctrl()),
+        anyui::KEY_DOWN => form_editor::nudge(0, step, e.ctrl()),
+        anyui::KEY_DELETE => form_editor::delete_selected(),
+        anyui::KEY_ESCAPE if !app().command_palette.visible => form_editor::escape(),
+        _ if e.ctrl() && !e.alt() => match (e.char_code as u8).to_ascii_uppercase() {
+            b'Z' if e.shift() => form_editor::redo(),
+            b'Z' => form_editor::undo(),
+            b'Y' => form_editor::redo(),
+            b'C' => {
+                form_editor::copy();
+            }
+            b'X' => form_editor::cut(),
+            b'V' => form_editor::paste(),
+            b'D' => form_editor::duplicate(),
+            b'A' => form_editor::select_all(),
+            _ => return false,
+        },
+        _ => return false,
     }
-    s.file_mgr
-        .active_file()
-        .map(|file| file.path == s.selected_designer_file)
-        .unwrap_or(false)
+    true
 }
 
 // ── Activity bar ───────────────────────────────────────────────
@@ -318,31 +307,12 @@ pub fn wire_inspector() {
     app()
         .inspector_panel
         .property_grid
-        .on_selection_changed(|_| commands::designer_property_selection_changed());
-    app()
-        .inspector_panel
-        .property_grid
-        .on_submit(|_| commands::apply_designer_property_from_grid());
-    app()
-        .inspector_panel
-        .event_grid
-        .on_submit(|_| commands::apply_designer_event_from_grid());
-    app()
-        .inspector_panel
-        .property_dropdown
-        .on_selection_changed(|_| commands::designer_property_selection_changed());
-    app()
-        .inspector_panel
-        .btn_apply_property
-        .on_click(|_| commands::apply_designer_property());
-    app()
-        .inspector_panel
-        .btn_pick_color
-        .on_click(|_| commands::open_designer_color_picker());
-    app()
-        .inspector_panel
-        .btn_delete_control
-        .on_click(|_| commands::delete_selected_designer_control());
+        .on_selection_changed(|_| app().inspector_panel.property_chosen());
+    let panel = &app().inspector_panel;
+    panel.property_grid.on_submit(|_| commands::apply_property_from_grid());
+    panel.event_grid.on_submit(|_| commands::apply_event_from_grid());
+    panel.btn_pick_color.on_click(|_| commands::open_designer_color_picker());
+    panel.btn_delete.on_click(|_| commands::delete_selected_element());
 }
 
 // ── Menu bar ───────────────────────────────────────────────────

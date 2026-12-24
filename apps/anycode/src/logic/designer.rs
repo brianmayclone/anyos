@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum DesignerControlKind {
     Alert,
     AutoCompleteTextField,
@@ -56,127 +56,20 @@ pub enum DesignerControlKind {
     Tooltip,
 }
 
-const TEXTUAL_PROPERTIES: &[&str] = &[
-    "Text",
-    "X",
-    "Y",
-    "Width",
-    "Height",
-    "Enabled",
-    "Visible",
-    "Tooltip",
-    "FontSize",
-    "TextColor",
-    "BackgroundColor",
-];
-const LABEL_PROPERTIES: &[&str] = &[
-    "Text",
-    "X",
-    "Y",
-    "Width",
-    "Height",
-    "Enabled",
-    "Visible",
-    "Tooltip",
-    "TextAlign",
-    "FontSize",
-    "FontWeight",
-    "TextColor",
-    "BackgroundColor",
-];
-const TEXT_INPUT_PROPERTIES: &[&str] = &[
-    "Text",
-    "X",
-    "Y",
-    "Width",
-    "Height",
-    "Enabled",
-    "Visible",
-    "Tooltip",
-    "Placeholder",
-    "ReadOnly",
-    "Password",
-    "MaxLength",
-    "PrefixIcon",
-    "PostfixIcon",
-];
-const CHOICE_PROPERTIES: &[&str] = &[
-    "Text",
-    "Items",
-    "SelectedIndex",
-    "X",
-    "Y",
-    "Width",
-    "Height",
-    "Enabled",
-    "Visible",
-    "Tooltip",
-];
-const PAGED_PROPERTIES: &[&str] = &[
-    "Text",
-    "Items",
-    "SelectedIndex",
-    "ActivePage",
-    "PageHeight",
-    "X",
-    "Y",
-    "Width",
-    "Height",
-    "Enabled",
-    "Visible",
-    "Tooltip",
-    "Dock",
-    "Margin",
-];
-const VALUE_PROPERTIES: &[&str] = &[
-    "Value", "Min", "Max", "Step", "X", "Y", "Width", "Height", "Enabled", "Visible", "Tooltip",
-];
-const DATA_PROPERTIES: &[&str] = &[
-    "Columns",
-    "Rows",
-    "SelectedIndex",
-    "SelectionMode",
-    "RowHeight",
-    "HeaderHeight",
-    "IndentWidth",
-    "X",
-    "Y",
-    "Width",
-    "Height",
-    "Enabled",
-    "Visible",
-    "Tooltip",
-];
-const CONTAINER_PROPERTIES: &[&str] = &[
-    "X",
-    "Y",
-    "Width",
-    "Height",
-    "Enabled",
-    "Visible",
-    "Dock",
-    "Padding",
-    "Margin",
-    "Orientation",
-    "Spacing",
-    "BackgroundColor",
-    "BorderColor",
-];
-const MEDIA_PROPERTIES: &[&str] = &[
-    "Source",
-    "ScaleMode",
-    "Interactive",
-    "X",
-    "Y",
-    "Width",
-    "Height",
-    "Enabled",
-    "Visible",
-    "Tooltip",
-];
+/// Every control has these; they follow its own ones.
+const PLACE_PROPERTIES: &[&str] =
+    &["X", "Y", "Width", "Height", "Anchor", "Dock", "Margin", "Enabled", "Visible", "Tooltip"];
+const TEXTUAL_PROPERTIES: &[&str] = &["Text", "FontSize", "TextColor", "BackgroundColor"];
+const LABEL_PROPERTIES: &[&str] =
+    &["Text", "TextAlign", "FontSize", "FontWeight", "TextColor", "BackgroundColor"];
+const TEXT_INPUT_PROPERTIES: &[&str] = &["Text", "Placeholder", "ReadOnly", "Password", "MaxLength"];
+const TEXT_AREA_PROPERTIES: &[&str] = &["Text", "ReadOnly", "MaxLength"];
+const CHOICE_PROPERTIES: &[&str] = &["Items", "SelectedIndex"];
+const PAGED_PROPERTIES: &[&str] = &["Items", "ActivePage", "PageHeight"];
+const CONTAINER_PROPERTIES: &[&str] = &["Padding", "BackgroundColor"];
+const TITLED_CONTAINER_PROPERTIES: &[&str] = &["Text", "Padding", "BackgroundColor"];
 const CONTROL_EVENTS: &[&str] = &["OnClick", "OnDoubleClick", "OnChanged", "OnSubmit"];
-const FORM_EVENTS: &[&str] = &["OnLoad", "OnShown", "OnClosing", "OnClosed"];
-const FORM_PROPERTIES: &[&str] = &["Name", "Title", "Width", "Height", "BackgroundColor"];
+const FORM_PROPERTIES: &[&str] = &["Title", "Width", "Height", "BackgroundColor"];
 
 const MIN_FORM_SIZE: u32 = 160;
 const MAX_FORM_SIZE: u32 = 4096;
@@ -303,6 +196,7 @@ impl DesignerControlKind {
         }
     }
 
+    /// What makes this kind special, without the place every control has.
     pub fn property_names(&self) -> &'static [&'static str] {
         match self {
             Self::Alert
@@ -316,36 +210,25 @@ impl DesignerControlKind {
             | Self::Tag
             | Self::Tooltip => TEXTUAL_PROPERTIES,
             Self::Label => LABEL_PROPERTIES,
-            Self::AutoCompleteTextField
-            | Self::SearchField
-            | Self::TextArea
-            | Self::TextEditor
-            | Self::TextField => TEXT_INPUT_PROPERTIES,
-            Self::CheckBox | Self::RadioButton | Self::Toggle => &[
-                "Text", "Checked", "X", "Y", "Width", "Height", "Enabled", "Visible", "Tooltip",
-            ],
-            Self::ComboBox
-            | Self::DatePicker
-            | Self::DateTimePicker
-            | Self::DropDown
-            | Self::ListBox
-            | Self::RadioGroup
-            | Self::TimePicker => CHOICE_PROPERTIES,
+            Self::AutoCompleteTextField | Self::SearchField => &["Text", "Placeholder"],
+            Self::TextField => TEXT_INPUT_PROPERTIES,
+            Self::TextArea => TEXT_AREA_PROPERTIES,
+            Self::TextEditor => &["Text"],
+            Self::CheckBox | Self::RadioButton => &["Text", "Checked"],
+            Self::Toggle => &["Checked"],
+            Self::ComboBox => &["Items", "SelectedIndex", "Placeholder"],
+            Self::DropDown | Self::ListBox | Self::RadioGroup => CHOICE_PROPERTIES,
+            Self::DatePicker | Self::DateTimePicker | Self::TimePicker | Self::Spinner | Self::TableView
+            | Self::TreeView | Self::ImageButton => &[],
             Self::SegmentedControl | Self::TabBar => PAGED_PROPERTIES,
-            Self::DataGrid | Self::TableView | Self::TreeView => DATA_PROPERTIES,
-            Self::ColorWell | Self::ProgressBar | Self::Slider | Self::Stepper => VALUE_PROPERTIES,
-            Self::Canvas | Self::ImageButton | Self::ImageView => MEDIA_PROPERTIES,
-            Self::Card
-            | Self::Divider
-            | Self::Expander
-            | Self::FlowPanel
-            | Self::GroupBox
-            | Self::Panel
-            | Self::ScrollView
-            | Self::Spinner
-            | Self::SplitView
-            | Self::StackPanel
-            | Self::TableLayout
+            Self::DataGrid => &["Columns"],
+            Self::ProgressBar | Self::Slider | Self::Stepper => &["Value"],
+            Self::ColorWell => &[],
+            Self::Canvas | Self::ImageView | Self::Divider => &["BackgroundColor"],
+            Self::StackPanel => &["Orientation", "Padding", "BackgroundColor"],
+            Self::SplitView => &["Orientation"],
+            Self::Expander | Self::GroupBox => TITLED_CONTAINER_PROPERTIES,
+            Self::Card | Self::FlowPanel | Self::Panel | Self::ScrollView | Self::TableLayout
             | Self::Toolbar => CONTAINER_PROPERTIES,
         }
     }
@@ -374,61 +257,28 @@ impl DesignerControl {
         format!("{}_click", self.name)
     }
 
-    pub fn property_items(&self) -> String {
-        let mut out = String::new();
-        for name in self.kind.property_names() {
-            if !out.is_empty() {
-                out.push('|');
-            }
-            out.push_str(name);
-        }
-        for property in &self.properties {
-            if !has_property_name(self.kind.property_names(), &property.name) {
-                if !out.is_empty() {
-                    out.push('|');
-                }
-                out.push_str(&property.name);
-            }
-        }
-        for event in CONTROL_EVENTS {
-            if !out.is_empty() {
-                out.push('|');
-            }
-            out.push_str(event);
-        }
-        out
+    pub fn property_rows(&self) -> Vec<&'static str> {
+        let own = ["Name"].iter().chain(self.kind.property_names());
+        own.chain(PLACE_PROPERTIES).copied().collect()
     }
 
-    pub fn property_name_at(&self, index: u32) -> String {
-        let names = self.kind.property_names();
-        let idx = index as usize;
-        let mut current = 0usize;
-        for name in names {
-            if current == idx {
-                return String::from(*name);
-            }
-            current += 1;
-        }
-        for property in &self.properties {
-            if has_property_name(names, &property.name) {
-                continue;
-            }
-            if current == idx {
-                return property.name.clone();
-            }
-            current += 1;
-        }
-        for event in CONTROL_EVENTS {
-            if current == idx {
-                return String::from(*event);
-            }
-            current += 1;
-        }
-        String::from("Text")
+    /// The function an event calls, if there is one.
+    pub fn bound_event(&self, event: &str) -> String {
+        event_handler_bindings(self)
+            .into_iter()
+            .find(|(name, _)| same_property(name, event))
+            .map(|(_, handler)| handler)
+            .unwrap_or_default()
+    }
+
+    /// Sides of the parent the control keeps its distance to, `anchor::*`.
+    pub fn sides(&self) -> u32 {
+        super::designer_arrange::parse_sides(&self.property_value("Anchor"))
     }
 
     pub fn property_value(&self, property_name: &str) -> String {
         match normalized_property(property_name) {
+            "name" => self.name.clone(),
             "text" => self.text.clone(),
             "x" => format!("{}", self.x),
             "y" => format!("{}", self.y),
@@ -461,7 +311,7 @@ impl DesignerControl {
             .unwrap_or_else(|| self.event_name_for(event_name))
     }
 
-    fn set_custom_property(&mut self, property_name: &str, value: &str) {
+    pub(super) fn set_custom_property(&mut self, property_name: &str, value: &str) {
         if let Some(property) = self
             .properties
             .iter_mut()
@@ -492,13 +342,15 @@ impl DesignerControl {
             .unwrap_or(0)
     }
 
-    fn set_parent_name(&mut self, parent_name: Option<&str>) {
+    pub(super) fn set_parent_name(&mut self, parent_name: Option<&str>) {
+        self.properties.retain(|property| !same_property(&property.name, "Parent"));
         if let Some(parent_name) = parent_name {
             self.set_custom_property("Parent", parent_name);
         }
     }
 
-    fn set_page_index(&mut self, page_index: Option<u32>) {
+    pub(super) fn set_page_index(&mut self, page_index: Option<u32>) {
+        self.properties.retain(|property| !same_property(&property.name, "PageIndex"));
         if let Some(page_index) = page_index {
             self.set_custom_property("PageIndex", &format!("{}", page_index));
         }
@@ -511,6 +363,10 @@ pub struct DesignerDocument {
     pub title: String,
     pub width: u32,
     pub height: u32,
+    /// `#AARRGGBB`, or empty for the colour of the system's windows.
+    pub background: String,
+    /// Function called when the form is ready, or empty.
+    pub on_load: String,
     pub controls: Vec<DesignerControl>,
 }
 
@@ -542,6 +398,8 @@ impl DesignerDocument {
             title: String::from(form_name),
             width: 640,
             height: 420,
+            background: String::new(),
+            on_load: String::new(),
             controls,
         }
     }
@@ -559,6 +417,8 @@ impl DesignerDocument {
                 doc.title = attr(trimmed, "title").unwrap_or_else(|| doc.title.clone());
                 doc.width = attr_u32(trimmed, "width", doc.width);
                 doc.height = attr_u32(trimmed, "height", doc.height);
+                doc.background = attr(trimmed, "background").unwrap_or_default();
+                doc.on_load = attr(trimmed, "load").unwrap_or_default();
             } else if trimmed.starts_with("control ") {
                 doc.controls.push(DesignerControl {
                     name: attr(trimmed, "name").unwrap_or_else(|| String::from("control")),
@@ -600,15 +460,8 @@ impl DesignerDocument {
         }
     }
 
-    pub fn form_property_items(&self) -> String {
-        FORM_PROPERTIES.join("|")
-    }
-
-    pub fn form_property_name_at(&self, index: u32) -> String {
+    pub fn form_property_rows() -> &'static [&'static str] {
         FORM_PROPERTIES
-            .get(index as usize)
-            .map(|name| String::from(*name))
-            .unwrap_or_else(|| String::from("Title"))
     }
 
     pub fn form_property_value(&self, property_name: &str) -> String {
@@ -617,28 +470,8 @@ impl DesignerDocument {
             "title" => self.title.clone(),
             "width" => format!("{}", self.width),
             "height" => format!("{}", self.height),
-            "background_color" => String::from("#FF1E1E1E"),
+            "background_color" => self.background.clone(),
             _ => String::new(),
-        }
-    }
-
-    pub fn form_event_items(&self) -> String {
-        FORM_EVENTS.join("|")
-    }
-
-    pub fn form_event_name_at(&self, index: u32) -> String {
-        FORM_EVENTS
-            .get(index as usize)
-            .map(|name| String::from(*name))
-            .unwrap_or_else(|| String::from("OnLoad"))
-    }
-
-    pub fn form_event_value(&self, event_name: &str) -> String {
-        match normalized_property(event_name) {
-            "onshown" => self.form_event_handler("Shown"),
-            "onclosing" => self.form_event_handler("Closing"),
-            "onclosed" => self.form_event_handler("Closed"),
-            _ => self.form_event_handler("Load"),
         }
     }
 
@@ -668,17 +501,20 @@ impl DesignerDocument {
                 if !(MIN_FORM_SIZE..=MAX_FORM_SIZE).contains(&width) {
                     return Err("Width is outside the supported designer range");
                 }
-                self.width = width;
+                self.resize_form(width, self.height);
             }
             "height" => {
                 let height = parse_u32(value).ok_or("Height must be a number")?;
                 if !(MIN_FORM_SIZE..=MAX_FORM_SIZE).contains(&height) {
                     return Err("Height is outside the supported designer range");
                 }
-                self.height = height;
+                self.resize_form(self.width, height);
             }
             "background_color" => {
-                validate_argb_color(value)?;
+                if !value.is_empty() {
+                    validate_argb_color(value)?;
+                }
+                self.background = String::from(value);
             }
             _ => return Err("Unknown form property"),
         }
@@ -688,11 +524,13 @@ impl DesignerDocument {
     pub fn to_designer_metadata(&self) -> String {
         let mut out = String::from("anycode-designer-v1\n");
         out.push_str(&format!(
-            "form name=\"{}\" title=\"{}\" width={} height={}\n",
+            "form name=\"{}\" title=\"{}\" width={} height={} background=\"{}\" load=\"{}\"\n",
             escape(&self.form_name),
             escape(&self.title),
             self.width,
-            self.height
+            self.height,
+            escape(&self.background),
+            escape(&self.on_load)
         ));
         for control in &self.controls {
             out.push_str(&format!(
@@ -740,7 +578,10 @@ impl DesignerDocument {
             self.width, self.height
         ));
         out.push_str("        let tc = ui::theme::colors();\n");
-        out.push_str("        root.set_color(tc.editor_bg);\n");
+        out.push_str(&format!(
+            "        root.set_color({});\n",
+            rust_color_code(&self.background, "tc.window_bg")
+        ));
         for control in &self.controls {
             out.push_str(&control_constructor(control));
             out.push_str(&format!(
@@ -827,7 +668,11 @@ impl DesignerDocument {
             "    root.setSize({}, {});\n",
             self.width, self.height
         ));
-        out.push_str("    root.setColor(ui.theme.colors().editorBg);\n");
+        if color_hex(&self.background).is_some() {
+            out.push_str(&format!("    root.setColor(\"{}\");\n", self.background));
+        } else {
+            out.push_str("    root.setColor(ui.theme.colors().editorBg);\n");
+        }
         for control in &self.controls {
             out.push_str(&js_control_constructor(control));
             out.push_str(&format!(
@@ -849,12 +694,31 @@ impl DesignerDocument {
                     .unwrap_or(false)
             }) {
                 out.push_str(&format!("    {}.add({});\n", parent_name, control.name));
+            } else if let Some(pages) = self.container_of(control) {
+                let page = paged_panel_name(&pages.name, control.page_index());
+                out.push_str(&format!("    {}.add({});\n", page, control.name));
             } else {
                 out.push_str(&format!("    root.add({});\n", control.name));
             }
+            if is_paged_kind(&control.kind) && self.has_paged_children(&control.name) {
+                out.push_str(&self.js_pages_code(control));
+            }
         }
         for control in &self.controls {
+            let pages = is_paged_kind(&control.kind) && self.has_paged_children(&control.name);
+            if pages {
+                // One function per event: it changes the page and tells the program.
+                let handler = control.bound_event("OnChanged");
+                let tell = if handler.is_empty() { handler } else { format!(" events.{}();", handler) };
+                out.push_str(&format!(
+                    "    {0}.onActiveChanged(() => {{ {0}_show();{1} }});\n    {0}_show();\n",
+                    control.name, tell
+                ));
+            }
             for (event_name, handler) in event_handler_bindings(control) {
+                if pages && same_property(&event_name, "OnChanged") {
+                    continue;
+                }
                 if let Some(method) = js_event_hook_method(control.kind.as_str(), &event_name) {
                     out.push_str(&format!(
                         "    {}.{}(() => events.{}());\n",
@@ -862,6 +726,9 @@ impl DesignerDocument {
                     ));
                 }
             }
+        }
+        if !self.on_load.is_empty() {
+            out.push_str(&format!("    events.{}();\n", self.on_load));
         }
         out.push_str("    return {\n      root: root,\n");
         for control in &self.controls {
@@ -879,7 +746,7 @@ impl DesignerDocument {
         let struct_name = &self.form_name;
         let ui_struct = format!("{}Ui", self.form_name);
         let mut out = String::from("// Made by the form designer, which overwrites changes. Your code goes to events.rs.\n");
-        if self.controls.iter().any(|c| !event_handler_bindings(c).is_empty()) {
+        if !self.on_load.is_empty() || self.controls.iter().any(|c| !event_handler_bindings(c).is_empty()) {
             out.push_str("use super::events;\n");
         }
         out.push_str(&format!("use super::designer::{};\n\n", ui_struct));
@@ -898,6 +765,9 @@ impl DesignerDocument {
                     ));
                 }
             }
+        }
+        if !self.on_load.is_empty() {
+            out.push_str(&format!("        events::{}(&ui);\n", self.on_load));
         }
         out.push_str("        Self { ui }\n    }\n\n");
         out.push_str("    pub fn root(&self) -> &libanyui_client::View {\n");
@@ -931,6 +801,9 @@ impl DesignerDocument {
 
     pub fn events_rs(&self) -> String {
         let mut out = String::from("// What happens when somebody uses the form.\n");
+        if !self.on_load.is_empty() {
+            out.push_str(&event_handler_rs(&self.on_load));
+        }
         for control in &self.controls {
             for (_event_name, handler) in event_handler_bindings(control) {
                 out.push_str(&event_handler_rs(&handler));
@@ -986,6 +859,31 @@ impl DesignerDocument {
             .any(|control| control.parent_name() == Some(parent_name))
     }
 
+    fn js_pages_code(&self, control: &DesignerControl) -> String {
+        let parent = self.container_of(control).map_or("root", |parent| parent.name.as_str());
+        let mut names = Vec::new();
+        let mut out = String::new();
+        for index in 0..self.page_count_for_paged_control(control) {
+            let page = paged_panel_name(&control.name, index);
+            out.push_str(&format!(
+                "    const {page} = new ui.View();\n    {page}.setPosition({}, {});\n    {page}.setSize({}, {});\n",
+                control.x,
+                control.y + paged_content_offset_y(control),
+                control.width,
+                paged_content_height(control)
+            ));
+            out.push_str(&js_anchor_code(&page, control.sides()));
+            out.push_str(&format!("    {}.add({});\n", parent, page));
+            names.push(page);
+        }
+        out.push_str(&format!(
+            "    const {0}_show = () => [{1}].forEach((page, i) => page.setVisible(i === {0}.getState()));\n",
+            control.name,
+            names.join(", ")
+        ));
+        out
+    }
+
     fn paged_panels_code(&self, control: &DesignerControl) -> String {
         let page_count = self.page_count_for_paged_control(control);
         let mut out = String::new();
@@ -1005,9 +903,10 @@ impl DesignerDocument {
                 paged_content_height(control)
             ));
             out.push_str(&format!(
-                "        {}.set_color(tc.editor_bg);\n",
+                "        {}.set_color(tc.window_bg);\n",
                 panel_name
             ));
+            out.push_str(&anchor_code(&panel_name, control.sides()));
             if let Some(parent_name) = control.parent_name().filter(|parent_name| {
                 self.controls
                     .iter()
@@ -1046,6 +945,30 @@ impl DesignerDocument {
         count
     }
 
+    /// Functions already connected keep their names, the program has them.
+    fn rename_control(&mut self, old: &str, new: &str) -> Result<(), &'static str> {
+        if old == new {
+            return Ok(());
+        }
+        if !is_valid_control_name(new) {
+            return Err("The name may contain letters, digits and _ and starts with a letter");
+        }
+        if self.controls.iter().any(|control| control.name != old && control.name.eq_ignore_ascii_case(new)) {
+            return Err("Another control has this name");
+        }
+        for control in &mut self.controls {
+            if control.name == old {
+                for (event, handler) in event_handler_bindings(control) {
+                    control.set_custom_property(&event, &handler);
+                }
+                control.name = String::from(new);
+            } else if control.parent_name() == Some(old) {
+                control.set_parent_name(Some(new));
+            }
+        }
+        Ok(())
+    }
+
     pub fn update_control_property(
         &mut self,
         control_name: &str,
@@ -1060,6 +983,7 @@ impl DesignerDocument {
             return Err("Designer control not found");
         };
         match normalized_property(property_name) {
+            "name" => return self.rename_control(control_name, value),
             "text" => control.text = String::from(value),
             "x" => {
                 let x = parse_i32(value).ok_or("X must be a number")?;
@@ -1080,18 +1004,26 @@ impl DesignerDocument {
                 if !(MIN_CONTROL_SIZE..=MAX_CONTROL_SIZE).contains(&width) {
                     return Err("Width is outside the supported designer range");
                 }
+                let old = (control.width, control.height);
                 control.width = width;
+                self.content_resized(control_name, old);
             }
             "height" => {
                 let height = parse_u32(value).ok_or("Height must be a number")?;
                 if !(MIN_CONTROL_SIZE..=MAX_CONTROL_SIZE).contains(&height) {
                     return Err("Height is outside the supported designer range");
                 }
+                let old = (control.width, control.height);
                 control.height = height;
+                self.content_resized(control_name, old);
             }
             "text_color" | "background_color" | "border_color" => {
-                validate_argb_color(value)?;
-                control.set_custom_property(property_name, value);
+                if value.is_empty() {
+                    control.properties.retain(|property| !same_property(&property.name, property_name));
+                } else {
+                    validate_argb_color(value)?;
+                    control.set_custom_property(property_name, value);
+                }
             }
             "onclick" | "ondoubleclick" | "onchanged" | "onsubmit" => {
                 if !is_valid_control_name(value) {
@@ -1101,6 +1033,7 @@ impl DesignerDocument {
             }
             _ => control.set_custom_property(property_name, value),
         }
+        self.settle();
         Ok(())
     }
 
@@ -1135,40 +1068,6 @@ impl DesignerDocument {
         Ok(name)
     }
 
-    pub fn add_control_copy(
-        &mut self,
-        template: &DesignerControl,
-        offset_x: i32,
-        offset_y: i32,
-    ) -> Result<String, &'static str> {
-        let name = self.next_control_name(default_control_base_name(template.kind.as_str()));
-        let parent_name = template
-            .parent_name()
-            .filter(|parent_name| {
-                self.controls
-                    .iter()
-                    .any(|control| control.name == *parent_name)
-            })
-            .map(String::from);
-        let (x, y, width, height) = self.fit_bounds_to_container(
-            parent_name.as_deref(),
-            template.x.saturating_add(offset_x),
-            template.y.saturating_add(offset_y),
-            template.width,
-            template.height,
-        );
-        let mut control = template.clone();
-        control.name = name.clone();
-        control.x = x;
-        control.y = y;
-        control.width = width;
-        control.height = height;
-        control.set_parent_name(parent_name.as_deref());
-        self.controls.push(control);
-        self.normalize_layout();
-        Ok(name)
-    }
-
     pub fn set_control_bounds(
         &mut self,
         control_name: &str,
@@ -1194,29 +1093,11 @@ impl DesignerDocument {
         };
         control.x = x;
         control.y = y;
+        let old = (control.width, control.height);
         control.width = width;
         control.height = height;
+        self.content_resized(control_name, old);
         Ok(())
-    }
-
-    pub fn remove_control(&mut self, control_name: &str) -> Result<(), &'static str> {
-        let Some(index) = self
-            .controls
-            .iter()
-            .position(|control| control.name == control_name)
-        else {
-            return Err("Designer control not found");
-        };
-        self.controls.remove(index);
-        Ok(())
-    }
-
-    pub fn control_property_name_at(&self, control_name: &str, index: u32) -> String {
-        self.controls
-            .iter()
-            .find(|control| control.name == control_name)
-            .map(|control| control.property_name_at(index))
-            .unwrap_or_else(|| String::from("Text"))
     }
 
     pub fn control_property_value(&self, control_name: &str, property_name: &str) -> String {
@@ -1262,7 +1143,7 @@ impl DesignerDocument {
         if is_paged_kind(&parent.kind) {
             Some((x, y.saturating_add(paged_content_offset_y(parent))))
         } else {
-            Some((x, y))
+            Some((x, y.saturating_add(super::designer_arrange::header(parent))))
         }
     }
 
@@ -1274,7 +1155,8 @@ impl DesignerDocument {
         if is_paged_kind(&parent.kind) {
             Some((parent.width, paged_content_height(parent)))
         } else {
-            Some((parent.width, parent.height))
+            let header = super::designer_arrange::header(parent) as u32;
+            Some((parent.width, parent.height.saturating_sub(header)))
         }
     }
 
@@ -1305,6 +1187,8 @@ impl DesignerDocument {
                     y = y.saturating_add(py);
                     if is_paged_kind(&parent.kind) {
                         y = y.saturating_add(paged_content_offset_y(parent));
+                    } else {
+                        y = y.saturating_add(super::designer_arrange::header(parent));
                     }
                 }
             }
@@ -1312,7 +1196,7 @@ impl DesignerDocument {
         Some((x, y, control.width, control.height))
     }
 
-    fn next_control_name(&self, base_name: &str) -> String {
+    pub(super) fn next_control_name(&self, base_name: &str) -> String {
         let mut index = 1u32;
         loop {
             let candidate = format!("{}{}", base_name, index);
@@ -1327,7 +1211,7 @@ impl DesignerDocument {
         }
     }
 
-    fn fit_bounds_to_container(
+    pub(super) fn fit_bounds_to_container(
         &self,
         parent_name: Option<&str>,
         x: i32,
@@ -1382,6 +1266,8 @@ pub fn try_create_designer_from_rust_ui(file_path: &str) -> Option<String> {
         title: form_name,
         width: 640,
         height: 420,
+        background: String::new(),
+        on_load: String::new(),
         controls: Vec::new(),
     };
     import_rust_controls(&data, &mut doc);
@@ -1771,7 +1657,7 @@ fn event_hook_method(kind: &str, event_name: &str) -> Option<&'static str> {
     }
 }
 
-fn default_control_base_name(kind_name: &str) -> &'static str {
+pub fn default_control_base_name(kind_name: &str) -> &'static str {
     match kind_name {
         "Alert" => "alert",
         "AutoCompleteTextField" => "auto_complete",
@@ -2022,7 +1908,7 @@ fn is_valid_control_name(name: &str) -> bool {
     true
 }
 
-fn default_control_size(kind: &DesignerControlKind) -> (u32, u32) {
+pub fn default_control_size(kind: &DesignerControlKind) -> (u32, u32) {
     match kind {
         DesignerControlKind::Badge
         | DesignerControlKind::Button
@@ -2074,10 +1960,15 @@ fn default_control_text(kind: &DesignerControlKind, name: &str) -> String {
         | DesignerControlKind::RadioGroup
         | DesignerControlKind::SegmentedControl
         | DesignerControlKind::TabBar => String::from("Item 1|Item 2"),
-        DesignerControlKind::TextArea
-        | DesignerControlKind::TextEditor
-        | DesignerControlKind::TextField => String::new(),
-        _ => String::from(name),
+        DesignerControlKind::Alert
+        | DesignerControlKind::Badge
+        | DesignerControlKind::Expander
+        | DesignerControlKind::GroupBox
+        | DesignerControlKind::IconButton
+        | DesignerControlKind::NavigationBar
+        | DesignerControlKind::StatusIndicator
+        | DesignerControlKind::Tooltip => String::from(name),
+        _ => String::new(),
     }
 }
 
@@ -2136,16 +2027,24 @@ fn rust_control_type(kind: &DesignerControlKind) -> &'static str {
     }
 }
 
+fn columns_code(control: &DesignerControl) -> String {
+    let columns: Vec<String> = control
+        .property_value("Columns")
+        .split('|')
+        .filter(|title| !title.trim().is_empty())
+        .map(|title| format!("ui::ColumnDef::new(\"{}\")", escape(title.trim())))
+        .collect();
+    columns.join(", ")
+}
+
 fn control_constructor(control: &DesignerControl) -> String {
     match &control.kind {
-        DesignerControlKind::AutoCompleteTextField
-        | DesignerControlKind::ComboBox
+        DesignerControlKind::ComboBox
         | DesignerControlKind::DatePicker
         | DesignerControlKind::DateTimePicker
         | DesignerControlKind::FlowPanel
         | DesignerControlKind::RadioGroup
         | DesignerControlKind::ScrollView
-        | DesignerControlKind::SearchField
         | DesignerControlKind::Spinner
         | DesignerControlKind::SplitView
         | DesignerControlKind::Stepper
@@ -2156,7 +2055,10 @@ fn control_constructor(control: &DesignerControl) -> String {
             control.name,
             rust_control_type(&control.kind)
         ),
-        DesignerControlKind::TextArea | DesignerControlKind::TextField => {
+        DesignerControlKind::AutoCompleteTextField
+        | DesignerControlKind::SearchField
+        | DesignerControlKind::TextArea
+        | DesignerControlKind::TextField => {
             let mut out = format!(
                 "        let {} = ui::{}::new();\n",
                 control.name,
@@ -2207,8 +2109,8 @@ fn control_constructor(control: &DesignerControl) -> String {
             rust_control_type(&control.kind)
         ),
         DesignerControlKind::DataGrid => format!(
-            "        let {0} = ui::DataGrid::new({1}, {2});\n        {0}.set_columns(&[ui::ColumnDef::new(\"Name\"), ui::ColumnDef::new(\"Value\")]);\n",
-            control.name, control.width, control.height
+            "        let {0} = ui::DataGrid::new({1}, {2});\n        {0}.set_columns(&[{3}]);\n",
+            control.name, control.width, control.height, columns_code(control)
         ),
         DesignerControlKind::DropDown
         | DesignerControlKind::ListBox
@@ -2236,8 +2138,34 @@ fn control_constructor(control: &DesignerControl) -> String {
     }
 }
 
+/// Left and top is what a control does anyway.
+fn anchor_code(name: &str, sides: u32) -> String {
+    use super::designer_arrange::{side_names, LEFT, TOP};
+    if sides == LEFT | TOP {
+        return String::new();
+    }
+    let names: Vec<String> = side_names(sides).map(|side| format!("ui::ANCHOR_{}", side.to_ascii_uppercase())).collect();
+    let sides = if names.is_empty() { String::from("0") } else { names.join(" | ") };
+    format!("        {}.set_anchor({});\n", name, sides)
+}
+
+fn js_anchor_code(name: &str, sides: u32) -> String {
+    anchor_code(name, sides).replacen("        ", "    ", 1).replace("ui::", "ui.").replace("set_anchor", "setAnchor")
+}
+
+/// The bar above pages keeps its height; the pages below it grow.
+fn own_sides(control: &DesignerControl) -> u32 {
+    use super::designer_arrange::{BOTTOM, TOP};
+    let sides = control.sides();
+    if is_paged_kind(&control.kind) && sides & (TOP | BOTTOM) == TOP | BOTTOM {
+        sides & !BOTTOM
+    } else {
+        sides
+    }
+}
+
 fn control_layout_code(control: &DesignerControl) -> String {
-    let mut out = String::new();
+    let mut out = anchor_code(&control.name, own_sides(control));
     for property in &control.properties {
         match normalized_property(&property.name) {
             "dock" => {
@@ -2331,6 +2259,16 @@ fn control_layout_code(control: &DesignerControl) -> String {
                     ));
                 }
             }
+            "text_align" => out.push_str(&format!(
+                "        {}.set_text_align({});\n",
+                control.name,
+                align_code(&property.value)
+            )),
+            "font_weight" => out.push_str(&format!(
+                "        {}.set_font({});\n",
+                control.name,
+                property.value.eq_ignore_ascii_case("Bold") as u32
+            )),
             "read_only" => {
                 let value = rust_bool_code(&property.value, false);
                 if matches!(control.kind, DesignerControlKind::TextArea) {
@@ -2447,7 +2385,7 @@ fn js_control_constructor(control: &DesignerControl) -> String {
 }
 
 fn js_control_layout_code(control: &DesignerControl) -> String {
-    let mut out = String::new();
+    let mut out = js_anchor_code(&control.name, own_sides(control));
     for property in &control.properties {
         match normalized_property(&property.name) {
             "dock" => out.push_str(&format!(
@@ -2527,6 +2465,16 @@ fn js_control_layout_code(control: &DesignerControl) -> String {
                 control.name,
                 escape(&property.value)
             )),
+            "text_align" => out.push_str(&format!(
+                "    {}.setState({});\n",
+                control.name,
+                match property.value.as_str() { "Center" => 1, "Right" => 2, _ => 0 }
+            )),
+            "font_weight" => out.push_str(&format!(
+                "    {}.setFont({});\n",
+                control.name,
+                property.value.eq_ignore_ascii_case("Bold") as u32
+            )),
             "read_only" => out.push_str(&format!(
                 "    {}.setReadOnly({});\n",
                 control.name,
@@ -2570,6 +2518,14 @@ fn js_event_hook_method(kind: &str, event_name: &str) -> Option<&'static str> {
     })
 }
 
+fn align_code(value: &str) -> &'static str {
+    match value {
+        "Center" => "ui::TEXT_ALIGN_CENTER",
+        "Right" => "ui::TEXT_ALIGN_RIGHT",
+        _ => "ui::TEXT_ALIGN_LEFT",
+    }
+}
+
 fn supports_orientation(kind: &DesignerControlKind) -> bool {
     matches!(
         kind,
@@ -2577,14 +2533,19 @@ fn supports_orientation(kind: &DesignerControlKind) -> bool {
     )
 }
 
-fn is_paged_kind(kind: &DesignerControlKind) -> bool {
+pub fn is_paged_kind(kind: &DesignerControlKind) -> bool {
     matches!(
         kind,
         DesignerControlKind::SegmentedControl | DesignerControlKind::TabBar
     )
 }
 
-fn is_addable_container_kind(kind: &DesignerControlKind) -> bool {
+/// Controls can be put into it.
+pub fn holds_controls(kind: &DesignerControlKind) -> bool {
+    is_paged_kind(kind) || is_addable_container_kind(kind)
+}
+
+pub fn is_addable_container_kind(kind: &DesignerControlKind) -> bool {
     matches!(
         kind,
         DesignerControlKind::Card
@@ -2599,7 +2560,7 @@ fn is_addable_container_kind(kind: &DesignerControlKind) -> bool {
     )
 }
 
-fn page_index_for_control(control: &DesignerControl, local_x: i32) -> u32 {
+pub fn page_index_for_control(control: &DesignerControl, local_x: i32) -> u32 {
     let count = page_count_for_control(control).max(1);
     let tab_width = (control.width as i32 / count as i32).max(1);
     ((local_x.max(0) / tab_width) as u32).min(count.saturating_sub(1))
@@ -2616,7 +2577,7 @@ fn page_count_for_control(control: &DesignerControl) -> u32 {
     count.max(2)
 }
 
-fn choice_items(control: &DesignerControl) -> String {
+pub fn choice_items(control: &DesignerControl) -> String {
     control
         .properties
         .iter()
@@ -2629,7 +2590,15 @@ fn choice_items(control: &DesignerControl) -> String {
 fn default_property_value(kind: &DesignerControlKind, property_name: &str) -> String {
     match normalized_property(property_name) {
         "enabled" | "visible" => String::from("true"),
+        "anchor" => String::from("Left, Top"),
+        "columns" => String::from("Name|Value"),
+        "text_align" => String::from("Left"),
+        "font_weight" => String::from("Normal"),
+        "font_size" => String::from("14"),
+        "checked" | "read_only" | "password" => String::from("false"),
+        "value" | "max_length" => String::from("0"),
         "dock" => String::from("None"),
+        "padding" if matches!(kind, DesignerControlKind::GroupBox | DesignerControlKind::Expander) => String::from("10"),
         "padding" | "margin" => String::from("0"),
         "orientation" if supports_orientation(kind) => String::from("Vertical"),
         "selected_index" | "active_page" => String::from("0"),
@@ -2650,11 +2619,11 @@ fn default_property_value(kind: &DesignerControlKind, property_name: &str) -> St
     }
 }
 
-fn paged_content_offset_y(control: &DesignerControl) -> i32 {
+pub fn paged_content_offset_y(control: &DesignerControl) -> i32 {
     control.height as i32 + 8
 }
 
-fn paged_content_height(control: &DesignerControl) -> u32 {
+pub fn paged_content_height(control: &DesignerControl) -> u32 {
     control
         .property_value("PageHeight")
         .parse::<u32>()
@@ -2703,7 +2672,7 @@ fn js_orientation_code(value: &str) -> &'static str {
     }
 }
 
-fn parse_box_edges(value: &str) -> (i32, i32, i32, i32) {
+pub fn parse_box_edges(value: &str) -> (i32, i32, i32, i32) {
     let mut parts = value
         .split(',')
         .map(|part| parse_i32(part.trim()).unwrap_or(0));
@@ -2719,7 +2688,7 @@ fn parse_box_edges(value: &str) -> (i32, i32, i32, i32) {
     }
 }
 
-fn normalized_layout_value(value: &str) -> &'static str {
+pub fn normalized_layout_value(value: &str) -> &'static str {
     let value = value.trim();
     if value.eq_ignore_ascii_case("top") || value == "1" {
         "top"
@@ -2742,7 +2711,7 @@ fn has_property_name(names: &[&str], name: &str) -> bool {
     names.iter().any(|candidate| same_property(candidate, name))
 }
 
-fn same_property(a: &str, b: &str) -> bool {
+pub fn same_property(a: &str, b: &str) -> bool {
     let na = normalized_property(a);
     let nb = normalized_property(b);
     if na == "custom" || nb == "custom" {
@@ -2754,6 +2723,8 @@ fn same_property(a: &str, b: &str) -> bool {
 
 fn normalized_property(value: &str) -> &'static str {
     match value {
+        "Name" | "name" => "name",
+        "Title" | "title" => "title",
         "Text" | "text" => "text",
         "X" | "x" => "x",
         "Y" | "y" => "y",
@@ -2777,6 +2748,8 @@ fn normalized_property(value: &str) -> &'static str {
         "Items" | "items" => "items",
         "SelectedIndex" | "selected_index" | "selectedindex" => "selected_index",
         "Dock" | "dock" => "dock",
+        "Anchor" | "anchor" => "anchor",
+        "Columns" | "columns" => "columns",
         "Padding" | "padding" => "padding",
         "Margin" | "margin" => "margin",
         "Orientation" | "orientation" => "orientation",
@@ -2840,16 +2813,40 @@ fn to_module_name(name: &str) -> String {
     out.trim_matches('_').into()
 }
 
+/// Value of `name=` in a line of `name=value` pairs. A quoted value can hold
+/// anything, also what looks like another pair.
 fn attr(line: &str, name: &str) -> Option<String> {
-    let needle = format!("{}=", name);
-    let pos = line.find(&needle)? + needle.len();
-    let rest = &line[pos..];
-    if let Some(rest) = rest.strip_prefix('"') {
-        let end = rest.find('"')?;
-        Some(String::from(&rest[..end]))
-    } else {
-        let end = rest.find(' ').unwrap_or(rest.len());
-        Some(String::from(&rest[..end]))
+    let mut chars = line.chars().peekable();
+    loop {
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        chars.peek()?;
+        let mut key = String::new();
+        while let Some(c) = chars.next_if(|c| *c != '=' && !c.is_whitespace()) {
+            key.push(c);
+        }
+        if chars.next_if_eq(&'=').is_none() {
+            continue;
+        }
+        let mut value = String::new();
+        if chars.next_if_eq(&'"').is_some() {
+            while let Some(c) = chars.next() {
+                match c {
+                    '"' => break,
+                    '\\' => match chars.next()? {
+                        'n' => value.push('\n'),
+                        other => value.push(other),
+                    },
+                    _ => value.push(c),
+                }
+            }
+        } else {
+            while let Some(c) = chars.next_if(|c| !c.is_whitespace()) {
+                value.push(c);
+            }
+        }
+        if key == name {
+            return Some(value);
+        }
     }
 }
 
@@ -2865,7 +2862,7 @@ fn attr_i32(line: &str, name: &str, default: i32) -> i32 {
         .unwrap_or(default)
 }
 
-fn parse_u32(value: &str) -> Option<u32> {
+pub fn parse_u32(value: &str) -> Option<u32> {
     let mut out = 0u32;
     for b in value.bytes() {
         if !b.is_ascii_digit() {
@@ -2896,7 +2893,7 @@ fn parse_i32(value: &str) -> Option<i32> {
     }
 }
 
-fn parse_boolish(value: &str) -> Option<bool> {
+pub fn parse_boolish(value: &str) -> Option<bool> {
     let value = value.trim();
     if value.eq_ignore_ascii_case("true")
         || value.eq_ignore_ascii_case("yes")
@@ -2972,6 +2969,7 @@ fn escape(value: &str) -> String {
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
             _ => out.push(ch),
         }
     }

@@ -186,6 +186,39 @@ DOCK_RIGHT              = 4    // Right edge, stretches full height
 DOCK_FILL               = 5    // Fills remaining space (add last)
 ```
 
+### Anchor Sides (ANCHOR_*)
+
+```rust
+ANCHOR_LEFT             = 1
+ANCHOR_TOP              = 2
+ANCHOR_RIGHT            = 4
+ANCHOR_BOTTOM           = 8
+```
+
+For controls without a dock style. `set_anchor()` takes the sides added up; the
+control keeps its distance to them when the parent changes its size.
+
+| Sides of one direction | Effect |
+|---|---|
+| near one (default) | stays where it is |
+| both | grows with the parent |
+| far one | moves along with the far edge |
+| none | stays in the middle of the room |
+
+The distances are those at the moment the program last placed the control or
+added it to its parent. Give the parent its size **before** adding children:
+
+```rust
+let root = ui::View::new();
+root.set_size(480, 320);
+let ok = ui::Button::new("OK");
+ok.set_position(380, 280);
+ok.set_size(84, 28);
+ok.set_anchor(ui::ANCHOR_RIGHT | ui::ANCHOR_BOTTOM);
+root.add(&ok);
+root.set_dock(ui::DOCK_FILL);
+```
+
 ### Orientation (ORIENTATION_*)
 
 ```rust
@@ -366,6 +399,7 @@ fn set_font(&self, font_id: u32)
 
 ```rust
 fn set_dock(&self, dock_style: u32)      // DOCK_NONE..DOCK_FILL
+fn set_anchor(&self, sides: u32)         // ANCHOR_* added up
 fn set_padding(&self, left: i32, top: i32, right: i32, bottom: i32)
 fn set_margin(&self, left: i32, top: i32, right: i32, bottom: i32)
 ```

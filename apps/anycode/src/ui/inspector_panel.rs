@@ -1,616 +1,532 @@
-use alloc::format;
-use alloc::string::String;
-use libanyui_client as ui;
+//! Properties and events of what is selected, and the list of all elements.
 
-use crate::logic::designer::{DesignerControl, DesignerDocument};
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec::Vec;
+use anyos_std::i18n::{t, tf};
+use core::cell::{Cell, RefCell};
+use libanyui_client as ui;
+use ui::IconType;
+
+use crate::logic::designer::{self, DesignerControl, DesignerDocument};
+use crate::logic::designer_arrange::{sides_text, BOTTOM, LEFT, RIGHT, TOP};
+use crate::logic::form_editor as editor;
 use crate::logic::storyboard::StoryboardSegue;
 
-const STYLE_BOLD: u32 = 1;
+const EVENTS: [&str; 4] = ["OnClick", "OnDoubleClick", "OnChanged", "OnSubmit"];
+const WIDTH: u32 = 240;
+const PICKER_W: u32 = 84;
+const PICKER_H: u32 = 64;
+
+type Nodes = Rc<RefCell<Vec<(u32, Option<String>)>>>;
 
 pub struct InspectorPanel {
     pub panel: ui::View,
-    pub property_dropdown: ui::DropDown,
     pub property_grid: ui::DataGrid,
     pub event_grid: ui::DataGrid,
-    pub property_value: ui::TextField,
-    pub btn_apply_property: ui::Button,
     pub btn_pick_color: ui::PlainButton,
-    pub btn_delete_control: ui::Button,
+    pub btn_delete: ui::PlainButton,
     title: ui::Label,
     subtitle: ui::Label,
-    tabs: ui::TabBar,
+    tabs: ui::SegmentedControl,
     property_page: ui::View,
     event_page: ui::View,
+    empty: ui::Label,
     tree: ui::TreeView,
-    property_editor: ui::View,
+    anchor_box: ui::View,
+    anchor: ui::Canvas,
+    anchor_hint: ui::Label,
+    sides: Rc<Cell<u32>>,
+    /// Names of the rows, as the form's file knows them.
+    properties: RefCell<Vec<&'static str>>,
+    events: RefCell<Vec<&'static str>>,
+    nodes: Nodes,
+    outline: RefCell<String>,
+    filling: Rc<Cell<bool>>,
 }
 
 impl InspectorPanel {
     pub fn new() -> Self {
         let tc = ui::theme::colors();
-        let panel = ui::View::new();
-        panel.set_dock(ui::DOCK_FILL);
-        panel.set_color(tc.sidebar_bg);
+        let area = || {
+            let view = ui::View::new();
+            view.set_dock(ui::DOCK_FILL);
+            view.set_color(tc.sidebar_bg);
+            view
+        };
+        let panel = area();
 
         let header = ui::View::new();
         header.set_dock(ui::DOCK_TOP);
-        header.set_size(240, 58);
+        header.set_size(WIDTH, 50);
         header.set_color(tc.sidebar_bg);
         panel.add(&header);
-
-        let title = ui::Label::new(anyos_std::i18n::t("Properties"));
-        title.set_position(12, 10);
-        title.set_size(210, 20);
+        let button = |icon: &str, hint: &str, right: i32| {
+            let button = ui::PlainButton::new("");
+            button.set_dock(ui::DOCK_RIGHT);
+            button.set_size(30, 30);
+            button.set_margin(0, 10, right, 10);
+            button.set_system_icon(icon, IconType::Outline, tc.text, 18);
+            button.set_tooltip(t(hint));
+            button.set_visible(false);
+            header.add(&button);
+            button
+        };
+        let btn_delete = button("trash", "Delete", 8);
+        let btn_pick_color = button("palette", "Pick color", 0);
+        let names = ui::View::new();
+        names.set_dock(ui::DOCK_FILL);
+        names.set_color(tc.sidebar_bg);
+        header.add(&names);
+        let title = ui::Label::new(t("Properties"));
+        title.set_dock(ui::DOCK_TOP);
+        title.set_size(150, 18);
+        title.set_margin(12, 8, 4, 0);
+        title.set_font(1);
         title.set_font_size(13);
         title.set_text_color(tc.text);
-        header.add(&title);
-
-        let subtitle = ui::Label::new(anyos_std::i18n::t("No selection"));
-        subtitle.set_position(12, 32);
-        subtitle.set_size(210, 16);
-        subtitle.set_font_size(10);
+        names.add(&title);
+        let subtitle = ui::Label::new("");
+        subtitle.set_dock(ui::DOCK_TOP);
+        subtitle.set_size(150, 16);
+        subtitle.set_margin(12, 2, 4, 0);
+        subtitle.set_font_size(11);
         subtitle.set_text_color(tc.text_secondary);
-        header.add(&subtitle);
+        names.add(&subtitle);
 
-        let tabs = ui::TabBar::new(anyos_std::i18n::t("Properties|Events"));
+        let tabs = ui::SegmentedControl::new(t("Properties|Events"));
         tabs.set_dock(ui::DOCK_TOP);
-        tabs.set_size(240, 30);
-        tabs.set_color(tc.toolbar_bg);
-        tabs.set_style(ui::STYLE_ACTIVE_BG, tc.sidebar_bg);
-        tabs.set_style(ui::STYLE_ACTIVE_TEXT, tc.text);
-        tabs.set_style(ui::STYLE_INACTIVE_BG, tc.toolbar_bg);
-        tabs.set_style(ui::STYLE_INACTIVE_TEXT, tc.text_secondary);
-        tabs.set_style(ui::STYLE_HOVER_BG, tc.control_hover);
-        tabs.set_style(ui::STYLE_ACCENT, tc.accent);
-        tabs.set_style(ui::STYLE_RADIUS, 3);
-        tabs.set_visible(false);
+        tabs.set_size(WIDTH, 28);
+        tabs.set_margin(4, 2, 4, 6);
         panel.add(&tabs);
 
-        let property_page = ui::View::new();
-        property_page.set_dock(ui::DOCK_FILL);
-        property_page.set_color(tc.sidebar_bg);
-        property_page.set_visible(false);
-        panel.add(&property_page);
+        // Everything on the form, below the properties.
+        let tree = ui::TreeView::new(WIDTH, 180);
+        tree.set_dock(ui::DOCK_BOTTOM);
+        tree.set_size(WIDTH, 180);
+        tree.set_indent_width(14);
+        tree.set_row_height(24);
+        panel.add(&tree);
+        let line = ui::Divider::new();
+        line.set_dock(ui::DOCK_BOTTOM);
+        line.set_size(WIDTH, 1);
+        panel.add(&line);
 
-        let event_page = ui::View::new();
-        event_page.set_dock(ui::DOCK_FILL);
-        event_page.set_color(tc.sidebar_bg);
-        event_page.set_visible(false);
+        let empty = ui::Label::new(t("Select something to see its properties."));
+        empty.set_dock(ui::DOCK_TOP);
+        empty.set_size(WIDTH, 40);
+        empty.set_margin(12, 12, 12, 0);
+        empty.set_font_size(12);
+        empty.set_text_color(tc.text_secondary);
+        panel.add(&empty);
+
+        let property_page = area();
+        panel.add(&property_page);
+        let event_page = area();
         panel.add(&event_page);
 
-        let tree = ui::TreeView::new(240, 420);
-        tree.set_dock(ui::DOCK_FILL);
-        tree.set_indent_width(14);
-        tree.set_row_height(20);
-        property_page.add(&tree);
+        let anchor_box = ui::View::new();
+        anchor_box.set_dock(ui::DOCK_BOTTOM);
+        anchor_box.set_size(WIDTH, PICKER_H + 20);
+        anchor_box.set_color(tc.sidebar_bg);
+        property_page.add(&anchor_box);
+        let anchor = ui::Canvas::new(PICKER_W, PICKER_H);
+        anchor.set_position(12, 10);
+        anchor.set_interactive(true);
+        anchor.set_tooltip(t("Click a side to hold it"));
+        anchor_box.add(&anchor);
+        let label = ui::Label::new(t("Anchor"));
+        label.set_position(PICKER_W as i32 + 24, 12);
+        label.set_size(120, 18);
+        label.set_font_size(12);
+        label.set_text_color(tc.text);
+        anchor_box.add(&label);
+        let anchor_hint = ui::Label::new("");
+        anchor_hint.set_position(PICKER_W as i32 + 24, 32);
+        anchor_hint.set_size(120, 36);
+        anchor_hint.set_font_size(11);
+        anchor_hint.set_text_color(tc.text_secondary);
+        anchor_box.add(&anchor_hint);
 
-        let property_grid = ui::DataGrid::new(240, 320);
-        property_grid.set_dock(ui::DOCK_FILL);
-        property_grid.set_columns(&[
-            ui::ColumnDef::new(anyos_std::i18n::t("Property")).width(94),
-            ui::ColumnDef::new(anyos_std::i18n::t("Value")).width(146),
-        ]);
-        property_grid.set_row_height(22);
-        property_grid.set_header_height(24);
-        property_grid.set_selection_mode(ui::SELECTION_SINGLE);
-        property_grid.set_editable_columns(1 << 1);
-        property_grid.set_visible(false);
+        let grid = |first: &str, second: &str| {
+            let grid = ui::DataGrid::new(WIDTH, 320);
+            grid.set_dock(ui::DOCK_FILL);
+            grid.set_columns(&[ui::ColumnDef::new(t(first)).width(104), ui::ColumnDef::new(t(second)).width(134)]);
+            grid.set_row_height(26);
+            grid.set_header_height(24);
+            grid.set_selection_mode(ui::SELECTION_SINGLE);
+            grid.set_editable_columns(1 << 1);
+            grid
+        };
+        let property_grid = grid("Property", "Value");
         property_page.add(&property_grid);
-
-        let event_grid = ui::DataGrid::new(240, 320);
-        event_grid.set_dock(ui::DOCK_FILL);
-        event_grid.set_columns(&[
-            ui::ColumnDef::new(anyos_std::i18n::t("Event")).width(94),
-            ui::ColumnDef::new(anyos_std::i18n::t("Handler")).width(142),
-        ]);
-        event_grid.set_row_height(22);
-        event_grid.set_header_height(24);
-        event_grid.set_selection_mode(ui::SELECTION_SINGLE);
-        event_grid.set_editable_columns(1 << 1);
-        event_grid.set_visible(true);
+        let event_grid = grid("Event", "Function");
+        event_grid.set_empty_text(t("This control has no events"));
         event_page.add(&event_grid);
 
-        let property_editor = ui::View::new();
-        property_editor.set_dock(ui::DOCK_BOTTOM);
-        property_editor.set_size(240, 42);
-        property_editor.set_color(tc.sidebar_bg);
-        property_editor.set_visible(false);
-        property_page.add(&property_editor);
-
-        let property_title = ui::Label::new(anyos_std::i18n::t("Value"));
-        property_title.set_position(12, 8);
-        property_title.set_size(210, 18);
-        property_title.set_font_size(11);
-        property_title.set_text_color(tc.text_secondary);
-        property_title.set_visible(false);
-        property_editor.add(&property_title);
-
-        let property_dropdown = ui::DropDown::new(anyos_std::i18n::t("Text|X|Y|Width|Height"));
-        property_dropdown.set_position(12, 2);
-        property_dropdown.set_size(1, 1);
-        property_dropdown.set_visible(false);
-        property_editor.add(&property_dropdown);
-
-        let property_value = ui::TextField::new();
-        property_value.set_position(12, 30);
-        property_value.set_size(176, 28);
-        property_value.set_color(tc.control_bg);
-        property_value.set_text_color(tc.text);
-        property_value.set_visible(false);
-        property_editor.add(&property_value);
-
-        let btn_apply_property = ui::Button::new(anyos_std::i18n::t("Apply"));
-        btn_apply_property.set_position(12, 66);
-        btn_apply_property.set_size(104, 28);
-        btn_apply_property.set_color(tc.accent);
-        btn_apply_property.set_visible(false);
-        property_editor.add(&btn_apply_property);
-
-        let btn_pick_color = ui::PlainButton::new("");
-        btn_pick_color.set_position(12, 7);
-        btn_pick_color.set_size(28, 28);
-        btn_pick_color.set_system_icon("palette", ui::IconType::Outline, tc.text, 18);
-        btn_pick_color.set_tooltip(anyos_std::i18n::t("Pick color"));
-        btn_pick_color.set_visible(false);
-        property_editor.add(&btn_pick_color);
-
-        let btn_delete_control = ui::Button::new(anyos_std::i18n::t("Delete"));
-        btn_delete_control.set_position(46, 7);
-        btn_delete_control.set_size(120, 28);
-        btn_delete_control.set_color(0xff7f1d1d);
-        property_editor.add(&btn_delete_control);
+        let sides = Rc::new(Cell::new(LEFT | TOP));
+        let held = sides.clone();
+        anchor.on_mouse_down(move |x, y, _| {
+            let side = side_at(x, y);
+            if side != 0 {
+                editor::set_property("Anchor", &sides_text(held.get() ^ side));
+            }
+        });
+        let nodes: Nodes = Rc::new(RefCell::new(Vec::new()));
+        let filling = Rc::new(Cell::new(false));
+        let (list, busy) = (nodes.clone(), filling.clone());
+        tree.on_selection_changed(move |_| {
+            if busy.get() {
+                return;
+            }
+            let node = tree.selected();
+            let name = list.borrow().iter().find(|(n, _)| *n == node).map(|(_, name)| name.clone());
+            if let Some(name) = name {
+                editor::select_element(name.as_deref());
+            }
+        });
 
         let this = Self {
             panel,
-            property_dropdown,
             property_grid,
             event_grid,
-            property_value,
-            btn_apply_property,
             btn_pick_color,
-            btn_delete_control,
+            btn_delete,
             title,
             subtitle,
             tabs,
             property_page,
             event_page,
+            empty,
             tree,
-            property_editor,
+            anchor_box,
+            anchor,
+            anchor_hint,
+            sides,
+            properties: RefCell::new(Vec::new()),
+            events: RefCell::new(Vec::new()),
+            nodes,
+            outline: RefCell::new(String::new()),
+            filling,
         };
-        this.tabs
-            .connect_panels(&[&this.property_page, &this.event_page]);
-        this.show_empty();
+        this.tabs.connect_panels(&[&this.property_page, &this.event_page]);
+        this.show_file("");
         this
     }
 
-    pub fn show_empty(&self) {
-        let tc = ui::theme::colors();
-        self.title.set_text(anyos_std::i18n::t("Properties"));
-        self.subtitle.set_text(anyos_std::i18n::t("No selection"));
-        self.tabs.set_visible(false);
-        self.property_page.set_visible(true);
-        self.event_page.set_visible(false);
-        self.property_grid.set_visible(false);
-        self.property_editor.set_visible(false);
+    /// `grid` is for something with properties, `form` for a form.
+    fn arrange(&self, grid: bool, form: bool) {
+        self.empty.set_visible(!grid);
+        self.tabs.set_visible(form);
+        let events = form && self.tabs.get_state() == 1;
+        self.property_page.set_visible(grid && !events);
+        self.event_page.set_visible(events);
+        self.tree.set_visible(form);
         self.btn_pick_color.set_visible(false);
-        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete"));
-        self.btn_delete_control.set_visible(false);
-        self.tree.set_dock(ui::DOCK_FILL);
-        self.tree.set_visible(true);
-        self.tree.clear();
-        let root = self.tree.add_root(anyos_std::i18n::t("Inspector"));
-        self.tree.set_node_style(root, STYLE_BOLD);
-        self.tree.set_node_text_color(root, tc.text_secondary);
-        self.tree.add_child(root, anyos_std::i18n::t("Open a UI .Designer file"));
-        self.tree
-            .add_child(root, anyos_std::i18n::t("or select a designer surface item"));
-        self.tree.set_expanded(root, true);
+        if !form {
+            self.anchor_box.set_visible(false);
+        }
     }
 
     pub fn show_file(&self, file_path: &str) {
-        let tc = ui::theme::colors();
-        self.title.set_text(anyos_std::i18n::t("Properties"));
-        self.subtitle.set_text(file_path);
-        self.tabs.set_visible(false);
-        self.property_page.set_visible(true);
-        self.event_page.set_visible(false);
-        self.property_grid.set_visible(false);
-        self.property_editor.set_visible(false);
-        self.btn_pick_color.set_visible(false);
-        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete"));
-        self.btn_delete_control.set_visible(false);
-        self.tree.set_dock(ui::DOCK_FILL);
-        self.tree.set_visible(true);
-        self.tree.clear();
-        let root = self.tree.add_root(anyos_std::i18n::t("File"));
-        self.tree.set_node_style(root, STYLE_BOLD);
-        self.tree.set_node_text_color(root, tc.text);
-        self.tree.add_child(root, &anyos_std::i18n::tf("Path: {}", &[&(file_path)]));
-        self.tree.set_expanded(root, true);
+        self.title.set_text(t("Properties"));
+        self.subtitle.set_text(crate::util::path::basename(file_path));
+        self.btn_delete.set_visible(false);
+        self.properties.borrow_mut().clear();
+        self.events.borrow_mut().clear();
+        self.arrange(false, false);
     }
 
-    pub fn show_designer(&self, doc: &DesignerDocument) {
-        let tc = ui::theme::colors();
-        self.title.set_text(anyos_std::i18n::t("Designer Properties"));
-        self.subtitle.set_text(&doc.form_name);
-        self.tabs.set_visible(true);
-        self.property_page.set_visible(self.tabs.get_state() == 0);
-        self.event_page.set_visible(self.tabs.get_state() == 1);
-        self.property_editor.set_visible(false);
-        self.property_grid.set_visible(true);
-        self.btn_delete_control.set_visible(false);
-        self.btn_pick_color.set_visible(false);
-        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete"));
-        self.property_dropdown.set_items(&doc.form_property_items());
-        self.property_dropdown.set_state(0);
-        self.property_value
-            .set_text(&doc.form_property_value("Title"));
-        self.populate_form_property_grid(doc);
-        self.populate_form_event_grid(doc);
-        self.tree.set_dock(ui::DOCK_BOTTOM);
-        self.tree.set_size(240, 150);
-        self.tree.set_visible(true);
-        self.tree.clear();
-
-        let form = self.tree.add_root(&anyos_std::i18n::tf("Form: {}", &[&(doc.form_name)]));
-        self.tree.set_node_style(form, STYLE_BOLD);
-        self.tree.set_node_text_color(form, tc.text);
-        self.tree.add_child(form, &anyos_std::i18n::tf("Title: {}", &[&(doc.title)]));
-        self.tree
-            .add_child(form, &anyos_std::i18n::tf("Size: {} x {}", &[&(doc.width), &(doc.height)]));
-        self.tree.set_expanded(form, true);
-
-        let controls = self.tree.add_root(anyos_std::i18n::t("Controls"));
-        self.tree.set_node_style(controls, STYLE_BOLD);
-        self.tree.set_node_text_color(controls, tc.text);
-        for control in &doc.controls {
-            let node = self.tree.add_child(
-                controls,
-                &format!("{}: {}", control.name, control.kind.as_str()),
-            );
-            self.tree
-                .add_child(node, &anyos_std::i18n::tf("Text: {}", &[&(control.text)]));
-            self.tree.add_child(
-                node,
-                &anyos_std::i18n::tf("Bounds: {}, {}, {}, {}", &[&(control.x), &(control.y), &(control.width), &(control.height)]),
-            );
-            self.tree
-                .add_child(node, &anyos_std::i18n::tf("Event: {}", &[&(control.event_name())]));
+    pub fn show_form(&self, doc: &DesignerDocument, selected: &[String]) {
+        let controls: Vec<&DesignerControl> = selected.iter().filter_map(|name| doc.control(name)).collect();
+        let kind = |control: &DesignerControl| t(crate::ui::designer_toolbox::look(control.kind.as_str()).0);
+        match &controls[..] {
+            [] => {
+                self.title.set_text(&doc.form_name);
+                self.subtitle.set_text(t("Form"));
+            }
+            [control] => {
+                self.title.set_text(&control.name);
+                self.subtitle.set_text(kind(control));
+            }
+            all => {
+                self.title.set_text(&tf("{} controls", &[&all.len()]));
+                self.subtitle.set_text(t("Changes apply to all of them"));
+            }
         }
-        self.tree.set_expanded(controls, true);
-    }
+        self.btn_delete.set_visible(!controls.is_empty());
 
-    pub fn show_designer_control(&self, doc: &DesignerDocument, control_name: &str) {
-        if let Some(control) = doc.controls.iter().find(|c| c.name == control_name) {
-            self.show_control_properties(doc, control);
+        // Rows all of them have; different values stay empty.
+        let mut rows = Vec::new();
+        if let Some((first, others)) = controls.split_first() {
+            for name in first.property_rows() {
+                if name == "Anchor" || (name == "Name" && !others.is_empty())
+                    || !others.iter().all(|c| c.property_rows().contains(&name)) {
+                    continue;
+                }
+                let value = first.property_value(name);
+                let same = others.iter().all(|c| c.property_value(name) == value);
+                rows.push((name, if same { value } else { String::new() }));
+            }
         } else {
-            self.show_designer(doc);
+            rows.extend(DesignerDocument::form_property_rows().iter().map(|name| (*name, doc.form_property_value(name))));
         }
-    }
+        self.fill_properties(&rows);
 
-    pub fn show_storyboard_segue(&self, storyboard_name: &str, segue: &StoryboardSegue) {
-        let tc = ui::theme::colors();
-        self.title.set_text(anyos_std::i18n::t("Segue Properties"));
-        self.subtitle
-            .set_text(&format!("{} -> {}", segue.from_control, segue.to_form));
-        self.tabs.set_visible(false);
-        self.property_page.set_visible(true);
-        self.event_page.set_visible(false);
-        self.property_editor.set_visible(false);
-        self.property_grid.set_visible(true);
-        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete Segue"));
-        self.btn_delete_control.set_position(12, 7);
-        self.btn_delete_control.set_size(176, 28);
-        self.btn_delete_control.set_visible(true);
-        self.btn_pick_color.set_visible(false);
-        self.tree.set_dock(ui::DOCK_BOTTOM);
-        self.tree.set_size(240, 150);
-        self.tree.set_visible(true);
-        self.populate_storyboard_segue_grid(segue);
-        self.tree.clear();
-
-        let root = self.tree.add_root(&anyos_std::i18n::tf("Segue: {}", &[&(segue.id)]));
-        self.tree.set_node_style(root, STYLE_BOLD);
-        self.tree.set_node_text_color(root, tc.accent);
-        self.tree
-            .add_child(root, &anyos_std::i18n::tf("Storyboard: {}", &[&(storyboard_name)]));
-        self.tree.add_child(
-            root,
-            &anyos_std::i18n::tf("From: {}.{}", &[&(segue.from_form), &(segue.from_control)]),
-        );
-        self.tree
-            .add_child(root, &anyos_std::i18n::tf("Trigger: {}", &[&(segue.trigger_event)]));
-        self.tree.add_child(root, &format!("To: {}", segue.to_form));
-        self.tree
-            .add_child(root, &anyos_std::i18n::tf("Mode: {}", &[&(segue.navigation_mode)]));
-        self.tree.set_expanded(root, true);
-    }
-
-    fn show_control_properties(&self, doc: &DesignerDocument, control: &DesignerControl) {
-        let tc = ui::theme::colors();
-        self.title.set_text(anyos_std::i18n::t("Properties"));
-        self.subtitle
-            .set_text(&format!("{} / {}", doc.form_name, control.name));
-        self.tabs.set_visible(true);
-        self.property_page.set_visible(self.tabs.get_state() == 0);
-        self.event_page.set_visible(self.tabs.get_state() == 1);
-        self.property_editor.set_visible(true);
-        self.property_grid.set_visible(true);
-        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete"));
-        self.btn_delete_control.set_visible(true);
-        self.tree.set_dock(ui::DOCK_BOTTOM);
-        self.tree.set_size(240, 150);
-        self.tree.set_visible(true);
-        self.property_dropdown.set_items(&control.property_items());
-        self.property_dropdown.set_state(0);
-        self.property_value
-            .set_text(&control.property_value("Text"));
-        self.populate_property_grid(control);
-        self.populate_control_event_grid(control);
-        self.update_property_actions("Text", true);
-        self.tree.clear();
-
-        let root = self.tree.add_root(&control.name);
-        self.tree.set_node_style(root, STYLE_BOLD);
-        self.tree.set_node_text_color(root, tc.accent);
-        self.tree
-            .add_child(root, &anyos_std::i18n::tf("Type: {}", &[&(control.kind.as_str())]));
-        self.tree
-            .add_child(root, &anyos_std::i18n::tf("Name: {}", &[&(control.name)]));
-        self.tree
-            .add_child(root, &anyos_std::i18n::tf("Text: {}", &[&(control.text)]));
-        self.tree.add_child(root, &format!("X: {}", control.x));
-        self.tree.add_child(root, &format!("Y: {}", control.y));
-        self.tree
-            .add_child(root, &anyos_std::i18n::tf("Width: {}", &[&(control.width)]));
-        self.tree
-            .add_child(root, &anyos_std::i18n::tf("Height: {}", &[&(control.height)]));
-        for property in &control.properties {
-            self.tree
-                .add_child(root, &format!("{}: {}", property.name, property.value));
-        }
-        self.tree.set_expanded(root, true);
-
-        let events = self.tree.add_root(anyos_std::i18n::t("Events"));
-        self.tree.set_node_style(events, STYLE_BOLD);
-        self.tree.set_node_text_color(events, tc.text);
-        self.tree
-            .add_child(events, &anyos_std::i18n::tf("Default: {}", &[&(control.event_name())]));
-        self.tree.set_expanded(events, true);
-    }
-
-    pub fn update_property_value_from_selection(&self, doc: &DesignerDocument, control_name: &str) {
-        let row = self.property_grid.selected_row();
-        if row == u32::MAX {
-            return;
-        }
-        self.property_dropdown.set_state(row);
-        let (property_name, value) = if control_name.is_empty() {
-            let property_name = doc.form_property_name_at(row);
-            let value = doc.form_property_value(&property_name);
-            (property_name, value)
-        } else {
-            let property_name = doc.control_property_name_at(control_name, row);
-            let value = doc.control_property_value(control_name, &property_name);
-            (property_name, value)
+        let events: Vec<(&'static str, String)> = match &controls[..] {
+            [] => alloc::vec![("OnLoad", doc.on_load.clone())],
+            [control] => EVENTS
+                .into_iter()
+                .filter(|event| designer::supports_event(control, event))
+                .map(|event| (event, control.bound_event(event)))
+                .collect(),
+            _ => Vec::new(),
         };
-        self.property_value.set_text(&value);
-        self.update_property_actions(&property_name, !control_name.is_empty());
-    }
-
-    pub fn selected_property_index(&self) -> u32 {
-        let row = self.property_grid.selected_row();
-        if row == u32::MAX {
-            self.property_dropdown.get_state()
-        } else {
-            row
-        }
-    }
-
-    pub fn property_value_text(&self) -> alloc::string::String {
-        let mut buf = [0u8; 512];
-        let len = self.property_value.get_text(&mut buf);
-        core::str::from_utf8(&buf[..len as usize])
-            .unwrap_or("")
-            .trim()
-            .into()
-    }
-
-    pub fn property_grid_value_text(&self) -> alloc::string::String {
-        let row = self.property_grid.selected_row();
-        if row == u32::MAX {
-            return self.property_value_text();
-        }
-        let mut buf = [0u8; 512];
-        let len = self.property_grid.get_cell(row, 1, &mut buf);
-        core::str::from_utf8(&buf[..len as usize])
-            .unwrap_or("")
-            .trim()
-            .into()
-    }
-
-    pub fn selected_event_index(&self) -> u32 {
-        self.event_grid.selected_row()
-    }
-
-    pub fn event_grid_handler_text(&self) -> alloc::string::String {
-        let row = self.event_grid.selected_row();
-        if row == u32::MAX {
-            return String::new();
-        }
-        let mut buf = [0u8; 512];
-        let len = self.event_grid.get_cell(row, 1, &mut buf);
-        core::str::from_utf8(&buf[..len as usize])
-            .unwrap_or("")
-            .trim()
-            .into()
-    }
-
-    pub fn update_property_actions(&self, property_name: &str, has_control: bool) {
-        let is_color = matches!(
-            property_name.to_ascii_lowercase().as_str(),
-            "textcolor" | "backgroundcolor" | "bordercolor"
-        );
-        self.property_editor.set_visible(has_control || is_color);
-        self.btn_pick_color.set_visible(is_color);
-        self.btn_delete_control.set_visible(has_control);
-        if has_control {
-            self.btn_delete_control
-                .set_position(if is_color { 46 } else { 12 }, 7);
-            self.btn_delete_control
-                .set_size(if is_color { 142 } else { 176 }, 28);
-        }
-    }
-
-    fn populate_property_grid(&self, control: &DesignerControl) {
         let mut raw = String::new();
-        let mut kinds = String::new();
-        let mut options = String::new();
-        let mut row = 0u32;
-        for name in control.property_items().split('|') {
-            if row > 0 {
-                raw.push('\x1e');
-                kinds.push('\x1e');
-                options.push('\x1e');
-            }
-            append_grid_cell(&mut raw, name);
-            raw.push('\x1f');
-            append_grid_cell(&mut raw, &control.property_value(name));
-            kinds.push(editor_kind_code(name));
-            options.push_str(editor_options(name));
-            row += 1;
+        for (index, (name, handler)) in events.iter().enumerate() {
+            append_row(&mut raw, index, readable(name), handler);
         }
-        self.property_grid.set_data_raw(raw.as_bytes());
-        self.property_grid.set_row_editor_kinds(&kinds);
-        self.property_grid.set_row_editor_options(&options);
-        if row > 0 {
-            self.property_grid.set_selected_row(0);
-        }
-    }
-
-    fn populate_form_property_grid(&self, doc: &DesignerDocument) {
-        let mut raw = String::new();
-        let mut kinds = String::new();
-        let mut options = String::new();
-        let mut row = 0u32;
-        for name in doc.form_property_items().split('|') {
-            if row > 0 {
-                raw.push('\x1e');
-                kinds.push('\x1e');
-                options.push('\x1e');
-            }
-            append_grid_cell(&mut raw, name);
-            raw.push('\x1f');
-            append_grid_cell(&mut raw, &doc.form_property_value(name));
-            kinds.push(editor_kind_code(name));
-            options.push_str(editor_options(name));
-            row += 1;
-        }
-        self.property_grid.set_data_raw(raw.as_bytes());
-        self.property_grid.set_row_editor_kinds(&kinds);
-        self.property_grid.set_row_editor_options(&options);
-        if row > 0 {
-            self.property_grid.set_selected_row(0);
-        }
-    }
-
-    fn populate_storyboard_segue_grid(&self, segue: &StoryboardSegue) {
-        let rows = [
-            ("Id", segue.id.as_str(), "0", ""),
-            ("FromForm", segue.from_form.as_str(), "0", ""),
-            ("FromControl", segue.from_control.as_str(), "0", ""),
-            ("TriggerEvent", segue.trigger_event.as_str(), "0", ""),
-            ("ToForm", segue.to_form.as_str(), "0", ""),
-            ("Condition", segue.condition.as_str(), "0", ""),
-            (
-                "NavigationMode",
-                segue.navigation_mode.as_str(),
-                "4",
-                "SameWindow|NewWindow|Dialog",
-            ),
-            ("Handler", segue.handler.as_str(), "0", ""),
-        ];
-        let mut raw = String::new();
-        let mut kinds = String::new();
-        let mut options = String::new();
-        for (row, (name, value, kind, option)) in rows.iter().enumerate() {
-            if row > 0 {
-                raw.push('\x1e');
-                kinds.push('\x1e');
-                options.push('\x1e');
-            }
-            append_grid_cell(&mut raw, name);
-            raw.push('\x1f');
-            append_grid_cell(&mut raw, value);
-            kinds.push_str(kind);
-            options.push_str(option);
-        }
-        self.property_grid.set_data_raw(raw.as_bytes());
-        self.property_grid.set_row_editor_kinds(&kinds);
-        self.property_grid.set_row_editor_options(&options);
-        self.property_grid.set_selected_row(0);
-    }
-
-    fn populate_control_event_grid(&self, control: &DesignerControl) {
-        let mut raw = String::new();
-        for (row, name) in ["OnClick", "OnDoubleClick", "OnChanged", "OnSubmit"]
-            .iter()
-            .enumerate()
-        {
-            if row > 0 {
-                raw.push('\x1e');
-            }
-            append_grid_cell(&mut raw, name);
-            raw.push('\x1f');
-            append_grid_cell(&mut raw, &control.property_value(name));
-        }
+        *self.events.borrow_mut() = events.iter().map(|(name, _)| *name).collect();
         self.event_grid.set_data_raw(raw.as_bytes());
-        self.event_grid.set_selected_row(0);
+
+        let free: Vec<&&DesignerControl> = controls.iter().filter(|c| doc.is_free(&c.name)).collect();
+        if let Some(last) = free.last() {
+            self.sides.set(last.sides());
+            self.draw_sides();
+        }
+        self.arrange(true, true);
+        self.anchor_box.set_visible(!free.is_empty());
+        self.property_chosen();
+        self.fill_outline(doc, selected);
     }
 
-    fn populate_form_event_grid(&self, doc: &DesignerDocument) {
-        let mut raw = String::new();
-        for (row, name) in doc.form_event_items().split('|').enumerate() {
-            if row > 0 {
-                raw.push('\x1e');
+    fn fill_properties(&self, rows: &[(&'static str, String)]) {
+        let before = self.chosen_row(&self.property_grid, &self.properties);
+        let scroll = self.property_grid.scroll_offset();
+        let (mut raw, mut kinds, mut options) = (String::new(), String::new(), String::new());
+        for (index, (name, value)) in rows.iter().enumerate() {
+            let choices = choices(name);
+            let shown = if choices.contains(&value.as_str()) { t(value) } else { value };
+            append_row(&mut raw, index, readable(name), shown);
+            if index > 0 {
+                kinds.push('\x1e');
+                options.push('\x1e');
             }
-            append_grid_cell(&mut raw, name);
-            raw.push('\x1f');
-            append_grid_cell(&mut raw, &doc.form_event_value(name));
+            kinds.push(editor_kind(name));
+            for (i, choice) in choices.iter().enumerate() {
+                if i > 0 {
+                    options.push('|');
+                }
+                options.push_str(t(choice));
+            }
         }
-        self.event_grid.set_data_raw(raw.as_bytes());
-        self.event_grid.set_selected_row(0);
+        let names: Vec<&'static str> = rows.iter().map(|(name, _)| *name).collect();
+        let same = *self.properties.borrow() == names;
+        *self.properties.borrow_mut() = names;
+        self.property_grid.set_data_raw(raw.as_bytes());
+        self.property_grid.set_row_editor_kinds(&kinds);
+        self.property_grid.set_row_editor_options(&options);
+        let row = before.and_then(|name| rows.iter().position(|(n, _)| *n == name)).unwrap_or(0);
+        self.property_grid.set_selected_row(row as u32);
+        self.property_grid.set_scroll_offset(if same { scroll } else { 0 });
+    }
+
+    /// The list of elements, nested like the form.
+    fn fill_outline(&self, doc: &DesignerDocument, selected: &[String]) {
+        self.filling.set(true);
+        let mut key = doc.form_name.clone();
+        for control in &doc.controls {
+            for part in [control.name.as_str(), control.kind.as_str(), control.parent_name().unwrap_or("")] {
+                key.push('\x1f');
+                key.push_str(part);
+            }
+        }
+        if *self.outline.borrow() != key {
+            let tc = ui::theme::colors();
+            self.tree.clear();
+            let mut nodes = self.nodes.borrow_mut();
+            nodes.clear();
+            let icon = |node: u32, name: &str| {
+                if let Some(icon) = ui::Icon::system(name, IconType::Outline, tc.accent, 16) {
+                    self.tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
+                }
+            };
+            let root = self.tree.add_root(&doc.form_name);
+            icon(root, "app-window");
+            nodes.push((root, None));
+            // The tree wants each node right before its content.
+            let below = |name: Option<&str>, node: u32| doc.children(name).into_iter().rev().map(move |name| (name, node));
+            let mut open: Vec<(String, u32)> = below(None, root).collect();
+            while let Some((name, parent)) = open.pop() {
+                let Some(control) = doc.control(&name) else { continue };
+                let node = self.tree.add_child(parent, &name);
+                icon(node, crate::ui::designer_toolbox::look(control.kind.as_str()).1);
+                open.extend(below(Some(&name), node));
+                nodes.push((node, Some(name)));
+                self.tree.set_expanded(parent, true);
+            }
+            drop(nodes);
+            *self.outline.borrow_mut() = key;
+        }
+        let last = selected.last();
+        let node = self.nodes.borrow().iter().find(|(_, name)| name.as_ref() == last).map(|(node, _)| *node);
+        if let Some(node) = node.filter(|node| *node != self.tree.selected()) {
+            self.tree.set_selected(node);
+        }
+        self.filling.set(false);
+    }
+
+    /// The four sides as bars around a small control; held ones are coloured.
+    fn draw_sides(&self) {
+        let tc = ui::theme::colors();
+        let sides = self.sides.get();
+        let (w, h) = (PICKER_W as i32, PICKER_H as i32);
+        let (cx, cy) = (w / 2, h / 2);
+        self.anchor.clear(tc.sidebar_bg);
+        self.anchor.draw_rect(0, 0, PICKER_W, PICKER_H, tc.separator, 1);
+        self.anchor.fill_rect(cx - 16, cy - 10, 32, 20, tc.control_bg);
+        for (side, x, y, w, h) in [
+            (LEFT, 5, cy - 1, cx - 26, 3),
+            (RIGHT, cx + 21, cy - 1, cx - 26, 3),
+            (TOP, cx - 1, 5, 3, cy - 19),
+            (BOTTOM, cx - 1, cy + 14, 3, cy - 19),
+        ] {
+            let color = if sides & side != 0 { tc.accent } else { tc.separator };
+            self.anchor.fill_rect(x, y, w as u32, h as u32, color);
+        }
+        let across = sides & (LEFT | RIGHT) == LEFT | RIGHT;
+        let down = sides & (TOP | BOTTOM) == TOP | BOTTOM;
+        self.anchor_hint.set_text(t(match (across, down) {
+            (true, true) => "Grows with the window",
+            (true, false) => "Grows in width",
+            (false, true) => "Grows in height",
+            _ => "Keeps its size",
+        }));
+    }
+
+    pub fn show_storyboard_segue(&self, _storyboard: &str, segue: &StoryboardSegue) {
+        self.title.set_text(&segue.id);
+        self.subtitle.set_text(&alloc::format!("{} \u{2192} {}", segue.from_control, segue.to_form));
+        self.btn_delete.set_visible(true);
+        self.fill_properties(&[
+            ("Id", segue.id.clone()),
+            ("FromForm", segue.from_form.clone()),
+            ("FromControl", segue.from_control.clone()),
+            ("TriggerEvent", segue.trigger_event.clone()),
+            ("ToForm", segue.to_form.clone()),
+            ("Condition", segue.condition.clone()),
+            ("NavigationMode", segue.navigation_mode.clone()),
+            ("Handler", segue.handler.clone()),
+        ]);
+        self.arrange(true, false);
+    }
+
+    /// Another row was chosen: colours get their button.
+    pub fn property_chosen(&self) {
+        let name = self.chosen_row(&self.property_grid, &self.properties);
+        let page = self.tabs.get_state() == 0;
+        self.btn_pick_color.set_visible(page && name.is_some_and(|name| editor_kind(name) == '3'));
+    }
+
+    fn chosen_row(&self, grid: &ui::DataGrid, names: &RefCell<Vec<&'static str>>) -> Option<&'static str> {
+        names.borrow().get(grid.selected_row() as usize).copied()
+    }
+
+    /// The chosen property and what its field shows.
+    pub fn chosen_property(&self) -> Option<(String, String)> {
+        let name = self.chosen_row(&self.property_grid, &self.properties)?;
+        let shown = value_of(&self.property_grid);
+        let choice = choices(name).iter().find(|choice| t(choice) == shown);
+        Some((String::from(name), choice.map_or(shown, |choice| String::from(*choice))))
+    }
+
+    pub fn chosen_event(&self) -> Option<(String, String)> {
+        let name = self.chosen_row(&self.event_grid, &self.events)?;
+        Some((String::from(name), value_of(&self.event_grid)))
     }
 }
 
-fn append_grid_cell(out: &mut String, value: &str) {
-    for ch in value.chars() {
-        if ch != '\x1e' && ch != '\x1f' {
-            out.push(ch);
-        }
+/// The side of the picker at a place, or 0 for its middle.
+fn side_at(x: i32, y: i32) -> u32 {
+    let (dx, dy) = (x - PICKER_W as i32 / 2, y - PICKER_H as i32 / 2);
+    if dx.abs() < 14 && dy.abs() < 9 {
+        return 0;
+    }
+    // Compared by the picker's shape, so that corners go to the nearer side.
+    if dx.abs() * PICKER_H as i32 > dy.abs() * PICKER_W as i32 {
+        if dx < 0 { LEFT } else { RIGHT }
+    } else if dy < 0 {
+        TOP
+    } else {
+        BOTTOM
     }
 }
 
-fn editor_kind_code(name: &str) -> char {
-    match name.to_ascii_lowercase().as_str() {
-        "x" | "y" | "width" | "height" | "fontsize" | "maxlength" | "selectedindex"
-        | "activepage" | "pageheight" | "rowheight" | "headerheight" | "indentwidth" | "value"
-        | "min" | "max" | "step" => '1',
-        "enabled" | "visible" | "readonly" | "password" | "checked" | "interactive" => '2',
-        "textcolor" | "backgroundcolor" | "bordercolor" => '3',
-        "dock" | "orientation" | "selectionmode" | "scalemode" | "textalign" | "fontweight" => '4',
+fn value_of(grid: &ui::DataGrid) -> String {
+    let mut buf = [0u8; 2048];
+    let len = grid.get_cell(grid.selected_row(), 1, &mut buf) as usize;
+    String::from(core::str::from_utf8(&buf[..len.min(buf.len())]).unwrap_or("").trim())
+}
+
+fn append_row(out: &mut String, index: usize, name: &str, value: &str) {
+    if index > 0 {
+        out.push('\x1e');
+    }
+    let clean = |c: &char| *c != '\x1e' && *c != '\x1f';
+    out.extend(name.chars().filter(clean));
+    out.push('\x1f');
+    out.extend(value.chars().filter(clean));
+}
+
+/// The property's name for the user.
+fn readable(name: &'static str) -> &'static str {
+    t(match name {
+        "X" => "Left Position",
+        "Y" => "Top Position",
+        "BackgroundColor" => "Background",
+        "TextColor" => "Text Colour",
+        "FontSize" => "Font Size",
+        "FontWeight" => "Font Weight",
+        "TextAlign" => "Alignment",
+        "ReadOnly" => "Read Only",
+        "MaxLength" => "Longest Text",
+        "SelectedIndex" => "Selected Entry",
+        "ActivePage" => "Shown Page",
+        "PageHeight" => "Page Height",
+        "Items" => "Entries",
+        "OnClick" => "Click",
+        "OnDoubleClick" => "Double Click",
+        "OnChanged" => "Change",
+        "OnSubmit" => "Enter Key",
+        "OnLoad" => "Form Opens",
+        "FromForm" => "From Form",
+        "FromControl" => "From Control",
+        "TriggerEvent" => "Trigger",
+        "ToForm" => "To Form",
+        "NavigationMode" => "Opens In",
+        "Handler" => "Function",
+        other => other,
+    })
+}
+
+fn editor_kind(name: &str) -> char {
+    match name {
+        "X" | "Y" | "Width" | "Height" | "FontSize" | "SelectedIndex" | "ActivePage" | "PageHeight" | "Value"
+        | "MaxLength" => '1',
+        "Enabled" | "Visible" | "ReadOnly" | "Password" | "Checked" => '2',
+        "TextColor" | "BackgroundColor" => '3',
+        _ if !choices(name).is_empty() => '4',
         _ => '0',
     }
 }
 
-fn editor_options(name: &str) -> &'static str {
-    match name.to_ascii_lowercase().as_str() {
-        "dock" => "None|Top|Bottom|Left|Right|Fill",
-        "orientation" => "Vertical|Horizontal",
-        "selectionmode" => "Single|Multi",
-        "scalemode" => "Fit|Fill|Stretch|Center",
-        "textalign" => "Left|Center|Right",
-        "fontweight" => "Normal|Bold",
-        _ => "",
+fn choices(name: &str) -> &'static [&'static str] {
+    match name {
+        "Dock" => &["None", "Top", "Bottom", "Left", "Right", "Fill"],
+        "Orientation" => &["Vertical", "Horizontal"],
+        "TextAlign" => &["Left", "Center", "Right"],
+        "FontWeight" => &["Normal", "Bold"],
+        "NavigationMode" => &["SameWindow", "NewWindow", "Dialog"],
+        _ => &[],
     }
 }

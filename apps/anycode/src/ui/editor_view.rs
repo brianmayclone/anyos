@@ -473,31 +473,11 @@ impl EditorView {
         self.editors.len()
     }
 
-    pub fn select_designer_control(&self, file_path: &str, control_name: &str) {
-        for tab in &self.editors {
-            if let EditorTab::Designer { surface } = tab {
-                if surface.file_path() == file_path {
-                    surface.render(Some(control_name));
-                }
-            }
-        }
-    }
-
-    pub fn update_designer_document(
-        &mut self,
-        file_path: &str,
-        doc: crate::logic::designer::DesignerDocument,
-        selected_control: Option<&str>,
-    ) {
-        for tab in &mut self.editors {
-            if let EditorTab::Designer { surface } = tab {
-                if surface.file_path() == file_path {
-                    surface.set_document(doc, selected_control);
-                    break;
-                }
-            }
-        }
-        self.refresh_storyboards_for_designer(file_path);
+    pub fn designer_surface(&mut self, file_path: &str) -> Option<&mut DesignerSurface> {
+        self.editors.iter_mut().find_map(|tab| match tab {
+            EditorTab::Designer { surface } if surface.file_path() == file_path => Some(surface),
+            _ => None,
+        })
     }
 
     pub fn refresh_storyboards_for_designer(&self, designer_path: &str) {
@@ -512,17 +492,6 @@ impl EditorView {
         for tab in &self.editors {
             if let EditorTab::Storyboard { surface } = tab {
                 surface.refresh_from_disk();
-            }
-        }
-    }
-
-    pub fn zoom_designer(&self, file_path: &str, delta: i32, selected_control: Option<&str>) {
-        for tab in &self.editors {
-            if let EditorTab::Designer { surface } = tab {
-                if surface.file_path() == file_path {
-                    surface.zoom_by(delta, selected_control);
-                    break;
-                }
             }
         }
     }

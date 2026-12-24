@@ -696,6 +696,7 @@ const ANYUI_CONTROL_MEMBERS: &[(&str, &str, &str)] = &[
     ("setPosition", "setPosition", "set absolute position"),
     ("setSize", "setSize", "set control size"),
     ("setDock", "setDock", "set dock layout"),
+    ("setAnchor", "setAnchor", "follow sides of the parent"),
     ("setMargin", "setMargin", "set margin"),
     ("setPadding", "setPadding", "set padding"),
     ("setColor", "setColor", "set #AARRGGBB color"),

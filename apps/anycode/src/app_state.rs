@@ -107,38 +107,9 @@ pub struct AppState {
     pub tools: anyui::ScrollView,
 
     // Designer interaction state
-    pub selected_designer_file: String,
-    pub selected_designer_control: String,
+    pub form_editor: crate::logic::form_editor::FormEditor,
     pub selected_storyboard_file: String,
     pub selected_storyboard_segue: String,
-    pub pending_designer_event_file: String,
-    pub pending_designer_event_x: i32,
-    pub pending_designer_event_y: i32,
-    pub pending_designer_event_kind: u32,
-    pub pending_designer_event_payload: String,
-    pub designer_event_timer_id: u32,
-    pub designer_drag_file: String,
-    pub designer_drag_control: String,
-    pub designer_drag_mode: u32,
-    pub designer_drag_start_x: i32,
-    pub designer_drag_start_y: i32,
-    pub designer_drag_orig_x: i32,
-    pub designer_drag_orig_y: i32,
-    pub designer_drag_orig_w: u32,
-    pub designer_drag_orig_h: u32,
-    pub designer_drag_moved: bool,
-    pub designer_undo: alloc::vec::Vec<DesignerHistoryEntry>,
-    pub designer_redo: alloc::vec::Vec<DesignerHistoryEntry>,
-    pub designer_clipboard: Option<designer::DesignerControl>,
-}
-
-pub struct DesignerHistoryEntry {
-    pub label: String,
-    pub file_path: String,
-    pub before: designer::DesignerDocument,
-    pub after: designer::DesignerDocument,
-    pub selected_before: String,
-    pub selected_after: String,
 }
 
 impl AppState {

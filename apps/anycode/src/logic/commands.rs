@@ -5,7 +5,6 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::app;
-use crate::app_state::DesignerHistoryEntry;
 use crate::logic::{
     ai, app_project, assist, build, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense, kernel_project, program_project,
     language, language_service, live_analysis, lsp, suggest, node_project, project, search,
@@ -1071,11 +1070,8 @@ pub fn fold_block_at_cursor() {
 }
 
 pub fn editor_cut() {
-    if active_tab_is_selected_designer() {
-        if designer_copy_selected_control() {
-            delete_selected_designer_control();
-        }
-        return;
+    if super::form_editor::has_keys() {
+        return super::form_editor::cut();
     }
     let s = app();
     if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
@@ -1084,8 +1080,8 @@ pub fn editor_cut() {
 }
 
 pub fn editor_copy() {
-    if active_tab_is_selected_designer() {
-        designer_copy_selected_control();
+    if super::form_editor::has_keys() {
+        super::form_editor::copy();
         return;
     }
     let s = app();
@@ -1095,9 +1091,8 @@ pub fn editor_copy() {
 }
 
 pub fn editor_paste() {
-    if active_tab_is_selected_designer() {
-        designer_paste_control();
-        return;
+    if super::form_editor::has_keys() {
+        return super::form_editor::paste();
     }
     let s = app();
     if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
@@ -1105,18 +1100,10 @@ pub fn editor_paste() {
     }
 }
 
-fn active_tab_is_selected_designer() -> bool {
-    let s = app();
-    if s.selected_designer_file.is_empty() {
-        return false;
-    }
-    s.file_mgr
-        .active_file()
-        .map(|file| file.path == s.selected_designer_file)
-        .unwrap_or(false)
-}
-
 pub fn editor_select_all() {
+    if super::form_editor::has_keys() {
+        return super::form_editor::select_all();
+    }
     let s = app();
     if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
         editor.select_all();
@@ -1147,7 +1134,6 @@ pub fn design_current_file() {
 }
 
 pub fn open_file(file_path: &str) {
-    clear_designer_drag_state();
     if super::profiling::open_file(file_path) || debugging::open_crash(file_path) {
         return;
     }
@@ -1188,154 +1174,9 @@ pub fn open_file(file_path: &str) {
 fn refresh_inspector_for_file(file_path: &str) {
     let s = app();
     if designer::is_designer_file(file_path) {
-        if let Some(doc) = designer::load_designer(file_path) {
-            s.inspector_panel.show_designer(&doc);
-            return;
-        }
+        return super::form_editor::enter(file_path);
     }
     s.inspector_panel.show_file(file_path);
-}
-
-const DESIGNER_MIN_DRAG_SIZE: i32 = 8;
-const DESIGNER_SNAP: i32 = 8;
-
-pub fn designer_pointer_down_at(file_path: &str, x: i32, y: i32) {
-    let s = app();
-    s.selected_storyboard_file.clear();
-    s.selected_storyboard_segue.clear();
-    s.designer_drag_moved = false;
-    let doc = match designer::load_designer(file_path) {
-        Some(doc) => doc,
-        None => return,
-    };
-    let hit = crate::ui::designer_surface::hit_test_resize_handle(&doc, x, y).or_else(|| {
-        crate::ui::designer_surface::hit_test_doc(&doc, x, y)
-            .map(|name| (name, crate::ui::designer_surface::DESIGNER_DRAG_MOVE))
-    });
-    if let Some((control_name, drag_mode)) = hit {
-        let Some(control) = doc
-            .controls
-            .iter()
-            .find(|control| control.name == control_name)
-        else {
-            return;
-        };
-        s.selected_designer_file = String::from(file_path);
-        s.selected_designer_control = control_name.clone();
-        s.designer_drag_file = String::from(file_path);
-        s.designer_drag_control = control_name.clone();
-        s.designer_drag_mode = drag_mode;
-        s.designer_drag_start_x = x;
-        s.designer_drag_start_y = y;
-        s.designer_drag_orig_x = control.x;
-        s.designer_drag_orig_y = control.y;
-        s.designer_drag_orig_w = control.width;
-        s.designer_drag_orig_h = control.height;
-        s.designer_drag_moved = false;
-        s.inspector_panel.show_designer_control(&doc, &control_name);
-        s.editor_view
-            .select_designer_control(file_path, &control_name);
-        s.status
-            .set_analysis_status(&anyos_std::i18n::tf("Selected {}", &[&control_name]));
-    } else {
-        s.selected_designer_file = String::from(file_path);
-        s.selected_designer_control.clear();
-        s.designer_drag_file.clear();
-        s.designer_drag_control.clear();
-        s.designer_drag_mode = crate::ui::designer_surface::DESIGNER_DRAG_NONE;
-        s.designer_drag_moved = false;
-        s.inspector_panel.show_designer(&doc);
-        s.status.set_analysis_status("Form selected");
-    }
-}
-
-pub fn designer_pointer_move_at(file_path: &str, x: i32, y: i32) {
-    update_designer_drag(file_path, x, y, false);
-}
-
-pub fn designer_pointer_up_at(file_path: &str, x: i32, y: i32) {
-    update_designer_drag(file_path, x, y, true);
-    let s = app();
-    s.designer_drag_file.clear();
-    s.designer_drag_control.clear();
-    s.designer_drag_mode = crate::ui::designer_surface::DESIGNER_DRAG_NONE;
-}
-
-pub fn designer_zoom(file_path: &str, delta: i32) {
-    let s = app();
-    let selected =
-        if s.selected_designer_file == file_path && !s.selected_designer_control.is_empty() {
-            Some(s.selected_designer_control.clone())
-        } else {
-            None
-        };
-    s.editor_view
-        .zoom_designer(file_path, delta, selected.as_deref());
-}
-
-pub fn designer_drop_tool_at(file_path: &str, x: i32, y: i32, payload: &str) {
-    let Some(control_kind) = payload.strip_prefix("anycode-control:") else {
-        return;
-    };
-    if control_kind.is_empty() {
-        return;
-    }
-    let s = app();
-    let mut doc = match designer::load_designer(file_path) {
-        Some(doc) => doc,
-        None => return,
-    };
-    let before = doc.clone();
-    let (x, y) = if x == i32::MIN { crate::ui::designer_surface::free_place(&doc) } else { (x, y) };
-    let (form_x, form_y) = crate::ui::designer_surface::canvas_to_form(x, y);
-    let parent_name = crate::ui::designer_surface::hit_test_container(&doc, x, y);
-    let page_index = parent_name
-        .as_ref()
-        .and_then(|parent| doc.control_parent_page_index_at_form(parent, form_x, form_y))
-        .or_else(|| crate::ui::designer_surface::hit_test_page_index(&doc, x, y));
-    let (local_x, local_y) = if let Some(ref parent_name) = parent_name {
-        if let Some((parent_x, parent_y)) = doc.control_parent_client_origin(parent_name) {
-            (form_x - parent_x, form_y - parent_y)
-        } else {
-            (form_x, form_y)
-        }
-    } else {
-        (form_x, form_y)
-    };
-    let local_x = snap_i32(local_x.max(0), DESIGNER_SNAP);
-    let local_y = snap_i32(local_y.max(0), DESIGNER_SNAP);
-    let control_name = match doc.add_control(
-        control_kind,
-        local_x,
-        local_y,
-        parent_name.as_deref(),
-        page_index,
-    ) {
-        Ok(name) => name,
-        Err(err) => {
-            s.status.set_analysis_status(err);
-            return;
-        }
-    };
-    if let Err(err) = save_form(file_path, &doc) {
-        s.status.set_analysis_status(err);
-        return;
-    }
-    record_designer_history(
-        "Add Control",
-        file_path,
-        before,
-        doc.clone(),
-        "",
-        &control_name,
-    );
-    s.selected_designer_file = String::from(file_path);
-    s.selected_designer_control = control_name.clone();
-    s.editor_view
-        .update_designer_document(file_path, doc.clone(), Some(&control_name));
-    s.inspector_panel.show_designer_control(&doc, &control_name);
-    s.status
-        .set_analysis_status(&anyos_std::i18n::tf("Added {}", &[&control_name]));
 }
 
 pub fn select_storyboard_segue(file_path: &str, segue_id: &str) {
@@ -1348,8 +1189,7 @@ pub fn select_storyboard_segue(file_path: &str, segue_id: &str) {
         s.status.set_analysis_status("Storyboard segue not found");
         return;
     };
-    s.selected_designer_file.clear();
-    s.selected_designer_control.clear();
+    s.form_editor.leave();
     s.selected_storyboard_file = String::from(file_path);
     s.selected_storyboard_segue = String::from(segue_id);
     s.inspector_panel.show_storyboard_segue(&doc.name, segue);
@@ -1364,258 +1204,7 @@ pub fn clear_storyboard_selection(file_path: &str) {
     s.inspector_panel.show_file(file_path);
 }
 
-fn update_designer_drag(file_path: &str, x: i32, y: i32, persist: bool) {
-    let s = app();
-    if s.designer_drag_mode == crate::ui::designer_surface::DESIGNER_DRAG_NONE
-        || s.designer_drag_file != file_path
-        || s.designer_drag_control.is_empty()
-    {
-        return;
-    }
-    let control_name = s.designer_drag_control.clone();
-    let drag_mode = s.designer_drag_mode;
-    let start_x = s.designer_drag_start_x;
-    let start_y = s.designer_drag_start_y;
-    let orig_x = s.designer_drag_orig_x;
-    let orig_y = s.designer_drag_orig_y;
-    let orig_w = s.designer_drag_orig_w;
-    let orig_h = s.designer_drag_orig_h;
-
-    let mut doc = match designer::load_designer(file_path) {
-        Some(doc) => doc,
-        None => return,
-    };
-    let before = doc.clone();
-    let dx = x - start_x;
-    let dy = y - start_y;
-    if dx.abs() > 2 || dy.abs() > 2 {
-        s.designer_drag_moved = true;
-    }
-    let (new_x, new_y, new_w, new_h) =
-        designer_drag_bounds(drag_mode, orig_x, orig_y, orig_w, orig_h, dx, dy);
-    if let Err(err) = doc.set_control_bounds(&control_name, new_x, new_y, new_w, new_h) {
-        s.status.set_analysis_status(err);
-        return;
-    }
-    if persist {
-        if let Err(err) = save_form(file_path, &doc) {
-            s.status.set_analysis_status(err);
-            return;
-        }
-        record_designer_history(
-            "Move/Resize Control",
-            file_path,
-            before,
-            doc.clone(),
-            &control_name,
-            &control_name,
-        );
-    }
-    s.editor_view
-        .update_designer_document(file_path, doc.clone(), Some(&control_name));
-    s.inspector_panel.show_designer_control(&doc, &control_name);
-    if persist {
-        s.status
-            .set_analysis_status(&anyos_std::i18n::tf("Updated layout for {}", &[&control_name]));
-    }
-}
-
-fn designer_drag_bounds(
-    mode: u32,
-    orig_x: i32,
-    orig_y: i32,
-    orig_w: u32,
-    orig_h: u32,
-    dx: i32,
-    dy: i32,
-) -> (i32, i32, u32, u32) {
-    let w = orig_w as i32;
-    let h = orig_h as i32;
-    match mode {
-        crate::ui::designer_surface::DESIGNER_DRAG_MOVE => (
-            snap_i32(orig_x + dx, DESIGNER_SNAP),
-            snap_i32(orig_y + dy, DESIGNER_SNAP),
-            orig_w,
-            orig_h,
-        ),
-        crate::ui::designer_surface::DESIGNER_DRAG_RESIZE_NW => {
-            let adx = dx.min(w - DESIGNER_MIN_DRAG_SIZE);
-            let ady = dy.min(h - DESIGNER_MIN_DRAG_SIZE);
-            let new_x = snap_i32(orig_x + adx, DESIGNER_SNAP);
-            let new_y = snap_i32(orig_y + ady, DESIGNER_SNAP);
-            (
-                new_x,
-                new_y,
-                (orig_x + w - new_x).max(DESIGNER_MIN_DRAG_SIZE) as u32,
-                (orig_y + h - new_y).max(DESIGNER_MIN_DRAG_SIZE) as u32,
-            )
-        }
-        crate::ui::designer_surface::DESIGNER_DRAG_RESIZE_NE => {
-            let ady = dy.min(h - DESIGNER_MIN_DRAG_SIZE);
-            let new_y = snap_i32(orig_y + ady, DESIGNER_SNAP);
-            let nw = snap_i32((w + dx).max(DESIGNER_MIN_DRAG_SIZE), DESIGNER_SNAP)
-                .max(DESIGNER_MIN_DRAG_SIZE) as u32;
-            (
-                orig_x,
-                new_y,
-                nw,
-                (orig_y + h - new_y).max(DESIGNER_MIN_DRAG_SIZE) as u32,
-            )
-        }
-        crate::ui::designer_surface::DESIGNER_DRAG_RESIZE_SW => {
-            let adx = dx.min(w - DESIGNER_MIN_DRAG_SIZE);
-            let new_x = snap_i32(orig_x + adx, DESIGNER_SNAP);
-            let nh = snap_i32((h + dy).max(DESIGNER_MIN_DRAG_SIZE), DESIGNER_SNAP)
-                .max(DESIGNER_MIN_DRAG_SIZE) as u32;
-            (
-                new_x,
-                orig_y,
-                (orig_x + w - new_x).max(DESIGNER_MIN_DRAG_SIZE) as u32,
-                nh,
-            )
-        }
-        crate::ui::designer_surface::DESIGNER_DRAG_RESIZE_SE => {
-            let nw = snap_i32((w + dx).max(DESIGNER_MIN_DRAG_SIZE), DESIGNER_SNAP)
-                .max(DESIGNER_MIN_DRAG_SIZE) as u32;
-            let nh = snap_i32((h + dy).max(DESIGNER_MIN_DRAG_SIZE), DESIGNER_SNAP)
-                .max(DESIGNER_MIN_DRAG_SIZE) as u32;
-            (orig_x, orig_y, nw, nh)
-        }
-        _ => (orig_x, orig_y, orig_w, orig_h),
-    }
-}
-
-fn snap_i32(value: i32, grid: i32) -> i32 {
-    if grid <= 1 {
-        return value;
-    }
-    let half = grid / 2;
-    if value >= 0 {
-        ((value + half) / grid) * grid
-    } else {
-        ((value - half) / grid) * grid
-    }
-}
-
-pub fn designer_double_click_at(file_path: &str, x: i32, y: i32) {
-    let s = app();
-    if s.designer_drag_moved {
-        clear_designer_drag_state();
-        s.designer_drag_moved = false;
-        s.status
-            .set_analysis_status("");
-        return;
-    }
-    let doc = match designer::load_designer(file_path) {
-        Some(doc) => doc,
-        None => return,
-    };
-    let control_name = match crate::ui::designer_surface::hit_test_doc(&doc, x, y) {
-        Some(name) => name,
-        None => return,
-    };
-    let control = match doc
-        .controls
-        .iter()
-        .find(|control| control.name == control_name)
-    {
-        Some(control) => control,
-        None => return,
-    };
-    let Some(event) = designer::main_event(control) else {
-        s.status.set_analysis_status(anyos_std::i18n::t("This control has no events"));
-        return;
-    };
-    let handler = control.property_value(event);
-    s.selected_designer_file = String::from(file_path);
-    s.selected_designer_control = control_name.clone();
-    clear_designer_drag_state();
-    open_event(file_path, doc, &control_name, event, &handler);
-}
-
-/// Writes the form and its code. What the user typed there is saved first, as
-/// new functions are added to that file.
-fn save_form(file_path: &str, doc: &designer::DesignerDocument) -> Result<(), &'static str> {
-    save_form_code(file_path);
-    let result = designer::save_designer(file_path, doc);
-    super::source_control::reload_changed_files();
-    result
-}
-
-fn save_form_code(file_path: &str) {
-    let s = app();
-    if let Some(index) = s.file_mgr.find_open(&designer::events_file_for_designer(file_path)) {
-        if s.file_mgr.files[index].modified {
-            save_tab(index);
-        }
-    }
-}
-
-/// Connects the control's event to its function and opens the function.
-fn open_event(
-    file_path: &str,
-    mut doc: designer::DesignerDocument,
-    control_name: &str,
-    event: &str,
-    handler: &str,
-) {
-    let s = app();
-    let Some(control) = doc.controls.iter().find(|c| c.name == control_name) else {
-        s.status.set_analysis_status("Designer control not found");
-        return;
-    };
-    if !designer::supports_event(control, event) {
-        s.status
-            .set_analysis_status(anyos_std::i18n::t("This control does not have this event"));
-        return;
-    }
-    save_form_code(file_path);
-    let events_path = match designer::ensure_named_event_handler(file_path, handler) {
-        Ok(path) => path,
-        Err(err) => {
-            s.status.set_analysis_status(err);
-            return;
-        }
-    };
-    let before = doc.clone();
-    if let Err(err) = doc
-        .update_control_property(control_name, event, handler)
-        .and_then(|_| save_form(file_path, &doc))
-    {
-        s.status.set_analysis_status(err);
-        return;
-    }
-    record_designer_history(
-        "Edit Control Property",
-        file_path,
-        before,
-        doc.clone(),
-        control_name,
-        control_name,
-    );
-    s.editor_view
-        .update_designer_document(file_path, doc.clone(), Some(control_name));
-    s.inspector_panel.show_designer_control(&doc, control_name);
-    open_file(&events_path);
-    jump_to_text_in_active_editor(&designer::handler_signature(file_path, handler));
-    s.status
-        .set_analysis_status(&anyos_std::i18n::tf("Opened handler {}", &[&handler]));
-}
-
-fn clear_designer_drag_state() {
-    let s = app();
-    s.designer_drag_file.clear();
-    s.designer_drag_control.clear();
-    s.designer_drag_mode = crate::ui::designer_surface::DESIGNER_DRAG_NONE;
-    s.designer_drag_start_x = 0;
-    s.designer_drag_start_y = 0;
-    s.designer_drag_orig_x = 0;
-    s.designer_drag_orig_y = 0;
-    s.designer_drag_orig_w = 0;
-    s.designer_drag_orig_h = 0;
-}
-
-fn jump_to_text_in_active_editor(needle: &str) {
+pub(super) fn jump_to_text_in_active_editor(needle: &str) {
     let s = app();
     let mut buf = vec![0u8; 128 * 1024];
     let len = s.editor_view.get_editor_text(s.file_mgr.active, &mut buf);
@@ -1639,49 +1228,35 @@ fn jump_to_text_in_active_editor(needle: &str) {
     update_status();
 }
 
-pub fn designer_property_selection_changed() {
-    let s = app();
-    if s.selected_designer_file.is_empty() {
-        return;
-    }
-    let Some(doc) = designer::load_designer(&s.selected_designer_file) else {
-        return;
-    };
-    s.inspector_panel
-        .update_property_value_from_selection(&doc, &s.selected_designer_control);
-}
-
+/// The colour button beside a property.
 pub fn open_designer_color_picker() {
+    let Some((property, value)) = app().inspector_panel.chosen_property() else { return };
+    libanyui_client::ColorPickerDialog::show(&value, move |color| {
+        super::form_editor::set_property(&property, &color);
+        true
+    });
+}
+
+pub fn apply_property_from_grid() {
     let s = app();
-    let Some((property_name, value)) = selected_designer_property(s) else {
-        s.status
-            .set_analysis_status("Select a designer color property first");
-        return;
-    };
-    if !is_color_property(&property_name) {
-        s.status
-            .set_analysis_status("Select TextColor, BackgroundColor or BorderColor first");
-        return;
+    if !s.selected_storyboard_file.is_empty() {
+        return apply_storyboard_property_from_grid();
     }
-    libanyui_client::ColorPickerDialog::show(&value, apply_designer_property_value);
+    if let Some((property, value)) = s.inspector_panel.chosen_property() {
+        super::form_editor::set_property(&property, &value);
+    }
 }
 
-pub fn apply_designer_property() {
-    if !app().selected_storyboard_file.is_empty() {
-        apply_storyboard_property_from_grid();
-        return;
+pub fn apply_event_from_grid() {
+    if let Some((event, handler)) = app().inspector_panel.chosen_event() {
+        super::form_editor::set_event(&event, &handler);
     }
-    let value = app().inspector_panel.property_value_text();
-    apply_designer_property_value(value);
 }
 
-pub fn apply_designer_property_from_grid() {
-    if !app().selected_storyboard_file.is_empty() {
-        apply_storyboard_property_from_grid();
-        return;
+pub fn delete_selected_element() {
+    if !delete_selected_storyboard_segue() {
+        super::form_editor::delete_selected();
     }
-    let value = app().inspector_panel.property_grid_value_text();
-    apply_designer_property_value(value);
 }
 
 pub fn apply_storyboard_property_from_grid() {
@@ -1691,9 +1266,7 @@ pub fn apply_storyboard_property_from_grid() {
     }
     let file_path = s.selected_storyboard_file.clone();
     let segue_id = s.selected_storyboard_segue.clone();
-    let row = s.inspector_panel.selected_property_index();
-    let property_name = storyboard_segue_property_name(row);
-    let value = s.inspector_panel.property_grid_value_text();
+    let Some((property_name, value)) = s.inspector_panel.chosen_property() else { return };
     let mut doc = match storyboard::load_storyboard(&file_path) {
         Some(doc) => doc,
         None => {
@@ -1701,7 +1274,7 @@ pub fn apply_storyboard_property_from_grid() {
             return;
         }
     };
-    if let Err(err) = doc.update_segue_property(&segue_id, property_name, &value) {
+    if let Err(err) = doc.update_segue_property(&segue_id, &property_name, &value) {
         s.status.set_analysis_status(err);
         return;
     }
@@ -1715,307 +1288,6 @@ pub fn apply_storyboard_property_from_grid() {
     }
     s.status
         .set_analysis_status(&anyos_std::i18n::tf("Updated segue.{}", &[&property_name]));
-}
-
-fn storyboard_segue_property_name(row: u32) -> &'static str {
-    match row {
-        3 => "TriggerEvent",
-        4 => "ToForm",
-        5 => "Condition",
-        6 => "NavigationMode",
-        7 => "Handler",
-        1 => "FromForm",
-        2 => "FromControl",
-        _ => "Id",
-    }
-}
-
-pub fn apply_designer_event_from_grid() {
-    let s = app();
-    if s.selected_designer_file.is_empty() {
-        s.status
-            .set_analysis_status("Select a designer surface or control first");
-        return;
-    }
-    let file_path = s.selected_designer_file.clone();
-    let control_name = s.selected_designer_control.clone();
-    let mut handler = s.inspector_panel.event_grid_handler_text();
-    let event_index = s.inspector_panel.selected_event_index();
-    if event_index == u32::MAX {
-        return;
-    }
-    let Some(doc) = designer::load_designer(&file_path) else {
-        s.status.set_analysis_status("Could not load designer file");
-        return;
-    };
-
-    if control_name.is_empty() {
-        let event_name = doc.form_event_name_at(event_index);
-        if handler.is_empty() {
-            handler = doc.form_event_value(&event_name);
-        }
-        match designer::ensure_named_event_handler(&file_path, &handler) {
-            Ok(events_path) => {
-                open_file(&events_path);
-                jump_to_text_in_active_editor(&designer::handler_signature(&file_path, &handler));
-                s.status
-                    .set_analysis_status(&anyos_std::i18n::tf("Opened handler {}", &[&handler]));
-            }
-            Err(err) => s.status.set_analysis_status(err),
-        }
-        return;
-    }
-
-    let Some(control) = doc
-        .controls
-        .iter()
-        .find(|control| control.name == control_name)
-    else {
-        s.status.set_analysis_status("Designer control not found");
-        return;
-    };
-    let event_property = match event_index {
-        1 => "OnDoubleClick",
-        2 => "OnChanged",
-        3 => "OnSubmit",
-        _ => "OnClick",
-    };
-    if handler.is_empty() {
-        handler = control.property_value(event_property);
-    }
-    open_event(&file_path, doc.clone(), &control_name, event_property, &handler);
-}
-
-pub fn apply_designer_property_value(value: String) -> bool {
-    let s = app();
-    if s.selected_designer_file.is_empty() {
-        s.status
-            .set_analysis_status("Select a designer surface or control first");
-        return false;
-    }
-    let file_path = s.selected_designer_file.clone();
-    let control_name = s.selected_designer_control.clone();
-    let mut doc = match designer::load_designer(&file_path) {
-        Some(doc) => doc,
-        None => {
-            s.status.set_analysis_status("Could not load designer file");
-            return false;
-        }
-    };
-    let before = doc.clone();
-    let property_index = s.inspector_panel.selected_property_index();
-    if control_name.is_empty() {
-        let property_name = doc.form_property_name_at(property_index);
-        if let Err(err) = doc.update_form_property(&property_name, &value) {
-            s.status.set_analysis_status(err);
-            return false;
-        }
-        if let Err(err) = save_form(&file_path, &doc) {
-            s.status.set_analysis_status(err);
-            return false;
-        }
-        record_designer_history(
-            "Edit Form Property",
-            &file_path,
-            before,
-            doc.clone(),
-            "",
-            "",
-        );
-        s.editor_view
-            .update_designer_document(&file_path, doc.clone(), None);
-        s.inspector_panel.show_designer(&doc);
-        s.status
-            .set_analysis_status(&anyos_std::i18n::tf("Updated form.{}", &[&property_name]));
-        return true;
-    }
-    let property_name = doc.control_property_name_at(&control_name, property_index);
-    if property_name.starts_with("On") {
-        let Some(control) = doc
-            .controls
-            .iter()
-            .find(|control| control.name == control_name)
-        else {
-            s.status.set_analysis_status("Designer control not found");
-            return false;
-        };
-        // An empty field stands for the usual name.
-        let handler = if value.is_empty() {
-            control.property_value(&property_name)
-        } else {
-            value
-        };
-        open_event(&file_path, doc.clone(), &control_name, &property_name, &handler);
-        return true;
-    }
-    if let Err(err) = doc.update_control_property(&control_name, &property_name, &value) {
-        s.status.set_analysis_status(err);
-        return false;
-    }
-    if let Err(err) = save_form(&file_path, &doc) {
-        s.status.set_analysis_status(err);
-        return false;
-    }
-    record_designer_history(
-        "Edit Control Property",
-        &file_path,
-        before,
-        doc.clone(),
-        &control_name,
-        &control_name,
-    );
-    s.editor_view
-        .update_designer_document(&file_path, doc.clone(), Some(&control_name));
-    s.inspector_panel.show_designer_control(&doc, &control_name);
-    s.status
-        .set_analysis_status(&anyos_std::i18n::tf("Updated {}.{}", &[&control_name, &property_name]));
-    true
-}
-
-fn selected_designer_property(s: &crate::AppState) -> Option<(String, String)> {
-    if s.selected_designer_file.is_empty() {
-        return None;
-    }
-    let doc = designer::load_designer(&s.selected_designer_file)?;
-    let property_index = s.inspector_panel.selected_property_index();
-    if s.selected_designer_control.is_empty() {
-        let property_name = doc.form_property_name_at(property_index);
-        let value = doc.form_property_value(&property_name);
-        Some((property_name, value))
-    } else {
-        let property_name =
-            doc.control_property_name_at(&s.selected_designer_control, property_index);
-        let value = doc.control_property_value(&s.selected_designer_control, &property_name);
-        Some((property_name, value))
-    }
-}
-
-fn is_color_property(property_name: &str) -> bool {
-    matches!(
-        property_name.to_ascii_lowercase().as_str(),
-        "textcolor" | "backgroundcolor" | "bordercolor"
-    )
-}
-
-pub fn delete_selected_designer_control() {
-    let s = app();
-    if !s.selected_storyboard_file.is_empty() {
-        delete_selected_storyboard_segue();
-        return;
-    }
-    if s.selected_designer_file.is_empty() || s.selected_designer_control.is_empty() {
-        s.status
-            .set_analysis_status("Select a designer control first");
-        return;
-    }
-    let file_path = s.selected_designer_file.clone();
-    let control_name = s.selected_designer_control.clone();
-    let mut doc = match designer::load_designer(&file_path) {
-        Some(doc) => doc,
-        None => {
-            s.status.set_analysis_status("Could not load designer file");
-            return;
-        }
-    };
-    let before = doc.clone();
-    if let Err(err) = doc.remove_control(&control_name) {
-        s.status.set_analysis_status(err);
-        return;
-    }
-    if let Err(err) = save_form(&file_path, &doc) {
-        s.status.set_analysis_status(err);
-        return;
-    }
-    record_designer_history(
-        "Delete Control",
-        &file_path,
-        before,
-        doc.clone(),
-        &control_name,
-        "",
-    );
-    s.selected_designer_control.clear();
-    s.editor_view
-        .update_designer_document(&file_path, doc.clone(), None);
-    s.inspector_panel.show_designer(&doc);
-    s.status
-        .set_analysis_status(&anyos_std::i18n::tf("Deleted control {}", &[&control_name]));
-}
-
-pub fn designer_copy_selected_control() -> bool {
-    let s = app();
-    if s.selected_designer_file.is_empty() || s.selected_designer_control.is_empty() {
-        s.status
-            .set_analysis_status("Select a designer control first");
-        return false;
-    }
-    let Some(doc) = designer::load_designer(&s.selected_designer_file) else {
-        s.status.set_analysis_status("Could not load designer file");
-        return false;
-    };
-    let Some(control) = doc
-        .controls
-        .iter()
-        .find(|control| control.name == s.selected_designer_control)
-        .cloned()
-    else {
-        s.status.set_analysis_status("Designer control not found");
-        return false;
-    };
-    let name = control.name.clone();
-    s.designer_clipboard = Some(control);
-    s.status
-        .set_analysis_status(&anyos_std::i18n::tf("Copied control {}", &[&name]));
-    true
-}
-
-pub fn designer_paste_control() -> bool {
-    let s = app();
-    if s.selected_designer_file.is_empty() {
-        s.status
-            .set_analysis_status("Open a designer surface first");
-        return false;
-    }
-    let Some(template) = s.designer_clipboard.clone() else {
-        s.status.set_analysis_status("No designer control copied");
-        return false;
-    };
-    let file_path = s.selected_designer_file.clone();
-    let mut doc = match designer::load_designer(&file_path) {
-        Some(doc) => doc,
-        None => {
-            s.status.set_analysis_status("Could not load designer file");
-            return false;
-        }
-    };
-    let before = doc.clone();
-    let selected_before = s.selected_designer_control.clone();
-    let control_name = match doc.add_control_copy(&template, DESIGNER_SNAP * 2, DESIGNER_SNAP * 2) {
-        Ok(name) => name,
-        Err(err) => {
-            s.status.set_analysis_status(err);
-            return false;
-        }
-    };
-    if let Err(err) = save_form(&file_path, &doc) {
-        s.status.set_analysis_status(err);
-        return false;
-    }
-    record_designer_history(
-        "Paste Control",
-        &file_path,
-        before,
-        doc.clone(),
-        &selected_before,
-        &control_name,
-    );
-    s.selected_designer_control = control_name.clone();
-    s.editor_view
-        .update_designer_document(&file_path, doc.clone(), Some(&control_name));
-    s.inspector_panel.show_designer_control(&doc, &control_name);
-    s.status
-        .set_analysis_status(&anyos_std::i18n::tf("Pasted control {}", &[&control_name]));
-    true
 }
 
 pub fn delete_selected_storyboard_segue() -> bool {
@@ -2046,8 +1318,9 @@ pub fn delete_selected_storyboard_segue() -> bool {
     }
 
     if let Some((designer_path, form)) = clear_storyboard_source_event_hook(&doc, &segue) {
-        s.editor_view
-            .update_designer_document(&designer_path, form, Some(&segue.from_control));
+        if let Some(surface) = s.editor_view.designer_surface(&designer_path) {
+            surface.show(form, &[]);
+        }
     }
 
     s.selected_storyboard_file.clear();
@@ -2077,118 +1350,10 @@ fn clear_storyboard_source_event_hook(
     {
         return None;
     }
-    if save_form(&scene.designer_path, &form).is_err() {
+    if super::form_editor::save(&scene.designer_path, &form).is_err() {
         return None;
     }
     Some((scene.designer_path.clone(), form))
-}
-
-fn record_designer_history(
-    label: &str,
-    file_path: &str,
-    before: designer::DesignerDocument,
-    after: designer::DesignerDocument,
-    selected_before: &str,
-    selected_after: &str,
-) {
-    if before.to_designer_metadata() == after.to_designer_metadata() {
-        return;
-    }
-    let s = app();
-    s.designer_undo.push(DesignerHistoryEntry {
-        label: String::from(label),
-        file_path: String::from(file_path),
-        before,
-        after,
-        selected_before: String::from(selected_before),
-        selected_after: String::from(selected_after),
-    });
-    s.designer_redo.clear();
-    if s.designer_undo.len() > 100 {
-        s.designer_undo.remove(0);
-    }
-}
-
-pub fn undo_designer_action() -> bool {
-    let Some(entry) = app().designer_undo.pop() else {
-        return false;
-    };
-    let label = entry.label.clone();
-    let file_path = entry.file_path.clone();
-    let selected = entry.selected_before.clone();
-    if apply_designer_history_document(&entry.file_path, &entry.before, &entry.selected_before) {
-        let s = app();
-        s.designer_redo.push(entry);
-        s.status.set_analysis_status(&anyos_std::i18n::tf("Undid {}", &[&label]));
-        if s.designer_redo.len() > 100 {
-            s.designer_redo.remove(0);
-        }
-        true
-    } else {
-        let s = app();
-        s.designer_undo.push(entry);
-        s.status
-            .set_analysis_status("Could not undo designer action");
-        if !file_path.is_empty() {
-            s.selected_designer_file = file_path;
-            s.selected_designer_control = selected;
-        }
-        true
-    }
-}
-
-pub fn redo_designer_action() -> bool {
-    let Some(entry) = app().designer_redo.pop() else {
-        return false;
-    };
-    let label = entry.label.clone();
-    if apply_designer_history_document(&entry.file_path, &entry.after, &entry.selected_after) {
-        let s = app();
-        s.designer_undo.push(entry);
-        s.status.set_analysis_status(&anyos_std::i18n::tf("Redid {}", &[&label]));
-        if s.designer_undo.len() > 100 {
-            s.designer_undo.remove(0);
-        }
-        true
-    } else {
-        let s = app();
-        s.designer_redo.push(entry);
-        s.status
-            .set_analysis_status("Could not redo designer action");
-        true
-    }
-}
-
-fn apply_designer_history_document(
-    file_path: &str,
-    doc: &designer::DesignerDocument,
-    selected_control: &str,
-) -> bool {
-    let s = app();
-    if save_form(file_path, doc).is_err() {
-        return false;
-    }
-    s.selected_storyboard_file.clear();
-    s.selected_storyboard_segue.clear();
-    s.selected_designer_file = String::from(file_path);
-    s.selected_designer_control = String::from(selected_control);
-    s.editor_view.update_designer_document(
-        file_path,
-        doc.clone(),
-        if selected_control.is_empty() {
-            None
-        } else {
-            Some(selected_control)
-        },
-    );
-    if selected_control.is_empty() {
-        s.inspector_panel.show_designer(doc);
-    } else {
-        s.inspector_panel
-            .show_designer_control(doc, selected_control);
-    }
-    s.editor_view.refresh_storyboards_for_designer(file_path);
-    true
 }
 
 pub fn toggle_inspector() {
@@ -2687,6 +1852,9 @@ pub fn activate_tab(index: usize) {
     super::assist::attend(index);
     update_status();
     refresh_symbols();
+    if let Some(path) = s.file_mgr.files.get(index).map(|file| file.path.clone()) {
+        refresh_inspector_for_file(&path);
+    }
 }
 
 pub fn close_tab(index: usize) {
@@ -2710,6 +1878,9 @@ fn close_confirmed(index: usize) {
         s.editor_view.set_active(new_active);
         s.editor_view
             .update_tab_labels(&s.file_mgr.tab_labels(), new_active);
+        if let Some(path) = s.file_mgr.files.get(new_active).map(|file| file.path.clone()) {
+            refresh_inspector_for_file(&path);
+        }
     } else {
         s.editor_view.update_tab_labels("", 0);
         s.status.set_analysis_status("");
@@ -3950,6 +3121,7 @@ pub fn restore_session() {
             s.editor_view.set_active(idx);
             s.editor_view
                 .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+            refresh_inspector_for_file(&active_file);
         }
     }
     s.restoring_session = false;

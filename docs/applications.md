@@ -109,7 +109,7 @@ and Git if they are missing.
 | File | Content |
 |---|---|
 | `src/main.rs` | opens the window |
-| `src/ui/main_form/MainForm.Designer` | the form. Double-click a control to write what it does |
+| `src/ui/main_form/MainForm.Designer` | the form. Double-click a control to write what it does, see `docs/anycode-designer.md` |
 | `src/ui/main_form/events.rs` | your code for the controls. `ui` gives access to all of them |
 | `Info.conf` | name, version and capabilities of the app |
 | `Makefile` | builds `build/NAME.app`. The first build loads the anyOS libraries into `sdk` |

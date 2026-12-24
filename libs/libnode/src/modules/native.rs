@@ -249,6 +249,10 @@ pub fn anyui_module(_policy: &NativeModulePolicy) -> JsValue {
     module.set(String::from("DOCK_LEFT"), JsValue::Number(3.0));
     module.set(String::from("DOCK_RIGHT"), JsValue::Number(4.0));
     module.set(String::from("DOCK_FILL"), JsValue::Number(5.0));
+    module.set(String::from("ANCHOR_LEFT"), JsValue::Number(1.0));
+    module.set(String::from("ANCHOR_TOP"), JsValue::Number(2.0));
+    module.set(String::from("ANCHOR_RIGHT"), JsValue::Number(4.0));
+    module.set(String::from("ANCHOR_BOTTOM"), JsValue::Number(8.0));
     module.set(String::from("ORIENTATION_VERTICAL"), JsValue::Number(0.0));
     module.set(String::from("ORIENTATION_HORIZONTAL"), JsValue::Number(1.0));
     object(module)
@@ -404,6 +408,7 @@ fn make_ui_object(kind: &str, native_id: Option<u32>) -> JsValue {
         ("setColor", anyui_set_color),
         ("setText", anyui_set_text),
         ("setDock", anyui_set_dock),
+        ("setAnchor", anyui_set_anchor),
         ("setMargin", anyui_set_margin),
         ("setPadding", anyui_set_padding),
         ("setOrientation", anyui_set_orientation),
@@ -418,6 +423,7 @@ fn make_ui_object(kind: &str, native_id: Option<u32>) -> JsValue {
         ("setVisible", anyui_set_visible),
         ("setEnabled", anyui_set_enabled),
         ("setFontSize", anyui_set_font_size),
+        ("setFont", anyui_set_font),
         ("setTextColor", anyui_set_text_color),
         ("setStyle", anyui_set_style),
         ("setTooltip", anyui_set_tooltip),
@@ -686,6 +692,14 @@ fn anyui_set_dock(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     vm.current_this.clone()
 }
 
+fn anyui_set_anchor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    #[cfg(feature = "anyui")]
+    if let Some(id) = this_anyui_id(vm) {
+        anyui::Control::from_id(id).set_anchor(arg_u32(args, 0, anyui::ANCHOR_LEFT | anyui::ANCHOR_TOP));
+    }
+    vm.current_this.clone()
+}
+
 fn anyui_set_margin(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     #[cfg(feature = "anyui")]
     if let Some(id) = this_anyui_id(vm) {
@@ -809,6 +823,14 @@ fn anyui_set_font_size(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     #[cfg(feature = "anyui")]
     if let Some(id) = this_anyui_id(vm) {
         anyui::Control::from_id(id).set_font_size(arg_u32(args, 0, 14));
+    }
+    vm.current_this.clone()
+}
+
+fn anyui_set_font(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    #[cfg(feature = "anyui")]
+    if let Some(id) = this_anyui_id(vm) {
+        anyui::Control::from_id(id).set_font(arg_u32(args, 0, 0));
     }
     vm.current_this.clone()
 }
