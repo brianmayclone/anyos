@@ -279,6 +279,7 @@ fn sort_compare(vm: &mut Vm, compare_fn: &JsValue, x: &JsValue, y: &JsValue) -> 
 
 /// `Array.prototype.toSpliced(start, deleteCount, ...items)` — non-mutating splice
 pub fn array_to_spliced(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[0, 1]) else { return JsValue::Undefined };
     let this = vm.current_this.clone();
     if let JsValue::Array(arr) = &this {
         let dense = arr.borrow().to_dense_vec();
@@ -309,6 +310,7 @@ pub fn array_to_spliced(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// `Array.prototype.with(index, value)` — non-mutating index replacement
 pub fn array_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[0]) else { return JsValue::Undefined };
     let this = vm.current_this.clone();
     if let JsValue::Array(arr) = &this {
         let mut dense = arr.borrow().to_dense_vec();
@@ -320,9 +322,11 @@ pub fn array_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             idx_raw as usize
         };
         let value = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-        if idx < len {
-            dense[idx] = value;
+        if idx >= len {
+            vm.throw_native(vm.make_range_error("Invalid array index"));
+            return JsValue::Undefined;
         }
+        dense[idx] = value;
         JsValue::new_array(dense)
     } else {
         JsValue::new_array(Vec::new())
@@ -334,7 +338,8 @@ pub fn array_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 
 /// `Object.hasOwn(obj, prop)` — ES2022
-pub fn object_has_own(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn object_has_own(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::strings(vm, args, &[1]) else { return JsValue::Undefined };
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
     let key = args.get(1).map(|v| v.to_js_string()).unwrap_or_default();
     match &target {

@@ -160,7 +160,7 @@ fn format(vm: &mut Vm, date: Option<&JsValue>) -> Option<Parts> {
         Some(JsValue::Object(date)) if date.borrow().internal_tag.as_deref() == Some("__date__") => {
             date.borrow().get("__ms").to_number()
         }
-        Some(value) => value.to_number(),
+        Some(value) => super::super::native_string::arg_to_number_checked(vm, value)?,
     };
     if !ms.is_finite() || ms.abs() > 8.64e15 {
         vm.throw_native(vm.make_range_error("Invalid time value"));

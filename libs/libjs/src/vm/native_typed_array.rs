@@ -366,6 +366,7 @@ pub fn create_typed_array(vm: &mut Vm, kind: TypedArrayKind, args: &[JsValue]) -
             if obj.borrow().internal_tag.as_deref() == Some(ARRAYBUFFER_TAG) =>
         {
             // new Uint8Array(buffer, byteOffset?, length?)
+            let Some(args) = &super::native_string::numbers(vm, args, &[1, 2]) else { return JsValue::Undefined };
             let buf_val = JsValue::Object(obj.clone());
             let byte_off = args.get(1).map(|v| v.to_number() as usize).unwrap_or(0);
             let Some(data) = get_buffer(&buf_val) else {
@@ -484,6 +485,7 @@ fn make_ctor(kind: TypedArrayKind) -> fn(&mut Vm, &[JsValue]) -> JsValue {
 }
 
 pub fn ctor_arraybuffer(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[0]) else { return JsValue::Undefined };
     let len = args.first().map(|v| v.to_number()).unwrap_or(0.0);
     if len <= -1.0 {
         return invalid_view(vm);
@@ -527,6 +529,7 @@ pub fn ctor_biguint64array(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn ctor_dataview(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[1, 2]) else { return JsValue::Undefined };
     let buf_val = args.first().cloned().unwrap_or(JsValue::Undefined);
     let Some(data) = get_buffer(&buf_val) else {
         let error = vm.make_type_error("DataView needs an ArrayBuffer");
@@ -601,6 +604,7 @@ fn copy_elements(dst: &mut [u8], kind: TypedArrayKind, src: &[u8], source_kind: 
 }
 
 pub fn typed_array_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[1]) else { return JsValue::Undefined };
     let Some((buf, start, bytes, kind)) = get_typed_array_info(&vm.current_this) else {
         return JsValue::Undefined;
     };
@@ -739,6 +743,7 @@ pub(super) fn typed_array_sort(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// `TypedArray.prototype.subarray(begin, end?)`
 pub fn typed_array_subarray(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[0, 1]) else { return JsValue::Undefined };
     let this = vm.current_this.clone();
     let (buf, byte_off, byte_len, kind) = match get_typed_array_info(&this) {
         Some(info) => info,
@@ -759,6 +764,7 @@ pub fn typed_array_subarray(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .unwrap_or(0);
     let end = args
         .get(1)
+        .filter(|v| !v.is_undefined())
         .map(|v| {
             let n = v.to_number() as i64;
             if n < 0 {
@@ -798,6 +804,7 @@ pub fn typed_array_subarray(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// `TypedArray.prototype.slice(begin, end?)`
 pub fn typed_array_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[0, 1]) else { return JsValue::Undefined };
     let this = vm.current_this.clone();
     let (buf, byte_off, byte_len, kind) = match get_typed_array_info(&this) {
         Some(info) => info,
@@ -818,6 +825,7 @@ pub fn typed_array_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .unwrap_or(0);
     let end = args
         .get(1)
+        .filter(|v| !v.is_undefined())
         .map(|v| {
             let n = v.to_number() as i64;
             if n < 0 {
@@ -964,7 +972,8 @@ pub fn typed_array_index_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let elem_size = kind.bytes_per_element();
     let length = byte_len / elem_size;
     let Some(search) = args.first() else { return JsValue::Number(-1.0) };
-    let from = args.get(1).map(|v| v.to_number() as usize).unwrap_or(0);
+    let Some(args) = &super::native_string::numbers(vm, args, &[1]) else { return JsValue::Undefined };
+    let from = args.get(1).map(|v| super::native_array::resolve_index(v.to_number(), length)).unwrap_or(0);
 
     let b = buf.borrow();
     for i in from..length {
@@ -1071,6 +1080,7 @@ pub fn data_view_info(value: &JsValue) -> Option<(Rc<RefCell<Vec<u8>>>, usize, u
 }
 
 fn view_access(vm: &mut Vm, args: &[JsValue], kind: TypedArrayKind, write: bool) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, if write { &[0, 1] } else { &[0] }) else { return JsValue::Undefined };
     let bad_receiver = |vm: &mut Vm| {
         let error = vm.make_type_error("DataView method called on incompatible receiver");
         vm.throw_native(error);
@@ -1255,6 +1265,7 @@ pub fn install_arraybuffer(vm: &mut Vm) {
 // ── ArrayBuffer.prototype.slice ──
 
 pub fn arraybuffer_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[0, 1]) else { return JsValue::Undefined };
     let this = vm.current_this.clone();
     let Some(source) = get_buffer(&this) else {
         vm.throw_native(vm.make_type_error("ArrayBuffer.prototype.slice requires an ArrayBuffer"));

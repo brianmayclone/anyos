@@ -37,7 +37,8 @@ static NEXT_SYMBOL_ID: AtomicU64 = AtomicU64::new(1);
 /// `Symbol(description)` — creates a unique symbol value.
 /// Calling with `new Symbol()` should throw, but we allow it
 /// and return a string-based symbol representation.
-pub fn ctor_symbol(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn ctor_symbol(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::strings(vm, args, &[0]) else { return JsValue::Undefined };
     let desc = args.first().map(|v| v.to_js_string()).unwrap_or_default();
     let id = NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed);
     JsValue::String(format!("__symbol__{}_{}", id, desc).into())
@@ -104,7 +105,8 @@ fn symbol_raw_value(value: &JsValue) -> Option<String> {
 
 /// `Symbol.for(key)` — returns a globally shared symbol for the key.
 /// We implement a simple global registry via a naming convention.
-pub fn symbol_for(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn symbol_for(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::strings(vm, args, &[0]) else { return JsValue::Undefined };
     let key = args.first().map(|v| v.to_js_string()).unwrap_or_default();
     JsValue::String(format!("__symbol_global__{}", key).into())
 }

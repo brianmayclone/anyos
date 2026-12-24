@@ -2707,10 +2707,15 @@ const B64_CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvw
 /// `atob(data)` — decode a Base64-encoded ASCII string to binary.
 fn win_atob(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let input = arg_string(vm, args, 0);
-    let clean: Vec<u8> = input
-        .bytes()
-        .filter(|&b| b != b'\n' && b != b'\r' && b != b' ')
-        .collect();
+    let mut clean: Vec<u8> = input.bytes().filter(|b| !matches!(b, b'\t' | b'\n' | 0x0c | b'\r' | b' ')).collect();
+    if clean.len() % 4 == 0 {
+        for _ in 0..2 {
+            clean.pop_if(|last| *last == b'=');
+        }
+    }
+    if clean.len() % 4 == 1 || !clean.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/')) {
+        return super::canvas::dom_error(vm, "InvalidCharacterError", "The string to be decoded is not correctly encoded.");
+    }
     let mut out = Vec::with_capacity(clean.len() * 3 / 4);
     let mut buf = 0u32;
     let mut bits = 0u32;
@@ -2721,7 +2726,6 @@ fn win_atob(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             b'0'..=b'9' => ch - b'0' + 52,
             b'+' => 62,
             b'/' => 63,
-            b'=' => continue,
             _ => continue,
         };
         buf = (buf << 6) | val as u32;
@@ -2746,9 +2750,7 @@ fn win_btoa(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     for ch in input.chars() {
         let code = ch as u32;
         if code > 0xFF {
-            let err = vm.make_type_error("String contains an invalid character");
-            vm.throw_native(err);
-            return JsValue::Undefined;
+            return super::canvas::dom_error(vm, "InvalidCharacterError", "The string contains characters outside of the Latin1 range.");
         }
         bytes.push(code as u8);
     }

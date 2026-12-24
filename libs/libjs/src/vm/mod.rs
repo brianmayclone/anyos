@@ -963,6 +963,11 @@ impl Vm {
         native_error::make(self, "RangeError", message)
     }
 
+    /// Create a `URIError` object.
+    pub fn make_uri_error(&self, message: &str) -> JsValue {
+        native_error::make(self, "URIError", message)
+    }
+
     /// Create a `ReferenceError` object.
     pub fn make_reference_error(&self, message: &str) -> JsValue {
         native_error::make(self, "ReferenceError", message)

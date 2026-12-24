@@ -166,7 +166,7 @@ fn ramp(stops: &[(f32, u32)], alpha: f32) -> Vec<u32> {
     }).collect()
 }
 
-fn dom_error(vm: &mut Vm, name: &str, message: &str) -> JsValue {
+pub(super) fn dom_error(vm: &mut Vm, name: &str, message: &str) -> JsValue {
     let error = super::window::exception::make(vm, message, name);
     vm.throw_native(error);
     JsValue::Undefined

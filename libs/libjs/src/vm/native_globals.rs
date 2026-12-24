@@ -19,7 +19,9 @@ use crate::value::*;
 // Global functions
 // ═══════════════════════════════════════════════════════════
 
-pub fn global_parse_int(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn global_parse_int(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::strings(vm, args, &[0]) else { return JsValue::Undefined };
+    let Some(args) = &super::native_string::numbers(vm, args, &[1]) else { return JsValue::Undefined };
     let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
     let radix = args.get(1).map(|v| v.to_number() as u32).unwrap_or(0);
     let s = s.trim_matches(crate::regexp::is_whitespace);
@@ -78,8 +80,10 @@ pub fn global_parse_int(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Number(if negative { -result } else { result })
 }
 
-pub fn global_parse_float(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+pub fn global_parse_float(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(s) = super::native_string::arg_to_string_checked(vm, args.first().unwrap_or(&JsValue::Undefined)) else {
+        return JsValue::Undefined;
+    };
     JsValue::Number(parse_js_float_prefix(&s))
 }
 
@@ -142,13 +146,17 @@ fn parse_js_float_prefix(s: &str) -> f64 {
     parse_js_float(&s[..end])
 }
 
-pub fn global_is_nan(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let n = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
+pub fn global_is_nan(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(n) = super::native_string::arg_to_number_checked(vm, args.first().unwrap_or(&JsValue::Undefined)) else {
+        return JsValue::Undefined;
+    };
     JsValue::Bool(n.is_nan())
 }
 
-pub fn global_is_finite(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let n = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
+pub fn global_is_finite(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(n) = super::native_string::arg_to_number_checked(vm, args.first().unwrap_or(&JsValue::Undefined)) else {
+        return JsValue::Undefined;
+    };
     JsValue::Bool(n.is_finite())
 }
 
@@ -193,12 +201,14 @@ pub(super) fn global_unescape(vm:&mut Vm, args:&[JsValue])->JsValue {
     JsValue::String(crate::units::from_units(units.into_iter()).into())
 }
 
-pub fn global_encode_uri_component(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn global_encode_uri_component(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::strings(vm, args, &[0]) else { return JsValue::Undefined };
     let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
     JsValue::String(percent_encode_uri(&s, true).into())
 }
 
-pub fn global_encode_uri(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn global_encode_uri(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::strings(vm, args, &[0]) else { return JsValue::Undefined };
     let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
     JsValue::String(percent_encode_uri(&s, false).into())
 }
@@ -236,39 +246,63 @@ fn percent_encode_uri(s: &str, component: bool) -> String {
     result
 }
 
-pub fn global_decode_uri_component(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn global_decode_uri_component(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::strings(vm, args, &[0]) else { return JsValue::Undefined };
     let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    JsValue::String(percent_decode_uri(&s, false).into())
-}
-
-pub fn global_decode_uri(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    JsValue::String(percent_decode_uri(&s, true).into())
-}
-
-fn percent_decode_uri(s: &str, preserve_reserved: bool) -> String {
-    let bytes = s.as_bytes();
-    let mut result = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(h), Some(l)) = (from_hex(bytes[i + 1]), from_hex(bytes[i + 2])) {
-                let decoded = h << 4 | l;
-                if preserve_reserved && is_uri_reserved(decoded) {
-                    result.push(bytes[i]);
-                    result.push(bytes[i + 1]);
-                    result.push(bytes[i + 2]);
-                } else {
-                    result.push(decoded);
-                }
-                i += 3;
-                continue;
-            }
+    match percent_decode_uri(&s, false) {
+        Some(text) => JsValue::string(text),
+        None => {
+            vm.throw_native(vm.make_uri_error("URI malformed"));
+            JsValue::Undefined
         }
-        result.push(bytes[i]);
-        i += 1;
     }
-    String::from_utf8(result).unwrap_or_default()
+}
+
+pub fn global_decode_uri(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::strings(vm, args, &[0]) else { return JsValue::Undefined };
+    let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    match percent_decode_uri(&s, true) {
+        Some(text) => JsValue::string(text),
+        None => {
+            vm.throw_native(vm.make_uri_error("URI malformed"));
+            JsValue::Undefined
+        }
+    }
+}
+
+/// None if a percent sign is not followed by the bytes of a character.
+fn percent_decode_uri(s: &str, preserve_reserved: bool) -> Option<String> {
+    let bytes = s.as_bytes();
+    let byte_at = |at: usize| {
+        (*bytes.get(at)? == b'%').then_some(())?;
+        Some(from_hex(*bytes.get(at + 1)?)? << 4 | from_hex(*bytes.get(at + 2)?)?)
+    };
+    let mut result = String::with_capacity(s.len());
+    let mut i = 0;
+    while let Some(next) = s[i..].find('%') {
+        result.push_str(&s[i..i + next]);
+        i += next;
+        let first = byte_at(i)?;
+        let len = match first {
+            0..=0x7f => 1,
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => return None,
+        };
+        if preserve_reserved && is_uri_reserved(first) {
+            result.push_str(&s[i..i + 3]);
+        } else {
+            let mut character = [0u8; 4];
+            for (at, byte) in character[..len].iter_mut().enumerate() {
+                *byte = byte_at(i + 3 * at)?;
+            }
+            result.push_str(core::str::from_utf8(&character[..len]).ok()?);
+        }
+        i += 3 * len;
+    }
+    result.push_str(&s[i..]);
+    Some(result)
 }
 
 fn is_uri_reserved(b: u8) -> bool {

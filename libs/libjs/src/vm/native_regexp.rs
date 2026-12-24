@@ -186,6 +186,11 @@ pub(super) fn install_accessors(proto: &mut JsObject) {
     }
 }
 
+/// The pattern of an argument that is no expression. Without one everything matches.
+fn pattern_text(vm: &mut Vm, arg: &JsValue) -> Option<String> {
+    if arg.is_undefined() { Some(String::new()) } else { super::native_string::arg_to_string_checked(vm, arg) }
+}
+
 fn subject_text(vm: &Vm) -> JsStr {
     match &vm.current_this {
         JsValue::String(text) => text.clone(),
@@ -498,10 +503,13 @@ pub fn string_match(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let regex = match get_regex(&arg) {
         Some(regex) => regex,
-        None => match compile(vm, &arg.to_js_string(), "").ok() {
-            Some(regex) => regex,
-            None => return JsValue::Null,
-        },
+        None => {
+            let Some(pattern) = pattern_text(vm, &arg) else { return JsValue::Undefined };
+            match compile(vm, &pattern, "").ok() {
+                Some(regex) => regex,
+                None => return JsValue::Null,
+            }
+        }
     };
 
     if regex.flags.global {
@@ -545,7 +553,8 @@ fn search(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             get_regex(&arg)
         }
         _ => {
-            compile(vm, &arg.to_js_string(), "").ok()
+            let Some(pattern) = pattern_text(vm, &arg) else { return JsValue::Undefined };
+            compile(vm, &pattern, "").ok()
         }
     };
 
@@ -582,7 +591,8 @@ pub fn string_replace_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
 
     let functional = replace_arg.is_function();
-    let replace_str = if functional {String::new()} else {replace_arg.to_js_string()};
+    let replace_str = if functional { Some(String::new()) } else { super::native_string::arg_to_string_checked(vm, &replace_arg) };
+    let Some(replace_str) = replace_str else { return JsValue::Undefined };
     // Finish matching before invoking user callbacks, which can mutate
     // lastIndex or run the same expression recursively.
     let matches = if regex.flags.global {
@@ -624,7 +634,8 @@ pub fn string_replace_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             if vm.pending_exception.is_some() {
                 return JsValue::Undefined;
             }
-            units::append(&mut result, &value.to_js_string());
+            let Some(value) = super::native_string::arg_to_string_checked(vm, &value) else { return JsValue::Undefined };
+            units::append(&mut result, &value);
         } else {
             apply_replacement(&mut result, &replace_str, m, &this_str);
         }
@@ -769,7 +780,8 @@ fn match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             get_regex(&arg)
         }
         _ => {
-            compile(vm, &arg.to_js_string(), "g").ok()
+            let Some(pattern) = pattern_text(vm, &arg) else { return JsValue::Undefined };
+            compile(vm, &pattern, "g").ok()
         }
     };
 

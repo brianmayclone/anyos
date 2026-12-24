@@ -268,6 +268,7 @@ fn make_part(kind: &str, value: &str) -> JsValue {
 }
 
 fn format_number(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[0]) else { return JsValue::Undefined };
     render_number(&vm.current_this, args.first().map_or(f64::NAN, JsValue::to_number))
 }
 

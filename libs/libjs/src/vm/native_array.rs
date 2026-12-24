@@ -954,6 +954,7 @@ pub fn array_copy_within(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 
 pub fn array_index_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[1]) else { return JsValue::Undefined };
     if let Some(at) = super::dense::position(vm, args, |a, b| a.strict_eq(b)) {
         return JsValue::Number(at.map_or(-1.0, |at| at as f64));
     }
@@ -988,6 +989,7 @@ pub fn array_index_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn array_last_index_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[1]) else { return JsValue::Undefined };
     let (_this_obj, len, entries) = match this_array_like_entries(vm) {
         Some(v) => v,
         None => return JsValue::Undefined,
@@ -2389,12 +2391,22 @@ pub(super) fn list_from(vm: &mut Vm, args: &[JsValue]) -> Option<Vec<JsValue>> {
                         }
                         iterated
                     } else {
-                        let len = obj.borrow().get("length").to_number();
-                        if len > 0.0 && len.is_finite() {
-                            let n = len as usize;
-                            (0..n.min(10_000))
-                                .map(|i| obj.borrow().get(&alloc::format!("{}", i)))
-                                .collect()
+                        let len = array_like_length(vm, &source)?;
+                        if len > u32::MAX as usize {
+                            vm.throw_native(vm.make_range_error("Invalid array length"));
+                            return None;
+                        }
+                        if len > 0 {
+                            let empty = obj.borrow().properties.len() <= 1 && obj.borrow().get("0").is_undefined();
+                            let mut items = Vec::new();
+                            for i in 0..len {
+                                // `{ length }` has nothing to look up.
+                                items.push(if empty { JsValue::Undefined } else { vm.get_property_invoking_getter(&source, &alloc::format!("{i}")) });
+                                if vm.pending_exception.is_some() {
+                                    return None;
+                                }
+                            }
+                            items
                         } else {
                             Vec::new()
                         }

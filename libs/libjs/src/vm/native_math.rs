@@ -843,38 +843,56 @@ pub fn exp_approx(x: f64) -> f64 {
     result
 }
 
+/// The quarter of the circle `x` lies in and the angle left, at most an
+/// eighth of a circle. Pi/2 is subtracted in three parts, so the angle stays
+/// exact far beyond the first turns.
+fn quarter(x: f64) -> (i64, f64) {
+    const HIGH: f64 = 1.57079632673412561417e+00;
+    const MIDDLE: f64 = 6.07710050630396597660e-11;
+    const LOW: f64 = 2.02226624879595063154e-21;
+    let x = if x.abs() < 1e9 { x } else { x % (2.0 * core::f64::consts::PI) };
+    let turns = floor_f64(x * core::f64::consts::FRAC_2_PI + 0.5);
+    ((turns as i64) & 3, ((x - turns * HIGH) - turns * MIDDLE) - turns * LOW)
+}
+
+/// Sum of the Taylor series that starts with `term` at the power `from`.
+fn series(angle: f64, mut term: f64, from: u32) -> f64 {
+    let square = angle * angle;
+    let mut rest = 0.0;
+    let mut power = from as f64;
+    for _ in 0..9 {
+        term *= -square / ((power + 1.0) * (power + 2.0));
+        rest += term;
+        power += 2.0;
+    }
+    rest
+}
+
 fn sin_approx(x: f64) -> f64 {
     if x.is_nan() || x.is_infinite() {
         return f64::NAN;
     }
-    // Reduce to [-PI, PI]
-    let pi = core::f64::consts::PI;
-    let mut v = x % (2.0 * pi);
-    if v > pi {
-        v -= 2.0 * pi;
+    let (turns, angle) = quarter(x);
+    turned(turns, angle, x)
+}
+
+fn turned(turns: i64, angle: f64, whole: f64) -> f64 {
+    match turns & 3 {
+        // Keeps the sign of zero.
+        0 if angle == 0.0 && whole == 0.0 => whole,
+        0 => angle + series(angle, angle, 1),
+        1 => 1.0 + series(angle, 1.0, 0),
+        2 => -(angle + series(angle, angle, 1)),
+        _ => -(1.0 + series(angle, 1.0, 0)),
     }
-    if v < -pi {
-        v += 2.0 * pi;
-    }
-    // Taylor series
-    let mut sum = v;
-    let mut term = v;
-    for i in 1..15 {
-        term *= -v * v / ((2 * i) as f64 * (2 * i + 1) as f64);
-        sum += term;
-    }
-    sum
 }
 
 fn cos_approx(x: f64) -> f64 {
     if x.is_nan() || x.is_infinite() {
         return f64::NAN;
     }
-    // cos(0) = 1 exactly
-    if x == 0.0 {
-        return 1.0;
-    }
-    sin_approx(x + core::f64::consts::FRAC_PI_2)
+    let (turns, angle) = quarter(x);
+    turned(turns + 1, angle, 1.0)
 }
 
 fn atan2_approx(y: f64, x: f64) -> f64 {
@@ -953,6 +971,11 @@ fn atan_approx(x: f64) -> f64 {
     if x.abs() > 1.0 {
         let sign = if x > 0.0 { 1.0 } else { -1.0 };
         return sign * pi_2 - atan_approx(1.0 / x);
+    }
+    // The series converges slowly near one, so turn by an eighth of a circle.
+    if x.abs() > 0.42 {
+        let sign = if x > 0.0 { 1.0 } else { -1.0 };
+        return sign * (core::f64::consts::FRAC_PI_4 + atan_approx((x.abs() - 1.0) / (x.abs() + 1.0)));
     }
     let mut sum = x;
     let mut term = x;

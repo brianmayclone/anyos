@@ -75,8 +75,13 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
-    let indent = args
-        .get(2)
+    // Objects around a number or text count as what they hold.
+    let space = args.get(2).map(|space| match space {
+        JsValue::Object(object) => object.borrow().primitive_value.as_deref().cloned().unwrap_or(JsValue::Undefined),
+        space => space.clone(),
+    });
+    let indent = space
+        .as_ref()
         .map(|v| match v {
             JsValue::Number(n) => {
                 let n = *n as usize;
@@ -439,6 +444,7 @@ fn push_indent(out: &mut String, indent: &str, depth: usize) {
 // ═══════════════════════════════════════════════════════════
 
 pub fn json_parse(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::strings(vm, args, &[0]) else { return JsValue::Undefined };
     let s = args.first().map(JsValue::to_js_text).unwrap_or_default();
     let bytes = s.as_bytes();
     let mut pos = 0;

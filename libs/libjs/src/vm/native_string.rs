@@ -207,6 +207,31 @@ pub(crate) fn arg_to_number_checked(vm: &mut Vm, value: &JsValue) -> Option<f64>
     }
 }
 
+/// The arguments with those at the given places turned into numbers, or
+/// None after an exception.
+pub(super) fn numbers<'a>(vm: &mut Vm, args: &'a [JsValue], places: &[usize]) -> Option<alloc::borrow::Cow<'a, [JsValue]>> {
+    coerced(args, places, |value| arg_to_number_checked(vm, value).map(JsValue::Number))
+}
+
+/// The same for strings.
+pub(super) fn strings<'a>(vm: &mut Vm, args: &'a [JsValue], places: &[usize]) -> Option<alloc::borrow::Cow<'a, [JsValue]>> {
+    coerced(args, places, |value| arg_to_string_checked(vm, value).map(JsValue::string))
+}
+
+// Everything but objects is converted correctly without the engine.
+fn coerced<'a>(
+    args: &'a [JsValue], places: &[usize], mut convert: impl FnMut(&JsValue) -> Option<JsValue>,
+) -> Option<alloc::borrow::Cow<'a, [JsValue]>> {
+    let mut args = alloc::borrow::Cow::Borrowed(args);
+    for &at in places {
+        if matches!(args.get(at), Some(JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_))) {
+            let value = convert(&args[at])?;
+            args.to_mut()[at] = value;
+        }
+    }
+    Some(args)
+}
+
 pub(super) fn arg_to_string_checked(vm: &mut Vm, value: &JsValue) -> Option<String> {
     if super::is_symbol_value(value) {
         let err = vm.make_type_error("Cannot convert a Symbol value to a string");
@@ -900,6 +925,7 @@ pub fn string_replace_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn string_repeat(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[0]) else { return JsValue::Undefined };
     let s = match this_string_checked(vm) {
         Some(s) => s,
         None => return JsValue::Undefined,
