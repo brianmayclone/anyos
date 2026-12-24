@@ -22,7 +22,7 @@ static void *allocate(u32 size) {
 static void release(void *p) {
     if (HeapFree(GetProcessHeap(), 0, p)) --allocations;
 }
-static int open_cab(const char *file, int mode, int perm) {
+static intptr_t open_cab(const char *file, int mode, int perm) {
     (void)mode;
     (void)perm;
     uint16_t path[260];
@@ -33,13 +33,13 @@ static int open_cab(const char *file, int mode, int perm) {
     path[i] = 0;
     return CreateFileW(path, 0x80000000u, 1, 0, 3, 0, 0);
 }
-static u32 read_cab(int fd, void *data, u32 size) {
+static u32 read_cab(intptr_t fd, void *data, u32 size) {
     u32 got;
     return ReadFile(fd, data, size, &got, 0) ? got : ~0u;
 }
-static int close_cab(int fd) { return CloseHandle(fd) ? 0 : -1; }
-static int seek_cab(int fd, int offset, int mode) { return SetFilePointer(fd, offset, 0, mode); }
-static u32 consume(int fd, const void *data, u32 size) {
+static int close_cab(intptr_t fd) { return CloseHandle(fd) ? 0 : -1; }
+static int seek_cab(intptr_t fd, int offset, int mode) { return SetFilePointer(fd, offset, 0, mode); }
+static u32 consume(intptr_t fd, const void *data, u32 size) {
     if (fd != 1 || size > remaining) return ~0u;
     remaining -= size;
     bytes += size;
@@ -47,7 +47,7 @@ static u32 consume(int fd, const void *data, u32 size) {
         crc = lookup[(crc ^ ((const unsigned char *)data)[i]) & 255] ^ (crc >> 8);
     return size;
 }
-static int notice(int type, CabNotice *n) {
+static intptr_t notice(int type, CabNotice *n) {
     if (type == 0) return 0;
     if (type == 2 && n->size >= 0 && !remaining) {
         remaining = n->size;

@@ -704,18 +704,21 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/winsock_accept.h");
     println!("cargo:rerun-if-changed=win32/winsock_transfer.h");
     println!("cargo:rerun-if-changed=win32/winsock_lookup.h");
-    println!("cargo:rerun-if-changed=wsock32.def");
-    let def = std::fs::canonicalize("wsock32.def").unwrap();
-    let status = Command::new(&linker)
-        .current_dir(&dir)
-        .args([
-            "/dll", "/noentry", "/nodefaultlib", "/machine:x64", "/timestamp:0",
-            "/base:0x238000000", "/out:wsock32.dll", "ws2_32.lib",
-            &format!("/def:{}", def.display()),
-        ])
-        .status()
-        .expect("linking wsock32.dll");
-    assert!(status.success());
+    // CABINET.dll has fixed ordinals and shares its code with SetupAPI.
+    for (name, base) in [("wsock32", "0x238000000"), ("cabinet", "0x23a000000")] {
+        println!("cargo:rerun-if-changed={name}.def");
+        let def = std::fs::canonicalize(format!("{name}.def")).unwrap();
+        let status = Command::new(&linker)
+            .current_dir(&dir)
+            .args([
+                "/dll", "/noentry", "/nodefaultlib", "/machine:x64", "/timestamp:0",
+                &format!("/base:{base}"), &format!("/out:{name}.dll"), "ws2_32.lib",
+                &format!("/def:{}", def.display()),
+            ])
+            .status()
+            .expect("linking an export-only DLL");
+        assert!(status.success());
+    }
     assert!(link.status().expect("linking wxegdi.dll").success());
 }
 

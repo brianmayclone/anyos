@@ -130,6 +130,7 @@ psapi.dll
 hid.dll
 ncrypt.dll
 wsock32.dll
+cabinet.dll
 imagehlp.dll
 mswsock.dll
 dbghelp.dll
@@ -5440,6 +5441,7 @@ const BASE_DLLS: &[&str] = &[
     "hid.dll",
     "ncrypt.dll",
     "wsock32.dll",
+    "cabinet.dll",
     "imagehlp.dll",
     "mswsock.dll",
     "dbghelp.dll",
@@ -5869,6 +5871,8 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             include_bytes!(concat!(env!("OUT_DIR"), "/winmm.dll")).to_vec()
         } else if *dll == "wldap32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/wldap32.dll")).to_vec()
+        } else if *dll == "cabinet.dll" {
+            include_bytes!(concat!(env!("OUT_DIR"), "/cabinet.dll")).to_vec()
         } else if *dll == "wsock32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/wsock32.dll")).to_vec()
         } else if *dll == "ws2_32.dll" {

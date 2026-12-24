@@ -1,0 +1,6 @@
+LIBRARY CABINET.dll
+EXPORTS
+    FDICreate=wxegdi.FDICreate @20
+    FDIIsCabinet=wxegdi.FDIIsCabinet @21
+    FDICopy=wxegdi.FDICopy @22
+    FDIDestroy=wxegdi.FDIDestroy @23

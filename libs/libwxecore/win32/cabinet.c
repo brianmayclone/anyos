@@ -4,6 +4,9 @@
 #include "dispatcher.h"
 #ifndef _M_IX86
 typedef uint8_t u8;
+#define FDI __declspec(dllexport) // cabinet.dll forwards to these
+#else
+#define FDI
 #endif
 #define Z_SOLO
 #include "../../../third_party/libgit2/deps/zlib/zlib.h"
@@ -46,7 +49,7 @@ static int fail(Error *e, int code) {
         *e = (Error){code, 0, code != 0};
     return !code;
 }
-Context *FDICreate(Alloc alloc, Free release, Open open, Read read, Write write, Close close, Seek seek,
+FDI Context *FDICreate(Alloc alloc, Free release, Open open, Read read, Write write, Close close, Seek seek,
                    int cpu, Error *error) {
     (void)cpu;
     if (!alloc || !release || !open || !read || !write || !close || !seek) {
@@ -62,7 +65,7 @@ Context *FDICreate(Alloc alloc, Free release, Open open, Read read, Write write,
     fail(error, 0);
     return ctx;
 }
-int FDIDestroy(Context *ctx) {
+FDI int FDIDestroy(Context *ctx) {
     if (!ctx || ctx->busy)
         return 0;
     ctx->release(ctx);
@@ -133,7 +136,7 @@ static int probe_header(Context *ctx, intptr_t fd, CabinetInfo *out) {
     return 0;
 }
 
-int FDIIsCabinet(Context *ctx, intptr_t fd, CabinetInfo *out) {
+FDI int FDIIsCabinet(Context *ctx, intptr_t fd, CabinetInfo *out) {
     if (!ctx || ctx->busy)
         return 0;
     if (!out) {
@@ -510,7 +513,7 @@ static int read_cabinet(Context *ctx, intptr_t fd, Notify notify, void *user) {
     return error;
 }
 
-int FDICopy(Context *ctx, const char *name, const char *directory, int flags, Notify notify, void *decrypt,
+FDI int FDICopy(Context *ctx, const char *name, const char *directory, int flags, Notify notify, void *decrypt,
             void *user) {
     if (!ctx || ctx->busy)
         return 0;

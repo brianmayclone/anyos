@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "cabinet.inc"
-#ifdef _M_IX86
 #include "windows_fdi.h"
 static const unsigned char *cab_data = cabinet;
 static unsigned cab_size = sizeof cabinet;
 static unsigned cursor, delivered, closed, allocs;
-static void *cab_alloc(u32 n) {
+static void *cab_alloc(uint32_t n) {
     void *p = HeapAlloc(GetProcessHeap(), 0, n);
     if (p)
         allocs++;
@@ -15,38 +14,38 @@ static void cab_free(void *p) {
     if (HeapFree(GetProcessHeap(), 0, p))
         allocs--;
 }
-static int cab_open(const char *file, int mode, int perm) {
+static intptr_t cab_open(const char *file, int mode, int perm) {
     (void)mode;
     (void)perm;
     cursor = 0;
     return file[0] == 'a' ? 3 : -1;
 }
-static u32 cab_read(int fd, void *dst, u32 n) {
+static uint32_t cab_read(intptr_t fd, void *dst, uint32_t n) {
     if (fd != 3 || cursor > cab_size || n > cab_size - cursor)
         return ~0u;
-    for (u32 i = 0; i < n; i++)
+    for (uint32_t i = 0; i < n; i++)
         ((unsigned char *)dst)[i] = cab_data[cursor++];
     return n;
 }
-static u32 cab_write(int fd, const void *src, u32 n) {
+static uint32_t cab_write(intptr_t fd, const void *src, uint32_t n) {
     if (fd != 4)
         return ~0u;
-    for (u32 i = 0; i < n; i++)
+    for (uint32_t i = 0; i < n; i++)
         if (((const unsigned char *)src)[i] != (unsigned char)delivered++)
             return ~0u;
     return n;
 }
-static int cab_close(int fd) {
+static int cab_close(intptr_t fd) {
     if (fd == 3)
         closed++;
     return 0;
 }
-static int cab_seek(int fd, int offset, int mode) {
-    if (fd != 3 || mode || offset < 0 || (u32)offset > cab_size)
+static int cab_seek(intptr_t fd, int offset, int mode) {
+    if (fd != 3 || mode || offset < 0 || (uint32_t)offset > cab_size)
         return -1;
     return cursor = offset;
 }
-static int cab_notice(int event, CabNotice *n) {
+static intptr_t cab_notice(int event, CabNotice *n) {
     if (n->user != &delivered)
         return -1;
     if (event == 0)
@@ -57,7 +56,6 @@ static int cab_notice(int event, CabNotice *n) {
         return n->file == 4 ? 1 : -1;
     return -1;
 }
-#endif
 
 typedef uint32_t (__stdcall *CabCallback)(void *, uint32_t, uintptr_t, uintptr_t);
 __declspec(dllimport) int __stdcall SetupIterateCabinetW(const uint16_t *, uint32_t, CabCallback, void *);
@@ -135,15 +133,11 @@ static int setup_cabinet_case(const unsigned char *data_in, unsigned len) {
 }
 
 static int setup_cabinet_test(void) {
-#ifndef _M_IX86
-    // PE32 already exercises MSZIP and aligned LZX through FDI below.
     if (!setup_cabinet_case(cabinet, sizeof cabinet) || !setup_cabinet_case(lzx1, sizeof lzx1))
         return 0;
-#endif
     return setup_cabinet_case(lzx0, sizeof lzx0);
 }
 
-#ifdef _M_IX86
 static int cabinet_test(void) {
     int err[3];
     void *ctx = FDICreate(cab_alloc, cab_free, cab_open, cab_read, cab_write, cab_close, cab_seek, -1, err);
@@ -154,6 +148,7 @@ static int cabinet_test(void) {
     if (FDICopy(ctx, "a.cab", "", 0, cab_notice, 0, &delivered) || err[0] != 4 || !err[2] ||
         delivered != 33792 || closed != 2)
         return 0;
+    cabinet[sizeof cabinet - 1] ^= 1;
     for (unsigned aligned = 0; aligned < 2; ++aligned) {
         cab_data = aligned ? lzx1 : lzx0;
         cab_size = aligned ? sizeof lzx1 : sizeof lzx0;
@@ -165,10 +160,12 @@ static int cabinet_test(void) {
     // Remove the second frame's packed data while keeping its declared
     // output size. The codec must reject it before any file callback.
     delivered = 0;
+    const unsigned char packed = lzx1[cab_size - 6];
     lzx1[cab_size - 6] = 0;
     if (FDICopy(ctx, "a.cab", "", 0, cab_notice, 0, &delivered) ||
         err[0] != 4 || !err[2] || delivered || closed != 5)
         return 0;
+    lzx1[cab_size - 6] = packed;
     // A failed copy must leave the context usable for stored folders too.
     cab_data = stored_cab;
     cab_size = sizeof stored_cab;
@@ -178,4 +175,3 @@ static int cabinet_test(void) {
         return 0;
     return FDIDestroy(ctx) && !allocs && setup_cabinet_test();
 }
-#endif

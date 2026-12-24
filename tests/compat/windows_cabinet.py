@@ -28,11 +28,9 @@ archive = header + pack("<IHH", offset, 2, 1) + entry + blocks
 print("static unsigned char cabinet[] = {", ",".join(map(str, archive)), "};")
 # Reuse the same file and folder boundaries with no compression.
 stored = block(first) + block(second)
-print("#ifdef _M_IX86")
 plain = header[:8] + pack("<I", offset + len(stored)) + header[12:]
 plain += pack("<IHH", offset, 2, 0) + entry + stored
 print("static const unsigned char stored_cab[] = {", ",".join(map(str, plain)), "};")
-print("#endif")
 
 
 
