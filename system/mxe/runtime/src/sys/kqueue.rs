@@ -3,7 +3,7 @@
 //! The queue descriptor is the epoll descriptor, so it can itself be polled
 //! and closed. Timers, user events and watched files have their own helper
 //! descriptors.
-use super::errno;
+use super::{errno, port};
 use std::collections::HashMap;
 use std::ffi::c_int;
 use std::sync::Mutex;
@@ -24,6 +24,7 @@ const WRITE: i16 = -2;
 const VNODE: i16 = -4;
 const PROC: i16 = -5;
 const TIMER: i16 = -7;
+const PORT: i16 = -8;
 const USER: i16 = -10;
 
 const ADD: u16 = 1;
@@ -60,7 +61,10 @@ pub unsafe extern "C" fn kqueue() -> c_int {
     if fd >= 0 {
         // A closed queue may have left an entry with the same number.
         if let Some(old) = QUEUES.lock().unwrap().get_or_insert_default().insert(fd, Queue::default()) {
-            for (helper, _) in old.helpers {
+            for (helper, key) in old.helpers {
+                if key.1 == PORT {
+                    port::unwatch_port(key.0 as u32, helper);
+                }
                 libc::close(helper);
             }
         }
@@ -112,6 +116,9 @@ unsafe fn remove(kq: c_int, queue: &mut Queue, key: (u64, i16)) -> bool {
     let Some(w) = queue.watches.remove(&key) else { return false };
     if w.helper >= 0 {
         queue.helpers.remove(&w.helper);
+        if key.1 == PORT {
+            port::unwatch_port(key.0 as u32, w.helper);
+        }
         libc::close(w.helper);
     } else {
         let _ = update(kq, queue, key.0);
@@ -217,7 +224,7 @@ unsafe fn change(kq: c_int, queue: &mut Queue, e: &Event) -> Result<(), c_int> {
     if e.flags & DELETE != 0 {
         return if remove(kq, queue, key) { Ok(()) } else { Err(libc::ENOENT) };
     }
-    if !matches!(e.filter, READ | WRITE | VNODE | PROC | TIMER | USER) {
+    if !matches!(e.filter, READ | WRITE | VNODE | PROC | TIMER | PORT | USER) {
         return Err(libc::EINVAL);
     }
     if e.flags & ADD != 0 {
@@ -227,7 +234,7 @@ unsafe fn change(kq: c_int, queue: &mut Queue, e: &Event) -> Result<(), c_int> {
             (None, READ | WRITE) => -1,
             (None, filter) => {
                 let fd = match filter {
-                    USER => libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC),
+                    USER | PORT => libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC),
                     TIMER => {
                         let clock = if e.fflags & 8 != 0 { libc::CLOCK_REALTIME } else { libc::CLOCK_MONOTONIC };
                         libc::timerfd_create(clock, libc::TFD_NONBLOCK | libc::TFD_CLOEXEC)
@@ -245,6 +252,11 @@ unsafe fn change(kq: c_int, queue: &mut Queue, e: &Event) -> Result<(), c_int> {
                     return Err(error);
                 }
                 queue.helpers.insert(fd, key);
+                if filter == PORT && !port::watch_port(e.ident as u32, fd) {
+                    queue.helpers.remove(&fd);
+                    libc::close(fd);
+                    return Err(libc::ENOENT);
+                }
                 fd
             }
         };
@@ -322,6 +334,11 @@ unsafe fn report(kq: c_int, queue: &mut Queue, raw: &libc::epoll_event, out: &mu
             PROC => {
                 e.fflags = 0x8000_0000; // NOTE_EXIT
                 e.flags |= EOF | ONESHOT;
+            }
+            PORT => {
+                if !port::port_is_ready(key.0 as u32, w.helper) {
+                    continue;
+                }
             }
             VNODE => {
                 e.fflags = file_notes(w.helper, key.0 as c_int) & w.event.fflags;

@@ -1,23 +1,41 @@
-//! Mach ports within one process: run loops, `NSPort` and semaphores need
-//! them. A port can only be reached from the process that made it.
+//! Mach ports: run loops, `NSPort`, semaphores and the processes of a program
+//! need them. A port lives in the process that has its receive right. When
+//! another process gets a right, `link.rs` connects the two.
 mod bootstrap;
 mod codes;
+mod link;
+mod memory;
 mod message;
+mod notify;
 mod semaphore;
 mod timer;
+mod wire;
 
 pub use bootstrap::*;
 pub use codes::mach_error_string;
+pub use memory::*;
 pub use message::*;
 pub use semaphore::*;
 pub use timer::*;
 
 use super::{sync, time::mach_absolute_time};
 use codes::*;
+use link::{Inward, Outward, Watched};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_int;
+use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicU32, Ordering::*};
 use std::sync::{Arc, Mutex, MutexGuard};
+
+/// Bytes of the head of a message.
+const HEADER: usize = 24;
+// What happens to a right that is sent.
+const MOVE_RECEIVE: u32 = 16;
+const MOVE_SEND: u32 = 17;
+const MOVE_SEND_ONCE: u32 = 18;
+const COPY_SEND: u32 = 19;
+const MAKE_SEND: u32 = 20;
+const MAKE_SEND_ONCE: u32 = 21;
 
 /// Counts up whenever something changes for the threads that sleep on it.
 type Bell = Arc<AtomicU32>;
@@ -28,23 +46,62 @@ fn ring(bells: &[Bell]) {
     }
 }
 
+struct Message {
+    /// As the sender sees it, with the names of this process.
+    bytes: Vec<u8>,
+    /// The process that sent it.
+    from: c_int,
+}
+/// What the kernel of macOS has behind a name instead of messages.
+#[derive(Clone)]
+enum Thing {
+    Task(c_int),
+    Memory(Memory),
+    File(Arc<OwnedFd>),
+}
+/// Part of a file in memory.
+#[derive(Clone)]
+struct Memory {
+    file: Arc<OwnedFd>,
+    offset: u64,
+    size: u64,
+}
+
 #[derive(Default)]
 struct Port {
     /// A port set has members, a port has messages.
     is_set: bool,
     members: Vec<u32>,
     sets: Vec<u32>,
-    messages: VecDeque<Vec<u8>>,
+    messages: VecDeque<Message>,
     limit: usize,
     context: u64,
     /// Time of a `mk_timer` port.
     timer: Option<u64>,
     sleepers: Vec<Bell>,
+    /// Event descriptors of queues that wait for messages.
+    watchers: Vec<c_int>,
+    /// The rights of this process.
+    receive: bool,
+    /// The receive right is on its way to another process, so nobody reads here.
+    moving: bool,
+    sends: u32,
+    once: u32,
+    /// The same in all processes, 0 while only this one knows the port.
+    id: u64,
+    inward: Vec<Inward>,
+    outward: Option<Outward>,
+    /// Who wants to know what: event, port and disposition.
+    notify: Vec<(c_int, u32, u32)>,
+    thing: Option<Thing>,
 }
 #[derive(Default)]
 struct Space {
     ports: HashMap<u32, Port>,
     last: u32,
+    ids: HashMap<u64, u32>,
+    watched: HashMap<u64, Watched>,
+    last_token: u64,
     services: HashMap<Vec<u8>, u32>,
     semaphores: HashMap<u32, Arc<Semaphore>>,
 }
@@ -81,14 +138,26 @@ impl Space {
     /// Wakes those who wait for this port or for a set that it is in.
     fn wake(&self, name: u32) {
         let Some(p) = self.ports.get(&name) else { return };
-        ring(&p.sleepers);
-        for s in p.sets.iter().filter_map(|s| self.ports.get(s)) {
-            ring(&s.sleepers);
+        let sets = p.sets.iter().filter_map(|s| self.ports.get(s));
+        for p in std::iter::once(p).chain(sets) {
+            ring(&p.sleepers);
+            for w in &p.watchers {
+                unsafe { libc::eventfd_write(*w, 1) };
+            }
         }
     }
     fn remove(&mut self, name: u32) -> bool {
         self.wake(name);
         let Some(p) = self.ports.remove(&name) else { return false };
+        if self.ids.get(&p.id) == Some(&name) {
+            self.ids.remove(&p.id);
+        }
+        for i in &p.inward {
+            self.forget(&i.fd, i.token);
+        }
+        if let Some(o) = &p.outward {
+            self.forget(&o.fd, o.token);
+        }
         for s in p.sets {
             if let Some(s) = self.ports.get_mut(&s) {
                 s.members.retain(|m| *m != name);
@@ -101,20 +170,99 @@ impl Space {
         }
         true
     }
+    fn add_thing(&mut self, thing: Thing) -> u32 {
+        let task = |t: &Thing| if let Thing::Task(pid) = t { Some(*pid) } else { None };
+        if let Some(pid) = task(&thing) {
+            let same = self.ports.iter_mut().find(|(_, p)| p.thing.as_ref().and_then(task) == Some(pid));
+            if let Some((name, p)) = same {
+                p.sends += 1;
+                return *name;
+            }
+        }
+        self.add(Port { thing: Some(thing), sends: 1, ..Default::default() })
+    }
+    /// Takes away one right to send. A name without any right goes.
+    fn spend(&mut self, name: u32, disposition: u32) {
+        let Some(p) = self.ports.get_mut(&name).filter(|p| !p.is_set) else { return };
+        match disposition {
+            MOVE_SEND => p.sends = p.sends.saturating_sub(1),
+            MOVE_SEND_ONCE => p.once = p.once.saturating_sub(1),
+            MOVE_RECEIVE => return self.lose_receiver(name),
+            _ => return,
+        }
+        if p.receive {
+            self.senders_changed(name);
+        } else if p.sends == 0 && p.once == 0 {
+            self.remove(name);
+        }
+    }
+    /// The receive right went to another process.
+    fn lose_receiver(&mut self, name: u32) {
+        let Some(p) = self.ports.get_mut(&name) else { return };
+        p.receive = false;
+        p.moving = false;
+        for i in std::mem::take(&mut p.inward) {
+            self.forget(&i.fd, i.token);
+        }
+        self.wake(name);
+        if self.ports.get(&name).is_some_and(|p| p.sends == 0 && p.once == 0) {
+            self.remove(name);
+        }
+    }
+    /// Counts the rights that a message brings to this process.
+    fn acquire(&mut self, name: u32, disposition: u32) {
+        let Some(p) = self.ports.get_mut(&name) else { return };
+        match disposition {
+            COPY_SEND | MAKE_SEND => p.sends += 1,
+            MAKE_SEND_ONCE => p.once += 1,
+            _ => {}
+        }
+    }
+    /// Calls `f` for the rights in a message, except the one it is sent with.
+    fn rights(message: &[u8], mut f: impl FnMut(u32, u32)) {
+        let m = message.as_ptr();
+        unsafe {
+            f(super::get(m, 12), super::get::<u32>(m, 0) >> 8 & 0x1f);
+            for part in wire::parts(message).unwrap_or_default() {
+                match part {
+                    wire::Part::Right(name, kind) => f(super::get(m, name), super::get::<u8>(m, kind) as u32),
+                    wire::Part::Rights(at, count, kind) => {
+                        let list: usize = super::get(m, at);
+                        (0..count).for_each(|i| f(super::get(list as *const u8, i * 4), kind));
+                    }
+                    wire::Part::Memory(..) => {}
+                }
+            }
+        }
+    }
+    /// The message could not go, so its receive rights stay.
+    fn keep(&mut self, message: &[u8]) {
+        Self::rights(message, |name, kind| {
+            if let Some(p) = self.ports.get_mut(&name).filter(|p| kind == MOVE_RECEIVE && p.moving) {
+                p.moving = false;
+                self.wake(name);
+            }
+        });
+    }
+    /// The rights in a message have left this process.
+    fn release(&mut self, message: &[u8]) {
+        Self::rights(message, |name, kind| self.spend(name, kind));
+    }
+
     /// The port to receive from now, or the time of the next timer.
-    fn ready(&self, name: u32) -> Result<u32, Option<u64>> {
-        let own = [name];
+    fn ready(&mut self, name: u32) -> Result<u32, Option<u64>> {
         let p = &self.ports[&name];
-        let names = if p.is_set { &p.members[..] } else { &own[..] };
+        let names = if p.is_set { p.members.clone() } else { vec![name] };
         let mut next = None;
         for n in names {
-            let Some(p) = self.ports.get(n) else { continue };
+            self.pull(n);
+            let Some(p) = self.ports.get(&n) else { continue };
             if !p.messages.is_empty() {
-                return Ok(*n);
+                return Ok(n);
             }
             if let Some(t) = p.timer {
                 if t <= mach_absolute_time() {
-                    return Ok(*n);
+                    return Ok(n);
                 }
                 next = Some(next.map_or(t, |n: u64| n.min(t)));
             }
@@ -122,11 +270,42 @@ impl Space {
         Err(next)
     }
 }
-fn new_port(limit: usize) -> Port {
-    Port { limit, ..Default::default() }
+/// Queues wait for messages with an event descriptor.
+pub fn watch_port(name: u32, event: c_int) -> bool {
+    let mut s = space();
+    let Some(p) = s.ports.get_mut(&name) else { return false };
+    p.watchers.push(event);
+    if has_message(&mut s, name) {
+        unsafe { libc::eventfd_write(event, 1) };
+    }
+    true
+}
+pub fn unwatch_port(name: u32, event: c_int) {
+    if let Some(p) = space().ports.get_mut(&name) {
+        p.watchers.retain(|w| *w != event);
+    }
+}
+/// Whether a message waits. Otherwise the event is quiet until the next one.
+pub fn port_is_ready(name: u32, event: c_int) -> bool {
+    let mut s = space();
+    if has_message(&mut s, name) {
+        return true;
+    }
+    let mut count = 0u64;
+    unsafe { libc::read(event, (&raw mut count).cast(), 8) };
+    false
+}
+fn has_message(s: &mut Space, name: u32) -> bool {
+    s.ports.contains_key(&name) && s.ready(name).is_ok()
 }
 
+fn new_port(limit: usize) -> Port {
+    Port { limit, receive: true, ..Default::default() }
+}
+
+const RIGHT_SEND: u32 = 0;
 const RIGHT_RECEIVE: u32 = 1;
+const RIGHT_ONCE: u32 = 2;
 const RIGHT_SET: u32 = 3;
 const RIGHT_DEAD: u32 = 4;
 pub unsafe extern "C" fn mach_port_allocate(_task: u32, right: u32, out: *mut u32) -> c_int {
@@ -145,8 +324,9 @@ pub unsafe extern "C" fn mach_port_allocate(_task: u32, right: u32, out: *mut u3
 /// `mach_port_options_t`: flags, message limit, two reserved words.
 pub unsafe extern "C" fn mach_port_construct(_task: u32, options: *const u32, context: u64, out: *mut u32) -> c_int {
     const HAS_LIMIT: u32 = 2;
+    const WITH_SEND_RIGHT: u32 = 0x10;
     let limit = if *options & HAS_LIMIT != 0 { (*options.add(1)).max(1) as usize } else { 5 };
-    *out = space().add(Port { context, ..new_port(limit) });
+    *out = space().add(Port { context, sends: (*options & WITH_SEND_RIGHT != 0) as u32, ..new_port(limit) });
     SUCCESS
 }
 pub extern "C" fn mach_port_destruct(_task: u32, name: u32, _send: c_int, context: u64) -> c_int {
@@ -162,7 +342,13 @@ pub extern "C" fn mach_port_destruct(_task: u32, name: u32, _send: c_int, contex
 pub extern "C" fn mach_port_destroy(_task: u32, name: u32) -> c_int {
     if space().remove(name) { SUCCESS } else { INVALID_NAME }
 }
-/// Send rights are not counted: the port lives as long as its receive right.
+/// Unknown names succeed: threads and the host have no entry here.
+pub extern "C" fn mach_port_deallocate(_task: u32, name: u32) -> c_int {
+    let mut s = space();
+    let once = s.ports.get(&name).is_some_and(|p| p.sends == 0 && p.once > 0);
+    s.spend(name, if once { MOVE_SEND_ONCE } else { MOVE_SEND });
+    SUCCESS
+}
 pub extern "C" fn mach_port_mod_refs(_task: u32, name: u32, right: u32, delta: c_int) -> c_int {
     let mut s = space();
     match right {
@@ -174,18 +360,37 @@ pub extern "C" fn mach_port_mod_refs(_task: u32, name: u32, right: u32, delta: c
                 SUCCESS
             }
         },
+        RIGHT_SEND | RIGHT_ONCE if delta < 0 => {
+            for _ in 0..delta.unsigned_abs().min(1 << 16) {
+                s.spend(name, if right == RIGHT_SEND { MOVE_SEND } else { MOVE_SEND_ONCE });
+            }
+            SUCCESS
+        }
+        RIGHT_SEND => {
+            if let Some(p) = s.ports.get_mut(&name) {
+                p.sends += delta as u32;
+            }
+            SUCCESS
+        }
         _ => SUCCESS,
     }
 }
-pub extern "C" fn mach_port_insert_right(_task: u32, name: u32, _port: u32, _kind: u32) -> c_int {
-    if space().ports.contains_key(&name) { SUCCESS } else { INVALID_NAME }
-}
-pub unsafe extern "C" fn mach_port_extract_right(_task: u32, name: u32, _kind: u32, out: *mut u32, kind: *mut u32) -> c_int {
-    if !space().ports.contains_key(&name) {
+pub extern "C" fn mach_port_insert_right(_task: u32, name: u32, _port: u32, kind: u32) -> c_int {
+    let mut s = space();
+    if !s.ports.contains_key(&name) {
         return INVALID_NAME;
     }
+    s.acquire(name, kind);
+    SUCCESS
+}
+pub unsafe extern "C" fn mach_port_extract_right(_task: u32, name: u32, kind: u32, out: *mut u32, got: *mut u32) -> c_int {
+    let mut s = space();
+    if !s.ports.contains_key(&name) {
+        return INVALID_NAME;
+    }
+    s.acquire(name, kind);
     *out = name;
-    *kind = 17;
+    *got = wire::arrived(kind);
     SUCCESS
 }
 pub extern "C" fn mach_port_insert_member(_task: u32, name: u32, set: u32) -> c_int {
@@ -225,13 +430,23 @@ pub extern "C" fn mach_port_move_member(task: u32, name: u32, set: u32) -> c_int
 pub unsafe extern "C" fn mach_port_type(_task: u32, name: u32, out: *mut u32) -> c_int {
     match space().ports.get(&name) {
         None => return INVALID_NAME,
-        Some(p) => *out = if p.is_set { 1 << 19 } else { 1 << 17 | 1 << 16 },
+        Some(p) if p.is_set => *out = 1 << 19,
+        Some(p) if !p.receive && p.outward.as_ref().is_some_and(|o| notify::is_gone(&o.fd)) => *out = 1 << 20,
+        Some(p) => *out = (p.receive as u32) << 17 | ((p.sends > 0) as u32) << 16 | ((p.once > 0) as u32) << 18,
     }
     SUCCESS
 }
-pub unsafe extern "C" fn mach_port_get_refs(_task: u32, name: u32, _right: u32, out: *mut u32) -> c_int {
-    *out = space().ports.contains_key(&name) as u32;
-    if *out == 1 { SUCCESS } else { INVALID_NAME }
+pub unsafe extern "C" fn mach_port_get_refs(_task: u32, name: u32, right: u32, out: *mut u32) -> c_int {
+    let s = space();
+    let Some(p) = s.ports.get(&name) else { return INVALID_NAME };
+    *out = match right {
+        RIGHT_SEND => p.sends,
+        RIGHT_ONCE => p.once,
+        RIGHT_RECEIVE => p.receive as u32,
+        RIGHT_SET => p.is_set as u32,
+        _ => 0,
+    };
+    SUCCESS
 }
 pub unsafe extern "C" fn mach_port_set_attributes(_task: u32, name: u32, flavor: c_int, info: *const u32, count: u32) -> c_int {
     const LIMITS: c_int = 1;
@@ -243,10 +458,16 @@ pub unsafe extern "C" fn mach_port_set_attributes(_task: u32, name: u32, flavor:
     }
     SUCCESS
 }
-/// Nobody outside holds rights, so these events never happen.
-pub unsafe extern "C" fn mach_port_request_notification(_task: u32, _name: u32, _event: c_int, _sync: u32, _to: u32, _kind: u32, previous: *mut u32) -> c_int {
-    *previous = 0;
-    SUCCESS
+pub unsafe extern "C" fn mach_port_request_notification(_task: u32, name: u32, event: c_int, _sync: u32, to: u32, kind: u32, previous: *mut u32) -> c_int {
+    match space().request(name, event, to, kind) {
+        None => INVALID_NAME,
+        Some(old) => {
+            if !previous.is_null() {
+                *previous = old;
+            }
+            SUCCESS
+        }
+    }
 }
 pub unsafe extern "C" fn mach_port_set_context(_task: u32, name: u32, context: u64) -> c_int {
     space().ports.get_mut(&name).map_or(INVALID_NAME, |p| {

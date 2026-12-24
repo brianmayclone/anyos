@@ -1,0 +1,270 @@
+//! Memory and files that a port stands for, and memory of other processes.
+//! macOS shares any memory of a program. Here only a file in memory can be
+//! shared, so memory moves into one when a program makes an entry for it.
+use super::super::{misc::protection, put};
+use super::{codes::*, space, wire, Memory, Thing};
+use std::collections::BTreeMap;
+use std::ffi::{c_int, c_void};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::sync::{Arc, Mutex};
+
+const READ: c_int = 1;
+const WRITE: c_int = 2;
+const NEW_MEMORY: c_int = 0x20000;
+const ANYWHERE: c_int = 1;
+const OVERWRITE: c_int = 0x4000;
+const FAILURE: c_int = 5;
+const PAGE: usize = 4096;
+
+/// Shared memory of this process by its address: length, file and offset.
+static SHARED: Mutex<BTreeMap<usize, (usize, Arc<OwnedFd>, u64)>> = Mutex::new(BTreeMap::new());
+
+fn new_file(size: usize) -> Option<Arc<OwnedFd>> {
+    let file = wire::memory_file(c"memory")?;
+    (unsafe { libc::ftruncate(file.as_raw_fd(), size as i64) } == 0).then(|| Arc::new(file))
+}
+/// Another descriptor of the file, with which nobody can write.
+fn read_only(file: &OwnedFd) -> Option<Arc<OwnedFd>> {
+    let path = std::ffi::CString::new(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
+    let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
+    (fd >= 0).then(|| Arc::new(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+/// The file behind this memory of the program.
+unsafe fn file_of(at: usize, size: usize) -> Option<(Arc<OwnedFd>, u64)> {
+    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((start, (length, file, offset))) = shared.range(..=at).next_back() {
+        if at + size <= start + length {
+            return Some((file.clone(), offset + (at - start) as u64));
+        }
+    }
+    let file = new_file(size)?;
+    let old = std::slice::from_raw_parts(at as *const u8, size);
+    std::os::unix::fs::FileExt::write_all_at(&std::fs::File::from(file.try_clone().ok()?), old, 0).ok()?;
+    let p = libc::mmap(at as *mut c_void, size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED, file.as_raw_fd(), 0);
+    if p == libc::MAP_FAILED {
+        return None;
+    }
+    shared.insert(at, (size, file.clone(), 0));
+    Some((file, 0))
+}
+/// The program has given this memory back.
+pub fn forget_shared(at: usize, size: usize) {
+    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    if shared.is_empty() {
+        return;
+    }
+    let gone: Vec<usize> = shared.range(..at + size).filter(|(start, m)| **start + m.0 > at).map(|(start, _)| *start).collect();
+    for start in gone {
+        let Some((length, file, offset)) = shared.remove(&start) else { continue };
+        if start < at {
+            shared.insert(start, (at - start, file.clone(), offset));
+        }
+        if start + length > at + size {
+            shared.insert(at + size, (start + length - at - size, file, offset + (at + size - start) as u64));
+        }
+    }
+}
+
+pub unsafe extern "C" fn mach_make_memory_entry_64(_task: u32, size: *mut u64, at: u64, rights: c_int, out: *mut u32, parent: u32) -> c_int {
+    let length = (*size as usize).next_multiple_of(PAGE);
+    if length == 0 {
+        return INVALID_ARGUMENT;
+    }
+    let from = match space().ports.get(&parent).and_then(|p| p.thing.clone()) {
+        Some(Thing::Memory(m)) => Some(m),
+        _ => None,
+    };
+    let found = match from {
+        Some(m) if at + length as u64 <= m.size => Some((m.file, m.offset + at)),
+        Some(_) => return INVALID_ARGUMENT,
+        None if rights & NEW_MEMORY != 0 => new_file(length).map(|f| (f, 0)),
+        None => file_of(at as usize & !(PAGE - 1), length),
+    };
+    let Some((mut file, offset)) = found else { return FAILURE };
+    if rights & WRITE == 0 {
+        let Some(f) = read_only(&file) else { return FAILURE };
+        file = f;
+    }
+    *size = length as u64;
+    *out = space().add_thing(Thing::Memory(Memory { file, offset, size: length as u64 }));
+    SUCCESS
+}
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mach_vm_map(
+    _task: u32, address: *mut usize, size: usize, mask: usize, flags: c_int, object: u32, offset: u64, copy: c_int, rights: c_int, _most: c_int, _inherit: c_int,
+) -> c_int {
+    let size = size.next_multiple_of(PAGE);
+    if size == 0 {
+        return INVALID_ARGUMENT;
+    }
+    let memory = if object == 0 {
+        None
+    } else {
+        match space().ports.get(&object).and_then(|p| p.thing.clone()) {
+            Some(Thing::Memory(m)) if offset + size as u64 <= m.size.next_multiple_of(PAGE as u64) => Some(m),
+            _ => return INVALID_ARGUMENT,
+        }
+    };
+    let (fd, offset) = memory.as_ref().map_or((-1, 0), |m| (m.file.as_raw_fd(), m.offset + offset));
+    let kind = match &memory {
+        None => libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+        Some(_) if copy != 0 => libc::MAP_PRIVATE,
+        Some(_) => libc::MAP_SHARED,
+    };
+    let none = std::ptr::null_mut();
+    let place = if flags & ANYWHERE == 0 {
+        (*address as *mut c_void, if flags & OVERWRITE != 0 { libc::MAP_FIXED } else { libc::MAP_FIXED_NOREPLACE })
+    } else if mask >= PAGE {
+        // Room for an address with these bits clear.
+        let all = libc::mmap(none, size + mask + 1, libc::PROT_NONE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0);
+        if all == libc::MAP_FAILED {
+            return NO_SPACE;
+        }
+        let (start, end) = (all as usize, all as usize + size + mask + 1);
+        let at = (start + mask) & !mask;
+        if at > start {
+            libc::munmap(all, at - start);
+        }
+        if end > at + size {
+            libc::munmap((at + size) as *mut c_void, end - at - size);
+        }
+        (at as *mut c_void, libc::MAP_FIXED)
+    } else {
+        (none, 0)
+    };
+    let p = libc::mmap(place.0, size, protection(rights), kind | place.1, fd, offset as i64);
+    if p == libc::MAP_FAILED {
+        return if *libc::__errno_location() == libc::EACCES { 2 } else { NO_SPACE };
+    }
+    if place.1 & libc::MAP_FIXED != 0 {
+        forget_shared(p as usize, size);
+    }
+    if let Some(m) = memory.filter(|_| copy == 0) {
+        SHARED.lock().unwrap_or_else(|e| e.into_inner()).insert(p as usize, (size, m.file, offset));
+    }
+    *address = p as usize;
+    SUCCESS
+}
+
+pub unsafe extern "C" fn fileport_makeport(fd: c_int, out: *mut u32) -> c_int {
+    let own = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0);
+    if own < 0 {
+        return -1;
+    }
+    *out = space().add_thing(Thing::File(Arc::new(OwnedFd::from_raw_fd(own))));
+    0
+}
+pub extern "C" fn fileport_makefd(name: u32) -> c_int {
+    match space().ports.get(&name).and_then(|p| p.thing.clone()) {
+        Some(Thing::File(f)) => unsafe { libc::fcntl(f.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) },
+        _ => {
+            unsafe { *libc::__errno_location() = libc::EINVAL };
+            -1
+        }
+    }
+}
+
+/// The process that a task port stands for.
+fn process(task: u32) -> Option<c_int> {
+    if task == unsafe { super::super::mach::TASK_SELF } {
+        return Some(unsafe { libc::getpid() });
+    }
+    match space().ports.get(&task)?.thing {
+        Some(Thing::Task(pid)) => Some(pid),
+        _ => None,
+    }
+}
+pub unsafe extern "C" fn pid_for_task(task: u32, out: *mut c_int) -> c_int {
+    match process(task) {
+        Some(pid) => {
+            *out = pid;
+            SUCCESS
+        }
+        None => FAILURE,
+    }
+}
+pub unsafe extern "C" fn mach_vm_read_overwrite(task: u32, at: usize, size: usize, to: usize, done: *mut u64) -> c_int {
+    let Some(pid) = process(task) else { return INVALID_ARGUMENT };
+    let own = libc::iovec { iov_base: to as *mut c_void, iov_len: size };
+    let other = libc::iovec { iov_base: at as *mut c_void, iov_len: size };
+    if libc::process_vm_readv(pid, &own, 1, &other, 1, 0) != size as isize {
+        return 1; // no such memory
+    }
+    if !done.is_null() {
+        *done = size as u64;
+    }
+    SUCCESS
+}
+pub unsafe extern "C" fn mach_vm_read(task: u32, at: usize, size: usize, out: *mut usize, count: *mut u32) -> c_int {
+    let p = libc::mmap(std::ptr::null_mut(), size.max(1), libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0);
+    if p == libc::MAP_FAILED {
+        return NO_SPACE;
+    }
+    let result = mach_vm_read_overwrite(task, at, size, p as usize, std::ptr::null_mut());
+    if result != SUCCESS {
+        libc::munmap(p, size.max(1));
+        return result;
+    }
+    *out = p as usize;
+    *count = size as u32;
+    SUCCESS
+}
+pub unsafe extern "C" fn vm_copy(task: u32, from: usize, size: usize, to: usize) -> c_int {
+    mach_vm_read_overwrite(task, from, size, to, std::ptr::null_mut())
+}
+
+/// The first memory at or after `at`: start, length, rights, whether shared.
+fn region(task: u32, at: usize) -> Option<(usize, usize, c_int, bool)> {
+    let text = std::fs::read_to_string(format!("/proc/{}/maps", process(task)?)).ok()?;
+    text.lines().find_map(|l| {
+        let mut words = l.split_whitespace();
+        let (start, end) = words.next()?.split_once('-')?;
+        let (start, end) = (usize::from_str_radix(start, 16).ok()?, usize::from_str_radix(end, 16).ok()?);
+        let bits = words.next()?.as_bytes();
+        let rights = (bits[0] == b'r') as c_int | ((bits[1] == b'w') as c_int) << 1 | ((bits[2] == b'x') as c_int) << 2;
+        (end > at).then_some((start, end - start, rights, bits[3] == b's'))
+    })
+}
+pub unsafe extern "C" fn mach_vm_region(task: u32, at: *mut usize, size: *mut usize, _kind: c_int, info: *mut u8, count: *mut u32, name: *mut u32) -> c_int {
+    const WORDS: u32 = 9;
+    let Some((start, length, rights, shared)) = region(task, *at) else { return 1 };
+    if *count < WORDS {
+        return INVALID_ARGUMENT;
+    }
+    (*at, *size, *count) = (start, length, WORDS);
+    std::ptr::write_bytes(info, 0, WORDS as usize * 4);
+    put(info, 0, rights);
+    put(info, 4, READ | WRITE | 4);
+    put(info, 8, 1u32); // copied to children
+    put(info, 12, shared as u32);
+    if !name.is_null() {
+        *name = 0;
+    }
+    SUCCESS
+}
+pub unsafe extern "C" fn mach_vm_region_recurse(task: u32, at: *mut usize, size: *mut usize, depth: *mut u32, info: *mut u8, count: *mut u32) -> c_int {
+    let Some((start, length, rights, shared)) = region(task, *at) else { return 1 };
+    let words = (*count).min(19);
+    if words < 9 {
+        return INVALID_ARGUMENT;
+    }
+    (*at, *size, *depth, *count) = (start, length, 0, words);
+    std::ptr::write_bytes(info, 0, words as usize * 4);
+    put(info, 0, rights);
+    put(info, 4, READ | WRITE | 4);
+    put(info, 8, 1u32);
+    if words > 10 {
+        put(info, 41, if shared { 4u8 } else { 2 }); // shared, private
+    }
+    SUCCESS
+}
+pub unsafe extern "C" fn host_page_size(_host: u32, out: *mut usize) -> c_int {
+    *out = super::super::mach::PAGE_SIZE;
+    SUCCESS
+}
+/// Only the port for services is known.
+pub unsafe extern "C" fn task_get_special_port(_task: u32, which: c_int, out: *mut u32) -> c_int {
+    const BOOTSTRAP: c_int = 4;
+    *out = if which == BOOTSTRAP { super::BOOTSTRAP } else { 0 };
+    SUCCESS
+}

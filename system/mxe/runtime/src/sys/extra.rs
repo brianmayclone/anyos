@@ -188,9 +188,6 @@ pub unsafe extern "C" fn srandomdev() {
     libc::getrandom(&raw mut seed as *mut c_void, 4, 0);
     srandom(seed)
 }
-pub unsafe extern "C" fn vm_map(task: u32, address: *mut usize, size: usize, _mask: usize, flags: c_int, object: u32) -> c_int {
-    if object != 0 { 5 } else { super::mach::vm_allocate(task, address, size, flags) }
-}
 extern "C" {
     fn srandom(seed: u32);
     fn wcstod(text: *const i32, end: *mut *mut i32) -> f64;

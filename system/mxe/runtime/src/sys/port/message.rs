@@ -1,7 +1,9 @@
 //! Sending and receiving messages.
 use super::super::{get, put, sync, time::mach_absolute_time};
-use super::{codes::*, new_port, space, Bell, Lock};
+use super::wire::{arrived, new_memory, parts, Part, Sent, COMPLEX};
+use super::{codes::*, new_port, space, Bell, Lock, Message, HEADER};
 use std::ffi::{c_int, c_void};
+use std::os::fd::AsRawFd;
 use std::sync::Arc;
 
 const SEND: c_int = 1;
@@ -9,9 +11,6 @@ const RECEIVE: c_int = 2;
 const LARGE: c_int = 4;
 const SEND_TIMEOUT: c_int = 0x10;
 const RECEIVE_TIMEOUT: c_int = 0x100;
-const HEADER: usize = 24;
-const TRAILER: usize = 8;
-const COMPLEX: u32 = 0x8000_0000;
 
 /// Sleeps until something changes. Returns false when the time is over.
 fn sleep(mut s: Lock, name: u32, until: Option<u64>, timer: Option<u64>) -> bool {
@@ -36,74 +35,163 @@ fn limit(has: bool, milliseconds: u32) -> Option<u64> {
     has.then(|| mach_absolute_time() + milliseconds as u64 * 1_000_000)
 }
 
-/// Memory that a message points to is copied, as the receiver frees it.
+/// Memory that a message points to is copied, as the receiver frees it. Its
+/// rights become those that arrive.
 unsafe fn copy_memory(message: &mut [u8]) -> bool {
-    let end = message.len();
+    let Some(parts) = parts(message) else { return false };
     let m = message.as_mut_ptr();
-    let count: u32 = get(m, HEADER);
-    let mut at = HEADER + 4;
-    for _ in 0..count {
-        if at + 12 > end {
-            return false;
-        }
-        match get::<u8>(m, at + 11) {
-            0 => at += 12, // a port, its name is valid here too
-            kind @ 1..=3 => {
-                if at + 16 > end {
-                    return false;
-                }
-                let address: usize = get(m, at);
-                let size = get::<u32>(m, at + 12) as usize * if kind == 2 { 4 } else { 1 };
-                let free = get::<u8>(m, at + 8) != 0;
-                if size != 0 {
-                    let new = libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0);
-                    if new == libc::MAP_FAILED {
-                        return false;
-                    }
-                    std::ptr::copy_nonoverlapping(address as *const u8, new as *mut u8, size);
-                    put(m, at, new as usize);
-                    if free {
-                        libc::munmap(address as *mut c_void, size);
-                    }
-                }
-                at += 16;
+    for part in parts {
+        let (at, size) = match part {
+            Part::Right(_, kind) => {
+                put(m, kind, arrived(get::<u8>(m, kind) as u32) as u8);
+                continue;
             }
-            _ => return false,
+            Part::Memory(at, size) => (at, size),
+            Part::Rights(at, count, kind) => {
+                put(m, at + 10, arrived(kind) as u8);
+                (at, count * 4)
+            }
+        };
+        if size != 0 {
+            let old = std::slice::from_raw_parts(get::<usize>(m, at) as *const u8, size);
+            let Some(new) = new_memory(old) else { return false };
+            put(m, at, new);
         }
     }
+    let bits: u32 = get(m, 0);
+    put(m, 0, bits & !0x1f00 | arrived(bits >> 8 & 0x1f) << 8);
     true
+}
+/// Frees the memory that the sender gives away, or that of a copy.
+unsafe fn free_memory(message: &[u8], all: bool) {
+    let m = message.as_ptr();
+    for part in parts(message).unwrap_or_default() {
+        let (at, size) = match part {
+            Part::Memory(at, size) => (at, size),
+            Part::Rights(at, count, _) => (at, count * 4),
+            Part::Right(..) => continue,
+        };
+        if size != 0 && (all || get::<u8>(m, at + 8) != 0) {
+            libc::munmap(get::<usize>(m, at) as *mut c_void, size);
+        }
+    }
 }
 unsafe fn send(message: *const u8, size: usize, until: Option<u64>) -> c_int {
     if size < HEADER {
         return SEND_INVALID_DATA;
     }
-    let to: u32 = get(message, 8);
-    let mut copy = std::slice::from_raw_parts(message, size).to_vec();
-    if get::<u32>(message, 0) & COMPLEX != 0 && (size < HEADER + 4 || !copy_memory(&mut copy)) {
+    let message = std::slice::from_raw_parts(message, size);
+    let to: u32 = get(message.as_ptr(), 8);
+    let with = get::<u32>(message.as_ptr(), 0) & 0x1f;
+    if parts(message).is_none() {
         return SEND_INVALID_DATA;
     }
-    loop {
+    let far = match space().ports.get(&to) {
+        Some(p) if !p.is_set && p.thing.is_none() => !p.receive,
+        _ => return SEND_INVALID_DEST,
+    };
+    if far {
+        return send_far(message, to, with, until);
+    }
+    let mut copy = message.to_vec();
+    if !copy_memory(&mut copy) {
+        return SEND_INVALID_DATA;
+    }
+    let result = loop {
         let mut s = space();
-        match s.ports.get_mut(&to) {
-            Some(p) if !p.is_set => {
+        match s.ports.get(&to) {
+            Some(p) if p.receive => {
                 if p.messages.len() < p.limit {
-                    p.messages.push_back(copy);
+                    super::Space::rights(message, |name, kind| s.acquire(name, kind));
+                    let from = libc::getpid();
+                    if let Some(p) = s.ports.get_mut(&to) {
+                        p.messages.push_back(Message { bytes: std::mem::take(&mut copy), from });
+                    }
                     s.wake(to);
+                    s.spend(to, with);
+                    drop(s);
+                    free_memory(message, false);
                     return SUCCESS;
                 }
             }
-            _ => return SEND_INVALID_DEST,
+            _ => break SEND_INVALID_DEST,
         }
         if !sleep(s, to, until, None) {
-            return SEND_TIMED_OUT;
+            break SEND_TIMED_OUT;
         }
-    }
+    };
+    free_memory(&copy, true);
+    result
 }
-unsafe fn receive(out: *mut u8, room: usize, name: u32, large: bool, until: Option<u64>) -> c_int {
+/// To a port of another process. The rights go only when the message has gone.
+unsafe fn send_far(message: &[u8], to: u32, with: u32, until: Option<u64>) -> c_int {
+    let (packet, fd) = {
+        let mut s = space();
+        let Some(fd) = s.ports.get(&to).and_then(|p| p.outward.as_ref()).map(|o| o.fd.clone()) else { return SEND_INVALID_DEST };
+        let id = s.ports[&to].id;
+        let Some(packet) = s.encode(message, id) else {
+            s.keep(message);
+            return SEND_INVALID_RIGHT;
+        };
+        (packet, fd)
+    };
+    loop {
+        let mut circle = false;
+        match packet.send(&fd) {
+            Sent::Done => break,
+            Sent::Gone => {
+                space().keep(message);
+                return SEND_INVALID_DEST;
+            }
+            Sent::Full => {}
+            Sent::Circle => circle = true,
+        }
+        let wait = match until {
+            None => -1,
+            Some(u) => {
+                let now = mach_absolute_time();
+                if now >= u {
+                    space().keep(message);
+                    return SEND_TIMED_OUT;
+                }
+                (u - now).div_ceil(1_000_000).min(i32::MAX as u64) as c_int
+            }
+        };
+        if circle {
+            // No event tells when it is open again.
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            continue;
+        }
+        let mut p = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+        libc::poll(&mut p, 1, wait);
+    }
+    let mut s = space();
+    s.release(message);
+    s.spend(to, with);
+    drop(s);
+    free_memory(message, false);
+    SUCCESS
+}
+/// What follows a message: its form, its size, a number, the user and the group
+/// of the sender, and the words of its audit token.
+fn trailer(option: c_int, from: c_int) -> Vec<u32> {
+    let size = match option >> 24 & 0xf {
+        0 => 8,
+        1 => 12,
+        2 => 20,
+        3 => 52,
+        _ => 68, // a context and labels, which are empty
+    };
+    // Processes that MXE reaches are those of the same user.
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let all = [0, size, 0, uid, gid, uid, uid, gid, uid, gid, from as u32, 0, 1, 0, 0, 0, 0];
+    all[..size as usize / 4].to_vec()
+}
+unsafe fn receive(out: *mut u8, room: usize, name: u32, option: c_int, until: Option<u64>) -> c_int {
     let mut known = false;
     loop {
         let mut s = space();
-        if !s.ports.contains_key(&name) {
+        if !s.ports.get(&name).is_some_and(|p| p.is_set || p.receive) {
             return if known { RECEIVE_PORT_DIED } else { RECEIVE_INVALID_NAME };
         }
         known = true;
@@ -115,29 +203,30 @@ unsafe fn receive(out: *mut u8, room: usize, name: u32, large: bool, until: Opti
                     p.timer = None;
                     let mut m = vec![0; HEADER + 24];
                     m[4..8].copy_from_slice(&(HEADER as u32 + 24).to_le_bytes());
-                    m
+                    Message { bytes: m, from: 0 }
                 });
-                let size = message.len().next_multiple_of(4);
-                if size + TRAILER > room {
+                let size = message.bytes.len().next_multiple_of(4);
+                let trailer = trailer(option, message.from);
+                if size + trailer.len() * 4 > room {
                     if room >= HEADER {
                         put(out, 4, size as u32);
                         put(out, 12, from);
                     }
-                    if large {
+                    if option & LARGE != 0 {
                         p.messages.push_front(message);
                     }
                     return RECEIVE_TOO_LARGE;
                 }
-                std::ptr::write_bytes(out, 0, size + TRAILER);
-                std::ptr::copy_nonoverlapping(message.as_ptr(), out, message.len());
+                std::ptr::write_bytes(out, 0, size);
+                std::ptr::copy_nonoverlapping(message.bytes.as_ptr(), out, message.bytes.len());
                 // The receiver sees the ports from its side.
                 let bits: u32 = get(out, 0);
                 let reply: u32 = get(out, 12);
-                put(out, 0, bits & COMPLEX | (bits & 0x1f) << 8 | bits >> 8 & 0x1f);
+                put(out, 0, bits & COMPLEX | arrived(bits & 0x1f) << 8 | arrived(bits >> 8 & 0x1f));
                 put(out, 4, size as u32);
                 put(out, 8, reply);
                 put(out, 12, from);
-                put(out, size + 4, TRAILER as u32);
+                std::ptr::copy_nonoverlapping(trailer.as_ptr().cast::<u8>(), out.add(size), trailer.len() * 4);
                 s.wake(from); // there is room again
                 return SUCCESS;
             }
@@ -161,7 +250,7 @@ pub unsafe extern "C" fn mach_msg_overwrite(
     }
     if option & RECEIVE != 0 {
         let out = if out.is_null() { m } else { out };
-        return receive(out, room as usize, name, option & LARGE != 0, limit(option & RECEIVE_TIMEOUT != 0, timeout));
+        return receive(out, room as usize, name, option, limit(option & RECEIVE_TIMEOUT != 0, timeout));
     }
     SUCCESS
 }
@@ -171,7 +260,15 @@ pub unsafe extern "C" fn mach_msg_send(m: *mut u8) -> c_int {
 pub unsafe extern "C" fn mach_msg_receive(m: *mut u8) -> c_int {
     mach_msg(m, RECEIVE, 0, get(m, 4), get(m, 12), 0, 0)
 }
-pub extern "C" fn mach_msg_destroy(_m: *mut u8) {}
+/// Gives back the rights and the memory of a message.
+pub unsafe extern "C" fn mach_msg_destroy(m: *mut u8) {
+    let message = std::slice::from_raw_parts(m, (get::<u32>(m, 4) as usize).max(HEADER));
+    let mut s = space();
+    super::Space::rights(message, |name, kind| s.spend(name, kind));
+    s.spend(get(m, 8), get::<u32>(m, 0) & 0x1f);
+    drop(s);
+    free_memory(message, true);
+}
 thread_local!(static REPLY: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
 pub extern "C" fn mig_get_reply_port() -> u32 {
     REPLY.with(|r| {

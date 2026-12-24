@@ -435,7 +435,7 @@ class Builder:
         parts = self.objects("test", [source / "libs.c"], ["-I", HERE / "xml", "-I", party / "libxml2/include", "-I", party / "libxslt", "-I", party / "sqlite",
                              "-I", HERE / "ffi", "-I", party / f"libffi/src/{'aarch64' if ARCH == 'arm64' else 'x86'}", *self.system])
         run("ld64.lld", *common, *parts, *libs, self.libsystem(parts, libs), "-o", out / "libs")
-        for name in ("signals", "faults", "share", "fork", "more"):
+        for name in ("signals", "faults", "share", "fork", "more", "ports"):
             parts = self.objects("test", [source / f"{name}.c"], self.system)
             run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / name)
 

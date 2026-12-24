@@ -21,6 +21,8 @@ typedef struct { __uint32_t msgh_trailer_type, msgh_trailer_size, msgh_seqno, ms
 #define MACH_MSG_TIMEOUT_NONE 0
 #define MACH_SEND_MSG 1
 #define MACH_RCV_MSG 2
+#define MACH_MSGH_BITS_REMOTE(b) ((b) & 0x1f)
+#define MACH_MSGH_BITS_LOCAL(b) ((b) >> 8 & 0x1f)
 #define MACH_RCV_LARGE 4
 #define MACH_SEND_TIMEOUT 0x10
 #define MACH_RCV_TIMEOUT 0x100

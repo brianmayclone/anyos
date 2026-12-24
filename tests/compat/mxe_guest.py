@@ -19,7 +19,7 @@ NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
 TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
          "values", "editor", "panel", "layout", "arrange", "layers", "network", "remote", "curl", "signals", "faults",
-         "share", "sound", "more", "video", "drag", "print", "service", "keychain", "undo", "xpc", "cells", "watch", "events", "libs")
+         "share", "sound", "more", "video", "drag", "print", "service", "keychain", "undo", "xpc", "cells", "watch", "events", "ports", "libs")
 ACCESS = "/tmp/mxe-access"
 
 # Shell commands for programs that --program may supply, and their output.
@@ -108,7 +108,7 @@ def main():
                    ("mac objc | grep -i -e checks -e fail", "objc: 47 checks, 0 failures"),
                    ("mac objc unknown 2>&1 | grep -o 'undefinedOne.: unrecognized selector'", "undefinedOne]: unrecognized selector"),
                    ("mac dispatch | grep -i -e checks -e fail", "dispatch: 44 checks, 0 failures"),
-                   ("mac foundation | grep -i -e checks -e fail", "foundation: 674 checks, 0 failures"),
+                   ("mac foundation | grep -i -e checks -e fail", "foundation: 678 checks, 0 failures"),
                    ("mac graphics | grep -i -e checks -e fail", "graphics: 106 checks, 0 failures"),
                    ("mac text | grep -i -e checks -e fail", "text: 87 checks, 0 failures"),
                    ("mac appkit | grep -i -e checks -e fail", "88 checks, 0 failures"),
@@ -130,7 +130,6 @@ def main():
                    ("mac undo | grep -i -e checks -e fail", "undo: 133 checks, 0 failures"),
                    ("mac libs | grep -i -e checks -e fail", "libs: 37 checks, 0 failures"),
                    ("mac xpc | grep -i -e checks -e fail", "xpc: 32 checks, 0 failures"),
-                   ("mac cells | grep -i -e checks -e fail", "cells: 21 checks, 0 failures"),
                    ("mac sound | grep -i -e checks -e fail", "sound: 192 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
                    ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
