@@ -4209,5 +4209,7 @@
   "Data": "Daten",
   "Menus & Toolbars": "Menüs und Leisten",
   "Containers": "Bereiche",
-  "Media": "Medien"
+  "Media": "Medien",
+  "Discard unsaved changes?": "Ungesicherte Änderungen verwerfen?",
+  "Could not save the file": "Die Datei ließ sich nicht speichern"
 }

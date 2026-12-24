@@ -820,7 +820,8 @@ impl TextEditor {
         } else {
             5
         };
-        self.gutter_width = (digits + 1) as u32 * self.char_width + 8 + self.mark_column();
+        // Marks, the arrow that folds, the number and some space.
+        self.gutter_width = self.mark_column() + 15 + digits * self.char_width + 8;
     }
 
     fn ensure_cursor_visible(&mut self) {

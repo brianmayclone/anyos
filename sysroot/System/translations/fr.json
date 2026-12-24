@@ -2097,5 +2097,9 @@
   "Data": "Données",
   "Menus & Toolbars": "Menus et barres",
   "Containers": "Conteneurs",
-  "Media": "Médias"
+  "Media": "Médias",
+  "Discard unsaved changes?": "Abandonner les modifications non enregistrées ?",
+  "Could not save the file": "Impossible d’enregistrer le fichier",
+  "Could not read the selected file": "Impossible de lire le fichier",
+  "Unsaved changes will be lost if you discard them.": "Les modifications non enregistrées seront perdues."
 }

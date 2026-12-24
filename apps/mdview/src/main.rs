@@ -1336,11 +1336,10 @@ fn sync_editor_to_content() {
     let idx = s.active;
     let file = &mut s.files[idx];
     if let Some(ref editor) = file.source_editor {
-        let mut buf = [0u8; 256 * 1024]; // 256 KB buffer
-        let len = editor.get_text(&mut buf) as usize;
-        let new_content = core::str::from_utf8(&buf[..len]).unwrap_or("");
-        if new_content != file.content.as_str() {
-            file.content = String::from(new_content);
+        // Without a readable text the last one stays, instead of an empty file.
+        let Some(new) = editor.text_bytes().and_then(|text| String::from_utf8(text).ok()) else { return };
+        if new != file.content {
+            file.content = new;
             file.modified = true;
         }
     }

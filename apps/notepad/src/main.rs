@@ -7,7 +7,6 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use anyos_std::i18n;
 use anyui::{IconType, Widget};
 use libanyui_client as anyui;
@@ -52,7 +51,7 @@ fn main() {
 
     // Determine initial file path and content
     let (initial_path, initial_content) = if !arg_path.is_empty() {
-        let content = read_file(arg_path);
+        let content = anyos_std::fs::read_to_vec(arg_path).ok();
         (String::from(arg_path), content)
     } else {
         (String::new(), None)
@@ -140,7 +139,8 @@ fn main() {
     // ── TextEditor (DOCK_FILL) ──
     let editor = anyui::TextEditor::new(700, 400);
     editor.set_dock(anyui::DOCK_FILL);
-    editor.set_editor_font(0, 13);
+    // The editor places its caret by columns, which needs a fixed-width font.
+    editor.set_editor_font(4, 13);
     editor.set_tab_width(4);
     editor.set_show_line_numbers(true);
 
@@ -168,30 +168,10 @@ fn main() {
     // ════════════════════════════════════════════════════════════════
 
     // ── New ──
-    btn_new.on_click(|_| {
-        let s = app();
-        s.editor.set_text_bytes(b"");
-        s.file_path = String::new();
-        s.modified = false;
-        update_title(s);
-        s.status_file.set_text(i18n::t("Untitled"));
-    });
+    btn_new.on_click(|_| new_file());
 
     // ── Open ──
-    btn_open.on_click(|_| {
-        if let Some(path) = anyui::FileDialog::open_file() {
-            let s = app();
-            if let Some(data) = read_file(&path) {
-                s.editor.set_text_bytes(&data);
-            } else {
-                s.editor.set_text_bytes(b"");
-            }
-            s.file_path = path;
-            s.modified = false;
-            update_title(s);
-            s.status_file.set_text(&display_filename(&s.file_path));
-        }
-    });
+    btn_open.on_click(|_| open_file());
 
     // ── Save ──
     btn_save.on_click(|_| {
@@ -235,30 +215,8 @@ fn main() {
         if ke.ctrl() {
             match ke.char_code {
                 0x73 => save_current(), // Ctrl+S
-                0x6F => {
-                    // Ctrl+O
-                    if let Some(path) = anyui::FileDialog::open_file() {
-                        let s = app();
-                        if let Some(data) = read_file(&path) {
-                            s.editor.set_text_bytes(&data);
-                        } else {
-                            s.editor.set_text_bytes(b"");
-                        }
-                        s.file_path = path;
-                        s.modified = false;
-                        update_title(s);
-                        s.status_file.set_text(&display_filename(&s.file_path));
-                    }
-                }
-                0x6E => {
-                    // Ctrl+N
-                    let s = app();
-                    s.editor.set_text_bytes(b"");
-                    s.file_path = String::new();
-                    s.modified = false;
-                    update_title(s);
-                    s.status_file.set_text(i18n::t("Untitled"));
-                }
+                0x6F => open_file(),    // Ctrl+O
+                0x6E => new_file(),     // Ctrl+N
                 _ => {}
             }
         }
@@ -286,33 +244,11 @@ fn main() {
     let menu = anyui::MenuBar::set(win.id(), menu_data);
     menu.on_item(|e| {
         match e.item_id {
-            1 => {
-                // New
-                let s = app();
-                s.editor.set_text_bytes(b"");
-                s.file_path = String::new();
-                s.modified = false;
-                update_title(s);
-                s.status_file.set_text(i18n::t("Untitled"));
-            }
-            2 => {
-                // Open
-                if let Some(path) = anyui::FileDialog::open_file() {
-                    let s = app();
-                    if let Some(data) = read_file(&path) {
-                        s.editor.set_text_bytes(&data);
-                    } else {
-                        s.editor.set_text_bytes(b"");
-                    }
-                    s.file_path = path;
-                    s.modified = false;
-                    update_title(s);
-                    s.status_file.set_text(&display_filename(&s.file_path));
-                }
-            }
+            1 => new_file(),
+            2 => open_file(),
             3 => save_current(),
             4 => save_as(),
-            5 => anyui::quit(),
+            5 => unless_unsaved(|| anyui::quit()),
             10 => {
                 app().editor.cut();
             }
@@ -328,6 +264,8 @@ fn main() {
             _ => {}
         }
     });
+
+    win.on_close_request(|_| unless_unsaved(|| anyui::quit()));
 
     // ── Text change tracking ──
     app().editor.on_text_changed(|_| {
@@ -364,18 +302,52 @@ fn main() {
 //  Helper functions
 // ════════════════════════════════════════════════════════════════
 
-fn save_current() {
-    let s = app();
-    if s.file_path.is_empty() {
-        // No path yet — do Save As
-        save_as();
-        return;
+/// Goes on at once, or after the user agrees to lose the changes.
+fn unless_unsaved(then: impl FnOnce() + 'static) {
+    if !app().modified {
+        return then();
     }
-    let mut buf = vec![0u8; 128 * 1024];
-    let len = s.editor.get_text(&mut buf);
-    if write_file(&s.file_path, &buf[..len as usize]) {
-        s.modified = false;
-        update_title(s);
+    anyui::MessageBox::confirm(
+        i18n::t("Discard unsaved changes?"),
+        i18n::t("This cannot be undone."),
+        i18n::t("Discard"),
+        then,
+    );
+}
+
+fn show(path: String, data: &[u8]) {
+    let s = app();
+    s.editor.set_text_bytes(data);
+    s.file_path = path;
+    s.modified = false;
+    update_title(s);
+    s.status_file.set_text(&display_filename(&s.file_path));
+}
+
+fn new_file() {
+    unless_unsaved(|| show(String::new(), b""));
+}
+
+fn open_file() {
+    unless_unsaved(|| {
+        let Some(path) = anyui::FileDialog::open_file() else { return };
+        match anyos_std::fs::read_to_vec(&path) {
+            Ok(data) => show(path, &data),
+            Err(_) => complain("Could not read the selected file"),
+        }
+    });
+}
+
+fn complain(text: &str) {
+    anyui::MessageBox::show(anyui::MessageBoxType::Alert, i18n::t(text), None);
+}
+
+fn save_current() {
+    let path = app().file_path.clone();
+    if path.is_empty() {
+        save_as();
+    } else {
+        save_to(path);
     }
 }
 
@@ -386,16 +358,20 @@ fn save_as() {
         basename(&app().file_path)
     };
     if let Some(path) = anyui::FileDialog::save_file(default) {
-        let s = app();
-        let mut buf = vec![0u8; 128 * 1024];
-        let len = s.editor.get_text(&mut buf);
-        if write_file(&path, &buf[..len as usize]) {
-            s.file_path = path;
-            s.modified = false;
-            update_title(s);
-            s.status_file.set_text(&display_filename(&s.file_path));
-        }
+        save_to(path);
     }
+}
+
+fn save_to(path: String) {
+    let s = app();
+    let saved = s.editor.text_bytes().is_some_and(|data| anyos_std::fs::write_bytes(&path, &data).is_ok());
+    if !saved {
+        return complain("Could not save the file");
+    }
+    s.file_path = path;
+    s.modified = false;
+    update_title(s);
+    s.status_file.set_text(&display_filename(&s.file_path));
 }
 
 fn update_title(s: &AppState) {
@@ -429,34 +405,4 @@ fn display_filename(path: &str) -> String {
 
 fn basename(path: &str) -> &str {
     anyos_std::path::basename(path)
-}
-
-fn read_file(path: &str) -> Option<alloc::vec::Vec<u8>> {
-    let fd = anyos_std::fs::open(path, 0);
-    if fd == u32::MAX {
-        return None;
-    }
-    let mut content = alloc::vec::Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = anyos_std::fs::read(fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        content.extend_from_slice(&buf[..n as usize]);
-    }
-    anyos_std::fs::close(fd);
-    Some(content)
-}
-
-fn write_file(path: &str, data: &[u8]) -> bool {
-    use anyos_std::fs;
-    fs::truncate(path);
-    let fd = fs::open(path, fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC);
-    if fd == u32::MAX {
-        return false;
-    }
-    fs::write(fd, data);
-    fs::close(fd);
-    true
 }

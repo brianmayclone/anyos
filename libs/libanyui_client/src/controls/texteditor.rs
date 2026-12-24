@@ -64,6 +64,20 @@ impl TextEditor {
         (lib().texteditor_get_text)(self.ctrl.id, buf.as_mut_ptr(), buf.len() as u32)
     }
 
+    /// The whole text, whatever its length. None when memory is short.
+    pub fn text_bytes(&self) -> Option<alloc::vec::Vec<u8>> {
+        let mut buf = alloc::vec![0u8; 64 * 1024];
+        loop {
+            let n = self.get_text(&mut buf) as usize;
+            if n < buf.len() {
+                buf.truncate(n);
+                return Some(buf);
+            }
+            buf.try_reserve_exact(buf.len()).ok()?;
+            buf.resize(buf.len() * 2, 0);
+        }
+    }
+
     /// Load syntax highlighting from a .syn file path.
     pub fn load_syntax(&self, path: &str) {
         anyos_std::println!("[SYNTAX-CLIENT] reading file: '{}'", path);
