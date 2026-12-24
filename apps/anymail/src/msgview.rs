@@ -420,7 +420,7 @@ pub(crate) fn open_source(full: &FullMessage) {
     let save = style::Pill::new(&bar, 128, 6, 110, 28, t("Save as .eml"), style::Kind::Secondary);
     let data = full.raw.clone();
     save.on_click(move |_| {
-        if let Some(path) = anyui::FileDialog::save_file("message.eml") {
+        if let Some(path) = anyui::FileDialog::save_file(anyos_std::i18n::t("message.eml")) {
             let _ = anyos_std::fs::write_bytes(&path, &data);
         }
     });

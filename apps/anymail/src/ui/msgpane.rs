@@ -819,7 +819,7 @@ fn attachment_action(id: usize, act: AttAction) {
                 crate::set_status(t("The ZIP library is not available."));
                 return;
             }
-            let Some(dest) = anyui::FileDialog::save_file("attachments.zip") else { return };
+            let Some(dest) = anyui::FileDialog::save_file(anyos_std::i18n::t("attachments.zip")) else { return };
             let Some(zip) = libzip_client::ZipWriter::new() else {
                 crate::set_status(t("The ZIP library is not available."));
                 return;

@@ -195,11 +195,11 @@ pub(crate) fn open_column_chooser() {
 
 fn category_label(filter: CategoryFilter) -> &'static str {
     match filter {
-        CategoryFilter::All => "All Mail",
-        CategoryFilter::Primary => "Primary",
-        CategoryFilter::Transactions => "Transactions",
-        CategoryFilter::Updates => "Updates",
-        CategoryFilter::Promotions => "Promotions",
+        CategoryFilter::All => anyos_std::i18n::t("All Mail"),
+        CategoryFilter::Primary => anyos_std::i18n::t("Primary"),
+        CategoryFilter::Transactions => anyos_std::i18n::t("Transactions"),
+        CategoryFilter::Updates => anyos_std::i18n::t("Updates"),
+        CategoryFilter::Promotions => anyos_std::i18n::t("Promotions"),
     }
 }
 
@@ -273,7 +273,7 @@ fn category_color(category: &str) -> u32 {
 pub(crate) fn update_category_summary() {
     let a = app();
     let unread = a.all_messages.iter().filter(|msg| !msg.is_seen()).count();
-    a.category_summary.set_text(&format!("{} messages   ·   {} unread", a.all_messages.len(), unread));
+    a.category_summary.set_text(&anyos_std::i18n::tf("{} messages   ·   {} unread", &[&a.all_messages.len(), &unread]));
 }
 
 /// Category and unread/starred/attachment toggles (without the text query).
@@ -373,11 +373,9 @@ pub(crate) fn apply_filters() {
     }
 
     let unread = a.all_messages.iter().filter(|m| !m.is_seen()).count();
-    let filter_text = format!(
-        "{} | {} shown | {} unread",
-        category_label(category_filter),
-        a.messages.len(),
-        unread
+    let filter_text = anyos_std::i18n::tf(
+        "{}   ·   {} shown   ·   {} unread",
+        &[&category_label(category_filter), &a.messages.len(), &unread],
     );
     a.category_summary.set_text(&filter_text);
     refresh_grid();
@@ -390,7 +388,7 @@ pub(crate) fn refresh_grid() {
     let folder = if a.current_folder.eq_ignore_ascii_case("inbox") || a.current_folder.is_empty() {
         anyos_std::i18n::t("Inbox")
     } else {
-        a.current_folder.rsplit('/').next().unwrap_or("")
+        super::sidebar::folder_title(a.current_folder.rsplit('/').next().unwrap_or(""))
     };
     a.mailbox_title.set_text(folder);
     a.msg_grid.set_row_count(count as u32);

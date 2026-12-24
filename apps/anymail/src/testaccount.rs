@@ -113,7 +113,7 @@ fn create_account() {
     }
     start_server();
     crate::populate_folder_tree();
-    crate::set_status("Test account test@anyos created");
+    crate::set_status(anyos_std::i18n::t("Test account test@anyos created"));
     crate::start_sync(None);
 }
 
@@ -122,7 +122,8 @@ pub(crate) fn welcome() {
     use crate::state::AccountProvider;
     let t = anyos_std::i18n::t;
     let tc = crate::tc();
-    let win = anyui::Window::new(t("Add Account"), -1, -1, 564, 404);
+    let win = anyui::Window::new_with_flags(t("Add Account"), -1, -1, 564, 404,
+        anyui::WIN_FLAG_NOT_RESIZABLE | anyui::WIN_FLAG_NO_MINIMIZE | anyui::WIN_FLAG_NO_MAXIMIZE);
     win.set_color(tc.window_bg);
 
     let brand = style::rounded(58, 58, 17, tc.accent);

@@ -1273,11 +1273,11 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     header.set_dock(anyui::DOCK_TOP);
     header.set_size(WIN_W, 198);
     header.set_color(colors.card_bg);
-    let field_w = WIN_W - 76 - 16;
+    let field_w = WIN_W - 88 - 16;
     let mk_label = |text: &str, y: i32| {
         let l = anyui::Label::new(&format!("{}:", text));
         l.set_position(12, y + 3);
-        l.set_size(60, 20);
+        l.set_size(74, 20);
         l.set_text_color(colors.text_secondary);
         header.add(&l);
     };
@@ -1291,7 +1291,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         })
         .collect();
     let from_list = anyui::DropDown::new(&labels.join("|"));
-    from_list.set_position(76, 4);
+    from_list.set_position(88, 4);
     from_list.set_size(field_w, 26);
     from_list.set_selected_index(from_sel as u32);
     header.add(&from_list);
@@ -1300,9 +1300,9 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     let suggestions = crate::build_contact_suggestions(&app().address_book);
     let mk_addr = |label: &str, y: i32, text: &str| {
         // The caption doubles as the address book button.
-        let pill = style::Pill::new(&header, 8, y + 1, 64, 24, &format!("{}...", label), style::Kind::Secondary);
+        let pill = style::Pill::new(&header, 8, y + 1, 74, 24, &format!("{}...", label), style::Kind::Secondary);
         let f = anyui::AutoCompleteTextField::new();
-        f.set_position(76, y);
+        f.set_position(88, y);
         f.set_size(field_w, 26);
         f.set_text(text);
         f.set_placeholder(t("recipient@example.com"));
@@ -1315,27 +1315,27 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     let (bcc, bcc_pick) = mk_addr(t("Bcc"), 90, &bcc_str);
     mk_label(t("Subject"), 118);
     let subject_field = anyui::TextField::new();
-    subject_field.set_position(76, 118);
+    subject_field.set_position(88, 118);
     subject_field.set_size(field_w, 26);
     subject_field.set_text(&subject);
     header.add(&subject_field);
 
     let prio_label = anyui::Label::new(&format!("{}:", t("Priority")));
     prio_label.set_position(12, 150);
-    prio_label.set_size(60, 20);
+    prio_label.set_size(74, 20);
     prio_label.set_text_color(colors.text_secondary);
     header.add(&prio_label);
     let priority = anyui::DropDown::new(&format!("{}|{}|{}", t("Normal"), t("High"), t("Low")));
-    priority.set_position(76, 146);
+    priority.set_position(88, 146);
     priority.set_size(110, 24);
     header.add(&priority);
     let receipt = anyui::Checkbox::new(t("Return receipt"));
-    receipt.set_position(204, 148);
-    receipt.set_size(150, 20);
+    receipt.set_position(214, 148);
+    receipt.set_size(176, 20);
     header.add(&receipt);
     let plain_only = anyui::Checkbox::new(t("Plain text only"));
-    plain_only.set_position(364, 148);
-    plain_only.set_size(170, 20);
+    plain_only.set_position(400, 148);
+    plain_only.set_size(140, 20);
     header.add(&plain_only);
     let sig_label = anyui::Label::new(&format!("{}:", t("Signature")));
     sig_label.set_position(546, 150);
@@ -1348,7 +1348,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     header.add(&sig_list);
     let sec_label = anyui::Label::new(&format!("{}:", t("Security")));
     sec_label.set_position(12, 178);
-    sec_label.set_size(60, 20);
+    sec_label.set_size(74, 20);
     sec_label.set_text_color(colors.text_secondary);
     header.add(&sec_label);
     let security = anyui::DropDown::new(&format!(
@@ -1361,7 +1361,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         t("OpenPGP: encrypt"),
         t("OpenPGP: sign and encrypt")
     ));
-    security.set_position(76, 174);
+    security.set_position(88, 174);
     security.set_size(230, 24);
     header.add(&security);
     win.add(&header);

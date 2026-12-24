@@ -2265,6 +2265,9 @@ fn open_account_setup(first_run: bool) {
 
 /// Open the wizard to add another account next to the existing ones.
 fn open_account_add() {
+    if app().config.accounts.is_empty() {
+        return testaccount::welcome();
+    }
     open_account_dialog(false, true, None, None);
 }
 
@@ -2349,7 +2352,8 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     } else {
         t("Account Settings")
     };
-    let setup_win = anyui::Window::new(title, -1, -1, 620, 560);
+    let setup_win = anyui::Window::new_with_flags(title, -1, -1, 620, 526,
+        anyui::WIN_FLAG_NOT_RESIZABLE | anyui::WIN_FLAG_NO_MINIMIZE | anyui::WIN_FLAG_NO_MAXIMIZE);
     let colors = tc();
     setup_win.set_color(colors.window_bg);
 
@@ -2422,7 +2426,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
 
     let provider_list = anyui::ListBox::new(&anyos_std::i18n::t_items(provider_items()));
     provider_list.set_position(4, 66);
-    provider_list.set_size(240, 220);
+    provider_list.set_size(240, 232);
     page_provider.add(&provider_list);
 
     let provider_card_title = anyui::Label::new("");
@@ -2445,12 +2449,12 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     page_provider.add(&provider_card_note);
 
     let btn_import = anyui::Button::new(t("Import"));
-    btn_import.set_position(4, 300);
+    btn_import.set_position(4, 308);
     btn_import.set_size(110, 30);
     page_provider.add(&btn_import);
 
     let btn_export = anyui::Button::new(t("Export"));
-    btn_export.set_position(124, 300);
+    btn_export.set_position(124, 308);
     btn_export.set_size(110, 30);
     page_provider.add(&btn_export);
 
@@ -2665,6 +2669,8 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
     let btn_next = anyui::Button::new(t("Continue"));
     btn_next.set_position(470, 10);
     btn_next.set_size(110, 32);
+    btn_next.set_color(colors.accent);
+    btn_next.set_text_color(0xFFFF_FFFF);
     footer.add(&btn_next);
 
     setup_win.add(&root);

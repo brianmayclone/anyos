@@ -152,7 +152,7 @@ pub(crate) fn populate_folder_tree() {
         folder_mgmt::apply_order(&a.base_dir, &account.id, &mut entries);
 
         for (name, su) in entries {
-            let node_id = a.folder_tree.add_child(root, &name);
+            let node_id = a.folder_tree.add_child(root, folder_title(&name));
             style::tree_icon(&a.folder_tree, node_id, style::folder_glyph(&name), tc().accent);
             a.folders.push(FolderInfo {
                 account_idx: acct_idx,
@@ -162,6 +162,19 @@ pub(crate) fn populate_folder_tree() {
             });
         }
     }
+}
+
+/// The standard folders in the language of the user. Others keep their name.
+pub(crate) fn folder_title(name: &str) -> &str {
+    let key = match folder_mgmt::BUILTIN.iter().position(|b| b.eq_ignore_ascii_case(name)) {
+        Some(0) => "Inbox",
+        Some(1) => "Sent",
+        Some(2) => "Drafts",
+        Some(3) => "Archive folder",
+        Some(4) => "Trash",
+        _ => return name,
+    };
+    anyos_std::i18n::t(key)
 }
 
 fn on_folder_selected(node_idx: u32) {
