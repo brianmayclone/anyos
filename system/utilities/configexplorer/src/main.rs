@@ -171,6 +171,16 @@ fn main() {
     audit_editor.set_editor_font(4, 12);
     audit_editor.set_read_only(true);
     detail_view.add(&audit_editor);
+    // Value and log share the width of the window.
+    let share = move |width: u32| {
+        let half = width.saturating_sub(36) / 2;
+        value_editor.set_size(half, 108);
+        audit_label.set_position(24 + half as i32, 92);
+        audit_editor.set_position(24 + half as i32, 112);
+        audit_editor.set_size(half, 108);
+    };
+    share(win.get_size().0);
+    win.on_resize(move |_| share(win.get_size().0));
 
     let sep_bottom = ui::Divider::new();
     sep_bottom.set_dock(ui::DOCK_BOTTOM);

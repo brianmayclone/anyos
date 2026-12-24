@@ -2584,6 +2584,10 @@ fn main() {
     // ── Log panel ─────────────────────────────────────────────────────────────
     let log_view = anyui::View::new();
     log_view.set_color(tc.window_bg);
+    let log_edge = anyui::Divider::new();
+    log_edge.set_dock(anyui::DOCK_TOP);
+    log_edge.set_size(960, 1);
+    log_view.add(&log_edge);
     let log_editor = anyui::TextEditor::new(960, 120);
     log_editor.set_dock(anyui::DOCK_FILL);
     log_editor.set_color(tc.window_bg);
