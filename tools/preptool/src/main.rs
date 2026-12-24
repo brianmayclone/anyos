@@ -84,6 +84,13 @@ fn main() {
                 None => job::Target::File(a[1].clone().into()),
             };
             let plan = job::Plan { cache: cache(), release: all[release::newest(&all)].clone(), chips, target };
+            // What was chosen, to compare systems
+            let chosen = || {
+                for c in &plan.chips {
+                    let note = std::fs::read_to_string(plan.cache.join("drivers").join(c.key).join("package.json"));
+                    println!("  {} {}", c.key, note.unwrap_or_default());
+                }
+            };
             let last = std::sync::Mutex::new((None, std::time::Instant::now()));
             job::run(&plan, &net::Stop::default(), &|e| match e {
                 job::Event::At(stage, part) => {
@@ -93,7 +100,10 @@ fn main() {
                         l.0 = Some(stage);
                     }
                 }
-                job::Event::Done(n, missing) => println!("{:6.1}s {n} packages, missing {missing:?}", last.lock().unwrap().1.elapsed().as_secs_f32()),
+                job::Event::Done(n, missing) => {
+                    chosen();
+                    println!("{:6.1}s {n} packages, missing {missing:?}", last.lock().unwrap().1.elapsed().as_secs_f32());
+                }
                 job::Event::Failed(e) => {
                     println!("failed: {e:?}");
                     std::process::exit(1);

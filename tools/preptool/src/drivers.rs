@@ -136,13 +136,32 @@ fn unpack(archive: &[u8]) -> Option<BTreeMap<String, Vec<u8>>> {
     Some(cab.files.iter().map(|f| (f.name.clone(), cab.data(f).to_vec())).collect())
 }
 
-/// Search, download and check. `None` if the catalog has nothing suitable.
-fn fetch(chip: &Chip, stop: &net::Stop, progress: &mut dyn FnMut(u64, u64)) -> net::Result<Option<Package>> {
+/// Ask the catalog. When it is busy it answers with an error page, which would
+/// look like a driver that is not there. Good pages contain one of `marks`.
+fn ask(url: &str, form: Option<&str>, marks: &[&str], stop: &net::Stop) -> net::Result<Option<String>> {
+    for pause in [0, 1, 3, 6] {
+        for _ in 0..pause * 5 {
+            stop.check()?;
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let page = net::text(url, form, stop)?;
+        if marks.iter().any(|m| page.contains(m)) {
+            return Ok(Some(page));
+        }
+    }
+    Ok(None)
+}
+
+/// Search, download and check. `None` if the catalog has nothing suitable. The
+/// second value is false if an entry could not be looked at.
+fn fetch(chip: &Chip, stop: &net::Stop, progress: &mut dyn FnMut(u64, u64)) -> net::Result<(Option<Package>, bool)> {
+    let mut whole = true;
     let mut best: Option<Package> = None;
     let mut seen = BTreeSet::new();
     let mut entries = Vec::new();
     for id in chip.ids {
-        let page = net::text(&catalog::search(chip.usb, id.0, id.1), None, stop)?;
+        let page = ask(&catalog::search(chip.usb, id.0, id.1), None, &["_updateMatches\"", "_noResultText\""], stop)?;
+        let page = page.ok_or_else(|| net::Error::Network("catalog".into()))?;
         let fit = catalog::entries(&page).into_iter().filter(|e| e.bytes <= ARCHIVE_LIMIT);
         entries.push(fit.take(ENTRIES).collect::<Vec<_>>());
     }
@@ -153,7 +172,10 @@ fn fetch(chip: &Chip, stop: &net::Stop, progress: &mut dyn FnMut(u64, u64)) -> n
         if seen.len() == TRIES {
             break;
         }
-        let answer = net::text(catalog::DOWNLOAD, Some(&catalog::form(&entry.id)), stop)?;
+        let Some(answer) = ask(catalog::DOWNLOAD, Some(&catalog::form(&entry.id)), &["downloadInformation["], stop)? else {
+            whole = false;
+            continue;
+        };
         let Some(archive) = catalog::archive(&answer) else { continue };
         if !seen.insert(archive.sha256) {
             continue;
@@ -167,7 +189,7 @@ fn fetch(chip: &Chip, stop: &net::Stop, progress: &mut dyn FnMut(u64, u64)) -> n
             best = Some(found);
         }
     }
-    Ok(best)
+    Ok((best, whole))
 }
 
 /// A package kept from an earlier run. The signature is checked again.
@@ -181,20 +203,21 @@ fn kept(folder: &Path, chip: &Chip) -> Option<(Package, bool)> {
             files.insert(name, fs::read(e.path()).ok()?);
         }
     }
-    let fresh = age.is_ok_and(|a| a < Duration::from_secs(FRESH * 86_400));
+    let whole = !fs::read_to_string(&note).ok()?.contains("\"whole\":false");
+    let fresh = whole && age.is_ok_and(|a| a < Duration::from_secs(FRESH * 86_400));
     Some((pick(&files, chip)?, fresh))
 }
 pub fn is_kept(cache: &Path, chip: &Chip) -> bool {
     cache.join(chip.key).join(NOTE).is_file()
 }
-fn keep(folder: &Path, package: &Package) -> io::Result<()> {
+fn keep(folder: &Path, package: &Package, whole: bool) -> io::Result<()> {
     let new = folder.with_extension("new");
     let _ = fs::remove_dir_all(&new);
     fs::create_dir_all(&new)?;
     for (name, data) in &package.files {
         fs::write(new.join(name), data)?;
     }
-    let note = serde_json::json!({ "version": package.version, "date": package.date, "boards": package.boards });
+    let note = serde_json::json!({ "version": package.version, "date": package.date, "boards": package.boards, "whole": whole });
     fs::write(new.join(NOTE), note.to_string())?;
     let _ = fs::remove_dir_all(folder);
     fs::rename(new, folder)
@@ -210,11 +233,11 @@ pub fn get(cache: &Path, chip: &Chip, stop: &net::Stop, progress: &mut dyn FnMut
     match (fetch(chip, stop, progress), old) {
         (Err(net::Error::Stopped), _) => Err(net::Error::Stopped),
         // Without a network the older package still serves.
-        (Err(_) | Ok(None), Some((package, _))) => Ok(Some(package)),
-        (Ok(Some(package)), _) => {
-            keep(&folder, &package).map_err(net::Error::Disk)?;
+        (Err(_) | Ok((None, _)), Some((package, _))) => Ok(Some(package)),
+        (Ok((Some(package), whole)), _) => {
+            keep(&folder, &package, whole).map_err(net::Error::Disk)?;
             Ok(Some(package))
         }
-        (other, None) => other,
+        (other, None) => other.map(|(package, _)| package),
     }
 }
