@@ -411,7 +411,8 @@ impl Browser {
         let icon = if folder == "/" { "server" } else { "folder" };
         glyph(icon, tc.accent, 10, 7, 16);
         let root = core::str::from_utf8(tr("Computer")).unwrap_or("/");
-        let parts = layout::crumbs(folder, root, width.saturating_sub(44), 18, |s| measure(s, 13) + 4);
+        let parts = layout::crumbs(folder, root, width.saturating_sub(44), 18, super::place_title,
+            |s| measure(s, 13) + 4);
         let mut x = 33;
         for (index, (text, w, end)) in parts.iter().enumerate() {
             let last = index + 1 == parts.len();

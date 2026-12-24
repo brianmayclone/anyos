@@ -187,6 +187,19 @@ fn path_parent(path: &[u8], out: &mut [u8; 257]) -> usize {
     last_slash
 }
 
+/// The name the list of places uses for this folder.
+fn place_title(path: &str) -> Option<&'static str> {
+    let key = if path == "/Applications" {
+        "Applications"
+    } else {
+        let n = (1..4).find(|&n| unsafe {
+            USER_DIR_LENS[n] > 0 && &USER_DIRS[n][..USER_DIR_LENS[n]] == path.as_bytes()
+        })?;
+        ["Desktop", "Documents", "Downloads"][n - 1]
+    };
+    core::str::from_utf8(tr(key)).ok()
+}
+
 fn copy_path_to_dialog(path: &[u8]) {
     let len = path.len().min(256);
     unsafe {

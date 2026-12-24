@@ -2477,7 +2477,10 @@ fn draw_path() {
         let root = path.is_empty();
         let share = s.share_names.iter().find(|(mount, _, _)| mount == path);
         let name = if let Some((_, _, name)) = share { name.as_str() }
-            else if root { "anyOS HD" } else { path.rsplit('/').next().unwrap_or("") };
+            else if root { "anyOS HD" }
+            // The same name as in the sidebar
+            else if let Some(place) = s.locations.iter().find(|l| l.path == path) { place.name.as_str() }
+            else { path.rsplit('/').next().unwrap_or("") };
         let mut label = String::from(name);
         let mut w = ui::measure_text(&label, 0, 13).0 + 5;
         if w > left {
