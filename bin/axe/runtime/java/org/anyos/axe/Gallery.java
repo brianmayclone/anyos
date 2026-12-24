@@ -31,8 +31,15 @@ import java.util.concurrent.ExecutionException;
 final class Gallery extends ContentProvider {
     static final String AUTHORITY = MediaStore.AUTHORITY;
     private static final File ROOT = new File("/data/media/0"), TABLE = new File("/data/media/collection.db");
-    /** Begin of the path of a file of the user. No such file exists for the app. */
-    private static final String USER = "/anyos/";
+    /**
+     * Files of the user. An empty file stands here for each of them, for apps
+     * that want a path. libaxe tells its size and asks `open` for the real one.
+     */
+    private static final String USER = "/data/media/0/anyOS/";
+    private static native void show(String path, long size);
+    private static int open(String path) {
+        try { return Folders.read(path.substring(USER.length())).detachFd(); } catch (FileNotFoundException e) { return -1; }
+    }
     private static final int IMAGE = 1, AUDIO = 2, VIDEO = 3;
     private static final String[] NUMBERS = {"_size", "date_added", "date_modified", "datetaken", "bucket_id", "media_type",
             "is_pending", "is_trashed", "is_favorite", "is_download", "is_drm", "date_expires", "width", "height", "orientation",
@@ -117,7 +124,7 @@ final class Gallery extends ContentProvider {
         for (File f : all) {
             boolean dot = f.getName().startsWith(".");
             if (f.isDirectory()) {
-                if (depth == 1 && dir.getName().equals("Android")) continue;
+                if (depth == 1 && dir.getName().equals("Android") || (f.getPath() + "/").equals(USER)) continue;
                 walk(f, hidden || dot, known, depth + 1);
             } else {
                 long[] k = known.remove(f.getPath());
@@ -166,6 +173,16 @@ final class Gallery extends ContentProvider {
     private static final String[] RIGHTS = {"", "READ_MEDIA_IMAGES", "READ_MEDIA_AUDIO", "READ_MEDIA_VIDEO"};
     private final CompletableFuture<?>[] asked = new CompletableFuture<?>[KINDS.length];
 
+    /** What the app looks for: a kind of media, or any files with a condition that is about media. */
+    private void library(String kind, String condition) {
+        if (!kind.equals("file")) library(Math.max(Arrays.asList(KINDS).indexOf(kind), 0));
+        else {
+            String c = condition.toLowerCase(Locale.ROOT);
+            if (c.contains(".jpg") || c.contains("image/")) library(IMAGE);
+            if (c.contains(".mp4") || c.contains("video/")) library(VIDEO);
+            if (c.contains(".mp3") || c.contains("audio/")) library(AUDIO);
+        }
+    }
     /** The app looks for a kind of media: ask the user for theirs, once. */
     private void library(int kind) {
         if (kind == 0 || !Packages.granted.contains("android.permission." + RIGHTS[kind])
@@ -185,7 +202,7 @@ final class Gallery extends ContentProvider {
             lines = Folders.library(KINDS[kind]);
         } catch (FileNotFoundException e) {
             Log.i("AXE", "AXE_MEDIA_REFUSED " + KINDS[kind]);
-            return;
+            lines = new String[0];
         }
         List<String[]> fresh = new ArrayList<>();
         synchronized (this) {
@@ -199,13 +216,21 @@ final class Gallery extends ContentProvider {
                     String[] e = line.split("\u001f");
                     if (e.length != 4) continue;
                     long[] k = known.remove(USER + e[0]);
+                    stand(new File(USER + e[0]), Long.parseLong(e[2]), Long.parseLong(e[3]));
                     if (k != null && k[1] == Long.parseLong(e[2]) && k[2] == Long.parseLong(e[3])) table.execSQL("UPDATE files SET is_pending=0 WHERE _id=" + k[0]);
                     else fresh.add(e);
                 }
-                for (long[] gone : known.values()) table.delete("files", "_id=" + gone[0], null);
+                for (Map.Entry<String, long[]> gone : known.entrySet()) {
+                    table.delete("files", "_id=" + gone.getValue()[0], null);
+                    File f = new File(gone.getKey());
+                    show(gone.getKey(), -1);
+                    f.getParentFile().setWritable(true);
+                    f.delete();
+                }
                 table.setTransactionSuccessful();
             } finally {
                 table.endTransaction();
+                lock(new File(USER));
             }
         }
         // Many new files take time to read. The rest follows while the app already shows the first.
@@ -220,6 +245,24 @@ final class Gallery extends ContentProvider {
             }
             announce(kind);
         }, "axe-library").start();
+    }
+    /** Let a file stand for one of the user. */
+    private static void stand(File f, long size, long time) {
+        if (f.lastModified() / 1000 != time) {
+            for (File d = f.getParentFile(); !d.equals(ROOT); d = d.getParentFile()) d.setWritable(true);
+            f.getParentFile().mkdirs();
+            show(f.getPath(), -1);  // Else it cannot be created: nobody writes to a file of the user.
+            try { f.createNewFile(); } catch (IOException e) { Log.i("AXE", "AXE_MEDIA " + e); }
+            f.setLastModified(time * 1000);
+        }
+        show(f.getPath(), size);
+    }
+    /** An app cannot delete a file of the user, so it shall not look as if it could. */
+    private static void lock(File dir) {
+        File[] all = dir.listFiles();
+        if (all == null) return;
+        for (File f : all) if (f.isDirectory()) lock(f);
+        dir.setWritable(false);
     }
     private void announce(int kind) {
         getContext().getContentResolver().notifyChange(Uri.parse("content://media/external/" + KINDS[kind] + "/media"), null);
@@ -246,15 +289,12 @@ final class Gallery extends ContentProvider {
     }
 
     /** What follows from the name and the folder. */
-    private static ContentValues place(File file) {
+    private static ContentValues place(File f) {
         ContentValues v = new ContentValues();
-        // A file of the user has a place as if it were in the storage of the app.
-        boolean user = file.getPath().startsWith(USER);
-        File f = user ? new File(ROOT, file.getPath().substring(USER.length())) : file;
         String name = f.getName(), dir = f.getParent();
         int dot = name.lastIndexOf('.');
         String relative = dir.equals(ROOT.getPath()) ? "/" : dir.substring(ROOT.getPath().length() + 1) + "/";
-        v.put("_data", file.getPath());
+        v.put("_data", f.getPath());
         v.put("_display_name", name);
         v.put("title", dot > 0 ? name.substring(0, dot) : name);
         v.put("relative_path", relative);
@@ -434,7 +474,7 @@ final class Gallery extends ContentProvider {
     @Override public Cursor query(Uri u, String[] columns, Bundle q, CancellationSignal signal) {
         // Before the lock: others go on while the user thinks about it.
         if (u.getPathSegments().size() > 1 && u.getPathSegments().get(0).startsWith(MediaStore.VOLUME_EXTERNAL))
-            library(Math.max(Arrays.asList(KINDS).indexOf(u.getPathSegments().get(1)), 0));
+            library(u.getPathSegments().get(1), q == null ? "" : q.getString(ContentResolver.QUERY_ARG_SQL_SELECTION, "") + Arrays.toString(q.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)));
         return find(u, columns, q == null ? Bundle.EMPTY : q, signal);
     }
     private synchronized Cursor find(Uri u, String[] columns, Bundle q, CancellationSignal signal) {

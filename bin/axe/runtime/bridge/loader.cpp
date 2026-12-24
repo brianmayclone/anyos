@@ -176,6 +176,9 @@ bool is_cxx(const char* name) {
 u64 native_symbol(Library& l, const char* name) {
   if (is_cxx(name)) return 0;
   void* p = dlsym(l.native, name);
+  // libaxe stands before the C library here. It knows the files that the user has shown to the app.
+  for (const std::string_view file : {"open", "open64", "__open_2", "fopen", "fopen64", "stat", "stat64", "lstat", "lstat64", "access", "unlink", "remove", "rename"})
+    if (p && file == name) p = dlsym(RTLD_DEFAULT, name);
   const Special special = special_by_name(name);
   if (p && special) add_special(p, special);
   return reinterpret_cast<u64>(p);

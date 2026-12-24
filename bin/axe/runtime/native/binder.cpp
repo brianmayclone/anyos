@@ -6,6 +6,8 @@
 // An object belongs to the process that made it and is named by process and
 // address everywhere. Its owner counts how often others were given it, they
 // say how many of these they no longer need.
+#include "library.h"
+
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -771,10 +773,12 @@ EXPORT int open(const char *path, int flags, ...) {
   mode_t mode = 0;
   if (flags & (O_CREAT | O_TMPFILE)) { va_list a; va_start(a, flags); mode = va_arg(a, int); va_end(a); }
   if (is_binder(path)) return open_binder(path);
+  if (axe_of_user(path)) if (int fd = axe_open_of_user(path, flags); fd != -2) return fd;
   return __openat(AT_FDCWD, path, flags, mode);
 }
 EXPORT int __open_2(const char *path, int flags) {
   if (is_binder(path)) return open_binder(path);
+  if (axe_of_user(path)) if (int fd = axe_open_of_user(path, flags); fd != -2) return fd;
   return __openat(AT_FDCWD, path, flags, 0);
 }
 EXPORT int ioctl(int fd, int op, ...) {

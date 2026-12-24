@@ -1,5 +1,6 @@
 // The layer tree of one app and its connection to an anyOS window. JNI entry
 // points replace those that would contact a separate SurfaceFlinger process.
+#include "library.h"
 #include <dlfcn.h>
 #include <android/hardware_buffer.h>
 #include <android/log.h>
@@ -955,6 +956,7 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
   JNIEnv *e;
   if (v->GetEnv((void **)&e, JNI_VERSION_1_6)) return -1;
   axe_images(e);
+  axe_library(e);
   bind(e, "org/anyos/axe/Host", {
       {"bind", "()V", (void *)host_bind},
       {"stub", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V", (void *)stub},

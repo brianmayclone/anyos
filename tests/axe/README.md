@@ -532,3 +532,12 @@ Ubuntu by default, cannot run it.
 key. At the first start choose an empty folder: the app creates, writes, renames, reads and
 deletes in it and tries to leave it. Start it again: it still has the folder, gives it
 back, then saves one file and opens the same one. The window shows whether all checks passed.
+
+## Media collection
+
+`media/` is a small app too. Build `paths.c` as `lib/ABI/libpaths.so`, once for x86-64 and
+once for ARM64, and package it with `Main.java`. It saves, finds, renames and deletes a
+picture, announces a file and then looks for music of the user. With songs in the home
+folder and permission given, it also reads one by address, by path and from native code, and
+checks that it cannot change or delete it. The window shows `Passed`, the log ends with
+`MEDIA_TEST failures=0`.

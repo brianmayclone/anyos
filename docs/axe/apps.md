@@ -45,8 +45,7 @@ tried. **✗** means that it did not get that far.
   folder that you have opened for it.
 - Apps for music, pictures and videos can ask for these files of yours. anyOS
   asks you once for each kind while the app runs. The app can read the files, not
-  change them. Apps that go through folders on their own instead, such as Fossify
-  Gallery, still see only their own storage.
+  change them. Some apps look as if they had deleted one, but your file stays.
 - What an app saves in its shared storage stays there. Finder does not show it.
 - Notifications appear on the desktop, at most a few in a row. A click on one does
   not open the app yet.
@@ -148,7 +147,7 @@ tried. **✗** means that it did not get that far.
 | Fennec F-Droid | 162.0.0 | ARM64 | ✓ | **✓** Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | Fossify Calendar | 1.12.2 | x86-64 | ✓ | **?** Opened a day from the month view. |
 | Fossify Clock | 1.6.0 | x86-64 | ✓ | **✓** A timer of four seconds ran out, and its notification appeared on the desktop. |
-| Fossify Gallery | 1.14.3 | x86-64 | ✓ | **?** Opened the empty gallery. It looks for folders on its own and finds none. |
+| Fossify Gallery | 1.14.3 | x86-64 | ✓ | **✓** Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ | **?** Opened the sign-in page and its list of providers. No sign-in. |
 | Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ | **?** Opened the list of projects. No project was created. |
 | Godot Engine 4 (release) | 4.7.2.stable | ARM64 | ✓ | **?** Opened its store and loaded the list with pictures from the internet. No project was created. |
