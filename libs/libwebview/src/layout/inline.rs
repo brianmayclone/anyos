@@ -25,7 +25,8 @@ fn generated_text_metrics(
     cache: Option<&mut TextMeasureCache>,
 ) -> Option<(i32, i32, u32, i32, i32)> {
     let text = ps.content.as_deref()?;
-    if text.is_empty() || ps.display == Display::None {
+    // Positioned content is no part of the line.
+    if text.is_empty() || ps.display == Display::None || super::block::is_positioned_pseudo(ps) {
         return None;
     }
     let size = font_size_px(ps);

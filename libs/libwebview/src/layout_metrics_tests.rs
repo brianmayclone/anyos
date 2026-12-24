@@ -3302,3 +3302,14 @@ fn margins_pass_through_empty_blocks() {
     assert_eq!(seen.to_js_string(), "a 10 65|b 55 20|c 85 20|d 130 20|e 130 20|\
         f 160 37|g 177 20|h 222 0|j 222 53|k 316 19");
 }
+
+#[test]
+fn positioned_generated_text_appears_once() {
+    fn count(b: &LayoutBox) -> usize {
+        usize::from(b.text.as_deref() == Some("abc")) + b.children.iter().map(count).sum::<usize>()
+    }
+    let mut view = WebView::new_headless(400, 200);
+    view.set_html_no_js(r#"<style>a{position:relative}a::after,b::before{position:absolute;content:"abc";margin-left:4px}</style>
+        <p><a>link</a> after</p><p><b>bold</b> after</p>"#);
+    assert_eq!(count(view.layout_root_ref().unwrap()), 2);
+}
