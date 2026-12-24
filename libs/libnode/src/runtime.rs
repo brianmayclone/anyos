@@ -349,15 +349,25 @@ impl NodeRuntime {
         if depth > 32 {
             return;
         }
+        let mut names = Vec::new();
         for specifier in resolver::find_require_specifiers(source) {
             if resolver::is_core_module(&specifier) {
                 continue;
             }
             if let Some(module) = self.resolver.resolve(&specifier, from_dir) {
-                if !matches!(self.module(&module.filename), JsValue::Undefined) {
-                    continue;
+                names.push((specifier.clone(), module.filename.clone()));
+                if matches!(self.module(&module.filename), JsValue::Undefined) {
+                    self.load_commonjs_module(&specifier, module, depth + 1);
                 }
-                self.load_commonjs_module(&specifier, module, depth + 1);
+            }
+        }
+        // The first file asks by these names. Another one may have loaded the
+        // same module already, or used the same name for one of its own.
+        for (specifier, filename) in names {
+            let exports = self.module(&filename);
+            if !matches!(exports, JsValue::Undefined) {
+                self.engine.register_module_object(&specifier, exports);
+                self.record_resolved_module(&specifier, &filename);
             }
         }
     }

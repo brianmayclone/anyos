@@ -170,6 +170,26 @@ fn commonjs_loads_relative_js_json_and_cache_entries() {
 }
 
 #[test]
+fn names_of_modules_belong_to_the_file_that_asks() {
+    let root = temp_project("module-names");
+    fs::create_dir_all(root.join("form")).expect("failed to create folder");
+    for (file, text) in [
+        ("form/index.js", "exports.inner = require('./view').name + require('./part').name;"),
+        ("form/view.js", "exports.name = 'form view';"),
+        ("form/part.js", "exports.name = ' and part';"),
+        ("view.js", "exports.name = 'main view';"),
+    ] {
+        fs::write(root.join(file), text).expect("failed to write module");
+    }
+    let value = runtime_for(&root).run_script(
+        &root.join("main.js").to_string_lossy(),
+        "const view = require('./view'); const form = require('./form'); const part = require('./form/part');
+        [view.name, form.inner, part.name, require('./form/view').name].join('|')",
+    );
+    assert_eq!(value.to_js_string(), "main view|form view and part| and part|form view");
+}
+
+#[test]
 fn node_modules_package_main_resolution_matches_common_npm_layout() {
     let root = temp_project("node-modules");
     let package_dir = root.join("node_modules").join("demo-pkg");
