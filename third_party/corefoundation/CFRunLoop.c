@@ -234,8 +234,9 @@ typedef int kern_return_t;
 #endif // !defined(__unused)
 #endif
 
-#define CFRUNLOOP_ARP_BEGIN(...)
-#define CFRUNLOOP_ARP_END(...)
+// MXE: as on macOS, what a callout leaves to an autorelease pool goes when it returns.
+#define CFRUNLOOP_ARP_BEGIN(rl) { const uintptr_t arp = __CFRunLoopPerCalloutARPBegin(rl);
+#define CFRUNLOOP_ARP_END() __CFRunLoopPerCalloutARPEnd(arp); }
 
 // In order to reuse most of the code across Mach and Windows v1 RunLoopSources, we define a
 // simple abstraction layer spanning Mach ports and Windows HANDLES

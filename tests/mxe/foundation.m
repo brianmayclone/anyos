@@ -108,6 +108,9 @@ static void objects(void) {
 
 static void run_loop(void) {
   CFRunLoopRef loop = CFRunLoopGetCurrent(); __block int fired = 0;
+  // What a timer leaves to the pool is gone when the next one fires.
+  extern id objc_autorelease(id); __block __weak NSObject *left = nil; __block int gone = 0, rounds = 0; NSTimer *leaves = [NSTimer scheduledTimerWithTimeInterval:0.005 repeats:YES block:^(NSTimer *t) { if (rounds++ && !left) gone++; NSObject *o = [[NSObject alloc] init]; left = o; objc_autorelease((__bridge id)CFBridgingRetain(o)); }];
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false); [leaves invalidate]; CHECK(rounds > 2 && gone == rounds - 1);
   CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, CFAbsoluteTimeGetCurrent() + 0.01, 0.01, 0, 0, ^(CFRunLoopTimerRef t) { if (++fired == 3) CFRunLoopStop(loop); }); CFRunLoopAddTimer(loop, timer, kCFRunLoopCommonModes);
   CHECK(CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5, false) == kCFRunLoopRunStopped); CHECK(fired == 3); CFRunLoopTimerInvalidate(timer); CFRelease(timer);
   double start = CFAbsoluteTimeGetCurrent(); __block BOOL main_ran = NO; dispatch_async(dispatch_get_global_queue(0, 0), ^{ usleep(20000); dispatch_async(dispatch_get_main_queue(), ^{ main_ran = pthread_main_np(); CFRunLoopStop(loop); }); }); CHECK(CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5, false) == kCFRunLoopRunStopped); CHECK(main_ran);
