@@ -1,8 +1,10 @@
 use crate::config::LxeConfig;
 
-/// DHCP may complete or renew after lxed initially prepared the root.
-pub fn refresh_resolver(config: &LxeConfig) {
+/// Settings of anyOS that can change after lxed prepared the root: the name
+/// server when DHCP completes or renews, and the time zone.
+pub fn refresh_settings(config: &LxeConfig) {
     crate::rootfs::resolver::refresh(&config.rootfs);
+    crate::rootfs::timezone::refresh(&config.rootfs);
 }
 
 pub fn prepare_rootfs(config: &LxeConfig) {

@@ -51,6 +51,9 @@ mod removal;
 mod package;
 #[cfg(not(feature = "host"))]
 mod rootfs;
+#[cfg(all(test, feature = "host"))]
+#[path = "rootfs/zone_file.rs"]
+mod zone_file;
 
 #[cfg(not(feature = "host"))]
 pub use cli::run_cli;

@@ -61,7 +61,7 @@ impl RuntimeState {
             return format!("BUSY\twriter={}\n", self.writer_tid);
         }
         if !contains_tid(&self.active_runs, tid) {
-            liblxecore::runtime::refresh_resolver(&self.config);
+            liblxecore::runtime::refresh_settings(&self.config);
             self.active_runs.push(tid);
         }
         self.ok()

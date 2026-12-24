@@ -2,6 +2,8 @@ pub(crate) mod certificates;
 pub(crate) mod containers;
 mod machine_id;
 pub(crate) mod resolver;
+pub(crate) mod timezone;
+mod zone_file;
 use crate::config::LxeConfig;
 use alloc::string::String;
 use alloc::vec::Vec;
