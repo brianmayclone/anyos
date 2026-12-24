@@ -307,7 +307,7 @@ pub fn flush() {
     }
     let tmp = format!("{}.tmp", path);
     if anyos_std::fs::write_bytes(&tmp, json.as_bytes()).is_ok() {
-        anyos_std::fs::chmod(&tmp, 0o600);
+        anyos_std::fs::chmod_unix(&tmp, 0o600);
         if anyos_std::fs::rename(&tmp, &path) == 0 {
             ERROR.lock().clear();
             return;

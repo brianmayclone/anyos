@@ -37,7 +37,7 @@ enum Access {
 
 fn main() {
     let _ = anyos_std::fs::mkdir(store::ROOT);
-    let _ = anyos_std::fs::chmod(store::ROOT, 0o700);
+    let _ = anyos_std::fs::chmod_unix(store::ROOT, 0o700);
     let mut lifecycle = ServiceLifecycle::connect("contactsd").ok();
     if let Some(l) = lifecycle.as_mut() {
         let _ = l.notify_starting();

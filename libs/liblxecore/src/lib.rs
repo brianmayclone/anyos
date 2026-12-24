@@ -10,8 +10,7 @@ mod alternatives;
 // Native chmod takes RMDC nibbles, not the octal bits in a Debian tar header.
 // Share the encoding used by Linux chmod, including the execute-bit markers.
 #[cfg(any(not(feature = "host"), test))]
-#[path = "../../../kernel/src/fs/permissions/posix.rs"]
-mod posix;
+use anyos_std::posix;
 #[cfg(any(not(feature = "host"), test))]
 mod accounts;
 #[cfg(any(not(feature = "host"), test))]

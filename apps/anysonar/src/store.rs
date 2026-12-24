@@ -38,7 +38,7 @@ pub fn init() {
             let dir = format!("{}/anysonar", config);
             anyos_std::fs::mkdir(&config);
             anyos_std::fs::mkdir(&dir);
-            anyos_std::fs::chmod(&dir, 0o700);
+            anyos_std::fs::chmod_unix(&dir, 0o700);
             st.path = format!("{}/state.json", dir);
             let fd = anyos_std::fs::open(&st.path, 0);
             if fd != u32::MAX {
@@ -65,7 +65,7 @@ pub fn init() {
                                 let mut saved=Vec::new();let mut chunk=[0;4096];
                                 while saved.len()<=MAX_BYTES{let n=anyos_std::fs::read(old,&mut chunk);if n==0||n==u32::MAX{break;}saved.extend_from_slice(&chunk[..(n as usize).min(chunk.len())]);}
                                 anyos_std::fs::close(old);saved==bytes
-                            }else{anyos_std::fs::write_bytes(&backup,&bytes).is_ok() && anyos_std::fs::chmod(&backup,0o600)==0};
+                            }else{anyos_std::fs::write_bytes(&backup,&bytes).is_ok() && anyos_std::fs::chmod_unix(&backup, 0o600)==0};
                             if backed_up { migrate_v1(&mut v); st.dirty = true; }
                             else { st.error = String::from("Migration not secured; the original is kept"); }
                         }
@@ -116,7 +116,7 @@ pub fn dir() -> Option<String> {
     let dir = format!("{}/anysonar", config);
     anyos_std::fs::mkdir(&config);
     anyos_std::fs::mkdir(&dir);
-    anyos_std::fs::chmod(&dir, 0o700);
+    anyos_std::fs::chmod_unix(&dir, 0o700);
     Some(dir)
 }
 
@@ -536,7 +536,7 @@ pub fn flush() {
     }
     let tmp = format!("{}.tmp", path);
     if anyos_std::fs::write_bytes(&tmp, json.as_bytes()).is_ok() {
-        anyos_std::fs::chmod(&tmp, 0o600);
+        anyos_std::fs::chmod_unix(&tmp, 0o600);
         if anyos_std::fs::rename(&tmp, &path) == 0 {
             let mut st = ST.lock();
             if st.revision == revision {

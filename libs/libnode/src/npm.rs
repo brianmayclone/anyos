@@ -1168,7 +1168,7 @@ fn mark_executables_recursive(path: &str, depth: usize) {
         if entry_type == 1 {
             mark_executables_recursive(&full, depth + 1);
         } else if should_mark_executable(&full, name) {
-            let _ = fs::chmod(&full, 0o755);
+            let _ = fs::chmod_unix(&full, 0o755);
         }
     }
 }

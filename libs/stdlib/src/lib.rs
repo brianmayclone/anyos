@@ -83,6 +83,7 @@ pub mod names;
 pub mod quantity;
 pub mod partition;
 pub mod path;
+pub mod posix;
 pub mod timezone;
 pub mod xml;
 

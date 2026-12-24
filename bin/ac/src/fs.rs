@@ -19,7 +19,7 @@ pub struct DirEntry {
     pub kind: EntryKind,
     /// File size in bytes (0 for directories).
     pub size: u64,
-    /// True if the file has any execute bit set (mode & 0o111 != 0).
+    /// True if the file has any execute bit set (as `ls -l` shows it).
     pub is_exec: bool,
 }
 
@@ -184,7 +184,7 @@ pub fn read_dir(path: &str, out: &mut [DirEntry; MAX_ENTRIES]) -> usize {
             let jpath = buf_to_str(&jp, jl);
             let mut sbuf = [0u32; 7];
             if anyos_std::fs::stat(jpath, &mut sbuf) == 0 {
-                let mode = sbuf[5];
+                let mode = anyos_std::posix::shown(sbuf[5] as u16, false);
                 entry.is_exec = mode & 0o111 != 0;
             }
         }

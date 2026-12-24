@@ -51,10 +51,10 @@ pub fn avatar_color(name: &str) -> u32 {
 impl Store {
     pub fn open(uid: u16) -> Store {
         let _ = anyos_std::fs::mkdir(ROOT);
-        let _ = anyos_std::fs::chmod(ROOT, 0o700);
+        let _ = anyos_std::fs::chmod_unix(ROOT, 0o700);
         let dir = format!("{}/{}", ROOT, uid);
         let _ = anyos_std::fs::mkdir(&dir);
-        let _ = anyos_std::fs::chmod(&dir, 0o700);
+        let _ = anyos_std::fs::chmod_unix(&dir, 0o700);
         let _ = anyos_std::fs::mkdir(&format!("{}/cards", dir));
         let mut s = Store { uid, dir, contacts: BTreeMap::new(), groups: Vec::new(), accounts: Vec::new() };
         s.load();
@@ -143,7 +143,7 @@ impl Store {
         }
         let path = format!("{}/accounts.tsv", self.dir);
         let _ = anyos_std::fs::write_bytes(&path, o.as_bytes());
-        let _ = anyos_std::fs::chmod(&path, 0o600);
+        let _ = anyos_std::fs::chmod_unix(&path, 0o600);
     }
 
     fn card_path(&self, id: &str) -> String {
@@ -177,7 +177,7 @@ impl Store {
         let text = vcard::write(&c, Version::V3, true);
         let path = self.card_path(&c.id);
         anyos_std::fs::write_bytes(&path, text.as_bytes()).ok()?;
-        let _ = anyos_std::fs::chmod(&path, 0o600);
+        let _ = anyos_std::fs::chmod_unix(&path, 0o600);
         self.ensure_groups(&c);
         let id = c.id.clone();
         self.contacts.insert(id.clone(), c);

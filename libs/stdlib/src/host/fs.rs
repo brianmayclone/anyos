@@ -300,6 +300,11 @@ pub fn symlink(target: &str, link_path: &str) -> u32 {
     u32::MAX
 }
 
+/// Host files have Unix modes themselves.
+pub fn chmod_unix(path: &str, bits: u16) -> u32 {
+    chmod(path, bits)
+}
+
 pub fn chmod(path: &str, mode: u16) -> u32 {
     #[cfg(unix)]
     {

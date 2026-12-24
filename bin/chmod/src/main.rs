@@ -1,55 +1,41 @@
 #![no_std]
 #![no_main]
 
+use anyos_std::{args, eprintln, fs, posix, println, process};
+
 anyos_std::entry!(main);
 
-fn parse_mode(s: &str) -> Option<u16> {
-    if s.starts_with("0x") || s.starts_with("0X") {
-        u16::from_str_radix(&s[2..], 16).ok()
-    } else {
-        // Try decimal
-        let mut val: u16 = 0;
-        for b in s.bytes() {
-            if b < b'0' || b > b'9' {
-                return None;
-            }
-            val = val.checked_mul(10)?.checked_add((b - b'0') as u16)?;
-        }
-        Some(val)
+fn main() -> u32 {
+    let mut args_buf = [0u8; process::ARGS_MAX];
+    let words = args::tokenize(process::args(&mut args_buf));
+    if words.iter().any(|w| w == "--help") {
+        println!("chmod - Change file permissions\n\nUsage: chmod MODE PATH...\n\nMODE is octal as in 644 or 755, or anyOS bits as in 0xF11:\nowner, group and others with read 1, modify 2, delete 4, create 8.");
+        return 0;
     }
-}
-
-fn main() {
-    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
-    let raw = anyos_std::process::args(&mut args_buf);
-    let args = anyos_std::args::parse(raw, b"");
-
-    if raw.contains("--help") {
-        anyos_std::println!("chmod - Change file permissions\n\nUsage: chmod MODE PATH");
-        return;
-    }
-
-    if args.pos_count < 2 {
-        anyos_std::println!("Usage: chmod <mode> <path>");
-        anyos_std::println!("  mode: decimal or hex (0x...) permission value");
-        return;
-    }
-
-    let mode_str = args.positional[0];
-    let path = args.positional[1];
-
-    let mode = match parse_mode(mode_str) {
-        Some(m) => m,
-        None => {
-            anyos_std::println!("chmod: invalid mode '{}'", mode_str);
-            return;
-        }
+    let Some((word, paths)) = words.split_first().filter(|(_, paths)| !paths.is_empty()) else {
+        eprintln!("usage: chmod MODE PATH...");
+        return 1;
     };
-
-    let ret = anyos_std::fs::chmod(path, mode);
-    if ret == u32::MAX {
-        anyos_std::println!("chmod: failed to change mode of '{}'", path);
-    } else {
-        anyos_std::println!("chmod: mode of '{}' changed to 0x{:03X}", path, mode);
+    let mut result = 0;
+    for path in paths {
+        let mut info = [0u32; 7];
+        if fs::stat(path, &mut info) != 0 {
+            eprintln!("chmod: cannot access '{}'", path);
+            result = 1;
+            continue;
+        }
+        let directory = info[0] == 1;
+        let Some(mode) = posix::parse(word, directory) else {
+            eprintln!("chmod: invalid mode '{}'", word);
+            return 1;
+        };
+        if fs::chmod(path, mode) != 0 {
+            eprintln!("chmod: cannot change '{}'", path);
+            result = 1;
+            continue;
+        }
+        let look = posix::text(posix::shown(mode, directory));
+        println!("{} {}", core::str::from_utf8(&look).unwrap_or(""), path);
     }
+    result
 }

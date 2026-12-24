@@ -442,7 +442,18 @@ pub fn statfs(path: &str) -> Option<StatFs> {
     })
 }
 
-/// Change file permissions. Returns 0 on success.
+/// Change file permissions with Unix bits such as `0o600`. Returns 0 on success.
+pub fn chmod_unix(path: &str, bits: u16) -> u32 {
+    let mut info = [0u32; 7];
+    if stat(path, &mut info) != 0 {
+        return u32::MAX;
+    }
+    chmod(path, crate::posix::encode(bits, info[0] == 1))
+}
+
+/// Change file permissions with a stored mode: native bits (`0xF11`) or the
+/// result of `posix::encode`. For Unix bits use [`chmod_unix`].
+/// Returns 0 on success.
 pub fn chmod(path: &str, mode: u16) -> u32 {
     let mut path_buf = [0u8; 257];
     prepare_path(path, &mut path_buf);

@@ -727,7 +727,7 @@ fn write_definitions(entries: &[anyos_std::json::Value]) -> Result<(), ()> {
         return Err(());
     }
     anyos_std::fs::close(fd);
-    if anyos_std::fs::chmod(&temp, 0o600) != 0 {
+    if anyos_std::fs::chmod_unix(&temp, 0o600) != 0 {
         return Err(());
     }
     anyos_std::fs::write_bytes(&temp, text.as_bytes()).map_err(|_| ())?;

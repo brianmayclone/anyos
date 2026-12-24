@@ -6,6 +6,7 @@
 //! - Bits 8-11: Owner   (Read=1, Modify=2, Delete=4, Create=8)
 //! - Bits 12-15: optional POSIX metadata, ignored for native checks
 
+#[path = "../../../libs/stdlib/src/posix.rs"]
 pub(crate) mod posix;
 
 pub const PERM_READ: u16 = 1;

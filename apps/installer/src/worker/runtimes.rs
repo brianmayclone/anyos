@@ -172,7 +172,7 @@ fn unpack(total: usize, start: u32) -> Option<()> {
                     size -= n;
                 }
                 drop(dst);
-                fs::chmod(&path, (octal(&header[100..108])? & 0o777) as u16);
+                fs::chmod_unix(&path, (octal(&header[100..108])? & 0o777) as u16);
                 true
             }
             _ => false,

@@ -247,17 +247,8 @@ fn gid_to_name(gid: u16, groups_buf: &[u8], groups_len: usize, out_buf: &mut [u8
     format_u32(out_buf, gid as u32, 0)
 }
 
-/// Format permission bits as rwxrwxrwx string.
-fn format_mode(buf: &mut [u8; 9], mode: u32) {
-    buf[0] = if mode & 0o400 != 0 { b'r' } else { b'-' };
-    buf[1] = if mode & 0o200 != 0 { b'w' } else { b'-' };
-    buf[2] = if mode & 0o100 != 0 { b'x' } else { b'-' };
-    buf[3] = if mode & 0o040 != 0 { b'r' } else { b'-' };
-    buf[4] = if mode & 0o020 != 0 { b'w' } else { b'-' };
-    buf[5] = if mode & 0o010 != 0 { b'x' } else { b'-' };
-    buf[6] = if mode & 0o004 != 0 { b'r' } else { b'-' };
-    buf[7] = if mode & 0o002 != 0 { b'w' } else { b'-' };
-    buf[8] = if mode & 0o001 != 0 { b'x' } else { b'-' };
+fn shown_mode(e: &Entry) -> u16 {
+    anyos_std::posix::shown(e.mode as u16, e.entry_type == 1)
 }
 
 /// Return the ANSI color prefix for an entry, or "" if color is off.
@@ -271,7 +262,7 @@ fn entry_color(e: &Entry, color: bool) -> &'static str {
     if e.entry_type == 1 {
         return ANSI_BLUE;
     }
-    if e.mode & 0o111 != 0 {
+    if shown_mode(e) & 0o111 != 0 {
         return ANSI_GREEN;
     }
     ""
@@ -307,8 +298,7 @@ fn print_entries(
             let rst = if col.is_empty() { "" } else { ANSI_RESET };
 
             // Permission string
-            let mut mode_buf = [b'-'; 9];
-            format_mode(&mut mode_buf, e.mode);
+            let mode_buf = anyos_std::posix::text(shown_mode(e));
             let mode_str = core::str::from_utf8(&mode_buf).unwrap_or("---------");
 
             // Resolve user and group names

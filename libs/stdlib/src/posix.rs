@@ -1,3 +1,5 @@
+//! The kernel includes this file as well.
+//!
 //! Preserve LXE rwx bits in the 16-bit local filesystem mode. The native
 //! permission checks continue to use only the three low RMDC nibbles.
 //! The high nibble distinguishes explicit modes (including 000) from
@@ -8,13 +10,13 @@ const POSIX: u16 = 1 << 15;
 
 // The owner D bit is otherwise unused by encoded POSIX directories.
 // Native RMDC delete permission here applies to the directory owner only.
-pub(crate) const STICKY: u16 = 0x400;
+pub const STICKY: u16 = 0x400;
 
-pub(crate) fn sticky(mode: u16) -> bool {
+pub fn sticky(mode: u16) -> bool {
     mode & (POSIX | STICKY) == POSIX | STICKY
 }
 
-pub(crate) fn encode(bits: u16, directory: bool) -> u16 {
+pub fn encode(bits: u16, directory: bool) -> u16 {
     let mut mode = POSIX;
     if directory && bits & 0o1000 != 0 {
         mode |= STICKY;
@@ -30,7 +32,7 @@ pub(crate) fn encode(bits: u16, directory: bool) -> u16 {
     mode
 }
 
-pub(crate) fn decode(mode: u16) -> Option<u16> {
+pub fn decode(mode: u16) -> Option<u16> {
     if mode & POSIX == 0 {
         return None;
     }
@@ -47,7 +49,7 @@ pub(crate) fn decode(mode: u16) -> Option<u16> {
 /// access. Native read permits directory lookup. Directory writes need
 /// create permission. A regular file needs explicit POSIX metadata for
 /// execute, never a native read or delete bit.
-pub(crate) fn native_bits(mode: u16, directory: bool) -> u16 {
+pub fn native_bits(mode: u16, directory: bool) -> u16 {
     let mut bits = 0;
     for i in 0..3 {
         let class = (mode >> (4 * i)) & 0xf;
@@ -59,6 +61,30 @@ pub(crate) fn native_bits(mode: u16, directory: bool) -> u16 {
         bits |= rwx << (3 * i);
     }
     bits
+}
+
+/// The rwx bits of a stored mode, for `ls` and other listings.
+pub fn shown(mode: u16, directory: bool) -> u16 {
+    decode(mode).unwrap_or_else(|| native_bits(mode, directory))
+}
+
+/// `rwxr-xr-x`
+pub fn text(bits: u16) -> [u8; 9] {
+    core::array::from_fn(|i| if bits & (0o400 >> i) != 0 { b"rwx"[i % 3] } else { b'-' })
+}
+
+/// What the user types: `644` or `0644` is octal as everywhere, `0xF11`
+/// gives the native bits. Returns the mode to store.
+pub fn parse(word: &str, directory: bool) -> Option<u16> {
+    if let Some(hex) = word.strip_prefix("0x").or_else(|| word.strip_prefix("0X")) {
+        return u16::from_str_radix(hex, 16).ok().filter(|mode| *mode <= 0xFFF);
+    }
+    if word.starts_with('+') {
+        return None;
+    }
+    let bits = u16::from_str_radix(word, 8).ok()?;
+    let allowed = if directory { 0o1777 } else { 0o777 };
+    (bits & !allowed == 0).then(|| encode(bits, directory))
 }
 
 #[cfg(test)]
@@ -121,5 +147,27 @@ mod tests {
         assert_eq!(encode(0, false), POSIX);
         assert_eq!(encode(0o755, false) & 0xfff, 0x311);
         assert_eq!(encode(0o100, false) & 0xfff, 0);
+    }
+
+    #[test]
+    fn typed_modes_are_octal() {
+        for (word, look, file, folder) in [
+            ("644", "rw-r--r--", 0x311, 0x311),
+            ("755", "rwxr-xr-x", 0x311, 0xB11),
+            ("700", "rwx------", 0x300, 0xB00),
+            ("0600", "rw-------", 0x300, 0x300),
+        ] {
+            for (directory, native) in [(false, file), (true, folder)] {
+                let mode = parse(word, directory).unwrap();
+                assert_eq!(mode & 0xFFF, native, "{word}");
+                assert_eq!(&text(shown(mode, directory)), look.as_bytes(), "{word}");
+            }
+        }
+        assert_eq!(parse("0xF11", false), Some(0xF11));
+        assert_eq!(&text(shown(0xF11, true)), b"rwxr-xr-x");
+        assert!(sticky(parse("1777", true).unwrap()));
+        for bad in ["", "855", "1777", "77777", "+644", "-644", "0x", "0x1000", "u+x"] {
+            assert_eq!(parse(bad, false), None, "{bad}");
+        }
     }
 }
