@@ -285,12 +285,13 @@ impl Table {
             cv.text(2, 10, cv.w - 4, 13, tc.text, &info);
             let u = r.usage;
             if self.pending.is_some() {
+                cv.symbol(2, 31, "alert-triangle", tc.warning);
                 cv.text(
-                    2,
+                    28,
                     33,
-                    cv.w - 4,
+                    cv.w - 30,
                     12,
-                    tc.destructive,
+                    tc.text,
                     tr("Confirm within 5 s. Unsaved data may be lost."),
                 );
             } else {

@@ -89,7 +89,7 @@ fn main() {
 
     let connection = toolbar.add_label(anyos_std::i18n::t("Connecting..."));
     connection.set_font_size(12);
-    connection.set_text_color(tc.warning);
+    connection.set_text_color(tc.text_secondary);
     connection.set_size(180, 22);
 
     let status_bar = ui::View::new();
@@ -345,7 +345,7 @@ fn reload_snapshot(mode: RefreshMode) {
                 anyos_std::println!("configexplorer: connect OK scope={}", scope_name(scope));
                 a.client = Some(client);
                 a.connection.set_text(anyos_std::i18n::t("Live"));
-                a.connection.set_text_color(tc.success);
+                a.connection.set_mark(ui::Mark::Success);
             }
             Err(err) => {
                 anyos_std::println!(
@@ -354,7 +354,7 @@ fn reload_snapshot(mode: RefreshMode) {
                     error_summary(&err)
                 );
                 a.connection.set_text(anyos_std::i18n::t("Disconnected"));
-                a.connection.set_text_color(tc.destructive);
+                a.connection.set_mark(ui::Mark::Error);
                 a.status.set_text(anyos_std::i18n::t("confd is not reachable yet."));
                 a.grid.set_row_count(0);
                 if mode == RefreshMode::Rebuild {
@@ -400,20 +400,20 @@ fn reload_snapshot(mode: RefreshMode) {
             match err {
                 ConfError::Remote(message) if message == "forbidden" => {
                     a.connection.set_text(anyos_std::i18n::t("Live"));
-                    a.connection.set_text_color(tc.success);
+                    a.connection.set_mark(ui::Mark::Success);
                     a.status
                         .set_text(anyos_std::i18n::t("SYSTEM scope is forbidden for the current identity."));
                 }
                 ConfError::Timeout => {
                     a.connection.set_text(anyos_std::i18n::t("Slow"));
-                    a.connection.set_text_color(tc.warning);
+                    a.connection.set_mark(ui::Mark::Warning);
                     a.status
                         .set_text(anyos_std::i18n::t("Registry snapshot timed out. Retrying automatically."));
                 }
                 _ => {
                     a.client = None;
                     a.connection.set_text(anyos_std::i18n::t("Retrying..."));
-                    a.connection.set_text_color(tc.warning);
+                    a.connection.set_mark(ui::Mark::Warning);
                     a.status
                         .set_text(anyos_std::i18n::t("Lost connection to confd. Will retry automatically."));
                 }

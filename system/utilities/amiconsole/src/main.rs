@@ -20,8 +20,6 @@ const SIDEBAR_W: u32 = 220;
 const REFRESH_MS: u32 = 750;
 const HIGHLIGHT_MS: u32 = 850;
 const GRID_COLS: usize = 5;
-const MINI_ICON_SIZE: u32 = 12;
-const MINI_ICON_PIXELS: usize = 144;
 
 struct HighlightEntry {
     key: String,
@@ -92,7 +90,7 @@ fn main() {
 
     let connection = toolbar.add_label(anyos_std::i18n::t("Connecting..."));
     connection.set_font_size(12);
-    connection.set_text_color(tc.warning);
+    connection.set_text_color(tc.text_secondary);
     connection.set_size(132, 22);
 
     let summary = ui::View::new();
@@ -295,11 +293,11 @@ fn reload_snapshot() {
             Ok(client) => {
                 a.client = Some(client);
                 a.connection.set_text(anyos_std::i18n::t("Live"));
-                a.connection.set_text_color(tc.success);
+                a.connection.set_mark(ui::Mark::Success);
             }
             Err(_) => {
                 a.connection.set_text(anyos_std::i18n::t("Disconnected"));
-                a.connection.set_text_color(tc.destructive);
+                a.connection.set_mark(ui::Mark::Error);
                 a.status.set_text(anyos_std::i18n::t("amid is not reachable yet."));
                 a.grid.set_row_count(0);
                 a.tree.clear();
@@ -319,7 +317,7 @@ fn reload_snapshot() {
         Err(_) => {
             a.client = None;
             a.connection.set_text(anyos_std::i18n::t("Retrying..."));
-            a.connection.set_text_color(tc.warning);
+            a.connection.set_mark(ui::Mark::Warning);
             a.status
                 .set_text(anyos_std::i18n::t("Lost connection to amid. Will retry automatically."));
             return;
@@ -394,6 +392,7 @@ fn populate_grid(a: &App) {
     let mut text_colors = alloc::vec![0u32; a.visible.len() * GRID_COLS];
     let mut bg_colors = alloc::vec![0u32; a.visible.len() * GRID_COLS];
     let mut minimap_colors = alloc::vec![0u32; a.visible.len()];
+    let mut marks = alloc::vec![ui::Mark::None; a.visible.len() * GRID_COLS];
     let tc = ui::theme::colors();
     let now = anyos_std::sys::uptime_ms();
     a.grid.set_row_count(a.visible.len() as u32);
@@ -410,7 +409,6 @@ fn populate_grid(a: &App) {
         a.grid.set_cell(row as u32, 2, ty);
         a.grid.set_cell(row as u32, 3, &version_text);
         a.grid.set_cell(row as u32, 4, &updated_text);
-        set_value_icon(&a.grid, row as u32, &item.value, item.key.as_str(), tc);
 
         let base = if row % 2 == 0 {
             tc.window_bg
@@ -425,11 +423,14 @@ fn populate_grid(a: &App) {
             bg_colors[row * GRID_COLS + col] = highlight;
         }
 
-        text_colors[row * GRID_COLS + 1] = semantic_value_color(&item.value, item.key.as_str(), tc);
+        if matches!(&item.value, AmiValue::String(s) if s == "failed" && item.key.ends_with(".state")) {
+            marks[row * GRID_COLS + 1] = ui::Mark::Error;
+        }
         text_colors[row * GRID_COLS + 2] = tc.text_secondary;
     }
 
     a.grid.set_cell_colors(&text_colors);
+    a.grid.set_cell_marks(&marks);
     a.grid.set_cell_bg_colors(&bg_colors);
     a.grid.set_minimap_colors(&minimap_colors);
     a.status.set_text(&anyos_std::i18n::tf("{} keys visible, {} total, prefix '{}'", &[&(a.visible.len()), &(a.items.len()), &(if a.namespace_filter.is_empty() {
@@ -608,18 +609,6 @@ fn friendly_root_label(root: &str) -> String {
     }
 }
 
-fn semantic_value_color(value: &AmiValue, key: &str, tc: &ui::theme::ThemeColors) -> u32 {
-    match value {
-        AmiValue::Bool(true) => tc.success,
-        AmiValue::Bool(false) => tc.text_secondary,
-        AmiValue::String(s) if key.ends_with(".state") && s == "ready" => tc.success,
-        AmiValue::String(s) if key.ends_with(".state") && s == "failed" => tc.destructive,
-        AmiValue::String(s) if key.ends_with(".state") && s == "starting" => tc.warning,
-        AmiValue::String(s) if key.ends_with(".state") && s == "stopping" => tc.text_secondary,
-        _ => tc.text,
-    }
-}
-
 fn mark_highlights(
     old_items: &[AmiItem],
     new_items: &[AmiItem],
@@ -684,43 +673,6 @@ fn highlight_bg_for_key(
         }
     }
     base
-}
-
-fn set_value_icon(
-    grid: &ui::DataGrid,
-    row: u32,
-    value: &AmiValue,
-    key: &str,
-    tc: &ui::theme::ThemeColors,
-) {
-    let color = semantic_value_color(value, key, tc);
-    let pixels = mini_status_icon(color, tc.window_bg);
-    grid.set_cell_icon(row, 0, &pixels, MINI_ICON_SIZE, MINI_ICON_SIZE);
-}
-
-fn mini_status_icon(color: u32, bg: u32) -> [u32; MINI_ICON_PIXELS] {
-    let mut pixels = [0u32; MINI_ICON_PIXELS];
-    let size = MINI_ICON_SIZE as i32;
-    let center = size / 2;
-    let radius = 4i32;
-    let ring = ui::theme::lighten(color, 30);
-
-    for y in 0..size {
-        for x in 0..size {
-            let dx = x - center;
-            let dy = y - center;
-            let dist = dx * dx + dy * dy;
-            let idx = (y * size + x) as usize;
-            pixels[idx] = if dist <= radius * radius {
-                color
-            } else if dist <= (radius + 1) * (radius + 1) {
-                blend_colors(bg, ring, 150)
-            } else {
-                0x00000000
-            };
-        }
-    }
-    pixels
 }
 
 fn blend_colors(base: u32, overlay: u32, strength: u8) -> u32 {

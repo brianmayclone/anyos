@@ -270,11 +270,8 @@ impl Window {
     }
     fn notice(&self, msg: &str, error: bool) {
         let t = ui::theme::colors();
-        self.status.set_text_color(if error {
-            t.destructive
-        } else {
-            t.text_secondary
-        });
+        self.status.set_text_color(if error { t.text } else { t.text_secondary });
+        self.status.set_mark(if error { ui::Mark::Error } else { ui::Mark::None });
         self.status.set_text(msg);
     }
     fn reload(&mut self, force: bool) {
@@ -932,6 +929,9 @@ impl Window {
                 .set_text(if danger { tr("Erase") } else { tr("Apply") });
             self.buttons();
             self.notice(&message[5..], danger);
+            if danger {
+                self.status.set_mark(ui::Mark::Warning);
+            }
         } else {
             self.reload(true);
             if job.apply && code == 0 && message.starts_with("OK ") {

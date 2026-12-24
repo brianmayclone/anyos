@@ -26,14 +26,3 @@ pub fn thread_state_str(state: u8) -> &'static str {
         _ => anyos_std::i18n::t("Unknown"),
     }
 }
-
-/// Thread state color (ARGB).
-pub fn thread_state_color(state: u8) -> u32 {
-    match state {
-        0 => 0xFF4CAF50, // Ready = green
-        1 => 0xFF2196F3, // Running = blue
-        2 => 0xFF9E9E9E, // Blocked = grey
-        3 => 0xFFF44336, // Terminated = red
-        _ => 0xFFFFFFFF, // Unknown = white
-    }
-}

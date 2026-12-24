@@ -23,16 +23,6 @@ const WIN_H: u32 = 520;
 const TOOLBAR_H: u32 = 36;
 const DETAIL_H: u32 = 100;
 
-/// Color constants for log severity levels (ARGB).
-///
-/// These are semantic severity colors (red=error, orange=warn, etc.) and
-/// intentionally remain hardcoded.  `COLOR_DEBUG` and `COLOR_DEFAULT` are
-/// resolved at runtime via the theme palette — see [`level_color()`].
-const COLOR_ERROR: u32 = 0xFFFF4444;
-const COLOR_WARN: u32 = 0xFFFFAA00;
-const COLOR_INFO: u32 = 0xFF58D68D;
-const COLOR_KERN: u32 = 0xFF5DADE2;
-
 // ── Parsed log entry ─────────────────────────────────────────────────────────
 
 struct LogEntry {
@@ -193,20 +183,12 @@ fn to_lower(s: &str) -> String {
 
 // ── DataGrid population ─────────────────────────────────────────────────────
 
-/// Color for a log level string.
-///
-/// Severity-specific colors (error, warn, info, kern) are fixed; debug and
-/// default levels derive from the current theme palette so they adapt to
-/// light/dark mode.
-fn level_color(level: &str) -> u32 {
-    let tc = ui::theme::colors();
+/// Only entries that need attention have a symbol.
+fn level_mark(level: &str) -> ui::Mark {
     match level {
-        "ERROR" => COLOR_ERROR,
-        "WARN" => COLOR_WARN,
-        "INFO" => COLOR_INFO,
-        "KERN" => COLOR_KERN,
-        "DEBUG" => tc.text_secondary,
-        _ => tc.text,
+        "ERROR" => ui::Mark::Error,
+        "WARN" => ui::Mark::Warning,
+        _ => ui::Mark::None,
     }
 }
 
@@ -227,15 +209,17 @@ fn populate_grid(a: &App) {
     }
     a.grid.set_data(&rows);
 
-    // Set level column colors
-    let col_count = 4u32;
-    let mut colors = alloc::vec![0u32; count * col_count as usize];
-    for (row, &idx) in a.filtered.iter().enumerate() {
-        let color = level_color(&a.entries[idx].level);
-        // Color the level cell (column 1)
-        colors[row * col_count as usize + 1] = color;
+    let secondary = ui::theme::colors().text_secondary;
+    let mut colors = Vec::with_capacity(count * 4);
+    let mut marks = Vec::with_capacity(count * 4);
+    for &idx in &a.filtered {
+        let mark = level_mark(&a.entries[idx].level);
+        // The level column
+        colors.extend([0, if mark == ui::Mark::None { secondary } else { 0 }, 0, 0]);
+        marks.extend([ui::Mark::None, mark, ui::Mark::None, ui::Mark::None]);
     }
     a.grid.set_cell_colors(&colors);
+    a.grid.set_cell_marks(&marks);
 
     // Update status bar
     let total = a.entries.len();

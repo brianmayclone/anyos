@@ -5738,6 +5738,13 @@ fn build_theme_items(current: &str) -> (String, usize) {
     (s, sel)
 }
 
+/// Result of an action in the settings window
+fn settings_note(label: u32, mark: anyui::Mark, text: &str) {
+    let label = anyui::Control::from_id(label);
+    label.set_mark(mark);
+    label.set_text(text);
+}
+
 fn open_settings_dialog(win_id: u32) {
     let a = app();
     let dlg_w = 620;
@@ -6071,7 +6078,6 @@ fn open_settings_dialog(win_id: u32) {
     let lbl_prof_status = anyui::Label::new("");
     lbl_prof_status.set_position(16, 158);
     lbl_prof_status.set_size(550, 24);
-    lbl_prof_status.set_text_color(0xFF88CC88);
     p_profiles.add(&lbl_prof_status);
 
     let dd_prof_id = dd_prof.id();
@@ -6096,8 +6102,7 @@ fn open_settings_dialog(win_id: u32) {
                 a.update_pane_sizes();
                 update_tab_labels();
             }
-            anyui::Control::from_id(lbl_prof_status_id)
-                .set_text(&anyos_std::i18n::tf("Profile loaded: {}", &[&(profile.name)]));
+            settings_note(lbl_prof_status_id, anyui::Mark::Success, &anyos_std::i18n::tf("Profile loaded: {}", &[&(profile.name)]));
             redraw();
         }
     });
@@ -6116,8 +6121,7 @@ fn open_settings_dialog(win_id: u32) {
             a.profiles[idx] = a.active_profile.clone();
             a.profiles[idx].name = name.clone();
             save_profiles(&a.profiles);
-            anyui::Control::from_id(lbl_prof_status_id)
-                .set_text(&anyos_std::i18n::tf("Profile saved: {}", &[&(name)]));
+            settings_note(lbl_prof_status_id, anyui::Mark::Success, &anyos_std::i18n::tf("Profile saved: {}", &[&(name)]));
         }
     });
 
@@ -6134,8 +6138,7 @@ fn open_settings_dialog(win_id: u32) {
             save_profiles(&a.profiles);
             let items = build_profile_items(&a.profiles);
             anyui::Control::from_id(dd_prof_id).set_text(&items);
-            anyui::Control::from_id(lbl_prof_status_id)
-                .set_text(&anyos_std::i18n::tf("Default profile: {}", &[&(name)]));
+            settings_note(lbl_prof_status_id, anyui::Mark::Success, &anyos_std::i18n::tf("Default profile: {}", &[&(name)]));
         }
     });
 
@@ -6143,8 +6146,7 @@ fn open_settings_dialog(win_id: u32) {
     btn_prof_delete.on_click(move |_| {
         let a = app();
         if a.profiles.len() <= 1 {
-            anyui::Control::from_id(lbl_prof_status_id)
-                .set_text(anyos_std::i18n::t("The last profile cannot be deleted."));
+            settings_note(lbl_prof_status_id, anyui::Mark::Error, anyos_std::i18n::t("The last profile cannot be deleted."));
             return;
         }
         let idx = anyui::Control::from_id(dd_prof_id).get_state() as usize;
@@ -6158,8 +6160,7 @@ fn open_settings_dialog(win_id: u32) {
             let items = build_profile_items(&a.profiles);
             anyui::Control::from_id(dd_prof_id).set_text(&items);
             anyui::Control::from_id(dd_prof_id).set_state(0);
-            anyui::Control::from_id(lbl_prof_status_id)
-                .set_text(&anyos_std::i18n::tf("Profile deleted: {}", &[&(name)]));
+            settings_note(lbl_prof_status_id, anyui::Mark::Success, &anyos_std::i18n::tf("Profile deleted: {}", &[&(name)]));
             redraw();
         }
     });
@@ -6168,12 +6169,12 @@ fn open_settings_dialog(win_id: u32) {
     btn_prof_new.on_click(move |_| {
         let name = read_ctrl_text(tf_new_prof_id);
         if name.is_empty() {
-            anyui::Control::from_id(lbl_prof_status_id).set_text(anyos_std::i18n::t("Enter a name."));
+            settings_note(lbl_prof_status_id, anyui::Mark::Error, anyos_std::i18n::t("Enter a name."));
             return;
         }
         let a = app();
         if a.profiles.iter().any(|p| p.name == name) {
-            anyui::Control::from_id(lbl_prof_status_id).set_text(anyos_std::i18n::t("Profile already exists."));
+            settings_note(lbl_prof_status_id, anyui::Mark::Error, anyos_std::i18n::t("Profile already exists."));
             return;
         }
         let mut new_p = Profile::default_profile();
@@ -6187,7 +6188,7 @@ fn open_settings_dialog(win_id: u32) {
         anyui::Control::from_id(dd_prof_id).set_text(&items);
         anyui::Control::from_id(dd_prof_id).set_state((a.profiles.len() - 1) as u32);
         anyui::Control::from_id(tf_new_prof_id).set_text("");
-        anyui::Control::from_id(lbl_prof_status_id).set_text(&anyos_std::i18n::tf("Profile created: {}", &[&(name)]));
+        settings_note(lbl_prof_status_id, anyui::Mark::Success, &anyos_std::i18n::tf("Profile created: {}", &[&(name)]));
         redraw();
     });
 
@@ -6231,7 +6232,7 @@ fn open_settings_dialog(win_id: u32) {
     let lbl_alias_val = anyui::Label::new("");
     lbl_alias_val.set_position(16, 76);
     lbl_alias_val.set_size(500, 24);
-    lbl_alias_val.set_text_color(0xFF88CC88);
+    lbl_alias_val.set_text_color(anyui::theme::colors().text_secondary);
     if !aliases.is_empty() {
         lbl_alias_val.set_text(&format!("= {}", aliases[0].1));
     }
@@ -6283,7 +6284,6 @@ fn open_settings_dialog(win_id: u32) {
     let lbl_alias_status = anyui::Label::new("");
     lbl_alias_status.set_position(16, 176);
     lbl_alias_status.set_size(500, 24);
-    lbl_alias_status.set_text_color(0xFFCCCC88);
     p_aliases.add(&lbl_alias_status);
 
     let tf_alias_name_id = tf_alias_name.id();
@@ -6295,7 +6295,7 @@ fn open_settings_dialog(win_id: u32) {
         let name = read_ctrl_text(tf_alias_name_id);
         let val = read_ctrl_text(tf_alias_val_id);
         if name.is_empty() || val.is_empty() {
-            anyui::Control::from_id(lbl_alias_status_id).set_text(anyos_std::i18n::t("Enter a name and a command."));
+            settings_note(lbl_alias_status_id, anyui::Mark::Error, anyos_std::i18n::t("Enter a name and a command."));
             return;
         }
         let a = app();
@@ -6313,8 +6313,7 @@ fn open_settings_dialog(win_id: u32) {
             });
             anyui::Control::from_id(tf_alias_name_id).set_text("");
             anyui::Control::from_id(tf_alias_val_id).set_text("");
-            anyui::Control::from_id(lbl_alias_status_id)
-                .set_text(&anyos_std::i18n::tf("Alias added: {}", &[&(format!("{}={}", name, val))]));
+            settings_note(lbl_alias_status_id, anyui::Mark::Success, &anyos_std::i18n::tf("Alias added: {}", &[&(format!("{}={}", name, val))]));
         }
     });
 
@@ -6334,8 +6333,7 @@ fn open_settings_dialog(win_id: u32) {
                 });
                 anyui::Control::from_id(dd_alias_id).set_state(0);
                 anyui::Control::from_id(lbl_alias_val_id).set_text("");
-                anyui::Control::from_id(lbl_alias_status_id)
-                    .set_text(&anyos_std::i18n::tf("Alias removed: {}", &[&(name)]));
+                settings_note(lbl_alias_status_id, anyui::Mark::Success, &anyos_std::i18n::tf("Alias removed: {}", &[&(name)]));
             }
         }
     });
@@ -6373,7 +6371,7 @@ fn open_settings_dialog(win_id: u32) {
     let lbl_env_val = anyui::Label::new("");
     lbl_env_val.set_position(16, 76);
     lbl_env_val.set_size(550, 24);
-    lbl_env_val.set_text_color(0xFF88CC88);
+    lbl_env_val.set_text_color(anyui::theme::colors().text_secondary);
     if !env_entries.is_empty() {
         lbl_env_val.set_text(&format!("= {}", env_entries[0].1));
     }
@@ -6421,7 +6419,6 @@ fn open_settings_dialog(win_id: u32) {
     let lbl_env_status = anyui::Label::new("");
     lbl_env_status.set_position(16, 176);
     lbl_env_status.set_size(500, 24);
-    lbl_env_status.set_text_color(0xFFCCCC88);
     p_env.add(&lbl_env_status);
 
     let tf_env_key_id = tf_env_key.id();
@@ -6433,7 +6430,7 @@ fn open_settings_dialog(win_id: u32) {
         let key = read_ctrl_text(tf_env_key_id);
         let val = read_ctrl_text(tf_env_val_id);
         if key.is_empty() {
-            anyui::Control::from_id(lbl_env_status_id).set_text(anyos_std::i18n::t("Enter a variable name."));
+            settings_note(lbl_env_status_id, anyui::Mark::Error, anyos_std::i18n::t("Enter a variable name."));
             return;
         }
         anyos_std::env::set(&key, &val);
@@ -6445,7 +6442,7 @@ fn open_settings_dialog(win_id: u32) {
         });
         anyui::Control::from_id(tf_env_key_id).set_text("");
         anyui::Control::from_id(tf_env_val_id).set_text("");
-        anyui::Control::from_id(lbl_env_status_id).set_text(&anyos_std::i18n::tf("Set: {}", &[&(format!("{}={}", key, val))]));
+        settings_note(lbl_env_status_id, anyui::Mark::Success, &anyos_std::i18n::tf("Set: {}", &[&(format!("{}={}", key, val))]));
     });
 
     // Env: Remove
@@ -6463,7 +6460,7 @@ fn open_settings_dialog(win_id: u32) {
             });
             anyui::Control::from_id(dd_env_id).set_state(0);
             anyui::Control::from_id(lbl_env_val_id).set_text("");
-            anyui::Control::from_id(lbl_env_status_id).set_text(&anyos_std::i18n::tf("Removed: {}", &[&(key)]));
+            settings_note(lbl_env_status_id, anyui::Mark::Success, &anyos_std::i18n::tf("Removed: {}", &[&(key)]));
         }
     });
 

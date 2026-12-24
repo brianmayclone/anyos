@@ -24,6 +24,12 @@ impl ProcessTreeView {
     }
 
     /// Build the label for a process entry.
+    /// Threads that have ended step back. The state itself is in the text.
+    fn ink(state: u8) -> u32 {
+        let tc = libanyui_client::theme::colors();
+        if state == 3 { tc.text_disabled } else { tc.text }
+    }
+
     fn make_label(proc: &ProcessEntry) -> alloc::string::String {
         alloc::format!(
             "[{}] {} ({})",
@@ -52,13 +58,13 @@ impl ProcessTreeView {
                 let label = Self::make_label(proc);
                 self.tree.set_node_text(i as u32, &label);
                 self.tree
-                    .set_node_text_color(i as u32, format::thread_state_color(proc.state));
+                    .set_node_text_color(i as u32, Self::ink(proc.state));
             } else {
                 // Same TID — still update text (state/cpu_ticks may have changed)
                 let label = Self::make_label(proc);
                 self.tree.set_node_text(i as u32, &label);
                 self.tree
-                    .set_node_text_color(i as u32, format::thread_state_color(proc.state));
+                    .set_node_text_color(i as u32, Self::ink(proc.state));
             }
         }
 
@@ -75,7 +81,7 @@ impl ProcessTreeView {
             let label = Self::make_label(proc);
             let node_id = self.tree.add_root(&label);
             self.tree
-                .set_node_text_color(node_id, format::thread_state_color(proc.state));
+                .set_node_text_color(node_id, Self::ink(proc.state));
         }
 
         // Update cached TID list
