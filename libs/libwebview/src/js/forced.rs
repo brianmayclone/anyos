@@ -96,10 +96,10 @@ fn synchronize(copy: &mut Dom, dom: &Dom) {
         if id == copy.nodes.len() {
             copy.add_node(node.node_type.clone(), None);
         }
-        let target = &mut copy.nodes[id];
-        if !same_node(&target.node_type, &node.node_type) {
-            target.node_type = node.node_type.clone();
+        if !same_node(&copy.nodes[id].node_type, &node.node_type) {
+            copy.set_node_type(id, node.node_type.clone());
         }
+        let target = &mut copy.nodes[id];
         target.parent = node.parent;
         if target.children != node.children {
             target.children.clone_from(&node.children);

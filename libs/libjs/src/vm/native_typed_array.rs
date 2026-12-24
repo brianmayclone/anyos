@@ -25,7 +25,6 @@ pub const TYPED_ARRAY_TAG: &str = "__typedarray__";
 const BYTE_OFF_KEY: &str = "__byteOffset__";
 const BYTE_LEN_KEY: &str = "__byteLength__";
 const ELEM_SIZE_KEY: &str = "__elemSize__";
-const KIND_KEY: &str = "__kind__";
 
 /// TypedArray element kind.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,6 +40,31 @@ pub enum TypedArrayKind {
     Float64,
     BigInt64,
     BigUint64,
+}
+
+/// The part of a buffer a typed array shows.
+#[derive(Clone, Debug)]
+pub struct View {
+    offset: usize,
+    /// In bytes.
+    length: usize,
+    kind: TypedArrayKind,
+}
+
+impl View {
+    /// How many elements it has.
+    pub(crate) fn count(&self) -> usize {
+        self.length / self.kind.bytes_per_element()
+    }
+
+    /// Where an element starts in a buffer of `size` bytes.
+    #[inline]
+    fn position(&self, index: usize, size: usize) -> Option<usize> {
+        let width = self.kind.bytes_per_element();
+        let at = index.checked_mul(width)?;
+        let pos = self.offset.checked_add(at)?;
+        (at.checked_add(width)? <= self.length && pos.checked_add(width)? <= size).then_some(pos)
+    }
 }
 
 impl TypedArrayKind {
@@ -146,21 +170,7 @@ pub fn get_typed_array_info(
 ) -> Option<(Rc<RefCell<Vec<u8>>>, usize, usize, TypedArrayKind)> {
     if let JsValue::Object(obj) = val {
         let o = obj.borrow();
-        if o.internal_tag.as_deref() != Some(TYPED_ARRAY_TAG) {
-            return None;
-        }
-        let byte_offset = match o.get(BYTE_OFF_KEY) {
-            JsValue::Number(n) => n as usize,
-            _ => 0,
-        };
-        let byte_length = match o.get(BYTE_LEN_KEY) {
-            JsValue::Number(n) => n as usize,
-            _ => 0,
-        };
-        let kind = match o.get(KIND_KEY) {
-            JsValue::Number(n) => TypedArrayKind::from_u8(n as u8),
-            _ => TypedArrayKind::Uint8,
-        };
+        let &View { offset: byte_offset, length: byte_length, kind } = o.view.as_deref()?;
         let buf = o.buffer_data.clone()?;
         if byte_offset.checked_add(byte_length)? > buf.borrow().len() {
             return None;
@@ -437,15 +447,7 @@ pub fn create_typed_array(vm: &mut Vm, kind: TypedArrayKind, args: &[JsValue]) -
         _ => Some(vm.typed_array_proto.clone()),
     };
     obj.buffer_data = get_buffer(&buf_val);
-    obj.set_hidden(
-        String::from(BYTE_OFF_KEY),
-        JsValue::Number(byte_offset as f64),
-    );
-    obj.set_hidden(
-        String::from(BYTE_LEN_KEY),
-        JsValue::Number(byte_length as f64),
-    );
-    obj.set_hidden(String::from(KIND_KEY), JsValue::Number(kind.to_u8() as f64));
+    obj.view = Some(Box::new(View { offset: byte_offset, length: byte_length, kind }));
     obj.set_hidden(String::from("length"), JsValue::Number(length as f64));
     obj.set_hidden(String::from("byteLength"),
         JsValue::Number(byte_length as f64),
@@ -781,15 +783,7 @@ pub fn typed_array_subarray(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         String::from("BYTES_PER_ELEMENT"),
         JsValue::Number(elem_size as f64),
     );
-    obj.set_hidden(
-        String::from(BYTE_OFF_KEY),
-        JsValue::Number(new_offset as f64),
-    );
-    obj.set_hidden(
-        String::from(BYTE_LEN_KEY),
-        JsValue::Number(new_byte_len as f64),
-    );
-    obj.set_hidden(String::from(KIND_KEY), JsValue::Number(kind.to_u8() as f64));
+    obj.view = Some(Box::new(View { offset: new_offset, length: new_byte_len, kind }));
     obj.set_hidden(String::from("length"), JsValue::Number(new_len as f64));
     obj.set_hidden(String::from("byteLength"),
         JsValue::Number(new_byte_len as f64),
@@ -1302,67 +1296,55 @@ pub fn arraybuffer_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// Handle numeric index access on TypedArrays.
 /// Called from the VM's `get_property_with_proto` for typed array objects.
+#[inline]
 pub fn typed_array_get_index(obj: &JsObject, index: usize) -> Option<JsValue> {
-    if obj.internal_tag.as_deref() != Some(TYPED_ARRAY_TAG) {
-        return None;
-    }
-    let byte_off = match obj.get(BYTE_OFF_KEY) {
-        JsValue::Number(n) => n as usize,
-        _ => return None,
-    };
-    let kind = match obj.get(KIND_KEY) {
-        JsValue::Number(n) => TypedArrayKind::from_u8(n as u8),
-        _ => return None,
-    };
-    let elem_size = kind.bytes_per_element();
-    let buf_rc = obj.buffer_data.clone()?;
-    let buf = buf_rc.borrow();
-    let pos = byte_off.checked_add(index.checked_mul(elem_size)?)?;
-    if index < obj.get(BYTE_LEN_KEY).to_number() as usize / elem_size
-        && pos.checked_add(elem_size)? <= buf.len()
-    {
-        Some(load_element(&buf, pos, kind))
-    } else {
-        None
-    }
+    let view = obj.view.as_deref()?;
+    let buf = obj.buffer_data.as_ref()?.borrow();
+    let pos = view.position(index, buf.len())?;
+    Some(load_element(&buf, pos, view.kind))
 }
 
 /// Handle numeric index write on TypedArrays.
 pub fn typed_array_set_index(obj: &JsObject, index: usize, val: &JsValue) -> bool {
-    if obj.internal_tag.as_deref() != Some(TYPED_ARRAY_TAG) {
-        return false;
-    }
-    let byte_off = match obj.get(BYTE_OFF_KEY) {
-        JsValue::Number(n) => n as usize,
-        _ => return false,
-    };
-    let kind = match obj.get(KIND_KEY) {
-        JsValue::Number(n) => TypedArrayKind::from_u8(n as u8),
-        _ => return false,
-    };
-    let elem_size = kind.bytes_per_element();
-    let buf_rc = match obj.buffer_data.clone() {
-        Some(b) => b,
-        None => return false,
-    };
-    let mut buf = buf_rc.borrow_mut();
-    if index < obj.get(BYTE_LEN_KEY).to_number() as usize / elem_size {
-        if let Some(pos) = byte_off.checked_add(index * elem_size) {
-            if pos
-                .checked_add(elem_size)
-                .is_some_and(|end| end <= buf.len())
-            {
-                match val {
-                    JsValue::BigInt(value) if kind.is_bigint() => {
-                        buf[pos..pos + 8].copy_from_slice(&low_word(value).to_le_bytes());
-                    }
-                    _ => write_element(&mut buf, pos, kind, val.to_number()),
-                }
+    let Some(view) = obj.view.as_deref() else { return false };
+    let Some(buf) = &obj.buffer_data else { return false };
+    let mut buf = buf.borrow_mut();
+    if let Some(pos) = view.position(index, buf.len()) {
+        match val {
+            JsValue::BigInt(value) if view.kind.is_bigint() => {
+                buf[pos..pos + 8].copy_from_slice(&low_word(value).to_le_bytes());
             }
+            _ => write_element(&mut buf, pos, view.kind, val.to_number()),
         }
     }
     // Even out-of-range numeric keys must not become ordinary properties.
     true
+}
+
+/// `[[Set]]` of an element with all conversions. None if this is no element
+/// of a typed array, false leaves an exception pending.
+pub(super) fn assign_element(vm: &mut Vm, object: &JsValue, key: &str, value: &JsValue) -> Option<bool> {
+    let JsValue::Object(object) = object else { return None };
+    let (view, buf) = {
+        let object = object.borrow();
+        (View::clone(object.view.as_deref()?), object.buffer_data.clone()?)
+    };
+    let index = super::try_parse_index(key)?;
+    let size = buf.borrow().len();
+    Some(match view.position(index, size) {
+        Some(pos) => store_element(vm, &buf, pos, view.kind, value),
+        // The value is converted even if there is no place for it.
+        None => store_element(vm, &RefCell::new(alloc::vec![0; 8]), 0, view.kind, value),
+    })
+}
+
+/// Store a number that needs no conversion by the page. False leaves
+/// everything to the complete path.
+#[inline]
+pub(crate) fn store_number(obj: &JsObject, index: usize, value: &JsValue) -> bool {
+    matches!(value, JsValue::Number(_))
+        && obj.view.as_deref().is_some_and(|view| !view.kind.is_bigint())
+        && typed_array_set_index(obj, index, value)
 }
 
 #[cfg(test)]

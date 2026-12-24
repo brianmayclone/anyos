@@ -10,31 +10,6 @@ pub(super) enum Query<'a> {
     Css(selector::Selector<'a>),
 }
 
-/// The nodes of the document by the hash of their ID.
-#[derive(Debug)]
-pub(in crate::js) struct Ids(Vec<(u32, u32)>);
-
-impl Ids {
-    fn new(dom: &Dom) -> Self {
-        let mut list: Vec<_> = (0..dom.nodes.len())
-            .filter_map(|node| Some((Self::hash(dom.attr(node, "id")?), node as u32)))
-            .collect();
-        list.sort_unstable();
-        Self(list)
-    }
-
-    fn hash(id: &str) -> u32 {
-        id.bytes().fold(0x811c_9dc5, |hash, byte| (hash ^ byte as u32).wrapping_mul(0x0100_0193))
-    }
-
-    /// All nodes with this ID, perhaps with some others.
-    fn nodes(&self, id: &str) -> impl Iterator<Item = usize> + '_ {
-        let hash = Self::hash(id);
-        let first = self.0.partition_point(|entry| entry.0 < hash);
-        self.0[first..].iter().take_while(move |entry| entry.0 == hash).map(|entry| entry.1 as usize)
-    }
-}
-
 impl<'a> Query<'a> {
     /// Only unescaped, single-component CSS selectors share this path.
     pub(super) fn simple(selector: &'a str) -> Option<Self> {
@@ -148,7 +123,7 @@ impl<'a> Query<'a> {
         }
         // The document stays as it is during a turn. Only the nodes with
         // queued attributes can have another ID than at its start.
-        let mut nodes: Vec<usize> = bridge.ids.get_or_init(|| Ids::new(dom)).nodes(id)
+        let mut nodes: Vec<usize> = dom.nodes_with_id(id).into_iter()
             .chain(pending.changed())
             .filter(|&node| pending.attr(dom, node, "id") == Some(id))
             .collect();

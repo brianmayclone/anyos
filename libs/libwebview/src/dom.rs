@@ -32,6 +32,29 @@ pub struct Dom {
     pub(crate) blob_sources: alloc::collections::BTreeMap<NodeId, String>,
     /// `<picture>`, `srcset` and `sizes` choose by the size of the viewport.
     pub(crate) viewport: (i32, i32),
+    ids: core::cell::RefCell<Ids>,
+}
+
+/// Nodes by the hash of their ID, sorted. An entry may be out of date, but
+/// each node with an ID has one.
+#[derive(Default)]
+struct Ids {
+    /// Nodes behind these have not been looked at.
+    known: usize,
+    entries: Vec<(u32, u32)>,
+}
+
+impl Ids {
+    fn hash(id: &str) -> u32 {
+        id.bytes().fold(0x811c_9dc5, |hash, byte| (hash ^ byte as u32).wrapping_mul(0x0100_0193))
+    }
+
+    fn insert(&mut self, id: &str, node: NodeId) {
+        let entry = (Self::hash(id), node as u32);
+        if let Err(at) = self.entries.binary_search(&entry) {
+            self.entries.insert(at, entry);
+        }
+    }
 }
 
 /// Private mark of a custom element that has been upgraded.
@@ -598,7 +621,7 @@ impl Tag {
 impl Dom {
     /// Create an empty DOM with no nodes.
     pub fn new() -> Dom {
-        Dom { nodes: Vec::new(), has_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768) }
+        Dom { nodes: Vec::new(), has_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768), ids: Default::default() }
     }
 
     /// Append a node to the arena, wiring up the parent/child link.
@@ -639,6 +662,40 @@ impl Dom {
                 None
             }
             NodeType::Text(_) | NodeType::Comment(_) => None,
+        }
+    }
+
+    /// All nodes with this ID, connected or not, in the order of their numbers.
+    pub(crate) fn nodes_with_id(&self, id: &str) -> Vec<NodeId> {
+        let mut ids = self.ids.borrow_mut();
+        let count = self.nodes.len();
+        if ids.known > count {
+            *ids = Ids::default();
+        }
+        let new = (ids.known..count).filter_map(|node| Some((self.attr(node, "id")?, node)));
+        if ids.known == 0 {
+            ids.entries = new.map(|(id, node)| (Ids::hash(id), node as u32)).collect();
+            ids.entries.sort_unstable();
+        } else {
+            for (id, node) in new {
+                ids.insert(id, node);
+            }
+        }
+        ids.known = count;
+        let hash = Ids::hash(id);
+        let first = ids.entries.partition_point(|entry| entry.0 < hash);
+        ids.entries[first..].iter()
+            .take_while(|entry| entry.0 == hash)
+            .map(|entry| entry.1 as NodeId)
+            .filter(|&node| self.attr(node, "id") == Some(id))
+            .collect()
+    }
+
+    /// Replace what a node is.
+    pub(crate) fn set_node_type(&mut self, id: NodeId, node_type: NodeType) {
+        self.nodes[id].node_type = node_type;
+        if let Some(name) = self.attr(id, "id") {
+            self.ids.borrow_mut().insert(name, id);
         }
     }
 
@@ -867,6 +924,9 @@ impl Dom {
             return;
         }
         if let NodeType::Element { attrs, .. } = &mut self.nodes[id].node_type {
+            if name.eq_ignore_ascii_case("id") {
+                self.ids.get_mut().insert(value, id);
+            }
             if let Some(attr) = attrs.iter_mut().find(|a| a.name == name) {
                 attr.value = String::from(value);
             } else {
@@ -1814,4 +1874,27 @@ pub(crate) fn normalize_title(value: &str) -> String {
         result.push_str(word);
     }
     result
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::*;
+
+    #[test]
+    fn nodes_are_found_by_their_current_id() {
+        let mut dom = crate::html::parse("<body><p id=a>1</p><p id=b>2</p><p id=a>3</p>");
+        let first = dom.nodes_with_id("a");
+        assert_eq!(first.len(), 2);
+        let b = dom.nodes_with_id("b")[0];
+        dom.set_attr(b, "id", "a");
+        assert_eq!(dom.nodes_with_id("a"), [first[0], b, first[1]]);
+        assert!(dom.nodes_with_id("b").is_empty());
+        dom.remove_attr(first[0], "id");
+        let id = Attr { name: "id".into(), value: "a".into() };
+        let new = dom.add_node(NodeType::Element { tag: Tag::P, attrs: alloc::vec![id.clone()] }, Some(0));
+        assert_eq!(dom.nodes_with_id("a"), [b, first[1], new]);
+        dom.set_node_type(b, NodeType::Text("x".into()));
+        dom.set_node_type(first[0], NodeType::Element { tag: Tag::P, attrs: alloc::vec![id] });
+        assert_eq!(dom.nodes_with_id("a"), [first[0], first[1], new]);
+    }
 }

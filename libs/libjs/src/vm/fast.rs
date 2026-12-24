@@ -38,6 +38,12 @@ pub(crate) fn computed_member(protos: &Protos, receiver: &JsValue, key: &JsValue
             let array = array.borrow();
             protos.plain_array(&array).then(|| array.get(index))
         }
+        (JsValue::Object(object), JsValue::Number(_)) => {
+            let object = object.borrow();
+            object.view.as_ref()?;
+            let index = Vm::numeric_array_index(key)?;
+            Some(native_typed_array::typed_array_get_index(&object, index).unwrap_or(JsValue::Undefined))
+        }
         (JsValue::Object(_), JsValue::String(name)) if !name.is_empty() => member(protos, receiver, name),
         _ => None,
     }
@@ -519,8 +525,18 @@ impl Vm {
                     next!(1);
                 }
                 Op::SetProp => {
-                    let [.., JsValue::Array(array), key, value] = &stack[base..] else { break };
+                    let [.., receiver, key, value] = &stack[base..] else { break };
                     let Some(index) = Vm::numeric_array_index(key) else { break };
+                    if let JsValue::Object(object) = receiver {
+                        if !native_typed_array::store_number(&object.borrow(), index, value) {
+                            break;
+                        }
+                        let value = stack.pop().unwrap();
+                        discard(stack);
+                        *stack.last_mut().unwrap() = value;
+                        next!(1);
+                    }
+                    let JsValue::Array(array) = receiver else { break };
                     {
                         let mut array = array.borrow_mut();
                         if !protos.plain_array(&array) {

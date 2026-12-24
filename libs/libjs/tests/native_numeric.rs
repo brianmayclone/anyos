@@ -133,3 +133,40 @@ fn successive_scripts_release_results_and_interrupted_frames() {
     assert!(vm.frames.is_empty() && vm.stack.is_empty() && vm.try_handlers.is_empty());
     assert_eq!(engine.eval("6 * 7").to_number(), 42.0);
 }
+
+/// Reads that remember a place must notice every other kind of receiver.
+#[test]
+fn remembered_places_of_properties_stay_correct() {
+    let result = libjs::JsEngine::new().eval(r#"
+        class Point { constructor(x, y) { this.x = x; this.y = y; } get sum() { return this.x + this.y; } }
+        const make = i => {
+            switch (i % 9) {
+                case 0: return new Point(i, 1);
+                case 1: return { y: 1, x: i };
+                case 2: return { get x() { return i; }, y: 1 };
+                case 3: { const o = Object.create({ x: i }); o.y = 1; return o; }
+                case 4: return new Proxy({ x: i, y: 1 }, {});
+                case 5: { const o = { a: 0, x: i, y: 1 }; delete o.a; return o; }
+                case 6: { const o = { ['x']: 0, y: 1 }; Object.defineProperty(o, 'x', { get: () => i }); return o; }
+                case 7: { const o = { y: 1 }; for (let k = 0; k < 12; k++) o['p' + k] = k; o['' + 'x'] = i; return o; }
+                default: { const o = [i]; o.x = i; o.y = 1; return o; }
+            }
+        };
+        const read = o => o.x + o.y;
+        const same = o => { let n = 0; for (let k = 0; k < 3; k++) n += o.x; return n; };
+        const len = o => o.length;
+        const deep = i => ({ in: { x: { v: 'a' + i } } }).in.x.v;
+        let bad = 0, total = 0;
+        for (let i = 0; i < 6000; i++) {
+            const o = make(i), p = new Point(i, 2);
+            if (read(o) !== i + 1 || same(o) !== 3 * i || read(p) !== i + 2 || p.sum !== i + 2) bad++;
+            if (deep(i) !== 'a' + i) bad++;
+            p.x = 'neu'; if (p.x !== 'neu') bad++;
+            total += len(i % 2 ? { length: 1 } : i % 3 ? 'ab' : new String('abc'));
+        }
+        let thrown = 0;
+        for (const v of [null, undefined, 5]) { try { if (read(v) !== read(v)) thrown++; } catch (e) { thrown++; } }
+        [bad, total, thrown].join();
+    "#);
+    assert_eq!(result.to_js_string(), "0,10000,3");
+}

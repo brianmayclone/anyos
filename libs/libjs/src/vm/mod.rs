@@ -2856,6 +2856,16 @@ impl Vm {
                         };
                         val = JsValue::String(text.into());
                     }
+                    if let Some(stored) = native_typed_array::assign_element(self, &obj, &key_str, &val) {
+                        val.push_to(&mut self.stack);
+                        if !stored {
+                            let exc = self.pending_exception.take().unwrap_or(JsValue::Undefined);
+                            if !self.handle_exception(exc) {
+                                return JsValue::Undefined;
+                            }
+                        }
+                        continue;
+                    }
                     if let JsValue::Object(receiver) = &obj {
                         if key_str != "__proto__" && receiver.borrow_mut().update_own_data(&key_str, &val) {
                             val.push_to(&mut self.stack);

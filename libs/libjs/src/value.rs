@@ -702,6 +702,8 @@ pub struct JsObject {
     pub collection: Option<crate::collection::Slot>,
     /// Owned storage shared by an ArrayBuffer and its typed views.
     pub(crate) buffer_data: Option<Rc<RefCell<Vec<u8>>>>,
+    /// Which part of it a typed array shows, and as what.
+    pub(crate) view: Option<Box<crate::vm::native_typed_array::View>>,
     /// The `[[PrimitiveValue]]` for wrapper objects (Boolean, Number, String).
     /// Used in abstract equality (`==`) and ToPrimitive coercion so that e.g.
     /// `new Boolean(false) == false` evaluates to `true`.
@@ -733,6 +735,13 @@ pub struct JsObject {
     shape_id: core::cell::Cell<u32>,
     next_property_order: u32,
 }
+
+/// Places in an object and its properties for machine code.
+pub(crate) const PROPERTIES: usize = core::mem::offset_of!(JsObject, properties);
+pub(crate) const PRIMITIVE: usize = core::mem::offset_of!(JsObject, primitive_value);
+pub(crate) const VALUE: usize = core::mem::offset_of!(Property, value);
+pub(crate) const GETTER: usize = core::mem::offset_of!(Property, getter);
+pub(crate) const SETTER: usize = core::mem::offset_of!(Property, setter);
 
 /// A property descriptor.
 ///
@@ -820,6 +829,7 @@ impl JsObject {
             weak_entries: None,
             collection: None,
             buffer_data: None,
+            view: None,
             primitive_value: None,
             set_hook: None,
             set_hook_data: core::ptr::null_mut(),
@@ -852,6 +862,7 @@ impl JsObject {
             weak_entries: None,
             collection: None,
             buffer_data: None,
+            view: None,
             primitive_value: None,
             set_hook: None,
             set_hook_data: core::ptr::null_mut(),
@@ -988,6 +999,7 @@ impl JsObject {
 
     pub fn has_own(&self, key: &str) -> bool {
         self.properties.contains_key(key)
+            || self.view.as_ref().is_some_and(|view| parse_index(key).is_some_and(|index| index < view.count()))
     }
 
     /// Number of the present structure, to be remembered by a cache.
@@ -1043,7 +1055,10 @@ impl JsObject {
                 (index, property.order, key)
             }).collect();
         keys.sort_unstable_by_key(|&(index, order, key)| (index, order, key));
-        keys.into_iter().map(|(_,_,key)| key.clone()).collect()
+        let elements = self.view.as_ref().filter(|_| !symbols).map_or(0, |view| view.count());
+        (0..elements).map(|index| alloc::format!("{index}").into())
+            .chain(keys.into_iter().map(|(_, _, key)| key.clone()))
+            .collect()
     }
 
     pub fn keys(&self) -> Vec<JsStr> {

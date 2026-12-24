@@ -433,6 +433,7 @@ fn deep_clone(value: &JsValue, seen: &mut BTreeMap<usize, JsValue>) -> Option<Js
                 target.internal_tag = source.internal_tag.clone();
                 target.prototype = source.prototype.clone();
                 target.primitive_value = source.primitive_value.clone();
+                target.view = source.view.clone();
                 if let Some(bytes) = &source.buffer_data {
                     // Views and their buffer keep sharing one allocation.
                     let id = Rc::as_ptr(bytes) as *const u8 as usize;

@@ -178,3 +178,33 @@ fn reconcile_indexed_children() {
     assert_eq!(value.to_number(), 500.);
     eprintln!("BENCH indexed {elapsed} steps={}", engine.vm().steps);
 }
+
+/// The loop runs often enough to be compiled to machine code.
+#[test]
+fn typed_elements_convert_and_stay_in_bounds() {
+    let result = libjs::JsEngine::new().eval(r#"
+        const buffer = new ArrayBuffer(32), part = new Uint8Array(buffer, 8, 4);
+        const all = new Uint8Array(buffer), clamped = new Uint8ClampedArray(2);
+        const floats = new Float32Array(3), big = new BigInt64Array(2);
+        let sum = 0;
+        for (let i = 0; i < 1000; i++) {
+            part[i % 6] = i + 250;
+            clamped[0] = i; clamped[1] = -i;
+            floats[i % 3] = 0.1;
+            sum += part[i % 4];
+        }
+        big[0] = 7n;
+        let thrown = 0; /* a number is no BigInt */
+        try { big[1] = 1; } catch (e) { thrown = e.name; }
+        const copy = structuredClone(part);
+        part[0] = '9'; part[1] = { valueOf: () => 300 };
+        [sum, thrown, all[7], all[8], all[9], all[12], part[4], part[-1], part[1.5], 4 in part, 3 in part, Object.keys(part).join(''),
+         clamped.join(), floats[0] === Math.fround(0.1), big[0], (part[2] = 1.7), part[2], part.subarray(2)[0],
+         copy.length, copy[0] !== part[0], typeof copy[3],
+         Object.hasOwn(part, 3), Object.hasOwn(part, 4), Object.getOwnPropertyDescriptor(part, 1).value].join('|');
+    "#);
+    let text = result.to_js_string();
+    let (sum, rest) = text.split_once('|').unwrap();
+    assert!(sum.parse::<f64>().unwrap() > 0.0);
+    assert_eq!(rest, "TypeError|0|9|44|0||||false|true|0123|255,0|true|7|1.7|1|1|4|true|number|true|false|44");
+}

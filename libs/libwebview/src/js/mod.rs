@@ -693,8 +693,6 @@ struct DomBridge {
     mutations: Vec<DomMutation>,
     /// The same changes, prepared for queries.
     pending: core::cell::RefCell<alloc::rc::Rc<selector::Pending>>,
-    /// The committed nodes with an ID, listed by the first question for one.
-    ids: core::cell::OnceCell<document::query::Ids>,
     /// Whether the committed document has a `<base>`.
     base: core::cell::OnceCell<bool>,
     event_listeners: Vec<EventListener>,
@@ -2552,7 +2550,7 @@ impl JsRuntime {
         );
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
-            mutations: Vec::new(), pending: Default::default(), ids: Default::default(), base: Default::default(),
+            mutations: Vec::new(), pending: Default::default(), base: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -3301,7 +3299,7 @@ impl JsRuntime {
     ) -> JsValue {
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
-            mutations: Vec::new(), pending: Default::default(), ids: Default::default(), base: Default::default(),
+            mutations: Vec::new(), pending: Default::default(), base: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -4041,7 +4039,7 @@ impl JsRuntime {
         // Set up bridge so DOM-access and event-control native functions work.
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
-            mutations: Vec::new(), pending: Default::default(), ids: Default::default(), base: Default::default(),
+            mutations: Vec::new(), pending: Default::default(), base: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -4281,7 +4279,7 @@ impl JsRuntime {
 
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
-            mutations: Vec::new(), pending: Default::default(), ids: Default::default(), base: Default::default(),
+            mutations: Vec::new(), pending: Default::default(), base: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -4575,7 +4573,7 @@ impl JsRuntime {
                 }
                 let mut bridge = DomBridge {
                     dom: dom as *const Dom,
-                    mutations: Vec::new(), pending: Default::default(), ids: Default::default(), base: Default::default(),
+                    mutations: Vec::new(), pending: Default::default(), base: Default::default(),
                     event_listeners: Vec::new(),
                     focus: None,
                     installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,

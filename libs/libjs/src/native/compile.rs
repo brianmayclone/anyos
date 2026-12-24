@@ -12,6 +12,7 @@
 use super::asm::*;
 use super::*;
 use crate::bytecode::{Constant, Op};
+use crate::value::{GETTER, PRIMITIVE, PROPERTIES, SETTER, VALUE};
 
 const CONTEXT_SP: i32 = 0;
 const CONTEXT_LOCALS: i32 = 8;
@@ -72,6 +73,8 @@ enum Cold {
     Truth { base: Reg, disp: i32, take: bool, back: Label },
     /// Release the value with tag eax and payload rdx.
     Release { back: Label },
+    /// A property the code did not find at the place it was last.
+    Named { receiver: Operand, site: u64, exit: Label, back: Label },
 }
 
 struct Compiler<'a> {
@@ -364,6 +367,20 @@ impl Compiler<'_> {
                     refund(&mut self.asm, steps);
                     self.store_operands(&operands);
                     self.asm.jump(to);
+                }
+                Cold::Named { receiver, site, exit, back } => {
+                    let (base, disp) = self.place(receiver, RCX);
+                    self.asm.lea(RSI, base, disp);
+                    self.asm.mov(RDI, RBX);
+                    self.asm.imm(RDX, site);
+                    let function = if matches!(receiver, Operand::Memory(_)) {
+                        get_named_top as *const ()
+                    } else {
+                        self.asm.mov(RCX, R12);
+                        get_named as *const ()
+                    };
+                    self.checked_call(function, exit);
+                    self.asm.jump(back);
                 }
                 Cold::Truth { base, disp, take, back } => {
                     self.asm.lea(RDI, base, disp);
@@ -1010,7 +1027,7 @@ impl Compiler<'_> {
     fn site(&mut self, constant: u16) -> Option<u64> {
         let Constant::String(key) = self.chunk.constants.get(constant as usize)? else { return None };
         debug_assert!(self.sites.len() < self.sites.capacity());
-        self.sites.push(Site { key: key.clone() });
+        self.sites.push(Site::new(key.clone()));
         Some(self.sites.last().unwrap() as *const Site as u64)
     }
 
@@ -1030,17 +1047,55 @@ impl Compiler<'_> {
         self.spill_below(usize::from(variable));
         let receiver = self.peek(0);
         let exit = self.exit();
+        let (slow, back) = (self.asm.label(), self.asm.label());
+        self.cold.push((slow, Cold::Named { receiver, site, exit, back }));
+        // Read the property directly if the receiver has it where the last
+        // one had it. Names are compared by their address.
+        let table = self.layout.table;
+        let fields = self.layout.object;
+        let properties = fields + PROPERTIES as i32;
         let (base, disp) = self.place(receiver, RCX);
-        self.asm.lea(RSI, base, disp);
-        self.asm.mov(RDI, RBX);
-        self.asm.imm(RDX, site);
+        self.asm.cmp32_mem_imm(base, disp, OBJECT as i8);
+        self.asm.jump_if(Cond::NotEqual, slow);
+        self.asm.load(RDX, base, disp + 8);
+        if !variable {
+            // Its last owner has to release the object.
+            self.asm.cmp_mem_imm(RDX, self.layout.owners, 1);
+            self.asm.jump_if(Cond::Equal, slow);
+        }
+        if matches!(self.chunk.constants.get(key as usize), Some(Constant::String(name)) if name == "length") {
+            self.asm.cmp_mem_imm(RDX, fields + PRIMITIVE as i32, 0);
+            self.asm.jump_if(Cond::NotEqual, slow);
+        }
+        self.asm.imm(RSI, site);
+        self.asm.load(RAX, RSI, SITE_SLOT);
+        self.asm.alu_mem(CMP, RAX, RDX, properties + table.count);
+        self.asm.jump_if(Cond::AboveEqual, slow);
+        self.asm.load(RCX, RDX, properties + table.entries);
+        self.asm.alu_mem(ADD, RCX, RSI, SITE_DISTANCE);
+        self.asm.load(RAX, RSI, SITE_SEEN);
+        self.asm.alu_mem(CMP, RAX, RCX, table.key);
+        self.asm.jump_if(Cond::NotEqual, slow);
+        for accessor in [GETTER, SETTER] {
+            self.asm.cmp32_mem_imm(RCX, table.value + accessor as i32, self.layout.missing);
+            self.asm.jump_if(Cond::NotEqual, slow);
+        }
+        self.asm.load(RAX, RCX, table.value + VALUE as i32);
+        // These are copied and not shared.
+        self.asm.cmp32_imm(RAX, BIGINT);
+        self.asm.jump_if(Cond::Equal, slow);
+        if !variable {
+            self.asm.dec_mem(RDX, self.layout.owners);
+        }
+        self.asm.load(RDX, RCX, table.value + VALUE as i32 + 8);
+        self.retain();
+        let to = if variable { 0 } else { -16 };
+        self.asm.store(R12, to, RAX);
+        self.asm.store(R12, to + 8, RDX);
+        self.asm.bind(back);
         if variable {
-            self.asm.mov(RCX, R12);
-            self.checked_call(get_named as *const (), exit);
             self.operands.clear();
             self.push_memory();
-        } else {
-            self.checked_call(get_named_top as *const (), exit);
         }
         Some(Flow::Next(1))
     }

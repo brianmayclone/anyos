@@ -67,7 +67,48 @@ fn tag(hash: u32) -> u8 {
     (hash >> 24) as u8
 }
 
+/// Where machine code finds the parts of a table, in bytes from its start.
+#[derive(Clone, Copy)]
+pub(crate) struct Offsets {
+    pub entries: i32,
+    pub count: i32,
+    /// In bytes from the start of an entry.
+    pub key: i32,
+    pub value: i32,
+    pub size: usize,
+}
+
 impl<V> Table<V> {
+    /// The parts of a vector have no promised order, so a filled one tells.
+    pub(crate) fn offsets(value: impl Fn() -> V) -> Option<Offsets> {
+        let mut table = Self::new();
+        table.entries.reserve_exact(7);
+        for name in ["a", "b", "c"] {
+            table.insert_key(String::from(name).into(), value());
+        }
+        let words = core::mem::size_of::<Vec<Entry<V>>>() / 8;
+        if words != 3 || table.entries.capacity() == 3 {
+            return None;
+        }
+        // SAFETY: A vector consists of an address and two numbers.
+        let parts = unsafe { core::ptr::read(&table.entries as *const Vec<Entry<V>> as *const [usize; 3]) };
+        let find = |wanted: usize| parts.iter().position(|&part| part == wanted).map(|at| at as i32 * 8);
+        let start = core::mem::offset_of!(Self, entries) as i32;
+        Some(Offsets {
+            entries: start + find(table.entries.as_ptr() as usize)?,
+            count: start + find(3)?,
+            key: core::mem::offset_of!(Entry<V>, key) as i32,
+            value: core::mem::offset_of!(Entry<V>, value) as i32,
+            size: core::mem::size_of::<Entry<V>>(),
+        })
+    }
+
+    /// Number of the entry with this name, and the name as stored there.
+    pub(crate) fn position(&self, key: &JsStr) -> Option<(usize, &JsStr)> {
+        let at = self.find_hashed(key, key.key_hash())?;
+        Some((at, &self.entries[at].key))
+    }
+
     pub fn new() -> Self {
         Self { entries: Vec::new(), tags: [0; SMALL], index: Box::new([]) }
     }

@@ -53,6 +53,7 @@ impl Cond {
 pub struct Label(u32);
 
 /// Arithmetic opcodes in the form `op reg, r/m`.
+pub const ADD: u8 = 0x03;
 pub const OR: u8 = 0x0b;
 pub const AND: u8 = 0x23;
 pub const XOR: u8 = 0x33;

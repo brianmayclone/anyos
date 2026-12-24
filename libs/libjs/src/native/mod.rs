@@ -12,8 +12,9 @@ mod compile;
 mod memory;
 
 use crate::bytecode::Chunk;
+use crate::table::{Entry, Offsets, Table};
 use crate::text::JsStr;
-use crate::value::{CapturedCell, JsObject, JsValue};
+use crate::value::{CapturedCell, JsObject, JsValue, Property};
 use crate::vm::fast::{computed_member, member};
 use crate::vm::lookup::Protos;
 use crate::vm::{fusion, is_symbol_value, LocalSlot, RealmAllocations, TypeNames, Vm};
@@ -172,8 +173,46 @@ impl Native {
 }
 
 /// A named property or global variable in the code.
+#[repr(C)]
 pub(super) struct Site {
+    /// Where the last receiver itself had the property: the number of the
+    /// entry, its distance from the first one, and the name stored there.
+    /// Objects made in the same way have it at the same place.
+    slot: Cell<usize>,
+    distance: Cell<usize>,
+    /// Keeps the address of the name from being used for another one.
+    seen: RefCell<JsStr>,
+    seen_at: Cell<usize>,
     key: JsStr,
+}
+
+const SITE_SLOT: i32 = core::mem::offset_of!(Site, slot) as i32;
+const SITE_DISTANCE: i32 = core::mem::offset_of!(Site, distance) as i32;
+const SITE_SEEN: i32 = core::mem::offset_of!(Site, seen_at) as i32;
+
+impl Site {
+    fn new(key: JsStr) -> Self {
+        Self {
+            slot: Cell::new(usize::MAX),
+            distance: Cell::new(0),
+            seen: RefCell::new(key.clone()),
+            seen_at: Cell::new(0),
+            key,
+        }
+    }
+
+    /// Remember where a property was that the code could not read itself.
+    fn learn(&self, receiver: &JsValue) {
+        let JsValue::Object(object) = receiver else { return };
+        let object = object.borrow();
+        if let Some((slot, name)) = object.properties.position(&self.key) {
+            self.slot.set(slot);
+            self.distance.set(slot * size_of::<Entry<Property>>());
+            // SAFETY: `Layout::probe` made sure that a name is one address.
+            self.seen_at.set(unsafe { core::ptr::read(name as *const JsStr as *const usize) });
+            self.seen.replace(name.clone());
+        }
+    }
 }
 
 /// Facts about the representation that Rust does not promise. They are
@@ -185,6 +224,11 @@ pub(super) struct Layout {
     cell_value: i32,
     /// From the address in an owner to the number of owners.
     owners: i32,
+    /// From an object's allocation to its fields.
+    object: i32,
+    table: Offsets,
+    /// Tag of a missing getter or setter.
+    missing: i8,
 }
 
 pub(super) const UNDEFINED: i32 = 1;
@@ -244,7 +288,14 @@ impl Layout {
         let [cell_tag, start] = words(&slot);
         let cell_value = i32::try_from(value.checked_sub(start as usize)?).ok()?;
         let cell_tag = i8::try_from(cell_tag as i64).ok().filter(|&tag| tag < 0 || i32::from(tag) > BIGINT)?;
-        (cell_value < 256).then_some(Self { cell_tag, cell_value, owners })
+        let table = Table::offsets(|| Property::data(JsValue::Undefined))?;
+        let missing: Option<JsValue> = None;
+        // SAFETY: The tag of a value without payload is initialized.
+        let missing = unsafe { core::ptr::read(&missing as *const Option<JsValue> as *const i32) };
+        let missing = i8::try_from(missing).ok().filter(|&tag| tag < 0 || i32::from(tag) > BIGINT)?;
+        let object = i32::try_from(behind.checked_sub(words(&object)[1] as usize)?).ok()?;
+        (cell_value < 256 && size_of::<Option<JsValue>>() == 16)
+            .then_some(Self { cell_tag, cell_value, owners, object, table, missing })
     }
 }
 
@@ -268,6 +319,7 @@ unsafe extern "sysv64" fn get_named(context: *const Context, receiver: *const Js
     match member((*context).protos, &*receiver, &(*site).key) {
         Some(value) => {
             out.write(value);
+            (*site).learn(&*receiver);
             1
         }
         None => 0,
@@ -278,6 +330,7 @@ unsafe extern "sysv64" fn get_named(context: *const Context, receiver: *const Js
 unsafe extern "sysv64" fn get_named_top(context: *const Context, receiver: *mut JsValue, site: *const Site) -> u32 {
     match member((*context).protos, &*receiver, &(*site).key) {
         Some(value) => {
+            (*site).learn(&*receiver);
             *receiver = value;
             1
         }
@@ -328,8 +381,23 @@ unsafe extern "sysv64" fn set_named(operands: *mut JsValue, site: *const Site, k
 
 /// Operands are receiver, key and value.
 unsafe extern "sysv64" fn set_index(context: *const Context, operands: *mut JsValue, keep: u32) -> u32 {
-    let JsValue::Array(array) = &*operands else { return 0 };
     let Some(index) = Vm::numeric_array_index(&*operands.add(1)) else { return 0 };
+    let array = match &*operands {
+        JsValue::Array(array) => array,
+        JsValue::Object(object) => {
+            if !crate::vm::native_typed_array::store_number(&object.borrow(), index, &*operands.add(2)) {
+                return 0;
+            }
+            // Key and value are numbers.
+            if keep != 0 {
+                *operands = operands.add(2).read();
+            } else {
+                core::ptr::drop_in_place(operands);
+            }
+            return 1;
+        }
+        _ => return 0,
+    };
     let old;
     {
         let mut array = array.borrow_mut();

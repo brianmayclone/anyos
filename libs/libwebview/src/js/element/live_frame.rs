@@ -136,14 +136,14 @@ impl LayoutProjection {
             let parent = node.parent.and_then(|id| ids.get(&id).copied());
             let copy = match known.get(&old) {
                 Some(&copy) => {
-                    let target = dom.get_mut(copy);
-                    if !same_node(&target.node_type, &node.node_type) {
-                        target.node_type = node.node_type.clone();
+                    if !same_node(&dom.get(copy).node_type, &node.node_type) {
+                        dom.set_node_type(copy, node.node_type.clone());
                         if let Some(style) = view.inline_style_cache.get_mut(copy) {
                             *style = None;
                         }
                     }
                     // The children follow in tree order and add themselves.
+                    let target = dom.get_mut(copy);
                     target.children.clear();
                     target.parent = parent;
                     if let Some(parent) = parent {

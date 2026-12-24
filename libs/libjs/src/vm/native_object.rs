@@ -1319,6 +1319,10 @@ pub fn object_get_own_property_descriptor(vm: &mut Vm, args: &[JsValue]) -> JsVa
             let o = obj.borrow();
             if let Some(prop) = o.properties.get(&key) {
                 prop_to_descriptor(prop)
+            } else if let Some(value) = super::try_parse_index(&key)
+                .and_then(|index| super::native_typed_array::typed_array_get_index(&o, index))
+            {
+                prop_to_descriptor(&Property::data(value))
             } else if let Some(s) = boxed_string_value(&o) {
                 string_exotic_own_property_descriptor(&s, &key)
                     .map(|p| prop_to_descriptor(&p))
