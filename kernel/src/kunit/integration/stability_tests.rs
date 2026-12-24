@@ -301,14 +301,19 @@ fn test_pty_output(ctx: &mut TestContext) {
     scheduler::spawn(write_pty_output, 100, "kunit/pty_output");
 
     let mut buf = alloc::vec![0u8; 16 * 1024];
-    let (mut bytes, mut lines, mut idle) = (0, 0, 0);
-    while idle < 500 && lines < OUTPUT_LINES {
-        // Slower than the writer, so that the pipe fills up.
-        scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(1));
+    let now = crate::arch::hal::timer_current_ticks;
+    let (mut bytes, mut lines, mut last) = (0, 0, now());
+    while now().wrapping_sub(last) < 2000 && lines < OUTPUT_LINES {
+        // Slower than the writer, so that the pipe fills up. The tests run
+        // before this CPU has a thread, so `sleep_until` alone returns at once.
+        let tick = now();
+        while now() == tick {
+            scheduler::sleep_until(tick.wrapping_add(1));
+        }
         match pipe::read(output, &mut buf) {
-            0 | u32::MAX => idle += 1,
+            0 | u32::MAX => {}
             n => {
-                idle = 0;
+                last = now();
                 bytes += n as usize;
                 lines += buf[..n as usize].iter().filter(|b| **b == b'\n').count();
             }
