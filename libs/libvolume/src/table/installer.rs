@@ -187,6 +187,22 @@ fn empty_gpt(last: u64, id: [u8; 16]) -> Gpt {
     }
 }
 
+/// Language of the start options in the unused code area of the boot sector.
+/// Updates check the files of this volume strictly, so it is not a file.
+/// `bootloader/uefi/src/language.rs` reads it.
+const LANGUAGE_AT: usize = 448;
+const LANGUAGE_MARK: &[u8] = b"anyOS language=";
+
+pub fn set_start_language(esp: &mut [u8], code: &str) {
+    let at = LANGUAGE_AT + LANGUAGE_MARK.len();
+    if code.len() > 7 || esp.len() < 512 {
+        return;
+    }
+    esp[LANGUAGE_AT..at].copy_from_slice(LANGUAGE_MARK);
+    esp[at..at + 8].fill(0);
+    esp[at..at + code.len()].copy_from_slice(code.as_bytes());
+}
+
 /// Use the same verified writes and rollback as Disk Utility. The ESP image
 /// comes from the live medium and is independent of every existing ESP.
 pub fn prepare_install(
@@ -330,6 +346,17 @@ mod tests {
         put16(&mut b, 11, 512);
         put16(&mut b, 19, ESP_SECTORS as u16);
         b
+    }
+
+    #[test]
+    fn start_language_leaves_the_file_system_alone() {
+        let (plain, mut esp) = (media(), media());
+        set_start_language(&mut esp, "fr");
+        set_start_language(&mut esp, "de");
+        assert_eq!(&esp[448..471], b"anyOS language=de\0\0\0\0\0\0");
+        assert_eq!((&esp[..448], &esp[471..]), (&plain[..448], &plain[471..]));
+        set_start_language(&mut esp, "far too long");
+        assert_eq!(&esp[463..466], b"de\0");
     }
 
     #[derive(Default)]

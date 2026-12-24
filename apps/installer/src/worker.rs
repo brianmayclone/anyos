@@ -249,7 +249,8 @@ pub fn install_worker() {
                             ));
                         }
                         Err(e) => {
-                            fail(&format!("Dual partition creation failed: {}", e));
+                            log(&format!("  {}", e));
+                            fail("Could not create the partition table.");
                             return;
                         }
                     }
@@ -473,7 +474,9 @@ fn install_efi(
     dest: libvolume::table::installer::Destination,
 ) -> libvolume::Result<()> {
     let mut raw = crate::helpers::raw(d)?;
-    let esp = fs::read_to_vec("/esp.img").map_err(|_| "Cannot load the EFI boot volume.")?;
+    let mut esp = fs::read_to_vec("/esp.img").map_err(|_| "Cannot load the EFI boot volume.")?;
+    let lang = LANG_CODES[LANGUAGE.load(Ordering::Acquire) as usize];
+    libvolume::table::installer::set_start_language(&mut esp, lang);
     let mut ids = [[0u8; 16]; 3];
     for id in &mut ids {
         if sys::random(id) != 16 {

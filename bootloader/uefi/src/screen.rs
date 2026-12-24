@@ -1,5 +1,6 @@
 //! The start screen: logo, progress and the menu of start options. The kernel
 //! draws the same logo at the same place, so nothing jumps when it takes over.
+use crate::language::t;
 use crate::FramebufferFormat;
 
 /// u32 width, u32 height, then RGBA8888 pixels
@@ -69,7 +70,7 @@ impl Screen {
 
     /// Returns the width. `back` is what the text stands on.
     fn text(&self, mut x: u32, y: u32, text: &str, color: Rgb, back: Rgb) {
-        for glyph in text.bytes().filter_map(glyph) {
+        for glyph in text.chars().filter_map(glyph) {
             for (n, &part) in glyph[1..].iter().enumerate() {
                 if part > 0 {
                     let (dx, dy) = (n % CELL_W, n / CELL_W);
@@ -103,7 +104,7 @@ impl Screen {
         self.clear();
         self.logo();
         self.advance(0);
-        self.centered(self.height.saturating_sub(56), "Press Esc for start options", QUIET, BLACK);
+        self.centered(self.height.saturating_sub(56), t("Press Esc for start options"), QUIET, BLACK);
     }
     pub fn advance(&self, percent: u32) {
         let logo_h = u32::from_le_bytes([LOGO[4], LOGO[5], LOGO[6], LOGO[7]]);
@@ -125,14 +126,14 @@ impl Screen {
     /// Reading is slower than it should be. Goes away with `leave`.
     pub fn slow(&self, percent: u32) {
         self.advance(percent);
-        self.centered(self.height.saturating_sub(56), "This is taking longer than usual", QUIET, BLACK);
+        self.centered(self.height.saturating_sub(56), t("This is taking longer than usual"), QUIET, BLACK);
     }
     /// What went wrong and what to do about it
-    pub fn failure(&self, title: &str, advice: &str) {
+    pub fn failure(&self, title: &'static str, advice: &'static str) {
         self.clear();
         let y = self.logo() + 38;
-        self.centered(y, title, TEXT, BLACK);
-        self.centered(y + ROW, advice, QUIET, BLACK);
+        self.centered(y, t(title), TEXT, BLACK);
+        self.centered(y + ROW, t(advice), QUIET, BLACK);
     }
 
     /// Complete menu. Only two rows change when the selection moves.
@@ -140,11 +141,11 @@ impl Screen {
         self.clear();
         let (x, y, w, h) = self.menu_area(titles.len() as u32);
         self.card(x, y, w, h, 12, CARD, BLACK);
-        self.centered(y + 18, "Start options", TEXT, CARD);
+        self.centered(y + 18, t("Start options"), TEXT, CARD);
         for n in 0..titles.len() {
             self.row(titles, n, n == selected);
         }
-        self.centered(y + h + 14, "Up and Down to choose, Enter to start, Esc for the normal start", QUIET, BLACK);
+        self.centered(y + h + 14, t("Up and Down to choose, Enter to start, Esc for the normal start"), QUIET, BLACK);
     }
     pub fn select(&self, titles: &[&str], from: usize, to: usize) {
         self.row(titles, from, false);
@@ -171,13 +172,18 @@ impl Screen {
     }
 }
 
-fn glyph(byte: u8) -> Option<&'static [u8]> {
+fn glyph(c: char) -> Option<&'static [u8]> {
+    // The order of tools/boot_font.py
+    let index = match c {
+        ' '..='~' => c as usize - 32,
+        _ => 95 + "ÄÖÜäöüß".chars().position(|known| known == c)?,
+    };
     let size = 1 + CELL_W * CELL_H;
-    let at = 2 + byte.checked_sub(32)? as usize * size;
+    let at = 2 + index * size;
     FONT.get(at..at + size)
 }
 pub fn measure(text: &str) -> u32 {
-    text.bytes().filter_map(glyph).map(|g| g[0] as u32).sum()
+    text.chars().filter_map(glyph).map(|g| g[0] as u32).sum()
 }
 fn mix(from: Rgb, to: Rgb, part: u32) -> Rgb {
     let one = |a: u8, b: u8| ((a as u32 * (255 - part) + b as u32 * part + 127) / 255) as u8;

@@ -249,6 +249,14 @@ Esc, all keys below work all the same. The font is generated from Inter with
 `tools/boot_font.py`, the drawing code in `bootloader/uefi/src/screen.rs` is
 tested on the host by `tests/boot_screen.rs`.
 
+The start screen and its menu are in German if German was chosen during the
+installation. The installer writes the language into the unused code area of
+the boot sector of the EFI partition (`anyOS language=` at offset 448, see
+`set_start_language` in `libs/libvolume`). It is not a file, because updates
+refuse a partition with files they do not know. Without this entry, as on the
+installation medium, the firmware variable `PlatformLang` decides. Everything
+else is English, and so is the serial output in every language.
+
 | Key | Mode | Expected result |
 | --- | --- | --- |
 | **V** | Verbose | The current boot phase appears below the logo. PCI driver probes include the vendor and device IDs. The graphical installer opens after boot. |

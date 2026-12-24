@@ -101,6 +101,7 @@ const READ_ATTEMPTS: u64 = 12;
 /// the higher-half 2 MiB page mapping can preserve the kernel's 1 MiB LMA.
 const KERNEL_LOAD_CANDIDATES: [u64; 4] = [KERNEL_LOAD_ADDR, 0x0110_0000, 0x0210_0000, 0x0410_0000];
 
+mod language;
 mod mode;
 mod screen;
 
@@ -382,6 +383,7 @@ fn main() -> Status {
         format: fb_format,
     };
     unsafe { SCREEN = Some(screen) };
+    language::init();
     let selected_entry = run_boot_menu(screen);
     serial_print("[UEFI] Boot entry: ");
     serial_print(BOOT_ENTRIES[selected_entry].title);
@@ -873,7 +875,7 @@ fn poll_splash_key() -> Option<BootDecision> {
 }
 
 fn show_interactive_menu(screen: &screen::Screen) -> usize {
-    let titles = BOOT_ENTRIES.each_ref().map(|entry| entry.title);
+    let titles = BOOT_ENTRIES.each_ref().map(|entry| language::t(entry.title));
     let mut selected = 0usize;
     screen.menu(&titles, selected);
     loop {

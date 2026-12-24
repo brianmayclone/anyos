@@ -1,6 +1,12 @@
 //! The UEFI start screen on an ordinary buffer. BOOT_SCREEN_DIR keeps pictures.
 #[path = "../bootloader/uefi/src/screen.rs"]
 mod screen;
+/// The real module asks the firmware, so its table is read from the source.
+mod language {
+    pub fn t(english: &'static str) -> &'static str {
+        super::german().into_iter().find(|(from, _)| *from == english && super::GERMAN.get()).map_or(english, |(_, to)| to)
+    }
+}
 #[allow(dead_code)]
 #[path = "../bootloader/uefi/src/mode.rs"]
 mod mode;
@@ -54,8 +60,35 @@ fn the_kernel_takes_over_the_same_logo() {
     // 46 rows in the middle of 768
     assert!(top >= 361 && bottom < 407, "{top} to {bottom}");
 }
+thread_local!(static GERMAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+fn german() -> Vec<(&'static str, &'static str)> {
+    let table = include_str!("../bootloader/uefi/src/language.rs").split_once("match english {").unwrap().1;
+    let texts: Vec<_> = table.split('"').skip(1).step_by(2).collect();
+    texts.chunks_exact(2).map(|pair| (pair[0], pair[1])).collect()
+}
 #[test]
 fn text_fits_the_smallest_screen() {
-    assert!(measure("Up and Down to choose, Enter to start, Esc for the normal start") < 640);
+    let texts = german();
+    assert!(texts.len() > 20);
+    let loader = [include_str!("../bootloader/uefi/src/main.rs"), include_str!("../bootloader/uefi/src/screen.rs")];
+    for (english, german) in texts {
+        assert!(loader.iter().any(|code| code.contains(&format!("\"{english}\""))), "unused: {english}");
+        for text in [english, german] {
+            assert!(measure(text) < 640, "{text}");
+            // Every character has a drawing
+            assert!(text.chars().all(|c| measure(&c.to_string()) > 0), "{text}");
+        }
+    }
     assert!(measure("i") < measure("W"));
+}
+#[test]
+fn german_stays_inside_every_screen() {
+    GERMAN.set(true);
+    let titles: Vec<_> = german().into_iter().map(|(_, to)| to).filter(|t| t.starts_with("anyOS (")).collect();
+    for (w, h) in [(640, 480), (1024, 768), (3840, 2160)] {
+        keep(&format!("menu-de-{w}"), w, h, &draw(w, h, |s| s.menu(&titles, 1)));
+        keep(&format!("failure-de-{w}"), w, h, &draw(w, h, |s| s.failure(
+            "The startup drive cannot be read", "Check the drive, then press Enter to try again or Esc to restart")));
+    }
 }
