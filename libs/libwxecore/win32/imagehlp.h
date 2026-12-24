@@ -86,14 +86,31 @@ typedef struct {
 } ModuleInfo;
 _Static_assert(sizeof(ModuleInfo) == 24, "Win64 MODULEINFO");
 
+int ReadProcessMemory(uintptr_t, const void *, void *, size_t, size_t *);
+
 WIN(K32GetModuleInformation, 16) int
 K32GetModuleInformation(uintptr_t process, uintptr_t base, ModuleInfo *out, u32 bytes) {
     if (process != GetCurrentProcess()) {
         u32 id = GetProcessId(process);
+        if (!id) return 0;
         if (id != GetCurrentProcessId()) {
-            // The modules of another process are not readable.
-            if (id) SetLastError(5);
-            return 0;
+            uint8_t head[64];
+            if (!out || bytes < sizeof *out) {
+                SetLastError(out ? 122 : 87);
+                return 0;
+            }
+            if (!ReadProcessMemory(process, (void *)base, head, 64, NULL)) return 0;
+            uintptr_t nt = base + image_u32(head + 60);
+            if (image_u16(head) != 0x5a4d || !ReadProcessMemory(process, (void *)nt, head, 64, NULL) ||
+                image_u32(head) != 0x4550) {
+                SetLastError(6);
+                return 0;
+            }
+            // The entry and, after 40 more bytes, the size of the image.
+            u32 entry = image_u32(head + 40), size;
+            if (!ReadProcessMemory(process, (void *)(nt + 80), &size, 4, NULL)) return 0;
+            *out = (ModuleInfo){base, size, entry ? base + entry : 0};
+            return 1;
         }
     }
     if (!out || bytes < sizeof(*out)) {

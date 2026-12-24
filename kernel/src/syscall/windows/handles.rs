@@ -539,6 +539,19 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
             let Some(pd) = pd else { return fail(31) }; // ERROR_GEN_FAILURE
             super::crt::module_filename_of(pd, 0, out, (n >> 8) as u32 as usize, n & 0xff == 5)
         }
+        // The same for the library whose base the buffer starts with, 7 in UTF-16.
+        #[cfg(target_arch = "x86_64")]
+        n if matches!(n & 0xff, 7 | 8) => {
+            let Some(base) = super::super::handlers::helpers::copy_user_bytes(out, 8, 8)
+                .and_then(|b| Some(u64::from_le_bytes(b.try_into().ok()?))) else { return fail(998) };
+            let pd = WXE_PROCESSES.lock().iter()
+                .find(|p| Arc::ptr_eq(&p.handles.status, &status)).map(|p| p.pd);
+            let Some(pd) = pd else { return fail(31) };
+            match super::crt::module_filename_of(pd, base, out, (n >> 8) as u32 as usize, n & 0xff == 7) {
+                0 => fail(6),
+                len => len,
+            }
+        }
         // 1 for a native process, 2 for one in the 32-bit subsystem.
         4 => 1 + u64::from(status.wow64.load(Ordering::Relaxed)),
         _ => fail(87),
@@ -547,21 +560,21 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
 
 /// Identity queries on thread and process handles: 0 the thread, 1 its
 /// process, 2 the number of open handles of a process, 3 + 256 * n the base
-/// of the module n of this process. For any object 4 is its type, in the order
+/// of its module n. For any object 4 is its type, in the order
 /// of `Object::kind`, 5 the granted access and 6 the number of handles to it.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn object_info(handle: u64, op: u64) -> u64 {
     const THREAD_QUERY: u32 = 0x0040 | 0x0800;
     let own = || current_identity().map(|(pid, _)| pid);
     if op & 0xff == 3 {
-        let own = match (handle, lookup(handle)) {
-            (NT_CURRENT_PROCESS, _) => true,
-            (_, Some(Object::Process { access, status, .. })) =>
-                access & QUERY != 0 && current_identity().is_some_and(|(_, s)| Arc::ptr_eq(&s, &status)),
+        let life = match (handle, lookup(handle)) {
+            (NT_CURRENT_PROCESS, _) => current_identity().map(|(_, own)| own),
+            (_, Some(Object::Process { access, status, .. })) if access & QUERY != 0 => Some(status),
+            (_, Some(Object::Process { .. })) => None,
             _ => return fail(6),
         };
-        let pd = current_process_pd();
-        let base = WXE_PROCESSES.lock().iter().find(|p| own && Some(p.pd) == pd)
+        let base = WXE_PROCESSES.lock().iter()
+            .find(|p| life.as_ref().is_some_and(|life| Arc::ptr_eq(&p.handles.status, life)))
             .map(|p| p.modules.get((op >> 8) as usize).map(|m| m.base));
         return match base {
             Some(base) => base.unwrap_or_else(|| fail(259)), // ERROR_NO_MORE_ITEMS

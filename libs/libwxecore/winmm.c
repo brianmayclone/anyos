@@ -344,3 +344,10 @@ API waveOutWrite(Handle id, Header *h, U size) {
     out->buffers[(out->head + out->count++) % MAX] = h;
     return leave(0);
 }
+
+// No event sounds yet. Stopping them always succeeds, playing one reports
+// failure, as without a sound device.
+API PlaySoundW(const uint16_t *name, Handle module, U flags) { return (void)module, (void)flags, !name; }
+API PlaySoundA(const char *name, Handle module, U flags) { return (void)module, (void)flags, !name; }
+API sndPlaySoundW(const uint16_t *name, U flags) { return (void)flags, !name; }
+API sndPlaySoundA(const char *name, U flags) { return (void)flags, !name; }

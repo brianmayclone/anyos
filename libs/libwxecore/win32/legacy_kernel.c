@@ -288,6 +288,14 @@ int WIN(sndPlaySoundA, 8) sndPlaySoundA(const char *name, u32 flags) {
     (void)flags;
     return !name;
 }
+int WIN(PlaySoundA, 12) PlaySoundA(const char *name, u32 module, u32 flags) {
+    (void)module; (void)flags;
+    return !name;
+}
+int WIN(PlaySoundW, 12) PlaySoundW(const u16 *name, u32 module, u32 flags) {
+    (void)module; (void)flags;
+    return !name;
+}
 u32 WIN(waveOutOpen, 24) waveOutOpen(u32 *out, u32 id, const void *f, u32 callback, u32 instance, u32 flags) {
     (void)id; (void)f; (void)callback; (void)instance; (void)flags;
     if (out) *out = 0;
