@@ -103,7 +103,25 @@ int WxeControlPixels(Handle id, unsigned w, unsigned h, const Color *data) {
   child_frames++;
   return 1;
 }
-int WxeGetDisplayCaps(int index) {
+// A layered window at 5, 6 that is 2 by 1 pixels large.
+enum { LAYERED = 0x4c };
+static Rect layer_place = {5, 6, 7, 7};
+static Color layer_pixels[2];
+intptr_t GetWindowLongPtrW(Handle id, int index) {
+  return index == -20 && id == LAYERED ? 0x80000 : 0;
+}
+int SetWindowPos(Handle id, Handle after, int x, int y, int w, int h, unsigned flags) {
+  assert(id == LAYERED && !after && flags == 0x15 && !w && !h); // moves only
+  layer_place = (Rect){x, y, x + 2, y + 1};
+  return 1;
+}
+int WxeLayerPixels(Handle id, int x, int y, unsigned w, unsigned h, int sx, int sy,
+                   unsigned first, unsigned lines, const void *bits, const void *info, unsigned usage) {
+  assert(id == LAYERED && !x && !y && w == 2 && h == 1 && !sx && !sy && !first && lines == 1 && info && !usage);
+  memcpy(layer_pixels, bits, sizeof layer_pixels);
+  return 1;
+}
+int WxeGetDisplayCaps(int index, ...) {
   return index == 88 ? 144 : index == 8 ? 1024 : index == 10 ? 768 : 0;
 }
 static int check_monitor(Handle id, Handle dc, const Rect *rect, intptr_t param) {
@@ -115,8 +133,8 @@ static int check_monitor(Handle id, Handle dc, const Rect *rect, intptr_t param)
   return 1;
 }
 int GetClientRect(Handle id, Rect *out) {
-  assert(id == visible || id == child_dc_id || id == sibling);
-  *out = (Rect){0, 0, 6, 4};
+  assert(id == visible || id == child_dc_id || id == sibling || id == LAYERED);
+  *out = id == LAYERED ? (Rect){0, 0, 2, 1} : (Rect){0, 0, 6, 4};
   return 1;
 }
 int SetDIBitsToDevice(Handle id, int x, int y, unsigned w, unsigned h, int sx,
@@ -244,7 +262,31 @@ static void test_shapes(void) {
   assert(DeleteDC(dc) && DeleteObject(bitmap));
 }
 
+// Programs give premultiplied colors, the desktop takes plain ones.
+static void test_layered(void) {
+  Handle dc = CreateCompatibleDC(0);
+  Header info = {.size = 40, .width = 2, .height = -1, .planes = 1, .depth = 32};
+  Color *bits = NULL;
+  Handle bitmap = CreateDIBSection(dc, &info, 0, (void **)&bits, 0, 0);
+  assert(dc && bitmap && bits && SelectObject(dc, bitmap));
+  int place[2] = {30, 40}, extent[2] = {2, 1}, origin[2] = {0, 0};
+  unsigned char blend[4] = {0, 0, 255, 1};
+  bits[0] = 0x80400080; // half opaque
+  bits[1] = 0;
+  assert(UpdateLayeredWindow(LAYERED, 0, place, extent, dc, origin, 0, blend, 2));
+  assert(layer_place.left == 30 && layer_place.top == 40);
+  assert(layer_pixels[0] == 0x808000ff && !layer_pixels[1]);
+  blend[2] = 0; // the constant opacity counts as well
+  assert(UpdateLayeredWindow(LAYERED, 0, NULL, extent, dc, origin, 0, blend, 2) && !(layer_pixels[0] >> 24));
+  bits[0] = 0x00123456, bits[1] = 0x00ff0000; // red, while the key is blue
+  assert(UpdateLayeredWindow(LAYERED, 0, NULL, extent, dc, origin, 0xff0000, NULL, 1));
+  assert(layer_pixels[0] == 0xff123456 && layer_pixels[1] == 0xffff0000);
+  assert(UpdateLayeredWindow(LAYERED, 0, NULL, extent, dc, origin, 0x0000ff, NULL, 1) && !layer_pixels[1]);
+  assert(!UpdateLayeredWindow(visible, 0, NULL, extent, dc, origin, 0, blend, 2) && error == 87);
+  assert(DeleteDC(dc) && DeleteObject(bitmap));
+}
 int main(void) {
+  test_layered();
   test_shapes();
   test_text_collisions();
   Handle outer = GetDC(0), inner = GetDC(0);

@@ -54,7 +54,7 @@ static int draw_frame_control(Handle id, Rect *r, unsigned type, unsigned state)
   int cx = in.left + w / 2 + !!pushed, cy = in.top + h / 2 + !!pushed;
   Handle pen = CreatePen(0, max_i(u / 2, 1), ink), brush = CreateSolidBrush(ink);
   Handle old_pen = SelectObject(id, pen), old_brush = SelectObject(id, brush);
-  Point pos;
+  Point pos = {0};
   GetCurrentPositionEx(id, &pos);
   if (check && (part & 4)) Ellipse(id, cx - u, cy - u, cx + u, cy + u);
   else if (check || (type == 2 && part == 1)) {

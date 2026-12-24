@@ -21,7 +21,7 @@ mod config {
 
 mod fs {
     pub use super::host::{
-        chmod, close, fsync, lseek64, lstat, mkdir, open, rename, O_CREATE, O_EXLOCK, O_WRITE,
+        chmod_unix, close, fsync, lseek64, lstat, mkdir, open, rename, O_CREATE, O_EXLOCK, O_WRITE,
     };
     // Adapt host directory metadata to the native ReadDir shape.
     pub struct Entry {

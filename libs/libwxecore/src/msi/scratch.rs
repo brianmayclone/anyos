@@ -23,7 +23,7 @@ fn private(path: &str, _: bool) -> bool {
 
 #[cfg(test)]
 fn private(path: &str, dir: bool) -> bool {
-    fs::chmod(path, if dir { 0o700 } else { 0o600 }) == 0
+    fs::chmod_unix(path, if dir { 0o700 } else { 0o600 }) == 0
 }
 
 fn nonce() -> Option<u128> {
