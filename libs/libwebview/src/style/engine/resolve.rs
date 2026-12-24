@@ -353,6 +353,7 @@ fn resolve_styles_prepared_impl(
                 style.balances_lines = parent.balances_lines;
             }
             style.text_indent = parent.text_indent;
+            style.text_indent_pct = parent.text_indent_pct;
             style.tab_size = parent.tab_size;
             if dom.tag(id) != Some(Tag::Table) {
                 style.border_collapse = parent.border_collapse;

@@ -3060,6 +3060,18 @@ fn spaces_at_the_edges_of_inline_elements_count_for_the_width() {
     }
 }
 
+#[test]
+fn indents_take_a_share_of_the_block() {
+    let mut page = WebView::new_headless(800, 400);
+    page.set_html("<style>body{margin:0}div{width:300px;text-indent:50%}</style><body><div><i id=a>x</i></div>\
+        <div style='text-indent:calc(10% + 5px)'><i id=b>x</i></div><div><p style='width:100px'><i id=c>x</i></p></div>\
+        <div style='text-indent:100%;white-space:nowrap;overflow:hidden'><i id=d>x</i></div><div style='text-indent:7px'><i id=e>x</i></div>");
+    page.relayout();
+    let dom = page.dom().unwrap();
+    let left = |id: &str| page.node_bounds((0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap()).unwrap().0;
+    assert_eq!(["a", "b", "c", "d", "e"].map(left), [150, 35, 50, 300, 7]);
+}
+
 /// Icon fonts put their sign into an element without any content.
 #[test]
 fn generated_text_alone_makes_a_line() {

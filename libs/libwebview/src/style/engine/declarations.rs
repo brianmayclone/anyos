@@ -1394,8 +1394,10 @@ pub fn apply_declaration(
         }
         Property::AnimationPlayState => {}
         Property::TextIndent => {
-            if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                style.text_indent = px;
+            if let Some((px, pct)) = relative_margin(&decl.value) {
+                (style.text_indent, style.text_indent_pct) = (px / 100, pct);
+            } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
+                (style.text_indent, style.text_indent_pct) = (px, 0);
             }
         }
         Property::VerticalAlign => {

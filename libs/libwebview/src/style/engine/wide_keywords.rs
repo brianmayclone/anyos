@@ -38,6 +38,7 @@ fn reset_all(style: &mut ComputedStyle, keyword: WideKeyword, parent: Option<&Co
             style.clone_from(initial);
             inherit_unset(style, parent, SET_TEXT_DECO);
             style.text_indent = parent.text_indent;
+            style.text_indent_pct = parent.text_indent_pct;
             style.tab_size = parent.tab_size;
             style.border_collapse = parent.border_collapse;
             (style.border_spacing_x, style.border_spacing_y) = (parent.border_spacing_x, parent.border_spacing_y);
@@ -92,7 +93,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::TextDecorationStyle => copy!(text_decoration_style),
         Property::TextDecorationThickness => copy!(text_decoration_thickness),
         Property::TextUnderlineOffset => copy!(text_underline_offset),
-        Property::TextIndent => copy!(text_indent),
+        Property::TextIndent => copy!(text_indent, text_indent_pct),
         Property::VerticalAlign => copy!(vertical_align),
         Property::InlineSize if style.writing_mode.is_vertical() => each!(Height),
         Property::BlockSize if style.writing_mode.is_vertical() => each!(Width),

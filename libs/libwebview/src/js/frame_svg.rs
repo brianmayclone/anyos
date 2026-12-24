@@ -266,6 +266,18 @@ mod tests {
     }
 
     #[test]
+    fn inline_elements_paint_gradients() {
+        let mut page = WebView::new_child_frame(120, 40);
+        page.set_html_no_js("<style>body{margin:0;font-size:20px;line-height:40px}</style><body>\
+            <a style='background:linear-gradient(red,red) 0 100%/100% 3px no-repeat'>xxxx</a></body>");
+        page.render_viewport_at(0);
+        let mut pixels = alloc::vec![0; 120 * 40];
+        page.snapshot_viewport_pixels(&mut pixels, 120, 40, 0);
+        let red = pixels.chunks(120).filter(|row| row[..10].iter().all(|px| px & 0xFFFFFF == 0xFF0000)).count();
+        assert_eq!(red, 3);
+    }
+
+    #[test]
     fn arrows_made_of_borders_point_away_from_their_side() {
         let mut page = WebView::new_child_frame(80, 20);
         page.set_html_no_js("<style>body{margin:0}i{position:absolute;top:0;width:0;height:0;border:10px solid transparent}</style>\

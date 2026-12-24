@@ -128,6 +128,7 @@ pub(super) fn default_style() -> ComputedStyle {
         letter_spacing: 0,
         word_spacing: 0,
         text_indent: 0,
+        text_indent_pct: 0,
         vertical_align: VerticalAlign::Baseline,
         word_break: WordBreak::Normal,
         overflow_wrap: OverflowWrapVal::Normal,

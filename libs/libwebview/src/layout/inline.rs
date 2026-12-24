@@ -609,7 +609,9 @@ pub fn layout_inline_content_with_pseudo(
 ) -> Vec<LayoutBox> {
     // Generated content alone has no child that leads to its block.
     let block = child_ids.first().and_then(|&id| dom.get(id).parent).and_then(|id| styles.get(id)).or(block);
-    let text_indent = block.map_or(0, |block| block.text_indent);
+    let text_indent = block.map_or(0, |block| {
+        block.text_indent.saturating_add((available_width.max(0) as i64 * block.text_indent_pct as i64 / 10000) as i32)
+    });
 
     // 1. Flatten all inline children into fragments.
     let mut text_measure_cache = TextMeasureCache::acquire();
@@ -958,6 +960,7 @@ fn paints_inline_box(style: &ComputedStyle) -> bool {
     style.background_clip != crate::style::BackgroundClipVal::Text
         && (style.background_color != 0
             || style.background_color_is_current
+            || !matches!(style.background_image, crate::style::BackgroundImageVal::None)
             || style.has_images()
             || !style.box_shadows.is_empty()
             || (style.outline_width > 0 && style.outline_style != crate::style::BorderStyleVal::None)

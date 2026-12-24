@@ -968,6 +968,8 @@ pub struct ComputedStyle {
     pub letter_spacing: i32,
     pub word_spacing: i32,
     pub text_indent: i32,
+    /// Additional share of the width of the block, in hundredths of a percent.
+    pub text_indent_pct: i32,
     pub vertical_align: VerticalAlign,
     pub word_break: WordBreak,
     pub overflow_wrap: OverflowWrapVal,

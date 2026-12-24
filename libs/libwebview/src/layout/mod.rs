@@ -2623,7 +2623,7 @@ pub(super) fn layout_children_ex_with_budget(
                 let container = &styles[_parent_node];
                 let from_y = cursor_y.max(float_ctx.clear_y(style.clear));
                 let place_y = parent.children.last_mut()
-                    .filter(|_| style.clear == ClearVal::None && container.text_indent == 0)
+                    .filter(|_| style.clear == ClearVal::None && container.text_indent == 0 && container.text_indent_pct == 0)
                     .and_then(|line| float_ctx.fit_on_line(
                         line, cursor_y, float_val, total_w, total_h, container.text_align,
                     ))

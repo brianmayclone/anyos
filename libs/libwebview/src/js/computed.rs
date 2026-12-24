@@ -54,7 +54,7 @@ struct More {
     grid_flow: (bool, bool),
     /// Hundredths of a pixel.
     spacing: [i32; 2],
-    indent: i32,
+    indent: (i32, i32),
     /// Smallest and largest width and height.
     limits: [Mixed; 4],
     radius: [i32; 4],
@@ -96,7 +96,7 @@ impl More {
         order: 0,
         grid_flow: (false, false),
         spacing: [0; 2],
-        indent: 0,
+        indent: (0, 0),
         limits: [None; 4],
         radius: [0; 4],
         object_fit: ObjectFit::Fill,
@@ -132,7 +132,7 @@ impl More {
             order: style.order,
             grid_flow: (style.grid_auto_flow_column, style.grid_auto_flow_dense),
             spacing: [style.letter_spacing, style.word_spacing],
-            indent: style.text_indent,
+            indent: (style.text_indent.saturating_mul(100), style.text_indent_pct),
             limits: [
                 style.min_width_calc.or(px(style.min_width)),
                 style.min_height_calc.or(px(style.min_height)),
@@ -264,7 +264,7 @@ impl More {
             let normal = value == 0 && *key == "letterSpacing";
             set(key, if normal { String::from("normal") } else { format!("{}px", hundredths(value)) });
         }
-        set("textIndent", format!("{}px", self.indent));
+        set("textIndent", mixed(self.indent));
         for (at, key) in ["minWidth", "minHeight", "maxWidth", "maxHeight"].iter().enumerate() {
             set(key, self.limits[at].map_or(String::from(if at < 2 { "0px" } else { "none" }), mixed));
         }
