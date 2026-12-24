@@ -52,10 +52,13 @@ SetCoalescableTimer(uintptr_t hwnd, uintptr_t id, u32 ms, uintptr_t callback, u3
     if (tolerance == UINT32_MAX) tolerance = 0; // TIMERV_NO_COALESCING
     if (tolerance > 0x7ffffff5u)
         return fail(87);
-    if (!ensure_queue()) return 0;
-    u32 tid = me(), now = GetTickCount();
+    if (!hwnd && !ensure_queue()) return 0;
+    u32 now = GetTickCount();
     enter();
-    if (hwnd && raw_owner(hwnd) != tid) {
+    // Any thread of the process may set the timer of a window. The thread of
+    // the window receives its messages.
+    u32 tid = hwnd ? raw_owner(hwnd) : me();
+    if (!tid) {
         leave();
         return fail(1400);
     }
@@ -83,9 +86,8 @@ uintptr_t WIN(SetTimer, 16) SetTimer(uintptr_t hwnd, uintptr_t id, u32 ms, uintp
     return SetCoalescableTimer(hwnd, id, ms, callback, 0);
 }
 int WIN(KillTimer, 8) KillTimer(uintptr_t hwnd, uintptr_t id) {
-    u32 tid = me();
     enter();
-    UserTimer *t = lookup_user_timer(tid, hwnd, id);
+    UserTimer *t = lookup_user_timer(hwnd ? raw_owner(hwnd) : me(), hwnd, id);
     if (t) *t = user_timers[--timer_count];
     leave();
     // A message already materialized by PM_NOREMOVE remains in the queue.

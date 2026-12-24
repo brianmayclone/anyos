@@ -1548,6 +1548,8 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
     if nr == DESTROY {
         process.ui.captions.retain(|(h, _)| *h != handle);
         *slot = None;
+        // Zero means failure. A system class has no procedure to call.
+        return Some(window.procedure.max(1));
     }
     drop(table);
     if matches!(nr, GET_RECT | GET_WINDOW_RECT) {
