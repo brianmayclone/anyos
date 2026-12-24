@@ -4,20 +4,23 @@
 anyos_std::entry!(main);
 
 use anyos_std::shell;
-use anyos_std::{env, println, process, users};
+use anyos_std::{args, env, eprintln, println, process, users};
 
 fn main() -> u32 {
-    let mut args_buf = [0u8; 256];
-    let raw = process::args(&mut args_buf);
-    let args = anyos_std::args::parse(raw, b"");
-
-    if raw.contains("--help") {
-        anyos_std::println!("sudo - Execute command as root\n\nUsage: sudo COMMAND [ARGS...]");
+    let mut args_buf = [0u8; 4096];
+    // The command goes on as it was typed, with its options and quotes.
+    let raw = process::args(&mut args_buf).trim();
+    if raw == "--help" {
+        println!("sudo - Execute command as root\n\nUsage: sudo COMMAND [ARGS...]");
         return 0;
     }
-
-    if args.pos_count == 0 {
-        println!("usage: sudo <command> [args...]");
+    let words = args::tokenize(raw);
+    let Some(cmd) = words.first().filter(|cmd| !cmd.is_empty()) else {
+        eprintln!("usage: sudo <command> [args...]");
+        return 1;
+    };
+    if cmd.starts_with('-') {
+        eprintln!("sudo: unknown option {}", cmd);
         return 1;
     }
 
@@ -25,20 +28,12 @@ fn main() -> u32 {
         return 1;
     };
     if !process::authenticate("root", &password) {
-        println!("sudo: authentication failed");
+        eprintln!("sudo: authentication failed");
         return 1;
     }
 
     // Elevate this process to root for the duration of the command.
     process::set_identity(0);
-
-    // Rebuild the full command string from the positional arguments.
-    let cmd = args.positional[0];
-    let mut full_args = anyos_std::String::from(cmd);
-    for i in 1..args.pos_count {
-        full_args.push(' ');
-        full_args.push_str(args.positional[i]);
-    }
 
     // Resolve the executable path via $PATH.
     let mut cwd_buf = [0u8; 256];
@@ -51,9 +46,9 @@ fn main() -> u32 {
     let prog_path = shell::resolve_cmd_path(cmd, cwd);
 
     // The command uses the terminal or the pipes of this program.
-    let tid = process::spawn_here(&prog_path, &full_args);
+    let tid = process::spawn_here(&prog_path, raw);
     if tid == 0 || tid >= process::STOPPED {
-        println!("sudo: {}: command not found", cmd);
+        eprintln!("sudo: {}: command not found", cmd);
         return 127;
     }
     loop {
