@@ -3,6 +3,9 @@
 //! Designed to coexist with the FAT16 driver — VFS auto-detects which to use.
 
 mod dir_part;
+mod dir_size;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) mod dir_size_test;
 pub(crate) mod links;
 #[cfg(feature = "kunit")]
 pub(crate) mod links_test;
@@ -532,6 +535,9 @@ pub struct ExFatFs {
     cluster_cache: core::cell::UnsafeCell<ClusterCache>,
     /// Exact `(directory cluster, name)` lookup cache for metadata-heavy paths.
     dir_parents: RefCell<BTreeMap<u32, u32>>,
+    /// Directories whose entry says that they are empty, although they have
+    /// clusters. Images of older versions contain them.
+    unsized_dirs: RefCell<BTreeSet<u32>>,
     dir_lookup_cache: core::cell::UnsafeCell<DirLookupCache>,
     /// True when FAT/bitmap metadata has been modified but not yet flushed to disk.
     /// Set by write_file/alloc_cluster/free_chain, cleared by flush_metadata.
@@ -934,6 +940,7 @@ impl ExFatFs {
             alloc_hint: 0,
             cluster_cache: core::cell::UnsafeCell::new(ClusterCache::new()),
             dir_parents: RefCell::new(BTreeMap::new()),
+            unsized_dirs: RefCell::new(BTreeSet::new()),
             dir_lookup_cache: core::cell::UnsafeCell::new(DirLookupCache::new()),
             metadata_dirty: false,
         };
@@ -1199,6 +1206,9 @@ impl ExFatFs {
     fn dir_cache_insert(&self, dir_cluster: u32, name: &str, found: FoundEntry) -> bool {
         if found.attributes & ATTR_DIRECTORY != 0 && found.first_cluster >= 2 {
             self.dir_parents.borrow_mut().insert(found.first_cluster, dir_cluster);
+            if found.data_length == 0 {
+                self.unsized_dirs.borrow_mut().insert(found.first_cluster);
+            }
         }
         let cache = unsafe { &mut *self.dir_lookup_cache.get() };
         cache.insert(dir_cluster, name, found)
@@ -3442,92 +3452,6 @@ impl ExFatFs {
         self.insert_entry_set(parent_cluster, name, &entry_set, entry)
     }
 
-    // exFAT has no ".." entry. Use the parent learned during traversal,
-    // rechecking the stream by cluster rather than trusting a cached offset.
-    fn directory_stream(&self, dir: u32) -> Result<(u32, u32, Vec<u8>, usize), FsError> {
-        let parent = *self.dir_parents.borrow().get(&dir).ok_or(FsError::NotFound)?;
-        let mut buf = vec![0u8; self.cluster_size() as usize];
-        for cluster in self.dir_cluster_chain(parent)? {
-            self.read_cluster(cluster, &mut buf)?;
-            for off in (0..buf.len().saturating_sub(63)).step_by(32) {
-                let set = &buf[off..];
-                if set[0] != ENTRY_FILE || set[4] & ATTR_DIRECTORY as u8 == 0
-                    || set[32] != ENTRY_STREAM || set[52..56] != dir.to_le_bytes()
-                {
-                    continue;
-                }
-                let count = 1 + set[1] as usize;
-                if count < 3 || count * 32 > set.len()
-                    || set[2..4] != Self::entry_set_checksum(set, count).to_le_bytes()
-                {
-                    return Err(FsError::IoError);
-                }
-                // A multi-cluster contiguous stream cannot be extended by
-                // following FAT links. Never truncate its existing extent.
-                if set[33] & FLAG_CONTIGUOUS != 0
-                    && u64::from_le_bytes(set[56..64].try_into().unwrap()) > buf.len() as u64
-                {
-                    return Err(FsError::IoError);
-                }
-                return Ok((parent, cluster, buf, off));
-            }
-        }
-        Err(FsError::NotFound)
-    }
-
-    fn extend_directory(&mut self, dir: u32, tail: u32, entry: &[u8]) -> Result<u32, FsError> {
-        let cs = self.cluster_size() as usize;
-        let chain = self.dir_cluster_chain(dir)?;
-        if entry.len() > cs || chain.last() != Some(&tail) {
-            return Err(FsError::IoError);
-        }
-        let stream = if dir == self.root_cluster { None } else { Some(self.directory_stream(dir)?) };
-        let mut buf = vec![0u8; cs];
-        self.read_cluster(tail, &mut buf)?;
-        // An end marker terminates the entire directory, even across FAT links.
-        // Leave unused slots reusable as inactive entries.
-        let mut padded = false;
-        for slot in buf.chunks_exact_mut(32) {
-            if slot[0] == 0 {
-                slot[0] = 1;
-                padded = true;
-            }
-        }
-        if padded {
-            self.write_cluster(tail, &buf)?;
-        }
-        buf.fill(0);
-        buf[..entry.len()].copy_from_slice(entry);
-        let new = self.alloc_cluster()?;
-        let result = (|| {
-            self.write_cluster(new, &buf)?;
-            if stream.as_ref().is_some_and(|(parent, ..)| *parent == self.link_store) {
-                self.link_barrier()?;
-            }
-            self.write_fat_entry(tail, new)?;
-            if let Some((parent, cluster, mut data, off)) = stream {
-                let set = &mut data[off..];
-                let size = ((chain.len() as u64 + 1) * cs as u64).to_le_bytes();
-                set[33] = (set[33] & !FLAG_CONTIGUOUS) | 1;
-                set[40..48].copy_from_slice(&size);
-                set[56..64].copy_from_slice(&size);
-                let checksum = Self::entry_set_checksum(set, 1 + set[1] as usize);
-                set[2..4].copy_from_slice(&checksum.to_le_bytes());
-                self.write_cluster(cluster, &data)?;
-                self.dir_cache_clear_dir(parent);
-            }
-            Ok(())
-        })();
-        if let Err(err) = result {
-            self.write_fat_entry(tail, EXFAT_EOC)?;
-            self.free_chain(new, false, cs as u64)?;
-            return Err(err);
-        }
-        self.metadata_dirty = true;
-        self.set_dir_insert_hint(dir, new);
-        Ok(new)
-    }
-
     fn insert_entry_set(
         &mut self,
         parent_cluster: u32,
@@ -3537,6 +3461,7 @@ impl ExFatFs {
     ) -> Result<(), FsError> {
         let num = entry_set.len() / 32;
         let cs = self.cluster_size() as usize;
+        self.repair_dir_size(parent_cluster);
         self.ensure_dir_indexed(parent_cluster)?;
         let indexed = self.dir_cache_is_indexed(parent_cluster);
         if indexed {
@@ -3732,6 +3657,7 @@ impl ExFatFs {
                 self.set_dir_insert_hint(parent_cluster, cur);
                 if found.attributes & ATTR_DIRECTORY != 0 {
                     self.dir_parents.get_mut().remove(&found.first_cluster);
+                    self.unsized_dirs.get_mut().remove(&found.first_cluster);
                     self.dir_cache_clear_dir(found.first_cluster);
                 }
                 if let Some(id) = found.link() {

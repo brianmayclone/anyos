@@ -241,6 +241,7 @@ impl ExFatFs {
             None => {
                 if old.attributes & ATTR_DIRECTORY != 0 {
                     self.dir_parents.get_mut().remove(&old.first_cluster);
+                    self.unsized_dirs.get_mut().remove(&old.first_cluster);
                     self.dir_cache_clear_dir(old.first_cluster);
                 }
                 self.free_chain(old.first_cluster, old.contiguous, old.data_length)
