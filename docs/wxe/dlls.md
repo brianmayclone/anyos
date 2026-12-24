@@ -649,6 +649,12 @@ Test: `tests/compat/windows_restricted_token.c`.
 
 ## Named pipes
 
+`\\.\pipe\` is a directory: `GetFileAttributesW`, `FindFirstFileW` and, for
+PE32+, `NtQueryDirectoryFile` show the pipes of the user. A query leaves a
+waiting instance to its client. `LoadLibraryW` maps a program without its
+imports, TLS and entry point. `ReportEventW` writes to the Application log
+(`C:\Windows\System32\config\AppEvent.Evt`), which `ReadEventLogW` reads.
+
 PE32 and PE32+ programs share one implementation, and both can talk to each other.
 `PIPE_NOWAIT` is supported: `ConnectNamedPipe` then reports `ERROR_PIPE_LISTENING`
 until a client comes, which is how WiX setup programs wait for their elevated half.

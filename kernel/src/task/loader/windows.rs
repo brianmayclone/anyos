@@ -1228,6 +1228,34 @@ fn plugin_dependency(pd: PhysAddr, data: &[u8], info: &PeImageInfo) -> Result<Op
     Err("wxe: unterminated plugin imports")
 }
 
+/// LoadLibrary on a program: the image is there for its resources, metadata
+/// and exports. As on Windows its imports, TLS and entry point are not used.
+#[cfg(target_arch = "x86_64")]
+fn load_program_image(
+    pd: PhysAddr,
+    path: &str,
+    mut data: image::DllImage,
+    mut info: PeImageInfo,
+) -> Result<(crate::syscall::windows::WxeProcessModuleInit, u64), &'static str> {
+    if managed::needs_shim(&data, &info) {
+        return managed::place(pd, path, &data, info);
+    }
+    let pages = image::map64(&mut data, path, pd, &mut info)?;
+    let base = info.image_base;
+    if let Err(error) = protect_pe_image(pd, &data, &info) {
+        crate::syscall::handlers::discard_process_pages(base, base + pages as u64 * PAGE_SIZE);
+        crate::memory::vma::free_region64(pd, base, pages as u64 * PAGE_SIZE);
+        return Err(error);
+    }
+    crate::task::scheduler::adjust_current_user_pages(pages as i32);
+    let module = crate::syscall::windows::WxeProcessModuleInit {
+        name: native_to_windows_image_path(path),
+        base,
+        size: info.size_of_image,
+    };
+    Ok((module, 0))
+}
+
 /// Map one additional DLL in the caller's address space. All callbacks
 /// run after SYSCALL returns to the generated LoadLibrary wrapper.
 #[cfg(target_arch = "x86_64")]
@@ -1247,8 +1275,11 @@ pub(crate) fn load_plugin(
     if info.i386 {
         return managed::load(pd, path, &data, info);
     }
-    if !info.is_dll || info.image_base % PAGE_SIZE != 0 {
+    if info.image_base % PAGE_SIZE != 0 {
         return Err("wxe: invalid plugin image");
+    }
+    if !info.is_dll {
+        return load_program_image(pd, path, data, info);
     }
     if let Some(dependency) = plugin_dependency(pd, &data, &info)? {
         *missing = Some(dependency);

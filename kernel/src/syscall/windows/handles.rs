@@ -60,6 +60,8 @@ const FAILED: u64 = u32::MAX as u64;
 #[derive(Clone)]
 pub(super) enum Object {
     Pipe(Arc<super::named_pipe::End>),
+    /// `\\.\pipe\` opened as a directory, with the entries still to be read
+    PipeDirectory(Arc<super::pipe_files::Listing>),
     #[cfg(target_arch = "x86_64")]
     Section(Arc<super::sections::Section>, u32),
     #[cfg(target_arch = "x86_64")]
@@ -102,7 +104,7 @@ impl Object {
             Self::Mutex { .. } => 4,
             Self::Semaphore { .. } => 5,
             Self::Event { .. } => 6,
-            Self::Pipe(_) => 7,
+            Self::Pipe(_) | Self::PipeDirectory(_) => 7,
             _ => return None,
         })
     }

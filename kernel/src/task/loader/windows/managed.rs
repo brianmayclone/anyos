@@ -91,10 +91,20 @@ pub(super) fn load(
     pd: PhysAddr,
     path: &str,
     data: &[u8],
+    info: PeImageInfo,
+) -> Result<(crate::syscall::windows::WxeProcessModuleInit, u64), &'static str> {
+    validate(data, &info)?;
+    place(pd, path, data, info)
+}
+
+/// Map metadata at any free address. Nothing in the image can be executed.
+pub(super) fn place(
+    pd: PhysAddr,
+    path: &str,
+    data: &[u8],
     mut info: PeImageInfo,
 ) -> Result<(crate::syscall::windows::WxeProcessModuleInit, u64), &'static str> {
     use crate::memory::vma;
-    validate(data, &info)?;
     if virtual_mem::page_nx_flag() == 0 {
         return Err("wxe: managed metadata requires NX");
     }

@@ -1,18 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SDDL revision 1 -> SECURITY_DESCRIPTOR_RELATIVE. This is a binary
 // conversion only. Access checks remain with the API consuming the result.
-#include "dispatcher.h"
-#ifdef _M_IX86
-extern void *malloc(size_t);
-extern void free(void *);
-#else
-typedef uint8_t u8;
-DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
-DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
-DISPATCH_IMPORT int HeapFree(uintptr_t, u32, void *);
-static void *malloc(size_t n) { return HeapAlloc(GetProcessHeap(), 0, n); }
-static void free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
-#endif
+#include "sddl.h"
 
 enum {
     INVALID_PARAMETER = 87, UNKNOWN_REVISION = 1305, NONE_MAPPED = 1332,
@@ -24,18 +13,9 @@ static int fail(u32 code) {
     return 0;
 }
 
-typedef struct {
-    u8 revision, count, authority[6];
-    u32 rid[15];
-} Sid;
-typedef struct {
-    const char name[3];
-    u8 authority, count;
-    u32 a, b;
-} Alias;
 // WXE TOKEN_USER uses S-1-22-1-uid. LA is the local administrator
 // account (uid 0), independent of the identity of the caller.
-static const Alias aliases[] = {
+const Alias wxe_sddl_aliases[] = {
     {"LA", 22, 2, 1, 0}, {"WD", 1, 1, 0, 0}, {"CO", 3, 1, 0, 0},
     {"CG", 3, 1, 1, 0}, {"OW", 3, 1, 4, 0}, {"NU", 5, 1, 2, 0},
     {"IU", 5, 1, 4, 0}, {"SU", 5, 1, 6, 0}, {"AN", 5, 1, 7, 0},
@@ -43,7 +23,7 @@ static const Alias aliases[] = {
     {"LS", 5, 1, 19, 0}, {"NS", 5, 1, 20, 0}, {"BA", 5, 2, 32, 544},
     {"BU", 5, 2, 32, 545}, {"BG", 5, 2, 32, 546}, {"PU", 5, 2, 32, 547},
     {"AC", 15, 2, 2, 1}, {"LW", 16, 1, 4096, 0}, {"ME", 16, 1, 8192, 0},
-    {"HI", 16, 1, 12288, 0}, {"SI", 16, 1, 16384, 0},
+    {"HI", 16, 1, 12288, 0}, {"SI", 16, 1, 16384, 0}, {"", 0, 0, 0, 0},
 };
 static int take(const u16 **input, const char *token) {
     const u16 *p = *input;
@@ -93,8 +73,7 @@ static u32 parse_sid(const u16 **p, Sid *sid) {
     for (unsigned j = 0; j < 6; ++j)
         sid->authority[j] = 0;
     if (!take(p, "S-")) {
-        for (unsigned j = 0; j < sizeof aliases / sizeof *aliases; ++j) {
-            const Alias *a = aliases + j;
+        for (const Alias *a = wxe_sddl_aliases; *a->name; ++a) {
             if (take(p, a->name)) {
                 sid->authority[5] = a->authority;
                 sid->count = a->count;
@@ -121,14 +100,10 @@ static u32 parse_sid(const u16 **p, Sid *sid) {
     return 0;
 }
 
-typedef struct {
-    const char name[3];
-    u32 value;
-} Mask;
-static const Mask flags[] = {
+const Mask wxe_sddl_flags[] = {
     {"OI", 1}, {"CI", 2}, {"NP", 4}, {"IO", 8}, {"ID", 16}, {"SA", 64}, {"FA", 128}, {"", 0}
 };
-static const Mask rights[] = {
+const Mask wxe_sddl_rights[] = {
     {"GA", 0x10000000}, {"GX", 0x20000000}, {"GW", 0x40000000}, {"GR", 0x80000000},
     {"SD", 0x10000}, {"RC", 0x20000}, {"WD", 0x40000}, {"WO", 0x80000},
     {"CC", 1}, {"DC", 2}, {"LC", 4}, {"SW", 8}, {"RP", 16}, {"WP", 32},
@@ -136,10 +111,10 @@ static const Mask rights[] = {
     {"FW", 0x120116}, {"FX", 0x1200a0}, {"KA", 0xf003f}, {"KR", 0x20019},
     {"KW", 0x20006}, {"KX", 0x20019}, {"", 0}
 };
-static const Mask mandatory[] = {{"NW", 1}, {"NR", 2}, {"NX", 4}, {"", 0}};
+const Mask wxe_sddl_mandatory[] = {{"NW", 1}, {"NR", 2}, {"NX", 4}, {"", 0}};
 static int mask(const u16 **p, const Mask *table, u32 *out) {
     *out = 0;
-    if (table != flags && **p >= '0' && **p <= '9')
+    if (table != wxe_sddl_flags && **p >= '0' && **p <= '9')
         return number(p, out, NULL) && take(p, ";");
     while (!take(p, ";")) {
         const Mask *m = table;
@@ -152,23 +127,6 @@ static int mask(const u16 **p, const Mask *table, u32 *out) {
     return 1;
 }
 
-typedef struct {
-    u8 revision, reserved;
-    u16 control;
-    u32 owner, group, sacl, dacl;
-} Descriptor;
-typedef struct {
-    u8 revision, reserved;
-    u16 size, count, pad;
-} Acl;
-typedef struct {
-    u8 type, flags;
-    u16 size;
-    u32 mask;
-    Sid sid;
-} Ace;
-_Static_assert(sizeof(Descriptor) == 20 && sizeof(Acl) == 8 && offsetof(Ace, sid) == 8 &&
-               offsetof(Sid, rid) == 8, "self-relative security descriptor ABI");
 
 typedef struct {
     u8 *data;
@@ -195,8 +153,8 @@ static u32 parse_ace(const u16 **p, int system, Buffer *b) {
     else
         return NOT_SUPPORTED;
     u32 bits;
-    if (!mask(p, flags, &bits) || (ace.type != 2 && (bits & 0xc0)) ||
-        !mask(p, ace.type == 17 ? mandatory : rights, &ace.mask))
+    if (!mask(p, wxe_sddl_flags, &bits) || (ace.type != 2 && (bits & 0xc0)) ||
+        !mask(p, ace.type == 17 ? wxe_sddl_mandatory : wxe_sddl_rights, &ace.mask))
         return INVALID_ACL;
     ace.flags = bits;
     if (!take(p, ";;")) // No object GUIDs or callback conditions.
@@ -297,12 +255,12 @@ int WIN(ConvertStringSecurityDescriptorToSecurityDescriptorW, 16)
     u32 error = parse_descriptor(text, &measure);
     if (error)
         return fail(error);
-    Buffer result = {malloc(measure.used), measure.used, 0};
+    Buffer result = {sddl_alloc(measure.used), measure.used, 0};
     if (!result.data)
         return fail(NO_MEMORY);
     error = parse_descriptor(text, &result);
     if (error || result.used != result.cap) {
-        free(result.data);
+        sddl_free(result.data);
         return fail(error ? error : INVALID_DESCRIPTOR);
     }
     *out = result.data;
@@ -322,7 +280,7 @@ int WIN(ConvertStringSidToSidW, 8) ConvertStringSidToSidW(const u16 *text, void 
     if (error || *text)
         return fail(error ? error : INVALID_SID);
     u32 bytes = 8 + 4 * value.count;
-    void *result = malloc(bytes);
+    void *result = sddl_alloc(bytes);
     if (!result)
         return fail(NO_MEMORY);
     __builtin_memcpy(result, &value, bytes);
@@ -347,7 +305,7 @@ int WIN(ConvertSidToStringSidW, 8) ConvertSidToStringSidW(const Sid *sid, u16 **
     if (!sid || sid->revision != 1 || sid->count > 15)
         return fail(INVALID_SID);
     // S-1-, 48-bit authority, up to 15 hyphenated DWORDs, terminator.
-    u16 *result = malloc((4 + 14 + 15 * 11 + 1) * sizeof(u16));
+    u16 *result = sddl_alloc((4 + 14 + 15 * 11 + 1) * sizeof(u16));
     if (!result)
         return fail(NO_MEMORY);
     u16 *cursor = result;

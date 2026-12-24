@@ -35,10 +35,10 @@ void mainCRTStartup(void) {
     const char *ascii[] = {"first", ""};
     const W *wide[] = {L"first", L""};
     const U data = 123;
-    FAILS(ReportEventA(w, 4, 0, 1, NULL, 2, sizeof data, ascii, &data), 1717, 20);
-    FAILS(ReportEventW(a, 4, 0, 1, NULL, 2, sizeof data, wide, &data), 1717, 21);
-    FAILS(ReportEventA(a, 4, 0, 1, NULL, 0, 0, NULL, NULL), 1717, 22);
-    FAILS(ReportEventW(w, 4, 0, 1, NULL, 0, 0, NULL, NULL), 1717, 23);
+    if (!ReportEventA(w, 4, 0, 1, NULL, 2, sizeof data, ascii, &data)) ExitProcess(20);
+    if (!ReportEventW(a, 4, 0, 1, NULL, 2, sizeof data, wide, &data)) ExitProcess(21);
+    if (!ReportEventA(a, 4, 0, 1, NULL, 0, 0, NULL, NULL)) ExitProcess(22);
+    if (!ReportEventW(w, 4, 0, 1, NULL, 0, 0, NULL, NULL)) ExitProcess(23);
     FAILS(ReportEventA(w, 4, 0, 1, NULL, 1, 0, NULL, NULL), 87, 24);
     FAILS(ReportEventW(a, 4, 0, 1, NULL, 0, 1, NULL, NULL), 87, 25);
     FAILS(ReportEventA(a, 4, 0, 1, NULL, 0, 1, NULL, NULL), 87, 26);
@@ -50,8 +50,8 @@ void mainCRTStartup(void) {
     FAILS(DeregisterEventSource(a), 6, 32);
     FAILS(ReportEventW(a, 4, 0, 1, NULL, 0, 0, NULL, NULL), 6, 33);
     FAILS(ReportEventA(a, 4, 0, 1, NULL, 0, 0, NULL, NULL), 6, 34);
-    FAILS(ReportEventA(next, 4, 0, 1, NULL, 0, 0, NULL, NULL), 1717, 35);
-    FAILS(ReportEventW(w, 4, 0, 1, NULL, 0, 0, NULL, NULL), 1717, 36);
+    if (!ReportEventA(next, 4, 0, 1, NULL, 0, 0, NULL, NULL)) ExitProcess(35);
+    if (!ReportEventW(w, 4, 0, 1, NULL, 0, 0, NULL, NULL)) ExitProcess(36);
     if (!DeregisterEventSource(w) || !DeregisterEventSource(next)) ExitProcess(37);
     FAILS(ReportEventA(0, 4, 0, 1, NULL, 0, 0, NULL, NULL), 6, 38);
     FAILS(DeregisterEventSource(0), 6, 39);

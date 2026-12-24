@@ -257,6 +257,9 @@ pub(super) fn named_principal(ptr: u64, out: u64, mode: u64) -> Result<(), u32> 
 }
 
 pub(super) fn file_attributes(ptr: u64, wide: bool) -> Result<u64, u32> {
+    if let Some(found) = read_wxe_string(ptr, wide).and_then(|p| pipe_files::attributes(&p)) {
+        return found.map(|d| u32::from_le_bytes([d[0], d[1], d[2], d[3]]) as u64);
+    }
     let stat = query_stat(&query_path(ptr, wide)?)?;
     Ok(attribute_flags(&stat) as u64)
 }
@@ -265,8 +268,10 @@ pub(super) fn attributes_ex(ptr: u64, level: u32, out: u64) -> Result<u64, u32> 
     if level != 0 || out == 0 {
         return Err(87);
     }
-    let stat = query_stat(&query_path(ptr, true)?)?;
-    let data = attributes(&stat);
+    let data = match read_wxe_string(ptr, true).and_then(|p| pipe_files::attributes(&p)) {
+        Some(found) => found?,
+        None => attributes(&query_stat(&query_path(ptr, true)?)?),
+    };
     if !helpers::copy_to_user_bytes(out, &data, data.len()) {
         return Err(87);
     }
@@ -713,8 +718,13 @@ fn write_find_entry(entry: &crate::fs::file::DirEntry, out: u64) -> Option<()> {
 
 pub(super) fn find_first(ptr: u64, out: u64) -> Result<u64, u32> {
     let pd = current_process_pd().ok_or(6u32)?;
-    let native = query_path(ptr, true)?;
-    let search = if native.contains(['*', '?']) {
+    let pipes = read_wxe_string(ptr, true).and_then(|p| pipe_files::search(&p));
+    let native = if pipes.is_some() { String::new() } else { query_path(ptr, true)? };
+    let search = if let Some(found) = pipes {
+        let mut search = found?;
+        write_find_entry(&search.next().ok_or(2u32)?, out).ok_or(87u32)?;
+        search
+    } else if native.contains(['*', '?']) {
         let mut search = search_entries(&native)?;
         write_find_entry(&search.next().ok_or(2u32)?, out).ok_or(87u32)?;
         search
@@ -758,6 +768,13 @@ pub(super) const LIST_DIRECTORY: u32 = 0x031a;
 /// Mode 0 describes the next entry of an open directory without taking it,
 /// 1 starts again with `pattern` before that, and 2 takes the entry.
 pub(super) fn list_directory(handle: u64, mode: u64, pattern: u64, out: u64) -> Result<u64, u32> {
+    if let Some(pipes) = pipe_files::listing(handle) {
+        let name = if pattern == 0 { None } else { Some(read_wxe_string(pattern, true).ok_or(87u32)?) };
+        if let Some(entry) = pipe_files::next(&pipes, mode, name.as_deref())? {
+            write_find_entry(&entry, out).ok_or(87u32)?;
+        }
+        return Ok(1);
+    }
     let pd = current_process_pd().ok_or(6u32)?;
     let fd = map_fd_handle(handle).ok_or(6u32)?;
     let slot = regular_file(fd).ok_or(6u32)?;
@@ -1011,7 +1028,7 @@ pub(super) fn in_expression(pattern: &str, name: &str) -> bool {
     states[pattern.len()]
 }
 
-fn matches_name(pattern: &str, name: &str) -> bool {
+pub(super) fn matches_name(pattern: &str, name: &str) -> bool {
     if pattern == "*.*" || pattern == "*" {
         return true;
     }

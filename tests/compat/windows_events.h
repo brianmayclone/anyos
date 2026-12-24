@@ -21,7 +21,7 @@ static void __stdcall enable(const void *src, u32 active, unsigned char level, u
 static int event_test(void) {
     uintptr_t source = RegisterEventSourceW(0, L"WXE probe");
     if (!source || RegisterEventSourceW(L"remote", L"WXE probe") ||
-        ReportEventW(source, 4, 0, 1, 0, 0, 0, 0, 0) ||
+        !ReportEventW(source, 4, 0, 1, 0, 0, 0, 0, 0) ||
         !DeregisterEventSource(source) || DeregisterEventSource(source))
         return 0;
     static const u32 guid[] = {1, 2, 3, 4};

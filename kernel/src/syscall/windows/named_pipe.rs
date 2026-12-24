@@ -85,6 +85,17 @@ pub(super) fn local(path: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case(r"\\.\pipe\"))
 }
 
+/// One name per instance the current user can see, as the servers gave it
+pub(super) fn names() -> Vec<String> {
+    let uid = current_thread_uid();
+    let list = SERVERS.lock();
+    list.iter()
+        .filter_map(Weak::upgrade)
+        .filter(|server| server.uid == uid)
+        .map(|server| String::from(&server.title[1..]))
+        .collect()
+}
+
 fn name(s: &str) -> Result<String, u32> {
     if !local(s) || s.len() <= 9 || s.encode_utf16().count() > 256 {
         return Err(123);
@@ -243,6 +254,15 @@ pub(super) fn client(path: &str, access: u32, mode: u64, overlapped: bool) -> Re
         found.ok_or(error)?
     };
     publish(endpoint, false)
+}
+
+/// Name the first refused opens in the log. A client that polls for its server
+/// must not fill it.
+pub(super) fn refused(path: &str, error: u32) {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    if COUNT.load(Ordering::Relaxed) < 64 && COUNT.fetch_add(1, Ordering::Relaxed) < 64 {
+        crate::serial_println!("wxe: pipe not opened (error {}): {}", error, path);
+    }
 }
 
 fn ready(path: u64, ms: u32) -> Result<u64, u32> {

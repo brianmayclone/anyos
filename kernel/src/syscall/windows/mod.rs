@@ -53,6 +53,7 @@ mod object_path;
 mod activation;
 mod rpc;
 mod named_pipe;
+mod pipe_files;
 mod security;
 mod secrets;
 #[cfg(target_arch = "x86_64")]
@@ -2336,7 +2337,11 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     }
     let overlapped = stack_arg(regs, 6).unwrap_or(0) & 0x4000_0000 != 0;
     if named_pipe::local(&name) {
-        return named_pipe::client(&name, desired_access as u32, creation, overlapped).unwrap_or_else(|error| {
+        let opened = pipe_files::open(&name, creation).unwrap_or_else(|| {
+            named_pipe::client(&name, desired_access as u32, creation, overlapped)
+        });
+        return opened.unwrap_or_else(|error| {
+            named_pipe::refused(&name, error);
             write_user_u32(last_error_address(), error);
             INVALID_HANDLE_VALUE
         });
