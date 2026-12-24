@@ -1531,6 +1531,8 @@ Simple translation system based on JSON files stored in `/System/translations/{l
 | `tf` | `fn tf(key: &str, args: &[&dyn Display]) -> String` | Translate a whole sentence and fill its `{}` places in order. |
 | `t_items` | `fn t_items(items: &str) -> String` | Translate the entries of a menu or list that are separated by `\|`. |
 | `shown_name` | `fn shown_name(dir: &str, name: &str, is_dir: bool) -> &str` | Name to show for an entry of the folder `dir`: programs and folders of the system in the language of the user, without `.app`. Names on the drive stay English. `names::sort_key` gives the matching order. |
+| `size` | `fn size(bytes: u64) -> String` | Size of a file for people to read, "1.2 MB" or "1,2 MB". |
+| `decimal` | `fn decimal(tenths: u64) -> String` | A number with one place after the point or comma, given in tenths. |
 | `lang` | `fn lang() -> &'static str` | Returns current language code (e.g. "en", "de"). Returns "en" if `init()` not called. |
 
 ### Example

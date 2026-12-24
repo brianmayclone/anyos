@@ -79,6 +79,7 @@ pub mod icons;
 mod layout;
 mod marshal;
 mod motion;
+mod sort_key;
 mod glide;
 mod popup;
 mod popup_layout;

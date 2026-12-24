@@ -350,45 +350,7 @@ fn push_padded(s: &mut String, val: u32, width: usize) {
 
 /// Format a size in bytes for display (KB, MB).
 pub fn format_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        let mut s = String::new();
-        push_u64(&mut s, bytes);
-        s.push_str(" B");
-        s
-    } else if bytes < 1024 * 1024 {
-        let kb = bytes / 1024;
-        let mut s = String::new();
-        push_u64(&mut s, kb);
-        s.push_str(" KB");
-        s
-    } else {
-        let mb = bytes / (1024 * 1024);
-        let frac = (bytes % (1024 * 1024)) * 10 / (1024 * 1024);
-        let mut s = String::new();
-        push_u64(&mut s, mb);
-        s.push('.');
-        push_u64(&mut s, frac);
-        s.push_str(" MB");
-        s
-    }
-}
-
-fn push_u64(s: &mut String, val: u64) {
-    if val == 0 {
-        s.push('0');
-        return;
-    }
-    let mut buf = [0u8; 20];
-    let mut n = val;
-    let mut len = 0;
-    while n > 0 {
-        buf[len] = b'0' + (n % 10) as u8;
-        n /= 10;
-        len += 1;
-    }
-    for i in (0..len).rev() {
-        s.push(buf[i] as char);
-    }
+    anyos_std::i18n::size(bytes)
 }
 
 /// Extract the domain from an email address.

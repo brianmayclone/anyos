@@ -321,5 +321,5 @@ fn bytes(n: u64) -> String {
         suffix = next;
     }
     let tenths = (n as u128 * 10 + unit as u128 / 2) / unit as u128;
-    format!("{}.{} {}", tenths / 10, tenths % 10, suffix)
+    format!("{} {}", anyos_std::i18n::decimal(tenths as u64), suffix)
 }

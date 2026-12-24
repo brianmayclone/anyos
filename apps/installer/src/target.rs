@@ -133,6 +133,9 @@ impl DiskEntry {
             let tenths = size * 10 / (2 * 1024 * 1024);
             match tenths % 10 {
                 0 => format!("{} GiB", tenths / 10),
+                #[cfg(target_os = "none")]
+                _ => format!("{} GiB", anyos_std::i18n::decimal(tenths)),
+                #[cfg(not(target_os = "none"))]
                 rest => format!("{}.{} GiB", tenths / 10, rest),
             }
         } else {

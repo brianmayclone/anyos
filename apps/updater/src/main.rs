@@ -210,17 +210,7 @@ fn arch() -> &'static str {
 }
 
 fn format_size(bytes: u64) -> String {
-    if bytes >= 1_048_576 {
-        format!(
-            "{}.{} MB",
-            bytes / 1_048_576,
-            (bytes % 1_048_576) * 10 / 1_048_576
-        )
-    } else if bytes >= 1024 {
-        format!("{} KB", bytes / 1024)
-    } else {
-        format!("{} B", bytes)
-    }
+    anyos_std::i18n::size(bytes)
 }
 
 fn ensure_parent_dirs(path: &str) {

@@ -28,7 +28,7 @@ fn capacity(n: u64) -> String {
             return if frac == 0 {
                 format!("{} {}", n / scale, unit)
             } else {
-                format!("{}.{} {}", n / scale, frac, unit)
+                format!("{} {}", anyos_std::i18n::decimal(n / scale * 10 + frac), unit)
             };
         }
     }

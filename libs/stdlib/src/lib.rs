@@ -80,6 +80,7 @@ pub mod json;
 pub mod keys;
 pub mod lines;
 pub mod names;
+pub mod quantity;
 pub mod partition;
 pub mod path;
 pub mod timezone;

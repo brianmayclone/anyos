@@ -74,25 +74,14 @@ fn darken(color: u32, factor: u32) -> u32 {
 // ── Size formatting ─────────────────────────────────────────────────────────
 
 fn format_size(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = 1024 * 1024;
-    const GB: u64 = 1024 * 1024 * 1024;
-    if bytes >= GB {
-        format!("{}.{} GB", bytes / GB, (bytes % GB) * 10 / GB)
-    } else if bytes >= MB {
-        format!("{}.{} MB", bytes / MB, (bytes % MB) * 10 / MB)
-    } else if bytes >= KB {
-        format!("{}.{} KB", bytes / KB, (bytes % KB) * 10 / KB)
-    } else {
-        format!("{} B", bytes)
-    }
+    anyos_std::i18n::size(bytes)
 }
 
 fn format_percent(part: u64, total: u64) -> String {
     if total == 0 {
         return String::from("0%");
     }
-    format!("{}.{}%", part * 100 / total, (part * 1000 / total) % 10)
+    format!("{}%", anyos_std::i18n::decimal(part * 1000 / total))
 }
 
 fn format_items(files: u32, dirs: u32) -> String {

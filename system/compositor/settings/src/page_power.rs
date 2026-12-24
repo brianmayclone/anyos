@@ -303,13 +303,13 @@ fn driver_label(driver: u32) -> &'static str {
         2 => "Intel P-state",
         3 => "AMD P-state",
         4 => "KVM host CPU",
-        _ => "Unavailable",
+        _ => i18n::t("Unavailable"),
     }
 }
 
 fn mhz_label(value: u32) -> String {
     if value == 0 {
-        String::from("Unknown")
+        String::from(i18n::t("Unknown"))
     } else {
         format!("{} MHz", value)
     }
@@ -321,9 +321,9 @@ fn feature_label(features: u32) -> String {
     push_feature(&mut out, features & 2 != 0, "Turbo");
     push_feature(&mut out, features & 4 != 0, "APERF");
     push_feature(&mut out, features & 8 != 0, "Hypervisor");
-    push_feature(&mut out, features & 16 != 0, "Active control");
+    push_feature(&mut out, features & 16 != 0, i18n::t("Active control"));
     if out.is_empty() {
-        String::from("None")
+        String::from(i18n::t("None"))
     } else {
         out
     }

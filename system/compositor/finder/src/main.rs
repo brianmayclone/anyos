@@ -457,16 +457,7 @@ fn get_extension(name: &str) -> Option<&str> {
 }
 
 fn fmt_size(size: u32) -> String {
-    if size >= 1024 * 1024 {
-        let mb = size / (1024 * 1024);
-        let frac = ((size % (1024 * 1024)) * 10 / (1024 * 1024)).min(9);
-        anyos_std::format!("{}.{} MB", mb, frac)
-    } else if size >= 1024 {
-        let kb = size / 1024;
-        anyos_std::format!("{} KB", kb)
-    } else {
-        anyos_std::format!("{} B", size)
-    }
+    anyos_std::i18n::size(size as u64)
 }
 
 // ============================================================================
@@ -1834,20 +1825,7 @@ fn count_dir_contents(path: &str) -> (u32, u64) {
 
 /// Format a u64 byte count as a human-readable size string.
 fn fmt_size64(size: u64) -> String {
-    if size >= 1024 * 1024 * 1024 {
-        let gb = size / (1024 * 1024 * 1024);
-        let frac = ((size % (1024 * 1024 * 1024)) * 10 / (1024 * 1024 * 1024)).min(9);
-        anyos_std::format!("{}.{} GB", gb, frac)
-    } else if size >= 1024 * 1024 {
-        let mb = size / (1024 * 1024);
-        let frac = ((size % (1024 * 1024)) * 10 / (1024 * 1024)).min(9);
-        anyos_std::format!("{}.{} MB", mb, frac)
-    } else if size >= 1024 {
-        let kb = size / 1024;
-        anyos_std::format!("{} KB", kb)
-    } else {
-        anyos_std::format!("{} B", size)
-    }
+    anyos_std::i18n::size(size)
 }
 
 /// Convert a Unix timestamp to "YYYY-MM-DD HH:MM" string.

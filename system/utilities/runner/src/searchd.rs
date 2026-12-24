@@ -150,32 +150,5 @@ fn fmt_u32(mut val: u32, buf: &mut [u8]) -> usize {
 
 /// Format file size as human-readable string.
 pub fn fmt_size(size: u32) -> String {
-    if size >= 1_048_576 {
-        let mb = size / 1_048_576;
-        let frac = (size % 1_048_576) * 10 / 1_048_576;
-        let mut s = String::new();
-        push_u32(&mut s, mb);
-        s.push('.');
-        push_u32(&mut s, frac);
-        s.push_str(" MB");
-        s
-    } else if size >= 1024 {
-        let mut s = String::new();
-        push_u32(&mut s, size / 1024);
-        s.push_str(" KB");
-        s
-    } else {
-        let mut s = String::new();
-        push_u32(&mut s, size);
-        s.push_str(" B");
-        s
-    }
-}
-
-fn push_u32(s: &mut String, val: u32) {
-    let mut buf = [0u8; 10];
-    let len = fmt_u32(val, &mut buf);
-    if let Ok(t) = core::str::from_utf8(&buf[..len]) {
-        s.push_str(t);
-    }
+    anyos_std::i18n::size(size as u64)
 }

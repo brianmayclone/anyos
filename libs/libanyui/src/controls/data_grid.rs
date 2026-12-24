@@ -1,5 +1,6 @@
 //! DataGrid — full-featured data grid with sorting, resizing, reordering.
 
+use crate::sort_key::sort_key;
 use super::text_columns::{next_char, previous_char};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
 use alloc::vec::Vec;
@@ -948,7 +949,7 @@ impl DataGrid {
             let a_text = data.get(a_idx).map(|v| v.as_slice()).unwrap_or(&[]);
             let b_text = data.get(b_idx).map(|v| v.as_slice()).unwrap_or(&[]);
             let ord = if numeric {
-                parse_sort_key(a_text).cmp(&parse_sort_key(b_text))
+                sort_key(a_text).cmp(&sort_key(b_text))
             } else {
                 a_text.cmp(b_text)
             };
@@ -2283,56 +2284,4 @@ fn parse_u32(s: &[u8]) -> Option<u32> {
         val = val * 10 + (b - b'0') as u32;
     }
     Some(val)
-}
-
-/// Parse a numeric sort key from a byte slice (zero-allocation).
-///
-/// Returns `(is_number, integer_part, fractional_part)`. Non-numeric text
-/// gets `is_number=false` and sorts after all numbers. Handles optional
-/// leading whitespace, negative sign, and decimal point. Trailing suffixes
-/// (e.g. "KB", "%") are ignored.
-fn parse_sort_key(s: &[u8]) -> (bool, i64, i64) {
-    let mut i = 0;
-    // Skip leading whitespace
-    while i < s.len() && s[i] == b' ' {
-        i += 1;
-    }
-    if i >= s.len() {
-        return (false, 0, 0);
-    }
-
-    let negative = s[i] == b'-';
-    if negative {
-        i += 1;
-    }
-
-    if i >= s.len() || s[i] < b'0' || s[i] > b'9' {
-        return (false, 0, 0);
-    }
-
-    // Integer part
-    let mut int_part: i64 = 0;
-    while i < s.len() && s[i] >= b'0' && s[i] <= b'9' {
-        int_part = int_part * 10 + (s[i] - b'0') as i64;
-        i += 1;
-    }
-
-    // Fractional part (fixed-point, 6 decimal places)
-    let mut frac_part: i64 = 0;
-    if i < s.len() && s[i] == b'.' {
-        i += 1;
-        let mut scale = 100_000i64;
-        while i < s.len() && s[i] >= b'0' && s[i] <= b'9' && scale > 0 {
-            frac_part += (s[i] - b'0') as i64 * scale;
-            scale /= 10;
-            i += 1;
-        }
-    }
-
-    if negative {
-        int_part = -int_part;
-        frac_part = -frac_part;
-    }
-
-    (true, int_part, frac_part)
 }

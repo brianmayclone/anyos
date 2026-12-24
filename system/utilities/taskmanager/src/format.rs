@@ -16,7 +16,7 @@ pub fn bytes(n: u64) -> String {
     if whole >= 100 || idx == 0 {
         format!("{} {}", whole, labels[idx])
     } else {
-        format!("{}.{} {}", whole, (n % unit) * 10 / unit, labels[idx])
+        format!("{} {}", anyos_std::i18n::decimal(whole * 10 + (n % unit) * 10 / unit), labels[idx])
     }
 }
 pub fn speed(n: u64) -> String {
@@ -71,7 +71,7 @@ pub fn power_driver_name(driver: u32) -> &'static str {
         2 => "Intel Legacy",
         3 => "AMD P-State",
         4 => "KVM Host",
-        _ => "None",
+        _ => tr("None"),
     }
 }
 

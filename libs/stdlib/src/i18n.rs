@@ -138,6 +138,16 @@ pub fn lang() -> &'static str {
     "en"
 }
 
+/// The size of a file for people to read, "1.2 MB" or "1,2 MB".
+pub fn size(bytes: u64) -> String {
+    crate::quantity::size(bytes, lang())
+}
+
+/// A number with one place after the mark, given in tenths.
+pub fn decimal(tenths: u64) -> String {
+    crate::quantity::decimal(tenths, lang())
+}
+
 // ── Internal helpers ─────────────────────────────────────────────────────
 
 /// Detect language from environment variable or config file.

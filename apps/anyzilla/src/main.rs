@@ -720,19 +720,7 @@ fn format_size(bytes: u64) -> String {
     if bytes == 0 {
         return "-".to_string();
     }
-    if bytes >= 1024 * 1024 * 1024 {
-        let gb = bytes / (1024 * 1024 * 1024);
-        let rem = (bytes % (1024 * 1024 * 1024)) / (1024 * 1024 / 10);
-        format!("{}.{} GB", gb, rem % 10)
-    } else if bytes >= 1024 * 1024 {
-        let mb = bytes / (1024 * 1024);
-        let rem = (bytes % (1024 * 1024)) / (1024 / 10);
-        format!("{}.{} MB", mb, rem % 10)
-    } else if bytes >= 1024 {
-        format!("{} KB", bytes / 1024)
-    } else {
-        format!("{} B", bytes)
-    }
+    anyos_std::i18n::size(bytes)
 }
 
 // ─── File Type Icons (14×14 ARGB) ─────────────────────────────────────────────

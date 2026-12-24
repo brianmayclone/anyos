@@ -315,15 +315,7 @@ fn read_mirrors() -> Vec<String> {
 
 /// Format a byte size for display (e.g. "1.2 MB", "340 KB").
 pub fn format_size(bytes: u64) -> String {
-    if bytes >= 1_048_576 {
-        let mb = bytes / 1_048_576;
-        let frac = (bytes % 1_048_576) * 10 / 1_048_576;
-        alloc::format!("{}.{} MB", mb, frac)
-    } else if bytes >= 1024 {
-        alloc::format!("{} KB", bytes / 1024)
-    } else {
-        alloc::format!("{} B", bytes)
-    }
+    anyos_std::i18n::size(bytes)
 }
 
 /// Search thousands of package summaries without allocating two Strings per row.
