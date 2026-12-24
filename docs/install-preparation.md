@@ -84,6 +84,16 @@ Without a window, for tests:
 
 `ANYOS_PREP_CACHE` moves the cache, `ANYOS_PREP_LANG` sets the language.
 
+## What was tested
+
+| Part | State |
+|------|-------|
+| Window, download, drivers and ISO file on Linux | Tested |
+| Start of such an ISO from a virtual USB stick, installation to NVMe | Tested in a VM with all 34 packages: every file arrived |
+| Windows and macOS | Not yet run there |
+| Writing a USB stick | Not yet tested, neither virtual nor real |
+| Added drivers with real devices | Mostly not tested, see *Details* in the program |
+
 ## Limits
 
 - The program is not signed, and not notarized by Apple. Windows and macOS warn

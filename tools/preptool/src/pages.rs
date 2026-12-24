@@ -796,6 +796,8 @@ impl Pages {
         c.text(t("Yes, erase everything on this stick.", "Ja, alles auf diesem Stick löschen."), b.x + 54.0, b.y + 26.0, Regular, 14.5, Left, col.text);
         let text = t("Your system will then ask for administrator rights.", "Dein System fragt danach nach Administratorrechten.");
         c.text(text, W / 2.0, b.y + 80.0, Regular, 13.0, Center, col.soft);
+        let new = t("Early version: writing was not yet tested with real sticks.", "Frühe Version: Das Schreiben ist mit echten Sticks noch nicht getestet.");
+        c.text(new, W / 2.0, b.y + 102.0, Regular, 13.0, Center, col.soft);
     }
     fn work(&mut self, c: &mut Canvas) {
         // Follow slowly, so that the ring never jumps.
