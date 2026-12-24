@@ -27,6 +27,17 @@ impl Control for ProgressBar {
         let (x, y, w, h) = (ctx.x, ctx.y, ctx.w, ctx.h);
         let tc = crate::theme::colors();
         let r = h / 2;
+        let val = b.state.min(100);
+
+        // A thin bar has no room for a border around the filled part.
+        if h <= crate::theme::scale(6) {
+            crate::draw::fill_rounded_rect(surface, x, y, w, h, r, tc.control_bg);
+            let fill_w = (w as u64 * val as u64 / 100) as u32;
+            if fill_w > 0 {
+                crate::draw::fill_rounded_rect(surface, x, y, fill_w.max(h).min(w), h, r, tc.accent);
+            }
+            return;
+        }
 
         crate::controls::chrome::draw_surface(
             surface,
@@ -38,7 +49,6 @@ impl Control for ProgressBar {
             crate::controls::chrome::field_palette(0, ctx.hovered, false, ctx.disabled),
         );
 
-        let val = b.state.min(100);
         let fill_w = (w.saturating_sub(4) as u64 * val as u64 / 100) as u32;
         if fill_w > 0 && h > 4 {
             crate::controls::chrome::draw_surface(
