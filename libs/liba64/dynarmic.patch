@@ -2008,3 +2008,24 @@ index dd060e0..689d1b4 100644
  A64OPC(ExclusiveWriteMemory128,                             U32,            U64,            U64,            U128,           AccType         )
  
  // Coprocessor
+diff --git a/src/dynarmic/ir/opt/constant_propagation_pass.cpp b/src/dynarmic/ir/opt/constant_propagation_pass.cpp
+index 83ed849..27c0953 100644
+--- a/src/dynarmic/ir/opt/constant_propagation_pass.cpp
++++ b/src/dynarmic/ir/opt/constant_propagation_pass.cpp
+@@ -125,12 +125,15 @@ void FoldAdd(IR::Inst& inst, bool is_32_bit) {
+ // 4. x & y -> y (where x has all bits set to 1)
+ // 5. x & y -> x (where y has all bits set to 1)
+ //
++// The last two only without a use of the flags.
++//
+ void FoldAND(IR::Inst& inst, bool is_32_bit) {
+     if (FoldCommutative(inst, is_32_bit, [](u64 a, u64 b) { return a & b; })) {
+         const auto rhs = inst.GetArg(1);
+         if (rhs.IsZero()) {
+             ReplaceUsesWith(inst, is_32_bit, 0);
+-        } else if (rhs.HasAllBitsSet()) {
++        } else if (rhs.HasAllBitsSet() && !inst.HasAssociatedPseudoOperation()) {
++            // The flags of the operand are not those of this operation.
+             inst.ReplaceUsesWith(inst.GetArg(0));
+         }
+     }

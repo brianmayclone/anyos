@@ -92,6 +92,15 @@ static void self() {
     std::thread other([&] { usleep(50000); a64_stop(cpu); });
     CHECK(a64_run(cpu) == A64_STOPPED && a64_get(cpu, A64_PC) == (uint64_t)(code + 192));
     other.join();
+    // An operation with -1 changes no bits, but its flags are not those of the addition before it.
+    // mov x1,#-1; adds x2,x3,x4; ands x0,x2,x1; mrs x5,nzcv; adds x2,x3,x4; ands x0,x1,x2; mrs x6,nzcv;
+    // adds w2,w3,w4; ands w0,w2,w1; mrs x7,nzcv; brk #1
+    const uint32_t d[] = {0x92800001, 0xab040062, 0xea010040, 0xd53b4205, 0xab040062, 0xea020020, 0xd53b4206,
+                          0x2b040062, 0x6a010040, 0xd53b4207, 0xd4200020};
+    memcpy(code + 256, d, sizeof d);
+    a64_set(cpu, 3, 0xc0000000c0000000); a64_set(cpu, 4, 0xc0000000c0000000); a64_set(cpu, A64_PC, (uint64_t)(code + 256));
+    CHECK(a64_run(cpu) == A64_BREAKPOINT && a64_get(cpu, 0) == 0x80000000);
+    CHECK(a64_get(cpu, 5) == 0x80000000 && a64_get(cpu, 6) == 0x80000000 && a64_get(cpu, 7) == 0x80000000);
     uint64_t v[2] = {1, 2}, w[2];
     a64_set_vector(cpu, 31, v); a64_get_vector(cpu, 31, w);
     CHECK(w[0] == 1 && w[1] == 2);
