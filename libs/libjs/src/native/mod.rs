@@ -14,7 +14,7 @@ mod memory;
 use crate::bytecode::Chunk;
 use crate::table::{Entry, Offsets, Table};
 use crate::text::JsStr;
-use crate::value::{CapturedCell, JsObject, JsValue, Property};
+use crate::value::{elements, CapturedCell, Elements, JsArray, JsObject, JsValue, Property};
 use crate::vm::fast::{computed_member, member, scans_text};
 use crate::vm::lookup::Protos;
 use crate::vm::{fusion, is_symbol_value, LocalSlot, RealmAllocations, TypeNames, Vm};
@@ -231,6 +231,9 @@ pub(super) struct Layout {
     /// From an object's allocation to its fields.
     object: i32,
     table: Offsets,
+    /// From an array's allocation to its fields.
+    array: i32,
+    elements: elements::Offsets,
 }
 
 pub(super) const EMPTY: i32 = 0;
@@ -240,6 +243,7 @@ pub(super) const BOOL: i32 = 3;
 pub(super) const NUMBER: i32 = 4;
 pub(super) const STRING: i32 = 5;
 pub(super) const OBJECT: i32 = 6;
+pub(super) const ARRAY: i32 = 7;
 pub(super) const FUNCTION: i32 = 8;
 pub(super) const BIGINT: i32 = 9;
 
@@ -293,8 +297,16 @@ impl Layout {
         let cell_tag = i8::try_from(cell_tag as i64).ok().filter(|&tag| tag < 0 || i32::from(tag) > BIGINT)?;
         let table = Table::offsets(|| Property::data(JsValue::Undefined))?;
         let object = i32::try_from(behind.checked_sub(words(&object)[1] as usize)?).ok()?;
+        let shared = Rc::new(RefCell::new(JsArray::new()));
+        let behind = shared.as_ptr() as usize;
+        let array = JsValue::Array(shared);
+        if words(&array)[0] != ARRAY as u64 || !counts(&array, owners) {
+            return None;
+        }
+        let array = i32::try_from(behind.checked_sub(words(&array)[1] as usize)?).ok()?;
+        let elements = Elements::offsets()?;
         (cell_value < 256 && size_of::<Option<JsValue>>() == 16)
-            .then_some(Self { cell_tag, cell_value, owners, object, table })
+            .then_some(Self { cell_tag, cell_value, owners, object, table, array, elements })
     }
 }
 
@@ -341,6 +353,17 @@ unsafe extern "sysv64" fn get_index(context: *const Context, receiver: *const Js
     match computed_member((*context).protos, &*receiver, &*key) {
         Some(value) => {
             out.write(value);
+            1
+        }
+        None => 0,
+    }
+}
+
+/// Replace the receiver by the element.
+unsafe extern "sysv64" fn get_index_of(context: *const Context, receiver: *mut JsValue, key: *const JsValue) -> u32 {
+    match computed_member((*context).protos, &*receiver, &*key) {
+        Some(value) => {
+            *receiver = value;
             1
         }
         None => 0,

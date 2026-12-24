@@ -57,6 +57,7 @@ pub const ADD: u8 = 0x03;
 pub const OR: u8 = 0x0b;
 pub const AND: u8 = 0x23;
 pub const XOR: u8 = 0x33;
+pub const SUB: u8 = 0x2b;
 pub const CMP: u8 = 0x3b;
 
 /// Scalar double opcodes behind `F2 0F`.
@@ -231,6 +232,10 @@ impl Asm {
     /// Shift by `cl`. `kind`: 4 left, 5 logical right, 7 arithmetic right.
     pub fn shift32(&mut self, kind: u8, reg: Reg) {
         self.registers(0, false, &[0xd3], kind, reg);
+    }
+    pub fn shift_left(&mut self, reg: Reg, bits: u8) {
+        self.registers(0, true, &[0xc1], 4, reg);
+        self.code.push(bits);
     }
     /// `eax / reg`, remainder in `edx`.
     pub fn idiv32(&mut self, reg: Reg) {

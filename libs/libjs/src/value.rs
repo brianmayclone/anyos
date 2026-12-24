@@ -1064,7 +1064,7 @@ impl JsObject {
     }
 }
 
-mod elements;
+pub(crate) mod elements;
 mod extras;
 pub use elements::Elements;
 pub use extras::{Extras, FunctionExtras, ObjectExtras};

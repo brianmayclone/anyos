@@ -21,6 +21,20 @@ enum Storage {
 #[derive(Clone, Debug)]
 pub struct Elements(Storage);
 
+/// Where compiled code finds the parts of packed elements, in bytes.
+#[derive(Clone, Copy)]
+pub(crate) struct Offsets {
+    /// Number of the first entry in the ring.
+    pub head: i32,
+    pub count: i32,
+    /// Size of the ring. Negative for sparse elements.
+    pub capacity: i32,
+    pub entries: i32,
+    /// Inside an entry.
+    pub index: i32,
+    pub value: i32,
+}
+
 impl Default for Elements {
     fn default() -> Self {
         Self::with_capacity(0)
@@ -28,6 +42,43 @@ impl Default for Elements {
 }
 
 impl Elements {
+    /// The parts of a deque have no promised order, so a filled one tells.
+    pub(crate) fn offsets() -> Option<Offsets> {
+        type Entry = (usize, JsValue);
+        if size_of::<Self>() != 32 || size_of::<Entry>() != 24 {
+            return None;
+        }
+        let mut run = Run::with_capacity(11);
+        for index in 0..7 {
+            run.push_back((index, JsValue::Undefined));
+        }
+        run.drain(..2);
+        let capacity = run.capacity();
+        let start = (run.as_slices().0.as_ptr() as usize).checked_sub(2 * size_of::<Entry>())?;
+        let packed = Self(Storage::Packed(run));
+        // SAFETY: A deque consists of an address and three numbers, which
+        // leave no room for anything else.
+        let parts = unsafe { core::ptr::read(&packed as *const Self as *const [usize; 4]) };
+        let find = |wanted: usize| {
+            let mut found = parts.iter().enumerate().filter(|(_, &part)| part == wanted);
+            let (at, _) = found.next()?;
+            found.next().is_none().then_some(at as i32 * 8)
+        };
+        let offsets = Offsets {
+            head: find(2)?,
+            count: find(5)?,
+            capacity: find(capacity)?,
+            entries: find(start)?,
+            index: core::mem::offset_of!(Entry, 0) as i32,
+            value: core::mem::offset_of!(Entry, 1) as i32,
+        };
+        let sparse = Self(Storage::Sparse(BTreeMap::new()));
+        // SAFETY: The word that tells both kinds apart is initialized, and
+        // no other word can be in the place of the capacity.
+        let mark = unsafe { (&sparse as *const Self).cast::<u8>().add(offsets.capacity as usize).cast::<isize>().read() };
+        (mark < 0).then_some(offsets)
+    }
+
     pub(super) fn with_capacity(capacity: usize) -> Self {
         Self(Storage::Packed(Run::with_capacity(capacity)))
     }

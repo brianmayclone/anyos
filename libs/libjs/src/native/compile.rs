@@ -12,7 +12,7 @@
 use super::asm::*;
 use super::*;
 use crate::bytecode::{Constant, Op};
-use crate::value::{ACCESSORS, PRIMITIVE, PROPERTIES, VALUE};
+use crate::value::{JsArray, ACCESSORS, PRIMITIVE, PROPERTIES, VALUE};
 
 const CONTEXT_SP: i32 = 0;
 const CONTEXT_LOCALS: i32 = 8;
@@ -75,6 +75,8 @@ enum Cold {
     Release { back: Label },
     /// A property the code did not find at the place it was last.
     Named { receiver: Operand, site: u64, exit: Label, back: Label },
+    /// Anything but an existing element of an ordinary array.
+    Element { receiver: Operand, key: Operand, exit: Label, back: Label },
 }
 
 struct Compiler<'a> {
@@ -378,6 +380,36 @@ impl Compiler<'_> {
                         get_named as *const ()
                     };
                     self.checked_call(function, exit);
+                    self.asm.jump(back);
+                }
+                Cold::Element { receiver, key, exit, back } => {
+                    let shown = matches!(receiver, Operand::Memory(_));
+                    // Above the place of the result.
+                    let spare = if shown { 0 } else { 16 };
+                    let number = matches!(key, Operand::Number(_) | Operand::Constant { .. });
+                    if number {
+                        self.store_operand(key, R12, spare);
+                    }
+                    let (base, disp) = if number { (R12, spare) } else { self.place(key, RCX) };
+                    self.asm.lea(RDX, base, disp);
+                    let (base, disp) = self.place(receiver, RCX);
+                    self.asm.lea(RSI, base, disp);
+                    self.asm.mov(RDI, RBX);
+                    let function = if matches!(key, Operand::Memory(_)) {
+                        get_index_top as *const ()
+                    } else if shown {
+                        get_index_of as *const ()
+                    } else {
+                        self.asm.mov(RCX, R12);
+                        get_index as *const ()
+                    };
+                    self.asm.call(function as usize);
+                    if let Operand::Number(reg) = key {
+                        // The way out needs it once more.
+                        self.asm.load_f64(reg, R12, spare + 8);
+                    }
+                    self.asm.test32(RAX, RAX);
+                    self.asm.jump_if(Cond::Equal, exit);
                     self.asm.jump(back);
                 }
                 Cold::Truth { base, disp, take, back } => {
@@ -1108,6 +1140,27 @@ impl Compiler<'_> {
         let fields = self.layout.object;
         let properties = fields + PROPERTIES as i32;
         let (base, disp) = self.place(receiver, RCX);
+        let to = if variable { 0 } else { -16 };
+        let is_length =
+            matches!(self.chunk.constants.get(key as usize), Some(Constant::String(name)) if name == "length");
+        if is_length {
+            let other = self.asm.label();
+            self.asm.cmp32_mem_imm(base, disp, ARRAY as i8);
+            self.asm.jump_if(Cond::NotEqual, other);
+            self.asm.load(RDX, base, disp + 8);
+            self.ordinary_array(slow);
+            if !variable {
+                self.asm.cmp_mem_imm(RDX, self.layout.owners, 1);
+                self.asm.jump_if(Cond::Equal, slow);
+                self.asm.dec_mem(RDX, self.layout.owners);
+            }
+            self.asm.load(RAX, RDX, self.layout.array + core::mem::offset_of!(JsArray, length) as i32);
+            self.asm.i64_to_f64(SPARE, RAX);
+            self.asm.store_imm(R12, to, NUMBER);
+            self.asm.store_f64(R12, to + 8, SPARE);
+            self.asm.jump(back);
+            self.asm.bind(other);
+        }
         self.asm.cmp32_mem_imm(base, disp, OBJECT as i8);
         self.asm.jump_if(Cond::NotEqual, slow);
         self.asm.load(RDX, base, disp + 8);
@@ -1116,7 +1169,7 @@ impl Compiler<'_> {
             self.asm.cmp_mem_imm(RDX, self.layout.owners, 1);
             self.asm.jump_if(Cond::Equal, slow);
         }
-        if matches!(self.chunk.constants.get(key as usize), Some(Constant::String(name)) if name == "length") {
+        if is_length {
             self.asm.cmp_mem_imm(RDX, fields + PRIMITIVE as i32, 0);
             self.asm.jump_if(Cond::NotEqual, slow);
         }
@@ -1140,7 +1193,6 @@ impl Compiler<'_> {
         }
         self.asm.load(RDX, RCX, table.value + VALUE as i32 + 8);
         self.retain();
-        let to = if variable { 0 } else { -16 };
         self.asm.store(R12, to, RAX);
         self.asm.store(R12, to + 8, RDX);
         self.asm.bind(back);
@@ -1151,27 +1203,113 @@ impl Compiler<'_> {
         Some(Flow::Next(1))
     }
 
+    /// Go on if the array at rdx has only elements and a length. Other
+    /// properties may be accessors for an index.
+    fn ordinary_array(&mut self, slow: Label) {
+        let array = self.layout.array;
+        let properties = array + core::mem::offset_of!(JsArray, properties) as i32;
+        self.asm.cmp_mem_imm(RDX, properties + self.layout.table.count, 0);
+        self.asm.jump_if(Cond::NotEqual, slow);
+        self.asm.cmp_mem_imm(RDX, array + core::mem::offset_of!(JsArray, prototype) as i32, 0);
+        self.asm.jump_if(Cond::NotEqual, slow);
+    }
+
     fn get_computed(&mut self) -> Flow {
         let variable = |operand: &Operand| {
             matches!(operand, Operand::Local(_) | Operand::SharedLocal(_) | Operand::Captured(_) | Operand::This)
         };
-        let direct = self.operands.len() >= 2 && self.operands[self.operands.len() - 2..].iter().all(variable);
-        self.spill_below(if direct { 2 } else { 0 });
+        let fixed = |operand: &Operand| match *operand {
+            Operand::Constant { tag: NUMBER, payload } => {
+                let value = f64::from_bits(payload);
+                (value >= 0.0 && value as i32 as f64 == value).then_some(value as i32)
+            }
+            _ => None,
+        };
+        let hidden = match &self.operands[..] {
+            [.., key] if !variable(key) && fixed(key).is_none() && !matches!(key, Operand::Number(_)) => 0,
+            [.., receiver, _] if variable(receiver) => 2,
+            [_, ..] => 1,
+            [] => 0,
+        };
+        self.spill_below(hidden);
         let (receiver, key) = (self.peek(1), self.peek(0));
         let exit = self.exit();
+        let (slow, back) = (self.asm.label(), self.asm.label());
+        self.cold.push((slow, Cold::Element { receiver, key, exit, back }));
         let (base, disp) = self.place(receiver, RCX);
-        self.asm.lea(RSI, base, disp);
-        self.asm.mov(RDI, RBX);
-        if direct {
-            let (base, disp) = self.place(key, RCX);
-            self.asm.lea(RDX, base, disp);
-            self.asm.mov(RCX, R12);
-            self.checked_call(get_index as *const (), exit);
-            self.operands.clear();
-            self.push_memory();
+        self.asm.cmp32_mem_imm(base, disp, ARRAY as i8);
+        self.asm.jump_if(Cond::NotEqual, slow);
+        self.asm.load(RDX, base, disp + 8);
+        self.ordinary_array(slow);
+        if hidden != 2 {
+            // Its last owner has to release the array.
+            self.asm.cmp_mem_imm(RDX, self.layout.owners, 1);
+            self.asm.jump_if(Cond::Equal, slow);
+        }
+        if let Some(index) = fixed(&key) {
+            self.asm.imm(RAX, index as u64);
         } else {
-            self.checked_call(get_index_top as *const (), exit);
-            self.drop_top(1);
+            let number = match key {
+                Operand::Number(reg) => reg,
+                _ => {
+                    let (base, disp) = self.place(key, RCX);
+                    if !self.is_number(key) {
+                        self.asm.cmp32_mem_imm(base, disp, NUMBER as i8);
+                        self.asm.jump_if(Cond::NotEqual, slow);
+                    }
+                    self.asm.load_f64(NUMBER_REGS, base, disp + 8);
+                    NUMBER_REGS
+                }
+            };
+            self.asm.f64_to_i64(RAX, number);
+            self.asm.i64_to_f64(SPARE, RAX);
+            self.asm.compare_f64(SPARE, number);
+            self.asm.jump_if(Cond::NotEqual, slow);
+            self.asm.jump_if(Cond::Parity, slow);
+        }
+        // The entry at this place belongs to the index if the first one
+        // belongs to index zero, which the entry itself tells.
+        let elements = self.layout.elements;
+        let fields = self.layout.array + core::mem::offset_of!(JsArray, elements) as i32;
+        self.asm.load(RCX, RDX, fields + elements.capacity);
+        self.asm.test(RCX, RCX);
+        self.asm.jump_if(Cond::Sign, slow);
+        self.asm.alu_mem(CMP, RAX, RDX, fields + elements.count);
+        self.asm.jump_if(Cond::AboveEqual, slow);
+        self.asm.load(RSI, RDX, fields + elements.head);
+        self.asm.alu(ADD, RSI, RAX);
+        let straight = self.asm.label();
+        self.asm.alu(CMP, RSI, RCX);
+        self.asm.jump_if(Cond::Below, straight);
+        self.asm.alu(SUB, RSI, RCX);
+        self.asm.bind(straight);
+        // Entries have 24 bytes.
+        self.asm.mov(RCX, RSI);
+        self.asm.alu(ADD, RCX, RSI);
+        self.asm.alu(ADD, RCX, RSI);
+        self.asm.shift_left(RCX, 3);
+        self.asm.alu_mem(ADD, RCX, RDX, fields + elements.entries);
+        self.asm.alu_mem(CMP, RAX, RCX, elements.index);
+        self.asm.jump_if(Cond::NotEqual, slow);
+        self.asm.load(RAX, RCX, elements.value);
+        self.asm.cmp32_imm(RAX, BIGINT);
+        self.asm.jump_if(Cond::Equal, slow);
+        if hidden != 2 {
+            self.asm.dec_mem(RDX, self.layout.owners);
+        }
+        self.asm.load(RDX, RCX, elements.value + 8);
+        self.retain();
+        let to = 16 * (hidden as i32 - 2);
+        self.asm.store(R12, to, RAX);
+        self.asm.store(R12, to + 8, RDX);
+        self.asm.bind(back);
+        match hidden {
+            2 => {
+                self.operands.clear();
+                self.push_memory();
+            }
+            1 => self.operands.clear(),
+            _ => self.drop_top(1),
         }
         Flow::Next(1)
     }
