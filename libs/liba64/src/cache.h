@@ -12,6 +12,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include <dynarmic/interface/A64/config.h>
@@ -116,18 +117,29 @@ struct a64_cache {
 
     Table loaded;  // constant once threads run
     std::mutex lock;
-    Table fresh;
-    std::vector<Entry> unsaved;
-    std::vector<std::unique_ptr<unsigned char[]>> chunks;
-    unsigned char* next = nullptr;
-    size_t left = 0;
+    // What this process has translated. Other threads mostly need a block soon
+    // after the first one or not at all, so only the last ones stay: the
+    // younger generation, and the one before until the younger is full. A
+    // generation lives longer while some of it is not in the file yet.
+    struct Generation {
+        static constexpr size_t full = 8 << 20;
+        Table table;
+        std::vector<Entry> unsaved;
+        std::vector<std::unique_ptr<unsigned char[]>> chunks;
+        unsigned char* next = nullptr;
+        size_t left = 0, size = 0;
+    };
+    std::shared_ptr<Generation> young = std::make_shared<Generation>(), old;
+    std::vector<std::shared_ptr<Generation>> waiting;  // full and not in the file
+    bool saves = true;
     std::vector<std::pair<void*, size_t>> maps;
     std::uint64_t file_end = 0, owner = 0;
     std::atomic<std::uint64_t> reused{0}, added{0};
 
     ~a64_cache() { for (const auto& [p, n] : maps) munmap(p, n); }
 
-    bool get(std::uint64_t location, Entry& e) {
+    // What is not from the file is copied to `copy`: it may go at any time.
+    bool get(std::uint64_t location, Entry& e, std::vector<unsigned char>& copy) {
         if (!loaded.slots.empty()) {
             const Entry* found = loaded.place(location);
             if (found->data) {
@@ -137,11 +149,16 @@ struct a64_cache {
             }
         }
         std::lock_guard guard(lock);
-        if (fresh.slots.empty()) return false;
-        const Entry* found = fresh.place(location);
-        if (!found->data) return false;
-        e = *found;
-        return true;
+        for (Generation* g : {young.get(), old.get()}) {
+            if (!g || g->table.slots.empty()) continue;
+            const Entry* found = g->table.place(location);
+            if (!found->data) continue;
+            e = *found;
+            copy.assign(e.bytes(), e.bytes() + e.size());
+            e.data = reinterpret_cast<std::uint64_t>(copy.data());
+            return true;
+        }
+        return false;
     }
 
     static bool same_code(const Entry& e, std::uint64_t pc) {
@@ -153,22 +170,28 @@ struct a64_cache {
         const size_t size = e.size();
         if (size > max_block) return;
         std::lock_guard guard(lock);
-        if (left < size) {
-            left = std::max<size_t>(size, 1 << 20);
-            chunks.emplace_back(new unsigned char[left]);
-            next = chunks.back().get();
+        if (young->size > Generation::full) {
+            if (!young->unsaved.empty()) waiting.push_back(young);
+            old = std::exchange(young, std::make_shared<Generation>());
         }
-        unsigned char* const to = next;
-        next += size;
-        left -= size;
+        Generation& g = *young;
+        if (g.left < size) {
+            g.left = std::max<size_t>(size, 1 << 18);
+            g.chunks.emplace_back(new unsigned char[g.left]);
+            g.next = g.chunks.back().get();
+        }
+        unsigned char* const to = g.next;
+        g.next += size;
+        g.left -= size;
+        g.size += size;
         std::memset(to, 0, size);
         std::memcpy(to, guest, b.guest_size);
         std::memcpy(to + e.fixes_at(), b.fixes, b.fix_count * sizeof(StoredFix));
         std::memcpy(to + e.code_at(), b.code, b.code_size);
         e.data = reinterpret_cast<std::uint64_t>(to);
         e.check = check(to, e.code_at() + e.code_size, e.location);
-        fresh.put(e);
-        unsaved.push_back(e);
+        g.table.put(e);
+        if (saves) g.unsaved.push_back(e);
         added.fetch_add(1, std::memory_order_relaxed);
     }
 
@@ -207,6 +230,14 @@ struct a64_cache {
         return true;
     }
 
+    // This process will not write the file.
+    void only_read() {
+        std::lock_guard guard(lock);
+        saves = false;
+        waiting.clear();
+        std::vector<Entry>().swap(young->unsaved);
+    }
+
     static bool put(int fd, const void* data, size_t size, std::uint64_t at) {
         const auto* p = static_cast<const unsigned char*>(data);
         while (size) {
@@ -220,9 +251,15 @@ struct a64_cache {
     // Appends what is new. By one thread of one process at a time.
     std::int64_t save(int fd) {
         std::vector<Entry> list;
+        std::vector<std::shared_ptr<Generation>> from_these;
         {
             std::lock_guard guard(lock);
-            list.swap(unsaved);
+            from_these.swap(waiting);
+            from_these.push_back(young);
+            for (const auto& g : from_these) {
+                list.insert(list.end(), g->unsaved.begin(), g->unsaved.end());
+                std::vector<Entry>().swap(g->unsaved);
+            }
         }
         if (!file_end) {
             const Head head{head_magic, translator_identity(), owner, 0};

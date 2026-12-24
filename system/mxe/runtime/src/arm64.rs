@@ -60,6 +60,7 @@ extern "C" {
     fn a64_cache_create() -> *mut c_void;
     fn a64_cache_open(cache: *mut c_void, fd: c_int, owner: u64) -> c_int;
     fn a64_cache_save(cache: *mut c_void, fd: c_int) -> i64;
+    fn a64_cache_only_read(cache: *mut c_void);
     fn a64_cache_counts(cache: *mut c_void, reused: *mut u64, added: *mut u64);
     fn a64_create(config: *const Config) -> *mut Cpu;
     fn a64_destroy(cpu: *mut Cpu);
@@ -78,6 +79,7 @@ mod none {
     pub unsafe fn a64_cache_create() -> *mut c_void { std::ptr::null_mut() }
     pub unsafe fn a64_cache_open(_: *mut c_void, _: c_int, _: u64) -> c_int { 0 }
     pub unsafe fn a64_cache_save(_: *mut c_void, _: c_int) -> i64 { -1 }
+    pub unsafe fn a64_cache_only_read(_: *mut c_void) {}
     pub unsafe fn a64_cache_counts(_: *mut c_void, _: *mut u64, _: *mut u64) {}
     pub unsafe fn a64_create(_: *const Config) -> *mut Cpu { std::ptr::null_mut() }
     pub unsafe fn a64_destroy(_: *mut Cpu) {}
@@ -174,38 +176,49 @@ static KEEPER: OnceLock<(u32, std::fs::File)> = OnceLock::new();
 /// Translated code is kept for the next start of the program. The file holds
 /// native code, so it has to belong to the user and nobody else may write it.
 pub fn keep(program: &str) {
+    if !open(program) {
+        unsafe { a64_cache_only_read(cache()) };
+    }
+}
+/// Whether this process adds to the file.
+fn open(program: &str) -> bool {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
     if std::env::var("MXE_KEEP").is_ok_and(|v| v == "0") {
-        return;
+        return false;
     }
-    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else { return };
+    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else { return false };
     let folder = std::path::Path::new(&home).join("Library/Caches/org.anyos.mxe");
     let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder);
     let owner = BuildHasherDefault::<DefaultHasher>::default().hash_one(program);
     let file = std::fs::OpenOptions::new().read(true).write(true).create(true).mode(0o600)
         .custom_flags(libc::O_NOFOLLOW).open(folder.join(format!("{owner:016x}.a64")));
-    let Ok(file) = file else { return };
-    let Ok(about) = file.metadata() else { return };
+    let Ok(file) = file else { return false };
+    let Ok(about) = file.metadata() else { return false };
     if !about.is_file() || about.uid() != unsafe { libc::geteuid() } || about.mode() & 0o022 != 0 {
-        return;
+        return false;
     }
     // Only one process adds to the file or starts it anew.
     let alone = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
     if alone && about.len() > MOST && file.set_len(0).is_err() {
-        return;
+        return false;
     }
     unsafe { a64_cache_open(cache(), file.as_raw_fd(), owner) };
-    if alone && KEEPER.set((std::process::id(), file)).is_ok() {
+    if !alone {
+        return false;
+    }
+    if KEEPER.set((std::process::id(), file)).is_ok() {
         unsafe { libc::atexit(save_at_end) };
         let _ = std::thread::Builder::new().stack_size(64 << 10).spawn(|| {
-            for pause in [3, 7, 20].into_iter().chain(std::iter::repeat(60)) {
+            // What waits for this takes memory.
+            for pause in [3, 7].into_iter().chain(std::iter::repeat(10)) {
                 std::thread::sleep(std::time::Duration::from_secs(pause));
                 save();
             }
         });
     }
+    true
 }
 extern "C" fn save_at_end() {
     save();

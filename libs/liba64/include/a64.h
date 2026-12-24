@@ -96,6 +96,9 @@ int a64_cache_open(a64_cache *cache, int fd, uint64_t owner);
 /* Append what was translated since. For one thread of one process at a time,
  * other threads may run. Returns the size of the file or -1. */
 int64_t a64_cache_save(a64_cache *cache, int fd);
+/* This process does not save. Without the call everything that was translated
+ * stays in memory until it is saved. */
+void a64_cache_only_read(a64_cache *cache);
 /* Blocks taken over and blocks added since the start. */
 void a64_cache_counts(a64_cache *cache, uint64_t *reused, uint64_t *added);
 

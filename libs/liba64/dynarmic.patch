@@ -20,121 +20,6 @@ index b234cd2..eb2b08d 100644
  else()
      target_sources(dynarmic PRIVATE backend/exception_handler_generic.cpp)
  endif()
-diff --git a/src/dynarmic/backend/block_range_information.cpp b/src/dynarmic/backend/block_range_information.cpp
-index 47e512f..763f80c 100644
---- a/src/dynarmic/backend/block_range_information.cpp
-+++ b/src/dynarmic/backend/block_range_information.cpp
-@@ -5,7 +5,9 @@
- 
- #include "dynarmic/backend/block_range_information.h"
- 
--#include <boost/icl/interval_map.hpp>
-+#include <algorithm>
-+
-+#include <boost/icl/discrete_interval.hpp>
- #include <boost/icl/interval_set.hpp>
- #include <mcl/stdint.hpp>
- #include <tsl/robin_set.h>
-@@ -14,26 +16,57 @@ namespace Dynarmic::Backend {
- 
- template<typename ProgramCounterType>
- void BlockRangeInformation<ProgramCounterType>::AddRange(boost::icl::discrete_interval<ProgramCounterType> range, IR::LocationDescriptor location) {
--    block_ranges.add(std::make_pair(range, std::set<IR::LocationDescriptor>{location}));
-+    const u64 first = boost::icl::first(range), last = boost::icl::last(range);
-+    const u64 value = location.Value();
-+    constexpr u64 page_mask = (u64{1} << page_bits) - 1;
-+    for (u64 page = first >> page_bits; page <= last >> page_bits; page++) {
-+        pages[page].push_back({{static_cast<u32>(value), static_cast<u32>(value >> 32)},
-+                               static_cast<u32>(page == first >> page_bits ? first & page_mask : 0),
-+                               static_cast<u32>(page == last >> page_bits ? last & page_mask : page_mask)});
-+    }
- }
- 
- template<typename ProgramCounterType>
- void BlockRangeInformation<ProgramCounterType>::ClearCache() {
--    block_ranges.clear();
-+    pages.clear();
- }
- 
- template<typename ProgramCounterType>
- tsl::robin_set<IR::LocationDescriptor> BlockRangeInformation<ProgramCounterType>::InvalidateRanges(const boost::icl::interval_set<ProgramCounterType>& ranges) {
-     tsl::robin_set<IR::LocationDescriptor> erase_locations;
--    for (auto invalidate_interval : ranges) {
--        auto pair = block_ranges.equal_range(invalidate_interval);
--        for (auto it = pair.first; it != pair.second; ++it) {
--            for (const auto& descriptor : it->second) {
--                erase_locations.insert(descriptor);
-+    for (const auto& interval : ranges) {
-+        if (boost::icl::is_empty(interval)) {
-+            continue;
-+        }
-+        const u64 first = boost::icl::first(interval), last = boost::icl::last(interval);
-+        // What a block has in another page stays there until that page is
-+        // invalidated. It then names a block that no longer exists, or a new
-+        // one at the same place, which is translated once more.
-+        const auto collect = [&](u64 page, std::vector<Range>& blocks) {
-+            const u64 start = page << page_bits;
-+            std::erase_if(blocks, [&](const Range& r) {
-+                if (start + r.last < first || start + r.first > last) {
-+                    return false;
-+                }
-+                erase_locations.insert(IR::LocationDescriptor{r.location[0] | u64{r.location[1]} << 32});
-+                return true;
-+            });
-+        };
-+        const u64 from = first >> page_bits, to = last >> page_bits;
-+        if (to - from < pages.size()) {
-+            for (u64 page = from; page <= to; page++) {
-+                if (const auto it = pages.find(page); it != pages.end()) {
-+                    collect(page, it.value());
-+                }
-+            }
-+        } else {
-+            for (auto it = pages.begin(); it != pages.end(); ++it) {
-+                if (it->first >= from && it->first <= to) {
-+                    collect(it->first, it.value());
-+                }
-             }
-         }
-     }
--    // TODO: EFFICIENCY: Remove ranges that are to be erased.
-     return erase_locations;
- }
- 
-diff --git a/src/dynarmic/backend/block_range_information.h b/src/dynarmic/backend/block_range_information.h
-index 3402b15..08d6eb2 100644
---- a/src/dynarmic/backend/block_range_information.h
-+++ b/src/dynarmic/backend/block_range_information.h
-@@ -5,10 +5,11 @@
- 
- #pragma once
- 
--#include <set>
-+#include <vector>
- 
--#include <boost/icl/interval_map.hpp>
-+#include <boost/icl/discrete_interval.hpp>
- #include <boost/icl/interval_set.hpp>
-+#include <tsl/robin_map.h>
- #include <tsl/robin_set.h>
- 
- #include "dynarmic/ir/location_descriptor.h"
-@@ -23,7 +24,14 @@ public:
-     tsl::robin_set<IR::LocationDescriptor> InvalidateRanges(const boost::icl::interval_set<ProgramCounterType>& ranges);
- 
- private:
--    boost::icl::interval_map<ProgramCounterType, std::set<IR::LocationDescriptor>> block_ranges;
-+    // The blocks that have code in a page. A tree of intervals takes several
-+    // hundred bytes for each block, and every thread has its own.
-+    struct Range {
-+        u32 location[2];
-+        u32 first, last;  // within the page
-+    };
-+    static constexpr size_t page_bits = 12;
-+    tsl::robin_map<u64, std::vector<Range>> pages;
- };
- 
- }  // namespace Dynarmic::Backend
 diff --git a/src/dynarmic/backend/exception_handler_generic.cpp b/src/dynarmic/backend/exception_handler_generic.cpp
 index ad7df25..ee099d1 100644
 --- a/src/dynarmic/backend/exception_handler_generic.cpp
@@ -149,10 +34,35 @@ index ad7df25..ee099d1 100644
  
  void ExceptionHandler::SetFastmemCallback(std::function<FakeCall(u64)>) {
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64.cpp b/src/dynarmic/backend/x64/a32_emit_x64.cpp
-index fc8e8ba..6a6bc2c 100644
+index fc8e8ba..b04a988 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64.cpp
 +++ b/src/dynarmic/backend/x64/a32_emit_x64.cpp
-@@ -1166,7 +1166,7 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
+@@ -172,21 +172,20 @@ A32EmitX64::BlockDescriptor A32EmitX64::Emit(IR::Block& block) {
+     const A32::LocationDescriptor descriptor{block.Location()};
+     const A32::LocationDescriptor end_location{block.EndLocation()};
+ 
+-    const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_location.PC() - 1);
+-    block_ranges.AddRange(range, descriptor);
++    const u32 number = blocks.Get(descriptor);
++    block_pages.Add(descriptor.PC(), end_location.PC() - 1, number, blocks[number].offset != 0);
+ 
+     return RegisterBlock(descriptor, entrypoint, size);
+ }
+ 
+ void A32EmitX64::ClearCache() {
+     EmitX64::ClearCache();
+-    block_ranges.ClearCache();
+     ClearFastDispatchTable();
+     fastmem_patch_info.clear();
+ }
+ 
+ void A32EmitX64::InvalidateCacheRanges(const boost::icl::interval_set<u32>& ranges) {
+-    InvalidateBasicBlocks(block_ranges.InvalidateRanges(ranges));
++    InvalidateBasicBlocks(block_pages.Take(ranges));
+ }
+ 
+ void A32EmitX64::EmitCondPrelude(const A32EmitContext& ctx) {
+@@ -1166,7 +1165,7 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
      if (conf.enable_cycle_counting) {
          code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
  
@@ -161,7 +71,7 @@ index fc8e8ba..6a6bc2c 100644
          if (const auto next_bb = GetBasicBlock(terminal.next)) {
              EmitPatchJg(terminal.next, next_bb->entrypoint);
          } else {
-@@ -1175,7 +1175,7 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
+@@ -1175,7 +1174,7 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
      } else {
          code.cmp(dword[r15 + offsetof(A32JitState, halt_reason)], 0);
  
@@ -170,7 +80,7 @@ index fc8e8ba..6a6bc2c 100644
          if (const auto next_bb = GetBasicBlock(terminal.next)) {
              EmitPatchJz(terminal.next, next_bb->entrypoint);
          } else {
-@@ -1197,7 +1197,7 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::Location
+@@ -1197,7 +1196,7 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::Location
          return;
      }
  
@@ -179,8 +89,28 @@ index fc8e8ba..6a6bc2c 100644
      if (const auto next_bb = GetBasicBlock(terminal.next)) {
          EmitPatchJmp(terminal.next, next_bb->entrypoint);
      } else {
+diff --git a/src/dynarmic/backend/x64/a32_emit_x64.h b/src/dynarmic/backend/x64/a32_emit_x64.h
+index 3706b30..463c4b3 100644
+--- a/src/dynarmic/backend/x64/a32_emit_x64.h
++++ b/src/dynarmic/backend/x64/a32_emit_x64.h
+@@ -12,7 +12,6 @@
+ 
+ #include <tsl/robin_map.h>
+ 
+-#include "dynarmic/backend/block_range_information.h"
+ #include "dynarmic/backend/x64/a32_jitstate.h"
+ #include "dynarmic/backend/x64/emit_x64.h"
+ #include "dynarmic/frontend/A32/a32_location_descriptor.h"
+@@ -57,7 +56,6 @@ public:
+ protected:
+     const A32::UserConfig conf;
+     A32::Jit* jit_interface;
+-    BlockRangeInformation<u32> block_ranges;
+ 
+     void EmitCondPrelude(const A32EmitContext& ctx);
+ 
 diff --git a/src/dynarmic/backend/x64/a64_emit_x64.cpp b/src/dynarmic/backend/x64/a64_emit_x64.cpp
-index cec7813..6aafab2 100644
+index cec7813..6b844f4 100644
 --- a/src/dynarmic/backend/x64/a64_emit_x64.cpp
 +++ b/src/dynarmic/backend/x64/a64_emit_x64.cpp
 @@ -5,6 +5,10 @@
@@ -205,7 +135,7 @@ index cec7813..6aafab2 100644
 +    if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
 +        void* table = mmap(nullptr, fast_dispatch_table_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
 +        ASSERT(table != MAP_FAILED);
-+        fast_dispatch_table = static_cast<FastDispatchEntry*>(table);
++        fast_dispatch_table = static_cast<FastDispatchEntry*>(table) + 1;
 +    }
      GenTerminalHandlers();
      code.PreludeComplete();
@@ -217,7 +147,7 @@ index cec7813..6aafab2 100644
 -A64EmitX64::~A64EmitX64() = default;
 +A64EmitX64::~A64EmitX64() {
 +    if (fast_dispatch_table) {
-+        munmap(fast_dispatch_table, fast_dispatch_table_bytes);
++        munmap(fast_dispatch_table - 1, fast_dispatch_table_bytes);
 +    }
 +}
  
@@ -316,7 +246,7 @@ index cec7813..6aafab2 100644
      if (conf.enable_cycle_counting) {
          EmitAddCycles(block.CycleCount());
      }
-@@ -137,6 +218,13 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
+@@ -137,32 +218,155 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
          deferred_emit();
      }
      code.int3();
@@ -330,19 +260,26 @@ index cec7813..6aafab2 100644
  
      const size_t size = static_cast<size_t>(code.getCurr() - entrypoint);
  
-@@ -146,9 +234,99 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
-     const auto range = boost::icl::discrete_interval<u64>::closed(descriptor.PC(), end_location.PC() - 1);
-     block_ranges.AddRange(range, descriptor);
+     const A64::LocationDescriptor descriptor{block.Location()};
+     const A64::LocationDescriptor end_location{block.EndLocation()};
  
+-    const auto range = boost::icl::discrete_interval<u64>::closed(descriptor.PC(), end_location.PC() - 1);
+-    block_ranges.AddRange(range, descriptor);
++    const u32 number = blocks.Get(descriptor);
++    block_pages.Add(descriptor.PC(), end_location.PC() - 1, number, blocks[number].offset != 0);
++
 +    if (conf.block_store && !ctx.IsSingleStep() && end_location.PC() > descriptor.PC()) {
 +        const auto& fixes = code.Fixes();
 +        conf.block_store->Add({IR::LocationDescriptor{descriptor}.Value(), static_cast<u32>(end_location.PC() - descriptor.PC()),
 +                               static_cast<u32>(size), static_cast<u32>(fixes.size()), entrypoint, fixes.data()});
 +    }
-+
-     return RegisterBlock(descriptor, entrypoint, size);
- }
  
+-    return RegisterBlock(descriptor, entrypoint, size);
++    const auto registered = RegisterBlock(descriptor, entrypoint, size);
++    GrowFastDispatchTable();
++    return registered;
++}
++
 +A64EmitX64::BlockDescriptor A64EmitX64::Import(const A64::StoredBlock& block) {
 +    code.EnableWriting();
 +    SCOPE_EXIT {
@@ -400,15 +337,18 @@ index cec7813..6aafab2 100644
 +    code.SetCodePtr(entrypoint + block.code_size);
 +
 +    const A64::LocationDescriptor descriptor{IR::LocationDescriptor{block.location}};
-+    block_ranges.AddRange(boost::icl::discrete_interval<u64>::closed(descriptor.PC(), descriptor.PC() + block.guest_size - 1), descriptor);
-+    return RegisterBlock(descriptor, entrypoint, block.code_size);
++    const u32 number = blocks.Get(descriptor);
++    block_pages.Add(descriptor.PC(), descriptor.PC() + block.guest_size - 1, number, blocks[number].offset != 0);
++    const auto registered = RegisterBlock(descriptor, entrypoint, block.code_size);
++    GrowFastDispatchTable();
++    return registered;
 +}
 +
 +std::optional<u64> A64EmitX64::FindAccess(const void* place) const {
 +    const auto at = static_cast<const u8*>(place);
-+    for (const auto& [location, block] : block_descriptors) {
++    for (const auto& block : blocks) {
 +        const auto start = CodeStart() + block.offset;
-+        if (at < start || at >= start + block.size) {
++        if (!block.size || at < start || at >= start + block.size) {
 +            continue;
 +        }
 +        const auto word = [&](size_t offset) {
@@ -419,29 +359,56 @@ index cec7813..6aafab2 100644
 +        const size_t count = word(block.size - 4), table = block.size - 4 - count * 8;
 +        for (size_t n = count; n-- > 0;) {
 +            if (word(table + n * 8) <= static_cast<size_t>(at - start)) {
-+                return A64::LocationDescriptor{location}.PC() + word(table + n * 8 + 4);
++                return A64::LocationDescriptor{block.Location()}.PC() + word(table + n * 8 + 4);
 +            }
 +        }
 +        break;
 +    }
 +    return std::nullopt;
-+}
-+
+ }
+ 
  void A64EmitX64::ClearCache() {
      EmitX64::ClearCache();
-     block_ranges.ClearCache();
-@@ -162,7 +340,9 @@ void A64EmitX64::InvalidateCacheRanges(const boost::icl::interval_set<u64>& rang
+-    block_ranges.ClearCache();
+     ClearFastDispatchTable();
+     fastmem_patch_info.clear();
+ }
+ 
+ void A64EmitX64::InvalidateCacheRanges(const boost::icl::interval_set<u64>& ranges) {
+-    InvalidateBasicBlocks(block_ranges.InvalidateRanges(ranges));
++    InvalidateBasicBlocks(block_pages.Take(ranges));
++}
++
++void A64EmitX64::SetFastDispatchTableSize(size_t size) {
++    fast_dispatch_table_size = size;
++    const u32 mask = static_cast<u32>((size - 1) * sizeof(FastDispatchEntry));
++    std::memcpy(fast_dispatch_table - 1, &mask, sizeof mask);
++}
++
++void A64EmitX64::GrowFastDispatchTable() {
++    if (!fast_dispatch_table) {
++        return;
++    }
++    size_t size = fast_dispatch_table_size;
++    while (size < fast_dispatch_table_most && size < 16 * blocks.size()) {
++        size *= 2;
++    }
++    if (size != fast_dispatch_table_size) {
++        SetFastDispatchTableSize(size);
++    }
+ }
  
  void A64EmitX64::ClearFastDispatchTable() {
      if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
 -        fast_dispatch_table.fill({});
-+        madvise(fast_dispatch_table, fast_dispatch_table_bytes, MADV_DONTNEED);
++        madvise(fast_dispatch_table - 1, fast_dispatch_table_bytes, MADV_DONTNEED);
++        SetFastDispatchTableSize(fast_dispatch_table_first);
 +        // An empty page would match location 0.
 +        (*fast_dispatch_table_lookup)(0) = {};
      }
  }
  
-@@ -183,7 +363,7 @@ void A64EmitX64::GenTerminalHandlers() {
+@@ -183,7 +387,7 @@ void A64EmitX64::GenTerminalHandlers() {
      Xbyak::Label fast_dispatch_cache_miss, rsb_cache_miss;
  
      code.align();
@@ -450,7 +417,7 @@ index cec7813..6aafab2 100644
      calculate_location_descriptor();
      code.mov(eax, dword[r15 + offsetof(A64JitState, rsb_ptr)]);
      code.sub(eax, 1);
-@@ -201,14 +381,16 @@ void A64EmitX64::GenTerminalHandlers() {
+@@ -201,15 +405,17 @@ void A64EmitX64::GenTerminalHandlers() {
  
      if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
          code.align();
@@ -466,13 +433,15 @@ index cec7813..6aafab2 100644
 -        if (code.HasHostFeature(HostFeature::SSE42)) {
 -            code.crc32(rbp, r12);
 -        }
+-        code.and_(ebp, fast_dispatch_table_mask);
 +        code.shr(rbp, 20);
 +        code.xor_(rbp, rbx);
 +        code.shl(rbp, 2);
-         code.and_(ebp, fast_dispatch_table_mask);
++        code.and_(ebp, dword[r12 - sizeof(FastDispatchEntry)]);
          code.lea(rbp, ptr[r12 + rbp]);
          code.cmp(rbx, qword[rbp + offsetof(FastDispatchEntry, location_descriptor)]);
-@@ -223,10 +405,11 @@ void A64EmitX64::GenTerminalHandlers() {
+         code.jne(fast_dispatch_cache_miss);
+@@ -223,11 +429,12 @@ void A64EmitX64::GenTerminalHandlers() {
  
          code.align();
          fast_dispatch_table_lookup = code.getCurr<FastDispatchEntry& (*)(u64)>();
@@ -480,15 +449,17 @@ index cec7813..6aafab2 100644
 -        if (code.HasHostFeature(HostFeature::SSE42)) {
 -            code.crc32(code.ABI_PARAM1, code.ABI_PARAM2);
 -        }
+-        code.and_(code.ABI_PARAM1.cvt32(), fast_dispatch_table_mask);
 +        code.mov(code.ABI_PARAM2, reinterpret_cast<u64>(fast_dispatch_table));
 +        code.mov(code.ABI_RETURN, code.ABI_PARAM1);
 +        code.shr(code.ABI_RETURN, 20);
 +        code.xor_(code.ABI_PARAM1, code.ABI_RETURN);
 +        code.shl(code.ABI_PARAM1, 2);
-         code.and_(code.ABI_PARAM1.cvt32(), fast_dispatch_table_mask);
++        code.and_(code.ABI_PARAM1.cvt32(), dword[code.ABI_PARAM2 - sizeof(FastDispatchEntry)]);
          code.lea(code.ABI_RETURN, code.ptr[code.ABI_PARAM2 + code.ABI_PARAM1]);
          code.ret();
-@@ -517,8 +700,12 @@ void A64EmitX64::EmitA64DataSynchronizationBarrier(A64EmitContext&, IR::Inst*) {
+         PerfMapRegister(fast_dispatch_table_lookup, code.getCurr(), "a64_fast_dispatch_table_lookup");
+@@ -517,8 +724,12 @@ void A64EmitX64::EmitA64DataSynchronizationBarrier(A64EmitContext&, IR::Inst*) {
      code.lfence();
  }
  
@@ -503,7 +474,7 @@ index cec7813..6aafab2 100644
  }
  
  void A64EmitX64::EmitA64InstructionSynchronizationBarrier(A64EmitContext& ctx, IR::Inst*) {
-@@ -559,7 +746,7 @@ void A64EmitX64::EmitA64GetDCZID(A64EmitContext& ctx, IR::Inst* inst) {
+@@ -559,7 +770,7 @@ void A64EmitX64::EmitA64GetDCZID(A64EmitContext& ctx, IR::Inst* inst) {
  void A64EmitX64::EmitA64GetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
      const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr();
      if (conf.tpidr_el0) {
@@ -512,7 +483,7 @@ index cec7813..6aafab2 100644
          code.mov(result, qword[result]);
      } else {
          code.xor_(result.cvt32(), result.cvt32());
-@@ -570,7 +757,7 @@ void A64EmitX64::EmitA64GetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
+@@ -570,7 +781,7 @@ void A64EmitX64::EmitA64GetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
  void A64EmitX64::EmitA64GetTPIDRRO(A64EmitContext& ctx, IR::Inst* inst) {
      const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr();
      if (conf.tpidrro_el0) {
@@ -521,7 +492,7 @@ index cec7813..6aafab2 100644
          code.mov(result, qword[result]);
      } else {
          code.xor_(result.cvt32(), result.cvt32());
-@@ -583,7 +770,7 @@ void A64EmitX64::EmitA64SetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
+@@ -583,7 +794,7 @@ void A64EmitX64::EmitA64SetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
      const Xbyak::Reg64 value = ctx.reg_alloc.UseGpr(args[0]);
      const Xbyak::Reg64 addr = ctx.reg_alloc.ScratchGpr();
      if (conf.tpidr_el0) {
@@ -530,7 +501,7 @@ index cec7813..6aafab2 100644
          code.mov(qword[addr], value);
      }
  }
-@@ -620,7 +807,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
+@@ -620,7 +831,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
      if (conf.enable_cycle_counting) {
          code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
  
@@ -539,7 +510,7 @@ index cec7813..6aafab2 100644
          if (const auto next_bb = GetBasicBlock(terminal.next)) {
              EmitPatchJg(terminal.next, next_bb->entrypoint);
          } else {
-@@ -629,7 +816,8 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
+@@ -629,7 +840,8 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
      } else {
          code.cmp(dword[r15 + offsetof(A64JitState, halt_reason)], 0);
  
@@ -549,7 +520,7 @@ index cec7813..6aafab2 100644
          if (const auto next_bb = GetBasicBlock(terminal.next)) {
              EmitPatchJz(terminal.next, next_bb->entrypoint);
          } else {
-@@ -650,7 +838,8 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::Location
+@@ -650,7 +862,8 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::Location
          return;
      }
  
@@ -559,7 +530,7 @@ index cec7813..6aafab2 100644
      if (auto next_bb = GetBasicBlock(terminal.next)) {
          EmitPatchJmp(terminal.next, next_bb->entrypoint);
      } else {
-@@ -664,7 +853,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::PopRSBHint, IR::LocationDescriptor,
+@@ -664,7 +877,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::PopRSBHint, IR::LocationDescriptor,
          return;
      }
  
@@ -568,7 +539,7 @@ index cec7813..6aafab2 100644
  }
  
  void A64EmitX64::EmitTerminalImpl(IR::Term::FastDispatchHint, IR::LocationDescriptor, bool is_single_step) {
-@@ -673,7 +862,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::FastDispatchHint, IR::LocationDescri
+@@ -673,7 +886,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::FastDispatchHint, IR::LocationDescri
          return;
      }
  
@@ -577,7 +548,7 @@ index cec7813..6aafab2 100644
  }
  
  void A64EmitX64::EmitTerminalImpl(IR::Term::If terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
-@@ -683,16 +872,21 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::If terminal, IR::LocationDescriptor
+@@ -683,16 +896,21 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::If terminal, IR::LocationDescriptor
          EmitTerminal(terminal.then_, initial_location, is_single_step);
          break;
      default:
@@ -602,7 +573,7 @@ index cec7813..6aafab2 100644
      code.cmp(code.byte[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, check_bit)], u8(0));
      code.jz(fail);
      EmitTerminal(terminal.then_, initial_location, is_single_step);
-@@ -701,8 +895,9 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::CheckBit terminal, IR::LocationDescr
+@@ -701,8 +919,9 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::CheckBit terminal, IR::LocationDescr
  }
  
  void A64EmitX64::EmitTerminalImpl(IR::Term::CheckHalt terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
@@ -614,10 +585,18 @@ index cec7813..6aafab2 100644
  }
  
 diff --git a/src/dynarmic/backend/x64/a64_emit_x64.h b/src/dynarmic/backend/x64/a64_emit_x64.h
-index ed49315..c6466c3 100644
+index ed49315..ab3741b 100644
 --- a/src/dynarmic/backend/x64/a64_emit_x64.h
 +++ b/src/dynarmic/backend/x64/a64_emit_x64.h
-@@ -47,6 +47,13 @@ public:
+@@ -10,7 +10,6 @@
+ #include <optional>
+ #include <tuple>
+ 
+-#include "dynarmic/backend/block_range_information.h"
+ #include "dynarmic/backend/x64/a64_jitstate.h"
+ #include "dynarmic/backend/x64/emit_x64.h"
+ #include "dynarmic/frontend/A64/a64_location_descriptor.h"
+@@ -47,6 +46,13 @@ public:
       */
      BlockDescriptor Emit(IR::Block& block);
  
@@ -631,23 +610,36 @@ index ed49315..c6466c3 100644
      void ClearCache() override;
  
      void InvalidateCacheRanges(const boost::icl::interval_set<u64>& ranges);
-@@ -61,9 +68,12 @@ protected:
+@@ -54,16 +60,24 @@ public:
+ protected:
+     const A64::UserConfig conf;
+     A64::Jit* jit_interface;
+-    BlockRangeInformation<u64> block_ranges;
+ 
+     struct FastDispatchEntry {
+         u64 location_descriptor = 0xFFFF'FFFF'FFFF'FFFFull;
          const void* code_ptr = nullptr;
      };
      static_assert(sizeof(FastDispatchEntry) == 0x10);
 -    static constexpr u64 fast_dispatch_table_mask = 0xFFFFF0;
 -    static constexpr size_t fast_dispatch_table_size = 0x100000;
 -    std::array<FastDispatchEntry, fast_dispatch_table_size> fast_dispatch_table;
-+    static constexpr u64 fast_dispatch_table_mask = 0x1FFFF0;
-+    static constexpr size_t fast_dispatch_table_size = 0x20000;
-+    static constexpr size_t fast_dispatch_table_bytes = fast_dispatch_table_size * sizeof(FastDispatchEntry);
 +    // Memory from the system: pages without an entry cost nothing. Every
-+    // thread has a table, and most of them run little code.
++    // thread has a table, and most of them run little code. So only a small
++    // part is used until there are more blocks. The mask stands before the
++    // first entry. Entries that were made with a smaller mask do no harm:
++    // each is only found by its own location, and there no longer.
++    static constexpr size_t fast_dispatch_table_first = 0x1000;
++    static constexpr size_t fast_dispatch_table_most = 0x20000;
++    static constexpr size_t fast_dispatch_table_bytes = (fast_dispatch_table_most + 1) * sizeof(FastDispatchEntry);
 +    FastDispatchEntry* fast_dispatch_table = nullptr;
++    size_t fast_dispatch_table_size = 0;
++    void SetFastDispatchTableSize(size_t size);
++    void GrowFastDispatchTable();
      void ClearFastDispatchTable();
  
      void (*memory_read_128)();
-@@ -75,6 +85,11 @@ protected:
+@@ -75,6 +89,11 @@ protected:
      std::map<std::tuple<bool, size_t, int, int>, void (*)()> write_fallbacks;
      std::map<std::tuple<bool, size_t, int, int>, void (*)()> exclusive_write_fallbacks;
      void GenFastmemFallbacks();
@@ -659,7 +651,7 @@ index ed49315..c6466c3 100644
  
      const void* terminal_handler_pop_rsb_hint;
      const void* terminal_handler_fast_dispatch_hint = nullptr;
-@@ -123,6 +138,8 @@ protected:
+@@ -123,6 +142,8 @@ protected:
      void EmitExclusiveWriteMemoryInline(A64EmitContext& ctx, IR::Inst* inst);
  
      // Terminal instruction emitters
@@ -1378,6 +1370,168 @@ index 3f7573a..44adbf3 100644
      using RunCodeFuncType = HaltReason (*)(void*, CodePtr);
      RunCodeFuncType run_code = nullptr;
      RunCodeFuncType step_code = nullptr;
+diff --git a/src/dynarmic/backend/x64/block_table.h b/src/dynarmic/backend/x64/block_table.h
+new file mode 100644
+index 0000000..6ac5ca6
+--- /dev/null
++++ b/src/dynarmic/backend/x64/block_table.h
+@@ -0,0 +1,156 @@
++/* This file is part of the dynarmic project.
++ * SPDX-License-Identifier: 0BSD
++ */
++
++#pragma once
++
++#include <algorithm>
++#include <deque>
++#include <vector>
++
++#include <boost/icl/interval_set.hpp>
++#include <mcl/stdint.hpp>
++#include <tsl/robin_map.h>
++
++#include "dynarmic/ir/location_descriptor.h"
++
++namespace Dynarmic::Backend::X64 {
++
++/// What is known about each place in the guest that has a block or that a block
++/// leads to. Every thread has its own translations with a hundred thousand and
++/// more of them, and a block is often not longer than what a map of the
++/// standard library takes for it. Growing moves nothing but the index.
++class BlockTable {
++public:
++    static constexpr u32 none = 0xFFFF'FFFF;
++    static constexpr u32 no_site = 0x3FFF'FFFF;
++
++    struct Entry {
++        u32 location[2];
++        u32 offset;  // from the start of the code, 0 if there never was a block
++        u32 size;    // 0 without a block
++        u32 site;    // the first place that leads here
++
++        IR::LocationDescriptor Location() const { return IR::LocationDescriptor{location[0] | u64{location[1]} << 32}; }
++    };
++
++    u32 Find(IR::LocationDescriptor location) const {
++        if (index.empty()) {
++            return none;
++        }
++        const u32 at = index[Place(location)];
++        return at ? at - 1 : none;
++    }
++
++    /// Entries stay until everything is cleared, so their numbers do as well.
++    u32 Get(IR::LocationDescriptor location) {
++        if ((entries.size() + 1) * 4 > index.size() * 3) {
++            index.assign(std::max<size_t>(index.size() * 2, 256), 0);
++            for (size_t i = 0; i < entries.size(); i++) {
++                index[Place(entries[i].Location())] = static_cast<u32>(i + 1);
++            }
++        }
++        u32& at = index[Place(location)];
++        if (!at) {
++            const u64 value = location.Value();
++            entries.push_back({{static_cast<u32>(value), static_cast<u32>(value >> 32)}, 0, 0, no_site});
++            at = static_cast<u32>(entries.size());
++        }
++        return at - 1;
++    }
++
++    Entry& operator[](u32 number) { return entries[number]; }
++    const Entry& operator[](u32 number) const { return entries[number]; }
++    size_t size() const { return entries.size(); }
++    auto begin() const { return entries.begin(); }
++    auto end() const { return entries.end(); }
++
++    void clear() {
++        entries = {};
++        index = {};
++    }
++
++private:
++    size_t Place(IR::LocationDescriptor location) const {
++        const size_t mask = index.size() - 1;
++        size_t i = static_cast<size_t>((location.Value() * 0x9E37'79B9'7F4A'7C15) >> 32) & mask;
++        while (index[i] && entries[index[i] - 1].Location().Value() != location.Value()) {
++            i = (i + 1) & mask;
++        }
++        return i;
++    }
++
++    std::deque<Entry> entries;
++    std::vector<u32> index;  // number + 1, open addressing
++};
++
++/// The blocks that have code in a page of the guest.
++class BlockPages {
++public:
++    /// `again` if there was a block with this number before: what it had in a
++    /// page that was not invalidated is still there.
++    void Add(u64 first, u64 last, u32 block, bool again) {
++        for (u64 page = first >> page_bits; page <= last >> page_bits; page++) {
++            const Part part{block, static_cast<u16>(page == first >> page_bits ? first & page_mask : 0),
++                            static_cast<u16>(page == last >> page_bits ? last & page_mask : page_mask)};
++            auto& parts = pages[page];
++            if (!again || std::find(parts.begin(), parts.end(), part) == parts.end()) {
++                parts.push_back(part);
++            }
++        }
++    }
++
++    void clear() { pages.clear(); }
++
++    /// Removes and returns the blocks in these ranges. What a block has in
++    /// another page stays there until that page is invalidated. It then names
++    /// a block that no longer exists, or a new one at the same place, which is
++    /// translated once more.
++    template<typename ProgramCounterType>
++    std::vector<u32> Take(const boost::icl::interval_set<ProgramCounterType>& ranges) {
++        std::vector<u32> taken;
++        for (const auto& interval : ranges) {
++            if (boost::icl::is_empty(interval)) {
++                continue;
++            }
++            const u64 first = boost::icl::first(interval), last = boost::icl::last(interval);
++            const auto collect = [&](u64 page, std::vector<Part>& parts) {
++                const u64 start = page << page_bits;
++                std::erase_if(parts, [&](const Part& p) {
++                    if (start + p.last < first || start + p.first > last) {
++                        return false;
++                    }
++                    taken.push_back(p.block);
++                    return true;
++                });
++            };
++            const u64 from = first >> page_bits, to = last >> page_bits;
++            if (to - from < pages.size()) {
++                for (u64 page = from; page <= to; page++) {
++                    if (const auto it = pages.find(page); it != pages.end()) {
++                        collect(page, it.value());
++                    }
++                }
++            } else {
++                for (auto it = pages.begin(); it != pages.end(); ++it) {
++                    if (it->first >= from && it->first <= to) {
++                        collect(it->first, it.value());
++                    }
++                }
++            }
++        }
++        return taken;
++    }
++
++private:
++    struct Part {
++        u32 block;
++        u16 first, last;  // within the page
++        bool operator==(const Part&) const = default;
++    };
++    static constexpr size_t page_bits = 12;
++    static constexpr u64 page_mask = (u64{1} << page_bits) - 1;
++    tsl::robin_map<u64, std::vector<Part>> pages;
++};
++
++}  // namespace Dynarmic::Backend::X64
 diff --git a/src/dynarmic/backend/x64/callback.cpp b/src/dynarmic/backend/x64/callback.cpp
 index 1ecd830..f30fae1 100644
 --- a/src/dynarmic/backend/x64/callback.cpp
@@ -1401,33 +1555,34 @@ index 1ecd830..f30fae1 100644
      code.CallFunction(fn);
  }
 diff --git a/src/dynarmic/backend/x64/emit_x64.cpp b/src/dynarmic/backend/x64/emit_x64.cpp
-index 902ddef..58dcb90 100644
+index 902ddef..59d34d0 100644
 --- a/src/dynarmic/backend/x64/emit_x64.cpp
 +++ b/src/dynarmic/backend/x64/emit_x64.cpp
-@@ -43,6 +43,8 @@ void EmitContext::EraseInstruction(IR::Inst* inst) {
- EmitX64::EmitX64(BlockOfCode& code)
-         : code(code) {
-     exception_handler.Register(code);
-+    block_descriptors.max_load_factor(0.8f);
-+    patch_information.max_load_factor(0.8f);
- }
- 
+@@ -48,11 +48,11 @@ EmitX64::EmitX64(BlockOfCode& code)
  EmitX64::~EmitX64() = default;
-@@ -52,7 +54,7 @@ std::optional<EmitX64::BlockDescriptor> EmitX64::GetBasicBlock(IR::LocationDescr
-     if (iter == block_descriptors.end()) {
+ 
+ std::optional<EmitX64::BlockDescriptor> EmitX64::GetBasicBlock(IR::LocationDescriptor descriptor) const {
+-    const auto iter = block_descriptors.find(descriptor);
+-    if (iter == block_descriptors.end()) {
++    const u32 number = blocks.Find(descriptor);
++    if (number == BlockTable::none || !blocks[number].size) {
          return std::nullopt;
      }
 -    return iter->second;
-+    return BlockDescriptor{CodeStart() + iter->second.offset, iter->second.size};
++    return BlockDescriptor{CodeStart() + blocks[number].offset, blocks[number].size};
  }
  
  void EmitX64::EmitVoid(EmitContext&, IR::Inst*) {
-@@ -81,14 +83,15 @@ void EmitX64::PushRSBHelper(Xbyak::Reg64 loc_desc_reg, Xbyak::Reg64 index_reg, I
+@@ -79,16 +79,17 @@ void EmitX64::EmitCallHostFunction(EmitContext& ctx, IR::Inst* inst) {
+ void EmitX64::PushRSBHelper(Xbyak::Reg64 loc_desc_reg, Xbyak::Reg64 index_reg, IR::LocationDescriptor target) {
+     using namespace Xbyak::util;
  
-     const auto iter = block_descriptors.find(target);
-     CodePtr target_code_ptr = iter != block_descriptors.end()
+-    const auto iter = block_descriptors.find(target);
+-    CodePtr target_code_ptr = iter != block_descriptors.end()
 -                                ? iter->second.entrypoint
-+                                ? CodeStart() + iter->second.offset
++    const auto block = GetBasicBlock(target);
++    CodePtr target_code_ptr = block
++                                ? block->entrypoint
                                  : code.GetReturnFromRunCodeAddress();
  
      code.mov(index_reg.cvt32(), dword[r15 + code.GetJitStateInfo().offsetof_rsb_ptr]);
@@ -1440,7 +1595,7 @@ index 902ddef..58dcb90 100644
      EmitPatchMovRcx(target_code_ptr);
  
      code.mov(qword[r15 + index_reg * 8 + code.GetJitStateInfo().offsetof_rsb_location_descriptors], loc_desc_reg);
-@@ -276,12 +279,15 @@ void EmitX64::EmitAddCycles(size_t cycles) {
+@@ -276,12 +277,15 @@ void EmitX64::EmitAddCycles(size_t cycles) {
      code.sub(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], static_cast<u32>(cycles));
  }
  
@@ -1460,19 +1615,21 @@ index 902ddef..58dcb90 100644
  
      switch (cond) {
      case IR::Cond::EQ:
-@@ -338,9 +344,8 @@ EmitX64::BlockDescriptor EmitX64::RegisterBlock(const IR::LocationDescriptor& de
+@@ -338,9 +342,10 @@ EmitX64::BlockDescriptor EmitX64::RegisterBlock(const IR::LocationDescriptor& de
      PerfMapRegister(entrypoint, code.getCurr(), LocationDescriptorToFriendlyName(descriptor));
      Patch(descriptor, entrypoint);
  
 -    BlockDescriptor block_desc{entrypoint, size};
 -    block_descriptors.insert({IR::LocationDescriptor{descriptor.Value()}, block_desc});
 -    return block_desc;
-+    block_descriptors.insert({IR::LocationDescriptor{descriptor.Value()}, BlockPlace{static_cast<u32>(static_cast<const u8*>(entrypoint) - CodeStart()), static_cast<u32>(size)}});
++    auto& block = blocks[blocks.Get(descriptor)];
++    block.offset = static_cast<u32>(static_cast<const u8*>(entrypoint) - CodeStart());
++    block.size = static_cast<u32>(size);
 +    return BlockDescriptor{entrypoint, size};
  }
  
  void EmitX64::EmitTerminal(IR::Terminal terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
-@@ -354,28 +359,27 @@ void EmitX64::EmitTerminal(IR::Terminal terminal, IR::LocationDescriptor initial
+@@ -354,61 +359,58 @@ void EmitX64::EmitTerminal(IR::Terminal terminal, IR::LocationDescriptor initial
      });
  }
  
@@ -1490,17 +1647,17 @@ index 902ddef..58dcb90 100644
 -        EmitPatchJz(target_desc, target_code_ptr);
 -    }
 +void EmitX64::AddPatchSite(const IR::LocationDescriptor& target, PatchKind kind, CodePtr place) {
-+    const auto [it, added] = patch_information.insert({target, last_site});
-+    patch_sites.push_back({static_cast<u32>(static_cast<const u8*>(place) - CodeStart()), it->second << 2 | static_cast<u32>(kind)});
-+    it.value() = static_cast<u32>(patch_sites.size() - 1);
++    u32& first = blocks[blocks.Get(target)].site;
++    patch_sites.push_back({static_cast<u32>(static_cast<const u8*>(place) - CodeStart()), first << 2 | static_cast<u32>(kind)});
++    first = static_cast<u32>(patch_sites.size() - 1);
 +}
  
 -    for (CodePtr location : patch_info.jmp) {
 -        code.SetCodePtr(location);
 -        EmitPatchJmp(target_desc, target_code_ptr);
 +void EmitX64::Patch(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr) {
-+    const auto first = patch_information.find(target_desc);
-+    if (first == patch_information.end()) {
++    const u32 number = blocks.Find(target_desc);
++    if (number == BlockTable::none) {
 +        return;
      }
 +    const CodePtr save_code_ptr = code.getCurr();
@@ -1508,7 +1665,7 @@ index 902ddef..58dcb90 100644
 -    for (CodePtr location : patch_info.mov_rcx) {
 -        code.SetCodePtr(location);
 -        EmitPatchMovRcx(target_code_ptr);
-+    for (u32 i = first->second; i != last_site; i = patch_sites[i].next >> 2) {
++    for (u32 i = blocks[number].site; i != BlockTable::no_site; i = patch_sites[i].next >> 2) {
 +        code.SetCodePtr(CodeStart() + patch_sites[i].place);
 +        switch (static_cast<PatchKind>(patch_sites[i].next & 3)) {
 +        case PatchKind::Jg: EmitPatchJg(target_desc, target_code_ptr); break;
@@ -1519,18 +1676,74 @@ index 902ddef..58dcb90 100644
      }
  
      code.SetCodePtr(save_code_ptr);
-@@ -390,6 +394,7 @@ void EmitX64::Unpatch(const IR::LocationDescriptor& target_desc) {
+ }
+ 
+ void EmitX64::Unpatch(const IR::LocationDescriptor& target_desc) {
+-    if (patch_information.count(target_desc)) {
+-        Patch(target_desc, nullptr);
+-    }
++    Patch(target_desc, nullptr);
+ }
+ 
  void EmitX64::ClearCache() {
-     block_descriptors.clear();
-     patch_information.clear();
-+    patch_sites.clear();
+-    block_descriptors.clear();
+-    patch_information.clear();
++    blocks.clear();
++    block_pages.clear();
++    patch_sites = {};
  
      PerfMapClear();
  }
+ 
+-void EmitX64::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescriptor>& locations) {
++void EmitX64::InvalidateBasicBlocks(const std::vector<u32>& numbers) {
+     code.EnableWriting();
+     SCOPE_EXIT {
+         code.DisableWriting();
+     };
+ 
+-    for (const auto& descriptor : locations) {
+-        const auto it = block_descriptors.find(descriptor);
+-        if (it == block_descriptors.end()) {
++    for (const u32 number : numbers) {
++        if (!blocks[number].size) {
+             continue;
+         }
+ 
+-        Unpatch(descriptor);
++        Unpatch(blocks[number].Location());
+ 
+-        block_descriptors.erase(it);
++        blocks[number].size = 0;
+     }
+ }
+ 
 diff --git a/src/dynarmic/backend/x64/emit_x64.h b/src/dynarmic/backend/x64/emit_x64.h
-index 5a46f04..05a23d3 100644
+index 5a46f04..b5ff4fe 100644
 --- a/src/dynarmic/backend/x64/emit_x64.h
 +++ b/src/dynarmic/backend/x64/emit_x64.h
+@@ -6,6 +6,7 @@
+ #pragma once
+ 
+ #include <array>
++#include <deque>
+ #include <functional>
+ #include <memory>
+ #include <optional>
+@@ -14,12 +15,11 @@
+ #include <vector>
+ 
+ #include <mcl/bitsizeof.hpp>
+-#include <tsl/robin_map.h>
+-#include <tsl/robin_set.h>
+ #include <xbyak/xbyak.h>
+ #include <xbyak/xbyak_util.h>
+ 
+ #include "dynarmic/backend/exception_handler.h"
++#include "dynarmic/backend/x64/block_table.h"
+ #include "dynarmic/backend/x64/reg_alloc.h"
+ #include "dynarmic/common/fp/fpcr.h"
+ #include "dynarmic/ir/location_descriptor.h"
 @@ -63,6 +63,9 @@ struct EmitContext {
      IR::Block& block;
  
@@ -1541,6 +1754,15 @@ index 5a46f04..05a23d3 100644
  };
  
  using SharedLabel = std::shared_ptr<Xbyak::Label>;
+@@ -88,7 +91,7 @@ public:
+     virtual void ClearCache();
+ 
+     /// Invalidates a selection of basic blocks.
+-    void InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescriptor>& locations);
++    void InvalidateBasicBlocks(const std::vector<u32>& numbers);
+ 
+ protected:
+     // Microinstruction emitters
 @@ -103,7 +106,7 @@ protected:
      // Helpers
      virtual std::string LocationDescriptorToFriendlyName(const IR::LocationDescriptor&) const = 0;
@@ -1550,7 +1772,7 @@ index 5a46f04..05a23d3 100644
      BlockDescriptor RegisterBlock(const IR::LocationDescriptor& location_descriptor, CodePtr entrypoint, size_t size);
      void PushRSBHelper(Xbyak::Reg64 loc_desc_reg, Xbyak::Reg64 index_reg, IR::LocationDescriptor target);
  
-@@ -122,12 +125,15 @@ protected:
+@@ -122,12 +125,14 @@ protected:
      virtual void EmitTerminalImpl(IR::Term::CheckHalt terminal, IR::LocationDescriptor initial_location, bool is_single_step) = 0;
  
      // Patching
@@ -1566,25 +1788,20 @@ index 5a46f04..05a23d3 100644
 +        u32 place;  // offset from the start of the code
 +        u32 next;   // index of the next site * 4 + kind of this one
      };
-+    static constexpr u32 last_site = 0x3FFF'FFFF;
 +    void AddPatchSite(const IR::LocationDescriptor& target, PatchKind kind, CodePtr place);
      void Patch(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr);
      virtual void Unpatch(const IR::LocationDescriptor& target_desc);
      virtual void EmitPatchJg(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr = nullptr) = 0;
-@@ -138,8 +144,14 @@ protected:
+@@ -138,8 +143,10 @@ protected:
      // State
      BlockOfCode& code;
      ExceptionHandler exception_handler;
 -    tsl::robin_map<IR::LocationDescriptor, BlockDescriptor> block_descriptors;
 -    tsl::robin_map<IR::LocationDescriptor, PatchInformation> patch_information;
-+    struct BlockPlace {
-+        u32 offset;  // from the start of the code
-+        u32 size;
-+    };
 +    const u8* CodeStart() const { return code.getCode(); }
-+    tsl::robin_map<IR::LocationDescriptor, BlockPlace> block_descriptors;
-+    tsl::robin_map<IR::LocationDescriptor, u32> patch_information;  // index of the first site
-+    std::vector<PatchSite> patch_sites;
++    BlockTable blocks;
++    BlockPages block_pages;
++    std::deque<PatchSite> patch_sites;
  };
  
  }  // namespace Dynarmic::Backend::X64
@@ -1642,9 +1859,18 @@ index 98197c2..7bdb608 100644
      }
  }
 diff --git a/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc b/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
-index 272b896..de41aa4 100644
+index 272b896..8462b21 100644
 --- a/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
 +++ b/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
+@@ -45,7 +45,7 @@ FakeCall AxxEmitX64::FastmemCallback(u64 rip_) {
+     if (iter->second.recompile) {
+         const auto marker = iter->second.marker;
+         do_not_fastmem.insert(marker);
+-        InvalidateBasicBlocks({std::get<0>(marker)});
++        InvalidateBasicBlocks({blocks.Get(std::get<0>(marker))});
+     }
+ 
+     return result;
 @@ -95,12 +95,12 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
  
      if (fastmem_marker) {

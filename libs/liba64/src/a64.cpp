@@ -43,6 +43,7 @@ struct a64_cpu final : Direct, A64::BlockStore {
     std::optional<A64::Jit> jit;
     std::vector<std::uint32_t> words;
     std::uint64_t words_at = 0;
+    std::vector<unsigned char> found;
 
     void halt(int why, std::uint64_t pc) {
         reason = why;
@@ -93,7 +94,7 @@ struct a64_cpu final : Direct, A64::BlockStore {
         const std::uint64_t pc = pc_of(location);
         a64_cache::Entry e;
         std::uint32_t word;
-        if (!config.stable(config.user, pc) || !config.cache->get(key(location), e) || !config.stable(config.user, pc + e.guest_size - 1)) return false;
+        if (!config.stable(config.user, pc) || !config.cache->get(key(location), e, found) || !config.stable(config.user, pc + e.guest_size - 1)) return false;
         if (config.fetch && !config.fetch(config.user, pc, &word)) return false;
         if (!a64_cache::same_code(e, pc)) return false;
         block = {location, e.guest_size, e.code_size, e.fix_count, e.bytes() + e.code_at(), reinterpret_cast<const StoredFix*>(e.bytes() + e.fixes_at())};
@@ -251,6 +252,8 @@ void a64_cache_destroy(a64_cache* cache) {
 }
 
 int a64_cache_open(a64_cache* cache, int fd, uint64_t owner) try { return cache->open(fd, owner); } catch (...) { return 0; }
+
+void a64_cache_only_read(a64_cache* cache) { cache->only_read(); }
 
 int64_t a64_cache_save(a64_cache* cache, int fd) try { return cache->save(fd); } catch (...) { return -1; }
 
