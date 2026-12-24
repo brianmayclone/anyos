@@ -8,7 +8,7 @@ printf '%s\n' 'LIBRARY KERNEL32.dll' EXPORTS ExitProcess@4 GetLastError@0 >"$tmp
 printf '%s\n' 'LIBRARY CRYPT32.dll' EXPORTS CertOpenStore@20 CertCloseStore@8 CertEnumCertificatesInStore@8 \
     CertFreeCertificateContext@4 CryptQueryObject@44 CertGetCertificateContextProperty@16 CertGetNameStringW@24 \
     CertVerifyTimeValidity@8 CryptFindOIDInfo@12 CryptDecodeObject@28 \
-    CertFindCertificateInStore@24 CertAddCertificateLinkToStore@16 CertStrToNameW@28 CertNameToStrW@20 >"$tmp/crypt.def"
+    CertFindCertificateInStore@24 CertAddCertificateLinkToStore@16 CertStrToNameW@28 CertNameToStrW@20 CryptFormatObject@36 >"$tmp/crypt.def"
 for target in i686 x86_64; do
     arch=i386 output=$1
     if [[ $target == x86_64 ]]; then

@@ -3728,6 +3728,7 @@ crypt32.dll!CryptMsgUpdate=forward:wxegdi.dll!CryptMsgUpdate
 crypt32.dll!CryptDecodeObject=forward:wxegdi.dll!CryptDecodeObject
 crypt32.dll!CertNameToStrW=forward:wxegdi.dll!CertNameToStrW
 crypt32.dll!CertStrToNameW=forward:wxegdi.dll!CertStrToNameW
+crypt32.dll!CryptFormatObject=forward:wxegdi.dll!CryptFormatObject
 crypt32.dll!CryptHashPublicKeyInfo=forward:wxegdi.dll!CryptHashPublicKeyInfo
 crypt32.dll!CertVerifyCertificateChainPolicy=forward:wxegdi.dll!CertVerifyCertificateChainPolicy
 wintrust.dll!WinVerifyTrust=forward:wxegdi.dll!WinVerifyTrust

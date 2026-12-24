@@ -163,3 +163,41 @@ CertStrToNameW(u32 encoding, const u16 *text, u32 flags, void *reserved, u8 *out
 #undef SPACE
 #undef SEPARATOR
 }
+
+// Names in the order of their encoding. Everything else is shown as bytes,
+// as Windows does for types without a formatter. That includes extensions
+// for which Windows has a text of its own.
+int WIN(CryptFormatObject, 36)
+CryptFormatObject(u32 encoding, u32 type, u32 flags, void *structure, const char *kind, const u8 *data, u32 count,
+                  u16 *out, u32 *size) {
+    enum { MULTILINE = 1, NO_HEX = 0x10 };
+    (void)structure;
+    if (!(encoding & 1) || !data || !count || count > ENCODED_LIMIT || !size) return error(BAD_ARGUMENT);
+    u16 *text;
+    u32 n = 0;
+    if ((uintptr_t)kind == 7 || (uintptr_t)kind == 20) { // X509_NAME, X509_UNICODE_NAME
+        int lines = (flags & MULTILINE) || (type & 0x200);
+        u32 style = (type & 1 ? 1u : type & 4 ? 2u : 3u) | (lines ? 0x8000000u : type & 0x100 ? 0x40000000u : 0) |
+                    (type & 0x400 ? 0x10000000u : 0) | (type & 0x800 ? 0x2000000u : 0);
+        Blob name = {count, (u8 *)data};
+        u32 room = CertNameToStrW(1, &name, style, NULL, 0);
+        if (!room) return 0;
+        if (!(text = malloc((room + 2) * 2))) return error(NO_MEMORY);
+        n = CertNameToStrW(1, &name, style, text, room);
+        if (lines && n > 1) text[n - 1] = '\r', text[n] = '\n', text[n + 1] = 0, n += 2;
+    } else {
+        if (flags & NO_HEX) return error(2);
+        if (!(text = malloc(count * 6))) return error(NO_MEMORY);
+        for (u32 i = 0; i < count; ++i) {
+            text[n++] = (u16)"0123456789abcdef"[data[i] >> 4];
+            text[n++] = (u16)"0123456789abcdef"[data[i] & 15];
+            text[n++] = i + 1 < count ? ' ' : 0;
+        }
+    }
+    u32 room = *size;
+    *size = n * 2;
+    int ok = !out || room >= n * 2;
+    if (out && ok) memcpy(out, text, n * 2);
+    free(text);
+    return ok || error(MORE_DATA);
+}

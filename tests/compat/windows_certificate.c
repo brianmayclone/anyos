@@ -25,6 +25,7 @@ API const Oid *CryptFindOIDInfo(U, const void *, U);
 API int CryptDecodeObject(U, const char *, const B *, U, U, void *, U *);
 API const Context *CertFindCertificateInStore(H, U, U, U, const void *, const Context *);
 API int CertStrToNameW(U, const W *, U, void *, B *, U *, const W **);
+API int CryptFormatObject(U, U, U, void *, const char *, const B *, U, void *, U *);
 API U CertNameToStrW(U, const Blob *, U, W *, U);
 API int CertAddCertificateLinkToStore(H, const Context *, U, const Context **);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
@@ -155,8 +156,15 @@ void mainCRTStartup(void) {
     CHECK(CertStrToNameW(1, L"O=\"A, \"\"B\"\"\"; OID.2.5.4.11=x+CN=yy", 3, NULL, buffer, &n, NULL));
     Blob dn = {n, buffer};
     CHECK(CertNameToStrW(1, &dn, 3, text, 256) == 27 && same(text, L"O=\"A, \"\"B\"\"\", OU=x + CN=yy", 54));
+    U bytes = sizeof text;
+    CHECK(CryptFormatObject(1, 0, 0, NULL, (const char *)7, name, sizeof name, text, &bytes) && bytes == 26 && same(text, L"C=US, CN=\x00e4" L"b", 26));
+    bytes = sizeof text;
+    CHECK(CryptFormatObject(1, 0, 1, NULL, (const char *)7, name, sizeof name, text, &bytes) && bytes == 30 && same(text, L"C=US\r\nCN=\x00e4" L"b\r\n", 30));
+    CHECK(!CryptFormatObject(1, 0, 0, NULL, (const char *)7, name, sizeof name, text, (bytes = 4, &bytes)) && GetLastError() == 234 && bytes == 26);
+    bytes = sizeof text;
+    CHECK(CryptFormatObject(1, 0, 0, NULL, "1.2.3", id, sizeof id, text, &bytes) && bytes == 24 && same(text, L"04 02 ab cd", 24));
     n = sizeof buffer;
-    CHECK(CertStrToNameW(1, L"O=a, C=US", 0x2000003, NULL, buffer, &n, NULL) && buffer[8] == 6);
+    CHECK(CertStrToNameW(1, L"O=a, C=US", 0x2000003, NULL, buffer, &n, NULL) && buffer[10] == 6);
     n = sizeof buffer;
     CHECK(CertStrToNameW(1, L"", 3, NULL, buffer, &n, NULL) && n == 2 && buffer[0] == 0x30 && !buffer[1]);
     static const W bad[] = L"CN=a, bad";
