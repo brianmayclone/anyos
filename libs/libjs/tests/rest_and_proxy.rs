@@ -32,6 +32,17 @@ fn arrow_functions_see_the_arguments_around_them() {
 }
 
 #[test]
+fn rest_parameters_can_be_patterns() {
+    check("function f(...[a, b = 5, ...c]) { return a + ':' + b + ':' + c } f(1) + f(1, 2, 3, 4)", "1:5:1:2:3,4");
+    check("function f(x, ...[a, { n, ...o }]) { return x + a + n + JSON.stringify(o) } f(1, 2, { n: 3, m: 4 })", "6{\"m\":4}");
+    check("var f = (...{ length, 0: first }) => length + first; f(7, 8)", "9");
+    check("var f = (...[a]) => () => a; f(4)() + f.length", "4");
+    check("function f(...[e, t]) { return [1].map(x => x + t).join() + arguments.length } f(0, 2)", "32");
+    check("class A { constructor(...[a]) { this.a = a } m(...[a, b]) { return this.a + b } } new A(3).m(0, 4)", "7");
+    check("function f(...[a, b]) { return a + b } var s = 0; for (var i = 0; i < 2000; i++) s += f(i, 1); s", "2001000");
+}
+
+#[test]
 fn spread_calls() {
     check("var a = [1, 2]; function f(...r) { r.push(3); return r.length } f(...a) + ':' + a.length", "3:2");
     check("var o = { n: 5, f(...r) { return this.n + r.length } }; o.f(...[1, 2], 3)", "8");

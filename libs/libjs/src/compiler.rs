@@ -3099,12 +3099,16 @@ impl Compiler {
 
         // Reserve a local for the rest param (holds an array of trailing args).
         let rest_slot: Option<u16> = if let Some(ri) = rest_param_idx {
-            if let Pattern::Ident(ref n) = params[ri].pattern {
-                let slot = func_scope.add_local(n.clone());
-                Some(slot)
-            } else {
-                None
-            }
+            let slot = match &params[ri].pattern {
+                Pattern::Ident(n) => func_scope.add_local(n.clone()),
+                // `(...[first, second])` takes the array apart in the prologue.
+                pattern => {
+                    let slot = func_scope.add_local("__destr_rest".into());
+                    destr_params.push((slot, pattern.clone()));
+                    slot
+                }
+            };
+            Some(slot)
         } else {
             None
         };
