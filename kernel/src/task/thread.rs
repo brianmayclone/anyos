@@ -219,7 +219,8 @@ impl PartialEq<ThreadState> for AtomicThreadState {
 }
 
 /// Size of the FPU/SSE/AVX save area.
-/// 2688 bytes = XSAVE with x87 + SSE + AVX + AVX-512 in the standard layout.
+/// 2688 bytes = XSAVE with x87 + SSE + AVX + AVX-512 at most: Intel needs
+/// all of it, AMD 2432.
 /// Without AVX-512 the first 832 are in use (512 legacy + 64 header + 256 YMM_Hi128).
 /// Falls back to using only the first 512 bytes (FXSAVE) on CPUs without XSAVE.
 pub const FPU_STATE_SIZE: usize = 2688;

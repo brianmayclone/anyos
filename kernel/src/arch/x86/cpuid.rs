@@ -448,6 +448,8 @@ pub const AVX512_XSTATE_MASK: u32 = 0xe0;
 
 /// What programs may use, the same on all CPUs. [`enable_xsave`] sets it.
 static XSTATE: AtomicU32 = AtomicU32::new(USER_XSTATE_MASK);
+/// Where AVX-512 ends, 0 without it. Intel and AMD place its parts differently.
+static AVX512_END: AtomicU32 = AtomicU32::new(0);
 /// XSAVEOPT leaves out what did not change since it was loaded.
 pub static HAS_XSAVEOPT: AtomicBool = AtomicBool::new(false);
 
@@ -458,18 +460,24 @@ pub fn user_xstate_mask() -> u32 {
 
 /// Bytes of the register state that hold something.
 pub fn user_xstate_size() -> usize {
-    if user_xstate_mask() & AVX512_XSTATE_MASK != 0 { 2688 } else { 832 }
+    AVX512_END.load(Ordering::Relaxed).max(832) as usize
 }
 
-/// AVX-512 with its parts where the standard layout has them.
-fn avx512_layout() -> bool {
-    cpuid(7, 0).1 & 1 << 16 != 0
-        && cpuid(0xd, 0).0 & AVX512_XSTATE_MASK == AVX512_XSTATE_MASK
-        && crate::task::thread::FPU_STATE_SIZE >= 2688
-        && [(5, 64, 1088), (6, 512, 1152), (7, 1024, 1664)].iter().all(|&(part, size, offset)| {
-            let (len, at, flags, _) = cpuid(0xd, part);
-            (len, at) == (size, offset) && flags & 1 == 0
-        })
+/// The end of the AVX-512 state if all of its parts fit into the buffer, one
+/// behind the other.
+fn avx512_end() -> Option<u32> {
+    if cpuid(7, 0).1 & 1 << 16 == 0 || cpuid(0xd, 0).0 & AVX512_XSTATE_MASK != AVX512_XSTATE_MASK {
+        return None;
+    }
+    let mut end = 832;
+    for (part, size) in [(5, 64), (6, 512), (7, 1024)] {
+        let (len, at, flags, _) = cpuid(0xd, part);
+        if len != size || at < end || flags & 1 != 0 {
+            return None;
+        }
+        end = at + len;
+    }
+    (end as usize <= crate::task::thread::FPU_STATE_SIZE).then_some(end)
 }
 
 pub fn enable_xsave() -> bool {
@@ -486,10 +494,15 @@ pub fn enable_xsave() -> bool {
     }
     // The first CPU decides. The others have to offer the same.
     let first = !HAS_XSAVE.load(Ordering::Acquire);
-    let avx512 = avx512_layout();
-    if first && avx512 {
-        XSTATE.store(USER_XSTATE_MASK | AVX512_XSTATE_MASK, Ordering::Relaxed);
-    } else if !first && user_xstate_mask() & AVX512_XSTATE_MASK != 0 && !avx512 {
+    let avx512 = avx512_end();
+    if first {
+        if let Some(end) = avx512 {
+            AVX512_END.store(end, Ordering::Relaxed);
+            XSTATE.store(USER_XSTATE_MASK | AVX512_XSTATE_MASK, Ordering::Relaxed);
+        }
+    } else if user_xstate_mask() & AVX512_XSTATE_MASK != 0
+        && avx512 != Some(AVX512_END.load(Ordering::Relaxed))
+    {
         return false;
     }
     let saves_changes = cpuid(0xd, 1).0 & 1 != 0;

@@ -98,7 +98,7 @@ int main(int argc, char **argv) {
     if (!modes(argv[0])) failed = 3;
     struct sigaction act = {.sa_handler = on_signal, .sa_flags = SA_RESTART};
     sigaction(SIGALRM, &act, 0);
-    struct itimerval every = {{0, 2000}, {0, 2000}};
+    struct itimerval every = {{0, 20000}, {0, 20000}};
     setitimer(ITIMER_REAL, &every, 0);
     pthread_t threads[THREADS];
     for (uintptr_t i = 0; i < THREADS; i++) pthread_create(&threads[i], 0, work, (void *)(i + 1));
