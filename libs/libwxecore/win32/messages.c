@@ -1620,6 +1620,7 @@ static void capture_mouse(uint64_t *event) {
 // Takes over the state that a native size message reports. The program
 // hears of a change before the new size, as after ShowWindow on Windows.
 static int root_zoom(uintptr_t h, int zoomed) {
+    int r[4], known = GetWindowRect(h, r);
     enter();
     Window64 *b = h ? binding(h) : NULL;
     // A maximized borderless popup keeps its own state, see ShowWindow.
@@ -1627,17 +1628,20 @@ static int root_zoom(uintptr_t h, int zoomed) {
         leave();
         return 0;
     }
-    int changed = b->zoomed != zoomed;
+    int changed = b->zoomed != zoomed, resized = 0;
+    for (int i = 0; known && i < 4; ++i) {
+        resized |= b->told[i] != r[i];
+        b->told[i] = r[i];
+    }
     u32 serial = b->serial;
     b->zoomed = zoomed;
     if (b->zoom_request == (zoomed ? 2u : 1u)) b->zoom_request = 0;
     if (b->zoom_request) zoomed = b->zoom_request == 2;
     b->style = (b->style & ~0x01000000u) | (zoomed ? 0x01000000u : 0);
     leave();
-    int r[4];
-    if (changed && GetWindowRect(h, r)) {
-        // SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE | SWP_STATECHANGED
-        WindowPos64 p = {h, 0, r[0], r[1], r[2] - r[0], r[3] - r[1], 0x8034};
+    if (known && (changed || resized)) {
+        // SWP_NOZORDER | SWP_NOACTIVATE, SWP_FRAMECHANGED | SWP_STATECHANGED
+        WindowPos64 p = {h, 0, r[0], r[1], r[2] - r[0], r[3] - r[1], changed ? 0x8034 : 0x14};
         call_bound(h, serial, 0x47, 0, (uintptr_t)&p);
     }
     return changed;

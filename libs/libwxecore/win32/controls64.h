@@ -439,6 +439,16 @@ static u32 child_serial(uintptr_t h) {
     return serial;
 }
 
+// A top-level window hears of its position as well. Its WM_SIZE and WM_MOVE
+// come from the desktop.
+static u32 root_serial(uintptr_t h) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    u32 serial = b && !child_parent(b) && b->proc && b->tid == me() ? b->serial : 0;
+    leave();
+    return serial;
+}
+
 // DefWindowProc derives WM_SIZE and WM_MOVE from WM_WINDOWPOSCHANGED.
 // A subclass consuming the latter must be able to suppress both.
 static void child_placed(uintptr_t h, uintptr_t data) {
@@ -456,9 +466,10 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
     WindowPos64 p = {h, after, x, y, w, height, flags};
     int done;
     if (!serial && by_owner(h, PLACE_WINDOW, 0, &p, &done)) return done;
+    if (!serial) serial = root_serial(h);
     if (serial && !(flags & 0x400)) { // SWP_NOSENDCHANGING
         call_bound(h, serial, 0x46, 0, (uintptr_t)&p);
-        if (child_serial(h) != serial) return fail(1400);
+        if (child_serial(h) != serial && root_serial(h) != serial) return fail(1400);
         p.hwnd = h;
     }
     // Compare the actual bounds after WM_WINDOWPOSCHANGING has had a
@@ -486,6 +497,15 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
                 p.flags |= 1; // SWP_NOSIZE
             if ((p.flags & 7) == 7 && !(p.flags & 0xe0))
                 return result; // No geometry, z-order, frame or visibility change.
+            if (root) { // The desktop may have limited the size.
+                p.x = (int)after_rect[0], p.y = (int)after_rect[1];
+                p.w = (int)(after_rect[2] - after_rect[0]), p.h = (int)(after_rect[3] - after_rect[1]);
+                enter();
+                window = binding(h);
+                if (window && window->serial == serial)
+                    for (int i = 0; i < 4; ++i) window->told[i] = (int)after_rect[i];
+                leave();
+            }
         }
         call_bound(h, serial, 0x47, 0, (uintptr_t)&p);
     }

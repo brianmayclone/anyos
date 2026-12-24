@@ -839,13 +839,18 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             let (w, h) = if fullscreen {
                 (w as u32, h as u32)
             } else if flags & 1 == 0 {
-                let (w, h) = s.frame.client(w as u32, h as u32);
-                // Windows cuts windows that are no popups at the size of the
-                // screen instead of refusing them (ptMaxTrackSize).
+                // Windows cuts each side of windows that are no popups instead of
+                // refusing them (ptMaxTrackSize).
                 let style = surface.window_style.load(Ordering::Acquire);
-                match screen_size() {
-                    Some((sw, sh)) if style & WS_THICKFRAME != 0 || style & 0xc000_0000 == 0 => (w.min(sw), h.min(sh)),
-                    _ => (w, h),
+                let framed = style & WS_THICKFRAME != 0 || style & 0xc000_0000 == 0;
+                let limits = current_process_pd().map(|pd| display_for(pd, &s))
+                    .filter(|m| framed && m.size().0 != 0 && m.size().1 != 0);
+                if let Some(m) = limits {
+                    let (w, h) = s.frame.client((w as u32).min(m.metric(59, m.dpi)), (h as u32).min(m.metric(60, m.dpi)));
+                    // The client area below a system caption stays on the screen.
+                    if s.frame.top != 0 { (w.min(m.size().0), h.min(m.size().1)) } else { (w, h) }
+                } else {
+                    s.frame.client(w as u32, h as u32)
                 }
             } else {
                 (s.width, s.height)
@@ -1613,7 +1618,8 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     let titled = style & WS_CAPTION == WS_CAPTION;
     if standalone_popup || lender || titled || embedded != 0 || style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
         if let Some((w, h)) = screen_size() {
-            if let Some(full) = surface_size(w.min(4096), h.min(4096)) {
+            // Room for SM_CXMAXTRACK by SM_CYMAXTRACK at the largest scale.
+            if let Some(full) = surface_size((w + 28).min(4096), (h + 28).min(4096)) {
                 size = size.max(full);
             }
         }
@@ -2732,7 +2738,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         let needs_mode = if nr == DISPLAY_CAPS {
             matches!(arg as u32, 4 | 6 | 8 | 10 | 117 | 118)
         } else {
-            matches!(arg as u32, 0 | 1 | 16 | 17 | 78..=80)
+            matches!(arg as u32, 0 | 1 | 16 | 17 | 59 | 60 | 78..=80)
         };
         let display = if needs_mode { display_for(pd, &s) } else { s.metrics((0, 0)) };
         return match nr {

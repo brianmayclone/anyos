@@ -11,7 +11,7 @@ imports() {
 }
 imports kernel32 GetModuleHandleA ExitProcess Sleep
 imports user32 RegisterClassW CreateWindowExW DefWindowProcW PeekMessageW DispatchMessageW ShowWindow DestroyWindow \
-    GetWindowRect GetClientRect SetWindowPos SetWindowRgn GetWindowRgn
+    GetWindowRect GetClientRect SetWindowPos SetWindowRgn GetWindowRgn GetSystemMetrics
 imports gdi32 CreateRectRgn EqualRgn
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
     -c "$(dirname "$0")/windows_chrome_region.c" -o "$work/test.obj"

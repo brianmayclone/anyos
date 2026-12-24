@@ -54,6 +54,12 @@ impl DisplayMetrics {
             // frame extends beyond the desktop, the caption occupies client space.
             16 => return self.screen.0, // SM_CXFULLSCREEN
             17 => return self.screen.1.saturating_sub(self.metric(4, dpi)), // SM_CYFULLSCREEN
+            // Largest size of a window that the user drags: the resize frame and
+            // two pixels per side extend beyond the desktop.
+            59 | 60 => {
+                let screen = if index == 59 { self.screen.0 } else { self.screen.1 };
+                return screen + 2 * self.metric(index - 27, dpi) + 4;
+            }
             0 | 78 => return self.screen.0, // SM_CXSCREEN, SM_CXVIRTUALSCREEN
             1 | 79 => return self.screen.1,
             80 => return (self.screen.0 != 0 && self.screen.1 != 0) as u32,
@@ -125,6 +131,12 @@ pub fn mode(native: (u32, u32), index: u32) -> Option<(u32, u32)> {
 
 pub fn valid_mode(native: (u32, u32), wanted: (u32, u32)) -> bool {
     (0..).map_while(|i| mode(native, i)).any(|m| m == wanted)
+}
+
+#[test]
+fn track_size_exceeds_the_desktop() {
+    let m = DisplayMetrics::new((1024, 768), 100, 100);
+    assert_eq!((m.metric(59, 96), m.metric(60, 96)), (1036, 780));
 }
 
 #[test]

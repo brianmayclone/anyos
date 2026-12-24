@@ -46,6 +46,7 @@ typedef struct {
     uintptr_t dialog_font;
     u32 menu_hash; // of the menu that the desktop shows
     int erased;    // no WM_ERASEBKGND is due
+    int told[4];   // outer bounds in the last WM_WINDOWPOSCHANGED
 } Window64;
 static Window64 bindings[WINDOWS];
 static u32 pending_lists;

@@ -27,9 +27,17 @@ API int GetWindowRgn(H, H);
 API H CreateRectRgn(int, int, int, int);
 API int EqualRgn(H, H);
 
-static int own;
+API int GetSystemMetrics(int);
+
+static int own, changing, changed, placed[2];
 static H proc(H h, U m, H w, H l) {
     if (own && m == 0x83 && w) return 0x300; // WM_NCCALCSIZE: all is client, WVR_REDRAW
+    if (m == 0x46) ++changing;
+    if (m == 0x47) { // WINDOWPOS after two handles and the position
+        ++changed;
+        placed[0] = ((const int *)l)[6];
+        placed[1] = ((const int *)l)[7];
+    }
     return DefWindowProcW(h, m, w, l);
 }
 static void pump(int turns) {
@@ -70,6 +78,18 @@ void mainCRTStartup(void) {
     if (!is(h, 20, 30, 300, 200)) ExitProcess(14);
     pump(20);
     if (!SetWindowRgn(h, 0, 1) || GetWindowRgn(h, none)) ExitProcess(15);
-    if (!DestroyWindow(h)) ExitProcess(16);
+    // The program hears of a new size before SetWindowPos returns.
+    changing = changed = 0;
+    if (!SetWindowPos(h, 0, 0, 0, 450, 350, 0x16) || changing != 1 || changed != 1) ExitProcess(16);
+    if (placed[0] != 450 || placed[1] != 350) ExitProcess(17);
+    pump(20);
+    if (changed != 1) ExitProcess(18); // the echo of the desktop is no news
+    // One side beyond the desktop is limited, the other one still counts.
+    int most = GetSystemMetrics(59);
+    if (most <= GetSystemMetrics(0)) ExitProcess(19);
+    if (!SetWindowPos(h, 0, 0, 0, most + 500, 420, 0x16)) ExitProcess(20);
+    if (!GetWindowRect(h, outer) || outer[2] - outer[0] != most || outer[3] - outer[1] != 420) ExitProcess(21);
+    if (placed[0] != most || placed[1] != 420) ExitProcess(22);
+    if (!DestroyWindow(h)) ExitProcess(23);
     ExitProcess(0);
 }
