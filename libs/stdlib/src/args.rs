@@ -16,7 +16,8 @@
 use crate::{String, Vec};
 
 const MAX_FLAGS: usize = 16;
-const MAX_POSITIONAL: usize = 32;
+/// `positional` has at least this many entries, the unused ones are empty.
+const MIN_POSITIONAL: usize = 32;
 const MAX_OPTS: usize = 8;
 
 /// Parsed command-line arguments.
@@ -25,8 +26,8 @@ pub struct ParsedArgs<'a> {
     flag_count: usize,
     opts: [(u8, &'a str); MAX_OPTS],
     opt_count: usize,
-    /// Positional (non-flag) arguments.
-    pub positional: [&'a str; MAX_POSITIONAL],
+    /// Positional (non-flag) arguments, `pos_count` of them.
+    pub positional: Vec<&'a str>,
     pub pos_count: usize,
 }
 
@@ -102,13 +103,13 @@ fn parse_u32_str(s: &str) -> Option<u32> {
 ///
 /// Returns slices referencing the original `raw` string (zero-copy for the
 /// common case of no backslash escapes inside double quotes).
-fn tokenize_quoted<'a>(raw: &'a str, out: &mut [&'a str], max: usize) -> usize {
+fn tokenize_quoted(raw: &str) -> Vec<&str> {
     let bytes = raw.as_bytes();
     let len = bytes.len();
-    let mut count = 0;
+    let mut out = Vec::new();
     let mut i = 0;
 
-    while i < len && count < max {
+    while i < len {
         // Skip whitespace
         if bytes[i] == b' ' || bytes[i] == b'\t' {
             i += 1;
@@ -129,8 +130,7 @@ fn tokenize_quoted<'a>(raw: &'a str, out: &mut [&'a str], max: usize) -> usize {
             if i < len {
                 i += 1;
             } // skip closing quote
-            out[count] = &raw[start..end];
-            count += 1;
+            out.push(&raw[start..end]);
         } else if bytes[i] == b'\'' {
             // Single-quoted token: literal content
             i += 1; // skip opening quote
@@ -142,20 +142,18 @@ fn tokenize_quoted<'a>(raw: &'a str, out: &mut [&'a str], max: usize) -> usize {
             if i < len {
                 i += 1;
             } // skip closing quote
-            out[count] = &raw[start..end];
-            count += 1;
+            out.push(&raw[start..end]);
         } else {
             // Unquoted token
             let start = i;
             while i < len && bytes[i] != b' ' && bytes[i] != b'\t' {
                 i += 1;
             }
-            out[count] = &raw[start..i];
-            count += 1;
+            out.push(&raw[start..i]);
         }
     }
 
-    count
+    out
 }
 
 /// Tokenize a raw argument string respecting POSIX shell quoting.
@@ -238,14 +236,12 @@ pub fn parse<'a>(raw: &'a str, opts_with_values: &[u8]) -> ParsedArgs<'a> {
         flag_count: 0,
         opts: [(0, ""); MAX_OPTS],
         opt_count: 0,
-        positional: [""; MAX_POSITIONAL],
+        positional: Vec::new(),
         pos_count: 0,
     };
 
-    // Collect tokens into a fixed array for indexed access (quote-aware)
-    const MAX_TOKENS: usize = 32;
-    let mut tokens: [&str; MAX_TOKENS] = [""; MAX_TOKENS];
-    let token_count = tokenize_quoted(raw, &mut tokens, MAX_TOKENS);
+    let tokens = tokenize_quoted(raw);
+    let token_count = tokens.len();
 
     let mut i = 0;
     let mut stop_flags = false;
@@ -255,10 +251,8 @@ pub fn parse<'a>(raw: &'a str, opts_with_values: &[u8]) -> ParsedArgs<'a> {
 
         if stop_flags || !token.starts_with('-') || token.len() < 2 {
             // Positional argument (or single "-" which means stdin in some tools)
-            if result.pos_count < MAX_POSITIONAL {
-                result.positional[result.pos_count] = token;
-                result.pos_count += 1;
-            }
+            result.positional.push(token);
+            result.pos_count += 1;
             i += 1;
             continue;
         }
@@ -313,5 +307,23 @@ pub fn parse<'a>(raw: &'a str, opts_with_values: &[u8]) -> ParsedArgs<'a> {
         i += 1;
     }
 
+    if result.pos_count < MIN_POSITIONAL {
+        result.positional.resize(MIN_POSITIONAL, "");
+    }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_file_of_a_long_list_is_dropped() {
+        let raw = (0..500).map(|i| crate::format!("-v 'f {}'", i)).collect::<Vec<_>>().join(" ");
+        let args = parse(&raw, b"");
+        assert_eq!((args.pos_count, args.pos(499), args.pos(500)), (500, Some("f 499"), None));
+        assert!(args.has(b'v'));
+        assert_eq!(parse("-n 5 a", b"n").opt(b'n'), Some("5"));
+        assert_eq!(parse("", b"").positional[3], "");
+    }
 }
