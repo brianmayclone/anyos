@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Starts an installed macOS application and follows a list of steps:
-  wait SECONDS | expect REGEX | click X Y | right X Y | double X Y | move X Y | key NAME...
+  wait SECONDS | expect REGEX | click X Y | right X Y | double X Y | move X Y | drag X Y X Y | key NAME...
   type TEXT | text TEXT (without return) | shot NAME
 Coordinates are pixels of the 1024x768 screen.
 
@@ -70,6 +70,14 @@ with boot(args, disk, fresh=True, qmp=q, cpus=args.cpus, online=args.online, sta
                 guest.wait(rest[0].encode(), float(rest[1]) if len(rest) > 1 else 20)
             elif what in ("click", "double", "move", "right"):
                 mouse((int(rest[0]), int(rest[1])), *(["right-down", "right-up"] if what == "right" else ["left-down", "left-up"] * "move click double".split().index(what)))
+                time.sleep(.4)
+            elif what == "drag":
+                x, y, to_x, to_y = map(int, rest)
+                mouse((x, y), "left-down")
+                for n in range(1, 21):
+                    mouse((x + (to_x - x) * n // 20, y + (to_y - y) * n // 20))
+                    time.sleep(.03)
+                mouse((to_x, to_y), "left-up")
                 time.sleep(.4)
             elif what == "key":
                 for k in rest:
