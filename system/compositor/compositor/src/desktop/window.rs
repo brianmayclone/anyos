@@ -962,7 +962,9 @@ impl Desktop {
                     self.set_cursor_shape(super::cursors::CursorShape::Arrow);
                 }
                 self.compositor.set_focused_layer(None);
-                let around = around.filter(|p| self.windows.iter().any(|w| w.id == *p));
+                // A menu or dialog gives the focus back to the window it belongs to.
+                let around = around.or(self.popup_parent)
+                    .filter(|p| self.windows.iter().any(|w| w.id == *p && w.minimized_at.is_none()));
                 if let Some(next_id) = around.or_else(|| self.next_in_focus(id)).or(self.windows.last().map(|w| w.id)) {
                     self.focus_window(next_id);
                 } else {
@@ -1092,7 +1094,7 @@ impl Desktop {
         let parent = self.popup_parent.or(self.focused_window.map(|f| self.outermost(f)))?;
         self.windows
             .iter()
-            .any(|w| w.id == parent && !w.is_borderless() && w.owner_tid == popup.owner_tid)
+            .any(|w| w.id == parent && w.id != id && w.owner_tid == popup.owner_tid)
             .then_some(parent)
     }
 
