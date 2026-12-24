@@ -232,6 +232,7 @@ fn lower_pseudo_class_ast(ast: &CssPseudoClassAst) -> Option<PseudoClass> {
         CssPseudoClassAst::Hover => PseudoClass::Hover,
         CssPseudoClassAst::Active => PseudoClass::Active,
         CssPseudoClassAst::Focus => PseudoClass::Focus,
+        CssPseudoClassAst::Link => PseudoClass::Link,
         CssPseudoClassAst::Visited => PseudoClass::Visited,
         CssPseudoClassAst::FirstChild => PseudoClass::FirstChild,
         CssPseudoClassAst::LastChild => PseudoClass::LastChild,

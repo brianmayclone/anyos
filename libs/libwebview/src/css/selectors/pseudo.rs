@@ -9,6 +9,7 @@ fn parse_pseudo_class_from_name(lower: &str, p: &mut Parser) -> Option<PseudoCla
         "hover" => Some(PseudoClass::Hover),
         "active" => Some(PseudoClass::Active),
         "focus" => Some(PseudoClass::Focus),
+        "link" | "any-link" | "-webkit-any-link" | "-moz-any-link" => Some(PseudoClass::Link),
         "visited" => Some(PseudoClass::Visited),
         "first-child" => Some(PseudoClass::FirstChild),
         "last-child" => Some(PseudoClass::LastChild),

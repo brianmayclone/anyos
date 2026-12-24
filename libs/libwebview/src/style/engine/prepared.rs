@@ -283,6 +283,9 @@ fn step_names(step: &SimpleSelector, names: &mut Vec<u64>) {
                 &["checked"]
             }
             PseudoClass::Disabled | PseudoClass::Enabled => &["disabled"],
+            PseudoClass::Link => &["href"],
+            // Never matches, so no change can matter.
+            PseudoClass::Visited => &[],
             PseudoClass::Required | PseudoClass::Optional => &["required"],
             PseudoClass::ReadOnly | PseudoClass::ReadWrite => &["readonly", "disabled", "contenteditable", "type"],
             PseudoClass::PlaceholderShown => &["placeholder"],

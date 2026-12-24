@@ -549,6 +549,8 @@ pub(super) fn max_content_width(
         // text node. One such space survives between inline siblings.
         // Hold it until the next in-flow contribution is known.
         let mut pending_space = None;
+        // Floats stand beside the line.
+        let mut floats = 0i32;
         for &cid in children {
             let cst = &styles[cid];
             if cst.display == Display::None {
@@ -580,11 +582,25 @@ pub(super) fn max_content_width(
             let contribution = measure_max_content(dom, styles, pseudo, cid, images, viewport_w)
                 + cst.margin_left
                 + cst.margin_right;
+            if cst.float != crate::style::FloatVal::None {
+                if cst.clear != crate::style::ClearVal::None {
+                    widest = widest.max(floats);
+                    floats = 0;
+                }
+                floats = floats.saturating_add(contribution.max(0));
+                continue;
+            }
+            if dom.tag(cid) == Some(Tag::Br) {
+                widest = widest.max(total.saturating_add(floats));
+                (total, floats, pending_space) = (0, 0, None);
+                continue;
+            }
             if matches!(dom.get(cid).node_type, NodeType::Element { .. })
                 && !inline_fragment(cst.display)
             {
-                widest = widest.max(total).max(contribution);
+                widest = widest.max(total.saturating_add(floats)).max(contribution);
                 pending_space = None;
+                floats = 0;
                 total = 0;
                 continue;
             }
@@ -608,7 +624,7 @@ pub(super) fn max_content_width(
             }
         }
         total += pseudo.after.get(node_id).and_then(|p| p.as_deref()).map_or(0, generated);
-        return clamp_intrinsic_outer_width(st, widest.max(total) + pad_border, pad_border, viewport_w);
+        return clamp_intrinsic_outer_width(st, widest.max(total.saturating_add(floats)) + pad_border, pad_border, viewport_w);
     }
 
     // Boxes of generated content that stand beside or above the children.
@@ -667,8 +683,17 @@ pub(super) fn max_content_width(
         let cw = measure_max_content(dom, styles, pseudo, cid, images, viewport_w)
             + cst.margin_left
             + cst.margin_right;
-        if cst.float != crate::style::FloatVal::None && cw > 0 {
-            floated_row_w += cw;
+        if cst.clear != crate::style::ClearVal::None {
+            max_w = max_w.max(floated_row_w);
+            floated_row_w = 0;
+        }
+        if cst.float != crate::style::FloatVal::None {
+            floated_row_w += cw.max(0);
+        } else if cw > 0 {
+            // A box with its own formatting context stands beside the floats.
+            let beside = super::establishes_block_formatting_context(cst);
+            max_w = max_w.max(if beside { floated_row_w + cw } else { floated_row_w });
+            floated_row_w = 0;
         }
         if cw > max_w {
             max_w = cw;
@@ -698,7 +723,7 @@ fn has_inline_run(dom: &Dom, styles: &[ComputedStyle], children: &[NodeId], mixe
             continue;
         }
         if st.float != crate::style::FloatVal::None {
-            return false;
+            continue;
         }
         match &dom.get(cid).node_type {
             NodeType::Comment(_) => continue,
@@ -1501,7 +1526,7 @@ pub fn layout_flex(
             let item_style = items[i].style(styles);
             let item_align = resolve_align(align, item_style);
             let no_explicit_h = item_style.height.is_none();
-            let no_explicit_w = item_style.width.is_none();
+            let no_explicit_w = super::has_auto_width(item_style);
             let item_main = main_sizes[idx];
 
             let is_generated = items[i].generated.is_some();
@@ -1639,9 +1664,10 @@ pub fn layout_flex(
                         AlignItems::Center => (available_width - item_w).max(0) / 2,
                         AlignItems::Stretch => {
                             if no_explicit_w {
-                                child_box.width = available_width
-                                    - child_box.margin.left
-                                    - child_box.margin.right;
+                                child_box.width = clamp_intrinsic_outer_width(
+                                    st, available_width - child_box.margin.left - child_box.margin.right,
+                                    super::inline_edges(st), available_width,
+                                );
                             }
                             0
                         }

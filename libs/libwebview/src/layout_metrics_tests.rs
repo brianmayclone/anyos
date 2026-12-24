@@ -3029,3 +3029,39 @@ fn scripts_of_the_page_measure_their_own_changes() {
     let seen = view.js_runtime.eval_with_dom("window.seen", view.dom_val.as_ref().unwrap());
     assert_eq!(seen.to_js_string(), "100 200 flex rgb(0, 0, 255)  33 true 33 11 5 16 true 73 177 0 33px");
 }
+
+#[test]
+fn stretched_column_items_keep_their_limits_and_keywords() {
+    let mut view = WebView::new_headless(800, 600);
+    view.set_html_no_js(r#"<style>body{margin:0}.c{display:flex;flex-direction:column;width:400px}.c>*{padding:0 5px;height:9px}</style>
+        <div class=c><p id=a style="max-width:100px"></p><p id=b style="max-width:50%"></p><p id=c style="min-width:500px"></p>
+        <p id=d style="width:50%"></p><p id=e style="width:min-content"><b style="display:block;width:30px"></b></p><p id=f></p></div>"#);
+    let widths = ["a", "b", "c", "d", "e", "f"].map(|id| rect(&view, id).2);
+    assert_eq!(widths, [110, 210, 510, 210, 40, 400]);
+}
+
+/// https://www.w3.org/TR/css-sizing-3/#compressible
+#[test]
+fn a_picture_with_a_percentage_limit_does_not_widen_its_column() {
+    let mut view = WebView::new_headless(800, 600);
+    view.set_html_no_js(r#"<style>body{margin:0}.f{display:flex;width:600px}</style>
+        <div class=f><div id=a style="flex:1"><img width=512 height=60 style="max-width:50%"></div><div id=b style="flex:4">x</div></div>
+        <div class=f><div id=c style="flex:1"><img width=512 height=60></div><div id=d style="flex:4">x</div></div>"#);
+    let widths = ["a", "b", "c", "d"].map(|id| rect(&view, id).2);
+    assert_eq!(widths, [120, 480, 512, 88]);
+}
+
+/// Values as in other browsers.
+#[test]
+fn floats_count_beside_the_line_in_shrink_to_fit_boxes() {
+    let mut view = WebView::new_headless(800, 600);
+    view.set_html_no_js(r#"<style>body{margin:0}b{display:inline-block;width:50px;height:10px}i{float:left;width:60px;height:30px}
+        .s{float:left;clear:both}p{margin:0}</style>
+        <div class=s id=a><b></b><i></i></div><div class=s id=b><i></i><b></b><b></b></div><div class=s id=c><i></i><p style="width:80px">x</p><i></i></div>
+        <div class=s id=d><i></i><i style="clear:left"></i></div><div class=s id=e><b></b><i></i><i style="clear:left"></i></div>
+        <div class=s id=f><i></i><i style="float:right"></i></div><div class=s id=g><i></i><b></b><br><b></b><b></b><b></b></div>
+        <div class=s id=h><i></i><p style="overflow:hidden"><b></b></p></div>
+        <div style="clear:both;width:300px"><p id=k style="min-width:400px">x</p></div>"#);
+    let widths = ["a", "b", "c", "d", "e", "f", "g", "h", "k"].map(|id| rect(&view, id).2);
+    assert_eq!(widths, [110, 160, 80, 60, 110, 120, 150, 110, 400]);
+}

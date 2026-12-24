@@ -651,6 +651,11 @@ fn resolve_styles_prepared_impl(
             set_flags |= SET_COLOR;
         }
 
+        // A button is never split into lines like text, whatever the page says.
+        if style.display == Display::Inline && matches!(node.node_type, NodeType::Element { tag: Tag::Button, .. }) {
+            style.display = Display::InlineBlock;
+        }
+
         // Controls with the look of the browser follow the colour scheme.
         if style.color_scheme == ColorSchemeVal::Dark
             && matches!(node.node_type, NodeType::Element { tag: Tag::Input | Tag::Button | Tag::Select | Tag::Textarea, .. })

@@ -3705,6 +3705,16 @@ fn min_content_width(
         _ => {}
     }
 
+    // Replaced elements with a percentage size may shrink to nothing, also
+    // next to a fixed width (CSS Sizing 3, section 5.2.2).
+    let replaced = matches!(dom.tag(node_id), Some(Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe))
+        || dom.has_tag_name(node_id, "a-img");
+    if replaced && (st.width_pct.is_some() || st.width_calc.is_some_and(|(_, pct)| pct != 0) || st.max_width.is_some_and(|max| max < 0)
+        || filling_width(dom, node_id, st, 0, None).is_some())
+    {
+        return inline_edges(st);
+    }
+
     // An explicit width is the min-content width. Cells combine both.
     if let Some(w) = st.width.filter(|&w| w > 0 && st.table_part != TablePart::Cell && takes_width(dom, styles, pseudo, node_id)) {
         let edges = st.padding_left + st.padding_right + st.border_left.width + st.border_right.width;
@@ -3755,15 +3765,7 @@ fn min_content_width(
         return max_w;
     }
 
-    // Replaced elements with a percentage size may shrink to nothing.
-    if matches!(dom.tag(node_id), Some(Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe))
-        || dom.has_tag_name(node_id, "a-img")
-    {
-        if st.width_pct.is_some() || st.width_calc.is_some() || st.max_width.is_some_and(|max| max < 0)
-            || filling_width(dom, node_id, st, 0, None).is_some()
-        {
-            return pad_border;
-        }
+    if replaced {
         return flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);
     }
 

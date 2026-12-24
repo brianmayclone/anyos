@@ -78,6 +78,7 @@ fn clamp_auto_width_children_to_parent_content(parent: &mut LayoutBox, styles: &
                         // Tables overflow rather than cut off their columns.
                         auto_or_parent_relative_width
                             && style.table_part == TablePart::None
+                            && style.min_width == 0 && style.min_width_calc.is_none() && style.min_width_content.is_none()
                             && !style.width_max_content
                             && !style.width_min_content
                             && !style.width_fit_content
@@ -642,7 +643,7 @@ fn build_block_fresh(
 
     // Clamp to available space.
     let max_allowed = available_width - bx.margin.left - bx.margin.right;
-    let preserve_explicit_width = explicit_w.is_some();
+    let preserve_explicit_width = explicit_w.is_some() || min_width_val != 0 || style.min_width_content.is_some();
     if bx.width > max_allowed && max_allowed > 0 && !preserve_explicit_width {
         bx.width = max_allowed;
     }

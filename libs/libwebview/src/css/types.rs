@@ -234,6 +234,7 @@ pub enum PseudoClass {
     Hover,
     Active,
     Focus,
+    Link,
     Visited,
     FirstChild,
     LastChild,

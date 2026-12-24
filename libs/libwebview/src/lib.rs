@@ -8163,6 +8163,29 @@ mod tests {
     }
 
     #[test]
+    fn unknown_keywords_leave_the_earlier_value() {
+        let mut view = WebView::new_headless(640, 480);
+        view.set_html_no_js("<style>p{white-space:pre-wrap;white-space:-moz-pre-wrap!important;white-space:-o-pre-wrap;\
+            text-align:right;text-align:middle;display:flex;display:-ms-flexbox}button{display:inline}</style><p id=p>a</p><button id=b>b</button>");
+        let style = |id| view.resolved_style_ref(find_node_by_id(view.dom().unwrap(), id)).unwrap();
+        let p = style("p");
+        assert!(p.white_space == style::WhiteSpace::PreWrap && p.text_align == style::TextAlignVal::Right);
+        assert!(p.display == style::Display::Flex && style("b").display == style::Display::InlineBlock);
+    }
+
+    #[test]
+    fn link_matches_what_has_an_address() {
+        let mut view = WebView::new_headless(640, 480);
+        view.set_html_no_js("<style>a:link,a:visited{color:#010203}#c a:any-link{color:#040506}a:not(:link){color:#070809}</style>\
+            <a id=a href=x>a</a><a id=b>b</a><p id=c><a id=d href=y>d</a></p>");
+        let color = |view: &WebView, id| view.resolved_style_ref(find_node_by_id(view.dom().unwrap(), id)).unwrap().color & 0xFFFFFF;
+        assert_eq!(["a", "b", "d"].map(|id| color(&view, id)), [0x010203, 0x070809, 0x040506]);
+        view.execute_js(&[String::from("a.removeAttribute('href');b.href='z'")]);
+        view.relayout();
+        assert_eq!(["a", "b", "d"].map(|id| color(&view, id)), [0x070809, 0x010203, 0x040506]);
+    }
+
+    #[test]
     fn light_dark_follows_the_scheme_of_the_element() {
         let mut view = WebView::new_headless(640, 480);
         view.set_html_no_js("<style>:root{color-scheme:light;--c:light-dark(rgb(1, 2, 3), var(--d));--d:#040506}\

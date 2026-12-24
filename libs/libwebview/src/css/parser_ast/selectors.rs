@@ -385,6 +385,7 @@ fn parse_pseudo_class_ast_from_name(
         "hover" => Some(CssPseudoClassAst::Hover),
         "active" => Some(CssPseudoClassAst::Active),
         "focus" => Some(CssPseudoClassAst::Focus),
+        "link" | "any-link" | "-webkit-any-link" | "-moz-any-link" => Some(CssPseudoClassAst::Link),
         "visited" => Some(CssPseudoClassAst::Visited),
         "first-child" => Some(CssPseudoClassAst::FirstChild),
         "last-child" => Some(CssPseudoClassAst::LastChild),

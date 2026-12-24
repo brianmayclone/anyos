@@ -18,10 +18,9 @@ pub(crate) fn supports_declaration(name: &str, value: &str) -> bool {
 fn known_keyword(name: &str, value: &str) -> bool {
     let value = value.to_ascii_lowercase();
     match name.to_ascii_lowercase().as_str() {
-        "display" => matches!(value.as_str(), "block" | "inline" | "inline-block" | "none" | "flex" | "inline-flex"
-            | "grid" | "inline-grid" | "contents" | "flow-root" | "list-item" | "table" | "inline-table" | "table-row" | "table-cell"),
         "position" => matches!(value.as_str(), "static" | "relative" | "absolute" | "fixed" | "sticky"),
-        _ => true,
+        _ => matches!(value.as_str(), "initial" | "inherit" | "unset" | "revert" | "revert-layer") || is_deferred(&value)
+            || parse_property(name).is_none_or(|property| !is_unknown_keyword(&property, &value)),
     }
 }
 

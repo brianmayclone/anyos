@@ -87,6 +87,7 @@ enum CssPseudoClassAst {
     Hover,
     Active,
     Focus,
+    Link,
     Visited,
     FirstChild,
     LastChild,

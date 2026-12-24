@@ -655,6 +655,7 @@ fn pseudo_class_matches(
         // Browsers restrict :visited matching for privacy; until we have a
         // history model, treat it as not matched.
         PseudoClass::Visited => false,
+        PseudoClass::Link => in_state(dom, node_id, State::Link),
         // ── Form validation pseudo-classes (HTML §4.10.21) ──────────────────
         PseudoClass::Required => in_state(dom, node_id, State::Required),
         PseudoClass::Optional => in_state(dom, node_id, State::Optional),

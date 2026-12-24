@@ -50,6 +50,9 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
             return;
         };
         if !is_expandable_shorthand(&property) {
+            if !wide && !is_deferred(&lower) && is_unknown_keyword(&property, &lower) {
+                return;
+            }
             decls.push(Declaration {
                 value: parse_property_value_ast(&property, raw),
                 property,
@@ -69,6 +72,41 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
         }
     }
     decls.extend(expanded);
+}
+
+/// A single word that the property does not know. Such a declaration has to
+/// be ignored, so that an earlier one stays (CSS Syntax 3, section 9).
+pub(crate) fn is_unknown_keyword(property: &Property, lower: &str) -> bool {
+    let known: &[&str] = match property {
+        Property::Display => &[
+            "none", "contents", "block", "inline", "inline-block", "flow-root", "flow", "flex", "inline-flex", "grid", "inline-grid",
+            "list-item", "table", "inline-table", "table-row", "table-cell", "table-caption", "table-column",
+            "table-column-group", "table-row-group", "table-header-group", "table-footer-group", "ruby", "ruby-text", "math",
+            "-webkit-box", "-webkit-inline-box", "-webkit-flex", "-webkit-inline-flex",
+        ],
+        Property::WhiteSpace => &[
+            "normal", "nowrap", "pre", "pre-wrap", "pre-line", "break-spaces", "wrap", "collapse", "preserve", "preserve-breaks",
+        ],
+        Property::TextAlign => &[
+            "left", "right", "center", "justify", "start", "end", "match-parent",
+            "-webkit-left", "-webkit-right", "-webkit-center", "-webkit-match-parent",
+        ],
+        Property::WordBreak => &["normal", "break-all", "keep-all", "break-word", "auto-phrase"],
+        Property::OverflowWrap => &["normal", "break-word", "anywhere"],
+        Property::TextOverflow => &["clip", "ellipsis"],
+        Property::FontStyle => &["normal", "italic", "oblique"],
+        Property::Direction => &["ltr", "rtl"],
+        Property::ListStylePosition => &["inside", "outside"],
+        Property::WritingMode => &[
+            "horizontal-tb", "vertical-lr", "vertical-rl", "sideways-lr", "sideways-rl", "lr", "lr-tb", "rl", "tb", "tb-rl",
+        ],
+        Property::PointerEvents => &[
+            "auto", "none", "visible", "visiblepainted", "visiblefill", "visiblestroke", "painted", "fill", "stroke",
+            "bounding-box", "all",
+        ],
+        _ => return false,
+    };
+    !lower.contains(|c: char| c.is_whitespace()) && !known.contains(&lower)
 }
 
 /// Values with variables or a colour for each scheme are only known on the
