@@ -13,6 +13,9 @@ const STAT: u32 = 7;
 const KEEP: u32 = 8;
 const RELEASE: u32 = 9;
 const KEPT: u32 = 10;
+/// These two are about the files of the user in library.rs.
+pub const LIBRARY: u32 = 11;
+pub const READ: u32 = 12;
 
 /// Longer paths would be cut off by the system.
 const MAX_PATH: usize = 255;
@@ -24,6 +27,24 @@ struct Folder {
     path: String,
     /// Still open to the app after it was started again.
     kept: bool,
+}
+
+/// Number, operation and folder, then a path, 0x1f and an argument.
+pub struct Request<'a> {
+    pub request: i32,
+    pub operation: u32,
+    folder: u32,
+    pub below: &'a str,
+    pub argument: &'a str,
+}
+
+impl<'a> Request<'a> {
+    pub fn from(data: &'a [u8]) -> Option<Self> {
+        let word = |i: usize| data.get(i * 4..i * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let (request, operation, folder) = (word(0)? as i32, word(1)?, word(2)?);
+        let (below, argument) = core::str::from_utf8(&data[12..]).ok()?.split_once('\x1f')?;
+        Some(Self { request, operation, folder, below, argument })
+    }
 }
 
 /// The answer to one request, with an opened file for `OPEN`.
@@ -39,18 +60,18 @@ pub struct Folders {
     all: Vec<Folder>,
 }
 
-fn proper(name: &str) -> bool {
+pub fn proper(name: &str) -> bool {
     !matches!(name, "" | "." | "..") && !name.chars().any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
 }
 
 /// Type (1 is a folder), size and time. None for links and missing entries.
-fn info(path: &str) -> Option<(u32, u32, u32)> {
+pub fn info(path: &str) -> Option<(u32, u32, u32)> {
     let mut stat = [0; 7];
     (path.len() <= MAX_PATH && fs::lstat(path, &mut stat) == 0 && stat[2] & 1 == 0 && stat[0] <= 1)
         .then_some((stat[0], stat[1], stat[6]))
 }
 
-fn row(name: &str, (kind, size, time): (u32, u32, u32)) -> String {
+pub fn row(name: &str, (kind, size, time): (u32, u32, u32)) -> String {
     format!("{name}\x1f{kind}\x1f{size}\x1f{time}\x1e")
 }
 
@@ -119,14 +140,10 @@ impl Folders {
         (path.len() <= MAX_PATH).then_some(path)
     }
 
-    /// Request: number, operation and folder, then a path, 0x1f and an argument.
-    pub fn answer(&mut self, data: &[u8]) -> Option<Answer> {
-        let word = |i: usize| data.get(i * 4..i * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-        let (request, operation, id) = (word(0)? as i32, word(1)?, word(2)?);
-        let (below, argument) = core::str::from_utf8(&data[12..]).ok()?.split_once('\x1f')?;
+    pub fn answer(&mut self, asked: &Request) -> Answer {
         let mut file = None;
-        let text = self.perform(operation, id, below, argument, &mut file);
-        Some(Answer { request, ok: text.is_some(), text: text.unwrap_or_default(), file })
+        let text = self.perform(asked.operation, asked.folder, asked.below, asked.argument, &mut file);
+        Answer { request: asked.request, ok: text.is_some(), text: text.unwrap_or_default(), file }
     }
 
     fn perform(&mut self, operation: u32, id: u32, below: &str, argument: &str, file: &mut Option<u32>) -> Option<String> {

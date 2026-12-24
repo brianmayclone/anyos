@@ -32,7 +32,7 @@ import java.util.concurrent.TimeoutException;
  */
 final class Folders extends DocumentsProvider {
     static final String AUTHORITY = "org.anyos.folders";
-    private static final int LIST = 1, OPEN = 2, CREATE = 3, MKDIR = 4, DELETE = 5, RENAME = 6, STAT = 7, KEEP = 8, RELEASE = 9, KEPT = 10;
+    private static final int LIST = 1, OPEN = 2, CREATE = 3, MKDIR = 4, DELETE = 5, RENAME = 6, STAT = 7, KEEP = 8, RELEASE = 9, KEPT = 10, LIBRARY = 11, READ = 12;
     private static final String[] COLUMNS = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE,
             Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS};
 
@@ -51,7 +51,15 @@ final class Folders extends DocumentsProvider {
         synchronized (waiting) { f = waiting.remove(request); }
         if (f == null || !f.complete(ok ? new Answer(text, file) : null)) FileUtils.closeQuietly(file);
     }
-    private static Answer ask(int operation, String id, String argument) throws FileNotFoundException {
+    /** Files of the user of one kind, a line for each. The user is asked and may take some time. */
+    static String[] library(String kind) throws FileNotFoundException { return ask(LIBRARY, "0:", kind, 600).text.split("\u001e"); }
+    static ParcelFileDescriptor read(String path) throws FileNotFoundException {
+        Answer a = ask(READ, "0:" + path, "");
+        if (a.file == null) throw new FileNotFoundException("The file could not be opened.");
+        return a.file;
+    }
+    private static Answer ask(int operation, String id, String argument) throws FileNotFoundException { return ask(operation, id, argument, 30); }
+    private static Answer ask(int operation, String id, String argument, int seconds) throws FileNotFoundException {
         int colon = id.indexOf(':'), request;
         CompletableFuture<Answer> f = new CompletableFuture<>();
         synchronized (waiting) { waiting.put(request = ++next, f); }
@@ -59,7 +67,7 @@ final class Folders extends DocumentsProvider {
             byte[] text = (id.substring(colon + 1) + "\u001f" + argument).getBytes(StandardCharsets.UTF_8);
             Host.send(Host.FOLDER, ByteBuffer.allocate(12 + text.length).order(ByteOrder.LITTLE_ENDIAN)
                     .putInt(request).putInt(operation).putInt(Integer.parseInt(id.substring(0, Math.max(colon, 0)))).put(text).array());
-            Answer a = f.get(30, TimeUnit.SECONDS);
+            Answer a = f.get(seconds, TimeUnit.SECONDS);
             if (a != null) return a;
         } catch (NumberFormatException | ExecutionException | TimeoutException e) {
             android.util.Log.w("AXE", "AXE_FOLDER " + e);

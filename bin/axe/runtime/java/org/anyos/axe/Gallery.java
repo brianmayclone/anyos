@@ -11,25 +11,28 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.ExifInterface;
 import android.media.MediaMetadataRetriever;
-import android.media.ThumbnailUtils;
 import android.net.Uri;
 import android.os.*;
 import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.Log;
-import android.util.Size;
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 
 /**
  * The media collection: pictures, music, films and downloads in the shared
- * storage of the app. That storage belongs to this app alone, so nothing here
- * comes from another app or from the files of the user. The table follows the
- * files; it is only kept so that a file has the same number next time.
+ * storage of the app, which belongs to this app alone. Once the user agrees,
+ * the same kinds of files of the user follow. anyOS opens each of them for the
+ * app, only for reading. The table follows the files; it is only kept so that
+ * a file has the same number next time.
  */
 final class Gallery extends ContentProvider {
     static final String AUTHORITY = MediaStore.AUTHORITY;
     private static final File ROOT = new File("/data/media/0"), TABLE = new File("/data/media/collection.db");
+    /** Begin of the path of a file of the user. No such file exists for the app. */
+    private static final String USER = "/anyos/";
     private static final int IMAGE = 1, AUDIO = 2, VIDEO = 3;
     private static final String[] NUMBERS = {"_size", "date_added", "date_modified", "datetaken", "bucket_id", "media_type",
             "is_pending", "is_trashed", "is_favorite", "is_download", "is_drm", "date_expires", "width", "height", "orientation",
@@ -77,6 +80,8 @@ final class Gallery extends ContentProvider {
         try {
             table = SQLiteDatabase.openOrCreateDatabase(TABLE, null);
             table.execSQL(s + ")");
+            // Until the user agrees again, those of the last time are out of reach.
+            table.execSQL("UPDATE files SET is_pending=1 WHERE _data LIKE '" + USER + "%'");
         } catch (android.database.sqlite.SQLiteException e) {
             Log.w("AXE", "AXE_MEDIA " + e);
             if (table != null) table.close();
@@ -92,7 +97,7 @@ final class Gallery extends ContentProvider {
     private void walk() {
         if (SystemClock.uptimeMillis() - walked < 500 && walked != 0) return;
         Map<String, long[]> known = new HashMap<>();
-        try (Cursor c = table().rawQuery("SELECT _data, _id, _size, date_modified, is_pending FROM files", null)) {
+        try (Cursor c = table().rawQuery("SELECT _data, _id, _size, date_modified, is_pending FROM files WHERE _data NOT LIKE '" + USER + "%'", null)) {
             while (c.moveToNext()) known.put(c.getString(0), new long[] {c.getLong(1), c.getLong(2), c.getLong(3), c.getLong(4)});
         }
         table.beginTransaction();
@@ -139,8 +144,7 @@ final class Gallery extends ContentProvider {
         if (kind == IMAGE) v.put("datetaken", f.lastModified());
         try {
             if (f.length() == 0) { /* It says nothing yet. */ }
-            else if (kind == IMAGE) picture(f, v);
-            else if (kind != 0) sound(f, v, kind);
+            else if (kind != 0) try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)) { content(fd, f, v, kind); }
         } catch (IOException | RuntimeException e) {
             Log.i("AXE", "AXE_MEDIA " + mime + " " + e);
         }
@@ -157,13 +161,100 @@ final class Gallery extends ContentProvider {
         v.put("owner_package_name", Packages.app.packageName);
         return table().insertWithOnConflict("files", null, v, SQLiteDatabase.CONFLICT_REPLACE);
     }
+    // --- Files of the user ------------------------------------------------------
+    private static final String[] KINDS = {"", "images", "audio", "video"};
+    private static final String[] RIGHTS = {"", "READ_MEDIA_IMAGES", "READ_MEDIA_AUDIO", "READ_MEDIA_VIDEO"};
+    private final CompletableFuture<?>[] asked = new CompletableFuture<?>[KINDS.length];
+
+    /** The app looks for a kind of media: ask the user for theirs, once. */
+    private void library(int kind) {
+        if (kind == 0 || !Packages.granted.contains("android.permission." + RIGHTS[kind])
+                && !Packages.granted.contains("android.permission.READ_EXTERNAL_STORAGE")) return;
+        CompletableFuture<?> done;
+        synchronized (asked) {
+            if (asked[kind] == null) asked[kind] = CompletableFuture.runAsync(() -> fetch(kind), r -> new Thread(r, "axe-library").start());
+            done = asked[kind];
+        }
+        // The window has to go on. It hears of the files as of all that change later.
+        if (Looper.myLooper() == Looper.getMainLooper()) return;
+        try { done.get(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } catch (ExecutionException e) { Log.w("AXE", "AXE_MEDIA " + e); }
+    }
+    private void fetch(int kind) {
+        String[] lines;
+        try {
+            lines = Folders.library(KINDS[kind]);
+        } catch (FileNotFoundException e) {
+            Log.i("AXE", "AXE_MEDIA_REFUSED " + KINDS[kind]);
+            return;
+        }
+        List<String[]> fresh = new ArrayList<>();
+        synchronized (this) {
+            Map<String, long[]> known = new HashMap<>();
+            try (Cursor c = table().rawQuery("SELECT _data, _id, _size, date_modified FROM files WHERE media_type=" + kind + " AND _data LIKE '" + USER + "%'", null)) {
+                while (c.moveToNext()) known.put(c.getString(0), new long[] {c.getLong(1), c.getLong(2), c.getLong(3)});
+            }
+            table.beginTransaction();
+            try {
+                for (String line : lines) {
+                    String[] e = line.split("\u001f");
+                    if (e.length != 4) continue;
+                    long[] k = known.remove(USER + e[0]);
+                    if (k != null && k[1] == Long.parseLong(e[2]) && k[2] == Long.parseLong(e[3])) table.execSQL("UPDATE files SET is_pending=0 WHERE _id=" + k[0]);
+                    else fresh.add(e);
+                }
+                for (long[] gone : known.values()) table.delete("files", "_id=" + gone[0], null);
+                table.setTransactionSuccessful();
+            } finally {
+                table.endTransaction();
+            }
+        }
+        // Many new files take time to read. The rest follows while the app already shows the first.
+        int now = Math.min(fresh.size(), 100);
+        for (String[] e : fresh.subList(0, now)) add(e, kind);
+        List<String[]> rest = fresh.subList(now, fresh.size());
+        new Thread(() -> {
+            int n = 0;
+            for (String[] e : rest) {
+                add(e, kind);
+                if (++n % 200 == 0) announce(kind);
+            }
+            announce(kind);
+        }, "axe-library").start();
+    }
+    private void announce(int kind) {
+        getContext().getContentResolver().notifyChange(Uri.parse("content://media/external/" + KINDS[kind] + "/media"), null);
+    }
+    private void add(String[] e, int kind) {
+        File f = new File(USER + e[0]);
+        ContentValues v = place(f);
+        long time = Long.parseLong(e[3]);
+        v.put("mime_type", MimeType.of(f.getName()));
+        v.put("media_type", kind);
+        v.put("_size", Long.parseLong(e[2]));
+        v.put("date_modified", time);
+        v.put("date_added", time);
+        v.put("datetaken", time * 1000);
+        v.put("generation_added", time);
+        v.put("generation_modified", time);
+        for (String no : new String[] {"is_pending", "is_trashed", "is_favorite", "is_drm"}) v.put(no, 0);
+        try (ParcelFileDescriptor fd = Folders.read(e[0])) {
+            content(fd, f, v, kind);
+        } catch (IOException | RuntimeException x) {
+            Log.i("AXE", "AXE_MEDIA " + v.getAsString("mime_type") + " " + x);
+        }
+        synchronized (this) { table().insertWithOnConflict("files", null, v, SQLiteDatabase.CONFLICT_REPLACE); }
+    }
+
     /** What follows from the name and the folder. */
-    private static ContentValues place(File f) {
+    private static ContentValues place(File file) {
         ContentValues v = new ContentValues();
+        // A file of the user has a place as if it were in the storage of the app.
+        boolean user = file.getPath().startsWith(USER);
+        File f = user ? new File(ROOT, file.getPath().substring(USER.length())) : file;
         String name = f.getName(), dir = f.getParent();
         int dot = name.lastIndexOf('.');
         String relative = dir.equals(ROOT.getPath()) ? "/" : dir.substring(ROOT.getPath().length() + 1) + "/";
-        v.put("_data", f.getPath());
+        v.put("_data", file.getPath());
         v.put("_display_name", name);
         v.put("title", dot > 0 ? name.substring(0, dot) : name);
         v.put("relative_path", relative);
@@ -173,15 +264,20 @@ final class Gallery extends ContentProvider {
         v.put("is_download", relative.startsWith("Download/") ? 1 : 0);
         return v;
     }
-    private static void picture(File f, ContentValues v) throws IOException {
+    private static void content(ParcelFileDescriptor fd, File f, ContentValues v, int kind) throws IOException {
+        if (kind == IMAGE) picture(fd.getFileDescriptor(), v);
+        else sound(fd.getFileDescriptor(), f, v, kind);
+    }
+    private static void picture(FileDescriptor f, ContentValues v) throws IOException {
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(f.getPath(), o);
+        BitmapFactory.decodeFileDescriptor(f, null, o);
         if (o.outWidth > 0) {
             v.put("width", o.outWidth);
             v.put("height", o.outHeight);
             v.put("resolution", o.outWidth + "\u00d7" + o.outHeight);
         }
+        try { android.system.Os.lseek(f, 0, android.system.OsConstants.SEEK_SET); } catch (android.system.ErrnoException e) { throw new IOException(e); }
         ExifInterface e = new ExifInterface(f);
         int turn = e.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0);
         v.put("orientation", turn == ExifInterface.ORIENTATION_ROTATE_90 ? 90 : turn == ExifInterface.ORIENTATION_ROTATE_180 ? 180
@@ -189,7 +285,7 @@ final class Gallery extends ContentProvider {
         long taken = e.getDateTimeOriginal();
         if (taken > 0) v.put("datetaken", taken);
     }
-    private static void sound(File f, ContentValues v, int kind) throws IOException {
+    private static void sound(FileDescriptor fd, File f, ContentValues v, int kind) throws IOException {
         String path = v.getAsString("relative_path");
         boolean ring = path.contains("Ringtones/"), alarm = path.contains("Alarms/"), note = path.contains("Notifications/"),
                 pod = path.contains("Podcasts/"), book = path.contains("Audiobooks/"), own = path.contains("Recordings/");
@@ -206,7 +302,7 @@ final class Gallery extends ContentProvider {
         v.put("album", v.getAsString("bucket_display_name"));
         MediaMetadataRetriever r = new MediaMetadataRetriever();
         try {
-            r.setDataSource(f.getPath());
+            r.setDataSource(fd);
             Object[] what = {"title", MediaMetadataRetriever.METADATA_KEY_TITLE, "artist", MediaMetadataRetriever.METADATA_KEY_ARTIST,
                     "album", MediaMetadataRetriever.METADATA_KEY_ALBUM, "album_artist", MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST,
                     "genre", MediaMetadataRetriever.METADATA_KEY_GENRE, "composer", MediaMetadataRetriever.METADATA_KEY_COMPOSER,
@@ -227,7 +323,7 @@ final class Gallery extends ContentProvider {
                 v.put("height", h);
                 v.put("resolution", w + "\u00d7" + h);
                 v.put("orientation", number(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)));
-                v.put("datetaken", f.lastModified());
+                if (!v.containsKey("datetaken")) v.put("datetaken", f.lastModified());
             }
         } finally {
             r.release();
@@ -335,8 +431,13 @@ final class Gallery extends ContentProvider {
     @Override public Cursor query(Uri u, String[] columns, String selection, String[] args, String sort) {
         return query(u, columns, ContentResolver.createSqlQueryBundle(selection, args, sort), null);
     }
-    @Override public synchronized Cursor query(Uri u, String[] columns, Bundle q, CancellationSignal signal) {
-        if (q == null) q = Bundle.EMPTY;
+    @Override public Cursor query(Uri u, String[] columns, Bundle q, CancellationSignal signal) {
+        // Before the lock: others go on while the user thinks about it.
+        if (u.getPathSegments().size() > 1 && u.getPathSegments().get(0).startsWith(MediaStore.VOLUME_EXTERNAL))
+            library(Math.max(Arrays.asList(KINDS).indexOf(u.getPathSegments().get(1)), 0));
+        return find(u, columns, q == null ? Bundle.EMPTY : q, signal);
+    }
+    private synchronized Cursor find(Uri u, String[] columns, Bundle q, CancellationSignal signal) {
         String first = u.getPathSegments().isEmpty() ? "" : u.getLastPathSegment();
         if (first.equals("version") || first.equals("fs_id")) {
             MatrixCursor c = new MatrixCursor(new String[] {first});
@@ -476,10 +577,21 @@ final class Gallery extends ContentProvider {
     }
     private Map<Long, File> found(Place p, String selection, String[] args) {
         Map<Long, File> found = new LinkedHashMap<>();
-        try (Cursor c = rows(p, "_id, _data", selection, args)) { while (c.moveToNext()) found.put(c.getLong(0), new File(c.getString(1))); }
+        // Files of the user are not for changing.
+        try (Cursor c = rows(p, "_id, _data", and("_data NOT LIKE '" + USER + "%'", selection), args)) { while (c.moveToNext()) found.put(c.getLong(0), new File(c.getString(1))); }
         return found;
     }
 
+    /** Path of a file of the user, null for all others. */
+    private String user(Uri u) {
+        Place p = new Place(u);
+        if (p.nothing || p.id < 0 || !p.files()) return null;
+        synchronized (this) {
+            try (Cursor c = rows(p, "_data", null, null)) {
+                return c.moveToFirst() && c.getString(0).startsWith(USER) ? c.getString(0).substring(USER.length()) : null;
+            }
+        }
+    }
     private File file(Uri u) throws FileNotFoundException {
         Place p = new Place(u);
         if (!p.nothing && p.id >= 0 && p.files()) {
@@ -492,8 +604,13 @@ final class Gallery extends ContentProvider {
     @Override public ParcelFileDescriptor openFile(Uri u, String mode) throws FileNotFoundException {
         List<String> path = u.getPathSegments();
         if (path.contains("albumart")) return cover(u, path.indexOf("albumart") == 2);
-        File f = file(u);
         int m = ParcelFileDescriptor.parseMode(mode);
+        String user = user(u);
+        if (user != null) {
+            if (m != ParcelFileDescriptor.MODE_READ_ONLY) throw new FileNotFoundException("This file of the user cannot be changed.");
+            return Folders.read(user);
+        }
+        File f = file(u);
         if (m == ParcelFileDescriptor.MODE_READ_ONLY) return ParcelFileDescriptor.open(f, m);
         try {
             return ParcelFileDescriptor.open(f, m, new Handler(Looper.getMainLooper()), e -> changed(plain(u)));
@@ -506,9 +623,8 @@ final class Gallery extends ContentProvider {
     @Override public AssetFileDescriptor openTypedAssetFile(Uri u, String type, Bundle o, CancellationSignal signal) throws FileNotFoundException {
         android.graphics.Point size = o == null ? null : o.getParcelable(ContentResolver.EXTRA_SIZE, android.graphics.Point.class);
         if (size != null && type != null && type.startsWith("image/") && !u.getPathSegments().contains("albumart")) {
-            File f = file(u);
-            String mime = MimeType.of(f.getName());
-            if (!mime.startsWith("image/")) return new AssetFileDescriptor(small(f, mime.startsWith("audio/"), new Size(size.x, size.y)), 0, AssetFileDescriptor.UNKNOWN_LENGTH);
+            String mime = getType(u);
+            if (mime != null && !mime.startsWith("image/")) return new AssetFileDescriptor(small(openFile(u, "r"), mime.startsWith("audio/"), size.x, size.y), 0, AssetFileDescriptor.UNKNOWN_LENGTH);
         }
         return new AssetFileDescriptor(openFile(u, "r"), 0, AssetFileDescriptor.UNKNOWN_LENGTH);
     }
@@ -517,29 +633,46 @@ final class Gallery extends ContentProvider {
         List<String> path = u.getPathSegments();
         long id = -1;
         try { id = Long.parseLong(path.get(3)); } catch (RuntimeException e) { /* no number */ }
-        List<File> songs = new ArrayList<>();
+        List<String> songs = new ArrayList<>();
         synchronized (this) {
             walk();
             try (Cursor c = table().rawQuery("SELECT _data FROM files WHERE media_type=2 AND " + (album ? "album_id=" : "_id=") + id + " LIMIT 20", null)) {
-                while (c.moveToNext()) songs.add(new File(c.getString(0)));
+                while (c.moveToNext()) songs.add(c.getString(0));
             }
         }
-        for (File f : songs) try { return small(f, true, new Size(512, 512)); } catch (FileNotFoundException e) { /* the next one */ }
+        for (String s : songs) try {
+            return small(s.startsWith(USER) ? Folders.read(s.substring(USER.length())) : ParcelFileDescriptor.open(new File(s), ParcelFileDescriptor.MODE_READ_ONLY), true, 512, 512);
+        } catch (FileNotFoundException e) { /* the next one */ }
         throw new FileNotFoundException("There is no picture.");
     }
-    private ParcelFileDescriptor small(File f, boolean sound, Size size) throws FileNotFoundException {
-        try {
-            Bitmap b = sound ? ThumbnailUtils.createAudioThumbnail(f, size, null) : ThumbnailUtils.createVideoThumbnail(f, size, null);
-            File t = File.createTempFile("small", null, TABLE.getParentFile());
-            try (OutputStream out = new FileOutputStream(t)) {
-                b.compress(Bitmap.CompressFormat.JPEG, 90, out);
-                return ParcelFileDescriptor.open(t, ParcelFileDescriptor.MODE_READ_ONLY);
-            } finally {
-                t.delete();
+    /** The picture inside of a song or one out of a film. */
+    private static ParcelFileDescriptor small(ParcelFileDescriptor from, boolean sound, int w, int h) throws FileNotFoundException {
+        MediaMetadataRetriever r = new MediaMetadataRetriever();
+        File t = null;
+        try (ParcelFileDescriptor fd = from) {
+            r.setDataSource(fd.getFileDescriptor());
+            byte[] data = null;
+            if (sound) data = r.getEmbeddedPicture();
+            else {
+                Bitmap b = r.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, Math.max(w, 1), Math.max(h, 1));
+                if (b != null) {
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    b.compress(Bitmap.CompressFormat.JPEG, 90, out);
+                    data = out.toByteArray();
+                }
             }
-        } catch (IOException e) {
-            throw new FileNotFoundException("There is no picture.");
+            if (data != null) {
+                t = File.createTempFile("small", null, TABLE.getParentFile());
+                try (OutputStream out = new FileOutputStream(t)) { out.write(data); }
+                return ParcelFileDescriptor.open(t, ParcelFileDescriptor.MODE_READ_ONLY);
+            }
+        } catch (IOException | RuntimeException e) {
+            Log.i("AXE", "AXE_MEDIA " + e);
+        } finally {
+            try { r.release(); } catch (IOException e) { /* gone anyway */ }
+            if (t != null) t.delete();
         }
+        throw new FileNotFoundException("There is no picture.");
     }
 
     @Override public Bundle call(String method, String arg, Bundle extras) {

@@ -334,7 +334,9 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Audio Spectrum Analyzer 3.2](axe/apps.md) | Android · AXE | ? | ✓ | Showed a test tone of 1 kHz at 999.9 Hz. |
 | [Tuner (Bill Farmer) 1.58](axe/apps.md) | Android · AXE | ? | ✓ | Showed the note of a test tone. After the recording was refused or stopped in anyOS it heard nothing. |
 | [Tuner (Michael Moessner) 10.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Showed the note of a test tone. |
-| [Voice Recorder (Fossify) 1.7.5](axe/apps.md) | Android · AXE | ? | ? | Opened the choice of a folder and did not get past it. Nothing was recorded. |
+| [Voice Recorder (Fossify) 1.7.5](axe/apps.md) | Android · AXE | ? | ✓ | Recorded a test tone into the folder Documents of its storage after anyOS had asked, and listed the recording. |
+| [Fossify Clock 1.6.0](axe/apps.md) | Android · AXE | ? | ✓ | A timer of four seconds ran out, and its notification appeared on the desktop. |
+| [Gramophone 1.1.2](axe/apps.md) | Android · AXE | ? | ✓ | Asked for the music of the user, listed the songs with their covers and played one of them. |
 
 ## macOS apps
 

@@ -31,6 +31,8 @@ a Google account or an Android virtual machine.
 | Several processes | Apps can run activities and services in processes of their own, as the Godot editor and Firefox do. When such a process ends, the rest of the app stays open. Processes that an app declares as isolated, and the web pages that apps embed (WebView), see neither the app's data nor its other processes and have no network. 21 apps that contain WebView showed their start screen in anyOS, not all of them open a page there. The extra process of a page takes about 50 to 60 MB of memory (measured with three apps on Linux). |
 | Start | The window shows the icon of an app until it has drawn something. A start that takes longer than 12 seconds says so. |
 | Files | When an app asks for a file, or wants to save one, the anyOS file dialog opens. The app receives only the files that you choose, not their location. When it asks for a folder, it can read, change, create and delete everything in the folder that you choose, and nothing outside of it. It may keep this access until you uninstall it. System folders cannot be chosen. |
+| Music, pictures and videos | An app that looks for them asks through anyOS. After you agreed, it can read your files of this kind until it ends, and never change them. |
+| Notifications | Notifications of an app appear on the desktop with its name and icon. |
 | Open With | The Finder offers an installed app for the kinds of files that it can show, and opens the file in it. Apps installed with an earlier version have to be installed again for this. |
 | Restart | An app that restarts itself continues in the same window, also when it uses a second process for this. |
 | [Modern apps and games](apps.md) | Which current releases start, and what was tried with them. |

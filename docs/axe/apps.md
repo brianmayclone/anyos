@@ -3,14 +3,14 @@
 [Back to AXE](README.md) · [App compatibility](../app-compatibility.md)
 
 Current releases from F-Droid and IzzyOnDroid, tested on 23 and 24 December 2026.
-147 packages were tried, 65 of them games. The selection holds well-known apps
+149 packages were tried, 65 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 147 | 147 |
+| All | 149 | 149 |
 | Games | 65 | 65 |
-| Apps | 82 | 82 |
+| Apps | 84 | 84 |
 | Only with ARM64 code, translated | 28 | 28 |
 
 ## What the columns mean
@@ -42,8 +42,14 @@ tried. **✗** means that it did not get that far.
 - Programs that use AVX-512 without asking the system for it end with an error on
   processors that have it.
 - An app has to ask again for a single file after it was restarted. It can keep a
-  folder that you have opened for it. Apps that look for files on their own, such
-  as galleries and file managers, find none.
+  folder that you have opened for it.
+- Apps for music, pictures and videos can ask for these files of yours. anyOS
+  asks you once for each kind while the app runs. The app can read the files, not
+  change them. Apps that go through folders on their own instead, such as Fossify
+  Gallery, still see only their own storage.
+- What an app saves in its shared storage stays there. Finder does not show it.
+- Notifications appear on the desktop, at most a few in a row. A click on one does
+  not open the app yet.
 
 ## Games
 
@@ -141,10 +147,12 @@ tried. **✗** means that it did not get that far.
 | FairEmail | 1.2344 | x86-64 | ✓ | **?** Opened the welcome page. No account was added. |
 | Fennec F-Droid | 162.0.0 | ARM64 | ✓ | **✓** Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | Fossify Calendar | 1.12.2 | x86-64 | ✓ | **?** Opened a day from the month view. |
+| Fossify Clock | 1.6.0 | x86-64 | ✓ | **✓** A timer of four seconds ran out, and its notification appeared on the desktop. |
 | Fossify Gallery | 1.14.3 | x86-64 | ✓ | **?** Opened the empty gallery. It looks for folders on its own and finds none. |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ | **?** Opened the sign-in page and its list of providers. No sign-in. |
 | Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ | **?** Opened the list of projects. No project was created. |
 | Godot Engine 4 (release) | 4.7.2.stable | ARM64 | ✓ | **?** Opened its store and loaded the list with pictures from the internet. No project was created. |
+| Gramophone | 1.1.2 | x86-64 | ✓ | **✓** Asked for the music of the user, listed the songs with their covers and played one of them. |
 | Home Assistant | 2026.11.1-minimal | x86-64 | ✓ | **?** Searched the network for a server. It needs an own server. |
 | Immich | 3.4.3 | x86-64 | ✓ | **?** Flutter. Opened the settings. It needs an own server. |
 | Impress Remote | 2.6.1 | none | ✓ | **?** Opened the page to add a computer. No computer was connected. |
@@ -197,7 +205,7 @@ tried. **✗** means that it did not get that far.
 | Tusky | 33.1 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
 | Tuta Mail | 373.261126.0 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
 | VLC | 3.7.2 | x86-64 | ✓ | **✓** Played a local video that was opened from the Finder. The sound was not checked. |
-| Voice Recorder (Fossify) | 1.7.5 | x86-64 | ✓ | **?** Opened the choice of a folder and did not get past it. Nothing was recorded. |
+| Voice Recorder (Fossify) | 1.7.5 | x86-64 | ✓ | **✓** Recorded a test tone into the folder Documents of its storage after anyOS had asked, and listed the recording. |
 | WiFiAnalyzer | 3.3.1 | none | ✓ | **?** Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
 | Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **?** Went through the first pages of the introduction. No article was opened. |
 | Xtra | 2.61.1 | x86-64 | ✓ | **✓** Opened a live stream from the internet with its chat. |

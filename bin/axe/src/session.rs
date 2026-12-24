@@ -1,7 +1,8 @@
 //! The desktop window of one Android app. The app runs as an ordinary Linux
 //! process in its own container and shares its picture through memory. All it
 //! sends is untrusted: sizes are checked, texts are only shown.
-use crate::folders::Folders;
+use crate::folders::{self, Folders};
+use crate::library::{self, Library};
 use crate::microphone::{Microphone, News};
 use crate::nearby::{self, Nearby};
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
@@ -88,6 +89,7 @@ struct State {
     name: String,
     microphone: Microphone,
     nearby: Nearby,
+    library: Library,
     /// Small picture of the app for its notifications.
     badge: Option<[u32; 256]>,
     /// How many notifications the app may still show, and since when it waits for one more.
@@ -229,6 +231,9 @@ fn listen() {
 
 /// Tell the app about wireless networks, as far as the user allows it.
 fn look_around() {
+    while let Some((request, list)) = app().library.poll() {
+        reply(request, list, None);
+    }
     while let Some((state, list)) = app().nearby.poll() {
         send(event::NEARBY, list.len() as i32, state, 0, 0);
         app().output.extend_from_slice(&list);
@@ -419,10 +424,21 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
             });
         }
         message::FOLDER => {
-            let answer = a.folders.answer(data)?;
-            pass([event::ANSWER, answer.text.len() as i32, answer.request, answer.ok as i32], &answer.text, answer.file);
-            if let Some(fd) = answer.file {
-                fs::close(fd);
+            let asked = folders::Request::from(data)?;
+            match asked.operation {
+                folders::LIBRARY => {
+                    if let Some(kind) = a.library.want(asked.request, asked.argument) {
+                        library::question(kind, &a.name, move |yes| app().library.answer(kind, yes));
+                    }
+                }
+                folders::READ => {
+                    let file = a.library.open(asked.below);
+                    reply(asked.request, file.map(|_| String::new()), file);
+                }
+                _ => {
+                    let answer = a.folders.answer(&asked);
+                    reply(answer.request, answer.ok.then_some(answer.text), answer.file);
+                }
             }
         }
         _ => {}
@@ -555,6 +571,15 @@ impl Drop for Document {
 fn offer(request: i32, file: Option<(u32, &str)>, writable: bool) {
     let name = file.map_or("", |f| f.1);
     pass([event::FILE, name.len() as i32, request, writable as i32], name, file.map(|f| f.0));
+}
+
+/// Answer a request about files. No text means that it was refused.
+fn reply(request: i32, text: Option<String>, file: Option<u32>) {
+    let (ok, text) = (text.is_some(), text.unwrap_or_default());
+    pass([event::ANSWER, text.len() as i32, request, ok as i32], &text, file);
+    if let Some(fd) = file {
+        fs::close(fd);
+    }
 }
 
 /// Send an event with a text and perhaps an open file.
@@ -838,6 +863,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             name: String::from(title),
             microphone: Microphone::default(),
             nearby: Nearby::default(),
+            library: Library::default(),
             badge: None,
             notices: (MAX_NOTICES, 0),
             failure: String::new(),
