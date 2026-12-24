@@ -387,7 +387,9 @@ Mit `--fault` kopiert die Einheit falsch (`wrong`), bleibt im Betrieb stehen (AM
 ohne möglichen Neustart, Intel `lose`) oder antwortet nie (Intel `hang`). Mit `--load` (AMD) benutzt
 ein Linux-Programm gleichzeitig dieselben Kopiereinheiten über `/dev/dri`, greift auf nicht belegte
 Adressen zu und hängt danach beide Einheiten auf. Die Zugriffe gehen ins Leere, der Schreibtisch
-steht beim Hänger etwa eine Sekunde, und nach dem Neustart der Einheiten rechnet das Programm wieder richtig. Auf echter Hardware ist
+steht beim Hänger etwa eine Sekunde, und nach dem Neustart der Einheiten rechnet das Programm wieder richtig. Mit `--sleep` geht
+der Computer über das Systemmenü schlafen. Die nachgebildete Karte verliert dabei ihren Strom, ihre
+Register und (AMD) ihren Bildspeicher. Danach vergleicht der Test das Sperrbild und den entsperrten Schreibtisch. Auf echter Hardware ist
 dieser Weg noch nicht gelaufen, und ob er dort schneller ist, ist nicht gemessen.
 
 Für AMD gibt es denselben Weg mit `gpu=amdgpu`, ohne Eintrag im Startmenü. Mit der

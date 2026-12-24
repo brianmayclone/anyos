@@ -77,8 +77,15 @@ static bool give_to_desktop(struct drm_client_dev *client, struct drm_client_buf
 		if (strcmp(client->dev->driver->name, kinds[i]) == 0)
 			name = names[i];
 	struct iosys_map map;
-	if (drm_client_buffer_vmap(buffer, &map) != 0)
+	int error = card_hold_picture(buffer->gem, true);
+	if (error != 0) {
+		printf("picture: does not stay in its place (%d)\n", error);
 		return false;
+	}
+	if (drm_client_buffer_vmap(buffer, &map) != 0) {
+		card_hold_picture(buffer->gem, false);
+		return false;
+	}
 	struct ak_display display = {
 		.name = name, .picture = map.vaddr, .width = buffer->fb->width, .height = buffer->fb->height,
 		.pitch = buffer->fb->pitches[0], .card = pci_function(client->dev->dev->bsddev),
@@ -87,6 +94,7 @@ static bool give_to_desktop(struct drm_client_dev *client, struct drm_client_buf
 	if (display.card != NULL && ak_display(&display))
 		return true;
 	drm_client_buffer_vunmap(buffer);
+	card_hold_picture(buffer->gem, false);
 	return false;
 }
 static bool built_in(const struct drm_mode_set *set)

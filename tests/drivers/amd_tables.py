@@ -109,6 +109,9 @@ def bios(names, memory):
     commands = [0] * 81
     for index, version in {4: 5, 12: 7, 13: 1, 35: 1, 42: 3, 46: 1, 49: 3, 50: 3, 76: 6}.items():
         commands[index] = add(b"\0\0\x5b\0", (1, version))
+    # Starts the card after a sleep. All it does here is to say that it is done.
+    done = names.at["BIOS_SCRATCH_7"]
+    commands[0] = add(b"\0\0" + struct.pack("<BBHIB", 1, 5, done, 0x200, 0x5B), (1, 1))
     command_list = add(struct.pack("<81H", *commands), (2, 1))
     header = add(b"ATOM" + bytes(22) + struct.pack("<HHHI", command_list, data_list, 0, 0), (2, 2))
     struct.pack_into("<H", rom, 0x48, header)

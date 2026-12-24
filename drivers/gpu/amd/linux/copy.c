@@ -13,6 +13,22 @@ struct copies {
 	struct dma_fence *last;
 };
 
+/* The screen holds it as well, but lets go when the computer sleeps. The driver
+ * would move it out of the card's memory then, and back to any other place. */
+int card_hold_picture(struct drm_gem_object *picture, bool hold)
+{
+	struct amdgpu_bo *bo = gem_to_amdgpu_bo(picture);
+	int error = amdgpu_bo_reserve(bo, true);
+	if (error != 0)
+		return error;
+	if (hold)
+		error = amdgpu_bo_pin(bo, amdgpu_mem_type_to_domain(bo->tbo.resource->mem_type));
+	else
+		amdgpu_bo_unpin(bo);
+	amdgpu_bo_unreserve(bo);
+	return error;
+}
+
 int card_copy_start(struct drm_gem_object *picture, struct drm_gem_object *source, void **state)
 {
 	struct amdgpu_bo *screen = gem_to_amdgpu_bo(picture), *bo = gem_to_amdgpu_bo(source);

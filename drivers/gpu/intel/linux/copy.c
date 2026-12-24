@@ -25,6 +25,12 @@ static struct i915_vma *place(struct drm_i915_gem_object *object, struct i915_ad
 	int error = i915_vma_pin(vma, 0, 0, i915_is_ggtt(space) ? PIN_GLOBAL : PIN_USER);
 	return error != 0 ? ERR_PTR(error) : vma;
 }
+/* The picture is in the computer's memory, and its mapping holds it there. */
+int card_hold_picture(struct drm_gem_object *picture, bool hold)
+{
+	return 0;
+}
+
 int card_copy_start(struct drm_gem_object *picture, struct drm_gem_object *source, void **state)
 {
 	struct drm_i915_private *i915 = to_i915(source->dev);

@@ -25,6 +25,7 @@ import amd_tables
 import intel_boot
 import linux_gui
 
+SYSTEM_MENU, SLEEP = 20, 227  # places in the menu bar and in its first menu
 CARDS = {"amd": ("amd_gpu.py", "amdgpu.mod"), "intel": ("intel_gpu.py", "i915.mod")}
 
 
@@ -68,6 +69,7 @@ def main():
     cli.add_argument("--no-copy", action="store_true", help="start AMD's driver without the copy engine")
     cli.add_argument("--fault", help="passed to the model")
     cli.add_argument("--load", action="store_true", help="AMD: a program uses and hangs the same engine meanwhile")
+    cli.add_argument("--sleep", action="store_true", help="suspend to RAM, where the card loses its power, and wake up")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -139,6 +141,7 @@ def main():
                         time.sleep(.02)
                     button(False)
                     time.sleep(.3)
+            ask = None  # closes the connection, QEMU serves only one
             time.sleep(2)
             good &= look("moved")
             linux_gui.check((args.output / "screen.png").read_bytes() != before, "the window did not move")
@@ -151,6 +154,32 @@ def main():
                 guest.wait(rb"CLIENT result of the hang", 60)
                 good &= look("hang")
                 guest.wait(rb"CLIENT PASS", 60)
+            if args.sleep:
+                with intel_boot.monitor_of(args.output / "qmp") as ask:
+                    for x, y, name in ((SYSTEM_MENU, 14, "menu"), (SYSTEM_MENU + 60, SLEEP, "chosen")):
+                        place(x, y)
+                        time.sleep(.3)
+                        button(True)
+                        button(False)
+                        time.sleep(1)
+                        look(name) if name == "menu" else None
+                guest.wait(rb"\[sleep\] going to sleep", 20)
+                for _ in range(200):
+                    if b"suspended" in guest.send("info status"):
+                        break
+                    time.sleep(.1)
+                else:
+                    raise SystemExit("the computer did not suspend")
+                time.sleep(1)
+                guest.send("system_wakeup")
+                guest.wait(rb"\[sleep\] awake after", 60)
+                time.sleep(3)
+                good &= look("awake")
+                guest.key("ret")  # no password
+                time.sleep(2)
+                guest.enter("ls -la /System/etc")
+                time.sleep(3)
+                good &= look("unlocked")
             if args.fault:
                 time.sleep(25)  # after 10 s the driver itself deals with a card that hangs
             guest.enter("echo still here")

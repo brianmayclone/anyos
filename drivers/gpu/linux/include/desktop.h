@@ -17,5 +17,9 @@ int card_copy(void *state, const struct card_copy *);
 int card_copy_stop(void *state);
 #define CARD_COPY_WAIT HZ /* longer means that it hangs */
 
+/* The desktop knows the picture by its address. Holds it there, also while the
+ * computer sleeps, or lets it go. 0 or a negative error. */
+int card_hold_picture(struct drm_gem_object *picture, bool hold);
+
 struct drm_client_buffer;
 void desktop_copies(struct drm_client_buffer *); /* desktop.c */

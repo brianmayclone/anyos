@@ -27,7 +27,7 @@ import amd_copy
 import amd_tables
 from dead_card import Card
 from desktop_frame import compare
-from i2c_pad import CONFIG, DMA_MAP, IRQ, READ, REGION, SET_IRQS, WRITE, answer
+from i2c_pad import CONFIG, DMA_MAP, IRQ, READ, REGION, RESET, SET_IRQS, WRITE, answer
 from intel_gpu import Monitor, save
 
 MIB = 1 << 20
@@ -52,17 +52,8 @@ class Radeon(Card):
         self.memory[:len(rom)] = rom
         self.memory[MEMORY - 65536:MEMORY - 65536 + len(table)] = table
         at = self.n.at
-        first, last = BASE >> 24, (BASE + MEMORY - 1) >> 24
-        self.v = {0xDE3: MEMORY // MIB, 0x16061: 1 << 31, at["CC_DC_PIPE_DIS"]: 1 << 16,
-                  7: 0x200, at["BIOS_SCRATCH_7"]: 0x200,  # the card has been started by its BIOS
-                  at["GCMC_VM_FB_LOCATION_BASE"]: first, at["GCMC_VM_FB_LOCATION_TOP"]: last,
-                  at["MMMC_VM_FB_LOCATION_BASE"]: first, at["MMMC_VM_FB_LOCATION_TOP"]: last,
-                  at["DCN_VM_FB_LOCATION_BASE"]: first, at["DCN_VM_FB_LOCATION_TOP"]: last,
-                  at["HPD0_DC_HPD_INT_STATUS"]: 0x12,  # a monitor is plugged in
-                  at["DCHUBBUB_GLOBAL_TIMER_CNTL"]: 0x1002,  # half of 100 MHz
-                  at["DMCUB_CNTL"]: 1 << 17, CLOCKS: 1}
-        for n in range(SCREENS):
-            self.v[at[f"HUBP{n}_DCHUBP_CNTL"]] = 0xF000B
+        self.table, self.v, self.resets = table, {}, 0
+        self.started_by_bios()
         self.counts, self.interrupts = collections.Counter(), collections.Counter()
         self.ram, self.irq, self.wptr = [], None, 0
         self.monitor, self.request, self.reply, self.index = Monitor(False), bytearray(20), b"", 0
@@ -81,7 +72,39 @@ class Radeon(Card):
         self.inuse = {at[f"HUBPREQ{n}_DCSURF_SURFACE_EARLIEST_INUSE{high}"]:
                       at[f"HUBPREQ{n}_DCSURF_PRIMARY_SURFACE_ADDRESS{high}"]
                       for n in range(SCREENS) for high in ("", "_HIGH")}
-        self.engines = [amd_copy.Engine(self, n, fault) for n in range(2)]
+        self.fault, self.engines = fault, [amd_copy.Engine(self, n, fault) for n in range(2)]
+
+    def started_by_bios(self):
+        """What the card's BIOS has set up before a driver comes"""
+        at = self.n.at
+        first, last = BASE >> 24, (BASE + MEMORY - 1) >> 24
+        self.v |= {0xDE3: MEMORY // MIB, 0x16061: 1 << 31, at["CC_DC_PIPE_DIS"]: 1 << 16,
+                  7: 0x200, at["BIOS_SCRATCH_7"]: 0x200,  # the card has been started by its BIOS
+                  at["GCMC_VM_FB_LOCATION_BASE"]: first, at["GCMC_VM_FB_LOCATION_TOP"]: last,
+                  at["MMMC_VM_FB_LOCATION_BASE"]: first, at["MMMC_VM_FB_LOCATION_TOP"]: last,
+                  at["DCN_VM_FB_LOCATION_BASE"]: first, at["DCN_VM_FB_LOCATION_TOP"]: last,
+                  at["HPD0_DC_HPD_INT_STATUS"]: 0x12,  # a monitor is plugged in
+                  at["DCHUBBUB_GLOBAL_TIMER_CNTL"]: 0x1002,  # half of 100 MHz
+                  at["DMCUB_CNTL"]: 1 << 17, CLOCKS: 1}
+        for n in range(SCREENS):
+            self.v[at[f"HUBP{n}_DCHUBP_CNTL"]] = 0xF000B
+
+    def reset(self):
+        """The power was gone. Only what the model counts for its report stays."""
+        if not self.counts:
+            return  # the computer starts
+        print("the power was gone", flush=True)
+        self.resets += 1
+        self.v, self.wptr, self.flips = {}, 0, set()
+        self.memory[:] = b"\xc3\x5a\x96\x0f" * (MEMORY // 4)
+        self.memory[MEMORY - 65536:MEMORY - 65536 + len(self.table)] = self.table
+        old, self.engines = self.engines, [amd_copy.Engine(self, n, self.fault) for n in range(2)]
+        for was, engine in zip(old, self.engines):
+            engine.done, engine.bytes, engine.frames, engine.lost = was.done, was.bytes, was.frames, was.lost
+        self.config[4:6] = bytes(2)
+        self.config[0x42:0x4E] = struct.pack("<HIIH", 0x80, 0, 0, 0)
+        self.config[0x54:0x56] = bytes(2)
+        self.config_write(0x10, bytes(24))
 
     def get(self, name):
         return self.v.get(self.n.at[name], 0)
@@ -197,6 +220,9 @@ class Radeon(Card):
             value &= 0x0FFFFFFF  # taken
         if name == "HPD0_DC_HPD_INT_STATUS":
             return None
+        if name == "BIOS_SCRATCH_7" and value & 0x200 and not self.v.get(at, 0) & 0x200:
+            print("started by its BIOS again", flush=True)
+            self.started_by_bios()
         if name == "IH_RB_WPTR":
             self.wptr = value
         self.v[at] = value
@@ -265,6 +291,9 @@ class Radeon(Card):
             _, flags, index, _, _ = struct.unpack_from("<IIIII", body)
             if index == 1 and flags & 0x20:
                 self.irq = fds[0] if flags & 4 and fds else None
+            return b""
+        if command == RESET:
+            self.reset()
             return b""
         if command == DMA_MAP:
             _, _, offset, address, size = struct.unpack_from("<IIQQQ", body)
