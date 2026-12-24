@@ -6,6 +6,7 @@
 
 #[path = "smbfs/signing.rs"]
 mod signing;
+#[path = "smbfs/srvsvc.rs"]
 pub mod srvsvc;
 
 use zeroize::Zeroizing;

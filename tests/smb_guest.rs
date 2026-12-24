@@ -69,6 +69,7 @@ mod fs {
             pub uid: u16,
             pub gid: u16,
             pub mode: u16,
+            pub mtime: u32,
         }
     }
     pub mod vfs {
