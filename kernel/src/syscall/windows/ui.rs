@@ -2058,6 +2058,7 @@ fn publish_worker_frame(
         if !helpers::is_user_range_writable(root.address, len as u64) {
             return None;
         }
+    layer: bool,
         // Recheck the live mapping and the child after each sleep. The owner
         // removes the root under this lock before unmapping its shared buffer.
         let result = desktop(pd, |d| {
@@ -2079,6 +2080,10 @@ fn publish_worker_frame(
                 return if child.is_none() { Some(0) } else { None };
             }
             if surface.frame_ready.compare_exchange(0, FRAME_WRITING,
+            // Once a program supplies the opacity, ordinary drawing is ignored.
+            if child.is_none() && !layer && surface.layered.load(Ordering::Relaxed) != 0 {
+                return Some(1);
+            }
                 Ordering::Acquire, Ordering::Relaxed).is_err()
             {
                 return Some(0);
@@ -2089,6 +2094,7 @@ fn publish_worker_frame(
                     let stride = w as usize * 4;
                     for (i, row) in pixels.chunks_exact(stride).rev().enumerate() {
                         core::ptr::copy_nonoverlapping(row.as_ptr(), dest.add(i * stride), stride);
+            if layer { surface.layered.store(1, Ordering::Relaxed); }
                     }
                 } else {
                     core::ptr::copy_nonoverlapping(pixels.as_ptr(), dest, pixels.len());
@@ -2552,7 +2558,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     }
     // GetDC(hwnd) and a complete DIB transfer are usable by a renderer
     // without its own message loop. Never borrow the owner's command slot.
-    if matches!(nr, GET_DC | BLIT) && (2..0x4000_0000).contains(&target) && target != s.shm as u64 {
+    if matches!(nr, GET_DC | BLIT | LAYER_PIXELS) && (2..0x4000_0000).contains(&target) && target != s.shm as u64 {
         let root = desktop(pd, |d| d.windows.iter().copied().find(|win| {
             win.shm as u64 == target && win.host != 0 && !win.close_sent && win.quit.is_none()
         })).flatten();
@@ -2560,7 +2566,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         if nr == GET_DC { return target; }
         let Some(dib) = dib_source(root, regs) else { return 0 };
         let Some(pixels) = dib.client_pixels(root.width, root.height) else { return 0 };
-        return publish_worker_frame(pd, root, None, root.width, root.height, &pixels, dib.bottom_up)
+        return publish_worker_frame(pd, root, None, root.width, root.height, &pixels, dib.bottom_up,
+            nr == LAYER_PIXELS)
             .map_or(0, |_| u64::from(dib.height));
     }
     if nr == TRY_MESSAGE && clipboard != 0 {

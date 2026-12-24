@@ -492,9 +492,8 @@ EXPORT int SetWindowPos(Handle, Handle, int, int, int, int, unsigned);
 intptr_t GetWindowLongPtrW(Handle, int);
 // The program supplies the whole picture with premultiplied opacity. The
 // desktop keeps colors and opacity apart.
-EXPORT int UpdateLayeredWindow(Handle window, Handle screen, const int *place, const int *extent, Handle source,
-                               const int *origin, Color key, const unsigned char *blend, unsigned flags) {
-  (void)screen;
+static int update_layer(Handle window, const int *place, const int *extent, Handle source, const int *origin,
+                        Color key, const unsigned char *blend, unsigned flags, int fixed) {
   int keyed = flags & 1, opacity = (flags & 2) && blend ? blend[2] : 255;
   int own = (flags & 2) && blend && blend[3] == 1;
   if (!(GetWindowLongPtrW(window, -20) & 0x80000) || child_dc(window) || flags > 4 || (!extent) != (!source) ||
@@ -502,9 +501,13 @@ EXPORT int UpdateLayeredWindow(Handle window, Handle screen, const int *place, c
     SetLastError(87);
     return 0;
   }
+  Rect now;
+  if (fixed && extent && GetClientRect(window, &now) && (now.right != extent[0] || now.bottom != extent[1])) {
+    SetLastError(31); // ERROR_GEN_FAILURE
+    return 0;
+  }
   if (place && !SetWindowPos(window, 0, place[0], place[1], 0, 0, 0x15)) return 0;
   if (!source) return 1;
-  Rect now;
   if (extent[0] <= 0 || extent[1] <= 0 || extent[0] > 4096 || extent[1] > 4096 || !GetClientRect(window, &now)) {
     SetLastError(87);
     return 0;
@@ -542,6 +545,11 @@ EXPORT int UpdateLayeredWindow(Handle window, Handle screen, const int *place, c
   if (!ok) SetLastError(31);
   return ok;
 }
+EXPORT int UpdateLayeredWindow(Handle window, Handle screen, const int *place, const int *extent, Handle source,
+                               const int *origin, Color key, const unsigned char *blend, unsigned flags) {
+  (void)screen;
+  return update_layer(window, place, extent, source, origin, key, blend, flags, 0);
+}
 typedef struct {
   unsigned size;
   Handle screen;
@@ -555,12 +563,14 @@ typedef struct {
 } LayerUpdate;
 _Static_assert(sizeof(LayerUpdate) == 80, "UPDATELAYEREDWINDOWINFO");
 // The changed part is a hint. The whole picture is always at hand.
+// ULW_EX_NORESIZE (8) forbids a picture of another size than the window.
 EXPORT int UpdateLayeredWindowIndirect(Handle window, const LayerUpdate *u) {
   if (!u || u->size != sizeof *u) {
     SetLastError(87);
     return 0;
   }
-  return UpdateLayeredWindow(window, u->screen, u->place, u->extent, u->source, u->origin, u->key, u->blend, u->flags);
+  return update_layer(window, u->place, u->extent, u->source, u->origin, u->key, u->blend, u->flags & ~8u,
+                      (u->flags & 8) != 0);
 }
 #endif
 void wxe_repaint_layer(Handle id) {

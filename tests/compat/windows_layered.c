@@ -23,6 +23,12 @@ I int FillRect(H, const int *, H);
 I H GetDC(H);
 I int ReleaseDC(H, H);
 I int UpdateLayeredWindow(H, H, const int *, const int *, H, const int *, U, const unsigned char *, U);
+typedef struct { U size, pad; H screen; const int *place, *extent; H source; const int *origin; U key, pad2;
+    const unsigned char *blend; U flags, pad3; const int *dirty; } Update;
+I int UpdateLayeredWindowIndirect(H, const Update *);
+I H CreateThread(void *, H, U (*)(void *), void *, U, U *);
+I U WaitForSingleObject(H, U);
+I int GetExitCodeThread(H, U *);
 I H CreateCompatibleDC(H);
 I H CreateDIBSection(H, const void *, U, void **, H, U);
 I H SelectObject(H, H);
@@ -36,6 +42,16 @@ static H watch(H h, U m, H w, H l) {
     if (m == 5 && !sized++ && l != (70 | 40 << 16)) sized = 100;
     if (m == 3) ++moved;
     return DefWindowProcW(h, m, w, l);
+}
+typedef struct { H window; Update update; } Job;
+// Renderers present from a thread of their own while the owner waits.
+static U present(void *p) {
+    Job *job = p;
+    if (!UpdateLayeredWindowIndirect(job->window, &job->update)) return 1;
+    int other[2] = {WIDE - 1, HIGH};
+    job->update.extent = other;
+    if (UpdateLayeredWindowIndirect(job->window, &job->update)) return 2;
+    return GetLastError() == 31 ? 0 : 3; // ERROR_GEN_FAILURE
 }
 void mainCRTStartup(void) {
     H self = GetModuleHandleW(0);
@@ -68,6 +84,12 @@ void mainCRTStartup(void) {
     CHECK(5, UpdateLayeredWindow(h, screen, at, size, dc, from, 0, blend, 2));
     CHECK(6, GetClientRect(h, r) && r[2] == WIDE && r[3] == HIGH);
     CHECK(7, GetWindowRect(h, r) && r[0] == 300 && r[1] == 240);
+    Job job = {h, {.size = sizeof(Update), .place = at, .extent = size, .source = dc, .origin = from, .blend = blend, .flags = 10}};
+    U code = 9;
+    H thread = CreateThread(0, 0, present, &job, 0, 0);
+    CHECK(20, thread && !WaitForSingleObject(thread, 20000) && GetExitCodeThread(thread, &code));
+    CHECK(20 + code, !code);
+    CHECK(24, GetClientRect(h, r) && r[2] == WIDE && r[3] == HIGH);
     H own = GetDC(h), brush = CreateSolidBrush(0xffffff);
     CHECK(8, own && FillRect(own, (int[]){0, 0, WIDE, HIGH}, brush));
     ReleaseDC(h, own);
