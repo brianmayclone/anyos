@@ -64,12 +64,29 @@ fn handle(line: &str, master: &[u8;32]) {
     }
     let name=fields.next().unwrap_or("");
     if !valid_name(name) { send(reply,"ERR\tinvalid"); return; }
+    let (app, former) = owner(app, name);
     let path=if verb=="PUT" {record_path(uid,&app,name)} else {record_name(uid,&app,name)}; let aad=format!("{}\0{}\0{}",uid,app,name);
     match verb {
         "PUT" => match fields.next().and_then(unhex) { Some(secret) if secret.len()<=16384 => if store(&path,master,aad.as_bytes(),&secret){send(reply,"OK")}else{send(reply,"ERR\tio")}, _=>send(reply,"ERR\tinvalid") },
-        "GET" => match load(&path,master,aad.as_bytes()) { Some(secret)=>send(reply,&format!("OK\t{}",hex(&secret))),None=>send(reply,"ERR\tnot_found") },
-        "DEL" => { let _=anyos_std::fs::unlink(&path); send(reply,"OK") },
+        "GET" => match load(&path,master,aad.as_bytes()).or_else(|| {
+            let app = former?;
+            load(&record_name(uid, app, name), master, format!("{}\0{}\0{}", uid, app, name).as_bytes())
+        }) { Some(secret)=>send(reply,&format!("OK\t{}",hex(&secret))),None=>send(reply,"ERR\tnot_found") },
+        "DEL" => { let _=anyos_std::fs::unlink(&path); if let Some(app)=former { let _=anyos_std::fs::unlink(&record_name(uid,app,name)); } send(reply,"OK") },
         _=>send(reply,"ERR\tinvalid"),
+    }
+}
+
+/// Passwords of wireless networks belong to the network menu, also when they
+/// were typed in the guided start, which is part of Settings. The second value
+/// is where Settings kept them before.
+fn owner(app: String, name: &str) -> (String, Option<&'static str>) {
+    const MENU: &str = "netmon";
+    const SETTINGS: &str = "com_anyos_settings";
+    if name.starts_with("wifi/") && (app == MENU || app == SETTINGS) {
+        (MENU.to_string(), Some(SETTINGS))
+    } else {
+        (app, None)
     }
 }
 

@@ -328,6 +328,11 @@ impl Wireless {
 
     fn refresh_list(&mut self) {
         let mut results = radio::wifi_scan_results(128);
+        if self.status.connected {
+            // The guided start may have joined it and store the password now.
+            let now = &self.status.ssid[..self.status.ssid_len];
+            self.strange.retain(|b| name(b) != now);
+        }
         if let Ok(mut keyring) = libkeyring::Keyring::connect() {
             for ap in &results {
                 if !ap.security.personal() || self.known(ap) || self.strange.iter().any(|b| same(b, ap)) {
@@ -337,6 +342,7 @@ impl Wireless {
                     Ok(bytes) if ap.security.accepts(&bytes) => {
                         self.known.push(Profile { ap: ap.clone(), key: Secret::from_bytes(bytes) });
                     }
+                    Ok(_) | Err(libkeyring::Error::NotFound) if self.current(ap) => {}
                     Ok(_) | Err(libkeyring::Error::NotFound) => {
                         if self.strange.len() >= 256 {
                             self.strange.remove(0);
