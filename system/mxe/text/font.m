@@ -74,8 +74,8 @@ static MXEFace *closest(NSString *family, Want w) {
 // Programs ask for fonts that come with macOS. The fonts of anyOS that serve
 // the same purpose stand in for them.
 static NSString *stand_in(NSString *p) {
-  static const char *mono[] = {"menlo", "monaco", "courier", "sfmono", "sfnsmono", "andalemono", "ptmono", "consolas", "applesystemuifontmonospaced"}, *sans[] = {"applesystemuifont", "sfns", "sfpro", "sfcompact", "sanfrancisco", "systemfont", "helvetica", "lucidagrande", "arial", "verdana", "tahoma", "geneva", "trebuchet", "avenir", "futura", "gillsans", "optima"};
-  for (size_t i = 0; i < sizeof mono / sizeof *mono; i++) if ([p hasPrefix:[NSString stringWithUTF8String:mono[i]]]) return @"JetBrains Mono"; for (size_t i = 0; i < sizeof sans / sizeof *sans; i++) if ([p hasPrefix:[NSString stringWithUTF8String:sans[i]]]) return @"Inter"; return nil;
+  static const char *mono[] = {"menlo", "monaco", "courier", "sfmono", "sfnsmono", "andalemono", "ptmono", "consolas", "applesystemuifontmonospaced"}, *sans[] = {"applesystemuifont", "sfns", "sfpro", "sfcompact", "sanfrancisco", "systemfont", "helvetica", "lucidagrande", "arial", "verdana", "tahoma", "geneva", "trebuchet", "avenir", "futura", "gillsans", "optima", "times", "georgia", "palatino"};
+  for (size_t i = 0; i < sizeof mono / sizeof *mono; i++) if ([p hasPrefix:[NSString stringWithUTF8String:mono[i]]]) return @"JetBrains Mono"; for (size_t i = 0; i < sizeof sans / sizeof *sans; i++) if ([p hasPrefix:[NSString stringWithUTF8String:sans[i]]]) return @"Inter"; return [p isEqual:@"applecoloremoji"] ? @"Noto Color Emoji" : nil;
 }
 static MXEFace *by_name(NSString *n, Want *w) {
   if (![n length]) return nil; for (MXEFace *f in all()) if ([f->name caseInsensitiveCompare:n] == NSOrderedSame || [f->full caseInsensitiveCompare:n] == NSOrderedSame) { w->weight = f->weight; w->italic = f->italic; return f; }
@@ -252,10 +252,17 @@ CGFontRef CTFontCopyGraphicsFont(CTFontRef f, CTFontDescriptorRef *d) { if (!f) 
 void CTFontDrawGlyphs(CTFontRef cf, const CGGlyph *g, const CGPoint *at, size_t n, CGContextRef c) { if (!cf) return; NSFont *f = F(cf); _MXEContextDrawGlyphs(c, f->_face->font, f->_size, f->_shape, f->_bold, g, at, n); }
 
 // ---- All fonts, and fonts of the program
+// Toolkits look for these families in the list and give up without them. Each has the faces of its stand-in.
+static NSString *const expected[] = {@"Apple Color Emoji", @"Arial", @"Courier", @"Courier New", @"Helvetica", @"Helvetica Neue", @"Menlo", @"Monaco", @"Times", @"Times New Roman"};
+static NSArray *stand_ins(void) {
+  NSMutableArray *a = [NSMutableArray array]; NSArray *faces = all(); for (size_t i = 0; i < sizeof expected / sizeof *expected; i++) { NSString *q = plain(expected[i]), *real = stand_in(q); BOOL there = NO; for (MXEFace *f in faces) there |= [plain(f->family) isEqual:q]; if (there) continue;
+    for (MXEFace *f in faces) if ([f->family isEqual:real]) [a addObject:descriptor([NSDictionary dictionaryWithObjectsAndKeys:f->name, K(kCTFontNameAttribute), expected[i], K(kCTFontFamilyNameAttribute), nil], f)]; }
+  return a;
+}
 
 static NSArray *listed(NSString *(^b)(MXEFace *)) { NSMutableSet *s = [NSMutableSet set]; for (MXEFace *f in all()) { NSString *v = b(f); if (v) [s addObject:v]; } return [[s allObjects] sortedArrayUsingSelector:@selector(compare:)]; }
 CFArrayRef CTFontManagerCopyAvailablePostScriptNames(void) { return (CFArrayRef)[listed(^(MXEFace *f) { return f->name; }) retain]; }
-CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void) { return (CFArrayRef)[listed(^(MXEFace *f) { return f->family; }) retain]; }
+CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void) { NSMutableSet *s = [NSMutableSet setWithArray:listed(^(MXEFace *f) { return f->family; })]; for (NSFontDescriptor *d in stand_ins()) [s addObject:[D(d)->_attributes objectForKey:K(kCTFontFamilyNameAttribute)]]; return (CFArrayRef)[[[s allObjects] sortedArrayUsingSelector:@selector(compare:)] retain]; }
 CFArrayRef CTFontManagerCopyAvailableFontURLs(void) { NSMutableArray *a = [[NSMutableArray alloc] init]; for (NSString *p in listed(^(MXEFace *f) { return f->path; })) [a addObject:[NSURL fileURLWithPath:p]]; return (CFArrayRef)a; }
 static CFArrayRef described(NSArray *faces) { if (![faces count]) return NULL; NSMutableArray *a = [[NSMutableArray alloc] init]; for (MXEFace *f in faces) { f->registered = YES; [a addObject:matched(f, nil)]; } return (CFArrayRef)a; }
 CFArrayRef CTFontManagerCreateFontDescriptorsFromURL(CFURLRef u) { return described(faces_at([(id)u path])); }
@@ -278,4 +285,4 @@ TYPE_ID(CTFontCollection)
 @end
 CTFontCollectionRef CTFontCollectionCreateWithFontDescriptors(CFArrayRef d, CFDictionaryRef o) { MXEFontCollection *c = [[MXEFontCollection alloc] init]; c->_wanted = [(id)d copy]; return (CTFontCollectionRef)c; }
 CTFontCollectionRef CTFontCollectionCreateFromAvailableFonts(CFDictionaryRef o) { return CTFontCollectionCreateWithFontDescriptors(NULL, o); }
-CFArrayRef CTFontCollectionCreateMatchingFontDescriptors(CTFontCollectionRef c) { NSMutableArray *a = [[NSMutableArray alloc] init]; NSArray *w = ((MXEFontCollection *)c)->_wanted; if (!w) for (MXEFace *f in all()) [a addObject:matched(f, nil)]; for (id d in w) { CFArrayRef m = CTFontDescriptorCreateMatchingFontDescriptors((CTFontDescriptorRef)d, NULL); for (id x in (NSArray *)m) if (![a containsObject:x]) [a addObject:x]; if (m) CFRelease(m); } return (CFArrayRef)a; }
+CFArrayRef CTFontCollectionCreateMatchingFontDescriptors(CTFontCollectionRef c) { NSMutableArray *a = [[NSMutableArray alloc] init]; NSArray *w = ((MXEFontCollection *)c)->_wanted; if (!w) { for (MXEFace *f in all()) [a addObject:matched(f, nil)]; [a addObjectsFromArray:stand_ins()]; } for (id d in w) { CFArrayRef m = CTFontDescriptorCreateMatchingFontDescriptors((CTFontDescriptorRef)d, NULL); for (id x in (NSArray *)m) if (![a containsObject:x]) [a addObject:x]; if (m) CFRelease(m); } return (CFArrayRef)a; }
