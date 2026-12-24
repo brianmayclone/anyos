@@ -37,6 +37,8 @@ IMPORT int __stdcall SetServiceStatus(uintptr_t, const u32 *);
 #define MARK L"C:\\Program Files (x86)\\MsiParts\\action.txt"
 #define PARTS L"{5E2B2B0C-6A0E-4C2F-9C37-0A7C5B0F6D11}"
 #define EMPTY L"{0B7E31A4-7D1B-49C6-8B4A-6D7B6C2E9F52}"
+// Setup programs name their caches freely. The cabinet lies next to the package.
+#define PACKAGE L"C:\\AnyMsi.Parts.With.A.Long.Name.For.A.Cache.Directory,version=1.0.0.0\\parts.msi"
 #define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
 
 static uintptr_t handle;
@@ -126,7 +128,7 @@ void mainCRTStartup(void) {
         ExitProcess(StartServiceCtrlDispatcherW(table) ? 0 : GetLastError());
     }
     for (int round = 0; round < 2; ++round) {
-        u32 status = MsiInstallProductW(L"C:\\parts.msi", L"");
+        u32 status = MsiInstallProductW(PACKAGE, L"");
         if (status) ExitProcess(status);
         installed();
         uintptr_t scm = OpenSCManagerW(0, 0, 1), svc = OpenServiceW(scm, NAME, 0x14);

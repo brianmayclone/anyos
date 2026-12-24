@@ -1101,7 +1101,7 @@ impl Media {
         receive(&mut raw)?;
         let words: Vec<_> = raw.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
         let path = String::from_utf16(&words).map_err(|_| INVALID)?;
-        let path = super::folders::guest_path(&path).ok_or_else(|| {
+        let path = super::folders::source_path(&path).ok_or_else(|| {
             fs::write(2, b"[wxe-msi] package has no usable media directory\n");
             1612u32
         })?;

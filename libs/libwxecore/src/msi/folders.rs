@@ -22,6 +22,20 @@ pub(super) fn guest_path(value: &str) -> Option<String> {
     (tail.len() < 200 && tail.split('\\').all(super::safe)).then(|| tail.replace('\\', "/"))
 }
 
+/// Accept the directory on C: that the package was opened from. It is only read
+/// with the rights of the caller, so every valid Windows name is possible.
+pub(super) fn source_path(value: &str) -> Option<String> {
+    let tail = value.strip_prefix("C:").or_else(|| value.strip_prefix("c:"))?.strip_prefix('\\')?;
+    let tail = tail.strip_suffix('\\').unwrap_or(tail);
+    let valid = |name: &str| {
+        !name.is_empty()
+            && name.encode_utf16().count() <= 255
+            && !name.ends_with(['.', ' '])
+            && !name.chars().any(|c| c < ' ' || "<>:\"/|?*".contains(c))
+    };
+    (tail.is_empty() || tail.split('\\').all(valid)).then(|| tail.replace('\\', "/"))
+}
+
 /// Read the overrides from properties. A value with an unusable path makes
 /// the whole selection invalid instead of falling back to the default.
 pub(super) fn overrides<'a>(
@@ -125,6 +139,23 @@ mod tests {
             r"C:\a/b", r"C:\a:b", r"C:\NUL\x", r"C:\a \x", "/tmp",
         ] {
             assert_eq!(guest_path(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn package_directories_can_have_any_valid_name() {
+        let long = "Example.Package.With.A.Long.Name.For.A.Cache.Directory,version=18.13.12501.278";
+        assert_eq!(
+            source_path(&format!(r"C:\ProgramData\{long}\")),
+            Some(format!("ProgramData/{long}"))
+        );
+        assert_eq!(source_path(r"c:\Überblick [1]\.cache").as_deref(), Some("Überblick [1]/.cache"));
+        assert_eq!(source_path("C:\\").as_deref(), Some(""));
+        for bad in [
+            "", "C:", "C:demo", r"D:\Demo", r"\\host\share", r"C:\..\x", r"C:\.\x", r"C:\a\\b",
+            r"C:\a/b", r"C:\a:b", r"C:\a \x", r"C:\a*", "C:\\a\0b", "/tmp",
+        ] {
+            assert_eq!(source_path(bad), None, "{bad}");
         }
     }
 

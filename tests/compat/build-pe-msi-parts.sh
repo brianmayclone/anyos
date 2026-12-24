@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # build-pe-msi-parts.sh OUTDIR: parts32.exe and parts64.exe, and the packages
-# parts.msi and empty.msi that they expect at C:\. Needs wixl, msiinfo, msibuild.
+# empty.msi for C:\ and parts.msi with parts.cab for the directory PACKAGE in the
+# source. Needs wixl, msiinfo, msibuild.
 set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 out=$(cd "${1:?usage: build-pe-msi-parts.sh OUTDIR}" && pwd)
@@ -39,6 +40,10 @@ name = struct.pack('>9H', 0, 1, 18, 3, 1, 0x409, 4, len(text), 0) + text
 open('demo.ttf', 'wb').write(struct.pack('>I4H4s3I', 0x10000, 1, 16, 0, 0, b'name', 0, 28, len(name)) + name)
 P
 echo other >other.txt
+# wixl does not write an external cabinet. Take it from an embedded one.
+sed 's/EmbedCab="no"/EmbedCab="yes"/' "$src/windows_msi_parts.wxs" >embedded.wxs
+wixl -o embedded.msi embedded.wxs
+msiinfo extract embedded.msi parts.cab >parts.cab
 wixl -o parts.msi "$src/windows_msi_parts.wxs"
 export_table() { msiinfo export "$1" "$2" >"$2.idt"; }
 export_table parts.msi InstallExecuteSequence
@@ -69,4 +74,4 @@ printf 'File_\tFontTitle\r\ns72\tS128\r\nFont\tFile_\r\nDemo\t\r\n' >Font.idt
 msibuild parts.msi -i Font.idt -i ServiceInstall.idt -i ServiceControl.idt -i MsiServiceConfig.idt \
     -i CustomAction.idt -i InstallExecuteSequence.idt
 wixl -o empty.msi "$src/windows_msi_empty.wxs"
-cp parts.msi empty.msi "$out/"
+cp parts.msi parts.cab empty.msi "$out/"
