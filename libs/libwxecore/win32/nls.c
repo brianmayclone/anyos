@@ -1064,6 +1064,10 @@ WIN(CharUpperW, 4) u16 *CharUpperW(u16 *s) { return map_user_string(s, 1); }
 WIN(CharLowerW, 4) u16 *CharLowerW(u16 *s) { return map_user_string(s, 0); }
 
 #ifdef _M_IX86
+u32 WIN(CharUpperBuffW, 8) CharUpperBuffW(u16 *text, u32 count) {
+    for (u32 i = 0; text && i < count; ++i) text[i] = map_unit(text[i], 1);
+    return text ? count : 0;
+}
 u32 WIN(CharLowerBuffW, 8) CharLowerBuffW(u16 *text, u32 count) {
     if (!text) return 0;
     for (u32 i = 0; i < count; ++i) text[i] = map_unit(text[i], 0);

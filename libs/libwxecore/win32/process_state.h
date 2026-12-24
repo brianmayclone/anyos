@@ -91,31 +91,6 @@ EXPORT u32 RegisterApplicationRecoveryCallback(void *callback, void *context, u3
 }
 EXPORT u32 UnregisterApplicationRecoveryCallback(void) { return 0; }
 
-// Fault reports are never sent, so files and notes for them only get checked.
-EXPORT u32 WerRegisterFile(const u16 *path, u32 type, u32 flags) {
-    return !path || !*path || !type || type > 4 || flags & ~3u ? 0x80070057 : 0;
-}
-EXPORT u32 WerUnregisterFile(const u16 *path) { return path && *path ? 0 : 0x80070057; }
-EXPORT u32 WerRegisterCustomMetadata(const u16 *key, const u16 *value) {
-    return !key || !*key || !value ? 0x80070057 : 0;
-}
-EXPORT u32 WerUnregisterCustomMetadata(const u16 *key) { return key && *key ? 0 : 0x80070057; }
-EXPORT u32 WerRegisterAdditionalProcess(u32 process, u32 thread) {
-    (void)thread;
-    return process ? 0 : 0x80070057;
-}
-EXPORT u32 WerUnregisterAdditionalProcess(u32 process) { return process ? 0 : 0x80070057; }
-static u32 report_flags;
-EXPORT u32 WerSetFlags(u32 flags) {
-    report_flags = flags;
-    return 0;
-}
-EXPORT u32 WerGetFlags(uintptr_t process, u32 *flags) {
-    if (!flags || (process != UINTPTR_MAX && !GetProcessId(process))) return 0x80070057;
-    *flags = process == UINTPTR_MAX ? report_flags : 0;
-    return 0;
-}
-
 size_t wcstombs(char *, const u16 *, size_t);
 // The number written includes the final zero. EINVAL 22, ERANGE 34.
 EXPORT int wcstombs_s(size_t *written, char *out, size_t room, const u16 *text, size_t limit) {

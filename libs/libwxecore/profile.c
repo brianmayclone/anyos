@@ -108,11 +108,16 @@ EXPORT int IsWow64Process2(uintptr_t process, uint16_t *machine, uint16_t *nativ
   return 1;
 }
 
-// Use the WXE loader including its TLS and DllMain callbacks. Do not treat
-// unsupported data-file or resource mappings as executable code.
+uintptr_t WxeLockedLoadExW(const uint16_t *, uintptr_t, unsigned);
+// Use the WXE loader including its TLS and DllMain callbacks. Data files go
+// the same way as those of LoadLibraryExW.
 EXPORT uintptr_t LoadLibraryExA(const char *name, uintptr_t file, unsigned flags) {
   static const char prefix[] = "C:\\Windows\\System32\\";
   enum { ALTERED_SEARCH_PATH = 8, SEARCH_SYSTEM32 = 0x800, SEARCH_DEFAULT_DIRS = 0x1000 };
+  if (name && *name && !file && (flags & 0x62)) {
+    uint16_t wide[1024];
+    return MultiByteToWideChar(0, 0, name, -1, wide, 1024) ? WxeLockedLoadExW(wide, 0, flags) : 0;
+  }
   if (!name || !*name || file ||
       (flags != ALTERED_SEARCH_PATH && (flags & ~(SEARCH_SYSTEM32 | SEARCH_DEFAULT_DIRS)))) {
     SetLastError(87);

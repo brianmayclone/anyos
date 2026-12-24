@@ -32,6 +32,14 @@ int WIN(GetFileInformationByHandle, 8) GetFileInformationByHandle(u32 handle, vo
     return wxe_call(0x291, handle, U(data), 0, 0);
 }
 
+// The kernel refuses the classes whose records contain a handle.
+int WIN(GetFileInformationByHandleEx, 16) GetFileInformationByHandleEx(u32 handle, u32 class, void *data, u32 bytes) {
+    return wxe_call(0x2d2, handle, class, U(data), bytes);
+}
+int WIN(SetFileInformationByHandle, 16) SetFileInformationByHandle(u32 handle, u32 class, const void *data, u32 bytes) {
+    return wxe_call(0x313, handle, class, U(data), bytes);
+}
+
 int WIN(GetFileAttributesExW, 12) GetFileAttributesExW(const u16 *name, u32 level, void *data) {
     return wxe_call(0x292, U(name), level, U(data), 0);
 }

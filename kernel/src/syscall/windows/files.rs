@@ -288,7 +288,10 @@ fn set_path_attributes(path: &str, attrs: u32) -> Result<u64, u32> {
     }
     // DIRECTORY is structural. A read/modify/write of a directory's
     // existing attributes must not turn it into a regular file.
-    if attrs & !(u32::from(DOS_MASK) | FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_NORMAL) != 0 {
+    // TEMPORARY, OFFLINE and NOT_CONTENT_INDEXED are hints for caches and
+    // search. As on FAT volumes under Windows, they are taken and not kept.
+    const HINTS: u32 = 0x0100 | 0x1000 | 0x2000;
+    if attrs & !(u32::from(DOS_MASK) | FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_NORMAL | HINTS) != 0 {
         return Err(50);
     }
     let selected = attrs as u8 & DOS_MASK;

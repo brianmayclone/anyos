@@ -91,6 +91,75 @@ int WIN(WinHttpGetIEProxyConfigForCurrentUser, 4) WinHttpGetIEProxyConfigForCurr
     *out = config;
     return 1;
 }
+int WIN(WinHttpCheckPlatform, 0) WinHttpCheckPlatform(void) { return 1; }
+// There is no proxy for the whole computer, and none can be set.
+typedef struct { u32 access; u16 *proxy, *bypass; } DefaultProxy;
+int WIN(WinHttpGetDefaultProxyConfiguration, 4) WinHttpGetDefaultProxyConfiguration(DefaultProxy *out) {
+    if (!out) return fail(87);
+    *out = (DefaultProxy){.access = 1}; // WINHTTP_ACCESS_TYPE_NO_PROXY
+    return 1;
+}
+int WIN(WinHttpSetDefaultProxyConfiguration, 4) WinHttpSetDefaultProxyConfiguration(const DefaultProxy *in) {
+    if (!in || (in->access != 1 && (in->access != 3 || !in->proxy))) return fail(87);
+    return in->access == 1 ? 1 : fail(50);
+}
+// Nothing announces a configuration script by DHCP or DNS here.
+int WIN(WinHttpDetectAutoProxyConfigUrl, 8) WinHttpDetectAutoProxyConfigUrl(u32 flags, u16 **url) {
+    if (!url || !flags || (flags & ~3u)) return fail(87);
+    *url = NULL;
+    return fail(12180); // ERROR_WINHTTP_AUTODETECTION_FAILED
+}
+// The date form of HTTP: "Thu, 24 Dec 2026 08:09:10 GMT"
+typedef struct { u16 year, month, weekday, day, hour, minute, second, milliseconds; } HttpTime;
+static const char day_names[] = "SunMonTueWedThuFriSat", month_names[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+DISPATCH_IMPORT int __stdcall SystemTimeToFileTime(const HttpTime *, int64_t *);
+DISPATCH_IMPORT int __stdcall FileTimeToSystemTime(const int64_t *, HttpTime *);
+int WIN(WinHttpTimeFromSystemTime, 8) WinHttpTimeFromSystemTime(const HttpTime *t, u16 *out) {
+    int64_t ticks;
+    HttpTime v;
+    if (!t || !out) return fail(87);
+    if (!SystemTimeToFileTime(t, &ticks) || !FileTimeToSystemTime(&ticks, &v)) return 0; // finds the weekday
+    static const char form[] = "www, dd mmm yyyy hh:nn:ss GMT";
+    for (u32 i = 0; i < sizeof form; ++i) out[i] = (u16)form[i];
+    for (u32 i = 0; i < 3; ++i) {
+        out[i] = (u16)day_names[3 * v.weekday + i];
+        out[8 + i] = (u16)month_names[3 * (v.month - 1) + i];
+    }
+    const u16 parts[][2] = {{5, v.day}, {17, v.hour}, {20, v.minute}, {23, v.second}, {12, v.year / 100}, {14, v.year % 100}};
+    for (u32 i = 0; i < 6; ++i) {
+        out[parts[i][0]] = (u16)('0' + parts[i][1] / 10 % 10);
+        out[parts[i][0] + 1] = (u16)('0' + parts[i][1] % 10);
+    }
+    return 1;
+}
+static u32 name_index(const u16 *s, const char *names, u32 count) {
+    for (u32 i = 0; i < count; ++i)
+        if ((s[0] | 32) == (names[3 * i] | 32) && (s[1] | 32) == names[3 * i + 1] && (s[2] | 32) == names[3 * i + 2]) return i;
+    return UINT32_MAX;
+}
+int WIN(WinHttpTimeToSystemTime, 8) WinHttpTimeToSystemTime(const u16 *s, HttpTime *t) {
+    u32 n = 0, digits[14] = {0}, used = 0, month;
+    if (!s || !t) return fail(87);
+    while (n < 30 && s[n]) ++n;
+    if (n != 29 || s[3] != ',' || s[19] != ':' || s[22] != ':') return fail(87);
+    for (u32 i = 5; i < 25; ++i) {
+        if (i == 7 || (i > 7 && i < 12) || i == 16 || i == 19 || i == 22) continue;
+        const u32 d = s[i] - (u32)'0';
+        if (d > 9) return fail(87);
+        digits[used++] = d;
+    }
+    const u32 weekday = name_index(s, day_names, 7);
+    month = name_index(s + 8, month_names, 12);
+    if (weekday > 6 || month > 11) return fail(87);
+#define TWO(i) (digits[i] * 10 + digits[(i) + 1])
+    HttpTime v = {(u16)(TWO(2) * 100 + TWO(4)), (u16)(month + 1), (u16)weekday, (u16)TWO(0),
+                  (u16)TWO(6), (u16)TWO(8), (u16)TWO(10), 0};
+#undef TWO
+    int64_t ticks;
+    if (!SystemTimeToFileTime(&v, &ticks)) return 0;
+    *t = v;
+    return 1;
+}
 // A handle identifies an object and its generation. Only one operation
 // may mutate an object at a time. Never hold the slot lock across I/O.
 int __stdcall CreatePipe(Handle *, Handle *, const void *, u32);

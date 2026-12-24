@@ -130,6 +130,55 @@ int WIN(K32GetProcessMemoryInfo, 12) K32GetProcessMemoryInfo(uintptr_t process, 
     return 1;
 }
 
+// The limits of the working set. Windows takes them as a wish unless a flag
+// makes them hard. Pages never leave memory here, so a wish is kept for
+// queries, and a hard limit is refused.
+static uintptr_t working_set[2] = {50 * 4096, 345 * 4096};
+static int own_process(uintptr_t process) {
+#ifdef _M_IX86
+    return process == UINTPTR_MAX || wxe_call(0x2dd, process, 1, 0, 0);
+#else
+    return process == UINTPTR_MAX || WxeCurrentProcessQuery(process);
+#endif
+}
+int WIN(SetProcessWorkingSetSizeEx, 16)
+    SetProcessWorkingSetSizeEx(uintptr_t process, uintptr_t least, uintptr_t most, u32 flags) {
+    if (!own_process(process)) return 0;
+    const int empty = least == UINTPTR_MAX && most == UINTPTR_MAX; // nothing can be paged out
+    const int both = (flags & 3) == 3 || (flags & 12) == 12;
+    if (flags & ~15u || both || (!empty && (least > most || most < 13 * 4096))) {
+        SetLastError(87);
+        return 0;
+    }
+    if (flags & 5) { // QUOTA_LIMITS_HARDWS_MIN_ENABLE, _MAX_ENABLE
+        SetLastError(50);
+        return 0;
+    }
+    if (!empty) {
+        working_set[0] = least;
+        working_set[1] = most;
+    }
+    return 1;
+}
+int WIN(SetProcessWorkingSetSize, 12) SetProcessWorkingSetSize(uintptr_t process, uintptr_t least, uintptr_t most) {
+    return SetProcessWorkingSetSizeEx(process, least, most, 0);
+}
+int WIN(GetProcessWorkingSetSizeEx, 16)
+    GetProcessWorkingSetSizeEx(uintptr_t process, uintptr_t *least, uintptr_t *most, u32 *flags) {
+    if (!own_process(process)) return 0;
+    if (!least || !most) {
+        SetLastError(87);
+        return 0;
+    }
+    *least = working_set[0];
+    *most = working_set[1];
+    if (flags) *flags = 2 | 8; // both limits are soft
+    return 1;
+}
+int WIN(GetProcessWorkingSetSize, 12) GetProcessWorkingSetSize(uintptr_t process, uintptr_t *least, uintptr_t *most) {
+    return GetProcessWorkingSetSizeEx(process, least, most, NULL);
+}
+
 typedef struct {
     u32 length, load;
     uint64_t total, available, commit_limit, commit_free, space, unallocated, extended;

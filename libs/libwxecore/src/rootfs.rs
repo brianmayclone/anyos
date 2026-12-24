@@ -27,6 +27,7 @@ bcryptprimitives.dll
 msdelta.dll
 rstrtmgr.dll
 wtsapi32.dll
+wer.dll
 crypt32.dll
 wintrust.dll
 api-ms-win-core-fibers-l1-1-1.dll
@@ -1936,6 +1937,15 @@ kernelbase.dll!WerUnregisterAdditionalProcess=forward:wxegdi.dll!WerUnregisterAd
 kernel32.dll!WerSetFlags=forward:wxegdi.dll!WerSetFlags
 kernelbase.dll!WerSetFlags=forward:wxegdi.dll!WerSetFlags
 kernel32.dll!WerGetFlags=forward:wxegdi.dll!WerGetFlags
+wer.dll!WerReportCreate=forward:wxegdi.dll!WerReportCreate
+wer.dll!WerReportSetParameter=forward:wxegdi.dll!WerReportSetParameter
+wer.dll!WerReportAddFile=forward:wxegdi.dll!WerReportAddFile
+wer.dll!WerReportSetUIOption=forward:wxegdi.dll!WerReportSetUIOption
+wer.dll!WerReportAddDump=forward:wxegdi.dll!WerReportAddDump
+wer.dll!WerReportSubmit=forward:wxegdi.dll!WerReportSubmit
+wer.dll!WerReportCloseHandle=forward:wxegdi.dll!WerReportCloseHandle
+wer.dll!WerAddExcludedApplication=forward:wxegdi.dll!WerAddExcludedApplication
+wer.dll!WerRemoveExcludedApplication=forward:wxegdi.dll!WerRemoveExcludedApplication
 kernelbase.dll!WerGetFlags=forward:wxegdi.dll!WerGetFlags
 psapi.dll!EmptyWorkingSet=forward:kernel32.dll!K32EmptyWorkingSet
 psapi.dll!GetPerformanceInfo=forward:kernel32.dll!K32GetPerformanceInfo
@@ -2986,6 +2996,13 @@ httpapi.dll!HttpReceiveHttpRequest=forward:wxegdi.dll!HttpReceiveHttpRequest
 httpapi.dll!HttpSendHttpResponse=forward:wxegdi.dll!HttpSendHttpResponse
 winhttp.dll!WinHttpGetIEProxyConfigForCurrentUser=forward:wxegdi.dll!WinHttpGetIEProxyConfigForCurrentUser
 winhttp.dll!WinHttpCrackUrl=forward:wxegdi.dll!WinHttpCrackUrl
+winhttp.dll!WinHttpCreateUrl=forward:wxegdi.dll!WinHttpCreateUrl
+winhttp.dll!WinHttpCheckPlatform=forward:wxegdi.dll!WinHttpCheckPlatform
+winhttp.dll!WinHttpGetDefaultProxyConfiguration=forward:wxegdi.dll!WinHttpGetDefaultProxyConfiguration
+winhttp.dll!WinHttpSetDefaultProxyConfiguration=forward:wxegdi.dll!WinHttpSetDefaultProxyConfiguration
+winhttp.dll!WinHttpDetectAutoProxyConfigUrl=forward:wxegdi.dll!WinHttpDetectAutoProxyConfigUrl
+winhttp.dll!WinHttpTimeFromSystemTime=forward:wxegdi.dll!WinHttpTimeFromSystemTime
+winhttp.dll!WinHttpTimeToSystemTime=forward:wxegdi.dll!WinHttpTimeToSystemTime
 kernel32.dll!LocalAlloc=forward:wxegdi.dll!LocalAlloc
 kernel32.dll!LocalReAlloc=forward:wxegdi.dll!LocalReAlloc
 kernel32.dll!GlobalAlloc=forward:wxegdi.dll!GlobalAlloc
@@ -3306,6 +3323,14 @@ imagehlp.dll!ImageDirectoryEntryToData=forward:wxegdi.dll!ImageDirectoryEntryToD
 hid.dll!HidD_GetHidGuid=forward:wxegdi.dll!HidD_GetHidGuid
 psapi.dll!GetProcessMemoryInfo=forward:kernel32.dll!K32GetProcessMemoryInfo
 kernel32.dll!K32GetProcessMemoryInfo=forward:wxegdi.dll!K32GetProcessMemoryInfo
+kernel32.dll!GetProcessWorkingSetSize=forward:wxegdi.dll!GetProcessWorkingSetSize
+kernelbase.dll!GetProcessWorkingSetSize=forward:wxegdi.dll!GetProcessWorkingSetSize
+kernel32.dll!GetProcessWorkingSetSizeEx=forward:wxegdi.dll!GetProcessWorkingSetSizeEx
+kernelbase.dll!GetProcessWorkingSetSizeEx=forward:wxegdi.dll!GetProcessWorkingSetSizeEx
+kernel32.dll!SetProcessWorkingSetSize=forward:wxegdi.dll!SetProcessWorkingSetSize
+kernelbase.dll!SetProcessWorkingSetSize=forward:wxegdi.dll!SetProcessWorkingSetSize
+kernel32.dll!SetProcessWorkingSetSizeEx=forward:wxegdi.dll!SetProcessWorkingSetSizeEx
+kernelbase.dll!SetProcessWorkingSetSizeEx=forward:wxegdi.dll!SetProcessWorkingSetSizeEx
 psapi.dll!GetModuleFileNameExA=forward:kernel32.dll!K32GetModuleFileNameExA
 psapi.dll!GetModuleInformation=forward:kernel32.dll!K32GetModuleInformation
 kernel32.dll!K32GetModuleInformation=forward:wxegdi.dll!K32GetModuleInformation
@@ -5480,6 +5505,7 @@ const BASE_DLLS: &[&str] = &[
     "msdelta.dll",
     "rstrtmgr.dll",
     "wtsapi32.dll",
+    "wer.dll",
     "crypt32.dll",
     "wintrust.dll",
     "api-ms-win-core-path-l1-1-0.dll",

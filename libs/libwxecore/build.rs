@@ -454,6 +454,7 @@ fn build_graphics() {
         "urls",
         "timer",
         "timer_queue",
+        "wer",
         "sax",
         "sax_attributes",
         "sax_reader",

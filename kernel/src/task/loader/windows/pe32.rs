@@ -161,6 +161,7 @@ fn system(dll: &str) -> bool {
             | "msdelta.dll"
             | "rstrtmgr.dll"
             | "wtsapi32.dll"
+            | "wer.dll"
             | "crypt32.dll"
             | "wintrust.dll"
             | "setupapi.dll"
