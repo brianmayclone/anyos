@@ -879,7 +879,7 @@ void exfat_add_file(ExFat *fs, uint32_t parent, const char *name,
 
     if (size == 0) {
         exfat_build_entry_set(name, EXFAT_ATTR_ARCHIVE, 0, 0,
-                              1 /* contiguous */, uid, gid, mode, mtime,
+                              0 /* nothing allocated */, uid, gid, mode, mtime,
                               entry_buf, &entry_len);
         exfat_add_entry_to_dir(fs, parent, entry_buf, entry_len);
         return;
@@ -922,7 +922,7 @@ static void exfat_add_symlink(ExFat *fs, uint32_t parent, const char *name,
     if (size == 0) {
         exfat_build_entry_set(name, EXFAT_ATTR_ARCHIVE | EXFAT_ATTR_SYMLINK,
                               0, 0,
-                              1 /* contiguous */, uid, gid, mode, mtime,
+                              0 /* nothing allocated */, uid, gid, mode, mtime,
                               entry_buf, &entry_len);
         exfat_add_entry_to_dir(fs, parent, entry_buf, entry_len);
         printf("    Link: %s -> %s\n", name, target);

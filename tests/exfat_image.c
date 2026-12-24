@@ -68,6 +68,7 @@ static void directory_sizes(void) {
         snprintf(name, sizeof(name), "a file with a longer name %d", i);
         exfat_add_file(&fs, full, name, (const uint8_t *)"ok", 2, 0, 0, 0644, 0);
     }
+    exfat_add_file(&fs, 0, "no data", (const uint8_t *)"", 0, 0, 0, 0644, 0);
     exfat_flush(&fs);
     ExFatNode *tree = exfat_read_dir_tree(&fs, fs.root_cluster);
     assert(exfat_find_child(tree, "empty")->data_length == 4096);
