@@ -3041,6 +3041,25 @@ fn stretched_column_items_keep_their_limits_and_keywords() {
 }
 
 #[test]
+fn only_list_items_have_a_marker() {
+    let mut view = WebView::new_headless(800, 600);
+    view.set_html_no_js(r#"<ul><li id=a>x</li><li id=b style="display:inline-block">x</li><li id=c style="display:block">x</li>
+        <li id=d style="display:flex">x</li></ul><div id=e style="display:list-item">x</div><div id=f>x</div>"#);
+    fn marker(bx: &crate::LayoutBox, id: usize) -> Option<bool> {
+        if bx.node_id == Some(id) {
+            return Some(bx.list_marker.is_some());
+        }
+        bx.children.iter().find_map(|child| marker(child, id))
+    }
+    let dom = view.dom().unwrap();
+    let found = ["a", "b", "c", "d", "e", "f"].map(|name| {
+        let id = (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some(name)).unwrap();
+        marker(view.layout_root_ref().unwrap(), id).unwrap()
+    });
+    assert_eq!(found, [true, false, false, false, true, false]);
+}
+
+#[test]
 fn the_least_width_is_that_of_the_transformed_text() {
     let mut view = WebView::new_headless(800, 600);
     for width in ["min-content", "max-content"] {

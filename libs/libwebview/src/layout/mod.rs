@@ -925,21 +925,21 @@ pub(super) fn inherited_link(dom: &Dom, node_id: NodeId) -> Option<String> {
     None
 }
 
-/// Returns `(marker_string, inside)` for a `<li>` node.
-/// `inside` is true when `list-style-position: inside` is set.
+/// The marker of a list item. Only `display: list-item` makes one, whatever the
+/// element is (CSS Lists 3, section 3).
 pub(super) fn list_marker_for(
     dom: &Dom,
     node_id: NodeId,
     style: &ComputedStyle,
     ordinal: Option<u32>,
 ) -> Option<String> {
+    if style.display != Display::ListItem {
+        return None;
+    }
     if dom.is_details_summary(node_id) {
         let open = dom.get(node_id).parent.is_some_and(|parent| dom.attr(parent, "open").is_some());
-        return (style.display == Display::ListItem && style.list_style != ListStyle::None)
+        return (style.list_style != ListStyle::None)
             .then(|| String::from(if open { "\u{25BC}" } else { "\u{25B6}" }));
-    }
-    if dom.tag(node_id) != Some(Tag::Li) {
-        return None;
     }
     let inside = style.list_style_position == ListStylePosition::Inside;
     // Suffix: space after the marker (wider gap for inside to separate from text)
