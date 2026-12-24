@@ -25,7 +25,7 @@ pub(crate) fn access(cr3: u64, addr: u64, data: &mut [u8], write: bool) -> Acces
         return Access::Denied;
     }
     let saved = crate::arch::hal::save_and_disable_interrupts();
-    if PAGE_TABLE_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+    if !try_lock_page_tables() {
         crate::arch::hal::restore_interrupt_state(saved);
         return Access::Busy;
     }

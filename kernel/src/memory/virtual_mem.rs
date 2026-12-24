@@ -22,6 +22,9 @@ use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 /// partially initialized paging structures to other CPUs.
 static PAGE_TABLE_LOCK: AtomicBool = AtomicBool::new(false);
 
+mod detached;
+pub(crate) use detached::present_after_all;
+
 // =============================================================================
 // PCID (Process Context Identifier) support
 // =============================================================================
@@ -501,7 +504,17 @@ fn lock_page_table_mutation() -> u64 {
             crate::arch::hal::save_and_disable_interrupts();
         }
     }
+    detached::forget();
     saved
+}
+
+/// One attempt, for code that must not wait. Interrupts are off.
+fn try_lock_page_tables() -> bool {
+    let free = PAGE_TABLE_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok();
+    if free {
+        detached::forget();
+    }
+    free
 }
 
 #[inline]
@@ -984,6 +997,9 @@ fn detach_empty_tables(mut addr: u64, end_addr: u64, pending: &mut [PhysAddr]) -
         }
     }
 
+    if count != 0 {
+        detached::announce();
+    }
     unlock_page_table_mutation(saved_flags);
     count
 }
@@ -1150,7 +1166,7 @@ pub(crate) fn resolve_user_callback32(
 ) -> Option<u64> {
     let saved = crate::arch::hal::save_and_disable_interrupts();
     for _ in 0..4096 {
-        if PAGE_TABLE_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+        if try_lock_page_tables() {
             let result = (|| {
                 let mut words = [0; 4];
                 for (i, word) in words.iter_mut().enumerate() {
@@ -1193,7 +1209,7 @@ pub(crate) fn install_exception_packet32(
     }
     let saved = crate::arch::hal::save_and_disable_interrupts();
     if !(0..4096).any(|_| {
-        if PAGE_TABLE_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+        if try_lock_page_tables() {
             return true;
         }
         core::hint::spin_loop();
@@ -1239,7 +1255,7 @@ pub(crate) fn try_read_user_frame(bp: u64, width: u64) -> Option<(u64, u64)> {
         return None;
     }
     let saved = crate::arch::hal::save_and_disable_interrupts();
-    if PAGE_TABLE_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+    if !try_lock_page_tables() {
         crate::arch::hal::restore_interrupt_state(saved);
         return None;
     }
@@ -2296,7 +2312,7 @@ pub(crate) fn try_copy_to_resident_user(ptr: u64, data: &[u8]) -> bool {
         return false;
     }
     let saved = crate::arch::hal::save_and_disable_interrupts();
-    if PAGE_TABLE_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+    if !try_lock_page_tables() {
         crate::arch::hal::restore_interrupt_state(saved);
         return false;
     }

@@ -1906,6 +1906,12 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 }
             }
 
+            if err_not_present && !is_user_mode
+                && crate::memory::virtual_mem::present_after_all(cr2, err_write)
+            {
+                return;
+            }
+
             // Userspace mmap repair/demand paging: if the fault falls inside a
             // live VMA but the leaf PTE is missing, map a zero page and retry.
             if err_not_present && is_user_mode {
