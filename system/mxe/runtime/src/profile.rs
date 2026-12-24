@@ -67,6 +67,14 @@ fn write(path: &std::path::Path, since: Instant) {
     let _ = std::fs::write(path, text);
 }
 
+/// The timer outlives `exec`, the handler does not. So it stops before one.
+pub fn tick(run: bool) {
+    if on() {
+        let every = libc::timeval { tv_sec: 0, tv_usec: if run { EVERY_US } else { 0 } };
+        unsafe { libc::setitimer(libc::ITIMER_PROF, &libc::itimerval { it_interval: every, it_value: every }, std::ptr::null_mut()) };
+    }
+}
+
 /// Before the first instruction of the program.
 pub fn start() {
     let Some(path) = std::env::var_os("MXE_PROFILE") else { return };
@@ -79,10 +87,9 @@ pub fn start() {
         action.sa_sigaction = sample as *const () as usize;
         action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
         libc::sigaction(libc::SIGPROF, &action, std::ptr::null_mut());
-        let every = libc::timeval { tv_sec: 0, tv_usec: EVERY_US };
-        libc::setitimer(libc::ITIMER_PROF, &libc::itimerval { it_interval: every, it_value: every }, std::ptr::null_mut());
     }
     ON.store(true, Relaxed);
+    tick(true);
     let since = Instant::now();
     let _ = std::thread::Builder::new().spawn(move || loop {
         std::thread::sleep(Duration::from_secs(2));

@@ -198,6 +198,7 @@ struct State {
 
 /// Programs that the program has started can have windows too. Each of them
 /// gets an `mxe` of its own, as all windows here belong to one connection.
+#[derive(Default)]
 struct Helpers {
     listener: Option<LxeStream>,
     program: String,
@@ -1132,24 +1133,33 @@ pub fn listen() -> Option<(LxeStream, String)> {
 
 /// Serve the program until it ends. Returns its status.
 pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>) -> u32 {
-    let Some(listener) = listener else { return process::waitpid(tid) };
-    let began = sys::uptime_ms();
-    let stream = loop {
-        let status = process::try_waitpid(tid);
-        if status != process::STILL_RUNNING {
-            return status;
-        }
-        if let Ok(Some(stream)) = listener.accept() {
-            break stream;
-        }
-        // Most command line programs end soon, the others can wait a little.
-        process::sleep(if sys::uptime_ms().wrapping_sub(began) < 1000 { 2 } else { 20 });
-    };
-    let helpers = Helpers { listener: Some(listener), program: program.into(), running: Vec::new(), count: 0 };
-    if !connect(stream, helpers) {
+    if listener.is_none() {
         return process::waitpid(tid);
     }
-    show(program, Some(tid)).unwrap_or_else(|| process::waitpid(tid))
+    let mut helpers = Helpers { listener, program: program.into(), running: Vec::new(), count: 0 };
+    // A program that replaces itself with `exec` loses its connection and opens
+    // a new one. LibreOffice does that after its first start.
+    loop {
+        let began = sys::uptime_ms();
+        let stream = loop {
+            let status = process::try_waitpid(tid);
+            if status != process::STILL_RUNNING {
+                return status;
+            }
+            if let Some(Ok(Some(stream))) = helpers.listener.as_ref().map(|l| l.accept()) {
+                break stream;
+            }
+            // Most command line programs end soon, the others can wait a little.
+            process::sleep(if sys::uptime_ms().wrapping_sub(began) < 1000 { 2 } else { 20 });
+        };
+        if !connect(stream, helpers) {
+            return process::waitpid(tid);
+        }
+        if let Some(status) = show(program, Some(tid)) {
+            return status;
+        }
+        helpers = core::mem::take(&mut app().helpers);
+    }
 }
 
 /// The windows of a program that `program` has started and that was sent here.

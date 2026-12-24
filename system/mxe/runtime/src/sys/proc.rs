@@ -117,7 +117,10 @@ unsafe fn run(c: &Command, argv: Strings, envp: Strings) -> c_int {
     if c.path.is_empty() {
         return errno::fail(libc::ENOEXEC);
     }
-    libc::execve(c.path.as_ptr(), c.argv.as_ref().map_or(argv, |a| a.as_ptr()), envp)
+    crate::profile::tick(false);
+    let failed = libc::execve(c.path.as_ptr(), c.argv.as_ref().map_or(argv, |a| a.as_ptr()), envp);
+    crate::profile::tick(true);
+    failed
 }
 
 pub unsafe extern "C" fn execve(path: *const c_char, argv: Strings, envp: Strings) -> c_int {
