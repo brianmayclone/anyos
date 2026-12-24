@@ -31,7 +31,7 @@ use crate::logic::{
 use crate::ui::{
     activity_bar, ai_panel, command_palette, editor_view, events, extensions_panel, git_panel,
     inspector_panel, output_panel, problems_panel, run_panel, search_panel, sidebar, status_bar,
-    symbols_panel, toolbar, toolchain, welcome_tab,
+    symbols_panel, title_bar, toolchain, welcome_tab,
 };
 use crate::util::path;
 pub use app_state::AppState;
@@ -102,10 +102,6 @@ fn build_and_run(
         sh.saturating_sub(166).clamp(396, 860),
     );
     win.set_min_size(580, 396);
-
-    // ── Toolbar (DOCK_TOP) ──
-    let tb = toolbar::AppToolbar::new();
-    win.add(&tb.toolbar);
 
     // ── Status bar (DOCK_BOTTOM) ──
     let status = status_bar::StatusBar::new();
@@ -334,7 +330,7 @@ fn build_and_run(
             split_visible: false,
             panel_ids,
             restoring_session: false,
-            toolbar: tb,
+            title_bar: title_bar::TitleBar::default(),
             window: win.id(),
             workbench_split,
             sidebar_split: main_split,
@@ -432,6 +428,8 @@ fn build_and_run(
         .item(27, t("Problems"), 0)
         .item(28, t("Terminal"), 0)
         .item(29, t("Properties"), 0)
+        .separator()
+        .item(105, t("Split Editor Right"), 0)
         .end_menu()
         .menu(t("Build"))
         .item_with_keys(30, t("Build"), &crate::ui::keys("F7"), 0)
@@ -494,7 +492,8 @@ fn build_and_run(
     events::wire_keyboard(&win);
     events::wire_find_bar();
     events::wire_menu(&menu);
-    events::wire_toolbar(&app().toolbar);
+    app().title_bar.wire(&win);
+    events::wire_run_target();
     win.on_resize(|_| {
         let s = app();
         s.fit_workspace();

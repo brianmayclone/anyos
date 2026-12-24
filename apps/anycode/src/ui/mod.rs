@@ -32,7 +32,7 @@ pub mod storyboard_event_dialog;
 pub mod storyboard_surface;
 pub mod symbols_panel;
 pub mod terminals;
-pub mod toolbar;
+pub mod title_bar;
 pub mod toolchain;
 pub mod unsaved_dialog;
 pub mod views_panel;

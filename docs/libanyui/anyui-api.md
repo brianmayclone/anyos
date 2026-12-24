@@ -1066,6 +1066,7 @@ DropDown::new(items: &str) -> Self               // Pipe-separated: "640x480|800
 fn set_items(&self, items: &str)                 // Replace item list (pipe-separated)
 fn selected_index(&self) -> u32                  // Get selected index (0-based)
 fn set_selected_index(&self, idx: u32)           // Set selected index
+fn set_flat(&self, flat: bool)                   // No frame until the pointer is over it
 fn on_selection_changed(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)
 ```
 

@@ -83,6 +83,8 @@ pub const STYLE_FILTER_QUALITY: u32 = 11;
 pub const STYLE_MNEMONIC: u32 = 12;
 /// Display a DataGrid as a list with rounded selection and no grid lines.
 pub const STYLE_PLAIN_LIST: u32 = 13;
+/// A drop-down list without a frame until the pointer is over it.
+pub const STYLE_FLAT: u32 = 14;
 
 // ── Orientation constants ───────────────────────────────────────────
 

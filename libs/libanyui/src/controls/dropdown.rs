@@ -89,17 +89,23 @@ impl Control for DropDown {
         let corner = crate::theme::input_corner();
 
         use crate::controls::chrome::{blend, flat_field_palette};
-        let mut palette = flat_field_palette(0, false, ctx.focused, ctx.disabled);
+        let ring = ctx.focused && !ctx.disabled && crate::control::focus_by_keys();
+        let mut palette = flat_field_palette(0, false, ring, ctx.disabled);
         let hover = self.hover.value(ctx.hovered);
         if hover != 0 {
-            let over = flat_field_palette(0, true, ctx.focused, ctx.disabled);
+            let over = flat_field_palette(0, true, ring, ctx.disabled);
             palette.fill = blend(palette.fill, over.fill, hover);
             palette.border = blend(palette.border, over.border, hover);
         }
-        if ctx.focused && !ctx.disabled {
+        let flat = b.style.flat;
+        if ring {
             crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
         }
-        crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
+        if !flat {
+            crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
+        } else if ring || hover != 0 {
+            crate::draw::fill_rounded_rect(surface, x, y, w, h, corner, blend(tc.card_bg, tc.control_bg, hover));
+        }
 
         // ── Selected item text ──────────────────────────────────────
         let selected = b.state as usize;
@@ -112,6 +118,8 @@ impl Control for DropDown {
         let font_size = crate::draw::scale_font(logical_fs);
         let text_color = if ctx.disabled {
             tc.text_disabled
+        } else if flat {
+            tc.text_secondary
         } else {
             tc.text
         };

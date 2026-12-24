@@ -100,7 +100,7 @@ pub struct AppState {
     pub panel_ids: [u32; 9],
 
     pub restoring_session: bool,
-    pub toolbar: crate::ui::toolbar::AppToolbar,
+    pub title_bar: crate::ui::title_bar::TitleBar,
     pub window: u32,
     pub workbench_split: anyui::SplitView,
     pub sidebar_split: anyui::SplitView,
@@ -153,21 +153,8 @@ impl AppState {
         self.status.fit(w, editing);
         if !editing {
             self.welcome
-                .fit(h.saturating_sub(72) * self.output.editor_ratio() / 100);
+                .fit(h.saturating_sub(28) * self.output.editor_ratio() / 100);
         }
-        self.toolbar.fit(
-            w,
-            self.current_project.is_some(),
-            self.current_project
-                .as_ref()
-                .is_some_and(|p| p.dotnet.is_some()),
-            self.current_project
-                .as_ref()
-                .is_some_and(|p| p.project_type != crate::logic::project::ProjectType::Generic)
-                || !self.task_mgr.tasks.is_empty(),
-            self.build_process.is_some() || self.debug.active(),
-            self.debug.active().then(|| self.debug.stopped()),
-        );
         let inspect = self.config.inspector_visible;
         let width = self.config.inspector_width.clamp(16, 45);
         self.workbench_split

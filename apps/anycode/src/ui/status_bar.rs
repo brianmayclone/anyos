@@ -15,6 +15,11 @@ pub struct StatusBar {
     project: ui::Label,
     problems: ui::Label,
     analysis: ui::Label,
+    pub run_config: ui::DropDown,
+    pub btn_run_config: ui::PlainButton,
+    pub debug_profile: ui::DropDown,
+    /// Whether the target, its arguments and the profile are of use.
+    target: Cell<[bool; 3]>,
     /// Places for extensions and what stands in them.
     slots: [ui::PlainButton; SLOTS],
     items: RefCell<Vec<(String, String, String)>>,
@@ -40,6 +45,28 @@ impl StatusBar {
             panel.add(&label);
             label
         };
+        let list = |text: &str, w, tooltip: &str| {
+            let list = ui::DropDown::new(text);
+            list.set_dock(ui::DOCK_LEFT);
+            list.set_size(w, 22);
+            list.set_flat(true);
+            list.set_font_size(12);
+            list.set_margin(2, 3, 2, 3);
+            list.set_tooltip(tooltip);
+            list.set_visible(false);
+            panel.add(&list);
+            list
+        };
+        let run_config = list(t("No run target"), 180, t("Active run configuration"));
+        let btn_run_config = ui::PlainButton::new("");
+        btn_run_config.set_dock(ui::DOCK_LEFT);
+        btn_run_config.set_size(26, 22);
+        btn_run_config.set_margin(2, 3, 2, 3);
+        btn_run_config.set_system_icon("adjustments", ui::IconType::Outline, tc.text_secondary, 16);
+        btn_run_config.set_tooltip(t("Program and Arguments"));
+        btn_run_config.set_visible(false);
+        panel.add(&btn_run_config);
+        let debug_profile = list("Debug|Release", 88, t("Build profile for debugging"));
         Self {
             cursor: item("", 122, ui::DOCK_RIGHT, tc.text_secondary),
             encoding: item("UTF-8", 44, ui::DOCK_RIGHT, tc.text_secondary),
@@ -66,6 +93,10 @@ impl StatusBar {
             problems: item("", 170, ui::DOCK_LEFT, tc.text_secondary),
             branch: item("", 104, ui::DOCK_LEFT, tc.text_secondary),
             project: item("", 132, ui::DOCK_LEFT, tc.text_secondary),
+            run_config,
+            btn_run_config,
+            debug_profile,
+            target: Cell::new([false; 3]),
             analysis: item("", 120, ui::DOCK_FILL, tc.text_secondary),
             panel,
             page: Cell::new(false),
@@ -74,11 +105,24 @@ impl StatusBar {
         }
     }
 
+    pub fn show_target(&self, target: bool, arguments: bool, profile: bool, enabled: bool) {
+        self.target.set([target, target && arguments, target && profile]);
+        self.run_config.set_enabled(enabled);
+        self.btn_run_config.set_enabled(enabled);
+        self.debug_profile.set_enabled(enabled);
+    }
+
     pub fn fit(&self, w: u32, editing: bool) {
+        let [target, arguments, profile] = self.target.get();
+        self.run_config.set_visible(target);
+        self.btn_run_config.set_visible(arguments);
+        self.debug_profile.set_visible(profile && w >= 720);
+        // The tab and the title say the same.
+        self.file.set_visible(!target);
         self.cursor.set_visible(editing);
         self.language.set_visible(editing && w >= 680);
         self.encoding.set_visible(editing && w >= 870);
-        self.project.set_visible(w >= 1040 || !editing);
+        self.project.set_visible(!target && (w >= 1040 || !editing));
         self.branch.set_visible(w >= 900 || !editing);
         fit_text(
             &self.analysis,

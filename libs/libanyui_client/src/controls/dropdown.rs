@@ -12,6 +12,11 @@ impl DropDown {
         }
     }
 
+    /// Without a frame until the pointer is over it. For status bars.
+    pub fn set_flat(&self, flat: bool) {
+        self.ctrl.set_style(crate::STYLE_FLAT, flat as u32);
+    }
+
     /// Replace the item list (pipe-separated).
     pub fn set_items(&self, items: &str) {
         self.ctrl.set_text(items);

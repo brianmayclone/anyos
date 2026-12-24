@@ -24,7 +24,7 @@ struct Request {
 static REQUEST: AtomicPtr<Request> = AtomicPtr::new(core::ptr::null_mut());
 static RESULT: AtomicPtr<Outcome> = AtomicPtr::new(core::ptr::null_mut());
 /// Errors of lxe when a server cannot be reached.
-const NETWORK: &[&str] = &["download failed", "failed to download", "Unable to resolve"];
+const NETWORK: &[&str] = &["download failed", "failed to download", "Unable to resolve", "failed with status 0"];
 
 /// Dropping a thread waits for its end, so it is kept until the next job.
 /// Only the UI thread uses this.
@@ -112,7 +112,15 @@ fn worker() {
     }
 }
 
+/// False if no adapter has a connection. lxe would try for over a minute.
+fn online() -> bool {
+    anyos_std::net::adapters().iter().any(|a| a.link && a.enabled && a.ip != [0; 4])
+}
+
 fn work(request: &Request) -> Outcome {
+    if request.install && !online() {
+        return Outcome::Failed(Failure::Network, String::new());
+    }
     let mut size = Some(Size::default());
     let count = request.commands.len().max(1) as u32;
     for (index, command) in request.commands.iter().enumerate() {

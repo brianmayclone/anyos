@@ -84,7 +84,7 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             return Some("No .NET target found. Open a project or solution file.");
         }
         let Some(name) = targets.selected() else {
-            return Some("Choose a .NET project or solution in the toolbar.");
+            return Some("Choose a .NET project or solution in the status bar.");
         };
         if relative(root, WINDOWS).is_none() {
             return Some("Open a project under /System/var/wxe/drive_c to build.");

@@ -318,6 +318,7 @@ pub struct ControlStyle {
     pub filter_quality: u32,
     pub mnemonic: u32,
     pub plain_list: bool,
+    pub flat: bool,
 }
 
 impl ControlStyle {
@@ -336,6 +337,7 @@ impl ControlStyle {
             STYLE_FILTER_QUALITY => self.filter_quality = value,
             STYLE_MNEMONIC => self.mnemonic = value,
             STYLE_PLAIN_LIST => self.plain_list = value != 0,
+            STYLE_FLAT => self.flat = value != 0,
             _ => {}
         }
     }
@@ -356,6 +358,8 @@ pub const STYLE_FILTER_QUALITY: u32 = 11;
 pub const STYLE_MNEMONIC: u32 = 12;
 /// Display a DataGrid as a list with rounded selection and no grid lines.
 pub const STYLE_PLAIN_LIST: u32 = 13;
+/// Without a frame until the pointer is over it.
+pub const STYLE_FLAT: u32 = 14;
 
 impl Default for TextStyle {
     fn default() -> Self {

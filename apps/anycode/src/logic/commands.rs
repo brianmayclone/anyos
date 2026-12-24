@@ -702,6 +702,7 @@ pub fn stop() {
     let had_tests = super::testing::stop();
     let had_debug = s.debug.active();
     let attached = s.debug.session.as_ref().is_some_and(|d| d.attached);
+    let had_run = s.build_process.is_some() && matches!(s.active_task_category, Some(tasks::TaskCategory::Run));
     let had_build = s.build_process.is_some();
     let had_live_check = s.live_check_process.is_some();
     debugging::cancel();
@@ -727,11 +728,13 @@ pub fn stop() {
         // What was recorded so far is shown.
     } else if attached {
         s.status.set_analysis_status(anyos_std::i18n::t("The program runs on without the debugger"));
-    } else if had_debug {
+    } else if had_debug || had_run {
         s.status.set_analysis_status(anyos_std::i18n::t("The program was ended"));
     } else if had_tests {
         s.status.set_analysis_status(anyos_std::i18n::t("The tests were stopped"));
-    } else if !had_build && !had_live_check {
+    } else if had_build {
+        s.status.set_analysis_status(anyos_std::i18n::t("Stopped"));
+    } else if !had_live_check {
         s.status.set_analysis_status(anyos_std::i18n::t("Nothing is running"));
     }
     update_action_state();
@@ -3593,7 +3596,7 @@ pub fn update_status() {
             .unwrap_or(&f.path);
         s.editor_view.set_breadcrumb(path);
     } else {
-        s.status.set_filename("anyOS Studio");
+        s.status.set_filename("");
         s.status.set_language("Plain Text");
         s.editor_view.set_breadcrumb("");
     }
@@ -3623,35 +3626,40 @@ pub fn update_action_state() {
     let debugging = s.debug.active();
     let can_step = s.debug.stopped();
 
-    s.fit_workspace();
-    s.toolbar.btn_save.set_enabled(has_files);
-    s.toolbar.btn_save_all.set_enabled(has_files);
-    s.toolbar
-        .btn_build
-        .set_enabled(has_build && !process_running);
-    s.toolbar
-        .btn_run_config
-        .set_enabled(debugging::configurable() && !process_running);
-    s.toolbar
-        .run_config
-        .set_enabled(has_project && !process_running);
-    s.toolbar
-        .debug_profile
-        .set_enabled(has_project && !process_running);
-    s.toolbar.btn_run.set_enabled(has_run && !process_running);
     let supported = debugging::possible();
+    let configurable = debugging::configurable();
+    let project = s.current_project.as_ref();
+    let dotnet = project.is_some_and(|p| p.dotnet.is_some());
+    let buildable = dotnet
+        || project.is_some_and(|p| p.project_type != project::ProjectType::Generic)
+        || !s.task_mgr.tasks.is_empty();
+    // A Makefile or a script decides by itself, except for those of our templates.
+    let profiles = !dotnet
+        && project.is_some_and(|p| {
+            use super::project::ProjectType::{Make, NodeJS};
+            p.kernel || p.app.is_some() || p.driver.is_some() || !matches!(p.project_type, Make | NodeJS)
+        });
+    s.status.show_target(
+        has_project && buildable && !debugging,
+        configurable && !dotnet,
+        profiles,
+        !process_running,
+    );
+    s.title_bar.show(
+        &s.main_window(),
+        &crate::ui::title_bar::State {
+            workspace: has_project,
+            project: has_project && buildable,
+            can_build: has_build && !process_running,
+            can_run: has_run && !process_running,
+            can_debug: supported,
+            running: process_running,
+            debugging: debugging.then_some(can_step),
+        },
+    );
+    s.fit_workspace();
     s.run_panel.btn_debug.set_visible(supported);
-    s.run_panel.btn_target.set_visible(debugging::configurable());
-    s.toolbar.btn_debug.set_enabled(!process_running);
-    for button in [
-        &s.toolbar.btn_debug_continue,
-        &s.toolbar.btn_step_over,
-        &s.toolbar.btn_step_into,
-        &s.toolbar.btn_step_out,
-    ] {
-        button.set_enabled(can_step);
-    }
-    s.toolbar.btn_stop.set_enabled(process_running || debugging);
+    s.run_panel.btn_target.set_visible(configurable);
 
     s.run_panel
         .btn_build
@@ -3769,7 +3777,7 @@ pub fn set_build_configuration(config: project::BuildConfiguration) {
 
 pub fn refresh_run_config_selector() {
     let s = app();
-    let dropdown = &s.toolbar.run_config;
+    let dropdown = &s.status.run_config;
     if let Some(targets) = s.current_project.as_ref().and_then(|p| p.dotnet.as_ref()) {
         dropdown.set_tooltip(anyos_std::i18n::t("Choose a .NET solution to build or a project to build and run"));
         dropdown.set_items(&targets.items());
@@ -3786,7 +3794,7 @@ pub fn refresh_run_config_selector() {
     }
 }
 
-pub fn select_run_config_from_toolbar(index: usize) {
+pub fn select_run_config(index: usize) {
     let s = app();
     if s.current_project.is_none() {
         s.status.set_analysis_status("Open a project first");

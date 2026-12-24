@@ -8,7 +8,6 @@ use crate::logic::lsp::Request;
 use crate::logic::{ai, assist, commands, debugging, git, tasks};
 use crate::ui::run_panel::{DebugMenus, Node};
 use crate::ui::sidebar::SidebarContextKind;
-use crate::ui::toolbar::AppToolbar;
 use crate::util::path;
 
 // ════════════════════════════════════════════════════════════════
@@ -299,43 +298,20 @@ pub fn wire_activity_bar() {
     }
 }
 
-// ── Toolbar ────────────────────────────────────────────────────
+// ── Run target ─────────────────────────────────────────────────
 
-pub fn wire_toolbar(tb: &AppToolbar) {
-    tb.btn_split.on_click(|_| commands::toggle_editor_split());
-    tb.btn_commands
-        .on_click(|_| app().command_palette.show_commands());
-    tb.btn_output.on_click(|_| {
-        app().output.toggle();
-        app().fit_workspace();
-    });
-    tb.btn_inspector.on_click(|_| commands::toggle_inspector());
-    tb.btn_new.on_click(|_| commands::new_file());
-    tb.btn_open.on_click(|_| commands::open_folder());
-    tb.btn_save.on_click(|_| commands::save());
-    tb.btn_save_all.on_click(|_| commands::save_all());
-    tb.btn_build.on_click(|_| commands::build());
-    tb.run_config
-        .on_selection_changed(|e| commands::select_run_config_from_toolbar(e.index as usize));
-    tb.btn_run_config
+pub fn wire_run_target() {
+    let status = &app().status;
+    status
+        .run_config
+        .on_selection_changed(|e| commands::select_run_config(e.index as usize));
+    status
+        .btn_run_config
         .on_click(|_| debugging::choose_target(None));
-    tb.btn_run.on_click(|_| commands::run());
-    tb.debug_profile.on_selection_changed(|e| {
-        if e.index == 1 {
-            commands::set_build_configuration(crate::logic::project::BuildConfiguration::Release);
-        } else {
-            commands::set_build_configuration(crate::logic::project::BuildConfiguration::Debug);
-        }
+    status.debug_profile.on_selection_changed(|e| {
+        use crate::logic::project::BuildConfiguration::{Debug, Release};
+        commands::set_build_configuration(if e.index == 1 { Release } else { Debug });
     });
-    tb.btn_debug.on_click(|_| debugging::start(debugging::Begin::Debug));
-    tb.btn_debug_continue.on_click(|_| debugging::resume());
-    tb.btn_debug_pause.on_click(|_| debugging::pause());
-    tb.btn_restart.on_click(|_| debugging::restart());
-    tb.btn_step_over.on_click(|_| debugging::step_over());
-    tb.btn_step_into.on_click(|_| debugging::step_into());
-    tb.btn_step_out.on_click(|_| debugging::step_out());
-    tb.btn_stop.on_click(|_| commands::stop());
-    tb.btn_settings.on_click(|_| commands::open_settings());
 }
 
 pub fn wire_inspector() {
@@ -398,6 +374,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         24 => commands::switch_sidebar_view(4),
         25 => commands::switch_sidebar_view(6),
         26 => app().output.show_output(),
+        105 => commands::toggle_editor_split(),
         27 => app().output.show_problems(),
         28 => app().output.show_terminal(),
         29 => commands::toggle_inspector(),
