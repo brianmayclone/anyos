@@ -408,10 +408,11 @@ class Guest:
                                 rgb(x - 10, 736) == b"\x00\xff\x00" and
                                 rgb(x + 10, 736) == b"\x12\x34\x56"):
                             return
-                    elif (all(rgb(x + dx, y) == b"\xff\xff\xff"
-                              for dx in (-10, 10) for y in (715, 736)) and
-                          rgb(x, 725)[2] > 220 and rgb(x, 725)[0] < 40 and
-                          rgb(x, 706)[1] > rgb(x, 745)[1] + 30):
+                    # The stock icon: a light window with a blue square on the
+                    # left and a darker title bar.
+                    elif (min(rgb(x, 736)) > 190 and min(rgb(x + 18, 725)) > 190 and
+                          rgb(x - 10, 736)[2] > 200 and rgb(x - 10, 736)[0] < 60 and
+                          max(rgb(x, 712)) < 150):
                         return
                 time.sleep(.2)
             if custom and pixels.count(row) < 16:
