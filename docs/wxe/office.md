@@ -1000,3 +1000,50 @@ open files, so the browser opens them and passes them on with
 
 If the storage service gets no answer, `localStorage` waits forever and the
 page stays empty without a message. Test: `tests/compat/windows_child_owner.c`.
+
+## Dialogs of Office
+
+Office creates a dialog hidden and without a size, adds its controls and gives
+it a size last. A PE32+ window with a title bar therefore is a real window from
+the start. A hidden window without a title bar and without a size stays a
+receiver of messages without pixels.
+
+- The rich edit fields come from the `riched20.dll` of the package. A class
+  that a program registers as `RichEdit20A`, `RichEdit20W` or `RICHEDIT50W`
+  comes before the simple control of the desktop. The complete library of an
+  App-V package comes before WXE's own `riched20.dll` as well.
+- `imm32.dll` keeps input contexts and what a program sets in them. No input
+  method is installed, so nothing composes text, and a window has a context
+  only after the program assigned one.
+
+The licence agreement of Office is such a dialog. It appears before the first
+document. Only the user can accept it.
+
+Tests: `tests/compat/windows_unsized_dialog.c`,
+`tests/compat/windows_input_context.c`.
+
+## Files of the package and temporary files
+
+- The files of an App-V package also appear at the places where they would be
+  after an ordinary installation, for example below `C:\Program Files\Common
+  Files`. This holds for programs of the package only.
+- `FILE_FLAG_DELETE_ON_CLOSE` removes a file with its last handle, also when a
+  program ends without closing it. Office marks open documents with such files
+  (`~$name`).
+
+Tests: `tests/compat/windows_package_files.c`,
+`tests/compat/windows_delete_on_close.c`.
+
+## Automation
+
+Word, Excel and PowerPoint create, change, save and reopen documents through
+OLE Automation.
+
+- Objects such as `Range` are dispinterfaces that wrap an interface.
+  `ITypeInfo::Invoke` calls them through the vtable. A parameter marked
+  `[lcid]` gets the language of the type library, so that Excel recognizes
+  English function names in formulas.
+- Excel closes itself after its last workbook unless a program still holds it.
+  It learns about these programs through `IExternalConnection`.
+
+Test: `tests/compat/windows_automation_strings.c`.
