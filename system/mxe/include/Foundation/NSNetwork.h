@@ -12,7 +12,7 @@ enum { NSURLErrorUnknown = -1, NSURLErrorCancelled = -999, NSURLErrorBadURL = -1
 typedef NS_ENUM(NSUInteger, NSURLRequestCachePolicy) { NSURLRequestUseProtocolCachePolicy, NSURLRequestReloadIgnoringLocalCacheData, NSURLRequestReturnCacheDataElseLoad, NSURLRequestReturnCacheDataDontLoad, NSURLRequestReloadIgnoringLocalAndRemoteCacheData,
   NSURLRequestReloadRevalidatingCacheData, NSURLRequestReloadIgnoringCacheData = 1 };
 
-@interface NSURLRequest : NSObject <NSCopying, NSMutableCopying> { NSURL *_url; NSString *_method; NSMutableDictionary *_fields; NSData *_body; NSTimeInterval _timeout; NSUInteger _policy; }
+@interface NSURLRequest : NSObject <NSSecureCoding, NSCopying, NSMutableCopying> { NSURL *_url; NSString *_method; NSMutableDictionary *_fields; NSData *_body; NSTimeInterval _timeout; NSUInteger _policy; }
 + (instancetype)requestWithURL:(NSURL *)u;
 + (instancetype)requestWithURL:(NSURL *)u cachePolicy:(NSURLRequestCachePolicy)p timeoutInterval:(NSTimeInterval)t;
 - (instancetype)initWithURL:(NSURL *)u;
@@ -36,7 +36,7 @@ typedef NS_ENUM(NSUInteger, NSURLRequestCachePolicy) { NSURLRequestUseProtocolCa
 - (void)addValue:(NSString *)v forHTTPHeaderField:(NSString *)f;
 @end
 
-@interface NSURLResponse : NSObject <NSCopying> { NSURL *_url; NSString *_type, *_encoding; long long _length; }
+@interface NSURLResponse : NSObject <NSSecureCoding, NSCopying> { NSURL *_url; NSString *_type, *_encoding; long long _length; }
 - (instancetype)initWithURL:(NSURL *)u MIMEType:(NSString *)t expectedContentLength:(NSInteger)n textEncodingName:(NSString *)e;
 @property (readonly, copy) NSURL *URL;
 @property (readonly, copy) NSString *MIMEType, *textEncodingName, *suggestedFilename;

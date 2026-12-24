@@ -251,6 +251,9 @@ class Builder:
         appkit += self.objects("appkit", [self.symbols()], [])
         party = HERE.parent.parent / "third_party"
         zlib = self.objects("zlib", sorted((party / "zlib").glob("*.c")), ["-DHAVE_UNISTD_H", "-DHAVE_STDARG_H", *self.system])
+        flags = ["-w", "-D_FILE_OFFSET_BITS=64", *self.system]
+        bzip2 = self.objects("bzip2", [party / f"bzip2/{n}.c" for n in ("blocksort", "bzlib", "compress", "crctable", "decompress", "huffman", "randtable")], flags)
+        self.program("/usr/bin/bzip2", bzip2 + self.objects("bzip2", [party / "bzip2/bzip2.c"], flags))
         ssl = party / "bearssl"
         ssl = self.objects("bearssl", sorted((ssl / "src").rglob("*.c")), ["-fvisibility=hidden", "-I", ssl / "inc", "-I", ssl / "src", *self.system])
         curl = self.objects("curl", [HERE / "curl/mxe.c", HERE / "curl/version.c", *sorted(f for f in (party / "curl/lib").rglob("*.c") if f.name != "version.c")],
@@ -277,9 +280,10 @@ class Builder:
         more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c")], [*self.system, "-fno-builtin"])
         self.link("/usr/lib/system/libsystem_more.dylib", more, self.libsystem(more))
         system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit + opengl
-                                + zlib + ssl + curl + terminal + xml + xslt + exslt + ffi + sqlite + [o for group in (small, quartz) for part in group.values() for o in part])
+                                + zlib + bzip2 + ssl + curl + terminal + xml + xslt + exslt + ffi + sqlite + [o for group in (small, quartz) for part in group.values() for o in part])
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         zlib = self.link("/usr/lib/libz.1.dylib", zlib, system)
+        self.link("/usr/lib/libbz2.1.0.dylib", bzip2, system)
         self.link("/usr/lib/libcurl.4.dylib", [*curl, *ssl], "-exported_symbol", "_curl_*", "-dead_strip", zlib, system)
         self.link("/usr/lib/libncurses.5.4.dylib", terminal, system)
         xml = self.link("/usr/lib/libxml2.2.dylib", xml, zlib, system)
@@ -395,7 +399,7 @@ class Builder:
         video = self.root / f"{FRAMEWORKS}/CoreVideo.framework/CoreVideo".lstrip("/")
         parts = self.objects("test", [source / "video.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
         run("ld64.lld", *common, *parts, video, core, objc, self.libsystem(parts, [cxx, abi, objc, core, video]), "-o", out / "video")
-        for name in ("network", "remote", "service", "undo"):
+        for name in ("network", "remote", "service", "undo", "xpc"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)
         security = self.root / f"{FRAMEWORKS}/Security.framework/Security".lstrip("/")

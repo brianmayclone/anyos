@@ -148,6 +148,13 @@ for the command line tools of macOS programs, under the [0BSD license](toybox/LI
 marked with "anyOS": `bzcat.c` reads files of several bzip2 streams, `tar.c` accepts the
 options of the `tar` of macOS that turn off its additions.
 
+## bzip2
+
+`bzip2` holds the program and library sources of
+[bzip2 1.0.8](https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz)
+(SHA-256 `ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269`), unmodified and
+under its [license](bzip2/LICENSE). MXE builds both for macOS programs.
+
 ## curl and zlib
 
 `curl` holds the library sources of [curl 8.11.1](https://curl.se/download/curl-8.11.1.tar.xz)

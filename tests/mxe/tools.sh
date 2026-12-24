@@ -20,6 +20,7 @@ mkdir out; /usr/bin/tar -xzmkC out --strip-components 1 --disable-copyfile --exc
 is contents "$(cat out/a out/deep/b | tr '\n' ' ')" 'hello b c a '
 # Two bzip2 streams in one file, "one" and "two".
 is streams "$(printf %s 425a68393141592653597813c082000001c10000100201a000219a68334d0cbc5dc914e14241e04f0208425a68393141592653592eb71ad700000141800010000084802000219a68334d073c5dc914e14240badc6b5c | xxd -r -p | bzcat | tr "\n" " ")" "one two "
+is bzip2 "$(tar -cjf - in | tar -xjOf - in/a)" hello
 cp -r in copy; diff -r in copy; is copied "$?" 0
 rm -r copy; is removed "$([ -e copy ]; echo $?)" 1
 cd /; rm -r "$d"

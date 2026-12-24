@@ -23,6 +23,16 @@ NS_INLINE CGFloat NSWidth(NSRect r) { return r.size.width; }
 NS_INLINE CGFloat NSHeight(NSRect r) { return r.size.height; }
 FOUNDATION_EXPORT BOOL NSEqualPoints(NSPoint a, NSPoint b), NSEqualSizes(NSSize a, NSSize b), NSEqualRects(NSRect a, NSRect b), NSIsEmptyRect(NSRect r), NSPointInRect(NSPoint p, NSRect r), NSMouseInRect(NSPoint p, NSRect r, BOOL flipped),
     NSContainsRect(NSRect a, NSRect b), NSIntersectsRect(NSRect a, NSRect b), NSEdgeInsetsEqual(NSEdgeInsets a, NSEdgeInsets b);
+typedef NS_OPTIONS(unsigned long long, NSAlignmentOptions) {
+  NSAlignMinXInward = 1 << 0, NSAlignMinYInward = 1 << 1, NSAlignMaxXInward = 1 << 2, NSAlignMaxYInward = 1 << 3,
+  NSAlignWidthInward = 1 << 4, NSAlignHeightInward = 1 << 5,
+  NSAlignMinXOutward = 1 << 8, NSAlignMinYOutward = 1 << 9, NSAlignMaxXOutward = 1 << 10, NSAlignMaxYOutward = 1 << 11,
+  NSAlignWidthOutward = 1 << 12, NSAlignHeightOutward = 1 << 13,
+  NSAlignMinXNearest = 1 << 16, NSAlignMinYNearest = 1 << 17, NSAlignMaxXNearest = 1 << 18, NSAlignMaxYNearest = 1 << 19,
+  NSAlignWidthNearest = 1 << 20, NSAlignHeightNearest = 1 << 21, NSAlignRectFlipped = 1ull << 63,
+  NSAlignAllEdgesInward = 0xf, NSAlignAllEdgesOutward = 0xf00, NSAlignAllEdgesNearest = 0xf0000
+};
+FOUNDATION_EXPORT NSRect NSIntegralRectWithOptions(NSRect r, NSAlignmentOptions how);
 FOUNDATION_EXPORT NSRect NSInsetRect(NSRect r, CGFloat x, CGFloat y), NSIntegralRect(NSRect r), NSUnionRect(NSRect a, NSRect b), NSIntersectionRect(NSRect a, NSRect b), NSOffsetRect(NSRect r, CGFloat x, CGFloat y), NSRectFromString(NSString *s);
 FOUNDATION_EXPORT void NSDivideRect(NSRect r, NSRect *slice, NSRect *rest, CGFloat amount, NSRectEdge edge);
 FOUNDATION_EXPORT NSString *NSStringFromPoint(NSPoint p), *NSStringFromSize(NSSize s), *NSStringFromRect(NSRect r);

@@ -29,5 +29,6 @@
 #import <Foundation/NSBackground.h>
 #import <Foundation/NSPointerTables.h>
 #import <Foundation/NSIndexPath.h>
+#import <Foundation/NSXPCConnection.h>
 #import <Foundation/NSURLComponents.h>
 #endif

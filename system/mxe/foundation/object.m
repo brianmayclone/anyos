@@ -2,6 +2,7 @@
 // types, exceptions and messages to methods that do not exist.
 #include "private.h"
 #include "coding.h"
+#import "invocation.h"
 #include <dlfcn.h>
 #include <objc/objc-exception.h>
 #include <unistd.h>
@@ -320,13 +321,10 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
 - (NSString *)description { return [NSString stringWithFormat:@"<NSMethodSignature: %p types=%s>", self, _types]; }
 @end
 
-@interface NSInvocation (MXEFrame)
-- (id)_initWithSignature:(NSMethodSignature *)s frame:(Frame *)f;
-- (void)_returnTo:(Frame *)f;
-@end
 @implementation NSInvocation
 + (NSInvocation *)invocationWithMethodSignature:(NSMethodSignature *)s { if (!s) _MXERaise(NSInvalidArgumentException, @"+[NSInvocation invocationWithMethodSignature:]: method signature argument cannot be nil"); return [[[self alloc] _initWithSignature:s frame:NULL] autorelease]; }
-- (id)_initWithSignature:(NSMethodSignature *)s frame:(Frame *)from {
+- (id)_initWithSignature:(NSMethodSignature *)s frame:(void *)old {
+  Frame *from = old;
   if (!(self = [super init])) return nil;
   _signature = [s retain]; Layout *l = [s _layout];
 #if defined(__aarch64__)
@@ -423,7 +421,8 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
   [self _keepAnswer];
 }
 // The answer to a message that was forwarded goes back into its registers.
-- (void)_returnTo:(Frame *)f {
+- (void)_returnTo:(void *)to {
+  Frame *f = to;
   Place *r = &((Layout *)[_signature _layout])->result; char *from = [self _result];
 #if defined(__aarch64__)
   if (r->kind == 'f') for (int k = 0; k < r->count; k++) { memset(&f->sse[k], 0, 16); memcpy(&f->sse[k], from + k * r->part, (size_t)r->part); }
@@ -438,12 +437,22 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
   f->rax = integers[0]; f->rdx = integers[1];
 #endif
 }
+- (void)_callFunction:(void *)function of:(id)block {
+  [self setArgument:&block atIndex:0];
+  Frame call = *(Frame *)_frame;
+  call.function = function;
+  _MXEInvoke(&call);
+}
 - (NSString *)description { return [NSString stringWithFormat:@"<NSInvocation: %p> {%s}", self, sel_getName([self selector])]; }
 @end
 
+Class _MXEAnswerBlock;
+BOOL (*_MXEBlockCalled)(id block, void *frame);
 // The runtime comes here with a message that nobody has a method for.
 PRIVATE void _MXEForward(Frame *f, int memory) {
-  id self = (id)f->integer[memory]; SEL s = (SEL)f->integer[memory + 1];
+  id self = (id)f->integer[memory];
+  if (_MXEAnswerBlock && object_getClass(self) == _MXEAnswerBlock && _MXEBlockCalled(self, f)) return;
+  SEL s = (SEL)f->integer[memory + 1];
   NSMethodSignature *m = class_respondsToSelector(object_getClass(self), @selector(methodSignatureForSelector:)) ? [self methodSignatureForSelector:s] : nil;
   if (!m) { if (class_respondsToSelector(object_getClass(self), @selector(doesNotRecognizeSelector:))) [self doesNotRecognizeSelector:s]; abort(); }
   // No pool here: results, also those that go out through pointers, belong to the pool of the caller.

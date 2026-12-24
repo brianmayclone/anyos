@@ -55,7 +55,7 @@ system folders in its own library folder first (`system/mxe/runtime/src/sys/plac
 and starts scripts by their `#!` line. Tools such as `tar`, `sed`, `grep`, `find`
 and `ls` are one program, [toybox](../../third_party/toybox/LICENSE), which goes by the
 name it is started with. Their options are those of toybox: where macOS differs, as in
-`stat -f` or `date -r SECONDS`, a script may fail. Packing with bzip2 or xz is missing.
+`stat -f` or `date -r SECONDS`, a script may fail. xz is missing.
 
 The image build includes MXE if Rust has the target
 `x86_64-unknown-linux-musl` (see below), and says so if it is missing.
