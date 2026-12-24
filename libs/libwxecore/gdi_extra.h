@@ -156,6 +156,21 @@ EXPORT int ExcludeClipRect(Handle id, int left, int top, int right, int bottom) 
   else return 3;
   return IntersectClipRect(id, clip.left, clip.top, clip.right, clip.bottom);
 }
+// Like SelectClipRgn, a result of several pieces clips to its bounds.
+EXPORT int ExtSelectClipRgn(Handle id, Handle rgn, int mode) {
+  if (mode < 1 || mode > 5 || (!rgn && mode != 5)) {
+    SetLastError(87);
+    return 0;
+  }
+  if (mode == 5) return SelectClipRgn(id, rgn);
+  // Without a clip there is no limit. The device still bounds the result.
+  Handle clip = CreateRectRgn(-0x3ffffff, -0x3ffffff, 0x3ffffff, 0x3ffffff);
+  if (!clip) return 0;
+  int kind = 0;
+  if (GetClipRgn(id, clip) >= 0 && CombineRgn(clip, clip, rgn, mode)) kind = SelectClipRgn(id, clip);
+  DeleteObject(clip);
+  return kind;
+}
 EXPORT int ExcludeUpdateRgn(Handle id, Handle hwnd) {
   Rect r;
   if (!GetUpdateRect(hwnd, &r, 0)) return GetClipBox(id, &r);

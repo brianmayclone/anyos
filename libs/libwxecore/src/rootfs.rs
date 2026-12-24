@@ -4894,6 +4894,7 @@ gdi32.dll!CreatePolygonRgn=forward:wxegdi.dll!CreatePolygonRgn
 gdi32.dll!CreateRoundRectRgn=forward:wxegdi.dll!CreateRoundRectRgn
 gdi32.dll!InvertRgn=forward:wxegdi.dll!InvertRgn
 gdi32.dll!ExcludeClipRect=forward:wxegdi.dll!ExcludeClipRect
+gdi32.dll!ExtSelectClipRgn=forward:wxegdi.dll!ExtSelectClipRgn
 gdi32.dll!CreateICW=forward:wxegdi.dll!CreateICW
 gdi32.dll!CreateFontA=forward:wxegdi.dll!CreateFontA
 gdi32.dll!ScaleViewportExtEx=forward:wxegdi.dll!ScaleViewportExtEx
