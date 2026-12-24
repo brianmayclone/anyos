@@ -43,8 +43,19 @@ machine had four processors.
 | Wild Life | Vulkan | x86-64 | 298 | 1.79 | anyOS |
 | Wild Life Extreme | Vulkan | x86-64 | 88 | 0.53 | anyOS |
 | Sling Shot | OpenGL ES 3.0 | x86-64 | 628 | 1.85 and 2.79 | anyOS |
-| Sling Shot Extreme | OpenGL ES 3.1 | x86-64 | 230 | 0.50 and 1.84 | anyOS |
+| Solar Bay, with ray tracing | Vulkan | x86-64 | 177 | 0.67 | anyOS |
+| Sling Shot Extreme | OpenGL ES 3.1 | x86-64 | 445 | 1.67 and 1.46 | anyOS |
+| Sling Shot Extreme | Vulkan | x86-64 | 620 | not noted | anyOS |
 | Steel Nomad Light | Vulkan | ARM64, translated | 33 | 0.25 | anyOS |
+
+The computer had other work during all runs, so the same test varies: Wild Life had 221
+points in a later run, Sling Shot 393, Sling Shot Extreme 230 in an earlier one.
+
+The test of opacity micromaps ran with 0.82 frames per second without them and 1.10 with them
+(ARM64, translated). The x86-64 code of this test ends with an error.
+
+Do not start a test while 3DMark downloads another one. It stops the download, takes the part for
+the whole and later calls the files damaged.
 
 The number of processors decides. On the Linux host Sling Shot Extreme had 1975 points with
 all 16 processors and 402 with four, Steel Nomad Light 91 with all of them.
