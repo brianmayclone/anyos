@@ -121,3 +121,9 @@ def display_firmware():
     struct.pack_into("<IIIIB", code, 0x100 + 4096 - 64, 0x444D5542, 4096, 65536, 0x02020000, 1)
     header = struct.pack("<IIHHHHIIII", 256 + len(code), 256, 1, 0, 3, 0, 0x02020000, len(code), 256, 0)
     return (header + struct.pack("<II", len(code), 0)).ljust(256, b"\0") + bytes(code)
+
+
+def copy_firmware():
+    """The same for the copy engine, see amd_copy.py"""
+    header = struct.pack("<IIHHHHIIII", 256 + 1024, 48, 1, 0, 5, 2, 1, 1024, 256, 0)
+    return (header + struct.pack("<4I", 1, 1, 0, 0)).ljust(256, b"\0") + bytes(1024)

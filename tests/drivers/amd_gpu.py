@@ -7,8 +7,8 @@ Served over the vfio-user protocol. Modelled as far as the driver in
 build/amdgpu/amdgpu.mod needs it to show a picture: the list of parts, a video
 BIOS, memory, the interrupt ring and the display engine (DCN 3.0) with timing,
 AUX channel and hot plug. The processor of the display (DMUB) accepts every
-command and does nothing. There is no 3D, no copy engine and no power control,
-amd_boot.py leaves these parts of the driver out. It checks how the driver works
+command and does nothing. The copy engine is in amd_copy.py. There is no 3D and
+no power control, amd_boot.py leaves these parts of the driver out. It checks how the driver works
 together with anyOS and proves nothing about real hardware.
 """
 import argparse
@@ -22,6 +22,7 @@ import sys
 import time
 from pathlib import Path
 
+import amd_copy
 import amd_tables
 from dead_card import Card
 from i2c_pad import CONFIG, DMA_MAP, IRQ, READ, REGION, SET_IRQS, WRITE, answer
@@ -78,6 +79,7 @@ class Radeon(Card):
         self.inuse = {at[f"HUBPREQ{n}_DCSURF_SURFACE_EARLIEST_INUSE{high}"]:
                       at[f"HUBPREQ{n}_DCSURF_PRIMARY_SURFACE_ADDRESS{high}"]
                       for n in range(SCREENS) for high in ("", "_HIGH")}
+        self.engines = [amd_copy.Engine(self, n) for n in range(2)]
 
     def get(self, name):
         return self.v.get(self.n.at[name], 0)
@@ -198,6 +200,9 @@ class Radeon(Card):
         self.v[at] = value
         if at in self.addresses:
             self.flips.add(self.addresses[at])
+        for engine in self.engines:
+            if at in engine.starts:
+                engine.run()
         return None
 
     # ---- interrupts ----
@@ -208,7 +213,7 @@ class Radeon(Card):
                 return memoryview(view)[address - start:address - start + size]
         return None
 
-    def interrupt(self, source):
+    def interrupt(self, source, client=DISPLAY):
         """An entry in the ring, the place of the next one, and a message"""
         control = self.get("IH_RB_CNTL")
         if control & 0x20001 != 0x20001:
@@ -220,15 +225,17 @@ class Radeon(Card):
         if entry is None or place is None:
             self.interrupts["without memory"] += 1
             return
-        entry[:] = struct.pack("<8I", DISPLAY | source << 8, 0, 0, 0, 0, 0, 0, 0)
+        entry[:] = struct.pack("<8I", client | source << 8, 0, 0, 0, 0, 0, 0, 0)
         self.wptr = (self.wptr + 32) % size
         self.v[self.n.at["IH_RB_WPTR"]] = self.wptr
         place[:] = struct.pack("<I", self.wptr)
-        self.interrupts[source] += 1
+        self.interrupts[client, source] += 1
         if self.irq is not None:
             os.write(self.irq, struct.pack("<Q", 1))
 
     def update(self):
+        for engine in self.engines:
+            engine.run()
         frame = int((time.monotonic() - self.start) * 60)
         if frame == self.frame:
             return
@@ -270,6 +277,9 @@ class Radeon(Card):
             if command == READ:
                 return body[:16] + self.memory[at:at + size]
             self.memory[at:at + size] = data
+        elif region == 2 and command == WRITE:
+            for engine in self.engines:
+                engine.ring_bell(at, int.from_bytes(data, "little"))
         elif region == 5 and command == READ:
             words = b"".join(self.read(a // 4).to_bytes(4, "little") for a in range(at & ~3, at + size, 4))
             if self.trace:
@@ -343,6 +353,8 @@ def main():
         args.trace.close()
     if args.picture:
         card.picture(args.picture)
+    for engine in card.engines:
+        print(engine.report())
     print("interrupts:", dict(card.interrupts))
     print("most read:", ", ".join(f"{card.n.names.get(at, hex(at))} ({n})"
                                   for at, n in card.counts.most_common(15)))

@@ -268,8 +268,23 @@ Der Treiber findet die Karte über deren Teileliste und BIOS, liest den Monitor 
 das Testbild in 1920x1080 mit 60 Bildwechseln je Sekunde. Bilder und Unterbrechungen laufen
 über AMDs Anzeigekern. Teileliste, BIOS und Firmware der Nachbildung sind selbst erzeugt.
 Der Anzeigeprozessor (DMUB) nimmt dort jeden Befehl nur an, Leitungen und Takte werden also
-nicht geprüft. 3D, Kopiereinheit und Energiesteuerung lässt der Test weg; dafür ändert er
+nicht geprüft. 3D und Energiesteuerung lässt der Test weg; dafür ändert er
 Einstellungen in einer Kopie des Moduls.
+
+**Kopiereinheit an derselben Nachbildung:** [`amd_copy.py`](../tests/drivers/amd_copy.py) führt die
+Befehle beider Einheiten (SDMA 5.2) aus, über die Adresstabellen, die der Treiber angelegt hat.
+Der Treiber besteht seine eigenen Ringprüfungen und lässt die Einheit Speicher löschen und
+Adresstabellen schreiben (`--no-copy`: ohne sie, der Prozessor schreibt die Tabellen). Mit
+`--client tests/drivers/amd_client.c` nutzt ein Linux-Programm (64 Bit, mit `--bits 32` auch 32 Bit)
+die Karte über `/dev/dri/renderD128`: kopieren und füllen zwischen Rechner und Karte, krumme
+Adressen, Adressen neu vergeben, ein zweites Programm mit eigenem Adressraum. Jedes Wort wird
+verglichen. Die Firmware der Einheit ist dabei eine leere Datei. Nicht geprüft sind Zugriffe auf
+ungültige Adressen, ein Neustart der Einheit nach einem Hänger, gekachelte Bilder und echte
+Hardware. Der Desktop zeichnet weiterhin mit dem Prozessor.
+
+**Energiesteuerung:** nicht am Modell geprüft. Takte, Spannungen und Lüfter regelt die Firmware auf
+der Karte, der Treiber schickt ihr Nachrichten und liest ihre Tabellen. Eine Nachbildung würde nur
+selbst erfundene Werte bestätigen. Das bleibt einer echten Karte vorbehalten.
 
 Wird eine solche VM hart beendet, kann der Grafikkern ohne Strom zurückbleiben,
 alle Register lesen sich dann als Einsen. Ein MODE2-Reset in diesem Zustand hat
