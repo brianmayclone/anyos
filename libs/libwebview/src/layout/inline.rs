@@ -428,7 +428,7 @@ fn table_baseline(bx: &LayoutBox) -> Option<i32> {
 }
 
 /// Baseline of the first line in a block, from its top border edge.
-pub(super) fn first_baseline(bx: &LayoutBox) -> Option<i32> {
+pub(crate) fn first_baseline(bx: &LayoutBox) -> Option<i32> {
     if let Some(baseline) = table_baseline(bx) {
         return Some(baseline);
     }
@@ -1180,6 +1180,15 @@ fn insert_inline_boxes(line: &mut LayoutBox, origin: &[usize], boxes: &[InlineBo
             (bx.border_right_width, bx.padding.right) = (0, 0);
             (bx.border_top_right_radius, bx.border_bottom_right_radius) = (0, 0);
         }
+        // A single picture lies on one of the parts only.
+        if !(first && last) && bx.background.repeat == crate::style::BackgroundRepeatVal::NoRepeat
+            && matches!(bx.background.image, crate::style::BackgroundImageVal::Url(_))
+        {
+            let at_end = bx.background.position_x_is_percent && bx.background.position_x >= 5000;
+            if !(if at_end { last } else { first }) {
+                set_rare!(bx, background, image, crate::style::BackgroundImageVal::None);
+            }
+        }
         bx.text_shadows.clear();
         bx.inline_role = super::InlineRole::Part;
         if style.position != Position::Static {
@@ -1702,11 +1711,24 @@ fn collect_inline_fragments(
                 img.width = content_w + img.padding.left + img.padding.right + horizontal_border;
                 img.height = content_h + img.padding.top + img.padding.bottom + vertical_border;
                 let (frag_w, frag_h) = inline_replaced_fragment_metrics(&img);
+                let block = matches!(
+                    style.display,
+                    Display::Block | Display::FlowRoot | Display::Flex | Display::Grid | Display::ListItem
+                );
+                if block {
+                    img.box_type = BoxType::InlineBlock;
+                    let free = (available_width - frag_w).max(0);
+                    img.x += match (style.margin_left_auto, style.margin_right_auto) {
+                        (true, true) => free / 2,
+                        (true, false) => free,
+                        _ => 0,
+                    };
+                }
                 out.push(InlineFragment {
                     width: frag_w,
                     height: frag_h,
                     layout_box: img,
-                    breaks_after: false,
+                    breaks_after: block,
                 });
                 return;
             }

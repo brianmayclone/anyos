@@ -3,8 +3,7 @@
 //! Placement of the items, sizes of the columns, layout of the items at their
 //! width, sizes of the rows, alignment. Track sizes come from `tracks`.
 //!
-//! Not implemented: items of a subgrid do not size the tracks of its parent,
-//! and baselines only align within one row.
+//! Not implemented: baselines only align within one row.
 
 use alloc::string::String;
 use alloc::vec;
@@ -558,6 +557,39 @@ fn arrange(style: &ComputedStyle, space: &GridSpace, width: Option<i32>, items: 
     Placement { columns, rows }
 }
 
+fn uses_subgrid(style: &ComputedStyle, list: &Option<alloc::sync::Arc<TrackList>>) -> bool {
+    matches!(style.display, Display::Grid | Display::InlineGrid) && list.as_ref().is_some_and(|list| list.subgrid)
+}
+
+/// Collect the items of a subgrid with their columns in the parent grid. What
+/// surrounds the subgrid adds to the items at its edges (section 9).
+fn collect_subgrid_columns<'a>(
+    cx: &Context<'a>, id: NodeId, columns: Span, edges: (i32, i32), basis: i32, out: &mut Vec<(Item<'a>, i32)>,
+) {
+    let style = &cx.styles[id];
+    let (_, right, _, left) = super::resolve_margins(style, basis);
+    let edges = (
+        edges.0 + left + style.padding_left + style.border_left.width,
+        edges.1 + right + style.padding_right + style.border_right.width,
+    );
+    let mut items = collect_items(cx, id, cx.pseudo.children(cx.dom, id));
+    let sizes = vec![0; columns.1];
+    let space = GridSpace { columns: Some((&sizes, 0)), ..GridSpace::default() };
+    arrange(style, &space, None, &mut items);
+    for mut item in items {
+        let extra = (
+            if item.columns.0 == 0 { edges.0 } else { 0 },
+            if item.columns.0 + item.columns.1 == columns.1 { edges.1 } else { 0 },
+        );
+        item.columns.0 += columns.0;
+        match item.source {
+            Source::Element(inner) if uses_subgrid(item.style, &item.style.grid.grid_template_columns) =>
+                collect_subgrid_columns(cx, inner, item.columns, extra, basis, out),
+            _ => out.push((item, extra.0 + extra.1)),
+        }
+    }
+}
+
 fn size_columns(
     cx: &Context,
     axis: &Axis,
@@ -565,11 +597,50 @@ fn size_columns(
     stretch: bool,
     items: &mut [Item],
 ) -> Vec<i32> {
-    let spans: Vec<Span> = items.iter().map(|item| item.columns).collect();
     let basis = if let Space::Definite(width) = space { width } else { 0 };
-    size_tracks(&axis.tracks, axis.gap, space, stretch, &spans, &mut |item, kind| {
-        items[item].contribution(cx, kind, basis)
+    // Items of subgrids take part instead of the subgrids.
+    let mut inner = Vec::new();
+    let mut own = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        match item.source {
+            Source::Element(id) if uses_subgrid(item.style, &item.style.grid.grid_template_columns) =>
+                collect_subgrid_columns(cx, id, item.columns, (0, 0), basis, &mut inner),
+            _ => own.push(index),
+        }
+    }
+    let spans: Vec<Span> = own.iter().map(|&index| items[index].columns)
+        .chain(inner.iter().map(|(item, _)| item.columns)).collect();
+    size_tracks(&axis.tracks, axis.gap, space, stretch, &spans, &mut |at, kind| match own.get(at) {
+        Some(&index) => items[index].contribution(cx, kind, basis),
+        None => {
+            let (item, extra) = &mut inner[at - own.len()];
+            item.contribution(cx, kind, basis).saturating_add(*extra)
+        }
     })
+}
+
+/// Rows that the items need, and how high. A subgrid passes on its own rows.
+fn row_needs(items: &[Item], width: i32) -> (Vec<Span>, Vec<i32>) {
+    let (mut spans, mut heights) = (Vec::with_capacity(items.len()), Vec::with_capacity(items.len()));
+    for item in items {
+        let (top, _, bottom, _) = item.margins(width);
+        let bx = item.layout.as_ref();
+        let tracks = bx.and_then(|bx| bx.grid_tracks.as_ref()).map(|tracks| &tracks[1])
+            .filter(|rows| !rows.is_empty() && rows.len() <= item.rows.1)
+            .filter(|_| matches!(item.source, Source::Element(_)) && uses_subgrid(item.style, &item.style.grid.grid_template_rows));
+        let (Some(rows), Some(bx)) = (tracks, bx) else {
+            spans.push(item.rows);
+            heights.push(bx.map_or(0, |bx| bx.height) + top + bottom);
+            continue;
+        };
+        for (row, &height) in rows.iter().enumerate() {
+            let above = if row == 0 { top + bx.padding.top + bx.border_top_width } else { 0 };
+            let below = if row + 1 == item.rows.1 { bottom + bx.padding.bottom + bx.border_bottom_width } else { 0 };
+            spans.push((item.rows.0 + row, 1));
+            heights.push(height + above + below);
+        }
+    }
+    (spans, heights)
 }
 
 /// Width of the content of a grid whose own width depends on it.
@@ -646,12 +717,9 @@ pub(super) fn layout_grid(
     let heights = if rows.limited {
         inherited(space.rows, rows.tracks.len())
     } else {
-        let spans: Vec<Span> = items.iter().map(|item| item.rows).collect();
+        let (spans, needs) = row_needs(&items, width);
         let stretch = style.align_content == AlignContent::Stretch;
-        let size = |space| size_tracks(&rows.tracks, rows.gap, space, stretch, &spans, &mut |item, _| {
-            let (top, _, bottom, _) = items[item].margins(width);
-            items[item].layout.as_ref().map_or(0, |bx| bx.height) + top + bottom
-        });
+        let size = |space| size_tracks(&rows.tracks, rows.gap, space, stretch, &spans, &mut |item, _| needs[item]);
         match space.height {
             Some(height) => size(Space::Definite(height)),
             None => {
@@ -953,5 +1021,49 @@ fn distribute_grid_content_inline(
             (gap, gap)
         }
         _ => (0, 0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::layout::columns::tests::places;
+
+    #[test]
+    fn items_of_a_subgrid_size_the_tracks_of_its_parent() {
+        assert_eq!(places("<div style='display:grid;width:600px;grid-template-columns:auto auto 1fr;gap:10px'>\
+             <div style='display:grid;grid-template-columns:subgrid;grid-column:1/-1;padding:0 5px'>\
+             <div id=a><div style='width:50px'>x</div></div><div id=b><div style='width:80px'>x</div></div><div id=c>x</div></div>\
+             <div style='display:grid;grid-template-columns:subgrid;grid-column:1/-1'>\
+             <div id=d><div style='width:90px'>x</div></div><div>x</div><div id=e>x</div></div></div>"),
+            "5,0,85,20 100,0,80,20 190,0,405,20 0,30,90,20 190,30,410,20");
+        let card = |ids: [&str; 3], heights: [i32; 3]| alloc::format!(
+            "<div style='display:grid;grid-row:span 3;grid-template-rows:subgrid;border:1px solid'>{}</div>",
+            ids.iter().zip(heights).map(|(id, h)| alloc::format!("<div id={id} style='height:{h}px'></div>"))
+                .collect::<alloc::vec::Vec<_>>().concat(),
+        );
+        assert_eq!(places(&alloc::format!(
+            "<div id=k style='display:grid;width:600px;grid-template-columns:1fr 1fr;row-gap:8px'>{}{}</div>",
+            card(["a", "b", "c"], [50, 20, 20]), card(["d", "e", "f"], [20, 70, 20]),
+        )), "0,0,600,158 1,1,298,50 1,59,298,20 1,137,298,20 301,1,298,20 301,59,298,70 301,137,298,20");
+    }
+
+    #[test]
+    fn a_chosen_source_gives_a_picture_its_ratio() {
+        let page = |media: &str| places(&alloc::format!(
+            "<style>img{{display:block;width:100%;height:auto}}</style><div id=a style='width:300px'><picture>\
+             <source srcset=x.png width=200 height=100 {media}><img id=b src=y.png width=100 height=100></picture></div>"
+        ));
+        assert_eq!(page(""), "0,0,300,150 0,0,300,150");
+        assert_eq!(page("media='(max-width:10px)'"), "0,0,300,300 0,0,300,300");
+    }
+
+    #[test]
+    fn only_keyword_sizes_shrink_in_a_monospace_font() {
+        let mut view = crate::WebView::new_headless(600, 400);
+        view.set_html("<!DOCTYPE html><code>a</code><pre>b</pre><code style='font-family:Menlo,monospace'>c</code>\
+            <p style='font-size:14px'><code>d</code></p><pre style='font-family:monospace,monospace'>e</pre>\
+            <pre><code style='font-family:Arial'>f</code></pre><code style='font-size:1rem'>g</code>");
+        view.eval_js_for_devtools("[...document.querySelectorAll('code')].map(e=>getComputedStyle(e).fontSize).join(' ')");
+        assert_eq!(view.js_console().last().unwrap().trim_start_matches("< "), "13px 16px 14px 16px 16px");
     }
 }

@@ -1076,7 +1076,8 @@ pub(super) fn natural_size(
         return natural_drawing(dom, node_id, style);
     }
     let attributes = || {
-        let size = |name| dom.attr(node_id, name).and_then(parse_attr_int);
+        let from = dom.image_dimensions(node_id);
+        let size = |name| dom.attr(from, name).and_then(parse_attr_int);
         (size("width"), size("height"))
     };
     let tag = dom.tag(node_id);

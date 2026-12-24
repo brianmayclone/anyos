@@ -787,6 +787,21 @@ impl Dom {
     }
 
     pub(crate) fn requested_image_source(&self, id: NodeId) -> Option<ImageSource<'_>> {
+        self.selected_image(id).map(|(source, _)| source)
+    }
+
+    /// The element whose `width` and `height` count for an image: the chosen
+    /// `<source>`, if it has one of them.
+    pub(crate) fn image_dimensions(&self, id: NodeId) -> NodeId {
+        let in_picture = self.tag(id) == Some(Tag::Img)
+            && self.nodes[id].parent.is_some_and(|parent| self.tag(parent) == Some(Tag::Picture));
+        in_picture.then(|| self.selected_image(id)).flatten().map(|(_, from)| from)
+            .filter(|&from| self.attr(from, "width").is_some() || self.attr(from, "height").is_some())
+            .unwrap_or(id)
+    }
+
+    /// The source of an image and the element that names it.
+    fn selected_image(&self, id: NodeId) -> Option<(ImageSource<'_>, NodeId)> {
         if self.tag(id) != Some(Tag::Img) && !self.has_tag_name(id, "a-img") {
             return None;
         }
@@ -814,7 +829,7 @@ impl Dom {
                         first_non_empty_non_data_attr(self, child_id, &["srcset", "data-srcset"])
                     {
                         if let Some(candidate) = pick_srcset_candidate(srcset, None, || self.source_size(child_id)) {
-                            return Some(candidate);
+                            return Some((candidate, child_id));
                         }
                     }
                     if let Some(src) = first_non_empty_attr(
@@ -830,7 +845,7 @@ impl Dom {
                             "src",
                         ],
                     ) {
-                        return Some(ImageSource::normal(src));
+                        return Some((ImageSource::normal(src), child_id));
                     }
                 }
             }
@@ -842,7 +857,7 @@ impl Dom {
             let fallback = first_non_empty_non_data_attr(self, id, &["src"])
                 .filter(|url| supports_image_url(url) && self.attr(id, "srcset").is_some());
             if let Some(candidate) = pick_srcset_candidate(srcset, fallback, || self.source_size(id)) {
-                return Some(candidate);
+                return Some((candidate, id));
             }
         }
 
@@ -861,7 +876,7 @@ impl Dom {
                 "data-image",
             ],
         ) {
-            return Some(ImageSource::normal(src));
+            return Some((ImageSource::normal(src), id));
         }
 
         first_non_empty_attr(
@@ -879,7 +894,7 @@ impl Dom {
                 "data-image",
             ],
         )
-        .map(ImageSource::normal)
+        .map(|src| (ImageSource::normal(src), id))
     }
 
     /// Recursively collect all descendant text into a single `String`.

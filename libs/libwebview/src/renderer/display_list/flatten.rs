@@ -869,44 +869,39 @@ impl DisplayList {
         // List marker.
         if let Some(ref marker) = bx.list_marker {
             let font_size = bx.font_size.max(1) as u16;
-            let color = bx.color;
-            if bx.list_marker_inside {
-                // inside (CSS list-style-position: inside):
-                // block.rs reserved 20px inside the content area by adding 20 to
-                // padding.left, so inline content starts 20px further right.
-                // Draw the marker at the start of the ORIGINAL content area:
-                //   abs_x + border + padding.left - 20
-                let border = bx.border_left_width;
-                let marker_x = abs_x + border + bx.padding.left - 20;
+            let font_id = crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic);
+            let width = self.measure_text_fragment_width(marker, font_id, font_size, 100);
+            // The marker shares the baseline of the first line.
+            let (_, ascent) = crate::layout::font_metrics(bx.font_size, bx.custom_font_id, bx.bold, bx.italic);
+            let top = crate::layout::inline::first_baseline(bx).map_or(0, |baseline| baseline - ascent);
+            let marker_x = if bx.list_marker_inside {
+                // Block layout has added 20 pixels to the padding for it.
+                abs_x + bx.border_left_width + bx.padding.left - 20
+            } else if marker.starts_with(|c: char| c.is_alphanumeric()) {
+                abs_x - width
+            } else {
+                abs_x - 9 - i32::from(font_size) * 11 / 16
+            };
+            if marker.starts_with('\u{2022}') {
+                // A dot in proportion to the text, like other browsers.
+                let part = ascent * 2 / 3;
+                let size = ((part + 1) / 2).max(1);
+                let x = if bx.list_marker_inside { marker_x } else { abs_x - part - 7 };
+                let y = abs_y + top + 3 * (ascent - part) / 2;
+                self.push(x, y, size, size, DrawKind::RoundedRect { color: bx.color, radii: [(size + 1) / 2; 4] });
+            } else {
                 self.push(
                     marker_x,
-                    abs_y,
-                    20,
+                    abs_y + top,
+                    width.max(20),
                     draw_h,
                     DrawKind::Text {
-                        color,
-                        font_id: 0,
+                        color: bx.color,
+                        font_id,
                         font_size,
                         scale_x_percent: 100,
                         letter_spacing: 0,
-                        synthesis: Default::default(),
-                        text: marker.clone(),
-                    },
-                );
-            } else {
-                // outside (default): marker hangs 20px to the left of abs_x.
-                self.push(
-                    abs_x - 20,
-                    abs_y,
-                    20,
-                    draw_h,
-                    DrawKind::Text {
-                        color,
-                        font_id: 0,
-                        font_size,
-                        scale_x_percent: 100,
-                        letter_spacing: 0,
-                        synthesis: Default::default(),
+                        synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
                         text: marker.clone(),
                     },
                 );

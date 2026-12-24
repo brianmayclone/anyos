@@ -283,12 +283,12 @@ pub(super) fn distribute(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::WebView;
     use alloc::string::String;
 
     /// Places of all elements with an id, `x,y,width,height`.
-    fn places(html: &str) -> String {
+    pub(in crate::layout) fn places(html: &str) -> String {
         let mut view = WebView::new_headless(620, 400);
         view.set_html(&alloc::format!(
             "<!DOCTYPE html><style>body{{margin:0;font:16px/20px Arial}}.b{{height:30px;margin-bottom:10px;background:red}}\
