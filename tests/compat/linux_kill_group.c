@@ -1,10 +1,14 @@
-/* kill() for process groups, as shells and terminals use it.
+/* kill() for process groups, as shells and terminals use it, and SIGKILL that
+ * a program sends to itself: it ends all threads, whoever asks and whichever
+ * thread is named.
  *   lxe run /opt/linux_kill_group
  */
+#define _GNU_SOURCE
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -46,8 +50,46 @@ static int died(pid_t pid, int sig) {
     return waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) && WTERMSIG(status) == sig;
 }
 
+static pid_t peer;
+static void end_self(int how) {
+    if (how == 0) raise(SIGKILL);
+    else if (how == 1) kill(getpid(), SIGKILL);
+    else syscall(SYS_tgkill, getpid(), peer, SIGKILL);
+}
+static void *worker(void *how) {
+    usleep(20000);
+    peer = getpid();
+    end_self((int)(long)how);
+    return idle(0);
+}
+static void *named(void *arg) { __atomic_store_n(&peer, gettid(), __ATOMIC_RELEASE); return idle(arg); }
+
+/* The caller is a worker while the first thread waits, or the other way round. */
+static void ends_itself(int how, int by_worker) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        pthread_t t, u;
+        pthread_create(&t, 0, idle, 0);
+        if (by_worker) {
+            pthread_create(&u, 0, worker, (void *)(long)how);
+        } else {
+            pthread_create(&u, 0, named, 0);
+            while (!__atomic_load_n(&peer, __ATOMIC_ACQUIRE)) usleep(1000);
+            end_self(how);
+        }
+        idle(0);
+    }
+    int status = 0, gone = 0;
+    for (int i = 0; i < 100 && !(gone = waitpid(pid, &status, WNOHANG) == pid); i++) usleep(20000);
+    if (!gone || !WIFSIGNALED(status) || WTERMSIG(status) != SIGKILL) {
+        failures++;
+        printf("linux_kill_group: FAILED SIGKILL to itself, way %d by %s: %s, status %#x\n", how, by_worker ? "a worker" : "the first thread", gone ? "ended" : "still there", status);
+    }
+    if (!gone) { kill(pid, SIGKILL); waitpid(pid, 0, 0); }
+}
+
 int main(void) {
-    alarm(20);
+    alarm(40);
     int signals[] = {SIGHUP, SIGKILL, SIGTERM};
     for (int i = 0; i < 3; i++) {
         pid_t a = start(0), b = start(a), other = start(0);
@@ -60,6 +102,7 @@ int main(void) {
         check(waitpid(other, 0, WNOHANG) == 0, "another group survives");
         check(killpg(other, SIGKILL) == 0 && died(other, SIGKILL), "killpg");
     }
+    for (int i = 0; i < 6; i++) ends_itself(i / 2, i % 2);
     /* Own group, in a child so that the launcher is not affected. */
     pid_t pid = fork();
     if (pid == 0) {

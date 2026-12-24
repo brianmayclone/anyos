@@ -418,7 +418,7 @@ pub(crate) fn deliver_linux_interrupted(frame: &mut crate::arch::x86::idt::Inter
 }
 
 /// Ends all threads of a Linux program. Its parent learns the signal.
-fn end_linux_program(sig: u32) {
+pub(crate) fn end_linux_program(sig: u32) {
     use crate::task::scheduler;
     let code = scheduler::linux_signal_exit(sig);
     scheduler::exit_linux_group(code);

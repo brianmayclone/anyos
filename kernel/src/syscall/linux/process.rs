@@ -1028,6 +1028,12 @@ fn signal_with_value(tid: u32, sig: u64, code: i32, value: u64) -> u64 {
         status: 0,
         value,
     };
+    // Ends all threads, also those that did not ask and are not named.
+    if sig == crate::ipc::signal::SIGKILL as u64
+        && crate::task::scheduler::linux_task_ids(crate::task::scheduler::linux_process_id()).contains(&tid)
+    {
+        handlers::end_linux_program(crate::ipc::signal::SIGKILL);
+    }
     if handlers::sys_kill_with_info(tid, sig as u32, info) == u32::MAX {
         // An existing receiver has no room for another real-time signal.
         linux_err(if crate::task::scheduler::thread_exists(tid) { EAGAIN } else { ESRCH })
