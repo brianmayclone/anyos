@@ -153,7 +153,8 @@ fn draw_progress(app: &mut App, r: Rect, s: &Snap, running: bool) {
     let t = app.ui.t;
     let fb = &mut app.ui.fb;
     let frac = if s.total == 0 { 0.0 } else { s.scanned as f32 / s.total as f32 };
-    let rad = ((c.w / 2) as f32 - 26.0).min(88.0).max(40.0);
+    // The dial gives way in low windows, so the counters and the status stay inside the card.
+    let rad = ((c.w / 2) as f32 - 26.0).min((c.h - 128) as f32 / 2.0).min(88.0).max(36.0);
     let cx = c.x as f32 + c.w as f32 / 2.0;
     let cy = c.y as f32 + rad + 18.0;
     // Dial: tick ring, track, progress arc with a glowing head.
