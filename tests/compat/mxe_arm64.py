@@ -43,7 +43,7 @@ def main():
         for name in args.only or TESTS:
             start = guest.log.stat().st_size
             try:
-                text = guest.command(f"mxe run {PLACE}/{name}", 60).decode(errors="replace")
+                text = guest.command(f"mxe run {PLACE}/{name}", 180).decode(errors="replace")  # the kernel logs every signal
             except (RuntimeError, AssertionError, TimeoutError, SystemExit) as error:
                 text = f"{guest.log.read_bytes()[start:].decode(errors='replace')}\n{error}"
             lines = [line.strip() for line in whole(text).splitlines()]

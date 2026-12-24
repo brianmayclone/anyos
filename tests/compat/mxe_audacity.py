@@ -42,7 +42,8 @@ key spc
 wait 4
 shot playing
 key spc
-wait 1
+wait 3
+shot stopped
 key ctrl-shift-e
 wait 4
 click 618 541
