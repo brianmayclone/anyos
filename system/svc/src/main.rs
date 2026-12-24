@@ -68,6 +68,8 @@ const SVC_DIRS: &[&str] = &[
     "rdpd/config",
 ];
 
+/// Services that other computers can reach stay off until someone turns them
+/// on, see `tests/network_services.py`.
 const SVC_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("crond/config/exec", "/System/bin/crond"),
     default_string("crond/config/args", ""),
@@ -85,14 +87,14 @@ const SVC_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_int("dnsd/config/startup_timeout_ms", 5000),
     default_string("ftpd/config/exec", "/System/bin/ftpd"),
     default_string("ftpd/config/args", ""),
-    default_bool("ftpd/config/enabled", true),
+    default_bool("ftpd/config/enabled", false),
     default_string("ftpd/config/depends", ""),
     default_string("ftpd/config/wants", "networkd,logd"),
     default_string("ftpd/config/after", "networkd,logd"),
     default_int("ftpd/config/startup_timeout_ms", 5000),
     default_string("httpd/config/exec", "/System/bin/httpd"),
     default_string("httpd/config/args", ""),
-    default_bool("httpd/config/enabled", true),
+    default_bool("httpd/config/enabled", false),
     default_string("httpd/config/depends", ""),
     default_string("httpd/config/wants", "networkd,logd"),
     default_string("httpd/config/after", "networkd,logd"),
@@ -162,7 +164,7 @@ const SVC_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_int("vdagent/config/startup_timeout_ms", 5000),
     default_string("vncd/config/exec", "/System/bin/vncd"),
     default_string("vncd/config/args", ""),
-    default_bool("vncd/config/enabled", true),
+    default_bool("vncd/config/enabled", false),
     default_string("vncd/config/depends", ""),
     default_string("vncd/config/wants", "networkd,logd"),
     default_string("vncd/config/after", "networkd,logd"),

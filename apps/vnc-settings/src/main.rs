@@ -21,7 +21,7 @@ const WIN_W: u32 = 560;
 const WIN_H: u32 = 600;
 const VNC_SETTINGS_DIRS: &[&str] = &["config"];
 const VNC_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
-    default_bool("config/accept_connections", true),
+    default_bool("config/accept_connections", false),
     default_int("config/port", 5900),
     default_bool("config/allow_root", false),
     default_string("config/password", ""),
@@ -45,6 +45,8 @@ const VNC_SETTINGS_SCHEMA: ServiceSchema<'static> =
 // ── Config model ──────────────────────────────────────────────────────────────
 
 struct VncConf {
+    /// The daemon has a password in its keyring.
+    has_password: bool,
     enabled: bool,
     port: u16,
     allow_root: bool,
@@ -55,6 +57,7 @@ struct VncConf {
 impl VncConf {
     fn default_conf() -> Self {
         VncConf {
+            has_password: false,
             enabled: false,
             port: 5900,
             allow_root: false,
@@ -79,6 +82,9 @@ fn load_conf() -> VncConf {
     if let Some(v) = VNC_SETTINGS_SCHEMA.read_bool("config/allow_root") {
         cfg.allow_root = v;
     }
+    cfg.has_password = VNC_SETTINGS_SCHEMA
+        .read_string("config/password")
+        .is_some_and(|v| !v.is_empty());
     // The daemon owns the VNC secret. Settings intentionally shows an empty
     // field; entering a value replaces it through the privileged keyring API.
     if let Some(v) = VNC_SETTINGS_SCHEMA.read_string("config/allowed_users_csv") {
@@ -192,7 +198,20 @@ fn read_form_into_cfg() {
 
 fn apply() {
     read_form_into_cfg();
-    let ok = save_conf(&app().cfg);
+    let s = app();
+    if s.cfg.enabled && s.cfg.password.is_empty() && !s.cfg.has_password {
+        s.status_label.set_text(i18n::t("Choose a password first."));
+        s.pw_field.focus();
+        return;
+    }
+    // The former preset, `vncd` no longer accepts it.
+    if s.cfg.password == "anyos" {
+        s.status_label.set_text(i18n::t("Choose a different password."));
+        s.pw_field.focus();
+        return;
+    }
+    let ok = save_conf(&s.cfg);
+    s.cfg.has_password |= ok && !s.cfg.password.is_empty();
 
     // A running daemon reloads its settings.
     let pipe = ipc::pipe_open(VNCD_PIPE);
@@ -334,7 +353,8 @@ fn main() {
     let toggle_enabled = form::toggle(&server, i18n::t("Allow VNC access"), cfg.enabled, false);
     let port_field = form::field(&server, i18n::t("Port"), "5900", false);
     port_field.set_text(&format!("{}", cfg.port));
-    let pw_field = form::field(&server, i18n::t("Password"), i18n::t("Leave empty to keep the current one"), false);
+    let password_hint = i18n::t(if cfg.has_password { "Leave empty to keep the current one" } else { "Up to 8 characters" });
+    let pw_field = form::field(&server, i18n::t("Password"), password_hint, false);
     pw_field.set_password_mode(true);
     pw_field.set_text(&cfg.password);
     let toggle_root = form::toggle(&server, i18n::t("Allow sign-in as root"), cfg.allow_root, true);

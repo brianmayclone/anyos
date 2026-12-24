@@ -12,15 +12,15 @@ pub const MAX_USERNAME_LEN: usize = 32;
 
 const FTPD_DIRS: &[&str] = &["config"];
 const FTPD_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
-    default_bool("config/accept_connections", true),
+    default_bool("config/accept_connections", false),
     default_int("config/port", 21),
     default_bool("config/passive_mode", true),
     default_int("config/passive_port_min", 50_000),
     default_int("config/passive_port_max", 50_010),
-    default_bool("config/allow_anonymous", true),
+    default_bool("config/allow_anonymous", false),
     default_string("config/anonymous_root", "/users/shared/ftp"),
     default_int("config/max_clients", 10),
-    default_bool("config/chroot_users", false),
+    default_bool("config/chroot_users", true),
     default_string("config/masquerade_ip", ""),
     default_string("config/shares_blob", "*:/users/shared/ftp:r\n"),
 ];
@@ -101,16 +101,16 @@ pub struct FtpdConfig {
 impl FtpdConfig {
     pub fn default() -> Self {
         let mut cfg = FtpdConfig {
-            enabled: true,
+            enabled: false,
             port: 21,
             passive_mode: true,
             passive_port_min: 50000,
             passive_port_max: 50010,
-            allow_anonymous: true,
+            allow_anonymous: false,
             anonymous_root: [0; MAX_PATH_LEN],
             anonymous_root_len: 0,
             max_clients: 10,
-            chroot_users: false,
+            chroot_users: true,
             shares: [Share::empty(); MAX_SHARES],
             shares_count: 0,
             masquerade_ip: [0; 4],

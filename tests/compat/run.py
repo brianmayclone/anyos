@@ -361,6 +361,8 @@ class Guest:
             check(memory and int(memory[1], 16) == int(firmware[1]), "PE32 installed RAM differs from SMBIOS")
         # The guest's own httpd serves a known missing path. Check response
         # status, header sizes and body framing without an external endpoint.
+        # The web server is off until someone starts it.
+        self.command("svc start httpd")
         for executable in ("i386", "hello"):
             http = self.command(f"wxe run /system/bin/{executable}.exe http")
             check(re.search(rb"wxe run: process \d+ exited with 0\b", http),

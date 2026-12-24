@@ -2254,5 +2254,8 @@
   "USB drive": "Clé USB",
   "Shutting down…": "Arrêt en cours…",
   "Restarting…": "Redémarrage…",
-  "Click your region on the map. The clock also follows summer time.": "Cliquez sur votre région. L’heure d’été se règle toute seule."
+  "Click your region on the map. The clock also follows summer time.": "Cliquez sur votre région. L’heure d’été se règle toute seule.",
+  "Choose a password first.": "Choisissez d’abord un mot de passe.",
+  "Up to 8 characters": "8 caractères au maximum",
+  "Choose a different password.": "Choisissez un autre mot de passe."
 }

@@ -22,15 +22,15 @@ const WIN_W: u32 = 520;
 const WIN_H: u32 = 640;
 const FTP_SETTINGS_DIRS: &[&str] = &["config"];
 const FTP_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
-    default_bool("config/accept_connections", true),
+    default_bool("config/accept_connections", false),
     default_int("config/port", 21),
     default_bool("config/passive_mode", true),
     default_int("config/passive_port_min", 50_000),
     default_int("config/passive_port_max", 50_010),
-    default_bool("config/allow_anonymous", true),
+    default_bool("config/allow_anonymous", false),
     default_string("config/anonymous_root", "/users/shared/ftp"),
     default_int("config/max_clients", 10),
-    default_bool("config/chroot_users", false),
+    default_bool("config/chroot_users", true),
     default_string("config/shares_blob", "*:/users/shared/ftp:r\n"),
 ];
 /// `config/enabled` belongs to `svc` and means "start the service". Before

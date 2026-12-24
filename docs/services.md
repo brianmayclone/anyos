@@ -156,7 +156,7 @@ SERVICE          STATUS   EXEC
 -------          ------   ----
 crond            running  /System/bin/crond
 ftpd             stopped  /System/bin/ftpd
-httpd            running  /System/bin/httpd
+httpd            stopped  /System/bin/httpd
 logd             running  /System/bin/logd
 sshd             stopped  /System/bin/sshd
 vncd             stopped  /System/bin/vncd
@@ -242,6 +242,17 @@ started automatically. `ftpd` and `vncd` keep a separate value,
 `services/<name>/config/accept_connections`. While it is off the daemon runs but
 opens no port. FTP Settings and VNC Settings change this value; allowing access
 there also turns on the automatic start and starts the daemon if necessary.
+
+### Off after installation
+
+`ftpd`, `httpd` and `vncd` are not started until someone turns them on in FTP Settings, Web Manager or VNC Settings, or
+with `svc enable <name>` and `svc start <name>`. `ftpd` and `vncd` then still refuse connections until access is allowed
+in their settings. Starting the web server in Web Manager also turns on its automatic start, stopping it turns that off.
+FTP starts without anonymous sign-in and keeps users inside their share. VNC has no preset password: without
+one `vncd` opens no port. `tests/network_services.py` checks these defaults. Stored settings of an existing
+installation stay as they are, except for the former preset VNC password, which no longer counts.
+
+### Older settings
 
 Until schema version 2 both meanings shared `enabled`. On an update the old value
 is copied once to `accept_connections`. `httpd` has a switch per site, and `rdpd`

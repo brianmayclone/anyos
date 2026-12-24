@@ -271,18 +271,22 @@ fn is_httpd_running() -> bool {
     false
 }
 
-fn start_httpd() {
-    let tid = process::spawn("/System/bin/svc", "start httpd");
-    if tid != u32::MAX {
+fn svc(command: &str) {
+    let tid = process::spawn("/System/bin/svc", &format!("svc {} httpd", command));
+    if tid != 0 && tid != u32::MAX {
         process::waitpid(tid);
     }
 }
 
+/// From now on also after a restart of the computer
+fn start_httpd() {
+    svc("enable");
+    svc("start");
+}
+
 fn stop_httpd() {
-    let tid = process::spawn("/System/bin/svc", "stop httpd");
-    if tid != u32::MAX {
-        process::waitpid(tid);
-    }
+    svc("disable");
+    svc("stop");
 }
 
 fn reload_httpd() {
@@ -896,6 +900,12 @@ fn main() {
         app().status_label.set_text("  httpd: starting...");
         start_httpd();
         process::sleep(500);
+        // The first start of all adds the default site.
+        if app().sites.is_empty() {
+            app().sites = load_sites();
+            refresh_tree();
+            load_site_into_form();
+        }
         update_status();
     });
 
