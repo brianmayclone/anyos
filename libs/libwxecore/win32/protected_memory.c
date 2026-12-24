@@ -5,6 +5,7 @@
 #include <bearssl.h>
 #ifdef _M_IX86
 #define fail(error) (SetLastError(error), 0)
+static u32 WxeUserKey(void *key, u32 kind) { return wxe_call(0x316, U(key), kind, 0, 0); }
 #else
 DISPATCH_IMPORT u32 WxeUserKey(void *, u32);
 static int fail(u32 error) { SetLastError(error); return 0; }
@@ -20,11 +21,7 @@ static u32 memory_key(u32 scope, uint8_t key[32]) {
     static uint8_t own[32];
     static volatile int state; // 0 new, 1 in work, 2 ready
     if (scope != SAME_PROCESS)
-#ifdef _M_IX86
-        return 50; // The key of the user is not available to PE32 programs yet.
-#else
         return WxeUserKey(key, scope == SAME_LOGON ? 0 : 1) ? 1312 : 0;
-#endif
     int none = 0;
     if (__atomic_compare_exchange_n(&state, &none, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE))
         __atomic_store_n(&state, SystemFunction036(own, sizeof own) ? 2 : 0, __ATOMIC_RELEASE);

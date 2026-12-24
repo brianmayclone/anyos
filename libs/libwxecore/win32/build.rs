@@ -56,9 +56,14 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
         "ec/ecdsa_atr", "ec/ecdsa_i31_bits", "ec/ec_secp256r1", "ec/ec_secp384r1",
         "ec/ec_secp521r1", "int/i31_reduce", "int/i31_decred", "int/i31_iszero",
         "int/i31_rshift", "int/i31_modpow", "int/i31_moddiv",
+        "symcipher/aes_ct64", "symcipher/aes_ct64_enc", "symcipher/aes_ct64_ctr", "mac/hmac",
     ] {
-        // PE32+ already links SHA-1 and DES for its TLS client.
-        if suffix == "64" && (unit == "hash/sha1" || unit.starts_with("symcipher/des_")) { continue; }
+        // PE32+ already links SHA-1, DES and these for its TLS client.
+        if suffix == "64"
+            && (matches!(unit, "hash/sha1" | "mac/hmac") || unit.starts_with("symcipher/des_") || unit.starts_with("symcipher/aes_ct64"))
+        {
+            continue;
+        }
         let name = format!("bear_{}{suffix}.obj", unit.replace('/', "_"));
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
             .args([
@@ -116,13 +121,13 @@ pub fn build() {
     for unit in [
         "runtime",
         "exception",
+        "seh4_32",
+        "msvcrt32",
         "resource_write",
         "profile",
         "codepages",
         "shlwapi",
         "nls",
-        "seh4_32",
-        "msvcrt32",
         "process",
         "async32",
         "ansi32",
@@ -222,6 +227,7 @@ pub fn build() {
         "departing",
         "device_callback",
         "protected_memory",
+        "data_protection",
         "clr_runtime",
         "processors",
         "winrt_iid",
@@ -317,14 +323,14 @@ pub fn build() {
                 "profile32.res",
                 "runtime32.obj",
                 "exception32.obj",
+                "seh4_3232.obj",
+                "msvcrt3232.obj",
                 "resource_write32.obj",
                 "/export:RaiseException=_RaiseException@16",
                 "/export:_CxxThrowException=__CxxThrowException@8",
                 "/export:RtlUnwind=_RtlUnwind@16",
                 "profile32.obj",
                 "codepages32.obj",
-                "seh4_3232.obj",
-                "msvcrt3232.obj",
                 "/export:_lopen=__lopen@8",
                 "/export:_lcreat=__lcreat@8",
                 "/export:_lread=__lread@12",
@@ -542,6 +548,7 @@ pub fn build() {
                 "departing32.obj",
                 "device_callback32.obj",
                 "protected_memory32.obj",
+                "data_protection32.obj",
                 "clr_runtime32.obj",
                 "processors32.obj",
                 "http32.obj",
