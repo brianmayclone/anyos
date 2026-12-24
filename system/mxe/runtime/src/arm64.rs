@@ -12,7 +12,7 @@ use crate::symbols;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
+use std::sync::atomic::{compiler_fence, AtomicBool, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -106,11 +106,23 @@ struct Thread {
     /// Inside translated code. Only signal handlers of this thread look at it.
     /// Before a fork other threads do as well.
     running: AtomicBool,
+    /// The registers of the program are in use: it runs, or values go between it
+    /// and the host. Not so while it waits for a function of the host: there a
+    /// handler of a signal can run at once. Otherwise it has to wait for a gap.
+    busy: AtomicBool,
     known: [Cell<(usize, Option<&'static Special>)>; 256],
 }
 impl Thread {
     unsafe fn x(&self, n: usize) -> u64 { *self.x.add(n) }
     unsafe fn set(&self, n: usize, value: u64) { *self.x.add(n) = value }
+    /// Only handlers on the same thread look at it, so the order in the code is enough.
+    fn set_busy(&self, y: bool) -> bool {
+        compiler_fence(SeqCst);
+        let was = self.busy.load(Relaxed);
+        self.busy.store(y, Relaxed);
+        compiler_fence(SeqCst);
+        was
+    }
 }
 
 thread_local! {
@@ -246,7 +258,7 @@ unsafe fn create() -> &'static Thread {
     }
     let t = Box::leak(Box::new(Thread {
         cpu, x: a64_registers(cpu), v: a64_vectors(cpu), stack: (base as usize, size + GUARD),
-        running: AtomicBool::new(false), known: [const { Cell::new((0, None)) }; 256],
+        running: AtomicBool::new(false), busy: AtomicBool::new(false), known: [const { Cell::new((0, None)) }; 256],
     }));
     crate::sys::pthread::set_stack(base as usize + GUARD, size);
     a64_set(cpu, TPIDRRO, crate::sys::pthread::block() as u64);
@@ -276,13 +288,22 @@ pub unsafe fn leave() {
 
 /// The child has only the thread that forks. Whatever another one had locked
 /// in that moment, in the translator above all, would stay locked in it. So
-/// the others leave translated code first and wait.
+/// the others leave translated code first and wait. A handler of a signal on
+/// this thread would wait as well, for itself: signals come after the fork.
 static FORKING: AtomicBool = AtomicBool::new(false);
 type Held = (MutexGuard<'static, ()>, MutexGuard<'static, Vec<usize>>, MutexGuard<'static, Thunks>, MutexGuard<'static, usize>);
 static mut HELD: Option<Held> = None;
+/// Of the thread that forks.
+static mut MASK: Option<libc::sigset_t> = None;
 
 extern "C" fn before_fork() {
     static ONE: Mutex<()> = Mutex::new(());
+    let mut mask: libc::sigset_t = unsafe { std::mem::zeroed() };
+    unsafe {
+        let mut all = std::mem::zeroed();
+        libc::sigfillset(&mut all);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &all, &mut mask);
+    }
     let one = ONE.lock().unwrap();
     FORKING.store(true, SeqCst);
     let own = CURRENT.get() as usize;
@@ -297,7 +318,10 @@ extern "C" fn before_fork() {
             }
         }
         if !busy {
-            unsafe { HELD = Some((one, threads, thunks().lock().unwrap(), ARENA_USED.lock().unwrap())) };
+            unsafe {
+                HELD = Some((one, threads, thunks().lock().unwrap(), ARENA_USED.lock().unwrap()));
+                MASK = Some(mask);
+            }
             return;
         }
         drop(threads);
@@ -305,15 +329,23 @@ extern "C" fn before_fork() {
     }
 }
 extern "C" fn after_fork() {
-    #[allow(static_mut_refs)]
-    drop(unsafe { HELD.take() });
+    let mask = go_on();
+    unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &mask, std::ptr::null_mut()) };
+}
+#[allow(static_mut_refs)]
+fn go_on() -> libc::sigset_t {
+    // The next fork of another thread may start as soon as the locks are free.
+    let (held, mask) = unsafe { (HELD.take(), MASK.take()) };
     FORKING.store(false, SeqCst);
+    drop(held);
+    mask.unwrap()
 }
 extern "C" fn after_fork_in_child() {
-    after_fork();
+    let mask = go_on();
     // The others are gone.
     let own = CURRENT.get() as usize;
     THREADS.lock().unwrap().retain(|t| *t == own);
+    unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &mask, std::ptr::null_mut()) };
 }
 
 // ---- from the program to the host
@@ -371,7 +403,14 @@ unsafe fn call_native(t: &Thread, function: usize) {
         std::ptr::copy_nonoverlapping(stack, copy.as_mut_ptr(), (end - sp) / 8);
         stack = copy.as_ptr();
     }
+    t.set_busy(false);
+    while crate::sys::signal::waiting() {
+        t.set_busy(true);
+        interrupted(t);
+        t.set_busy(false);
+    }
     mxe_call_native(function, &mut r, stack);
+    t.set_busy(true);
     t.set(0, r.x[0]);
     t.set(1, r.x[1]);
     *t.v = r.v[0];
@@ -390,6 +429,11 @@ unsafe fn run(t: &Thread, function: u64) {
         if FORKING.load(SeqCst) {
             t.running.store(false, SeqCst);
             std::thread::sleep(std::time::Duration::from_micros(50));
+            continue;
+        }
+        if crate::sys::signal::waiting() {
+            t.running.store(false, SeqCst);
+            interrupted(t);
             continue;
         }
         let why = a64_run(t.cpu);
@@ -446,6 +490,7 @@ unsafe fn interrupted(t: &Thread) {
 
 unsafe extern "C" fn enter(r: *mut Registers, function: u64, below: *const u64, words: usize) {
     let t = current();
+    let was = t.set_busy(true);
     let kept = (t.x(SP), t.x(LINK), t.x(PC), t.x(29));
     let sp = (kept.0 as usize - words.next_multiple_of(2) * 8) & !15;
     std::ptr::copy_nonoverlapping(below, sp as *mut u64, words);
@@ -462,6 +507,12 @@ unsafe extern "C" fn enter(r: *mut Registers, function: u64, below: *const u64, 
     t.set(LINK, kept.1);
     t.set(PC, kept.2);
     t.set(29, kept.3);
+    t.set_busy(was);
+    if !was && crate::sys::signal::waiting() {
+        let errno = *libc::__errno_location();
+        crate::sys::signal::deliver_waiting();
+        *libc::__errno_location() = errno;
+    }
 }
 unsafe extern "C" fn from_thunk(r: *mut Registers, stack: *const u64, function: u64) {
     // ARM64 has two more registers for arguments.
@@ -691,14 +742,18 @@ pub fn alias(name: &str) -> &str {
 
 // ---- signals
 
-/// Whether this thread is in the middle of translated code, where its
-/// registers are not those of the program. Then it stops at the next chance.
+/// Whether a handler has to wait, because the registers of this thread are in
+/// use. If the program itself runs, it stops at the next chance.
 pub fn interrupt() -> bool {
     let t = CURRENT.get();
-    if t.is_null() || unsafe { !(*t).running.load(Relaxed) } {
+    if t.is_null() || unsafe { !(*t).busy.load(Relaxed) } {
         return false;
     }
-    unsafe { a64_stop((*t).cpu) };
+    unsafe {
+        if (*t).running.load(Relaxed) {
+            a64_stop((*t).cpu);
+        }
+    }
     true
 }
 /// General registers, frame, link, stack, program counter.
@@ -740,6 +795,10 @@ pub fn report() {
     if !t.is_null() {
         unsafe {
             eprintln!("mxe: the program was near {}", place((*t).x(PC) as usize));
+            for from in (0..31).step_by(8) {
+                let list: Vec<String> = (from..(from + 8).min(31)).map(|n| format!("x{n}={:x}", (*t).x(n))).collect();
+                eprintln!("mxe:   {}", list.join(" "));
+            }
             show_calls();
         }
     }

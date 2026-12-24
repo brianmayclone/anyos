@@ -118,7 +118,7 @@ def main():
                    ("mac dispatch deadlock 2>&1 | grep -o 'dispatch_sync waits'", "dispatch_sync waits"),
                    ("mac share | grep -i -e checks -e fail", "share: 17 checks, 0 failures"),
                    ("mac sound | grep -i -e checks -e fail", "sound: 53 checks, 0 failures"),
-                   ("mac signals | grep -i -e checks -e fail", "signals: 7 checks, 0 failures"),
+                   ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
                    ("mac more | grep -i -e checks -e fail", "more: 54 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
     checks += [item for name in programs for item in WORK[name]]

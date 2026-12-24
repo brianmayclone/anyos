@@ -110,6 +110,18 @@ static void *thread(void *p) {
 }
 static void on_stop(int n) { (void)n; stop = 1; }
 
+/* Results of functions of the system, while signals arrive around them. */
+static volatile int calls_seen;
+static void on_call(int n) { char b[32]; (void)n; snprintf(b, sizeof b, "%d %g", 77, 7.5); calls_seen += (int)strlen(b) == 6; }
+static int results(void) {
+    int bad = 0; pid_t me = getpid();
+    struct timespec from, now; clock_gettime(CLOCK_MONOTONIC, &from);
+    do for (int i = 0; i < 1000; i++) {
+        bad += getpid() != me; bad += atoi("1234") != 1234; bad += strtod("2.25", NULL) != 2.25; bad += strlen("seven..") != 7;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+    } while (now.tv_sec - from.tv_sec < 2);
+    return bad;
+}
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
 #if defined(__x86_64__)
@@ -145,6 +157,15 @@ int main(void) {
     CHECK(ticks > alone);
     setitimer(ITIMER_REAL, &off, NULL);
     CHECK(wrong == 0);
+
+    struct itimerval often = {{0, 150}, {0, 150}};
+    signal(SIGALRM, on_call);
+    setitimer(ITIMER_REAL, &often, NULL);
+    int bad_results = results();
+    setitimer(ITIMER_REAL, &off, NULL);
+    if (bad_results) printf("%d of the results are wrong\n", bad_results);
+    CHECK(bad_results == 0);
+    CHECK(calls_seen > 100);
 
     /* A loop that only a signal can end. */
     signal(SIGALRM, on_stop);

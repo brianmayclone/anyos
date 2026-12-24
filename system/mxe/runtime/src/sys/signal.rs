@@ -175,22 +175,32 @@ pub fn waiting() -> bool {
 /// Signals that arrived within translated code. Their handlers run between
 /// two pieces of it, when the registers belong to the program.
 pub unsafe fn deliver_waiting() {
-    let waiting = WAITING.with(|w| if w.load(Relaxed) == 0 { 0 } else { w.swap(0, Relaxed) });
+    let mut all = std::mem::zeroed();
+    libc::sigfillset(&mut all);
+    let mut old = std::mem::zeroed();
+    libc::pthread_sigmask(libc::SIG_SETMASK, &all, &mut old);
+    let blocked = set_to_mac(&old);
+    let waiting = WAITING.with(|w| w.swap(0, Relaxed));
     for signal in (1..32).filter(|n| waiting >> n & 1 != 0) {
         let action = &ACTIONS[signal as usize];
         let handler = action.handler.load(Acquire);
-        if handler > 1 {
+        if blocked >> (signal - 1) & 1 != 0 {
+            // Blocked since it arrived, by its own handler above all: the kernel keeps it.
+            if let Some(linux) = to_linux(signal) {
+                libc::pthread_kill(libc::pthread_self(), linux);
+            }
+        } else if handler > 1 {
             // As the kernel does, without the signal and those of the action.
-            let block = action.mask.load(Relaxed) | 1 << (signal - 1);
-            let mut old = std::mem::zeroed();
-            libc::pthread_sigmask(libc::SIG_BLOCK, &set_to_linux(block), &mut old);
+            let block = blocked | action.mask.load(Relaxed) | 1 << (signal - 1);
+            libc::pthread_sigmask(libc::SIG_SETMASK, &set_to_linux(block), std::ptr::null_mut());
             let mut info = [0u64; 13];
             put(info.as_mut_ptr() as *mut u8, 0, signal);
             put(info.as_mut_ptr() as *mut u8, 8, 0x10001);
-            run_translated(signal, handler, info.as_mut_ptr() as *mut u8, set_to_mac(&old));
-            libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
+            run_translated(signal, handler, info.as_mut_ptr() as *mut u8, blocked);
+            libc::pthread_sigmask(libc::SIG_SETMASK, &all, std::ptr::null_mut());
         }
     }
+    libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
 }
 
 unsafe fn run_translated(signal: c_int, handler: usize, info: *mut u8, mask: u32) {
