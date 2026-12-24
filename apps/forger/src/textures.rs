@@ -507,6 +507,38 @@ pub fn generate_atlas() -> Atlas {
     atlas
 }
 
+/// The painted colours in the tone of a season and under snow. `tones` are
+/// those of `Weather::tones`, for ground and leaves.
+pub fn seasonal(color: &[u8], tones: &[[f32; 4]; 2], snow: f32) -> Vec<u8> {
+    let mut out = color.to_vec();
+    for (id, tone, covered) in [
+        (block::GRASS, &tones[0], true),
+        (GRASS_BANK, &tones[0], false),
+        (block::LEAVES, &tones[1], false),
+        (CANOPY, &tones[1], true),
+    ] {
+        let base = id as usize / ATLAS_COLS * TEX_SIZE * ATLAS_W + id as usize % ATLAS_COLS * TEX_SIZE;
+        for y in 0..TEX_SIZE {
+            for x in 0..TEX_SIZE {
+                let i = (base + y * ATLAS_W + x) * 4;
+                let c = [0, 1, 2].map(|k| color[i + k] as f32 / 255.0);
+                let green = ((c[1] - c[0].max(c[2])) * 7.0).clamp(0.0, 1.0) * tone[3];
+                let grey = c[0] * c[0] * 0.3 + c[1] * c[1] * 0.6 + c[2] * c[2] * 0.1;
+                // Dark gaps between the blades stay free the longest.
+                let white = if covered { (snow * 2.4 - 0.7 + c[1]).clamp(0.0, 1.0) * (snow * 4.0).min(1.0) } else { 0.0 };
+                for (k, frost) in [0.80, 0.84, 0.90].into_iter().enumerate() {
+                    let dyed = crate::math::sqrt((grey * tone[k]).max(0.0001));
+                    let v = c[k] + (dyed - c[k]) * green;
+                    out[i + k] = ((v + (frost - v) * white).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                }
+                let relief = color[i + 3] as f32;
+                out[i + 3] = (relief + (128.0 - relief) * white) as u8;
+            }
+        }
+    }
+    out
+}
+
 pub const CLOUD_SIZE: usize = 64;
 
 /// Periodic value noise. Both the sky and its reflection sample this same

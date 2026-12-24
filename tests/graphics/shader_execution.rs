@@ -451,6 +451,7 @@ mod forger_water {
                 "uFog" => [100., 170., 0., 0.],
                 "uSkyTop" | "uSkyHorizon" | "uSkyBottom" => [0.2, 0.4, 0.8, 0.],
                 "uPhase" | "uClouds" => [0.; 4],
+                "uVeil" => [0.49; 4],
                 name => panic!("missing test value for {name}"),
             })
             .collect();

@@ -107,6 +107,9 @@ pub struct Renderer {
     pub sky_program: u32,
     pub shadow_program: u32,
     pub atlas_tex: u32,
+    /// Colours of the atlas as painted and the season it shows now.
+    painted: Vec<u8>,
+    dyed: (i32, i32),
     /// With borders on graphics cards, else the same as `atlas_tex`.
     terrain_tex: u32,
     normal_tex: u32,
@@ -507,6 +510,8 @@ impl Renderer {
             sky_program,
             shadow_program,
             atlas_tex,
+            painted: atlas.color,
+            dyed: (-1, -1),
             terrain_tex,
             normal_tex,
             sky_vbo,
@@ -1047,6 +1052,16 @@ impl Renderer {
         self.weather = weather.cloned().unwrap_or_else(|| Weather::new(1));
         if self.weather.fall > 0.01 {
             self.fall.look(world, x, z, now);
+        }
+        // Without a graphics card, and in reflections, the colours of the
+        // season are part of the texture. It changes only now and then.
+        let shown = ((self.weather.season * 32.0) as i32, (self.weather.snow * 16.0 + 0.5) as i32);
+        if self.dyed != shown {
+            self.dyed = shown;
+            let pixels = crate::textures::seasonal(&self.painted, &self.weather.tones(), shown.1 as f32 / 16.0);
+            let (w, h) = (crate::textures::ATLAS_W as i32, crate::textures::ATLAS_H as i32);
+            gl::bind_texture(gl::GL_TEXTURE_2D, self.atlas_tex);
+            gl::tex_image_2d(gl::GL_TEXTURE_2D, 0, gl::GL_RGBA as i32, w, h, 0, gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, &pixels);
         }
     }
 
