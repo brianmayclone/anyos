@@ -210,7 +210,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Couch & Cookies 2.0.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Godot. Solved the first level by drawing a line. |
 | [TheXTech 1.7.4.3](axe/apps.md) | Android · AXE | ? | ? | Opened the start screen. |
 | [Luanti 5.18.1](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Installed a game from the online catalogue, created a world and looked around in it. |
-| [OpenSGolf 0.9.20](axe/apps.md) | Android · AXE | ? | ? | Started a new game up to the choice of the site. A click on a site had no effect. |
+| [OpenSGolf 0.9.20](axe/apps.md) | Android · AXE | ? | ✓ | Bought a site for a new course and built a tee. |
 | [Baby Dots 1.10.0](axe/apps.md) | Android · AXE | ? | ✓ | The moving shapes appear, which is all the app is for. |
 | [Lichess 0.32.4](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
 | [Matewave: Offline Chess & AI 2.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a move against the computer, which answered. |
@@ -245,7 +245,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Briar 1.5.24](axe/apps.md) | Android · AXE | ? | ? | Created an account that exists only on the computer and opened the contacts. No message was sent. |
 | [KOReader v2026.07.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Turned the pages of its quick start guide. |
 | [PPSSPP v2.0](axe/apps.md) | Android · AXE | ? | ✓ | Installed a free game from the built-in store and started it. |
-| [RetroArch 1.22.2](axe/apps.md) | Android · AXE | ? | ? | Opened the main menu. No game was loaded. |
+| [RetroArch 1.22.2](axe/apps.md) | Android · AXE | ? | ✓ | Loaded a core from the internet, the free game 2048, and played it with the keyboard. |
 | [OpenTTD 14.1.rev128](axe/apps.md) | Android · AXE | ? | ✓ | Created a map and started a game, its time runs. |
 | [Dicio assistant 4.2](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. Listening was not tried. |
 | [SimpleX Chat 7.1.9](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the page to create a profile. No profile was created. |
@@ -280,7 +280,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [21Life 9.3.2](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page with sign-in and quick game. Nothing was played. |
 | [99Managers Futsal Edition v1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Godot. Created a manager, took over a team and reached the season overview. The first start takes more than 20 seconds. |
 | [Arrow Escape: Infinite Puzzle 1.0.16](axe/apps.md) | Android · AXE | ? | ✓ | Sent the first arrows off the board in the first level. |
-| [Bati: Fitness RPG 3.1.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Went through the introduction to the start page. No training was entered. |
+| [Bati: Fitness RPG 3.1.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Named a village and went on to the questions about training. No training was entered. |
 | [Block Blast 1.0.7](axe/apps.md) | Android · AXE | ? | ✓ | Placed a block in the first level and got points for it. |
 | [Block Sort - Reassemble Grid 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Turned a piece and placed it in the first level. |
 | [Cards With Cats 1.6.1](axe/apps.md) | Android · AXE | ? | ✓ | Passed cards to another player in a game of Hearts. |
@@ -320,7 +320,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [FairEmail 1.2344](axe/apps.md) | Android · AXE | ? | ? | Opened the welcome page. No account was added. |
 | [Fossify Gallery 1.14.3](axe/apps.md) | Android · AXE | ? | ✓ | Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |
 | [Godot Editor 3 3.6.3.stable](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Created a project, opened it in the editor and added a 3D scene. |
-| [Godot Engine 4 (release) 4.7.2.stable](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its store and loaded the list with pictures from the internet. No project was created. |
+| [Godot Engine 4 (release) 4.7.2.stable](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Created a project and opened it in the 3D editor, with the Vulkan renderer. |
 | [Impress Remote 2.6.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a computer. No computer was connected. |
 | [Key Mapper 4.7.2-foss](axe/apps.md) | Android · AXE | ? | ? | Opened the list of key maps. The access it needs is not available. |
 | [Markor 2026.10.0](axe/apps.md) | Android · AXE | ? | ✓ | Created a note and wrote in it. |

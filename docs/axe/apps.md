@@ -63,7 +63,7 @@ tried. **✗** means that it did not get that far.
 | 99Managers Futsal Edition | v1.0.0 | ARM64 | ✓ | **✓** Godot. Created a manager, took over a team and reached the season overview. The first start takes more than 20 seconds. |
 | Armbat | 0.2.1 | ARM64 | ✓ | **?** Opened its empty start page. No app was added. |
 | Arrow Escape: Infinite Puzzle | 1.0.16 | x86-64 | ✓ | **✓** Sent the first arrows off the board in the first level. |
-| Bati: Fitness RPG | 3.1.0 | ARM64 | ✓ | **?** Went through the introduction to the start page. No training was entered. |
+| Bati: Fitness RPG | 3.1.0 | ARM64 | ✓ | **?** Named a village and went on to the questions about training. No training was entered. |
 | Block Blast | 1.0.7 | x86-64 | ✓ | **✓** Placed a block in the first level and got points for it. |
 | Block Sort - Reassemble Grid | 1.0.1 | x86-64 | ✓ | **✓** Turned a piece and placed it in the first level. |
 | BlockDrop: Block Puzzle | 1.0.82 | x86-64 | ✓ | **✓** Placed blocks in a running game. |
@@ -104,7 +104,7 @@ tried. **✗** means that it did not get that far.
 | MoveAPiece: Offline Chess | 1.13.0 | x86-64 | ✓ | **✓** Played two moves against Stockfish, it answered both. |
 | Nonogram | 1.0.10 | x86-64 | ✓ | **✓** Solved the first level. |
 | Open Sudoku | 5.0.6 | x86-64 | ✓ | **✓** Solved a whole puzzle. |
-| OpenSGolf | 0.9.20 | x86-64 | ✓ | **?** Started a new game up to the choice of the site. A click on a site had no effect. |
+| OpenSGolf | 0.9.20 | x86-64 | ✓ | **✓** Bought a site for a new course and built a tee. |
 | OpenTTD | 14.1.rev128 | x86-64 | ✓ | **✓** Created a map and started a game, its time runs. |
 | Planes Android | 0.5.0.8 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
 | Pocket Foundry | 0.9.7 | ARM64 | ✓ | **?** Opened, but calls the package from the store a modified copy. It was not continued. |
@@ -113,7 +113,7 @@ tried. **✗** means that it did not get that far.
 | PySolFC | 3.7.0 | ARM64 | ✓ | **✗** Python 3.14. Still unpacking its help files after more than 35 seconds. No game was reached. |
 | Queens | 1.0.12 | x86-64 | ✓ | **✓** Solved the first level. |
 | Quiet Grid: Logic Puzzles | 1.17.0 | x86-64 | ✓ | **✓** Played some moves of 2048 with swipes. |
-| RetroArch | 1.22.2 | x86-64 | ✓ | **?** Opened the main menu. No game was loaded. |
+| RetroArch | 1.22.2 | x86-64 | ✓ | **✓** Loaded a core from the internet, the free game 2048, and played it with the keyboard. |
 | Ruffle | 0.261214 | x86-64 | ✓ | **?** Opened the start page. No file was opened. |
 | Runny: Pixel Endless Runner | 1.0.0 | x86-64 | ✓ | **✓** Played a run with music, score and coins. |
 | Shikaku | 1.0.3 | x86-64 | ✓ | **✓** Solved the first level. |
@@ -156,7 +156,7 @@ tried. **✗** means that it did not get that far.
 | Fossify Gallery | 1.14.3 | x86-64 | ✓ | **✓** Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ | **?** Opened the sign-in page and its list of providers. No sign-in. |
 | Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ | **✓** Created a project, opened it in the editor and added a 3D scene. |
-| Godot Engine 4 (release) | 4.7.2.stable | ARM64 | ✓ | **?** Opened its store and loaded the list with pictures from the internet. No project was created. |
+| Godot Engine 4 (release) | 4.7.2.stable | ARM64 | ✓ | **✓** Created a project and opened it in the 3D editor, with the Vulkan renderer. |
 | Gramophone | 1.1.2 | x86-64 | ✓ | **✓** Asked for the music of the user, listed the songs with their covers and played one of them. |
 | Home Assistant | 2026.11.1-minimal | x86-64 | ✓ | **?** Searched the network for a server. It needs an own server. |
 | Immich | 3.4.3 | x86-64 | ✓ | **?** Flutter. Opened the settings. It needs an own server. |
