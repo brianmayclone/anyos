@@ -1,6 +1,7 @@
 use super::*;
 
 mod args;
+mod variables;
 pub(crate) mod temp;
 #[cfg(target_arch = "x86_64")]
 mod image;
@@ -68,26 +69,25 @@ const WXE_PROCESS_BLOCK_PAGES: u64 = 10;
 const WXE_PROCESS_BLOCK_SIZE: usize = (WXE_PROCESS_BLOCK_PAGES as usize) * PAGE_SIZE as usize;
 const WXE_CMDLINE_A_ADDR: u64 = WXE_STRINGS_BASE;
 const WXE_CMDLINE_W_ADDR: u64 = WXE_STRINGS_BASE + 0x0800;
-const WXE_ENV_A_ADDR: u64 = WXE_STRINGS_BASE + 0x2000;
-const WXE_ENV_W_ADDR: u64 = WXE_STRINGS_BASE + 0x3000;
 const WXE_MAX_STRING_BYTES: usize = 0x0800;
-const WXE_MAX_ENV_BYTES: usize = 0x1000;
 /// CRT scratch area inside the process block (errno / argc / argv) used by the
 /// generated ucrtbase stubs. Must match `libwxecore::wxedll`.
 const WXE_CRT_SCRATCH_BASE: u64 = WXE_PROCESS_BLOCK_BASE + 0x7000;
 const WXE_ARGC_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x08;
 const WXE_ARGV_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x10;
-const WXE_ENVP_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x200;
 const WXE_WARGV_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x18;
 /// Command line and CRT arguments of a 64-bit process, as large as needed.
 /// Lies between the process block and the TLS templates of plugins.
 const WXE_ARGUMENTS_BASE: u64 = WXE_PROCESS_BLOCK_BASE + 0x0800_0000;
 /// Longest command line of CreateProcess, including its terminator.
 const WXE_COMMAND_LINE_UNITS: usize = 32768;
-const WXE_WENVP_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x400;
 const WXE_CRT_DATA: u64 = WXE_CRT_SCRATCH_BASE + 0x600;
 /// Pointers for GetCommandLineA and GetCommandLineW.
 const WXE_CMDLINE_PTRS: u64 = WXE_CRT_SCRATCH_BASE + 0x800;
+/// Pointers to the environment as UTF-8 and UTF-16 and to its two vectors.
+const WXE_ENVIRONMENT_PTRS: u64 = WXE_CRT_SCRATCH_BASE + 0x810;
+/// Environment of a 64-bit process, after the space for the arguments.
+const WXE_VARIABLES_BASE: u64 = WXE_ARGUMENTS_BASE + 0x0100_0000;
 /// Executable page holding the shared unresolved-import stub, placed right
 /// after the process block. One page, `xor eax,eax; ret`.
 const WXE_IMPORT_STUB_ADDR: u64 = WXE_PROCESS_BLOCK_BASE + WXE_PROCESS_BLOCK_SIZE as u64;
@@ -605,30 +605,25 @@ fn install_wxe_process_block(
     copy_to_user_pd(pd_phys, WXE_ARGUMENTS_BASE, &arguments.bytes);
 
     let env_entries = environment.unwrap_or_else(|| default_environment_entries(false));
-    write_env_a(&mut block, WXE_ENV_A_ADDR, &env_entries, WXE_MAX_ENV_BYTES)?;
-    write_env_w(&mut block, WXE_ENV_W_ADDR, &env_entries, WXE_MAX_ENV_BYTES)?;
-    // UCRT exposes char **envp, distinct from the Win32 flat environment
-    // block. Keep the terminating null pointer in the zeroed scratch page.
-    let mut entry_addr = WXE_ENV_A_ADDR;
-    let mut wide_addr = WXE_ENV_W_ADDR;
-    for (i, entry) in env_entries.iter().take(63).enumerate() {
-        let next = entry_addr + entry.len() as u64 + 1;
-        let wide_next = wide_addr + 2 * (entry.encode_utf16().count() as u64 + 1);
-        if next >= WXE_ENV_A_ADDR + WXE_MAX_ENV_BYTES as u64
-            || wide_next >= WXE_ENV_W_ADDR + WXE_MAX_ENV_BYTES as u64
-        {
-            break;
-        }
-        put_block_u64(&mut block, WXE_ENVP_ADDR + (8 * i) as u64, entry_addr);
-        put_block_u64(&mut block, WXE_WENVP_ADDR + (8 * i) as u64, wide_addr);
-        entry_addr = next;
-        wide_addr = wide_next;
-    }
+    let variables = variables::Block::new(WXE_VARIABLES_BASE, &env_entries, 8)
+        .ok_or("wxe: environment too large")?;
+    let variable_pages = virtual_mem::map_pages_range_in_pd(
+        pd_phys,
+        VirtAddr::new(WXE_VARIABLES_BASE),
+        (variables.bytes.len() as u64).div_ceil(PAGE_SIZE),
+        PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
+        true,
+    )?;
+    copy_to_user_pd(pd_phys, WXE_VARIABLES_BASE, &variables.bytes);
+    put_block_u64(&mut block, WXE_ENVIRONMENT_PTRS, variables.narrow);
+    put_block_u64(&mut block, WXE_ENVIRONMENT_PTRS + 8, variables.wide);
+    put_block_u64(&mut block, WXE_ENVIRONMENT_PTRS + 16, variables.envp);
+    put_block_u64(&mut block, WXE_ENVIRONMENT_PTRS + 24, variables.wenvp);
 
     // MinGW also imports writable MSVCRT variables directly through the IAT.
-    put_block_u64(&mut block, WXE_CRT_DATA, WXE_WENVP_ADDR);
+    put_block_u64(&mut block, WXE_CRT_DATA, variables.wenvp);
     put_block_u64(&mut block, WXE_CRT_DATA + 8, arguments.line_w);
-    put_block_u64(&mut block, WXE_CRT_DATA + 24, WXE_ENVP_ADDR);
+    put_block_u64(&mut block, WXE_CRT_DATA + 24, variables.envp);
     put_block_u64(&mut block, WXE_CRT_DATA + 32, arguments.line_a);
     put_block_u32(&mut block, WXE_CRT_DATA + 40, 1); // MB_CUR_MAX in the C locale
     // C-locale lconv with '.' decimal separator and empty monetary fields.
@@ -643,7 +638,7 @@ fn install_wxe_process_block(
     write_teb(&mut block, stack_top, stack_bottom);
     let nt_build = crate::syscall::windows::child_nt_build();
     write_peb(&mut block, info.image_base, nt_build);
-    write_process_parameters(&mut block, arguments.line_w, 2 * command_line.encode_utf16().count(), &image_path)?;
+    write_process_parameters(&mut block, arguments.line_w, 2 * command_line.encode_utf16().count(), &image_path, variables.wide)?;
 
     put_block_u64(&mut block, WXE_CMDLINE_PTRS, arguments.line_a);
     put_block_u64(&mut block, WXE_CMDLINE_PTRS + 8, arguments.line_w);
@@ -686,8 +681,8 @@ fn install_wxe_process_block(
         main_image_base: info.image_base,
         command_line_a: arguments.line_a,
         command_line_w: arguments.line_w,
-        environment_a: WXE_ENV_A_ADDR,
-        environment_w: WXE_ENV_W_ADDR,
+        environment_a: variables.narrow,
+        environment_w: variables.wide,
         image_path: image_path.clone(),
         app_dir: imports.app_dir.clone(),
         modules,
@@ -703,11 +698,11 @@ fn install_wxe_process_block(
     }
 
     Ok(WxeRuntimePointers {
-        pages: pages + argument_pages,
+        pages: pages + argument_pages + variable_pages,
         command_line_a: arguments.line_a,
         command_line_w: arguments.line_w,
-        environment_a: WXE_ENV_A_ADDR,
-        environment_w: WXE_ENV_W_ADDR,
+        environment_a: variables.narrow,
+        environment_w: variables.wide,
     })
 }
 
@@ -749,6 +744,7 @@ fn write_process_parameters(
     command_line_w: u64,
     command_line_w_len: usize,
     image_path: &str,
+    environment: u64,
 ) -> Result<(), &'static str> {
     let image_path_addr = WXE_CMDLINE_W_ADDR + 0x0800;
     let image_path_w_len = write_utf16_z(block, image_path_addr, image_path, 0x0400)?;
@@ -768,7 +764,7 @@ fn write_process_parameters(
         command_line_w,
         command_line_w_len,
     );
-    put_block_u64(block, WXE_PROCESS_PARAMS_BASE + 0x80, WXE_ENV_W_ADDR);
+    put_block_u64(block, WXE_PROCESS_PARAMS_BASE + 0x80, environment);
     Ok(())
 }
 
@@ -828,63 +824,6 @@ fn write_utf16_z(
     Ok(units * 2)
 }
 
-fn write_env_a(
-    block: &mut [u8],
-    addr: u64,
-    entries: &[String],
-    max_bytes: usize,
-) -> Result<(), &'static str> {
-    let off = block_offset(addr).ok_or("wxe: process block env OOB")?;
-    let end = off.checked_add(max_bytes).ok_or("wxe: env overflow")?;
-    if end > block.len() || max_bytes < 2 {
-        return Err("wxe: process block env overflow");
-    }
-    let mut pos = off;
-    for entry in entries {
-        let bytes = entry.as_bytes();
-        if pos + bytes.len() + 1 >= end {
-            break;
-        }
-        block[pos..pos + bytes.len()].copy_from_slice(bytes);
-        pos += bytes.len();
-        block[pos] = 0;
-        pos += 1;
-    }
-    block[pos.min(end - 1)] = 0;
-    Ok(())
-}
-
-fn write_env_w(
-    block: &mut [u8],
-    addr: u64,
-    entries: &[String],
-    max_bytes: usize,
-) -> Result<(), &'static str> {
-    let off = block_offset(addr).ok_or("wxe: process block env OOB")?;
-    let end = off.checked_add(max_bytes).ok_or("wxe: env overflow")?;
-    if end > block.len() || max_bytes < 4 {
-        return Err("wxe: process block env overflow");
-    }
-    let mut pos = off;
-    for entry in entries {
-        for unit in entry.encode_utf16() {
-            if pos + 4 >= end {
-                block[pos] = 0;
-                block[pos + 1] = 0;
-                return Ok(());
-            }
-            block[pos..pos + 2].copy_from_slice(&unit.to_le_bytes());
-            pos += 2;
-        }
-        block[pos] = 0;
-        block[pos + 1] = 0;
-        pos += 2;
-    }
-    block[pos.min(end - 2)] = 0;
-    block[(pos + 1).min(end - 1)] = 0;
-    Ok(())
-}
-
 fn default_environment_entries(wow64: bool) -> Vec<String> {
     let mut entries = profile_environment(wow64, true);
     // `wxe run --env NAME=VALUE` stores WXE_ENV_NAME in the native launcher.
@@ -933,10 +872,7 @@ fn wow64_environment(mut vars: Vec<String>, wow64: bool) -> Vec<String> {
     }
     if wow64 {
         vars[at] = String::from("PROCESSOR_ARCHITECTURE=x86");
-        // The process block holds 63 variables on both architectures.
-        if vars.len() < 63 {
-            vars.insert(at + 1, String::from("PROCESSOR_ARCHITEW6432=AMD64"));
-        }
+        vars.insert(at + 1, String::from("PROCESSOR_ARCHITEW6432=AMD64"));
     } else {
         vars[at] = String::from("PROCESSOR_ARCHITECTURE=AMD64");
         vars.retain(|v| !name(v).eq_ignore_ascii_case("PROCESSOR_ARCHITEW6432"));

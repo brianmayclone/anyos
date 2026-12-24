@@ -179,6 +179,10 @@ const FILE_BEGIN: u64 = 0;
 const FILE_CURRENT: u64 = 1;
 const FILE_END: u64 = 2;
 const MAX_WXE_STRING: usize = 4096;
+/// Largest value of an environment variable, with its terminator.
+const MAX_VARIABLE: usize = 32768;
+/// Largest UTF-16 environment block in bytes that a new process may get.
+const MAX_ENVIRONMENT: usize = 0x5_0000;
 pub(crate) const MAX_WXE_MODULES_PER_PROCESS: usize = 192;
 // Win64 dynamic modules use one index in the existing one-page TLS vector.
 // Keep launch-time import graphs and PE32 at their existing smaller bound.
@@ -996,7 +1000,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             }
             return 0;
         }
-        0x02d9 if a1 == 0 => return crt::environment_block(a2, a3, a4),
+        0x02d9 if a1 == 0 => return crt::environment_block(a2, a3),
         0x02d9 => return crt::expand_profile(a1, a2, a3 as u32, a4 != 0).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
             0
@@ -2984,14 +2988,12 @@ fn scheduled_task_command(tail: u64) -> u64 {
 }
 
 #[cfg(target_arch = "x86_64")]
-// The process block has a page each for UTF-16 and UTF-8, and room
-// for 63 environment pointers plus the null terminator on both ABIs.
+// Windows limits single variables to 32767 characters, not the block.
 fn child_environment(mut ptr: u64) -> Option<Vec<String>> {
     let mut entries = Vec::new();
-    let mut wide_bytes = 4096;
-    let mut ansi_bytes = 4096usize;
+    let mut left = MAX_ENVIRONMENT;
     loop {
-        let data = files::terminated(ptr, wide_bytes, true)?;
+        let data = files::terminated(ptr, left, true)?;
         if data.len() == 2 {
             if entries.is_empty() && read_user_u16(ptr.checked_add(2)?)? != 0 {
                 return None;
@@ -3002,39 +3004,35 @@ fn child_environment(mut ptr: u64) -> Option<Vec<String>> {
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
         let entry: String = core::char::decode_utf16(units).collect::<Result<_, _>>().ok()?;
         // A per-drive current directory starts with an additional '='.
-        if entries.len() >= 63 || !entry.trim_start_matches('=').contains('=') {
-            return None;
-        }
-        ansi_bytes = ansi_bytes.checked_sub(entry.len() + 1)?;
-        if ansi_bytes == 0 {
+        if !entry.trim_start_matches('=').contains('=') {
             return None;
         }
         entries.push(entry);
-        wide_bytes -= data.len();
+        left -= data.len();
         ptr = ptr.checked_add(data.len() as u64)?;
     }
 }
 
 /// A null lpEnvironment copies the caller's current Windows variables,
 /// including SetEnvironmentVariable updates since the PEB was created.
-/// Take a single snapshot and enforce the same limits as an explicit block.
 #[cfg(target_arch = "x86_64")]
 fn inherited_environment() -> Option<Vec<String>> {
-    let mut buffer = alloc::vec![0u8; 4096];
-    let len = crate::task::env::list(current_process_pd()?, &mut buffer);
-    if len >= buffer.len() {
-        return None;
-    }
-    let mut entries = Vec::new();
-    let mut units = 1;
-    for entry in core::str::from_utf8(&buffer[..len]).ok()?.split_terminator('\0') {
-        units += entry.encode_utf16().count() + 1;
-        if units > 2048 || entries.len() >= 63 || !entry.trim_start_matches('=').contains('=') {
-            return None;
+    let entries: Vec<String> = core::str::from_utf8(&variables_of(current_process_pd()?)).ok()?
+        .split_terminator('\0').map(String::from).collect();
+    entries.iter().all(|entry| entry.trim_start_matches('=').contains('=')).then_some(entries)
+}
+
+/// All variables of a process as "NAME=value", each with a terminator.
+fn variables_of(pd: u64) -> Vec<u8> {
+    let mut data = alloc::vec![0u8; 4096];
+    loop {
+        let len = crate::task::env::list(pd, &mut data);
+        if len <= data.len() {
+            data.truncate(len);
+            return data;
         }
-        entries.push(entry.to_string());
+        data = alloc::vec![0u8; len];
     }
-    Some(entries)
 }
 
 /// Create a new WXE address space. The regular Windows loader enforces
@@ -3099,9 +3097,6 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
                 process.execution_temp.clone()
             };
             scope.apply(&mut entries);
-            if entries.len() > 63 || entries.iter().map(|s| s.encode_utf16().count() + 1).sum::<usize>() >= 2048 {
-                return 0;
-            }
         }
         Some(entries)
     };

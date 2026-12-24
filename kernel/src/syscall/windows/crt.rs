@@ -398,7 +398,10 @@ pub(super) fn wxe_set_env_var_w(name_ptr: u64, value_ptr: u64) -> u64 {
     } else if value_ptr == 0 {
         crate::task::env::unset(pd, &name);
     } else {
-        let value = read_user_utf16_z(value_ptr, MAX_WXE_STRING).unwrap_or_default();
+        let Some(value) = read_user_utf16_z(value_ptr, super::MAX_VARIABLE) else {
+            write_user_u32(super::last_error_address(), 87);
+            return 0;
+        };
         crate::task::env::set(pd, &name, &value);
     }
     1
@@ -502,19 +505,13 @@ pub(super) fn command_line_argv(ptr: u64, argc: u64) -> u64 {
 /// Copies the current variables as a double-terminated block and returns
 /// the bytes it needs, which may exceed the capacity in the low half of
 /// `request`. The top bit asks for UTF-8 instead of UTF-16. Variables from
-/// the startup block at `names` keep the spelling used there.
-pub(super) fn environment_block(dst: u64, request: u64, names: u64) -> u64 {
+/// the startup block keep the spelling used there.
+pub(super) fn environment_block(dst: u64, request: u64) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
     };
-    let mut raw = alloc::vec![0u8; 4096];
-    let len = loop {
-        let len = crate::task::env::list(pd, &mut raw);
-        if len <= raw.len() {
-            break len;
-        }
-        raw = alloc::vec![0u8; len];
-    };
+    let raw = super::variables_of(pd);
+    let names = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd).map_or(0, |p| p.environment_w);
     let spelled = super::child_environment(names).unwrap_or_default();
     let mut out = Vec::new();
     let ansi = request & 0x8000_0000 != 0;
@@ -526,7 +523,7 @@ pub(super) fn environment_block(dst: u64, request: u64, names: u64) -> u64 {
             out.extend(text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
         }
     };
-    let entries = core::str::from_utf8(&raw[..len]).unwrap_or("");
+    let entries = core::str::from_utf8(&raw).unwrap_or("");
     for entry in entries.split_terminator('\0') {
         let name = entry.find('=').unwrap_or(entry.len());
         match spelled.iter().filter_map(|s| s.get(..name).filter(|_| s[name..].starts_with('=')))

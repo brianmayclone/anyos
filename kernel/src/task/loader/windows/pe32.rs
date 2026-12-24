@@ -13,11 +13,14 @@ pub(super) const TEB: u64 = 0x6e00_0000;
 const RUNTIME: u64 = 0x6100_0000;
 const RUNTIME_PATH: &str = "/System/var/wxe/drive_c/Windows/SysWOW64/wxe32.dll";
 const TLS: u64 = TEB + 0x10_0000;
+/// The environment lies between the process block and the TLS templates.
+const VARIABLES: u64 = TEB + 0x4_0000;
 const MISSING: usize = 0x10000;
 const MAX_MISSING: usize = 4096;
 const LABELS: usize = MISSING + 8 * MAX_MISSING;
 const LABEL_SIZE: usize = 7; // "#65535" and its terminator
 const BLOCK: usize = LABELS + LABEL_SIZE * MAX_MISSING;
+const _: () = assert!(TEB + BLOCK as u64 <= VARIABLES && VARIABLES + variables::LIMIT as u64 <= TLS);
 const BAD: &str = "wxe: invalid PE32 directory";
 const BAD_TLS: &str = "wxe: invalid PE32 TLS";
 const INVALID_ENTRY: &str = "wxe: PE32 entry must be executable";
@@ -612,24 +615,24 @@ fn parse_tls(data: &[u8], info: &PeImageInfo, module: &mut ThreadModule) -> Resu
 }
 
 // CRT argument pointers are 32-bit even when anyOS itself is 64-bit.
-// Each 256-entry vector includes a terminating null pointer.
+// Each 256-entry argument vector includes a terminating null pointer.
 fn crt_vectors(
     block: &mut [u8],
     image: &str,
     args: &str,
-    env: &[String],
+    env: &variables::Block,
 ) -> Result<(), &'static str> {
     let extra = args::split(args);
     let count = extra.len() + 1;
-    const OVERFLOW: &str = "wxe: PE32 argument or environment overflow";
-    if count >= 256 || env.len() >= 128 {
+    const OVERFLOW: &str = "wxe: PE32 argument overflow";
+    if count >= 256 {
         return Err(OVERFLOW);
     }
     word(block, 0xb000, count as u64);
     word(block, 0xb004, TEB + 0xb100);
     word(block, 0xb008, TEB + 0xb500);
-    word(block, 0xb00c, TEB + 0xb900);
-    word(block, 0xb010, TEB + 0xbb00);
+    word(block, 0xb00c, env.envp);
+    word(block, 0xb010, env.wenvp);
     let mut a = 0xc000;
     let mut w = 0xd000;
     for (i, arg) in core::iter::once(image)
@@ -652,17 +655,6 @@ fn crt_vectors(
         }
         a += n;
         w += bytes;
-    }
-    let mut a = TEB + 0x5000;
-    let mut w = TEB + 0x6000;
-    for (i, entry) in env.iter().enumerate() {
-        word(block, 0xb900 + 4 * i, a);
-        word(block, 0xbb00 + 4 * i, w);
-        a += (entry.len() + 1) as u64;
-        w += 2 * (entry.encode_utf16().count() + 1) as u64;
-        if a >= TEB + 0x6000 || w >= TEB + 0x7000 {
-            return Err(OVERFLOW);
-        }
     }
     Ok(())
 }
@@ -768,7 +760,10 @@ pub(super) fn load(
     let image = native_to_windows_image_path(path);
     let command = build_windows_command_line(&image, args);
     let nt_build = crate::syscall::windows::child_nt_build();
-    crt_vectors(&mut block, &image, args, &env)?;
+    let variables = variables::Block::new(VARIABLES, &env, 4).ok_or("wxe: environment too large")?;
+    pages += allocate(pd, VARIABLES, (variables.bytes.len() as u64).div_ceil(PAGE_SIZE))?;
+    copy_to_user_pd(pd, VARIABLES, &variables.bytes);
+    crt_vectors(&mut block, &image, args, &variables)?;
     if command.len() >= WXE_MAX_STRING_BYTES
         || command.encode_utf16().count() * 2 >= WXE_MAX_STRING_BYTES
     {
@@ -793,8 +788,6 @@ pub(super) fn load(
         &image,
         WXE_MAX_STRING_BYTES,
     )?;
-    write_env_a(&mut block, WXE_ENV_A_ADDR, &env, WXE_MAX_ENV_BYTES)?;
-    write_env_w(&mut block, WXE_ENV_W_ADDR, &env, WXE_MAX_ENV_BYTES)?;
     for (off, value) in [
         (0, u32::MAX as u64),
         (4, stack),
@@ -812,7 +805,7 @@ pub(super) fn load(
         (0x2018, 0),
         (0x201c, 1),
         (0x2020, 2),
-        (0x2048, TEB + 0x6000),
+        (0x2048, variables.wide),
         (0x800, info.image_base + info.entry_rva as u64),
     ] {
         word(&mut block, off, value);
@@ -849,8 +842,8 @@ pub(super) fn load(
         main_image_base: info.image_base,
         command_line_a: TEB + 0x3000,
         command_line_w: TEB + 0x3800,
-        environment_a: TEB + 0x5000,
-        environment_w: TEB + 0x6000,
+        environment_a: variables.narrow,
+        environment_w: variables.wide,
         image_path: image.clone(),
         app_dir: path
             .rsplit_once('/')

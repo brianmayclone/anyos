@@ -4,10 +4,10 @@
 #pragma once
 extern long __stdcall RegOpenCurrentUser(u32, uintptr_t *);
 extern long __stdcall RegCloseKey(uintptr_t);
-DISPATCH_IMPORT u32 WxeEnvironmentBlock(const void *, void *, u32, uintptr_t);
+DISPATCH_IMPORT u32 WxeEnvironmentBlock(const void *, void *, u32);
 #define ENV_ALLOC sid_alloc
 #define ENV_FREE sid_free
-#define ENV_QUERY(dst, request) WxeEnvironmentBlock(NULL, dst, request, 0x7ffee0006000)
+#define ENV_QUERY(dst, request) WxeEnvironmentBlock(NULL, dst, request)
 #include "environment.h"
 EnvironmentA WIN(GetEnvironmentStringsA, 0) GetEnvironmentStringsA(void) { return copy_environment(1); }
 

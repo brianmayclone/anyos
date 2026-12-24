@@ -301,13 +301,13 @@ EXPORT uint16_t ***__p__wenviron(void) { return (uint16_t ***)(CRT_BLOCK + 0x600
 
 EXPORT int _initialize_narrow_environment(void) {
     if (!*__p__environ())
-        *__p__environ() = (char **)(CRT_BLOCK + 0x200);
+        *__p__environ() = *(char ***)(CRT_BLOCK + 0x820);
     return 0;
 }
 
 EXPORT int _initialize_wide_environment(void) {
     if (!*__p__wenviron())
-        *__p__wenviron() = (uint16_t **)(CRT_BLOCK + 0x400);
+        *__p__wenviron() = *(uint16_t ***)(CRT_BLOCK + 0x828);
     return 0;
 }
 

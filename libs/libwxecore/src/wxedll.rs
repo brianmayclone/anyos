@@ -29,8 +29,6 @@ const EXPORT_DIR_INDEX: usize = 0;
 const DATA_DIR_COUNT: usize = 16;
 const WXE_PROCESS_BLOCK_BASE: u64 = 0x0000_7FFE_E000_0000;
 const WXE_PEB_BASE: u64 = 0x0000_7FFE_E000_1000;
-const WXE_ENV_A_ADDR: u64 = 0x0000_7FFE_E000_5000;
-const WXE_ENV_W_ADDR: u64 = 0x0000_7FFE_E000_6000;
 // CRT scratch area inside the process block (must match `task::loader::windows`).
 const WXE_CRT_SCRATCH_BASE: u64 = WXE_PROCESS_BLOCK_BASE + 0x7000;
 const WXE_ERRNO_ADDR: u64 = WXE_CRT_SCRATCH_BASE;
@@ -39,7 +37,8 @@ const WXE_ARGV_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x10;
 /// Pointers to the command lines, which lie outside the process block.
 const WXE_CMDLINE_A_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x800;
 const WXE_CMDLINE_W_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x808;
-const WXE_ENVP_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x200;
+/// Pointers to the environment blocks and vectors, UTF-8 first.
+const WXE_ENVIRONMENT_PTRS: u64 = WXE_CRT_SCRATCH_BASE + 0x810;
 const WXE_IOB_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x80;
 const WXE_CRT_DATA: u64 = WXE_CRT_SCRATCH_BASE + 0x600;
 
@@ -364,8 +363,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:last-error:set" => vec![0x65, 0x89, 0x0C, 0x25, 0x68, 0, 0, 0, 0xC3],
         "win32:process:cmdline-a" => return_u64_at(WXE_CMDLINE_A_PTR_ADDR),
         "win32:process:cmdline-w" => return_u64_at(WXE_CMDLINE_W_PTR_ADDR),
-        "win32:env:block-a" => return_u64(WXE_ENV_A_ADDR),
-        "win32:env:block-w" => return_u64(WXE_ENV_W_ADDR),
+        "win32:env:block-a" => return_u64_at(WXE_ENVIRONMENT_PTRS),
+        "win32:env:block-w" => return_u64_at(WXE_ENVIRONMENT_PTRS + 8),
         "win32:env:free" => return_u32(1),
         "win32:module:handle-a" => raw_syscall_stub(0x0100),
         "win32:module:handle-w" => raw_syscall_stub(0x0101),
@@ -588,8 +587,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "ucrt:argc-ptr" => return_u64(WXE_ARGC_ADDR),
         "ucrt:argv-ptr" => return_u64(WXE_ARGV_PTR_ADDR),
         "ucrt:wargv-ptr" => return_u64(WXE_CRT_SCRATCH_BASE + 0x18),
-        "ucrt:narrow-env-get" => return_u64(WXE_ENVP_ADDR),
-        "ucrt:wide-env-get" => return_u64(WXE_CRT_SCRATCH_BASE + 0x400),
+        "ucrt:narrow-env-get" => return_u64_at(WXE_ENVIRONMENT_PTRS + 16),
+        "ucrt:wide-env-get" => return_u64_at(WXE_ENVIRONMENT_PTRS + 24),
         "ucrt:iob" => return_u64(WXE_IOB_ADDR),
         "ucrt:commode" => return_u64(WXE_CRT_DATA + 20),
         "ucrt:fmode" => return_u64(WXE_CRT_DATA + 16),

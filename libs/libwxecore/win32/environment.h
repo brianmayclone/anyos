@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // GetEnvironmentStrings: an independent copy of the current variables.
-// Requires ENV_NAMES (the startup block), ENV_ALLOC, ENV_FREE and ENV_QUERY.
+// Requires ENV_ALLOC, ENV_FREE and ENV_QUERY.
 #pragma once
 typedef u16 *EnvironmentW;
 typedef char *EnvironmentA;

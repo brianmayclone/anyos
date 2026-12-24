@@ -1563,7 +1563,7 @@ CRT int _controlfp_s(u32 *out, u32 value, u32 mask) {
 
 #define ENV_ALLOC malloc
 #define ENV_FREE free
-#define ENV_QUERY(dst, request) wxe_call(0x02d9, 0, U(dst), request, process_block() + 0x6000)
+#define ENV_QUERY(dst, request) wxe_call(0x02d9, 0, U(dst), request, 0)
 #include "environment.h"
 EnvironmentA WIN(GetEnvironmentStrings, 0) GetEnvironmentStrings(void) { return copy_environment(1); }
 
