@@ -313,8 +313,13 @@ driver starts with an empty receive filter and drops every data frame until
 message 36 (`WDI_SET_RECEIVE_PACKET_FILTER`) sets one. It also drops
 unencrypted frames unless message 28 exempts their type, with the bytes in the
 order of the frame. anyOS sent no filter and swapped the type. It does both
-right since then, and the test driver drops the same frames. The
-connection has not been repeated on that computer yet.
+right since then, and the test driver drops the same frames. In the next
+attempt the first handshake frame arrived, and the card stopped with a hardware
+failure (event 0xc000138a) on every answer. `NdisMAllocateNetBufferSGList` has
+to list memory from the start of the descriptor, and the driver skips the room
+in front of the frame itself. anyOS had left that room out, so the driver
+skipped it twice and sent from a wrong address. The test driver checks the list
+since then. The connection has not been repeated on that computer yet.
 
 Microsoft publishes KMDF and
 [NetAdapterCx](https://github.com/microsoft/Network-Adapter-Class-Extension)

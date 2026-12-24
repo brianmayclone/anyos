@@ -274,6 +274,21 @@ static void deliver(const u8 *frame, u32 n) {
 	AT(receive_t, api, 4 + 9 * 8)(path, 0, PEER, 16, 0, &status);
 	CHECK(status == 0);
 }
+// Transfer lists start with the descriptor, in front of the room for headers.
+IN u32 NdisMRegisterScatterGatherDma(void *, void *, void **);
+IN u32 NdisMAllocateNetBufferSGList(void *, void *, void *, u32, void *, u32);
+IN void NdisMFreeNetBufferSGList(void *, void *, void *);
+static void *dma;
+static u32 listed;
+static void transfer(void *object, void *reserved, u8 *list, u8 *b) {
+	u8 *d = AT(u8 *, b, 8);
+	u32 bytes = 0;
+	for (u32 i = 0; i < AT(u32, list, 0); i++) bytes += AT(u32, list, 24 + i * 24);
+	CHECK((AT(u64, list, 16) & 4095) == (AT(u64, d, 0x18) & 4095));
+	CHECK(bytes == AT(u32, b, 0x10) + AT(u32, b, 0x18));
+	listed++;
+	NdisMFreeNetBufferSGList(dma, list, b);
+}
 static void send(void *c, u16 port, u16 peer, u8 class, u16 queued, u32 active, u8 robust) {
 	typedef void (*dequeue_t)(void *, u32, u8, u16, u8 **);
 	typedef void (*done_t)(void *, u32, u8 *);
@@ -285,6 +300,8 @@ static void send(void *c, u16 port, u16 peer, u8 class, u16 queued, u32 active, 
 		u8 *b = AT(u8 *, l, 8), *d = AT(u8 *, b, 0x20);
 		u32 at = AT(u32, b, 0x28), n = AT(u32, b, 0x18);
 		const u8 *f = AT(u8 *, d, 0x18) + at;
+		u32 before = listed;
+		CHECK(NdisMAllocateNetBufferSGList(dma, b, b, 1, 0, 0) == 0 && listed == before + 1);
 		CHECK(at == 24 && n >= 32 && f[0] == 8 && f[1] == 1 && f[4] == ap[0] && f[9] == ap[5] && f[15] == own[5]);
 		CHECK(f[24] == 0xaa && AT(u16, AT(u8 *, l, 0x60), 0x28) == (f[30] << 8 | f[31]));
 		if (secure) {
@@ -381,6 +398,11 @@ static u32 start(void *a) {
 	CHECK(stage == 2 && path); stage = 3;
 	static struct { u8 type, revision; u16 size; u32 tag; void *run, *context; } about = {0x97, 1, 24, 0x74736574, 0, &rounds};
 	about.run = tick;
+	static u8 transfers[0x28];
+	AT(u32, transfers, 0) = 0x00280183;
+	AT(u32, transfers, 8) = 4096;
+	AT(void *, transfers, 0x10) = transfer;
+	CHECK(NdisMRegisterScatterGatherDma(miniport, transfers, &dma) == 0 && dma);
 	CHECK(NdisAllocateTimerObject(miniport, &about, &timer) == 0);
 	NdisSetTimerObject(timer, -20000, 0, 0);
 	return 0;

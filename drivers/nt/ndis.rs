@@ -524,10 +524,12 @@ pub(super) unsafe fn pieces(mut mdl: *const u8, mut offset: usize, mut length: u
     }
     Some(out)
 }
+/// The list starts with the memory descriptor, not with the frame. The driver
+/// skips the offset itself.
 unsafe extern "win64" fn transfer_list(dma: *const u8, buffer: *const u8, context: u64) -> u32 {
     let (mdl, offset, length) =
         (field(buffer, 0x08), field::<u32>(buffer, 0x10), field::<u32>(buffer, 0x18));
-    let Some(list) = pieces(mdl, offset as usize, length as usize) else { return FAILURE };
+    let Some(list) = pieces(mdl, 0, offset as usize + length as usize) else { return FAILURE };
     let Some(p) = heap(16 + list.len() * 24) else { return NO_MEMORY };
     set(p, 0, list.len() as u32);
     for (i, (address, bytes)) in list.iter().enumerate() {
@@ -917,8 +919,13 @@ unsafe extern "win64" fn answered(handle: u64, _request: u64, status: u32) {
 unsafe extern "win64" fn finished(handle: u64, status: u32) {
     Nic::of(handle).state().answer = Some(status);
 }
-unsafe extern "win64" fn log_error(_: u64, code: u32, count: u32, a: u32, b: u32) {
-    crate::serial_println!("NT driver: event {:#x} ({}: {:#x} {:#x})", code, count, a, b);
+/// The values are variable arguments. Only the first `count` mean something.
+unsafe extern "win64" fn log_error(
+    _: u64, code: u32, count: u32, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, i: u32, j: u32,
+) {
+    let all = [a, b, c, d, e, f, g, i, j];
+    let values = &all[..all.len().min(count as usize)];
+    crate::serial_println!("NT driver: event {:#x} ({}: {:x?})", code, count, values);
 }
 /// Physical, own and next lower device object. One object stands for all.
 unsafe extern "win64" fn properties(
