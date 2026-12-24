@@ -27,6 +27,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "exfat_hard_links_survive_interrupted_writes",
             run: crate::fs::exfat::links_test::test,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "exfat_rename_changes_only_case",
+            run: crate::fs::exfat::links_test::test_change_case,
+        },
         TestCase {
             name: "exfat_private_stream_zero_on_remount",
             run: crate::fs::exfat::test_zero_stream,

@@ -225,6 +225,83 @@ fn round(seed: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// "f1" to "F1" is one name on exFAT. The file must not count as its own
+/// target, which would be deleted first.
+fn change_case() -> Result<(), String> {
+    let fail = |e: FsError| format!("{e:?}");
+    format();
+    let mut fs = ExFatFs::new(DISK as u32, 0).map_err(fail)?;
+    let root = fs.root_cluster;
+    let full = fs.create_dir(root, "full").map_err(fail)?;
+    fs.create_dir(root, "empty").map_err(fail)?;
+    for (dir, name, file) in [(root, "f1", 1), (root, "ä.txt", 2), (root, "linked", 3), (full, "inside", 4)] {
+        fs.create_file(dir, name).map_err(fail)?;
+        let (inode, size) = fs.write_file(0, 0, &content(file), 0).map_err(fail)?;
+        fs.update_entry(dir, name, size, inode).map_err(fail)?;
+    }
+    fs.move_to_store(root, "linked").map_err(fail)?;
+    fs.add_name(root, "linked", full, "other").map_err(fail)?;
+    let names = |fs: &ExFatFs, dir| -> Result<Vec<String>, String> {
+        Ok(fs.read_dir(dir).map_err(fail)?.into_iter().map(|entry| entry.name).collect())
+    };
+    let same = |fs: &ExFatFs, dir, name: &str, file| -> Result<(), String> {
+        let (inode, size, _) = inode_of(fs, dir, name).map_err(|e| format!("{name}: {e:?}"))?;
+        let mut data = vec![0; size as usize];
+        let len = fs.read_file(inode, 0, &mut data).map_err(fail)?;
+        if len != data.len() || data != content(file) { return Err(format!("{name}: other content")); }
+        Ok(())
+    };
+    let count = names(&fs, root)?.len();
+    for (old, new) in [
+        ("f1", "F1"), ("F1", "f1"), ("ä.txt", "Ä.txt"), ("Ä.txt", "Ä.TXT"),
+        ("empty", "Empty"), ("full", "FULL"), ("linked", "Linked"),
+    ] {
+        fs.rename_entry(root, old, root, new).map_err(|e| format!("{old} to {new}: {e:?}"))?;
+        let now = names(&fs, root)?;
+        if now.len() != count || !now.iter().any(|name| name == new) || now.iter().any(|name| name == old) {
+            return Err(format!("{old} to {new}: {now:?}"));
+        }
+    }
+    let contents = |fs: &ExFatFs| {
+        same(fs, root, "f1", 1)?;
+        same(fs, root, "Ä.TXT", 2)?;
+        same(fs, root, "Linked", 3)?;
+        same(fs, full, "other", 3)?;
+        same(fs, full, "inside", 4)
+    };
+    contents(&fs)?;
+    fs.settle_links().map_err(fail)?;
+    fs.link_barrier().map_err(fail)?;
+    fs.flush_metadata().map_err(fail)?;
+    drop(fs);
+    crate::fs::blockcache::writeback_flush(DISK);
+    store(|| true);
+    crate::fs::blockcache::invalidate_disk(DISK);
+    let mut fs = ExFatFs::new(DISK as u32, 0).map_err(fail)?;
+    contents(&fs).map_err(|e| format!("after mounting again: {e}"))?;
+    // Another file under the new name is still replaced.
+    fs.create_file(root, "g").map_err(fail)?;
+    fs.rename_entry(root, "f1", root, "G").map_err(fail)?;
+    same(&fs, root, "g", 1)?;
+    let now = names(&fs, root)?;
+    if now.len() != count || !now.iter().any(|name| name == "G") {
+        return Err(format!("f1 to G: {now:?}"));
+    }
+    Ok(())
+}
+
+pub(crate) fn test_change_case(ctx: &mut TestContext) {
+    crate::drivers::storage::blockdev::mark_removable(DISK);
+    crate::drivers::storage::register_device_io(DISK, read, write);
+    let result = change_case();
+    if let Err(error) = &result {
+        crate::serial_println!("    change of case: {}", error);
+    }
+    crate::drivers::storage::unregister_device_io(DISK);
+    *MEDIUM.lock() = Disk { stored: Vec::new(), log: Vec::new(), flushes: 0 };
+    ctx.expect_true(result.is_ok(), "a file keeps its content when only the case of its name changes");
+}
+
 pub(crate) fn test(ctx: &mut TestContext) {
     crate::drivers::storage::blockdev::mark_removable(DISK);
     crate::drivers::storage::register_device_io(DISK, read, write);
