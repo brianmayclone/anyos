@@ -52,7 +52,24 @@ unsafe fn kind(path: &CStr) -> Kind {
     if start.starts_with(b"\x7fELF") { Kind::Other } else { Kind::Text }
 }
 
-unsafe fn command(path: &CStr, argv: Strings) -> Command {
+/// `/usr/bin/env NAME`: the `env` of the system cannot start programs for macOS,
+/// so one that `PATH` leads to starts without it.
+unsafe fn through_env(program: &CStr, args: &mut Vec<CString>, envp: Strings) -> Option<CString> {
+    if program.to_bytes() != b"/usr/bin/env" {
+        return None;
+    }
+    let name = args.get(1)?;
+    if name.to_bytes().starts_with(b"-") || name.to_bytes().contains(&b'=') {
+        return None;
+    }
+    let found = search(name.as_ptr(), envp)?;
+    if !matches!(kind(&super::place::find(&found)), Kind::Mac) {
+        return None;
+    }
+    args.remove(0);
+    Some(found)
+}
+unsafe fn command(path: &CStr, argv: Strings, envp: Strings) -> Command {
     let path = super::place::find(path).into_owned();
     let mut args: Vec<CString> = vec![];
     let mut at = argv;
@@ -60,21 +77,26 @@ unsafe fn command(path: &CStr, argv: Strings) -> Command {
         args.push(CStr::from_ptr(*at).to_owned());
         at = at.add(1);
     }
+    let path = match through_env(&path, &mut args, envp) {
+        Some(found) => super::place::find(&found).into_owned(),
+        None => path,
+    };
     let program = match kind(&path) {
         Kind::Mac => path,
         // A file that cannot run on its own is refused. `sh` then reads it itself.
         Kind::Text => return Command { path: CString::default(), argv: None, kept: vec![] },
         Kind::Other => return Command { path, argv: None, kept: vec![] },
         Kind::Script(program, argument) => {
-            let file = super::place::find(&program).into_owned();
+            let mut list = vec![program.clone()];
+            list.extend(argument);
+            list.push(path.clone());
+            list.extend(args.drain(..).skip(1));
+            args = list;
+            let file = through_env(&program, &mut args, envp).unwrap_or(program);
+            let file = super::place::find(&file).into_owned();
             if !matches!(kind(&file), Kind::Mac) {
                 return Command { path, argv: None, kept: vec![] };
             }
-            let mut list = vec![program];
-            list.extend(argument);
-            list.push(path);
-            list.extend(args.drain(..).skip(1));
-            args = list;
             file
         }
     };
@@ -99,7 +121,7 @@ unsafe fn run(c: &Command, argv: Strings, envp: Strings) -> c_int {
 }
 
 pub unsafe extern "C" fn execve(path: *const c_char, argv: Strings, envp: Strings) -> c_int {
-    let c = command(CStr::from_ptr(path), argv);
+    let c = command(CStr::from_ptr(path), argv, envp);
     run(&c, argv, envp)
 }
 /// A child of its own: it returns through functions that a shared stack would lose.
@@ -113,12 +135,21 @@ pub unsafe extern "C" fn execv(path: *const c_char, argv: Strings) -> c_int {
     execve(path, argv, environ)
 }
 
-unsafe fn search(file: *const c_char) -> Option<CString> {
+/// `PATH` is that of the environment, for a program that is not started yet the one it will get.
+unsafe fn search(file: *const c_char, envp: Strings) -> Option<CString> {
     let file = CStr::from_ptr(file);
     if file.to_bytes().contains(&b'/') {
         return Some(file.to_owned());
     }
-    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
+    let mut at = envp;
+    let mut path = "/usr/bin:/bin".to_string();
+    while !at.is_null() && !(*at).is_null() {
+        if let Some(value) = CStr::from_ptr(*at).to_bytes().strip_prefix(b"PATH=") {
+            path = String::from_utf8_lossy(value).into_owned();
+            break;
+        }
+        at = at.add(1);
+    }
     path.split(':').find_map(|dir| {
         let dir = if dir.is_empty() { "." } else { dir };
         let full = CString::new([dir.as_bytes(), b"/", file.to_bytes()].concat()).ok()?;
@@ -126,7 +157,7 @@ unsafe fn search(file: *const c_char) -> Option<CString> {
     })
 }
 pub unsafe extern "C" fn execvp(file: *const c_char, argv: Strings) -> c_int {
-    match search(file) {
+    match search(file, environ) {
         Some(path) => execve(path.as_ptr(), argv, environ),
         None => errno::fail(libc::ENOENT),
     }
@@ -338,7 +369,7 @@ pub unsafe extern "C" fn posix_spawn(
     pid: *mut c_int, path: *const c_char, actions: *const *const Actions,
     attr: *const *const Attributes, argv: Strings, envp: Strings,
 ) -> c_int {
-    let c = command(CStr::from_ptr(path), argv);
+    let c = command(CStr::from_ptr(path), argv, envp);
     let envp = if envp.is_null() { environ } else { envp };
     let mut pipe = [0; 2];
     if libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
@@ -474,7 +505,7 @@ pub unsafe extern "C" fn posix_spawnp(
     pid: *mut c_int, file: *const c_char, actions: *const *const Actions,
     attr: *const *const Attributes, argv: Strings, envp: Strings,
 ) -> c_int {
-    match search(file) {
+    match search(file, environ) {
         Some(path) => posix_spawn(pid, path.as_ptr(), actions, attr, argv, envp),
         None => 2,
     }
