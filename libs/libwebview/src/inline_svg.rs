@@ -472,7 +472,9 @@ fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
             };
             let resolved;
             let paint = match paint {
-                Some(CssValue::Keyword(text)) if text.contains("var(") => {
+                Some(CssValue::Keyword(text))
+                    if text.contains('(') && crate::css::is_deferred(&text.to_ascii_lowercase()) =>
+                {
                     let property = if index == 0 { Property::SvgFill } else { Property::SvgStroke };
                     resolved = view.resolve_variables(root, text).map(|text| crate::css::parse_value(&property, &text));
                     resolved.as_ref()
@@ -830,6 +832,25 @@ mod tests {
             apply_svg_paints(&view, id, svg.into()),
             r##"<svg viewBox="0 0 1 1"><path fill="#ffffff"/><path fill="#123456"/><path class="b" stroke='#ffffff'/></svg>"##
         );
+    }
+
+    #[test]
+    fn inline_svg_paints_follow_the_color_scheme() {
+        for (scheme, text, letter) in [("light", "#010101", "#030303"), ("dark", "#020202", "#040404")] {
+            let mut view = WebView::new_headless(400, 200);
+            let svg = r#"<svg viewBox="0 0 1 1"><path class="t"/><path class="l"/><path fill="var(--t)"/></svg>"#;
+            view.set_html_no_js(&alloc::format!(
+                "<style>:root{{color-scheme:{scheme};--t:light-dark(#010101,#020202)}}.t{{fill:var(--t)}}\
+                 .l{{fill:light-dark(#030303,#040404)}}</style>{svg}"
+            ));
+            view.relayout();
+            let dom = view.dom().unwrap();
+            let id = (0..dom.nodes.len()).find(|&n| dom.tag(n) == Some(crate::dom::Tag::Svg)).unwrap();
+            assert_eq!(
+                apply_svg_paints(&view, id, svg.into()),
+                alloc::format!(r##"<svg viewBox="0 0 1 1"><path fill="{text}" class="t"/><path fill="{letter}" class="l"/><path fill="{text}"/></svg>"##)
+            );
+        }
     }
 
     #[test]

@@ -6011,7 +6011,9 @@ impl WebView {
     }
 
     pub(crate) fn resolve_variables(&self, node: usize, text: &str) -> Option<String> {
-        self.style_reuse.resolve_variables(self.dom()?, node, text)
+        let text = self.style_reuse.resolve_variables(self.dom()?, node, text)?;
+        let dark = self.resolved_style_ref(node).is_some_and(|style| style.color_scheme == style::ColorSchemeVal::Dark);
+        Some(style::pick_scheme(text, dark))
     }
 
     fn resolved_style_cache_matches_dom(&self, dom: &dom::Dom) -> bool {

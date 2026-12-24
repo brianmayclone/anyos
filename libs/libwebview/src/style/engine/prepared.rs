@@ -1188,7 +1188,7 @@ fn resolve_pseudo_matches(
 
 /// Replace each light-dark() by the colour for the scheme of the element,
 /// https://www.w3.org/TR/css-color-5/#light-dark
-fn pick_scheme(mut text: String, dark: bool) -> String {
+pub(crate) fn pick_scheme(mut text: String, dark: bool) -> String {
     const NAME: &str = "light-dark(";
     // Every round removes one, so nested ones end as well.
     while text.contains('(') {
