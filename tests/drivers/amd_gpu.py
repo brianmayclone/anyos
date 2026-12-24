@@ -367,12 +367,12 @@ class Radeon(Card):
             for row in range(y, y + h):
                 at = row * stride + 4 * x
                 data[at:at + 4 * w] = self.memory[start + at:start + at + 4 * w]
-        save(path, data, stride, width, height)
         engine = self.engines[0]
-        try:
+        try:  # at once, a text cursor blinks
             compare(data, stride, width, height, engine.frame, lambda at, size: engine.load(at, size, 0))
         except amd_copy.Fault as fault:
             print(f"desktop: the finished frame is gone, {fault}")
+        save(path, data, stride, width, height)
         colours = len(set(struct.unpack(f"<{len(data) // 4}I", data)))
         return print(f"picture: {width}x{height}, format {kind}, {colours} colours, drawn by {len(areas)} units")
 
