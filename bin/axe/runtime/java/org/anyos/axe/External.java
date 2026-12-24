@@ -5,7 +5,7 @@ import android.app.ContentProviderHolder;
 import android.content.Intent;
 import android.util.Log;
 
-/** Requests that leave the app. Only plain web and mail links go to anyOS. */
+/** Requests that leave the app. Only plain web and mail links and what the user shares go to anyOS. */
 final class External {
     private static final java.util.Set<String> SYSTEM = new java.util.HashSet<>(java.util.Arrays.asList(
             Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_OPEN_DOCUMENT_TREE, Intent.ACTION_CREATE_DOCUMENT,
@@ -26,10 +26,7 @@ final class External {
             Host.send(Host.OPEN_URL, i.getDataString());
             return ActivityManager.START_SUCCESS;
         }
-        if (Intent.ACTION_SEND.equals(action) && i.getStringExtra(Intent.EXTRA_TEXT) != null) {
-            Host.send(Host.CLIPBOARD, i.getStringExtra(Intent.EXTRA_TEXT));
-            return ActivityManager.START_SUCCESS;
-        }
+        if (Share.start(source, who, request, i, type)) return ActivityManager.START_SUCCESS;
         if (Documents.ask(source, who, request, i, type)) return ActivityManager.START_SUCCESS;
         Log.i("AXE", "AXE_NO_ACTIVITY " + action);
         // Android always has these pages. Here the request ends as if the user

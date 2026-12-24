@@ -17,6 +17,7 @@ enum {
   // "scan": look for them.
   AXE_NEARBY = 17,
   AXE_NOTIFY = 18,  // text of a notification.
+  AXE_SHARED = 19,  // "text": it is in the clipboard, "failed": a file could not be passed on.
   AXE_RESTART = 14, // only from a further process of the app to the first: start again.
 };
 struct axe_frame { uint32_t surface_width, surface_height, x, y, width, height; };

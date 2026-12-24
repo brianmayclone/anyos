@@ -5,7 +5,7 @@ use crate::folders::{self, Folders};
 use crate::library::{self, Library};
 use crate::microphone::{Microphone, News};
 use crate::nearby::{self, Nearby};
-use anyos_std::i18n::t;
+use anyos_std::i18n::{t, tf};
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
 use anyos_std::{format, fs, println, process, sys, vec, String, Vec};
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -61,6 +61,7 @@ mod message {
     pub const RECORD: u32 = 16;
     pub const NEARBY: u32 = 17;
     pub const NOTIFY: u32 = 18;
+    pub const SHARED: u32 = 19;
 }
 
 /// The app asks the user for files.
@@ -400,6 +401,10 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
         }
         message::NOTIFY => notify(&text(data, 200)),
         message::NEARBY => a.nearby.search(),
+        message::SHARED => {
+            let news = if data == b"text" { "The text is in the clipboard." } else { "The file could not be shared." };
+            anyos_std::ui::window::show_notification(&a.title, t(news), 3000);
+        }
         message::IME => a.typing = data == b"1",
         message::FAILED => a.failure = text(data, 300),
         message::ICON if data.len() == 128 * 128 * 4 => {
@@ -646,8 +651,8 @@ fn pick(wish: Wish) {
             ui::FilePanel::cancel();
         }
     });
-    let what = t(if wish.folder { "Open a Folder" } else if wish.save { "Save a File" } else { "Open a File" });
-    let title = format!("{} for {}", what, app().title);
+    let what = if wish.folder { "Open a Folder for {}" } else if wish.save { "Save a File for {}" } else { "Open a File for {}" };
+    let title = tf(what, &[&app().title]);
     let paths = ui::FilePanel {
         owner: app().window.id(),
         files: !wish.folder,

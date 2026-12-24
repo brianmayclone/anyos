@@ -47,7 +47,7 @@ final class Host {
     static native void restart(boolean wanted, int width, int height);
 
     static final int TITLE = 2, TOAST = 3, OPEN_URL = 4, CLIPBOARD = 5, IME = 6, READY = 7, FAILED = 8, ICON = 9, ORIENTATION = 10,
-            PICK = 12, OPENS = 13, FOLDER = 15, NEARBY = 17, NOTIFY = 18;
+            PICK = 12, OPENS = 13, FOLDER = 15, NEARBY = 17, NOTIFY = 18, SHARED = 19;
 
     static void send(int type, String text) {
         send(type, text.getBytes(java.nio.charset.StandardCharsets.UTF_8));

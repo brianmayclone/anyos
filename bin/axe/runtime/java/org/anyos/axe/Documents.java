@@ -44,6 +44,8 @@ final class Documents extends ContentProvider {
         final int request;
         final boolean save;
         boolean folder;
+        /** Set if AXE itself saves the file, not the app. */
+        java.util.function.Consumer<Entry> own;
         final ArrayList<Uri> chosen = new ArrayList<>();
         Wish(Activities.Record s, String w, int r, boolean save) { source = s; who = w; request = r; this.save = save; }
     }
@@ -89,6 +91,20 @@ final class Documents extends ContentProvider {
         Host.send(Host.PICK, java.nio.ByteBuffer.allocate(8 + text.length).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 .putInt(id).putInt((save ? SAVE : 0) | (folder ? FOLDER : many ? MANY : 0)).put(text).array());
         return true;
+    }
+
+    /** Let the user choose where to save a file. The answer is null without a choice. */
+    static void save(String name, java.util.function.Consumer<Entry> done) {
+        int id;
+        synchronized (wishes) {
+            id = ++next;
+            Wish w = new Wish(null, null, -1, true);
+            w.own = done;
+            wishes.put(id, w);
+        }
+        byte[] text = ("\u001f" + name).getBytes(StandardCharsets.UTF_8);
+        Host.send(Host.PICK, java.nio.ByteBuffer.allocate(8 + text.length).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putInt(id).putInt(SAVE).put(text).array());
     }
 
     /** The file name extensions of these types. Empty for any file. */
@@ -172,6 +188,12 @@ final class Documents extends ContentProvider {
                 files.put(key, new Entry(file, name, w.save || writable));
             }
             w.chosen.add(new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("document").appendPath(key).build());
+            return;
+        }
+        if (w.own != null) {
+            Entry e = null;
+            if (!w.chosen.isEmpty()) synchronized (files) { e = files.get(w.chosen.get(0).getPathSegments().get(1)); }
+            w.own.accept(e);
             return;
         }
         if (id == 0) {

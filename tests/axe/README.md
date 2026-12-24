@@ -547,3 +547,7 @@ checks that it cannot change or delete it. The window shows `Passed`, the log en
 `drag/` has a red and a green field. Drag the red one onto the green one, then across it and
 beside it. The green field says `Passed 1`, then `Passed 2`. The log shows the events after
 `DRAG_TEST`.
+
+`share/` shares one file without an extension, two files, or a text, and removes the files as soon as
+it is active again. The dialog must suggest `letter.txt`, `first.txt` and `second.txt`, each saved file
+has 3145735 bytes, and refusing the first of two files must not show a second dialog.

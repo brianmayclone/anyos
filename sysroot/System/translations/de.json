@@ -6073,5 +6073,10 @@
   "The app could not be read.": "Die App konnte nicht gelesen werden.",
   "The app was changed after its installation. Install it again.": "Die App wurde nach der Installation verändert. Installiere sie noch einmal.",
   "The app could not be removed. Close it and try again.": "Die App konnte nicht entfernt werden. Schließe sie und versuche es erneut.",
-  "The app was removed, but some of its data remains.": "Die App wurde entfernt, ein Teil ihrer Daten ist aber noch da."
+  "The app was removed, but some of its data remains.": "Die App wurde entfernt, ein Teil ihrer Daten ist aber noch da.",
+  "The text is in the clipboard.": "Der Text ist in der Zwischenablage.",
+  "The file could not be shared.": "Die Datei konnte nicht geteilt werden.",
+  "Open a Folder for {}": "Ordner für {} öffnen",
+  "Save a File for {}": "Datei für {} sichern",
+  "Open a File for {}": "Datei für {} öffnen"
 }
