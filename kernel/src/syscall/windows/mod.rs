@@ -1335,7 +1335,7 @@ fn nt_write_file(
     let Some(fd) = map_fd_handle(file_handle) else {
         return STATUS_INVALID_HANDLE;
     };
-    if sharing::withheld(fd, 6) {
+    if sharing::withheld(fd, 6) || sharing::io(fd).is_some_and(|s| !s.can_write) {
         return STATUS_ACCESS_DENIED;
     }
 
@@ -1368,7 +1368,7 @@ fn nt_read_file(
     let Some(fd) = map_fd_handle(file_handle) else {
         return STATUS_INVALID_HANDLE;
     };
-    if sharing::withheld(fd, 1) {
+    if sharing::withheld(fd, 1) || sharing::io(fd).is_some_and(|s| !s.can_read) {
         return STATUS_ACCESS_DENIED;
     }
 

@@ -718,16 +718,17 @@ fn duplicate_between(
     let descriptor = u32::try_from(handle).ok()
         .filter(|&n| (3..crate::fs::fd_table::MAX_FDS as u32).contains(&n));
     if let Some(fd) = descriptor {
-        // Files travel from the caller to the target with unchanged rights.
+        // Files travel from the caller to the target.
         let to = to.as_ref().filter(|_| src == NT_CURRENT_PROCESS).ok_or(50u32)?;
-        if flags & 2 == 0 || inherit {
+        if inherit {
             return Err(50);
         }
         let (pd, files, caps) = resources(to)?;
         if caps & crate::task::capabilities::CAP_FILESYSTEM == 0 {
             return Err(5);
         }
-        let copy = sharing::send_file(fd, flags & 1 != 0, pd, &to.1, &files)?;
+        let desired = (flags & 2 == 0).then_some(desired);
+        let copy = sharing::send_file(fd, flags & 1 != 0, desired, pd, &to.1, &files)?;
         return if out == 0 || write_user_u64(out, u64::from(copy)) { Ok(()) } else { Err(998) };
     }
     let mut object = match handle {

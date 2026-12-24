@@ -32,6 +32,7 @@ API H CreateNamedPipeW(const W *, U, U, U, U, U, U, void *);
 API H CreateIoCompletionPort(H, H, H, U);
 static const W link[] = L"\\\\.\\pipe\\WxeChildPair";
 static const W scratch[] = L"wxe-child-transfer.tmp";
+static const W journal[] = L"wxe-child-journal.tmp";
 API int DuplicateHandle(H, H, H, H *, U, int, U);
 static const W exchange[] = L"Local\\WXEChildHandleExchange";
 static const W ready[] = L"Local\\WXEChildSectionReady";
@@ -51,6 +52,13 @@ static void check_received(void) {
         CreateFileMappingW(file, NULL, 4, 0, 0, NULL) || !CloseHandle(file)) ExitProcess(17);
     if (!WriteFile(box[3], "child", 5, &size, NULL) || size != 5 || !CloseHandle(box[3]))
         ExitProcess(21);
+    // A copy has the rights of the handle it was made from.
+    if (!WriteFile(box[9], "log", 3, &size, NULL) || size != 3 ||
+        ReadFile(box[9], &byte, 1, &size, NULL) || GetLastError() != 5 || !CloseHandle(box[9])) ExitProcess(40);
+    if (!WriteFile(box[10], "end", 3, &size, NULL) || size != 3 ||
+        ReadFile(box[10], &byte, 1, &size, NULL) || GetLastError() != 5 || !CloseHandle(box[10])) ExitProcess(41);
+    if (WriteFile(box[11], "x", 1, &size, NULL) || GetLastError() != 5 ||
+        !ReadFile(box[11], &byte, 1, &size, NULL) || !CloseHandle(box[11])) ExitProcess(42);
     H server = box[4], client = box[5];
     if (!ReadFile(client, &byte, 1, &size, NULL) || size != 1 || byte != 'Q' ||
         !WriteFile(client, "R", 1, &size, NULL) || size != 1 ||
@@ -119,8 +127,22 @@ static H send_readonly(H child, H event, const W *file_path) {
     if (CreateFileW(file_path, 0x80000000u, 0, NULL, 3, 0, 0) != UINTPTR_MAX ||
         GetLastError() != 32) ExitProcess(20);
     file = CreateFileW(scratch, 0x40000000u, 3, NULL, 1, 0, 0);
-    if (file == UINTPTR_MAX || DuplicateHandle(UINTPTR_MAX, file, child, &target, 0, 0, 2) ||
-        !CloseHandle(file)) ExitProcess(25);
+    if (file == UINTPTR_MAX || !CloseHandle(file)) ExitProcess(25);
+    // For writing only, for appending only, and with fewer rights
+    file = CreateFileW(journal, 0x40000000u, 3, NULL, 2, 0, 0);
+    if (file == UINTPTR_MAX || ReadFile(file, &byte, 1, &size, NULL) || GetLastError() != 5 ||
+        !WriteFile(file, "my ", 3, &size, NULL) || size != 3 ||
+        DuplicateHandle(UINTPTR_MAX, file, child, &target, 0x80000000u, 0, 0) || GetLastError() != 5 ||
+        !DuplicateHandle(UINTPTR_MAX, file, child, &target, 0, 0, 2) || !CloseHandle(file)) ExitProcess(45);
+    box[9] = target;
+    file = CreateFileW(journal, 4, 3, NULL, 3, 0, 0);
+    if (file == UINTPTR_MAX || !DuplicateHandle(UINTPTR_MAX, file, child, &target, 0, 0, 3) || CloseHandle(file))
+        ExitProcess(46);
+    box[10] = target;
+    file = CreateFileW(journal, 0xc0000000u, 3, NULL, 3, 0, 0);
+    if (file == UINTPTR_MAX || !DuplicateHandle(UINTPTR_MAX, file, child, &target, 0x80000000u, 0, 0) ||
+        !CloseHandle(file)) ExitProcess(47);
+    box[11] = target;
     file = CreateFileW(scratch, 0xc0000000u, 3, NULL, 3, 0x40000000u, 0);
     if (file == UINTPTR_MAX || DuplicateHandle(UINTPTR_MAX, file, child, &target, 0, 0, 2) ||
         !CloseHandle(file)) ExitProcess(26);
@@ -231,6 +253,11 @@ void mainCRTStartup(void) {
     if (result == UINTPTR_MAX || !ReadFile(result, data, sizeof data, &count, NULL) ||
         count != sizeof data || !CloseHandle(result) || !DeleteFileW(scratch)) ExitProcess(23);
     for (U i = 0; i < count; ++i) if (data[i] != "child"[i]) ExitProcess(24);
+    char text[10];
+    result = CreateFileW(journal, 0x80000000u, 1, NULL, 3, 0, 0);
+    if (result == UINTPTR_MAX || !ReadFile(result, text, sizeof text, &count, NULL) ||
+        count != 9 || !CloseHandle(result) || !DeleteFileW(journal)) ExitProcess(48);
+    for (U i = 0; i < count; ++i) if (text[i] != "my logend"[i]) ExitProcess(49);
 #endif
     if (status != 43 || !GetExitCodeProcess(process[0], &status) || status != 43 ||
         !CloseHandle(process[0]) || !CloseHandle(process[1]) || !CloseHandle(ev)) ExitProcess(8);

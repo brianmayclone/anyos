@@ -104,7 +104,7 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
         return fail(87);
     }
     let state = sharing::io(fd);
-    if write && state.as_ref().is_some_and(|s| !s.can_write) || sharing::withheld(fd, if write { 6 } else { 1 }) {
+    if state.as_ref().is_some_and(|s| if write { !s.can_write } else { !s.can_read }) || sharing::withheld(fd, if write { 6 } else { 1 }) {
         return fail(5);
     }
     if len > MAX_NT_IO_COPY {

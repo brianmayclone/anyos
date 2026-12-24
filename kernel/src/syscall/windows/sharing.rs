@@ -15,6 +15,7 @@ pub(super) struct FileIo {
     pub(super) overlapped: bool,
     completion: Mutex<Option<[u64; 2]>>,
     list_directory: bool,
+    pub(super) can_read: bool,
     pub(super) can_write: bool,
     pub(super) write_attributes: bool,
     range_count: Arc<AtomicUsize>,
@@ -165,7 +166,8 @@ impl Reservation {
             return Err(STATUS_INVALID_PARAMETER);
         }
         let mut access = 0;
-        if desired & (0x8000_0000 | 1 | 0x20) != 0 {
+        // MAXIMUM_ALLOWED may always read.
+        if desired & (0x8000_0000 | 0x0200_0000 | 1 | 0x20) != 0 {
             access |= READ;
         }
         if desired & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA) != 0 {
@@ -245,6 +247,7 @@ impl Reservation {
             completion: Mutex::new(None),
             list_directory: file.access & READ != 0,
             overlapped,
+            can_read: file.access & READ != 0,
             can_write: file.access & WRITE != 0,
             write_attributes: file.write_attributes,
             range_count: file.range_count.clone(),
@@ -368,13 +371,15 @@ pub(super) fn duplicate_file(fd: u32, inherit: bool, desired: Option<u32>) -> Re
     Err(6)
 }
 
-/// Publish a synchronous, readable regular file to a verified Win64 child.
+/// Publish a synchronous regular file to a verified Win64 child, with the
+/// rights of the handle or only the desired ones.
 /// Pin the existing VFS description rather than reopening by path. Serialize
 /// its shared offset across processes, but keep lock ownership process-local.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn send_file(
     fd: u32,
     move_source: bool,
+    desired: Option<u32>,
     child_pd: u64,
     token: &Arc<super::handles::Life>,
     files: &crate::sync::spinlock::Spinlock<crate::fs::fd_table::FdTable>,
@@ -394,7 +399,7 @@ pub(super) fn send_file(
         if files::regular_file(fd) != Some(id)
             || !matches!(vfs::fstat(id), Ok((FileType::Regular, ..)))
             || !vfs::get_fd_flags(id).is_ok_and(|flags|
-                flags.read && !flags.append && flags.write == io.can_write)
+                flags.write || !io.can_write)
         {
             return Err(5);
         }
@@ -403,16 +408,22 @@ pub(super) fn send_file(
             .and_then(|p| p.open_files.iter().flatten().find(|f|
                 (f.fd == Some(fd) || f.aliases.contains(&fd))
                 && f.io.as_ref().is_some_and(|s| Arc::ptr_eq(s, &io)))).ok_or(6u32)?;
-        // A native descriptor may be readable even for a write-only Windows
-        // open. Never turn that implementation detail into an access grant.
-        if src.access != READ && src.access != (READ | WRITE) {
+        // The name is deleted with the last handle of one process only.
+        if src.access & DELETE != 0 {
             return Err(5);
         }
+        // The copy gets the rights of this handle, not those of the open file.
+        let present = src.rights(fd);
+        let rights = desired.map_or(present, granted);
+        if rights & !present != 0 {
+            return Err(5);
+        }
+        let full = rights == src.granted;
         let mut entry = Open {
             path: src.path.clone(),
             access: src.access,
-            granted: src.granted,
-            write_attributes: src.write_attributes,
+            granted: rights,
+            write_attributes: src.write_attributes && (full || rights & 0x100 != 0),
             delete_pending: false,
             share: src.share,
             fd: None,
@@ -423,8 +434,9 @@ pub(super) fn send_file(
                 completion: Mutex::new(None),
                 list_directory: false,
                 overlapped: false,
-                can_write: io.can_write,
-                write_attributes: io.write_attributes,
+                can_read: io.can_read && (full || rights & 1 != 0),
+                can_write: io.can_write && (full || rights & 6 != 0),
+                write_attributes: io.write_attributes && (full || rights & 0x100 != 0),
                 range_count: src.range_count.clone(),
             })),
             ranges: Vec::new(),
