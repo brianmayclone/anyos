@@ -28,6 +28,7 @@ LLVM = ("llvm-project-19.1.7.src.tar.xz",
 DRM = ("libdrm-2.4.124.tar.xz", "https://dri.freedesktop.org/libdrm/libdrm-2.4.124.tar.xz",
        "ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379")
 SOURCES = (MESA, LLVM, DRM)
+PATCHES = (RUNTIME / "lavapipe.patch", RUNTIME / "lavapipe-raster.patch")
 PYTHON = ("meson==1.6.1", "mako==1.3.10", "pyyaml==6.0.2", "packaging==25.0")
 # Program and the Debian or Ubuntu package it comes from.
 TOOLS = {"m4": "m4", "bison": "bison", "flex": "flex", "glslangValidator": "glslang-tools"}
@@ -93,7 +94,7 @@ def library(cache, ndk, toolchain, jobs, work, out):
     env = tools(work)
     unpack(acquire(cache, MESA), work / "mesa")
     unpack(acquire(cache, DRM), work / "drm")
-    run("git", "apply", "--directory=mesa", RUNTIME / "lavapipe.patch", cwd=work, env={**env, "GIT_CEILING_DIRECTORIES": str(work.parent)})
+    run("git", "apply", "--directory=mesa", *PATCHES, cwd=work, env={**env, "GIT_CEILING_DIRECTORIES": str(work.parent)})
     # Apart, so that a change to the patch does not build it again.
     compiler = keep(cache, "llvm-" + key(inspect.getsource(llvm), LLVM[2], NDK[2]),
                     lambda work, out: llvm(cache, toolchain, jobs, work, out))
@@ -151,7 +152,7 @@ endian = 'little'
 
 def name():
     """Of the cache entry: everything that decides about its content."""
-    return "lavapipe-" + key(Path(__file__), RUNTIME / "lavapipe.patch", NDK[2])
+    return "lavapipe-" + key(Path(__file__), *PATCHES, NDK[2])
 
 
 def main():

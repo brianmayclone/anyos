@@ -4,7 +4,10 @@ Apps draw with Vulkan or OpenGL ES. OpenGL ES goes through ANGLE to Vulkan.
 The Vulkan driver is Lavapipe from Mesa 25.0.7 with LLVM 19.1.7. It computes
 every picture on the processor and turns shaders into x86-64 code. It replaced
 SwiftShader. `scripts/build_axe_lavapipe.py` builds it from pinned sources,
-`bin/axe/runtime/lavapipe.patch` holds the changes:
+`bin/axe/runtime/lavapipe.patch` holds the changes below. `lavapipe-raster.patch` holds
+two later changes of Mesa: lines that come close to the camera no longer fill whole
+tiles of the picture.
+
 
 - Pictures are drawn directly into the buffers the window shows.
 - Compressed textures (ETC2, EAC, ASTC with 8 bits per color) are unpacked when an app
