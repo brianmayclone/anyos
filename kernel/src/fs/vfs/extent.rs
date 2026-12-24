@@ -1,0 +1,146 @@
+//! First cluster and size of open exFAT files. Every description holds a copy
+//! of them, and the directory entry is written later. A step that changes one
+//! of them, or that relies on it while it waits for the disk, holds the gate
+//! of the file. Otherwise a writer takes data of another one for a gap, or an
+//! older size replaces a newer one.
+//!
+//! Order of the locks: name, slot, file, VFS. Never wait for a slot with the
+//! gate of a file held.
+use super::*;
+
+static GATES: [SlotGate; 128] = [const { SlotGate { held: AtomicBool::new(false) } }; 128];
+
+pub(super) struct FileGate {
+    _first: SlotWriter,
+    _second: Option<SlotWriter>,
+}
+
+/// Only the last part of a path counts: it stays when a folder is renamed.
+fn index(path: &str) -> usize {
+    let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+        (hash ^ byte.to_ascii_lowercase() as u64).wrapping_mul(0x100_0000_01b3)
+    });
+    (hash >> 32) as usize % GATES.len()
+}
+
+pub(super) fn gate(path: &str) -> FileGate {
+    FileGate { _first: GATES[index(path)].lock(), _second: None }
+}
+
+/// For a rename, which moves descriptions from one gate to the other.
+pub(super) fn gates(old: &str, new: &str) -> FileGate {
+    let (a, b) = (index(old), index(new));
+    let first = GATES[a.min(b)].lock();
+    FileGate { _first: first, _second: (a != b).then(|| GATES[a.max(b)].lock()) }
+}
+
+/// The gate of an open file, None for other file systems.
+pub(super) fn gate_of(slot: FileDescriptor) -> Result<Option<FileGate>, FsError> {
+    let current = || {
+        let vfs = vfs_lock();
+        let file = vfs.as_ref().ok_or(FsError::IoError)?.open_files
+            .get(slot as usize).and_then(Option::as_ref).ok_or(FsError::BadFd)?;
+        Ok(matches!(file.fs_id, 3 | 6).then(|| index(&file.path)))
+    };
+    loop {
+        let Some(at) = current()? else { return Ok(None) };
+        let first = GATES[at].lock();
+        // A rename may have finished while this waited.
+        if current()? == Some(at) {
+            return Ok(Some(FileGate { _first: first, _second: None }));
+        }
+    }
+}
+
+fn same_name(file: &OpenFile, path: &str) -> bool {
+    matches!(file.fs_id, 3 | 6) && !file.path_retired && file.path.eq_ignore_ascii_case(path)
+}
+
+/// Tell the other descriptions of a file what a writer has changed. A WAL
+/// reader can open an empty journal before the writer allocates its first
+/// cluster, and flushing metadata alone would leave that reader returning EOF
+/// forever. One with data in its buffer needs the first cluster too, or it
+/// allocates another one. No size becomes smaller here.
+pub(super) fn publish(state: &mut VfsState, slot: usize, old_inode: u32) {
+    state.pending_exfat.mark(slot);
+    let (before, tail) = state.open_files.split_at_mut(slot);
+    let Some((Some(writer), after)) = tail.split_first_mut() else { return; };
+    for peer in before.iter_mut().chain(after).flatten() {
+        if peer.fs_id != writer.fs_id || peer.path_retired != writer.path_retired
+            || peer.inode != old_inode || !peer.path.eq_ignore_ascii_case(&writer.path)
+        {
+            continue;
+        }
+        peer.inode = writer.inode;
+        peer.size = peer.size.max(writer.size);
+        peer.seek_cache_cluster = 0;
+        peer.seek_cache_offset = 0;
+        peer.readahead.reset(peer.position);
+    }
+}
+
+/// Every open description of a resized file follows it. One that kept the old
+/// extent would read and write clusters that may belong to another file by
+/// now. Data that somebody has buffered meanwhile counts as written before.
+pub(super) fn resized(state: &mut VfsState, path: &str, inode: u32, size: u64, times: FileTimes) {
+    for file in state.open_files.iter_mut().flatten().filter(|file| same_name(file, path)) {
+        file.append_buffer.clear();
+        file.append_buffer_offset = size;
+        file.entry_dirty = false;
+        file.inode = inode;
+        file.size = size;
+        file.times = times;
+        file.readahead.reset(file.position);
+        file.seek_cache_offset = 0;
+        file.seek_cache_cluster = 0;
+    }
+}
+
+/// First cluster and size on the disk, from the open descriptions. The size of
+/// one with a buffer includes data that is not written yet.
+fn current(state: &VfsState, path: &str) -> Option<(u32, u64)> {
+    state.open_files.iter().flatten().filter(|file| same_name(file, path)).map(|file| {
+        (file.inode, if file.append_buffer.is_empty() { file.size } else { file.append_buffer_offset })
+    }).max_by_key(|&(inode, size)| (size, inode))
+}
+
+/// A new description takes over what others have written since its lookup.
+pub(super) fn adopt(state: &VfsState, path: &str, inode: &mut u32, size: &mut u64) {
+    if let Some((first, bytes)) = current(state, path) {
+        if bytes >= *size {
+            (*inode, *size) = (first, bytes);
+        }
+    }
+}
+
+/// Write the directory entry of an open file. A size that was read without the
+/// gate could replace a newer one of somebody else.
+pub(super) fn commit(slot: usize, durable: bool) -> Result<Option<(DetachedExFatCommit, u8)>, FsError> {
+    let _gate = gate_of(slot as FileDescriptor)?;
+    let commit = {
+        let vfs = vfs_lock();
+        snapshot_open_exfat_commit(vfs.as_ref().ok_or(FsError::IoError)?, slot, durable)?
+    };
+    let Some(commit) = commit else { return Ok(None) };
+    #[cfg(feature = "kunit")]
+    extent_test::pause();
+    let disk = finish_detached_exfat_commit(&commit)?;
+    Ok(Some((commit, disk)))
+}
+
+/// Bring the directory entry up to date for somebody who holds the gate and
+/// goes on with the entry.
+pub(super) fn settle(path: &str) -> Result<(), FsError> {
+    let commit = {
+        let vfs = vfs_lock();
+        let state = vfs.as_ref().ok_or(FsError::IoError)?;
+        let dirty = state.open_files.iter().position(|file| {
+            file.as_ref().is_some_and(|file| file.entry_dirty && same_name(file, path))
+        });
+        let (Some(slot), Some((inode, size))) = (dirty, current(state, path)) else { return Ok(()) };
+        snapshot_open_exfat_commit(state, slot, false)?
+            .map(|commit| DetachedExFatCommit { inode, size, ..commit })
+    };
+    commit.map_or(Ok(()), |commit| finish_detached_exfat_commit(&commit).map(|_| ()))
+}

@@ -1,0 +1,206 @@
+//! Threads that write one file through descriptors of their own, at the same
+//! time and in any order. Whatever one has written must survive the others,
+//! also after the volume is mounted again.
+use super::*;
+use crate::fs::exfat::links_test::{format, Random, DISK, MEDIUM};
+use crate::kunit::TestContext;
+use crate::sync::spinlock::Spinlock;
+use crate::task::scheduler;
+use alloc::{format, vec};
+
+const MOUNT: &str = "/Volumes/kunit-extent";
+const WRITERS: usize = 4;
+const PIECE: usize = 1536;
+const PIECES: usize = 480;
+
+struct Job { path: String, order: Vec<usize>, next: usize, busy: usize, failed: Option<String>, seed: u64 }
+static JOB: Spinlock<Job> = Spinlock::new(Job {
+    path: String::new(), order: Vec::new(), next: 0, busy: 0, failed: None, seed: 0,
+});
+
+/// Let the other writers go on between two steps that belong together. Their
+/// order would hardly ever change otherwise.
+pub(super) fn pause() {
+    let turn = {
+        let mut job = JOB.lock();
+        if job.busy == 0 { return; }
+        job.seed = job.seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
+        job.seed >> 61
+    };
+    if turn < 2 {
+        scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(1 + turn as u32));
+    }
+}
+
+fn read(_: u8, lba: u32, count: u32, out: &mut [u8]) -> bool {
+    let disk = MEDIUM.lock();
+    let Some(data) = disk.stored.get(lba as usize * 512..(lba + count) as usize * 512) else { return false };
+    out[..data.len()].copy_from_slice(data);
+    true
+}
+
+fn write(_: u8, lba: u32, count: u32, data: &[u8]) -> bool {
+    let mut disk = MEDIUM.lock();
+    let Some(to) = disk.stored.get_mut(lba as usize * 512..(lba + count) as usize * 512) else { return false };
+    to.copy_from_slice(&data[..to.len()]);
+    true
+}
+
+fn value(at: usize) -> u8 {
+    (at / 256 * 7 + at / PIECE) as u8 % 251 + 1
+}
+
+fn mount() -> Result<(), FsError> {
+    crate::fs::blockcache::invalidate_disk(DISK);
+    let driver = Arc::new(ExFatFsDriver::new(ExFatFs::new(DISK as u32, 0)?));
+    let mut vfs = vfs_lock();
+    let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    state.mounted_exfat.push((String::from(MOUNT), driver));
+    state.mount_points.push(MountPoint { path: String::from(MOUNT), fs_type: FsType::ExFat, device_id: DISK as u32 });
+    Ok(())
+}
+
+fn unmount() -> Result<(), FsError> {
+    let mut vfs = vfs_lock();
+    let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    state.mount_points.retain(|mount| mount.path != MOUNT);
+    if let Some(at) = state.mounted_exfat.iter().position(|(path, _)| path == MOUNT) {
+        let (_, driver) = state.mounted_exfat.remove(at);
+        driver.lock_inner().flush_metadata()?;
+    }
+    drop(vfs);
+    crate::fs::blockcache::writeback_flush(DISK);
+    Ok(())
+}
+
+/// Write some pieces with one descriptor after the other. Some take several
+/// in a row, so that the append buffer is used as well.
+fn write_pieces(random: &mut Random) -> Result<(), String> {
+    let fail = |what: &str, e: FsError| format!("{what}: {e:?}");
+    loop {
+        let (path, pieces) = {
+            let mut job = JOB.lock();
+            let from = job.next;
+            let to = (from + 1 + random.below(24)).min(job.order.len());
+            if from == to { return Ok(()); }
+            job.next = to;
+            (job.path.clone(), job.order[from..to].to_vec())
+        };
+        let fd = open(&path, FileFlags { write: true, ..FileFlags::READ_ONLY }).map_err(|e| fail("open", e))?;
+        for piece in pieces {
+            let at = piece * PIECE;
+            let data: Vec<u8> = (at..at + PIECE).map(value).collect();
+            lseek(fd, at as i64, 0).map_err(|e| fail("seek", e))?;
+            if write_back(fd, &data).map_err(|e| fail("write", e))? != PIECE {
+                return Err(String::from("short write"));
+            }
+        }
+        if random.below(6) == 0 { fdatasync(fd).map_err(|e| fail("sync", e))?; }
+        close(fd).map_err(|e| fail("close", e))?;
+    }
+}
+
+extern "C" fn writer() {
+    let seed = {
+        let mut job = JOB.lock();
+        job.seed = job.seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        job.seed
+    };
+    let result = write_pieces(&mut Random(seed));
+    let mut job = JOB.lock();
+    if let Err(e) = result { job.failed = Some(e); }
+    job.busy -= 1;
+    drop(job);
+    scheduler::exit_current(0);
+}
+
+fn content(path: &str) -> Result<Vec<u8>, FsError> {
+    let fd = open(path, FileFlags::READ_ONLY)?;
+    let mut data = Vec::new();
+    let mut part = vec![0u8; 64 * 1024];
+    loop {
+        match super::read(fd, &mut part)? {
+            0 => break,
+            n => data.extend_from_slice(&part[..n]),
+        }
+    }
+    close(fd)?;
+    Ok(data)
+}
+
+fn compare(data: &[u8], when: &str) -> Result<(), String> {
+    if data.len() != PIECES * PIECE {
+        return Err(format!("{when}: {} bytes instead of {}", data.len(), PIECES * PIECE));
+    }
+    let wrong = data.iter().enumerate().filter(|&(at, &byte)| byte != value(at)).count();
+    if wrong != 0 {
+        let zeros = data.iter().filter(|byte| **byte == 0).count();
+        return Err(format!("{when}: {wrong} wrong bytes, {zeros} of them zero"));
+    }
+    Ok(())
+}
+
+fn round(seed: u64) -> Result<(), String> {
+    let fail = |e: FsError| format!("{e:?}");
+    let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let path = format!("{MOUNT}/file{seed}");
+    // Runs of pieces like those of a download in parts, or single ones.
+    let run = [1, 8, 60][random.below(3)];
+    let mut parts: Vec<usize> = (0..PIECES / run).collect();
+    for i in (1..parts.len()).rev() { parts.swap(i, random.below(i + 1)); }
+    let order = parts.iter().flat_map(|part| part * run..(part + 1) * run).collect();
+    // One descriptor stays open the whole time and changes the size before.
+    let keep = open(&path, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
+    write_back(keep, &vec![0xee; random.below(20_000)]).map_err(fail)?;
+    truncate_to(&path, random.below(9_000) as u64).map_err(fail)?;
+    {
+        let mut job = JOB.lock();
+        job.path = path.clone();
+        job.order = order;
+        job.next = 0;
+        job.busy = WRITERS;
+        job.failed = None;
+        job.seed = seed;
+    }
+    for _ in 0..WRITERS { scheduler::spawn(writer, 100, "kunit/extent"); }
+    let now = crate::arch::hal::timer_current_ticks;
+    let start = now();
+    while JOB.lock().busy != 0 {
+        if now().wrapping_sub(start) > 20_000 { return Err(String::from("the writers hang")); }
+        scheduler::sleep_until(now().wrapping_add(1));
+        core::hint::spin_loop();
+    }
+    if let Some(e) = JOB.lock().failed.take() { return Err(e); }
+    if fstat(keep).map_err(fail)?.1 != (PIECES * PIECE) as u64 { return Err(String::from("size of the open file")); }
+    close(keep).map_err(fail)?;
+    compare(&content(&path).map_err(fail)?, "open volume")?;
+    unmount().map_err(fail)?;
+    mount().map_err(fail)?;
+    compare(&content(&path).map_err(fail)?, "mounted again")?;
+    delete(&path).map_err(fail)
+}
+
+pub(crate) fn test(ctx: &mut TestContext) {
+    let own = vfs_lock().is_none();
+    if own { init(); }
+    crate::drivers::storage::register_device_io(DISK, read, write);
+    format();
+    let mut wrong = 0;
+    let mounted = mount().is_ok();
+    ctx.expect_true(mounted, "the test volume is mounted");
+    if mounted {
+        for seed in 1..=60 {
+            if let Err(e) = round(seed) {
+                crate::serial_println!("    several writers, round {}: {}", seed, e);
+                wrong += 1;
+                if wrong == 6 { break; }
+            }
+        }
+    }
+    ctx.expect_eq(wrong, 0, "no writer changes what another one has written");
+    let _ = unmount();
+    crate::fs::blockcache::invalidate_disk(DISK);
+    crate::drivers::storage::unregister_device_io(DISK);
+    MEDIUM.lock().stored = Vec::new();
+    if own { *vfs_lock() = None; }
+}

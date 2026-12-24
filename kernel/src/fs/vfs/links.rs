@@ -126,6 +126,7 @@ pub(super) fn keep_open(path: &str) -> Result<(), FsError> {
     let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
         = prepare_detached_stat(path, false) else { return Err(FsError::NotSupported) };
     let (parent, name) = split_parent_name(relative)?;
+    let _gate = extent::gate(path);
     let moved = {
         let mut fs = driver.lock_inner();
         let dir = path::write_parent(&fs, parent, name)?;
@@ -175,6 +176,7 @@ pub(crate) fn create(old: &str, new: &str) -> Result<(), FsError> {
     };
     let (old_parent, old_name) = split_parent_name(from)?;
     let (new_parent, new_name) = split_parent_name(to)?;
+    let gate = extent::gate(old);
     let moved = {
         let mut fs = driver.lock_inner();
         let target = parent(&fs, new_parent, new_name)?;
@@ -190,6 +192,7 @@ pub(crate) fn create(old: &str, new: &str) -> Result<(), FsError> {
     if let Some((id, shard)) = moved {
         object_moved(old, id, shard)?;
     }
+    drop(gate);
     let mut fs = driver.lock_inner();
     let source = parent(&fs, old_parent, old_name)?;
     let target = parent(&fs, new_parent, new_name)?;

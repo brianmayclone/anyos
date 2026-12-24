@@ -9,6 +9,9 @@ mod protected;
 pub(crate) mod foreign;
 pub(crate) use protected::system_image;
 mod esp;
+mod extent;
+#[cfg(feature = "kunit")]
+pub(crate) mod extent_test;
 pub(crate) mod file_bind;
 pub(crate) mod links;
 pub(crate) mod ofd;
@@ -268,8 +271,8 @@ fn finish_detached_exfat_commit(commit: &DetachedExFatCommit) -> Result<u8, FsEr
 /// An fsync or O_SYNC write is a durability boundary for disk images. Only
 /// mark the directory entry clean after both the data and the device cache
 /// have reached the disk. In particular, keep the metadata retryable on EIO.
-fn sync_exfat_commit(slot_id: FileDescriptor, commit: &DetachedExFatCommit) -> Result<(), FsError> {
-    let disk = finish_detached_exfat_commit(commit)?;
+fn sync_exfat_commit(slot_id: FileDescriptor) -> Result<(), FsError> {
+    let Some((commit, disk)) = extent::commit(slot_id as usize, true)? else { return Ok(()) };
     if !crate::fs::blockcache::writeback_flush_checked(disk).1 {
         return Err(FsError::IoError);
     }
@@ -281,7 +284,7 @@ fn sync_exfat_commit(slot_id: FileDescriptor, commit: &DetachedExFatCommit) -> R
     crate::drivers::storage::flush();
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
-    mark_detached_exfat_commit_clean(state, slot_id as usize, commit);
+    mark_detached_exfat_commit_clean(state, slot_id as usize, &commit);
     Ok(())
 }
 
@@ -515,13 +518,7 @@ fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
             }
         }
         flush_exfat_append_locked(slot as FileDescriptor, &_writer)?;
-        let commit = {
-            let vfs = vfs_lock();
-            let state = vfs.as_ref().ok_or(FsError::IoError)?;
-            snapshot_open_exfat_commit(state, slot, durable)?
-        };
-        if let Some(commit) = commit {
-            let disk_id = finish_detached_exfat_commit(&commit)?;
+        if let Some((commit, disk_id)) = extent::commit(slot, durable)? {
             queue_disk_flush(&mut disks_to_flush, disk_id);
             let mut vfs = vfs_lock();
             if let Some(state) = vfs.as_mut() {
@@ -577,7 +574,8 @@ fn retarget_open_exfat_paths_after_rename(old_path: &str, new_path: &str) {
 
 fn open_path_matches_after_exfat_rename(file: &OpenFile, path: &str, inode: u32) -> bool {
     file.path == path || file.link.as_ref().is_some_and(|link| link.path == path)
-        || ((file.fs_id == 3 || file.fs_id == 6) && inode != 0 && file.inode == inode)
+        || ((file.fs_id == 3 || file.fs_id == 6) && inode != 0
+            && crate::fs::exfat::decode_inode(file.inode).0 == crate::fs::exfat::decode_inode(inode).0)
 }
 
 /// Set the root partition LBA (called from main.rs after partition scanning).
@@ -1440,7 +1438,7 @@ fn execute_detached_open(
     }
 }
 
-fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, FsError> {
+fn insert_detached_open(mut result: DetachedOpenResult) -> Result<FileDescriptor, FsError> {
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
@@ -1456,7 +1454,9 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
 
     // Before the slot can be missing: the file is truncated in any case.
     if result.flags.truncate && result.flags.write && matches!(result.fs_id, 3 | 6) {
-        publish_exfat_resize(state, &result.path, result.inode, result.size, result.times);
+        extent::resized(state, &result.path, result.inode, result.size, result.times);
+    } else if matches!(result.fs_id, 3 | 6) && result.file_type == FileType::Regular {
+        extent::adopt(state, &result.path, &mut result.inode, &mut result.size);
     }
 
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
@@ -2774,8 +2774,11 @@ fn open_backing(
     }
     sync_open_exfat_path(path, false)?;
     if let Some(plan) = prepare_detached_open(path, flags)? {
-        let _gate = name_gate(path);
+        let _name = name_gate(path);
+        let _file = extent::gate(path);
         let result = execute_detached_open(plan, mode, required)?;
+        #[cfg(feature = "kunit")]
+        extent_test::pause();
         return insert_detached_open(result);
     }
 
@@ -3547,7 +3550,7 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
     let mut result = flush_exfat_append_locked(slot_id, &writer);
     let mut do_writeback = false;
     let mut disks_to_flush: Vec<u8> = Vec::new();
-    let mut exfat_commit: Option<DetachedExFatCommit> = None;
+    let mut exfat_commit = false;
     let mut corefs_to_flush: Option<Arc<crate::fs::corefs::CoreFsDriver>> = None;
     let mut fuse_release: Option<(Arc<crate::fs::fuse::FuseSession>, fuse_proto::Request)> = None;
     let mut free_after_commit = false;
@@ -3583,10 +3586,7 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
                         file.size = file.append_buffer_offset;
                     }
                 }
-                match snapshot_open_exfat_commit(state, slot, durable) {
-                    Ok(commit) => exfat_commit = commit,
-                    Err(err) => result = result.and(Err(err)),
-                }
+                exfat_commit = true;
                 do_writeback = durable;
             }
             if was_writable && fs_id == 8 {
@@ -3624,9 +3624,10 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
         }
     } // VFS lock released
 
-    if let Some(commit) = exfat_commit {
-        match finish_detached_exfat_commit(&commit) {
-            Ok(disk_id) => queue_disk_flush(&mut disks_to_flush, disk_id),
+    if exfat_commit {
+        match extent::commit(slot_id as usize, durable) {
+            Ok(Some((_, disk_id))) => queue_disk_flush(&mut disks_to_flush, disk_id),
+            Ok(None) => {}
             Err(err) => result = result.and(Err(err)),
         }
     }
@@ -4322,6 +4323,43 @@ fn prepare_detached_write(
     }))
 }
 
+impl DetachedWrite {
+    /// Whole sectors within the file keep its size and clusters, so that
+    /// several of these writes can go on at once.
+    fn overwrites(&self) -> bool {
+        matches!(self.backend, DetachedWriteBackend::ExFat(_))
+            && self.position % 512 == 0
+            && self.reserved % 512 == 0
+            && self.reserved as u64 <= self.old_size.saturating_sub(self.position)
+    }
+}
+
+/// Everything from reading the size to publishing the new one is one step.
+fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>) -> Result<Option<usize>, FsError> {
+    let mut gate = extent::gate_of(slot)?;
+    let plan = match prepare_detached_write(slot, buf.len(), offset)? {
+        DetachedWritePrep::Empty => return Ok(Some(0)),
+        DetachedWritePrep::Unsupported => return Ok(None),
+        DetachedWritePrep::Ready(plan) => plan,
+    };
+    if plan.overwrites() {
+        gate = None;
+    }
+    #[cfg(feature = "kunit")]
+    extent_test::pause();
+    let result = execute_detached_write(&plan, buf);
+    let written = finish_detached_write(slot, &plan, result)?;
+    drop(gate);
+    if matches!(plan.backend, DetachedWriteBackend::ExFat(_)) {
+        if plan.sync_write {
+            sync_exfat_commit(slot)?;
+        } else {
+            maybe_flush_exfat_metadata_periodic();
+        }
+    }
+    Ok(Some(written))
+}
+
 fn execute_detached_write(
     plan: &DetachedWrite,
     buf: &[u8],
@@ -4337,10 +4375,7 @@ fn execute_detached_write(
             Ok(DetachedWriteResult::CoreFs { bytes_written })
         }
         DetachedWriteBackend::ExFat(driver) => {
-            if plan.position % 512 == 0
-                && buf.len() % 512 == 0
-                && buf.len() as u64 <= plan.old_size.saturating_sub(plan.position)
-            {
+            if plan.overwrites() {
                 // Discover just the overwritten clusters outside the global VFS
                 // lock. Keep the final cluster as a hint for sequential writes.
                 let write_plan = driver.lock_inner().get_file_read_plan_range(
@@ -4434,83 +4469,38 @@ fn finish_detached_write(
     }
 }
 
-/// exFAT stores the first cluster and length in each open file description.
-/// Publish changes to other handles too. A WAL reader can open an empty
-/// journal before the writer allocates its first cluster. Flushing metadata
-/// alone would leave that reader returning EOF forever. Keep independent
-/// offsets and never discard a different handle's pending append data.
-fn publish_exfat_extent(state: &mut VfsState, slot: usize, old_inode: u32) {
-    state.pending_exfat.mark(slot);
-    let (before, tail) = state.open_files.split_at_mut(slot);
-    let Some((Some(writer), after)) = tail.split_first_mut() else { return; };
-    for peer in before.iter_mut().chain(after).flatten() {
-        if peer.fs_id != writer.fs_id || peer.path != writer.path
-            || peer.inode != old_inode || !peer.append_buffer.is_empty() {
-            continue;
-        }
-        peer.inode = writer.inode;
-        peer.size = writer.size;
-        peer.seek_cache_cluster = 0;
-        peer.seek_cache_offset = 0;
-        peer.readahead.reset(peer.position);
-    }
-}
-
-/// Every open description of a resized file follows it. One that kept the old
-/// extent would read and write clusters that may belong to another file by now.
-fn publish_exfat_resize(state: &mut VfsState, path: &str, inode: u32, size: u64, times: FileTimes) {
-    for file in state.open_files.iter_mut().flatten() {
-        if matches!(file.fs_id, 3 | 6) && !file.path_retired && file.path == path
-            && !file.entry_dirty && file.append_buffer.is_empty()
-        {
-            file.inode = inode;
-            file.size = size;
-            file.times = times;
-            file.readahead.reset(file.position);
-            file.seek_cache_offset = 0;
-            file.seek_cache_cluster = 0;
-        }
-    }
-}
-
 fn finish_detached_exfat_write(
     slot_id: FileDescriptor,
     plan: &DetachedWrite,
     result: DetachedExFatWriteResult,
 ) -> Result<usize, FsError> {
-    let mut exfat_commit: Option<DetachedExFatCommit> = None;
+    let mut vfs = vfs_lock();
+    let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    let file = state
+        .open_files
+        .get_mut(slot_id as usize)
+        .and_then(|e| e.as_mut())
+        .ok_or(FsError::BadFd)?;
+    if file.fs_id != plan.fs_id
+        || !open_path_matches_after_exfat_rename(file, &plan.path, plan.old_inode)
     {
-        let mut vfs = vfs_lock();
-        let state = vfs.as_mut().ok_or(FsError::IoError)?;
-        let file = state
-            .open_files
-            .get_mut(slot_id as usize)
-            .and_then(|e| e.as_mut())
-            .ok_or(FsError::BadFd)?;
-        if file.fs_id != plan.fs_id
-            || !open_path_matches_after_exfat_rename(file, &plan.path, plan.old_inode)
-        {
-            return Err(FsError::BadFd);
-        }
-        file.inode = result.new_cluster;
-        file.size = result.new_size;
-        file.seek_cache_offset = result.hint_offset;
-        file.seek_cache_cluster = result.hint_cluster;
-        if result.new_cluster != plan.old_inode || result.new_size != plan.old_size {
-            file.entry_dirty = true;
-            publish_exfat_extent(state, slot_id as usize, plan.old_inode);
-        }
-        if plan.sync_write {
-            exfat_commit = snapshot_open_exfat_commit(state, slot_id as usize, true)?;
-        }
+        return Err(FsError::BadFd);
     }
-
-    if plan.sync_write {
-        if let Some(commit) = exfat_commit {
-            sync_exfat_commit(slot_id, &commit)?;
+    if plan.overwrites() {
+        // Without the gate, others may have changed the file meanwhile.
+        if file.inode == plan.old_inode && file.size >= plan.old_size {
+            file.seek_cache_offset = result.hint_offset;
+            file.seek_cache_cluster = result.hint_cluster;
         }
-    } else {
-        maybe_flush_exfat_metadata_periodic();
+        return Ok(plan.reserved);
+    }
+    file.inode = result.new_cluster;
+    file.size = result.new_size;
+    file.seek_cache_offset = result.hint_offset;
+    file.seek_cache_cluster = result.hint_cluster;
+    if result.new_cluster != plan.old_inode || result.new_size != plan.old_size {
+        file.entry_dirty = true;
+        extent::publish(state, slot_id as usize, plan.old_inode);
     }
     Ok(plan.reserved)
 }
@@ -4619,7 +4609,7 @@ fn finish_exfat_append_flush(
     }
     file.append_buffer.clear();
     file.append_buffer_offset = file.size;
-    publish_exfat_extent(state, slot_id as usize, pending.old_inode);
+    extent::publish(state, slot_id as usize, pending.old_inode);
     Ok(())
 }
 
@@ -4661,6 +4651,7 @@ fn flush_exfat_append_locked(
     // without holding the global metadata mutex.
     let mut data = Vec::new();
     data.try_reserve_exact(bytes).map_err(|_| FsError::NoSpace)?;
+    let _gate = extent::gate_of(slot_id)?;
     let pending = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
@@ -4669,6 +4660,8 @@ fn flush_exfat_append_locked(
     let Some(pending) = pending else {
         return Ok(());
     };
+    #[cfg(feature = "kunit")]
+    extent_test::pause();
     let result = execute_exfat_append_flush(&pending)?;
     finish_exfat_append_flush(slot_id, &pending, result)
 }
@@ -5205,11 +5198,7 @@ pub(crate) fn write_mapped(slot: FileDescriptor, offset: u64, buf: &[u8]) -> Res
     let writer = slot_writer(slot)?;
     protected::descriptor(slot)?;
     flush_exfat_append_locked(slot, &writer)?;
-    let DetachedWritePrep::Ready(plan) = prepare_detached_write(slot, buf.len(), Some(offset))? else {
-        return Err(FsError::IoError);
-    };
-    let result = execute_detached_write(&plan, buf);
-    finish_detached_write(slot, &plan, result)
+    write_detached(slot, buf, Some(offset))?.ok_or(FsError::IoError)
 }
 
 pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
@@ -5261,13 +5250,8 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
         }
         ExFatAppendBufferWrite::NotApplicable => {}
     }
-    match prepare_detached_write(slot_id, buf.len(), None)? {
-        DetachedWritePrep::Empty => return Ok(0),
-        DetachedWritePrep::Ready(plan) => {
-            let result = execute_detached_write(&plan, buf);
-            return finish_detached_write(slot_id, &plan, result);
-        }
-        DetachedWritePrep::Unsupported => {}
+    if let Some(written) = write_detached(slot_id, buf, None)? {
+        return Ok(written);
     }
 
     drop(writer);
@@ -5355,7 +5339,7 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
             file.entry_dirty = true;
         }
         drop(exfat);
-        if new_cluster != old_inode || new_size != old_size { publish_exfat_extent(state, slot_id as usize, old_inode); }
+        if new_cluster != old_inode || new_size != old_size { extent::publish(state, slot_id as usize, old_inode); }
         if sync_write {
             let mut disks_to_flush = Vec::new();
             if let Some(disk_id) = commit_open_exfat_entry(state, slot_id as usize, true)? {
@@ -5502,7 +5486,7 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
         file.seek_cache_cluster = hint_cluster;
         if new_cluster != old_inode || new_size != old_size {
             file.entry_dirty = true;
-            publish_exfat_extent(state, slot_id as usize, old_inode);
+            extent::publish(state, slot_id as usize, old_inode);
         }
         if sync_write {
             let mut disks_to_flush = Vec::new();
@@ -6036,6 +6020,7 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     sync_open_exfat_path(path, false)?;
     if let Some(plan) = prepare_detached_delete(path)? {
         let exfat = matches!(&plan.backend, DetachedDeleteBackend::ExFat(_));
+        let _gate = extent::gate(path);
         execute_detached_delete(plan)?;
         if exfat {
             #[cfg(target_arch = "x86_64")]
@@ -6177,6 +6162,7 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     sync_open_exfat_path(old_path, false)?;
     sync_open_exfat_path(new_path, false)?;
     if let Some(plan) = prepare_detached_rename(old_path, new_path)? {
+        let _gate = extent::gates(old_path, new_path);
         execute_detached_rename(plan)?;
         retarget_open_exfat_paths_after_rename(old_path, new_path);
         return Ok(());
@@ -7021,6 +7007,8 @@ fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
     if let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
         = prepare_detached_stat(path, true)
     {
+        let _gate = extent::gate(path);
+        extent::settle(path)?;
         // Resolve the current directory entry even after rename. Large
         // zero-fill writes must not hold the global VFS lock.
         let (inode, times) = {
@@ -7039,7 +7027,7 @@ fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
         // keeping each file offset unchanged, including beyond a new EOF.
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
-        publish_exfat_resize(state, path, inode, new_size, times);
+        extent::resized(state, path, inode, new_size, times);
         return Ok(());
     }
 
@@ -7459,7 +7447,7 @@ fn sync_file(slot_id: FileDescriptor) -> Result<(), FsError> {
     if shm::get(slot_id).is_some() { return Ok(()); }
     let writer = slot_writer(slot_id)?;
     flush_exfat_append_locked(slot_id, &writer)?;
-    let mut exfat_commit: Option<DetachedExFatCommit> = None;
+    let mut exfat_commit = false;
     let mut corefs_to_flush: Option<Arc<crate::fs::corefs::CoreFsDriver>> = None;
     {
         let mut vfs = vfs_lock();
@@ -7473,7 +7461,7 @@ fn sync_file(slot_id: FileDescriptor) -> Result<(), FsError> {
 
         match file.fs_id {
             3 | 6 => {
-                exfat_commit = snapshot_open_exfat_commit(state, slot_id as usize, true)?;
+                exfat_commit = true;
             }
             8 => {
                 corefs_to_flush = Some(
@@ -7492,8 +7480,8 @@ fn sync_file(slot_id: FileDescriptor) -> Result<(), FsError> {
         }
     }
 
-    if let Some(commit) = exfat_commit.as_ref() {
-        return sync_exfat_commit(slot_id, commit);
+    if exfat_commit {
+        return sync_exfat_commit(slot_id);
     }
     if let Some(driver) = corefs_to_flush {
         driver.flush()?;
@@ -7542,7 +7530,7 @@ fn sync_all_inner(flush_hardware: bool) {
         if flush_hardware && flush_exfat_append_locked(idx as u32, &writer).is_err() {
             continue;
         }
-        let commit = {
+        {
             let vfs = vfs_lock();
             let Some(state) = vfs.as_ref() else { return };
             let Some(Some(file)) = state.open_files.get(idx) else { continue };
@@ -7550,12 +7538,8 @@ fn sync_all_inner(flush_hardware: bool) {
             if !file.entry_dirty || !file.append_buffer.is_empty() {
                 continue;
             }
-            let Ok(Some(commit)) = snapshot_open_exfat_commit(state, idx, false) else {
-                continue;
-            };
-            commit
-        };
-        if let Ok(disk_id) = finish_detached_exfat_commit(&commit) {
+        }
+        if let Ok(Some((commit, disk_id))) = extent::commit(idx, false) {
             queue_disk_flush(&mut disks_to_flush, disk_id);
             let mut vfs = vfs_lock();
             if let Some(state) = vfs.as_mut() {

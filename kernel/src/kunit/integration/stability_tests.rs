@@ -26,6 +26,10 @@ pub static SUITE: TestSuite = TestSuite {
     name: "stability",
     cases: &[
         TestCase {
+            name: "exfat_several_writers",
+            run: crate::fs::vfs::extent_test::test,
+        },
+        TestCase {
             name: "interrupts_enabled",
             run: test_interrupts_enabled,
         },

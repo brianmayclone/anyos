@@ -5,19 +5,19 @@ use crate::kunit::TestContext;
 use crate::sync::spinlock::Spinlock;
 use alloc::format;
 
-pub(super) const DISK: u8 = 29;
+pub(crate) const DISK: u8 = 29;
 const HEAP: u32 = 32;
 const CLUSTERS: u32 = 500;
 const SECTORS: u32 = HEAP + CLUSTERS * 8;
 const FILES: usize = 6;
 
-pub(super) struct Disk {
-    pub(super) stored: Vec<u8>,
+pub(crate) struct Disk {
+    pub(crate) stored: Vec<u8>,
     pub(super) log: Vec<(u32, [u8; 512])>,
     pub(super) flushes: u32,
 }
 
-pub(super) static MEDIUM: Spinlock<Disk> = Spinlock::new(Disk { stored: Vec::new(), log: Vec::new(), flushes: 0 });
+pub(crate) static MEDIUM: Spinlock<Disk> = Spinlock::new(Disk { stored: Vec::new(), log: Vec::new(), flushes: 0 });
 pub(super) static TORN: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn read(_: u8, lba: u32, count: u32, out: &mut [u8]) -> bool {
@@ -52,7 +52,7 @@ pub(super) fn store(mut keep: impl FnMut() -> bool) {
     disk.flushes += 1;
 }
 
-pub(super) fn format() {
+pub(crate) fn format() {
     let mut image = vec![0u8; SECTORS as usize * 512];
     image[..11].copy_from_slice(b"\xeb\x76\x90EXFAT   ");
     image[72..80].copy_from_slice(&(SECTORS as u64).to_le_bytes());
@@ -70,9 +70,9 @@ pub(super) fn format() {
     crate::fs::blockcache::invalidate_disk(DISK);
 }
 
-pub(super) struct Random(pub(super) u64);
+pub(crate) struct Random(pub(crate) u64);
 impl Random {
-    pub(super) fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
