@@ -5,7 +5,7 @@
 //! access to a file waits forever. Whoever ends threads therefore takes these
 //! locks first.
 
-use super::{cache, file_pages, mapped, ExFatFsDriver, SlotWriter, VfsState, SLOT_WRITERS, VFS};
+use super::{cache, extent, file_pages, mapped, ExFatFsDriver, SlotGate, SlotWriter, VfsState, NAME_GATES, SLOT_WRITERS, VFS};
 use crate::fs::blockcache::{self, WritebackGuard};
 use crate::fs::exfat::ExFatFs;
 use crate::sync::mutex::MutexGuard;
@@ -28,31 +28,46 @@ pub(crate) struct Calm {
     _drivers: Vec<Arc<ExFatFsDriver>>,
     _lists: [Box<dyn Drop>; 3],
     _vfs: MutexGuard<'static, Option<VfsState>>,
-    _open_files: Vec<SlotWriter>,
+    _gates: Vec<SlotWriter>,
 }
 
 /// Wait until no thread is inside a file system. `None` if the caller itself
 /// is, or if that takes too long.
 ///
 /// Take it before the scheduler lock. Nothing may access a file while it is
-/// held.
+/// held. Keep it until the ended threads have left their processors: they
+/// often wait for one of these locks, and would still get it.
 pub(crate) fn calm() -> Option<Calm> {
     if VFS.is_owned_by_thread(crate::task::scheduler::current_tid()) {
         return None;
     }
     let start = crate::arch::hal::timer_current_ticks();
-    while !passed(start, LIMIT_MS) {
-        if let Some(calm) = in_order() {
-            return Some(calm);
+    loop {
+        let stuck = match in_order() {
+            Ok(calm) => return Some(calm),
+            Err(stuck) => stuck,
+        };
+        if passed(start, LIMIT_MS) {
+            crate::serial_println!("vfs: a file access does not end: {}, held by {:?}, T{} waits",
+                stuck.0, stuck.1.map(|tid| (tid, crate::task::scheduler::thread_exists(tid))),
+                crate::task::scheduler::current_tid());
+            return None;
         }
     }
-    crate::serial_println!("vfs: a file access does not end");
-    None
 }
 
 fn passed(start: u32, ms: u64) -> bool {
     let limit = (ms * crate::arch::hal::timer_frequency_hz() / 1000) as u32;
     crate::arch::hal::timer_current_ticks().wrapping_sub(start) > limit
+}
+
+/// Name of a lock and the thread that holds it, if that is known
+type Stuck = (&'static str, Option<u32>);
+
+fn gate(name: &'static str, gate: &'static SlotGate) -> Result<SlotWriter, Stuck> {
+    step(|| gate.try_lock())
+        .or_else(|| gate.inherit())
+        .ok_or_else(|| (name, gate.owner.load(core::sync::atomic::Ordering::Relaxed).checked_sub(1)))
 }
 
 fn step<T>(mut take: impl FnMut() -> Option<T>) -> Option<T> {
@@ -70,16 +85,22 @@ fn step<T>(mut take: impl FnMut() -> Option<T>) -> Option<T> {
 }
 
 /// The order in which a system call takes them
-fn in_order() -> Option<Calm> {
-    let mut open_files = Vec::with_capacity(SLOT_WRITERS.len());
-    for gate in &SLOT_WRITERS {
-        open_files.push(step(|| gate.try_lock())?);
+fn in_order() -> Result<Calm, Stuck> {
+    let mut gates = Vec::with_capacity(NAME_GATES.len() + SLOT_WRITERS.len() + extent::GATES.len());
+    for name in &NAME_GATES {
+        gates.push(gate("name", name)?);
     }
-    let vfs = step(|| VFS.try_lock())?;
+    for slot in &SLOT_WRITERS {
+        gates.push(gate("open file", slot)?);
+    }
+    for file in &extent::GATES {
+        gates.push(gate("file", file)?);
+    }
+    let vfs = step(|| VFS.try_lock()).ok_or_else(|| ("VFS", VFS.owner()))?;
     let lists: [Box<dyn Drop>; 3] = [
-        Box::new(step(mapped::try_files)?),
-        Box::new(step(file_pages::try_files)?),
-        Box::new(step(cache::try_directories)?),
+        Box::new(step(mapped::try_files).ok_or(("mapped files", None))?),
+        Box::new(step(file_pages::try_files).ok_or(("file pages", None))?),
+        Box::new(step(cache::try_directories).ok_or(("directory cache", None))?),
     ];
     let drivers: Vec<Arc<ExFatFsDriver>> = vfs.as_ref().map_or(Vec::new(), |state| {
         state.exfat_fs.iter().chain(state.mounted_exfat.iter().map(|(_, driver)| driver)).cloned().collect()
@@ -88,20 +109,21 @@ fn in_order() -> Option<Calm> {
     for driver in &drivers {
         // SAFETY: the driver lives in its Arc, which `Calm` drops after the guard.
         let driver: &'static ExFatFsDriver = unsafe { &*Arc::as_ptr(driver) };
-        volumes.push(step(|| driver.try_lock_inner())?);
+        volumes.push(step(|| driver.try_lock_inner()).ok_or_else(|| ("volume", driver.inner_owner()))?);
     }
     let mut writeback = Vec::with_capacity(blockcache::MAX_DISKS);
     for disk in 0..blockcache::MAX_DISKS {
-        writeback.push(step(|| blockcache::try_enter_writeback(disk))?);
+        writeback.push(step(|| blockcache::try_enter_writeback(disk)).ok_or(("writeback", None))?);
     }
-    let disk = step(crate::drivers::storage::try_quiet)?;
-    Some(Calm {
+    let disk = step(crate::drivers::storage::try_quiet)
+        .ok_or_else(|| ("disk", Some(crate::drivers::storage::io_lock_owner())))?;
+    Ok(Calm {
         _disk: disk,
         _writeback: writeback,
         _volumes: volumes,
         _drivers: drivers,
         _lists: lists,
         _vfs: vfs,
-        _open_files: open_files,
+        _gates: gates,
     })
 }

@@ -3,7 +3,7 @@ use crate::arch::x86::acpi::ProcessorInfo;
 ///
 /// Starts Application Processors (APs) using the INIT-SIPI-SIPI sequence.
 /// Each AP gets its own stack, GDT, TSS, and enters the scheduler loop.
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
 /// Logical CPU IDs occupy bit positions 0 through 63 in scheduler and IPI masks.
 /// xAPIC hardware IDs need not be dense and 0xff is the broadcast destination.
@@ -881,10 +881,32 @@ fn halt_ipi_handler(_irq: u8) {
     unsafe {
         core::arch::asm!("cli");
     }
+    HALTED.fetch_add(1, Ordering::Release);
     loop {
         unsafe {
             core::arch::asm!("hlt");
         }
+    }
+}
+
+/// Processors that `halt_other_cpus` has stopped
+static HALTED: AtomicU32 = AtomicU32::new(0);
+
+/// Wait until the others stand still. Until then their threads go on. One
+/// that does not answer must not keep the computer on.
+pub(crate) fn wait_for_halted_cpus() {
+    if !crate::arch::x86::apic::is_initialized() {
+        return;
+    }
+    let others = cpu_count().saturating_sub(1) as u32;
+    let start = super::pit::rdtsc();
+    let limit = super::pit::tsc_hz() / 5;
+    while HALTED.load(Ordering::Acquire) < others {
+        if super::pit::rdtsc().wrapping_sub(start) > limit {
+            crate::serial_println!("kernel: {} of {} other processors stopped", HALTED.load(Ordering::Relaxed), others);
+            return;
+        }
+        core::hint::spin_loop();
     }
 }
 

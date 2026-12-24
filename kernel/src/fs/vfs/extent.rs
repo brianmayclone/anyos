@@ -8,7 +8,7 @@
 //! gate of a file held.
 use super::*;
 
-static GATES: [SlotGate; 128] = [const { SlotGate { held: AtomicBool::new(false) } }; 128];
+pub(super) static GATES: [SlotGate; 128] = [const { SlotGate::new() }; 128];
 
 pub(super) struct FileGate {
     _first: SlotWriter,

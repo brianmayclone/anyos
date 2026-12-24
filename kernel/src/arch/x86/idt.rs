@@ -807,7 +807,7 @@ fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) -> bool {
     // Re-entrancy guard: if this CPU is already inside the fault handler
     // (e.g., try_exit_current faulted on corrupted SCHEDULER data), skip
     // the try_exit_current retry loop and go straight to manual recovery.
-    let cpu_id = crate::arch::x86::smp::current_cpu_id() as usize;
+    let mut cpu_id = crate::arch::x86::smp::current_cpu_id() as usize;
     if cpu_id < crate::arch::x86::smp::MAX_CPUS {
         if FAULT_HANDLER_ACTIVE[cpu_id].swap(true, Ordering::Relaxed) {
             // Already active — re-entrant fault detected!
@@ -1032,6 +1032,23 @@ fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) -> bool {
             }
             crate::serial_println!("  RECOVERED: force-released GPU mutex");
             recovery_state_dirty = true;
+        }
+
+        // A program that crashed in its own code holds nothing, and the
+        // scheduler may switch here as for a page that comes from a disk.
+        if !recovery_state_dirty && frame.cs & 3 == 3 {
+            // Another program may crash on this processor in the meantime. That
+            // is no fault inside this handler.
+            if cpu_id < crate::arch::x86::smp::MAX_CPUS {
+                FAULT_HANDLER_ACTIVE[cpu_id].store(false, Ordering::Relaxed);
+            }
+            crate::arch::hal::enable_interrupts();
+            crate::task::scheduler::end_siblings_calmly(signal);
+            crate::arch::hal::disable_interrupts();
+            cpu_id = crate::arch::x86::smp::current_cpu_id() as usize;
+            if cpu_id < crate::arch::x86::smp::MAX_CPUS {
+                FAULT_HANDLER_ACTIVE[cpu_id].store(true, Ordering::Relaxed);
+            }
         }
 
         // Once we had to force-release kernel locks, we no longer trust the

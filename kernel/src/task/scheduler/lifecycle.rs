@@ -8,6 +8,7 @@ use super::{
     PER_CPU_IS_USER, PER_CPU_STACK_BOTTOM, PER_CPU_STACK_TOP, SCHEDULER,
 };
 use crate::memory::address::PhysAddr;
+use crate::sync::spinlock::SpinlockGuard;
 use crate::task::cleanup::{Cleanup, Retirement};
 use crate::task::context::CpuContext;
 use crate::task::thread::ThreadState;
@@ -45,6 +46,88 @@ fn kick_after_exit(mut cpus: u64, waiter: Option<usize>) {
         kick_resched_cpu(cpus.trailing_zeros() as usize);
         cpus &= cpus - 1;
     }
+}
+
+/// Wait until no ended thread is on another processor. The interrupt that
+/// takes it away arrives a little later, and until then it goes on in the
+/// kernel. Interrupts have to be on, the other side may need an answer.
+fn wait_for_ended_threads() {
+    let running = || {
+        let guard = SCHEDULER.lock();
+        let own = get_cpu_id();
+        guard.as_ref().is_some_and(|sched| {
+            sched.per_cpu.iter().enumerate().any(|(cpu, state)| {
+                cpu != own && state.current_tid.and_then(|tid| sched.find_idx(tid)).is_some_and(|i| {
+                    sched.threads[i].state == ThreadState::Terminated && !sched.threads[i].is_idle
+                })
+            })
+        })
+    };
+    let start = crate::arch::hal::timer_current_ticks();
+    let limit = (200 * crate::arch::hal::timer_frequency_hz() / 1000) as u32;
+    while running() {
+        if crate::arch::hal::timer_current_ticks().wrapping_sub(start) > limit {
+            crate::serial_println!("scheduler: an ended thread does not leave its processor");
+            return;
+        }
+        for _ in 0..200 { core::hint::spin_loop(); }
+    }
+}
+
+/// End the descendants of a program that is about to end itself, between two
+/// file accesses. Afterwards its own end needs no care.
+fn end_children_calmly(tid: u32) {
+    let calm = crate::fs::vfs::calm();
+    let (count, kicks) = {
+        let mut guard = SCHEDULER.lock();
+        let Some(sched) = guard.as_mut() else { return };
+        let Some(idx) = sched.find_idx(tid) else { return };
+        if !sched.has_abrupt_descendants(idx) {
+            return;
+        }
+        let adopter = sched.linux_adopter(idx);
+        let signal_kicks = sched.linux_parent_death(idx, None);
+        sched.adopt_linux_processes(idx, adopter);
+        let ended = sched.terminate_children(idx, crate::arch::hal::timer_current_ticks());
+        (ended.count, ended.kicks | signal_kicks)
+    };
+    kick_after_exit(kicks, None);
+    wait_for_ended_threads();
+    drop(calm);
+    if count != 0 {
+        crate::serial_println!("  T{} ends, cascade-killed {} child thread(s)", tid, count);
+    }
+}
+
+/// End the other threads of a program that has crashed in its own code,
+/// between two file accesses. `try_exit_current` then finds only the caller.
+/// It cannot wait, so it must not end threads that are inside the kernel.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn end_siblings_calmly(code: u32) {
+    let tid = super::accessors::pinned_current_tid();
+    let has_siblings = |sched: &super::Scheduler| {
+        let idx = sched.find_idx(tid)?;
+        let pd = sched.owned_pd(idx)?;
+        (0..sched.threads.len()).any(|i| i != idx && sched.owned_pd(i) == Some(pd)).then_some(pd)
+    };
+    if SCHEDULER.lock().as_ref().and_then(has_siblings).is_none() {
+        return;
+    }
+    let calm = crate::fs::vfs::calm();
+    let kicks = {
+        let mut guard = SCHEDULER.lock();
+        let Some(sched) = guard.as_mut() else { return };
+        let Some(pd) = has_siblings(sched) else { return };
+        terminate_same_pd_threads_for_fault(sched, pd, tid, code, crate::arch::hal::timer_current_ticks());
+        sched.per_cpu.iter().enumerate().fold(0, |kicks, (cpu, state)| {
+            let ended = state.current_tid.and_then(|tid| sched.find_idx(tid))
+                .is_some_and(|i| sched.threads[i].state == ThreadState::Terminated);
+            kicks | (ended as u64) << cpu
+        })
+    };
+    kick_after_exit(kicks, None);
+    wait_for_ended_threads();
+    drop(calm);
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -325,6 +408,32 @@ impl super::Scheduler {
         }
     }
 
+    /// Whether the end of this thread ends others where they stand. Linux
+    /// threads leave the kernel first or get another parent.
+    fn has_abrupt_descendants(&self, root: usize) -> bool {
+        let me = &self.threads[root];
+        // Children of a Linux thread belong to its process.
+        if me.retirement_requested() || (me.pd_shared && me.abi.is_linux())
+            || !self.threads.iter().any(|t| t.parent_tid == me.tid)
+        {
+            return false;
+        }
+        self.threads.iter().any(|t| {
+            if t.state == ThreadState::Terminated || t.abi.is_linux() || t.is_idle || t.tid == me.tid {
+                return false;
+            }
+            let mut parent = t.parent_tid;
+            for _ in 0..self.threads.len() {
+                if parent == me.tid {
+                    return true;
+                }
+                let Some(next) = self.find_idx(parent).filter(|_| parent != 0) else { return false };
+                parent = self.threads[next].parent_tid;
+            }
+            false
+        })
+    }
+
     /// A retiring sibling keeps its address space alive for the reaper,
     /// but ownership of teardown has already transferred to the winner.
     fn owned_pd(&self, idx: usize) -> Option<PhysAddr> {
@@ -600,14 +709,22 @@ fn wait_for_linux_workers(tid: u32) {
     }
 }
 
-/// Children that end where they stand. Linux children leave the kernel first
-/// or get another parent.
-fn has_abrupt_children(tid: u32) -> bool {
-    SCHEDULER.lock().as_ref().is_some_and(|sched| {
-        sched.threads.iter().any(|t| {
-            t.parent_tid == tid && t.state != ThreadState::Terminated && !t.abi.is_linux()
-        })
-    })
+/// Lock the scheduler for the end of the caller. Another thread may start a
+/// child for it until the lock is held, so look for them under this lock.
+fn lock_without_abrupt_children(tid: u32) -> SpinlockGuard<'static, Option<super::Scheduler>> {
+    let mut attempts = 0;
+    loop {
+        let guard = SCHEDULER.lock();
+        let abrupt = guard.as_ref().is_some_and(|sched| {
+            sched.find_idx(tid).is_some_and(|idx| sched.has_abrupt_descendants(idx))
+        });
+        if !abrupt || attempts == 8 {
+            return guard;
+        }
+        drop(guard);
+        attempts += 1;
+        end_children_calmly(tid);
+    }
 }
 
 /// Terminate the current thread with an exit code. Wakes any waitpid waiter.
@@ -642,12 +759,10 @@ pub fn exit_current(mut code: u32) {
     let pd_to_destroy: Option<PhysAddr>;
     let mut killed_children: super::cascade::ChildExits;
     let mut wake_kick_cpu: Option<usize> = None;
-    // The threads of this program end in the middle of what they do.
-    let calm = if has_abrupt_children(tid) { crate::fs::vfs::calm() } else { None };
     crate::sched_diag::set(safe_cpu_id(get_cpu_id()), crate::sched_diag::PHASE_EXIT_CURRENT);
 
     {
-        let mut guard = SCHEDULER.lock();
+        let mut guard = lock_without_abrupt_children(tid);
         let cpu_id = safe_cpu_id(get_cpu_id());
         let sched = match guard.as_mut() {
             Some(s) => s,
@@ -680,7 +795,6 @@ pub fn exit_current(mut code: u32) {
             )
         {
             guard.release_no_irq_restore();
-            drop(calm);
             schedule();
             loop {
                 crate::arch::hal::halt();
@@ -781,7 +895,6 @@ pub fn exit_current(mut code: u32) {
     }
 
     kick_after_exit(killed_children.kicks, wake_kick_cpu);
-    drop(calm);
 
     // UART output can take milliseconds under load. Never serialize
     // every CPU behind the exit trace. The snapshot above remains valid
@@ -1148,7 +1261,7 @@ fn terminate_windows(code: u32, find: impl FnOnce(&super::Scheduler) -> Option<u
 
 /// Force a native task exit and cascade to its descendants.
 pub fn kill_thread(tid: u32) -> u32 {
-    end_thread(tid, None)
+    end_thread(tid, None, || SCHEDULER.lock())
 }
 
 /// No user thread but the caller runs any more. For the way to power off,
@@ -1176,10 +1289,17 @@ pub(crate) fn stop_user_threads() -> usize {
 /// The same for a task that may be writing to a disk. Not for callers that
 /// hold a file system lock or have stopped the other processors.
 pub(crate) fn kill_thread_calmly(tid: u32) -> u32 {
-    end_thread(tid, crate::fs::vfs::calm())
+    if tid == super::accessors::pinned_current_tid() {
+        return end_thread(tid, None, || lock_without_abrupt_children(tid));
+    }
+    end_thread(tid, crate::fs::vfs::calm(), || SCHEDULER.lock())
 }
 
-fn end_thread(tid: u32, calm: Option<crate::fs::vfs::Calm>) -> u32 {
+fn end_thread(
+    tid: u32,
+    calm: Option<crate::fs::vfs::Calm>,
+    lock: impl FnOnce() -> SpinlockGuard<'static, Option<super::Scheduler>>,
+) -> u32 {
     let code = u32::MAX - 1;
     if tid == 0 {
         return u32::MAX;
@@ -1196,7 +1316,7 @@ fn end_thread(tid: u32, calm: Option<crate::fs::vfs::Calm>) -> u32 {
         safe_cpu_id(get_cpu_id()),
         crate::sched_diag::PHASE_KILL_THREAD,
     );
-    let mut guard = SCHEDULER.lock();
+    let mut guard = lock();
     {
         let cpu_id = safe_cpu_id(get_cpu_id());
         let sched = match guard.as_mut() {
@@ -1274,6 +1394,9 @@ fn end_thread(tid: u32, calm: Option<crate::fs::vfs::Calm>) -> u32 {
     }
 
     kick_after_exit(killed_children.kicks, wake_kick_cpu);
+    if calm.is_some() {
+        wait_for_ended_threads();
+    }
     drop(calm);
 
     if killed_children.count != 0 {

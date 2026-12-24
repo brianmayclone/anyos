@@ -58,37 +58,75 @@ const MAX_OPEN_FILES: usize = 4096;
 // An exFAT append can drop VFS for disk I/O. Serialize its snapshot,
 // execution and completion with writers, metadata commits and final close
 // on that slot. Always take ONE slot lock before VFS, never in reverse.
-// These gates protect no inline data and need no owner diagnostics. Keep
-// the same yielding backoff as Mutex, without taking two additional
-// interrupt-disabling spinlocks for every seek or read.
-struct SlotGate { held: AtomicBool }
-struct SlotWriter(&'static SlotGate);
+// These gates protect no inline data. Keep the same yielding backoff as
+// Mutex, without taking two additional interrupt-disabling spinlocks for
+// every seek or read.
+/// The owner is its thread number plus 1, or 0.
+struct SlotGate { owner: AtomicU32 }
+/// The gate and the owner that this writer has entered there
+struct SlotWriter(&'static SlotGate, u32);
 
 impl SlotGate {
+    const fn new() -> Self {
+        Self { owner: AtomicU32::new(0) }
+    }
+
+    fn is_held(&self) -> bool {
+        self.owner.load(Ordering::Acquire) != 0
+    }
+
     fn try_lock(&'static self) -> Option<SlotWriter> {
-        self.held.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).ok()?;
-        Some(SlotWriter(self))
+        if self.owner.load(Ordering::Relaxed) != 0 {
+            return None;
+        }
+        self.replace_owner(0)
+    }
+
+    fn replace_owner(&'static self, old: u32) -> Option<SlotWriter> {
+        let own = crate::task::scheduler::pinned_current_tid() + 1;
+        self.owner.compare_exchange(old, own, Ordering::Acquire, Ordering::Relaxed).ok()?;
+        Some(SlotWriter(self, own))
     }
 
     fn lock(&'static self) -> SlotWriter {
         let mut attempts = 0;
-        while self.held.load(Ordering::Relaxed)
-            || self.held.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err()
-        {
+        loop {
+            if let Some(writer) = self.try_lock() {
+                return writer;
+            }
             crate::task::scheduler::contention_backoff(&mut attempts);
+            // About half a second. Many accesses to a slow disk take longer.
+            if attempts % 512 == 0 {
+                if let Some(writer) = self.inherit() {
+                    return writer;
+                }
+            }
         }
-        SlotWriter(self)
+    }
+
+    /// Take the gate from a thread that has ended. A program that crashes
+    /// ends at once, also its threads that are inside a system call.
+    #[cold]
+    fn inherit(&'static self) -> Option<SlotWriter> {
+        let owner = self.owner.load(Ordering::Acquire);
+        if owner <= 1 || !crate::task::scheduler::thread_is_gone(owner - 1) {
+            return None;
+        }
+        let writer = self.replace_owner(owner)?;
+        crate::serial_println!("vfs: T{} ended with the lock of a file", owner - 1);
+        Some(writer)
     }
 }
 
 impl Drop for SlotWriter {
     fn drop(&mut self) {
-        self.0.held.store(false, Ordering::Release);
+        // Only the own entry, another thread may have taken the gate over.
+        let _ = self.0.owner.compare_exchange(self.1, 0, Ordering::Release, Ordering::Relaxed);
     }
 }
 
 static SLOT_WRITERS: [SlotGate; MAX_OPEN_FILES] =
-    [const { SlotGate { held: AtomicBool::new(false) } }; MAX_OPEN_FILES];
+    [const { SlotGate::new() }; MAX_OPEN_FILES];
 
 fn slot_writer(slot_id: FileDescriptor) -> Result<SlotWriter, FsError> {
     Ok(SLOT_WRITERS.get(slot_id as usize).ok_or(FsError::BadFd)?.lock())
@@ -98,7 +136,7 @@ fn slot_writer(slot_id: FileDescriptor) -> Result<SlotWriter, FsError> {
 /// Whoever takes the name away in between would miss this opener, and the
 /// opener would read clusters that belong to another file by then. Both sides
 /// hold the gate of the name. A holder never opens a second file.
-static NAME_GATES: [SlotGate; 64] = [const { SlotGate { held: AtomicBool::new(false) } }; 64];
+static NAME_GATES: [SlotGate; 64] = [const { SlotGate::new() }; 64];
 
 fn name_gate(path: &str) -> SlotWriter {
     let hash = path.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
@@ -3971,7 +4009,7 @@ pub(crate) fn try_read_user(
     // A detached writer can own the cursor while outside VFS. Defer to
     // the serialized path in that case. Otherwise a new writer must take
     // this same VFS lock before it can observe or change the position.
-    if offset.is_none() && SLOT_WRITERS.get(slot as usize)?.held.load(Ordering::Acquire) {
+    if offset.is_none() && SLOT_WRITERS.get(slot as usize)?.is_held() {
         return None;
     }
     let state = vfs.as_mut()?;
@@ -6481,7 +6519,7 @@ pub fn lseek(slot_id: FileDescriptor, offset: i64, whence: u32) -> Result<u64, F
             drop(vfs);
             return handle.seek(offset, whence);
         }
-        if whence != 2 && !gate.held.load(Ordering::Acquire) && file.append_buffer.is_empty() {
+        if whence != 2 && !gate.is_held() && file.append_buffer.is_empty() {
             return seek_locked(file, offset, whence);
         }
     }

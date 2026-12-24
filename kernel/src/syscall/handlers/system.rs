@@ -1103,6 +1103,9 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     crate::serial_println!("kernel: halting other CPUs...");
     let calm = crate::fs::vfs::calm();
     crate::arch::hal::halt_other_cpus();
+    // Their threads wait for the locks of `calm` and would take them along.
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::x86::smp::wait_for_halted_cpus();
     crate::arch::hal::disable_interrupts();
     drop(calm);
 

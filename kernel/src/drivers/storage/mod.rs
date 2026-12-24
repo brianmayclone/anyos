@@ -612,6 +612,10 @@ impl Drop for DiskQuiet {
     }
 }
 
+pub(crate) fn io_lock_owner() -> u32 {
+    IO_LOCK_OWNER_TID.load(Ordering::Relaxed)
+}
+
 pub(crate) fn try_quiet() -> Option<DiskQuiet> {
     IO_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).ok()?;
     IO_LOCK_OWNER_TID.store(crate::task::scheduler::current_tid(), Ordering::Relaxed);

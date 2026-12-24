@@ -844,6 +844,15 @@ pub fn thread_exists(tid: u32) -> bool {
     false
 }
 
+/// The thread has ended and no processor runs it any more. An ended thread
+/// goes on in the kernel until its processor takes notice.
+pub fn thread_is_gone(tid: u32) -> bool {
+    SCHEDULER.lock().as_ref().is_some_and(|sched| {
+        !sched.threads.iter().any(|t| t.tid == tid && t.state != ThreadState::Terminated)
+            && !sched.per_cpu.iter().any(|cpu| cpu.current_tid == Some(tid))
+    })
+}
+
 /// Get the parent_tid for a specific thread (for SIGCHLD delivery on exit).
 pub fn get_thread_parent_tid(tid: u32) -> u32 {
     let guard = SCHEDULER.lock();

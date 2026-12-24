@@ -4156,6 +4156,10 @@ impl ExFatFsDriver {
         self.inner.lock()
     }
 
+    pub(super) fn inner_owner(&self) -> Option<u32> {
+        self.inner.owner()
+    }
+
     pub(super) fn try_lock_inner(&self) -> Option<crate::sync::mutex::MutexGuard<'_, ExFatFs>> {
         self.inner.try_lock()
     }

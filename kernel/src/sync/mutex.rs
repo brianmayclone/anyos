@@ -77,6 +77,11 @@ impl<T> Mutex<T> {
         self.owner.load(Ordering::Acquire) != 0
     }
 
+    /// The thread that holds it, for messages.
+    pub fn owner(&self) -> Option<u32> {
+        (self.owner.load(Ordering::Acquire) as u32).checked_sub(1)
+    }
+
     /// Fault recovery cannot wait for the lock or release another thread's guard.
     pub fn is_owned_by_thread(&self, tid: u32) -> bool {
         tid != 0 && self.owner.load(Ordering::Acquire) == u64::from(tid) + 1
