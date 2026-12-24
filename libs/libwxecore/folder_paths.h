@@ -47,6 +47,48 @@ static const uint16_t *native_folder_path(uint32_t kind) {
         return u"C:\\Program Files (x86)\\Common Files";
     case 46:
         return u"C:\\Users\\Public\\Documents";
+    case 6:
+        return u"C:\\Users\\Default\\Favorites";
+    case 7:
+        return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup";
+    case 9:
+        return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\SendTo";
+    case 13:
+        return u"C:\\Users\\Default\\Music";
+    case 14:
+        return u"C:\\Users\\Default\\Videos";
+    case 19:
+        return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Network Shortcuts";
+    case 21:
+        return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Templates";
+    case 24:
+        return u"C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup";
+    case 27:
+        return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Printer Shortcuts";
+    case 32:
+        return u"C:\\Users\\Default\\AppData\\Local\\Microsoft\\Windows\\INetCache";
+    case 33:
+        return u"C:\\Users\\Default\\AppData\\Local\\Microsoft\\Windows\\INetCookies";
+    case 34:
+        return u"C:\\Users\\Default\\AppData\\Local\\Microsoft\\Windows\\History";
+    case 39:
+        return u"C:\\Users\\Default\\Pictures";
+    case 45:
+        return u"C:\\ProgramData\\Microsoft\\Windows\\Templates";
+    case 47:
+        return u"C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools";
+    case 48:
+        return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools";
+    case 53:
+        return u"C:\\Users\\Public\\Music";
+    case 54:
+        return u"C:\\Users\\Public\\Pictures";
+    case 55:
+        return u"C:\\Users\\Public\\Videos";
+    case 56:
+        return u"C:\\Windows\\Resources";
+    case 59:
+        return u"C:\\Users\\Default\\AppData\\Local\\Microsoft\\Windows\\Burn\\Burn";
     default:
         return NULL;
     }

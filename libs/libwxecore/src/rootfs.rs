@@ -5824,6 +5824,7 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
                 fs::stat(&installed_dll_path(config, dll), &mut st) == 0
                     && st[0] == 0
                     && st[1] >= 512
+        && PROFILE_FOLDERS.iter().all(|dir| path_exists(&join(&config.drive_c, dir)))
             })
         && path_exists(&join(&config.drive_c, "Windows/Fonts"))
         && MENU_FOLDERS.iter().all(|dir| path_exists(&desktop_ini(config, dir)))
@@ -5833,6 +5834,47 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
         && path_exists(&join(&config.drive_c, "Program Files (x86)/Common Files"))
         && path_exists(&join(&config.drive_c, "Users/Default"))
         && path_exists(&join(&config.drive_c, "Users/Default/AppData/Local/Temp"))
+/// The other folders of a new profile, each after its parent. The shell
+/// functions only return folders that exist (folder_paths.h, shell_folders.h).
+const PROFILE_FOLDERS: &[&str] = &[
+    "Users/Default/Favorites",
+    "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
+    "Users/Default/AppData/Roaming/Microsoft/Windows/SendTo",
+    "Users/Default/Music",
+    "Users/Default/Videos",
+    "Users/Default/AppData/Roaming/Microsoft/Windows/Network Shortcuts",
+    "Users/Default/AppData/Roaming/Microsoft/Windows/Templates",
+    "ProgramData/Microsoft/Windows/Start Menu/Programs/Startup",
+    "Users/Default/AppData/Roaming/Microsoft/Windows/Printer Shortcuts",
+    "Users/Default/AppData/Local/Microsoft",
+    "Users/Default/AppData/Local/Microsoft/Windows",
+    "Users/Default/AppData/Local/Microsoft/Windows/INetCache",
+    "Users/Default/AppData/Local/Microsoft/Windows/INetCookies",
+    "Users/Default/AppData/Local/Microsoft/Windows/History",
+    "Users/Default/Pictures",
+    "ProgramData/Microsoft/Windows/Templates",
+    "ProgramData/Microsoft/Windows/Start Menu/Programs/Administrative Tools",
+    "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Administrative Tools",
+    "Users/Public/Music",
+    "Users/Public/Pictures",
+    "Users/Public/Videos",
+    "Windows/Resources",
+    "Users/Default/AppData/Local/Microsoft/Windows/Burn",
+    "Users/Default/AppData/Local/Microsoft/Windows/Burn/Burn",
+    "Users/Default/Downloads",
+    "Users/Public/Downloads",
+    "Users/Default/Saved Games",
+    "Users/Default/Contacts",
+    "Users/Default/Links",
+    "Users/Default/Searches",
+    "Users/Default/AppData/Roaming/Microsoft/Internet Explorer",
+    "Users/Default/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch",
+    "Users/Default/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned",
+    "Users/Default/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/ImplicitAppShortcuts",
+    "Users/Default/AppData/Local/Programs",
+    "Users/Default/AppData/Local/Programs/Common",
+];
+
         && path_exists(&join(&config.drive_c, "Windows/Temp"))
 }
 
@@ -5916,6 +5958,10 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
     ] {
         if !ensure_dir(&dir) {
             ok = false;
+    for dir in PROFILE_FOLDERS {
+        ok &= ensure_dir(&join(&config.drive_c, dir));
+    }
+
         }
     }
 

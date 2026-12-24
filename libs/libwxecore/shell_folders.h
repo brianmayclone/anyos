@@ -159,6 +159,18 @@ static const uint16_t *known_folder(const uint8_t *id) {
     case 102: return u"C:\\Program Files";
     case 103: return u"C:\\Program Files\\Common Files";
     case 104: return u"C:\\Users";
+    case 105: return u"C:\\Users\\Default\\Downloads";
+    case 106: return u"C:\\Users\\Public";
+    case 107: return u"C:\\Users\\Public\\Downloads";
+    case 108: return u"C:\\Users\\Default\\Saved Games";
+    case 109: return u"C:\\Users\\Default\\Contacts";
+    case 110: return u"C:\\Users\\Default\\Links";
+    case 111: return u"C:\\Users\\Default\\Searches";
+    case 112: return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch";
+    case 113: return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\ImplicitAppShortcuts";
+    case 114: return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned";
+    case 115: return u"C:\\Users\\Default\\AppData\\Local\\Programs";
+    case 116: return u"C:\\Users\\Default\\AppData\\Local\\Programs\\Common";
     default: return folder_path(info->kind);
     }
 }

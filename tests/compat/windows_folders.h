@@ -402,9 +402,42 @@ static int known_folder_test(void) {
         {0x0139d44e, 0x49f26afe, 0xaf3d9086, 0xb8ffe6ca}, // CommonPrograms
         {0xc4aa340d, 0x4863f20f, 0x7ef8efaf, 0x25bae6f2}, // PublicDesktop
         {0xed4824af, 0x45a8dce4, 0x79fce281, 0x34360865}, // PublicDocuments
+        {0x1777f761, 0x4d8a68ad, 0xb730bd87, 0xdd33fa59}, // Favorites
+        {0xb97d20bb, 0x4c97f46a, 0x365e10ba, 0x54084308}, // Startup
+        {0x8983036c, 0x404b27c0, 0x2d10088f, 0x74fddc10}, // SendTo
+        {0x4bd8d571, 0x48d36d19, 0x224297be, 0x430e0820}, // Music
+        {0x18989b1d, 0x455b99b5, 0x7cab1c84, 0xfcdde474}, // Videos
+        {0xc5abbf53, 0x4121e17f, 0x62860089, 0x73c9c26f}, // NetHood
+        {0xa63293e8, 0x48db664e, 0x75df79a0, 0xf709059e}, // Templates
+        {0x82a5ea35, 0x47c5d9cd, 0x5de12996, 0x6e4e712f}, // CommonStartup
+        {0x9274bd8d, 0x41c3cfd1, 0x3fb15eb3, 0xf458a755}, // PrintHood
+        {0x352481e8, 0x425133be, 0x076085ba, 0x9dcfedca}, // InternetCache
+        {0x2b0f765d, 0x4171c0e9, 0xa6088e90, 0xf64fb811}, // Cookies
+        {0xd9dc8a3b, 0x432eb784, 0x115a81a7, 0x6359a730}, // History
+        {0x33e28130, 0x46764e1e, 0x39985a83, 0xbbc33b5c}, // Pictures
+        {0xb94237e7, 0x434757ac, 0x8cb05191, 0xf7d1326c}, // CommonTemplates
+        {0xd0384e7d, 0x4797bac3, 0xa2cb148f, 0xb592b329}, // CommonAdminTools
+        {0x724ef170, 0x4fefa42d, 0x0eb6269f, 0x4fba6f84}, // AdminTools
+        {0x3214fab5, 0x42989757, 0xa99261bb, 0xff44aade}, // PublicMusic
+        {0xb6ebfb86, 0x413c6907, 0xc24ff79a, 0xc57cf0ab}, // PublicPictures
+        {0x2400183a, 0x49fb6185, 0x394ad8a2, 0xa32b602a}, // PublicVideos
+        {0x8ad10c31, 0x42962adb, 0x70e4f7a8, 0x72c93212}, // ResourceDir
+        {0x9e52ab10, 0x49dff80d, 0x3043b8ac, 0x557868f5}, // CDBurning
+        {0x374de290, 0x4565123f, 0xc4396491, 0x7b465e92}, // Downloads
+        {0xdfdf76a2, 0x4d63c82a, 0x44566a90, 0x857345ac}, // Public
+        {0x3d644c9b, 0x4f301fb8, 0x70f6459b, 0xc0795f23}, // PublicDownloads
+        {0x4c5c32ff, 0x43b0bb9d, 0x722db4b5, 0xa4aa4ee5}, // SavedGames
+        {0x56784854, 0x462bc6cb, 0xe3886981, 0x82b8ac50}, // Contacts
+        {0xbfb9d5e0, 0x404cc6a9, 0x6daeb2b2, 0x6849afb6}, // Links
+        {0x7d1d3a04, 0x4115debb, 0x292fcf95, 0xda2029da}, // SavedSearches
+        {0x52a4f021, 0x48a97b75, 0x874b6b9f, 0x8fbc10a2}, // QuickLaunch
+        {0xbcb5256f, 0x4cee79f6, 0x34dc25b7, 0x46fd02e4}, // ImplicitAppShortcuts
+        {0x9e3995ab, 0x4f131f9c, 0xb24827b8, 0x74716c4b}, // UserPinned
+        {0x5cd7aee2, 0x4a672219, 0x9c6c5db8, 0xcb6056e1}, // UserProgramFiles
+        {0xbcbd3057, 0x4622ca5c, 0x56bc2db4, 0x16e50adb}, // UserProgramFilesCommon
     };
     for (unsigned j = 0; j < sizeof common / sizeof *common; ++j) {
-        if (SHGetKnownFolderPath(common[j], 0x1000, 0, &one) || !one || !*one)
+        if (SHGetKnownFolderPath(common[j], 0, 0, &one) || !one || !*one)
             return 0;
         CoTaskMemFree(one);
     }
