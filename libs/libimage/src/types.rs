@@ -11,6 +11,7 @@ pub const FMT_JPEG: u32 = 3;
 pub const FMT_GIF: u32 = 4;
 pub const FMT_ICO: u32 = 5;
 pub const FMT_WEBP: u32 = 6;
+pub const FMT_TIFF: u32 = 7;
 
 /// Error codes returned by image functions.
 pub const ERR_OK: i32 = 0;

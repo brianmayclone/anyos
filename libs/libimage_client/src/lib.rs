@@ -13,7 +13,7 @@ pub mod raw;
 
 pub use raw::{
     ImageInfo, VideoInfo, FMT_BMP, FMT_GIF, FMT_ICO, FMT_JPEG, FMT_MJV, FMT_PNG, FMT_UNKNOWN,
-    FMT_WEBP,
+    FMT_TIFF, FMT_WEBP,
 };
 
 /// Scale mode: stretch to fill, ignoring aspect ratio.
@@ -235,6 +235,7 @@ pub fn format_name(format: u32) -> &'static str {
         FMT_GIF => "GIF",
         FMT_ICO => "ICO",
         FMT_WEBP => "WebP",
+        FMT_TIFF => "TIFF",
         FMT_MJV => "MJV",
         _ => "Unknown",
     }

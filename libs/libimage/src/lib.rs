@@ -14,6 +14,7 @@ pub mod jpeg_tables;
 pub mod gif;
 pub mod ico;
 pub mod webp;
+pub mod tiff;
 pub mod lzw;
 pub mod video;
 pub mod scale;

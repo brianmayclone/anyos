@@ -134,6 +134,10 @@ extern "C" fn image_probe(data: *const u8, len: u32, info: *mut ImageInfo) -> i3
         *out = i;
         return crate::types::ERR_OK;
     }
+    if let Some(i) = crate::tiff::probe(data) {
+        *out = i;
+        return crate::types::ERR_OK;
+    }
 
     crate::types::ERR_UNSUPPORTED
 }
@@ -185,6 +189,9 @@ extern "C" fn image_decode(
     // WebP: RIFF....WEBP
     if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
         return crate::webp::decode(data, out, scratch);
+    }
+    if data[0..4] == *b"II*\0" || data[0..4] == *b"MM\0*" {
+        return crate::tiff::decode(data, out, scratch);
     }
 
     crate::types::ERR_UNSUPPORTED

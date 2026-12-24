@@ -38,6 +38,7 @@ The **libimage** DLL is a shared library for decoding/encoding images and video 
   - [GIF](#gif)
   - [ICO](#ico)
   - [WebP](#webp)
+  - [TIFF](#tiff)
   - [MJV (Video)](#mjv-video)
 - [Error Handling](#error-handling)
 - [Examples](#examples)
@@ -161,6 +162,7 @@ pub struct VideoInfo {
 | `FMT_GIF` | 4 | `GIF87a` or `GIF89a` |
 | `FMT_ICO` | 5 | `\x00\x00\x01\x00` (reserved=0, type=1) |
 | `FMT_WEBP` | 6 | `RIFF....WEBP` |
+| `FMT_TIFF` | 7 | `II*\0` or `MM\0*` |
 | `FMT_MJV` | 10 | `MJV1` |
 
 ### Scale Mode Constants
@@ -193,7 +195,7 @@ Error type returned by decode functions.
 pub fn probe(data: &[u8]) -> Option<ImageInfo>
 ```
 
-Detect the image format from magic bytes and parse the header for dimensions. Supports BMP, PNG, JPEG, GIF, ICO, and WebP formats.
+Detect the image format from magic bytes and parse the header for dimensions. Supports BMP, PNG, JPEG, GIF, ICO, WebP, and TIFF formats.
 
 **Parameters:**
 - `data` -- Raw image file bytes (at least 8 bytes required)
@@ -243,6 +245,7 @@ Convert a format constant to a human-readable string.
 | `FMT_GIF` | `"GIF"` |
 | `FMT_ICO` | `"ICO"` |
 | `FMT_WEBP` | `"WebP"` |
+| `FMT_TIFF` | `"TIFF"` |
 | `FMT_MJV` | `"MJV"` |
 | other | `"Unknown"` |
 
@@ -603,6 +606,23 @@ VP8L supports all transform types: SUBTRACT_GREEN, PREDICTOR_TRANSFORM (all 14 m
 
 **Magic bytes:** `RIFF` at offset 0 and `WEBP` at offset 8.
 
+### TIFF
+
+| Feature | Supported |
+|---------|-----------|
+| Both byte orders | Yes |
+| Strips and tiles, samples together or in planes | Yes |
+| Uncompressed, LZW, Deflate, PackBits | Yes |
+| JPEG and fax compression | No |
+| Black and white, gray, palette, RGB, CMYK | Yes |
+| 8 and 16 bits per sample, 1, 2 and 4 bits for gray and palette | Yes |
+| Alpha, multiplied or not | Yes |
+| Several pictures in one file | `probe()`/`decode()` read the first; the Rust module `tiff` offers `pages`, `probe_page`, `decode_page` and `resolution` |
+
+**Scratch needed:** 0 bytes (uses internal allocation)
+
+**Magic bytes:** `II*\0` or `MM\0*` at offset 0.
+
 ### MJV (Video)
 
 Motion JPEG Video -- a simple container for a sequence of JPEG frames.
@@ -633,7 +653,7 @@ Each frame is an independent baseline JPEG that can be decoded in any order.
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| `probe()` returns `None` | File is not BMP/PNG/JPEG/GIF/ICO/WebP or too short | Check file format, ensure >= 8 bytes |
+| `probe()` returns `None` | File is not BMP/PNG/JPEG/GIF/ICO/WebP/TIFF or too short | Check file format, ensure >= 8 bytes |
 | `video_probe()` returns `None` | File is not MJV or too short | Check file format, ensure >= 32 bytes |
 | `InvalidData` | Corrupt header, truncated file | Verify file integrity |
 | `Unsupported` | 16-bit PNG, RLE BMP | Convert to supported format |
