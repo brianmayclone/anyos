@@ -31,33 +31,27 @@ impl Control for StatusIndicator {
         let b = &self.text_base.base;
         let ctx = prepare_render(b, ax, ay);
         let tc = crate::theme::colors();
-        let dot_color = match b.state {
-            0 => tc.text_disabled,
-            1 => tc.success,
-            2 => tc.warning,
-            _ => tc.destructive,
-        };
-        let dot_size = crate::theme::scale(10).min(ctx.h).min(ctx.w);
-        let dot_radius = crate::theme::scale(5);
-        crate::controls::chrome::draw_surface(
-            surface,
-            ctx.x,
-            ctx.y + ((ctx.h - dot_size) / 2) as i32,
-            dot_size,
-            dot_size,
-            dot_radius,
-            crate::controls::chrome::accent_palette(dot_color, false, false, false),
-        );
+        let style = self.text_base.text_style;
+        let fs = crate::draw::scale_font(style.font_size);
+        let side = super::mark::side(fs).min(ctx.h).min(ctx.w);
+        let y = ctx.y + (ctx.h - side) as i32 / 2;
+        if b.state == 0 {
+            // Nothing to report.
+            let dot = side / 2;
+            let inset = ((side - dot) / 2) as i32;
+            crate::draw::fill_rounded_rect(surface, ctx.x + inset, y + inset, dot, dot, dot / 2, tc.text_disabled);
+        } else {
+            let mark = b.state.min(super::mark::INFO);
+            super::mark::draw(surface, mark, ctx.x, y, side, super::mark::color(mark));
+        }
         if !self.text_base.text.is_empty() {
-            let fs = crate::draw::scale_font(self.text_base.text_style.font_size);
-            let fid = self.text_base.text_style.font_id;
             crate::draw::draw_text_ex(
                 surface,
-                ctx.x + crate::theme::scale_i32(14),
-                crate::draw::caption_y(ctx.y, ctx.h, fid, fs),
-                tc.text,
+                ctx.x + super::mark::advance(super::mark::INFO, fs) as i32,
+                crate::draw::caption_y(ctx.y, ctx.h, style.font_id, fs),
+                if style.text_color != 0 { style.text_color } else { tc.text },
                 &self.text_base.text,
-                fid,
+                style.font_id,
                 fs,
             );
         }

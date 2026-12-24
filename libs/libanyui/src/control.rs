@@ -380,6 +380,7 @@ pub struct ControlStyle {
     pub mnemonic: u32,
     pub plain_list: bool,
     pub flat: bool,
+    pub mark: u32,
 }
 
 impl ControlStyle {
@@ -399,6 +400,7 @@ impl ControlStyle {
             STYLE_MNEMONIC => self.mnemonic = value,
             STYLE_PLAIN_LIST => self.plain_list = value != 0,
             STYLE_FLAT => self.flat = value != 0,
+            STYLE_MARK => self.mark = value,
             _ => {}
         }
     }
@@ -421,6 +423,8 @@ pub const STYLE_MNEMONIC: u32 = 12;
 pub const STYLE_PLAIN_LIST: u32 = 13;
 /// Without a frame until the pointer is over it.
 pub const STYLE_FLAT: u32 = 14;
+/// Symbol in front of a caption, see `controls/mark.rs`. Zero hides it.
+pub const STYLE_MARK: u32 = 15;
 
 impl Default for TextStyle {
     fn default() -> Self {

@@ -982,7 +982,11 @@ pub(crate) fn child(
 }
 
 pub(crate) fn symbol(name: &str, color: u32, logical_size: u32) -> Vec<u32> {
-    let size = crate::theme::scale(logical_size);
+    symbol_at(name, color, crate::theme::scale(logical_size))
+}
+
+/// Symbol with a side in device pixels, empty if there is none of this name.
+pub(crate) fn symbol_at(name: &str, color: u32, size: u32) -> Vec<u32> {
     let mut pixels = vec![0; (size * size) as usize];
     if libimage_client::iconpack_render_cached(name, false, size, color, &mut pixels).is_err() {
         pixels.clear();

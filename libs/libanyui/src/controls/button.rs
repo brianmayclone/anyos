@@ -21,7 +21,7 @@ impl Button {
             let style = self.text_base.text_style;
             let (tw, _) =
                 crate::draw::measure_text_ex(&self.text_base.text, style.font_id, style.font_size);
-            (tw + 34).min(0xFFFF) as u32
+            (tw + super::mark::advance(b.style.mark, style.font_size) + 34).min(0xFFFF)
         } else {
             b.w
         };

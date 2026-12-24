@@ -56,9 +56,11 @@ impl Control for Label {
 
         // Handle multiline text (split on '\n')
         let mut text = &self.text_base.text;
-        let text_x = x + pad_left;
-        let text_w = w as i32 - pad_left - pad_right;
-        let content = surface.with_clip(text_x, y, text_w.max(0) as u32, h);
+        let mark = if text.is_empty() { 0 } else { b.style.mark };
+        let lead = crate::controls::mark::advance(mark, fs) as i32;
+        let text_x = x + pad_left + lead;
+        let text_w = w as i32 - pad_left - pad_right - lead;
+        let content = surface.with_clip(text_x - lead, y, (text_w + lead).max(0) as u32, h);
         // Use the same vertical alignment for captions and right-aligned form labels.
         let mut line_count = text.iter().filter(|&&c| c == b'\n').count() + 1;
         let mut line_h = fs as i32 + crate::theme::scale_i32(2);
@@ -130,6 +132,9 @@ impl Control for Label {
                 text_x
             };
 
+            if line_idx == 0 && lead != 0 {
+                crate::controls::mark::draw_beside(&content, mark, tx - lead, line_y, fid, fs, crate::controls::mark::color(mark));
+            }
             crate::draw::draw_text_ex(&content, tx, line_y, text_color, line, fid, fs);
             if b.style.mnemonic != 0 {
                 super::chrome::draw_mnemonic(

@@ -157,6 +157,7 @@ impl Control {
     pub fn set_visible(&self, _visible: bool) {}
     pub fn set_color(&self, _color: u32) {}
     pub fn set_style(&self, _key: u32, _value: u32) {}
+    pub fn set_mark(&self, _mark: crate::Mark) {}
     pub fn set_text(&self, text: &str) {
         update_control(self.id, |entry| {
             entry.text.clear();

@@ -54,6 +54,10 @@ mod text_find;
 mod checkbox;
 #[path = "../libs/libanyui/src/controls/chrome.rs"]
 pub mod chrome;
+#[path = "../libs/libanyui/src/controls/mark.rs"]
+pub mod mark;
+#[path = "../libs/libanyui/src/controls/label.rs"]
+mod label;
 #[path = "../libs/libanyui/src/controls/textfield.rs"]
 pub mod textfield;
 #[path = "../libs/libanyui/src/text_hit.rs"]
@@ -96,7 +100,7 @@ mod view;
 #[path = "../libs/libanyui/src/controls/slider.rs"]
 mod slider;
 mod controls {
-    pub use crate::{chrome, textfield};
+    pub use crate::{chrome, mark, textfield};
     pub use crate::{expander,groupbox};
     pub(crate) use crate::scroll_view;
 }
@@ -176,10 +180,11 @@ mod draw {
         y + (height as i32 - (size as i32 + 3)).div_euclid(2)
     }
     pub fn blit_argb(s: &Surface, x: i32, y: i32, w: u32, h: u32, pixels: &[u32]) {
-        assert_eq!(h, 1);
-        assert!(x >= 0 && y >= 0 && x as u32 + w <= s.1 && (y as u32) < s.2);
-        let offset = y as usize * s.1 as usize + x as usize;
-        unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), s.0.add(offset), w as usize) }
+        assert!(x >= 0 && y >= 0 && x as u32 + w <= s.1 && y as u32 + h <= s.2);
+        for (row, line) in pixels.chunks_exact(w as usize).take(h as usize).enumerate() {
+            let offset = (y as usize + row) * s.1 as usize + x as usize;
+            unsafe { std::ptr::copy_nonoverlapping(line.as_ptr(), s.0.add(offset), w as usize) }
+        }
     }
     // Predictable font metrics verify sizing without depending on the DLL.
     pub fn measure_text_ex(text: &[u8], font_id: u16, size: u16) -> (u32, u32) {
@@ -462,6 +467,55 @@ fn anchored_controls_follow_the_edges_without_drifting() {
 mod dialog_layout;
 mod dialogs {
     pub(crate) use super::dialog_layout as layout;
+    /// A full square stands for every symbol.
+    pub(crate) fn symbol_at(_: &str, color: u32, size: u32) -> Vec<u32> {
+        vec![color; (size * size) as usize]
+    }
+}
+
+/// Columns and rows that have this colour.
+fn extent(pixels: &[u32], width: usize, color: u32) -> Option<(usize, usize, usize, usize)> {
+    let hits: Vec<_> = (0..pixels.len()).filter(|&i| pixels[i] == color).map(|i| (i % width, i / width)).collect();
+    let (xs, ys) = (hits.iter().map(|p| p.0), hits.iter().map(|p| p.1));
+    Some((xs.clone().min()?, ys.clone().min()?, xs.max()? + 1, ys.max()? + 1))
+}
+
+#[test]
+fn a_mark_stands_before_the_text_and_leaves_its_colour() {
+    let caption = |kind, text: &str, w, h| {
+        let mut base = TextControlBase::new(ControlBase::new(1, 0, 0, 0, w, h)).with_text(text.as_bytes());
+        base.text_style.font_id = 7;
+        base.base.style.set(control::STYLE_MARK, kind);
+        base
+    };
+    let draw = |control: &dyn Control| {
+        let mut pixels = vec![0xff101010u32; 200 * 40];
+        control.render(&draw::Surface(pixels.as_mut_ptr(), 200, 40), 0, 0);
+        (pixels, draw::CAPTION.get().0)
+    };
+    let red = theme::colors().destructive;
+    let side = mark::side(14) as usize;
+    let lead = mark::advance(mark::ERROR, 14) as i32;
+    // Without a mark and without a text nothing moves or appears.
+    assert_eq!(draw(&label::Label::new(caption(0, "x", 180, 20))).1, 0);
+    assert_eq!(extent(&draw(&label::Label::new(caption(mark::ERROR, "", 180, 20))).0, 200, red), None);
+
+    let (pixels, x) = draw(&label::Label::new(caption(mark::ERROR, "x", 180, 20)));
+    assert_eq!(x, lead);
+    let place = extent(&pixels, 200, red).unwrap();
+    assert_eq!((place.0, place.2), (0, side));
+
+    // In the middle of a label or button, mark and text are one unit.
+    let mut middle = caption(mark::ERROR, "x", 180, 40);
+    middle.base.state = 1;
+    let (pixels, x) = draw(&label::Label::new(middle));
+    let place = extent(&pixels, 200, red).unwrap();
+    assert_eq!(x - place.0 as i32, lead);
+    assert!((place.0 as i32 - (180 - (x + 42))).abs() <= 1);
+    let (pixels, x) = draw(&button::Button::new(caption(mark::DELETE, "x", 180, 40)));
+    let place = extent(&pixels, 200, red).unwrap();
+    assert!((place.0 as i32 - (180 - (x + 42))).abs() <= 1);
+    assert!(((place.1 + place.3) as i32 - 40).abs() <= 2);
 }
 #[path = "../libs/libanyui/src/controls/ring.rs"]
 mod ring;

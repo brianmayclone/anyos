@@ -39,6 +39,8 @@
 //! MATCH_END                              end of FIND_TEXT results
 //! ```
 //!
+//! A symbol in front of a text is named in brackets, such as `[error] No network`.
+//!
 //! Fields are separated by a single tab `\t`; `<text>` is the last field and
 //! may contain spaces.  A tab inside text is escaped as `\t` (two chars).
 
@@ -407,7 +409,10 @@ fn ctrl_line(
     let kind = controls[idx].kind();
     let (ax, ay) = control::abs_position(controls, id);
     let text = get_text_by_id(controls, id).unwrap_or_default();
-    let escaped = escape_tab(&text);
+    let mut escaped = escape_tab(&text);
+    if let Some(word) = semantic::mark_word(controls[idx].as_ref()) {
+        escaped = format!("[{word}] {escaped}");
+    }
     let vis = if base.visible { 1 } else { 0 };
     let dis = if base.disabled { 1 } else { 0 };
     let _ = st; // reserved for future use

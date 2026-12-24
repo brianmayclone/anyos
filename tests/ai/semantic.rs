@@ -264,3 +264,16 @@ fn labels_require_an_explicit_click_handler() {
     assert_eq!(data(cmd)["id"].as_u64(), Some(6));
     assert_eq!(EVENTS.take(), [(6, control::EVENT_CLICK)]);
 }
+
+#[test]
+fn marks_are_named_for_programs_that_read_the_interface() {
+    let mut label = crate::label::Label::new(
+        TextControlBase::new(ControlBase::new(1, 0, 0, 0, 100, 20)).with_text(b"No network"),
+    );
+    assert_eq!(semantic::mark_word(&label), None);
+    label.base_mut().style.set(control::STYLE_MARK, crate::mark::ERROR);
+    assert_eq!(semantic::mark_word(&label), Some("error"));
+    // Without a text there is no symbol either.
+    label.text_base.text.clear();
+    assert_eq!(semantic::mark_word(&label), None);
+}

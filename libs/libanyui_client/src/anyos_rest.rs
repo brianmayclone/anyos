@@ -91,6 +91,8 @@ pub const STYLE_MNEMONIC: u32 = 12;
 pub const STYLE_PLAIN_LIST: u32 = 13;
 /// A drop-down list without a frame until the pointer is over it.
 pub const STYLE_FLAT: u32 = 14;
+/// Symbol in front of a caption, a `Mark`.
+pub const STYLE_MARK: u32 = 15;
 
 // ── Orientation constants ───────────────────────────────────────────
 
@@ -336,6 +338,7 @@ struct AnyuiLib {
     datagrid_get_row_count: extern "C" fn(u32) -> u32,
     datagrid_set_selection_mode: extern "C" fn(u32, u32),
     datagrid_set_editable_columns: extern "C" fn(u32, u32),
+    datagrid_set_cell_marks: extern "C" fn(u32, *const u8, u32),
     datagrid_edit_cell: extern "C" fn(u32, u32, u32) -> u32,
     datagrid_is_editing: extern "C" fn(u32) -> u32,
     datagrid_set_row_editor_kinds: extern "C" fn(u32, *const u8, u32),
@@ -746,6 +749,7 @@ pub fn init() -> bool {
             datagrid_get_row_count: resolve(&handle, "anyui_datagrid_get_row_count"),
             datagrid_set_selection_mode: resolve(&handle, "anyui_datagrid_set_selection_mode"),
             datagrid_set_editable_columns: resolve(&handle, "anyui_datagrid_set_editable_columns"),
+            datagrid_set_cell_marks: resolve(&handle, "anyui_datagrid_set_cell_marks"),
             datagrid_edit_cell: resolve(&handle, "anyui_datagrid_edit_cell"),
             datagrid_is_editing: resolve(&handle, "anyui_datagrid_is_editing"),
             datagrid_set_row_editor_kinds: resolve(&handle, "anyui_datagrid_set_row_editor_kinds"),
@@ -1126,6 +1130,12 @@ impl Control {
         if let Some(set_style) = lib().set_style {
             set_style(self.id, key, value);
         }
+    }
+
+    /// Put a symbol in front of the text of a label or button. The text keeps
+    /// its normal colour.
+    pub fn set_mark(&self, mark: Mark) {
+        self.set_style(STYLE_MARK, mark as u32);
     }
 
     // ── Text ──

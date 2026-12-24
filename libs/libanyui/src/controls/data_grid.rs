@@ -156,6 +156,8 @@ pub struct DataGrid {
     /// Per-cell offset into `char_colors`. One entry per cell.
     /// `u32::MAX` means no per-char colors (use cell default).
     char_color_offsets: Vec<u32>,
+    /// One mark per cell, see `mark.rs`.
+    cell_marks: Vec<u8>,
     cell_icons: Vec<Option<CellIcon>>,
     pub(crate) row_count: usize,
     sort_column: Option<usize>,
@@ -229,6 +231,7 @@ impl DataGrid {
             cell_bg_colors: Vec::new(),
             char_colors: Vec::new(),
             char_color_offsets: Vec::new(),
+            cell_marks: Vec::new(),
             cell_icons: Vec::new(),
             row_count: 0,
             sort_column: None,
@@ -417,6 +420,14 @@ impl DataGrid {
     pub fn set_cell_colors(&mut self, colors: &[u32]) {
         if self.cell_colors.as_slice() != colors {
             self.cell_colors = colors.to_vec();
+            self.base.mark_dirty();
+        }
+    }
+
+    /// Marks in front of the texts, one per cell and 0 for none.
+    pub fn set_cell_marks(&mut self, marks: &[u8]) {
+        if self.cell_marks.as_slice() != marks {
+            self.cell_marks = marks.to_vec();
             self.base.mark_dirty();
         }
     }
@@ -1331,6 +1342,14 @@ impl Control for DataGrid {
                             );
                             icon_offset = row_indent + iw + icon_gap;
                         }
+                    }
+                    let mark = self.cell_marks.get(cell_idx).copied().unwrap_or(0) as u32;
+                    if mark != 0 && col.align == CellAlign::Left {
+                        let ink = if selected { 0xFFFFFFFF } else { super::mark::color(mark) };
+                        let side = super::mark::side(fs);
+                        let x = col_x + lead_pad(disp_col) + icon_offset;
+                        super::mark::draw(&cell_clip, mark, x, row_y + (rh_s - side as i32) / 2, side, ink);
+                        icon_offset += super::mark::advance(mark, fs) as i32;
                     }
 
                     let editing_this_cell =

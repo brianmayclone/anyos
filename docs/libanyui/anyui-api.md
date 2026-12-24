@@ -740,13 +740,44 @@ fn clear(&self)
 
 ### StatusIndicator
 
-Status dot with label.
+Symbol with a text for a state that stays visible.
 
 ```rust
 StatusIndicator::new(label: &str) -> Self
+fn set(&self, mark: Mark, text: &str)       // Mark::None shows a grey dot
 ```
 
-Use `set_color()` for indicator color.
+#### Marks: success, warning, failure
+
+Do not colour texts green, orange or red. The text keeps its normal colour and
+a symbol in front of it says what it reports. Only the symbol has a colour, and
+its shape says the same without one.
+
+| `Mark` | Symbol | Use |
+|--------|--------|-----|
+| `Success` | check in a circle | something worked |
+| `Warning` | triangle with an exclamation mark | needs attention |
+| `Error` | cross in a circle | something failed |
+| `Info` | i in a circle | a hint |
+| `Delete` | bin | buttons that remove something |
+
+```rust
+let note = ui::Label::new("");
+note.set_mark(ui::Mark::Error);             // any label or button
+note.set_text(t("No connection"));          // an empty text shows no symbol
+
+remove.set_mark(ui::Mark::Delete);          // instead of red letters
+
+// One mark per cell of a DataGrid, Mark::None for ordinary rows.
+grid.set_cell_marks(&marks);                // flat: row * columns + column
+```
+
+In tables, mark only what needs attention. The marks follow the design and the
+scale of the screen, and programs that read the interface get their names (`mark`
+in the output of the interface service, `[error] …` in `uictl tree`).
+
+Colours stay where they are the content: syntax, terminal output, comparisons,
+charts, calendars and colours chosen by the user.
 
 ### ColorWell
 
@@ -2039,7 +2070,7 @@ End-to-end latency: **4-9ms** (vs 18-53ms with fixed timer).
 | 23 | ContextMenu | Container | Popup menu |
 | 24 | Tooltip | Container | Tooltip popup |
 | 25 | ImageView | Leaf | Image display |
-| 26 | StatusIndicator | Leaf | Status dot |
+| 26 | StatusIndicator | Leaf | Status symbol with text |
 | 27 | ColorWell | Leaf | Color picker |
 | 28 | SearchField | Leaf | Search input |
 | 29 | TextArea | Leaf | Multi-line text |

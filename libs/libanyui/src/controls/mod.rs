@@ -29,6 +29,7 @@ pub mod icon_button;
 pub mod image_view;
 pub mod label;
 pub mod link_label;
+pub mod mark;
 pub mod list_box;
 pub mod navbar;
 pub mod plain_button;

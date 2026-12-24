@@ -2523,6 +2523,20 @@ pub extern "C" fn anyui_datagrid_set_cell_colors(id: ControlId, colors: *const u
 }
 
 #[no_mangle]
+pub extern "C" fn anyui_datagrid_set_cell_marks(id: ControlId, marks: *const u8, count: u32) {
+    let st = state();
+    if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
+        if let Some(dg) = as_data_grid(ctrl) {
+            if !marks.is_null() && count > 0 {
+                dg.set_cell_marks(unsafe { core::slice::from_raw_parts(marks, count as usize) });
+            } else {
+                dg.set_cell_marks(&[]);
+            }
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn anyui_datagrid_set_cell_bg_colors(id: ControlId, colors: *const u32, count: u32) {
     let st = state();
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {

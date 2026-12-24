@@ -180,8 +180,14 @@ impl Control for PlainButton {
             };
             let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
             let (tw, _) = crate::draw::text_size_at(&self.text_base.text, font_size);
-            let tx = x + (w as i32 - tw as i32) / 2;
+            let mark = b.style.mark;
+            let lead = super::mark::advance(mark, font_size) as i32;
+            let tx = x + (w as i32 - tw as i32 - lead) / 2 + lead;
             let ty = crate::draw::caption_y(y, h, 0, font_size);
+            if lead != 0 {
+                let color = if disabled { text_color } else { super::mark::color(mark) };
+                super::mark::draw_beside(surface, mark, tx - lead, ty, 0, font_size, color);
+            }
             crate::draw::draw_text_sized(
                 surface,
                 tx,

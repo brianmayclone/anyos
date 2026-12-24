@@ -203,6 +203,16 @@ impl<'a> Tree<'a> {
     }
 }
 
+/// What the symbol in front of a text says. A text without letters has none.
+pub(super) fn mark_word(c: &dyn crate::control::Control) -> Option<&'static str> {
+    use crate::controls::mark;
+    match c.kind() {
+        ControlKind::StatusIndicator => mark::word(c.base().state.min(mark::INFO)),
+        _ if c.text().is_empty() => None,
+        _ => mark::word(c.base().style.mark),
+    }
+}
+
 fn inspect(st: &AnyuiState, window: &str, after: &str) -> Result<Value> {
     let window = number(window)?;
     let after = number(after)?;
@@ -233,6 +243,9 @@ fn inspect(st: &AnyuiState, window: &str, after: &str) -> Result<Value> {
             v.set("protected", true.into());
         } else {
             v.set("state", (c.state_val() as i64).into());
+            if let Some(word) = mark_word(c.as_ref()) {
+                v.set("mark", word.into());
+            }
             if c.kind() == ControlKind::TextField {
                 let text = short(c.text());
                 v.set("value", text.into());

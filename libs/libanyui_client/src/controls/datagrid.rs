@@ -286,6 +286,12 @@ impl DataGrid {
         );
     }
 
+    /// Set symbols in front of the texts (flat, `row * columns + column`).
+    /// Only cells aligned to the left show them.
+    pub fn set_cell_marks(&self, marks: &[crate::Mark]) {
+        (lib().datagrid_set_cell_marks)(self.ctrl.id, marks.as_ptr() as *const u8, marks.len() as u32);
+    }
+
     /// Set an icon (ARGB pixels) for a specific cell.
     pub fn set_cell_icon(&self, row: u32, col: u32, pixels: &[u32], w: u32, h: u32) {
         (lib().datagrid_set_cell_icon)(self.ctrl.id, row, col, pixels.as_ptr(), w, h);

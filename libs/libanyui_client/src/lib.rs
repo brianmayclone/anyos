@@ -18,6 +18,9 @@ pub use anyos_std::dock;
 #[path = "../../libanyui/src/dpi.rs"]
 pub mod dpi;
 
+mod mark;
+pub use mark::Mark;
+
 // ── Host mode: stub implementations ─────────────────────────────────────────
 #[cfg(feature = "host")]
 mod host;

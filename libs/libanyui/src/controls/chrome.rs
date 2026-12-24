@@ -156,11 +156,14 @@ pub fn draw_caption(
     let style = text.text_style;
     let size = crate::draw::scale_font(style.font_size);
     let (tw, _) = crate::draw::measure_text_ex(&text.text, style.font_id, size);
-    let tx = if centered {
-        x + w.saturating_sub(tw) as i32 / 2
+    let mark = text.base.style.mark;
+    let lead = super::mark::advance(mark, size);
+    let mark_x = if centered {
+        x + w.saturating_sub(tw + lead) as i32 / 2
     } else {
         x
     };
+    let tx = mark_x + lead as i32;
     let ty = crate::draw::caption_y(y, h, style.font_id, size);
     let tc = crate::theme::colors();
     let ink = if text.base.disabled {
@@ -171,6 +174,11 @@ pub fn draw_caption(
         default_color
     };
     let clip = s.with_clip(x, y, w, h);
+    if lead != 0 {
+        // On a coloured button the mark has the colour of the text.
+        let color = if text.base.disabled || text.base.color != 0 { ink } else { super::mark::color(mark) };
+        super::mark::draw_beside(&clip, mark, mark_x, ty, style.font_id, size, color);
+    }
     crate::draw::draw_text_ex(
         &clip,
         tx,
