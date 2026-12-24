@@ -70,6 +70,16 @@ static void classes(void) {
     }
     CoUninitialize();
 }
+// One second of sound ends by itself. A busy computer may play it later.
+static void ends(Object *sound) {
+    U start = GetTickCount(), status = 1;
+    while (status) {
+        NEED(GetTickCount() - start < 5000);
+        Sleep(20);
+        OK(M(sound, 9, U *)(sound, &status));
+    }
+    NEED(GetTickCount() - start > 500);
+}
 static U devices;
 static int __stdcall device(const U *guid, const char *text, const char *module, void *context) {
     NEED(text && text[0] && module && context == &devices);
@@ -196,9 +206,7 @@ void mainCRTStartup(void) {
     OK(M(copy, 12, U, U, U)(copy, 0, 0, 0));
     OK(M(space, 10, float *)(space, at));
     NEED(at[0] == 2);
-    Sleep(1200);
-    OK(M(copy, 9, U *)(copy, &status));
-    NEED(!status);
+    ends(copy);
     M(space, 2)(space);
     NEED(M(copy, 2)(copy) == 0);
 
@@ -222,9 +230,7 @@ void mainCRTStartup(void) {
     tone(p + 4, 6, 48000, 1069737171, 92649280);
     OK(M(s, 19, void *, U, void *, U)(s, p, n, 0, 0));
     OK(M(s, 12, U, U, U)(s, 0, 0, 0));
-    Sleep(1200);
-    OK(M(s, 9, U *)(s, &status));
-    NEED(!status);
+    ends(s);
     NEED(M(s, 2)(s) == 0);
     M(events, 2)(events);
     NEED(M(b, 2)(b) == 0);
