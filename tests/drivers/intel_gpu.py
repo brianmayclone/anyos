@@ -561,6 +561,11 @@ def main():
             json.dump(device.registers.values, f)
     if device.lit:
         print(f"screen: switched off {device.registers.dark} times")
+    if device.lit and args.panel:
+        off = [name for name, at, bit in (("pipe", 0x7F008, 31), ("port", 0x64000, 31), ("panel", 0xC7204, 0),
+                                          ("backlight", 0xC8250, 31))
+               if not device.registers.values.get(at, 0) >> bit & 1]
+        print(f"built-in display: {', '.join(off) + ' off' if off else 'on'}")
     if device.reserved:
         print(f"window: {device.through} accesses, {device.lost} without memory")
     if device.resets:

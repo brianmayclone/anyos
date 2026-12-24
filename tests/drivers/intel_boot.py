@@ -131,9 +131,10 @@ def run(args, work, image, name, expect, model=(), stop=None):
         level = {"module": "80", "module-lit": "40", "module-hang": "40"}.get(name)
         # The test pattern has a few hundred colours.
         return bool(seen) and int(seen[1]) > 1000 and (level is None or bool(light) and light[1] == level)
-    if result == "PASS" and name in ("module-gone", "module-slow"):  # the screen was left alone
+    if result == "PASS" and name in ("module-gone", "module-deaf", "module-slow"):  # the screen was left alone
         told = (args.output / f"{name}-model.log").read_text()
-        return "of the firmware" in told and "switched off 0 times" in told
+        return ("of the firmware" in told and "switched off 0 times" in told and "built-in display: on" in told
+                and "backlight: 40%" in told)
     if result == "PASS" and name == "pointer":
         shown = [l for l in (args.output / "pointer-model.log").read_text().splitlines() if l.startswith("pointer:")]
         print("        ", *shown)
@@ -183,9 +184,11 @@ def main():
         checks = [("module", shown, ["--panel", "--reserved", "--save", state], None),
                   ("module-lit", shown, ["--panel", "--lit", state], None),  # the screen is on before the driver
                   ("module-monitor", shown, [], None),
-                  # The engines hang, the card is gone, or it is ready after the desktop.
+                  # The engines hang, the card is gone, the panel is silent, or it is ready after the desktop.
                   ("module-hang", r"wedged on init" + shown_later, ["--panel", "--lit", state, "--fault", "hang"], None),
                   ("module-gone", without, ["--panel", "--lit", state, "--fault", "gone"], None),
+                  ("module-deaf", r"its picture stays as it is[\s\S]*" + without,
+                   ["--panel", "--lit", state, "--fault", "deaf"], None),
                   ("module-slow", without + r"[\s\S]*too late, the desktop uses the screen|too late, the desktop"
                    r" uses the screen[\s\S]*Userspace started", ["--panel", "--lit", state, "--fault", "slow"], None)]
         if args.module.stat().st_size == 0:

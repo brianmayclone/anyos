@@ -1,0 +1,105 @@
+A notebook whose panel does not answer keeps the picture of the firmware. The
+driver would switch it off and find no screen to show anything on.
+
+--- a/drivers/gpu/drm/i915/display/intel_dp.c
++++ b/drivers/gpu/drm/i915/display/intel_dp.c
+@@ -6489,6 +6489,7 @@ static bool intel_edp_init_connector(str
+ 	return true;
+ 
+ out_vdd_off:
++	display->panel_silent = true;
+ 	intel_pps_vdd_off_sync(intel_dp);
+ 	intel_bios_fini_panel(&connector->panel);
+ 
+--- a/drivers/gpu/drm/i915/display/intel_display_core.h
++++ b/drivers/gpu/drm/i915/display/intel_display_core.h
+@@ -284,6 +284,11 @@ struct intel_display {
+ 	/* drm device backpointer */
+ 	struct drm_device *drm;
+ 
++	/* A built-in display that the firmware's tables name did not answer. */
++	bool panel_silent;
++	/* The firmware's picture stays on, with its entries in the address table. */
++	bool keep_picture;
++
+ 	/* Platform (and subplatform, if any) identification */
+ 	struct intel_display_platforms platform;
+ 
+--- a/drivers/gpu/drm/i915/display/intel_display_driver.c
++++ b/drivers/gpu/drm/i915/display/intel_display_driver.c
+@@ -423,6 +423,33 @@ bool intel_display_driver_check_access(s
+ 	return false;
+ }
+ 
++/* Is a screen on that none of the outputs found belongs to? */
++static bool intel_screen_without_output(struct intel_display *display)
++{
++	struct drm_i915_private *i915 = to_i915(display->drm);
++	struct intel_encoder *encoder;
++	struct intel_crtc *crtc;
++	intel_wakeref_t wakeref;
++	u32 pipes = 0;
++	enum pipe pipe;
++
++	wakeref = intel_display_power_get(i915, POWER_DOMAIN_INIT);
++	for_each_intel_crtc(display->drm, crtc) {
++		struct intel_crtc_state *state = intel_crtc_state_alloc(crtc);
++
++		if (!state)
++			continue;
++		if (intel_crtc_get_pipe_config(state) && !intel_crtc_is_joiner_secondary(state))
++			pipes |= BIT(crtc->pipe);
++		intel_crtc_destroy_state(&crtc->base, &state->uapi);
++	}
++	for_each_intel_encoder(display->drm, encoder)
++		if (encoder->get_hw_state(encoder, &pipe))
++			pipes &= ~BIT(pipe);
++	intel_display_power_put(i915, POWER_DOMAIN_INIT, wakeref);
++	return pipes != 0;
++}
++
+ /* part #2: call after irq install, but before gem init */
+ int intel_display_driver_probe_nogem(struct intel_display *display)
+ {
+@@ -475,6 +502,17 @@ int intel_display_driver_probe_nogem(str
+ 	intel_display_driver_disable_user_access(display);
+ 
+ 	drm_modeset_lock_all(display->drm);
++	/* The next step switches off what has no output. Better no driver than a
++	 * dark notebook. */
++	if (display->panel_silent && intel_screen_without_output(display)) {
++		drm_modeset_unlock_all(display->drm);
++		drm_err(display->drm, "the built-in display does not answer, its picture stays as it is\n");
++		intel_dp_tunnel_mgr_cleanup(display);
++		intel_gmbus_teardown(display);
++		display->keep_picture = true;
++		ret = -ENOLINK;
++		goto err_hdcp;
++	}
+ 	intel_modeset_setup_hw_state(i915, display->drm->mode_config.acquire_ctx);
+ 	intel_acpi_assign_connector_fwnodes(display);
+ 	drm_modeset_unlock_all(display->drm);
+--- a/drivers/gpu/drm/i915/gt/intel_ggtt.c
++++ b/drivers/gpu/drm/i915/gt/intel_ggtt.c
+@@ -1107,7 +1107,8 @@ static void ggtt_cleanup_hw(struct i915_
+ 	intel_vgt_deballoon(ggtt);
+ 
+ #ifdef __FreeBSD__
+-	ggtt_zap_ptes(ggtt);
++	if (!ggtt->vm.i915->display.keep_picture) /* nothing was entered yet */
++		ggtt_zap_ptes(ggtt);
+ #endif
+ 	ggtt->vm.cleanup(&ggtt->vm);
+ 
+--- a/drivers/gpu/drm/i915/i915_driver.c
++++ b/drivers/gpu/drm/i915/i915_driver.c
+@@ -877,7 +877,8 @@ out_runtime_pm_put:
+ 	enable_rpm_wakeref_asserts(&i915->runtime_pm);
+ 	i915_driver_late_release(i915);
+ out_pci_disable:
+-	pci_disable_device(pdev);
++	if (!display->keep_picture)
++		pci_disable_device(pdev);
+ 	i915_probe_error(i915, "Device initialization failed (%d)\n", ret);
+ 	return ret;
+ }

@@ -312,7 +312,7 @@ gibt das Modul nie zurück. Fehlt das Modul oder lässt es sich nicht laden, sta
 der Desktop auf dem Bild der Firmware. Das gilt auch, wenn die Karte nicht antwortet
 oder das Modul länger als 30 Sekunden braucht: Vor dem Umschalten fragt es mit `ak_display_begin`,
 ob der Desktop noch wartet. Hängen nur die Rechenwerke, zeigt i915 das Bild trotzdem. Antwortet
-das Display nicht, schaltet i915 es ab, und der Bildschirm bleibt dunkel. Gespeichert wird nichts, der nächste Start ist wieder normal.
+das eingebaute Display nicht, gibt i915 auf, bevor es etwas abschaltet, und das Bild der Firmware bleibt. Gespeichert wird nichts, der nächste Start ist wieder normal.
 
 Für AMD gibt es denselben Weg mit `gpu=amdgpu`, ohne Eintrag im Startmenü. Er ist nur
 übersetzt sowie ohne Karte und mit einer toten Karte gestartet. `tests/drivers/dead_cards.sh`
@@ -334,8 +334,8 @@ Der Test wählt den Menüpunkt und prüft an der Nachbildung den Anmeldebildschi
 eingebauten Display und auf einem Monitor. Ein weiterer Start (`module-lit`) übergibt ein
 eingebautes Display, das schon leuchtet und dessen Bild im reservierten Speicher liegt,
 wie es ein Notebook tut. Der Treiber schaltet es dabei einmal aus und wieder ein, die Helligkeit
-der Firmware bleibt. Den Registerstand dafür hinterlässt der erste Start. Drei weitere Starts
-(`module-hang`, `module-gone`, `module-slow`) prüfen die Fehlerfälle. Der
+der Firmware bleibt. Den Registerstand dafür hinterlässt der erste Start. Vier weitere Starts
+(`module-hang`, `module-gone`, `module-deaf`, `module-slow`) prüfen die Fehlerfälle. Der
 Stand einer echten Firmware kann abweichen. Auf echter Hardware ist das nicht gelaufen.
 
 #### Schlaf
