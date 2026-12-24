@@ -882,6 +882,7 @@ pub fn make_window(
     let html_collection_ctor = make_native_constructor(vm, "HTMLCollection", win_dom_ctor, None);
     super::lists::install(vm, super::lists::List::Nodes, &node_list_ctor);
     super::lists::install(vm, super::lists::List::Collection, &html_collection_ctor);
+    super::lists::install_attributes(vm);
     vm.named_global = Some(super::lists::named_global);
     vm.named_property = Some(super::lists::named_property);
     let attr_ctor = make_native_constructor(vm, "Attr", win_attr_ctor, node_proto.clone());

@@ -33,7 +33,9 @@
   adopt('NetworkInformation', navigator.connection, w.EventTarget); adopt('Permissions', navigator.permissions);
   adopt('Clipboard', navigator.clipboard, w.EventTarget); adopt('StorageManager', navigator.storage);
   make('Location'); Object.defineProperty(w.Location, Symbol.hasInstance, { value: function (v) { return v === w.location; }, configurable: true });
-  shape('NamedNodeMap', function (v) { return typeof v.getNamedItem === 'function'; });
+  var NodeMap = function NamedNodeMap() { throw new TypeError('Illegal constructor'); };
+  NodeMap.prototype = Object.getPrototypeOf(document.createElement('i').attributes); define('NamedNodeMap', NodeMap);
+  Object.defineProperty(NodeMap.prototype, 'constructor', { value: NodeMap, writable: true, configurable: true });
   shape('Selection', function (v) { return typeof v.getRangeAt === 'function'; });
   shape('MediaQueryList', function (v) { return typeof v.media === 'string' && 'matches' in v; }, w.EventTarget);
   shape('MutationRecord', function (v) { return 'addedNodes' in v && 'removedNodes' in v; }, null, 'type target addedNodes removedNodes previousSibling nextSibling attributeName attributeNamespace oldValue');

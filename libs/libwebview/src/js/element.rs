@@ -2019,8 +2019,9 @@ fn el_set_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Null;
     }
     let value = attr.get_property("value").to_js_string();
+    let old = el_attribute_node(vm, &[JsValue::String(name.clone().into())]);
     el_set_attribute(vm, &[JsValue::String(name.into()), JsValue::String(value.into())]);
-    attr
+    old
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -2920,22 +2921,46 @@ fn el_attributes(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         refresh_attribute_map(vm, &owner);
         return known;
     }
-    let map = make_array(Vec::new());
+    let map = super::lists::make(vm, super::lists::List::Attributes, Vec::new());
     map.set_hidden_property("__attributeOwner".into(), owner.clone());
-    map.set_hidden_property("item".into(), native_fn("item", |vm, args| {
+    owner.set_hidden_property(ATTRIBUTE_MAP.into(), map.clone());
+    refresh_attribute_map(vm, &owner);
+    map
+}
+
+/// NamedNodeMap.prototype (DOM, 4.9.1).
+pub(super) fn attribute_map_prototype(vm: &Vm) -> JsObject {
+    let mut proto = JsObject::new();
+    proto.prototype = Some(vm.object_proto.clone());
+    proto.internal_tag = Some(libjs::vm::NAMED_TAG.into());
+    proto.set("item".into(), native_fn("item", |vm, args| {
         let n = args.first().map_or(0., JsValue::to_number);
         if n < 0. {
             return JsValue::Null;
         }
         lookup_attribute(vm, |idx, _| idx == n as usize)
     }));
-    map.set_hidden_property("getNamedItem".into(), native_fn("getNamedItem", |vm, args| {
+    proto.set("getNamedItem".into(), native_fn("getNamedItem", |vm, args| {
         let name = arg_string(vm, args, 0);
         lookup_attribute(vm, |_, key| key.eq_ignore_ascii_case(&name))
     }));
-    owner.set_hidden_property(ATTRIBUTE_MAP.into(), map.clone());
-    refresh_attribute_map(vm, &owner);
-    map
+    proto.set("setNamedItem".into(), native_fn("setNamedItem", |vm, args| {
+        on_attribute_owner(vm, args, el_set_attribute_node)
+    }));
+    proto.set("removeNamedItem".into(), native_fn("removeNamedItem", |vm, args| {
+        let name = arg_string(vm, args, 0);
+        let attr = lookup_attribute(vm, |_, key| key.eq_ignore_ascii_case(&name));
+        on_attribute_owner(vm, &[attr], el_remove_attribute_node)
+    }));
+    proto
+}
+
+fn on_attribute_owner(vm: &mut Vm, args: &[JsValue], run: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
+    let owner = vm.current_this.get_property("__attributeOwner");
+    let map = core::mem::replace(&mut vm.current_this, owner);
+    let result = run(vm, args);
+    vm.current_this = map;
+    result
 }
 
 /// Bring a map that a script holds up to date after an attribute changed.
@@ -3006,6 +3031,22 @@ fn attribute_map_lookup_observes_pending_edits() {
         console.log(a.getNamedItem("title") === null, a.item(0) === null);
     "#)]);
     assert_eq!(page.js_console().join(" "), "true true one true true two true true");
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn attributes_are_found_by_name() {
+    let mut page = crate::WebView::new_headless(300, 200);
+    page.set_html_no_js("<main title=one data-a=2></main>");
+    page.execute_js(&[String::from(r#"
+        const m = document.querySelector("main"), a = m.attributes;
+        console.log(a.title.value, a["data-a"].value, a.nothing, a.length, [...a].length, a instanceof NamedNodeMap);
+        const d = document.createElement("div"); d.setAttribute("onfocusin", "t");
+        console.log(d.attributes["onfocusin"].expando, "onfocusin" in d.attributes, String(a));
+        a.removeNamedItem("title"); console.log(m.hasAttribute("title"), a.length, a.title);
+        const n = document.createAttribute("lang"); n.value = "de"; a.setNamedItem(n); console.log(m.lang, a.lang.value);
+    "#)]);
+    assert_eq!(page.js_console(), ["one 2 undefined 2 2 true", "undefined true [object NamedNodeMap]", "false 1 undefined", "de de"]);
 }
 
 fn el_remove_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {

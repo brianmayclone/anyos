@@ -392,7 +392,7 @@ pub struct Vm {
     /// the top entry, mirroring the HTML spec's module-script base URL.
     /// Empty strings mark modules whose absolute URL is unknown.
     /// Prototypes of the browser's NodeList and HTMLCollection arrays.
-    pub list_prototypes: [Option<Rc<RefCell<JsObject>>>; 2],
+    pub list_prototypes: [Option<Rc<RefCell<JsObject>>>; 3],
     /// The zone of local times, read when a script needs it.
     time_zone: Option<native_zone::LocalZone>,
     /// Last resort for a global name, before it counts as undefined. The
@@ -555,7 +555,7 @@ impl Vm {
             call_value_depth: 0,
             module_registry: BTreeMap::new(),
             module_sources: BTreeMap::new(),
-            list_prototypes: [None, None],
+            list_prototypes: [None, None, None],
             time_zone: None,
             named_global: None,
             named_property: None,

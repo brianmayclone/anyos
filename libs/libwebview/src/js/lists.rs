@@ -7,6 +7,8 @@ use libjs::vm::native_symbol;
 pub(super) enum List {
     Nodes,
     Collection,
+    /// NamedNodeMap
+    Attributes,
 }
 
 pub(super) fn make(vm: &Vm, list: List, nodes: Vec<JsValue>) -> JsValue {
@@ -29,7 +31,7 @@ pub(super) fn install(vm: &mut Vm, list: List, ctor: &JsValue) {
         proto.prototype = Some(vm.object_proto.clone());
         let shared: &[&str] = match list {
             List::Nodes => &["entries", "forEach", "keys", "values", native_symbol::WELL_KNOWN_ITERATOR],
-            List::Collection => &[native_symbol::WELL_KNOWN_ITERATOR],
+            _ => &[native_symbol::WELL_KNOWN_ITERATOR],
         };
         for &name in shared {
             let method = vm.array_proto.borrow().get(name);
@@ -70,6 +72,14 @@ pub(super) fn install(vm: &mut Vm, list: List, ctor: &JsValue) {
     vm.list_prototypes[list as usize] = Some(proto);
 }
 
+pub(super) fn install_attributes(vm: &mut Vm) {
+    let mut proto = element::attribute_map_prototype(vm);
+    let iterator = vm.array_proto.borrow().get(native_symbol::WELL_KNOWN_ITERATOR);
+    proto.set_hidden(native_symbol::WELL_KNOWN_ITERATOR.into(), iterator);
+    proto.set_hidden(native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String("NamedNodeMap".into()));
+    vm.list_prototypes[List::Attributes as usize] = Some(Rc::new(RefCell::new(proto)));
+}
+
 /// `<p id=note>` answers to `note`, unless a variable or a property of the
 /// window has this name.
 pub(super) fn named_global(vm: &mut Vm, name: &str) -> Option<JsValue> {
@@ -81,7 +91,10 @@ pub(super) fn named_global(vm: &mut Vm, name: &str) -> Option<JsValue> {
 pub(super) fn named_property(vm: &mut Vm, holder: &JsValue, name: &str) -> Option<JsValue> {
     use document::named::Of;
     if matches!(holder, JsValue::Array(_)) {
-        let find = vm.get_property_with_proto(holder, "namedItem");
+        let mut find = vm.get_property_with_proto(holder, "namedItem");
+        if find.is_undefined() {
+            find = vm.get_property_with_proto(holder, "getNamedItem");
+        }
         let found = vm.call_value(&find, &[JsValue::String(name.into())], holder.clone());
         return (!found.is_nullish()).then_some(found);
     }
