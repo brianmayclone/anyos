@@ -393,9 +393,8 @@ static int test_window_data(int visible) {
         int (*rect)(uintptr_t, int *) = GetProcAddress(user, "GetWindowRect");
         int pt[2] = {-11, 33}, bounds[4];
         if (!screen || !client || !rect || screen(0, pt) || GetLastError() != 1400) return 0;
-        if (!visible) {
-            if (screen(h, pt) || GetLastError() != 1400) return 0;
-        } else if (screen(h, NULL) || GetLastError() != 87 || !rect(h, bounds) || !screen(h, pt) ||
+        // A message-only window has a place like any other.
+        if (screen(h, NULL) || GetLastError() != 87 || !rect(h, bounds) || !screen(h, pt) ||
             pt[0] != bounds[0] - 11 || pt[1] != bounds[1] + 33 || !client(h, pt) ||
             pt[0] != -11 || pt[1] != 33)
             return 0;
