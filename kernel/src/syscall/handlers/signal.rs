@@ -312,6 +312,14 @@ pub fn deliver_linux_breakpoint(frame: &mut crate::arch::x86::idt::InterruptFram
     deliver_linux_fault(frame, crate::ipc::signal::SIGTRAP, fault)
 }
 
+/// The program set TF itself, as the debugger inside of .NET does to get past
+/// its own breakpoints. Without a handler the step ends it.
+#[cfg(target_arch = "x86_64")]
+pub fn deliver_linux_step(frame: &mut crate::arch::x86::idt::InterruptFrame) -> bool {
+    let fault = LinuxFault { addr: frame.rip, code: 2, trap: 1, error: 0 }; // TRAP_TRACE
+    deliver_linux_fault(frame, crate::ipc::signal::SIGTRAP, fault)
+}
+
 /// A caught synchronous fault must build the signal frame now, before the
 /// faulting instruction can be retried. Never enqueue it as a pending signal.
 #[cfg(target_arch = "x86_64")]

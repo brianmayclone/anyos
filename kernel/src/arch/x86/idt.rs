@@ -1412,7 +1412,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 unsafe {
                     core::arch::asm!("xor {tmp}, {tmp}; mov dr6, {tmp}", tmp = out(reg) _, options(nostack));
                 }
-                if crate::task::debug::stepped(frame) || crate::syscall::windows::faults::deliver(frame, 1, 0) {
+                if crate::task::debug::stepped(frame) || crate::syscall::windows::faults::deliver(frame, 1, 0)
+                    || crate::syscall::handlers::deliver_linux_step(frame)
+                {
                     return;
                 }
                 if try_kill_faulting_thread(129, frame) {

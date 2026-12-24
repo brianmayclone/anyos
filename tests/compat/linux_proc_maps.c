@@ -1,10 +1,12 @@
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <linux/capability.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -62,6 +64,36 @@ static int other_process(void) {
     return close(early);
 }
 
+// Nobody else sees the layout: no other user, and nobody with fewer rights.
+static int strangers(void) {
+    int status;
+    if (geteuid()) return 0; // only the administrator can become somebody else
+    snprintf(maps, sizeof maps, "/proc/%d/maps", getpid());
+    for (int weaker = 0; weaker < 2; ++weaker) {
+        pid_t child = fork();
+        CHECK(child >= 0);
+        if (!child) {
+            int fd = open(maps, O_RDONLY);
+            if (fd < 0) _exit(1); // as the same user with the same rights it may
+            if (weaker) {
+                struct __user_cap_header_struct head = {_LINUX_CAPABILITY_VERSION_3, 0};
+                struct __user_cap_data_struct none[2] = {{0}};
+                if (syscall(SYS_capset, &head, none)) _exit(2);
+            } else if (setresgid(1000, 1000, 1000) || setresuid(1000, 1000, 1000)) {
+                _exit(3);
+            }
+            _exit(open(maps, O_RDONLY) < 0 ? 0 : 4);
+        }
+        CHECK(waitpid(child, &status, 0) == child);
+        if (status) {
+            printf("%s: %d\n", weaker ? "fewer rights" : "other user", WEXITSTATUS(status));
+            return 1;
+        }
+    }
+    strcpy(maps, "/proc/self/maps");
+    return 0;
+}
+
 int main(void) {
     int fd = open("/proc/self/maps", O_RDONLY);
     CHECK(fd >= 0);
@@ -79,7 +111,7 @@ int main(void) {
     CHECK(!mapping(p+4096, "---p", "/opt/maptest", 4096));
     CHECK(mapping(p+8192, "r--p", "/opt/maptest", 8192));
     CHECK(munmap(p, 4096) == 0 && munmap(p+8192, 4096) == 0);
-    if (other_process()) return 1;
+    if (other_process() || strangers()) return 1;
     puts("LXE_MAPS_OK");
     return 0;
 }

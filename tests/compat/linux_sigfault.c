@@ -56,6 +56,52 @@ static void handler(int sig, siginfo_t *info, void *ctx) {
     __asm__ volatile ("pxor %%xmm0, %%xmm0" ::: "xmm0");
 }
 
+static void trapped(int sig, siginfo_t *info, void *ctx) {
+    greg_t *regs = ((ucontext_t *)ctx)->uc_mcontext.gregs;
+    if (sig != SIGTRAP || info->si_signo != SIGTRAP || regs[REG_ERR])
+        _exit(20);
+    if (++caught == 1) {
+        // INT3. The program goes on behind it, for one instruction.
+        if (info->si_code != SI_KERNEL || info->si_addr || regs[REG_TRAPNO] != 3 ||
+            *(unsigned char *)(regs[REG_RIP] - 1) != 0xcc || (regs[REG_EFL] & 0x100))
+            _exit(21);
+        regs[REG_EFL] |= 0x100;
+        return;
+    }
+    if (info->si_code != TRAP_TRACE || info->si_addr != (void *)regs[REG_RIP] ||
+        regs[REG_TRAPNO] != 1 || !(regs[REG_EFL] & 0x100))
+        _exit(22);
+    if (caught == 3)
+        regs[REG_EFL] &= ~0x100L;
+}
+
+// Debuggers inside a program, as .NET has one, stop and step it this way.
+static int check_traps(void) {
+    struct sigaction action = {.sa_sigaction = trapped, .sa_flags = SA_SIGINFO}, old;
+    int steps = 0, status;
+    if (sigaction(SIGTRAP, &action, &old))
+        return 1;
+    caught = 0;
+    __asm__ volatile ("int3; inc %0; inc %0; inc %0; inc %0" : "+r"(steps) :: "cc");
+    if (caught != 3 || steps != 4)
+        return 2;
+    for (int blocked = 0; blocked < 2; ++blocked) {
+        pid_t child = fork();
+        if (!child) {
+            sigset_t set;
+            sigemptyset(&set);
+            sigaddset(&set, SIGTRAP);
+            if (blocked) sigprocmask(SIG_BLOCK, &set, NULL);
+            else signal(SIGTRAP, SIG_DFL);
+            __asm__ volatile ("int3");
+            _exit(0);
+        }
+        if (child < 0 || waitpid(child, &status, 0) != child || !WIFSIGNALED(status) || WTERMSIG(status) != SIGTRAP)
+            return 3 + blocked;
+    }
+    return sigaction(SIGTRAP, &old, NULL) ? 5 : 0;
+}
+
 static volatile sig_atomic_t refused;
 
 static void counting(int sig) {
@@ -145,6 +191,11 @@ int main(int argc, char **argv) {
     if (wrong) {
         printf("signal stack %d\n", wrong);
         return 9;
+    }
+    wrong = check_traps();
+    if (wrong) {
+        printf("trap %d\n", wrong);
+        return 11;
     }
     puts("LXE_SIGFAULT_OK");
     return 0;
