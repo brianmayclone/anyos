@@ -175,20 +175,6 @@ FOUNDATION_EXPORT NSString *const NSNetServicesErrorCode, *const NSNetServicesEr
 - (void)stop;
 @end
 
-typedef FourCharCode AEKeyword, AEEventClass, AEEventID, DescType;
-@interface NSAppleEventDescriptor : NSObject <NSCopying> { NSString *_text; NSMutableDictionary *_parts; }
-+ (NSAppleEventDescriptor *)descriptorWithString:(NSString *)s;
-@property (readonly, copy) NSString *stringValue;
-- (NSAppleEventDescriptor *)paramDescriptorForKeyword:(AEKeyword)k;
-- (void)setParamDescriptor:(NSAppleEventDescriptor *)d forKeyword:(AEKeyword)k;
-@end
-@interface NSAppleEventManager : NSObject { NSMutableDictionary *_handlers; }
-+ (NSAppleEventManager *)sharedAppleEventManager;
-- (void)setEventHandler:(id)o andSelector:(SEL)s forEventClass:(AEEventClass)c andEventID:(AEEventID)i;
-- (void)removeEventHandlerForEventClass:(AEEventClass)c andEventID:(AEEventID)i;
-@property (readonly, retain) NSAppleEventDescriptor *currentAppleEvent, *currentReplyAppleEvent;
-@end
-
 @interface NSDataDetector : NSRegularExpression { uint64_t _kinds; }
 + (NSDataDetector *)dataDetectorWithTypes:(uint64_t)t error:(NSError **)e;
 - (instancetype)initWithTypes:(uint64_t)t error:(NSError **)e;

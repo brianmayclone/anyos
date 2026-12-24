@@ -95,32 +95,6 @@ NSString *const NSNetServicesErrorCode = @"NSNetServicesErrorCode", *const NSNet
 - (void)stop { [NSObject cancelPreviousPerformRequestsWithTarget:self]; if ([_delegate respondsToSelector:@selector(netServiceDidStop:)]) [_delegate netServiceDidStop:self]; }
 @end
 
-@implementation NSAppleEventDescriptor
-+ (NSAppleEventDescriptor *)descriptorWithString:(NSString *)s { NSAppleEventDescriptor *d = [[[self alloc] init] autorelease]; d->_text = [s copy]; return d; }
-- (void)dealloc { [_text release]; [_parts release]; [super dealloc]; }
-- (id)copyWithZone:(NSZone *)z { NSAppleEventDescriptor *d = [[[self class] alloc] init]; d->_text = [_text copy]; d->_parts = [_parts mutableCopy]; return d; }
-- (NSString *)stringValue { return _text; }
-- (NSAppleEventDescriptor *)descriptorAtIndex:(NSInteger)i { return i == 1 ? self : nil; } - (NSInteger)numberOfItems { return _text ? 1 : 0; } - (unsigned)descriptorType { return 0x75747874; /* utxt */ }
-- (NSAppleEventDescriptor *)paramDescriptorForKeyword:(AEKeyword)k { return [_parts objectForKey:[NSNumber numberWithUnsignedInt:k]]; }
-- (void)setParamDescriptor:(NSAppleEventDescriptor *)d forKeyword:(AEKeyword)k { if (!_parts) _parts = [[NSMutableDictionary alloc] init]; [_parts setObject:d forKey:[NSNumber numberWithUnsignedInt:k]]; }
-@end
-@interface MXEEventHandler : NSObject { @public id object; SEL action; } @end
-@implementation MXEEventHandler @end
-@implementation NSAppleEventManager
-+ (NSAppleEventManager *)sharedAppleEventManager { static NSAppleEventManager *m; static dispatch_once_t once; dispatch_once(&once, ^{ m = [[self alloc] init]; }); return m; }
-- (id)init { if ((self = [super init])) _handlers = [[NSMutableDictionary alloc] init]; return self; }
-static NSNumber *both(AEEventClass c, AEEventID i) { return [NSNumber numberWithUnsignedLongLong:(uint64_t)c << 32 | i]; }
-- (void)setEventHandler:(id)o andSelector:(SEL)s forEventClass:(AEEventClass)c andEventID:(AEEventID)i { MXEEventHandler *h = [[MXEEventHandler alloc] init]; h->object = o; h->action = s; [_handlers setObject:h forKey:both(c, i)]; [h release]; }
-- (void)removeEventHandlerForEventClass:(AEEventClass)c andEventID:(AEEventID)i { [_handlers removeObjectForKey:both(c, i)]; }
-- (NSAppleEventDescriptor *)currentAppleEvent { return nil; }
-- (NSAppleEventDescriptor *)currentReplyAppleEvent { return nil; }
-// AppKit hands over an address that the program was started with.
-- (BOOL)_open:(NSString *)address {
-  MXEEventHandler *h = [_handlers objectForKey:both('GURL', 'GURL')]; if (!h) return NO; NSAppleEventDescriptor *e = [[[NSAppleEventDescriptor alloc] init] autorelease], *r = [[[NSAppleEventDescriptor alloc] init] autorelease];
-  [e setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:address] forKeyword:'----']; [h->object performSelector:h->action withObject:e withObject:r]; return YES;
-}
-@end
-
 @interface MXEWebLink : NSTextCheckingResult { @public NSURL *url; NSRange range; } @end
 @implementation MXEWebLink
 - (void)dealloc { [url release]; [super dealloc]; }

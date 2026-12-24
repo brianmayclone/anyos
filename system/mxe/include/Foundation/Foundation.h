@@ -20,4 +20,7 @@
 #include <Foundation/NSNetwork.h>
 #import <Foundation/NSScanner.h>
 #include <Foundation/NSConnection.h>
+#import <Foundation/NSProgress.h>
+#import <Foundation/NSAppleEvents.h>
+#import <Foundation/NSBookmarks.h>
 #endif
