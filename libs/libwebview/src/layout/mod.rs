@@ -2463,6 +2463,40 @@ pub(super) fn layout_children_ex_with_budget(
     // Other entry points (isolated relayout, grid) use the sibling scan.
     let mut list_cursor = 0;
     let mut list_ordinal = 0;
+    // Inline generated content stands on the first and the last line. Where
+    // these are not next to inline children it gets a line of its own.
+    let container = &styles[_parent_node];
+    let own_flow = parent.node_id == Some(_parent_node) || container.display == Display::Contents;
+    let generated = |made: &Vec<Option<alloc::sync::Arc<ComputedStyle>>>| made.get(_parent_node)
+        .and_then(|made| made.as_deref())
+        .filter(|ps| !block::is_block_pseudo(ps) || block::is_inline_decoration(ps)).cloned();
+    let (mut before_inline, mut after_inline) = (generated(&pseudo.before), generated(&pseudo.after));
+    let generated_line = |before: Option<&ComputedStyle>, after: Option<&ComputedStyle>, parent: &mut LayoutBox,
+                          float_ctx: &FloatContext, cursor_y: &mut i32| {
+        if !own_flow || before.is_none() && after.is_none() {
+            return false;
+        }
+        let space = (!float_ctx.floats.is_empty()).then(|| LineSpace { floats: float_ctx, top: *cursor_y });
+        let beside = space.is_some();
+        let lines = layout_inline_content_with_pseudo(
+            dom, styles, pseudo, &[], flow_width, bw + parent.padding.left, images, container.text_align,
+            container.line_height, viewport_w, parent_height, before, after, space, Some(container),
+        );
+        let any = !lines.is_empty();
+        for mut line in lines {
+            *cursor_y += if beside { line.y } else { 0 };
+            line.y = *cursor_y;
+            *cursor_y += line.height;
+            parent.children.push(line);
+        }
+        any
+    };
+    let in_flow_block = |id: NodeId| {
+        let style = &styles[id];
+        style.display == Display::Contents && !is_svg(dom, id)
+            || !matches!(style.position, Position::Absolute | Position::Fixed)
+                && style.float == FloatVal::None && is_block_level(dom, id, style)
+    };
     let mut i = 0;
     while i < child_ids.len() {
         if layout_budget_bottom
@@ -2481,6 +2515,13 @@ pub(super) fn layout_children_ex_with_budget(
             continue;
         }
 
+        if before_inline.is_some() && in_flow_block(cid)
+            && generated_line(before_inline.take().as_ref(), None, parent, &float_ctx, &mut cursor_y)
+        {
+            can_collapse_top = false;
+            prev_margin_bottom = 0;
+        }
+
         // Only elements with generated content are left here, see `flat`.
         if style.display == Display::Contents && !is_svg(dom, cid) {
             let mut inner = LayoutBox::new(None, BoxType::Block);
@@ -2488,7 +2529,8 @@ pub(super) fn layout_children_ex_with_budget(
             inner.x = bw + parent.padding.left;
             inner.y = cursor_y;
             let generated = |made: &Vec<Option<_>>| made.get(cid).and_then(|made: &Option<alloc::sync::Arc<ComputedStyle>>| {
-                block::build_pseudo_element_box(made.as_deref()?, flow_width, images, viewport_w)
+                let made = made.as_deref().filter(|made| block::is_block_pseudo(made) && !block::is_inline_decoration(made))?;
+                block::build_pseudo_element_box(made, flow_width, images, viewport_w)
             });
             inner.height = layout_children_ex_with_budget(
                 dom, styles, pseudo, pseudo.children(dom, cid), flow_width, &mut inner, cid, images,
@@ -2953,31 +2995,20 @@ pub(super) fn layout_children_ex_with_budget(
             // Check: if every node in this inline run is either display:none or a
             // whitespace-only text node, and there are no pseudo-element contributions,
             // skip the run entirely.
+            let blank = |id: NodeId| match &dom.get(id).node_type {
+                NodeType::Text(text) => text.bytes().all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r')),
+                NodeType::Comment(_) => true,
+                NodeType::Element { .. } => false,
+            };
+            let is_last_run = child_ids[i..].iter().all(|&id| styles[id].display == Display::None || blank(id)
+                || matches!(styles[id].position, Position::Absolute | Position::Fixed) || styles[id].float != FloatVal::None);
             {
-                let has_no_pseudo = {
-                    let before_ps = if _parent_node < pseudo.before.len() {
-                        pseudo.before[_parent_node].as_ref()
-                    } else {
-                        None
-                    };
-                    let after_ps = if _parent_node < pseudo.after.len() {
-                        pseudo.after[_parent_node].as_ref()
-                    } else {
-                        None
-                    };
-                    before_ps.is_none() && after_ps.is_none()
-                };
+                let has_no_pseudo = before_inline.is_none() && (after_inline.is_none() || !is_last_run);
                 let all_whitespace = inline_ids.iter().all(|&nid| {
                     if styles[nid].display == Display::None {
                         return true;
                     }
-                    match &dom.get(nid).node_type {
-                        crate::dom::NodeType::Comment(_) => true,
-                        crate::dom::NodeType::Text(t) => {
-                            t.bytes().all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
-                        }
-                        _ => false,
-                    }
+                    blank(nid)
                 });
                 if all_whitespace && has_no_pseudo {
                     continue;
@@ -2991,32 +3022,8 @@ pub(super) fn layout_children_ex_with_budget(
             let parent_style = &styles[_parent_node];
             let parent_align = parent_style.text_align;
 
-            // Check if parent block node has inline ::before/::after pseudo-elements.
-            // These are only injected into the FIRST inline run (for ::before) and LAST (for ::after).
-            let is_first_run = run_start == 0
-                || child_ids[..run_start]
-                    .iter()
-                    .all(|&id| styles[id].display == Display::None);
-            let is_last_run = i >= child_ids.len()
-                || child_ids[i..].iter().all(|&id| {
-                    let s = &styles[id];
-                    s.display == Display::None || is_block_level(dom, id, s)
-                });
-
-            let before_inline_ps = if is_first_run && _parent_node < pseudo.before.len() {
-                pseudo.before[_parent_node]
-                    .as_deref()
-                    .filter(|ps| !block::is_block_pseudo(ps) || block::is_inline_decoration(ps))
-            } else {
-                None
-            };
-            let after_inline_ps = if is_last_run && _parent_node < pseudo.after.len() {
-                pseudo.after[_parent_node]
-                    .as_deref()
-                    .filter(|ps| !block::is_block_pseudo(ps) || block::is_inline_decoration(ps))
-            } else {
-                None
-            };
+            let before_inline_ps = before_inline.take();
+            let after_inline_ps = if is_last_run { after_inline.take() } else { None };
 
             let mut line_boxes = layout_inline_content_with_pseudo(
                 dom,
@@ -3030,9 +3037,10 @@ pub(super) fn layout_children_ex_with_budget(
                 parent_style.line_height,
                 viewport_w,
                 parent_height,
-                before_inline_ps,
-                after_inline_ps,
+                before_inline_ps.as_ref(),
+                after_inline_ps.as_ref(),
                 space,
+                Some(parent_style),
             );
             for placed in &mut line_boxes {
                 let h = placed.height;
@@ -3091,6 +3099,12 @@ pub(super) fn layout_children_ex_with_budget(
                 break;
             }
         }
+    }
+
+    if i >= child_ids.len()
+        && generated_line(before_inline.as_ref(), after_inline.as_ref(), parent, &float_ctx, &mut cursor_y)
+    {
+        prev_margin_bottom = 0;
     }
 
     // Position absolutely/fixed elements out of flow.

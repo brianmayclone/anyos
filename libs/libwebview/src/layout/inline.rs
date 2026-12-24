@@ -584,6 +584,7 @@ pub fn layout_inline_content(
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -604,18 +605,11 @@ pub fn layout_inline_content_with_pseudo(
     before_ps: Option<&ComputedStyle>,
     after_ps: Option<&ComputedStyle>,
     beside: Option<super::LineSpace>,
+    block: Option<&ComputedStyle>,
 ) -> Vec<LayoutBox> {
-    // Determine text_indent from the parent style of the first child.
-    let text_indent = if let Some(&first_cid) = child_ids.first() {
-        let dom_node = dom.get(first_cid);
-        if let Some(pid) = dom_node.parent {
-            styles[pid].text_indent
-        } else {
-            0
-        }
-    } else {
-        0
-    };
+    // Generated content alone has no child that leads to its block.
+    let block = child_ids.first().and_then(|&id| dom.get(id).parent).and_then(|id| styles.get(id)).or(block);
+    let text_indent = block.map_or(0, |block| block.text_indent);
 
     // 1. Flatten all inline children into fragments.
     let mut text_measure_cache = TextMeasureCache::acquire();
@@ -652,7 +646,7 @@ pub fn layout_inline_content_with_pseudo(
     // 2. Break fragments into lines.
     let mut lines: Vec<LayoutBox> = Vec::new();
     let strut = Strut::new(
-        child_ids.first().and_then(|&id| dom.get(id).parent).and_then(|id| styles.get(id)).or(before_ps).or(after_ps),
+        block.or(before_ps).or(after_ps),
         line_height,
     );
     let least_h = (strut.above + strut.below).max(1);

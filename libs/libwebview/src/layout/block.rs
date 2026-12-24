@@ -902,8 +902,7 @@ fn build_block_fresh(
 
     // Determine which pseudo-elements exist and whether they are block-level.
     let uses_inline_run = |ps: &ComputedStyle| {
-        !children.is_empty()
-            && !matches!(style.display, Display::Flex | Display::InlineFlex)
+        !matches!(style.display, Display::Flex | Display::InlineFlex)
             && is_inline_decoration(ps)
     };
     let before_is_block = node_id < pseudo.before.len()

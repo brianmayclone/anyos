@@ -3040,7 +3040,6 @@ fn stretched_column_items_keep_their_limits_and_keywords() {
     assert_eq!(widths, [110, 210, 510, 210, 40, 400]);
 }
 
-/// A picture file with a view box alone has a ratio, but no size.
 #[test]
 fn spaces_at_the_edges_of_inline_elements_count_for_the_width() {
     let mut page = WebView::new_headless(800, 400);
@@ -3061,6 +3060,29 @@ fn spaces_at_the_edges_of_inline_elements_count_for_the_width() {
     }
 }
 
+/// Icon fonts put their sign into an element without any content.
+#[test]
+fn generated_text_alone_makes_a_line() {
+    let mut page = WebView::new_headless(800, 400);
+    page.set_html("<style>body{margin:0}.s:before{content:'x'}.e:after{content:'y'}.n:before{content:''}p{margin:0;height:50px}</style><body>\
+        <div id=line>x</div><div id=a class=s></div><div id=b class=e> <!-- --> </div><div><i id=c class=s style='display:inline-block'></i></div>\
+        <div id=d class=s><p></p></div><div id=e class='s e'><p></p></div><div id=f class='s e'>t<p></p></div>\
+        <div id=g class='s e'></div><div id=h class=e><p></p>t</div><div id=i class=n><p></p></div>");
+    page.relayout();
+    let height = |id: &str| {
+        let dom = page.dom().unwrap();
+        let node = (0..dom.nodes.len()).find(|&node| dom.attr(node, "id") == Some(id)).unwrap();
+        page.node_bounds(node).unwrap().3
+    };
+    let line = height("line");
+    assert!(line > 10);
+    for (id, lines, blocks) in [("a", 1, 0), ("b", 1, 0), ("c", 1, 0), ("d", 1, 1), ("e", 2, 1), ("f", 2, 1),
+        ("g", 1, 0), ("h", 1, 1), ("i", 0, 1)] {
+        assert_eq!(height(id), lines * line + blocks * 50, "{id}");
+    }
+}
+
+/// A picture file with a view box alone has a ratio, but no size.
 #[test]
 fn pictures_without_a_size_fill_their_place() {
     let mut view = WebView::new_headless(800, 600);
