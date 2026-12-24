@@ -11,7 +11,9 @@ mod kind;
 mod paged;
 mod rust_code;
 mod rust_import;
+mod toolkit;
 mod values;
+pub mod windows_forms;
 
 pub use events::*;
 pub use files::*;
@@ -94,6 +96,12 @@ impl DesignerControl {
         }
     }
 
+    /// What is set, without a value that stands for nothing.
+    pub fn set_value(&self, property_name: &str) -> String {
+        let property = self.properties.iter().find(|property| same_property(&property.name, property_name));
+        property.map(|property| property.value.clone()).unwrap_or_default()
+    }
+
     pub fn event_name_for(&self, event_name: &str) -> String {
         format!("{}_{}", self.name, event_name.to_ascii_lowercase())
     }
@@ -153,8 +161,22 @@ impl DesignerControl {
     }
 }
 
+/// What the form is made with.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Toolkit {
+    #[default]
+    AnyUi,
+    WindowsForms,
+}
+
 #[derive(Clone, Debug)]
 pub struct DesignerDocument {
+    pub toolkit: Toolkit,
+    /// The text of the file this form was read from, for forms that are changed
+    /// in place.
+    pub source: String,
+    /// Names that are taken by something else than a control.
+    pub reserved: Vec<String>,
     pub form_name: String,
     pub title: String,
     pub width: u32,
@@ -189,14 +211,21 @@ impl DesignerDocument {
             height: 30,
             properties: Vec::new(),
         });
+        Self { controls, ..Self::empty(form_name) }
+    }
+
+    pub fn empty(form_name: &str) -> Self {
         Self {
+            toolkit: Toolkit::AnyUi,
+            source: String::new(),
+            reserved: Vec::new(),
             form_name: String::from(form_name),
             title: String::from(form_name),
             width: 640,
             height: 420,
             background: String::new(),
             on_load: String::new(),
-            controls,
+            controls: Vec::new(),
         }
     }
 
@@ -362,9 +391,15 @@ impl DesignerDocument {
         if self.controls.iter().any(|control| control.name != old && control.name.eq_ignore_ascii_case(new)) {
             return Err("Another control has this name");
         }
+        if self.reserved.iter().any(|taken| taken == new) {
+            return Err("Another control has this name");
+        }
+        // Buttons of anyOS are connected without a word about it.
+        let windows = self.toolkit == Toolkit::WindowsForms;
         for control in &mut self.controls {
             if control.name == old {
-                for (event, handler) in event_handler_bindings(control) {
+                let bound = if windows { Vec::new() } else { event_handler_bindings(control) };
+                for (event, handler) in bound {
                     control.set_custom_property(&event, &handler);
                 }
                 control.name = String::from(new);
@@ -452,8 +487,7 @@ impl DesignerDocument {
         page_index: Option<u32>,
     ) -> Result<String, &'static str> {
         let kind = DesignerControlKind::from_str(kind_name);
-        let base_name = default_control_base_name(kind.as_str());
-        let name = self.next_control_name(base_name);
+        let name = self.next_control_name(self.name_begin(&kind));
         let (width, height) = default_control_size(&kind);
         let text = default_control_text(&kind, &name);
         let (x, y, width, height) = self.fit_bounds_to_container(parent_name, x, y, width, height);
@@ -467,6 +501,7 @@ impl DesignerDocument {
             height,
             properties: Vec::new(),
         };
+        self.dress_new(&mut control);
         control.set_parent_name(parent_name);
         control.set_page_index(page_index);
         self.controls.push(control);
@@ -606,11 +641,7 @@ impl DesignerDocument {
         let mut index = 1u32;
         loop {
             let candidate = format!("{}{}", base_name, index);
-            if !self
-                .controls
-                .iter()
-                .any(|control| control.name == candidate)
-            {
+            if !self.is_taken(&candidate) {
                 return candidate;
             }
             index = index.saturating_add(1);

@@ -13,7 +13,6 @@ use crate::logic::designer_arrange::{sides_text, BOTTOM, LEFT, RIGHT, TOP};
 use crate::logic::design as editor;
 use crate::logic::storyboard::StoryboardSegue;
 
-const EVENTS: [&str; 4] = ["OnClick", "OnDoubleClick", "OnChanged", "OnSubmit"];
 const WIDTH: u32 = 240;
 const ROW: i32 = 24;
 const PICKER_W: u32 = 84;
@@ -284,19 +283,23 @@ impl InspectorPanel {
 
     pub fn show_form(&self, doc: &DesignerDocument, selected: &[String]) {
         let controls: Vec<&DesignerControl> = selected.iter().filter_map(|name| doc.control(name)).collect();
-        let kind = |control: &DesignerControl| t(crate::ui::designer_toolbox::look(control.kind.as_str()).0);
+        let kind = |control: &DesignerControl| match control.set_value("Class") {
+            // Of the project itself, or one the designer does not know.
+            class if !class.is_empty() => class,
+            _ => t(crate::ui::designer_toolbox::look(control.kind.as_str()).0).into(),
+        };
         let (title, subtitle) = match &controls[..] {
-            [] => (doc.form_name.clone(), t("Form")),
+            [] => (doc.form_name.clone(), t("Form").into()),
             [control] => (control.name.clone(), kind(control)),
-            all => (tf("{} controls", &[&all.len()]), t("Changes apply to all of them")),
+            all => (tf("{} controls", &[&all.len()]), t("Changes apply to all of them").into()),
         };
 
         // Rows all of them have; different values stay empty.
         let mut rows = Vec::new();
         if let Some((first, others)) = controls.split_first() {
-            for name in first.property_rows() {
+            for name in doc.property_rows(first) {
                 if name == "Anchor" || (name == "Name" && !others.is_empty())
-                    || !others.iter().all(|c| c.property_rows().contains(&name)) {
+                    || !others.iter().all(|c| doc.property_rows(c).contains(&name)) {
                     continue;
                 }
                 let value = first.property_value(name);
@@ -308,16 +311,12 @@ impl InspectorPanel {
         }
         let events = match &controls[..] {
             [] => alloc::vec![Row::new("OnLoad", doc.on_load.clone())],
-            [control] => EVENTS
-                .into_iter()
-                .filter(|event| designer::supports_event(control, event))
-                .map(|event| Row::new(event, control.bound_event(event)))
-                .collect(),
+            [control] => doc.event_rows(control).into_iter().map(|(event, handler)| Row::new(event, handler)).collect(),
             _ => Vec::new(),
         };
         self.show_details(Details {
             title,
-            subtitle: subtitle.into(),
+            subtitle,
             rows,
             events,
             elements: elements(doc),

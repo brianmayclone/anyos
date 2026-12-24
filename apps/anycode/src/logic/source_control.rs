@@ -167,6 +167,9 @@ pub fn reload_changed_files() {
             continue;
         }
         file.stamp = stamp;
+        if super::designer::windows_forms::is_form_file(&file.path) {
+            super::form_editor::is_current(&file.path);
+        }
         let new = file_manager::read_file(&file.path).and_then(|data| String::from_utf8(data).ok());
         let (Some(new), Some(old)) = (new, assist::editor_text(index)) else { continue };
         let Some(editor) = s.editor_view.editor_widget(index).filter(|_| new != old) else { continue };

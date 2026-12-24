@@ -15,6 +15,9 @@ use crate::ui::design_sheet::Send;
 pub const CATEGORIES: [&str; 6] =
     ["Common Controls", "Containers", "Data", "Menus & Toolbars", "Media", "Feedback"];
 
+/// The groups of forms for Windows.
+pub const WINDOWS_CATEGORIES: [&str; 4] = ["Common Controls", "Containers", "Data", "Media"];
+
 /// Kind, name for the user, symbol, group.
 pub type Item = (&'static str, &'static str, &'static str, &'static str);
 

@@ -108,6 +108,8 @@ pub struct AppState {
 
     // Designer interaction state
     pub form_editor: crate::logic::form_editor::FormEditor,
+    /// Files with a window that the user wants to see as text.
+    pub text_files: alloc::vec::Vec<alloc::string::String>,
     pub window_editor: crate::logic::window_editor::WindowEditor,
     pub selected_storyboard_file: String,
     pub selected_storyboard_segue: String,

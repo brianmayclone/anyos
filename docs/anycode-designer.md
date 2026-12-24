@@ -1,6 +1,7 @@
 # The designers of anyOS Studio
 
-Forms of anyOS apps come first, windows of Linux programs with GTK 4 below.
+Forms of anyOS apps come first, windows of Linux programs with GTK 4 and forms
+for Windows in C# below.
 
 A form is a file `NAME.Designer` below `ui/` of a Rust or Node.js project. The
 designer shows it as a window made of real anyUI controls. Saving writes the
@@ -90,3 +91,42 @@ The preview is drawn with anyUI controls and can differ a little from GTK.
 | `logic/window_editor.rs` | selection, dragging, keys, properties, undo |
 | `logic/window_project.rs` | the templates, from `templates/gtk/` |
 | `ui/window_surface.rs`, `window_preview.rs`, `window_details.rs` | the window, its drawing, its properties |
+
+# Forms for Windows
+
+Studio opens the `X.Designer.cs` of a form in C# as a window. It works on that
+file itself, there is no format of our own, so the project stays usable in other
+development environments.
+
+| Do | How |
+|---|---|
+| New project | File > New Project > C# Windows Program |
+| From code to form | the button at the right above `X.cs` or `X.Designer.cs` |
+| From form to text | the `</>` button in the bar of the form |
+| Function for an event | double click on the control, or the Events tab |
+
+Everything about placing, anchors and undo is the same as for anyOS forms.
+
+**What is written.** Only the statements of the changed property, control or
+event. Comments, unknown statements, line ends and order stay. Afterwards Studio
+reads the result again and refuses to save if it is not exactly the wanted form.
+Functions are added to `X.cs`; renaming a control renames it there as well, but
+not its functions.
+
+**What stays text.** Forms with translated texts (`ApplyResources`), values that
+come from code or resources, and controls of classes the designer does not know:
+those appear as a box with the name of the class and can be moved, not added.
+Tabs, split and table containers are shown as plain boxes.
+
+**Building** needs the .NET SDK for Windows in `C:\Program Files\dotnet` of WXE
+and a project on that drive. Starting such programs does not work yet: WXE lacks
+the text functions of GDI+.
+
+| File | Content |
+|---|---|
+| `logic/designer/windows_forms/lexer.rs` | words and signs of C# |
+| `class.rs`, `values.rs` | statements of `InitializeComponent`, values |
+| `catalog.rs` | known classes, properties and events |
+| `read.rs`, `write.rs` | file to form and back |
+| `handlers.rs` | functions in `X.cs` |
+| `logic/windows_project.rs`, `templates/windows_forms/` | the project template |

@@ -88,8 +88,21 @@ impl FormPreview {
             pages.iter().for_each(|page| page.remove());
         }
         for control in &doc.controls {
-            let made = self.make(control);
+            let made = match crate::logic::designer::windows_forms::shown_text(doc, control) {
+                Some(text) => self.make(&DesignerControl { text, ..control.clone() }),
+                None => self.make(control),
+            };
             decorate(&made, control, self.zoom, self.live);
+            let class = control.set_value("Class");
+            if !class.is_empty() && doc.children(Some(&control.name)).is_empty() {
+                // Cannot be shown here, so it says what it is.
+                let label = ui::Label::new(&class);
+                label.set_dock(ui::DOCK_FILL);
+                label.set_text_align(ui::TEXT_ALIGN_CENTER);
+                label.set_text_color(ui::theme::colors().text_secondary);
+                made.add_child(label.id());
+                made.set_color(ui::theme::colors().control_bg);
+            }
             self.controls.push((control.name.clone(), made));
             if is_paged_kind(&control.kind) && !doc.children(Some(&control.name)).is_empty() {
                 let count = control.property_value("Items").split('|').count().max(1);

@@ -213,7 +213,7 @@ impl EditorView {
             last.set_visible(false);
         }
 
-        if designer::is_designer_file(file_path) {
+        if designer::may_be_form(file_path) && !crate::logic::design::is_text(file_path) {
             if let Some(doc) = designer::load_designer(file_path) {
                 let surface = DesignerSurface::new(file_path, doc);
                 self.panel.add(&surface.panel);
@@ -378,7 +378,7 @@ impl EditorView {
 
     /// Offers the way back from the text of a window to the window.
     pub fn offer_design(&self, index: usize, path: &str) {
-        self.design.set_visible(path.ends_with(".ui") && matches!(self.editors.get(index), Some(EditorTab::Text { .. })));
+        self.design.set_visible(matches!(self.editors.get(index), Some(EditorTab::Text { .. })) && crate::logic::design::window_of(path).is_some());
     }
 
     pub fn apply_config(&self, config: &Config) {

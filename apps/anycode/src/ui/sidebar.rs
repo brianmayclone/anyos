@@ -951,6 +951,7 @@ pub fn file_symbol(name: &str) -> Option<(&'static str, u32)> {
     Some(match syntax_map::language_for_filename(name) {
         "Rust" => ("code", amber),
         "C" | "C++" | "TypeScript" => ("code", accent),
+        "C#" if name.ends_with(".Designer.cs") && !matches!(name, "Resources.Designer.cs" | "Settings.Designer.cs") => ("layout", mint),
         "C#" => ("code", violet),
         "Solution" => ("sitemap", violet),
         "XML" if name.ends_with(".ui") => ("layout", mint),

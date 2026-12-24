@@ -320,7 +320,7 @@ impl DesignerDocument {
         let mut names: Vec<(String, String)> = Vec::new();
         let mut outer = Vec::new();
         for copy in copies {
-            let name = self.next_control_name(super::designer::default_control_base_name(copy.kind.as_str()));
+            let name = self.next_control_name(self.name_begin(&copy.kind));
             let mut control = copy.clone();
             control.name = name.clone();
             // The original's functions belong to the original.

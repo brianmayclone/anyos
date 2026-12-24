@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use crate::app;
 use crate::logic::{
-    ai, app_project, assist, build, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense, kernel_project, program_project, window_project,
+    ai, app_project, assist, build, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense, kernel_project, program_project, window_project, windows_project,
     language, language_service, live_analysis, lsp, suggest, node_project, project, search,
     storyboard, subsystem, symbols, tasks,
 };
@@ -45,11 +45,11 @@ fn new_linux_project(name: &str, root: &str) -> bool {
     problem.is_none()
 }
 
-fn write_project(root: &str, folders: &[&str], files: &[(&str, String)]) -> bool {
+fn write_project(root: &str, folders: &[&str], files: &[(impl AsRef<str>, String)]) -> bool {
     let created = mkdir_ok(root)
         && folders.iter().all(|folder| mkdir_ok(&format!("{root}/{folder}")))
         && files.iter().all(|(file, text)| {
-            anyos_std::fs::write_bytes(&format!("{root}/{file}"), text.as_bytes()).is_ok()
+            anyos_std::fs::write_bytes(&format!("{root}/{}", file.as_ref()), text.as_bytes()).is_ok()
         });
     if !created {
         app().status.set_analysis_status(anyos_std::i18n::t("Could not create project folders"));
@@ -138,6 +138,40 @@ pub fn create_window_project_named(language: program_project::Language, project_
             needed.push(super::workloads::RUST_TOOLS);
         }
         first_build(&needed);
+    }
+    true
+}
+
+/// A program with a form for Windows, in C#.
+pub fn create_windows_project_named(project_name: String, project_root: String) -> bool {
+    use super::workspace::{relative, WINDOWS};
+    let (name, root) = (project_name.trim(), project_root.trim());
+    // The usual folder for projects may be a new one.
+    if path::is_directory(WINDOWS) && path::parent(root) == format!("{WINDOWS}/Projects") {
+        let _ = anyos_std::fs::mkdir(path::parent(root));
+    }
+    let problem = if !is_valid_project_name(name) {
+        "Start the name with a letter and use only letters, digits, spaces and hyphens."
+    } else if !path::is_directory(WINDOWS) {
+        "WXE is missing. Set up WXE before building .NET projects."
+    } else if root.is_empty() || path::exists(root) {
+        "Choose a new empty project folder"
+    } else if !path::is_directory(path::parent(root)) {
+        "Project parent folder does not exist"
+    } else if relative(root, WINDOWS).is_none() {
+        "Choose a folder on the drive of the Windows programs."
+    } else {
+        ""
+    };
+    if !problem.is_empty() {
+        app().status.set_analysis_status(anyos_std::i18n::t(problem));
+        return false;
+    }
+    if !write_project(root, &[], &windows_project::files(name)) {
+        return false;
+    }
+    if open_new_project(root, windows_project::FORM) && app().task_mgr.hint.is_none() {
+        build();
     }
     true
 }
@@ -1148,7 +1182,7 @@ fn active_editor_context() -> Option<(String, String, u32, u32)> {
 /// Makes a form that can be designed from the controls in the current file.
 pub fn design_current_file() {
     let file = app().file_mgr.active_file().map(|f| f.path.clone());
-    if file.as_deref().is_some_and(|f| f.ends_with(".ui") && super::window_editor::show_window(f)) {
+    if file.as_deref().is_some_and(|f| super::design::show_window(f)) {
         return;
     }
     match file.and_then(|f| designer::try_create_designer_from_rust_ui(&f)) {
@@ -1197,7 +1231,7 @@ pub fn open_file(file_path: &str) {
 
 fn refresh_inspector_for_file(file_path: &str) {
     let s = app();
-    if designer::is_designer_file(file_path) {
+    if s.editor_view.designer_surface(file_path).is_some() {
         return super::form_editor::enter(file_path);
     }
     if s.editor_view.window_surface(file_path).is_some() {
@@ -1377,7 +1411,7 @@ fn clear_storyboard_source_event_hook(
     {
         return None;
     }
-    if super::form_editor::save(&scene.designer_path, &form).is_err() {
+    if super::form_editor::save(&scene.designer_path, &mut form).is_err() {
         return None;
     }
     Some((scene.designer_path.clone(), form))
@@ -2804,7 +2838,7 @@ pub fn update_status() {
             .and_then(|project| f.path.strip_prefix(project.root.as_str()))
             .unwrap_or(&f.path);
         s.editor_view.set_breadcrumb(path);
-        s.editor_view.offer_design(s.file_mgr.active, path);
+        s.editor_view.offer_design(s.file_mgr.active, &f.path);
     } else {
         s.status.set_filename("");
         s.status.set_language("Plain Text");

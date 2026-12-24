@@ -3,6 +3,9 @@ use super::*;
 
 /// The text that begins the event handler in its file.
 pub fn handler_signature(designer_file_path: &str, handler: &str) -> String {
+    if windows_forms::is_form_file(designer_file_path) {
+        return windows_forms::signature(handler);
+    }
     match infer_target(designer_file_path) {
         UiCodeTarget::Rust => format!("pub fn {handler}("),
         UiCodeTarget::Node => format!("function {handler}("),

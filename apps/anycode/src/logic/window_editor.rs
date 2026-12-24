@@ -6,7 +6,7 @@ use alloc::format;
 use anyos_std::i18n::{t, tf};
 use libanyui_client as ui;
 
-use super::commands::{open_file, reopen_active, save_tab};
+use super::commands::{open_file, save_tab};
 use super::form_editor::Event;
 use super::gtk::code::{self, Source};
 use super::gtk::document::{Document, Path};
@@ -45,8 +45,6 @@ pub struct WindowEditor {
     clipboard: Option<Element>,
     events: Vec<(String, Event)>,
     timer: u32,
-    /// Files the user wants to see as text.
-    as_text: Vec<String>,
 }
 
 fn state() -> &'static mut WindowEditor {
@@ -64,39 +62,15 @@ fn surface(file: &str) -> Option<&'static mut WindowSurface> {
 /// The window in this file, unless its text is wanted. Files of older GTK
 /// and of other toolkits are text.
 pub fn load(file: &str) -> Option<Document> {
-    if !file.ends_with(".ui") || state().as_text.iter().any(|f| f == file) {
+    if !file.ends_with(".ui") || super::design::is_text(file) {
         return None;
     }
     let doc = Document::read(&String::from_utf8(file_manager::read_file(file)?).ok()?)?;
     (!doc.tops().is_empty()).then_some(doc)
 }
 
-/// Shows the file in front as text. The surface is gone afterwards, so this
-/// waits for the end of the callback.
-pub fn show_text_soon(file: &str) {
-    let file = String::from(file);
-    let timer = alloc::rc::Rc::new(core::cell::Cell::new(0));
-    let own = timer.clone();
-    timer.set(ui::set_timer(1, move || {
-        ui::kill_timer(own.get());
-        state().as_text.push(file.clone());
-        leave(&file);
-        reopen_active();
-    }));
-}
-
-/// Back from the text to the window. Tells whether the file has one.
-pub fn show_window(file: &str) -> bool {
-    state().as_text.retain(|f| f != file);
-    if load(file).is_none() {
-        return false;
-    }
-    reopen_active();
-    true
-}
-
 /// Changed text may no longer fit what undo knows.
-fn leave(file: &str) {
+pub(super) fn leave(file: &str) {
     let state = state();
     state.done.retain(|step| step.file != file);
     state.undone.retain(|step| step.file != file);

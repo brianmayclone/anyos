@@ -74,7 +74,7 @@ impl WindowSurface {
         work.add(&bar);
         let source = design_sheet::tool("code", "Show as text", 8);
         let path = String::from(file_path);
-        source.on_click(move |_| editor::show_text_soon(&path));
+        source.on_click(move |_| crate::logic::design::show_text_soon(&path));
         bar.add(&source);
         let path = String::from(file_path);
         let zoom_label =

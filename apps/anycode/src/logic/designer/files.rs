@@ -11,12 +11,23 @@ pub fn is_designer_file(file_path: &str) -> bool {
     file_path.ends_with(".Designer")
 }
 
+/// Also forms in C#; whether such a file holds one shows its content.
+pub fn may_be_form(file_path: &str) -> bool {
+    is_designer_file(file_path) || windows_forms::is_form_file(file_path)
+}
+
 pub fn load_designer(file_path: &str) -> Option<DesignerDocument> {
     let data = anyos_std::fs::read_to_string(file_path).ok()?;
+    if windows_forms::is_form_file(file_path) {
+        return windows_forms::read(&data);
+    }
     Some(DesignerDocument::parse(&data))
 }
 
 pub fn save_designer(file_path: &str, doc: &DesignerDocument) -> Result<(), &'static str> {
+    if doc.toolkit == Toolkit::WindowsForms {
+        return Err("Could not write designer metadata");
+    }
     let mut normalized = doc.clone();
     normalized.normalize_layout();
     anyos_std::fs::write_bytes(file_path, normalized.to_designer_metadata().as_bytes())
@@ -200,6 +211,9 @@ pub fn form_exists(project_root: &str, form_name: &str) -> bool {
 }
 
 pub fn events_file_for_designer(designer_file_path: &str) -> String {
+    if windows_forms::is_form_file(designer_file_path) {
+        return windows_forms::code_file(designer_file_path);
+    }
     let extension = match infer_target(designer_file_path) {
         UiCodeTarget::Rust => "rs",
         UiCodeTarget::Node => "js",

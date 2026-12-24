@@ -45,6 +45,7 @@ pub mod trace_rows;
 pub mod program_project;
 pub mod window_editor;
 pub mod window_project;
+pub mod windows_project;
 pub mod project;
 pub mod rust_backend;
 pub mod search;

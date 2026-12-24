@@ -26,9 +26,7 @@ pub fn try_create_designer_from_rust_ui(file_path: &str) -> Option<String> {
         title: form_name,
         width: 640,
         height: 420,
-        background: String::new(),
-        on_load: String::new(),
-        controls: Vec::new(),
+        ..DesignerDocument::empty("")
     };
     import_rust_controls(&data, &mut doc);
     if doc.controls.is_empty() {

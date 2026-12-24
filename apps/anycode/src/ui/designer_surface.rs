@@ -60,7 +60,12 @@ impl DesignerSurface {
 
         let path = String::from(file_path);
         let send: Send = Rc::new(move |event| editor::queue(&path, event));
-        let toolbox = Toolbox::new(&designer_toolbox::CATEGORIES, designer_toolbox::CONTROLS, &send);
+        let windows = doc.toolkit == designer::Toolkit::WindowsForms;
+        let toolbox = if windows {
+            Toolbox::new(&designer_toolbox::WINDOWS_CATEGORIES, designer::windows_forms::TOOLBOX, &send)
+        } else {
+            Toolbox::new(&designer_toolbox::CATEGORIES, designer_toolbox::CONTROLS, &send)
+        };
         panel.add(&toolbox.panel);
 
         let work = ui::View::new();
@@ -88,9 +93,15 @@ impl DesignerSurface {
         // Where it is narrow, the right part covers the end of the left one.
         let arrange = ui::View::new();
         arrange.set_dock(ui::DOCK_LEFT);
-        arrange.set_size(340, BAR_H);
+        arrange.set_size(340 + if windows { 38 } else { 0 }, BAR_H);
         arrange.set_color(tc.window_bg);
         bar.add(&arrange);
+        if windows {
+            let source = design_sheet::tool("code", "Show as text", 8);
+            let path = String::from(file_path);
+            source.on_click(move |_| crate::logic::design::show_text_soon(&path));
+            arrange.add(&source);
+        }
         let view_tools = ui::View::new();
         view_tools.set_dock(ui::DOCK_RIGHT);
         view_tools.set_size(158, BAR_H);

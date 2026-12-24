@@ -6,7 +6,7 @@ use anyos_std::i18n::{t, tf};
 use libanyui_client as ui;
 
 use super::commands::{jump_to_text_in_active_editor, open_file, save_tab};
-use super::designer::{self, DesignerControl, DesignerDocument};
+use super::designer::{self, windows_forms, DesignerControl, DesignerDocument, Toolkit};
 use super::storyboard;
 use super::designer_arrange::{align, free_place, snap, Align, Edges, Guide, Rect};
 use crate::app;
@@ -46,8 +46,18 @@ fn renamed(before: &DesignerDocument, after: &DesignerDocument) -> Option<(Strin
 }
 
 /// Storyboards know controls by name.
-fn follow_name(before: &DesignerDocument, after: &DesignerDocument) {
+fn follow_name(file: &str, before: &DesignerDocument, after: &DesignerDocument) {
     let Some((old, new)) = renamed(before, after) else { return };
+    if after.toolkit == Toolkit::WindowsForms {
+        let path = designer::events_file_for_designer(file);
+        let code = anyos_std::fs::read_to_string(&path).ok();
+        if let Some(code) = code.and_then(|code| windows_forms::rename_in_code(&code, &after.form_name, &old, &new)) {
+            if anyos_std::fs::write_bytes(&path, code.as_bytes()).is_err() {
+                say(t("Could not write file"));
+            }
+        }
+        return;
+    }
     let s = app();
     let Some(project) = s.current_project.as_ref() else { return };
     let mut changed = false;
@@ -482,10 +492,10 @@ fn double_click(file: &str, x: i32, y: i32) {
     let (Hit::Control(name) | Hit::ControlEdge(name, _)) = surface.hit(x, y) else { return };
     let doc = surface.document().clone();
     let Some(control) = doc.control(&name) else { return };
-    let Some(event) = designer::main_event(control) else {
+    let Some(event) = doc.main_event(control) else {
         return say(t("This control has no events"));
     };
-    let handler = control.property_value(event);
+    let handler = doc.handler_for(Some(control), event);
     open_event(file, doc, &name, event, &handler);
 }
 
@@ -518,7 +528,7 @@ fn add_control(file: &str, kind: &str, container: Option<String>, place: Option<
             commit("Add Control", file, doc, alloc::vec![name]);
             surface.focus();
         }
-        Err(err) => say(err),
+        Err(err) => say(t(err)),
     }
 }
 
@@ -526,16 +536,52 @@ fn add_control(file: &str, kind: &str, container: Option<String>, place: Option<
 
 /// Writes the form and its code. What the user typed there is saved first, as
 /// new functions are added to that file.
-pub fn save(file: &str, doc: &DesignerDocument) -> Result<(), &'static str> {
-    let s = app();
-    if let Some(index) = s.file_mgr.find_open(&designer::events_file_for_designer(file)) {
-        if s.file_mgr.files[index].modified {
-            save_tab(index);
-        }
+pub fn save(file: &str, doc: &mut DesignerDocument) -> Result<(), &'static str> {
+    save_events_file(file);
+    if doc.toolkit == Toolkit::WindowsForms {
+        let text = windows_forms::write(doc)?;
+        anyos_std::fs::write_bytes(file, text.as_bytes()).map_err(|_| "Could not write file")?;
+        doc.source = text;
+        return Ok(());
     }
     let result = designer::save_designer(file, doc);
     super::source_control::reload_changed_files();
     result
+}
+
+/// The undo steps of a file no longer fit it.
+pub fn forget(file: &str) {
+    let state = state();
+    state.done.retain(|step| step.file != file);
+    state.undone.retain(|step| step.file != file);
+    if state.file == file {
+        state.leave();
+    }
+}
+
+/// A form in C# is text that others change, too. If that happened, it is read
+/// again. Tells whether the form shown is still the one in the file.
+pub fn is_current(file: &str) -> bool {
+    let Some(surface) = surface(file) else { return true };
+    let known = surface.document();
+    if known.toolkit != Toolkit::WindowsForms
+        || anyos_std::fs::read_to_string(file).is_ok_and(|text| text == known.source) {
+        return true;
+    }
+    let selected = state().selected.clone();
+    let front = state().file == file;
+    forget(file);
+    match designer::load_designer(file) {
+        Some(doc) if front => show(file, doc, selected),
+        Some(doc) => surface.show(doc, &[]),
+        None if front => super::design::show_text_soon(file),
+        None => {}
+    }
+    false
+}
+
+fn changed_elsewhere() {
+    say(t("The file was changed elsewhere and was read again"));
 }
 
 fn commit(label: &'static str, file: &str, doc: DesignerDocument, selected: Vec<String>) {
@@ -547,18 +593,21 @@ fn commit_from(
     label: &'static str,
     file: &str,
     before: DesignerDocument,
-    doc: DesignerDocument,
+    mut doc: DesignerDocument,
     selected: Vec<String>,
 ) {
+    if !is_current(file) {
+        return changed_elsewhere();
+    }
     if before.to_designer_metadata() == doc.to_designer_metadata() {
         return show(file, doc, selected);
     }
-    if let Err(err) = save(file, &doc) {
+    if let Err(err) = save(file, &mut doc) {
         say(t(err));
         let selected = state().selected.clone();
         return show(file, before, selected);
     }
-    follow_name(&before, &doc);
+    follow_name(file, &before, &doc);
     let state = state();
     let old = if state.file == file { state.selected.clone() } else { Vec::new() };
     state.undone.retain(|step| step.file != file);
@@ -572,20 +621,25 @@ fn commit_from(
         state.done.remove(0);
     }
     show(file, doc, selected);
+    super::source_control::reload_changed_files();
     say("");
 }
 
 pub fn undo() {
     let state = state();
     let Some(index) = state.done.iter().rposition(|step| step.file == state.file) else { return };
+    if !is_current(&state.file) {
+        return changed_elsewhere();
+    }
     let step = state.done.remove(index);
-    let (doc, selected) = step.before.clone();
-    if save(&step.file, &doc).is_err() {
+    let (mut doc, selected) = step.before.clone();
+    if save(&step.file, &mut doc).is_err() {
         state.done.insert(index, step);
         return say(t("Could not undo designer action"));
     }
-    follow_name(&step.after.0, &doc);
+    follow_name(&step.file, &step.after.0, &doc);
     show(&step.file, doc, selected);
+    super::source_control::reload_changed_files();
     say(&tf("Undid {}", &[&t(step.label)]));
     state.undone.push(step);
 }
@@ -593,14 +647,18 @@ pub fn undo() {
 pub fn redo() {
     let state = state();
     let Some(index) = state.undone.iter().rposition(|step| step.file == state.file) else { return };
+    if !is_current(&state.file) {
+        return changed_elsewhere();
+    }
     let step = state.undone.remove(index);
-    let (doc, selected) = step.after.clone();
-    if save(&step.file, &doc).is_err() {
+    let (mut doc, selected) = step.after.clone();
+    if save(&step.file, &mut doc).is_err() {
         state.undone.insert(index, step);
         return say(t("Could not redo designer action"));
     }
-    follow_name(&step.before.0, &doc);
+    follow_name(&step.file, &step.before.0, &doc);
     show(&step.file, doc, selected);
+    super::source_control::reload_changed_files();
     say(&tf("Redid {}", &[&t(step.label)]));
     state.done.push(step);
 }
@@ -720,15 +778,15 @@ pub fn set_property(property: &str, value: &str) {
 pub fn set_event(event: &str, handler: &str) {
     let Some((file, doc, selected)) = current() else { return };
     if selected.is_empty() {
-        let usual = doc.form_event_handler("Load");
+        let usual = doc.handler_for(None, "OnLoad");
         let name = if handler.is_empty() { &usual } else { handler };
         let mut next = doc;
         next.on_load = String::from(name);
-        let opened = designer::ensure_named_event_handler(&file, name);
+        let opened = ensure_handler(&file, &next, None, "OnLoad", name);
         return finish_event(&file, next, Vec::new(), name, opened);
     }
     let Some(control) = state().single().and_then(|name| doc.control(name)) else { return };
-    let usual = control.property_value(event);
+    let usual = doc.handler_for(Some(control), event);
     let name = control.name.clone();
     open_event(&file, doc.clone(), &name, event, if handler.is_empty() { &usual } else { handler });
 }
@@ -736,15 +794,36 @@ pub fn set_event(event: &str, handler: &str) {
 /// Connects the control's event to its function and opens the function.
 fn open_event(file: &str, mut doc: DesignerDocument, name: &str, event: &str, handler: &str) {
     let Some(control) = doc.control(name) else { return };
-    if !designer::supports_event(control, event) {
+    if !doc.event_rows(control).iter().any(|(known, _)| *known == event) {
         return say(t("This control does not have this event"));
     }
     if let Err(err) = doc.update_control_property(name, event, handler) {
         return say(t(err));
     }
     save_events_file(file);
-    let opened = designer::ensure_named_event_handler(file, handler);
+    let opened = ensure_handler(file, &doc, Some(name), event, handler);
     finish_event(file, doc, alloc::vec![String::from(name)], handler, opened);
+}
+
+/// Adds the function to the code of the form if it is not there. Returns the
+/// path of that file.
+fn ensure_handler(
+    file: &str,
+    doc: &DesignerDocument,
+    control: Option<&str>,
+    event: &str,
+    handler: &str,
+) -> Result<String, &'static str> {
+    if doc.toolkit != Toolkit::WindowsForms {
+        return designer::ensure_named_event_handler(file, handler);
+    }
+    let path = designer::events_file_for_designer(file);
+    let code = anyos_std::fs::read_to_string(&path).map_err(|_| "The file with the code of the form is missing")?;
+    let data = windows_forms::event_data(control.and_then(|name| doc.control(name)), event);
+    if let Some(code) = windows_forms::ensure_handler(&code, &doc.form_name, handler, data)? {
+        anyos_std::fs::write_bytes(&path, code.as_bytes()).map_err(|_| "Could not update event handler")?;
+    }
+    Ok(path)
 }
 
 fn save_events_file(file: &str) {
