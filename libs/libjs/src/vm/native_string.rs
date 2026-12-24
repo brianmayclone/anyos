@@ -1170,23 +1170,28 @@ pub fn string_from_code_point(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 /// `String.raw(template, ...substitutions)` — raw template literal tag.
-pub fn string_raw(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn string_raw(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let template = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let raw = match &template {
-        JsValue::Object(obj) => obj.borrow().get("raw"),
-        _ => JsValue::Undefined,
-    };
-    let raw_arr = match &raw {
-        JsValue::Array(arr) => arr.borrow().to_dense_vec(),
-        _ => return JsValue::String(String::new().into()),
-    };
-
+    let raw = if template.is_nullish() { JsValue::Undefined } else { vm.get_for_receiver(&template, "raw", &template) };
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
+    }
+    if raw.is_nullish() {
+        let error = vm.make_type_error("Cannot convert undefined or null to object");
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    let count = vm.get_for_receiver(&raw, "length", &raw).to_number();
+    let count = if count > 0.0 { count.min(u32::MAX as f64) as usize } else { 0 };
     let mut result = String::new();
-    for (i, part) in raw_arr.iter().enumerate() {
-        result.push_str(&part.to_js_string());
-        if i + 1 < raw_arr.len() {
-            if let Some(sub) = args.get(i + 1) {
-                result.push_str(&sub.to_js_string());
+    for at in 0..count {
+        let part = vm.get_for_receiver(&raw, &alloc::format!("{at}"), &raw);
+        let Some(text) = arg_to_string_checked(vm, &part) else { return JsValue::Undefined };
+        result.push_str(&text);
+        if at + 1 < count {
+            if let Some(value) = args.get(at + 1) {
+                let Some(text) = arg_to_string_checked(vm, value) else { return JsValue::Undefined };
+                result.push_str(&text);
             }
         }
     }

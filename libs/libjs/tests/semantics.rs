@@ -347,6 +347,22 @@ fn regular_expressions_know_every_unicode_property() {
 }
 
 #[test]
+fn raw_text_of_templates() {
+    let mut engine = libjs::JsEngine::new();
+    for (code, expected) in [
+        (r"String.raw`a\n${1}\u0041`", r"a\n1\u0041"),
+        ("var L=String.raw;L`x${1}${'y'}`", "x1y"),
+        ("String.raw({raw:['a','b','c']},1)", "a1bc"),
+        ("String.raw({raw:'xyz'},0,1,2)", "x0y1z"),
+        ("String.raw({raw:{length:2,0:'p',1:'q'}},{toString(){return '-'}})", "p-q"),
+        ("try{String.raw`${{toString(){throw new RangeError('no')}}}`}catch(e){e.name}", "RangeError"),
+        ("try{String.raw({})}catch(e){e.name}", "TypeError"),
+    ] {
+        assert_eq!(engine.eval(code).to_js_string(), expected, "{code}");
+    }
+}
+
+#[test]
 fn own_properties_are_told_from_inherited_ones() {
     let mut engine = libjs::JsEngine::new();
     let result = engine.eval(
