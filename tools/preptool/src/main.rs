@@ -1,11 +1,39 @@
+//! anyOS Install-Preparation: adds drivers to the installer of anyOS and writes
+//! it to a USB stick or into an ISO file. See docs/install-preparation.md.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 extern crate alloc;
 mod chips;
 mod drivers;
 mod iso;
+mod job;
 mod net;
+mod pages;
+mod paint;
+mod release;
 mod stick;
+mod window;
+fn cache() -> std::path::PathBuf {
+    std::env::var_os("ANYOS_PREP_CACHE").map_or_else(|| dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("anyOS Install-Preparation"), Into::into)
+}
+/// Pictures of all pages, for the documentation and for tests
+fn pictures(folder: &str, scale: f32, dark: bool) {
+    use pages::Page::*;
+    let shop = paint::Shop::new();
+    let mut all = pages::Pages::new(cache(), std::sync::Arc::new(|| {}));
+    all.wait();
+    all.dark = dark;
+    let list = [("1-welcome", Welcome, false), ("2-version", Version, false), ("2-older", Version, true), ("3-rights", Rights, false), ("4-drivers", Classes, false), ("5-models", Chips(chips::Class::Wifi), false), ("6-target", Target, true), ("7-erase", Erase, true), ("8-loading", Work, false), ("8-writing", Work, true), ("9-done-stick", Done, true), ("9-done-file", Done, false), ("9-failed", Failed, true)];
+    for (name, page, stick) in list {
+        all.sample(page, stick);
+        let mut c = paint::Canvas::new(&shop, pages::W, pages::H, scale);
+        all.draw(&mut c);
+        c.map.save_png(format!("{folder}/{name}.png")).unwrap();
+    }
+}
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    let tongue = std::env::var("ANYOS_PREP_LANG").ok().or_else(sys_locale::get_locale).unwrap_or_default();
+    pages::language(tongue.to_ascii_lowercase().starts_with("de"));
     match a.first().map(String::as_str) {
         // Look at every chip: is there a package, and how good is it?
         Some("probe") => {
@@ -37,7 +65,32 @@ fn main() {
             iso::add(&mut f, &files).unwrap();
         }
         Some(stick::FLAG) => std::process::exit(stick::Order::parse(&a).map_or(2, |o| stick::helper(&o))),
+        // The whole job without a window: file, then parts of chip names
+        Some("make") => {
+            let (all, _) = release::list(&cache()).unwrap();
+            let chips = chips::CHIPS.iter().filter(|c| a[2..].iter().any(|k| c.key.contains(k.as_str()))).collect();
+            let target = job::Target::File(a[1].clone().into());
+            let plan = job::Plan { cache: cache(), release: all[release::newest(&all)].clone(), chips, target };
+            let last = std::sync::Mutex::new((None, std::time::Instant::now()));
+            job::run(&plan, &net::Stop::default(), &|e| match e {
+                job::Event::At(stage, part) => {
+                    let mut l = last.lock().unwrap();
+                    if l.0 != Some(stage) {
+                        println!("{:6.1}s {:3.0}% {stage:?}", l.1.elapsed().as_secs_f32(), part * 100.0);
+                        l.0 = Some(stage);
+                    }
+                }
+                job::Event::Done(n, missing) => println!("{:6.1}s {n} packages, missing {missing:?}", last.lock().unwrap().1.elapsed().as_secs_f32()),
+                job::Event::Failed(e) => println!("failed: {e:?}"),
+            });
+        }
         Some("drives") => stick::list().iter().for_each(|d| println!("{d:?}")),
-        _ => {}
+        Some("pictures") => pictures(&a[1], a.get(2).map_or(1.0, |s| s.parse().unwrap()), a.get(3).is_some()),
+        _ => {
+            if let Err(e) = window::run(cache()) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
     }
 }

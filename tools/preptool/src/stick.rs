@@ -220,4 +220,24 @@ mod tests {
         let back = Order::parse(&o.arguments()).unwrap();
         assert_eq!((back.drive, back.image, back.port), (o.drive, o.image, 7));
     }
+    /// The access of this system, on a virtual drive that the caller made:
+    /// `ANYOS_PREP_TEST_DRIVE=id,bytes`. It is erased. Not a part of the
+    /// program, which offers removable drives only.
+    #[test]
+    fn writes_a_virtual_drive() {
+        let Ok(text) = std::env::var("ANYOS_PREP_TEST_DRIVE") else { return };
+        let (id, bytes) = text.split_once(',').unwrap();
+        let drive = Drive { id: id.into(), name: String::new(), bytes: bytes.parse().unwrap() };
+        assert!(!list().iter().any(|d| d.id == drive.id), "a virtual drive is not removable");
+        let source = image(CHUNK * 5 + 2048);
+        let mut open = system::open(&drive).unwrap();
+        write(&mut Cursor::new(&source), &mut open.file, source.len() as u64, system::settle, &Stop::default(), &mut |_, _| {}).unwrap();
+        // Look again through a new access.
+        open.finish();
+        let mut open = system::open(&drive).unwrap();
+        let mut b = Buffer::new();
+        open.file.seek(SeekFrom::Start(0)).unwrap();
+        open.file.read_exact(b.get()).unwrap();
+        assert!(b.get()[..] == source[..CHUNK]);
+    }
 }

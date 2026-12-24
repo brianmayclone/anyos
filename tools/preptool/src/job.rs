@@ -1,0 +1,317 @@
+//! The work after the last question, on its own thread
+use crate::{
+    chips::Chip,
+    drivers, iso,
+    net::{Error, Result, Stop},
+    release::Release,
+    stick::{self, Drive, Order, Step},
+};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    io::{BufRead, BufReader, Read},
+    net::TcpListener,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    },
+    time::Duration,
+};
+
+#[derive(Clone)]
+pub enum Target {
+    File(PathBuf),
+    Stick(Drive),
+}
+pub struct Plan {
+    pub cache: PathBuf,
+    pub release: Release,
+    pub chips: Vec<&'static Chip>,
+    pub target: Target,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Stage {
+    Installer,
+    Drivers,
+    Building,
+    /// The system asks for administrator rights
+    Permission,
+    Writing,
+    Checking,
+}
+#[derive(Debug)]
+pub enum Failure {
+    Network,
+    Download,
+    /// Bytes that are missing
+    Space(u64),
+    Disk(String),
+    Denied,
+    Gone,
+    Busy,
+    Small,
+    /// The stick returned something else.
+    Stick,
+    Stopped,
+}
+pub enum Event {
+    At(Stage, f32),
+    /// Packages that were added and chips without one
+    Done(usize, Vec<&'static str>),
+    Failed(Failure),
+}
+impl From<Error> for Failure {
+    fn from(e: Error) -> Self {
+        match e {
+            Error::Network(_) => Self::Network,
+            Error::Damaged => Self::Download,
+            Error::Disk(e) => Self::Disk(e.to_string()),
+            Error::Stopped => Self::Stopped,
+        }
+    }
+}
+
+/// Folder with one package per chip that the kernel looks through
+const STORE: &str = "System/Drivers/nt";
+/// Packages loaded at the same time
+const LANES: usize = 4;
+
+#[cfg(unix)]
+fn space(at: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(path.as_ptr(), &mut s) } == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
+}
+#[cfg(windows)]
+fn space(at: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let path: Vec<u16> = at.as_os_str().encode_wide().chain([0]).collect();
+    let mut n = 0;
+    let done = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(path.as_ptr(), &mut n, std::ptr::null_mut(), std::ptr::null_mut())
+    };
+    (done != 0).then_some(n)
+}
+fn room(at: &Path, bytes: u64) -> std::result::Result<(), Failure> {
+    match space(at) {
+        Some(free) if free < bytes => Err(Failure::Space(bytes - free)),
+        _ => Ok(()),
+    }
+}
+
+/// How long the parts take, in megabytes of a download
+struct Weights([f32; 6]);
+impl Weights {
+    fn of(plan: &Plan) -> Self {
+        let size = plan.release.bytes as f32 / 1e6;
+        let load = if plan.release.kept(&plan.cache) { size * 0.1 } else { size };
+        let missing = plan.chips.iter().filter(|c| !drivers::is_kept(&plan.cache, c)).count();
+        let stick = if matches!(plan.target, Target::Stick(_)) { size } else { 0.0 };
+        Self([load, missing as f32 * 30.0 + plan.chips.len() as f32, size * 0.15, 0.0, stick * 2.0, stick])
+    }
+    fn at(&self, stage: Stage, part: f32) -> f32 {
+        let n = stage as usize;
+        let before: f32 = self.0[..n].iter().sum();
+        (before + self.0[n] * part.clamp(0.0, 1.0)) / self.0.iter().sum::<f32>()
+    }
+}
+
+type Packages = (BTreeMap<String, Vec<u8>>, usize, Vec<&'static str>);
+fn collect(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Stage, f32) + Sync)) -> Result<Packages> {
+    let next = AtomicUsize::new(0);
+    let state = Mutex::new((vec![0f32; plan.chips.len()], BTreeMap::new(), 0, Vec::new(), None));
+    std::thread::scope(|s| {
+        for _ in 0..LANES.min(plan.chips.len()) {
+            s.spawn(|| loop {
+                let n = next.fetch_add(1, Ordering::Relaxed);
+                let Some(chip) = plan.chips.get(n) else { break };
+                if state.lock().unwrap().4.is_some() {
+                    break;
+                }
+                let step = |part: f32| {
+                    let mut s = state.lock().unwrap();
+                    // Several archives per chip: never step back.
+                    s.0[n] = s.0[n].max(part);
+                    tell(Stage::Drivers, s.0.iter().sum::<f32>() / s.0.len() as f32);
+                };
+                let found = drivers::get(&plan.cache.join("drivers"), chip, stop, &mut |done, all| {
+                    step(if all == 0 { 0.5 } else { 0.9 * done as f32 / all as f32 })
+                });
+                {
+                    let mut s = state.lock().unwrap();
+                    match found {
+                        Ok(Some(package)) => {
+                            s.2 += 1;
+                            s.1.extend(package.files.into_iter().map(|(name, b)| (format!("{STORE}/{}/{name}", chip.key), b)));
+                        }
+                        Ok(None) => s.3.push(chip.name),
+                        Err(e) => s.4 = Some(e),
+                    }
+                }
+                step(1.0);
+            });
+        }
+    });
+    let (_, files, count, missing, failed) = state.into_inner().unwrap();
+    failed.map_or(Ok((files, count, missing)), Err)
+}
+
+/// Copy the installer and add the packages.
+fn build(from: &Path, to: &Path, files: &BTreeMap<String, Vec<u8>>, stop: &Stop, tell: &dyn Fn(f32)) -> Result<()> {
+    let disk = Error::Disk;
+    let mut source = fs::File::open(from).map_err(disk)?;
+    let all = source.metadata().map_err(disk)?.len().max(1);
+    let mut out = fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(to).map_err(disk)?;
+    let mut b = vec![0; 4 << 20];
+    let mut done = 0;
+    loop {
+        stop.check()?;
+        let n = source.read(&mut b).map_err(disk)?;
+        if n == 0 {
+            break;
+        }
+        io::Write::write_all(&mut out, &b[..n]).map_err(disk)?;
+        done += n as u64;
+        tell(done as f32 / all as f32 * 0.9);
+    }
+    if !files.is_empty() {
+        iso::add(&mut out, files).map_err(disk)?;
+    }
+    out.sync_all().map_err(disk)?;
+    tell(1.0);
+    Ok(())
+}
+
+/// Start the part with administrator rights and follow it.
+fn put(drive: &Drive, image: &Path, stop: &Stop, tell: &dyn Fn(Stage, f32)) -> std::result::Result<(), Failure> {
+    let disk = |e: io::Error| Failure::Disk(e.to_string());
+    let bytes = fs::metadata(image).map_err(disk)?.len();
+    if bytes.next_multiple_of(4096) > drive.bytes {
+        return Err(Failure::Small);
+    }
+    tell(Stage::Permission, 0.0);
+    let door = TcpListener::bind(("127.0.0.1", 0)).map_err(disk)?;
+    door.set_nonblocking(true).map_err(disk)?;
+    let mut secret = [0u8; 16];
+    getrandom::getrandom(&mut secret).map_err(|e| Failure::Disk(e.to_string()))?;
+    let token: String = secret.iter().map(|b| format!("{b:02x}")).collect();
+    let image = image.to_str().ok_or_else(|| Failure::Disk("path".into()))?.to_string();
+    let port = door.local_addr().map_err(disk)?.port();
+    let order = Order { drive: drive.clone(), image, port, token: token.clone() };
+    let mut child = stick::start_helper(&order).map_err(|_| Failure::Denied)?;
+    let (mut ended, mut lines) = (0, None);
+    while lines.is_none() {
+        stop.check()?;
+        if let Ok((line, _)) = door.accept() {
+            line.set_nonblocking(false).map_err(disk)?;
+            line.set_read_timeout(Some(Duration::from_secs(2))).map_err(disk)?;
+            let mut reader = BufReader::new(line);
+            let mut hello = String::new();
+            if reader.read_line(&mut hello).is_ok() && hello.trim_end() == token {
+                lines = Some(reader);
+            }
+            continue;
+        }
+        // Closed without a word: the user declined.
+        if child.try_wait().map_err(disk)?.is_some() {
+            ended += 1;
+            if ended == 10 {
+                return Err(Failure::Denied);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut lines = lines.unwrap();
+    lines.get_ref().set_read_timeout(Some(Duration::from_millis(500))).map_err(disk)?;
+    let mut line = String::new();
+    loop {
+        // Closing the connection stops the other side.
+        stop.check()?;
+        match lines.read_line(&mut line) {
+            Ok(0) => return Err(Failure::Gone),
+            Ok(_) => {}
+            // What arrived stays in `line`.
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => continue,
+            Err(_) => return Err(Failure::Gone),
+        }
+        let (word, rest) = line.trim_end().split_once(' ').unwrap_or((line.trim_end(), ""));
+        let part = || rest.parse::<u64>().unwrap_or(0) as f32 / bytes as f32;
+        match word {
+            "W" => tell(Stage::Writing, part()),
+            "C" => tell(Stage::Checking, part()),
+            "OK" => break,
+            _ => {
+                return Err(match rest {
+                    "damaged" => Failure::Stick,
+                    "drive" => Failure::Gone,
+                    "size" => Failure::Small,
+                    "busy" => Failure::Busy,
+                    other => Failure::Disk(other.into()),
+                })
+            }
+        }
+        line.clear();
+    }
+    // Let it hand the drive back.
+    for _ in 0..50 {
+        if !matches!(child.try_wait(), Ok(None)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+/// Do everything. `tell` gets a value that only grows, from 0 to 1.
+pub fn run(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Event) + Sync)) {
+    let end = work(plan, stop, tell);
+    tell(match end {
+        Ok((n, missing)) => Event::Done(n, missing),
+        Err(e) => Event::Failed(e),
+    });
+}
+fn work(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Event) + Sync)) -> std::result::Result<(usize, Vec<&'static str>), Failure> {
+    let weights = Weights::of(plan);
+    let at = |stage, part| tell(Event::At(stage, weights.at(stage, part)));
+    at(Stage::Installer, 0.0);
+    fs::create_dir_all(&plan.cache).map_err(Error::Disk)?;
+    if !plan.release.kept(&plan.cache) {
+        room(&plan.cache, plan.release.bytes)?;
+    }
+    let installer = plan.release.get(&plan.cache, stop, &mut |load, check| at(Stage::Installer, load * 0.9 + check * 0.1))?;
+    let (files, count, missing) = if plan.chips.is_empty() {
+        Default::default()
+    } else {
+        at(Stage::Drivers, 0.0);
+        collect(plan, stop, &at)?
+    };
+    at(Stage::Building, 0.0);
+    let need = plan.release.bytes + files.values().map(|b| b.len() as u64 + 4096).sum::<u64>();
+    // The result appears under its name only when it is complete.
+    let (folder, work) = match &plan.target {
+        Target::File(to) => {
+            let mut name = to.file_name().unwrap_or_default().to_os_string();
+            name.push(".part");
+            (to.parent().unwrap_or(Path::new(".")).to_path_buf(), to.with_file_name(name))
+        }
+        Target::Stick(_) => (plan.cache.clone(), plan.cache.join("stick.part")),
+    };
+    let unchanged = files.is_empty() && matches!(plan.target, Target::Stick(_));
+    let end = (|| {
+        if !unchanged {
+            fs::create_dir_all(&folder).map_err(Error::Disk)?;
+            room(&folder, need)?;
+            build(&installer, &work, &files, stop, &|part| at(Stage::Building, part))?;
+        }
+        match &plan.target {
+            Target::File(to) => fs::rename(&work, to).map_err(|e| Failure::Disk(e.to_string())),
+            Target::Stick(drive) => put(drive, if unchanged { &installer } else { &work }, stop, &at),
+        }
+    })();
+    if end.is_err() || matches!(plan.target, Target::Stick(_)) {
+        let _ = fs::remove_file(&work);
+    }
+    end.map(|()| (count, missing))
+}

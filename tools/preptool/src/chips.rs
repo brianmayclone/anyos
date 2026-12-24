@@ -66,8 +66,8 @@ pub const CHIPS: &[Chip] = &[
     chip("lan-intel-i225", "Intel I225, I226", Ethernet, &[(0x8086, 0x15F3), (0x8086, 0x125C)], No),
     chip("lan-intel-i219", "Intel I219", Ethernet, &[(0x8086, 0x0D4F), (0x8086, 0x15FB)], No),
     chip("lan-intel-82574", "Intel 82574L", Ethernet, &[(0x8086, 0x10D3)], Emulated),
-    chip("i2c-intel-cometlake", "Intel, 10. Generation", Input, &[(0x8086, 0x02E8), (0x8086, 0x02E9)], Emulated),
-    chip("i2c-intel-tigerlake", "Intel, 11. Generation", Input, &[(0x8086, 0xA0E8), (0x8086, 0xA0E9)], No),
-    chip("i2c-intel-alderlake", "Intel, 12. und 13. Generation", Input, &[(0x8086, 0x51E8), (0x8086, 0x51E9)], Emulated),
+    chip("i2c-intel-cometlake", "Intel Comet Lake", Input, &[(0x8086, 0x02E8), (0x8086, 0x02E9)], Emulated),
+    chip("i2c-intel-tigerlake", "Intel Tiger Lake", Input, &[(0x8086, 0xA0E8), (0x8086, 0xA0E9)], No),
+    chip("i2c-intel-alderlake", "Intel Alder Lake, Raptor Lake", Input, &[(0x8086, 0x51E8), (0x8086, 0x51E9)], Emulated),
     chip("disk-intel-vmd", "Intel VMD", Storage, &[(0x8086, 0x9A0B), (0x8086, 0x467F), (0x8086, 0xA77F)], No),
 ];
