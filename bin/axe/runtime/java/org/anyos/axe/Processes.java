@@ -288,7 +288,8 @@ final class Processes {
                 String type = p.readString();
                 IBinder to = p.readStrongBinder();
                 String who = p.readString();
-                reply.writeInt(Activities.start(i, type, to, who, p.readInt(), null));
+                reply.writeInt(Restart.takes(i, type) ? ActivityManager.START_SUCCESS
+                        : Activities.start(i, type, to, who, p.readInt(), null));
                 return true;
             }
             IBinder client = p.readStrongBinder();

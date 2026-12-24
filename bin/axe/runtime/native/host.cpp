@@ -127,7 +127,21 @@ void host_network(JNIEnv *, jclass, jint server) {
   for (unsigned net : {0u, 100u}) if (set) set(net, servers, server ? 1 : 0, "", nullptr);
 }
 
-void host_restart(JNIEnv *, jclass, jboolean wanted, jint w, jint h) { axe_restart(wanted, w, h); }
+std::string bytes(JNIEnv *e, jbyteArray a) {
+  std::string s(a ? e->GetArrayLength(a) : 0, 0);
+  if (a) e->GetByteArrayRegion(a, 0, s.size(), (jbyte *)s.data());
+  return s;
+}
+void host_restart(JNIEnv *e, jclass, jboolean wanted, jint w, jint h, jbyteArray request) {
+  axe_restart(wanted, w, h, bytes(e, request));
+}
+jboolean host_order(JNIEnv *e, jclass, jbyteArray request) { return axe_order(bytes(e, request)); }
+jbyteArray host_ordered(JNIEnv *e, jclass) {
+  const std::string s = axe_ordered();
+  jbyteArray a = s.empty() ? nullptr : e->NewByteArray(s.size());
+  if (a) e->SetByteArrayRegion(a, 0, s.size(), (const jbyte *)s.data());
+  return a;
+}
 }  // namespace axe
 
 using namespace axe;
@@ -158,6 +172,8 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
       {"front", "(I)V", (void *)host_front},
       {"network", "(I)V", (void *)host_network},
       {"mayRecord", "(Z)V", (void *)+[](JNIEnv *, jclass, jboolean yes) { axe_may_record(yes); }},
-      {"restart", "(ZII)V", (void *)host_restart}});
+      {"order", "([B)Z", (void *)host_order},
+      {"ordered", "()[B", (void *)host_ordered},
+      {"restart", "(ZII[B)V", (void *)host_restart}});
   return e->ExceptionCheck() ? -1 : JNI_VERSION_1_6;
 }

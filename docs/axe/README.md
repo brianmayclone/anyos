@@ -38,7 +38,7 @@ a Google account or an Android virtual machine.
 | Open With | The Finder offers an installed app for the kinds of files that it can show, and opens the file in it. Apps installed with an earlier version have to be installed again for this. |
 | Share With | Select files in the Finder and choose Share With in the context menu. It lists the installed apps that take all of these files. Apps installed with an earlier version have to be installed again for this. |
 | One window | An app runs once for each user. Opening it again brings its window to the front, and files go to the running app. |
-| Restart | An app that restarts itself continues in the same window, also when it uses a second process for this. |
+| Restart | An app that restarts itself continues in the same window with what it asked for, also when it uses a second process for this. |
 | [Modern apps and games](apps.md) | Which current releases start, and what was tried with them. |
 | Other Android apps | The Store can list and install verified packages. Opening an app requires a supported launch profile. Google Play services are unavailable. |
 

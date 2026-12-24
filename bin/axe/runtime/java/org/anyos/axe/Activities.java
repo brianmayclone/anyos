@@ -104,7 +104,7 @@ final class Activities {
 
     private static void launch(Record r) {
         // An activity of another process that ends the app is there to restart it.
-        Host.restart(r.process != null, Main.width, Main.height);
+        Host.restart(r.process != null, Main.width, Main.height, r.process != null ? Restart.pack(r.intent) : null);
         long now = SystemClock.uptimeMillis();
         r.launches = now - r.launched < 60000 ? r.launches + 1 : 1;
         r.launched = now;
@@ -279,7 +279,7 @@ final class Activities {
 
     static void quit(int status) {
         Log.i("AXE", "AXE_EXIT " + status);
-        Host.restart(false, 0, 0);
+        Host.restart(false, 0, 0, null);
         Runtime.getRuntime().halt(status);
     }
 
@@ -388,7 +388,7 @@ final class Activities {
             stack.add(r);
         }
         Log.i("AXE", "AXE_ACTIVITY " + name(info));
-        Host.restart(true, Main.width, Main.height);
+        Host.restart(true, Main.width, Main.height, Restart.pack(intent));
         main.post(Activities::settle);
         return ActivityManager.START_SUCCESS;
     }
@@ -636,7 +636,7 @@ final class Activities {
             if (!Processes.first()) { Processes.attached(); return; }
             // The desktop passes a document to begin with.
             if (System.getenv("AXE_OPEN") != null) Documents.expect("share".equals(System.getenv("AXE_OPEN")));
-            else begin(java.util.Collections.emptyList(), false);
+            else if (!Restart.begin()) begin(java.util.Collections.emptyList(), false);
         }
         void finishAttachApplication(long seq) {}
         void handleApplicationCrash(IBinder app, ApplicationErrorReport.ParcelableCrashInfo c) {

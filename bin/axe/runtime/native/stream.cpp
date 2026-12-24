@@ -195,6 +195,7 @@ bool tell_front(const axe_event &v) {
   return true;
 }
 void relay(int process, int fd) {
+  bool ends = false;
   for (;;) {
     axe_message m;
     int file;
@@ -208,8 +209,9 @@ void relay(int process, int fd) {
     if (m.type == AXE_RESTART) {
       int w, h;
       { std::lock_guard<std::mutex> g(mutex); w = width; h = height; }
-      axe_restart(true, w, h);  // Also if another activity started meanwhile.
-      kill(getpid(), SIGKILL);
+      axe_end_soon(w, h);
+      ends = true;
+      continue;
     }
     // Only the first process hears something or knows networks yet.
     if (m.type == AXE_RECORD || m.type == AXE_NEARBY) continue;
@@ -225,6 +227,7 @@ void relay(int process, int fd) {
     }
     if (file >= 0) close(file);
   }
+  if (ends) axe_end_now();
   std::lock_guard<std::mutex> g(mutex);
   screens.erase(process);
   close(fd);

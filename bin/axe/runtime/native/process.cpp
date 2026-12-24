@@ -14,10 +14,13 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <atomic>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #define EXPORT extern "C" __attribute__((visibility("default")))
@@ -105,6 +108,33 @@ int axe_spawn(const char *name, bool isolated, int screen, int width, int height
 namespace {
 std::atomic<bool> again;
 std::atomic<int> again_width, again_height;
+std::mutex requests;
+std::string wanted_request;  // of this process
+std::string order;           // of a further process
+time_t ordered_at = -10;
+std::atomic<bool> ending;
+constexpr time_t TOGETHER = 2, PATIENCE = 3;  // seconds
+
+time_t seconds() {
+  timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec;
+}
+
+// The new program finds the request in a file without a name.
+void hand_over() {
+  unsetenv("AXE_START");
+  std::lock_guard<std::mutex> g(requests);
+  if (wanted_request.empty()) return;
+  int fd = syscall(__NR_memfd_create, "start", 0);
+  if (fd < 0) return;
+  for (size_t at = 0; at < wanted_request.size();) {
+    ssize_t n = write(fd, wanted_request.data() + at, wanted_request.size() - at);
+    if (n <= 0) { close(fd); return; }
+    at += n;
+  }
+  setenv("AXE_START", std::to_string(fd).c_str(), 1);
+}
 char **successor;
 
 void restart() {
@@ -113,6 +143,7 @@ void restart() {
   const char *in = getenv("AXE_IN_FD"), *out = getenv("AXE_OUT_FD");
   const int keep[] = {in ? atoi(in) : -1, out ? atoi(out) : -1};
   for (int f = 3, n = sysconf(_SC_OPEN_MAX); f < n; f++) if (f != keep[0] && f != keep[1]) fcntl(f, F_SETFD, FD_CLOEXEC);
+  hand_over();
   std::vector<std::string> now = sized(again_width, again_height);
   std::vector<char *> args;
   for (auto &a : now) args.push_back(a.data());
@@ -138,10 +169,47 @@ void restart() {
 }
 template <class F> F next(const char *name) { return (F)dlsym(RTLD_NEXT, name); }
 }  // namespace
-void axe_restart(bool wanted, int width, int height) {
+void axe_restart(bool wanted, int width, int height, std::string request) {
+  {
+    std::lock_guard<std::mutex> g(requests);
+    wanted_request = std::move(request);
+  }
   again_width = width;
   again_height = height;
   again = wanted;
+}
+void axe_end_soon(int width, int height) {
+  again_width = width;
+  again_height = height;
+  if (ending.exchange(true)) return;
+  std::thread([] { sleep(PATIENCE); axe_end_now(); }).detach();
+}
+void axe_end_now() {
+  std::string request;
+  {
+    std::lock_guard<std::mutex> g(requests);
+    if (seconds() - ordered_at <= TOGETHER + PATIENCE) request = std::move(order);
+  }
+  axe_restart(true, again_width, again_height, std::move(request));
+  kill(getpid(), SIGKILL);
+}
+bool axe_order(std::string request) {
+  std::lock_guard<std::mutex> g(requests);
+  order = std::move(request);
+  ordered_at = seconds();
+  return ending;
+}
+std::string axe_ordered() {
+  std::string all;
+  const char *number = getenv("AXE_START");
+  if (!number) return all;
+  const int fd = atoi(number);
+  unsetenv("AXE_START");
+  char part[4096];
+  lseek(fd, 0, SEEK_SET);
+  for (ssize_t n; (n = read(fd, part, sizeof part)) > 0;) all.append(part, n);
+  close(fd);
+  return all;
 }
 EXPORT void exit(int status) {
   if (getpid() == main_process) restart();

@@ -46,7 +46,11 @@ final class Host {
     /** Whether the app may ask for the microphone. */
     static native void mayRecord(boolean yes);
     /** If the app ends now, it wants to start again: it has asked for an activity that is not there yet. */
-    static native void restart(boolean wanted, int width, int height);
+    static native void restart(boolean wanted, int width, int height, byte[] request);
+    /** A further process made this request. True if it has ended the app to start it with that. */
+    static native boolean order(byte[] request);
+    /** The request that led to this start. Null for a normal start. */
+    static native byte[] ordered();
 
     static final int TITLE = 2, TOAST = 3, OPEN_URL = 4, CLIPBOARD = 5, IME = 6, READY = 7, FAILED = 8, ICON = 9, ORIENTATION = 10,
             PICK = 12, OPENS = 13, FOLDER = 15, NEARBY = 17, NOTIFY = 18, SHARED = 19;
