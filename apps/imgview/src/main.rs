@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 //! Image Viewer — displays BMP, PNG, JPEG, and GIF images.
+//! A picture larger than the window is made to fit until the user asks for its
+//! actual size.
 
 #![no_std]
 #![no_main]
@@ -19,6 +21,14 @@ const CHECKER_SIZE: i32 = 8;
 
 struct AppState {
     canvas: anyui::Canvas,
+    /// The picture as decoded
+    original: Vec<u32>,
+    original_w: usize,
+    original_h: usize,
+    fit: bool,
+    /// Size of the canvas the picture was last prepared for
+    view: (u32, u32),
+    /// The smaller copy that is shown instead, empty if there is none
     pixels: Vec<u32>,
     img_w: usize,
     img_h: usize,
@@ -100,15 +110,13 @@ fn main() {
 
     let filename = path.rsplit('/').next().unwrap_or(path);
 
-    // Window dimensions: fit image, capped to screen
-    let (scr_w, scr_h) = anyui::screen_size();
-    let (scr_w, scr_h) = if scr_w == 0 || scr_h == 0 {
-        (1024, 768)
-    } else {
-        (scr_w, scr_h)
-    };
-    let win_w = (img_w as u32 + 2).min(scr_w.min(1024)).max(200);
-    let win_h = (img_h as u32 + 2).min(scr_h.min(768)).max(150);
+    // As large as the picture. A larger one gets a window of its shape that
+    // leaves the menu bar and the Dock free.
+    let (_, _, area_w, area_h) = anyui::work_area();
+    let (area_w, area_h) = (area_w.max(400) - 40, area_h.max(300) - 60);
+    let (w, h) = fitted(img_w, img_h, area_w as usize, area_h as usize);
+    let win_w = (w as u32).max(320);
+    let win_h = (h as u32).max(200);
 
     let mut title_buf = [0u8; 128];
     let title = format_title(&mut title_buf, filename, fmt_name, img_w, img_h);
@@ -124,7 +132,12 @@ fn main() {
     unsafe {
         APP = Some(AppState {
             canvas,
-            pixels,
+            original: pixels,
+            original_w: img_w,
+            original_h: img_h,
+            fit: true,
+            view: (0, 0),
+            pixels: Vec::new(),
             img_w,
             img_h,
             scroll_x: 0,
@@ -145,6 +158,9 @@ fn main() {
         .item(1, anyos_std::i18n::t("Quit"), 0)
         .end_menu()
         .menu(anyos_std::i18n::t("View"))
+        .item(14, anyos_std::i18n::t("Fit to window"), 0)
+        .item(15, anyos_std::i18n::t("Actual Size"), 0)
+        .separator()
         .item(10, anyos_std::i18n::t("Scroll Up"), 0)
         .item(11, anyos_std::i18n::t("Scroll Down"), 0)
         .item(12, anyos_std::i18n::t("Scroll Left"), 0)
@@ -154,6 +170,10 @@ fn main() {
     let menu = anyui::MenuBar::set(win.id(), menu_data);
     menu.on_item(|e| match e.item_id {
         1 => anyui::quit(),
+        14 | 15 => {
+            app().fit = e.item_id == 14;
+            prepare();
+        }
         10 => {
             app().scroll_y -= 32;
             clamp_scroll();
@@ -231,6 +251,10 @@ fn main() {
 
     // Timer for rendering (handles initial layout + resize)
     anyui::set_timer(30, || {
+        let a = app();
+        if a.view != (a.canvas.get_stride(), a.canvas.get_height()) {
+            prepare();
+        }
         if app().needs_redraw {
             app().needs_redraw = false;
             redraw();
@@ -238,6 +262,42 @@ fn main() {
     });
 
     anyui::run();
+}
+
+/// The largest size with the shape of the picture inside `max_w` x `max_h`.
+/// Never larger than the picture itself.
+fn fitted(w: usize, h: usize, max_w: usize, max_h: usize) -> (usize, usize) {
+    if w <= max_w && h <= max_h {
+        (w, h)
+    } else if w * max_h > h * max_w {
+        (max_w, (h * max_w / w).max(1))
+    } else {
+        ((w * max_h / h).max(1), max_h)
+    }
+}
+
+/// Bring the picture to the size it is shown in.
+fn prepare() {
+    let a = app();
+    a.view = (a.canvas.get_stride(), a.canvas.get_height());
+    let (w, h) = (a.original_w, a.original_h);
+    let (vw, vh) = (a.view.0 as usize, a.view.1 as usize);
+    if vw == 0 || vh == 0 {
+        return;
+    }
+    let (fw, fh) = if a.fit { fitted(w, h, vw, vh) } else { (w, h) };
+    (a.img_w, a.img_h) = (fw, fh);
+    a.pixels.clear();
+    if (fw, fh) != (w, h) {
+        a.pixels.resize(fw * fh, 0);
+        if !libimage_client::scale_image(&a.original, w as u32, h as u32,
+            &mut a.pixels, fw as u32, fh as u32, libimage_client::MODE_SCALE) {
+            a.pixels.clear();
+            (a.img_w, a.img_h) = (w, h);
+        }
+    }
+    clamp_scroll();
+    a.needs_redraw = true;
 }
 
 fn clamp_scroll() {
@@ -258,6 +318,7 @@ fn redraw() {
         return;
     }
 
+    let pixels = if a.pixels.is_empty() { &a.original } else { &a.pixels };
     let needed = w * h;
     if a.render_buf.len() != needed {
         a.render_buf.resize(needed, BG);
@@ -315,7 +376,7 @@ fn redraw() {
                 let px = dst_x + col;
                 let py = dst_y + row;
                 if px < w && py < h {
-                    let src_pixel = a.pixels[sy * a.img_w + sx];
+                    let src_pixel = pixels[sy * a.img_w + sx];
                     let alpha = (src_pixel >> 24) & 0xFF;
                     if alpha == 0xFF {
                         a.render_buf[py * w + px] = src_pixel;
