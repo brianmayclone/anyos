@@ -6,6 +6,25 @@ extern crate self as libhttp_client;
 pub mod hashmap {
     pub use std::collections::HashMap;
 }
+/// The part of the system that reads and stores the time zone
+pub mod fs {
+    pub fn read_to_string(_: &str) -> Result<String, u32> {
+        Err(2)
+    }
+    pub fn write_bytes(_: &str, _: &[u8]) -> Result<(), u32> {
+        Err(2)
+    }
+}
+pub mod sys {
+    pub fn uptime_ms() -> u32 {
+        0
+    }
+    pub fn time(_: &mut [u8; 8]) -> u32 {
+        0
+    }
+}
+#[path = "../libs/stdlib/src/timezone.rs"]
+pub mod timezone;
 #[path = "../apps/calendar/src/date.rs"]
 mod date;
 #[path = "../apps/calendar/src/graph.rs"]
@@ -74,7 +93,7 @@ const EVENT: &str = r#"{"value":[{"id":"a","subject":"Review","isAllDay":false,"
 fn graph_pages_are_all_or_nothing() {
     let first = r#"{"value":[{"isCancelled":true}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendar/calendarView?page=2"}"#;
     PAGES.with(|q| q.borrow_mut().extend([first.into(), EVENT.into()]));
-    let items = graph::fetch(9, Tz::Utc, 20200, "fixture").unwrap();
+    let items = graph::fetch(9, Tz(timezone::Zone::parse("UTC0").unwrap()), 20200, "fixture").unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].title, "Review");
     assert_eq!(items[0].end - items[0].start, 60);
@@ -85,6 +104,6 @@ fn graph_pages_are_all_or_nothing() {
         first.into(),
     ] {
         PAGES.with(|q| q.borrow_mut().push_back(bad));
-        assert!(graph::fetch(9, Tz::Utc, 20200, "fixture").is_err());
+        assert!(graph::fetch(9, Tz(timezone::Zone::parse("UTC0").unwrap()), 20200, "fixture").is_err());
     }
 }
