@@ -405,7 +405,7 @@ pub(crate) fn refresh_grid() {
             let subject = threaded_subject(msg, &a.all_messages);
             let flags = if msg.is_flagged() { "★ " } else if !msg.is_seen() { "•  " } else { "" };
             let date = if msg.date.is_ascii() && msg.date.as_bytes().get(4) == Some(&b'-') {
-                let formatted = crate::mail::rfc2822::format_date_short(&msg.date);
+                let formatted = crate::dates::shown(&msg.date);
                 String::from(formatted.split_whitespace().next().unwrap_or(""))
             } else {
                 msg.date.chars().take(10).filter(|c| !c.is_control()).collect()
@@ -447,8 +447,8 @@ pub(crate) fn refresh_grid() {
                 columns::Col::To => format_to_list(&msg.to),
                 columns::Col::Subject => threaded_subject(msg, &a.all_messages),
                 columns::Col::Category => category.clone(),
-                columns::Col::Date => crate::mail::rfc2822::format_date_short(&msg.date),
-                columns::Col::Size => crate::mail::rfc2822::format_size(msg.size),
+                columns::Col::Date => crate::dates::shown(&msg.date),
+                columns::Col::Size => anyos_std::i18n::size(msg.size),
             };
             a.msg_grid.set_cell(row as u32, ci as u32, &text);
         }

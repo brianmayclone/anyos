@@ -1828,13 +1828,12 @@ fn fmt_size64(size: u64) -> String {
     anyos_std::i18n::size(size)
 }
 
-/// Convert a Unix timestamp to "YYYY-MM-DD HH:MM" string.
+/// The time of a file for people to read.
 fn fmt_date(ts: u32) -> String {
     if ts == 0 {
         return String::from("--");
     }
-    let t = anyos_std::timezone::local(ts as i64);
-    anyos_std::format!("{}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute)
+    i18n::date_time(&anyos_std::timezone::local(ts as i64))
 }
 
 /// Format Unix permission bits as "rwxrwxrwx" string.

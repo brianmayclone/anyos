@@ -154,22 +154,6 @@ fn normalize_zone(z: &str) -> Option<String> {
     Some(String::from(off))
 }
 
-/// Zone of a stored date (`2026-01-03 11:00:00 +0100`) as `+01:00`.
-pub fn date_zone(date_str: &str) -> Option<String> {
-    let z = date_str.get(19..)?.trim();
-    let b = z.as_bytes();
-    if b.len() == 5 && (b[0] == b'+' || b[0] == b'-') {
-        let mut s = String::new();
-        s.push(b[0] as char);
-        s.push_str(&z[1..3]);
-        s.push(':');
-        s.push_str(&z[3..5]);
-        Some(s)
-    } else {
-        None
-    }
-}
-
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -265,45 +249,14 @@ pub fn sort_key(date_str: &str) -> String {
     alloc::format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", cy, cm, cd, rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
-/// Long form for the message header: `03.01.2026 11:00:00 +01:00`.
-pub fn format_date_full(date_str: &str) -> String {
-    if date_str.len() >= 19 && date_str.as_bytes()[4] == b'-' {
-        let mut s = String::new();
-        s.push_str(&date_str[8..10]);
-        s.push('.');
-        s.push_str(&date_str[5..7]);
-        s.push('.');
-        s.push_str(&date_str[0..4]);
-        s.push(' ');
-        s.push_str(&date_str[11..19]);
-        if let Some(z) = date_zone(date_str) {
-            s.push(' ');
-            s.push_str(&z);
-        }
-        return s;
+/// The moment of a stored date in seconds since 1970 (UTC). None without a
+/// zone: such a date says nothing about the moment.
+pub fn moment(date_str: &str) -> Option<i64> {
+    let zone = date_str.get(20..25)?.as_bytes();
+    if !matches!(zone[0], b'+' | b'-') || !zone[1..].iter().all(u8::is_ascii_digit) {
+        return None;
     }
-    String::from(date_str)
-}
-
-/// Format a date string for display (shorter form).
-pub fn format_date_short(date_str: &str) -> String {
-    // If already in YYYY-MM-DD HH:MM:SS format, show DD.MM.YYYY HH:MM
-    if date_str.len() >= 16 && date_str.as_bytes()[4] == b'-' {
-        let mut s = String::new();
-        s.push_str(&date_str[8..10]); // DD
-        s.push('.');
-        s.push_str(&date_str[5..7]); // MM
-        s.push('.');
-        s.push_str(&date_str[0..4]); // YYYY
-        s.push(' ');
-        s.push_str(&date_str[11..16]); // HH:MM
-        if let Some(z) = date_zone(date_str) {
-            s.push(' ');
-            s.push_str(&z);
-        }
-        return s;
-    }
-    String::from(date_str)
+    epoch_secs(&sort_key(date_str))
 }
 
 fn month_to_num(m: &str) -> u32 {
@@ -346,11 +299,6 @@ fn push_padded(s: &mut String, val: u32, width: usize) {
     for i in (0..len).rev() {
         s.push(buf[i] as char);
     }
-}
-
-/// Format a size in bytes for display (KB, MB).
-pub fn format_size(bytes: u64) -> String {
-    anyos_std::i18n::size(bytes)
 }
 
 /// Extract the domain from an email address.

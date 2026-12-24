@@ -19,6 +19,7 @@ mod applog;
 mod columns;
 mod compose_win;
 mod conversation;
+mod dates;
 mod delivery;
 mod dialogs;
 mod extras;
@@ -1334,7 +1335,7 @@ fn on_message_selected(row: u32) {
             if a.messages[idx].size != raw.len() as u64 && !raw.is_empty() {
                 a.messages[idx].size = raw.len() as u64;
                 if let Some(ci) = columns::index_of(columns::Col::Size) {
-                    let txt = crate::mail::rfc2822::format_size(raw.len() as u64);
+                    let txt = anyos_std::i18n::size(raw.len() as u64);
                     a.msg_grid.set_cell(idx as u32, ci as u32, &txt);
                 }
             }

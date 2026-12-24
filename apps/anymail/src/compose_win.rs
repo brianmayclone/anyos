@@ -175,7 +175,7 @@ fn refresh_attachments(ui: &Ui, st: &State) {
         }
         items.push_str(&a.filename.replace('|', "_"));
         items.push_str("  (");
-        items.push_str(&rfc2822::format_size(a.data.len() as u64));
+        items.push_str(&anyos_std::i18n::size(a.data.len() as u64));
         items.push(')');
         total += a.data.len();
     }
@@ -184,7 +184,7 @@ fn refresh_attachments(ui: &Ui, st: &State) {
         "{}: {}  ({})",
         t("Attachments"),
         st.attachments.len(),
-        rfc2822::format_size(total as u64)
+        anyos_std::i18n::size(total as u64)
     ));
     ui.attach_panel.set_visible(!st.attachments.is_empty());
 }

@@ -1536,6 +1536,8 @@ Simple translation system based on JSON files stored in `/System/translations/{l
 | `shown_name` | `fn shown_name(dir: &str, name: &str, is_dir: bool) -> &str` | Name to show for an entry of the folder `dir`: programs and folders of the system in the language of the user, without `.app`. Names on the drive stay English. `names::sort_key` gives the matching order. |
 | `size` | `fn size(bytes: u64) -> String` | Size of a file for people to read, "1.2 MB" or "1,2 MB". |
 | `decimal` | `fn decimal(tenths: u64) -> String` | A number with one place after the point or comma, given in tenths. |
+| `date` | `fn date(time: &timezone::DateTime) -> String` | The day of a local time for people to read, "2026-12-24" or "24.12.2026". |
+| `date_time` | `fn date_time(time: &timezone::DateTime) -> String` | The day and the time of day, "24.12.2026 08:15". |
 | `lang` | `fn lang() -> &'static str` | Returns current language code (e.g. "en", "de"). Returns "en" if `init()` not called. |
 
 ### Example

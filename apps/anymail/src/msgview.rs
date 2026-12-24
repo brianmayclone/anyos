@@ -105,7 +105,7 @@ pub(crate) fn header_text(full: &FullMessage) -> String {
         t("Subject"),
         s.subject,
         t("Date"),
-        crate::mail::rfc2822::format_date_short(&s.date)
+        crate::dates::shown(&s.date)
     ));
     if !full.attachments.is_empty() {
         h.push_str(&format!(
@@ -404,7 +404,7 @@ pub(crate) fn open_source(full: &FullMessage) {
     editor.set_text(&text);
     editor.set_read_only(true);
 
-    let size = format!("{} {}", crate::mail::rfc2822::format_size(raw.len() as u64), t("total"));
+    let size = format!("{} {}", anyos_std::i18n::size(raw.len() as u64), t("total"));
     let info = anyui::Label::new(&size);
     info.set_position(380, 12);
     info.set_size(520, 20);

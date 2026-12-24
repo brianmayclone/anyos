@@ -38,6 +38,14 @@ mod tests {
     }
 
     #[test]
+    fn dates_with_a_zone_are_moments() {
+        assert_eq!(rfc2822::moment(&rfc2822::parse_date("Thu, 1 Jan 1970 01:00:00 +0100")), Some(0));
+        assert_eq!(rfc2822::moment("1969-12-31 19:30:00 -0530"), Some(3600));
+        assert_eq!(rfc2822::moment("2026-01-03 11:00:00"), None);
+        assert_eq!(rfc2822::moment("not a date at all, says Müller"), None);
+    }
+
+    #[test]
     fn truncated_and_non_utf8_messages_do_not_panic() {
         let samples: &[&[u8]] = &[b"", b"\xff\xfe\0", b"Subject: =?UTF-8?Q?broken", b"Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Transfer-Encoding: base64\r\n\r\n!a=", b"Subject: \xf0\x9f\x98\x80\r\n\r\nbody"];
         for raw in samples {

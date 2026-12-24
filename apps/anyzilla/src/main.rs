@@ -804,8 +804,7 @@ fn format_mtime(ts: u32) -> String {
     if ts == 0 {
         return String::new();
     }
-    let t = anyos_std::timezone::local(ts as i64);
-    format!("{:02}.{:02}.{}", t.day, t.month, t.year)
+    anyos_std::i18n::date(&anyos_std::timezone::local(ts as i64))
 }
 
 fn list_local_dir(path: &str) -> Vec<FileEntry> {

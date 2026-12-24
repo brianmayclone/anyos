@@ -11,6 +11,7 @@ struct Entry {
     uid: u16,
     gid: u16,
     mode: u32,
+    mtime: u32,
 }
 
 fn format_size_human(buf: &mut [u8], size: u32) -> usize {
@@ -137,16 +138,16 @@ fn list_directory(
             continue;
         }
 
-        let (uid, gid, mode) = if long {
+        let (uid, gid, mode, mtime) = if long {
             let full_path = build_path(path, &name);
             let mut stat_buf = [0u32; 7];
             if anyos_std::fs::stat(&full_path, &mut stat_buf) == 0 {
-                (stat_buf[3] as u16, stat_buf[4] as u16, stat_buf[5])
+                (stat_buf[3] as u16, stat_buf[4] as u16, stat_buf[5], stat_buf[6])
             } else {
-                (0u16, 0u16, 0u32)
+                (0u16, 0u16, 0u32, 0u32)
             }
         } else {
-            (0, 0, 0)
+            (0, 0, 0, 0)
         };
 
         entries.push(Entry {
@@ -157,6 +158,7 @@ fn list_directory(
             uid,
             gid,
             mode,
+            mtime,
         });
     }
 
@@ -341,66 +343,25 @@ fn print_entries(
                 }
             }
 
-            if human {
-                let mut sbuf = [0u8; 16];
+            let mut sbuf = [0u8; 16];
+            let (size, width) = if human {
                 let slen = format_size_human(&mut sbuf, e.size);
-                let size_str = core::str::from_utf8(&sbuf[..slen]).unwrap_or("?");
-                if link_len > 0 {
-                    let tgt = core::str::from_utf8(&link_target[..link_len]).unwrap_or("?");
-                    anyos_std::println!(
-                        "{}{} {:<8} {:<8} {:>6}  {}{}{} -> {}",
-                        type_char,
-                        mode_str,
-                        user_name,
-                        group_name,
-                        size_str,
-                        col,
-                        name_str,
-                        rst,
-                        tgt
-                    );
-                } else {
-                    anyos_std::println!(
-                        "{}{} {:<8} {:<8} {:>6}  {}{}{}",
-                        type_char,
-                        mode_str,
-                        user_name,
-                        group_name,
-                        size_str,
-                        col,
-                        name_str,
-                        rst
-                    );
-                }
+                (anyos_std::String::from(core::str::from_utf8(&sbuf[..slen]).unwrap_or("?")), 6)
             } else {
-                if link_len > 0 {
-                    let tgt = core::str::from_utf8(&link_target[..link_len]).unwrap_or("?");
-                    anyos_std::println!(
-                        "{}{} {:<8} {:<8} {:>8}  {}{}{} -> {}",
-                        type_char,
-                        mode_str,
-                        user_name,
-                        group_name,
-                        e.size,
-                        col,
-                        name_str,
-                        rst,
-                        tgt
-                    );
-                } else {
-                    anyos_std::println!(
-                        "{}{} {:<8} {:<8} {:>8}  {}{}{}",
-                        type_char,
-                        mode_str,
-                        user_name,
-                        group_name,
-                        e.size,
-                        col,
-                        name_str,
-                        rst
-                    );
-                }
-            }
+                (anyos_std::format!("{}", e.size), 8)
+            };
+            let date = if e.mtime == 0 {
+                anyos_std::String::from("-")
+            } else {
+                let t = anyos_std::timezone::local(e.mtime as i64);
+                anyos_std::format!("{:04}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute)
+            };
+            let target = core::str::from_utf8(&link_target[..link_len]).unwrap_or("?");
+            let arrow = if link_len > 0 { " -> " } else { "" };
+            anyos_std::println!(
+                "{}{} {:<8} {:<8} {:>width$} {:<16} {}{}{}{}{}",
+                type_char, mode_str, user_name, group_name, size, date, col, name_str, rst, arrow, target
+            );
         }
     } else if one_per_line {
         for e in entries {
@@ -440,7 +401,7 @@ fn list_as_entries(
     for &p in paths {
         let mut stat_buf = [0u32; 7];
         let ret = anyos_std::fs::stat(p, &mut stat_buf);
-        let (etype, size, is_sym, uid, gid, mode) = if ret == 0 {
+        let (etype, size, is_sym, uid, gid, mode, mtime) = if ret == 0 {
             (
                 stat_buf[0] as u8,
                 stat_buf[1],
@@ -448,6 +409,7 @@ fn list_as_entries(
                 stat_buf[3] as u16,
                 stat_buf[4] as u16,
                 stat_buf[5],
+                stat_buf[6],
             )
         } else {
             anyos_std::eprintln!("ls: cannot access '{}': No such file or directory", p);
@@ -461,6 +423,7 @@ fn list_as_entries(
             uid,
             gid,
             mode,
+            mtime,
         });
     }
     if sort_size {
@@ -491,7 +454,7 @@ fn list_files(
         // Stat the file to get type/size info
         let mut stat_buf = [0u32; 7];
         let ret = anyos_std::fs::stat(name_str, &mut stat_buf);
-        let (etype, size, is_sym, uid, gid, mode) = if ret == 0 {
+        let (etype, size, is_sym, uid, gid, mode, mtime) = if ret == 0 {
             (
                 stat_buf[0] as u8,
                 stat_buf[1],
@@ -499,9 +462,10 @@ fn list_files(
                 stat_buf[3] as u16,
                 stat_buf[4] as u16,
                 stat_buf[5],
+                stat_buf[6],
             )
         } else {
-            (0u8, 0u32, false, 0u16, 0u16, 0u32)
+            (0u8, 0u32, false, 0u16, 0u16, 0u32, 0u32)
         };
 
         // Extract just the filename part for display
@@ -527,6 +491,7 @@ fn list_files(
             uid,
             gid,
             mode,
+            mtime,
         });
     }
 
@@ -666,7 +631,7 @@ fn main() {
             for name_str in &files {
                 let mut stat_buf = [0u32; 7];
                 let ret = anyos_std::fs::stat(name_str, &mut stat_buf);
-                let (etype, size, is_sym, uid, gid, mode) = if ret == 0 {
+                let (etype, size, is_sym, uid, gid, mode, mtime) = if ret == 0 {
                     (
                         stat_buf[0] as u8,
                         stat_buf[1],
@@ -674,6 +639,7 @@ fn main() {
                         stat_buf[3] as u16,
                         stat_buf[4] as u16,
                         stat_buf[5],
+                        stat_buf[6],
                     )
                 } else {
                     anyos_std::eprintln!(
@@ -695,6 +661,7 @@ fn main() {
                     uid,
                     gid,
                     mode,
+                    mtime,
                 });
             }
             if sort_size {

@@ -424,8 +424,8 @@ fn build_header(
     row(t("To"), to, &mut y, &mut items);
     row(t("Cc"), cc, &mut y, &mut items);
 
-    // Date with time zone
-    let date_text = crate::mail::rfc2822::format_date_full(date);
+    // Date in the time zone of the reader
+    let date_text = crate::dates::shown(date);
     let dl = style::text(&format!("{}  {}", t("Date"), date_text), left, y, avail, 12, colors.text_secondary, false);
     p.hdr.add(&dl);
     items.push(anyui::Control::from_id(dl.id()));
@@ -591,7 +591,7 @@ fn set_attachments(id: usize) {
     for (i, a) in p.attachments.iter().enumerate() {
         p.att_grid.set_cell(i as u32, 0, &display_name(a, i));
         p.att_grid.set_cell(i as u32, 1, &a.content_type);
-        p.att_grid.set_cell(i as u32, 2, &crate::mail::rfc2822::format_size(a.size));
+        p.att_grid.set_cell(i as u32, 2, &anyos_std::i18n::size(a.size));
     }
     if !p.att_buttons {
         add_att_buttons(id);
@@ -616,7 +616,7 @@ fn tile_text(a: &Attachment, i: usize) -> String {
         let head: String = name.chars().take(23).collect();
         name = format!("{}...", head);
     }
-    format!("{}  {}", name, crate::mail::rfc2822::format_size(a.size))
+    format!("{}  {}", name, anyos_std::i18n::size(a.size))
 }
 
 /// Lay the attachment panel out: list when expanded, tiles when collapsed.

@@ -148,6 +148,16 @@ pub fn decimal(tenths: u64) -> String {
     crate::quantity::decimal(tenths, lang())
 }
 
+/// The day of a local time for people to read.
+pub fn date(time: &crate::timezone::DateTime) -> String {
+    crate::quantity::date(time.year, time.month, time.day, lang())
+}
+
+/// The day and the time of day, "24.12.2026 08:15".
+pub fn date_time(time: &crate::timezone::DateTime) -> String {
+    alloc::format!("{} {:02}:{:02}", date(time), time.hour, time.minute)
+}
+
 // ── Internal helpers ─────────────────────────────────────────────────────
 
 /// Detect language from environment variable or config file.

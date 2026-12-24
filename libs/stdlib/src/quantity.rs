@@ -1,4 +1,4 @@
-//! Numbers and sizes the way a language writes them.
+//! Numbers, sizes and dates the way a language writes them.
 use alloc::{format, string::String};
 
 /// The mark before the fraction. Swiss German writes a point.
@@ -25,5 +25,14 @@ pub fn size(bytes: u64, lang: &str) -> String {
             let tenths = bytes / unit * 10 + (bytes % unit) * 10 / unit;
             format!("{} {}", decimal(tenths, lang), name)
         }
+    }
+}
+
+/// A day: "24.12.2026", "24/12/2026" or "2026-12-24".
+pub fn date(year: i32, month: u32, day: u32, lang: &str) -> String {
+    match lang {
+        "de" | "gsw" => format!("{:02}.{:02}.{:04}", day, month, year),
+        "fr" | "it" => format!("{:02}/{:02}/{:04}", day, month, year),
+        _ => format!("{:04}-{:02}-{:02}", year, month, day),
     }
 }

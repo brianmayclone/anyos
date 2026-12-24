@@ -2,7 +2,16 @@
 extern crate alloc;
 #[path = "../libs/stdlib/src/quantity.rs"]
 mod quantity;
-use quantity::{decimal, size};
+use quantity::{date, decimal, size};
+
+#[test]
+fn dates() {
+    assert_eq!(date(2026, 1, 3, "de"), "03.01.2026");
+    assert_eq!(date(2026, 1, 3, "gsw"), "03.01.2026");
+    assert_eq!(date(2026, 1, 3, "fr"), "03/01/2026");
+    assert_eq!(date(2026, 1, 3, "en"), "2026-01-03");
+    assert_eq!(date(2026, 1, 3, "pl"), "2026-01-03");
+}
 
 #[test]
 fn sizes() {
