@@ -612,7 +612,8 @@ pub fn build() -> InstallerApp {
         "Repeat your password",
         211,
     );
-    let pw_error_label = text("", INSET, 285, INNER, 13, tc.destructive);
+    let pw_error_label = text("", INSET, 285, INNER, 13, tc.text);
+    pw_error_label.set_mark(ui::Mark::Error);
     account.add(&pw_error_label);
     let directory = check(
         account,

@@ -410,6 +410,7 @@ fn install_linux(index: usize, allow_setup: bool) {
         local,
     }));
     if state.install.is_none() {
+        state.status.set_mark(anyui::Mark::Error);
         state.status.set_text(t("The installer could not start."));
         return;
     }
@@ -431,6 +432,7 @@ fn remove_linux(index: usize) {
     state.installing = entry.name.clone();
     state.install = lxe::start(lxe::Job::LinuxRemove(entry));
     if state.install.is_none() {
+        state.status.set_mark(anyui::Mark::Error);
         state.status.set_text(t("The installer could not start."));
         return;
     }
@@ -476,6 +478,7 @@ fn install_package(index: usize, remove: bool) {
     };
     state.install = lxe::start(job);
     if state.install.is_none() {
+        state.status.set_mark(anyui::Mark::Error);
         state.status.set_text(t("The installer could not start."));
         return;
     }
@@ -521,6 +524,7 @@ fn show_progress(state: &mut AppState) {
     state
         .status
         .set_text_color(anyui::theme::colors().text_secondary);
+    state.status.set_mark(anyui::Mark::None);
     state.details.set_visible(true);
     state
         .progress
@@ -587,6 +591,7 @@ fn refresh() {
     state
         .status
         .set_text_color(anyui::theme::colors().text_secondary);
+    state.status.set_mark(anyui::Mark::None);
     state.status.set_text(t("Updating package index..."));
     if state.fetch.is_empty() {
         state.fetch = feed::start();
@@ -670,11 +675,8 @@ fn poll() {
         };
         state.details.set_visible(true);
         let tc = anyui::theme::colors();
-        state.status.set_text_color(if result.is_err() {
-            tc.destructive
-        } else {
-            tc.success
-        });
+        state.status.set_text_color(tc.text);
+        state.status.set_mark(if result.is_err() { anyui::Mark::Error } else { anyui::Mark::Success });
         let mut summary = format!("{}  ·  {message}", state.installing);
         state.status.set_text(&summary);
         if result.is_err() {

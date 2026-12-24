@@ -225,7 +225,7 @@ fn pill(
     bg: u32,
     fg: u32,
     click: impl FnMut(&ui::ClickEvent) + 'static,
-) {
+) -> ui::Label {
     let shape = art::rounded(w, 28, 14, bg);
     shape.set_position(x, y);
     view.add(&shape);
@@ -234,6 +234,14 @@ fn pill(
     button.set_text_align(ui::TEXT_ALIGN_CENTER);
     button.on_click(click);
     view.add(&button);
+    button
+}
+
+/// The button that removes a program.
+fn remove_pill(view: &ui::View, x: i32, y: i32, click: impl FnMut(&ui::ClickEvent) + 'static) {
+    let tc = ui::theme::colors();
+    let button = pill(view, x, y, 130, t("Remove"), tc.control_hover, tc.text, click);
+    button.set_mark(ui::Mark::Delete);
 }
 
 fn activity(state: &AppState, index: usize, x: i32, y: i32, color: u32) -> bool {
@@ -664,7 +672,9 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             }
             part.push_str(word);
         }
-        view.add(&text(&part, x, offset, inner, sz, color, false));
+        let last = text(&part, x, offset, inner, sz, color, false);
+        view.add(&last);
+        last
     };
     let body = pkg.description.trim();
     let remaining = body.split_once(". ").map_or("", |(_, rest)| rest);
@@ -704,8 +714,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
                 });
         }
         if pkg.present {
-            pill(view, x + 140, 398, 130, t("Remove"), tc.control_hover, tc.destructive,
-                move |_| crate::install_package(index, true));
+            remove_pill(view, x + 140, 398, move |_| crate::install_package(index, true));
             if app.runnable && app.update {
                 pill(view, x + 288, 398, 130, t("Update"), tc.control_hover, link(),
                     move |_| crate::install_package(index, false));
@@ -743,7 +752,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
                     move |_| crate::action(index),
                 );
             } else {
-                line(t("Installed"), 312, 15, tc.success);
+                line(t("Installed"), 312, 15, tc.text).set_mark(ui::Mark::Success);
                 line(
                     t("No desktop launcher is available."),
                     346,
@@ -760,8 +769,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
                 x += 146;
             }
             if lxe::removable(&config, entry) {
-                pill(view, x, y, 130, t("Remove"), tc.control_hover, tc.destructive,
-                    move |_| crate::remove_linux(index));
+                remove_pill(view, x, y, move |_| crate::remove_linux(index));
             }
             return;
         }
@@ -775,7 +783,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             );
             t("Install LXE and app")
         } else {
-            line(t("LXE is ready"), 310, 15, tc.success);
+            line(t("LXE is ready"), 310, 15, tc.text).set_mark(ui::Mark::Success);
             line(
                 t("Installation may download additional packages."),
                 340,
@@ -844,7 +852,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             );
         }
         if status == PkgStatus::Installed && pkg.bundle.is_none() {
-            line(t("Installed"), 312, 15, tc.success);
+            line(t("Installed"), 312, 15, tc.text).set_mark(ui::Mark::Success);
             line(
                 t("No desktop launcher is available."),
                 346,
@@ -853,15 +861,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             );
         }
         if state.installed.iter().any(|p| p.name == pkg.name) {
-            pill(
-                view,
-                x + 140,
-                398,
-                130,
-                t("Remove"),
-                tc.control_hover,
-                tc.destructive,
-                move |_| crate::install_package(index, true),
+            remove_pill(view, x + 140, 398, move |_| crate::install_package(index, true),
             );
         }
     }
