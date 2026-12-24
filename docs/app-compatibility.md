@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**298 app and platform combinations** · 90 Linux · 34 Windows · 167 Android · 7 macOS
+**300 app and platform combinations** · 90 Linux · 35 Windows · 167 Android · 8 macOS
 
 Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -135,6 +135,7 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | [7-Zip Extra 26.06](../tests/compat/windows_archive.py) | Windows · WXE | ? | ✓ | Compressed and extracted a Unicode filename with the portable CLI. An independent reader verified every byte. |
 | [Age of Empires III Trial](wxe/everyday-apps.md#additional-applications-and-games) | Windows · WXE | ✓ | ✓ | Installed with Express setup, then fought in the campaign with mouse, keyboard and sound at up to 1920×1080 with high detail. Smooth play needs a [VirGL graphics device](wxe/directx.md#direct3d-9-for-pe32-on-virgl). |
 | [AirSim Blocks 1.8.1](wxe/directx.md) | Windows · WXE | ? | ✓ | Drove the car using DXVK 2.7.1 and Venus with separate Visual C++ libraries. Audio disabled. |
+| [Battlefield 2 demo](wxe/everyday-apps.md#additional-applications-and-games) | Windows · WXE | ✓ | ✓ | Installed by opening the setup in the Finder and started from the app launcher. Played rounds against bots with mouse, keyboard and sound in a virtual machine without a graphics card. Not measured on a graphics card. Online play untested. |
 | [Blender 4.5.18 LTS](../tests/compat/windows_blender.py) | Windows · WXE | ? | ✓ | The portable build rendered with Cycles on the CPU and reopened an edited project in background mode. [OpenGL 4.3 with VirGL](wxe/ui.md#blender-4518-lts-for-windows) displayed the editor and default cube. [Keyboard interaction](https://github.com/brianmayclone/anyos/issues/10) remains under test. |
 | [Crysis single-player demo](wxe/everyday-apps.md#additional-applications-and-games) | Windows · WXE | ✓ | ✓ | Its [setup program](https://github.com/brianmayclone/anyos/issues/2222) installs the game, the Visual C++ 2005 runtime and DirectX. It asks once whether to go on without a Windows Firewall entry. The installed game was started from its menu and the beginning of the first level played at 1920×1080 with mouse, keyboard and sound, mostly at 24 to 44 FPS on VirGL with an RTX 5090. |
 | [Geekbench 7.1.2](wxe/cli.md) | Windows · WXE | ✓ | ✓ | The desktop program shows system information, its menu and dialogs, and its CPU benchmark ran to the end. The free edition uploads its result and shows it only on a web page, which has not been seen in anyOS yet. The Visual C++ runtime has to be in System32. The GPU benchmark is unverified. |
