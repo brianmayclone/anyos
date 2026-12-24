@@ -40,7 +40,9 @@ pub fn color(mark: u32) -> u32 {
     match mark {
         SUCCESS => tc.success,
         WARNING => tc.warning,
-        ERROR | DELETE => tc.destructive,
+        ERROR => tc.destructive,
+        // Removing something is no failure.
+        DELETE => tc.text,
         _ => tc.accent,
     }
 }

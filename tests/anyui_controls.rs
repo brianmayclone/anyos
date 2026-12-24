@@ -512,7 +512,9 @@ fn a_mark_stands_before_the_text_and_leaves_its_colour() {
     let place = extent(&pixels, 200, red).unwrap();
     assert_eq!(x - place.0 as i32, lead);
     assert!((place.0 as i32 - (180 - (x + 42))).abs() <= 1);
-    let (pixels, x) = draw(&button::Button::new(caption(mark::DELETE, "x", 180, 40)));
+    // Removing something is no failure: its symbol has the colour of the text.
+    assert_eq!(mark::color(mark::DELETE), theme::colors().text);
+    let (pixels, x) = draw(&button::Button::new(caption(mark::ERROR, "x", 180, 40)));
     let place = extent(&pixels, 200, red).unwrap();
     assert!((place.0 as i32 - (180 - (x + 42))).abs() <= 1);
     assert!(((place.1 + place.3) as i32 - 40).abs() <= 2);
