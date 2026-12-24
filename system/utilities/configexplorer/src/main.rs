@@ -68,14 +68,8 @@ fn main() {
     win.add(&toolbar);
 
     let btn_refresh = toolbar.add_icon_button("");
-    btn_refresh.set_icon(ui::ICON_REFRESH);
+    btn_refresh.set_system_icon("refresh", ui::IconType::Outline, tc.text, 16);
     btn_refresh.set_size(32, 28);
-
-    toolbar.add_separator();
-    let title = toolbar.add_label(anyos_std::i18n::t("Config Explorer"));
-    title.set_font_size(15);
-    title.set_text_color(tc.text);
-    title.set_size(170, 26);
 
     toolbar.add_separator();
     let scope_picker = ui::DropDown::new(anyos_std::i18n::t("System|User"));
@@ -90,7 +84,7 @@ fn main() {
     let connection = toolbar.add_label(anyos_std::i18n::t("Connecting..."));
     connection.set_font_size(12);
     connection.set_text_color(tc.text);
-    connection.set_size(180, 22);
+    connection.set_size(180, 16);
 
     let status_bar = ui::View::new();
     status_bar.set_dock(ui::DOCK_BOTTOM);
@@ -512,7 +506,6 @@ fn refresh_visible(a: &mut App) {
 fn populate_grid(a: &App) {
     let tc = ui::theme::colors();
     let mut text_colors = alloc::vec![0u32; a.visible.len() * 5];
-    let mut bg_colors = alloc::vec![0u32; a.visible.len() * 5];
     a.grid.set_row_count(a.visible.len() as u32);
 
     for (row, idx) in a.visible.iter().enumerate() {
@@ -525,14 +518,6 @@ fn populate_grid(a: &App) {
         a.grid
             .set_cell(row as u32, 4, &format!("{} ms", item.updated_at));
 
-        let base = if row % 2 == 0 {
-            tc.window_bg
-        } else {
-            tc.alt_row_bg
-        };
-        for col in 0..5 {
-            bg_colors[row * 5 + col] = base;
-        }
         text_colors[row * 5 + 1] = match item.kind {
             NodeKind::Directory => tc.accent,
             NodeKind::Value => tc.text_secondary,
@@ -540,7 +525,6 @@ fn populate_grid(a: &App) {
     }
 
     a.grid.set_cell_colors(&text_colors);
-    a.grid.set_cell_bg_colors(&bg_colors);
     a.status.set_text(&anyos_std::i18n::tf("{} entries in {}{}", &[&(a.visible.len()), &(if a.current_dir.is_empty() {
             "/"
         } else {

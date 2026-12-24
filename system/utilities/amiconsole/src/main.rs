@@ -70,16 +70,9 @@ fn main() {
     win.add(&toolbar);
 
     let btn_refresh = toolbar.add_icon_button("");
-    btn_refresh.set_icon(ui::ICON_REFRESH);
+    btn_refresh.set_system_icon("refresh", ui::IconType::Outline, tc.text, 16);
     btn_refresh.set_size(32, 28);
     btn_refresh.set_tooltip(anyos_std::i18n::t("Refresh AMI snapshot"));
-
-    toolbar.add_separator();
-
-    let title = toolbar.add_label(anyos_std::i18n::t("AMI Console"));
-    title.set_font_size(14);
-    title.set_text_color(tc.text);
-    title.set_size(136, 26);
 
     toolbar.add_separator();
 
@@ -91,7 +84,7 @@ fn main() {
     let connection = toolbar.add_label(anyos_std::i18n::t("Connecting..."));
     connection.set_font_size(12);
     connection.set_text_color(tc.text);
-    connection.set_size(132, 22);
+    connection.set_size(132, 16);
 
     let summary = ui::View::new();
     summary.set_dock(ui::DOCK_TOP);
