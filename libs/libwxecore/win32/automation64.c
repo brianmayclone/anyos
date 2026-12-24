@@ -573,47 +573,6 @@ OLE u32 DispInvoke(void *self, void *info, int32_t id, u16 flags, Params *params
         info, self, id, flags, params, result, exception, argument);
 }
 
-// ---- Type libraries
-#include "typelib_own.h"
-u32 GetModuleFileNameW(uintptr_t, u16 *, u32);
-
-static u32 tl_types(TypeObject *lib) {
-    u32 count;
-    __builtin_memcpy(&count, lib->data + 20, 4);
-    return count;
-}
-static u32 tl_by_id(TypeObject *lib, const void *iid, TypeObject **out) {
-    return own_type_info(0, lib->data, iid, out);
-}
-static void *const type_lib_methods[13] = {
-    to_query, to_add, to_release, tl_types, to_none2, to_none2, tl_by_id, to_none1, to_none1,
-    to_none5, to_none3, to_none5, to_none1
-};
-
-// Only the running program's own library is available. Another file fails as
-// an unreadable one, so callers do not continue with an empty pointer.
-OLE u32 LoadTypeLibEx(const u16 *path, u32 kind, void **out) {
-    static const Guid none = {0};
-    u16 own[260];
-    if (!path || !out || kind > 2) return BAD_ARG;
-    *out = NULL;
-    u32 n = GetModuleFileNameW(0, own, 260);
-    if (!n || n >= 260) return NO_LIBRARY;
-    for (u32 i = 0; i <= n; ++i)
-        if (!ti_same(own[i], path[i])) return NO_LIBRARY;
-    return to_make(0, type_lib_methods, &none, (TypeObject **)out) ? NO_LIBRARY : 0;
-}
-OLE u32 LoadTypeLib(const u16 *path, void **out) { return LoadTypeLibEx(path, 0, out); }
-OLE u32 RegisterTypeLib(void *library, const u16 *path, const u16 *help) {
-    (void)help;
-    return library && path ? 0x8002801cu : BAD_ARG; // TYPE_E_REGISTRYACCESS
-}
-OLE u32 QueryPathOfRegTypeLib(const Guid *id, u16 major, u16 minor, u32 lcid, u16 **path) {
-    (void)major, (void)minor, (void)lcid;
-    if (!id || !path) return BAD_ARG;
-    *path = NULL;
-    return 0x8002801du; // TYPE_E_LIBNOTREGISTERED
-}
 OLE u32 OleCreatePictureIndirect(const void *desc, const Guid *id, int own, void **out) {
     (void)desc, (void)id, (void)own;
     if (!out) return BAD_ARG;

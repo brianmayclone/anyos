@@ -6,21 +6,27 @@
 enum {
     SA_INDEX = 0x8002000bu, SA_LOCKED = 0x8002000du, SA_MAX_DEPTH = 32,
     SA_TYPED = 0x80, SA_BSTR = 0x100, SA_UNKNOWN = 0x200,
-    SA_DISPATCH = 0x400, SA_VARIANT = 0x800
+    SA_DISPATCH = 0x400, SA_VARIANT = 0x800, SA_RECORD = 0x20
 };
 _Static_assert(offsetof(SafeArray, bounds) == (sizeof(void *) == 8 ? 24 : 16) && sizeof(SafeBound) == 8,
                "SAFEARRAY layout");
 
 // The DWORD immediately before a FADF_HAVEVARTYPE descriptor holds its
-// element VARTYPE. Keep the allocation extent separate from public bounds.
+// element VARTYPE. Before a FADF_RECORD descriptor it is the IRecordInfo.
+// Keep the allocation extent separate from public bounds.
 typedef struct {
+    u32 interface[4];
     void *data;
-#if __SIZEOF_POINTER__ == 8
-    u32 reserved; // keeps the type next to the aligned descriptor
-#endif
     u32 capacity, count, bytes, dims, type;
+#if __SIZEOF_POINTER__ == 8
+    u32 reserved[3]; // keeps the prefix next to the aligned descriptor
+    union { RecordInfo *record; struct { u32 unused, tag; }; };
+#else
+    u32 reserved;
+    union { RecordInfo *record; u32 tag; };
+#endif
 } SafeOwner;
-_Static_assert(offsetof(SafeOwner, type) + 4 == sizeof(SafeOwner), "FADF_HAVEVARTYPE prefix");
+_Static_assert(offsetof(SafeOwner, tag) + 4 == sizeof(SafeOwner) && sizeof(SafeOwner) % 16 == 0, "FADF_HAVEVARTYPE prefix");
 
 static u32 sa_width(u16 type) {
     switch (type) {
@@ -42,6 +48,7 @@ static u16 sa_flags(u16 type) {
     case VT_VARIANT: return SA_TYPED | SA_VARIANT;
     case VT_UNKNOWN: return SA_TYPED | SA_UNKNOWN;
     case VT_DISPATCH: return SA_TYPED | SA_DISPATCH;
+    case VT_RECORD: return SA_RECORD;
     default: return SA_TYPED;
     }
 }
@@ -60,21 +67,22 @@ static int sa_extent(const SafeBound *bounds, u32 dims, u32 *count) {
 }
 
 static SafeOwner *sa_check(const SafeArray *a) {
-    if (!a || !(a->flags & SA_TYPED) || !a->dims || !a->width || !a->data)
+    if (!a || !(a->flags & (SA_TYPED | SA_RECORD)) || !a->dims || !a->width || !a->data)
         return NULL;
     SafeOwner *h = (SafeOwner *)a - 1;
     u32 count;
     if (a->data != h->data || h->bytes > h->capacity ||
         h->dims != a->dims || h->type > UINT16_MAX ||
-        a->flags != sa_flags(h->type) || a->width != sa_width(h->type) ||
+        a->flags != sa_flags(h->type) || (h->type == VT_RECORD ? !h->record : a->width != sa_width(h->type)) ||
         !sa_extent(a->bounds, a->dims, &count) || h->count != count ||
         (uint64_t)count * a->width != h->bytes)
         return NULL;
     return h;
 }
 
-static SafeArray *sa_allocate(u16 type, u32 dims, const SafeBound *bounds, int reverse) {
+static SafeArray *sa_allocate(u16 type, u32 dims, const SafeBound *bounds, int reverse, RecordInfo *record) {
     u32 count, width = sa_width(type);
+    if (type == VT_RECORD && (!record || record->vt->size(record, &width))) return NULL;
     if (!width || !dims || dims > UINT16_MAX || !bounds || !sa_extent(bounds, dims, &count))
         return NULL;
     size_t header = sizeof(SafeOwner) + sizeof(SafeArray) + dims * sizeof(SafeBound);
@@ -89,6 +97,8 @@ static SafeArray *sa_allocate(u16 type, u32 dims, const SafeBound *bounds, int r
     a->data = a->bounds + dims;
     *h = (SafeOwner){.data = a->data, .capacity = count * width, .count = count,
                      .bytes = count * width, .dims = dims, .type = type};
+    if (type == VT_RECORD) record->vt->add(h->record = record);
+    else h->tag = type;
     for (u32 i = 0; i < dims; ++i)
         a->bounds[i] = bounds[reverse ? dims - 1 - i : i];
     for (u32 i = 0; i < h->bytes; ++i)
@@ -98,7 +108,41 @@ static SafeArray *sa_allocate(u16 type, u32 dims, const SafeBound *bounds, int r
 
 SafeArray *__stdcall SafeArrayCreate(u16 type, u32 dims, const SafeBound *bounds) {
     // The descriptor stores dimensions in reverse creation order.
-    return sa_allocate(type, dims, bounds, 1);
+    return sa_allocate(type, dims, bounds, 1, NULL);
+}
+// The extra value is the IRecordInfo of records or the IID of interfaces.
+SafeArray *__stdcall SafeArrayCreateEx(u16 type, u32 dims, const SafeBound *bounds, void *extra) {
+    SafeArray *a = sa_allocate(type, dims, bounds, 1, extra);
+    if (a && extra && (a->flags & (SA_UNKNOWN | SA_DISPATCH)))
+        __builtin_memcpy(((SafeOwner *)a - 1)->interface, extra, 16);
+    return a;
+}
+SafeArray *__stdcall SafeArrayCreateVectorEx(u16 type, int32_t lower, u32 count, void *extra) {
+    SafeBound bound = {count, lower};
+    return SafeArrayCreateEx(type, 1, &bound, extra);
+}
+u32 __stdcall SafeArrayGetRecordInfo(const SafeArray *a, void **out) {
+    if (!a || !out) return AUTO_INVALID;
+    *out = NULL;
+    if (!(a->flags & SA_RECORD)) return AUTO_INVALID;
+    RecordInfo *record = ((RecordInfo *const *)a)[-1];
+    if (record) record->vt->add(record);
+    *out = record;
+    return 0;
+}
+u32 __stdcall SafeArraySetRecordInfo(SafeArray *a, void *info) {
+    if (!a || !(a->flags & SA_RECORD)) return AUTO_INVALID;
+    SafeOwner *h = (SafeOwner *)a - 1;
+    RecordInfo *next = info, *old = h->record;
+    u32 width = 0;
+    if (next && next->vt->size(next, &width)) return AUTO_INVALID;
+    // Existing elements keep the size they were allocated with.
+    if (a->data && width != a->width) return AUTO_INVALID;
+    if (next) next->vt->add(next);
+    h->record = next;
+    a->width = width;
+    if (old) old->vt->release(old);
+    return 0;
 }
 u32 __stdcall SafeArrayGetDim(const SafeArray *a) {
     return a ? a->dims : 0;
@@ -149,6 +193,11 @@ static void sa_ref(void *obj, unsigned slot) {
 }
 
 static u32 sa_clear_range(SafeOwner *h, u32 first, u32 end) {
+    if (h->type == VT_RECORD) {
+        u32 width = ((SafeArray *)(h + 1))->width;
+        for (u32 i = first; i < end; ++i) h->record->vt->clear(h->record, (uint8_t *)h->data + (size_t)i * width);
+        return 0;
+    }
     if (h->type == VT_VARIANT) {
         Variant *items = h->data;
         for (u32 i = first; i < end; ++i) {
@@ -167,10 +216,14 @@ static u32 sa_clear_range(SafeOwner *h, u32 first, u32 end) {
     return 0;
 }
 
+static void sa_forget_record(SafeOwner *h) {
+    if (h->type == VT_RECORD && h->record) h->record->vt->release(h->record);
+}
 u32 __stdcall SafeArrayDestroy(SafeArray *a) {
     if (!a) return 0;
-    if (!a->data && (a->flags & SA_TYPED) && !a->locks) { // after SafeArrayDestroyData
+    if (!a->data && (a->flags & (SA_TYPED | SA_RECORD)) && !a->locks) { // after SafeArrayDestroyData
         SafeOwner *empty = (SafeOwner *)a - 1;
+        sa_forget_record(empty);
         if (empty->data != a->bounds + a->dims) free(empty->data);
         free(empty);
         return 0;
@@ -185,6 +238,7 @@ u32 __stdcall SafeArrayDestroy(SafeArray *a) {
         return hr;
     }
     if (h->data != a->bounds + a->dims) free(h->data);
+    sa_forget_record(h);
     free(h);
     return 0;
 }
@@ -239,7 +293,9 @@ u32 __stdcall SafeArrayRedim(SafeArray *a, const SafeBound *bound) {
     return 0;
 }
 
-static u32 sa_copy_value(u16 type, void *dest, const void *src) {
+static u32 sa_copy_value(const SafeOwner *h, void *dest, const void *src) {
+    u16 type = (u16)h->type;
+    if (type == VT_RECORD) return h->record->vt->copy(h->record, src, dest);
     if (type == VT_VARIANT) return VariantCopy(dest, src);
     if (type == VT_BSTR) {
         u16 *s = *(u16 *const *)src;
@@ -295,10 +351,12 @@ static u32 sa_element(SafeArray *a, const int32_t *indices, void *value, int put
     uint8_t *cell = (uint8_t *)a->data + offset * a->width;
     u32 hr;
     if (put) {
-        hr = sa_copy_value(h->type, cell, direct ? &value : value);
+        hr = sa_copy_value(h, cell, direct ? &value : value);
+    } else if (h->type == VT_RECORD) {
+        hr = sa_copy_value(h, value, cell);
     } else {
         union { Variant v; void *obj; u16 *s; } result = {0};
-        hr = sa_copy_value(h->type, &result, cell);
+        hr = sa_copy_value(h, &result, cell);
         if (!hr)
             for (u32 i = 0; i < a->width; ++i)
                 ((uint8_t *)value)[i] = ((uint8_t *)&result)[i];
@@ -322,11 +380,12 @@ u32 __stdcall SafeArrayCopy(SafeArray *src, SafeArray **out) {
     if (hr) return hr;
     SafeOwner *h = (SafeOwner *)src - 1;
     if (src->locks == UINT32_MAX) return AUTO_OVERFLOW;
-    SafeArray *a = sa_allocate(h->type, src->dims, src->bounds, 0);
+    SafeArray *a = sa_allocate(h->type, src->dims, src->bounds, 0, h->type == VT_RECORD ? h->record : NULL);
     if (!a) return AUTO_OOM;
+    __builtin_memcpy(((SafeOwner *)a - 1)->interface, h->interface, 16);
     ++src->locks;
     for (u32 i = 0; i < h->bytes; i += src->width) {
-        hr = sa_copy_value(h->type, (uint8_t *)a->data + i, (uint8_t *)src->data + i);
+        hr = sa_copy_value(h, (uint8_t *)a->data + i, (uint8_t *)src->data + i);
         if (hr) break;
     }
     --src->locks;
@@ -338,7 +397,8 @@ u32 __stdcall SafeArrayCopy(SafeArray *src, SafeArray **out) {
 u32 __stdcall SafeArrayGetElemsize(const SafeArray *a) { return a ? a->width : 0; }
 u32 __stdcall SafeArrayGetVartype(const SafeArray *a, u16 *type) {
     if (!a || !type) return AUTO_INVALID;
-    if (a->flags & SA_TYPED) *type = (u16)((const u32 *)a)[-1];
+    if (a->flags & SA_RECORD) *type = VT_RECORD;
+    else if (a->flags & SA_TYPED) *type = (u16)((const u32 *)a)[-1];
     else if (a->flags & SA_BSTR) *type = VT_BSTR;
     else if (a->flags & SA_VARIANT) *type = VT_VARIANT;
     else if (a->flags & SA_DISPATCH) *type = VT_DISPATCH;
@@ -375,7 +435,65 @@ u32 __stdcall SafeArrayPtrOfIndex(SafeArray *a, const int32_t *indices, void **o
 }
 SafeArray *__stdcall SafeArrayCreateVector(u16 type, int32_t lower, u32 count) {
     SafeBound bound = {count, lower};
-    return sa_allocate(type, 1, &bound, 0);
+    return sa_allocate(type, 1, &bound, 0, NULL);
+}
+// A descriptor whose bounds and data follow later. The interface identifier
+// belongs to arrays of interfaces and is kept in front of the descriptor.
+u32 __stdcall SafeArrayAllocDescriptorEx(u16 type, u32 dims, SafeArray **out) {
+    if (!out) return 0x80004003u;
+    *out = NULL;
+    if (!dims || dims > UINT16_MAX || (!sa_width(type) && type != VT_RECORD)) return AUTO_INVALID;
+    size_t bytes = sizeof(SafeOwner) + sizeof(SafeArray) + dims * sizeof(SafeBound);
+    SafeOwner *h = malloc(bytes);
+    if (!h) return AUTO_OOM;
+    __builtin_memset(h, 0, bytes);
+    SafeArray *a = (SafeArray *)(h + 1);
+    h->dims = a->dims = (u16)dims;
+    h->type = type;
+    if (type != VT_RECORD) h->tag = type; // records follow with SafeArraySetRecordInfo
+    a->flags = sa_flags(type);
+    a->width = sa_width(type);
+    *out = a;
+    return 0;
+}
+static int sa_interfaces(const SafeArray *a) {
+    return a && (a->flags & SA_TYPED) && (a->flags & (SA_UNKNOWN | SA_DISPATCH));
+}
+u32 __stdcall SafeArraySetIID(SafeArray *a, const void *iid) {
+    if (!sa_interfaces(a) || !iid) return AUTO_INVALID;
+    __builtin_memcpy(((SafeOwner *)a - 1)->interface, iid, 16);
+    return 0;
+}
+u32 __stdcall SafeArrayGetIID(const SafeArray *a, void *iid) {
+    static const u32 none[4];
+    if (!sa_interfaces(a) || !iid) return AUTO_INVALID;
+    const u32 *known = ((const SafeOwner *)a - 1)->interface;
+    // IUnknown or IDispatch, unless the owner named another one
+    u32 standard[4] = {a->flags & SA_DISPATCH ? 0x20400 : 0, 0, 0xc0, 0x46000000};
+    __builtin_memcpy(iid, __builtin_memcmp(known, none, 16) ? known : standard, 16);
+    return 0;
+}
+u32 __stdcall SafeArrayCopyData(SafeArray *from, SafeArray *to) {
+    SafeOwner *a = sa_check(from), *b = sa_check(to);
+    if (!a || !b || a->type != b->type || from->width != to->width || a->dims != b->dims || a->count != b->count) return AUTO_INVALID;
+    for (u32 i = 0; i < from->dims; ++i)
+        if (from->bounds[i].count != to->bounds[i].count) return AUTO_INVALID;
+    if (from == to) return 0;
+    if (to->locks == UINT32_MAX || from->locks == UINT32_MAX) return AUTO_OVERFLOW;
+    ++from->locks;
+    ++to->locks;
+    u32 hr = 0;
+    for (u32 i = 0; i < a->bytes && !hr; i += from->width)
+        hr = sa_copy_value(b, (uint8_t *)to->data + i, (const uint8_t *)from->data + i);
+    --to->locks;
+    --from->locks;
+    return hr;
+}
+// Only a descriptor without data can go alone.
+u32 __stdcall SafeArrayDestroyDescriptor(SafeArray *a) {
+    if (!a) return 0;
+    if (a->locks) return SA_LOCKED;
+    return a->data ? AUTO_INVALID : SafeArrayDestroy(a);
 }
 // Release the elements and keep the descriptor for SafeArrayAllocData.
 u32 __stdcall SafeArrayDestroyData(SafeArray *a) {
@@ -395,9 +513,19 @@ u32 __stdcall SafeArrayDestroyData(SafeArray *a) {
     a->data = NULL;
     return 0;
 }
+// The caller may have filled in the bounds of a new descriptor.
 u32 __stdcall SafeArrayAllocData(SafeArray *a) {
-    if (!a || !(a->flags & SA_TYPED) || a->data) return AUTO_INVALID;
+    u32 count;
+    if (!a || !(a->flags & (SA_TYPED | SA_RECORD)) || a->data || !a->width || !sa_extent(a->bounds, a->dims, &count))
+        return AUTO_INVALID;
+    if (count > INT32_MAX / a->width) return AUTO_OOM;
     SafeOwner *h = (SafeOwner *)a - 1;
+    h->count = count;
+    h->bytes = count * a->width;
+    if (h->data && h->capacity < h->bytes) {
+        if (h->data != a->bounds + a->dims) free(h->data);
+        h->data = NULL;
+    }
     if (!h->data) {
         if (!(h->data = malloc(h->bytes ? h->bytes : 1))) return AUTO_OOM;
         h->capacity = h->bytes;

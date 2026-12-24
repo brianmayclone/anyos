@@ -12,12 +12,15 @@ mod win32;
 #[path = "win32/schannel_build.rs"]
 mod schannel_build;
 mod keyboard_tables;
+mod stdole;
 mod winmd;
 mod root_certificates;
 #[path = "../libhttps/anchors.rs"]
 mod anchors;
 
 fn main() {
+    println!("cargo:rerun-if-changed=stdole.rs");
+    std::fs::write(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("stdole2.tlb"), stdole::library()).unwrap();
     println!("cargo:rerun-if-changed=win32/private_fonts.h");
     println!("cargo:rerun-if-changed=win32/private_security.h");
     println!("cargo:rerun-if-changed=win32/http_headers.h");
@@ -217,6 +220,9 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=shell_drop64.h");
     println!("cargo:rerun-if-changed=win32/locale_regions.h");
     println!("cargo:rerun-if-changed=win32/safearray.h");
+    println!("cargo:rerun-if-changed=win32/record_info.h");
+    println!("cargo:rerun-if-changed=win32/typelib_file.h");
+    println!("cargo:rerun-if-changed=win32/typelib_format.h");
     println!("cargo:rerun-if-changed=win32/create_error.h");
     println!("cargo:rerun-if-changed=win32/focus64.h");
     println!("cargo:rerun-if-changed=win32/extract_icon.h");
@@ -460,6 +466,7 @@ fn build_graphics() {
         "sax_reader",
         "sax_writer",
         "file_security",
+        "ole_values64",
         "threadpool",
         "kernel64",
         "events",
@@ -555,6 +562,12 @@ fn build_graphics() {
         "protected_memory",
         "xml_dom",
         "automation64",
+        "typelib_format",
+        "typelib_info",
+        "typelib_library",
+        "typelib_register",
+        "typelib_invoke",
+        "typelib_record",
         "shlwapi64",
         "automation",
         "secur32",

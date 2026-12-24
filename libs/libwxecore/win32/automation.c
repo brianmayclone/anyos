@@ -6,21 +6,16 @@
 extern void *malloc(size_t);
 extern void free(void *);
 
-// The PE32 loader can resolve the current image’s embedded library.
+#ifdef _M_IX86
+// The PE32 loader can resolve the current image's embedded library.
 u32 __stdcall LoadRegTypeLib(const void *id, u16 major, u16 minor, u32 locale, void **out) {
-    (void)major;
-    (void)minor;
+    extern u32 wxe_load_type_library(const void *, u16, u16, void **);
     (void)locale;
     if (!out) return 0x80070057u; // E_INVALIDARG
     *out = NULL;
-    if (!id) return 0x80070057u;
-#ifdef _M_IX86
-    extern u32 wxe_load_type_library(const void *, u16, u16, void **);
-    return wxe_load_type_library(id, major, minor, out);
-#else
-    return 0x8002801du; // TYPE_E_LIBNOTREGISTERED
-#endif
+    return id ? wxe_load_type_library(id, major, minor, out) : 0x80070057u;
 }
+#endif
 
 #ifdef _WIN64
 int _fltused = 0;
@@ -101,13 +96,15 @@ enum {
 };
 
 static int auto_valid_type(u16 tag);
+#include "record_info.h"
 #include "safearray.h"
 
 static int auto_valid_type(u16 tag) {
     u16 type = tag & ~VT_BYREF;
-    if (type & VT_ARRAY) return sa_width(type & ~VT_ARRAY) != 0;
-    return (type <= 14 || (type >= 16 && type <= 23)) &&
+    if (type & VT_ARRAY) type &= ~VT_ARRAY;
+    else if (type != VT_RECORD) return (type <= 14 || (type >= 16 && type <= 23)) &&
            (type != VT_VARIANT || (tag & VT_BYREF));
+    return type == VT_RECORD || sa_width(type) != 0;
 }
 
 u32 __stdcall VariantClear(Variant *value) {
@@ -125,6 +122,11 @@ u32 __stdcall VariantClear(Variant *value) {
             typedef u32(__stdcall *Release)(void *);
             const Release *vt = *(const Release **)value->object;
             vt[2](value->object);
+        }
+        if (type == VT_RECORD && value->record.info) {
+            RecordInfo *info = value->record.info;
+            if (value->record.record) info->vt->destroy(info, value->record.record);
+            info->vt->release(info);
         }
     }
     VariantInit(value);
@@ -164,6 +166,13 @@ u32 __stdcall VariantCopy(Variant *dest, const Variant *src) {
         typedef u32(__stdcall *AddRef)(void *);
         const AddRef *vt = *(const AddRef **)src->object;
         vt[1](src->object);
+    } else if (src->type == VT_RECORD) {
+        RecordInfo *info = src->record.info;
+        if (!info) return AUTO_INVALID;
+        copy.record.record = NULL;
+        u32 hr = src->record.record ? info->vt->create_copy(info, src->record.record, &copy.record.record) : 0;
+        if (hr) return hr;
+        info->vt->add(info);
     }
     return replace_variant(dest, copy);
 }
@@ -176,6 +185,10 @@ static u32 dereference(Variant *value) {
         u16 tag = value->type & ~VT_BYREF;
         if (tag == VT_VARIANT) {
             *value = *(const Variant *)ptr;
+            continue;
+        }
+        if (tag == VT_RECORD) { // data and description stay where they are
+            value->type = tag;
             continue;
         }
         u32 size;
@@ -392,6 +405,8 @@ SHARE(VarUI4FromStr, 16) SHARE(VarBstrCat, 12) SHARE(VarBstrCmp, 16)
 SHARE(VariantTimeToSystemTime, 12) SHARE(SystemTimeToVariantTime, 8)
 SHARE(SafeArrayGetElemsize, 4) SHARE(SafeArrayGetVartype, 8) SHARE(SafeArrayLock, 4) SHARE(SafeArrayUnlock, 4)
 SHARE(SafeArrayAccessData, 8) SHARE(SafeArrayUnaccessData, 4) SHARE(SafeArrayPtrOfIndex, 12)
+SHARE(SafeArrayAllocDescriptorEx, 12) SHARE(SafeArraySetIID, 8) SHARE(SafeArrayGetIID, 8) SHARE(SafeArrayCopyData, 8)
+SHARE(SafeArrayCreateVectorEx, 16) SHARE(SafeArrayGetRecordInfo, 8) SHARE(SafeArraySetRecordInfo, 8) SHARE(SafeArrayCreateEx, 16) SHARE(SafeArrayDestroyDescriptor, 4)
 SHARE(SafeArrayCreateVector, 12) SHARE(SafeArrayDestroyData, 4) SHARE(SafeArrayAllocData, 4)
 #endif
 #include "create_error.h"

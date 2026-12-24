@@ -14,7 +14,7 @@ EXPORTS
     VariantChangeTypeEx=wxegdi.WxeVariantChangeTypeEx @147
     SysStringByteLen @149
     SysAllocStringByteLen @150
-    LoadRegTypeLib @162
+    LoadRegTypeLib=wxegdi.LoadRegTypeLib @162
     GetErrorInfo=wxegdi.GetErrorInfo @200
     SetErrorInfo=wxegdi.SetErrorInfo @201
     SysReAllocString @3
@@ -117,3 +117,20 @@ EXPORTS
     VarUI8FromDec=wxegdi.VarUI8FromDec @441
     DispGetParam @28
     VarUI4FromStr @277
+    SafeArrayDestroyDescriptor @38
+    SafeArrayCreateVectorEx @43
+    SafeArrayGetRecordInfo @45
+    SafeArraySetRecordInfo @44
+    SafeArrayCreateEx @42
+    LHashValOfNameSys=wxegdi.LHashValOfNameSys @165
+    OleTranslateColor=wxegdi.OleTranslateColor @421
+    OleLoadPictureFile=wxegdi.OleLoadPictureFile @422
+    GetRecordInfoFromGuids=wxegdi.GetRecordInfoFromGuids @322
+    GetRecordInfoFromTypeInfo=wxegdi.GetRecordInfoFromTypeInfo @323
+    SafeArrayAllocDescriptorEx @41
+    SafeArraySetIID @57
+    SafeArrayGetIID @67
+    SafeArrayCopyData @412
+    UnRegisterTypeLib=wxegdi.UnRegisterTypeLib @186
+    DispCallFunc=wxegdi.DispCallFunc @146
+    ClearCustData=wxegdi.ClearCustData @171

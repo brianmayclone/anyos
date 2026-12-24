@@ -5560,6 +5560,7 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
     if !crate::msi::service::present(&config.drive_c)
         || !crate::clr_registry::present(&config.drive_c)
         || !crate::directx_registry::present(&config.drive_c)
+        || !crate::typelib_registry::present(&config.drive_c)
         || !crate::time_zones::present(&config.drive_c)
         || !fs::read_to_vec(&join(&config.system32(), "wxeinst.exe"))
         .is_ok_and(|bytes| bytes.as_slice() == MSI_SERVICE) {
@@ -5990,6 +5991,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     ok && crate::msi::service::seed(&config.drive_c)
         && crate::clr_registry::seed(&config.drive_c)
         && crate::directx_registry::seed(&config.drive_c)
+        && crate::typelib_registry::seed(&config.drive_c)
         && crate::time_zones::seed(&config.drive_c)
 }
 
