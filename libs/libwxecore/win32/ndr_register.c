@@ -111,8 +111,3 @@ u32 WIN(NdrDllUnregisterProxy, 12) NdrDllUnregisterProxy(uintptr_t module, const
     if ((one = RegDeleteTreeW(classes, path)) && one != 2 && !err) err = one;
     return result(err);
 }
-// NdrDllGetClassObject gives out no factory that could still be in use.
-u32 WIN(NdrDllCanUnloadNow, 4) NdrDllCanUnloadNow(void *factory) {
-    (void)factory;
-    return 0;
-}

@@ -93,6 +93,11 @@ pub fn build() {
             .args(["-f", "win32", "win32/gate.asm", "-o"])
             .arg(dir.join("gate32.obj")),
     );
+    run(
+        Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
+            .args(["-f", "win32", "win32/proxy32.asm", "-o"])
+            .arg(dir.join("proxy32.obj")),
+    );
     let inflate = inflater(&dir, "i686-pc-windows-msvc", "32");
     let bear = "../../third_party/bearssl";
     let verification = verification(&dir, "i686-pc-windows-msvc", "32");
@@ -309,6 +314,7 @@ pub fn build() {
                 "heap_size32.obj",
                 "rpc32.obj",
                 "ndr32.obj",
+                "proxy32.obj",
                 "ndr_explicit32.obj",
                 "ndr_proxy32.obj",
                 "ndr_register32.obj",

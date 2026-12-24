@@ -186,6 +186,9 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/api_information.h");
     println!("cargo:rerun-if-changed=win32/ro_error.h");
     println!("cargo:rerun-if-changed=win32/ndr_object.h");
+    println!("cargo:rerun-if-changed=win32/ndr_com.h");
+    println!("cargo:rerun-if-changed=win32/proxy32.asm");
+    println!("cargo:rerun-if-changed=proxy64.asm");
     println!("cargo:rerun-if-changed=win32/registry_api.h");
     println!("cargo:rerun-if-changed=win32/registry_shell.h");
     println!("cargo:rerun-if-changed=win32/process_names32.h");
@@ -371,6 +374,14 @@ fn build_graphics() {
     link.args(win32::inflater(&dir, "x86_64-pc-windows-msvc", "64"));
     link.args(schannel_build::schannel(&dir));
     link.args(win32::verification(&dir, "x86_64-pc-windows-msvc", "64"));
+    let proxy = dir.join("proxy64.obj");
+    let status = Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
+        .args(["-f", "win64", "proxy64.asm", "-o"])
+        .arg(&proxy)
+        .status()
+        .expect("assembling the COM proxy entries requires NASM");
+    assert!(status.success(), "assembling the COM proxy entries");
+    link.arg(proxy);
     link.arg(gate).args([
         "/export:RtlCaptureContext",
         "/export:RtlRestoreContext",

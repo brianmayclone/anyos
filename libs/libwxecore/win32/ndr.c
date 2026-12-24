@@ -42,28 +42,33 @@ typedef struct {
     Word args[MAX_WORDS];
     Param params[MAX_PARAMS];
     unsigned count, words, proc;
+    int object; // a COM method: its first word is the interface pointer
     Ndr ndr;
 } Frame;
 
 // Compiled MIDL metadata belongs to the local module. The peer sends only
 // NDR data. It cannot provide a routine address, argument offset or pointer.
 static unsigned describe(Frame *f, const Stub *stub, const uint8_t *fmt) {
-    // Oi2, explicit primitive binding at stack offset 0, extension header.
-    if (!stub || !stub->spec || !fmt || fmt[0] || (fmt[1] & ~1) != 0x48 ||
-        word32(fmt + 10) != 0x32 || !(fmt[18] & 0x40) ||
-        (fmt[20] != 8 && fmt[20] != 10))
+    // Oi2 with an extension header. A remote procedure takes an explicit
+    // primitive binding at stack offset 0, a COM method its own object.
+    if (!stub || !fmt)
+        return UNSUPPORTED_TYPE;
+    f->object = fmt[0] == 0x33 && (fmt[1] & ~0x21) == 0x4c;
+    const uint8_t *head = fmt + (f->object ? 14 : 18);
+    if ((!f->object && (!stub->spec || fmt[0] || (fmt[1] & ~1) != 0x48 || word32(fmt + 10) != 0x32)) ||
+        !(head[0] & 0x40) || (head[2] != 8 && head[2] != 10))
         return UNSUPPORTED_TYPE;
     f->proc = word16(fmt + 6);
-    f->count = fmt[19];
+    f->count = head[1];
     f->words = word16(fmt + 8) / sizeof(Word);
     if (!f->count || f->count > MAX_PARAMS || f->words < 2 || f->words > MAX_WORDS ||
         word16(fmt + 8) % sizeof(Word))
         return BAD_STUB;
     Ndr *c = &f->ndr;
-    *c = (Ndr){.stack = f->args, .stack_bytes = f->words * sizeof(Word), .correlation = fmt[21] & 1 ? 6 : 4,
+    *c = (Ndr){.stack = f->args, .stack_bytes = f->words * sizeof(Word), .correlation = head[3] & 1 ? 6 : 4,
                .allocate = stub->allocate, .release = stub->release};
     unsigned next = 1;
-    const uint8_t *d = fmt + 20 + fmt[20];
+    const uint8_t *d = head + 2 + head[2];
     for (unsigned i = 0; i < f->count; ++i, d += 6) {
         Param *p = &f->params[i];
         p->flags = word16(d);
@@ -256,6 +261,7 @@ extern void __stdcall RaiseException(unsigned, unsigned, unsigned, const Word *)
 __declspec(dllexport) void RpcRaiseException(uint32_t status) { RaiseException(status, 1, 0, NULL); }
 #endif
 
+static uint32_t com_exchange(Frame *f);
 __declspec(dllexport) Word __cdecl NdrClientCall2(const Stub *stub, const uint8_t *fmt, ...) {
     Frame f;
     unsigned error = describe(&f, stub, fmt);
@@ -275,7 +281,9 @@ __declspec(dllexport) Word __cdecl NdrClientCall2(const Stub *stub, const uint8_
         va_end(ap);
         f.args[f.words - 1] = 0;
         if (!error)
-            error = exchange(&f, &stub->spec->InterfaceId);
+            error = f.object ? 0 : exchange(&f, &stub->spec->InterfaceId);
+        if (!error && f.object)
+            return com_exchange(&f);
     }
     if (error) {
         RaiseException(error, 1, 0, NULL);
@@ -286,6 +294,10 @@ __declspec(dllexport) Word __cdecl NdrClientCall2(const Stub *stub, const uint8_
 
 // Use the exact stack width of the registered manager routine. On i386
 // the callee pops its arguments. The last MIDL slot holds the return value.
+#ifndef _M_IX86
+unsigned wxe_ndr_invoke(Word target, const Word *args, unsigned count);
+#define invoke wxe_ndr_invoke
+#else
 static unsigned invoke(Word target, Word *a, unsigned count) {
 #define SIGNATURE_1 Word
 #define ARGUMENTS_1 a[0]
@@ -361,7 +373,19 @@ static unsigned invoke(Word target, Word *a, unsigned count) {
     }
     return BAD_STUB;
 }
+#endif
 
+// Outputs the manager allocated. Arguments and their memory follow.
+static void release_outputs(Frame *f) {
+    for (unsigned i = 0; i < f->count; ++i) {
+        Param *p = &f->params[i];
+        if ((p->flags & BASE) || !(p->flags & OUT) || !holds_pointers(&f->ndr, p->type))
+            continue;
+        const uint8_t *t = in_slot(p) ? pointee(p->type) : p->type;
+        f->ndr.depth = 0;
+        write_deferred(&f->ndr, t, (uint8_t *)f->args[p->slot], RELEASE);
+    }
+}
 static unsigned dispatch(RPC_MESSAGE *m, const RPC_SERVER_INTERFACE *spec) {
     if (!spec || !spec->InterpreterInfo || !spec->DispatchTable ||
         m->ProcNum >= spec->DispatchTable->DispatchTableCount || m->DataRepresentation != 0x10)
@@ -372,7 +396,7 @@ static unsigned dispatch(RPC_MESSAGE *m, const RPC_SERVER_INTERFACE *spec) {
         return UNSUPPORTED_TYPE;
     Frame f;
     unsigned error = describe(&f, info->stub, info->procedures + info->offsets[m->ProcNum]);
-    if (error || f.proc != m->ProcNum)
+    if (error || f.object || f.proc != m->ProcNum)
         return error ? error : BAD_STUB;
     f.args[0] = m->Handle;
     Stream request = {m->Buffer, m->BufferLength, 0};
@@ -388,15 +412,7 @@ static unsigned dispatch(RPC_MESSAGE *m, const RPC_SERVER_INTERFACE *spec) {
             error = encode(&f, &reply, OUT, WRITE);
             m->BufferLength = reply.pos;
         }
-        // Outputs the manager allocated. Arguments and their memory follow.
-        for (unsigned i = 0; i < f.count; ++i) {
-            Param *p = &f.params[i];
-            if ((p->flags & BASE) || !(p->flags & OUT) || !holds_pointers(&f.ndr, p->type))
-                continue;
-            const uint8_t *t = in_slot(p) ? pointee(p->type) : p->type;
-            f.ndr.depth = 0;
-            write_deferred(&f.ndr, t, (uint8_t *)f.args[p->slot], RELEASE);
-        }
+        release_outputs(&f);
     }
     discard(&f.ndr, 1);
     return error;
@@ -409,3 +425,5 @@ void WIN(NdrServerCall2, 4) NdrServerCall2(RPC_MESSAGE *m) {
             wxe_rpc_fault(m, error);
     }
 }
+
+#include "ndr_com.h"
