@@ -28,3 +28,16 @@
  
        if (!proc) {
          FreeLibrary(library);
+--- a/src/util/log/log.cpp
++++ b/src/util/log/log.cpp
+@@ -128,8 +128,8 @@
+       return std::string();
+ 
+ #ifdef _WIN32
+-    // Don't create a log file if we're writing to wine's console output
+-    if (path.empty() && m_wineLogOutput)
++    // anyOS: write a file only on request, never beside the program.
++    if (path.empty())
+       return std::string();
+ #endif
+ 

@@ -105,6 +105,7 @@ windows, swap chains and composition behave the same with either device.
 Without the provider, and for programs whose list of feature levels includes
 9_1, WXE uses its small built-in device. It has textures, copies and clears but
 draws nothing. `WXE_D3D11_PROVIDER=builtin` selects it for one launch.
+The provider writes a log only when `DXVK_LOG_PATH` names a folder for it.
 
 The provider needs the x86-64 MinGW compiler and the shader compiler of the
 Vulkan tools in addition to the packages for Direct3D 9:
