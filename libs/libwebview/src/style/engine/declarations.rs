@@ -1420,7 +1420,7 @@ pub fn apply_declaration(
         Property::FontFamily => {
             match decl.value {
                 CssValue::Keyword(ref kw) => {
-                    style.font_family = Some(kw.clone());
+                    style.font_family = Some(kw.as_str().into());
                 }
                 CssValue::Inherit => {
                     if let Some(parent) = parent_style {

@@ -573,8 +573,18 @@ fn load_valid_web_font_data(family: &str, data: &[u8]) -> Option<u32> {
 }
 
 fn web_font_is_renderable(font_id: u32) -> bool {
-    let (w, h) = libfont_client::measure(font_id, 24, "Ag");
-    if w < 8 || h < 8 || w > 200 || h > 100 {
+    if font_sample_is_renderable(font_id, "Ag", 8) {
+        return true;
+    }
+    // Icon and unicode-range subsets often have no Latin outlines.
+    libfont_client::probe_char(font_id).is_some_and(|ch| {
+        font_sample_is_renderable(font_id, ch.encode_utf8(&mut [0; 4]), 1)
+    })
+}
+
+fn font_sample_is_renderable(font_id: u32, sample: &str, min_width: u32) -> bool {
+    let (w, h) = libfont_client::measure(font_id, 24, sample);
+    if w < min_width || h < 8 || w > 200 || h > 100 {
         return false;
     }
 
@@ -588,7 +598,7 @@ fn web_font_is_renderable(font_id: u32) -> bool {
         0xFFFF_FFFF,
         font_id,
         24,
-        "Ag",
+        sample,
     );
     pixels
         .iter()

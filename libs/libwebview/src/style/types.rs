@@ -964,7 +964,7 @@ pub struct ComputedStyle {
     pub width_max_content: bool,
     pub width_min_content: bool,
     pub width_fit_content: bool,
-    pub font_family: Option<String>,
+    pub font_family: Option<Arc<str>>,
     pub letter_spacing: i32,
     pub word_spacing: i32,
     pub text_indent: i32,

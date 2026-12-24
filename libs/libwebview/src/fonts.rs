@@ -35,8 +35,13 @@ impl WebView {
             return Vec::new();
         }
         self.fonts.seen = Some(state);
-        let rules: Vec<FontFaceRule> = self.all_font_faces().into_iter()
+        let mut rules: Vec<FontFaceRule> = self.all_font_faces().into_iter()
             .filter(|rule| !rule.src_url.is_empty()).cloned().collect();
+        // Of several rules for one face the last one counts (section 11.4).
+        let mut known = alloc::collections::BTreeSet::new();
+        rules.reverse();
+        rules.retain(|rule| known.insert(key(rule)));
+        rules.reverse();
         let mut wanted = Vec::new();
         if rules.is_empty() {
             return wanted;

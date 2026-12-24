@@ -30,6 +30,7 @@ pub(super) struct QueryStyle {
     border_width: [i32; 4],
     border_style: [BorderStyleVal; 4],
     border_color: [u32; 4],
+    family: Option<Arc<str>>,
     /// Most elements keep the initial values of these.
     more: Option<Arc<More>>,
 }
@@ -65,6 +66,20 @@ struct More {
     direction: Direction,
     select: UserSelectVal,
     outline: (i32, BorderStyleVal, u32),
+}
+
+/// Names without spaces lose their quotes.
+fn family_list(list: &str) -> String {
+    let mut out = String::new();
+    for name in list.split(',') {
+        let name = name.trim().trim_matches(['"', '\'']).trim();
+        let plain = name.starts_with(|c: char| c.is_alphabetic() || matches!(c, '-' | '_') || !c.is_ascii())
+            && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'));
+        out.push_str(if out.is_empty() { "" } else { ", " });
+        let quote = if plain { "" } else { "\"" };
+        out.push_str(&format!("{quote}{name}{quote}"));
+    }
+    out
 }
 
 impl More {
@@ -359,6 +374,7 @@ impl QueryStyle {
             border_width: sides.map(|side| if matches!(side.style, BorderStyleVal::None | BorderStyleVal::Hidden) { 0 } else { side.width }),
             border_style: sides.map(|side| side.style),
             border_color: sides.map(|side| side.color),
+            family: style.font_family.clone(),
             more: Some(More::new(style)).filter(|more| *more != More::INITIAL).map(Arc::new),
         }
     }
@@ -406,6 +422,9 @@ impl QueryStyle {
             Visibility::Collapse => "collapse",
         });
         word("pointerEvents", if self.pointer_events_none { "none" } else { "auto" });
+        if let Some(family) = &self.family {
+            word("fontFamily", &family_list(family));
+        }
         word("fontWeight", &alloc::format!("{}", self.weight.0));
         word("fontStyle", if self.slant == FontStyleVal::Italic { "italic" } else { "normal" });
         // The engine does not keep apart "start" and "left".

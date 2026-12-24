@@ -156,10 +156,16 @@ fn extract_font_src_url(raw: &str) -> Option<String> {
     }
 }
 
-fn font_src_score(candidate: &str, url: &str) -> u8 {
+/// None for a format that cannot be used, so that another file or another
+/// rule for the same face gets its turn.
+fn font_src_score(candidate: &str, url: &str) -> Option<u8> {
     let lower = candidate.to_ascii_lowercase();
     let url_lower = url.to_ascii_lowercase();
     let has_format = lower.contains("format(");
+    let path = url_lower.split(['?', '#']).next().unwrap_or("");
+    if lower.contains("embedded-opentype") || !url_lower.starts_with("data:") && (path.ends_with(".eot") || path.ends_with(".svg")) {
+        return None;
+    }
     let is_woff2 = lower.contains("format('woff2')")
         || lower.contains("format(\"woff2\")")
         || lower.contains("format(woff2)")
@@ -177,7 +183,7 @@ fn font_src_score(candidate: &str, url: &str) -> u8 {
         || lower.contains("format(woff)")
         || url_lower.ends_with(".woff");
 
-    if is_woff {
+    Some(if is_woff {
         4
     } else if is_truetype {
         3
@@ -187,7 +193,7 @@ fn font_src_score(candidate: &str, url: &str) -> u8 {
         1
     } else {
         0
-    }
+    })
 }
 
 fn select_font_src_url(raw: &str) -> String {
@@ -197,7 +203,7 @@ fn select_font_src_url(raw: &str) -> String {
         let Some(url) = extract_font_src_url(candidate) else {
             continue;
         };
-        let score = font_src_score(candidate, &url);
+        let Some(score) = font_src_score(candidate, &url) else { continue };
         if best_url.is_empty() || score > best_score {
             best_score = score;
             best_url = url;
@@ -314,6 +320,15 @@ fn drop_partial_faces(faces: &mut Vec<FontFaceRule>) {
     let key = |face: &FontFaceRule| (face.family.to_ascii_lowercase(), face.weight, face.italic);
     let whole: Vec<_> = faces.iter().filter(|face| !face.partial).map(key).collect();
     faces.retain(|face| !face.partial || !whole.contains(&key(face)));
+}
+
+#[test]
+fn unusable_font_formats_leave_the_face_to_others() {
+    let sheet = parse_stylesheet("@font-face{font-family:Icons;src:url(a.eot)}\
+        @font-face{font-family:Icons;src:url('b.eot?#iefix') format('embedded-opentype'),url(b.woff) format('woff')}\
+        @font-face{font-family:Other;src:url(c.svg#c) format('svg'),url(c.ttf)}");
+    let files: Vec<_> = sheet.font_faces.iter().map(|face| face.src_url.as_str()).collect();
+    assert_eq!(files, ["b.woff", "c.ttf"]);
 }
 
 #[test]
