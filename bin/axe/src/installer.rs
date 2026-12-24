@@ -2,6 +2,7 @@
 extern crate alloc;
 use crate::apps::{self, Checked, Prepared};
 use alloc::rc::Rc;
+use anyos_std::i18n::{t, tf};
 use anyos_std::{format, fs, process, String};
 use libanyui_client as ui;
 use core::cell::RefCell;
@@ -26,7 +27,7 @@ fn label(v: &ui::View, text: &str, x: i32, y: i32, w: u32, size: u32, color: u32
 
 /// Buttons count from the right edge.
 fn button(v: &ui::View, text: &str, place: i32, primary: bool, click: impl FnMut(&ui::ClickEvent) + 'static) {
-    let b = ui::Button::new(text);
+    let b = ui::Button::new(t(text));
     b.set_size(116, 34);
     b.set_position(WIDTH as i32 - 24 - 116 - place * 126, HEIGHT as i32 - 54);
     if primary {
@@ -41,7 +42,7 @@ enum Art<'a> {
     Symbol(&'a str, u32),
 }
 
-/// Picture, title and one line of explanation.
+/// Picture, title and one line of explanation. The title may be the name of an app.
 fn page(v: &ui::View, art: Art, title: &str, detail: &str) {
     let c = ui::theme::colors();
     v.clear();
@@ -62,13 +63,13 @@ fn page(v: &ui::View, art: Art, title: &str, detail: &str) {
     }
     v.add(&picture);
     label(v, title, 108, 28, WIDTH - 132, 20, c.text).set_font(1);
-    label(v, detail, 108, 60, WIDTH - 132, 13, c.text_secondary);
+    label(v, t(detail), 108, 60, WIDTH - 132, 13, c.text_secondary);
 }
 
-/// Longer text below the header, broken at spaces.
+/// Longer text below the header, translated and broken at spaces.
 fn paragraph(v: &ui::View, text: &str, mut y: i32, color: u32) {
     let mut line = String::new();
-    for word in text.split(' ').chain([""]) {
+    for word in t(text).split(' ').chain([""]) {
         if word.is_empty() || line.chars().count() + word.chars().count() > 58 {
             label(v, &line, 24, y, WIDTH - 48, 13, color);
             y += 22;
@@ -84,7 +85,7 @@ fn paragraph(v: &ui::View, text: &str, mut y: i32, color: u32) {
 fn failure(v: &ui::View, reason: &str) {
     anyos_std::println!("AXE_LOCAL_STOP {}", reason);
     let c = ui::theme::colors();
-    page(v, Art::Symbol("alert-triangle", c.warning), "Not installed", "This app cannot be installed.");
+    page(v, Art::Symbol("alert-triangle", c.warning), t("Not installed"), "This app cannot be installed.");
     paragraph(v, reason, 124, c.text);
     button(v, "Close", 0, true, |_| ui::quit());
 }
@@ -95,7 +96,7 @@ pub fn stopped(id: &str, reason: &str) {
     if !ui::init() {
         return;
     }
-    let title = apps::find(id).map_or_else(|| String::from("Android App"), |app| app.title);
+    let title = apps::find(id).map_or_else(|| String::from(t("Android App")), |app| app.title);
     let win = ui::Window::new_with_flags(&title, -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE);
     let _dock = crate::dock_icon::publish(128, 128, &crate::play::icon_pixels(true));
     let v = ui::View::new();
@@ -127,15 +128,15 @@ fn confirm(v: &ui::View, app: Prepared, staged: Staged) {
     };
     page(v, picture(), &title, if update { "Update this Android app?" } else { "Install this Android app?" });
     let row = |name: &str, value: &str, y| {
-        label(v, name, 24, y, 100, 13, c.text_secondary);
+        label(v, t(name), 24, y, 100, 13, c.text_secondary);
         label(v, value, 130, y, WIDTH - 154, 13, c.text);
     };
     match &app.previous {
-        Some(old) if old != app.version() => row("Version", &format!("{}, installed is {old}", app.version()), 118),
+        Some(old) if old != app.version() => row("Version", &tf("{}, installed is {}", &[&app.version(), old]), 118),
         _ => row("Version", app.version(), 118),
     }
     row("Size", &megabytes(app.size), 144);
-    row("Publisher", if update { "Same as the installed app" } else { "Signed, not known to anyOS" }, 170);
+    row("Publisher", t(if update { "Same as the installed app" } else { "Signed, not known to anyOS" }), 170);
     paragraph(
         v,
         if update { "Your data in this app is kept." } else { "Install apps only from sources you trust." },
@@ -188,13 +189,13 @@ pub fn show(path: &str) {
     if !ui::init() {
         return;
     }
-    let win = ui::Window::new_with_flags("Install Android App", -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE);
+    let win = ui::Window::new_with_flags(t("Install Android App"), -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE);
     let _dock = crate::dock_icon::publish(128, 128, &crate::play::icon_pixels(true));
     let v = ui::View::new();
     v.set_dock(ui::DOCK_FILL);
     v.set_color(ui::theme::colors().window_bg);
     win.add(&v);
-    page(&v, Art::Symbol("shield-check", ui::theme::colors().accent), "Checking the app", "This takes a moment.");
+    page(&v, Art::Symbol("shield-check", ui::theme::colors().accent), t("Checking the app"), "This takes a moment.");
     let staged = Staged::default();
     let keep = staged.clone();
     let mut input = Some(String::from(path));

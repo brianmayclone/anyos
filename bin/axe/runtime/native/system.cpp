@@ -77,6 +77,8 @@ static void init_props() {
       {"ro.vndk.version", "34"}, {"ro.surface_flinger.running_without_sync_framework", "true"},
   };
   for (auto &v : values) put(v[0], v[1]);
+  if (const char *locale = getenv("AXE_LOCALE")) put("persist.sys.locale", locale);
+  if (const char *zone = getenv("AXE_TIMEZONE")) put("persist.sys.timezone", zone);
   if (const char *extra = getenv("AXE_PROPERTIES")) load(extra);
 }
 #define READY() pthread_once(&once, init_props)

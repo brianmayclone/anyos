@@ -123,6 +123,7 @@ fn check_runtime(report: bool, prefix: &str) -> bool {
 }
 
 fn main() {
+    anyos_std::i18n::init();
     let mut buf = [0; 512];
     let raw = process::args(&mut buf);
     if raw.starts_with('/') || raw.starts_with("install-local ") {

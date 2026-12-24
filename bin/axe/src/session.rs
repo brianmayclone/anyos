@@ -5,6 +5,7 @@ use crate::folders::{self, Folders};
 use crate::library::{self, Library};
 use crate::microphone::{Microphone, News};
 use crate::nearby::{self, Nearby};
+use anyos_std::i18n::t;
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
 use anyos_std::{format, fs, println, process, sys, vec, String, Vec};
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -221,7 +222,7 @@ fn listen() {
             Some(News::Ended(unavailable)) => {
                 send(event::SOUND, 0, 0, 0, 0);
                 if unavailable {
-                    anyos_std::ui::window::show_notification(&a.name, "There is no free microphone for this app.", 3000);
+                    anyos_std::ui::window::show_notification(&a.name, t("There is no free microphone for this app."), 3000);
                 }
             }
             None => return,
@@ -464,6 +465,22 @@ fn shape(wide: bool, (_, _, w, h): (u32, u32, u32, u32)) -> (u32, u32) {
     (w, w * 9 / 16)
 }
 
+/// The language of the system as Android names it. The time zone tells the country.
+fn locale() -> &'static str {
+    let zone = anyos_std::timezone::system_id();
+    match (anyos_std::i18n::lang(), zone.as_str()) {
+        ("de", "Europe/Vienna") => "de-AT",
+        ("de", "Europe/Zurich") | ("gsw", _) => "de-CH",  // Hardly an app speaks Swiss German.
+        ("de", _) => "de-DE",
+        ("fr", "Europe/Zurich") => "fr-CH",
+        ("fr", _) => "fr-FR",
+        ("it", "Europe/Zurich") => "it-CH",
+        ("it", _) => "it-IT",
+        (_, "Europe/London") => "en-GB",
+        _ => "en-US",
+    }
+}
+
 /// The app asks for the other orientation. The middle of the window stays.
 fn reshape(wide: bool) {
     let a = app();
@@ -629,7 +646,7 @@ fn pick(wish: Wish) {
             ui::FilePanel::cancel();
         }
     });
-    let what = if wish.folder { "Open a Folder" } else if wish.save { "Save a File" } else { "Open a File" };
+    let what = t(if wish.folder { "Open a Folder" } else if wish.save { "Save a File" } else { "Open a File" });
     let title = format!("{} for {}", what, app().title);
     let paths = ui::FilePanel {
         owner: app().window.id(),
@@ -647,7 +664,7 @@ fn pick(wish: Wish) {
         if wish.folder {
             // The app may change everything in there.
             if path.trim_end_matches('/').is_empty() || path == "/System" || path.starts_with("/System/") {
-                ui::MessageBox::show(ui::MessageBoxType::Alert, "This folder belongs to anyOS. Choose another one for the app.", None);
+                ui::MessageBox::show(ui::MessageBoxType::Alert, t("This folder belongs to anyOS. Choose another one for the app."), None);
                 break;
             }
             let id = app().folders.add(path);
@@ -816,7 +833,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         let bytes: Vec<u8> = icon.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
         dock = crate::dock_icon::publish(icon.width, icon.height, &bytes);
     }
-    let label = ui::Label::new("This is taking longer than usual.");
+    let label = ui::Label::new(t("This is taking longer than usual."));
     label.set_text_align(ui::TEXT_ALIGN_CENTER);
     label.set_text_color(ui::theme::colors().text_secondary);
     label.set_visible(false);
@@ -832,7 +849,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     let data = format!("/home/axe-{}", process::getuid());
     let mut online = network();
     let args = format!(
-        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} AXE_WIDE={}x{} AXE_NETWORK={} AXE_WIFI={}{}{}",
+        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} AXE_WIDE={}x{} AXE_NETWORK={} AXE_WIFI={} AXE_LOCALE={} AXE_TIMEZONE={}{}{}",
         dpi::scale_size(w, scale),
         dpi::scale_size(h, scale),
         160 * scale / 100,
@@ -840,6 +857,8 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         dpi::scale_size(wide.1, scale),
         online,
         anyos_std::net::wifi_available() as u32,
+        locale(),
+        anyos_std::timezone::system_id(),
         if document.is_some() { " AXE_OPEN=1" } else { "" },
         if ARM64.load(Ordering::Relaxed) { " AXE_ARM64=1" } else { "" }
     );

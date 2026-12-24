@@ -130,3 +130,11 @@ a trusted test executable in that directory.
 additional app coverage, Android service compatibility and storage tests.
 
 Translation of ARM64 app code: [arm64.md](arm64.md).
+
+## Language and time zone
+
+An app starts in the language and the time zone of anyOS: `axe` hands both over as `AXE_LOCALE`
+and `AXE_TIMEZONE`, and Android sees them as `persist.sys.locale` and `persist.sys.timezone`. The
+time zone decides about the country, German in Vienna is `de-AT`. A change in Settings reaches an
+app at its next start. The questions and messages of `axe` itself use the texts in
+`sysroot/System/translations`.
