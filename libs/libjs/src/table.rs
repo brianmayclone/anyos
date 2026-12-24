@@ -62,6 +62,22 @@ pub(crate) fn hash(key: &str) -> u32 {
     (state >> 32) as u32
 }
 
+/// Compare names, which are short, without a call.
+#[inline]
+fn same_text(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let len = a.len();
+    if len != b.len() {
+        return false;
+    }
+    let word = |text: &[u8], at: usize| u64::from_le_bytes(text[at..at + 8].try_into().unwrap());
+    match len {
+        8..=16 => word(a, 0) == word(b, 0) && word(a, len - 8) == word(b, len - 8),
+        0..=7 => a.iter().zip(b).fold(0, |all, (a, b)| all | (a ^ b)) == 0,
+        _ => a == b,
+    }
+}
+
 #[inline]
 fn tag(hash: u32) -> u8 {
     (hash >> 24) as u8
@@ -141,7 +157,9 @@ impl<V> Table<V> {
     #[inline]
     fn find_hashed(&self, key: &str, hash: u32) -> Option<usize> {
         // Names of one script share their text, so the address often decides.
-        let same_name = |entry: &Entry<V>| core::ptr::eq(entry.key.as_str(), key) || entry.key == key;
+        let same_name = |entry: &Entry<V>| {
+            core::ptr::eq(entry.key.as_str(), key) || entry.hash == hash && same_text(&entry.key, key)
+        };
         if self.index.is_empty() {
             // Compare all tags at once: a zero byte marks an equal tag. A
             // borrow can mark a further byte, which the key check rejects.
@@ -428,6 +446,10 @@ impl<V> Extend<(String, V)> for Table<V> {
 }
 
 impl Table<Property> {
+    pub(crate) fn reserve(&mut self, count: usize) {
+        self.entries.reserve_exact(count);
+    }
+
     /// Append a plain data property under a name known to be missing. Its
     /// fields are written in place: a copy of the finished entry would have
     /// to wait for the preceding small stores.
@@ -463,6 +485,20 @@ mod tests {
     use super::*;
     use alloc::collections::BTreeMap;
     use alloc::format;
+
+    #[test]
+    fn names_differ_in_any_place() {
+        for len in 0..40 {
+            let name = "n".repeat(len);
+            assert!(same_text(&name, &name.clone()));
+            assert!(!same_text(&name, &"n".repeat(len + 1)));
+            for at in 0..len {
+                let mut other = name.clone().into_bytes();
+                other[at] = b'm';
+                assert!(!same_text(&name, core::str::from_utf8(&other).unwrap()));
+            }
+        }
+    }
 
     #[test]
     fn behaves_like_a_sorted_map_under_random_changes() {
