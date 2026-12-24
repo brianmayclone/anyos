@@ -1575,7 +1575,6 @@ fn tick_benchmark() {
                 a.gpu_on_raw[a.current_test] = result;
                 let score = compute_score(result, GPU_BASELINES[a.current_test]);
                 a.gpu_on_scores[a.current_test].set_text(&format!("{}", score));
-                a.gpu_on_scores[a.current_test].set_text_color(score_color(score));
                 a.current_test += 1;
                 BENCH_STATE.store(0, Ordering::SeqCst);
             }
@@ -1603,7 +1602,6 @@ fn tick_benchmark() {
                 a.gpu_off_raw[a.current_test] = result;
                 let score = compute_score(result, GPU_BASELINES[a.current_test]);
                 a.gpu_off_scores[a.current_test].set_text(&format!("{}", score));
-                a.gpu_off_scores[a.current_test].set_text_color(score_color(score));
                 a.current_test += 1;
                 BENCH_STATE.store(0, Ordering::SeqCst);
             }
@@ -1640,7 +1638,6 @@ fn tick_benchmark() {
                 a.gl3d_raw[a.current_test] = result;
                 let score = compute_score(result, GL3D_BASELINES[a.current_test]);
                 a.gl3d_scores[a.current_test].set_text(&format!("{}", score));
-                a.gl3d_scores[a.current_test].set_text_color(score_color(score));
                 a.current_test += 1;
                 BENCH_STATE.store(0, Ordering::SeqCst);
             }
@@ -1661,7 +1658,6 @@ fn tick_benchmark() {
                 a.disk_raw[a.current_test] = result;
                 let score = compute_score(result, DISK_BASELINES[a.current_test]);
                 a.disk_scores[a.current_test].set_text(&format!("{}", score));
-                a.disk_scores[a.current_test].set_text_color(score_color(score));
 
                 // Throughput: tests 0,1 = bytes (show MB/s), tests 2,3 = ops (show ops/s)
                 let test_secs = workloads::DISK_TEST_MS as u64;
@@ -1728,37 +1724,18 @@ fn tick_benchmark() {
                     a.cpu_single_raw[a.current_test] = total;
                     let score = compute_score(total, CPU_BASELINES[a.current_test]);
                     a.cpu_single_scores[a.current_test].set_text(&format!("{}", score));
-                    a.cpu_single_scores[a.current_test].set_text_color(score_color(score));
                     a.current_test += 1;
                 }
                 BenchPhase::CpuMulti => {
                     a.cpu_multi_raw[a.current_test] = total;
                     let score = compute_score(total, CPU_BASELINES[a.current_test]);
                     a.cpu_multi_scores[a.current_test].set_text(&format!("{}", score));
-                    a.cpu_multi_scores[a.current_test].set_text_color(score_color(score));
                     a.current_test += 1;
                 }
                 _ => {}
             }
             BENCH_STATE.store(0, Ordering::SeqCst);
         }
-    }
-}
-
-/// Returns a semantic color for the given benchmark score.
-///
-/// Green (success) for excellent, gold (warning) for good, orange-tinted
-/// warning for moderate, and red (destructive) for poor results.
-fn score_color(score: u32) -> u32 {
-    let colors = tc();
-    if score >= 1200 {
-        colors.success
-    } else if score >= 800 {
-        colors.warning
-    } else if score >= 400 {
-        anyui::theme::lighten(colors.warning, 20)
-    } else {
-        colors.destructive
     }
 }
 
@@ -1837,7 +1814,6 @@ fn update_disk_summary() {
         .map(|i| {
             let score = compute_score(a.disk_raw[i], DISK_BASELINES[i]);
             a.disk_scores[i].set_text(&format!("{}", score));
-            a.disk_scores[i].set_text_color(score_color(score));
             score
         })
         .collect();
@@ -1855,7 +1831,7 @@ fn finish_benchmark() {
     a.phase = BenchPhase::Idle;
     a.progress.set_state(100);
     a.lbl_status.set_text(i18n::t("Benchmark complete!"));
-    a.lbl_status.set_text_color(tc().success);
+    a.lbl_status.set_mark(anyui::Mark::Success);
 
     a.btn_run_all.set_enabled(true);
     a.btn_run_cpu.set_enabled(true);

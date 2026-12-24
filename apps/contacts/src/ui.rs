@@ -104,7 +104,7 @@ fn fit(s: &str, bold: bool, size: u32, width: u32) -> String {
     out
 }
 
-fn pill(view: &ui::Container, x: i32, y: i32, w: u32, name: &str, bg: u32, fg: u32, click: impl FnMut(&ui::ClickEvent) + 'static) {
+fn pill(view: &ui::Container, x: i32, y: i32, w: u32, name: &str, bg: u32, fg: u32, click: impl FnMut(&ui::ClickEvent) + 'static) -> ui::Label {
     let shape = art::rounded(w, 30, 15, bg);
     shape.set_position(x, y);
     view.add(&shape);
@@ -113,6 +113,7 @@ fn pill(view: &ui::Container, x: i32, y: i32, w: u32, name: &str, bg: u32, fg: u
     b.set_text_align(ui::TEXT_ALIGN_CENTER);
     b.on_click(click);
     view.add(&b);
+    b
 }
 
 fn avatar(view: &ui::Container, c: &Contact, x: i32, y: i32, size: u32) {
@@ -454,7 +455,7 @@ fn group_strip(s: &AppState, name: &str, y: i32) {
     });
     v.add(&rename);
     let n = String::from(name);
-    pill(v, LISTW as i32 - 106, y + 26, 90, t("Delete"), tc.control_hover, tc.destructive, move |_| crate::delete_group(&n));
+    pill(v, LISTW as i32 - 106, y + 26, 90, t("Delete"), tc.control_hover, tc.text, move |_| crate::delete_group(&n)).set_mark(ui::Mark::Delete);
 }
 
 // ───────────────────────────── detail ─────────────────────────────
@@ -564,7 +565,8 @@ fn detail(s: &AppState, pane: &ui::ScrollView, c: &Contact, dw: u32) {
         let fav = if c.favorite { t("Unfavorite") } else { t("Favorite") };
         pill(pane, x0 + 106, y, 112, fav, tc.control_hover, link(), |_| crate::toggle_favorite());
         let del = if s.confirm_delete { t("Really delete?") } else { t("Delete") };
-        pill(pane, x0 + 228, y, 130, del, if s.confirm_delete { tc.destructive } else { tc.control_hover }, if s.confirm_delete { 0xffffffff } else { tc.destructive }, |_| crate::delete_selected());
+        pill(pane, x0 + 228, y, 130, del, if s.confirm_delete { tc.destructive } else { tc.control_hover }, if s.confirm_delete { 0xffffffff } else { tc.text }, |_| crate::delete_selected())
+            .set_mark(if s.confirm_delete { ui::Mark::None } else { ui::Mark::Delete });
     }
     y += 56;
     if is_auto {
@@ -837,7 +839,9 @@ fn editor(s: &mut AppState, pane: &ui::ScrollView, dw: u32) {
     }
     y += 52;
     if !notice.is_empty() {
-        pane.add(&text(&notice, x0, y, cw, 13, tc.destructive, false));
+        let note = text(&notice, x0, y, cw, 13, tc.text, false);
+        note.set_mark(ui::Mark::Error);
+        pane.add(&note);
         y += 28;
     }
     pill(pane, x0, y, 110, t("Save"), tc.accent, 0xffffffff, |_| crate::save_edit());
@@ -897,14 +901,19 @@ fn accounts_page(s: &mut AppState, inner: u32, h: u32) {
             "error" => (tc.destructive, t("Error")),
             _ => (tc.text_disabled, t("Waiting")),
         };
-        let d = dot(color);
-        d.set_position(x0 + 20, y + 22);
-        sv.add(&d);
-        sv.add(&text(&fit(&a.name, true, 16, cw - 200), x0 + 40, y + 14, cw - 200, 16, tc.text, true));
+        let failed = a.state == "error";
+        if !failed {
+            let d = dot(color);
+            d.set_position(x0 + 20, y + 22);
+            sv.add(&d);
+        }
+        sv.add(&text(&fit(&a.name, true, 16, cw - 200), x0 + if failed { 20 } else { 40 }, y + 14, cw - 200, 16, tc.text, true));
         sv.add(&text(&fit(&format!("{}  ·  {}", a.user, a.url), false, 12, cw - 60), x0 + 20, y + 40, cw - 40, 12, tc.text_secondary, false));
         let when = if a.last_sync == 0 { String::from(t("never")) } else { format!("{} {}", now.saturating_sub(a.last_sync - 1) / 60, t("min ago")) };
         let line = if a.message.is_empty() { format!("{}  ·  {}", label, when) } else { format!("{}  ·  {}  ·  {}", label, a.message, when) };
-        sv.add(&text(&fit(&line, false, 12, cw - 40), x0 + 20, y + 60, cw - 40, 12, if a.state == "error" { tc.destructive } else { tc.text_secondary }, false));
+        let state = text(&fit(&line, false, 12, cw - 62), x0 + 20, y + 60, cw - 40, 12, if failed { tc.text } else { tc.text_secondary }, false);
+        state.set_mark(if failed { ui::Mark::Error } else { ui::Mark::None });
+        sv.add(&state);
         let cnt = text(&format!("{} {}", a.contacts, t("contacts")), x0 + cw as i32 - 180, y + 16, 160, 12, tc.text_secondary, false);
         cnt.set_text_align(ui::TEXT_ALIGN_RIGHT);
         sv.add(&cnt);
@@ -914,7 +923,7 @@ fn accounts_page(s: &mut AppState, inner: u32, h: u32) {
         let mode = if a.mode == SyncMode::TwoWay { t("Two-way") } else { t("Import only") };
         pill(&sv, x0 + 140, y + 76, 120, mode, tc.control_hover, tc.text, move |_| crate::toggle_mode(&id));
         let id = a.id.clone();
-        pill(&sv, x0 + cw as i32 - 110, y + 76, 90, t("Remove"), tc.control_hover, tc.destructive, move |_| crate::remove_account(&id));
+        pill(&sv, x0 + cw as i32 - 130, y + 76, 110, t("Remove"), tc.control_hover, tc.text, move |_| crate::remove_account(&id)).set_mark(ui::Mark::Delete);
         y += 128;
     }
     if accounts.is_empty() {

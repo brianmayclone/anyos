@@ -515,7 +515,7 @@ fn populate_grid(grid: &anyui::DataGrid, bench: &BenchState) {
             data.extend_from_slice(is.as_bytes());
 
             text_colors.push(colors().text);
-            text_colors.push(colors().success);
+            text_colors.push(colors().text);
             text_colors.push(colors().text_secondary);
         }
     }
@@ -585,18 +585,15 @@ fn update_ui() {
         }
         Mode::Stress => {
             let elapsed = ticks_to_sec(ticks_now().wrapping_sub(a.stress.start_tick), a.hz);
-            let status_color = if a.stress.errors == 0 {
-                colors().success
-            } else {
-                colors().destructive
-            };
+            let mark = if a.stress.errors == 0 { anyui::Mark::Success } else { anyui::Mark::Error };
             let status_text = if a.stress.errors == 0 {
                 i18n::t("RUNNING - all OK")
             } else {
                 i18n::t("RUNNING - ERRORS")
             };
             a.lbl_line1.set_text(status_text);
-            a.lbl_line1.set_text_color(status_color);
+            a.lbl_line1.set_text_color(colors().text);
+            a.lbl_line1.set_mark(mark);
             a.lbl_line2.set_text("");
 
             let mut buf1 = [0u8; 32];
@@ -617,11 +614,6 @@ fn update_ui() {
             let mut buf4 = [0u8; 32];
             a.lbl_stat4
                 .set_text(fmt_kv(&mut buf4, &fact("Errors:"), a.stress.errors));
-            a.lbl_stat4.set_text_color(if a.stress.errors == 0 {
-                colors().success
-            } else {
-                colors().destructive
-            });
 
             a.progress.set_size(WIN_W.saturating_sub(32), 6);
             a.progress.set_state((a.stress.iterations % 100) as u32);
@@ -631,18 +623,15 @@ fn update_ui() {
             a.btn_stress.set_size(0, 0);
         }
         Mode::StressDone => {
-            let status_color = if a.stress.errors == 0 {
-                colors().success
-            } else {
-                colors().destructive
-            };
+            let mark = if a.stress.errors == 0 { anyui::Mark::Success } else { anyui::Mark::Error };
             let status_text = if a.stress.errors == 0 {
                 i18n::t("PASSED - no errors")
             } else {
                 i18n::t("FAILED - errors detected")
             };
             a.lbl_line1.set_text(status_text);
-            a.lbl_line1.set_text_color(status_color);
+            a.lbl_line1.set_text_color(colors().text);
+            a.lbl_line1.set_mark(mark);
             a.lbl_line2.set_text("");
 
             let mut buf1 = [0u8; 32];
@@ -666,11 +655,6 @@ fn update_ui() {
             let mut buf4 = [0u8; 32];
             a.lbl_stat4
                 .set_text(fmt_kv(&mut buf4, &fact("Errors:"), a.stress.errors));
-            a.lbl_stat4.set_text_color(if a.stress.errors == 0 {
-                colors().success
-            } else {
-                colors().destructive
-            });
 
             a.progress.set_size(0, 0);
             a.grid.set_size(0, 0);
@@ -766,7 +750,7 @@ fn main() {
     let lbl_stat4 = anyui::Label::new("");
     lbl_stat4.set_position(16, 150);
     lbl_stat4.set_size(460, 20);
-    lbl_stat4.set_text_color(colors().success);
+    lbl_stat4.set_text_color(colors().text);
     content.add(&lbl_stat4);
 
     let grid = anyui::DataGrid::new(0, 0);

@@ -378,15 +378,12 @@ impl Manager {
                 row.key.set_text_color(tc.text_secondary);
                 row.key.set_text(name);
                 row.value.set_text(value);
-                row.value.set_text_color(if i != 0 {
-                    tc.text
-                } else {
-                    match state {
-                        Binding::Bound => tc.success,
-                        Binding::Missing => tc.warning,
-                        Binding::Failed => tc.destructive,
-                        _ => tc.text,
-                    }
+                row.value.set_text_color(tc.text);
+                row.value.set_mark(match state {
+                    Binding::Bound if i == 0 => ui::Mark::Success,
+                    Binding::Missing if i == 0 => ui::Mark::Warning,
+                    Binding::Failed if i == 0 => ui::Mark::Error,
+                    _ => ui::Mark::None,
                 });
             }
         }

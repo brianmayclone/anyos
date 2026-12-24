@@ -181,28 +181,25 @@ fn update_timer_ui() {
     let tc = ui::theme::colors();
     let display = format!("{:02}:{:02}", mins, secs);
     let expired = remaining == 0 && a.timer_notified;
-    let (color, status, action) = if a.timer_active {
+    let (mark, status, action) = if a.timer_active {
         (
-            if ui::theme::is_light() {
-                0xFF137644
-            } else {
-                tc.success
-            },
+            ui::Mark::None,
             t("Running"),
             t("Pause"),
         )
     } else if expired {
-        (tc.destructive, t("Time is up"), t("Restart"))
+        (ui::Mark::Warning, t("Time is up"), t("Restart"))
     } else if remaining > 0 {
-        (tc.text, t("Paused"), t("Resume"))
+        (ui::Mark::None, t("Paused"), t("Resume"))
     } else {
-        (tc.text, "", t("Start"))
+        (ui::Mark::None, "", t("Start"))
     };
     a.timer_display
         .set_font_size(if mins > 999 { 18 } else { 26 });
     a.timer_display.set_text(&display);
-    a.timer_display.set_text_color(color);
+    a.timer_display.set_text_color(tc.text);
     a.timer_status.set_text(status);
+    a.timer_status.set_mark(mark);
     a.timer_status.set_text_color(tc.text_secondary);
     a.start_btn.set_text(action);
     a.start_btn.set_color(tc.accent);
@@ -235,9 +232,7 @@ fn submit_timer() {
         start_timer(duration);
     } else {
         app().timer_status.set_text(t("Use minutes or mm:ss"));
-        app()
-            .timer_status
-            .set_text_color(ui::theme::colors().destructive);
+        app().timer_status.set_mark(ui::Mark::Error);
     }
 }
 

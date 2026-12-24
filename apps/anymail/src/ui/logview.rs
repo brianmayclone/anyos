@@ -26,20 +26,23 @@ fn fill(grid: &anyui::DataGrid, rows: &[Entry]) {
     let c = crate::tc();
     grid.set_row_count(rows.len() as u32);
     let mut colors: Vec<u32> = Vec::with_capacity(rows.len() * 4);
+    let mut marks = Vec::with_capacity(rows.len() * 4);
     for (i, e) in rows.iter().enumerate() {
         let r = i as u32;
         grid.set_cell(r, 0, &e.time);
         grid.set_cell(r, 1, e.level.label());
         grid.set_cell(r, 2, &e.account);
         grid.set_cell(r, 3, &e.text);
-        let col = match e.level {
-            Level::Error => 0xFFFF6B6B,
-            Level::Warn => c.warning,
-            Level::Info => c.text,
-        };
-        colors.extend_from_slice(&[c.text_secondary, col, c.text_secondary, col]);
+        let none = anyui::Mark::None;
+        marks.extend([none, match e.level {
+            Level::Error => anyui::Mark::Error,
+            Level::Warn => anyui::Mark::Warning,
+            Level::Info => none,
+        }, none, none]);
+        colors.extend_from_slice(&[c.text_secondary, c.text, c.text_secondary, c.text]);
     }
     grid.set_cell_colors(&colors);
+    grid.set_cell_marks(&marks);
 }
 
 pub(crate) fn open() {

@@ -114,19 +114,6 @@ fn chart_secondary_text() -> u32 {
     anyui::theme::colors().text_secondary
 }
 
-fn usage_heat_color(pct: u64) -> u32 {
-    let tc = anyui::theme::colors();
-    if pct >= 50 {
-        tc.destructive
-    } else if pct >= 25 {
-        tc.warning
-    } else if pct >= 10 {
-        tc.accent
-    } else {
-        0
-    }
-}
-
 // ── Mount info ──────────────────────────────────────────────────────────────
 
 #[allow(dead_code)]
@@ -763,7 +750,7 @@ fn show_view() {
     let count = children.len();
     a.grid.set_row_count(count as u32);
 
-    let mut text_colors = Vec::with_capacity(count * 5);
+    let mut marks = Vec::with_capacity(count * 5);
 
     for (i, &child_idx) in children.iter().enumerate() {
         let child = a.tree.node(child_idx);
@@ -790,12 +777,13 @@ fn show_view() {
         }
         a.grid.set_cell(row, 4, "");
 
-        let color = usage_heat_color(pct);
-        for _ in 0..5 {
-            text_colors.push(color);
+        // What takes half of the space stands out.
+        marks.extend([anyui::Mark::None; 5]);
+        if pct >= 50 {
+            marks[i * 5] = anyui::Mark::Warning;
         }
     }
-    a.grid.set_cell_colors(&text_colors);
+    a.grid.set_cell_marks(&marks);
 
     // Draw chart
     let cw = a.chart.get_stride();

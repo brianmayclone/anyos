@@ -191,7 +191,7 @@ impl Editor {
         save.set_enabled(!readonly);
         if readonly {
             let l = label(&win, "This calendar is read-only.", 130, 500, 330);
-            l.set_text_color(0xFFEA4335);
+            l.set_mark(ui::Mark::Info);
         }
 
         let ed = Editor { win, ev, is_new, readonly, title, cal, cal_ids, allday, sdate, stime, edate, etime, rep, ends, ends_label, count, until, rem, loc, notes, last_start: 0, occ: None };

@@ -101,7 +101,6 @@ enum Paint {
     Muted(ui::Label),
     Plain(ui::PlainButton),
     Symbol(ui::PlainButton, &'static str, u32),
-    DangerText(ui::Control),
     Action(ui::Button),
     DangerAction(ui::Button),
     Disk(ui::ImageView),
@@ -122,7 +121,6 @@ impl Paint {
                 btn.set_system_icon(name, ui::IconType::Outline, tc.text, px);
             }
             Paint::Muted(label) => label.set_text_color(tc.text_secondary),
-            Paint::DangerText(ctrl) => ctrl.set_text_color(tc.destructive),
             Paint::Action(btn) => btn.set_color(tc.accent),
             Paint::DangerAction(btn) => btn.set_color(tc.destructive),
             Paint::Disk(icon) => {
@@ -176,7 +174,7 @@ pub fn label(
     if color == colors().text_secondary {
         paint(Paint::Muted(c));
     } else if color == colors().destructive {
-        paint(Paint::DangerText(*c));
+        c.set_mark(ui::Mark::Error);
     }
     if size >= 16 {
         c.set_font(1);
@@ -548,7 +546,7 @@ impl SourcePage {
         );
         let append = field(&p, L, 253, 475, "", 192);
         let remove = plain(&p, 10, 354, 122, t("Remove…"), || app().confirm_remove());
-        paint(Paint::DangerText(*remove));
+        remove.set_mark(ui::Mark::Delete);
         plain(&p, 444, 354, 106, t("Cancel"), || app().library(false));
         btn(&p, 562, 354, 114, t("Continue"), true, || app().hardware());
         Self {

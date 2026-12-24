@@ -931,12 +931,11 @@ fn refresh_grid() {
         data.extend_from_slice(upd.description.as_bytes());
 
         // Colors (7 columns)
-        let is_sys = upd.pkg_type == "system" || upd.pkg_type == "sysfile";
-        text_colors.push(if upd.selected { 0xFF4EC9B0 } else { 0xFF666666 });
+        text_colors.push(if upd.selected { 0xFFCCCCCC } else { 0xFF666666 });
         text_colors.push(0xFFCCCCCC);
         text_colors.push(0xFF999999);
-        text_colors.push(0xFF4EC9B0);
-        text_colors.push(if is_sys { 0xFFFF8800 } else { 0xFF999999 });
+        text_colors.push(0xFFCCCCCC);
+        text_colors.push(0xFF999999);
         text_colors.push(0xFF999999);
         text_colors.push(0xFF808080);
 

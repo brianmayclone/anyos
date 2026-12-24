@@ -236,14 +236,10 @@ impl App {
         self.title.set_text_color(tc.text);
         self.body.set_text_color(tc.text);
         self.hint.set_text_color(tc.text_secondary);
-        self.status.set_text_color(
-            if self.mode == ScreenMode::Done && WORKER_ERROR.load(Ordering::Acquire) {
-                tc.destructive
-            } else {
-                tc.text_secondary
-            },
-        );
-        self.remove.set_text_color(tc.destructive);
+        let failed = self.mode == ScreenMode::Done && WORKER_ERROR.load(Ordering::Acquire);
+        self.status.set_text_color(if failed { tc.text } else { tc.text_secondary });
+        self.status.set_mark(if failed { ui::Mark::Error } else { ui::Mark::None });
+        self.remove.set_mark(ui::Mark::Delete);
         self.primary.set_color(if self.mode == ScreenMode::Confirm {
             tc.destructive
         } else {

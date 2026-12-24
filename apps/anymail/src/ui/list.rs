@@ -456,11 +456,7 @@ pub(crate) fn refresh_grid() {
         // Determine text color based on message state
         let row_color = if msg.is_deleted() {
             colors.text_disabled
-        } else if msg.is_junk() {
-            colors.warning
-        } else if msg.is_flagged() {
-            colors.warning
-        } else if !msg.is_seen() {
+        } else if msg.is_flagged() || !msg.is_seen() {
             colors.text
         } else {
             colors.text_secondary
