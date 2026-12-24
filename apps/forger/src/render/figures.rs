@@ -94,6 +94,10 @@ impl Movers {
                     limb([0.14, 0.76, 0.0], [0.11, 0.38, 0.11], HUSK, b),
                 ], hurt);
             }
+            Species::Villager => {
+                let n = c.master;
+                self.human(c.pos, c.ahead, c.stride, 0.0, SHIRT + (n % 5) as u8, Some([WOOL, FUR, HAIR][n as usize % 3]), hurt);
+            }
             Species::Helper => {
                 self.figure(c.pos, c.ahead, &[
                     fixed([0.0, 0.8, 0.0], [0.24, 0.28, 0.17], block::WOOD_PLANKS),
@@ -118,14 +122,18 @@ impl Movers {
 
     pub fn person(&mut self, p: &Shown) {
         // Everybody wears another shirt.
-        let shirt = SHIRT + (p.id % 5) as u8;
-        let step = sin_cos(p.stride * 3.0).0 * 0.7;
-        let nod = -p.pitch * 0.7;
+        self.human(p.pos, crate::net::server::turned(p.yaw), p.stride, -p.pitch * 0.7, SHIRT + (p.id % 5) as u8, None, false);
+    }
+
+    /// With an apron of this material and a straw hat, somebody of a village.
+    #[allow(clippy::too_many_arguments)]
+    fn human(&mut self, pos: V3, ahead: V3, stride: f32, nod: f32, shirt: u8, apron: Option<u8>, hurt: bool) {
+        let step = sin_cos(stride * 3.0).0 * 0.7;
         let (s, c) = sin_cos(nod);
         // The face moves with the head.
         let face = |x: f32, y: f32, z: f32| [x, 1.6 + y * c - z * s, y * s + z * c];
         let on_head = |at: V3, half: V3, id: u8| Part { at, half, id, swing: nod, hangs: false };
-        self.figure(p.pos, crate::net::server::turned(p.yaw), &[
+        self.figure(pos, ahead, &[
             fixed([0.0, 1.08, 0.0], [0.24, 0.33, 0.14], shirt),
             fixed([0.0, 0.74, 0.0], [0.245, 0.04, 0.145], DARK),
             on_head(face(0.0, 0.0, 0.0), [0.19, 0.19, 0.19], SKIN),
@@ -136,6 +144,13 @@ impl Movers {
             limb([0.32, 1.38, 0.0], [0.075, 0.33, 0.085], shirt, step),
             limb([-0.12, 0.72, 0.0], [0.1, 0.36, 0.11], TROUSERS, step),
             limb([0.12, 0.72, 0.0], [0.1, 0.36, 0.11], TROUSERS, -step),
-        ], false);
+        ], hurt);
+        if let Some(apron) = apron {
+            self.figure(pos, ahead, &[
+                fixed([0.0, 0.92, -0.15], [0.19, 0.36, 0.015], apron),
+                on_head(face(0.0, 0.205, 0.0), [0.33, 0.018, 0.33], block::SANDSTONE),
+                on_head(face(0.0, 0.27, 0.0), [0.18, 0.06, 0.18], block::SANDSTONE),
+            ], hurt);
+        }
     }
 }

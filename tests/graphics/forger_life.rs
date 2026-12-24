@@ -164,3 +164,78 @@ fn herds_stay_small_dry_and_out_of_blocks() {
     let husks = life.creatures.iter().filter(|c| c.species == Species::Husk).count();
     assert!((1..=7).contains(&husks), "{husks} at night");
 }
+
+/// The village nearest to the start, with everything around it loaded.
+fn village(seed: u32) -> (World, land::Site) {
+    let mut w = World::with_land(seed, 1);
+    let site = (0..25)
+        .filter_map(|i| w.village(w.start.0 + (i % 5 - 2) * 192, w.start.1 + (i / 5 - 2) * 192))
+        .next()
+        .expect("a village");
+    w.ensure_chunks_around(site.pos[0], site.pos[2], 4);
+    (w, site)
+}
+
+#[test]
+fn people_live_in_villages_and_sleep_at_home() {
+    let (mut w, site) = village(42);
+    let [x, h, z] = site.pos;
+    let homes: Vec<_> = land::houses(&site).collect();
+    for house in &homes {
+        assert!(path::stands(&w, house.bed(), 2), "{house:?}");
+        assert!(path::stands(&w, house.step(), 2), "{house:?}");
+        let way = path::find(&w, [x + 3, h + 1, z + 1], house.bed(), 0, 2);
+        println!("house {} is {} steps away, arrived {}", house.number, way.len(), way.last() == Some(&house.bed()));
+    }
+    let mut life = Life::new(3);
+    let who = Person { id: 1, pos: [x as f32 + 3.5, h as f32 + 1.0, z as f32 + 3.5], ahead: [0.0, 0.0, -1.0], mortal: false };
+    run(&mut w, &mut life, who, false, 40.0);
+    let people = |life: &Life| life.creatures.iter().filter(|c| c.species == Species::Villager).cloned().collect::<Vec<_>>();
+    assert_eq!(people(&life).len(), homes.len());
+    let walked = people(&life).iter().filter(|c| c.stride > 4.0).count();
+    assert!(walked * 2 > homes.len(), "{walked} of {} went out", homes.len());
+    run(&mut w, &mut life, who, true, 60.0);
+    let home = people(&life).iter().filter(|c| math::length(math::sub(c.pos, physics::centre(c.mind.home.unwrap().bed))) < 2.0).count();
+    assert!(home + 1 >= homes.len(), "{home} of {} at home", homes.len());
+}
+
+#[test]
+fn a_village_mends_a_broken_house_but_not_a_small_change() {
+    let (mut w, site) = village(42);
+    let [x, h, z] = site.pos;
+    let bed = land::houses(&site).next().unwrap().bed();
+    let mut life = Life::new(3);
+    let who = Person { id: 1, pos: [x as f32 + 0.5, h as f32 + 1.0, z as f32 + 20.5], ahead: [0.0, 0.0, -1.0], mortal: false };
+    let wall = |w: &World| (0..5).flat_map(|y| (-4..=4).flat_map(move |dx| (-4..=4).map(move |dz| [bed[0] + dx, bed[1] + y, bed[2] + dz]))).filter(|c| w.is_solid(c[0], c[1], c[2])).collect::<Vec<_>>();
+    let whole = wall(&w);
+    for c in &whole[..5] {
+        w.set_block(c[0], c[1], c[2], block::AIR);
+    }
+    let deeds = run(&mut w, &mut life, who, false, 12.0);
+    assert!(!deeds.iter().any(|d| matches!(d, Deed::Place(..))), "a player may change a house");
+    for c in whole.iter().filter(|c| c[2] > bed[2]) {
+        w.set_block(c[0], c[1], c[2], block::AIR);
+    }
+    let gap = whole.len() - wall(&w).len();
+    run(&mut w, &mut life, who, false, 60.0);
+    let left = whole.len() - wall(&w).len();
+    println!("{gap} blocks were missing, {left} are left");
+    assert!(gap > 20 && left * 8 < gap);
+}
+
+#[test]
+fn people_ask_first_and_then_swap() {
+    let (mut w, site) = village(42);
+    let mut life = Life::new(3);
+    let [x, h, z] = site.pos;
+    let who = Person { id: 1, pos: [x as f32 + 3.5, h as f32 + 1.0, z as f32 + 3.5], ahead: [0.0, 0.0, -1.0], mortal: false };
+    run(&mut w, &mut life, who, false, 2.0);
+    let id = life.creatures.iter().find(|c| c.species == Species::Villager).unwrap().id;
+    let first = life.talk(id, 1, |_| 99).unwrap();
+    assert!(!first.thanks, "nothing is taken before the question");
+    assert!(!life.talk(id, 2, |_| 99).unwrap().thanks, "asked somebody else");
+    assert!(!life.talk(id, 1, |_| 0).unwrap().thanks, "nothing to give");
+    assert!(life.talk(id, 1, |_| 99).unwrap().thanks);
+    assert!(!life.talk(id, 1, |_| 99).unwrap().thanks, "the next wish starts with a question");
+    assert_eq!(life.village.done.values().sum::<u16>(), 1);
+}

@@ -242,6 +242,24 @@ pub fn company() {
     anyos_std::process::sleep(5000);
 }
 
+/// The well of the nearest village, and a house with a hole in it.
+pub fn village(s: &mut GameState) -> Demo {
+    let (x0, z0) = s.sim.world.start;
+    let sites = (0..49).filter_map(|i| s.sim.world.village(x0 + (i % 7 - 3) * 192, z0 + (i / 7 - 3) * 192));
+    let site = sites.min_by_key(|p| (p.pos[0] - x0).abs() + (p.pos[2] - z0).abs());
+    let [x, h, z] = site.map_or([x0, 70, z0], |p| p.pos);
+    s.sim.world.ensure_chunks_around(x, z, 3);
+    if let Some(house) = site.and_then(|p| crate::land::houses(&p).next()) {
+        let [bx, by, bz] = house.bed();
+        for (dx, dy, dz) in (0..9 * 5 * 3).map(|i| (i % 9 - 4, i / 9 % 5, -(i / 45) - 2)) {
+            s.sim.world.set_block(bx + dx, by + dy, bz + dz, crate::block::AIR);
+        }
+    }
+    let at = |dx: f32, up: f32, dz: f32| [x as f32 + dx, h as f32 + up, z as f32 + dz];
+    let stops = alloc::vec![Stop { from: at(1.0, 4.5, -11.0), to: at(4.0, 1.5, 4.0) }, Stop { from: at(-7.0, 3.2, 3.5), to: at(3.0, 1.2, 0.0) }];
+    Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Tour(stops) }
+}
+
 /// A pond with torches at its shore beside a hut of two rooms, only one of
 /// which has a torch.
 pub fn pond(s: &mut GameState) -> Demo {

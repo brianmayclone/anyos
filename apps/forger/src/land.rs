@@ -9,7 +9,7 @@ use crate::block;
 use crate::math::sin_cos;
 use crate::noise::{fbm2d, noise2d, noise3d};
 use crate::world::{Chunk, SEA_LEVEL};
-pub use places::{near, Kind, Site};
+pub use places::{houses, near, Kind, Site};
 
 /// Number of the way land is made. Kept with a world, so that it stays the
 /// same when newer ways follow. 0 is the land of the first worlds.

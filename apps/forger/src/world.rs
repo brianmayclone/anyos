@@ -263,6 +263,18 @@ impl World {
         if self.land == 0 { terrain_height(x, z, self.seed) } else { land::height(self.seed, x, z) }
     }
 
+    /// The village around a place, if there is one in its part of the map.
+    pub fn village(&self, x: i32, z: i32) -> Option<land::Site> {
+        if self.land == 0 { None } else { land::near(self.seed, x, z).filter(|s| s.kind == land::Kind::Village) }
+    }
+
+    /// A chunk of the new land as nobody has touched it.
+    pub fn untouched(&self, cx: i32, cz: i32) -> Chunk {
+        let mut chunk = Chunk::new();
+        land::fill(self.seed, cx, cz, &mut chunk);
+        chunk
+    }
+
     /// The place as it looks from far away.
     pub fn outlook(&self, x: i32, z: i32) -> land::Outlook {
         if self.land == 0 { land::first_outlook(self.seed, x, z) } else { land::outlook(self.seed, x, z) }

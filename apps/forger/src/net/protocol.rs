@@ -7,12 +7,13 @@ use alloc::vec::Vec;
 
 use crate::block;
 use crate::weather::Kind;
+use crate::life::village::{Favour, Speech, NAMES};
 use crate::life::{Order, Species};
 use crate::math::V3;
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -41,6 +42,8 @@ pub enum ToServer {
     Rescue,
     /// Flip a switch or light a charge.
     Touch(Cell),
+    /// Speak to somebody of a village.
+    Talk(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -103,6 +106,8 @@ pub enum ToGuest {
     /// Time of the day, sent now and then.
     Hour(f32),
     Weather { season: f32, kind: Kind, wet: f32, snow: f32 },
+    /// Somebody of a village answers.
+    Speech(Speech),
 }
 
 /// Writes one frame.
@@ -235,6 +240,7 @@ impl ToServer {
             Self::Chat(text) => Out::new(9).text(text, CHAT).done(),
             Self::Rescue => Out::new(10).done(),
             Self::Touch(c) => Out::new(11).cell(*c).done(),
+            Self::Talk(id) => Out::new(12).u32(*id).done(),
         }
     }
 
@@ -258,6 +264,7 @@ impl ToServer {
             9 => Self::Chat(r.text(CHAT)?),
             10 => Self::Rescue,
             11 => Self::Touch(r.cell()?),
+            12 => Self::Talk(r.u32()?),
             _ => return None,
         };
         r.0.is_empty().then_some(message)
@@ -336,6 +343,10 @@ impl ToGuest {
             Self::Chat { from, text } => Out::new(15).text(from, NAME).text(text, CHAT).done(),
             Self::Hour(hour) => Out::new(16).f32(*hour).done(),
             Self::Weather { season, kind, wet, snow } => Out::new(17).u8(*kind as u8).f32(*season).f32(*wet).f32(*snow).done(),
+            Self::Speech(s) => {
+                let Favour { want, give } = s.favour;
+                Out::new(18).u8(s.name).u8(s.thanks as u8).u8(want.0).u16(want.1).u8(give.0).u16(give.1).done()
+            }
         }
     }
 
@@ -400,6 +411,13 @@ impl ToGuest {
             17 => {
                 let kind = Kind::from_u8(r.u8()?)?;
                 Self::Weather { kind, season: r.f32()?.clamp(0.0, 3.999), wet: r.f32()?.clamp(0.0, 1.0), snow: r.f32()?.clamp(0.0, 1.0) }
+            }
+            18 => {
+                let name = r.u8().filter(|n| (*n as usize) < NAMES.len())?;
+                let thanks = r.flag()?;
+                // Goods have names, states of a circuit do not.
+                let mut goods = || Some((r.u8().filter(|&id| block::is_collectible(id))?, r.u16()?));
+                Self::Speech(Speech { name, thanks, favour: Favour { want: goods()?, give: goods()? } })
             }
             _ => return None,
         };

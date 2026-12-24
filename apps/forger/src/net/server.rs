@@ -275,7 +275,7 @@ impl Server {
                 let from = guest.pos;
                 let target = sim.life.creatures.iter().find(|c| c.id == id);
                 // Nobody beats the helper of somebody.
-                let fair = target.is_some_and(|c| c.species != Species::Helper && length(sub(c.pos, from)) < REACH);
+                let fair = target.is_some_and(|c| !matches!(c.species, Species::Helper | Species::Villager) && length(sub(c.pos, from)) < REACH);
                 if fair && guest.strike <= 0.0 {
                     guest.strike = 0.3;
                     effects.extend(sim.hit(id, 9.0, from));
@@ -301,6 +301,16 @@ impl Server {
             ToServer::Touch(c) => {
                 if near(c) {
                     sim.touch(c);
+                }
+            }
+            ToServer::Talk(id) => {
+                let near = sim.life.creatures.iter().any(|c| c.id == id && length(sub(c.pos, guest.pos)) < REACH);
+                let inventory = &mut guest.inventory;
+                if let Some(speech) = near.then(|| sim.life.talk(id, guest.id, |id| inventory.count(id))).flatten() {
+                    if speech.thanks {
+                        inventory.trade(speech.favour.want, speech.favour.give);
+                    }
+                    guest.out.extend(ToGuest::Speech(speech).encode());
                 }
             }
             ToServer::Craft(n) => {

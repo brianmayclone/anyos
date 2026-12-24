@@ -15,6 +15,11 @@ pub type Cell = [i32; 3];
 /// The six neighbours of a cell. Below comes first, above second.
 pub const SIDES: [Cell; 6] = [[0, -1, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
 
+/// The middle of a cell.
+pub fn centre(c: Cell) -> crate::math::V3 {
+    c.map(|v| v as f32 + 0.5)
+}
+
 pub fn step(a: Cell, b: Cell) -> Cell {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }

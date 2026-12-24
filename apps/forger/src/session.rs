@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use anyos_std::i18n::{t, tf};
 
 use crate::block;
+use crate::life::village::{Favour, Speech, NAMES};
 use crate::life::{Order, Person, Species};
 use crate::math::*;
 use crate::net::client::{Client, News};
@@ -135,6 +136,7 @@ pub fn read(s: &mut GameState) {
                 News::Blast(pos) => shake(s, pos),
                 News::Hour(hour) => render::set_day(s.day_seconds, hour),
                 News::Said { from, text } => say(s, &from, &text),
+                News::Speech(speech) => answer(s, speech),
                 News::Lost(why) => lost = lost.or(Some(String::from(t(&why)))),
             }
         }
@@ -314,21 +316,65 @@ pub fn put(s: &mut GameState, at: Cell) {
     }
 }
 
-/// Hit the creature in view, if one is nearer than the blocks behind it.
-pub fn hit(s: &mut GameState) -> bool {
+/// The creature in view, if it is nearer than the blocks behind it.
+fn in_view(s: &GameState) -> Option<u32> {
     let (x, y, z) = s.player.eye_position();
     let eye = [x, y, z];
     let (sy, cy) = sin_cos(s.player.yaw);
     let (sp, cp) = sin_cos(s.player.pitch);
-    let Some((id, far)) = s.sim.life.looked_at(eye, [sy * cp, -sp, -cy * cp], 3.6) else { return false };
+    let Some((id, far)) = s.sim.life.looked_at(eye, [sy * cp, -sp, -cy * cp], 3.6) else { return None };
     if let Some(wall) = player::raycast(&s.sim.world, x, y, z, s.player.yaw, s.player.pitch) {
         if length(sub(crate::sim::middle([wall.x, wall.y, wall.z]), eye)) < far {
-            return false;
+            return None;
         }
     }
-    let helper = s.sim.life.creatures.iter().any(|c| c.id == id && c.species == Species::Helper);
+    Some(id)
+}
+
+/// Speak to somebody of a village. False if nobody is in view.
+pub fn speak(s: &mut GameState) -> bool {
+    let Some(id) = in_view(s) else { return false };
+    if !s.sim.life.creatures.iter().any(|c| c.id == id && c.species == Species::Villager) {
+        return false;
+    }
+    if let Session::Guest { client, .. } = &mut s.session {
+        client.send(ToServer::Talk(id));
+        return true;
+    }
+    let inventory = &mut s.inventory;
+    if let Some(speech) = s.sim.life.talk(id, HOST, |id| inventory.count(id)) {
+        if speech.thanks {
+            inventory.trade(speech.favour.want, speech.favour.give);
+        }
+        answer(s, speech);
+    }
+    true
+}
+
+/// What somebody of a village says, in the language of this player.
+fn answer(s: &mut GameState, speech: Speech) {
+    let goods = |(id, count): (u8, u16)| alloc::format!("{} {}", count, t(block::BLOCK_NAMES[id as usize]));
+    let Favour { want, give } = speech.favour;
+    let text = if speech.thanks {
+        tf("Thank you! Here are {} for you.", &[&goods(give)])
+    } else if s.inventory.count(want.0) >= want.1 {
+        tf("I need {}. You have them! I would give you {}. Shall we swap?", &[&goods(want), &goods(give)])
+    } else {
+        tf("Could you bring me {}? I would give you {}.", &[&goods(want), &goods(give)])
+    };
+    if let Some(sound) = &mut s.sound {
+        sound.near(if speech.thanks { crate::audio::sounds::PICK_UP } else { crate::audio::sounds::VILLAGER }, 0.9);
+    }
+    s.talk.retain(|(line, _)| !line.starts_with(NAMES[speech.name as usize]));
+    say(s, NAMES[speech.name as usize], &text);
+}
+
+/// Hit the creature in view.
+pub fn hit(s: &mut GameState) -> bool {
+    let Some(id) = in_view(s) else { return false };
+    let friend = s.sim.life.creatures.iter().any(|c| c.id == id && matches!(c.species, Species::Helper | Species::Villager));
     let now = anyos_std::sys::uptime_ms();
-    if helper || now.wrapping_sub(s.hit_at) < 300 {
+    if friend || now.wrapping_sub(s.hit_at) < 300 {
         return true;
     }
     s.hit_at = now;
