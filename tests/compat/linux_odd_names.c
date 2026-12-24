@@ -1,9 +1,10 @@
 /* Names with characters that exFAT forbids look the same to Linux programs
  * after a new lookup, a listing, a rename and a hard link.
- * Run it in an empty folder: linux_odd_names FOLDER
- * It leaves one file for fsck.exfat behind.
+ * linux_odd_names FOLDER creates the folder and leaves one file for
+ * fsck.exfat behind. A second run finds that file again.
  */
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,7 +29,12 @@ static int listed(const char *name) {
 int main(int argc, char **argv) {
     struct stat a, b;
     char data[8];
-    CHECK(argc == 2 && !mkdir(argv[1], 0755) && !chdir(argv[1]));
+    CHECK(argc == 2);
+    if (mkdir(argv[1], 0755)) {
+        CHECK(errno == EEXIST && !chdir(argv[1]) && listed(names[0]) == 1 && !unlink(names[0]));
+    } else {
+        CHECK(!chdir(argv[1]));
+    }
     for (int i = 0; i < COUNT; i++) {
         int fd = open(names[i], O_CREAT | O_EXCL | O_RDWR, 0644);
         CHECK(fd >= 0 && write(fd, &i, 1) == 1 && !close(fd));
