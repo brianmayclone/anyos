@@ -2156,6 +2156,22 @@ msvcrt.dll!wcspbrk=forward:wxegdi.dll!wcspbrk
 api-ms-win-crt-string-l1-1-0.dll!wcsxfrm=forward:wxegdi.dll!wcsxfrm
 ucrtbase.dll!wcsxfrm=forward:wxegdi.dll!wcsxfrm
 msvcrt.dll!wcsxfrm=forward:wxegdi.dll!wcsxfrm
+msvcrt.dll!_chsize=forward:wxegdi.dll!_chsize
+msvcrt.dll!_heapwalk=forward:wxegdi.dll!_heapwalk
+msvcrt.dll!cosh=forward:wxegdi.dll!cosh
+msvcrt.dll!fgets=forward:wxegdi.dll!fgets
+msvcrt.dll!isdigit=forward:wxegdi.dll!isdigit
+msvcrt.dll!sinh=forward:wxegdi.dll!sinh
+ucrtbase.dll!iswctype=forward:wxegdi.dll!iswctype
+ucrtbase.dll!strcoll=forward:wxegdi.dll!strcoll
+ucrtbase.dll!strxfrm=forward:wxegdi.dll!strxfrm
+api-ms-win-crt-string-l1-1-0.dll!iswctype=forward:wxegdi.dll!iswctype
+api-ms-win-crt-string-l1-1-0.dll!strcoll=forward:wxegdi.dll!strcoll
+api-ms-win-crt-string-l1-1-0.dll!strxfrm=forward:wxegdi.dll!strxfrm
+kernelbase.dll!GetSystemTimeAdjustment=forward:wxegdi.dll!GetSystemTimeAdjustment
+kernelbase.dll!SetSystemTime=forward:wxegdi.dll!SetSystemTime
+kernelbase.dll!GetConsoleWindow=win32:console:window
+advapi32.dll!AllocateLocallyUniqueId=forward:wxegdi.dll!AllocateLocallyUniqueId
 api-ms-win-crt-time-l1-1-0.dll!asctime=forward:wxegdi.dll!asctime
 ucrtbase.dll!asctime=forward:wxegdi.dll!asctime
 msvcrt.dll!asctime=forward:wxegdi.dll!asctime
@@ -5444,7 +5460,7 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
             return false;
         }
     }
-    if !d3d9_provider_current(config) {
+    if !PROVIDERS.iter().all(|provider| provider.current(config)) {
         return false;
     }
     fs::read_to_vec(&dll_routes_path(config)).is_ok_and(|routes| routes == DLL_ROUTES.as_bytes())
@@ -5666,37 +5682,75 @@ pub(crate) fn redistributable_fallback(name: &str, data: &[u8]) -> Option<alloc:
     Some(crate::wxedll::build_profile_dll(dll, &[DLL_ROUTES, UI_ROUTES], seed))
 }
 
-/// Direct3D 9 for PE32 on VirGL (scripts/wxe-mesa). Optional in the image.
-/// The id names the build, so a system update replaces the copy on drive C.
-const D3D9_PROVIDER: &str = "/System/share/wxe/d3d9.dll";
-const D3D9_ID: &str = "/System/share/wxe/d3d9.id";
-const D3D9_GUEST: &str = "Windows/SysWOW64/wxe-d3d9.dll";
+/// Direct3D providers (scripts/wxe-mesa). Optional in the image. The id names
+/// the build, so a system update replaces the copies on drive C.
+struct Provider {
+    id: &'static str,
+    record: &'static str,
+    files: &'static [(&'static str, &'static str)],
+}
+const PROVIDERS: [Provider; 2] = [
+    Provider {
+        id: "/System/share/wxe/d3d9.id",
+        record: "d3d9-id",
+        files: &[("/System/share/wxe/d3d9.dll", "Windows/SysWOW64/wxe-d3d9.dll")],
+    },
+    Provider {
+        id: "/System/share/wxe/d3d11.id",
+        record: "d3d11-id",
+        files: &[
+            ("/System/share/wxe/d3d11.dll", "Windows/System32/wxe-d3d11.dll"),
+            ("/System/share/wxe/vulkan.dll", "Windows/System32/wxe-vulkan.dll"),
+        ],
+    },
+];
 
-fn d3d9_provider_current(config: &WxeConfig) -> bool {
-    let Ok(id) = fs::read_to_vec(D3D9_ID) else {
-        return true;
-    };
-    path_exists(&join(&config.drive_c, D3D9_GUEST))
-        && fs::read_to_vec(&join(&config.db, "d3d9-id")).is_ok_and(|have| have == id)
+impl Provider {
+    fn current(&self, config: &WxeConfig) -> bool {
+        let Ok(id) = fs::read_to_vec(self.id) else {
+            return true;
+        };
+        self.files.iter().all(|(_, guest)| path_exists(&join(&config.drive_c, guest)))
+            && fs::read_to_vec(&join(&config.db, self.record)).is_ok_and(|have| have == id)
+    }
+
+    fn install(&self, config: &WxeConfig) -> bool {
+        if self.current(config) {
+            return true;
+        }
+        // Record the id last. An interrupted copy is repeated.
+        let Ok(id) = fs::read_to_vec(self.id) else {
+            return false;
+        };
+        self.files.iter().all(|(from, guest)| copy_file(from, &join(&config.drive_c, guest)))
+            && fs::write_bytes(&join(&config.db, self.record), &id).is_ok()
+    }
 }
 
-fn install_d3d9_provider(config: &WxeConfig) -> bool {
-    if d3d9_provider_current(config) {
-        return true;
-    }
-    // Record the id last. An interrupted copy is repeated.
-    let Ok(id) = fs::read_to_vec(D3D9_ID) else {
+/// Copy in pieces, providers can be larger than the memory to spare.
+fn copy_file(from: &str, to: &str) -> bool {
+    use fs::{Read, Write};
+    let Ok(mut source) = fs::File::open(from) else {
         return false;
     };
-    fs::read_to_vec(D3D9_PROVIDER).is_ok_and(|data| {
-        fs::write_bytes(&join(&config.drive_c, D3D9_GUEST), &data).is_ok()
-            && fs::write_bytes(&join(&config.db, "d3d9-id"), &id).is_ok()
-    })
+    let Ok(mut target) = fs::File::create(to) else {
+        return false;
+    };
+    let mut block = alloc::vec![0u8; 1 << 20];
+    loop {
+        match source.read(&mut block) {
+            Ok(0) => return true,
+            Ok(count) if target.write_all(&block[..count]).is_ok() => {}
+            _ => return false,
+        }
+    }
 }
 
 pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     let mut ok = true;
-    ok &= install_d3d9_provider(config);
+    for provider in &PROVIDERS {
+        ok &= provider.install(config);
+    }
     for path in PE32_RUNTIME_PATHS {
         ok &= fs::write_bytes(&join(&config.drive_c, path), WXE32).is_ok();
     }

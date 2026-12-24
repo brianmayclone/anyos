@@ -10,11 +10,12 @@ including its connection to WXE. A native building block can exist independently
 | DirectDraw | Missing | Missing | GDI bitmap storage and window DC | Surface ownership, lock, palette, blit and flip semantics in WXE | Need palette and color-key pixels |
 | D3D9 / 9Ex | Software device, diffuse triangles, depth and stencil, 2D texture storage without sampling | D3D9 windowed fixed-function subset | System32 WGL provider through GDI, optional VirGL | 9Ex, shaders, device loss, multiple devices and texture stages | windows_d3d9.c, windows_d3d9_32.c, windows_d3d9_texture32.c |
 | D3D10 / 10.1 | Missing | D3D10CreateDevice1 subset, 9_1 profile | Shared D3D11 storage, recursive device lock | Base D3D10 entry point, general draw pipeline and higher levels | windows_d3d10.h |
-| D3D11 | Missing | Single-sample BGRA8, BGRX8 and RGBA8 UNORM and sRGB textures, RTV, SRV descriptors, clear, update, copy and staging map | Process memory, optional GPU_FILL for clears | Draw, shader execution, depth, resource arrays and mip chains | windows_d3d11.h |
+| D3D11 | Missing | Levels 9_1 to 11_1 with shaders, on DXVK and lavapipe. Without the provider a small device for textures, clear, update, copy and staging map | [Direct3D 11 provider](#direct3d-11-for-pe32) on the processor | PE32, video devices, shared handles, a Vulkan driver for the real GPU | windows_d3d11.h, windows_d3d11_draw.c |
 | D3D12 | Missing | Missing | libgpu offers driver operations | Need explicit queue, barrier, fence and descriptor lifetime contracts across WXE and the driver | Need queue, copy and fence test |
-| DXGI | Missing | Factory, adapters, surfaces, windowed single-buffer discard and sequential swap chains | CPU copy to GDI and WXE window presentation | Output enumeration, refresh timing, multi-buffer ownership and display synchronization | windows_dxgi_surface.h and windows_swap.h |
+| DXGI | Missing | Factory 1 to 5, adapters, surfaces, windowed blit and flip swap chains, chains for composition | CPU copy to GDI and WXE window presentation | Output enumeration, refresh timing, tearing and display synchronization | windows_dxgi_surface.h, windows_swap.h, windows_dcomp.c |
+| DirectComposition | Missing | Devices of both generations, visuals, clips, transforms, surfaces and swap chains as content | Composed on the processor, drawn by the window host with per-pixel opacity | Animations, effects, 3D transforms, surfaces from handles or windows | windows_dcomp.c, windows_dcomp2.c, windows_backdrop.c |
 | Direct2D | Missing | Partial DC, window, WIC and BGRA DXGI targets | Guest rasterizer and native surface presentation | RGBA surface targets, gradient and bitmap brushes, layers and wider effect support | windows_d2d.h |
-| Shader compilation and execution | Missing | Missing | libgpu exposes driver shader and draw hooks | No HLSL compiler, DXBC/DXIL translator or binding of shader stages to D3D resource views in WXE | Need bytecode validation and rendered reference pixels |
+| Shader compilation and execution | Missing | DXBC through DXVK (SPIR-V) and LLVM | lavapipe | No HLSL compiler and no DXIL | windows_d3d11_draw.c |
 | DirectInput and XInput | DirectInput 8 keyboard and mouse | Missing | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_dinput32.c, windows_dinput32.py |
 | DirectSound and XAudio2 | DirectSound 8 playback | Missing | Kernel mixer queue, also used by Win64 WinMM waveOut | Win64 DirectSound, capture, effects and XAudio2 voices | windows_dsound32.c |
 | WASAPI | Missing | Playback in shared mode with events, clock and volume, stereo or mono, PCM16 or float | waveOut and the kernel mixer queue | Recording, loopback, exclusive mode and more than two channels | windows_wasapi.c |
@@ -92,6 +93,56 @@ present, CMake prints a warning and the image is built without the provider.
 Set `-DANYOS_WXE_D3D9=OFF` to leave it out deliberately. In the image it is
 stored as `/System/share/wxe/d3d9.dll`. WXE copies it to
 `C:\Windows\SysWOW64\wxe-d3d9.dll` during setup and after an update.
+
+## Direct3D 11 for PE32+
+
+`D3D11CreateDevice` loads a provider on first use: DXVK translates Direct3D 11
+to Vulkan, and lavapipe from Mesa runs Vulkan on the processor. Nothing needs
+to be copied or selected, and no GPU is involved. DXGI, Direct2D and
+DirectComposition stay with WXE and work on the textures of the provider, so
+windows, swap chains and composition behave the same with either device.
+
+Without the provider, and for programs whose list of feature levels includes
+9_1, WXE uses its small built-in device. It has textures, copies and clears but
+draws nothing. `WXE_D3D11_PROVIDER=builtin` selects it for one launch.
+
+The provider needs the x86-64 MinGW compiler and the shader compiler of the
+Vulkan tools in addition to the packages for Direct3D 9:
+
+```sh
+sudo apt install gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix \
+    glslang-tools
+```
+
+The first build also compiles LLVM. Both results are kept in
+`~/.cache/anyos/wxe-d3d11`, LLVM separately, because it only changes with its
+version. Without the tools CMake prints a warning and the image is built
+without the provider. Set `-DANYOS_WXE_D3D11=OFF` to leave it out
+deliberately. The image stores `d3d11.dll` and `vulkan.dll` in
+`/System/share/wxe`. WXE copies them to `C:\Windows\System32` as
+`wxe-d3d11.dll` and `wxe-vulkan.dll` during setup and after an update.
+
+### Windows without a picture of their own
+
+A child with `WS_EX_NOREDIRECTIONBITMAP` never shows GDI output, only its
+composition content. The window host keeps the opacity of every pixel, so
+transparent areas show the windows below and the composition tree of the main
+window. A window that lends a child to another process is never on screen
+itself. What the child leaves open shows the containing window.
+
+### Tests
+
+```sh
+bash tests/graphics/build-d3d11-draw.sh draw.exe    # needs vkd3d-compiler
+bash tests/compat/build-pe-dcomp.sh dcomp64.exe
+bash tests/compat/build-pe-dcomp.sh dcomp2.exe 2
+bash tests/compat/build-pe-dcomp.sh backdrop.exe backdrop
+```
+
+Each returns 0. `draw.exe` compares shaded triangles pixel by pixel and
+requires the provider, the others run on both devices. `backdrop.exe` also
+leaves a picture for four seconds that has to be compared: green everywhere,
+red and an even mix of both in the lower half of the inner area.
 
 ## Input device identity
 

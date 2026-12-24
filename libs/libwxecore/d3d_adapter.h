@@ -3,15 +3,19 @@
 // Venus discovery does not imply a Direct3D backend on that device.
 #pragma once
 
-// IDXGIFactory2. No stereo display, no shared resources and no occlusion
+// IDXGIFactory2 to IDXGIFactory5. No stereo display, no shared resources and no occlusion
 // notifications. An application then has to present without them.
 static Hr d3d_unsupported(Object *, ...);
 static int factory_stereo(Object *);
 static void factory_ignore(Object *, unsigned);
 static Hr swap_for_window(), swap_for_composition();
+static unsigned factory_flags(Object *);
+static Hr factory_by_luid(Object *, uint64_t, const Guid *, void **);
+static Hr factory_warp(Object *, const Guid *, void **);
+static Hr factory_feature(Object *, unsigned, void *, unsigned);
 #define FACTORY2_METHODS factory_stereo, swap_for_window, d3d_unsupported, d3d_unsupported, \
     d3d_unsupported, d3d_unsupported, factory_ignore, d3d_unsupported, d3d_unsupported, \
-    factory_ignore, swap_for_composition
+    factory_ignore, swap_for_composition, factory_flags, factory_by_luid, factory_warp, factory_feature
 
 static const Guid dx_device1 = {0x77db970f,0x6276,0x48ba,{0xba,0x28,7,1,0x43,0xb4,0x39,0x2c}};
 static const Guid dx_device2 = {0x05008617,0xfbfd,0x4051,{0xa7,0x90,0x14,0x48,0x84,0xb4,0xf6,0xa9}};
@@ -40,7 +44,7 @@ typedef struct {
     const AdapterDesc *venus;
 } DxBackend;
 static const void *const dx_adapter_methods[11];
-static const void *const dx_factory_methods[25];
+static const void *const dx_factory_methods[29];
 static DxBackend dx_backends[] = {
     {{dx_adapter_methods, 0}, {dx_factory_methods, 0}, 0},
     {{dx_adapter_methods, 0}, {dx_factory_methods, 0}, 1},
@@ -98,9 +102,12 @@ static Hr dx_adapter_desc1(DxBackend *backend, AdapterDesc1 *out) {
     return dx_adapter_desc(backend, &out->desc);
 }
 static Hr dx_driver_support(Object *o, const Guid *id, uint64_t *version) {
-    (void)o; (void)id;
+    (void)o;
     if (version) *version = 0;
-    return UNSUPPORTED; // CheckInterfaceSupport concerns D3D10.x drivers.
+    // Programs ask with IDXGIDevice for the version of the display driver.
+    if (!id || !matches(id, &dx_device_id)) return UNSUPPORTED;
+    if (version) *version = 1ull << 48;
+    return 0;
 }
 static Hr dx_factory_enum(Object *f, unsigned index, void **out) {
     if (!out) return INVALID_CALL;
@@ -166,6 +173,36 @@ static const void *const list_methods[] = {
     list_adapter, associate, association, swapchain, software, list_adapter, current,
     FACTORY2_METHODS
 };
+static unsigned factory_flags(Object *f) { (void)f; return 0; }
+// Walk the adapters of either kind of factory.
+static Hr factory_pick(Object *f, int warp, uint64_t luid, const Guid *iid, void **out) {
+    if (!out) return INVALID_CALL;
+    *out = NULL;
+    for (unsigned i = 0;; ++i) {
+        void *adapter = NULL;
+        Hr hr = ((Hr (*)(Object *, unsigned, void **))f->methods[12])(f,i,&adapter);
+        if (hr) return hr;
+        AdapterDesc1 desc;
+        dx_adapter_desc1(adapter,&desc);
+        int found = warp ? (desc.flags & 2) != 0 : desc.desc.luid == luid;
+        if (found) hr = dx_adapter_query(adapter,iid,out);
+        dx_adapter_release(adapter);
+        if (found) return hr;
+    }
+}
+static Hr factory_by_luid(Object *f, uint64_t luid, const Guid *iid, void **out) {
+    return factory_pick(f,0,luid,iid,out);
+}
+static Hr factory_warp(Object *f, const Guid *iid, void **out) {
+    return factory_pick(f,1,0,iid,out);
+}
+static Hr factory_feature(Object *f, unsigned feature, void *data, unsigned bytes) {
+    (void)f;
+    // DXGI_FEATURE_PRESENT_ALLOW_TEARING: frames always go through the compositor.
+    if (feature || !data || bytes != sizeof(int)) return INVALID_CALL;
+    *(int *)data = 0;
+    return 0;
+}
 int d3d_gpu_available(void);
 // Use the first registered adapter in the same order as EnumAdapters1.
 uint64_t wxe_display_luid(void) {

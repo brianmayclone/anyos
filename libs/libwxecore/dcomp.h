@@ -8,6 +8,8 @@
 #pragma once
 __declspec(dllimport) unsigned GetWindowThreadProcessId(uintptr_t, unsigned *);
 __declspec(dllimport) unsigned GetCurrentProcessId(void);
+__declspec(dllimport) intptr_t GetWindowLongPtrW(uintptr_t, int);
+__declspec(dllimport) int WxeChildLayer(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 __declspec(dllimport) int QueryPerformanceCounter(uint64_t *);
 __declspec(dllimport) int QueryPerformanceFrequency(uint64_t *);
 
@@ -17,13 +19,23 @@ static const Guid dc_target_id = {0xeacdd04c,0x117e,0x4e17,{0x88,0xf4,0xd1,0xb1,
 static const Guid dc_visual_id = {0x4d93059d,0x097b,0x4651,{0x9a,0x60,0xf0,0xf2,0x51,0x16,0xe2,0xf3}};
 
 typedef struct { float m[6]; } Matrix32; // m11 m12 m21 m22 dx dy
+static const Matrix32 identity = {{1, 0, 0, 1, 0, 0}};
+static Matrix32 multiply(const Matrix32 *a, const Matrix32 *b) {
+    const float *p = a->m, *q = b->m;
+    return (Matrix32){{p[0] * q[0] + p[1] * q[2], p[0] * q[1] + p[1] * q[3],
+                       p[2] * q[0] + p[3] * q[2], p[2] * q[1] + p[3] * q[3],
+                       p[4] * q[0] + p[5] * q[2] + q[4], p[4] * q[1] + p[5] * q[3] + q[5]}};
+}
+#include "dcomp_value.h"
 typedef struct Visual Visual;
 typedef struct {
-    float x, y;
+    float x, y, opacity;
     Matrix32 matrix;
-    int clipped;
-    float clip[4];
-    Swap *content;
+    int clipped, hidden;
+    float clip[12]; // left, top, right, bottom and the radii of the corners
+    // Property objects of the pending state. A commit takes their values.
+    Value *transform, *clipper, *effect;
+    Object *content; // a composition chain or a surface
     Visual **children; // bottom to top, each entry holds a reference
     unsigned count;
 } VisualState;
@@ -35,13 +47,13 @@ struct Visual {
     int rooted, changed;
     VisualState pending, live;
 };
-static const void *const visual_methods[20];
+static const void *const visual_methods[34];
 typedef struct Target Target;
 typedef struct Scene {
     struct Scene *next;
     uintptr_t window;
     Target *targets[2]; // below and above the child windows
-    int width, height;
+    int width, height, clear; // the window has no picture of its own
     uint32_t *store, *under, *shown; // one allocation
 } Scene;
 struct Target {
@@ -52,11 +64,19 @@ struct Target {
     unsigned top;
     Visual *pending, *live;
 };
+typedef struct CompSurface CompSurface;
 struct CompDevice {
-    Object base;
+    Object base;  // IDCompositionDevice or IDCompositionDesktopDevice
+    Object third; // IDCompositionDevice3, whose methods differ from slot 24 on
     Visual *visuals;
     Target *targets;
+    CompSurface *surfaces;
+    Object *real; // the ID3D11Device that draws the surfaces
 };
+static const void *const comp3_methods[37];
+static CompDevice *comp_of(Object *o) {
+    return (CompDevice *)(o->methods == comp3_methods ? (char *)o - offsetof(CompDevice, third) : (char *)o);
+}
 
 static unsigned comp_locked;
 static Scene *scenes;
@@ -65,13 +85,6 @@ static void swap_lock(void) {
 }
 static void swap_unlock(void) { __atomic_store_n(&comp_locked, 0, __ATOMIC_RELEASE); }
 
-static const Matrix32 identity = {{1, 0, 0, 1, 0, 0}};
-static Matrix32 multiply(const Matrix32 *a, const Matrix32 *b) {
-    const float *p = a->m, *q = b->m;
-    return (Matrix32){{p[0] * q[0] + p[1] * q[2], p[0] * q[1] + p[1] * q[3],
-                       p[2] * q[0] + p[3] * q[2], p[2] * q[1] + p[3] * q[3],
-                       p[4] * q[0] + p[5] * q[2] + q[4], p[4] * q[1] + p[5] * q[3] + q[5]}};
-}
 static int floor_of(float v) {
     if (!(v > -1e9f)) return -1000000000;
     if (v > 1e9f) return 1000000000;
@@ -113,37 +126,121 @@ static uint32_t blend_over(uint32_t s, uint32_t d) {
     y |= 0x1000100 - ((y >> 8) & 0xff00ff);
     return (x & 0xff00ff) | ((y & 0xff00ff) << 8);
 }
-static void draw_visual(const Visual *v, const Matrix32 *above, Box box, uint32_t *out, int w) {
+// Rounded clips on the way from the root to a visual.
+typedef struct Round {
+    const struct Round *up;
+    Matrix32 back; // window to the space of the clip
+    const float *clip;
+    float scale;
+} Round;
+static int inverse(const Matrix32 *a, Matrix32 *out) {
+    const float *m = a->m;
+    float det = m[0] * m[3] - m[1] * m[2];
+    if (!det) return 0;
+    *out = (Matrix32){{m[3] / det, -m[1] / det, -m[2] / det, m[0] / det,
+                       (m[5] * m[2] - m[4] * m[3]) / det, (m[4] * m[1] - m[5] * m[0]) / det}};
+    return 1;
+}
+static float square_root(float v) {
+    __asm__("sqrtss %0,%0" : "+x"(v));
+    return v;
+}
+// How much of the pixel around a point lies inside all of them, 0 to 255.
+static unsigned round_cover(const Round *r, float wx, float wy) {
+    float cover = 1;
+    for (; r; r = r->up) {
+        const float *b = r->back.m, *c = r->clip;
+        float x = wx * b[0] + wy * b[2] + b[4], y = wx * b[1] + wy * b[3] + b[5];
+        for (int i = 0; i < 4; ++i) { // top left, top right, bottom left, bottom right
+            float rx = c[4 + i * 2], ry = c[5 + i * 2];
+            if (!(rx > 0) || !(ry > 0)) continue;
+            float dx = (i & 1 ? x - (c[2] - rx) : c[0] + rx - x) / rx;
+            float dy = (i & 2 ? y - (c[3] - ry) : c[1] + ry - y) / ry;
+            if (dx <= 0 || dy <= 0) continue;
+            float in = .5f - (square_root(dx * dx + dy * dy) - 1) * (rx < ry ? rx : ry) * r->scale;
+            if (in <= 0) return 0;
+            if (in < 1) cover *= in;
+        }
+    }
+    return (unsigned)(cover * 255 + .5f);
+}
+static uint32_t faded(uint32_t p, unsigned by) {
+    if (by == 255) return p;
+    uint32_t rb = (p & 0xff00ff) * by + 0x800080, ag = ((p >> 8) & 0xff00ff) * by + 0x800080;
+    rb = ((rb + ((rb >> 8) & 0xff00ff)) >> 8) & 0xff00ff;
+    return rb | ((ag + ((ag >> 8) & 0xff00ff)) & 0xff00ff00);
+}
+static const CpuSurface *content_pixels(const Object *content, unsigned *opaque);
+static void draw_content(const Object *content, const Matrix32 *m, Box at, const Round *round, unsigned fade,
+                         uint32_t *out, int w) {
+    unsigned opaque;
+    const CpuSurface *src = content_pixels(content, &opaque);
+    Matrix32 back;
+    if (!src || !inverse(m, &back)) return;
+    bound(&at, m, 0, 0, src->desc.width, src->desc.height);
+    int left = floor_of(m->m[4]), top = floor_of(m->m[5]);
+    if (m->m[0] == 1 && !m->m[1] && !m->m[2] && m->m[3] == 1 && left == m->m[4] && top == m->m[5] && !round) {
+        for (int y = at.t; y < at.b; ++y) {
+            const uint32_t *line = (const uint32_t *)(src->pixels + (size_t)(y - top) * src->pitch) - left;
+            uint32_t *row = out + (size_t)y * w;
+            if (opaque && fade == 255) for (int x = at.l; x < at.r; ++x) row[x] = swap_pixel(src, line[x]) | opaque;
+            else for (int x = at.l; x < at.r; ++x)
+                row[x] = blend_over(faded(swap_pixel(src, line[x]) | opaque, fade), row[x]);
+        }
+        return;
+    }
+    for (int y = at.t; y < at.b; ++y) {
+        uint32_t *row = out + (size_t)y * w;
+        for (int x = at.l; x < at.r; ++x) {
+            float px = x + .5f, py = y + .5f;
+            int sx = floor_of(px * back.m[0] + py * back.m[2] + back.m[4]);
+            int sy = floor_of(px * back.m[1] + py * back.m[3] + back.m[5]);
+            if (sx < 0 || sy < 0 || (unsigned)sx >= src->desc.width || (unsigned)sy >= src->desc.height) continue;
+            unsigned cover = round ? round_cover(round, px, py) : 255;
+            const uint32_t *line = (const uint32_t *)(src->pixels + (size_t)sy * src->pitch);
+            uint32_t p = faded(swap_pixel(src, line[sx]) | opaque, fade);
+            row[x] = blend_over(faded(p, cover), row[x]);
+        }
+    }
+}
+static void draw_visual(const Visual *v, const Matrix32 *above, Box box, const Round *round, uint32_t *out,
+                        int w, int h) {
     const VisualState *s = &v->live;
+    if (s->hidden || !(s->opacity > 0)) return;
     // Offsets apply after the visual's own transform.
     Matrix32 move = identity, m;
     move.m[4] = s->x;
     move.m[5] = s->y;
     m = multiply(&s->matrix, &move);
     m = multiply(&m, above);
-    if (s->clipped) bound(&box, &m, s->clip[0], s->clip[1], s->clip[2], s->clip[3]);
-    if (box.l >= box.r || box.t >= box.b) return;
-    const CpuSurface *src = s->content ? s->content->front : NULL;
-    float det = m.m[0] * m.m[3] - m.m[1] * m.m[2];
-    if (src && det) {
-        Box at = box;
-        unsigned opaque = s->content->alpha == ALPHA_PREMULTIPLIED &&
-                          dx_linear_format(src->desc.format) != DX_BGRX8 ? 0 : 0xff000000u;
-        bound(&at, &m, 0, 0, src->desc.width, src->desc.height);
-        for (int y = at.t; y < at.b; ++y) {
-            uint32_t *row = out + (size_t)y * w;
-            for (int x = at.l; x < at.r; ++x) {
-                float px = x + .5f - m.m[4], py = y + .5f - m.m[5];
-                int sx = floor_of((px * m.m[3] - py * m.m[2]) / det);
-                int sy = floor_of((py * m.m[0] - px * m.m[1]) / det);
-                if (sx < 0 || sy < 0 || (unsigned)sx >= src->desc.width || (unsigned)sy >= src->desc.height)
-                    continue;
-                const uint32_t *line = (const uint32_t *)(src->pixels + (size_t)sy * src->pitch);
-                row[x] = blend_over(swap_pixel(src, line[sx]) | opaque, row[x]);
-            }
+    Round own;
+    if (s->clipped) {
+        bound(&box, &m, s->clip[0], s->clip[1], s->clip[2], s->clip[3]);
+        int curved = 0;
+        for (int i = 4; i < 12; ++i) curved |= s->clip[i] > 0;
+        if (curved && inverse(&m, &own.back)) {
+            own.up = round;
+            own.clip = s->clip;
+            own.scale = square_root(m.m[0] * m.m[0] + m.m[1] * m.m[1]);
+            round = &own;
         }
     }
-    for (unsigned i = 0; i < s->count; ++i) draw_visual(s->children[i], &m, box, out, w);
+    if (box.l < 0) box.l = 0;
+    if (box.t < 0) box.t = 0;
+    if (box.l >= box.r || box.t >= box.b) return;
+    unsigned fade = s->opacity < 1 ? (unsigned)(s->opacity * 255 + .5f) : 255;
+    // Children that overlap fade together, so they need a layer of their own.
+    uint32_t *layer = fade < 255 && s->count ? HeapAlloc(GetProcessHeap(), 8, (size_t)w * h * 4) : NULL;
+    uint32_t *to = layer ? layer : out;
+    if (s->content) draw_content(s->content, &m, box, round, layer ? 255 : fade, to, w);
+    for (unsigned i = 0; i < s->count; ++i) draw_visual(s->children[i], &m, box, round, to, w, h);
+    if (!layer) return;
+    for (int y = box.t; y < box.b; ++y)
+        for (int x = box.l; x < box.r; ++x) {
+            size_t at = (size_t)y * w + x;
+            out[at] = blend_over(faded(layer[at], fade), out[at]);
+        }
+    HeapFree(GetProcessHeap(), 0, layer);
 }
 static int scene_resize(Scene *s, int w, int h) {
     if (s->store && s->width == w && s->height == h) return 1;
@@ -160,6 +257,7 @@ static int scene_resize(Scene *s, int w, int h) {
 // Called with the composition lock held.
 static void compose_scene(Scene *s) {
     uintptr_t dc = WxeGetSurface(s->window);
+    if (dc) wxe_dc_fit(dc);
     void *token = dc ? wxe_begin_present(dc) : NULL;
     int w, h, pitch;
     uint32_t *to = token ? wxe_dc_pixels(dc, &w, &h, &pitch) : NULL;
@@ -169,13 +267,13 @@ static void compose_scene(Scene *s) {
             const uint32_t *row = to + (ptrdiff_t)y * pitch;
             uint32_t *under = s->under + (size_t)y * w, *shown = s->shown + (size_t)y * w;
             for (int x = 0; x < w; ++x) {
-                if (row[x] != shown[x]) under[x] = row[x];
+                if (row[x] != shown[x]) under[x] = s->clear ? 0 : row[x];
                 shown[x] = under[x];
             }
         }
         for (int i = 0; i < 2; ++i)
             if (s->targets[i] && s->targets[i]->live)
-                draw_visual(s->targets[i]->live, &identity, (Box){0, 0, w, h}, s->shown, w);
+                draw_visual(s->targets[i]->live, &identity, (Box){0, 0, w, h}, NULL, s->shown, w, h);
         for (int y = 0; y < h; ++y)
             __builtin_memcpy(to + (ptrdiff_t)y * pitch, s->shown + (size_t)y * w, (size_t)w * 4);
         wxe_dc_dirty(dc);
@@ -184,7 +282,7 @@ static void compose_scene(Scene *s) {
     wxe_end_present(token);
 }
 static int shows(const Visual *v, const Swap *swap) {
-    if (v->live.content == swap) return 1;
+    if (v->live.content == &swap->base) return 1;
     for (unsigned i = 0; i < v->live.count; ++i)
         if (shows(v->live.children[i], swap)) return 1;
     return 0;
@@ -202,12 +300,18 @@ static void compose_swap(Swap *swap) {
 // objects leave the lists under the lock and drop references outside.
 static unsigned comp_release(CompDevice *d) {
     unsigned n = __atomic_sub_fetch(&d->base.refs, 1, __ATOMIC_ACQ_REL);
-    if (!n) HeapFree(GetProcessHeap(), 0, d);
+    if (!n) {
+        real_release(d->real);
+        HeapFree(GetProcessHeap(), 0, d);
+    }
     return n;
 }
 static unsigned visual_release(Visual *v);
 static void drop_state(VisualState *s) {
-    if (s->content) swap_release(s->content);
+    real_release(s->content);
+    if (s->transform) value_release(s->transform);
+    if (s->clipper) value_release(s->clipper);
+    if (s->effect) value_release(s->effect);
     for (unsigned i = 0; i < s->count; ++i) visual_release(s->children[i]);
     if (s->children) HeapFree(GetProcessHeap(), 0, s->children);
     *s = (VisualState){0};
@@ -238,7 +342,28 @@ static Hr simple_query(Object *o, const Guid *iid, const Guid *own, void **out) 
     *out = o;
     return 0;
 }
-static Hr visual_query(Object *o, const Guid *iid, void **out) { return simple_query(o, iid, &dc_visual_id, out); }
+#include "dcomp_surface.h"
+static const CpuSurface *content_pixels(const Object *content, unsigned *opaque) {
+    const CpuSurface *src;
+    unsigned alpha;
+    if (content->methods == pane_methods) {
+        src = ((const CompSurface *)content)->pixels.front;
+        alpha = ((const CompSurface *)content)->alpha;
+    } else {
+        src = ((const Swap *)content)->front;
+        alpha = ((const Swap *)content)->alpha;
+    }
+    *opaque = src && alpha == ALPHA_PREMULTIPLIED && dx_linear_format(src->desc.format) != DX_BGRX8 ? 0 : 0xff000000u;
+    return src;
+}
+static const Guid dc_visual2_id = {0xe8de1639,0x4331,0x4b26,{0xbc,0x5f,0x6a,0x32,0x1d,0x34,0x7a,0x85}};
+static const Guid dc_visual_debug_id = {0xfed2b808,0x5eb4,0x43a0,{0xae,0xa3,0x35,0xf6,0x52,0x80,0xf9,0x1b}};
+static const Guid dc_visual3_id = {0x2775f462,0xb6c1,0x4015,{0xb0,0xbe,0xb3,0xe7,0xd6,0xa4,0x97,0x6d}};
+static Hr visual_query(Object *o, const Guid *iid, void **out) {
+    if (iid && (matches(iid, &dc_visual2_id) || matches(iid, &dc_visual_debug_id) || matches(iid, &dc_visual3_id)))
+        iid = &dc_visual_id; // each extends the previous one
+    return simple_query(o, iid, &dc_visual_id, out);
+}
 
 static Hr visual_offset_x(Visual *v, float x) {
     swap_lock();
@@ -254,51 +379,86 @@ static Hr visual_offset_y(Visual *v, float y) {
     swap_unlock();
     return 0;
 }
+static Hr visual_object(Visual *v, Value **slot, Object *object, ValueKind first, ValueKind last) {
+    if (object && !value_is(object, first, last)) return DC_INVALID;
+    if (object) retain(object);
+    swap_lock();
+    Value *old = *slot;
+    *slot = (Value *)object;
+    v->changed = 1;
+    swap_unlock();
+    if (old) value_release(old);
+    return 0;
+}
 static Hr visual_matrix(Visual *v, const Matrix32 *m) {
     if (!m) return DC_INVALID;
     swap_lock();
     v->pending.matrix = *m;
+    swap_unlock();
+    return visual_object(v, &v->pending.transform, NULL, 0, 0);
+}
+static Hr visual_transform(Visual *v, Object *object) {
+    return object ? visual_object(v, &v->pending.transform, object, VALUE_TRANSLATE, VALUE_GROUP)
+                  : visual_matrix(v, &identity);
+}
+// Drawing is flat. Depth has no effect without perspective, so an affine
+// matrix keeps its x and y part.
+static Hr visual_matrix4(Visual *v, const float (*m)[4]) {
+    if (!m) return DC_INVALID;
+    if (m[0][3] || m[1][3] || m[3][3] != 1) return UNSUPPORTED;
+    Matrix32 flat = {{m[0][0], m[0][1], m[1][0], m[1][1], m[3][0], m[3][1]}};
+    return visual_matrix(v, &flat);
+}
+static Hr visual_effect(Visual *v, Object *object) {
+    return value_is(object, VALUE_TRANSLATE, VALUE_GROUP)
+               ? visual_object(v, &v->pending.effect, object, VALUE_TRANSLATE, VALUE_GROUP)
+               : visual_object(v, &v->pending.effect, object, VALUE_EFFECT, VALUE_EFFECT);
+}
+static Hr visual_opacity(Visual *v, float x) {
+    swap_lock();
+    v->pending.opacity = x;
     v->changed = 1;
     swap_unlock();
     return 0;
 }
-// Transform, effect and clip objects cannot be created yet. NULL resets.
-static Hr visual_transform(Visual *v, void *object) {
-    return object ? DC_INVALID : visual_matrix(v, &identity);
+static Hr visual_visible(Visual *v, int on) {
+    swap_lock();
+    v->pending.hidden = !on;
+    v->changed = 1;
+    swap_unlock();
+    return 0;
 }
+static Hr visual_depth(Visual *v, float z) { (void)v; (void)z; return 0; }
+static Hr visual_debug(Visual *v) { (void)v; return 0; }
 static Hr visual_no_object(Visual *v, void *object) { (void)v; return object ? DC_INVALID : 0; }
 static Hr visual_mode(Visual *v, unsigned mode) { (void)v; return mode == UINT32_MAX || mode < 2 ? 0 : DC_INVALID; }
 static Hr visual_clip(Visual *v, const float *rect) {
     if (!rect) return DC_INVALID;
     swap_lock();
-    v->pending.clipped = v->changed = 1;
-    __builtin_memcpy(v->pending.clip, rect, sizeof v->pending.clip);
+    v->pending.clipped = 1;
+    __builtin_memset(v->pending.clip, 0, sizeof v->pending.clip);
+    __builtin_memcpy(v->pending.clip, rect, 4 * sizeof *rect);
     swap_unlock();
-    return 0;
+    return visual_object(v, &v->pending.clipper, NULL, 0, 0);
 }
-static Hr visual_clip_object(Visual *v, void *object) {
-    if (object) return DC_INVALID;
-    swap_lock();
-    v->pending.clipped = 0;
-    v->changed = 1;
-    swap_unlock();
-    return 0;
+static Hr visual_clip_object(Visual *v, Object *object) {
+    Hr hr = visual_object(v, &v->pending.clipper, object, VALUE_CLIP, VALUE_CLIP);
+    if (!hr) v->pending.clipped = 0;
+    return hr;
 }
 static Hr visual_content(Visual *v, Object *content) {
-    Swap *swap = NULL;
     if (content) {
-        // Accept composition chains of this library, through any interface.
-        if (content->methods != swap_methods) return DC_INVALID;
-        swap = (Swap *)content;
-        if (swap->desc.window) return DC_INVALID;
-        retain(&swap->base);
+        // Accept composition chains and surfaces of this library.
+        if (content->methods != pane_methods &&
+            (content->methods != swap_methods || ((Swap *)content)->desc.window)) return DC_INVALID;
+        retain(content);
     }
     swap_lock();
-    Swap *old = v->pending.content;
-    v->pending.content = swap;
+    Object *old = v->pending.content;
+    v->pending.content = content;
     v->changed = 1;
     swap_unlock();
-    if (old) swap_release(old);
+    real_release(old);
     return 0;
 }
 static Hr visual_add(Visual *v, Visual *child, int above, Visual *beside) {
@@ -365,11 +525,15 @@ static Hr visual_composite(Visual *v, unsigned mode) {
 }
 // Overloads follow the reversed order of the Microsoft C++ vtable: the
 // animation, transform object and clip object variants come first.
-static const void *const visual_methods[20] = {
+static const void *const visual_methods[34] = {
     visual_query, retain, visual_release, d3d_unsupported, visual_offset_x, d3d_unsupported,
-    visual_offset_y, visual_transform, visual_matrix, visual_no_object, visual_no_object,
+    visual_offset_y, visual_transform, visual_matrix, visual_no_object, visual_effect,
     visual_mode, visual_mode, visual_clip_object, visual_clip, visual_content, visual_add,
-    visual_remove, visual_remove_all, visual_composite
+    visual_remove, visual_remove_all, visual_composite,
+    visual_mode, visual_mode, // opacity mode, back face
+    visual_debug, visual_debug, visual_debug, visual_debug,
+    visual_mode, d3d_unsupported, visual_depth, d3d_unsupported, visual_opacity,
+    d3d_unsupported, visual_matrix4, visual_visible
 };
 
 static Hr target_query(Object *o, const Guid *iid, void **out) { return simple_query(o, iid, &dc_target_id, out); }
@@ -424,7 +588,25 @@ static Hr target_root(Target *t, Visual *v) {
 }
 static const void *const target_methods[] = {target_query, retain, target_release, target_root};
 
-static Hr comp_query(Object *o, const Guid *iid, void **out) { return simple_query(o, iid, &dc_device_id, out); }
+static const Guid dc_device2_id = {0x75f6468d,0x1b8e,0x447c,{0x9b,0xc6,0x75,0xfe,0xa8,0x0b,0x5b,0x25}};
+static const Guid dc_desktop_id = {0x5f4633fe,0x1e08,0x4cb8,{0x8c,0x75,0xce,0x24,0x33,0x3f,0x56,0x02}};
+static const Guid dc_device3_id = {0x0987cb06,0xf916,0x48bf,{0x8d,0x35,0xce,0x76,0x41,0x78,0x1b,0xd9}};
+static const void *const comp_methods[27], *const comp2_methods[27];
+static Hr comp_query(Object *o, const Guid *iid, void **out) {
+    CompDevice *d = comp_of(o);
+    if (d->base.methods != comp2_methods) return simple_query(&d->base, iid, &dc_device_id, out);
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!iid) return POINTER;
+    int third = matches(iid, &dc_device3_id);
+    if (!third && !matches(iid, &unknown) && !matches(iid, &dc_device2_id) && !matches(iid, &dc_desktop_id))
+        return NO_INTERFACE;
+    retain(&d->base);
+    *out = third ? &d->third : &d->base;
+    return 0;
+}
+static unsigned comp_retain(Object *o) { return retain(&comp_of(o)->base); }
+static unsigned comp_drop(Object *o) { return comp_release(comp_of(o)); }
 static Hr comp_target(CompDevice *d, uintptr_t window, int top, void **out) {
     if (!out) return DC_INVALID;
     *out = NULL;
@@ -444,6 +626,9 @@ static Hr comp_target(CompDevice *d, uintptr_t window, int top, void **out) {
                 s = fresh;
                 fresh = NULL;
                 s->window = window;
+                // WS_EX_NOREDIRECTIONBITMAP on a child: what the visuals leave
+                // open shows the windows below. Layer mode 4 keeps the alpha.
+                s->clear = (GetWindowLongPtrW(window, -20) & 0x200000) && WxeChildLayer(window, 4, 0, 0);
                 s->next = scenes;
                 scenes = s;
             }
@@ -463,7 +648,8 @@ static Hr comp_target(CompDevice *d, uintptr_t window, int top, void **out) {
     if (hr && t) HeapFree(GetProcessHeap(), 0, t);
     return hr;
 }
-static Hr comp_visual(CompDevice *d, void **out) {
+static Hr comp_visual(Object *o, void **out) {
+    CompDevice *d = comp_of(o);
     if (!out) return DC_INVALID;
     *out = NULL;
     Visual *v = HeapAlloc(GetProcessHeap(), 8, sizeof(*v));
@@ -471,6 +657,7 @@ static Hr comp_visual(CompDevice *d, void **out) {
     v->base = (Object){visual_methods, 1};
     v->device = d;
     v->pending.matrix = v->live.matrix = identity;
+    v->pending.opacity = v->live.opacity = 1;
     retain(&d->base);
     swap_lock();
     v->next = d->visuals;
@@ -491,28 +678,45 @@ static int commit_visual(Visual *v, VisualState *old) {
             retain(&next.children[i]->base);
         }
     } else next.children = NULL;
-    if (next.content) retain(&next.content->base);
+    if (next.content) retain(next.content);
+    if (next.transform) next.matrix = value_matrix(next.transform);
+    if (next.clipper) {
+        next.clipped = 1;
+        __builtin_memcpy(next.clip, next.clipper->f, sizeof next.clip);
+    }
+    if (next.effect) {
+        Matrix32 m = value_matrix(next.effect);
+        next.matrix = multiply(&next.matrix, &m);
+        if (next.effect->kind == VALUE_EFFECT) next.opacity *= next.effect->f[0];
+    }
+    next.transform = next.clipper = next.effect = NULL;
     *old = v->live;
     v->live = next;
     v->changed = 0;
     return 1;
 }
-static Hr comp_commit(CompDevice *d) {
+// A property object may have changed without its visuals knowing.
+static int visual_due(const Visual *v) {
+    return v->changed || v->pending.transform || v->pending.clipper || v->pending.effect;
+}
+static Hr comp_commit(Object *o) {
+    CompDevice *d = comp_of(o);
     typedef struct { VisualState state; Visual *root; } Old;
     swap_lock();
     unsigned count = 0, n = 0;
     Hr hr = 0;
-    for (Visual *v = d->visuals; v; v = v->next) count += !!v->changed;
+    for (Visual *v = d->visuals; v; v = v->next) count += visual_due(v);
     for (Target *t = d->targets; t; t = t->next) ++count;
     Old *old = count ? HeapAlloc(GetProcessHeap(), 8, count * sizeof(*old)) : NULL;
     if (count && !old) hr = NO_MEMORY;
     for (Visual *v = d->visuals; v && !hr; v = v->next)
-        if (v->changed && !commit_visual(v, &old[n++].state)) hr = NO_MEMORY;
+        if (visual_due(v) && !commit_visual(v, &old[n++].state)) hr = NO_MEMORY;
     for (Target *t = d->targets; t && !hr; t = t->next) {
         old[n++].root = t->live;
         t->live = t->pending;
         if (t->live) retain(&t->live->base);
     }
+    if (!hr) surfaces_commit(d);
     if (!hr)
         for (Scene *s = scenes; s; s = s->next)
             if ((s->targets[0] && s->targets[0]->device == d) ||
@@ -549,27 +753,44 @@ static Hr comp_state(CompDevice *d, int *valid) {
     *valid = 1;
     return 0;
 }
-// Surfaces, transform objects, effects and animations are not available.
+#define COMP_VALUES comp_translate, comp_scale, comp_rotate, comp_skew, comp_matrix, comp_group, \
+    d3d_unsupported, d3d_unsupported, d3d_unsupported, d3d_unsupported, d3d_unsupported, \
+    comp_effect, comp_clip, d3d_unsupported
+// 3D transform objects, animations, filter effects and surfaces of a handle
+// or of another window are not available.
 static const void *const comp_methods[27] = {
-    comp_query, retain, comp_release, comp_commit, comp_wait, comp_statistics, comp_target,
-    comp_visual, [8 ... 25] = d3d_unsupported, [26] = comp_state
+    comp_query, comp_retain, comp_drop, comp_commit, comp_wait, comp_statistics, comp_target,
+    comp_visual, comp_surface, comp_virtual, d3d_unsupported, d3d_unsupported, COMP_VALUES, comp_state
 };
-__declspec(dllexport) Hr DCompositionCreateDevice(Object *dxgi, const Guid *iid, void **out) {
-    if (!out) return DC_INVALID;
-    *out = NULL;
-    if (!iid) return DC_INVALID;
-    if (dxgi && dxgi->methods != dx_device_methods) return DC_INVALID;
+#define COMP_SECOND comp_query, comp_retain, comp_drop, comp_commit, comp_wait, comp_statistics, \
+    comp_visual, comp_surfaces, comp_surface, comp_virtual, COMP_VALUES
+static const void *const comp2_methods[27] = {COMP_SECOND, comp_target, d3d_unsupported, d3d_unsupported};
+static const void *const comp3_methods[37] = {COMP_SECOND, [24 ... 36] = d3d_unsupported};
+static Hr comp_create(Object *rendering, const void *const *methods, const Guid *iid, void **out) {
     CompDevice *d = HeapAlloc(GetProcessHeap(), 8, sizeof(*d));
     if (!d) return NO_MEMORY;
-    d->base = (Object){comp_methods, 1};
+    d->base = (Object){methods, 1};
+    d->third = (Object){comp3_methods, 0};
+    d->real = real_device(rendering);
     Hr hr = comp_query(&d->base, iid, out);
     comp_release(d);
     return hr;
 }
-// The second generation needs IDCompositionDevice2 and its surfaces.
-__declspec(dllexport) Hr DCompositionCreateDevice2(Object *rendering, const Guid *iid, void **out) {
-    (void)rendering;
+__declspec(dllexport) Hr DCompositionCreateDevice(Object *dxgi, const Guid *iid, void **out) {
     if (!out) return DC_INVALID;
     *out = NULL;
-    return iid ? NO_INTERFACE : DC_INVALID;
+    if (!iid) return DC_INVALID;
+    if (dxgi && dxgi->methods != dx_device_methods) {
+        Object *real = real_device(dxgi);
+        if (!real) return DC_INVALID;
+        real_release(real);
+    }
+    return comp_create(dxgi, comp_methods, iid, out);
+}
+// The rendering device may be missing or belong to Direct2D. Such a device
+// composes swap chains, and a surface factory names the device to draw with.
+__declspec(dllexport) Hr DCompositionCreateDevice2(Object *rendering, const Guid *iid, void **out) {
+    if (!out) return DC_INVALID;
+    *out = NULL;
+    return iid ? comp_create(rendering, comp2_methods, iid, out) : DC_INVALID;
 }

@@ -12,7 +12,7 @@ typedef struct {
     uint64_t thread_lock[5];
     unsigned protected;
     Object *adapter;
-    unsigned flags, latency;
+    unsigned flags, latency, edge; // edge: largest width and height of a texture
     int gpu;
     unsigned error;
     Blend *blends, *bound;
@@ -24,6 +24,7 @@ static Object *d3d_context_device(void *ctx) {
     return (Object *)((unsigned char *)ctx - offsetof(D3DDevice, immediate));
 }
 static int d3d_uses_gpu(Object *device) { return ((D3DDevice *)device)->gpu; }
+static unsigned d3d_max_edge(Object *device) { return ((D3DDevice *)device)->edge; }
 static void d3d_gpu_error(Object *device) {
     __atomic_store_n(&((D3DDevice *)device)->error, 0x887a0020u, __ATOMIC_RELEASE);
 }
@@ -149,9 +150,12 @@ int d3d_gpu_available(void) {
     return WxeGpuFill(&pixel, 4, 1, rect, 0xff3569ac) == 1 && pixel == 0xff3569ac;
 }
 
-__declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintptr_t module,
+#include "d3d_real.h"
+
+// BUILTIN: the caller needs a device of this library, whose pixels it can reach.
+static Hr d3d_create(void *adapter, unsigned driver, uintptr_t module,
     unsigned flags, const unsigned *levels, unsigned count, unsigned sdk,
-    void **device, unsigned *selected, void **context) {
+    void **device, unsigned *selected, void **context, int builtin) {
     GFX_COUNT(GS_D3D11_CREATE);
     if (device) *device = NULL;
     if (context) *context = NULL;
@@ -166,6 +170,13 @@ __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintp
         driver = ((DxBackend *)adapter)->gpu ? 1 : 5;
     } else if (driver != 1 && driver != 5) return UNSUPPORTED;
     if (flags & 2) return 0x887a002d; // SDK component missing
+    CreateDevice *real = builtin || !real_wanted(levels, count) ? NULL : real_provider();
+    if (real) {
+        // Its IDXGIDevice returns this adapter, and through it this factory.
+        Hr hr = real(adapter ? adapter : &dx_backends[0].adapter, 0, 0, flags, levels, count, sdk,
+                     device, selected, context);
+        if (!(hr >> 31)) return hr;
+    }
     if (flags & ~0xa9u) return UNSUPPORTED;
     int compatible = !levels;
     for (unsigned i = 0; i < count; ++i)
@@ -179,6 +190,7 @@ __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintp
         d->dxgi.methods = dx_device_methods;
         clear_state(&d->immediate);
         d->latency = 3;
+        d->edge = 2048;
         d->flags = flags;
         d->gpu = driver == 1;
         GFX_COUNT(d->gpu ? GS_D3D_DEVICE_GPU : GS_D3D_DEVICE_CPU);
@@ -193,4 +205,13 @@ __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintp
     }
     if (selected) *selected = 0x9100;
     return 0;
+}
+__declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintptr_t module,
+    unsigned flags, const unsigned *levels, unsigned count, unsigned sdk,
+    void **device, unsigned *selected, void **context) {
+    return d3d_create(adapter, driver, module, flags, levels, count, sdk, device, selected, context, 0);
+}
+// The software device on which Direct2D keeps bitmaps of its own.
+Hr wxe_builtin_device(void **device) {
+    return d3d_create(NULL, 5, 0, 0x20, NULL, 0, 7, device, NULL, NULL, 1);
 }

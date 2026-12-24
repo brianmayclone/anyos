@@ -113,8 +113,8 @@ __declspec(dllexport) Hr D3D10CreateDevice1(void *adapter, unsigned driver, uint
     if (driver != HARDWARE && driver != WARP) return UNSUPPORTED;
     unsigned backend = driver == HARDWARE ? (adapter ? 0 : 1) : 5;
     // ALLOW_NULL_FROM_MAP is specific to the 10.x texture mapping entry point.
-    Hr result = D3D11CreateDevice(adapter, backend, 0, flags & ~0x10u, &level, 1, 7,
-                                  device, NULL, NULL);
+    Hr result = d3d_create(adapter, backend, 0, flags & ~0x10u, &level, 1, 7,
+                           device, NULL, NULL, 1);
     if (!result) {
         D3DDevice *d = *device;
         d->base.methods = d3d10_device_methods;

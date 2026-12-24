@@ -27,7 +27,9 @@ MSIX. The unchanged client starts in the test VM with a local WebView2 runtime
 and shows its welcome page about a minute after the boot. **Sign in** opens the
 Microsoft sign-in page, which accepts typing. The dialog does not open in every
 run. Calls, notifications and everything after the sign-in are untested. The
-background of the title bar stays black, and the Dock shows a terminal icon.
+Dock shows a terminal icon. With the [Direct3D 11 provider](directx.md#direct3d-11-for-pe32)
+the browser of Teams draws with Direct3D and DirectComposition. In the test VM,
+which has no GPU, the welcome page appears 26 to 47 seconds after the start.
 
 WebView2 is found through the policy for a
 [Fixed Version folder](https://github.com/brianmayclone/anyos/issues/1682).

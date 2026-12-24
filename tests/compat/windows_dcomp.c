@@ -33,6 +33,8 @@ typedef struct { u32 w, h, format, stereo, samples, quality, usage, buffers, sca
 typedef struct { u32 count; const int *rects; void *scroll, *offset; } Present;
 typedef struct { void *data; u32 pitch, depth; } Mapped;
 static const u32 factory1[] = {0x770aae78,0x4dbaf26f,0x3c2529a8,0x87b3d183};
+static const u32 factory5[] = {0x7632e1f5,0x4dcaee65,0xcd84fd87,0x8d83f875};
+static const u32 swap3[] = {0x94d99bdb,0x4ab0f1f8,0xa07d36b2,0xb1da0e17};
 static const u32 factory2[] = {0x50c83a1c,0x4c48e072,0x3036b087,0xd0a636fa};
 static const u32 comp_id[] = {0xc37ea93a,0x450de7aa,0x46976fb1,0xf30704cb};
 static const u32 tex_id[] = {0x6f15aaf2,0x4e89d208,0x9548b49a,0x9c4fd335};
@@ -135,6 +137,17 @@ void mainCRTStartup(void) {
     rotation(&d);
     CHECK(!CALL(factory, 24, device, &d, 0, &swap) && swap);
     CHECK(!CALL(swap, 0, swap1, &other) && other == swap);
+    CALL(other, 2);
+    // DXGI 1.4 and 1.5: buffer index, color space, tearing, adapter by LUID.
+    int tearing = 7;
+    CHECK(!CALL(factory, 0, factory5, &same) && same == factory && !CALL(same, 28, 0, &tearing, 4) && !tearing);
+    CHECK(CALL(same, 28, 0, &tearing, 8) == BAD_CALL && !CALL(same, 25));
+    CALL(same, 2);
+    u32 space = 0, high = 9, extent[2];
+    CHECK(!CALL(swap, 0, swap3, &other) && other == swap && !CALL(swap, 36));
+    CHECK(!CALL(swap, 37, 0, &space) && space == 1 && !CALL(swap, 37, 12, &high) && !high);
+    CHECK(!CALL(swap, 38, 0) && CALL(swap, 38, 12) == BAD_CALL);
+    CHECK(!CALL(swap, 30, &extent[0], &extent[1]) && extent[0] == W0 && extent[1] == H0 && CALL(swap, 31, 1) == BAD_CALL);
     CALL(other, 2);
     CHECK(!CALL(swap, 18, &got) && got.w == W0 && got.h == H0 && got.buffers == 2 && got.effect == 3 && got.alpha == 1);
     P owner = 1;

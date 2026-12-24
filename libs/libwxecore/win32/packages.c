@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, CONNECTION_COST, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, COMP_INTEROP, GRAPHICS_DEVICE, GRAPHICS_INTEROP, API_INFO, DEVICE_REPLACED, COMPOSITOR2, MASK_BRUSH, DRAWING_SURFACE, SURFACE_LINK, DRAWING_INTEROP, SURFACE_BRUSH, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, CONNECTION_COST, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, COMP_INTEROP, GRAPHICS_DEVICE, GRAPHICS_INTEROP, API_INFO, DEVICE_REPLACED, COMPOSITOR2, MASK_BRUSH, DRAWING_SURFACE, SURFACE_LINK, DRAWING_INTEROP, SURFACE_BRUSH, SYSTEM_BACKDROP, UI_EFFECTS, COMPOSITION_STATICS, COMPOSITION_CAPS, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -251,12 +251,17 @@ static const Guid iid[] = {
     {0x1527540d, 0x42c7, 0x47a6, {0xa4, 0x08, 0x66, 0x8f, 0x79, 0xa9, 0x0d, 0xfb}},
     {0xfd04e6e3, 0xfe0c, 0x4c3c, {0xab, 0x19, 0xa0, 0x76, 0x01, 0xa5, 0x76, 0xee}},
     {0xad016d79, 0x1e4c, 0x4c0d, {0x9c, 0x29, 0x83, 0x33, 0x8c, 0x87, 0xc1, 0x62}},
+    {0x397dafe4, 0xb6c2, 0x5bb9, {0x95, 0x1d, 0xf5, 0x70, 0x7d, 0xe8, 0xb7, 0xbc}},
+    {0x52bb3002, 0x919b, 0x4d6b, {0x9b, 0x78, 0x8d, 0xd6, 0x6f, 0xf4, 0xb9, 0x3b}},
+    {0xf7b7a86e, 0x6416, 0x49e5, {0x8d, 0xdf, 0xaf, 0xe9, 0x49, 0xe2, 0x05, 0x62}},
+    {0x8253353e, 0xb517, 0x48bc, {0xb1, 0xe8, 0x4b, 0x35, 0x61, 0xa2, 0xe1, 0x81}},
     {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
 };
 static const u16 metadata_name[] = L"Windows.Foundation.Metadata.ApiInformation";
 static const u16 core_name[] = L"Windows.ApplicationModel.Core.CoreApplication";
+static const u16 capabilities_name[] = L"Windows.UI.Composition.CompositionCapabilities";
 static const u16 compositor_name[] = L"Windows.UI.Composition.Compositor";
 static const u16 session_name[] = L"Windows.System.RemoteDesktop.InteractiveSession";
 static const u16 network_name[] = L"Windows.Networking.Connectivity.NetworkInformation";
@@ -294,7 +299,7 @@ static u32 make(u32 kind, Object *snapshot, Match *item, void **out);
 u32 wxe_network_state(u32 values[4], u16 *name);
 #include "view_settings.h"
 typedef struct { Object base; u32 thread; } Compositor;
-typedef struct { Object base; uintptr_t hwnd; int top; Object *root; } DesktopTarget;
+typedef struct { Object base; uintptr_t hwnd; int top; Object *root; struct Visual *plate; } DesktopTarget;
 #ifdef _WIN64
 u32 wxe_bind_target(uintptr_t, int, void *, int);
 #include "visual.h"
@@ -328,6 +333,7 @@ static u32 __stdcall release(Object *o) {
         if (o->kind == GRAPHICS_DEVICE) drop_renderer((GraphicsDevice *)o);
         if (o->kind == DESKTOP_TARGET) {
             DesktopTarget *target = (DesktopTarget *)o;
+            set_backdrop(target, NULL);
             detach_root(target);
             wxe_bind_target(target->hwnd, target->top, target, 0);
         }
@@ -387,7 +393,7 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
     *out = NULL;
     // Secondary interfaces share IUnknown with the owning object.
     if ((o->kind == APP_DATA2 || o->kind == STORAGE_ITEM || o->kind == UI_COLORS ||
-         o->kind == UI_SCALING || o->kind == UI_SOURCE || o->kind == BASE_BRUSH ||
+         o->kind == UI_SCALING || o->kind == UI_EFFECTS || o->kind == SYSTEM_BACKDROP || o->kind == UI_SOURCE || o->kind == BASE_BRUSH ||
          o->kind == SURFACE_LINK || o->kind == DRAWING_INTEROP ||
          o->kind == COMPOSITOR2 || o->kind == COMP_INTEROP || o->kind == GRAPHICS_INTEROP ||
          o->kind == DESKTOP_INTEROP || o->kind == COMPOSITION_TARGET || o->kind == VISUAL ||
@@ -417,6 +423,12 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
         return make(GRAPHICS_INTEROP, o, NULL, out);
     if (o->kind == COMPOSITOR && same_guid(which, DESKTOP_INTEROP))
         return make(DESKTOP_INTEROP, o, NULL, out);
+#ifdef _WIN64
+    if (o->kind == DESKTOP_TARGET && same_guid(which, SYSTEM_BACKDROP))
+        return make(SYSTEM_BACKDROP, o, NULL, out);
+    if (o->kind == UI_SETTINGS && same_guid(which, UI_EFFECTS))
+        return make(UI_EFFECTS, o, NULL, out);
+#endif
     if (o->kind == DESKTOP_TARGET && same_guid(which, COMPOSITION_TARGET))
         return make(COMPOSITION_TARGET, o, NULL, out);
     if ((o->kind == COLOR_BRUSH || o->kind == MASK_BRUSH || o->kind == SURFACE_BRUSH) && same_guid(which, BASE_BRUSH))
@@ -461,8 +473,9 @@ static u32 __stdcall classname(Object *o, void **out) {
                    : o->kind == CONTAINER ? L"Windows.UI.Composition.ContainerVisual"
                    : o->kind == VISUAL_LIST ? L"Windows.UI.Composition.VisualCollection"
                    : o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
-                   : o->kind >= UI_FACTORY && o->kind <= UI_SCALING ? ui_name
-                   : o->kind == DESKTOP_TARGET || o->kind == COMPOSITION_TARGET ? L"Windows.UI.Composition.Desktop.DesktopWindowTarget"
+                   : (o->kind >= UI_FACTORY && o->kind <= UI_SCALING) || o->kind == UI_EFFECTS ? ui_name
+                   : o->kind == DESKTOP_TARGET || o->kind == COMPOSITION_TARGET || o->kind == SYSTEM_BACKDROP ? L"Windows.UI.Composition.Desktop.DesktopWindowTarget"
+                   : o->kind == COMPOSITION_STATICS || o->kind == COMPOSITION_CAPS ? capabilities_name
                    : o->kind == COMPOSITOR_FACTORY || o->kind == COMPOSITOR ? compositor_name
                    : o->kind == SURFACE_BRUSH ? L"Windows.UI.Composition.CompositionSurfaceBrush"
                    : o->kind == MASK_BRUSH ? L"Windows.UI.Composition.CompositionMaskBrush"
@@ -518,6 +531,13 @@ u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void 
             if (name[j] != core_name[j]) return UNREGISTERED;
         if (!which || !supports(CORE_APP, which)) return NO_INTERFACE;
         return make(CORE_APP, NULL, NULL, out);
+    }
+    if (length == sizeof capabilities_name / 2 - 1) {
+        // LimitedAccessFeatures has the same length and follows below.
+        u32 same = 0;
+        while (same < length && name[same] == capabilities_name[same]) ++same;
+        if (same == length && which && !supports(COMPOSITION_STATICS, which)) return NO_INTERFACE;
+        if (same == length) return make(which ? COMPOSITION_STATICS : COMPOSITION_CAPS, NULL, NULL, out);
     }
     if (length == sizeof compositor_name / 2 - 1) {
         for (u32 j = 0; j < length; j++)
@@ -611,6 +631,7 @@ u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void 
 }
 static u32 __stdcall activate(Object *factory, void **out) {
     if (factory->kind == COMPOSITOR_FACTORY) return make(COMPOSITOR, NULL, NULL, out);
+    if (factory->kind == COMPOSITION_STATICS) return make(COMPOSITION_CAPS, NULL, NULL, out);
     return make(factory->kind == UI_FACTORY ? UI_SETTINGS : MANAGER, NULL, NULL, out);
 }
 static u32 find(void *user, void *filter, int full, void **out) {
@@ -1028,6 +1049,10 @@ static void *const *methods(u32 kind) {
     static void *const brush[] = {INSPECT, get_brush_color, set_brush_color};
     static void *const interop[] = {query, retain, release, create_target, ensure_thread};
     static void *const desktop_target[] = {INSPECT, target_top};
+    static void *const system_backdrop[] = {INSPECT, target_backdrop, put_target_backdrop};
+    static void *const effects[] = {INSPECT, ui_effects, ui_subscribe, ui_unsubscribe};
+    static void *const capability_statics[] = {INSPECT, capabilities_view};
+    static void *const capabilities[] = {INSPECT, ui_effects, ui_effects, ui_subscribe, ui_unsubscribe};
     static void *const composition_target[] = {INSPECT, target_root, set_target_root};
     static void *const base_brush[] = {INSPECT};
     static void *const container[] = {INSPECT, visual_children};
@@ -1054,7 +1079,8 @@ static void *const *methods(u32 kind) {
                                          factory, compositor, brush, base_brush, interop, desktop_target, composition_target,
                                          container, sprite, container, visual, children, visual2, composition_object, core, properties,
                                          comp_interop, graphics, graphics_interop, metadata, base_brush, comp2, mask,
-                                         drawing, base_brush, drawing_interop, texture,
+                                         drawing, base_brush, drawing_interop, texture, system_backdrop, effects,
+                                         capability_statics, capabilities,
 #endif
                                          };
 #undef INSPECT

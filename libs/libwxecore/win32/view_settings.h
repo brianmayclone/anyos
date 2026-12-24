@@ -75,6 +75,19 @@ static u32 __stdcall ui_text_scale(Object *o, double *out) {
     return 0;
 }
 
+// The desktop has no materials that sample what lies behind a window.
+static __attribute__((unused)) u32 __stdcall ui_effects(Object *o, u8 *out) {
+    (void)o;
+    if (!out) return POINTER;
+    *out = 0;
+    return 0;
+}
+
+static __attribute__((unused)) u32 __stdcall capabilities_view(Object *o, void **out) {
+    (void)o;
+    return make(COMPOSITION_CAPS, NULL, NULL, out);
+}
+
 // Register on the UISettings owner, since successive queries return new
 // interface wrappers. Keep delegates alive across reentrant revocation.
 // A weak sender link avoids a cycle. Final release detaches all observers.
@@ -161,7 +174,9 @@ static void view_drop(ViewObserver *v) {
 }
 static void view_value(u32 kind, u32 values[VIEW_VALUES]) {
     values[3] = 0;
-    if (kind == NETWORK_INFO) {
+    if (kind == UI_EFFECTS || kind == COMPOSITION_CAPS) {
+        values[0] = values[1] = values[2] = 0;
+    } else if (kind == NETWORK_INFO) {
         wxe_network_state(values, NULL);
     } else if (kind == UI_SCALING) {
         double scale;

@@ -256,7 +256,10 @@ DISPATCH_IMPORT int WxeChildSprites(uintptr_t, uintptr_t, const void *);
 void wxe_publish_visual(uintptr_t hwnd, void *target, uintptr_t count, const void *nodes) {
     enter();
     Window64 *window = binding(hwnd);
-    int current = window && window->composition[1] == target;
+    // A child shows one tree above its own picture, preferably the topmost
+    // one. A window shows the tree that belongs below its children.
+    int child = window && child_parent(window) != 0;
+    int current = window && window->composition[child && window->composition[1]] == target;
     leave();
     if (current) WxeChildSprites(hwnd, count, nodes);
 }
@@ -271,9 +274,10 @@ __declspec(dllexport) int SetLayeredWindowAttributes(uintptr_t hwnd, u32 key, un
         leave();
         return fail(error);
     }
-    u32 serial = b->serial;
+    u32 serial = b->serial, bitmap = !(b->extended & 0x200000);
     leave();
-    if (!WxeChildLayer(hwnd, flags, key, alpha)) return fail(50);
+    // Without a GDI picture there is nothing to key or to fade.
+    if (bitmap && !WxeChildLayer(hwnd, flags, key, alpha)) return fail(50);
     enter();
     b = binding(hwnd);
     if (!b || b->serial != serial) {
@@ -526,6 +530,9 @@ static u32 create_binding(uintptr_t h, uintptr_t *create, uintptr_t *icon) {
                     .scroll = {{.max = 100}, {.max = 100}, {0}},
                     .size = size, .extra = extra};
     leave();
+    // WS_EX_NOREDIRECTIONBITMAP: GDI output of a child never shows, only
+    // composition content. Layer mode 4 takes the opacity of every pixel.
+    if (style & 0x40000000 && create[9] & 0x200000) WxeChildLayer(h, 4, 0, 0);
     if (!(style & 0x40000000) && !create[2]) class_menu(h);
     return serial;
 }

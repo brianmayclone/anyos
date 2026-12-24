@@ -6,6 +6,7 @@
 __declspec(dllimport) unsigned WxeGpuFill(uint32_t *, unsigned, unsigned, const int *, uint32_t);
 static Object *d3d_context_device(void *);
 static int d3d_uses_gpu(Object *);
+static unsigned d3d_max_edge(Object *);
 
 typedef struct {
     unsigned width, height, mips, slices, format, samples, quality;
@@ -137,27 +138,13 @@ static Hr tex_dxgi_unmap(Surface *s) {
     return tex_finish(tex_owner(s)->storage, TEX_DXGI_MAP);
 }
 
-// Private D2D access to this DLL's render targets. Do not expose CPU map
-// permission on DEFAULT resources to callers of IDXGISurface::Map.
-int wxe_d3d_backend(Surface *s, unsigned options) {
-    if (s->methods != tex_dxgi_methods) return 0;
-    D3DTexture *t = tex_owner(s);
-    if ((options & 1) && !(t->desc.bind & TEX_RTV)) return -1;
-    if (!(options & 2) && !(t->desc.bind & TEX_SRV)) return -1;
-    return d3d_uses_gpu(t->device) ? 2 : 1;
-}
-Hr wxe_d3d_draw(Surface *s, MappedRect *out) {
+// A D2D drawing session on a texture of this library.
+static Hr tex_d2d_map(Surface *s, MappedRect *out) {
     CpuSurface *store = tex_owner(s)->storage;
     if (!out) return tex_finish(store, TEX_D2D_MAP);
     if (!tex_acquire(store, TEX_D2D_MAP)) return INVALID_CALL;
     *out = (MappedRect){(int)store->pitch, store->pixels};
     return 0;
-}
-
-Hr wxe_d3d_bitmap_write(Surface *s, MappedRect *out) {
-    if (s->methods != tex_dxgi_methods || tex_owner(s)->desc.usage != TEX_DEFAULT)
-        return INVALID_CALL;
-    return wxe_d3d_draw(s, out);
 }
 
 static Hr tex_view_query(D3DView *v, const Guid *iid, void **out) {
@@ -226,7 +213,8 @@ static void tex_upload(CpuSurface *dst, const unsigned char *data, unsigned pitc
 
 static Hr d3d_texture(Object *device, const D3DTextureDesc *d, const D3DInitial *initial, void **out) {
     if (out) *out = NULL;
-    if (!d || !d->width || !d->height || d->width > 2048 || d->height > 2048 ||
+    unsigned edge = d3d_max_edge(device);
+    if (!d || !d->width || !d->height || d->width > edge || d->height > edge ||
         !d->slices || !d->samples || d->usage > TEX_STAGING ||
         (initial && (!initial->data || initial->pitch < d->width * 4))) return TEX_INVALID;
     if (!dx_color_format(d->format) || d->samples != 1 || d->quality || d->slices != 1 ||

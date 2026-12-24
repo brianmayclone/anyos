@@ -11,6 +11,7 @@ typedef uint32_t Hr;
 int wxe_d3d_backend(Surface *, unsigned);
 int d3d_gpu_available(void);
 Hr wxe_d3d_draw(Surface *, MappedRect *);
+Hr wxe_d3d_read(Surface *, MappedRect *);
 typedef uint32_t Pixel;
 typedef struct { int32_t l, t, r, b; } Rect;
 typedef struct { float x, y; } Point;
@@ -449,8 +450,7 @@ static Hr surface_target(Factory *f, Surface *s, const Properties *p, unsigned o
     *out = t;
     return 0;
 }
-Hr D3D11CreateDevice(void *, unsigned, uintptr_t, unsigned, const unsigned *, unsigned,
-                     unsigned, void **, unsigned *, void **);
+Hr wxe_builtin_device(void **);
 static Hr bind_context_image(Factory *, Surface *, Target *, Target **);
 static Hr wic_description(WicObject *bitmap, Size *dimensions, Format *out) {
     Size size = {0};
@@ -504,7 +504,7 @@ static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target 
         LOCK(f);
         if (!f->wic_owner) {
             void *device = NULL;
-            hr = D3D11CreateDevice(NULL, 5, 0, 0x20, NULL, 0, 7, &device, NULL, NULL);
+            hr = wxe_builtin_device(&device);
             if (hr) { release(&t->base); return hr; }
             f->wic_owner = device;
         }
@@ -1152,7 +1152,7 @@ static Hr compatible(Target *t, const Point *logical, const Size *pixels,
     // software domain on first use, shared only with derived resources.
     if (!t->device) {
         void *owner = NULL;
-        hr = D3D11CreateDevice(NULL, 5, 0, 0x20, NULL, 0, 7, &owner, NULL, NULL);
+        hr = wxe_builtin_device(&owner);
         if (hr) return hr;
         Surface *adapter = owner;
         hr = create_device(t->base.owner, adapter, &t->device);

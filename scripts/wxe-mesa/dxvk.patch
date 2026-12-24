@@ -1,0 +1,30 @@
+--- a/src/vulkan/vulkan_loader.cpp
++++ b/src/vulkan/vulkan_loader.cpp
+@@ -10,11 +10,12 @@
+ namespace dxvk::vk {
+ 
+   static std::pair<HMODULE, PFN_vkGetInstanceProcAddr> loadVulkanLibrary() {
+-    static const std::array<const char*, 2> dllNames = {{
++    // anyOS: the Vulkan driver of the system, loaded without a loader.
+ #ifdef _WIN32
+-      "winevulkan.dll",
+-      "vulkan-1.dll",
++    static const std::array<const char*, 1> dllNames = {{
++      "wxe-vulkan.dll",
+ #else
++    static const std::array<const char*, 2> dllNames = {{
+       "libvulkan.so",
+       "libvulkan.so.1",
+ #endif
+@@ -26,7 +27,11 @@
+       if (!library)
+         continue;
+ 
++#ifdef _WIN32
++      auto proc = GetProcAddress(library, "vk_icdGetInstanceProcAddr");
++#else
+       auto proc = GetProcAddress(library, "vkGetInstanceProcAddr");
++#endif
+ 
+       if (!proc) {
+         FreeLibrary(library);

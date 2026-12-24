@@ -99,7 +99,7 @@ static int paint_begin(Target *t, Brush *b, Paint *p) {
     float ix = image->dpi.x / 96 / det, iy = image->dpi.y / 96 / det, sx = 96 / dpi.x, sy = 96 / dpi.y;
     p->local = (Matrix){w.d*sx*ix, -w.b*sx*iy, -w.c*sy*ix, w.a*sy*iy,
                         (w.c*w.y - w.d*w.x)*ix, (w.b*w.x - w.a*w.y)*iy};
-    Hr hr = image->d3d_backend ? wxe_d3d_draw(image->surface, &p->map) :
+    Hr hr = image->d3d_backend ? wxe_d3d_read(image->surface, &p->map) :
         SURFACE_FN(image->surface, 9, MappedRect *, unsigned)(image->surface, &p->map, MAP_READ);
     if (hr) { fail(t, hr); return 0; }
     if (!p->map.bits || ((uintptr_t)p->map.bits & 3) || p->map.pitch < (int)image->size.w * 4 ||

@@ -124,11 +124,14 @@ fn main() {
     println!("cargo:rerun-if-changed=../libfont/src/cff.rs");
     println!("cargo:rerun-if-changed=d2d_author.h");
     println!("cargo:rerun-if-changed=dxgi_surface.h");
+    println!("cargo:rerun-if-changed=dcomp_value.h");
+    println!("cargo:rerun-if-changed=dcomp_surface.h");
     println!("cargo:rerun-if-changed=d3d_surface.h");
     println!("cargo:rerun-if-changed=d3d_device.h");
     println!("cargo:rerun-if-changed=d3d10.h");
     println!("cargo:rerun-if-changed=d3d_blend.h");
     println!("cargo:rerun-if-changed=d3d_swap.h");
+    println!("cargo:rerun-if-changed=d3d_real.h");
     println!("cargo:rerun-if-changed=d3d_adapter.h");
     println!("cargo:rerun-if-env-changed=WXE_GRAPHICS_STATS");
     println!("cargo:rerun-if-changed=graphics_stats.h");

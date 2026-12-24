@@ -63,42 +63,48 @@ _Static_assert(sizeof(SpritePacket) == 44, "CHILD_SPRITES packet");
 void wxe_publish_visual(uintptr_t, void *, uintptr_t, const void *);
 
 static int surface_packet(CompositionBrush *, SpritePacket *, u32 *);
-static void refresh_visual(Visual *node) {
-    while (node->parent) node = node->parent;
-    DesktopTarget *target = node->target;
-    if (!target || !target->top || target->hwnd < 0x40000000 || target->hwnd >= 0x7ffe0000)
-        return;
-
+static Visual *visual_node(Object *);
+static void publish_target(DesktopTarget *target) {
     // Preorder snapshot. Index zero is the host viewport. No recursion on
     // untrusted visual depths, and no truncated trees on overflow.
     SpritePacket *items = malloc(256 * sizeof(*items));
     if (!items) return;
-    u32 n = 0, parent = 0;
-    int painted = 0;
-    while (node && n < 256) {
-        u32 index = ++n;
-        SpritePacket *item = &items[index - 1];
-        *item = (SpritePacket){parent, node->offset.x, node->offset.y,
-            node->relative_offset.x, node->relative_offset.y, node->size.x, node->size.y,
-            node->relative_size.x, node->relative_size.y, node->visible ? node->opacity : 0, 0};
-        if (node->brush) {
-            CompositionBrush *b = (CompositionBrush *)node->brush->snapshot;
-            if (!surface_packet(b, item, &n)) break;
-            painted |= (item->color >> 24) | (item->parent >> 31);
+    u32 n = 0;
+    int painted = 0, complete = 1;
+    Visual *const trees[] = {target->plate, visual_node(target->root)};
+    for (int tree = 0; tree < 2 && complete; ++tree) {
+        Visual *node = trees[tree];
+        u32 parent = 0;
+        while (node && n < 256) {
+            u32 index = ++n;
+            SpritePacket *item = &items[index - 1];
+            *item = (SpritePacket){parent, node->offset.x, node->offset.y,
+                node->relative_offset.x, node->relative_offset.y, node->size.x, node->size.y,
+                node->relative_size.x, node->relative_size.y, node->visible ? node->opacity : 0, 0};
+            if (node->brush) {
+                CompositionBrush *b = (CompositionBrush *)node->brush->snapshot;
+                if (!surface_packet(b, item, &n)) break;
+                painted |= (item->color >> 24) | (item->parent >> 31);
+            }
+            if (node->bottom) {
+                parent = index;
+                node = node->bottom;
+                continue;
+            }
+            while (node && !node->next) {
+                node = node->parent;
+                if (parent) parent = items[parent - 1].parent & 0xffff;
+            }
+            if (node) node = node->next;
         }
-        if (node->bottom) {
-            parent = index;
-            node = node->bottom;
-            continue;
-        }
-        while (node && !node->next) {
-            node = node->parent;
-            if (parent) parent = items[parent - 1].parent & 0xffff;
-        }
-        if (node) node = node->next;
+        complete = !node;
     }
-    wxe_publish_visual(target->hwnd, target, painted && !node ? n : 0, items);
+    wxe_publish_visual(target->hwnd, target, painted && complete ? n : 0, items);
     free(items);
+}
+static void refresh_visual(Visual *node) {
+    while (node->parent) node = node->parent;
+    if (node->target) publish_target(node->target);
 }
 
 static void drop_brush(Visual *node) {
@@ -252,10 +258,51 @@ static u32 unsupported_visual(Object *o, ...) { (void)o; return NOT_IMPL; }
 
 static void detach_root(DesktopTarget *target) {
     if (!target->root) return;
-    if (target->top) wxe_publish_visual(target->hwnd, target, 0, NULL);
-    visual_node(target->root)->target = NULL;
-    release(target->root);
+    Object *root = target->root;
+    visual_node(root)->target = NULL;
     target->root = NULL;
+    publish_target(target);
+    release(root);
+}
+// ICompositionSupportsSystemBackdrop: a brush that fills the window below the
+// visuals. An internal sprite of the size of the window carries it.
+static u32 set_backdrop(DesktopTarget *target, Object *brush) {
+    if (!brush) {
+        Visual *old = target->plate;
+        target->plate = NULL;
+        if (!old) return 0;
+        old->target = NULL;
+        release(&old->base);
+        publish_target(target);
+        return 0;
+    }
+    Visual *plate = target->plate;
+    if (!plate) {
+        void *made;
+        u32 error = new_visual(target->base.snapshot, SPRITE, &made);
+        if (error) return error;
+        plate = made;
+        plate->relative_size = (Size2){1, 1};
+    }
+    u32 error = set_sprite_brush(plate, brush);
+    if (error) {
+        if (!target->plate) release(&plate->base);
+        return error;
+    }
+    target->plate = plate;
+    plate->target = target;
+    publish_target(target);
+    return 0;
+}
+static u32 __stdcall target_backdrop(Object *link, Object **out) {
+    if (!out) return POINTER;
+    Visual *plate = ((DesktopTarget *)link->snapshot)->plate;
+    *out = plate ? plate->brush : NULL;
+    if (*out) retain(*out);
+    return 0;
+}
+static u32 __stdcall put_target_backdrop(Object *link, Object *brush) {
+    return set_backdrop((DesktopTarget *)link->snapshot, brush);
 }
 static u32 __stdcall set_target_root(Object *link, Object *root) {
     DesktopTarget *target = (DesktopTarget *)link->snapshot;

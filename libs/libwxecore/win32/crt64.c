@@ -596,3 +596,23 @@ CRT int _wsystem(const u16 *command) {
 CRT long labs(long value) { return value < 0 ? (long)(0ul - (unsigned long)value) : value; }
 CRT unsigned long _byteswap_ulong(unsigned long value) { return __builtin_bswap32(value); }
 CRT uint64_t _byteswap_uint64(uint64_t value) { return __builtin_bswap64(value); }
+
+CRT int _heapwalk(void *entry) {
+    (void)entry;
+    return -5; // _HEAPEND: the blocks are not enumerated
+}
+int _chsize_s(int fd, int64_t size);
+CRT int _chsize(int fd, int32_t size) { return _chsize_s(fd, size) ? -1 : 0; }
+
+DISPATCH_IMPORT void SetLastError(u32);
+// Unique until the computer restarts: later than every earlier value.
+CRT int AllocateLocallyUniqueId(uint64_t *out) {
+    static uint64_t last;
+    uint64_t now, old = __atomic_load_n(&last, __ATOMIC_RELAXED);
+    GetSystemTimeAsFileTime(&now);
+    do {
+        if (now <= old) now = old + 1;
+    } while (!__atomic_compare_exchange_n(&last, &old, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    *out = now;
+    return 1;
+}

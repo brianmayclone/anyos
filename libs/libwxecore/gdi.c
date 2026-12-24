@@ -622,6 +622,12 @@ static int resize_display_dc(Handle id, Rect bounds) {
   (void)replaced;
   return 1;
 }
+// DirectX presents without BeginPaint, so its frames bring the pixels of the
+// window to the present client size themselves.
+void wxe_dc_fit(Handle id) {
+  Rect bounds;
+  if (context(id) && GetClientRect(id, &bounds)) resize_display_dc(id, bounds);
+}
 EXPORT int SaveDC(Handle);
 EXPORT int RestoreDC(Handle, int);
 EXPORT int IntersectClipRect(Handle, int, int, int, int);

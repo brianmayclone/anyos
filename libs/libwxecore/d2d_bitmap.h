@@ -390,7 +390,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
     if (r.l >= r.r || r.t >= r.b) { GFX_COUNT(GS_CLIPPED_IMAGE); return; }
     MappedRect map;
     if (!flood) {
-        Hr result = image->d3d_backend ? wxe_d3d_draw(image->surface, &map) :
+        Hr result = image->d3d_backend ? wxe_d3d_read(image->surface, &map) :
             SURFACE_FN(image->surface, 9, MappedRect *, unsigned)(image->surface, &map, MAP_READ);
         if (result) { fail(t, result); return; }
         if (!map.bits || ((uintptr_t)map.bits & 3) || map.pitch < (int)image->size.w * 4 ||

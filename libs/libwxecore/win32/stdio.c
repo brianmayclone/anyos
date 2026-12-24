@@ -320,15 +320,6 @@ CRT int _dup(int fd) {
     return (int)copy;
 }
 
-#ifdef _M_IX86
-CRT int fprintf(Stream *s, const char *fmt, ...) {
-    __builtin_va_list args;
-    __builtin_va_start(args, fmt);
-    int n = vfprintf(s, fmt, (const uintptr_t *)args);
-    __builtin_va_end(args);
-    return n;
-}
-#endif
 #ifndef _M_IX86
 #include "stdio_more64.h"
 #endif

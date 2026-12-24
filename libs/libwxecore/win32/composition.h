@@ -98,6 +98,7 @@ static u32 __stdcall create_target(Object *link, uintptr_t hwnd, int top, void *
     target->hwnd = hwnd;
     target->top = !!top;
     target->root = NULL;
+    target->plate = NULL;
     error = wxe_bind_target(hwnd, top, target, 1);
     if (error) {
         free(target);
