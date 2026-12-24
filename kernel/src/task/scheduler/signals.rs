@@ -765,6 +765,13 @@ pub fn set_thread_parent_tid(tid: u32, parent: u32) {
     }
 }
 
+/// Nobody asks for the exit status of this helper, see `Thread::unwatched_helper`.
+pub fn mark_unwatched_helper(tid: u32) {
+    if let Some(thread) = SCHEDULER.lock().as_mut().and_then(|sched| sched.thread_by_tid_mut(tid)) {
+        thread.unwatched_helper = true;
+    }
+}
+
 /// Detach a child from its parent. Only succeeds if `parent_tid` matches.
 /// Sets the child's parent_tid to 0 so it won't be cascade-killed.
 /// Returns 0 on success, u32::MAX on error.

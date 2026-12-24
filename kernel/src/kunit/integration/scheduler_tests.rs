@@ -178,6 +178,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: scheduler::scheduling_tests::reject_before_switch,
         },
         TestCase {
+            name: "reaper_frees_unwatched_helper",
+            run: test_reaper_frees_unwatched_helper,
+        },
+        TestCase {
             name: "reaper_ignores_ended_waiter",
             run: test_reaper_ignores_ended_waiter,
         },
@@ -360,6 +364,13 @@ fn test_save_incomplete_not_picked(ctx: &mut TestContext) {
     ctx.expect_true(
         scheduler::kunit_save_incomplete_thread_is_not_picked(),
         "Ready thread with save_complete=0 remains queued but is not selected",
+    );
+}
+
+fn test_reaper_frees_unwatched_helper(ctx: &mut TestContext) {
+    ctx.expect_true(
+        scheduler::kunit_reaper_frees_unwatched_helper(),
+        "a helper nobody waits for does not keep its kernel stack",
     );
 }
 

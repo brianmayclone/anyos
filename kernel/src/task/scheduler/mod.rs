@@ -1815,7 +1815,9 @@ impl Scheduler {
                         crate::task::abi::AbiPersonality::WindowsX86_64
                             | crate::task::abi::AbiPersonality::WindowsI386
                     ));
-                let consumed = self.threads[i].exit_code.is_none() || worker;
+                let consumed = self.threads[i].exit_code.is_none()
+                    || worker
+                    || (self.threads[i].unwatched_helper && !waited_for);
                 let min_reap_delay_ms = if consumed {
                     100
                 } else if self.threads[i].is_user {
@@ -2550,6 +2552,30 @@ pub fn kunit_reaper_keeps_referenced_kernel_stack() -> bool {
     PER_CPU_STACK_TOP[0].store(old_top, Ordering::SeqCst);
 
     still_present && !any_reaped
+}
+
+/// An ended helper goes at once although its parent lives, other children stay.
+#[cfg(feature = "kunit")]
+pub fn kunit_reaper_frees_unwatched_helper() -> bool {
+    let mut sched = Scheduler::new();
+    let current_tick = crate::arch::hal::timer_current_ticks();
+    let parent = kunit_make_pinned_user_thread(ThreadState::Blocked, 0, 0);
+    let mut children = [0; 2];
+    for (i, tid) in children.iter_mut().enumerate() {
+        let mut child = kunit_make_pinned_user_thread(ThreadState::Terminated, 0, 0);
+        child.exit_code = Some(0);
+        child.parent_tid = parent.tid;
+        child.unwatched_helper = i == 1;
+        child.terminated_at_tick = Some(current_tick.wrapping_sub(500));
+        child.context.save_complete = 1;
+        *tid = child.tid;
+        sched.threads.push(child);
+    }
+    sched.threads.push(parent);
+    let reaped = sched.reap_terminated();
+    reaped.iter().flatten().count() == 1
+        && sched.find_idx(children[0]).is_some()
+        && sched.find_idx(children[1]).is_none()
 }
 
 /// The status of a program stays for a living waiter only.

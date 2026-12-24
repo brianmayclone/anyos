@@ -586,9 +586,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             }
             let Some(files) = crate::task::scheduler::InheritedFiles::pipe_pair(a1 as u32, a2 as u32)
             else { return 0 };
-            return crate::task::loader::load_with_files(
-                "/System/bin/wxe", "wxe", "wxe --msi-pipe", files,
-            ).unwrap_or(0) as u64;
+            return net::start_helper("wxe --msi-pipe", files);
         }
         0x0302 => {
             if !super::syscall_capability_allowed(super::SYS_SPAWN)
@@ -598,9 +596,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             }
             let Some(files) = crate::task::scheduler::InheritedFiles::pipe_pair(a1 as u32, a2 as u32)
             else { return 0 };
-            return crate::task::loader::load_with_files(
-                "/System/bin/wxe", "wxe", "wxe --license-pipe", files,
-            ).unwrap_or(0) as u64;
+            return net::start_helper("wxe --license-pipe", files);
         }
         // Only the read-only native network queries cross this bridge.
         0x02ae => {

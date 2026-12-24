@@ -259,6 +259,9 @@ pub struct Thread {
     /// Prevent automatic reaping even when no blocking waiter exists.
     /// Used by non-blocking `WNOHANG` polling so exit status remains observable.
     pub retain_exit_status: bool,
+    /// A helper that answers through a pipe. Nobody asks for its exit status, so
+    /// it does not keep its kernel stack for a waiter.
+    pub unwatched_helper: bool,
     pub is_user: bool,
     /// Stopped in its own code because the computer sleeps
     pub frozen: bool,
@@ -597,6 +600,7 @@ impl Thread {
             exit_code: None,
             exit_waiter_tid: None,
             retain_exit_status: false,
+            unwatched_helper: false,
             is_user: false,
             frozen: false,
             suspends: 0,

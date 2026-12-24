@@ -18,8 +18,17 @@ pub(super) fn start_http(input: u32, output: u32) -> u64 {
     let Some(files) = crate::task::scheduler::InheritedFiles::pipe_pair(input, output) else {
         return 0;
     };
-    crate::task::loader::load_with_files("/System/bin/wxe", "wxe", "wxe --http-pipe", files)
-        .unwrap_or(0) as u64
+    start_helper("wxe --http-pipe", files)
+}
+
+/// Start a native helper that answers through its pipes. A program may ask
+/// hundreds of times a second, so ended helpers must not pile up.
+pub(super) fn start_helper(args: &str, files: crate::task::scheduler::InheritedFiles) -> u64 {
+    let Ok(helper) = crate::task::loader::load_with_files("/System/bin/wxe", "wxe", args, files) else {
+        return 0;
+    };
+    crate::task::scheduler::mark_unwatched_helper(helper);
+    helper as u64
 }
 
 /// Show a web page in the browser of the desktop. The native helper asks the

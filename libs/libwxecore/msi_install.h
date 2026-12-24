@@ -512,7 +512,57 @@ int API MsiLocateComponentW(const Unit *component, Unit *out, unsigned *size) {
     return MsiGetComponentPathW(product, component, out, size);
 }
 
+#ifdef _M_X64
+// The transaction worker looks for a per-product receipt in each immediate
+// child of Program Files (x86). Only skip it after a complete negative scan.
+// A candidate still requires the worker's package and receipt validation.
+static int missing_local_package(const Unit *product) {
+    static const Unit root[] = L"C:\\Program Files (x86)\\";
+    struct {
+        unsigned attributes, created[2], accessed[2], written[2], high, low, reserved[2];
+        Unit name[260], alternate[14];
+    } item;
+    uintptr_t search = FindFirstFileW(L"C:\\Program Files (x86)\\*", &item);
+    if (search == UINTPTR_MAX) return 0;
+    int missing = 0;
+    Unit path[350];
+    appv_copy(path, root, sizeof root);
+    for (unsigned entries = 0; entries < 256; ++entries) {
+        int dot = item.name[0] == '.' && (!item.name[1] ||
+                  (item.name[1] == '.' && !item.name[2]));
+        if ((item.attributes & 16) && !dot) {
+            unsigned i = 0, pos = sizeof(root) / 2 - 1;
+            for (; i < 260 && item.name[i]; ++i) {
+                if (item.name[i] == '\\' || item.name[i] == '/') goto done;
+                path[pos++] = item.name[i];
+            }
+            if (!i || pos + 46 > 260 || (item.attributes & 0x400)) break;
+            appv_copy(path + pos, L"\\wxe-", sizeof(L"\\wxe-"));
+            pos += 5;
+            for (unsigned j = 1; j <= 36; ++j) {
+                Unit c = product[j];
+                path[pos++] = c >= 'A' && c <= 'F' ? c + 32 : c;
+            }
+            appv_copy(path + pos, L".msi", sizeof(L".msi"));
+            if (GetFileAttributesW(path) != UINT32_MAX || GetLastError() != MISSING_FILE) break;
+        }
+        if (!FindNextFileW(search, &item)) {
+            missing = GetLastError() == 18; // ERROR_NO_MORE_FILES
+            break;
+        }
+    }
+done:
+    FindClose(search);
+    return missing;
+}
+#endif
+
 static unsigned local_package(const Unit *product, Unit *path) {
+#ifdef _M_X64
+    // Installers ask for hundreds of products that are not there.
+    if (missing_local_package(product))
+        return UNKNOWN_PRODUCT;
+#endif
     Byte code[38];
     for (unsigned i = 0; i < 38; ++i)
         code[i] = (Byte)product[i];
@@ -618,51 +668,6 @@ static unsigned property_row(const Unit *package, const Unit *key, Unit *out,
     MsiCloseHandle(db);
     return status == NO_MORE ? UNKNOWN_PROPERTY : status;
 }
-
-#ifdef _M_X64
-// The transaction worker looks for a per-product receipt in each immediate
-// child of Program Files (x86). Only skip it after a complete negative scan.
-// A candidate still requires the worker's package and receipt validation.
-static int missing_local_package(const Unit *product) {
-    static const Unit root[] = L"C:\\Program Files (x86)\\";
-    struct {
-        unsigned attributes, created[2], accessed[2], written[2], high, low, reserved[2];
-        Unit name[260], alternate[14];
-    } item;
-    uintptr_t search = FindFirstFileW(L"C:\\Program Files (x86)\\*", &item);
-    if (search == UINTPTR_MAX) return 0;
-    int missing = 0;
-    Unit path[350];
-    appv_copy(path, root, sizeof root);
-    for (unsigned entries = 0; entries < 256; ++entries) {
-        int dot = item.name[0] == '.' && (!item.name[1] ||
-                  (item.name[1] == '.' && !item.name[2]));
-        if ((item.attributes & 16) && !dot) {
-            unsigned i = 0, pos = sizeof(root) / 2 - 1;
-            for (; i < 260 && item.name[i]; ++i) {
-                if (item.name[i] == '\\' || item.name[i] == '/') goto done;
-                path[pos++] = item.name[i];
-            }
-            if (!i || pos + 46 > 260 || (item.attributes & 0x400)) break;
-            appv_copy(path + pos, L"\\wxe-", sizeof(L"\\wxe-"));
-            pos += 5;
-            for (unsigned j = 1; j <= 36; ++j) {
-                Unit c = product[j];
-                path[pos++] = c >= 'A' && c <= 'F' ? c + 32 : c;
-            }
-            appv_copy(path + pos, L".msi", sizeof(L".msi"));
-            if (GetFileAttributesW(path) != UINT32_MAX || GetLastError() != MISSING_FILE) break;
-        }
-        if (!FindNextFileW(search, &item)) {
-            missing = GetLastError() == 18; // ERROR_NO_MORE_FILES
-            break;
-        }
-    }
-done:
-    FindClose(search);
-    return missing;
-}
-#endif
 
 int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
     if (!guid(product) || !feature || !*feature)
