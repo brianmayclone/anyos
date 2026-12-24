@@ -56,6 +56,8 @@ pub struct Client {
     poses: BTreeMap<u32, V3>,
     /// Bodies announced but not yet moved by a pose.
     pub begun: bool,
+    /// Whether the weather of the server is known.
+    sky: bool,
 }
 
 impl Client {
@@ -70,6 +72,7 @@ impl Client {
             beasts: BTreeMap::new(),
             poses: BTreeMap::new(),
             begun: false,
+            sky: false,
         }
     }
 
@@ -186,7 +189,13 @@ impl Client {
             ToGuest::Teleport(pos) => news.push(News::Teleport(pos)),
             ToGuest::Chat { from, text } => news.push(News::Said { from, text }),
             ToGuest::Hour(hour) => news.push(News::Hour(hour)),
-            ToGuest::Weather { season, kind, wet, snow } => sim.weather.set(season, kind, wet, snow),
+            ToGuest::Weather { season, kind, wet, snow } => {
+                sim.weather.set(season, kind, wet, snow);
+                // It was like that before this guest came.
+                if !core::mem::replace(&mut self.sky, true) {
+                    sim.weather.settle();
+                }
+            }
         }
     }
 

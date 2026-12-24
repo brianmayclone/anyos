@@ -13,6 +13,7 @@ use crate::physics::bodies::Kind;
 use crate::physics::Cell;
 use crate::sim::{middle, Effect, Sim};
 use crate::survival;
+use crate::world::World;
 
 pub const GUESTS: usize = 8;
 const HEIGHT: f32 = 1.8;
@@ -89,6 +90,11 @@ pub struct Server {
 
 /// Number of the player at the hosting machine.
 pub const HOST: u32 = 1;
+
+fn weather(sim: &Sim) -> ToGuest {
+    let w = &sim.weather;
+    ToGuest::Weather { season: w.season, kind: w.kind, wet: w.wet, snow: w.snow }
+}
 
 impl Server {
     pub fn new(survival: bool, day_seconds: u32, host: Option<String>) -> Self {
@@ -312,6 +318,24 @@ impl Server {
         }
     }
 
+    /// Free ground near the starting point, so nobody stands in somebody.
+    fn beside(&self, start: V3, world: &World) -> V3 {
+        let taken = |p: V3| self.guests.iter().any(|g| g.name.is_some() && length(sub(g.pos, p)) < 1.3);
+        let [x, y, z] = cell(start);
+        for r in 0i32..4 {
+            for (dx, dz) in (-r..=r).flat_map(|dx| (-r..=r).map(move |dz| (dx, dz))) {
+                for y in [y, y + 1, y - 1] {
+                    let at = [start[0] + dx as f32, y as f32, start[2] + dz as f32];
+                    let id = |up| world.get_block(x + dx, y + up, z + dz);
+                    if block::is_solid(id(-1)) && id(0) == block::AIR && id(1) == block::AIR && !taken(at) {
+                        return at;
+                    }
+                }
+            }
+        }
+        start
+    }
+
     fn greet(&mut self, at: usize, wanted: &str, sim: &mut Sim, hour: f32) {
         let mut name: String = wanted.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.')).collect();
         name = String::from(name.trim());
@@ -326,7 +350,7 @@ impl Server {
             name = (2..).map(|n| alloc::format!("{} {}", base, n)).find(|n| !used(n)).unwrap_or(base);
         }
         let (x, y, z) = sim.world.spawn();
-        let mut pos = [x, y, z];
+        let mut pos = self.beside([x, y, z], &sim.world);
         let guest = &mut self.guests[at];
         match self.absent.iter().find(|a| a.name == name) {
             Some(old) => {
@@ -367,6 +391,7 @@ impl Server {
                 out.extend(ToGuest::Joined { id: other.id, name: name.clone() }.encode());
             }
         }
+        out.extend(weather(sim).encode());
         self.guests[at].out.extend(out);
         self.tell(&ToGuest::Joined { id, name: name.clone() }, id);
         self.news.push((name, Notice::Joined));
@@ -429,8 +454,7 @@ impl Server {
         if self.hour_in <= 0.0 {
             self.hour_in = 5.0;
             self.tell(&ToGuest::Hour(hour), 0);
-            let w = &sim.weather;
-            self.tell(&ToGuest::Weather { season: w.season, kind: w.kind, wet: w.wet, snow: w.snow }, 0);
+            self.tell(&weather(sim), 0);
         }
         self.beat -= dt;
         if self.beat > 0.0 || self.guests.is_empty() {
