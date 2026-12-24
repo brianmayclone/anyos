@@ -13,6 +13,17 @@ pub struct Stylesheet {
     pub keyframes: Vec<KeyframeSet>,
     pub imports: Vec<String>,
     pub font_faces: Vec<FontFaceRule>,
+    pub(crate) properties: Vec<PropertyRule>,
+}
+
+/// A custom property with a type (CSS Properties and Values API 1).
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PropertyRule {
+    pub name: String,
+    /// Any syntax but `*`: relative lengths count where the value is set.
+    pub typed: bool,
+    pub inherits: bool,
+    pub initial: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

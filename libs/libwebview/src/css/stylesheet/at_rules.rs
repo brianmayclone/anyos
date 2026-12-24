@@ -13,6 +13,10 @@ fn lower_at_rule_ast(node: &CssAtRuleNode, around: &Surroundings, sheet: &mut St
             sheet.font_faces.extend(parse_font_face_block(&block.source));
             return;
         }
+        "property" => {
+            sheet.properties.extend(parse_property_block(&node.prelude, &block.source));
+            return;
+        }
         "keyframes" | "-webkit-keyframes" => {
             sheet.keyframes.extend(lower_keyframes_at_rule(node, block));
             return;
@@ -200,6 +204,36 @@ fn select_font_src_url(raw: &str) -> String {
         }
     }
     best_url
+}
+
+fn parse_property_block(prelude: &str, block: &str) -> Option<PropertyRule> {
+    let (mut syntax, mut inherits, mut initial) = (None, None, None);
+    for decl in parse_declaration_list_ast(block) {
+        let raw = decl.value.raw.trim();
+        match decl.name.to_ascii_lowercase().as_str() {
+            "syntax" => syntax = Some(String::from(raw.trim_matches(['"', '\'']).trim())),
+            "inherits" => inherits = match raw { "true" => Some(true), "false" => Some(false), _ => None },
+            "initial-value" => initial = Some(String::from(raw)),
+            _ => {}
+        }
+    }
+    registered_property(prelude.trim(), &syntax?, inherits?, initial)
+}
+
+/// None if the descriptors do not define a property (section 2).
+pub(crate) fn registered_property(name: &str, syntax: &str, inherits: bool, initial: Option<String>) -> Option<PropertyRule> {
+    let typed = syntax != "*";
+    let known = |part: &str| {
+        let part = part.trim().trim_end_matches(['+', '#']);
+        match part.strip_prefix('<') {
+            Some(name) => matches!(name, "length>" | "number>" | "percentage>" | "length-percentage>" | "color>" | "image>"
+                | "url>" | "integer>" | "angle>" | "time>" | "resolution>" | "transform-function>" | "transform-list>"
+                | "custom-ident>" | "string>"),
+            None => part.starts_with(|c: char| c.is_alphabetic() || c == '-' || c == '_'),
+        }
+    };
+    let valid = name.len() > 2 && name.starts_with("--") && (!typed || syntax.split('|').all(known) && initial.is_some());
+    valid.then(|| PropertyRule { name: name.into(), typed, inherits, initial })
 }
 
 fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {

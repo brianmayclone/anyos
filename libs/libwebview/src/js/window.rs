@@ -627,7 +627,7 @@ pub fn make_window(
     css.set_property(String::from("escape"), native_fn("escape", win_css_escape));
     css.set_property(
         String::from("registerProperty"),
-        native_fn("registerProperty", win_noop),
+        native_fn("registerProperty", super::document::stylesheets::register_property),
     );
     obj.set(String::from("CSS"), css);
 

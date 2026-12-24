@@ -560,6 +560,7 @@ impl StyleReuse {
         };
         let known = self.styles.len();
         let usable = self.viewport == viewport
+            && self.prepared.as_ref().is_some_and(|old| old.registered == prepared.registered)
             && self.state == *state
             && known != 0
             && [self.prints.len(), self.flags.len(), self.custom.len(), self.uses.len()]

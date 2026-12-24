@@ -28,6 +28,7 @@ pub fn parse_stylesheet(css: &str) -> Stylesheet {
         keyframes: Vec::new(),
         imports: Vec::new(),
         font_faces: Vec::new(),
+        properties: Vec::new(),
     };
     lower_ast_items(&ast.items, &Surroundings::default(), &mut sheet);
     drop_partial_faces(&mut sheet.font_faces);

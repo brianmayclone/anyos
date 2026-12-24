@@ -3081,6 +3081,39 @@ fn items_have_a_z_index_without_a_position() {
     assert_eq!(found, [(true, 3), (false, 0), (false, 0)]);
 }
 
+/// CSS Properties and Values API 1, and CSS Variables 1 section 3: what a
+/// value refers to is settled on the element that sets it.
+#[test]
+fn custom_properties_are_computed_where_they_are_set() {
+    let mut view = WebView::new_headless(800, 600);
+    view.set_html(r#"<html><head><style>
+        @property --len{syntax:"<length>";inherits:true;initial-value:3px}
+        @property --no{syntax:"*";inherits:false;initial-value:7px}
+        @property --none{syntax:"*";inherits:false}
+        div{height:2px}.no::after{content:'';display:block;height:2px;width:var(--no)}
+        #a{width:var(--len)}#b{--no:50px;width:var(--no)}#b1{width:var(--no)}#c{--none:9px}#c1{width:var(--none,11px)}
+        #d{font-size:20px;--len:calc(1em/2)}#d1{font-size:0;width:calc(4*var(--len))}
+        #e{--col:10px;--ref:var(--col)}#e1{--col:99px;width:var(--ref)}
+        #g{--u:2em}#g1{font-size:30px;width:var(--u)}
+        #h{width:var(--js,5px)}#i{font-size:20px;--js:1em}#i1{font-size:4px;width:var(--js)}
+        </style></head><body><div id=a></div><div id=b class=no><div id=b1></div></div><div id=c><div id=c1></div></div>
+        <div id=d><div id=d1></div></div><div id=e><div id=e1></div></div><div id=g><div id=g1></div></div>
+        <div id=h></div><div id=i><div id=i1></div></div></body></html>"#);
+    let widths = |view: &WebView| ["a", "b", "b1", "c1", "d1", "e1", "g1", "h", "i1"].map(|id| rect(view, id).2);
+    assert_eq!(widths(&view), [3, 50, 7, 11, 40, 10, 60, 5, 4]);
+    // Registered later, with everything else kept from the last pass.
+    view.execute_js(&[String::from(r#"
+        const names = [];
+        const define = d => { try { CSS.registerProperty(d); names.push('ok') } catch (e) { names.push(e.name) } };
+        const js = {name: '--js', syntax: '<length>', inherits: true, initialValue: '13px'};
+        [js, js, {name: 'js', inherits: true}, {name: '--q', syntax: '<length>', inherits: true}, {name: '--r'}].forEach(define);
+        console.log(names.join());
+    "#)]);
+    view.relayout();
+    assert_eq!(widths(&view), [3, 50, 7, 11, 40, 10, 60, 13, 20]);
+    assert!(view.js_runtime.console.iter().any(|line| line.contains("ok,InvalidModificationError,SyntaxError,SyntaxError,TypeError")));
+}
+
 #[test]
 fn only_list_items_have_a_marker() {
     let mut view = WebView::new_headless(800, 600);

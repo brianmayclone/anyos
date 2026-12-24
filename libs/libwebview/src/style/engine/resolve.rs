@@ -501,6 +501,9 @@ fn resolve_styles_prepared_impl(
                 }
                 around = slots.parent(dom, above);
             }
+            if id == 0 {
+                seed_registered(&prepared.registered, &mut own_props);
+            }
             let mut own_props = Variables::from(own_props);
             let ancestors_cp = &custom_props[..];
 
@@ -576,6 +579,9 @@ fn resolve_styles_prepared_impl(
                         &mut set_flags,
                     );
                 }
+            }
+            if !prepared.registered.is_empty() {
+                fix_lengths(&prepared.registered, &mut own_props, style.font_size, dom, id, ancestors_cp);
             }
             custom_props[id] = own_props;
         }
@@ -1638,9 +1644,9 @@ impl Eq for Variables {}
 /// Computed value of a custom property. None if it has none.
 pub(crate) fn custom_property_value(name: &str, dom: &Dom, node: NodeId, all: &[Variables]) -> Option<String> {
     let own = all.get(node).map_or(&[][..], |own| own);
-    let value = lookup_custom_property(name, own, dom, node, all)
-        .filter(|value| !custom_property_is_wide_keyword(value))?;
-    resolve_nested_vars(value, dom, node, own, all).map(|value| String::from(value.trim()))
+    let (value, owner) = lookup_custom_property(name, own, dom, node, all)
+        .filter(|(value, _)| !custom_property_is_wide_keyword(value))?;
+    resolve_nested_vars(value, dom, owner, if owner == node { own } else { &all[owner] }, all).map(|value| String::from(value.trim()))
 }
 
 /// Store a custom property in a node's custom property list.
@@ -1734,27 +1740,108 @@ fn own_custom_property<'a>(list: &'a [(String, String)], name: &str) -> Option<&
     found.map(|(_, value)| value.as_str())
 }
 
+/// In front of names that do not inherit. Node 0 keeps their initial values.
+/// Sorts before the names themselves.
+const OWN_ONLY: char = '!';
+
+/// The registered initial value of a property that does not inherit.
+fn initial_of_own_only<'a>(root: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    if !root.first()?.0.starts_with(OWN_ONLY) {
+        return None;
+    }
+    let found = if root.len() >= SORTED_CUSTOM_PROPERTIES {
+        root.binary_search_by(|(key, _)| key.strip_prefix(OWN_ONLY).map_or(core::cmp::Ordering::Greater, |key| key.cmp(name)))
+            .ok().map(|index| &root[index])
+    } else {
+        root.iter().find(|(key, _)| key.strip_prefix(OWN_ONLY) == Some(name))
+    };
+    found.map(|(_, value)| value.as_str())
+}
+
+/// Initial values apply where nothing sets the property, so the root has them.
+fn seed_registered(registered: &[crate::css::PropertyRule], own: &mut Vec<(String, String)>) {
+    for rule in registered.iter().filter(|rule| !rule.inherits) {
+        let mut name = String::from(OWN_ONLY);
+        name.push_str(&rule.name);
+        store_custom_prop(own, &name, rule.initial.as_deref().unwrap_or("initial"));
+    }
+    for rule in registered.iter().filter(|rule| rule.inherits) {
+        if let Some(initial) = &rule.initial {
+            store_custom_prop(own, &rule.name, initial);
+        }
+    }
+}
+
+/// Lengths in `em` count for the element that sets a typed property, not for
+/// those that use it.
+fn fix_lengths(
+    registered: &[crate::css::PropertyRule], own: &mut Variables, font_size: i32,
+    dom: &Dom, node: NodeId, all: &[Variables],
+) {
+    let relative = |name: &str, value: &str| (value.contains("em") || value.contains("var("))
+        && registered.binary_search_by(|rule| rule.name.as_str().cmp(name)).is_ok_and(|index| registered[index].typed);
+    if !own.iter().any(|(name, value)| relative(name, value)) {
+        return;
+    }
+    let mut list = own.to_vec();
+    for (name, value) in &mut list {
+        if relative(name, value) {
+            if let Some(resolved) = resolve_nested_vars(value, dom, node, own, all) {
+                *value = in_pixels(&resolved, font_size);
+            }
+        }
+    }
+    *own = list.into();
+}
+
+/// Replace lengths in `em` by pixels.
+fn in_pixels(text: &str, font_size: i32) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("em") {
+        let (before, after) = (&rest[..at], &rest[at + 2..]);
+        let digits = before.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+        let ends = !after.starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+        let named = digits.ends_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+        match before[digits.len()..].parse::<f32>() {
+            Ok(number) if ends && !named => {
+                out.push_str(digits);
+                out.push_str(&format!("{}px", number * font_size as f32));
+            }
+            _ => out.push_str(&rest[..at + 2]),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Look up a custom property by walking the DOM parent chain.
 ///
 /// Checks the current node's own custom properties first, then walks up
-/// the ancestor chain. Returns the raw value string if found.
+/// the ancestor chain. Returns the raw value and the node that set it:
+/// references inside the value mean what they do there.
 fn lookup_custom_property<'a>(
     name: &str,
     node_cp: &'a [(String, String)],
     dom: &Dom,
     node_id: NodeId,
     ancestors_cp: &'a [Variables],
-) -> Option<&'a str> {
+) -> Option<(&'a str, NodeId)> {
     // Check this node's own custom properties first.
     if let Some(value) = own_custom_property(node_cp, name) {
-        return Some(value);
+        return Some((value, node_id));
+    }
+    let root = if node_id == 0 { node_cp } else { ancestors_cp.first().map_or(&[][..], |root| root) };
+    if let Some(initial) = initial_of_own_only(root, name) {
+        return Some((initial, 0));
     }
     // Walk up the parent chain.
     let mut cur = dom.nodes[node_id].parent;
     while let Some(pid) = cur {
         if let Some(props) = ancestors_cp.get(pid) {
             if let Some(value) = own_custom_property(props, name) {
-                return Some(value);
+                return Some((value, pid));
             }
         }
         cur = dom.nodes.get(pid).and_then(|node| node.parent);
@@ -1810,11 +1897,13 @@ fn resolve_nested_vars_inner(
         };
         // `initial` is the value of a variable without any.
         let known = lookup_custom_property(name, node_cp, dom, node_id, ancestors_cp)
-            .filter(|value| !custom_property_is_wide_keyword(value));
-        let mut expand = |value: &str| {
-            resolve_nested_vars_inner(budget, depth + 1, value, dom, node_id, node_cp, ancestors_cp)
+            .filter(|(value, _)| !custom_property_is_wide_keyword(value));
+        let mut expand = |value: &str, owner: NodeId| {
+            let own = if owner == node_id { node_cp } else { &ancestors_cp[owner] };
+            resolve_nested_vars_inner(budget, depth + 1, value, dom, owner, own, ancestors_cp)
         };
-        let value = known.and_then(&mut expand).or_else(|| fallback.and_then(&mut expand))?;
+        let value = known.and_then(|(value, owner)| expand(value, owner))
+            .or_else(|| fallback.and_then(|value| expand(value, node_id)))?;
         // Adjacent tokens stay separate.
         if !value.is_empty() && result.ends_with(|c: char| c.is_ascii_alphanumeric()) {
             result.push(' ');

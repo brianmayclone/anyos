@@ -80,6 +80,50 @@ pub(in crate::js) fn adopted_sheets_property() -> Property {
     )
 }
 
+/// The rules of `CSS.registerProperty()`, kept as text on the document.
+const REGISTERED: &str = "\0registered";
+
+/// `CSS.registerProperty()` (CSS Properties and Values API 1, section 3).
+pub(in crate::js) fn register_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let definition = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let text = |key: &str| match definition.get_property(key) {
+        JsValue::Undefined => None,
+        value => Some(value.to_js_string()),
+    };
+    let (Some(name), inherits @ JsValue::Bool(_)) = (text("name"), definition.get_property("inherits")) else {
+        return fail(vm, "TypeError");
+    };
+    let syntax = text("syntax").unwrap_or_else(|| String::from("*"));
+    let initial = text("initialValue");
+    if crate::css::registered_property(&name, &syntax, inherits.to_boolean(), initial.clone()).is_none() {
+        return fail_with(vm, "SyntaxError", "The custom property definition is not valid");
+    }
+    let document = vm.get_global("document");
+    let mut rules = match document.get_property(REGISTERED) {
+        JsValue::String(rules) => String::from(&*rules),
+        _ => String::new(),
+    };
+    let start = alloc::format!("@property {name}{{");
+    if rules.contains(&start) {
+        return fail_with(vm, "InvalidModificationError", "The custom property is already registered");
+    }
+    rules.push_str(&start);
+    rules.push_str(&alloc::format!("syntax:\"{syntax}\";inherits:{};", inherits.to_boolean()));
+    if let Some(initial) = initial {
+        rules.push_str(&alloc::format!("initial-value:{initial}"));
+    }
+    rules.push_str("}\n");
+    document.set_hidden_property(REGISTERED.into(), JsValue::String(rules.into()));
+    announce(vm);
+    JsValue::Undefined
+}
+
+fn fail_with(vm: &mut Vm, name: &str, message: &str) -> JsValue {
+    let error = crate::js::window::exception::make(vm, message, name);
+    vm.throw_native(error);
+    JsValue::Undefined
+}
+
 fn fail(vm: &mut Vm, name: &str) -> JsValue {
     let err = vm.make_type_error(name);
     err.set_property("name".into(), JsValue::String(name.into()));
@@ -376,6 +420,9 @@ impl JsRuntime {
                     add(Some(id), root);
                 }
             }
+        }
+        if let JsValue::String(rules) = self.engine.get_global("document").get_property(REGISTERED) {
+            found.push((None, String::from(&*rules)));
         }
         found
     }

@@ -566,6 +566,8 @@ pub struct PreparedStylesheets {
     rule_owners: Vec<RuleOwner>,
     /// The applied sheets in the order of their rules.
     runs: Vec<SheetRun>,
+    /// The last registration of each custom property, by name.
+    registered: Vec<crate::css::PropertyRule>,
     /// Names of the cascade layers, lowest first.
     layer_order: Vec<String>,
     /// The custom properties each rule refers to.
@@ -738,6 +740,11 @@ impl PreparedStylesheets {
             rules: Vec::new(),
             rule_owners: Vec::new(),
             runs: Vec::with_capacity(stylesheets.len()),
+            registered: {
+                let mut names = BTreeMap::new();
+                names.extend(stylesheets.iter().flat_map(|sheet| &sheet.properties).map(|rule| (rule.name.as_str(), rule)));
+                names.into_values().cloned().collect()
+            },
             layer_order: Vec::new(),
             rule_references: Vec::new(),
             definitions: Vec::new(),
@@ -819,7 +826,7 @@ impl PreparedStylesheets {
         let missing = |list: &Variables, other: &Variables| {
             list.iter()
                 .filter(|(name, value)| own_custom_property(other, name) != Some(value.as_str()))
-                .fold(0, |bits, (name, _)| bits | variable_bit(name))
+                .fold(0, |bits, (name, _)| bits | variable_bit(name.trim_start_matches(OWN_ONLY)))
         };
         let mut bits = missing(old, new) | missing(new, old);
         loop {
@@ -1158,10 +1165,14 @@ fn resolve_pseudo_matches(
     // The pseudo-element inherits its originating element's computed custom
     // properties. Never let local overrides leak back to siblings or the host.
     let mut local;
-    let vars = if matches.iter().any(|&(_, idx)| {
+    let own_only = custom_props.first().is_some_and(|root| root.first().is_some_and(|(name, _)| name.starts_with(OWN_ONLY)));
+    let vars = if own_only && !custom_props[node_id].is_empty() || matches.iter().any(|&(_, idx)| {
         all_rules[idx].0.declarations.iter().any(|decl| matches!(decl.property, Property::CustomProperty(_)))
     }) {
         local = custom_props[node_id].to_vec();
+        if own_only {
+            local.retain(|(name, _)| initial_of_own_only(&custom_props[0], name).is_none());
+        }
         for important in [false, true] {
             sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_context, node_id);
             for &(_, idx) in matches.iter() {
