@@ -85,13 +85,14 @@ u32 __stdcall GetCurrentThreadId(void);
 typedef u32 (__stdcall *ViewRef)(void *);
 typedef u32 (__stdcall *NetworkInvoke)(void *, void *);
 typedef u32 (__stdcall *ViewInvoke)(void *, Object *, void *);
+enum { VIEW_VALUES = 4 }; // as many as wxe_network_state writes
 typedef struct ViewObserver {
     struct ViewObserver *next;
     Object *sender;
     void *handler;
     int64_t token;
     u32 kind, thread, refs, last, polling;
-    u32 value[3];
+    u32 value[VIEW_VALUES];
 } ViewObserver;
 static ViewObserver *view_head;
 static u32 view_lock;
@@ -158,7 +159,8 @@ static void view_drop(ViewObserver *v) {
         free(v);
     }
 }
-static void view_value(u32 kind, u32 *values) {
+static void view_value(u32 kind, u32 values[VIEW_VALUES]) {
+    values[3] = 0;
     if (kind == NETWORK_INFO) {
         wxe_network_state(values, NULL);
     } else if (kind == UI_SCALING) {
@@ -229,10 +231,10 @@ void wxe_view_poll(u32 thread, u32 ticks) {
         v->last = ticks;
         v->polling = 1;
         view_leave();
-        u32 values[3];
+        u32 values[VIEW_VALUES];
         view_value(v->kind, values);
         int changed = 0;
-        for (u32 i = 0; i < 3; i++) {
+        for (u32 i = 0; i < VIEW_VALUES; i++) {
             changed |= v->value[i] != values[i];
             v->value[i] = values[i];
         }

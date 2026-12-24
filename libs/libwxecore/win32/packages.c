@@ -290,7 +290,7 @@ static u32 __stdcall trust(Object *o, u32 *out);
 static u32 make(u32 kind, Object *snapshot, Match *item, void **out);
 #include "app_settings.h"
 #include "app_folders.h"
-u32 wxe_network_state(u32 values[3], u16 *name);
+u32 wxe_network_state(u32 values[4], u16 *name);
 #include "view_settings.h"
 typedef struct { Object base; u32 thread; } Compositor;
 typedef struct { Object base; uintptr_t hwnd; int top; Object *root; } DesktopTarget;
