@@ -34,8 +34,10 @@ def programs(guest, mouse):
     # lxe reports the ended program as an error, on a busy host after seconds.
     guest.enter("killall lxegui")
     guest.wait(rb"lxe gui: application exited", 60)
-    time.sleep(1)
-    guest.command("lxe apt install -y gimp libreoffice-writer libreoffice-gtk3", 1800)
+    time.sleep(3)
+    guest.offset = guest.log.stat().st_size  # not the end of killall
+    out = guest.command("lxe apt install -y gimp libreoffice-writer libreoffice-gtk3", 1800)
+    check(b"Setting up libreoffice-writer " in out, "the programs are not installed")
     for name, command, keys in (("gimp", "gimp-2.10 /opt/red.ppm", ["shift-ctrl-s"]),
                                 ("writer", "libreoffice --writer", ["a", "b", "ctrl-q"])):
         guest.enter("lxe gui --user /usr/bin/" + command)
