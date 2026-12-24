@@ -157,6 +157,7 @@ pub(crate) fn apply_theme() {
     st.btn_menu
         .set_system_icon("menu-2", ui::IconType::Outline, tc.text, 20);
     st.url_progress.set_color(tc.accent);
+    crate::downloads::apply_theme();
     st.status_label.set_color(tc.toolbar_bg);
     st.status_label.set_text_color(tc.text_secondary);
     st.content_view.set_color(tc.window_bg);
@@ -251,7 +252,7 @@ pub(crate) fn close_tab(idx: usize) {
         return;
     }
     if st.tabs.len() <= 1 {
-        ui::quit();
+        crate::downloads::quit();
         return;
     }
     crate::net_worker::handle_closed_tab(idx);

@@ -1,11 +1,8 @@
-//! rustc --edition 2021 --test -O tests/browser/script_http.rs -o /tmp/script-http && /tmp/script-http --nocapture
+//! cargo +stable test --manifest-path tests/browser/Cargo.toml --target x86_64-unknown-linux-gnu --test script_http
 //! Loopback integration of Surf's actual credential-free GET, including redirects.
 #![allow(dead_code, static_mut_refs)]
 extern crate alloc;
 extern crate self as anyos_std;
-extern crate self as libwebview;
-#[path = "../../libs/libwebview/src/js/transport.rs"]
-mod js;
 pub const USER_AGENT: &str = "Surf";
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -14,6 +11,10 @@ use std::time::{Duration, Instant};
 
 #[path = "../../apps/surf/src/http.rs"]
 mod http;
+#[path = "../../apps/surf/src/plain_document.rs"]
+mod plain_document;
+#[path = "../../apps/surf/src/address.rs"]
+mod address;
 mod event_source {
     pub enum Notice {
         Headers { url: super::http::Url, headers: String },
@@ -66,7 +67,7 @@ mod net {
         unreachable!()
     }
     pub fn tcp_connect(ip: &[u8; 4], port: u16, _: u32) -> u32 {
-        let sock = TcpStream::connect((std::net::Ipv4Addr::from(*ip), port)).unwrap();
+        let Ok(sock) = TcpStream::connect((std::net::Ipv4Addr::from(*ip), port)) else { return u32::MAX };
         sock.set_read_timeout(Some(std::time::Duration::from_secs(2)))
             .unwrap();
         *SOCKET.lock().unwrap() = Some(sock);
@@ -94,6 +95,11 @@ mod net {
 }
 mod tls {
     pub type TlsHandle = u32;
+    pub const PATIENCE_MS: u32 = 500;
+    pub fn be_patient(_: u32, _: bool) {}
+    pub fn recv_record(_: u32, _: &mut [u8]) -> Option<i32> {
+        unreachable!()
+    }
     pub fn connect(_: u32, _: &str) -> i32 {
         unreachable!()
     }
@@ -115,8 +121,12 @@ mod deflate {
     pub use decompress_gzip as decompress_zlib;
 }
 
+/// `net` above has a single socket, so these tests take turns.
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn repeated_gets_and_cache_bypasses() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     static RECOVERY: AtomicUsize = AtomicUsize::new(0);
     static READS: AtomicUsize = AtomicUsize::new(0);
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -312,8 +322,9 @@ fn repeated_gets_and_cache_bypasses() {
         );
         assert!(http::cached_script_get(&format!("{base}/short")).is_none());
     }
-    // Each permanent truncation gets exactly one retry and stays uncached.
-    assert_eq!(count() - initial, 14);
+    // A truncated answer is asked for once more without compression, and a
+    // lost connection once more as a whole. It stays uncached.
+    assert_eq!(count() - initial, 18);
     let initial = count();
     assert_eq!(http::script_get(&format!("{base}/recover")).unwrap().1, b"/recover");
     assert_eq!(count() - initial, 2);
@@ -340,7 +351,7 @@ fn repeated_gets_and_cache_bypasses() {
     .is_ok());
     http::cached_script_get(&url).unwrap();
     assert_eq!(count() - initial, 5);
-    let mut request = js::ScriptRequest {
+    let mut request = libwebview::js::ScriptRequest {
         first_party: None,
         referrer: Default::default(),
         method: "POST".into(),
@@ -350,7 +361,8 @@ fn repeated_gets_and_cache_bypasses() {
         origin: Some("https://example.test".into()),
         cross_origin: true,
         no_cors: false,
-        classic_script: false,
+        destination: libwebview::js::Destination::Page,
+        allow_cache: false,
     };
     let response = http::script_request(&request).unwrap();
     assert_eq!(response.status, 404);
@@ -394,7 +406,7 @@ fn repeated_gets_and_cache_bypasses() {
         http::cached_script_get(&request.url).unwrap();
         assert_eq!(count() - initial, 2);
     }
-    request.classic_script = true;
+    request.destination = libwebview::js::Destination::Script;
     request.cross_origin = true;
     request.origin = Some("https://a.test".into());
     request.headers = vec![("accept".into(), "text/javascript, application/javascript".into())];
@@ -409,10 +421,10 @@ fn repeated_gets_and_cache_bypasses() {
     assert_eq!(count() - before, 1, "same origin partition should reuse a script");
     request.origin = Some("https://b.test".into());
     http::script_request(&request).unwrap();
-    request.classic_script = false;
+    request.destination = libwebview::js::Destination::Page;
     http::script_request(&request).unwrap();
     assert_eq!(count() - before, 3, "different initiator and explicit Fetch must miss");
-    request.classic_script = true;
+    request.destination = libwebview::js::Destination::Script;
     for path in ["/private", "/cookie", "/vary", "/unknown"] {
         request.url = format!("{base}{path}");
         let before = count();
@@ -421,7 +433,7 @@ fn repeated_gets_and_cache_bypasses() {
         }
         assert_eq!(count() - before, 2, "unexpected script cache hit for {path}");
     }
-    request.classic_script = false;
+    request.destination = libwebview::js::Destination::Page;
     request.headers.clear();
     request.method = "GET".into();
     for path in ["ok", "broken", "huge", "cancel"] {
@@ -434,7 +446,8 @@ fn repeated_gets_and_cache_bypasses() {
             seen.push(bytes.to_vec());
             path != "cancel"
         });
-        assert_eq!(count() - before, 1, "unexpected retry after {path}");
+        let tries = if path == "huge" { 2 } else { 1 };
+        assert_eq!(count() - before, tries, "requests for {path}");
         if path == "huge" {
             assert!(seen.is_empty());
         } else {
@@ -462,7 +475,9 @@ fn repeated_gets_and_cache_bypasses() {
             seen.push(bytes.to_vec());
             path != "cancel"
         });
-        assert_eq!(count() - before, 1, "unexpected retry after {path}");
+        // Nothing was passed on yet, so one more attempt is safe.
+        let tries = if matches!(path, "ok" | "same" | "short" | "cancel" | "empty") { 1 } else { 2 };
+        assert_eq!(count() - before, tries, "requests for {path}");
         if matches!(path, "ok" | "same" | "short" | "cancel") {
             assert!(!seen[0].is_empty() && b"abc".starts_with(&seen[0]));
         } else {
@@ -489,7 +504,8 @@ fn repeated_gets_and_cache_bypasses() {
             }
             true
         });
-        assert_eq!(count() - before, 1, "unexpected retry after {path}");
+        let tries = if matches!(path, "wrong" | "mismatch") { 2 } else { 1 };
+        assert_eq!(count() - before, tries, "requests for {path}");
         assert_eq!(delivered, !matches!(path, "wrong" | "mismatch"));
         if matches!(path, "fixed" | "chunked") {
             assert_eq!(response.unwrap().body, b"abcxy");
@@ -499,4 +515,85 @@ fn repeated_gets_and_cache_bypasses() {
     }
     http::script_get(&format!("{base}/stop"));
     worker.join().unwrap();
+}
+
+/// Files stay on the wire until somebody reads them, documents do not.
+#[test]
+fn files_are_handed_over_with_their_connection() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.local_addr().unwrap());
+    let zip = b"PK\x03\x04 some archive".repeat(9000);
+    let served = zip.clone();
+    let (asked_tx, asked_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for socket in server.incoming() {
+            let mut socket = socket.unwrap();
+            let mut request = String::new();
+            BufReader::new(&socket).read_line(&mut request).unwrap();
+            asked_tx.send(()).unwrap();
+            let zip = served.clone();
+            let (head, rest) = zip.split_at(3000);
+            let len = zip.len();
+            match request.split(' ').nth(1).unwrap() {
+                "/moved" => write!(socket, "HTTP/1.1 302 Found\r\nLocation: /a%20b.zip\r\n\r\n").unwrap(),
+                "/a%20b.zip" => {
+                    write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {len}\r\n\r\n").unwrap();
+                    socket.write_all(head).unwrap();
+                    std::thread::sleep(Duration::from_millis(80));
+                    socket.write_all(rest).unwrap();
+                }
+                "/chunked" => {
+                    write!(socket, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+                    for part in zip.chunks(7000) {
+                        write!(socket, "{:x}\r\n", part.len()).unwrap();
+                        socket.write_all(part).unwrap();
+                        write!(socket, "\r\n").unwrap();
+                    }
+                    write!(socket, "0\r\n\r\n").unwrap();
+                }
+                "/cut" => {
+                    write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {len}\r\n\r\n").unwrap();
+                    socket.write_all(head).unwrap();
+                }
+                "/text" => write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello").unwrap(),
+                _ => write!(socket, "HTTP/1.1 404 Not Found\r\nContent-Type: application/zip\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngone").unwrap(),
+            }
+        }
+    });
+    let load = |path: &str, files| {
+        let mut pool = http::ConnPool::new();
+        pool.files = files;
+        let url = http::parse_url(&format!("{base}{path}")).ok().unwrap();
+        http::fetch(&url, &mut http::CookieJar::new(), &mut pool).ok().unwrap()
+    };
+    let save = |response: http::Response| {
+        let mut transfer = response.transfer.expect("a file");
+        assert!(response.body.is_empty());
+        let mut body = http::download::Body::new(&response.headers).unwrap();
+        let mut file = Vec::new();
+        let first = std::mem::take(&mut transfer.first);
+        body.feed(&first, &mut |b| { file.extend_from_slice(b); true }).unwrap();
+        let mut buf = vec![0; 5000];
+        while !body.done() {
+            let n = transfer.read(&mut buf);
+            if n == 0 { break; }
+            body.feed(&buf[..n], &mut |b| { file.extend_from_slice(b); true }).unwrap();
+        }
+        (file, body.complete())
+    };
+    use http::Files::*;
+    let response = load("/moved", HandOver);
+    assert_eq!(response.final_url.as_ref().unwrap().path, "/a%20b.zip");
+    assert!(save(response) == (zip.clone(), true));
+    assert!(save(load("/chunked", HandOver)) == (zip.clone(), true));
+    assert!(save(load("/cut", HandOver)) == (zip[..3000].to_vec(), false));
+    assert!(save(load("/text", HandOverAll)) == (b"hello".to_vec(), true));
+    let page = load("/text", HandOver);
+    assert!(page.transfer.is_none() && page.body == b"hello");
+    assert!(load("/gone", HandOver).transfer.is_none());
+    assert!(load("/gone", HandOverAll).transfer.is_none());
+    assert!(load("/a%20b.zip", Read).body == zip);
+    // One request each, the redirect counts twice.
+    assert_eq!(asked_rx.try_iter().count(), 9);
 }

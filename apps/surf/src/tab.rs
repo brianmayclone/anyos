@@ -546,6 +546,10 @@ pub(crate) struct TabState {
     pub(crate) deferred_video: Option<crate::media::DeferredVideo>,
     /// Displayed URL text (may differ from `current_url` during redirects).
     pub(crate) url_text: String,
+    /// Search for what was typed if its host does not exist.
+    pub(crate) search_instead: Option<String>,
+    /// The document on its way answers a form that was posted.
+    pub(crate) posted: bool,
     /// Parsed URL of the currently loaded page.
     pub(crate) current_url: Option<crate::http::Url>,
     /// `<title>` extracted from the last loaded page.
@@ -633,6 +637,8 @@ impl TabState {
             video_activation: None,
             deferred_video: None,
             url_text: String::new(),
+            search_instead: None,
+            posted: false,
             current_url: None,
             page_title: String::new(),
             favicon_pixels: Vec::new(),
@@ -741,6 +747,57 @@ pub(crate) fn navigate(url_str: &str) {
     navigate_with_history(url_str, false);
 }
 
+/// Open what was typed into the address bar, or search for it.
+pub(crate) fn open_typed(text: &str) {
+    use crate::address::{self, Entry};
+    if text.trim().is_empty() {
+        return;
+    }
+    let st = crate::state();
+    let search = address::template(&st.config.search_engine, &st.config.search_url)
+        .map(|template| address::search_url(template, text));
+    let (url, instead) = match (address::read(text), search) {
+        (Entry::Address { url, guessed }, search) => (url, search.filter(|_| guessed)),
+        (Entry::Words, Some(url)) => (url, None),
+        (Entry::Words, None) => {
+            st.tabs[st.active_tab].status_text = String::from(anyos_std::i18n::t("This is not a valid address."));
+            crate::ui::update_status();
+            return;
+        }
+    };
+    st.tabs[st.active_tab].url_text = libwebview::url_privacy::display_url(&url);
+    navigate(&url);
+    st.tabs[st.active_tab].search_instead = instead;
+}
+
+/// The response was a file. The page that was there simply goes on.
+pub(crate) fn stay(index: usize) {
+    let st = crate::state();
+    let tab = &mut st.tabs[index];
+    tab.is_loading = false;
+    tab.js_console_logged_len = tab.webview.js_console().len();
+    tab.status_text = String::from(anyos_std::i18n::t("Done"));
+    if let Some(url) = tab.current_url.clone() {
+        tab.load_state.mark_interactive();
+        let generation = tab.load_state.generation;
+        tab.deferred_images.iter_mut().for_each(|image| image.generation = generation);
+        tab.url_text = libwebview::url_privacy::display_url(&crate::ui::format_url(&url));
+        if let Some(dom) = tab.webview.dom() {
+            crate::resources::queue_favicon(dom, &url, index);
+        }
+    } else {
+        tab.load_state.mark_failed();
+        tab.url_text.clear();
+    }
+    if st.active_tab == index {
+        let text = st.tabs[index].url_text.clone();
+        crate::ui::follow_address(&text);
+        crate::ui::update_status();
+    }
+    crate::ui::update_tab_labels();
+    crate::schedule_js_runtime_timer();
+}
+
 /// Stay in the document if only the fragment differs (HTML, 7.4.2.3.3).
 fn follow_fragment(tab: &mut TabState, target: &str) -> bool {
     let Some((base, fragment)) = target.split_once('#') else { return false };
@@ -765,6 +822,8 @@ fn follow_fragment(tab: &mut TabState, target: &str) -> bool {
 pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
     let st = crate::state();
     st.tabs[st.active_tab].script_navigation = None;
+    st.tabs[st.active_tab].search_instead = None;
+    st.tabs[st.active_tab].posted = false;
     if follow_fragment(&mut st.tabs[st.active_tab], url_str) {
         crate::ensure_anim_timer();
         return;
@@ -834,6 +893,8 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
     crate::ui::accept_address();
     let st = crate::state();
     st.tabs[st.active_tab].script_navigation = None;
+    st.tabs[st.active_tab].search_instead = None;
+    st.tabs[st.active_tab].posted = true;
 
     let url = match crate::http::parse_url(url_str) {
         Ok(u) => u,
@@ -928,7 +989,17 @@ fn navigate_file(path: &str, replace: bool) {
 
     crate::media::clear(tab_idx);
     // Convert body to string (UTF-8 or Latin-1 fallback).
+    let mime = crate::plain_document::local_type(path);
+    if mime.is_empty() && crate::http::download::binary(&body) {
+        st.tabs[tab_idx].load_state.mark_failed();
+        st.tabs[tab_idx].is_loading = false;
+        st.tabs[tab_idx].status_text = String::from(anyos_std::i18n::t("Surf cannot show this file."));
+        crate::ui::update_status();
+        crate::ui::update_tab_labels();
+        return;
+    }
     let html = crate::resources::decode_http_body(&body, "");
+    let html = crate::plain_document::wrap(mime, &html, &alloc::format!("file://{}", path)).unwrap_or(html);
 
     // Build a file:// URL for display and history.
     let mut url_str = String::from("file://");

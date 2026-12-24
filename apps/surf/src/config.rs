@@ -11,6 +11,8 @@ use libconf_schema::{default_bool, default_string, manifest, RegistryScope, Serv
 const SURF_DIRS: &[&str] = &["config"];
 const SURF_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/homepage", ""),
+    default_string("config/search_engine", crate::address::DEFAULT_ENGINE),
+    default_string("config/search_url", ""),
     default_string("config/bookmarks_json", "[]"),
     default_bool("config/js_enabled", true),
 ];
@@ -32,6 +34,10 @@ const SURF_SCHEMA: ServiceSchema<'static> = ServiceSchema::new("surf", &SURF_MAN
 pub struct SurfConfig {
     pub homepage: String,
     pub js_enabled: bool,
+    /// Name of the engine as in `address::ENGINES`, `custom` or `off`.
+    pub search_engine: String,
+    /// Address of the custom engine with `%s` for the words.
+    pub search_url: String,
 }
 
 impl SurfConfig {
@@ -39,6 +45,8 @@ impl SurfConfig {
         Self {
             homepage: String::new(),
             js_enabled: true,
+            search_engine: String::from(crate::address::DEFAULT_ENGINE),
+            search_url: String::new(),
         }
     }
 }
@@ -150,6 +158,9 @@ pub fn load() -> (SurfConfig, BookmarkStore) {
         SurfConfig {
             homepage,
             js_enabled,
+            search_engine: SURF_SCHEMA.read_string("config/search_engine")
+                .unwrap_or_else(|| String::from(crate::address::DEFAULT_ENGINE)),
+            search_url: SURF_SCHEMA.read_string("config/search_url").unwrap_or_default(),
         },
         store,
     )
@@ -164,6 +175,8 @@ pub fn save(config: &SurfConfig, store: &BookmarkStore) {
     let _ = SURF_SCHEMA.write_string("config/homepage", &config.homepage);
     let _ = SURF_SCHEMA.write_string("config/bookmarks_json", &json);
     let _ = SURF_SCHEMA.write_bool("config/js_enabled", config.js_enabled);
+    let _ = SURF_SCHEMA.write_string("config/search_engine", &config.search_engine);
+    let _ = SURF_SCHEMA.write_string("config/search_url", &config.search_url);
 }
 
 // ═══════════════════════════════════════════════════════════

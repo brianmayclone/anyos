@@ -377,8 +377,7 @@ cookies, truncated responses and invalidation after POST.
 ```bash
 rustc --edition 2021 --test tests/browser/script_cache.rs -o /tmp/script-cache
 /tmp/script-cache
-rustc --edition 2021 --test -O tests/browser/script_http.rs -o /tmp/script-http
-/tmp/script-http --nocapture
+(cd tools/surf-host && cargo +stable test --manifest-path ../../tests/browser/Cargo.toml --target x86_64-unknown-linux-gnu --test script_http)
 cargo test -p libwebview --features host --lib -- default_get_cache_respects_fetch_and_xhr_bypasses xhr_and_fetch_share_the_navigation_origin
 ```
 

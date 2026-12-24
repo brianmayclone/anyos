@@ -8,6 +8,10 @@ publish = false
 name = "surf-frame"
 path = "frame.rs"
 
+[[test]]
+name = "script_http"
+path = "script_http.rs"
+
 [dependencies]
 libwebview = { path = "../../libs/libwebview", features = ["host"] }
 libfont = { path = "../../libs/libfont", features = ["host"] }

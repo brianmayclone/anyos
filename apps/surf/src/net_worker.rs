@@ -164,6 +164,7 @@ pub(crate) enum FetchResult {
     NavError {
         tab_index: usize,
         error_msg: &'static str,
+        unknown_host: bool,
         generation: u32,
     },
     /// CSS fetch completed successfully.
@@ -1421,7 +1422,7 @@ fn worker_entry(class: WorkerClass) {
             }
             None => {
                 idle_count += 1;
-                if idle_count > 1000 {
+                if idle_count > 1000 && !crate::http::transfers_open() {
                     // ~5 seconds idle — exit the thread.
                     // Serialize retirement with submit. A request may have
                     // arrived since dequeue, or be waiting for a host slot.
@@ -1934,6 +1935,10 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
     let request_id = queued.request_id;
     let submitted_ms = queued.submitted_ms;
     pool.referrer = queued.referrer;
+    pool.files = match queued.req {
+        FetchRequest::Navigate { .. } | FetchRequest::NavigatePost { .. } => http::Files::HandOver,
+        _ => http::Files::Read,
+    };
     let req = queued.req;
 
     match req {
@@ -1971,6 +1976,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                 Err(e) => {
                     enqueue_result(FetchResult::NavError {
                         tab_index,
+                        unknown_host: matches!(e, FetchError::DnsFailure),
                         error_msg: fetch_error_msg(e),
                         generation,
                     });
@@ -2006,6 +2012,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                 Err(e) => {
                     enqueue_result(FetchResult::NavError {
                         tab_index,
+                        unknown_host: matches!(e, FetchError::DnsFailure),
                         error_msg: fetch_error_msg(e),
                         generation,
                     });

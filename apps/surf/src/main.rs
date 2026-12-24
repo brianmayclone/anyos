@@ -51,7 +51,10 @@ macro_rules! surf_log {
     }};
 }
 
+mod address;
 mod bookmarks;
+mod downloads;
+mod plain_document;
 mod callbacks;
 mod image_priority;
 mod keyboard;
@@ -286,6 +289,8 @@ struct AppState {
     btn_forward: ui_lib::IconButton,
     btn_reload: ui_lib::IconButton,
     btn_menu: ui_lib::IconButton,
+    btn_downloads: ui_lib::IconButton,
+    downloads_bar: ui_lib::ProgressBar,
     url_field: ui_lib::TextField,
     /// What Surf itself put into the address field. Any other text there is
     /// an address that is being typed.
@@ -809,11 +814,12 @@ fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
     if tab_index >= st.tabs.len() {
         return false;
     }
-    let Some(nav) = st.tabs[tab_index]
-        .webview
-        .take_pending_navigation_requests()
-        .pop()
-    else {
+    let base = st.tabs[tab_index].current_url.clone();
+    let mut requests = st.tabs[tab_index].webview.take_pending_navigation_requests();
+    requests.retain(|nav| {
+        !nav.download.as_ref().is_some_and(|wish| downloads::from_page(base.as_ref(), &nav.url, wish))
+    });
+    let Some(nav) = requests.pop() else {
         return offset.is_some_and(|delta| tab::move_within_document(tab_index, delta));
     };
     let url = nav.url;
@@ -2072,11 +2078,12 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
         net_worker::FetchResult::NavError {
             tab_index,
             error_msg,
+            unknown_host,
             generation,
         } => {
             devtools::record_request_done_by_kind(tab_index, "html", 0, 0);
             let start_ms = anyos_std::sys::uptime_ms();
-            handle_nav_error(tab_index, error_msg, generation);
+            handle_nav_error(tab_index, error_msg, unknown_host, generation);
             log_main_phase_elapsed("handle_nav_error", start_ms);
         }
         net_worker::FetchResult::CssDone {
@@ -2463,7 +2470,7 @@ fn flush_relayout() {
 /// history, queue external resources.
 fn handle_nav_done(
     tab_index: usize,
-    response: http::Response,
+    mut response: http::Response,
     original_url: http::Url,
     _worker_cookies: http::CookieJar,
     generation: u32,
@@ -2486,6 +2493,11 @@ fn handle_nav_done(
         response.body.len(),
         generation
     );
+
+    if response.transfer.is_some() {
+        downloads::from_response(response, st.tabs[tab_idx].posted);
+        return tab::stay(tab_idx);
+    }
 
     // A server error page is a document at the response URL. Dropping
     // it leaves the previous page visible with the wrong address.
@@ -2524,6 +2536,8 @@ fn handle_nav_done(
     // Determine base URL (post-redirect URL takes precedence).
     let base_url = response.final_url.unwrap_or(original_url);
     let url_str = ui::format_url(&base_url);
+    let mime = http::download::media_type(&response.headers);
+    let body_text = plain_document::wrap(&mime, &body_text, &url_str).unwrap_or(body_text);
     crate::surf_log!(
         "[surf] nav render start: tab={} url={} html_chars={}",
         tab_idx,
@@ -2770,11 +2784,17 @@ fn handle_nav_done(
 }
 
 /// Handle a navigation error: show the error message in the status bar.
-fn handle_nav_error(tab_index: usize, error_msg: &'static str, generation: u32) {
+fn handle_nav_error(tab_index: usize, error_msg: &'static str, unknown_host: bool, generation: u32) {
     let st = state();
     let tab_idx = tab_index;
     if tab_idx >= st.tabs.len() || !st.tabs[tab_idx].load_state.generation_matches(generation) {
         return;
+    }
+    // What looked like an address was none. Search for it.
+    let search = st.tabs[tab_idx].search_instead.take();
+    if let Some(url) = search.filter(|_| unknown_host && tab_idx == st.active_tab) {
+        crate::surf_log!("[surf] unknown host, searching instead");
+        return tab::navigate(&url);
     }
     st.tabs[tab_idx].load_state.mark_failed();
     st.tabs[tab_idx].is_loading = false;
@@ -3529,6 +3549,14 @@ fn main() {
     actions.set_dock(ui_lib::DOCK_RIGHT);
     actions.set_size(76, 28);
     toolbar.add(&actions);
+    // Appears with the first download, left of the bookmarks.
+    let btn_downloads = button(&actions, 8, "Downloads");
+    btn_downloads.set_visible(false);
+    let downloads_bar = ui_lib::ProgressBar::new(0);
+    downloads_bar.set_position(13, 25);
+    downloads_bar.set_size(22, 3);
+    downloads_bar.set_visible(false);
+    actions.add(&downloads_bar);
     let btn_bookmarks = button(&actions, 8, "Bookmarks");
     let btn_menu = button(&actions, 44, "Menu");
 
@@ -3536,7 +3564,7 @@ fn main() {
     let url_field = ui_lib::TextField::new();
     url_field.set_dock(ui_lib::DOCK_FILL);
     if surf_config.homepage.is_empty() {
-        url_field.set_placeholder(i18n::t("Enter URL..."));
+        url_field.set_placeholder(i18n::t("Search or enter address"));
     } else {
         url_field.set_placeholder(&surf_config.homepage);
     }
@@ -3617,6 +3645,8 @@ fn main() {
             nav_group,
             actions,
             btn_bookmarks,
+            btn_downloads,
+            downloads_bar,
             nav_states: None,
             btn_back,
             btn_forward,
@@ -3701,7 +3731,7 @@ fn main() {
                 let st = state();
                 ui::close_tab(st.active_tab);
             }
-            3 => ui_lib::quit(),
+            3 => downloads::quit(),
             10 => bookmarks::add_current_page(),
             11 => bookmarks::open_bookmark_manager(),
             22 => media::fullscreen::toggle(),
@@ -3725,6 +3755,7 @@ fn main() {
         tab::reload();
     });
 
+    st.btn_downloads.on_click(|_| downloads::toggle_panel());
     st.btn_bookmarks.on_click(|_| bookmarks::open_bookmark_manager());
 
     // Hamburger menu button: open popup on left-click.
@@ -3746,21 +3777,36 @@ fn main() {
             6 => settings::open_settings(),
             7 => ui::toggle_devtools(),
             9 => ui_lib::show_about(),
-            10 => ui_lib::quit(),
+            10 => downloads::quit(),
             _ => {}
         }
     });
 
+    // The click that enters the address bar selects the address, so that typing
+    // replaces it. A selection made with the mouse stays.
+    static ENTERED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    extern "C" fn entered(_: u32, _: u32, _: u64) {
+        ENTERED.store(anyos_std::sys::uptime_ms().max(1), core::sync::atomic::Ordering::Relaxed);
+    }
+    extern "C" fn released(_: u32, _: u32, _: u64) {
+        let at = ENTERED.swap(0, core::sync::atomic::Ordering::Relaxed);
+        let field = &state().url_field;
+        if at != 0 && anyos_std::sys::uptime_ms().wrapping_sub(at) < 1000
+            && field.selection().is_none_or(|(start, end)| start == end)
+        {
+            field.select_all();
+        }
+    }
+    st.url_field.on_focus_raw(entered, 0);
+    st.url_field.on_mouse_up_raw(released, 0);
+
     // URL field: navigate on Enter.
     st.url_field.on_submit(|e| {
-        let st = state();
         let mut buf = [0u8; 2048];
         let len = ui_lib::Control::from_id(e.id).get_text(&mut buf);
         if len > 0 {
             if let Ok(url_str) = core::str::from_utf8(&buf[..len as usize]) {
-                let url = String::from(url_str);
-                st.tabs[st.active_tab].url_text = libwebview::url_privacy::display_url(&url);
-                tab::navigate(&url);
+                tab::open_typed(url_str);
             }
         }
     });
@@ -3772,8 +3818,10 @@ fn main() {
         ui::switch_tab(e.index as usize);
     });
 
-    win.on_close(|_| {
-        ui_lib::quit();
+    win.on_focus(|_| downloads::set_behind(false));
+    win.on_blur(|_| downloads::set_behind(true));
+    win.on_close_request(|_| {
+        downloads::quit();
     });
 
     // ── DevTools wiring ─────────────────────────────────────────────────────

@@ -19,7 +19,7 @@ pub(crate) struct Mailbox<T> {
 unsafe impl<T: Send> Sync for Mailbox<T> {}
 
 impl<T> Mailbox<T> {
-    pub(crate) fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             lock: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),

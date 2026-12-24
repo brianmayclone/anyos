@@ -6,6 +6,36 @@ its own loading state. [libjs](libjs-api.md) interprets JavaScript bytecode.
 The [execution notes](../libs/libjs/EXECUTION.md) describe the optimizations
 and their isolated tests.
 
+## Address bar
+
+`apps/surf/src/address.rs` decides what an entry means. Something with a
+scheme, a domain with an ending, an IPv4 address, `localhost`, a name with a
+port (`nas:5000`) or with a slash behind it (`nas/`) is an address. A path such
+as `/System/page.html` opens that file. Everything else is searched for. If the
+host of a guessed address such as `node.js` does not exist, Surf searches too.
+
+Settings offers several engines, an address of your own (`%s` stands for the
+words) and no search. The registry of `apps/surf` keeps them as
+`config/search_engine` and `config/search_url`.
+
+## Downloads
+
+- `http/download.rs` tells files from pages by `Content-Disposition`, the media
+  type and, if that is missing or `text/plain`, the first bytes. It also picks a
+  safe file name and removes the framing of the body.
+- For a file, `http::fetch` returns the open connection in
+  `Response::transfer`. The tab keeps its page.
+- `downloads/receive.rs` writes on a thread of its own into a hidden
+  `.surf-*.part` file in the Downloads folder while the save dialog is open. The
+  file gets its name when it is complete. Cancelling and errors delete it.
+- `downloads.rs` and `downloads/panel.rs` hold the button in the toolbar and its
+  list. The button appears with the first download.
+- Links with a `download` attribute also save `blob:` and `data:` addresses, and
+  other addresses of the same origin.
+- Pictures and plain text get a small page around them (`plain_document.rs`).
+
+`tests/browser/script_http.rs` checks the hand-over against a loopback server.
+
 ## Debug a page
 
 Press **F12** and choose **Quellen**. The source list includes inline scripts,

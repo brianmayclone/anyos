@@ -15,6 +15,8 @@ use libwebview::js::Destination;
 
 #[path = "http/target.rs"]
 mod target;
+#[path = "http/download.rs"]
+pub(crate) mod download;
 #[path = "http/partial.rs"]
 mod partial;
 #[path = "http/event_stream.rs"]
@@ -46,7 +48,98 @@ pub struct Response {
     pub body: Vec<u8>,
     /// The final URL after all redirects.
     pub final_url: Option<Url>,
+    /// The body is a file that is still on its way.
+    pub transfer: Option<Transfer>,
     pub timing: RequestTiming,
+}
+
+/// An open connection that delivers a file. Closed when dropped.
+pub struct Transfer {
+    sock: u32,
+    tls: Option<crate::tls::TlsHandle>,
+    /// Body bytes that came together with the headers.
+    pub(crate) first: Vec<u8>,
+}
+
+/// Open `Transfer`s. The system closes the connections of a thread when it
+/// ends, so the network workers stay while there are any.
+static TRANSFERS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn transfers_open() -> bool {
+    TRANSFERS.load(core::sync::atomic::Ordering::SeqCst) != 0
+}
+
+impl Transfer {
+    /// The next bytes, 0 at the end or after a long silence.
+    pub(crate) fn read(&mut self, buf: &mut [u8]) -> usize {
+        let start = anyos_std::sys::uptime_ms();
+        // Encrypted connections wait in the same way inside `tls`.
+        while self.tls.is_none() && net::tcp_recv_available(self.sock) == 0 {
+            if anyos_std::sys::uptime_ms().wrapping_sub(start) >= crate::tls::PATIENCE_MS {
+                return 0;
+            }
+            anyos_std::process::sleep(RECV_POLL_MS);
+        }
+        recv_some(self.sock, self.tls, buf)
+    }
+}
+
+impl Drop for Transfer {
+    fn drop(&mut self) {
+        crate::tls::be_patient(self.sock, false);
+        close_conn(self.sock, self.tls);
+        TRANSFERS.fetch_sub(1, core::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// What to do with responses that are files rather than documents.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Files {
+    /// Read them like everything else.
+    Read,
+    /// Leave the connection open in `Response::transfer`.
+    HandOver,
+    /// The same for every successful response.
+    HandOverAll,
+}
+
+/// Decide from the headers and, where they do not tell, the first bytes.
+fn hand_over(
+    files: Files,
+    status: u16,
+    headers: &str,
+    body: &mut Vec<u8>,
+    sock: u32,
+    tls: Option<crate::tls::TlsHandle>,
+) -> Option<Transfer> {
+    use download::Verdict;
+    let save = match (files, download::verdict(status, headers)) {
+        (Files::Read, _) => false,
+        (Files::HandOverAll, _) => (200..300).contains(&status),
+        (_, Verdict::Look) => {
+            if body.is_empty() && parse_content_length(headers) != Some(0) {
+                let mut buf = [0u8; RECV_BUF_SIZE];
+                let n = recv_some(sock, tls, &mut buf);
+                body.extend_from_slice(&buf[..n]);
+            }
+            let chunked = find_header_value(headers, "transfer-encoding").is_some();
+            let start = if chunked { find_crlf(body).map_or(body.len(), |n| n + 2) } else { 0 };
+            let known = download::media_type(headers).is_empty() && known_media(&body[start..]);
+            !known && download::binary(&body[start..])
+        }
+        (_, verdict) => verdict == Verdict::Save,
+    };
+    save.then(|| {
+        crate::tls::be_patient(sock, true);
+        TRANSFERS.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+        Transfer { sock, tls, first: core::mem::take(body) }
+    })
+}
+
+/// Pictures and videos without a type are recognised by their first bytes.
+fn known_media(data: &[u8]) -> bool {
+    [&b"\x89PNG"[..], b"\xFF\xD8\xFF", b"GIF8", b"BM", b"\x1A\x45\xDF\xA3"].iter().any(|m| data.starts_with(m))
+        || data.get(8..12) == Some(b"WEBP")
 }
 
 #[derive(Clone, Copy, Default)]
@@ -234,6 +327,8 @@ pub struct ConnPool {
     dns_cache: Vec<DnsCacheEntry>,
     /// The document the current request belongs to.
     pub(crate) referrer: libwebview::js::Referrer,
+    /// How the current request treats files.
+    pub(crate) files: Files,
 }
 
 impl ConnPool {
@@ -242,6 +337,7 @@ impl ConnPool {
             entries: Vec::new(),
             dns_cache: Vec::new(),
             referrer: Default::default(),
+            files: Files::Read,
         }
     }
 
@@ -613,6 +709,11 @@ fn decompress_body(raw: Vec<u8>, encoding: Option<&str>, timing: &mut RequestTim
     timing.cacheable_bytes = None;
     anyos_std::println!("[http] decompression failed ({}B)", raw.len());
     (!raw.is_empty() && !raw.starts_with(&[0x1f, 0x8b]) && looks_like_text(&raw)).then_some(raw)
+}
+
+/// Undo the content coding of a whole file.
+pub(crate) fn unpack(raw: Vec<u8>, headers: &str) -> Option<Vec<u8>> {
+    decompress_body(raw, find_header_value(headers, "content-encoding"), &mut RequestTiming::default())
 }
 
 /// Heuristic: check if the first bytes look like valid text (ASCII/UTF-8)
@@ -1148,6 +1249,7 @@ fn fetch_once(
                     headers,
                     body: Vec::new(),
                     final_url: Some(clone_url(&current)),
+                    transfer: None,
                     timing: RequestTiming { response_status: status, ..timing },
                 });
             }
@@ -1170,9 +1272,26 @@ fn fetch_once(
                 headers,
                 body: Vec::new(),
                 final_url: Some(clone_url(&current)),
+                transfer: None,
                 timing: RequestTiming { response_status: status, ..timing },
             });
         }
+
+        let mut rest = response_buf.split_off(header_end);
+        if destination == FetchDestination::Document && script.is_none() {
+            if let Some(file) = hand_over(pool.files, status, &headers, &mut rest, sock, tls_handle) {
+                timing.fetch_done_ms = anyos_std::sys::uptime_ms();
+                return Ok(Response {
+                    status,
+                    headers,
+                    body: Vec::new(),
+                    final_url: Some(clone_url(&current)),
+                    transfer: Some(file),
+                    timing: RequestTiming { response_status: status, ..timing },
+                });
+            }
+        }
+        let header_str = headers.as_str();
 
         // Only publish validated prefixes of unencoded successful responses.
         // Never retry after publishing a prefix, even if the tail fails.
@@ -1211,7 +1330,7 @@ fn fetch_once(
         };
         // 6. Read body (chunked or content-length or until close).
         let Some((body, reusable)) = read_response_body(
-            sock, tls_handle, &current, header_str, &response_buf[header_end..],
+            sock, tls_handle, &current, header_str, &rest,
             matches!(status, 204 | 304) || method == "HEAD", &mut timing,
             if report_prefix { Some(&mut report) } else { None }, partial_len,
         ) else {
@@ -1259,6 +1378,7 @@ fn fetch_once(
             headers,
             body,
             final_url: Some(clone_url(&current)),
+            transfer: None,
             timing: RequestTiming { response_status: status, ..timing },
         });
     }
@@ -1383,12 +1503,25 @@ pub fn fetch_post(
                 headers,
                 body: Vec::new(),
                 final_url: Some(clone_url(&current)),
+                transfer: None,
                 timing: RequestTiming { response_status: status, ..timing },
             });
         }
 
+        let mut rest = response_buf.split_off(header_end);
+        if let Some(file) = hand_over(pool.files, status, &headers, &mut rest, sock, tls_handle) {
+            timing.fetch_done_ms = anyos_std::sys::uptime_ms();
+            return Ok(Response {
+                status,
+                headers,
+                body: Vec::new(),
+                final_url: Some(clone_url(&current)),
+                transfer: Some(file),
+                timing: RequestTiming { response_status: status, ..timing },
+            });
+        }
         let Some((body, reusable)) = read_response_body(
-            sock, tls_handle, &current, header_str, &response_buf[header_end..],
+            sock, tls_handle, &current, &headers, &rest,
             matches!(status, 204 | 304), &mut timing, None, None,
         ) else {
             close_conn(sock, tls_handle);
@@ -1413,6 +1546,7 @@ pub fn fetch_post(
             headers,
             body,
             final_url: Some(clone_url(&current)),
+            transfer: None,
             timing: RequestTiming { response_status: status, ..timing },
         });
     }

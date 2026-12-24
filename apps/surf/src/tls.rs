@@ -24,8 +24,21 @@ fn tcp_send(fd: u32, data: &[u8]) -> i32 {
     }
 }
 
+/// How long a download may stay silent before it counts as broken.
+pub(crate) const PATIENCE_MS: u32 = 60_000;
+static PATIENT: [core::sync::atomic::AtomicU32; 32] = [const { core::sync::atomic::AtomicU32::new(0) }; 32];
+
+/// Pages give up on a silent server soon, downloads do not.
+pub(crate) fn be_patient(sock: u32, on: bool) {
+    use core::sync::atomic::Ordering::SeqCst;
+    let (old, new) = if on { (0, sock.wrapping_add(1)) } else { (sock.wrapping_add(1), 0) };
+    let _ = PATIENT.iter().any(|slot| slot.compare_exchange(old, new, SeqCst, SeqCst).is_ok());
+}
+
 fn tcp_recv(fd: u32, buf: &mut [u8]) -> i32 {
     let sock = fd;
+    let patient = PATIENT.iter().any(|slot| slot.load(core::sync::atomic::Ordering::Relaxed) == fd.wrapping_add(1));
+    let limit = if patient { PATIENCE_MS } else { 5_000 };
     let start = anyos_std::sys::uptime_ms();
     loop {
         let avail = net::tcp_recv_available(sock);
@@ -44,7 +57,7 @@ fn tcp_recv(fd: u32, buf: &mut [u8]) -> i32 {
             }
             _ => {}
         }
-        if anyos_std::sys::uptime_ms().wrapping_sub(start) >= 5_000 {
+        if anyos_std::sys::uptime_ms().wrapping_sub(start) >= limit {
             return -1;
         }
         anyos_std::process::sleep(10);

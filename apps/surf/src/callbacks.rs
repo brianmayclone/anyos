@@ -213,12 +213,18 @@ fn handle_page_click(ctrl_id: u32, canvas: Option<((i32, i32, i32), usize)>) {
         }
     }
 
+    // A link can ask for a file instead of a page.
+    let wish = canvas.map(|(_, target)| target).or(hit).and_then(|id| tab.webview.link_download_for_node(id));
+
     // Try link hit first.
     let link = match canvas {
         Some((_, target)) => tab.webview.link_url_for_node(target),
         None => tab.webview.link_url_for(ctrl_id),
     };
     if let Some(link_url) = link {
+        if wish.is_some_and(|wish| crate::downloads::from_page(tab.current_url.as_ref(), link_url, &wish)) {
+            return;
+        }
         let resolved = if link_url.starts_with("file://") {
             String::from(link_url)
         } else if let Some(ref base) = tab.current_url {

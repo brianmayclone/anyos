@@ -801,6 +801,10 @@ fn decode_data_uri_bytes(src: &str, allow_mime: fn(&str) -> bool) -> Option<(Vec
     Some((bytes, String::from(mime)))
 }
 
+pub(crate) fn data_uri_content(src: &str) -> Option<Vec<u8>> {
+    decode_data_uri_bytes(src, |_| true).map(|(bytes, _)| bytes)
+}
+
 /// Parse an image `data:` URI into raw bytes and whether it is SVG.
 pub(crate) fn inline_image(src: &str) -> bool {
     starts_with_ignore_case(src, "data:") || starts_with_ignore_case(src, "blob:")
