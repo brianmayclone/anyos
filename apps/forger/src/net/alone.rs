@@ -69,7 +69,7 @@ pub fn run(options: &str) {
         }
         if now.wrapping_sub(saved) > 30_000 {
             saved = now;
-            snapshot.modifications = sim.world.modifications.clone();
+            snapshot.modifications = sim.moored();
             snapshot.guests = everybody(&server);
             snapshot.favours = sim.life.village.done.clone();
             snapshot.weather = Some(save::WeatherSnapshot::of(&sim.weather));

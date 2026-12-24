@@ -167,7 +167,8 @@ pub fn face_block_id(id: u8, face: Face) -> u8 {
         (block::NEEDLES, Face::Top) => NEEDLE_TOP,
         (block::TORCH, Face::Top) => FLAME,
         (block::WORKBENCH, Face::Top) => BENCH_TOP,
-        (block::WORKBENCH, Face::Bottom) => block::WOOD_PLANKS,
+        (block::WHEEL, Face::Top | Face::Bottom) => DARK,
+        (block::HELM, Face::Top | Face::Bottom) | (block::WORKBENCH, Face::Bottom) => block::WOOD_PLANKS,
         (block::LAMP_ON, _) => LAMP_LIT,
         (block::CABLE_ON, _) => COPPER_LIVE,
         _ => block::item(id),
@@ -272,6 +273,25 @@ fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
             let layer = field(0, row, 1, 6, 43);
             let gap = (row % 21 < 2) as i16;
             (shade([208, 178, 122], layer + patch / 3 + grain / 3 - gap * 34), layer / 2 - gap * 12)
+        }
+        block::HELM => {
+            // A wheel with eight spokes on a panel.
+            let (dx, dy) = (x as i32 * 2 - 63, y as i32 * 2 - 63);
+            let r = dx * dx + dy * dy;
+            let spoke = dx.abs() < 5 || dy.abs() < 5 || (dx - dy).abs() < 7 || (dx + dy).abs() < 7;
+            let (rim, hub) = ((1300..2000).contains(&r), r < 130);
+            let handle = spoke && (2000..3100).contains(&r);
+            let edge = x < 4 || y < 4 || x > 59 || y > 59;
+            let (base, high) = if hub { ([206, 166, 84], 40) } else if rim { ([150, 98, 52], 30) } else if handle || spoke && r < 1300 { ([172, 118, 66], 22) } else if edge { ([116, 78, 46], 14) } else { ([84, 58, 38], -12) };
+            (shade(base, field(x, y, 14, 3, 53) / 2 + grain / 4), high)
+        }
+        block::WHEEL => {
+            // An iron tyre around wood, dark beside it.
+            let (dx, dy) = (x as i32 * 2 - 63, y as i32 * 2 - 63);
+            let r = dx * dx + dy * dy;
+            let spoke = dx.abs() < 6 || dy.abs() < 6 || (dx - dy).abs() < 8 || (dx + dy).abs() < 8;
+            let (base, high) = if r > 3900 { ([44, 36, 31], -30) } else if r > 3100 { ([120, 126, 132], 34) } else if r > 2200 { ([140, 94, 54], 24) } else if r < 240 { ([134, 140, 146], 38) } else if spoke { ([166, 116, 68], 16) } else { ([38, 31, 27], -26) };
+            (shade(base, field(x, y, 5, 5, 54) / 3 + grain / 4), high)
         }
         BENCH_TOP => {
             // Thick boards in a frame, with a rule along one side.

@@ -56,6 +56,8 @@ pub struct Guest {
     way: f32,
     silent: f32,
     bodies: Vec<u32>,
+    /// Body and seat of a craft, as the guest knows it.
+    ride: Option<(u32, V3)>,
     supplies: Option<[u16; block::BLOCK_COUNT]>,
 }
 
@@ -138,6 +140,7 @@ impl Server {
             way: 4.0,
             silent: 0.0,
             bodies: Vec::new(),
+            ride: None,
             supplies: None,
         });
         true
@@ -232,6 +235,10 @@ impl Server {
                 let wall = inside(pos) && !inside(guest.pos);
                 guest.yaw = yaw;
                 guest.pitch = pitch;
+                // On a craft the place comes from there.
+                if guest.ride.is_some() {
+                    return;
+                }
                 if way > guest.way || wall || !(-20.0..400.0).contains(&pos[1]) {
                     guest.out.extend(ToGuest::Teleport(guest.pos).encode());
                 } else {
@@ -303,6 +310,21 @@ impl Server {
                     sim.touch(c);
                 }
             }
+            ToServer::Board([x, y, z]) => {
+                if near([x, y, z]) && guest.ride.is_none() && sim.world.get_block(x, y, z) == block::HELM {
+                    if let Err(why) = sim.board(guest.id, [x, y, z], turned(guest.yaw)) {
+                        guest.out.extend(ToGuest::Cannot(why).encode());
+                    }
+                }
+            }
+            ToServer::Join { body, on } => {
+                let close = sim.bodies.bodies.iter().any(|b| b.id == body && length(sub(b.place(on), eye)) < REACH + 1.0);
+                if close && guest.ride.is_none() {
+                    sim.bodies.join(guest.id, body, on);
+                }
+            }
+            ToServer::Leave => sim.bodies.leave(guest.id),
+            ToServer::Steer(wish) => sim.bodies.steer(guest.id, wish.map(|v| v as f32)),
             ToServer::Talk(id) => {
                 let near = sim.life.creatures.iter().any(|c| c.id == id && length(sub(c.pos, guest.pos)) < REACH);
                 let inventory = &mut guest.inventory;
@@ -421,6 +443,20 @@ impl Server {
         // Helpers leave with their masters.
         sim.life.creatures.retain(|c| c.species != Species::Helper || c.master == HOST || self.guests.iter().any(|g| g.id == c.master));
         for guest in &mut self.guests {
+            match sim.bodies.riding(guest.id) {
+                Some((body, seat)) => {
+                    guest.pos = body.point(seat);
+                    if guest.ride.replace((body.id, seat)) != Some((body.id, seat)) {
+                        guest.out.extend(ToGuest::Ride { body: body.id, seat }.encode());
+                    }
+                }
+                None if guest.ride.take().is_some() => {
+                    guest.pos = crate::physics::craft::footing(&sim.world, guest.pos);
+                    guest.out.extend(ToGuest::Ride { body: 0, seat: [0.0; 3] }.encode());
+                    guest.out.extend(ToGuest::Teleport(guest.pos).encode());
+                }
+                None => {}
+            }
             let way = scale(sub(guest.pos, guest.shown), if length(sub(guest.pos, guest.shown)) > 6.0 { 1.0 } else { (dt * 16.0).min(1.0) });
             guest.shown = add(guest.shown, way);
             guest.stride += sqrt(way[0] * way[0] + way[2] * way[2]);
@@ -522,7 +558,7 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
     });
     out.extend(ToGuest::Things(things.collect()).encode());
     let mut poses = Vec::new();
-    for body in sim.bodies.bodies.iter().filter(|b| near(b.pivot, 120.0)) {
+    for body in sim.bodies.bodies.iter().filter(|b| near(add(b.pivot, b.moved), 120.0)) {
         if !guest.bodies.contains(&body.id) {
             out.extend(ToGuest::Body { id: body.id, pivot: body.pivot, tips: body.tips, parts: body.parts.clone() }.encode());
         }

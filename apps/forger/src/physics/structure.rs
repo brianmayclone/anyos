@@ -18,7 +18,7 @@ pub type Group = Vec<(Cell, u8)>;
 /// Blocks a material reaches sideways from its support.
 fn strength(id: u8) -> u8 {
     match id {
-        block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH => 8,
+        block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL => 8,
         block::STONE | block::SANDSTONE | block::COBBLESTONE | block::BRICK => 6,
         block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::COAL_ORE => 7,
         block::GLASS => 3,
@@ -62,6 +62,13 @@ pub fn falling(world: &World, changed: &[Cell]) -> Vec<Group> {
         }
         let Some(mut parts) = connected(world, start) else { continue };
         parts.retain(|cell| seen.insert(*cell));
+        // A moored raft lies on the water.
+        if parts.len() <= super::craft::LARGEST {
+            let list: Group = parts.iter().map(|&c| (c, at(world, c))).collect();
+            if super::craft::afloat(world, &list) {
+                continue;
+            }
+        }
         groups.extend(split(world, unsupported(world, &parts)));
     }
     groups

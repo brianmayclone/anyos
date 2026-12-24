@@ -307,6 +307,8 @@ fn every_message_survives_the_way() {
         ToGuest::Strike { damage: 4.0, from: [1.0; 3] },
         ToGuest::Left(4),
         ToGuest::Hour(12.5),
+        ToGuest::Ride { body: 7, seat: [1.0, 2.0, 3.0] },
+        ToGuest::Cannot(physics::craft::Refusal::TooHeavy),
     ];
     for m in all {
         let bytes = m.encode();
@@ -406,4 +408,61 @@ fn a_guest_swaps_with_a_villager_and_uses_a_workbench() {
     g.guests[a].client.send(ToServer::Craft(5));
     g.run(10);
     assert_eq!(count(&g, block::GLASS), glass + 1);
+}
+
+#[test]
+fn guests_sail_together() {
+    let mut g = game(false);
+    let (a, b) = (g.join("Ada"), g.join("Bo"));
+    g.run(20);
+    // A cart on a high even place above the start.
+    let [x, _, z] = math::cell(g.guests[a].pos);
+    let y = 140;
+    for i in -14..=14 {
+        for j in -14..=14 {
+            g.sim.world.set_block(x + i, y - 1, z + j, block::BEDROCK);
+        }
+    }
+    for (i, j) in (-1..=1).flat_map(|i| (-2..=1).map(move |j| (i, j))) {
+        g.sim.world.set_block(x + i, y + 1, z + j, block::WOOD_PLANKS);
+        if i != 0 && (j == -2 || j == 1) {
+            g.sim.world.set_block(x + i, y, z + j, block::WHEEL);
+        }
+    }
+    let helm = [x, y + 2, z - 1];
+    g.sim.world.set_block(helm[0], helm[1], helm[2], block::HELM);
+    for (n, at) in [(a, [x as f32 + 0.5, y as f32 + 2.0, z as f32 + 0.5]), (b, [x as f32 + 2.5, y as f32, z as f32 + 1.5])] {
+        g.server.guests[n].pos = at;
+        g.guests[n].pos = at;
+    }
+    g.run(20);
+    // Nobody joins or steers what does not move yet.
+    g.guests[b].client.send(ToServer::Join { body: 1, on: helm });
+    g.guests[b].client.send(ToServer::Steer([1, 0]));
+    g.guests[a].client.send(ToServer::Board(helm));
+    g.run(20);
+    let (body, _) = g.guests[a].client.ride.expect("on board");
+    assert!(g.guests[b].client.ride.is_none());
+    assert_eq!(g.guests[b].sim.world.get_block(helm[0], helm[1], helm[2]), block::AIR);
+    g.guests[b].client.send(ToServer::Join { body, on: [x + 1, y + 1, z + 1] });
+    g.run(10);
+    assert_eq!(g.guests[b].client.ride.map(|r| r.0), Some(body));
+    // Only the first one steers.
+    g.guests[b].client.send(ToServer::Steer([-1, 1]));
+    g.guests[a].client.steer([1, 0]);
+    let before = g.server.guests[b].pos;
+    g.run(60);
+    let way = math::sub(g.server.guests[b].pos, before);
+    assert!(math::length(way) > 2.0, "{way:?}");
+    let seen = g.guests[b].sim.bodies.bodies.iter().find(|c| c.id == body).unwrap();
+    let real = g.sim.bodies.bodies.iter().find(|c| c.id == body).unwrap();
+    assert!(math::length(math::sub(seen.moved, real.moved)) < 1.5);
+    let saved = g.sim.moored().values().filter(|id| **id == block::WHEEL).count();
+    assert_eq!(saved, 4, "a save holds the cart");
+    g.guests[a].client.send(ToServer::Leave);
+    g.guests[b].client.send(ToServer::Leave);
+    g.run(20);
+    assert!(g.guests[a].client.ride.is_none() && g.guests[b].client.ride.is_none());
+    assert_eq!(g.sim.world.modifications.values().filter(|id| **id == block::WHEEL).count(), 4);
+    same(&g.sim.world, &g.guests[b].sim.world);
 }

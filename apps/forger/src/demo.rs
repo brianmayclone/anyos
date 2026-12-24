@@ -22,6 +22,7 @@ enum Scene {
     /// Regions and places of the open world, one after the other.
     Tour(alloc::vec::Vec<Stop>),
     Talk,
+    Craft(crate::physics::Cell),
 }
 
 /// Where to stand and what to look at.
@@ -94,6 +95,27 @@ impl Demo {
         let level = crate::math::length([way[0], 0.0, way[2]]);
         s.player.yaw = crate::math::atan2(way[0], -way[2]);
         s.player.pitch = crate::math::atan2(-way[1], level);
+    }
+
+    /// Take the wheel after three seconds, go ahead, in bends, and get off.
+    fn cruise(&mut self, s: &mut GameState, second: u32, helm: crate::physics::Cell) {
+        if second == 3 && self.stage != 3 {
+            self.stage = 3;
+            anyos_std::println!("forger: boards {}", crate::session::touch(s, helm));
+        }
+        let p = &mut s.player;
+        p.forward = (4..24).contains(&second);
+        p.right = matches!(second, 9..=11 | 18..=19);
+        p.left = matches!(second, 14..=15);
+        if second == 26 && self.stage != 26 {
+            self.stage = 26;
+            p.jump = true;
+        }
+        if second != self.stage && second % 4 == 0 && second < 32 {
+            self.stage = second;
+            let (x, y, z) = p.position();
+            anyos_std::println!("forger: at {} {} {} aboard {}", x as i32, y as i32, z as i32, p.seat.is_some());
+        }
     }
 
     /// Go to somebody, ask, ask again to swap.
@@ -203,6 +225,7 @@ impl Demo {
             Scene::Reload => return self.check_reload(s, second),
             Scene::Tour(_) => return self.travel(s, second),
             Scene::Talk => return self.converse(s, second),
+            Scene::Craft(helm) => return self.cruise(s, second, helm),
             Scene::Collapse => {}
         }
         let [x0, y0, z0] = self.tower;
@@ -300,6 +323,35 @@ pub fn talk(s: &mut GameState) -> Demo {
         }
     }
     Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Talk }
+}
+
+/// A raft with a cabin on the nearest open water.
+pub fn craft(s: &mut GameState) -> Demo {
+    use crate::block::*;
+    let (x0, z0) = s.sim.world.start;
+    let y = crate::world::SEA_LEVEL;
+    let mut at = [x0, y, z0];
+    'search: for r in 1i32..24 {
+        for (dx, dz) in (-r..=r).flat_map(|dx| (-r..=r).map(move |dz| (dx, dz))).filter(|(dx, dz)| dx.abs() == r || dz.abs() == r) {
+            let (x, z) = (x0 + dx * 12, z0 + dz * 12);
+            s.sim.world.ensure_chunks_around(x, z, 2);
+            let w = &s.sim.world;
+            if (-2..=2).all(|i| (-6..=1).all(|j| w.get_block(x + i * 4, y, z + j * 4) == WATER && w.get_block(x + i * 4, y - 1, z + j * 4) == WATER)) {
+                at = [x, y, z];
+                break 'search;
+            }
+        }
+    }
+    let [x, y, z] = at;
+    for (i, j) in (-2..=2).flat_map(|i| (-3..=3).map(move |j| (i, j))) {
+        s.sim.world.set_block(x + i, y, z + j, if i.abs() == 2 { WOOD_LOG } else { WOOD_PLANKS });
+    }
+    for (i, up, j, id) in [(-2, 1, -3, TORCH), (2, 1, -3, TORCH), (0, 1, -1, HELM), (-2, 1, 3, WOOD_LOG), (2, 1, 3, WOOD_LOG), (-2, 2, 3, LAMP), (2, 2, 3, LAMP), (-1, 1, 3, WOOD_PLANKS), (0, 1, 3, WOOD_PLANKS), (1, 1, 3, WOOD_PLANKS)] {
+        s.sim.world.set_block(x + i, y + up, z + j, id);
+    }
+    s.player.move_to(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.9);
+    (s.player.yaw, s.player.pitch) = (0.0, 0.22);
+    Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Craft([x, y + 1, z - 1]) }
 }
 
 /// A pond with torches at its shore beside a hut of two rooms, only one of

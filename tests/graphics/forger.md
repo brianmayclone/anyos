@@ -241,3 +241,8 @@ house has a hole that its people close again. `--talk --tasks` speaks to
 somebody every five seconds, first the question, then the swap, with the tasks
 of a new game in the corner. `forger_life` covers the day of the people, mending
 and swapping, `forger_net` the same for guests of a server.
+
+`--showcase --land=1 --seed=42 --craft` builds a raft on the nearest open water,
+sails it in bends for twenty seconds and gets off. `forger_craft` covers rafts
+and carts: floating, steering, climbing a block, mooring and what is refused.
+`forger_net` lets two guests ride together.

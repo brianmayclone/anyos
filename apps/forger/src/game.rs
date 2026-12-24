@@ -142,12 +142,15 @@ fn run_paused_tick(s: &mut crate::state::GameState) {
 }
 
 fn simulate(s: &mut crate::state::GameState) {
+    crate::session::ride(s);
+    let rides = s.player.seat.is_some();
     let (x, y, z) = s.player.position();
     let wet = s
         .sim
         .world
         .get_block(player::floor(x), player::floor(y + 0.3), player::floor(z))
-        == block::WATER;
+        == block::WATER
+        && !rides;
     s.player.update(STEP, wet);
     let (x, y, z) = s.player.eye_position();
     let submerged = s
@@ -157,7 +160,7 @@ fn simulate(s: &mut crate::state::GameState) {
         == block::WATER;
     if s.vitals.step(
         y - player::EYE_HEIGHT,
-        libphysics_client::is_on_ground(s.player.body_id),
+        rides || libphysics_client::is_on_ground(s.player.body_id),
         wet,
         submerged,
     ) {

@@ -5,6 +5,8 @@
 pub mod bodies;
 #[path = "physics/blast.rs"]
 pub mod blast;
+#[path = "physics/craft.rs"]
+pub mod craft;
 #[path = "physics/flow.rs"]
 pub mod flow;
 #[path = "physics/structure.rs"]

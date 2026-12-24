@@ -59,6 +59,8 @@ pub struct Body {
     pub tips: Option<V3>,
     speed: f32,
     age: f32,
+    /// Somebody steers it instead of letting it fall.
+    pub craft: Option<super::craft::Craft>,
 }
 
 /// What others may want to know about: sound, damage, dust.
@@ -84,6 +86,12 @@ pub struct Bodies {
 impl Bodies {
     pub fn new(seed: u32) -> Self {
         Self { cubes: Vec::new(), bodies: Vec::new(), impacts: Vec::new(), random: Random(seed), bursts: Vec::new(), heard: Vec::new(), next: 1 }
+    }
+
+    /// A number for a new body.
+    pub fn number(&mut self) -> u32 {
+        self.next += 1;
+        self.next
     }
 
     fn count(&self, kind: Kind) -> usize {
@@ -176,6 +184,7 @@ impl Bodies {
                 tips: tree.then_some(away),
                 speed: if tree { 0.35 } else { 0.0 },
                 age: 0.0,
+                craft: None,
             });
         }
     }
@@ -183,7 +192,7 @@ impl Bodies {
     pub fn step(&mut self, world: &mut World, flow: &mut Flow, dt: f32) {
         let mut i = 0;
         while i < self.bodies.len() {
-            if self.bodies[i].fall(world, dt) {
+            if self.bodies[i].craft.is_none() && self.bodies[i].fall(world, dt) {
                 let body = self.bodies.swap_remove(i);
                 self.land(world, flow, body);
             } else {
@@ -227,7 +236,7 @@ impl Bodies {
                 body.parts.retain(|(c, _)| c[1] < low + CRUSHED);
                 self.next += 1;
                 let (pivot, moved) = (body.pivot, body.moved);
-                self.bodies.push(Body { parts: above, id: self.next, pivot, moved, turn: Turn::NONE, tips: None, speed: speed * 0.7, age: 0.0 });
+                self.bodies.push(Body { parts: above, id: self.next, pivot, moved, turn: Turn::NONE, tips: None, speed: speed * 0.7, age: 0.0, craft: None });
             }
         }
         let mut heavy = LOOSE.saturating_sub(self.count(Kind::Loose));
@@ -284,7 +293,7 @@ impl Bodies {
 impl Body {
     /// One that only follows what a server tells.
     pub fn shown(id: u32, pivot: V3, tips: Option<V3>, parts: Group) -> Self {
-        Self { parts, id, pivot, moved: [0.0; 3], turn: Turn::NONE, tips, speed: 0.0, age: 0.0 }
+        Self { parts, id, pivot, moved: [0.0; 3], turn: Turn::NONE, tips, speed: 0.0, age: 0.0, craft: None }
     }
 
     /// Present place of the middle of a block.
@@ -393,7 +402,7 @@ impl Cube {
         self.age += dt;
         let [x, y, z] = cell(self.pos);
         let wet = world.get_block(x, y, z) == block::WATER;
-        let floats = matches!(self.id, block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::LEAVES | block::NEEDLES) || self.kind == Kind::Item;
+        let floats = matches!(self.id, block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::LEAVES | block::NEEDLES) || self.kind == Kind::Item;
         self.vel[1] -= GRAVITY * dt;
         if wet {
             // Wood and small things rise to the surface, stones sink slowly.
