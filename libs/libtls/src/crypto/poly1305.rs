@@ -1,149 +1,124 @@
 //! Poly1305 MAC (RFC 8439).
 //!
-//! One-time authenticator using a 256-bit key (r || s).
+//! One-time authenticator using a 256-bit key (r || s). The number is kept in
+//! limbs of 44, 44 and 42 bits.
 
 pub const TAG_SIZE: usize = 16;
 
-/// Compute Poly1305 MAC.
-///
-/// `key` is 32 bytes: first 16 bytes are `r` (clamped), last 16 are `s`.
-pub fn poly1305(key: &[u8; 32], msg: &[u8]) -> [u8; TAG_SIZE] {
-    let r0 = (le_u32(&key[0..4]) as u64) & 0x3ffffff;
-    let r1 = ((le_u32(&key[3..7]) >> 2) as u64) & 0x3ffff03;
-    let r2 = ((le_u32(&key[6..10]) >> 4) as u64) & 0x3ffc0ff;
-    let r3 = ((le_u32(&key[9..13]) >> 6) as u64) & 0x3f03fff;
-    let r4 = ((le_u32(&key[12..16]) >> 8) as u64) & 0x00fffff;
-    let rr1_5 = r1 * 5;
-    let rr2_5 = r2 * 5;
-    let rr3_5 = r3 * 5;
-    let rr4_5 = r4 * 5;
+const M44: u64 = (1 << 44) - 1;
+const M42: u64 = (1 << 42) - 1;
 
-    // Parse s
-    let s0 = le_u32(&key[16..20]) as u64;
-    let s1 = le_u32(&key[20..24]) as u64;
-    let s2 = le_u32(&key[24..28]) as u64;
-    let s3 = le_u32(&key[28..32]) as u64;
-
-    let mut h0 = 0u64;
-    let mut h1 = 0u64;
-    let mut h2 = 0u64;
-    let mut h3 = 0u64;
-    let mut h4 = 0u64;
-
-    // Process message in 16-byte blocks
-    let mut offset = 0;
-    while offset < msg.len() {
-        let mut block = [0u8; 17];
-        let chunk = (msg.len() - offset).min(16);
-        block[..chunk].copy_from_slice(&msg[offset..offset + chunk]);
-        block[chunk] = 1; // Padding bit
-
-        let n0 = le_u32(&block[0..4]) as u64;
-        let n1 = le_u32(&block[4..8]) as u64;
-        let n2 = le_u32(&block[8..12]) as u64;
-        let n3 = le_u32(&block[12..16]) as u64;
-
-        h0 += n0 & 0x3ffffff;
-        h1 += ((n0 >> 26) | (n1 << 6)) & 0x3ffffff;
-        h2 += ((n1 >> 20) | (n2 << 12)) & 0x3ffffff;
-        h3 += ((n2 >> 14) | (n3 << 18)) & 0x3ffffff;
-        let hibit = if chunk == 16 { 1 << 24 } else { 0 };
-        h4 += (n3 >> 8) | hibit;
-
-        let mut d0 = h0 * r0 + h1 * rr4_5 + h2 * rr3_5 + h3 * rr2_5 + h4 * rr1_5;
-        let mut d1 = h0 * r1 + h1 * r0 + h2 * rr4_5 + h3 * rr3_5 + h4 * rr2_5;
-        let mut d2 = h0 * r2 + h1 * r1 + h2 * r0 + h3 * rr4_5 + h4 * rr3_5;
-        let mut d3 = h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * rr4_5;
-        let mut d4 = h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0;
-
-        // Carry propagation
-        let mut c: u64;
-        c = d0 >> 26;
-        d0 &= 0x3FFFFFF;
-        d1 += c;
-        c = d1 >> 26;
-        d1 &= 0x3FFFFFF;
-        d2 += c;
-        c = d2 >> 26;
-        d2 &= 0x3FFFFFF;
-        d3 += c;
-        c = d3 >> 26;
-        d3 &= 0x3FFFFFF;
-        d4 += c;
-        c = d4 >> 26;
-        d4 &= 0x3FFFFFF;
-        d0 += c * 5;
-        c = d0 >> 26;
-        d0 &= 0x3FFFFFF;
-        d1 += c;
-
-        h0 = d0;
-        h1 = d1;
-        h2 = d2;
-        h3 = d3;
-        h4 = d4;
-
-        offset += 16;
-    }
-
-    let mut c = h1 >> 26;
-    h1 &= 0x3ffffff;
-    h2 += c;
-    c = h2 >> 26;
-    h2 &= 0x3ffffff;
-    h3 += c;
-    c = h3 >> 26;
-    h3 &= 0x3ffffff;
-    h4 += c;
-    c = h4 >> 26;
-    h4 &= 0x3ffffff;
-    h0 += c * 5;
-    c = h0 >> 26;
-    h0 &= 0x3ffffff;
-    h1 += c;
-
-    let mut g0 = h0 + 5;
-    c = g0 >> 26;
-    g0 &= 0x3ffffff;
-    let mut g1 = h1 + c;
-    c = g1 >> 26;
-    g1 &= 0x3ffffff;
-    let mut g2 = h2 + c;
-    c = g2 >> 26;
-    g2 &= 0x3ffffff;
-    let mut g3 = h3 + c;
-    c = g3 >> 26;
-    g3 &= 0x3ffffff;
-    let g4 = (h4 + c).wrapping_sub(1 << 26);
-
-    let mask = (g4 >> 63).wrapping_sub(1);
-    let not_mask = !mask;
-    h0 = (h0 & not_mask) | (g0 & mask);
-    h1 = (h1 & not_mask) | (g1 & mask);
-    h2 = (h2 & not_mask) | (g2 & mask);
-    h3 = (h3 & not_mask) | (g3 & mask);
-    h4 = (h4 & not_mask) | (g4 & mask);
-
-    h0 = (h0 | (h1 << 26)) & 0xffff_ffff;
-    h1 = ((h1 >> 6) | (h2 << 20)) & 0xffff_ffff;
-    h2 = ((h2 >> 12) | (h3 << 14)) & 0xffff_ffff;
-    h3 = ((h3 >> 18) | (h4 << 8)) & 0xffff_ffff;
-
-    let f0 = h0 + s0;
-    let f1 = h1 + s1 + (f0 >> 32);
-    let f2 = h2 + s2 + (f1 >> 32);
-    let f3 = h3 + s3 + (f2 >> 32);
-
-    let mut tag = [0u8; 16];
-    tag[0..4].copy_from_slice(&(f0 as u32).to_le_bytes());
-    tag[4..8].copy_from_slice(&(f1 as u32).to_le_bytes());
-    tag[8..12].copy_from_slice(&(f2 as u32).to_le_bytes());
-    tag[12..16].copy_from_slice(&(f3 as u32).to_le_bytes());
-    tag
+struct Poly1305 {
+    r: [u64; 3],
+    s: [u64; 2],
+    h: [u64; 3],
 }
 
-fn le_u32(data: &[u8]) -> u32 {
-    u32::from_le_bytes([data[0], data[1], data[2], data[3]])
+impl Poly1305 {
+    /// The first 16 bytes of the key are `r` (clamped), the last 16 are `s`.
+    fn new(key: &[u8; 32]) -> Self {
+        let (t0, t1) = (le_u64(&key[0..8]), le_u64(&key[8..16]));
+        Self {
+            r: [
+                t0 & 0xffc_0fff_ffff,
+                (t0 >> 44 | t1 << 20) & 0xfff_ffc0_ffff,
+                t1 >> 24 & 0x0ff_ffff_c0f,
+            ],
+            s: [le_u64(&key[16..24]), le_u64(&key[24..32])],
+            h: [0; 3],
+        }
+    }
+
+    /// `top` is the bit above a full block.
+    #[inline(always)]
+    fn block(&mut self, block: &[u8], top: u64) {
+        let (t0, t1) = (le_u64(&block[0..8]), le_u64(&block[8..16]));
+        let [r0, r1, r2] = self.r;
+        let (s1, s2) = (r1 * 20, r2 * 20);
+        let h0 = self.h[0] + (t0 & M44);
+        let h1 = self.h[1] + ((t0 >> 44 | t1 << 20) & M44);
+        let h2 = self.h[2] + (t1 >> 24 | top << 40);
+        let mul = |a: u64, b: u64| a as u128 * b as u128;
+        let d0 = mul(h0, r0) + mul(h1, s2) + mul(h2, s1);
+        let d1 = mul(h0, r1) + mul(h1, r0) + mul(h2, s2) + (d0 >> 44);
+        let d2 = mul(h0, r2) + mul(h1, r1) + mul(h2, r0) + (d1 >> 44);
+        let low = (d0 as u64 & M44) + (d2 >> 42) as u64 * 5;
+        self.h = [low & M44, (d1 as u64 & M44) + (low >> 44), d2 as u64 & M42];
+    }
+
+    /// Whole blocks. The last one is filled up with zeros.
+    fn padded(&mut self, data: &[u8]) {
+        let blocks = data.chunks_exact(16);
+        let rest = blocks.remainder();
+        for block in blocks {
+            self.block(block, 1);
+        }
+        if !rest.is_empty() {
+            let mut last = [0; 16];
+            last[..rest.len()].copy_from_slice(rest);
+            self.block(&last, 1);
+        }
+    }
+
+    fn finish(self) -> [u8; TAG_SIZE] {
+        let [mut h0, mut h1, mut h2] = self.h;
+        for _ in 0..2 {
+            h1 += h0 >> 44;
+            h0 &= M44;
+            h2 += h1 >> 44;
+            h1 &= M44;
+            h0 += (h2 >> 42) * 5;
+            h2 &= M42;
+        }
+        h1 += h0 >> 44;
+        h0 &= M44;
+        // Subtract 2^130 - 5 if that leaves no borrow.
+        let g0 = h0 + 5;
+        let g1 = h1 + (g0 >> 44);
+        let g2 = (h2 + (g1 >> 44)).wrapping_sub(1 << 42);
+        let keep = (g2 >> 63).wrapping_neg();
+        h0 = h0 & keep | g0 & M44 & !keep;
+        h1 = h1 & keep | g1 & M44 & !keep;
+        h2 = h2 & keep | g2 & M42 & !keep;
+        let number = h0 as u128 | (h1 as u128) << 44 | (h2 as u128) << 88;
+        let s = self.s[0] as u128 | (self.s[1] as u128) << 64;
+        number.wrapping_add(s).to_le_bytes()
+    }
+}
+
+/// Compute Poly1305 MAC.
+pub fn poly1305(key: &[u8; 32], msg: &[u8]) -> [u8; TAG_SIZE] {
+    let mut mac = Poly1305::new(key);
+    let blocks = msg.chunks_exact(16);
+    let rest = blocks.remainder();
+    for block in blocks {
+        mac.block(block, 1);
+    }
+    if !rest.is_empty() {
+        let mut last = [0; 16];
+        last[..rest.len()].copy_from_slice(rest);
+        last[rest.len()] = 1;
+        mac.block(&last, 0);
+    }
+    mac.finish()
+}
+
+/// The construction of RFC 8439 Section 2.8:
+/// AAD || pad(AAD) || ciphertext || pad(CT) || len(AAD) || len(CT)
+pub(super) fn aead(key: &[u8; 32], aad: &[u8], data: &[u8]) -> [u8; TAG_SIZE] {
+    let mut mac = Poly1305::new(key);
+    mac.padded(aad);
+    mac.padded(data);
+    let mut lengths = [0; 16];
+    lengths[..8].copy_from_slice(&(aad.len() as u64).to_le_bytes());
+    lengths[8..].copy_from_slice(&(data.len() as u64).to_le_bytes());
+    mac.block(&lengths, 1);
+    mac.finish()
+}
+
+#[inline(always)]
+fn le_u64(data: &[u8]) -> u64 {
+    u64::from_le_bytes([data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]])
 }
 
 #[cfg(test)]

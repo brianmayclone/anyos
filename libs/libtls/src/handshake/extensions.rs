@@ -216,11 +216,16 @@ pub(super) fn client_hello(
     body.extend_from_slice(random); // reuse random as session ID
 
     // Cipher Suites
-    let all_suites: Vec<u16> = CipherSuite::TLS13_SUITES
-        .iter()
-        .chain(CipherSuite::TLS12_SUITES.iter())
-        .map(|s| *s as u16)
-        .collect();
+    let mut all_suites = [CipherSuite::TLS13_SUITES, CipherSuite::TLS12_SUITES];
+    let (mut tls13, mut tls12) = (all_suites[0].to_vec(), all_suites[1].to_vec());
+    if crate::crypto::fast_aes() {
+        // Without the instructions ChaCha20 is faster and stays in front.
+        for suites in [&mut tls13, &mut tls12] {
+            suites.sort_by_key(|suite| suite.is_chacha20());
+        }
+        all_suites = [&tls13, &tls12];
+    }
+    let all_suites: Vec<u16> = all_suites.concat().iter().map(|s| *s as u16).collect();
     push_u16(&mut body, (all_suites.len() * 2) as u16);
     for suite in &all_suites {
         push_u16(&mut body, *suite);

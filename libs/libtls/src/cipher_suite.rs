@@ -42,6 +42,15 @@ impl CipherSuite {
         CipherSuite::EcdheRsaAes256GcmSha384,
     ];
 
+    pub(crate) fn is_chacha20(&self) -> bool {
+        matches!(
+            self,
+            CipherSuite::Chacha20Poly1305Sha256
+                | CipherSuite::EcdheRsaChacha20Poly1305Sha256
+                | CipherSuite::EcdheEcdsaChacha20Poly1305Sha256
+        )
+    }
+
     /// AEAD key size in bytes.
     pub fn key_len(&self) -> usize {
         match self {

@@ -48,7 +48,26 @@ fn small_sigma1(x: u32) -> u32 {
     x.rotate_right(17) ^ x.rotate_right(19) ^ (x >> 10)
 }
 
-fn compress(state: &mut [u32; 8], block: &[u8; BLOCK_SIZE]) {
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[path = "sha256_ni.rs"]
+mod ni;
+
+/// Whole blocks, with the instructions of the processor if it has them.
+fn compress(state: &mut [u32; 8], blocks: &[u8]) {
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if ni::available() {
+        return unsafe { ni::compress(state, blocks, &K) };
+    }
+    portable(state, blocks);
+}
+
+fn portable(state: &mut [u32; 8], blocks: &[u8]) {
+    for block in blocks.chunks_exact(BLOCK_SIZE) {
+        compress_block(state, block);
+    }
+}
+
+fn compress_block(state: &mut [u32; 8], block: &[u8]) {
     let mut w = [0u32; 64];
     for i in 0..16 {
         w[i] = u32::from_be_bytes([
@@ -132,12 +151,9 @@ impl Sha256 {
         }
 
         // Process full blocks
-        while offset + BLOCK_SIZE <= data.len() {
-            let mut block = [0u8; BLOCK_SIZE];
-            block.copy_from_slice(&data[offset..offset + BLOCK_SIZE]);
-            compress(&mut self.state, &block);
-            offset += BLOCK_SIZE;
-        }
+        let whole = (data.len() - offset) / BLOCK_SIZE * BLOCK_SIZE;
+        compress(&mut self.state, &data[offset..offset + whole]);
+        offset += whole;
 
         // Buffer remainder
         if offset < data.len() {
@@ -240,5 +256,22 @@ mod tests {
             0x19, 0xdb, 0x06, 0xc1,
         ];
         assert_eq!(sha256(input), expected);
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64", target_feature = "sse2"))]
+mod instruction_tests {
+    #[test]
+    fn instructions_match_the_portable_version() {
+        if !super::ni::available() {
+            return;
+        }
+        let data: [u8; 640] = core::array::from_fn(|i| (i * 167 + i / 256) as u8);
+        for blocks in 0..=10 {
+            let (mut a, mut b) = (super::H0, super::H0);
+            unsafe { super::ni::compress(&mut a, &data[..blocks * 64], &super::K) };
+            super::portable(&mut b, &data[..blocks * 64]);
+            assert_eq!(a, b);
+        }
     }
 }

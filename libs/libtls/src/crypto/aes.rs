@@ -1,15 +1,16 @@
-//! AES block cipher (FIPS 197) -- constant-time implementation.
+//! AES block cipher (FIPS 197).
 //!
-//! Supports AES-128 and AES-256. Uses bitsliced S-box computation
-//! to avoid table lookups (timing side-channel resistant).
+//! Supports AES-128 and AES-256. This is the portable version with a table
+//! for the S-box. AES-GCM uses the instructions of the processor instead if
+//! it has them (`gcm_ni.rs`).
 
 /// AES block size in bytes.
 pub const BLOCK_SIZE: usize = 16;
 
 /// Expanded AES key schedule.
 pub struct AesKey {
-    round_keys: [[u8; BLOCK_SIZE]; 15], // max 14 rounds + 1
-    rounds: usize,
+    pub(super) round_keys: [[u8; BLOCK_SIZE]; 15], // max 14 rounds + 1
+    pub(super) rounds: usize,
 }
 
 impl AesKey {
@@ -102,9 +103,7 @@ const RCON: [u32; 10] = [
     0x1B000000, 0x36000000,
 ];
 
-// -- S-box (constant-time would use algebraic computation, but for
-//    correctness-first we use the standard table; a bitsliced version
-//    can replace this later for side-channel hardening) --
+// -- S-box --
 
 const SBOX: [u8; 256] = [
     0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,

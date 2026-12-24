@@ -9,23 +9,40 @@ use crate::crypto::aes::{AesKey, BLOCK_SIZE};
 pub struct AesGcm {
     key: AesKey,
     h: [u8; 16], // GHASH key: AES_K(0^128)
+    /// Set if the processor has instructions for both halves of the work.
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    fast: Option<super::gcm_ni::Keys>,
 }
 
 impl AesGcm {
     /// Create AES-128-GCM context.
     pub fn new_128(key: &[u8; 16]) -> Self {
-        let aes_key = AesKey::new_128(key);
-        let mut h = [0u8; 16];
-        aes_key.encrypt_block(&mut h);
-        Self { key: aes_key, h }
+        Self::new(AesKey::new_128(key))
     }
 
     /// Create AES-256-GCM context.
     pub fn new_256(key: &[u8; 32]) -> Self {
-        let aes_key = AesKey::new_256(key);
+        Self::new(AesKey::new_256(key))
+    }
+
+    fn new(key: AesKey) -> Self {
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+        if super::cpu::aes() {
+            let fast = unsafe { super::gcm_ni::keys(&key.round_keys, key.rounds) };
+            return Self { key, h: [0; 16], fast: Some(fast) };
+        }
+        Self::portable(key)
+    }
+
+    fn portable(key: AesKey) -> Self {
         let mut h = [0u8; 16];
-        aes_key.encrypt_block(&mut h);
-        Self { key: aes_key, h }
+        key.encrypt_block(&mut h);
+        Self {
+            key,
+            h,
+            #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+            fast: None,
+        }
     }
 
     /// Encrypt and authenticate.
@@ -35,25 +52,19 @@ impl AesGcm {
     /// - `plaintext`: data to encrypt (modified in place to ciphertext)
     /// - `tag`: 16-byte output authentication tag
     pub fn encrypt(&self, nonce: &[u8; 12], aad: &[u8], plaintext: &mut [u8], tag: &mut [u8; 16]) {
-        // J0 = nonce || 0x00000001
-        let mut j0 = [0u8; 16];
-        j0[..12].copy_from_slice(nonce);
-        j0[15] = 1;
-
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+        if let Some(keys) = &self.fast {
+            unsafe {
+                super::gcm_ni::crypt(keys, nonce, plaintext);
+                *tag = super::gcm_ni::tag(keys, nonce, aad, plaintext);
+            }
+            return;
+        }
         // Encrypt plaintext with CTR mode starting at J0 + 1
-        let mut counter = j0;
+        let mut counter = first_block(nonce);
         inc32(&mut counter);
         ctr_crypt(&self.key, &mut counter, plaintext);
-
-        // GHASH
-        let ghash = ghash(&self.h, aad, plaintext);
-
-        // Tag = GHASH XOR AES_K(J0)
-        let mut enc_j0 = j0;
-        self.key.encrypt_block(&mut enc_j0);
-        for i in 0..16 {
-            tag[i] = ghash[i] ^ enc_j0[i];
-        }
+        *tag = self.tag(nonce, aad, plaintext);
     }
 
     /// Decrypt and verify.
@@ -68,20 +79,7 @@ impl AesGcm {
         ciphertext: &mut [u8],
         tag: &[u8; 16],
     ) -> bool {
-        let mut j0 = [0u8; 16];
-        j0[..12].copy_from_slice(nonce);
-        j0[15] = 1;
-
-        // Compute GHASH over AAD and ciphertext (before decryption)
-        let ghash = ghash(&self.h, aad, ciphertext);
-
-        // Expected tag
-        let mut enc_j0 = j0;
-        self.key.encrypt_block(&mut enc_j0);
-        let mut expected_tag = [0u8; 16];
-        for i in 0..16 {
-            expected_tag[i] = ghash[i] ^ enc_j0[i];
-        }
+        let expected_tag = self.tag(nonce, aad, ciphertext);
 
         // Constant-time tag comparison
         let mut diff = 0u8;
@@ -98,12 +96,37 @@ impl AesGcm {
         }
 
         // Decrypt
-        let mut counter = j0;
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+        if let Some(keys) = &self.fast {
+            unsafe { super::gcm_ni::crypt(keys, nonce, ciphertext) };
+            return true;
+        }
+        let mut counter = first_block(nonce);
         inc32(&mut counter);
         ctr_crypt(&self.key, &mut counter, ciphertext);
 
         true
     }
+
+    fn tag(&self, nonce: &[u8; 12], aad: &[u8], ciphertext: &[u8]) -> [u8; 16] {
+        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+        if let Some(keys) = &self.fast {
+            return unsafe { super::gcm_ni::tag(keys, nonce, aad, ciphertext) };
+        }
+        // Tag = GHASH XOR AES_K(J0)
+        let mut tag = first_block(nonce);
+        self.key.encrypt_block(&mut tag);
+        xor_block(&mut tag, &ghash(&self.h, aad, ciphertext));
+        tag
+    }
+}
+
+/// J0 = nonce || 0x00000001
+fn first_block(nonce: &[u8; 12]) -> [u8; 16] {
+    let mut block = [0u8; 16];
+    block[..12].copy_from_slice(nonce);
+    block[15] = 1;
+    block
 }
 
 /// Increment the rightmost 32 bits of a 128-bit counter.
@@ -240,5 +263,43 @@ mod tests {
 
         // Decrypt and verify
         assert!(gcm.decrypt(&nonce, &[], &mut plaintext, &tag));
+    }
+
+    /// Both versions must agree at every length around the eight blocks that
+    /// go side by side, and with a counter in the last word only.
+    #[test]
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    fn instructions_match_the_portable_version() {
+        if !crate::crypto::cpu::aes() {
+            return;
+        }
+        let mut seed = 1u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 24) as u8
+        };
+        for len in (0..300).chain([1023, 4096, 16384, 16401]) {
+            let key: [u8; 32] = core::array::from_fn(|_| random());
+            let nonce: [u8; 12] = core::array::from_fn(|_| random());
+            let aad: alloc::vec::Vec<u8> = (0..len % 41).map(|_| random()).collect();
+            let plain: alloc::vec::Vec<u8> = (0..len).map(|_| random()).collect();
+            let short: [u8; 16] = key[..16].try_into().unwrap();
+            for (fast, slow) in [
+                (AesGcm::new_128(&short), AesGcm::portable(AesKey::new_128(&short))),
+                (AesGcm::new_256(&key), AesGcm::portable(AesKey::new_256(&key))),
+            ] {
+                assert!(fast.fast.is_some() && slow.fast.is_none());
+                let (mut a, mut b) = (plain.clone(), plain.clone());
+                let (mut tag_a, mut tag_b) = ([0; 16], [0; 16]);
+                fast.encrypt(&nonce, &aad, &mut a, &mut tag_a);
+                slow.encrypt(&nonce, &aad, &mut b, &mut tag_b);
+                assert!(a == b && tag_a == tag_b, "length {len}");
+                assert!(slow.decrypt(&nonce, &aad, &mut a, &tag_a) && a == plain);
+                assert!(fast.decrypt(&nonce, &aad, &mut b, &tag_b) && b == plain);
+                tag_a[len % 16] ^= 1;
+                assert!(!fast.decrypt(&nonce, &aad, &mut b, &tag_a));
+                assert!(b.iter().all(|byte| *byte == 0));
+            }
+        }
     }
 }
