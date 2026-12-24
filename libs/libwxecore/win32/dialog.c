@@ -971,8 +971,10 @@ int WIN(SendDlgItemMessageA, 20) SendDlgItemMessageA(u32 hwnd, int id, u32 msg, 
 
 void wxe_depart(uintptr_t);
 void wxe_departed(uintptr_t);
+int wxe_departing(uintptr_t);
 int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
     if (!hwnd) { SetLastError(1400); return 0; }
+    if (wxe_departing(hwnd)) return 1; // again from its own WM_DESTROY
     Session *s = dialog_for(hwnd);
     if (s && (s == &modeless || s->parent)) {
         if (s->done) return 0;

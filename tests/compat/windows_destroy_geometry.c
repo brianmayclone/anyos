@@ -31,7 +31,7 @@ API void *HeapAlloc(H, U, size_t);
 API int HeapDestroy(H);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 static int frame[4], client[4], origin[2];
-static unsigned seen;
+static unsigned seen, calls;
 static int same(const int *a, const int *b, int n) {
     while (n--) if (a[n] != b[n]) return 0;
     return 1;
@@ -44,6 +44,8 @@ static intptr_t __stdcall proc(H h, U m, uintptr_t w, intptr_t l) {
         CHECK(GetClientRect(h, r) && same(r, client, 4));
         CHECK(ClientToScreen(h, p) && same(p, origin, 2));
         CHECK(ScreenToClient(h, p) && !p[0] && !p[1]);
+        calls++;
+        CHECK(m != 2 || (DestroyWindow(h) && IsWindow(h))); // succeeds without a second round
         seen |= m == 2 ? 1 : 2;
     }
     return DefWindowProcW(h, m, w, l);
@@ -54,7 +56,7 @@ void mainCRTStartup(void) {
     H h = CreateWindowExW(0, c.name, L"Geometry", 0x10cf0000, 60, 70, 320, 240, 0, 0, c.instance, 0);
     CHECK(h && GetWindowRect(h, frame) && GetClientRect(h, client) && ClientToScreen(h, origin));
     CHECK(client[2] > 0 && client[3] > 0);
-    CHECK(DestroyWindow(h) && seen == 3 && !IsWindow(h));
+    CHECK(DestroyWindow(h) && seen == 3 && calls == 2 && !IsWindow(h));
     int r[4], p[2] = {0, 0};
     CHECK(!GetWindowRect(h, r) && !ClientToScreen(h, p));
 

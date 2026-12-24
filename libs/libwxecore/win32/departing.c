@@ -62,6 +62,12 @@ static int find(Window h, Departing *d) {
     return found;
 }
 
+// Whether the window is between the start and the end of its destruction.
+int wxe_departing(Window h) {
+    Departing d;
+    return find(h, &d);
+}
+
 #ifdef _M_IX86
 int __stdcall GetSystemMetrics(int);
 #else

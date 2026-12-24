@@ -717,7 +717,9 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *plac
 // Preserve the final placement until WM_NCDESTROY releases this binding.
 void wxe_depart(uintptr_t);
 void wxe_departed(uintptr_t);
+int wxe_departing(uintptr_t);
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
+    if (wxe_departing(h)) return 1; // again from its own WM_DESTROY
     enter();
     Window64 *b = h ? binding(h) : NULL;
     u32 serial = b && b->proc && b->tid == me() && !b->destroying.length ? b->serial : 0;
