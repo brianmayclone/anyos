@@ -588,6 +588,18 @@ mod tests {
     }
 
     #[test]
+    fn one_size_alone_keeps_the_ratio_of_the_view_box() {
+        for size in ["height='5'", "width='10' height='auto'", "width='100%' height='5'", ""] {
+            let text = alloc::format!("<svg viewBox='0 0 40 20' {size}><rect width='40' height='20'/></svg>");
+            let doc = parser::parse(text.as_bytes()).unwrap();
+            assert_eq!(doc.width, doc.height * 2.0, "{size}");
+            let mut pixels = vec![0u32; 40 * 20];
+            render(&doc, &mut pixels, 40, 20, 0);
+            assert!([0, 39, 40 * 19, 40 * 20 - 1].iter().all(|&at| pixels[at] >> 24 == 255), "{size}");
+        }
+    }
+
+    #[test]
     fn an_inner_svg_keeps_the_outer_size_and_fits_its_own_view_box() {
         let alpha = |body: &str, at: &[(usize, usize)]| {
             let text = alloc::format!("<svg viewBox='0 0 10 10' width='10' height='10'>{body}</svg>");

@@ -463,6 +463,15 @@ impl Parser {
         self.view_box = parse_view_box_attr(attrs);
         self.width  = parse_svg_length(attr_str(attrs, "width" ).as_deref(), self.view_box.map(|v| v[2]));
         self.height = parse_svg_length(attr_str(attrs, "height").as_deref(), self.view_box.map(|v| v[3]));
+        // One size alone brings the other along by the ratio.
+        if let Some([_, _, w, h]) = self.view_box.filter(|v| v[2] > 0.0 && v[3] > 0.0) {
+            let given = |name| attr_str(attrs, name).filter(|text| !text.trim_end().ends_with('%') && text != "auto").is_some();
+            match (given("width"), given("height")) {
+                (false, true) => self.width = self.height * w / h,
+                (true, false) => self.height = self.width * h / w,
+                _ => {}
+            }
+        }
         // Fall back to viewBox dimensions
         if self.width  == 0.0 { self.width  = self.view_box.map(|v| v[2]).unwrap_or(0.0); }
         if self.height == 0.0 { self.height = self.view_box.map(|v| v[3]).unwrap_or(0.0); }

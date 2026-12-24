@@ -510,7 +510,8 @@ pub(super) fn max_content_width(
         if super::is_inside_svg(dom, node_id) {
             return 0;
         }
-        let measured = super::trim_leading_ascii_ws(text);
+        let shown = super::shown_text(text, st);
+        let measured = super::trim_leading_ascii_ws(&shown);
         if measured.is_empty() {
             return 0;
         }

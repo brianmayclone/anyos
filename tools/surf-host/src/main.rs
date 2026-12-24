@@ -5509,12 +5509,29 @@ fn decode_svg(data: &[u8], image_backend: ImageBackend) -> Option<(Vec<u32>, u32
     decode_svg_at_size(data, image_backend, None)
 }
 
+/// resvg does not derive a missing size from the other one.
+fn complete_svg_size(data: &[u8]) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(data).ok()?;
+    let start = text.find("<svg")? + 4;
+    let tag = &text[start..start + text[start..].find('>')?];
+    let missing = match (tag.contains(" width="), tag.contains(" height=")) {
+        (false, true) => "width",
+        (true, false) => "height",
+        _ => return None,
+    };
+    let (w, h) = libwebview::inline_svg::natural_size(data)?;
+    let size = if missing == "width" { w } else { h };
+    Some(format!("{} {missing}=\"{size}\"{}", &text[..start], &text[start..]).into_bytes())
+}
+
 fn decode_svg_at_size(
     data: &[u8], image_backend: ImageBackend, target: Option<(u32, u32)>,
 ) -> Option<(Vec<u32>, u32, u32)> {
     if image_backend == ImageBackend::Anyos {
         return decode_svg_libsvg(data, target);
     }
+    let completed = complete_svg_size(data);
+    let data = completed.as_deref().unwrap_or(data);
     let tree = resvg::usvg::Tree::from_data(data, &resvg::usvg::Options::default()).ok()?;
     let size = tree.size();
     let fallback_w = size.width() as u32;

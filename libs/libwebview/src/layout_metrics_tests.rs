@@ -3041,6 +3041,16 @@ fn stretched_column_items_keep_their_limits_and_keywords() {
 }
 
 #[test]
+fn the_least_width_is_that_of_the_transformed_text() {
+    let mut view = WebView::new_headless(800, 600);
+    for width in ["min-content", "max-content"] {
+        view.set_html_no_js(&alloc::format!(r#"<style>p{{width:{width};font-size:20px}}</style>
+            <p id=a style="text-transform:uppercase">das neueste</p><p id=b>DAS NEUESTE</p>"#));
+        assert_eq!(rect(&view, "a").2, rect(&view, "b").2);
+    }
+}
+
+#[test]
 fn content_minimums_and_margins_count_in_the_width_of_the_parent() {
     let mut view = WebView::new_headless(800, 600);
     view.set_html_no_js(r#"<style>body{margin:0}.f{display:flex;width:200px}.w{width:900px}</style>

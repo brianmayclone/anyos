@@ -3269,6 +3269,14 @@ pub(super) fn layout_children_ex_with_budget(
 }
 
 /// Apply text-transform to a string.
+/// The text as it is painted, which is what has to be measured.
+pub(super) fn shown_text<'a>(text: &'a str, style: &ComputedStyle) -> alloc::borrow::Cow<'a, str> {
+    match style.text_transform {
+        TextTransform::None => text.into(),
+        transform => apply_text_transform(text, transform).into(),
+    }
+}
+
 pub(super) fn apply_text_transform(text: &str, transform: TextTransform) -> String {
     match transform {
         TextTransform::None => String::from(text),
@@ -3777,7 +3785,7 @@ fn min_content_width(
                 .map(|c| measure_text(c.encode_utf8(&mut glyph), fs, custom_font_id, bold, italic).0)
                 .max().unwrap_or(0);
         }
-        for word in text.split_ascii_whitespace().flat_map(breaks::parts) {
+        for word in shown_text(text, st).split_ascii_whitespace().flat_map(breaks::parts) {
             let (w, _) = measure_text(word, fs, custom_font_id, bold, italic);
             let w = w + st.letter_spacing * word.chars().count() as i32 / 100;
             if w > max_w {
