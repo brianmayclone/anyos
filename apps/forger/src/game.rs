@@ -79,6 +79,7 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
         s.fb_w,
         s.fb_h,
         s.settings.shadows_enabled && s.settings.graphics_quality_index() >= 1,
+        now,
     );
     blit_frame_to_canvas(s, false);
 
@@ -170,7 +171,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     s.renderer.yaw = s.player.yaw;
     s.renderer.pitch = s.player.pitch;
     s.renderer
-        .render(ex, ey, ez, s.fb_w, s.fb_h, s.shadows_enabled);
+        .render(ex, ey, ez, s.fb_w, s.fb_h, s.shadows_enabled, now);
     blit_frame_to_canvas(s, true);
 
     s.fps_frame_count += 1;

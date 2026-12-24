@@ -1,0 +1,14 @@
+[package]
+name = "forger-host"
+version = "0.1.0"
+edition = "2021"
+
+# The world, the mesher and the renderer of apps/forger, drawn on Linux by
+# the CPU backend of libs/libgl. See README.md.
+
+[dependencies]
+anyos_std = { path = "../../libs/stdlib", features = ["host"] }
+libgl_client = { path = "../../libs/libgl_client", features = ["host"] }
+png = "0.17"
+
+[workspace]

@@ -21,14 +21,10 @@ mod elf;
 #[cfg(not(feature = "host"))]
 use elf::{Elf64Dyn, Elf64Ehdr, Elf64Phdr, Elf64Sym};
 
-/// Dummy handle for host mode.
 #[cfg(feature = "host")]
-pub struct DlHandle;
-
+mod host;
 #[cfg(feature = "host")]
-unsafe impl Send for DlHandle {}
-#[cfg(feature = "host")]
-unsafe impl Sync for DlHandle {}
+pub use host::{dl_open, dl_sym, DlHandle};
 
 /// Handle to a loaded shared library.
 #[cfg(not(feature = "host"))]

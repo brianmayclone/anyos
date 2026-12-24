@@ -29,6 +29,7 @@ const SUN_HIDDEN_SIZE: f32 = 2.0;
 // Shaders
 // ---------------------------------------------------------------------------
 
+#[path = "render/shaders.rs"]
 mod shaders;
 use crate::surface;
 use shaders::*;
@@ -503,9 +504,9 @@ impl Renderer {
         width: u32,
         height: u32,
         shadows_enabled: bool,
+        now: u32,
     ) {
         // ── Day/Night cycle ──────────────────────────────────────────
-        let now = anyos_std::sys::uptime_ms();
         let day_progress = day_phase(now);
         let sun = compute_sun_state(day_progress);
 
