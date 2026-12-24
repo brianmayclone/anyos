@@ -17,7 +17,10 @@ use alloc::{
 };
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+// Bytes that wait in one direction. A longer write to a byte pipe goes in
+// parts as the reader takes them, a longer message into an empty pipe.
 const MAX: usize = 256 * 1024;
+const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 static SERVERS: Spinlock<Vec<Weak<End>>> = Spinlock::new(Vec::new());
 static REQUEST: AtomicU64 = AtomicU64::new(1);
 
@@ -288,6 +291,15 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
         let (bytes, more) = end.transfer(buf, len, false)?;
         return Ok((1 << 32) | ((more as u64) << 33) | u64::from(bytes));
     }
+    if op == 16 && end.overlapped {
+        // The part of a write that fits now. The caller keeps the rest.
+        if end.ticket != arg {
+            return Err(995);
+        }
+        let buf = super::read_user_u64(attrs).ok_or(998u32)?;
+        let len = attrs.checked_add(8).and_then(super::read_user_u32).ok_or(998u32)?;
+        return end.transfer(buf, len, true).map(|(bytes, _)| (1 << 32) | u64::from(bytes));
+    }
     if op == 15 {
         return Ok(1); // It is a named pipe.
     }
@@ -433,11 +445,18 @@ impl End {
     /// Transfer on a synchronous handle, waiting for data or for room.
     pub(super) fn wait_transfer(self: &Arc<Self>, buffer: u64, len: u32, write: bool) -> Result<(u32, bool), u32> {
         self.waiting.fetch_add(u32::from(!write), Ordering::AcqRel);
+        let mut done = 0;
         let result = loop {
-            match self.transfer(buffer, len, write) {
+            match self.transfer(buffer + u64::from(done), len - done, write) {
+                Ok((n, _)) if write => {
+                    done += n;
+                    if done == len || self.nowait.load(Ordering::Acquire) {
+                        break Ok((done, false));
+                    }
+                }
                 // A full pipe takes nothing without waiting, which is no error.
                 Err(232) if self.nowait.load(Ordering::Acquire) => {
-                    break if write { Ok((0, false)) } else { Err(232) };
+                    break if write { Ok((done, false)) } else { Err(232) };
                 }
                 Err(232) if !user_retirement_requested() => {
                     sys_sleep(1);
@@ -470,6 +489,8 @@ impl End {
         Ok(())
     }
 
+    /// One step without waiting; 232 when there is no data or no room. A write
+    /// to a byte pipe may take only the first part.
     pub(super) fn transfer(
         self: &Arc<Self>,
         buffer: u64,
@@ -487,8 +508,16 @@ impl End {
         }
         let server = self.owner()?;
         let side = usize::from(self.server.is_some());
-        if len as usize > MAX {
-            return Err(87);
+        // A long message is copied before the lock is taken.
+        let mut long = None;
+        if write && !server.byte_stream && len as usize > MAX {
+            if len as usize > MAX_MESSAGE {
+                return Err(1450); // ERROR_NO_SYSTEM_RESOURCES
+            }
+            if !server.channel.lock().queue[1 - side].is_empty() {
+                return Err(232);
+            }
+            long = Some(copy_user_bytes(buffer, len as usize, MAX_MESSAGE).ok_or(998u32)?);
         }
         let mut ch = server.channel.lock();
         self.validate(&ch)?;
@@ -503,11 +532,15 @@ impl End {
                 return Ok((0, false));
             }
             let queue = &mut ch.queue[1 - side];
-            if queue.len() >= 128 || queue.iter().map(Vec::len).sum::<usize>() + len as usize > MAX
-            {
+            let room = MAX.saturating_sub(queue.iter().map(Vec::len).sum::<usize>());
+            let n = if server.byte_stream { room.min(len as usize) } else { len as usize };
+            if n == 0 || queue.len() >= 128 || n > room && (long.is_none() || !queue.is_empty()) {
                 return Err(232);
             }
-            let data = copy_user_bytes(buffer, len as usize, MAX).ok_or(998u32)?;
+            let data = match long {
+                Some(data) => data,
+                None => copy_user_bytes(buffer, n, MAX).ok_or(998u32)?,
+            };
             // A byte stream has one bounded, contiguous pending buffer. A
             // rejected user copy must not consume or publish a partial write.
             if let Some(stream) = queue.back_mut().filter(|_| server.byte_stream) {
@@ -516,7 +549,7 @@ impl End {
             } else {
                 queue.push_back(data);
             }
-            return Ok((len, false));
+            return Ok((n as u32, false));
         }
         self.take(&mut ch.queue[side], buffer, len)
     }
@@ -530,7 +563,7 @@ impl End {
         let look = |queue: &VecDeque<Vec<u8>>| {
             let Some(first) = queue.front() else { return Ok([0; 3]) };
             let n = first.len().min(room as usize);
-            if n != 0 && !copy_to_user_bytes(buffer, &first[..n], MAX) {
+            if n != 0 && !copy_to_user_bytes(buffer, &first[..n], MAX_MESSAGE) {
                 return Err(998);
             }
             let left = if self.byte_stream { 0 } else { first.len() - n };
@@ -556,7 +589,7 @@ impl End {
     fn take(&self, queue: &mut VecDeque<Vec<u8>>, buffer: u64, len: u32) -> Result<(u32, bool), u32> {
         let msg = queue.front_mut().ok_or(232u32)?;
         let n = msg.len().min(len as usize);
-        if n != 0 && !copy_to_user_bytes(buffer, &msg[..n], MAX) {
+        if n != 0 && !copy_to_user_bytes(buffer, &msg[..n], MAX_MESSAGE) {
             return Err(998);
         }
         let more = n < msg.len();

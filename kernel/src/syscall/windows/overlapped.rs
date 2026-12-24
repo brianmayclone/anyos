@@ -82,7 +82,7 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
                 },
             }
         };
-        let result = if ov == 0 && !end.overlapped {
+        let result = if ov == 0 || !end.overlapped {
             end.wait_transfer(buffer, len, write)
         } else {
             end.transfer(buffer, len, write)

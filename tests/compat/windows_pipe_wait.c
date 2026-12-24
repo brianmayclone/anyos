@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Named pipes as installers and .NET use them: a server that polls for its
 // client (PIPE_NOWAIT), overlapped requests with an event, messages longer
-// than the buffer, peeking, cancelling and a completion port.
+// than the buffer, peeking, cancelling, a completion port and writes that are
+// longer than what a pipe holds.
 #include <stdint.h>
 typedef uintptr_t H;
 typedef uint32_t U;
@@ -30,6 +31,7 @@ I int API CancelIoEx(H, Overlapped *);
 I H API CreateIoCompletionPort(H, H, uintptr_t, U);
 I int API GetQueuedCompletionStatus(H, U *, uintptr_t *, Overlapped **, U);
 I H API CreateThread(void *, uintptr_t, U(API *)(void *), void *, U, U *);
+I int API GetExitCodeThread(H, U *);
 I void API Sleep(U);
 #define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
 #define PIPE L"\\\\.\\pipe\\anyos-wait"
@@ -41,6 +43,21 @@ static U API answer(void *arg) {
     U n = 0;
     if (!ReadFile((H)arg, text, 8, &n, 0) || n != 4) return 1;
     return !WriteFile((H)arg, "reply!", 6, &n, 0) || n != 6;
+}
+
+enum { LONG = 3000001 };
+static unsigned char sent[LONG], got[LONG];
+static int same(void) {
+    for (U i = 0; i < LONG; i++)
+        if (got[i] != sent[i]) return 0;
+    return 1;
+}
+// Takes LONG bytes in parts, after a moment in which the pipe fills up.
+static U API drain(void *arg) {
+    U all = 0, n = 0;
+    Sleep(100);
+    while (all < LONG && ReadFile((H)arg, got + all, 70000, &n, 0) && n) all += n;
+    return all;
 }
 
 void entry(void) {
@@ -117,5 +134,47 @@ void entry(void) {
     CHECK(53, ReadFile(client, text, 8, &n, 0) && n == 2 && text[1] == '!');
     CHECK(54, !WaitForSingleObject(thread, 5000));
     CHECK(55, DisconnectNamedPipe(server) && !ReadFile(client, text, 4, &n, 0));
+    CloseHandle(client);
+    CloseHandle(server);
+
+    // Long writes: a byte pipe that waits, then one with overlapped writes
+    for (U i = 0; i < LONG; i++) sent[i] = (unsigned char)(i * 7 + i / 251);
+    U code = 0;
+    server = CreateNamedPipeW(PIPE, DUPLEX, 0, 1, 4096, 4096, 0, 0);
+    client = CreateFileW(PIPE, GENERIC, 0, 0, 3, 0, 0);
+    CHECK(60, server != NONE && client != NONE);
+    thread = CreateThread(0, 0, drain, (void *)client, 0, 0);
+    CHECK(61, WriteFile(server, sent, LONG, &n, 0) && n == LONG);
+    CHECK(62, !WaitForSingleObject(thread, 20000) && GetExitCodeThread(thread, &code) && code == LONG && same());
+    CloseHandle(client);
+    CloseHandle(server);
+    server = CreateNamedPipeW(PIPE, DUPLEX | OVERLAPPED_FLAG, 0, 1, 4096, 4096, 0, 0);
+    client = CreateFileW(PIPE, GENERIC, 0, 0, 3, 0, 0);
+    CHECK(63, server != NONE && client != NONE);
+    Overlapped first = {0}, second = {0};
+    first.event = CreateEventW(0, 1, 0, 0);
+    second.event = CreateEventW(0, 1, 0, 0);
+    CHECK(64, !WriteFile(server, sent, LONG - 5, 0, &first) && GetLastError() == 997);
+    CHECK(65, !WriteFile(server, sent + LONG - 5, 5, 0, &second) && GetLastError() == 997);
+    CHECK(66, WaitForSingleObject(first.event, 50) == 258);
+    for (U i = 0; i < LONG; i++) got[i] = 0;
+    thread = CreateThread(0, 0, drain, (void *)client, 0, 0);
+    CHECK(67, GetOverlappedResult(server, &first, &n, 1) && n == LONG - 5);
+    CHECK(68, GetOverlappedResult(server, &second, &n, 1) && n == 5);
+    CHECK(69, !WaitForSingleObject(thread, 20000) && GetExitCodeThread(thread, &code) && code == LONG && same());
+    // Cancelling a write that waits
+    CHECK(70, !WriteFile(server, sent, LONG, 0, &first) && GetLastError() == 997);
+    CHECK(71, CancelIoEx(server, &first));
+    CHECK(72, !GetOverlappedResult(server, &first, &n, 1) && GetLastError() == 995);
+    CloseHandle(client);
+    CloseHandle(server);
+
+    // One long message arrives whole
+    server = CreateNamedPipeW(PIPE, DUPLEX, MESSAGES, 1, 4096, 4096, 0, 0);
+    client = CreateFileW(PIPE, GENERIC, 0, 0, 3, 0, 0);
+    CHECK(73, server != NONE && client != NONE);
+    CHECK(74, WriteFile(server, sent, LONG, &n, 0) && n == LONG);
+    for (U i = 0; i < LONG; i++) got[i] = 0;
+    CHECK(75, ReadFile(client, got, LONG, &n, 0) && n == LONG && same());
     ExitProcess(0);
 }

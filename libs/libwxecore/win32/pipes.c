@@ -9,7 +9,7 @@ typedef struct {
     int inherit;
 } SecurityAttributes;
 int __stdcall PostQueuedCompletionStatus(DispatchHandle, u32, uintptr_t, uintptr_t);
-int submit_pipe_read(uintptr_t, uintptr_t, const uint64_t *, void *, u32, uintptr_t *, u32 *);
+int submit_pipe_transfer(uintptr_t, uintptr_t, const uint64_t *, void *, u32, uintptr_t *, u32 *, int write);
 int submit_pipe_connection(uintptr_t, uintptr_t, uintptr_t, const uint64_t *, uintptr_t *);
 // The hEvent member of OVERLAPPED in pointer-sized steps
 enum { OV_EVENT = sizeof(void *) == 4 ? 4 : 3 };
@@ -39,11 +39,11 @@ DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
 static int transfer(uintptr_t h, void *data, u32 len, u32 *count, void *overlap, int write) {
     uint64_t binding[2] = {0};
     int attached = !WxeDescriptor(h, 4, (uintptr_t)binding) && binding[0];
-    // Handles of kernel objects are the only ones of named pipes. Their reads
-    // stay pending with a port, an event or neither.
-    if (!write && h - 0x52000000u < 0x1000000u && WxeNamedPipe(15, h, 0, NULL)) {
+    // Handles of kernel objects are the only ones of named pipes. Their
+    // transfers stay pending with a port, an event or neither.
+    if (h - 0x52000000u < 0x1000000u && WxeNamedPipe(15, h, 0, NULL)) {
         uintptr_t ticket = WxeNamedPipe(8, h, 0, NULL);
-        if (ticket) return submit_pipe_read(h, ticket, binding, data, len, overlap, count);
+        if (ticket) return submit_pipe_transfer(h, ticket, binding, data, len, overlap, count, write);
     }
     int ok = write ? WxeWriteFile(h, data, len, count, overlap)
                    : WxeReadFile(h, data, len, count, overlap);
@@ -170,11 +170,11 @@ int wxe_pipe_transfer(u32 h, void *data, u32 len, u32 *done, void *overlap, int 
     u32 count = 0;
     uintptr_t *ov = overlap;
     if (done) *done = 0;
-    if (ov && !write) {
+    if (ov) {
         uint64_t binding[2] = {0};
         WxeDescriptor(h, 4, U(binding));
         uintptr_t ticket = WxeNamedPipe(8, h, 0, NULL);
-        if (ticket) return submit_pipe_read(h, ticket, binding, data, len, ov, done);
+        if (ticket) return submit_pipe_transfer(h, ticket, binding, data, len, ov, done, write);
     }
     // The service signals an event of the Win64 structure.
     uint64_t record[4] = {0};
