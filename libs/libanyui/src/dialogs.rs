@@ -550,6 +550,17 @@ fn show_folder() {
     }
     let path = core::str::from_utf8(dir).unwrap_or("/");
     b.visit(path);
+    let hidden = || {
+        anyos_std::fs::read_dir(path)
+            .is_ok_and(|mut all| all.any(|e| !matches!(e.name.as_str(), "" | "." | "..")))
+    };
+    b.explain(if failed || !b.entries.is_empty() {
+        &[]
+    } else if hidden() {
+        tr("Nothing here can be chosen")
+    } else {
+        tr("This folder is empty")
+    });
     b.fill(path);
     draw_path();
     sync_tools();

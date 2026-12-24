@@ -22,6 +22,8 @@ const FLOW_RIGHT: u32 = 14;
 pub(super) struct Browser {
     pub list: ControlId,
     scroll: ControlId,
+    /// Why the icon view is empty.
+    hint: ControlId,
     flow: ControlId,
     crumbs: ControlId,
     pub entries: Vec<DirEntry>,
@@ -100,6 +102,11 @@ impl Browser {
         crate::anyui_datagrid_set_header_height(list, if compact { 24 } else { 28 });
         let scroll = child(content, ControlKind::ScrollView, DockStyle::Fill, 0, &[]);
         crate::anyui_set_color(scroll, tc.window_bg);
+        let hint = child(scroll, ControlKind::Label, DockStyle::Top, 24, &[]);
+        crate::anyui_set_margin(hint, 0, if compact { 60 } else { 130 }, 0, 0);
+        crate::anyui_set_text_color(hint, tc.text_secondary);
+        crate::anyui_set_state(hint, 1);
+        crate::anyui_set_visible(hint, 0);
         let flow = child(scroll, ControlKind::FlowPanel, DockStyle::Top, 0, &[]);
         crate::anyui_set_margin(flow, 0, 0, FLOW_RIGHT as i32, 0);
         let p = FLOW_PADDING;
@@ -109,6 +116,7 @@ impl Browser {
         Self {
             list,
             scroll,
+            hint,
             flow,
             crumbs,
             entries: Vec::new(),
@@ -238,6 +246,13 @@ impl Browser {
     }
 
     /// Show the entries of `folder` in the current view.
+    /// Say in both views why there is nothing to see. No text while there is.
+    pub fn explain(&self, text: &[u8]) {
+        crate::anyui_set_text(self.list, text.as_ptr(), text.len() as u32);
+        crate::anyui_set_text(self.hint, text.as_ptr(), text.len() as u32);
+        crate::anyui_set_visible(self.hint, !text.is_empty() as u32);
+    }
+
     pub fn fill(&mut self, folder: &str) {
         for id in core::mem::take(&mut self.cells) {
             crate::anyui_remove(id);
