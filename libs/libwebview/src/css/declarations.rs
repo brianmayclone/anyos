@@ -421,6 +421,9 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "translate" => Some(Property::Translate),
         "scale" => Some(Property::Scale),
         "rotate" => Some(Property::Rotate),
+        "perspective" => Some(Property::Perspective),
+        "will-change" => Some(Property::WillChange),
+        "contain" => Some(Property::Contain),
         _ => lower.strip_prefix("-webkit-").filter(|name| is_webkit_alias(name)).and_then(parse_property),
     }
 }

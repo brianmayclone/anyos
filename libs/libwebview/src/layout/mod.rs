@@ -144,6 +144,8 @@ pub struct LayoutBox {
     /// `is_out_of_flow`: position:relative/sticky stay in flow but participate
     /// in the positioned auto-z paint phase.
     pub is_positioned: bool,
+    /// See `ComputedStyle::holds_absolute`.
+    pub(crate) holds_absolute: bool,
     /// What this box stands for if an inline element made it.
     pub inline_role: InlineRole,
     /// Hypothetical in-flow static-position rectangle for abs/fixed alignment.
@@ -432,7 +434,7 @@ impl LayoutBox {
             || (self.effects.transform_sx, self.effects.transform_sy) != (1000, 1000)
             || (self.effects.transform_tx_pct, self.effects.transform_ty_pct) != (0, 0)
             || !self.effects.filter.is_none();
-        (effect || self.is_positioned || self.is_out_of_flow || self.is_fixed || self.is_sticky, effect)
+        (effect || self.holds_absolute || self.is_positioned || self.is_out_of_flow || self.is_fixed || self.is_sticky, effect)
     }
 
     /// Children in document order. Layout appends out-of-flow boxes last.
@@ -520,6 +522,7 @@ impl LayoutBox {
             is_fixed: false,
             is_out_of_flow: false,
             is_positioned: false,
+            holds_absolute: false,
             inline_role: InlineRole::None,
             static_position_x: None,
             static_position_y: None,
@@ -603,7 +606,8 @@ fn apply_transform_rotation(bx: &mut LayoutBox, style: &ComputedStyle) {
     set_rare!(bx, effects, transform_origin_y, style.effects.transform_origin_y);
     set_rare!(bx, effects, transform_origin_y_is_percent, style.effects.transform_origin_y_is_percent);
     set_rare!(bx, effects, transform_rotate, style.effects.transform_rotate);
-    bx.creates_stacking_context |= style.effects.transform_rotate != 0;
+    bx.holds_absolute = style.holds_absolute();
+    bx.creates_stacking_context |= style.is_transformed_layer();
 }
 
 pub(super) fn apply_transform_translation(bx: &mut LayoutBox, style: &ComputedStyle) {
@@ -632,6 +636,9 @@ impl LayoutBox {
     /// Take over another transform. None if the box had none before, since
     /// a transform also changes where positioned descendants belong.
     pub(crate) fn retransform(&mut self, style: &ComputedStyle) -> Option<bool> {
+        if self.holds_absolute != style.holds_absolute() {
+            return None;
+        }
         let before = (self.shift, self.effects.transform_rotate, self.effects.transform_sx, self.effects.transform_sy);
         let [x, y] = transform_shift(self, style);
         let after = (Some([x, y]), style.effects.transform_rotate, style.effects.transform_sx, style.effects.transform_sy);
@@ -1780,7 +1787,7 @@ fn resolve_absolute_alignment_rec(
         return false;
     }
     // All absolute boxes below a positioned one stay within its reach.
-    let contains = bx.node_id.filter(|&id| styles[id].position != Position::Static);
+    let contains = bx.node_id.filter(|&id| styles[id].holds_absolute());
     if let Some(children) = contains.and_then(|id| pseudo.reuse.placed(id, bx, [viewport_w, viewport_h])) {
         bx.children = children;
         return false;
@@ -1795,7 +1802,7 @@ fn resolve_absolute_alignment_rec(
     let mut next_cb_h = cb_h;
 
     if let Some(node_id) = bx.node_id {
-        if styles[node_id].position != Position::Static {
+        if styles[node_id].holds_absolute() {
             next_cb_abs_x = abs_x + bx.border_left_width;
             next_cb_abs_y = abs_y + bx.border_top_width;
             next_cb_w = (bx.width - bx.border_left_width - bx.border_right_width).max(0);
@@ -1893,7 +1900,7 @@ fn resolve_absolute_alignment_rec(
 
                     let item = container.and_then(|parent| static_alignment(parent, style));
                     // The grid area is the padding box if the grid contains the child.
-                    let whole = !is_fixed && container.is_some_and(|parent| parent.position != Position::Static
+                    let whole = !is_fixed && container.is_some_and(|parent| parent.holds_absolute()
                         && matches!(parent.display, Display::Grid | Display::InlineGrid));
                     let (static_start_abs_x, static_start_abs_y, static_size_x, static_size_y) = if whole {
                         (next_cb_abs_x, next_cb_abs_y, next_cb_w, next_cb_h)
@@ -2988,7 +2995,7 @@ pub(super) fn layout_children_ex_with_budget(
         let is_fixed_pos = abs_style.position == Position::Fixed;
         let uses_initial_abs_cb = !is_fixed_pos
             && parent.node_id == Some(dom.find_body().unwrap_or(0))
-            && styles[_parent_node].position == Position::Static;
+            && !styles[_parent_node].holds_absolute();
 
         // Containing block size for the absolute element.
         // CSS 2.1 §10.1: the containing block for an absolutely-positioned

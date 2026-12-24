@@ -1685,7 +1685,9 @@ pub fn apply_declaration(
                 set_rare!(style, effects, object_position_y_is_percent, y_is_percent);
             }
         }
+        Property::Perspective | Property::WillChange | Property::Contain => containing::apply(style, decl),
         Property::Transform => {
+            containing::apply(style, decl);
             // Parse transform functions: translate(x,y), translateX(x), translateY(y)
             if matches!(decl.value, CssValue::None)
                 || matches!(decl.value, CssValue::Keyword(ref k) if k == "none")
@@ -1858,6 +1860,7 @@ pub fn apply_declaration(
             }
         }
         Property::Translate => {
+            containing::apply(style, decl);
             if matches!(decl.value, CssValue::None)
                 || matches!(decl.value, CssValue::Keyword(ref k) if k == "none")
             {
@@ -1875,6 +1878,7 @@ pub fn apply_declaration(
             }
         }
         Property::Scale => {
+            containing::apply(style, decl);
             if matches!(decl.value, CssValue::None)
                 || matches!(decl.value, CssValue::Keyword(ref k) if k == "none")
             {
@@ -1886,6 +1890,7 @@ pub fn apply_declaration(
             }
         }
         Property::Rotate => {
+            containing::apply(style, decl);
             if matches!(decl.value, CssValue::None)
                 || matches!(decl.value, CssValue::Keyword(ref k) if k == "none")
             {
@@ -1952,6 +1957,7 @@ pub fn apply_declaration(
         }
         // Filter
         Property::Filter => {
+            containing::apply(style, decl);
             if matches!(decl.value, CssValue::None) {
                 set_rare!(style, effects, filter, FilterVal::none());
             } else if let CssValue::Keyword(ref kw) = decl.value {

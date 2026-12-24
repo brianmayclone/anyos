@@ -9,6 +9,7 @@ use libjs::{value::JsObject, JsValue};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct QueryStyle {
     position: Position,
+    holds_absolute: bool,
     visibility: Visibility,
     pointer_events_none: bool,
     opacity: u8,
@@ -353,6 +354,7 @@ impl QueryStyle {
         let sides = [&style.border_top, &style.border_right, &style.border_bottom, &style.border_left];
         Self {
             position: style.position,
+            holds_absolute: style.holds_absolute(),
             visibility: style.visibility,
             pointer_events_none: style.pointer_events == PointerEventsVal::None,
             opacity: style.opacity.clamp(0, 255) as u8,
@@ -378,6 +380,10 @@ impl QueryStyle {
             family: style.font_family.clone(),
             more: Some(More::new(style)).filter(|more| *more != More::INITIAL).map(Arc::new),
         }
+    }
+
+    pub(super) fn holds_absolute(&self) -> bool {
+        self.holds_absolute
     }
 
     pub(super) fn position(&self) -> Position {

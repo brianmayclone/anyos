@@ -123,6 +123,8 @@ pub struct StyleEffects {
     pub transform_sx: i32,
     pub transform_sy: i32,
     pub transform_rotate: i32,
+    /// Reasons to hold absolute descendants besides the position, one bit each.
+    pub holds: u8,
     pub filter: FilterVal,
     pub backdrop_filter: FilterVal,
     pub clip_path: ClipPathVal,
@@ -153,6 +155,7 @@ usual!(StyleEffects {
     transform_sx: 1000,
     transform_sy: 1000,
     transform_rotate: 0,
+    holds: 0,
     filter: FilterVal::none(),
     backdrop_filter: FilterVal::none(),
     clip_path: ClipPathVal::None,

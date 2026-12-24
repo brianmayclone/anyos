@@ -862,7 +862,7 @@ impl DisplayList {
         // List marker.
         if let Some(ref marker) = bx.list_marker {
             let font_size = bx.font_size.max(1) as u16;
-            let color = if bx.color != 0 { bx.color } else { 0xFF000000 };
+            let color = bx.color;
             if bx.list_marker_inside {
                 // inside (CSS list-style-position: inside):
                 // block.rs reserved 20px inside the content area by adding 20 to
@@ -912,13 +912,7 @@ impl DisplayList {
                 let font_id = crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic);
                 let scale_x_percent = crate::synthetic_font_width_scale_percent(bx.custom_font_id);
                 let font_size = bx.font_size.max(1) as u16;
-                let color = self.text_clip_color(bx).unwrap_or_else(|| {
-                    if bx.color != 0 {
-                        bx.color
-                    } else {
-                        0xFF000000
-                    }
-                });
+                let color = self.text_clip_color(bx).unwrap_or(bx.color);
                 #[cfg(feature = "host")]
                 if std::env::var_os("SURF_DEBUG_FLATTEN_TEXT").is_some()
                     && !text.trim().is_empty()

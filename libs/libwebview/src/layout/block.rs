@@ -361,13 +361,7 @@ fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
     // - Elements with opacity < 1
     // - Elements with CSS transform
     bx.creates_stacking_context = (style.position != Position::Static && !style.z_index_auto)
-        || style.opacity < 255
-        || style.effects.transform_tx != 0
-        || style.effects.transform_ty != 0
-        || style.effects.transform_tx_pct != 0
-        || style.effects.transform_ty_pct != 0
-        || style.effects.transform_sx != 1000
-        || style.effects.transform_sy != 1000;
+        || style.opacity < 255;
     super::apply_transform_rotation(&mut bx, style);
     // Filter & clip-path
     set_rare!(bx, effects, filter, style.effects.filter.clone());

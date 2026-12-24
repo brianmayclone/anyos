@@ -76,6 +76,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
     macro_rules! each {
         ($($longhand:ident),+ $(,)?) => {{ $(copy_property(style, from, &Property::$longhand);)+ }};
     }
+    containing::copy(style, from, property);
     match property {
         Property::Display => copy!(display, legacy_box, table_part),
         Property::Color => copy!(color),
@@ -290,6 +291,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::ContainerType => copy!(container_type),
         Property::ContainerName => copy!(container_names),
         Property::ScrollBehavior => copy!(scroll_behavior),
+        Property::Perspective | Property::WillChange | Property::Contain => {}
         _ => return false,
     }
     true

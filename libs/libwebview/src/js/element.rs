@@ -4212,7 +4212,8 @@ fn offset_parent(bridge: &super::DomBridge, id: usize) -> Option<usize> {
         let mut parent = dom.nodes.get(id)?.parent;
         while let Some(above) = parent {
             let table = matches!(dom.tag(above), Some(Tag::Td | Tag::Th | Tag::Table));
-            if dom.tag(above) == Some(Tag::Body) || position(above) != Position::Static
+            if dom.tag(above) == Some(Tag::Body)
+                || geometry.controls.get(above).is_some_and(|style| style.holds_absolute())
                 || table && position(id) == Position::Static
             {
                 return Some(above).filter(|_| dom.nodes[above].parent.is_some());
@@ -4250,7 +4251,7 @@ fn el_offset(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     }
     // Offsets from a static body count from the start of the page.
     let origin = parent.filter(|&parent| {
-        geometry.controls.get(parent).is_some_and(|style| style.position() != Position::Static)
+        geometry.controls.get(parent).is_some_and(|style| style.holds_absolute())
             || bridge.with_layout_dom(|dom| dom.tag(parent) != Some(Tag::Body))
     }).and_then(|parent| {
         let [x, y, _, _] = geometry.get(parent).copied().flatten()?;

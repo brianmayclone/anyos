@@ -51,6 +51,7 @@ const SET_FONT_VARIANT: u32 = 1 << 22;
 const SET_CAPTION_SIDE: u32 = 1 << 23;
 const SET_TEXT_WRAP_STYLE: u32 = 1 << 24;
 
+mod containing;
 include!("engine/ua.rs");
 include!("engine/prepared.rs");
 include!("engine/selectors.rs");
