@@ -98,8 +98,24 @@ static void support(void) {
     CHECK(p.textBlocks.count == 1 && ![NSParagraphStyle defaultParagraphStyle].textBlocks.count);
 }
 
+@interface Chooser : NSObject @property int calls; @property (strong) id last; @end
+@implementation Chooser - (void)choose:(id)g { self.calls++; self.last = g; } @end
+// A group made from words tells which of them was chosen.
+static void groups(void) {
+    Chooser *c = [Chooser new];
+    NSToolbarItemGroup *g = [NSToolbarItemGroup groupWithItemIdentifier:@"look" titles:@[@"List", @"Icons", @"Tree"] selectionMode:NSToolbarItemGroupSelectionModeSelectOne labels:nil target:c action:@selector(choose:)];
+    CHECK(g.subitems.count == 3 && [g.subitems[1].title isEqual:@"Icons"]);
+    NSToolbarItem *part = g.subitems[1]; [NSApp sendAction:part.action to:part.target from:part];
+    CHECK(c.calls == 1 && c.last == g && g.selectedIndex == 1 && [g isSelectedAtIndex:1] && ![g isSelectedAtIndex:0]);
+    g = [NSToolbarItemGroup groupWithItemIdentifier:@"style" titles:@[@"B", @"I"] selectionMode:NSToolbarItemGroupSelectionModeSelectAny labels:@[@"Bold", @"Italic"] target:c action:@selector(choose:)];
+    CHECK([g.subitems[0].label isEqual:@"Bold"]);
+    for (part in g.subitems) [NSApp sendAction:part.action to:part.target from:part];
+    CHECK([g isSelectedAtIndex:0] && [g isSelectedAtIndex:1]);
+    part = g.subitems[0]; [NSApp sendAction:part.action to:part.target from:part];
+    CHECK(![g isSelectedAtIndex:0] && [g isSelectedAtIndex:1] && c.calls == 4);
+}
 int main(void) { @autoreleasepool {
-    [NSApplication sharedApplication]; grid(); split(); scrolling(); support();
+    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); groups();
     printf("arrange: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 } }

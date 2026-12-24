@@ -54,6 +54,12 @@ fn by_name(name: &str) -> Option<Value> {
             "hw.cpusubtype" => return Some(Int(2)),
             "hw.optional.arm64" | "hw.optional.floatingpoint" | "hw.optional.neon" | "hw.optional.AdvSIMD"
             | "hw.optional.armv8_crc32" | "hw.optional.armv8_1_atomics" | "hw.optional.arm.FEAT_LSE" | "hw.optional.arm.FEAT_CRC32" => return Some(Int(1)),
+            // The translator has these instructions, and does not have the others.
+            "hw.optional.arm.FEAT_AES" | "hw.optional.arm.FEAT_PMULL" | "hw.optional.arm.FEAT_SHA1" | "hw.optional.arm.FEAT_SHA256"
+            | "hw.optional.arm.FEAT_SHA512" | "hw.optional.arm.FEAT_SHA3" | "hw.optional.armv8_2_sha512" | "hw.optional.armv8_2_sha3"
+            | "hw.optional.arm.FEAT_DotProd" | "hw.optional.arm.FEAT_FCMA" | "hw.optional.arm.FEAT_LRCPC" | "hw.optional.arm.FEAT_FlagM" => return Some(Int(1)),
+            "hw.optional.arm.FEAT_I8MM" | "hw.optional.arm.FEAT_BF16" | "hw.optional.arm.FEAT_FHM" | "hw.optional.arm.FEAT_RDM"
+            | "hw.optional.arm.FEAT_SME" | "hw.optional.arm.FEAT_SME2" | "hw.optional.arm.FEAT_SME_I16I64" => return Some(Int(0)),
             _ if name.starts_with("hw.optional.") || name.starts_with("machdep.cpu.feature") => return None,
             _ => {}
         }

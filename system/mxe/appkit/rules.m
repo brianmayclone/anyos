@@ -17,6 +17,7 @@ static NSView *view_of(id o) { return [o isKindOfClass:[NSView class]] ? o : [o 
 @end
 
 @implementation NSLayoutConstraint
+- (id)animator { return self; }
 @synthesize firstItem = _a, secondItem = _b, firstAttribute = _p, secondAttribute = _q, relation = _r, multiplier = _m, identifier = _name;
 + (id)constraintWithItem:(id)a attribute:(NSLayoutAttribute)p relatedBy:(NSLayoutRelation)r toItem:(id)b attribute:(NSLayoutAttribute)q multiplier:(CGFloat)m constant:(CGFloat)k { NSLayoutConstraint *c = [[[self alloc] init] autorelease]; [c _between:a and:b]; c->_p = p; c->_q = q; c->_r = r; c->_m = m; c->_k = k; c->_priority = REQUIRED; return c; }
 - (id)initWithCoder:(NSCoder *)c {

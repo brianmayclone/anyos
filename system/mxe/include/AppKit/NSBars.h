@@ -65,9 +65,15 @@ typedef NSInteger NSToolbarItemVisibilityPriority;
 @property (readonly) BOOL allowsDuplicatesInToolbar;
 - (void)validate;
 @end
+typedef NS_ENUM(NSInteger, NSToolbarItemGroupSelectionMode) { NSToolbarItemGroupSelectionModeSelectOne, NSToolbarItemGroupSelectionModeSelectAny, NSToolbarItemGroupSelectionModeMomentary };
 @interface NSToolbarItemGroup : NSToolbarItem
 @property (copy) NSArray<NSToolbarItem *> *subitems;
 @property NSInteger selectedIndex;
+@property NSToolbarItemGroupSelectionMode selectionMode;
++ (instancetype)groupWithItemIdentifier:(NSString *)name titles:(NSArray<NSString *> *)titles selectionMode:(NSToolbarItemGroupSelectionMode)mode labels:(nullable NSArray<NSString *> *)labels target:(nullable id)target action:(nullable SEL)action;
++ (instancetype)groupWithItemIdentifier:(NSString *)name images:(NSArray<NSImage *> *)images selectionMode:(NSToolbarItemGroupSelectionMode)mode labels:(nullable NSArray<NSString *> *)labels target:(nullable id)target action:(nullable SEL)action;
+- (BOOL)isSelectedAtIndex:(NSInteger)i;
+- (void)setSelected:(BOOL)on atIndex:(NSInteger)i;
 @end
 
 @interface NSTitlebarAccessoryViewController : NSViewController

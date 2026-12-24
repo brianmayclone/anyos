@@ -27,6 +27,15 @@ typedef NS_ENUM(NSInteger, NSPathStyle) { NSPathStyleStandard, NSPathStylePopUp 
 @property (assign, nullable) id delegate;
 @property (nullable) SEL doubleAction;
 @end
+@interface NSPathCell : NSActionCell
+@property (copy, nullable) NSURL *URL;
+@property NSPathStyle pathStyle;
+@property (copy, nullable) NSArray<NSString *> *allowedTypes;
+@property (copy, nullable) NSString *placeholderString;
+@end
+@interface NSPathComponentCell : NSTextFieldCell
+@property (copy, nullable) NSURL *URL;
+@end
 
 // A text field for several words. Its value is their array.
 @interface NSTokenField : NSTextField
