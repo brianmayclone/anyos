@@ -535,9 +535,10 @@ pub struct ExFatFs {
     cluster_cache: core::cell::UnsafeCell<ClusterCache>,
     /// Exact `(directory cluster, name)` lookup cache for metadata-heavy paths.
     dir_parents: RefCell<BTreeMap<u32, u32>>,
-    /// Directories whose entry says that they are empty, although they have
-    /// clusters. Images of older versions contain them.
-    unsized_dirs: RefCell<BTreeSet<u32>>,
+    /// Directories whose entry does not have their size.
+    unsized_dirs: RefCell<BTreeMap<u32, dir_size::Repair>>,
+    /// The search for more of them.
+    size_search: dir_size::Search,
     dir_lookup_cache: core::cell::UnsafeCell<DirLookupCache>,
     /// True when FAT/bitmap metadata has been modified but not yet flushed to disk.
     /// Set by write_file/alloc_cluster/free_chain, cleared by flush_metadata.
@@ -940,7 +941,8 @@ impl ExFatFs {
             alloc_hint: 0,
             cluster_cache: core::cell::UnsafeCell::new(ClusterCache::new()),
             dir_parents: RefCell::new(BTreeMap::new()),
-            unsized_dirs: RefCell::new(BTreeSet::new()),
+            unsized_dirs: RefCell::new(BTreeMap::new()),
+            size_search: dir_size::Search::Idle,
             dir_lookup_cache: core::cell::UnsafeCell::new(DirLookupCache::new()),
             metadata_dirty: false,
         };
@@ -1099,7 +1101,11 @@ impl ExFatFs {
             *b = 0;
         }
 
-        self.metadata_dirty = false;
+        // Only together with other changes: a volume that is just read, such
+        // as an installation medium, stays as it is.
+        if core::mem::replace(&mut self.metadata_dirty, false) {
+            self.repair_dir_sizes();
+        }
 
         // Note: we do NOT call storage::flush() here (AHCI FLUSH CACHE EXT is
         // extremely expensive — 10-100ms). The drive's own write cache handles
@@ -1207,7 +1213,7 @@ impl ExFatFs {
         if found.attributes & ATTR_DIRECTORY != 0 && found.first_cluster >= 2 {
             self.dir_parents.borrow_mut().insert(found.first_cluster, dir_cluster);
             if found.data_length == 0 {
-                self.unsized_dirs.borrow_mut().insert(found.first_cluster);
+                self.note_unsized(found.first_cluster);
             }
         }
         let cache = unsafe { &mut *self.dir_lookup_cache.get() };
@@ -2110,6 +2116,11 @@ impl ExFatFs {
             let gid = u16::from_le_bytes([buf[i + 8], buf[i + 9]]);
             let mode = u16::from_le_bytes([buf[i + 10], buf[i + 11]]);
             let mode = if mode == 0 { 0xFFF } else { mode };
+            if attributes & ATTR_DIRECTORY != 0
+                && buf[i + 2..i + 4] != Self::entry_set_checksum(&buf[i..], total).to_le_bytes()
+            {
+                self.note_unsized(first_cluster);
+            }
             let collected = Self::collect_name(buf, i, secondary_count, name_length);
             if let Some(name) = Self::utf16_name_to_string(&collected) {
                 complete &= self.dir_cache_insert(
