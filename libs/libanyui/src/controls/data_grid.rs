@@ -197,6 +197,8 @@ pub struct DataGrid {
     edit_cursor: usize,
     /// The whole text of the cell is selected: typing replaces it.
     edit_all: bool,
+    /// The mouse button that is down has ended the editing of a cell.
+    ended_edit: bool,
     /// Per data-row editor kind used by property-grid style value columns.
     /// 0=text, 1=int, 2=bool, 3=color, 4=enum.
     row_editor_kinds: Vec<u8>,
@@ -257,6 +259,7 @@ impl DataGrid {
             edit_buffer: Vec::new(),
             edit_cursor: 0,
             edit_all: false,
+            ended_edit: false,
             row_editor_kinds: Vec::new(),
             row_editor_options: Vec::new(),
             manual_sort: false,
@@ -1779,6 +1782,7 @@ impl Control for DataGrid {
     }
 
     fn handle_mouse_down(&mut self, lx: i32, ly: i32, button: u32) -> EventResponse {
+        self.ended_edit = false;
         if let Some(hit_y) = self.scrollbar_hit_y() {
             if ly >= hit_y {
                 if let Some((track_w, thumb_w, max_scroll)) = self.h_scrollbar_metrics() {
@@ -1866,6 +1870,7 @@ impl Control for DataGrid {
                 _ => false,
             };
             self.commit_edit();
+            self.ended_edit = true;
             return if changed { EventResponse::SUBMIT } else { EventResponse::CONSUMED };
         }
 
@@ -2019,6 +2024,11 @@ impl Control for DataGrid {
         } else {
             // Track clicked column
             self.last_click_col = self.column_at_x(lx).map(|c| c as i32).unwrap_or(-1);
+            // The program first has to learn of the text that this click has ended.
+            // Both changes would be made before it hears of the first one.
+            if core::mem::take(&mut self.ended_edit) {
+                return EventResponse::CONSUMED;
+            }
             if let Some((row, column)) = self.check_box_at(lx, ly) {
                 self.toggle_bool_cell(row, column);
                 return EventResponse::SUBMIT;
