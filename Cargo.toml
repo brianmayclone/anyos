@@ -87,6 +87,7 @@ exclude = [
   "bin/vncd",
   # Host-native tools (built with cargo +stable, not part of anyOS image)
   "tools/surf-host",
+  "tools/preptool",
   "tools/anymail-host",
   "tools/test262-runner",
   "tools/mkfs-corefs-host",

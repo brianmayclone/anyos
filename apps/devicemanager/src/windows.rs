@@ -112,14 +112,6 @@ fn day(date: &str) -> u32 {
     y.saturating_mul(10_000).saturating_add(m * 100).saturating_add(d)
 }
 
-/// Files that belong to the package. Parts for the Windows user interface
-/// have no use here.
-fn needed(setup: &Setup) -> impl Iterator<Item = &String> {
-    setup.files.iter().filter(|name| {
-        let lower = name.to_ascii_lowercase();
-        !lower.ends_with(".dll") && !lower.ends_with(".exe")
-    })
-}
 /// Check the INF and all needed files against the list named in the INF.
 fn check(inf: &str, setup: &Setup, files: &[String], list: &str) -> Trust {
     let bytes = |path: &String| fs::read_to_vec(path).ok();
@@ -131,7 +123,7 @@ fn check(inf: &str, setup: &Setup, files: &[String], list: &str) -> Trust {
     };
     let good = |path: &String| bytes(path).is_some_and(|b| catalog.covers::<Tls>(&b));
     let whole = good(&String::from(inf))
-        && needed(setup).all(|name| locate(files, name).is_none_or(good));
+        && setup.needed().all(|name| locate(files, name).is_none_or(good));
     if whole { Trust::Signed } else { Trust::Changed }
 }
 
@@ -333,7 +325,7 @@ impl Package {
         if let Some(path) = locate(&self.files, &self.catalog) {
             take(path, file_name(path))?;
         }
-        for name in needed(&self.setup) {
+        for name in self.setup.needed() {
             let Some(path) = locate(&self.files, name) else {
                 return Err(format!(
                     "{} {name}",

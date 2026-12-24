@@ -69,6 +69,16 @@ pub struct Setup {
     /// with `hex:`.
     pub values: Vec<(String, String)>,
 }
+impl Setup {
+    /// Files that anyOS uses. Parts for the Windows user interface have no use
+    /// here.
+    pub fn needed(&self) -> impl Iterator<Item = &String> {
+        self.files.iter().filter(|name| {
+            let lower = name.to_ascii_lowercase();
+            !lower.ends_with(".dll") && !lower.ends_with(".exe")
+        })
+    }
+}
 
 pub struct Inf {
     text: String,
