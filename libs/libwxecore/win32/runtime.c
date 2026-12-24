@@ -2339,46 +2339,7 @@ GetLogicalProcessorInformation(ProcessorRecord32 *out, u32 *length) {
     return 1;
 }
 
-// Snapshot both status words before clearing sticky exception flags.
-// Keep rounding, precision, exception masks and denormal modes unchanged.
-u32 WIN(K32GetModuleFileNameExW, 16) K32GetModuleFileNameExW(u32 process, u32 module, u16 *out, u32 cap) {
-    if (process != GetCurrentProcess()) {
-        SetLastError(6);
-        return 0;
-    }
-    if (!out || !cap) {
-        SetLastError(87);
-        return 0;
-    }
-    return GetModuleFileNameW(module, out, cap);
-}
-u32 WIN(K32GetModuleFileNameExA, 16) K32GetModuleFileNameExA(u32 process, u32 module, char *out, u32 cap) {
-    if (process != GetCurrentProcess()) {
-        SetLastError(6);
-        return 0;
-    }
-    if (!out || !cap) {
-        SetLastError(87);
-        return 0;
-    }
-    return GetModuleFileNameA(module, out, cap);
-}
-int WIN(QueryFullProcessImageNameW, 16)
-    QueryFullProcessImageNameW(u32 process, u32 flags, u16 *out, u32 *cap) {
-    if (!cap || flags) {
-        SetLastError(87);
-        return 0;
-    }
-    u32 n = K32GetModuleFileNameExW(process, 0, out, *cap);
-    if (!n)
-        return 0;
-    if (n >= *cap) {
-        SetLastError(122);
-        return 0;
-    }
-    *cap = n;
-    return 1;
-}
+#include "process_names32.h"
 
 static int module_ex(u32 flags, const void *name, u32 *module, int wide) {
     if (!module || (flags & ~7u) || (flags & 3u) == 3u) {
