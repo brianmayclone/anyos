@@ -41,7 +41,7 @@ pub fn show() {
     header.add(&subtitle);
 
     let tabs = ui::TabBar::new(
-        anyos_std::i18n::t("Application|Build|Run|Debug|Dependencies|Connected Services|Designer/UI|AI/Codex"),
+        anyos_std::i18n::t("Application|Build|Run|Debug|Connected Services|Designer/UI|AI/Codex"),
     );
     tabs.set_dock(ui::DOCK_TOP);
     tabs.set_size(DLG_W, 34);
@@ -60,7 +60,6 @@ pub fn show() {
         page("Build", build_text()),
         page("Run", run_text()),
         page("Debug", debug_text()),
-        page("Dependencies", dependencies_text()),
         page("Connected Services", connected_services_text()),
         page("Designer/UI", designer_text()),
         page("AI/Codex", ai_text()),
@@ -69,7 +68,7 @@ pub fn show() {
         win.add(page);
     }
     tabs.connect_panels(&[
-        &pages[0], &pages[1], &pages[2], &pages[3], &pages[4], &pages[5], &pages[6], &pages[7],
+        &pages[0], &pages[1], &pages[2], &pages[3], &pages[4], &pages[5], &pages[6],
     ]);
 
     let footer = ui::View::new();
@@ -257,18 +256,6 @@ fn debug_text() -> String {
         s.debug.breakpoints.len(),
         program.unwrap_or("The built program"),
         program.map_or("", |p| s.debug.arguments(p)),
-    )
-}
-
-fn dependencies_text() -> String {
-    let s = app();
-    let Some(project) = s.current_project.as_ref() else {
-        return String::new();
-    };
-    let deps = crate::logic::crates::dependencies_for_project(project);
-    format!(
-        "Crates: {}\nInstalled/Browse/Updates dialog: available\nSecurity/license checks: pending registry metadata backend\nWorkspace consolidation: pending\n",
-        deps.len()
     )
 }
 

@@ -250,72 +250,37 @@ impl Sidebar {
     }
 
     fn add_crate_nodes(&mut self, parent: u32, project: &Project) {
-        if project.project_type == ProjectType::NodeJS {
-            self.add_node_package_nodes(parent, project);
-            return;
-        }
-        let deps = crate::logic::crates::dependencies_for_project(project);
+        use crate::logic::packages;
+        let t = anyos_std::i18n::t;
+        let used = packages::list(project);
+        let several = packages::files(project).len() > 1;
         let tc = ui::theme::colors();
-        let crates_node = self
-            .tree
-            .add_child(parent, &anyos_std::i18n::tf("Crates ({})", &[&(deps.len())]));
-        self.remember_path(crates_node, "anycode://crates", true);
-        self.set_system_icon(crates_node, "package", tc.text_secondary);
-        let manage_node = self.tree.add_child(crates_node, anyos_std::i18n::t("Manage Crates..."));
-        self.remember_path(manage_node, "anycode://manage-crates", true);
-        self.set_system_icon(manage_node, "package", tc.text_secondary);
+        let root = self.tree.add_child(parent, &anyos_std::i18n::tf("Packages ({})", &[&used.len()]));
+        self.remember_path(root, "anycode://crates", true);
+        self.set_system_icon(root, "package", tc.text_secondary);
+        let manage = self.tree.add_child(root, t("Manage Packages..."));
+        self.remember_path(manage, "anycode://manage-crates", true);
+        self.set_system_icon(manage, "adjustments", tc.text_secondary);
 
-        for kind in [
-            crate::logic::crates::DependencyKind::Normal,
-            crate::logic::crates::DependencyKind::Dev,
-            crate::logic::crates::DependencyKind::Build,
-        ] {
-            let section = self.tree.add_child(crates_node, kind.display_name());
+        for (index, title) in packages::uses(packages::registry(project)).iter().enumerate() {
+            if !used.iter().any(|p| p.section == index) {
+                continue;
+            }
+            let section = self.tree.add_child(root, t(title));
             self.remember_virtual(section);
             self.set_system_icon(section, "packages", tc.text_secondary);
-            for dep in deps.iter().filter(|dep| dep.kind == kind) {
-                let node = self.tree.add_child(
-                    section,
-                    &format!("{} {} ({})", dep.name, dep.version, dep.package_name),
-                );
+            for package in used.iter().filter(|p| p.section == index) {
+                let mut text = format!("{} {}", package.name, package.version);
+                if several {
+                    text.push_str(&format!(" ({})", crate::util::path::basename(crate::util::path::parent(&package.file))));
+                }
+                let node = self.tree.add_child(section, text.trim());
                 self.remember_virtual(node);
                 self.set_system_icon(node, "box", tc.text_secondary);
             }
             self.tree.set_expanded(section, false);
         }
-        self.tree.set_expanded(crates_node, false);
-    }
-
-    fn add_node_package_nodes(&mut self, parent: u32, project: &Project) {
-        let packages = crate::logic::node_packages::packages_for_project(project);
-        let tc = ui::theme::colors();
-        let packages_node = self
-            .tree
-            .add_child(parent, &anyos_std::i18n::tf("NPM Packages ({})", &[&(packages.len())]));
-        self.remember_path(packages_node, "anycode://crates", true);
-        self.set_system_icon(packages_node, "package", tc.text_secondary);
-        let manage_node = self.tree.add_child(packages_node, anyos_std::i18n::t("Manage NPM Packages..."));
-        self.remember_path(manage_node, "anycode://manage-crates", true);
-        self.set_system_icon(manage_node, "package", tc.text_secondary);
-
-        for kind in [
-            crate::logic::node_packages::NodeDependencyKind::Runtime,
-            crate::logic::node_packages::NodeDependencyKind::Dev,
-            crate::logic::node_packages::NodeDependencyKind::Optional,
-        ] {
-            let section = self.tree.add_child(packages_node, kind.display_name());
-            self.remember_virtual(section);
-            self.set_system_icon(section, "packages", tc.text_secondary);
-            for package in packages.iter().filter(|package| package.kind == kind) {
-                let node = self
-                    .tree
-                    .add_child(section, &format!("{} {}", package.name, package.version));
-                self.remember_virtual(node);
-                self.set_system_icon(node, "box", tc.text_secondary);
-            }
-            self.tree.set_expanded(section, false);
-        }
-        self.tree.set_expanded(packages_node, false);
+        self.tree.set_expanded(root, false);
     }
 
     fn add_connected_service_nodes(&mut self, parent: u32, project: &Project) {

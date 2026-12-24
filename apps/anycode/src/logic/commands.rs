@@ -7,8 +7,8 @@ use alloc::vec::Vec;
 use crate::app;
 use crate::app_state::DesignerHistoryEntry;
 use crate::logic::{
-    ai, app_project, assist, build, crates, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense, kernel_project, program_project,
-    language, language_service, live_analysis, lsp, suggest, node_packages, node_project, project, search,
+    ai, app_project, assist, build, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense, kernel_project, program_project,
+    language, language_service, live_analysis, lsp, suggest, node_project, project, search,
     storyboard, subsystem, symbols, tasks,
 };
 use crate::ui::problems_panel::ProblemFilter;
@@ -2409,51 +2409,11 @@ pub fn set_startup_storyboard(storyboard_path: String) {
 }
 
 pub fn manage_crates() {
-    let s = app();
-    let Some(project) = s.current_project.as_ref() else {
-        s.status.set_analysis_status("Open a project first");
+    if app().current_project.is_none() {
+        app().status.set_analysis_status("Open a project first");
         return;
-    };
-    if project.project_type == project::ProjectType::NodeJS {
-        crate::ui::node_package_manager_dialog::show();
-    } else {
-        crate::ui::crate_manager_dialog::show();
     }
-}
-
-pub fn add_node_package(name: String, version: String, kind_index: u32) {
-    let s = app();
-    let Some(ref project) = s.current_project else {
-        s.status.set_analysis_status("Open a Node project first");
-        return;
-    };
-    let kind = node_packages::NodeDependencyKind::from_index(kind_index);
-    match node_packages::add_or_update_package(project, &name, &version, kind) {
-        Ok(()) => {
-            refresh_project_metadata();
-            app()
-                .status
-                .set_analysis_status(&anyos_std::i18n::tf("Updated npm package {}", &[&(name.trim())]));
-        }
-        Err(err) => s.status.set_analysis_status(err),
-    }
-}
-
-pub fn remove_node_package(name: String) {
-    let s = app();
-    let Some(ref project) = s.current_project else {
-        s.status.set_analysis_status("Open a Node project first");
-        return;
-    };
-    match node_packages::remove_package(project, &name) {
-        Ok(()) => {
-            refresh_project_metadata();
-            app()
-                .status
-                .set_analysis_status(&anyos_std::i18n::tf("Removed npm package {}", &[&(name.trim())]));
-        }
-        Err(err) => s.status.set_analysis_status(err),
-    }
+    crate::ui::packages_dialog::show();
 }
 
 pub fn restore_node_packages() {
@@ -2495,10 +2455,8 @@ pub fn auto_restore_node_packages_on_open() {
         return;
     }
     // Those of anyOS are always there, and tools are not needed to run it.
-    let deps: Vec<_> = node_packages::packages_for_project(project)
-        .into_iter()
-        .filter(|p| p.kind == node_packages::NodeDependencyKind::Runtime && !p.name.starts_with("@anyos/"))
-        .collect();
+    let mut deps = super::packages::list(project);
+    deps.retain(|p| p.section == 0 && !p.name.starts_with("@anyos/"));
     if deps.is_empty() {
         return;
     }
@@ -2515,14 +2473,6 @@ pub fn auto_restore_node_packages_on_open() {
     s.output.append_line(
         "[Node] Dependencies missing. Choose Install/Restore in Node Packages to run npm install.",
     );
-}
-
-pub fn check_node_package_updates() {
-    spawn_node_package_task("outdated", tasks::TaskCategory::Check, "npm outdated");
-}
-
-pub fn update_node_packages() {
-    spawn_node_package_task("update", tasks::TaskCategory::Custom, "npm update");
 }
 
 fn spawn_node_package_task(args: &str, category: tasks::TaskCategory, label: &str) {
@@ -2686,57 +2636,6 @@ pub fn show_project_properties() {
         return;
     }
     crate::ui::project_properties_dialog::show();
-}
-
-pub fn check_crate_updates_on_open() {
-    let s = app();
-    let Some(ref project) = s.current_project else {
-        return;
-    };
-    let deps = crates::dependencies_for_project(project);
-    if deps.is_empty() {
-        return;
-    }
-    s.output.append_line(&format!(
-        "[Crates] {}",
-        crates::update_check_message(deps.len())
-    ));
-}
-
-pub fn add_crate_dependency(name: String, version: String, kind_index: u32) {
-    let s = app();
-    let Some(ref project) = s.current_project else {
-        s.status.set_analysis_status("Open a Rust project first");
-        return;
-    };
-    let kind = crates::DependencyKind::from_index(kind_index);
-    match crates::add_dependency(project, &name, &version, kind) {
-        Ok(()) => {
-            refresh_project_metadata();
-            app()
-                .status
-                .set_analysis_status(&anyos_std::i18n::tf("Added crate dependency {}", &[&(name.trim())]));
-        }
-        Err(err) => s.status.set_analysis_status(err),
-    }
-}
-
-pub fn update_crate_dependency(name: String, version: String, kind_index: u32) {
-    let s = app();
-    let Some(ref project) = s.current_project else {
-        s.status.set_analysis_status("Open a Rust project first");
-        return;
-    };
-    let kind = crates::DependencyKind::from_index(kind_index);
-    match crates::update_dependency(project, &name, &version, kind) {
-        Ok(()) => {
-            refresh_project_metadata();
-            app()
-                .status
-                .set_analysis_status(&anyos_std::i18n::tf("Updated crate dependency {}", &[&(name.trim())]));
-        }
-        Err(err) => s.status.set_analysis_status(err),
-    }
 }
 
 pub fn refresh_project_metadata() {
@@ -4042,7 +3941,6 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     refresh_run_config_selector();
     s.git_state = git::GitState::empty();
     find_repository(&workspace_root);
-    check_crate_updates_on_open();
     s.symbol_index.rebuild(&workspace_root);
     let indexed_symbols = s.symbol_index.count();
     s.status

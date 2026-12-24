@@ -430,6 +430,9 @@ impl AiClient {
         }
         let headers = format!("Authorization: Bearer {}\r\n", self.config.api_key);
 
+        if !libhttp_client::init() {
+            return Err(String::from("The network library is missing."));
+        }
         let response = libhttp_client::post_with_headers(
             self.config.api_url(),
             body.as_bytes(),
@@ -553,6 +556,9 @@ impl AiClient {
             self.config.api_key
         );
 
+        if !libhttp_client::init() {
+            return Err(String::from("The network library is missing."));
+        }
         let response = libhttp_client::post_with_headers(
             self.config.api_url(),
             body.as_bytes(),

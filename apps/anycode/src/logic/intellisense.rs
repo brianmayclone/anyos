@@ -3,7 +3,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::logic::language::{self, LanguageId};
-use crate::logic::node_packages;
+use crate::logic::packages;
 use crate::logic::project::Project;
 use crate::logic::symbol_index::{IndexedSymbol, SymbolIndex};
 use crate::logic::symbols::SymbolKind;
@@ -211,13 +211,13 @@ fn push_node_module_completions(
         push_completion(items, prefix, module, module, detail);
     }
     if let Some(project) = project {
-        for package in node_packages::packages_for_project(project) {
+        for package in packages::list(project) {
             push_completion(
                 items,
                 prefix,
                 &package.name,
                 &package.name,
-                package.kind.display_name(),
+                packages::uses(packages::registry(project))[package.section],
             );
         }
     }
