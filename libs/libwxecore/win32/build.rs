@@ -115,6 +115,7 @@ pub fn build() {
     for unit in [
         "runtime",
         "exception",
+        "resource_write",
         "profile",
         "codepages",
         "shlwapi",
@@ -298,6 +299,7 @@ pub fn build() {
                 "profile32.res",
                 "runtime32.obj",
                 "exception32.obj",
+                "resource_write32.obj",
                 "/export:RaiseException=_RaiseException@16",
                 "/export:_CxxThrowException=__CxxThrowException@8",
                 "/export:RtlUnwind=_RtlUnwind@16",

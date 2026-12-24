@@ -1501,7 +1501,10 @@ Filter WIN(SetUnhandledExceptionFilter, 4) SetUnhandledExceptionFilter(Filter ne
     unhandled = next;
     return old;
 }
+#include "resource_write.h"
 int WIN(UnhandledExceptionFilter, 4) UnhandledExceptionFilter(void *info) {
+    const u32 *record = PTR(*(const u32 *)info); // code, flags, nested, address, count, parameters
+    if (record[4] >= 2 && wxe_make_resource_writable(record[0], record[5], record[6])) return -1;
     return unhandled ? unhandled(info) : 1;
 }
 

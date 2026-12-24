@@ -59,7 +59,10 @@ EXPORT Filter SetUnhandledExceptionFilter(Filter next) {
     return __atomic_exchange_n(&top_filter, next, __ATOMIC_ACQ_REL);
 }
 
+#include "win32/resource_write.h"
 EXPORT int UnhandledExceptionFilter(Pointers *info) {
+    const Record *r = info ? info->record : NULL;
+    if (r && r->count >= 2 && wxe_make_resource_writable(r->code, r->params[0], r->params[1])) return -1;
     Filter filter = __atomic_load_n(&top_filter, __ATOMIC_ACQUIRE);
     return filter && info && info->record && info->context ? filter(info) : 0;
 }
