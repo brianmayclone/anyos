@@ -150,7 +150,8 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                # A guest flush would wait for all other writes of the host. The
                # data survives the guest, though not a power cut of the host.
                "-drive", f"if=none,id=os,format={disk_format},cache=unsafe,file={disk}",
-               "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0",
+               "-device", "ahci,id=ahci0",
+               "-device", "nvme,drive=os,serial=anyos" if getattr(args, "nvme", False) else "ide-hd,drive=os,bus=ahci0.0",
                "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off",
                "-netdev", "user,id=n0" + ("" if install or online else ",restrict=on"),
                "-device", "virtio-net-pci,netdev=n0"]
@@ -375,6 +376,7 @@ def parser(*, output_required=True):
     cli.add_argument("--build", type=Path, default=Path("build"))
     cli.add_argument("--kernel", type=Path)
     cli.add_argument("--image", type=Path, help="already installed test disk, read-only snapshot")
+    cli.add_argument("--nvme", action="store_true", help="use an NVMe disk, as most PCs have, instead of SATA")
     cli.add_argument("--output", required=output_required, type=Path)
     return cli
 

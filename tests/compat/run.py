@@ -541,7 +541,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                # A guest flush would wait for all other writes of the host. The
                # data survives the guest, though not a power cut of the host.
                "-drive", f"id=disk0,if=none,format=raw,cache=unsafe,file={drive}",
-               "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
+               *(["-device", "nvme,drive=disk0,serial=anyos"] if args.nvme else
+                 ["-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0"]),
                "-netdev", "user,id=n0" + (",restrict=on" if reboot or args.pressure or built_image else ""),
                "-device", "virtio-net-pci,netdev=n0", "-no-reboot", "-serial", f"file:{log}",
                "-monitor", f"unix:{path},server=on,wait=off"]
@@ -779,6 +780,7 @@ if __name__ == "__main__":
     parser.add_argument("--tcg", action="store_true", help="run without KVM")
     parser.add_argument("--tools", action="store_true", help="also install and run Node.js, gh, rustc and cargo")
     parser.add_argument("--xml-probe", action="store_true", help="also run the offline PE32 and PE32+ XMLDOM tests")
+    parser.add_argument("--nvme", action="store_true", help="use an NVMe disk, as most PCs have, instead of SATA")
     parser.add_argument("--lxe-only", action="store_true", help="skip the Windows programs")
     parser.add_argument("--pressure", action="store_true",
                         help="offline 768 MiB guest for native and Linux paging, CoW and event tests")
