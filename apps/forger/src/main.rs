@@ -303,13 +303,21 @@ fn main() {
                 s.demo = Some(demo::talk(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--craft") {
-                s.demo = Some(demo::craft(s));
+                s.demo = Some(demo::ride::raft(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--cart") {
+                s.demo = Some(demo::ride::cart(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--pond") {
                 s.demo = Some(demo::pond(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--reload") {
                 s.demo = Some(demo::Demo::reload());
+            }
+            // --by-hand: mouse and keys act. --reload-at=20: save and load then.
+            if let Some(demo) = &mut s.demo {
+                demo.by_hand = opts.split_whitespace().any(|arg| arg == "--by-hand");
+                demo.reload_at = number("--reload-at=").or(demo.reload_at);
             }
             if opts.split_whitespace().any(|arg| arg == "--torches") {
                 for (x, z) in [(4, -3), (3, -9), (9, -13), (-9, -19), (12, -22), (-2, 4)] {
@@ -332,6 +340,10 @@ fn main() {
         if opts.split_whitespace().any(|arg| arg == "--host") {
             session::open(s);
         }
+        // --passenger: a second Forger comes and steps on the craft.
+        if opts.split_whitespace().any(|arg| arg == "--passenger") {
+            demo::visitor();
+        }
         // --season=3 --weather=2: a winter day with snowfall.
         let (season, kind) = (number("--season="), number("--weather="));
         if season.is_some() || kind.is_some() {
@@ -350,6 +362,9 @@ fn main() {
         }
         if let Some(address) = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--join=")) {
             session::join(s, address);
+            if opts.split_whitespace().any(|arg| arg == "--aboard") {
+                s.demo = Some(demo::Demo::passenger());
+            }
         }
     }
 

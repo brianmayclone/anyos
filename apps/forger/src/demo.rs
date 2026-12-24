@@ -3,6 +3,8 @@
 use crate::block;
 use crate::state::GameState;
 
+pub mod ride;
+
 /// A tower and a tree in front of the player that come down one after the
 /// other, again and again.
 pub struct Demo {
@@ -10,6 +12,10 @@ pub struct Demo {
     begin: u32,
     stage: u32,
     scene: Scene,
+    /// Only set the scene. Mouse and keys do the rest.
+    pub by_hand: bool,
+    /// Save and load the world after so many seconds.
+    pub reload_at: Option<u32>,
 }
 
 #[derive(PartialEq)]
@@ -22,7 +28,8 @@ enum Scene {
     /// Regions and places of the open world, one after the other.
     Tour(alloc::vec::Vec<Stop>),
     Talk,
-    Craft(crate::physics::Cell),
+    Craft(ride::Cruise),
+    Passenger,
 }
 
 /// Where to stand and what to look at.
@@ -40,13 +47,17 @@ impl Demo {
         let (x, _, z) = s.sim.world.spawn();
         let (x, z) = (x as i32 - W / 2, z as i32 - 17);
         let y = (0..=W).flat_map(|i| [s.sim.world.top(x + i, z), s.sim.world.top(x + i, z + W)]).max().unwrap_or(70);
-        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Collapse };
+        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Collapse, by_hand: false, reload_at: None };
         demo.raise(s);
         demo
     }
 
+    fn of(scene: Scene) -> Demo {
+        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, reload_at: None }
+    }
+
     pub fn year() -> Demo {
-        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Year }
+        Demo::of(Scene::Year)
     }
 
     pub fn tour(s: &GameState) -> Demo {
@@ -80,7 +91,7 @@ impl Demo {
                 stops.push(Stop { from: [x as f32 + 0.5, y, z as f32 + 0.5], to: [x as f32 + 6.0, y - 8.0, z as f32 - 32.0] });
             }
         }
-        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Tour(stops) }
+        Demo::of(Scene::Tour(stops))
     }
 
     /// Four seconds at every stop.
@@ -97,27 +108,6 @@ impl Demo {
         s.player.pitch = crate::math::atan2(-way[1], level);
     }
 
-    /// Take the wheel after three seconds, go ahead, in bends, and get off.
-    fn cruise(&mut self, s: &mut GameState, second: u32, helm: crate::physics::Cell) {
-        if second == 3 && self.stage != 3 {
-            self.stage = 3;
-            anyos_std::println!("forger: boards {}", crate::session::touch(s, helm));
-        }
-        let p = &mut s.player;
-        p.forward = (4..24).contains(&second);
-        p.right = matches!(second, 9..=11 | 18..=19);
-        p.left = matches!(second, 14..=15);
-        if second == 26 && self.stage != 26 {
-            self.stage = 26;
-            p.jump = true;
-        }
-        if second != self.stage && second % 4 == 0 && second < 32 {
-            self.stage = second;
-            let (x, y, z) = p.position();
-            anyos_std::println!("forger: at {} {} {} aboard {}", x as i32, y as i32, z as i32, p.seat.is_some());
-        }
-    }
-
     /// Go to somebody, ask, ask again to swap.
     fn converse(&mut self, s: &mut GameState, second: u32) {
         let (x, y, z) = s.player.position();
@@ -132,47 +122,46 @@ impl Demo {
         let way = crate::math::sub([at[0], at[1] + 1.4, at[2]], [px, py + 1.6, pz]);
         s.player.yaw = crate::math::atan2(way[0], -way[2]);
         s.player.pitch = crate::math::atan2(-way[1], crate::math::length([way[0], 0.0, way[2]]));
-        if second / 5 != self.stage && second > 3 && crate::session::speak(s) {
+        if second / 5 != self.stage && second > 3 && !self.by_hand && crate::session::speak(s) {
             self.stage = second / 5;
             anyos_std::println!("forger: spoke, {} favours done, tasks {:b}", s.goals.favours, s.goals.done);
         }
     }
 
     pub fn reload() -> Demo {
-        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Reload }
+        Demo { reload_at: Some(5), ..Demo::of(Scene::Reload) }
     }
 
     /// What has to be the same after loading.
     fn sums(s: &GameState) -> alloc::string::String {
-        let hash = s.sim.world.modifications.iter().fold(0u32, |h, (&(x, y, z), &id)| {
+        // A craft counts as the blocks it is moored as.
+        let edits = s.sim.moored();
+        let hash = edits.iter().fold(0u32, |h, (&(x, y, z), &id)| {
             [x as u32, y as u32, z as u32, id as u32].iter().fold(h, |h, v| (h ^ v).wrapping_mul(0x0100_0193))
         });
         let supplies: u32 = s.inventory.counts_snapshot().iter().map(|&n| n as u32).sum();
-        let (x, y, z) = s.player.position();
+        let (x, _, z) = s.player.position();
         let w = &s.sim.weather;
         let helpers = s.sim.life.creatures.iter().filter(|c| c.species == crate::life::Species::Helper).count();
         alloc::format!(
-            "edits={} hash={:08x} supplies={} helpers={} place={},{},{} season={} weather={:?} wet={} snow={}",
-            s.sim.world.modifications.len(), hash, supplies, helpers, x as i32, y as i32, z as i32,
+            "tasks={:b} favours={} houses={} edits={} hash={:08x} supplies={} helpers={} place={},{} season={} weather={:?} wet={} snow={}",
+            s.goals.done, s.goals.favours, s.sim.life.village.done.len(), edits.len(), hash, supplies, helpers, x as i32, z as i32,
             (w.season * 100.0) as i32, w.kind, (w.wet * 20.0 + 0.5) as i32, (w.snow * 20.0 + 0.5) as i32
         )
     }
 
-    fn check_reload(&mut self, s: &mut GameState, second: u32) {
-        if self.stage == 0 && second >= 5 {
-            self.stage = 1;
-            let Some(summary) = crate::save::create_world("Reload", s.sim.world.seed, false) else {
-                anyos_std::println!("[forger/reload] cannot create a world");
-                return;
-            };
-            s.current_world_id = summary.id.clone();
-            s.current_world_name = summary.name;
-            crate::save_if_needed(s);
-            let before = Self::sums(s);
-            crate::menu::open_world(s, &summary.id);
-            let after = Self::sums(s);
-            anyos_std::println!("[forger/reload] same={} {} | {}", before == after, before, after);
-        }
+    fn check_reload(s: &mut GameState) {
+        let Some(summary) = crate::save::create_world("Reload", s.sim.world.seed, s.vitals.survival) else {
+            anyos_std::println!("[forger/reload] cannot create a world");
+            return;
+        };
+        s.current_world_id = summary.id.clone();
+        s.current_world_name = summary.name;
+        crate::save_if_needed(s);
+        let before = Self::sums(s);
+        crate::menu::open_world(s, &summary.id);
+        let after = Self::sums(s);
+        anyos_std::println!("[forger/reload] same={} {} | {}", before == after, before, after);
     }
 
     /// Every four seconds another season or weather.
@@ -220,12 +209,17 @@ impl Demo {
 
     pub fn play(&mut self, s: &mut GameState, now: u32) {
         let second = now.wrapping_sub(self.begin) / 1000;
+        if self.reload_at.is_some_and(|at| second >= at) {
+            self.reload_at = None;
+            return Self::check_reload(s);
+        }
         match self.scene {
             Scene::Year => return self.show_year(s, second),
-            Scene::Reload => return self.check_reload(s, second),
+            Scene::Reload => return,
             Scene::Tour(_) => return self.travel(s, second),
             Scene::Talk => return self.converse(s, second),
-            Scene::Craft(helm) => return self.cruise(s, second, helm),
+            Scene::Craft(cruise) => return self.cruise(s, now, cruise),
+            Scene::Passenger => return self.go_aboard(s, second),
             Scene::Collapse => {}
         }
         let [x0, y0, z0] = self.tower;
@@ -287,6 +281,11 @@ pub fn company() {
     anyos_std::process::sleep(5000);
 }
 
+/// A guest of the game in this process.
+pub fn visitor() {
+    anyos_std::process::spawn_here("/Applications/Forger.app/Forger", "Forger --join=127.0.0.1 --aboard --fps-log");
+}
+
 /// The well of the nearest village, and a house with a hole in it.
 pub fn village(s: &mut GameState) -> Demo {
     let (x0, z0) = s.sim.world.start;
@@ -306,7 +305,7 @@ pub fn village(s: &mut GameState) -> Demo {
     }
     let at = |dx: f32, up: f32, dz: f32| [x as f32 + dx, h as f32 + up, z as f32 + dz];
     let stops = alloc::vec![Stop { from: at(1.0, 4.5, -11.0), to: at(4.0, 1.5, 4.0) }, Stop { from: at(-7.0, 3.2, 3.5), to: at(3.0, 1.2, 0.0) }];
-    Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Tour(stops) }
+    Demo::of(Scene::Tour(stops))
 }
 
 /// A talk with somebody in the nearest village, with goods to swap.
@@ -322,36 +321,7 @@ pub fn talk(s: &mut GameState) -> Demo {
             s.inventory.add_block(id);
         }
     }
-    Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Talk }
-}
-
-/// A raft with a cabin on the nearest open water.
-pub fn craft(s: &mut GameState) -> Demo {
-    use crate::block::*;
-    let (x0, z0) = s.sim.world.start;
-    let y = crate::world::SEA_LEVEL;
-    let mut at = [x0, y, z0];
-    'search: for r in 1i32..24 {
-        for (dx, dz) in (-r..=r).flat_map(|dx| (-r..=r).map(move |dz| (dx, dz))).filter(|(dx, dz)| dx.abs() == r || dz.abs() == r) {
-            let (x, z) = (x0 + dx * 12, z0 + dz * 12);
-            s.sim.world.ensure_chunks_around(x, z, 2);
-            let w = &s.sim.world;
-            if (-2..=2).all(|i| (-6..=1).all(|j| w.get_block(x + i * 4, y, z + j * 4) == WATER && w.get_block(x + i * 4, y - 1, z + j * 4) == WATER)) {
-                at = [x, y, z];
-                break 'search;
-            }
-        }
-    }
-    let [x, y, z] = at;
-    for (i, j) in (-2..=2).flat_map(|i| (-3..=3).map(move |j| (i, j))) {
-        s.sim.world.set_block(x + i, y, z + j, if i.abs() == 2 { WOOD_LOG } else { WOOD_PLANKS });
-    }
-    for (i, up, j, id) in [(-2, 1, -3, TORCH), (2, 1, -3, TORCH), (0, 1, -1, HELM), (-2, 1, 3, WOOD_LOG), (2, 1, 3, WOOD_LOG), (-2, 2, 3, LAMP), (2, 2, 3, LAMP), (-1, 1, 3, WOOD_PLANKS), (0, 1, 3, WOOD_PLANKS), (1, 1, 3, WOOD_PLANKS)] {
-        s.sim.world.set_block(x + i, y + up, z + j, id);
-    }
-    s.player.move_to(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.9);
-    (s.player.yaw, s.player.pitch) = (0.0, 0.22);
-    Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Craft([x, y + 1, z - 1]) }
+    Demo::of(Scene::Talk)
 }
 
 /// A pond with torches at its shore beside a hut of two rooms, only one of
@@ -399,7 +369,7 @@ pub fn pond(s: &mut GameState) -> Demo {
     put(13, 1, 3, TORCH);
     let at = |x: f32, up: f32, z: f32| [x0 as f32 + x, y as f32 + up, z0 as f32 + z];
     let stops = alloc::vec![Stop { from: at(10.5, 6.0, 17.5), to: at(9.0, 1.0, 4.0) }, Stop { from: at(6.5, 3.2, 13.5), to: at(4.5, 0.5, 5.0) }];
-    Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Tour(stops) }
+    Demo::of(Scene::Tour(stops))
 }
 
 /// Glass, gates, lamps and explosives on a paved place before the player.
