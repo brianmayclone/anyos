@@ -90,6 +90,7 @@ fn shrink(t: &mut Tcb, seq: u32, mtu: usize, now: u32) -> bool {
         t.snd_nxt = t.snd_una;
         t.stream.short_end = None;
         t.dup_ack_count = 0;
+        super::sack::restart(t);
     } else {
         t.last_send_tick = now.wrapping_sub(RETRANSMIT_TICKS);
     }
@@ -376,6 +377,45 @@ pub(crate) fn write(id: u32, key: u64, data: &[u8], wait_ticks: u32) -> Result<u
     }
 }
 
+fn loopback(t: &Tcb) -> bool {
+    !t.is_ipv6 && t.remote_ip.0[0] == 127
+}
+
+/// Extend a full segment by the full ones behind it.
+fn burst(t: &Tcb, first: usize) -> usize {
+    let mss = mss(t);
+    if first != mss || loopback(t) {
+        return first;
+    }
+    let flight = in_flight(t);
+    let queued = t.send_buf.len().saturating_sub(flight);
+    let room = (t.snd_wnd as usize).min(MAX_IN_FLIGHT).saturating_sub(flight);
+    let all = queued.min(room).min(crate::net::large::MOST);
+    (all - all % mss).max(first)
+}
+
+/// KUnit hook: bursts with much data, a small window and a short rest.
+#[cfg(feature = "kunit")]
+pub(crate) fn kunit_bursts() -> [usize; 4] {
+    let ip = crate::net::types::Ipv4Addr([10, 255, 0, 1]);
+    let mut t = Tcb::new(ip, 61001, ip, 443);
+    t.state = TcpState::Established;
+    t.stream.key = 1;
+    t.snd_wnd = 1 << 20;
+    t.send_buf.resize(200_000, 0);
+    let mut sizes = [0; 4];
+    let mut take = |t: &Tcb, i: usize| sizes[i] = burst(t, next_len(t, 0));
+    take(&t, 0);
+    t.snd_wnd = 5000;
+    take(&t, 1);
+    t.snd_wnd = 1 << 20;
+    t.snd_nxt = t.snd_una.wrapping_add(200_000 - 3000);
+    take(&t, 2);
+    t.snd_nxt = t.snd_una.wrapping_add(200_000 - 80);
+    take(&t, 3);
+    sizes
+}
+
 fn next_len(t: &Tcb, now: u32) -> usize {
     let flight = in_flight(t);
     let queued = t.send_buf.len().saturating_sub(flight);
@@ -391,11 +431,7 @@ fn next_len(t: &Tcb, now: u32) -> usize {
         .saturating_sub(flight);
     // The IPv4 loopback interface accepts complete IP datagrams without
     // Ethernet segmentation. Keep the physical and retransmit MSS intact.
-    let limit = if !t.is_ipv6 && t.remote_ip.0[0] == 127 {
-        LOOPBACK_PAYLOAD
-    } else {
-        mss(t)
-    };
+    let limit = if loopback(t) { LOOPBACK_PAYLOAD } else { mss(t) };
     let n = queued.min(room).min(limit);
     // Minshall's Nagle variant: one outstanding short segment is enough
     // to hold another. A full-size burst need not delay its first tail.
@@ -416,6 +452,7 @@ pub(super) fn acknowledge(t: &mut Tcb, ack: u32, now: u32) {
     peer_activity(t, now);
     t.snd_una = ack;
     t.send_buf.drain(..delta.min(t.send_buf.len()));
+    super::sack::advanced(t);
     if t.stream
         .short_end
         .is_some_and(|end| (ack.wrapping_sub(end) as i32) >= 0)
@@ -461,8 +498,9 @@ pub(crate) fn pump(id: u32, key: u64) {
 
 pub(super) fn pump_in(stack: &NetworkNamespace, id: u32, key: u64) {
     let mut small = [0u8; MSS];
-    let mut burst = alloc::vec::Vec::new();
+    let mut large = alloc::vec::Vec::new();
     let mut stopped = false;
+    let cuts = crate::net::large::supported(stack);
     for step in 0..=SEND_BATCH_SIZE {
         let mut connections = stack.tcp.lock();
         let Some(t) = connections
@@ -482,11 +520,14 @@ pub(super) fn pump_in(stack: &NetworkNamespace, id: u32, key: u64) {
             return;
         }
         let mut n = next_len(t, now);
-        let bytes = if n > MSS && burst.try_reserve(n.saturating_sub(burst.len())).is_ok() {
-            if burst.len() < n {
-                burst.resize(n, 0u8);
+        if cuts {
+            n = burst(t, n);
+        }
+        let bytes = if n > MSS && large.try_reserve(n.saturating_sub(large.len())).is_ok() {
+            if large.len() < n {
+                large.resize(n, 0u8);
             }
-            &mut burst[..n]
+            &mut large[..n]
         } else {
             n = n.min(MSS);
             &mut small[..n]
@@ -539,7 +580,17 @@ pub(super) fn pump_in(stack: &NetworkNamespace, id: u32, key: u64) {
         );
         // A failed driver transmit remains in the retained prefix for the
         // normal retransmission timer. Never ask userspace to resend it.
-        stopped = if t.is_ipv6 {
+        let mss = mss(t);
+        stopped = if cuts && n > mss {
+            use crate::net::types::IpAddr;
+            let ends = if t.is_ipv6 {
+                (IpAddr::V6(t.local_ip6), lp, IpAddr::V6(t.remote_ip6), rp)
+            } else {
+                (IpAddr::V4(t.local_ip), lp, IpAddr::V4(t.remote_ip), rp)
+            };
+            drop(connections);
+            !super::send::send_burst(stack, ends, seq, ack, win, &bytes[..n], mss)
+        } else if t.is_ipv6 {
             let (src, dst) = (t.local_ip6, t.remote_ip6);
             drop(connections);
             !send_segment_v6(stack, src, lp, dst, rp, seq, ack, flags, win, &bytes[..n])

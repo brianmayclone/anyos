@@ -5,6 +5,7 @@
 //! and MAC address reading from EEPROM/RAL registers.
 //! PCI and PCIe variants share the legacy descriptor layout.
 
+mod burst;
 mod controller;
 use controller::Controller;
 
@@ -128,6 +129,7 @@ const E1000_MMIO_VIRT: u64 = 0xFFFF_FFFF_D000_0000;
 
 struct E1000 {
     bdf: (u8, u8, u8),
+    pcie: bool,
     mmio_base: u64, // Virtual address of MMIO region
     mac: [u8; 6],
 
@@ -446,6 +448,7 @@ pub(crate) fn init(request: vtd::Request) -> bool {
     // Store driver state
     let e1000 = E1000 {
         bdf: (pci_dev.bus, pci_dev.device, pci_dev.function),
+        pcie: model == Controller::Pcie82574,
         mmio_base: mmio_virt,
         mac,
         rx,
@@ -527,6 +530,9 @@ pub fn transmit(data: &[u8]) -> bool {
 
     // Update descriptor
     unsafe {
+        // A burst uses the whole descriptor.
+        (*desc_ptr).buffer_addr = e1000.tx.buffer_address(idx);
+        ((*desc_ptr).cso, (*desc_ptr).css, (*desc_ptr).special) = (0, 0, 0);
         (*desc_ptr).length = data.len() as u16;
         (*desc_ptr).cmd = TDESC_CMD_EOP | TDESC_CMD_IFCS | TDESC_CMD_RS;
         (*desc_ptr).status = 0; // Clear DD
@@ -585,6 +591,8 @@ pub fn transmit_batch(frames: &[&[u8]]) -> usize {
 
         // Update descriptor
         unsafe {
+            (*desc_ptr).buffer_addr = e1000.tx.buffer_address(idx);
+            ((*desc_ptr).cso, (*desc_ptr).css, (*desc_ptr).special) = (0, 0, 0);
             (*desc_ptr).length = frame.len() as u16;
             (*desc_ptr).cmd = TDESC_CMD_EOP | TDESC_CMD_IFCS | TDESC_CMD_RS;
             (*desc_ptr).status = 0;
@@ -835,6 +843,12 @@ impl super::NetworkDriver for E1000NetworkDriver {
     }
     fn transmit(&mut self, data: &[u8]) -> bool {
         transmit(data)
+    }
+    fn cuts_bursts(&self) -> bool {
+        burst::cuts_bursts()
+    }
+    fn transmit_burst(&mut self, headers: &[u8], payload: &[u8], mss: u16) -> bool {
+        burst::transmit(headers, payload, mss)
     }
     fn get_mac(&self) -> [u8; 6] {
         get_mac().unwrap_or([0; 6])

@@ -52,6 +52,15 @@ pub trait NetworkDriver: Send {
     fn name(&self) -> &str;
     /// Transmit a packet. Returns true on success.
     fn transmit(&mut self, data: &[u8]) -> bool;
+    /// Whether the adapter can cut a burst of TCP data into segments now.
+    fn cuts_bursts(&self) -> bool {
+        false
+    }
+    /// Send a burst that the adapter cuts into segments of `mss` bytes.
+    /// `headers` are as `net::large` describes them. `false` sends nothing.
+    fn transmit_burst(&mut self, _headers: &[u8], _payload: &[u8], _mss: u16) -> bool {
+        false
+    }
     /// Get the MAC address.
     fn get_mac(&self) -> [u8; 6];
     /// Check if the network link is up.
@@ -396,6 +405,22 @@ pub(crate) fn transmit_generation(data: &[u8], generation: u64) -> bool {
             return false;
         }
         d.transmit(data)
+    })
+    .unwrap_or(false)
+}
+
+/// Whether the preferred adapter cuts bursts into segments.
+pub(crate) fn cuts_bursts() -> bool {
+    with_net(|d| d.cuts_bursts()).unwrap_or(false)
+}
+
+pub(crate) fn transmit_burst(headers: &[u8], payload: &[u8], mss: u16, generation: u64) -> bool {
+    with_net(|d| {
+        generation == crate::net::physical_generation()
+            && enabled(d)
+            && headers.get(6..12) == Some(d.get_mac().as_slice())
+            && d.cuts_bursts()
+            && d.transmit_burst(headers, payload, mss)
     })
     .unwrap_or(false)
 }

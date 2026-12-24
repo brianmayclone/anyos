@@ -123,6 +123,10 @@ pub(crate) struct TcpSegment {
     pub wscale: Option<u8>,
     /// MSS option (Kind=2), present only in SYN segments.
     pub peer_mss: Option<u16>,
+    /// SACK permitted option (Kind=4), present only in SYN segments.
+    pub sack_permitted: bool,
+    /// SACK option (Kind=5): what the other side holds behind a gap.
+    pub sack: super::sack::Blocks,
 }
 
 // ── Deferred send info ──────────────────────────────────────────────
@@ -202,6 +206,7 @@ pub(crate) struct Tcb {
 
     // ── Fast retransmit ──
     pub dup_ack_count: u32,
+    pub sack: super::sack::Sack,
 
     // ── State flags ──
     pub fin_received: bool,
@@ -267,6 +272,7 @@ impl Tcb {
             retransmit_count: 0,
             last_send_tick: 0,
             dup_ack_count: 0,
+            sack: Default::default(),
             fin_received: false,
             reset_received: false,
             connect_failure: ConnectFailure::Refused,
@@ -335,6 +341,7 @@ impl Tcb {
         self.recv_buf = VecDeque::new();
         self.ooo_buf = Vec::new();
         self.send_buf = VecDeque::new();
+        self.sack = Default::default();
     }
 
     /// Retain the tuple and sequence numbers to acknowledge a later peer
@@ -392,6 +399,8 @@ pub(crate) fn parse_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) -> Option<TcpSeg
     // Parse TCP options (between fixed header and payload).
     let mut wscale = None;
     let mut peer_mss = None;
+    let mut sack_permitted = false;
+    let mut sack = super::sack::Blocks::default();
     if data_offset > TCP_HEADER_LEN {
         let opts = &data[TCP_HEADER_LEN..data_offset];
         let mut i = 0;
@@ -425,9 +434,15 @@ pub(crate) fn parse_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) -> Option<TcpSeg
                     };
                     i += skip;
                 }
-                _ => {
-                    // Unknown option — skip using length field
+                // Everything else has a length field.
+                kind => {
                     if i + 1 < opts.len() && opts[i + 1] >= 2 {
+                        let option = &opts[i..opts.len().min(i + opts[i + 1] as usize)];
+                        match kind {
+                            4 => sack_permitted = true,
+                            5 => sack = super::sack::Blocks::parse(option),
+                            _ => {}
+                        }
                         i += opts[i + 1] as usize;
                     } else {
                         break;
@@ -455,6 +470,8 @@ pub(crate) fn parse_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) -> Option<TcpSeg
         dst_ip: pkt.dst,
         wscale,
         peer_mss,
+        sack_permitted,
+        sack,
     })
 }
 
@@ -489,6 +506,8 @@ pub(crate) fn parse_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) -> Option<Tcp
     // Parse TCP options
     let mut wscale = None;
     let mut peer_mss = None;
+    let mut sack_permitted = false;
+    let mut sack = super::sack::Blocks::default();
     if data_offset > TCP_HEADER_LEN {
         let opts = &data[TCP_HEADER_LEN..data_offset];
         let mut i = 0;
@@ -520,8 +539,15 @@ pub(crate) fn parse_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) -> Option<Tcp
                     };
                     i += skip;
                 }
-                _ => {
+                // Everything else has a length field.
+                kind => {
                     if i + 1 < opts.len() && opts[i + 1] >= 2 {
+                        let option = &opts[i..opts.len().min(i + opts[i + 1] as usize)];
+                        match kind {
+                            4 => sack_permitted = true,
+                            5 => sack = super::sack::Blocks::parse(option),
+                            _ => {}
+                        }
                         i += opts[i + 1] as usize;
                     } else {
                         break;
@@ -550,6 +576,8 @@ pub(crate) fn parse_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) -> Option<Tcp
         dst_ip: Ipv4Addr::ZERO,
         wscale,
         peer_mss,
+        sack_permitted,
+        sack,
     })
 }
 
@@ -577,23 +605,8 @@ fn tcp_checksum_valid(sum: u32, data: &[u8]) -> bool {
     tcp_checksum(sum, data) == 0
 }
 
-/// Add adjacent network-order 16-bit words as one 32-bit value. Folding
-/// at the end adds both halves with end-around carry. A 64-bit accumulator
-/// covers the largest TCP segment and an unfolded pseudo-header sum.
-pub(super) fn tcp_checksum(pseudo: u32, data: &[u8]) -> u16 {
-    let mut sum = u64::from(pseudo);
-    let mut chunks = data.chunks_exact(4);
-    for chunk in &mut chunks {
-        sum += u64::from(u32::from_be_bytes(chunk.try_into().unwrap()));
-    }
-    let tail = chunks.remainder();
-    if !tail.is_empty() {
-        let mut last = [0; 4];
-        last[..tail.len()].copy_from_slice(tail);
-        sum += u64::from(u32::from_be_bytes(last));
-    }
-    while sum >> 16 != 0 {
-        sum = (sum & 0xFFFF) + (sum >> 16);
-    }
-    !(sum as u16)
+/// Checksum of a segment, starting with the sum over the addresses.
+pub(crate) fn tcp_checksum(pseudo: u32, data: &[u8]) -> u16 {
+    use crate::net::checksum::{fold, sum};
+    !fold(fold(pseudo) as u32 + sum(data) as u32)
 }

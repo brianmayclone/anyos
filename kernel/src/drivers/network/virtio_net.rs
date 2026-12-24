@@ -10,6 +10,8 @@
 //! VirtIO device IDs:
 //! - 0x1000 (transitional) / 0x1041 (modern) — virtio-net
 
+mod burst;
+
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -41,12 +43,14 @@ const VIRTIO_NET_HDR_SIZE: usize = 12;
 /// Feature: device has given MAC address.
 const VIRTIO_NET_F_MAC: u64 = 1 << 5;
 const VIRTIO_NET_F_STATUS: u64 = 1 << 16;
+/// The host completes checksums and cuts bursts of TCP over IPv4 and IPv6.
+const BURSTS: u64 = 1 << 0 | 1 << 11 | 1 << 12;
 const VIRTIO_NET_S_LINK_UP: u16 = 1;
 
 // ── Driver State ─────────────────────────────────────────────────────────────
 
 struct VirtioNet {
-    has_status: bool,
+    features: u64,
     vdev: VirtioDevice,
     receiveq: VirtQueue,
     transmitq: VirtQueue,
@@ -58,6 +62,8 @@ struct VirtioNet {
     tx_bufs_virt: [u64; NUM_TX_BUFFERS],
     tx_free_slots: VecDeque<u16>,
     tx_desc_to_slot: [u16; DESC_MAP_SIZE],
+    /// A burst uses several buffers: the one after this.
+    tx_next_slot: [u16; NUM_TX_BUFFERS],
     tx_in_flight: usize,
     pending_tx: VecDeque<Vec<u8>>,
     rx_queue: VecDeque<Vec<u8>>,
@@ -77,10 +83,11 @@ impl VirtioNet {
         while let Some((id, _len)) = self.transmitq.poll_used() {
             let desc_idx = id as usize;
             if desc_idx < self.tx_desc_to_slot.len() {
-                let slot = self.tx_desc_to_slot[desc_idx];
-                if slot != INVALID_BUFFER_SLOT {
-                    self.tx_desc_to_slot[desc_idx] = INVALID_BUFFER_SLOT;
+                let mut slot = self.tx_desc_to_slot[desc_idx];
+                self.tx_desc_to_slot[desc_idx] = INVALID_BUFFER_SLOT;
+                while slot != INVALID_BUFFER_SLOT {
                     self.tx_free_slots.push_back(slot);
+                    slot = core::mem::replace(&mut self.tx_next_slot[slot as usize], INVALID_BUFFER_SLOT);
                 }
             }
             if self.tx_in_flight > 0 {
@@ -259,7 +266,7 @@ pub fn get_mac() -> Option<[u8; 6]> {
 pub fn is_link_up() -> bool {
     let state = STATE.lock();
     let Some(net) = state.as_ref() else { return false };
-    if !net.has_status {
+    if net.features & VIRTIO_NET_F_STATUS == 0 {
         return true;
     }
     if net.vdev.device_cfg == 0 {
@@ -356,7 +363,7 @@ fn virtio_net_irq_handler(_irq: u8) {
 
 // ── Sleep ───────────────────────────────────────────────────────────────────
 
-const FEATURES: u64 = VIRTIO_F_VERSION_1 | VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS;
+const FEATURES: u64 = VIRTIO_F_VERSION_1 | VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS | BURSTS;
 
 pub(crate) fn stop() -> bool {
     if let Some(net) = STATE.lock().as_mut() {
@@ -368,15 +375,17 @@ pub(crate) fn stop() -> bool {
 pub(crate) fn start() {
     let mut state = STATE.lock();
     let Some(net) = state.as_mut() else { return };
-    if net.vdev.init_device(FEATURES).is_err() {
+    let Ok(features) = net.vdev.init_device(FEATURES) else {
         crate::serial_println!("VirtIO Net: the device did not come back");
         return;
-    }
+    };
+    net.features = features;
     net.vdev.restart_queue(0, &mut net.receiveq);
     net.vdev.restart_queue(1, &mut net.transmitq);
     net.vdev.set_driver_ok();
     net.rx_desc_to_slot.fill(INVALID_BUFFER_SLOT);
     net.tx_desc_to_slot.fill(INVALID_BUFFER_SLOT);
+    net.tx_next_slot.fill(INVALID_BUFFER_SLOT);
     net.tx_free_slots.clear();
     net.tx_free_slots.extend(0..NUM_TX_BUFFERS as u16);
     net.tx_in_flight = 0;
@@ -394,6 +403,12 @@ impl super::NetworkDriver for VirtioNetDriver {
     }
     fn transmit(&mut self, data: &[u8]) -> bool {
         transmit(data)
+    }
+    fn cuts_bursts(&self) -> bool {
+        STATE.lock().as_ref().is_some_and(VirtioNet::cuts_bursts)
+    }
+    fn transmit_burst(&mut self, headers: &[u8], payload: &[u8], mss: u16) -> bool {
+        STATE.lock().as_mut().is_some_and(|net| net.transmit_burst(headers, payload, mss))
     }
     fn get_mac(&self) -> [u8; 6] {
         get_mac().unwrap_or([0; 6])
@@ -512,7 +527,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
 
     // 11. Initialize state.
     let mut net = VirtioNet {
-        has_status: negotiated & VIRTIO_NET_F_STATUS != 0,
+        features: negotiated,
         vdev,
         receiveq,
         transmitq,
@@ -524,6 +539,7 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
         tx_bufs_virt,
         tx_free_slots: (0..NUM_TX_BUFFERS as u16).collect(),
         tx_desc_to_slot: [INVALID_BUFFER_SLOT; DESC_MAP_SIZE],
+        tx_next_slot: [INVALID_BUFFER_SLOT; NUM_TX_BUFFERS],
         tx_in_flight: 0,
         pending_tx: VecDeque::new(),
         rx_queue: VecDeque::new(),

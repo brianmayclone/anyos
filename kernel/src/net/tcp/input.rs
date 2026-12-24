@@ -2,7 +2,7 @@
 //!
 //! Handles all incoming TCP segments: SYN (passive open), SYN-ACK
 //! (active open), data/ACK in ESTABLISHED, FIN handling, and RST.
-//! Implements fast retransmit on 3 duplicate ACKs.
+//! Loss recovery is in `sack`.
 
 use crate::net::namespace::NetworkNamespace;
 use super::recv::accept_data_deferred;
@@ -30,6 +30,8 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
     let mut wake_tid: u32 = 0;
     let mut wake_listener_tid: u32 = 0;
     let mut pending = None;
+    let mut repeat = None;
+    let mut sack = super::sack::Blocks::default();
     let deferred: Option<DeferredSend> = {
         let mut conns = stack.tcp.lock();
         let table = match conns.as_mut() {
@@ -147,6 +149,7 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
                                 if let Some(shift) = seg.wscale {
                                     tcb.snd_wnd_shift = shift;
                                     tcb.rcv_wnd_shift = OUR_WINDOW_SHIFT;
+                                    tcb.sack.allowed = seg.sack_permitted;
                                 }
                                 *slot = Some(tcb);
                                 insert_slot_hash(stack, table, i);
@@ -162,12 +165,13 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
                                 let iss = tcb.snd_iss;
                                 let rcv_nxt = tcb.rcv_nxt;
                                 let use_wscale = tcb.rcv_wnd_shift > 0;
+                                let sack = tcb.sack.allowed;
                                 crate::serial_verbose_println!("TCP: SYN on listener {} -> new conn slot {} from {}:{} (wscale={})",
                                     lid, ns, seg.src_ip, seg.src_port,
                                     if use_wscale { tcb.snd_wnd_shift } else { 0 });
                                 drop(conns);
                                 if use_wscale {
-                                    send_syn_segment(stack, lip, lp, rip, rp, iss, rcv_nxt, SYN | ACK);
+                                    send_syn_segment(stack, lip, lp, rip, rp, iss, rcv_nxt, SYN | ACK, sack);
                                 } else {
                                     send_segment(stack,
                                         lip,
@@ -330,6 +334,12 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
             if super::stream::ready(tcb, crate::arch::hal::timer_current_ticks()) {
                 pending = Some((idx as u32, tcb.stream.key));
             }
+            if super::sack::pending(tcb) {
+                repeat = Some((idx, tcb.snd_iss));
+            }
+            if match_result.is_some() {
+                sack = super::sack::report(tcb, seg.seq);
+            }
             if tcb.waiting_tid != 0 {
                 wake_tid = tcb.waiting_tid;
                 tcb.waiting_tid = 0;
@@ -354,7 +364,17 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
     }
 
     // Send deferred segment outside lock
-    if let Some(ds) = deferred {
+    if let Some(ds) = deferred.as_ref().filter(|ds| ds.flags == ACK && !sack.as_slice().is_empty()) {
+        use crate::net::types::IpAddr::V4;
+        super::sack::acknowledge(
+            stack,
+            (V4(ds.local_ip), ds.local_port, V4(ds.remote_ip), ds.remote_port),
+            ds.seq,
+            ds.ack_num,
+            ds.window,
+            &sack,
+        );
+    } else if let Some(ds) = deferred {
         send_segment(stack,
             ds.local_ip,
             ds.local_port,
@@ -366,6 +386,9 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
             ds.window,
             &[],
         );
+    }
+    if let Some((id, iss)) = repeat {
+        super::sack::repeat(stack, id, iss);
     }
     if let Some((id, key)) = pending {
         super::stream::pump_in(stack, id, key);
@@ -387,6 +410,7 @@ fn handle_syn_sent(tcb: &mut Tcb, seg: &TcpSegment) -> Option<DeferredSend> {
             if let Some(shift) = seg.wscale {
                 tcb.snd_wnd_shift = shift;
                 tcb.rcv_wnd_shift = OUR_WINDOW_SHIFT;
+                tcb.sack.allowed = seg.sack_permitted;
             }
             tcb.state = TcpState::Established;
             tcb.send_buf.clear();
@@ -450,12 +474,9 @@ fn handle_data_ack(tcb: &mut Tcb, seg: &TcpSegment) {
         {
             // ── Duplicate ACK (RFC 5681) ──
             tcb.dup_ack_count = tcb.dup_ack_count.saturating_add(1);
-
-            if tcb.dup_ack_count == 3 {
-                // Fast retransmit: resend from snd_una
-                fast_retransmit(tcb);
-            }
         }
+        super::sack::learn(tcb, &seg.sack);
+        super::sack::notice_loss(tcb);
     }
 }
 
@@ -505,27 +526,6 @@ fn ack_current(tcb: &Tcb) -> DeferredSend {
         flags: ACK,
         window: tcb.advertised_window(),
     }
-}
-
-/// Fast retransmit: make the timer path retransmit one MSS from snd_una.
-///
-/// Called when 3 duplicate ACKs are received, indicating a lost segment.
-/// We do not send directly from the input path because handle_tcp holds
-/// the TCP table lock here; the actual packet send may touch ARP/driver paths.
-fn fast_retransmit(tcb: &mut Tcb) {
-    if tcb.send_buf.is_empty() {
-        return;
-    }
-
-    let now = crate::arch::hal::timer_current_ticks();
-    tcb.retransmit_count = 0;
-    tcb.last_send_tick = now.wrapping_sub(RETRANSMIT_TICKS);
-
-    crate::serial_verbose_println!(
-        "TCP: fast retransmit scheduled seq={} len={}",
-        tcb.snd_una,
-        tcb.send_buf.len().min(MSS)
-    );
 }
 
 /// Handle SynReceived state (server-side 3-way handshake completion).
@@ -605,6 +605,8 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
     let mut wake_tid: u32 = 0;
     let mut wake_listener_tid: u32 = 0;
     let mut pending = None;
+    let mut repeat = None;
+    let mut sack = super::sack::Blocks::default();
     let deferred_v6: Option<(Ipv6Addr, u16, Ipv6Addr, u16, u32, u32, u8, u16)> = {
         let mut conns = stack.tcp.lock();
         let table = match conns.as_mut() {
@@ -660,6 +662,7 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
                                 if let Some(shift) = seg.wscale {
                                     tcb.snd_wnd_shift = shift;
                                     tcb.rcv_wnd_shift = OUR_WINDOW_SHIFT;
+                                    tcb.sack.allowed = seg.sack_permitted;
                                 }
                                 *slot = Some(tcb);
                                 new_slot = Some(i);
@@ -672,6 +675,7 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
                                 let iss = tcb.snd_iss;
                                 let rcv_nxt = tcb.rcv_nxt;
                                 let use_wscale = tcb.rcv_wnd_shift > 0;
+                                let sack = tcb.sack.allowed;
                                 let lip6 = tcb.local_ip6;
                                 let rip6 = tcb.remote_ip6;
                                 let lp = tcb.local_port;
@@ -686,6 +690,7 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
                                         iss,
                                         rcv_nxt,
                                         SYN | ACK,
+                                        sack,
                                     );
                                 } else {
                                     send_segment_v6(stack,
@@ -781,6 +786,12 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
             if super::stream::ready(tcb, crate::arch::hal::timer_current_ticks()) {
                 pending = Some((idx as u32, tcb.stream.key));
             }
+            if super::sack::pending(tcb) {
+                repeat = Some((idx, tcb.snd_iss));
+            }
+            if match_result.is_some() {
+                sack = super::sack::report(tcb, seg.seq);
+            }
             if tcb.waiting_tid != 0 {
                 wake_tid = tcb.waiting_tid;
                 tcb.waiting_tid = 0;
@@ -827,7 +838,16 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
     }
 
     if let Some((lip6, lp, rip6, rp, seq, ack, flags, window)) = deferred_v6 {
-        send_segment_v6(stack, lip6, lp, rip6, rp, seq, ack, flags, window, &[]);
+        if flags == ACK && !sack.as_slice().is_empty() {
+            use crate::net::types::IpAddr::V6;
+            super::sack::acknowledge(
+                stack, (V6(lip6), lp, V6(rip6), rp), seq, ack, window, &sack);
+        } else {
+            send_segment_v6(stack, lip6, lp, rip6, rp, seq, ack, flags, window, &[]);
+        }
+    }
+    if let Some((id, iss)) = repeat {
+        super::sack::repeat(stack, id, iss);
     }
     if let Some((id, key)) = pending {
         super::stream::pump_in(stack, id, key);

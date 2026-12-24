@@ -184,16 +184,17 @@ pub fn check_retransmissions(stack: &NetworkNamespace) {
                     let iss = tcb.snd_iss;
                     let rcv_nxt = tcb.rcv_nxt;
                     let use_wscale = tcb.rcv_wnd_shift > 0;
+                    let sack = tcb.sack.allowed;
                     drop(conns);
                     if use_wscale {
-                        send_syn_segment_v6(stack, lip6, lp, rip6, rp, iss, rcv_nxt, SYN | ACK);
+                        send_syn_segment_v6(stack, lip6, lp, rip6, rp, iss, rcv_nxt, SYN | ACK, sack);
                     } else {
                         send_segment_v6(stack, lip6, lp, rip6, rp, iss, rcv_nxt, SYN | ACK, 65535, &[]);
                     }
                 } else {
                     let iss = tcb.snd_iss;
                     drop(conns);
-                    send_syn_segment_v6(stack, lip6, lp, rip6, rp, iss, 0, SYN);
+                    send_syn_segment_v6(stack, lip6, lp, rip6, rp, iss, 0, SYN, true);
                 }
             } else {
                 let (lip, lp, rip, rp) =
@@ -202,16 +203,17 @@ pub fn check_retransmissions(stack: &NetworkNamespace) {
                     let iss = tcb.snd_iss;
                     let rcv_nxt = tcb.rcv_nxt;
                     let use_wscale = tcb.rcv_wnd_shift > 0;
+                    let sack = tcb.sack.allowed;
                     drop(conns);
                     if use_wscale {
-                        send_syn_segment(stack, lip, lp, rip, rp, iss, rcv_nxt, SYN | ACK);
+                        send_syn_segment(stack, lip, lp, rip, rp, iss, rcv_nxt, SYN | ACK, sack);
                     } else {
                         send_segment(stack, lip, lp, rip, rp, iss, rcv_nxt, SYN | ACK, 65535, &[]);
                     }
                 } else {
                     let iss = tcb.snd_iss;
                     drop(conns);
-                    send_syn_segment(stack, lip, lp, rip, rp, iss, 0, SYN);
+                    send_syn_segment(stack, lip, lp, rip, rp, iss, 0, SYN, true);
                 }
             }
             return;
@@ -233,6 +235,8 @@ pub fn check_retransmissions(stack: &NetworkNamespace) {
             if len == 0 {
                 continue;
             }
+
+            super::sack::timeout(tcb, len);
 
             let mut data = [0u8; 1460];
             let (front, back) = tcb.send_buf.as_slices();

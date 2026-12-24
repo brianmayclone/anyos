@@ -7,7 +7,7 @@
 use crate::net::namespace::{self, NetworkNamespace};
 use super::tcb::*;
 use super::util::is_seq_gte;
-use crate::net::types::{Ipv4Addr, Ipv6Addr};
+use crate::net::types::{IpAddr, Ipv4Addr, Ipv6Addr};
 use core::sync::atomic::Ordering;
 
 // ── Low-level segment construction ──────────────────────────────────
@@ -74,10 +74,48 @@ pub(crate) fn send_segment(
         segment[TCP_HEADER_LEN..tcp_len].copy_from_slice(payload);
     }
 
-    tcp_checksum_and_send(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
+    checksum_and_send(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
 }
 
-/// Build and send a SYN or SYN-ACK segment with TCP options (MSS + Window Scale).
+/// Send up to a whole burst with one set of headers. The adapter cuts it into
+/// segments of `mss` bytes, otherwise this does. `false` after a part failed.
+pub(crate) fn send_burst(
+    stack: &NetworkNamespace,
+    ends: (IpAddr, u16, IpAddr, u16),
+    seq: u32,
+    ack_num: u32,
+    window: u16,
+    payload: &[u8],
+    mss: usize,
+) -> bool {
+    let (local, local_port, remote, remote_port) = ends;
+    if payload.len() > mss {
+        let mut header = [0u8; TCP_HEADER_LEN];
+        header[0..2].copy_from_slice(&local_port.to_be_bytes());
+        header[2..4].copy_from_slice(&remote_port.to_be_bytes());
+        header[4..8].copy_from_slice(&seq.to_be_bytes());
+        header[8..12].copy_from_slice(&ack_num.to_be_bytes());
+        (header[12], header[13]) = (0x50, PSH | ACK);
+        header[14..16].copy_from_slice(&window.to_be_bytes());
+        if crate::net::large::send(stack, local, remote, &header, payload, mss) {
+            stack.segments_sent.fetch_add(payload.len().div_ceil(mss) as u64, Ordering::Relaxed);
+            return true;
+        }
+    }
+    payload.chunks(mss).enumerate().all(|(n, part)| {
+        let seq = seq.wrapping_add((n * mss) as u32);
+        match (local, remote) {
+            (IpAddr::V4(local), IpAddr::V4(remote)) => send_segment(
+                stack, local, local_port, remote, remote_port, seq, ack_num, PSH | ACK, window, part),
+            (IpAddr::V6(local), IpAddr::V6(remote)) => send_segment_v6(
+                stack, local, local_port, remote, remote_port, seq, ack_num, PSH | ACK, window, part),
+            _ => false,
+        }
+    })
+}
+
+/// Build and send a SYN or SYN-ACK segment with TCP options. An answer offers
+/// `sack` only if the other side did.
 ///
 /// SYN segments advertise the unscaled window per RFC 7323.
 pub(crate) fn send_syn_segment(
@@ -89,12 +127,11 @@ pub(crate) fn send_syn_segment(
     seq: u32,
     ack_num: u32,
     flags: u8,
+    sack: bool,
 ) -> bool {
-    // Options: MSS (4 bytes) + NOP (1) + Window Scale (3 bytes) = 8 bytes
-    // Total header: 20 + 8 = 28 bytes, data_offset = 7
-    const OPT_LEN: usize = 8;
-    let tcp_len = TCP_HEADER_LEN + OPT_LEN;
-    let mut segment = [0u8; 28];
+    // Options: MSS (4 bytes), NOP and Window Scale (4), SACK permitted (4)
+    let tcp_len = TCP_HEADER_LEN + if sack { 12 } else { 8 };
+    let mut segment = [0u8; 32];
 
     // Source port
     segment[0] = (local_port >> 8) as u8;
@@ -112,8 +149,7 @@ pub(crate) fn send_syn_segment(
     segment[9] = (ack_num >> 16) as u8;
     segment[10] = (ack_num >> 8) as u8;
     segment[11] = ack_num as u8;
-    // Data offset: 7 (28 bytes / 4) + reserved
-    segment[12] = 0x70;
+    segment[12] = ((tcp_len / 4) as u8) << 4;
     // Flags
     segment[13] = flags;
     // Window (SYN window is NOT scaled per RFC 7323)
@@ -123,7 +159,6 @@ pub(crate) fn send_syn_segment(
     // Checksum placeholder (bytes 16-17, already 0)
     // Urgent pointer (bytes 18-19, already 0)
 
-    // TCP Options (8 bytes):
     // MSS option: Kind=2, Len=4, MSS=1460
     segment[20] = 2;
     segment[21] = 4;
@@ -135,8 +170,11 @@ pub(crate) fn send_syn_segment(
     segment[25] = 3;
     segment[26] = 3;
     segment[27] = OUR_WINDOW_SHIFT;
+    if sack {
+        segment[28..32].copy_from_slice(&super::sack::PERMITTED);
+    }
 
-    tcp_checksum_and_send(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
+    checksum_and_send(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
 }
 
 /// Send a crafted SYN for the OS-fingerprint probe (`net::osfp`).
@@ -166,11 +204,11 @@ pub(crate) fn send_probe_syn(
     segment[14..16].copy_from_slice(&window.to_be_bytes());
     segment[TCP_HEADER_LEN..tcp_len].copy_from_slice(opts);
     let local_ip = crate::net::ipv4::source(stack, remote_ip);
-    tcp_checksum_and_send(stack, local_ip, remote_ip, &mut segment[..tcp_len], SYN)
+    checksum_and_send(stack, local_ip, remote_ip, &mut segment[..tcp_len], SYN)
 }
 
 /// Compute TCP checksum and send via IPv4.
-fn tcp_checksum_and_send(
+pub(super) fn checksum_and_send(
     stack: &NetworkNamespace,
     local_ip: Ipv4Addr,
     remote_ip: Ipv4Addr,
@@ -244,7 +282,7 @@ pub(crate) fn send_segment_v6(
         segment[TCP_HEADER_LEN..tcp_len].copy_from_slice(payload);
     }
 
-    tcp_checksum_and_send_v6(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
+    checksum_and_send_v6(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
 }
 
 /// Build and send a SYN or SYN-ACK segment over IPv6 with TCP options.
@@ -257,10 +295,10 @@ pub(crate) fn send_syn_segment_v6(
     seq: u32,
     ack_num: u32,
     flags: u8,
+    sack: bool,
 ) -> bool {
-    const OPT_LEN: usize = 8;
-    let tcp_len = TCP_HEADER_LEN + OPT_LEN;
-    let mut segment = [0u8; 28];
+    let tcp_len = TCP_HEADER_LEN + if sack { 12 } else { 8 };
+    let mut segment = [0u8; 32];
 
     segment[0] = (local_port >> 8) as u8;
     segment[1] = (local_port & 0xFF) as u8;
@@ -274,7 +312,7 @@ pub(crate) fn send_syn_segment_v6(
     segment[9] = (ack_num >> 16) as u8;
     segment[10] = (ack_num >> 8) as u8;
     segment[11] = ack_num as u8;
-    segment[12] = 0x70;
+    segment[12] = ((tcp_len / 4) as u8) << 4;
     segment[13] = flags;
     let window: u16 = 65535;
     segment[14] = (window >> 8) as u8;
@@ -287,12 +325,15 @@ pub(crate) fn send_syn_segment_v6(
     segment[25] = 3;
     segment[26] = 3;
     segment[27] = OUR_WINDOW_SHIFT;
+    if sack {
+        segment[28..32].copy_from_slice(&super::sack::PERMITTED);
+    }
 
-    tcp_checksum_and_send_v6(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
+    checksum_and_send_v6(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
 }
 
 /// Compute TCP checksum with IPv6 pseudo-header and send.
-fn tcp_checksum_and_send_v6(
+pub(super) fn checksum_and_send_v6(
     stack: &NetworkNamespace,
     local_ip: Ipv6Addr,
     remote_ip: Ipv6Addr,
@@ -387,6 +428,7 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
 
     let start = crate::arch::hal::timer_current_ticks();
     let mut send_offset = 0usize;
+    let cuts = crate::net::large::supported(stack);
 
     // Stack-allocated batch buffer — avoids heap alloc per segment.
     let mut batch: [core::mem::MaybeUninit<BatchSegment>; SEND_BATCH_SIZE] =
@@ -394,7 +436,7 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
 
     loop {
         // ── Single lock acquisition: compute ack_offset, prepare batch ──
-        let (ack_offset, batch_count) = {
+        let (ack_offset, batch_count, mss) = {
             let mut conns = stack.tcp.lock();
             let table = match conns.as_mut() {
                 Some(t) => t,
@@ -450,17 +492,21 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
 
             // Prepare up to SEND_BATCH_SIZE segments under this single lock.
             let mut count = 0usize;
+            let mss = super::stream::mss(tcb);
+            let most = if cuts { crate::net::large::MOST } else { mss };
             while send_offset < data.len() && count < SEND_BATCH_SIZE {
                 let in_flight = tcb.snd_nxt.wrapping_sub(tcb.snd_una) as usize;
                 if in_flight >= window {
                     break; // window full
                 }
                 let remaining_window = window - in_flight;
-                let chunk_end = (send_offset + super::stream::mss(tcb))
-                    .min(data.len())
-                    .min(send_offset + remaining_window);
+                let mut chunk_len = most.min(data.len() - send_offset).min(remaining_window);
+                if chunk_len > mss {
+                    // Only full segments share a burst.
+                    chunk_len -= chunk_len % mss;
+                }
+                let chunk_end = send_offset + chunk_len;
                 let chunk = &data[send_offset..chunk_end];
-                let chunk_len = chunk.len();
 
                 // Never put bytes on the wire unless they are retained for
                 // retransmission. Otherwise a transient TX drop or lost ACK can
@@ -494,28 +540,23 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
                 send_offset = chunk_end;
             }
 
-            (ack_offset, count)
+            (ack_offset, count, mss)
         }; // lock released here
 
         // ── Send all batched segments outside the lock ──
         let mut failed_segment = None;
         for i in 0..batch_count {
             let seg = unsafe { batch[i].assume_init_ref() };
-            let ok = if let Some((local_ip,remote_ip))=addresses_v6 {
-                send_segment_v6(stack,local_ip,seg.local_port,remote_ip,seg.remote_port,seg.seq,seg.ack_num,PSH|ACK,seg.window,&data[seg.data_start..seg.data_end])
-            }else{
-                send_segment(stack,
-                seg.local_ip,
-                seg.local_port,
-                seg.remote_ip,
-                seg.remote_port,
-                seg.seq,
-                seg.ack_num,
-                PSH | ACK,
-                seg.window,
-                &data[seg.data_start..seg.data_end],
-            )
+            let ends = match addresses_v6 {
+                Some((local, remote)) => {
+                    (IpAddr::V6(local), seg.local_port, IpAddr::V6(remote), seg.remote_port)
+                }
+                None => {
+                    (IpAddr::V4(seg.local_ip), seg.local_port, IpAddr::V4(seg.remote_ip), seg.remote_port)
+                }
             };
+            let part = &data[seg.data_start..seg.data_end];
+            let ok = send_burst(stack, ends, seg.seq, seg.ack_num, seg.window, part, mss);
             if !ok {
                 failed_segment = Some(i);
                 break;

@@ -206,29 +206,29 @@ pub(super) fn send_ipv4_with_ttl(
     packet.extend_from_slice(&header);
     packet.extend_from_slice(payload);
 
-    // Resolve destination MAC
+    let Some(dst_mac) = neighbor(&cfg, dst, generation) else { return false };
+    ethernet::send_frame_generation(dst_mac, ethernet::ETHERTYPE_IPV4, &packet, generation)
+}
+
+/// Hardware address of the next station on the way to `dst`.
+pub(super) fn neighbor(cfg: &super::types::NetConfig, dst: Ipv4Addr, generation: u64) -> Option<MacAddr> {
     let next_hop = if cfg.is_local(dst) || dst == Ipv4Addr::BROADCAST || dst.is_multicast() {
         dst
     } else {
         cfg.gateway
     };
 
-    let dst_mac = if dst == Ipv4Addr::BROADCAST {
-        MacAddr::BROADCAST
-    } else if dst.is_multicast() {
-        MacAddr::from_multicast_ip(dst)
-    } else {
-        match super::arp::resolve(next_hop, 200, generation) {
-            // 2 second timeout at 100Hz
-            Some(mac) => mac,
-            None => {
-                crate::serial_verbose_println!("  IPv4: ARP resolve failed for {}", next_hop);
-                return false;
-            }
-        }
-    };
-
-    ethernet::send_frame_generation(dst_mac, ethernet::ETHERTYPE_IPV4, &packet, generation)
+    if dst == Ipv4Addr::BROADCAST {
+        return Some(MacAddr::BROADCAST);
+    }
+    if dst.is_multicast() {
+        return Some(MacAddr::from_multicast_ip(dst));
+    }
+    let mac = super::arp::resolve(next_hop, 200, generation);
+    if mac.is_none() {
+        crate::serial_verbose_println!("  IPv4: ARP resolve failed for {}", next_hop);
+    }
+    mac
 }
 
 /// Build and send an IPv4 packet with a specific source IP (for DHCP before config)

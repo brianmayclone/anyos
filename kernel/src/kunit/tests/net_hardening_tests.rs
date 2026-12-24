@@ -37,6 +37,8 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "trace_tcp_probe_answers_match", run: test_trace_tcp },
         TestCase { name: "tcp_connect_status_ignores_recycled_slot", run: test_tcp_slot_identity },
         TestCase { name: "tcp_segments_fit_peer_and_path", run: test_tcp_segment_size },
+        TestCase { name: "tcp_sack_repeats_only_gaps", run: test_tcp_sack },
+        TestCase { name: "tcp_bursts_for_the_adapter", run: test_tcp_bursts },
         TestCase { name: "tcp_unreachable_ends_connect", run: test_tcp_unreachable },
         TestCase { name: "tcp_connect_without_answer_ends", run: test_tcp_connect_expiry },
         TestCase { name: "dns_waits_for_the_reply_to_its_query", run: test_dns_reply },
@@ -289,6 +291,45 @@ fn test_tcp_segment_size(ctx: &mut TestContext) {
     ctx.expect_true(sizes == [536, 1460, 1388, 1388, 1260, 0], "segments fit the other side and the path");
     let sizes = crate::net::tcp::stream::kunit_segment_sizes_v6();
     ctx.expect_true(sizes == [1220, 1440, 1368, 1240], "the same over IPv6");
+}
+
+fn test_tcp_sack(ctx: &mut TestContext) {
+    ctx.expect_true(crate::net::tcp::sack::kunit_report(), "the ranges behind gaps are reported, newest first");
+    let repeats = crate::net::tcp::sack::kunit_repeats();
+    let end = (u32::MAX, 0);
+    // Gap 0..1000 and 3000..4500, then 6000..6500, then the timer starts over.
+    let with = [(0, 1000), (3000, 1000), (4000, 500), (6000, 500), end];
+    // Only the first segment is known to be missing, each answer shows one more.
+    let without = [(0, 1000), (3000, 1000), end];
+    let expected: alloc::vec::Vec<_> = with.into_iter().chain(without).collect();
+    if repeats != expected {
+        crate::serial_println!("  repeated: {:?}", repeats);
+    }
+    ctx.expect_true(repeats == expected, "exactly the missing segments are repeated");
+}
+
+fn test_tcp_bursts(ctx: &mut TestContext) {
+    let sizes = crate::net::tcp::stream::kunit_bursts();
+    ctx.expect_true(sizes == [44 * 1460, 3 * 1460, 2 * 1460, 80], "bursts are full segments within the window");
+    let data: alloc::vec::Vec<u8> = (0..5001u32).map(|i| (i * 7 + i / 251) as u8).collect();
+    for v6 in [false, true] {
+        let cut = crate::net::large::kunit_cut(v6, &data, 1440);
+        ctx.expect_true(cut.as_deref() == Some(&[1440, 1440, 1440, 681][..]), "headers of a burst fit every segment");
+    }
+    // The fast sum against the plain one, for all lengths and places.
+    let plain = |data: &[u8]| {
+        let mut sum = 0u32;
+        for pair in data.chunks(2) {
+            sum += u16::from_be_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]) as u32;
+        }
+        while sum >> 16 != 0 { sum = (sum & 0xffff) + (sum >> 16); }
+        sum as u16
+    };
+    let same = (0..70).all(|from| (0..150).all(|n| {
+        let part = &data[from..from + n];
+        crate::net::checksum::sum(part) == plain(part)
+    })) && crate::net::checksum::sum(&[0xff; 4096]) == 0xffff;
+    ctx.expect_true(same, "the sum is the same as word by word");
 }
 
 fn test_tcp_unreachable(ctx: &mut TestContext) {

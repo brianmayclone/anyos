@@ -86,7 +86,7 @@ pub(crate) fn connect_start_for_stream(
         local_port
     );
     stack.active_opens.fetch_add(1, Ordering::Relaxed);
-    if !send_syn_segment(stack, local_ip, local_port, remote_ip, remote_port, iss, 0, SYN) {
+    if !send_syn_segment(stack, local_ip, local_port, remote_ip, remote_port, iss, 0, SYN, true) {
         let mut conns = stack.tcp.lock();
         if let Some(table) = conns.as_mut() {
             remove_slot_hash(stack, table, slot_id);
@@ -208,7 +208,7 @@ pub(crate) fn connect_start_v6_for_stream(
     };
 
     stack.active_opens.fetch_add(1, Ordering::Relaxed);
-    if !send_syn_segment_v6(stack, local_ip6, local_port, remote_ip, remote_port, iss, 0, SYN) {
+    if !send_syn_segment_v6(stack, local_ip6, local_port, remote_ip, remote_port, iss, 0, SYN, true) {
         let mut conns = stack.tcp.lock();
         if let Some(table) = conns.as_mut() {
             remove_slot_hash(stack, table, slot_id as usize);

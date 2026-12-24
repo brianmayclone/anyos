@@ -3,13 +3,14 @@
 //! Supports both active open (connect) and passive open (listen/accept).
 //! Sliding-window send with batched locking. 256-slot connection table with
 //! retransmission (exponential backoff), delayed ACKs, out-of-order reassembly,
-//! fast retransmit, dynamic window advertisement, and TIME_WAIT cleanup.
+//! SACK, fast retransmit, dynamic window advertisement, and TIME_WAIT cleanup.
 //!
 //! ## Module structure
 //!
 //! - `tcb` — Transmission Control Block, types, constants, parsing
 //! - `send` — Segment construction and data sending
 //! - `recv` — Receive path with OOO reassembly
+//! - `sack` — Selective acknowledgement and recovery from loss
 //! - `input` — Incoming segment dispatch and state machine
 //! - `connect` — Connection lifecycle (connect/listen/accept/close)
 //! - `timer` — Retransmission, delayed ACK flush, TIME_WAIT cleanup
@@ -18,6 +19,7 @@
 pub(crate) mod connect;
 pub(crate) mod input;
 pub(crate) mod recv;
+pub(crate) mod sack;
 pub(crate) mod send;
 pub(crate) mod stream;
 pub(crate) mod tcb;

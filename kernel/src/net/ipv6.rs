@@ -135,29 +135,25 @@ fn send_ipv6_from_generation(stack: &NetworkNamespace, source: Option<Ipv6Addr>,
 
     let packet = build_packet(src_ip, dst, next_header, hop, payload);
 
-    // Resolve destination MAC
-    let dst_mac = if dst.is_multicast() {
-        dst.multicast_mac()
-    } else {
-        // Determine next-hop
-        let next_hop = if dst.is_link_local() || cfg.is_local_v6(dst) {
-            dst
-        } else if !cfg.ipv6_gateway.is_unspecified() {
-            cfg.ipv6_gateway
-        } else {
-            dst // Assume on-link if no gateway
-        };
-
-        match super::ndp::resolve(next_hop, 200, generation) {
-            Some(mac) => mac,
-            None => {
-                crate::serial_verbose_println!("  IPv6: NDP resolve failed for {}", next_hop);
-                return false;
-            }
-        }
-    };
-
+    let Some(dst_mac) = neighbor(&cfg, dst, generation) else { return false };
     ethernet::send_frame_generation(dst_mac, ethernet::ETHERTYPE_IPV6, &packet, generation)
+}
+
+/// Hardware address of the next station on the way to `dst`.
+pub(super) fn neighbor(cfg: &super::types::NetConfig, dst: Ipv6Addr, generation: u64) -> Option<super::types::MacAddr> {
+    if dst.is_multicast() {
+        return Some(dst.multicast_mac());
+    }
+    let next_hop = if dst.is_link_local() || cfg.is_local_v6(dst) || cfg.ipv6_gateway.is_unspecified() {
+        dst // Without a router everything counts as local
+    } else {
+        cfg.ipv6_gateway
+    };
+    let mac = super::ndp::resolve(next_hop, 200, generation);
+    if mac.is_none() {
+        crate::serial_verbose_println!("  IPv6: NDP resolve failed for {}", next_hop);
+    }
+    mac
 }
 
 /// Build an IPv6 packet (header + payload).
