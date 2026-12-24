@@ -557,7 +557,8 @@ fn show_folder() {
     b.explain(if failed || !b.entries.is_empty() {
         &[]
     } else if hidden() {
-        tr("Nothing here can be chosen")
+        let folders = unsafe { !DIALOG_SHOW_FILES } || panel().is_some_and(|p| p.folders());
+        tr(if folders { "No folders here" } else { "No matching files" })
     } else {
         tr("This folder is empty")
     });
