@@ -1,6 +1,7 @@
 // The connection to the desktop.
 #include "display.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -20,6 +21,7 @@ static void (*handle)(const Event *, const char *);
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t *input;
 static size_t have, room;
+static char elsewhere[96];
 
 static void gone(void) { display.online = false; if (fd >= 0) shutdown(fd, SHUT_RDWR); }
 static bool wait_for(short what) { struct pollfd p = {fd, what, 0}; int r; while ((r = poll(&p, 1, 10000)) < 0 && errno == EINTR); return r > 0; }
@@ -65,13 +67,22 @@ bool display_read(void) {
   if (!display.online) return false;
   for (;;) { if (room - have < 4096) { uint8_t *more = realloc(input, room + 65536); if (!more) break; input = more; room += 65536; } ssize_t r = recv(fd, input + have, room - have, MSG_DONTWAIT); if (r > 0) { have += (size_t)r; continue; } if (r < 0 && errno == EINTR) continue; if (r == 0 || errno != EAGAIN) gone(); break; }
   // A handler can start a loop of its own that comes back to here.
-  while (have >= sizeof(Event)) { Event e; memcpy(&e, input, sizeof e); size_t text = (uint32_t)e.v[5], n = sizeof e + text; if (text > 1 << 20) { gone(); have = 0; break; } if (have < n) break; char *s = text ? strndup((char *)input + sizeof e, text) : NULL; memmove(input, input + n, have - n); have -= n; if (e.kind == EVENT_HELLO) greeting(&e); else if (e.kind == EVENT_LAYOUT) layout((uint32_t)e.v[0], (size_t)e.v[1], s ? s : ""); else if (handle) handle(&e, s ? s : ""); free(s); }
+  while (have >= sizeof(Event)) { Event e; memcpy(&e, input, sizeof e); size_t text = (uint32_t)e.v[5], n = sizeof e + text; if (text > 1 << 20) { gone(); have = 0; break; } if (have < n) break; char *s = text ? strndup((char *)input + sizeof e, text) : NULL; memmove(input, input + n, have - n); have -= n; if (e.kind == EVENT_HELLO) greeting(&e); else if (e.kind == EVENT_ELSEWHERE) strlcpy(elsewhere, s ? s : "", sizeof elsewhere); else if (e.kind == EVENT_LAYOUT) layout((uint32_t)e.v[0], (size_t)e.v[1], s ? s : ""); else if (handle) handle(&e, s ? s : ""); free(s); }
   return display.online;
 }
+// The name is that of an abstract socket. The desktop can take a moment to listen.
+static bool reach(const char *name, int tries) {
+  struct sockaddr_un a = {.sun_family = AF_UNIX}; size_t n = strlen(name); if (name[0] != '@' || n >= sizeof a.sun_path) return false;
+  memcpy(a.sun_path + 1, name + 1, n - 1); if ((fd = socket(AF_UNIX, SOCK_STREAM, 0)) < 0) return false;
+  do { if (!connect(fd, (struct sockaddr *)&a, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + n))) { fcntl(fd, F_SETFD, FD_CLOEXEC); return display.online = true; } } while (--tries > 0 && !usleep(5000));
+  close(fd); fd = -1; return false;
+}
+static void greeted(void) { while (display.online && !display.w && !elsewhere[0] && wait_for(POLLIN)) display_read(); }
 bool display_open(void (*handler)(const Event *, const char *)) {
-  handle = handler; if (fd >= 0) return display.online; const char *name = getenv("MXE_DISPLAY"); struct sockaddr_un a = {.sun_family = AF_UNIX}; if (!name || name[0] != '@' || strlen(name) >= sizeof a.sun_path) return false;
-  memcpy(a.sun_path + 1, name + 1, strlen(name) - 1); fd = socket(AF_UNIX, SOCK_STREAM, 0); if (fd < 0) return false; if (connect(fd, (struct sockaddr *)&a, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + strlen(name)))) { close(fd); fd = -1; return false; }
-  unsetenv("MXE_DISPLAY"); display.online = true; display.w = 0; while (display.online && !display.w && wait_for(POLLIN)) display_read(); if (!display.w) { gone(); display.w = 1280; } return display.online;
+  handle = handler; if (fd >= 0) return display.online; const char *name = getenv("MXE_DISPLAY"); if (!name || !reach(name, 1)) return false;
+  // The first program of all has the connection. Those that it starts are sent to one of their own.
+  display.w = 0; greeted(); if (elsewhere[0]) { close(fd); fd = -1; have = 0; display.online = false; char next[sizeof elsewhere]; memcpy(next, elsewhere, sizeof next); elsewhere[0] = 0; if (reach(next, 1000)) greeted(); }
+  if (!display.w) { gone(); display.w = 1280; } return display.online;
 }
 int display_descriptor(void) { return fd; }
 

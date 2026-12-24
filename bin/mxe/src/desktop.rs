@@ -42,6 +42,8 @@ mod event {
     pub const PICKED: i32 = 12;
     /// Number of the keyboard layout, its characters as text.
     pub const LAYOUT: i32 = 13;
+    /// To a helper of the program: the name of the listener for its windows.
+    pub const ELSEWHERE: i32 = 14;
 }
 /// What `SET` and `TEXT` change.
 mod property {
@@ -161,6 +163,42 @@ struct State {
     gone: bool,
     /// Keyboard layout that the program knows.
     layout: Option<u32>,
+    helpers: Helpers,
+}
+
+/// Programs that the program has started can have windows too. Each of them
+/// gets an `mxe` of its own, as all windows here belong to one connection.
+struct Helpers {
+    listener: Option<LxeStream>,
+    program: String,
+    running: Vec<u32>,
+    count: u32,
+}
+
+const MAX_HELPERS: usize = 32;
+
+impl Helpers {
+    fn welcome(&mut self) {
+        self.running.retain(|&tid| process::try_waitpid(tid) == process::STILL_RUNNING);
+        let Some(Ok(Some(stream))) = self.listener.as_ref().map(|l| l.accept()) else { return };
+        if self.running.len() >= MAX_HELPERS {
+            return;
+        }
+        self.count += 1;
+        let name = format!("@mxe-{}-{}", process::getpid(), self.count);
+        let tid = process::spawn_here("/System/bin/mxe", &format!("mxe helper {} \"{}\"", name, self.program));
+        if tid == 0 || tid == u32::MAX {
+            return;
+        }
+        self.running.push(tid);
+        let mut answer = Vec::new();
+        for word in [event::ELSEWHERE, 0, 0, 0, 0, 0, 0, name.len() as i32] {
+            answer.extend_from_slice(&word.to_le_bytes());
+        }
+        answer.extend_from_slice(name.as_bytes());
+        // A new stream has room for this.
+        stream.write(&answer);
+    }
 }
 anyos_std::global_app_state!(State);
 
@@ -787,6 +825,7 @@ fn pick((id, owner, wishes, text): (u32, u32, u32, String)) {
     app().picking = id;
     let timer = ui::set_timer(10, || {
         let a = app();
+        a.helpers.welcome();
         if !a.gone && receive().is_none() {
             a.gone = true;
         }
@@ -849,7 +888,7 @@ fn picked(id: u32, paths: &str) {
     app().output.extend_from_slice(paths.as_bytes());
 }
 
-fn connect(stream: LxeStream) -> bool {
+fn connect(stream: LxeStream, helpers: Helpers) -> bool {
     let _ = anyos_std::ui::window::compositor_channel();
     if !ui::init() {
         println!("mxe: no display");
@@ -875,6 +914,7 @@ fn connect(stream: LxeStream) -> bool {
             picking: 0,
             gone: false,
             layout: None,
+            helpers,
         });
     }
     // Two events: the screen, and the part of it that windows may use.
@@ -893,28 +933,57 @@ pub fn listen() -> Option<(LxeStream, String)> {
 /// Serve the program until it ends. Returns its status.
 pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>) -> u32 {
     let Some(listener) = listener else { return process::waitpid(tid) };
-    let mut last = sys::uptime_ms();
-    let mut connected = false;
-    let mut _shown = None;
-    loop {
+    let began = sys::uptime_ms();
+    let stream = loop {
         let status = process::try_waitpid(tid);
         if status != process::STILL_RUNNING {
             return status;
         }
-        if !connected {
-            // Only the first connection counts. Helpers of a program have no windows.
-            if let Ok(Some(stream)) = listener.accept() {
-                if !connect(stream) {
-                    return process::waitpid(tid);
-                }
-                connected = true;
-                _shown = crate::dock::announce(program);
-                continue;
-            }
-            // Most command line programs end soon, the others can wait a little.
-            process::sleep(if sys::uptime_ms().wrapping_sub(last) < 1000 { 2 } else { 20 });
-            continue;
+        if let Ok(Some(stream)) = listener.accept() {
+            break stream;
         }
+        // Most command line programs end soon, the others can wait a little.
+        process::sleep(if sys::uptime_ms().wrapping_sub(began) < 1000 { 2 } else { 20 });
+    };
+    let helpers = Helpers { listener: Some(listener), program: program.into(), running: Vec::new(), count: 0 };
+    if !connect(stream, helpers) {
+        return process::waitpid(tid);
+    }
+    show(program, Some(tid)).unwrap_or_else(|| process::waitpid(tid))
+}
+
+/// The windows of a program that `program` has started and that was sent here.
+pub fn help(name: &str, program: &str) {
+    let Ok(listener) = LxeStream::listen_for_siblings(name) else { return };
+    let began = sys::uptime_ms();
+    let stream = loop {
+        if let Ok(Some(stream)) = listener.accept() {
+            break stream;
+        }
+        if sys::uptime_ms().wrapping_sub(began) > PATIENCE_MS {
+            return;
+        }
+        process::sleep(2);
+    };
+    let helpers = Helpers { listener: None, program: String::new(), running: Vec::new(), count: 0 };
+    if connect(stream, helpers) {
+        show(program, None);
+    }
+}
+
+/// Until the program ends or closes the connection. Returns its status when it
+/// is known. Without a `tid`, the end of the connection is all there is.
+fn show(program: &str, tid: Option<u32>) -> Option<u32> {
+    let _shown = crate::dock::announce(program);
+    let mut last = sys::uptime_ms();
+    loop {
+        if let Some(tid) = tid {
+            let status = process::try_waitpid(tid);
+            if status != process::STILL_RUNNING {
+                return Some(status);
+            }
+        }
+        app().helpers.welcome();
         // Without windows the toolkit reports the end, but the program can open one later.
         let ended = !app().panes.is_empty() && !ui::run_once();
         let now = sys::uptime_ms();
@@ -927,7 +996,7 @@ pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>) -> u32 {
                     fs::close(fd);
                 });
                 ui::run_once();
-                return process::waitpid(tid);
+                return None;
             }
         }
         if let Some(wishes) = app().pick.take() {
@@ -941,8 +1010,8 @@ pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>) -> u32 {
         }
         flush();
         if a.closing.is_some_and(|since| now.wrapping_sub(since) > PATIENCE_MS) {
-            process::kill(tid);
-            return process::waitpid(tid);
+            tid.map(process::kill);
+            return None;
         }
         process::sleep(if now.wrapping_sub(last) < 500 { 2 } else { 8 });
     }

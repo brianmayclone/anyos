@@ -164,6 +164,10 @@ fn main() {
             args.extend_from_slice(&words[2..]);
             process::exit(run(&args))
         }),
+        ["helper", name, program] => {
+            desktop::help(name, program);
+            Ok(())
+        }
         ["launch", app, ..] => start(app, &words[2..]).map(|status| process::exit(status)),
         ["install", image] => install::install(image),
         ["info", image] => install::info(image),
