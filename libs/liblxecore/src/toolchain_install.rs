@@ -8,7 +8,8 @@ use crate::{
         ensure_dir_recursive, file_size, linux_path_in_rootfs, path_exists_no_follow,
         path_is_symlink, write_bytes_atomic,
     },
-    toolchain::{self, Archive, Toolchain, ALL, STAMP},
+    toolchain::{Archive, Toolchain, ALL, STAMP},
+    toolchain_archive,
 };
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{
@@ -19,7 +20,7 @@ use libtls::crypto::sha256::Sha256;
 
 type Result<T> = core::result::Result<T, &'static str>;
 
-const USAGE: &str = "expected <plan | install> <rust | node>";
+const USAGE: &str = "expected <plan | install> <rust | node | coverage | dotnet>";
 const FULL: &str = "Not enough disk space";
 /// Files also take room for the rest of their last cluster.
 const SPARE: u64 = 200 * 1024 * 1024;
@@ -33,7 +34,7 @@ impl Drop for Staged {
 
 fn complete(toolchain: &Toolchain, folder: &str) -> bool {
     fs::read_to_string(&format!("{folder}/{STAMP}")).is_ok_and(|s| s.trim() == toolchain.version)
-        && toolchain.programs.iter().all(|p| file_size(&format!("{folder}/bin/{p}")) != 0)
+        && toolchain.programs.iter().all(|p| file_size(&format!("{folder}/{p}")) != 0)
 }
 
 pub(super) fn command(config: &mut LxeConfig, args: &[&str], verbose: bool) -> Result<()> {
@@ -124,7 +125,7 @@ fn fill(config: &LxeConfig, toolchain: &Toolchain, new: &str, verbose: bool) -> 
     let mut done = 0;
     package::report_progress("fetch", 0, total as usize);
     for archive in toolchain.archives {
-        let path = Staged(format!("{}/lxe-{}-{}.xz", config.cache, process::getpid(), archive.name));
+        let path = Staged(format!("{}/lxe-{}-{}.archive", config.cache, process::getpid(), archive.name));
         if path_exists_no_follow(&path.0) {
             return Err("occupied staging path");
         }
@@ -147,7 +148,7 @@ fn fill(config: &LxeConfig, toolchain: &Toolchain, new: &str, verbose: bool) -> 
         // Checked again: these are exactly the bytes that get unpacked.
         let data = read_verified(archive, &path.0, true)?;
         drop(path);
-        unpack(toolchain, &data, new, &mut |bytes| {
+        unpack(toolchain, archive, data, new, &mut |bytes| {
             let before = done / (4 << 20);
             done += bytes;
             if done / (4 << 20) != before {
@@ -199,13 +200,19 @@ fn read_verified(archive: &Archive, path: &str, keep: bool) -> Result<Vec<u8>> {
 
 /// The folder is new and only written here under the lease, so there are no
 /// links to follow. The archives cannot contain any.
-fn unpack(toolchain: &Toolchain, data: &[u8], folder: &str, written: &mut dyn FnMut(u64)) -> Option<()> {
-    toolchain::visit(toolchain, data, |rel, file, input| {
+fn unpack(
+    toolchain: &Toolchain,
+    archive: &Archive,
+    data: Vec<u8>,
+    folder: &str,
+    written: &mut dyn FnMut(u64),
+) -> Option<()> {
+    toolchain_archive::visit(toolchain, archive, data, |rel, file, input| {
         let path = format!("{folder}/{rel}");
         if path.len() > 250 {
             return None;
         }
-        let end = if file.typeflag == b'5' { path.len() } else { path.rfind('/')? };
+        let end = if file.folder { path.len() } else { path.rfind('/')? };
         for (at, _) in path.match_indices('/').chain([(path.len(), "")]) {
             if at > folder.len() && at <= end && !path_exists_no_follow(&path[..at]) {
                 if fs::mkdir(&path[..at]) != 0 {
@@ -213,7 +220,7 @@ fn unpack(toolchain: &Toolchain, data: &[u8], folder: &str, written: &mut dyn Fn
                 }
             }
         }
-        if file.typeflag == b'5' {
+        if file.folder {
             return Some(());
         }
         let mut output = fs::File::create(&path).ok()?;

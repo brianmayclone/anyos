@@ -21,6 +21,7 @@ mod vendor;
 mod vendor_archive;
 #[cfg(any(not(feature = "host"), test))]
 mod toolchain;
+mod toolchain_archive;
 #[cfg(any(not(feature = "host"), test))]
 mod desktop_entry;
 #[cfg(not(feature = "host"))]

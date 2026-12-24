@@ -1,0 +1,151 @@
+//! Reads the archives of toolchains file by file.
+use crate::toolchain::{Archive, Packing, Toolchain};
+use alloc::{string::String, vec::Vec};
+use libzip::{gzip::GzipReader, tar::TarEntry, xz::XzStream, zip::ZipReader};
+
+const DICTIONARY: usize = 128 * 1024 * 1024;
+
+/// A folder or file to install.
+pub(crate) struct Item {
+    pub folder: bool,
+    pub size: u64,
+    pub mode: u32,
+}
+
+/// The content of an archive, unpacked as it is read.
+pub(crate) enum Input<'a> {
+    Xz(XzStream<'a>),
+    Gzip(GzipReader<'a>),
+    /// One file of a package. Second, what is read already.
+    File(Vec<u8>, usize),
+}
+
+impl Input<'_> {
+    /// At most `len` bytes, none at the end.
+    pub fn take(&mut self, len: usize) -> Option<&[u8]> {
+        match self {
+            Self::Xz(input) => input.take(len),
+            Self::Gzip(input) => input.take(len),
+            Self::File(data, at) => {
+                let start = *at;
+                *at = data.len().min(start + len);
+                Some(&data[start..*at])
+            }
+        }
+    }
+
+    fn read_exact(&mut self, mut block: &mut [u8]) -> Option<()> {
+        while !block.is_empty() {
+            let part = self.take(block.len())?;
+            if part.is_empty() {
+                return None;
+            }
+            block[..part.len()].copy_from_slice(part);
+            block = &mut block[part.len()..];
+        }
+        Some(())
+    }
+
+    pub fn skip(&mut self, mut size: u64) -> Option<()> {
+        while size > 0 {
+            let part = self.take(size.min(1 << 20) as usize)?.len();
+            if part == 0 {
+                return None;
+            }
+            size -= part as u64;
+        }
+        Some(())
+    }
+}
+
+/// Calls `entry` for every folder and file to install. It has to consume
+/// exactly the size of the file. Anything else than folders and regular
+/// files, above all links, makes the archive invalid. Only where few files are
+/// wanted, links with other names are passed over.
+pub(crate) fn visit(
+    toolchain: &Toolchain,
+    archive: &Archive,
+    data: Vec<u8>,
+    mut entry: impl FnMut(&str, &Item, &mut Input<'_>) -> Option<()>,
+) -> Option<()> {
+    let input = match archive.packing {
+        Packing::Xz => Input::Xz(XzStream::new(&data, DICTIONARY)?),
+        Packing::Gzip => Input::Gzip(GzipReader::new(&data)?),
+        Packing::Nupkg => return visit_package(toolchain, archive, data, entry),
+    };
+    visit_tar(toolchain, archive, input, &mut entry)
+}
+
+fn visit_package(
+    toolchain: &Toolchain,
+    archive: &Archive,
+    data: Vec<u8>,
+    mut entry: impl FnMut(&str, &Item, &mut Input<'_>) -> Option<()>,
+) -> Option<()> {
+    let package = ZipReader::parse(data)?;
+    for (index, file) in package.entries.iter().enumerate() {
+        let Some(rel) = archive.target(toolchain, &file.name)? else { continue };
+        let size = u64::from(file.uncompressed_size);
+        let folder = file.name.ends_with('/');
+        let content = if folder { Vec::new() } else { package.extract(index)? };
+        if content.len() as u64 != size {
+            return None;
+        }
+        // These packages say nothing about rights.
+        entry(&rel, &Item { folder, size, mode: 0o644 }, &mut Input::File(content, 0))?;
+    }
+    Some(())
+}
+
+fn visit_tar(
+    toolchain: &Toolchain,
+    archive: &Archive,
+    mut input: Input<'_>,
+    entry: &mut dyn FnMut(&str, &Item, &mut Input<'_>) -> Option<()>,
+) -> Option<()> {
+    let mut long_name = None::<String>;
+    let mut header = [0; 512];
+    loop {
+        input.read_exact(&mut header)?;
+        if header.iter().all(|&b| b == 0) {
+            // Reading to the end checks what the container says about it.
+            loop {
+                let rest = input.take(65536)?;
+                if rest.is_empty() {
+                    return long_name.is_none().then_some(());
+                }
+                if rest.iter().any(|&b| b != 0) {
+                    return None;
+                }
+            }
+        }
+        let file = TarEntry::from_header(&header, 0)?;
+        let size = usize::try_from(file.size).ok()?;
+        match file.typeflag {
+            b'L' if long_name.is_none() && (1..=4096).contains(&size) => {
+                let mut name = alloc::vec![0; size];
+                input.read_exact(&mut name)?;
+                while name.last() == Some(&0) {
+                    name.pop();
+                }
+                long_name = Some(String::from_utf8(name).ok()?);
+            }
+            b'0' | 0 | b'5' if file.typeflag != b'5' || size == 0 => {
+                let name = long_name.take().unwrap_or(file.name);
+                let item = Item { folder: file.typeflag == b'5', size: file.size, mode: file.mode };
+                match archive.target(toolchain, &name)? {
+                    Some(rel) => entry(&rel, &item, &mut input)?,
+                    None => input.skip(file.size)?,
+                }
+            }
+            b'2' if size == 0 && toolchain.passes_links() => {
+                let name = long_name.take().unwrap_or(file.name);
+                if archive.target(toolchain, &name)?.is_some() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        input.read_exact(&mut header[..(512 - size % 512) % 512])?;
+    }
+}
