@@ -3721,20 +3721,19 @@ impl ExFatFs {
         let contiguous = found.contiguous;
         let src = found.file_entry_offset;
 
+        // Only the case changes: the new name already finds this very entry,
+        // which must not be deleted as the target.
+        let same_name = old_parent == new_parent
+            && self.find_entry_in_buf(&raw, new_name).is_some_and(|entry| entry.file_entry_offset == src);
         match self.lookup_in_dir(new_parent, new_name) {
+            _ if same_name => {}
             // Two names of one file: POSIX requires that nothing happens.
-            Err(FsError::HardLink(id)) if found.link() == Some(id)
-                && !(old_parent == new_parent && old_name.eq_ignore_ascii_case(new_name)) => return Ok(()),
-            Ok(_) | Err(FsError::HardLink(_))
-                if !(found.link().is_some() && old_parent == new_parent && old_name.eq_ignore_ascii_case(new_name)) =>
-            {
-                self.delete_file(new_parent, new_name)?;
-            }
+            Err(FsError::HardLink(id)) if found.link() == Some(id) => return Ok(()),
+            Ok(_) | Err(FsError::HardLink(_)) => self.delete_file(new_parent, new_name)?,
             _ => {}
         }
 
         if let Some(id) = found.link() {
-            let same_name = old_parent == new_parent && old_name.eq_ignore_ascii_case(new_name);
             if !same_name {
                 return self.rename_link(id, old_parent, old_name, new_parent, new_name);
             }
