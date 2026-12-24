@@ -219,7 +219,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ? | Opened the pages for subscriptions. No video was played. |
 | [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ? | ✓ | Played a live video with picture and used its controls. |
 | [Fossify Calendar 1.12.2](axe/apps.md) | Android · AXE | ? | ? | Opened a day from the month view. |
-| [AntennaPod - Podcast Player 3.13.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No podcast was added. |
+| [AntennaPod - Podcast Player 3.13.0](axe/apps.md) | Android · AXE | ? | ? | Added a folder of the user as a podcast. Nothing was played. |
 | [Nextcloud 35.1.1](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
 | [Tor VPN Beta 1.10.0Beta](axe/apps.md) | Android · AXE | ? | ? | ARM64. Go and Rust. Opened the welcome page. No connection was made. |
 | [Element Classic 1.6.62](axe/apps.md) | Android · AXE | ? | ? | Opened the start page and the sign-in page. No sign-in. |

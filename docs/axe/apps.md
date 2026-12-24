@@ -119,7 +119,7 @@ tried. **✗** means that it did not get that far.
 | Amaze File Manager | 3.11.5 | x86-64 | ✓ | **?** Opened a folder. No file was changed. |
 | AndStatus | 62.03 | none | ✓ | **?** Opened the page to add an account. No account was added. |
 | AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **?** Opened the empty collection. No card was added. |
-| AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **?** Opened the start page. No podcast was added. |
+| AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **?** Added a folder of the user as a podcast. Nothing was played. |
 | App Manager | 4.1.1 | x86-64 | ✓ | **?** Went through the first start. The list of apps stays empty. |
 | Aurora Store | 4.8.6 | x86-64 | ✓ | **?** Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | Baby Dots | 1.10.0 | none | ✓ | **?** Showed the moving shapes. |
