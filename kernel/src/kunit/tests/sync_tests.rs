@@ -158,6 +158,11 @@ fn test_wait_progress(ctx: &mut TestContext) {
         crate::sync::spinlock::kunit_spin_wait_progress(),
         "warning threshold, observed owner changes and long waits beyond u32",
     );
+    #[cfg(target_arch = "x86_64")]
+    ctx.expect_true(
+        crate::drivers::serial::kunit_emergency_message(),
+        "serial output goes on after an emergency message",
+    );
 }
 
 fn test_nested_interrupt_state(ctx: &mut TestContext) {

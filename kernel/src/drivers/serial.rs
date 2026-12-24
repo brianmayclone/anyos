@@ -105,7 +105,7 @@ pub fn output_lock_acquire() -> (u64, bool) {
         spin_count += 1;
         if spin_count == 10_000_000 {
             // Probable deadlock — print via direct UART (bypasses this lock)
-            unsafe {
+            emergency_message(|| unsafe {
                 let msg = b"\r\n!!! SER_LOCK TIMEOUT cpu=";
                 for &c in msg {
                     uart_direct_write_byte(c);
@@ -126,7 +126,7 @@ pub fn output_lock_acquire() -> (u64, bool) {
                 }
                 uart_direct_write_byte(b'\r');
                 uart_direct_write_byte(b'\n');
-            }
+            });
         }
     }
     OUTPUT_LOCK_CPU.store(cpu, Ordering::Relaxed);
@@ -194,6 +194,81 @@ pub fn enter_panic_mode() {
 #[inline]
 pub unsafe fn emergency_write_byte(byte: u8) {
     uart_direct_write_byte(byte);
+}
+
+/// Write an emergency message without locks, but not into the middle of a
+/// line that is on its way out. Readers of the port, such as the tests, then
+/// see both messages whole.
+pub fn emergency_message(write: impl FnOnce()) {
+    let flags = crate::arch::hal::save_and_disable_interrupts();
+    #[cfg(target_arch = "x86_64")]
+    let owns = pause_consumer();
+    write();
+    #[cfg(target_arch = "x86_64")]
+    if owns {
+        DRAIN_STATE.store(DRAIN_IDLE, Ordering::Release);
+        try_drain(256);
+    }
+    crate::arch::hal::restore_interrupt_state(flags);
+}
+
+/// Become the consumer of the queue and finish its current line. The wait is
+/// bounded: the consumer may be this very processor, or one that stands still.
+/// Expects interrupts to be off.
+#[cfg(target_arch = "x86_64")]
+fn pause_consumer() -> bool {
+    const MOST_SPINS: u32 = 1_000_000;
+    const MOST_BYTES: usize = 256;
+    let mut spins = 0;
+    while ASYNC_TX.load(Ordering::Acquire) {
+        if DRAIN_STATE
+            .compare_exchange(DRAIN_IDLE, DRAIN_ACTIVE, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+        {
+            // The byte before the tail is the last one that was sent.
+            let tail = TX_TAIL.load(Ordering::Relaxed);
+            let mut last = TX_BUF[tail.wrapping_sub(1) & (TX_BUF_SIZE - 1)].load(Ordering::Relaxed);
+            for _ in 0..MOST_BYTES {
+                if last == b'\n' {
+                    break;
+                }
+                // A line that stands still must not hold up the processor.
+                if !(0..1024).any(|_| is_transmit_empty()) {
+                    break;
+                }
+                let Some(byte) = tx_pop() else { break };
+                // SAFETY: the consumer alone writes to the port, which is ready.
+                unsafe { outb(COM1, byte) };
+                last = byte;
+            }
+            return true;
+        }
+        spins += 1;
+        if spins == MOST_SPINS {
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    false
+}
+
+/// A message leaves the queue in working order, also inside another one.
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) fn kunit_emergency_message() -> bool {
+    let mut calls = 0;
+    emergency_message(|| calls += 1);
+    emergency_message(|| emergency_message(|| calls += 1));
+    if calls != 2 || !ASYNC_TX.load(Ordering::Acquire) {
+        return calls == 2;
+    }
+    crate::serial_println!("serial: the queue goes on after an emergency message");
+    for _ in 0..50_000_000u32 {
+        if TX_HEAD.load(Ordering::Acquire) == TX_TAIL.load(Ordering::Acquire) {
+            return true;
+        }
+        core::hint::spin_loop();
+    }
+    false
 }
 
 #[inline]
@@ -309,12 +384,16 @@ static TX_DEPTH: AtomicU8 = AtomicU8::new(1);
 /// A concurrent kick publishes PENDING even while the owner is disarming
 /// the interrupt for an empty queue. The owner must then check again.
 #[cfg(target_arch = "x86_64")]
-static DRAIN_STATE: AtomicU8 = AtomicU8::new(0);
+static DRAIN_STATE: AtomicU8 = AtomicU8::new(DRAIN_IDLE);
+#[cfg(target_arch = "x86_64")]
+const DRAIN_IDLE: u8 = 0;
+#[cfg(target_arch = "x86_64")]
+const DRAIN_ACTIVE: u8 = 1;
 
 #[cfg(target_arch = "x86_64")]
 fn try_drain(max: usize) {
-    const IDLE: u8 = 0;
-    const ACTIVE: u8 = 1;
+    const IDLE: u8 = DRAIN_IDLE;
+    const ACTIVE: u8 = DRAIN_ACTIVE;
     const PENDING: u8 = 2;
     if DRAIN_STATE.swap(PENDING, Ordering::AcqRel) != IDLE {
         return;

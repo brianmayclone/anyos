@@ -120,26 +120,28 @@ impl SpinWait {
 fn report_wait(addr: u64, owner: u32, changes: u32, started: u32, irq_enabled: bool) {
     let elapsed = crate::arch::hal::timer_current_ticks().wrapping_sub(started);
     let me = cpu_id();
-    diag_puts(b"\n!!! SPIN TIMEOUT lock=");
-    diag_hex(addr);
-    diag_puts(b" cpu=");
-    diag_dec(me);
-    diag_puts(b" owner=");
-    if owner == NO_OWNER {
-        diag_puts(b"NONE");
-    } else {
-        diag_dec(owner);
-        // For non-scheduler locks this is only the last recorded phase.
-        diag_puts(b" last_sched=");
-        diag_puts(crate::sched_diag::name(crate::sched_diag::get(owner as usize)));
-    }
-    diag_puts(b" wait_ms=");
-    diag_dec(elapsed);
-    diag_puts(b" owner_changes=");
-    diag_dec(changes);
-    diag_puts(b" irq_on_entry=");
-    diag_dec(irq_enabled as u32);
-    diag_putc(b'\n');
+    crate::drivers::serial::emergency_message(|| {
+        diag_puts(b"\n!!! SPIN TIMEOUT lock=");
+        diag_hex(addr);
+        diag_puts(b" cpu=");
+        diag_dec(me);
+        diag_puts(b" owner=");
+        if owner == NO_OWNER {
+            diag_puts(b"NONE");
+        } else {
+            diag_dec(owner);
+            // For non-scheduler locks this is only the last recorded phase.
+            diag_puts(b" last_sched=");
+            diag_puts(crate::sched_diag::name(crate::sched_diag::get(owner as usize)));
+        }
+        diag_puts(b" wait_ms=");
+        diag_dec(elapsed);
+        diag_puts(b" owner_changes=");
+        diag_dec(changes);
+        diag_puts(b" irq_on_entry=");
+        diag_dec(irq_enabled as u32);
+        diag_putc(b'\n');
+    });
 }
 
 /// A failed acquisition holds no lock. If the caller had interrupts enabled,
