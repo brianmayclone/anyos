@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**285 app and platform combinations** · 90 Linux · 32 Windows · 158 Android · 5 macOS
+**286 app and platform combinations** · 90 Linux · 32 Windows · 158 Android · 6 macOS
 
 Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -338,6 +338,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
 | [Audacity 4.0.2](../tests/compat/mxe_audacity.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Generated a tone, played it without gaps and exported it as AIFF. The waveform of a clip stays empty, because graphics through Metal and OpenGL are missing. Recording and plug-ins do not work, the update and account functions are untested. |
+| [GIMP 3.2.8](../tests/compat/mxe_gimp.py) | macOS · MXE | ? | ✓ | ARM64 (translated). Made an image, painted with the brush, saved it as XCF and quit. The first start takes about two minutes. Windows of plug-ins, such as the options of the PNG export, are untested. |
 | [KeePassXC 2.8.0](../tests/compat/mxe_keepassxc.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Created a database, added an entry, saved, locked and opened it again. Browser integration, automatic typing and security keys are untested. |
 | [MacVim 9.2.1252](../tests/compat/mxe_macvim.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Wrote, replaced and saved text, read the output of a shell command and scrolled a longer file. Update checks were off. Tabs, printing and plug-ins are untested. |
 | [Transmission 4.1.5](../tests/compat/mxe_transmission.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Added a torrent, downloaded 2 MB from a web seed, paused it from the context menu and quit. The checksum of the file matched. Trackers and peers are untested. |

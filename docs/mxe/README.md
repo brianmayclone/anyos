@@ -1,7 +1,7 @@
 # MXE: macOS programs on anyOS
 
 MXE runs unmodified macOS programs. It is in an early stage: command-line
-programs for Intel Macs work, and so do VLC, Transmission, MacVim, KeePassXC and
+programs work, and so do VLC, GIMP, Transmission, MacVim, KeePassXC and
 Audacity as the first larger programs with windows. Most others do not start yet. The design and the
 rules for contributions are in [architecture.md](architecture.md). Progress is
 tracked in issue #2224.
@@ -31,7 +31,7 @@ tracked in issue #2224.
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
-| Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, Audacity and Transmission pass in the guest; the code is translated, see below |
+| Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, Audacity, GIMP and Transmission pass in the guest; the code is translated, see below |
 | Installer packages (`.pkg`) | missing |
 
 Windows and controls belong to the `mxe` command, which is an ordinary program
