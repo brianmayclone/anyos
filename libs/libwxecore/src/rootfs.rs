@@ -5286,7 +5286,7 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
         .is_ok_and(|bytes| bytes.as_slice() == MANAGED_HOST) {
         return false;
     }
-    for (path, image) in MSCOREE.into_iter().chain(MSIEXEC) {
+    for (path, image) in MSCOREE.into_iter().chain(PROGRAMS) {
         if !fs::read_to_vec(&join(&config.drive_c, path)).is_ok_and(|bytes| bytes.as_slice() == image) {
             return false;
         }
@@ -5490,8 +5490,10 @@ const MSCOREE: [(&str, &[u8]); 2] = [
     ("Windows/System32/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree64.dll"))),
     ("Windows/SysWOW64/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree32.dll"))),
 ];
-/// Windows Installer front end for each width.
-const MSIEXEC: [(&str, &[u8]); 2] = [
+/// System programs for each width.
+const PROGRAMS: [(&str, &[u8]); 4] = [
+    ("Windows/System32/regsvr32.exe", include_bytes!(concat!(env!("OUT_DIR"), "/regsvr3264.exe"))),
+    ("Windows/SysWOW64/regsvr32.exe", include_bytes!(concat!(env!("OUT_DIR"), "/regsvr3232.exe"))),
     ("Windows/System32/msiexec.exe", include_bytes!(concat!(env!("OUT_DIR"), "/msiexec64.exe"))),
     ("Windows/SysWOW64/msiexec.exe", include_bytes!(concat!(env!("OUT_DIR"), "/msiexec32.exe"))),
 ];
@@ -5573,7 +5575,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     ok &= fs::write_bytes(&join(&config.system32(), "services.exe"), SERVICES).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "wxemanaged.exe"), MANAGED_HOST).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "schtasks.exe"), SCHTASKS).is_ok();
-    for (path, image) in MSCOREE.into_iter().chain(MSIEXEC) {
+    for (path, image) in MSCOREE.into_iter().chain(PROGRAMS) {
         ok &= fs::write_bytes(&join(&config.drive_c, path), image).is_ok();
     }
     for path in DISM_PATHS {

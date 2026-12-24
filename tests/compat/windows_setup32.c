@@ -119,6 +119,10 @@ void mainCRTStartup(void) {
     // /y is not supported. The quiet program reports that and shows nothing.
     U code = 0;
     CHECK(!run("C:\\Windows\\System32\\msiexec.exe /qn /y", &code) && code == 120);
+    // Command line, missing library and missing function, without a message.
+    CHECK(!run("regsvr32.exe /s", &code) && code == 1);
+    CHECK(!run("C:\\Windows\\System32\\regsvr32.exe /s C:\\missing.dll", &code) && code == 3);
+    CHECK(!run("C:\\Windows\\SysWOW64\\regsvr32.exe /u /s kernel32.dll", &code) && code == 4);
     CHECK(!run("\"C:\\Windows\\SysWOW64\\msiexec.exe\" /qn /i C:\\missing.msi", &code) && code == 1619);
     CHECK(!run("msiexec /qn /x {00000000-0000-0000-0000-000000000001}", &code) && code == 1605);
     CHECK(WinExec("msiexec /qn /y", 0) > 31);

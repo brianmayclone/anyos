@@ -622,7 +622,7 @@ fn build_graphics() {
         assert!(dll.status().expect("linking WXE runtime library").success());
     }
     build_msi_service(&dir);
-    build_msiexec(&dir);
+    build_programs(&dir);
     build_service_starter(&dir);
     build_dism(&dir);
     build_mscoree(&dir);
@@ -720,42 +720,51 @@ fn build_msi_host(dir: &std::path::Path) {
     std::fs::write(dir.join("msi_host.inc"), format!("static const Byte host32[] = {{{data}}};")).unwrap();
 }
 
-// msiexec.exe for both widths. Actions run inside the installing program, so
-// a 32-bit setup needs the 32-bit one.
-fn build_msiexec(dir: &std::path::Path) {
-    println!("cargo:rerun-if-changed=win32/msiexec.c");
+// System programs for both widths. Setup programs start them by name, and
+// code from a 32-bit package needs the 32-bit one.
+fn build_programs(dir: &std::path::Path) {
+    build_program(dir, "msiexec", &[
+        ("kernel32", "GetCommandLineW ExitProcess CreateThread CloseHandle CreateFileW WriteFile WideCharToMultiByte"),
+        ("msi", "MsiInstallProductW MsiSetInternalUI MsiConfigureProductExW MsiOpenPackageW MsiGetPropertyW MsiCloseHandle"),
+        ("user32", "RegisterClassExW CreateWindowExW DefWindowProcW GetMessageW DispatchMessageW PostMessageW DestroyWindow MessageBoxW GetSystemMetrics BeginPaint EndPaint FillRect DrawTextW InvalidateRect SetTimer"),
+        ("gdi32", "CreateSolidBrush SetBkMode SetTextColor"),
+    ]);
+    build_program(dir, "regsvr32", &[
+        ("kernel32", "GetCommandLineW ExitProcess LoadLibraryExW GetProcAddress GetLastError CloseHandle CreateProcessW WaitForSingleObject GetExitCodeProcess"),
+        ("ole32", "OleInitialize OleUninitialize"),
+        ("user32", "MessageBoxW"),
+    ]);
+}
+
+fn build_program(dir: &std::path::Path, name: &str, imports: &[(&str, &str)]) {
+    println!("cargo:rerun-if-changed=win32/{name}.c");
     let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
     for (bits, target, machine) in [
         ("32", "i686-pc-windows-msvc", "/machine:x86"),
         ("64", "x86_64-pc-windows-msvc", "/machine:x64"),
     ] {
-        let object = format!("msiexec{bits}.obj");
+        let object = format!("{name}{bits}.obj");
         let mut args = vec![object.clone()];
-        for (dll, names) in [
-            ("kernel32", "GetCommandLineW ExitProcess CreateThread CloseHandle CreateFileW WriteFile WideCharToMultiByte"),
-            ("msi", "MsiInstallProductW MsiSetInternalUI MsiConfigureProductExW MsiOpenPackageW MsiGetPropertyW MsiCloseHandle"),
-            ("user32", "RegisterClassExW CreateWindowExW DefWindowProcW GetMessageW DispatchMessageW PostMessageW DestroyWindow MessageBoxW GetSystemMetrics BeginPaint EndPaint FillRect DrawTextW InvalidateRect SetTimer"),
-            ("gdi32", "CreateSolidBrush SetBkMode SetTextColor"),
-        ] {
-            let def = format!("msiexec{bits}-{dll}.def");
+        for (dll, names) in imports {
+            let def = format!("{name}{bits}-{dll}.def");
             std::fs::write(dir.join(&def), format!("LIBRARY {dll}.dll\nEXPORTS\n{}\n", names.replace(' ', "\n"))).unwrap();
-            let library = format!("msiexec{bits}-{dll}.lib");
+            let library = format!("{name}{bits}-{dll}.lib");
             assert!(Command::new(&linker).current_dir(dir)
                 .args(["/lib", machine, &format!("/def:{def}"), &format!("/out:{library}")])
-                .status().expect("linking msiexec imports").success());
+                .status().expect("linking system program imports").success());
             args.push(library);
         }
         assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
             .args([&format!("--target={target}"), "-Os", "-ffreestanding", "-fshort-wchar", "-fno-builtin",
                    "-fno-stack-protector", "-mno-stack-arg-probe", "-Wall", "-Wextra", "-Werror",
-                   "-c", "win32/msiexec.c", "-o"])
+                   "-c", &format!("win32/{name}.c"), "-o"])
             .arg(dir.join(&object))
-            .status().expect("compiling msiexec").success());
+            .status().expect("compiling system program").success());
         assert!(Command::new(&linker).current_dir(dir)
             .args([machine, "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:windows", "/safeseh:no",
-                   "/timestamp:0", &format!("/out:msiexec{bits}.exe")])
+                   "/timestamp:0", &format!("/out:{name}{bits}.exe")])
             .args(&args)
-            .status().expect("linking msiexec").success());
+            .status().expect("linking system program").success());
     }
 }
 
