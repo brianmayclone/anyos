@@ -414,7 +414,7 @@ static U test_storage_probe(const uint16_t *path) {
     const void *lock[] = {methods,"ordinary"};
     void *store = (void *)1;
     if (!is_file || !is_bytes || !open_file || !open_bytes || is_file(path) != 1 ||
-        open_file(path, NULL, 0x40, NULL, 0, &store) != 0x800300fb || store ||
+        open_file(path, NULL, 0x40, NULL, 0, &store) != 0x80030050 || store ||
         !(is_file(L"C:\\Windows\\wxe-no-storage.tmp") & 0x80000000u) ||
         is_bytes(lock) != 1 || open_bytes(lock, NULL, 0x40, NULL, 0, &store) != 0x800300fb ||
         store) return 133;

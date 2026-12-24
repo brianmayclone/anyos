@@ -45,7 +45,10 @@ StgOpenStorage(const uint16_t *path, void *priority, unsigned mode, void *exclud
     *out = NULL;
     if (reserved || (mode & 0x1000)) return 0x800300ff; // STG_E_INVALIDFLAG
     if (priority || exclude) return NOT_IMPL;
-    return storage_result(StgIsStorageFile(path));
+    unsigned hr = storage_result(StgIsStorageFile(path));
+    // A file with other contents is an existing file here, not a damaged
+    // storage. Programs tell their newer formats apart by this code.
+    return hr == 0x800300fb ? 0x80030050 : hr; // STG_E_FILEALREADYEXISTS
 }
 uint32_t WIN(StgOpenStorageOnILockBytes, 24)
 StgOpenStorageOnILockBytes(void *bytes, void *priority, unsigned mode, void *exclude,
