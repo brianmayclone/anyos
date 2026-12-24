@@ -203,7 +203,14 @@ fn cache_builder(path: &str) -> &'static [&'static str] {
     &[]
 }
 
-/// Everyone keeps the list of permissions given to their own apps.
+/// Everyone keeps the list of permissions given to their own apps, but only
+/// through the question of the system and Settings. An app must not allow itself
+/// what was refused.
+fn may_grant(path: &str, uid: u16) -> bool {
+    use crate::task::capabilities::CAP_MANAGE_PERMS;
+    own_grants(path, uid) && crate::task::scheduler::current_thread_capabilities() & CAP_MANAGE_PERMS != 0
+}
+
 fn own_grants(path: &str, uid: u16) -> bool {
     let Some(rest) = path.strip_prefix("/System/users/perm/") else { return false };
     let mut parts = rest.split('/');
@@ -223,7 +230,7 @@ fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
 
 pub(super) fn change(path: &str) -> Result<(), FsError> {
     super::confined::change(path)?;
-    if own_grants(path, crate::task::scheduler::current_thread_uid()) {
+    if may_grant(path, crate::task::scheduler::current_thread_uid()) {
         return Ok(());
     }
     enforce(scope(path), cache_builder(path))
@@ -241,7 +248,7 @@ pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
             .and_then(Option::as_ref)
             .ok_or(FsError::BadFd)?;
         let path = file.name();
-        if own_grants(path, uid) {
+        if may_grant(path, uid) {
             return Ok(());
         }
         (scope(path), cache_builder(path))

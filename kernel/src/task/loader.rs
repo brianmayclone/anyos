@@ -1399,33 +1399,20 @@ fn load_and_run_with_args_abi_stdio(
     // inherit whatever their parent has (compositor children get CAP_ALL, etc.).
     let caps = if let Some(declared) = bundle_caps {
         use crate::task::capabilities::*;
-        if declared == CAP_ALL {
-            // System app (capabilities=all) — full access, no permission restriction
-            CAP_ALL
-        } else if crate::fs::vfs::root_is_iso9660() {
-            // Live-CD boot: root is read-only ISO 9660, so permission files
-            // cannot be stored.  Grant all declared capabilities directly.
-            declared
-        } else if crate::task::scheduler::current_thread_capabilities()
-            == crate::task::capabilities::CAP_ALL
-            && declared & (CAP_HYPERVISOR | CAP_PRINT) == 0
-        {
-            // Preserve the privileged-launcher behavior for ordinary apps.
-            // Printing and virtualization must honor the user's selections,
-            // even when launched by the privileged desktop session broker.
+        let system = crate::task::permissions::system_bundle(path);
+        let declared = if system { declared } else { of_user(declared) };
+        if system && declared == CAP_ALL || crate::fs::vfs::root_is_iso9660() {
+            // System apps are not restricted. On a live CD, permission files
+            // cannot be stored: grant all declared capabilities directly.
             declared
         } else {
-            // Intersect declared caps with stored user permissions:
-            // - auto-granted caps (DLL, THREAD, SHM, EVENT, PIPE) always apply
-            // - sensitive caps only if the user granted them
-            let auto = CAP_AUTO_GRANTED;
             let uid = crate::task::scheduler::current_thread_uid();
             let app_id = bundle_app_id.as_deref().unwrap_or(name);
-            let granted_sensitive =
-                crate::task::permissions::read_stored_perms(uid, app_id).unwrap_or(0);
-            // Camera access is always authorized for a single request
-            // by the desktop broker, never by a persisted permission.
-            auto | (declared & (granted_sensitive | CAP_CAMERA))
+            of_bundle(
+                declared,
+                crate::task::permissions::read_decision(uid, app_id),
+                crate::task::scheduler::current_thread_capabilities() == CAP_ALL,
+            )
         }
     } else {
         let parent_caps = crate::task::scheduler::current_thread_capabilities();

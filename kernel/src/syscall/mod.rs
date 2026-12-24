@@ -458,7 +458,7 @@ pub(crate) fn dispatch_inner(
 
         // App permissions
         SYS_PERM_CHECK => handlers::sys_perm_check(arg1, arg2 as u32),
-        SYS_PERM_STORE => handlers::sys_perm_store(arg1, arg2 as u32, arg3 as u32),
+        SYS_PERM_STORE => handlers::sys_perm_store(arg1, arg2, arg3 as u32),
         SYS_PERM_LIST => handlers::sys_perm_list(arg1, arg2 as u32),
         SYS_PERM_DELETE => handlers::sys_perm_delete(arg1),
         SYS_PERM_PENDING_INFO => handlers::sys_perm_pending_info(arg1, arg2 as u32),

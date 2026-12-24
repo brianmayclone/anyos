@@ -1050,6 +1050,7 @@ Runtime per-user, per-app permission management. Used by the PermissionDialog an
 |----------|-----------|-------------|
 | `perm_check` | `fn perm_check(app_id: &str, uid: u16) -> u32` | Check stored permissions. Returns granted bitmask or `u32::MAX` if not found. `uid=0` uses caller's uid. |
 | `perm_store` | `fn perm_store(app_id: &str, granted: u32, uid: u16) -> bool` | Store granted permissions. Returns true on success. `uid=0` uses caller's uid. |
+| `perm_decide` | `fn perm_decide(app_id: &str, granted: u32, asked: u32, uid: u16) -> bool` | The same after a question about `asked`. An app that declares others later asks again. |
 | `perm_list` | `fn perm_list(buf: &mut [u8]) -> u32` | List all apps with stored permissions. Writes `"app_id\x1Fgranted_hex\n"` entries. Returns entry count. |
 | `perm_delete` | `fn perm_delete(app_id: &str) -> bool` | Delete stored permissions for an app. Returns true on success. |
 | `perm_pending_info` | `fn perm_pending_info(buf: &mut [u8]) -> u32` | Read pending permission info from current thread. Returns bytes written (0 if none). |

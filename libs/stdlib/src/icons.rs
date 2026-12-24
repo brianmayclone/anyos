@@ -136,6 +136,23 @@ pub fn collect_app_bundles() -> Vec<String> {
     bundles
 }
 
+/// The programs a user installed for themselves, such as Android apps.
+pub fn collect_personal_app_bundles() -> Vec<String> {
+    let mut bundles = Vec::new();
+    if crate::process::getuid() == 0 {
+        collect_app_bundles_from_dir("/System/axe/Applications", &mut bundles);
+        return bundles;
+    }
+    let mut home = [0u8; 256];
+    let len = crate::env::get("HOME", &mut home);
+    if let Some(Ok(home)) = home.get(..len as usize).map(core::str::from_utf8) {
+        if !home.is_empty() {
+            collect_app_bundles_from_dir(&alloc::format!("{}/Applications", home), &mut bundles);
+        }
+    }
+    bundles
+}
+
 /// Find an app bundle by its folder stem (case-insensitive).
 pub fn find_app_bundle_by_stem(name: &str) -> Option<String> {
     let name_lower = name.to_ascii_lowercase();

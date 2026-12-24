@@ -1048,20 +1048,36 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
             } else {
                 crate::task::capabilities::CAP_DEFAULT
             };
+            // Only a bundle that belongs to the system starts without a question.
+            let system = crate::task::permissions::system_bundle(&resolve_path(path));
+            let declared = if system { declared } else { crate::task::capabilities::of_user(declared) };
+            let unrestricted = system && declared == crate::task::capabilities::CAP_ALL;
             let sensitive_requested = declared & crate::task::capabilities::CAP_SENSITIVE;
 
             // System apps (capabilities=all) bypass the dialog entirely
-            if declared != crate::task::capabilities::CAP_ALL
+            if !unrestricted
                 && sensitive_requested != 0
                 && !live_cd
             {
                 let uid = crate::task::scheduler::current_thread_uid();
                 let app_id = config.id.as_deref().unwrap_or(name);
 
-                if crate::task::permissions::read_stored_perms(uid, app_id).is_none() {
-                    // No permission file — store pending info and return PERM_NEEDED
+                use crate::task::capabilities::Decision;
+                let decision = crate::task::permissions::read_decision(uid, app_id);
+                // Only the session can ask. A direct start with an earlier decision,
+                // such as after sign-in, goes on without the new rights.
+                let can_ask = super::is_sessionhost(crate::task::scheduler::current_tid());
+                if decision.map_or(true, |d| can_ask && d.leaves_open(declared)) {
+                    // Not asked about everything yet — store pending info and return PERM_NEEDED
                     let app_name = config.name.as_deref().unwrap_or(name);
-                    let caps_hex = alloc::format!("{:x}", declared);
+                    // An earlier decision follows: what it grants and what was asked.
+                    let caps_hex = match decision {
+                        Some(Decision { granted, asked: Some(asked) }) => {
+                            alloc::format!("{:x},{:x},{:x}", declared, granted, asked)
+                        }
+                        Some(d) => alloc::format!("{:x},{:x}", declared, d.granted),
+                        None => alloc::format!("{:x}", declared),
+                    };
                     // Format: "app_id\x1Fapp_name\x1Fcaps_hex\x1Fbundle_path"
                     let pending =
                         alloc::format!("{}\x1F{}\x1F{}\x1F{}", app_id, app_name, caps_hex, path);
@@ -1074,7 +1090,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
                     );
                     return PERM_NEEDED;
                 }
-            } else if declared != crate::task::capabilities::CAP_ALL
+            } else if !unrestricted
                 && sensitive_requested == 0
                 && !live_cd
             {
@@ -1082,7 +1098,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
                 let uid = crate::task::scheduler::current_thread_uid();
                 let app_id = config.id.as_deref().unwrap_or(name);
                 if crate::task::permissions::read_stored_perms(uid, app_id).is_none() {
-                    crate::task::permissions::write_stored_perms(uid, app_id, 0);
+                    crate::task::permissions::write_stored_perms(uid, app_id, 0, 0);
                 }
             }
         }

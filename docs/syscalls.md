@@ -588,10 +588,10 @@ Runtime per-user, per-app permission management. Apps declare capabilities in th
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
 | 250 | `perm_check` | app_id_ptr, uid (0=caller) | granted_bitmask or 0xFFFFFFFF | Check stored permissions for an app. Returns granted capability bitmask, or `u32::MAX` if no permission file exists |
-| 251 | `perm_store` | app_id_ptr, granted, uid (0=caller) | 0 or error | Store granted permissions for an app. Requires `CAP_MANAGE_PERMS` |
+| 251 | `perm_store` | app_id_ptr, granted (upper 32 bits: what the user was asked about), uid (0=caller) | 0 or error | Store granted permissions for an app. Requires `CAP_MANAGE_PERMS` |
 | 252 | `perm_list` | buf_ptr, buf_size | entry_count | List all apps with stored permissions for caller's uid. Format: `"app_id\x1Fgranted_hex\n"` per entry. Requires `CAP_MANAGE_PERMS` |
 | 253 | `perm_delete` | app_id_ptr | 0 or error | Delete stored permissions for an app. Requires `CAP_MANAGE_PERMS` |
-| 254 | `perm_pending_info` | buf_ptr, buf_size | bytes_written | Read pending permission info from current thread. Format: `"app_id\x1Fapp_name\x1Fcaps_hex\x1Fbundle_path"`. Set by kernel when `spawn()` returns `PERM_NEEDED` |
+| 254 | `perm_pending_info` | buf_ptr, buf_size | bytes_written | Read pending permission info from current thread. Format: `"app_id\x1Fapp_name\x1Fcaps_hex\x1Fbundle_path"`. After an earlier decision `caps_hex` is `declared,granted,asked`. Set by kernel when `spawn()` returns `PERM_NEEDED` |
 
 ### Capability Bits
 
@@ -615,10 +615,10 @@ Runtime per-user, per-app permission management. Apps declare capabilities in th
 ### Permission Flow
 
 1. `SYS_SPAWN` for a `.app` bundle → kernel reads `Info.conf` → checks `/System/users/perm/{uid}/{app_id}`
-2. If no permission file exists and app requests sensitive capabilities → returns `PERM_NEEDED` (`0xFFFFFFFD`)
-3. Stdlib `spawn()` detects `PERM_NEEDED`, reads pending info via `perm_pending_info`, launches `/System/permdialog`
+2. If the app requests sensitive capabilities the user was not asked about yet → returns `PERM_NEEDED` (`0xFFFFFFFD`). After an earlier decision only sessionhost gets this answer. For other callers the app starts without the new rights
+3. sessionhost (Dock, Finder, `open`) reads pending info via `perm_pending_info`, launches `/System/permdialog`. Direct callers of `spawn()` have to handle the value themselves
 4. PermissionDialog shows user-friendly consent dialog → user grants/denies → calls `perm_store`
-5. Stdlib retries `spawn()` — kernel finds permission file, intersects declared caps with granted caps
+5. sessionhost retries `spawn()` — kernel finds permission file, intersects declared caps with granted caps
 
 ---
 

@@ -1,7 +1,7 @@
 //! Settings page: Apps — scan installed applications, show details, manage
 //! permissions, and uninstall.
 //!
-//! Scans `/Applications/` for `.app` bundles, reads `Info.conf` metadata from
+//! Scans `/Applications/` and the programs of the user for `.app` bundles, reads `Info.conf` metadata from
 //! each, and presents an interactive list with icons, version info, a Details
 //! button (opens a permission-management window), and an Uninstall button.
 
@@ -362,7 +362,7 @@ fn build_detail_row(card: &ui::Card, label_text: &str, value_text: &str, first: 
 
 fn scan_apps() -> Vec<AppInfo> {
     let mut apps = Vec::new();
-    for bundle_path in icons::collect_app_bundles() {
+    for bundle_path in icons::collect_app_bundles().into_iter().chain(icons::collect_personal_app_bundles()) {
         if let Some(info) = parse_app_bundle(&bundle_path) {
             apps.push(info);
         }
@@ -464,7 +464,7 @@ fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
     // the package itself.
     if app.id.starts_with("org.lxe.") || app.id.starts_with("org.anyos.axe.") {
         button.on_click(|_| {
-            process::spawn("/Applications/App Store.app", "");
+            process::launch_app_async("/Applications/App Store.app", "");
         });
         return Some(button);
     }

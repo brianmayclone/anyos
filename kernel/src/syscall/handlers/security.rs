@@ -393,9 +393,10 @@ pub fn sys_perm_check(app_id_ptr: u64, uid_arg: u32) -> u32 {
 }
 
 /// SYS_PERM_STORE (251): Store granted permissions for an app.
-/// arg1 = app_id_ptr, arg2 = granted bitmask, arg3 = uid (0 = caller's uid).
+/// arg1 = app_id_ptr, arg2 = granted bitmask, in the upper half what the user was asked about, arg3 = uid (0 = caller's uid).
 /// Returns 0 on success, u32::MAX on failure.
-pub fn sys_perm_store(app_id_ptr: u64, granted: u32, uid_arg: u32) -> u32 {
+pub fn sys_perm_store(app_id_ptr: u64, decision: u64, uid_arg: u32) -> u32 {
+    let (granted, asked) = (decision as u32, (decision >> 32) as u32);
     let app_id = match read_user_str_safe(app_id_ptr) {
         Some(s) => s,
         None => return u32::MAX,
@@ -406,7 +407,7 @@ pub fn sys_perm_store(app_id_ptr: u64, granted: u32, uid_arg: u32) -> u32 {
         uid_arg as u16
     };
 
-    if crate::task::permissions::write_stored_perms(uid, app_id, granted) {
+    if crate::task::permissions::write_stored_perms(uid, app_id, granted, asked) {
         crate::serial_verbose_println!(
             "PERM_STORE: uid={} app='{}' granted={:#x}",
             uid,

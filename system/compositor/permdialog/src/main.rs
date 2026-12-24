@@ -48,7 +48,7 @@ fn main() {
         cleanup(lock_pipe, 1);
     }
 
-    let (app_id, app_name, declared_caps, bundle) = match parse_args(args_str) {
+    let (app_id, app_name, declared_caps, earlier, bundle) = match parse_args(args_str) {
         Some(parsed) => parsed,
         None => cleanup(lock_pipe, 1),
     };
@@ -72,7 +72,7 @@ fn main() {
     );
 
     if num_active == 0 {
-        permissions::perm_store(app_id, 0, 0);
+        permissions::perm_decide(app_id, 0, declared_caps, 0);
         cleanup(lock_pipe, 0);
     }
 
@@ -157,7 +157,12 @@ fn main() {
         page.add(&label);
     }
 
-    // ── One switch per group, on by default ──
+    // ── One switch per group. What is new is on, the rest as decided before ──
+    // Without a record of the question, a missing right may have been refused.
+    let on = |mask: u32| match earlier {
+        Some((granted, asked)) => (granted | !asked.unwrap_or(u32::MAX)) & mask != 0,
+        None => true,
+    };
     let card = ui::Card::new();
     card.set_position(PAD, header_h as i32);
     card.set_size(CARD_W, list_h);
@@ -177,7 +182,7 @@ fn main() {
             label.set_text_color(color);
             card.add(&label);
         }
-        let switch = ui::Toggle::new(true);
+        let switch = ui::Toggle::new(on(group.mask & declared_caps));
         switch.set_position(CARD_W as i32 - 56, y + 13);
         switch.set_size(40, 24);
         switch_ids[i] = switch.id();
@@ -228,7 +233,7 @@ fn main() {
             }
         }
         ipc::pipe_close(lock_pipe);
-        if permissions::perm_store(app_id_static, granted, 0) {
+        if permissions::perm_decide(app_id_static, granted, declared_caps, 0) {
             process::exit(0);
         } else {
             process::exit(2);
@@ -253,8 +258,9 @@ fn main() {
     cleanup(lock_pipe, 1);
 }
 
-/// Parse `"\x1F"`-delimited args into `(app_id, app_name, declared_caps, bundle_path)`.
-fn parse_args(args_str: &str) -> Option<(&str, &str, u32, &str)> {
+/// Parse `"\x1F"`-delimited args into `(app_id, app_name, declared_caps,
+/// earlier decision, bundle_path)`.
+fn parse_args(args_str: &str) -> Option<(&str, &str, u32, Option<(u32, Option<u32>)>, &str)> {
     let mut offsets: [(usize, usize); 4] = [(0, 0); 4];
     let mut part_count = 0usize;
     let mut start = 0usize;
@@ -279,9 +285,11 @@ fn parse_args(args_str: &str) -> Option<(&str, &str, u32, &str)> {
     let app_id = &args_str[offsets[0].0..offsets[0].1];
     let app_name = &args_str[offsets[1].0..offsets[1].1];
     let caps_hex = &args_str[offsets[2].0..offsets[2].1];
-    let declared_caps = parse_hex(caps_hex);
+    let mut caps = caps_hex.split(',').map(parse_hex);
+    let declared_caps = caps.next()?;
+    let earlier = caps.next().map(|granted| (granted, caps.next()));
 
     let bundle = &args_str[offsets[3].0..offsets[3].1];
 
-    Some((app_id, app_name, declared_caps, bundle))
+    Some((app_id, app_name, declared_caps, earlier, bundle))
 }

@@ -70,6 +70,41 @@ pub fn within(caps: CapSet, limits: super::restriction::Restriction) -> CapSet {
     caps & !system & !if limits.is_locked() { shared } else { 0 }
 }
 
+/// What the user decided about an app.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Decision {
+    pub granted: CapSet,
+    /// What the user was asked about. Files of earlier versions do not say it,
+    /// then what is not granted may be refused or new.
+    pub asked: Option<CapSet>,
+}
+
+impl Decision {
+    /// Whether an app with these capabilities has to ask (again).
+    pub fn leaves_open(&self, declared: CapSet) -> bool {
+        declared & CAP_SENSITIVE & !(self.granted | self.asked.unwrap_or(0)) != 0
+    }
+}
+
+/// What a bundle that is no part of the system can ask for. Managing the rights
+/// of apps would make every question pointless.
+pub fn of_user(declared: CapSet) -> CapSet {
+    declared & !(CAP_MANAGE_PERMS | CAP_DEBUG)
+}
+
+/// The capabilities of an app bundle. `privileged`: its launcher has all of
+/// them, such as the desktop session, and starts apps nobody was asked about.
+/// A refusal holds for every launcher.
+pub fn of_bundle(declared: CapSet, decision: Option<Decision>, privileged: bool) -> CapSet {
+    match decision {
+        Some(d) if privileged => declared & (d.granted | !CAP_SENSITIVE),
+        None if privileged && declared & (CAP_HYPERVISOR | CAP_PRINT) == 0 => declared,
+        // Camera access is always authorized for a single request
+        // by the desktop broker, never by a persisted permission.
+        d => CAP_AUTO_GRANTED | declared & (d.map_or(0, |d| d.granted) | CAP_CAMERA),
+    }
+}
+
 /// Parse a comma-separated capability string into a bitmask.
 ///
 /// Recognized names: `all`, `filesystem`, `network`, `audio`, `display`, `device`,

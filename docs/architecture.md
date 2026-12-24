@@ -1003,7 +1003,7 @@ anyOS enforces a runtime permission system similar to macOS/Android for `.app` b
 
 **First-launch flow:**
 
-1. `SYS_SPAWN` detects `.app` bundle with sensitive capabilities and no stored permission → returns `PERM_NEEDED`
+1. `SYS_SPAWN` detects `.app` bundle with sensitive capabilities the user was not asked about yet → returns `PERM_NEEDED`
 2. Stdlib `spawn()` launches `/System/permdialog` (a modal dialog with dimmed background)
 3. User selects which permissions to grant via checkboxes → stored via `SYS_PERM_STORE`
 4. Stdlib retries spawn — kernel intersects declared capabilities with user-granted capabilities

@@ -5,11 +5,12 @@
 
 use crate::kunit::{TestCase, TestContext, TestSuite};
 use crate::task::capabilities::{
-    parse_capabilities, required_cap, CAP_ALL, CAP_AUDIO, CAP_AUTO_GRANTED, CAP_COMPOSITOR,
+    of_bundle, of_user, parse_capabilities, required_cap, Decision, CAP_ALL, CAP_AUDIO, CAP_AUTO_GRANTED, CAP_COMPOSITOR,
     CAP_DEBUG, CAP_DEFAULT, CAP_DEVICE, CAP_DISPLAY, CAP_DLL, CAP_EVENT, CAP_FILESYSTEM,
     CAP_HYPERVISOR, CAP_MANAGE_PERMS, CAP_NETWORK, CAP_PIPE, CAP_PROCESS, CAP_SHM, CAP_SYSTEM,
-    CAP_CAMERA, CAP_PRINT, CAP_THREAD,
+    CAP_CAMERA, CAP_PRINT, CAP_SENSITIVE, CAP_THREAD,
 };
+use crate::task::permissions::{parse_decision, system_bundle};
 
 pub static SUITE: TestSuite = TestSuite {
     name: "task::capabilities",
@@ -33,6 +34,14 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "cap_all_has_all_bits",
             run: test_cap_all,
+        },
+        TestCase {
+            name: "refusal_holds",
+            run: test_refusal,
+        },
+        TestCase {
+            name: "decision_file",
+            run: test_decision_file,
         },
         TestCase {
             name: "cap_default_subset",
@@ -297,4 +306,36 @@ fn test_cap_check_logic(ctx: &mut TestContext) {
 
     // Thread with no caps: denied.
     ctx.expect_false((0u32 & required) == required, "thread with no caps denied");
+}
+
+fn test_refusal(ctx: &mut TestContext) {
+    let app = CAP_FILESYSTEM | CAP_NETWORK | CAP_AUDIO | CAP_CAMERA | CAP_DLL;
+    let refused = Some(Decision { granted: CAP_FILESYSTEM, asked: Some(CAP_FILESYSTEM | CAP_NETWORK | CAP_AUDIO) });
+    for privileged in [true, false] {
+        let caps = of_bundle(app, refused, privileged);
+        ctx.expect_eq(caps & (CAP_NETWORK | CAP_AUDIO), 0, "refused");
+        ctx.expect_eq(caps & (CAP_FILESYSTEM | CAP_CAMERA | CAP_DLL), CAP_FILESYSTEM | CAP_CAMERA | CAP_DLL, "kept");
+        ctx.expect_eq(of_bundle(CAP_HYPERVISOR, None, privileged) & CAP_HYPERVISOR, 0, "virtualization needs a decision");
+    }
+    ctx.expect_eq(of_user(CAP_ALL) & (CAP_MANAGE_PERMS | CAP_DEBUG), 0, "a bundle in a home folder manages no rights");
+    for (path, system) in [
+        ("/Applications/Surf.app", true),
+        ("/System/finder.app", true),
+        ("/Users/a/Applications/Surf.app", false),
+        ("/Applications/../Users/a/Surf.app", false),
+    ] {
+        ctx.expect_eq(system_bundle(path), system, path);
+    }
+    ctx.expect_eq(of_bundle(app, None, true), app, "started by the desktop, nobody was asked");
+    ctx.expect_eq(of_bundle(app, None, false) & CAP_SENSITIVE, 0, "started by another app, nobody was asked");
+}
+
+fn test_decision_file(ctx: &mut TestContext) {
+    let new = parse_decision("granted=0x1\nasked=0x3\n").unwrap();
+    ctx.expect_true(new == Decision { granted: CAP_FILESYSTEM, asked: Some(CAP_FILESYSTEM | CAP_NETWORK) }, "read");
+    ctx.expect_true(!new.leaves_open(CAP_FILESYSTEM | CAP_NETWORK | CAP_CAMERA | CAP_DLL), "a refusal is not asked again");
+    ctx.expect_true(new.leaves_open(CAP_FILESYSTEM | CAP_AUDIO), "a new right is asked");
+    let old = parse_decision("granted=0x1\n").unwrap();
+    ctx.expect_true(old.asked.is_none() && !old.leaves_open(CAP_FILESYSTEM) && old.leaves_open(CAP_NETWORK), "file of an earlier version");
+    ctx.expect_true(parse_decision("asked=0x3").is_none() && parse_decision("granted=x").is_none(), "damaged");
 }

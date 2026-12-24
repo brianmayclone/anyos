@@ -1,11 +1,11 @@
 //! Per-user, per-app runtime permission storage.
 //!
 //! Permission files are stored at `/System/users/perm/{uid}/{app_id}` and contain
-//! a granted capability bitmask. The kernel creates directories as needed.
+//! the granted capabilities and those the user was asked about. The kernel creates directories as needed.
 
 use crate::fs::file::FileFlags;
 use crate::fs::vfs;
-use crate::task::capabilities::CapSet;
+use crate::task::capabilities::{CapSet, Decision};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -42,31 +42,47 @@ fn ensure_perm_dir(uid: u16) {
     }
 }
 
+/// Whether a bundle lies in a folder of the system. Bundles elsewhere, such as
+/// in a home folder, get no rights merely by declaring them.
+pub fn system_bundle(path: &str) -> bool {
+    let path = vfs::path::normalize_path(path);
+    path.starts_with("/Applications/") || path.starts_with("/System/")
+}
+
+/// Read the user's decision for (uid, app_id). `None` if there is none.
+pub fn read_decision(uid: u16, app_id: &str) -> Option<Decision> {
+    let data = vfs::read_file_to_vec(&perm_path(uid, app_id)).ok()?;
+    parse_decision(core::str::from_utf8(&data).ok()?)
+}
+
+pub(crate) fn parse_decision(text: &str) -> Option<Decision> {
+    let value = |key: &str| {
+        let rest = text.lines().find_map(|l| l.trim().strip_prefix(key))?;
+        match rest.strip_prefix("0x") {
+            Some(hex) => u32::from_str_radix(hex, 16).ok(),
+            None => rest.parse().ok(),
+        }
+    };
+    Some(Decision { granted: value("granted=")?, asked: value("asked=") })
+}
+
 /// Read stored granted capabilities for (uid, app_id).
-/// Returns `Some(granted_caps)` if the permission file exists and parses
-/// correctly, `None` otherwise.
 pub fn read_stored_perms(uid: u16, app_id: &str) -> Option<CapSet> {
-    let path = perm_path(uid, app_id);
-    let data = vfs::read_file_to_vec(&path).ok()?;
-    let text = core::str::from_utf8(&data).ok()?;
-    for line in text.split('\n') {
-        let line = line.trim();
-        if let Some(rest) = line.strip_prefix("granted=0x") {
-            return u32::from_str_radix(rest, 16).ok();
-        }
-        if let Some(rest) = line.strip_prefix("granted=") {
-            return rest.parse::<u32>().ok();
-        }
-    }
-    None
+    read_decision(uid, app_id).map(|d| d.granted)
 }
 
 /// Write granted capabilities for (uid, app_id). Creates directories as needed.
+/// `asked` is added to what the user was asked about before. 0 changes only
+/// the grant, as the switches in Settings do.
 /// Returns `true` on success.
-pub fn write_stored_perms(uid: u16, app_id: &str, granted: CapSet) -> bool {
+pub fn write_stored_perms(uid: u16, app_id: &str, granted: CapSet, asked: CapSet) -> bool {
+    let before = read_decision(uid, app_id).and_then(|d| d.asked);
     ensure_perm_dir(uid);
     let path = perm_path(uid, app_id);
-    let content = format!("granted=0x{:x}\n", granted);
+    let mut content = format!("granted=0x{:x}\n", granted);
+    if asked != 0 || before.is_some() {
+        content += &format!("asked=0x{:x}\n", asked | before.unwrap_or(0));
+    }
     let flags = FileFlags {
         read: true,
         write: true,

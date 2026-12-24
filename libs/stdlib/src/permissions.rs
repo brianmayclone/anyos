@@ -24,6 +24,12 @@ pub fn perm_check(app_id: &str, uid: u16) -> u32 {
 /// Returns true on success.
 /// `uid` = 0 means use the caller's uid.
 pub fn perm_store(app_id: &str, granted: u32, uid: u16) -> bool {
+    perm_decide(app_id, granted, 0, uid)
+}
+
+/// The same after a question about the capabilities `asked`. An app that
+/// declares others later asks again.
+pub fn perm_decide(app_id: &str, granted: u32, asked: u32, uid: u16) -> bool {
     let mut buf = [0u8; 129];
     let len = app_id.len().min(128);
     buf[..len].copy_from_slice(&app_id.as_bytes()[..len]);
@@ -31,7 +37,7 @@ pub fn perm_store(app_id: &str, granted: u32, uid: u16) -> bool {
     syscall3(
         SYS_PERM_STORE,
         buf.as_ptr() as u64,
-        granted as u64,
+        granted as u64 | (asked as u64) << 32,
         uid as u64,
     ) == 0
 }
@@ -55,6 +61,8 @@ pub fn perm_delete(app_id: &str) -> bool {
 
 /// Read pending permission info from the calling thread.
 /// Format: "app_id\x1Fapp_name\x1Fcaps_hex\x1Fbundle_path".
+/// After an earlier decision, the capabilities it grants and, if known, those it
+/// was about follow the declared ones, separated by commas.
 /// Returns bytes written (0 if no pending info).
 pub fn perm_pending_info(buf: &mut [u8]) -> u32 {
     syscall2(
