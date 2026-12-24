@@ -247,7 +247,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [SimpleX Chat 7.1.9](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the page to create a profile. No profile was created. |
 | [Home Assistant 2026.11.1-minimal](axe/apps.md) | Android · AXE | ? | ? | Searched the network for a server. It needs an own server. |
 | [KDE Connect 1.37.6](axe/apps.md) | Android · AXE | ? | ? | Opened its menu. No device was paired. |
-| [Open Sudoku 5.0.6](axe/apps.md) | Android · AXE | ? | ? | Opened a puzzle. No number was entered. |
+| [Open Sudoku 5.0.6](axe/apps.md) | Android · AXE | ? | ✓ | Solved a whole puzzle. |
 | [Dungeon Crawl Stone Soup 0.35.0-2-g68a83ab4c3](axe/apps.md) | Android · AXE | ? | ? | Started the game up to the choice of the kind of game. |
 | [Obtainium 1.7.4](axe/apps.md) | Android · AXE | ? | ? | ARM64. Flutter. Went through the notes at the first start. No app was added. |
 | [OSS Document Scanner 2.00.3.169](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page and its import menu. No document was read. |
@@ -265,7 +265,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [openHAB 3.21.1](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction. It needs an own server. |
 | [Pachli for Mastodon 3.11.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |
 | [Tasks.org: Open-source To-Do Lists & Reminders 15.14.2](axe/apps.md) | Android · AXE | ? | ✓ | Added a task, the list shows it. |
-| [CBG -- Clavierhaus BackGammon 1.0.6](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the settings of a match against GNU Backgammon. Nothing was played. |
+| [CBG -- Clavierhaus BackGammon 1.0.6](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Played a turn against GNU Backgammon, it answered. Opens in a wide window. |
 | [Librera Reader 10.3.0-fdroid](axe/apps.md) | Android · AXE | ? | ✓ | Opened the included book Alice in Wonderland and showed its first page. |
 | [Brogue CE Android 1.16.0.2](axe/apps.md) | Android · AXE | ? | ? | Opened the main menu. No game was started. |
 | [Mullvad VPN: privacy is a universal right 2026.14](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and the settings. No connection was made. |
@@ -275,14 +275,14 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [2048 (Privacy Friendly) 1.4.2](axe/apps.md) | Android · AXE | ? | ✓ | Played some moves with swipes and scored. |
 | [21Life 9.3.2](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page with sign-in and quick game. Nothing was played. |
 | [99Managers Futsal Edition v1.0.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Godot. Reached the choice of the language, the first start takes more than 20 seconds. Nothing was played. |
-| [Arrow Escape: Infinite Puzzle 1.0.16](axe/apps.md) | Android · AXE | ? | ? | Opened the choice of a difficulty. Nothing was played. |
+| [Arrow Escape: Infinite Puzzle 1.0.16](axe/apps.md) | Android · AXE | ? | ✓ | Sent the first arrows off the board in the first level. |
 | [Bati: Fitness RPG 3.1.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its start page. Nothing was entered. |
 | [Block Blast 1.0.7](axe/apps.md) | Android · AXE | ? | ? | Started the first level. No move was made. |
-| [Block Sort - Reassemble Grid 1.0.1](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
-| [Cards With Cats 1.6.1](axe/apps.md) | Android · AXE | ? | ? | Opened the choice for a new match. Nothing was played. |
+| [Block Sort - Reassemble Grid 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Turned a piece and placed it in the first level. |
+| [Cards With Cats 1.6.1](axe/apps.md) | Android · AXE | ? | ✓ | Passed cards to another player in a game of Hearts. |
 | [Chess 10.8.0](axe/apps.md) | Android · AXE | ? | ✓ | Moved a pawn by dragging it, the computer answered. |
-| [Color Stack: Logic Block Sort 1.0.0](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
-| [Colorgram 1.0.5](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
+| [Color Stack: Logic Block Sort 1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Pushed blocks into two columns of the first level. |
+| [Colorgram 1.0.5](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
 | [Como 3.0.1](axe/apps.md) | Android · AXE | ? | ? | Showed the current state from the internet. No sign-in. |
 | [Dacit 3.0.7](axe/apps.md) | Android · AXE | ? | ? | Opened an exercise. The recordings for it were not loaded. |
 | [Daily Crossword 1.0.2](axe/apps.md) | Android · AXE | ? | ? | Opened the archive of puzzles. No puzzle was solved. |
@@ -291,20 +291,20 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Echo Tiles - Play Your Music 1.0.2](axe/apps.md) | Android · AXE | ? | ? | Started the included song up to its first tile. It was not played. |
 | [Endless Sky 0.11.4-64](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the main menu. No game was started. |
 | [Goose: Tap & Fly Arcade 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Played a round up to its end. |
-| [HyleX (Entropy / Hyle 7) 1.2.0](axe/apps.md) | Android · AXE | ? | ? | Opened the menu for a single player. Nothing was played. |
+| [HyleX (Entropy / Hyle 7) 1.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Placed a stone in a game against the computer. |
 | [Idle Fantasy 2.3.6](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction. Nothing was played. |
 | [Ludo 1.0.5](axe/apps.md) | Android · AXE | ? | ✓ | Rolled the dice in a game against three computer players. |
 | [MA Word Maker v2.6.13](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Solved the first level by swiping over the letters. |
-| [Match 3 1.0.18](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
+| [Match 3 1.0.18](axe/apps.md) | Android · AXE | ? | ✓ | Swapped fruits in the first level and scored. |
 | [Misty Cube: Memory Path Puzzle 1.0.1](axe/apps.md) | Android · AXE | ? | ? | Opened the daily challenge. Nothing was played. |
-| [MoveAPiece: Offline Chess 1.13.0](axe/apps.md) | Android · AXE | ? | ? | Opened the board for a game against Stockfish. No move was made. |
+| [MoveAPiece: Offline Chess 1.13.0](axe/apps.md) | Android · AXE | ? | ✓ | Played two moves against Stockfish, it answered both. |
 | [Nonogram 1.0.10](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
 | [Planes Android 0.5.0.8](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page. No sign-in. |
 | [Pocket Foundry 0.9.7](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened, but calls the package from the store a modified copy. It was not continued. |
 | [Puzzle Games 2.0.9](axe/apps.md) | Android · AXE | ? | ? | Opened the list of arithmetic puzzles. Nothing was played. |
 | [Queens 1.0.12](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
 | [Quiet Grid: Logic Puzzles 1.17.0](axe/apps.md) | Android · AXE | ? | ? | Opened the game 2048 with its rules. Nothing was played. |
-| [Shikaku 1.0.3](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
+| [Shikaku 1.0.3](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
 | [Torch Client 0.1.16](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened. It needs game data from another company, which was not loaded. |
 | [Unciv 5.0.7](axe/apps.md) | Android · AXE | ? | ? | Opened the choice of the language. This version was not played. |
 | [Water Sort 1.0.27](axe/apps.md) | Android · AXE | ? | ✓ | Poured a first color into the empty glass. |
@@ -329,7 +329,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Tuta Mail 373.261126.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page. No sign-in. |
 | [Xtra 2.61.1](axe/apps.md) | Android · AXE | ? | ✓ | Opened a live stream from the internet with its chat. |
 | [Mahjong Solitaire 1.0.8](axe/apps.md) | Android · AXE | ? | ✓ | Took a first pair of tiles away. |
-| [Mahjong Solitaire 1.5.0](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
+| [Mahjong Solitaire 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Removed pairs of tiles in the first level. |
 | [Audio Recorder 2.6.0](axe/apps.md) | Android · AXE | ? | ✓ | Recorded a test tone after anyOS had asked, and saved it as M4A. The app showed the recording. Before the permission and without a microphone it records silence. |
 | [Audio Spectrum Analyzer 3.2](axe/apps.md) | Android · AXE | ? | ✓ | Showed a test tone of 1 kHz at 999.9 Hz. |
 | [Tuner (Bill Farmer) 1.58](axe/apps.md) | Android · AXE | ? | ✓ | Showed the note of a test tone. After the recording was refused or stopped in anyOS it heard nothing. |

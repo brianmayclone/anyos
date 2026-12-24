@@ -58,17 +58,17 @@ tried. **✗** means that it did not get that far.
 | 21Life | 9.3.2 | ARM64 | ✓ | **?** Opened the start page with sign-in and quick game. Nothing was played. |
 | 99Managers Futsal Edition | v1.0.0 | ARM64 | ✓ | **?** Godot. Reached the choice of the language, the first start takes more than 20 seconds. Nothing was played. |
 | Armbat | 0.2.1 | ARM64 | ✓ | **?** Opened its empty start page. No app was added. |
-| Arrow Escape: Infinite Puzzle | 1.0.16 | x86-64 | ✓ | **?** Opened the choice of a difficulty. Nothing was played. |
+| Arrow Escape: Infinite Puzzle | 1.0.16 | x86-64 | ✓ | **✓** Sent the first arrows off the board in the first level. |
 | Bati: Fitness RPG | 3.1.0 | ARM64 | ✓ | **?** Opened its start page. Nothing was entered. |
 | Block Blast | 1.0.7 | x86-64 | ✓ | **?** Started the first level. No move was made. |
-| Block Sort - Reassemble Grid | 1.0.1 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
+| Block Sort - Reassemble Grid | 1.0.1 | x86-64 | ✓ | **✓** Turned a piece and placed it in the first level. |
 | BlockDrop: Block Puzzle | 1.0.82 | x86-64 | ✓ | **✓** Placed blocks in a running game. |
 | Brogue CE Android | 1.16.0.2 | x86-64 | ✓ | **?** Opened the main menu. No game was started. |
-| Cards With Cats | 1.6.1 | x86-64 | ✓ | **?** Opened the choice for a new match. Nothing was played. |
-| CBG -- Clavierhaus BackGammon | 1.0.6 | ARM64 | ✓ | **?** Opened the settings of a match against GNU Backgammon. Nothing was played. |
+| Cards With Cats | 1.6.1 | x86-64 | ✓ | **✓** Passed cards to another player in a game of Hearts. |
+| CBG -- Clavierhaus BackGammon | 1.0.6 | ARM64 | ✓ | **✓** Played a turn against GNU Backgammon, it answered. Opens in a wide window. |
 | Chess | 10.8.0 | x86-64 | ✓ | **✓** Moved a pawn by dragging it, the computer answered. |
-| Color Stack: Logic Block Sort | 1.0.0 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
-| Colorgram | 1.0.5 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
+| Color Stack: Logic Block Sort | 1.0.0 | x86-64 | ✓ | **✓** Pushed blocks into two columns of the first level. |
+| Colorgram | 1.0.5 | x86-64 | ✓ | **✓** Solved the first level. |
 | Como | 3.0.1 | x86-64 | ✓ | **?** Showed the current state from the internet. No sign-in. |
 | Couch & Cookies | 2.0.1 | ARM64 | ✓ | **?** Godot. Opened the main menu. |
 | Dacit | 3.0.7 | x86-64 | ✓ | **?** Opened an exercise. The recordings for it were not loaded. |
@@ -83,7 +83,7 @@ tried. **✗** means that it did not get that far.
 | Forkyz | 88 | x86-64 | ✓ | **?** Opened the start page and its menu to add puzzles. No puzzle was loaded. |
 | GoDroid | 1.6.1 | ARM64 | ✓ | **✓** Played moves against GNU Go, which runs as an ARM64 program of its own. |
 | Goose: Tap & Fly Arcade | 1.0.1 | x86-64 | ✓ | **✓** Played a round up to its end. |
-| HyleX (Entropy / Hyle 7) | 1.2.0 | x86-64 | ✓ | **?** Opened the menu for a single player. Nothing was played. |
+| HyleX (Entropy / Hyle 7) | 1.2.0 | x86-64 | ✓ | **✓** Placed a stone in a game against the computer. |
 | Idle Fantasy | 2.3.6 | x86-64 | ✓ | **?** Went through the introduction. Nothing was played. |
 | Infra Arcana | 24.0.0.2 | x86-64 | ✓ | **?** Started a new journey and reached the choice of background. |
 | J2ME Loader | 1.9.1 | x86-64 | ✓ | **?** Opened the start page with a question for its folder. No game was loaded. |
@@ -92,14 +92,14 @@ tried. **✗** means that it did not get that far.
 | Ludo | 1.0.5 | x86-64 | ✓ | **✓** Rolled the dice in a game against three computer players. |
 | MA Word Maker | v2.6.13 | ARM64 | ✓ | **✓** Solved the first level by swiping over the letters. |
 | Mahjong Solitaire | 1.0.8 | x86-64 | ✓ | **✓** Took a first pair of tiles away. |
-| Mahjong Solitaire | 1.5.0 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
-| Match 3 | 1.0.18 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
+| Mahjong Solitaire | 1.5.0 | x86-64 | ✓ | **✓** Removed pairs of tiles in the first level. |
+| Match 3 | 1.0.18 | x86-64 | ✓ | **✓** Swapped fruits in the first level and scored. |
 | Matewave: Offline Chess & AI | 2.0.0 | x86-64 | ✓ | **?** Went through the introduction to the profile page. |
 | Mindustry | 8-fdroid-160.8 | x86-64 | ✓ | **?** 3D. Opened the map list for a custom game. Nothing was played. |
 | Misty Cube: Memory Path Puzzle | 1.0.1 | x86-64 | ✓ | **?** Opened the daily challenge. Nothing was played. |
-| MoveAPiece: Offline Chess | 1.13.0 | x86-64 | ✓ | **?** Opened the board for a game against Stockfish. No move was made. |
+| MoveAPiece: Offline Chess | 1.13.0 | x86-64 | ✓ | **✓** Played two moves against Stockfish, it answered both. |
 | Nonogram | 1.0.10 | x86-64 | ✓ | **✓** Solved the first level. |
-| Open Sudoku | 5.0.6 | x86-64 | ✓ | **?** Opened a puzzle. No number was entered. |
+| Open Sudoku | 5.0.6 | x86-64 | ✓ | **✓** Solved a whole puzzle. |
 | OpenSGolf | 0.9.20 | x86-64 | ✓ | **?** Opened the start page. Nothing was played. |
 | OpenTTD | 14.1.rev128 | x86-64 | ✓ | **?** Opened the title screen with its moving map and the list of saved games. No game was started. |
 | Planes Android | 0.5.0.8 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
@@ -112,7 +112,7 @@ tried. **✗** means that it did not get that far.
 | RetroArch | 1.22.2 | x86-64 | ✓ | **?** Opened the main menu. No game was loaded. |
 | Ruffle | 0.261214 | x86-64 | ✓ | **?** Opened the start page. No file was opened. |
 | Runny: Pixel Endless Runner | 1.0.0 | x86-64 | ✓ | **✓** Played a run with music, score and coins. |
-| Shikaku | 1.0.3 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
+| Shikaku | 1.0.3 | x86-64 | ✓ | **✓** Solved the first level. |
 | Square Chess | 1.9.0 | ARM64 | ✓ | **✓** Played the first moves against the computer. |
 | SuperTuxKart | 1.4 | x86-64 | ✓ | **✓** 3D. Clicked through the menus and drove in the tutorial race with music. |
 | TheXTech | 1.7.4.3 | x86-64 | ✓ | **?** Opened the start screen. |
