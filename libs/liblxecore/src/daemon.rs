@@ -15,6 +15,9 @@ const LEASE_TIMEOUT_MS: u32 = 120_000;
 
 pub enum LeaseKind {
     Run,
+    /// Changes packages while Linux programs run and start.
+    Install,
+    /// Has the environment for itself.
     Write,
 }
 
@@ -40,7 +43,7 @@ impl RuntimeLease {
         }
         let cmd = match self.kind {
             LeaseKind::Run => "END_RUN",
-            LeaseKind::Write => "END_WRITE",
+            LeaseKind::Install | LeaseKind::Write => "END_WRITE",
         };
         let _ = request(cmd, 2_000);
         self.active = false;
@@ -54,7 +57,7 @@ impl Drop for RuntimeLease {
         }
         let cmd = match self.kind {
             LeaseKind::Run => "END_RUN",
-            LeaseKind::Write => "END_WRITE",
+            LeaseKind::Install | LeaseKind::Write => "END_WRITE",
         };
         let _ = request(cmd, 1_000);
         self.active = false;
@@ -71,6 +74,8 @@ pub fn acquire_gui(config: &mut LxeConfig, mut waiting: impl FnMut() -> bool) ->
     acquire(config, LeaseKind::Run, "BEGIN_RUN gui", Some(&mut waiting))
 }
 
+/// Only setting up, repairing and deleting the environment wait until no Linux
+/// program runs. Package changes merely wait for each other.
 pub fn acquire_write(config: &mut LxeConfig, label: &str) -> Result<RuntimeLease, String> {
     // Finder synchronization changes desktop shortcuts only. Actual runtime
     // maintenance is shared across accounts. Ask before taking the writer lock.
@@ -92,7 +97,13 @@ pub fn acquire_write(config: &mut LxeConfig, label: &str) -> Result<RuntimeLease
             }
         }
     };
-    let mut lease = acquire(config, LeaseKind::Write, &format!("BEGIN_WRITE {}", label), None)?;
+    let (kind, verb) = match label {
+        "init" | "repair" | "manager-install" | "manager-repair" | "manager-delete" => {
+            (LeaseKind::Write, "BEGIN_WRITE")
+        }
+        _ => (LeaseKind::Install, "BEGIN_INSTALL"),
+    };
+    let mut lease = acquire(config, kind, &format!("{} {}", verb, label), None)?;
     lease._approval = approval;
     Ok(lease)
 }
@@ -166,7 +177,8 @@ fn acquire(
                 process::sleep(30);
             }
         } else {
-            if deadline_reached(sys::uptime_ms(), deadline) {
+            // Another installation may take long. lxed notices if it dies.
+            if !matches!(kind, LeaseKind::Install) && deadline_reached(sys::uptime_ms(), deadline) {
                 return Err(String::from("timeout waiting for lxed runtime lease"));
             }
             process::sleep(retry_ms);

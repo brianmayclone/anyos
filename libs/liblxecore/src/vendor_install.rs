@@ -2,7 +2,7 @@
 //! decompressed contents and additional copies in the native process heap.
 use super::{
     apt_install, daemon, ensure_rootfs_layout,
-    package_remove::{delete, keep_shared, linux_programs_run, BUSY},
+    package_remove::{delete, keep_shared},
 };
 use crate::{
     config::LxeConfig,
@@ -306,10 +306,6 @@ pub(super) fn remove(config: &mut LxeConfig, args: &[&str]) -> Result<()> {
         return Err(usage);
     };
     let app = vendor::lookup(name).ok_or(usage)?;
-    // Ask nobody to approve a change that cannot start.
-    if linux_programs_run() {
-        return Err(BUSY);
-    }
     let _lease = lease(config)?;
     let mut paths = files(config, name);
     if paths.is_empty() {

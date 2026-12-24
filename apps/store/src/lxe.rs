@@ -460,7 +460,7 @@ fn vendor_deb(id: &str, path: &str) -> Result {
 }
 
 const WRITE_ERROR: &str = "Could not save the application files.";
-const BUSY: &str = "LXE is busy. Close Linux apps and try again.";
+const UNAVAILABLE: &str = "The Linux environment is not available. Try again.";
 
 /// Create directories only under the configured root and never traverse guest
 /// symlinks when importing an application.
@@ -500,7 +500,7 @@ fn mosaic(config: &mut LxeConfig, path: &str) -> Result {
     if !binary.starts_with(b"\x7fELF\x02\x01") || binary.get(18..20) != Some(&[62, 0]) {
         return Err("Choose the Linux x86-64 build of Mosaic.");
     }
-    let lease = liblxecore::daemon::acquire_write(config, "store-mosaic").map_err(|_| BUSY)?;
+    let lease = liblxecore::daemon::acquire_write(config, "store-mosaic").map_err(|_| UNAVAILABLE)?;
     let dest = directory(&config.rootfs, "opt")?;
     let apps = directory(&config.rootfs, "usr/share/applications")?;
     let path = format!("{dest}/mosaic");
@@ -547,7 +547,7 @@ fn extract_geekbench(config: &mut LxeConfig, archive: &str) -> Result {
         return Err(INVALID);
     }
     let tar = libzip_client::TarReader::from_bytes(&bytes).ok_or(INVALID)?;
-    let _lease = liblxecore::daemon::acquire_write(config, "store-geekbench").map_err(|_| BUSY)?;
+    let _lease = liblxecore::daemon::acquire_write(config, "store-geekbench").map_err(|_| UNAVAILABLE)?;
     let dir = directory(&config.rootfs, "opt")?;
     let dest = format!("{dir}/geekbench");
     let stage = format!("{dir}/.geekbench-{}", process::getpid());

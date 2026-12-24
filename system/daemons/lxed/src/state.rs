@@ -12,6 +12,8 @@ pub(crate) struct RuntimeState {
     active_runs: Vec<u32>,
     active_processes: Vec<TrackedProcess>,
     writer_tid: u32,
+    /// Whether the writer needs the environment for itself.
+    exclusive: bool,
     requests: u32,
     syncs: u32,
 }
@@ -28,6 +30,7 @@ impl RuntimeState {
             active_runs: Vec::new(),
             active_processes: Vec::new(),
             writer_tid: 0,
+            exclusive: false,
             requests: 0,
             syncs: 0,
         }
@@ -57,7 +60,7 @@ impl RuntimeState {
 
     pub(crate) fn begin_run(&mut self, tid: u32) -> String {
         self.cleanup_dead_leases();
-        if self.writer_tid != 0 && self.writer_tid != tid {
+        if self.exclusive && self.writer_tid != 0 && self.writer_tid != tid {
             return format!("BUSY\twriter={}\n", self.writer_tid);
         }
         if !contains_tid(&self.active_runs, tid) {
@@ -73,6 +76,22 @@ impl RuntimeState {
         self.ok()
     }
 
+    /// Adding, updating or removing packages. As on any Linux, programs keep
+    /// running and can be started meanwhile: files are put in place complete,
+    /// and a replaced or deleted file stays readable for those who use it.
+    pub(crate) fn begin_install(&mut self, tid: u32) -> String {
+        self.cleanup_dead_leases();
+        if self.writer_tid != 0 && self.writer_tid != tid {
+            return format!("BUSY\twriter={}\n", self.writer_tid);
+        }
+        if self.writer_tid == 0 {
+            self.writer_tid = tid;
+            self.exclusive = false;
+        }
+        self.ok()
+    }
+
+    /// Setting up, repairing or deleting the whole environment.
     pub(crate) fn begin_write(&mut self, tid: u32) -> String {
         self.cleanup_dead_leases();
         if self.writer_tid != 0 && self.writer_tid != tid {
@@ -93,6 +112,7 @@ impl RuntimeState {
             return format!("BUSY\tactive_processes={}\n", self.active_processes.len());
         }
         self.writer_tid = tid;
+        self.exclusive = true;
         self.ok()
     }
 

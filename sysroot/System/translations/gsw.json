@@ -1352,7 +1352,7 @@
   "LXE could not verify the installed files.": "LXE het d installierte Dateie nöd chönne prüefe.",
   "Choose a local .deb file with no spaces in the path.": "Wähl es lokals .deb-Paket ohni Läärschläg im Pfad us.",
   "Could not save the application files.": "D Programmdateie hei nöd chönne gspeicheret wärde.",
-  "LXE is busy. Close Linux apps and try again.": "LXE isch bsetzt. Schliess d Linux-Apps und probier's nomal.",
+  "The Linux environment is not available. Try again.": "D Linux-Umgäbig isch nid verfüegbar. Probier's nomal.",
   "A file already exists at the installation path.": "Am Installationsort git's scho e Datei.",
   "Choose the Linux x86-64 build of Mosaic.": "Wähl d Linux-Version vo Mosaic für x86-64 us.",
   "Could not read the file.": "D Datei het nöd chönne gläse wärde.",

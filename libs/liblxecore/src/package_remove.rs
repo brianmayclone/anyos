@@ -19,13 +19,6 @@ use anyos_std::{fs, println};
 
 type Result<T> = core::result::Result<T, &'static str>;
 
-pub(super) const BUSY: &str = "LXE is busy. Close Linux apps and try again.";
-
-/// Asked before the approval, which nobody should give for nothing.
-pub(super) fn linux_programs_run() -> bool {
-    daemon::status().is_ok_and(|now| now.active_processes != 0 || now.active_runs != 0)
-}
-
 // Not in apt's own list: our dpkg records name no dependencies, so
 // "apt autoremove" would take libraries that are in use.
 fn auto_file(config: &LxeConfig) -> String {
@@ -214,9 +207,6 @@ fn marker(config: &LxeConfig, name: &str) -> String {
 
 pub(super) fn remove(config: &mut LxeConfig, targets: &[String], yes: bool) -> Result<()> {
     let first = targets.first().ok_or("missing package name")?;
-    if linux_programs_run() {
-        return Err(BUSY);
-    }
     let _lease = daemon::acquire_write(config, "apt").map_err(|error| {
         println!("lxe apt: {}", error);
         "the Linux environment is not available"

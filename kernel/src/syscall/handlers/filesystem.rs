@@ -353,7 +353,12 @@ pub fn sys_unlink(path_ptr: u64) -> u32 {
         return u32::MAX;
     }
 
-    match crate::fs::vfs::delete(&path) {
+    // Programs that have the file open keep it, also mapped libraries.
+    #[cfg(target_arch = "x86_64")]
+    let done = crate::fs::vfs::shm::unlink(&path);
+    #[cfg(not(target_arch = "x86_64"))]
+    let done = crate::fs::vfs::delete(&path);
+    match done {
         Ok(()) => {
             crate::syscall::linux::invalidate_native_paths(&[&path]);
             0
@@ -399,7 +404,12 @@ pub fn sys_rename(old_ptr: u64, new_ptr: u64) -> u32 {
     {
         return u32::MAX;
     }
-    match crate::fs::vfs::rename(&old_path, &new_path) {
+    // Programs that have the file open keep it, also mapped libraries.
+    #[cfg(target_arch = "x86_64")]
+    let done = crate::fs::vfs::shm::rename(&old_path, &new_path);
+    #[cfg(not(target_arch = "x86_64"))]
+    let done = crate::fs::vfs::rename(&old_path, &new_path);
+    match done {
         Ok(()) => {
             crate::syscall::linux::invalidate_native_paths(&[&old_path, &new_path]);
             0

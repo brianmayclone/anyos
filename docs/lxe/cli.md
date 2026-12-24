@@ -201,12 +201,17 @@ Prints the current configuration:
 - daemon status, active runs, tracked processes, current writer and sync count.
 
 An `lxed-writer` value other than zero identifies the thread updating the
-shared Linux base. Package changes are exclusive because installed
-applications share libraries and configuration files. You can still use
-`lxe status` during an installation. A pending graphical launch opens
-automatically once the update finishes. **Cancel launch** or closing the
-waiting window cancels just that launch. Command-line requests report the
-wait and time out after two minutes.
+shared Linux base. Linux programs keep running and can be started while
+packages are installed, updated or removed, as on any Linux. A program that
+has a replaced or deleted file open keeps the old content until it closes it.
+Restart a program that was updated to use the new version. A second package
+change waits until the first one is finished.
+
+Only setting up (`lxe init`), repairing (`lxe repair`) and deleting the
+environment need it for themselves. They wait up to two minutes until no
+Linux program runs, and programs started meanwhile wait for them. A pending
+graphical launch opens automatically afterwards. **Cancel launch** or closing
+the waiting window cancels just that launch.
 
 ## Quick start
 

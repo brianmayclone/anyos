@@ -55,6 +55,19 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                         root / "System/bin/xml64.exe"], check=True)
     opt = root / "System/var/lxe/rootfs/opt"
     opt.mkdir(parents=True, exist_ok=True)
+    # Two versions of a package whose file is in use during the update.
+    for version, fill in ((1, b"a"), (2, b"b")):
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder)
+            package.chmod(0o755)
+            (package / "DEBIAN").mkdir()
+            (package / "DEBIAN/control").write_text(
+                f"Package: anyos-held\nVersion: {version}\nArchitecture: amd64\n"
+                "Maintainer: anyOS\nDescription: test\n")
+            (package / "opt/held").mkdir(parents=True)
+            (package / "opt/held/data").write_bytes(fill * (3 << 20))
+            subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", package,
+                            opt / f"held{version}.deb"], check=True, stdout=subprocess.DEVNULL)
     shutil.copyfile(HERE / "linux.sh", opt / "check.sh")
     shutil.copyfile(HERE / "tools.sh", opt / "tools.sh")
     shutil.copyfile(HERE / "linux_case_names.pl", opt / "linux_case_names.pl")
@@ -65,7 +78,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
                 "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_terminal_keys", "linux_tty_nonblock", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
                 "linux_wait_signal", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
-                "linux_blocking_socket", "linux_sendfile", "linux_folder_rights", "linux_odd_names", "linux_path_race", "linux_rename_race", "linux_dual_stack", "linux_hard_link",
+                "linux_blocking_socket", "linux_sendfile", "linux_folder_rights", "linux_odd_names", "linux_path_race", "linux_rename_race", "linux_held_file", "linux_dual_stack", "linux_hard_link",
                 "linux_sysv", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_terminal_input", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_order", "linux_fork_snapshot",
                 "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads", "linux_many_threads"):
@@ -714,6 +727,18 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     # the printed result on the shared serial port.
                     guest.command("lxe run /opt/" + app)
                 terminal_input(guest)
+                # Installing does not wait until no Linux program runs.
+                debs = "lxe pkg install /System/var/lxe/rootfs/opt/held"
+                guest.command("rm -f /System/var/lxe/rootfs/tmp/held-end")
+                guest.command(debs + "1.deb")
+                guest.enter("lxe run /opt/linux_held_file /opt/held/data /tmp/held-end &")
+                guest.wait(b"linux_held_file: READY")
+                time.sleep(.65)
+                guest.command(debs + "2.deb", 60)
+                guest.enter("touch /System/var/lxe/rootfs/tmp/held-end")
+                guest.wait(b"linux_held_file: PASS", 60)
+                guest.wait(guest.done, 30)
+                time.sleep(.65)
                 # A large IDE has hundreds of threads. Tools and services list all of them.
                 guest.enter("lxe run /opt/linux_many_threads 40 &")
                 guest.wait(b"linux_many_threads: running")

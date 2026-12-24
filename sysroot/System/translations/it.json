@@ -1357,7 +1357,7 @@
   "LXE could not verify the installed files.": "LXE non è riuscito a verificare i file installati.",
   "Choose a local .deb file with no spaces in the path.": "Scegli un pacchetto .deb locale senza spazi nel percorso.",
   "Could not save the application files.": "Impossibile salvare i file dell'applicazione.",
-  "LXE is busy. Close Linux apps and try again.": "LXE è occupato. Chiudi le app Linux e riprova.",
+  "The Linux environment is not available. Try again.": "L’ambiente Linux non è disponibile. Riprova.",
   "A file already exists at the installation path.": "Esiste già un file nel percorso di installazione.",
   "Choose the Linux x86-64 build of Mosaic.": "Scegli la versione Linux x86-64 di Mosaic.",
   "Could not read the file.": "Impossibile leggere il file.",

@@ -75,6 +75,7 @@ fn dispatch(runtime: &mut RuntimeState, tid: u32, command: &str) -> String {
         "BEGIN_RUN" => runtime.begin_run(tid),
         "END_RUN" => runtime.end_run(tid),
         "BEGIN_WRITE" => runtime.begin_write(tid),
+        "BEGIN_INSTALL" => runtime.begin_install(tid),
         "END_WRITE" => runtime.end_write(tid),
         "TRACK_PROCESS" => match command.split_ascii_whitespace().nth(1).and_then(parse_u32) {
             Some(process_tid) => runtime.track_process(tid, process_tid),
