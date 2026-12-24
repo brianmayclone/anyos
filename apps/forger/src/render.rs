@@ -46,15 +46,18 @@ const SUN_HIDDEN_SIZE: f32 = 2.0;
 mod shaders;
 #[path = "render/gpu_shaders.rs"]
 mod gpu_shaders;
+#[path = "render/lamps.rs"]
+mod lamps;
 #[path = "render/post.rs"]
 mod post;
 use crate::surface;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 use shaders::*;
 
 /// Values only the terrain shader for graphics cards has.
-const RICH: [&str; 6] = ["uEye", "uSunLight", "uSkyLight", "uBounce", "uGlow", "uFog"];
+const RICH: [&str; 7] = ["uEye", "uSunLight", "uSkyLight", "uBounce", "uGlow", "uFog", "uWind"];
 
 // ---------------------------------------------------------------------------
 // Renderer
@@ -63,6 +66,7 @@ const RICH: [&str; 6] = ["uEye", "uSunLight", "uSkyLight", "uBounce", "uGlow", "
 struct ChunkBuffer {
     vbo: u32,
     ranges: crate::mesh::Ranges,
+    torches: Vec<[f32; 3]>,
 }
 
 pub struct Renderer {
@@ -71,7 +75,8 @@ pub struct Renderer {
     post: Option<post::Post>,
     /// Whether the programs below were built for a graphics driver.
     for_driver: bool,
-    u_rich: [i32; 6],
+    u_rich: [i32; 7],
+    lamps: lamps::Lamps,
     pub block_program: u32,
     pub sky_program: u32,
     pub shadow_program: u32,
@@ -443,6 +448,7 @@ impl Renderer {
             post,
             for_driver,
             u_rich,
+            lamps: lamps::Lamps::new(block_program),
             block_program,
             sky_program,
             shadow_program,
@@ -556,6 +562,7 @@ impl Renderer {
             ChunkBuffer {
                 vbo,
                 ranges: mesh.ranges,
+                torches: mesh.torches,
             },
         );
     }
@@ -793,7 +800,7 @@ impl Renderer {
         gl::uniform3f(self.u_block_sun_dir, sun.dir[0], sun.dir[1], sun.dir[2]);
         gl::uniform_matrix4fv(self.u_light_mvp, false, &light_mvp);
         if self.post.is_some() {
-            self.set_rich_light(&sun, [cam_x, cam_y, cam_z]);
+            self.set_rich_light(&sun, [cam_x, cam_y, cam_z], now);
         }
         let shadow_map_size = gl::shadow_get_map_size().max(1) as f32;
         gl::uniform2f(
@@ -880,7 +887,7 @@ impl Renderer {
     }
 
     /// Sun or moon, sky and haze in linear light.
-    fn set_rich_light(&self, sun: &SunState, eye: [f32; 3]) {
+    fn set_rich_light(&self, sun: &SunState, eye: [f32; 3], now: u32) {
         let square = |c: [f32; 3], k: f32| c.map(|v| v * v * k);
         let day = smoothstep(-0.05, 0.25, sun.elevation);
         let moon = 1.0 - smoothstep(-0.12, 0.02, sun.elevation);
@@ -906,6 +913,11 @@ impl Renderer {
         }
         let reach = self.fog_distance.max(16.0);
         gl::uniform2f(self.u_rich[5], 1.1 / (reach * reach), reach);
+        // Whole numbers of waves per minute, so nothing jumps when it wraps.
+        let turn = (now % 62832) as f32 * (2.0 * gl::PI / 62832.0);
+        let gust = 0.75 + 0.45 * gl::sin(turn * 3.0) * gl::sin(turn * 7.0);
+        gl::uniform3f(self.u_rich[6], turn * 14.0, turn * 31.0, gust);
+        self.lamps.set(self.chunk_vbos.values().flat_map(|c| &c.torches), eye, turn);
     }
 
     /// Build all programs and textures again and keep the world.

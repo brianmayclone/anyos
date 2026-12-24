@@ -281,6 +281,14 @@ fn main() {
             state::load_runtime_world(s, save::fresh_world(164, false));
             s.app_mode = AppMode::InGame;
             s.settings.shadows_enabled = true;
+            if opts.split_whitespace().any(|arg| arg == "--torches") {
+                for (x, z) in [(4, -3), (3, -9), (9, -13), (-9, -19), (12, -22), (-2, 4)] {
+                    let ground = (1..120).rev().find(|&y| s.world.get_block(x, y - 1, z) != block::AIR);
+                    if let Some(y) = ground.filter(|&y| block::is_solid(s.world.get_block(x, y - 1, z))) {
+                        s.world.set_block(x, y, z, block::TORCH);
+                    }
+                }
+            }
             let number = |name: &str| {
                 opts.split_whitespace().find_map(|arg| arg.strip_prefix(name)?.parse::<u32>().ok())
             };
