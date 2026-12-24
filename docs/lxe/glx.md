@@ -109,6 +109,11 @@ and temporary layer copies cost eight units. Each shared mapping still
 has a 32 MiB limit, with 512 MiB total per stream. System-wide file
 descriptor availability may limit concurrent clients sooner.
 
+A plain 2D texture may have up to 8192 × 8192 texels, the size of a large
+atlas in newer games. It costs four times as much as one of 4096 × 4096.
+Uploads of more than 32 MiB over the socket or pipe pass to the device in
+bands of about 1 MiB, up to 256 MiB for one image.
+
 ### What a VirGL measurement covers
 
 The anyOS VirtIO GPU driver owns the guest context, command queue and

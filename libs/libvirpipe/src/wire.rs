@@ -218,6 +218,69 @@ pub fn frame(input: &[u8]) -> Result<Option<(u32, usize)>> {
     Ok((input.len() >= 8 + size).then_some((op, 8 + size)))
 }
 
+/// An image upload beyond MAX_TRANSFER, such as a 4096² or 8192² RGBA8 atlas. It goes
+/// to the device in bands of rows while its bytes arrive, so that neither the
+/// stream buffer nor a single submission has to hold the whole image.
+pub struct Bands {
+    words: [u32; 11],
+    pitch: u32,
+}
+
+impl Bands {
+    const BYTES: u32 = 1 << 20;
+    /// An 8192² RGBA8 image, the largest that a resource may have.
+    const MAX: u32 = 256 << 20;
+    /// Bytes of the request in front of its pixels.
+    pub const HEADER: usize = 52;
+
+    pub fn begin(input: &[u8]) -> Result<Option<Self>> {
+        if input.len() < Self::HEADER || word(&input[4..]) != PUT {
+            return Ok(None);
+        }
+        let words: [u32; 11] = core::array::from_fn(|i| word(&input[8 + i * 4..]));
+        let [_, _, stride, _, _, _, _, _, height, depth, size] = words;
+        if size as usize <= MAX_TRANSFER {
+            return Ok(None);
+        }
+        if size > Self::MAX
+            || size % 4 != 0
+            || word(input) != 11 + size.div_ceil(4)
+            || depth != 1
+            || height < 2
+            || size % height != 0
+            || (stride != 0 && stride != size / height)
+        {
+            return Err("invalid transfer size");
+        }
+        Ok(Some(Self { words, pitch: size / height }))
+    }
+
+    pub fn done(&self) -> bool {
+        self.words[8] == 0
+    }
+
+    /// The next band as a request of its own and its size in bytes, as soon as
+    /// `available` covers it. A padded pitch has no meaning for a single row,
+    /// so no band consists of one.
+    pub fn next(&mut self, available: usize) -> Option<([u32; 11], usize)> {
+        let left = self.words[8];
+        let mut rows = (Self::BYTES / self.pitch).max(2);
+        if left <= rows + 1 {
+            rows = left;
+        }
+        let bytes = rows * self.pitch;
+        if rows == 0 || available < bytes as usize {
+            return None;
+        }
+        let mut band = self.words;
+        band[8] = rows;
+        band[10] = bytes;
+        self.words[5] = self.words[5].checked_add(rows)?;
+        self.words[8] = left - rows;
+        Some((band, bytes as usize))
+    }
+}
+
 /// Split a fully relocated and scoped Mesa command buffer at packet
 /// boundaries. Preflight every packet before sending any of the batch.
 /// The caller keeps exclusive use of its VirGL context between submits.
@@ -720,6 +783,9 @@ fn resource_class(shared: bool, desc: &[u32; 9]) -> u32 {
         [2, _, _, 1..=64, 1..=64, 1, 1, 0, 0] if shared => 5,
         [0, _, _, 1..=262_144, 1, 1, 1, 0, 0]
         | [2, _, _, 1..=512, 1..=512, 1, 1, _, 0 | 1] if shared => 6,
+        [2, _, _, w, h, ..] => {
+            8 * (w as u64 * h as u64).div_ceil(1 << 24).clamp(1, 4) as u32
+        }
         _ => 8,
     }
 }

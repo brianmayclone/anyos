@@ -54,6 +54,9 @@ pub fn virgl_texel_bytes(target: u32, format: u32) -> Option<u32> {
     }
 }
 
+/// Texels of a full-size image. Larger ones cost a multiple of its budget.
+pub const FULL_TEXELS: u64 = 16777216;
+
 /// Limit the total number of texels before the backend allocates storage.
 pub fn valid_resource_shape(desc: &[u32; 9]) -> bool {
     let [target, _, _, w, h, depth, layers, last, samples] = *desc;
@@ -64,12 +67,14 @@ pub fn valid_resource_shape(desc: &[u32; 9]) -> bool {
     // Allow long, thin 2D textures and renderbuffers without increasing the
     // resident texel budget (including samples and array slices).
     let axis = if target == 3 { 2048 } else { 16384 };
+    // Games keep one large atlas of up to 8192 x 8192 texels.
+    let texels = if target == 2 && samples <= 1 { 4 * FULL_TEXELS } else { FULL_TEXELS };
     if !(1..=axis).contains(&w) || !(1..=axis).contains(&h)
         || !(1..=2048).contains(&depth) || !(1..=2048).contains(&layers)
         || last > w.max(h).max(depth).ilog2()
         || !matches!(samples, 0 | 1 | 2 | 4 | 8)
         || samples > 1 && (last != 0 || !matches!(target, 2 | 7))
-        || (w as u64) * (h as u64) * (depth as u64) * (layers as u64) * (samples.max(1) as u64) > 16777216
+        || (w as u64) * (h as u64) * (depth as u64) * (layers as u64) * (samples.max(1) as u64) > texels
     {
         return false;
     }
@@ -146,13 +151,17 @@ mod tests {
         assert!(valid_resource_shape(&[2, 1, 138, 1004, 649, 1, 1, 0, 0]));
         assert!(valid_resource_shape(&[4, 1, 8, 128, 128, 1, 6, 7, 0]));
         assert!(valid_resource_shape(&[7, 67, 8, 32, 32, 1, 20, 0, 4]));
+        assert!(valid_resource_shape(&[2, 67, 10, 8192, 8192, 1, 1, 0, 0]));
+        assert!(!valid_resource_shape(&[2, 67, 10, 16384, 8192, 1, 1, 0, 0]));
+        assert!(!valid_resource_shape(&[2, 67, 10, 8192, 8192, 1, 1, 0, 4]));
+        assert!(!valid_resource_shape(&[7, 67, 10, 8192, 8192, 1, 1, 0, 0]));
         assert!(!valid_resource_shape(&[2, 1, 138, 0, 649, 1, 1, 0, 0]));
         assert!(!valid_resource_shape(&[7, 1, 8, 4096, 4096, 1, 256, 0, 8]));
         assert!(!valid_resource_shape(&[4, 1, 8, 128, 128, 1, 6, 8, 0]));
         assert!(!valid_resource_shape(&[2, 67, 8, 32, 32, 1, 1, 1, 4]));
         assert!(valid_resource_shape(&[2, 1, 8, 16384, 1024, 1, 1, 14, 0]));
         assert!(valid_resource_shape(&[2, 1, 8, 1, 16384, 1, 1, 0, 0]));
-        assert!(!valid_resource_shape(&[2, 1, 8, 16384, 1025, 1, 1, 0, 0]));
+        assert!(!valid_resource_shape(&[2, 1, 8, 16384, 4097, 1, 1, 0, 0]));
         assert!(!valid_resource_shape(&[2, 1, 8, 16385, 1, 1, 1, 0, 0]));
         assert!(valid_resource_shape(&[3, 1, 8, 1, 1, 2048, 1, 11, 0]));
         assert!(valid_resource_shape(&[7, 1, 8, 1, 1, 1, 2048, 0, 0]));

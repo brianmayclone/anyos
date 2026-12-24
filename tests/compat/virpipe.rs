@@ -634,6 +634,11 @@ fn small_texture_budget_preserves_large_allocation_limit() {
         assert_eq!(RESOURCE_BUDGET / resource_charge(false, &other), 512);
     }
     assert_eq!(500 * FULL_CHARGE + 96 * resource_charge(false, &full), RESOURCE_BUDGET);
+    // A large atlas costs as much as the full-size images it replaces.
+    for shared in [false, true] {
+        assert_eq!(resource_charge(shared, &[2, 67, 10, 4096, 4096, 1, 1, 0, 0]), FULL_CHARGE);
+        assert_eq!(resource_charge(shared, &[2, 67, 10, 8192, 8192, 1, 1, 0, 0]), 4 * FULL_CHARGE);
+    }
 }
 
 #[test]
@@ -763,4 +768,49 @@ fn query_results_are_requested_from_their_own_subcontext() {
     assert!(!live.contains_key(&141) && live.contains_key(&143));
     track_queries(&[1 << 16 | 30, 0x100_0001], &mut live);
     assert_eq!(live.keys().copied().collect::<Vec<_>>(), [143]);
+}
+
+#[test]
+fn large_image_put_arrives_in_bands() {
+    let put = |w: [u32; 11]| {
+        let mut b = bytes(&[11 + w[10].div_ceil(4), PUT]);
+        b.extend(bytes(&w));
+        b
+    };
+    // RGBA8 atlases, and a padded one with an odd number of rows.
+    for (pitch, height) in [(16384, 4096), (32768, 8192), (16640, 3001)] {
+        let head = put([9, 0, pitch, 0, 0, 0, 0, 4096, height, 1, pitch * height]);
+        assert!(Bands::begin(&head[..Bands::HEADER - 1]).unwrap().is_none());
+        let mut bands = Bands::begin(&head).unwrap().unwrap();
+        assert!(bands.next(pitch as usize).is_none());
+        let (mut y, mut total) = (0, 0);
+        while !bands.done() {
+            let (w, size) = bands.next(usize::MAX).unwrap();
+            assert_eq!((w[0], w[2], w[5], w[7], w[9]), (9, pitch, y, 4096, 1));
+            assert_eq!((w[10] as usize, w[8] * pitch), (size, w[10]));
+            assert!(w[8] > 1 && size <= 2 << 20);
+            y += w[8];
+            total += size;
+        }
+        assert_eq!((y, total), (height, (pitch * height) as usize));
+        assert!(bands.next(usize::MAX).is_none());
+    }
+    // Smaller requests keep the usual path.
+    assert!(Bands::begin(&put([9, 0, 16384, 0, 0, 0, 0, 4096, 2048, 1, 32 << 20])).unwrap().is_none());
+    let mut other = put([9, 0, 16384, 0, 0, 0, 0, 4096, 4096, 1, 64 << 20]);
+    other[4] = GET as u8;
+    assert!(Bands::begin(&other).unwrap().is_none());
+    // Beyond the largest image, volumes, wrong strides, single rows, short counts.
+    for w in [
+        [9, 0, 16384, 0, 0, 0, 0, 4096, 16385, 1, 16384 * 16385],
+        [9, 0, 16385, 0, 0, 0, 0, 16385, 4097, 1, 16385 * 4097],
+        [9, 0, 16384, 0, 0, 0, 0, 4096, 2048, 2, 64 << 20],
+        [9, 0, 8192, 0, 0, 0, 0, 4096, 4096, 1, 64 << 20],
+        [9, 0, 0, 0, 0, 0, 0, 64 << 20, 1, 1, 64 << 20],
+    ] {
+        assert!(Bands::begin(&put(w)).is_err());
+    }
+    let mut short = put([9, 0, 16384, 0, 0, 0, 0, 4096, 4096, 1, 64 << 20]);
+    short[0] ^= 1;
+    assert!(Bands::begin(&short).is_err());
 }

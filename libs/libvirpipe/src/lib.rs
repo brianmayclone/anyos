@@ -71,6 +71,7 @@ struct Client<T> {
     front: DisplayReply,
     inline: InlineUpload,
     upload: Vec<u8>,
+    bands: Option<Bands>,
 }
 
 fn append(out: &mut Vec<u8>, values: &[u32]) {
@@ -230,6 +231,7 @@ impl<T: Stream> Client<T> {
             front: DisplayReply::default(),
             inline: InlineUpload::new(submit_words),
             upload: Vec::new(),
+            bands: None,
         }
     }
 
@@ -273,7 +275,30 @@ impl<T: Stream> Client<T> {
             }
             self.output.clear();
             self.sent = 0;
-            if let Some((op, size)) = frame(&self.input)? {
+            if self.bands.is_none() {
+                self.bands = Bands::begin(&self.input)?;
+                if self.bands.is_some() {
+                    self.input.drain(..Bands::HEADER);
+                }
+            }
+            let ready = match &mut self.bands {
+                Some(bands) => match bands.next(self.input.len()) {
+                    Some((band, size)) => {
+                        if bands.done() {
+                            self.bands = None;
+                        }
+                        let mut input = core::mem::take(&mut self.input);
+                        self.handle(PUT, &mut band.to_vec(), &input[..size], caps)?;
+                        input.drain(..size);
+                        self.input = input;
+                        busy = true;
+                        continue;
+                    }
+                    None => None,
+                },
+                None => frame(&self.input)?,
+            };
+            if let Some((op, size)) = ready {
                 let mut input = core::mem::take(&mut self.input);
                 let body = &input[8..size];
                 // A draw stream can exceed 256 KiB. Reuse its aligned
@@ -304,7 +329,7 @@ impl<T: Stream> Client<T> {
                 }
                 if read == 0 {
                     self.closed = true;
-                    if !self.input.is_empty() || self.front.waiting() || self.blob.is_some() {
+                    if !self.input.is_empty() || self.bands.is_some() || self.front.waiting() || self.blob.is_some() {
                         return Err("truncated Mesa stream");
                     }
                     break;
