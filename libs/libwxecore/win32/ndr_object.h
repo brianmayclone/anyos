@@ -16,7 +16,7 @@ enum {
     T_BOGUS_ARRAY = 0x21, T_CSTRING = 0x22, T_WSTRING = 0x25,
     T_POINTER = 0x36, T_ALIGN2, T_ALIGN4, T_ALIGN8, T_PAD1 = 0x3d, T_PAD7 = 0x43,
     T_SIZED = 0x44, T_POINTERS = 0x4b, T_EMBEDDED = 0x4c, T_DEREF = 0x54, T_DIV2, T_MULT2, T_ADD1,
-    T_SUB1, T_END = 0x5b, T_PAD = 0x5c, T_RANGE = 0xb7, T_INT3264, T_UINT3264,
+    T_SUB1, T_END = 0x5b, T_PAD = 0x5c, T_USER = 0xb4, T_RANGE = 0xb7, T_INT3264, T_UINT3264,
     P_SIMPLE = 8, MAX_DEPTH = 16, MAX_MEMORY = 4 * WXE_RPC_MAX_BYTES
 };
 
@@ -32,7 +32,22 @@ typedef struct Block {
     struct Block *next;
     void *memory;
     int local; // from the transport instead of the stub's allocator
+    const uint8_t *user; // or a value of this type, which its own routine frees
+    unsigned from, to;   // and where it was in the stream
 } Block;
+// The routines of a [wire_marshal] or [user_marshal] type, such as BSTR
+typedef struct {
+    uint32_t (__stdcall *size)(uint32_t *flags, uint32_t start, void *);
+    uint8_t *(__stdcall *marshal)(uint32_t *flags, uint8_t *, void *);
+    uint8_t *(__stdcall *unmarshal)(uint32_t *flags, uint8_t *, void *);
+    void (__stdcall *release)(uint32_t *flags, void *);
+} UserRoutines;
+typedef struct { // USER_MARSHAL_CB
+    uint32_t flags;
+    void *message, *reserved;
+    uint32_t signature, kind;
+    const uint8_t *format, *type;
+} UserCall;
 typedef struct {
     Stream *stream;
     Word *stack;           // the arguments, for top level correlations
@@ -46,6 +61,7 @@ typedef struct {
     unsigned bytes; // initialised bytes of the object read last
     int local;      // the next allocation belongs to the interpreter
     int request;    // and here all of them do
+    const UserRoutines *users;
 } Ndr;
 
 static unsigned word16(const uint8_t *p) { return p[0] | p[1] << 8; }
@@ -110,6 +126,7 @@ static unsigned memory_size(const Ndr *c, const uint8_t *t) {
     case T_STRUCT: case T_BOGUS_STRUCT: case T_SMFARRAY: return word16(t + 2);
     case T_LGFARRAY: return word32(t + 2);
     case T_RANGE: return base_memory(t[1] & 15);
+    case T_USER: return word16(t + 4);
     case T_BOGUS_ARRAY: return word16(t + 2) * memory_size(c, array_element(c, t));
     }
     return base_memory(t[0]);
@@ -138,6 +155,8 @@ static int known(const Ndr *c, const uint8_t *t, unsigned depth) {
     switch (t[0]) {
     case T_CSTRING: case T_WSTRING:
         return t[1] == T_PAD || (t[1] == T_SIZED && correlation_known(t + 2));
+    case T_USER: // inline, or behind the marker of a unique pointer
+        return c->users && !(t[1] & 0x70) && (t[1] & 15) < 8 && word16(t + 4);
     case T_RANGE:
         return base_memory(t[1] & 15) && base_memory(t[1] & 15) <= 4;
     case T_STRUCT:
@@ -189,8 +208,32 @@ static int known(const Ndr *c, const uint8_t *t, unsigned depth) {
     }
     return 0;
 }
-static int holds_pointers(const Ndr *c, const uint8_t *t) {
+static int holds_user(const Ndr *c, const uint8_t *t) {
+    if (t[0] == T_USER)
+        return 1;
     if (is_pointer(t[0]))
+        return holds_user(c, pointee(t));
+    if (t[0] == T_BOGUS_ARRAY)
+        return holds_user(c, array_element(c, t));
+    if (t[0] == T_BOGUS_STRUCT) {
+        const uint8_t *pointers = relative(t + 6);
+        for (const uint8_t *m = t + 8; *m != T_END; ++m) {
+            if (*m == T_POINTER) {
+                if (holds_user(c, pointers))
+                    return 1;
+                pointers += 4;
+            } else if (*m == T_EMBEDDED) {
+                if (holds_user(c, relative(m + 2)))
+                    return 1;
+                m += 3;
+            }
+        }
+    }
+    return 0;
+}
+// A second pass follows for the type.
+static int holds_pointers(const Ndr *c, const uint8_t *t) {
+    if (is_pointer(t[0]) || (t[0] == T_USER && t[1] & 0x80))
         return 1;
     if (t[0] == T_BOGUS_ARRAY)
         return holds_pointers(c, array_element(c, t));
@@ -322,8 +365,58 @@ static unsigned write_string(Ndr *c, const uint8_t *t, const uint8_t *text, Mode
     return error;
 }
 
+static UserCall user_call(const uint8_t *t) {
+    // MSHCTX_LOCAL, and the data representation of this machine
+    return (UserCall){.flags = 0x100000, .signature = 0x43525355, .format = t, .type = relative(t + 8)};
+}
+static void user_release(const Ndr *c, const uint8_t *t, void *memory) {
+    UserCall call = user_call(t);
+    c->users[word16(t + 2)].release(&call.flags, memory);
+}
+static unsigned write_user(Ndr *c, const uint8_t *t, uint8_t *memory, Mode mode) {
+    const UserRoutines *user = &c->users[word16(t + 2)];
+    if (mode == RELEASE) {
+        user_release(c, t, memory);
+        return 0;
+    }
+    if (!take(c->stream, t[1] & 0x80 ? 8 : (t[1] & 15) + 1, 0, mode == WRITE))
+        return BAD_BOUND;
+    unsigned start = c->stream->pos;
+    if (mode == VERIFY) { // only its routine knows the extent
+        for (const Block *b = c->blocks; b; b = b->next)
+            if (b->user && b->from == start) {
+                c->stream->pos = b->to;
+                return 0;
+            }
+        return BAD_STUB;
+    }
+    UserCall call = user_call(t);
+    unsigned end = user->size(&call.flags, start, memory);
+    if (end < start)
+        return UNSUPPORTED_TYPE;
+    if (end > c->stream->size)
+        return BAD_BOUND;
+    uint8_t *from = c->stream->data + start, *to = user->marshal(&call.flags, from, memory);
+    if (!to || to < from || to > c->stream->data + end)
+        return UNSUPPORTED_TYPE;
+    c->stream->pos = start + (unsigned)(to - from);
+    return 0;
+}
+
 static unsigned write_fixed(Ndr *c, const uint8_t *t, uint8_t *memory, Mode mode) {
     unsigned n;
+    if (t[0] == T_USER) {
+        if (!(t[1] & 0x80))
+            return write_user(c, t, memory, mode);
+        if (mode == RELEASE)
+            return 0;
+        uint8_t *mark = take(c->stream, 4, 4, mode == WRITE);
+        if (!mark)
+            return BAD_BOUND;
+        if (mode == WRITE)
+            put32(mark, 0x72657355); // "User"
+        return 0;
+    }
     if (is_pointer(t[0])) {
         if (mode == RELEASE)
             return 0;
@@ -387,6 +480,8 @@ static unsigned write_deferred(Ndr *c, const uint8_t *t, uint8_t *memory, Mode m
         return write_pointee(c, t, load(memory), mode);
     if (!holds_pointers(c, t))
         return 0;
+    if (t[0] == T_USER)
+        return write_user(c, t, memory, mode);
     if (t[0] == T_BOGUS_STRUCT)
         return members(c, t, memory, mode, write_deferred);
     unsigned n = word16(t + 2);
@@ -419,6 +514,7 @@ static uint8_t *reserve(Ndr *c, unsigned n) {
     block->next = c->blocks;
     block->memory = p;
     block->local = local;
+    block->user = NULL;
     c->blocks = block;
     for (unsigned i = 0; i < n; ++i)
         p[i] = 0;
@@ -429,7 +525,10 @@ static void discard(Ndr *c, int all) {
     while (c->blocks) {
         Block *block = c->blocks;
         c->blocks = block->next;
-        if (block->local)
+        if (block->user) {
+            if (all)
+                user_release(c, block->user, block->memory);
+        } else if (block->local)
             wxe_rpc_free(block->memory);
         else if (all && c->release)
             c->release(block->memory);
@@ -437,8 +536,36 @@ static void discard(Ndr *c, int all) {
     }
 }
 
+static unsigned read_user(Ndr *c, const uint8_t *t, uint8_t *memory) {
+    if (!take(c->stream, t[1] & 0x80 ? 8 : (t[1] & 15) + 1, 0, 0))
+        return BAD_STUB;
+    Block *block = wxe_rpc_alloc(sizeof *block);
+    if (!block)
+        return OUT_OF_MEMORY;
+    unsigned start = c->stream->pos;
+    uint8_t *from = c->stream->data + start, *end = c->stream->data + c->stream->size;
+    UserCall call = user_call(t);
+    UserLimit limit = {NULL, &call.flags, end};
+    wxe_user_limit_push(&limit);
+    uint8_t *to = c->users[word16(t + 2)].unmarshal(&call.flags, from, memory);
+    wxe_user_limit_pop(&limit);
+    if (!to || to < from || to > end) {
+        wxe_rpc_free(block);
+        return BAD_STUB;
+    }
+    c->stream->pos = start + (unsigned)(to - from);
+    *block = (Block){c->blocks, memory, 0, t, start, c->stream->pos};
+    c->blocks = block;
+    return 0;
+}
+
 static unsigned read_fixed(Ndr *c, const uint8_t *t, uint8_t *memory, Mode mode) {
     const uint8_t *p;
+    if (t[0] == T_USER) {
+        if (!(t[1] & 0x80))
+            return read_user(c, t, memory);
+        return (p = take(c->stream, 4, 4, 0)) && word32(p) ? 0 : BAD_STUB;
+    }
     if (is_pointer(t[0])) {
         // Until the second pass the pointer only records the marker.
         if (!(p = take(c->stream, 4, 4, 0)))
@@ -479,6 +606,8 @@ static unsigned read_deferred(Ndr *c, const uint8_t *t, uint8_t *memory, Mode mo
     }
     if (!holds_pointers(c, t))
         return 0;
+    if (t[0] == T_USER)
+        return read_user(c, t, memory);
     return t[0] == T_BOGUS_STRUCT ? members(c, t, memory, mode, read_deferred)
                                   : elements(c, t, memory, word16(t + 2), mode, read_deferred);
 }

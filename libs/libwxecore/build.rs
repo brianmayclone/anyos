@@ -187,6 +187,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/ro_error.h");
     println!("cargo:rerun-if-changed=win32/ndr_object.h");
     println!("cargo:rerun-if-changed=win32/ndr_com.h");
+    println!("cargo:rerun-if-changed=win32/user_marshal.h");
     println!("cargo:rerun-if-changed=win32/proxy32.asm");
     println!("cargo:rerun-if-changed=proxy64.asm");
     println!("cargo:rerun-if-changed=win32/registry_api.h");
@@ -494,6 +495,7 @@ fn build_graphics() {
         "remote64",
         "dnsquery",
         "ndr_register",
+        "user_marshal",
         "platform64",
         "urlmon64",
         "processor64",
@@ -525,7 +527,7 @@ fn build_graphics() {
             | "departing" | "decimal64"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl"
-            | "xml_parser" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "dnsquery" | "ndr_register" | "platform64" | "urlmon64" | "processor64" | "console64" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser64" | "ole_embed64" | "credentials" | "protected_memory" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" => {
+            | "xml_parser" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "dnsquery" | "ndr_register" | "user_marshal" | "platform64" | "urlmon64" | "processor64" | "console64" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser64" | "ole_embed64" | "credentials" | "protected_memory" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),

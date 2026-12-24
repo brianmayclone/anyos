@@ -10,6 +10,11 @@ typedef struct {
     void (__stdcall *release)(void *);
     const void *implicit, *rundown, *generic, *expr, *xmit;
     const uint8_t *types;
+    int bounds;
+    uint32_t version;
+    const void *failure;
+    long midl;
+    const void *faults, *users;
 } Stub;
 typedef struct {
     const Stub *stub;
@@ -23,6 +28,7 @@ enum { BAD_STUB = 1783, UNSUPPORTED_TYPE = 1732, OUT_OF_MEMORY = 14, BAD_BOUND =
        NULL_REFERENCE = 1780 };
 
 #include <stdarg.h>
+#include "user_marshal.h"
 #include "ndr_object.h"
 
 enum {
@@ -66,7 +72,8 @@ static unsigned describe(Frame *f, const Stub *stub, const uint8_t *fmt) {
         return BAD_STUB;
     Ndr *c = &f->ndr;
     *c = (Ndr){.stack = f->args, .stack_bytes = f->words * sizeof(Word), .correlation = head[3] & 1 ? 6 : 4,
-               .allocate = stub->allocate, .release = stub->release};
+               .allocate = stub->allocate, .release = stub->release,
+               .users = f->object ? stub->users : NULL};
     unsigned next = 1;
     const uint8_t *d = head + 2 + head[2];
     for (unsigned i = 0; i < f->count; ++i, d += 6) {
@@ -95,8 +102,11 @@ static unsigned describe(Frame *f, const Stub *stub, const uint8_t *fmt) {
             return BAD_STUB;
         p->type = stub->types + word16(d + 4);
         if (!known(c, p->type, 0) || (p->flags & RETVAL) ||
-            ((p->flags & BY_VALUE) && (p->type[0] != T_RANGE || (p->flags & (OUT | SIMPLE_REF)))))
+            ((p->flags & BY_VALUE) &&
+             ((p->type[0] != T_RANGE && p->type[0] != T_USER) || (p->flags & (OUT | SIMPLE_REF)))))
             return UNSUPPORTED_TYPE;
+        if (p->flags & BY_VALUE)
+            next += (memory_size(c, p->type) - 1) / sizeof(Word);
         if (!(p->flags & OUT))
             continue;
         const uint8_t *t = p->type;
@@ -108,7 +118,8 @@ static unsigned describe(Frame *f, const Stub *stub, const uint8_t *fmt) {
         // An unsized string output has no known capacity. Pointers inside
         // an object that travels both ways would need their old memory.
         if ((is_string(t[0]) && t[1] != T_SIZED) ||
-            (holds_pointers(c, t) && ((p->flags & IN) || !c->allocate || !c->release)))
+            (t[0] != T_USER && (p->flags & IN) && holds_user(c, t)) ||
+            (t[0] != T_USER && holds_pointers(c, t) && ((p->flags & IN) || !c->allocate || !c->release)))
             return UNSUPPORTED_TYPE;
     }
     return next == f->words ? 0 : BAD_STUB;
@@ -191,8 +202,13 @@ static unsigned decode(Frame *f, Stream *s, unsigned direction) {
             void *to = (void *)caller[p->slot];
             if (!pass)
                 error = error ? error : p->bytes && !to ? BAD_STUB : 0;
-            else if (!error)
+            else if (!error) {
+                // The new value replaces the one that the caller passed in.
+                const uint8_t *t = in_slot(p) ? pointee(p->type) : p->type;
+                if ((p->flags & IN) && t[0] == T_USER)
+                    user_release(c, t, to);
                 bytes(to, p->data, p->bytes);
+            }
         }
     return error;
 }
@@ -379,10 +395,15 @@ static unsigned invoke(Word target, Word *a, unsigned count) {
 static void release_outputs(Frame *f) {
     for (unsigned i = 0; i < f->count; ++i) {
         Param *p = &f->params[i];
-        if ((p->flags & BASE) || !(p->flags & OUT) || !holds_pointers(&f->ndr, p->type))
+        if ((p->flags & BASE) || !(p->flags & OUT))
             continue;
         const uint8_t *t = in_slot(p) ? pointee(p->type) : p->type;
+        if (!holds_pointers(&f->ndr, t) && !holds_user(&f->ndr, t))
+            continue;
+        if (p->flags & IN) // discard() frees what came with the request
+            continue;
         f->ndr.depth = 0;
+        write_fixed(&f->ndr, t, (uint8_t *)f->args[p->slot], RELEASE);
         write_deferred(&f->ndr, t, (uint8_t *)f->args[p->slot], RELEASE);
     }
 }

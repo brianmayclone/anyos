@@ -65,6 +65,10 @@ EXPORTS
     BSTR_UserMarshal=wxegdi.BSTR_UserMarshal @284
     BSTR_UserUnmarshal=wxegdi.BSTR_UserUnmarshal @285
     BSTR_UserFree=wxegdi.BSTR_UserFree @286
+    VARIANT_UserSize=wxegdi.VARIANT_UserSize @287
+    VARIANT_UserMarshal=wxegdi.VARIANT_UserMarshal @288
+    VARIANT_UserUnmarshal=wxegdi.VARIANT_UserUnmarshal @289
+    VARIANT_UserFree=wxegdi.VARIANT_UserFree @290
     VarBstrCat=wxegdi.VarBstrCat @313
     VarBstrCmp=wxegdi.VarBstrCmp @314
     VarDateFromUdateEx=wxegdi.VarDateFromUdateEx @319

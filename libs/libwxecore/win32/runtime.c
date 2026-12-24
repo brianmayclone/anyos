@@ -976,10 +976,6 @@ static const char *msi_export(u32 ordinal) {
 static const char *automation_export(u32 ordinal) {
     switch (ordinal) {
 #include "oleaut32_ordinals.h" // from oleaut32.def
-    case 287: return "VARIANT_UserSize";
-    case 288: return "VARIANT_UserMarshal";
-    case 289: return "VARIANT_UserUnmarshal";
-    case 290: return "VARIANT_UserFree";
     case 291: return "LPSAFEARRAY_UserSize";
     case 292: return "LPSAFEARRAY_UserMarshal";
     case 293: return "LPSAFEARRAY_UserUnmarshal";

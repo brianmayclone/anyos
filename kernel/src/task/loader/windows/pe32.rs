@@ -294,10 +294,6 @@ fn link(
                 .copied()
             } else if dll == "oleaut32.dll" {
                 match raw & 0x7fff_ffff {
-                    287 => exports.get("VARIANT_UserSize"),
-                    288 => exports.get("VARIANT_UserMarshal"),
-                    289 => exports.get("VARIANT_UserUnmarshal"),
-                    290 => exports.get("VARIANT_UserFree"),
                     291 => exports.get("LPSAFEARRAY_UserSize"),
                     292 => exports.get("LPSAFEARRAY_UserMarshal"),
                     293 => exports.get("LPSAFEARRAY_UserUnmarshal"),

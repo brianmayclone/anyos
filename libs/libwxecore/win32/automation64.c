@@ -573,36 +573,6 @@ OLE u32 DispInvoke(void *self, void *info, int32_t id, u16 flags, Params *params
         info, self, id, flags, params, result, exception, argument);
 }
 
-// ---- NDR wire form of a BSTR: FLAGGED_WORD_BLOB behind its conformance
-OLE u32 BSTR_UserSize(u32 *flags, u32 start, u16 **s) {
-    (void)flags;
-    return ((start + 3) & ~3u) + 12 + ((SysStringByteLen(*s) + 1) & ~1u);
-}
-OLE uint8_t *BSTR_UserMarshal(u32 *flags, uint8_t *at, u16 **s) {
-    (void)flags;
-    at = (uint8_t *)(((uintptr_t)at + 3) & ~(uintptr_t)3);
-    u32 bytes = SysStringByteLen(*s), units = (bytes + 1) / 2;
-    u32 head[3] = {units, *s ? bytes : UINT32_MAX, units};
-    __builtin_memcpy(at, head, 12);
-    if (bytes) __builtin_memcpy(at + 12, *s, units * 2);
-    return at + 12 + units * 2;
-}
-OLE uint8_t *BSTR_UserUnmarshal(u32 *flags, uint8_t *at, u16 **s) {
-    (void)flags;
-    at = (uint8_t *)(((uintptr_t)at + 3) & ~(uintptr_t)3);
-    u32 head[3];
-    __builtin_memcpy(head, at, 12);
-    if (head[0] != head[2] || head[2] > 0x3fffffff || (head[1] != UINT32_MAX && (head[1] + 1) / 2 != head[2])) return NULL;
-    SysFreeString(*s);
-    *s = head[1] == UINT32_MAX ? NULL : SysAllocStringByteLen((const char *)at + 12, head[1]);
-    return at + 12 + head[2] * 2;
-}
-OLE void BSTR_UserFree(u32 *flags, u16 **s) {
-    (void)flags;
-    SysFreeString(*s);
-    *s = NULL;
-}
-
 // ---- Type libraries
 #include "typelib_own.h"
 u32 GetModuleFileNameW(uintptr_t, u16 *, u32);

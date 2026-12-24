@@ -14,6 +14,7 @@ build() { # machine target arch out
     done <<'L'
 kernel32 ExitProcess@4
 ole32 CoTaskMemAlloc@4 CoTaskMemFree@4
+oleaut32 SysAllocString@4 SysFreeString@4 SysStringLen@4 VariantClear@4 BSTR_UserSize@12 BSTR_UserMarshal@12 BSTR_UserUnmarshal@12 BSTR_UserFree@8 VARIANT_UserSize@12 VARIANT_UserMarshal@12 VARIANT_UserUnmarshal@12 VARIANT_UserFree@8
 rpcrt4 NdrDllGetClassObject@24 NdrDllCanUnloadNow@4 NdrCStdStubBuffer_Release@8
 L
     clang --target="$2-pc-windows-msvc" -Os -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe \
