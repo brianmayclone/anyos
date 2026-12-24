@@ -9,6 +9,7 @@ const path = require('node:path');
 const t = require('./types.js');
 const { parse } = require('./settings.js');
 const { NodeDebugger } = require('./node-debug.js');
+const { written } = require('./csharp-names.js');
 
 // Comes with anyOS Studio. An extension for the same programs goes first.
 const NODE = {
@@ -850,12 +851,21 @@ class Debug {
     threads.forEach((x, i) => (x.id = i + 1));
     session.thread ??= threads.find((x) => x.session === session)?.real;
     const { stackFrames = [] } = await session.request('stackTrace', { threadId: session.thread, startFrame: 0, levels: MAX_FRAMES });
+    let details;
+    if (session.reason?.reason === 'exception' && session.can.supportsExceptionInfoRequest) {
+      ({ details } = await session.request('exceptionInfo', { threadId: session.thread }).catch(() => ({})));
+    }
     if (session.stops !== stop) return;
+    // What went wrong comes first, there is little room.
+    if (details?.typeName && details.message) {
+      session.reason.text = `${details.typeName}: ${details.message}`;
+      this.write(`${session.reason.text}\n`);
+    }
     this.view.threads = threads;
     this.view.frames = stackFrames.map((f, level) => ({
       level,
       id: f.id,
-      name: f.name,
+      name: /\.cs$/.test(f.source?.path) ? written(f.name) : f.name,
       path: f.source?.path && !f.source.sourceReference && path.isAbsolute(f.source.path) ? f.source.path : '',
       line: Math.max(0, f.line - 1),
       quiet: f.presentationHint === 'subtle' || f.source?.presentationHint === 'deemphasize',

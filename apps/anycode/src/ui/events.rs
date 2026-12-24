@@ -619,30 +619,28 @@ pub fn wire_run_panel() {
 
     app().run_panel.tree.on_selection_changed(|e| {
         let s = app();
-        if let Some(task_idx) = s.run_panel.task_index_for_node(e.index) {
-            if let Some(task) = s.task_mgr.tasks.get(task_idx) {
-                match task.category {
-                    tasks::TaskCategory::Run => s.task_mgr.selected_run_task = task_idx,
-                    tasks::TaskCategory::Build => s.task_mgr.selected_build_task = task_idx,
-                    _ => {}
-                }
-            }
+        let Some(index) = s.run_panel.task_index_for_node(e.index) else { return };
+        let chosen = match s.task_mgr.tasks.get(index).map(|task| task.category) {
+            Some(tasks::TaskCategory::Run) => &mut s.task_mgr.selected_run_task,
+            Some(tasks::TaskCategory::Build) => &mut s.task_mgr.selected_build_task,
+            _ => return,
+        };
+        if core::mem::replace(chosen, index) != index {
             s.run_panel.update(&s.task_mgr);
+            // The list was filled again, with the same rows.
+            s.run_panel.tree.set_selected(e.index);
         }
     });
-
-    app().run_panel.tree.on_enter(|_| {
-        let s = app();
-        let sel = s.run_panel.tree.selected();
-        if sel != u32::MAX {
-            if let Some(task_idx) = s.run_panel.task_index_for_node(sel) {
-                commands::execute_task(task_idx);
-            }
-        }
-    });
+    app().run_panel.tree.on_enter(|_| run_chosen_task());
+    app().run_panel.tree.on_double_click(|_| run_chosen_task());
 }
 
-/// The entry of the menu of the debug tree and what it is for.
+fn run_chosen_task() {
+    let panel = &app().run_panel;
+    if let Some(index) = panel.task_index_for_node(panel.tree.selected()) {
+        commands::execute_task(index);
+    }
+}
 
 fn wire_debug_tree() {
     let s = app();
