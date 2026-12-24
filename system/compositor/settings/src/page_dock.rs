@@ -79,6 +79,7 @@ fn hint_line(card: &ui::Card, text: &str) {
     let hint = ui::Label::new(text);
     hint.set_dock(ui::DOCK_TOP);
     hint.set_size(500, 20);
+    hint.set_auto_size(true);
     hint.set_margin(20, 0, 20, 12);
     hint.set_text_color(layout::text_dim());
     hint.set_font_size(12);
@@ -98,9 +99,10 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     let row = layout::build_setting_row(&card, t("Screen edge"), true);
     let edges = format!("{}|{}|{}", t("Bottom"), t("Left"), t("Right"));
     let seg = ui::SegmentedControl::new(&edges);
-    seg.set_dock(ui::DOCK_FILL);
-    seg.set_margin(196, 6, 0, 6);
-    seg.set_size(240, 32);
+    // Narrow enough to stay beside its label in a small window.
+    seg.set_dock(ui::DOCK_RIGHT);
+    seg.set_margin(8, 6, 0, 6);
+    seg.set_size(204, 32);
     seg.set_state(settings.position);
     row.add(&seg);
     seg.on_active_changed(move |e| {

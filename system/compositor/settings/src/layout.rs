@@ -105,10 +105,11 @@ pub fn build_page_header(panel: &ui::View, title: &str, subtitle: &str) {
     if !subtitle.is_empty() {
         let sub = ui::Label::new(subtitle);
         sub.set_dock(ui::DOCK_TOP);
-        sub.set_size(600, 22);
+        sub.set_size(600, 20);
+        sub.set_auto_size(true);
         sub.set_font_size(12);
         sub.set_text_color(text_dim());
-        sub.set_margin(24, 2, 24, 8);
+        sub.set_margin(24, 2, 24, 10);
         panel.add(&sub);
     }
 }

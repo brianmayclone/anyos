@@ -118,6 +118,7 @@ fn build_avatar_card(panel: &ui::View) {
     let row = ui::View::new();
     row.set_dock(ui::DOCK_TOP);
     row.set_size(552, 124);
+    row.set_auto_size(true);
     row.set_margin(24, 12, 24, 12);
 
     // Avatar preview
@@ -130,31 +131,39 @@ fn build_avatar_card(panel: &ui::View) {
     }
     // Description
     let title = ui::Label::new(i18n::t("Avatar"));
-    title.set_position(120, 12);
+    title.set_dock(ui::DOCK_TOP);
+    title.set_margin(120, 12, 0, 2);
     title.set_size(300, 22);
     title.set_font_size(15);
     title.set_text_color(layout::text());
     row.add(&title);
 
     let hint = ui::Label::new(i18n::t("Shown when you sign in."));
-    hint.set_position(120, 36);
+    hint.set_dock(ui::DOCK_TOP);
+    hint.set_margin(120, 0, 0, 14);
     hint.set_size(420, 20);
+    hint.set_auto_size(true);
     hint.set_font_size(12);
     hint.set_text_color(layout::text_dim());
     row.add(&hint);
 
-    // Buttons
+    // The buttons stand below each other when the window is narrow.
+    let buttons = ui::FlowPanel::new();
+    buttons.set_dock(ui::DOCK_TOP);
+    buttons.set_margin(120, 0, 0, 0);
+    buttons.set_size(420, 36);
     let choose = ui::Button::new(i18n::t("Choose Image..."));
-    choose.set_position(120, 70);
     choose.set_size(150, 28);
+    choose.set_margin(0, 0, 8, 8);
     choose.on_click(|_| pick_avatar());
-    row.add(&choose);
+    buttons.add(&choose);
 
     let reset = ui::Button::new(i18n::t("Reset"));
-    reset.set_position(278, 70);
     reset.set_size(110, 28);
+    reset.set_margin(0, 0, 0, 8);
     reset.on_click(|_| clear_avatar());
-    row.add(&reset);
+    buttons.add(&reset);
+    row.add(&buttons);
 
     card.add(&row);
 

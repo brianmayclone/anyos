@@ -321,6 +321,17 @@ fn set_min_size(&self, min_w: u32, min_h: u32)
 fn set_max_size(&self, max_w: u32, max_h: u32)
 ```
 
+`set_auto_size(true)` lets a container follow the height of its children. A
+`Label` docked to the top or bottom becomes as high as its text needs at the
+current width (up to 12 lines), so sentences are not cut in a narrow window:
+
+```rust
+let hint = Label::new(t("The Windows key always opens the launcher."));
+hint.set_dock(DOCK_TOP);
+hint.set_size(500, 20);
+hint.set_auto_size(true);
+```
+
 ### Visibility & State
 
 ```rust

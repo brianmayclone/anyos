@@ -209,8 +209,9 @@ fn show_fingerprint(ids: [u32; 2]) {
 fn note(panel: &ui::View, text: &str) -> ui::Label {
     let label = ui::Label::new(text);
     label.set_dock(ui::DOCK_TOP);
-    label.set_size(500, 22);
-    label.set_margin(26, 4, 24, 4);
+    label.set_size(500, 20);
+    label.set_auto_size(true);
+    label.set_margin(26, 4, 24, 6);
     label.set_font_size(12);
     label.set_text_color(layout::text_dim());
     label.set_tooltip(text);

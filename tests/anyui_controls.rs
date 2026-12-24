@@ -171,7 +171,11 @@ mod draw {
         unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), s.0.add(offset), w as usize) }
     }
     // Predictable font metrics verify sizing without depending on the DLL.
-    pub fn measure_text_ex(_: &[u8], font_id: u16, size: u16) -> (u32, u32) {
+    pub fn measure_text_ex(text: &[u8], font_id: u16, size: u16) -> (u32, u32) {
+        // Font 8 has fixed letters for tests of wrapped text.
+        if font_id == 8 {
+            return (text.len() as u32 * 8, size as u32 + 3);
+        }
         assert_eq!(font_id, 7);
         (size as u32 * 3, size as u32 + 3)
     }
@@ -722,4 +726,41 @@ fn a_sidebar_keeps_its_size_when_the_window_changes() {
     split.handle_mouse_up(260, 50, 1);
     split.base.w = 1500;
     assert_eq!(widths(&split), (260, 261, 1239));
+}
+
+/// A label as far as the layout is concerned.
+struct Sentence(control::TextControlBase);
+impl control::Control for Sentence {
+    fn base(&self) -> &control::ControlBase { &self.0.base }
+    fn base_mut(&mut self) -> &mut control::ControlBase { &mut self.0.base }
+    fn text_base(&self) -> Option<&control::TextControlBase> { Some(&self.0) }
+    fn kind(&self) -> control::ControlKind { control::ControlKind::Label }
+    fn render(&self, _: &draw::Surface, _: i32, _: i32) {}
+}
+
+#[test]
+fn a_docked_label_is_as_high_as_its_text() {
+    use control::{ControlBase, DockStyle, TextControlBase};
+    // 200 letters of 8 pixels, in words of 9 and a space.
+    let text = "sentences ".repeat(20);
+    for (width, auto, height) in [(2000, true, 20), (900, true, 36), (420, true, 68), (420, false, 22)] {
+        let mut base = ControlBase::new(2, 1, 0, 0, width, 22);
+        base.dock = DockStyle::Top;
+        base.auto_size = auto;
+        let mut label = TextControlBase::new(base).with_text(text.trim_end().as_bytes());
+        label.text_style.font_id = 8;
+        label.text_style.font_size = 12;
+        let mut next = ControlBase::new(3, 1, 0, 0, 10, 10);
+        next.dock = DockStyle::Top;
+        let mut root = ControlBase::new(1, 0, 0, 0, width, 400);
+        root.children.extend([2, 3]);
+        let mut all: Vec<Box<dyn control::Control>> = vec![
+            Box::new(groupbox::GroupBox::new(TextControlBase::new(root))),
+            Box::new(Sentence(label)),
+            Box::new(Sentence(TextControlBase::new(next))),
+        ];
+        layout::perform_layout(&mut all, 1);
+        assert_eq!(all[1].base().h, height, "width {width}");
+        assert_eq!(all[2].base().y, all[1].base().y + height as i32, "width {width}");
+    }
 }

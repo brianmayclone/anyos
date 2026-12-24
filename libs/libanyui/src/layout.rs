@@ -20,6 +20,9 @@ use crate::control::{find_idx, Control, ControlId, ControlKind, DockStyle};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+/// Longer texts belong into a text area.
+const MAX_TEXT_LINES: usize = 12;
+
 fn header_offset(parent: &dyn Control) -> u32 {
     if parent.kind() == ControlKind::Expander { crate::controls::expander::HEADER_HEIGHT } else { 0 }
 }
@@ -64,19 +67,19 @@ fn dock_layout(controls: &mut Vec<Box<dyn Control>>, parent_idx: usize, children
 
         match dock {
             DockStyle::Top => {
-                let ch = controls[ci].base().h;
+                let w = (area_right - area_left - margin.left - margin.right).max(0) as u32;
+                let ch = text_height(&controls[ci], w);
                 let x = area_left + margin.left;
                 let y = area_top + margin.top;
-                let w = (area_right - area_left - margin.left - margin.right).max(0) as u32;
                 controls[ci].set_position(x, y);
                 controls[ci].set_size(w, ch);
                 area_top += ch as i32 + margin.top + margin.bottom;
             }
             DockStyle::Bottom => {
-                let ch = controls[ci].base().h;
+                let w = (area_right - area_left - margin.left - margin.right).max(0) as u32;
+                let ch = text_height(&controls[ci], w);
                 let x = area_left + margin.left;
                 let y = area_bottom - ch as i32 - margin.bottom;
-                let w = (area_right - area_left - margin.left - margin.right).max(0) as u32;
                 controls[ci].set_position(x, y);
                 controls[ci].set_size(w, ch);
                 area_bottom -= ch as i32 + margin.top + margin.bottom;
@@ -253,6 +256,29 @@ fn layout_once(controls: &mut Vec<Box<dyn Control>>, id: ControlId) {
     if should_auto_size {
         auto_size_height(controls, idx, &children);
     }
+}
+
+/// Height of a docked control. A label with automatic size is as high as its
+/// text needs at this width, so narrow windows do not cut sentences.
+fn text_height(control: &alloc::boxed::Box<dyn Control>, width: u32) -> u32 {
+    let base = control.base();
+    if control.kind() != ControlKind::Label || !base.auto_size || width == 0 {
+        return base.h;
+    }
+    let Some(text) = control.text_base() else { return base.h };
+    let Ok(line) = core::str::from_utf8(&text.text) else { return base.h };
+    let style = text.text_style;
+    // Scaled glyphs can be a little wider than measured here.
+    let room = (width as i32 - base.padding.left - base.padding.right).max(0) as u32 * 98 / 100;
+    let measure = |s: &str| crate::draw::measure_text_ex(s.as_bytes(), style.font_id, style.font_size).0 as u32;
+    let lines = if line.contains('\n') || measure(line) <= room {
+        line.split('\n').count()
+    } else {
+        crate::dialogs::layout::fill(line, room, MAX_TEXT_LINES, measure).map_or(1, |t| t.split('\n').count())
+    };
+    // The same line step as in the label, rounded up, and some air.
+    let step = (style.font_size as u32 * 4).div_ceil(3);
+    lines as u32 * step + 4 + (base.padding.top + base.padding.bottom).max(0) as u32
 }
 
 /// Width of a control docked to a side. A button grows with its caption, so a
