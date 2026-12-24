@@ -2126,5 +2126,6 @@
   "This file is not a recording": "Ce fichier n’est pas un enregistrement",
   "Saved {}": "{} enregistré",
   "Code of {}": "Code de {}",
-  "Firmware and programs": "Micrologiciel et programmes"
+  "Firmware and programs": "Micrologiciel et programmes",
+  "Building": "Compilation en cours"
 }

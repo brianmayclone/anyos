@@ -509,10 +509,12 @@ impl Gdb {
         self
     }
 
-    /// Readable Rust collections. The folder comes with the toolchain.
+    /// Readable Rust collections. The folder comes with the toolchain. Its
+    /// script fails with structures of C that have no name.
     pub fn rust_printers(&mut self, folder: &str) {
         let script = format!(
-            "python import sys; sys.path.insert(0, '{folder}'); import gdb_lookup; gdb_lookup.register_printers(gdb)"
+            "python import sys; sys.path.insert(0, '{folder}'); import gdb_lookup; \
+             gdb.pretty_printers.append(lambda v: gdb_lookup.printer(v) if v.type.tag else None)"
         );
         self.send(Ask::Ignore, &format!("-interpreter-exec console {}", quote(&script)));
     }

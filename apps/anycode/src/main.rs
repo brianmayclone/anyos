@@ -591,6 +591,12 @@ fn build_and_run(
 
 pub fn start_build_timer() {
     let s = app();
+    // The result of the last one is out of date.
+    match app().active_task_category {
+        Some(tasks::TaskCategory::Build) => app().status.set_analysis_status(anyos_std::i18n::t("Building")),
+        Some(tasks::TaskCategory::Run) => app().status.set_analysis_status(anyos_std::i18n::t("The program runs")),
+        _ => {}
+    }
     if s.build_timer_id == 0 {
         s.build_timer_id = anyui::set_timer(100, poll_build_output);
     }
