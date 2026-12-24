@@ -57,7 +57,8 @@ static int look(NSCell *c) { return ([c isHighlighted] ? LOOK_PRESSED : 0) | ([c
 - (void)drawInteriorWithFrame:(NSRect)r inView:(NSView *)v { NSButton *b = [self _button]; NSString *t = b ? [(NSPopUpButton *)b titleOfSelectedItem] : [self title]; if (![t length]) return; r.origin.x += 8; r.size.width = fmax(0, r.size.width - 30); [self _write:[[[NSAttributedString alloc] initWithString:t attributes:[self _style]] autorelease] in:r]; }
 @end
 
-@implementation NSSliderCell { double _least, _most; BOOL _upright; }
+@implementation NSSliderCell { double _least, _most; BOOL _upright; NSUInteger _type; }
+- (NSUInteger)sliderType { return _type; } - (void)setSliderType:(NSUInteger)t { _type = t; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _least = [c decodeDoubleForKey:@"NSMinValue"]; _most = [c containsValueForKey:@"NSMaxValue"] ? [c decodeDoubleForKey:@"NSMaxValue"] : 1; if ([c containsValueForKey:@"NSValue"]) [self setDoubleValue:[c decodeDoubleForKey:@"NSValue"]]; } return self; }
 - (id)init { if ((self = [super init])) _most = 1; return self; }
 - (NSSlider *)_slider { NSControl *o = [self _owner]; return [o isKindOfClass:[NSSlider class]] ? (NSSlider *)o : nil; }

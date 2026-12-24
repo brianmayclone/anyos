@@ -104,6 +104,8 @@ NAME(NSGeneralPboard, "Apple CFPasteboard general") NAME(NSDragPboard, "Apple CF
 - (BOOL)hasLearnedWord:(NSString *)w { return NO; } - (void)learnWord:(NSString *)w { } - (void)unlearnWord:(NSString *)w { } - (void)ignoreWord:(NSString *)w inSpellDocumentWithTag:(NSInteger)t { } - (NSArray *)ignoredWordsInSpellDocumentWithTag:(NSInteger)t { return nil; }
 @end
 @implementation NSWindow (Asked)
+// Front to back, of this program only.
++ (NSArray *)windowNumbersWithOptions:(NSUInteger)o { NSMutableArray *a = [NSMutableArray array]; for (NSWindow *w in [NSApp orderedWindows]) [a addObject:[NSNumber numberWithInteger:[w windowNumber]]]; return a; }
 - (void)setDynamicDepthLimit:(BOOL)y { } - (BOOL)hasDynamicDepthLimit { return NO; } - (void)setDepthLimit:(int)d { } - (int)depthLimit { return 0; } - (BOOL)inLiveResize { return NO; } - (NSDictionary *)deviceDescription { NSScreen *s = [self screen]; return [(s ? s : [NSScreen mainScreen]) deviceDescription]; }
 @end
 @implementation NSView (Asked)

@@ -18,6 +18,10 @@ static int paper_sized(NSSize s) { for (int i = 0; i < 5; i++) if (fabs(MIN(s.wi
 + (NSArray *)printerNames { return [NSArray arrayWithObject:@"anyOS"]; } + (NSArray *)printerTypes { return [NSArray arrayWithObject:@"PDF"]; }
 + (NSPrinter *)printerWithName:(NSString *)n { return [n isEqualToString:@"anyOS"] ? [[[self alloc] init] autorelease] : nil; } + (NSPrinter *)printerWithType:(NSString *)t { return [t isEqualToString:@"PDF"] ? [[[self alloc] init] autorelease] : nil; }
 - (NSString *)name { return @"anyOS"; } - (NSString *)type { return @"PDF"; } - (NSInteger)languageLevel { return 3; } - (NSDictionary *)deviceDescription { return [NSDictionary dictionary]; } - (id)copyWithZone:(NSZone *)z { return [self retain]; }
+// The description that a PostScript printer would have, as far as programs ask: its papers.
+- (NSInteger)statusForTable:(NSString *)t { return [t isEqualToString:@"PPD"] ? 0 : 1; }
+- (NSArray *)stringListForKey:(NSString *)k inTable:(NSString *)t { if (![t isEqualToString:@"PPD"] || ![k isEqualToString:@"PageSize"]) return nil; NSMutableArray *a = [NSMutableArray array]; for (size_t i = 0; i < sizeof papers / sizeof *papers; i++) [a addObject:@(papers[i].old)]; return a; }
+- (NSString *)stringForKey:(NSString *)k inTable:(NSString *)t { return [[self stringListForKey:k inTable:t] firstObject]; } - (BOOL)isKey:(NSString *)k inTable:(NSString *)t { return [self stringListForKey:k inTable:t] != nil; }
 - (NSSize)pageSizeForPaper:(NSString *)n { int i = paper_named(n); return i < 0 ? NSZeroSize : NSMakeSize(papers[i].w, papers[i].h); }
 @end
 
