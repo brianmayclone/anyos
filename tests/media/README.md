@@ -101,6 +101,10 @@ and compare its last line. It checks every byte for ten seconds. Its argument
 is the time in milliseconds that it is busy after each image.
 
 - `camera_usb 10`: close to 300 images, `bad=0`, hardly any skipped.
+- `camera_usb 10 sound` with a 1 kHz tone as in the
+  [audio test](../audio/README.md): anyOS asks twice, the images stay as above
+  and `rising` is close to a thousand per second. Stopping one of the two in
+  the sound menu must leave the other running.
 - `camera_usb 100`: fewer images, `bad=0`, the others counted as skipped.
 - With `usb_camera.py --lose 500`, `bad=0` and damaged images skipped.
 - A second run must work like the first. The camera logs `stream off` when the

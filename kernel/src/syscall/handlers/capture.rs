@@ -2,6 +2,8 @@
 //! Session-scoped recording. CAP_AUDIO or CAP_CAMERA permits a request, never consent.
 //! The compositor binds its own trusted audiomon child for the current
 //! desktop. A request can only be approved by that exact thread and PD.
+//! Microphone and camera have a place each, with their own consent and
+//! indicator. A video with sound therefore asks twice.
 use super::{helpers::copy_to_user_bytes, is_compositor, sys_desktop_session, sys_uptime_ms};
 use crate::drivers::usb::xhci::microphone;
 use crate::{drivers::audio::hda::input, sync::spinlock::Spinlock, task::scheduler};
@@ -35,8 +37,11 @@ struct Capture {
     session: u32,
     broker: Option<Identity>,
     next_id: u32,
-    request: Option<Request>,
+    requests: [Option<Request>; 2],
 }
+
+const MICROPHONE: usize = 0;
+const CAMERA: usize = 1;
 
 // Drop fields in declaration order. Retire the USB stream after releasing
 // the grant lock, including during logout, revocation and process exit.
@@ -68,8 +73,8 @@ fn lock() -> Locked {
 }
 
 impl Locked {
-    fn revoke(&mut self) {
-        if let Some(r) = self.request.take() {
+    fn revoke(&mut self, place: usize) {
+        if let Some(r) = self.requests[place].take() {
             if r.active && r.camera.is_none() && r.microphone.is_none() {
                 input::stop();
             }
@@ -82,7 +87,8 @@ impl Locked {
         }
     }
     fn reset(&mut self) {
-        self.revoke();
+        self.revoke(MICROPHONE);
+        self.revoke(CAMERA);
         self.broker = None;
         self.session = 0;
     }
@@ -90,13 +96,12 @@ impl Locked {
 
 pub(crate) fn usb_removed(port: u8) {
     let mut state = lock();
-    if state
-        .request
+    if state.requests[MICROPHONE]
         .as_ref()
         .and_then(|r| r.microphone)
         .is_some_and(|d| d.port == port)
     {
-        state.revoke();
+        state.revoke(MICROPHONE);
     }
 }
 
@@ -104,7 +109,7 @@ static STATE: Spinlock<Capture> = Spinlock::new(Capture {
     session: 0,
     broker: None,
     next_id: 0,
-    request: None,
+    requests: [None, None],
 });
 
 pub(crate) fn logout() {
@@ -115,8 +120,12 @@ pub(crate) fn exit(tid: u32) {
     let mut state = lock();
     if state.broker.is_some_and(|b| b.tid == tid) {
         state.reset();
-    } else if state.request.as_ref().is_some_and(|r| r.owner.tid == tid) {
-        state.revoke();
+        return;
+    }
+    for place in [MICROPHONE, CAMERA] {
+        if state.requests[place].as_ref().is_some_and(|r| r.owner.tid == tid) {
+            state.revoke(place);
+        }
     }
 }
 
@@ -173,21 +182,36 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         return None;
     }
     let broker = state.broker?;
-    if state
-        .request
-        .as_ref()
-        .is_some_and(|r| now.wrapping_sub(r.updated) > if r.active { 5000 } else { 30000 })
-    {
-        state.revoke();
+    for place in [MICROPHONE, CAMERA] {
+        if state.requests[place]
+            .as_ref()
+            .is_some_and(|r| now.wrapping_sub(r.updated) > if r.active { 5000 } else { 30000 })
+        {
+            state.revoke(place);
+        }
     }
+    let place = match cmd {
+        11..=13 => MICROPHONE,
+        18..=21 => CAMERA,
+        // The monitor asks for each place, and names a request by its number.
+        14 => match value {
+            40 => MICROPHONE,
+            41 => CAMERA,
+            _ => return None,
+        },
+        15 | 17 => (state.requests.iter())
+            .position(|r| r.as_ref().is_some_and(|r| r.id as u64 == arg))?,
+        _ => return None,
+    };
     if matches!(cmd, 11 | 18) {
-        if state.request.is_some() || caller == broker {
+        if state.requests[place].is_some() || caller == broker {
             return None;
         }
         state.next_id = state.next_id.wrapping_add(1).max(1);
-        state.request = Some(Request {
+        let id = state.next_id;
+        state.requests[place] = Some(Request {
             owner: caller,
-            id: state.next_id,
+            id,
             name,
             active: false,
             updated: now,
@@ -199,9 +223,9 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         });
         return Some(0);
     }
-    let r = state.request.as_mut()?;
+    let r = state.requests[place].as_mut()?;
     match cmd {
-        12 if caller == r.owner && r.camera.is_none() && value >= 4 => {
+        12 if caller == r.owner && value >= 4 => {
             if !r.active {
                 return Some(0);
             }
@@ -233,7 +257,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
                     return None;
                 };
                 let mut state = lock();
-                let r = state.request.as_mut()?;
+                let r = state.requests[place].as_mut()?;
                 if r.id != id || r.owner != caller || !r.active || !r.visible {
                     return None;
                 }
@@ -249,7 +273,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             let n = match input::read(&mut buf[..(value as usize).min(4096)], now) {
                 Some(n) => n,
                 None => {
-                    state.revoke();
+                    state.revoke(place);
                     return None;
                 }
             };
@@ -260,11 +284,11 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             }
             Some(n as u32)
         }
-        13 | 21 if caller == r.owner && (cmd == 21) == r.camera.is_some() => {
-            state.revoke();
+        13 | 21 if caller == r.owner => {
+            state.revoke(place);
             Some(0)
         }
-        14 if caller == broker && value == 40 => {
+        14 if caller == broker => {
             let mut buf = [0; 40];
             buf[..4].copy_from_slice(&r.id.to_le_bytes());
             buf[4..8].copy_from_slice(&r.owner.tid.to_le_bytes());
@@ -273,16 +297,16 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             drop(state);
             copy_to_user_bytes(arg, &buf, 40).then_some(mode)
         }
-        15 if caller == broker && arg == r.id as u64 => {
+        15 if caller == broker => {
             if value == 0 {
-                state.revoke();
+                state.revoke(place);
                 return Some(0);
             }
             if value != 1 || r.active {
                 return None;
             }
             if r.camera.is_none() && r.microphone.is_none() && input::start(now).is_none() {
-                state.revoke();
+                state.revoke(place);
                 return None;
             }
             r.active = true;
@@ -291,7 +315,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         }
         // The trusted monitor must confirm that the capture indicator
         // has been published before the first USB transfer.
-        17 if caller == broker && arg == r.id as u64 && r.active => {
+        17 if caller == broker && r.active => {
             r.visible = true;
             Some(0)
         }
@@ -337,7 +361,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
                 }
             };
             let mut state = lock();
-            let r = state.request.as_mut()?;
+            let r = state.requests[place].as_mut()?;
             if r.id != id || r.owner != caller {
                 return None;
             }
@@ -361,16 +385,14 @@ fn describe(mode: &[u8], bytes: u32) -> [u8; 16] {
 }
 
 fn current(id: u32, owner: Identity) -> bool {
-    STATE
-        .lock()
-        .request
-        .as_ref()
-        .is_some_and(|r| r.id == id && r.owner == owner && r.visible && r.active)
+    (STATE.lock().requests.iter().flatten())
+        .any(|r| r.id == id && r.owner == owner && r.visible && r.active)
 }
 
 fn revoke_if_current(id: u32) {
     let mut state = lock();
-    if state.request.as_ref().is_some_and(|r| r.id == id) {
-        state.revoke();
+    let place = (state.requests.iter()).position(|r| r.as_ref().is_some_and(|r| r.id == id));
+    if let Some(place) = place {
+        state.revoke(place);
     }
 }

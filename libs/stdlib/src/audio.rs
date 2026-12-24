@@ -304,16 +304,20 @@ pub struct CaptureRequest {
     pub camera: bool,
 }
 
-pub fn capture_request() -> Option<CaptureRequest> {
-    let mut b = [0u8; 40];
-    let status = syscall3(SYS_AUDIO_CTL, 14, b.as_mut_ptr() as u64, 40);
-    if !(1..=4).contains(&status) { return None; }
-    Some(CaptureRequest {
-        id: u32::from_le_bytes(b[0..4].try_into().ok()?),
-        tid: u32::from_le_bytes(b[4..8].try_into().ok()?),
-        name: b[8..].try_into().ok()?,
-        active: matches!(status,2 | 4),
-        camera: status >= 3,
+pub fn capture_requests() -> [Option<CaptureRequest>; 2] {
+    [40, 41].map(|place| {
+        let mut b = [0u8; 40];
+        let status = syscall3(SYS_AUDIO_CTL, 14, b.as_mut_ptr() as u64, place);
+        if !(1..=4).contains(&status) {
+            return None;
+        }
+        Some(CaptureRequest {
+            id: u32::from_le_bytes(b[0..4].try_into().ok()?),
+            tid: u32::from_le_bytes(b[4..8].try_into().ok()?),
+            name: b[8..].try_into().ok()?,
+            active: matches!(status, 2 | 4),
+            camera: status >= 3,
+        })
     })
 }
 

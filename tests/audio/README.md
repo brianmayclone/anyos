@@ -304,12 +304,16 @@ oder Abmeldung verwerfen die Freigabe. Der Kernel verwirft unbeantwortete
 Anfragen nach 30 Sekunden und ungenutzte Freigaben nach 5 Sekunden bei
 der nächsten Prüfung durch den Audiomonitor oder die App.
 
+Mikrofon und Kamera haben je einen eigenen Platz mit eigener Zustimmung.
+Eine App kann also ein Video mit Ton aufnehmen und fragt dafür zweimal. Wird
+eine der beiden Freigaben beendet, läuft die andere weiter.
+
 | SYS_AUDIO_CTL | Argumente | Ergebnis |
 | --- | --- | --- |
 | 11 | keine | 0 bei erfolgreicher Anfrage |
 | 12 | Ausgabepuffer, Länge | Bis zu 4096 Bytes S16LE, 48 kHz, Stereo. 0 vor Freigabe oder bei leerem Ring |
 | 13 | keine | Eigene Anfrage oder Aufnahme beenden |
-| 14 | Puffer, 40 | Nur Audiomonitor. Mikrofon 1 angefragt, 2 aktiv. Kamera 3 angefragt, 4 aktiv. Puffer enthält Anfrage-ID und TID als u32 LE sowie 32 Byte Threadname |
+| 14 | Puffer, 40 oder 41 | Nur Audiomonitor. 40 fragt nach dem Mikrofon, 41 nach der Kamera. Mikrofon 1 angefragt, 2 aktiv. Kamera 3 angefragt, 4 aktiv. Puffer enthält Anfrage-ID und TID als u32 LE sowie 32 Byte Threadname |
 | 15 | Anfrage-ID, 1 oder 0 | Nur Audiomonitor. Freigeben oder ablehnen bzw. widerrufen |
 | 16 | TID | Nur Compositor. Audiomonitor der angemeldeten Sitzung registrieren |
 | 17 | Anfrage-ID | Nur Audiomonitor. Aktive Kameraanzeige bestätigen |

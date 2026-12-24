@@ -15,7 +15,7 @@ fn main() {
     if audio::read_capture(&mut audio_buf).is_some()
         || audio::decide_capture(1, true)
         || audio::camera_indicator_visible(1)
-        || audio::capture_request().is_some()
+        || audio::capture_requests().iter().any(Option::is_some)
         || camera::request().is_ok()
     {
         println!("CAM invalid privilege");

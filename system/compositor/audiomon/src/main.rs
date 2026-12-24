@@ -18,6 +18,8 @@ use tray::{Popup, Surface};
 const ICON: u32 = 1;
 const WIDTH: u32 = 290;
 const ROW: i32 = 62;
+/// Height of a request or a running recording
+const CAPTURE: i32 = 98;
 const LEFT: i32 = 60;
 const RIGHT: i32 = WIDTH as i32 - 24;
 
@@ -60,21 +62,22 @@ fn glyph(s: &mut Surface, x: i32, y: i32, input: bool, level: u8, color: u32) {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Levels {
-    capture: Option<audio::CaptureRequest>,
+    /// Microphone and camera
+    captures: [Option<audio::CaptureRequest>; 2],
     has_audio: bool,
     output: u8,
     input: Option<(InputSource, u8)>,
 }
 impl Levels {
     fn read() -> Option<Self> {
-        let capture = audio::capture_request();
+        let captures = audio::capture_requests();
         let has_audio = audio::audio_is_available();
         let input = audio::input_gain(None);
-        if !has_audio && input.is_none() && capture.is_none() {
+        if !has_audio && input.is_none() && captures == [None, None] {
             return None;
         }
         Some(Self {
-            capture,
+            captures,
             has_audio,
             output: if has_audio {
                 audio::audio_get_volume().min(100)
@@ -94,8 +97,12 @@ impl Levels {
     fn rows(self) -> usize {
         usize::from(self.has_audio) + usize::from(self.input.is_some())
     }
+    /// From top to bottom, the camera first
+    fn captures(self) -> impl Iterator<Item = audio::CaptureRequest> {
+        self.captures.into_iter().rev().flatten()
+    }
     fn height(self) -> u32 {
-        12 + ROW as u32 * self.rows() as u32 + if self.capture.is_some() { 98 } else { 0 }
+        12 + ROW as u32 * self.rows() as u32 + (CAPTURE * self.captures().count() as i32) as u32
     }
 }
 
@@ -108,9 +115,9 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
     };
     s.fill(0);
     s.fill_rounded_rect_aa(0, 0, WIDTH, win.height, 14, bg);
-    if let Some(r) = levels.capture {
-        let y = 6 + levels.rows() as i32 * ROW;
-        if levels.has_audio {
+    for (i, r) in levels.captures().enumerate() {
+        let y = 6 + levels.rows() as i32 * ROW + i as i32 * CAPTURE;
+        if levels.rows() > 0 || i > 0 {
             s.fill_rect(18, y, WIDTH - 36, 1, track);
         }
         s.fill_circle_aa(23, y + 20, 5, indicator(r));
@@ -231,7 +238,8 @@ fn main() {
             let next = Levels::read();
             let theme = anyos_std::ui::window::get_theme() != 0;
             if next != levels || light != theme {
-                let changed = next.and_then(|v| v.capture) != levels.and_then(|v| v.capture);
+                let old = levels.map_or([None, None], |v| v.captures);
+                let changed = next.map_or([None, None], |v| v.captures) != old;
                 if changed
                     || next.map(|v| v.has_audio) != levels.map(|v| v.has_audio)
                     || next.map(|v| v.input.map(|m| m.0)) != levels.map(|v| v.input.map(|m| m.0))
@@ -248,22 +256,25 @@ fn main() {
                     let ink = if light { 0xff1d1d1f } else { 0xfff1f1f4 };
                     let mut px = [0; 48 * 48];
                     let mut icon = Surface::icon(&mut px);
-                    if v.capture.is_some_and(|r| r.camera) {
+                    if v.captures().any(|r| r.camera) {
                         camera(&mut icon, ink);
                     } else {
                         glyph(&mut icon, 8, 8, !v.has_audio, v.value(0), ink);
                     }
-                    if let Some(r) = v.capture {
-                        if changed && !r.active {
-                            popup = Popup::open(&client, WIDTH, v.height(), 1);
-                            prompt_time = anyos_std::sys::uptime_ms();
-                        }
-                        icon.shape(13, 3, 3, indicator(r), |x, y| x * x + y * y <= 45 * 45);
+                    if changed && v.captures().any(|r| !r.active) {
+                        popup = Popup::open(&client, WIDTH, v.height(), 1);
+                        prompt_time = anyos_std::sys::uptime_ms();
                     }
-                    if let Some(r) = v.capture.filter(|r| r.active) {
-                        if !client.try_set_icon(ICON, &px) || !audio::capture_indicator_visible(r.id)
-                        {
-                            audio::decide_capture(r.id, false);
+                    // One dot each, so that a camera does not hide a recording
+                    for (i, r) in v.captures().enumerate() {
+                        icon.shape(13, 3 + 10 * i as i32, 3, indicator(r), |x, y| x * x + y * y <= 45 * 45);
+                    }
+                    if v.captures().any(|r| r.active) {
+                        let shown = client.try_set_icon(ICON, &px);
+                        for r in v.captures().filter(|r| r.active) {
+                            if !shown || !audio::capture_indicator_visible(r.id) {
+                                audio::decide_capture(r.id, false);
+                            }
                         }
                     } else {
                         client.set_icon(ICON, &px);
@@ -307,8 +318,9 @@ fn main() {
                         }
                         let row = ((y - 6) / ROW) as usize;
                         if row >= v.rows() {
-                            if let Some(r) = v.capture {
-                                let local = y - 6 - ROW * v.rows() as i32;
+                            let below = y - 6 - ROW * v.rows() as i32;
+                            if let Some(r) = v.captures().nth((below / CAPTURE) as usize) {
+                                let local = below % CAPTURE;
                                 if (58..88).contains(&local) && (18..272).contains(&x) {
                                     if r.active || x < 130 {
                                         audio::decide_capture(r.id, false);

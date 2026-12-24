@@ -14,7 +14,7 @@ fn main() {
     }
     if audio::decide_capture(1, true)
         || audio::bind_capture_monitor(1)
-        || audio::capture_request().is_some()
+        || audio::capture_requests().iter().any(Option::is_some)
     {
         println!("MIC unexpected broker privileges");
         audio::stop_capture();
