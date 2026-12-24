@@ -125,10 +125,20 @@ pub fn run_cli(raw: &str) {
             // programs may receive their own "--" as a normal argument.
             // Options for the Windows environment come before either form.
             let mut skip = 1;
-            while argv.get(skip) == Some(&"--env") {
-                if !argv.get(skip + 1).is_some_and(|entry| windows_env(entry)) {
-                    log_error!("wxe run: expected --env NAME=VALUE");
-                    process::exit(1);
+            let mut build = DEFAULT_BUILD;
+            loop {
+                match (argv.get(skip).copied(), argv.get(skip + 1).copied()) {
+                    (Some("--env"), Some(entry)) if windows_env(entry) => {}
+                    (Some("--env"), _) => {
+                        log_error!("wxe run: expected --env NAME=VALUE");
+                        process::exit(1);
+                    }
+                    (Some("--compat-build"), Some(wanted @ ("17763" | "19041"))) => build = wanted,
+                    (Some("--compat-build"), _) => {
+                        log_error!("wxe run: expected compatibility build 17763 or 19041");
+                        process::exit(1);
+                    }
+                    _ => break,
                 }
                 skip += 2;
             }
@@ -141,12 +151,12 @@ pub fn run_cli(raw: &str) {
                     log_error!("wxe run: missing PE path");
                     false
                 } else {
-                    run(&config, &[path, tail])
+                    run(&config, build, &[path, tail])
                 }
             } else if let Some((path, tail)) = quoted_program(raw, argv.get(1).copied()) {
-                run(&config, &[path, tail])
+                run(&config, build, &[path, tail])
             } else {
-                run(&config, &argv[1..])
+                run(&config, build, &argv[1..])
             };
             if !started {
                 process::exit(1);
@@ -576,15 +586,10 @@ fn windows_env(entry: &str) -> bool {
         && anyos_std::env::set(&anyos_std::format!("WXE_ENV_{}", name), value) == 0
 }
 
-fn run(config: &WxeConfig, args: &[&str]) -> bool {
-    let (build, args) = match args {
-        ["--compat-build", build @ ("17763" | "19041"), rest @ ..] => (*build, rest),
-        ["--compat-build", ..] => {
-            log_error!("wxe run: expected compatibility build 17763 or 19041");
-            return false;
-        }
-        _ => ("19041", args),
-    };
+/// The Windows build that programs see unless the caller selects another.
+const DEFAULT_BUILD: &str = "19041";
+
+fn run(config: &WxeConfig, build: &str, args: &[&str]) -> bool {
     let Some(path) = args.first() else {
         log_error!("wxe run: missing PE path");
         return false;
