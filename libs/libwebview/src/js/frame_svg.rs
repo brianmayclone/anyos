@@ -14,7 +14,31 @@ pub(crate) struct FrameSvg {
     markup: Markup,
     decode: Decode,
     data_image: Option<DataImage>,
-    hashes: BTreeMap<usize, u64>,
+    hashes: BTreeMap<usize, Known>,
+}
+
+/// What the pixels of an SVG were made from.
+#[derive(Clone, Copy)]
+struct Known {
+    /// Its nodes and colour, see `state`.
+    state: u64,
+    markup: u64,
+}
+
+fn mix(hash: u64, value: u64) -> u64 {
+    (hash ^ value).wrapping_mul(0x9e3779b97f4a7c15).rotate_left(29)
+}
+
+/// A number that changes with everything the markup of an SVG depends on.
+fn state(dom: &Dom, id: usize, color: Option<u32>) -> u64 {
+    let marks = dom.nodes.marks();
+    let mut hash = color.map_or(1, |color| mix(2, color as u64));
+    let mut pending = alloc::vec![id];
+    while let Some(id) = pending.pop() {
+        hash = mix(hash, marks[id]);
+        pending.extend_from_slice(&dom.nodes[id].children);
+    }
+    hash
 }
 
 impl WebView {
@@ -55,7 +79,7 @@ impl WebView {
         let mut missing = Vec::new();
         // Lists repeat one icon many times.
         let mut by_markup: BTreeMap<u64, usize> =
-            handler.hashes.iter().map(|(&id, &hash)| (hash, id)).collect();
+            handler.hashes.iter().map(|(&id, known)| (known.markup, id)).collect();
         for id in super::selector::tree_order(dom, 0, true) {
             if handler.data_image.is_some() || self.loads_late() {
                 let generated = &self.resolved_pseudo_styles;
@@ -85,6 +109,14 @@ impl WebView {
                 continue;
             }
             let color = self.resolved_style_ref(id).map(|style| style.color);
+            let key = layout::svg_inline_key(id);
+            let state = state(dom, id, color);
+            if let Some(known) = handler.hashes.get(&id).filter(|known| known.state == state) {
+                if self.images.has_pixels_for(&key) {
+                    next.insert(id, *known);
+                    continue;
+                }
+            }
             let Some(source) = (handler.markup)(dom, id, color) else {
                 continue;
             };
@@ -94,9 +126,8 @@ impl WebView {
                 .fold(0xcbf29ce484222325u64, |hash, byte| {
                     (hash ^ *byte as u64).wrapping_mul(0x100000001b3)
                 });
-            let key = layout::svg_inline_key(id);
-            if handler.hashes.get(&id) == Some(&hash) && self.images.has_pixels_for(&key) {
-                next.insert(id, hash);
+            if handler.hashes.get(&id).is_some_and(|known| known.markup == hash) && self.images.has_pixels_for(&key) {
+                next.insert(id, Known { state, markup: hash });
                 continue;
             }
             let known = by_markup
@@ -107,7 +138,7 @@ impl WebView {
             if let Some((pixels, w, h)) = known.or_else(|| (handler.decode)(source.as_bytes())) {
                 by_markup.insert(hash, id);
                 self.images.add(key, pixels, w, h);
-                next.insert(id, hash);
+                next.insert(id, Known { state, markup: hash });
                 changed = true;
             }
         }
