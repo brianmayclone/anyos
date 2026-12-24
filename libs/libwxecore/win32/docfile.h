@@ -16,12 +16,13 @@ typedef struct Doc {
 } Doc;
 struct Document {
     Doc handle;
-    u32 count, remaining;
-    Byte opened[64];
+    u32 count, remaining, room;
     Byte busy;
     Stream *file;
-    Stream *streams[64];
-    CfbItem items[64];
+    // One place per entry, grown together by doc_room.
+    Byte *opened;
+    Stream **streams;
+    CfbItem *items;
 };
 typedef struct { Stream stream; Doc *doc; } DocCursor;
 
@@ -29,6 +30,31 @@ static void doc_lock(Document *d) {
     while (__atomic_test_and_set(&d->busy, __ATOMIC_ACQUIRE)) Sleep(0);
 }
 static void doc_unlock(Document *d) { __atomic_clear(&d->busy, __ATOMIC_RELEASE); }
+static int doc_grow(void **list, u32 used, u32 room, u32 size) {
+    void *larger = allocate((size_t)room * size);
+    if (!larger) return 0;
+    if (used) __builtin_memcpy(larger, *list, (size_t)used * size);
+    drop(*list);
+    *list = larger;
+    return 1;
+}
+// Make a place for one more entry.
+static u32 doc_room(Document *d) {
+    if (d->count < d->room) return 0;
+    if (d->count >= CFB_ENTRY_LIMIT) return MEDIUM_FULL;
+    u32 room = d->room ? d->room * 2 : 32;
+    if (!doc_grow((void **)&d->opened, d->count, room, sizeof *d->opened) ||
+        !doc_grow((void **)&d->streams, d->count, room, sizeof *d->streams) ||
+        !doc_grow((void **)&d->items, d->count, room, sizeof *d->items)) return NO_MEMORY;
+    d->room = room;
+    return 0;
+}
+static void doc_free(Document *d) {
+    drop(d->opened);
+    drop(d->streams);
+    drop(d->items);
+    drop(d);
+}
 static u32 __stdcall doc_add(Doc *d) {
     return __atomic_add_fetch(&d->refs, 1, __ATOMIC_RELAXED);
 }
@@ -89,7 +115,7 @@ static u32 __stdcall doc_release(Doc *d) {
         for (u32 i = 0; i < root->count; ++i)
             if (root->streams[i]) release(root->streams[i]);
         disk_release(root->file);
-        drop(root);
+        doc_free(root);
     }
     return n;
 }
@@ -201,9 +227,9 @@ static u32 __stdcall doc_create(Doc *handle, const u16 *name, u32 mode, u32 r1, 
     u32 i = doc_find(handle, name);
     u32 hr = 0;
     if (handle->readonly) hr = 0x80030005;
-    else if (i == 64) hr = MEDIUM_FULL;
-    else if (i < d->count && (!(mode & 0x1000) || !d->streams[i])) hr = 0x80030050;
-    else if (i < d->count) {
+    else if (i == d->count) hr = doc_room(d);
+    else if (!(mode & 0x1000) || !d->streams[i]) hr = 0x80030050;
+    else {
         Block *b = d->streams[i]->block;
         lock(b);
         if (b->streams > 1) hr = 0x80030005; // STG_E_ACCESSDENIED
@@ -246,7 +272,7 @@ static u32 doc_child(Doc *parent, const u16 *name, u32 mode, int create, Doc **o
     u32 i = doc_find(parent, name), hr = 0;
     if (i == d->count) {
         if (!create) hr = 0x80030002;
-        else if (i == 64) hr = MEDIUM_FULL;
+        else hr = doc_room(d);
     } else if (!d->items[i].storage) hr = create ? 0x80030050 : 0x80030002;
     else if (d->opened[i]) hr = 0x80030005;
     else if (create) hr = 0x80030050; // Replacing an entire subtree is unsupported.
@@ -302,7 +328,7 @@ u32 WIN(StgCreateDocfile, 16) StgCreateDocfile(const u16 *path, u32 mode, u32 re
     if (!hr) hr = doc_commit(&d->handle, 0);
     if (hr) {
         if (d->file) disk_release(d->file);
-        drop(d);
+        doc_free(d);
         return hr;
     }
     *out = &d->handle;

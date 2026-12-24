@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class Item(c.Structure):
     _fields_ = [('name', c.c_uint16 * 32), ('data', c.c_char_p), ('size', c.c_uint32),
-                ('parent', c.c_uint8), ('storage', c.c_uint8)]
+                ('parent', c.c_uint32), ('storage', c.c_uint32)]
 
 
 class CompoundWriter(unittest.TestCase):
@@ -74,7 +74,7 @@ void release(void *out) { free(out); }
         for name in ('', 'x' * 32, 'a/b', 'a:b', 'a!b', 'a\\b'):
             self.encode([(name, b'')], 0x800300fc)
         self.encode([('a', b''), ('A', b'')], 0x80030050)
-        self.encode([(str(i), b'') for i in range(65)], 0x80030070)
+        self.encode([(str(i), b'') for i in range(8193)], 0x80030070)
         self.encode([('a', bytes(1 << 22)), ('b', b'1')], 0x80030070)
 
     def test_invalid_tree(self):
@@ -107,7 +107,7 @@ void release(void *out) { free(out); }
 
     def test_all_tree_sizes(self):
         rng = random.Random(123)
-        for count in range(65):
+        for count in [*range(65), 127, 128, 1000, 8192]:
             entries = [('z' * (i % 5) + str(i), b'a') for i in range(count)]
             rng.shuffle(entries)
             image = self.encode(entries)

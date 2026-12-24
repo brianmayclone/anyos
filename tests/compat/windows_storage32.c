@@ -175,6 +175,24 @@ static void check_nested(Storage *file) {
     child->v->release(child);
 }
 
+// More entries than the first table holds, in one storage.
+static void check_many(Storage *file) {
+    Storage *many = NULL;
+    if (file->v->create_storage(file, L"Many", MODE, 0, 0, &many) || !many) ExitProcess(100);
+    uint16_t name[] = L"N000";
+    for (U round = 0; round < 2; ++round)
+        for (U i = 0; i < 300; ++i) {
+            name[1] = (uint16_t)('0' + i / 100), name[2] = (uint16_t)('0' + i / 10 % 10), name[3] = (uint16_t)('0' + i % 10);
+            Stream *s = NULL;
+            U done = 0, value = i;
+            if (round ? many->v->open(many, name, NULL, 0x10, 0, &s) : many->v->create(many, name, MODE, 0, 0, &s)) ExitProcess(101);
+            if (!round && (s->v->write(s, &value, 4, &done) || done != 4)) ExitProcess(102);
+            if (round && (s->v->read(s, &value, 4, &done) || done != 4 || value != i)) ExitProcess(103);
+            s->v->release(s);
+        }
+    many->v->release(many);
+}
+
 static void check_file(void) {
     static const uint8_t signature[8] = {0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1};
     U h = CreateFileW(path, 0x80000000u, 0, NULL, 3, 0, 0);
@@ -203,6 +221,7 @@ void mainCRTStartup(void) {
     check_stream(file, L"Large", 4608, 30);
     check_nested(file);
     check_open(file);
+    check_many(file);
     bad = (Stream *)1;
     if (file->v->create(file, L"small", 0x12, 0, 0, &bad) != 0x80030050 || bad)
         ExitProcess(14);

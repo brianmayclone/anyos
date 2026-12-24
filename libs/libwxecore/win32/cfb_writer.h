@@ -8,13 +8,14 @@ typedef struct {
     uint16_t name[32];
     const uint8_t *data;
     uint32_t size;
-    uint8_t parent;  // 0 for root, otherwise the 1-based ID of an earlier storage
-    uint8_t storage; // 1 for storage, 0 for stream
+    uint32_t parent; // 0 for root, otherwise the 1-based ID of an earlier storage
+    uint32_t storage; // 1 for storage, 0 for stream
 } CfbItem;
 
 extern uint16_t wxe_uppercase(uint16_t);
 
 #define CFB_PAYLOAD_LIMIT (4u * 1024 * 1024)
+#define CFB_ENTRY_LIMIT 8192u
 #define CFB_END 0xfffffffeu
 #define CFB_FREE 0xffffffffu
 #define CFB_FAT 0xfffffffdu
@@ -52,7 +53,7 @@ static void cfb_entry(uint8_t *entry, const uint16_t *name, uint32_t start, uint
 
 // Median splits yield leaves on at most two adjacent levels. Only nodes on
 // the deepest level are red, so all paths have the same black height.
-static uint32_t cfb_tree(uint8_t *dir, const uint8_t *ids, unsigned n, unsigned depth) {
+static uint32_t cfb_tree(uint8_t *dir, const uint32_t *ids, unsigned n, unsigned depth) {
     if (!n) return CFB_FREE;
     unsigned mid = n / 2;
     uint32_t id = ids[mid];
@@ -69,12 +70,8 @@ static void cfb_chain(uint8_t *table, uint32_t first, uint32_t count) {
         cfb_put32(table + 4 * (first + i), i + 1 == count ? CFB_END : first + i + 1);
 }
 
-static uint32_t cfb_encode(const CfbItem *items, uint32_t count, uint8_t **out, uint32_t *len) {
-    if (out) *out = NULL;
-    if (len) *len = 0;
-    if (!out || !len || (count && !items)) return 0x80030009u; // STG_E_INVALIDPOINTER
-    if (count > 64) return 0x80030070u; // STG_E_MEDIUMFULL
-    uint8_t ids[64];
+// ids has room for count entries: the items sorted by storage and name.
+static uint32_t cfb_build(const CfbItem *items, uint32_t count, uint32_t *ids, uint8_t **out, uint32_t *len) {
     uint32_t bytes = 0, mini = 0, regular = 0;
     for (uint32_t i = 0; i < count; ++i) {
         const CfbItem *it = items + i;
@@ -100,7 +97,7 @@ static uint32_t cfb_encode(const CfbItem *items, uint32_t count, uint8_t **out, 
             ids[j] = ids[j - 1];
             --j;
         }
-        ids[j] = (uint8_t)(i + 1);
+        ids[j] = i + 1;
         if (it->size < 4096) mini += (it->size + 63) / 64;
         else regular += (it->size + 511) / 512;
     }
@@ -187,4 +184,16 @@ static uint32_t cfb_encode(const CfbItem *items, uint32_t count, uint8_t **out, 
     *out = file;
     *len = size;
     return 0;
+}
+
+static uint32_t cfb_encode(const CfbItem *items, uint32_t count, uint8_t **out, uint32_t *len) {
+    if (out) *out = NULL;
+    if (len) *len = 0;
+    if (!out || !len || (count && !items)) return 0x80030009u; // STG_E_INVALIDPOINTER
+    if (count > CFB_ENTRY_LIMIT) return 0x80030070u; // STG_E_MEDIUMFULL
+    uint32_t *ids = malloc((count + 1) * sizeof *ids);
+    if (!ids) return 0x80030008u; // STG_E_INSUFFICIENTMEMORY
+    uint32_t hr = cfb_build(items, count, ids, out, len);
+    free(ids);
+    return hr;
 }

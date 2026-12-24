@@ -16,7 +16,7 @@ static void drop(void *p) {
         HeapFree(GetProcessHeap(), 0, p);
 }
 
-enum { MOVEABLE = 2, ZEROINIT = 0x40, BLOCKS = 512 };
+enum { MOVEABLE = 2, ZEROINIT = 0x40, BLOCKS = 4096 };
 typedef struct {
     Handle handle;
     Byte busy;
@@ -30,6 +30,7 @@ typedef struct {
 } Block;
 static Block blocks[BLOCKS];
 static Handle generation;
+static size_t blocks_seen; // Slots from here on have never been used.
 
 // The low bits distinguish handles from aligned fixed memory. A stream
 // keeps its slot alive, even if a fixed allocation moves during a resize.
@@ -44,7 +45,7 @@ static void publish(Block *b, Handle value) { __atomic_store_n(&b->handle, value
 static Block *lookup(Handle h) {
     if (h) {
         size_t first = (h & MOVEABLE) ? ((h >> 2) & (BLOCKS - 1)) : 0;
-        size_t end = (h & MOVEABLE) ? first + 1 : BLOCKS;
+        size_t end = (h & MOVEABLE) ? first + 1 : __atomic_load_n(&blocks_seen, __ATOMIC_ACQUIRE);
         for (size_t i = first; i < end; i++) {
             Block *b = blocks + i;
             if (key(b) != h)
@@ -151,6 +152,8 @@ WIN(GlobalAlloc, 8) void *GlobalAlloc(u32 flags, size_t n) {
         }
         b->size = n;
         b->bytes = data;
+        size_t seen = __atomic_load_n(&blocks_seen, __ATOMIC_RELAXED);
+        while (seen <= i && !__atomic_compare_exchange_n(&blocks_seen, &seen, i + 1, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}
         publish(b, h);
         unlock(b);
         return (void *)h;
@@ -224,7 +227,7 @@ u32 WIN(GlobalFlags, 4) GlobalFlags(void *h) {
     return flags;
 }
 WIN(GlobalHandle, 4) void *GlobalHandle(void *p) {
-    for (unsigned i = 0; p && i < BLOCKS; ++i) {
+    for (unsigned i = 0; p && i < __atomic_load_n(&blocks_seen, __ATOMIC_ACQUIRE); ++i) {
         Block *b = blocks + i;
         if (!key(b))
             continue;
