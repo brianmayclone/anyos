@@ -15,7 +15,7 @@ final class Media {
     static void install() {
         Services.add("android.media.session.ISessionManager", new Sessions());
         Services.add("android.media.metrics.IMediaMetricsManager", new Metrics());
-        Services.add("android.media.IMediaRouterService", new Object());
+        Services.add("android.media.IMediaRouterService", new Router());
     }
 
     static final class Metrics {
@@ -126,4 +126,22 @@ final class Media {
         }
     }
     private Media() {}
+
+    /** Where sound goes: to what the user has chosen in anyOS. Apps see it as the speaker. */
+    static final class Router {
+        private static final String PROVIDER = "com.android.server.media/.SystemMediaRoute2Provider", NAME = "Speaker";
+        java.util.List<android.media.MediaRoute2Info> getSystemRoutes() {
+            java.util.List<android.media.MediaRoute2Info> routes = new java.util.ArrayList<>();
+            routes.add(new android.media.MediaRoute2Info.Builder(android.media.MediaRoute2Info.ROUTE_ID_DEVICE, NAME)
+                    .addFeature(android.media.MediaRoute2Info.FEATURE_LIVE_AUDIO).addFeature(android.media.MediaRoute2Info.FEATURE_LIVE_VIDEO)
+                    .addFeature(android.media.MediaRoute2Info.FEATURE_LOCAL_PLAYBACK)
+                    .setProviderId(PROVIDER).setSystemRoute(true).setType(android.media.MediaRoute2Info.TYPE_BUILTIN_SPEAKER)
+                    .setConnectionState(android.media.MediaRoute2Info.CONNECTION_STATE_CONNECTED).build());
+            return routes;
+        }
+        android.media.RoutingSessionInfo getSystemSessionInfo() {
+            return new android.media.RoutingSessionInfo.Builder("SYSTEM_SESSION", "").setProviderId(PROVIDER).setName(NAME)
+                    .setSystemSession(true).addSelectedRoute(android.media.MediaRoute2Info.ROUTE_ID_DEVICE).build();
+        }
+    }
 }

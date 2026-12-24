@@ -675,6 +675,7 @@ final class Activities {
             if (Documents.AUTHORITY.equals(name))
                 return Processes.first() ? Documents.holder() : Processes.provider(Documents.holder().info);
             if (Shared.AUTHORITY.equals(name)) return Shared.holder();
+            if (Gallery.AUTHORITY.equals(name)) return Processes.first() ? Gallery.holder() : Processes.provider(Gallery.info());
             if (Folders.AUTHORITY.equals(name))
                 return Processes.first() ? Folders.holder() : Processes.provider(Folders.holder().info);
             ProviderInfo p = Packages.authority(name);

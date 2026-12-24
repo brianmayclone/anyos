@@ -97,6 +97,16 @@ final class Shared extends com.android.internal.content.FileSystemProvider {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION, 1));
     }
 
+    /** Address of a file in this storage and the way back. */
+    static Uri of(File f) throws FileNotFoundException {
+        holder();
+        return DocumentsContract.buildDocumentUri(AUTHORITY, instance.getDocIdForFile(f));
+    }
+    static String path(Uri u) throws FileNotFoundException {
+        if (!AUTHORITY.equals(u.getAuthority())) throw new FileNotFoundException("This is not in the storage.");
+        return file(DocumentsContract.getDocumentId(u)).getPath();
+    }
+
     private static File file(String id) throws FileNotFoundException {
         if (!id.startsWith(VOLUME)) throw new FileNotFoundException("There is no other storage.");
         try {
@@ -122,7 +132,7 @@ final class Shared extends com.android.internal.content.FileSystemProvider {
         } catch (IOException e) { /* no such file */ }
         throw new FileNotFoundException("This is outside of the storage.");
     }
-    // Those of the base class tell the media collection, which AXE does not have.
+    // Those of the base class ask for rights that only a part of the system has.
     @Override public String createDocument(String folder, String type, String name) throws FileNotFoundException {
         File f = FileUtils.buildUniqueFile(file(folder), type, FileUtils.buildValidExtFilename(name));
         try {
