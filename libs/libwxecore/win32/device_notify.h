@@ -1,18 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Window-owner delivery from the native USB registration history. Keep
 // DEVICEINTERFACE payloads alive for the synchronous callback only.
+#include "usb_change.h"
 typedef struct {
     u32 size, type, reserved;
     unsigned char guid[16];
 } DeviceFilter;
-typedef struct {
-    unsigned char added, bus, port, address;
-    uint16_t vendor, product;
-} UsbChange;
-DISPATCH_IMPORT uint64_t WxeDeviceChange(uint64_t cursor, UsbChange *out);
-static const unsigned char usb_interface[16] = {
-    0x10,0xbf,0xdc,0xa5,0x30,0x65,0xd2,0x11,0x90,0x1f,0x00,0xc0,0x4f,0xb9,0x51,0xed
-};
 typedef struct {
     uintptr_t token, window;
     uint64_t cursor;
@@ -34,7 +27,7 @@ static uintptr_t device_watch(uintptr_t h, const DeviceFilter *filter, u32 flags
         for (unsigned j = 0; j < sizeof usb_interface; ++j)
             if (filter->guid[j] != usb_interface[j]) usb = 0;
     }
-    uint64_t cursor = usb ? WxeDeviceChange(0, NULL) : 0;
+    uint64_t cursor = usb ? usb_change(0, NULL) : 0;
     if (usb && !cursor) return fail(50);
     enter();
     Window64 *window = h ? binding(h) : NULL;
@@ -84,21 +77,12 @@ static void device_release_window(uintptr_t h) {
 }
 
 static void device_deliver(DeviceWatch watch, UsbChange change) {
-    if (change.added == 2) {
+    if (change.added == USB_TREE_CHANGED) {
         control_message(watch.window, 0x219, 7, 0, watch.wide); // DBT_DEVNODES_CHANGED
         return;
     }
-    char path[] = "\\\\?\\USB#VID_0000&PID_0000#000000#{a5dcbf10-6530-11d2-901f-00c04fb951ed}";
-    const char digits[] = "0123456789ABCDEF";
-    for (unsigned i = 0; i < 4; ++i) {
-        path[15-i] = digits[(change.vendor >> (4*i)) & 15];
-        path[24-i] = digits[(change.product >> (4*i)) & 15];
-    }
-    const unsigned char location[] = {change.bus, change.port, change.address};
-    for (unsigned i = 0; i < 3; ++i) {
-        path[26+2*i] = digits[location[i] >> 4];
-        path[27+2*i] = digits[location[i] & 15];
-    }
+    char path[sizeof USB_PATH];
+    usb_path(&change, path);
     struct {
         DeviceFilter filter;
         union { uint16_t w[sizeof path]; char a[sizeof path]; } name;
@@ -121,7 +105,7 @@ static int device_poll(void) {
         if (!item->usb || item->owner != tid || now - item->last < 10) continue;
         item->last = now;
         UsbChange change;
-        uint64_t next = WxeDeviceChange(item->cursor, &change);
+        uint64_t next = usb_change(item->cursor, &change);
         if (!next || next == item->cursor) continue;
         item->cursor = next;
         DeviceWatch snapshot = *item;
