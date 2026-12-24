@@ -271,7 +271,18 @@ static int equal(const Unit *a, const Unit *b) {
     }
     return *a == *b;
 }
-// Keys of the system itself. Key.system is the index here plus one.
+// Temporary keys share the disk key namespace but keep all bytes in the
+// boot hive. K directories in this hive mirror persistent ancestors. T marks
+// the first volatile child so enumeration never exposes a mirror directory.
+static const Unit disk_root[] = L"C:\\Windows\\WXERegistry";
+static const Unit ram_root[] = L"C:\\Windows\\WXEVolatile";
+_Static_assert(sizeof(disk_root) == sizeof(ram_root), "registry root lengths");
+enum { ROOT_UNITS = sizeof(disk_root) / sizeof(Unit) - 1, VOLATILE = 2 };
+
+#include "registry_hardware.h"
+
+// Keys of the system itself. Key.system is the index here plus one, or a key
+// of registry_hardware.h.
 static const struct {
     const Unit *path, *names[4];
 } system_keys[] = {
@@ -291,8 +302,12 @@ static int system_value(int system, const Unit *name, unsigned *type, void *data
     if (!GetVersionExW(info))
         return INVALID;
     const void *value;
-    Unit digits[11];
-    if (system == 2) {
+    Unit digits[11], text[HARDWARE_TEXT];
+    if (system >= HARDWARE) {
+        if (!(n = hardware_value(system, name, &kind, text))) return MISSING;
+        value = text;
+        n = kind == 4 ? 4 : 2 * (n + 1);
+    } else if (system == 2) {
         unsigned i = 0;
         while (i < 4 && !equal(name, system_keys[1].names[i])) ++i;
         if (i == 4) return MISSING;
@@ -379,14 +394,6 @@ static int directory(Unit *path) {
     unsigned attr = GetFileAttributesW(path);
     return attr != ~0u && (attr & 16) ? 0 : DENIED;
 }
-
-// Temporary keys share the disk key namespace but keep all bytes in the
-// boot hive. K directories in this hive mirror persistent ancestors. T marks
-// the first volatile child so enumeration never exposes a mirror directory.
-static const Unit disk_root[] = L"C:\\Windows\\WXERegistry";
-static const Unit ram_root[] = L"C:\\Windows\\WXEVolatile";
-_Static_assert(sizeof(disk_root) == sizeof(ram_root), "registry root lengths");
-enum { ROOT_UNITS = sizeof(disk_root) / sizeof(Unit) - 1, VOLATILE = 2 };
 
 static int is_directory(const Unit *path) {
     unsigned attr = GetFileAttributesW(path);
@@ -572,7 +579,12 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
             return err;
         if (*name)
             name++;
-        if (!key.system) {
+        int hardware = hardware_key(&key);
+        if (hardware) {
+            if (create || (access & 6)) return DENIED;
+            if (hardware < 0) return MISSING;
+            key.system = hardware;
+        } else if (!key.system) {
             shared_key(&key);
             err = key_component(&key, marker, create, &disposition);
             if (err && (err != MISSING || create || !package_key(&key)))
@@ -732,7 +744,31 @@ static void add_value(Inventory *inv, unsigned units, unsigned bytes) {
 
 #include "appv_registry.h"
 
+static int hardware_inventory(int system, Inventory *inv, Selection *pick) {
+    for (int directory = 0; directory < 2; ++directory) {
+        Unit digits[11];
+        const Unit *name;
+        for (unsigned i = 0; (name = hardware_entry(system, directory, i, digits)); ++i) {
+            unsigned n = 0, bytes = 0;
+            if (!directory && system_value(system, name, NULL, NULL, &bytes)) continue;
+            while (name[n]) ++n;
+            if (pick && pick->directory == directory && pick->index == (directory ? inv->subkeys : inv->values)) {
+                copy(pick->name, name, (n + 1) * 2);
+                pick->units = n;
+                pick->found = 1;
+                return 0;
+            }
+            if (!directory) add_value(inv, n, bytes);
+            else {
+                ++inv->subkeys;
+                if (n > inv->longest_key) inv->longest_key = n;
+            }
+        }
+    }
+    return 0;
+}
 static int system_inventory(int system, Inventory *inv, Selection *pick) {
+    if (system >= HARDWARE) return hardware_inventory(system, inv, pick);
     const Unit *const *names = system_keys[system - 1].names;
     for (unsigned i = 0; i < 4; ++i) {
         unsigned n = 0, bytes = 0;

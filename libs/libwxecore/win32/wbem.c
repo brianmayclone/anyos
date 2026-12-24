@@ -40,7 +40,7 @@ static int equal(const u16 *a, const u16 *b) {
 }
 
 // CIM types. Automation has no unsigned 64-bit value, so those are text.
-enum { SINT32 = 3, STRING = 8, BOOLEAN = 11, UINT16 = 18, UINT32 = 19, UINT64 = 21 };
+enum { SINT32 = 3, STRING = 8, BOOLEAN = 11, UINT8 = 17, UINT16 = 18, UINT32 = 19, UINT64 = 21, TABLE = 0x2000 | UINT8 };
 enum { TEXT = 96, PROPERTIES = 28, ROWS = 64 };
 typedef struct { const u16 *name; u32 type; u64 number; u16 text[TEXT]; } Property;
 typedef struct Item Item;
@@ -139,6 +139,7 @@ static u32 decimal(u64 value, u16 *out) {
     return at;
 }
 typedef struct { u16 type, reserved[3]; union { int i; short b; void *p; u64 raw; }; u64 more; } Variant;
+static u32 give_table(Variant *out);
 static u32 give(const Property *p, Variant *out, int *type, int *flavor) {
     if (type) *type = (int)p->type;
     if (flavor) *flavor = 0; // WBEM_FLAVOR_ORIGIN_LOCAL
@@ -149,6 +150,8 @@ static u32 give(const Property *p, Variant *out, int *type, int *flavor) {
     switch (p->type) {
     case BOOLEAN: out->type = 11; out->b = p->number ? -1 : 0; return 0;
     case SINT32: case UINT16: case UINT32: out->type = 3; out->i = (int)p->number; return 0;
+    case UINT8: out->type = 17; out->i = (int)(p->number & 255); return 0;
+    case TABLE: return give_table(out);
     case UINT64: decimal(p->number, digits); value = digits; break;
     default: if (!p->number) { out->type = 1; return 0; }
     }
@@ -200,7 +203,10 @@ static u32 object_end(Item *o) { return object_begin(o, 0); }
 
 // Firmware tables
 
-typedef struct { const u8 *at; u32 length; } Record; // length without the strings
+#include "smbios.h"
+typedef SmbiosRecord Record;
+#define record smbios_record
+#define field smbios_field
 static u8 *firmware(u32 *size) {
     u32 need = GetSystemFirmwareTable(0x52534d42, 0, 0, 0);
     u8 *data = need > 8 ? calloc(need, 1) : 0;
@@ -211,39 +217,9 @@ static u8 *firmware(u32 *size) {
     *size = data ? need : 0;
     return data;
 }
-static int record(const u8 *data, u32 size, u32 type, u32 index, Record *out) {
-    for (u32 at = 8; at + 4 <= size;) {
-        u32 length = data[at + 1], end = at + length;
-        if (length < 4 || end + 2 > size) break;
-        if (data[at] == type && !index--) {
-            *out = (Record){data + at, length};
-            return 1;
-        }
-        while (end + 1 < size && (data[end] || data[end + 1])) ++end;
-        at = end + 2;
-    }
-    *out = (Record){0};
-    return 0;
-}
-static u32 field(Record r, u32 at, u32 width) {
-    u32 value = 0;
-    if (at + width <= r.length)
-        for (u32 i = 0; i < width; ++i) value |= (u32)r.at[at + i] << 8 * i;
-    return value;
-}
-// The table keeps its terminating zeros, so a string never leaves it.
 static void firmware_text(Item *o, const u16 *name, Record r, u32 at) {
-    u32 index = field(r, at, 1);
-    const u8 *s = r.at + r.length;
-    while (index > 1 && *s) {
-        while (*s) ++s;
-        ++s;
-        --index;
-    }
     u16 wide[TEXT];
-    u32 n = 0;
-    for (; index && n < TEXT - 1 && s[n]; ++n) wide[n] = s[n];
-    wide[n] = 0;
+    u32 n = smbios_text(r, at, wide, TEXT);
     text(o, name, n ? wide : 0);
 }
 
@@ -282,6 +258,15 @@ static int os_row(Item *o, u32 row) {
 }
 static const u8 *tables_data;
 static u32 tables_size;
+// The bytes behind the head as an array.
+static u32 give_table(Variant *out) {
+    void *bytes = SafeArrayCreateVector(UINT8, 0, tables_size - SMBIOS_HEAD);
+    if (!bytes) return OOM;
+    for (int i = 0; i < (int)(tables_size - SMBIOS_HEAD); ++i) SafeArrayPutElement(bytes, &i, (void *)(tables_data + SMBIOS_HEAD + i));
+    out->type = TABLE;
+    out->p = bytes;
+    return 0;
+}
 static int find_record(u32 type, u32 index, Record *r) { return record(tables_data, tables_size, type, index, r); }
 
 static int system_row(Item *o, u32 row) {
@@ -404,20 +389,35 @@ static int video_row(Item *o, u32 row) {
     text(o, L"DriverVersion", 0);
     return 1;
 }
+// The namespace of the drivers
+static int raw_row(Item *o, u32 row) {
+    if (row || !tables_data) return 0;
+    text(o, L"InstanceName", L"SMBiosData");
+    number(o, L"Active", BOOLEAN, 1);
+    number(o, L"Used20CallingMethod", BOOLEAN, tables_data[0]);
+    number(o, L"SmbiosMajorVersion", UINT8, tables_data[1]);
+    number(o, L"SmbiosMinorVersion", UINT8, tables_data[2]);
+    number(o, L"DmiRevision", UINT8, tables_data[3]);
+    number(o, L"Size", UINT32, tables_size - SMBIOS_HEAD);
+    number(o, L"SMBiosData", TABLE, 1);
+    return 1;
+}
 static int no_row(Item *o, u32 row) {
     (void)o, (void)row;
     return 0;
 }
-static const struct { const u16 *name; int (*row)(Item *, u32); } classes[] = {
+static const struct { const u16 *name; int (*row)(Item *, u32); int drivers; } classes[] = {
     {L"Win32_OperatingSystem", os_row}, {L"Win32_ComputerSystem", system_row}, {L"Win32_Processor", processor_row},
     {L"Win32_ComputerSystemProduct", product_row}, {L"Win32_BaseBoard", board_row}, {L"Win32_BIOS", bios_row},
     {L"Win32_PhysicalMemory", memory_row}, {L"Win32_VideoController", video_row}, {L"Win32_Battery", no_row},
+    {L"MSSmBios_RawSMBiosTables", raw_row, 1},
 };
 
 static u32 instances(const u16 *name, Item *list) {
-    u32 kind = list->at ? sizeof classes / sizeof *classes : 0, hr = 0; // the namespace, see enumerate
+    u32 kind = 0, hr = 0;
     while (kind < sizeof classes / sizeof *classes && !equal(classes[kind].name, name)) ++kind;
-    if (kind == sizeof classes / sizeof *classes) return BAD_CLASS;
+    // list->at: the namespace, see enumerate
+    if (kind == sizeof classes / sizeof *classes || classes[kind].drivers != (int)list->at) return BAD_CLASS;
     static void *lock;
     DISPATCH_IMPORT void AcquireSRWLockExclusive(void *);
     DISPATCH_IMPORT void ReleaseSRWLockExclusive(void *);
@@ -581,8 +581,8 @@ static u32 connect(Item *l, const u16 *space, const u16 *user, const u16 *passwo
     u32 n = 0;
     for (; space[n] && n < 23; ++n) name[n] = space[n] == '/' ? '\\' : space[n];
     name[n] = 0;
-    // Drivers publish their classes in ROOT\WMI. There are none, but the
-    // namespace exists on every system.
+    // Drivers publish their classes in ROOT\WMI. Here it
+    // has the firmware tables only.
     int drivers = equal(name, L"ROOT\\WMI");
     if (!drivers && !equal(name, L"ROOT\\CIMV2")) return BAD_NAMESPACE;
     if (!(*out = make(SERVICES))) return OOM;

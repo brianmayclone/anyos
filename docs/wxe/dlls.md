@@ -308,6 +308,19 @@ key containers, signing and keyed hashes are outside this subset.
 
 ## Firmware tables
 
+`HKLM\HARDWARE\DESCRIPTION\System` describes the computer in both registry
+views. WXE computes its values when they are read and stores nothing:
+`CentralProcessor\N` has `~MHz`, `Identifier`, `ProcessorNameString` and
+`VendorIdentifier` for each processor, `BIOS` has the names of the firmware,
+the computer and the mainboard. A name that the firmware does not give is
+missing. The branch can be listed and is read-only. `DEVICEMAP` and other
+parts of `HARDWARE` do not exist.
+
+`CallNtPowerInformation` reports the clock of the processors to PE32 and
+PE32+ programs. If a virtual processor does not name its clock, the rate of
+the time stamp counter takes its place. WMI has `MSSmBios_RawSMBiosTables` in
+`ROOT\WMI`. `windows_hardware.c` and `windows_desktop64.c` check these.
+
 `GetSystemFirmwareTable('RSMB')` returns the unchanged SMBIOS table of the
 machine. The UEFI loader passes its location to the kernel, a disk with an older
 loader therefore reports no table until the loader is updated. ACPI tables are

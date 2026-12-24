@@ -126,8 +126,15 @@ static U management(void) {
     row = NULL;
     if (CALL(rows, 4, int, U, void **, U *)(rows, -1, 1, &row, &got) != 1 || got) return 27; // WBEM_S_FALSE at the end
     CALL(rows, 2)(rows);
-    // The namespace of the drivers exists, but has no classes here.
+    // The namespace of the drivers has the firmware tables and nothing else.
     if (connect(locator, L"ROOT\\WMI", &drivers) || !drivers) return 28;
+    if (query(drivers, L"SELECT * FROM MSSMBios_RawSMBiosTables", &rows) || !rows) return 31;
+    if (CALL(rows, 4, int, U, void **, U *)(rows, -1, 1, &row, &got) || got != 1 || !row) return 32;
+    v = (Variant){0};
+    if (CALL(row, 4, const W *, int, Variant *, int *, int *)(row, L"SMBiosData", 0, &v, NULL, NULL) || v.type != 0x2011) return 33;
+    CALL(row, 2)(row);
+    row = NULL;
+    CALL(rows, 2)(rows);
     rows = NULL;
     if (!query(drivers, L"SELECT * FROM Win32_Processor", &rows)) {
         got = 1;

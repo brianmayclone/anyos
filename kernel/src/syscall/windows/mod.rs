@@ -929,7 +929,12 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 };
             }
             let mut rows = [0u8; 64 * 24];
-            let max = power::max_frequency_mhz();
+            // Virtual processors do not name their clock. The time stamp counter
+            // runs at the nominal one.
+            let max = match power::max_frequency_mhz() {
+                0 => (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32,
+                mhz => mhz,
+            };
             for (cpu, row) in rows[..len].chunks_exact_mut(24).enumerate() {
                 // Leave unavailable frequency samples and current idle
                 // state at zero. No per-guest throttle cap is applied.
