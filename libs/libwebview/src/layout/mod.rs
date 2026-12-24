@@ -357,26 +357,26 @@ impl LayoutBox {
     /// Take over the images of a style. The canvas gets its background from
     /// the root element, but not the mask.
     fn set_image_layers(&mut self, background: &crate::style::ComputedStyle, mask: &crate::style::ComputedStyle) {
-        set_rare!(self, background, image, background.background_image.clone());
-        set_rare!(self, mask, image, mask.mask_image.clone());
-        set_rare!(self, background, size, background.background_size);
-        set_rare!(self, background, repeat, background.background_repeat);
-        set_rare!(self, background, clip, background.background_clip);
-        set_rare!(self, background, position_x, background.background_position_x);
-        set_rare!(self, background, position_x_is_percent, background.background_position_x_is_percent);
-        set_rare!(self, background, position_y, background.background_position_y);
-        set_rare!(self, background, position_y_is_percent, background.background_position_y_is_percent);
-        set_rare!(self, mask, size, mask.mask_size);
-        set_rare!(self, mask, repeat, mask.mask_repeat);
-        set_rare!(self, mask, clip, mask.mask_clip);
-        set_rare!(self, mask, origin, mask.mask_origin);
-        set_rare!(self, mask, position_x, mask.mask_position_x);
-        set_rare!(self, mask, position_x_is_percent, mask.mask_position_x_is_percent);
-        set_rare!(self, mask, position_y, mask.mask_position_y);
-        set_rare!(self, mask, position_y_is_percent, mask.mask_position_y_is_percent);
-        set_rare!(self, background, origin, background.background_origin);
-        set_rare!(self, background, offset, background.background_offset);
-        set_rare!(self, mask, offset, mask.mask_offset);
+        set_rare!(self, background, image, background.backdrop.background_image.clone());
+        set_rare!(self, mask, image, mask.mask.mask_image.clone());
+        set_rare!(self, background, size, background.backdrop.background_size);
+        set_rare!(self, background, repeat, background.backdrop.background_repeat);
+        set_rare!(self, background, clip, background.backdrop.background_clip);
+        set_rare!(self, background, position_x, background.backdrop.background_position_x);
+        set_rare!(self, background, position_x_is_percent, background.backdrop.background_position_x_is_percent);
+        set_rare!(self, background, position_y, background.backdrop.background_position_y);
+        set_rare!(self, background, position_y_is_percent, background.backdrop.background_position_y_is_percent);
+        set_rare!(self, mask, size, mask.mask.mask_size);
+        set_rare!(self, mask, repeat, mask.mask.mask_repeat);
+        set_rare!(self, mask, clip, mask.mask.mask_clip);
+        set_rare!(self, mask, origin, mask.mask.mask_origin);
+        set_rare!(self, mask, position_x, mask.mask.mask_position_x);
+        set_rare!(self, mask, position_x_is_percent, mask.mask.mask_position_x_is_percent);
+        set_rare!(self, mask, position_y, mask.mask.mask_position_y);
+        set_rare!(self, mask, position_y_is_percent, mask.mask.mask_position_y_is_percent);
+        set_rare!(self, background, origin, background.backdrop.background_origin);
+        set_rare!(self, background, offset, background.backdrop.background_offset);
+        set_rare!(self, mask, offset, mask.mask.mask_offset);
         set_rare!(self, background, rest, background.lower_background_layers());
     }
 
@@ -598,19 +598,19 @@ impl LayoutBox {
 /// Replaced elements can finish layout before the ordinary block epilogue.
 /// Keep their transform origin and rotation in the same coordinate system.
 fn apply_transform_rotation(bx: &mut LayoutBox, style: &ComputedStyle) {
-    set_rare!(bx, effects, transform_origin_x, style.transform_origin_x);
-    set_rare!(bx, effects, transform_origin_x_is_percent, style.transform_origin_x_is_percent);
-    set_rare!(bx, effects, transform_origin_y, style.transform_origin_y);
-    set_rare!(bx, effects, transform_origin_y_is_percent, style.transform_origin_y_is_percent);
-    set_rare!(bx, effects, transform_rotate, style.transform_rotate);
-    bx.creates_stacking_context |= style.transform_rotate != 0;
+    set_rare!(bx, effects, transform_origin_x, style.effects.transform_origin_x);
+    set_rare!(bx, effects, transform_origin_x_is_percent, style.effects.transform_origin_x_is_percent);
+    set_rare!(bx, effects, transform_origin_y, style.effects.transform_origin_y);
+    set_rare!(bx, effects, transform_origin_y_is_percent, style.effects.transform_origin_y_is_percent);
+    set_rare!(bx, effects, transform_rotate, style.effects.transform_rotate);
+    bx.creates_stacking_context |= style.effects.transform_rotate != 0;
 }
 
 pub(super) fn apply_transform_translation(bx: &mut LayoutBox, style: &ComputedStyle) {
-    if style.transform_tx == 0
-        && style.transform_ty == 0
-        && style.transform_tx_pct == 0
-        && style.transform_ty_pct == 0
+    if style.effects.transform_tx == 0
+        && style.effects.transform_ty == 0
+        && style.effects.transform_tx_pct == 0
+        && style.effects.transform_ty_pct == 0
     {
         return;
     }
@@ -623,8 +623,8 @@ pub(super) fn apply_transform_translation(bx: &mut LayoutBox, style: &ComputedSt
 fn transform_shift(bx: &LayoutBox, style: &ComputedStyle) -> [i32; 2] {
     let part = |size: i32, percent: i32| percent_of(size, percent);
     [
-        style.transform_tx + part(bx.width, style.transform_tx_pct),
-        style.transform_ty + part(bx.height, style.transform_ty_pct),
+        style.effects.transform_tx + part(bx.width, style.effects.transform_tx_pct),
+        style.effects.transform_ty + part(bx.height, style.effects.transform_ty_pct),
     ]
 }
 
@@ -634,31 +634,31 @@ impl LayoutBox {
     pub(crate) fn retransform(&mut self, style: &ComputedStyle) -> Option<bool> {
         let before = (self.shift, self.effects.transform_rotate, self.effects.transform_sx, self.effects.transform_sy);
         let [x, y] = transform_shift(self, style);
-        let after = (Some([x, y]), style.transform_rotate, style.transform_sx, style.transform_sy);
+        let after = (Some([x, y]), style.effects.transform_rotate, style.effects.transform_sx, style.effects.transform_sy);
         let Some([old_x, old_y]) = self.shift else {
             return (after == (Some([0, 0]), 0, 1000, 1000)).then_some(false);
         };
         // A scale of zero hides the descendants as well.
-        if [self.effects.transform_sx, self.effects.transform_sy, style.transform_sx, style.transform_sy].contains(&0) {
+        if [self.effects.transform_sx, self.effects.transform_sy, style.effects.transform_sx, style.effects.transform_sy].contains(&0) {
             return None;
         }
         self.x += x - old_x;
         self.y += y - old_y;
         self.shift = after.0;
-        set_rare!(self, effects, transform_rotate, style.transform_rotate);
-        (self.effects.transform_sx, self.effects.transform_sy) = (style.transform_sx, style.transform_sy);
-        (self.effects.transform_tx_pct, self.effects.transform_ty_pct) = (style.transform_tx_pct, style.transform_ty_pct);
+        set_rare!(self, effects, transform_rotate, style.effects.transform_rotate);
+        (self.effects.transform_sx, self.effects.transform_sy) = (style.effects.transform_sx, style.effects.transform_sy);
+        (self.effects.transform_tx_pct, self.effects.transform_ty_pct) = (style.effects.transform_tx_pct, style.effects.transform_ty_pct);
         Some(before != after)
     }
 
     /// Take over other positions of the same background images.
     pub(crate) fn move_background(&mut self, style: &ComputedStyle) -> bool {
         let before: Vec<_> = self.background_layers().map(|layer| (layer.x, layer.y)).collect();
-        set_rare!(self, background, position_x, style.background_position_x);
-        set_rare!(self, background, position_x_is_percent, style.background_position_x_is_percent);
-        set_rare!(self, background, position_y, style.background_position_y);
-        set_rare!(self, background, position_y_is_percent, style.background_position_y_is_percent);
-        set_rare!(self, background, offset, style.background_offset);
+        set_rare!(self, background, position_x, style.backdrop.background_position_x);
+        set_rare!(self, background, position_x_is_percent, style.backdrop.background_position_x_is_percent);
+        set_rare!(self, background, position_y, style.backdrop.background_position_y);
+        set_rare!(self, background, position_y_is_percent, style.backdrop.background_position_y_is_percent);
+        set_rare!(self, background, offset, style.backdrop.background_offset);
         set_rare!(self, background, rest, style.lower_background_layers());
         !self.background_layers().map(|layer| (layer.x, layer.y)).eq(before)
     }
@@ -1024,12 +1024,12 @@ pub(super) fn filling_width(
     dom: &Dom, node_id: NodeId, images: &ImageCache, style: &ComputedStyle, available: i32, cross: Option<i32>,
 ) -> Option<i32> {
     if !matches!(dom.tag(node_id), Some(Tag::Svg | Tag::Img))
-        || style.width.is_some() || style.width_pct.is_some() || style.width_calc.is_some()
-        || style.height.is_some() || style.height_calc.is_some()
+        || style.width.is_some() || style.width_pct.is_some() || style.mixed.width_calc.is_some()
+        || style.height.is_some() || style.mixed.height_calc.is_some()
     {
         return None;
     }
-    let natural = natural_size(dom, node_id, images, style.content_url.as_deref(), style);
+    let natural = natural_size(dom, node_id, images, style.generated.content_url.as_deref(), style);
     let (w, h) = natural.ratio.filter(|_| natural.fills)?;
     let width = match cross {
         Some(cross) => {
@@ -1046,7 +1046,7 @@ pub(super) fn filling_width(
 /// ratio but no size. It fills the space instead of shrinking to nothing.
 fn filled_width(dom: &Dom, node_id: NodeId, images: &ImageCache, style: &ComputedStyle, available: i32) -> Option<i32> {
     filling_width(dom, node_id, images, style, available, None)?;
-    let natural = natural_size(dom, node_id, images, style.content_url.as_deref(), style);
+    let natural = natural_size(dom, node_id, images, style.generated.content_url.as_deref(), style);
     let across = inline_edges(style);
     let down = style.padding_top + style.padding_bottom + style.border_top.width + style.border_bottom.width;
     let around = replaced::Surroundings { width: Some(available), height: 0, edges: (across, down) };
@@ -1106,7 +1106,7 @@ pub(super) fn replaced_max_content(dom: &Dom, node_id: NodeId, style: &ComputedS
     let across = inline_edges(style);
     let down = style.padding_top + style.padding_bottom + style.border_top.width + style.border_bottom.width;
     let around = replaced::Surroundings { width: None, height: 0, edges: (across, down) };
-    let natural = natural_size(dom, node_id, images, style.content_url.as_deref(), style);
+    let natural = natural_size(dom, node_id, images, style.generated.content_url.as_deref(), style);
     replaced::used_size(style, natural, around).0.saturating_add(across)
 }
 
@@ -1249,7 +1249,7 @@ pub(super) fn intrinsic_form_control_width(
     // During intrinsic sizing the containing block's width is still unknown.
     // Resolve percentage control widths later, when laying out the control.
     let percentage = style.width_pct.is_some()
-        || style.width_calc.is_some_and(|(_, pct)| pct != 0);
+        || style.mixed.width_calc.is_some_and(|(_, pct)| pct != 0);
     // A percentage-sized control can shrink below its preferred widget size.
     // Its definite minimum and border still contribute to the column minimum.
     let intrinsic = if minimum && percentage { 0 } else { width };
@@ -1342,8 +1342,8 @@ pub fn layout_with_budget(
     };
     // The body replaces the normal block box at the root. Carry its image
     // and positioning onto that box just as we do for the canvas color.
-    let canvas = if body_bg_color == 0 && matches!(style.background_image, crate::style::BackgroundImageVal::None)
-        && style.background_rest.is_none() {
+    let canvas = if body_bg_color == 0 && matches!(style.backdrop.background_image, crate::style::BackgroundImageVal::None)
+        && style.backdrop.background_rest.is_none() {
         html_style.unwrap_or(style)
     } else {
         style
@@ -1364,10 +1364,10 @@ pub fn layout_with_budget(
     };
     block::copy_borders(&mut root, style);
     root.padding = edges_from(
-        padding(style.padding_top, style.padding_top_pct),
-        padding(style.padding_right, style.padding_right_pct),
-        padding(style.padding_bottom, style.padding_bottom_pct),
-        padding(style.padding_left, style.padding_left_pct),
+        padding(style.padding_top, style.mixed.padding_top_pct),
+        padding(style.padding_right, style.mixed.padding_right_pct),
+        padding(style.padding_bottom, style.mixed.padding_bottom_pct),
+        padding(style.padding_left, style.mixed.padding_left_pct),
     );
     let (margin_top, margin_right, margin_bottom, margin_left) =
         resolve_margins(style, html_width);
@@ -1403,7 +1403,7 @@ pub fn layout_with_budget(
         } else {
             0
         }
-    } else if let Some((px100, pct100)) = style.height_calc {
+    } else if let Some((px100, pct100)) = style.mixed.height_calc {
         px100 / 100 + percent_of(viewport_height.max(0), pct100)
     } else {
         0
@@ -1548,11 +1548,11 @@ fn promote_dialogs(root: &mut LayoutBox, dom: &Dom, styles: &[ComputedStyle], w:
         let Some(mut dialog) = take_box(root, id) else { continue };
         let style = &styles[id];
         if style.left_offset.is_none() && style.right_offset.is_none()
-            && style.left_calc.is_none() && style.right_calc.is_none() {
+            && style.mixed.left_calc.is_none() && style.mixed.right_calc.is_none() {
             dialog.x = ((w - dialog.width) / 2).max(0);
         }
         if style.top.is_none() && style.bottom_offset.is_none()
-            && style.top_calc.is_none() && style.bottom_calc.is_none() {
+            && style.mixed.top_calc.is_none() && style.mixed.bottom_calc.is_none() {
             dialog.y = ((h - dialog.height) / 2).max(0);
         }
         let mut backdrop = LayoutBox::new(Some(id), BoxType::Block);
@@ -1674,20 +1674,20 @@ fn constrained_outer_size(
     let (pct, calc, min, min_calc, max, max_calc) = if horizontal {
         (
             style.width_pct,
-            style.width_calc,
+            style.mixed.width_calc,
             style.min_width,
-            style.min_width_calc,
+            style.mixed.min_width_calc,
             style.max_width,
-            style.max_width_calc,
+            style.mixed.max_width_calc,
         )
     } else {
         (
             style.height_pct,
-            style.height_calc,
+            style.mixed.height_calc,
             style.min_height,
-            style.min_height_calc,
+            style.mixed.min_height_calc,
             style.max_height,
-            style.max_height_calc,
+            style.mixed.max_height_calc,
         )
     };
     let outer = |px: i32| {
@@ -1967,10 +1967,10 @@ fn resolve_absolute_alignment_rec(
                     let horizontal_cb_size = if is_fixed { viewport_w } else { next_cb_w };
                     let vertical_cb_size = if is_fixed { viewport_h } else { next_cb_h };
                     let left =
-                        resolve_inset(style.left_offset, style.left_calc, horizontal_cb_size, true);
+                        resolve_inset(style.left_offset, style.mixed.left_calc, horizontal_cb_size, true);
                     let right = resolve_inset(
                         style.right_offset,
-                        style.right_calc,
+                        style.mixed.right_calc,
                         horizontal_cb_size,
                         true,
                     );
@@ -1979,13 +1979,13 @@ fn resolve_absolute_alignment_rec(
                     // resolves to zero, which is not the same as auto.
                     let top = resolve_inset(
                         style.top,
-                        style.top_calc,
+                        style.mixed.top_calc,
                         vertical_cb_size,
                         true,
                     );
                     let bottom = resolve_inset(
                         style.bottom_offset,
-                        style.bottom_calc,
+                        style.mixed.bottom_calc,
                         vertical_cb_size,
                         true,
                     );
@@ -2080,7 +2080,7 @@ fn resolve_absolute_alignment_rec(
                         static_size_y,
                         style.height.is_none()
                             && style.height_pct.is_none()
-                            && style.height_calc.is_none(),
+                            && style.mixed.height_calc.is_none(),
                         false,
                         child.padding.top
                             + child.padding.bottom
@@ -2091,7 +2091,7 @@ fn resolve_absolute_alignment_rec(
                     // its out-of-flow children. Once opposing insets have a
                     // definite basis, give descendants the final content size.
                     // The same holds for a percentage or a minimum of it.
-                    let percentage = style.height_pct.is_some() || style.height_calc.is_some();
+                    let percentage = style.height_pct.is_some() || style.mixed.height_calc.is_some();
                     if height != child.height && !child.children.is_empty()
                         && (percentage || top.is_some() && bottom.is_some() && style.height.is_none())
                     {
@@ -2612,7 +2612,7 @@ pub(super) fn layout_children_ex_with_budget(
             let use_fit_content_width = justify != AlignItems::Stretch
                 && child_style.width.is_none()
                 && child_style.width_pct.is_none()
-                && child_style.width_calc.is_none()
+                && child_style.mixed.width_calc.is_none()
                 && !child_style.width_max_content
                 && !child_style.width_min_content
                 && !child_style.width_fit_content
@@ -2737,7 +2737,7 @@ pub(super) fn layout_children_ex_with_budget(
                 && has_explicit_self_alignment
                 && child_style.width.is_none()
                 && child_style.width_pct.is_none()
-                && child_style.width_calc.is_none()
+                && child_style.mixed.width_calc.is_none()
                 && !child_style.width_max_content
                 && !child_style.width_min_content
                 && !child_style.width_fit_content;
@@ -2831,8 +2831,8 @@ pub(super) fn layout_children_ex_with_budget(
                 }
                 if matches!(ss.position, Position::Absolute | Position::Fixed) {
                     if matches!(ss.display, Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid)
-                        && ss.left_offset.is_none() && ss.left_calc.is_none()
-                        && ss.right_offset.is_none() && ss.right_calc.is_none()
+                        && ss.left_offset.is_none() && ss.mixed.left_calc.is_none()
+                        && ss.right_offset.is_none() && ss.mixed.right_calc.is_none()
                     {
                         if let Some(previous) = last_inline {
                             inline_anchors.push((deferred_abs.len(), previous));
@@ -3057,17 +3057,17 @@ pub(super) fn layout_children_ex_with_budget(
         if is_fixed_pos {
             // position:fixed — coordinates are viewport-relative.
             // The renderer honours `is_fixed = true` by ignoring accumulated parent offsets.
-            let top = resolve_inset(abs_style.top, abs_style.top_calc, viewport_h, true);
-            let left = resolve_inset(abs_style.left_offset, abs_style.left_calc, viewport_w, true);
+            let top = resolve_inset(abs_style.top, abs_style.mixed.top_calc, viewport_h, true);
+            let left = resolve_inset(abs_style.left_offset, abs_style.mixed.left_calc, viewport_w, true);
             let right = resolve_inset(
                 abs_style.right_offset,
-                abs_style.right_calc,
+                abs_style.mixed.right_calc,
                 viewport_w,
                 true,
             );
             let bottom = resolve_inset(
                 abs_style.bottom_offset,
-                abs_style.bottom_calc,
+                abs_style.mixed.bottom_calc,
                 viewport_h,
                 true,
             );
@@ -3091,12 +3091,12 @@ pub(super) fn layout_children_ex_with_budget(
             abs_box.is_positioned = true;
         } else {
             // position:absolute — coordinates relative to the direct containing block (parent box).
-            let top = resolve_inset(abs_style.top, abs_style.top_calc, cb_height, cb_height > 0);
-            let left = resolve_inset(abs_style.left_offset, abs_style.left_calc, cb_width, true);
-            let right = resolve_inset(abs_style.right_offset, abs_style.right_calc, cb_width, true);
+            let top = resolve_inset(abs_style.top, abs_style.mixed.top_calc, cb_height, cb_height > 0);
+            let left = resolve_inset(abs_style.left_offset, abs_style.mixed.left_calc, cb_width, true);
+            let right = resolve_inset(abs_style.right_offset, abs_style.mixed.right_calc, cb_width, true);
             let bottom = resolve_inset(
                 abs_style.bottom_offset,
-                abs_style.bottom_calc,
+                abs_style.mixed.bottom_calc,
                 cb_height,
                 cb_height > 0,
             );
@@ -3404,7 +3404,7 @@ fn fitting_width(
     images: &ImageCache, viewport_w: i32,
 ) -> Option<i32> {
     let style = &styles[id];
-    let by_ratio = style.aspect_ratio > 0 && (style.height_pct.is_some() || style.height_calc.is_some());
+    let by_ratio = style.aspect_ratio > 0 && (style.height_pct.is_some() || style.mixed.height_calc.is_some());
     if !has_auto_width(style) || by_ratio || table::part(style) == crate::style::TablePart::Table
         || matches!(dom.tag(id), Some(Tag::Input | Tag::Select | Tag::Textarea))
     {
@@ -3428,7 +3428,7 @@ fn shares_floats(dom: &Dom, node: NodeId, style: &ComputedStyle) -> bool {
     matches!(style.display, Display::Block | Display::ListItem)
         && !establishes_block_formatting_context(style)
         && style.table_part == crate::style::TablePart::None
-        && style.content_url.is_none()
+        && style.generated.content_url.is_none()
         && !matches!(dom.tag(node), Some(
             Tag::Hr | Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe | Tag::Input | Tag::Textarea
                 | Tag::Select | Tag::Button | Tag::Fieldset | Tag::Table
@@ -3570,7 +3570,7 @@ pub(super) fn intrinsic_width(
 
 /// Neither a length nor one of the keywords for the size of the content.
 fn has_auto_width(style: &ComputedStyle) -> bool {
-    style.width.is_none() && style.width_pct.is_none() && style.width_calc.is_none()
+    style.width.is_none() && style.width_pct.is_none() && style.mixed.width_calc.is_none()
         && !style.width_fit_content && !style.width_min_content && !style.width_max_content
 }
 
@@ -3669,7 +3669,7 @@ fn takes_width(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node_
     style.display != Display::Inline
         || style.float != crate::style::FloatVal::None
         || matches!(style.position, Position::Absolute | Position::Fixed)
-        || style.content_url.is_some()
+        || style.generated.content_url.is_some()
         || matches!(dom.tag(node_id), Some(
             Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe | Tag::Input
                 | Tag::Textarea | Tag::Select | Tag::Button
@@ -3702,7 +3702,7 @@ fn min_content_width(
     // next to a fixed width (CSS Sizing 3, section 5.2.2).
     let replaced = matches!(dom.tag(node_id), Some(Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe))
         || dom.has_tag_name(node_id, "a-img");
-    if replaced && (st.width_pct.is_some() || st.width_calc.is_some_and(|(_, pct)| pct != 0) || st.max_width.is_some_and(|max| max < 0)
+    if replaced && (st.width_pct.is_some() || st.mixed.width_calc.is_some_and(|(_, pct)| pct != 0) || st.max_width.is_some_and(|max| max < 0)
         || filling_width(dom, node_id, images, st, 0, None).is_some())
     {
         return inline_edges(st);
@@ -3762,7 +3762,7 @@ fn min_content_width(
     }
 
     if replaced && !sized {
-        return natural_size(dom, node_id, images, st.content_url.as_deref(), st).size.0.saturating_add(pad_border);
+        return natural_size(dom, node_id, images, st.generated.content_url.as_deref(), st).size.0.saturating_add(pad_border);
     }
     if replaced {
         return flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);
@@ -3893,7 +3893,7 @@ fn measure_abs_auto_width(
     }
 
     // An image may be known by its attributes before it has loaded.
-    if dom.tag(node_id) == Some(Tag::Img) || style.content_url.is_some() {
+    if dom.tag(node_id) == Some(Tag::Img) || style.generated.content_url.is_some() {
         return filled_width(dom, node_id, images, style, max_width)
             .unwrap_or_else(|| replaced_max_content(dom, node_id, style, images)).min(max_width).max(1);
     }

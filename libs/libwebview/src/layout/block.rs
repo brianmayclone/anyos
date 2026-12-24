@@ -28,10 +28,10 @@ pub(super) fn resolve_box_padding(style: &ComputedStyle, padding_pct_basis: i32)
             .unwrap_or(px)
     };
     edges_from(
-        resolve_padding(style.padding_top, style.padding_top_pct),
-        resolve_padding(style.padding_right, style.padding_right_pct),
-        resolve_padding(style.padding_bottom, style.padding_bottom_pct),
-        resolve_padding(style.padding_left, style.padding_left_pct),
+        resolve_padding(style.padding_top, style.mixed.padding_top_pct),
+        resolve_padding(style.padding_right, style.mixed.padding_right_pct),
+        resolve_padding(style.padding_bottom, style.mixed.padding_bottom_pct),
+        resolve_padding(style.padding_left, style.mixed.padding_left_pct),
     )
 }
 
@@ -50,10 +50,10 @@ fn flexed(style: &ComputedStyle, around: super::replaced::Surroundings, outer: O
     let mut style = style.clone();
     let edges = if style.box_sizing == BoxSizing::BorderBox { 0 } else { around.edges.0 };
     style.width = Some((outer - edges).max(0));
-    (style.width_pct, style.width_calc) = (None, None);
+    (style.width_pct, style.mixed.width_calc) = (None, None);
     (style.width_max_content, style.width_min_content, style.width_fit_content) = (false, false, false);
-    (style.min_width, style.min_width_calc, style.min_width_content) = (0, None, None);
-    (style.max_width, style.max_width_calc, style.max_width_content) = (None, None, None);
+    (style.min_width, style.mixed.min_width_calc, style.min_width_content) = (0, None, None);
+    (style.max_width, style.mixed.max_width_calc, style.max_width_content) = (None, None, None);
     alloc::borrow::Cow::Owned(style)
 }
 
@@ -328,10 +328,10 @@ fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
     // A non-invertible scale suppresses painting and hit testing of the
     // entire subtree, but the original dimensions still participate in flow.
     bx.visibility_hidden = matches!(style.visibility, Visibility::Hidden | Visibility::Collapse)
-        || style.transform_sx == 0 || style.transform_sy == 0;
+        || style.effects.transform_sx == 0 || style.effects.transform_sy == 0;
     bx.pointer_events_none = matches!(style.pointer_events, crate::style::PointerEventsVal::None);
     bx.opacity = style.opacity;
-    set_rare!(bx, effects, backdrop_filter_blur, style.backdrop_filter.blur_px);
+    set_rare!(bx, effects, backdrop_filter_blur, style.effects.backdrop_filter.blur_px);
     bx.is_positioned = style.position != Position::Static;
     copy_borders(&mut bx, style);
     bx.border_top_left_radius = style.border_top_left_radius;
@@ -341,7 +341,7 @@ fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
     // Outline
     bx.set_outline(style);
     // Shadows
-    bx.box_shadows = style.box_shadows.clone();
+    bx.box_shadows = style.effects.box_shadows.clone();
     bx.text_shadows = style.text_shadows.clone();
     // Text overflow
     bx.text_overflow_ellipsis =
@@ -362,17 +362,17 @@ fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
     // - Elements with CSS transform
     bx.creates_stacking_context = (style.position != Position::Static && !style.z_index_auto)
         || style.opacity < 255
-        || style.transform_tx != 0
-        || style.transform_ty != 0
-        || style.transform_tx_pct != 0
-        || style.transform_ty_pct != 0
-        || style.transform_sx != 1000
-        || style.transform_sy != 1000;
+        || style.effects.transform_tx != 0
+        || style.effects.transform_ty != 0
+        || style.effects.transform_tx_pct != 0
+        || style.effects.transform_ty_pct != 0
+        || style.effects.transform_sx != 1000
+        || style.effects.transform_sy != 1000;
     super::apply_transform_rotation(&mut bx, style);
     // Filter & clip-path
-    set_rare!(bx, effects, filter, style.filter.clone());
-    set_rare!(bx, effects, clip_path, style.clip_path.clone());
-    set_rare!(bx, effects, clip_rect, style.clip_rect);
+    set_rare!(bx, effects, filter, style.effects.filter.clone());
+    set_rare!(bx, effects, clip_path, style.effects.clip_path.clone());
+    set_rare!(bx, effects, clip_rect, style.effects.clip_rect);
     bx
 }
 
@@ -437,7 +437,7 @@ fn build_block_fresh(
         } else {
             None
         }
-    } else if let Some((px100, pct100)) = style.height_calc {
+    } else if let Some((px100, pct100)) = style.mixed.height_calc {
         resolve_definite_block_calc((px100, pct100), parent_height)
     } else {
         None
@@ -469,7 +469,7 @@ fn build_block_fresh(
         Some(w)
     } else if let Some(pct) = style.width_pct {
         Some(percent_of(available_width, pct))
-    } else if let Some((px100, pct100)) = style.width_calc {
+    } else if let Some((px100, pct100)) = style.mixed.width_calc {
         // calc(): px component (fixed-100) + pct component (fixed-100) of container width.
         let px_part = px100 / 100;
         let pct_part = percent_of(available_width, pct100);
@@ -544,7 +544,7 @@ fn build_block_fresh(
     };
     if let Some(mw) = style
         .max_width
-        .or_else(|| style.max_width_calc.map(resolve_min_max_calc))
+        .or_else(|| style.mixed.max_width_calc.map(resolve_min_max_calc))
     {
         let max = resolve_min_max(mw);
         let max_outer = if is_border_box {
@@ -556,7 +556,7 @@ fn build_block_fresh(
             bx.width = max_outer;
         }
     }
-    let min_width_val = if let Some(calc) = style.min_width_calc {
+    let min_width_val = if let Some(calc) = style.mixed.min_width_calc {
         resolve_min_max_calc(calc)
     } else {
         style.min_width
@@ -652,14 +652,14 @@ fn build_block_fresh(
         });
         bx.image_width = Some(content_w);
         bx.image_height = Some(content_h);
-        set_rare!(bx, effects, object_fit, style.object_fit);
+        set_rare!(bx, effects, object_fit, style.effects.object_fit);
         bx.height = content_h + bx.padding.top + bx.padding.bottom + vertical_border;
         bx.width = content_w + bx.padding.left + bx.padding.right + horizontal_border;
         return bx;
     }
 
     // Handle <img> as block/inline-block replaced element.
-    if matches!(tag, Some(Tag::Img | Tag::Svg)) || dom.has_tag_name(node_id, "a-img") || style.content_url.is_some() {
+    if matches!(tag, Some(Tag::Img | Tag::Svg)) || dom.has_tag_name(node_id, "a-img") || style.generated.content_url.is_some() {
         let around = super::replaced::Surroundings {
             width: Some(available_width),
             height: parent_height,
@@ -668,22 +668,22 @@ fn build_block_fresh(
                 bx.padding.top + bx.padding.bottom + vertical_border,
             ),
         };
-        let natural = super::natural_size(dom, node_id, images, style.content_url.as_deref(), style);
+        let natural = super::natural_size(dom, node_id, images, style.generated.content_url.as_deref(), style);
         let (content_w, content_h) = super::replaced::used_size(&flexed(style, around, forced_outer_width), natural, around);
 
         // The browser keeps drawn icons in the image cache.
         bx.image_src = if tag == Some(Tag::Svg) {
             Some(super::svg_inline_key(node_id))
         } else {
-            style.content_url.clone().or_else(|| dom.image_url(node_id))
+            style.generated.content_url.clone().or_else(|| dom.image_url(node_id))
         };
         bx.image_width = Some(content_w);
         bx.image_height = Some(content_h);
-        set_rare!(bx, effects, object_fit, style.object_fit);
-        set_rare!(bx, effects, object_position_x, style.object_position_x);
-        set_rare!(bx, effects, object_position_x_is_percent, style.object_position_x_is_percent);
-        set_rare!(bx, effects, object_position_y, style.object_position_y);
-        set_rare!(bx, effects, object_position_y_is_percent, style.object_position_y_is_percent);
+        set_rare!(bx, effects, object_fit, style.effects.object_fit);
+        set_rare!(bx, effects, object_position_x, style.effects.object_position_x);
+        set_rare!(bx, effects, object_position_x_is_percent, style.effects.object_position_x_is_percent);
+        set_rare!(bx, effects, object_position_y, style.effects.object_position_y);
+        set_rare!(bx, effects, object_position_y_is_percent, style.effects.object_position_y_is_percent);
         bx.height = content_h + bx.padding.top + bx.padding.bottom + vertical_border;
         bx.width = content_w + bx.padding.left + bx.padding.right + horizontal_border;
         return bx;
@@ -717,10 +717,10 @@ fn build_block_fresh(
         && parent_height > 0
         && style.height.is_none()
         && style.height_pct.is_none()
-        && style.height_calc.is_none()
+        && style.mixed.height_calc.is_none()
     {
-        resolve_inset(style.top, style.top_calc, parent_height, true)
-            .zip(resolve_inset(style.bottom_offset, style.bottom_calc, parent_height, true))
+        resolve_inset(style.top, style.mixed.top_calc, parent_height, true)
+            .zip(resolve_inset(style.bottom_offset, style.mixed.bottom_calc, parent_height, true))
             .map(|(top, bottom)| {
                 (parent_height - top - bottom - bx.margin.top - bx.margin.bottom)
                     .max(vertical_non_content)
@@ -748,7 +748,7 @@ fn build_block_fresh(
         } else {
             None
         }
-    } else if let Some(calc) = style.height_calc {
+    } else if let Some(calc) = style.mixed.height_calc {
         resolve_height_calc(calc).map(|resolved_h| {
             if is_border_box {
                 resolved_h
@@ -770,7 +770,7 @@ fn build_block_fresh(
     let definite_parent_content_h = explicit_outer_height_hint.map(|mut outer_h| {
         if let Some(mh) = style
             .max_height
-            .or_else(|| style.max_height_calc.and_then(resolve_height_calc))
+            .or_else(|| style.mixed.max_height_calc.and_then(resolve_height_calc))
         {
             let max_outer = if is_border_box {
                 mh
@@ -782,7 +782,7 @@ fn build_block_fresh(
             }
         }
         let min_height_val = style
-            .min_height_calc
+            .mixed.min_height_calc
             .and_then(resolve_height_calc)
             .unwrap_or(style.min_height);
         if min_height_val > 0 {
@@ -855,7 +855,7 @@ fn build_block_fresh(
             definite_parent_content_h,
         )
     } else if matches!(style.display, Display::Grid | Display::InlineGrid) {
-        let min_height = style.min_height_calc.and_then(resolve_height_calc).unwrap_or(style.min_height);
+        let min_height = style.mixed.min_height_calc.and_then(resolve_height_calc).unwrap_or(style.min_height);
         let min_height = if is_border_box { min_height - vertical_non_content } else { min_height };
         let space = GridSpace {
             width: inner_w,
@@ -916,7 +916,7 @@ fn build_block_fresh(
         // accumulate spurious whitespace at their bottom edges.
         let height_is_auto = style.height.is_none()
             && style.height_pct.is_none()
-            && style.height_calc.is_none()
+            && style.mixed.height_calc.is_none()
             && forced_outer_height.is_none();
         if !super::contains_its_flow(dom, styles, node_id)
             && height_is_auto
@@ -973,7 +973,7 @@ fn build_block_fresh(
         } else {
             None
         }
-    } else if let Some((px100, pct100)) = style.height_calc {
+    } else if let Some((px100, pct100)) = style.mixed.height_calc {
         resolve_definite_block_calc((px100, pct100), parent_height)
     } else {
         None
@@ -1008,7 +1008,7 @@ fn build_block_fresh(
     // Apply min-height / max-height.
     if let Some(mh) = style
         .max_height
-        .or_else(|| style.max_height_calc.and_then(resolve_height_calc))
+        .or_else(|| style.mixed.max_height_calc.and_then(resolve_height_calc))
     {
         let max_h = if is_border_box {
             mh
@@ -1020,7 +1020,7 @@ fn build_block_fresh(
         }
     }
     let min_height_val = style
-        .min_height_calc
+        .mixed.min_height_calc
         .and_then(resolve_height_calc)
         .unwrap_or(style.min_height);
     if min_height_val > 0 {
@@ -1063,15 +1063,15 @@ fn build_block_fresh(
 /// `position: relative`, which does not affect the layout of the content.
 pub(super) fn apply_relative_offset(bx: &mut LayoutBox, style: &ComputedStyle, available_width: i32, parent_height: i32) {
     if style.position == Position::Relative {
-        let top = resolve_inset(style.top, style.top_calc, parent_height, parent_height > 0);
-        let left = resolve_inset(style.left_offset, style.left_calc, available_width, true);
+        let top = resolve_inset(style.top, style.mixed.top_calc, parent_height, parent_height > 0);
+        let left = resolve_inset(style.left_offset, style.mixed.left_calc, available_width, true);
         let bottom = resolve_inset(
             style.bottom_offset,
-            style.bottom_calc,
+            style.mixed.bottom_calc,
             parent_height,
             parent_height > 0,
         );
-        let right = resolve_inset(style.right_offset, style.right_calc, available_width, true);
+        let right = resolve_inset(style.right_offset, style.mixed.right_calc, available_width, true);
         let dy = top.unwrap_or_else(|| bottom.map(|v| -v).unwrap_or(0));
         let dx = left.unwrap_or_else(|| right.map(|v| -v).unwrap_or(0));
         bx.y += dy;
@@ -1096,14 +1096,14 @@ pub(super) fn finish_position(bx: &mut LayoutBox, style: &ComputedStyle, availab
     // Apply CSS transform: translate offsets.
     apply_transform_translation(bx, style);
 
-    if style.transform_rotate != 0 || (style.transform_sx, style.transform_sy) != (1000, 1000) {
+    if style.effects.transform_rotate != 0 || (style.effects.transform_sx, style.effects.transform_sy) != (1000, 1000) {
         bx.shift.get_or_insert([0, 0]);
     }
     // Apply CSS transform: scale.
-    set_rare!(bx, effects, transform_tx_pct, style.transform_tx_pct);
-    set_rare!(bx, effects, transform_ty_pct, style.transform_ty_pct);
-    set_rare!(bx, effects, transform_sx, style.transform_sx);
-    set_rare!(bx, effects, transform_sy, style.transform_sy);
+    set_rare!(bx, effects, transform_tx_pct, style.effects.transform_tx_pct);
+    set_rare!(bx, effects, transform_ty_pct, style.effects.transform_ty_pct);
+    set_rare!(bx, effects, transform_sx, style.effects.transform_sx);
+    set_rare!(bx, effects, transform_sy, style.effects.transform_sy);
 }
 
 pub(super) fn append_out_of_flow_children(
@@ -1139,8 +1139,8 @@ pub(super) fn append_out_of_flow_children(
 
         // Width of the containing block if this is the box that makes it.
         // `resolve_absolute_alignment` corrects everything else.
-        let left = resolve_inset(abs_style.left_offset, abs_style.left_calc, content_w, true);
-        let right = resolve_inset(abs_style.right_offset, abs_style.right_calc, content_w, true);
+        let left = resolve_inset(abs_style.left_offset, abs_style.mixed.left_calc, content_w, true);
+        let right = resolve_inset(abs_style.right_offset, abs_style.mixed.right_calc, content_w, true);
         let shrinks = super::has_auto_width(abs_style) && (left.is_none() || right.is_none());
         let sizing_width = if shrinks {
             let available = (parent.width - parent.border_left_width - parent.border_right_width)
@@ -1161,11 +1161,11 @@ pub(super) fn append_out_of_flow_children(
         let static_y = content_y + parent.padding.top;
 
         let abs_left = left;
-        let abs_top = resolve_inset(abs_style.top, abs_style.top_calc, content_h, content_h > 0);
+        let abs_top = resolve_inset(abs_style.top, abs_style.mixed.top_calc, content_h, content_h > 0);
         let abs_right = right;
         let abs_bottom = resolve_inset(
             abs_style.bottom_offset,
-            abs_style.bottom_calc,
+            abs_style.mixed.bottom_calc,
             content_h,
             content_h > 0,
         );
@@ -1279,15 +1279,15 @@ pub(super) fn is_positioned_pseudo(ps: &ComputedStyle) -> bool {
 pub(super) fn is_inline_decoration(ps: &ComputedStyle) -> bool {
     matches!(ps.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid)
         && !is_positioned_pseudo(ps)
-        && ps.content.is_some()
-        && ps.content_url.is_none()
+        && ps.generated.content.is_some()
+        && ps.generated.content_url.is_none()
 }
 
 /// True if the style generates a box in the flow of its element.
 pub(super) fn generates_box(ps: &ComputedStyle) -> bool {
     ps.display != Display::None
         && !is_positioned_pseudo(ps)
-        && (ps.content.is_some() || ps.content_url.is_some())
+        && (ps.generated.content.is_some() || ps.generated.content_url.is_some())
 }
 
 /// Shrink-to-fit width of a generated border box.
@@ -1297,7 +1297,7 @@ pub(super) fn generated_outer_width(
     images: &crate::ImageCache,
     viewport_w: i32,
 ) -> i32 {
-    if ps.content_url.is_some() {
+    if ps.generated.content_url.is_some() {
         return build_pseudo_element_box(ps, available_w, images, viewport_w).map_or(0, |bx| bx.width);
     }
     let padding = resolve_box_padding(ps, available_w.max(0));
@@ -1309,12 +1309,12 @@ pub(super) fn generated_outer_width(
     let share = |pct: i32| percent_of(available_w, pct);
     let limit = |raw: i32| if raw < 0 { share(-raw) } else { raw };
     let calc = |(px, pct): (i32, i32)| px / 100 + share(pct);
-    let mut width = match (ps.width, ps.width_pct, ps.width_calc) {
+    let mut width = match (ps.width, ps.width_pct, ps.mixed.width_calc) {
         (Some(w), _, _) => outer(w),
         (_, Some(pct), _) => outer(share(pct)),
         (_, _, Some(value)) => outer(calc(value)),
         _ => {
-            let text = ps.content.as_deref().unwrap_or("");
+            let text = ps.generated.content.as_deref().unwrap_or("");
             let text = if text.is_empty() { 0 } else {
                 let italic = matches!(ps.font_style, FontStyleVal::Italic);
                 let font = ps.font_family.as_ref()
@@ -1326,10 +1326,10 @@ pub(super) fn generated_outer_width(
             text + edges
         }
     };
-    if let Some(max) = ps.max_width_calc.map(calc).or_else(|| ps.max_width.map(limit)) {
+    if let Some(max) = ps.mixed.max_width_calc.map(calc).or_else(|| ps.max_width.map(limit)) {
         width = width.min(outer(max));
     }
-    let min = ps.min_width_calc.map(calc).unwrap_or_else(|| limit(ps.min_width));
+    let min = ps.mixed.min_width_calc.map(calc).unwrap_or_else(|| limit(ps.min_width));
     if min > 0 { width.max(outer(min)) } else { width }
 }
 
@@ -1408,12 +1408,12 @@ fn build_generated_box(
     images: &crate::ImageCache,
     viewport_w: i32,
 ) -> Option<LayoutBox> {
-    let content_text = ps.content.as_deref().unwrap_or("");
+    let content_text = ps.generated.content.as_deref().unwrap_or("");
     let has_text = !content_text.is_empty();
     let is_block = outer_width.is_some() || is_block_pseudo(ps);
 
     // URL content: render as image box
-    if let Some(ref url) = ps.content_url {
+    if let Some(ref url) = ps.generated.content_url {
         if !url.is_empty() {
             let mut ib = LayoutBox::new(None, BoxType::Inline);
             ib.image_src = Some(url.clone());
@@ -1429,10 +1429,10 @@ fn build_generated_box(
             ib.bg_color = ps.background_color;
             if !matches!(ps.display, Display::Inline) {
                 super::apply_transform_rotation(&mut ib, ps);
-                set_rare!(ib, effects, transform_sx, ps.transform_sx);
-                set_rare!(ib, effects, transform_sy, ps.transform_sy);
+                set_rare!(ib, effects, transform_sx, ps.effects.transform_sx);
+                set_rare!(ib, effects, transform_sy, ps.effects.transform_sy);
                 ib.visibility_hidden = ps.visibility != Visibility::Visible
-                    || ps.transform_sx == 0 || ps.transform_sy == 0;
+                    || ps.effects.transform_sx == 0 || ps.effects.transform_sy == 0;
             }
             return Some(ib);
         }
@@ -1445,7 +1445,7 @@ fn build_generated_box(
     if is_block {
         // Build a block-level pseudo-element box.
         let mut pb = look(None, ps);
-        (pb.effects.transform_sx, pb.effects.transform_sy) = (ps.transform_sx, ps.transform_sy);
+        (pb.effects.transform_sx, pb.effects.transform_sy) = (ps.effects.transform_sx, ps.effects.transform_sy);
         pb.padding = resolve_box_padding(ps, available_w.max(0));
         let (pmargin_top, pmargin_right, pmargin_bottom, pmargin_left) =
             resolve_margins(ps, available_w);
@@ -1487,13 +1487,13 @@ fn build_generated_box(
             if pb.height > outer_height(mh) {
                 pb.height = outer_height(mh);
             }
-        } else if let Some((px100, 0)) = ps.max_height_calc {
+        } else if let Some((px100, 0)) = ps.mixed.max_height_calc {
             let mh = px100 / 100;
             if pb.height > outer_height(mh) {
                 pb.height = outer_height(mh);
             }
         }
-        let min_h = if let Some((px100, pct100)) = ps.min_height_calc {
+        let min_h = if let Some((px100, pct100)) = ps.mixed.min_height_calc {
             let _ = pct100;
             px100 / 100
         } else {
@@ -1524,7 +1524,7 @@ fn build_generated_box(
             // resolving the padding box and percentage translations.
             let nowrap = matches!(ps.white_space, crate::style::WhiteSpace::Nowrap | crate::style::WhiteSpace::Pre);
             tb.width = if nowrap && is_positioned_pseudo(ps) && ps.width.is_none()
-                && ps.width_pct.is_none() && ps.width_calc.is_none()
+                && ps.width_pct.is_none() && ps.mixed.width_calc.is_none()
             {
                 tw
             } else if outer_width.is_some() {

@@ -476,7 +476,7 @@ fn wins(other: &BorderSide, current: &BorderSide) -> bool {
 
 /// The length and the percentage of a specified width.
 fn specified(style: &ComputedStyle) -> (Option<i32>, i32) {
-    match (style.width, style.width_pct, style.width_calc) {
+    match (style.width, style.width_pct, style.mixed.width_calc) {
         (Some(width), ..) if width > 0 => (Some(width), 0),
         (_, Some(percent), _) => (None, percent.clamp(0, 10000)),
         (.., Some((px, 0))) => (Some((px / 100).max(0)), 0),
@@ -693,7 +693,7 @@ impl Context<'_> {
             }
             style.width.filter(|&width| width > 0)
                 .or(style.width_pct.map(|percent| percent_of(available, percent)))
-                .or(style.width_calc.map(|calc| resolve(0, Some(calc))))
+                .or(style.mixed.width_calc.map(|calc| resolve(0, Some(calc))))
                 .map(outer)
         });
         let fixed = !anonymous && style.table_layout_fixed && width.is_some();
@@ -704,10 +704,10 @@ impl Context<'_> {
             preferred(&columns).saturating_add(edges).min(room)
         });
         if !anonymous && space.forced_width.is_none() {
-            if style.max_width.is_some() || style.max_width_calc.is_some() {
-                used = used.min(outer(resolve(style.max_width.unwrap_or(0), style.max_width_calc)));
+            if style.max_width.is_some() || style.mixed.max_width_calc.is_some() {
+                used = used.min(outer(resolve(style.max_width.unwrap_or(0), style.mixed.max_width_calc)));
             }
-            used = used.max(outer(resolve(style.min_width, style.min_width_calc)));
+            used = used.max(outer(resolve(style.min_width, style.mixed.min_width_calc)));
         }
         if !fixed {
             used = used.max(least);
@@ -772,7 +772,7 @@ impl Context<'_> {
             let calc = |calc| super::block::resolve_definite_block_calc(calc, space.parent_height);
             let height = style.height
                 .or(style.height_pct.and_then(|percent| calc((0, percent))))
-                .or(style.height_calc.and_then(calc))
+                .or(style.mixed.height_calc.and_then(calc))
                 .unwrap_or(0).max(style.min_height).max(0);
             (!anonymous && height > 0).then(|| if border_box { height } else { height + around })
         });
@@ -797,7 +797,7 @@ impl Context<'_> {
             let height = (tops[last] + heights[last] - tops[cell.row]).max(0);
             let made = &mut boxes[index];
             let relative = cell.node.is_some_and(|id| pseudo.children(dom, id).iter()
-                .any(|&child| styles[child].height_pct.is_some() || styles[child].height_calc.is_some()));
+                .any(|&child| styles[child].height_pct.is_some() || styles[child].mixed.height_calc.is_some()));
             if relative && height != made.height {
                 // Percentages refer to the final height of the cell.
                 *made = self.cell_box(cell, cell_width(cell), Some(height));

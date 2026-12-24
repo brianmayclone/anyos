@@ -60,16 +60,16 @@ pub(super) fn used_size(style: &ComputedStyle, natural: Natural, around: Surroun
 
     let width = style.width
         .or_else(|| of_width((0, style.width_pct?)))
-        .or_else(|| of_width(style.width_calc?))
+        .or_else(|| of_width(style.mixed.width_calc?))
         .map(across);
     let height = style.height
         .or_else(|| of_height((0, style.height_pct?)))
-        .or_else(|| of_height(style.height_calc?))
+        .or_else(|| of_height(style.mixed.height_calc?))
         .map(down);
-    let max_w = style.max_width_calc.or(style.max_width.map(limit)).and_then(of_width).map_or(i32::MAX, across);
-    let max_h = style.max_height_calc.or(style.max_height.map(limit)).and_then(of_height).map_or(i32::MAX, down);
-    let min_w = style.min_width_calc.or(Some(limit(style.min_width))).and_then(of_width).map_or(0, across);
-    let min_h = style.min_height_calc.or(Some(limit(style.min_height))).and_then(of_height).map_or(0, down);
+    let max_w = style.mixed.max_width_calc.or(style.max_width.map(limit)).and_then(of_width).map_or(i32::MAX, across);
+    let max_h = style.mixed.max_height_calc.or(style.max_height.map(limit)).and_then(of_height).map_or(i32::MAX, down);
+    let min_w = style.mixed.min_width_calc.or(Some(limit(style.min_width))).and_then(of_width).map_or(0, across);
+    let min_h = style.mixed.min_height_calc.or(Some(limit(style.min_height))).and_then(of_height).map_or(0, down);
     let fit_w = |w: i32| w.min(max_w).max(min_w);
     let fit_h = |h: i32| h.min(max_h).max(min_h);
 
@@ -98,7 +98,7 @@ pub(super) fn used_size(style: &ComputedStyle, natural: Natural, around: Surroun
                 // measures itself.
                 w = match around.width {
                     Some(width) => (width - style.margin_left - style.margin_right - around.edges.0).max(0),
-                    None if style.width_pct.is_some() || style.width_calc.is_some() => w,
+                    None if style.width_pct.is_some() || style.mixed.width_calc.is_some() => w,
                     None => 0,
                 };
                 h = height_for(w).unwrap_or(h);

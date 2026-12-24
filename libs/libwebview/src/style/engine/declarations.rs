@@ -60,14 +60,14 @@ fn inherit_width(style: &mut ComputedStyle, parent_style: Option<&ComputedStyle>
     if let Some(parent) = parent_style {
         style.width = parent.width;
         style.width_pct = parent.width_pct;
-        style.width_calc = parent.width_calc;
+        set_rare!(style, mixed, width_calc, parent.mixed.width_calc);
         style.width_max_content = parent.width_max_content;
         style.width_min_content = parent.width_min_content;
         style.width_fit_content = parent.width_fit_content;
     } else {
         style.width = Option::None;
         style.width_pct = Option::None;
-        style.width_calc = Option::None;
+        set_rare!(style, mixed, width_calc, Option::None);
         style.width_max_content = false;
         style.width_min_content = false;
         style.width_fit_content = false;
@@ -78,11 +78,11 @@ fn inherit_height(style: &mut ComputedStyle, parent_style: Option<&ComputedStyle
     if let Some(parent) = parent_style {
         style.height = parent.height;
         style.height_pct = parent.height_pct;
-        style.height_calc = parent.height_calc;
+        set_rare!(style, mixed, height_calc, parent.mixed.height_calc);
     } else {
         style.height = Option::None;
         style.height_pct = Option::None;
-        style.height_calc = Option::None;
+        set_rare!(style, mixed, height_calc, Option::None);
     }
 }
 
@@ -395,7 +395,7 @@ pub fn apply_declaration(
                 CssValue::Auto => {
                     style.width = Option::None;
                     style.width_pct = Option::None;
-                    style.width_calc = Option::None;
+                    set_rare!(style, mixed, width_calc, Option::None);
                 }
                 CssValue::Inherit => {
                     inherit_width(style, parent_style);
@@ -403,10 +403,10 @@ pub fn apply_declaration(
                 CssValue::Percentage(v) => {
                     style.width_pct = Some(v);
                     style.width = Option::None;
-                    style.width_calc = Option::None;
+                    set_rare!(style, mixed, width_calc, Option::None);
                 }
                 CssValue::Calc(px, pct) => {
-                    style.width_calc = Some((px, pct));
+                    set_rare!(style, mixed, width_calc, Some((px, pct)));
                     style.width = Option::None;
                     style.width_pct = Option::None;
                 }
@@ -415,25 +415,25 @@ pub fn apply_declaration(
                         style.width_max_content = true;
                         style.width = Option::None;
                         style.width_pct = Option::None;
-                        style.width_calc = Option::None;
+                        set_rare!(style, mixed, width_calc, Option::None);
                     }
                     "min-content" | "-webkit-min-content" | "-moz-min-content" => {
                         style.width_min_content = true;
                         style.width = Option::None;
                         style.width_pct = Option::None;
-                        style.width_calc = Option::None;
+                        set_rare!(style, mixed, width_calc, Option::None);
                     }
                     "fit-content" | "-webkit-fit-content" | "-moz-fit-content" => {
                         style.width_fit_content = true;
                         style.width = Option::None;
                         style.width_pct = Option::None;
-                        style.width_calc = Option::None;
+                        set_rare!(style, mixed, width_calc, Option::None);
                     }
                     _ => {
                         if let Some(px) = resolve_length(&decl.value, style.font_size, root_fs) {
                             style.width = Some(px);
                             style.width_pct = Option::None;
-                            style.width_calc = Option::None;
+                            set_rare!(style, mixed, width_calc, Option::None);
                         }
                     }
                 },
@@ -441,7 +441,7 @@ pub fn apply_declaration(
                     if let Some(px) = resolve_length(&decl.value, style.font_size, root_fs) {
                         style.width = Some(px);
                         style.width_pct = Option::None;
-                        style.width_calc = Option::None;
+                        set_rare!(style, mixed, width_calc, Option::None);
                     }
                 }
             }
@@ -450,7 +450,7 @@ pub fn apply_declaration(
             CssValue::Auto => {
                 style.height = Option::None;
                 style.height_pct = Option::None;
-                style.height_calc = Option::None;
+                set_rare!(style, mixed, height_calc, Option::None);
             }
             CssValue::Inherit => {
                 inherit_height(style, parent_style);
@@ -458,10 +458,10 @@ pub fn apply_declaration(
             CssValue::Percentage(v) => {
                 style.height_pct = Some(v);
                 style.height = Option::None;
-                style.height_calc = Option::None;
+                set_rare!(style, mixed, height_calc, Option::None);
             }
             CssValue::Calc(px, pct) => {
-                style.height_calc = Some((px, pct));
+                set_rare!(style, mixed, height_calc, Some((px, pct)));
                 style.height = Option::None;
                 style.height_pct = Option::None;
             }
@@ -469,7 +469,7 @@ pub fn apply_declaration(
                 if let Some(px) = resolve_length(&decl.value, style.font_size, root_fs) {
                     style.height = Some(px);
                     style.height_pct = Option::None;
-                    style.height_calc = Option::None;
+                    set_rare!(style, mixed, height_calc, Option::None);
                 }
             }
         },
@@ -483,34 +483,34 @@ pub fn apply_declaration(
             match decl.value {
                 _ if content.is_some() => {
                     style.max_width = Option::None;
-                    style.max_width_calc = Option::None;
+                    set_rare!(style, mixed, max_width_calc, Option::None);
                 }
                 CssValue::None => {
                     style.max_width = Option::None;
-                    style.max_width_calc = Option::None;
+                    set_rare!(style, mixed, max_width_calc, Option::None);
                 }
                 CssValue::Inherit => {
                     if let Some(parent) = parent_style {
                         style.max_width = parent.max_width;
-                        style.max_width_calc = parent.max_width_calc;
+                        set_rare!(style, mixed, max_width_calc, parent.mixed.max_width_calc);
                     } else {
                         style.max_width = Option::None;
-                        style.max_width_calc = Option::None;
+                        set_rare!(style, mixed, max_width_calc, Option::None);
                     }
                 }
                 CssValue::Percentage(v) => {
                     // Store percentage as negative marker; layout resolves against container.
                     style.max_width = Some(-(v.max(1)));
-                    style.max_width_calc = Option::None;
+                    set_rare!(style, mixed, max_width_calc, Option::None);
                 }
                 CssValue::Calc(px, pct) => {
                     style.max_width = Option::None;
-                    style.max_width_calc = Some((px, pct));
+                    set_rare!(style, mixed, max_width_calc, Some((px, pct)));
                 }
                 _ => {
                     if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                         style.max_width = Some(px);
-                        style.max_width_calc = Option::None;
+                        set_rare!(style, mixed, max_width_calc, Option::None);
                     }
                 }
             }
@@ -525,52 +525,52 @@ pub fn apply_declaration(
                 || matches!(decl.value, CssValue::Inherit) && parent_style.is_none_or(|p| p.min_width_auto);
             if style.min_width_auto || style.min_width_content.is_some() {
                 style.min_width = 0;
-                style.min_width_calc = Option::None;
+                set_rare!(style, mixed, min_width_calc, Option::None);
             } else if let CssValue::Inherit = decl.value {
                 if let Some(parent) = parent_style {
                     style.min_width = parent.min_width;
-                    style.min_width_calc = parent.min_width_calc;
+                    set_rare!(style, mixed, min_width_calc, parent.mixed.min_width_calc);
                 } else {
                     style.min_width = 0;
-                    style.min_width_calc = Option::None;
+                    set_rare!(style, mixed, min_width_calc, Option::None);
                 }
             } else if let CssValue::Percentage(v) = decl.value {
                 style.min_width = -(v.max(1));
-                style.min_width_calc = Option::None;
+                set_rare!(style, mixed, min_width_calc, Option::None);
             } else if let CssValue::Calc(px, pct) = decl.value {
                 style.min_width = 0;
-                style.min_width_calc = Some((px, pct));
+                set_rare!(style, mixed, min_width_calc, Some((px, pct)));
             } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.min_width = px;
-                style.min_width_calc = Option::None;
+                set_rare!(style, mixed, min_width_calc, Option::None);
             }
         }
         Property::MaxHeight => match decl.value {
             CssValue::None => {
                 style.max_height = Option::None;
-                style.max_height_calc = Option::None;
+                set_rare!(style, mixed, max_height_calc, Option::None);
             }
             CssValue::Inherit => {
                 if let Some(parent) = parent_style {
                     style.max_height = parent.max_height;
-                    style.max_height_calc = parent.max_height_calc;
+                    set_rare!(style, mixed, max_height_calc, parent.mixed.max_height_calc);
                 } else {
                     style.max_height = Option::None;
-                    style.max_height_calc = Option::None;
+                    set_rare!(style, mixed, max_height_calc, Option::None);
                 }
             }
             CssValue::Calc(px, pct) => {
                 style.max_height = Option::None;
-                style.max_height_calc = Some((px, pct));
+                set_rare!(style, mixed, max_height_calc, Some((px, pct)));
             }
             CssValue::Percentage(pct) => {
                 style.max_height = Option::None;
-                style.max_height_calc = Some((0, pct));
+                set_rare!(style, mixed, max_height_calc, Some((0, pct)));
             }
             _ => {
                 if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                     style.max_height = Some(px);
-                    style.max_height_calc = Option::None;
+                    set_rare!(style, mixed, max_height_calc, Option::None);
                 }
             }
         },
@@ -578,29 +578,29 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::Auto) {
                 style.min_height = 0;
                 style.min_height_auto = true;
-                style.min_height_calc = Option::None;
+                set_rare!(style, mixed, min_height_calc, Option::None);
             } else if let CssValue::Inherit = decl.value {
                 if let Some(parent) = parent_style {
                     style.min_height = parent.min_height;
                     style.min_height_auto = parent.min_height_auto;
-                    style.min_height_calc = parent.min_height_calc;
+                    set_rare!(style, mixed, min_height_calc, parent.mixed.min_height_calc);
                 } else {
                     style.min_height = 0;
                     style.min_height_auto = true;
-                    style.min_height_calc = Option::None;
+                    set_rare!(style, mixed, min_height_calc, Option::None);
                 }
             } else if let CssValue::Calc(px, pct) = decl.value {
                 style.min_height = 0;
-                style.min_height_calc = Some((px, pct));
+                set_rare!(style, mixed, min_height_calc, Some((px, pct)));
                 style.min_height_auto = false;
             } else if let CssValue::Percentage(pct) = decl.value {
                 style.min_height = 0;
-                style.min_height_calc = Some((0, pct));
+                set_rare!(style, mixed, min_height_calc, Some((0, pct)));
                 style.min_height_auto = false;
             } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.min_height = px;
                 style.min_height_auto = false;
-                style.min_height_calc = Option::None;
+                set_rare!(style, mixed, min_height_calc, Option::None);
             }
         }
         // Margin properties — track `auto` for centering.
@@ -614,20 +614,20 @@ pub fn apply_declaration(
                 style.margin_bottom_auto = true;
                 style.margin_right = 0;
                 style.margin_right_auto = true;
-                style.margin_top_calc = Option::None;
-                style.margin_right_calc = Option::None;
-                style.margin_bottom_calc = Option::None;
-                style.margin_left_calc = Option::None;
+                set_rare!(style, mixed, margin_top_calc, Option::None);
+                set_rare!(style, mixed, margin_right_calc, Option::None);
+                set_rare!(style, mixed, margin_bottom_calc, Option::None);
+                set_rare!(style, mixed, margin_left_calc, Option::None);
             } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 let calc = Some((px, pct));
                 style.margin_top = 0;
                 style.margin_right = 0;
                 style.margin_bottom = 0;
                 style.margin_left = 0;
-                style.margin_top_calc = calc;
-                style.margin_right_calc = calc;
-                style.margin_bottom_calc = calc;
-                style.margin_left_calc = calc;
+                set_rare!(style, mixed, margin_top_calc, calc);
+                set_rare!(style, mixed, margin_right_calc, calc);
+                set_rare!(style, mixed, margin_bottom_calc, calc);
+                set_rare!(style, mixed, margin_left_calc, calc);
                 style.margin_top_auto = false;
                 style.margin_left_auto = false;
                 style.margin_bottom_auto = false;
@@ -637,10 +637,10 @@ pub fn apply_declaration(
                 style.margin_right = px;
                 style.margin_bottom = px;
                 style.margin_left = px;
-                style.margin_top_calc = Option::None;
-                style.margin_right_calc = Option::None;
-                style.margin_bottom_calc = Option::None;
-                style.margin_left_calc = Option::None;
+                set_rare!(style, mixed, margin_top_calc, Option::None);
+                set_rare!(style, mixed, margin_right_calc, Option::None);
+                set_rare!(style, mixed, margin_bottom_calc, Option::None);
+                set_rare!(style, mixed, margin_left_calc, Option::None);
                 style.margin_top_auto = false;
                 style.margin_left_auto = false;
                 style.margin_bottom_auto = false;
@@ -651,14 +651,14 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::Auto) {
                 style.margin_top = 0;
                 style.margin_top_auto = true;
-                style.margin_top_calc = Option::None;
+                set_rare!(style, mixed, margin_top_calc, Option::None);
             } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 style.margin_top = 0;
-                style.margin_top_calc = Some((px, pct));
+                set_rare!(style, mixed, margin_top_calc, Some((px, pct)));
                 style.margin_top_auto = false;
             } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.margin_top = px;
-                style.margin_top_calc = Option::None;
+                set_rare!(style, mixed, margin_top_calc, Option::None);
                 style.margin_top_auto = false;
             }
         }
@@ -666,14 +666,14 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::Auto) {
                 style.margin_right = 0;
                 style.margin_right_auto = true;
-                style.margin_right_calc = Option::None;
+                set_rare!(style, mixed, margin_right_calc, Option::None);
             } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 style.margin_right = 0;
-                style.margin_right_calc = Some((px, pct));
+                set_rare!(style, mixed, margin_right_calc, Some((px, pct)));
                 style.margin_right_auto = false;
             } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.margin_right = px;
-                style.margin_right_calc = Option::None;
+                set_rare!(style, mixed, margin_right_calc, Option::None);
                 style.margin_right_auto = false;
             }
         }
@@ -681,14 +681,14 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::Auto) {
                 style.margin_bottom = 0;
                 style.margin_bottom_auto = true;
-                style.margin_bottom_calc = Option::None;
+                set_rare!(style, mixed, margin_bottom_calc, Option::None);
             } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 style.margin_bottom = 0;
-                style.margin_bottom_calc = Some((px, pct));
+                set_rare!(style, mixed, margin_bottom_calc, Some((px, pct)));
                 style.margin_bottom_auto = false;
             } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.margin_bottom = px;
-                style.margin_bottom_calc = Option::None;
+                set_rare!(style, mixed, margin_bottom_calc, Option::None);
                 style.margin_bottom_auto = false;
             }
         }
@@ -696,14 +696,14 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::Auto) {
                 style.margin_left = 0;
                 style.margin_left_auto = true;
-                style.margin_left_calc = Option::None;
+                set_rare!(style, mixed, margin_left_calc, Option::None);
             } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 style.margin_left = 0;
-                style.margin_left_calc = Some((px, pct));
+                set_rare!(style, mixed, margin_left_calc, Some((px, pct)));
                 style.margin_left_auto = false;
             } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.margin_left = px;
-                style.margin_left_calc = Option::None;
+                set_rare!(style, mixed, margin_left_calc, Option::None);
                 style.margin_left_auto = false;
             }
         }
@@ -712,50 +712,58 @@ pub fn apply_declaration(
             if let CssValue::Keyword(ref value) = decl.value {
                 apply_padding_shorthand(style, value, parent_fs, root_fs);
             } else if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
-                (style.padding_top, style.padding_top_pct) = size;
-                (style.padding_right, style.padding_right_pct) = size;
-                (style.padding_bottom, style.padding_bottom_pct) = size;
-                (style.padding_left, style.padding_left_pct) = size;
+                style.padding_top = size.0;
+                set_rare!(style, mixed, padding_top_pct, size.1);
+                style.padding_right = size.0;
+                set_rare!(style, mixed, padding_right_pct, size.1);
+                style.padding_bottom = size.0;
+                set_rare!(style, mixed, padding_bottom_pct, size.1);
+                style.padding_left = size.0;
+                set_rare!(style, mixed, padding_left_pct, size.1);
             }
         }
         Property::PaddingTop => {
             if matches!(decl.value, CssValue::Inherit) {
                 if let Some(parent) = parent_style {
                     style.padding_top = parent.padding_top;
-                    style.padding_top_pct = parent.padding_top_pct;
+                    set_rare!(style, mixed, padding_top_pct, parent.mixed.padding_top_pct);
                 }
             } else if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
-                (style.padding_top, style.padding_top_pct) = size;
+                style.padding_top = size.0;
+                set_rare!(style, mixed, padding_top_pct, size.1);
             }
         }
         Property::PaddingRight => {
             if matches!(decl.value, CssValue::Inherit) {
                 if let Some(parent) = parent_style {
                     style.padding_right = parent.padding_right;
-                    style.padding_right_pct = parent.padding_right_pct;
+                    set_rare!(style, mixed, padding_right_pct, parent.mixed.padding_right_pct);
                 }
             } else if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
-                (style.padding_right, style.padding_right_pct) = size;
+                style.padding_right = size.0;
+                set_rare!(style, mixed, padding_right_pct, size.1);
             }
         }
         Property::PaddingBottom => {
             if matches!(decl.value, CssValue::Inherit) {
                 if let Some(parent) = parent_style {
                     style.padding_bottom = parent.padding_bottom;
-                    style.padding_bottom_pct = parent.padding_bottom_pct;
+                    set_rare!(style, mixed, padding_bottom_pct, parent.mixed.padding_bottom_pct);
                 }
             } else if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
-                (style.padding_bottom, style.padding_bottom_pct) = size;
+                style.padding_bottom = size.0;
+                set_rare!(style, mixed, padding_bottom_pct, size.1);
             }
         }
         Property::PaddingLeft => {
             if matches!(decl.value, CssValue::Inherit) {
                 if let Some(parent) = parent_style {
                     style.padding_left = parent.padding_left;
-                    style.padding_left_pct = parent.padding_left_pct;
+                    set_rare!(style, mixed, padding_left_pct, parent.mixed.padding_left_pct);
                 }
             } else if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
-                (style.padding_left, style.padding_left_pct) = size;
+                style.padding_left = size.0;
+                set_rare!(style, mixed, padding_left_pct, size.1);
             }
         }
         Property::BorderWidth => {
@@ -904,13 +912,13 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::Inherit) {
                 if let Some(parent) = parent_style {
                     style.top = parent.top;
-                    style.top_calc = parent.top_calc;
+                    set_rare!(style, mixed, top_calc, parent.mixed.top_calc);
                 }
             } else {
                 apply_inset_side(
                     &decl.value,
                     &mut style.top,
-                    &mut style.top_calc,
+                    &mut style.mixed.top_calc,
                     parent_fs,
                     root_fs,
                 );
@@ -920,13 +928,13 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::Inherit) {
                 if let Some(parent) = parent_style {
                     style.right_offset = parent.right_offset;
-                    style.right_calc = parent.right_calc;
+                    set_rare!(style, mixed, right_calc, parent.mixed.right_calc);
                 }
             } else {
                 apply_inset_side(
                     &decl.value,
                     &mut style.right_offset,
-                    &mut style.right_calc,
+                    &mut style.mixed.right_calc,
                     parent_fs,
                     root_fs,
                 );
@@ -936,13 +944,13 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::Inherit) {
                 if let Some(parent) = parent_style {
                     style.bottom_offset = parent.bottom_offset;
-                    style.bottom_calc = parent.bottom_calc;
+                    set_rare!(style, mixed, bottom_calc, parent.mixed.bottom_calc);
                 }
             } else {
                 apply_inset_side(
                     &decl.value,
                     &mut style.bottom_offset,
-                    &mut style.bottom_calc,
+                    &mut style.mixed.bottom_calc,
                     parent_fs,
                     root_fs,
                 );
@@ -952,13 +960,13 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::Inherit) {
                 if let Some(parent) = parent_style {
                     style.left_offset = parent.left_offset;
-                    style.left_calc = parent.left_calc;
+                    set_rare!(style, mixed, left_calc, parent.mixed.left_calc);
                 }
             } else {
                 apply_inset_side(
                     &decl.value,
                     &mut style.left_offset,
-                    &mut style.left_calc,
+                    &mut style.mixed.left_calc,
                     parent_fs,
                     root_fs,
                 );
@@ -1099,9 +1107,9 @@ pub fn apply_declaration(
             }
         }
         Property::FlexBasis => {
-            style.flex_basis_calc = Option::None;
+            set_rare!(style, mixed, flex_basis_calc, Option::None);
             if let CssValue::Calc(px, pct @ (1.. | ..=-1)) = decl.value {
-                style.flex_basis_calc = Some((px, pct));
+                set_rare!(style, mixed, flex_basis_calc, Some((px, pct)));
                 (style.flex_basis, style.flex_basis_pct) = (Option::None, Option::None);
             } else if matches!(decl.value, CssValue::Auto) {
                 style.flex_basis = Option::None;
@@ -1225,24 +1233,23 @@ pub fn apply_declaration(
         // Transitions
         Property::Transition => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.transitions = parse_transition_shorthand(kw);
+                set_rare!(style, effects, transitions, parse_transition_shorthand(kw));
             }
         }
         Property::TransitionProperty => {
             // Set property names on existing TransitionDef entries, or create one.
             if let CssValue::Keyword(ref kw) = decl.value {
                 let names: Vec<&str> = kw.split(',').map(|s| s.trim()).collect();
-                style
-                    .transitions
-                    .resize_with(names.len().max(style.transitions.len()), || TransitionDef {
+                let count = names.len().max(style.effects.transitions.len());
+                style.effects.transitions.resize_with(count, || TransitionDef {
                         property: String::new(),
                         duration_ms: 0,
                         timing: TimingFunction::Ease,
                         delay_ms: 0,
                     });
                 for (i, name) in names.iter().enumerate() {
-                    if i < style.transitions.len() {
-                        style.transitions[i].property = name.to_ascii_lowercase();
+                    if i < style.effects.transitions.len() {
+                        style.effects.transitions[i].property = name.to_ascii_lowercase();
                     }
                 }
             }
@@ -1250,15 +1257,15 @@ pub fn apply_declaration(
         Property::TransitionDuration => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 let ms = parse_time_ms(kw);
-                if style.transitions.is_empty() {
-                    style.transitions.push(TransitionDef {
+                if style.effects.transitions.is_empty() {
+                    style.effects.transitions.push(TransitionDef {
                         property: String::from("all"),
                         duration_ms: ms,
                         timing: TimingFunction::Ease,
                         delay_ms: 0,
                     });
                 } else {
-                    for t in &mut style.transitions {
+                    for t in &mut style.effects.transitions {
                         t.duration_ms = ms;
                     }
                 }
@@ -1267,15 +1274,15 @@ pub fn apply_declaration(
         Property::TransitionTimingFunction => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 let tf = parse_timing_function(kw);
-                if style.transitions.is_empty() {
-                    style.transitions.push(TransitionDef {
+                if style.effects.transitions.is_empty() {
+                    style.effects.transitions.push(TransitionDef {
                         property: String::from("all"),
                         duration_ms: 0,
                         timing: tf,
                         delay_ms: 0,
                     });
                 } else {
-                    for t in &mut style.transitions {
+                    for t in &mut style.effects.transitions {
                         t.timing = tf;
                     }
                 }
@@ -1284,15 +1291,15 @@ pub fn apply_declaration(
         Property::TransitionDelay => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 let ms = parse_time_ms(kw);
-                if style.transitions.is_empty() {
-                    style.transitions.push(TransitionDef {
+                if style.effects.transitions.is_empty() {
+                    style.effects.transitions.push(TransitionDef {
                         property: String::from("all"),
                         duration_ms: 0,
                         timing: TimingFunction::Ease,
                         delay_ms: ms,
                     });
                 } else {
-                    for t in &mut style.transitions {
+                    for t in &mut style.effects.transitions {
                         t.delay_ms = ms;
                     }
                 }
@@ -1301,15 +1308,14 @@ pub fn apply_declaration(
         // Animations
         Property::Animation => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.animations = parse_animation_shorthand(kw);
+                set_rare!(style, effects, animations, parse_animation_shorthand(kw));
             }
         }
         Property::AnimationName => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 let names: Vec<&str> = kw.split(',').map(|s| s.trim()).collect();
-                style
-                    .animations
-                    .resize_with(names.len().max(style.animations.len()), || AnimationDef {
+                let count = names.len().max(style.effects.animations.len());
+                style.effects.animations.resize_with(count, || AnimationDef {
                         name: String::new(),
                         duration_ms: 0,
                         timing: TimingFunction::Ease,
@@ -1321,8 +1327,8 @@ pub fn apply_declaration(
                         fill_forwards: false,
                     });
                 for (i, name) in names.iter().enumerate() {
-                    if i < style.animations.len() {
-                        style.animations[i].name = name.to_ascii_lowercase();
+                    if i < style.effects.animations.len() {
+                        style.effects.animations[i].name = name.to_ascii_lowercase();
                     }
                 }
             }
@@ -1330,8 +1336,8 @@ pub fn apply_declaration(
         Property::AnimationDuration => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 let ms = parse_time_ms(kw);
-                if style.animations.is_empty() {
-                    style.animations.push(AnimationDef {
+                if style.effects.animations.is_empty() {
+                    style.effects.animations.push(AnimationDef {
                         name: String::new(),
                         duration_ms: ms,
                         timing: TimingFunction::Ease,
@@ -1343,7 +1349,7 @@ pub fn apply_declaration(
                         fill_forwards: false,
                     });
                 } else {
-                    for a in &mut style.animations {
+                    for a in &mut style.effects.animations {
                         a.duration_ms = ms;
                     }
                 }
@@ -1352,7 +1358,7 @@ pub fn apply_declaration(
         Property::AnimationTimingFunction => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 let tf = parse_timing_function(kw);
-                for a in &mut style.animations {
+                for a in &mut style.effects.animations {
                     a.timing = tf;
                 }
             }
@@ -1360,7 +1366,7 @@ pub fn apply_declaration(
         Property::AnimationDelay => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 let ms = parse_time_ms(kw);
-                for a in &mut style.animations {
+                for a in &mut style.effects.animations {
                     a.delay_ms = ms;
                 }
             }
@@ -1372,12 +1378,12 @@ pub fn apply_declaration(
                 } else {
                     kw.parse::<u32>().unwrap_or(1)
                 };
-                for a in &mut style.animations {
+                for a in &mut style.effects.animations {
                     a.iteration_count = count;
                 }
             } else if let CssValue::Number(v) = decl.value {
                 let count = (v / 100) as u32;
-                for a in &mut style.animations {
+                for a in &mut style.effects.animations {
                     a.iteration_count = count;
                 }
             }
@@ -1385,7 +1391,7 @@ pub fn apply_declaration(
         Property::AnimationDirection => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 let alt = kw == "alternate" || kw == "alternate-reverse";
-                for a in &mut style.animations {
+                for a in &mut style.effects.animations {
                     a.alternate = alt;
                     a.reverse = kw == "reverse" || kw == "alternate-reverse";
                 }
@@ -1393,7 +1399,7 @@ pub fn apply_declaration(
         }
         Property::AnimationFillMode => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                for a in &mut style.animations {
+                for a in &mut style.effects.animations {
                     a.fill_forwards = matches!(kw.as_str(), "both" | "forwards");
                     a.fill_backwards = matches!(kw.as_str(), "both" | "backwards");
                 }
@@ -1605,29 +1611,29 @@ pub fn apply_declaration(
         }
         // Outline
         Property::OutlineWidth => {
-            resolve_border_width(&decl.value, parent_fs, root_fs, &mut style.outline_width);
+            resolve_border_width(&decl.value, parent_fs, root_fs, &mut style.effects.outline_width);
         }
         Property::OutlineColor => {
             match decl.value {
-                CssValue::Color(c) => style.outline_color = c,
-                CssValue::CurrentColor => style.outline_color = style.color,
+                CssValue::Color(c) => set_rare!(style, effects, outline_color, c),
+                CssValue::CurrentColor => set_rare!(style, effects, outline_color, style.color),
                 _ => {}
             }
         }
         Property::OutlineStyle => {
-            style.outline_style = resolve_border_style_val(&decl.value);
+            set_rare!(style, effects, outline_style, resolve_border_style_val(&decl.value));
         }
         Property::OutlineOffset => {
             if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                style.outline_offset = px;
+                set_rare!(style, effects, outline_offset, px);
             }
         }
         // Shadows
         Property::BoxShadow => {
             if matches!(decl.value, CssValue::None) {
-                style.box_shadows.clear();
+                style.effects.box_shadows.clear();
             } else if let CssValue::Keyword(ref kw) = decl.value {
-                style.box_shadows = parse_box_shadows(kw, parent_fs, root_fs);
+                set_rare!(style, effects, box_shadows, parse_box_shadows(kw, parent_fs, root_fs));
             }
         }
         Property::TextShadow => {
@@ -1646,26 +1652,26 @@ pub fn apply_declaration(
         // Content
         Property::Content => {
             if matches!(decl.value, CssValue::None) {
-                style.content = Option::None;
-                style.content_template = Option::None;
-                style.content_url = Option::None;
+                set_rare!(style, generated, content, Option::None);
+                set_rare!(style, generated, content_template, Option::None);
+                set_rare!(style, generated, content_url, Option::None);
             } else if let CssValue::Keyword(ref kw) = decl.value {
                 // Use the full content value parser for proper multi-value handling.
                 let (text, url) = parse_content_value(kw.as_str());
-                style.content = text;
-                style.content_template = Option::None;
-                style.content_url = url;
+                set_rare!(style, generated, content, text);
+                set_rare!(style, generated, content_template, Option::None);
+                set_rare!(style, generated, content_url, url);
             }
         }
         Property::ObjectFit => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.object_fit = match kw.as_str() {
+                style.effects.object_fit = match kw.as_str() {
                     "fill" => ObjectFit::Fill,
                     "contain" => ObjectFit::Contain,
                     "cover" => ObjectFit::Cover,
                     "none" => ObjectFit::None,
                     "scale-down" => ObjectFit::ScaleDown,
-                    _ => style.object_fit,
+                    _ => style.effects.object_fit,
                 };
             }
         }
@@ -1673,10 +1679,10 @@ pub fn apply_declaration(
             if let CssValue::Keyword(ref kw) = decl.value {
                 let (x, x_is_percent, y, y_is_percent) =
                     parse_position_pair(kw, parent_fs, root_fs, 5000, true, 5000, true);
-                style.object_position_x = x;
-                style.object_position_x_is_percent = x_is_percent;
-                style.object_position_y = y;
-                style.object_position_y_is_percent = y_is_percent;
+                set_rare!(style, effects, object_position_x, x);
+                set_rare!(style, effects, object_position_x_is_percent, x_is_percent);
+                set_rare!(style, effects, object_position_y, y);
+                set_rare!(style, effects, object_position_y_is_percent, y_is_percent);
             }
         }
         Property::Transform => {
@@ -1684,13 +1690,13 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::None)
                 || matches!(decl.value, CssValue::Keyword(ref k) if k == "none")
             {
-                style.transform_tx = 0;
-                style.transform_ty = 0;
-                style.transform_tx_pct = 0;
-                style.transform_ty_pct = 0;
-                style.transform_sx = 1000;
-                style.transform_sy = 1000;
-                style.transform_rotate = 0;
+                set_rare!(style, effects, transform_tx, 0);
+                set_rare!(style, effects, transform_ty, 0);
+                set_rare!(style, effects, transform_tx_pct, 0);
+                set_rare!(style, effects, transform_ty_pct, 0);
+                set_rare!(style, effects, transform_sx, 1000);
+                set_rare!(style, effects, transform_sy, 1000);
+                set_rare!(style, effects, transform_rotate, 0);
             } else if let CssValue::Keyword(ref kw) = decl.value {
                 let s = kw.as_str();
                 let mut tx = 0i32;
@@ -1718,10 +1724,10 @@ pub fn apply_declaration(
                             ty = px;
                             ty_pct = pct;
                         }
-                        style.transform_tx = tx;
-                        style.transform_ty = ty;
-                        style.transform_tx_pct = tx_pct;
-                        style.transform_ty_pct = ty_pct;
+                        set_rare!(style, effects, transform_tx, tx);
+                        set_rare!(style, effects, transform_ty, ty);
+                        set_rare!(style, effects, transform_tx_pct, tx_pct);
+                        set_rare!(style, effects, transform_ty_pct, ty_pct);
                         return;
                     }
                 }
@@ -1839,63 +1845,63 @@ pub fn apply_declaration(
                     }
                 }
                 if has_scale {
-                    style.transform_sx = sx;
-                    style.transform_sy = sy;
+                    set_rare!(style, effects, transform_sx, sx);
+                    set_rare!(style, effects, transform_sy, sy);
                 }
                 if let Some(angle) = rotation {
-                    style.transform_rotate = angle;
+                    set_rare!(style, effects, transform_rotate, angle);
                 }
-                style.transform_tx = tx;
-                style.transform_ty = ty;
-                style.transform_tx_pct = tx_pct;
-                style.transform_ty_pct = ty_pct;
+                set_rare!(style, effects, transform_tx, tx);
+                set_rare!(style, effects, transform_ty, ty);
+                set_rare!(style, effects, transform_tx_pct, tx_pct);
+                set_rare!(style, effects, transform_ty_pct, ty_pct);
             }
         }
         Property::Translate => {
             if matches!(decl.value, CssValue::None)
                 || matches!(decl.value, CssValue::Keyword(ref k) if k == "none")
             {
-                style.transform_tx = 0;
-                style.transform_ty = 0;
-                style.transform_tx_pct = 0;
-                style.transform_ty_pct = 0;
+                set_rare!(style, effects, transform_tx, 0);
+                set_rare!(style, effects, transform_ty, 0);
+                set_rare!(style, effects, transform_tx_pct, 0);
+                set_rare!(style, effects, transform_ty_pct, 0);
             } else if let Some((tx, ty, tx_pct, ty_pct)) =
                 parse_individual_translate(&decl.value, parent_fs, root_fs)
             {
-                style.transform_tx = tx;
-                style.transform_ty = ty;
-                style.transform_tx_pct = tx_pct;
-                style.transform_ty_pct = ty_pct;
+                set_rare!(style, effects, transform_tx, tx);
+                set_rare!(style, effects, transform_ty, ty);
+                set_rare!(style, effects, transform_tx_pct, tx_pct);
+                set_rare!(style, effects, transform_ty_pct, ty_pct);
             }
         }
         Property::Scale => {
             if matches!(decl.value, CssValue::None)
                 || matches!(decl.value, CssValue::Keyword(ref k) if k == "none")
             {
-                style.transform_sx = 1000;
-                style.transform_sy = 1000;
+                set_rare!(style, effects, transform_sx, 1000);
+                set_rare!(style, effects, transform_sy, 1000);
             } else if let Some((sx, sy)) = parse_individual_scale(&decl.value) {
-                style.transform_sx = sx;
-                style.transform_sy = sy;
+                set_rare!(style, effects, transform_sx, sx);
+                set_rare!(style, effects, transform_sy, sy);
             }
         }
         Property::Rotate => {
             if matches!(decl.value, CssValue::None)
                 || matches!(decl.value, CssValue::Keyword(ref k) if k == "none")
             {
-                style.transform_rotate = 0;
+                set_rare!(style, effects, transform_rotate, 0);
             } else if let Some(deg100) = parse_individual_rotate(&decl.value) {
-                style.transform_rotate = deg100;
+                set_rare!(style, effects, transform_rotate, deg100);
             }
         }
         Property::TransformOrigin => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 let (x, x_is_percent, y, y_is_percent) =
                     parse_position_pair(kw, parent_fs, root_fs, 5000, true, 5000, true);
-                style.transform_origin_x = x;
-                style.transform_origin_x_is_percent = x_is_percent;
-                style.transform_origin_y = y;
-                style.transform_origin_y_is_percent = y_is_percent;
+                set_rare!(style, effects, transform_origin_x, x);
+                set_rare!(style, effects, transform_origin_x_is_percent, x_is_percent);
+                set_rare!(style, effects, transform_origin_y, y);
+                set_rare!(style, effects, transform_origin_y_is_percent, y_is_percent);
             }
         }
         Property::AlignContent => {
@@ -1947,10 +1953,10 @@ pub fn apply_declaration(
         // Filter
         Property::Filter => {
             if matches!(decl.value, CssValue::None) {
-                style.filter = FilterVal::none();
+                set_rare!(style, effects, filter, FilterVal::none());
             } else if let CssValue::Keyword(ref kw) = decl.value {
                 if let Some(filter) = parse_filter_value(kw, parent_fs, root_fs) {
-                    style.filter = filter;
+                    set_rare!(style, effects, filter, filter);
                 }
             }
         }
@@ -2109,33 +2115,33 @@ pub fn apply_declaration(
         // Clip path
         Property::ClipPath => {
             if matches!(decl.value, CssValue::None) {
-                style.clip_path = ClipPathVal::None;
+                set_rare!(style, effects, clip_path, ClipPathVal::None);
             } else if let CssValue::Keyword(ref kw) = decl.value {
-                style.clip_path = parse_clip_path_value(kw, parent_fs, root_fs);
+                set_rare!(style, effects, clip_path, parse_clip_path_value(kw, parent_fs, root_fs));
             }
         }
         Property::Clip => {
             // `clip: rect(top, right, bottom, left)` for absolutely-positioned elements.
             // `clip: auto` clears the clip rect.
             if matches!(decl.value, CssValue::Auto) || matches!(decl.value, CssValue::None) {
-                style.clip_rect = Option::None;
+                set_rare!(style, effects, clip_rect, Option::None);
             } else if let CssValue::Keyword(ref kw) = decl.value {
-                style.clip_rect = parse_clip_rect(kw, parent_fs, root_fs);
+                set_rare!(style, effects, clip_rect, parse_clip_rect(kw, parent_fs, root_fs));
             }
         }
         // CSS counters
         Property::CounterReset => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.counter_reset = Some(kw.clone());
+                set_rare!(style, generated, counter_reset, Some(kw.clone()));
             } else if matches!(decl.value, CssValue::None) {
-                style.counter_reset = Option::None;
+                set_rare!(style, generated, counter_reset, Option::None);
             }
         }
         Property::CounterIncrement => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.counter_increment = Some(kw.clone());
+                set_rare!(style, generated, counter_increment, Some(kw.clone()));
             } else if matches!(decl.value, CssValue::None) {
-                style.counter_increment = Option::None;
+                set_rare!(style, generated, counter_increment, Option::None);
             }
         }
         // Inset shorthand is expanded before reaching here.
@@ -2143,28 +2149,28 @@ pub fn apply_declaration(
             apply_inset_side(
                 &decl.value,
                 &mut style.top,
-                &mut style.top_calc,
+                &mut style.mixed.top_calc,
                 parent_fs,
                 root_fs,
             );
             apply_inset_side(
                 &decl.value,
                 &mut style.right_offset,
-                &mut style.right_calc,
+                &mut style.mixed.right_calc,
                 parent_fs,
                 root_fs,
             );
             apply_inset_side(
                 &decl.value,
                 &mut style.bottom_offset,
-                &mut style.bottom_calc,
+                &mut style.mixed.bottom_calc,
                 parent_fs,
                 root_fs,
             );
             apply_inset_side(
                 &decl.value,
                 &mut style.left_offset,
-                &mut style.left_calc,
+                &mut style.mixed.left_calc,
                 parent_fs,
                 root_fs,
             );
@@ -2177,14 +2183,14 @@ pub fn apply_declaration(
             apply_inset_side(
                 &decl.value,
                 &mut style.left_offset,
-                &mut style.left_calc,
+                &mut style.mixed.left_calc,
                 parent_fs,
                 root_fs,
             );
             apply_inset_side(
                 &decl.value,
                 &mut style.right_offset,
-                &mut style.right_calc,
+                &mut style.mixed.right_calc,
                 parent_fs,
                 root_fs,
             );
@@ -2193,14 +2199,14 @@ pub fn apply_declaration(
             apply_inset_side(
                 &decl.value,
                 &mut style.top,
-                &mut style.top_calc,
+                &mut style.mixed.top_calc,
                 parent_fs,
                 root_fs,
             );
             apply_inset_side(
                 &decl.value,
                 &mut style.bottom_offset,
-                &mut style.bottom_calc,
+                &mut style.mixed.bottom_calc,
                 parent_fs,
                 root_fs,
             );
@@ -2254,35 +2260,35 @@ pub fn apply_declaration(
         // Grid container properties
         Property::GridTemplateColumns => {
             if let Some(list) = decode_track_list(&decl.value, TrackUnits { font_size: style.font_size, root_font_size: root_fs }) {
-                style.grid_template_columns = list;
+                set_rare!(style, grid, grid_template_columns, list);
             }
         }
         Property::GridTemplateRows => {
             if let Some(list) = decode_track_list(&decl.value, TrackUnits { font_size: style.font_size, root_font_size: root_fs }) {
-                style.grid_template_rows = list;
+                set_rare!(style, grid, grid_template_rows, list);
             }
         }
         Property::GridTemplateAreas => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.grid_template_areas = parse_grid_template_areas_value(kw);
+                set_rare!(style, grid, grid_template_areas, parse_grid_template_areas_value(kw));
             }
         }
         // GridTemplate shorthand is expanded before reaching here.
         Property::GridTemplate | Property::Grid | Property::All | Property::Font | Property::FontDetails => {}
         Property::GridAutoColumns => {
             if let Some(tracks) = decode_auto_tracks(&decl.value, TrackUnits { font_size: style.font_size, root_font_size: root_fs }) {
-                style.grid_auto_columns = tracks;
+                set_rare!(style, grid, grid_auto_columns, tracks);
             }
         }
         Property::GridAutoRows => {
             if let Some(tracks) = decode_auto_tracks(&decl.value, TrackUnits { font_size: style.font_size, root_font_size: root_fs }) {
-                style.grid_auto_rows = tracks;
+                set_rare!(style, grid, grid_auto_rows, tracks);
             }
         }
         Property::GridAutoFlow => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.grid_auto_flow_column = kw.contains("column");
-                style.grid_auto_flow_dense = kw.contains("dense");
+                set_rare!(style, grid, grid_auto_flow_column, kw.contains("column"));
+                set_rare!(style, grid, grid_auto_flow_dense, kw.contains("dense"));
             }
         }
         Property::JustifyItems => {
@@ -2296,49 +2302,49 @@ pub fn apply_declaration(
         Property::GridColumn => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 let (start, end) = parse_grid_line_pair(kw);
-                style.grid_column_start = start;
-                style.grid_column_end = end;
+                set_rare!(style, grid, grid_column_start, start);
+                set_rare!(style, grid, grid_column_end, end);
             } else if let Some(n) = try_integer(&decl.value) {
-                style.grid_column_start = GridLine::Index(n);
-                style.grid_column_end = GridLine::Auto;
+                set_rare!(style, grid, grid_column_start, GridLine::Index(n));
+                set_rare!(style, grid, grid_column_end, GridLine::Auto);
             }
         }
         Property::GridColumnStart => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.grid_column_start = parse_grid_line(kw);
+                set_rare!(style, grid, grid_column_start, parse_grid_line(kw));
             } else if let Some(n) = try_integer(&decl.value) {
-                style.grid_column_start = GridLine::Index(n);
+                set_rare!(style, grid, grid_column_start, GridLine::Index(n));
             }
         }
         Property::GridColumnEnd => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.grid_column_end = parse_grid_line(kw);
+                set_rare!(style, grid, grid_column_end, parse_grid_line(kw));
             } else if let Some(n) = try_integer(&decl.value) {
-                style.grid_column_end = GridLine::Index(n);
+                set_rare!(style, grid, grid_column_end, GridLine::Index(n));
             }
         }
         Property::GridRow => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 let (start, end) = parse_grid_line_pair(kw);
-                style.grid_row_start = start;
-                style.grid_row_end = end;
+                set_rare!(style, grid, grid_row_start, start);
+                set_rare!(style, grid, grid_row_end, end);
             } else if let Some(n) = try_integer(&decl.value) {
-                style.grid_row_start = GridLine::Index(n);
-                style.grid_row_end = GridLine::Auto;
+                set_rare!(style, grid, grid_row_start, GridLine::Index(n));
+                set_rare!(style, grid, grid_row_end, GridLine::Auto);
             }
         }
         Property::GridRowStart => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.grid_row_start = parse_grid_line(kw);
+                set_rare!(style, grid, grid_row_start, parse_grid_line(kw));
             } else if let Some(n) = try_integer(&decl.value) {
-                style.grid_row_start = GridLine::Index(n);
+                set_rare!(style, grid, grid_row_start, GridLine::Index(n));
             }
         }
         Property::GridRowEnd => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.grid_row_end = parse_grid_line(kw);
+                set_rare!(style, grid, grid_row_end, parse_grid_line(kw));
             } else if let Some(n) = try_integer(&decl.value) {
-                style.grid_row_end = GridLine::Index(n);
+                set_rare!(style, grid, grid_row_end, GridLine::Index(n));
             }
         }
         Property::GridArea => {
@@ -2351,8 +2357,8 @@ pub fn apply_declaration(
             let row_start = lines.next().unwrap_or(GridLine::Auto);
             let column_start = lines.next().unwrap_or_else(|| omitted_grid_line(&row_start));
             let row_end = lines.next().unwrap_or_else(|| omitted_grid_line(&row_start));
-            style.grid_column_end = lines.next().unwrap_or_else(|| omitted_grid_line(&column_start));
-            (style.grid_row_start, style.grid_column_start, style.grid_row_end) = (row_start, column_start, row_end);
+            set_rare!(style, grid, grid_column_end, lines.next().unwrap_or_else(|| omitted_grid_line(&column_start)));
+            (style.grid.grid_row_start, style.grid.grid_column_start, style.grid.grid_row_end) = (row_start, column_start, row_end);
         }
         // Inline SVG descendants are parsed separately at raster time.
         Property::SvgFill | Property::SvgStroke => {}
@@ -2389,10 +2395,10 @@ pub fn apply_declaration(
         }
         Property::BackdropFilter => {
             if matches!(decl.value, CssValue::None) {
-                style.backdrop_filter = FilterVal::none();
+                set_rare!(style, effects, backdrop_filter, FilterVal::none());
             } else if let CssValue::Keyword(ref kw) = decl.value {
                 if let Some(filter) = parse_filter_value(kw, parent_fs, root_fs) {
-                    style.backdrop_filter = filter;
+                    set_rare!(style, effects, backdrop_filter, filter);
                 }
             }
         }
@@ -2410,35 +2416,39 @@ pub fn apply_declaration(
         // CSS Logical Properties — expand to physical sides (LTR assumption)
         Property::PaddingInline => {
             if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
-                (style.padding_left, style.padding_left_pct) = size;
-                (style.padding_right, style.padding_right_pct) = size;
+                style.padding_left = size.0;
+                set_rare!(style, mixed, padding_left_pct, size.1);
+                style.padding_right = size.0;
+                set_rare!(style, mixed, padding_right_pct, size.1);
             }
         }
         Property::PaddingBlock => {
             if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
-                (style.padding_top, style.padding_top_pct) = size;
-                (style.padding_bottom, style.padding_bottom_pct) = size;
+                style.padding_top = size.0;
+                set_rare!(style, mixed, padding_top_pct, size.1);
+                style.padding_bottom = size.0;
+                set_rare!(style, mixed, padding_bottom_pct, size.1);
             }
         }
         Property::MarginInline => {
             if matches!(decl.value, CssValue::Auto) {
                 style.margin_left_auto = true;
                 style.margin_right_auto = true;
-                style.margin_left_calc = Option::None;
-                style.margin_right_calc = Option::None;
+                set_rare!(style, mixed, margin_left_calc, Option::None);
+                set_rare!(style, mixed, margin_right_calc, Option::None);
             } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 let calc = Some((px, pct));
                 style.margin_left = 0;
                 style.margin_right = 0;
-                style.margin_left_calc = calc;
-                style.margin_right_calc = calc;
+                set_rare!(style, mixed, margin_left_calc, calc);
+                set_rare!(style, mixed, margin_right_calc, calc);
                 style.margin_left_auto = false;
                 style.margin_right_auto = false;
             } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.margin_left = px;
                 style.margin_right = px;
-                style.margin_left_calc = Option::None;
-                style.margin_right_calc = Option::None;
+                set_rare!(style, mixed, margin_left_calc, Option::None);
+                set_rare!(style, mixed, margin_right_calc, Option::None);
                 style.margin_left_auto = false;
                 style.margin_right_auto = false;
             }
@@ -2447,21 +2457,21 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::Auto) {
                 style.margin_top_auto = true;
                 style.margin_bottom_auto = true;
-                style.margin_top_calc = Option::None;
-                style.margin_bottom_calc = Option::None;
+                set_rare!(style, mixed, margin_top_calc, Option::None);
+                set_rare!(style, mixed, margin_bottom_calc, Option::None);
             } else if let Some((px, pct)) = relative_margin(&decl.value) {
                 let calc = Some((px, pct));
                 style.margin_top = 0;
                 style.margin_bottom = 0;
-                style.margin_top_calc = calc;
-                style.margin_bottom_calc = calc;
+                set_rare!(style, mixed, margin_top_calc, calc);
+                set_rare!(style, mixed, margin_bottom_calc, calc);
                 style.margin_top_auto = false;
                 style.margin_bottom_auto = false;
             } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.margin_top = px;
                 style.margin_bottom = px;
-                style.margin_top_calc = Option::None;
-                style.margin_bottom_calc = Option::None;
+                set_rare!(style, mixed, margin_top_calc, Option::None);
+                set_rare!(style, mixed, margin_bottom_calc, Option::None);
                 style.margin_top_auto = false;
                 style.margin_bottom_auto = false;
             }

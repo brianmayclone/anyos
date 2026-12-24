@@ -44,7 +44,7 @@ pub(crate) fn marker(arguments: &str, nested: bool) -> Option<String> {
 pub(crate) fn resolve(dom: &Dom, styles: &[ComputedStyle], pseudo: &mut PseudoStyles) {
     let shows = |slot: &Option<Arc<ComputedStyle>>| {
         slot.as_ref().is_some_and(|style| {
-            style.content_template.is_some() || style.content.as_deref().is_some_and(|text| text.contains('\x01'))
+            style.generated.content_template.is_some() || style.generated.content.as_deref().is_some_and(|text| text.contains('\x01'))
         })
     };
     if !pseudo.before.iter().chain(&pseudo.after).any(shows) {
@@ -55,10 +55,10 @@ pub(crate) fn resolve(dom: &Dom, styles: &[ComputedStyle], pseudo: &mut PseudoSt
     walk(dom, styles, pseudo, 0, 0, &mut state, &mut results);
     for (id, after, template, text) in results {
         let slot = if after { &mut pseudo.after[id] } else { &mut pseudo.before[id] };
-        if let Some(style) = slot.as_mut().filter(|style| style.content.as_ref() != Some(&text)) {
+        if let Some(style) = slot.as_mut().filter(|style| style.generated.content.as_ref() != Some(&text)) {
             let style = Arc::make_mut(style);
-            style.content = Some(text);
-            style.content_template = Some(template);
+            style.generated.content = Some(text);
+            style.generated.content_template = Some(template);
         }
     }
 }
@@ -101,20 +101,20 @@ fn generated<'a>(
 ) {
     let Some(style) = slot.and_then(|slot| slot.as_deref()) else { return };
     apply(style, depth + 1, state);
-    let template = style.content_template.as_ref().or(style.content.as_ref());
+    let template = style.generated.content_template.as_ref().or(style.generated.content.as_ref());
     if let Some(template) = template.filter(|text| text.contains('\x01')) {
         results.push((id, after, template.clone(), fill(template, dom, id, state)));
     }
 }
 
 fn apply<'a>(style: &'a ComputedStyle, depth: usize, state: &mut Vec<Counter<'a>>) {
-    for (name, value) in changes(style.counter_reset.as_deref(), 0) {
+    for (name, value) in changes(style.generated.counter_reset.as_deref(), 0) {
         match state.iter_mut().rev().find(|counter| counter.name.eq_ignore_ascii_case(name)).filter(|counter| counter.depth == depth) {
             Some(counter) => counter.value = value,
             None => state.push(Counter { name, value, depth }),
         }
     }
-    for (name, value) in changes(style.counter_increment.as_deref(), 1) {
+    for (name, value) in changes(style.generated.counter_increment.as_deref(), 1) {
         match state.iter_mut().rev().find(|counter| counter.name.eq_ignore_ascii_case(name)) {
             Some(counter) => counter.value = counter.value.saturating_add(value),
             None => state.push(Counter { name, value, depth }),

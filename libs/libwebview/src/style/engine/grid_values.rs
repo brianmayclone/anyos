@@ -241,7 +241,7 @@ fn apply_padding_shorthand(style: &mut ComputedStyle, value: &str, parent_fs: i3
     };
     apply_padding_side(
         &mut style.padding_top,
-        &mut style.padding_top_pct,
+        &mut style.mixed.padding_top_pct,
         top,
         &Property::PaddingTop,
         parent_fs,
@@ -249,7 +249,7 @@ fn apply_padding_shorthand(style: &mut ComputedStyle, value: &str, parent_fs: i3
     );
     apply_padding_side(
         &mut style.padding_right,
-        &mut style.padding_right_pct,
+        &mut style.mixed.padding_right_pct,
         right,
         &Property::PaddingRight,
         parent_fs,
@@ -257,7 +257,7 @@ fn apply_padding_shorthand(style: &mut ComputedStyle, value: &str, parent_fs: i3
     );
     apply_padding_side(
         &mut style.padding_bottom,
-        &mut style.padding_bottom_pct,
+        &mut style.mixed.padding_bottom_pct,
         bottom,
         &Property::PaddingBottom,
         parent_fs,
@@ -265,7 +265,7 @@ fn apply_padding_shorthand(style: &mut ComputedStyle, value: &str, parent_fs: i3
     );
     apply_padding_side(
         &mut style.padding_left,
-        &mut style.padding_left_pct,
+        &mut style.mixed.padding_left_pct,
         left,
         &Property::PaddingLeft,
         parent_fs,

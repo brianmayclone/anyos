@@ -4098,7 +4098,7 @@ fn debug_dump_interesting_styles(wv: &libwebview::WebView, dom: &libwebview::dom
             continue;
         };
         let shadow_info = style
-            .box_shadows
+            .effects.box_shadows
             .first()
             .map(|s| {
                 format!(
@@ -4121,9 +4121,9 @@ fn debug_dump_interesting_styles(wv: &libwebview::WebView, dom: &libwebview::dom
             style.overflow_y,
             style.font_family,
             style.background_color,
-            background_image_name(&style.background_image),
-            background_clip_name(style.background_clip),
-            background_image_name(&style.mask_image),
+            background_image_name(&style.backdrop.background_image),
+            background_clip_name(style.backdrop.background_clip),
+            background_image_name(&style.mask.mask_image),
             style.flex_grow,
             style.flex_shrink,
             style.flex_basis,
@@ -4134,25 +4134,25 @@ fn debug_dump_interesting_styles(wv: &libwebview::WebView, dom: &libwebview::dom
             align_content_name(style.align_content),
             style.width,
             style.width_pct,
-            style.width_calc,
+            style.mixed.width_calc,
             style.height,
             style.height_pct,
-            style.height_calc,
+            style.mixed.height_calc,
             style.top,
-            style.top_calc,
+            style.mixed.top_calc,
             style.right_offset,
-            style.right_calc,
+            style.mixed.right_calc,
             style.bottom_offset,
-            style.bottom_calc,
+            style.mixed.bottom_calc,
             style.left_offset,
-            style.left_calc,
-            style.transform_tx,
-            style.transform_tx_pct,
-            style.transform_ty,
-            style.transform_ty_pct,
-            style.transform_sx,
-            style.transform_sy,
-            style.transform_rotate,
+            style.mixed.left_calc,
+            style.effects.transform_tx,
+            style.effects.transform_tx_pct,
+            style.effects.transform_ty,
+            style.effects.transform_ty_pct,
+            style.effects.transform_sx,
+            style.effects.transform_sy,
+            style.effects.transform_rotate,
             style.min_width,
             style.min_height,
             style.max_width,
@@ -4169,8 +4169,8 @@ fn debug_dump_interesting_styles(wv: &libwebview::WebView, dom: &libwebview::dom
             style.padding_right,
             style.padding_bottom,
             style.padding_left,
-            style.grid_template_rows.as_ref().map_or(0, |list| list.tracks.len()),
-            style.grid_template_columns.as_ref().map_or(0, |list| list.tracks.len()),
+            style.grid.grid_template_rows.as_ref().map_or(0, |list| list.tracks.len()),
+            style.grid.grid_template_columns.as_ref().map_or(0, |list| list.tracks.len()),
             style.border_width,
             style.border_width,
             style.border_width,
@@ -4179,16 +4179,16 @@ fn debug_dump_interesting_styles(wv: &libwebview::WebView, dom: &libwebview::dom
             style.border_color,
             style.border_color,
             style.border_color,
-            style.outline_width,
-            style.outline_color,
-            border_style_name(style.outline_style),
+            style.effects.outline_width,
+            style.effects.outline_color,
+            border_style_name(style.effects.outline_style),
             style.border_top_left_radius,
             style.border_top_right_radius,
             style.border_bottom_right_radius,
             style.border_bottom_left_radius,
             style.z_index,
             style.opacity,
-            style.box_shadows.len(),
+            style.effects.box_shadows.len(),
             shadow_info
         );
     }
@@ -4249,7 +4249,7 @@ fn debug_dump_named_styles(wv: &libwebview::WebView, dom: &libwebview::dom::Dom)
         let Some(style) = wv.resolved_style_ref(node_id) else {
             continue;
         };
-        let bg_image = match &style.background_image {
+        let bg_image = match &style.backdrop.background_image {
             libwebview::style::BackgroundImageVal::None => "none",
             libwebview::style::BackgroundImageVal::Url(_) => "url",
             libwebview::style::BackgroundImageVal::Gradient(_) => "gradient",
@@ -4260,13 +4260,13 @@ fn debug_dump_named_styles(wv: &libwebview::WebView, dom: &libwebview::dom::Dom)
             id_attr,
             wv.node_bounds(node_id),
             style.top,
-            style.top_calc,
+            style.mixed.top_calc,
             style.left_offset,
-            style.left_calc,
+            style.mixed.left_calc,
             style.right_offset,
-            style.right_calc,
+            style.mixed.right_calc,
             style.bottom_offset,
-            style.bottom_calc,
+            style.mixed.bottom_calc,
             style.padding_top,
             style.padding_right,
             style.padding_bottom,
@@ -4275,8 +4275,8 @@ fn debug_dump_named_styles(wv: &libwebview::WebView, dom: &libwebview::dom::Dom)
             style.margin_right,
             style.margin_bottom,
             style.margin_left,
-            style.background_position_x,
-            style.background_position_y,
+            style.backdrop.background_position_x,
+            style.backdrop.background_position_y,
             bg_image,
         );
     }

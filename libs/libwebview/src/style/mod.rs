@@ -2,6 +2,7 @@ mod engine;
 mod gradient;
 mod initial;
 mod lengths;
+pub mod rare;
 mod types;
 pub use engine::*;
 pub use gradient::{atan2_degrees, Gradient, GradientStop, PlacedGradient, PlacedShape};

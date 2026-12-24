@@ -119,7 +119,7 @@ impl More {
             flex_direction: style.flex_direction,
             flex_wrap: style.flex_wrap,
             flex_share: [style.flex_grow, style.flex_shrink],
-            flex_basis: style.flex_basis_calc
+            flex_basis: style.mixed.flex_basis_calc
                 .or(style.flex_basis_pct.map(|share| (0, share)))
                 .or(most(style.flex_basis)),
             justify_content: match style.justify_content {
@@ -131,29 +131,29 @@ impl More {
             align_content: if style.align_content_is_normal { AlignContent::Stretch } else { style.align_content },
             gap: [style.row_gap, style.column_gap],
             order: style.order,
-            grid_flow: (style.grid_auto_flow_column, style.grid_auto_flow_dense),
+            grid_flow: (style.grid.grid_auto_flow_column, style.grid.grid_auto_flow_dense),
             spacing: [style.letter_spacing, style.word_spacing],
             indent: (style.text_indent.saturating_mul(100), style.text_indent_pct),
             limits: [
-                style.min_width_calc.or(px(style.min_width)),
-                style.min_height_calc.or(px(style.min_height)),
-                style.max_width_calc.or(most(style.max_width)),
-                style.max_height_calc.or(most(style.max_height)),
+                style.mixed.min_width_calc.or(px(style.min_width)),
+                style.mixed.min_height_calc.or(px(style.min_height)),
+                style.mixed.max_width_calc.or(most(style.max_width)),
+                style.mixed.max_height_calc.or(most(style.max_height)),
             ],
             radius: [
                 style.border_top_left_radius, style.border_top_right_radius,
                 style.border_bottom_right_radius, style.border_bottom_left_radius,
             ],
-            object_fit: style.object_fit,
+            object_fit: style.effects.object_fit,
             ellipsis: style.text_overflow,
             word_break: style.word_break,
             overflow_wrap: style.overflow_wrap,
             list: (style.list_style, style.list_style_position),
             direction: style.direction,
             select: style.user_select,
-            outline: match style.outline_style {
+            outline: match style.effects.outline_style {
                 BorderStyleVal::None => Self::INITIAL.outline,
-                line => (style.outline_width, line, style.outline_color),
+                line => (style.effects.outline_width, line, style.effects.outline_color),
             },
         }
     }

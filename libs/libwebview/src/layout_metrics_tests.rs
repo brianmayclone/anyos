@@ -51,7 +51,7 @@ fn stylesheet_arrival_survives_pending_script_mutations() {
         });
         view.relayout();
         assert_eq!(rect(&view, "target").2, 128, "mutation case {kind}");
-        assert!(matches!(&view.resolved_style_ref(node).unwrap().background_image,
+        assert!(matches!(&view.resolved_style_ref(node).unwrap().backdrop.background_image,
             crate::style::BackgroundImageVal::Url(url) if url == "icon.png"));
     }
 }
@@ -414,11 +414,11 @@ fn selector_indexes_preserve_mixed_lists_and_pseudo_content() {
         assert_eq!(
             pseudo.before[id]
                 .as_ref()
-                .and_then(|s| s.content.as_deref()),
+                .and_then(|s| s.generated.content.as_deref()),
             before
         );
         assert_eq!(
-            pseudo.after[id].as_ref().and_then(|s| s.content.as_deref()),
+            pseudo.after[id].as_ref().and_then(|s| s.generated.content.as_deref()),
             Some("b")
         );
     }
@@ -467,8 +467,8 @@ fn selector_lists_use_the_strongest_matching_branch_for_each_target() {
             .find(|&n| dom.attr(n, "id") == Some(name)).unwrap();
         assert_eq!(rect(&view, name).2, 180);
         let pseudo = &view.resolved_pseudo_styles;
-        assert_eq!(pseudo.before[id].as_ref().and_then(|s| s.content.as_deref()), Some(before));
-        assert_eq!(pseudo.after[id].as_ref().and_then(|s| s.content.as_deref()), after);
+        assert_eq!(pseudo.before[id].as_ref().and_then(|s| s.generated.content.as_deref()), Some(before));
+        assert_eq!(pseudo.after[id].as_ref().and_then(|s| s.generated.content.as_deref()), after);
     }
 }
 
@@ -1723,9 +1723,9 @@ fn generated_content_preserves_utf8_separators() {
     let dom = view.dom().unwrap();
     let pseudo = &view.resolved_pseudo_styles;
     let id = |name| (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(name)).unwrap();
-    let before = |name| pseudo.before[id(name)].as_ref().and_then(|s| s.content.as_deref());
+    let before = |name| pseudo.before[id(name)].as_ref().and_then(|s| s.generated.content.as_deref());
     assert_eq!(before("line"), Some("•"));
-    assert_eq!(pseudo.after[id("line")].as_ref().and_then(|s| s.content.as_deref()), Some("•"));
+    assert_eq!(pseudo.after[id("line")].as_ref().and_then(|s| s.generated.content.as_deref()), Some("•"));
     assert_eq!(before("mixed"), Some("Ä•動画"));
 }
 
@@ -1744,8 +1744,8 @@ fn pseudo_content_uses_local_and_inherited_custom_properties() {
     let pseudo = &view.resolved_pseudo_styles;
     let id = |name| (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(name)).unwrap();
     for (name, before, after) in [("line", "Ä•動画Ω", "≠"), ("next", "∅", "Ω")] {
-        assert_eq!(pseudo.before[id(name)].as_ref().and_then(|s| s.content.as_deref()), Some(before));
-        assert_eq!(pseudo.after[id(name)].as_ref().and_then(|s| s.content.as_deref()), Some(after));
+        assert_eq!(pseudo.before[id(name)].as_ref().and_then(|s| s.generated.content.as_deref()), Some(before));
+        assert_eq!(pseudo.after[id(name)].as_ref().and_then(|s| s.generated.content.as_deref()), Some(after));
     }
 }
 
@@ -2492,13 +2492,13 @@ fn position_only_background_clears_the_previous_poster_layer() {
     };
     let poster = style("poster");
     assert_eq!(poster.background_color, 0);
-    assert!(matches!(poster.background_image, BackgroundImageVal::None));
-    assert!(matches!(poster.background_size, BackgroundSizeVal::Auto));
-    assert!(matches!(poster.background_repeat, BackgroundRepeatVal::Repeat));
-    assert_eq!((poster.background_position_x, poster.background_position_y), (0, 0));
+    assert!(matches!(poster.backdrop.background_image, BackgroundImageVal::None));
+    assert!(matches!(poster.backdrop.background_size, BackgroundSizeVal::Auto));
+    assert!(matches!(poster.backdrop.background_repeat, BackgroundRepeatVal::Repeat));
+    assert_eq!((poster.backdrop.background_position_x, poster.backdrop.background_position_y), (0, 0));
     let shifted = style("shifted");
     assert_eq!(shifted.background_color, 0);
-    assert_eq!((shifted.background_position_x, shifted.background_position_y), (2500, 10));
+    assert_eq!((shifted.backdrop.background_position_x, shifted.backdrop.background_position_y), (2500, 10));
     assert_eq!(style("longhand").background_color, 0xff162034);
 }
 

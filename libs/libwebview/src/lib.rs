@@ -69,6 +69,7 @@ pub fn debug_heap_pos() -> u64 {
 mod thread_slot;
 mod animated_styles;
 mod animation;
+mod rare;
 pub mod css;
 mod nodes;
 mod sheet_nodes;
@@ -1515,8 +1516,8 @@ impl WebView {
     ) -> impl Iterator<Item = (usize, &'a str)> {
         styles.before.iter().enumerate()
             .chain(styles.after.iter().enumerate())
-            .filter_map(|(id, style)| Some((id, style.as_ref()?.content_url.as_deref()?)))
-            .chain(nodes.iter().enumerate().filter_map(|(id, style)| Some((id, style.content_url.as_deref()?))))
+            .filter_map(|(id, style)| Some((id, style.as_ref()?.generated.content_url.as_deref()?)))
+            .chain(nodes.iter().enumerate().filter_map(|(id, style)| Some((id, style.generated.content_url.as_deref()?))))
     }
 
     fn ensure_image_usage_cache(&mut self) {
@@ -7746,12 +7747,12 @@ fn build_devtools_inspector_report(webview: &WebView, dom: &dom::Dom, node_id: u
             style.overflow_x, style.overflow_y
         ));
         out.push_str(&format!("  z-index:          {}\n", style.z_index));
-        if (style.transform_tx, style.transform_ty, style.transform_sx, style.transform_sy,
-            style.transform_rotate) != (0, 0, 1000, 1000, 0) {
+        if (style.effects.transform_tx, style.effects.transform_ty, style.effects.transform_sx, style.effects.transform_sy,
+            style.effects.transform_rotate) != (0, 0, 1000, 1000, 0) {
             out.push_str(&format!(
                 "  transform: translate({}px, {}px) scale({}, {}) rotate({}deg)\n",
-                style.transform_tx, style.transform_ty, style.transform_sx as f32 / 1000.0,
-                style.transform_sy as f32 / 1000.0, style.transform_rotate as f32 / 100.0
+                style.effects.transform_tx, style.effects.transform_ty, style.effects.transform_sx as f32 / 1000.0,
+                style.effects.transform_sy as f32 / 1000.0, style.effects.transform_rotate as f32 / 100.0
             ));
         }
     }
@@ -7910,9 +7911,9 @@ mod tests {
         );
         let id = find_node_by_id(view.dom().unwrap(), "brand");
         let s = view.resolved_style_ref(id).unwrap();
-        assert!(matches!(s.background_size, crate::style::BackgroundSizeVal::Explicit(40, 20)));
-        assert_eq!((s.background_position_x, s.background_position_y), (5000, 5000));
-        assert!(s.background_position_x_is_percent && s.background_position_y_is_percent);
+        assert!(matches!(s.backdrop.background_size, crate::style::BackgroundSizeVal::Explicit(40, 20)));
+        assert_eq!((s.backdrop.background_position_x, s.backdrop.background_position_y), (5000, 5000));
+        assert!(s.backdrop.background_position_x_is_percent && s.backdrop.background_position_y_is_percent);
     }
 
     #[test]

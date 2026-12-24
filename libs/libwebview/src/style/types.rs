@@ -2,7 +2,9 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use super::rare::{GridParts, StyleBackground, StyleEffects, StyleGenerated, StyleMask, StyleMixed};
 use crate::dom::NodeId;
+use crate::rare::Rare;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Display {
@@ -741,27 +743,27 @@ pub struct LayerTails {
 impl ComputedStyle {
     pub(crate) fn first_background_layer(&self) -> ImageLayer {
         ImageLayer {
-            image: self.background_image.clone(),
-            size: self.background_size,
-            repeat: self.background_repeat,
-            clip: self.background_clip,
-            origin: self.background_origin,
+            image: self.backdrop.background_image.clone(),
+            size: self.backdrop.background_size,
+            repeat: self.backdrop.background_repeat,
+            clip: self.backdrop.background_clip,
+            origin: self.backdrop.background_origin,
             x: LayerPosition {
-                value: self.background_position_x,
-                percent: self.background_position_x_is_percent,
-                offset: self.background_offset[0],
+                value: self.backdrop.background_position_x,
+                percent: self.backdrop.background_position_x_is_percent,
+                offset: self.backdrop.background_offset[0],
             },
             y: LayerPosition {
-                value: self.background_position_y,
-                percent: self.background_position_y_is_percent,
-                offset: self.background_offset[1],
+                value: self.backdrop.background_position_y,
+                percent: self.backdrop.background_position_y_is_percent,
+                offset: self.backdrop.background_offset[1],
             },
         }
     }
 
     /// The layers below the first one. Shorter lists start over.
     pub(crate) fn lower_background_layers(&self) -> Vec<ImageLayer> {
-        let Some(tails) = &self.background_rest else { return Vec::new() };
+        let Some(tails) = &self.backdrop.background_rest else { return Vec::new() };
         let first = self.first_background_layer();
         fn pick<T: Clone>(first: &T, tail: &[T], index: usize) -> T {
             match index % (tail.len() + 1) {
@@ -781,7 +783,7 @@ impl ComputedStyle {
     }
 
     pub(crate) fn has_images(&self) -> bool {
-        self.background_rest.is_some() || self.background_image.url().is_some() || self.mask_image.url().is_some()
+        self.backdrop.background_rest.is_some() || self.backdrop.background_image.url().is_some() || self.mask.mask_image.url().is_some()
     }
 
     /// Addresses of all images the background, the mask and a replacement by
@@ -789,11 +791,11 @@ impl ComputedStyle {
     pub fn image_urls(&self, bounds: Option<(i32, i32)>) -> impl Iterator<Item = (&str, Option<(i32, i32)>)> {
         let url = BackgroundImageVal::url;
         // Lower layers and masks can use the image at another size.
-        let single = self.background_rest.is_none();
-        url(&self.background_image).map(|src| (src, self.background_size.decode_target(bounds).filter(|_| single))).into_iter()
-            .chain(self.background_rest.iter().flat_map(|tails| &tails.images).filter_map(url).map(|src| (src, None)))
-            .chain(url(&self.mask_image).map(|src| (src, None)))
-            .chain(self.content_url.as_deref().map(|src| (src, None)))
+        let single = self.backdrop.background_rest.is_none();
+        url(&self.backdrop.background_image).map(|src| (src, self.backdrop.background_size.decode_target(bounds).filter(|_| single))).into_iter()
+            .chain(self.backdrop.background_rest.iter().flat_map(|tails| &tails.images).filter_map(url).map(|src| (src, None)))
+            .chain(url(&self.mask.mask_image).map(|src| (src, None)))
+            .chain(self.generated.content_url.as_deref().map(|src| (src, None)))
     }
 }
 
@@ -877,10 +879,6 @@ pub struct ComputedStyle {
     pub margin_right: i32,
     pub margin_bottom: i32,
     pub margin_left: i32,
-    pub margin_top_calc: Option<(i32, i32)>,
-    pub margin_right_calc: Option<(i32, i32)>,
-    pub margin_bottom_calc: Option<(i32, i32)>,
-    pub margin_left_calc: Option<(i32, i32)>,
     pub margin_top_auto: bool,
     pub margin_left_auto: bool,
     pub margin_bottom_auto: bool,
@@ -889,10 +887,6 @@ pub struct ComputedStyle {
     pub padding_right: i32,
     pub padding_bottom: i32,
     pub padding_left: i32,
-    pub padding_top_pct: Option<i32>,
-    pub padding_right_pct: Option<i32>,
-    pub padding_bottom_pct: Option<i32>,
-    pub padding_left_pct: Option<i32>,
     pub border_width: i32,
     pub border_color: u32,
     pub border_radius: i32,
@@ -908,10 +902,6 @@ pub struct ComputedStyle {
     pub min_height: i32,
     /// Flex column items distinguish the automatic minimum from an authored zero.
     pub min_height_auto: bool,
-    pub max_width_calc: Option<(i32, i32)>,
-    pub min_width_calc: Option<(i32, i32)>,
-    pub max_height_calc: Option<(i32, i32)>,
-    pub min_height_calc: Option<(i32, i32)>,
     pub list_style: ListStyle,
     pub list_style_position: ListStylePosition,
     /// Whether the caption of a table goes below it.
@@ -920,13 +910,9 @@ pub struct ComputedStyle {
     pub position: Position,
     pub inherit_position: bool,
     pub top: Option<i32>,
-    pub top_calc: Option<(i32, i32)>,
     pub right_offset: Option<i32>,
-    pub right_calc: Option<(i32, i32)>,
     pub bottom_offset: Option<i32>,
-    pub bottom_calc: Option<(i32, i32)>,
     pub left_offset: Option<i32>,
-    pub left_calc: Option<(i32, i32)>,
     pub z_index: i32,
     pub z_index_auto: bool,
     pub flex_direction: FlexDirection,
@@ -942,27 +928,14 @@ pub struct ComputedStyle {
     pub flex_shrink: i32,
     pub flex_basis: Option<i32>,
     pub flex_basis_pct: Option<i32>,
-    /// Pixels and percent of a mixed `calc()`, each times 100.
-    pub flex_basis_calc: Option<(i32, i32)>,
     pub row_gap: i32,
     pub column_gap: i32,
     pub align_content: AlignContent,
     pub align_content_is_normal: bool,
     pub order: i32,
-    pub grid_template_columns: Option<Arc<TrackList>>,
-    pub grid_template_rows: Option<Arc<TrackList>>,
-    pub grid_template_areas: Vec<GridArea>,
-    pub grid_auto_columns: Vec<TrackSize>,
-    pub grid_auto_rows: Vec<TrackSize>,
-    pub grid_auto_flow_column: bool,
-    pub grid_auto_flow_dense: bool,
     pub justify_items: AlignItems,
     pub justify_items_specified: bool,
     pub justify_items_inline: Option<InlineAxisAlignment>,
-    pub grid_column_start: GridLine,
-    pub grid_column_end: GridLine,
-    pub grid_row_start: GridLine,
-    pub grid_row_end: GridLine,
     pub box_sizing: BoxSizing,
     pub border_collapse: bool,
     pub border_spacing_x: i32,
@@ -982,8 +955,6 @@ pub struct ComputedStyle {
     pub scroll_behavior: ScrollBehaviorVal,
     pub width_pct: Option<i32>,
     pub height_pct: Option<i32>,
-    pub width_calc: Option<(i32, i32)>,
-    pub height_calc: Option<(i32, i32)>,
     pub width_max_content: bool,
     pub width_min_content: bool,
     pub width_fit_content: bool,
@@ -1011,52 +982,7 @@ pub struct ComputedStyle {
     pub border_top_right_radius: i32,
     pub border_bottom_right_radius: i32,
     pub border_bottom_left_radius: i32,
-    pub outline_width: i32,
-    pub outline_style: BorderStyleVal,
-    pub outline_color: u32,
-    pub outline_offset: i32,
-    pub box_shadows: Vec<BoxShadowVal>,
     pub text_shadows: Vec<TextShadowVal>,
-    pub background_image: BackgroundImageVal,
-    pub mask_image: BackgroundImageVal,
-    pub background_size: BackgroundSizeVal,
-    pub background_repeat: BackgroundRepeatVal,
-    pub background_origin: BackgroundClipVal,
-    /// Pixels added to the position, horizontal and vertical.
-    pub background_offset: [i32; 2],
-    pub mask_offset: [i32; 2],
-    pub background_rest: Option<alloc::boxed::Box<LayerTails>>,
-    pub background_clip: BackgroundClipVal,
-    pub background_position_x: i32,
-    pub background_position_x_is_percent: bool,
-    pub background_position_y: i32,
-    pub background_position_y_is_percent: bool,
-    pub mask_size: BackgroundSizeVal,
-    pub mask_repeat: BackgroundRepeatVal,
-    pub mask_clip: BackgroundClipVal,
-    pub mask_origin: BackgroundClipVal,
-    pub mask_position_x: i32,
-    pub mask_position_x_is_percent: bool,
-    pub mask_position_y: i32,
-    pub mask_position_y_is_percent: bool,
-    pub content: Option<String>,
-    /// The content before counters got their numbers.
-    pub(crate) content_template: Option<String>,
-    pub content_url: Option<String>,
-    pub object_fit: ObjectFit,
-    pub object_position_x: i32,
-    pub object_position_x_is_percent: bool,
-    pub object_position_y: i32,
-    pub object_position_y_is_percent: bool,
-    pub transform_tx: i32,
-    pub transform_ty: i32,
-    pub transform_tx_pct: i32,
-    pub transform_ty_pct: i32,
-    pub transform_origin_x: i32,
-    pub transform_origin_x_is_percent: bool,
-    pub transform_origin_y: i32,
-    pub transform_origin_y_is_percent: bool,
-    pub filter: FilterVal,
     /// Width / height, see `layout::replaced::RATIO`. 0 without one.
     pub aspect_ratio: i32,
     /// `auto` given as well: the ratio of the content goes first.
@@ -1067,18 +993,15 @@ pub struct ComputedStyle {
     pub text_underline_offset: i32,
     pub font_variant: FontVariantVal,
     pub tab_size: i32,
-    pub clip_path: ClipPathVal,
-    pub clip_rect: Option<[i32; 4]>,
-    pub counter_reset: Option<String>,
-    pub counter_increment: Option<String>,
-    pub transitions: Vec<TransitionDef>,
-    pub animations: Vec<AnimationDef>,
     pub pointer_events: PointerEventsVal,
     pub user_select: UserSelectVal,
-    pub backdrop_filter: FilterVal,
-    pub transform_sx: i32,
-    pub transform_sy: i32,
-    pub transform_rotate: i32,
+
+    pub grid: Rare<GridParts>,
+    pub mask: Rare<StyleMask>,
+    pub backdrop: Rare<StyleBackground>,
+    pub effects: Rare<StyleEffects>,
+    pub generated: Rare<StyleGenerated>,
+    pub mixed: Rare<StyleMixed>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1139,7 +1062,7 @@ impl ComputedStyle {
         self.appearance != AppearanceVal::None
             && sides.iter().all(|side| default_side(side))
             && matches!(self.background_color, 0xFFFFFFFF | 0xFFEFEFEF | 0xFF3B3B3B | 0xFF6B6B6B)
-            && matches!(self.background_image, BackgroundImageVal::None)
+            && matches!(self.backdrop.background_image, BackgroundImageVal::None)
             && self.border_radius == 0 && self.border_top_left_radius == 0 && self.border_top_right_radius == 0
             && self.border_bottom_left_radius == 0 && self.border_bottom_right_radius == 0
     }

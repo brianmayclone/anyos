@@ -4810,13 +4810,13 @@ impl JsRuntime {
     ) {
         for (node_id, old_s) in old_styles {
             let Some(new_s) = new_styles.get(node_id) else { continue };
-            if new_s.transitions.is_empty() {
+            if new_s.effects.transitions.is_empty() {
                 continue;
             }
 
             // For each transition definition on this node, check if the
             // corresponding property changed between old and new styles.
-            for tdef in &new_s.transitions {
+            for tdef in &new_s.effects.transitions {
                 if tdef.duration_ms == 0 {
                     continue;
                 }
@@ -4904,14 +4904,14 @@ impl JsRuntime {
             }
         };
         let present = |node: usize, name: &str| styles.get(node).is_some_and(|s|
-            s.animations.iter().any(|a| a.name == name && a.duration_ms > 0)) && rendered(node);
+            s.effects.animations.iter().any(|a| a.name == name && a.duration_ms > 0)) && rendered(node);
         self.active_animations.retain(|a| present(a.node_id, &a.keyframe_name));
         self.completed_animations.retain(|(node, name, _)| present(*node, name));
         for (node_id, style) in styles.iter().enumerate() {
-            if style.animations.is_empty() || !rendered(node_id) {
+            if style.effects.animations.is_empty() || !rendered(node_id) {
                 continue;
             }
-            'anim: for adef in &style.animations {
+            'anim: for adef in &style.effects.animations {
                 if adef.name.is_empty() || adef.duration_ms == 0 {
                     continue;
                 }
@@ -9605,13 +9605,13 @@ fn computed_style_to_decl(
             Some(v) => CssValue::Length(v * 100, Unit::Px),
             None => return None,
         },
-        Property::MaxHeight => match (s.max_height, s.max_height_calc) {
+        Property::MaxHeight => match (s.max_height, s.mixed.max_height_calc) {
             (Some(v), _) => CssValue::Length(v * 100, Unit::Px),
             (None, Some(calc)) => relative_size(calc),
             (None, None) => return None,
         },
         Property::MinWidth => CssValue::Length(s.min_width * 100, Unit::Px),
-        Property::MinHeight => match s.min_height_calc {
+        Property::MinHeight => match s.mixed.min_height_calc {
             Some(calc) => relative_size(calc),
             None => CssValue::Length(s.min_height * 100, Unit::Px),
         },
@@ -9654,13 +9654,13 @@ fn computed_style_to_decl(
         Property::ZIndex => CssValue::Number(s.z_index),
         Property::Transform => CssValue::Keyword(format!(
             "translate({}px, {}px) translate({}%, {}%) scale({}, {}) rotate({}deg)",
-            s.transform_tx,
-            s.transform_ty,
-            s.transform_tx_pct / 100,
-            s.transform_ty_pct / 100,
-            s.transform_sx as f32 / 1000.0,
-            s.transform_sy as f32 / 1000.0,
-            s.transform_rotate as f32 / 100.0
+            s.effects.transform_tx,
+            s.effects.transform_ty,
+            s.effects.transform_tx_pct / 100,
+            s.effects.transform_ty_pct / 100,
+            s.effects.transform_sx as f32 / 1000.0,
+            s.effects.transform_sy as f32 / 1000.0,
+            s.effects.transform_rotate as f32 / 100.0
         )),
         _ => return None,
     };

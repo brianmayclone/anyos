@@ -24,7 +24,7 @@ fn generated_text_metrics(
     available: i32,
     cache: Option<&mut TextMeasureCache>,
 ) -> Option<(i32, i32, u32, i32, i32)> {
-    let text = ps.content.as_deref()?;
+    let text = ps.generated.content.as_deref()?;
     // Positioned content is no part of the line.
     if text.is_empty() || ps.display == Display::None || super::block::is_positioned_pseudo(ps) {
         return None;
@@ -97,15 +97,15 @@ fn push_generated_fragment(
         return;
     }
     let breaks = !matches!(ps.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap);
-    if breaks && ps.display != Display::None && ps.content.as_deref().is_some_and(|text| text.contains('\n')) {
-        for (index, part) in ps.content.as_deref().unwrap_or_default().split('\n').enumerate() {
+    if breaks && ps.display != Display::None && ps.generated.content.as_deref().is_some_and(|text| text.contains('\n')) {
+        for (index, part) in ps.generated.content.as_deref().unwrap_or_default().split('\n').enumerate() {
             if index > 0 {
                 out.push(forced_break(ps));
             }
             // Only `pre` and `pre-wrap` keep the spaces around a break.
             let part = if ps.white_space == WhiteSpace::PreLine { part.trim_matches(' ') } else { part };
             let mut style = ps.clone();
-            style.content = Some(String::from(part));
+            style.generated.content = Some(String::from(part));
             push_generated_fragment(&style, available, images, viewport_w, cache, out);
         }
         return;
@@ -114,11 +114,11 @@ fn push_generated_fragment(
     if matches!(ps.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)
         && out.last().is_none_or(|before| before.breaks_after || before.layout_box.text.as_deref() == Some(" "))
     {
-        let text = ps.content.as_deref().unwrap_or_default();
+        let text = ps.generated.content.as_deref().unwrap_or_default();
         let shown = text.trim_start_matches(' ');
         if !shown.is_empty() && shown.len() < text.len() {
             let mut style = ps.clone();
-            style.content = Some(String::from(shown));
+            style.generated.content = Some(String::from(shown));
             push_generated_fragment(&style, available, images, viewport_w, cache, out);
             return;
         }
@@ -127,7 +127,7 @@ fn push_generated_fragment(
         generated_text_metrics(ps, available, Some(cache)) else { return };
     let size = font_size_px(ps);
     let mut text = LayoutBox::new_text(
-        ps.content.clone().unwrap_or_default(), size, is_bold(ps), is_italic(ps), ps.color,
+        ps.generated.content.clone().unwrap_or_default(), size, is_bold(ps), is_italic(ps), ps.color,
     );
     text.x = left;
     super::block::apply_relative_offset(&mut text, ps, available, 0);
@@ -327,7 +327,7 @@ fn build_empty_inline_visual_box(node_id: NodeId, style: &ComputedStyle) -> Layo
         || !matches!(style.overflow_y, OverflowVal::Visible);
     bx.pointer_events_none = matches!(style.pointer_events, crate::style::PointerEventsVal::None);
     bx.opacity = style.opacity;
-    set_rare!(bx, effects, backdrop_filter_blur, style.backdrop_filter.blur_px);
+    set_rare!(bx, effects, backdrop_filter_blur, style.effects.backdrop_filter.blur_px);
     bx.color = style.color;
     bx.bg_color = if style.background_color_is_current {
         style.color
@@ -361,12 +361,12 @@ fn build_empty_inline_visual_box(node_id: NodeId, style: &ComputedStyle) -> Layo
     bx.border_bottom_right_radius = style.border_bottom_right_radius;
     bx.border_bottom_left_radius = style.border_bottom_left_radius;
     bx.set_outline(style);
-    bx.box_shadows = style.box_shadows.clone();
+    bx.box_shadows = style.effects.box_shadows.clone();
     bx.text_shadows = style.text_shadows.clone();
     bx.set_image_layers(style, style);
-    set_rare!(bx, effects, filter, style.filter.clone());
-    set_rare!(bx, effects, clip_path, style.clip_path.clone());
-    set_rare!(bx, effects, clip_rect, style.clip_rect);
+    set_rare!(bx, effects, filter, style.effects.filter.clone());
+    set_rare!(bx, effects, clip_path, style.effects.clip_path.clone());
+    set_rare!(bx, effects, clip_rect, style.effects.clip_rect);
     if let Some(ref family) = style.font_family {
         if let Some(wf_id) = crate::lookup_web_font_variant(family, style.font_weight.0, bx.italic) {
             bx.custom_font_id = wf_id;
@@ -995,13 +995,13 @@ pub fn layout_inline_content_with_pseudo(
 
 /// Backgrounds clipped to the text stay with the text.
 fn paints_inline_box(style: &ComputedStyle) -> bool {
-    style.background_clip != crate::style::BackgroundClipVal::Text
+    style.backdrop.background_clip != crate::style::BackgroundClipVal::Text
         && (style.background_color != 0
             || style.background_color_is_current
-            || !matches!(style.background_image, crate::style::BackgroundImageVal::None)
+            || !matches!(style.backdrop.background_image, crate::style::BackgroundImageVal::None)
             || style.has_images()
-            || !style.box_shadows.is_empty()
-            || (style.outline_width > 0 && style.outline_style != crate::style::BorderStyleVal::None)
+            || !style.effects.box_shadows.is_empty()
+            || (style.effects.outline_width > 0 && style.effects.outline_style != crate::style::BorderStyleVal::None)
             || [&style.border_top, &style.border_right, &style.border_bottom, &style.border_left]
                 .iter().any(|side| side.width > 0))
 }
@@ -1413,8 +1413,8 @@ fn collect_inline_fragments(
     if matches!(style.position, Position::Absolute | Position::Fixed) {
         // Positioned boxes are blocks whatever their display (CSS 2, 9.7).
         let anchored = |a: Option<i32>, b: Option<(i32, i32)>| a.is_some() || b.is_some();
-        let stretched = anchored(style.left_offset, style.left_calc) && anchored(style.right_offset, style.right_calc);
-        let auto = style.width.is_none() && style.width_pct.is_none() && style.width_calc.is_none();
+        let stretched = anchored(style.left_offset, style.mixed.left_calc) && anchored(style.right_offset, style.mixed.right_calc);
+        let auto = style.width.is_none() && style.width_pct.is_none() && style.mixed.width_calc.is_none();
         let shrink = auto && !stretched;
         let width = if shrink {
             super::measure_abs_auto_width(dom, styles, pseudo, node_id, images, viewport_w, available_width)
@@ -1571,13 +1571,13 @@ fn collect_inline_fragments(
             while let Some(parent_id) = paint_ancestor {
                 if let Some(parent_style) = styles.get(parent_id) {
                     if matches!(
-                        parent_style.background_clip,
+                        parent_style.backdrop.background_clip,
                         crate::style::BackgroundClipVal::Text
                     ) {
                         for frag in &mut out[start_idx..] {
-                            set_rare!(frag.layout_box, background, clip, parent_style.background_clip);
+                            set_rare!(frag.layout_box, background, clip, parent_style.backdrop.background_clip);
                             frag.layout_box.background.image =
-                                parent_style.background_image.clone();
+                                parent_style.backdrop.background_image.clone();
                         }
                         break;
                     }
@@ -1652,7 +1652,7 @@ fn collect_inline_fragments(
                 });
                 frame.image_width = Some(content_w);
                 frame.image_height = Some(content_h);
-                set_rare!(frame, effects, object_fit, style.object_fit);
+                set_rare!(frame, effects, object_fit, style.effects.object_fit);
                 out.push(InlineFragment {
                     width: frame.width + frame.margin.left + frame.margin.right,
                     height: frame.height + frame.margin.top + frame.margin.bottom,
@@ -1663,7 +1663,7 @@ fn collect_inline_fragments(
             }
 
             // Handle inline <img> — use available_width instead of hardcoded 300
-            if matches!(*tag, Tag::Img | Tag::Svg) || dom.has_tag_name(node_id, "a-img") || style.content_url.is_some() {
+            if matches!(*tag, Tag::Img | Tag::Svg) || dom.has_tag_name(node_id, "a-img") || style.generated.content_url.is_some() {
                 let mut img = build_empty_inline_visual_box(node_id, style);
                 super::apply_transform_rotation(&mut img, style);
                 let (margin_top, margin_right, margin_bottom, margin_left) =
@@ -1685,20 +1685,20 @@ fn collect_inline_fragments(
                         img.padding.top + img.padding.bottom + vertical_border,
                     ),
                 };
-                let natural = super::natural_size(dom, node_id, images, style.content_url.as_deref(), style);
+                let natural = super::natural_size(dom, node_id, images, style.generated.content_url.as_deref(), style);
                 let (content_w, content_h) = super::replaced::used_size(style, natural, around);
                 img.image_src = if *tag == Tag::Svg {
                     Some(super::svg_inline_key(node_id))
                 } else {
-                    style.content_url.clone().or_else(|| dom.image_url(node_id))
+                    style.generated.content_url.clone().or_else(|| dom.image_url(node_id))
                 };
                 img.image_width = Some(content_w);
                 img.image_height = Some(content_h);
-                set_rare!(img, effects, object_fit, style.object_fit);
-                set_rare!(img, effects, object_position_x, style.object_position_x);
-                set_rare!(img, effects, object_position_x_is_percent, style.object_position_x_is_percent);
-                set_rare!(img, effects, object_position_y, style.object_position_y);
-                set_rare!(img, effects, object_position_y_is_percent, style.object_position_y_is_percent);
+                set_rare!(img, effects, object_fit, style.effects.object_fit);
+                set_rare!(img, effects, object_position_x, style.effects.object_position_x);
+                set_rare!(img, effects, object_position_x_is_percent, style.effects.object_position_x_is_percent);
+                set_rare!(img, effects, object_position_y, style.effects.object_position_y);
+                set_rare!(img, effects, object_position_y_is_percent, style.effects.object_position_y_is_percent);
                 img.width = content_w + img.padding.left + img.padding.right + horizontal_border;
                 img.height = content_h + img.padding.top + img.padding.bottom + vertical_border;
                 let (frag_w, frag_h) = inline_replaced_fragment_metrics(&img);
@@ -1935,16 +1935,16 @@ fn collect_inline_fragments(
             if style.position == Position::Relative {
                 let dx = {
                     let left =
-                        resolve_inset(style.left_offset, style.left_calc, available_width, true);
+                        resolve_inset(style.left_offset, style.mixed.left_calc, available_width, true);
                     let right =
-                        resolve_inset(style.right_offset, style.right_calc, available_width, true);
+                        resolve_inset(style.right_offset, style.mixed.right_calc, available_width, true);
                     left.unwrap_or_else(|| right.map(|v| -v).unwrap_or(0))
                 };
                 let dy = {
-                    let top = resolve_inset(style.top, style.top_calc, available_width, true);
+                    let top = resolve_inset(style.top, style.mixed.top_calc, available_width, true);
                     let bottom = resolve_inset(
                         style.bottom_offset,
-                        style.bottom_calc,
+                        style.mixed.bottom_calc,
                         available_width,
                         true,
                     );

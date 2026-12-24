@@ -393,7 +393,7 @@ fn collect_items<'a>(cx: &Context<'a>, container: NodeId, child_ids: &[NodeId]) 
         list.get(container).and_then(|style| style.as_deref()).filter(|style| {
             style.display != Display::None
                 && !matches!(style.position, Position::Absolute | Position::Fixed)
-                && (style.content.is_some() || style.content_url.is_some())
+                && (style.generated.content.is_some() || style.generated.content_url.is_some())
         })
     };
     if let Some(style) = generated(&cx.pseudo.before) {
@@ -498,7 +498,7 @@ impl<'a> Item<'a> {
                 if !automatic && !sized {
                     let edges = style.padding_left + style.padding_right
                         + style.border_left.width + style.border_right.width;
-                    let least = style.min_width_calc.map_or(style.min_width, |(px, _)| px / 100).max(0);
+                    let least = style.mixed.min_width_calc.map_or(style.min_width, |(px, _)| px / 100).max(0);
                     width = if matches!(style.box_sizing, crate::style::BoxSizing::BorderBox) {
                         least.max(edges)
                     } else {
@@ -518,14 +518,14 @@ struct Placement {
 
 /// Sections 7 and 8: find the tracks and put every item into its cells.
 fn arrange(style: &ComputedStyle, space: &GridSpace, width: Option<i32>, items: &mut [Item]) -> Placement {
-    let areas = &style.grid_template_areas;
+    let areas = &style.grid.grid_template_areas;
     let extent = |edge: fn(&GridArea) -> i32| areas.iter().map(edge).max().unwrap_or(1).max(1) as usize - 1;
     let mut columns = Axis::new(
-        style.grid_template_columns.as_deref(), &style.grid_auto_columns, style.column_gap, space.columns, width,
+        style.grid.grid_template_columns.as_deref(), &style.grid.grid_auto_columns, style.column_gap, space.columns, width,
         extent(|area| area.col_end),
     );
     let mut rows = Axis::new(
-        style.grid_template_rows.as_deref(), &style.grid_auto_rows, style.row_gap, space.rows,
+        style.grid.grid_template_rows.as_deref(), &style.grid.grid_auto_rows, style.row_gap, space.rows,
         space.height.or((space.min_height > 0).then_some(space.min_height)),
         extent(|area| area.row_end),
     );
@@ -534,17 +534,17 @@ fn arrange(style: &ComputedStyle, space: &GridSpace, width: Option<i32>, items: 
     let auto = Place { start: None, span: 1 };
     for item in items.iter_mut() {
         (item.column, item.row) = item.own().map_or((auto, auto), |own| (
-            columns.place(&own.grid_column_start, &own.grid_column_end),
-            rows.place(&own.grid_row_start, &own.grid_row_end),
+            columns.place(&own.grid.grid_column_start, &own.grid.grid_column_end),
+            rows.place(&own.grid.grid_row_start, &own.grid.grid_row_end),
         ));
     }
-    let by_column = style.grid_auto_flow_column;
+    let by_column = style.grid.grid_auto_flow_column;
     let pairs: Vec<_> = items.iter()
         .map(|item| if by_column { (item.row, item.column) } else { (item.column, item.row) })
         .collect();
     let minor = if by_column { &rows } else { &columns };
     let (places, minor_lead, major_lead) =
-        place_items(&pairs, minor.tracks.len(), style.grid_auto_flow_dense, minor.limited);
+        place_items(&pairs, minor.tracks.len(), style.grid.grid_auto_flow_dense, minor.limited);
     for (item, (minor, major)) in items.iter_mut().zip(places) {
         let (column, row) = if by_column { (major, minor) } else { (minor, major) };
         item.columns = (column, item.column.span);
@@ -690,10 +690,10 @@ pub(super) fn layout_grid(
         let stretches = align == AlignItems::Stretch
             && !item.is_replaced(dom)
             && own.is_none_or(|own| {
-                own.height.is_none() && own.height_pct.is_none() && own.height_calc.is_none()
+                own.height.is_none() && own.height_pct.is_none() && own.mixed.height_calc.is_none()
                     && own.aspect_ratio <= 0 && !own.margin_top_auto && !own.margin_bottom_auto
             });
-        let percentage = own.is_some_and(|own| own.height_pct.is_some() || own.height_calc.is_some());
+        let percentage = own.is_some_and(|own| own.height_pct.is_some() || own.mixed.height_calc.is_some());
         if stretches || percentage {
             let target = own.map_or(room, |own| {
                 let edges = bx.padding.top + bx.padding.bottom + bx.border_top_width + bx.border_bottom_width;
@@ -765,7 +765,7 @@ fn depends_on_height(cx: &Context, source: &Source) -> bool {
         || cx.pseudo.children(cx.dom, id).iter().any(|&child| {
             let style = &cx.styles[child];
             style.display != Display::None
-                && (style.height_pct.is_some() || style.height_calc.is_some()
+                && (style.height_pct.is_some() || style.mixed.height_calc.is_some()
                     || matches!(style.position, Position::Absolute))
         })
 }
@@ -782,7 +782,7 @@ fn lay_out_item(
     let justify = item.own().and_then(|own| own.justify_self).unwrap_or(container.justify_items);
     let auto_margin = item.own().is_some_and(|own| own.margin_left_auto || own.margin_right_auto);
     let auto_width = item.own().is_none_or(|own| {
-        own.width.is_none() && own.width_pct.is_none() && own.width_calc.is_none()
+        own.width.is_none() && own.width_pct.is_none() && own.mixed.width_calc.is_none()
             && !own.width_max_content && !own.width_min_content && !own.width_fit_content
     });
     let width = if auto_width && (auto_margin || justify != AlignItems::Stretch) && !item.is_replaced(cx.dom) {
@@ -832,8 +832,8 @@ fn lay_out_subgrid(
 ) {
     let style = &cx.styles[id];
     let uses = |list: &Option<alloc::sync::Arc<TrackList>>| list.as_ref().is_some_and(|list| list.subgrid);
-    let by_column = uses(&style.grid_template_columns);
-    let by_row = uses(&style.grid_template_rows);
+    let by_column = uses(&style.grid.grid_template_columns);
+    let by_row = uses(&style.grid.grid_template_rows);
     if !matches!(style.display, Display::Grid | Display::InlineGrid)
         || !(by_column && rows.is_none() || by_row && rows.is_some())
     {
@@ -875,7 +875,7 @@ fn lay_out_subgrid(
         bx, cx.images, cx.viewport_w,
     );
     bx.children.extend(out_of_flow);
-    if style.height.is_none() && style.height_pct.is_none() && style.height_calc.is_none() && style.aspect_ratio <= 0 {
+    if style.height.is_none() && style.height_pct.is_none() && style.mixed.height_calc.is_none() && style.aspect_ratio <= 0 {
         bx.height = super::constrained_outer_size(style, false, 0, down, height + down);
     }
 }

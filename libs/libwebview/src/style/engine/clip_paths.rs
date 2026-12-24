@@ -38,9 +38,9 @@ fn pseudo_content_reads_literal_text_from_its_originating_element() {
     </style><a aria-label="Settings &amp; links"></a><a data-note="url(test.png)"></a>"#);
     page.relayout();
     let before = page.resolved_pseudo_styles.before.iter().flatten()
-        .map(|s| s.content.as_deref().unwrap()).collect::<Vec<_>>();
+        .map(|s| s.generated.content.as_deref().unwrap()).collect::<Vec<_>>();
     let after = page.resolved_pseudo_styles.after.iter().flatten()
-        .map(|s| s.content.as_deref().unwrap()).collect::<Vec<_>>();
+        .map(|s| s.generated.content.as_deref().unwrap()).collect::<Vec<_>>();
     assert_eq!(before, ["Settings & links", ""]);
     assert_eq!(after, ["(empty)", "(url(test.png))"]);
 }

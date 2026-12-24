@@ -82,7 +82,7 @@ fn automatic_minimum(
         let percent = |pct: i32| percent_of(available_width, pct);
         let width = st.width
             .or_else(|| st.width_pct.map(percent))
-            .or_else(|| st.width_calc.map(|(px, pct)| px / 100 + percent(pct)));
+            .or_else(|| st.mixed.width_calc.map(|(px, pct)| px / 100 + percent(pct)));
         let margins = across(st, available_width);
         (content + percent_padding(st, available_width) + margins, width.map(|width| row_outer_width(st, available_width, width) + margins))
     } else {
@@ -91,7 +91,7 @@ fn automatic_minimum(
             dom, styles, pseudo, item.node_id, item.column_available, images, viewport_w, container_height.unwrap_or(0),
         ));
         let whole = layout.height + layout.margin.top + layout.margin.bottom;
-        if st.height.is_none() && st.height_pct.is_none() && st.height_calc.is_none() || replaced {
+        if st.height.is_none() && st.height_pct.is_none() && st.mixed.height_calc.is_none() || replaced {
             (whole, None)
         } else {
             let content = layout.children.iter().filter(|child| !child.is_out_of_flow)
@@ -240,7 +240,7 @@ fn fills_height(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node
     dom.tag(node_id).is_some()
         && (matches!(styles[node_id].display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
             || pseudo.children(dom, node_id).iter().any(|&child| {
-                styles[child].height_pct.is_some() || styles[child].height_calc.is_some()
+                styles[child].height_pct.is_some() || styles[child].mixed.height_calc.is_some()
             }))
 }
 
@@ -359,8 +359,8 @@ fn limit_content_width(style: &ComputedStyle, width: i32, pad_border: i32) -> i3
         Some(_) => None,
         None => raw.filter(|&raw| raw >= 0),
     }.map(|limit| constraint_to_outer_width(style, limit, pad_border));
-    let max = limit(style.max_width, style.max_width_calc).unwrap_or(i32::MAX);
-    let min = limit(Some(style.min_width).filter(|&min| min != 0), style.min_width_calc).unwrap_or(0);
+    let max = limit(style.max_width, style.mixed.max_width_calc).unwrap_or(i32::MAX);
+    let min = limit(Some(style.min_width).filter(|&min| min != 0), style.mixed.min_width_calc).unwrap_or(0);
     width.min(max).max(min).max(0)
 }
 
@@ -373,11 +373,11 @@ pub(super) fn clamp_outer_width(
     let mut out = width.max(0);
 
     let min_width = style
-        .min_width_calc
+        .mixed.min_width_calc
         .map(|calc| resolve_intrinsic_width_calc(calc, containing_w))
         .unwrap_or_else(|| resolve_intrinsic_width_constraint(style.min_width, containing_w));
     let max_width = style
-        .max_width_calc
+        .mixed.max_width_calc
         .map(|calc| resolve_intrinsic_width_calc(calc, containing_w))
         .or_else(|| {
             style
@@ -675,7 +675,7 @@ fn unlimited_content_width(
         if let Some(after) = pseudo.after.get(node_id).and_then(|p| p.as_deref()) {
             let width = generated(after);
             // Its own first space takes the place of the one before it.
-            if width > 0 && total > 0 && !after.content.as_deref().is_some_and(|text| text.starts_with(' ')) {
+            if width > 0 && total > 0 && !after.generated.content.as_deref().is_some_and(|text| text.starts_with(' ')) {
                 total += pending_space.map_or(0, |id| space_width(&styles[id]));
             }
             total += width;
@@ -844,7 +844,7 @@ pub fn layout_flex(
         } else {
             None
         }
-    } else if let Some((px100, pct100)) = parent_style.height_calc {
+    } else if let Some((px100, pct100)) = parent_style.mixed.height_calc {
         let px_part = px100 / 100;
         let pct_part = if parent_height > 0 {
             percent_of(parent_height, pct100)
@@ -922,11 +922,11 @@ pub fn layout_flex(
         // inside auto-sized flex items must not absorb all remaining free space.
         let needs_definite_main = st.flex_basis.is_none()
             && st.flex_basis_pct.is_none()
-            && st.flex_basis_calc.is_none()
+            && st.mixed.flex_basis_calc.is_none()
             && (if is_row {
-                st.width.is_none() && st.width_pct.is_none() && st.width_calc.is_none()
+                st.width.is_none() && st.width_pct.is_none() && st.mixed.width_calc.is_none()
             } else {
-                st.height.is_none() && st.height_pct.is_none() && st.height_calc.is_none()
+                st.height.is_none() && st.height_pct.is_none() && st.mixed.height_calc.is_none()
             })
             && st.flex_grow == 0
             && has_percent_sized_table_descendant(dom, styles, pseudo, cid, is_row);
@@ -1034,7 +1034,7 @@ pub fn layout_flex(
         // width for line layout too. Narrowing only the outer box after
         // layout leaves centered or right-aligned text offset twice.
         if !is_row && st.width.is_none() && st.width_pct.is_none()
-            && st.width_calc.is_none() && !matches!(resolve_align(align, st), AlignItems::Stretch)
+            && st.mixed.width_calc.is_none() && !matches!(resolve_align(align, st), AlignItems::Stretch)
         {
             let fit = match item.generated {
                 Some(ps) => super::block::generated_outer_width(ps, available_width, images, viewport_w),
@@ -1053,7 +1053,7 @@ pub fn layout_flex(
         let definite_main = if is_row { Some(available_width) } else { definite_container_height };
         let basis = st.flex_basis.or_else(|| {
             let whole = definite_main?;
-            let (px, pct) = st.flex_basis_calc.or(st.flex_basis_pct.map(|pct| (0, pct)))?;
+            let (px, pct) = st.mixed.flex_basis_calc.or(st.flex_basis_pct.map(|pct| (0, pct)))?;
             Some((px / 100 + percent_of(whole, pct)).max(0))
         });
         if let Some(basis) = basis {
@@ -1063,7 +1063,7 @@ pub fn layout_flex(
                 item.main_base = outer(w);
             } else if let Some(pct) = st.width_pct {
                 item.main_base = outer(percent_of(available_width, pct));
-            } else if let Some((px100, pct100)) = st.width_calc {
+            } else if let Some((px100, pct100)) = st.mixed.width_calc {
                 item.main_base = outer(px100 / 100
                     + percent_of(available_width, pct100));
             } else {
@@ -1076,8 +1076,8 @@ pub fn layout_flex(
                     None => {
                         let cross = definite_container_height
                             .filter(|_| matches!(resolve_align(align, st), AlignItems::Stretch));
-                        let limited = st.min_width != 0 || st.min_width_calc.is_some()
-                            || st.max_width.is_some() || st.max_width_calc.is_some();
+                        let limited = st.min_width != 0 || st.mixed.min_width_calc.is_some()
+                            || st.max_width.is_some() || st.mixed.max_width_calc.is_some();
                         super::filling_width(dom, item.node_id, images, st, available_width, cross).unwrap_or_else(|| {
                             let measure = if limited { unlimited_content_width } else { measure_max_content };
                             measure(dom, styles, pseudo, item.node_id, images, viewport_w)
@@ -1120,9 +1120,9 @@ pub fn layout_flex(
             _ => Some(raw),
         };
         let (min, min_calc, max, max_calc, min_auto) = if is_row {
-            (st.min_width, st.min_width_calc, st.max_width, st.max_width_calc, st.min_width_auto)
+            (st.min_width, st.mixed.min_width_calc, st.max_width, st.mixed.max_width_calc, st.min_width_auto)
         } else {
-            (st.min_height, st.min_height_calc, st.max_height, st.max_height_calc, st.min_height_auto)
+            (st.min_height, st.mixed.min_height_calc, st.max_height, st.mixed.max_height_calc, st.min_height_auto)
         };
         item.edges = outer(0);
         item.minimum = outer(resolve(min, min_calc).unwrap_or(0));
@@ -1143,7 +1143,7 @@ pub fn layout_flex(
         let visible = crate::style::OverflowVal::Visible;
         item.minimum_pending = min_auto && st.overflow_x == visible && st.overflow_y == visible;
         if item.generated.is_some() && core::mem::take(&mut item.minimum_pending)
-            && st.content.as_deref().is_some_and(|text| !text.is_empty())
+            && st.generated.content.as_deref().is_some_and(|text| !text.is_empty())
         {
             item.minimum = item.main_base.min(item.maximum);
         }
@@ -1165,9 +1165,9 @@ pub fn layout_flex(
             0
         };
         let resolve = |calc| super::block::resolve_definite_block_calc(calc, parent_height);
-        let min = parent_style.min_height_calc.and_then(resolve).unwrap_or(parent_style.min_height);
+        let min = parent_style.mixed.min_height_calc.and_then(resolve).unwrap_or(parent_style.min_height);
         let max = parent_style.max_height.filter(|h| *h >= 0)
-            .or_else(|| parent_style.max_height_calc.and_then(resolve))
+            .or_else(|| parent_style.mixed.max_height_calc.and_then(resolve))
             .map_or(i32::MAX, |max| (max.max(min) - edges).max(0));
         Some(((min - edges).max(0), max))
     } else {
@@ -1232,7 +1232,7 @@ pub fn layout_flex(
     };
 
     // The least cross size, which is no definite height for descendants.
-    let least_height = parent_style.min_height_calc
+    let least_height = parent_style.mixed.min_height_calc
         .and_then(|calc| super::block::resolve_definite_block_calc(calc, parent_height))
         .unwrap_or(parent_style.min_height);
     let least_cross = if is_row && least_height > 0 {
@@ -1317,7 +1317,7 @@ pub fn layout_flex(
             // recursively re-laying out every descendant after stretching.
             let stretch_height = definite_cross.filter(|_| {
                 is_row && single_line && st.height.is_none()
-                    && st.height_pct.is_none() && st.height_calc.is_none()
+                    && st.height_pct.is_none() && st.mixed.height_calc.is_none()
                     && matches!(resolve_align(align, st), AlignItems::Stretch)
                     && (dom.tag(items[i].node_id) == Some(Tag::Button)
                         // A nested flex row needs the final cross size while
@@ -1326,7 +1326,7 @@ pub fn layout_flex(
                             && matches!(st.flex_direction, FlexDirection::Row | FlexDirection::RowReverse)
                             && matches!(st.align_items, AlignItems::Center | AlignItems::FlexEnd))
                         || pseudo.children(dom, items[i].node_id).iter().any(|&child| {
-                            styles[child].height_pct.is_some() || styles[child].height_calc.is_some()
+                            styles[child].height_pct.is_some() || styles[child].mixed.height_calc.is_some()
                         }))
             });
             let mut child_box = if let Some(ps) = items[i].generated {

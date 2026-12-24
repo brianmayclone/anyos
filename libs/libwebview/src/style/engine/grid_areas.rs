@@ -548,9 +548,9 @@ mod layout_regression_tests {
             })
             .expect("icon button");
 
-        assert_eq!(styles[icon].outline_width, 0);
+        assert_eq!(styles[icon].effects.outline_width, 0);
         assert!(matches!(
-            styles[icon].outline_style,
+            styles[icon].effects.outline_style,
             crate::style::BorderStyleVal::None
         ));
     }
@@ -588,7 +588,7 @@ mod layout_regression_tests {
             &mut inline_style_cache,
             &SelectorState::default(),
         );
-        assert_eq!(styles[icon].outline_width, 0);
+        assert_eq!(styles[icon].effects.outline_width, 0);
 
         let mut focused = SelectorState::default();
         focused.focused_node = Some(icon);
@@ -602,9 +602,9 @@ mod layout_regression_tests {
             &mut inline_style_cache,
             &focused,
         );
-        assert_eq!(focused_styles[icon].outline_width, 1);
+        assert_eq!(focused_styles[icon].effects.outline_width, 1);
         assert!(matches!(
-            focused_styles[icon].outline_style,
+            focused_styles[icon].effects.outline_style,
             crate::style::BorderStyleVal::Dotted
         ));
     }

@@ -52,16 +52,24 @@ fn reset_all(style: &mut ComputedStyle, keyword: WideKeyword, parent: Option<&Co
 /// Take the value of a property, or of all longhands of a shorthand, from
 /// another style. False for properties without a computed value.
 fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Property) -> bool {
+    macro_rules! take {
+        ($field:ident) => { style.$field.clone_from(&from.$field) };
+        ($part:ident . $field:ident) => {
+            if style.$part.$field != from.$part.$field {
+                style.$part.$field.clone_from(&from.$part.$field);
+            }
+        };
+    }
     macro_rules! copy {
-        ($($field:ident),+ $(,)?) => {{ $(style.$field.clone_from(&from.$field);)+ }};
+        ($($name:ident $(. $field:ident)?),+ $(,)?) => {{ $(take!($name $(. $field)?);)+ }};
     }
     // The first entry of a layered property and those after it.
     macro_rules! layers {
-        ($tail:ident, $($field:ident),+) => {{
-            copy!($($field),+);
-            let tail = from.background_rest.as_ref().map(|rest| rest.$tail.clone()).unwrap_or_default();
-            if !tail.is_empty() || style.background_rest.is_some() {
-                style.background_rest.get_or_insert_with(Default::default).$tail = tail;
+        ($tail:ident, $($part:ident . $field:ident),+) => {{
+            copy!($($part . $field),+);
+            let tail = from.backdrop.background_rest.as_ref().map(|rest| rest.$tail.clone()).unwrap_or_default();
+            if !tail.is_empty() || style.backdrop.background_rest.is_some() {
+                style.backdrop.background_rest.get_or_insert_with(Default::default).$tail = tail;
             }
         }};
     }
@@ -99,26 +107,26 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::InlineSize if style.writing_mode.is_vertical() => each!(Height),
         Property::BlockSize if style.writing_mode.is_vertical() => each!(Width),
         Property::Width | Property::InlineSize =>
-            copy!(width, width_pct, width_calc, width_max_content, width_min_content, width_fit_content),
-        Property::Height | Property::BlockSize => copy!(height, height_pct, height_calc),
-        Property::MaxWidth => copy!(max_width, max_width_calc, max_width_content),
-        Property::MinWidth => copy!(min_width, min_width_auto, min_width_calc, min_width_content),
-        Property::MaxHeight => copy!(max_height, max_height_calc),
-        Property::MinHeight => copy!(min_height, min_height_auto, min_height_calc),
+            copy!(width, width_pct, mixed.width_calc, width_max_content, width_min_content, width_fit_content),
+        Property::Height | Property::BlockSize => copy!(height, height_pct, mixed.height_calc),
+        Property::MaxWidth => copy!(max_width, mixed.max_width_calc, max_width_content),
+        Property::MinWidth => copy!(min_width, min_width_auto, mixed.min_width_calc, min_width_content),
+        Property::MaxHeight => copy!(max_height, mixed.max_height_calc),
+        Property::MinHeight => copy!(min_height, min_height_auto, mixed.min_height_calc),
         Property::Margin => each!(MarginTop, MarginRight, MarginBottom, MarginLeft),
         Property::MarginInline => each!(MarginLeft, MarginRight),
         Property::MarginBlock => each!(MarginTop, MarginBottom),
-        Property::MarginTop => copy!(margin_top, margin_top_calc, margin_top_auto),
-        Property::MarginRight => copy!(margin_right, margin_right_calc, margin_right_auto),
-        Property::MarginBottom => copy!(margin_bottom, margin_bottom_calc, margin_bottom_auto),
-        Property::MarginLeft => copy!(margin_left, margin_left_calc, margin_left_auto),
+        Property::MarginTop => copy!(margin_top, mixed.margin_top_calc, margin_top_auto),
+        Property::MarginRight => copy!(margin_right, mixed.margin_right_calc, margin_right_auto),
+        Property::MarginBottom => copy!(margin_bottom, mixed.margin_bottom_calc, margin_bottom_auto),
+        Property::MarginLeft => copy!(margin_left, mixed.margin_left_calc, margin_left_auto),
         Property::Padding => each!(PaddingTop, PaddingRight, PaddingBottom, PaddingLeft),
         Property::PaddingInline => each!(PaddingLeft, PaddingRight),
         Property::PaddingBlock => each!(PaddingTop, PaddingBottom),
-        Property::PaddingTop => copy!(padding_top, padding_top_pct),
-        Property::PaddingRight => copy!(padding_right, padding_right_pct),
-        Property::PaddingBottom => copy!(padding_bottom, padding_bottom_pct),
-        Property::PaddingLeft => copy!(padding_left, padding_left_pct),
+        Property::PaddingTop => copy!(padding_top, mixed.padding_top_pct),
+        Property::PaddingRight => copy!(padding_right, mixed.padding_right_pct),
+        Property::PaddingBottom => copy!(padding_bottom, mixed.padding_bottom_pct),
+        Property::PaddingLeft => copy!(padding_left, mixed.padding_left_pct),
         Property::Border => copy!(border_width, border_color, border_top, border_right, border_bottom, border_left),
         Property::BorderTop => copy!(border_top),
         Property::BorderRight => copy!(border_right),
@@ -164,10 +172,10 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::Inset => each!(Top, Right, Bottom, Left),
         Property::InsetInline => each!(Left, Right),
         Property::InsetBlock => each!(Top, Bottom),
-        Property::Top => copy!(top, top_calc),
-        Property::Right => copy!(right_offset, right_calc),
-        Property::Bottom => copy!(bottom_offset, bottom_calc),
-        Property::Left => copy!(left_offset, left_calc),
+        Property::Top => copy!(top, mixed.top_calc),
+        Property::Right => copy!(right_offset, mixed.right_calc),
+        Property::Bottom => copy!(bottom_offset, mixed.bottom_calc),
+        Property::Left => copy!(left_offset, mixed.left_calc),
         Property::ZIndex => copy!(z_index, z_index_auto),
         Property::FlexDirection => copy!(flex_direction),
         Property::FlexWrap => copy!(flex_wrap),
@@ -175,7 +183,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::Flex => each!(FlexGrow, FlexShrink, FlexBasis),
         Property::FlexGrow => copy!(flex_grow),
         Property::FlexShrink => copy!(flex_shrink),
-        Property::FlexBasis => copy!(flex_basis, flex_basis_pct, flex_basis_calc),
+        Property::FlexBasis => copy!(flex_basis, flex_basis_pct, mixed.flex_basis_calc),
         Property::JustifyContent => copy!(justify_content),
         Property::JustifyItems => copy!(justify_items, justify_items_specified, justify_items_inline),
         Property::JustifySelf => copy!(justify_self, justify_self_is_normal, justify_self_inline),
@@ -204,75 +212,75 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::TextOverflow => copy!(text_overflow),
         Property::LineClamp | Property::WebkitLineClamp => copy!(line_clamp, legacy_clamp),
         Property::WebkitBoxOrient => copy!(legacy_vertical),
-        Property::Outline => copy!(outline_width, outline_style, outline_color),
-        Property::OutlineColor => copy!(outline_color),
-        Property::OutlineStyle => copy!(outline_style),
-        Property::OutlineWidth => copy!(outline_width),
-        Property::OutlineOffset => copy!(outline_offset),
-        Property::BoxShadow => copy!(box_shadows),
+        Property::Outline => copy!(effects.outline_width, effects.outline_style, effects.outline_color),
+        Property::OutlineColor => copy!(effects.outline_color),
+        Property::OutlineStyle => copy!(effects.outline_style),
+        Property::OutlineWidth => copy!(effects.outline_width),
+        Property::OutlineOffset => copy!(effects.outline_offset),
+        Property::BoxShadow => copy!(effects.box_shadows),
         Property::TextShadow => copy!(text_shadows),
-        Property::BackgroundImage => layers!(images, background_image),
+        Property::BackgroundImage => layers!(images, backdrop.background_image),
         Property::BackgroundPosition => each!(BackgroundPositionX, BackgroundPositionY),
         Property::BackgroundPositionX => {
-            layers!(xs, background_position_x, background_position_x_is_percent);
-            style.background_offset[0] = from.background_offset[0];
+            layers!(xs, backdrop.background_position_x, backdrop.background_position_x_is_percent);
+            style.backdrop.background_offset[0] = from.backdrop.background_offset[0];
         }
         Property::BackgroundPositionY => {
-            layers!(ys, background_position_y, background_position_y_is_percent);
-            style.background_offset[1] = from.background_offset[1];
+            layers!(ys, backdrop.background_position_y, backdrop.background_position_y_is_percent);
+            style.backdrop.background_offset[1] = from.backdrop.background_offset[1];
         }
-        Property::BackgroundRepeat => layers!(repeats, background_repeat),
-        Property::BackgroundSize => layers!(sizes, background_size),
-        Property::BackgroundClip => layers!(clips, background_clip),
-        Property::BackgroundOrigin => layers!(origins, background_origin),
-        Property::MaskImage => copy!(mask_image),
+        Property::BackgroundRepeat => layers!(repeats, backdrop.background_repeat),
+        Property::BackgroundSize => layers!(sizes, backdrop.background_size),
+        Property::BackgroundClip => layers!(clips, backdrop.background_clip),
+        Property::BackgroundOrigin => layers!(origins, backdrop.background_origin),
+        Property::MaskImage => copy!(mask.mask_image),
         Property::MaskPosition =>
-            copy!(mask_position_x, mask_position_x_is_percent, mask_position_y, mask_position_y_is_percent, mask_offset),
-        Property::MaskRepeat => copy!(mask_repeat),
-        Property::MaskSize => copy!(mask_size),
-        Property::MaskClip => copy!(mask_clip),
-        Property::MaskOrigin => copy!(mask_origin),
+            copy!(mask.mask_position_x, mask.mask_position_x_is_percent, mask.mask_position_y, mask.mask_position_y_is_percent, mask.mask_offset),
+        Property::MaskRepeat => copy!(mask.mask_repeat),
+        Property::MaskSize => copy!(mask.mask_size),
+        Property::MaskClip => copy!(mask.mask_clip),
+        Property::MaskOrigin => copy!(mask.mask_origin),
         Property::Transform => copy!(
-            transform_tx, transform_ty, transform_tx_pct, transform_ty_pct, transform_sx, transform_sy, transform_rotate,
+            effects.transform_tx, effects.transform_ty, effects.transform_tx_pct, effects.transform_ty_pct, effects.transform_sx, effects.transform_sy, effects.transform_rotate,
         ),
-        Property::Translate => copy!(transform_tx, transform_ty, transform_tx_pct, transform_ty_pct),
-        Property::Scale => copy!(transform_sx, transform_sy),
-        Property::Rotate => copy!(transform_rotate),
+        Property::Translate => copy!(effects.transform_tx, effects.transform_ty, effects.transform_tx_pct, effects.transform_ty_pct),
+        Property::Scale => copy!(effects.transform_sx, effects.transform_sy),
+        Property::Rotate => copy!(effects.transform_rotate),
         Property::TransformOrigin => copy!(
-            transform_origin_x, transform_origin_x_is_percent, transform_origin_y, transform_origin_y_is_percent,
+            effects.transform_origin_x, effects.transform_origin_x_is_percent, effects.transform_origin_y, effects.transform_origin_y_is_percent,
         ),
-        Property::Content => copy!(content, content_template, content_url),
-        Property::ObjectFit => copy!(object_fit),
+        Property::Content => copy!(generated.content, generated.content_template, generated.content_url),
+        Property::ObjectFit => copy!(effects.object_fit),
         Property::ObjectPosition => copy!(
-            object_position_x, object_position_x_is_percent, object_position_y, object_position_y_is_percent,
+            effects.object_position_x, effects.object_position_x_is_percent, effects.object_position_y, effects.object_position_y_is_percent,
         ),
-        Property::Filter => copy!(filter),
-        Property::BackdropFilter => copy!(backdrop_filter),
+        Property::Filter => copy!(effects.filter),
+        Property::BackdropFilter => copy!(effects.backdrop_filter),
         Property::AspectRatio => copy!(aspect_ratio, aspect_ratio_auto),
-        Property::ClipPath => copy!(clip_path),
-        Property::Clip => copy!(clip_rect),
+        Property::ClipPath => copy!(effects.clip_path),
+        Property::Clip => copy!(effects.clip_rect),
         Property::TabSize => copy!(tab_size),
-        Property::CounterReset => copy!(counter_reset),
-        Property::CounterIncrement => copy!(counter_increment),
+        Property::CounterReset => copy!(generated.counter_reset),
+        Property::CounterIncrement => copy!(generated.counter_increment),
         Property::BorderCollapse => copy!(border_collapse),
         Property::BorderSpacing => copy!(border_spacing_x, border_spacing_y),
         Property::TableLayout => copy!(table_layout_fixed),
-        Property::Transition => copy!(transitions),
-        Property::Animation => copy!(animations),
-        Property::GridTemplateColumns => copy!(grid_template_columns),
-        Property::GridTemplateRows => copy!(grid_template_rows),
-        Property::GridTemplateAreas => copy!(grid_template_areas),
+        Property::Transition => copy!(effects.transitions),
+        Property::Animation => copy!(effects.animations),
+        Property::GridTemplateColumns => copy!(grid.grid_template_columns),
+        Property::GridTemplateRows => copy!(grid.grid_template_rows),
+        Property::GridTemplateAreas => copy!(grid.grid_template_areas),
         Property::GridTemplate => each!(GridTemplateColumns, GridTemplateRows, GridTemplateAreas),
-        Property::GridAutoColumns => copy!(grid_auto_columns),
-        Property::GridAutoRows => copy!(grid_auto_rows),
-        Property::GridAutoFlow => copy!(grid_auto_flow_column, grid_auto_flow_dense),
+        Property::GridAutoColumns => copy!(grid.grid_auto_columns),
+        Property::GridAutoRows => copy!(grid.grid_auto_rows),
+        Property::GridAutoFlow => copy!(grid.grid_auto_flow_column, grid.grid_auto_flow_dense),
         Property::Grid => each!(GridTemplate, GridAutoColumns, GridAutoRows, GridAutoFlow),
-        Property::GridColumn => copy!(grid_column_start, grid_column_end),
-        Property::GridColumnStart => copy!(grid_column_start),
-        Property::GridColumnEnd => copy!(grid_column_end),
-        Property::GridRow => copy!(grid_row_start, grid_row_end),
-        Property::GridRowStart => copy!(grid_row_start),
-        Property::GridRowEnd => copy!(grid_row_end),
+        Property::GridColumn => copy!(grid.grid_column_start, grid.grid_column_end),
+        Property::GridColumnStart => copy!(grid.grid_column_start),
+        Property::GridColumnEnd => copy!(grid.grid_column_end),
+        Property::GridRow => copy!(grid.grid_row_start, grid.grid_row_end),
+        Property::GridRowStart => copy!(grid.grid_row_start),
+        Property::GridRowEnd => copy!(grid.grid_row_end),
         Property::GridArea => each!(GridColumn, GridRow),
         Property::PointerEvents => copy!(pointer_events),
         Property::UserSelect => copy!(user_select),

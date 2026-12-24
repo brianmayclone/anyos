@@ -379,7 +379,7 @@ mod declaration_tests {
             apply_declaration(&mut style, decl, None, 16, 16);
         }
         assert_eq!(style.max_width, None);
-        assert_eq!(style.max_width_calc, Some((-300, 5000)));
+        assert_eq!(style.mixed.max_width_calc, Some((-300, 5000)));
     }
 
     #[test]
@@ -413,9 +413,9 @@ mod declaration_tests {
         assert_eq!(style.left_offset, Some(3));
         assert_eq!(style.right_offset, Some(24));
         assert_eq!(style.top, None);
-        assert_eq!(style.top_calc, Some((0, 5000)));
+        assert_eq!(style.mixed.top_calc, Some((0, 5000)));
         assert_eq!(style.bottom_offset, None);
-        assert_eq!(style.bottom_calc, Some((0, 5000)));
+        assert_eq!(style.mixed.bottom_calc, Some((0, 5000)));
     }
 
     #[test]
@@ -424,7 +424,7 @@ mod declaration_tests {
         for decl in &crate::css::parse_inline_style("transform:translate3d(0,-50%,0)") {
             apply_declaration(&mut style, decl, None, 16, 16);
         }
-        assert_eq!(style.transform_ty_pct, -5000);
+        assert_eq!(style.effects.transform_ty_pct, -5000);
     }
 
     #[test]
@@ -436,10 +436,10 @@ mod declaration_tests {
         for decl in &decls {
             apply_declaration(&mut style, decl, None, 16, 16);
         }
-        assert_eq!((style.transform_sx, style.transform_sy), (500, 250));
-        assert_eq!((style.transform_tx, style.transform_ty), (20, 3));
-        assert_eq!(style.transform_ty_pct, -625);
-        assert_eq!(style.transform_rotate, 4500);
+        assert_eq!((style.effects.transform_sx, style.effects.transform_sy), (500, 250));
+        assert_eq!((style.effects.transform_tx, style.effects.transform_ty), (20, 3));
+        assert_eq!(style.effects.transform_ty_pct, -625);
+        assert_eq!(style.effects.transform_rotate, 4500);
     }
 
     #[test]
@@ -449,8 +449,8 @@ mod declaration_tests {
         for decl in &decls {
             apply_declaration(&mut style, decl, None, 16, 16);
         }
-        assert_eq!(style.transform_tx_pct, -5000);
-        assert_eq!(style.transform_ty_pct, 2500);
+        assert_eq!(style.effects.transform_tx_pct, -5000);
+        assert_eq!(style.effects.transform_ty_pct, 2500);
     }
 
     #[test]
@@ -460,8 +460,8 @@ mod declaration_tests {
         for decl in &decls {
             apply_declaration(&mut style, decl, None, 16, 16);
         }
-        assert_eq!(style.transform_tx_pct, -5000);
-        assert_eq!(style.transform_ty_pct, 2500);
+        assert_eq!(style.effects.transform_tx_pct, -5000);
+        assert_eq!(style.effects.transform_ty_pct, 2500);
     }
 
     #[test]
@@ -473,11 +473,11 @@ mod declaration_tests {
         for decl in &decls {
             apply_declaration(&mut style, decl, None, 16, 16);
         }
-        assert_eq!(style.transform_tx, -32);
-        assert_eq!(style.transform_ty_pct, 5000);
-        assert_eq!(style.transform_sx, 1050);
-        assert_eq!(style.transform_sy, 950);
-        assert_eq!(style.transform_rotate, 9000);
+        assert_eq!(style.effects.transform_tx, -32);
+        assert_eq!(style.effects.transform_ty_pct, 5000);
+        assert_eq!(style.effects.transform_sx, 1050);
+        assert_eq!(style.effects.transform_sy, 950);
+        assert_eq!(style.effects.transform_rotate, 9000);
     }
 
     #[test]
@@ -492,7 +492,7 @@ mod declaration_tests {
             for decl in crate::css::parse_inline_style(input) {
                 apply_declaration(&mut style, &decl, None, 16, 16);
             }
-            assert_eq!(style.transform_rotate, expected, "{input}");
+            assert_eq!(style.effects.transform_rotate, expected, "{input}");
         }
     }
 
@@ -617,8 +617,8 @@ fn apply_layer_list(style: &mut ComputedStyle, decl: &Declaration, parent_fs: i3
             let Some(mut values) = $values else { return };
             let tail = values.split_off(1.min(values.len()));
             let Some(first) = values.pop() else { return };
-            if !tail.is_empty() || style.background_rest.is_some() {
-                style.background_rest.get_or_insert_with(Default::default).$tail = tail;
+            if !tail.is_empty() || style.backdrop.background_rest.is_some() {
+                style.backdrop.background_rest.get_or_insert_with(Default::default).$tail = tail;
             }
             $first(style, first);
         }};
@@ -645,17 +645,17 @@ fn apply_layer_list(style: &mut ComputedStyle, decl: &Declaration, parent_fs: i3
         }
     };
     let set_x = |style: &mut ComputedStyle, x: LayerPosition| {
-        (style.background_position_x, style.background_position_x_is_percent, style.background_offset[0]) = (x.value, x.percent, x.offset);
+        (style.backdrop.background_position_x, style.backdrop.background_position_x_is_percent, style.backdrop.background_offset[0]) = (x.value, x.percent, x.offset);
     };
     let set_y = |style: &mut ComputedStyle, y: LayerPosition| {
-        (style.background_position_y, style.background_position_y_is_percent, style.background_offset[1]) = (y.value, y.percent, y.offset);
+        (style.backdrop.background_position_y, style.backdrop.background_position_y_is_percent, style.backdrop.background_offset[1]) = (y.value, y.percent, y.offset);
     };
     match decl.property {
-        Property::BackgroundImage => store!(all(&entries, image), images, |s: &mut ComputedStyle, v| s.background_image = v),
-        Property::BackgroundSize => store!(all(&entries, size), sizes, |s: &mut ComputedStyle, v| s.background_size = v),
-        Property::BackgroundRepeat => store!(all(&entries, parse_layer_repeat), repeats, |s: &mut ComputedStyle, v| s.background_repeat = v),
-        Property::BackgroundClip => store!(all(&entries, parse_layer_box), clips, |s: &mut ComputedStyle, v| s.background_clip = v),
-        Property::BackgroundOrigin => store!(all(&entries, parse_layer_box), origins, |s: &mut ComputedStyle, v| s.background_origin = v),
+        Property::BackgroundImage => store!(all(&entries, image), images, |s: &mut ComputedStyle, v| s.backdrop.background_image = v),
+        Property::BackgroundSize => store!(all(&entries, size), sizes, |s: &mut ComputedStyle, v| s.backdrop.background_size = v),
+        Property::BackgroundRepeat => store!(all(&entries, parse_layer_repeat), repeats, |s: &mut ComputedStyle, v| s.backdrop.background_repeat = v),
+        Property::BackgroundClip => store!(all(&entries, parse_layer_box), clips, |s: &mut ComputedStyle, v| s.backdrop.background_clip = v),
+        Property::BackgroundOrigin => store!(all(&entries, parse_layer_box), origins, |s: &mut ComputedStyle, v| s.backdrop.background_origin = v),
         Property::BackgroundPositionX => store!(all(&entries, axis), xs, set_x),
         Property::BackgroundPositionY => store!(all(&entries, axis), ys, set_y),
         Property::BackgroundPosition => {
@@ -664,15 +664,15 @@ fn apply_layer_list(style: &mut ComputedStyle, decl: &Declaration, parent_fs: i3
             store!(Some(pairs.iter().map(|pair| pair[1]).collect::<Vec<_>>()), ys, set_y);
         }
         // Only the first mask is applied.
-        Property::MaskImage => if let Some(value) = image(entries[0].trim()) { style.mask_image = value },
-        Property::MaskSize => if let Some(value) = size(entries[0].trim()) { style.mask_size = value },
-        Property::MaskRepeat => if let Some(value) = parse_layer_repeat(entries[0].trim()) { style.mask_repeat = value },
-        Property::MaskClip => if let Some(value) = parse_layer_box(entries[0].trim()) { style.mask_clip = value },
-        Property::MaskOrigin => if let Some(value) = parse_layer_box(entries[0].trim()) { style.mask_origin = value },
+        Property::MaskImage => if let Some(value) = image(entries[0].trim()) { set_rare!(style, mask, mask_image, value) },
+        Property::MaskSize => if let Some(value) = size(entries[0].trim()) { set_rare!(style, mask, mask_size, value) },
+        Property::MaskRepeat => if let Some(value) = parse_layer_repeat(entries[0].trim()) { set_rare!(style, mask, mask_repeat, value) },
+        Property::MaskClip => if let Some(value) = parse_layer_box(entries[0].trim()) { set_rare!(style, mask, mask_clip, value) },
+        Property::MaskOrigin => if let Some(value) = parse_layer_box(entries[0].trim()) { set_rare!(style, mask, mask_origin, value) },
         Property::MaskPosition => if let Some([x, y]) = position(entries[0].trim()) {
-            (style.mask_position_x, style.mask_position_x_is_percent) = (x.value, x.percent);
-            (style.mask_position_y, style.mask_position_y_is_percent) = (y.value, y.percent);
-            style.mask_offset = [x.offset, y.offset];
+            (style.mask.mask_position_x, style.mask.mask_position_x_is_percent) = (x.value, x.percent);
+            (style.mask.mask_position_y, style.mask.mask_position_y_is_percent) = (y.value, y.percent);
+            set_rare!(style, mask, mask_offset, [x.offset, y.offset]);
         },
         _ => {}
     }

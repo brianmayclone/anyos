@@ -4,78 +4,17 @@
 //! controls or decorated elements have is therefore kept apart, and exists
 //! only where it differs from the usual values.
 
-use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::ops::{Deref, DerefMut};
 
 use crate::style::{
     BackgroundClipVal, BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, BorderStyleVal, ClipPathVal,
     FilterVal, ImageLayer, ObjectFit,
 };
 
-/// The usual values of a part.
-pub trait Usual: Sized + 'static {
-    const USUAL: Self;
-    fn usual() -> &'static Self;
-}
-
-/// A part that reads like its usual values until something is written to it.
-/// Assign with `set_rare!` if the value may well be the usual one.
-#[derive(Clone)]
-pub struct Rare<T: Usual>(Option<Box<T>>);
-
-impl<T: Usual> Default for Rare<T> {
-    fn default() -> Self {
-        Self(None)
-    }
-}
-
-impl<T: Usual> Deref for Rare<T> {
-    type Target = T;
-    #[inline]
-    fn deref(&self) -> &T {
-        match &self.0 {
-            Some(part) => part,
-            None => T::usual(),
-        }
-    }
-}
-
-impl<T: Usual> DerefMut for Rare<T> {
-    fn deref_mut(&mut self) -> &mut T {
-        self.0.get_or_insert_with(|| Box::new(T::USUAL))
-    }
-}
-
-impl<T: Usual + PartialEq> PartialEq for Rare<T> {
-    fn eq(&self, other: &Self) -> bool {
-        (self.0.is_none() && other.0.is_none()) || **self == **other
-    }
-}
-
-/// Write to a rare part only if that changes something.
-macro_rules! set_rare {
-    ($bx:expr, $part:ident, $field:ident, $value:expr) => {{
-        let value = $value;
-        if $bx.$part.$field != value {
-            $bx.$part.$field = value;
-        }
-    }};
-}
-pub(crate) use set_rare;
-
-macro_rules! usual {
-    ($type:ident { $($field:ident: $value:expr,)* }) => {
-        impl Usual for $type {
-            const USUAL: Self = Self { $($field: $value,)* };
-            fn usual() -> &'static Self {
-                static USUAL: $type = <$type as Usual>::USUAL;
-                &USUAL
-            }
-        }
-    };
-}
+pub use crate::rare::Rare;
+pub(crate) use crate::rare::set_rare;
+use crate::rare::{usual, Usual};
 
 /// What a form control shows besides its kind.
 #[derive(Clone, PartialEq)]
@@ -276,19 +215,19 @@ usual!(EffectParts {
 impl super::LayoutBox {
     /// Take over the outline of a style. Without a width nothing else counts.
     pub(super) fn set_outline(&mut self, style: &crate::style::ComputedStyle) {
-        if style.outline_width == 0 && self.effects.outline_width == 0 {
+        if style.effects.outline_width == 0 && self.effects.outline_width == 0 {
             return;
         }
-        self.effects.outline_width = style.outline_width;
-        self.effects.outline_style = style.outline_style;
-        self.effects.outline_color = style.outline_color;
-        self.effects.outline_offset = style.outline_offset;
+        self.effects.outline_width = style.effects.outline_width;
+        self.effects.outline_style = style.effects.outline_style;
+        self.effects.outline_color = style.effects.outline_color;
+        self.effects.outline_offset = style.effects.outline_offset;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{BoxType, LayoutBox};
+    use super::super::{set_rare, BoxType, LayoutBox};
 
     #[test]
     fn a_plain_box_stays_small() {

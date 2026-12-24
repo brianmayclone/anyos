@@ -672,7 +672,7 @@ fn resolve_styles_prepared_impl(
             style.padding_left = 0;
             style.overflow_x = OverflowVal::Hidden;
             style.overflow_y = OverflowVal::Hidden;
-            style.clip_rect = Some([0, 0, 0, 0]);
+            set_rare!(style, effects, clip_rect, Some([0, 0, 0, 0]));
         }
 
         // (Phase 3b removed: custom properties are resolved on-demand via
@@ -719,6 +719,7 @@ fn resolve_styles_prepared_impl(
         }
 
         resolve_line_height(&mut style);
+        style.settle();
 
         if Some(id) == root {
             root_font_size = style.font_size;
@@ -1115,7 +1116,7 @@ fn apply_author_rules(
     }
     // Generated content can read attributes of this very element.
     if let (Some((known, _)), Some((matches, before))) = (shared, before) {
-        if style.content.is_none() && style.content_url.is_none() {
+        if style.generated.content.is_none() && style.generated.content_url.is_none() {
             known.0.insert(key, SharedRule {
                 matches, environment, parent, font_sizes: (parent_fs, root_fs),
                 before, after: style.clone(), custom: own.clone(), set_flags,
@@ -1504,18 +1505,18 @@ fn apply_tailwind_spacing_fallback(style: &mut ComputedStyle, attrs: &[crate::do
         if let Some(px) = tailwind_spacing_value(utility.strip_prefix("w-")) {
             style.width = Some(px);
             style.width_pct = None;
-            style.width_calc = None;
+            set_rare!(style, mixed, width_calc, None);
             continue;
         }
         if let Some(px) = tailwind_spacing_value(utility.strip_prefix("h-")) {
             style.height = Some(px);
             style.height_pct = None;
-            style.height_calc = None;
+            set_rare!(style, mixed, height_calc, None);
             continue;
         }
         if let Some(px) = tailwind_max_width_value(utility) {
             style.max_width = Some(px);
-            style.max_width_calc = None;
+            set_rare!(style, mixed, max_width_calc, None);
         }
     }
 }
@@ -1625,7 +1626,7 @@ fn apply_flexbox_grid_column_fallback(
     };
     let pct = ((cols.clamp(1, 12) as i64 * 10000 + 6) / 12) as i32;
     style.width = None;
-    style.width_calc = None;
+    set_rare!(style, mixed, width_calc, None);
     style.width_pct = Some(pct);
 }
 

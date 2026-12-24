@@ -85,19 +85,19 @@ pub fn resolve_inset(
 
 pub fn resolve_margins(style: &ComputedStyle, containing_width: i32) -> (i32, i32, i32, i32) {
     let mt = style
-        .margin_top_calc
+        .mixed.margin_top_calc
         .map(|calc| resolve_margin_calc(calc, containing_width))
         .unwrap_or(style.margin_top);
     let mr = style
-        .margin_right_calc
+        .mixed.margin_right_calc
         .map(|calc| resolve_margin_calc(calc, containing_width))
         .unwrap_or(style.margin_right);
     let mb = style
-        .margin_bottom_calc
+        .mixed.margin_bottom_calc
         .map(|calc| resolve_margin_calc(calc, containing_width))
         .unwrap_or(style.margin_bottom);
     let ml = style
-        .margin_left_calc
+        .mixed.margin_left_calc
         .map(|calc| resolve_margin_calc(calc, containing_width))
         .unwrap_or(style.margin_left);
     (mt, mr, mb, ml)

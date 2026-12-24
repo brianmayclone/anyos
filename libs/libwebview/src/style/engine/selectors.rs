@@ -1074,7 +1074,7 @@ fn estimated_content_inline_size(style: &ComputedStyle, available_inline_size: i
         width
     } else if let Some(pct) = style.width_pct {
         crate::css::deferred::percent_of(available_inline_size.max(0), pct)
-    } else if let Some((px, pct)) = style.width_calc {
+    } else if let Some((px, pct)) = style.mixed.width_calc {
         px / 100 + crate::css::deferred::percent_of(available_inline_size.max(0), pct)
     } else {
         (available_inline_size - margin).max(0)
@@ -1095,7 +1095,7 @@ fn estimated_content_block_size(style: &ComputedStyle, available_block_size: i32
         height
     } else if let Some(pct) = style.height_pct {
         crate::css::deferred::percent_of(available_block_size.max(0), pct)
-    } else if let Some((px, pct)) = style.height_calc {
+    } else if let Some((px, pct)) = style.mixed.height_calc {
         px / 100 + crate::css::deferred::percent_of(available_block_size.max(0), pct)
     } else {
         available_block_size.max(0)

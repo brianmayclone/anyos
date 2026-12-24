@@ -1230,13 +1230,14 @@ fn resolve_pseudo_matches(
             );
         }
     }
-    if ps.content.is_none() {
+    if ps.generated.content.is_none() {
         return None;
     }
     if ps.text_decoration == TextDeco::None {
         propagate_decoration(&mut ps, base);
     }
     resolve_line_height(&mut ps);
+    ps.settle();
     Some(alloc::sync::Arc::new(ps))
 }
 
@@ -1321,7 +1322,7 @@ fn apply_decl_with_vars(
         return;
     }
     if let (Property::Content, CssValue::Keyword(raw)) = (&decl.property, &decl.value) {
-        (style.content, style.content_url) = parse_generated_content(raw, Some((dom, node_id)));
+        (style.generated.content, style.generated.content_url) = parse_generated_content(raw, Some((dom, node_id)));
         return;
     }
     *set_flags |= decl_set_flag(&decl.property);

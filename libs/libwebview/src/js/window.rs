@@ -1667,8 +1667,8 @@ fn generated_style(vm: &mut Vm, el: &JsValue, after: bool) -> JsValue {
             other => other,
         };
         set("display", display_name(display, style.table_part).into());
-        let text = style.content.as_deref().unwrap_or("");
-        set("content", match &style.content_url {
+        let text = style.generated.content.as_deref().unwrap_or("");
+        set("content", match &style.generated.content_url {
             Some(url) => alloc::format!("url(\"{url}\")"),
             None => alloc::format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")),
         });
