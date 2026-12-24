@@ -82,6 +82,7 @@ dmg|/System/bin/mxe|/System/media/icons/package.ico\n\
 pkg|/System/bin/mxe|/System/media/icons/package.ico\n\
 exe|/System/bin/wxe|/System/media/icons/program.ico\n\
 msi|/System/bin/wxe|/System/media/icons/package.ico\n\
+lnk|/System/bin/wxe|/System/media/icons/program.ico\n\
 dlib||/System/media/icons/dll.ico\n\
 ttf||/System/media/icons/font.ico\n\
 otf||/System/media/icons/font.ico\n\

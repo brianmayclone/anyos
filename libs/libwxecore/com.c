@@ -214,7 +214,7 @@ static int equal_id(const Guid *a, const Guid *b) {
 
 #include "known_folder_com.h"
 #include "taskbar_com.h"
-#include "shell_link.h"
+#include "win32/shell_link.h"
 #ifdef _WIN64
 #include "free_marshaler.h"
 __declspec(dllimport) void OutputDebugStringA(const char *);
@@ -826,8 +826,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return wxe_wic_factory(iid->bytes, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &options_class))
         return options_make(options_factory, iid, out);
-    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &link_class))
-        return link_factory_query(&link_factory, iid, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_link_class(id))
+        return wxe_link_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &taskbar_class))
         return task_make(task_factory, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &kf_class))

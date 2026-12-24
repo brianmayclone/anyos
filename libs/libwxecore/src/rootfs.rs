@@ -5803,15 +5803,28 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
                     && st[1] >= 512
             })
         && path_exists(&join(&config.drive_c, "Windows/Fonts"))
-        && path_exists(&join(&config.drive_c, "ProgramData/Microsoft/Windows/Start Menu/Programs"))
+        && MENU_FOLDERS.iter().all(|dir| path_exists(&desktop_ini(config, dir)))
         && path_exists(&join(&config.drive_c, "Users/Public/Desktop"))
         && path_exists(&join(&config.drive_c, "Users/Public/Documents"))
-        && path_exists(&join(&config.drive_c, "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs"))
         && path_exists(&join(&config.drive_c, "Program Files/Common Files"))
         && path_exists(&join(&config.drive_c, "Program Files (x86)/Common Files"))
         && path_exists(&join(&config.drive_c, "Users/Default"))
         && path_exists(&join(&config.drive_c, "Users/Default/AppData/Local/Temp"))
         && path_exists(&join(&config.drive_c, "Windows/Temp"))
+}
+
+/// Setup programs remove the folders of the start menu that they find empty,
+/// and publish no shortcut if one of these is missing afterwards. Like on
+/// Windows, a file with the settings of the folder keeps them.
+const MENU_FOLDERS: [&str; 4] = [
+    "ProgramData/Microsoft/Windows/Start Menu",
+    "ProgramData/Microsoft/Windows/Start Menu/Programs",
+    "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu",
+    "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+];
+
+fn desktop_ini(config: &WxeConfig, dir: &str) -> String {
+    join(&join(&config.drive_c, dir), "desktop.ini")
 }
 
 pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
@@ -5890,6 +5903,13 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
     if path_exists(native_font) && !path_exists(&guest_font) {
         ok &= fs::read_to_vec(native_font)
             .is_ok_and(|bytes| fs::write_bytes(&guest_font, &bytes).is_ok());
+    }
+
+    for dir in MENU_FOLDERS {
+        let file = desktop_ini(config, dir);
+        if !path_exists(&file) {
+            ok &= fs::write_bytes(&file, b"[.ShellClassInfo]\r\n").is_ok();
+        }
     }
 
     // Name resolvers read this file and watch it for changes.

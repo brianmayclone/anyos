@@ -1,11 +1,17 @@
 //! Icon and product name of a Windows program. Reads only the headers and the
 //! resources it needs, and trusts none of the sizes in the file.
+#![cfg_attr(not(test), no_std)]
+
+extern crate alloc;
+
 use alloc::string::String;
 use alloc::vec::Vec;
 
 const RT_ICON: u32 = 3;
 const RT_GROUP_ICON: u32 = 14;
 const RT_VERSION: u32 = 16;
+/// Marks an entry that leads to another directory.
+const DIRECTORY: u32 = 1 << 31;
 const MAX_IMAGE: usize = 600 * 1024;
 const MAX_IMAGES: usize = 4;
 
@@ -49,7 +55,6 @@ impl Resources<'_> {
     }
 
     fn data(&mut self, kind: u32, id: Option<u32>, limit: usize) -> Option<Vec<u8>> {
-        const DIRECTORY: u32 = 1 << 31;
         let mut at = self.list(0)?.into_iter().find(|e| e.0 == kind)?.1;
         for level in 0..3 {
             if at & DIRECTORY == 0 {
@@ -72,8 +77,16 @@ impl Resources<'_> {
         self.part(address.checked_sub(self.address)?, size)
     }
 
-    fn icon(&mut self) -> Option<Vec<u8>> {
-        let group = self.data(RT_GROUP_ICON, None, 4096)?;
+    /// Shortcuts count the icons of a file from zero. A negative number is
+    /// the identifier of the resource.
+    fn icon(&mut self, index: i32) -> Option<Vec<u8>> {
+        let id = if index < 0 {
+            index.unsigned_abs()
+        } else {
+            let groups = self.list(0)?.into_iter().find(|e| e.0 == RT_GROUP_ICON)?.1;
+            self.list(groups & !DIRECTORY)?.get(index as usize)?.0
+        };
+        let group = self.data(RT_GROUP_ICON, Some(id), 4096)?;
         let mut entries: Vec<&[u8]> = group.get(6..)?.chunks_exact(14)
             .take(u16_at(&group, 4)? as usize).collect();
         // Best colours first, then the largest. A width of 0 means 256.
@@ -131,8 +144,20 @@ pub fn largest(ico: &[u8]) -> u32 {
         .map(|e| if e[0] == 0 { 256 } else { e[0] as u32 }).max().unwrap_or(0)
 }
 
-/// `read` returns up to the given number of bytes at a position.
+/// Icon and name of a program. `read` returns up to the given number of bytes
+/// at a position.
 pub fn details(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Option<Details> {
+    let mut resources = resources(read)?;
+    Some(Details { icon: resources.icon(0), name: resources.name() })
+}
+
+/// One icon of a program or library as a complete .ico file. The index has the
+/// meaning it has in a shortcut.
+pub fn icon(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>, index: i32) -> Option<Vec<u8>> {
+    resources(read)?.icon(index)
+}
+
+fn resources(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Option<Resources<'_>> {
     let head = read(0, 4096)?;
     let pe = u32_at(&head, 60)? as usize;
     if head.get(..2)? != b"MZ" || head.get(pe..pe.checked_add(4)?)? != b"PE\0\0" {
@@ -148,12 +173,11 @@ pub fn details(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Option<De
         address != 0 && address >= start && address - start < u32_at(s, 16).unwrap_or(0)
     })?;
     let inside = address - u32_at(section, 12)?;
-    let mut r = Resources {
+    Some(Resources {
         read, address,
         base: u32_at(section, 20)? as u64 + inside as u64,
         size: u32_at(section, 16)? - inside,
-    };
-    Some(Details { icon: r.icon(), name: r.name() })
+    })
 }
 
 #[cfg(test)]

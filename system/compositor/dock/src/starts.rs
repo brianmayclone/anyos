@@ -9,7 +9,8 @@ use libanyui_client as anyui;
 use crate::config::{icon_from, load_ico_icon};
 use crate::starting::{self, Bounce, Look, Start, Subject};
 use crate::types::DockItem;
-use crate::{identity, pe, program_start, DockApp};
+use crate::{identity, program_start, DockApp};
+use libpeinfo as pe;
 
 const WINDOWS: &str = "/System/bin/wxeui";
 /// Running programs whose appearance is kept for their later windows.

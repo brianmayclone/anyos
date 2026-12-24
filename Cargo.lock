@@ -2243,6 +2243,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpeinfo"
+version = "0.1.0"
+
+[[package]]
 name = "libphysics_client"
 version = "0.1.0"
 dependencies = [
@@ -2405,6 +2409,7 @@ dependencies = [
  "libconf_schema",
  "libhttp_client",
  "libhttps",
+ "libpeinfo",
  "libtls",
  "libwxeui",
  "libzip_client",
@@ -4094,6 +4099,13 @@ dependencies = [
  "anyos_std",
  "libconf",
  "libwxecore",
+]
+
+[[package]]
+name = "wxelaunch"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
 ]
 
 [[package]]

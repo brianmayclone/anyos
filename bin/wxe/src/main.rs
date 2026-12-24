@@ -27,13 +27,7 @@ fn main() {
     // split filenames containing spaces into Windows command arguments.
     if raw.starts_with('/') {
         if let Err(message) = libwxecore::cli::open_document(raw) {
-            anyos_std::println!("wxe: {}", message);
-            // Reuse the native WXE dialog host. The CLI has no owner window.
-            let args = anyos_std::format!("wxeui 48 3 WXE{}", message);
-            let tid = process::spawn("/System/bin/wxeui", &args);
-            if tid != 0 && tid != u32::MAX {
-                process::waitpid(tid);
-            }
+            libwxecore::cli::show_error(message);
             process::exit(1);
         }
         return;

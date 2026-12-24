@@ -29,7 +29,6 @@ mod identity;
 mod launcher;
 mod launcher_layout;
 mod motion;
-mod pe;
 mod programs;
 mod progress;
 mod raster;

@@ -8,6 +8,9 @@ pub mod sltg;
 pub mod msft;
 pub mod automation_abi;
 pub mod msi;
+pub mod shell_link;
+#[cfg(not(feature = "host"))]
+pub mod start_menu;
 #[cfg(not(feature = "host"))]
 mod http;
 

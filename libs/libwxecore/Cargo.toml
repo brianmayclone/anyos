@@ -8,6 +8,7 @@ libwxeui = { path = "../libwxeui" }
 libanyui_client = { path = "../libanyui_client" }
 anyos_std = { path = "../stdlib" }
 libconf_schema = { path = "../libconf_schema" }
+libpeinfo = { path = "../libpeinfo" }
 libhttps = { path = "../libhttps" }
 libhttp_client = { path = "../libhttp_client" }
 libtls = { path = "../libtls" }

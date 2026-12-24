@@ -118,6 +118,7 @@ pub fn run_cli(raw: &str) {
                 log_error!("{}", message);
                 process::exit(1);
             }
+            crate::start_menu::sync(&config, false);
         }
         Some("inspect") => inspect(&config, &argv[1..]),
         Some("run") => {
@@ -162,6 +163,22 @@ pub fn run_cli(raw: &str) {
                 process::exit(1);
             }
         }
+        Some("apps") => {
+            if !crate::start_menu::sync(&config, true) {
+                process::exit(1);
+            }
+        }
+        // Applications made from the start menu name their shortcut.
+        Some("link") => {
+            let name = raw.split_once("link ").map_or("", |(_, rest)| rest.trim());
+            if name.contains("..") || !name.to_ascii_lowercase().ends_with(".lnk") || !ensure_runtime(&config) {
+                process::exit(1);
+            }
+            if let Err(message) = open_link(&config, &join_native(&config.drive_c, name)) {
+                show_error(message);
+                process::exit(1);
+            }
+        }
         Some("libreoffice") => {
             if !libreoffice(&config, &argv[1..]) {
                 process::exit(1);
@@ -197,6 +214,7 @@ fn usage() {
     println!("  wxe init [--bootstrap-ms --accept-microsoft-licenses]");
     println!("  wxe repair");
     println!("  wxe bootstrap-ms --accept-microsoft-licenses");
+    println!("  wxe apps     (show start menu programs in Applications again)");
     println!("  wxe msi /i|/x|/inspect|/verify <native-package-path>");
     println!("  wxe inspect <windows-pe>");
     println!("  wxe run [--compat-build 17763|19041] <windows-pe> [args...]");
@@ -532,6 +550,23 @@ fn quoted_program<'a>(raw: &'a str, first: Option<&str>) -> Option<(&'a str, &'a
     (!path.is_empty()).then(|| (path, tail.trim_start()))
 }
 
+/// Reports a failed start from the desktop in the dialog host of WXE.
+pub fn show_error(message: &str) {
+    println!("wxe: {}", message);
+    // The caption is as long as the number before it says.
+    let args = alloc::format!("wxeui 48 3 WXE{}", message);
+    let tid = process::spawn("/System/bin/wxeui", &args);
+    if tid != 0 && tid != u32::MAX {
+        process::waitpid(tid);
+    }
+}
+
+fn open_link(config: &WxeConfig, path: &str) -> Result<(), &'static str> {
+    let link = crate::start_menu::read(path).ok_or("WXE could not read this shortcut.")?;
+    let program = crate::start_menu::program(config, &link).ok_or("The program of this shortcut is missing.")?;
+    launch(&program, &[&link.arguments]).map(|_| ()).ok_or("WXE could not start this Windows program.")
+}
+
 /// Desktop opens are always literal native paths, never CLI subcommands.
 pub fn open_document(path: &str) -> Result<(), &'static str> {
     if !path.starts_with('/') || path.len() > 255 || path.contains(['"', '\0', '\r', '\n']) {
@@ -539,12 +574,16 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     }
     let ext = path.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
     let msi = ext.eq_ignore_ascii_case("msi");
-    if !msi && !ext.eq_ignore_ascii_case("exe") {
+    let link = ext.eq_ignore_ascii_case("lnk");
+    if !msi && !link && !ext.eq_ignore_ascii_case("exe") {
         return Err("WXE opens Windows programs and Windows Installer packages.");
     }
     let config = WxeConfig::load();
     if !ensure_runtime(&config) {
         return Err("WXE setup failed. Check free space and run wxe repair.");
+    }
+    if link {
+        return open_link(&config, path);
     }
     if !msi {
         return launch(path, &[]).map(|_| ()).ok_or("WXE could not start this Windows program.");
@@ -563,7 +602,10 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     // program because most packages bring 32-bit actions.
     match crate::msi::install::run(&config.drive_c, path, false, true) {
         Err(crate::msi::transaction::UNSUPPORTED) => {}
-        result => return result,
+        result => {
+            crate::start_menu::sync(&config, false);
+            return result;
+        }
     }
     let engine = join_native(&config.drive_c, "Windows/SysWOW64/msiexec.exe");
     let quoted = alloc::format!("\"{}\"", path);
@@ -632,6 +674,8 @@ fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
     // Keep the entire status in one write when the kernel is logging exits.
     let status = alloc::format!("wxe run: process {} exited with {}\n", tid, code);
     anyos_std::io::_print_str(&status);
+    // It may have been a setup program.
+    crate::start_menu::sync(&WxeConfig::load(), false);
     Some(code)
 }
 

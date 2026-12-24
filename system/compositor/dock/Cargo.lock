@@ -19,6 +19,7 @@ dependencies = [
  "libanyui_client",
  "libconf_schema",
  "libimage_client",
+ "libpeinfo",
 ]
 
 [[package]]
@@ -62,6 +63,10 @@ version = "0.1.0"
 
 [[package]]
 name = "libimage_client"
+version = "0.1.0"
+
+[[package]]
+name = "libpeinfo"
 version = "0.1.0"
 
 [[package]]

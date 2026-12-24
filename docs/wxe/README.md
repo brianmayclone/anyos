@@ -118,7 +118,14 @@ that would replace another installed version ends with error 1638.
 
 Setup programs create shortcuts with `IShellLinkW` or `IShellLinkA` and
 `IPersistFile`. WXE writes and reads `.lnk` files with target, arguments,
-folder, description and icon. They do not appear in the anyOS menu yet.
+folder, description, icon and further properties, such as the application ID.
+
+Shortcuts below `Start Menu\Programs` appear as applications in the anyOS
+launcher, with the icon of the program. WXE makes a small bundle in
+`/Applications` for each when a Windows program ends, and removes it together
+with the shortcut. `wxe apps` does the same on request. Shortcuts to documents
+and web pages, and those in `Startup`, are left out. A `.lnk` file also opens
+from the Finder.
 
 The setup program of the [Crysis demo](https://github.com/brianmayclone/anyos/issues/2222)
 installs this way in a virtual machine and can be removed again. With the

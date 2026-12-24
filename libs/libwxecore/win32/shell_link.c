@@ -1,42 +1,45 @@
 // SPDX-License-Identifier: MIT
-// The ShellLink class: IShellLinkW, IShellLinkA and IPersistFile over the
-// file format of MS-SHLLINK, as the installer engine writes it too.
-#pragma once
-#ifdef _M_IX86
-#define LINK_IMPORT
-#else
-#define LINK_IMPORT __declspec(dllimport)
-#endif
-LINK_IMPORT uintptr_t API CreateFileW(const uint16_t *, uint32_t, uint32_t, const uint32_t *, uint32_t, uint32_t, uintptr_t);
-LINK_IMPORT int API WriteFile(uintptr_t, const void *, uint32_t, uint32_t *, void *);
-LINK_IMPORT int API ReadFile(uintptr_t, void *, uint32_t, uint32_t *, void *);
-LINK_IMPORT int API CloseHandle(uintptr_t);
-LINK_IMPORT uint32_t API GetLastError(void);
-#ifdef _M_IX86
-int API MultiByteToWideChar(uint32_t, uint32_t, const char *, int, uint16_t *, int);
-int API WideCharToMultiByte(uint32_t, uint32_t, const uint16_t *, int, char *, int, const char *, int *);
-#else
-LINK_IMPORT int API MultiByteToWideChar(uint32_t, uint32_t, const char *, int, uint16_t *, int);
-LINK_IMPORT int API WideCharToMultiByte(uint32_t, uint32_t, const uint16_t *, int, char *, int, const char *, int *);
-#endif
+// The ShellLink class: IShellLinkW, IShellLinkA, IPersistFile and
+// IPropertyStore over the file format of MS-SHLLINK, as the installer engine
+// writes it too.
+#include "dispatcher.h"
+#include "link_properties.h"
+#include "shell_link.h"
+#define API __stdcall
+extern void *malloc(size_t);
+extern void free(void *);
+DISPATCH_IMPORT uintptr_t API CreateFileW(const uint16_t *, uint32_t, uint32_t, const void *, uint32_t, uint32_t, uintptr_t);
+DISPATCH_IMPORT int API WriteFile(uintptr_t, const void *, uint32_t, uint32_t *, void *);
+DISPATCH_IMPORT int API ReadFile(uintptr_t, void *, uint32_t, uint32_t *, void *);
+DISPATCH_IMPORT int API CloseHandle(uintptr_t);
+DISPATCH_IMPORT uint32_t API GetLastError(void);
+DISPATCH_IMPORT int API MultiByteToWideChar(uint32_t, uint32_t, const char *, int, uint16_t *, int);
+DISPATCH_IMPORT int API WideCharToMultiByte(uint32_t, uint32_t, const uint16_t *, int, char *, int, const char *, int *);
+void *API CoTaskMemAlloc(size_t);
+
+enum { INVALID_ARG = (int)0x80070057u, BAD_PTR = (int)0x80004003u, NOT_IMPL = (int)0x80004001u };
+typedef LinkGuid Guid;
+static int equal_id(const Guid *a, const Guid *b) { return !__builtin_memcmp(a, b, sizeof *a); }
 
 static const Guid link_class = {{1,0x14,2,[8]=0xc0,[15]=0x46}};
 static const Guid link_ansi = {{0xee,0x14,2,[8]=0xc0,[15]=0x46}};
 static const Guid link_wide = {{0xf9,0x14,2,[8]=0xc0,[15]=0x46}};
 static const Guid link_persist = {{0,0,0,0,0,0,0,0,[8]=0xc0,[15]=0x46}};
 static const Guid link_file = {{0x0b,1,[8]=0xc0,[15]=0x46}};
+static const Guid link_store_id = {{0xeb,0x8e,0x6d,0x88,0xf2,0x8c,0x46,0x44,0x8d,2,0xcd,0xba,0x1d,0xbd,0xcf,0x99}};
 enum { LINK_DESCRIPTION, LINK_FOLDER, LINK_ARGUMENTS, LINK_ICON, LINK_PATH, LINK_TEXTS, LINK_UNITS = 1024 };
 typedef struct {
-    const void *const *wide, *const *ansi, *const *file;
+    const void *const *wide, *const *ansi, *const *file, *const *store;
     uint32_t refs;
     int index, show, dirty;
     uint16_t hotkey, text[LINK_TEXTS][LINK_UNITS], name[LINK_UNITS];
+    LinkProperties properties;
 } ShellLink;
-static const void *const link_wide_vt[21], *const link_ansi_vt[21], *const link_file_vt[9];
+static const void *const link_wide_vt[21], *const link_ansi_vt[21], *const link_file_vt[9], *const link_store_vt[8];
 // Every interface pointer names the word that holds its table.
 static ShellLink *link_of(void *face) {
     const void *const *vt = *(const void *const **)face;
-    unsigned at = vt == link_wide_vt ? 0 : vt == link_ansi_vt ? 1 : 2;
+    unsigned at = vt == link_wide_vt ? 0 : vt == link_ansi_vt ? 1 : vt == link_file_vt ? 2 : 3;
     return (ShellLink *)((void **)face - at);
 }
 static uint32_t API link_add(void *face) {
@@ -45,7 +48,10 @@ static uint32_t API link_add(void *face) {
 static uint32_t API link_release(void *face) {
     ShellLink *l = link_of(face);
     uint32_t refs = __atomic_sub_fetch(&l->refs, 1, __ATOMIC_ACQ_REL);
-    if (!refs) free(l);
+    if (!refs) {
+        link_properties_clear(&l->properties);
+        free(l);
+    }
     return refs;
 }
 static uint32_t API link_query(void *face, const Guid *iid, void **out) {
@@ -57,6 +63,7 @@ static uint32_t API link_query(void *face, const Guid *iid, void **out) {
     if (equal_id(iid, &unknown) || equal_id(iid, &link_wide)) *out = &l->wide;
     else if (equal_id(iid, &link_ansi)) *out = &l->ansi;
     else if (equal_id(iid, &link_file) || equal_id(iid, &link_persist)) *out = &l->file;
+    else if (equal_id(iid, &link_store_id)) *out = &l->store;
     else return 0x80004002u;
     link_add(face);
     return 0;
@@ -154,6 +161,19 @@ static uint32_t API link_set_list(void *f, const void *list) { return (void)f, (
 static uint32_t API link_relative(void *f, const void *path, uint32_t zero) { return (void)f, (void)path, (void)zero, 0; }
 static uint32_t API link_resolve(void *f, uintptr_t hwnd, uint32_t flags) { return (void)f, (void)hwnd, (void)flags, 0; }
 
+static uint32_t API link_count(void *f, uint32_t *n) { return n ? (*n = link_properties_count(&link_of(f)->properties), 0) : BAD_PTR; }
+static uint32_t API link_at(void *f, uint32_t i, LinkKey *key) { return link_properties_at(&link_of(f)->properties, i, key); }
+static uint32_t API link_get_value(void *f, const LinkKey *key, LinkVariant *value) {
+    return link_properties_get(&link_of(f)->properties, key, value);
+}
+static uint32_t API link_set_value(void *f, const LinkKey *key, const LinkVariant *value) {
+    uint32_t hr = link_properties_set(&link_of(f)->properties, key, value);
+    if (!hr) link_of(f)->dirty = 1;
+    return hr;
+}
+// The values reach the file with IPersistFile::Save.
+static uint32_t API link_commit(void *f) { return (void)f, 0; }
+
 static uint32_t API link_class_id(void *f, Guid *id) { return (void)f, id ? (*id = link_class, 0) : BAD_PTR; }
 static uint32_t API link_is_dirty(void *f) { return !link_of(f)->dirty; }
 static uint32_t API link_completed(void *f, const uint16_t *name) { return (void)f, (void)name, 0; }
@@ -176,7 +196,8 @@ static void link_remember(ShellLink *l, const uint16_t *name) {
     if (link_units(name) < LINK_UNITS)
         for (uint32_t i = 0; !i || name[i - 1]; ++i) l->name[i] = name[i];
 }
-enum { LINK_BYTES = 32768 };
+// Texts and target take less than half, the properties at most the other half.
+enum { LINK_BYTES = 2 * LINK_PROPERTY_BYTES };
 static uint32_t API link_save(void *f, const uint16_t *name, int remember) {
     static const uint32_t bits[] = {4, 0x10, 0x20, 0x40};
     ShellLink *l = link_of(f);
@@ -215,6 +236,7 @@ static uint32_t API link_save(void *f, const uint16_t *name, int remember) {
         p = link_store(p, n, 2);
         for (uint32_t k = 0; k < n; ++k) p = link_store(p, l->text[i][k], 2);
     }
+    p = link_properties_write(&l->properties, p);
     p = link_store(p, 0, 4);
     uint32_t hr = 0, written = 0, size = (uint32_t)(p - data);
     uintptr_t file = CreateFileW(name, 0x40000000u, 0, NULL, 2, 0x80, 0); // CREATE_ALWAYS
@@ -268,6 +290,13 @@ static uint32_t link_parse(ShellLink *l, const uint8_t *data, uint32_t size) {
             l->text[which[k]][i] = i == n || i == LINK_UNITS - 1 ? 0 : step == 2 ? link_u16(data + at + 2 * i) : data[at + i];
         at += n * step;
     }
+    link_properties_clear(&l->properties);
+    while (size - at >= 8) { // ExtraData
+        uint32_t n = link_u32(data + at);
+        if (n < 8 || n > size - at) break;
+        if (link_u32(data + at + 4) == LINK_PROPERTY_BLOCK) link_properties_read(&l->properties, data + at + 8, n - 8);
+        at += n;
+    }
     return 0;
 }
 static uint32_t API link_load(void *f, const uint16_t *name, uint32_t mode) {
@@ -305,6 +334,9 @@ static const void *const link_ansi_vt[21] = LINK_METHODS(a);
 static const void *const link_file_vt[9] = {
     link_query, link_add, link_release, link_class_id, link_is_dirty, link_load, link_save, link_completed, link_current,
 };
+static const void *const link_store_vt[8] = {
+    link_query, link_add, link_release, link_count, link_at, link_get_value, link_set_value, link_commit,
+};
 
 static uint32_t API link_factory_query(void *self, const Guid *iid, void **out) {
     static const Guid unknown = {{[8] = 0xc0, [15] = 0x46}};
@@ -321,7 +353,8 @@ static uint32_t API link_create(void *self, void *outer, const Guid *iid, void *
     if (outer) return 0x80040110u; // CLASS_E_NOAGGREGATION
     ShellLink *l = malloc(sizeof *l);
     if (!l) return 0x8007000eu;
-    l->wide = link_wide_vt, l->ansi = link_ansi_vt, l->file = link_file_vt;
+    l->wide = link_wide_vt, l->ansi = link_ansi_vt, l->file = link_file_vt, l->store = link_store_vt;
+    l->properties = (LinkProperties){0};
     l->refs = 1, l->index = l->dirty = 0, l->show = 1, l->hotkey = 0, l->name[0] = 0;
     for (int i = 0; i < LINK_TEXTS; ++i) l->text[i][0] = 0;
     uint32_t hr = link_query(l, iid, out);
@@ -333,3 +366,6 @@ static const void *const link_factory_vt[5] = {
     link_factory_query, link_factory_ref, link_factory_ref, link_create, link_lock,
 };
 static const void *const *link_factory = link_factory_vt; // resident, not counted
+
+int wxe_link_class(const void *id) { return equal_id(id, &link_class); }
+uint32_t wxe_link_factory(const void *iid, void **out) { return link_factory_query(&link_factory, iid, out); }

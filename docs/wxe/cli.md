@@ -19,6 +19,7 @@ wxe gimp [--version]
 wxe libreoffice [--version | --writer | --calc | --draw | --impress]
 wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]
 wxe shell [--builtin]
+wxe apps
 wxe inspect <windows-pe>
 wxe dlls
 wxe import-ms <source>

@@ -1,72 +1,13 @@
 //! Shortcut rows become ordinary files in the transaction, so rollback and
-//! removal need no separate path. The format is described in MS-SHLLINK.
-use super::{registry, sequence::identifier, string_bytes, target_name, word, ComponentPaths, Streams};
+//! removal need no separate path.
+use super::{registry, sequence::identifier, target_name, word, ComponentPaths, Streams};
+use crate::shell_link::{encode, Link};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     format,
     string::String,
     vec::Vec,
 };
-
-#[derive(Default)]
-struct Link<'a> {
-    target: String,
-    description: &'a str,
-    arguments: String,
-    folder: String,
-    icon: String,
-    index: i32,
-    show: u32,
-    hotkey: u16,
-}
-
-fn encode(link: &Link) -> Option<Vec<u8>> {
-    // The ANSI path of LinkInfo is mandatory. All paths here are ASCII.
-    if !link.target.is_ascii() || link.target.len() >= 260 {
-        return None;
-    }
-    let texts = [
-        (0x4, link.description),
-        (0x10, link.folder.as_str()),
-        (0x20, link.arguments.as_str()),
-        (0x40, link.icon.as_str()),
-    ];
-    let mut flags = 0x2u32 | 0x80; // LinkInfo, Unicode strings
-    for (bit, text) in texts {
-        if !text.is_empty() {
-            flags |= bit;
-        }
-    }
-    let mut out = Vec::new();
-    out.extend_from_slice(&0x4cu32.to_le_bytes());
-    out.extend_from_slice(&[1, 0x14, 2, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
-    out.extend_from_slice(&flags.to_le_bytes());
-    out.extend_from_slice(&0x20u32.to_le_bytes());
-    out.extend_from_slice(&[0; 28]); // times and size of the target are optional
-    out.extend_from_slice(&link.index.to_le_bytes());
-    out.extend_from_slice(&link.show.to_le_bytes());
-    out.extend_from_slice(&link.hotkey.to_le_bytes());
-    out.extend_from_slice(&[0; 10]);
-    // VolumeID: fixed drive without a serial number or label.
-    let volume = [17u32, 3, 0, 16].map(u32::to_le_bytes).concat();
-    let path = 28 + volume.len() + 1;
-    let suffix = path + link.target.len() + 1;
-    for field in [suffix + 1, 28, 1, 28, path, 0, suffix] {
-        out.extend_from_slice(&(field as u32).to_le_bytes());
-    }
-    out.extend_from_slice(&volume);
-    out.push(0);
-    out.extend_from_slice(link.target.as_bytes());
-    out.extend_from_slice(&[0, 0]);
-    for (_, text) in texts.into_iter().filter(|(_, text)| !text.is_empty()) {
-        let bytes = string_bytes(text);
-        let units = u16::try_from(bytes.len() / 2 - 1).ok()?;
-        out.extend_from_slice(&units.to_le_bytes());
-        out.extend_from_slice(&bytes[..bytes.len() - 2]);
-    }
-    out.extend_from_slice(&[0; 4]);
-    Some(out)
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plan(
@@ -115,7 +56,7 @@ pub(super) fn plan(
         };
         let mut link = Link {
             target,
-            description: text(6)?.trim(),
+            description: text(6)?.trim().into(),
             arguments: expand(text(5)?)?,
             show: match number(10)? {
                 0 => 1,
@@ -145,33 +86,4 @@ pub(super) fn plan(
         result.push((path, encode(&link)?));
     }
     Some(result)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_link_describes_target_folder_and_icon() {
-        let link = Link {
-            target: r"C:\Demo\App.exe".into(),
-            folder: r"C:\Demo\".into(),
-            icon: r"C:\Demo\App.ico".into(),
-            index: -3,
-            show: 1,
-            ..Link::default()
-        };
-        let data = encode(&link).unwrap();
-        let long = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
-        assert_eq!((long(0), long(0x14), long(0x3c)), (0x4c, 0xd2, 1));
-        assert_eq!(long(0x38) as i32, -3);
-        let info = 0x4c;
-        let path = info + long(info + 16);
-        assert!(data[path..].starts_with(b"C:\\Demo\\App.exe\0"));
-        assert_eq!(data[info + long(info + 24)], 0);
-        let strings = info + long(info);
-        assert_eq!(data[strings..strings + 4], [8, 0, b'C', 0]);
-        assert!(data.ends_with(&[b'o', 0, 0, 0, 0, 0]));
-        assert!(encode(&Link { target: "C:\\\u{e4}".into(), ..Link::default() }).is_none());
-    }
 }
