@@ -43,8 +43,13 @@ static u32 open_file(const u16 *path, u32 mode, Storage **out) {
     if (hr) return hr;
     if (mode & (STGM_CREATE | STGM_CONVERT | STGM_DELETEONRELEASE)) return STG_E_FLAG;
     if (!path || !*path) return STG_E_NAME;
+    if (mode & STGM_PRIORITY) {
+        // A short look at a file that somebody else has open, also for writing.
+        if ((mode & STGM_ACCESS) || (mode & (STGM_SHARE | STGM_TRANSACTED))) return STG_E_FLAG;
+        mode |= STGM_DENY_NONE;
+    }
     // Without sharing, other programs may only read what is written here.
-    if (!(mode & (STGM_TRANSACTED | 0x40000)) && (mode & STGM_ACCESS) && (mode & STGM_SHARE) != STGM_EXCLUSIVE &&
+    if (!(mode & (STGM_TRANSACTED | STGM_PRIORITY)) && (mode & STGM_ACCESS) && (mode & STGM_SHARE) != STGM_EXCLUSIVE &&
         (mode & STGM_SHARE) != 0x20)
         return STG_E_FLAG;
     StgStore *store;

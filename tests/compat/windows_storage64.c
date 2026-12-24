@@ -172,6 +172,14 @@ static void files(void) {
     verify(other);
     other->v->release(other);
     s->v->release(s);
+    // A short look at a file that somebody holds for writing
+    OK(StgOpenStorage(path, NULL, RW | 0x20 | TRANSACTED, NULL, 0, &s));
+    IS(StgOpenStorage(path, NULL, 0x20, NULL, 0, &other), 0x80030020);
+    OK(StgOpenStorage(path, NULL, 0x40000, NULL, 0, &other));
+    verify(other);
+    other->v->release(other);
+    s->v->release(s);
+    IS(StgOpenStorage(path, NULL, 0x40000 | RW, NULL, 0, &s), 0x800300ff);
     IS(StgCreateDocfile(second, RW | EX, 0, &s), 0x80030050);
     OK(StgOpenStorageEx(second, RW | EX, 0, 0, NULL, NULL, storage_id, (void **)&s));
     verify(s);
