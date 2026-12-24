@@ -222,8 +222,8 @@ pub fn build() -> View {
     bar.set_size(width - LIST_W, 56);
     bar.set_color(tc.window_bg);
     bar.set_padding(20, 0, 20, 0);
-    let remove = action(&bar, t("Remove…"), 120, ui::DOCK_LEFT);
-    remove.set_text_color(tc.destructive);
+    let remove = action(&bar, t("Remove…"), 142, ui::DOCK_LEFT);
+    remove.set_mark(ui::Mark::Delete);
     let save = action(&bar, t("Save"), 112, ui::DOCK_RIGHT);
     let revert = action(&bar, t("Discard"), 112, ui::DOCK_RIGHT);
     let status = label("", 12, tc.text_secondary);
@@ -241,7 +241,8 @@ pub fn build() -> View {
     form.set_color(tc.window_bg);
 
     let (error_title, error_card) = section(&form, t("Last error"));
-    let error = label("", 13, tc.destructive);
+    let error = label("", 13, tc.text);
+    error.set_mark(ui::Mark::Error);
     error.set_dock(ui::DOCK_TOP);
     error.set_size(400, 20);
     error.set_margin(16, 13, 16, 11);
@@ -346,15 +347,15 @@ pub fn show_list() {
             item.set_margin(12, 1, 0, 1);
             item.set_style(ui::STYLE_RADIUS, 8);
             let dot = ui::StatusIndicator::new("");
-            dot.set_position(12, 13);
-            dot.set_size(12, 20);
+            dot.set_position(LIST_W as i32 - 52, 13);
+            dot.set_size(17, 20);
             item.add(&dot);
             let title = label(&service.name, 13, tc.text);
-            title.set_position(34, 7);
+            title.set_position(12, 7);
             title.set_size(LIST_W - 70, 18);
             item.add(&title);
             let state = label("", 11, tc.text_secondary);
-            state.set_position(34, 25);
+            state.set_position(12, 25);
             state.set_size(LIST_W - 70, 16);
             item.add(&state);
             let hit = ui::Label::new("");
@@ -377,7 +378,10 @@ pub fn show_list() {
         }
     }
     for (row, service) in v.rows.iter().zip(&visible) {
-        row.dot.set_state(light(service));
+        // Only a service that needs attention has a symbol in the list.
+        let light = light(service);
+        row.dot.set_state(light);
+        row.dot.set_visible(light >= 2);
         row.state.set_text(state_text(service));
         row.item.set_color(if service.name == a.selected {
             selection()
@@ -484,7 +488,6 @@ pub fn show_actions() {
         style(&v.remove, true, Some(tc.destructive));
     } else {
         style(&v.remove, true, None);
-        v.remove.set_text_color(tc.destructive);
     }
     v.revert.set_visible(changed || service.is_none());
     style(&v.save, changed, Some(tc.accent));
