@@ -207,19 +207,19 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Runny: Pixel Endless Runner 1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a run with music, score and coins. |
 | [Infra Arcana 24.0.0.2](axe/apps.md) | Android · AXE | ? | ✓ | Started a journey as a war veteran and walked a few steps by keyboard. |
 | [Mindustry 8-fdroid-160.8](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Started a custom game and built a turret. |
-| [Couch & Cookies 2.0.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Godot. Opened the main menu. |
+| [Couch & Cookies 2.0.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Godot. Solved the first level by drawing a line. |
 | [TheXTech 1.7.4.3](axe/apps.md) | Android · AXE | ? | ? | Opened the start screen. |
-| [Luanti 5.18.1](axe/apps.md) | Android · AXE | ? | ? | 3D. Switched tabs in the main menu. Games must be downloaded first. |
-| [OpenSGolf 0.9.20](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. Nothing was played. |
-| [Baby Dots 1.10.0](axe/apps.md) | Android · AXE | ? | ? | Showed the moving shapes. |
+| [Luanti 5.18.1](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Installed a game from the online catalogue, created a world and looked around in it. |
+| [OpenSGolf 0.9.20](axe/apps.md) | Android · AXE | ? | ? | Started a new game up to the choice of the site. A click on a site had no effect. |
+| [Baby Dots 1.10.0](axe/apps.md) | Android · AXE | ? | ✓ | Shapes appear, move and react to touch. |
 | [Lichess 0.32.4](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
-| [Matewave: Offline Chess & AI 2.0.0](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction to the profile page. |
+| [Matewave: Offline Chess & AI 2.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a move against the computer, which answered. |
 | [PySolFC 3.7.0](axe/apps.md) | Android · AXE | ? | ✗ | ARM64. Python 3.14. Still unpacking its help files after more than 35 seconds. No game was reached. |
 | [Termux 0.119.0-beta.3](axe/apps.md) | Android · AXE | ? | ✗ | The setup stops because two of its files differ only in letter case. |
 | [Thunderbird: Free Your Inbox 26.1](axe/apps.md) | Android · AXE | ? | ? | Went from the welcome page to the page for a new account. |
 | [Element X - Secure Chat & Call 26.12.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
 | [VLC 3.7.2](axe/apps.md) | Android · AXE | ? | ✓ | Played a local video that was opened from the Finder. The sound was not checked. |
-| [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ✗ | Downloaded the world map. The file was damaged on the way to the disk, and the app then ended with an error ([#2297](https://github.com/brianmayclone/anyos/issues/2297)). |
+| [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ✓ | Downloaded the world map, moved and enlarged it and opened the details of a country. |
 | [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ? | Opened the pages for subscriptions. No video was played. |
 | [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ? | ✓ | Played a live video with picture and used its controls. |
 | [Fossify Calendar 1.12.2](axe/apps.md) | Android · AXE | ? | ✓ | Entered an event with a title, the month shows it. |
@@ -244,7 +244,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Open Camera 1.57](axe/apps.md) | Android · AXE | ? | ✓ | Took a photo and recorded 12 seconds of video with sound after anyOS had asked for camera and microphone. The camera was an emulated one. |
 | [Briar 1.5.24](axe/apps.md) | Android · AXE | ? | ? | Created an account that exists only on the computer and opened the contacts. No message was sent. |
 | [KOReader v2026.07.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Turned the pages of its quick start guide. |
-| [PPSSPP v2.0](axe/apps.md) | Android · AXE | ? | ? | Opened the list of games. No game was loaded. |
+| [PPSSPP v2.0](axe/apps.md) | Android · AXE | ? | ✓ | Installed a free game from the built-in store and started it. |
 | [RetroArch 1.22.2](axe/apps.md) | Android · AXE | ? | ? | Opened the main menu. No game was loaded. |
 | [OpenTTD 14.1.rev128](axe/apps.md) | Android · AXE | ? | ✓ | Created a map and started a game, its time runs. |
 | [Dicio assistant 4.2](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. Listening was not tried. |
@@ -259,7 +259,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Ruffle 0.261214](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No file was opened. |
 | [J2ME Loader 1.9.1](axe/apps.md) | Android · AXE | ? | ? | Opened the start page with a question for its folder. No game was loaded. |
 | [GitNex for Forgejo and Gitea 15.1.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its list of providers. No sign-in. |
-| [Forkyz 88](axe/apps.md) | Android · AXE | ? | ? | Opened the start page and its menu to add puzzles. No puzzle was loaded. |
+| [Forkyz 88](axe/apps.md) | Android · AXE | ? | ✓ | Downloaded the crosswords of the day, opened one and entered a letter. |
 | [Shader Editor 2.37.0](axe/apps.md) | Android · AXE | ? | ✓ | Showed the source and the moving picture of the example at 60 frames per second. |
 | [Amaze File Manager 3.11.5](axe/apps.md) | Android · AXE | ? | ✓ | Created a folder in the shared storage of the app. |
 | [App Manager 4.1.1](axe/apps.md) | Android · AXE | ? | ? | Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
@@ -287,12 +287,12 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Chess 10.8.0](axe/apps.md) | Android · AXE | ? | ✓ | Moved a pawn by dragging it, the computer answered. |
 | [Color Stack: Logic Block Sort 1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Pushed blocks into two columns of the first level. |
 | [Colorgram 1.0.5](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
-| [Como 3.0.1](axe/apps.md) | Android · AXE | ? | ? | Showed the current state from the internet. No sign-in. |
-| [Dacit 3.0.7](axe/apps.md) | Android · AXE | ? | ? | Opened an exercise. The recordings for it were not loaded. |
+| [Como 3.0.1](axe/apps.md) | Android · AXE | ? | ? | Showed the current state from the internet. Its games change Wikimedia projects, so none was played. |
+| [Dacit 3.0.7](axe/apps.md) | Android · AXE | ? | ✓ | Hearing training: played two recordings and answered correctly. |
 | [Daily Crossword 1.0.2](axe/apps.md) | Android · AXE | ? | ✓ | Entered the first word of the daily puzzle. |
 | [Dima Defense ⚔️ 1.4.1](axe/apps.md) | Android · AXE | ? | ✓ | Played the first level of the campaign: placed a figure and let a wave of monsters run. |
 | [Easter Eggs 5.8.2](axe/apps.md) | Android · AXE | ? | ? | Opened the entry of a version with its time line. No egg was started. |
-| [Echo Tiles - Play Your Music 1.0.2](axe/apps.md) | Android · AXE | ? | ? | Started the included song up to its first tile. It was not played. |
+| [Echo Tiles - Play Your Music 1.0.2](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Started the song and played a round, which was lost at the first tiles. |
 | [Endless Sky 0.11.4-64](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Created a pilot, bought and named a ship, went through a conversation, departed and steered in space. |
 | [Goose: Tap & Fly Arcade 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Played a round up to its end. |
 | [HyleX (Entropy / Hyle 7) 1.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Placed a stone in a game against the computer. |
@@ -300,12 +300,12 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Ludo 1.0.5](axe/apps.md) | Android · AXE | ? | ✓ | Rolled the dice in a game against three computer players. |
 | [MA Word Maker v2.6.13](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Solved the first level by swiping over the letters. |
 | [Match 3 1.0.18](axe/apps.md) | Android · AXE | ? | ✓ | Swapped fruits in the first level and scored. |
-| [Misty Cube: Memory Path Puzzle 1.0.1](axe/apps.md) | Android · AXE | ? | ? | Opened the daily challenge. Nothing was played. |
+| [Misty Cube: Memory Path Puzzle 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Moved the cube in the first level. |
 | [MoveAPiece: Offline Chess 1.13.0](axe/apps.md) | Android · AXE | ? | ✓ | Played two moves against Stockfish, it answered both. |
 | [Nonogram 1.0.10](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
 | [Planes Android 0.5.0.8](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page. No sign-in. |
 | [Pocket Foundry 0.9.7](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened, but calls the package from the store a modified copy. It was not continued. |
-| [Puzzle Games 2.0.9](axe/apps.md) | Android · AXE | ? | ? | Opened the list of arithmetic puzzles. Nothing was played. |
+| [Puzzle Games 2.0.9](axe/apps.md) | Android · AXE | ? | ✓ | Flutter. Scored in a math game. In the puzzle Slitherlink no line appeared after a click or a drag. |
 | [Queens 1.0.12](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
 | [Quiet Grid: Logic Puzzles 1.17.0](axe/apps.md) | Android · AXE | ? | ✓ | Played some moves of 2048 with swipes. |
 | [Shikaku 1.0.3](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |

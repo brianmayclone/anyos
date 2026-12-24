@@ -73,18 +73,18 @@ tried. **✗** means that it did not get that far.
 | Chess | 10.8.0 | x86-64 | ✓ | **✓** Moved a pawn by dragging it, the computer answered. |
 | Color Stack: Logic Block Sort | 1.0.0 | x86-64 | ✓ | **✓** Pushed blocks into two columns of the first level. |
 | Colorgram | 1.0.5 | x86-64 | ✓ | **✓** Solved the first level. |
-| Como | 3.0.1 | x86-64 | ✓ | **?** Showed the current state from the internet. No sign-in. |
-| Couch & Cookies | 2.0.1 | ARM64 | ✓ | **?** Godot. Opened the main menu. |
-| Dacit | 3.0.7 | x86-64 | ✓ | **?** Opened an exercise. The recordings for it were not loaded. |
+| Como | 3.0.1 | x86-64 | ✓ | **?** Showed the current state from the internet. Its games change Wikimedia projects, so none was played. |
+| Couch & Cookies | 2.0.1 | ARM64 | ✓ | **✓** Godot. Solved the first level by drawing a line. |
+| Dacit | 3.0.7 | x86-64 | ✓ | **✓** Hearing training: played two recordings and answered correctly. |
 | Daily Crossword | 1.0.2 | x86-64 | ✓ | **✓** Entered the first word of the daily puzzle. |
 | Dima Defense ⚔️ | 1.4.1 | x86-64 | ✓ | **✓** Played the first level of the campaign: placed a figure and let a wave of monsters run. |
 | Disc Tracker | 0.28.1 | ARM64 | ✓ | **✓** Added a disc, which then showed in the collection. |
 | Dolphin Emulator | 2603a | x86-64 | ✓ | **✗** Ends at start on processors with AVX-512, which anyOS does not offer to programs yet. |
 | Dungeon Crawl Stone Soup | 0.35.0-2-g68a83ab4c3 | x86-64 | ✓ | **✓** Created a character, explored the first floor by keyboard and met two monsters. |
 | Easter Eggs | 5.8.2 | x86-64 | ✓ | **?** Opened the entry of a version with its time line. No egg was started. |
-| Echo Tiles - Play Your Music | 1.0.2 | x86-64 | ✓ | **?** Started the included song up to its first tile. It was not played. |
+| Echo Tiles - Play Your Music | 1.0.2 | x86-64 | ✓ | **✓** Flutter. Started the song and played a round, which was lost at the first tiles. |
 | Endless Sky | 0.11.4-64 | ARM64 | ✓ | **✓** Created a pilot, bought and named a ship, went through a conversation, departed and steered in space. |
-| Forkyz | 88 | x86-64 | ✓ | **?** Opened the start page and its menu to add puzzles. No puzzle was loaded. |
+| Forkyz | 88 | x86-64 | ✓ | **✓** Downloaded the crosswords of the day, opened one and entered a letter. |
 | GoDroid | 1.6.1 | ARM64 | ✓ | **✓** Played moves against GNU Go, which runs as an ARM64 program of its own. |
 | Goose: Tap & Fly Arcade | 1.0.1 | x86-64 | ✓ | **✓** Played a round up to its end. |
 | HyleX (Entropy / Hyle 7) | 1.2.0 | x86-64 | ✓ | **✓** Placed a stone in a game against the computer. |
@@ -92,24 +92,24 @@ tried. **✗** means that it did not get that far.
 | Infra Arcana | 24.0.0.2 | x86-64 | ✓ | **✓** Started a journey as a war veteran and walked a few steps by keyboard. |
 | J2ME Loader | 1.9.1 | x86-64 | ✓ | **?** Opened the start page with a question for its folder. No game was loaded. |
 | Lichess | 0.32.4 | ARM64 | ✓ | **✓** Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
-| Luanti | 5.18.1 | x86-64 | ✓ | **?** 3D. Switched tabs in the main menu. Games must be downloaded first. |
+| Luanti | 5.18.1 | x86-64 | ✓ | **✓** 3D. Installed a game from the online catalogue, created a world and looked around in it. |
 | Ludo | 1.0.5 | x86-64 | ✓ | **✓** Rolled the dice in a game against three computer players. |
 | MA Word Maker | v2.6.13 | ARM64 | ✓ | **✓** Solved the first level by swiping over the letters. |
 | Mahjong Solitaire | 1.0.8 | x86-64 | ✓ | **✓** Took a first pair of tiles away. |
 | Mahjong Solitaire | 1.5.0 | x86-64 | ✓ | **✓** Removed pairs of tiles in the first level. |
 | Match 3 | 1.0.18 | x86-64 | ✓ | **✓** Swapped fruits in the first level and scored. |
-| Matewave: Offline Chess & AI | 2.0.0 | x86-64 | ✓ | **?** Went through the introduction to the profile page. |
+| Matewave: Offline Chess & AI | 2.0.0 | x86-64 | ✓ | **✓** Played a move against the computer, which answered. |
 | Mindustry | 8-fdroid-160.8 | x86-64 | ✓ | **✓** 3D. Started a custom game and built a turret. |
-| Misty Cube: Memory Path Puzzle | 1.0.1 | x86-64 | ✓ | **?** Opened the daily challenge. Nothing was played. |
+| Misty Cube: Memory Path Puzzle | 1.0.1 | x86-64 | ✓ | **✓** Flutter. Moved the cube in the first level. |
 | MoveAPiece: Offline Chess | 1.13.0 | x86-64 | ✓ | **✓** Played two moves against Stockfish, it answered both. |
 | Nonogram | 1.0.10 | x86-64 | ✓ | **✓** Solved the first level. |
 | Open Sudoku | 5.0.6 | x86-64 | ✓ | **✓** Solved a whole puzzle. |
-| OpenSGolf | 0.9.20 | x86-64 | ✓ | **?** Opened the start page. Nothing was played. |
+| OpenSGolf | 0.9.20 | x86-64 | ✓ | **?** Started a new game up to the choice of the site. A click on a site had no effect. |
 | OpenTTD | 14.1.rev128 | x86-64 | ✓ | **✓** Created a map and started a game, its time runs. |
 | Planes Android | 0.5.0.8 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
 | Pocket Foundry | 0.9.7 | ARM64 | ✓ | **?** Opened, but calls the package from the store a modified copy. It was not continued. |
-| PPSSPP | v2.0 | x86-64 | ✓ | **?** Opened the list of games. No game was loaded. |
-| Puzzle Games | 2.0.9 | x86-64 | ✓ | **?** Opened the list of arithmetic puzzles. Nothing was played. |
+| PPSSPP | v2.0 | x86-64 | ✓ | **✓** Installed a free game from the built-in store and started it. |
+| Puzzle Games | 2.0.9 | x86-64 | ✓ | **✓** Flutter. Scored in a math game. In the puzzle Slitherlink no line appeared after a click or a drag. |
 | PySolFC | 3.7.0 | ARM64 | ✓ | **✗** Python 3.14. Still unpacking its help files after more than 35 seconds. No game was reached. |
 | Queens | 1.0.12 | x86-64 | ✓ | **✓** Solved the first level. |
 | Quiet Grid: Logic Puzzles | 1.17.0 | x86-64 | ✓ | **✓** Played some moves of 2048 with swipes. |
@@ -137,7 +137,7 @@ tried. **✗** means that it did not get that far.
 | Audio Recorder | 2.6.0 | x86-64 | ✓ | **✓** Recorded a test tone after anyOS had asked, and saved it as M4A. The app showed the recording. Before the permission and without a microphone it records silence. |
 | Audio Spectrum Analyzer | 3.2 | none | ✓ | **✓** Showed a test tone of 1 kHz at 999.9 Hz. |
 | Aurora Store | 4.8.6 | x86-64 | ✓ | **?** Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
-| Baby Dots | 1.10.0 | none | ✓ | **?** Showed the moving shapes. |
+| Baby Dots | 1.10.0 | none | ✓ | **✓** Shapes appear, move and react to touch. |
 | Binary Eye | 1.77.1 | x86-64 | ✓ | **✓** Read a QR code from the camera after anyOS had asked, and showed its text. |
 | Breezy Weather | 6.2.3_freenet | x86-64 | ✓ | **✓** Searched for a place and showed its weather and the forecast, also after a restart. |
 | Briar | 1.5.24 | x86-64 | ✓ | **?** Created an account that exists only on the computer and opened the contacts. No message was sent. |
@@ -190,7 +190,7 @@ tried. **✗** means that it did not get that far.
 | Open Camera | 1.57 | none | ✓ | **✓** Took a photo and recorded 12 seconds of video with sound after anyOS had asked for camera and microphone. The camera was an emulated one. |
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ | **✓** Created a key for a test person. |
-| Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✗** Downloaded the world map. The file was damaged on the way to the disk, and the app then ended with an error ([#2297](https://github.com/brianmayclone/anyos/issues/2297)). |
+| Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✓** Downloaded the world map, moved and enlarged it and opened the details of a country. |
 | OsmAnd~ | 5.5.4 | ARM64 | ✓ | **?** Opened the welcome page with a suggested map. No map was loaded. |
 | OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ | **?** Opened the start page and its import menu. No document was read. |
 | Pachli for Mastodon | 3.11.0 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
