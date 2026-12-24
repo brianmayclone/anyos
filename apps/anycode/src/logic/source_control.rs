@@ -137,7 +137,7 @@ fn next_version() {
     if tid == u32::MAX {
         s.status.set_analysis_status(t("The files cannot be compared"));
     } else {
-        // It stays open when anyCode ends.
+        // It stays open when anyOS Studio ends.
         anyos_std::process::detach(tid);
     }
 }

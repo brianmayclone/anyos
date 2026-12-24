@@ -65,7 +65,7 @@ pub(super) fn program_places(stack: &[u64], returns: &[u64]) -> String {
     format!("  Program stack:{}\n  Possible callers:{}\n", list(stack), list(returns))
 }
 
-/// Two kinds of lines, which anyCode reads, too.
+/// Two kinds of lines, which anyOS Studio reads, too.
 pub(super) fn crash_places(stack: &[u64], libraries: &[Library]) -> String {
     let mut out = format!("  Call stack:{}\n", list(stack));
     for library in libraries {

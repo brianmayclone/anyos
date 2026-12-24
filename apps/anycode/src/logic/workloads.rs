@@ -1,4 +1,4 @@
-//! Groups of development tools which anyCode installs in LXE after asking.
+//! Groups of development tools which anyOS Studio installs in LXE after asking.
 use alloc::{format, string::String, vec::Vec};
 
 use super::{language_server::RUST, workspace::LINUX};

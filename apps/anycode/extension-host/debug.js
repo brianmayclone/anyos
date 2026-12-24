@@ -1,4 +1,4 @@
-// Debuggers of extensions. They speak the Debug Adapter Protocol. anyCode only
+// Debuggers of extensions. They speak the Debug Adapter Protocol. anyOS Studio only
 // gets what its debug view shows, and says what the user wants to do.
 'use strict';
 const { spawn } = require('node:child_process');
@@ -10,7 +10,7 @@ const t = require('./types.js');
 const { parse } = require('./settings.js');
 const { NodeDebugger } = require('./node-debug.js');
 
-// Comes with anyCode. An extension for the same programs goes first.
+// Comes with anyOS Studio. An extension for the same programs goes first.
 const NODE = {
   type: 'anycode-node',
   label: 'Node.js',
@@ -234,7 +234,7 @@ class Session {
     const { type, request } = this.configuration;
     this.can = await this.request('initialize', {
       clientID: 'anycode',
-      clientName: 'anyCode',
+      clientName: 'anyOS Studio',
       adapterID: type,
       locale: this.host.locale,
       pathFormat: 'path',
@@ -464,7 +464,7 @@ class Debug {
     return list;
   }
 
-  /** Tells anyCode when something else can be started. */
+  /** Tells anyOS Studio when something else can be started. */
   tellChoices() {
     const choices = this.choices();
     const text = JSON.stringify(choices);
@@ -502,7 +502,7 @@ class Debug {
     return this.launch(own, undefined, stopAtStart, about.type);
   }
 
-  /** An extension starts a debugger. anyCode gives its breakpoints first. */
+  /** An extension starts a debugger. anyOS Studio gives its breakpoints first. */
   async request(what, options) {
     const configuration = typeof what === 'string' ? this.saved().find((c) => c.name === what) : what;
     if (!configuration) return false;
@@ -552,7 +552,7 @@ class Debug {
       const provider = this.of(this.providers, type).find((p) => p.provideDebugConfigurations);
       const [first] = (await provider?.provideDebugConfigurations(folder, none())) ?? [];
       now = first ?? {
-        type, request: 'launch', name: 'anyCode', program: '${file}',
+        type, request: 'launch', name: 'anyOS Studio', program: '${file}',
         ...found?.about.initialConfigurations?.find((c) => c.request === 'launch'),
       };
     }

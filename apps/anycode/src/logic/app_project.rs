@@ -124,7 +124,7 @@ capabilities=dll,event,thread,pipe,shm
 const MAKEFILE: &str = r#"# anyOS app for x86-64
 #
 # ANYOS is the version whose libraries are used, as printed by
-# /System/bin/uname -v. anyCode passes it. The libraries are loaded into sdk/
+# /System/bin/uname -v. anyOS Studio passes it. The libraries are loaded into sdk/
 # when they are missing or belong to another version.
 NAME := @NAME@
 PACKAGE := @PACKAGE@

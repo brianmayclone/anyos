@@ -109,8 +109,8 @@ const FLAGS: &str = "-std=gnu11 -Wall -Wextra -ffreestanding -fno-pic -mno-red-z
 const MAKEFILE: &str = r#"# anyOS driver for x86-64
 #
 # A driver runs only on the anyOS version it was built for. KERNEL is the
-# version's commit, as printed by /System/bin/uname -v. anyCode passes it.
-# anyCode puts the matching interface into sdk/. When it is missing there, it is
+# version's commit, as printed by /System/bin/uname -v. anyOS Studio passes it.
+# anyOS Studio puts the matching interface into sdk/. When it is missing there, it is
 # loaded from the published sources.
 NAME := @NAME@
 KERNEL ?= $(shell cat sdk/commit 2>/dev/null)
@@ -530,7 +530,7 @@ extern int failures;
 	} while (0)
 "#;
 
-const TEST_MAIN: &str = r#"/* Runs the tests that the arguments name, or all of them. anyCode reads the
+const TEST_MAIN: &str = r#"/* Runs the tests that the arguments name, or all of them. anyOS Studio reads the
  * lines that begin with "test". */
 #include <string.h>
 #include "test.h"

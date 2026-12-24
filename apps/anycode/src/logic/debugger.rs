@@ -284,7 +284,7 @@ impl Debugger {
         }
     }
 
-    /// Whether anyCode itself has started a server for the program.
+    /// Whether anyOS Studio itself has started a server for the program.
     pub fn has_server(&self) -> bool {
         self.tool.is_some()
     }

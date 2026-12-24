@@ -1,5 +1,5 @@
 // Runs in every page of an extension before its own scripts. PAGE is
-// replaced by what anyCode knows about the page. The other end is in
+// replaced by what anyOS Studio knows about the page. The other end is in
 // `extension-host/webviews.js`.
 (function (page) {
   'use strict';

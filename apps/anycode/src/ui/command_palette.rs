@@ -242,7 +242,7 @@ impl CommandPalette {
             (206, "Debug with Extension...", "Debug", ""),
             (205, "Colour Theme...", "Extensions", ""),
             (204, "Restart Extensions", "Extensions", ""),
-            (199, "About anyOS Code", "Help", ""),
+            (199, "About anyOS Studio", "Help", ""),
         ];
 
         for (id, label, category, shortcut) in cmds {

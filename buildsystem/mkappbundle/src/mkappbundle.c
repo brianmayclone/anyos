@@ -29,7 +29,7 @@
  * Examples:
  *   mkappbundle -i Info.conf -e Terminal -o Terminal.app
  *   mkappbundle -i Info.conf -e DOOM -c Icon.ico -r doom.wad -o DOOM.app
- *   mkappbundle -i Info.conf -e app -c Icon.ico -r syntax/ -o "anyOS Code.app"
+ *   mkappbundle -i Info.conf -e app -c Icon.ico -r syntax/ -o "anyOS Studio.app"
  */
 
 #include <stdio.h>

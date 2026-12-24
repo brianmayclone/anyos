@@ -36,7 +36,7 @@ pub(crate) const RUST: Toolchain = Toolchain {
     only: &[],
 };
 
-/// Runs the extensions of anyCode. The one of Debian is too old for many.
+/// Runs the extensions of anyOS Studio. The one of Debian is too old for many.
 pub(crate) const NODE: Toolchain = Toolchain {
     name: "node",
     title: "Node.js",

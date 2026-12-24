@@ -96,7 +96,7 @@ const PICTURES = {
   warning: 'alert-triangle', watch: 'eye', wrench: 'tool', 'x': 'x',
 };
 
-/** A picture for anyCode: `name` is one of ours, `path` a file. */
+/** A picture for anyOS Studio: `name` is one of ours, `path` a file. */
 function picture(icon, folder, dark) {
   if (!icon) return undefined;
   if (typeof icon === 'string' || icon instanceof t.Uri) {
@@ -254,7 +254,7 @@ class View {
     };
   }
 
-  /** Everything anyCode shows of this view. */
+  /** Everything anyOS Studio shows of this view. */
   tell(select) {
     if (!this.shown) return;
     clearTimeout(this.timer);

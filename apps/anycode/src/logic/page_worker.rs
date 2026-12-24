@@ -21,7 +21,7 @@ const MAIL: &str = "/.anycode/";
 const STACK: usize = 8 * 1024 * 1024;
 /// A thread without work ends after this time.
 const IDLE_MS: u32 = 5000;
-/// A page cannot fill the memory of anyCode with messages.
+/// A page cannot fill the memory of anyOS Studio with messages.
 const LETTERS: usize = 4096;
 const LARGEST_FILE: u32 = 64 * 1024 * 1024;
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Copies of changes in editors of extensions that are not saved yet. They are
-// offered again if anyCode or this service ended without asking.
+// offered again if anyOS Studio or this service ended without asking.
 'use strict';
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -69,7 +69,7 @@ class Backups {
     await this.forget(backup);
   }
 
-  /** anyCode ends as it should, the user was asked before. */
+  /** anyOS Studio ends as it should, the user was asked before. */
   end() {
     fs.rmSync(path.join(this.folder, `${process.pid}.alive`), { force: true });
     for (const { backup } of this.host.editors.open.values()) {
@@ -117,7 +117,7 @@ class Backups {
       const uri = t.Uri.parse(entry.uri);
       const answer = await this.host.connection.request('window/showMessageRequest', {
         type: 2,
-        // anyCode translates its own texts.
+        // anyOS Studio translates its own texts.
         message: '{} has changes that were not saved.',
         values: [path.basename(uri.path)],
         actions: [{ title: 'Restore' }, { title: 'Discard Changes' }],

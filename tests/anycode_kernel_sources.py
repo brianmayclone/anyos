@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks that new kernel projects of anyCode load everything the kernel needs.
+"""Checks that new kernel projects of anyOS Studio load everything the kernel needs.
 
 They load only some folders of this repository. The test checks out the same
 ones and looks for the path dependencies of the kernel, directly and indirectly.

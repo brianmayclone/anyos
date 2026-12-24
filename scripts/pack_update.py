@@ -9,7 +9,7 @@ import re
 
 
 # Packaging may be run independently against an older staging directory.
-RETIRED_BUNDLES = {"ASL Manager.app", "ASL Console.app", "Installer.app", "VM Manager.app"}
+RETIRED_BUNDLES = {"ASL Manager.app", "ASL Console.app", "Installer.app", "VM Manager.app", "anyOS Code.app"}
 RETIRED_PROGRAMS = {"aslctl", "asld", "aslconsoled", "aslfsd", "aslnetd", "aslobsd"}
 
 

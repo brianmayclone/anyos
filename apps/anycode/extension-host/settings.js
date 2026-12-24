@@ -227,7 +227,7 @@ const COMMON = {
   'telemetry.enableTelemetry': false,
   'http.proxy': '',
   'http.proxyStrictSSL': true,
-  'workbench.colorTheme': 'anyCode',
+  'workbench.colorTheme': 'anyOS Studio',
   'terminal.integrated.env.linux': {},
   'terminal.integrated.defaultProfile.linux': 'bash',
   'git.enabled': true,

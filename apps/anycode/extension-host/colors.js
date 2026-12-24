@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { parse } = require('./settings.js');
 
-/** What anyCode uses without a theme, as rules for the grammars. */
+/** What anyOS Studio uses without a theme, as rules for the grammars. */
 const OWN = {
   dark: { text: '#e6e6e6', keyword: '#c9a3ff', type: '#75d4cb', builtin: '#ffcc83', string: '#aede91', comment: '#86a395', number: '#ffac7f', operator: '#92c7f5' },
   light: { text: '#1d1d1f', keyword: '#7d329c', type: '#086f83', builtin: '#965315', string: '#9b401f', comment: '#4f785b', number: '#2255b8', operator: '#4a5e75' },
@@ -199,7 +199,7 @@ class Colors {
     const text = this.theme && (this.theme.colors['editor.foreground'] ?? this.theme.colors.foreground);
     const settings = this.theme ? [...(text ? [{ settings: { foreground: text } }] : []), ...this.theme.rules] : own(this.host.dark);
     return new textmate.Registry({
-      theme: { name: 'anyCode', settings },
+      theme: { name: 'anyOS Studio', settings },
       onigLib: this.onig,
       loadGrammar: async (scope) => {
         const found = grammars.find((g) => g.scopeName === scope);
@@ -241,7 +241,7 @@ class Colors {
     this.states.delete(document);
   }
 
-  /** Works in short steps so that questions of anyCode are answered. */
+  /** Works in short steps so that questions of anyOS Studio are answered. */
   run() {
     if (this.busy) return;
     this.busy = true;
@@ -341,7 +341,7 @@ class Colors {
     const { themes, host } = this;
     const now = host.settings.section('workbench').get('colorTheme');
     const items = [
-      { label: 'anyCode', detail: '', picked: !this.theme },
+      { label: 'anyOS Studio', detail: '', picked: !this.theme },
       ...themes.map((x) => ({ label: x.label, detail: x.from === x.label ? '' : x.from, picked: x.name === now || x.label === now })),
     ];
     const [chosen] = (await host.connection.request('anycode/pick', { title: 'theme', many: false, items })) ?? [];

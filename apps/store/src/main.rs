@@ -42,7 +42,7 @@ const PICKS: &[&str] = &[
     "GIMP",
     "Google Chrome",
     "LibreOffice",
-    "anyOS Code",
+    "anyOS Studio",
     "Audacity",
     "Calculator",
     "Surf",

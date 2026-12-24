@@ -44,7 +44,7 @@ function project(files) {
   return folder;
 }
 
-/** What anyCode would know. */
+/** What anyOS Studio would know. */
 async function open(files) {
   // The runner would else take our tests for its own.
   delete process.env.NODE_TEST_CONTEXT;

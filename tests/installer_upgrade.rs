@@ -494,11 +494,11 @@ fn matching_files_do_not_hide_an_interrupted_update() {
 
 #[test]
 fn published_names_keep_their_case() {
-    let release: Vec<String> = ["/Applications/anyOS Code.app/anyOS Code", "/Applications/AVM.app/AVM"]
+    let release: Vec<String> = ["/Applications/anyOS Studio.app/anyOS Studio", "/Applications/AVM.app/AVM"]
         .map(String::from)
         .into();
     let name = |path| upgrade::published_name(&release, path);
-    assert_eq!(name("/Applications/ANYOS CODE.APP"), Some("anyOS Code.app"));
+    assert_eq!(name("/Applications/ANYOS STUDIO.APP"), Some("anyOS Studio.app"));
     assert_eq!(name("/Applications/avm.app/avm"), Some("AVM"));
     assert_eq!(name("/Applications/anyOS"), None);
     assert_eq!(name("/Applications/AVM.app/Info.conf"), None);

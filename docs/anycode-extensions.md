@@ -1,7 +1,7 @@
-# Extensions of anyCode
+# Extensions of anyOS Studio
 
-anyCode runs extensions made for VS Code. Not every extension works: some need
-parts that anyCode does not have yet, others are bound by their licence to
+anyOS Studio runs extensions made for VS Code. Not every extension works: some need
+parts that anyOS Studio does not have yet, others are bound by their licence to
 another editor.
 
 ## Use
@@ -15,7 +15,7 @@ many thousand files take minutes, to install and to remove.
 
 - An extension starts when a file or command needs it.
 - Extensions that run programs of a project wait until you trust it. The choice
-  is kept for the folder. Building or running a project trusts it until anyCode
+  is kept for the folder. Building or running a project trusts it until anyOS Studio
   is closed.
 - Commands of extensions are in the command palette, their output under
   **Extensions: Show Output**, their settings under **Extensions: Settings**.
@@ -25,7 +25,7 @@ many thousand files take minutes, to install and to remove.
   Basics".
 - A debugger of an extension starts with F5, **Run** starts without it. It uses
   the open file, or a profile of `.vscode/launch.json` in a trusted project.
-  With several profiles anyCode asks once; **Debug with Extension** in the
+  With several profiles anyOS Studio asks once; **Debug with Extension** in the
   command palette asks again. C, C++, Rust, drivers and the kernel keep the
   built-in debugger.
 - Lists and trees of extensions are in the side bar under **Views of
@@ -42,13 +42,13 @@ the extension, not a barrier against a malicious one.
 
 `apps/anycode/extension-host` is our own implementation of the `vscode`
 interface in JavaScript. It runs in Node.js in LXE and speaks the Language
-Server Protocol with anyCode over a pipe, with a few messages of our own whose
-names begin with `anycode/`. anyCode treats it as another language server, so
+Server Protocol with anyOS Studio over a pipe, with a few messages of our own whose
+names begin with `anycode/`. anyOS Studio treats it as another language server, so
 problems, suggestions and edits of extensions stand beside the built-in ones.
 
 | File | Task |
 |---|---|
-| `host.js` | loads extensions, answers anyCode |
+| `host.js` | loads extensions, answers anyOS Studio |
 | `api.js`, `types.js` | the `vscode` module |
 | `languages.js`, `documents.js` | providers and open texts |
 | `colors.js` | colour themes and grammars |
@@ -64,15 +64,15 @@ the pictures of the catalogue. An edit is refused if the text has changed since
 the extension saw it.
 
 Debuggers speak the Debug Adapter Protocol with `debug.js`. It resolves the
-profile, starts the adapter and its child sessions, and sends anyCode only what
-the debug view shows. In anyCode, `logic/debug_engine.rs` is what the window
+profile, starts the adapter and its child sessions, and sends anyOS Studio only what
+the debug view shows. In anyOS Studio, `logic/debug_engine.rs` is what the window
 needs from a debugger; GDB and the extensions are its two implementations. Each
 start has a number, so that a late message never reaches the next session.
 
 `views.js` keeps the entries of a view and sends all visible rows whenever
 something changes. It reads only what is open, and nothing while nobody looks.
 
-`terminals.js` keeps the terminals of extensions. anyCode runs their programs
+`terminals.js` keeps the terminals of extensions. anyOS Studio runs their programs
 and draws them, see `ui/terminals.rs`; the host only writes a start script with
 the folder and the variables, and passes text in both directions for terminals
 that an extension fills itself. Terminals marked as hidden appear when they are
@@ -90,7 +90,7 @@ what is typed. Values that a form cannot show, such as objects, lead to
 `settings.json`. Changes keep the comments in that file, and a file with a
 mistake is never written.
 
-Pages (web views) are drawn by libwebview inside anyCode, as a tab or in the
+Pages (web views) are drawn by libwebview inside anyOS Studio, as a tab or in the
 side bar. Each page has an address of its own, `https://page<n>.invalid/`, that
 no network can answer: `logic/page_files.rs` gives out files only from the
 folders the extension allowed. `ui/web_page.rs` loads styles, fonts and pictures
@@ -113,8 +113,8 @@ work as in text tabs. Extensions restart only when nothing in such a page is
 unsaved. "Save As..." writes to another file and opens it.
 
 `backups.js` copies unsaved changes in such editors to `~/.anycode/backups`
-shortly after the last change. If anyCode or the host ends without asking, the
-next start with the same project offers to restore them. Text tabs of anyCode
+shortly after the last change. If anyOS Studio or the host ends without asking, the
+next start with the same project offers to restore them. Text tabs of anyOS Studio
 itself have no such copies.
 
 `compare.js` shows two texts side by side (`vscode.diff`). The sides can be

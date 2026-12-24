@@ -460,4 +460,4 @@ crust is designed to eventually compile itself and the anyOS kernel within anyOS
 
 ## Syntax Highlighting
 
-anyrc source files use the `.rs` extension. The anyCode editor provides full Rust syntax highlighting via `syntax/rust.syn`, including keywords, types, builtins, comments, strings, and number literals.
+anyrc source files use the `.rs` extension. The anyOS Studio editor provides full Rust syntax highlighting via `syntax/rust.syn`, including keywords, types, builtins, comments, strings, and number literals.

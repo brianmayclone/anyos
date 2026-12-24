@@ -1,4 +1,4 @@
-// Messages between anyCode and the extension host: JSON-RPC with the framing
+// Messages between anyOS Studio and the extension host: JSON-RPC with the framing
 // of the Language Server Protocol.
 'use strict';
 

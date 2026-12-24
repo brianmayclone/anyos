@@ -17,7 +17,7 @@ const TICK: u32 = 40;
 /// Data of one stop is shown together, unless an answer takes this many ticks.
 const PATIENCE: u32 = 12;
 
-/// How many entries of each kind are kept for the next start of anyCode.
+/// How many entries of each kind are kept for the next start of anyOS Studio.
 const REMEMBERED: usize = 60;
 
 #[derive(Default)]
@@ -80,7 +80,7 @@ fn note(text: &str) {
     app().output.append_debug_line(text);
 }
 
-// ── Next start of anyCode ──────────────────────────────────────
+// ── Next start of anyOS Studio ──────────────────────────────────────
 
 /// Loads what belongs to the open project.
 pub fn restore() {

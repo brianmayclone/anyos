@@ -168,7 +168,7 @@ impl AiPanel {
         // Welcome message
         let welcome = format!(
             "{}\n{}\n\n{}\n\n{}\n  {} - {}\n  {} - {}\n  {} - {}\n  {} - {}\n  {} - {}\n",
-            "Welcome to anyOS Code AI Assistant!",
+            "Welcome to anyOS Studio AI Assistant!",
             "────────────────────────────────────",
             "I can help you write, understand, and improve code.",
             "Quick actions (select code first):",

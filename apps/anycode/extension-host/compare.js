@@ -162,7 +162,7 @@ class Compare {
     await Promise.all([this.text(left), this.text(right)]);
     // There is one group of tabs: a comparison is only seen in front.
     const place = { viewColumn: 1, preserveFocus: !!options.background };
-    const { page, api } = host.webviews.make({ id: 'anycode.compare', name: 'anyCode', folder: __dirname, manifest: {} }, 'anycode.compare', label, place, { enableScripts: true, localResourceRoots: [] });
+    const { page, api } = host.webviews.make({ id: 'anycode.compare', name: 'anyOS Studio', folder: __dirname, manifest: {} }, 'anycode.compare', label, place, { enableScripts: true, localResourceRoots: [] });
     const one = { left, right, page, api, document: await host.open(right) };
     this.open.set(page.id, one);
     page.received.event(({ run }) => {

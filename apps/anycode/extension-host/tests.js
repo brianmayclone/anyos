@@ -1,5 +1,5 @@
 'use strict';
-// Tests that extensions find and run. anyCode shows them in its test view.
+// Tests that extensions find and run. anyOS Studio shows them in its test view.
 const t = require('./types');
 
 const plain = (text) => String(text?.value ?? text ?? '').replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[0-~])/g, '').replace(/\r\n?/g, '\n');

@@ -463,7 +463,7 @@ fn next() {
     }
 }
 
-/// Output of a program that anyCode started.
+/// Output of a program that anyOS Studio started.
 pub fn output(text: &str) {
     let testing = &mut app().testing;
     if testing.current == Some(true) {

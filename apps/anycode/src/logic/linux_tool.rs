@@ -1,4 +1,4 @@
-//! A program in LXE that anyCode talks to over its input and output.
+//! A program in LXE that anyOS Studio talks to over its input and output.
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::{ipc, process};
 use core::sync::atomic::{AtomicBool, Ordering};

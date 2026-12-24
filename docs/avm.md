@@ -137,7 +137,7 @@ below `/dev`. For `demo.mod` it is `demo-test`, a static program in the same
 folder. It starts when the driver runs. When it ends, the driver is unloaded
 and the test is over. The exit code is only 0 if that of the program is 0, too.
 This also works with a debugger or a recording. `--test=NAME,NAME` passes these
-names to the program as its arguments. The template of anyCode runs only the
+names to the program as its arguments. The template of anyOS Studio runs only the
 tests with these names.
 
 GDB sees the test program as a library, so one session debugs both. The kernel

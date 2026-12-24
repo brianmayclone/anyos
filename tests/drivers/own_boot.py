@@ -149,7 +149,7 @@ def main():
     parser.add_argument("--case", action="append", choices=CASES, default=[])
     parser.add_argument("--logs", type=Path, required=True)
     args = parser.parse_args()
-    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "anyCode/Own drivers")
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "anyOS Studio/Own drivers")
     args.logs.mkdir(parents=True, exist_ok=True)
     failed = False
     with tempfile.TemporaryDirectory(prefix="anyos-own-") as work:

@@ -740,7 +740,7 @@ pub fn stop() {
 pub fn about() {
     libanyui_client::MessageBox::show(
         libanyui_client::MessageBoxType::Info,
-        anyos_std::i18n::t("AnyCode Studio\n\nDevelop and debug apps for anyOS with the editor, visual designer, terminal and Git tools."),
+        anyos_std::i18n::t("anyOS Studio\n\nDevelop and debug apps for anyOS with the editor, visual designer, terminal and Git tools."),
         Some("OK"),
     );
 }
@@ -3593,7 +3593,7 @@ pub fn update_status() {
             .unwrap_or(&f.path);
         s.editor_view.set_breadcrumb(path);
     } else {
-        s.status.set_filename("AnyCode Studio");
+        s.status.set_filename("anyOS Studio");
         s.status.set_language("Plain Text");
         s.editor_view.set_breadcrumb("");
     }
@@ -3881,7 +3881,7 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     s.sidebar.populate_project(&proj, &s.task_mgr);
     s.status.set_project_type(&project_context);
     libanyui_client::Window::from_id(s.window)
-        .set_title(&anyos_std::i18n::tf("{}  —  AnyCode Studio", &[&(proj.name)]));
+        .set_title(&anyos_std::i18n::tf("{}  —  anyOS Studio", &[&(proj.name)]));
 
     s.status.set_branch("");
     s.output.set_expanded(false);

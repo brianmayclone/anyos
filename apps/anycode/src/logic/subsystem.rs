@@ -45,7 +45,7 @@ pub fn linux(tool: &str) -> bool {
         && file(&format!("{LINUX}/usr/bin/{tool}"))
 }
 
-/// A Rust compiler with Cargo, from anyCode's tool setup or from Debian.
+/// A Rust compiler with Cargo, from anyOS Studio's tool setup or from Debian.
 pub fn rust() -> bool {
     own_rust() || (linux("cargo") && linux("rustc"))
 }

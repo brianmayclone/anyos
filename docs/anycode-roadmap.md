@@ -1,6 +1,6 @@
-# anyCode: status and stages
+# anyOS Studio: status and stages
 
-Goal: anyCode covers the daily work of a professional native IDE. It builds
+Goal: anyOS Studio covers the daily work of a professional native IDE. It builds
 anyOS apps, drivers and the kernel on anyOS itself. The tools run in LXE.
 
 The reference is what Visual Studio 2026 documents publicly for native code,
@@ -36,17 +36,17 @@ was not operated for this list.
 | Projects | Build a Cargo project in LXE | works | saves changed files first |
 | Projects | CMake, Make and single C files in LXE | works | CMake sets itself up. Debug and Release apply to CMake, Cargo, single files and the templates for apps, drivers and kernels. Any other Makefile decides itself |
 | Projects | Node.js app with windows of anyOS | works | runs with the Node.js that comes with anyOS, nothing has to be installed. No debugger, as this Node.js has none |
-| Projects | Node.js in LXE | works | anyCode installs Node.js, `npm install` and scripts run |
+| Projects | Node.js in LXE | works | anyOS Studio installs Node.js, `npm install` and scripts run |
 | Projects | Packages of Rust and Node.js projects | works | search crates.io and npm, add, update and remove. The rest of a Cargo.toml stays as it is. Choosing the member of a workspace is unchecked |
 | Projects | Choose the program to run and its arguments | works | the same for running and debugging, kept for the next start |
 | Projects | New anyOS app from a template | works | a window with a form. Run builds the app and starts it, a click on a control of the form leads to its code. Node.js apps are unchecked. Build > Install App on This Computer builds the app and puts it beside the others, replaces an older version of it and never another app. Settings removes it. Only for Rust; an account without the right to change `/Applications` and a full disk are untested |
 | Projects | Create, rename and delete files in the explorer | works | open files follow a new name. Deleted files are not kept anywhere |
-| Projects | New program in C, C++ or Rust | works | a small program for the Linux environment with a test. C and C++ use CMake. When tools are missing, anyCode offers them and builds the new project once they are there |
+| Projects | New program in C, C++ or Rust | works | a small program for the Linux environment with a test. C and C++ use CMake. When tools are missing, anyOS Studio offers them and builds the new project once they are there |
 | Projects | New driver | works | Run builds the driver, starts it in a small virtual machine and shows its output. The template drives a PCI training device there: registers, interrupt and memory transfers. Stop unloads it and reports what is left. Loading into the running system is offered only where the host of a virtual machine allows it |
 | Projects | Install an own driver | works | Build > Drivers on This Computer. An administrator allows it, the driver starts with the next start. After a crash the next start leaves it out. Tested in virtual machines, not yet on a real computer. See [own drivers](externe-treiber.md) |
 | Projects | New anyOS kernel | works | the first build loads the sources of the running kernel, about 3 minutes in a virtual machine. Run starts the own kernel in a small virtual machine and shows its output. There is no command that installs it |
 | Extensions | Find, install and remove | works | from Open VSX or a `.vsix` file. The file dialog is unchecked. See [extensions](anycode-extensions.md) |
-| Extensions | Languages, formatters, checks, commands, messages, settings, snippets | works | seven extensions tested on a host, Prettier, Pyrefly and Code Spell Checker in anyCode |
+| Extensions | Languages, formatters, checks, commands, messages, settings, snippets | works | seven extensions tested on a host, Prettier, Pyrefly and Code Spell Checker in anyOS Studio |
 | Extensions | Colour themes and grammars | works | tested with Dracula and the JavaScript grammar. Colours only, no italic or bold text |
 | Extensions | Debuggers | works | tested with Python Debugger and JavaScript Debugger. The program of a Python session runs in the terminal and takes input |
 | Extensions | Side views | works | tested with Code Spell Checker. No tooltips, no drag and drop |
@@ -59,12 +59,12 @@ was not operated for this list.
 | Extensions | Assistants | partly | Claude Code and Codex install, start and open the page of their maker to sign in. Signing in and working with them are untested |
 | Terminal | Shells of anyOS and LXE | works | several at once, colours, history, copy and paste. Ctrl+C ends the running program, Ctrl+Z pauses it in Linux. Full-screen programs and the light theme are unchecked |
 | Tool setup | See which tools exist | works | |
-| Tool setup | Install tools from anyCode | partly | building or debugging offers what is missing. C and C++ as well as Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |
+| Tool setup | Install tools from anyOS Studio | partly | building or debugging offers what is missing. C and C++ as well as Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |
 | Tool setup | Sources matching the running system | partly | the kernel names its commit (`/System/bin/uname -v`). A driver project gets the interface that anyOS brings along for its kernel, so it needs neither network nor Git, and own kernels work too. Without that file the first build fetches exactly this commit and says so when it is not published. An app project loads the libraries of the same commit, about 2 MB, a kernel project the kernel with its drivers and CoreFS |
 | Debugger | Breakpoints with conditions, stepping, pause, restart | works | C, C++ and Rust in LXE. Breakpoints belong to a project and are kept |
 | Debugger | Call stack, threads, variables, change values, watches | works | strings and lists of C++ and Rust are readable |
 | Debugger | Registers, instructions, memory, GDB console | works | |
-| Debugger | 32-bit programs | works | tested with GDB through `dbgserver`, not from the window of anyCode |
+| Debugger | 32-bit programs | works | tested with GDB through `dbgserver`, not from the window of anyOS Studio |
 | Debugger | Attach to a running program of the project, value under the pointer | works | detaching lets the program run on |
 | Debugger | Crash dumps | works | for drivers and kernels. The test machine keeps its state in a crash, Debug > Examine Last Crash shows variables, callers and memory as they were. Not yet for programs. Tested on AMD-V |
 | Debugger | Native anyOS programs | works | apps made from the template: breakpoints, steps, variables. Functions inside the system libraries have no names |
@@ -84,9 +84,9 @@ was not operated for this list.
 
 1. **Language servers.** Problems, suggestions, navigation, rename.
 2. **Tool setup.** Workloads for C/C++, Rust, anyOS apps, drivers and the
-   kernel. anyCode shows what is missing and its size, asks once and installs in
+   kernel. anyOS Studio shows what is missing and its size, asks once and installs in
    LXE. Opening a project never installs or runs anything.
-3. **Matching SDK.** A build records its commit. anyCode loads exactly these
+3. **Matching SDK.** A build records its commit. anyOS Studio loads exactly these
    sources, headers and symbols and verifies them. If they are not available it
    says so and does not use others.
 4. **Driver path.** New project, build, load, output, unload, in a test VM.
@@ -135,7 +135,7 @@ mapped. A driver that uses a null pointer stops there, and the crash report says
 so (`--test null`). Elsewhere the kernel still maps this page.
 
 After a crash without a debugger, `avm driver` writes the call stack and the
-addresses of the driver's sections. anyCode finds the source lines
+addresses of the driver's sections. anyOS Studio finds the source lines
 (`logic/names.rs`, shared with recordings) and shows the crash under Problems.
 `avm kernel` does the same for kernel projects. A panic is shown with its reason
 at the first line of the project, not inside Rust's libraries.
@@ -153,7 +153,7 @@ The tests of the program, `TEST(name)` in `test/*.c`, stand in the test view,
 which runs and debugs them together or one by one. `module_boot.py --test program`
 runs the driver and program of the template on the real kernel.
 
-The anyCode part works in a QEMU guest: new project, sources, suggestions from
+The anyOS Studio part works in a QEMU guest: new project, sources, suggestions from
 `anyos_module.h`, build, load, load again after a change, unload. Testing and
 debugging start a small virtual machine with AVM (`avm driver`), so that the
 computer never loads the driver itself. Nested in a QEMU guest this works.

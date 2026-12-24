@@ -507,7 +507,7 @@ fn bundle_dir() -> String {
             return String::from(s);
         }
     }
-    String::from("/Applications/anyOS Code.app")
+    String::from("/Applications/anyOS Studio.app")
 }
 
 /// Build a path relative to the app bundle directory.

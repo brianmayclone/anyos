@@ -53,9 +53,9 @@ setzt eine koordinierte Übergabe ihrer Ressourcen voraus.
 
 ### Selbst entwickelte Treiber
 
-Treiber aus anyCode oder von der Befehlszeile (`anyos_module.h`) laufen
+Treiber aus anyOS Studio oder von der Befehlszeile (`anyos_module.h`) laufen
 zuerst im Testsystem (`avm driver`). Danach lassen sie sich auf dem eigenen
-Computer installieren, in anyCode mit „Erstellen > Treiber auf diesem
+Computer installieren, in anyOS Studio mit „Erstellen > Treiber auf diesem
 Computer …“ oder im Terminal:
 
 ```
@@ -87,10 +87,10 @@ Der Treiber startet ab dem nächsten Systemstart, nach allen Treibern von anyOS.
 - Der Absturzbildschirm und das Kernelprotokoll nennen den Treiber und die
   Stelle darin, wenn der Fehler in seinem Code auftrat.
 - Meldet er beim Start einen Fehler, wird er ebenfalls gesperrt. `driverctl
-  list` und anyCode nennen den Grund.
+  list` und anyOS Studio nennen den Grund.
 - Im Textmodus des Startmenüs und bei der Installation von anyOS wird kein
   selbst entwickelter Treiber geladen.
-- Was er mit `ak_log` ausgibt, zeigen `driverctl log` und die Liste in anyCode,
+- Was er mit `ak_log` ausgibt, zeigen `driverctl log` und die Liste in anyOS Studio,
   solange der Computer läuft. Aufgehoben werden die letzten 64 KiB aller
   selbst entwickelten Treiber zusammen.
 - Ohne `ak_power` verhindert er, dass der Computer schläft. Die Liste zeigt das.

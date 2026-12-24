@@ -1,4 +1,4 @@
-// The files that are open in anyCode, as extensions see them.
+// The files that are open in anyOS Studio, as extensions see them.
 'use strict';
 const fs = require('node:fs');
 const t = require('./types.js');

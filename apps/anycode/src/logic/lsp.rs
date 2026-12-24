@@ -248,7 +248,7 @@ impl Client {
         };
         let uri = client.uri(root);
         let mut params = parse(
-            r#"{"processId":null,"clientInfo":{"name":"anyCode"},"capabilities":{
+            r#"{"processId":null,"clientInfo":{"name":"anyOS Studio"},"capabilities":{
             "general":{"positionEncodings":["utf-8","utf-16"]},"offsetEncoding":["utf-8","utf-16"],
             "window":{"workDoneProgress":true},
             "workspace":{"applyEdit":false,"configuration":true,"workspaceFolders":true,

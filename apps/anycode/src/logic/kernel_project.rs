@@ -73,7 +73,7 @@ const MAKEFILE: &str = r#"# anyOS kernel for x86-64
 #
 # anyos/ has the kernel with its drivers, corefs/ the CoreFS file system. Both
 # are Git checkouts for you to change. They are loaded when they are missing,
-# in the version ANYOS, as printed by /System/bin/uname -v. anyCode passes it.
+# in the version ANYOS, as printed by /System/bin/uname -v. anyOS Studio passes it.
 PROFILE ?= debug
 ANYOS ?=
 # A system built from changed sources is closest to the commit it started from.

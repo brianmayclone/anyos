@@ -1,5 +1,5 @@
 //! The emulator behind terminal windows: takes the bytes of a program and keeps
-//! the lines, colours and cursor to draw. Used by Terminal and anyCode.
+//! the lines, colours and cursor to draw. Used by Terminal and anyOS Studio.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;

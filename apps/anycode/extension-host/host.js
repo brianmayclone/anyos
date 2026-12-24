@@ -1,4 +1,4 @@
-// Runs extensions for one project. anyCode starts it like a language server:
+// Runs extensions for one project. anyOS Studio starts it like a language server:
 //   node host.js <folder of the extensions> <project>
 'use strict';
 const crypto = require('node:crypto');
@@ -95,7 +95,7 @@ class Host {
   missing(name) {
     if (this.missed.has(name)) return;
     this.missed.add(name);
-    this.log(`Not available in anyCode: ${name}`);
+    this.log(`Not available in anyOS Studio: ${name}`);
   }
 
   // ── Extensions ──
@@ -321,7 +321,7 @@ class Host {
     if (run) return run(...args);
     const own = BUILT_IN[name];
     if (own) return own(this, ...args);
-    // Commands of the window that anyCode may know under the same name.
+    // Commands of the window that anyOS Studio may know under the same name.
     if (/^(editor|workbench|revealLine|cursor|_?vscode|notifications|extension\.)/.test(name)) {
       this.missing(`the command ${name}`);
       return undefined;
@@ -468,7 +468,7 @@ class Host {
       delete changes[uri];
     }
     if (!Object.values(changes).some((c) => c.length)) return true;
-    // anyCode refuses the edit if the user has typed since.
+    // anyOS Studio refuses the edit if the user has typed since.
     const versions = {};
     for (const uri of Object.keys(changes)) {
       const document = this.documents.get(uri);
@@ -573,7 +573,7 @@ class Host {
     return document;
   }
 
-  // ── What anyCode asks for ──
+  // ── What anyOS Studio asks for ──
 
   serve() {
     const { connection, providers } = this;
@@ -714,7 +714,7 @@ class Host {
         workspaceSymbolProvider: yes,
         executeCommandProvider: { commands: [] },
       },
-      serverInfo: { name: 'anyCode extensions' },
+      serverInfo: { name: 'anyOS Studio extensions' },
     };
   }
 

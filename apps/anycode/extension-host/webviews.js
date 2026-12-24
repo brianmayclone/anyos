@@ -1,11 +1,11 @@
 // Copyright (c) 2024-2026 Mike Strathmann
 // SPDX-License-Identifier: MIT
 //
-// Pages of extensions. A page is shown by anyCode, in a tab or in the side
+// Pages of extensions. A page is shown by anyOS Studio, in a tab or in the side
 // bar. Here is what the extension sees of it.
 //
 // Every page has an address of its own, https://page<n>.invalid/. No such
-// host can exist, so nothing asked of it ever goes to a network: anyCode
+// host can exist, so nothing asked of it ever goes to a network: anyOS Studio
 // answers from the folders that the extension allowed.
 
 const path = require('path');
@@ -115,7 +115,7 @@ class Page {
     this.changed.fire();
   }
 
-  /** `told`: anyCode has closed it already. */
+  /** `told`: anyOS Studio has closed it already. */
   close(told) {
     if (this.gone) return;
     this.gone = true;
@@ -174,7 +174,7 @@ class WebViews {
     return this.make(...what).api;
   }
 
-  /** `about`: what anyCode has to know besides. */
+  /** `about`: what anyOS Studio has to know besides. */
   make(extension, type, title, place, options = {}, about = {}) {
     const page = new Page(this, extension, 'panel', type, options);
     const where = typeof place === 'object' && place ? place : { viewColumn: place };

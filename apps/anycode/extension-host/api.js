@@ -12,7 +12,7 @@ const { TextDocument } = require('./documents.js');
 /** The version of the interface that extensions are told. */
 const VERSION = '1.145.0';
 
-/** Stands for a part of the interface which anyCode does not have. It can be
+/** Stands for a part of the interface which anyOS Studio does not have. It can be
  * called, extended and disposed of, so that the rest of an extension works. */
 function absent(host, name) {
   const target = class {};
@@ -231,7 +231,7 @@ function create(host, extension) {
     activeNotebookEditor: undefined,
     // Nothing leads from a browser back into an extension; sign-ins use a local address or a code.
     registerUriHandler: () => new t.Disposable(),
-    // The shells in anyCode do not tell what runs in them.
+    // The shells in anyOS Studio do not tell what runs in them.
     onDidChangeTerminalShellIntegration: new t.EventEmitter().event,
     onDidStartTerminalShellExecution: new t.EventEmitter().event,
     onDidEndTerminalShellExecution: new t.EventEmitter().event,
@@ -330,7 +330,7 @@ function create(host, extension) {
     onDidCreateFiles: events.created.event,
     onDidDeleteFiles: events.deleted.event,
     onDidRenameFiles: new t.EventEmitter().event,
-    // anyCode has no notebooks.
+    // anyOS Studio has no notebooks.
     onDidOpenNotebookDocument: new t.EventEmitter().event,
     onDidCloseNotebookDocument: new t.EventEmitter().event,
     onDidChangeNotebookDocument: new t.EventEmitter().event,
@@ -440,7 +440,7 @@ function create(host, extension) {
   });
 
   const env = complete(host, 'env', {
-    appName: 'anyCode',
+    appName: 'anyOS Studio',
     appRoot: host.home,
     appHost: 'desktop',
     language: host.locale,
@@ -536,7 +536,7 @@ function create(host, extension) {
     registerAuthenticationProvider: none,
     getAccounts: async () => [],
     async getSession(provider, scopes, options) {
-      if (options?.createIfNone || options?.forceNewSession) throw new Error(`anyCode cannot sign in to ${provider}`);
+      if (options?.createIfNone || options?.forceNewSession) throw new Error(`anyOS Studio cannot sign in to ${provider}`);
       return undefined;
     },
   });
@@ -615,7 +615,7 @@ async function runTask(host, extension, task) {
   const { events } = host;
   const execution = { task, terminate() {} };
   const { process: program, args = [], commandLine, command, options = {} } = task.execution ?? {};
-  if (!program && !command && !commandLine) throw new Error(`The task ${task.name} cannot run in anyCode`);
+  if (!program && !command && !commandLine) throw new Error(`The task ${task.name} cannot run in anyOS Studio`);
   const line = commandLine ?? [command, ...args].filter(Boolean).map(quoted).join(' ');
   const child = program
     ? launch(host, task.name, program, args, options)

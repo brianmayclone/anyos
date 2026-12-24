@@ -17,7 +17,7 @@ Native bundles in `/Applications/<AppName>.app/` contain an executable,
 | **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), Notepad, Diff, Markdown Viewer |
 | **Internet** | Surf (Browser), anyMail, anyzilla (FTP) |
 | **Graphics** | Paint, Image Viewer |
-| **Development** | AnyCode Studio, anyUI Demo, GL Demo |
+| **Development** | anyOS Studio, anyUI Demo, GL Demo |
 | **Games** | Minesweeper, Forger |
 | **Media** | Video Player |
 | **Benchmark** | anyBench |
@@ -46,13 +46,13 @@ Results are displayed in a DataGrid with scores and comparisons.
 
 ---
 
-### AnyCode Studio
+### anyOS Studio
 **Integrated Development Environment**
 
 | | |
 |---|---|
 | ID | `com.anyos.code` |
-| Bundle name | anyOS Code |
+| Bundle name | anyOS Studio |
 | Category | System |
 | Capabilities | all |
 | Special | `working_dir=bundle` |
@@ -70,7 +70,7 @@ The editor includes the following tools.
 
 Use **Open Folder** to discover a workspace or **Open Project** to select a
 specific manifest. For example, if a folder contains both `Cargo.toml` and
-`demo.csproj`, select `demo.csproj` to open the C# project. AnyCode remembers
+`demo.csproj`, select `demo.csproj` to open the C# project. anyOS Studio remembers
 the selected manifest when you reopen the project.
 
 The [start page](../assets/screenshots/anyos-studio-home.png) lists installed tools by environment.
@@ -88,7 +88,7 @@ or **F5** to run the selected target. Check **Output** for the result.
 For an LXE build, open a writable project under `/System/var/lxe/rootfs/`.
 Keep the path short and free of spaces. A native `/Users/Shared` folder
 is outside that filesystem. For a Windows build, open a project under
-`/System/var/wxe/drive_c/`. AnyCode looks for the SDK in
+`/System/var/wxe/drive_c/`. anyOS Studio looks for the SDK in
 `C:\Program Files\dotnet\sdk`. A runtime alone cannot build projects.
 
 These workflows ran from the editor in an x86-64 anyOS guest with the
@@ -103,7 +103,7 @@ corresponding LXE packages installed.
 #### Create an app for anyOS
 
 Choose **New Project** and **anyOS App**. The project is written to the Linux
-home folder because LXE builds it. anyCode offers to install Rust, Make, GDB
+home folder because LXE builds it. anyOS Studio offers to install Rust, Make, GDB
 and Git if they are missing.
 
 | File | Content |
@@ -117,7 +117,7 @@ and Git if they are missing.
 The libraries come from the published anyOS sources and match the running
 system. The first build therefore needs a network connection.
 
-**Run** starts the app with the capabilities of anyCode. Those listed in
+**Run** starts the app with the capabilities of anyOS Studio. Those listed in
 `Info.conf` apply when the app is opened as a bundle. Open it once from Files
 to find out whether one is missing.
 
@@ -672,7 +672,7 @@ Each app declares required capabilities in its `Info.conf`. Missing capabilities
 | `thread` | Thread creation (Thread::spawn_with_stack) | Most apps |
 | `pipe` | Pipe IPC (compositor communication) | Most apps |
 | `shm` | Shared memory (window surface buffers) | Most apps |
-| `process` | Process management (spawn, kill) | anyCode, Runner, Installer, Store |
+| `process` | Process management (spawn, kill) | anyOS Studio, Runner, Installer, Store |
 | `system` | System-level operations (service control) | Diagnostics, FTP/VNC Settings, Web Manager, Installer |
 | `audio` | Audio playback (AC97/HD Audio) | Video Player |
 

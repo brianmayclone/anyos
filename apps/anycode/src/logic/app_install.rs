@@ -79,7 +79,7 @@ fn id(folder: &str) -> Option<String> {
 fn install(from: &str, to: &str) -> Result<(), &'static str> {
     let new = format!("{APPS}/.anycode-{}", process::getpid());
     let old = format!("{new}-old");
-    // Left over if anyCode was ended in the middle.
+    // Left over if anyOS Studio was ended in the middle.
     fs::remove_tree(&new);
     if fs::mkdir(&new) != 0 {
         return Err("This account may not change the apps of this computer.");

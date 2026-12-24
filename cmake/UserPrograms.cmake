@@ -1410,7 +1410,7 @@ if(NOT ANYOS_ARCH STREQUAL "arm64")
   add_app(surf        ${CMAKE_SOURCE_DIR}/apps/surf           "Surf")
 endif()
 add_app(demo_anyui  ${CMAKE_SOURCE_DIR}/apps/demo_anyui     "anyUI Demo")
-add_app(anycode     ${CMAKE_SOURCE_DIR}/apps/anycode        "anyOS Code")
+add_app(anycode     ${CMAKE_SOURCE_DIR}/apps/anycode        "anyOS Studio")
 add_app(paint       ${CMAKE_SOURCE_DIR}/apps/paint          "Paint")
 add_app(minesweeper ${CMAKE_SOURCE_DIR}/apps/minesweeper   "Minesweeper")
 add_app(webmanager  ${CMAKE_SOURCE_DIR}/apps/webmanager    "Web Manager")
@@ -1707,6 +1707,7 @@ add_custom_command(
     "${SYSROOT_DIR}/Applications/ASL Console.app"
     "${SYSROOT_DIR}/Applications/Installer.app"
     "${SYSROOT_DIR}/Applications/VM Manager.app"
+    "${SYSROOT_DIR}/Applications/anyOS Code.app"
     ${SYSROOT_DIR}/System/fonts/sfpro.ttf
     ${SYSROOT_DIR}/System/fonts/sfpro-bold.ttf
     ${SYSROOT_DIR}/System/fonts/sfpro-thin.ttf

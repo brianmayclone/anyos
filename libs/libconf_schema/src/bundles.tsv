@@ -17,7 +17,7 @@ clock	com.anyos.clock	/Applications/Clock.app	clock_time	Canvas,Label	Current sy
 screenshot	com.anyos.screenshot	/Applications/Screenshot.app	screenshot_capture	-	Screenshot process resources only (legacy window)
 surf	com.anyos.surf	/Applications/Surf.app	surf_tabs	TabBar,IconButton	Browser tabs and navigation buttons
 demo_anyui	com.anyos.demo_anyui	/Applications/anyUI Demo.app	demoanyui_widgets	Checkbox,Toggle,RadioButton,Slider	Interactive demonstration widget states
-anycode	com.anyos.code	/Applications/anyOS Code.app	anycode_editors	TabBar,TextEditor,TreeView	Editor tabs and project tree selection
+anycode	com.anyos.code	/Applications/anyOS Studio.app	anycode_editors	TabBar,TextEditor,TreeView	Editor tabs and project tree selection
 paint	com.anyos.paint	/Applications/Paint.app	paint_tools	Toolbar,Canvas	Drawing surfaces and toolbars
 minesweeper	com.anyos.minesweeper	/Applications/Minesweeper.app	minesweeper_board	Canvas,Button	Game boards and controls
 webmanager	com.anyos.webmanager	/Applications/Web Manager.app	webmanager_sites	TreeView,Checkbox	Site list selection and service switches

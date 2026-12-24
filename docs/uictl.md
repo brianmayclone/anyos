@@ -15,7 +15,7 @@ List all running GUI apps that have accessibility support.
 ```
 PID      PPID   Process              W     H  Title
 ─────────────────────────────────────────────────────────────────
-1234     1      anycode              1200   800  AnyCode
+1234     1      anycode              1200   800  anyOS Studio
 1301     1      calc                  400   500  Calculator
 ```
 
@@ -33,7 +33,7 @@ uictl tree 1234
 
 Each line shows one control:
 ```
-  id=1      0,   0 1200× 800  Window                 "AnyCode"
+  id=1      0,   0 1200× 800  Window                 "anyOS Studio"
   id=2      0,   0 1200×  36  Toolbar
   id=5      4,   4   80×  28  IconButton             "New"
   ...

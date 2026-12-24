@@ -5,7 +5,7 @@
 // `webviews.js` that belongs to a file.
 //
 // For files with bytes the extension keeps the contents and reports changes.
-// For text the contents are a document. anyCode keeps it while the file is
+// For text the contents are a document. anyOS Studio keeps it while the file is
 // also open as text; otherwise it is kept here, with undo and saving.
 'use strict';
 const fs = require('node:fs');
@@ -17,12 +17,12 @@ const MOST_STEPS = 200;
 
 const token = () => new t.CancellationTokenSource().token;
 
-/** A text that no tab of anyCode shows. */
+/** A text that no tab of anyOS Studio shows. */
 class Text {
   constructor(document) {
     this.document = document;
     this.users = 0;
-    /** anyCode has it open and looks after it. */
+    /** anyOS Studio has it open and looks after it. */
     this.shared = false;
     this.saved = document.getText();
     this.past = [];
@@ -311,7 +311,7 @@ class Editors {
     for (const one of this.open.values()) if (one.document === document) this.mark(one);
   }
 
-  /** `edits` as they go to anyCode. */
+  /** `edits` as they go to anyOS Studio. */
   apply(held, edits) {
     const { document } = held;
     const before = document.getText();
@@ -360,7 +360,7 @@ class Editors {
     this.replace(held, text);
   }
 
-  /** anyCode opens the text in a tab. Returns the document if it is here. */
+  /** anyOS Studio opens the text in a tab. Returns the document if it is here. */
   share(name, version, text) {
     const held = this.texts.get(name);
     if (!held || held.shared) return undefined;

@@ -7,7 +7,7 @@ use super::lsp::{self, Client, Event};
 use super::{language, language::LanguageId, linux_tool::LinuxTool, workspace};
 use crate::util::path;
 
-/// Where anyCode puts the official Rust toolchain inside LXE.
+/// Where anyOS Studio puts the official Rust toolchain inside LXE.
 pub const RUST: &str = "/opt/rust";
 const RESTARTS: u32 = 3;
 const MAX_SOURCES: usize = 1500;
@@ -268,7 +268,7 @@ pub struct Servers {
     root: String,
     running: Vec<Server>,
     crashes: Vec<(Kind, u32)>,
-    /// Projects the user has built or run since anyCode was started.
+    /// Projects the user has built or run since anyOS Studio was started.
     allowed: Vec<String>,
 }
 

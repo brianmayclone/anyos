@@ -1,5 +1,5 @@
 //! Extensions made for VS Code. They run in the Linux environment, in a host of
-//! our own which talks to anyCode like a language server. The catalogue is
+//! our own which talks to anyOS Studio like a language server. The catalogue is
 //! open-vsx.org.
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::fs;
@@ -743,7 +743,7 @@ pub fn asked(id: Value, method: &str, params: &Value) {
                 .iter()
                 .map(|a| String::from(text(&a["title"])))
                 .collect();
-            // Texts of anyCode itself come with their values.
+            // Texts of anyOS Studio itself come with their values.
             let own = params["values"].as_array();
             let names: Vec<&str> = titles.iter().map(|n| if own.is_some() { t(n) } else { n.as_str() }).collect();
             let message = match own.and_then(|v| v.first()) {

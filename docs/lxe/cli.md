@@ -65,7 +65,7 @@ Add `/opt/rust/bin` to `PATH` to use it in a shell.
 ## Node.js for extensions
 
 `lxe toolchain install node` installs a pinned Node.js in `/opt/node` in the
-same way. anyCode runs extensions with it. It holds only the program itself.
+same way. anyOS Studio runs extensions with it. It holds only the program itself.
 For projects use `lxe apt install nodejs npm`.
 
 ## Test coverage for Rust

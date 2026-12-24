@@ -200,7 +200,7 @@ fn next_default_name(template: u32) -> String {
         DRIVER => "MyDriver",
         KERNEL => "MyKernel",
         C | CPP | RUST => "MyProgram",
-        _ => "AnyCodeApp",
+        _ => "MyApp",
     };
     let mut idx = 1u32;
     loop {

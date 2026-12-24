@@ -118,7 +118,7 @@ impl WelcomeTab {
             mark.set_margin(27, 24, 16, 20);
             header.add(&mark);
         }
-        let title = ui::Label::new(anyos_std::i18n::t("AnyCode Studio"));
+        let title = ui::Label::new(anyos_std::i18n::t("anyOS Studio"));
         title.set_dock(ui::DOCK_TOP);
         title.set_size(480, 36);
         title.set_margin(0, 17, 0, 0);
@@ -256,7 +256,7 @@ impl WelcomeTab {
 
     pub fn set_workspace(&self, folder: Option<&str>, detail: Option<&str>) {
         self.title
-            .set_text(folder.map(path::basename).unwrap_or("AnyCode Studio"));
+            .set_text(folder.map(path::basename).unwrap_or("anyOS Studio"));
         let text = detail.unwrap_or_else(|| {
             if folder.is_some() {
                 t("Choose a file in the sidebar.")

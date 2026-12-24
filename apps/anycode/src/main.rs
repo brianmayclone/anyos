@@ -1,4 +1,4 @@
-//! AnyCode Studio — Professional IDE for anyOS
+//! anyOS Studio — Professional IDE for anyOS
 //!
 //! Architecture:
 //!   logic/    — Business logic (no UI imports)
@@ -95,7 +95,7 @@ fn build_and_run(
     // ── Window ──
     let (sw, sh) = anyui::screen_size();
     let win = anyui::Window::new(
-        t("AnyCode Studio"),
+        t("anyOS Studio"),
         -1,
         -1,
         sw.saturating_sub(48).clamp(580, 1320),
@@ -366,7 +366,7 @@ fn build_and_run(
     }
 
     if let Some(ref proj) = app().current_project {
-        win.set_title(&anyos_std::i18n::tf("{}  —  AnyCode Studio", &[&(proj.name)]));
+        win.set_title(&anyos_std::i18n::tf("{}  —  anyOS Studio", &[&(proj.name)]));
         if app().config.last_project != proj.entry_path
             || app().config.recent_projects.first() != Some(&proj.entry_path)
         {
@@ -484,7 +484,7 @@ fn build_and_run(
         .item(57, t("AI Settings..."), 0)
         .end_menu()
         .menu(t("Help"))
-        .item(40, t("About AnyCode Studio"), 0)
+        .item(40, t("About anyOS Studio"), 0)
         .item_with_keys(41, t("Command Palette"), &crate::ui::keys("Ctrl+Shift+P"), 0)
         .end_menu();
     let menu_data = mb.build();

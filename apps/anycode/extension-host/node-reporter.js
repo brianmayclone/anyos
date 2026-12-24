@@ -1,6 +1,6 @@
 'use strict';
 // Node.js gives the results of its tests to this reporter, and it writes them
-// into a file for anyCode. The output of the tests stays as it is.
+// into a file for anyOS Studio. The output of the tests stays as it is.
 const fs = require('node:fs');
 const { fileURLToPath } = require('node:url');
 

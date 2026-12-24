@@ -1,5 +1,5 @@
 'use strict';
-// Terminals of extensions. anyCode shows them and runs their programs; an
+// Terminals of extensions. anyOS Studio shows them and runs their programs; an
 // extension may also be the program itself (a Pseudoterminal).
 const fs = require('fs');
 const os = require('os');
@@ -8,7 +8,7 @@ const t = require('./types');
 
 const word = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
 
-/** A script that starts the program, as a command of anyCode has little room. */
+/** A script that starts the program, as a command of anyOS Studio has little room. */
 function script(host, options, file) {
   const lines = ['echo $$ > "$0.pid"'];
   const cwd = options.cwd?.fsPath ?? options.cwd ?? host.root;

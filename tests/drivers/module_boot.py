@@ -61,7 +61,7 @@ def compile_test(work, name):
 
 
 def compile_template(work):
-    """The driver and the test program of a new project in anyCode."""
+    """The driver and the test program of a new project in anyOS Studio."""
     text = (ROOT / "apps/anycode/src/logic/driver_project.rs").read_text()
     source = subprocess.run([sys.executable, ROOT / "scripts/with_source.py"], check=True, capture_output=True,
                             text=True).stdout.strip()
@@ -145,7 +145,7 @@ def main():
     parser.add_argument("--test", choices=[*TESTS, "live", "closed", "null", "program"], default="services",
                         help="live loads and unloads at run time, closed tries that without the host's consent, "
                              "null lets a driver of the host use a null pointer, "
-                             "program runs the driver and the test program of a new project in anyCode")
+                             "program runs the driver and the test program of a new project in anyOS Studio")
     parser.add_argument("--file", action="append", default=[], metavar="SOURCE=TARGET")
     parser.add_argument("--device", action="append", default=[], help="Extra QEMU device")
     parser.add_argument("--acpi", type=Path, action="append", default=[], help="Extra ACPI table")
