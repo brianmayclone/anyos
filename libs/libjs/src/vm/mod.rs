@@ -83,6 +83,7 @@ pub mod profile;
 pub mod iter;
 pub(crate) mod iterators;
 mod dense;
+mod literals;
 mod templates;
 pub mod native_array;
 mod native_bigint;
@@ -3563,11 +3564,17 @@ impl Vm {
                 Op::NewArray(count) => {
                     let start = self.stack.len().saturating_sub(count as usize);
                     let elements: Vec<JsValue> = self.stack.drain(start..).collect();
-                    let array = Rc::new(RefCell::new(JsArray::from_vec(elements)));
-                    if let Some(realm) = &mut self.realm_allocations {
-                        realm.arrays.remember(&array);
-                    }
-                    JsValue::Array(array).push_to(&mut self.stack);
+                    Self::literal_array(&mut self.realm_allocations, elements).push_to(&mut self.stack);
+                }
+                Op::NewLiteral(names) => {
+                    let Constant::Names(names) = &self.frames[frame_idx].chunk.constants[names as usize] else {
+                        unreachable!("the compiler adds the names of a literal")
+                    };
+                    let start = self.stack.len().saturating_sub(names.len());
+                    let object = Self::literal_object(
+                        &self.object_proto, &mut self.realm_allocations, names, self.stack.drain(start..),
+                    );
+                    object.push_to(&mut self.stack);
                 }
 
                 // ── Constructors ──
@@ -4843,6 +4850,8 @@ impl Vm {
             Constant::Number(n) => JsValue::Number(*n),
             Constant::Template(texts) => self.templates.object(texts),
             Constant::String(s) => JsValue::String(s.clone()),
+            // Only `NewLiteral` refers to them.
+            Constant::Names(_) => JsValue::Undefined,
             Constant::BigInt(s) => {
                 JsValue::BigInt(native_bigint::parse(s).unwrap_or_else(JsBigInt::zero).into())
             }

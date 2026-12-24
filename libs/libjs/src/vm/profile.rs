@@ -27,7 +27,7 @@ opcodes! {
     StoreUpvalue, Add, Sub, Mul, Div, Mod, Exp, Neg, Pos, BitAnd, BitOr, BitXor, BitNot, Shl,
     Shr, UShr, Eq, Ne, StrictEq, StrictNe, Lt, Le, Gt, Ge, Not, Jump, JumpIfTrue, JumpIfFalse,
     JumpIfNullish, Call, CallMethod, Return, Closure, GetProp, SetProp, GetPropNamed,
-    SetPropNamed, NewObject, NewArray, New, NewSpread, Typeof, Void, Delete, InstanceOf, In,
+    SetPropNamed, NewObject, NewLiteral, NewArray, New, NewSpread, Typeof, Void, Delete, InstanceOf, In,
     ToPropertyKey, GetIterator, IterNext, IterCollectRest, IteratorClose, TryCatch, TryEnd,
     Throw, Update, LoadThis, Spread, ObjectSpread, ArrayPush, LoadArgsArray,
     LoadArgumentsObject, CallSpread, CallMethodSpread, LoadSelf, GeneratorStart, Debugger,

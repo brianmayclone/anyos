@@ -136,6 +136,7 @@ fn is_supported(chunk: &Chunk, op: Op) -> bool {
         CloneLocal(slot) | ResetLocal(slot) => return local(slot),
         StoreUpvalue(slot) => return writable(&chunk.upvalue_mutable, slot),
         LoadGlobal(name) | GetPropNamed(name) => return text(name).is_some(),
+        NewLiteral(names) => return matches!(chunk.constants.get(names as usize), Some(Constant::Names(_))),
         SetPropNamed(name) => {
             return text(name).is_some_and(|name| name.as_bytes().first() != Some(&b'#') && name.as_str() != "__proto__")
         }
@@ -147,7 +148,7 @@ fn is_supported(chunk: &Chunk, op: Op) -> bool {
             | LoadMethodUpvalue { .. } | Add | Sub | Mul | Div | Mod
             | Neg | BitAnd | BitOr | BitXor | BitNot | Shl | Shr | UShr | Eq | Ne | StrictEq | StrictNe | Lt
             | Le | Gt | Ge | Not | Jump(_) | JumpIfTrue(_) | JumpIfFalse(_) | JumpIfNullish(_) | GetProp
-            | SetProp | LoadThis | Nop | Void | Typeof | NewObject | Pos | ForInNext
+            | SetProp | LoadThis | Nop | Void | Typeof | NewObject | NewArray(_) | Pos | ForInNext
             | Update { .. }
     )
 }
@@ -588,6 +589,18 @@ impl Compiler<'_> {
             self.asm.add_imm(R12, -16 * rest);
             self.in_memory -= rest;
         }
+    }
+
+    /// Pass the context and the end of the topmost values, which a helper
+    /// takes from memory. They no longer count as operands.
+    fn gather(&mut self, count: usize) {
+        self.spill();
+        if count > 0 {
+            self.peek(count - 1);
+        }
+        self.asm.mov(RDI, RBX);
+        self.asm.mov(RSI, R12);
+        self.drop_top(count);
     }
 
     fn push_memory(&mut self) {
@@ -1656,6 +1669,22 @@ impl Compiler<'_> {
                 self.asm.mov(RDI, RBX);
                 self.asm.mov(RSI, R12);
                 self.asm.call(new_object as *const () as usize);
+                self.push_memory();
+                Flow::Next(1)
+            }
+            Op::NewLiteral(names) => {
+                let Constant::Names(names) = &self.chunk.constants[names as usize] else { return None };
+                self.gather(names.len());
+                self.asm.imm(RDX, names.as_ptr() as u64);
+                self.asm.imm(RCX, names.len() as u64);
+                self.asm.call(new_literal as *const () as usize);
+                self.push_memory();
+                Flow::Next(1)
+            }
+            Op::NewArray(count) => {
+                self.gather(count as usize);
+                self.asm.imm(RDX, count as u64);
+                self.asm.call(new_array as *const () as usize);
                 self.push_memory();
                 Flow::Next(1)
             }

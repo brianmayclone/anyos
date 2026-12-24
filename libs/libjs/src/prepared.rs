@@ -159,6 +159,9 @@ impl Chunk {
                 Constant::Number(number) => Constant::Number(*number),
                 Constant::String(text) => Constant::String(JsStr::new(text.as_str().into())),
                 Constant::Function(function) => Constant::Function(Rc::new(function.separate(source)?)),
+                Constant::Names(names) => {
+                    Constant::Names(names.iter().map(|name| JsStr::new(name.as_str().into())).collect())
+                }
                 Constant::BigInt(digits) => Constant::BigInt(digits.clone()),
                 Constant::Template(texts) => Constant::Template(Rc::new(texts.as_ref().clone())),
             });

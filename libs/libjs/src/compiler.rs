@@ -3,6 +3,7 @@
 mod chain;
 #[cfg(all(test, feature = "host"))]
 mod lazy_tests;
+mod literals;
 pub(crate) mod modules;
 
 use alloc::collections::BTreeMap;
@@ -3980,8 +3981,8 @@ impl Compiler {
                 }
             }
             Expr::Object(props) => {
-                self.emit(Op::NewObject);
-                for prop in props {
+                let done = self.compile_plain_properties(props);
+                for prop in &props[done..] {
                     // Spread property: { ...source }
                     if let PropKey::Ident(k) = &prop.key {
                         if k == "..." {

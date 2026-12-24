@@ -551,6 +551,24 @@ unsafe extern "sysv64" fn update_cell(cell: *const Rc<CapturedCell>, out: *mut J
     1
 }
 
+/// Replace the values of an object literal, which end at `end`, by the object.
+unsafe extern "sysv64" fn new_literal(context: *mut Context, end: *mut JsValue, names: *const JsStr, count: usize) {
+    let start = end.sub(count);
+    let values = (0..count).map(|at| start.add(at).read());
+    let names = core::slice::from_raw_parts(names, count);
+    let object = Vm::literal_object((*context).protos.object, &mut *(*context).realm, names, values);
+    start.write(object);
+}
+
+/// Replace the elements of an array literal, which end at `end`, by the array.
+unsafe extern "sysv64" fn new_array(context: *mut Context, end: *mut JsValue, count: usize) {
+    let start = end.sub(count);
+    let mut values = Vec::with_capacity(count);
+    core::ptr::copy_nonoverlapping(start, values.as_mut_ptr(), count);
+    values.set_len(count);
+    start.write(Vm::literal_array(&mut *(*context).realm, values));
+}
+
 unsafe extern "sysv64" fn new_object(context: *mut Context, out: *mut JsValue) {
     out.write(Vm::plain_object((*context).protos.object, &mut *(*context).realm));
 }

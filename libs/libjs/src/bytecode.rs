@@ -187,6 +187,9 @@ pub enum Op {
     SetPropNamed(u16),
     /// Create new empty object.
     NewObject,
+    /// New object with the names at this constant: stack = [..., value1..valueN]
+    /// → [..., object]
+    NewLiteral(u16),
     /// Create new array with N elements from stack.
     NewArray(u16),
 
@@ -450,6 +453,11 @@ impl SharedNames {
         for constant in &mut chunk.constants {
             match constant {
                 Constant::String(name) => self.share(name),
+                Constant::Names(names) => {
+                    for name in Rc::get_mut(names).into_iter().flatten() {
+                        self.share(name);
+                    }
+                }
                 Constant::Function(inner) => {
                     if let Some(inner) = Rc::get_mut(inner) {
                         self.adopt(inner);
@@ -659,6 +667,8 @@ pub enum Constant {
     Function(Rc<Chunk>),
     /// Texts of one tagged template. Each engine makes its own frozen object.
     Template(Rc<TemplateTexts>),
+    /// The names of an object literal, all different.
+    Names(Rc<[crate::text::JsStr]>),
     /// BigInt literal (decimal string representation).
     BigInt(String),
 }
@@ -678,7 +688,7 @@ impl Constant {
             Constant::Number(n) => return Some(n.to_bits().wrapping_mul(0x9e37_79b9_7f4a_7c15)),
             Constant::String(s) => (0xcbf2_9ce4_8422_2325u64, s.as_bytes()),
             Constant::BigInt(s) => (0x8422_2325_cbf2_9ce4, s.as_bytes()),
-            Constant::Function(_) | Constant::Template(_) => return None,
+            Constant::Function(_) | Constant::Template(_) | Constant::Names(_) => return None,
         };
         Some(hash(seed, bytes))
     }
