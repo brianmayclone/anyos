@@ -242,6 +242,13 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             None
         }
         ProjectType::Make => Some("Make is missing. Choose Build > Install Tools."),
+        ProjectType::NodeJS if project.node_app.is_some() => {
+            let main = project.node_app.as_deref().unwrap_or_default();
+            let mut run = Task::new("Run", Run, "/System/bin/node", main, root);
+            run.display_label = format!("node {main}");
+            tasks.push(run);
+            None
+        }
         ProjectType::NodeJS if linux("node") => {
             if linux("npm") {
                 for (key, category) in [
@@ -362,6 +369,7 @@ pub fn workload_for(project: &Project) -> Option<usize> {
         _ if project.app.is_some() => APPS,
         _ if project.kernel => KERNEL,
         ProjectType::Cargo => RUST_TOOLS,
+        ProjectType::NodeJS if project.node_app.is_some() => return None,
         ProjectType::NodeJS => NODE_TOOLS,
         ProjectType::CMake | ProjectType::Make => C_TOOLS,
         _ if has("main.c") || has("main.cpp") => C_TOOLS,

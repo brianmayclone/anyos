@@ -2494,7 +2494,11 @@ pub fn auto_restore_node_packages_on_open() {
     if !path::exists(&format!("{}/package.json", project.root)) {
         return;
     }
-    let deps = node_packages::packages_for_project(project);
+    // Those of anyOS are always there, and tools are not needed to run it.
+    let deps: Vec<_> = node_packages::packages_for_project(project)
+        .into_iter()
+        .filter(|p| p.kind == node_packages::NodeDependencyKind::Runtime && !p.name.starts_with("@anyos/"))
+        .collect();
     if deps.is_empty() {
         return;
     }
@@ -2535,7 +2539,8 @@ fn spawn_node_package_task(args: &str, category: tasks::TaskCategory, label: &st
             if let Some(args) = super::workspace::linux_command(
                 &project.root,
                 "node",
-                &format!("/usr/bin/npm {args}"),
+                // Its moving bar is meant for a terminal.
+                &format!("/usr/bin/npm {args} --no-progress"),
             ) {
                 let mut task =
                     tasks::Task::new(label, category, "/System/bin/lxe", &args, &project.root);
@@ -3710,7 +3715,7 @@ pub fn update_status() {
     if !editing {
         s.welcome.set_workspace(
             s.current_project.as_ref().map(|p| p.root.as_str()),
-            s.task_mgr.hint.or(s.current_project.as_ref().map(|p| {
+            s.task_mgr.hint.map(anyos_std::i18n::t).or(s.current_project.as_ref().map(|p| {
                 // Projects of the Linux environment have their path there.
                 super::workspace::relative(&p.root, super::workspace::LINUX).unwrap_or(&p.root)
             })),

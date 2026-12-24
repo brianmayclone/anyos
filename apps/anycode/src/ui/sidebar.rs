@@ -260,9 +260,7 @@ impl Sidebar {
             .tree
             .add_child(parent, &anyos_std::i18n::tf("Crates ({})", &[&(deps.len())]));
         self.remember_path(crates_node, "anycode://crates", true);
-        self.tree.set_node_style(crates_node, STYLE_BOLD);
-        self.tree.set_node_text_color(crates_node, tc.accent);
-        self.set_system_icon(crates_node, "package", tc.accent);
+        self.set_system_icon(crates_node, "package", tc.text_secondary);
         let manage_node = self.tree.add_child(crates_node, anyos_std::i18n::t("Manage Crates..."));
         self.remember_path(manage_node, "anycode://manage-crates", true);
         self.set_system_icon(manage_node, "package", tc.text_secondary);
@@ -295,9 +293,7 @@ impl Sidebar {
             .tree
             .add_child(parent, &anyos_std::i18n::tf("NPM Packages ({})", &[&(packages.len())]));
         self.remember_path(packages_node, "anycode://crates", true);
-        self.tree.set_node_style(packages_node, STYLE_BOLD);
-        self.tree.set_node_text_color(packages_node, tc.accent);
-        self.set_system_icon(packages_node, "package", tc.accent);
+        self.set_system_icon(packages_node, "package", tc.text_secondary);
         let manage_node = self.tree.add_child(packages_node, anyos_std::i18n::t("Manage NPM Packages..."));
         self.remember_path(manage_node, "anycode://manage-crates", true);
         self.set_system_icon(manage_node, "package", tc.text_secondary);

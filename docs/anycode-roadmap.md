@@ -35,7 +35,8 @@ was not operated for this list.
 | Refactoring | Rename across files | works | open files stay undoable, others are written |
 | Projects | Build a Cargo project in LXE | works | saves changed files first |
 | Projects | CMake, Make and single C files in LXE | works | CMake sets itself up. Debug and Release apply to CMake, Cargo and single files, a Makefile decides itself |
-| Projects | Node.js in LXE | unchecked | |
+| Projects | Node.js app with windows of anyOS | works | runs with the Node.js that comes with anyOS, nothing has to be installed. No debugger |
+| Projects | Node.js in LXE | works | anyCode installs Node.js, `npm install` and scripts run. No debugger |
 | Projects | Choose the program to run and its arguments | works | the same for running and debugging, kept for the next start |
 | Projects | New anyOS app from a template | works | a window with a form. Run builds the app and starts it, a click on a control of the form leads to its code. Node.js apps are unchecked. There is no command yet that installs the app |
 | Projects | Create, rename and delete files in the explorer | works | open files follow a new name. Deleted files are not kept anywhere |

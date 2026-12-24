@@ -164,6 +164,9 @@ pub struct Project {
 
     // Node.js-specific
     pub npm_scripts: Vec<NpmScript>,
+    /// First file of a program with windows of anyOS. Only the Node.js that
+    /// comes with anyOS can run it.
+    pub node_app: Option<String>,
 
     // Legacy compat
     pub build_type: BuildType,
@@ -247,6 +250,7 @@ impl Project {
             kernel: false,
             app: None,
             npm_scripts: Vec::new(),
+            node_app: None,
             build_type: match project_type {
                 ProjectType::Make | ProjectType::CMake => BuildType::Make,
                 _ => BuildType::SingleFile,
@@ -727,6 +731,10 @@ impl Project {
             // Project name
             if let Some(name) = val["name"].as_str() {
                 self.name = String::from(name);
+            }
+
+            if val["dependencies"]["@anyos/anyui"].as_str().is_some() {
+                self.node_app = Some(String::from(val["main"].as_str().unwrap_or("index.js")));
             }
 
             // Scripts
