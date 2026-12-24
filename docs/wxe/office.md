@@ -14,29 +14,27 @@ failed to open. Editing and saving a document remain unverified.
 
 [![Word showing the German Open view on the anyOS desktop](../../assets/screenshots/anyos-word-open-wxe.png)](../../assets/screenshots/anyos-word-open-wxe.png)
 
-Installed with Click-to-Run, Excel and PowerPoint reach their start pages.
-Without a license they do not create new files there. Outlook runs its first
-start wizard, creates a profile without an account and an `Outlook.pst`, and
-opens its [main window](https://github.com/brianmayclone/anyos/issues/1020).
-The window is still empty below its caption.
-[Teams](https://github.com/brianmayclone/anyos/issues/1407) uses a separate MSIX.
-The extracted client passes the [NCrypt import checks](https://github.com/brianmayclone/anyos/issues/1531),
-starts logging and initializes COM. With offline package metadata, it reaches
-[ApplicationData](https://github.com/brianmayclone/anyos/issues/1553) and
-[PropertyValue](https://github.com/brianmayclone/anyos/issues/1552), creates
-loading and overlay windows and enters graphics initialization. A standalone
-probe with the package's Win2D library creates a shared device and a composition
-graphics device. Teams displays its WebView2 installation dialog. The heading
-and instructions are readable, but no sign-in page is available.
+The original installer installs Word, Excel, PowerPoint and Outlook with
+Click-to-Run. All four start in German and show their complete windows in the
+test VM. Word opens an empty document, Excel and PowerPoint reach their start
+pages, and Outlook shows the folders of a profile without an account. **Without
+a license Office does not edit**: it says so in a red bar, and Excel and
+PowerPoint create no new files. The Microsoft sign-in page opens from the
+programs with WebView2. What works after a sign-in is not tested yet.
 
-The [offline WebView2 test](https://github.com/brianmayclone/anyos/issues/1682)
-uses the loader from the signed app package. Given an explicit Fixed Version
-folder, it reports the runtime version, creates an environment and starts
-the browser process. The controller does not finish connecting. This test
-does not establish that Teams can discover a system-wide runtime. The
+[Teams](https://github.com/brianmayclone/anyos/issues/1407) comes as a separate
+MSIX. The unchanged client starts in the test VM with a local WebView2 runtime
+and shows its welcome page about a minute after the boot. **Sign in** opens the
+Microsoft sign-in page, which accepts typing. The dialog does not open in every
+run. Calls, notifications and everything after the sign-in are untested. The
+background of the title bar stays black, and the Dock shows a terminal icon.
+
+WebView2 is found through the policy for a
+[Fixed Version folder](https://github.com/brianmayclone/anyos/issues/1682).
+The browser draws without the 3D device. The
 [Evergreen installer](https://github.com/brianmayclone/anyos/issues/1187)
-uses a separate 32-bit updater even for the x64 distribution. Neither test
-requires credentials. Keep both distributions in private test overlays.
+uses a separate 32-bit updater even for the x64 distribution and does not
+finish yet. Keep both distributions in private test overlays.
 
 The WXE `ApiInformation` compatibility profile reports Foundation 1.0 and
 Universal 2.0 for the supported WinRT subset. These versions describe the
@@ -948,3 +946,20 @@ fails, it reports a damaged installation or that object linking is unavailable.
   ([#1997](https://github.com/brianmayclone/anyos/issues/1997)).
 
 Test: `tests/compat/windows_class_objects.c`.
+
+## Files and handles between the processes of a browser
+
+WebView2 splits its work over several processes. Its storage service may not
+open files, so the browser opens them and passes them on with
+`DuplicateHandle`:
+
+- A regular file passes to another PE32+ process with the rights of the handle,
+  or with the desired rights if the handle has them. This includes files that
+  are open for writing or appending only. A file with `DELETE` access, an
+  overlapped file and an inheritable copy are refused.
+- A handle without read access does not read. `ReadFile` reports error 5.
+- `CreateProcess` returns a handle of the kernel, which other processes can take
+  over. `ReadFileEx` and `WriteFileEx` on a pipe report through their routine.
+
+If the storage service gets no answer, `localStorage` waits forever and the
+page stays empty without a message. Test: `tests/compat/windows_child_owner.c`.
