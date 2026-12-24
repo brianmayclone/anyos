@@ -26,6 +26,22 @@ final class Permissions {
         return name.startsWith("android.permission.") && DANGEROUS.contains(name.substring(19));
     }
 
+    private static final java.util.Set<String> explained = new java.util.HashSet<>();
+
+    /** Some apps close when they are refused something. Tell the user once what it was. */
+    static synchronized void explain(String[] names) {
+        java.util.Set<String> things = new java.util.LinkedHashSet<>();
+        for (String name : names) {
+            if (Packages.granted.contains(name)) continue;
+            String thing = name.endsWith(".CAMERA") ? "the camera" : name.endsWith(".RECORD_AUDIO") ? "the microphone"
+                    : name.endsWith("_LOCATION") && !name.endsWith("MEDIA_LOCATION") ? "your location"
+                    : name.endsWith("_CONTACTS") ? "your contacts" : name.endsWith("_CALENDAR") ? "your calendar" : null;
+            if (thing != null && explained.add(thing)) things.add(thing);
+        }
+        if (!things.isEmpty()) Host.send(Host.TOAST, "This app asked for " + String.join(" and ", things)
+                + ". Android apps cannot use " + (things.size() == 1 ? "it" : "them") + " yet.");
+    }
+
     PermissionInfo getPermissionInfo(String name, String caller, int flags) {
         if (!name.startsWith("android.permission.")) return null;
         PermissionInfo p = new PermissionInfo();

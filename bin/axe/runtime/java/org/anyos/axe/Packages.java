@@ -65,7 +65,10 @@ final class Packages {
             new File(dir, "code_cache").mkdirs();
             new File(dir, "files").mkdirs();
         }
-        new File("/data/media/0").mkdirs();
+        // The shared folders that every device has. Once removed, they stay away.
+        File shared = new File("/data/media/0");
+        if (shared.mkdirs()) for (String name : new String[] {"DCIM", "Documents", "Download", "Movies", "Music", "Pictures"})
+            new File(shared, name).mkdir();
         // Many programs know their folder by its older name.
         try {
             if (!new File("/data/data").exists()) android.system.Os.symlink("user/0", "/data/data");

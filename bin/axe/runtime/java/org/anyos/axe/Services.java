@@ -85,6 +85,10 @@ final class Services {
             }
             return facet;
         }
+        @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags)
+                throws android.os.RemoteException {
+            return Wire.answer(this, code, data, reply) || super.onTransact(code, data, reply, flags);
+        }
         @Override public String toString() { return "AXE service " + label; }
     }
 

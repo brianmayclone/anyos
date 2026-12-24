@@ -237,7 +237,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [KeePassDX Passkey Vault 4.6.2](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No vault was created. |
 | [LocalSend 1.19.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Flutter. Opened the settings. No file was sent. |
 | [Jami 20261208-01](axe/apps.md) | Android · AXE | ? | ? | Opened the page to create an account. No account was created. |
-| [Open Camera 1.57](axe/apps.md) | Android · AXE | ? | ✗ | Opens, but there is no camera and no way to allow one yet. |
+| [Open Camera 1.57](axe/apps.md) | Android · AXE | ? | ✗ | Opens and says that it may not use a camera. There is none for Android apps yet. |
 | [Briar 1.5.24](axe/apps.md) | Android · AXE | ? | ? | Opened the page for a new account. No account was created. |
 | [KOReader v2026.07.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its quick start guide. |
 | [PPSSPP v2.0](axe/apps.md) | Android · AXE | ? | ? | Opened the list of games. No game was loaded. |
@@ -258,9 +258,9 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Forkyz 88](axe/apps.md) | Android · AXE | ? | ? | Opened the start page and its menu to add puzzles. No puzzle was loaded. |
 | [Shader Editor 2.37.0](axe/apps.md) | Android · AXE | ? | ✓ | Showed the source and the moving picture of the example at 60 frames per second. |
 | [Amaze File Manager 3.11.5](axe/apps.md) | Android · AXE | ? | ? | Opened a folder. No file was changed. |
-| [App Manager 4.1.1](axe/apps.md) | Android · AXE | ? | ? | Went through the first start. The list of apps stays empty. |
-| [Material Files 1.7.5](axe/apps.md) | Android · AXE | ? | ? | Opened its menu to create files. The list of files stays empty without a permission. |
-| [WiFiAnalyzer 3.3.1](axe/apps.md) | Android · AXE | ? | ✗ | Opens and switches between its pages, but gets no networks from anyOS. |
+| [App Manager 4.1.1](axe/apps.md) | Android · AXE | ? | ? | Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
+| [Material Files 1.7.5](axe/apps.md) | Android · AXE | ? | ? | Listed the shared folders of the app and opened its menu to create files. No file was changed. |
+| [WiFiAnalyzer 3.3.1](axe/apps.md) | Android · AXE | ? | ✗ | Closes after its first page, because it may not know the location. A notification says so. It would get no networks from anyOS either. |
 | [Just (Video) Player 0.217](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page. No video was played. |
 | [openHAB 3.21.1](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction. It needs an own server. |
 | [Pachli for Mastodon 3.11.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |

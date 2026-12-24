@@ -58,19 +58,28 @@ final class Windows {
         return s;
     }
 
-    /** Order by window type, then by activity, then by creation. */
+    /** The window that this one belongs to, or itself. */
+    private static Win parent(Win w) {
+        for (Win p : windows) if (p != w && p.client.asBinder() == w.token) return p;
+        return w;
+    }
+
+    /**
+     * Order by window type, then by activity, then by creation. The main window
+     * of an activity is below its dialogs, also if one was opened first. Popups
+     * are right above the window that they belong to, videos below it.
+     */
     private static long rank(Win w) {
         int type = w.attrs.type;
-        if (type >= WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW) return (1L << 40) + w.order;
-        Activities.Record r = Activities.find(w.token);
-        if (r == null) for (Win p : windows)
-            if (p.client.asBinder() == w.token) { r = Activities.find(p.token); break; }
-        int index = r == null ? 1000 : Activities.stack.indexOf(r) + 1;
-        int sub = type >= WindowManager.LayoutParams.FIRST_SUB_WINDOW
-                && type <= WindowManager.LayoutParams.LAST_SUB_WINDOW ? 1 : 0;
-        if (type == WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA
-                || type == WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA_OVERLAY) sub = -1;
-        return ((long) index << 24) + w.order * 4 + sub;
+        if (type >= WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW) return (1L << 60) + w.order;
+        Win main = w;
+        for (int depth = 0; depth < 8 && parent(main) != main; depth++) main = parent(main);
+        Activities.Record r = Activities.find(main.token);
+        long index = r == null ? 1000 : Activities.stack.indexOf(r) + 1;
+        long place = main.attrs.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION ? 0 : main.order;
+        long part = main == w ? 1L << 24 : type == WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA ? 0
+                : type == WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA_OVERLAY ? 1L << 23 : 1L << 25;
+        return (index << 50) + (place << 26) + part + (main == w ? 0 : w.order);
     }
 
     static synchronized void refresh() {

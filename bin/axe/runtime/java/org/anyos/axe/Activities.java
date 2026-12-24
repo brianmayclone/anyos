@@ -396,6 +396,7 @@ final class Activities {
         int[] results = new int[names == null ? 0 : names.length];
         for (int i = 0; i < results.length; i++)
             results[i] = Packages.granted.contains(names[i]) ? 0 : PackageManager.PERMISSION_DENIED;
+        if (names != null) Permissions.explain(names);
         Intent reply = new Intent().putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_NAMES", names)
                 .putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_RESULTS", results);
         deliver(source, who, request, Activity.RESULT_OK, reply);

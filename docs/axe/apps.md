@@ -33,8 +33,9 @@ tried. **✗** means that it did not get that far.
 - Firefox needs about 3 GB of memory for one page.
 - Google Play services are unavailable. Encrypted packages and separate data
   files (OBB) are not supported.
-- Recording sound and the camera are not available. Apps get no list of wireless
-  networks.
+- Recording sound, the camera, the location, contacts and the calendar are not
+  available. A notification says so when an app asks. Some apps close then. Apps
+  get no list of wireless networks.
 - Programs that use AVX-512 without asking the system for it end with an error on
   processors that have it.
 - An app has to ask again for a single file after it was restarted. It can keep a
@@ -120,7 +121,7 @@ tried. **✗** means that it did not get that far.
 | AndStatus | 62.03 | none | ✓ | **?** Opened the page to add an account. No account was added. |
 | AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **?** Opened the empty collection. No card was added. |
 | AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **?** Added a folder of the user as a podcast. Nothing was played. |
-| App Manager | 4.1.1 | x86-64 | ✓ | **?** Went through the first start. The list of apps stays empty. |
+| App Manager | 4.1.1 | x86-64 | ✓ | **?** Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
 | Aurora Store | 4.8.6 | x86-64 | ✓ | **?** Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | Baby Dots | 1.10.0 | none | ✓ | **?** Showed the moving shapes. |
 | Breezy Weather | 6.2.3_freenet | x86-64 | ✓ | **?** Opened the search for a place. No forecast was loaded. |
@@ -158,7 +159,7 @@ tried. **✗** means that it did not get that far.
 | LocalSend | 1.19.1 | ARM64 | ✓ | **?** Flutter. Opened the settings. No file was sent. |
 | Markor | 2026.10.0 | none | ✓ | **?** Went through the introduction. No note was written. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
-| Material Files | 1.7.5 | x86-64 | ✓ | **?** Opened its menu to create files. The list of files stays empty without a permission. |
+| Material Files | 1.7.5 | x86-64 | ✓ | **?** Listed the shared folders of the app and opened its menu to create files. No file was changed. |
 | mpv-android | 2026-09-17-release | x86-64 | ✓ | **?** Opened the settings. No video was played. |
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ | **?** Opened the sign-in page and the settings. No connection was made. |
 | MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
@@ -168,7 +169,7 @@ tried. **✗** means that it did not get that far.
 | Nextcloud Notes | 35.1.0 | x86-64 | ✓ | **?** Opened the start page. No account was added. |
 | NotallyX - Quick Notes/Tasks | 7.11.4 | x86-64 | ✓ | **✓** Wrote a note, saved a backup to the desktop and imported it again. |
 | Obtainium | 1.7.4 | ARM64 | ✓ | **?** Flutter. Went through the notes at the first start. No app was added. |
-| Open Camera | 1.57 | none | ✓ | **✗** Opens, but there is no camera and no way to allow one yet. |
+| Open Camera | 1.57 | none | ✓ | **✗** Opens and says that it may not use a camera. There is none for Android apps yet. |
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ | **?** Opened the pages to create a key. No key was created. |
 | Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **?** Started and reported the missing connection. No map was loaded. |
@@ -189,6 +190,6 @@ tried. **✗** means that it did not get that far.
 | Tusky | 33.1 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
 | Tuta Mail | 373.261126.0 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
 | VLC | 3.7.2 | x86-64 | ✓ | **✓** Played a local video that was opened from the Finder. The sound was not checked. |
-| WiFiAnalyzer | 3.3.1 | none | ✓ | **✗** Opens and switches between its pages, but gets no networks from anyOS. |
+| WiFiAnalyzer | 3.3.1 | none | ✓ | **✗** Closes after its first page, because it may not know the location. A notification says so. It would get no networks from anyOS either. |
 | Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **?** Went through the first pages of the introduction. No article was opened. |
 | Xtra | 2.61.1 | x86-64 | ✓ | **✓** Opened a live stream from the internet with its chat. |
