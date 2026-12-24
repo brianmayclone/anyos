@@ -43,7 +43,9 @@ jobs:
           test -z "$(findmnt -n /tmp/at)"
       - name: Prepare an ISO
         run: target/$T/release/anyos-prep make /tmp/out.iso lan- && sha256sum /tmp/out.iso
-      - run: mkdir out && tar -C target/$T/release -czf out/anyOS-Install-Preparation-linux-x86_64.tar.gz anyos-prep
+      - run: |
+          mkdir out && python3 licenses.py > LICENSES.txt
+          tar -czf out/anyOS-Install-Preparation-linux-x86_64.tar.gz -C target/$T/release anyos-prep -C "$PWD" LICENSES.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -107,7 +109,11 @@ jobs:
           }
           if ($p.HasExited) { exit 1 }
           Stop-Process $p
-      - run: mkdir out; Compress-Archive "target\$env:T\release\anyos-prep.exe" out\anyOS-Install-Preparation-windows-x86_64.zip
+      - run: |
+          mkdir out | Out-Null
+          python licenses.py > LICENSES.txt
+          if ($LASTEXITCODE) { exit 1 }
+          Compress-Archive "target\$env:T\release\anyos-prep.exe", LICENSES.txt out\anyOS-Install-Preparation-windows-x86_64.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
@@ -143,7 +149,8 @@ jobs:
           iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" icon.iconset
           cp macos/Info.plist "$app/Contents/"
           codesign --force -s - "$app" && codesign --verify --strict "$app"
-          ditto -c -k --keepParent "$app" out/anyOS-Install-Preparation-macos.zip
+          python3 licenses.py > out/LICENSES.txt
+          (cd out && zip -qry anyOS-Install-Preparation-macos.zip "anyOS Install-Preparation.app" LICENSES.txt)
       - name: Prepare an ISO
         run: |
           "out/anyOS Install-Preparation.app/Contents/MacOS/anyos-prep" make /tmp/out.iso lan-
