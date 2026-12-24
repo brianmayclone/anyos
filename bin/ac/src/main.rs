@@ -765,7 +765,7 @@ fn exec_file(state: &mut AppState, buf: &mut TermBuf, path: &str) {
         spawn_and_wait(path, "");
 
         // Wait for key before returning
-        anyos_std::sys::con_write("\r\n[Press any key to return to AC]");
+        anyos_std::print!("\r\n[Press any key to return to AC]");
         input::read_key();
 
         term::enter_tui_mode();
@@ -776,8 +776,10 @@ fn exec_file(state: &mut AppState, buf: &mut TermBuf, path: &str) {
 // ─── Process spawn helper ─────────────────────────────────────────────────────
 
 fn spawn_and_wait(exe: &str, args: &str) {
-    let tid = anyos_std::process::spawn(exe, args);
-    if tid != u32::MAX {
-        anyos_std::process::waitpid(tid);
-    }
+    input::without_keys(|| {
+        let tid = anyos_std::process::spawn(exe, args);
+        if tid != u32::MAX {
+            anyos_std::process::waitpid(tid);
+        }
+    });
 }

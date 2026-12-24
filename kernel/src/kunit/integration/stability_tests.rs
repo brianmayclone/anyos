@@ -58,6 +58,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_pty_keys,
         },
         TestCase {
+            name: "desktop_keys_stay_with_compositor",
+            run: test_console_keys,
+        },
+        TestCase {
             name: "thread_tids_unique",
             run: test_tids_unique,
         },
@@ -83,6 +87,24 @@ pub static SUITE: TestSuite = TestSuite {
         },
     ],
 };
+
+// ── Text console ──────────────────────────────────────────────────────────────
+
+/// Without the text console, its calls neither return nor remove a key.
+fn test_console_keys(ctx: &mut TestContext) {
+    use crate::drivers::input::keyboard;
+    use crate::syscall::handlers::{sys_con_poll_key, sys_con_read};
+    ctx.expect_true(!crate::drivers::textcon::is_ready(), "the tests run without the text console");
+    keyboard::handle_scancode(0x1e);
+    keyboard::handle_scancode(0x9e);
+    ctx.expect_true(keyboard::has_event(), "a key is waiting");
+    let mut line = [0u8; 8];
+    ctx.expect_true(sys_con_poll_key() == u32::MAX, "no single key");
+    ctx.expect_true(sys_con_read(line.as_mut_ptr() as u64, 8) == u32::MAX, "no line");
+    ctx.expect_true(line == [0; 8], "nothing written");
+    ctx.expect_true(keyboard::has_event(), "the key is still waiting");
+    while keyboard::read_event().is_some() {}
+}
 
 // ── Interrupt state ───────────────────────────────────────────────────────────
 

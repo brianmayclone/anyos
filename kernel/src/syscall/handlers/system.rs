@@ -1258,9 +1258,13 @@ pub fn sys_con_write(_buf_ptr: u64, _len: u32) -> u32 {
 /// arg1 = buf_ptr (user buffer), arg2 = buf_len.
 /// arg2 high bit (0x80000000): if set, suppress echo (password mode).
 /// Blocks until Enter is pressed.
-/// Returns number of bytes read (not including null terminator), or u32::MAX on error.
+/// Returns number of bytes read (not including null terminator), or u32::MAX on error,
+/// also on the desktop: there the keys belong to the compositor.
 #[cfg(target_arch = "x86_64")]
 pub fn sys_con_read(buf_ptr: u64, buf_len: u32) -> u32 {
+    if !crate::drivers::textcon::is_ready() {
+        return u32::MAX;
+    }
     let echo = (buf_len & 0x8000_0000) == 0;
     let max_len = (buf_len & 0x7FFF_FFFF) as usize;
     if buf_ptr == 0 || max_len == 0 {
@@ -1290,9 +1294,13 @@ pub fn sys_con_read(_buf_ptr: u64, _buf_len: u32) -> u32 {
 /// SYS_CON_POLL_KEY (292): Non-blocking keyboard poll for the text console.
 /// Returns the Unicode codepoint of the next pressed key, or 0 if no key pending.
 /// Ctrl modifier: bit 29 set. Special values: 0x03=Ctrl+C, 0x04=Ctrl+D.
+/// u32::MAX on the desktop: there the keys belong to the compositor.
 #[cfg(target_arch = "x86_64")]
 pub fn sys_con_poll_key() -> u32 {
     use crate::drivers::input::keyboard::Key;
+    if !crate::drivers::textcon::is_ready() {
+        return u32::MAX;
+    }
     loop {
         match crate::drivers::input::keyboard::read_event() {
             None => return 0,

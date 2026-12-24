@@ -304,7 +304,6 @@ pub fn progress(buf: &mut TermBuf, cols: u32, rows: u32, title: &str, msg: &str,
     term::bg16(buf, DLG_BG);
     let mlen = msg.len().min((w - 4) as usize);
     buf.push_bytes(&msg.as_bytes()[..mlen]);
-    term::erase_to_eol(buf);
 
     // Bar
     let bar_w = (w.saturating_sub(4)) as usize;
@@ -361,7 +360,6 @@ pub fn show_help(buf: &mut TermBuf, cols: u32, rows: u32) {
         term::bg16(buf, DLG_BG);
         let llen = line.len().min((w - 2) as usize);
         buf.push_bytes(&line.as_bytes()[..llen]);
-        term::erase_to_eol(buf);
     }
 
     let btn_col = ic + (w.saturating_sub(8)) / 2;

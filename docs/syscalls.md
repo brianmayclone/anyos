@@ -779,8 +779,8 @@ Text-mode console syscalls for headless / nogui mode. These bypass the composito
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
 | 290 | `con_write` | buf_ptr, len | bytes_written or error | Write UTF-8 text string to the text console. Max 64 KB per call |
-| 291 | `con_read` | buf_ptr, buf_len | bytes_read or error | Read a line from keyboard with echo. Blocks until Enter. buf_len high bit (0x80000000): suppress echo (password mode). Max 4 KB |
-| 292 | `con_poll_key` | — | codepoint or 0 | Non-blocking keyboard poll. Returns Unicode codepoint of next key press, or 0 if none pending. Bit 29 set = Ctrl modifier. Special: 0x03=Ctrl+C, 0x04=Ctrl+D |
+| 291 | `con_read` | buf_ptr, buf_len | bytes_read or error | Read a line from keyboard with echo. Blocks until Enter. buf_len high bit (0x80000000): suppress echo (password mode). Max 4 KB. Error on the desktop |
+| 292 | `con_poll_key` | — | codepoint, 0 or error | Non-blocking keyboard poll. Returns Unicode codepoint of next key press, or 0 if none pending. Bit 29 set = Ctrl modifier. Special: 0x03=Ctrl+C, 0x04=Ctrl+D. Error on the desktop |
 | 293 | `con_get_size` | — | cols<<16 \| rows | Get console dimensions. High 16 bits = columns, low 16 bits = rows |
 | 294 | `con_set_mode` | flags | previous_flags | Set console mode flags. Bit 0 (0x01): hide cursor. Bit 1 (0x02): disable auto-scroll. Returns previous flags |
 | 295 | `con_resize` | cols<<16 \| rows | new_packed_size or 0 | Resize the text console. Recomputes cell width/height and repaints. Returns new packed size (same format as `con_get_size`), or 0 on error |

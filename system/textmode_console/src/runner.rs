@@ -127,18 +127,18 @@ pub fn sync_term_size() {
 /// handling Ctrl+C and process exit.
 fn pump_pipe(pipe: u32, keys: u32, tid: u32, redirect: Option<Redirect>) -> u32 {
     let mut redirect = redirect;
-    let mut buf = [0u8; 512];
+    let mut buf = [0u8; 4096];
+    // Bytes of a character whose rest is still missing.
+    let mut kept = 0;
 
     loop {
         // Drain all currently available bytes.
         loop {
-            let n = ipc::pipe_read(pipe, &mut buf);
+            let n = ipc::pipe_read(pipe, &mut buf[kept..]);
             if n == 0 || n == u32::MAX {
                 break;
             }
-            if let Ok(s) = core::str::from_utf8(&buf[..n as usize]) {
-                write_output(s, &mut redirect);
-            }
+            kept = write_output(&mut buf, kept + n as usize, &mut redirect);
         }
 
         // Ctrl+C: kill child, drain remaining output, stop.
@@ -146,30 +146,18 @@ fn pump_pipe(pipe: u32, keys: u32, tid: u32, redirect: Option<Redirect>) -> u32 
         if key == 0x03 && !ipc::pty_takes_interrupt(keys) {
             process::kill(tid);
             sys::con_write("\n^C\n");
-            drain_pipe(pipe, &mut redirect, &mut buf);
+            drain_pipe(pipe, &mut redirect, &mut buf, kept);
             return 130;
         }
 
         if keys != 0 && key != 0 {
-            match key {
-                // Cursor keys, as a terminal sends them.
-                0x10_0041..=0x10_0044 => {
-                    ipc::pipe_write(keys, &[0x1b, b'[', key as u8]);
-                }
-                // Other special keys are above all characters used here.
-                0x10_0000.. => {}
-                _ => {
-                    if let Some(key) = char::from_u32(key) {
-                        ipc::pipe_write(keys, key.encode_utf8(&mut [0; 4]).as_bytes());
-                    }
-                }
-            }
+            ipc::pipe_write(keys, anyos_std::keys::encode(key, &mut [0; 8]));
         }
 
         // Child has exited: drain remaining output and stop.
         let child_status = process::try_waitpid(tid);
         if child_status != process::STILL_RUNNING {
-            drain_pipe(pipe, &mut redirect, &mut buf);
+            drain_pipe(pipe, &mut redirect, &mut buf, kept);
             return child_status;
         }
 
@@ -177,25 +165,39 @@ fn pump_pipe(pipe: u32, keys: u32, tid: u32, redirect: Option<Redirect>) -> u32 
     }
 }
 
-/// Write `s` to the console or the redirect target.
-fn write_output(s: &str, redirect: &mut Option<Redirect>) {
-    match redirect {
-        Some(ref mut r) => shell::write_redirect(r, s),
-        None => {
-            sys::con_write(s);
+/// Write `buf[..len]` to the console or the redirect target. A character that
+/// is not complete yet moves to the start of `buf`; returns its length.
+fn write_output(buf: &mut [u8], len: usize, redirect: &mut Option<Redirect>) -> usize {
+    let mut at = 0;
+    while at < len {
+        let (valid, skip) = match core::str::from_utf8(&buf[at..len]) {
+            Ok(text) => (text.len(), 0),
+            Err(error) => (error.valid_up_to(), error.error_len().unwrap_or(0)),
+        };
+        if let Ok(text) = core::str::from_utf8(&buf[at..at + valid]) {
+            match redirect {
+                Some(ref mut r) => shell::write_redirect(r, text),
+                None => {
+                    sys::con_write(text);
+                }
+            }
+        }
+        at += valid + skip;
+        if skip == 0 {
+            break;
         }
     }
+    buf.copy_within(at..len, 0);
+    len - at
 }
 
-/// Read and discard/forward all remaining bytes from `pipe`.
-fn drain_pipe(pipe: u32, redirect: &mut Option<Redirect>, buf: &mut [u8]) {
+/// Read and forward all remaining bytes from `pipe`.
+fn drain_pipe(pipe: u32, redirect: &mut Option<Redirect>, buf: &mut [u8], mut kept: usize) {
     loop {
-        let n = ipc::pipe_read(pipe, buf);
+        let n = ipc::pipe_read(pipe, &mut buf[kept..]);
         if n == 0 || n == u32::MAX {
             break;
         }
-        if let Ok(s) = core::str::from_utf8(&buf[..n as usize]) {
-            write_output(s, redirect);
-        }
+        kept = write_output(buf, kept + n as usize, redirect);
     }
 }

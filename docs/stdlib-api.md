@@ -274,7 +274,7 @@ pub struct Child {
 | `con_write` | `fn con_write(s: &str) -> u32` | Write to kernel framebuffer text console. Returns bytes written. |
 | `con_read_line` | `fn con_read_line(buf: &mut [u8]) -> usize` | Read a line with echo. Blocks until Enter. |
 | `con_read_password` | `fn con_read_password(buf: &mut [u8]) -> usize` | Read a password (shows `*`). Blocks until Enter. |
-| `con_poll_key` | `fn con_poll_key() -> u32` | Non-blocking keyboard poll. Returns codepoint or 0 if none. |
+| `con_poll_key` | `fn con_poll_key() -> u32` | Non-blocking keyboard poll. Returns codepoint or 0 if none. The three `con_` input calls are for the text console itself and return 0 on the desktop. Programs use `keys::Keys` for single keys, `users::read_password` for passwords. |
 | `con_get_size` | `fn con_get_size() -> (u32, u32)` | Get console size as (columns, rows). |
 | `con_resize` | `fn con_resize(cols: u32, rows: u32) -> (u32, u32)` | Resize console. Returns new (cols, rows). |
 | `con_set_mode` | `fn con_set_mode(flags: u32) -> u32` | Set console mode flags. Returns previous flags. |

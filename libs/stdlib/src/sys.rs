@@ -637,12 +637,21 @@ pub fn con_write(s: &str) -> u32 {
     syscall2(SYS_CON_WRITE, s.as_ptr() as u64, s.len() as u64)
 }
 
-/// Read a line from the keyboard (with echo) into `buf`.
+/// 0 bytes if the text console is not in use.
+fn con_read(buf: &mut [u8], len: u32) -> usize {
+    match syscall2(SYS_CON_READ, buf.as_mut_ptr() as u64, len as u64) {
+        u32::MAX => 0,
+        n => n as usize,
+    }
+}
+
+/// Read a line from the keyboard (with echo) into `buf`. For the text console
+/// itself only: programs read their standard input.
 /// Blocks until Enter is pressed.
 /// Returns number of bytes read (not including null terminator).
 pub fn con_read_line(buf: &mut [u8]) -> usize {
     let len = buf.len().min(4095) as u32;
-    syscall2(SYS_CON_READ, buf.as_mut_ptr() as u64, len as u64) as usize
+    con_read(buf, len)
 }
 
 /// Read a password line (no echo, shows `*` instead) into `buf`.
@@ -650,15 +659,19 @@ pub fn con_read_line(buf: &mut [u8]) -> usize {
 /// Returns number of bytes read.
 pub fn con_read_password(buf: &mut [u8]) -> usize {
     let len = (buf.len().min(4095) as u32) | 0x8000_0000;
-    syscall2(SYS_CON_READ, buf.as_mut_ptr() as u64, len as u64) as usize
+    con_read(buf, len)
 }
 
-/// Non-blocking keyboard poll for text console use.
+/// Non-blocking keyboard poll for the text console itself. Programs use
+/// [`crate::keys::Keys`]. Always 0 on the desktop.
 /// Returns the Unicode codepoint of the next key press, or 0 if none pending.
 /// Special values: 0x03 = Ctrl+C, 0x04 = Ctrl+D.
 /// Bit 29 set = Ctrl modifier held.
 pub fn con_poll_key() -> u32 {
-    syscall0(SYS_CON_POLL_KEY)
+    match syscall0(SYS_CON_POLL_KEY) {
+        u32::MAX => 0,
+        key => key,
+    }
 }
 
 /// Return the current text console size as `(columns, rows)`.
@@ -700,43 +713,7 @@ pub const CON_MODE_HIDE_CURSOR: u32 = 0x01;
 /// Disable-auto-scroll flag for [`con_set_mode`].
 pub const CON_MODE_NO_AUTOSCROLL: u32 = 0x02;
 
-/// Key code prefix returned by [`con_poll_key`] for arrow keys.
-/// The low byte encodes: A=Up, B=Down, C=Right, D=Left (VT100 CSI convention).
-pub const KEY_ARROW_PREFIX: u32 = 0x10_0000;
-/// Key code prefix for navigation keys (Home/End/PageUp/PageDown/Delete).
-pub const KEY_NAV_PREFIX: u32 = 0x20_0000;
-/// Key code prefix for function keys F1–F12.
-/// Low byte: 1=F1 … 12=F12.
-pub const KEY_FN_PREFIX: u32 = 0x30_0000;
-
-pub const KEY_UP: u32 = KEY_ARROW_PREFIX | 0x41;
-pub const KEY_DOWN: u32 = KEY_ARROW_PREFIX | 0x42;
-pub const KEY_RIGHT: u32 = KEY_ARROW_PREFIX | 0x43;
-pub const KEY_LEFT: u32 = KEY_ARROW_PREFIX | 0x44;
-
-/// Shift modifier bit for arrow keys (bit 28).
-pub const KEY_SHIFT_BIT: u32 = 0x1400_0000;
-pub const KEY_SHIFT_UP: u32 = KEY_SHIFT_BIT | 0x41;
-pub const KEY_SHIFT_DOWN: u32 = KEY_SHIFT_BIT | 0x42;
-pub const KEY_SHIFT_RIGHT: u32 = KEY_SHIFT_BIT | 0x43;
-pub const KEY_SHIFT_LEFT: u32 = KEY_SHIFT_BIT | 0x44;
-
-pub const KEY_HOME: u32 = KEY_NAV_PREFIX | 0x48;
-pub const KEY_END: u32 = KEY_NAV_PREFIX | 0x4B;
-pub const KEY_PGUP: u32 = KEY_NAV_PREFIX | 0x49;
-pub const KEY_PGDOWN: u32 = KEY_NAV_PREFIX | 0x51;
-pub const KEY_DELETE: u32 = KEY_NAV_PREFIX | 0x53;
-
-pub const KEY_F1: u32 = KEY_FN_PREFIX | 0x01;
-pub const KEY_F2: u32 = KEY_FN_PREFIX | 0x02;
-pub const KEY_F3: u32 = KEY_FN_PREFIX | 0x03;
-pub const KEY_F4: u32 = KEY_FN_PREFIX | 0x04;
-pub const KEY_F5: u32 = KEY_FN_PREFIX | 0x05;
-pub const KEY_F6: u32 = KEY_FN_PREFIX | 0x06;
-pub const KEY_F7: u32 = KEY_FN_PREFIX | 0x07;
-pub const KEY_F8: u32 = KEY_FN_PREFIX | 0x08;
-pub const KEY_F9: u32 = KEY_FN_PREFIX | 0x09;
-pub const KEY_F10: u32 = KEY_FN_PREFIX | 0x0A;
+pub use crate::keys::*;
 
 // =========================================================================
 // Thermal sensors

@@ -5539,6 +5539,10 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                     KEY_PAGE_DOWN if (mods & MOD_SHIFT) == 0 => {
                         ipc::pipe_write(kbd_target, b"\x1b[6~");
                     }
+                    anyui::KEY_F1..=anyui::KEY_F12 => {
+                        let key = anyos_std::keys::KEY_F1 + (key_code - anyui::KEY_F1);
+                        ipc::pipe_write(kbd_target, anyos_std::keys::encode(key, &mut [0; 8]));
+                    }
                     _ => {
                         if char_val > 0 {
                             if (mods & MOD_CTRL) != 0 && char_val < 128 {

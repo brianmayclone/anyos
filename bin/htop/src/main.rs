@@ -12,6 +12,10 @@ pub const THREAD_ENTRY_SIZE: usize = 80;
 const REFRESH_MS: u32 = 1500;
 
 fn get_terminal_size() -> (usize, usize) {
+    if let Some((cols, rows)) = anyos_std::ipc::terminal_keys(true) {
+        // The text console wraps a line that fills the last column.
+        return ((rows as usize).max(8), (cols as usize).saturating_sub(1).max(40));
+    }
     let mut buf = [0u8; 8];
     let rows = {
         let n = anyos_std::env::get("LINES", &mut buf);
@@ -64,7 +68,8 @@ fn main() {
     anyos_std::sys::con_set_mode(
         anyos_std::sys::CON_MODE_HIDE_CURSOR | anyos_std::sys::CON_MODE_NO_AUTOSCROLL,
     );
-    anyos_std::print!("\x1B[2J\x1B[H");
+    anyos_std::print!("\x1B[?25l\x1B[2J\x1B[H");
+    let mut keys = anyos_std::keys::Keys::new();
 
     static mut RAW_BUF: [u8; THREAD_ENTRY_SIZE * MAX_TASKS] = [0u8; THREAD_ENTRY_SIZE * MAX_TASKS];
 
@@ -96,8 +101,8 @@ fn main() {
     let mut need_redraw = true;
 
     loop {
-        let key = anyos_std::sys::con_poll_key();
-        if key != 0 && ((key & 0xFF) as u8 == b'q' || (key & 0xFF) as u8 == b'Q') {
+        // q, Ctrl+C or the end of the input
+        if matches!(keys.poll(), 0x71 | 0x51 | 3 | 4) {
             break;
         }
 
@@ -178,5 +183,5 @@ fn main() {
     }
 
     anyos_std::sys::con_set_mode(0);
-    anyos_std::print!("\x1B[2J\x1B[H{}", render::RESET);
+    anyos_std::print!("\x1B[?25h\x1B[2J\x1B[H{}", render::RESET);
 }

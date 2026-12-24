@@ -1,5 +1,5 @@
 //! Terminal abstraction for AC — wraps ANSI escape sequences and
-//! the `con_set_mode` / `con_get_size` syscalls.
+//! the `con_set_mode` syscall.
 //!
 //! All rendering in AC goes through this module so that the rest of
 //! the code never has to emit raw escape sequences directly.
@@ -33,7 +33,7 @@ pub mod color {
 // ─── Output buffer ───────────────────────────────────────────────────────────
 
 /// Maximum size of the render output buffer.
-/// AC renders a full frame into this buffer and flushes it in one syscall.
+/// AC renders a full frame into this buffer and flushes it at once.
 const BUF_SIZE: usize = 65536;
 
 pub struct TermBuf {
@@ -88,13 +88,17 @@ impl TermBuf {
         self.push_bytes(&tmp[i..]);
     }
 
-    /// Flush the buffer to the kernel text console in one syscall, then reset.
+    /// Write the buffer to the terminal, then reset.
     pub fn flush(&mut self) {
         if self.len == 0 {
             return;
         }
-        if let Ok(s) = core::str::from_utf8(&self.data[..self.len]) {
-            anyos_std::sys::con_write(s);
+        let mut rest = &self.data[..self.len];
+        while !rest.is_empty() {
+            match anyos_std::fs::write(1, rest) {
+                0 | u32::MAX => break,
+                n => rest = &rest[(n as usize).min(rest.len())..],
+            }
         }
         self.len = 0;
     }
@@ -109,20 +113,18 @@ impl TermBuf {
 /// Enter fullscreen TUI mode: hide cursor, disable auto-scroll.
 pub fn enter_tui_mode() {
     anyos_std::sys::con_set_mode(CON_MODE_HIDE_CURSOR | CON_MODE_NO_AUTOSCROLL);
+    anyos_std::print!("\x1B[?25l");
 }
 
 /// Leave fullscreen TUI mode: show cursor, re-enable auto-scroll.
 pub fn leave_tui_mode() {
     anyos_std::sys::con_set_mode(0);
+    anyos_std::print!("\x1B[?25h");
 }
 
-/// Read terminal dimensions from the kernel.
-/// Falls back to 80×24 if not initialised.
+/// Size of the terminal, 80×24 without one.
 pub fn get_size() -> (u32, u32) {
-    let (cols, rows) = anyos_std::sys::con_get_size();
-    let cols = if cols > 0 { cols } else { 80 };
-    let rows = if rows > 0 { rows } else { 24 };
-    (cols, rows)
+    anyos_std::ipc::terminal_keys(true).unwrap_or((80, 24))
 }
 
 // ─── Escape-sequence helpers (write into TermBuf) ────────────────────────────

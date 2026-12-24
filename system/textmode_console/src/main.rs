@@ -51,6 +51,10 @@ mod runner;
 mod shell_loop;
 
 fn main() -> u32 {
+    if anyos_std::sys::con_get_size() == (0, 0) {
+        anyos_std::println!("textmode_console: only for the text mode, not for the desktop");
+        return 1;
+    }
     config::apply_system_config();
 
     // When launched with `--shell` (e.g. by `su`), skip the banner and login

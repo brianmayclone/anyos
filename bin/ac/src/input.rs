@@ -1,8 +1,9 @@
 //! Keyboard input handling for AC (Anywhere Commander).
 //!
-//! Wraps `con_poll_key` and provides typed `Key` variants that cover
-//! all keys used by AC, matching the encoding defined in the kernel's
-//! `sys_con_poll_key` implementation.
+//! Reads the keys of the terminal and provides typed `Key` variants that
+//! cover all keys used by AC.
+
+use anyos_std::keys::Keys;
 
 // ─── Raw key code ranges ─────────────────────────────────────────────────────
 
@@ -58,7 +59,7 @@ pub enum Key {
 
 // ─── Decoding ────────────────────────────────────────────────────────────────
 
-/// Decode a raw `con_poll_key` return value into a typed [`Key`].
+/// Turn a key code of `anyos_std::keys` into a typed [`Key`].
 pub fn decode(raw: u32) -> Key {
     if raw == 0 {
         return Key::Unknown;
@@ -97,7 +98,7 @@ pub fn decode(raw: u32) -> Key {
         },
         _ => {
             // Plain character / control code
-            let b = (raw & 0xFF) as u8;
+            let b = u8::try_from(raw).unwrap_or(0);
             match b {
                 0x03 => Key::CtrlC,
                 0x04 => Key::CtrlD,
@@ -113,23 +114,20 @@ pub fn decode(raw: u32) -> Key {
     }
 }
 
-/// Non-blocking poll — returns `None` if no key is pending.
-pub fn poll() -> Option<Key> {
-    let raw = anyos_std::sys::con_poll_key();
-    if raw == 0 {
-        None
-    } else {
-        Some(decode(raw))
-    }
+static mut KEYS: Option<Keys> = None;
+
+fn keys() -> &'static mut Keys {
+    unsafe { (*core::ptr::addr_of_mut!(KEYS)).get_or_insert_with(Keys::new) }
 }
 
-/// Blocking poll — sleeps briefly between polls until a key arrives.
+/// Waits for a key.
 pub fn read_key() -> Key {
-    loop {
-        let raw = anyos_std::sys::con_poll_key();
-        if raw != 0 {
-            return decode(raw);
-        }
-        anyos_std::process::sleep(1);
-    }
+    decode(keys().wait())
+}
+
+/// Runs something else in the terminal, which gets the keys meanwhile.
+pub fn without_keys(run: impl FnOnce()) {
+    keys().pause();
+    run();
+    keys().resume();
 }

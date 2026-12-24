@@ -706,7 +706,10 @@ fn cmd_install(target_disk: u8) {
     println!("Type 'yes' to continue:");
 
     let mut confirm_buf = [0u8; 16];
-    let confirm_len = sys::con_read_line(&mut confirm_buf);
+    let confirm_len = match anyos_std::fs::read(0, &mut confirm_buf) {
+        u32::MAX => 0,
+        n => n as usize,
+    };
     let confirm = core::str::from_utf8(&confirm_buf[..confirm_len])
         .unwrap_or("")
         .trim();

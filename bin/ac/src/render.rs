@@ -155,6 +155,12 @@ fn render_panel(
         color::CYAN
     };
 
+    term::bg16(buf, PANEL_BG);
+    for y in row + 1..row + height {
+        term::goto(buf, col, y);
+        term::spaces(buf, width as usize);
+    }
+
     // ── Top border: solid colored bar (spaces with border background color) ──
     term::goto(buf, col, row);
     term::fg16(buf, color::BRIGHT_WHITE);
@@ -189,10 +195,9 @@ fn render_panel(
     term::fg16(buf, color::BRIGHT_YELLOW);
     term::bg16(buf, PANEL_BG);
     // Layout: "Name" left-padded, "Size" right-padded (7 chars), "Type" (4 chars)
-    let name_w = content_w.saturating_sub(13); // 7 (size) + 1 (space) + 4 (type) + 1
+    let name_w = content_w.saturating_sub(12); // 7 (size) + 1 (space) + 4 (type)
     term::write_fixed(buf, "Name", name_w);
     buf.push_str("   Size  Ext");
-    term::erase_to_eol(buf);
     term::reset(buf);
 
     // ── File list ─────────────────────────────────────────────────────────────
@@ -288,7 +293,7 @@ fn render_panel(
         } else {
             fmt_size(&mut sbuf, e.size)
         };
-        let avail = content_w.saturating_sub(2);
+        let avail = content_w;
         let name = e.name_str();
         let nlen = name.len().min(avail.saturating_sub(size_s.len() + 1));
         buf.push_bytes(&name.as_bytes()[..nlen]);
@@ -297,7 +302,6 @@ fn render_panel(
     } else {
         buf.push_str("Empty");
     }
-    term::erase_to_eol(buf);
     term::reset(buf);
 }
 
@@ -325,7 +329,7 @@ fn render_entry_row(
 ) {
     // Layout: [mark] name ... size ext
     // size column: 7 chars right-aligned, ext: 4 chars
-    let name_w = width.saturating_sub(13);
+    let name_w = width.saturating_sub(12);
 
     // Mark prefix
     if marked {
@@ -403,7 +407,7 @@ fn render_cmdline(buf: &mut TermBuf, cols: u32, rows: u32, cmdline: &[u8], cmdli
     if shown > 0 {
         buf.push_bytes(&cmdline[start..start + shown]);
     }
-    term::erase_to_eol(buf);
+    term::spaces(buf, (cols as usize).saturating_sub(5 + shown));
     term::reset(buf);
 }
 

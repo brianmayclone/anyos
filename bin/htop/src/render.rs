@@ -231,13 +231,13 @@ pub fn render_frame(f: &FrameData) {
     );
 
     // ── Column header ─────────────────────────────────────────────────────────
-    // Fixed part: "  PID USER     NET      PRI  NI  VIRT   RES   SHR S  CPU%  MEM%   TIME+ "
-    // Widths:      7+1 + 8+1 + 9+1 + 3+1 + 3+1 + 5+1 + 5+1 + 5+1 + 1+1 + 5+1 + 5+1 + 7+1 = 75 chars
-    // cmd_w fills the rest → total = 75 + cmd_w = term_cols → cmd_w = term_cols - 75
-    let cmd_w = f.term_cols.saturating_sub(75).max(4);
+    // Fixed part: "  PID USER     NET      PRI  NI  VIRT   RES   S  CPU%  MEM%   TIME+ "
+    // Widths:      7+1 + 8+1 + 9+1 + 3+1 + 3+1 + 5+1 + 5+1 + 1+1 + 5+1 + 5+1 + 7+1 = 69 chars
+    // cmd_w fills the rest → total = 69 + cmd_w = term_cols → cmd_w = term_cols - 69
+    let cmd_w = f.term_cols.saturating_sub(69).max(4);
     anyos_std::print!("{}{}", BG_BCYAN, FG_BLACK);
     anyos_std::print!(
-        "{:>7} {:<8} {:>9} {:>3} {:>3} {:>5} {:>5} {:>5} {:1} {:>5} {:>5} {:>7} ",
+        "{:>7} {:<8} {:>9} {:>3} {:>3} {:>5} {:>5} {:1} {:>5} {:>5} {:>7} ",
         "PID",
         "USER",
         "NET",
@@ -245,7 +245,6 @@ pub fn render_frame(f: &FrameData) {
         "NI",
         "VIRT",
         "RES",
-        "SHR",
         "S",
         "CPU%",
         "MEM%",
@@ -266,33 +265,10 @@ pub fn render_frame(f: &FrameData) {
 
     anyos_std::print!("\x1B[J"); // clear to end of screen
 
-    // ── Function key bar ──────────────────────────────────────────────────────
+    // ── Key bar ───────────────────────────────────────────────────────────────
     let mut row_buf = [0u8; 12];
     anyos_std::print!("\x1B[{};1H", fmt_u32(&mut row_buf, f.term_rows as u32));
-    const FNKEYS: [(&str, &str); 10] = [
-        ("1", "Help  "),
-        ("2", "Setup "),
-        ("3", "Search"),
-        ("4", "Filter"),
-        ("5", "Tree  "),
-        ("6", "SortBy"),
-        ("7", "Nice -"),
-        ("8", "Nice +"),
-        ("9", "Kill  "),
-        ("10", "Quit  "),
-    ];
-    for (num, lbl) in &FNKEYS {
-        anyos_std::print!(
-            "{}{}F{}{}{}{}{}",
-            BOLD,
-            FG_BBLACK,
-            num,
-            RESET,
-            BG_BCYAN,
-            FG_BLACK,
-            lbl
-        );
-    }
+    anyos_std::print!("{}{}q{}{}{}Quit  ", BOLD, FG_BBLACK, RESET, BG_BCYAN, FG_BLACK);
     anyos_std::print!("{}\x1B[K", RESET);
 }
 
@@ -399,7 +375,7 @@ fn render_task_row(
     anyos_std::print!("{}{:>9}{} ", net_color, net_s, RESET);
 
     anyos_std::print!("{:>3} {:>3} ", task.priority as i32, 0i32);
-    anyos_std::print!("{:>5} {:>5} {:>5} ", virt_s, virt_s, "0");
+    anyos_std::print!("{:>5} {:>5} ", virt_s, virt_s);
     anyos_std::print!("{}{}{} ", state_color, state_ch, RESET);
 
     let cpu_color = if task.cpu_pct_x10 > 500 {
