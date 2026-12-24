@@ -41,6 +41,13 @@ def main():
                 guest.send("sendkey a-up 700")
                 guest.wait(rb"READY mouse", 20)
                 mouse((420, 310), (440, 325), "right-down", "right-up", "wheel-up")
+                guest.wait(rb"READY exclusive", 20)
+                guest.send("mouse_set 2")  # the relative PS/2 mouse
+                # The guest skips PS/2 packets that directly follow absolute ones.
+                time.sleep(3)
+                for _ in range(40):
+                    guest.send("mouse_move -100 0")
+                    time.sleep(.01)
                 log = guest.wait(rb"process \d+ exited with \d+", 20)
                 guest.screenshot("end")
                 check(log.endswith(b" exited with 0"), log[-60:].decode(errors="replace"))

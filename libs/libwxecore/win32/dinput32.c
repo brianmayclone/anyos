@@ -9,7 +9,7 @@ void free(void *);
 int __stdcall IsWindow(u32);
 int __stdcall SetEvent(u32);
 int __stdcall ShowCursor(int);
-void wxe_exclusive_pointer(int);
+int wxe_exclusive_pointer(int);
 u32 __stdcall GetForegroundWindow(void);
 void wxe_stage_input(void);
 u32 __stdcall GetWindowThreadProcessId(u32, u32 *);
@@ -139,12 +139,18 @@ static void record(Device *d, u32 object, u32 value, u32 time) {
     if (d->notify) SetEvent(d->notify);
 }
 static int focused(const Device *d) { return !(d->level & FOREGROUND) || IsWindow(GetForegroundWindow()); }
+// Caller holds the lock.
+static void own_pointer(void) {
+    int wanted = 0;
+    for (const Device *d = devices; d; d = d->link) wanted |= d->type == MOUSE && d->acquired && (d->level & EXCLUSIVE);
+    wxe_exclusive_pointer(wanted);
+}
 static void drop(Device *d, int lost) {
     if (!d->acquired) return;
     d->acquired = 0;
     d->lost = lost;
     if (d->type == MOUSE && (d->level & EXCLUSIVE)) {
-        wxe_exclusive_pointer(0);
+        own_pointer();
         ShowCursor(1);
     }
     if (lost && d->notify) SetEvent(d->notify);
@@ -190,6 +196,7 @@ void wxe_input_event(u32 msg, u32 w, u32 l, int x, int y, const int *motion) {
             move(0, x - last[0], time);
             move(1, y - last[1], time);
         }
+        own_pointer();
         last[0] = x;
         last[1] = y;
         positioned = !motion;
@@ -371,7 +378,7 @@ static u32 CALL acquire(Device *d) {
     d->acquired = 1;
     if (d->type == MOUSE && (d->level & EXCLUSIVE)) {
         ShowCursor(0);
-        wxe_exclusive_pointer(1);
+        own_pointer();
     }
     return leave(0);
 }

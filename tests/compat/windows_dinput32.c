@@ -174,6 +174,22 @@ void mainCRTStartup(void) {
     }
     NEED(moved == sum[0] && pressed == 128);
     OK(M(mouse, 8)(mouse));
+
+    // An exclusive mouse counts motion far beyond the edge of the screen.
+    OK(M(mouse, 13, U, U)(mouse, window, 5));
+    OK(M(mouse, 7)(mouse));
+    OK(M(mouse, 9, U, void *)(mouse, 16, now));
+    OutputDebugStringA("READY exclusive\n");
+    I left = 0;
+    start = GetTickCount();
+    while (left > -2500) {
+        NEED(GetTickCount() - start < 15000);
+        pump();
+        Sleep(10);
+        OK(M(mouse, 9, U, void *)(mouse, 16, now));
+        left += now[0];
+    }
+    OK(M(mouse, 8)(mouse));
     NEED(M(mouse, 2)(mouse) == 0 && M(keyboard, 2)(keyboard) == 0 && M(di, 2)(di) == 0);
     ExitProcess(0);
 }

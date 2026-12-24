@@ -1171,22 +1171,30 @@ int WIN(SetCursorPos, 8) SetCursorPos(int x, int y) {
 
 #ifdef _M_IX86
 // DirectInput acquired the mouse for itself, or gave it back. Its programs
-// want motion without an end at the edge of the screen.
-void wxe_exclusive_pointer(int on) {
+// want motion without an end at the edge of the screen. Returns whether the
+// pointer is captured. Only the thread of the window can change that, so
+// DirectInput asks again with the next event.
+u32 __stdcall GetForegroundWindow(void);
+int wxe_exclusive_pointer(int on) {
     int pos[2] = {0, 0};
-    GetCursorPos(pos);
-    int captured = on && GetFocus() && wxe_capture_pointer(1);
     enter();
-    int release = !on && pointer_exclusive && !cursor_limited;
-    pointer_exclusive = captured;
-    if (captured) {
-        pointer_relative = 1;
+    int owned = pointer_exclusive, limited = cursor_limited;
+    leave();
+    if (!on == !owned) return owned;
+    if (on) {
+        GetCursorPos(pos);
+        if (!GetForegroundWindow() || !wxe_capture_pointer(2)) return 0;
+    } else if (!wxe_capture_pointer(limited))
+        return 1;
+    enter();
+    pointer_exclusive = on;
+    pointer_relative = on || limited;
+    if (on) {
         pointer_virtual[0] = pos[0];
         pointer_virtual[1] = pos[1];
-    } else if (release)
-        pointer_relative = 0;
+    }
     leave();
-    if (release) wxe_capture_pointer(0);
+    return on;
 }
 #endif
 

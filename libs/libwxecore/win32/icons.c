@@ -1076,11 +1076,12 @@ static int set_pointer(u32 mode, u32 shape, const u32 *pixels) {
     return WxeSetCursorVisible(mode, shape, pixels);
 #endif
 }
-// Set while the native pointer is hidden and reports relative motion.
+// Set while the native pointer is hidden and reports relative motion. With 2,
+// DirectInput owns it and no cursor of the program brings it back.
 static int pointer_captured;
 static int cursor_visible(uintptr_t handle) {
     // Programs repeat SetCursor(NULL) on every motion. That keeps the lock.
-    if (!handle && pointer_captured) return 1;
+    if (pointer_captured == 2 || (!handle && pointer_captured)) return 1;
     pointer_captured = 0;
     if ((handle >> 24) == 0x59) {
         Icon *i = acquire(handle);
@@ -1092,17 +1093,19 @@ static int cursor_visible(uintptr_t handle) {
     return set_pointer(!!handle, 0, NULL);
 }
 // Relative motion for a program that hides, clips and recenters its pointer.
-// A visible pointer stays where the user has it.
+// A visible pointer stays where the user has it, except for `on` 2.
 int wxe_capture_pointer(int on) {
     cursor_lock();
     uintptr_t shown = display_count < 0 ? 0 : GetCursor();
     int ok = 1;
     if (on) {
-        ok = !shown && set_pointer(3, 0, NULL);
-        pointer_captured = ok;
+        ok = (!shown || on == 2) && set_pointer(3, 0, NULL);
+        pointer_captured = ok ? on : 0;
     } else if (pointer_captured) {
+        int owned = pointer_captured;
         pointer_captured = 0;
         ok = cursor_visible(shown);
+        if (!ok) pointer_captured = owned;
     }
     __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
     return ok;

@@ -246,13 +246,14 @@ loop first.
   mode, object enumeration and names.
 - Foreground access is lost when the program becomes inactive. Background
   access does not deliver input that belongs to other programs.
-- The exclusive mouse hides the pointer. Motion comes from the desktop
-  pointer and ends at the screen edge.
+- The exclusive mouse hides the pointer and reports the motion of the mouse
+  itself, also beyond the screen edge. The desktop pointer stays in its place.
+  If the window is not ready yet, the next mouse event tries again.
 - Game controllers, force feedback and action maps are not available.
 
 Build the probe with `tests/compat/build-pe-dinput32.sh` and run it with
-`tests/compat/windows_dinput32.py`, which injects keys, motion, a right click
-and one wheel step.
+`tests/compat/windows_dinput32.py`, which injects keys, motion, a right click,
+one wheel step and exclusive motion wider than the screen.
 
 ## Optional Win64 Direct3D 11 provider
 
