@@ -42,6 +42,7 @@ def main():
     cli.add_argument("--software", action="store_true", help="a card without 3D")
     cli.add_argument("--seconds", type=int, default=6, help="play time per view")
     cli.add_argument("--series", type=int, default=0, help="take this many pictures instead of three views")
+    cli.add_argument("--app", help="only open this program and take a picture, to check other users of libgl")
     cli.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
     args = cli.parse_args()
@@ -81,6 +82,14 @@ def main():
                                 "-video_size", "1024x768", "-i", DISPLAY, "-frames:v", "1",
                                 args.output / f"verify-{name}.png"], check=True)
             picture("desktop")
+            if args.app:
+                guest.enter(args.app)
+                time.sleep(args.seconds)
+                picture("app")
+                check(b"hw=true" in guest.log.read_bytes() or not args.host_gpu, "libgl found no driver")
+                check(not re.search(rb"EXCEPTION:|Thread Crash Report|PANIC", guest.log.read_bytes()),
+                      "guest diagnostic")
+                return
             guest.enter("/Applications/Forger.app " + args.options)
             try:
                 seen = guest.wait(FPS.pattern + rb"|EXCEPTION:|Thread Crash Report|PANIC: |"
