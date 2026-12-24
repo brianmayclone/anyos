@@ -32,6 +32,8 @@ const ACTING_SHIFT: u32 = 20;
 /// 15 adds the `RULE_` bits to this process and returns all of its rules. They cannot be
 /// taken back.
 /// 16 decides whether processes that members of the job `handle` start stay outside.
+/// 17 finds the job with the name at `bits`, or creates it if `handle` is not 0. Bit 32
+/// of the answer says that it was there.
 pub(super) fn dispatch(op: u32, handle: u64, bits: u64) -> u64 {
     match run(op, handle, bits) {
         Ok(value) => value,
@@ -112,6 +114,8 @@ fn run(op: u32, handle: u64, bits: u64) -> Result<u64, u32> {
             Ok(1)
         }
         16 => if jobs::release_children(space()?, handle as u32, bits != 0) { Ok(1) } else { Err(6) },
+        17 => super::job_names::open(space()?, bits, handle != 0)
+            .map(|(job, found)| u64::from(job) | u64::from(found) << 32 | VALID),
         14 => if jobs::close(space()?, handle as u32) { Ok(1) } else { Err(6) },
         _ => Err(87),
     }

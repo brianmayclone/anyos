@@ -40,6 +40,8 @@ mod power;
 mod library;
 mod restrict;
 #[cfg(target_arch = "x86_64")]
+mod job_names;
+#[cfg(target_arch = "x86_64")]
 mod toolhelp;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use threads::{register_module, register_plugin, register_plugin32, ThreadModule, NORMAL_PRIORITY};
@@ -3189,7 +3191,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
     match result {
         Ok(tid) => tid as u64 | handle << 32,
         Err(e) => {
-            crate::serial_verbose_println!("wxe: child image rejected ({})", e);
+            crate::serial_verbose_println!("wxe: child image rejected ({}): {}", e, path);
             #[cfg(target_arch = "x86_64")]
             if e == loader::JOB_FULL {
                 write_user_u32(last_error_address(), 1816); // ERROR_NOT_ENOUGH_QUOTA

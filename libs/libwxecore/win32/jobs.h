@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Anonymous Win64 jobs for direct WXE children. The children lock protects
+// Win64 jobs for direct WXE children. A name leads to the same job again. The children lock protects
 // membership and keeps process exit observation serialized with CloseHandle.
 // A job holds a child slot even after both public handles have been closed.
 enum { JOB_COUNT = 32, JOB_REF = 8, LIMIT_ACTIVE = 8, LIMIT_MEMORY = 0x100, LIMIT_DIE = 0x400,
@@ -9,6 +9,7 @@ typedef struct {
     u32 flags, active;
     u32 most, ui;      // active process limit, JOB_OBJECT_UILIMIT bits
     uint64_t memory;   // committed bytes of each process
+    u32 refs;          // open handles, which all have the same value
     u32 id;            // of the kernel, which also counts descendants
     int empty;         // the last direct member has left, not yet reported
 } Job;
@@ -16,7 +17,7 @@ typedef struct {
 DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
 static Job jobs[JOB_COUNT];
 static u32 job_sequence;
-enum { JOIN_LIMITS = 6, LIMIT_COMMIT = 7, JOB_NEW = 9, JOB_JOIN, JOB_MOST, JOB_ACTIVE, JOB_END, JOB_CLOSE, JOB_RELEASE = 16 };
+enum { JOIN_LIMITS = 6, LIMIT_COMMIT = 7, JOB_NEW = 9, JOB_JOIN, JOB_MOST, JOB_ACTIVE, JOB_END, JOB_CLOSE, JOB_RELEASE = 16, JOB_NAMED };
 
 DISPATCH_IMPORT int WxeTerminateChild(uintptr_t, u32);
 int PostQueuedCompletionStatus(uintptr_t, u32, uintptr_t, uintptr_t);
@@ -42,10 +43,34 @@ static int enforce_all(const Job *j) {
     return 1;
 }
 
+// Called with the lock held, which it releases. Another handle to a job that
+// this process has open, or 0.
+static uintptr_t job_again(u32 id) {
+    for (unsigned i = 0; i < JOB_COUNT; ++i) {
+        if (!jobs[i].handle || jobs[i].id != id) continue;
+        ++jobs[i].refs;
+        uintptr_t handle = jobs[i].handle;
+        leave();
+        return handle;
+    }
+    return (uintptr_t)job_failure(6);
+}
+
+uintptr_t WIN(OpenJobObjectW, 12) OpenJobObjectW(u32 access, int inherit, const u16 *name) {
+    (void)access;
+    if (!name || inherit) {
+        SetLastError(name ? 50 : 87);
+        return 0;
+    }
+    enter();
+    uint64_t found = WxeRestrict(JOB_NAMED, 0, (uintptr_t)name);
+    return found ? job_again((u32)found) : (uintptr_t)job_failure(GetLastError());
+}
+
 uintptr_t WIN(CreateJobObjectW, 8) CreateJobObjectW(const void *attrs, const u16 *name) {
     // Handles of jobs are not inherited and there is no access control on them.
     const struct { u32 size; const void *security; int inherit; } *a = attrs;
-    if (name || (a && (a->security || a->inherit))) {
+    if (a && (a->security || a->inherit)) {
         SetLastError(50);
         return 0;
     }
@@ -54,10 +79,16 @@ uintptr_t WIN(CreateJobObjectW, 8) CreateJobObjectW(const void *attrs, const u16
         uintptr_t h = DISPATCH_JOB | (job_sequence++ & DISPATCH_ID_MASK);
         Job *j = jobs + h % JOB_COUNT;
         if (!j->handle) {
-            u32 id = (u32)WxeRestrict(JOB_NEW, 0, 0);
-            if (!id) return job_failure(GetLastError());
-            *j = (Job){.handle = h, .id = id};
+            uint64_t made = name && *name ? WxeRestrict(JOB_NAMED, 1, (uintptr_t)name) : WxeRestrict(JOB_NEW, 0, 0);
+            if (!made) return job_failure(GetLastError());
+            if (made >> 32 & 1) {
+                h = job_again((u32)made);
+                if (h) SetLastError(183); // ERROR_ALREADY_EXISTS
+                return h;
+            }
+            *j = (Job){.handle = h, .refs = 1, .id = (u32)made};
             leave();
+            SetLastError(0);
             return h;
         }
     }
@@ -237,6 +268,11 @@ int close_job(uintptr_t handle) {
     enter();
     Job *j = job_lookup(handle);
     if (!j) return job_failure(6);
+    if (j->refs > 1) {
+        --j->refs;
+        leave();
+        return 1;
+    }
     if ((j->flags & KILL_ON_CLOSE) && !terminate_members(j, 0)) return job_failure(5);
     for (unsigned i = 0; i < COUNT; ++i) {
         Child *c = children + i;

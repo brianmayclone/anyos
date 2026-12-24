@@ -1230,6 +1230,11 @@ pub(super) fn object_name(ptr: u64, wide: bool) -> Result<String, u32> {
     Ok(name)
 }
 
+/// Does an object with a kernel handle have the name?
+pub(super) fn name_taken(uid: u16, name: &str) -> bool {
+    NAMES.lock().iter().any(|n| n.uid == uid && n.name == name && n.state.live())
+}
+
 // Lookup and publication are atomic with respect to every named object
 // type. The creation closure must not touch userspace, VFS or page tables.
 pub(super) fn named_object(
@@ -1240,6 +1245,9 @@ pub(super) fn named_object(
 ) -> Result<(Object, bool), u32> {
     let (uid, gid, limits) = crate::task::scheduler::current_thread_credentials();
     let logged_in = security::authenticated(uid);
+    if super::job_names::taken(uid, &name) {
+        return Err(6);
+    }
     let mut names = NAMES.lock();
     names.retain(|entry| entry.state.live());
     let existing = names

@@ -2789,6 +2789,7 @@ kernel32.dll!WxeTerminateChild=win32:child:terminate
 kernel32.dll!TerminateJobObject=forward:wxegdi.dll!TerminateJobObject
 kernel32.dll!WxePollChild=win32:child:poll
 kernel32.dll!CreateJobObjectW=forward:wxegdi.dll!CreateJobObjectW
+kernel32.dll!OpenJobObjectW=forward:wxegdi.dll!OpenJobObjectW
 kernel32.dll!QueryInformationJobObject=forward:wxegdi.dll!QueryInformationJobObject
 kernel32.dll!SetInformationJobObject=forward:wxegdi.dll!SetInformationJobObject
 kernel32.dll!AssignProcessToJobObject=forward:wxegdi.dll!AssignProcessToJobObject

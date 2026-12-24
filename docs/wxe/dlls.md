@@ -680,8 +680,10 @@ Processes that a member starts belong to the job too.
 
 The completion port reports `ACTIVE_PROCESS_ZERO` when the last process has gone, but
 `NEW_PROCESS` and `EXIT_PROCESS` only for processes that the creator assigned itself.
-Limits set later reach these processes only. Other limits, named jobs and
-`CREATE_BREAKAWAY_FROM_JOB` report `ERROR_NOT_SUPPORTED`.
+Limits set later reach these processes only. A name leads to the same job again
+(`CreateJobObjectW`, `OpenJobObjectW`), but only in the process that created it. Other
+limits, named jobs of other processes and `CREATE_BREAKAWAY_FROM_JOB` report
+`ERROR_NOT_SUPPORTED`.
 
 `UpdateProcThreadAttribute` accepts the job list, the child process policy (enforced by the
 kernel, `ERROR_CHILD_PROCESS_BLOCKED`), mitigation options that

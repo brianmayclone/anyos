@@ -23,6 +23,8 @@ I int GetProcessInformation(P, u32, void *, u32);
 I int SetThreadPriority(P, int);
 I u32 GetLastError(void);
 I P CreateJobObjectW(void *, const W *);
+I P OpenJobObjectW(u32, int, const W *);
+I P CreateEventW(void *, int, int, const W *);
 I int SetInformationJobObject(P, u32, const void *, u32);
 I int QueryInformationJobObject(P, u32, void *, u32, u32 *);
 I int AssignProcessToJobObject(P, P);
@@ -269,6 +271,23 @@ void mainCRTStartup(void) {
     CHECK(GetQueuedCompletionStatus(port, &size, &key, &pid, 5000) && size == 7);
     CHECK(GetQueuedCompletionStatus(port, &size, &key, &pid, 5000) && size == 4 && !pid);
     CHECK(CloseHandle(job) && CloseHandle(port));
+
+    // A name leads to the same job until its last handle is closed, and no
+    // other kind of object can have it meanwhile.
+    P again;
+    CHECK(!OpenJobObjectW(0x1f001f, 0, L"wxe-named-job") && GetLastError() == 2);
+    CHECK((job = CreateJobObjectW(0, L"wxe-named-job")) && !GetLastError());
+    limits = (Limits){.flags = 0x2000};
+    CHECK(SetInformationJobObject(job, 9, &limits, sizeof limits));
+    CHECK((again = CreateJobObjectW(0, L"Local\\wxe-named-job")) && GetLastError() == 183);
+    CHECK(QueryInformationJobObject(again, 9, &now, sizeof now, &size) && now.flags == 0x2000);
+    CHECK(!CreateEventW(0, 0, 0, L"wxe-named-job") && GetLastError() == 6);
+    CHECK(start('w', 0, 0, 0, &child) && AssignProcessToJobObject(job, child.process));
+    CHECK(CloseHandle(again) && WaitForSingleObject(child.process, 100) == 258);
+    CHECK((again = OpenJobObjectW(0x1f001f, 0, L"wxe-named-job")) && CloseHandle(again));
+    CHECK(CloseHandle(job) && finish(&child) == 0);
+    CHECK((again = CreateEventW(0, 0, 0, L"wxe-named-job")) && !GetLastError());
+    CHECK(!CreateJobObjectW(0, L"wxe-named-job") && GetLastError() == 6 && CloseHandle(again));
 
     // Strict handle checks turn a bad handle into an exception for good.
     u32 strict = 9;

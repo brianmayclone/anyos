@@ -88,6 +88,12 @@ pub fn close(owner: u64, id: u32) -> bool {
     TABLE.lock().owned(owner, id).map(|job| job.owner = 0).is_some()
 }
 
+/// Address space of the creator, as long as it has the job open
+pub fn owner(id: u32) -> Option<u64> {
+    let table = TABLE.lock();
+    table.slot(id).map(|i| table.jobs[i].owner).filter(|&owner| owner != 0)
+}
+
 /// The process with this address space has ended.
 pub fn cleanup(owner: u64) {
     for job in TABLE.lock().jobs.iter_mut().filter(|job| job.owner == owner) {
