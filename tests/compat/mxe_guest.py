@@ -132,7 +132,8 @@ def main():
                    ("mac sound | grep -i -e checks -e fail", "sound: 53 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
                    ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
-                   ("mac more | grep -i -e checks -e fail", "more: 101 checks, 0 failures"),
+                   # Two more where files have extended attributes, which anyOS lacks.
+                   ("mac more | grep -i -e checks -e fail", "more: 99 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
     checks += [item for name in programs for item in WORK[name]]
