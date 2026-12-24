@@ -33,6 +33,21 @@ The following services are configured in `/System/etc/svc/` and started at boot 
 | **networkd** | Network configuration daemon (DHCP/static apply, link monitoring) |
 | **domain-sync** | Refresh supported interactive AD logon rights on enrolled machines |
 | **dnsd** | DNS resolver daemon (cache, hosts integration, stats/reload IPC) |
+| **ntpd** | Sets the clock by a time server, see below |
+
+### Time server and hardware clock
+
+`ntpd` asks `pool.ntp.org` after the start and then once an hour. As long as nobody answers it tries
+again after 5, 10, 20 and 40 seconds, then about once a minute. The
+switch "Automatic time" in Settings, General, writes `/System/settings/network-time.conf`. Differences of up to two
+seconds stay, larger ones are corrected in one step. Times since boot never change.
+
+The kernel works in UTC. Windows keeps local time in the hardware clock. If the first answer shows that the clock is off
+by just the offset of the time zone, in winter or summer time, `ntpd` remembers this in
+`/System/settings/hardware-clock.conf` (quarters of an hour ahead of UTC) and leaves the hardware clock as it is. At the
+next start it applies the value before it uses the network. anyOS does not change such a clock for summer time: the other
+system does, and `ntpd` notices the new difference. As long as nobody has chosen a time zone, any full hour counts as
+local time. The rules are in `system/daemons/ntpd/src/hardware.rs`, the test is `tests/hardware_clock.rs`.
 
 ### System Daemons (non-svc)
 

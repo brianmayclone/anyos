@@ -14,6 +14,7 @@ use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 pub const CONF_PATH: &str = "/System/settings/timezone.conf";
+pub const NETWORK_PATH: &str = "/System/settings/network-time.conf";
 pub const LIST_PATH: &str = "/System/timezones.tsv";
 
 const DAY: i64 = 86_400;
@@ -296,6 +297,21 @@ fn with_system<R>(work: impl Fn(&str, Zone) -> R) -> R {
 /// The rule of the zone of this system.
 pub fn system() -> Zone {
     with_system(|_, zone| zone)
+}
+
+/// The zone that someone chose, without the guess from the language.
+pub fn chosen() -> Option<Zone> {
+    let line = crate::fs::read_to_string(CONF_PATH).ok()?;
+    parse_line(&line).map(|(_, zone)| zone)
+}
+
+/// Whether the clock follows a time server. It does unless switched off.
+pub fn network_time() -> bool {
+    crate::fs::read_to_string(NETWORK_PATH).map_or(true, |text| text.trim() != "off")
+}
+
+pub fn set_network_time(on: bool) -> bool {
+    crate::fs::write_bytes(NETWORK_PATH, if on { b"on\n" } else { b"off\n" }).is_ok()
 }
 
 /// The IANA name of the zone of this system.

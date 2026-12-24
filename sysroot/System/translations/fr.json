@@ -2227,5 +2227,6 @@
   "The project file cannot be read.": "Le fichier du projet est illisible.",
   "The project file cannot be changed.": "Le fichier du projet ne peut pas être modifié.",
   "The project file cannot be saved.": "Le fichier du projet ne peut pas être enregistré.",
-  "Choose what to run first": "Choisissez d’abord ce qui doit être lancé"
+  "Choose what to run first": "Choisissez d’abord ce qui doit être lancé",
+  "Automatic time": "Heure automatique"
 }

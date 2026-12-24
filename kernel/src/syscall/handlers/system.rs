@@ -13,12 +13,17 @@ use super::helpers::{
 // =========================================================================
 
 /// sys_time - Get current date/time.
-/// arg1=buf_ptr: output [year_lo:u8, year_hi:u8, month:u8, day:u8, hour:u8, min:u8, sec:u8, pad:u8]
+/// arg1=buf_ptr: output [year_lo:u8, year_hi:u8, month:u8, day:u8, hour:u8, min:u8, sec:u8, ahead:i8]
+/// The time is UTC; `ahead` tells how many quarters of an hour the hardware clock is ahead of it.
 pub fn sys_time(buf_ptr: u64) -> u32 {
     #[cfg(target_arch = "x86_64")]
     let (year, month, day, hour, min, sec) = crate::drivers::rtc::read_datetime();
     #[cfg(target_arch = "aarch64")]
     let (year, month, day, hour, min, sec): (u16, u8, u8, u8, u8, u8) = (1970, 1, 1, 0, 0, 0);
+    #[cfg(target_arch = "x86_64")]
+    let ahead = crate::drivers::rtc::quarters_ahead();
+    #[cfg(target_arch = "aarch64")]
+    let ahead = 0i8;
     // NULL buffer keeps the historical no-op-and-succeed behavior; a non-NULL
     // buffer is written through a mapping-validated copy so a kernel-space or
     // unmapped pointer returns an error instead of faulting / corrupting the
@@ -33,7 +38,7 @@ pub fn sys_time(buf_ptr: u64) -> u32 {
             hour as u8,
             min as u8,
             sec as u8,
-            0,
+            ahead as u8,
         ];
         if !copy_to_user_bytes(buf_ptr, &bytes, bytes.len()) {
             return u32::MAX;
@@ -43,7 +48,8 @@ pub fn sys_time(buf_ptr: u64) -> u32 {
 }
 
 /// sys_set_time - Set system date/time via RTC.
-/// arg1=buf_ptr: input [year_lo:u8, year_hi:u8, month:u8, day:u8, hour:u8, min:u8, sec:u8, pad:u8]
+/// arg1=buf_ptr: input as `sys_time` writes it. The hardware clock is only written if it does not already
+/// show this time plus `ahead`.
 /// Returns 0 on success, u32::MAX on error.
 pub fn sys_set_time(buf_ptr: u64) -> u32 {
     // Read the 8-byte time record through a mapping-validated copy so a NULL,
@@ -59,6 +65,7 @@ pub fn sys_set_time(buf_ptr: u64) -> u32 {
     let hour = buf[4];
     let min = buf[5];
     let sec = buf[6];
+    let ahead = buf[7] as i8;
     // Basic validation.
     if month == 0
         || month > 12
@@ -69,19 +76,25 @@ pub fn sys_set_time(buf_ptr: u64) -> u32 {
         || sec > 59
         || year < 2000
         || year > 2099
+        || !(-48..=56).contains(&ahead)
     {
         return u32::MAX;
     }
     #[cfg(target_arch = "x86_64")]
-    crate::drivers::rtc::set_time(year, month, day, hour, min, sec);
+    {
+        let unix = crate::drivers::rtc::civil::to_unix((year, month, day, hour, min, sec));
+        crate::drivers::rtc::set_utc(unix, ahead);
+        crate::time::clock_was_set(unix as u64);
+    }
     crate::serial_println!(
-        "RTC set: {:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        "Clock set: {:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC, hardware clock {:+} min",
         year,
         month,
         day,
         hour,
         min,
-        sec
+        sec,
+        ahead as i32 * 15
     );
     0
 }

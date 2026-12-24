@@ -5,7 +5,7 @@
 
 use alloc::format;
 use alloc::string::String;
-use anyos_std::{env, i18n, kbd, process, sys};
+use anyos_std::{env, i18n, ipc, kbd, process, sys, timezone};
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -420,6 +420,25 @@ fn build_time_zone_card(panel: &ui::View) {
         list.set_size(240, 28);
         row.add(&list);
     }
+    layout::build_separator(&card);
+    let row = row(&card, "Automatic time");
+    let toggle = layout::add_toggle_to_row(&row, timezone::network_time());
+    toggle.on_checked_changed(|e| {
+        if !timezone::set_network_time(e.checked) {
+            ui::show_notification(
+                i18n::t("Settings"),
+                i18n::t("Could not save your preference."),
+                None,
+                3500,
+            );
+        } else if e.checked {
+            let pipe = ipc::pipe_open("ntpd");
+            if pipe != 0 && pipe != u32::MAX {
+                ipc::pipe_write(pipe, b"sync");
+                ipc::pipe_close(pipe);
+            }
+        }
+    });
 }
 
 fn row(card: &ui::Card, title: &str) -> ui::View {

@@ -18,13 +18,19 @@
 
 anyos_std::entry!(main);
 
-use anyos_std::{fs, ipc, net, println, process, sys};
+use anyos_std::{fs, ipc, net, println, process, sys, timezone};
 
 mod config;
+mod hardware;
 mod ntp;
 
 const PIPE_NAME: &str = "ntpd";
 const STATUS_PATH: &str = "/System/etc/ntp/ntpd.status";
+/// Quarters of an hour that the hardware clock is ahead of UTC.
+const HARDWARE_PATH: &str = "/System/settings/hardware-clock.conf";
+/// Seconds until the next attempt as long as no server has answered. The first
+/// ones follow quickly, because the network comes up while the service starts.
+const RETRY: [u32; 5] = [5, 10, 20, 40, 64];
 
 /// Current synchronization state.
 struct SyncState {
@@ -104,6 +110,46 @@ fn resolve_servers(cfg: &mut config::NtpdConfig) {
     }
 }
 
+fn quarters_ahead() -> i8 {
+    let mut now = [0u8; 8];
+    sys::time(&mut now);
+    now[7] as i8
+}
+
+/// Before any program asks a server: a hardware clock known to keep local time
+/// is read as such from the start, also without a network.
+fn apply_known_offset() {
+    let known = fs::read_to_string(HARDWARE_PATH).map_or(0, |text| hardware::parse(&text));
+    // The kernel starts with 0. A restarted service finds its value in place.
+    if known != 0 && quarters_ahead() == 0 {
+        sys::set_time(&ntp::corrected_time_buf(-(known as i64) * 900_000, known));
+        println!("ntpd: hardware clock keeps local time, {} min ahead of UTC", known as i32 * 15);
+    }
+}
+
+/// `offset` is what the clock lacks, in milliseconds. Small differences stay,
+/// so that time does not jump for running programs.
+fn correct_clock(offset: i64) {
+    let ahead = quarters_ahead();
+    let lacks = (offset + 500).div_euclid(1000);
+    let utc = timezone::now_utc() + lacks;
+    let zone = timezone::chosen().map(|z| [z.offset_at(utc), z.offset_at(utc + 182 * 86_400)]);
+    let verdict = hardware::judge(ahead as i64 * 900 - lacks, zone, ahead);
+    if verdict.ahead != ahead {
+        let text = alloc::format!("{}\n", verdict.ahead);
+        if fs::write_bytes(HARDWARE_PATH, text.as_bytes()).is_err() {
+            println!("ntpd: cannot remember what the hardware clock shows");
+        }
+    } else if !verdict.wrong {
+        return;
+    }
+    if sys::set_time(&ntp::corrected_time_buf(offset, verdict.ahead)) == 0 {
+        println!("ntpd: clock corrected by {} s, hardware clock {} min ahead of UTC", lacks, verdict.ahead as i32 * 15);
+    } else {
+        println!("ntpd: failed to set the clock");
+    }
+}
+
 /// Try to sync with configured NTP servers.
 fn do_sync(cfg: &config::NtpdConfig, state: &mut SyncState) {
     for i in 0..cfg.server_count {
@@ -131,16 +177,7 @@ fn do_sync(cfg: &config::NtpdConfig, state: &mut SyncState) {
                     delay
                 );
 
-                // Set system clock if offset exceeds 100ms.
-                if abs_offset > 100 {
-                    let mut time_buf = ntp::corrected_time_buf(offset);
-                    let rc = sys::set_time(&time_buf);
-                    if rc == 0 {
-                        println!("ntpd: system clock adjusted by {}{}ms", sign, abs_offset);
-                    } else {
-                        println!("ntpd: failed to set system time");
-                    }
-                }
+                correct_clock(offset);
 
                 write_status(cfg, state);
                 return;
@@ -286,6 +323,11 @@ fn ensure_dir_exists(path: &str) {
     }
 }
 
+/// The switch in Settings counts as well as the configuration.
+fn active(cfg: &config::NtpdConfig) -> bool {
+    cfg.enabled && timezone::network_time()
+}
+
 fn main() {
     let mut args_buf = [0u8; 256];
     let raw = anyos_std::process::args(&mut args_buf);
@@ -295,6 +337,7 @@ fn main() {
     }
 
     println!("ntpd: starting");
+    apply_known_offset();
 
     config::register_manifest();
     let mut cfg = config::load();
@@ -323,16 +366,17 @@ fn main() {
     let mut state = SyncState::new();
 
     // Resolve server hostnames.
-    if cfg.enabled && cfg.server_count > 0 {
+    if active(&cfg) {
         resolve_servers(&mut cfg);
     }
 
     // Initial sync.
-    if cfg.enabled {
+    if active(&cfg) {
         do_sync(&cfg, &mut state);
     }
 
     let mut last_poll_uptime = sys::uptime_ms();
+    let mut attempt = 0;
 
     loop {
         // ── Poll control pipe ─────────────────────────────────────────────
@@ -357,7 +401,7 @@ fn main() {
                         }
                     }
                     "sync" => {
-                        if cfg.enabled {
+                        if active(&cfg) {
                             println!("ntpd: forced sync");
                             // Re-resolve in case DNS changed.
                             resolve_servers(&mut cfg);
@@ -377,11 +421,15 @@ fn main() {
         if cfg.enabled && cfg.server_count > 0 {
             let now = sys::uptime_ms();
             let elapsed = now.wrapping_sub(last_poll_uptime);
-            if elapsed >= cfg.poll_interval * 1000 {
-                // Re-resolve unresolved servers.
-                resolve_servers(&mut cfg);
-                do_sync(&cfg, &mut state);
+            let pause = if state.synced { cfg.poll_interval } else { RETRY[attempt.min(RETRY.len() - 1)] };
+            if elapsed >= pause.saturating_mul(1000) {
                 last_poll_uptime = now;
+                if active(&cfg) {
+                    // Re-resolve unresolved servers.
+                    resolve_servers(&mut cfg);
+                    do_sync(&cfg, &mut state);
+                    attempt += 1;
+                }
             }
         }
 

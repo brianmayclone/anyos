@@ -116,9 +116,10 @@ pub fn calculate_delay(resp: &NtpResponse, t4: NtpTimestamp) -> i64 {
     total - server
 }
 
-/// Compute the corrected time as a syscall buffer [year_lo, year_hi, month, day, hour, min, sec, 0].
+/// Compute the corrected time as a syscall buffer [year_lo, year_hi, month, day, hour, min, sec, ahead].
+/// `ahead` is how many quarters of an hour the hardware clock is ahead of UTC.
 /// Takes the current system time and applies offset_ms correction.
-pub fn corrected_time_buf(offset_ms: i64) -> [u8; 8] {
+pub fn corrected_time_buf(offset_ms: i64, ahead: i8) -> [u8; 8] {
     // Get current system time as Unix seconds.
     let mut time_buf = [0u8; 8];
     sys::time(&mut time_buf);
@@ -148,7 +149,7 @@ pub fn corrected_time_buf(offset_ms: i64) -> [u8; 8] {
         h as u8,
         mi as u8,
         s as u8,
-        0,
+        ahead as u8,
     ]
 }
 

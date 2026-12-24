@@ -1,0 +1,4 @@
+exec=/System/bin/ntpd
+args=
+wants=networkd,dnsd,logd
+after=logd

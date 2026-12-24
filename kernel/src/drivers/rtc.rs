@@ -4,6 +4,14 @@
 //! Handles BCD-to-binary conversion and 12-hour to 24-hour format.
 
 use crate::arch::x86::port::{inb, outb};
+use core::sync::atomic::{AtomicI32, Ordering};
+
+pub mod civil;
+
+/// Seconds that the hardware clock is ahead of UTC. A computer shared with
+/// Windows keeps local time in it. Everything outside this file sees UTC.
+/// Changed only under the `CMOS` lock.
+static AHEAD: AtomicI32 = AtomicI32::new(0);
 
 // The CMOS index register is shared by all CPUs. Keep a complete RTC
 // sample (including mode B) or NVRAM operation under one IRQ-safe lock.
@@ -50,9 +58,25 @@ fn is_updating() -> bool {
     }
 }
 
-/// Read the current time from the RTC
+/// The current time in UTC
 pub fn read_time() -> RtcTime {
-    let (mut seconds, mut minutes, mut hours, mut day, mut month, mut year, reg_b) = loop {
+    let (shown, ahead) = read_shown();
+    if ahead == 0 {
+        return shown;
+    }
+    let (year, month, day, hours, minutes, seconds) = civil::from_unix(shown.unix() - ahead as i64);
+    RtcTime { seconds, minutes, hours, day, month, year }
+}
+
+impl RtcTime {
+    fn unix(&self) -> i64 {
+        civil::to_unix((self.year, self.month, self.day, self.hours, self.minutes, self.seconds))
+    }
+}
+
+/// What the hardware clock shows, and how far that is ahead of UTC.
+fn read_shown() -> (RtcTime, i32) {
+    let (mut seconds, mut minutes, mut hours, mut day, mut month, mut year, reg_b, ahead) = loop {
         let _guard = CMOS.lock();
         if is_updating() {
             core::hint::spin_loop();
@@ -66,7 +90,7 @@ pub fn read_time() -> RtcTime {
         let year = read_cmos(0x09) as u16;
         let mode = read_cmos(0x0B);
         if !is_updating() && read_cmos(0x00) == seconds {
-            break (seconds, minutes, hours, day, month, year, mode);
+            break (seconds, minutes, hours, day, month, year, mode, AHEAD.load(Ordering::Relaxed));
         }
     };
 
@@ -88,14 +112,35 @@ pub fn read_time() -> RtcTime {
     // Assume 21st century
     year += 2000;
 
-    RtcTime {
+    let shown = RtcTime {
         seconds,
         minutes,
         hours,
         day,
         month,
         year,
+    };
+    (shown, ahead)
+}
+
+/// Quarters of an hour that the hardware clock is ahead of UTC.
+pub fn quarters_ahead() -> i8 {
+    (AHEAD.load(Ordering::Relaxed) / 900) as i8
+}
+
+/// Set the clock to a time in UTC. The hardware clock shows `quarters` more
+/// and is not touched if it already does.
+pub fn set_utc(unix: i64, quarters: i8) {
+    let ahead = quarters as i32 * 900;
+    let target = unix + ahead as i64;
+    if (read_shown().0.unix() - target).abs() > 1 {
+        let (year, month, day, hour, minute, second) = civil::from_unix(target);
+        set_shown(year, month, day, hour, minute, second, ahead);
+    } else {
+        let _guard = CMOS.lock();
+        AHEAD.store(ahead, Ordering::Relaxed);
     }
+    *RECENT.lock() = None;
 }
 
 /// The last sample and its age reference, for `recent_time`.
@@ -122,11 +167,12 @@ pub fn read_datetime() -> (u16, u8, u8, u8, u8, u8) {
     (t.year, t.month, t.day, t.hours, t.minutes, t.seconds)
 }
 
-/// Set the RTC date/time.
+/// Set what the hardware clock shows and how far that is ahead of UTC.
 ///
 /// Disables RTC update cycle, writes all registers, re-enables updates.
-pub fn set_time(year: u16, month: u8, day: u8, hour: u8, min: u8, sec: u8) {
+fn set_shown(year: u16, month: u8, day: u8, hour: u8, min: u8, sec: u8, ahead: i32) {
     let _guard = CMOS.lock();
+    AHEAD.store(ahead, Ordering::Relaxed);
     // Read register B to determine BCD vs binary mode.
     let reg_b = read_cmos(0x0B);
     let is_bcd = reg_b & 0x04 == 0;
@@ -160,7 +206,6 @@ pub fn set_time(year: u16, month: u8, day: u8, hour: u8, min: u8, sec: u8) {
 
     // Re-enable RTC updates (clear bit 7 of register B).
     write_cmos(0x0B, reg_b & !0x80);
-    *RECENT.lock() = None;
 }
 
 // ── CMOS NVRAM (registers 0x10–0x7F) ────────────────────────────────────────

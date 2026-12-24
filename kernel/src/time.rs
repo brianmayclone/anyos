@@ -40,6 +40,16 @@ fn ymd_hms_to_unix(year: u16, month: u8, day: u8, hour: u8, min: u8, sec: u8) ->
         + sec.min(59) as u64
 }
 
+/// The clock was set: keeps the UTC base in step. Times since boot do not move.
+#[cfg(target_arch = "x86_64")]
+pub fn clock_was_set(unix: u64) {
+    let now = wall_clock_unix_secs();
+    if now.abs_diff(unix) > 1 {
+        let since = now.saturating_sub(BOOT_UNIX_SECS.load(Ordering::Relaxed));
+        BOOT_UNIX_SECS.store(unix.saturating_sub(since), Ordering::Relaxed);
+    }
+}
+
 /// Liefert die aktuelle Unix-Zeit in Sekunden (UTC).
 ///
 /// Auf x86_64: einmaliger RTC-Read beim ersten Aufruf, danach PIT-relativ.

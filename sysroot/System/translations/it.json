@@ -2227,5 +2227,6 @@
   "The project file cannot be read.": "Impossibile leggere il file del progetto.",
   "The project file cannot be changed.": "Impossibile modificare il file del progetto.",
   "The project file cannot be saved.": "Impossibile salvare il file del progetto.",
-  "Choose what to run first": "Scegli prima che cosa avviare"
+  "Choose what to run first": "Scegli prima che cosa avviare",
+  "Automatic time": "Ora automatica"
 }

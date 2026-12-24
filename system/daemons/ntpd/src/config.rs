@@ -9,7 +9,7 @@ pub const MAX_HOSTNAME_LEN: usize = 128;
 const NTPD_DIRS: &[&str] = &["config"];
 const NTPD_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/enabled", true),
-    default_int("config/poll_interval", 64),
+    default_int("config/poll_interval", 3600),
     default_string("config/servers_csv", "pool.ntp.org"),
 ];
 const NTPD_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
@@ -61,7 +61,7 @@ impl NtpdConfig {
     pub fn default() -> Self {
         let mut cfg = NtpdConfig {
             enabled: true,
-            poll_interval: 64,
+            poll_interval: 3600,
             servers: [NtpServer::empty(); MAX_SERVERS],
             server_count: 0,
         };

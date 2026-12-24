@@ -329,6 +329,8 @@ The system clock and all stored times are UTC. A program that shows a time, or a
 | `system() -> Zone`, `system_id() -> String` | The chosen zone and its name, such as `Europe/Berlin` |
 | `system_line() -> String` | Name, tab and POSIX rule of the chosen zone, for programs with their own time zone code |
 | `set_system(line: &str) -> bool` | Choose a zone by its line in `/System/timezones.tsv` |
+| `chosen() -> Option<Zone>` | The zone, if someone chose one |
+| `network_time() -> bool`, `set_network_time(on: bool) -> bool` | Whether the clock follows a time server |
 
 `Zone::parse` reads a POSIX rule such as `CET-1CEST,M3.5.0,M10.5.0/3`; `offset_at`, `to_local` and `to_utc` apply it,
 including summer time. `DateTime::from_seconds` and `seconds` convert between fields and seconds.

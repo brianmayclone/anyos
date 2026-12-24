@@ -6153,5 +6153,6 @@
   "Save the project file first.": "Speichere zuerst die Projektdatei.",
   "The project file cannot be read.": "Die Projektdatei kann nicht gelesen werden.",
   "The project file cannot be changed.": "Die Projektdatei kann nicht geändert werden.",
-  "The project file cannot be saved.": "Die Projektdatei kann nicht gespeichert werden."
+  "The project file cannot be saved.": "Die Projektdatei kann nicht gespeichert werden.",
+  "Automatic time": "Uhrzeit automatisch"
 }

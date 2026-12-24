@@ -41,6 +41,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "keyboard_number_pad",
             run: crate::drivers::input::keyboard::test_keypad,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "hardware_clock_in_local_time",
+            run: test_local_hardware_clock,
+        },
         TestCase {
             name: "epoch_1980_roundtrip",
             run: test_epoch_1980,
@@ -226,4 +231,22 @@ fn test_unix_roundtrip(ctx: &mut TestContext) {
         unix_in - unix_out
     };
     ctx.expect_true(diff < 2, "unix→dos→unix within 2-second granule");
+}
+
+/// UTC stays the same while the hardware clock moves to local time and back,
+/// and the date changes with it around midnight.
+#[cfg(target_arch = "x86_64")]
+fn test_local_hardware_clock(ctx: &mut TestContext) {
+    use crate::drivers::rtc::{civil, quarters_ahead, read_datetime, set_utc};
+    let before = civil::to_unix(read_datetime());
+    let started = crate::arch::x86::pit::real_ms_since_boot();
+    let late = civil::to_unix((2026, 12, 31, 23, 30, 0));
+    for quarters in [0i8, 4, 8, -14, 56, 0] {
+        set_utc(late, quarters);
+        ctx.expect_eq(quarters_ahead(), quarters, "hardware clock offset");
+        let off = civil::to_unix(read_datetime()) - late;
+        ctx.expect_eq((0..=2).contains(&off), true, "UTC does not move");
+    }
+    let passed = (crate::arch::x86::pit::real_ms_since_boot() - started) / 1000;
+    set_utc(before + passed as i64, 0);
 }

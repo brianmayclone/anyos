@@ -359,14 +359,14 @@ by a little-endian ticket and UID, and 6 to reply. Failure returns
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 30 | `time` | buf_ptr (8 bytes) | 0 | Get RTC time: [year_lo, year_hi, month, day, hour, min, sec, 0] |
+| 30 | `time` | buf_ptr (8 bytes) | 0 | Get the time in UTC: [year_lo, year_hi, month, day, hour, min, sec, ahead]. `ahead` (i8) is how many quarters of an hour the hardware clock is ahead of UTC |
 | 31 | `uptime` | — | ticks | System uptime in PIT ticks |
 | 32 | `sysinfo` | cmd, buf_ptr, buf_size | varies | 0 writes total/free frames, heap used/total, swap total/free pages and swap areas as u32 words. 1 returns the total thread count and writes as many 80-byte entries as fit. 2 returns the CPU count directly and ignores the buffer. 3 reports CPU load. 4 writes a hardware record. Commands 7 and 8 report NUMA and unmatched PCI types. Command 9 accepts a TID in the first four bytes of a 72-byte buffer and writes its immutable 64-byte application ID, UID at offset 64 and capability mask at offset 68; unknown TIDs return `u32::MAX`. Command 10 returns 1 for a caller whose direct, live parent is the protected system AI executable with the same UID and 0 otherwise. On x86-64, 11 returns USB media modes, 12 returns [ACPI power sources](../tests/power/README.md), and 13 returns up to 256 default USB interfaces depending on buffer size. Command 21 requires setup mode and system access on x86-64. Bits 0–6 report PS/2 polling, keyboard data, invalid status, discarded AUX, IRQ1 activity, keyboard enabled and AUX enabled. Bit 7 reports a keyboard make byte since the first query. Command 22 writes the commit the kernel was built from in hexadecimal, followed by `+` and a checksum when its sources were changed, and returns the length, or 0 when it is unknown. Command 20 returns the USB inventory revision without writing a buffer. Compare revisions for equality only. Commands 11, 13 and 20 require device access. Command 13 returns the record count. Each 32-byte record contains little-endian vendor and product IDs at offsets 0 and 2, address, port, interface number, class, subclass, protocol and controller at 4–10, driver binding at 11 (1 for bound), then the NUL-padded class name at 12. |
 | 33 | `dmesg` | buf_ptr, buf_size | bytes_written | Read kernel log ring buffer |
 | 34 | `tick_hz` | — | hz | Get PIT tick frequency in Hz |
 | 35 | `uptime_ms` | — | ms | System uptime in milliseconds (TSC-based, sub-ms precision) |
 | 36 | `sleep_us` | microseconds | 0 | Sleep for N microseconds (high-resolution sleep) |
-| 37 | `set_time` | buf_ptr (8 bytes) | 0 or error | Set RTC date/time. Input: [year_lo, year_hi, month, day, hour, min, sec, 0]. Year must be 2000–2099. Writes directly to CMOS RTC registers |
+| 37 | `set_time` | buf_ptr (8 bytes) | 0 or error | Set the time in UTC. Input as `time` writes it, year 2000–2099, `ahead` −48 to 56. The hardware clock is only written if it does not already show this time plus `ahead`. Times since boot do not change |
 
 ## Swap Control
 
