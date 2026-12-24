@@ -82,7 +82,9 @@ pub(crate) mod lookup;
 pub mod profile;
 pub mod iter;
 pub(crate) mod iterators;
+mod builtin_call;
 mod dense;
+mod legacy_accessors;
 mod literals;
 mod templates;
 pub mod native_array;
@@ -149,19 +151,6 @@ impl LocalSlot {
             LocalSlot::Direct(v) => *v = val,
             LocalSlot::Cell(c) => *c.borrow_mut() = val,
         }
-    }
-
-    /// Promote only long scanner inputs. Subsequent writes invalidate the
-    /// cached receiver through the same cell as a captured binding.
-    fn scan_receiver(&mut self) -> Option<JsValue> {
-        if let LocalSlot::Direct(value) = self {
-            if !matches!(value, JsValue::String(s) if s.len() >= 1024) || is_symbol_value(value) {
-                return None;
-            }
-            let text = core::mem::replace(value, JsValue::Undefined);
-            *self = Self::Cell(Rc::new(CapturedCell::new(text)));
-        }
-        self.as_cell().string_receiver()
     }
 
     /// Get the shared cell (panics if Direct — caller must know this is captured).
@@ -292,6 +281,8 @@ pub struct Vm {
     native_code: crate::native::Arena,
     #[cfg(target_arch = "x86_64")]
     pub(crate) native_after: u32,
+    /// The getter that machine code found when it ended at a property.
+    pub(crate) getter: Option<JsValue>,
     /// The function whose machine code gave control away last. It may still
     /// have to run its last instructions after its frame is gone.
     pub(crate) left_code: Option<Rc<Chunk>>,
@@ -485,6 +476,7 @@ impl Vm {
             stack: Vec::with_capacity(256),
             frames: Vec::new(),
             spare_locals: Vec::new(),
+            getter: None,
             left_code: None,
             names: Default::default(),
             library: None,
@@ -1643,25 +1635,7 @@ impl Vm {
                 }
 
                 // ── Variables ──
-                Op::LoadLocal(slot) | Op::LoadUpdateLocal { slot, .. }
-                | Op::LoadMethodLocal { slot, .. } => {
-                    if let Op::LoadMethodLocal { name, .. } = op {
-                        let frame = &self.frames[frame_idx];
-                        if let Some(Constant::String(key)) = frame.chunk.constants.get(name as usize) {
-                            if let Some(method) = native_string::scanner_method(self, key) {
-                                let frame = &mut self.frames[frame_idx];
-                                if let Some(receiver) = frame.locals.get_mut(slot as usize)
-                                    .and_then(LocalSlot::scan_receiver)
-                                {
-                                    receiver.push_to(&mut self.stack);
-                                    method.push_to(&mut self.stack);
-                                    frame.ip += 2;
-                                    self.steps += 2;
-                                    continue;
-                                }
-                            }
-                        }
-                    }
+                Op::LoadLocal(slot) | Op::LoadUpdateLocal { slot, .. } => {
                     if let Op::LoadUpdateLocal { increment, postfix, .. } = op {
                         if self.update_local_number(frame_idx, slot as usize, increment, postfix) {
                             continue;
@@ -1669,20 +1643,6 @@ impl Vm {
                     }
                     let frame = &self.frames[frame_idx];
                     let local = frame.locals.get(slot as usize);
-                    if let Some(LocalSlot::Cell(cell)) = local {
-                        if let Some(Op::GetPropNamed(index)) = frame.chunk.code.get(frame.ip) {
-                            if matches!(frame.chunk.constants.get(*index as usize),
-                                Some(Constant::String(key)) if key == "length")
-                            {
-                                if let Some(len) = cell.scanned_length() {
-                                    JsValue::Number(len as f64).push_to(&mut self.stack);
-                                    self.frames[frame_idx].ip += 1;
-                                    self.steps += 1;
-                                    continue;
-                                }
-                            }
-                        }
-                    }
                     let val = match local {
                         Some(LocalSlot::Direct(receiver @ (JsValue::Object(_) | JsValue::Array(_)))) => {
                             if let Some((value, count)) = self.read_local_member(frame_idx, receiver) {
@@ -2257,26 +2217,7 @@ impl Vm {
                 Op::LeaveWith => {
                     self.frames[frame_idx].with_scopes.pop();
                 }
-                Op::LoadUpvalue(idx) | Op::LoadMethodUpvalue { slot: idx, .. } => {
-                    if let Op::LoadMethodUpvalue { name, .. } = op {
-                        let frame = &self.frames[frame_idx];
-                        if let (Some(cell), Some(Constant::String(key))) = (
-                            frame.upvalue_cells.get(idx as usize),
-                            frame.chunk.constants.get(name as usize),
-                        ) {
-                            // Resolve the method before evaluating arguments.
-                            // Accessors, bound calls, overrides and non-string
-                            // receivers keep the ordinary property access path.
-                            if let Some(method) = native_string::scanner_method(self, key) {
-                                if let Some(receiver) = cell.string_receiver() {
-                                    receiver.push_to(&mut self.stack);
-                                    method.push_to(&mut self.stack);
-                                    self.frames[frame_idx].ip += 2;
-                                    continue;
-                                }
-                            }
-                        }
-                    }
+                Op::LoadUpvalue(idx) => {
                     let val = self.frames[frame_idx]
                         .upvalue_cells
                         .get(idx as usize)

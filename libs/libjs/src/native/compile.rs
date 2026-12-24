@@ -130,7 +130,7 @@ fn is_supported(chunk: &Chunk, op: Op) -> bool {
     let writable = |flags: &[bool], slot: u16| flags.get(slot as usize) != Some(&false);
     match op {
         LoadConst(index) => return matches!(chunk.constants.get(index as usize), Some(Constant::Number(_) | Constant::String(_))),
-        LoadLocal(slot) | InitLocal(slot) | LoadMethodLocal { slot, .. } => return local(slot),
+        LoadLocal(slot) | InitLocal(slot) => return local(slot),
         StoreLocal(slot) => return local(slot) && writable(&chunk.local_mutable, slot),
         LoadUpdateLocal { slot, .. } => return local(slot) && writable(&chunk.local_mutable, slot),
         CloneLocal(slot) | ResetLocal(slot) => return local(slot),
@@ -145,7 +145,7 @@ fn is_supported(chunk: &Chunk, op: Op) -> bool {
     matches!(
         op,
         LoadUndefined | LoadNull | LoadTrue | LoadFalse | Pop | Dup | DupPair | LoadUpvalue(_)
-            | LoadMethodUpvalue { .. } | Add | Sub | Mul | Div | Mod
+            | Add | Sub | Mul | Div | Mod
             | Neg | BitAnd | BitOr | BitXor | BitNot | Shl | Shr | UShr | Eq | Ne | StrictEq | StrictNe | Lt
             | Le | Gt | Ge | Not | Jump(_) | JumpIfTrue(_) | JumpIfFalse(_) | JumpIfNullish(_) | GetProp
             | SetProp | LoadThis | Nop | Void | Typeof | NewObject | NewArray(_) | Pos | ForInNext
@@ -910,10 +910,10 @@ impl Compiler<'_> {
     // ── Variables ──
 
     /// Push a variable. It must be initialized and no large integer.
-    fn load(&mut self, operand: Operand, no_text: bool) -> Flow {
+    fn load(&mut self, operand: Operand) -> Flow {
         if let Operand::Local(slot) = operand {
             let known = self.known[slot as usize];
-            if known == Known::Number || known == Known::Present && !no_text {
+            if known == Known::Number || known == Known::Present {
                 self.operands.push(operand);
                 return Flow::Next(1);
             }
@@ -925,10 +925,6 @@ impl Compiler<'_> {
             self.asm.jump_if(Cond::Equal, exit);
         }
         self.asm.load32(RAX, base, disp);
-        if no_text {
-            self.asm.cmp32_imm(RAX, STRING);
-            self.asm.jump_if(Cond::Equal, exit);
-        }
         self.asm.sub32_imm(RAX, 1);
         self.asm.cmp32_imm(RAX, FUNCTION);
         self.asm.jump_if(Cond::AboveEqual, exit);
@@ -1519,17 +1515,12 @@ impl Compiler<'_> {
             Op::LoadNull => self.constant(NULL, 0),
             Op::LoadTrue => self.constant(BOOL, 1),
             Op::LoadFalse => self.constant(BOOL, 0),
-            Op::LoadThis => self.load(Operand::This, false),
+            Op::LoadThis => self.load(Operand::This),
             Op::LoadLocal(slot) => {
                 let local = self.local(slot)?;
-                self.load(local, false)
+                self.load(local)
             }
-            Op::LoadMethodLocal { slot, name } => {
-                let local = self.local(slot)?;
-                self.load(local, scans_text(self.chunk, name))
-            }
-            Op::LoadUpvalue(slot) => self.load(Operand::Captured(slot), false),
-            Op::LoadMethodUpvalue { slot, name } => self.load(Operand::Captured(slot), scans_text(self.chunk, name)),
+            Op::LoadUpvalue(slot) => self.load(Operand::Captured(slot)),
             Op::InitLocal(slot) | Op::StoreLocal(slot) => {
                 let initialize = matches!(op, Op::InitLocal(_));
                 match self.local(slot)? {

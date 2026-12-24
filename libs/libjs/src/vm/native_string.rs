@@ -302,83 +302,29 @@ pub fn string_char_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::String(unit.unwrap_or_default().into())
 }
 
-pub(super) fn scanner_method(vm: &Vm, key: &str) -> Option<JsValue> {
-    let proto = vm.string_proto.borrow();
-    let property = proto.properties.get(key)?;
-    let JsValue::Function(func) = &property.value else { return None };
-    let f = func.borrow();
-    if property.is_accessor() || f.this_binding.is_some() || !f.bound_args.is_empty() {
+/// The code unit of a text as `charCodeAt` returns it. None if the arguments
+/// need a conversion.
+#[inline]
+pub(super) fn code_unit(receiver: &JsValue, index: Option<&JsValue>) -> Option<JsValue> {
+    let (JsValue::String(text), Some(&JsValue::Number(index))) = (receiver, index) else { return None };
+    if !(0.0..4e9).contains(&index) || super::is_symbol_value(receiver) {
         return None;
     }
-    let FnKind::Native(method) = f.kind else { return None };
-    let expected: fn(&mut Vm, &[JsValue]) -> JsValue = match key {
-        "charCodeAt" => string_char_code_at,
-        "slice" => string_slice,
-        _ => return None,
-    };
-    core::ptr::fn_addr_eq(method, expected).then(|| property.value.clone())
-}
-
-fn scanner_ascii(receiver: &JsValue) -> Option<bool> {
-    let JsValue::Object(object) = receiver else { return None };
-    match object.borrow().internal_tag.as_deref() {
-        Some("StringScanASCII") => Some(true),
-        Some("StringScanUTF16") => Some(false),
-        _ => None,
-    }
+    Some(JsValue::Number(text.unit_at(index as usize).map_or(f64::NAN, f64::from)))
 }
 
 pub fn string_char_code_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    // Character scanners (CSV, parsers) call this once per code unit. Avoid
-    // cloning the receiver and allocating a Vec<char> for every call.
-    let scanned = scanner_ascii(&vm.current_this);
-    let converted = if scanned.is_some() || (matches!(vm.current_this, JsValue::String(_))
-        && !super::is_symbol_value(&vm.current_this))
-    {
-        None
-    } else {
-        let Some(s) = this_string_checked(vm) else { return JsValue::Undefined };
-        Some(s)
-    };
+    if let Some(unit) = code_unit(&vm.current_this, args.first()) {
+        return unit;
+    }
+    let Some(text) = this_string_checked(vm) else { return JsValue::Undefined };
     let Some(index) = to_integer_or_infinity_for_index(vm, args.first()) else {
         return JsValue::Undefined;
     };
     if index < 0.0 || !index.is_finite() {
         return JsValue::Number(f64::NAN);
     }
-    // Argument conversion can run JavaScript. Only take this borrow
-    // afterwards, once no further calls into user code are needed.
-    let snapshot;
-    let text = match (&converted, &vm.current_this) {
-        (Some(text), _) => text,
-        (_, JsValue::String(text)) => text,
-        (_, JsValue::Object(receiver)) if scanned.is_some() => {
-            snapshot = receiver.borrow();
-            let Some(JsValue::String(text)) = snapshot.primitive_value.as_deref() else {
-                return JsValue::Undefined;
-            };
-            text
-        }
-        _ => return JsValue::Number(f64::NAN),
-    };
-    let index = index as usize;
-    if index >= text.len() {
-        return JsValue::Number(f64::NAN);
-    }
-    if scanned.unwrap_or_else(|| text.unit_len() == text.len()) {
-        return JsValue::Number(text.as_bytes()[index] as f64);
-    }
-    if scanned == Some(false) {
-        if let JsValue::Object(receiver) = &vm.current_this {
-            if let Some(data) = &receiver.borrow().buffer_data {
-                let bytes = data.borrow();
-                return JsValue::Number(bytes.chunks_exact(2).nth(index)
-                    .map_or(f64::NAN, |pair| u16::from_le_bytes([pair[0], pair[1]]) as f64));
-            }
-        }
-    }
-    let unit = text.unit_at(index);
-    JsValue::Number(unit.map_or(f64::NAN, f64::from))
+    JsValue::Number(text.unit_at(index as usize).map_or(f64::NAN, f64::from))
 }
 
 pub fn string_code_point_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -521,17 +467,7 @@ pub fn string_ends_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn string_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    // Scanners often request a small field from a long source. Borrow the
-    // primitive receiver and allocate only the result in the ASCII case.
-    let scanned = scanner_ascii(&vm.current_this);
-    let converted = if scanned.is_some() || (matches!(vm.current_this, JsValue::String(_))
-        && !super::is_symbol_value(&vm.current_this))
-    {
-        None
-    } else {
-        let Some(s) = this_string_checked(vm) else { return JsValue::Undefined };
-        Some(s)
-    };
+    let Some(text) = this_string_checked(vm) else { return JsValue::Undefined };
     let start = match args.first() {
         Some(v) => match arg_to_number_checked(vm, v) {
             Some(n) => n,
@@ -546,29 +482,13 @@ pub fn string_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             None => return JsValue::Undefined,
         },
     };
-    // Argument conversion can run JavaScript. Only take this borrow
-    // afterwards, once no further calls into user code are needed.
-    let snapshot;
-    let text = match (&converted, &vm.current_this) {
-        (Some(text), _) => text,
-        (_, JsValue::String(text)) => text,
-        (_, JsValue::Object(receiver)) if scanned.is_some() => {
-            snapshot = receiver.borrow();
-            let Some(JsValue::String(text)) = snapshot.primitive_value.as_deref() else {
-                return JsValue::Undefined;
-            };
-            text
-        }
-        _ => return JsValue::Undefined,
-    };
-    let ascii = scanned.unwrap_or_else(|| text.unit_len() == text.len());
-    let len = if ascii { text.len() } else { text.unit_len() };
+    let len = text.unit_len();
     let start = resolve_index(start, len);
     let end = resolve_index(end, len);
     if start >= end {
         return JsValue::String(String::new().into());
     }
-    if ascii {
+    if len == text.len() {
         return JsValue::String(String::from(&text[start..end]).into());
     }
     JsValue::String(text.unit_slice(start, end).into())

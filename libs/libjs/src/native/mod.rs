@@ -19,7 +19,7 @@ use crate::bytecode::Chunk;
 use crate::table::{Offsets, Table};
 use crate::text::JsStr;
 use crate::value::{elements, CapturedCell, Elements, JsArray, JsObject, JsValue, Property};
-use crate::vm::fast::{computed_member, scans_text};
+use crate::vm::fast::computed_member;
 use crate::vm::lookup::Protos;
 use crate::vm::{fusion, is_symbol_value, LocalSlot, RealmAllocations, TypeNames, Vm};
 use alloc::boxed::Box;
@@ -97,7 +97,7 @@ pub(crate) fn count_exit(op: Option<&crate::bytecode::Op>, detail: impl FnOnce()
     let mut exits = EXITS.lock().unwrap();
     exits.0 += 1;
     *exits.1.entry(name).or_insert(0) += 1;
-    if exits.0 % 1_000_000 == 0 {
+    if exits.0 % 100_000 == 0 {
         let mut all: Vec<_> = exits.1.iter().collect();
         all.sort_by_key(|(_, count)| core::cmp::Reverse(**count));
         for (name, count) in all.into_iter().take(30) {
@@ -334,7 +334,7 @@ unsafe extern "sysv64" fn call_script(context: *mut Context, count: usize, metho
         let depth = vm.frames.len();
         vm.frames[depth - 1].ip = next;
         let callee = vm.stack.len() - count - 1;
-        if !vm.enter_stack_call(callee, method != 0) {
+        if !vm.enter_stack_call(callee, method != 0) && !(method != 0 && vm.call_simple_builtin(callee)) {
             // An exception may remove the frame whose code this returns to.
             let chunk = vm.frames[depth - 1].chunk.clone();
             if method != 0 {
@@ -378,7 +378,7 @@ unsafe extern "sysv64" fn truthy_take(value: *mut JsValue) -> u32 {
 
 /// Write the property to `out`, which holds no value yet.
 unsafe extern "sysv64" fn get_named(context: *const Context, receiver: *const JsValue, site: *const Site, out: *mut JsValue) -> u32 {
-    match (*site).read((*context).protos, &*receiver) {
+    match (*site).read((*context).protos, &*receiver, &mut (*(*context).vm).getter) {
         Some(value) => {
             out.write(value);
             1
@@ -389,7 +389,7 @@ unsafe extern "sysv64" fn get_named(context: *const Context, receiver: *const Js
 
 /// Replace the receiver by its property.
 unsafe extern "sysv64" fn get_named_top(context: *const Context, receiver: *mut JsValue, site: *const Site) -> u32 {
-    match (*site).read((*context).protos, &*receiver) {
+    match (*site).read((*context).protos, &*receiver, &mut (*(*context).vm).getter) {
         Some(value) => {
             *receiver = value;
             1

@@ -38,6 +38,8 @@ pub(super) const SITE_SEEN: i32 = core::mem::offset_of!(Site, seen_at) as i32;
 
 enum Answer {
     Value(JsValue),
+    /// This function has to run for the value.
+    Getter(JsValue),
     /// The general lookup has to decide.
     Open,
 }
@@ -60,8 +62,10 @@ impl Site {
         }
     }
 
-    /// A property that is plain data, see `member`.
-    pub(super) fn read(&self, protos: &Protos, receiver: &JsValue) -> Option<JsValue> {
+    /// A property that is plain data, see `member`. Otherwise `getter` may
+    /// receive the function that has to run for it.
+    #[inline]
+    pub(super) fn read(&self, protos: &Protos, receiver: &JsValue, getter: &mut Option<JsValue>) -> Option<JsValue> {
         if self.ordinary {
             let answer = match receiver {
                 JsValue::Object(object) => self.of_object(&object.borrow()),
@@ -95,8 +99,13 @@ impl Site {
                 JsValue::String(text) if !text.starts_with("__") => self.above(protos.string, false),
                 _ => Answer::Open,
             };
-            if let Answer::Value(value) = answer {
-                return Some(value);
+            match answer {
+                Answer::Value(value) => return Some(value),
+                Answer::Getter(function) => {
+                    *getter = Some(function);
+                    return None;
+                }
+                Answer::Open => {}
             }
         }
         member(protos, receiver, &self.key)
@@ -109,7 +118,7 @@ impl Site {
         if let Some(slot) = object.properties.position_near(&self.key, self.hash, self.slot.get()) {
             let Some((name, property)) = object.properties.at(slot) else { return Answer::Open };
             if property.is_accessor() {
-                return Answer::Open;
+                return property.getter().map_or(Answer::Open, |getter| Answer::Getter(getter.clone()));
             }
             self.learn(slot, name);
             return Answer::Value(property.value.clone());
@@ -134,11 +143,14 @@ impl Site {
                 let found = object.properties.position_near(&self.above_name.borrow(), self.hash, self.above.get());
                 if let Some(slot) = found {
                     let Some((name, property)) = object.properties.at(slot) else { return Answer::Open };
-                    if property.is_accessor() || matches!(property.value, JsValue::Undefined) {
-                        return Answer::Open;
-                    }
                     if self.above.replace(slot) != slot || !self.above_name.borrow().ptr_eq(name) {
                         self.above_name.replace(name.clone());
+                    }
+                    if property.is_accessor() {
+                        return property.getter().map_or(Answer::Open, |getter| Answer::Getter(getter.clone()));
+                    }
+                    if matches!(property.value, JsValue::Undefined) {
+                        return Answer::Open;
                     }
                     return Answer::Value(property.value.clone());
                 }

@@ -1359,73 +1359,7 @@ impl JsArray {
 }
 
 /// A captured binding shared by all closures over the same variable.
-/// Keep one immutable receiver snapshot for long string scans. Invalidating
-/// it here covers writes through both the enclosing local and sibling
-/// closures. An in-flight method call keeps its original snapshot when
-/// evaluating an argument changes the binding.
-#[derive(Debug)]
-pub struct CapturedCell {
-    value: RefCell<JsValue>,
-    receiver: RefCell<Option<Rc<RefCell<JsObject>>>>,
-}
-
-impl CapturedCell {
-    pub fn new(value: JsValue) -> Self {
-        Self { value: RefCell::new(value), receiver: RefCell::new(None) }
-    }
-
-    pub fn borrow(&self) -> core::cell::Ref<'_, JsValue> {
-        self.value.borrow()
-    }
-
-    pub fn borrow_mut(&self) -> core::cell::RefMut<'_, JsValue> {
-        self.receiver.borrow_mut().take();
-        self.value.borrow_mut()
-    }
-
-    pub fn try_borrow_mut(
-        &self,
-    ) -> Result<core::cell::RefMut<'_, JsValue>, core::cell::BorrowMutError> {
-        let value = self.value.try_borrow_mut()?;
-        self.receiver.borrow_mut().take();
-        Ok(value)
-    }
-
-    pub(crate) fn scanned_length(&self) -> Option<usize> {
-        let cached = self.receiver.borrow();
-        let receiver = cached.as_ref()?.borrow();
-        if let Some(data) = &receiver.buffer_data {
-            return Some(data.borrow().len() / 2);
-        }
-        match receiver.primitive_value.as_deref()? {
-            JsValue::String(s) => Some(s.len()),
-            _ => None,
-        }
-    }
-
-    /// Private VM receiver, used only with unmodified native string methods.
-    pub(crate) fn string_receiver(&self) -> Option<JsValue> {
-        let value = self.borrow();
-        let JsValue::String(text) = &*value else { return None };
-        if text.len() < 1024 || crate::vm::is_symbol_value(&value) {
-            return None;
-        }
-        let mut cached = self.receiver.borrow_mut();
-        let snapshot = cached.get_or_insert_with(|| {
-            let tag = if text.is_ascii() { "StringScanASCII" } else { "StringScanUTF16" };
-            let mut receiver = JsObject::with_tag(tag);
-            // Only private scan receivers carry this UTF-16 byte buffer.
-            // Keep the original text for slice and avoid encoding ASCII.
-            if tag == "StringScanUTF16" {
-                let bytes = crate::units::units(text).flat_map(u16::to_le_bytes).collect();
-                receiver.buffer_data = Some(Rc::new(RefCell::new(bytes)));
-            }
-            receiver.primitive_value = Some(Box::new(value.clone()));
-            Rc::new(RefCell::new(receiver))
-        });
-        Some(JsValue::Object(snapshot.clone()))
-    }
-}
+pub type CapturedCell = RefCell<JsValue>;
 
 /// Variables a function captured. All of its calls share the list.
 pub type Captures = Rc<Vec<Rc<CapturedCell>>>;

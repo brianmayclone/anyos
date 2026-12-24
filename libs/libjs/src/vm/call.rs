@@ -12,7 +12,7 @@ use crate::value::*;
 
 // A native callback may re-enter the VM and grow the operand stack.
 // Move arguments into independent storage, keeping short calls off the heap.
-enum CallArgs {
+pub(super) enum CallArgs {
     Empty,
     One([JsValue; 1]),
     Two([JsValue; 2]),
@@ -22,7 +22,7 @@ enum CallArgs {
 
 impl CallArgs {
     #[inline]
-    fn take(stack: &mut Vec<JsValue>, start: usize) -> Self {
+    pub(super) fn take(stack: &mut Vec<JsValue>, start: usize) -> Self {
         match stack.len() - start {
             0 => Self::Empty,
             1 => Self::One([stack.pop().unwrap()]),
@@ -40,7 +40,7 @@ impl CallArgs {
     }
 
     #[inline]
-    fn as_slice(&self) -> &[JsValue] {
+    pub(super) fn as_slice(&self) -> &[JsValue] {
         match self {
             Self::Empty => &[],
             Self::One(a) => a,
@@ -721,9 +721,9 @@ impl Vm {
     /// Component renderers schedule several callbacks per nesting level.
     /// These frames live on the heap. Keep native re-entry independently
     /// bounded in call_value to protect the much smaller Rust stack.
-    const MAX_CALL_DEPTH: usize = 768;
+    pub(super) const MAX_CALL_DEPTH: usize = 768;
 
-    fn invoke_native(
+    pub(super) fn invoke_native(
         &mut self,
         native_fn: fn(&mut Vm, &[JsValue]) -> JsValue,
         args: &[JsValue],

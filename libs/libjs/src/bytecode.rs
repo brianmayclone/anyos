@@ -111,11 +111,6 @@ pub enum Op {
     StoreName(u16, u16),
     /// Load from closure (upvalue) — (upvalue_index).
     LoadUpvalue(u16),
-    /// A captured receiver followed by Dup/GetPropNamed and a direct call.
-    /// The VM can fuse the three operations for native string scanners.
-    LoadMethodUpvalue { slot: u16, name: u16 },
-    /// Like LoadMethodUpvalue, for a local receiver.
-    LoadMethodLocal { slot: u16, name: u16 },
     /// Store into closure (upvalue).
     StoreUpvalue(u16),
 

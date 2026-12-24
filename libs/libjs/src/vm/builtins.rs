@@ -52,6 +52,7 @@ impl Vm {
             );
             proto.enumerable = false;
             p.properties.insert("__proto__".into(), proto);
+            super::legacy_accessors::install(|name, function| p.set_hidden(name, function));
             p.set_hidden(
                 String::from("hasOwnProperty"),
                 native_fn_with_length("hasOwnProperty", native_object::object_has_own_property, 1),

@@ -67,12 +67,6 @@ pub(crate) fn plain_equality(a: &JsValue, b: &JsValue) -> Option<bool> {
     }
 }
 
-/// Methods for which the complete loop turns a long text into a buffer that
-/// is quick to read.
-pub(crate) fn scans_text(chunk: &crate::bytecode::Chunk, name: u16) -> bool {
-    matches!(chunk.constants.get(name as usize), Some(Constant::String(name)) if name == "charCodeAt" || name == "slice")
-}
-
 /// The next key of a `for`-`in` loop, whose rest is an array.
 #[inline]
 pub(crate) fn next_key(keys: &JsValue) -> Option<JsValue> {
@@ -112,6 +106,35 @@ impl Vm {
     #[inline(always)]
     pub(crate) fn stopped(&self) -> bool {
         self.unwinding || self.pending_exception.is_some() || self.frames.len() <= self.run_target_depth
+    }
+
+    /// Call the getter that machine code found for the property which the
+    /// current instruction reads. False if the complete loop has to go on.
+    fn start_getter(&mut self, getter: JsValue) -> bool {
+        let frame = self.frames.len() - 1;
+        let Op::GetPropNamed(name) = self.frames[frame].chunk.code[self.frames[frame].ip] else { return false };
+        if self.stopped() {
+            return false;
+        }
+        let callee = self.stack.len();
+        getter.push_to(&mut self.stack);
+        self.frames[frame].ip += 1;
+        self.steps += 1;
+        if self.enter_stack_call(callee, true) {
+            return true;
+        }
+        if let Constant::String(name) = &self.frames[frame].chunk.constants[name as usize] {
+            let outer = core::mem::replace(&mut self.current_property_name, name.clone());
+            let called = self.call_simple_builtin(callee);
+            self.current_property_name = outer;
+            if called {
+                return !self.stopped();
+            }
+        }
+        self.stack.pop();
+        self.steps -= 1;
+        self.frames[frame].ip -= 1;
+        false
     }
 
     /// Return the only operand of the frame to a caller in the same run.
@@ -205,9 +228,7 @@ impl Vm {
                         if let Some(Op::GetPropNamed(key)) = code.get(pc + 1) {
                             let Some(found) = member(&protos, value, name!(*key)) else {
                                 value.push_copy(stack);
-                                pc += 1;
-                                left -= 1;
-                                break;
+                                next!(1);
                             };
                             found.push_to(stack);
                             next!(2);
@@ -312,10 +333,18 @@ impl Vm {
                             vm.steps += (budget - left) as u64;
                             if context.switched == crate::native::Switched::Yes {
                                 vm.frames.last_mut().unwrap().ip = pc;
+                                if let Some(getter) = vm.getter.take() {
+                                    return vm.start_getter(getter);
+                                }
                             }
                             return !vm.stopped();
                         }
                         stack.set_len(context.sp.offset_from(start) as usize);
+                    }
+                    if let Some(getter) = self.getter.take() {
+                        frame.ip = pc;
+                        self.steps += (budget - left) as u64;
+                        return self.start_getter(getter);
                     }
                     #[cfg(feature = "exit-profile")]
                     crate::native::count_exit(code.get(pc), || {
@@ -326,11 +355,11 @@ impl Vm {
                             JsValue::Function(_) => "function", JsValue::BigInt(_) => "bigint",
                         });
                         let held = match code.get(pc) {
-                            Some(Op::LoadLocal(slot) | Op::LoadUpdateLocal { slot, .. } | Op::LoadMethodLocal { slot, .. }) => {
+                            Some(Op::LoadLocal(slot) | Op::LoadUpdateLocal { slot, .. }) => {
                                 let shared = matches!(locals.get(*slot as usize), Some(LocalSlot::Cell(_)));
                                 return format!("{shared} {}", kind(locals.get(*slot as usize).map(|slot| slot.get()).as_ref()));
                             }
-                            Some(Op::LoadUpvalue(slot) | Op::LoadMethodUpvalue { slot, .. }) => {
+                            Some(Op::LoadUpvalue(slot)) => {
                                 return kind(cells.get(*slot as usize).map(|cell| cell.borrow().clone()).as_ref()).into();
                             }
                             _ => &stack[base..],
@@ -350,38 +379,14 @@ impl Vm {
                     Some(LocalSlot::Direct(value)) => push_or_read!(value),
                     Some(LocalSlot::Cell(cell)) => {
                         let value = cell.borrow();
-                        if matches!(*value, JsValue::String(_)) && matches!(code.get(pc + 1), Some(Op::GetPropNamed(_))) {
-                            break;
-                        }
                         push_or_read!(&value)
                     }
                     None => break,
                 },
-                Op::LoadMethodLocal { slot, name } => {
-                    let Some(LocalSlot::Direct(value)) = locals.get(slot as usize) else { break };
-                    if matches!(value, JsValue::Empty)
-                        || matches!(value, JsValue::String(text) if text.len() >= 256) && scans_text(chunk, name)
-                    {
-                        break;
-                    }
-                    value.push_copy(stack);
-                    next!(1);
-                }
                 Op::LoadUpvalue(slot) => {
                     let Some(cell) = cells.get(slot as usize) else { break };
                     let value = cell.borrow();
                     push_or_read!(&value)
-                }
-                Op::LoadMethodUpvalue { slot, name } => {
-                    let Some(cell) = cells.get(slot as usize) else { break };
-                    let value = cell.borrow();
-                    if matches!(*value, JsValue::Empty)
-                        || matches!(&*value, JsValue::String(text) if text.len() >= 256) && scans_text(chunk, name)
-                    {
-                        break;
-                    }
-                    value.push_copy(stack);
-                    next!(1);
                 }
                 Op::LoadThis if !frame.global_this => push_or_read!(&frame.this_val),
                 Op::LoadConst(index) => {
@@ -490,9 +495,10 @@ impl Vm {
                             next!(2);
                         }
                         Some(&Op::GetPropNamed(key)) => {
-                            let Some(value) = member(&protos, top, name!(key)) else { break };
-                            value.push_to(stack);
-                            next!(2);
+                            if let Some(value) = member(&protos, top, name!(key)) {
+                                value.push_to(stack);
+                                next!(2);
+                            }
                         }
                         _ => {}
                     }
@@ -614,9 +620,27 @@ impl Vm {
                 }
                 Op::GetPropNamed(key) => {
                     let Some(receiver) = stack.last_mut() else { break };
-                    let Some(value) = member(&protos, receiver, name!(key)) else { break };
-                    *receiver = value;
-                    next!(1);
+                    let key = name!(key);
+                    if let Some(value) = member(&protos, receiver, key) {
+                        *receiver = value;
+                        next!(1);
+                    }
+                    // Run a getter like the call of a method.
+                    if key.as_bytes().first() == Some(&b'#') || stack.len() <= base {
+                        break;
+                    }
+                    let Found::Getter(getter) = find(&protos, &stack[stack.len() - 1], key, key.key_hash()) else { break };
+                    let callee = stack.len();
+                    getter.push_to(stack);
+                    frame.ip = pc + 1;
+                    self.steps += (budget - left) as u64 + 1;
+                    if self.enter_stack_call(callee, true) {
+                        return true;
+                    }
+                    self.stack.pop();
+                    self.steps -= 1;
+                    self.frames[depth - 1].ip = pc;
+                    return false;
                 }
                 Op::GetProp => {
                     let [.., receiver, key] = &stack[base..] else { break };
@@ -691,6 +715,9 @@ impl Vm {
                     self.steps += (budget - left) as u64 + 1;
                     if self.enter_stack_call(callee, method) {
                         return true;
+                    }
+                    if method && self.call_simple_builtin(callee) {
+                        return !self.stopped();
                     }
                     self.steps -= 1;
                     self.frames[depth - 1].ip = pc;
