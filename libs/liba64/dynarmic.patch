@@ -34,19 +34,21 @@ index ad7df25..ee099d1 100644
  
  void ExceptionHandler::SetFastmemCallback(std::function<FakeCall(u64)>) {
 diff --git a/src/dynarmic/backend/x64/a64_emit_x64.cpp b/src/dynarmic/backend/x64/a64_emit_x64.cpp
-index cec7813..574cde5 100644
+index cec7813..f1c28ba 100644
 --- a/src/dynarmic/backend/x64/a64_emit_x64.cpp
 +++ b/src/dynarmic/backend/x64/a64_emit_x64.cpp
-@@ -5,6 +5,8 @@
+@@ -5,6 +5,10 @@
  
  #include "dynarmic/backend/x64/a64_emit_x64.h"
  
++#include <utility>
++
 +#include <sys/mman.h>
 +
  #include <fmt/format.h>
  #include <fmt/ostream.h>
  #include <mcl/assert.hpp>
-@@ -52,7 +54,14 @@ FP::FPCR A64EmitContext::FPCR(bool fpcr_controlled) const {
+@@ -52,7 +56,14 @@ FP::FPCR A64EmitContext::FPCR(bool fpcr_controlled) const {
  A64EmitX64::A64EmitX64(BlockOfCode& code, A64::UserConfig conf, A64::Jit* jit_interface)
          : EmitX64(code), conf(conf), jit_interface{jit_interface} {
      GenMemory128Accessors();
@@ -62,7 +64,7 @@ index cec7813..574cde5 100644
      GenTerminalHandlers();
      code.PreludeComplete();
      ClearFastDispatchTable();
-@@ -62,7 +71,11 @@ A64EmitX64::A64EmitX64(BlockOfCode& code, A64::UserConfig conf, A64::Jit* jit_in
+@@ -62,7 +73,11 @@ A64EmitX64::A64EmitX64(BlockOfCode& code, A64::UserConfig conf, A64::Jit* jit_in
      });
  }
  
@@ -75,7 +77,7 @@ index cec7813..574cde5 100644
  
  A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
      if (conf.very_verbose_debugging_output) {
-@@ -91,6 +104,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
+@@ -91,12 +106,56 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
      // Start emitting.
      code.align();
      const u8* const entrypoint = code.getCurr();
@@ -83,7 +85,72 @@ index cec7813..574cde5 100644
  
      ASSERT(block.GetCondition() == IR::Cond::AL);
  
-@@ -137,6 +151,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
++    // The value whose flags the host has right now.
++    const IR::Inst* flags_of = nullptr;
++
+     for (auto iter = block.begin(); iter != block.end(); ++iter) {
+         IR::Inst* inst = &*iter;
+ 
++        const IR::Opcode opcode = inst->GetOpcode();
++        const IR::Inst* next_flags = nullptr;
++        bool keeps_flags = false;
++        switch (opcode) {
++        case IR::Opcode::Add32:
++        case IR::Opcode::Add64:
++        case IR::Opcode::Sub32:
++        case IR::Opcode::Sub64:
++            next_flags = inst->GetAssociatedPseudoOperation(IR::Opcode::GetNZCVFromOp);
++            break;
++        case IR::Opcode::GetNZCVFromOp:
++            // Either the operation before has made them, or it tests the value now.
++            next_flags = inst;
++            keeps_flags = flags_of == inst;
++            break;
++        case IR::Opcode::A64SetNZCV:
++            keeps_flags = flags_of && !inst->GetArg(0).IsImmediate() && inst->GetArg(0).GetInst() == flags_of;
++            next_flags = keeps_flags ? flags_of : nullptr;
++            break;
++        case IR::Opcode::A64GetW:
++        case IR::Opcode::A64GetX:
++        case IR::Opcode::A64GetSP:
++        case IR::Opcode::A64SetW:
++        case IR::Opcode::A64SetX:
++        case IR::Opcode::A64SetSP:
++            // Only moves.
++            next_flags = flags_of;
++            keeps_flags = flags_of != nullptr;
++            break;
++        case IR::Opcode::ConditionalSelect32:
++        case IR::Opcode::ConditionalSelect64:
++            next_flags = ctx.flags_in_host ? flags_of : nullptr;
++            keeps_flags = ctx.flags_in_host;
++            break;
++        default:
++            break;
++        }
++        reg_alloc.keep_flags = keeps_flags;
++        ctx.flags_in_host = keeps_flags && (ctx.flags_in_host || opcode == IR::Opcode::A64SetNZCV);
++
+         // Call the relevant Emit* member function.
+         switch (inst->GetOpcode()) {
+ #define OPCODE(name, type, ...)            \
+@@ -119,6 +178,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
+         }
+ 
+         ctx.reg_alloc.EndOfAllocScope();
++        flags_of = next_flags;
+ 
+         if (conf.very_verbose_debugging_output) {
+             EmitVerboseDebuggingOutput(reg_alloc);
+@@ -127,6 +187,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
+ 
+     reg_alloc.AssertNoMoreUses();
+ 
++    terminal_flags_in_host = ctx.flags_in_host && !conf.enable_cycle_counting && !conf.very_verbose_debugging_output;
+     if (conf.enable_cycle_counting) {
+         EmitAddCycles(block.CycleCount());
+     }
+@@ -137,6 +198,7 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
          deferred_emit();
      }
      code.int3();
@@ -91,7 +158,7 @@ index cec7813..574cde5 100644
  
      const size_t size = static_cast<size_t>(code.getCurr() - entrypoint);
  
-@@ -146,9 +161,76 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
+@@ -146,9 +208,76 @@ A64EmitX64::BlockDescriptor A64EmitX64::Emit(IR::Block& block) {
      const auto range = boost::icl::discrete_interval<u64>::closed(descriptor.PC(), end_location.PC() - 1);
      block_ranges.AddRange(range, descriptor);
  
@@ -168,7 +235,7 @@ index cec7813..574cde5 100644
  void A64EmitX64::ClearCache() {
      EmitX64::ClearCache();
      block_ranges.ClearCache();
-@@ -162,7 +244,9 @@ void A64EmitX64::InvalidateCacheRanges(const boost::icl::interval_set<u64>& rang
+@@ -162,7 +291,9 @@ void A64EmitX64::InvalidateCacheRanges(const boost::icl::interval_set<u64>& rang
  
  void A64EmitX64::ClearFastDispatchTable() {
      if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
@@ -179,7 +246,7 @@ index cec7813..574cde5 100644
      }
  }
  
-@@ -183,7 +267,7 @@ void A64EmitX64::GenTerminalHandlers() {
+@@ -183,7 +314,7 @@ void A64EmitX64::GenTerminalHandlers() {
      Xbyak::Label fast_dispatch_cache_miss, rsb_cache_miss;
  
      code.align();
@@ -188,7 +255,7 @@ index cec7813..574cde5 100644
      calculate_location_descriptor();
      code.mov(eax, dword[r15 + offsetof(A64JitState, rsb_ptr)]);
      code.sub(eax, 1);
-@@ -201,14 +285,16 @@ void A64EmitX64::GenTerminalHandlers() {
+@@ -201,14 +332,16 @@ void A64EmitX64::GenTerminalHandlers() {
  
      if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
          code.align();
@@ -210,7 +277,7 @@ index cec7813..574cde5 100644
          code.and_(ebp, fast_dispatch_table_mask);
          code.lea(rbp, ptr[r12 + rbp]);
          code.cmp(rbx, qword[rbp + offsetof(FastDispatchEntry, location_descriptor)]);
-@@ -223,10 +309,11 @@ void A64EmitX64::GenTerminalHandlers() {
+@@ -223,10 +356,11 @@ void A64EmitX64::GenTerminalHandlers() {
  
          code.align();
          fast_dispatch_table_lookup = code.getCurr<FastDispatchEntry& (*)(u64)>();
@@ -226,7 +293,7 @@ index cec7813..574cde5 100644
          code.and_(code.ABI_PARAM1.cvt32(), fast_dispatch_table_mask);
          code.lea(code.ABI_RETURN, code.ptr[code.ABI_PARAM2 + code.ABI_PARAM1]);
          code.ret();
-@@ -517,8 +604,12 @@ void A64EmitX64::EmitA64DataSynchronizationBarrier(A64EmitContext&, IR::Inst*) {
+@@ -517,8 +651,12 @@ void A64EmitX64::EmitA64DataSynchronizationBarrier(A64EmitContext&, IR::Inst*) {
      code.lfence();
  }
  
@@ -241,7 +308,7 @@ index cec7813..574cde5 100644
  }
  
  void A64EmitX64::EmitA64InstructionSynchronizationBarrier(A64EmitContext& ctx, IR::Inst*) {
-@@ -559,7 +650,7 @@ void A64EmitX64::EmitA64GetDCZID(A64EmitContext& ctx, IR::Inst* inst) {
+@@ -559,7 +697,7 @@ void A64EmitX64::EmitA64GetDCZID(A64EmitContext& ctx, IR::Inst* inst) {
  void A64EmitX64::EmitA64GetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
      const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr();
      if (conf.tpidr_el0) {
@@ -250,7 +317,7 @@ index cec7813..574cde5 100644
          code.mov(result, qword[result]);
      } else {
          code.xor_(result.cvt32(), result.cvt32());
-@@ -570,7 +661,7 @@ void A64EmitX64::EmitA64GetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
+@@ -570,7 +708,7 @@ void A64EmitX64::EmitA64GetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
  void A64EmitX64::EmitA64GetTPIDRRO(A64EmitContext& ctx, IR::Inst* inst) {
      const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr();
      if (conf.tpidrro_el0) {
@@ -259,7 +326,7 @@ index cec7813..574cde5 100644
          code.mov(result, qword[result]);
      } else {
          code.xor_(result.cvt32(), result.cvt32());
-@@ -583,7 +674,7 @@ void A64EmitX64::EmitA64SetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
+@@ -583,7 +721,7 @@ void A64EmitX64::EmitA64SetTPIDR(A64EmitContext& ctx, IR::Inst* inst) {
      const Xbyak::Reg64 value = ctx.reg_alloc.UseGpr(args[0]);
      const Xbyak::Reg64 addr = ctx.reg_alloc.ScratchGpr();
      if (conf.tpidr_el0) {
@@ -268,7 +335,7 @@ index cec7813..574cde5 100644
          code.mov(qword[addr], value);
      }
  }
-@@ -630,6 +721,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
+@@ -630,6 +768,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
          code.cmp(dword[r15 + offsetof(A64JitState, halt_reason)], 0);
  
          patch_information[terminal.next].jz.push_back(code.getCurr());
@@ -276,7 +343,7 @@ index cec7813..574cde5 100644
          if (const auto next_bb = GetBasicBlock(terminal.next)) {
              EmitPatchJz(terminal.next, next_bb->entrypoint);
          } else {
-@@ -651,6 +743,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::Location
+@@ -651,6 +790,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::Location
      }
  
      patch_information[terminal.next].jmp.push_back(code.getCurr());
@@ -284,7 +351,7 @@ index cec7813..574cde5 100644
      if (auto next_bb = GetBasicBlock(terminal.next)) {
          EmitPatchJmp(terminal.next, next_bb->entrypoint);
      } else {
-@@ -664,7 +757,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::PopRSBHint, IR::LocationDescriptor,
+@@ -664,7 +804,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::PopRSBHint, IR::LocationDescriptor,
          return;
      }
  
@@ -293,7 +360,7 @@ index cec7813..574cde5 100644
  }
  
  void A64EmitX64::EmitTerminalImpl(IR::Term::FastDispatchHint, IR::LocationDescriptor, bool is_single_step) {
-@@ -673,7 +766,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::FastDispatchHint, IR::LocationDescri
+@@ -673,7 +813,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::FastDispatchHint, IR::LocationDescri
          return;
      }
  
@@ -302,9 +369,36 @@ index cec7813..574cde5 100644
  }
  
  void A64EmitX64::EmitTerminalImpl(IR::Term::If terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
-@@ -702,7 +795,7 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::CheckBit terminal, IR::LocationDescr
+@@ -683,16 +823,21 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::If terminal, IR::LocationDescriptor
+         EmitTerminal(terminal.then_, initial_location, is_single_step);
+         break;
+     default:
+-        Xbyak::Label pass = EmitCond(terminal.if_);
+-        EmitTerminal(terminal.else_, initial_location, is_single_step);
++        // The way back to the start of a loop comes first: one jump less for each round.
++        const auto* link = boost::get<IR::Term::LinkBlock>(&terminal.then_);
++        const bool loop = link && A64::LocationDescriptor{link->next}.PC() <= A64::LocationDescriptor{initial_location}.PC();
++        const IR::Cond cond = loop ? static_cast<IR::Cond>(static_cast<size_t>(terminal.if_) ^ 1) : terminal.if_;
++        Xbyak::Label pass = EmitCond(cond, std::exchange(terminal_flags_in_host, false));
++        EmitTerminal(loop ? terminal.then_ : terminal.else_, initial_location, is_single_step);
+         code.L(pass);
+-        EmitTerminal(terminal.then_, initial_location, is_single_step);
++        EmitTerminal(loop ? terminal.else_ : terminal.then_, initial_location, is_single_step);
+         break;
+     }
+ }
+ 
+ void A64EmitX64::EmitTerminalImpl(IR::Term::CheckBit terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
+     Xbyak::Label fail;
++    terminal_flags_in_host = false;
+     code.cmp(code.byte[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, check_bit)], u8(0));
+     code.jz(fail);
+     EmitTerminal(terminal.then_, initial_location, is_single_step);
+@@ -701,8 +846,9 @@ void A64EmitX64::EmitTerminalImpl(IR::Term::CheckBit terminal, IR::LocationDescr
+ }
  
  void A64EmitX64::EmitTerminalImpl(IR::Term::CheckHalt terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
++    terminal_flags_in_host = false;
      code.cmp(dword[r15 + offsetof(A64JitState, halt_reason)], 0);
 -    code.jne(code.GetForceReturnFromRunCodeAddress());
 +    code.JneHandler(2);  // forced return
@@ -312,7 +406,7 @@ index cec7813..574cde5 100644
  }
  
 diff --git a/src/dynarmic/backend/x64/a64_emit_x64.h b/src/dynarmic/backend/x64/a64_emit_x64.h
-index ed49315..99cf4da 100644
+index ed49315..0875199 100644
 --- a/src/dynarmic/backend/x64/a64_emit_x64.h
 +++ b/src/dynarmic/backend/x64/a64_emit_x64.h
 @@ -47,6 +47,9 @@ public:
@@ -349,6 +443,15 @@ index ed49315..99cf4da 100644
  
      const void* terminal_handler_pop_rsb_hint;
      const void* terminal_handler_fast_dispatch_hint = nullptr;
+@@ -123,6 +134,8 @@ protected:
+     void EmitExclusiveWriteMemoryInline(A64EmitContext& ctx, IR::Inst* inst);
+ 
+     // Terminal instruction emitters
++    /// The flags still are in the host when the terminal of the block is emitted.
++    bool terminal_flags_in_host = false;
+     void EmitTerminalImpl(IR::Term::Interpret terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
+     void EmitTerminalImpl(IR::Term::ReturnToDispatch terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
+     void EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
 diff --git a/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp b/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp
 index 450b16d..db07211 100644
 --- a/src/dynarmic/backend/x64/a64_emit_x64_memory.cpp
@@ -1050,7 +1153,7 @@ index 1ecd830..f30fae1 100644
      code.CallFunction(fn);
  }
 diff --git a/src/dynarmic/backend/x64/emit_x64.cpp b/src/dynarmic/backend/x64/emit_x64.cpp
-index 902ddef..eb85248 100644
+index 902ddef..9be41d1 100644
 --- a/src/dynarmic/backend/x64/emit_x64.cpp
 +++ b/src/dynarmic/backend/x64/emit_x64.cpp
 @@ -89,6 +89,7 @@ void EmitX64::PushRSBHelper(Xbyak::Reg64 loc_desc_reg, Xbyak::Reg64 index_reg, I
@@ -1061,11 +1164,78 @@ index 902ddef..eb85248 100644
      EmitPatchMovRcx(target_code_ptr);
  
      code.mov(qword[r15 + index_reg * 8 + code.GetJitStateInfo().offsetof_rsb_location_descriptors], loc_desc_reg);
+@@ -276,12 +277,15 @@ void EmitX64::EmitAddCycles(size_t cycles) {
+     code.sub(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], static_cast<u32>(cycles));
+ }
+ 
+-Xbyak::Label EmitX64::EmitCond(IR::Cond cond) {
++Xbyak::Label EmitX64::EmitCond(IR::Cond cond, bool flags_in_host) {
+     Xbyak::Label pass;
+ 
+-    code.mov(eax, dword[r15 + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
+-
+-    code.LoadRequiredFlagsForCondFromRax(cond);
++    if (!flags_in_host) {
++        code.mov(eax, dword[r15 + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
++        code.LoadRequiredFlagsForCondFromRax(cond);
++    } else if (cond == IR::Cond::HI || cond == IR::Cond::LS) {
++        code.cmc();
++    }
+ 
+     switch (cond) {
+     case IR::Cond::EQ:
+diff --git a/src/dynarmic/backend/x64/emit_x64.h b/src/dynarmic/backend/x64/emit_x64.h
+index 5a46f04..d6c55bb 100644
+--- a/src/dynarmic/backend/x64/emit_x64.h
++++ b/src/dynarmic/backend/x64/emit_x64.h
+@@ -63,6 +63,9 @@ struct EmitContext {
+     IR::Block& block;
+ 
+     std::vector<std::function<void()>> deferred_emits;
++
++    /// SF, ZF, CF and OF of the host are N, Z, C and V of the guest.
++    bool flags_in_host = false;
+ };
+ 
+ using SharedLabel = std::shared_ptr<Xbyak::Label>;
+@@ -103,7 +106,7 @@ protected:
+     // Helpers
+     virtual std::string LocationDescriptorToFriendlyName(const IR::LocationDescriptor&) const = 0;
+     void EmitAddCycles(size_t cycles);
+-    Xbyak::Label EmitCond(IR::Cond cond);
++    Xbyak::Label EmitCond(IR::Cond cond, bool flags_in_host = false);
+     BlockDescriptor RegisterBlock(const IR::LocationDescriptor& location_descriptor, CodePtr entrypoint, size_t size);
+     void PushRSBHelper(Xbyak::Reg64 loc_desc_reg, Xbyak::Reg64 index_reg, IR::LocationDescriptor target);
+ 
 diff --git a/src/dynarmic/backend/x64/emit_x64_data_processing.cpp b/src/dynarmic/backend/x64/emit_x64_data_processing.cpp
-index 98197c2..70bb1bb 100644
+index 98197c2..7bdb608 100644
 --- a/src/dynarmic/backend/x64/emit_x64_data_processing.cpp
 +++ b/src/dynarmic/backend/x64/emit_x64_data_processing.cpp
-@@ -1514,6 +1514,12 @@ void EmitX64::EmitZeroExtendHalfToLong(EmitContext& ctx, IR::Inst* inst) {
+@@ -136,13 +136,19 @@ void EmitX64::EmitTestBit(EmitContext& ctx, IR::Inst* inst) {
+ 
+ static void EmitConditionalSelect(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bitsize) {
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+-    const Xbyak::Reg32 nzcv = ctx.reg_alloc.ScratchGpr(HostLoc::RAX).cvt32();
++    if (!ctx.flags_in_host) {
++        ctx.reg_alloc.ScratchGpr(HostLoc::RAX);
++    }
+     const Xbyak::Reg then_ = ctx.reg_alloc.UseGpr(args[1]).changeBit(bitsize);
+     const Xbyak::Reg else_ = ctx.reg_alloc.UseScratchGpr(args[2]).changeBit(bitsize);
+ 
+-    code.mov(nzcv, dword[r15 + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
+-
+-    code.LoadRequiredFlagsForCondFromRax(args[0].GetImmediateCond());
++    if (!ctx.flags_in_host) {
++        code.mov(eax, dword[r15 + code.GetJitStateInfo().offsetof_cpsr_nzcv]);
++        code.LoadRequiredFlagsForCondFromRax(args[0].GetImmediateCond());
++    } else if (args[0].GetImmediateCond() == IR::Cond::HI || args[0].GetImmediateCond() == IR::Cond::LS) {
++        code.cmc();
++        ctx.flags_in_host = false;
++    }
+ 
+     switch (args[0].GetImmediateCond()) {
+     case IR::Cond::EQ:
+@@ -1514,6 +1520,12 @@ void EmitX64::EmitZeroExtendHalfToLong(EmitContext& ctx, IR::Inst* inst) {
  
  void EmitX64::EmitZeroExtendWordToLong(EmitContext& ctx, IR::Inst* inst) {
      auto args = ctx.reg_alloc.GetArgumentInfo(inst);
@@ -1078,7 +1248,7 @@ index 98197c2..70bb1bb 100644
      const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(args[0]);
      code.mov(result.cvt32(), result.cvt32());  // x64 zeros upper 32 bits on a 32-bit move
      ctx.reg_alloc.DefineValue(inst, result);
-@@ -1528,7 +1534,10 @@ void EmitX64::EmitZeroExtendLongToQuad(EmitContext& ctx, IR::Inst* inst) {
+@@ -1528,7 +1540,10 @@ void EmitX64::EmitZeroExtendLongToQuad(EmitContext& ctx, IR::Inst* inst) {
          ctx.reg_alloc.DefineValue(inst, result);
      } else {
          const Xbyak::Xmm result = ctx.reg_alloc.UseScratchXmm(args[0]);
@@ -1187,6 +1357,48 @@ index 0018237..c251687 100644
          return;
      }
  
+diff --git a/src/dynarmic/backend/x64/reg_alloc.cpp b/src/dynarmic/backend/x64/reg_alloc.cpp
+index 61a3a6c..5f645d6 100644
+--- a/src/dynarmic/backend/x64/reg_alloc.cpp
++++ b/src/dynarmic/backend/x64/reg_alloc.cpp
+@@ -408,6 +408,14 @@ HostLoc RegAlloc::UseScratchImpl(IR::Value use_value, const std::vector<HostLoc>
+     const bool can_use_current_location = std::find(desired_locations.begin(), desired_locations.end(), current_location) != desired_locations.end();
+     if (can_use_current_location && !LocInfo(current_location).IsLocked()) {
+         if (!LocInfo(current_location).IsLastUse()) {
++            // The value is needed again. A copy in a free register is cheaper than the way through memory.
++            for (const HostLoc free : desired_locations) {
++                if (LocInfo(free).IsEmpty() && !LocInfo(free).IsLocked()) {
++                    CopyToScratch(bit_width, free, current_location);
++                    LocInfo(free).WriteLock();
++                    return free;
++                }
++            }
+             MoveOutOfTheWay(current_location);
+         } else {
+             LocInfo(current_location).SetLastUse();
+@@ -575,7 +583,7 @@ HostLoc RegAlloc::LoadImmediate(IR::Value imm, HostLoc host_loc) {
+     if (HostLocIsGPR(host_loc)) {
+         const Xbyak::Reg64 reg = HostLocToReg64(host_loc);
+         const u64 imm_value = imm.GetImmediateAsU64();
+-        if (imm_value == 0) {
++        if (imm_value == 0 && !keep_flags) {
+             code.xor_(reg.cvt32(), reg.cvt32());
+         } else {
+             code.mov(reg, imm_value);
+diff --git a/src/dynarmic/backend/x64/reg_alloc.h b/src/dynarmic/backend/x64/reg_alloc.h
+index 19debf5..ebe3efe 100644
+--- a/src/dynarmic/backend/x64/reg_alloc.h
++++ b/src/dynarmic/backend/x64/reg_alloc.h
+@@ -109,6 +109,9 @@ public:
+ 
+     explicit RegAlloc(BlockOfCode& code, std::vector<HostLoc> gpr_order, std::vector<HostLoc> xmm_order);
+ 
++    /// The flags of the host are still needed: allocating must not change them.
++    bool keep_flags = false;
++
+     ArgumentInfo GetArgumentInfo(IR::Inst* inst);
+     void RegisterPseudoOperation(IR::Inst* inst);
+     bool IsValueLive(IR::Inst* inst) const;
 diff --git a/src/dynarmic/frontend/A64/a64_ir_emitter.cpp b/src/dynarmic/frontend/A64/a64_ir_emitter.cpp
 index 3f5a70b..7821a96 100644
 --- a/src/dynarmic/frontend/A64/a64_ir_emitter.cpp

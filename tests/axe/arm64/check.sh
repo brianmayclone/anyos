@@ -23,4 +23,5 @@ while [ $n -lt 10 ]; do
 done
 echo "threads ok"
 python3 "$here/instructions.py" "$work" "$table" "${SEED:-1}" "${COUNT:-200}" "$objdump" "$qemu -cpu max" "$work/run"
+python3 "$here/flags.py" "$work" "$qemu -cpu max" "$work/run"
 python3 "$here/cache.py" "$work"

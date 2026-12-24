@@ -29,6 +29,10 @@ pinned sources, for Linux or for Android. `dynarmic.patch` holds our changes:
 - Ordered loads are plain loads, barriers only cost something where x86-64
   needs one.
 - Scalar floating point stays in vector registers.
+- Branches and conditional selects use the flags of the processor while they
+  still belong to the last comparison, instead of reading them from memory.
+  The way back to the start of a loop comes first.
+- A value that is needed again is copied to a free register, not to memory.
 - `yield` no longer raises an exception.
 - Unknown instructions stop at once. Before, the translator read on behind
   them, even past the end of the code.
@@ -46,7 +50,8 @@ in between. A value that changed and changed back is not noticed (ABA). The
 usual loops made by compilers are not affected.
 
 `tests/axe/arm64/check.sh` tests the interface with code that changes itself,
-77 atomic cases and random data processing instructions against QEMU, and
+77 atomic cases, every condition after 35 kinds of comparison and random data processing
+instructions against QEMU, and
 four threads that share counters, a lock and a store-load ordering test.
 Loads and stores are only covered by the test programs.
 
@@ -56,25 +61,29 @@ Loads and stores are only covered by the test programs.
 was also busy with other work. Values are multiples of the native time.
 All results were identical to native code.
 
-| Test | native (ms) | QEMU 10.2.1 | dynarmic unchanged | liba64 |
+| Test | native (ms) | QEMU 10.2.1 | liba64 on 23 December | liba64 |
 |---|---:|---:|---:|---:|
-| hash | 61 | 2.4x | 2.7x | 2.8x |
-| sort | 92 | 2.3x | 2.1x | 2.1x |
-| calls | 23 | 9.2x | 3.4x | 3.6x |
-| interp | 48 | 22.6x | 2.7x | 2.7x |
-| virtual | 65 | 12.6x | 1.9x | 1.9x |
-| copy | 43 | 6.0x | 3.4x | 4.3x |
-| table | 20 | 3.9x | 3.9x | 3.8x |
-| nbody | 43 | 21.1x | 4.6x | 3.5x |
-| mandel | 22 | 7.0x | 9.9x | 5.0x |
-| blend | 31 | 19.5x | 3.2x | 3.2x |
-| matrix | 102 | 22.7x | 2.0x | 2.0x |
-| atomic | 112 | 0.5x | 15.0x | 2.0x |
+| hash | 60 | 2.4x | 2.8x | 2.4x |
+| sort | 92 | 2.3x | 2.2x | 1.9x |
+| calls | 23 | 8.9x | 3.6x | 3.5x |
+| interp | 43 | 24.5x | 3.2x | 3.1x |
+| virtual | 64 | 12.7x | 2.1x | 1.9x |
+| copy | 43 | 6.2x | 3.5x | 2.4x |
+| table | 20 | 3.8x | 3.8x | 3.5x |
+| nbody | 42 | 21.3x | 3.5x | 3.1x |
+| mandel | 22 | 6.9x | 5.1x | 3.8x |
+| blend | 31 | 19.0x | 3.2x | 3.2x |
+| matrix | 101 | 22.2x | 2.1x | 1.7x |
+| atomic | 109 | 0.5x | 2.1x | 2.1x |
 
-Geometric mean without `atomic`: QEMU 8.7x, dynarmic
-3.2x, liba64 3.0x. `copy` became slower and is still open. QEMU leaves out
-the bus lock while a program has one thread, so its `atomic` value says
-nothing about apps, which always have several.
+Geometric mean without `atomic`: QEMU 8.8x, liba64 before 3.1x, now 2.7x.
+dynarmic without our changes was at 3.2x in an earlier run, and at 15.0x in
+`atomic`. QEMU leaves out the bus lock while a program has one thread, so its
+`atomic` value says nothing about apps, which always have several.
+
+Apps start hardly faster: in one comparison with kept translations OpenTTD
+used 2.2 instead of 2.5 s of processor time and Unciv 1.5 instead of 1.6 s.
+Most of a start is not translated code.
 
 This was measured on a Linux host, not in anyOS.
 
