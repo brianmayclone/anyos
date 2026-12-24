@@ -298,6 +298,7 @@ fn create(dirfd: i32, ptr: u64, mode: u64) -> Result<(), i32> {
     let uid = current_linux_id(true);
     let gid = current_linux_id(false);
     let mask = scheduler::current_linux_identity().umask();
+    let _names = NameChange::begin(&[&path, &raw]);
     let mut names = NAMES.lock();
     names.retain(|n| n.volume.as_ref().is_none_or(|v| v.strong_count() != 0));
     if names.iter().any(|n| key.matches(n)) {
@@ -346,6 +347,7 @@ fn character_device(dirfd: i32, ptr: u64, mode: u64, dev: u32) -> Result<(), i32
     let (volume, rel) = vfs::tmpfs::volume(&path).ok_or(EOPNOTSUPP)?;
     if !volume.quota.char_devices { return Err(EPERM); }
     if socket::unix::metadata(&path).is_some() || metadata(&path).is_some() { return Err(EEXIST); }
+    let _names = NameChange::begin(&[&path]);
     volume.mknod(&rel, &path, mode as u16 & 0o777 & !identity.umask(), dev).map_err(fs_errno)?;
     linux_resolve_cache_invalidate_path(&path);
     inotify::notify(&path, inotify::CREATE);

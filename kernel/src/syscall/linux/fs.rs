@@ -325,7 +325,10 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
             return open_tty(linux_flags);
         }
     }
-    let global_id = match crate::fs::vfs::open_posix(&resolved_path, file_flags, mode) {
+    let change = file_flags.create.then(|| NameChange::begin(&[&resolved_path]));
+    let opened = crate::fs::vfs::open_posix(&resolved_path, file_flags, mode);
+    drop(change);
+    let global_id = match opened {
         Ok(id) => id,
         Err(e) => {
             let errno = fs_errno(e);
@@ -1105,6 +1108,7 @@ fn linux_renameat_impl(
     {
         return exists_already(&new_path);
     }
+    let _names = NameChange::begin(&[&old_path, &new_path]);
     #[cfg(target_arch = "x86_64")]
     let renamed = crate::fs::vfs::shm::rename(&old_path, &new_path);
     #[cfg(not(target_arch = "x86_64"))]
@@ -1180,6 +1184,7 @@ fn link_file(old_path: &str, new_path: &str, nofollow: bool) -> u64 {
         Err(errno) => return linux_err(errno),
     };
     if mounts::crosses_mount(&old_resolved, &new_resolved) || tmpfs::different_volumes(&old_resolved, &new_resolved) { return linux_err(18); }
+    let _names = NameChange::begin(&[new_path, &new_resolved]);
     // A copy would break inode identity and charge the mount twice.
     if let Some((volume, _)) = tmpfs::volume(&old_resolved) {
         return match volume.link_file(&old_resolved, &new_resolved) {
@@ -1325,6 +1330,7 @@ fn linux_symlink_translated(target_ptr: u64, link_path: &str) -> u64 {
     if fifo::metadata(link_path).is_some() || socket::unix::metadata(link_path).is_some() {
         return linux_err(EEXIST);
     }
+    let _names = NameChange::begin(&[link_path]);
     match crate::fs::vfs::create_symlink(link_path, target) {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(link_path);
@@ -1363,6 +1369,7 @@ fn linux_mkdir_translated(path: &str, mode: u64) -> u64 {
     if fifo::metadata(&resolved).is_some() || socket::unix::metadata(&resolved).is_some() {
         return linux_err(EEXIST);
     }
+    let _names = NameChange::begin(&[path, &resolved]);
     match crate::fs::vfs::mkdir_with_mode(&resolved, Some(creation_mode(mode, true))) {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(path);
@@ -1473,6 +1480,7 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
             return ret;
         }
     };
+    let _names = NameChange::begin(&[path]);
     #[cfg(target_arch = "x86_64")]
     let deletion = if regular {
         crate::fs::vfs::shm::unlink(path)

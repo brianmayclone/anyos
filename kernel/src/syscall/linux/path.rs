@@ -1,7 +1,7 @@
 use super::*;
 use crate::fs::vfs::mount_generation;
 use crate::sync::spinlock::Spinlock;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 mod cache;
 type Resolved = cache::Cache<LxeResolveCacheEntry, 32>;
@@ -31,6 +31,42 @@ static LXE_NEGATIVE_PATH_CACHE: Spinlock<Negative> = Spinlock::new(Negative::new
 /// end after its removal: it notes the count first and stores its result only
 /// while the count is the same.
 static REMOVALS: AtomicU64 = AtomicU64::new(0);
+
+/// Changes between their start and the return to the program. Others can
+/// already see the new name and use it, so no miss may be stored meanwhile.
+static CHANGES: AtomicU32 = AtomicU32::new(0);
+
+/// Names that a system call creates, renames or removes. Take it before the
+/// change. Only for Linux threads: they always leave the kernel before they
+/// end, others would leave their count behind.
+#[must_use]
+pub(super) struct NameChange(());
+
+impl NameChange {
+    pub(super) fn begin(paths: &[&str]) -> Self {
+        CHANGES.fetch_add(1, Ordering::SeqCst);
+        for (i, path) in paths.iter().enumerate() {
+            if !paths[..i].contains(path) {
+                linux_resolve_cache_invalidate_path(path);
+            }
+        }
+        Self(())
+    }
+}
+
+impl Drop for NameChange {
+    fn drop(&mut self) {
+        // In this order: whoever sees no change also sees the new count.
+        REMOVALS.fetch_add(1, Ordering::SeqCst);
+        CHANGES.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Whether a lookup that began at this count may store its result. The caller
+/// holds the lock of the cache.
+fn still_valid(removals: u64) -> bool {
+    CHANGES.load(Ordering::SeqCst) == 0 && REMOVALS.load(Ordering::SeqCst) == removals
+}
 
 /// Drop the entries that a change affects, once the change is visible.
 /// Misses go first and are counted separately, because a lookup can turn a
@@ -274,7 +310,7 @@ fn linux_resolve_cache_put(
     let index = Resolved::bucket(&path);
     let item = LxeResolveCacheEntry { generation, rootfs, path, follow_last, allow_missing_final, result };
     let mut cache = LXE_RESOLVE_CACHE.lock();
-    if REMOVALS.load(Ordering::SeqCst) != removals { return; }
+    if !still_valid(removals) { return; }
     cache.insert(index, item, |old, new| {
         old.rootfs == new.rootfs && old.path == new.path
             && old.follow_last == new.follow_last
@@ -293,7 +329,7 @@ fn linux_negative_path_cache_put(removals: u64, generation: u64, rootfs: &str, p
     let index = Negative::bucket(path);
     let item = LxeNegativePathEntry { generation, rootfs: String::from(rootfs), path: String::from(path) };
     let mut cache = LXE_NEGATIVE_PATH_CACHE.lock();
-    if REMOVALS.load(Ordering::SeqCst) != removals { return; }
+    if !still_valid(removals) { return; }
     cache.insert(index, item, |old, new| {
         old.rootfs == new.rootfs && old.path == new.path
     });
