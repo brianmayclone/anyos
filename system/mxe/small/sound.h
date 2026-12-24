@@ -1,5 +1,6 @@
 // Sound, shared by CoreAudio, AudioUnit and AudioToolbox. The desktop takes and
 // gives 48 kHz, two channels, 16 bits. It mixes the programs.
+#pragma once
 #import <Foundation/Foundation.h>
 #include <Block.h>
 #include <dlfcn.h>
