@@ -29,6 +29,9 @@ pub fn resolve_rev(repo: &Repository, rev: &str) -> Option<Oid> {
     Oid::from_hex(rev)
 }
 
+/// Stands for an address that nobody has entered.
+pub const NO_EMAIL: &str = "unknown@unknown";
+
 pub fn get_user_info(repo: &Repository) -> (String, String) {
     let config = libgit::config::read_config(repo).ok();
     let global_config = libgit::config::read_global_config();
@@ -41,7 +44,7 @@ pub fn get_user_info(repo: &Repository) -> (String, String) {
         .as_ref()
         .and_then(|c| c.user_email())
         .or_else(|| global_config.as_ref().and_then(|c| c.user_email()))
-        .unwrap_or("unknown@unknown");
+        .unwrap_or(NO_EMAIL);
     (String::from(name), String::from(email))
 }
 

@@ -45,7 +45,7 @@ fn main() {
         "add" => cmd_add(&args),
         "status" => cmd_status(&tokens),
         "commit" => cmd_commit(&args),
-        "log" => cmd_log(&args),
+        "log" => cmd_log(&args, &tokens),
         "diff" => cmd_diff(&tokens),
         "branch" => cmd_branch(&args, &tokens),
         "checkout" => cmd_checkout(&args),
@@ -287,8 +287,10 @@ fn cmd_clone(args: &anyos_std::args::ParsedArgs) {
 // ── git add ─────────────────────────────────────────────────────────────────
 
 fn cmd_add(args: &anyos_std::args::ParsedArgs) {
-    if args.pos_count < 2 {
-        anyos_std::println!("usage: git add <file>...");
+    // -A takes over every change, files that were deleted too.
+    let all = args.has(b'A');
+    if args.pos_count < 2 && !all {
+        anyos_std::println!("usage: git add [-A] <file>...");
         return;
     }
 
@@ -303,9 +305,15 @@ fn cmd_add(args: &anyos_std::args::ParsedArgs) {
     let gitignore = GitIgnore::load(&repo).with_defaults();
     let mut index = Index::read(&repo).unwrap_or_else(|_| Index::new());
 
+    if all && args.pos_count < 2 {
+        let gone = |entry: &&IndexEntry| !repo.workdir_path(&entry.name).exists();
+        let gone: Vec<String> = index.entries.iter().filter(gone).map(|entry| entry.name.clone()).collect();
+        gone.iter().for_each(|path| index.remove(path));
+        add_directory(&repo, &mut index, ".", &gitignore);
+    }
     for i in 1..args.pos_count {
         let path = args.positional[i];
-        if path == "." || path == "-A" {
+        if path == "." {
             add_directory(&repo, &mut index, ".", &gitignore);
         } else {
             let full_path = repo.workdir_path(path);
@@ -549,6 +557,10 @@ fn cmd_commit(args: &anyos_std::args::ParsedArgs) {
     };
 
     let (name, email) = repo_util::get_user_info(&repo);
+    if email == repo_util::NO_EMAIL {
+        anyos_std::println!("fatal: Please tell me who you are: enter name and email under [user] in .git/config");
+        anyos_std::process::exit(128);
+    }
     let timestamp = repo_util::get_timestamp();
     let author_line = format!("{} <{}> {} +0000", name, email, timestamp);
 
@@ -606,7 +618,7 @@ fn cmd_commit(args: &anyos_std::args::ParsedArgs) {
 
 // ── git log ─────────────────────────────────────────────────────────────────
 
-fn cmd_log(args: &anyos_std::args::ParsedArgs) {
+fn cmd_log(args: &anyos_std::args::ParsedArgs, tokens: &[String]) {
     let repo = match Repository::open(".") {
         Ok(r) => r,
         Err(e) => {
@@ -616,6 +628,7 @@ fn cmd_log(args: &anyos_std::args::ParsedArgs) {
     };
 
     let max_count = args.opt_u32(b'n', 20) as usize;
+    let oneline = cli::has_long_option(tokens, "--oneline");
 
     let mut oid = match repo.head() {
         Ok(oid) => oid,
@@ -638,13 +651,18 @@ fn cmd_log(args: &anyos_std::args::ParsedArgs) {
             None => break,
         };
 
-        anyos_std::println!("\x1b[33mcommit {}\x1b[0m", oid.to_hex());
-        anyos_std::println!("Author: {}", commit.author);
-        anyos_std::println!();
-        for line in commit.message.lines() {
-            anyos_std::println!("    {}", line);
+        if oneline {
+            let subject = commit.message.lines().next().unwrap_or("");
+            anyos_std::println!("{} {}", &oid.to_hex()[..7], subject);
+        } else {
+            anyos_std::println!("\x1b[33mcommit {}\x1b[0m", oid.to_hex());
+            anyos_std::println!("Author: {}", commit.author);
+            anyos_std::println!();
+            for line in commit.message.lines() {
+                anyos_std::println!("    {}", line);
+            }
+            anyos_std::println!();
         }
-        anyos_std::println!();
 
         if let Some(parent) = commit.parents.first() {
             oid = *parent;

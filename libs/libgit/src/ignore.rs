@@ -60,6 +60,10 @@ impl GitIgnore {
             }
 
             let is_anchored = pattern.contains('/');
+            // Paths are relative to the repository, without a slash in front.
+            if pattern.starts_with('/') {
+                pattern.remove(0);
+            }
 
             rules.push(IgnoreRule {
                 pattern,
@@ -182,4 +186,21 @@ fn glob_match_impl(pattern: &[u8], text: &[u8]) -> bool {
     }
 
     pi == pattern.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_leading_slash_means_the_top_folder() {
+        let rules = GitIgnore::parse("/build/\n/.settings\nobj/\nsrc/made.c\n");
+        assert!(rules.is_ignored("build", true));
+        assert!(rules.is_ignored(".settings", false));
+        assert!(!rules.is_ignored("src/build", true));
+        assert!(!rules.is_ignored("build", false));
+        assert!(rules.is_ignored("src/obj", true));
+        assert!(rules.is_ignored("src/made.c", false));
+        assert!(!rules.is_ignored("made.c", false));
+    }
 }
