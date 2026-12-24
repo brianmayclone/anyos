@@ -87,6 +87,11 @@ def fetch(folder, url, commit, paths=None):
     (folder / ".complete").write_text(state)
 
 
+def undefined(module):
+    names = subprocess.run(["nm", "-u", module], capture_output=True, text=True, check=True).stdout.split()
+    return [s for s in names if s != "U" and not s.startswith("ak_")]
+
+
 class Build:
     def __init__(self, out, driver):
         self.driver = driver
@@ -292,8 +297,13 @@ class Build:
         run("ld", "-r", "-d", "--gc-sections", "-u", "anyos_module_init", "-e", "anyos_module_init",
             "-T", GLUE / "module.ld", "-o", module, *objects)
         run("strip", "--strip-debug", module)
-        missing = subprocess.run(["nm", "-u", module], capture_output=True, text=True, check=True)
-        missing = [s for s in missing.stdout.split() if s != "U" and not s.startswith("ak_")]
+        missing = undefined(module)
+        # binutils 2.42 keeps the names of discarded start-up lists although
+        # nothing uses them. strip refuses a name that is in use.
+        lists = [s for s in missing if re.match("__(start|stop)_set_", s)]
+        if lists:
+            run("strip", *(f"--strip-symbol={s}" for s in lists), module)
+            missing = undefined(module)
         if missing:
             sys.exit("Not defined: " + " ".join(missing))
         print(f"{module}: {module.stat().st_size >> 10} KiB")
