@@ -349,9 +349,9 @@ fn record_trace_echo(
     });
 }
 
-/// Record an ICMP error that quotes one of our traceroute probes.
-/// "Fragmentation needed": the quoted packet is one of ours.
-fn packet_too_big(stack: &super::namespace::NetworkNamespace, data: &[u8]) {
+/// "Destination unreachable": the quoted packet is one of ours. Code 4 names
+/// the size that fits, every other code ends an attempt to connect.
+fn unreachable(stack: &super::namespace::NetworkNamespace, data: &[u8]) {
     use super::types::IpAddr;
     let Some(inner) = data.get(8..).filter(|inner| inner.len() >= 28) else { return };
     let header = ((inner[0] & 0x0F) as usize) * 4;
@@ -359,10 +359,16 @@ fn packet_too_big(stack: &super::namespace::NetworkNamespace, data: &[u8]) {
         return;
     }
     let address = |at: usize| IpAddr::V4(Ipv4Addr([inner[at], inner[at + 1], inner[at + 2], inner[at + 3]]));
-    let mtu = u16::from_be_bytes([data[6], data[7]]) as usize;
-    super::tcp::stream::too_big(stack, address(12), address(16), inner.get(header..).unwrap_or(&[]), mtu);
+    let quoted = inner.get(header..).unwrap_or(&[]);
+    if data[1] == 4 {
+        let mtu = u16::from_be_bytes([data[6], data[7]]) as usize;
+        super::tcp::stream::too_big(stack, address(12), address(16), quoted, mtu);
+    } else {
+        super::tcp::stream::unreachable(stack, address(12), address(16), quoted);
+    }
 }
 
+/// Record an ICMP error that quotes one of our traceroute probes.
 fn record_trace_hit(pkt: &Ipv4Packet<'_>, kind: TraceKind) {
     let data = pkt.payload;
     // ICMP error: 8-byte header, then the original IP header + 8 bytes.
@@ -494,8 +500,12 @@ pub fn handle_icmp(stack: &super::namespace::NetworkNamespace, pkt: &Ipv4Packet<
             }
         }
         ICMP_TIME_EXCEEDED if stack.id() == 0 => record_trace_hit(pkt, TraceKind::TimeExceeded),
-        ICMP_DEST_UNREACHABLE if data[1] == 4 => packet_too_big(stack, data),
-        ICMP_DEST_UNREACHABLE if stack.id() == 0 => record_trace_hit(pkt, TraceKind::Unreachable),
+        ICMP_DEST_UNREACHABLE => {
+            unreachable(stack, data);
+            if data[1] != 4 && stack.id() == 0 {
+                record_trace_hit(pkt, TraceKind::Unreachable);
+            }
+        }
         _ => {}
     }
 }

@@ -104,29 +104,89 @@ pub(in crate::net) fn too_big(
     quoted: &[u8],
     mtu: usize,
 ) {
-    use crate::net::types::IpAddr;
-    let Some(head) = quoted.get(..8) else { return };
-    let ports = (u16::from_be_bytes([head[0], head[1]]), u16::from_be_bytes([head[2], head[3]]));
-    let seq = u32::from_be_bytes([head[4], head[5], head[6], head[7]]);
     let mut connections = stack.tcp.lock();
     let Some(table) = connections.as_mut() else { return };
-    for (id, slot) in table.iter_mut().enumerate() {
-        let Some(t) = slot.as_mut().filter(|t| (t.local_port, t.remote_port) == ports) else { continue };
-        let ends = if t.is_ipv6 {
-            (IpAddr::V6(t.local_ip6), IpAddr::V6(t.remote_ip6))
-        } else {
-            (IpAddr::V4(t.local_ip), IpAddr::V4(t.remote_ip))
-        };
-        if ends != (local, remote) {
-            continue;
-        }
-        if shrink(t, seq, mtu, timer_current_ticks()) && t.stream.key != 0 {
-            let key = t.stream.key;
-            drop(connections);
-            pump_in(stack, id as u32, key);
-        }
+    let Some((id, seq)) = quoted_connection(table, local, remote, quoted) else { return };
+    let Some(t) = table[id].as_mut() else { return };
+    if shrink(t, seq, mtu, timer_current_ticks()) && t.stream.key != 0 {
+        let key = t.stream.key;
+        drop(connections);
+        pump_in(stack, id as u32, key);
+    }
+}
+
+/// "Destination unreachable" for a TCP packet of ours. It ends an attempt to
+/// connect. An open connection survives it: the path may come back.
+pub(in crate::net) fn unreachable(
+    stack: &NetworkNamespace,
+    local: crate::net::types::IpAddr,
+    remote: crate::net::types::IpAddr,
+    quoted: &[u8],
+) {
+    let mut connections = stack.tcp.lock();
+    let Some(table) = connections.as_mut() else { return };
+    let Some((id, seq)) = quoted_connection(table, local, remote, quoted) else { return };
+    let Some(t) = table[id].as_mut() else { return };
+    if !refuse_connect(t, seq) {
         return;
     }
+    let waiting = core::mem::take(&mut t.waiting_tid);
+    super::util::remove_slot_hash(stack, table, id);
+    drop(connections);
+    if waiting != 0 {
+        crate::task::scheduler::try_wake_thread(waiting);
+    }
+}
+
+/// Only a report that quotes our SYN counts, others may be old or forged.
+fn refuse_connect(t: &mut Tcb, seq: u32) -> bool {
+    if t.state != TcpState::SynSent || seq != t.snd_iss {
+        return false;
+    }
+    t.reset_received = true;
+    t.state = TcpState::Closed;
+    true
+}
+
+/// The connection an ICMP error quotes, and the quoted sequence number.
+fn quoted_connection(
+    table: &[Option<Tcb>],
+    local: crate::net::types::IpAddr,
+    remote: crate::net::types::IpAddr,
+    quoted: &[u8],
+) -> Option<(usize, u32)> {
+    use crate::net::types::IpAddr;
+    let head = quoted.get(..8)?;
+    let ports = (u16::from_be_bytes([head[0], head[1]]), u16::from_be_bytes([head[2], head[3]]));
+    let seq = u32::from_be_bytes([head[4], head[5], head[6], head[7]]);
+    let id = table.iter().position(|slot| {
+        slot.as_ref().is_some_and(|t| {
+            let ends = if t.is_ipv6 {
+                (IpAddr::V6(t.local_ip6), IpAddr::V6(t.remote_ip6))
+            } else {
+                (IpAddr::V4(t.local_ip), IpAddr::V4(t.remote_ip))
+            };
+            (t.local_port, t.remote_port) == ports && ends == (local, remote)
+        })
+    })?;
+    Some((id, seq))
+}
+
+/// KUnit hook: a report about another packet, one about our SYN, and one for
+/// an open connection.
+#[cfg(feature = "kunit")]
+pub(crate) fn kunit_unreachable() -> [bool; 4] {
+    let ip = crate::net::types::Ipv4Addr([10, 255, 0, 1]);
+    let mut t = Tcb::new(ip, 61001, ip, 443);
+    let syn = t.snd_iss;
+    t.state = TcpState::SynSent;
+    let other = refuse_connect(&mut t, syn.wrapping_add(1));
+    let ours = refuse_connect(&mut t, syn);
+    let closed = t.state == TcpState::Closed && t.reset_received;
+    let mut open = Tcb::new(ip, 61002, ip, 443);
+    open.state = TcpState::Established;
+    let syn = open.snd_iss;
+    [other, ours, closed, refuse_connect(&mut open, syn)]
 }
 
 /// KUnit hook: segment sizes before and after each step.
