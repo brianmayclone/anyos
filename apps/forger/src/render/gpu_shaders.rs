@@ -10,13 +10,23 @@ attribute vec3 aNormal;
 attribute float aTranslucency;
 uniform mat4 uMVP;
 uniform mat4 uLightMVP;
+uniform vec3 uWind;
 varying vec2 vTexCoord;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec3 vSurface;
 varying vec3 vShadow;
 void main() {
-    vec4 world = vec4(aPosition, 1.0);
+    vec3 place = aPosition;
+    // Plants have their own texture coordinates, marked by a negative U.
+    // Blades bend at the tip, where the light is highest. Crowns sway a bit.
+    if (aTexCoord.x < 0.0 && aTranslucency > 0.1) {
+        float bend = aTranslucency < 0.5 ? (aLight - 0.44) * 0.16 : 0.035;
+        float slow = sin(uWind.x + place.x * 0.35 + place.z * 0.22);
+        float fast = sin(uWind.y + place.x * 1.7 - place.z * 1.3 + place.y * 0.9);
+        place += vec3(0.8 * slow + 0.35 * fast, 0.0, 0.5 * slow - 0.4 * fast) * bend * uWind.z;
+    }
+    vec4 world = vec4(place, 1.0);
     gl_Position = uMVP * world;
     vTexCoord = aTexCoord;
     vWorld = aPosition;
@@ -33,6 +43,17 @@ macro_rules! shadow_tap {
             "            tap = vec2(", $x, ", ", $y, ");
             tap = vec2(tap.x * turn.x - tap.y * turn.y, tap.x * turn.y + tap.y * turn.x);
             lit += depth <= texture2D(uShadowMap, vShadow.xy + tap * uShadowTexelSize).r ? 0.0833333 : 0.0;
+"
+        )
+    };
+}
+
+macro_rules! lamp {
+    ($name:literal) => {
+        concat!(
+            "    beam = ", $name, ".xyz - vWorld;
+    far = dot(beam, beam);
+    warm += ", $name, ".w * max(dot(bumped, beam) * inversesqrt(far + 0.01) * 0.8 + 0.2, 0.0) * clamp(1.0 - far * 0.0045, 0.0, 1.0) / (0.6 + far * 0.32);
 "
         )
     };
@@ -58,6 +79,14 @@ uniform vec3 uBounce;
 uniform vec3 uFogColor;
 uniform vec3 uGlow;
 uniform vec2 uFog;
+uniform vec4 uLamp0;
+uniform vec4 uLamp1;
+uniform vec4 uLamp2;
+uniform vec4 uLamp3;
+uniform vec4 uLamp4;
+uniform vec4 uLamp5;
+uniform vec4 uLamp6;
+uniform vec4 uLamp7;
 void main() {
     vec3 n = normalize(vNormal);
     vec3 side = abs(n);
@@ -107,13 +136,21 @@ void main() {
     "        vec2 rim = abs(vShadow.xy - 0.5) * 2.0;
         lit = mix(lit, 1.0, clamp((max(rim.x, rim.y) - 0.85) * 6.7, 0.0, 1.0));
     }
-    vec3 eye = vWorld - uEye;
+    vec3 beam;
+    float far;
+    float warm = 0.0;
+",
+    lamp!("uLamp0"), lamp!("uLamp1"), lamp!("uLamp2"), lamp!("uLamp3"),
+    lamp!("uLamp4"), lamp!("uLamp5"), lamp!("uLamp6"), lamp!("uLamp7"),
+    "    vec3 eye = vWorld - uEye;
     float distance = length(eye);
     vec3 ray = eye / max(distance, 0.001);
     vec3 halfway = normalize(uSunDir - ray);
     float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35;
-    vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * vSurface.x;
-    vec3 light = sky + uSunLight * lit * (direct + through);
+    vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * min(vSurface.x, 1.25);
+    vec3 light = sky + uSunLight * lit * (direct + through) + vec3(1.0, 0.46, 0.15) * warm * 1.5;
+    // Only flames have a light value above that of the brightest leaf.
+    light += vec3(6.0, 3.4, 1.4) * clamp(vSurface.x - 2.0, 0.0, 1.0);
     vec3 color = albedo * light + uSunLight * lit * gloss * direct;
 
     // Haze gathers in low places and glows around the sun.

@@ -50,6 +50,8 @@ struct MaskCell {
 
 pub struct ChunkMesh {
     pub ranges: Ranges,
+    /// Flames of the torches in this chunk.
+    pub torches: Vec<[f32; 3]>,
     pub vertices: Vec<f32>,
     /// Voxel materials and empty-space skips above sea level.
     pub surface: Option<surface::Tile>,
@@ -64,6 +66,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
     let mut ranges = Ranges::default();
     let mut layers: [Vec<f32>; CHUNK_Y / 16] = Default::default();
     let mut water_vertices = Vec::with_capacity(8 * 1024);
+    let mut torches = Vec::new();
     let mut plants = vegetation::Plants::default();
     let mut vertex_count: u32 = 0;
     let mut water_vertex_count: u32 = 0;
@@ -84,6 +87,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
         return ChunkMesh {
             vertices: Vec::new(),
             ranges,
+            torches: Vec::new(),
             surface,
             vertex_count,
             solid_vertex_count: vertex_count,
@@ -105,6 +109,9 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
                 let wz = base_z + z as i32;
                 let idx = z * CHUNK_X + x;
                 mask_a[idx] = plants.scan(world, wx, wy, wz, 0);
+                if mask_a[idx].is_some_and(|cell| cell.block_id == block::TORCH) {
+                    torches.push([wx as f32 + 0.5, wy as f32 + 0.8, wz as f32 + 0.5]);
+                }
                 mask_b[idx] = plants.scan(world, wx, wy, wz, 1);
             }
         }
@@ -282,6 +289,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
 
     ChunkMesh {
         ranges,
+        torches,
         vertices,
         surface,
         vertex_count,
