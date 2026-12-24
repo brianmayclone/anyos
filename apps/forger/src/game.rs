@@ -59,6 +59,7 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
             s.fb_h
         );
     }
+    s.renderer.phases.report(elapsed, s.fps_frame_count);
     s.fps_frame_count = 0;
     s.fps_last_ms = now;
 }
@@ -321,6 +322,7 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
     }
     s.canvas.copy_pixels_from(&s.upscale_buffer);
     draw_overlay_if_needed(s, draw_hud);
+    s.renderer.phases.mark(7);
 }
 
 fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {

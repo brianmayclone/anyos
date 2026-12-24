@@ -491,7 +491,7 @@ fn create_world(s: &mut GameState) {
     }
 }
 
-fn open_world(s: &mut GameState, world_id: &str) {
+pub(crate) fn open_world(s: &mut GameState, world_id: &str) {
     let Some(snapshot) = crate::save::load_world(world_id) else {
         s.menu.status = String::from(t("The world could not be loaded."));
         return;

@@ -27,6 +27,7 @@ pub mod framebuffer;
 pub mod draw;
 pub mod compiler;
 pub mod rasterizer;
+mod geometry;
 pub mod thread_pool;
 pub mod simd;
 pub mod fxaa;

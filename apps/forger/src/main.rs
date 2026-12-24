@@ -190,6 +190,7 @@ fn main() {
     anyos_std::println!("forger: libphysics loaded");
 
     let mut renderer = Renderer::init();
+    renderer.phases.on = fps_log;
 
     let mut preview_world = World::new(42);
     anyos_std::println!("forger: generating preview chunks...");
@@ -276,6 +277,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--year") {
                 s.demo = Some(demo::Demo::year());
+            }
+            if opts.split_whitespace().any(|arg| arg == "--reload") {
+                s.demo = Some(demo::Demo::reload());
             }
             if opts.split_whitespace().any(|arg| arg == "--torches") {
                 for (x, z) in [(4, -3), (3, -9), (9, -13), (-9, -19), (12, -22), (-2, 4)] {
