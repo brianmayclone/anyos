@@ -40,14 +40,13 @@ final class Activities {
             this.intent = intent;
             orientation = info.screenOrientation;
             process = info.processName.equals(Packages.app.processName) ? null : info.processName;
-            token = new Token(this);
+            token = Host.token();
+            synchronized (tokens) { tokens.put(token, new java.lang.ref.WeakReference<>(this)); }
         }
     }
-    private static final class Token extends Binder {
-        final Record record;
-        Token(Record r) { record = r; }
-        @Override public String getInterfaceDescriptor() { return "android.view.IApplicationToken"; }
-    }
+    // Android does not restart an activity whose name is a Java object of the same
+    // process: it takes it for one inside another activity.
+    private static final java.util.WeakHashMap<IBinder, java.lang.ref.WeakReference<Record>> tokens = new java.util.WeakHashMap<>();
 
     static final ArrayList<Record> stack = new ArrayList<>();
     static IApplicationThread thread;
@@ -63,7 +62,10 @@ final class Activities {
     }
 
     static Record find(IBinder token) {
-        return token instanceof Token ? ((Token) token).record : null;
+        synchronized (tokens) {
+            java.lang.ref.WeakReference<Record> r = token == null ? null : tokens.get(token);
+            return r == null ? null : r.get();
+        }
     }
     static synchronized Record top() {
         for (int i = stack.size(); --i >= 0;) if (!stack.get(i).finishing) return stack.get(i);
@@ -415,6 +417,8 @@ final class Activities {
 
     static final class Client {
         void activityIdle(IBinder t, android.content.res.Configuration c, boolean stop) { Log.i("AXE", "AXE_IDLE"); }
+        void activityLocalRelaunch(IBinder t) {}
+        void activityRelaunched(IBinder t) {}
         void activityResumed(IBinder t, boolean split) {
             Host.send(Host.READY, find(t).info.name);
             Host.describe();
@@ -483,6 +487,8 @@ final class Activities {
     static final class Remote {
         private static Bundle state(IBinder t) { return Processes.client("state", t, null); }
         void activityIdle(IBinder t, android.content.res.Configuration c, boolean stop) { Log.i("AXE", "AXE_IDLE"); }
+        void activityLocalRelaunch(IBinder t) {}
+        void activityRelaunched(IBinder t) {}
         void activityResumed(IBinder t, boolean split) { Processes.client("resumed", t, null); }
         void activityStopped(IBinder t, Bundle state, PersistableBundle p, CharSequence d) {
             Bundle b = new Bundle();

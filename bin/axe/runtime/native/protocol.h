@@ -18,6 +18,7 @@ enum {
   AXE_NEARBY = 17,
   AXE_NOTIFY = 18,  // text of a notification.
   AXE_SHARED = 19,  // "text": it is in the clipboard, "failed": a file could not be passed on.
+  AXE_CAMERA = 20,  // "1": the app wants pictures of the camera, "0": no longer. The user is asked first.
   AXE_RESTART = 14, // only from a further process of the app to the first: start again.
 };
 struct axe_frame { uint32_t surface_width, surface_height, x, y, width, height; };
@@ -53,6 +54,10 @@ enum {
   // name (32), length of the name, channel, dBm, security as in libs/libwifi
   // and whether the computer is connected to it.
   AXE_NEARBY_NEWS = 14,
+  // a: length of the picture that follows, b: 1 JPEG, 2 YUY2, c, d: its size.
+  // Without a picture b is 0 and there are no more. c: 0 the user refused,
+  // 1 the user or the device ended it, 2 there is no free camera.
+  AXE_PICTURE = 15,
   AXE_FRAME_DONE = 100,
   AXE_SHOW = 101,   // only from the first process of the app to another: draw everything again.
 };

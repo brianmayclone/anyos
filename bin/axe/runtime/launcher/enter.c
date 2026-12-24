@@ -296,7 +296,10 @@ int main(int argc, char** argv) {
   snprintf(out, sizeof out, "AXE_OUT_FD=%s", fd);
   env[n++] = in;
   env[n++] = out;
-  for (int i = 8; i < argc && n < 62; i++) env[n++] = argv[i];
+  // "+NAME=value" is short for "AXE_NAME=value", as arguments have little room.
+  for (int i = 8; i < argc && n < 62; i++)
+    if (*argv[i] != '+') env[n++] = argv[i];
+    else if (asprintf(&env[n++], "AXE_%s", argv[i] + 1) < 0) die("environment");
   snprintf(width, sizeof width, "width=%s", argv[5]);
   snprintf(height, sizeof height, "height=%s", argv[6]);
   snprintf(density, sizeof density, "density=%s", argv[7]);

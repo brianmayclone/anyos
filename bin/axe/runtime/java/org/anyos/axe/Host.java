@@ -31,6 +31,8 @@ final class Host {
     static native long[] next();
     static native void send(int type, byte[] data);
     static native void setRoot(long layer);
+    /** An object that is only a name. Java sees it like one of another process. */
+    static native android.os.IBinder token();
     /** Offer an object to the other processes of the app. */
     static native void offer(android.os.IBinder object);
     /** What the first process of the app offers. Null in that one. */

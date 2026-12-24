@@ -191,6 +191,8 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
 
+| [Binary Eye 1.77.1](axe/apps.md) | Android · AXE | ? | ✓ | Read a QR code from the camera after anyOS had asked, and showed its text. |
+| [Camera (Fossify) 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Took a photo and recorded a video after anyOS had asked. The sound of the video was not checked. |
 | [MuPDF viewer 1.28.5a](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
 | [NotallyX - Quick Notes/Tasks 7.11.4](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, saved a backup to the desktop and imported it again. |
 | [GoDroid 1.6.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Played moves against GNU Go, which runs as an ARM64 program of its own. |
@@ -238,7 +240,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [KeePassDX Passkey Vault 4.6.2](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No vault was created. |
 | [LocalSend 1.19.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Flutter. Opened the settings. No file was sent. |
 | [Jami 20261208-01](axe/apps.md) | Android · AXE | ? | ? | Opened the page to create an account. No account was created. |
-| [Open Camera 1.57](axe/apps.md) | Android · AXE | ? | ✗ | Opens and says that it may not use a camera. There is none for Android apps yet. |
+| [Open Camera 1.57](axe/apps.md) | Android · AXE | ? | ✓ | Took a photo and recorded 12 seconds of video with sound after anyOS had asked for camera and microphone. The camera was an emulated one. |
 | [Briar 1.5.24](axe/apps.md) | Android · AXE | ? | ? | Created an account that exists only on the computer and opened the contacts. No message was sent. |
 | [KOReader v2026.07.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Turned the pages of its quick start guide. |
 | [PPSSPP v2.0](axe/apps.md) | Android · AXE | ? | ? | Opened the list of games. No game was loaded. |
@@ -312,7 +314,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Aegis Authenticator 3.4.3](axe/apps.md) | Android · AXE | ? | ✓ | Set up a vault with a password and added an entry with test data, its code is shown. |
 | [AndStatus 62.03](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add an account. No account was added. |
 | [AnkiDroid: Flashcards 2.25.3](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a front and a back, the deck shows it as due. |
-| [Catima — Loyalty Card Wallet 2.46.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a number and a name. Codes cannot be scanned without a camera. |
+| [Catima — Loyalty Card Wallet 2.46.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
 | [F-Droid 2.1.0-alpha1](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of apps from the internet and went through the first start. No app was installed. |
 | [FairEmail 1.2344](axe/apps.md) | Android · AXE | ? | ? | Opened the welcome page. No account was added. |
 | [Fossify Gallery 1.14.3](axe/apps.md) | Android · AXE | ? | ✓ | Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |

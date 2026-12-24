@@ -229,7 +229,10 @@ final class Windows {
                 int oldWidth = w.frame.width(), oldHeight = w.frame.height();
                 place(w, frames);
                 if (visibility == View.VISIBLE) {
-                    if (!w.shown) result |= WindowManagerGlobal.RELAYOUT_RES_FIRST_TIME;
+                    if (!w.shown) {
+                        result |= WindowManagerGlobal.RELAYOUT_RES_FIRST_TIME;
+                        Textures.watch(view(w));
+                    }
                     w.shown = true;
                     Point size = new Point();
                     WindowLayout.computeSurfaceSize(w.attrs, new Rect(0, 0, Main.width, Main.height), width, height,

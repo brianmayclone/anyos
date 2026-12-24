@@ -36,6 +36,9 @@ final class Services {
             "android.security.identity", "media.camera", "consumer_ir", "contexthub", "pinner",
             "uwb", "companiondevice", "print", "midi", "serial", "lowpan", "euicc"));
 
+    /** Before the app starts. */
+    static void present(String name) { absent.remove(name); }
+
     static void add(String descriptor, Object implementation) {
         implementations.put(descriptor, implementation);
     }

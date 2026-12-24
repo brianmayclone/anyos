@@ -19,11 +19,13 @@ final class Permissions {
     /** Shared storage is a private folder of this app, so access needs no question. */
     private static final java.util.Set<String> STORAGE = new java.util.HashSet<>(java.util.Arrays.asList(
             "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "MANAGE_EXTERNAL_STORAGE", "READ_MEDIA_IMAGES",
-            "READ_MEDIA_VIDEO", "READ_MEDIA_AUDIO", "ACCESS_MEDIA_LOCATION"));
+            "READ_MEDIA_VIDEO", "READ_MEDIA_AUDIO", "READ_MEDIA_VISUAL_USER_SELECTED", "ACCESS_MEDIA_LOCATION"));
     /** The microphone needs none here either: anyOS itself asks the user at every recording. */
     static boolean ask(String name) {
         // The desktop shows the name of the app with each notification and limits their number.
         if (name.endsWith(".POST_NOTIFICATIONS")) return false;
+        // The desktop asks before it opens the microphone or the camera.
+        if (name.endsWith(".CAMERA") && Packages.hasFeature("android.hardware.camera")) return false;
         return dangerous(name) && !STORAGE.contains(name.substring(19)) && !name.endsWith(".RECORD_AUDIO");
     }
 
@@ -38,8 +40,11 @@ final class Permissions {
         java.util.Set<String> things = new java.util.LinkedHashSet<>();
         for (String name : names) {
             if (Packages.granted.contains(name)) continue;
-            String thing = name.endsWith(".CAMERA") ? "the camera"
-                    : name.endsWith("_LOCATION") && !name.endsWith("MEDIA_LOCATION") ? "your location"
+            if (name.endsWith(".CAMERA")) {
+                if (explained.add(name)) Host.send(Host.TOAST, "This app asked for a camera, but there is none.");
+                continue;
+            }
+            String thing = name.endsWith("_LOCATION") && !name.endsWith("MEDIA_LOCATION") ? "your location"
                     : name.endsWith("_CONTACTS") ? "your contacts" : name.endsWith("_CALENDAR") ? "your calendar" : null;
             if (thing != null && explained.add(thing)) things.add(thing);
         }

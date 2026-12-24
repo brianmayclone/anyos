@@ -26,6 +26,7 @@ public final class Main {
             Processes.install();
             Services.install();
             Display.install();
+            Cameras.install(); // Decides what an app may ask for.
             Packages.install(new File(args[0]));
             if ("arm64-v8a".equals(Packages.info.applicationInfo.primaryCpuAbi)) describeArm64();
             Settings.install();

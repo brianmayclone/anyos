@@ -349,6 +349,7 @@ void present() {
 }
 }  // namespace
 void axe_restart(bool wanted, int width, int height);  // binder.cpp
+void axe_picture(std::vector<uint8_t> &&data, int format, int w, int h);  // camera.cpp
 void axe_heard(const char *sound, size_t size);  // system.cpp
 void axe_may_record(bool yes);
 namespace {
@@ -544,16 +545,9 @@ template <int step> void yuv_row(const uint8_t *y, const uint8_t *cb, const uint
     out[x] = 0xff000000u | part(l + b * k[5]) << 16 | part(l - b * k[3] - r * k[4]) << 8 | part(l + r * k[2]);
   }
 }
-bool convert(const Item &item, AHardwareBuffer *to, int width, int height, const AHardwareBuffer_Desc &from) {
-  AHardwareBuffer_Desc desc;
-  AHardwareBuffer_describe(to, &desc);
+bool convert(const Item &item, uint32_t *out, size_t stride, int width, int height, const AHardwareBuffer_Desc &from, bool opaque) {
   AHardwareBuffer_Planes p = {};
-  uint32_t *out;
   if (AHardwareBuffer_lockPlanes(item.buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &p)) return false;
-  if (AHardwareBuffer_lock(to, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr, (void **)&out)) {
-    AHardwareBuffer_unlock(item.buffer, nullptr);
-    return false;
-  }
   // Without a statement by the decoder: BT.709 for HD, BT.601 below, limited range.
   // The low numbers are names from before Android 7.
   int space = item.dataspace, standard = space == 0x104 ? 1 : space >= 0x101 && space <= 0x103 ? 2 : space >> 16 & 63;
@@ -564,7 +558,7 @@ bool convert(const Item &item, AHardwareBuffer *to, int width, int height, const
   const int k[] = {full ? 0 : 16, full ? 65536 : (int)(65536 * 255 / 219.f), (int)(c[0] * s), (int)(c[1] * s), (int)(c[2] * s), (int)(c[3] * s)};
   for (int y = 0; y < height; y++) {
     int sy = y + item.crop.t, sx = item.crop.l;
-    uint32_t *d = out + (size_t)y * desc.stride;
+    uint32_t *d = out + (size_t)y * stride;
     auto line = [&](int n, int row) { return (const uint8_t *)p.planes[n].data + (size_t)row * p.planes[n].rowStride; };
     if (p.planeCount >= 3) {
       int step = p.planes[1].pixelStride;
@@ -576,12 +570,20 @@ bool convert(const Item &item, AHardwareBuffer *to, int width, int height, const
       for (int x = 0; x < width; x++) d[x] = 0xff000000u | (q[x] >> 11) * 255 / 31 | (q[x] >> 5 & 63) * 255 / 63 << 8 | (q[x] & 31) * 255 / 31 << 16;
     } else {
       auto *q = (const uint32_t *)line(0, sy) + sx;
-      for (int x = 0; x < width; x++) d[x] = q[x] | 0xff000000u;
+      for (int x = 0; x < width; x++) d[x] = q[x] | (opaque ? 0xff000000u : 0);
     }
   }
-  AHardwareBuffer_unlock(to, nullptr);
   AHardwareBuffer_unlock(item.buffer, nullptr);
   return true;
+}
+bool convert(const Item &item, AHardwareBuffer *to, int width, int height, const AHardwareBuffer_Desc &from) {
+  AHardwareBuffer_Desc desc;
+  AHardwareBuffer_describe(to, &desc);
+  uint32_t *out;
+  if (AHardwareBuffer_lock(to, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr, (void **)&out)) return false;
+  bool ok = convert(item, out, desc.stride, width, height, from, true);
+  AHardwareBuffer_unlock(to, nullptr);
+  return ok;
 }
 void show(Queue *q, Item item, const AHardwareBuffer_Desc &from) {
   Rect whole = {0, 0, (int)from.width, (int)from.height};
@@ -839,6 +841,12 @@ jlongArray host_next(JNIEnv *e, jclass) {
       axe_heard(sound.data(), sound.size());
       continue;
     }
+    if (v.type == AXE_PICTURE) {
+      std::vector<uint8_t> picture(std::clamp(v.a, 0, 8 << 20));
+      if (!transfer(in_fd, picture.data(), picture.size(), true)) return nullptr;
+      axe_picture(std::move(picture), v.b, v.c, v.d);
+      continue;
+    }
     if (pass_on(v)) continue;
     if (v.type != AXE_FRAME_DONE && v.type != AXE_SHOW) break;
     std::lock_guard<std::mutex> g(mutex);
@@ -877,14 +885,35 @@ bool axe_ask_restart() {
   return transfer(out_fd, (void *)&m, sizeof m, false);
 }
 JavaVM *axe_vm() { return vm; }
-void axe_record(bool on) {
-  if (out_fd < 0) return;
-  struct { axe_message m; char on; } __attribute__((packed)) message = {{AXE_RECORD, 1}, on ? '1' : '0'};
-  std::lock_guard<std::mutex> g(out_mutex);
-  transfer(out_fd, &message, sizeof message, false);
+bool axe_pixels(AHardwareBuffer *b, ARect crop, int dataspace, bool opaque, std::vector<uint32_t> &out, int &width, int &height) {
+  AHardwareBuffer_Desc from;
+  AHardwareBuffer_describe(b, &from);
+  Item item = {};
+  item.buffer = b;
+  item.dataspace = dataspace;
+  Rect whole = {0, 0, (int)from.width, (int)from.height};
+  item.crop = intersect({crop.left, crop.top, crop.right, crop.bottom}, whole);
+  if (!item.crop.valid()) item.crop = whole;
+  width = item.crop.r - item.crop.l;
+  height = item.crop.b - item.crop.t;
+  out.resize((size_t)width * height);
+  // RGBX has no transparency, its last byte means nothing.
+  return convert(item, out.data(), width, width, height, from, opaque || from.format == AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM);
 }
+void axe_send(uint32_t type, const char *text) {
+  if (out_fd < 0) return;
+  std::vector<char> message(sizeof(axe_message) + strlen(text));
+  axe_message m = {type, (uint32_t)strlen(text)};
+  memcpy(message.data(), &m, sizeof m);
+  memcpy(message.data() + sizeof m, text, m.length);
+  std::lock_guard<std::mutex> g(out_mutex);
+  transfer(out_fd, message.data(), message.size(), false);
+}
+void axe_record(bool on) { axe_send(AXE_RECORD, on ? "1" : "0"); }
 bool axe_hold_output() { return hold_output(); }
 void axe_images(JNIEnv *e);  // images.cpp
+void axe_camera(JNIEnv *e);  // camera.cpp
+void axe_textures(JNIEnv *e);  // textures.cpp
 // binder.cpp
 void axe_binder_root(uint64_t object, uint64_t cookie);
 int axe_binder_parent();
@@ -893,6 +922,20 @@ namespace {
 template <class F> F find(const char *library, const char *name) {
   void *h = dlopen(library, RTLD_NOW);
   return h ? (F)dlsym(h, name) : nullptr;
+}
+jobject host_token(JNIEnv *e, jclass) {
+  using Make = void *(*)(const void *, void *);
+  auto define = find<const void *(*)(const char *, void *(*)(void *), void (*)(void *), int (*)(void *, uint32_t, const void *, void *))>("libbinder_ndk.so", "AIBinder_Class_define");
+  auto make = find<Make>("libbinder_ndk.so", "AIBinder_new");
+  auto java = find<jobject (*)(JNIEnv *, void *)>("libbinder_ndk.so", "AIBinder_toJavaBinder");
+  auto drop = find<void (*)(void *)>("libbinder_ndk.so", "AIBinder_decStrong");
+  if (!define || !make || !java || !drop) { LOG("no tokens"); return nullptr; }
+  static const void *type = define("android.view.IApplicationToken", [](void *) -> void * { return nullptr; }, [](void *) {},
+                                   [](void *, uint32_t, const void *, void *) { return -EBADMSG; });
+  void *binder = make(type, nullptr);
+  jobject token = java(e, binder);  // This holds it from now on.
+  drop(binder);
+  return token;
 }
 // Offer an object of this process to the others.
 void host_offer(JNIEnv *e, jclass, jobject object) {
@@ -990,6 +1033,8 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
   JNIEnv *e;
   if (v->GetEnv((void **)&e, JNI_VERSION_1_6)) return -1;
   axe_images(e);
+  axe_camera(e);
+  axe_textures(e);
   axe_library(e);
   bind(e, "org/anyos/axe/Host", {
       {"bind", "()V", (void *)host_bind},
@@ -999,6 +1044,7 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
       {"send", "(I[B)V", (void *)host_send},
       {"size", "(II)V", (void *)host_size},
       {"setRoot", "(J)V", (void *)host_root},
+      {"token", "()Landroid/os/IBinder;", (void *)host_token},
       {"offer", "(Landroid/os/IBinder;)V", (void *)host_offer},
       {"parent", "()Landroid/os/IBinder;", (void *)host_parent},
       {"spawn", "(Ljava/lang/String;ZZ)I", (void *)host_spawn},

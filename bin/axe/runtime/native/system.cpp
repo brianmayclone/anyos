@@ -73,7 +73,9 @@ static void init_props() {
       {"dalvik.vm.extra-opts", "-Xnorelocate"}, {"dalvik.vm.lockprof.threshold", "500"},
       {"persist.sys.locale", "en-US"}, {"persist.sys.timezone", "UTC"}, {"ro.config.low_ram", "false"},
       {"sys.boot_completed", "1"}, {"servicemanager.ready", "true"}, {"hwservicemanager.ready", "true"}, {"sys.use_memfd", "true"}, {"dev.bootcomplete", "1"}, {"init.svc.bootanim", "stopped"},
-      {"ro.opengles.version", "196609"}, {"ro.hardware.egl", "angle"}, {"ro.hardware.vulkan", "lavapipe"}, {"debug.stagefright.ccodec", "4"}, {"ro.crypto.state", "encrypted"},
+      {"ro.opengles.version", "196609"},
+      // There is no OMX service. Encoders get their input surface from Codec2.
+      {"debug.stagefright.c2inputsurface", "-1"}, {"ro.hardware.egl", "angle"}, {"ro.hardware.vulkan", "lavapipe"}, {"debug.stagefright.ccodec", "4"}, {"ro.crypto.state", "encrypted"},
       {"ro.vndk.version", "34"}, {"ro.surface_flinger.running_without_sync_framework", "true"},
   };
   for (auto &v : values) put(v[0], v[1]);

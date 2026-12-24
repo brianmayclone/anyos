@@ -3,14 +3,14 @@
 [Back to AXE](README.md) · [App compatibility](../app-compatibility.md)
 
 Current releases from F-Droid and IzzyOnDroid, tested on 23 and 24 December 2026.
-149 packages were tried, 65 of them games. The selection holds well-known apps
+151 packages were tried, 65 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 149 | 149 |
+| All | 151 | 151 |
 | Games | 65 | 65 |
-| Apps | 84 | 84 |
+| Apps | 86 | 86 |
 | Only with ARM64 code, translated | 28 | 28 |
 
 ## What the columns mean
@@ -37,7 +37,11 @@ tried. **✗** means that it did not get that far.
   silence until you allow it. Only the main process of an app can record.
 - Apps that show the wireless networks around get them after you agreed. anyOS
   does not know the width of their channels.
-- The camera, the location, contacts and the calendar are not available. A
+- An app can use a camera that anyOS supports. anyOS asks each time the app turns
+  it on. The camera appears twice, as front and as back camera, because many apps
+  look for one of them. There is no zoom, flash or focus. For a video with sound
+  anyOS asks for the camera and for the microphone.
+- The location, contacts and the calendar are not available. A
   notification says so when an app asks. Some apps close then.
 - Programs that use AVX-512 without asking the system for it end with an error on
   processors that have it.
@@ -134,9 +138,11 @@ tried. **✗** means that it did not get that far.
 | Audio Spectrum Analyzer | 3.2 | none | ✓ | **✓** Showed a test tone of 1 kHz at 999.9 Hz. |
 | Aurora Store | 4.8.6 | x86-64 | ✓ | **?** Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | Baby Dots | 1.10.0 | none | ✓ | **?** Showed the moving shapes. |
+| Binary Eye | 1.77.1 | x86-64 | ✓ | **✓** Read a QR code from the camera after anyOS had asked, and showed its text. |
 | Breezy Weather | 6.2.3_freenet | x86-64 | ✓ | **?** Opened the search for a place. No forecast was loaded. |
 | Briar | 1.5.24 | x86-64 | ✓ | **?** Created an account that exists only on the computer and opened the contacts. No message was sent. |
-| Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **✓** Added a card with a number and a name. Codes cannot be scanned without a camera. |
+| Camera (Fossify) | 1.5.0 | x86-64 | ✓ | **✓** Took a photo and recorded a video after anyOS had asked. The sound of the video was not checked. |
+| Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **✓** Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
 | Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. Listening was not tried. |
 | Droid-ify | 0.7.8 | x86-64 | ✓ | **?** Loaded the list of apps from the internet, which took about a minute. No app was installed. |
 | DuckDuckGo Privacy Browser | 5.306.0 | x86-64 | ✓ | **?** Went through two pages of the introduction. No web page was opened. |
@@ -181,7 +187,7 @@ tried. **✗** means that it did not get that far.
 | Nextcloud Notes | 35.1.0 | x86-64 | ✓ | **?** Opened the start page. No account was added. |
 | NotallyX - Quick Notes/Tasks | 7.11.4 | x86-64 | ✓ | **✓** Wrote a note, saved a backup to the desktop and imported it again. |
 | Obtainium | 1.7.4 | ARM64 | ✓ | **?** Flutter. Went through the notes at the first start. No app was added. |
-| Open Camera | 1.57 | none | ✓ | **✗** Opens and says that it may not use a camera. There is none for Android apps yet. |
+| Open Camera | 1.57 | none | ✓ | **✓** Took a photo and recorded 12 seconds of video with sound after anyOS had asked for camera and microphone. The camera was an emulated one. |
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ | **✓** Created a key for a test person. |
 | Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **?** Started and reported the missing connection. No map was loaded. |

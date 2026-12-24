@@ -317,7 +317,8 @@ def main():
         host_classes(cache, tree, work, out / "tree/system/framework/axe.jar")
         (out / "tree/linkerconfig/apex.libraries.config.txt").touch()
         (out / "tree/vendor/etc").mkdir(parents=True)
-        shutil.copyfile(RUNTIME / "audio_policy_configuration.xml", out / "tree/vendor/etc/audio_policy_configuration.xml")
+        for name in ("audio_policy_configuration.xml", "media_profiles_V1_0.xml"):
+            shutil.copyfile(RUNTIME / name, out / "tree/vendor/etc" / name)
         for name in ("ld.config.txt", "environment"):
             shutil.copyfile(RUNTIME / name, out / "tree/linkerconfig" / name)
         run(os.getenv("CC", "cc"), "-static", "-O2", "-s", "-Wall", RUNTIME / "launcher/enter.c", "-o", out / "enter")

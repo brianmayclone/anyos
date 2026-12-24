@@ -3,6 +3,7 @@
 //! sends is untrusted: sizes are checked, texts are only shown.
 use crate::folders::{self, Folders};
 use crate::library::{self, Library};
+use crate::camera::{self, Camera};
 use crate::microphone::{Microphone, News};
 use crate::nearby::{self, Nearby};
 use anyos_std::i18n::{t, tf};
@@ -42,6 +43,7 @@ mod event {
     pub const ANSWER: i32 = 12;
     pub const SOUND: i32 = 13;
     pub const NEARBY: i32 = 14;
+    pub const PICTURE: i32 = 15;
     pub const FRAME_DONE: i32 = 100;
 }
 mod message {
@@ -62,6 +64,7 @@ mod message {
     pub const NEARBY: u32 = 17;
     pub const NOTIFY: u32 = 18;
     pub const SHARED: u32 = 19;
+    pub const CAMERA: u32 = 20;
 }
 
 /// The app asks the user for files.
@@ -90,6 +93,7 @@ struct State {
     /// From the package. The app cannot change it.
     name: String,
     microphone: Microphone,
+    camera: Camera,
     nearby: Nearby,
     library: Library,
     /// Small picture of the app for its notifications.
@@ -229,6 +233,26 @@ fn listen() {
             None => return,
         }
     }
+}
+
+/// Pass on what the camera sees. An app that does not read misses pictures.
+fn watch() {
+    let a = app();
+    if a.output.len() >= 65536 {
+        return;
+    }
+    a.camera.poll(&a.name, |news| match news {
+        camera::News::Picture { data, format, width, height } => {
+            send(event::PICTURE, data.len() as i32, format as i32, width as i32, height as i32);
+            app().output.extend_from_slice(data);
+        }
+        camera::News::Ended(why) => {
+            send(event::PICTURE, 0, 0, why as i32, 0);
+            if why == camera::UNAVAILABLE {
+                anyos_std::ui::window::show_notification(&app().name, t("There is no free camera for this app."), 3000);
+            }
+        }
+    });
 }
 
 /// Tell the app about wireless networks, as far as the user allows it.
@@ -394,6 +418,7 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
             }
         }
         message::RECORD => a.microphone.want(data == b"1"),
+        message::CAMERA => a.camera.want(data == b"1"),
         message::NEARBY if data == b"ask" => {
             if a.nearby.ask() {
                 nearby::question(&a.name, |yes| app().nearby.answer(yes));
@@ -854,7 +879,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     let data = format!("/home/axe-{}", process::getuid());
     let mut online = network();
     let args = format!(
-        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} AXE_WIDE={}x{} AXE_NETWORK={} AXE_WIFI={} AXE_LOCALE={} AXE_TIMEZONE={}{}{}",
+        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} +WIDE={}x{} +NETWORK={} +WIFI={} +LOCALE={} +TIMEZONE={}{}{}{}",
         dpi::scale_size(w, scale),
         dpi::scale_size(h, scale),
         160 * scale / 100,
@@ -864,8 +889,9 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         anyos_std::net::wifi_available() as u32,
         locale(),
         anyos_std::timezone::system_id(),
-        if document.is_some() { " AXE_OPEN=1" } else { "" },
-        if ARM64.load(Ordering::Relaxed) { " AXE_ARM64=1" } else { "" }
+        if document.is_some() { " +OPEN=1" } else { "" },
+        if ARM64.load(Ordering::Relaxed) { " +ARM64=1" } else { "" },
+        anyos_std::camera::available().map_or(String::new(), |m| format!(" +CAMERA={}x{}", m.width, m.height))
     );
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
     if tid == 0 || tid == u32::MAX {
@@ -886,6 +912,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             title: String::from(title),
             name: String::from(title),
             microphone: Microphone::default(),
+            camera: Camera::default(),
             nearby: Nearby::default(),
             library: Library::default(),
             badge: None,
@@ -920,6 +947,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         }
         let gone = a.gone || a.stream.is_some() && receive().map(|busy| if busy { last = sys::uptime_ms() }).is_none();
         listen();
+        watch();
         look_around();
         flush();
         if !gone && !a.closing && a.stream.is_some() {
@@ -973,6 +1001,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     }
     app().stream = None;
     app().microphone.want(false);
+    app().camera.want(false);
     for _ in 0..200 {
         if status != process::STILL_RUNNING {
             break;

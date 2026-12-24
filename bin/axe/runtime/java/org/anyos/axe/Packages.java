@@ -155,6 +155,10 @@ final class Packages {
         features.put("android.hardware.vulkan.compute", 0);
     }
 
+    static void camera() {
+        for (String n : new String[] {"android.hardware.camera", "android.hardware.camera.any", "android.hardware.camera.front"}) features.put(n, 0);
+    }
+
     static boolean hasFeature(String name) { return features.containsKey(name); }
 
     static boolean mine(String name) { return app.packageName.equals(name); }
