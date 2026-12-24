@@ -35,12 +35,22 @@ struct Basis {
     link: Option<u64>,
     drawing: bool,
     image: bool,
+    /// What the boxes of its children depend on.
+    frame: u64,
+    /// Effort of its layout, in nodes. Text is measured word by word.
+    weight: u32,
 }
 
 impl Basis {
     fn new(dom: &Dom, id: NodeId) -> Self {
+        let print = print(dom, id);
         Self {
-            print: print(dom, id),
+            print,
+            frame: frame(dom, id).unwrap_or(print),
+            weight: match &dom.nodes[id].node_type {
+                NodeType::Text(text) => 1 + (text.len() / 200) as u32,
+                _ => 1,
+            },
             link: super::link_href(dom, id).map(|href| mix_text(7, &href)),
             drawing: dom.tag(id) == Some(Tag::Svg),
             image: dom.tag(id) == Some(Tag::Img) || dom.has_tag_name(id, "a-img"),
@@ -56,6 +66,7 @@ const KEPT_PER_NODE: usize = 3;
 #[derive(Default)]
 pub(crate) struct LayoutReuse {
     prints: Vec<u64>,
+    frames: Vec<u64>,
     /// What each node itself contributes to `prints`.
     basis: Vec<Basis>,
     seen: crate::nodes::Seen,
@@ -108,6 +119,23 @@ fn print(dom: &Dom, id: NodeId) -> u64 {
     node.children.iter().fold(hash, |hash, &child| mix(hash, child as u64))
 }
 
+/// The part of `print` that matters for the children of ordinary elements.
+/// They get everything else through their own styles, and neither their
+/// siblings nor a class of the parent change their boxes.
+fn frame(dom: &Dom, id: NodeId) -> Option<u64> {
+    let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type else { return None };
+    if !matches!(tag, Tag::Div | Tag::Span | Tag::P | Tag::Section | Tag::Article | Tag::Main | Tag::Header
+        | Tag::Footer | Tag::Nav | Tag::Aside | Tag::Body | Tag::Ul | Tag::Ol | Tag::Li)
+        || dom.modal_dialogs.contains(&id)
+    {
+        return None;
+    }
+    let start = mix(*tag as u64, dom.nodes[id].parent.map_or(u64::MAX, |parent| parent as u64));
+    Some(attrs.iter().filter(|attr| matches!(attr.name.as_str(), "align" | "start")).fold(start, |hash, attr| {
+        mix_text(mix_text(hash, &attr.name), &attr.value)
+    }))
+}
+
 impl LayoutReuse {
     /// Compare the page with the last pass and forget the boxes of every
     /// changed subtree. `restyled` lists the nodes with other styles than in
@@ -153,6 +181,13 @@ impl LayoutReuse {
                 prints[id] = mix(mix(mix_text(prints[id], source.url), shown), size(source.url));
             }
         }
+        // List items know their number.
+        for list in (0..count).filter(|&id| matches!(dom.tag(id), Some(Tag::Ul | Tag::Ol))) {
+            let items = dom.nodes[list].children.iter().filter(|&&id| id < count && dom.tag(id) == Some(Tag::Li));
+            for (number, &item) in items.enumerate() {
+                prints[item] = mix(prints[item], number as u64);
+            }
+        }
         for (id, src) in generated.filter(|&(id, _)| id < count) {
             prints[id] = mix(prints[id], size(src));
         }
@@ -189,13 +224,14 @@ impl LayoutReuse {
         }
         let mut own: Vec<bool> =
             (0..count).map(|id| self.prints.get(id) == Some(&prints[id])).collect();
+        let frames: Vec<u64> = self.basis.iter().map(|basis| basis.frame).collect();
+        let mut same: Vec<bool> = (0..count).map(|id| self.frames.get(id) == Some(&frames[id])).collect();
         for id in restyled.chain(altered.iter().copied()).chain(core::mem::take(&mut self.altered)) {
-            if let Some(own) = own.get_mut(id) {
-                *own = false;
+            if id < count {
+                (own[id], same[id]) = (false, false);
             }
         }
-        let same = own.clone();
-        let mut nodes = alloc::vec![1u32; count];
+        let mut nodes: Vec<u32> = self.basis.iter().map(|basis| basis.weight).collect();
         for &id in order.iter().rev() {
             if let Some(parent) = slots.parent(dom, id) {
                 nodes[parent] = nodes[parent].saturating_add(nodes[id]);
@@ -214,6 +250,7 @@ impl LayoutReuse {
             }
         }
         self.prints = prints;
+        self.frames = frames;
         self.pass = pass;
         self.altered = altered;
     }
@@ -344,23 +381,25 @@ mod tests {
         page.set_html(
             "<style>.f{display:flex;gap:4px}.g{display:grid;grid-template-columns:1fr 2fr}\
              .l{float:left;width:80px}.p{position:relative;left:3px}.a{position:absolute;right:0}\
-             .h{display:none}.w{width:60%;padding:2%}ol{margin:9px}.c::before{content:'x '}</style>\
+             .h{display:none}.w{width:60%;padding:2%}ol{margin:9px}.c::before{content:'x '}ul,.f{list-style:lower-roman}</style>\
              <body><div id=r></div><script>var ready=1</script>",
         );
         page.eval_js_for_devtools(
             "var r=document.getElementById('r'),seed=7,all=[];\
              function rnd(n){seed=(seed*1103515245+12345)%2147483648;return Math.floor(seed/65536)%n}\
-             function make(d){var e=document.createElement(['div','p','ol','li','a','span','table'][rnd(7)]);\
+             function make(d){var e=document.createElement(['div','p','ol','li','a','span','table','ul','li'][rnd(9)]);\
                e.className='fglpahwc'[rnd(8)];e.appendChild(document.createTextNode('word '.repeat(rnd(9))));\
                all.push(e);for(var i=0;d&&i<3;i++)e.appendChild(make(d-1));return e}\
              for(var i=0;i<5;i++)r.appendChild(make(3));\
-             function step(){var e=all[rnd(all.length)];switch(rnd(6)){\
+             function step(){var e=all[rnd(all.length)];switch(rnd(8)){\
                case 0:e.className='fglpahwc'[rnd(8)];break;case 1:e.firstChild.data='other text '+rnd(99);break;\
                case 2:e.appendChild(make(1));break;case 3:if(e.lastChild)e.removeChild(e.lastChild);break;\
+               case 6:e.setAttribute(['title','align','start'][rnd(3)],['center','3','right'][rnd(3)]);break;\
+               case 7:var o=all[rnd(all.length)];if(!e.contains(o)&&!o.contains(e))e.insertBefore(o,e.childNodes[rnd(3)]||null);break;\
                case 4:e.style.height=rnd(90)+'px';break;case 5:e.href='/'+rnd(9);r.insertBefore(make(1),r.firstChild)}}",
         );
         page.relayout();
-        for _ in 0..40 {
+        for _ in 0..400 {
             page.eval_js_for_devtools("step()");
             page.relayout();
         }
@@ -430,6 +469,65 @@ mod tests {
             page.relayout();
         }
         assert!(page.layout_reuse.as_ref().is_some_and(|reuse| reuse.found.get() > 100));
+    }
+
+    /// Lay out, change something, and compare with a layout from scratch.
+    fn check(html: &str, change: &str) {
+        let mut page = WebView::new_headless(500, 400);
+        page.set_html(&alloc::format!("<body>{html}<script>var a=document.getElementById('a')</script>"));
+        page.relayout();
+        page.eval_js_for_devtools(change);
+        page.relayout();
+        let made = page.layout_root.take();
+        page.layout_reuse = None;
+        page.relayout();
+        assert!(made == page.layout_root, "{html} {change}");
+    }
+
+    #[test]
+    fn children_notice_what_they_take_from_their_parent() {
+        let item = "<li><b>one</b> <i>two</i></li>";
+        for list in ["ol", "ul style='list-style:decimal'", "ol style='display:flex'", "ol style='display:grid'"] {
+            let html = alloc::format!("<{list} id=a>{}", item.repeat(4));
+            for change in [
+                "a.insertBefore(document.createElement('li'),a.firstChild)",
+                "a.removeChild(a.children[1])",
+                "a.setAttribute('start',7)",
+                "a.appendChild(a.firstChild)",
+                "a.className='x'",
+            ] {
+                check(&html, change);
+            }
+        }
+        let blocks = "<div style='width:90px'><p>one</p><p>two</p></div>".repeat(3);
+        for (attributes, change) in [
+            ("align=center", "a.removeAttribute('align')"),
+            ("", "a.setAttribute('align','right')"),
+            ("", "a.style.display='flex'"),
+            ("style='display:grid'", "a.style.display=''"),
+            ("", "a.style.cssText='background:linear-gradient(red,blue);background-clip:text'"),
+            ("", "a.insertBefore(document.createTextNode('x'),a.children[1])"),
+            ("", "a.style.lineHeight='40px'"),
+        ] {
+            check(&alloc::format!("<div id=a {attributes}>{blocks}</div>"), change);
+        }
+        check("<details id=a><summary><b>x</b><i>y</i></summary><p>text</p></details>", "a.open=true");
+    }
+
+    // An attribute of the editor is no reason to break all its lines again.
+    #[test]
+    fn long_texts_survive_changes_around_them() {
+        let mut page = WebView::new_headless(500, 400);
+        let text = alloc::format!("<p>{}</p>", "word ".repeat(80)).repeat(20);
+        page.set_html(&alloc::format!("<body><div id=a>{text}</div><script>var a=document.getElementById('a')</script>"));
+        page.relayout();
+        for change in ["a.className='x'", "a.setAttribute('data-x','1')", "a.append(document.createElement('p'))"] {
+            let before = page.layout_reuse.as_ref().unwrap().found.get();
+            page.eval_js_for_devtools(change);
+            page.relayout();
+            let found = page.layout_reuse.as_ref().unwrap().found.get() - before;
+            assert!(found >= 20, "{change}: {found}");
+        }
     }
 
     #[test]
