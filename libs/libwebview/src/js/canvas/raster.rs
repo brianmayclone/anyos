@@ -689,8 +689,7 @@ impl Path {
         if left >= right || top >= bottom {
             return;
         }
-        // Edges as (top, bottom, x at the top, x per row, direction).
-        let mut edges = Vec::new();
+        let mut edges: Vec<Edge> = Vec::new();
         for (points, _) in self.parts.iter().filter(|p| p.0.len() > 2) {
             let mut from = points[points.len() - 1];
             for &to in points {
@@ -719,6 +718,9 @@ impl Path {
             active.retain(|&i| edges[i].1 > y as f32);
             if active.is_empty() {
                 continue;
+            }
+            if active.len() > 48 {
+                arrange(&mut active, &edges, y as f32 + 0.5 * weight);
             }
             coverage[used.0..used.1].fill(0.);
             used = (coverage.len(), 0);
@@ -832,6 +834,21 @@ impl Path {
     }
 }
 
+/// Top, bottom, x at the top, x per row, direction.
+type Edge = (f32, f32, f32, f32, i32);
+
+/// Order the edges of a row from left to right. Those that begin in it stand
+/// behind all others, and a chart has hundreds of them, too many to move one
+/// by one for each line.
+#[inline(never)]
+fn arrange(active: &mut [usize], edges: &[Edge], line: f32) {
+    active.sort_by_cached_key(|&i| {
+        let (a, z, x, slope, _) = edges[i];
+        // Sixteenths of a pixel are close enough.
+        ((x + (line.clamp(a, z) - a) * slope) * 16.) as i32
+    });
+}
+
 fn floor(n: f32) -> i32 {
     let i = n as i32;
     i - (i as f32 > n) as i32
@@ -885,8 +902,9 @@ fn runs_of_a_row_cover_what_whole_rows_do() {
     };
     for round in 0..400 {
         let mut path = Path::default();
+        let many = if round % 10 == 0 { 30 } else { 5 };
         for _ in 0..1 + random(4) {
-            let points = (0..3 + random(5)).map(|_| (random(900) as f32 / 10. - 15., random(900) as f32 / 10. - 15.)).collect();
+            let points = (0..3 + random(many)).map(|_| (random(900) as f32 / 10. - 15., random(900) as f32 / 10. - 15.)).collect();
             path.parts.push((points, true));
         }
         let clip = [random(8) as i32, random(8) as i32, 40 + random(20) as i32, 40 + random(20) as i32];
