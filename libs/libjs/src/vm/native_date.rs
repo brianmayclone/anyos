@@ -1,6 +1,6 @@
 //! Date objects (ES2023 §21.4) and the parser for date strings.
 //!
-//! Local time is UTC: the system has no time zone setting.
+//! Local time follows the time zone of the system, see `native_zone`.
 //! Date.now() and the Date constructor use wall time. Embedders may supply
 //! a deterministic native __date_now callback, e.g. for replay tests.
 
@@ -11,6 +11,7 @@ use core::cell::RefCell;
 
 use super::native_math::{floor_f64, trunc_f64};
 use super::native_string::arg_to_number_checked;
+use super::native_zone::Rules;
 use super::{native_fn_with_length, native_symbol, Vm};
 use crate::value::*;
 
@@ -24,7 +25,8 @@ const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /// `new Date(...)`. A plain call returns the current time as text.
 pub fn ctor_date(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !vm.is_in_constructor_call() {
-        return JsValue::String(format_date_string(date_now_ms(vm)).into());
+        let now = date_now_ms(vm);
+        return text_at(vm, now, date_string);
     }
     let ms = match args {
         [] => date_now_ms(vm),
@@ -46,7 +48,7 @@ pub fn ctor_date(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     value.clone()
                 };
                 match &value {
-                    JsValue::String(text) if !super::is_symbol_value(&value) => parse_date_string(text),
+                    JsValue::String(text) if !super::is_symbol_value(&value) => parse_date_string(text, vm.local_rules()),
                     _ => match arg_to_number_checked(vm, &value) {
                         Some(number) => time_clip(number),
                         None => return JsValue::Undefined,
@@ -54,7 +56,7 @@ pub fn ctor_date(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 }
             }
         }
-        _ => match time_from_args(vm, args) {
+        _ => match time_from_args(vm, args, true) {
             Some(ms) => ms,
             None => return JsValue::Undefined,
         },
@@ -81,7 +83,7 @@ pub fn ctor_date(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 /// Year, month and optional further components, as in the constructor and Date.UTC.
-fn time_from_args(vm: &mut Vm, args: &[JsValue]) -> Option<f64> {
+fn time_from_args(vm: &mut Vm, args: &[JsValue], local: bool) -> Option<f64> {
     let mut parts = [f64::NAN, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
     for (part, value) in parts.iter_mut().zip(args) {
         *part = arg_to_number_checked(vm, value)?;
@@ -91,7 +93,8 @@ fn time_from_args(vm: &mut Vm, args: &[JsValue]) -> Option<f64> {
         parts[0] = 1900.0 + year;
     }
     let [year, month, day, hours, minutes, seconds, ms] = parts;
-    Some(time_clip(compute_epoch_ms(year, month, day, hours, minutes, seconds, ms)))
+    let time = compute_epoch_ms(year, month, day, hours, minutes, seconds, ms);
+    Some(time_clip(if local { vm.local_rules().to_utc(time) } else { time }))
 }
 
 pub fn install_date_instance_methods(obj: &mut JsObject) {
@@ -99,38 +102,38 @@ pub fn install_date_instance_methods(obj: &mut JsObject) {
         ("getTime", date_get_time, 0),
         ("valueOf", date_get_time, 0),
         ("getFullYear", date_get_full_year, 0),
-        ("getUTCFullYear", date_get_full_year, 0),
+        ("getUTCFullYear", date_get_utc_full_year, 0),
         ("getYear", date_get_year, 0),
         ("getMonth", date_get_month, 0),
-        ("getUTCMonth", date_get_month, 0),
+        ("getUTCMonth", date_get_utc_month, 0),
         ("getDate", date_get_date, 0),
-        ("getUTCDate", date_get_date, 0),
+        ("getUTCDate", date_get_utc_date, 0),
         ("getDay", date_get_day, 0),
-        ("getUTCDay", date_get_day, 0),
+        ("getUTCDay", date_get_utc_day, 0),
         ("getHours", date_get_hours, 0),
-        ("getUTCHours", date_get_hours, 0),
+        ("getUTCHours", date_get_utc_hours, 0),
         ("getMinutes", date_get_minutes, 0),
-        ("getUTCMinutes", date_get_minutes, 0),
+        ("getUTCMinutes", date_get_utc_minutes, 0),
         ("getSeconds", date_get_seconds, 0),
-        ("getUTCSeconds", date_get_seconds, 0),
+        ("getUTCSeconds", date_get_utc_seconds, 0),
         ("getMilliseconds", date_get_milliseconds, 0),
-        ("getUTCMilliseconds", date_get_milliseconds, 0),
+        ("getUTCMilliseconds", date_get_utc_milliseconds, 0),
         ("getTimezoneOffset", date_get_timezone_offset, 0),
         ("setTime", date_set_time, 1),
         ("setFullYear", date_set_full_year, 3),
-        ("setUTCFullYear", date_set_full_year, 3),
+        ("setUTCFullYear", date_set_utc_full_year, 3),
         ("setMonth", date_set_month, 2),
-        ("setUTCMonth", date_set_month, 2),
+        ("setUTCMonth", date_set_utc_month, 2),
         ("setDate", date_set_date, 1),
-        ("setUTCDate", date_set_date, 1),
+        ("setUTCDate", date_set_utc_date, 1),
         ("setHours", date_set_hours, 4),
-        ("setUTCHours", date_set_hours, 4),
+        ("setUTCHours", date_set_utc_hours, 4),
         ("setMinutes", date_set_minutes, 3),
-        ("setUTCMinutes", date_set_minutes, 3),
+        ("setUTCMinutes", date_set_utc_minutes, 3),
         ("setSeconds", date_set_seconds, 2),
-        ("setUTCSeconds", date_set_seconds, 2),
+        ("setUTCSeconds", date_set_utc_seconds, 2),
         ("setMilliseconds", date_set_milliseconds, 1),
-        ("setUTCMilliseconds", date_set_milliseconds, 1),
+        ("setUTCMilliseconds", date_set_utc_milliseconds, 1),
         ("toISOString", date_to_iso_string, 0),
         ("toJSON", date_to_json, 1),
         ("toString", date_to_string, 0),
@@ -163,14 +166,14 @@ pub fn date_now(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 pub fn date_parse(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let value = args.first().unwrap_or(&JsValue::Undefined);
     match super::native_string::arg_to_string_checked(vm, value) {
-        Some(text) => JsValue::Number(parse_date_string(&text)),
+        Some(text) => JsValue::Number(parse_date_string(&text, vm.local_rules())),
         None => JsValue::Undefined,
     }
 }
 
 /// `Date.UTC(year, month, ...)` — static method
 pub fn date_utc(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    time_from_args(vm, args).map_or(JsValue::Undefined, JsValue::Number)
+    time_from_args(vm, args, false).map_or(JsValue::Undefined, JsValue::Number)
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -224,7 +227,7 @@ fn weekday(ms: f64) -> usize {
     ((ms as i64).div_euclid(86_400_000) + 4).rem_euclid(7) as usize
 }
 
-fn field(vm: &mut Vm, read: fn(f64) -> f64) -> JsValue {
+fn field(vm: &mut Vm, read: impl Fn(f64) -> f64) -> JsValue {
     match this_time(vm) {
         Some(ms) if ms.is_nan() => JsValue::Number(f64::NAN),
         Some(ms) => JsValue::Number(read(ms)),
@@ -232,46 +235,79 @@ fn field(vm: &mut Vm, read: fn(f64) -> f64) -> JsValue {
     }
 }
 
+/// The same for a component of the local time.
+fn local_field(vm: &mut Vm, read: fn(f64) -> f64) -> JsValue {
+    let zone = vm.local_rules();
+    field(vm, |ms| read(zone.to_local(ms)))
+}
+
 pub fn date_get_time(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     field(vm, |ms| ms)
 }
 pub fn date_get_full_year(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    local_field(vm, |ms| decompose(ms).0 as f64)
+}
+pub fn date_get_utc_full_year(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     field(vm, |ms| decompose(ms).0 as f64)
 }
 pub fn date_get_year(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    field(vm, |ms| decompose(ms).0 as f64 - 1900.0)
+    local_field(vm, |ms| decompose(ms).0 as f64 - 1900.0)
 }
 pub fn date_get_month(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    local_field(vm, |ms| decompose(ms).1 as f64)
+}
+pub fn date_get_utc_month(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     field(vm, |ms| decompose(ms).1 as f64)
 }
 pub fn date_get_date(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    local_field(vm, |ms| decompose(ms).2 as f64)
+}
+pub fn date_get_utc_date(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     field(vm, |ms| decompose(ms).2 as f64)
 }
 pub fn date_get_day(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    local_field(vm, |ms| weekday(ms) as f64)
+}
+pub fn date_get_utc_day(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     field(vm, |ms| weekday(ms) as f64)
 }
 pub fn date_get_hours(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    local_field(vm, |ms| decompose(ms).3 as f64)
+}
+pub fn date_get_utc_hours(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     field(vm, |ms| decompose(ms).3 as f64)
 }
 pub fn date_get_minutes(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    local_field(vm, |ms| decompose(ms).4 as f64)
+}
+pub fn date_get_utc_minutes(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     field(vm, |ms| decompose(ms).4 as f64)
 }
 pub fn date_get_seconds(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    local_field(vm, |ms| decompose(ms).5 as f64)
+}
+pub fn date_get_utc_seconds(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     field(vm, |ms| decompose(ms).5 as f64)
 }
 pub fn date_get_milliseconds(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    local_field(vm, |ms| decompose(ms).6 as f64)
+}
+pub fn date_get_utc_milliseconds(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     field(vm, |ms| decompose(ms).6 as f64)
 }
 pub fn date_get_timezone_offset(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    field(vm, |_| 0.0)
+    let zone = vm.local_rules();
+    // Minutes west of UTC, without a negative zero.
+    field(vm, |ms| 0.0 - zone.offset(ms) / 60_000.0)
 }
 
 /// Replace consecutive components, starting at `first` (0 = year). The first
 /// argument is required, further ones keep the current component when absent.
-fn set_fields(vm: &mut Vm, args: &[JsValue], first: usize, count: usize) -> JsValue {
+fn set_fields(vm: &mut Vm, args: &[JsValue], first: usize, count: usize, local: bool) -> JsValue {
     let Some(ms) = this_time(vm) else { return JsValue::Undefined };
+    let zone = local.then(|| vm.local_rules());
     let (year, month, day, hours, minutes, seconds, millis) =
-        decompose(if ms.is_nan() { 0.0 } else { ms });
+        decompose(if ms.is_nan() { 0.0 } else { zone.map_or(ms, |zone| zone.to_local(ms)) });
     let mut parts = [
         year as f64, month as f64, day as f64, hours as f64, minutes as f64, seconds as f64,
         millis as f64,
@@ -289,7 +325,8 @@ fn set_fields(vm: &mut Vm, args: &[JsValue], first: usize, count: usize) -> JsVa
         f64::NAN
     } else {
         let [year, month, day, hours, minutes, seconds, millis] = parts;
-        time_clip(compute_epoch_ms(year, month, day, hours, minutes, seconds, millis))
+        let time = compute_epoch_ms(year, month, day, hours, minutes, seconds, millis);
+        time_clip(zone.map_or(time, |zone| zone.to_utc(time)))
     };
     set_time(vm, ms)
 }
@@ -311,25 +348,46 @@ pub fn date_set_time(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 }
 pub fn date_set_full_year(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    set_fields(vm, args, 0, 3)
+    set_fields(vm, args, 0, 3, true)
+}
+pub fn date_set_utc_full_year(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 0, 3, false)
 }
 pub fn date_set_month(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    set_fields(vm, args, 1, 2)
+    set_fields(vm, args, 1, 2, true)
+}
+pub fn date_set_utc_month(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 1, 2, false)
 }
 pub fn date_set_date(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    set_fields(vm, args, 2, 1)
+    set_fields(vm, args, 2, 1, true)
+}
+pub fn date_set_utc_date(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 2, 1, false)
 }
 pub fn date_set_hours(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    set_fields(vm, args, 3, 4)
+    set_fields(vm, args, 3, 4, true)
+}
+pub fn date_set_utc_hours(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 3, 4, false)
 }
 pub fn date_set_minutes(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    set_fields(vm, args, 4, 3)
+    set_fields(vm, args, 4, 3, true)
+}
+pub fn date_set_utc_minutes(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 4, 3, false)
 }
 pub fn date_set_seconds(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    set_fields(vm, args, 5, 2)
+    set_fields(vm, args, 5, 2, true)
+}
+pub fn date_set_utc_seconds(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 5, 2, false)
 }
 pub fn date_set_milliseconds(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    set_fields(vm, args, 6, 1)
+    set_fields(vm, args, 6, 1, true)
+}
+pub fn date_set_utc_milliseconds(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    set_fields(vm, args, 6, 1, false)
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -374,34 +432,41 @@ pub fn date_to_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     result
 }
 
-fn text(vm: &mut Vm, write: fn(f64) -> String) -> JsValue {
+fn text(vm: &mut Vm, write: fn(&mut Vm, f64) -> String) -> JsValue {
     match this_time(vm) {
-        Some(ms) if ms.is_nan() => JsValue::String(String::from("Invalid Date").into()),
-        Some(ms) => JsValue::String(write(ms).into()),
+        Some(ms) => text_at(vm, ms, write),
         None => JsValue::Undefined,
     }
+}
+
+fn text_at(vm: &mut Vm, ms: f64, write: fn(&mut Vm, f64) -> String) -> JsValue {
+    JsValue::String(if ms.is_nan() { String::from("Invalid Date") } else { write(vm, ms) }.into())
 }
 
 fn year_text(year: i64) -> String {
     if year < 0 { format!("-{:06}", -year) } else { format!("{year:04}") }
 }
 
-fn date_part(ms: f64) -> String {
-    let (year, month, day, ..) = decompose(ms);
-    format!("{} {} {day:02} {}", DAYS[weekday(ms)], MONTHS[month as usize], year_text(year))
+fn date_part(vm: &mut Vm, ms: f64) -> String {
+    let local = vm.local_rules().to_local(ms);
+    let (year, month, day, ..) = decompose(local);
+    format!("{} {} {day:02} {}", DAYS[weekday(local)], MONTHS[month as usize], year_text(year))
 }
 
-fn time_part(ms: f64) -> String {
-    let (_, _, _, hours, minutes, seconds, _) = decompose(ms);
-    format!("{hours:02}:{minutes:02}:{seconds:02} GMT+0000 (Coordinated Universal Time)")
+fn time_part(vm: &mut Vm, ms: f64) -> String {
+    let offset = vm.local_rules().offset(ms);
+    let (_, _, _, hours, minutes, seconds, _) = decompose(ms + offset);
+    let (sign, east) = (if offset < 0.0 { '-' } else { '+' }, offset.abs() as u32 / 60_000);
+    let name = super::native_intl::zone_name(vm, ms);
+    format!("{hours:02}:{minutes:02}:{seconds:02} GMT{sign}{:02}{:02} ({name})", east / 60, east % 60)
 }
 
-fn format_date_string(ms: f64) -> String {
-    format!("{} {}", date_part(ms), time_part(ms))
+fn date_string(vm: &mut Vm, ms: f64) -> String {
+    format!("{} {}", date_part(vm, ms), time_part(vm, ms))
 }
 
 pub fn date_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    text(vm, format_date_string)
+    text(vm, date_string)
 }
 pub fn date_to_date_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     text(vm, date_part)
@@ -410,7 +475,7 @@ pub fn date_to_time_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     text(vm, time_part)
 }
 pub fn date_to_utc_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    text(vm, |ms| {
+    text(vm, |_, ms| {
         let (year, month, day, hours, minutes, seconds, _) = decompose(ms);
         format!(
             "{}, {day:02} {} {} {hours:02}:{minutes:02}:{seconds:02} GMT",
@@ -504,6 +569,12 @@ pub fn date_to_primitive(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 
 fn date_now_ms(vm: &mut Vm) -> f64 {
+    let now = current_ms(vm);
+    vm.refresh_zone(now);
+    now
+}
+
+fn current_ms(vm: &mut Vm) -> f64 {
     // Check if the host provided a __date_now function
     let val = vm.get_global("__date_now");
     if let JsValue::Function(f) = val {
@@ -562,9 +633,9 @@ fn date_uses_current_epoch_milliseconds() {
 
 /// Date.parse: the interchange format of the specification, then the looser
 /// forms every browser accepts, such as RFC 7231 and toString() output.
-fn parse_date_string(text: &str) -> f64 {
+fn parse_date_string(text: &str, zone: Rules) -> f64 {
     let text = text.trim();
-    parse_iso(text.as_bytes()).or_else(|| parse_loose(text.as_bytes())).map_or(f64::NAN, time_clip)
+    parse_iso(text.as_bytes(), zone).or_else(|| parse_loose(text.as_bytes(), zone)).map_or(f64::NAN, time_clip)
 }
 
 struct Scan<'a> {
@@ -621,7 +692,7 @@ impl Scan<'_> {
 }
 
 /// `YYYY[-MM[-DD]][THH:mm[:ss[.sss]][Z|±HH:mm]]`, also with six-digit years.
-fn parse_iso(text: &[u8]) -> Option<f64> {
+fn parse_iso(text: &[u8], zone: Rules) -> Option<f64> {
     let mut scan = Scan { text, at: 0 };
     let year = match scan.peek() {
         sign @ (b'+' | b'-') => {
@@ -641,7 +712,9 @@ fn parse_iso(text: &[u8]) -> Option<f64> {
             day = scan.fixed(2)?;
         }
     }
-    let (mut hours, mut minutes, mut seconds, mut ms, mut offset) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut hours, mut minutes, mut seconds, mut ms) = (0.0, 0.0, 0.0, 0.0);
+    // A date alone means UTC, with a time of day it is local.
+    let mut offset = Some(0.0);
     if scan.eat(b'T') || scan.eat(b't') {
         hours = scan.fixed(2)?;
         if !scan.eat(b':') {
@@ -666,15 +739,15 @@ fn parse_iso(text: &[u8]) -> Option<f64> {
                 if hour > 23.0 || minute > 59.0 {
                     return None;
                 }
-                offset = (hour * 60.0 + minute) * if sign == b'-' { -1.0 } else { 1.0 };
+                offset = Some((hour * 60.0 + minute) * if sign == b'-' { -1.0 } else { 1.0 });
             }
-            _ => {}
+            _ => offset = None,
         }
     }
     if scan.at != text.len() {
         return None;
     }
-    finish(year, month, day, [hours, minutes, seconds, ms], offset)
+    finish(year, month, day, [hours, minutes, seconds, ms], offset, zone)
 }
 
 fn days_in_month(year: f64, month: f64) -> f64 {
@@ -682,7 +755,8 @@ fn days_in_month(year: f64, month: f64) -> f64 {
     (start(month) - start(month - 1.0)) / MS_PER_DAY
 }
 
-fn finish(year: f64, month: f64, day: f64, time: [f64; 4], offset: f64) -> Option<f64> {
+/// `offset` in minutes east of UTC, None for local time.
+fn finish(year: f64, month: f64, day: f64, time: [f64; 4], offset: Option<f64>, zone: Rules) -> Option<f64> {
     let [hours, minutes, seconds, ms] = time;
     let midnight = hours == 24.0 && minutes == 0.0 && seconds == 0.0 && ms == 0.0;
     if !(1.0..=12.0).contains(&month)
@@ -694,10 +768,11 @@ fn finish(year: f64, month: f64, day: f64, time: [f64; 4], offset: f64) -> Optio
     {
         return None;
     }
-    Some(compute_epoch_ms(year, month - 1.0, day, hours, minutes, seconds, ms) - offset * 60_000.0)
+    let time = compute_epoch_ms(year, month - 1.0, day, hours, minutes, seconds, ms);
+    Some(offset.map_or_else(|| zone.to_utc(time), |offset| time - offset * 60_000.0))
 }
 
-fn parse_loose(text: &[u8]) -> Option<f64> {
+fn parse_loose(text: &[u8], local: Rules) -> Option<f64> {
     let mut scan = Scan { text, at: 0 };
     let mut numbers = [0.0; 3];
     let mut count = 0;
@@ -808,7 +883,7 @@ fn parse_loose(text: &[u8]) -> Option<f64> {
         }
         time[0] = time[0] % 12.0 + if afternoon { 12.0 } else { 0.0 };
     }
-    finish(year, month, day, time, zone.unwrap_or(0.0))
+    finish(year, month, day, time, zone, local)
 }
 
 /// TimeClip (ES2023 §21.4.1.31).

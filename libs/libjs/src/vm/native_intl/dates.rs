@@ -1,7 +1,8 @@
-//! `Intl.DateTimeFormat`. Local time is UTC, see native_date. Other zones
-//! follow the rules in force today; earlier changes of law are not covered.
+//! `Intl.DateTimeFormat`. Without a zone it uses the one of the system, see
+//! native_zone. Other zones follow the rules in force today; earlier changes of law are not covered.
 use super::{locale_name, make_part, native_fn, JsValue, String, Vec, Vm};
 use crate::vm::native_date;
+use crate::vm::native_zone::Rules;
 
 /// Options in the order of the standard, with the values they accept.
 const FIELDS: [(&str, &[&str]); 10] = [
@@ -22,8 +23,8 @@ pub(super) fn date_time_format(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let locale = locale_name(vm, args);
     let options = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let zone = options.get_property("timeZone");
-    let zone = if zone.is_undefined() { String::from("UTC") } else { zone.to_js_string() };
-    let Some(zone) = Zone::find(&zone) else {
+    let zone = if zone.is_undefined() { vm.local_zone().name.clone() } else { zone.to_js_string() };
+    let Some(zone) = Zone::find(vm, &zone) else {
         vm.throw_native(vm.make_range_error(&alloc::format!("Invalid time zone specified: {zone}")));
         return JsValue::Undefined;
     };
@@ -165,9 +166,9 @@ fn format(vm: &mut Vm, date: Option<&JsValue>) -> Option<Parts> {
         vm.throw_native(vm.make_range_error("Invalid time value"));
         return None;
     }
-    let settings = &vm.current_this;
+    let settings = vm.current_this.clone();
     let locale = settings.get_property("locale").to_js_string();
-    let zone = Zone::find(&settings.get_property("timeZone").to_js_string())?;
+    let zone = Zone::find(vm, &settings.get_property("timeZone").to_js_string())?;
     let (offset, summer) = zone.offset(ms);
     let local = ms + offset as f64 * 60_000.0;
     let (year, month, day, hour, minute, second, millis) = native_date::decompose(local);
@@ -368,8 +369,23 @@ fn format(vm: &mut Vm, date: Option<&JsValue>) -> Option<Parts> {
     Some(out)
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Summer { None, Europe, America, Australia }
+#[derive(Clone, Copy)]
+enum Summer {
+    None,
+    Europe,
+    America,
+    Australia,
+    /// The zone of the system, if the table does not have it.
+    System(Rules),
+}
+
+/// The English name of the local zone at a time, as dates show it.
+pub(in crate::vm) fn zone_name(vm: &mut Vm, ms: f64) -> String {
+    let name = vm.local_zone().name.clone();
+    let Some(zone) = Zone::find(vm, &name) else { return name };
+    let (offset, summer) = zone.offset(ms);
+    zone.label("en-US", "long", offset, summer)
+}
 
 struct Zone {
     name: String,
@@ -432,7 +448,7 @@ fn sunday(year: i64, month: u32, nth: i64, minutes: i64) -> f64 {
 }
 
 impl Zone {
-    fn find(name: &str) -> Option<Self> {
+    fn find(vm: &mut Vm, name: &str) -> Option<Self> {
         if ["UTC", "GMT", "Etc/UTC", "Etc/GMT", "Etc/UCT", "Z"].iter().any(|n| n.eq_ignore_ascii_case(name)) {
             return Some(Self { name: "UTC".into(), standard: 0, summer: Summer::None });
         }
@@ -448,14 +464,26 @@ impl Zone {
         ZONES.iter().find_map(|(standard, summer, names)| {
             let name = names.split(' ').find(|n| n.eq_ignore_ascii_case(name))?;
             Some(Self { name: name.into(), standard: *standard, summer: *summer })
+        }).or_else(|| {
+            let local = vm.local_zone();
+            let known = local.name.eq_ignore_ascii_case(name);
+            known.then(|| Self {
+                name: local.name.clone(),
+                standard: (local.rules.standard() / 60_000.0) as i32,
+                summer: Summer::System(local.rules),
+            })
         })
     }
 
     fn offset(&self, ms: f64) -> (i32, bool) {
+        if let Summer::System(rules) = self.summer {
+            let offset = rules.offset(ms);
+            return ((offset / 60_000.0) as i32, offset != rules.standard());
+        }
         let year = native_date::decompose(ms).0;
         let standard = self.standard as i64;
         let summer = year >= 1981 && match self.summer {
-            Summer::None => false,
+            Summer::None | Summer::System(_) => false,
             Summer::Europe => ms >= sunday(year, 2, 0, 60) && ms < sunday(year, 9, 0, 60),
             Summer::America => ms >= sunday(year, 2, 2, 120 - standard) && ms < sunday(year, 10, 1, 60 - standard),
             Summer::Australia => ms < sunday(year, 3, 1, 120 - standard) || ms >= sunday(year, 9, 1, 120 - standard),
@@ -477,7 +505,7 @@ impl Zone {
                 _ => "Coordinated Universal Time",
             });
         }
-        let central = self.standard == 60 && self.summer == Summer::Europe;
+        let central = self.standard == 60 && matches!(self.summer, Summer::Europe);
         if central && locale == "de-DE" {
             return String::from(match (long, summer) {
                 (true, true) => "Mitteleuropäische Sommerzeit",
@@ -494,7 +522,7 @@ impl Zone {
                 (false, false) => "CET",
             });
         }
-        if self.summer == Summer::America && locale == "en-US" {
+        if matches!(self.summer, Summer::America) && locale == "en-US" {
             let (letter, name) = match self.standard {
                 -300 => ('E', "Eastern"), -360 => ('C', "Central"), -420 => ('M', "Mountain"), -480 => ('P', "Pacific"),
                 _ => return gmt_offset(offset, false),

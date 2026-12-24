@@ -531,6 +531,7 @@ mod tests {
 
 mod dates;
 use dates::date_time_format;
+pub(super) use dates::zone_name;
 
 #[test]
 fn utc_date_formatter_and_numeric_parts() {

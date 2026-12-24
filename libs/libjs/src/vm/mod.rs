@@ -93,6 +93,7 @@ pub mod native_array;
 mod native_bigint;
 pub mod native_console;
 pub mod native_date;
+mod native_zone;
 pub mod native_error;
 pub mod native_es2024;
 pub mod native_function;
@@ -392,6 +393,8 @@ pub struct Vm {
     /// Empty strings mark modules whose absolute URL is unknown.
     /// Prototypes of the browser's NodeList and HTMLCollection arrays.
     pub list_prototypes: [Option<Rc<RefCell<JsObject>>>; 2],
+    /// The zone of local times, read when a script needs it.
+    time_zone: Option<native_zone::LocalZone>,
     /// Last resort for a global name, before it counts as undefined. The
     /// browser finds elements by their id here.
     pub named_global: Option<fn(&mut Vm, &str) -> Option<JsValue>>,
@@ -553,6 +556,7 @@ impl Vm {
             module_registry: BTreeMap::new(),
             module_sources: BTreeMap::new(),
             list_prototypes: [None, None],
+            time_zone: None,
             named_global: None,
             named_property: None,
             module_base_stack: Vec::new(),
