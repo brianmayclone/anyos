@@ -464,7 +464,4 @@ char *getsectdatafromheader_64(const struct mach_header_64 *h, const char *segme
 imaxdiv_t imaxdiv(intmax_t a, intmax_t b) { return (imaxdiv_t){a / b, a % b}; }
 // Threads have no classes of urgency.
 void *pthread_override_qos_class_start_np(pthread_t t, unsigned c, int p) { static char one; return &one; } int pthread_override_qos_class_end_np(void *o) { return 0; }
-// Rules that a program gives itself are not enforced: it keeps the rights of
-// its user in anyOS. Programs that insist on them would not start otherwise.
-int sandbox_init_with_parameters(const char *rules, uint64_t flags, const char *const *values, char **error) { if (error) *error = NULL; return 0; }
-void sandbox_free_error(char *error) { }
+void sandbox_free_error(char *error) { free(error); }

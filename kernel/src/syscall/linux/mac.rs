@@ -8,6 +8,8 @@ use super::*;
 use crate::task::capabilities::*;
 
 const THREAD_CALL: u64 = 0x10000; // CLONE_THREAD
+/// "MXLK": the process confines itself.
+const CONFINE: u64 = 0x4d58_4c4b;
 const NEW_NAMESPACES: u64 = 0x7e02_0000;
 
 /// The file that tells programs which name server the network has. macOS
@@ -63,21 +65,23 @@ fn required(nr: u64, a1: u64, a2: u64, a3: u64) -> Option<CapSet> {
 }
 
 pub(crate) fn dispatch_mac(regs: &mut SyscallRegs) -> u64 {
+    let arguments = [regs.rdi, regs.rsi, regs.rdx, regs.r10, regs.r8, regs.r9];
+    if regs.rax == CONFINE {
+        return confined::enter(regs.rdi, regs.rsi);
+    }
     match required(regs.rax, regs.rdi, regs.rsi, regs.rdx) {
         None => {
             crate::serial_verbose_println!("mxe: call {} is not available", regs.rax);
             linux_err(ENOSYS)
         }
         Some(caps) if crate::task::scheduler::current_thread_capabilities() & caps != caps => linux_err(EPERM),
-        Some(_) if matches!(regs.rax, 200 | 234) && !own_thread(if regs.rax == 200 { regs.rdi } else { regs.rsi }) => {
+        Some(_) if crate::task::confinement::current().is_some() && !confined::allows(regs.rax, arguments) => {
+            crate::serial_verbose_println!("mxe: confined process may not use call {}", regs.rax);
+            linux_err(EPERM)
+        }
+        Some(_) if matches!(regs.rax, 200 | 234) && !crate::task::confinement::own_task(if regs.rax == 200 { regs.rdi } else { regs.rsi } as u32) => {
             linux_err(ESRCH)
         }
         Some(_) => dispatch(regs),
     }
-}
-
-fn own_thread(tid: u64) -> bool {
-    use crate::task::scheduler;
-    scheduler::linux_pid_native(tid as u32)
-        .is_some_and(|tid| scheduler::linux_task_ids(scheduler::linux_process_id()).contains(&tid))
 }

@@ -1,7 +1,7 @@
 //! Mach ports: run loops, `NSPort`, semaphores and the processes of a program
 //! need them. A port lives in the process that has its receive right. When
 //! another process gets a right, `link.rs` connects the two.
-mod bootstrap;
+pub mod bootstrap;
 mod codes;
 mod link;
 mod memory;

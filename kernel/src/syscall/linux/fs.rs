@@ -191,6 +191,7 @@ fn open_tty(linux_flags: u64) -> u64 {
 
 pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
     let abs = lookup_path!(path);
+    if crate::task::confinement::hides(&mounts::pseudo(&abs)) { return linux_err(EACCES); }
     if !devices::may_open(&mounts::pseudo(&abs), linux_flags) { return linux_err(EPERM); }
     if linux_flags & opath::O_PATH != 0 {
         // A sandbox asks /proc for the name of a device it has just bound.
@@ -276,6 +277,10 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
     }
     if resolved_path.contains("/dev/") && !devices::may_open(&linux_strip_rootfs(&resolved_path), linux_flags) {
         return linux_err(EPERM);
+    }
+    let changes = accmode != 0 || file_flags.create || file_flags.truncate;
+    if let Err(e) = crate::task::confinement::open(&linux_strip_rootfs(&resolved_path), changes) {
+        return linux_fs_err(e);
     }
     if nofollow
         && matches!(

@@ -97,7 +97,7 @@ def main():
                   (args.command.resolve(strict=True), "/System/bin/mxe")]
         if args.anyui:
             files.append((args.anyui.resolve(strict=True), "/Libraries/libanyui.so"))
-        files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("abi-chained", "access")]
+        files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("abi-chained", "access", *(["confined"] if libraries else []))]
         shared = args.output / "shared.sh"
         shared.write_text(SHARED)
         files.append((shared, f"{GUEST}/shared.sh"))
@@ -157,6 +157,7 @@ def main():
         if args.command:
             for command in (f"mxe run {NATIVE}/access prepare {ACCESS}", f"chmod 0xF00 {ACCESS}/secret",
                             f"chmod 0xF00 {ACCESS}/closed", f"mxe run {NATIVE}/access check {ACCESS}",
+                            *([f"mxe run {NATIVE}/confined /tmp/confined", f"mxe run {NATIVE}/confined /Users/Shared/confined"] if libraries else []),
                             f"mxe run {NATIVE}/access lacks {GUEST}/a",
                             "lxe run /bin/sh /opt/mxe/shared.sh put a",
                             f"mxe run {NATIVE}/access has {GUEST}/a",

@@ -649,6 +649,30 @@ pub(crate) fn install_linux_filters(
     Ok(())
 }
 
+pub(crate) fn current_confinement() -> Option<alloc::sync::Arc<crate::task::confinement::Confinement>> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    sched.threads[sched.current_idx(get_cpu_id())?].linux_identity.confined.clone()
+}
+
+/// Confines all threads of the calling process at once. False if it already
+/// is confined: rules are never replaced.
+pub(crate) fn confine_process(next: alloc::sync::Arc<crate::task::confinement::Confinement>) -> bool {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return false };
+    let Some(me) = sched.current_idx(get_cpu_id()) else { return false };
+    let Some(pd) = sched.threads[me].page_directory else { return false };
+    let member = |t: &crate::task::thread::Thread| t.page_directory == Some(pd);
+    if sched.threads.iter().any(|t| member(t) && t.linux_identity.confined.is_some()) {
+        return false;
+    }
+    for t in sched.threads.iter_mut().filter(|t| member(t)) {
+        t.linux_identity.confined = Some(next.clone());
+        t.linux_identity.no_new_privs = true;
+    }
+    true
+}
+
 pub(crate) fn set_linux_identity(tid: u32, mut state: crate::task::linux_identity::LinuxIdentity) {
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
@@ -661,6 +685,9 @@ pub(crate) fn set_linux_identity(tid: u32, mut state: crate::task::linux_identit
             let live = &sched.threads[idx].linux_identity;
             if live.filters.is_some() {
                 state.filters = live.filters.clone();
+            }
+            if live.confined.is_some() {
+                state.confined = live.confined.clone();
             }
             state.no_new_privs |= live.no_new_privs;
             // Credential and namespace changes must not restore a stale

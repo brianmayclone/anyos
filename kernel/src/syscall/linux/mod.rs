@@ -481,6 +481,7 @@ fn linux_u32_arg(value: u64) -> u32 {
 }
 
 mod android;
+mod confined;
 mod mac;
 pub(super) use mac::dispatch_mac;
 pub(super) use android::dispatch as dispatch_android;

@@ -141,6 +141,7 @@ pub(super) fn keep_open(path: &str) -> Result<(), FsError> {
 /// Give a file one more name. `NotSupported` means that these two paths can
 /// not share a file: other volumes and formats, or different protection.
 pub(crate) fn create(old: &str, new: &str) -> Result<(), FsError> {
+    crate::task::confinement::change(new)?;
     let routes = (tmpfs::route(old), tmpfs::route(new));
     if matches!(routes.0, tmpfs::Route::Ram(..)) || matches!(routes.1, tmpfs::Route::Ram(..)) {
         return Err(FsError::NotSupported);

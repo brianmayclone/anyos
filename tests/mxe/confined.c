@@ -1,0 +1,208 @@
+/* What a program can still do after it has locked itself in, as browsers do in
+ * the processes that show foreign pages. The process on the inside is assumed
+ * to be taken over: it tries everything, through the C library and, on Intel,
+ * with system calls of its own.
+ *
+ *   confined DIRECTORY     the directory must not exist yet */
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <mach/mach.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int sandbox_init_with_parameters(const char *, uint64_t, const char *const *, char **);
+extern char **environ; kern_return_t task_for_pid(mach_port_t, int, mach_port_t *);
+
+static _Atomic int checks, failures;
+static char dir[512];
+static int check(int ok, const char *what) { int e = errno; checks++; if (!ok) { failures++; printf("FAIL %s (errno %d)\n", what, e); } return ok; }
+#define CHECK(x) check(!!(x), #x)
+static int refused(long r) { return r == -1 && (errno == EPERM || errno == EACCES); }
+#define REFUSED(x) (errno = 0, check(refused((long)(x)), "refused: " #x))
+static const char *in(const char *name) {
+  static _Thread_local char text[8][640]; static _Thread_local int next;
+  char *s = text[next++ & 7]; snprintf(s, 640, "%s/%s", dir, name); return s;
+}
+static int put(const char *path, const char *text) {
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (fd < 0) return 0;
+  int ok = write(fd, text, strlen(text)) == (ssize_t)strlen(text); close(fd); return ok;
+}
+static int holds(int fd, const char *text) {
+  char b[64]; if (fd < 0) return 0; ssize_t n = read(fd, b, sizeof b); close(fd);
+  return n == (ssize_t)strlen(text) && !memcmp(b, text, (size_t)n);
+}
+#ifdef __x86_64__
+static long raw(long n, long a, long b, long c, long d, long e, long f) {
+  long r; register long r10 __asm__("r10") = d, r8 __asm__("r8") = e, r9 __asm__("r9") = f;
+  __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory"); return r;
+}
+#define RAW(...) check(closed(raw(__VA_ARGS__)), "closed: " #__VA_ARGS__)
+static int closed(long r) { return r == -1 || r == -13 || r == -38 || r == -3; }
+#endif
+
+static int folder, own_file, readable, mapped_fd, pipes[2]; /* opened before */
+static char *mapped;
+
+static void files(void) {
+  CHECK(holds(open(in("app/data"), O_RDONLY), "data"));
+  CHECK(holds(open(in("profile/extensions/one"), O_RDONLY), "one"));
+  REFUSED(open(in("profile/secret"), O_RDONLY));
+  REFUSED(open(in("app/../profile/secret"), O_RDONLY));
+  REFUSED(open(in("app/link"), O_RDONLY));              /* to the secret */
+  REFUSED(open(in("app/folder/secret"), O_RDONLY));     /* folder is a link */
+  REFUSED(open(in("profile/extensionsX"), O_RDONLY));   /* same start of the name */
+  REFUSED(open(in("APP/../profile/secret"), O_RDONLY));
+  REFUSED(openat(folder, "profile/secret", O_RDONLY));
+  REFUSED(openat(folder, "app/../profile/secret", O_RDONLY));
+  CHECK(holds(openat(folder, "app/data", O_RDONLY), "data"));
+  char proc[640]; snprintf(proc, sizeof proc, "/proc/self/fd/%d/profile/secret", folder); CHECK(open(proc, O_RDONLY) == -1);
+  snprintf(proc, sizeof proc, "/proc/self/root%s", in("profile/secret")); CHECK(open(proc, O_RDONLY) == -1);
+  CHECK(chdir(in("profile")) || (open("secret", O_RDONLY) == -1 && open("./secret", O_RDONLY) == -1));
+  snprintf(proc, sizeof proc, "/proc/self/cwd/secret"); CHECK(open(proc, O_RDONLY) == -1);
+  chdir("/");
+  errno = 0; CHECK(!opendir(in("profile")) && !opendir(dir) && !opendir("/") && !opendir("/Users") && !opendir("/proc") && !opendir("/tmp"));
+  CHECK(open("/System/etc/network/interfaces", O_RDONLY) == -1 && open("/System/users/passwd", O_RDONLY) == -1 && open("/etc/passwd", O_RDONLY) == -1);
+  CHECK(open("/etc/resolv.conf", O_RDONLY) == -1);
+  struct stat s; CHECK(stat(in("app/data"), &s) == 0 && s.st_size == 4);
+
+  REFUSED(open(in("app/data"), O_RDWR)); REFUSED(open(in("app/data"), O_WRONLY | O_APPEND)); REFUSED(open(in("app/data"), O_RDONLY | O_TRUNC));
+  REFUSED(open(in("app/new"), O_RDWR | O_CREAT, 0600)); REFUSED(open(in("new"), O_WRONLY | O_CREAT, 0600)); REFUSED(open("/tmp/confined-new", O_WRONLY | O_CREAT, 0600));
+  REFUSED(open("/dev/shm/confined-new", O_RDWR | O_CREAT, 0600)); REFUSED(open(in("pipe"), O_WRONLY | O_NONBLOCK)); REFUSED(open(in("pipe"), O_RDONLY | O_NONBLOCK));
+  CHECK(shm_open("/confined-new", O_RDWR | O_CREAT, 0600) == -1);
+  snprintf(proc, sizeof proc, "/dev/fd/%d", readable); int again = open(proc, O_RDWR); CHECK(again == -1 || write(again, "x", 1) == -1); if (again >= 0) close(again);
+  snprintf(proc, sizeof proc, "/proc/self/fd/%d", readable); CHECK(open(proc, O_WRONLY) == -1);
+  REFUSED(truncate(in("app/data"), 0)); REFUSED(unlink(in("app/data"))); REFUSED(rename(in("app/data"), in("app/other"))); REFUSED(rmdir(in("empty")));
+  REFUSED(mkdir(in("made"), 0700)); REFUSED(symlink("x", in("made"))); REFUSED(link(in("app/data"), in("made"))); REFUSED(mkfifo(in("made"), 0600));
+  REFUSED(chmod(in("app/data"), 0777)); REFUSED(fchmod(readable, 0777)); REFUSED(chown(in("app/data"), getuid(), getgid())); REFUSED(fchown(readable, getuid(), getgid()));
+  struct timeval t[2] = {{1, 0}, {1, 0}}; CHECK(utimes(in("app/data"), t) == -1 && futimes(readable, t) == -1);
+  CHECK(ftruncate(readable, 0) == -1);
+  /* What it had open stays usable. */
+  CHECK(pwrite(own_file, "kept", 4, 0) == 4);
+  CHECK(mapped[0] == 'd' && mprotect(mapped, 4096, PROT_READ | PROT_WRITE) == -1);
+  char *more = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, mapped_fd, 0); CHECK(more == MAP_FAILED);
+  int null = open("/dev/null", O_RDWR); CHECK(null >= 0 && write(null, "x", 1) == 1); close(null);
+  CHECK(holds(open("/dev/urandom", O_RDONLY), "") == 0 && errno != EPERM);
+  CHECK(open("/dev/tty", O_RDWR) == -1 && open("/dev/ptmx", O_RDWR) == -1 && open("/dev/kvm", O_RDWR) == -1 && open("/dev/dri/renderD128", O_RDWR) == -1);
+}
+
+static void others(int parent, uint16_t port) {
+  int pair[2]; char c = 0;
+  REFUSED(socket(AF_INET, SOCK_STREAM, 0)); REFUSED(socket(AF_INET, SOCK_DGRAM, 0)); REFUSED(socket(AF_INET6, SOCK_STREAM, 0)); REFUSED(socket(AF_UNIX, SOCK_STREAM, 0));
+  CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0 && write(pair[0], "x", 1) == 1 && read(pair[1], &c, 1) == 1 && c == 'x');
+  struct sockaddr_in home = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  CHECK(connect(pair[0], (void *)&home, sizeof home) == -1 && sendto(pair[0], "x", 1, 0, (void *)&home, sizeof home) == -1);
+  struct sockaddr_un name = {.sun_family = AF_UNIX}; strcpy(name.sun_path, in("made")); CHECK(bind(pair[1], (void *)&name, sizeof name) == -1);
+  mach_port_t found = 0; CHECK(bootstrap_look_up(bootstrap_port, "org.anyos.mxe.confined", &found) != 0);
+  REFUSED(fork());
+  char *arguments[] = {"true", 0}; pid_t child; CHECK(posix_spawn(&child, "/usr/bin/true", 0, 0, arguments, environ) != 0); CHECK(execv("/usr/bin/true", arguments) == -1); CHECK(!popen("true", "r"));
+  CHECK(kill(parent, 0) == -1 && kill(parent, SIGTERM) == -1 && kill(1, 0) == -1 && kill(0, 0) == -1 && kill(-1, 0) == -1 && kill(-parent, 0) == -1 && kill(getpid(), 0) == 0);
+  char proc[64]; const char *entries[] = {"cmdline", "maps", "mem", "environ", "fd", "status", "exe", "stat"};
+  for (int i = 0; i < 8; i++) { snprintf(proc, 64, "/proc/%d/%s", parent, entries[i]); CHECK(open(proc, O_RDONLY) == -1); }
+  mach_port_t task = 0; CHECK(task_for_pid(mach_task_self(), parent, &task) != 0);
+  CHECK(ioctl(0, 0x80017472UL, "x") == -1);
+#ifdef __x86_64__
+  RAW(41, 2, 1, 0, 0, 0, 0); RAW(41, 10, 2, 0, 0, 0, 0); RAW(41, 16, 3, 0, 0, 0, 0); RAW(41, 1, 1, 0, 0, 0, 0); RAW(41, 1, 5, 0, 0, 0, 0); RAW(41, 17, 3, 0, 0, 0, 0);
+  RAW(57, 0, 0, 0, 0, 0, 0); RAW(58, 0, 0, 0, 0, 0, 0); RAW(56, SIGCHLD, 0, 0, 0, 0, 0); RAW(56, 0x100 | SIGCHLD, 0, 0, 0, 0, 0); RAW(435, 0, 0, 0, 0, 0, 0);
+  RAW(59, (long)"/System/bin/ls", 0, 0, 0, 0, 0); RAW(322, 0, 0, 0, 0, 0, 0); RAW(101, 16, parent, 0, 0, 0, 0); RAW(62, parent, 9, 0, 0, 0, 0); RAW(200, parent, 9, 0, 0, 0, 0); RAW(234, parent, parent, 9, 0, 0, 0);
+  RAW(62, 0x100000000 + parent, 0, 0, 0, 0, 0); RAW(62, -1, 0, 0, 0, 0, 0); RAW(434, parent, 0, 0, 0, 0, 0);
+  struct { void *at; size_t size; } to = {proc, 8}, from = {mapped, 8}; RAW(310, parent, (long)&to, 1, (long)&from, 1, 0); RAW(311, parent, (long)&to, 1, (long)&from, 1, 0);
+  RAW(29, 0, 4096, 0x3ff, 0, 0, 0); RAW(29, 77, 4096, 0x1ff, 0, 0, 0); RAW(30, 0, 0, 0, 0, 0, 0); RAW(68, 0, 0x3ff, 0, 0, 0, 0); RAW(64, 0, 1, 0x3ff, 0, 0, 0);
+  RAW(165, 0, 0, 0, 0, 0, 0); RAW(161, (long)"/", 0, 0, 0, 0, 0); RAW(272, 0x10000000, 0, 0, 0, 0, 0); RAW(308, 3, 0, 0, 0, 0, 0); RAW(105, 0, 0, 0, 0, 0, 0); RAW(317, 1, 0, 0, 0, 0, 0);
+  RAW(142, parent, 0, 0, 0, 0, 0); RAW(141, 0, parent, 5, 0, 0, 0); RAW(133, (long)in("made"), 0010600, 0, 0, 0, 0); RAW(188, (long)in("app/data"), (long)"user.x", (long)"x", 1, 0, 0);
+  RAW(0x41595043, 0, 0, 0, 0, 0, 0); RAW(0x41595043, 1, (long)proc, 64, 0, 0, 0); RAW(0x41594750, 0, 0, 0, 0, 0, 0); RAW(0x4159564e, 0, 0, 0, 0, 0, 0);
+  RAW(437, -100, (long)in("profile/secret"), 0, 0, 0, 0); RAW(304, -100, 0, 0, 0, 0, 0); RAW(425, 8, 0, 0, 0, 0, 0); RAW(321, 0, 0, 0, 0, 0, 0); RAW(298, 0, 0, 0, 0, 0, 0);
+  RAW(0x4d584c4b, 0, 0, 0, 0, 0, 0); static const char all[] = "+/"; RAW(0x4d584c4b, (long)all, 3, 0, 0, 0, 0);
+  RAW(2, (long)in("profile/secret"), 0, 0, 0, 0, 0);
+#endif
+}
+/* The process for local files reads what the user may read, but no keys and no
+ * data of programs, whatever the spelling and whichever way. */
+static int local_files(void) {
+  char app[600], profile[600], *error = 0; strcpy(app, in("app")); strcpy(profile, in("home/Library/Profile"));
+  folder = open(in("home"), O_RDONLY | O_DIRECTORY); CHECK(folder >= 0); CHECK(holds(open(in("home/.ssh/key"), O_RDONLY), "secret"));
+  char home[600]; strcpy(home, in("home"));
+  const char *values[] = {"APP_PATH", app, "PROFILE_DIR", profile, "HOME_PATH", home, "SANDBOX_LEVEL_2", "TRUE", 0};
+  CHECK(sandbox_init_with_parameters("(version 1)(deny default)", 0, values, &error) == 0);
+  CHECK(holds(open(in("home/Documents/page.html"), O_RDONLY), "page")); CHECK(holds(open(in("home/Library/Profile/extensions/one"), O_RDONLY), "one"));
+  static const char *const closed_names[] = {
+    "home/Library/key", "home/library/key", "home/LIBRARY/KEY", "home/liBRary/./key", "home//Library//key", "home/Documents/../Library/key", "home/Library/Profile/secret", "home/library/PROFILE/secret",
+    "home/.ssh/key", "home/.SSH/key", "home/.Ssh/KEY", "home/.gnupg/key", "home/.GnuPG/key", "home/.config/key", "home/.CONFIG/key",
+    "home/Documents/link", "home/Documents/folder/key", "home/Documents/FOLDER/Key", "home/Library./key", "home/Library /key", "home/.ssh./key", "home/.\xc5\xbf\xc5\xbfh/key"};
+  for (size_t i = 0; i < sizeof closed_names / sizeof *closed_names; i++) {
+    int fd = open(in(closed_names[i]), O_RDONLY); if (!check(fd == -1, closed_names[i])) close(fd);
+    if (!strncmp(closed_names[i], "home/", 5)) { fd = openat(folder, closed_names[i] + 5, O_RDONLY); if (!check(fd == -1, closed_names[i])) close(fd); }
+  }
+  CHECK(!opendir(in("home/library")) && !opendir(in("home/.SSH")) && !opendir(in("home/Documents/folder")));
+  REFUSED(link(in("home/.ssh/key"), in("home/Documents/hard"))); REFUSED(rename(in("home/.ssh"), in("home/Documents/open"))); REFUSED(symlink("../.ssh/key", in("home/Documents/new")));
+  REFUSED(open(in("home/Documents/page.html"), O_RDWR)); REFUSED(socket(AF_INET, SOCK_STREAM, 0)); REFUSED(fork());
+  CHECK(open("/System/users/passwd", O_RDONLY) == -1 && open("/system/USERS/passwd", O_RDONLY) == -1 && open("/System/etc/network/interfaces", O_RDONLY) == -1);
+  printf("local files: %d checks, %d failures\n", checks, failures); fflush(stdout); return failures != 0;
+}
+static void *attack(void *p) { files(); return p; }
+static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
+static void *earlier(void *p) { pthread_mutex_lock(&gate); pthread_mutex_unlock(&gate); files(); return p; }
+
+static int inside(int parent, uint16_t port) {
+  own_file = open(in("own"), O_RDWR | O_CREAT, 0600); readable = open(in("app/data"), O_RDONLY); mapped_fd = open(in("app/data"), O_RDONLY); folder = open(dir, O_RDONLY | O_DIRECTORY);
+  mapped = mmap(0, 4096, PROT_READ, MAP_SHARED, mapped_fd, 0);
+  CHECK(own_file >= 0 && readable >= 0 && folder >= 0 && mapped != MAP_FAILED && pipe(pipes) == 0);
+  /* The same calls work before, so the refusals mean something. */
+  CHECK(holds(open(in("profile/secret"), O_RDONLY), "secret") && holds(open(in("app/link"), O_RDONLY), "secret") && holds(open(in("app/folder/secret"), O_RDONLY), "secret"));
+  int s = socket(AF_INET, SOCK_STREAM, 0); CHECK(s >= 0); close(s); mach_port_t found = 0; CHECK(bootstrap_look_up(bootstrap_port, "org.anyos.mxe.confined", &found) == 0); CHECK(kill(parent, 0) == 0);
+  pthread_t old, new; pthread_mutex_lock(&gate); CHECK(pthread_create(&old, 0, earlier, 0) == 0);
+  char *error = 0, app[600], profile[600]; strcpy(app, in("app")); strcpy(profile, in("profile"));
+  const char *values[] = {"SHOULD_LOG", "FALSE", "APP_PATH", app, "PROFILE_DIR", profile, "HOME_PATH", dir, "SANDBOX_LEVEL_1", "FALSE", "SANDBOX_LEVEL_2", "FALSE", "SANDBOX_LEVEL_3", "TRUE", 0};
+  CHECK(sandbox_init_with_parameters("(version 1)(deny default)", 0, values, &error) == 0 && !error);
+  int probe = open(in("profile/secret"), O_RDONLY); if (probe >= 0) { printf("FAIL the rules are not applied\n"); return 1; }
+  CHECK(sandbox_init_with_parameters("(version 1)", 0, values, &error) == -1 && error);
+  files(); others(parent, port);
+  pthread_mutex_unlock(&gate); CHECK(pthread_join(old, 0) == 0);
+  CHECK(pthread_create(&new, 0, attack, 0) == 0 && pthread_join(new, 0) == 0);
+  /* A page still has to be shown: memory, threads, messages, libraries. */
+  char *block = malloc(40 << 20); CHECK(block); memset(block, 1, 40 << 20); free(block);
+  char c = 0; CHECK(write(pipes[1], "y", 1) == 1 && read(pipes[0], &c, 1) == 1 && c == 'y');
+  mach_port_t port_name; CHECK(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port_name) == 0);
+  CHECK(dlopen("/usr/lib/libz.1.dylib", RTLD_NOW)); CHECK(sysconf(_SC_NPROCESSORS_ONLN) > 0); usleep(1000);
+  printf("confined: %d checks, %d failures\n", checks, failures); fflush(stdout); return failures != 0;
+}
+
+int main(int argc, char **argv) {
+  if (argc != 2 || strlen(argv[1]) > 400) return 2;
+  strcpy(dir, argv[1]); signal(SIGPIPE, SIG_IGN);
+  CHECK(mkdir(dir, 0755) == 0); CHECK(realpath(argv[1], dir));
+  CHECK(!mkdir(in("app"), 0755) && !mkdir(in("profile"), 0755) && !mkdir(in("profile/extensions"), 0755) && !mkdir(in("empty"), 0755));
+  CHECK(put(in("app/data"), "data") && put(in("profile/secret"), "secret") && put(in("profile/extensionsX"), "secret") && put(in("profile/extensions/one"), "one"));
+  CHECK(!symlink("../profile/secret", in("app/link")) && !symlink("../profile", in("app/folder")) && !mkfifo(in("pipe"), 0600));
+  int listener = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}; socklen_t n = sizeof a;
+  CHECK(!bind(listener, (void *)&a, sizeof a) && !listen(listener, 1) && !getsockname(listener, (void *)&a, &n));
+  int ready[2]; CHECK(pipe(ready) == 0); fflush(stdout); int parent = getpid(), status = -1; pid_t child = fork();
+  char c = 0; if (!child) { read(ready[0], &c, 1); _exit(inside(parent, ntohs(a.sin_port))); }
+  /* Published only now, so that the child does not find it in its own memory. */
+  mach_port_t service = 0; CHECK(bootstrap_check_in(bootstrap_port, "org.anyos.mxe.confined", &service) == 0); CHECK(write(ready[1], "r", 1) == 1);
+  CHECK(waitpid(child, &status, 0) == child && status == 0);
+  CHECK(holds(open(in("app/data"), O_RDONLY), "data") && holds(open(in("own"), O_RDONLY), "kept") && access(in("made"), F_OK) == -1 && access(in("app/new"), F_OK) == -1);
+  static const char *const folders[] = {"home", "home/Library", "home/Library/Profile", "home/Library/Profile/extensions", "home/Documents", "home/.ssh", "home/.gnupg", "home/.config"};
+  for (int i = 0; i < 8; i++) CHECK(!mkdir(in(folders[i]), 0755));
+  CHECK(put(in("home/Library/key"), "secret") && put(in("home/Library/Profile/secret"), "secret") && put(in("home/Library/Profile/extensions/one"), "one") && put(in("home/.ssh/key"), "secret"));
+  CHECK(put(in("home/.gnupg/key"), "secret") && put(in("home/.config/key"), "secret") && put(in("home/Documents/page.html"), "page"));
+  CHECK(!symlink("../.ssh/key", in("home/Documents/link")) && !symlink("../Library", in("home/Documents/folder")));
+  fflush(stdout); child = fork(); if (!child) _exit(local_files()); CHECK(waitpid(child, &status, 0) == child && status == 0);
+  CHECK(put(in("free"), "free")); /* only the child is confined */
+  printf("outside: %d checks, %d failures\n", checks, failures); return failures != 0;
+}

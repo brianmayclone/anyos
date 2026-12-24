@@ -2,6 +2,7 @@
 //! both systems come from musl directly, see `symbols.rs`. These modules
 //! hold the ones where constants or structures differ.
 pub mod commpage;
+pub mod confine;
 pub mod catalog;
 pub mod digest;
 pub mod errno;

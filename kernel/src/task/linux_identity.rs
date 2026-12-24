@@ -285,6 +285,8 @@ pub struct LinuxIdentity {
     pub keep_caps: bool,
     pub no_new_privs: bool,
     pub filters: Option<Arc<crate::syscall::linux::seccomp::Filters>>,
+    /// macOS programs that locked themselves in.
+    pub confined: Option<Arc<super::confinement::Confinement>>,
     pub dumpable: bool,
     /// Sorted native GIDs, shared immutably across fork and exec. None
     /// keeps the launcher's groups. An explicit empty list drops them.
@@ -313,6 +315,7 @@ impl LinuxIdentity {
             keep_caps: false,
             no_new_privs: false,
             filters: None,
+            confined: None,
             dumpable: true,
             groups: None,
         }
@@ -402,6 +405,7 @@ impl LinuxIdentity {
             keep_caps: false,
             no_new_privs: self.no_new_privs,
             filters: self.filters.clone(),
+            confined: self.confined.clone(),
             dumpable: self.dumpable,
             groups: self.groups.clone(),
         })

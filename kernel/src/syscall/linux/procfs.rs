@@ -651,6 +651,7 @@ fn proc_directory_path(pid: u32, fd: u32) -> Result<String, i32> {
 }
 
 pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
+    if crate::task::confinement::hides(path) { return None; }
     #[cfg(target_arch = "x86_64")]
     if let Some(node) = module_dev::lookup(path) { return Some(node); }
     #[cfg(target_arch = "x86_64")]

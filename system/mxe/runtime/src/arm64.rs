@@ -192,8 +192,9 @@ fn open(program: &str) -> bool {
     let folder = std::path::Path::new(&home).join("Library/Caches/org.anyos.mxe");
     let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder);
     let owner = BuildHasherDefault::<DefaultHasher>::default().hash_one(program);
+    let path = folder.join(format!("{owner:016x}.a64"));
     let file = std::fs::OpenOptions::new().read(true).write(true).create(true).mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW).open(folder.join(format!("{owner:016x}.a64")));
+        .custom_flags(libc::O_NOFOLLOW).open(&path);
     let Ok(file) = file else { return false };
     let Ok(about) = file.metadata() else { return false };
     if !about.is_file() || about.uid() != unsafe { libc::geteuid() } || about.mode() & 0o022 != 0 {
@@ -204,7 +205,11 @@ fn open(program: &str) -> bool {
     if alone && about.len() > MOST && file.set_len(0).is_err() {
         return false;
     }
-    unsafe { a64_cache_open(cache(), file.as_raw_fd(), owner) };
+    // The code is mapped through a descriptor that only reads. Then nobody in
+    // this process can make the mapping writable later.
+    let reader = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path);
+    let Some(reader) = reader.ok().filter(|r| r.metadata().is_ok_and(|m| (m.dev(), m.ino()) == (about.dev(), about.ino()))) else { return false };
+    unsafe { a64_cache_open(cache(), reader.as_raw_fd(), owner) };
     if !alone {
         return false;
     }
@@ -228,12 +233,32 @@ extern "C" fn save_at_end() {
         eprintln!("mxe: {reused} pieces of code reused, {added} translated");
     }
 }
+static BUSY: Mutex<()> = Mutex::new(());
+/// The process is about to give up its rights. What it translates from now on
+/// must never run in another process, so it saves once more and lets go of the
+/// file. The next process of the program continues.
+pub fn leave_cache() {
+    use std::os::fd::AsRawFd;
+    if !active() {
+        return;
+    }
+    save();
+    let _busy = BUSY.lock();
+    unsafe { a64_cache_only_read(cache()) };
+    let Some((owner, file)) = KEEPER.get() else { return };
+    if *owner == std::process::id() && !LEFT.swap(true, AcqRel) {
+        unsafe { libc::close(file.as_raw_fd()) };
+    }
+}
+static LEFT: AtomicBool = AtomicBool::new(false);
 fn save() {
     use std::os::fd::AsRawFd;
-    static BUSY: Mutex<()> = Mutex::new(());
     // A child of the process has the file as well, but not the right to it.
     let Some((_, file)) = KEEPER.get().filter(|k| k.0 == std::process::id()) else { return };
     let _busy = BUSY.lock();
+    if LEFT.load(Acquire) {
+        return;
+    }
     unsafe { a64_cache_save(cache(), file.as_raw_fd()) };
 }
 

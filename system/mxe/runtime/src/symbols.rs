@@ -127,6 +127,7 @@ fn own(t: &mut Table) {
         "CC_SHA512_Final" => digest::finish::<digest::Sha512>, "CC_SHA512" => digest::whole::<digest::Sha512>,
         "CCHmac" => digest::hmac,
         "getifaddrs" => net::getifaddrs, "freeifaddrs" => net::freeifaddrs, "getmntinfo" => fs::getmntinfo,
+        "sandbox_init_with_parameters" => confine::sandbox_init_with_parameters,
         "removexattr" => extra::removexattr, "lchmod" => fs::lchmod, "quotactl" => misc::unsupported,
         "__swbuf" => stream::swbuf, "__srget" => stream::srget, "fopen" => stream::fopen, "fdopen" => stream::fdopen, "fmemopen" => stream::fmemopen, "freopen" => stream::freopen,
         "popen" => stream::popen, "system" => proc::system, "pclose" => stream::pclose, "tmpfile" => stream::tmpfile, "fclose" => stream::fclose, "setvbuf" => stream::setvbuf,

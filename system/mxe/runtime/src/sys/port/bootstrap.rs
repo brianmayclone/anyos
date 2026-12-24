@@ -89,17 +89,31 @@ pub unsafe extern "C" fn bootstrap_register(_port: u32, name: *const c_char, ser
     }
     publish(&mut s, name, service)
 }
+/// Services found before the process gave up its rights, each with a right
+/// that is never returned.
+static KEPT: std::sync::Mutex<Vec<(Vec<u8>, u32)>> = std::sync::Mutex::new(Vec::new());
+/// The rules of the process let it use this service, so it is found now.
+pub fn keep(name: &CStr) {
+    let mut port = 0;
+    if unsafe { bootstrap_look_up(BOOTSTRAP, name.as_ptr(), &mut port) } == SUCCESS {
+        KEPT.lock().unwrap().push((name.to_bytes().to_vec(), port));
+    }
+}
 pub unsafe extern "C" fn bootstrap_look_up(_port: u32, name: *const c_char, out: *mut u32) -> c_int {
     let name = CStr::from_ptr(name).to_bytes();
     {
         let mut s = space();
-        if let Some(p) = s.services.get(name).copied().filter(|p| s.ports.contains_key(p)) {
+        let kept = || KEPT.lock().unwrap().iter().find(|k| k.0 == name).map(|k| k.1);
+        if let Some(p) = s.services.get(name).copied().or_else(kept).filter(|p| s.ports.contains_key(p)) {
             s.acquire(p, MAKE_SEND);
             *out = p;
             return SUCCESS;
         }
     }
-    let Some(fd) = socket(true) else { return UNKNOWN_SERVICE };
+    let Some(fd) = socket(true) else {
+        crate::debug!("no way to look for the service {}", String::from_utf8_lossy(name));
+        return NOT_PRIVILEGED;
+    };
     let (a, size) = address(name);
     if libc::connect(fd.as_raw_fd(), (&raw const a).cast(), size) != 0 || !same_user(&fd) {
         return UNKNOWN_SERVICE;

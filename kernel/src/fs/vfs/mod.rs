@@ -43,6 +43,7 @@ use crate::fs::overlayfs::OverlayFs;
 use crate::fs::smbfs::SmbFs;
 use crate::fs::timestamps::{FileTimes, TimeUpdate};
 use crate::sync::mutex::{Mutex, MutexGuard};
+use crate::task::confinement;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -2795,6 +2796,7 @@ fn open_routed(
     path: &str, flags: FileFlags, mode: Option<u16>, required: u16,
 ) -> Result<FileDescriptor, FsError> {
     confined::open(path, &flags)?;
+    confinement::open(path, flags.write || flags.create || flags.truncate || flags.append)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.open(rel, path, flags, mode);
@@ -5627,6 +5629,7 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
 /// Read directory entries at a given path.
 pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
     confined::read(path)?;
+    confinement::read(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.readdir(rel);
@@ -5938,6 +5941,7 @@ fn add_virtual_root_entries_snapshot(
 /// path, so other filesystem operations can still acquire the VFS mutex.
 pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
     confined::read(path)?;
+    confinement::read(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.node(rel)?.read_all();
@@ -6106,6 +6110,7 @@ fn read_backing(path: &str) -> Result<Vec<u8>, FsError> {
 /// Symlinks are deleted without following (only the link is removed).
 pub fn delete(path: &str) -> Result<(), FsError> {
     confined::change(path)?;
+    confinement::change(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.delete(rel);
@@ -6242,7 +6247,9 @@ pub fn delete(path: &str) -> Result<(), FsError> {
 /// Rename (move) a file or directory from old_path to new_path.
 pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     confined::change(old_path)?;
+    confinement::change(old_path)?;
     confined::change(new_path)?;
+    confinement::change(new_path)?;
     let routes = (tmpfs::route(old_path), tmpfs::route(new_path));
     let (old_path, new_path) = match &routes {
         (tmpfs::Route::Ram(a, old), tmpfs::Route::Ram(b, new)) if Arc::ptr_eq(a, b) => return a.rename(old, new),
@@ -6385,6 +6392,7 @@ pub fn mkdir(path: &str) -> Result<(), FsError> {
 
 pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsError> {
     confined::change(path)?;
+    confinement::change(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.mkdir(rel, mode);
@@ -7077,6 +7085,7 @@ pub fn truncate(path: &str) -> Result<(), FsError> {
 
 /// Resize a file to `new_size` bytes where the backing filesystem supports it.
 pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
+    confinement::change(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         let node = volume.writable_node(rel)?;
@@ -7966,6 +7975,7 @@ fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
 /// Create a symbolic link at `link_path` pointing to `target`.
 /// Only supported on exFAT filesystems.
 pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
+    confinement::change(link_path)?;
     let route = tmpfs::route(link_path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.symlink(rel, target);
@@ -8346,6 +8356,7 @@ pub(crate) fn set_times(
     change: TimeUpdate,
     checked_permissions: (u16, u16, u16),
 ) -> Result<FileTimes, FsError> {
+    confinement::change(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.writable_node(rel)?.set_times(change, checked_permissions);
@@ -8389,6 +8400,7 @@ fn set_stored_times(
 
 /// Set the mode bits for a path.
 pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
+    confinement::change(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.writable_node(rel)?.chmod(mode);
@@ -8463,6 +8475,7 @@ fn set_stored_mode(path: &str, mode: u16) -> Result<(), FsError> {
 
 /// Set the owner (uid, gid) for a path.
 pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
+    confinement::change(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         let st = volume.writable_node(rel)?.stat();

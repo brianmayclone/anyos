@@ -37,7 +37,7 @@ tracked in issue #2224.
 | Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, Audacity, GIMP, LibreOffice Writer, Transmission and Cyberduck pass in the guest; the code is translated, see below |
 | Services of an application in a process of their own (`NSXPCConnection` to `Contents/XPCServices`) | the test passes on the host; replies, progress, objects of the program and new starts after a crash work; no services of other programs or of the system, no C interface |
 | Mach ports, memory entries, `CFMessagePort`, `IOSurface` between processes | the tests pass on the host and in the guest for the ports, on the host for the others; ports go by name between programs of the same user, not to services of macOS |
-| `sandbox_init` | programs that lock themselves in are told that it worked, but **the rules are not applied**: such a process keeps the rights of its user in anyOS |
+| `sandbox_init_with_parameters` | enforced for browsers built like Firefox: the kernel closes the network, other processes and all writing, and only the program, its extensions, libraries and fonts can be read. The names and attributes of files stay visible, as on macOS. Rules of other programs are not understood and **not applied** |
 | Allocators of a program (`malloc_zone_register`) | the test passes on the host |
 | Bluetooth, location, MIDI, screen recording, text recognition, `AVAssetReader`, voices, printers through CUPS | the interfaces exist and report that nothing is there |
 | `SMAppService`, `FileProvider`, GSS | the interfaces exist and report that nothing is there |
