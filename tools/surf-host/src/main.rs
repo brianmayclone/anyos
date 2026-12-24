@@ -4694,7 +4694,7 @@ fn start_image_loading(
             }
 
             if let Some(src) = dom.image_url(i) {
-                if src.is_empty() || src.starts_with("data:") || wv.has_decoded_image(&src) {
+                if src.is_empty() || wv.has_decoded_image(&src) {
                     continue;
                 }
                 if !seen.insert(src.to_string()) {
