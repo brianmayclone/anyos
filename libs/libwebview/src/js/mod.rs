@@ -43,6 +43,7 @@ pub mod websocket;
 pub mod event_source;
 pub use event_source::PendingEventSourceConnect;
 mod window;
+mod workers;
 mod intersection;
 mod resize;
 mod xhr;
@@ -726,6 +727,7 @@ struct DomBridge {
     intersections: Rc<RefCell<intersection::Observers>>,
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
+    workers: Rc<RefCell<workers::Workers>>,
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     parent_messages: Option<element::live_frame::messages::Outbox>,
@@ -1393,6 +1395,8 @@ fn is_prefetchable_module_specifier(spec: &str) -> bool {
         || s.starts_with('/')
         || s.starts_with("http://")
         || s.starts_with("https://")
+        || s.starts_with("data:")
+        || s.starts_with("blob:")
 }
 
 /// Extract simple static/dynamic ES module specifiers from a script.
@@ -1731,6 +1735,7 @@ pub struct JsRuntime {
     intersections: Rc<RefCell<intersection::Observers>>,
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
+    workers: Rc<RefCell<workers::Workers>>,
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     parent_messages: Option<element::live_frame::messages::Outbox>,
@@ -2252,6 +2257,7 @@ impl JsRuntime {
             intersections: Rc::default(),
             observers: Rc::default(),
             canvases: Rc::default(),
+            workers: Rc::default(),
             element_wrappers: Wrappers::new(),
             live_frames: BTreeMap::new(),
             parent_messages: None,
@@ -2626,7 +2632,7 @@ impl JsRuntime {
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
-            canvases: self.canvases.clone(),
+            canvases: self.canvases.clone(), workers: self.workers.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
@@ -3377,7 +3383,7 @@ impl JsRuntime {
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
-            canvases: self.canvases.clone(),
+            canvases: self.canvases.clone(), workers: self.workers.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
@@ -3455,6 +3461,7 @@ impl JsRuntime {
         self.measurement_css = None;
         self.mouse_pointer.set(MousePointer::default());
         self.canvases.borrow_mut().clear();
+        self.workers = Rc::default();
         self.element_wrappers.clear();
         self.live_frames.clear();
         self.late = Default::default();
@@ -4082,7 +4089,7 @@ impl JsRuntime {
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
-            canvases: self.canvases.clone(),
+            canvases: self.canvases.clone(), workers: self.workers.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
@@ -4287,7 +4294,7 @@ impl JsRuntime {
         self.intersections.borrow().dirty || self.late.pending() || self.xhr_queue().is_some_and(|queue| queue.pending())
             || !self.scroll_events.is_empty()
             || self.document_ready_pending || self.page_scroll_pending || self.window_load_pending || self.has_pending_media_events() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
-            || self.live_frames.values().any(|frame| frame.has_pending_js_work())
+            || self.live_frames.values().any(|frame| frame.has_pending_js_work()) || self.workers_pending()
     }
 
     fn run_microtask_checkpoint(&mut self, dom: &Dom) -> bool {
@@ -4322,7 +4329,7 @@ impl JsRuntime {
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
-            canvases: self.canvases.clone(),
+            canvases: self.canvases.clone(), workers: self.workers.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
@@ -4437,6 +4444,7 @@ impl JsRuntime {
         }
 
         self.drain_frame_messages(dom);
+        self.run_workers(dom, delta_ms, max_callbacks);
 
         // Event handlers run on the JS worker, never in the network or UI
         // callback. Ignore an obsolete completion after a source change.
@@ -4616,7 +4624,7 @@ impl JsRuntime {
                     abort_links: self.abort_links.clone(),
                     intersections: self.intersections.clone(),
                     observers: self.observers.clone(),
-                    canvases: self.canvases.clone(),
+                    canvases: self.canvases.clone(), workers: self.workers.clone(),
                     element_wrappers: core::mem::take(&mut self.element_wrappers),
                     parent_messages: self.parent_messages.clone(),
                     live_frames: core::mem::take(&mut self.live_frames),
@@ -4782,6 +4790,7 @@ impl JsRuntime {
             .iter()
             .map(|timer| timer.delay_ms.saturating_sub(timer.elapsed_ms))
             .chain(self.live_frames.values().filter_map(|frame| frame.next_timer_delay_ms()))
+            .chain(self.workers_delay_ms())
             .chain(self.xhr_queue().filter(|queue| queue.pending()).map(|queue| if queue.ready() { 0 } else { 16 }))
             .min()
     }

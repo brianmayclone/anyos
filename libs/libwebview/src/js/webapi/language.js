@@ -161,4 +161,4 @@
     var values = { calendar: ['gregory'], collation: ['default'], currency: Object.keys(NAMES.currency.en).sort(), numberingSystem: ['latn'], timeZone: ['Europe/Berlin', 'UTC'], unit: ['day', 'hour', 'minute', 'month', 'second', 'week', 'year'] }[key];
     if (!values) throw new RangeError('Invalid key : ' + key); return values;
   });
-})(window);
+})(globalThis);

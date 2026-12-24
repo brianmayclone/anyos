@@ -90,4 +90,4 @@
   });
   define(w, 'SubtleCrypto', SubtleCrypto); define(w, 'CryptoKey', CryptoKey);
   define(crypto, 'subtle', w.isSecureContext ? new SubtleCrypto() : undefined);
-})(window);
+})(globalThis);

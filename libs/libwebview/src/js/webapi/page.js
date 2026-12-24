@@ -183,4 +183,4 @@
   define(navigator, 'maxTouchPoints', 0); define(navigator, 'doNotTrack', null);
   define(navigator, 'userActivation', { hasBeenActive: false, isActive: false });
   define(history, 'scrollRestoration', 'auto');
-})(window);
+})(globalThis);

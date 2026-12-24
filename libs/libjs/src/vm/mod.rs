@@ -265,6 +265,9 @@ pub(crate) struct RealmAllocations {
     functions: RealmAllocationList<JsFunction>,
 }
 
+/// Where a worker keeps its global object. No script can write this name.
+const HIDDEN_WINDOW: &str = "\0window";
+
 /// The JavaScript virtual machine.
 pub struct Vm {
     /// Set to Some(Default::default()) to begin a per-VM dispatch trace.
@@ -1153,9 +1156,33 @@ impl Vm {
         }
     }
 
+    /// The browser's global object, which holds its interfaces.
+    fn browser_global(&self) -> JsValue {
+        let globals = self.globals.borrow();
+        let window = globals.properties.get("window").or_else(|| globals.properties.get(HIDDEN_WINDOW));
+        window.map_or(JsValue::Undefined, |property| property.value.clone())
+    }
+
+    /// Workers have the global object of a browser, but no name `window`.
+    /// Natives still find it with [`Vm::get_global`].
+    pub fn hide_window(&mut self) {
+        let window = self.browser_global();
+        if let JsValue::Object(object) = &window {
+            object.borrow_mut().properties.remove("window");
+            object.borrow_mut().invalidate_shape();
+        }
+        let mut globals = self.globals.borrow_mut();
+        globals.properties.remove("window");
+        globals.set_hidden(String::from(HIDDEN_WINDOW), window);
+        globals.invalidate_shape();
+    }
+
     pub fn get_global(&mut self, name: &str) -> JsValue {
         if self.globals.borrow().has(name) {
             return self.globals.borrow().get(name);
+        }
+        if name == "window" {
+            return self.browser_global();
         }
         self.browser_window_global_get(name)
             .unwrap_or(JsValue::Undefined)
@@ -1187,7 +1214,7 @@ impl Vm {
         // Browser globals often live on `window` rather than directly on the
         // VM global object.  Cache those too, guarded by the global object's
         // shape so a later direct global declaration shadows correctly.
-        let window = self.globals.borrow().get("window");
+        let window = self.browser_global();
         if let JsValue::Object(window_obj) = window {
             let (val, holder_opt) = lookup_property_with_holder(&window_obj, name);
             if let Some(holder) = holder_opt {
@@ -1218,7 +1245,7 @@ impl Vm {
         if matches!(name, "window" | "self" | "globalThis") || Self::is_vm_intrinsic_global(name) {
             return false;
         }
-        let window = self.globals.borrow().get("window");
+        let window = self.browser_global();
         if let JsValue::Object(window_obj) = window {
             return window_obj.borrow().has(name);
         }
@@ -1229,7 +1256,7 @@ impl Vm {
         if matches!(name, "window" | "self" | "globalThis") || Self::is_vm_intrinsic_global(name) {
             return None;
         }
-        let window = self.globals.borrow().get("window");
+        let window = self.browser_global();
         if let JsValue::Object(window_obj) = &window {
             if window_obj.borrow().has(name) {
                 return Some(self.get_property_invoking_getter(&window, name));
@@ -1259,7 +1286,8 @@ impl Vm {
     #[inline]
     pub(crate) fn window_data(globals: &Rc<RefCell<JsObject>>, name: &JsStr) -> Option<JsValue> {
         let globals = globals.borrow();
-        let JsValue::Object(window) = &globals.properties.get("window")?.value else {
+        let window = globals.properties.get("window").or_else(|| globals.properties.get(HIDDEN_WINDOW))?;
+        let JsValue::Object(window) = &window.value else {
             return None;
         };
         let window = window.borrow();
@@ -1282,7 +1310,7 @@ impl Vm {
         if matches!(name, "window" | "self" | "globalThis") {
             return;
         }
-        let window = self.globals.borrow().get("window");
+        let window = self.browser_global();
         if let JsValue::Object(window_obj) = &window {
             let setter = window_obj.borrow().properties.get(name).and_then(|p| p.setter().cloned());
             if let Some(setter) = setter {

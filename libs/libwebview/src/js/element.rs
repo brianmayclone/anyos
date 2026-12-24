@@ -5798,10 +5798,22 @@ fn execute_classic_script(vm: &mut Vm, script: &JsValue, source: Prepared) {
 
 fn prepare_external_script(vm: &mut Vm, script: &JsValue, url: &JsValue) -> Option<super::http::Prepared> {
     get_bridge(vm)?.http_get.as_ref()?.request?;
-    let headers = JsValue::new_object();
-    headers.set_property("Accept".into(), JsValue::String("text/javascript, application/javascript".into()));
     // Without the attribute a script from elsewhere runs unseen by the page.
     let cors = !reflected_attribute(vm, script, "crossOrigin", "crossorigin").is_null();
+    prepare_classic_script(vm, url, cors)
+}
+
+/// Fetch a script while the caller waits, as `importScripts` does.
+pub(super) fn fetch_classic_script(vm: &mut Vm, url: &JsValue) -> Option<Prepared> {
+    let reply = prepare_classic_script(vm, url, false)?.run()?;
+    let response = reply.response;
+    ((200..300).contains(&response.status) && runs_as_script(&response.headers))
+        .then(|| reply.script.unwrap_or_else(|| Prepared::later(&String::from_utf8_lossy(&response.body))))
+}
+
+fn prepare_classic_script(vm: &mut Vm, url: &JsValue, cors: bool) -> Option<super::http::Prepared> {
+    let headers = JsValue::new_object();
+    headers.set_property("Accept".into(), JsValue::String("text/javascript, application/javascript".into()));
     super::http::prepare_request(vm, super::http::RequestOptions {
         needs_response_headers: true,
         method: String::from("GET"),

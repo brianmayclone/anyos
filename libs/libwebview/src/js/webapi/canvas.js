@@ -120,4 +120,4 @@
       setTimeout(function () { callback(blob); }, 0);
     }, writable: true, enumerable: true, configurable: true });
   }
-})(window);
+})(globalThis);

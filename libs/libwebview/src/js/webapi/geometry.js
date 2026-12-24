@@ -182,4 +182,4 @@
   define('DOMRectReadOnly', DOMRectReadOnly); define('DOMRect', DOMRect);
   define('DOMPointReadOnly', DOMPointReadOnly); define('DOMPoint', DOMPoint); define('DOMQuad', DOMQuad);
   define('DOMMatrixReadOnly', DOMMatrixReadOnly); define('DOMMatrix', DOMMatrix); define('WebKitCSSMatrix', DOMMatrix);
-})(window);
+})(globalThis);

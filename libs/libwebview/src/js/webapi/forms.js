@@ -298,4 +298,4 @@
 
   property(w.HTMLElement.prototype, 'contentEditable', function () { var v = this.getAttribute('contenteditable'); return v === null ? 'inherit' : v === '' ? 'true' : v.toLowerCase(); }, function (v) { if (String(v) === 'inherit') this.removeAttribute('contenteditable'); else this.setAttribute('contenteditable', v); });
   property(w.HTMLElement.prototype, 'isContentEditable', function () { for (var n = this; n && n.nodeType === 1; n = n.parentElement) { var v = n.getAttribute('contenteditable'); if (v !== null) return v.toLowerCase() !== 'false'; } return false; });
-})(window);
+})(globalThis);

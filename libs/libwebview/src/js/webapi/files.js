@@ -73,4 +73,4 @@
   class XMLSerializer { serializeToString(node) { if (!node || !node.nodeType) throw new TypeError("parameter 1 is not of type 'Node'."); return write(node, null); } }
   define('File', File); define('FileList', FileList); define('FileReader', FileReader);
   if (typeof w.XMLSerializer !== 'function') define('XMLSerializer', XMLSerializer);
-})(window);
+})(globalThis);

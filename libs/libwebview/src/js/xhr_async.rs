@@ -176,6 +176,11 @@ impl Queue {
         }
     }
 
+    /// An empty queue with the same transport.
+    pub(super) fn another(&self) -> Self {
+        Self::new(self.submit)
+    }
+
     pub(super) fn pending(&self) -> bool {
         !self.pending.borrow().is_empty()
     }

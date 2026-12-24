@@ -46,4 +46,4 @@
     try { await evaluate(url); } catch (error) { w.reportError(error); }
     if (!inline) done(script, 'load');
   } });
-})(window);
+})(globalThis);

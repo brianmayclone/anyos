@@ -114,4 +114,4 @@
   });
   if (typeof w.FontFace !== 'function') define('FontFace', FontFace);
   if (document.fonts) adopt('FontFaceSet', document.fonts, w.EventTarget); else make('FontFaceSet');
-})(window);
+})(globalThis);

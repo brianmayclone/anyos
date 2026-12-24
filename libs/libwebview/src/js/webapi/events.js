@@ -45,4 +45,4 @@
   function normal(type) { type = String(type).toLowerCase(); return type === 'text' ? 'text/plain' : type === 'url' ? 'text/uri-list' : type; }
   // A version supplied by the page stays.
   function define(name, value) { var old = Object.getOwnPropertyDescriptor(w, name); if (old && !old.get) return; Object.defineProperty(w, name, { value: value, writable: true, enumerable: false, configurable: true }); }
-})(window);
+})(globalThis);

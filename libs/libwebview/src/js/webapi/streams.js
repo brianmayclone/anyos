@@ -431,4 +431,4 @@
   });
   define('__streamDrain', drain);
   define('__streamTee', tee);
-})(window);
+})(globalThis);

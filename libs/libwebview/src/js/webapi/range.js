@@ -94,4 +94,4 @@
     var content = this.extractContents(); while (wrapper.firstChild) wrapper.removeChild(wrapper.firstChild);
     this.insertNode(wrapper); wrapper.appendChild(content); this.selectNode(wrapper);
   });
-})(window);
+})(globalThis);

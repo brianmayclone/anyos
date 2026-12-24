@@ -1128,6 +1128,7 @@ pub fn make_window(
         doc_obj.borrow_mut().prototype = Some(doc_proto);
     }
     document.set_property(String::from("defaultView"), win.clone());
+    win.set_hidden_property("__workers".into(), native_fn("workers", super::workers::native));
     win.set_hidden_property("__digest".into(), native_fn("digest", super::webapi::native_digest));
     super::webapi::install(vm, &win);
     if let JsValue::Object(win_obj) = &win {

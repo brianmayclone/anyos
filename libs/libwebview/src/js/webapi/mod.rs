@@ -141,6 +141,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("SVGPolylineElement.prototype", "points"), ("SVGPolygonElement.prototype", "points"),
     ]),
     (include_str!("canvas.js"), &[("", "Path2D ImageData"), ("HTMLCanvasElement.prototype", "toBlob")]),
+    (include_str!("worker.js"), &[("", "Worker __workerCodec")]),
     (include_str!("crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),
 ];
 

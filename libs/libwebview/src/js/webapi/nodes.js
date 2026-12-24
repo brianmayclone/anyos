@@ -167,4 +167,4 @@
   getter(doc, 'dir', function () { return this.documentElement.dir; }, function (value) { this.documentElement.dir = value; });
   getter(doc, 'designMode', function () { return 'off'; }, function () {});
   getter(doc, 'prerendering', function () { return false; }); getter(doc, 'wasDiscarded', function () { return false; });
-})(window);
+})(globalThis);

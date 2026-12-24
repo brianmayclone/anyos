@@ -412,4 +412,4 @@
     getElementById: function getElementById(id) { return this.querySelector('#' + CSS.escape(id)); }
   });
   define('SVGPoint', DOMPoint); define('SVGRect', DOMRect); define('SVGMatrix', DOMMatrix);
-})(window);
+})(globalThis);

@@ -218,6 +218,12 @@ Check the tab and navigation generation before returning the completed state to 
 | `repaint_from_cached_layout()` | Refresh pixels when existing geometry is still valid. |
 | `snapshot_viewport_pixels(fb, width, height, scroll_y)` | Copy already rasterized pixels into a caller-supplied `&mut [u32]`. Render the requested viewport first. |
 
+### Web Workers
+
+`new Worker(url, options)` starts a dedicated worker: a JavaScript engine of its own whose scripts see no document ([js/workers.rs](../libs/libwebview/src/js/workers.rs)). Same-origin, `blob:` and `data:` scripts, classic and module workers, `importScripts`, timers, Fetch, XHR and nested workers are available. Messages are copied between the engines; `ArrayBuffer`s in the transfer list are copied as well and stay usable for the sender. Message ports cannot be transferred yet and raise a `DataCloneError`.
+
+Workers take their turn in the document's timer loop, on the same thread. A long calculation in a worker therefore still holds up the scripts of its page. Embedders need no additional calls.
+
 ### Optional GPU painting
 
 On anyOS call `libwebview::prepare_gpu_paint()` once before opening tabs. Retain the returned thread handle when present. The setup worker checks isolated contexts and verifies shader output. The [GPU painter](../libs/libwebview/src/renderer/gpu.rs) handles eligible linear and radial gradients, transformed layers and images via `libgpu::Device2d`. Candidate regions must contain 65,536 to 524,288 pixels and pass further size and format checks. The CPU tile remains authoritative until drawing and readback succeed.
