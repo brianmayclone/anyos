@@ -322,6 +322,15 @@ pub unsafe extern "C" fn pthread_attr_setdetachstate(object: *mut u64, state: c_
         _ => 22,
     }
 }
+extern "C" {
+    #[link_name = "pthread_attr_getdetachstate"]
+    fn own_getdetachstate(object: *const libc::pthread_attr_t, state: *mut c_int) -> c_int;
+}
+pub unsafe extern "C" fn pthread_attr_getdetachstate(object: *mut u64, state: *mut c_int) -> c_int {
+    let r = own_getdetachstate(inner(object), state);
+    *state += 1;
+    r
+}
 pub unsafe extern "C" fn pthread_rwlock_init(object: *mut u64, _attr: *const u64) -> c_int {
     *object = 0x2DA8_B3B4;
     libc::pthread_rwlock_init(inner(object), std::ptr::null())

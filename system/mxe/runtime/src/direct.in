@@ -5,7 +5,7 @@ direct! {
     asctime asctime_r asin asinf asinh asinhf asprintf atan atan2 atan2f atan2l atanf atanh atanhf
     atexit atof atoi atol atoll basename bcopy bsearch btowc bzero calloc cbrt cbrtf ceil ceilf
     ceill chroot clearerr clock copysign copysignf copysignl cos cosf cosh coshf cosl
-    crypt ctime ctime_r daemon difftime dirname div dprintf drand48 dup dup2 duplocale ecvt
+    crypt ctime ctime_r daemon difftime dirname div dprintf drand48 dup duplocale ecvt
     endgrent endpwent erand48 erf erfc erff err errx exp exp10 exp2 exp2f expf expl expm1 expm1f
     fabs fabsf fabsl fchdir fchmod fchown fcvt fdatasync fdim feof ferror fflush ffs
     ffsl ffsll fgetc fgetpos fgets fgetwc fileno flock flockfile floor floorf floorl fma fmaf fmax

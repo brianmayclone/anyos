@@ -54,6 +54,8 @@ typedef struct { void *ss_sp; size_t ss_size; int ss_flags; } stack_t;
 #define SA_NODEFER 16
 #define SA_NOCLDWAIT 32
 #define SA_SIGINFO 64
+#define SS_ONSTACK 1
+#define SS_DISABLE 4
 #define SIG_BLOCK 1
 #define SIG_UNBLOCK 2
 #define SIG_SETMASK 3

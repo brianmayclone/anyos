@@ -44,7 +44,15 @@ pub unsafe extern "C" fn removexattr(path: *const c_char, name: *const c_char, o
 pub unsafe extern "C" fn listxattr(path: *const c_char, out: *mut c_char, size: usize, options: c_int) -> isize {
     let real = names::find(CStr::from_ptr(path));
     let path = real.as_ptr();
-    let ask = |b: *mut c_char, n| if options & NO_FOLLOW != 0 { libc::llistxattr(path, b, n) } else { libc::listxattr(path, b, n) };
+    list(out, size, |b, n| if options & NO_FOLLOW != 0 { libc::llistxattr(path, b, n) } else { libc::listxattr(path, b, n) })
+}
+pub unsafe extern "C" fn flistxattr(fd: c_int, out: *mut c_char, size: usize, _options: c_int) -> isize {
+    list(out, size, |b, n| libc::flistxattr(fd, b, n))
+}
+pub unsafe extern "C" fn fremovexattr(fd: c_int, name: *const c_char, _options: c_int) -> c_int {
+    found(libc::fremovexattr(fd, owned(name).as_ptr()))
+}
+unsafe fn list(out: *mut c_char, size: usize, ask: impl Fn(*mut c_char, usize) -> isize) -> isize {
     let n = ask(std::ptr::null_mut(), 0);
     if n <= 0 {
         return n;

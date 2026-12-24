@@ -8,6 +8,8 @@
 //! pointers go in order through registers in both calling conventions, and so
 //! do floating point values, so one conversion fits nearly every function.
 //! `special` lists the others.
+mod faults;
+
 use crate::symbols;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -62,6 +64,7 @@ extern "C" {
     fn a64_destroy(cpu: *mut Cpu);
     fn a64_run(cpu: *mut Cpu) -> c_int;
     fn a64_stop(cpu: *mut Cpu);
+    fn a64_fault(cpu: *mut Cpu, ip: *mut u64) -> c_int;
     fn a64_get(cpu: *mut Cpu, register: c_int) -> u64;
     fn a64_set(cpu: *mut Cpu, register: c_int, value: u64);
     fn a64_registers(cpu: *mut Cpu) -> *mut u64;
@@ -79,6 +82,7 @@ mod none {
     pub unsafe fn a64_destroy(_: *mut Cpu) {}
     pub unsafe fn a64_run(_: *mut Cpu) -> c_int { 2 }
     pub unsafe fn a64_stop(_: *mut Cpu) {}
+    pub unsafe fn a64_fault(_: *mut Cpu, _: *mut u64) -> c_int { 0 }
     pub unsafe fn a64_get(_: *mut Cpu, _: c_int) -> u64 { 0 }
     pub unsafe fn a64_set(_: *mut Cpu, _: c_int, _: u64) {}
     pub unsafe fn a64_registers(_: *mut Cpu) -> *mut u64 { std::ptr::null_mut() }
@@ -96,6 +100,7 @@ const STATE: [c_int; 3] = [33, 34, 35]; // NZCV, FPCR, FPSR
 const STOPPED: c_int = 0;
 const NO_CODE: c_int = 1;
 const BREAKPOINT: c_int = 3;
+const FAULT: c_int = 4;
 
 /// The translated side of a thread.
 struct Thread {
@@ -359,6 +364,7 @@ const WORDS: usize = 24; // the most that a call passes on the stack
 
 std::arch::global_asm!(
     // rdi: function, rsi: Registers, rdx: words of the stack
+    ".globl mxe_call_native, mxe_enter_guest", ".hidden mxe_call_native, mxe_enter_guest",
     "mxe_call_native:",
     "push rbp", "mov rbp, rsp", "push rbx", "sub rsp, 216",
     "mov rbx, rsi", "mov r11, rdi",
@@ -417,6 +423,8 @@ unsafe fn call_native(t: &Thread, function: usize) {
     *t.v.add(1) = r.v[1];
 }
 
+pub use faults::fault;
+
 /// Where functions of the program return to when the host called them.
 fn end() -> u64 {
     mxe_call_native as *const () as u64 + 1
@@ -438,6 +446,7 @@ unsafe fn run(t: &Thread, function: u64) {
         }
         let why = a64_run(t.cpu);
         t.running.store(false, SeqCst);
+        let fault = if why == STOPPED || why == NO_CODE { None } else { crate::sys::signal::Fault::of(why == FAULT, why == BREAKPOINT, t.x(PC)) };
         if crate::sys::signal::waiting() {
             interrupted(t);
         }
@@ -445,6 +454,7 @@ unsafe fn run(t: &Thread, function: u64) {
         match why {
             STOPPED => {}
             NO_CODE if pc == end() => return,
+            NO_CODE if pc == faults::end_of_handler() => faults::finish_handler(t),
             NO_CODE => {
                 let back = t.x(LINK);
                 if pc < 4096 {
@@ -460,6 +470,7 @@ unsafe fn run(t: &Thread, function: u64) {
                     Some(special) => special.call(t, pc as usize),
                 }
             }
+            _ if fault.is_some_and(|f| faults::start_handler(t, f)) => {}
             _ => {
                 let what = if why == BREAKPOINT { "stopped itself" } else { "contains an instruction that MXE does not know" };
                 eprintln!("mxe: this program {what} ({:08x} at {})", (pc as *const u32).read_unaligned(), place(pc as usize));

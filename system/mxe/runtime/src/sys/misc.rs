@@ -89,6 +89,22 @@ pub unsafe extern "C" fn shared_memory(len: usize) -> c_int {
     }
     fd
 }
+/// As `sys_icache_invalidate`, with the end instead of the size. Java reports
+/// the code that it writes this way.
+pub extern "C" fn clear_cache(start: usize, end: usize) {
+    code_is_new(start, end.saturating_sub(start));
+}
+/// With MXE_DEBUG the error output stays, even if the program sends its own
+/// messages elsewhere. Otherwise ours would be lost with them.
+pub unsafe extern "C" fn dup2(from: c_int, to: c_int) -> c_int {
+    if to == 2 && from > 2 && crate::DEBUG.load(std::sync::atomic::Ordering::Relaxed) {
+        return to;
+    }
+    libc::dup2(from, to)
+}
+pub unsafe extern "C" fn mincore(at: *mut c_void, len: usize, out: *mut u8) -> c_int {
+    libc::mincore(at, len, out)
+}
 pub unsafe extern "C" fn madvise(at: *mut c_void, len: usize, advice: c_int) -> c_int {
     let advice = match advice {
         0..=3 => advice,

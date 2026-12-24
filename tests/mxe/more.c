@@ -1,5 +1,7 @@
 /* The rarer functions of libSystem, and streams that a program reads and
  * writes with the `getc` and `putc` it brings along. */
+#include <fcntl.h>
+#include <pthread.h>
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <sys/socket.h>
@@ -113,8 +115,26 @@ static void machine(void) {
   struct iovec v = {"hi", 2}; size_t sent = 0; Ends e = {0, NULL, 0, (void *)&at, z}; CHECK(!connectx(c, &e, 0, 0, &v, 1, &sent, NULL) && sent == 2); int d = accept(s, NULL, NULL); CHECK(read(d, a, 2) == 2 && a[0] == 'h'); close(d); close(c); close(s);
 }
 
+// What the machine of Java asks for.
+extern int fegetenv(void *), fesetenv(const void *), fegetround(void), fesetround(int), host_statistics(unsigned, int, int *, unsigned *), host_statistics64(unsigned, int, int *, unsigned *), thread_info(unsigned, int, int *, unsigned *), proc_listpids(unsigned, unsigned, void *, int), proc_pidinfo(int, int, uint64_t, void *, int), mincore(const void *, size_t, char *);
+extern int disconnectx(int, unsigned, unsigned), clonefile(const char *, const char *, unsigned), setattrlist(const char *, void *, void *, size_t, unsigned), pthread_attr_getdetachstate(const pthread_attr_t *, int *); extern ssize_t flistxattr(int, char *, size_t, int); extern int fremovexattr(int, const char *, int), fsetxattr(int, const char *, const void *, size_t, unsigned, int); extern unsigned mach_thread_self(void); extern void *getutxent(void);
+static void java(void) {
+  uint64_t env[2]; int first = fegetround(), other = 0x400; if (fesetround(other)) other = 0x400000, fesetround(other); fesetround(first); CHECK(!fegetenv(env) && !fesetround(other) && fegetround() == other && first != other); CHECK(!fesetenv(env) && fegetround() == first);
+  int v[38]; unsigned n = 38; CHECK(!host_statistics64(0x203, 4, v, &n) && n == 38 && v[0] > 0 && v[3] > 0); n = 4; CHECK(!host_statistics(0x203, 3, v, &n) && n == 4 && v[0] + v[1] + v[2] > 0); n = 2; CHECK(host_statistics(0x203, 3, v, &n));
+  n = 6; uint64_t id = 0; CHECK(!thread_info(mach_thread_self(), 4, v, &n) && (memcpy(&id, v, 8), id)); n = 10; CHECK(!thread_info(mach_thread_self(), 3, v, &n) && v[6] == 1);
+  int me = 0; CHECK(proc_listpids(1, 0, &me, 4) == 4 && me == getpid()); uint64_t use[12]; CHECK(proc_pidinfo(me, 4, 0, use, sizeof use) == 96 && use[1] > 4096 && use[0] >= use[1]);
+  int open_now = proc_pidinfo(me, 1, 0, NULL, 0) / 8, two[2]; CHECK(open_now >= 3 && !pipe(two) && proc_pidinfo(me, 1, 0, NULL, 0) / 8 == open_now + 2); close(two[0]); close(two[1]);
+  size_t page = (size_t)getpagesize(); char *room, in = 0; CHECK(!posix_memalign((void **)&room, page, page)); *room = 1; CHECK(!mincore(room, page, &in) && in & 1); free(room);
+  pthread_attr_t a; int how = 0; pthread_attr_init(&a); CHECK(!pthread_attr_getdetachstate(&a, &how) && how == PTHREAD_CREATE_JOINABLE && !pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED) && !pthread_attr_getdetachstate(&a, &how) && how == PTHREAD_CREATE_DETACHED);
+  char path[80], names[64]; snprintf(path, sizeof path, "%s/java", folder); int fd = open(path, O_CREAT | O_RDWR, 0600); CHECK(fd >= 0 && clonefile(path, "x", 0) == -1 && errno == ENOTSUP);
+  if (!fsetxattr(fd, "mark", "1", 1, 0, 0)) { CHECK(flistxattr(fd, names, sizeof names, 0) == 5 && !strcmp(names, "mark")); CHECK(!fremovexattr(fd, "mark", 0) && !flistxattr(fd, names, sizeof names, 0)); }
+  struct { unsigned short count, none; unsigned common, rest[4]; } want = {5, 0, 0x400, {0}}; struct timespec when = {1000000000, 0}; struct stat s; CHECK(!setattrlist(path, &want, &when, sizeof when, 0) && !fstat(fd, &s) && s.st_mtime == 1000000000); want.common = 1; CHECK(setattrlist(path, &want, &when, sizeof when, 0) == -1 && errno == ENOTSUP); close(fd);
+  int u = socket(AF_INET, SOCK_DGRAM, 0); struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(9), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}, peer; socklen_t z = sizeof peer; CHECK(!connect(u, (void *)&to, sizeof to) && !getpeername(u, (void *)&peer, &z) && !disconnectx(u, 0, 0)); z = sizeof peer; CHECK(getpeername(u, (void *)&peer, &z) == -1); close(u);
+  CHECK(!getutxent());
+}
+
 int main(void) {
-  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); machine();
+  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); machine(); java();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);
   fts_close(t); CHECK(access(folder, F_OK));

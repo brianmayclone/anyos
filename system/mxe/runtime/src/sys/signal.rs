@@ -92,8 +92,16 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
     let own_fault = matches!(linux, libc::SIGSEGV | libc::SIGBUS | libc::SIGILL | libc::SIGFPE | libc::SIGTRAP) && (*info).si_code > 0;
     if crate::arm64::active() && crate::arm64::interrupt() {
         if own_fault {
-            // The registers of the program are not known here.
-            fault(linux, info);
+            let registers = &mut (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs;
+            let mut ip = registers[libc::REG_RIP as usize] as u64;
+            if crate::arm64::fault(&mut ip) {
+                let write = registers[libc::REG_ERR as usize] & 2 != 0;
+                registers[libc::REG_RIP as usize] = ip as i64;
+                FAULT.set(Some(Fault { signal, code: (*info).si_code, address: (*info).si_addr() as usize, write }));
+            } else {
+                // Within the host. The registers of the program are not known here.
+                fault(linux, info);
+            }
         } else {
             WAITING.with(|w| w.fetch_or(1 << signal, Relaxed));
         }
@@ -166,6 +174,46 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
     }
     *libc::__errno_location() = saved;
 }
+
+/// An instruction of a translated program that failed.
+#[derive(Clone, Copy)]
+pub struct Fault {
+    pub signal: c_int,
+    pub code: c_int,
+    pub address: usize,
+    pub write: bool,
+}
+thread_local!(static FAULT: std::cell::Cell<Option<Fault>> = const { std::cell::Cell::new(None) });
+impl Fault {
+    pub fn of(memory: bool, breakpoint: bool, pc: u64) -> Option<Fault> {
+        if memory {
+            return FAULT.take();
+        }
+        Some(Fault { signal: if breakpoint { 5 } else { 4 }, code: 1, address: pc as usize, write: false })
+    }
+}
+/// The handler of a translated program for its own fault, the end of the stack
+/// for it, and the signals that were blocked so far.
+pub unsafe fn begin_handler(signal: c_int, sp: usize) -> Option<(usize, usize, u32)> {
+    let action = &ACTIONS[signal as usize];
+    let handler = action.handler.load(Acquire);
+    if handler <= 1 {
+        return None;
+    }
+    let flags = action.flags.load(Relaxed);
+    let own = if flags & 0x10 != 0 { 0 } else { 1 << (signal - 1) };
+    let mut old = std::mem::zeroed();
+    libc::pthread_sigmask(libc::SIG_BLOCK, &set_to_linux(action.mask.load(Relaxed) | own), &mut old);
+    let (start, size) = STACK.get();
+    let other = flags & 1 != 0 && size != 0 && !(start..start + size).contains(&sp);
+    Some((handler, if other { start + size } else { sp }, set_to_mac(&old)))
+}
+pub unsafe fn end_handler(mask: u32) {
+    libc::pthread_sigmask(libc::SIG_SETMASK, &set_to_linux(mask), std::ptr::null_mut());
+}
+
+// The stack for handlers of a translated program. The host has its own.
+thread_local!(static STACK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) });
 
 thread_local!(static WAITING: AtomicU32 = const { AtomicU32::new(0) });
 
@@ -266,6 +314,9 @@ pub unsafe extern "C" fn sigaction(signal: c_int, new: *const u8, old: *mut u8) 
         let mut native: libc::sigaction = std::mem::zeroed();
         native.sa_mask = set_to_linux(mask);
         native.sa_flags = super::bits(flags, FLAGS) as c_int;
+        if crate::arm64::active() {
+            native.sa_flags &= !libc::SA_ONSTACK;
+        }
         native.sa_sigaction = match handler {
             0 => libc::SIG_DFL,
             1 => libc::SIG_IGN,
@@ -361,6 +412,19 @@ pub unsafe extern "C" fn sigismember(set: *const u32, signal: c_int) -> c_int {
 /// `stack_t` is pointer, size, flags on macOS and pointer, flags, size here.
 pub unsafe extern "C" fn sigaltstack(new: *const u8, old: *mut u8) -> c_int {
     const DISABLE: i32 = 4;
+    if crate::arm64::active() {
+        let (start, size) = STACK.get();
+        if !new.is_null() {
+            let on = get::<i32>(new, 16) & DISABLE == 0;
+            STACK.set(if on { (get(new, 0), get(new, 8)) } else { (0, 0) });
+        }
+        if !old.is_null() {
+            put(old, 0, start);
+            put(old, 8, size);
+            put(old, 16, if size == 0 { DISABLE } else { 0 });
+        }
+        return 0;
+    }
     let stack = (!new.is_null()).then(|| {
         let disable = get::<i32>(new, 16) & DISABLE != 0;
         libc::stack_t {

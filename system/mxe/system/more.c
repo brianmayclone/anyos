@@ -9,6 +9,7 @@
 #include <ifaddrs.h>
 #include <mach/machine.h>
 #include <mach-o/arch.h>
+#include <libproc.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <pwd.h>
@@ -21,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -347,6 +349,30 @@ NO_LIST(int, acl_set_fd) NO_LIST(int, acl_set_fd_np) NO_LIST(int, acl_set_link_n
 #define NO_ENTRY(N) void *N(void) { errno = ENOENT; return NULL; }
 NO_ENTRY(acl_get_fd) NO_ENTRY(acl_get_fd_np) NO_ENTRY(acl_get_link_np) NO_ENTRY(acl_get_qualifier) NO_ENTRY(acl_dup) NO_ENTRY(acl_init)
 double _Complex __muldc3(double a, double b, double c, double d) { double _Complex r; __real__ r = a * c - b * d; __imag__ r = a * d + b * c; return r; }
+// No records of who is logged in.
+void *getutxent(void) { return NULL; } void setutxent(void) { } void endutxent(void) { }
+// Files cannot share their contents. Programs copy them then.
+int clonefile(const char *from, const char *to, uint32_t f) { errno = ENOTSUP; return -1; } int clonefileat(int a, const char *from, int b, const char *to, uint32_t f) { errno = ENOTSUP; return -1; } int fclonefileat(int fd, int at, const char *to, uint32_t f) { errno = ENOTSUP; return -1; }
+int copyfile_state_set(void *s, uint32_t what, const void *v) { return 0; } // who wants to hear of the progress hears nothing
+// Times are the only attributes that can be set. The time of creation is accepted without effect.
+struct attributes { unsigned short count, reserved; uint32_t common, volume, directory, file, fork; };
+static int times_of(const struct attributes *a, const void *b, size_t n, struct timespec *t) {
+  enum { CREATED = 0x200, CHANGED = 0x400, USED = 0x1000 }; const char *p = b, *end = p + n; if (a->common & ~(uint32_t)(CREATED | CHANGED | USED) || a->volume || a->directory || a->file || a->fork) { errno = ENOTSUP; return -1; }
+  t[0].tv_nsec = t[1].tv_nsec = UTIME_OMIT; t[0].tv_sec = t[1].tv_sec = 0; for (uint32_t k = CREATED; k <= USED; k <<= 1) if (a->common & k) { struct timespec v; if ((size_t)(end - p) < sizeof v) { errno = EINVAL; return -1; } memcpy(&v, p, sizeof v); p += sizeof v; if (k == USED) t[0] = v; else if (k == CHANGED) t[1] = v; } return 0;
+}
+int setattrlist(const char *path, void *a, void *b, size_t n, uint32_t f) { struct timespec t[2]; return times_of(a, b, n, t) ? -1 : utimensat(AT_FDCWD, path, t, f & 1 ? AT_SYMLINK_NOFOLLOW : 0); }
+int fsetattrlist(int fd, void *a, void *b, size_t n, uint32_t f) { struct timespec t[2]; return times_of(a, b, n, t) ? -1 : futimens(fd, t); }
+#if defined(__aarch64__)
+typedef struct { uint64_t status, control; } Arithmetic;
+int fegetenv(Arithmetic *e) { __asm__ volatile("mrs %0, fpsr" : "=r"(e->status)); __asm__ volatile("mrs %0, fpcr" : "=r"(e->control)); return 0; }
+int fesetenv(const Arithmetic *e) { __asm__ volatile("msr fpsr, %0" :: "r"(e->status)); __asm__ volatile("msr fpcr, %0" :: "r"(e->control)); return 0; }
+const Arithmetic _FE_DFL_ENV = {0, 0};
+#else
+typedef struct { unsigned short control, status; unsigned mxcsr; char reserved[8]; } Arithmetic;
+int fegetenv(Arithmetic *e) { struct { unsigned v[7]; } x; __asm__ volatile("fnstenv %0\n\tfldenv %0" : "+m"(x)); *e = (Arithmetic){.control = (unsigned short)x.v[0], .status = (unsigned short)x.v[1]}; __asm__ volatile("stmxcsr %0" : "=m"(e->mxcsr)); return 0; }
+int fesetenv(const Arithmetic *e) { struct { unsigned v[7]; } x; __asm__ volatile("fnstenv %0" : "=m"(x)); x.v[0] = (x.v[0] & 0xffff0000u) | e->control; x.v[1] = (x.v[1] & 0xffff0000u) | e->status; __asm__ volatile("fldenv %0" :: "m"(x)); __asm__ volatile("ldmxcsr %0" :: "m"(e->mxcsr)); return 0; }
+const Arithmetic _FE_DFL_ENV = {0x37f, 0, 0x1f80, {0}};
+#endif
 #if defined(__aarch64__)
 // The state of the arithmetic unit. Rounding has the same numbers as in the register.
 static uint64_t fpcr(void) { uint64_t v; __asm__ volatile("mrs %0, fpcr" : "=r"(v)); return v; } static uint64_t fpsr(void) { uint64_t v; __asm__ volatile("mrs %0, fpsr" : "=r"(v)); return v; }
@@ -377,6 +403,20 @@ int host_info(mach_port_t host, int flavor, int *out, unsigned *count) {
 }
 // A program may look into itself only.
 int task_for_pid(mach_port_t me, int pid, mach_port_t *out) { if (pid != getpid()) { *out = 0; return NOT_ALLOWED; } *out = mach_task_self(); return 0; }
+extern int task_info(mach_port_t, unsigned, void *, unsigned *), getdtablesize(void);
+// What a program learns of itself: 1 open files, 4 use of the processor, 13 names and users.
+int proc_listpids(uint32_t kind, uint32_t about, void *b, int n) { if (!b) return 4; if (n < 4) return 0; int me = getpid(); memcpy(b, &me, 4); return 4; }
+int proc_pidinfo(int pid, int kind, uint64_t arg, void *b, int n) {
+  if (pid != getpid()) { errno = ESRCH; return 0; }
+  if (kind == 1) { int most = getdtablesize(), k = 0; if (most > 4096) most = 4096; for (int fd = 0; fd < most; fd++) { struct stat s; if (fstat(fd, &s)) continue; if (b && (k + 1) * 8 > n) break; if (b) ((int *)b)[k * 2] = fd, ((int *)b)[k * 2 + 1] = S_ISSOCK(s.st_mode) ? 2 : S_ISFIFO(s.st_mode) ? 6 : 1; k++; } return k * 8; }
+  if (kind == 4) {
+    struct { uint64_t virtual_size, resident, user, system, threads_user, threads_system; int policy, faults, pageins, copied, sent, received, mach, bsd, switches, threads, running, priority; } t = {0}; if (n < (int)sizeof t) { errno = ENOMEM; return 0; }
+    uint64_t m[6] = {0}; unsigned c = 12; if (!task_info(mach_task_self(), 20, m, &c)) t.virtual_size = m[0], t.resident = m[1]; struct rusage u; getrusage(0, &u); t.user = (uint64_t)u.ru_utime.tv_sec * 1000000000 + (uint64_t)u.ru_utime.tv_usec * 1000; t.system = (uint64_t)u.ru_stime.tv_sec * 1000000000 + (uint64_t)u.ru_stime.tv_usec * 1000;
+    t.policy = 1; t.faults = (int)(u.ru_minflt + u.ru_majflt); t.pageins = (int)u.ru_majflt; t.switches = (int)(u.ru_nvcsw + u.ru_nivcsw); t.threads = t.running = 1; memcpy(b, &t, sizeof t); return sizeof t;
+  }
+  if (kind == PROC_PIDT_SHORTBSDINFO) { struct proc_bsdshortinfo i = {.pbsi_pid = (uint32_t)pid, .pbsi_ppid = (uint32_t)getppid(), .pbsi_pgid = (uint32_t)getpgrp(), .pbsi_status = 2, .pbsi_uid = geteuid(), .pbsi_gid = getegid(), .pbsi_ruid = getuid(), .pbsi_rgid = getgid(), .pbsi_svuid = geteuid(), .pbsi_svgid = getegid()}; if (n < (int)sizeof i) { errno = ENOMEM; return 0; } strncpy(i.pbsi_comm, getprogname(), sizeof i.pbsi_comm - 1); memcpy(b, &i, sizeof i); return sizeof i; }
+  errno = EINVAL; return 0;
+}
 int __math_errhandling(void) { return 2; } // exceptions, not errno
 
 // ---- network
@@ -398,6 +438,12 @@ int connectx(int s, const Ends *e, unsigned association, unsigned flags, const s
   if (!e || !e->to) { errno = EINVAL; return -1; } if (sent) *sent = 0; if (e->from && bind(s, e->from, e->from_size)) return -1; if (connect(s, e->to, e->to_size)) return -1;
   if (v && n) { ssize_t r = writev(s, v, (int)n); if (r < 0) return -1; if (sent) *sent = (size_t)r; } return 0;
 }
+
+int disconnectx(int s, unsigned association, unsigned id) { struct sockaddr none = {.sa_len = sizeof none, .sa_family = AF_UNSPEC}; return connect(s, &none, sizeof none); }
+// No service that announces and finds others in the network: all say that it does not run.
+#define NO_SERVICE(N) int N(void) { return -65563; }
+NO_SERVICE(DNSServiceAddRecord) NO_SERVICE(DNSServiceBrowse) NO_SERVICE(DNSServiceCreateConnection) NO_SERVICE(DNSServiceEnumerateDomains) NO_SERVICE(DNSServiceProcessResult) NO_SERVICE(DNSServiceQueryRecord) NO_SERVICE(DNSServiceReconfirmRecord) NO_SERVICE(DNSServiceRegister) NO_SERVICE(DNSServiceRegisterRecord) NO_SERVICE(DNSServiceRemoveRecord) NO_SERVICE(DNSServiceResolve) NO_SERVICE(DNSServiceUpdateRecord) NO_SERVICE(DNSServiceConstructFullName)
+void DNSServiceRefDeallocate(void *s) { } int DNSServiceRefSockFD(void *s) { return -1; }
 
 // ---- streams with functions of the program behind them. The host cannot call those.
 FILE *funopen(const void *x, int (*r)(void *, char *, int), int (*w)(void *, const char *, int), fpos_t (*s)(void *, fpos_t, int), int (*c)(void *)) { errno = ENOTSUP; return NULL; }

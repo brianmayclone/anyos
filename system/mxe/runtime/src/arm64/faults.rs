@@ -1,0 +1,75 @@
+//! Faults of translated instructions. Java, .NET, Go and others catch their
+//! own ones: the handler runs like on macOS, with the registers as they were
+//! before the instruction, and may change them.
+use super::{a64_fault, a64_get, a64_set, end, Thread, CURRENT, LINK, PC, SP, STATE};
+use std::sync::atomic::Ordering::*;
+
+/// For the handler of a signal: if an instruction of the program caused this
+/// fault, translated code ends at `ip` with the registers as before it.
+pub unsafe fn fault(ip: &mut u64) -> bool {
+    let t = CURRENT.get();
+    !t.is_null() && (*t).running.load(Relaxed) && a64_fault((*t).cpu, ip) != 0
+}
+
+/// What a handler of the program gets for a fault, on its stack as on macOS.
+#[repr(C, align(16))]
+struct Frame {
+    // Exception state, thread state, vectors.
+    address: u64,
+    syndrome: u32,
+    exception: u32,
+    x: [u64; PC + 1],
+    flags: u64,
+    v: [[u64; 2]; 32],
+    float: [u32; 4], // FPSR, FPCR
+    context: [u64; 8],
+    info: [u64; 14],
+}
+/// Starts the handler for a fault of the instruction at PC. The program goes
+/// on where the handler says, or leaves it with `longjmp`.
+pub(super) unsafe fn start_handler(t: &Thread, f: crate::sys::signal::Fault) -> bool {
+    let Some((handler, stack, mask)) = crate::sys::signal::begin_handler(f.signal, t.x(SP) as usize) else {
+        return false;
+    };
+    let frame = ((stack - 128 - std::mem::size_of::<Frame>()) & !15) as *mut Frame;
+    let state = STATE.map(|r| a64_get(t.cpu, r));
+    let mut context = [0u64; 8];
+    context[0] = (mask as u64) << 32;
+    context[5] = std::mem::offset_of!(Frame, context) as u64;
+    context[6] = frame as u64;
+    let mut info = [0u64; 14];
+    info[0] = f.signal as u64;
+    info[1] = f.code as u64;
+    info[3] = f.address as u64;
+    frame.write(Frame {
+        address: f.address as u64,
+        syndrome: 0x9200_0006 | (f.write as u32) << 6,
+        exception: 0,
+        x: std::array::from_fn(|n| t.x(n)),
+        flags: state[0],
+        v: *(t.v as *const _),
+        float: [state[2] as u32, state[1] as u32, 0, 0],
+        context,
+        info,
+    });
+    t.set(0, f.signal as u64);
+    t.set(1, &raw const (*frame).info as u64);
+    t.set(2, &raw const (*frame).context as u64);
+    t.set(LINK, end_of_handler());
+    t.set(SP, frame as u64);
+    t.set(PC, handler as u64);
+    true
+}
+pub(super) unsafe fn finish_handler(t: &Thread) {
+    let frame = &*(t.x(SP) as *const Frame);
+    std::ptr::copy_nonoverlapping(frame.x.as_ptr(), t.x, frame.x.len());
+    *(t.v as *mut [[u64; 2]; 32]) = frame.v;
+    for (r, value) in STATE.into_iter().zip([frame.flags & 0xf000_0000, frame.float[1] as u64, frame.float[0] as u64]) {
+        a64_set(t.cpu, r, value);
+    }
+    crate::sys::signal::end_handler((frame.context[0] >> 32) as u32);
+}
+
+pub(super) fn end_of_handler() -> u64 {
+    end() + 1
+}
