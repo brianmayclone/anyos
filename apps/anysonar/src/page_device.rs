@@ -54,7 +54,7 @@ fn wrap(s: &str, w: i32, size: u16) -> Vec<String> {
     let mut out = Vec::new();
     let mut line = String::new();
     for word in crate::tr::t(s).split_whitespace() {
-        let cand = if line.is_empty() { String::from(word) } else { tr!("{} {}", line, word) };
+        let cand = if line.is_empty() { String::from(word) } else { format!("{} {}", line, word) };
         if !line.is_empty() && Fb::text_w(&cand, size, FONT_REG) > w {
             out.push(core::mem::take(&mut line));
             line = String::from(word);

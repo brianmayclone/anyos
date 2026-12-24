@@ -14,7 +14,7 @@ fn wrapped(fb: &mut Fb, r: Rect, text: &str, color: u32, size: u16) {
         let next = if line.is_empty() {
             String::from(word)
         } else {
-            tr!("{} {}", line, word)
+            format!("{} {}", line, word)
         };
         if Fb::text_w(&next, size, FONT_REG) > r.w && !line.is_empty() {
             if y + size as i32 > r.bottom() {

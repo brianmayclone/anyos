@@ -384,7 +384,7 @@ fn word_wrap(text: &str, w: i32) -> Vec<String> {
     let mut out = Vec::new();
     let mut line = String::new();
     for word in crate::tr::t(text).split_whitespace() {
-        let next = if line.is_empty() { String::from(word) } else { tr!("{} {}", line, word) };
+        let next = if line.is_empty() { String::from(word) } else { format!("{} {}", line, word) };
         if !line.is_empty() && Fb::text_w(&next, 12, FONT_REG) > w {
             out.push(core::mem::replace(&mut line, String::from(word)));
         } else {
