@@ -639,7 +639,7 @@ impl Vm {
                         discard(stack);
                         next!(2);
                     }
-                    if !receiver.borrow_mut().update_own_data(key, value) {
+                    if !fusion::store_kept(receiver, key, value) {
                         break;
                     }
                     let value = stack.pop().unwrap();
@@ -648,6 +648,15 @@ impl Vm {
                 }
                 Op::SetProp => {
                     let [.., receiver, key, value] = &stack[base..] else { break };
+                    if let (JsValue::Object(object), JsValue::String(name)) = (receiver, key) {
+                        if !fusion::store_computed(object, name, &mut value.clone()) {
+                            break;
+                        }
+                        let value = stack.pop().unwrap();
+                        discard(stack);
+                        *stack.last_mut().unwrap() = value;
+                        next!(1);
+                    }
                     let Some(index) = Vm::numeric_array_index(key) else { break };
                     if let JsValue::Object(object) = receiver {
                         if !native_typed_array::store_number(&object.borrow(), index, value) {

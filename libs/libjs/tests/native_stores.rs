@@ -46,3 +46,43 @@ fn inherited_values_stay_behind_own_ones() {
     warm("var o = { a: 1, b: null }; o.b = o; set(o, 3); return o.b", "3");
     warm("var o = { a: 1, b: 1 }; o.b = { self: o }; return keep(o, o.b.self).b.b.a", "1");
 }
+
+/// `put` and `chain` have created properties many times before `rest` runs.
+fn creating(rest: &str, expected: &str) {
+    check(
+        &format!(
+            "(function () {{ function put(o, k, v) {{ return o[k] = v }} function drop(o, k, v) {{ o[k] = v }}
+             function chain(o) {{ o.x = o.y = o.z = null; return o }}
+             for (var i = 0; i < 900; i++) {{ var o = chain({{}}); if (put(o, 'k', i) !== i) throw i; drop(o, 'm', i);
+               if (Object.keys(o).join() !== 'z,y,x,k,m' || o.k !== i || o.m !== i) throw i }}
+             {rest} }})()"
+        ),
+        expected,
+    );
+}
+
+#[test]
+fn computed_names_create_ordinary_properties() {
+    creating("var o = {}; put(o, '2', 'b'); put(o, 'a', 0); drop(o, '1', 'a'); return JSON.stringify(o)", r#"{"1":"a","2":"b","a":0}"#);
+    creating("var o = {}; put(o, '', 1); put(o, '#p', 2); drop(o, '__own', 3); return JSON.stringify(o)", r##"{"":1,"#p":2,"__own":3}"##);
+    creating("var s = Symbol('s'), o = {}; put(o, s, 4); return [o[s], Object.keys(o).length, Object.getOwnPropertySymbols(o).length].join()", "4,0,1");
+    creating("var p = { q: 7 }, o = {}; put(o, '__proto__', p); return [o.q, Object.keys(o).length].join()", "7,0");
+}
+
+#[test]
+fn created_properties_respect_prototypes_and_integrity() {
+    creating("var o = Object.freeze({}); put(o, 'k', 1); chain(o); return Object.keys(o).length", "0");
+    creating("var log = []; var o = Object.create({ set k(v) { log.push(v) } }); put(o, 'k', 1); drop(o, 'k', 2); return log + '|' + Object.keys(o).length", "1,2|0");
+    creating("var o = Object.create(Object.freeze({ y: 1 })); chain(o); return Object.keys(o).join()", "z,x");
+    creating("var log = []; var o = new Proxy({}, { set(t, k, v) { log.push(k); return true } }); chain(o); put(o, 'k', 1); return log.join()", "z,y,x,k");
+    creating("var o = new String('ab'); put(o, 'length', 9); put(o, '0', 'z'); put(o, 'k', 1); return o.length + o[0] + o.k", "2a1");
+    creating("'use strict'; var o = Object.freeze({}); try { (function () { 'use strict'; o['k'] = 1 })() } catch (e) { return e.name }", "TypeError");
+}
+
+#[test]
+fn assigned_objects_keep_getters_setters_and_order() {
+    check("var log = []; var t = { set a(v) { log.push(v) } }; Object.assign(t, { get a() { return 5 }, b: 2, 1: 3 }, null, 'xy'); JSON.stringify([log, t.b, t[0], t[1], Object.keys(t)])",
+        r#"[[5],2,"x","y",["0","1","a","b"]]"#);
+    check("var t = Object.freeze({ a: 1 }); try { Object.assign(t, { b: 1 }) } catch (e) { e.name }", "TypeError");
+    check("var s = Symbol('s'); var t = Object.assign({}, { [s]: 1 }); [t[s], Object.keys(t).length].join()", "1,0");
+}

@@ -14,9 +14,9 @@ pub(crate) fn store(
     value: &mut JsValue,
 ) -> bool {
     let mut obj = receiver.borrow_mut();
-    if obj.set_hook.is_some() || obj.internal_tag.is_some() {
+    if obj.set_hook.is_some() || obj.internal_tag.is_some() || obj.primitive_value.is_some() {
         return false;
-}
+    }
     if let Some(prop) = obj.properties.get_key_mut(key) {
         if !prop.writable || prop.is_accessor() {
             return false;
@@ -45,6 +45,22 @@ pub(crate) fn store(
     }
     obj.add_key(key.clone(), core::mem::replace(value, JsValue::Undefined));
     true
+}
+
+/// `store` for an assignment whose value is used further, as in `a.x = b.x = 0`.
+pub(crate) fn store_kept(receiver: &Rc<RefCell<JsObject>>, key: &JsStr, value: &JsValue) -> bool {
+    store(receiver, key, &mut value.clone())
+}
+
+/// `store` for a computed name. Names with a meaning of their own, among them
+/// symbols and the prototype, are left to the complete assignment.
+pub(crate) fn store_computed(receiver: &Rc<RefCell<JsObject>>, key: &JsStr, value: &mut JsValue) -> bool {
+    let name = key.as_bytes();
+    !name.is_empty()
+        && name[0] != b'#'
+        && !name.starts_with(b"__")
+        && !(receiver.borrow().stores_text && !value.is_plain())
+        && store(receiver, key, value)
 }
 
 impl Vm {

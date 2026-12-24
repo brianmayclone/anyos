@@ -625,7 +625,12 @@ pub fn object_assign(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     for source in args.iter().skip(1) {
         for key in enumerable_own(vm, source, true) {
-            let value = vm.get_property_invoking_getter(source, &key);
+            let mut value = vm.get_property_invoking_getter(source, &key);
+            if let (JsValue::Object(object), None) = (&target, &vm.pending_exception) {
+                if super::fusion::store_computed(object, &key, &mut value) {
+                    continue;
+                }
+            }
             if vm.pending_exception.is_some() || !vm.set_property_or_throw(&target, &key, value) {
                 return JsValue::Undefined;
             }

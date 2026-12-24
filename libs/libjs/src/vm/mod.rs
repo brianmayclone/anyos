@@ -2875,7 +2875,9 @@ impl Vm {
                         continue;
                     }
                     if let JsValue::Object(receiver) = &obj {
-                        if key_str != "__proto__" && receiver.borrow_mut().update_own_data(&key_str, &val) {
+                        if fusion::store_computed(receiver, &key_str, &mut val.clone())
+                            || key_str != "__proto__" && receiver.borrow_mut().update_own_data(&key_str, &val)
+                        {
                             val.push_to(&mut self.stack);
                             continue;
                         }
@@ -3312,7 +3314,7 @@ impl Vm {
                                     self.steps += 1;
                                     continue;
                                 }
-                                if receiver.borrow_mut().update_own_data(key, &val) {
+                                if fusion::store_kept(receiver, key, &val) {
                                     val.push_to(&mut self.stack);
                                     continue;
                                 }
@@ -5449,6 +5451,11 @@ impl Vm {
         match val {
             JsValue::Object(obj) => {
                 let o = obj.borrow();
+                if let Some(JsValue::String(text)) = o.primitive_value.as_deref() {
+                    if key == "length" || try_parse_index(key).is_some_and(|index| index < text.unit_len()) {
+                        return true;
+                    }
+                }
                 if let Some(prop) = o.properties.get(key) {
                     return prop.is_accessor() || !prop.writable;
                 }

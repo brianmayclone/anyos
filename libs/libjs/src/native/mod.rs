@@ -479,7 +479,7 @@ unsafe extern "sysv64" fn set_named(operands: *mut JsValue, site: *const Site, k
     let JsValue::Object(object) = &*operands else { return 0 };
     let value = &mut *operands.add(1);
     let done = if keep != 0 {
-        object.borrow_mut().update_own_data(&(*site).key, value)
+        fusion::store_kept(object, &(*site).key, value)
     } else {
         fusion::store(object, &(*site).key, value)
     };
@@ -495,6 +495,20 @@ unsafe extern "sysv64" fn set_named(operands: *mut JsValue, site: *const Site, k
 
 /// Operands are receiver, key and value.
 unsafe extern "sysv64" fn set_index(context: *const Context, operands: *mut JsValue, keep: u32) -> u32 {
+    if let (JsValue::Object(object), JsValue::String(name)) = (&*operands, &*operands.add(1)) {
+        let mut value = (*operands.add(2)).clone();
+        if !fusion::store_computed(object, name, &mut value) {
+            return 0;
+        }
+        core::ptr::drop_in_place(operands.add(1));
+        if keep != 0 {
+            *operands = operands.add(2).read();
+        } else {
+            core::ptr::drop_in_place(operands.add(2));
+            core::ptr::drop_in_place(operands);
+        }
+        return 1;
+    }
     let Some(index) = Vm::numeric_array_index(&*operands.add(1)) else { return 0 };
     let array = match &*operands {
         JsValue::Array(array) => array,
