@@ -70,12 +70,20 @@ static void enter(void) {
 }
 static void leave(void) { __atomic_clear(&busy, __ATOMIC_RELEASE); }
 
-// In-process calls use the native address space and effective uid/gid.
-// No RPC authentication package is advertised. The default may select only
-// the local path, which cannot make or receive an unauthenticated RPC call.
+// In-process calls use the native address space and effective uid/gid. Calls
+// between processes stay on this computer, in the kernel and with one account,
+// so every level up to privacy holds for them, and cloaking changes nothing.
+// No RPC authentication package is advertised.
 static struct {
-    uint32_t owner, authentication, impersonation;
+    uint32_t owner, authentication, impersonation, refused;
 } policy;
+uint32_t wxe_com_access(const void *descriptor, uint32_t principal);
+static uint32_t outside_calls(void) {
+    enter();
+    uint32_t refused = policy.refused;
+    leave();
+    return refused ? DENIED : 0;
+}
 
 uint32_t WIN(CoInitializeSecurity, 36)
 CoInitializeSecurity(void *descriptor, int32_t count, Service *services, void *reserved1,
@@ -90,18 +98,22 @@ CoInitializeSecurity(void *descriptor, int32_t count, Service *services, void *r
         (caps & 0x60) == 0x60 || (caps & 12) == 12 ||
         ((caps & 4) && (!descriptor || auth == AUTH_NONE)))
         return INVALID_ARG;
-    if (descriptor || auth_list || caps || imp > IMP_IMPERSONATE)
+    // MUTUAL_AUTH, the two kinds of cloaking and NO_CUSTOM_MARSHAL
+    if (auth_list || (caps & ~0x2061u))
         return NOT_IMPL;
     if (count > 0) {
         for (int32_t i = 0; i < count; ++i)
             services[i].status = 0x80090305u; // SEC_E_SECPKG_NOT_FOUND
         return NO_PACKAGES;
     }
-    if (auth > AUTH_CONNECT)
-        return NO_PACKAGES;
-    uint32_t owner;
+    uint32_t owner, access = 0;
     if (!principal(&owner))
         return DENIED;
+    if (descriptor) {
+        access = wxe_com_access(descriptor, owner);
+        if (access && access != 5)
+            return access == 50 ? NOT_IMPL : 0x80070000u | access;
+    }
     enter();
     if (policy.authentication) {
         leave();
@@ -110,6 +122,7 @@ CoInitializeSecurity(void *descriptor, int32_t count, Service *services, void *r
     policy.owner = owner;
     policy.authentication = auth == AUTH_DEFAULT ? AUTH_CONNECT : auth;
     policy.impersonation = imp;
+    policy.refused = access != 0;
     leave();
     return 0;
 }

@@ -393,7 +393,8 @@ static int rot_pump(u32 apt, u32 owner) {
         u32 hr = 0;
         if (ticket && !(ticket >> 31)) {
             handled = 1;
-            hr = obj->vt->query(obj, &local_unknown, (void **)&identity);
+            hr = outside_calls();
+            if (!hr) hr = obj->vt->query(obj, &local_unknown, (void **)&identity);
             if (!(hr >> 31) && (hr || !identity)) hr = 0x80004002;
         } else ticket = 0;
         enter();

@@ -1004,21 +1004,32 @@ AddAce(WxeAcl *acl, u32 revision, u32 index, const u8 *list, u32 bytes) {
     if (revision > acl->revision) acl->revision = (u8)revision;
     return 1;
 }
-int WIN(AddAccessAllowedAce, 16)
-AddAccessAllowedAce(WxeAcl *acl, u32 revision, u32 mask, const u8 *sid) {
+static int add_access_ace(WxeAcl *acl, u32 revision, u32 kind, u32 flags, u32 mask, const u8 *sid) {
     if (!IsValidSid(sid)) return error(1337);
     if (revision < 2 || revision > 4) return error(1306);
     u8 *ace = acl ? acl_position(acl, acl->count) : NULL;
     if (!ace) return error(1336);
     u32 size = 8 + GetLengthSid(sid);
     if (size > acl->bytes - (size_t)(ace - (u8 *)acl)) return error(1344);
-    ace[0] = ace[1] = ace[3] = 0;
+    ace[0] = (u8)kind;
+    ace[1] = (u8)flags;
+    ace[3] = 0;
     ace[2] = (u8)size;
     for (unsigned i = 0; i < 4; ++i) ace[4+i] = (u8)(mask >> (i*8));
     for (unsigned i = 8; i < size; ++i) ace[i] = sid[i-8];
     if (revision > acl->revision) acl->revision = (u8)revision;
     ++acl->count;
     return 1;
+}
+int WIN(AddAccessAllowedAce, 16) AddAccessAllowedAce(WxeAcl *acl, u32 revision, u32 mask, const u8 *sid) {
+    return add_access_ace(acl, revision, 0, 0, mask, sid);
+}
+int WIN(AddAccessDeniedAce, 16) AddAccessDeniedAce(WxeAcl *acl, u32 revision, u32 mask, const u8 *sid) {
+    return add_access_ace(acl, revision, 1, 0, mask, sid);
+}
+int WIN(AddAccessDeniedAceEx, 20) AddAccessDeniedAceEx(WxeAcl *acl, u32 revision, u32 flags, u32 mask, const u8 *sid) {
+    if (flags & ~0x1fu) return error(1004); // ERROR_INVALID_FLAGS
+    return add_access_ace(acl, revision, 1, flags, mask, sid);
 }
 int WIN(IsValidAcl, 4) IsValidAcl(WxeAcl *acl) {
     if (!acl_position(acl, acl ? acl->count : 0)) return error(1336);
@@ -1708,6 +1719,7 @@ int WIN(GetFileSecurityA, 20) GetFileSecurityA(const char *name, u32 info,
 }
 #endif
 #include "key_security.h"
+#include "com_access.h"
 u32 WIN(GetNamedSecurityInfoW, 32) GetNamedSecurityInfoW(const u16 *name, u32 type, u32 info,
         void **owner, void **group, void **dacl, void **sacl, void **descriptor) {
     if (descriptor) *descriptor = NULL;

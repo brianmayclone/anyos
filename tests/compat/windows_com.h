@@ -92,7 +92,7 @@ static int test_com(void) {
     if (CoInitializeSecurity(NULL, 1, NULL, NULL, 0, 3, NULL, 0, NULL) != 0x80070057 ||
         CoInitializeSecurity(NULL, -1, NULL, NULL, 0, 0, NULL, 0, NULL) != 0x80070057 ||
         CoInitializeSecurity(NULL, -1, NULL, NULL, 0, 3, NULL, 0x60, NULL) != 0x80070057 ||
-        CoInitializeSecurity(NULL, -1, NULL, NULL, 6, 3, NULL, 0, NULL) != 0x8001011a ||
+        CoInitializeSecurity(NULL, -1, NULL, NULL, 7, 3, NULL, 0, NULL) != 0x80070057 ||
         CoInitializeSecurity(NULL, 2, list, NULL, 0, 3, NULL, 0, NULL) != 0x8001011a ||
         list[0].status != 0x80090305 || list[1].status != 0x80090305)
         return 121;

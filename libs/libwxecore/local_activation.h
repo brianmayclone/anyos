@@ -137,7 +137,9 @@ static void local_clear(Registration *r) {
 
 static u32 class_create(Registration *r, Object **instance) {
     Object *factory = NULL;
-    u32 hr = r->object->vt->query(r->object, &local_factory, (void **)&factory);
+    u32 hr = outside_calls();
+    if (hr) return hr;
+    hr = r->object->vt->query(r->object, &local_factory, (void **)&factory);
     if (hr >> 31) return hr;
     if (!factory) return LOCAL_NO_IID;
     hr = factory->vt->create(factory, NULL, &local_unknown, (void **)instance);
