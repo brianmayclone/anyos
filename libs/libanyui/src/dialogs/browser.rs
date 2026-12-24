@@ -72,12 +72,8 @@ fn load_icon(path: &str, size: u32) -> Option<Vec<u32>> {
     .then_some(scaled)
 }
 
-fn shown_name(entry: &DirEntry) -> &str {
-    if entry.is_dir() {
-        entry.name.strip_suffix(".app").unwrap_or(&entry.name)
-    } else {
-        &entry.name
-    }
+fn shown_name<'a>(folder: &str, entry: &'a DirEntry) -> &'a str {
+    anyos_std::i18n::shown_name(folder, &entry.name, entry.is_dir())
 }
 
 impl Browser {
@@ -269,19 +265,19 @@ impl Browser {
             })
             .collect();
         if self.as_icons {
-            self.fill_icons(&icons);
+            self.fill_icons(folder, &icons);
         } else {
-            self.fill_list(&icons);
+            self.fill_list(folder, &icons);
         }
     }
 
-    fn fill_list(&mut self, icons: &[String]) {
+    fn fill_list(&mut self, folder: &str, icons: &[String]) {
         let mut data = Vec::new();
         for (index, entry) in self.entries.iter().enumerate() {
             if index > 0 {
                 data.push(0x1E);
             }
-            data.extend_from_slice(shown_name(entry).as_bytes());
+            data.extend_from_slice(shown_name(folder, entry).as_bytes());
             data.push(0x1F);
             let extension = entry.name.rsplit_once('.').map_or("", |(_, e)| e);
             if entry.is_dir() {
@@ -315,7 +311,7 @@ impl Browser {
         }
     }
 
-    fn fill_icons(&mut self, icons: &[String]) {
+    fn fill_icons(&mut self, folder: &str, icons: &[String]) {
         let tc = crate::theme::colors();
         let size = crate::theme::scale(ICON_LARGE);
         for (index, path) in icons.iter().enumerate() {
@@ -330,7 +326,7 @@ impl Browser {
             if let Some(image) = self.image(path, ICON_LARGE) {
                 crate::anyui_imageview_set_pixels(picture, image.as_ptr(), size, size);
             }
-            let name = shown_name(&self.entries[index]);
+            let name = shown_name(folder, &self.entries[index]);
             let short = layout::shorten(name, CELL_W - 12, |s| measure(s, 12));
             let label = child(cell, ControlKind::Label, DockStyle::Top, 18, short.as_bytes());
             crate::anyui_set_font_size(label, 12);

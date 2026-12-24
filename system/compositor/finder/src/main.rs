@@ -251,6 +251,11 @@ impl FileEntry {
         &self.name
     }
 
+    /// `dir` is the folder this entry is in.
+    fn shown_name(&self, dir: &str) -> &str {
+        i18n::shown_name(dir, &self.name, self.entry_type == TYPE_DIR)
+    }
+
     fn is_app_bundle(&self) -> bool {
         self.entry_type == TYPE_DIR && self.name_str().ends_with(".app")
     }
@@ -391,7 +396,10 @@ fn read_entries(path: &str) -> Option<Vec<FileEntry>> {
         .filter(|entry| hidden || !entry.name.starts_with('.'))
         .map(|entry| FileEntry { name: entry.name, entry_type: entry.file_type, size: entry.size })
         .collect();
-    entries.sort_by(|a, b| b.entry_type.cmp(&a.entry_type).then_with(|| a.name.cmp(&b.name)));
+    // Folders first, then in the order of the names that are shown
+    entries.sort_by_cached_key(|e| {
+        (core::cmp::Reverse(e.entry_type), anyos_std::names::sort_key(e.shown_name(path)), e.name.clone())
+    });
     Some(entries)
 }
 
@@ -2131,11 +2139,7 @@ fn show_properties(idx: usize) {
     };
 
     // Display name (strip .app suffix for bundles)
-    let display_name = if is_app {
-        String::from(name.as_str().strip_suffix(".app").unwrap_or(&name))
-    } else {
-        name.clone()
-    };
+    let display_name = String::from(entry.shown_name(&s.cwd));
 
     // ── Build the properties window ──
     let tc = ui::theme::colors();
@@ -2318,7 +2322,7 @@ fn typeahead_key(ch: char) {
 
     let s = app();
     let found = s.entries.iter().position(|e| {
-        let mut name = e.name_str().chars().flat_map(|c| c.to_lowercase());
+        let mut name = e.shown_name(&s.cwd).chars().flat_map(|c| c.to_lowercase());
         buf.chars().all(|b| name.next() == Some(b))
     });
     if let Some(idx) = found {
@@ -2480,7 +2484,10 @@ fn draw_path() {
             else if root { "anyOS HD" }
             // The same name as in the sidebar
             else if let Some(place) = s.locations.iter().find(|l| l.path == path) { i18n::t(&place.name) }
-            else { path.rsplit('/').next().unwrap_or("") };
+            else {
+                let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+                i18n::shown_name(dir, name, true)
+            };
         let mut label = String::from(name);
         let mut w = ui::measure_text(&label, 0, 13).0 + 5;
         if w > left {
@@ -2571,12 +2578,7 @@ fn populate_grid() {
 
     for entry in &s.entries {
         let name = entry.name_str();
-        let display = if entry.entry_type == TYPE_DIR {
-            String::from(name.strip_suffix(".app").unwrap_or(name))
-        } else {
-            String::from(name)
-        };
-        display_names.push(display);
+        display_names.push(String::from(entry.shown_name(&s.cwd)));
         kinds.push(if entry.is_app_bundle() {
             String::from(i18n::t("Application"))
         } else if entry.entry_type == TYPE_DIR {
@@ -2635,12 +2637,7 @@ fn populate_icon_view() {
         let icon_path = resolve_icon_path(s, i);
 
         let entry = &s.entries[i];
-        let name = entry.name_str();
-        let display_name = if entry.entry_type == TYPE_DIR {
-            name.strip_suffix(".app").unwrap_or(name)
-        } else {
-            name
-        };
+        let display_name = entry.shown_name(&s.cwd);
 
         let mut label_text = String::new();
         for ch in display_name.chars() {

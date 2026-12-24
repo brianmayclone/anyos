@@ -188,16 +188,15 @@ fn path_parent(path: &[u8], out: &mut [u8; 257]) -> usize {
 }
 
 /// The name the list of places uses for this folder.
-fn place_title(path: &str) -> Option<&'static str> {
-    let key = if path == "/Applications" {
-        "Applications"
-    } else {
-        let n = (1..4).find(|&n| unsafe {
-            USER_DIR_LENS[n] > 0 && &USER_DIRS[n][..USER_DIR_LENS[n]] == path.as_bytes()
-        })?;
-        ["Desktop", "Documents", "Downloads"][n - 1]
-    };
-    core::str::from_utf8(tr(key)).ok()
+fn place_title(path: &str) -> Option<&str> {
+    let home = (1..4).find(|&n| unsafe {
+        USER_DIR_LENS[n] > 0 && &USER_DIRS[n][..USER_DIR_LENS[n]] == path.as_bytes()
+    });
+    if let Some(n) = home {
+        return core::str::from_utf8(tr(["Desktop", "Documents", "Downloads"][n - 1])).ok();
+    }
+    let (dir, name) = path.rsplit_once('/')?;
+    anyos_std::names::key(dir, name).map(anyos_std::i18n::t)
 }
 
 fn copy_path_to_dialog(path: &[u8]) {
@@ -539,10 +538,10 @@ fn list_directory(dir_path: &[u8], show_files: bool) -> Option<Vec<anyos_std::fs
                 && panel().map_or(true, |p| p.shows(&entry.name, entry.is_dir()))
         })
         .collect();
-    entries.sort_unstable_by(|a, b| {
-        b.is_dir()
-            .cmp(&a.is_dir())
-            .then_with(|| a.name.cmp(&b.name))
+    // Folders first, then in the order of the names that are shown
+    entries.sort_by_cached_key(|e| {
+        let shown = anyos_std::i18n::shown_name(path, &e.name, e.is_dir());
+        (!e.is_dir(), anyos_std::names::sort_key(shown), e.name.clone())
     });
     Some(entries)
 }

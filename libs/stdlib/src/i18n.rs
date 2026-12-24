@@ -114,6 +114,18 @@ pub fn tf(key: &str, args: &[&dyn core::fmt::Display]) -> String {
     out
 }
 
+/// The name to show for an entry of the folder `dir`. Programs and folders of
+/// the system appear in the language of the user, without ".app".
+pub fn shown_name<'a>(dir: &str, name: &'a str, is_dir: bool) -> &'a str {
+    if !is_dir {
+        return name;
+    }
+    match crate::names::key(dir, name) {
+        Some(key) => t(key),
+        None => name.strip_suffix(".app").unwrap_or(name),
+    }
+}
+
 /// Returns the current language code (e.g. `"en"`, `"de"`, `"fr"`, `"it"`, `"gsw"`).
 ///
 /// Returns `"en"` if `init()` has not been called.

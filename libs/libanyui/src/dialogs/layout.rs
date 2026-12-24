@@ -105,7 +105,7 @@ pub fn crumbs(
     root: &str,
     width: u32,
     gap: u32,
-    title: impl Fn(&str) -> Option<&'static str>,
+    title: impl Fn(&str) -> Option<&str>,
     measure: impl Fn(&str) -> u32,
 ) -> Vec<(String, u32, usize)> {
     let mut parts = Vec::new();
