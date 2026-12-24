@@ -287,30 +287,19 @@ EXPORT uintptr_t DecodePointer(uintptr_t value) {
 // imports. Keep these offsets in sync with task/loader/windows.rs.
 #define CRT_BLOCK ((uint8_t *)(uintptr_t)0x00007ffee0007000ULL)
 
-static int configure_arguments(int mode, int wide) {
-    if (!mode)
+static int configure_arguments(int mode) {
+    if (!mode || mode == 1)
+        // The loader already split the original command line and set argc
+        // and both arrays, for the program as well as for its DLLs.
         return 0;
-    if (mode != 1) {
-        // Match the i386 runtime until wildcard expansion is supported.
-        int error = mode == 2 ? 40 : 22;
-        *(int *)CRT_BLOCK = error;
-        return error;
-    }
-    // The loader already split the original command line into both arrays.
-    // DLLs can request argv after an application edited GetCommandLineW.
-    void **args = (void **)(uintptr_t)(wide ? 0x00007ffee0002c80ULL : 0x00007ffee0002900ULL);
-    unsigned count = 0;
-    while (count < 112 && args[count])
-        count++;
-    if (count == 112)
-        return *(int *)CRT_BLOCK = 22;
-    *(unsigned *)(CRT_BLOCK + 8) = count;
-    *(void ***)(CRT_BLOCK + (wide ? 24 : 16)) = args;
-    return 0;
+    // Match the i386 runtime until wildcard expansion is supported.
+    int error = mode == 2 ? 40 : 22;
+    *(int *)CRT_BLOCK = error;
+    return error;
 }
 
-EXPORT int _configure_narrow_argv(int mode) { return configure_arguments(mode, 0); }
-EXPORT int _configure_wide_argv(int mode) { return configure_arguments(mode, 1); }
+EXPORT int _configure_narrow_argv(int mode) { return configure_arguments(mode); }
+EXPORT int _configure_wide_argv(int mode) { return configure_arguments(mode); }
 EXPORT char ***__p__environ(void) { return (char ***)(CRT_BLOCK + 0x618); }
 EXPORT uint16_t ***__p__wenviron(void) { return (uint16_t ***)(CRT_BLOCK + 0x600); }
 
