@@ -20,7 +20,7 @@ pub struct Camera {
 
 impl Camera {
     pub fn open(dev: Device) -> Result<Self, ()> {
-        let frames = uvc::negotiate_bulk(&dev.mode, 4096, 1024, |request, selector, data| {
+        let frames = uvc::negotiate(&dev.mode, 4096, 1024, |request, selector, data| {
             match (request, selector) {
                 (0x85, 0x100) => data.copy_from_slice(&26u16.to_le_bytes()),
                 (0x81, 0x100) => {

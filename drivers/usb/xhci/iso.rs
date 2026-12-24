@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! Native xHCI isochronous audio, one packet per millisecond. Buffer ownership
-//! stays with the endpoint until completion or a successful Disable Slot.
+//! Native xHCI isochronous transfers. Audio sends one packet per millisecond,
+//! cameras have their own rhythm. Buffer ownership stays with the endpoint
+//! until completion or a successful Disable Slot.
 use super::super::audio::format::PcmMode;
 use super::*;
 use alloc::boxed::Box;
@@ -60,8 +61,19 @@ pub(in crate::drivers::usb) struct Stream {
 pub(in crate::drivers::usb) fn open(addr: u8, high: bool, mode: PcmMode) -> ResultHC<Stream> {
     let mut ring = Ring::new()?;
     ring.playback = Some(Playback::new()?);
-    activate(addr, high, mode, ring, None)
+    activate(addr, high, mode, AUDIO, ring, None)
 }
+
+/// How often an endpoint is served
+#[derive(Clone, Copy)]
+pub(super) struct Rhythm {
+    /// Exponent for the number of microframes in an interval
+    pub interval: u32,
+    /// Packets in an interval beyond the first
+    pub burst: u32,
+}
+
+pub(super) const AUDIO: Rhythm = Rhythm { interval: 3, burst: 0 };
 
 /// Input endpoints must still belong to the attachment selected before the
 /// permission dialog opened. Never switch to a newly attached microphone.
@@ -69,12 +81,13 @@ pub(super) fn activate(
     addr: u8,
     high: bool,
     mode: PcmMode,
+    rhythm: Rhythm,
     ring: Ring,
     expected: Option<u64>,
 ) -> ResultHC<Stream> {
     let dci = endpoint_dci(mode.endpoint)?;
     let input = dci & 1 != 0;
-    if input != expected.is_some() || input != ring.capture.is_some() {
+    if input != expected.is_some() || input != (ring.capture.is_some() || ring.video.is_some()) {
         return Err("wrong transfer direction");
     }
     let mut guard = XHCI_CTRL.lock();
@@ -123,20 +136,22 @@ pub(super) fn activate(
     let kind = if input { 5 } else { 1 };
     ctrl.endpoint_input(idx, dci, kind, mode.max_packet);
     let offset = (dci + 1) * ctrl.ctx_size;
-    // 2^3 microframes. Isoch has CErr=0 and no bursts or Mult.
-    ctrl.input.put32(offset, 3 << 16);
-    ctrl.input
-        .put32(offset + 4, ((mode.max_packet as u32) << 16) | (kind << 3));
+    // Isochronous endpoints have no retries (CErr) and below SuperSpeed no Mult.
+    let bytes = mode.max_packet as u32 * (rhythm.burst + 1);
+    ctrl.input.put32(offset, rhythm.interval << 16);
     ctrl.input.put32(
-        offset + 16,
-        ((mode.max_packet as u32) << 16)
-            | if input {
-                mode.max_packet as u32
-            } else {
-                PACKET as u32
-            },
+        offset + 4,
+        (mode.max_packet as u32) << 16 | rhythm.burst << 8 | kind << 3,
     );
-    ctrl.command(TRB_CONFIG_ENDPOINT, id, ctrl.input.0)?;
+    ctrl.input
+        .put32(offset + 16, bytes << 16 | if input { bytes } else { PACKET as u32 });
+    if let Err(e) = ctrl.command(TRB_CONFIG_ENDPOINT, id, ctrl.input.0) {
+        // Not enough bandwidth, for example. Another attempt must stay possible.
+        if e == COMMAND_REFUSED {
+            ctrl.slots[idx].endpoints[dci] = None;
+        }
+        return Err(e);
+    }
     let interface = SetupPacket {
         bm_request_type: 1,
         b_request: 11,
@@ -183,6 +198,56 @@ pub(super) fn activate(
         return Err(err);
     }
     Ok(Stream { attachment, dci })
+}
+
+/// Stop an input stream, select the setting without bandwidth and release the
+/// endpoint. Its buffers are freed only once the controller let go of them.
+pub(super) fn close(addr: u8, attachment: u64, high: bool, interface: u8, dci: usize) {
+    let mut guard = XHCI_CTRL.lock();
+    let Some(ctrl) = guard.stream_owner(attachment) else {
+        return;
+    };
+    let Some(idx) = ctrl
+        .slots
+        .iter()
+        .position(|s| s.attachment == attachment && s.addr != 0)
+    else {
+        return;
+    };
+    let id = ctrl.slots[idx].id;
+    let _ = ctrl.endpoint_command(STOP_ENDPOINT, id, dci, 0);
+    let idle = SetupPacket {
+        bm_request_type: 1,
+        b_request: 11,
+        w_value: 0,
+        w_index: interface as u16,
+        w_length: 0,
+    };
+    let reset = ctrl.control(idx, &idle);
+    // A timeout may already have disabled and removed this slot.
+    if reset.is_err() {
+        if ctrl.slot(addr) == Ok(idx) {
+            ctrl.disable(idx);
+        }
+        return;
+    }
+    let highest = (1..32)
+        .rev()
+        .find(|&d| d != dci && ctrl.slots[idx].endpoints[d].is_some())
+        .unwrap_or(1);
+    ctrl.input.clear();
+    ctrl.input.put32(0, 1 << dci);
+    ctrl.slot_input(
+        idx,
+        if high { PSI_HIGH } else { PSI_FULL },
+        highest,
+        0,
+    );
+    if ctrl.command(TRB_CONFIG_ENDPOINT, id, ctrl.input.0).is_ok() {
+        ctrl.slots[idx].endpoints[dci] = None;
+    } else {
+        ctrl.disable(idx);
+    }
 }
 
 impl Stream {

@@ -35,8 +35,15 @@ created by the host tests.
 The xHCI bulk adapter uses an alternate-zero input endpoint with a
 negotiated payload limit of 4096 bytes. Tests simulate GET_LEN, SET_CUR,
 GET_CUR and COMMIT including rejection before COMMIT if the negotiated
-buffer sizes exceed the allocated capacities. The frame limit is 8 MiB. Isochronous endpoints, other host controllers
-and nonzero alternate settings are unsupported.
+buffer sizes exceed the allocated capacities. The frame limit is 8 MiB.
+
+Isochronous high-speed cameras, as built into most laptops, switch to the
+smallest alternate setting that carries the negotiated payload, with up to
+three packets of 1024 bytes per microframe. A kernel worker collects the
+packets every 4 ms and keeps the newest complete image, so a program that is
+busy with one image does not damage the next. An image with a lost packet is
+dropped as a whole. Isochronous cameras on full speed and SuperSpeed and other
+host controllers are unsupported.
 
 ## Native camera API
 
@@ -45,15 +52,16 @@ posting a request on the foreground desktop. No camera permission is
 persisted. Only the requesting thread in its original address space can
 receive frames. A microphone grant cannot authorize a camera.
 
-1. Call `anyos_std::camera::request()` once. The trusted desktop monitor
+1. `anyos_std::camera::available()` tells whether there is a camera, and its
+   size, without asking or opening it. Call `camera::request()` once. The trusted desktop monitor
    names the requesting thread and displays its ID. It offers **Allow
    once** and **Deny**. The first compatible camera is selected.
 2. Poll `camera::mode()` with a short sleep between calls until
    `Ok(Some(mode))`. The monitor must confirm its green camera indicator
    before the first transfer. Allocate at least `mode.frame_capacity` bytes.
 3. On a worker thread that owns the request, call
-   `camera::read(&mode, &mut buffer)`. Each call consumes a payload.
-   `Ok(None)` means the frame is incomplete. Only the returned slice of
+   `camera::read(&mode, &mut buffer)`. `Ok(None)` means that no new frame
+   is complete, sleep for a few milliseconds then. Only the returned slice of
    `Ok(Some(frame))` contains valid bytes. Check the mode before decoding.
 4. Call `camera::stop()` when finished. **Stop camera**, logout,
    disconnection on the next transfer and owner or monitor exit revoke
@@ -83,6 +91,20 @@ Use no physical USB passthrough. Launch the probe as a standard user.
   `verified=0 closed=true`. No frame reaches the caller.
 - Rebuild without the fixture flag and boot without a camera. The initial
   request must fail and the camera indicator must remain hidden.
+
+## Emulated USB camera
+
+[usb_camera.py](../drivers/usb_camera.py) attaches a camera with isochronous
+settings to QEMU over usbredir and needs no special kernel. Build
+[camera_usb.rs](camera_usb.rs) as a native guest command, choose **Allow once**
+and compare its last line. It checks every byte for ten seconds. Its argument
+is the time in milliseconds that it is busy after each image.
+
+- `camera_usb 10`: close to 300 images, `bad=0`, hardly any skipped.
+- `camera_usb 100`: fewer images, `bad=0`, the others counted as skipped.
+- With `usb_camera.py --lose 500`, `bad=0` and damaged images skipped.
+- A second run must work like the first. The camera logs `stream off` when the
+  program ends.
 
 The synthetic VM validates the broker, syscall, library, control exchange
 and payload assembly. Physical xHCI camera operation needs separate

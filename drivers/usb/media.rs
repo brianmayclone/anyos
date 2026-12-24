@@ -115,6 +115,63 @@ fn video(b: &[u8], format: u8, index: u8) -> Option<Mode> {
     })
 }
 
+/// Setting of a streaming interface that reserves bandwidth on the bus
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Alternate {
+    pub number: u8,
+    pub packet: u16,
+    /// Packets in one service interval, one to three
+    pub packets: u8,
+    pub interval: u8,
+}
+
+impl Alternate {
+    /// Bytes in one service interval
+    pub fn bytes(&self) -> usize {
+        self.packet as usize * self.packets as usize
+    }
+}
+
+/// The smallest setting of a high-speed isochronous camera that carries
+/// `payload` bytes per interval.
+pub fn alternate(raw: &[u8], interface: u8, endpoint: u8, payload: usize) -> Option<Alternate> {
+    let mut raw = raw.get(..word(raw.get(..4)?, 2) as usize)?;
+    let mut setting = 0;
+    let mut best: Option<Alternate> = None;
+    while raw.len() >= 2 {
+        let n = raw[0] as usize;
+        if n < 2 || n > raw.len() {
+            return None;
+        }
+        let (b, tail) = raw.split_at(n);
+        raw = tail;
+        if b[1] == 4 && n >= 9 {
+            let video = b[2] == interface && b[5] == 14 && b[6] == 2;
+            setting = if video { b[3] } else { 0 };
+        } else if b[1] == 5 && n >= 7 && setting != 0 && b[2] == endpoint && b[3] & 3 == 1 {
+            let size = word(b, 4);
+            let found = Alternate {
+                number: setting,
+                packet: size & 0x7ff,
+                packets: (size >> 11 & 3) as u8 + 1,
+                interval: b[6],
+            };
+            if size & 0xe000 == 0
+                && (1..=1024).contains(&found.packet)
+                && found.packets <= 3
+                && (1..=16).contains(&found.interval)
+                && found.bytes() >= payload
+                && best.map_or(true, |b| {
+                    (found.bytes(), found.interval) < (b.bytes(), b.interval)
+                })
+            {
+                best = Some(found);
+            }
+        }
+    }
+    best
+}
+
 /// 24 byte ABI: kind, interface, alternate, endpoint, transfer type, format,
 /// format index, frame index, width/channels and height/bits (u16), interval
 /// or Hz (u32), then vendor, product (u16), bus address, port and max packet.

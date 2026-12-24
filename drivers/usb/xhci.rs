@@ -195,6 +195,9 @@ fn portsc_off(port_idx: u8) -> u32 {
 
 type ResultHC<T> = Result<T, &'static str>;
 
+/// The controller answered and changed nothing.
+const COMMAND_REFUSED: &str = "xHCI: command failed";
+
 /// Controller-owned memory. CPU accesses go through the higher-half direct
 /// map, including when a user process issues a filesystem call.
 struct Page(u64);
@@ -250,6 +253,7 @@ struct Ring {
     receive: Receive,
     playback: Option<alloc::boxed::Box<iso::Playback>>,
     capture: Option<alloc::boxed::Box<microphone::Input>>,
+    video: Option<alloc::boxed::Box<camera::Packets>>,
 }
 
 impl Ring {
@@ -263,6 +267,7 @@ impl Ring {
             receive: Receive::Idle,
             playback: None,
             capture: None,
+            video: None,
         })
     }
 
@@ -447,6 +452,9 @@ impl XhciController {
                 if let Some(capture) = &mut ep.capture {
                     capture.complete(event.param, event.status);
                 }
+                if let Some(video) = &mut ep.video {
+                    video.complete(event.param, event.status);
+                }
                 ep.receive.complete(
                     event.param,
                     (event.status & 0x00ff_ffff) as usize,
@@ -496,7 +504,7 @@ impl XhciController {
         let cc = (event.status >> 24) as u8;
         if cc != CC_SUCCESS {
             crate::serial_println!("  xHCI: command {} slot {} completion {}", kind, id, cc);
-            return Err("xHCI: command failed");
+            return Err(COMMAND_REFUSED);
         }
         Ok((event.ctrl >> 24) as u8)
     }
@@ -532,7 +540,7 @@ impl XhciController {
         let ring = slot.endpoints[dci]
             .as_mut()
             .ok_or("xHCI: endpoint not configured")?;
-        if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() {
+        if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() || ring.video.is_some() {
             return Err("xHCI: endpoint in use by polling driver");
         }
         let base = ring.page.0;
@@ -1058,7 +1066,7 @@ fn poll_input(
     let ring = ctrl.slots[idx].endpoints[dci]
         .as_mut()
         .ok_or("xHCI: no endpoint")?;
-    if ring.capture.is_some() || ring.stream_contexts.is_some() {
+    if ring.capture.is_some() || ring.video.is_some() || ring.stream_contexts.is_some() {
         return Err("xHCI: private endpoint");
     }
     if ring.rx_page.is_none() {
@@ -1203,7 +1211,7 @@ fn patient_part(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC
         let slot = &mut ctrl.slots[idx];
         let (id, attachment) = (slot.id, slot.attachment);
         let ring = slot.endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
-        if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some()
+        if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some() || ring.video.is_some()
             || !matches!(ring.receive, Receive::Idle)
         {
             return Err("bulk endpoint unavailable");

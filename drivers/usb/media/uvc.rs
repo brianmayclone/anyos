@@ -85,6 +85,7 @@ impl Probe {
             jpeg: self.format == 1,
             payload,
             used: 0,
+            done: 0,
             fid: None,
             skip: false,
         })
@@ -96,11 +97,22 @@ pub struct Frames {
     jpeg: bool,
     payload: usize,
     used: usize,
+    done: usize,
     fid: Option<u8>,
     skip: bool,
 }
 
 impl Frames {
+    /// Exchange the frame that push() just returned for another buffer of the
+    /// same size, so that it can be read while the next one is assembled.
+    pub fn take(&mut self, other: &mut Vec<u8>) -> usize {
+        if other.len() != self.buf.len() {
+            return 0;
+        }
+        core::mem::swap(&mut self.buf, other);
+        core::mem::take(&mut self.done)
+    }
+
     /// Call on transfer loss. Resume only on a fresh frame ID.
     pub fn discard(&mut self) {
         self.used = 0;
@@ -138,12 +150,20 @@ impl Frames {
             return None;
         }
         self.discard();
-        let frame = &self.buf[..end];
-        if self.jpeg {
-            (frame.starts_with(&[0xff, 0xd8]) && frame.ends_with(&[0xff, 0xd9])).then_some(frame)
+        // Some cameras fill the last packet of a JPEG image with zeros.
+        let end = if self.jpeg {
+            self.buf[..end].iter().rposition(|&b| b != 0).map_or(0, |i| i + 1)
         } else {
-            (end == self.buf.len()).then_some(frame)
-        }
+            end
+        };
+        let frame = &self.buf[..end];
+        let whole = if self.jpeg {
+            frame.starts_with(&[0xff, 0xd8]) && frame.ends_with(&[0xff, 0xd9])
+        } else {
+            end == self.buf.len()
+        };
+        self.done = if whole { end } else { 0 };
+        whole.then_some(frame)
     }
 }
 
@@ -157,16 +177,17 @@ impl Frames {
     }
 }
 
-/// Negotiate a default-alternate bulk stream. The class driver passes the
-/// whole accepted reply to COMMIT, including device-specific trailing fields.
-pub fn negotiate_bulk(
+/// Agree on a mode while the default alternate is selected: bulk streams stay
+/// there, isochronous ones switch to an alternate that carries the payload.
+/// The whole accepted reply goes to COMMIT, including trailing fields.
+pub fn negotiate(
     mode: &[u8],
     max_transfer: usize,
     limit: usize,
     mut control: impl FnMut(u8, u16, &mut [u8]) -> Option<usize>,
 ) -> Option<Frames> {
     let probe = Probe::from_record(mode)?;
-    if mode[2] != 0 || mode[4] != 2 {
+    if !matches!((mode[4], mode[2]), (2, 0) | (1, 1..)) {
         return None;
     }
     const PROBE: u16 = 0x0100;

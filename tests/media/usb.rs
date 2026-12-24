@@ -193,7 +193,7 @@ fn bulk_commit_requires_a_bounded_negotiated_reply() {
     for (size, payload, expected) in [(6u32, 8u32, true), (7, 8, false), (6, 9, false)] {
         let mut calls = Vec::new();
         let limit = 6;
-        let stream = media::uvc::negotiate_bulk(&mode, 8, limit, |req, sel, data| {
+        let stream = media::uvc::negotiate(&mode, 8, limit, |req, sel, data| {
             calls.push((req, sel));
             match (req, sel) {
                 (0x85, 0x100) => data.copy_from_slice(&34u16.to_le_bytes()),
@@ -255,4 +255,62 @@ fn reconnect_and_bad_endpoint_modes() {
         ),
         0
     );
+}
+
+#[test]
+fn isochronous_setting_with_just_enough_bandwidth() {
+    let alt = |n| [9, 4, 1, n, 1, 14, 2, 0, 0];
+    let ep = |size: u16, interval| {
+        let s = size.to_le_bytes();
+        [7, 5, 129, 5, s[0], s[1], interval]
+    };
+    let raw = config(&[
+        VIDEO, HEADER, JPEG, FRAME,
+        &alt(1), &ep(128, 1),
+        &alt(2), &ep(1024, 1),
+        &alt(3), &ep(0x0800 | 1024, 1),
+        &alt(4), &ep(0x1000 | 1024, 1),
+        AUDIO, GENERAL, PCM, MIC,
+    ]);
+    let mut mode = [0; RECORD];
+    assert_eq!(discover(&raw, &mut mode), 1);
+    assert_eq!((mode[2], mode[4]), (1, 1));
+    let find = |payload| media::alternate(&raw, 1, 129, payload).map(|a| (a.number, a.packet, a.packets));
+    assert_eq!(find(100), Some((1, 128, 1)));
+    assert_eq!(find(129), Some((2, 1024, 1)));
+    assert_eq!(find(2000), Some((3, 1024, 2)));
+    assert_eq!(find(3072), Some((4, 1024, 3)));
+    assert_eq!(find(3073), None);
+    assert_eq!(media::alternate(&raw, 2, 130, 1), None);
+    assert_eq!(media::alternate(&raw[..raw.len() - 1], 1, 129, 1), None);
+}
+
+#[test]
+fn padded_jpeg_and_handover_of_a_frame() {
+    let mut mode = [0; RECORD];
+    assert_eq!(discover(&config(&[VIDEO, HEADER, JPEG, FRAME, ALT, ISO]), &mut mode), 1);
+    let mut stream = media::uvc::negotiate(&mode, 16, 16, |req, _, data| {
+        match req {
+            0x85 => data.copy_from_slice(&26u16.to_le_bytes()),
+            0x81 => {
+                data[18] = 12;
+                data[22] = 16;
+            }
+            _ => {}
+        }
+        Some(data.len())
+    })
+    .unwrap();
+    assert!(stream.push(&[2, 0, 0xff, 0xd8, 7]).is_none());
+    // A header without content belongs to every isochronous stream.
+    assert!(stream.push(&[2, 0]).is_none());
+    assert_eq!(
+        stream.push(&[2, 2, 0xff, 0xd9, 0, 0, 0]).unwrap(),
+        &[0xff, 0xd8, 7, 0xff, 0xd9]
+    );
+    let mut image = vec![0; 12];
+    assert_eq!(stream.take(&mut image), 5);
+    assert_eq!(&image[..5], &[0xff, 0xd8, 7, 0xff, 0xd9]);
+    assert_eq!(stream.take(&mut image), 0);
+    assert_eq!(stream.take(&mut Vec::new()), 0);
 }

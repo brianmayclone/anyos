@@ -177,6 +177,7 @@ impl Stream {
                 set_rate: mode.set_rate,
                 clock: None,
             },
+            iso::AUDIO,
             ring,
             Some(device.attachment),
         )?;
@@ -235,50 +236,7 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        let mut guard = XHCI_CTRL.lock();
-        let Some(ctrl) = guard.stream_owner(self.device.attachment) else {
-            return;
-        };
-        let Some(idx) = ctrl
-            .slots
-            .iter()
-            .position(|s| s.attachment == self.device.attachment && s.addr != 0)
-        else {
-            return;
-        };
-        let id = ctrl.slots[idx].id;
-        let _ = ctrl.endpoint_command(iso::STOP_ENDPOINT, id, self.dci, 0);
-        let idle = SetupPacket {
-            bm_request_type: 1,
-            b_request: 11,
-            w_value: 0,
-            w_index: self.device.mode.interface as u16,
-            w_length: 0,
-        };
-        let reset = ctrl.control(idx, &idle);
-        // A timeout may already have disabled and removed this slot.
-        if reset.is_err() {
-            if ctrl.slot(self.device.addr) == Ok(idx) {
-                ctrl.disable(idx);
-            }
-            return;
-        }
-        let highest = (1..32)
-            .rev()
-            .find(|&d| d != self.dci && ctrl.slots[idx].endpoints[d].is_some())
-            .unwrap_or(1);
-        ctrl.input.clear();
-        ctrl.input.put32(0, 1 << self.dci);
-        ctrl.slot_input(
-            idx,
-            if self.device.high { PSI_HIGH } else { PSI_FULL },
-            highest,
-            0,
-        );
-        if ctrl.command(TRB_CONFIG_ENDPOINT, id, ctrl.input.0).is_ok() {
-            ctrl.slots[idx].endpoints[self.dci] = None;
-        } else {
-            ctrl.disable(idx);
-        }
+        let device = &self.device;
+        iso::close(device.addr, device.attachment, device.high, device.mode.interface, self.dci);
     }
 }

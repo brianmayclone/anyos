@@ -332,7 +332,7 @@ Both calls require `CAP_AUDIO`. The output is interleaved S16_LE at 48 kHz. A wr
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 719 | `camera` | operation, output, capacity | bytes or status | Requires `camera` and the foreground desktop session. [Native camera API](../tests/media/README.md#native-camera-api) |
+| 719 | `camera` | operation, output, capacity | bytes or status | Requires `camera` and the foreground desktop session. Operation 4 describes the camera without opening it. [Native camera API](../tests/media/README.md#native-camera-api) |
 
 Operation 0 requests one-time access. Operation 1 reads a 16-byte mode.
 Byte 0 selects MJPEG (1) or YUY2 (2). Bytes 1–3 are reserved. Width and

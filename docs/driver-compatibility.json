@@ -3131,11 +3131,14 @@
     ],
     "models": [],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "Mode discovery and on-demand xHCI capture for supported streaming interfaces.",
+    "scope": "On-demand capture on xHCI from bulk cameras and from isochronous high-speed cameras, YUY2 and MJPEG. Checked with an emulated camera, not yet with a physical one.",
     "source": "drivers/usb/xhci/camera.rs",
-    "evidence": [],
+    "evidence": [
+      "tests/drivers/usb_camera.py",
+      "tests/media/usb.rs"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",

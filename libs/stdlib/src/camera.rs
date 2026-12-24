@@ -34,42 +34,44 @@ pub fn request() -> Result<(), Error> {
         .ok_or(Error::Unavailable)
 }
 
+/// The mode that `request` would offer, without asking the user or opening the
+/// camera. `frame_capacity` is 0, as it is agreed on when the camera opens.
+pub fn available() -> Option<Mode> {
+    let mut b = [0u8; 16];
+    (syscall3(SYS_CAMERA, 4, b.as_mut_ptr() as u64, 16) == 16).then(|| parse(&b))?
+}
+
 /// Poll until the grant is visible and the negotiated mode is ready.
 pub fn mode() -> Result<Option<Mode>, Error> {
     let mut b = [0u8; 16];
     match syscall3(SYS_CAMERA, 1, b.as_mut_ptr() as u64, 16) {
         0 => Ok(None),
-        16 => {
-            let format = match b[0] {
-                1 => Format::Mjpeg,
-                2 => Format::Yuy2,
-                _ => return Err(Error::InvalidMode),
-            };
-            let width = u16::from_le_bytes([b[4], b[5]]);
-            let height = u16::from_le_bytes([b[6], b[7]]);
-            let interval_100ns = u32::from_le_bytes(b[8..12].try_into().unwrap());
-            let frame_capacity = u32::from_le_bytes(b[12..].try_into().unwrap()) as usize;
-            if width == 0
-                || height == 0
-                || interval_100ns == 0
-                || !(4..=8 * 1024 * 1024).contains(&frame_capacity)
-            {
-                return Err(Error::InvalidMode);
-            }
-            Ok(Some(Mode {
-                format,
-                width,
-                height,
-                interval_100ns,
-                frame_capacity,
-            }))
-        }
+        16 => parse(&b)
+            .filter(|m| (4..=8 * 1024 * 1024).contains(&m.frame_capacity))
+            .map(Some)
+            .ok_or(Error::InvalidMode),
         _ => Err(Error::Unavailable),
     }
 }
 
-/// Consume one USB payload and return only complete frames. None means
-/// pending approval or an incomplete frame. No partial data is copied.
+fn parse(b: &[u8; 16]) -> Option<Mode> {
+    let word = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let mode = Mode {
+        format: match b[0] {
+            1 => Format::Mjpeg,
+            2 => Format::Yuy2,
+            _ => return None,
+        },
+        width: word(4) as u16,
+        height: (word(4) >> 16) as u16,
+        interval_100ns: word(8),
+        frame_capacity: word(12) as usize,
+    };
+    (mode.width != 0 && mode.height != 0 && mode.interval_100ns != 0).then_some(mode)
+}
+
+/// Return only complete frames. None means pending approval or that no new
+/// frame is complete yet. No partial data is copied.
 pub fn read<'a>(mode: &Mode, buffer: &'a mut [u8]) -> Result<Option<&'a [u8]>, Error> {
     if buffer.len() < mode.frame_capacity {
         return Err(Error::BufferTooSmall);

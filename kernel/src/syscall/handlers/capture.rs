@@ -43,6 +43,7 @@ struct Capture {
 struct Locked {
     guard: crate::sync::spinlock::SpinlockGuard<'static, Capture>,
     retired: Option<microphone::Stream>,
+    camera: Option<camera::Camera>,
 }
 
 impl core::ops::Deref for Locked {
@@ -62,6 +63,7 @@ fn lock() -> Locked {
     Locked {
         guard: STATE.lock(),
         retired: None,
+        camera: None,
     }
 }
 
@@ -73,6 +75,9 @@ impl Locked {
             }
             if r.recording.is_some() {
                 self.retired = r.recording;
+            }
+            if r.stream.is_some() {
+                self.camera = r.stream;
             }
         }
     }
@@ -123,6 +128,11 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
     let session = sys_desktop_session(0);
     if session == 0 || session as u16 != scheduler::current_thread_uid() {
         return None;
+    }
+    // Which camera a request would offer. Nothing is opened or asked for.
+    if cmd == 22 {
+        let Some(device) = camera::select() else { return Some(0) };
+        return (value == 16 && copy_to_user_bytes(arg, &describe(&device.mode, 0), 16)).then_some(16);
     }
     if cmd == 16 {
         if !is_compositor() {
@@ -304,10 +314,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
                 return None;
             };
             let result = if cmd == 19 {
-                let mut info = [0u8; 16];
-                info[0] = device.mode[5];
-                info[4..12].copy_from_slice(&device.mode[8..16]);
-                info[12..].copy_from_slice(&(stream.frame_size() as u32).to_le_bytes());
+                let info = describe(&device.mode, stream.frame_size() as u32);
                 if !current(id, caller) {
                     return None;
                 }
@@ -342,6 +349,15 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         }
         _ => None,
     }
+}
+
+/// Format, size, interval and bytes of a frame, 0 before the camera is open
+fn describe(mode: &[u8], bytes: u32) -> [u8; 16] {
+    let mut info = [0u8; 16];
+    info[0] = mode[5];
+    info[4..12].copy_from_slice(&mode[8..16]);
+    info[12..].copy_from_slice(&bytes.to_le_bytes());
+    info
 }
 
 fn current(id: u32, owner: Identity) -> bool {

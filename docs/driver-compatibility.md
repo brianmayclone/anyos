@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 1 · VM 31 · Host 70 · Unknown 147
+Hardware 1 · VM 32 · Host 70 · Unknown 146
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -2428,7 +2428,7 @@ Signed binary from virtio-win 0.1.302, unchanged. Reads and writes checked by di
 | [USB Bluetooth HCI](#driver-usb-bluetooth) | anyOS | USB | Yes | Yes | Yes | vm | Unknown |
 | [USB Human Interface Devices](#driver-usb-hid) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
 | [USB Mass Storage](#driver-usb-storage) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
-| [USB Video Class](#driver-usb-uvc) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
+| [USB Video Class](#driver-usb-uvc) | anyOS | USB | Yes | Yes | Yes | vm | Unknown |
 | [USB hub](#driver-usb-hub) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
 | [USB media mode inventory](#driver-usb-media) | anyOS | USB | Yes | Yes | Yes | host | Unknown |
 | [USB printer inventory](#driver-usb-printer) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
@@ -2571,11 +2571,12 @@ Bulk-only transport for ATAPI and transparent SCSI devices. A mounted disk preve
 <a id="driver-usb-uvc"></a>
 ### USB Video Class
 
-Mode discovery and on-demand xHCI capture for supported streaming interfaces.
+On-demand capture on xHCI from bulk cameras and from isochronous high-speed cameras, YUY2 and MJPEG. Checked with an emulated camera, not yet with a physical one.
 
 - **Class codes** `0E`
 - **License** MIT
 - **Source** [drivers/usb/xhci/camera.rs](../drivers/usb/xhci/camera.rs)
+- **Evidence** [tests/drivers/usb_camera.py](../tests/drivers/usb_camera.py), [tests/media/usb.rs](../tests/media/usb.rs)
 
 <a id="driver-usb-hub"></a>
 ### USB hub

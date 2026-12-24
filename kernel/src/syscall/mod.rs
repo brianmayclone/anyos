@@ -346,7 +346,7 @@ pub(crate) fn dispatch_inner(
         // Audio
         SYS_AUDIO_WRITE => handlers::sys_audio_write(arg1, arg2 as u32),
         #[cfg(target_arch = "x86_64")]
-        SYS_CAMERA if arg1 <= 3 => {
+        SYS_CAMERA if arg1 <= 4 => {
             handlers::capture::control(18 + arg1 as u32, arg2, arg3 as u32)
         }
         #[cfg(target_arch = "x86_64")]
