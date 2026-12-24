@@ -53,6 +53,16 @@ static int raw_registration_test(uintptr_t h, int interactive) {
     if (RegisterRawInputDevices(devices, 2, size) || GetLastError() != 87 ||
         GetRegisteredRawInputDevices(copy, &count, size) != 2)
         return 0;
+    // Notifications about devices belong to an ordinary registration.
+    ProbeRawDevice notify = {1, 2, 0x2000, h};
+    if (!RegisterRawInputDevices(&notify, 1, size) ||
+        GetRegisteredRawInputDevices(copy, &count, size) != 2 || copy[0].flags != 0x2000 || copy[0].target != h)
+        return 0;
+    // The mouse that is present arrives once: WM_INPUT_DEVICE_CHANGE, GIDC_ARRIVAL.
+    uintptr_t event[12];
+    if (!PeekMessageW((void *)event, h, 0xfe, 0xfe, 1) || (unsigned)event[1] != 0xfe || event[2] != 1 || !event[3] ||
+        PeekMessageW((void *)event, h, 0xfe, 0xfe, 1))
+        return 0;
     devices[1].flags = 1;
     if (!RegisterRawInputDevices(devices, 2, size) || GetRegisteredRawInputDevices(0, &count, size) || count)
         return 0;

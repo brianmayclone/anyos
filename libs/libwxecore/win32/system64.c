@@ -279,3 +279,18 @@ void *HeapAlloc(void *, u32, size_t);
 int HeapFree(void *, u32, void *);
 #include "shell_files.h"
 #include "process_state.h"
+
+// The clock belongs to the system and runs at its nominal rate.
+
+EXPORT int SetSystemTime(const void *time) { return fail(time ? 1314 : 87); } // ERROR_PRIVILEGE_NOT_HELD
+EXPORT int GetSystemTimeAdjustment(u32 *adjustment, u32 *increment, int *disabled) {
+    if (!adjustment || !increment || !disabled) return fail(87);
+    *adjustment = *increment = 156250;
+    *disabled = 1;
+    return 1;
+}
+// Tool Help lists no modules, and no volume search is ever open.
+EXPORT int Module32FirstW(uintptr_t snapshot, void *entry) { return (void)snapshot, (void)entry, fail(18); }
+EXPORT int Module32NextW(uintptr_t snapshot, void *entry) { return (void)snapshot, (void)entry, fail(18); }
+EXPORT int FindNextVolumeW(uintptr_t find, u16 *name, u32 cap) { return (void)find, (void)name, (void)cap, fail(18); }
+EXPORT int FindVolumeClose(uintptr_t find) { return (void)find, 1; }

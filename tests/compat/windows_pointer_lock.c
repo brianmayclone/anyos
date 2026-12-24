@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT
+// A window that hides, clips and recenters its pointer, as games with a free
+// camera do. Moving the mouse right by more than the desktop is wide must
+// keep arriving, both as raw motion and relative to the center.
+// Needs relative mouse motion from outside. Exits with 0 after enough of it.
+#include <stdint.h>
+typedef uintptr_t H;
+typedef unsigned U;
+typedef unsigned short W;
+#define API __declspec(dllimport)
+typedef struct { U style; H (*proc)(H, U, H, H); int a, b; H inst, icon, cursor, brush; const W *menu, *name; } Class;
+typedef struct { H h; U m; H w, l; U time; int x, y; } Msg;
+typedef struct { W page, usage; U flags; H target; } Device;
+API H GetModuleHandleA(const char *);
+API __declspec(noreturn) void ExitProcess(U);
+API void Sleep(U);
+API U GetTickCount(void);
+API void OutputDebugStringA(const char *);
+API int wsprintfA(char *, const char *, ...);
+API W RegisterClassW(const Class *);
+API H CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, const void *);
+API H DefWindowProcW(H, U, H, H);
+API int PeekMessageW(Msg *, H, U, U, U);
+API H DispatchMessageW(const Msg *);
+API int ShowCursor(int);
+API int ClipCursor(const int *);
+API int SetCursorPos(int, int);
+API int GetCursorPos(int *);
+API int GetClientRect(H, int *);
+API int ClientToScreen(H, int *);
+API int GetSystemMetrics(int);
+API int RegisterRawInputDevices(const Device *, U, U);
+API U GetRawInputData(H, U, void *, U *, U);
+
+static int raw, arrivals, center[2], legacy;
+static H proc(H h, U m, H w, H l) {
+    if (m == 0xfe && w == 1) ++arrivals; // WM_INPUT_DEVICE_CHANGE
+    if (m == 0xff) {
+        U data[12], size = sizeof data;
+        if (GetRawInputData(l, 0x10000003, data, &size, 24) == 48 && data[0] == 0) raw += (int)data[9];
+    }
+    if (m == 0x200 && center[0]) { // WM_MOUSEMOVE
+        int p[2] = {(int16_t)l, (int16_t)(l >> 16)};
+        ClientToScreen(h, p);
+        if (p[0] != center[0] || p[1] != center[1]) {
+            legacy += p[0] - center[0];
+            SetCursorPos(center[0], center[1]);
+        }
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+static void pump(U ms) {
+    for (U end = GetTickCount() + ms; (int)(GetTickCount() - end) < 0; Sleep(2)) {
+        Msg m;
+        while (PeekMessageW(&m, 0, 0, 0, 1)) DispatchMessageW(&m);
+    }
+}
+static void say(const char *what) {
+    char t[160];
+    int p[2] = {-1, -1};
+    GetCursorPos(p);
+    wsprintfA(t, "POINTER_LOCK %s raw %d legacy %d at %d,%d center %d,%d\n", what, raw, legacy, p[0], p[1], center[0], center[1]);
+    OutputDebugStringA(t);
+}
+void mainCRTStartup(void) {
+    static const W name[] = {'l', 'o', 'c', 'k', 0};
+    Class c = {.proc = proc, .inst = GetModuleHandleA(0), .name = name};
+    if (!RegisterClassW(&c)) ExitProcess(1);
+    H h = CreateWindowExW(0, name, name, 0x10cf0000, 100, 80, 640, 480, 0, 0, c.inst, 0);
+    // A hidden helper that is newer than the window must not get the cursor.
+    if (!h || !CreateWindowExW(0, name, 0, 0, 0, 0, 0, 0, 0, 0, c.inst, 0)) ExitProcess(2);
+    Device d = {1, 2, 0x2000, h};
+    if (!RegisterRawInputDevices(&d, 1, sizeof d)) ExitProcess(3);
+    pump(2000);
+    if (arrivals != 1) ExitProcess(4);
+    say("ready");
+    int r[4], o[2] = {0, 0};
+    GetClientRect(h, r);
+    ClientToScreen(h, o);
+    int area[4] = {o[0], o[1], o[0] + r[2], o[1] + r[3]};
+    while (ShowCursor(0) >= 0) {}
+    if (!ClipCursor(area)) ExitProcess(5);
+    center[0] = o[0] + r[2] / 2;
+    center[1] = o[1] + r[3] / 2;
+    // Games center the pointer at once. The visible one could leave otherwise.
+    if (!SetCursorPos(center[0], center[1])) ExitProcess(8);
+    raw = 0;
+    int far = 2 * GetSystemMetrics(0);
+    for (int i = 0; i < 40 && (raw < far || legacy < far); ++i) {
+        pump(500);
+        say("moving");
+    }
+    int done = raw >= far && legacy >= far;
+    // The position inside the clip is the one that the program has set.
+    int p[2];
+    if (!SetCursorPos(area[0] + 5, area[1] + 7) || !GetCursorPos(p) || p[0] != area[0] + 5 || p[1] != area[1] + 7)
+        ExitProcess(6);
+    ClipCursor(0);
+    ShowCursor(1);
+    center[0] = 0;
+    say(done ? "OK" : "FAILED");
+    ExitProcess(done ? 0 : 7);
+}

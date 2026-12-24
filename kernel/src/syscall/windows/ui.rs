@@ -147,6 +147,21 @@ fn snapshot(pd: u64, target: u64) -> Option<(WindowState, Option<WindowState>, u
     })
 }
 
+/// The window of the calling thread that has the keyboard, otherwise the one
+/// that last saw the pointer.
+fn input_window(pd: u64) -> Option<WindowState> {
+    let owner = scheduler::current_tid();
+    desktop(pd, |d| {
+        let own = || d.windows.iter().rev().filter(|w| {
+            w.owner == owner && w.host != 0 && !w.close_sent && w.quit.is_none()
+        });
+        own().find(|w| {
+            helpers::is_user_range_accessible(w.address, PIXELS as u64)
+                && unsafe { &*(w.address as *const Surface) }.foreground.load(Ordering::Acquire) != 0
+        }).or_else(|| own().filter(|w| w.pointer.is_some()).max_by_key(|w| w.pointer.map(|p| p.2))).copied()
+    })?
+}
+
 fn state<R>(pd: u64, hwnd: u32, f: impl FnOnce(&mut WindowState) -> R) -> Option<R> {
     let owner = scheduler::current_tid();
     desktop(pd, |d| d.windows.iter_mut().find(|w| w.owner == owner && w.shm == hwnd).map(f))?
@@ -1976,6 +1991,12 @@ fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs
     publish_worker_frame(pd, root, Some(hwnd), w, h, &pixels, false)
 }
 
+// Turns of 2 ms to wait until the window host has taken the previous frame.
+// The host can be late for long when a program keeps every processor busy.
+// Presenting never fails on Windows for that, and programs give up when it
+// does. A host that has ended is noticed at once.
+const FRAME_TURNS: u32 = 5000;
+
 // A rendering thread can hold a window DC while the UI thread resizes
 // or destroys the window. Snapshot caller pixels outside the desktop lock,
 // then validate the live target under that lock before each publication.
@@ -1989,7 +2010,7 @@ fn publish_worker_frame(
     bottom_up: bool,
 ) -> Option<u64> {
     let len = PIXELS + pixels.len();
-    for _ in 0..200 {
+    for _ in 0..FRAME_TURNS {
         if !helpers::is_user_range_writable(root.address, len as u64) {
             return None;
         }
@@ -2115,7 +2136,7 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
     let stride = s.width as usize * 4;
     let bytes = stride * s.height as usize;
     let dest = s.address + PIXELS as u64;
-    for _ in 0..200 {
+    for _ in 0..FRAME_TURNS {
         if surface.closed.load(Ordering::Acquire) != 0 {
             return None;
         }
@@ -2470,6 +2491,11 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         _ => regs.r10,
     };
     let Some((mut s, tray, watched, pointers, clipboard)) = snapshot(pd, target) else { return 0 };
+    if matches!(nr, WINDOW_CURSOR | KEY_STATE) {
+        // These calls name no window. The newest one may be a hidden helper
+        // that sees neither the pointer nor a key.
+        s = input_window(pd).unwrap_or(s);
+    }
     if regs.r10 >= 0x4000_0000 && matches!(nr, GET_DC | GET_RECT | CONTROL_PIXELS) {
         if let Some(result) = renderer_child(pd, nr, regs) { return result; }
     }
@@ -3014,7 +3040,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             let Some(data) = helpers::copy_user_bytes(regs.r8, len, TEXT_CAP) else { return 0 };
             request_bytes(surface, s.shm, nr, &[2, regs.rdx as u32], &data).unwrap_or(0) as u64
         }
-        WINDOW_CURSOR if arg <= 1 => {
+        // Hidden, shown, or hidden with relative motion.
+        WINDOW_CURSOR if matches!(arg, 0 | 1 | 3) => {
             request(surface, s.shm, nr, &[arg as u32], "").unwrap_or(0) as u64
         }
         KEY_STATE if arg == 0x90 => crate::drivers::input::keyboard::modifiers().num_lock as u64,

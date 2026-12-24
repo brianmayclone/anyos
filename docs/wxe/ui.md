@@ -608,7 +608,29 @@ whether it is on. While it is off, the keys are cursor keys. On a US layout
 the slash of the number pad is reported as the slash of the main block.
 `windows_numpad.c` checks the codes with key presses in a guest.
 
+## Pointer of games
+
+A game with a free camera hides the pointer, clips it to its window and puts
+it back to the middle after every motion. WXE cannot move the pointer of the
+desktop. `SetCursorPos` instead asks the compositor for relative motion once
+all three conditions hold. The program then sees a pointer of its own: raw
+input carries the motion, `WM_MOUSEMOVE` and `GetCursorPos` the position
+inside the clip. Turning does not end at the edge of the screen. The pointer
+returns to the desktop when the program shows it, ends the clip or loses the
+focus. `windows_pointer_lock.c` needs relative mouse motion from outside,
+such as `input-send-event` of QEMU.
+
+Cursor and modifier calls name no window. They apply to the window with the
+keyboard, not to the newest one, which is often a hidden helper.
+
+`RIDEV_DEVNOTIFY` is accepted. The mouse and the keyboard arrive once after
+the registration and never leave.
+
 ## Sizes set after the creation
+
+A resizable window with a title bar that a program enlarges beyond the work
+area is fitted between the menu bar and the dock.
+
 
 Every window with a caption can grow up to the size of the screen, also
 without a resize frame. If a program asks for more, WXE cuts the size as

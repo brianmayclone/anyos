@@ -247,6 +247,14 @@ u32 WIN(GetDynamicTimeZoneInformation, 4) GetDynamicTimeZoneInformation(DynamicZ
                          .key = L"UTC", .disabled = 1};
     return 0;
 }
+int WIN(GetTimeZoneInformationForYear, 12)
+GetTimeZoneInformationForYear(u16 year, const DynamicZone *zone, Zone *out) {
+    (void)year; // no zone here has rules that change with the year
+    if (!out) return invalid();
+    if (zone) *out = zone->zone;
+    else GetTimeZoneInformation(out);
+    return 1;
+}
 static int adjust(const Zone *zone, const Calendar *in, Calendar *out, int direction) {
     int64_t ticks;
     if (!SystemTimeToFileTime(in, &ticks))

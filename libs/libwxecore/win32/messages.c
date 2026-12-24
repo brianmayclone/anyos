@@ -1028,6 +1028,13 @@ DISPATCH_IMPORT int WxeNativeCursorPos(int *);
 #endif
 static int cursor_limited, cursor_area[4];
 
+// A program that hides, clips and recenters its pointer steers with it and
+// must be able to turn without end. The native pointer then reports relative
+// motion, which moves this virtual one inside the clip.
+int wxe_capture_pointer(int);
+uintptr_t WIN(GetFocus, 0) GetFocus(void);
+static int pointer_relative, pointer_virtual[2];
+
 static int cursor_bounds(int *rect) {
     enter();
     int limited = cursor_limited;
@@ -1061,8 +1068,10 @@ int WIN(ClipCursor, 4) ClipCursor(const int *rect) {
         area[3] = rect[3] > h ? h : rect[3];
         if (area[0] >= area[2] || area[1] >= area[3]) return fail(87);
     }
+    if (!rect) wxe_capture_pointer(0);
     enter();
     cursor_limited = rect != NULL;
+    if (!rect) pointer_relative = 0;
 #ifndef _M_IX86
     cursor_offset[0] = cursor_offset[1] = 0;
 #endif
@@ -1088,6 +1097,14 @@ int WIN(WxeCursorPos, 4) WxeCursorPos(int *pt) {
     if (!pt) return fail(87);
     int area[4];
     int limited = cursor_bounds(area);
+    enter();
+    int relative = limited && pointer_relative;
+    if (relative) {
+        pt[0] = pointer_virtual[0];
+        pt[1] = pointer_virtual[1];
+    }
+    leave();
+    if (relative) return 1;
 #ifdef _M_IX86
     int available = wxe_call(0x13c, U(pt), 0, 0, 0);
 #else
@@ -1115,7 +1132,20 @@ int WIN(WxeCursorPos, 4) WxeCursorPos(int *pt) {
 
 int WIN(SetCursorPos, 8) SetCursorPos(int x, int y) {
     int pos[2], target[] = {x, y}, area[4];
-    if (cursor_bounds(area)) confine_point(target, area);
+    if (cursor_bounds(area)) {
+        confine_point(target, area);
+        enter();
+        int relative = pointer_relative;
+        leave();
+        if (relative || (GetFocus() && wxe_capture_pointer(1))) {
+            enter();
+            pointer_relative = cursor_limited;
+            pointer_virtual[0] = target[0];
+            pointer_virtual[1] = target[1];
+            leave();
+            return 1;
+        }
+    }
 #ifndef _M_IX86
     // Recenter only this thread's captured, clipped pointer. Keep the
     // physical pointer intact so subsequent motion produces a fresh delta.
@@ -1147,6 +1177,32 @@ static void confine_mouse(uint64_t *event) {
     confine_point(point, area);
     if (!wheel) MapWindowPoints(0, event[0], (u32 *)point, 1);
     event[3] = ((u32)point[0] & 0xffff) | ((u32)point[1] << 16);
+}
+
+// Turn relative motion into the position that the program expects. Returns
+// whether the event belongs to a captured pointer.
+static int relative_mouse(uint64_t *event, int *motion) {
+    if (event[1] < 0x200 || event[1] > 0x209) return 0;
+    enter();
+    if (event[1] == 0x200) {
+        u32 packed = (u32)event[2] >> 16;
+        event[2] &= 0xffff;
+        pointer_relative = packed && cursor_limited;
+        motion[0] = (signed char)packed;
+        motion[1] = (signed char)(packed >> 8);
+        if (pointer_relative) {
+            pointer_virtual[0] += motion[0];
+            pointer_virtual[1] += motion[1];
+            confine_point(pointer_virtual, cursor_area);
+        }
+    }
+    int relative = pointer_relative, point[] = {pointer_virtual[0], pointer_virtual[1]};
+    leave();
+    if (relative) {
+        MapWindowPoints(0, event[0], (u32 *)point, 1);
+        event[3] = ((u32)point[0] & 0xffff) | ((u32)point[1] << 16);
+    }
+    return relative;
 }
 
 #include "user_timers.h"
@@ -1772,6 +1828,7 @@ static int poll_native(uintptr_t painting) {
     ++reserved;
     leave();
     uint64_t event[6];
+    int relative = 0, motion[2] = {0, 0};
 #ifdef _M_IX86
     int status = wxe_call(0x14c, U(event), 0, 0, 0);
     if (status == 1 && event[1] == 0x111 && event[3]) {
@@ -1783,7 +1840,10 @@ static int poll_native(uintptr_t painting) {
             event[0] = control->info.parent;
         leave();
     }
-    if (status == 1) confine_mouse(event);
+    if (status == 1) {
+        relative = relative_mouse(event, motion);
+        confine_mouse(event);
+    }
 #else
     int status = WxeTryMessage(event);
     if (status == 1) {
@@ -1792,7 +1852,9 @@ static int poll_native(uintptr_t painting) {
             enter();
             unsigned i = queue_slot(me());
             MouseTrack *t = i < THREADS ? &tracking[i] : NULL;
-            if (!t || !t->tid || (t->request.flags & M_NC)) {
+            // A clipped pointer cannot leave its window. The native one gets
+            // out for the moment that the desktop needs to capture it.
+            if (!t || !t->tid || (t->request.flags & M_NC) || cursor_limited) {
                 --reserved;
                 leave();
                 return POLL_STAGED;
@@ -1828,6 +1890,7 @@ static int poll_native(uintptr_t painting) {
             leave();
         }
         lent_mouse(event);
+        relative = relative_mouse(event, motion);
         confine_mouse(event);
         capture_mouse(event);
     }
@@ -1905,7 +1968,7 @@ static int poll_native(uintptr_t painting) {
                                    .data = {.h = event[0], .msg = 0x86, .w = (u16)event[2] != 0,
                                             .ticks = GetTickCount()}};
 #endif
-    raw_event(event[0], msg, event[2], event[3]);
+    raw_event(event[0], msg, event[2], event[3], relative ? motion : NULL);
     u32 category = msg == 15                      ? 32
                    : msg == 0x113                 ? 16
                    : msg >= 0x100 && msg <= 0x109 ? 1

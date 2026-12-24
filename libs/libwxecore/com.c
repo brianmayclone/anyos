@@ -693,6 +693,8 @@ int wxe_wbem_class(const void *id);
 int wxe_ribbon_class(const void *id);
 uint32_t wxe_ribbon_factory(const void *iid, void **out);
 uint32_t wxe_wbem_factory(const void *iid, void **out);
+int wxe_audio_class(const void *id);
+uint32_t wxe_audio_factory(const void *iid, void **out);
 #ifdef _WIN64
 int wxe_mlang_class(const void *id);
 uint32_t wxe_mlang_factory(const void *iid, void **out);
@@ -808,6 +810,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return wxe_browser_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_wbem_class(id))
         return wxe_wbem_factory(iid, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_audio_class(id))
+        return wxe_audio_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_ribbon_class(id))
         return wxe_ribbon_factory(iid, out);
 #endif

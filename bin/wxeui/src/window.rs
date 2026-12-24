@@ -196,13 +196,30 @@ pub fn run(args: &str) {
         surface.push(0x2a3, 0, 0); // WM_MOUSELEAVE, gated by TrackMouseEvent in the PE
     });
     let motion = pointer.clone();
+    // Captured input has no emulated presses after a wheel event.
+    let relative = Rc::new(core::cell::Cell::new(false));
+    let captured = relative.clone();
+    let place = pointer.clone();
+    canvas.on_mouse_delta(move |mut dx, mut dy| {
+        captured.set(true);
+        // The upper half of wParam carries the motion as two signed bytes.
+        while dx != 0 || dy != 0 {
+            let (x, y) = (dx.clamp(-127, 127), dy.clamp(-127, 127));
+            let state = button_flag(BUTTON.load(Ordering::Relaxed)) | (x as u8 as u32) << 16 | (y as u8 as u32) << 24;
+            surface.push(WM_MOUSEMOVE, state, place.get().unwrap_or(0));
+            dx -= x;
+            dy -= y;
+        }
+    });
+    let captured = relative.clone();
     canvas.on_mouse_move(move |x, y| {
+        captured.set(false);
         motion.set(Some(xy(x, y)));
         surface.push(WM_MOUSEMOVE, button_flag(BUTTON.load(Ordering::Relaxed)), xy(x, y))
     });
     let position = pointer.clone();
     canvas.on_wheel(move |notches| {
-        wheel.set(true);
+        wheel.set(!relative.get());
         let delta = notches.saturating_mul(120).clamp(-32640, 32640);
         if delta != 0 {
             let state = button_flag(BUTTON.load(Ordering::Relaxed));
@@ -284,6 +301,7 @@ pub fn run(args: &str) {
         surface.window_position.store(project(native_position), Ordering::Release);
     }
     let resized = Rc::new(core::cell::Cell::new(false));
+    let grown = core::cell::Cell::new(false);
     if style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
         let signal = resized.clone();
         win.on_resize(move |_| signal.set(true));
@@ -356,6 +374,7 @@ pub fn run(args: &str) {
                 let lw = dpi::logical_size(w, scale).max(1);
                 let lh = dpi::logical_size(h, scale).max(1);
                 if !native && !desktop && !fullscreen {
+                    grown.set(true);
                     win.resize(lw, lh);
                 }
                 canvas.set_size(lw, lh);
@@ -543,9 +562,11 @@ pub fn run(args: &str) {
                 let x = dpi::logical_edge(pos as i32, scale);
                 let mut y = dpi::logical_edge((pos >> 32) as i32, scale);
                 // Keep a newly shown caption reachable above the client area.
-                // Preserve off-screen helpers and later explicit moves.
-                if first_show && flags & ui::WIN_FLAG_BORDERLESS == 0 && x >= 0 && y >= 0 {
-                    let (left, top, width, _) = ui::work_area();
+                // Preserve off-screen helpers and later explicit moves, unless
+                // the window fills the work area and so has only one place.
+                let (left, top, width, height) = ui::work_area();
+                let filling = height != 0 && win.get_size().1 + 28 >= height;
+                if (first_show || filling) && flags & ui::WIN_FLAG_BORDERLESS == 0 && x >= 0 && y >= 0 {
                     if (left..left.saturating_add(width)).contains(&(x as u32)) && y < top as i32 {
                         y = top as i32;
                         let adjusted = (pos & 0xffff_ffff) | ((dpi::edge(y, scale) as u64) << 32);
@@ -561,8 +582,23 @@ pub fn run(args: &str) {
                     project(native_position), project(current), Ordering::AcqRel, Ordering::Acquire,
                 );
             }
+            // A program may enlarge its window to the whole screen. Fit it
+            // between the menu bar and the dock, as at its creation.
+            const TITLED: u32 = 0x00c0_0000 | WS_THICKFRAME;
+            let (left, top, aw, ah) = ui::work_area();
+            let available = ah.saturating_sub(28);
+            let (lw, lh) = win.get_size();
+            if grown.replace(false) && style & TITLED == TITLED
+                && surface.maximized.load(Ordering::Acquire) == 0
+                && aw != 0 && available != 0 && (lw > aw || lh > available)
+            {
+                let (w, h) = (lw.min(aw), lh.min(available));
+                win.resize(w, h);
+                win.move_to((left + (aw - w) / 2) as i32, top as i32);
+                resized.set(true); // the next pass tells the program
+            }
             first_show = false;
-            native_position = current;
+            native_position = win.get_position();
         }
         let frame = surface.frame_ready.load(Ordering::Acquire);
         if frame == FRAME_CHILD {

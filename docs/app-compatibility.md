@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**294 app and platform combinations** · 90 Linux · 32 Windows · 165 Android · 7 macOS
+**298 app and platform combinations** · 90 Linux · 34 Windows · 167 Android · 7 macOS
 
 Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -158,6 +158,7 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | [SumatraPDF 3.6.1](../tests/compat/windows_pdf.py) | Windows · WXE | ? | ✓ | Rendered two pages and navigated with the keyboard. Toolbar drawing remains incomplete. |
 | [SuperTuxKart 1.5](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | The same exception handling problem as Minetest stops startup. |
 | [TrackMania Nations Forever](https://github.com/brianmayclone/anyos/issues/2265) | Windows · WXE | ? | ✓ | Showed its menus and drove a race with the keyboard in a virtual machine without a graphics card, at about 10 FPS. Needs `d3dx9_30.dll` from Microsoft's DirectX runtime. The complete setup and sound remain to be checked. |
+| [Veloren, weekly build of August 2024](https://github.com/brianmayclone/anyos/issues/2271) | Windows · WXE | ? | ✓ | Open-world game with OpenGL (`WGPU_BACKEND=opengl`). Created a world and a character, walked and looked around with sound, all in a virtual machine without a graphics card. There the sound of the world has short gaps, as the processor also draws the picture. Not measured on a graphics card yet. Online play was not tried. |
 | [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570) | Windows · WXE | ✗ | ✗ | With .NET Framework 4.8 installed, the bootstrapper downloads and starts the Visual Studio Installer, which loads the product catalog. The installation itself does not begin yet. |
 | [VLC 3.0.24](https://github.com/brianmayclone/anyos/issues/1956) | Windows · WXE | ? | ✗ | The Windows player stopped during startup before a local clip could be opened. |
 | [WinMerge 2.16.60.2](https://github.com/brianmayclone/anyos/issues/761) | Windows · WXE | ? | ✗ | OLE type library loading blocks a file comparison. |

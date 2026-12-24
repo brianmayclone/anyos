@@ -334,6 +334,8 @@ ChainPointer WIN(CertDuplicateCertificateChain, 4) CertDuplicateCertificateChain
     return chain;
 }
 
+// All chains use the one built-in engine.
+void WIN(CertFreeCertificateChainEngine, 4) CertFreeCertificateChainEngine(void *engine) { (void)engine; }
 void WIN(CertFreeCertificateChain, 4) CertFreeCertificateChain(const Chain *chain) {
     TlsChain *v = tls_find(chain, 0);
     if (v) tls_drop(v);

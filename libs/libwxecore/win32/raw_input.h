@@ -63,6 +63,11 @@ typedef struct {
 static RawSlot raw_slots[1024];
 static u32 raw_serial;
 
+#ifdef _M_IX86
+int __stdcall PostMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+#else
+int WIN(PostMessageW, 16) PostMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+#endif
 int WIN(RegisterRawInputDevices, 12) RegisterRawInputDevices(const RawDevice *devices, u32 n, u32 size) {
     if (!devices || !n || n > 256 || size != sizeof(RawDevice))
         return fail(87);
@@ -76,8 +81,9 @@ int WIN(RegisterRawInputDevices, 12) RegisterRawInputDevices(const RawDevice *de
             leave();
             return fail(87);
         }
-        // No system-wide hooks, device notifications or legacy suppression.
-        if (d.flags & ~1u) {
+        // No system-wide hooks or legacy suppression. RIDEV_DEVNOTIFY asks
+        // for news of devices as well; the merged ones never leave.
+        if (d.flags & ~0x2001u) {
             leave();
             return fail(50);
         }
@@ -92,10 +98,17 @@ int WIN(RegisterRawInputDevices, 12) RegisterRawInputDevices(const RawDevice *de
             leave();
             return fail(8);
         }
-        next[slot] = d.flags ? (RawDevice){0} : d;
+        next[slot] = d.flags & 1 ? (RawDevice){0} : d;
     }
     __builtin_memcpy(registration, next, sizeof next);
     leave();
+    // The devices present at registration arrive now (WM_INPUT_DEVICE_CHANGE
+    // with GIDC_ARRIVAL and the device).
+    for (u32 i = 0; i < n; ++i) {
+        RawDevice d = devices[i];
+        if ((d.flags & 0x2001) == 0x2000 && d.target && d.page == 1 && (d.usage == 2 || d.usage == 6))
+            PostMessageW(d.target, 0xfe, 1, d.usage == 2 ? 1 : 2);
+    }
     return 1;
 }
 
@@ -226,7 +239,8 @@ static void raw_removed(uintptr_t token) {
         s->removed = 1;
     }
 }
-static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l) {
+// `motion` is set while the pointer reports relative motion.
+static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l, const int *motion) {
     int key = msg == 0x100 || msg == 0x101;
     int wheel = msg == 0x20a;
     if (!key && !wheel && (msg < 0x200 || msg > 0x208 || msg == 0x203 || msg == 0x206))
@@ -254,6 +268,10 @@ static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l) {
         // Wheel positions use screen coordinates and carry no motion.
         for (unsigned i = 0; i < WINDOWS && !wheel; ++i) {
             RawPointer *p = raw_pointers + i;
+            if (p->h == h && motion) {
+                *p = (RawPointer){0}; // Absolute motion starts anew later
+                break;
+            }
             if (p->h == h) {
                 input.mouse.x = (int16_t)l - (int16_t)p->position;
                 input.mouse.y = (int16_t)(l >> 16) - (int16_t)(p->position >> 16);
@@ -263,7 +281,10 @@ static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l) {
             if (!p->h && !free_slot)
                 free_slot = p;
         }
-        if (free_slot)
+        if (motion && !wheel) {
+            input.mouse.x = motion[0];
+            input.mouse.y = motion[1];
+        } else if (free_slot)
             *free_slot = (RawPointer){h, source_tid, l};
     }
     for (u32 i = 0; i < 1024; ++i) {

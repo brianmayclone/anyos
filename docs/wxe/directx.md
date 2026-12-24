@@ -17,6 +17,7 @@ including its connection to WXE. A native building block can exist independently
 | Shader compilation and execution | Missing | Missing | libgpu exposes driver shader and draw hooks | No HLSL compiler, DXBC/DXIL translator or binding of shader stages to D3D resource views in WXE | Need bytecode validation and rendered reference pixels |
 | DirectInput and XInput | DirectInput 8 keyboard and mouse | Missing | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_dinput32.c, windows_dinput32.py |
 | DirectSound and XAudio2 | DirectSound 8 playback | Missing | Kernel mixer queue, also used by Win64 WinMM waveOut | Win64 DirectSound, capture, effects and XAudio2 voices | windows_dsound32.c |
+| WASAPI | Missing | Playback in shared mode with events, clock and volume, stereo or mono, PCM16 or float | waveOut and the kernel mixer queue | Recording, loopback, exclusive mode and more than two channels | windows_wasapi.c |
 
 ## Direct3D 9 fixed-function rendering
 

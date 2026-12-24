@@ -526,13 +526,17 @@ impl Controls {
             }
             return Some(1);
         }
-        if op == WINDOW_CURSOR && target == self.parent && a <= 2 {
+        if op == WINDOW_CURSOR && target == self.parent && a <= 3 {
             if a == 2 {
                 self.pointer.replace(b, cmd.read_bytes(&mut self.buf)?)?;
             } else {
                 self.pointer.replace(0, &[])?;
             }
-            if a == 1 { win.set_cursor_visible(true); } else { win.use_software_cursor(); }
+            match a {
+                1 => win.set_cursor_visible(true),
+                3 => win.set_cursor_visible(false), // Relative motion until shown or replaced
+                _ => win.use_software_cursor(),
+            }
             return Some(1);
         }
         if op == DRAW_TEXT && target == self.parent {

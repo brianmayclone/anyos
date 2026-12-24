@@ -297,7 +297,6 @@ __declspec(dllexport) int CopyFileA(const char *from, const char *to, int keep) 
     u16 a[260], b[260];
     return widen(from, a) && widen(to, b) && CopyFileW(a, b, keep);
 }
-__declspec(dllexport) int IsThreadAFiber(void) { return 0; }
 __declspec(dllexport) int HeapValidate(uintptr_t heap, u32 flags, const void *block) {
     if (!heap || (flags & ~1u)) return fail(87);
     return !block || HeapSize(heap, flags, block) != SIZE_MAX;
