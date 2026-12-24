@@ -3446,3 +3446,17 @@ fn generated_content_holds_a_flex_item_open() {
     view.eval_js_for_devtools("d.getBoundingClientRect().width");
     assert_eq!(view.js_console().last().unwrap(), "< 45");
 }
+
+#[test]
+fn a_height_by_content_is_not_stretched() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html("<!doctype html><style>body{margin:0;line-height:20px}.f{display:flex;height:80px}.g{display:grid;height:80px}\
+        .p{position:relative;height:100px}b{height:fit-content}.p b{position:absolute;top:0;bottom:0;margin:auto}\
+        </style><div class=f><b>x</b><b style='height:auto'>x</b><b style='height:60px;height:max-content'>x</b></div>\
+        <div class=g><b>x</b></div><div class=p><b>x</b></div><dialog>x</dialog><script>\
+        document.querySelector('dialog').showModal();var r=e=>{var q=e.getBoundingClientRect();return q.top+' '+q.height};\
+        setTimeout(()=>console.log([...document.querySelectorAll('b,dialog')].map(r).join()),1)</script>");
+    view.tick(16);
+    // The dialog: 3px borders, 16px paddings and the line, in the middle.
+    assert_eq!(view.js_console().join(""), "0 20,0 80,0 20,80 20,200 20,121 58");
+}

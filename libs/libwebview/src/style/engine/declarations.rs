@@ -456,28 +456,39 @@ pub fn apply_declaration(
                 }
             }
         }
-        Property::Height | Property::BlockSize => match decl.value {
+        Property::Height | Property::BlockSize => match &decl.value {
             CssValue::Auto => {
                 style.height = Option::None;
                 style.height_pct = Option::None;
+                style.height_by_content = false;
+                set_rare!(style, mixed, height_calc, Option::None);
+            }
+            CssValue::Keyword(name) if ContentSize::from_keyword(name).is_some() => {
+                style.height = Option::None;
+                style.height_pct = Option::None;
+                style.height_by_content = true;
                 set_rare!(style, mixed, height_calc, Option::None);
             }
             CssValue::Inherit => {
                 inherit_height(style, parent_style);
+                style.height_by_content = parent_style.is_some_and(|parent| parent.height_by_content);
             }
             CssValue::Percentage(v) => {
-                style.height_pct = Some(v);
+                style.height_by_content = false;
+                style.height_pct = Some(*v);
                 style.height = Option::None;
                 set_rare!(style, mixed, height_calc, Option::None);
             }
             CssValue::Calc(px, pct) => {
-                set_rare!(style, mixed, height_calc, Some((px, pct)));
+                style.height_by_content = false;
+                set_rare!(style, mixed, height_calc, Some((*px, *pct)));
                 style.height = Option::None;
                 style.height_pct = Option::None;
             }
             _ => {
                 if let Some(px) = resolve_length(&decl.value, style.font_size, root_fs) {
                     style.height = Some(px);
+                    style.height_by_content = false;
                     style.height_pct = Option::None;
                     set_rare!(style, mixed, height_calc, Option::None);
                 }

@@ -110,7 +110,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::BlockSize if style.writing_mode.is_vertical() => each!(Width),
         Property::Width | Property::InlineSize =>
             copy!(width, width_pct, mixed.width_calc, width_max_content, width_min_content, width_fit_content),
-        Property::Height | Property::BlockSize => copy!(height, height_pct, mixed.height_calc),
+        Property::Height | Property::BlockSize => copy!(height, height_pct, mixed.height_calc, height_by_content),
         Property::MaxWidth => copy!(max_width, mixed.max_width_calc, max_width_content),
         Property::MinWidth => copy!(min_width, min_width_auto, mixed.min_width_calc, min_width_content),
         Property::MaxHeight => copy!(max_height, mixed.max_height_calc),

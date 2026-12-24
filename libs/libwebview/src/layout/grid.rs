@@ -773,7 +773,7 @@ pub(super) fn layout_grid(
             && !item.is_replaced(dom)
             && own.is_none_or(|own| {
                 own.height.is_none() && own.height_pct.is_none() && own.mixed.height_calc.is_none()
-                    && own.aspect_ratio <= 0 && !own.margin_top_auto && !own.margin_bottom_auto
+                    && !own.height_by_content && own.aspect_ratio <= 0 && !own.margin_top_auto && !own.margin_bottom_auto
             });
         let percentage = own.is_some_and(|own| own.height_pct.is_some() || own.mixed.height_calc.is_some());
         if stretches || percentage {

@@ -1317,7 +1317,7 @@ pub fn layout_flex(
             // recursively re-laying out every descendant after stretching.
             let stretch_height = definite_cross.filter(|_| {
                 is_row && single_line && st.height.is_none()
-                    && st.height_pct.is_none() && st.mixed.height_calc.is_none()
+                    && st.height_pct.is_none() && st.mixed.height_calc.is_none() && !st.height_by_content
                     && matches!(resolve_align(align, st), AlignItems::Stretch)
                     && (dom.tag(items[i].node_id) == Some(Tag::Button)
                         // A nested flex row needs the final cross size while
@@ -1581,7 +1581,7 @@ pub fn layout_flex(
             let item_node = items[i].node_id;
             let item_style = items[i].style(styles);
             let item_align = resolve_align(align, item_style);
-            let no_explicit_h = item_style.height.is_none();
+            let no_explicit_h = !item_style.height_by_content && item_style.height.is_none();
             let no_explicit_w = super::has_auto_width(item_style);
             let item_main = main_sizes[idx];
 

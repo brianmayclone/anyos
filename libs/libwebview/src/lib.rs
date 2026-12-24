@@ -7912,6 +7912,11 @@ mod tests {
                 [(2, 20), (40, 20), (40, 2)], [blue, white, blue]),
             ("padding:10px;background:url(a.png) content-box no-repeat", [(1, 1), (11, 11), (31, 11)], [white, red, white]),
             ("background:linear-gradient(90deg,red 50%,blue 50%)", [(1, 1), (30, 1), (60, 1)], [red, red, blue]),
+            // Each layer has its own area, the color that of the lowest one.
+            ("border:4px solid transparent;background:linear-gradient(red,red) padding-box,linear-gradient(blue,blue) border-box",
+                [(40, 20), (2, 20), (40, 38)], [red, blue, blue]),
+            ("border:4px solid transparent;border-radius:12px;background:linear-gradient(red,red) padding-box,blue border-box",
+                [(40, 20), (2, 20), (0, 0)], [red, blue, white]),
         ] {
             assert_eq!(painted(css, &points), colors, "{css}");
         }
@@ -8897,6 +8902,11 @@ fieldset { margin: 0 2px; border: 2px groove #c0c0c0; padding: 0.35em 0.75em 0.6
 legend { padding: 0 2px; }
 strong, b { font-weight: bold; }
 em, i, cite, dfn, var, address { font-style: italic; }
+dialog { left: 0; right: 0; width: fit-content; height: fit-content; margin: auto; border: 3px solid; padding: 1em; }
+dialog:modal {
+  position: fixed; overflow: auto; top: 0; bottom: 0;
+  max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em);
+}
 input, select, button, textarea {
   margin: 0; font: 13.3333px sans-serif; letter-spacing: normal; word-spacing: normal; text-transform: none;
   text-indent: 0; text-align: start; color: FieldText; background-color: Field; border: 2px inset #767676;

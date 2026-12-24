@@ -516,7 +516,7 @@ impl DisplayList {
         // The shadow is only visible outside the box, however transparent
         // the box may be (CSS Backgrounds 3, section 6.1.1).
         let covered = (bx.bg_color >> 24) == 255
-            && bx.background.clip == BackgroundClipVal::BorderBox;
+            && bx.background.color_clip == BackgroundClipVal::BorderBox;
         let outside = !covered && draw_w > 0 && draw_h > 0
             && bx.box_shadows.iter().any(|shadow| !shadow.inset);
         if outside {
@@ -581,7 +581,7 @@ impl DisplayList {
         }
 
         let (bg_x, bg_y, bg_w, bg_h) = self.background_paint_rect(abs_x, abs_y, bx);
-        let bg_radii = self.background_clip_radii(bx, bg_w, bg_h);
+        let bg_radii = self.background_clip_radii(bx, bx.background.color_clip, bg_w, bg_h);
         let has_bg_radius = bg_radii.iter().any(|&r| r > 0);
         let blurred_bg = bx.effects.filter.blur_px > 0
             && bx.bg_color != 0
@@ -612,11 +612,6 @@ impl DisplayList {
             }
         }
 
-        let pushed_bg_clip = self.should_clip_background(bx) && bg_w > 0 && bg_h > 0;
-        if pushed_bg_clip {
-            self.push_clip((bg_x, bg_y, bg_w, bg_h), [0; 4]);
-        }
-
         // Background.
         if !blurred_bg && bx.bg_color != 0 && bx.bg_color != 0x00000000 && bg_w > 0 && bg_h > 0 {
             if has_bg_radius {
@@ -645,16 +640,16 @@ impl DisplayList {
         // one rounded background, even when child overflow stays visible.
         for layer in bx.background_layers().rev() {
             let plain = matches!(layer.image, BackgroundImageVal::Url(_)) && Self::fills_area(&layer, bx);
-            if has_bg_radius && !plain {
-                self.push_clip((bg_x, bg_y, bg_w, bg_h), bg_radii);
+            let area = self.box_area_rect(abs_x, abs_y, bx, layer.clip);
+            let radii = self.background_clip_radii(bx, layer.clip, area.2, area.3);
+            let rounded = !plain && radii.iter().any(|&radius| radius > 0);
+            if rounded {
+                self.push_clip(area, radii);
             }
             self.emit_background_layer(abs_x, abs_y, bx, &layer);
-            if has_bg_radius && !plain {
+            if rounded {
                 self.pop_clip();
             }
-        }
-        if pushed_bg_clip {
-            self.pop_clip();
         }
 
         // Inset box shadows (inside the background).

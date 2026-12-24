@@ -112,6 +112,7 @@ enum CssPseudoClassAst {
     FocusVisible,
     FocusWithin,
     PlaceholderShown,
+    Modal,
     Defined,
     Required,
     Optional,

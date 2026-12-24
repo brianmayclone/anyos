@@ -712,6 +712,7 @@ fn build_block_fresh(
         && style.height.is_none()
         && style.height_pct.is_none()
         && style.mixed.height_calc.is_none()
+        && !style.height_by_content
     {
         resolve_inset(style.top, style.mixed.top_calc, parent_height, true)
             .zip(resolve_inset(style.bottom_offset, style.mixed.bottom_calc, parent_height, true))

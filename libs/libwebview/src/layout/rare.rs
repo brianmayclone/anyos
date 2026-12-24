@@ -116,6 +116,8 @@ pub struct BackgroundParts {
     pub size: BackgroundSizeVal,
     pub repeat: BackgroundRepeatVal,
     pub clip: BackgroundClipVal,
+    /// The color goes with the lowest layer, even one without an image.
+    pub color_clip: BackgroundClipVal,
     pub origin: BackgroundClipVal,
     pub position_x: i32,
     pub position_x_is_percent: bool,
@@ -139,6 +141,7 @@ usual!(BackgroundParts {
     size: BackgroundSizeVal::Auto,
     repeat: BackgroundRepeatVal::Repeat,
     clip: BackgroundClipVal::BorderBox,
+    color_clip: BackgroundClipVal::BorderBox,
     origin: BackgroundClipVal::PaddingBox,
     position_x: 0,
     position_x_is_percent: true,
@@ -161,6 +164,9 @@ pub struct EffectParts {
     pub filter: FilterVal,
     /// Blur radius (px) of `backdrop-filter`.  0 = no effect.
     pub backdrop_filter_blur: i32,
+    /// The layer between a modal dialog and the page, which belongs to the
+    /// dialog for events but not for its size.
+    pub is_backdrop: bool,
     pub clip_path: ClipPathVal,
     /// CSS `clip: rect(top, right, bottom, left)` for absolute elements.
     /// Values are in px relative to the element's own top-left corner.
@@ -196,6 +202,7 @@ usual!(EffectParts {
     outline_offset: 0,
     filter: FilterVal::none(),
     backdrop_filter_blur: 0,
+    is_backdrop: false,
     clip_path: ClipPathVal::None,
     clip_rect: None,
     legend: None,

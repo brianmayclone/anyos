@@ -1942,7 +1942,8 @@ impl Geometry {
             if let Some(id) = b.text_node.or(b.node_id.filter(|_| replaced)) {
                 inline.push((id, [x, y, b.width.max(0), b.height.max(0)], fixed));
             }
-            let first = b.node_id.filter(|&id| id < out.rects.len() && out.rects[id].is_none());
+            let first = b.node_id
+                .filter(|&id| id < out.rects.len() && out.rects[id].is_none() && !b.effects.is_backdrop);
             if let Some(id) = first {
                 out.rects[id] = Some([x, y, b.width.max(0), b.height.max(0)]);
                 out.fixed[id] = fixed;

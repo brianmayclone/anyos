@@ -274,6 +274,7 @@ pub enum PseudoClass {
     FocusVisible,
     FocusWithin,
     PlaceholderShown,
+    Modal,
     /// Built-in, or a custom element whose definition has arrived.
     Defined,
     Required,

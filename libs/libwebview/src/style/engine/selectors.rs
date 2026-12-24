@@ -705,6 +705,7 @@ fn pseudo_class_matches(
             selector_state.state.focused_node == Some(node_id)
                 || has_descendant_node(dom, node_id, selector_state.state.focused_node)
         }
+        PseudoClass::Modal => dom.modal_dialogs.contains(&node_id),
         PseudoClass::Defined => in_state(dom, node_id, State::Defined),
         PseudoClass::PlaceholderShown => in_state(dom, node_id, State::PlaceholderShown),
         PseudoClass::Hover => {

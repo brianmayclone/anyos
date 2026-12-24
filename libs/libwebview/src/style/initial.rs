@@ -134,6 +134,7 @@ pub(super) fn default_style() -> ComputedStyle {
         width_max_content: false,
         width_min_content: false,
         width_fit_content: false,
+        height_by_content: false,
         pointer_events: PointerEventsVal::Auto,
         user_select: UserSelectVal::Auto,
         grid: Rare::default(),

@@ -450,7 +450,7 @@ impl DisplayList {
                         img_h,
                         DrawKind::Image {
                             src: src.clone(),
-                            radii: self.background_clip_radii(bx, bg_w, bg_h),
+                            radii: self.background_clip_radii(bx, layer.clip, bg_w, bg_h),
                             intrinsic_scale,
                             object_fit,
                             object_position_x,
@@ -516,7 +516,7 @@ impl DisplayList {
         abs_y: i32,
         bx: &LayoutBox,
     ) -> (i32, i32, i32, i32) {
-        self.box_area_rect(abs_x, abs_y, bx, bx.background.clip)
+        self.box_area_rect(abs_x, abs_y, bx, bx.background.color_clip)
     }
 
     fn box_area_rect(
@@ -555,9 +555,9 @@ impl DisplayList {
         (abs_x + left_inset, abs_y + top_inset, w, h)
     }
 
-    fn background_clip_radii(&self, bx: &LayoutBox, bg_w: i32, bg_h: i32) -> [i32; 4] {
+    fn background_clip_radii(&self, bx: &LayoutBox, area: BackgroundClipVal, bg_w: i32, bg_h: i32) -> [i32; 4] {
         let radii = self.border_radii_for_rect(bx, bg_w, bg_h);
-        let inset_x = match bx.background.clip {
+        let inset_x = match area {
             BackgroundClipVal::BorderBox => 0,
             BackgroundClipVal::PaddingBox => bx.border_left_width.max(bx.border_right_width).max(0),
             BackgroundClipVal::ContentBox => (bx.border_left_width + bx.padding.left)
@@ -567,7 +567,7 @@ impl DisplayList {
                 .max(bx.border_right_width + bx.padding.right)
                 .max(0),
         };
-        let inset_y = match bx.background.clip {
+        let inset_y = match area {
             BackgroundClipVal::BorderBox => 0,
             BackgroundClipVal::PaddingBox => bx.border_top_width.max(bx.border_bottom_width).max(0),
             BackgroundClipVal::ContentBox => (bx.border_top_width + bx.padding.top)
@@ -658,13 +658,6 @@ impl DisplayList {
             }
         }
         self.pop_clip();
-    }
-
-    fn should_clip_background(&self, bx: &LayoutBox) -> bool {
-        matches!(
-            bx.background.clip,
-            BackgroundClipVal::PaddingBox | BackgroundClipVal::ContentBox
-        )
     }
 
     /// Keep a cheap rectangular intersection for tile culling. Rotated or

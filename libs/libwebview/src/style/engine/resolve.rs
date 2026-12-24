@@ -652,10 +652,6 @@ fn resolve_styles_prepared_impl(
                 style.display = Display::None;
             }
 
-            if *tag == Tag::Dialog && dom.modal_dialogs.contains(&id) {
-                style.position = Position::Fixed;
-            }
-
             if is_unfocused_skip_link(*tag, attrs, id, selector_state) {
                 apply_visually_hidden_style(&mut style);
             } else if selector_state.focused_node != Some(id)

@@ -835,6 +835,13 @@ impl ComputedStyle {
         }
     }
 
+    pub(crate) fn background_color_clip(&self) -> BackgroundClipVal {
+        match &self.backdrop.background_rest {
+            Some(tails) => tails.below(&self.first_background_layer()).last().map_or(self.backdrop.background_clip, |layer| layer.clip),
+            None => self.backdrop.background_clip,
+        }
+    }
+
     pub(crate) fn lower_background_layers(&self) -> Vec<ImageLayer> {
         let Some(tails) = &self.backdrop.background_rest else { return Vec::new() };
         tails.below(&self.first_background_layer()).filter(|layer| layer.image != BackgroundImageVal::None).collect()
@@ -1019,6 +1026,9 @@ pub struct ComputedStyle {
     pub width_max_content: bool,
     pub width_min_content: bool,
     pub width_fit_content: bool,
+    /// `min-content`, `max-content` or `fit-content`, which are the same for
+    /// a height: unlike `auto` it is not stretched.
+    pub height_by_content: bool,
     pub font_family: Option<Arc<str>>,
     pub letter_spacing: i32,
     pub word_spacing: i32,

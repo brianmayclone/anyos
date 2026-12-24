@@ -365,6 +365,7 @@ impl LayoutBox {
         set_rare!(self, background, size, background.backdrop.background_size);
         set_rare!(self, background, repeat, background.backdrop.background_repeat);
         set_rare!(self, background, clip, background.backdrop.background_clip);
+        set_rare!(self, background, color_clip, background.background_color_clip());
         set_rare!(self, background, position_x, background.backdrop.background_position_x);
         set_rare!(self, background, position_x_is_percent, background.backdrop.background_position_x_is_percent);
         set_rare!(self, background, position_y, background.backdrop.background_position_y);
@@ -1569,6 +1570,7 @@ fn promote_dialogs(root: &mut LayoutBox, dom: &Dom, styles: &[ComputedStyle], w:
         backdrop.width = w;
         backdrop.height = h;
         backdrop.bg_color = 0x1A000000;
+        set_rare!(backdrop, effects, is_backdrop, true);
         for mut layer in [backdrop, dialog] {
             layer.is_positioned = true;
             layer.is_fixed = true;
@@ -2090,7 +2092,8 @@ fn resolve_absolute_alignment_rec(
                         static_size_y,
                         style.height.is_none()
                             && style.height_pct.is_none()
-                            && style.mixed.height_calc.is_none(),
+                            && style.mixed.height_calc.is_none()
+                            && !style.height_by_content,
                         false,
                         child.padding.top
                             + child.padding.bottom
