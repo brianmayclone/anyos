@@ -165,6 +165,17 @@ int a64_run(a64_cpu* cpu) {
 
 void a64_stop(a64_cpu* cpu) { cpu->jit->HaltExecution(HaltReason::UserDefined1); }
 
+int a64_fault(a64_cpu* cpu, uint64_t* ip) {
+    std::uint64_t pc;
+    const void* next = cpu->jit->Fault(reinterpret_cast<const void*>(*ip), pc);
+    if (!next) {
+        return 0;
+    }
+    cpu->halt(A64_FAULT, pc);
+    *ip = reinterpret_cast<std::uint64_t>(next);
+    return 1;
+}
+
 uint64_t a64_get(const a64_cpu* cpu, int reg) {
     switch (reg) {
     case A64_SP: return cpu->jit->GetSP();

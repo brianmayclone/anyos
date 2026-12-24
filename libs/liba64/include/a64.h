@@ -29,7 +29,8 @@ enum {
     A64_STOPPED,    /* a64_stop was called. After a system call: behind it. */
     A64_NO_CODE,    /* fetch refused the address, for example a native function. */
     A64_UNDEFINED,  /* not an instruction this library knows */
-    A64_BREAKPOINT  /* BRK */
+    A64_BREAKPOINT, /* BRK */
+    A64_FAULT       /* a64_fault said that a64_run returns */
 };
 
 typedef struct {
@@ -58,6 +59,12 @@ void a64_destroy(a64_cpu *cpu);
 int a64_run(a64_cpu *cpu);
 /* Make a64_run return soon. Allowed from any thread and from callbacks. */
 void a64_stop(a64_cpu *cpu);
+
+/* For a handler of SIGSEGV or SIGBUS on the thread inside a64_run: ip is the
+ * instruction pointer of the interrupted context. If an access to memory of
+ * the guest failed, this changes ip and returns 1. After the handler a64_run
+ * then returns A64_FAULT, with all registers as before that instruction. */
+int a64_fault(a64_cpu *cpu, uint64_t *ip);
 
 /* Not while the guest runs, except inside a callback. */
 uint64_t a64_get(const a64_cpu *cpu, int reg);

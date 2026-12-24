@@ -9,10 +9,12 @@
 #include <elf.h>
 #include <fcntl.h>
 #include <functional>
+#include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <thread>
 #include <time.h>
+#include <ucontext.h>
 #include <unistd.h>
 #include <vector>
 
@@ -43,6 +45,55 @@ static int fetch(void*, uint64_t address, uint32_t* word) {
     if (address == hidden) return 0;
     *word = *(uint32_t*)address;
     return 1;
+}
+
+static a64_cpu* faulty;
+static void segv(int n, siginfo_t*, void* context) {
+    auto& ip = ((ucontext_t*)context)->uc_mcontext.gregs[REG_RIP];
+    uint64_t at = ip;
+    if (!a64_fault(faulty, &at)) signal(n, SIG_DFL);
+    ip = at;
+}
+
+// Accesses that fail, one after the other: the program sees all registers as
+// before the instruction and goes on where it wants.
+static void faults(a64_cpu* cpu, uint32_t* code) {
+    // mov x0,#1; cmp x0,#1; ldr x5,[x1]; mov x0,#3; cmp x0,#1; ldr wzr,[x1]; movi v3.16b,#5; str x0,[x1],#8;
+    // movi v3.16b,#6; mov x0,#4; stp x0,x5,[x1,#-16]!; mov x0,#5; ldadd x0,x6,[x1]; mov x0,#6; cas x5,x0,[x1];
+    // mov x0,#7; ldxr x7,[x1]; mov x0,#8; ld1 {v1.16b,v2.16b},[x1]; mov x0,#9; brk #1
+    const uint32_t program[] = {0xd2800020, 0xf100041f, 0xf9400025, 0xd2800060, 0xf100041f, 0xb940003f, 0x4f00e4a3, 0xf8008420, 0x4f00e4c3, 0xd2800080,
+                                0xa9bf1420, 0xd28000a0, 0xf8200026, 0xd28000c0, 0xc8a57c20, 0xd28000e0, 0xc85f7c27, 0xd2800100, 0x4c40a021, 0xd2800120,
+                                0xd4200020};
+    memcpy(code, program, sizeof program);
+    struct sigaction action{};
+    action.sa_sigaction = segv; action.sa_flags = SA_SIGINFO; faulty = cpu;
+    sigaction(SIGSEGV, &action, nullptr);
+    alignas(16) uint64_t room[8] = {};
+    const struct { int at; uint64_t x0, flags, v3; } expected[] = {
+        {2, 1, 0x60000000, 0}, {5, 3, 0x20000000, 0}, {7, 3, 0x20000000, 5}, {10, 4, 0x20000000, 6}, {12, 5, 0x20000000, 6},
+        {14, 6, 0x20000000, 6}, {16, 7, 0x20000000, 6}, {18, 8, 0x20000000, 6}};
+    const uint64_t none[2] = {0, 0};
+    a64_set_vector(cpu, 3, none);
+    a64_set(cpu, A64_PC, (uint64_t)code);
+    for (const auto& e : expected) {
+        const uint64_t bad = 0x40;
+        a64_set(cpu, 1, bad);
+        CHECK(a64_run(cpu) == A64_FAULT && a64_get(cpu, A64_PC) == (uint64_t)(code + e.at));
+        uint64_t v[2];
+        a64_get_vector(cpu, 3, v);
+        CHECK(a64_get(cpu, 0) == e.x0 && a64_get(cpu, 1) == bad && a64_get(cpu, A64_NZCV) == e.flags && (v[0] & 255) == e.v3);
+        // Once more, now with memory. Then to the next one.
+        a64_set(cpu, 1, (uint64_t)(room + 4));
+        const uint32_t next = code[e.at + 1];
+        code[e.at + 1] = 0xd4200020;
+        a64_discard(cpu, (uint64_t)(code + e.at + 1), 4);
+        CHECK(a64_run(cpu) == A64_BREAKPOINT && a64_get(cpu, A64_PC) == (uint64_t)(code + e.at + 1));
+        CHECK(a64_get(cpu, 1) == (uint64_t)(room + 4) + (e.at == 7 ? 8 : e.at == 10 ? -16 : 0));
+        code[e.at + 1] = next;
+        a64_discard(cpu, (uint64_t)(code + e.at + 1), 4);
+    }
+    CHECK(a64_run(cpu) == A64_BREAKPOINT && a64_get(cpu, A64_PC) == (uint64_t)(code + 20) && a64_get(cpu, 0) == 9);
+    signal(SIGSEGV, SIG_DFL);
 }
 
 static void self() {
@@ -104,6 +155,7 @@ static void self() {
     uint64_t v[2] = {1, 2}, w[2];
     a64_set_vector(cpu, 31, v); a64_get_vector(cpu, 31, w);
     CHECK(w[0] == 1 && w[1] == 2);
+    faults(cpu, code + 512);
     a64_destroy(cpu);
     puts("interface ok");
 }
