@@ -7,6 +7,7 @@ use core::sync::atomic::Ordering;
 use libwxeui::display::DisplayMetrics;
 use libwxeui::*;
 
+mod desktop_window;
 mod draw_text;
 mod filename;
 mod find;
@@ -364,13 +365,22 @@ fn request_bytes(surface: &Surface, target: u32, op: u32, args: &[u32], data: &[
 /// to, and whether the calling thread may use its command slot.
 pub(super) fn dialog_owner(owner: u64) -> Option<(u64, bool)> {
     let tid = scheduler::current_tid();
-    let window = desktop(current_process_pd()?, |d| {
+    let pd = current_process_pd()?;
+    // The desktop and windows without a surface may own a dialog as well.
+    // Nothing on the screen belongs to them, so the dialog stands alone.
+    if owner == desktop_window::HANDLE || helper_proc(pd, owner, WINDOW_CLASS_ATOM, 1).is_some() {
+        return Some((owner, false));
+    }
+    let window = desktop(pd, |d| {
         d.windows.iter().find(|w| {
             w.host != 0 && (owner == w.shm as u64
                 || owner.wrapping_sub(w.control_base as u64) < CONTROL_LIMIT as u64)
         }).copied()
     })??;
-    Some((window.shm as u64, window.owner == tid))
+    // The host of a hidden window cannot show a dialog in it.
+    let visible = helpers::is_user_range_accessible(window.address, PIXELS as u64)
+        && unsafe { &*(window.address as *const Surface) }.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0;
+    Some((window.shm as u64, window.owner == tid && visible))
 }
 
 /// The request acknowledges creation only. A user can take arbitrarily
@@ -2428,9 +2438,12 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return find::window(pd, regs.r10, regs.rdx, regs.r8, regs.r9, nr == FIND_WINDOW_EX_W, true).unwrap_or(0);
     }
     if nr == TOP_WINDOW && regs.r10 == 0 {
-        return desktop(pd, |d| d.windows.iter().rev()
-            .find(|w| !w.close_sent && w.quit.is_none())
-            .map_or(0, |w| w.shm as u64)).unwrap_or(0);
+        return desktop_window::first_window(pd);
+    }
+    if regs.r10 == desktop_window::HANDLE {
+        if let Some(result) = desktop_window::query(pd, nr, regs.rdx as u32) {
+            return result;
+        }
     }
     if nr == RELATED_WINDOW {
         let cmd = regs.rdx as u32;
@@ -2675,6 +2688,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     }
     if nr == SET_THREAD_DPI_CONTEXT {
         return set_thread_dpi(pd, arg);
+    }
+    if nr == WINDOW_DPI && arg == desktop_window::HANDLE {
+        let policy = desktop(pd, |d| thread_policy(d, scheduler::current_tid())).flatten();
+        return WindowState { dpi_policy: policy, ..s }.metrics((0, 0)).dpi as u64;
     }
     if nr == WINDOW_DPI_CONTEXT {
         return window_metadata(pd, arg).map(|(context, _)| context).unwrap_or_else(|| {

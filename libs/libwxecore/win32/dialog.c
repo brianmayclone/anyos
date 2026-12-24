@@ -504,20 +504,8 @@ int WIN(IsWindowVisible, 4) IsWindowVisible(u32 hwnd) {
 }
 int __stdcall WxeClientRect(u32, int *);
 int __stdcall WxeWindowRect(u32, int *);
-static int window_rect(u32 service, u32 hwnd, int *rect) {
-    if (hwnd != GetDesktopWindow())
-        return service == 0x11d ? WxeClientRect(hwnd, rect) : WxeWindowRect(hwnd, rect);
-    if (!rect) {
-        SetLastError(87);
-        return 0;
-    }
-    rect[0] = rect[1] = 0;
-    rect[2] = GetSystemMetrics(0);
-    rect[3] = GetSystemMetrics(1);
-    return 1;
-}
-int WIN(GetClientRect, 8) GetClientRect(u32 hwnd, void *rect) { return window_rect(0x11d, hwnd, rect); }
-int WIN(GetWindowRect, 8) GetWindowRect(u32 hwnd, void *rect) { return window_rect(0x11e, hwnd, rect); }
+int WIN(GetClientRect, 8) GetClientRect(u32 hwnd, void *rect) { return WxeClientRect(hwnd, rect); }
+int WIN(GetWindowRect, 8) GetWindowRect(u32 hwnd, void *rect) { return WxeWindowRect(hwnd, rect); }
 // A normal placement uses the host's current rectangle. The desktop
 // has no separate icon position or maximized coordinates for PE32 dialogs.
 typedef struct {

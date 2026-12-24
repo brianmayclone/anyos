@@ -310,6 +310,10 @@ __declspec(dllexport) int GetLayeredWindowAttributes(uintptr_t hwnd, u32 *key, u
 
 DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
 static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintptr_t value) {
+    if (h == DESKTOP_WINDOW) {
+        if (write) return fail(5);
+        return index == -16 ? (u32)DESKTOP_STYLE : 0;
+    }
     enter();
     Window64 *b = h ? binding(h) : NULL;
     if (!b) {
@@ -417,6 +421,7 @@ int WIN(IsZoomed, 4) IsZoomed(uintptr_t h) {
 }
 
 int WIN(IsWindow, 4) IsWindow(uintptr_t h) {
+    if (h == DESKTOP_WINDOW) return 1;
     enter();
     int valid = h && raw_owner(h) != 0;
     leave();

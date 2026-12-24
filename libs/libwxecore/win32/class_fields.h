@@ -2,6 +2,7 @@
 // Read the registered class, not the current per-window subclass procedure.
 // The kernel supplies the owning class atom for regular and helper windows.
 #pragma once
+#include "desktop_window.h"
 // Access metadata under the same lock as registration and GetClassInfo.
 // A class's extra bytes are independent of every HWND's extra bytes.
 static uintptr_t class_field(uintptr_t hwnd, int index, unsigned width, int write, uintptr_t value) {
@@ -135,7 +136,8 @@ static int window_class_name(Handle hwnd, void *out, int capacity, int wide) {
     lock();
     u32 atom = source ? 0 : WxeWindowClassAtom(hwnd, 1);
     u32 index = atom - FIRST_ATOM;
-    if (atom == 0x82) source = L"Static";
+    if ((uintptr_t)hwnd == DESKTOP_WINDOW) source = DESKTOP_CLASS;
+    else if (atom == 0x82) source = L"Static";
     else if (index < COUNT && classes[index].wc.proc) source = classes[index].name;
 #ifndef _M_IX86
     static const u16 dialog[] = L"WXE64Dialog"; // see dialog_atom

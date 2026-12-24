@@ -3,6 +3,7 @@
 // program. The native surface is already gone then, so the last geometry is
 // kept until DestroyWindow returns.
 #include "dispatcher.h"
+#include "desktop_window.h"
 typedef uintptr_t Window;
 typedef struct {
     Window h;
@@ -61,8 +62,21 @@ static int find(Window h, Departing *d) {
     return found;
 }
 
+#ifdef _M_IX86
+int __stdcall GetSystemMetrics(int);
+#else
+DISPATCH_IMPORT int GetSystemMetrics(int);
+#endif
+static int screen_rect(int *r) {
+    if (!r) return 0;
+    r[0] = r[1] = 0;
+    r[2] = GetSystemMetrics(0);
+    r[3] = GetSystemMetrics(1);
+    return 1;
+}
 int API(WxeClientRect, 8)(Window h, int *r) {
     Departing d;
+    if (h == DESKTOP_WINDOW) return screen_rect(r);
     if (client_rect(h, r)) return 1;
     if (!r || !find(h, &d)) return 0;
     __builtin_memcpy(r, d.client, 16);
@@ -70,6 +84,7 @@ int API(WxeClientRect, 8)(Window h, int *r) {
 }
 int API(WxeWindowRect, 8)(Window h, int *r) {
     Departing d;
+    if (h == DESKTOP_WINDOW) return screen_rect(r);
     if (window_rect(h, r)) return 1;
     if (!r || !find(h, &d)) return 0;
     __builtin_memcpy(r, d.frame, 16);

@@ -2,6 +2,7 @@
 // Application-posted messages stay in process. WXE's single-reader
 // surface queue is drained only by its owner. No user pointer crosses
 // the kernel boundary when another thread posts a message.
+#include "desktop_window.h"
 #include "dispatcher.h"
 int wxe_pump_activation(void);
 
@@ -305,6 +306,7 @@ u32 WIN(GetSystemMenu, 8) GetSystemMenu(u32 h, int revert) {
 }
 
 int WIN(IsWindow, 4) IsWindow(u32 h) {
+    if (h == DESKTOP_WINDOW) return 1;
     enter();
     int valid = h && raw_owner(h) != 0;
     leave();
@@ -651,6 +653,10 @@ extern int __stdcall wxe_control_w(u32, u32, u32, u32);
 extern int __stdcall wxe_control_a(u32, u32, u32, u32);
 extern int wxe_base_class(u32);
 static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
+    if (h == DESKTOP_WINDOW) {
+        if (write) return fail(5);
+        return index == -16 ? (u32)DESKTOP_STYLE : 0;
+    }
     enter();
     Owner *owner = find_window(h);
     if (!owner) {
@@ -958,6 +964,7 @@ int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumChildProc callback
 uintptr_t WIN(GetAncestor, 8) GetAncestor(uintptr_t hwnd, u32 kind) {
     if (kind < 1 || kind > 3)
         return fail(87);
+    if (hwnd == DESKTOP_WINDOW) return kind == 1 ? 0 : hwnd;
     uintptr_t result = 0;
 #ifdef _M_X64
     PeerInfo peer;
@@ -980,7 +987,11 @@ uintptr_t WIN(GetAncestor, 8) GetAncestor(uintptr_t hwnd, u32 kind) {
         u32 style = window->info.style;
 #else
         const Window64 *window = binding(hwnd);
-        if (!window) break;
+        if (!window) {
+            // A top-level window of a system class has no record here.
+            if (raw_owner(hwnd)) result = kind == 1 ? DESKTOP_WINDOW : hwnd;
+            break;
+        }
         uintptr_t parent = window->parent;
         u32 style = window->style | (window->child_of ? 0x40000000u : 0);
 #endif
@@ -1327,6 +1338,10 @@ static void release_queue(void *token) {
 u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t h, u32 *pid) {
     if (!h)
         return fail(1400);
+    if (h == DESKTOP_WINDOW) {
+        if (pid) *pid = DESKTOP_PROCESS;
+        return DESKTOP_THREAD;
+    }
 #ifdef _M_IX86
     enter();
     Owner *owner = find_window(h);
