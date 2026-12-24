@@ -424,6 +424,16 @@ fn change_program_break(old_brk: u64, increment: i64) -> u64 {
         let old_page_end = (old_brk + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
         let new_page_end = (new_brk + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
 
+        // Shared memory lies in the way of low heaps. Its pages count as mapped
+        // below, so the heap would silently share them with their owner.
+        if new_page_end > old_page_end
+            && crate::task::scheduler::current_thread_page_directory().is_some_and(|pd| {
+                crate::ipc::shared_memory::is_mapped_within(pd, old_page_end, new_page_end)
+            })
+        {
+            return u64::MAX;
+        }
+
         let mut addr = old_page_end;
         let mut pages_mapped = 0u32;
         while addr < new_page_end {

@@ -14,6 +14,10 @@ use crate::kunit::{TestCase, TestContext, TestSuite};
 pub static SUITE: TestSuite = TestSuite {
     name: "ipc",
     cases: &[
+        TestCase {
+            name: "shm_blocks_program_break",
+            run: crate::ipc::shared_memory::test_break_overlap,
+        },
         // MessageQueue
         TestCase {
             name: "mq_new_empty",

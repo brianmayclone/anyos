@@ -430,6 +430,44 @@ pub(crate) fn poke(region_id: u32, offset: usize, value: u32) -> bool {
     true
 }
 
+/// True if a region is mapped somewhere in `start..end` of the address space.
+/// The program break must not grow over it, both would own the same pages.
+pub(crate) fn is_mapped_within(pd: PhysAddr, start: u64, end: u64) -> bool {
+    SHARED_REGIONS.lock().iter().any(|region| {
+        region.mappings.iter().any(|mapping| {
+            mapping.pd == pd && mapping.vaddr < end && start < mapping.vaddr + region.size as u64
+        })
+    })
+}
+
+/// The program break asks this before it grows. Neighbours are fine, any
+/// shared page is not, and other address spaces do not matter.
+#[cfg(feature = "kunit")]
+pub(crate) fn test_break_overlap(ctx: &mut crate::kunit::TestContext) {
+    let page = FRAME_SIZE as u64;
+    let (pd, other) = (PhysAddr::new(page), PhysAddr::new(2 * page));
+    let Some(id) = create_kernel(2 * FRAME_SIZE) else {
+        ctx.expect_true(false, "region created");
+        return;
+    };
+    if let Some(region) = SHARED_REGIONS.lock().iter_mut().find(|r| r.id == id) {
+        region.mappings.push(ShmMapping { pd, vaddr: SHM_BASE, retiring: false });
+    }
+    let end = SHM_BASE + 2 * page;
+    ctx.expect_false(is_mapped_within(pd, SHM_BASE - page, SHM_BASE), "break may end at the region");
+    ctx.expect_true(is_mapped_within(pd, SHM_BASE - page, SHM_BASE + page), "break may not enter it");
+    ctx.expect_true(is_mapped_within(pd, SHM_BASE - page, end + page), "break may not cover it");
+    ctx.expect_true(is_mapped_within(pd, end - page, end), "break may not start inside");
+    ctx.expect_false(is_mapped_within(pd, end, end + page), "break may start behind it");
+    ctx.expect_false(is_mapped_within(other, SHM_BASE, end), "other programs are not affected");
+    let mut regions = SHARED_REGIONS.lock();
+    if let Some(at) = regions.iter().position(|r| r.id == id) {
+        let dead = regions.swap_remove(at);
+        drop(regions);
+        drop(dead);
+    }
+}
+
 /// Return the size of a shared memory region in bytes, or 0 if not found.
 pub fn region_size(region_id: u32) -> usize {
     let regions = SHARED_REGIONS.lock();

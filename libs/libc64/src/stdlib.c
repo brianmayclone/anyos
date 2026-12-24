@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/syscall.h>
+
+extern long _syscall(long num, long a1, long a2, long a3, long a4, long a5);
 
 /* Arena-based malloc: requests memory from sbrk in large chunks, suballocates
  * locally. This avoids a syscall for every malloc — critical for complex C
@@ -15,13 +18,37 @@
 
 typedef struct block_header {
     size_t size;        /* payload size (not including header) */
-    int free;
+    int free;           /* 0 = in use, 1 = reusable, MAPPED = pages of its own */
     struct block_header *next;
 } block_header_t;
 
 #define HEADER_SIZE (sizeof(block_header_t))
 #define ALIGN(x) (((x) + 15) & ~15)  /* 16-byte alignment for x86_64 */
 #define ARENA_CHUNK 65536  /* request 64 KiB from sbrk at a time */
+
+/* The program break shares the low addresses with shared memory. Large blocks
+ * such as video pictures get pages of their own above 4 GiB, and return them. */
+#define MAPPED 2
+#define MAP_THRESHOLD (256 * 1024)
+#define MAP_HEADER 64      /* room for the header, keeps the payload aligned */
+#define PAGE_ALIGN(x) (((x) + 4095) & ~(size_t)4095)
+
+static void *map_pages(size_t size) {
+    long ret = _syscall(SYS_MMAP, (long)size, 0, 0, 0, 0);
+    return ret == -1 || ret == (long)0xFFFFFFFF || ret == 0 ? NULL : (void *)ret;
+}
+
+static void *map_block(size_t size) {
+    if (size > (size_t)-1 / 2) return NULL;
+    size_t total = PAGE_ALIGN(size + MAP_HEADER);
+    char *base = map_pages(total);
+    if (!base) return NULL;
+    block_header_t *blk = (block_header_t *)(base + MAP_HEADER - HEADER_SIZE);
+    blk->size = total - MAP_HEADER;
+    blk->free = MAPPED;
+    blk->next = NULL;
+    return base + MAP_HEADER;
+}
 
 static block_header_t *free_list = NULL;
 
@@ -36,7 +63,12 @@ static void *arena_alloc(size_t total) {
          * requested size, whichever is larger */
         size_t chunk = total > ARENA_CHUNK ? total : ARENA_CHUNK;
         void *p = sbrk((long)chunk);
-        if (p == (void *)-1) return NULL;
+        if (p == (void *)-1) {
+            /* Something else follows the break */
+            chunk = PAGE_ALIGN(chunk);
+            p = map_pages(chunk);
+            if (!p) return NULL;
+        }
         arena_ptr = (char *)p;
         arena_remaining = chunk;
     }
@@ -48,13 +80,14 @@ static void *arena_alloc(size_t total) {
 
 void *malloc(size_t size) {
     if (size == 0) return NULL;
+    if (size >= MAP_THRESHOLD) return map_block(size);
     size = ALIGN(size);
 
     /* Search free list for a reusable block */
     block_header_t *prev = NULL;
     block_header_t *curr = free_list;
     while (curr) {
-        if (curr->free && curr->size >= size) {
+        if (curr->free == 1 && curr->size >= size) {
             /* Split if the block is significantly larger */
             if (curr->size >= size + HEADER_SIZE + 16) {
                 block_header_t *split = (block_header_t *)((char *)curr + HEADER_SIZE + size);
@@ -88,6 +121,7 @@ void *malloc(size_t size) {
 }
 
 void *calloc(size_t nmemb, size_t size) {
+    if (size && nmemb > (size_t)-1 / size) return NULL;
     size_t total = nmemb * size;
     void *p = malloc(total);
     if (p) memset(p, 0, total);
@@ -112,6 +146,10 @@ void *realloc(void *ptr, size_t size) {
 void free(void *ptr) {
     if (!ptr) return;
     block_header_t *blk = (block_header_t *)((char *)ptr - HEADER_SIZE);
+    if (blk->free == MAPPED) {
+        _syscall(SYS_MUNMAP, (long)ptr - MAP_HEADER, (long)(blk->size + MAP_HEADER), 0, 0, 0);
+        return;
+    }
     blk->free = 1;
 }
 
@@ -185,10 +223,6 @@ unsigned long long strtoull(const char *nptr, char **endptr, int base) {
 
 int abs(int j) { return j < 0 ? -j : j; }
 long labs(long j) { return j < 0 ? -j : j; }
-
-#include <sys/syscall.h>
-
-extern long _syscall(long num, long a1, long a2, long a3, long a4, long a5);
 
 char *getenv(const char *name) {
     if (!name || !*name) return NULL;
