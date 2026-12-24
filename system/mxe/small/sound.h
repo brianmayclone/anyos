@@ -59,11 +59,19 @@ typedef struct { double step, at; float last[MOST_CHANNELS]; bool begun; } Rate;
 typedef OSStatus (^Pull)(UInt32 *flags, const Stamp *when, UInt32 frames, Buffers *into);
 typedef struct { Format format; UInt32 frames; _Atomic float volume; Pull pull; pthread_t thread; _Atomic bool running; bool joined; double sample; Rate rate; } Player;
 
+// Passes on frames until all are taken or, unless it is the rest, the player stops.
+static bool passed_on(Player *p, const SInt16 *out, size_t count, bool rest) {
+  for (size_t done = 0; done < count && (rest || atomic_load(&p->running));) { int k = mxe_sound(1, out + done * 2, count - done); if (k < 0) return false; if (!k) { if (rest) break; usleep(2000); } done += (size_t)k; }
+  return true;
+}
 static void *play(void *x) {
   Player *p = x; pthread_setname_np("sound"); const Format *f = &p->format; UInt32 n = p->frames, count = f->flags & SEPARATE ? f->channels : 1; size_t bytes = (size_t)n * f->frame_bytes;
-  UInt8 *memory = calloc(count, bytes); Buffers *b = calloc(1, sizeof(Buffers) + sizeof(Buffer) * count); float *in[2] = {malloc(n * 4), malloc(n * 4)}; size_t most = (size_t)(n * (RATE / f->rate)) + 4; SInt16 *out = malloc(most * 4); Rate *r = &p->rate; r->step = f->rate / RATE;
-  while (memory && b && in[0] && in[1] && out && atomic_load(&p->running)) @autoreleasepool {
-    int queued = mxe_sound(2, NULL, 0); if (queued < 0) break; int limit = QUEUE - (int)most; if (limit < 1024) limit = 1024; if (queued > limit) { usleep((useconds_t)((queued - limit) * 1000000LL / RATE) + 500); continue; }
+  UInt8 *memory = calloc(count, bytes); Buffers *b = calloc(1, sizeof(Buffers) + sizeof(Buffer) * count); float *in[2] = {malloc(n * 4), malloc(n * 4)}; size_t most = (size_t)(n * (RATE / f->rate)) + 4; SInt16 *out = malloc(most * 4);
+  // The first blocks take a program longest, so the sound begins once the queue can be filled.
+  SInt16 *first = malloc((QUEUE + most) * 4); size_t held = 0; bool begins = true; Rate *r = &p->rate; r->step = f->rate / RATE;
+  while (memory && b && in[0] && in[1] && out && first && atomic_load(&p->running)) @autoreleasepool {
+    int queued = mxe_sound(2, NULL, 0); if (queued < 0) break; queued += (int)held; int limit = QUEUE - (int)most; if (limit < 1024) limit = 1024; if (begins && queued > limit) { begins = false; size_t count = held; held = 0; if (!passed_on(p, first, count, false)) goto end; continue; }
+    if (queued > limit) { usleep((useconds_t)((queued - limit) * 1000000LL / RATE) + 500); continue; }
     b->count = count; for (UInt32 i = 0; i < count; i++) b->buffers[i] = (Buffer){f->flags & SEPARATE ? 1 : f->channels, (UInt32)bytes, memory + i * bytes};
     memset(memory, 0, bytes * count); Stamp when = {p->sample, mach_absolute_time() + (UInt64)queued * 1000000000ULL / RATE, 1, 0, {0}, 7, 0}; UInt32 flags = 0; OSStatus e = p->pull(&flags, &when, n, b); if (e || flags & 16) memset(memory, 0, bytes * count); p->sample += n;
     if (!atomic_load(&p->running)) break; float volume = atomic_load(&p->volume);
@@ -71,9 +79,10 @@ static void *play(void *x) {
     // `at` counts from the last sample of the block before, which is number 0.
     if (!r->begun) { r->begun = true; r->at = 1; } size_t made = 0; for (; r->at <= n && made < most; r->at += r->step, made++) { UInt32 i = (UInt32)r->at; float t = (float)(r->at - i); for (int c = 0; c < 2; c++) { float a = i ? in[c][i - 1] : r->last[c], z = i < n ? in[c][i] : a, v = a + (z - a) * t; out[made * 2 + (size_t)c] = isfinite(v) ? (SInt16)lrintf(fminf(fmaxf(v, -1), 1) * 32767) : 0; } }
     r->at -= n; for (int c = 0; c < 2; c++) r->last[c] = in[c][n - 1];
-    for (size_t done = 0; done < made && atomic_load(&p->running);) { int k = mxe_sound(1, out + done * 2, made - done); if (k < 0) goto end; if (!k) usleep(2000); done += (size_t)k; }
+    if (begins) { memcpy(first + held * 2, out, made * 4); held += made; } else if (!passed_on(p, out, made, false)) goto end;
   }
-end: free(memory); free(b); free(in[0]); free(in[1]); free(out); return NULL;
+  if (held) passed_on(p, first, held, true); // a sound shorter than the queue
+end: free(first); free(memory); free(b); free(in[0]); free(in[1]); free(out); return NULL;
 }
 static OSStatus player_start(Player *p) {
   if (atomic_load(&p->running)) return 0; if (p->joined) { p->joined = false; pthread_join(p->thread, NULL); } if (mxe_sound(0, NULL, 0) != RATE) return 'nope'; if (!p->frames || p->frames > SLICE) p->frames = 512; p->rate = (Rate){0};
