@@ -50,11 +50,23 @@ pub fn provide_interface(root: &str, kernel: &str) -> bool {
         && anyos_std::fs::write_bytes(&commit, format!("{kernel}\n").as_bytes()).is_ok()
 }
 
-/// The first line of the shipped file names its kernel.
+/// Whether the interface and the test system are of another version than the
+/// running kernel, as after an update until the next start. No driver could be
+/// built then that runs in both.
+pub fn outdated(kernel: &str) -> bool {
+    belongs_to_another(&anyos_std::fs::read_to_string(INTERFACE).unwrap_or_default(), kernel)
+}
+fn belongs_to_another(shipped: &str, kernel: &str) -> bool {
+    !kernel.is_empty() && kernel_of(shipped).is_some_and(|(own, _)| !own.is_empty() && own != kernel)
+}
+
 fn interface_for<'a>(shipped: &'a str, kernel: &str) -> Option<&'a str> {
+    kernel_of(shipped).filter(|(own, _)| !kernel.is_empty() && *own == kernel).map(|(_, header)| header)
+}
+/// The first line of the shipped file names its kernel.
+fn kernel_of(shipped: &str) -> Option<(&str, &str)> {
     let (first, header) = shipped.split_once('\n')?;
-    let own = first.strip_prefix("/* anyOS ")?.strip_suffix(" */")?;
-    (!kernel.is_empty() && own == kernel).then_some(header)
+    Some((first.strip_prefix("/* anyOS ")?.strip_suffix(" */")?, header))
 }
 
 /// The driver file that a build makes, below the project folder.
@@ -581,6 +593,11 @@ mod tests {
         assert_eq!(interface_for(shipped, "12ab"), None);
         assert_eq!(interface_for("/* anyOS  */\n", ""), None);
         assert_eq!(interface_for("", "12ab"), None);
+        assert!(belongs_to_another(shipped, "12ab"));
+        assert!(!belongs_to_another(shipped, "12ab+34"));
+        // Nothing is known, then nothing stands in the way.
+        assert!(!belongs_to_another(shipped, "") && !belongs_to_another("", "12ab"));
+        assert!(!belongs_to_another("/* anyOS  */\n", "12ab"));
     }
 
     #[test]

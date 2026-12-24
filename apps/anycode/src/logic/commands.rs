@@ -401,8 +401,28 @@ fn save_project_files() -> bool {
 }
 
 /// Without its tools, a project has no tasks. Shows how to get them.
+/// Says what keeps the project from being built. False when nothing does.
 pub fn offer_missing_tools() -> bool {
     let s = app();
+    let driver = s.current_project.as_ref().filter(|p| p.driver.is_some());
+    let kernel = driver.and_then(|_| anyos_std::sys::kernel_source()).map_or(String::new(), |kernel| kernel.id);
+    if driver.is_some() && driver_project::outdated(&kernel) {
+        s.output.show_output();
+        s.output.clear();
+        for line in [
+            "anyOS was updated, but the previous version still runs.",
+            "A driver built now would not start. Restart the computer first.",
+            "If this message returns, install the update again.",
+        ] {
+            s.output.append_line(t(line));
+        }
+        s.status.set_analysis_status(t("Restart the computer to go on with drivers"));
+        return true;
+    }
+    if let Some(project) = driver {
+        // The folder may have been deleted meanwhile.
+        driver_project::provide_interface(&project.root, &kernel);
+    }
     let missing = s.current_project.as_ref().and_then(super::subsystem::missing_for);
     let Some(index) = missing.filter(|_| s.task_mgr.hint.is_some()) else { return false };
     crate::ui::workloads_dialog::offer(index);
@@ -417,11 +437,12 @@ pub fn build() {
         update_action_state();
         return;
     }
+    if offer_missing_tools() {
+        return;
+    }
     if let Some(hint) = s.task_mgr.hint {
-        if !offer_missing_tools() {
-            s.output.show_output();
-            s.output.append_line(anyos_std::i18n::t(hint));
-        }
+        s.output.show_output();
+        s.output.append_line(anyos_std::i18n::t(hint));
         return;
     }
     // Try task manager first
@@ -491,6 +512,9 @@ pub fn run() {
         update_action_state();
         return;
     }
+    if offer_missing_tools() {
+        return;
+    }
     if let Some(task_clone) = s.task_mgr.selected_run().cloned() {
         repair_node_generated_files_on_open();
         // Starting an old version after a change would only be confusing.
@@ -513,9 +537,6 @@ pub fn run() {
     }
     if !s.extensions.debuggers.is_empty() {
         debugging::choose_profile(debugging::Begin::Plain, false);
-        return;
-    }
-    if offer_missing_tools() {
         return;
     }
     s.status.set_analysis_status(t("Choose what to run first"));
