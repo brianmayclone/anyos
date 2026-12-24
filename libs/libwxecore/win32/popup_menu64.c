@@ -28,7 +28,7 @@ int ShowWindow(Hwnd, int);
 DISPATCH_IMPORT Hwnd GetForegroundWindow(void);
 int SetForegroundWindow(Hwnd);
 int GetWindowRect(Hwnd, Rect *);
-DISPATCH_IMPORT int InvalidateRect(Hwnd, const Rect *, int);
+int InvalidateRect(Hwnd, const Rect *, int);
 uintptr_t SendMessageW(Hwnd, u32, uintptr_t, uintptr_t);
 int PostMessageW(Hwnd, u32, uintptr_t, uintptr_t);
 int GetMessageW(Message *, Hwnd, u32, u32);

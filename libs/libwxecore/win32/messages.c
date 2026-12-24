@@ -334,6 +334,7 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
 #include "peers64.h"
 #include "window64.h"
 #include "dialog64.h"
+#include "erase64.h"
 #include "controls64.h"
 #include "dwm.h"
 #include "uxtheme.h"

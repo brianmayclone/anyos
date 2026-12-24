@@ -298,7 +298,11 @@ static Surface *lock_surface(Handle id) {
   return NULL;
 }
 static Context *context(Handle id);
+void wxe_window_erased(Handle, int);
 void *wxe_begin_present(Handle id) {
+#ifndef WXE_HOST_TEST
+  wxe_window_erased(id, 1);
+#endif
   return context(id) ? lock_surface(id) : NULL;
 }
 void wxe_end_present(void *token) {
@@ -592,6 +596,7 @@ EXPORT int GetUpdateRect(Handle, Rect *, int);
 // A retained display DC can outlive a change of window dimensions.
 // Keep the DC and its selected objects, replacing only the backing image.
 static int resize_display_dc(Handle id, Rect bounds) {
+  int replaced = 0;
   Surface *slot = lock_surface(id);
   if (!slot)
     return 0;
@@ -608,10 +613,20 @@ static int resize_display_dc(Handle id, Rect bounds) {
     release(im);
     *im = next;
     slot->dc.dirty = 0;
+    replaced = 1;
   }
   unlock_surface(slot);
+#ifndef WXE_HOST_TEST
+  if (replaced) wxe_window_erased(id, 0);
+#endif
+  (void)replaced;
   return 1;
 }
+EXPORT int SaveDC(Handle);
+EXPORT int RestoreDC(Handle, int);
+EXPORT int IntersectClipRect(Handle, int, int, int, int);
+uintptr_t SendMessageW(Handle, unsigned, uintptr_t, uintptr_t);
+int wxe_take_erase(Handle);
 EXPORT Handle BeginPaint(Handle window, Paint *ps) {
   if (!ps || !window)
     return 0;
@@ -623,6 +638,15 @@ EXPORT Handle BeginPaint(Handle window, Paint *ps) {
     return 0;
   GetUpdateRect(window, &ps->rect, 0);
   ValidateRect(window, NULL);
+#ifndef WXE_HOST_TEST
+  if (wxe_take_erase(window)) {
+    // Only the invalid area may lose its content.
+    int saved = SaveDC(id);
+    IntersectClipRect(id, ps->rect.left, ps->rect.top, ps->rect.right, ps->rect.bottom);
+    ps->erase = !SendMessageW(window, 0x14, id, 0);
+    RestoreDC(id, saved);
+  }
+#endif
   return ps->dc = id;
 }
 EXPORT int EndPaint(Handle window, const Paint *ps) {

@@ -4,7 +4,7 @@
 #include "link_notify.h"
 #include "button.h"
 DISPATCH_IMPORT int WxeControlPixels(uintptr_t, u32, u32, const u32 *);
-DISPATCH_IMPORT int InvalidateRect(uintptr_t, const void *, int);
+int WIN(InvalidateRect, 12) InvalidateRect(uintptr_t, const void *, int);
 DISPATCH_IMPORT int GetClientRect(uintptr_t, void *);
 uintptr_t CreateCompatibleDC(uintptr_t);
 uintptr_t CreateCompatibleBitmap(uintptr_t, int, int);

@@ -32,6 +32,10 @@ static uintptr_t modeless_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         return GetWindowLongPtrW(h, 0);
     if (m == 0x31)
         return dialog_font(h);
+    if (m == 0x14) { // the dialog may choose the brush with WM_CTLCOLORDLG
+        uintptr_t brush = proc(h, 0x136, w, h);
+        if (brush && fill_background(h, w, brush)) return 1;
+    }
     if (m == 0x10) {
         enter();
         Window64 *b = binding(h);

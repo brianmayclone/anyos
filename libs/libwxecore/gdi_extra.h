@@ -224,7 +224,7 @@ EXPORT int ScrollDC(Handle dc, int dx, int dy, const Rect *scroll, const Rect *c
 }
 #ifndef WXE_HOST_TEST
 IMPORT Handle GetWindow(Handle, unsigned);
-IMPORT int InvalidateRect(Handle, const Rect *, int);
+int InvalidateRect(Handle, const Rect *, int);
 IMPORT int ClientToScreen(Handle, Point *);
 IMPORT int GetWindowRect(Handle, Rect *);
 EXPORT int SetWindowPos(Handle, Handle, int, int, int, int, unsigned);

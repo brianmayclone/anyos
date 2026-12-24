@@ -45,6 +45,7 @@ typedef struct {
     int image_owned; // loaded from a dialog template
     uintptr_t dialog_font;
     u32 menu_hash; // of the menu that the desktop shows
+    int erased;    // no WM_ERASEBKGND is due
 } Window64;
 static Window64 bindings[WINDOWS];
 static u32 pending_lists;
