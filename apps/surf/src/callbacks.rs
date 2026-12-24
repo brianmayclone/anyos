@@ -149,10 +149,8 @@ pub(crate) extern "C" fn on_link_click(ctrl_id: u32, _event_type: u32, _userdata
         libanyui_client::EVENT_MOUSE_LEAVE => {
             let st = crate::state();
             let tab = &mut st.tabs[st.active_tab];
-            let changed = tab.webview.set_hovered_node(None) | tab.webview.set_active_node(None);
-            if changed {
-                crate::ensure_anim_timer();
-            }
+            tab.webview.mouse_left();
+            crate::ensure_anim_timer();
             return;
         }
         _ => {}

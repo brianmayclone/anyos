@@ -82,9 +82,36 @@ fn crossed(dom: &dom::Dom, old: Option<usize>, new: Option<usize>) -> [Vec<usize
     paths
 }
 
+/// The page consists of several controls. This long after the mouse has left
+/// one without entering another, it is outside of the page.
+const GONE_AFTER_MS: u64 = 40;
+
 impl WebView {
+    /// The mouse left the control it was over.
+    pub fn mouse_left(&mut self) {
+        self.mouse_gone = Some(0);
+    }
+
+    /// Returns whether it is not decided yet or something changed.
+    pub(super) fn notice_mouse_gone(&mut self, delta_ms: u64) -> bool {
+        let Some(waited) = self.mouse_gone.as_mut() else { return false };
+        *waited += delta_ms;
+        // A script may still own the document that hears the events.
+        if *waited >= GONE_AFTER_MS && self.dom_val.is_some() {
+            self.set_active_node(None);
+            self.move_mouse(None, MouseAt { x: -1, y: -1, scroll: self.scroll_state_y(), pressed: false });
+        }
+        true
+    }
+
     /// The mouse moved, and is now over `new`.
     pub(super) fn move_mouse(&mut self, new: Option<usize>, at: MouseAt) -> bool {
+        self.mouse_gone = None;
+        if self.dom_val.is_none() {
+            // A script runs and owns the document. The next movement after
+            // it still finds the borders that were crossed.
+            return self.set_hovered_node(new);
+        }
         let old = core::mem::replace(&mut self.mouse_over, new);
         let mut changed = false;
         if old == new {
@@ -141,6 +168,23 @@ impl WebView {
 #[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mouse_leaves_the_page_after_a_moment_outside() {
+        let mut view = WebView::new_headless(300, 200);
+        view.set_html_no_js("<p>x</p>");
+        let at = MouseAt { x: 1, y: 1, scroll: 0, pressed: false };
+        view.move_mouse(Some(1), at);
+        view.mouse_left();
+        assert!(view.tick_visual_only(20) && view.selector_state.hovered_node == Some(1));
+        // On to the next control of the same page.
+        view.move_mouse(Some(1), at);
+        view.tick_visual_only(100);
+        assert_eq!(view.selector_state.hovered_node, Some(1));
+        view.mouse_left();
+        view.tick_visual_only(50);
+        assert_eq!((view.selector_state.hovered_node, view.mouse_gone), (None, None));
+    }
 
     #[test]
     fn the_mouse_crosses_borders_with_pointer_and_mouse_events() {

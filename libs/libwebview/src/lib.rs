@@ -719,6 +719,8 @@ pub struct WebView {
     detached_image_events: Vec<(String, bool, (u32, u32))>,
     /// The element that was last told that the mouse is over it.
     mouse_over: Option<usize>,
+    /// How long the mouse is over no control of the page.
+    mouse_gone: Option<u64>,
     /// Viewport width used when `resolved_styles_cache` was built.
     resolved_styles_viewport_width: i32,
     /// Viewport height used when `resolved_styles_cache` was built.
@@ -877,6 +879,7 @@ impl WebView {
             detached_video_events: Vec::new(),
             detached_image_events: Vec::new(),
             mouse_over: None,
+            mouse_gone: None,
             resolved_styles_viewport_width: 0,
             resolved_styles_viewport_height: 0,
             resolved_pseudo_styles: style::PseudoStyles::empty(0),
@@ -2019,6 +2022,7 @@ impl WebView {
     /// Check if visual-only work still needs animation ticks.
     pub fn has_visual_work(&self) -> bool {
         self.pending_tiles
+            || self.mouse_gone.is_some()
             || !self.smooth_scrolls.is_empty()
             || !self.js_runtime.active_animations.is_empty()
             || !self.js_runtime.active_transitions.is_empty()
@@ -2528,7 +2532,7 @@ impl WebView {
     }
 
     fn tick_internal(&mut self, delta_ms: u64, run_js_timers: bool) -> bool {
-        let mut changed = false;
+        let mut changed = self.notice_mouse_gone(delta_ms);
 
         // ── 1. Advance JS timers (setTimeout / setInterval / requestAnimationFrame). ──
         // Short-circuits internally when no timers exist (zero allocation).
