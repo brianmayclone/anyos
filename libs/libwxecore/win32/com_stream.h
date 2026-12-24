@@ -8,48 +8,94 @@ struct MarshalEntry {
     Guid key;
     Object *value;
     unsigned apartment, owner, strong, readers;
-    int revoked, agile;
+    int revoked, agile, stale;
     Guid iid;
 };
-static struct MarshalEntry marshal_entries[256];
+// The .NET runtime keeps an entry for each object that threads share.
+enum { MARSHAL_ENTRIES = 4096 };
+static struct MarshalEntry marshal_entries[MARSHAL_ENTRIES];
+static unsigned marshal_stale; // released from another apartment
 
 static void marshal_drop(struct MarshalEntry *entry);
 #ifdef _M_IX86
 #include "sta_proxy.h"
 #else
-// PE32+ has no proxies between the apartments of one process yet.
+uint32_t wxe_com_pack(Object *, const Guid *, uint8_t *);
+uint32_t wxe_com_unpack(const uint8_t *, void **);
+// The object is exported in its own apartment. The caller gets a proxy.
+typedef struct { const Guid *key, *iid; uint32_t hr; uint8_t packed[140]; } MarshalExport;
+static Object *marshal_take(const Guid *key, int revoke, struct MarshalEntry **lease);
+static uint32_t API marshal_export(void *argument) {
+    MarshalExport *e = argument;
+    struct MarshalEntry *lease;
+    Object *obj = marshal_take(e->key, 0, &lease);
+    if (!obj) return e->hr = 0x800401fdu; // CO_E_OBJNOTCONNECTED
+    e->hr = wxe_com_pack(obj, e->iid, e->packed);
+    marshal_drop(lease);
+    return e->hr;
+}
 static uint32_t sta_unmarshal(const Guid *key, const Guid *iid, void **out) {
-    (void)iid;
     *out = NULL;
-    unsigned found = 0;
+    unsigned apartment = 0, found = 0;
     enter();
-    for (unsigned i = 0; i < 256; ++i)
-        if (marshal_entries[i].value && !marshal_entries[i].revoked && equal_id(&marshal_entries[i].key, key)) found = 1;
+    for (unsigned i = 0; i < MARSHAL_ENTRIES && !found; ++i)
+        if (marshal_entries[i].value && !marshal_entries[i].revoked && equal_id(&marshal_entries[i].key, key)) {
+            apartment = marshal_entries[i].apartment;
+            found = 1;
+        }
     leave();
-    return found ? WRONG_THREAD : 0x800401fdu; // CO_E_OBJNOTCONNECTED
+    if (!found) return 0x800401fdu;
+    MarshalExport e = {.key = key, .iid = iid};
+    // An apartment that ends revokes its entries and refuses the call.
+    uint32_t hr = context_run(apartment, NULL, marshal_export, &e);
+    return hr ? hr : wxe_com_unpack(e.packed, out);
 }
 static void sta_disconnect(unsigned apartment) { (void)apartment; }
 #endif
 
-static void marshal_leave(unsigned apartment) {
-    Object *pending[256];
-    unsigned count = 0;
-    enter();
-    for (unsigned i = 0; i < 256; ++i) {
-        struct MarshalEntry *entry = &marshal_entries[i];
-        if (!entry->value || entry->apartment != apartment)
-            continue;
-        entry->revoked = 1;
-        if (!entry->readers) {
+// Releases the revoked entries of an apartment on its own thread.
+static int marshal_collect(unsigned apartment) {
+    for (int handled = 0;; handled = 1) {
+        Object *pending[32];
+        unsigned count = 0;
+        enter();
+        for (unsigned i = 0; i < MARSHAL_ENTRIES && count < 32; ++i) {
+            struct MarshalEntry *entry = &marshal_entries[i];
+            if (!entry->value || !entry->revoked || entry->readers || entry->apartment != apartment) continue;
             pending[count++] = entry->value;
             entry->value = NULL;
         }
+        leave();
+        for (unsigned i = 0; i < count; ++i)
+            pending[i]->vt->release(pending[i]);
+        if (!count) return handled;
+    }
+}
+static int marshal_pump(void) {
+    if (!__atomic_load_n(&marshal_stale, __ATOMIC_ACQUIRE)) return 0;
+    unsigned apartment = GetCurrentThreadId(), mine = 0;
+    enter();
+    for (unsigned i = 0; i < MARSHAL_ENTRIES; ++i)
+        mine += marshal_entries[i].value && marshal_entries[i].stale && marshal_entries[i].apartment == apartment;
+    marshal_stale -= mine;
+    for (unsigned i = 0; mine && i < MARSHAL_ENTRIES; ++i)
+        if (marshal_entries[i].apartment == apartment) marshal_entries[i].stale = 0;
+    leave();
+    return mine && marshal_collect(apartment);
+}
+static void marshal_leave(unsigned apartment) {
+    enter();
+    for (unsigned i = 0; i < MARSHAL_ENTRIES; ++i) {
+        struct MarshalEntry *entry = &marshal_entries[i];
+        if (!entry->value || entry->apartment != apartment) continue;
+        marshal_stale -= entry->stale;
+        entry->stale = 0;
+        entry->revoked = 1;
     }
     leave();
     // No new proxy can claim a stream after the revocation above.
     sta_disconnect(apartment);
-    for (unsigned i = 0; i < count; ++i)
-        pending[i]->vt->release(pending[i]);
+    marshal_collect(apartment);
 }
 
 static Object *marshal_take(const Guid *key, int revoke, struct MarshalEntry **lease) {
@@ -58,7 +104,7 @@ static Object *marshal_take(const Guid *key, int revoke, struct MarshalEntry **l
     if (caller(&apartment, &owner))
         return NULL;
     enter();
-    for (unsigned i = 0; i < 256; ++i) {
+    for (unsigned i = 0; i < MARSHAL_ENTRIES; ++i) {
         struct MarshalEntry *entry = &marshal_entries[i];
         if (!entry->value || entry->revoked || !equal_id(&entry->key, key))
             continue;
@@ -91,8 +137,22 @@ static void marshal_drop(struct MarshalEntry *entry) {
 
 static uint32_t marshal_revoke(const Guid *key) {
     struct MarshalEntry *lease;
-    if (!marshal_take(key, 1, &lease))
-        return 0x800401fdu;
+    if (!marshal_take(key, 1, &lease)) {
+        // The last reference has to go in the apartment of the object.
+        unsigned found = 0, shared = 0;
+        enter();
+        for (unsigned i = 0; i < MARSHAL_ENTRIES && !found; ++i) {
+            struct MarshalEntry *entry = &marshal_entries[i];
+            if (!entry->value || entry->revoked || !equal_id(&entry->key, key)) continue;
+            entry->revoked = found = 1;
+            shared = !entry->apartment;
+            if (!shared) entry->stale = 1, ++marshal_stale;
+        }
+        leave();
+        // Objects of the multithreaded apartment go on any thread.
+        if (shared) marshal_collect(0);
+        return found ? 0 : 0x800401fdu;
+    }
     marshal_drop(lease);
     return 0;
 }
@@ -128,12 +188,12 @@ static uint32_t marshal_write(ClassStream *stream, const Guid *iid, Object *obj,
     }
     enter();
     unsigned i = 0;
-    while (i < 256 && marshal_entries[i].value)
+    while (i < MARSHAL_ENTRIES && marshal_entries[i].value)
         ++i;
-    if (i < 256)
-        marshal_entries[i] = (struct MarshalEntry){*key, value, apartment, owner, flags, 0, 0, agile, *iid};
+    if (i < MARSHAL_ENTRIES)
+        marshal_entries[i] = (struct MarshalEntry){*key, value, apartment, owner, flags, 0, 0, agile, 0, *iid};
     leave();
-    if (i == 256) {
+    if (i == MARSHAL_ENTRIES) {
         Object *held = value;
         held->vt->release(held);
         return 0x8007000eu;

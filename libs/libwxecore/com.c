@@ -326,6 +326,8 @@ static uint32_t caller(uint32_t *apt, uint32_t *owner) {
     return hr;
 }
 
+#include "context_call.h"
+
 // The current context is shared by the process MTA, and per-thread for
 // STAs. The apartment owns one reference until final uninitialization.
 // A detached context must not call into a later STA reusing the thread.
@@ -358,16 +360,14 @@ static uint32_t API context_query(ComContext *ctx, const Guid *iid, void **out) 
 static uint32_t API context_invoke(ComContext *ctx, uint32_t (API *invoke)(void *), void *data,
                                const Guid *iid, int method, void *target) {
     (void)target;
-    if (!invoke || !data || !iid || method < 3 || equal_id(iid, &context_unknown_id))
+    // The .NET runtime names method 2 of its own interface identifier.
+    if (!invoke || !data || !iid || method < 0 || equal_id(iid, &context_unknown_id))
         return INVALID_ARG;
     if (__atomic_load_n(&ctx->disconnected, __ATOMIC_ACQUIRE)) return 0x80010108;
     uint32_t apt, owner, hr = caller(&apt, &owner);
     if (hr) return hr;
     if (owner != ctx->owner) return DENIED;
-    // Without an apartment proxy, never run a foreign STA callback on
-    // this thread. Within the context preserve the callback's HRESULT.
-    if (apt != ctx->apartment) return WRONG_THREAD;
-    return invoke(data);
+    return context_run(ctx->apartment, &ctx->disconnected, invoke, data);
 }
 static void context_leave(uint32_t apt) {
     enter();
@@ -378,6 +378,7 @@ static void context_leave(uint32_t apt) {
         *p = ctx->next;
         __atomic_store_n(&ctx->disconnected, 1, __ATOMIC_RELEASE);
     }
+    context_refuse(apt);
     leave();
     if (ctx) context_release(ctx);
 }

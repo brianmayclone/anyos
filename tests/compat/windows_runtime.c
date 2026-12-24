@@ -379,7 +379,6 @@ static void test_com_context(void) {
     Invoke invoke = (*(Invoke **)obj)[3];
     (*(Release **)identity)[2](identity);
     if (invoke(obj, context_probe, &data, unknown, 3, NULL) != 0x80070057 ||
-        invoke(obj, context_probe, &data, callback, 2, NULL) != 0x80070057 ||
         invoke(obj, context_probe, &data, callback, 3, NULL) != 0x8000000b || calls != 1)
         ExitProcess(3351);
     CoUninitialize();

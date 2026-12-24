@@ -423,7 +423,7 @@ static int rot_pump(u32 apt, u32 owner) {
 
 #ifdef _WIN64
 int wxe_pump_activation(void) {
-    int served = remote_pump();
+    int served = context_pump() | marshal_pump() | remote_pump();
     if (!__atomic_load_n(&rot_count, __ATOMIC_RELAXED)) return served;
     u32 apt, owner;
     if (caller(&apt, &owner) || !apt) return served;

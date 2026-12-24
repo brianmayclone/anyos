@@ -167,8 +167,9 @@ static u32 class_create(Registration *r, Object **instance) {
 // Called on the registering STA. Pin the slot across arbitrary callbacks,
 // including a reentrant revoke or an apartment shutdown during CreateInstance.
 static int sta_pump(void);
+static int marshal_pump(void);
 int wxe_pump_activation(void) {
-    int handled = sta_pump() | remote_pump();
+    int handled = context_pump() | marshal_pump() | sta_pump() | remote_pump();
     if (!__atomic_load_n(&local_count, __ATOMIC_RELAXED) &&
         !__atomic_load_n(&class_client_count, __ATOMIC_RELAXED) &&
         !__atomic_load_n(&rot_count, __ATOMIC_RELAXED)) return handled;

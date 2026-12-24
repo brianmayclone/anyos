@@ -481,7 +481,7 @@ static u32 sta_unmarshal(const Guid *key, const Guid *iid, void **out) {
         return WRONG_THREAD;
     }
     enter();
-    for (unsigned i = 0; i < 256; ++i) {
+    for (unsigned i = 0; i < MARSHAL_ENTRIES; ++i) {
         struct MarshalEntry *e = &marshal_entries[i];
         if (!e->value || e->revoked || (!e->strong && e->readers) ||
             e->readers == UINT32_MAX || e->owner != owner ||
