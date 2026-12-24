@@ -514,6 +514,11 @@ fn comet_lake_reports_refusal_stage_without_submitting_work() {
     for (reg, value, reason) in [
         (0x7019c, 0x400000, "no matching stable linear plane"),
         (0x7019c, 0x200004, "no matching stable linear plane"),
+        (0x701ac, 0x200024, "no matching stable linear plane"),
+        (0x701ac, 0x201020, "no matching stable linear plane"),
+        (0x43208, 1 << 31, "display compression is on"),
+        (0x6f800, 1 << 31, "panel self refresh is on"),
+        (0x6f900, 1 << 31, "panel self refresh is on"),
         (MI, 0x300, "engine busy or already configured"),
         (PRIVATE_PAT, u32::MAX, "unreadable private PAT"),
     ] {
@@ -524,6 +529,21 @@ fn comet_lake_reports_refusal_stage_without_submitting_work() {
         assert_eq!(m.submissions, 0);
         assert!(m.gtt[256..263].iter().all(|&pte| pte == 0));
         assert!(!m.retained);
+    }
+}
+
+#[test]
+fn only_the_address_of_the_live_surface_counts() {
+    // As a ThinkPad P15s shows it: SURF 0, SURFLIVE 0x20, self refresh prepared but off
+    for (live, good) in [(0x200000, true), (0x200fe0, true), (0x200024, false), (0x201020, false)] {
+        let io = Mock::new(false);
+        io.0.lock().unwrap().regs.extend([
+            (0x701ac, 0x200020), (0x6f800, 0x100001), (0x6f900, 0x2811), (0x68180, 0x9080_0000),
+        ]);
+        let mut blit = probe(&COMET, &FB, io.clone()).unwrap();
+        assert!(blit.ready());
+        io.0.lock().unwrap().regs.insert(0x701ac, live);
+        assert_eq!(blit.ready(), good, "{live:x}");
     }
 }
 

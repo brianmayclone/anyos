@@ -189,6 +189,8 @@ class Registers:
             return engine.read_index << 8 | engine.write_index
         if at == 0x44200:
             return v.get(at, 0) & 1 << 31 | self.pending()
+        if at - pipe == 0x1AC and self.reads[at] % 2:  # seen on a ThinkPad P15s, may come and go
+            return v.get(at, 0) | 0x20
         return v.get(at, 0)
 
     def write(self, at, value):

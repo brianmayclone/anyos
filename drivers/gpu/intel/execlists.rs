@@ -51,6 +51,16 @@ const MOCS_UNCACHED: u32 = 9;
 /// Registers of a plane that must not change while we own the blitter:
 /// CTL, STRIDE, POS, SIZE, SURF, OFFSET and SURFLIVE.
 const PLANE: [u32; 7] = [0, 8, 0xc, 0x10, 0x1c, 0x24, 0x2c];
+/// Bits of SURF and SURFLIVE
+const ADDRESS: u32 = !(PAGE - 1);
+const PROTECTED: u32 = 1 << 2;
+/// FBC, PSR and PSR2, on with bit 31. They may keep showing an older picture,
+/// because nothing tells them what the blitter draws.
+const KEEPERS: [(u32, &str); 3] = [
+    (0x43208, "display compression is on"),
+    (0x6f800, "panel self refresh is on"),
+    (0x6f900, "panel self refresh is on"),
+];
 const WAKE: [(u32, u32); 3] = [(0xa188, 0x130044), (0xa278, 0xd84), (0xa270, 0xd88)];
 
 // Ice Lake splits Forcewake by media instance. Never address a fused-off
@@ -187,7 +197,9 @@ impl<H: LogicalIo> Logical<H> {
     }
 
     fn plane_state(&self) -> [u32; PLANE.len()] {
-        PLANE.map(|offset| self.io.read(self.plane + offset))
+        let mut state = PLANE.map(|offset| self.io.read(self.plane + offset));
+        state[6] &= ADDRESS | PROTECTED; // a P15s has bit 5 of SURFLIVE set
+        state
     }
 
     /// The plane still shows the picture it showed at admission.
@@ -218,7 +230,7 @@ impl<H: LogicalIo> Logical<H> {
             }
         }
         // SURF may hold a pending flip, SURFLIVE is the address in use.
-        if surf != live || surf & 4 != 0 {
+        if (surf ^ live) & ADDRESS != 0 || (surf | live) & PROTECTED != 0 {
             return Err("pending or protected flip");
         }
         if offset != 0 {
@@ -869,6 +881,11 @@ pub(super) fn probe<H: LogicalIo + 'static>(
     // per pipe. Prefer the original primary plane on every pipe first.
     let gen9 = super::blt::gen9(dev.device_id);
     q.describe();
+    for (register, why) in KEEPERS {
+        if q.io.read(register) & (1 << 31) != 0 {
+            return Err(why);
+        }
+    }
     let mut refused = "no plane is on";
     for candidate in 0..if gen9 { 6 } else { 3 } {
         q.plane = 0x70180 + (candidate % 3) * 0x1000 + (candidate / 3) * 0x100;
