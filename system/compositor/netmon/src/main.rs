@@ -94,7 +94,13 @@ struct Menu {
     hover: Action,
     dhcp: Option<u32>,
     renewal: &'static str,
+    /// Last key in the password field, the text cursor blinks from then on
+    typed: u32,
+    caret: bool,
 }
+
+/// Rhythm of the text cursor, as in libanyui
+const BLINK_MS: u32 = 530;
 
 impl Menu {
     /// Room that further wired adapters take in the list
@@ -325,6 +331,8 @@ fn main() {
         hover: Action::None,
         dhcp: None,
         renewal: "",
+        typed: 0,
+        caret: true,
     };
     let mut popup: Option<Popup> = None;
     let reply = window::tray_reply_channel();
@@ -357,10 +365,12 @@ fn main() {
                     menu.hover = hit;
                 }
                 EVT_MOUSE_DOWN => {
+                    menu.typed = now;
                     menu.activate(hit, now);
                     dirty = true;
                 }
                 EVT_KEY_DOWN => {
+                    menu.typed = now;
                     close = menu.key(event.arg1, event.arg2, now);
                     dirty = true;
                 }
@@ -415,6 +425,10 @@ fn main() {
             popup = open(&client, &menu);
             dirty = true;
         }
+        let typing = popup.is_some() && matches!(menu.wifi.view, View::Prompt { .. });
+        let caret = !typing || now.wrapping_sub(menu.typed) / BLINK_MS % 2 == 0;
+        dirty |= caret != menu.caret;
+        menu.caret = caret;
         if dirty {
             if let Some(win) = &popup {
                 panel::draw(win, &menu);
@@ -435,7 +449,8 @@ fn main() {
         // Tray input wakes this process immediately. The timeout services
         // device changes, deferred jobs and the legacy wifimon launcher.
         if reply != 0 && reply != u32::MAX {
-            ipc::evt_chan_wait(reply, client.subscription_id(), interval.min(400));
+            let blink = if typing { BLINK_MS - now.wrapping_sub(menu.typed) % BLINK_MS } else { 400 };
+            ipc::evt_chan_wait(reply, client.subscription_id(), interval.min(400).min(blink));
         } else {
             process::sleep(50);
         }

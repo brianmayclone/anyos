@@ -538,8 +538,10 @@ impl Panel<'_> {
             for i in 0..n.min(29) as i32 {
                 self.s.fill_circle_aa(31 + 9 * i, 145, 2, self.p.text);
             }
-            self.s
-                .fill_rect(27 + n.min(29) as i32 * 9, 137, 1, 16, self.p.accent);
+            if self.m.caret {
+                self.s
+                    .fill_rect(27 + n.min(29) as i32 * 9, 137, 1, 16, self.p.accent);
+            }
             self.text(18, 179, self.p.text, 0, 13, t("Connect automatically"));
             self.toggle(177, *remember);
             if w.message.is_empty() && !ap.security.accepts(b"a") {
