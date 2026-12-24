@@ -13,6 +13,7 @@ EXPORTS
     MsiGetActiveDatabase @49
     MsiGetComponentStateW @51
     MsiGetMode @64
+    MsiGetProductCodeA @65
     MsiGetProductCodeW @66
     MsiGetProductInfoA @67
     MsiGetProductInfoW @70
@@ -45,6 +46,8 @@ EXPORTS
     MsiRecordSetInteger @121
     MsiRecordSetStringA @124
     MsiRecordSetStringW @125
+    MsiReinstallFeatureA @126
+    MsiReinstallFeatureW @129
     MsiSetExternalUIA @136
     MsiSetExternalUIW @137
     MsiSetInternalUI @141
