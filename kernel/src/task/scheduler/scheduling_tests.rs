@@ -502,7 +502,7 @@ pub(crate) fn reject_before_switch(ctx: &mut TestContext) {
 
 pub(crate) fn numa_tiebreak(ctx: &mut TestContext) {
     let pick = |start, loads: [usize; 4], distances: [u8; 4]| {
-        Scheduler::by_load_and_distance(4, start, |cpu| loads[cpu], |cpu| distances[cpu])
+        Scheduler::by_load_and_distance(4, start, |cpu| loads[cpu], |cpu| distances[cpu].into())
     };
     ctx.expect_eq(pick(0, [0; 4], [25, 20, 0, 0]), 2, "local idle wins");
     ctx.expect_eq(pick(3, [0; 4], [25, 20, 0, 0]), 3, "ties rotate locally");

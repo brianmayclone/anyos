@@ -252,7 +252,7 @@ The ARM64 port boots to kernel_main with working MMU, GICv3 interrupts, Generic 
 - LAPIC timer at 1000 Hz (1 ms time slices) for preemption
 - Thread states include `Ready`, `Running`, `Blocked`, `Terminated` and `Stopped`
 - Context switch saves/restores: RAX-RDI, R8-R15, RSP, RBP, RIP, RFLAGS, CR3, FPU state
-- Lazy FPU switching via CR0.TS flag (only saves/restores 512-byte `FxState` when needed)
+- Lazy FPU switching via CR0.TS flag. XSAVE covers x87, SSE, AVX and, where all CPUs have it, AVX-512 (2,688 bytes). XSAVEOPT leaves out what did not change. Without XSAVE the kernel uses FXSAVE
 - Per-CPU idle threads, one scheduler lock with `try_lock()` contention handling
 - POSIX process model: `fork`, `exec`, `waitpid`, `pipe`, `dup2`, `signals`
 
@@ -340,7 +340,8 @@ start sequentially on a temporary stack and acknowledge startup only
 after switching to their dedicated stack. The BSP can then reuse the
 temporary stack. A timeout ends enumeration and parks a late AP.
 
-The scheduler compares runnable load first. On equal loads it prefers
+The scheduler compares runnable load first. On equal loads it prefers a core
+of which no other hardware thread is busy (`scheduler/core_class.rs`), then
 the NUMA node of the spawning or previously assigned CPU, then closer
 nodes according to the ACPI SLIT. It rotates ties at equal distance.
 The existing affinity and pinned continuation rules still apply.
@@ -402,6 +403,22 @@ references, and releases pages in a batch across arena boundaries.
 3. `load_elf()` / `load_flat()` -- Map program segments with NX flags, zero BSS
 4. Thread starts at entry point in Ring 3 via `iret` (ASLR-randomised stack)
 5. `sys_exit(code)` -- Thread terminates, pages freed
+
+### Idle CPUs on x86-64
+
+After three idle timer interrupts, a CPU other than the first takes only every
+50th one and may enter deeper sleep states up to C3 through `MWAIT`
+(`arch/x86/power/quiet.rs`). Work for it arrives as an interrupt from the
+sender, which ends the rest. The first CPU keeps the clock and its 1000 Hz.
+Processors whose local timer stops in deep sleep or whose cycle counter is not
+constant keep the full timer rate and the light sleep state.
+
+### Copying memory in the kernel and in programs
+
+`memcpy`, `memmove` and `memset` share `libs/stdlib/src/mem/small.rs`. Up to 64
+bytes they use a few overlapping loads and stores, up to 256 bytes steps of 32.
+Longer ones use `rep movsb` on processors that announce fast byte strings
+(ERMS), otherwise `rep movsq`.
 
 ### 2 MiB pages for programs on x86-64
 
@@ -737,6 +754,15 @@ probe repeatedly opens the same file, so it includes cache hits.
 |   NIC Drivers    |  See table below
 +------------------+
 ```
+
+**Lost TCP segments** (`net/tcp/sack.rs`): both sides exchange selective
+acknowledgments (SACK) if the peer offers them, and the sender repeats only the
+gaps. Without them, three repeated acknowledgments make it repeat the first
+missing segment. The retransmission timer remains for everything else.
+
+**Bursts** (`net/large.rs`): TCP hands up to 64 KiB to an adapter that cuts
+them into segments and computes the checksums itself. virtio-net and Intel's
+82540 to 82574 do. For all other adapters the kernel cuts them.
 
 ### Network Drivers
 

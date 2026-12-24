@@ -184,6 +184,10 @@ pub static SUITE: TestSuite = TestSuite {
         #[cfg(target_arch = "x86_64")]
         TestCase { name: "kernel_threads_take_interrupts", run: kernel_threads_take_interrupts },
         TestCase {
+            name: "whole_cores_first",
+            run: |ctx| ctx.expect_true(scheduler::kunit_whole_cores_first(), "placement prefers a free core"),
+        },
+        TestCase {
             name: "reaper_frees_unwatched_helper",
             run: test_reaper_frees_unwatched_helper,
         },

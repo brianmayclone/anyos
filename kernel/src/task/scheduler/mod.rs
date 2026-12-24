@@ -1409,7 +1409,7 @@ impl Scheduler {
             if crate::memory::numa::node_count() > 1 {
                 lightest_cpu = Self::choose_lightest(n_cpus, 0, Some(busiest_cpu), |cpu| {
                     if self.threads[idx].cpu_mask & (1 << cpu) == 0 { usize::MAX } else { aff_count[cpu] as usize }
-                });
+                }, |_| false);
             }
             let tid = self.threads[idx].tid;
             let priority = self.threads[idx].priority;
@@ -1484,35 +1484,52 @@ impl Scheduler {
         })
     }
 
+    /// Whether another thread of the same core has work. Both would share it.
+    #[inline]
+    fn core_shared(&self, cpu: usize) -> bool {
+        let mut others = core_class::siblings(cpu);
+        while others != 0 {
+            let other = others.trailing_zeros() as usize;
+            others &= others - 1;
+            if other < self.num_cpus() && self.effective_cpu_load(other) != 0 {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Keep a thread near its previous CPU (or the spawning CPU for a
-    /// new thread) when loads match. On UMA the constant distance folds
-    /// away and the first idle CPU still ends the scan immediately.
+    /// new thread) when loads match. Among equal CPUs one with a core of its
+    /// own comes first, `shared` tells. An idle one ends the scan at once.
     fn choose_lightest(
         n: usize,
         start: usize,
         origin: Option<usize>,
         load: impl Fn(usize) -> usize,
+        shared: impl Fn(usize) -> bool,
     ) -> usize {
+        const SHARED: u16 = 1 << 8;
         #[cfg(target_arch = "x86_64")]
         if crate::memory::numa::node_count() > 1 {
             use crate::memory::numa;
             let source = numa::cpu_node(origin.unwrap_or_else(get_cpu_id));
             return Self::by_load_and_distance(n, start, load, |cpu| {
                 let target = numa::cpu_node(cpu);
-                if source == target { 0 } else { numa::distance(source, target) }
+                let far = if source == target { 0 } else { u16::from(numa::distance(source, target)) };
+                far + if shared(cpu) { SHARED } else { 0 }
             });
         }
-        Self::by_load_and_distance(n, start, load, |_| 0)
+        Self::by_load_and_distance(n, start, load, |cpu| if shared(cpu) { SHARED } else { 0 })
     }
 
     fn by_load_and_distance(
         n: usize,
         start: usize,
         load: impl Fn(usize) -> usize,
-        distance: impl Fn(usize) -> u8,
+        distance: impl Fn(usize) -> u16,
     ) -> usize {
         let mut best = start;
-        let mut score = (usize::MAX, u8::MAX);
+        let mut score = (usize::MAX, u16::MAX);
         for cpu in (start..n).chain(0..start) {
             let len = load(cpu);
             if len > score.0 || (len == score.0 && score.1 == 0) {
@@ -1534,7 +1551,8 @@ impl Scheduler {
         let n = self.num_cpus();
         // Keep rotating among equally loaded, equally close CPUs.
         let start = ROUND_ROBIN_COUNTER.fetch_add(1, Ordering::Relaxed) as usize % n;
-        Self::choose_lightest(n, start, origin, |cpu| self.effective_cpu_load(cpu))
+        Self::choose_lightest(n, start, origin, |cpu| self.effective_cpu_load(cpu),
+            |cpu| self.core_shared(cpu))
     }
 
     fn allowed_cpu(&self, mask: u64, origin: usize) -> usize {
@@ -1543,7 +1561,7 @@ impl Scheduler {
         let n = self.num_cpus();
         Self::choose_lightest(n, origin, Some(origin), |cpu| {
             if mask & (1 << cpu) == 0 { usize::MAX } else { self.effective_cpu_load(cpu) }
-        })
+        }, |cpu| self.core_shared(cpu))
     }
 
     /// Short bursts between sleeps indicate event-driven display work.
@@ -1585,7 +1603,7 @@ impl Scheduler {
         if class != 0 {
             return Self::choose_lightest(n, preferred, Some(preferred), |cpu| {
                 core_class::score(cpu, mask, class, self.effective_cpu_load(cpu))
-            });
+            }, |cpu| self.core_shared(cpu));
         }
         if mask & (1 << preferred) == 0 {
             return self.allowed_cpu(mask, preferred);
@@ -1666,7 +1684,7 @@ impl Scheduler {
         // Start on the current CPU, so an equal load cannot displace it.
         Self::choose_lightest(n, current_cpu, Some(current_cpu), |cpu| {
             if mask & (1 << cpu) == 0 { usize::MAX } else if cpu == current_cpu { local_backlog } else { self.effective_cpu_load(cpu) }
-        })
+        }, |cpu| cpu != current_cpu && self.core_shared(cpu))
     }
 
     #[inline]
@@ -2707,6 +2725,34 @@ pub fn schedule_tick() -> bool {
     true
 }
 
+/// Eight CPUs, two on each core: load decides, then a core of its own, and
+/// only then the place where the search starts.
+#[cfg(feature = "kunit")]
+pub fn kunit_whole_cores_first() -> bool {
+    let pick = |load: [usize; 8], start: usize| {
+        Scheduler::choose_lightest(8, start, Some(0), |c| load[c], |c| load[c ^ 1] != 0)
+    };
+    pick([0; 8], 3) == 3
+        && pick([1, 0, 0, 0, 0, 0, 0, 0], 1) == 2
+        && pick([1, 0, 1, 0, 1, 0, 0, 0], 0) == 6
+        && pick([1, 0, 1, 0, 1, 0, 1, 0], 0) == 1
+        && pick([1, 1, 1, 1, 1, 1, 2, 0], 0) == 7
+        && pick([2, 2, 1, 0, 2, 2, 2, 2], 4) == 3
+}
+
+/// Time that an idle CPU has spent between two timer interrupts.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn account_idle(cpu: usize, ticks: u32) {
+    for count in [&TOTAL_SCHED_TICKS, &IDLE_SCHED_TICKS, &PER_CPU_TOTAL[cpu], &PER_CPU_IDLE[cpu]] {
+        count.fetch_add(ticks, Ordering::Relaxed);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn cpu_idle(cpu: usize) -> bool {
+    !PER_CPU_HAS_THREAD[cpu].load(Ordering::Relaxed)
+}
+
 /// A remote wakeup requests a scheduling decision, not a CPU time sample.
 /// Only an idle CPU waits for the scheduler lock, and only briefly.
 #[cfg(target_arch = "x86_64")]
@@ -3354,6 +3400,8 @@ fn schedule_inner(source: ScheduleSource) -> bool {
             sched.threads[next_idx].last_cpu = cpu_id;
             sched.adopt_affinity_if_movable(next_idx, cpu_id);
 
+            #[cfg(target_arch = "x86_64")]
+            crate::arch::x86::power::quiet::busy(cpu_id);
             PER_CPU_HAS_THREAD[cpu_id].store(true, Ordering::Relaxed);
             PER_CPU_CURRENT_TID[cpu_id].store(next_tid, Ordering::Relaxed);
             PER_CPU_IS_USER[cpu_id]

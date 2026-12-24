@@ -34,6 +34,7 @@ const MOVE_AFTER: u8 = 10;
 impl Scheduler {
     /// On the first CPU, with the scheduler held
     pub(super) fn rescue(&mut self) {
+        self.call_resting_cpu();
         for cpu in 1..self.num_cpus() {
             if self.per_cpu[cpu].run_queue.is_empty() || self.running_work(cpu) {
                 WAITED[cpu].store(0, Ordering::Relaxed);
@@ -50,6 +51,25 @@ impl Scheduler {
             }
             if waited % MOVE_AFTER == 0 {
                 self.evacuate(cpu);
+            }
+        }
+    }
+
+    /// An idle CPU takes waiting threads from the others when it looks for
+    /// work. One with a slow timer rarely does so by itself.
+    fn call_resting_cpu(&self) {
+        #[cfg(target_arch = "x86_64")]
+        {
+            use crate::arch::x86::power::quiet;
+            let n = self.num_cpus();
+            if !quiet::any_resting()
+                || !(0..n).any(|c| !self.per_cpu[c].run_queue.is_empty() && self.running_work(c))
+            {
+                return;
+            }
+            let resting = (1..n).filter(|c| quiet::resting(*c) && self.effective_cpu_load(*c) == 0);
+            if let Some(cpu) = resting.min_by_key(|c| self.core_shared(*c)) {
+                record_pending_kick(0, Some(cpu));
             }
         }
     }

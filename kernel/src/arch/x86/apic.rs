@@ -425,5 +425,6 @@ pub fn timer_irq_handler(_irq: u8) {
         super::pit::backup();
         crate::task::scheduler::desktop_watch::tick();
     }
+    super::power::quiet::tick();
     crate::task::scheduler::schedule_tick();
 }
