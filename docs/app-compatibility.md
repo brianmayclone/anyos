@@ -143,11 +143,11 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | [gVim 9.2.1563](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved, edited and reloaded a text file. Menu and toolbar remain incomplete. |
 | [jq 1.8.2](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Extracted `[12, 30, 50]` from a local JSON file and exited successfully. |
 | [LibreOffice 26.8.3.1](wxe/cli.md#libreoffice) | Windows · WXE | ? | ✗ | The version check passes. [Writer](https://github.com/brianmayclone/anyos/issues/7) exits during startup. Use LXE to edit documents. |
-| [Microsoft Excel](wxe/office.md) | Windows · WXE | ✓ | ✗ | A resource error blocks the workbook. |
-| [Microsoft Outlook](https://github.com/brianmayclone/anyos/issues/1020) | Windows · WXE | ✓ | ✗ | Stops during MAPI initialization. |
-| [Microsoft PowerPoint](wxe/office.md) | Windows · WXE | ✓ | ✗ | A resource error blocks the presentation. |
-| [Microsoft Teams](https://github.com/brianmayclone/anyos/issues/1407) | Windows · WXE | ? | ✗ | The extracted client passes [NCrypt checks](https://github.com/brianmayclone/anyos/issues/1531) and starts logging. No window appears. Guest registration remains unverified. |
-| [Microsoft Word](https://github.com/brianmayclone/anyos/issues/1202) | Windows · WXE | ✓ | ✗ | The ribbon and [File → Open](../assets/screenshots/anyos-word-open-wxe.png) appear. Opening DOCX, RTF and TXT still fails. |
+| [Microsoft Excel](wxe/office.md) | Windows · WXE | ✓ | ? | Start page verified. New workbooks need a Microsoft sign-in, which is untested. |
+| [Microsoft Outlook](https://github.com/brianmayclone/anyos/issues/1020) | Windows · WXE | ✓ | ? | Folders of a profile without an account verified. Mail accounts and writing are untested. |
+| [Microsoft PowerPoint](wxe/office.md) | Windows · WXE | ✓ | ? | Start page verified. New presentations need a Microsoft sign-in, which is untested. |
+| [Microsoft Teams](https://github.com/brianmayclone/anyos/issues/1407) | Windows · WXE | ? | ? | Welcome page and Microsoft sign-in page verified with a local WebView2 runtime. Account access and calls untested. |
+| [Microsoft Word](wxe/office.md) | Windows · WXE | ✓ | ? | Opened an empty document. Editing needs a Microsoft sign-in, which is untested. |
 | [Minetest 5.5.1](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | A C++ exception during startup stops the game. |
 | [Mosaic Studio](../examples/compat/mosaic/) | Windows · WXE | ? | ✓ | Edited and saved the same scene as the Linux sample using software rendering. |
 | [Notepad++ 8.9.9.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved and reopened two lines with the complete portable distribution. All 15 bytes matched. Menu and toolbar were missing. |
