@@ -641,8 +641,9 @@ stricter default list.
 Every token holds `SeChangeNotifyPrivilege` and no other privilege. `AdjustTokenPrivileges`
 and `CreateRestrictedToken` can remove it from a token. A new process has it again.
 
-Not implemented: `WRITE_RESTRICTED`, and limits for messages and the clipboard without a job. `SetSecurityInfo`, `SetNamedSecurityInfoW` and
-`AddConditionalAce` report `ERROR_NOT_SUPPORTED`, `MiniDumpWriteDump` writes no dump. PE32
+Not implemented: `WRITE_RESTRICTED`, and limits for messages and the clipboard without a job. `SetSecurityInfo` changes the access list of services
+only, for PE32 and PE32+. For other objects it reports `ERROR_NOT_SUPPORTED`, as do
+`AddConditionalAce` and, for PE32+, `SetNamedSecurityInfoW`. `MiniDumpWriteDump` writes no dump. PE32
 programs are limited too, but cannot create such tokens.
 Test: `tests/compat/windows_restricted_token.c`.
 

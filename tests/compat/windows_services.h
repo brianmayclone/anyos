@@ -44,11 +44,10 @@ static int test_service_security(uintptr_t sc, const uint16_t *name, uintptr_t o
         GetProcAddress(module, "SetSecurityInfo");
     unsigned short *list = NULL;
     void *held = NULL;
-    // 32-bit programs have no SetSecurityInfo for services yet.
-    if (sizeof(void *) == 8 && (!all || !get_info || !set_info || get_info(all, 2, 4, NULL, NULL, (void **)&list, NULL, &held) || !held ||
+    if (!all || !get_info || !set_info || get_info(all, 2, 4, NULL, NULL, (void **)&list, NULL, &held) || !held ||
         !list || list[1] != 92 || list[2] != 4 || set_info(all, 2, 1, sd, NULL, NULL, NULL) != 50 ||
         set_info(0, 2, 4, NULL, NULL, list, NULL) != 6 || set_info(all, 2, 4, NULL, NULL, list, NULL) ||
-        query(all, 4, copy, 0, &bytes) || bytes != 112))
+        query(all, 4, copy, 0, &bytes) || bytes != 112)
         return 566;
     if (!all || !set || !query || !change || !config || set(all, 8, sd) || GetLastError() != 50 ||
         !set(all, 4, sd) || !QueryServiceStatus(old, status) || OpenServiceW(sc, name, 4) ||

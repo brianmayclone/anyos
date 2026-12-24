@@ -1039,17 +1039,12 @@ void WIN(BuildTrusteeWithSidW, 8) BuildTrusteeWithSidW(Trustee *trustee, const v
     // No multiple trustee, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN
     if (trustee) *trustee = (Trustee){0, 0, 0, 0, id};
 }
-#ifndef _M_IX86
-// anyOS stores no access list with an object and evaluates no conditions.
-// Say so, the caller must not believe that its rule is in force.
-int WIN(AddConditionalAce, 32) AddConditionalAce(WxeAcl *acl, u32 revision, u32 flags, u32 type, u32 mask, const u8 *id, const u16 *condition,
-                      u32 *length) {
-    (void)acl, (void)revision, (void)flags, (void)type, (void)mask, (void)id, (void)condition, (void)length;
-    return error(50);
-}
 enum { SE_SERVICE = 2 };
-int SetServiceObjectSecurity(uintptr_t, u32, const u32 *);
-int QueryServiceObjectSecurity(uintptr_t, u32, void *, u32, u32 *);
+#ifdef _M_IX86
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
+#endif
+int WIN(SetServiceObjectSecurity, 12) SetServiceObjectSecurity(uintptr_t, u32, const u32 *);
+int WIN(QueryServiceObjectSecurity, 20) QueryServiceObjectSecurity(uintptr_t, u32, void *, u32, u32 *);
 u32 WIN(SetSecurityInfo, 28) SetSecurityInfo(uintptr_t object, u32 type, u32 info, const void *owner, const void *group, const void *dacl,
                     const void *sacl) {
     (void)owner, (void)group, (void)sacl;
@@ -1068,6 +1063,14 @@ u32 WIN(SetSecurityInfo, 28) SetSecurityInfo(uintptr_t object, u32 type, u32 inf
     u32 status = SetServiceObjectSecurity(object, 4, sd) ? 0 : GetLastError();
     sid_free(sd);
     return status;
+}
+#ifndef _M_IX86
+// anyOS stores no access list with an object and evaluates no conditions.
+// Say so, the caller must not believe that its rule is in force.
+int WIN(AddConditionalAce, 32) AddConditionalAce(WxeAcl *acl, u32 revision, u32 flags, u32 type, u32 mask, const u8 *id, const u16 *condition,
+                      u32 *length) {
+    (void)acl, (void)revision, (void)flags, (void)type, (void)mask, (void)id, (void)condition, (void)length;
+    return error(50);
 }
 u32 WIN(SetNamedSecurityInfoW, 28) SetNamedSecurityInfoW(const u16 *name, u32 type, u32 info, const void *owner, const void *group, const void *dacl,
                           const void *sacl) {
@@ -1355,7 +1358,6 @@ u32 wxe_directory_mode(const WxeDescriptor *d, u32 *mode) {
 
 // Files and directories only, and only lists the native mode can express.
 DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
-DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 // Trustees given by SID look the same in both character sets.
 u32 WIN(SetEntriesInAclA, 16)
 SetEntriesInAclA(u32 count, const ExplicitAccess *entries, const WxeAcl *old, WxeAcl **result) {
@@ -1712,7 +1714,6 @@ u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 inf
     if (sacl) *sacl = NULL;
     if (!object) return 6;
     if (!descriptor || !info) return 87;
-#ifndef _M_IX86
     if (type == SE_SERVICE && info == 4) {
         u32 size = 0;
         if (QueryServiceObjectSecurity(object, 4, NULL, 0, &size) || GetLastError() != 122) return GetLastError();
@@ -1727,6 +1728,7 @@ u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 inf
         *descriptor = sd;
         return 0;
     }
+#ifndef _M_IX86
     if (type == 6 && !(info & ~7u) && GetFileType(object) == 3) {
         uintptr_t parts = (uintptr_t)info << 32;
         u32 size = (u32)WxeNamedPipe(13, object, 0, (void *)parts);
