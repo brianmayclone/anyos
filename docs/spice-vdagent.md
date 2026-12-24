@@ -169,12 +169,6 @@ Paket `qemu-system-modules-spice` aus.
 remote-viewer spice://127.0.0.1:5930
 ```
 
-```powershell
-.\scripts\run.ps1 -Uefi -Spice
-# In einem zweiten Terminal
-remote-viewer spice://127.0.0.1:5930
-```
-
 Der Viewer muss verbunden bleiben. Der SPICE-Server lauscht ohne Passwort auf
 dem Loopback-Interface. Auf gemeinsam genutzten Hosts können sich auch andere
 lokale Benutzer verbinden. Unter Linux ist alternativ `--spice-app` mit einem
@@ -184,10 +178,6 @@ passend konfigurierten Viewer möglich.
 
 ```bash
 ./scripts/run.sh --kvm --clipboard
-```
-
-```powershell
-.\scripts\run.ps1 -Uefi -Clipboard
 ```
 
 Dafür muss QEMU sowohl `qemu-vdagent` als auch die Zwischenablage im GTK-Frontend
