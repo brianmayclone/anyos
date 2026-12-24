@@ -394,11 +394,7 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
     hit.on_click(move |_| crate::action(index));
     view.add(&hit);
     let label_width = width - 156;
-    let mut name = if pkg.name == "surf" {
-        String::from("Surf")
-    } else {
-        pkg.name.clone()
-    };
+    let mut name = String::from(pkg.title());
     if ui::measure_text(&name, 1, 14).0 > label_width {
         while ui::measure_text(&name, 1, 14).0 + 15 > label_width && !name.is_empty() {
             name.pop();
@@ -638,7 +634,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
     icon.set_position(x, 86);
     view.add(&icon);
     view.add(&text(
-        &pkg.name,
+        pkg.title(),
         x + 110,
         89,
         inner - 110,
@@ -861,8 +857,10 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             );
         }
         if state.installed.iter().any(|p| p.name == pkg.name) {
-            remove_pill(view, x + 140, 398, move |_| crate::install_package(index, true),
-            );
+            // Without a button to open or update it stands first.
+            let first = status == PkgStatus::Installed && pkg.bundle.is_none();
+            let x = if first { x } else { x + 140 };
+            remove_pill(view, x, 398, move |_| crate::install_package(index, true));
         }
     }
 }

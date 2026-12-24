@@ -190,7 +190,7 @@ impl AppState {
                 }
             }
         }
-        self.packages.sort_by(|a, b| a.name.cmp(&b.name));
+        self.packages.sort_by_cached_key(PackageInfo::sort_key);
         self.base = self.packages.len();
         self.filter();
     }
@@ -282,6 +282,7 @@ impl AppState {
                         .as_ref()
                         .is_some_and(|app| apkg::matches_search(&app.id, &self.search))
                     || apkg::matches_search(&pkg.name, &self.search)
+                    || apkg::matches_search(pkg.title(), &self.search)
                     || apkg::matches_search(&pkg.description, &self.search)
                 {
                     Some(i)

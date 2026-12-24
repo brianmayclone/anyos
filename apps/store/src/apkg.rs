@@ -57,6 +57,35 @@ impl PackageInfo {
 }
 
 /// An installed package record.
+impl PackageInfo {
+    /// The name people see. Programs of anyOS have one in each language.
+    pub fn title(&self) -> &str {
+        if self.name == "surf" {
+            "Surf"
+        } else if self.linux.is_none() && self.android.is_none() && self.bundle.is_some() {
+            anyos_std::i18n::t(&self.name)
+        } else {
+            &self.name
+        }
+    }
+
+    /// Order in lists, letters with marks beside their plain ones.
+    pub fn sort_key(&self) -> String {
+        self.title()
+            .chars()
+            .flat_map(char::to_lowercase)
+            .map(|c| match c {
+                'à' | 'á' | 'â' | 'ä' => 'a',
+                'è' | 'é' | 'ê' | 'ë' => 'e',
+                'ì' | 'í' | 'î' | 'ï' => 'i',
+                'ò' | 'ó' | 'ô' | 'ö' => 'o',
+                'ù' | 'ú' | 'û' | 'ü' => 'u',
+                c => c,
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone)]
 pub struct InstalledEntry {
     pub name: String,
