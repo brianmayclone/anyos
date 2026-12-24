@@ -6,7 +6,7 @@
 use super::{errno, port};
 use std::collections::HashMap;
 use std::ffi::c_int;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -63,20 +63,43 @@ struct Queue {
     helpers: HashMap<c_int, (u64, i16)>,
 }
 
-static QUEUES: Mutex<Option<HashMap<c_int, Queue>>> = Mutex::new(None);
+/// Copies of a descriptor lead to the same queue.
+static QUEUES: Mutex<Option<HashMap<c_int, Arc<Mutex<Queue>>>>> = Mutex::new(None);
+
+fn queue_of(kq: c_int) -> Option<Arc<Mutex<Queue>>> {
+    QUEUES.lock().unwrap().as_ref()?.get(&kq).cloned()
+}
+
+/// `to` is a new number for what `from` is.
+pub fn copied(from: c_int, to: c_int) {
+    if to < 0 || from == to {
+        return;
+    }
+    let mut all = QUEUES.lock().unwrap();
+    let Some(all) = all.as_mut() else { return };
+    let old = match all.get(&from).cloned() {
+        Some(queue) => all.insert(to, queue),
+        None => all.remove(&to),
+    };
+    release(old);
+}
+
+/// What an entry held, if no other descriptor leads to it.
+fn release(old: Option<Arc<Mutex<Queue>>>) {
+    let Some(old) = old.and_then(Arc::into_inner) else { return };
+    for (helper, key) in old.into_inner().unwrap().helpers {
+        if key.1 == PORT {
+            port::unwatch_port(key.0 as u32, helper);
+        }
+        unsafe { libc::close(helper) };
+    }
+}
 
 pub unsafe extern "C" fn kqueue() -> c_int {
     let fd = libc::epoll_create1(0);
     if fd >= 0 {
         // A closed queue may have left an entry with the same number.
-        if let Some(old) = QUEUES.lock().unwrap().get_or_insert_default().insert(fd, Queue::default()) {
-            for (helper, key) in old.helpers {
-                if key.1 == PORT {
-                    port::unwatch_port(key.0 as u32, helper);
-                }
-                libc::close(helper);
-            }
-        }
+        release(QUEUES.lock().unwrap().get_or_insert_default().insert(fd, Default::default()));
     }
     fd
 }
@@ -424,10 +447,8 @@ unsafe fn events_of(kq: c_int, changes: &[Event64], room: usize, timeout: *const
     let mut out: Vec<Event64> = Vec::new();
     let mut files_ready = false;
     {
-        let mut all = QUEUES.lock().unwrap();
-        let Some(queue) = all.as_mut().and_then(|q| q.get_mut(&kq)) else {
-            return Err(libc::EBADF);
-        };
+        let queue = queue_of(kq).ok_or(libc::EBADF)?;
+        let queue = &mut *queue.lock().unwrap();
         for all in changes {
             let e = all.event;
             let result = change(kq, queue, all);
@@ -475,14 +496,11 @@ unsafe fn events_of(kq: c_int, changes: &[Event64], room: usize, timeout: *const
         if n < 0 {
             return Err(last_error());
         }
-        let mut all = QUEUES.lock().unwrap();
-        let Some(queue) = all.as_mut().and_then(|q| q.get_mut(&kq)) else {
-            return Err(libc::EBADF);
-        };
+        let queue = queue_of(kq).ok_or(libc::EBADF)?;
+        let queue = &mut *queue.lock().unwrap();
         for e in &raw[..n as usize] {
             report(kq, queue, e, &mut out, room);
         }
-        drop(all);
         if !out.is_empty() || (n == 0 && deadline.is_some_and(|d| super::time::mach_absolute_time() >= d)) {
             return Ok(out);
         }

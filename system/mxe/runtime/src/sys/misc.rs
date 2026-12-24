@@ -100,7 +100,14 @@ pub unsafe extern "C" fn dup2(from: c_int, to: c_int) -> c_int {
     if to == 2 && from > 2 && crate::DEBUG.load(std::sync::atomic::Ordering::Relaxed) {
         return to;
     }
-    libc::dup2(from, to)
+    let r = libc::dup2(from, to);
+    super::kqueue::copied(from, r);
+    r
+}
+pub unsafe extern "C" fn dup(from: c_int) -> c_int {
+    let r = libc::dup(from);
+    super::kqueue::copied(from, r);
+    r
 }
 pub unsafe extern "C" fn mincore(at: *mut c_void, len: usize, out: *mut u8) -> c_int {
     libc::mincore(at, len, out)

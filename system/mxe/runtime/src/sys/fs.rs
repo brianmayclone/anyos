@@ -67,7 +67,11 @@ pub unsafe extern "C" fn fcntl(fd: c_int, command: c_int, arg: usize) -> c_int {
                 6 => libc::F_SETOWN,
                 same => same,
             };
-            libc::fcntl(fd, command, arg)
+            let r = libc::fcntl(fd, command, arg);
+            if command == libc::F_DUPFD {
+                super::kqueue::copied(fd, r);
+            }
+            r
         }
         3 => {
             let flags = libc::fcntl(fd, libc::F_GETFL);
@@ -123,7 +127,11 @@ pub unsafe extern "C" fn fcntl(fd: c_int, command: c_int, arg: usize) -> c_int {
             0
         }
         51 | 85 => libc::fsync(fd),
-        67 => libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, arg),
+        67 => {
+            let r = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, arg);
+            super::kqueue::copied(fd, r);
+            r
+        }
         _ => errno::fail(libc::EINVAL),
     }
 }

@@ -311,7 +311,7 @@ fn own(t: &mut Table) {
         "_mxe_gl_create" => crate::gl::create, "_mxe_gl_destroy" => crate::gl::destroy, "_mxe_gl_current" => crate::gl::current,
         "_mxe_gl_many" => crate::gl::many, "mprotect" => misc::mprotect, "sys_icache_invalidate" => misc::code_is_new, "sys_dcache_flush" => misc::zero,
         "pthread_jit_write_protect_np" => misc::zero, "pthread_jit_write_protect_supported_np" => misc::zero, "__clear_cache" => misc::clear_cache,
-        "__vsprintf_chk" => misc::vsprintf_chk, "mxe_tlv_allocate" => tlv::mxe_tlv_allocate, "madvise" => misc::madvise, "mincore" => misc::mincore, "dup2" => misc::dup2, "msync" => misc::msync,
+        "__vsprintf_chk" => misc::vsprintf_chk, "mxe_tlv_allocate" => tlv::mxe_tlv_allocate, "madvise" => misc::madvise, "mincore" => misc::mincore, "dup" => misc::dup, "dup2" => misc::dup2, "msync" => misc::msync,
         "malloc_size" => zones::malloc_size, "malloc_good_size" => misc::good_size,
         "malloc_default_zone" => zones::malloc_default_zone, "malloc_zone_malloc" => zones::malloc_zone_malloc,
         "malloc_zone_calloc" => zones::malloc_zone_calloc, "malloc_zone_realloc" => zones::malloc_zone_realloc, "malloc_zone_valloc" => zones::malloc_zone_valloc,

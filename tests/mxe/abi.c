@@ -187,7 +187,13 @@ static void events(void) {
   pid_t child = fork(); if (!child) { nanosleep(&(struct timespec){0, 20000000}, 0); _exit(0); }
   struct kevent proc = {child, -5, 1, 0x80000000, 0, 0};
   CHECK(kevent(q, &proc, 1, e, 4, &second) == 1 && e[0].ident == (uint64_t)child && e[0].fflags == 0x80000000);
-  waitpid(child, 0, 0); close(q); close(p[0]);
+  waitpid(child, 0, 0); close(p[0]);
+  // A copy of the descriptor is the same queue, and it stays when the first one is closed.
+  int copy = fcntl(q, 67, 0), third = dup(q); CHECK(copy >= 0 && third >= 0);
+  struct kevent both = {10, -10, 1 | 0x20 | 0x40, 0, 0, 0}, now = {10, -10, 0, 0x01000000, 0, 0};
+  CHECK(kevent(copy, &both, 1, e, 4, &none) == 1 && e[0].flags & 0x4000 && e[0].data == 0);
+  CHECK(kevent(third, &now, 1, 0, 0, 0) == 0 && close(q) == 0 && kevent(copy, 0, 0, e, 4, &second) == 1 && e[0].ident == 10);
+  close(copy); close(third);
   puts("events");
 }
 

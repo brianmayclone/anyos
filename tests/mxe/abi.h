@@ -49,7 +49,7 @@ int stat(const char *, struct stat *) __asm("_stat$INODE64"); int fstat(int, str
 int lstat(const char *, struct stat *) __asm("_lstat$INODE64");
 void *opendir(const char *) __asm("_opendir$INODE64"); struct dirent *readdir(void *) __asm("_readdir$INODE64"); int closedir(void *);
 int unlink(const char *); int rmdir(const char *); char *mkdtemp(char *); int mkdir(const char *, uint16_t); int symlink(const char *, const char *);
-int fcntl(int, int, ...); int pipe(int *); off_t lseek(int, off_t, int); int utimensat(int, const char *, const struct timespec *, int);
+int fcntl(int, int, ...); int dup(int); int pipe(int *); off_t lseek(int, off_t, int); int utimensat(int, const char *, const struct timespec *, int);
 char *realpath(const char *, char *) __asm("_realpath$DARWIN_EXTSN");
 void *mmap(void *, size_t, int, int, int, off_t); int munmap(void *, size_t); int mprotect(void *, size_t, int);
 void *malloc(size_t); void free(void *); int posix_memalign(void **, size_t, size_t); size_t malloc_size(void *);
