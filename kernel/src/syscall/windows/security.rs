@@ -192,11 +192,11 @@ impl Trustee {
     }
 
     /// The identity that has to be in force for this trustee, if the caller has it
-    fn identity(&self, uid: u16, gid: u16, owner: bool, logged_in: bool) -> Option<u32> {
+    fn identity(&self, uid: u16, gid: u16, owner: Option<u32>, logged_in: bool) -> Option<u32> {
         let (applies, identity) = match self {
             Self::Everyone => (true, EVERYONE),
             Self::Authenticated => (logged_in, AUTHENTICATED),
-            Self::OwnerRights => (owner, USER),
+            Self::OwnerRights => (owner.is_some(), owner.unwrap_or(0)),
             Self::Administrators => (uid == 0, ADMINISTRATORS),
             Self::User(id) => (*id == u32::from(uid), USER),
             Self::Group(id) => (*id == u32::from(gid), GROUP),
@@ -320,13 +320,27 @@ fn label(sd: u64, offset: u32, kind: Kind) -> Result<MandatoryLabel, u32> {
     Ok(MandatoryLabel { level, restricted })
 }
 
+/// Whether the Administrators group owns a new object. A caller can name
+/// itself or, as an administrator, this group. WXE has no restore privilege.
+fn admin_owner(owner: Trustee) -> Result<bool, u32> {
+    let uid = crate::task::scheduler::current_thread_uid();
+    match owner {
+        Trustee::User(id) if id == u32::from(uid) => Ok(false),
+        Trustee::Administrators if uid == 0 => Ok(true),
+        _ => Err(1307), // ERROR_INVALID_OWNER
+    }
+}
+
 /// The owner or group a self-relative descriptor names by its offset.
 fn principal(sd: u64, offset: &[u8]) -> Result<Trustee, u32> {
     let offset = u32::from_le_bytes(offset.try_into().unwrap());
     if offset < 20 || offset % 4 != 0 {
         return Err(INVALID_DESCRIPTOR);
     }
-    let at = sd.checked_add(offset.into()).ok_or(INVALID_DESCRIPTOR)?;
+    trustee(sd.checked_add(offset.into()).ok_or(INVALID_DESCRIPTOR)?)
+}
+
+fn trustee(at: u64) -> Result<Trustee, u32> {
     let head = copy_user_bytes(at, 8, 8).ok_or(INVALID_DESCRIPTOR)?;
     let len = 8 + 4 * usize::from(head[1].min(15));
     Trustee::sid(&copy_user_bytes(at, len, 68).ok_or(INVALID_DESCRIPTOR)?).map_err(|_| INVALID_DESCRIPTOR)
@@ -349,7 +363,7 @@ impl Policy {
         if header[0] != 1 || header[1] != 0 {
             return Err(INVALID_DESCRIPTOR);
         }
-        if control & 0x8000 == 0 && matches!(kind, Kind::Section | Kind::Event | Kind::Mutex) {
+        if control & 0x8000 == 0 && matches!(kind, Kind::Section | Kind::Event | Kind::Mutex | Kind::Semaphore) {
             // Absolute SECURITY_DESCRIPTOR stores four native pointers
             // after the aligned header. Copy once before following the DACL.
             let narrow = crate::task::scheduler::current_thread_abi()
@@ -359,37 +373,39 @@ impl Policy {
             if bytes[..4] != header[..4] {
                 return Err(INVALID_DESCRIPTOR);
             }
-            if control & !0x150c != 0 || bytes[slot..4 * slot].iter().any(|b| *b != 0) {
+            let pointer = |field: usize| {
+                let mut raw = [0; 8];
+                raw[..slot].copy_from_slice(&bytes[field * slot..(field + 1) * slot]);
+                u64::from_le_bytes(raw)
+            };
+            // Owner, group, system list, discretionary list
+            if control & !0x150f != 0 || pointer(3) != 0 {
                 return Err(NOT_SUPPORTED);
             }
-            let mut raw = [0; 8];
-            raw[..slot].copy_from_slice(&bytes[4 * slot..]);
-            let acl = u64::from_le_bytes(raw);
+            let admin_owner = pointer(1) != 0 && admin_owner(trustee(pointer(1))?)?;
+            if pointer(2) != 0 {
+                trustee(pointer(2))?; // The primary group grants nothing.
+            }
+            let acl = pointer(4);
             if acl == 0 {
-                return Ok(Self::standard(MandatoryLabel::created(kind)));
+                return Ok(Self { admin_owner, ..Self::standard(MandatoryLabel::created(kind)) });
             }
             if control & 4 == 0 || acl % 4 != 0 {
                 return Err(INVALID_DESCRIPTOR);
             }
-            return Self::capture_acl(acl, kind, MandatoryLabel::created(kind));
+            return Ok(Self { admin_owner, ..Self::capture_acl(acl, kind, MandatoryLabel::created(kind))? });
         }
         if control & 0x8000 == 0 {
             return Err(INVALID_DESCRIPTOR);
         }
-        // The owner and primary group are the caller's own, given or not.
-        let own = kind == Kind::Pipe;
-        let mut admin_owner = false;
-        if own && header[4..8] != [0; 4] {
-            let uid = crate::task::scheduler::current_thread_uid();
-            admin_owner = match principal(sd, &header[4..8])? {
-                Trustee::User(id) if id == u32::from(uid) => false,
-                Trustee::Administrators if uid == 0 => true,
-                _ => return Err(1307), // ERROR_INVALID_OWNER
-            };
-        }
+        // Pipes report their descriptor. Its group is always the caller's own.
+        let pipe = kind == Kind::Pipe;
+        let own = pipe || matches!(kind, Kind::Section | Kind::Event | Kind::Mutex | Kind::Semaphore);
+        let admin_owner = own && header[4..8] != [0; 4] && admin_owner(principal(sd, &header[4..8])?)?;
         if own && header[8..12] != [0; 4] {
+            let group = principal(sd, &header[8..12])?;
             let gid = crate::task::scheduler::current_thread_gid();
-            if !matches!(principal(sd, &header[8..12])?, Trustee::Group(id) if id == u32::from(gid)) {
+            if pipe && !matches!(group, Trustee::Group(id) if id == u32::from(gid)) {
                 return Err(NOT_SUPPORTED);
             }
         }
@@ -415,7 +431,7 @@ impl Policy {
                 admin_owner,
                 // A present null list grants everything, an absent one is
                 // the default list.
-                acl: (own && control & 4 != 0).then(Vec::new),
+                acl: (pipe && control & 4 != 0).then(Vec::new),
                 ..Self::standard(label)
             });
         }
@@ -551,7 +567,9 @@ impl Policy {
             // The default is a grant to the user and to administrators.
             return set & USER != 0 || (uid == 0 && set & ADMINISTRATORS != 0);
         };
-        if owner && set & USER != 0 && !self.owner_rights {
+        // The owner is one identity of the caller, which has to be in force.
+        let owner = owner.then_some(if self.admin_owner { ADMINISTRATORS } else { USER });
+        if owner.is_some_and(|owner| set & owner != 0) && !self.owner_rights {
             remaining &= !(READ_CONTROL | WRITE_DAC);
         }
         for rule in rules {

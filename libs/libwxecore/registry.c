@@ -1698,3 +1698,4 @@ NTDLL unsigned NtEnumerateKey(Handle, unsigned, unsigned, void *, unsigned, unsi
 NTDLL unsigned NtNotifyChangeKey(Handle, Handle, void *, void *, uintptr_t *, unsigned, uint8_t, void *, unsigned, uint8_t);
 #endif
 #include "win32/registry_api.h"
+#include "win32/registry_shell.h"
