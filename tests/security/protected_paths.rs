@@ -56,6 +56,11 @@ mod vfs {
             &self.path
         }
     }
+    pub mod fat_drive {
+        pub fn change(_: &str) -> Result<(), super::FsError> {
+            Ok(())
+        }
+    }
     pub mod confined {
         pub fn change(_: &str) -> Result<(), super::FsError> {
             Ok(())

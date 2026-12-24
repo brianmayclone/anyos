@@ -2,6 +2,7 @@
  *   lxe run /opt/linux_posix_timer
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
@@ -80,6 +81,20 @@ static void *other(void *arg) {
     struct timespec limit = {3, 0};
     int sig = sigtimedwait(&set, &info, &limit);
     return (void *)(long)(sig == SIGUSR2 && info.si_code == SI_TIMER && info.si_value.sival_int == 77);
+}
+
+/* State, wait channel and CPU time of every thread, from /proc. */
+static void show_threads(void) {
+    DIR *tasks = opendir("/proc/self/task");
+    char path[80], line[512];
+    for (struct dirent *e; tasks && (e = readdir(tasks));) {
+        if (e->d_name[0] == '.') continue;
+        snprintf(path, sizeof path, "/proc/self/task/%.20s/stat", e->d_name);
+        FILE *f = fopen(path, "r");
+        if (f && fgets(line, sizeof line, f)) printf("linux_posix_timer: thread %s", line);
+        if (f) fclose(f);
+    }
+    if (tasks) closedir(tasks);
 }
 
 int main(int argc, char **argv) {
@@ -204,9 +219,11 @@ int main(int argc, char **argv) {
     check(setitimer(ITIMER_PROF, &cpu, 0) == 0, "ITIMER_PROF");
     long all = now_ms(CLOCK_PROCESS_CPUTIME_ID), own = now_ms(CLOCK_THREAD_CPUTIME_ID);
     rest(600);
-    if (caught) /* Seen once in many runs. Show which thread was charged. */
+    if (caught) { /* Seen twice in many runs. Show which thread was charged. */
         printf("linux_posix_timer: process %ld ms, this thread %ld ms\n",
                now_ms(CLOCK_PROCESS_CPUTIME_ID) - all, now_ms(CLOCK_THREAD_CPUTIME_ID) - own);
+        show_threads();
+    }
     check(caught == 0, "no CPU time in a sleep");
     long used = burn();
     check(used >= 100 && used < 600, "ITIMER_PROF time");

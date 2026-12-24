@@ -4,7 +4,7 @@
  * alarm, setitimer, getitimer, pause, timer_create, real-time signals and the
  * old signal, sigaction and sigprocmask work.
  */
-static volatile int caught, fourth = 8;
+static volatile int caught, sleeper, fourth = 8;
 
 static int call(int nr, int a, const void *b, const void *c) {
     int result;
@@ -12,12 +12,17 @@ static int call(int nr, int a, const void *b, const void *c) {
     return result;
 }
 
-static void note(int sig) { (void)sig; caught++; }
+static void note(int sig) {
+    (void)sig;
+    caught++;
+    /* The child ends only now, however long the host stood still before. */
+    if (sleeper) call(37, sleeper, (void *)9, 0);
+}
 
 static int round_trip(unsigned long flags) {
     struct { void (*handler)(int); unsigned long flags; void *restorer; unsigned long mask[2]; } sa =
         {note, flags, 0, {0, 0}};
-    int soon[2] = {0, 100000000}, rest[2] = {0, 400000000};
+    int soon[2] = {0, 100000000}, rest[2] = {20, 0};
     caught = 0;
     call(174, 14, &sa, 0);                  /* rt_sigaction(SIGALRM) */
     int pid = call(2, 0, 0, 0);             /* fork */
@@ -25,6 +30,7 @@ static int round_trip(unsigned long flags) {
         call(162, (int)rest, 0, 0);         /* nanosleep */
         call(1, 0, 0, 0);
     }
+    sleeper = pid;
     int sender = call(2, 0, 0, 0);
     if (sender == 0) {
         call(162, (int)soon, 0, 0);
@@ -33,6 +39,7 @@ static int round_trip(unsigned long flags) {
     }
     int first = call(7, pid, 0, 0);         /* waitpid */
     int ok = flags ? first == pid : first == -4 && call(7, pid, 0, 0) == pid;
+    sleeper = 0;
     return ok && caught == 1 && call(7, sender, 0, 0) == sender;
 }
 
