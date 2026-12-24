@@ -88,6 +88,19 @@ fn slot_writer(slot_id: FileDescriptor) -> Result<SlotWriter, FsError> {
     Ok(SLOT_WRITERS.get(slot_id as usize).ok_or(FsError::BadFd)?.lock())
 }
 
+/// Opening a file looks it up first and enters it in the table afterwards.
+/// Whoever takes the name away in between would miss this opener, and the
+/// opener would read clusters that belong to another file by then. Both sides
+/// hold the gate of the name. A holder never opens a second file.
+static NAME_GATES: [SlotGate; 64] = [const { SlotGate { held: AtomicBool::new(false) } }; 64];
+
+fn name_gate(path: &str) -> SlotWriter {
+    let hash = path.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+        (hash ^ byte.to_ascii_lowercase() as u64).wrapping_mul(0x100_0000_01b3)
+    });
+    NAME_GATES[(hash >> 32) as usize % NAME_GATES.len()].lock()
+}
+
 const EXFAT_APPEND_BUFFER_MAX: usize = 256 * 1024;
 
 /// Bytes a buffer starting at `offset` takes, so that it ends on a boundary.
@@ -869,6 +882,8 @@ pub(crate) struct ExFatReadAheadDecision {
 enum DetachedReadPrep {
     Unsupported,
     Eof,
+    /// The open file changed in the middle of it.
+    Changed,
     Ready(DetachedRead),
 }
 
@@ -2759,6 +2774,7 @@ fn open_backing(
     }
     sync_open_exfat_path(path, false)?;
     if let Some(plan) = prepare_detached_open(path, flags)? {
+        let _gate = name_gate(path);
         let result = execute_detached_open(plan, mode, required)?;
         return insert_detached_open(result);
     }
@@ -3874,7 +3890,7 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
             || file.position != position
             || file.size != size
         {
-            return Err(FsError::BadFd);
+            return Ok(DetachedReadPrep::Changed);
         }
         file.position = position.saturating_add(reserved as u64);
         if matches!(&backend, DetachedReadBackend::ExFat(_)) {
@@ -3988,7 +4004,7 @@ fn positional_read_lock(slot_id: FileDescriptor) -> Result<VfsLockGuard, FsError
     let file = vfs.as_ref().and_then(|state| state.open_files.get(slot_id as usize))
         .and_then(Option::as_ref).ok_or(FsError::BadFd)?;
     if file.path != *path {
-        return Err(FsError::BadFd);
+        return Err(FsError::Busy);
     }
     Ok(vfs)
 }
@@ -4799,15 +4815,36 @@ pub fn read(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
 }
 
 fn read_disk(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
+    let mut attempts = 0;
+    loop {
+        match try_read_disk(slot_id, buf) {
+            Err(FsError::Busy) => crate::task::scheduler::contention_backoff(&mut attempts),
+            result => return result,
+        }
+    }
+}
+
+/// `Busy`: the file was replaced or changed meanwhile, start again.
+fn try_read_disk(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
+    #[cfg(target_arch = "x86_64")]
+    let before = shm::leaving(slot_id);
     if let Some(file) = tmpfs::get(slot_id) { return file.read(None, buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_mut_ptr(), buf.len(), false) { return result; }
     match prepare_detached_read(slot_id, buf.len())? {
         DetachedReadPrep::Eof => return Ok(0),
+        DetachedReadPrep::Changed => return Err(FsError::Busy),
         DetachedReadPrep::Ready(plan) => {
             let result = execute_detached_read(&plan, buf);
+            #[cfg(target_arch = "x86_64")]
+            if shm::leaving(slot_id) != before {
+                rollback_detached_read(slot_id, &plan, plan.reserved);
+                return Err(FsError::Busy);
+            }
             return finish_detached_read(slot_id, &plan, result);
         }
+        #[cfg(target_arch = "x86_64")]
+        DetachedReadPrep::Unsupported if shm::leaving(slot_id) != before => return Err(FsError::Busy),
         DetachedReadPrep::Unsupported => {}
     }
 
@@ -5027,6 +5064,23 @@ pub fn read_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<u
 }
 
 fn read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+    let mut attempts = 0;
+    loop {
+        #[cfg(target_arch = "x86_64")]
+        let before = shm::leaving(slot_id);
+        let result = try_read_disk_at(slot_id, offset, buf);
+        #[cfg(target_arch = "x86_64")]
+        let same = shm::leaving(slot_id) == before;
+        #[cfg(not(target_arch = "x86_64"))]
+        let same = true;
+        if same && !matches!(result, Err(FsError::Busy)) {
+            return result;
+        }
+        crate::task::scheduler::contention_backoff(&mut attempts);
+    }
+}
+
+fn try_read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.read(Some(offset), buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, Some(offset), buf.as_mut_ptr(), buf.len(), false) { return result; }
@@ -5092,6 +5146,7 @@ fn read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<
             }
             Ok(n)
         }
+        DetachedReadPrep::Changed => Err(FsError::Busy),
         DetachedReadPrep::Unsupported => Err(FsError::NotSupported),
     }
 }

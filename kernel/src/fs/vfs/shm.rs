@@ -3,7 +3,7 @@
 //! separate page references, including after fork and the last close.
 use super::*;
 use crate::memory::{address::PhysAddr, physical, physmap, virtual_mem};
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 const PAGE: usize = 4096;
 pub(crate) const MAX_SHM_BYTES: u64 = 128 << 20;
@@ -275,6 +275,37 @@ pub(crate) fn rename(old: &str, new: &str) -> Result<(), FsError> {
     retire(new, || super::rename(old, new))
 }
 
+/// Counts up before the clusters of an open file are released and again when
+/// its content is in memory. A read from the disk is only valid if the number
+/// is the same before and after it.
+static LEAVING: [AtomicU32; super::MAX_OPEN_FILES] = [const { AtomicU32::new(0) }; super::MAX_OPEN_FILES];
+
+/// The number of a slot, once no removal is in progress.
+pub(super) fn leaving(slot: u32) -> u32 {
+    let Some(count) = LEAVING.get(slot as usize) else { return 0 };
+    let mut attempts = 0;
+    loop {
+        let now = count.load(Ordering::SeqCst);
+        if now & 1 == 0 { return now; }
+        crate::task::scheduler::contention_backoff(&mut attempts);
+    }
+}
+
+struct Leaving(Vec<u32>);
+
+impl Leaving {
+    fn start(slots: Vec<u32>) -> Self {
+        for &slot in &slots { LEAVING[slot as usize].fetch_add(1, Ordering::SeqCst); }
+        Self(slots)
+    }
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        for &slot in &self.0 { LEAVING[slot as usize].fetch_add(1, Ordering::SeqCst); }
+    }
+}
+
 fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<(), FsError> {
     let route = tmpfs::route(path);
     if matches!(route, tmpfs::Route::Ram(..)) {
@@ -283,10 +314,12 @@ fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<()
     }
     let backing = route.writable(path)?;
     super::mapped::sweep();
-    let (source, cookies) = {
+    let _gate = super::name_gate(backing);
+    let (source, cookies, slots) = {
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         let mut cookies = Vec::new();
+        let mut slots = Vec::new();
         let mut source = None;
         for f in state.open_files.iter_mut().flatten() {
             if f.path != backing || f.path_retired || f.shm.is_some() || f.tmpfs.is_some()
@@ -299,6 +332,7 @@ fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<()
                 f.lock_cookie = NEXT_COOKIE.fetch_add(1, Ordering::Relaxed);
             }
             cookies.push(f.lock_cookie);
+            slots.push(f.fd);
             // The snapshot is internal to the VFS. A write-only opener
             // retains its access mode and can size a fresh, empty object.
             if source.is_none_or(|(_, size)| f.size > size) {
@@ -309,7 +343,7 @@ fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<()
             let f = state.open_files[id as usize].as_mut().ok_or(FsError::BadFd)?;
             f.refcount = f.refcount.checked_add(1).ok_or(FsError::TooManyOpenFiles)?;
         }
-        (source, cookies)
+        (source, cookies, slots)
     };
     let Some((id, size)) = source else { return remove(); };
     let result = (|| {
@@ -322,6 +356,7 @@ fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<()
             }
         }
         let object = Anonymous::new(Object::load(id, size)?, Label::Unlinked(String::from(path)), false);
+        let _leaving = Leaving::start(slots);
         remove()?;
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
