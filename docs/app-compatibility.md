@@ -260,7 +260,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Amaze File Manager 3.11.5](axe/apps.md) | Android · AXE | ? | ? | Opened a folder. No file was changed. |
 | [App Manager 4.1.1](axe/apps.md) | Android · AXE | ? | ? | Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
 | [Material Files 1.7.5](axe/apps.md) | Android · AXE | ? | ? | Listed the shared folders of the app and opened its menu to create files. No file was changed. |
-| [WiFiAnalyzer 3.3.1](axe/apps.md) | Android · AXE | ? | ✗ | Closes after its first page, because it may not know the location. A notification says so. It would get no networks from anyOS either. |
+| [WiFiAnalyzer 3.3.1](axe/apps.md) | Android · AXE | ? | ? | Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
 | [Just (Video) Player 0.217](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page. No video was played. |
 | [openHAB 3.21.1](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction. It needs an own server. |
 | [Pachli for Mastodon 3.11.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |

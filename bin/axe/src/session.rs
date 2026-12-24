@@ -3,6 +3,7 @@
 //! sends is untrusted: sizes are checked, texts are only shown.
 use crate::folders::Folders;
 use crate::microphone::{Microphone, News};
+use crate::nearby::{self, Nearby};
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
 use anyos_std::{format, fs, println, process, sys, vec, String, Vec};
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -35,6 +36,7 @@ mod event {
     pub const FILE: i32 = 11;
     pub const ANSWER: i32 = 12;
     pub const SOUND: i32 = 13;
+    pub const NEARBY: i32 = 14;
     pub const FRAME_DONE: i32 = 100;
 }
 mod message {
@@ -52,6 +54,7 @@ mod message {
     pub const OPENS: u32 = 13;
     pub const FOLDER: u32 = 15;
     pub const RECORD: u32 = 16;
+    pub const NEARBY: u32 = 17;
 }
 
 /// The app asks the user for files.
@@ -80,6 +83,7 @@ struct State {
     /// From the package. The app cannot change it.
     name: String,
     microphone: Microphone,
+    nearby: Nearby,
     failure: String,
     clipboard: String,
     scale: u32,
@@ -215,6 +219,14 @@ fn listen() {
     }
 }
 
+/// Tell the app about wireless networks, as far as the user allows it.
+fn look_around() {
+    while let Some((state, list)) = app().nearby.poll() {
+        send(event::NEARBY, list.len() as i32, state, 0, 0);
+        app().output.extend_from_slice(&list);
+    }
+}
+
 fn word(data: &[u8], index: usize) -> Option<u32> {
     Some(u32::from_le_bytes(data.get(index * 4..index * 4 + 4)?.try_into().ok()?))
 }
@@ -323,6 +335,12 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
             }
         }
         message::RECORD => a.microphone.want(data == b"1"),
+        message::NEARBY if data == b"ask" => {
+            if a.nearby.ask() {
+                nearby::question(&a.name, |yes| app().nearby.answer(yes));
+            }
+        }
+        message::NEARBY => a.nearby.search(),
         message::IME => a.typing = data == b"1",
         message::FAILED => a.failure = text(data, 300),
         message::ICON if data.len() == 128 * 128 * 4 => {
@@ -735,13 +753,14 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     let data = format!("/home/axe-{}", process::getuid());
     let mut online = network();
     let args = format!(
-        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} AXE_WIDE={}x{} AXE_NETWORK={}{}{}",
+        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} AXE_WIDE={}x{} AXE_NETWORK={} AXE_WIFI={}{}{}",
         dpi::scale_size(w, scale),
         dpi::scale_size(h, scale),
         160 * scale / 100,
         dpi::scale_size(wide.0, scale),
         dpi::scale_size(wide.1, scale),
         online,
+        anyos_std::net::wifi_available() as u32,
         if document.is_some() { " AXE_OPEN=1" } else { "" },
         if ARM64.load(Ordering::Relaxed) { " AXE_ARM64=1" } else { "" }
     );
@@ -764,6 +783,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             title: String::from(title),
             name: String::from(title),
             microphone: Microphone::default(),
+            nearby: Nearby::default(),
             failure: String::new(),
             clipboard: String::new(),
             scale,
@@ -794,6 +814,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         }
         let gone = a.gone || a.stream.is_some() && receive().map(|busy| if busy { last = sys::uptime_ms() }).is_none();
         listen();
+        look_around();
         flush();
         if !gone && !a.closing && a.stream.is_some() {
             if let Some(document) = document.take() {

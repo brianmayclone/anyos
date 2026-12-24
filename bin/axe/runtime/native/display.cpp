@@ -374,7 +374,8 @@ void relay(int process, int fd) {
       axe_restart(true, w, h);  // Also if another activity started meanwhile.
       kill(getpid(), SIGKILL);
     }
-    if (m.type == AXE_RECORD) continue;  // Only the first process hears something yet.
+    // Only the first process hears something or knows networks yet.
+    if (m.type == AXE_RECORD || m.type == AXE_NEARBY) continue;
     bool picture = m.type == AXE_FRAME || m.type == AXE_BUFFER;
     {
       std::lock_guard<std::mutex> out(out_mutex);
@@ -813,7 +814,7 @@ jlongArray host_next(JNIEnv *e, jclass) {
   if (v.type == AXE_RESIZE) host_size(e, nullptr, v.a, v.b);
   if (v.type == AXE_FILE || v.type == AXE_ANSWER) v.d = file;
   std::vector<jlong> values = {v.type, v.a, v.b, v.c, v.d};
-  if (v.type == AXE_CLIP || v.type == AXE_FILE || v.type == AXE_ANSWER) {
+  if (v.type == AXE_CLIP || v.type == AXE_FILE || v.type == AXE_ANSWER || v.type == AXE_NEARBY_NEWS) {
     std::vector<uint8_t> text(std::clamp(v.a, 0, 1 << 20));
     if (!transfer(in_fd, text.data(), text.size(), true)) return nullptr;
     values.insert(values.end(), text.begin(), text.end());

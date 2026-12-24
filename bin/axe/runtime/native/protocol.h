@@ -13,6 +13,9 @@ enum {
   AXE_OPENS = 13,   // for the installer: extensions the app can show, or an asterisk.
   AXE_FOLDER = 15,  // axe_folder, then a path below the folder, 0x1f and an argument.
   AXE_RECORD = 16,  // "1": the app records from now on, "0": no longer. The user is asked first.
+  // "ask": may the app know the wireless networks around? The desktop asks the user.
+  // "scan": look for them.
+  AXE_NEARBY = 17,
   AXE_RESTART = 14, // only from a further process of the app to the first: start again.
 };
 struct axe_frame { uint32_t surface_width, surface_height, x, y, width, height; };
@@ -43,6 +46,11 @@ enum {
   // a: length of the sound from the microphone that follows, 48 kHz stereo in
   // 16 bits. 0: this recording gets no more, the user refused or ended it.
   AXE_SOUND = 13,
+  // a: length of what follows, b: 0 there is no adapter, 1 refused, 2 allowed,
+  // 3 the result of a search: 48 bytes for each network with its address (6),
+  // name (32), length of the name, channel, dBm, security as in libs/libwifi
+  // and whether the computer is connected to it.
+  AXE_NEARBY_NEWS = 14,
   AXE_FRAME_DONE = 100,
   AXE_SHOW = 101,   // only from the first process of the app to another: draw everything again.
 };

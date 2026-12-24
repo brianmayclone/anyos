@@ -35,9 +35,10 @@ tried. **✗** means that it did not get that far.
   files (OBB) are not supported.
 - An app can record sound. anyOS asks at every recording, and the app hears
   silence until you allow it. Only the main process of an app can record.
-- The camera, the location, contacts and the calendar are not
-  available. A notification says so when an app asks. Some apps close then. Apps
-  get no list of wireless networks.
+- Apps that show the wireless networks around get them after you agreed. anyOS
+  does not know the width of their channels.
+- The camera, the location, contacts and the calendar are not available. A
+  notification says so when an app asks. Some apps close then.
 - Programs that use AVX-512 without asking the system for it end with an error on
   processors that have it.
 - An app has to ask again for a single file after it was restarted. It can keep a
@@ -197,6 +198,6 @@ tried. **✗** means that it did not get that far.
 | Tuta Mail | 373.261126.0 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
 | VLC | 3.7.2 | x86-64 | ✓ | **✓** Played a local video that was opened from the Finder. The sound was not checked. |
 | Voice Recorder (Fossify) | 1.7.5 | x86-64 | ✓ | **?** Opened the choice of a folder and did not get past it. Nothing was recorded. |
-| WiFiAnalyzer | 3.3.1 | none | ✓ | **✗** Closes after its first page, because it may not know the location. A notification says so. It would get no networks from anyOS either. |
+| WiFiAnalyzer | 3.3.1 | none | ✓ | **?** Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
 | Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **?** Went through the first pages of the introduction. No article was opened. |
 | Xtra | 2.61.1 | x86-64 | ✓ | **✓** Opened a live stream from the internet with its chat. |

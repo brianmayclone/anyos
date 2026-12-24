@@ -1,3 +1,6 @@
+use alloc::rc::Rc;
+use core::cell::{Cell, RefCell};
+
 use crate::{
     dpi, lib, theme, Button, Icon, Label, Widget, Window, KEY_ESCAPE, WIN_FLAG_ALWAYS_ON_TOP,
     WIN_FLAG_NOT_RESIZABLE, WIN_FLAG_NO_MAXIMIZE, WIN_FLAG_NO_MINIMIZE,
@@ -43,11 +46,36 @@ impl MessageBox {
     /// * `detail` - a second line in a quieter color, may be empty
     /// * `action` - names what happens, for example `Move to Trash`
     pub fn confirm(question: &str, detail: &str, action: &str, on_accept: impl FnOnce() + 'static) {
+        let mut on_accept = Some(on_accept);
+        let (color, cancel) = (theme::colors().destructive, anyos_std::i18n::t("Cancel"));
+        Self::choice(action, question, detail, action, color, cancel, move |yes| {
+            if let Some(run) = on_accept.take().filter(|_| yes) {
+                run();
+            }
+        });
+    }
+
+    /// Ask the user for permission. Returns at once. `on_answer` runs exactly
+    /// once: with true for `action`, with false for `refuse`, Escape and
+    /// closing the window.
+    pub fn ask(question: &str, detail: &str, action: &str, refuse: &str, on_answer: impl FnMut(bool) + 'static) {
+        Self::choice(anyos_std::i18n::t("Permission"), question, detail, action, theme::colors().accent, refuse, on_answer);
+    }
+
+    fn choice(
+        title: &str,
+        question: &str,
+        detail: &str,
+        action: &str,
+        color: u32,
+        refuse: &str,
+        on_answer: impl FnMut(bool) + 'static,
+    ) {
         const W: u32 = 420;
         const H: u32 = 144;
         let tc = theme::colors();
         let win = Window::new_with_flags(
-            action,
+            title,
             -1,
             -1,
             W,
@@ -79,25 +107,33 @@ impl MessageBox {
         let width = (crate::measure_text(action, 0, 13).0 + 32).max(100);
         accept.set_size(width, 30);
         accept.set_position((W - 20 - width) as i32, H as i32 - 50);
-        accept.set_color(tc.destructive);
-        let mut on_accept = Some(on_accept);
-        accept.on_click(move |_| {
-            win.destroy();
-            if let Some(run) = on_accept.take() {
-                run();
+        accept.set_color(color);
+        // Closing the window reports a second time.
+        let answered = Cell::new(false);
+        let on_answer = RefCell::new(on_answer);
+        let answer = Rc::new(move |yes: bool| {
+            if !answered.replace(true) {
+                win.destroy();
+                (on_answer.borrow_mut())(yes);
             }
         });
+        let reply = answer.clone();
+        accept.on_click(move |_| reply(true));
 
-        let cancel = Button::new(anyos_std::i18n::t("Cancel"));
-        cancel.set_size(100, 30);
-        cancel.set_position((W - 30 - width - 100) as i32, H as i32 - 50);
-        cancel.on_click(move |_| win.destroy());
+        let cancel = Button::new(refuse);
+        let narrow = (crate::measure_text(refuse, 0, 13).0 + 32).max(100);
+        cancel.set_size(narrow, 30);
+        cancel.set_position((W - 30 - width - narrow) as i32, H as i32 - 50);
+        let reply = answer.clone();
+        cancel.on_click(move |_| reply(false));
+        let reply = answer.clone();
+        win.on_close(move |_| reply(false));
         win.add(&cancel);
         win.add(&accept);
 
         win.on_key_down(move |key| {
             if key.keycode == KEY_ESCAPE {
-                win.destroy();
+                answer(false);
             }
         });
     }

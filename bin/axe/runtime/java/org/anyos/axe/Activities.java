@@ -393,10 +393,14 @@ final class Activities {
 
     static void deny(Record source, String who, int request, Intent intent) {
         String[] names = intent.getStringArrayExtra("android.content.pm.extra.REQUEST_PERMISSIONS_NAMES");
+        if (Wireless.meant(names)) Wireless.ask(names, () -> answer(source, who, request, names));
+        else answer(source, who, request, names);
+    }
+    private static void answer(Record source, String who, int request, String[] names) {
         int[] results = new int[names == null ? 0 : names.length];
         for (int i = 0; i < results.length; i++)
             results[i] = Packages.granted.contains(names[i]) ? 0 : PackageManager.PERMISSION_DENIED;
-        if (names != null) Permissions.explain(names);
+        if (names != null && !Wireless.meant(names)) Permissions.explain(names);
         Intent reply = new Intent().putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_NAMES", names)
                 .putExtra("android.content.pm.extra.REQUEST_PERMISSIONS_RESULTS", results);
         deliver(source, who, request, Activity.RESULT_OK, reply);

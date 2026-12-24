@@ -1418,11 +1418,14 @@ MessageBox::show(msg_type: MessageBoxType, text: &str, button_text: Option<&str>
 // button_text = None uses "OK"
 
 MessageBox::confirm(question: &str, detail: &str, action: &str, on_accept: impl FnOnce() + 'static)
+MessageBox::ask(question: &str, detail: &str, action: &str, refuse: &str, on_answer: impl FnMut(bool) + 'static)
 ```
 
 `show` only informs. Use `confirm` before something is deleted: it returns
 at once and runs `on_accept` only after a click on the button `action`.
-Cancel, Escape and closing the window change nothing.
+Cancel, Escape and closing the window change nothing. Use `ask` for a
+permission: `on_answer` runs exactly once, with false for the button `refuse`,
+Escape and closing the window.
 
 Run the host checks with `rustc --edition 2021 --test tests/anyui_modal.rs -o build/anyui-modal && build/anyui-modal`.
 For a full guest check, build the UEFI image and run `python3 tests/graphics/dialogs.py`

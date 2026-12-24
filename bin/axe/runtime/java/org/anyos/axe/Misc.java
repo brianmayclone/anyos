@@ -28,6 +28,7 @@ final class Misc {
         Services.add("android.content.IContentService", new Content());
         Services.add("android.media.IAudioService", new Audio());
         Services.add("android.net.IConnectivityManager", Network_.install());
+        Wireless.install();
         Services.add("android.app.INotificationManager", new Notifications());
         Services.add("android.os.IUserManager", new Users());
         Services.add("android.os.IPowerManager", new Power());

@@ -13,7 +13,7 @@ import com.android.internal.inputmethod.InputConnectionCommandHeader;
 
 /** Desktop events. The layout of each record is defined in protocol.h. */
 final class Input {
-    static final int POINTER = 1, KEY = 2, RESIZE = 3, CLOSE = 4, FOCUS = 5, SCROLL = 6, BACK = 7, TEXT = 8, CLIP = 9, NETWORK = 10, FILE = 11, ANSWER = 12;
+    static final int POINTER = 1, KEY = 2, RESIZE = 3, CLOSE = 4, FOCUS = 5, SCROLL = 6, BACK = 7, TEXT = 8, CLIP = 9, NETWORK = 10, FILE = 11, ANSWER = 12, NEARBY = 14;
     static volatile boolean pressing;
     private static Windows.Win captured;
     private static long down;
@@ -52,6 +52,7 @@ final class Input {
             case FILE: Documents.chosen((int) e[2], (int) e[4], words(e), e[3] != 0); break;
             case FOCUS: Activities.focus(e[1] != 0); break;
             case CLOSE: Activities.close(); break;
+            case NEARBY: Wireless.news((int) e[2], e); break;
             case NETWORK: Network_.changed((int) e[1]); break;
             case RESIZE:
                 if (Main.width == e[1] && Main.height == e[2]) break;

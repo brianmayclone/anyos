@@ -7,6 +7,7 @@ mod apps;
 mod folders;
 mod installer;
 mod microphone;
+mod nearby;
 mod play;
 mod repo;
 mod session;
