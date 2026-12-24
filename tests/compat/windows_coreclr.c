@@ -74,6 +74,8 @@ typedef struct { W length, capacity; const W *text; } NtString;
 typedef struct { uintptr_t status, information; } IoStatus;
 API U NtQueryDirectoryFile(H, H, void *, void *, IoStatus *, void *, U, U, U8, const NtString *, U8);
 
+typedef struct { U size; H root; const NtString *name; U flags; void *security, *qos; } NtAttributes;
+API U NtCreateFile(H *, U, const NtAttributes *, IoStatus *, void *, U, U, U, U, void *, U);
 API U NtQueryInformationFile(H, IoStatus *, void *, U, U);
 
 typedef __declspec(align(16)) struct { U8 raw[1232]; } Context;
@@ -135,6 +137,41 @@ static U list(H dir, const W *pattern, U8 restart, U room, U8 single, W *out) {
     }
     out[n] = 0;
     return status;
+}
+
+static U open_below(H root, const W *text, H *out) {
+    NtString name = {0, 0, text};
+    while (text[name.length / 2]) name.length += 2;
+    name.capacity = name.length;
+    NtAttributes oa = {sizeof oa, root, &name, 64, 0, 0};
+    IoStatus io;
+    return NtCreateFile(out, 0x100001, &oa, &io, 0, 0, 7, 1, 0x4021, 0, 0); // open a directory to list it
+}
+
+// .NET opens the folders below a folder by name and the handle of the parent.
+static void below(void) {
+    static const W *const made[] = {L"C:\\coreclr-tree", L"C:\\coreclr-tree\\one", L"C:\\coreclr-tree\\one\\two",
+                                    L"C:\\coreclr-tree\\one\\two\\three"};
+    W found[100];
+    H root, one, two, again;
+    for (U i = 0; i < 4; ++i) CreateDirectoryW(made[i], 0);
+    H file = CreateFileW(L"C:\\coreclr-tree\\file", 0xc0000000, 7, 0, 2, 0, 0);
+    CHECK(file != SELF);
+    root = CreateFileW(made[0], 1, 7, 0, 3, 0x02000000, 0);
+    CHECK(root != SELF);
+    CHECK(!open_below(root, L"one", &one) && list(one, 0, 0, 4096, 0, found) == 0x80000006 && same(found, L"two|"));
+    CHECK(!open_below(one, L"TWO", &two) && list(two, 0, 0, 4096, 0, found) == 0x80000006 && same(found, L"three|"));
+    CHECK(CloseHandle(two) && !open_below(root, L"one\\two", &two));
+    CHECK(list(two, 0, 0, 4096, 0, found) == 0x80000006 && same(found, L"three|"));
+    CHECK(!open_below(two, L"", &again) && list(again, 0, 0, 4096, 0, found) == 0x80000006 && same(found, L"three|"));
+    CHECK(CloseHandle(again));
+    CHECK(open_below(root, L"two", &again) == 0xc0000034);
+    CHECK(open_below(root, L"\\one", &again) == 0xc000003b);
+    CHECK(open_below(file, L"one", &again) == 0xc0000024);
+    CHECK(open_below((H)0x7ff0, L"one", &again) == 0xc0000008);
+    CHECK(CloseHandle(file) && CloseHandle(root) && CloseHandle(one) && CloseHandle(two));
+    CHECK(DeleteFileW(L"C:\\coreclr-tree\\file"));
+    for (U i = 4; i--;) CHECK(RemoveDirectoryW(made[i]));
 }
 
 static void files(void) {
@@ -387,6 +424,7 @@ void start(void) {
         ExitProcess(7);
     }
     files();
+    below();
     system();
     child();
     language();

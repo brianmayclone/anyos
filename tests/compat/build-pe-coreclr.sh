@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 src=$(dirname "$0")/windows_coreclr.c
 declare -A names=(
-    [ntdll]="NtQueryDirectoryFile NtQueryInformationFile RtlInstallFunctionTableCallback RtlDeleteFunctionTable"
+    [ntdll]="NtCreateFile NtQueryDirectoryFile NtQueryInformationFile RtlInstallFunctionTableCallback RtlDeleteFunctionTable"
     [ucrtbase]="_aligned_malloc _aligned_free sinh tanh acosh fma"
     [advapi32]="OpenProcessToken GetTokenInformation"
     [vcruntime140]="__C_specific_handler"

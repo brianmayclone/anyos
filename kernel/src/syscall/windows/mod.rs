@@ -47,6 +47,7 @@ pub(crate) mod registry;
 #[cfg(target_arch = "x86_64")]
 mod appv;
 mod resources;
+mod object_path;
 mod activation;
 mod rpc;
 mod named_pipe;
@@ -2384,9 +2385,12 @@ fn nt_create_file(
     object_attributes: u64,
     io_status: u64,
 ) -> u32 {
-    let Some(path) = read_object_attributes_path(object_attributes) else {
-        write_io_status(io_status, STATUS_OBJECT_NAME_NOT_FOUND, 0);
-        return STATUS_OBJECT_NAME_NOT_FOUND;
+    let path = match object_path::read(object_attributes) {
+        Ok(path) => path,
+        Err(status) => {
+            write_io_status(io_status, status, 0);
+            return status;
+        }
     };
     // NT CreateDisposition numbers differ from Win32. In particular
     // FILE_CREATE (2) must never be treated as CREATE_ALWAYS (2).
@@ -2414,9 +2418,12 @@ fn nt_open_file(
     object_attributes: u64,
     io_status: u64,
 ) -> u32 {
-    let Some(path) = read_object_attributes_path(object_attributes) else {
-        write_io_status(io_status, STATUS_OBJECT_NAME_NOT_FOUND, 0);
-        return STATUS_OBJECT_NAME_NOT_FOUND;
+    let path = match object_path::read(object_attributes) {
+        Ok(path) => path,
+        Err(status) => {
+            write_io_status(io_status, status, 0);
+            return status;
+        }
     };
     let Some(share) = stack_arg(regs, 5) else { return STATUS_ACCESS_VIOLATION };
     nt_open_path(&path, desired_access, OPEN_EXISTING, share as u32, file_handle_ptr, io_status)
@@ -2612,14 +2619,6 @@ fn open_wxe_file_handle(
             Err(STATUS_NO_MEMORY)
         }
     }.map(|handle| (handle, info))
-}
-
-fn read_object_attributes_path(object_attributes: u64) -> Option<String> {
-    if object_attributes == 0 {
-        return None;
-    }
-    let unicode_string_ptr = read_user_u64(object_attributes.checked_add(16)?)?;
-    read_unicode_string(unicode_string_ptr)
 }
 
 fn read_unicode_string(ptr: u64) -> Option<String> {
