@@ -45,6 +45,9 @@ gives fewer commands and does not stop the program.
 
 ## Writing
 
+The commands and `Writer` are in `libs/libpdfwrite`, which `libpdf` passes on. A
+program that only writes depends on that crate alone.
+
 `Writer` takes the same commands and makes a file of them. Pictures and states
 that repeat are stored once.
 
@@ -57,6 +60,9 @@ file.place(letter, [12.0, 0.0, 0.0, 12.0, 72.0, 700.0]);
 file.end_page();
 let data = file.finish("Title");
 ```
+
+`layout::text_pages` wraps plain text into pages and `layout::picture_page` puts a
+picture on one. Programs of anyOS use them through [`libprint`](printing.md#print-from-a-program).
 
 Text is written as outlines, so it looks the same everywhere but cannot be
 selected or searched.

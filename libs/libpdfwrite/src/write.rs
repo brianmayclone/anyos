@@ -132,7 +132,7 @@ impl Writer {
             Command::StrokeColour(c) => list(c) + " RG",
             Command::FillAlpha(v) => return self.state(format!("/ca {}", number(v.clamp(0., 1.)))),
             Command::StrokeAlpha(v) => return self.state(format!("/CA {}", number(v.clamp(0., 1.)))),
-            Command::Blend(v) => return self.state(format!("/BM /{}", crate::draw::BLEND.get(*v as usize).unwrap_or(&"Normal"))),
+            Command::Blend(v) => return self.state(format!("/BM /{}", crate::BLEND.get(*v as usize).unwrap_or(&"Normal"))),
             Command::Fill { path, even_odd } => outline(path) + "f" + rule(even_odd),
             Command::Stroke(path) => outline(path) + "S",
             Command::FillStroke { path, even_odd } => outline(path) + "B" + rule(even_odd),

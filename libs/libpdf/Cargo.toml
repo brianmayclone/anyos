@@ -10,6 +10,7 @@ host = ["libimage/host"]
 
 [dependencies]
 libimage = { path = "../libimage" }
+libpdfwrite = { path = "../libpdfwrite" }
 libzip = { path = "../libzip", features = ["embedded"] }
 
 [lib]

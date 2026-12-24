@@ -1,0 +1,209 @@
+//! Pages for printing: plain text and single pictures.
+use crate::{Command, Path, Picture, Segment, Writer};
+use alloc::{collections::BTreeMap, format, vec::Vec};
+
+/// Paper around the content, in points.
+pub const MARGIN: f64 = 54.;
+/// More pages than anyone prints at once; larger jobs are refused.
+pub const MOST_PAGES: usize = 500;
+const LINE: f64 = 1.3;
+const SMALL: f64 = 8.;
+
+/// A letter one unit high, on a base line at 0.
+#[derive(Clone, Debug, Default)]
+pub struct Glyph {
+    pub advance: f64,
+    pub path: Path,
+}
+
+pub struct Sheet {
+    /// Width and height in points, as the page is turned.
+    pub size: (f64, f64),
+    /// First and last page, counted from 1. Nothing means all.
+    pub range: Option<(u32, u32)>,
+}
+impl Sheet {
+    fn shows(&self, page: usize) -> bool {
+        self.range.map_or(true, |(first, last)| (first as usize..=last as usize).contains(&page))
+    }
+}
+
+struct Letters<F> {
+    find: F,
+    /// Width and the kept outline, if there is something to see.
+    known: BTreeMap<char, (f64, Option<usize>)>,
+    writer: Writer,
+}
+impl<F: FnMut(char) -> Glyph> Letters<F> {
+    fn letter(&mut self, c: char) -> (f64, Option<usize>) {
+        if let Some(known) = self.known.get(&c) {
+            return *known;
+        }
+        let glyph = (self.find)(c);
+        let shape = (!glyph.path.is_empty()).then(|| self.writer.shape(&glyph.path, false));
+        self.known.insert(c, (glyph.advance, shape));
+        (glyph.advance, shape)
+    }
+    fn width(&mut self, text: &str, size: f64) -> f64 {
+        text.chars().map(|c| self.letter(c).0 * size).sum()
+    }
+    fn show(&mut self, text: &str, size: f64, mut x: f64, y: f64) {
+        for c in text.chars() {
+            let (advance, shape) = self.letter(c);
+            if let Some(shape) = shape {
+                self.writer.place(shape, [size, 0., 0., size, x, y]);
+            }
+            x += advance * size;
+        }
+    }
+}
+
+/// Text with a fixed or proportional font, wrapped at the edge of the paper.
+/// Each page has its title above and its number below. Nothing if the range
+/// has no page or there are more than [`MOST_PAGES`].
+pub fn text_pages(title: &str, text: &str, size: f64, tab: usize, sheet: &Sheet, find: impl FnMut(char) -> Glyph) -> Option<Vec<u8>> {
+    let mut l = Letters { find, known: BTreeMap::new(), writer: Writer::new() };
+    let (width, height) = sheet.size;
+    let room = width - 2. * MARGIN;
+    let rows = (((height - 2. * MARGIN) / (size * LINE)) as usize).max(1);
+
+    // Pages of lines; each line is a range of `text`.
+    let mut pages: Vec<Vec<(usize, usize)>> = Vec::from([Vec::new()]);
+    let mut add = |from: usize, to: usize, fresh: bool| {
+        if fresh || pages.last().is_some_and(|p| p.len() == rows) {
+            pages.push(Vec::new());
+        }
+        pages.last_mut().unwrap().push((from, to));
+    };
+    let mut fresh = false;
+    let mut start = 0;
+    for line in text.split_inclusive(['\n', '\u{c}']) {
+        let end = start + line.len();
+        let body = line.trim_end_matches(['\n', '\r', '\u{c}']);
+        let (mut from, mut x, mut column) = (start, 0., 0);
+        // Where the line may end, and the width and columns up to there.
+        let mut gap = None;
+        for (at, c) in body.char_indices().map(|(i, c)| (start + i, c)) {
+            let (cells, advance) = if c == '\t' {
+                let cells = tab.max(1) - column % tab.max(1);
+                (cells, l.letter(' ').0 * cells as f64 * size)
+            } else {
+                (1, l.letter(c).0 * size)
+            };
+            // Blanks may stick out, nobody sees them.
+            if x + advance > room && at > from && !c.is_whitespace() {
+                let (cut, before, columns) = gap.take().unwrap_or((at, x, column));
+                add(from, cut, core::mem::take(&mut fresh));
+                (from, x, column) = (cut, x - before, column - columns);
+            }
+            x += advance;
+            column += cells;
+            if c.is_whitespace() {
+                gap = Some((at + c.len_utf8(), x, column));
+            }
+        }
+        add(from, start + body.len(), core::mem::take(&mut fresh));
+        fresh = line.ends_with('\u{c}');
+        start = end;
+    }
+
+    let count = pages.len();
+    let shown = (1..=count).filter(|n| sheet.shows(*n)).count();
+    if shown == 0 || shown > MOST_PAGES {
+        return None;
+    }
+    for (n, lines) in pages.iter().enumerate().filter(|(n, _)| sheet.shows(n + 1)) {
+        l.writer.begin_page([0., 0., width, height]);
+        l.writer.draw(&Command::FillColour([0.4; 3]));
+        let mut head: &str = title;
+        while l.width(head, SMALL) > room {
+            head = &head[..head.char_indices().last().map_or(0, |(i, _)| i)];
+        }
+        l.show(head, SMALL, MARGIN, height - MARGIN / 2. - SMALL / 2.);
+        let foot = format!("{} / {count}", n + 1);
+        let wide = l.width(&foot, SMALL);
+        l.show(&foot, SMALL, width - MARGIN - wide, MARGIN / 2. - SMALL / 2.);
+        l.writer.draw(&Command::FillColour([0.; 3]));
+        for (row, (from, to)) in lines.iter().enumerate() {
+            let y = height - MARGIN - size - row as f64 * size * LINE;
+            let (mut x, mut column) = (MARGIN, 0);
+            for c in text[*from..*to].chars() {
+                let (advance, shape) = l.letter(if c == '\t' { ' ' } else { c });
+                let cells = if c == '\t' { tab.max(1) - column % tab.max(1) } else { 1 };
+                if let Some(shape) = shape {
+                    l.writer.place(shape, [size, 0., 0., size, x, y]);
+                }
+                x += advance * size * cells as f64;
+                column += cells;
+            }
+        }
+    }
+    Some(l.writer.finish(title))
+}
+
+/// One picture in the middle of one page, as large as it fits, but not
+/// enlarged beyond 96 pixels to the inch.
+pub fn picture_page(title: &str, picture: Picture, original: (usize, usize), sheet: &Sheet) -> Option<Vec<u8>> {
+    if !sheet.shows(1) || picture.width == 0 || picture.height == 0 || original.0 == 0 || original.1 == 0 {
+        return None;
+    }
+    let (width, height) = sheet.size;
+    let (w, h) = (original.0 as f64 * 0.75, original.1 as f64 * 0.75);
+    let scale = ((width - 2. * MARGIN) / w).min((height - 2. * MARGIN) / h).min(1.);
+    let (w, h) = (w * scale, h * scale);
+    let mut writer = Writer::new();
+    writer.begin_page([0., 0., width, height]);
+    writer.draw(&Command::Transform([w, 0., 0., h, (width - w) / 2., (height - h) / 2.]));
+    writer.draw(&Command::Picture(picture));
+    Some(writer.finish(title))
+}
+
+/// Points of a TrueType outline as `x, y, flags`: bit 0 is a point on the curve,
+/// bit 1 the last one of its contour. `scale` is the size of one unit.
+pub fn truetype(points: &[[i16; 3]], scale: f64) -> Path {
+    let mut path = Path::new();
+    for contour in points.split_inclusive(|p| p[2] & 2 != 0) {
+        let at = |i: usize| {
+            let p = contour[i % contour.len()];
+            ([p[0] as f64 * scale, p[1] as f64 * scale], p[2] & 1 != 0)
+        };
+        let middle = |a: [f64; 2], b: [f64; 2]| [(a[0] + b[0]) / 2., (a[1] + b[1]) / 2.];
+        if contour.len() < 2 {
+            continue;
+        }
+        // Begin on the curve; between two control points lies one of its points.
+        let first = (0..contour.len()).find(|i| at(*i).1);
+        let (begin, skip) = first.map_or((middle(at(0).0, at(1).0), 1), |i| (at(i).0, i + 1));
+        let mut now = begin;
+        path.push(Segment::Move(begin));
+        let mut control: Option<[f64; 2]> = None;
+        let curve = |now: &mut [f64; 2], c: [f64; 2], to: [f64; 2], path: &mut Path| {
+            let near = |p: [f64; 2]| [p[0] + (c[0] - p[0]) * 2. / 3., p[1] + (c[1] - p[1]) * 2. / 3.];
+            path.push(Segment::Curve([near(*now), near(to), to]));
+            *now = to;
+        };
+        for i in 0..contour.len() - first.is_some() as usize {
+            let (p, on) = at(skip + i);
+            match (control, on) {
+                (None, true) => {
+                    path.push(Segment::Line(p));
+                    now = p;
+                }
+                (None, false) => control = Some(p),
+                (Some(c), true) => {
+                    curve(&mut now, c, p, &mut path);
+                    control = None;
+                }
+                (Some(c), false) => {
+                    curve(&mut now, c, middle(c, p), &mut path);
+                    control = Some(p);
+                }
+            }
+        }
+        if let Some(c) = control {
+            curve(&mut now, c, begin, &mut path);
+        }
+        path.push(Segment::Close);
+    }
+    path
+}

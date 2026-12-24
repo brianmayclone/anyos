@@ -1775,6 +1775,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libimage_client",
+ "libprint",
 ]
 
 [[package]]
@@ -2236,11 +2237,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "libpdfwrite"
+version = "0.1.0"
+dependencies = [
+ "libzip",
+]
+
+[[package]]
 name = "libphysics_client"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+]
+
+[[package]]
+name = "libprint"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libfont_client",
+ "libpdfwrite",
 ]
 
 [[package]]
@@ -2658,6 +2676,7 @@ dependencies = [
  "libanyui_client",
  "libdmg",
  "libmxecore",
+ "libprint",
  "libsyscall",
 ]
 
@@ -2736,6 +2755,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libprint",
 ]
 
 [[package]]

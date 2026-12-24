@@ -834,6 +834,25 @@ pub fn probe_char(font_id: u16) -> Option<char> {
     guard.manager().get_font(font_id)?.probe_char()
 }
 
+/// See `font_glyph_outline`.
+pub fn outline(font_id: u16, letter: u32) -> Option<alloc::vec::Vec<i16>> {
+    let mut guard = ManagerLock::acquire();
+    let ttf = guard.manager().get_font(font_id)?;
+    let glyph = ttf.char_to_glyph(letter);
+    if glyph == 0 {
+        return None;
+    }
+    let mut all = alloc::vec![i16::try_from(ttf.units_per_em).ok()?.max(1), i16::try_from(ttf.advance_width(glyph)).ok()?];
+    // A blank has no outline.
+    if let Some(outline) = ttf.glyph_outline(glyph) {
+        for (i, p) in outline.points.iter().enumerate() {
+            let last = outline.contour_ends.iter().any(|end| *end as usize == i);
+            all.extend([p.x, p.y, p.on_curve as i16 | (last as i16) << 1]);
+        }
+    }
+    Some(all)
+}
+
 /// Get line height for a font at a given size.
 pub fn line_height(font_id: u16, size: u16) -> u32 {
     let mut guard = ManagerLock::acquire();

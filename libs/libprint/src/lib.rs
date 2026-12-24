@@ -1,0 +1,105 @@
+//! Printing for programs of anyOS. [`print`] shows the common dialog, lets the
+//! program make the PDF and brings it to the printer or into a file.
+//! [`text`] and [`picture`] make the pages for the usual cases.
+#![no_std]
+
+mod queue;
+pub use queue::{submit, tend};
+
+use anyos_std::{format, fs, i18n::t, vec, String, Vec};
+use libanyui_client::{FileDialog, MessageBox, MessageBoxType, PrintDialog, PrintOptions, PrintTarget, Window};
+use libpdfwrite::layout::{self, Glyph, Sheet};
+
+/// The fonts of the system in the order in which a letter is looked for:
+/// JetBrains Mono, then Inter.
+const FONTS: [u32; 2] = [4, 0];
+const TEXT_SIZE: f64 = 10.;
+/// Pictures are made smaller than this, about 240 pixels to the inch on A4.
+const MOST_EDGE: usize = 2400;
+
+/// Shows the dialog and returns at once. `make` gets the choice of the user and
+/// gives the PDF file, or nothing if there is no page to print.
+pub fn print(owner: Option<&Window>, title: &str, make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>> + 'static) {
+    let name = String::from(title);
+    PrintDialog::show(owner, title, PrintOptions::default(), move |choice| {
+        let Some((target, options)) = choice else { return };
+        let path = match target {
+            PrintTarget::Printer => None,
+            PrintTarget::Pdf => {
+                let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
+                match FileDialog::save_file(&format!("{stem}.pdf")) {
+                    Some(path) => Some(path),
+                    None => return,
+                }
+            }
+        };
+        let Some(file) = make(&options) else {
+            return complain("There is no page to print, or there are too many. Choose other pages.");
+        };
+        match path {
+            Some(path) if fs::write_bytes(&path, &file).is_err() => complain("Could not save the file"),
+            Some(_) => {}
+            None => submit(file, options.copies),
+        }
+    });
+}
+fn complain(text: &'static str) {
+    MessageBox::show(MessageBoxType::Alert, t(text), None);
+}
+
+fn sheet(options: &PrintOptions) -> Sheet {
+    let (w, h) = options.paper;
+    Sheet { size: if options.landscape { (h, w) } else { (w, h) }, range: options.range }
+}
+
+/// Pages of plain text in the font of the console.
+pub fn text(title: &str, text: &str, tab: usize, options: &PrintOptions) -> Option<Vec<u8>> {
+    if !libfont_client::init() {
+        return None;
+    }
+    let glyph = |c: char| FONTS.iter().find_map(|font| outline(*font, c));
+    // A letter that no font has shows as an empty place.
+    let blank = Glyph { advance: outline(FONTS[0], ' ').map_or(0.6, |g| g.advance), path: Vec::new() };
+    layout::text_pages(title, text, TEXT_SIZE, tab, &sheet(options), |c| {
+        if c.is_control() { blank.clone() } else { glyph(c).or_else(|| glyph('\u{fffd}')).unwrap_or_else(|| blank.clone()) }
+    })
+}
+fn outline(font: u32, c: char) -> Option<Glyph> {
+    let outline = libfont_client::outline(font, c)?;
+    let scale = 1. / outline.units_per_em as f64;
+    Some(Glyph { advance: outline.advance as f64 * scale, path: layout::truetype(&outline.points, scale) })
+}
+
+/// One page with a picture of `0xAARRGGBB` pixels.
+pub fn picture(title: &str, pixels: &[u32], width: usize, height: usize, options: &PrintOptions) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || pixels.len() / width < height {
+        return None;
+    }
+    // Each step takes the mean of a square, so that lines stay.
+    let step = width.max(height).div_ceil(MOST_EDGE);
+    let (w, h) = (width.div_ceil(step), height.div_ceil(step));
+    let mut out = vec![0u8; w * h * 4];
+    for (n, target) in out.chunks_exact_mut(4).enumerate() {
+        let (x, y) = (n % w * step, n / w * step);
+        let mut sum = [0u32; 4];
+        let mut count = 0;
+        for row in y..(y + step).min(height) {
+            for p in &pixels[row * width + x..row * width + (x + step).min(width)] {
+                let a = p >> 24;
+                for (s, shift) in sum.iter_mut().zip([16, 8, 0]) {
+                    *s += (p >> shift & 255) * a / 255;
+                }
+                sum[3] += a;
+                count += 1;
+            }
+        }
+        // On white paper, as printers know no transparency.
+        let white = 255 - sum[3] / count;
+        for (byte, s) in target.iter_mut().zip(sum) {
+            *byte = (s / count + white).min(255) as u8;
+        }
+        target[3] = 255;
+    }
+    let picture = libpdfwrite::Picture { width: w, height: h, pixels: out, stencil: false };
+    layout::picture_page(title, picture, (width, height), &sheet(options))
+}

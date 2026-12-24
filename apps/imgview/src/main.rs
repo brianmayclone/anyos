@@ -8,7 +8,7 @@
 #![no_std]
 #![no_main]
 
-use anyos_std::{vec, Vec};
+use anyos_std::{vec, String, Vec};
 use anyui::Widget;
 use libanyui_client as anyui;
 
@@ -20,6 +20,8 @@ const CHECKER_B: u32 = 0xFF2C2C2C;
 const CHECKER_SIZE: i32 = 8;
 
 struct AppState {
+    win: anyui::Window,
+    name: String,
     canvas: anyui::Canvas,
     /// The picture as decoded
     original: Vec<u32>,
@@ -131,6 +133,8 @@ fn main() {
 
     unsafe {
         APP = Some(AppState {
+            win,
+            name: String::from(filename),
             canvas,
             original: pixels,
             original_w: img_w,
@@ -155,6 +159,8 @@ fn main() {
     // ── Menu bar ──
     let mut mb = anyui::MenuBarBuilder::new()
         .menu(anyos_std::i18n::t("File"))
+        .item(2, anyos_std::i18n::t("Print…"), 0)
+        .separator()
         .item(1, anyos_std::i18n::t("Quit"), 0)
         .end_menu()
         .menu(anyos_std::i18n::t("View"))
@@ -167,9 +173,10 @@ fn main() {
         .item(13, anyos_std::i18n::t("Scroll Right"), 0)
         .end_menu();
     let menu_data = mb.build();
-    let menu = anyui::MenuBar::set(win.id(), menu_data);
+    let menu = anyui::MenuBar::set(app().win.id(), menu_data);
     menu.on_item(|e| match e.item_id {
         1 => anyui::quit(),
+        2 => print(),
         14 | 15 => {
             app().fit = e.item_id == 14;
             prepare();
@@ -222,7 +229,8 @@ fn main() {
     });
 
     // Keyboard events
-    win.on_key_down(|ke| match ke.keycode {
+    app().win.on_key_down(|ke| match ke.keycode {
+        _ if ke.ctrl() && ke.char_code == 0x70 => print(), // Ctrl+P
         anyui::KEY_ESCAPE => anyui::quit(),
         anyui::KEY_UP => {
             app().scroll_y -= 32;
@@ -247,7 +255,7 @@ fn main() {
         _ => {}
     });
 
-    win.on_close(|_| anyui::quit());
+    app().win.on_close(|_| anyui::quit());
 
     // Timer for rendering (handles initial layout + resize)
     anyui::set_timer(30, || {
@@ -262,6 +270,14 @@ fn main() {
     });
 
     anyui::run();
+}
+
+fn print() {
+    let a = app();
+    libprint::print(Some(&a.win), &a.name, |options| {
+        let a = app();
+        libprint::picture(&a.name, &a.original, a.original_w, a.original_h, options)
+    });
 }
 
 /// The largest size with the shape of the picture inside `max_w` x `max_h`.

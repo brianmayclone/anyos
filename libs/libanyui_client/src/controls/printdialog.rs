@@ -50,13 +50,16 @@ fn range(text: &str) -> Option<Option<(u32, u32)>> {
     (first <= last).then_some(Some((first, last)))
 }
 
-/// 0 while the service is asked, 1 a printer for PDF, 2 none, 3 one without PDF.
+/// 0 while the service is asked, 1 a printer for PDF, 2 none, 3 one without PDF,
+/// 4 no answer: the user did not allow this app to print, or the service does not run.
 static PRINTER: AtomicU32 = AtomicU32::new(0);
 fn look() {
     let found = match printing::printer() {
         Ok(uri) if uri.starts_with("ipp://") => 1,
         Ok(uri) if !uri.is_empty() && uri != "none" && uri != "off" => 3,
-        _ => 2,
+        Ok(_) => 2,
+        Err("No printer configured") => 2,
+        Err(_) => 4,
     };
     PRINTER.store(found, Ordering::Release);
 }
@@ -151,8 +154,9 @@ impl PrintDialog {
             // The answer of the service may take seconds.
             go.set_enabled(false);
             PRINTER.store(0, Ordering::Release);
-            if Thread::spawn_with_stack(look, 64 * 1024, "print-query").is_err() {
-                PRINTER.store(2, Ordering::Release);
+            match Thread::spawn_with_stack(look, 64 * 1024, "print-query") {
+                Ok(thread) => thread.detach(),
+                Err(_) => PRINTER.store(4, Ordering::Release),
             }
             let own = timer.clone();
             *timer.borrow_mut() = Some(set_timer(100, move || {
@@ -163,6 +167,7 @@ impl PrintDialog {
                 state.set_text(match found {
                     1 => t("Ready"),
                     3 => t("Takes no PDF"),
+                    4 => t("No access, see Settings › Apps"),
                     _ => t("None, see Settings › Devices"),
                 });
                 go.set_enabled(found == 1);

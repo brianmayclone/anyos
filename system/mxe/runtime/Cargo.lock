@@ -315,6 +315,14 @@ name = "libpdf"
 version = "0.1.0"
 dependencies = [
  "libimage",
+ "libpdfwrite",
+ "libzip",
+]
+
+[[package]]
+name = "libpdfwrite"
+version = "0.1.0"
+dependencies = [
  "libzip",
 ]
 

@@ -10,7 +10,7 @@
 //! line programs need no display.
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
 use anyos_std::{audio, format, fs, i18n, Box, println, process, sys, vec, String, Vec};
-use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use core::sync::atomic::Ordering;
 use libanyui_client::{self as ui, dpi, Widget};
 
 use crate::microphone::{self, Microphone};
@@ -193,7 +193,6 @@ struct State {
     /// Print dialogs that the user confirmed and whose job has not come yet.
     /// Without one nothing goes to the printer.
     jobs: u32,
-    printing: Vec<Job>,
     gone: bool,
     /// Keyboard layout that the program knows.
     layout: Option<u32>,
@@ -734,7 +733,7 @@ fn spool(data: &[u8]) -> Option<()> {
     let buffer = LxeBuffer::memory(fd, size.next_multiple_of(4)).ok()?;
     let mut file: Vec<u8> = buffer.words().iter().flat_map(|w| w.load(Ordering::Relaxed).to_le_bytes()).collect();
     file.truncate(size);
-    a.printing.push((file, copies.clamp(1, 8)));
+    libprint::submit(file, copies);
     Some(())
 }
 
@@ -751,52 +750,6 @@ fn record(data: &[u8]) -> Option<()> {
     let buffer = LxeBuffer::memory(a.descriptors.remove(0), microphone::BYTES).ok()?;
     a.microphone.start(buffer);
     Some(())
-}
-
-type Job = (Vec<u8>, u32);
-/// The job of the thread that talks to the print service, which may take
-/// seconds to answer, and how far it is.
-static JOB: AtomicPtr<Job> = AtomicPtr::new(core::ptr::null_mut());
-static STATE: AtomicU32 = AtomicU32::new(IDLE);
-const IDLE: u32 = 0;
-const BUSY: u32 = 1;
-const SENT: u32 = 2;
-const FAILED: u32 = 3;
-
-fn deliver() {
-    use anyos_std::printing;
-    let job = JOB.swap(core::ptr::null_mut(), Ordering::AcqRel);
-    if job.is_null() {
-        return;
-    }
-    // The pointer comes from `Box::into_raw` below, and the swap took it for this thread alone.
-    let (file, copies) = *unsafe { Box::from_raw(job) };
-    let all = (0..copies).try_for_each(|_| printing::submit_pdf(&file).and_then(printing::release));
-    if let Err(why) = all {
-        println!("mxe: not printed: {}", why);
-    }
-    STATE.store(if all.is_ok() { SENT } else { FAILED }, Ordering::Release);
-}
-
-/// Starts the next job and tells the user about the last one.
-fn printing() {
-    let state = STATE.load(Ordering::Acquire);
-    if state == BUSY || state == IDLE && app().printing.is_empty() {
-        return;
-    }
-    STATE.store(IDLE, Ordering::Release);
-    match state {
-        SENT => ui::show_notification(i18n::t("Print"), i18n::t("The document is on its way to the printer."), None, 5000),
-        FAILED => ui::show_notification(i18n::t("Not printed"), i18n::t("The printer did not take the document."), None, 5000),
-        _ => {
-            let job = app().printing.remove(0);
-            JOB.store(Box::into_raw(Box::new(job)), Ordering::Release);
-            STATE.store(BUSY, Ordering::Release);
-            if process::Thread::spawn_with_stack(deliver, 128 * 1024, "mxe-print").is_err() {
-                deliver();
-            }
-        }
-    }
 }
 
 /// A picture of a control for cells. The program waits for the word behind the
@@ -1014,7 +967,14 @@ fn receive() -> Option<bool> {
     let a = app();
     let mut busy = false;
     let mut chunk = [0; 16384];
-    while a.stream.available()? > 0 && a.input.len() < 2 * MAX_MESSAGE {
+    while a.input.len() < 2 * MAX_MESSAGE {
+        match a.stream.available() {
+            Some(0) => break,
+            Some(_) => {}
+            // What it sent before it went still counts.
+            None if busy => break,
+            None => return None,
+        }
         let mut fds = [0; LXE_MAX_FDS];
         let (n, count) = a.stream.receive(&mut chunk, &mut fds).ok()?;
         if n == 0 {
@@ -1133,7 +1093,6 @@ fn connect(stream: LxeStream, helpers: Helpers) -> bool {
             pick: None,
             picking: 0,
             jobs: 0,
-            printing: Vec::new(),
             gone: false,
             layout: None,
             helpers,
@@ -1216,8 +1175,7 @@ fn show(program: &str, tid: Option<u32>) -> Option<u32> {
     let status = attend(program, tid);
     app().microphone.end();
     // A program may end right after it has printed.
-    while STATE.load(Ordering::Acquire) != IDLE || !app().printing.is_empty() {
-        printing();
+    while libprint::tend() {
         ui::run_once();
         process::sleep(8);
     }
@@ -1230,6 +1188,8 @@ fn attend(program: &str, tid: Option<u32>) -> Option<u32> {
         if let Some(tid) = tid {
             let status = process::try_waitpid(tid);
             if status != process::STILL_RUNNING {
+                // Its last wishes may still be on the way, such as a print job.
+                while !app().gone && receive() == Some(true) {}
                 return Some(status);
             }
         }
@@ -1249,7 +1209,7 @@ fn attend(program: &str, tid: Option<u32>) -> Option<u32> {
                 return None;
             }
         }
-        printing();
+        libprint::tend();
         if app().microphone.tend() {
             ui::show_notification(&app().microphone.name, i18n::t("There is no free microphone for this app."), None, 5000);
         }

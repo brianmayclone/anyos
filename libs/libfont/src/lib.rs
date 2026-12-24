@@ -190,3 +190,17 @@ pub extern "C" fn font_probe_char(font_id: u32) -> u32 {
     u16::try_from(font_id).ok().and_then(font_manager::probe_char)
         .map(|ch| ch as u32).unwrap_or(u32::MAX)
 }
+
+/// The outline of a letter, for printing. `out` gets the units per em, the
+/// advance, and then `x, y, flags` of each point: bit 0 is a point on the curve,
+/// bit 1 the last one of its contour. Returns how many numbers there are, which
+/// may be more than `room`, or 0 if this font has no such letter.
+#[no_mangle]
+pub extern "C" fn font_glyph_outline(font_id: u32, letter: u32, out: *mut i16, room: u32) -> u32 {
+    let Some(all) = u16::try_from(font_id).ok().and_then(|id| font_manager::outline(id, letter)) else { return 0 };
+    if !out.is_null() && all.len() <= room as usize {
+        // The caller owns `room` numbers there.
+        unsafe { core::ptr::copy_nonoverlapping(all.as_ptr(), out, all.len()) };
+    }
+    all.len() as u32
+}

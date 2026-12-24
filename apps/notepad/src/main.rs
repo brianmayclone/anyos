@@ -90,6 +90,11 @@ fn main() {
     btn_save_as.set_system_icon("file-export", IconType::Outline, tc.text, 24);
     btn_save_as.set_tooltip(i18n::t("Save As"));
 
+    let btn_print = toolbar.add_icon_button("");
+    btn_print.set_size(34, 34);
+    btn_print.set_system_icon("printer", IconType::Outline, tc.text, 24);
+    btn_print.set_tooltip(i18n::t("Print (Ctrl+P)"));
+
     // Separator
     toolbar.add_separator();
 
@@ -188,6 +193,8 @@ fn main() {
         save_as();
     });
 
+    btn_print.on_click(|_| print());
+
     // ── Clipboard toolbar buttons ──
     btn_copy.on_click(|_| {
         app().editor.copy();
@@ -222,6 +229,7 @@ fn main() {
                 0x73 => save_current(), // Ctrl+S
                 0x6F => open_file(),    // Ctrl+O
                 0x6E => new_file(),     // Ctrl+N
+                0x70 => print(),        // Ctrl+P
                 _ => {}
             }
         }
@@ -235,6 +243,8 @@ fn main() {
         .separator()
         .item(3, i18n::t("Save"), 0)
         .item(4, i18n::t("Save As..."), 0)
+        .separator()
+        .item(6, i18n::t("Print…"), 0)
         .separator()
         .item(5, i18n::t("Quit"), 0)
         .end_menu()
@@ -253,6 +263,7 @@ fn main() {
             2 => open_file(),
             3 => save_current(),
             4 => save_as(),
+            6 => print(),
             5 => unless_unsaved(|| anyui::quit()),
             10 => {
                 app().editor.cut();
@@ -377,6 +388,17 @@ fn save_to(path: String) {
     s.modified = false;
     update_title(s);
     s.status_file.set_text(&display_filename(&s.file_path));
+}
+
+/// Prints the text as it is in the window, saved or not.
+fn print() {
+    let s = app();
+    let title = display_filename(&s.file_path);
+    let name = title.clone();
+    libprint::print(Some(&s.win), &title, move |options| {
+        let data = app().editor.text_bytes()?;
+        libprint::text(&name, &String::from_utf8_lossy(&data), 4, options)
+    });
 }
 
 fn update_title(s: &AppState) {

@@ -49,10 +49,8 @@ pub fn getpid() -> u32 {
 /// which cleanly kills the thread via SIGKILL to itself.
 fn thread_exit_stub() {
     kill(getpid());
-    // If kill doesn't terminate us immediately, loop forever.
-    loop {
-        yield_cpu();
-    }
+    // An app without the capability `process` may not kill, but it may end.
+    exit(0);
 }
 
 /// Return the address of the thread exit stub, for use as a return address
@@ -909,10 +907,24 @@ impl Thread {
     /// Consumes the handle and frees the thread's stack.
     pub fn join(self) -> u32 {
         let code = waitpid(self.tid);
-        munmap(self.stack_ptr, self.stack_size);
+        self.free(code);
         // Prevent Drop from freeing the stack again
         core::mem::forget(self);
         code
+    }
+
+    /// Let the thread run on its own. Dropping the handle would wait for it.
+    /// The stack stays until the program ends.
+    pub fn detach(self) {
+        core::mem::forget(self);
+    }
+
+    /// An app without the capability `process` may not wait. Its thread can
+    /// still run then, so the stack has to stay.
+    fn free(&self, code: u32) {
+        if code != u32::MAX {
+            munmap(self.stack_ptr, self.stack_size);
+        }
     }
 
     /// Non-blocking check for thread completion.
@@ -925,7 +937,7 @@ impl Thread {
         if code == STILL_RUNNING || code == u32::MAX - 2 {
             return None;
         }
-        munmap(self.stack_ptr, self.stack_size);
+        self.free(code);
         self.tid = 0;
         self.stack_ptr = core::ptr::null_mut();
         self.stack_size = 0;
@@ -940,8 +952,7 @@ impl Drop for Thread {
         }
         // If the thread handle is dropped without join(), we still wait
         // and free the stack to avoid leaking memory.
-        waitpid(self.tid);
-        munmap(self.stack_ptr, self.stack_size);
+        self.free(waitpid(self.tid));
     }
 }
 

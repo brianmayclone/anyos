@@ -1,0 +1,8 @@
+[package]
+name = "libpdfwrite"
+version = "0.1.0"
+edition = "2021"
+description = "Writer for PDF files from drawing commands, with pages for printing"
+
+[dependencies]
+libzip = { path = "../libzip", features = ["embedded"] }

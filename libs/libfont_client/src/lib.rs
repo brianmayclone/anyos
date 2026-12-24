@@ -8,6 +8,34 @@
 
 #![cfg_attr(not(feature = "host"), no_std)]
 
+extern crate alloc;
+use alloc::vec::Vec;
+
+/// The outline of a letter in units of its font.
+pub struct Outline {
+    pub units_per_em: i16,
+    pub advance: i16,
+    /// `x, y, flags`: bit 0 is a point on the curve, bit 1 the last one of its contour.
+    pub points: Vec<[i16; 3]>,
+}
+
+/// Nothing if the font has no such letter.
+pub fn outline(font_id: u32, letter: char) -> Option<Outline> {
+    #[cfg(not(feature = "host"))]
+    let get = |out: &mut [i16]| (lib().font_glyph_outline)(font_id, letter as u32, out.as_mut_ptr(), out.len() as u32) as usize;
+    #[cfg(feature = "host")]
+    let get = |out: &mut [i16]| unsafe { font_glyph_outline(font_id, letter as u32, out.as_mut_ptr(), out.len() as u32) as usize };
+    let mut all = alloc::vec![0i16; 512];
+    let mut count = get(&mut all);
+    if count > all.len() {
+        all.resize(count, 0);
+        count = get(&mut all);
+    }
+    let all = all.get(..count)?;
+    let ([units_per_em, advance], points) = (all.get(..2)?, &all[2..]) else { return None };
+    Some(Outline { units_per_em: *units_per_em, advance: *advance, points: points.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect() })
+}
+
 // ═══════════════════════════════════════════════════════════
 // anyOS mode: load via DLL
 // ═══════════════════════════════════════════════════════════
@@ -25,6 +53,7 @@ dynlink::dll_exports! {
         font_draw_string_buf(buf: *mut u32, buf_w: u32, buf_h: u32, x: i32, y: i32, color: u32, font_id: u32, size: u16, text: *const u8, len: u32) -> (),
         font_line_height(font_id: u32, size: u16) -> u32,
         font_set_subpixel(enabled: u32) -> (),
+        font_glyph_outline(font_id: u32, letter: u32, out: *mut i16, room: u32) -> u32,
     }
 }
 
@@ -145,6 +174,7 @@ extern "C" {
     fn font_line_height(font_id: u32, size: u16) -> u32;
     fn font_ascent(font_id: u32, size: u16) -> u32;
     fn font_set_subpixel(enabled: u32);
+    fn font_glyph_outline(font_id: u32, letter: u32, out: *mut i16, room: u32) -> u32;
 }
 
 #[cfg(feature = "host")]

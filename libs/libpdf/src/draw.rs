@@ -1,73 +1,14 @@
 //! From the contents of a page to drawing commands.
 use crate::colour::{parts, ramp, to_rgb};
 use crate::object::{File, Lexer, Value, DEEP};
-use crate::{rect, Page, Rect};
+use crate::{rect, Command, Page, Path, Picture, Rect, Segment};
+use libpdfwrite::BLEND;
 use alloc::{vec, vec::Vec};
 
 const STEPS: usize = 4_000_000;
 /// Pixels of all pictures of a page together.
 const PIXELS: usize = 64 << 20;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Segment {
-    Move([f64; 2]),
-    Line([f64; 2]),
-    /// Two control points and the end.
-    Curve([[f64; 2]; 3]),
-    Close,
-}
-pub type Path = Vec<Segment>;
-
-/// Fills the square from (0, 0) to (1, 1), first row at the top.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Picture {
-    pub width: usize,
-    pub height: usize,
-    /// Red, green, blue and alpha, not multiplied.
-    pub pixels: Vec<u8>,
-    /// Only alpha counts, the current fill colour shows through.
-    pub stencil: bool,
-}
-
-/// Colours are red, green and blue of sRGB from 0 to 1. At the beginning both
-/// are black and lines are one point wide.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Command {
-    Save,
-    Restore,
-    /// a, b, c, d, e, f as in PDF, before the current transformation.
-    Transform([f64; 6]),
-    LineWidth(f64),
-    /// 0 butt, 1 round, 2 square.
-    LineCap(u8),
-    /// 0 miter, 1 round, 2 bevel.
-    LineJoin(u8),
-    MiterLimit(f64),
-    /// Phase and lengths; without lengths the line is solid.
-    Dash(f64, Vec<f64>),
-    FillColour([f64; 3]),
-    StrokeColour([f64; 3]),
-    FillAlpha(f64),
-    StrokeAlpha(f64),
-    /// 0 Normal, Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn,
-    /// SoftLight, HardLight, Difference, Exclusion, Hue, Saturation, Color, Luminosity.
-    Blend(u8),
-    Fill { path: Path, even_odd: bool },
-    Stroke(Path),
-    FillStroke { path: Path, even_odd: bool },
-    Clip { path: Path, even_odd: bool },
-    /// Colours at equal distances from one point to the other.
-    Linear { points: [[f64; 2]; 2], extend: [bool; 2], colours: Vec<[f64; 3]> },
-    /// The same between two circles of x, y and radius.
-    Radial { circles: [[f64; 3]; 2], extend: [bool; 2], colours: Vec<[f64; 3]> },
-    Picture(Picture),
-    /// What follows until `EndGroup` is drawn on its own and then as one.
-    BeginGroup,
-    EndGroup,
-}
-
-pub(crate) const BLEND: [&str; 16] = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn", "SoftLight",
-    "HardLight", "Difference", "Exclusion", "Hue", "Saturation", "Color", "Luminosity"];
 const SAME: [f64; 6] = [1., 0., 0., 1., 0., 0.];
 
 /// First `a`, then `b`.

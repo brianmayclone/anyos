@@ -7,6 +7,7 @@ edition = "2021"
 anyos_std = { path = "../../libs/stdlib" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libsyscall = { path = "../../libs/libsyscall" }
+libprint = { path = "../../libs/libprint" }
 libdmg = { path = "../../libs/libdmg" }
 libmxecore = { path = "../../libs/libmxecore" }
 

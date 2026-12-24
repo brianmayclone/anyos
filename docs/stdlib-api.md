@@ -196,7 +196,7 @@ pub struct Thread {
 | `tid` | `fn tid(&self) -> u32` | Get the thread ID. |
 | `join` | `fn join(self) -> u32` | Wait for thread to finish, return exit code, free stack. Consumes handle. |
 
-When a `Thread` handle is dropped without calling `join()`, it automatically waits for the thread and frees the stack to avoid leaking memory.
+When a `Thread` handle is dropped without calling `join()`, it automatically waits for the thread and frees the stack to avoid leaking memory. `detach()` lets it run on instead and keeps the stack until the program ends. An app without the capability `process` cannot wait for its threads: `join()` returns `u32::MAX` at once, and the stack stays.
 
 ### Child
 

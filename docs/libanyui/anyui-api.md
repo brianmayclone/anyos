@@ -1433,8 +1433,8 @@ Escape and closing the window.
 
 `PrintDialog::show(owner, title, options, done)` asks for pages, copies and paper.
 `done` gets `None` after Cancel, otherwise the options and whether the document goes
-to the printer or into a PDF file. The program makes the PDF itself and hands it to
-`anyos_std::printing` from a worker thread. `PrintDialog::page_setup(owner, options,
+to the printer or into a PDF file. Most programs call `libprint::print` instead, which
+shows this dialog and also delivers the document. `PrintDialog::page_setup(owner, options,
 done)` asks for the paper alone. See [printing](../printing.md).
 
 Run the host checks with `rustc --edition 2021 --test tests/anyui_modal.rs -o build/anyui-modal && build/anyui-modal`.

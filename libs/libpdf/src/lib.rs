@@ -14,16 +14,12 @@ mod colour;
 mod draw;
 mod filter;
 mod object;
-mod write;
 
-pub use draw::{Command, Path, Picture, Segment};
-pub use write::Writer;
+pub use libpdfwrite::{layout, Command, Path, Picture, Rect, Segment, Writer};
 
 use alloc::vec::Vec;
 use object::{File, Value, DEEP};
 
-/// Left, bottom, right and top in points; y grows upwards.
-pub type Rect = [f64; 4];
 const PAGES: usize = 100_000;
 
 pub struct Page {

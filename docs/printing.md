@@ -131,6 +131,31 @@ or remove a finished record. A sending job cannot be cancelled.
 Neither Sent nor Accepted confirms physical output. The spooler never
 retries automatically.
 
+## Print from an app
+
+Notepad and Image Viewer have **File → Print…**, also with Ctrl+P. Choose pages,
+copies and paper, then **Print**, or **Save as PDF…** for a file. The printer must
+take PDF; with another driver only the file is available. The first start of an
+app asks for permission to print; change it later in **Settings → Apps**. Notepad prints what the
+window shows, saved or not. Letters are drawn as shapes, so text in these PDF
+files cannot be selected or searched. Emoji are missing. At most 500 pages can be
+printed at once; choose a range for longer texts.
+
+### Print from a program
+
+`libs/libprint` shows the common dialog, delivers the file from a thread of its own
+and tells the user how it went.
+
+```rust
+libprint::print(Some(&win), "Notes.txt", |options| {
+    libprint::text("Notes.txt", &text, 4, options)   // or libprint::picture, or an own PDF
+});
+```
+
+The app needs `print` and `thread` in the `capabilities` of its `Info.conf`.
+`make` returns the PDF file, or nothing if the chosen range has no page. A program
+that ends right after printing calls `libprint::tend` until it returns `false`.
+
 ## Formats and limits
 
 The PDF driver forwards up to 8 MiB after checking the header and end
