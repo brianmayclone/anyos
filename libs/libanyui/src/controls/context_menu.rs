@@ -102,6 +102,7 @@ pub struct ContextMenu {
     pointer_y: Option<i32>,
     /// Whether any item has an icon (detected on recompute_size).
     has_icons: bool,
+    typed: crate::type_ahead::TypeAhead,
     /// Cached icon pixels: Vec of (pixels, w, h) per item. Empty vec = no icon.
     icon_cache: alloc::vec::Vec<(alloc::vec::Vec<u32>, u32, u32)>,
 }
@@ -116,6 +117,7 @@ impl ContextMenu {
             scroll: 0,
             pointer_y: None,
             has_icons: false,
+            typed: Default::default(),
             icon_cache: alloc::vec::Vec::new(),
         };
         cm.text_base.base.visible = false;
@@ -237,6 +239,22 @@ impl ContextMenu {
         self.items()
             .enumerate()
             .filter_map(|(i, item)| Self::item_enabled(item).then_some(i as u32))
+    }
+
+    /// Select the entry that starts with the typed text.
+    fn type_ahead(&mut self, c: char, now: u32) -> Option<u32> {
+        let current = self.active_item();
+        let mut typed = core::mem::take(&mut self.typed);
+        let rows = self.selectable().zip(self.items().filter(|item| Self::item_enabled(item)));
+        let rows: alloc::vec::Vec<(u32, &str)> = rows
+            .map(|(i, item)| {
+                let label = split_icon_label(strip_disabled_prefix(item).0).1;
+                (i, core::str::from_utf8(label).unwrap_or(""))
+            })
+            .collect();
+        let found = typed.find(c, now, if current == u32::MAX { 0 } else { current }, rows.iter().copied());
+        self.typed = typed;
+        found
     }
 
     fn active_item(&self) -> u32 {
@@ -518,6 +536,7 @@ impl Control for ContextMenu {
 
     fn handle_key_down(&mut self, keycode: u32, char_code: u32, _modifiers: u32) -> EventResponse {
         use crate::control::*;
+        let now = crate::syscall::uptime_ms();
         let next = match keycode {
             KEY_UP | KEY_DOWN => self.move_selection(keycode == KEY_DOWN),
             KEY_HOME => self.selectable().next(),
@@ -526,6 +545,7 @@ impl Control for ContextMenu {
                 self.handle_blur();
                 return EventResponse::CONSUMED;
             }
+            _ if char_code == b' ' as u32 && self.typed.active(now) => self.type_ahead(' ', now),
             _ if keycode == KEY_ENTER || keycode == KEY_SPACE || char_code == b' ' as u32 => {
                 let idx = self.active_item();
                 if self.selectable().any(|i| i == idx) {
@@ -536,7 +556,10 @@ impl Control for ContextMenu {
                 }
                 return EventResponse::CONSUMED;
             }
-            _ => return EventResponse::IGNORED,
+            _ => match char::from_u32(char_code).filter(|c| !c.is_control()) {
+                Some(c) => self.type_ahead(c, now),
+                None => return EventResponse::IGNORED,
+            },
         };
         if let Some(next) = next {
             self.text_base.base.state = next;

@@ -1021,6 +1021,9 @@ fn on_selection_changed(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)
 
 Use `set_text()` / `get_text()` from Control base to set/get the item list.
 
+Typing while the list is open selects the entry that starts with the text; the same letter again goes to the next
+one. Menus work the same way.
+
 ### AutoCompleteTextField
 
 Text input with autocomplete suggestions popup.

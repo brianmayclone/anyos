@@ -374,7 +374,7 @@ pub fn run_once() -> u32 {
                                         if let Some(idx) = control::find_idx(&st.controls, menu_id)
                                         {
                                             let resp =
-                                                st.controls[idx].handle_key_down(keycode, 0, 0);
+                                                st.controls[idx].handle_key_down(keycode, ev[3], 0);
                                             st.controls[idx].base_mut().mark_dirty();
                                             if let Some(ref mut popup) = st.popup {
                                                 popup.dirty = true;

@@ -86,6 +86,7 @@ mod transition;
 pub mod syscall;
 pub mod theme;
 mod timer;
+mod type_ahead;
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
