@@ -20,7 +20,7 @@ static u32 __stdcall app_current(Object *o, void **out) {
     u32 n = 65;
     int err = GetCurrentPackageFamilyName(&n, family);
     if (err) return local_status(err);
-    u32 split = family_split(family);
+    u32 split = package_family_split(family);
     if (!split || split + 15 != n) return BAD_ARG;
     u16 path[128] = L"Software\\WXE\\LocalSettings\\";
     u32 pos = 0;

@@ -615,7 +615,40 @@ int wxe_catalog_v2(Bytes fields, Bytes *attrs, Bytes *members) {
     return 1;
 }
 
-enum FileKind { CAB_FILE, PE_FILE, CATALOG_FILE, MSI_FILE };
+// The content of AppxSignature.p7x. It has the type of an installer database, so
+// the identifier of the package format has to match as well. The digest is
+// "APPX" followed by named SHA-256 values.
+static int package_digests(Bytes fields, AuthPackage *out) {
+    static const uint8_t format[] = {0x4b, 0xdf, 0xc5, 0x0a, 0x07, 0xce, 0xe2, 0x4d,
+                                     0xb7, 0x6e, 0x23, 0xc8, 0x39, 0xa0, 0x9f, 0xd1};
+    static const char names[][5] = {"AXPC", "AXCD", "AXCT", "AXBM", "AXCI"};
+    Bytes object, id, info, version, guid, block, alg, data;
+    if (!der(&fields, 0x30, &object, NULL) || !oid(&object, &id) || !IS_OID(id, installer_oid) ||
+        !der(&object, 0x30, &info, NULL) || object.n || !der(&info, 2, &version, NULL) ||
+        !der(&info, 4, &guid, NULL) || guid.n != sizeof format || memcmp(guid.p, format, sizeof format) ||
+        !der(&fields, 0x30, &block, NULL) || fields.n || !der(&block, 0x30, &alg, NULL) || !is_sha256(alg) ||
+        !der(&block, 4, &data, NULL) || block.n || data.n < 4 || memcmp(data.p, "APPX", 4) || (data.n - 4) % 36)
+        return 0;
+    AuthPackage found = {0};
+    uint8_t *targets[] = {found.contents, found.directory, found.types, found.blocks, found.integrity};
+    unsigned seen = 0;
+    for (uint32_t at = 4; at < data.n; at += 36) {
+        unsigned i = 0;
+        while (i < 5 && memcmp(data.p + at, names[i], 4)) ++i;
+        if (i == 5 || seen & 1u << i)
+            return 0;
+        seen |= 1u << i;
+        memcpy(targets[i], data.p + at + 4, 32);
+    }
+    if ((seen & 15) != 15)
+        return 0;
+    found.has_integrity = seen >> 4;
+    if (out)
+        *out = found;
+    return 1;
+}
+
+enum FileKind { CAB_FILE, PE_FILE, CATALOG_FILE, MSI_FILE, PACKAGE_FILE };
 static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const AuthStore *store,
                                enum FileKind kind) {
     Message msg = {0};
@@ -623,6 +656,9 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
         return AUTH_BAD_MESSAGE;
     if (kind == CATALOG_FILE) {
         if (!wxe_catalog_v2(msg.content, NULL, NULL))
+            return AUTH_BAD_MESSAGE;
+    } else if (kind == PACKAGE_FILE) {
+        if (!package_digests(msg.content, NULL))
             return AUTH_BAD_MESSAGE;
     } else {
         Bytes fields = msg.content, object, id, expected;
@@ -852,4 +888,13 @@ uint32_t auth_file(void *file, AuthRead read, uint32_t size, const AuthStore *st
     uint32_t result = verify_file(&r, store);
     free(r.buf);
     return result;
+}
+
+uint32_t auth_package(Bytes signature, const AuthStore *store, AuthPackage *digests) {
+    *digests = (AuthPackage){0};
+    uint32_t status = verify_message(signature, NULL, store, PACKAGE_FILE);
+    if (status)
+        return status;
+    Message msg = {0};
+    return message(signature, &msg, INDIRECT_DATA) && package_digests(msg.content, digests) ? 0 : (uint32_t)AUTH_BAD_MESSAGE;
 }

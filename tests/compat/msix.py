@@ -89,33 +89,6 @@ def application(directory, app_id, subject):
     return exe
 
 
-def receipt(directory, app_id, exe):
-    """Build input for offline AppModel metadata, never a capability token."""
-    manifest = directory / "AppxManifest.xml"
-    identity = ET.parse(manifest).getroot().find(MANIFEST + "Identity")
-    name, publisher = identity.attrib["Name"], identity.attrib["Publisher"]
-    version = identity.attrib["Version"]
-    if (not re.fullmatch(r"[a-zA-Z0-9.-]{3,50}", name) or
-            not re.fullmatch(r"[a-zA-Z0-9.-]{1,64}", app_id) or
-            not re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,5}){3}", version) or
-            any(int(x) > 65535 for x in version.split(".")) or
-            identity.get("ResourceId") or len(publisher) > 8192):
-        raise ValueError("unsupported application identity")
-    alphabet = "0123456789abcdefghjkmnpqrstvwxyz"
-    digest = hashlib.sha256(publisher.encode("utf-16le")).digest()
-    encoded = base64.b32encode(digest[:8]).decode().rstrip("=")
-    publisher_id = encoded.translate(str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", alphabet))
-    family = name + "_" + publisher_id
-    full = f"{name}_{version}_x64__{publisher_id}"
-    root = "C:\\Program Files\\WindowsApps\\" + full
-    lines = [root + "\\" + exe.replace("/", "\\"), root + "\\AppxManifest.xml",
-             name, publisher, publisher_id, family, full, family + "!" + app_id, version]
-    for path in (directory / exe, manifest):
-        with path.open("rb") as source:
-            lines.append(hashlib.file_digest(source, "sha256").hexdigest())
-    return "\n".join(lines) + "\n"
-
-
 def stage(args):
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes
@@ -136,9 +109,6 @@ def stage(args):
         with ZipFile(archive) as package:
             count = unpack(package, payload)
         exe = application(payload, args.app, signer.subject.rfc4514_string())
-        if args.receipt:
-            with args.receipt.open("x", encoding="utf-8") as out:
-                out.write(receipt(payload, args.app, exe))
         payload.rename(args.output)
     print(f"Staged {count} files, entry point {exe}")
 
@@ -148,8 +118,6 @@ if __name__ == "__main__":
     parser.add_argument("package", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--app", required=True)
-    parser.add_argument("--receipt", type=Path,
-                        help="write a private WXE_MSIX_CATALOG build input")
     for option in ("--ca", "--tsa-ca", "--signer"):
         parser.add_argument(option, required=True, type=Path)
     stage(parser.parse_args())

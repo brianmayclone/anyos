@@ -43,27 +43,59 @@ Universal 2.0 for the supported WinRT subset. These versions describe the
 projection used by the composition APIs. WXE implements only selected members
 of those contracts. Check individual types and members for availability.
 
-### Isolated desktop MSIX test
+### MSIX packages
 
-For a private compatibility guest, stage a locally supplied, licensed x64 MSIX
-with `tests/compat/msix.py`. Its `--help` describes the required certificates
-and application ID. Supply independently trusted CA bundles and an expected
-signing certificate. Use a fresh output directory and pass `--receipt` with
-a separate private output path. The tool verifies the signature, publisher and
-signed block map before publishing the expanded files.
+`appxdeploy.exe` in `C:\Windows\System32` installs a signed MSIX package for the
+current user, and removes it again:
 
-Set `WXE_MSIX_CATALOG` to the absolute receipt path when building the private
-WXE binary. Place the payload under `C:\Program Files\WindowsApps\<full name>`
-using the full name from receipt line seven. Launch the executable from line
-one using `wxe run --` and its native path. Use a fresh overlay on the current
-compatibility baseline. Keep the receipt and generated test binary private.
+```
+wxe run C:/Windows/System32/appxdeploy.exe add C:/path/package.msix
+wxe run C:/Windows/System32/appxdeploy.exe remove <full name>
+```
 
-This mode exposes read-only identity for one full-trust desktop application.
-The first AppModel query checks the image path and hashes the executable and
-manifest on disk. The result is cached in that process. These checks do not
-provide kernel code integrity, package authorization, capability grants or a
-deployment service. Default builds have no catalog. For a synthetic regression,
-see `tests/compat/build-pe-desktop-package.sh`.
+The exit code is the `HRESULT`. Nothing reaches the disk before these checks
+have passed (`win32/msix_archive.c`, `msix_deploy.c`):
+
+- the signature in `AppxSignature.p7x` with its timestamp, chain and revocation
+  lists, below one of Microsoft's two code signing roots,
+- the signed digests of all archive records, of the central directory, of
+  `[Content_Types].xml`, `AppxBlockMap.xml` and `AppxMetadata/CodeIntegrity.cat`,
+- the publisher in the manifest against the subject of the signer,
+- architecture and version, a newer installed version stays.
+
+Every block of 64 KiB is compared with the block map while the files are
+written to `C:\Program Files\WindowsApps\<full name>`. The registration in
+`HKCU\Software\Classes\Local Settings\...\AppModel\Repository\Packages`
+follows as the last step, so an interrupted installation leaves no package.
+An older version of the same family is removed afterwards.
+
+A failed installation deletes the files and registry values it has written.
+One that was killed leaves a folder without a registration, which the next
+attempt removes. Links in such a folder are removed and not followed.
+`tests/compat/test_msix_install.py` runs the installer on the build machine
+with changed archives, maps and signatures, names that lead out of the folder,
+links, a full disk and a failing registry. `windows_authenticode.py --package`
+checks real signatures and foreign certificates.
+
+A process belongs to a package if its program lies in the folder of a
+registered package whose manifest names the same identity
+(`win32/package_identity.c`). The AppModel functions and
+`Windows.Storage.ApplicationData` then answer with that identity. It grants
+nothing: capabilities, file and registry virtualization, extensions of the
+manifest and access control are not implemented. Packages of other signers are
+rejected, because only the Microsoft roots are known.
+
+The roots and revocation lists live in `C:\Windows\WXETrust`. Signature checks
+download missing ones from Microsoft and renew the lists after three days
+(`win32/trust_store.c`). Without a connection the existing files are used, and
+checks fail while something is missing or expired.
+
+The x64 package of Teams 26334.1703.5459.7547 (307 MB, 10 983 archive
+members) installs in 52 seconds in the test guest on a system without
+prepared files, and Teams shows its sign-in page about 19 seconds after its
+start. A package with one changed byte fails with `0x80096010`. Tests:
+`tests/compat/build-pe-desktop-package.sh` for the identity and
+`tests/compat/windows_authenticode.py --package` for the signature.
 
 ## Installation evidence
 

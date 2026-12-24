@@ -36,7 +36,7 @@ static u32 app_folder(const u16 *leaf, void **out) {
     u32 n = 65;
     int err = GetCurrentPackageFamilyName(&n, family);
     if (err) return local_status(err);
-    if (!family_split(family)) return BAD_ARG;
+    if (!package_family_split(family)) return BAD_ARG;
     const u16 *parts[] = {folder_path(28), L"Packages", family, leaf};
     AppFolder *folder = malloc(sizeof *folder);
     if (!folder) return NOMEM;

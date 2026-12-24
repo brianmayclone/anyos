@@ -164,6 +164,8 @@ api-ms-win-core-localization-obsolete-l1-2-0.dll!EnumSystemLocalesW=forward:wxeg
 api-ms-win-core-localization-obsolete-l1-2-0.dll!LCMapStringW=forward:wxegdi.dll!LCMapStringW
 api-ms-win-core-localization-obsolete-l1-2-0.dll!GetLocaleInfoW=forward:wxegdi.dll!GetLocaleInfoW
 api-ms-win-appmodel-runtime-l1-1-2.dll!GetPackagesByPackageFamily=forward:wxegdi.dll!GetPackagesByPackageFamily
+api-ms-win-appmodel-runtime-l1-1-2.dll!GetCurrentPackagePath=forward:wxegdi.dll!GetCurrentPackagePath
+api-ms-win-appmodel-runtime-l1-1-2.dll!GetPackagePathByFullName=forward:wxegdi.dll!GetPackagePathByFullName
 api-ms-win-appmodel-runtime-l1-1-2.dll!GetCurrentPackageFamilyName=forward:wxegdi.dll!GetCurrentPackageFamilyName
 api-ms-win-appmodel-runtime-l1-1-2.dll!GetCurrentPackageId=forward:wxegdi.dll!GetCurrentPackageId
 api-ms-win-appmodel-runtime-l1-1-2.dll!GetCurrentPackageFullName=forward:wxegdi.dll!GetCurrentPackageFullName
@@ -309,16 +311,22 @@ combase.dll!WindowsIsStringEmpty=forward:wxegdi.dll!WindowsIsStringEmpty
 combase.dll!WindowsStringHasEmbeddedNull=forward:wxegdi.dll!WindowsStringHasEmbeddedNull
 combase.dll!WindowsCompareStringOrdinal=forward:wxegdi.dll!WindowsCompareStringOrdinal
 api-ms-win-appmodel-runtime-l1-1-0.dll!GetPackagesByPackageFamily=forward:wxegdi.dll!GetPackagesByPackageFamily
+api-ms-win-appmodel-runtime-l1-1-0.dll!GetCurrentPackagePath=forward:wxegdi.dll!GetCurrentPackagePath
+api-ms-win-appmodel-runtime-l1-1-0.dll!GetPackagePathByFullName=forward:wxegdi.dll!GetPackagePathByFullName
 api-ms-win-appmodel-runtime-l1-1-0.dll!GetCurrentPackageFamilyName=forward:wxegdi.dll!GetCurrentPackageFamilyName
 api-ms-win-appmodel-runtime-l1-1-0.dll!GetCurrentPackageId=forward:wxegdi.dll!GetCurrentPackageId
 api-ms-win-appmodel-runtime-l1-1-0.dll!GetCurrentPackageFullName=forward:wxegdi.dll!GetCurrentPackageFullName
 api-ms-win-appmodel-runtime-l1-1-0.dll!GetCurrentApplicationUserModelId=forward:wxegdi.dll!GetCurrentApplicationUserModelId
 kernelbase.dll!GetPackagesByPackageFamily=forward:wxegdi.dll!GetPackagesByPackageFamily
+kernelbase.dll!GetCurrentPackagePath=forward:wxegdi.dll!GetCurrentPackagePath
+kernelbase.dll!GetPackagePathByFullName=forward:wxegdi.dll!GetPackagePathByFullName
 kernelbase.dll!GetCurrentPackageFamilyName=forward:wxegdi.dll!GetCurrentPackageFamilyName
 kernelbase.dll!GetCurrentPackageId=forward:wxegdi.dll!GetCurrentPackageId
 kernelbase.dll!GetCurrentPackageFullName=forward:wxegdi.dll!GetCurrentPackageFullName
 kernelbase.dll!GetCurrentApplicationUserModelId=forward:wxegdi.dll!GetCurrentApplicationUserModelId
 kernel32.dll!GetPackagesByPackageFamily=forward:wxegdi.dll!GetPackagesByPackageFamily
+kernel32.dll!GetCurrentPackagePath=forward:wxegdi.dll!GetCurrentPackagePath
+kernel32.dll!GetPackagePathByFullName=forward:wxegdi.dll!GetPackagePathByFullName
 kernel32.dll!GetCurrentPackageFamilyName=forward:wxegdi.dll!GetCurrentPackageFamilyName
 kernel32.dll!GetCurrentPackageId=forward:wxegdi.dll!GetCurrentPackageId
 kernel32.dll!GetCurrentPackageFullName=forward:wxegdi.dll!GetCurrentPackageFullName
@@ -5630,7 +5638,8 @@ const MSCOREE: [(&str, &[u8]); 2] = [
     ("Windows/SysWOW64/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree32.dll"))),
 ];
 /// System programs for each width.
-const PROGRAMS: [(&str, &[u8]); 4] = [
+const PROGRAMS: [(&str, &[u8]); 5] = [
+    ("Windows/System32/appxdeploy.exe", include_bytes!(concat!(env!("OUT_DIR"), "/appxdeploy.exe"))),
     ("Windows/System32/regsvr32.exe", include_bytes!(concat!(env!("OUT_DIR"), "/regsvr3264.exe"))),
     ("Windows/SysWOW64/regsvr32.exe", include_bytes!(concat!(env!("OUT_DIR"), "/regsvr3232.exe"))),
     ("Windows/System32/msiexec.exe", include_bytes!(concat!(env!("OUT_DIR"), "/msiexec64.exe"))),

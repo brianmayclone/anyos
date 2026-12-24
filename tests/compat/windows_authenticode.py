@@ -13,6 +13,7 @@ import random
 import struct
 import subprocess
 import tempfile
+from zipfile import ZipFile
 
 from windows_office import RETAIL_FILES, trust_crls, verify
 
@@ -53,7 +54,9 @@ def build(folder):
     subprocess.run(["cc", "-O2", "-fPIC", "-shared", "-I", bear / "inc", "-I", bear / "src",
                     wx / "authenticode.c", *(bear / "src" / (s + ".c") for s in sources),
                     "-o", library], check=True)
-    auth = c.CDLL(str(library)).auth_file
+    loaded = c.CDLL(str(library))
+    auth = loaded.auth_file
+    auth.library = loaded
     auth.argtypes = [c.c_void_p, READ, c.c_uint32, c.POINTER(Store)]
     auth.restype = c.c_uint32
     return auth
@@ -432,6 +435,90 @@ def check_installer(auth, path, root, crls, listed, root2011, root2011_crl):
           {f"{k:#x}": v for k, v in sorted(kinds.items())})
 
 
+class Package(c.Structure):
+    _fields_ = [(n, c.c_uint8 * 32) for n in ("contents", "directory", "types", "blocks", "integrity")] + [
+        ("has_integrity", c.c_int)]
+
+
+def check_package(auth, path, root, crls, listed, root2011, root2011_crl):
+    """The signature of an MSIX package of Microsoft Code Signing PCA 2024."""
+    verify = auth.library.auth_package
+    verify.argtypes = [Bytes, c.POINTER(Store), c.POINTER(Package)]
+    verify.restype = c.c_uint32
+    now = datetime.now(timezone.utc)
+    with ZipFile(path) as package:
+        signature = package.read("AppxSignature.p7x")
+        info = package.getinfo("AppxSignature.p7x")
+        types, blocks = (sha256(package.read(n)).digest() for n in ("[Content_Types].xml", "AppxBlockMap.xml"))
+    if signature[:4] != b"PKCX":
+        raise RuntimeError(f"{path.name}: unexpected signature format")
+    original = signature[4:]
+
+    def status(data, extra=listed, authority=root2011):
+        store = Store(Bytes(root, len(root)), int(now.strftime("%Y%m%d")), int(now.strftime("%H%M%S")),
+                      *(Bytes(x, len(x)) for x in crls))
+        store.root2011 = Bytes(authority, len(authority))
+        store.root2011_crl = Bytes(root2011_crl, len(root2011_crl))
+        store.signing2024_crl[0] = Bytes(extra, len(extra))
+        found = Package()
+        c.memset(c.byref(found), 0xAA, c.sizeof(found))
+        data = bytes(data)
+        code = verify(Bytes(data, len(data)), c.byref(store), c.byref(found))
+        if code and any(bytes(found)):
+            raise RuntimeError(f"{path.name}: digests of a rejected signature")
+        return code, found
+
+    def check(label, data, *expected, **options):
+        code, _ = status(data, **options)
+        if code not in expected:
+            raise RuntimeError(f"{path.name} {label}: {code:#x}")
+
+    code, found = status(original)
+    if code or bytes(found.types) != types or bytes(found.blocks) != blocks:
+        raise RuntimeError(f"{path.name}: {code:#x}, or other digests than in the package")
+    contents = sha256()
+    with path.open("rb") as stream:
+        left = info.header_offset
+        while left:
+            data = stream.read(min(left, 1 << 20))
+            contents.update(data)
+            left -= len(data)
+    if contents.digest() != bytes(found.contents):
+        raise RuntimeError(f"{path.name}: digest of the contents")
+    check("missing list", original, OFFLINE, extra=b"")
+    # The signer comes from an authority that this computer does not know, or
+    # only the name of the authority is the same.
+    check("unknown authority", original, UNTRUSTED, BAD_CHAIN, authority=root)
+    middle = len(root2011) // 2
+    other_key = root2011[:middle] + bytes([root2011[middle] ^ 1]) + root2011[middle + 1:]
+    check("authority with another key", original, UNTRUSTED, BAD_CHAIN, authority=other_key)
+    check("truncated", original[:-1], BAD_MESSAGE)
+
+    def flipped(pos, bit=1):
+        data = bytearray(original)
+        data[pos] ^= bit
+        return data
+
+    names = original.index(b"APPXAXPC")
+    check("format identifier", flipped(original.index(bytes.fromhex("4bdfc50a07cee24d"))), BAD_MESSAGE)
+    check("mark", flipped(names), BAD_MESSAGE)
+    check("unknown name", flipped(names + 4), BAD_MESSAGE)
+    duplicate = bytearray(original)
+    duplicate[names + 40:names + 44] = b"AXPC"
+    check("duplicate name", duplicate, BAD_MESSAGE)
+    check("signed digest", flipped(names + 8), BAD_DIGEST)
+    chooser, kinds = random.Random(7), {}
+    for _ in range(1500):
+        data = flipped(chooser.randrange(len(original)), 1 << chooser.randrange(8))
+        kind, other = status(data)
+        # Some fields of a timestamp are not signed, the digests always are.
+        if not kind and bytes(other) != bytes(found):
+            raise RuntimeError(f"{path.name}: accepted changed digests")
+        kinds[kind] = kinds.get(kind, 0) + 1
+    print(f"{path.name}: package signature and rejection checks passed,",
+          {f"{k:#x}": v for k, v in sorted(kinds.items())})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--retail-root", type=Path)
@@ -445,6 +532,8 @@ def main():
                         help="The DER list of Microsoft Code Signing PCA 2024, Root CA 2011, its list, then PE files")
     parser.add_argument("--installer", type=Path, nargs="+", default=[], metavar="FILE",
                         help="Like --pca2024, then installer databases")
+    parser.add_argument("--package", type=Path, nargs="+", default=[], metavar="FILE",
+                        help="Like --pca2024, then MSIX packages")
     parser.add_argument("--payload-cabs", action="store_true",
                         help="Also inspect signed timestamp bindings on pinned x64 media and fail on any rejection")
     args = parser.parse_args()
@@ -452,11 +541,11 @@ def main():
         parser.error("--payload-cabs requires --trust-root and --trust-crls")
     if args.trust_crls and not args.trust_root:
         parser.error("--trust-crls requires --trust-root")
-    for given, least in ((args.windows_pca2024, 2), (args.pca2024, 4), (args.installer, 4)):
+    for given, least in ((args.windows_pca2024, 2), (args.pca2024, 4), (args.installer, 4), (args.package, 4)):
         if given and (len(given) < least or not args.trust_crls):
             parser.error("the checks of 2024 require a signed file, --trust-root and --trust-crls")
-    if not (args.retail_root or args.legacy or args.installer or args.pca2024 or args.windows_pca2024):
-        parser.error("--retail-root, --legacy, --pca2024, --windows-pca2024 or --installer is required")
+    if not (args.retail_root or args.legacy or args.installer or args.package or args.pca2024 or args.windows_pca2024):
+        parser.error("--retail-root, --legacy, --pca2024, --windows-pca2024, --installer or --package is required")
     crls = [data for _, data in trust_crls(args.trust_crls)] if args.trust_crls else []
     root = b""
     if args.trust_root:
@@ -472,6 +561,8 @@ def main():
             check_second_authority(auth, path, root, crls, *(p.read_bytes() for p in args.pca2024[:3]))
         for path in args.installer[3:]:
             check_installer(auth, path, root, crls, *(p.read_bytes() for p in args.installer[:3]))
+        for path in args.package[3:]:
+            check_package(auth, path, root, crls, *(p.read_bytes() for p in args.package[:3]))
         if not args.retail_root:
             return
         for relative, kind in RETAIL_FILES.items():

@@ -12,7 +12,6 @@ mod win32;
 #[path = "win32/schannel_build.rs"]
 mod schannel_build;
 mod keyboard_tables;
-mod msix_catalog;
 mod winmd;
 mod root_certificates;
 #[path = "../libhttps/anchors.rs"]
@@ -164,10 +163,14 @@ fn main() {
 // exports. Neither a Windows SDK nor any Microsoft DLLs are involved.
 fn build_graphics() {
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    msix_catalog::generate(&dir);
     winmd::generate(&dir);
-    println!("cargo:rerun-if-changed=msix_catalog.rs");
-    println!("cargo:rerun-if-changed=win32/desktop_package.h");
+    println!("cargo:rerun-if-changed=win32/appmodel.h");
+    println!("cargo:rerun-if-changed=win32/package_identity.h");
+    println!("cargo:rerun-if-changed=win32/msix_archive.h");
+    println!("cargo:rerun-if-changed=win32/msix_deploy.h");
+    println!("cargo:rerun-if-changed=win32/xml_query.h");
+    println!("cargo:rerun-if-changed=win32/trust_store.h");
+    println!("cargo:rerun-if-changed=win32/package_inventory.h");
     println!("cargo:rerun-if-changed=win32/property_value.h");
     println!("cargo:rerun-if-changed=win32/app_settings.h");
     println!("cargo:rerun-if-changed=win32/app_folders.h");
@@ -501,6 +504,13 @@ fn build_graphics() {
         "lsa",
         "url_cache",
         "power",
+        "appmodel",
+        "trust_store",
+        "msix_archive",
+        "msix_deploy",
+        "xml_query",
+        "package_identity",
+        "package_inventory",
         "packages",
         "format",
         "com",
@@ -548,7 +558,7 @@ fn build_graphics() {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "setup_inf" | "calendar" | "version"
-            | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "power" | "winrt_iid" | "packages" | "format"
+            | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "power" | "winrt_iid" | "packages" | "appmodel" | "package_identity" | "package_inventory" | "msix_archive" | "msix_deploy" | "xml_query" | "trust_store" | "format"
             | "departing" | "decimal64"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl"
@@ -565,7 +575,7 @@ fn build_graphics() {
                 // A failed reference cast unwinds through both the C++
                 // throw site and the C implementation of __RTDynamicCast.
                 "rtti_throw" => &["-fexceptions", "-fno-rtti", "-fno-sized-deallocation"][..],
-                "wintrust" | "schannel" | "authenticode" | "bcrypt" | "crypt" | "packages" | "credentials" | "protected_memory" | "winrt_iid" => &[
+                "wintrust" | "schannel" | "authenticode" | "bcrypt" | "crypt" | "package_identity" | "msix_archive" | "msix_deploy" | "credentials" | "protected_memory" | "winrt_iid" => &[
                     "-I../../third_party/bearssl/inc", "-idirafter", "../libc64/include",
                 ],
                 _ => &[],
@@ -678,6 +688,7 @@ fn build_graphics() {
     build_msi_service(&dir);
     build_programs(&dir);
     build_service_starter(&dir);
+    build_package_installer(&dir);
     build_dism(&dir);
     build_mscoree(&dir);
     // Export-only DLL. Forwarding to WS2_32 keeps one startup count and
@@ -955,4 +966,23 @@ fn build_service_starter(dir: &std::path::Path) {
         .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
                "/timestamp:0", "/out:services.exe", "starter.obj", "starter.lib", "kernel32.lib"])
         .status().expect("linking service starter").success());
+}
+
+fn build_package_installer(dir: &std::path::Path) {
+    println!("cargo:rerun-if-changed=win32/appxdeploy.c");
+    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
+    std::fs::write(dir.join("appxdeploy.def"), "LIBRARY wxegdi.dll\nEXPORTS\nWxeAddPackage\nWxeRemovePackage\n").unwrap();
+    assert!(Command::new(&linker).current_dir(dir)
+        .args(["/lib", "/machine:x64", "/def:appxdeploy.def", "/out:appxdeploy.lib"])
+        .status().expect("linking MSIX installer imports").success());
+    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
+               "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
+               "-c", "win32/appxdeploy.c", "-o"])
+        .arg(dir.join("appxdeploy.obj"))
+        .status().expect("compiling MSIX installer").success());
+    assert!(Command::new(&linker).current_dir(dir)
+        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
+               "/timestamp:0", "/out:appxdeploy.exe", "appxdeploy.obj", "appxdeploy.lib", "kernel32.lib"])
+        .status().expect("linking MSIX installer").success());
 }

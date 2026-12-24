@@ -1,168 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Read-only AppModel inventory. Merely copying an executable into a
-// directory does not register it or give the running process an identity.
-#include "winrt.h"
+#include "appmodel.h"
+#include "package_inventory.h"
 extern u16 wxe_uppercase(u16);
-extern int wxe_user_subkeys(const u16 *, int (*)(void *, const u16 *, unsigned), void *);
-enum { INVALID = 87, SMALL = 122, NO_PACKAGE = 15700 };
-static const u16 repository[] =
-    L"Software\\Classes\\Local "
-    L"Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages";
-
-typedef struct Match {
-    struct Match *next;
-    u32 length, split;
-    u16 name[];
-} Match;
-typedef struct {
-    const u16 *family;
-    u32 split, count, units;
-    Match *head;
-    const u16 *full;
-} Search;
-
-static int name_char(u16 c) {
-    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.';
-}
-static u32 family_split(const u16 *family) {
-    if (!family)
-        return 0;
-    u32 split = 0;
-    while (split < 50 && name_char(family[split]))
-        split++;
-    if (split < 3 || family[split] != '_')
-        return 0;
-    for (u32 j = 1; j <= 13; j++) {
-        u16 c = family[split + j];
-        if (!name_char(c) || c == '-' || c == '.')
-            return 0;
-    }
-    return family[split + 14] ? 0 : split;
-}
-static int equal_part(const u16 *a, const u16 *b, u32 n) {
-    for (u32 i = 0; i < n; ++i)
-        if (wxe_uppercase(a[i]) != wxe_uppercase(b[i]))
-            return 0;
-    return 1;
-}
-static u32 matches(const Search *search, const u16 *full, u32 n) {
-    // Name_Version_Architecture_ResourceId_PublisherId. Registry names
-    // are folded to uppercase. Match both identity fields, never a prefix.
-    u32 pos = 0;
-    while (pos < n && name_char(full[pos]))
-        ++pos;
-    if (pos < 3 || pos > 50 || n <= pos + 14 || n > 127 || full[pos] != '_')
-        return 0;
-    u32 split = pos;
-    if (search->family && (pos != search->split || !equal_part(full, search->family, pos + 1) ||
-                           !equal_part(full + n - 14, search->family + pos, 14)))
-        return 0;
-    for (u32 j = n - 13; j < n; j++)
-        if (!name_char(full[j]) || full[j] == '-' || full[j] == '.')
-            return 0;
-    ++pos;
-    for (u32 part = 0; part < 4; part++) {
-        u32 value = 0, start = pos;
-        while (pos < n && full[pos] >= '0' && full[pos] <= '9') {
-            value = value * 10 + full[pos++] - '0';
-            if (value > 65535 || pos - start > 5)
-                return 0;
-        }
-        if (pos == start || pos >= n || full[pos++] != (part == 3 ? '_' : '.'))
-            return 0;
-    }
-    u32 arch = pos;
-    while (pos < n && name_char(full[pos]))
-        ++pos;
-    if (pos == arch || pos >= n || full[pos++] != '_')
-        return 0;
-    u32 resource = pos;
-    while (pos < n && (name_char(full[pos]) || full[pos] == '~'))
-        ++pos;
-    return pos == n - 14 && pos - resource <= 30 ? split : 0;
-}
-static int collect(void *context, const u16 *name, u32 n) {
-    Search *s = context;
-    if (s->full && (n != s->split || !equal_part(name, s->full, n)))
-        return 0;
-    u32 split = matches(s, name, n);
-    if (!split)
-        return 0;
-    if (s->count >= 4096)
-        return 8;
-    Match *m = malloc(sizeof *m + 2 * (n + 1));
-    if (!m)
-        return 8;
-    m->length = n + 1;
-    m->split = split;
-    __builtin_memcpy(m->name, name, 2 * m->length);
-    m->next = s->head;
-    s->head = m;
-    ++s->count;
-    s->units += m->length;
-    return 0;
-}
-int WIN(GetPackagesByPackageFamily, 20)
-    GetPackagesByPackageFamily(const u16 *family, u32 *count, u16 **names, u32 *units, u16 *buffer) {
-    Search s = {.family = family, .split = family_split(family)};
-    if (!s.split || !count || !units || (*count && !names) || (*units && !buffer))
-        return INVALID;
-    int err = wxe_user_subkeys(repository, collect, &s);
-    if (err == 2)
-        err = 0; // no packages registered by this user
-    if (!err) {
-        if (*count < s.count || *units < s.units)
-            err = SMALL;
-        *count = s.count;
-        *units = s.units;
-    }
-    while (s.head) {
-        Match *m = s.head;
-        s.head = m->next;
-        if (!err) {
-            *names++ = buffer;
-            __builtin_memcpy(buffer, m->name, m->length * 2);
-            buffer += m->length;
-        }
-        free(m);
-    }
-    return err;
-}
-#ifndef _M_IX86
-#include "msix_catalog.h"
-#endif
-#ifdef WXE_DESKTOP_PACKAGE
-#include "desktop_package.h"
-int WIN(GetCurrentPackageId, 8) GetCurrentPackageId(u32 *len, void *buffer) {
-    return current_app_id(len, buffer);
-}
-int WIN(GetCurrentPackageFamilyName, 8) GetCurrentPackageFamilyName(u32 *len, u16 *name) {
-    return current_app_string(len, name, msix_family, sizeof msix_family / 2);
-}
-int WIN(GetCurrentPackageFullName, 8) GetCurrentPackageFullName(u32 *len, u16 *name) {
-    return current_app_string(len, name, msix_full, sizeof msix_full / 2);
-}
-int WIN(GetCurrentApplicationUserModelId, 8) GetCurrentApplicationUserModelId(u32 *len, u16 *name) {
-    return current_app_string(len, name, msix_aumid, sizeof msix_aumid / 2);
-}
-#else
-int WIN(GetCurrentPackageId, 8) GetCurrentPackageId(u32 *len, void *buffer) {
-    // Without offline provisioning, a registered package
-    // or an App-V manifest does not give a process an MSIX identity.
-    (void)buffer;
-    return len ? NO_PACKAGE : INVALID;
-}
-int WIN(GetCurrentPackageFamilyName, 8) GetCurrentPackageFamilyName(u32 *len, u16 *name) {
-    return !len || (*len && !name) ? INVALID : NO_PACKAGE;
-}
-int WIN(GetCurrentPackageFullName, 8) GetCurrentPackageFullName(u32 *len, u16 *name) {
-    return !len || (*len && !name) ? INVALID : NO_PACKAGE;
-}
-int WIN(GetCurrentApplicationUserModelId, 8) GetCurrentApplicationUserModelId(u32 *len, u16 *name) {
-    return !len || (*len && !name) ? INVALID : NO_PACKAGE;
-}
-
-#endif
 
 // Windows.Management.Deployment.PackageManager. This projection exposes
 // read-only snapshots, with one cursor per iterator. No deployment method
@@ -280,7 +119,7 @@ struct Object {
     void *const *table;
     u32 refs, kind;
     Object *snapshot;
-    Match *item;
+    PackageEntry *item;
 };
 typedef struct { Object base; void *id; } StringObject;
 u32 __stdcall WindowsDuplicateString(void *, void **);
@@ -293,7 +132,7 @@ static u32 __stdcall interfaces(Object *o, u32 *count, Guid **out);
 static u32 __stdcall classname(Object *o, void **out);
 static u32 __stdcall trust(Object *o, u32 *out);
 #include "property_value.h"
-static u32 make(u32 kind, Object *snapshot, Match *item, void **out);
+static u32 make(u32 kind, Object *snapshot, PackageEntry *item, void **out);
 #include "app_settings.h"
 #include "app_folders.h"
 u32 wxe_network_state(u32 values[4], u16 *name);
@@ -307,13 +146,6 @@ u32 wxe_bind_target(uintptr_t, int, void *, int);
 #include "composition_surface.h"
 static void unlink_surface(CompositionBrush *);
 #endif
-static void free_matches(Match *head) {
-    while (head) {
-        Match *next = head->next;
-        free(head);
-        head = next;
-    }
-}
 static u32 __stdcall retain(Object *o) { return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); }
 static u32 __stdcall release(Object *o) {
     u32 refs = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
@@ -345,14 +177,14 @@ static u32 __stdcall release(Object *o) {
         if (o->kind == FEATURE_RESULT || o->kind == STRING_VIEW)
             WindowsDeleteString(((StringObject *)o)->id);
         if (o->kind == SEQUENCE)
-            free_matches(o->item);
+            package_free(o->item);
         if (o->snapshot)
             release(o->snapshot);
         free(o);
     }
     return refs;
 }
-static u32 make(u32 kind, Object *snapshot, Match *item, void **out) {
+static u32 make(u32 kind, Object *snapshot, PackageEntry *item, void **out) {
     if (!out)
         return POINTER;
     *out = NULL;
@@ -642,23 +474,23 @@ static u32 find(void *user, void *filter, int full, void **out) {
     WindowsGetStringRawBuffer(user, &n);
     if (n)
         return DENIED;
-    Search s = {0};
+    PackageSearch s = {0};
     if (filter) {
         const u16 *name = WindowsGetStringRawBuffer(filter, &n);
         if (full) {
-            if (!matches(&s, name, n))
+            if (!package_match(&s, name, n))
                 return BAD_ARG;
             s.full = name;
             s.split = n;
         } else {
-            if (n > 64 || !(s.split = family_split(name)) || n != s.split + 14)
+            if (n > 64 || !(s.split = package_family_split(name)) || n != s.split + 14)
                 return BAD_ARG;
             s.family = name;
         }
     }
-    int err = wxe_user_subkeys(repository, collect, &s);
-    if (err && err != 2) {
-        free_matches(s.head);
+    int err = package_find(&s);
+    if (err) {
+        package_free(s.head);
         return 0x80070000u | (err & 0xffff);
     }
     if (full && !s.head)
@@ -666,7 +498,7 @@ static u32 find(void *user, void *filter, int full, void **out) {
     void *snapshot;
     u32 hr = make(SEQUENCE, NULL, s.head, &snapshot);
     if (hr) {
-        free_matches(s.head);
+        package_free(s.head);
         return hr;
     }
     if (!full) {
@@ -745,7 +577,7 @@ static u32 __stdcall id_publisher(Object *o, void **out) {
     return WindowsCreateString(o->item->name + o->item->length - 14, 13, out);
 }
 static u32 __stdcall id_family(Object *o, void **out) {
-    Match *m = o->item;
+    PackageEntry *m = o->item;
     u16 family[65];
     __builtin_memcpy(family, m->name, 2 * m->split);
     __builtin_memcpy(family + m->split, m->name + m->length - 15, 30);
@@ -764,7 +596,7 @@ static u32 __stdcall id_version(Object *o, u16 *out) {
     }
     return 0;
 }
-static const u16 *field(Match *m, u32 index) {
+static const u16 *field(PackageEntry *m, u32 index) {
     const u16 *p = m->name;
     while (index)
         if (*p++ == '_')
@@ -776,11 +608,11 @@ static u32 __stdcall id_arch(Object *o, u32 *out) {
         return POINTER;
     const u16 *p = field(o->item, 2);
     u32 n = field(o->item, 3) - p - 1;
-    *out = n == 3 && equal_part(p, L"X86", 3)       ? 0
-           : n == 3 && equal_part(p, L"ARM", 3)     ? 5
-           : n == 3 && equal_part(p, L"X64", 3)     ? 9
-           : n == 7 && equal_part(p, L"NEUTRAL", 7) ? 11
-           : n == 5 && equal_part(p, L"ARM64", 5)   ? 12
+    *out = n == 3 && package_same(p, L"X86", 3)       ? 0
+           : n == 3 && package_same(p, L"ARM", 3)     ? 5
+           : n == 3 && package_same(p, L"X64", 3)     ? 9
+           : n == 7 && package_same(p, L"NEUTRAL", 7) ? 11
+           : n == 5 && package_same(p, L"ARM64", 5)   ? 12
                                                     : 0xffff;
     return 0;
 }

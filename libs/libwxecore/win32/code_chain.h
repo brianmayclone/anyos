@@ -91,6 +91,7 @@ static u32 code_chain(TlsChain *v, const WxeFileTime *at, uintptr_t store, u32 f
     AuthTime when = chain_time(at);
     AuthCertificate path[CHAIN_LIMIT];
     AuthStore local = {0};
+    if (!(flags & 0x2004) && !(flags & REVOCATION_CACHE_ONLY)) wxe_refresh_trust();
     wxe_load_trust(&local);
     v->root_kind = 0;
     for (;;) {

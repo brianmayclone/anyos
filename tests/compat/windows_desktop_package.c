@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Synthetic desktop package query. Exit 42 denotes an ordinary unpackaged launch.
+// "register FULLNAME" enters a package in C:\Program Files\WindowsApps in the
+// repository of the user, "unregister FULLNAME" removes it.
 #include <stdint.h>
 typedef uint16_t Unit;
 typedef unsigned U32;
@@ -12,6 +14,13 @@ __declspec(dllimport) int GetCurrentPackageId(U32 *, void *);
 __declspec(dllimport) int GetCurrentPackageFamilyName(U32 *, Unit *);
 __declspec(dllimport) int GetCurrentPackageFullName(U32 *, Unit *);
 __declspec(dllimport) int GetCurrentApplicationUserModelId(U32 *, Unit *);
+__declspec(dllimport) int GetCurrentPackagePath(U32 *, Unit *);
+__declspec(dllimport) int GetPackagePathByFullName(const Unit *, U32 *, Unit *);
+__declspec(dllimport) const Unit *GetCommandLineW(void);
+__declspec(dllimport) long RegCreateKeyExW(uintptr_t, const Unit *, U32, Unit *, U32, U32, void *, uintptr_t *, U32 *);
+__declspec(dllimport) long RegSetValueExW(uintptr_t, const Unit *, U32, U32, const void *, U32);
+__declspec(dllimport) long RegDeleteKeyW(uintptr_t, const Unit *);
+__declspec(dllimport) long RegCloseKey(uintptr_t);
 __declspec(dllimport) __declspec(noreturn) void ExitProcess(U32);
 static int same(const Unit *x, const Unit *y) {
     if (!x || !y) return 0;
@@ -114,13 +123,46 @@ static void settings(int active) {
     RoUninitialize();
     if (present) ExitProcess(17);
 }
+static const Unit repository[] =
+    L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages\\";
+static const Unit folder[] = L"C:\\Program Files\\WindowsApps\\";
+static const Unit *find_word(const Unit *line, const Unit *word) {
+    for (; *line; ++line) {
+        U32 n = 0;
+        while (word[n] && line[n] == word[n]) ++n;
+        if (!word[n]) return line + n;
+    }
+    return 0;
+}
+static U32 join(Unit *out, const Unit *a, const Unit *b) {
+    U32 n = 0;
+    while (*a) out[n++] = *a++;
+    while (*b && *b != ' ' && *b != '"' && n < 299) out[n++] = *b++;
+    out[n] = 0;
+    return n * 2 + 2;
+}
+static void registration(void) {
+    const Unit *line = GetCommandLineW(), *gone = find_word(line, L" unregister "), *full = find_word(line, L" register ");
+    if (!gone && !full) return;
+    Unit key[300], path[300], name[300];
+    join(key, repository, gone ? gone : full);
+    if (gone) ExitProcess(RegDeleteKeyW(0x80000001u, key) ? 30 : 0);
+    U32 bytes = join(path, folder, full), id = join(name, L"", full);
+    uintptr_t h;
+    if (RegCreateKeyExW(0x80000001u, key, 0, 0, 0, 2, 0, &h, 0) ||
+        RegSetValueExW(h, L"PackageRootFolder", 0, 1, path, bytes) ||
+        RegSetValueExW(h, L"PackageID", 0, 1, name, id) || RegCloseKey(h)) ExitProcess(31);
+    ExitProcess(0);
+}
 void mainCRTStartup(void) {
+    registration();
     union { Id id; unsigned char bytes[400]; } result;
     U32 size = 0;
     int status = GetCurrentPackageId(&size, 0);
     if (status == 15700 && !size) {
         if (GetCurrentPackageFullName(&size, 0) != 15700 ||
             GetCurrentPackageFamilyName(&size, 0) != 15700 ||
+            GetCurrentPackagePath(&size, 0) != 15700 ||
             GetCurrentApplicationUserModelId(&size, 0) != 15700 || size)
             ExitProcess(1);
         settings(0);
@@ -136,6 +178,15 @@ void mainCRTStartup(void) {
     if (!check(GetCurrentPackageFamilyName, L"Example.App_s2ne61n4j7kre")) ExitProcess(4);
     if (!check(GetCurrentPackageFullName, L"Example.App_1.2.3.4_x64__s2ne61n4j7kre")) ExitProcess(5);
     if (!check(GetCurrentApplicationUserModelId, L"Example.App_s2ne61n4j7kre!Demo")) ExitProcess(6);
+    static const Unit root[] = L"C:\\Program Files\\WindowsApps\\Example.App_1.2.3.4_x64__s2ne61n4j7kre";
+    if (!check(GetCurrentPackagePath, root)) ExitProcess(7);
+    Unit path[200];
+    size = 200;
+    if (GetPackagePathByFullName(L"Example.App_1.2.3.4_x64__s2ne61n4j7kre", &size, path) || !same(path, root))
+        ExitProcess(8);
+    size = 200;
+    if (GetPackagePathByFullName(L"Missing.App_1.2.3.4_x64__s2ne61n4j7kre", &size, path) != 1168 ||
+        GetPackagePathByFullName(L"Example.App", &size, path) != 87) ExitProcess(9);
     settings(1);
     ExitProcess(0);
 }

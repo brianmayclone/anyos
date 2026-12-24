@@ -43,5 +43,17 @@ typedef struct {
     // below root2011, Microsoft Windows Code Signing below root.
     Bytes signing2024_crl[2];
 } AuthStore;
+// SHA-256 values that the signature of an MSIX package covers.
+typedef struct {
+    uint8_t contents[32];  // all records of the archive before the signature
+    uint8_t directory[32]; // the central directory as it was without the signature
+    uint8_t types[32], blocks[32]; // [Content_Types].xml and AppxBlockMap.xml
+    uint8_t integrity[32]; // AppxMetadata/CodeIntegrity.cat
+    int has_integrity;
+} AuthPackage;
 int wxe_catalog_v2(Bytes fields, Bytes *attrs, Bytes *members);
 uint32_t auth_file(void *file, AuthRead read, uint32_t size, const AuthStore *store);
+// SIGNATURE is AppxSignature.p7x after its four byte mark. DIGESTS stays empty
+// unless the signature and its chain are valid. The caller compares them with
+// the package, and the publisher in the manifest with the signer.
+uint32_t auth_package(Bytes signature, const AuthStore *store, AuthPackage *digests);

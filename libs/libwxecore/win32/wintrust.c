@@ -324,9 +324,13 @@ typedef struct {
     void *extra;
 } PolicyResult;
 
-static void wxe_load_trust(AuthStore *store);
-static void wxe_free_trust(AuthStore *store);
+#include "trust_store.h"
 #include "tls_chain.h"
+Bytes wxe_download(const char *url, u32 limit, u32 budget) {
+    Bytes text = {(const u8 *)url, 0};
+    while (url[text.n]) ++text.n;
+    return tls_download(text, limit, budget);
+}
 #ifdef _WIN64
 // Apply the same server-auth EKU and signed CRL policy as WinTrust.
 u32 wxe_validate_tls(const u8 *const *der, const u32 *sizes, u32 count, const char *host, u32 flags) {
@@ -414,55 +418,6 @@ static int read_exact(void *file, void *target, u32 n) {
     return 1;
 }
 
-static Bytes load(const u16 *path, u32 max) {
-    Bytes result = {0};
-    uintptr_t file = CreateFileW(path, 0x80000000u, 1, NULL, 3, 0, 0);
-    if (file == UINTPTR_MAX)
-        return result;
-    int64_t n;
-    if (GetFileSizeEx(file, &n) && n > 0 && n <= max) {
-        u8 *bytes = malloc((u32)n);
-        if (bytes && read_exact((void *)file, bytes, (u32)n))
-            result = (Bytes){bytes, (u32)n};
-        else
-            free(bytes);
-    }
-    CloseHandle(file);
-    return result;
-}
-
-static void wxe_load_trust(AuthStore *store) {
-    u16 t[8] = {0};
-    GetSystemTime(t);
-    store->now.date = t[0] * 10000u + t[1] * 100u + t[3];
-    store->now.clock = t[4] * 10000u + t[5] * 100u + t[6];
-    // Independent verification of the full DER fingerprint and all
-    // signed revocation lists is mandatory even for user-supplied files.
-    store->root = load(L"C:\\Windows\\WXETrust\\msroot2010.crt", 16384);
-    if (!store->root.n)
-        return;
-    store->root_crl = load(L"C:\\Windows\\WXETrust\\root.crl", 1024 * 1024);
-    store->signing_crl = load(L"C:\\Windows\\WXETrust\\codesign.crl", 1024 * 1024);
-    store->timestamp_crl = load(L"C:\\Windows\\WXETrust\\timestamp.crl", 1024 * 1024);
-    store->root2011 = load(L"C:\\Windows\\WXETrust\\msroot2011.crt", 16384);
-    store->root2011_crl = load(L"C:\\Windows\\WXETrust\\root2011.crl", 1024 * 1024);
-    store->signing2011_crl = load(L"C:\\Windows\\WXETrust\\codesign2011.crl", 1024 * 1024);
-    store->signing2024_crl[0] = load(L"C:\\Windows\\WXETrust\\codesign2024.crl", 1024 * 1024);
-    store->signing2024_crl[1] = load(L"C:\\Windows\\WXETrust\\wincodesign2024.crl", 1024 * 1024);
-}
-
-static void wxe_free_trust(AuthStore *store) {
-    free((void *)store->root.p);
-    free((void *)store->root2011.p);
-    free((void *)store->root_crl.p);
-    free((void *)store->root2011_crl.p);
-    free((void *)store->signing_crl.p);
-    free((void *)store->signing2011_crl.p);
-    free((void *)store->signing2024_crl[0].p);
-    free((void *)store->signing2024_crl[1].p);
-    free((void *)store->timestamp_crl.p);
-}
-
 static int read_bytes(void *context, void *target, u32 count) {
     Bytes *bytes = context;
     if (count > bytes->n)
@@ -477,8 +432,35 @@ static int read_bytes(void *context, void *target, u32 count) {
 // search, including timestamp, both trust chains and current revocation.
 u32 wxe_trust_catalog(Bytes bytes) {
     AuthStore store = {0};
+    wxe_refresh_trust();
     wxe_load_trust(&store);
     u32 status = auth_file(&bytes, read_bytes, bytes.n, &store);
+    wxe_free_trust(&store);
+    return status;
+}
+
+u32 __stdcall CertNameToStrW(u32, const void *, u32, u16 *, u32);
+typedef struct {
+    u16 *name;
+    u32 units;
+} SignerName;
+static int signer_name(void *context, const AuthCertificate *const chain[3], const Signer *signer, AuthTime at, int other) {
+    (void)signer, (void)at, (void)other;
+    SignerName *out = context;
+    struct { u32 count; const u8 *data; } name = {chain[0]->subject.n, chain[0]->subject.p};
+    // CERT_X500_NAME_STR | CERT_NAME_STR_REVERSE_FLAG, as in a manifest.
+    u32 n = CertNameToStrW(1, &name, 0x02000003u, NULL, 0);
+    return n > 1 && n <= out->units && CertNameToStrW(1, &name, 0x02000003u, out->name, out->units) == n;
+}
+// The signature of an MSIX package, and the subject of its signer.
+u32 wxe_trust_package(Bytes signature, AuthPackage *digests, u16 *publisher, u32 units) {
+    SignerName name = {publisher, units};
+    AuthStore store = {0};
+    wxe_refresh_trust();
+    wxe_load_trust(&store);
+    store.record = signer_name;
+    store.context = &name;
+    u32 status = auth_package(signature, &store, digests);
     wxe_free_trust(&store);
     return status;
 }
@@ -513,6 +495,7 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
     if (GetFileSizeEx(handle, &size) && size >= 0 && size <= UINT32_MAX) {
         AuthStore store = {0};
         State state = {0};
+        wxe_refresh_trust();
         wxe_load_trust(&store);
         // WTD_REVOKE_NONE without a flag that checks revocation anyway.
         store.legacy = !data->revocation && !(data->flags & (0x20 | 0x40 | 0x80));
