@@ -430,6 +430,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         65 => format_document(),
         66 => crate::ui::workloads_dialog::show(),
         67 => crate::ui::drivers_dialog::show(),
+        68 => crate::logic::app_install::request(),
         70 => debugging::start(debugging::Begin::Debug),
         71 => debugging::pause(),
         72 => debugging::restart(),
@@ -1347,6 +1348,7 @@ fn execute_palette_command(cmd_id: u32) {
         216 => app().editor_view.find_bar.open(true),
         176 => crate::ui::workloads_dialog::show(),
         177 => crate::ui::drivers_dialog::show(),
+        178 => crate::logic::app_install::request(),
         199 => commands::about(),
         _ => {}
     }

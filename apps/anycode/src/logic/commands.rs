@@ -3452,6 +3452,7 @@ pub fn build_finished(mut good: bool) {
         execute(&task, true);
     }
     debugging::build_finished(good);
+    super::app_install::build_finished(good);
     if crate::ui::drivers_dialog::waits_for_build() {
         crate::ui::drivers_dialog::build_finished(good);
     }

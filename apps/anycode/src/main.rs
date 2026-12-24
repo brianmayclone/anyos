@@ -290,6 +290,7 @@ fn build_and_run(
             ai_client: ai::AiClient::new(),
             build_process: None,
             run_after_build: None,
+            install_after_build: None,
             next_step: None,
             sources_wanted: false,
             active_task_category: None,
@@ -446,6 +447,7 @@ fn build_and_run(
         .item(38, t("Project Properties..."), 0)
         .separator()
         .item(66, t("Install Tools..."), 0)
+        .item(68, t("Install App on This Computer..."), 0)
         .item(67, t("Drivers on This Computer..."), 0)
         .end_menu()
         .menu(t("Debug"))

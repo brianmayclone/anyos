@@ -39,6 +39,8 @@ pub struct AppState {
     // Build
     pub build_process: Option<build::BuildProcess>,
     /// Runs when the build before it succeeds.
+    /// Folder and name of the app that is installed after its build.
+    pub install_after_build: Option<(alloc::string::String, alloc::string::String)>,
     pub run_after_build: Option<tasks::Task>,
     /// The task whose `before` runs now.
     pub next_step: Option<tasks::Task>,

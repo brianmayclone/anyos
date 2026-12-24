@@ -13,6 +13,7 @@ pub mod debugging;
 pub mod gdb;
 pub mod linux_tool;
 pub mod designer;
+pub mod app_install;
 pub mod app_project;
 pub mod driver_project;
 pub mod kernel_project;
