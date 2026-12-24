@@ -34,7 +34,7 @@ PRIVATE void lines_dash(Lines *out, const Lines *in, double phase, const CGFloat
 PRIVATE void lines_stroke(Lines *out, const Lines *in, const CGAffineTransform *m, double width, CGLineCap cap, CGLineJoin join, double miter, double tolerance);
 PRIVATE void lines_free(Lines *l);
 
-// Calls `row` for each row that is touched, with coverage from 0 to 255.
+// Calls `row` for each row that is touched, with coverage from 0 to 255. NULL is 255 everywhere.
 typedef void (*RowFunction)(void *info, int y, int x0, int x1, const uint8_t *cover);
 PRIVATE void raster(const Lines *l, bool even_odd, bool smooth, Box clip, RowFunction row, void *info);
 
@@ -60,6 +60,7 @@ typedef struct { const Pixel *px; int32_t w, h, tiled, smooth; double x, y, dx, 
 extern void mxe_pixels_image(const PixelsImage *i, size_t n, Pixel *o);
 enum { PIXELS_SWAPPED = 1, PIXELS_ALPHA_FIRST = 2, PIXELS_HAS_ALPHA = 4, PIXELS_MULTIPLIED = 8 };
 extern void mxe_pixels_read(Pixel *o, const void *p, size_t n, uint32_t kind);
+extern bool mxe_pixels_same(const Pixel *shown, const Pixel *p, size_t n, uint32_t extra);
 #define RAMP 1024
 struct CGGradient { CFRuntimeBase base; Pixel ramp[RAMP]; };
 struct CGShading { CFRuntimeBase base; Pixel ramp[RAMP]; bool radial; CGPoint a, b; CGFloat ra, rb; uint32_t options; };
@@ -69,6 +70,8 @@ struct CGImage { CFRuntimeBase base; size_t w, h, bpc, bpp, row; CGColorSpaceRef
 PRIVATE const Pixel *image_pixels(CGImageRef i);
 // Finished pixels of a picture, which are copied. `solid`: without their alpha.
 CF_EXPORT CGImageRef _MXEImageOfPixels(const Pixel *p, size_t w, size_t h, bool solid);
+// Whether such a picture has these pixels.
+CF_EXPORT bool _MXEImageShows(CGImageRef i, const Pixel *p, size_t w, size_t h, bool solid);
 PRIVATE CGImageRef image_from_pixels(const void *data, size_t w, size_t h, size_t bpc, size_t bpp, size_t row, CGColorSpaceRef s, CGBitmapInfo info);
 
 struct CGDataConsumer { CFRuntimeBase base; void *info; CGDataConsumerCallbacks f; };

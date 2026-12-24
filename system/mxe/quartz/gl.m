@@ -3,14 +3,18 @@
 #include "../opengl/cgl.h"
 #include <mach/mach_time.h>
 typedef struct { uint32_t version; int32_t videoTimeScale; int64_t videoTime; uint64_t hostTime; double rateScalar; int64_t videoRefreshPeriod; int16_t smpte[12]; uint64_t flags, reserved; } Stamp; // CVTimeStamp
-@interface CAOpenGLLayer : CALayer { CGLContextObj _context; CGLPixelFormatObj _format; BOOL _follows; NSTimer *_beat; CGColorSpaceRef _space; }
+@interface CAOpenGLLayer : CALayer { CGLContextObj _context; CGLPixelFormatObj _format; BOOL _follows; NSTimer *_beat; CGColorSpaceRef _space; @public CGImageRef _shown; }
 - (BOOL)canDrawInCGLContext:(CGLContextObj)c pixelFormat:(CGLPixelFormatObj)f forLayerTime:(CFTimeInterval)t displayTime:(const Stamp *)s; - (void)drawInCGLContext:(CGLContextObj)c pixelFormat:(CGLPixelFormatObj)f forLayerTime:(CFTimeInterval)t displayTime:(const Stamp *)s;
 - (CGLPixelFormatObj)copyCGLPixelFormatForDisplayMask:(uint32_t)m; - (void)releaseCGLPixelFormat:(CGLPixelFormatObj)f; - (CGLContextObj)copyCGLContextForPixelFormat:(CGLPixelFormatObj)f; - (void)releaseCGLContext:(CGLContextObj)c;
 @end
 extern void glViewport(int x, int y, int w, int h);
 extern int CGLLockContext(CGLContextObj c), CGLUnlockContext(CGLContextObj c);
 extern CGImageRef _MXEImageOfPixels(const uint32_t *p, size_t w, size_t h, bool solid);
-static void present(void *info, const uint32_t *pixels, int w, int h) { CAOpenGLLayer *l = info; CGImageRef i = _MXEImageOfPixels(pixels, (size_t)w, (size_t)h, [l isOpaque]); [l setContents:(id)i]; CGImageRelease(i); }
+extern bool _MXEImageShows(CGImageRef i, const uint32_t *p, size_t w, size_t h, bool solid);
+// Programs draw at each beat of the display, a film with 30 frames each one twice.
+static void present(void *info, const uint32_t *pixels, int w, int h) {
+  CAOpenGLLayer *l = info; if (l->_shown && [l _holds:(id)l->_shown] && _MXEImageShows(l->_shown, pixels, (size_t)w, (size_t)h, [l isOpaque])) return; CGImageRef i = _MXEImageOfPixels(pixels, (size_t)w, (size_t)h, [l isOpaque]); [l setContents:(id)i]; l->_shown = i; CGImageRelease(i);
+}
 @implementation CAOpenGLLayer
 - (void)dealloc { [_beat invalidate]; if (_context) { MXEGLDrawable(_context, 0, 0, NULL, NULL); [self releaseCGLContext:_context]; } if (_format) [self releaseCGLPixelFormat:_format]; CGColorSpaceRelease(_space); [super dealloc]; }
 - (CGLPixelFormatObj)copyCGLPixelFormatForDisplayMask:(uint32_t)m { static const int32_t plain[] = {8, 24, 11, 8, 12, 24, 73, 0}; CGLPixelFormatObj f = NULL; int32_t n; CGLChoosePixelFormat(plain, &f, &n); return f; } - (void)releaseCGLPixelFormat:(CGLPixelFormatObj)f { CGLReleasePixelFormat(f); }

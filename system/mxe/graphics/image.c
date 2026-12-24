@@ -61,9 +61,17 @@ CGImageRef CGImageCreateCopyWithColorSpace(CGImageRef i, CGColorSpaceRef s) { re
 CGImageRef CGImageCreateWithMask(CGImageRef o, CGImageRef m) { if (!o) return NULL; CGImageRef i = variant(o, o->space); CGImageRelease(i->masked); i->masked = CGImageRetain(m); return i; }
 CGImageRef CGImageCreateWithMaskingColors(CGImageRef o, const CGFloat *c) { if (!o || !c || o->mask) return NULL; CGImageRef i = variant(o, o->space); free(i->hide); i->hide = copy(c, parts(i) * 2 * sizeof(CGFloat)); return i; }
 CGImageRef image_from_pixels(const void *data, size_t w, size_t h, size_t bpc, size_t bpp, size_t row, CGColorSpaceRef s, CGBitmapInfo info) { CFDataRef d = CFDataCreate(NULL, data, (CFIndex)(row * h)); CGDataProviderRef p = CGDataProviderCreateWithCFData(d); CGImageRef i = CGImageCreate(w, h, bpc, bpp, row, s, info, p, NULL, true, 0); CFRelease(d); CGDataProviderRelease(p); return i; }
-static void given(void *info, const void *p, size_t n) { free((void *)p); }
+// Films need a block of the same size for each frame. A few wait for the next one, as
+// the system would clear new memory each time.
+static struct { pthread_mutex_t lock; size_t size; int count; void *free[3]; } blocks = {PTHREAD_MUTEX_INITIALIZER};
+static void *block(size_t n) { void *p = NULL; pthread_mutex_lock(&blocks.lock); if (blocks.count && blocks.size == n) p = blocks.free[--blocks.count]; pthread_mutex_unlock(&blocks.lock); return p ? p : malloc(n); }
+static void given(void *info, const void *p, size_t n) {
+  void *old[3]; int k = 0; pthread_mutex_lock(&blocks.lock); if (blocks.size != n) { while (blocks.count) old[k++] = blocks.free[--blocks.count]; blocks.size = n; }
+  if (blocks.count < 3) { blocks.free[blocks.count++] = (void *)p; p = NULL; } pthread_mutex_unlock(&blocks.lock); while (k) free(old[--k]); free((void *)p);
+}
+bool _MXEImageShows(CGImageRef i, const Pixel *p, size_t w, size_t h, bool solid) { return i && i->given && i->w == w && i->h == h && solid == ((i->info & kCGBitmapAlphaInfoMask) == kCGImageAlphaNoneSkipFirst) && mxe_pixels_same(i->px, p, w * h, solid ? 0xFF000000 : 0); }
 CGImageRef _MXEImageOfPixels(const Pixel *p, size_t w, size_t h, bool solid) {
-  Pixel *q = malloc(w * h * 4); if (!q) return NULL; if (solid) mxe_pixels_read(q, p, w * h, PIXELS_SWAPPED | PIXELS_ALPHA_FIRST); else memcpy(q, p, w * h * 4); CGDataProviderRef d = CGDataProviderCreateWithData(NULL, q, w * h * 4, given);
+  Pixel *q = block(w * h * 4); if (!q) return NULL; if (solid) mxe_pixels_read(q, p, w * h, PIXELS_SWAPPED | PIXELS_ALPHA_FIRST); else memcpy(q, p, w * h * 4); CGDataProviderRef d = CGDataProviderCreateWithData(NULL, q, w * h * 4, given);
   CGImageRef i = CGImageCreate(w, h, 8, 32, w * 4, space_shared(kCGColorSpaceModelRGB), (solid ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaPremultipliedFirst) | kCGBitmapByteOrder32Little, d, NULL, false, 0); CGDataProviderRelease(d); if (i) { i->px = q; i->given = true; } return i;
 }
 CGImageRef CGImageCreateWithImageInRect(CGImageRef o, CGRect r) {

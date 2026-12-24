@@ -4,6 +4,7 @@
 @interface CALayer ()
 - (void)_setHost:(id)h; // gets `_layerChanged`, not retained
 - (void)_displayed; // the contents are new
+- (BOOL)_holds:(id)c; // whether these are the contents
 - (void)_prepare; // layout and contents of the whole tree
 - (BOOL)_empty; // draws nothing
 - (void)_drawBack:(CGContextRef)c; // the parts of a layer in its own coordinates

@@ -188,6 +188,14 @@ pub unsafe extern "C" fn mxe_pixels_read(o: *mut u32, p: *const u32, n: usize, k
         let v = if kind & SWAPPED != 0 { v } else { v.swap_bytes() };
         if kind & ALPHA_FIRST != 0 { v } else { v.rotate_right(8) }
     };
+    if kind == SWAPPED | ALPHA_FIRST {
+        // Each frame of a film comes this way.
+        let solid = _mm_set1_epi32(0xFF00_0000u32 as i32);
+        for i in (0..n & !3).step_by(4) {
+            _mm_storeu_si128(o.add(i) as _, _mm_or_si128(_mm_loadu_si128(p.add(i) as _), solid));
+        }
+        return (n & !3..n).for_each(|i| *o.add(i) = named(i) | 0xFF00_0000);
+    }
     if kind & HAS_ALPHA == 0 {
         return (0..n).for_each(|i| *o.add(i) = named(i) | 0xFF00_0000);
     }
@@ -206,6 +214,19 @@ pub unsafe extern "C" fn mxe_pixels_read(o: *mut u32, p: *const u32, n: usize, k
             a << 24 | part(v >> 16 & 255) << 16 | part(v >> 8 & 255) << 8 | part(v & 255)
         };
     }
+}
+
+/// Whether `n` pixels of `p`, with the bits of `extra` set, are those of `shown`.
+pub unsafe extern "C" fn mxe_pixels_same(shown: *const u32, p: *const u32, n: usize, extra: u32) -> bool {
+    let bits = _mm_set1_epi32(extra as i32);
+    let differ = |i: usize| _mm_xor_si128(_mm_loadu_si128(shown.add(i) as _), _mm_or_si128(_mm_loadu_si128(p.add(i) as _), bits));
+    for i in (0..n & !7).step_by(8) {
+        let zero = _mm_cmpeq_epi8(_mm_or_si128(differ(i), differ(i + 4)), _mm_setzero_si128());
+        if _mm_movemask_epi8(zero) != 0xFFFF {
+            return false;
+        }
+    }
+    (n & !7..n).all(|i| *shown.add(i) == *p.add(i) | extra)
 }
 
 /// The same written out for one number at a time. `rustc --test` runs this file alone.
@@ -299,6 +320,27 @@ mod tests {
                     })
                 };
                 assert_eq!(got[i], want, "round {round} at {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn same() {
+        let mut r = Random(4);
+        for n in 0..40 {
+            for extra in [0, 0xFF00_0000] {
+                let p: Vec<u32> = (0..n).map(|_| r.next()).collect();
+                let shown: Vec<u32> = p.iter().map(|v| v | extra).collect();
+                let same = |s: &[u32]| unsafe { mxe_pixels_same(s.as_ptr(), p.as_ptr(), n, extra) };
+                assert!(same(&shown));
+                for i in 0..n {
+                    let mut other = shown.clone();
+                    other[i] ^= 1 << (r.next() % 32);
+                    assert!(!same(&other), "{n} pixels, at {i}");
+                }
+                let mut row = vec![0; n];
+                unsafe { mxe_pixels_read(row.as_mut_ptr(), p.as_ptr(), n, SWAPPED | ALPHA_FIRST) };
+                assert!(row.iter().zip(&p).all(|(a, b)| *a == b | 0xFF00_0000));
             }
         }
     }

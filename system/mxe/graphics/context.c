@@ -371,7 +371,7 @@ void CGContextClearRect(CGContextRef c, CGRect r) { if (!c) return; CGPathRef p 
 
 // ---- Clipping
 
-static void clip_row(void *info, int y, int x0, int x1, const uint8_t *cover) { Mask *m = info; memcpy(m->a + (size_t)(y - m->box.y0) * (size_t)(m->box.x1 - m->box.x0) + (x0 - m->box.x0), cover, (size_t)(x1 - x0)); }
+static void clip_row(void *info, int y, int x0, int x1, const uint8_t *cover) { Mask *m = info; uint8_t *to = m->a + (size_t)(y - m->box.y0) * (size_t)(m->box.x1 - m->box.x0) + (x0 - m->box.x0); if (cover) memcpy(to, cover, (size_t)(x1 - x0)); else memset(to, 255, (size_t)(x1 - x0)); }
 static Mask *mask_new(Box b) { Mask *m = calloc(1, sizeof *m + (size_t)(b.x1 - b.x0) * (size_t)(b.y1 - b.y0) + 1); m->uses = 1; m->box = b; return m; }
 static void clip_with(State *s, Mask *m) { Mask *o = s->mask; if (o) for (int y = m->box.y0; y < m->box.y1; y++) { uint8_t *a = m->a + (size_t)(y - m->box.y0) * (size_t)(m->box.x1 - m->box.x0); const uint8_t *b = o->a + (size_t)(y - o->box.y0) * (size_t)(o->box.x1 - o->box.x0) + (m->box.x0 - o->box.x0); for (int x = 0; x < m->box.x1 - m->box.x0; x++) a[x] = (uint8_t)mul255(a[x], b[x]); } mask_drop(o); s->mask = m; s->clip = m->box; }
 static bool near(double v) { return fabs(v - rint(v)) < 1.0 / 512; }

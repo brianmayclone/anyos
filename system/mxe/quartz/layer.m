@@ -60,7 +60,9 @@ static void stretch(CGFloat *at, CGFloat *size, CGFloat old, CGFloat now, unsign
 - (CGAffineTransform)affineTransform { return CATransform3DGetAffineTransform(_transform); } - (void)setAffineTransform:(CGAffineTransform)t { [self setTransform:CATransform3DMakeAffineTransform(t)]; }
 // Any thread may give a layer new contents while the main thread draws the old ones.
 static os_unfair_lock content_lock = OS_UNFAIR_LOCK_INIT;
-- (id)contents { os_unfair_lock_lock(&content_lock); id c = [_contents retain]; os_unfair_lock_unlock(&content_lock); return [c autorelease]; } - (void)_take:(id)c { os_unfair_lock_lock(&content_lock); id old = _contents; _contents = c; os_unfair_lock_unlock(&content_lock); [old release]; }
+- (id)contents { os_unfair_lock_lock(&content_lock); id c = [_contents retain]; os_unfair_lock_unlock(&content_lock); return [c autorelease]; } // Without an autorelease: threads that draw films often have no pool.
+- (BOOL)_holds:(id)c { os_unfair_lock_lock(&content_lock); BOOL y = _contents == c; os_unfair_lock_unlock(&content_lock); return y; }
+- (void)_take:(id)c { os_unfair_lock_lock(&content_lock); id old = _contents; _contents = c; os_unfair_lock_unlock(&content_lock); [old release]; }
 - (void)setContents:(id)c { [self _take:[c retain]]; _drawn = NO; [self _changed]; } // the same memory may show something new
 - (id)delegate { return objc_loadWeak(&_delegate); } - (void)setDelegate:(id)d { objc_storeWeak(&_delegate, d); }
 - (BOOL)contentsAreFlipped { BOOL f = NO; for (CALayer *l = self; l; l = l->_super) f ^= l->_flipped; return f; } - (BOOL)wantsExtendedDynamicRangeContent { return NO; } - (void)setWantsExtendedDynamicRangeContent:(BOOL)y { }
