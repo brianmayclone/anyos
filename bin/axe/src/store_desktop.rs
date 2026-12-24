@@ -14,6 +14,11 @@ fn applications(store: &str) -> Option<String> {
     (!home.is_empty() && home.len() <= 180).then(|| format!("{home}/Applications"))
 }
 
+/// What the window of an app needs, and the app with it: a program started by an
+/// entry has no other rights. The user is asked at the first start. The camera
+/// and the microphone need consent for every recording as well.
+const RIGHTS: &str = "capabilities=filesystem,network,audio,camera,display,dll,event,thread,pipe,shm,process";
+
 fn metadata(id: &str) -> Option<(&'static str, String)> {
     let (name, version) = match id {
         TWO_FAS => ("2FAS Auth", "6.1.0"),
@@ -23,7 +28,7 @@ fn metadata(id: &str) -> Option<(&'static str, String)> {
             (g.title, g.version)
         }
     };
-    Some((name,format!("id=org.anyos.axe.{id}\nname={name}\nexec=Launch\nversion={version}\ncapabilities=filesystem,display,dll,event,thread,pipe,shm,process\naxe_package={id}\n")))
+    Some((name,format!("id=org.anyos.axe.{id}\nname={name}\nexec=Launch\nversion={version}\n{RIGHTS}\naxe_package={id}\n")))
 }
 
 fn icon(id: &str) -> Vec<u8> {
@@ -106,14 +111,37 @@ pub(crate) fn drop_entry(store: &str, id: &str) {
     }
 }
 
-/// The icon file in the shortcut to a package.
-pub(crate) fn icon_of(store: &str, id: &str) -> Option<String> {
+/// The shortcut to a package.
+fn entry_of(store: &str, id: &str) -> Option<String> {
     let dir = applications(store).filter(|d| folder(d))?;
     fs::read_dir(&dir).ok()?.into_iter()
         .filter(|item| item.name.ends_with(".app"))
         .map(|item| format!("{dir}/{}", item.name))
         .find(|path| opens(path).as_deref() == Some(id))
-        .map(|path| format!("{path}/Icon.ico"))
+}
+
+/// The icon file in the shortcut to a package.
+pub(crate) fn icon_of(store: &str, id: &str) -> Option<String> {
+    entry_of(store, id).map(|path| format!("{path}/Icon.ico"))
+}
+
+/// Entries of earlier versions left out rights, so their apps had neither sound
+/// nor a network. Returns the entry if it was one and is correct now.
+pub(crate) fn renew(store: &str, id: &str) -> Option<String> {
+    let entry = entry_of(store, id)?;
+    let path = format!("{entry}/Info.conf");
+    let text = String::from_utf8(read(&path, 1024).ok()?).ok()?;
+    if text.lines().any(|line| line == RIGHTS) {
+        return None;
+    }
+    let mut new = String::new();
+    for line in text.lines() {
+        new.push_str(if line.starts_with("capabilities=") { RIGHTS } else { line });
+        new.push('\n');
+    }
+    fs::write_bytes(&path, new.as_bytes()).ok()?;
+    println!("AXE_ENTRY_RENEWED {}", id);
+    Some(entry)
 }
 
 /// Create the shortcut of an installed app under its own name and icon. The
@@ -132,7 +160,7 @@ pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>,
         path = format!("{dir}/{name} ({}).app", app.id);
     }
     let meta = format!(
-        "id=org.anyos.axe.{0}\nname={name}\nexec=Launch\nversion={1}\ncapabilities=filesystem,display,dll,event,thread,pipe,shm,process\naxe_package={0}\n",
+        "id=org.anyos.axe.{0}\nname={name}\nexec=Launch\nversion={1}\n{RIGHTS}\naxe_package={0}\n",
         app.id, app.version
     );
     let launcher = read(LAUNCHER, 512 * 1024)?;

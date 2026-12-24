@@ -400,7 +400,14 @@ pub fn open(id: &str, file: Option<&str>) -> Result<()> {
         return Err("The app was changed after its installation. Install it again.".into());
     }
     drop(parts);
-    let icon = libaxe::store_dir().and_then(|store| crate::store::desktop::icon_of(&store, id));
+    let store = libaxe::store_dir();
+    if let Some(entry) = store.as_ref().and_then(|store| crate::store::desktop::renew(store, id)) {
+        // This process still has the rights of the old entry.
+        if process::launch_app(&entry, file.unwrap_or("")) != u32::MAX {
+            return Ok(());
+        }
+    }
+    let icon = store.and_then(|store| crate::store::desktop::icon_of(&store, id));
     session::run(id, &record.title, "installed", icon.as_deref(), file)
 }
 
