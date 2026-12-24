@@ -51,24 +51,34 @@ static pid_t send_later(int sig) {
     return pid;
 }
 
-static pid_t ring(int flags) {
+/* Send SIGALRM to this process in 100 ms and end `child` some time later. The
+ * child does not end by itself: a busy host can stand still for longer. */
+static pid_t ring(int flags, pid_t child) {
     struct sigaction sa = {.sa_handler = note, .sa_flags = flags};
     sigaction(SIGALRM, &sa, 0);
     caught = 0;
-    return send_later(SIGALRM);
+    pid_t pid = fork();
+    if (pid == 0) {
+        usleep(100000);
+        kill(getppid(), SIGALRM);
+        usleep(300000);
+        kill(child, SIGKILL);
+        _exit(0);
+    }
+    return pid;
 }
 
 int main(void) {
     for (int kind = 0; kind < 2; kind++) {
-        pid_t pid = sleeper(400);
-        pid_t sender = ring(0);
+        pid_t pid = sleeper(20000);
+        pid_t sender = ring(0, pid);
         errno = 0;
         check(wait_for(kind, pid) == -1 && errno == EINTR && caught == 1, "EINTR", kind);
         check(wait_for(kind, pid) == pid, "wait again", kind);
         check(waitpid(sender, 0, 0) == sender, "sender", kind);
 
-        pid = sleeper(400);
-        sender = ring(SA_RESTART);
+        pid = sleeper(20000);
+        sender = ring(SA_RESTART, pid);
         check(wait_for(kind, pid) == pid && caught == 1, "SA_RESTART", kind);
         check(waitpid(sender, 0, 0) == sender, "sender", kind);
 
