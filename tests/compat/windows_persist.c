@@ -451,7 +451,7 @@ static U test_items(void) {
     value[1] = (uintptr_t)&persist;
     if (clear(value) || value[0] || refs != previous) return 135;
     value[0] = 0xffff;
-    if (clear(value) != 0x80020008 || value[0] != 0xffff) return 136;
+    if (clear(value) != 0x80030057 || value[0] != 0xffff) return 136;
     key[4] = 99999;
     if (((U (*)(void *, U *, void *))methods[5])(store, key, value) ||
         value[0] || value[1] || value[2] ||

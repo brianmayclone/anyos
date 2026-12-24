@@ -1843,6 +1843,7 @@ ucrtbase.dll!memset=ucrt:memset
 ucrtbase.dll!memcmp=ucrt:memcmp
 ucrtbase.dll!memchr=crt:leaf
 ole32.dll!CoTaskMemFree=ucrt:free
+ole32.dll!FreePropVariantArray=forward:wxegdi.dll!FreePropVariantArray
 ole32.dll!PropVariantClear=forward:wxegdi.dll!PropVariantClear
 ole32.dll!PropVariantCopy=forward:wxegdi.dll!PropVariantCopy
 ole32.dll!CoTaskMemAlloc=ucrt:malloc

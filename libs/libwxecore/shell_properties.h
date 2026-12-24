@@ -1,80 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Snapshot ordinary filesystem metadata without creating a property handler.
-// PROPVARIANT uses an eight-byte header and a sixteen-byte payload on Win64.
+// A PROPVARIANT is 24 bytes long on Win64 and 16 bytes on Win32.
 __declspec(dllimport) int GetFileAttributesExW(const uint16_t *, unsigned, void *);
 __declspec(dllimport) uint32_t GetLastError(void);
 typedef struct { Guid fmt; uint32_t pid; } FileProperty;
-typedef struct { uint64_t type, value, extra; } FileVariant;
+typedef struct { uint64_t type, value, extra; } FileVariant; // PE32+ only
 
-uint32_t WIN(PropVariantClear, 4) PropVariantClear(FileVariant *v) {
-    if (!v) return INVALID_ARG;
-    uint16_t type = (uint16_t)v->type;
-    void *data = (void *)(uintptr_t)v->value;
-    switch (type) {
-    case 0: case 1: case 2: case 3: case 4: case 5: case 6: case 7:
-    case 10: case 11: case 14: case 16: case 17: case 18: case 19:
-    case 20: case 21: case 22: case 23: case 64: // Scalars and FILETIME
-        break;
-    case 30: case 31: case 72: // LPSTR, LPWSTR, CLSID
-        CoTaskMemFree(data);
-        break;
-    case 65: // BLOB has its pointer after the aligned byte count.
-        CoTaskMemFree((void *)(uintptr_t)v->extra);
-        break;
-    case 9: case 13: case 66: case 67: case 68: case 69:
-        if (data) ((Object *)data)->vt->release(data);
-        break;
-    default:
-        // Preserve the caller's ownership for types without a destructor.
-        return 0x80020008; // DISP_E_BADVARTYPE
-    }
-    *v = (FileVariant){0};
-    return 0;
-}
-
-#ifdef _WIN64
-// Copy what PropVariantClear releases. Other types are refused.
-uint32_t WIN(PropVariantCopy, 8) PropVariantCopy(FileVariant *to, const FileVariant *from) {
-    if (!to || !from) return INVALID_ARG;
-    FileVariant copy = *from;
-    const void *data = NULL;
-    uint64_t bytes = 0;
-    switch ((uint16_t)from->type) {
-    case 0: case 1: case 2: case 3: case 4: case 5: case 6: case 7:
-    case 10: case 11: case 14: case 16: case 17: case 18: case 19:
-    case 20: case 21: case 22: case 23: case 64:
-        break;
-    case 30: // LPSTR
-        for (data = (void *)from->value; data && ((const char *)data)[bytes++];) {}
-        break;
-    case 31: // LPWSTR
-        for (data = (void *)from->value; data && ((const uint16_t *)data)[bytes++];) {}
-        bytes *= 2;
-        break;
-    case 72: // CLSID
-        data = (void *)from->value;
-        bytes = 16;
-        break;
-    case 65: // BLOB
-        data = (void *)from->extra;
-        bytes = (uint32_t)from->value;
-        break;
-    case 9: case 13: case 66: case 67: case 68: case 69:
-        if (from->value) ((Object *)from->value)->vt->add_ref((void *)from->value);
-        break;
-    default:
-        return 0x80020008; // DISP_E_BADVARTYPE
-    }
-    if (data && bytes) {
-        uint8_t *memory = CoTaskMemAlloc(bytes);
-        if (!memory) return 0x8007000e;
-        for (uint64_t i = 0; i < bytes; ++i) memory[i] = ((const uint8_t *)data)[i];
-        *((uint16_t)from->type == 65 ? &copy.extra : &copy.value) = (uintptr_t)memory;
-    }
-    *to = copy;
-    return 0;
-}
-#endif
+uint32_t API PropVariantClear(FileVariant *); // win32/propvariant.c
 
 typedef struct {
     const void *const *methods;

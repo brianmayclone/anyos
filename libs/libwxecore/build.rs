@@ -91,6 +91,7 @@ fn main() {
     println!("cargo:rerun-if-changed=gdi_frames.h");
     println!("cargo:rerun-if-changed=win32/shell_link.h");
     println!("cargo:rerun-if-changed=win32/link_properties.h");
+    println!("cargo:rerun-if-changed=win32/propvariant.h");
     println!("cargo:rerun-if-changed=win32/package_menu.h");
     println!("cargo:rerun-if-changed=gdi_raster.h");
     println!("cargo:rerun-if-changed=monitor.h");
@@ -459,6 +460,7 @@ fn build_graphics() {
         "text_services",
         "shell_link",
         "link_properties",
+        "propvariant",
         "recent_documents",
         "crt64",
         "system64",
@@ -615,7 +617,7 @@ fn build_graphics() {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "event_log" | "sddl_text" | "nls" | "find" | "cabinet" | "setup_inf" | "calendar" | "version"
-            | "resource" | "actctx" | "program_manifest" | "icons" | "png" | "gdiplus" | "gdiplus_window" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "shell_link" | "link_properties" | "recent_documents" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "power" | "winrt_iid" | "packages" | "appmodel" | "package_identity" | "package_inventory" | "msix_archive" | "msix_deploy" | "package_menu" | "xml_query" | "trust_store" | "format"
+            | "resource" | "actctx" | "program_manifest" | "icons" | "png" | "gdiplus" | "gdiplus_window" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "shell_link" | "link_properties" | "propvariant" | "recent_documents" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "power" | "winrt_iid" | "packages" | "appmodel" | "package_identity" | "package_inventory" | "msix_archive" | "msix_deploy" | "package_menu" | "xml_query" | "trust_store" | "format"
             | "departing" | "device_callback" | "text_services" | "decimal64"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl" | "access_check"
