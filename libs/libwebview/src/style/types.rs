@@ -740,7 +740,71 @@ pub struct LayerTails {
     pub ys: Vec<LayerPosition>,
 }
 
+/// How a mask joins the masks below it (CSS Masking 1, section 7.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MaskComposite {
+    #[default]
+    Add,
+    Subtract,
+    Intersect,
+    Exclude,
+}
+
+impl MaskComposite {
+    /// Coverage from 0 to 255 of a mask over what lies below it.
+    pub(crate) fn join(self, top: u32, below: u32) -> u32 {
+        let part = |a: u32, b: u32| (a * b + 127) / 255;
+        match self {
+            Self::Add => top + part(below, 255 - top),
+            Self::Subtract => part(top, 255 - below),
+            Self::Intersect => part(top, below),
+            Self::Exclude => part(top, 255 - below) + part(below, 255 - top),
+        }.min(255)
+    }
+}
+
+impl LayerTails {
+    /// The layers below the first one. Shorter lists start over.
+    fn below(&self, first: &ImageLayer) -> impl Iterator<Item = ImageLayer> + '_ {
+        fn pick<T: Clone>(first: &T, tail: &[T], index: usize) -> T {
+            match index % (tail.len() + 1) {
+                0 => first.clone(),
+                at => tail[at - 1].clone(),
+            }
+        }
+        let first = first.clone();
+        (1..=self.images.len()).map(move |index| ImageLayer {
+            image: self.images[index - 1].clone(),
+            size: pick(&first.size, &self.sizes, index),
+            repeat: pick(&first.repeat, &self.repeats, index),
+            clip: pick(&first.clip, &self.clips, index),
+            origin: pick(&first.origin, &self.origins, index),
+            x: pick(&first.x, &self.xs, index),
+            y: pick(&first.y, &self.ys, index),
+        })
+    }
+}
+
 impl ComputedStyle {
+    /// The masks below the first one, each with the way the one above joins it.
+    pub(crate) fn lower_masks(&self) -> Vec<(MaskComposite, ImageLayer)> {
+        let Some(tails) = &self.mask.mask_rest else { return Vec::new() };
+        let mask = &self.mask;
+        let first = ImageLayer {
+            image: mask.mask_image.clone(),
+            size: mask.mask_size,
+            repeat: mask.mask_repeat,
+            clip: mask.mask_clip,
+            origin: mask.mask_origin,
+            x: LayerPosition { value: mask.mask_position_x, percent: mask.mask_position_x_is_percent, offset: mask.mask_offset[0] },
+            y: LayerPosition { value: mask.mask_position_y, percent: mask.mask_position_y_is_percent, offset: mask.mask_offset[1] },
+        };
+        tails.below(&first).enumerate().map(|(above, layer)| {
+            let ways = &mask.mask_composite;
+            (if ways.is_empty() { MaskComposite::Add } else { ways[above % ways.len()] }, layer)
+        }).collect()
+    }
+
     pub(crate) fn first_background_layer(&self) -> ImageLayer {
         ImageLayer {
             image: self.backdrop.background_image.clone(),
@@ -761,29 +825,14 @@ impl ComputedStyle {
         }
     }
 
-    /// The layers below the first one. Shorter lists start over.
     pub(crate) fn lower_background_layers(&self) -> Vec<ImageLayer> {
         let Some(tails) = &self.backdrop.background_rest else { return Vec::new() };
-        let first = self.first_background_layer();
-        fn pick<T: Clone>(first: &T, tail: &[T], index: usize) -> T {
-            match index % (tail.len() + 1) {
-                0 => first.clone(),
-                at => tail[at - 1].clone(),
-            }
-        }
-        (1..=tails.images.len()).map(|index| ImageLayer {
-            image: tails.images[index - 1].clone(),
-            size: pick(&first.size, &tails.sizes, index),
-            repeat: pick(&first.repeat, &tails.repeats, index),
-            clip: pick(&first.clip, &tails.clips, index),
-            origin: pick(&first.origin, &tails.origins, index),
-            x: pick(&first.x, &tails.xs, index),
-            y: pick(&first.y, &tails.ys, index),
-        }).filter(|layer| layer.image != BackgroundImageVal::None).collect()
+        tails.below(&self.first_background_layer()).filter(|layer| layer.image != BackgroundImageVal::None).collect()
     }
 
     pub(crate) fn has_images(&self) -> bool {
         self.backdrop.background_rest.is_some() || self.backdrop.background_image.url().is_some() || self.mask.mask_image.url().is_some()
+            || self.mask.mask_rest.is_some()
     }
 
     /// Addresses of all images the background, the mask and a replacement by
@@ -795,6 +844,7 @@ impl ComputedStyle {
         url(&self.backdrop.background_image).map(|src| (src, self.backdrop.background_size.decode_target(bounds).filter(|_| single))).into_iter()
             .chain(self.backdrop.background_rest.iter().flat_map(|tails| &tails.images).filter_map(url).map(|src| (src, None)))
             .chain(url(&self.mask.mask_image).map(|src| (src, None)))
+            .chain(self.mask.mask_rest.iter().flat_map(|tails| &tails.images).filter_map(url).map(|src| (src, None)))
             .chain(self.generated.content_url.as_deref().map(|src| (src, None)))
     }
 }

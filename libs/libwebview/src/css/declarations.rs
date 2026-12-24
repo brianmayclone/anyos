@@ -345,6 +345,7 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "mask-repeat" | "-webkit-mask-repeat" => Some(Property::MaskRepeat),
         "mask-size" | "-webkit-mask-size" => Some(Property::MaskSize),
         "mask-clip" | "-webkit-mask-clip" => Some(Property::MaskClip),
+        "mask-composite" | "-webkit-mask-composite" => Some(Property::MaskComposite),
         "mask-origin" | "-webkit-mask-origin" => Some(Property::MaskOrigin),
         // Pointer events
         "pointer-events" => Some(Property::PointerEvents),

@@ -379,6 +379,7 @@ impl LayoutBox {
         set_rare!(self, background, origin, background.backdrop.background_origin);
         set_rare!(self, background, offset, background.backdrop.background_offset);
         set_rare!(self, mask, offset, mask.mask.mask_offset);
+        set_rare!(self, mask, rest, mask.lower_masks());
         set_rare!(self, background, rest, background.lower_background_layers());
     }
 

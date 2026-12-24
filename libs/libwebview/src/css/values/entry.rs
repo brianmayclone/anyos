@@ -91,7 +91,7 @@ fn is_layer_list(property: &Property) -> bool {
         Property::BackgroundImage | Property::BackgroundSize | Property::BackgroundRepeat | Property::BackgroundClip
             | Property::BackgroundOrigin | Property::BackgroundPosition | Property::BackgroundPositionX
             | Property::BackgroundPositionY | Property::MaskImage | Property::MaskSize | Property::MaskRepeat
-            | Property::MaskClip | Property::MaskOrigin | Property::MaskPosition
+            | Property::MaskClip | Property::MaskOrigin | Property::MaskPosition | Property::MaskComposite
     )
 }
 

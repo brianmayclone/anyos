@@ -377,6 +377,7 @@ impl DisplayList {
                 position_y_is_percent: layer.y.percent,
                 offset: [layer.x.offset, layer.y.offset],
                 scale: [bx.effects.transform_sx, bx.effects.transform_sy],
+                joins: None,
             };
             if clip_rect.2 > 0 && clip_rect.3 > 0 {
                 self.push(clip_rect.0, clip_rect.1, clip_rect.2, clip_rect.3, DrawKind::Layer(alloc::boxed::Box::new(kind)));

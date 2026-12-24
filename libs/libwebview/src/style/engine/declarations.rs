@@ -1647,7 +1647,7 @@ pub fn apply_declaration(
         Property::BackgroundImage | Property::BackgroundSize | Property::BackgroundRepeat | Property::BackgroundClip
         | Property::BackgroundOrigin | Property::BackgroundPosition | Property::BackgroundPositionX
         | Property::BackgroundPositionY | Property::MaskImage | Property::MaskSize | Property::MaskRepeat
-        | Property::MaskClip | Property::MaskOrigin | Property::MaskPosition =>
+        | Property::MaskClip | Property::MaskOrigin | Property::MaskPosition | Property::MaskComposite =>
             apply_layer_list(style, decl, parent_fs, root_fs),
         // Content
         Property::Content => {

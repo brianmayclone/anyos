@@ -27,7 +27,7 @@ const NAMES: &str = "display fill stroke color background-color background font-
     animation-fill-mode animation-play-state grid-template-columns grid-template-rows grid-template-areas \
     grid-template grid grid-auto-columns grid-auto-rows grid-auto-flow justify-items grid-column grid-column-start \
     grid-column-end grid-row grid-row-start grid-row-end grid-area mask mask-image mask-position mask-repeat mask-size \
-    mask-clip mask-origin pointer-events backdrop-filter padding-inline padding-inline-start padding-inline-end \
+    mask-clip mask-origin mask-composite pointer-events backdrop-filter padding-inline padding-inline-start padding-inline-end \
     padding-block padding-block-start padding-block-end margin-inline margin-inline-start margin-inline-end \
     margin-block margin-block-start margin-block-end inset-inline inset-inline-start inset-inline-end inset-block \
     inset-block-start inset-block-end border-inline border-inline-start border-inline-start-width \

@@ -7982,6 +7982,18 @@ mod tests {
             ("background:url(a.png);background:blue", [(1, 1), (40, 20), (79, 39)], [blue; 3]),
             ("background:blue;mask:url(a.png) center/20px no-repeat", [(40, 20), (28, 20), (40, 10)], [blue, white, white]),
             ("background:blue;-webkit-mask:url(a.png) 0 0/10px 10px repeat-x", [(1, 1), (79, 9), (1, 11)], [blue, blue, white]),
+            // Several masks join, the first one on top.
+            ("background:blue;mask:linear-gradient(red,red) 0 0/10px 100% no-repeat,linear-gradient(red,red) 100% 0/10px 100% no-repeat",
+                [(5, 20), (40, 20), (75, 20)], [blue, white, blue]),
+            ("background:blue;mask:linear-gradient(red,red) 0 0/50px 100% no-repeat exclude,linear-gradient(red,red) 100% 0/50px 100% no-repeat",
+                [(5, 20), (40, 20), (75, 20)], [blue, white, blue]),
+            ("background:blue;mask:linear-gradient(red,red) 0 0/50px 100% no-repeat,linear-gradient(red,red);mask-composite:intersect",
+                [(5, 20), (40, 20), (75, 20)], [blue, blue, white]),
+            ("background:blue;-webkit-mask:linear-gradient(red,red),linear-gradient(red,red) 0 0/50px 100% no-repeat;-webkit-mask-composite:source-out",
+                [(5, 20), (40, 20), (75, 20)], [white, white, blue]),
+            // The usual way to paint a border with a gradient.
+            ("padding:4px;background:blue;mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude",
+                [(2, 20), (40, 20), (40, 2)], [blue, white, blue]),
             ("padding:10px;background:url(a.png) content-box no-repeat", [(1, 1), (11, 11), (31, 11)], [white, red, white]),
             ("background:linear-gradient(90deg,red 50%,blue 50%)", [(1, 1), (30, 1), (60, 1)], [red, red, blue]),
         ] {

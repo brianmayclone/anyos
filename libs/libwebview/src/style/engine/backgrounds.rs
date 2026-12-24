@@ -613,12 +613,13 @@ fn apply_layer_list(style: &mut ComputedStyle, decl: &Declaration, parent_fs: i3
         entries.iter().map(|entry| parse(entry.trim())).collect()
     }
     macro_rules! store {
-        ($values:expr, $tail:ident, $first:expr) => {{
+        ($values:expr, $tail:ident, $first:expr) => { store!(backdrop.background_rest, $values, $tail, $first) };
+        ($part:ident . $rest:ident, $values:expr, $tail:ident, $first:expr) => {{
             let Some(mut values) = $values else { return };
             let tail = values.split_off(1.min(values.len()));
             let Some(first) = values.pop() else { return };
-            if !tail.is_empty() || style.backdrop.background_rest.is_some() {
-                style.backdrop.background_rest.get_or_insert_with(Default::default).$tail = tail;
+            if !tail.is_empty() || style.$part.$rest.is_some() {
+                style.$part.$rest.get_or_insert_with(Default::default).$tail = tail;
             }
             $first(style, first);
         }};
@@ -663,19 +664,43 @@ fn apply_layer_list(style: &mut ComputedStyle, decl: &Declaration, parent_fs: i3
             store!(Some(pairs.iter().map(|pair| pair[0]).collect::<Vec<_>>()), xs, set_x);
             store!(Some(pairs.iter().map(|pair| pair[1]).collect::<Vec<_>>()), ys, set_y);
         }
-        // Only the first mask is applied.
-        Property::MaskImage => if let Some(value) = image(entries[0].trim()) { set_rare!(style, mask, mask_image, value) },
-        Property::MaskSize => if let Some(value) = size(entries[0].trim()) { set_rare!(style, mask, mask_size, value) },
-        Property::MaskRepeat => if let Some(value) = parse_layer_repeat(entries[0].trim()) { set_rare!(style, mask, mask_repeat, value) },
-        Property::MaskClip => if let Some(value) = parse_layer_box(entries[0].trim()) { set_rare!(style, mask, mask_clip, value) },
-        Property::MaskOrigin => if let Some(value) = parse_layer_box(entries[0].trim()) { set_rare!(style, mask, mask_origin, value) },
-        Property::MaskPosition => if let Some([x, y]) = position(entries[0].trim()) {
-            (style.mask.mask_position_x, style.mask.mask_position_x_is_percent) = (x.value, x.percent);
-            (style.mask.mask_position_y, style.mask.mask_position_y_is_percent) = (y.value, y.percent);
-            set_rare!(style, mask, mask_offset, [x.offset, y.offset]);
+        Property::MaskImage =>
+            store!(mask.mask_rest, all(&entries, image), images, |s: &mut ComputedStyle, v| set_rare!(s, mask, mask_image, v)),
+        Property::MaskSize =>
+            store!(mask.mask_rest, all(&entries, size), sizes, |s: &mut ComputedStyle, v| set_rare!(s, mask, mask_size, v)),
+        Property::MaskRepeat =>
+            store!(mask.mask_rest, all(&entries, parse_layer_repeat), repeats, |s: &mut ComputedStyle, v| set_rare!(s, mask, mask_repeat, v)),
+        Property::MaskClip =>
+            store!(mask.mask_rest, all(&entries, parse_layer_box), clips, |s: &mut ComputedStyle, v| set_rare!(s, mask, mask_clip, v)),
+        Property::MaskOrigin =>
+            store!(mask.mask_rest, all(&entries, parse_layer_box), origins, |s: &mut ComputedStyle, v| set_rare!(s, mask, mask_origin, v)),
+        Property::MaskPosition => {
+            let Some(pairs) = all(&entries, position) else { return };
+            store!(mask.mask_rest, Some(pairs.iter().map(|pair| pair[0]).collect::<Vec<_>>()), xs, |s: &mut ComputedStyle, x: LayerPosition| {
+                (s.mask.mask_position_x, s.mask.mask_position_x_is_percent, s.mask.mask_offset[0]) = (x.value, x.percent, x.offset);
+            });
+            store!(mask.mask_rest, Some(pairs.iter().map(|pair| pair[1]).collect::<Vec<_>>()), ys, |s: &mut ComputedStyle, y: LayerPosition| {
+                (s.mask.mask_position_y, s.mask.mask_position_y_is_percent, s.mask.mask_offset[1]) = (y.value, y.percent, y.offset);
+            });
+        }
+        Property::MaskComposite => if let Some(ways) = all(&entries, parse_mask_composite) {
+            // The usual way needs no list.
+            let ways = if ways.iter().all(|way| *way == MaskComposite::Add) { Vec::new() } else { ways };
+            set_rare!(style, mask, mask_composite, ways);
         },
         _ => {}
     }
+}
+
+/// The older names belong to `-webkit-mask-composite`.
+fn parse_mask_composite(entry: &str) -> Option<MaskComposite> {
+    Some(match entry {
+        "add" | "source-over" => MaskComposite::Add,
+        "subtract" | "source-out" => MaskComposite::Subtract,
+        "intersect" | "source-in" => MaskComposite::Intersect,
+        "exclude" | "xor" => MaskComposite::Exclude,
+        _ => return None,
+    })
 }
 
 fn parse_layer_repeat(entry: &str) -> Option<BackgroundRepeatVal> {

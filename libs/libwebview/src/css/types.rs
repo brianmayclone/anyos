@@ -481,6 +481,7 @@ pub enum Property {
     MaskSize,
     MaskClip,
     MaskOrigin,
+    MaskComposite,
     PointerEvents,
     UserSelect,
     BackdropFilter,

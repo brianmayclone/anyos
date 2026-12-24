@@ -91,6 +91,8 @@ pub struct MaskParts {
     pub position_y: i32,
     pub position_y_is_percent: bool,
     pub offset: [i32; 2],
+    /// Masks below the first one, each with the way the one above joins it.
+    pub rest: Vec<(crate::style::MaskComposite, ImageLayer)>,
 }
 
 usual!(MaskParts {
@@ -104,6 +106,7 @@ usual!(MaskParts {
     position_y: 0,
     position_y_is_percent: true,
     offset: [0; 2],
+    rest: Vec::new(),
 });
 
 /// The images of a background and where they go.

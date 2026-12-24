@@ -116,6 +116,9 @@ pub(super) struct MaskLayer {
     pub(super) offset: [i32; 2],
     /// Transform of the element in thousandths. The rectangles include it.
     pub(super) scale: [i32; 2],
+    /// How this mask joins the next one of the same element. The last mask of
+    /// an element has none.
+    pub(super) joins: Option<crate::style::MaskComposite>,
 }
 
 #[derive(Clone, Copy, Debug)]

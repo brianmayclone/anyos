@@ -461,27 +461,34 @@ impl DisplayList {
         let has_radius = radii.iter().any(|&r| r > 0);
 
         // A mask includes the element's own background and border.
-        let mut pushed_mask = false;
+        let outer_masks = self.mask_stack.len();
         if !matches!(bx.mask.image, BackgroundImageVal::None) {
-            let clip_rect = self.box_area_rect(abs_x, abs_y, bx, bx.mask.clip);
-            if clip_rect.2 > 0 && clip_rect.3 > 0 {
-                let origin_rect = self.box_area_rect(abs_x, abs_y, bx, bx.mask.origin);
-                let mut mask = MaskLayer {
-                    clip_rect,
-                    origin_rect,
-                    image: bx.mask.image.clone(),
+            let mask = &bx.mask;
+            let first = crate::style::ImageLayer {
+                image: mask.image.clone(),
+                size: mask.size,
+                repeat: mask.repeat,
+                clip: mask.clip,
+                origin: mask.origin,
+                x: crate::style::LayerPosition { value: mask.position_x, percent: mask.position_x_is_percent, offset: mask.offset[0] },
+                y: crate::style::LayerPosition { value: mask.position_y, percent: mask.position_y_is_percent, offset: mask.offset[1] },
+            };
+            for (at, layer) in core::iter::once(&first).chain(mask.rest.iter().map(|(_, layer)| layer)).enumerate() {
+                self.mask_stack.push(MaskLayer {
+                    clip_rect: self.box_area_rect(abs_x, abs_y, bx, layer.clip),
+                    origin_rect: self.box_area_rect(abs_x, abs_y, bx, layer.origin),
+                    image: layer.image.clone(),
                     current: bx.color,
-                    size: bx.mask.size,
-                    repeat: bx.mask.repeat,
-                    position_x: bx.mask.position_x,
-                    position_x_is_percent: bx.mask.position_x_is_percent,
-                    position_y: bx.mask.position_y,
-                    position_y_is_percent: bx.mask.position_y_is_percent,
-                    offset: bx.mask.offset,
+                    size: layer.size,
+                    repeat: layer.repeat,
+                    position_x: layer.x.value,
+                    position_x_is_percent: layer.x.percent,
+                    position_y: layer.y.value,
+                    position_y_is_percent: layer.y.percent,
+                    offset: [layer.x.offset, layer.y.offset],
                     scale: [1000; 2],
-                };
-                self.mask_stack.push(mask);
-                pushed_mask = true;
+                    joins: mask.rest.get(at).map(|(way, _)| *way),
+                });
             }
         }
 
@@ -1278,9 +1285,7 @@ impl DisplayList {
         if pushed_clip {
             self.pop_clip();
         }
-        if pushed_mask {
-            self.mask_stack.pop();
-        }
+        self.mask_stack.truncate(outer_masks);
         self.colors = parent_colors;
         if pushed_opacity {
             self.opacity_stack.pop();

@@ -750,20 +750,27 @@ fn composite_masked_scratch(
     }
 }
 
+/// The masks of one element join from the bottom up. Those of different
+/// elements multiply.
 fn combined_mask_alpha(doc_x: i32, doc_y: i32, masks: &[LayerSampler]) -> u32 {
     let mut alpha = 255u32;
-    for mask in masks {
-        let (clip_x, clip_y, clip_w, clip_h) = mask.layer.clip_rect;
-        if doc_x < clip_x || doc_y < clip_y || doc_x >= clip_x + clip_w || doc_y >= clip_y + clip_h
-        {
-            return 0;
-        }
-        alpha = alpha * (mask.color(doc_x, doc_y) >> 24) / 255;
-        if alpha == 0 {
-            return 0;
-        }
+    let mut element = 255u32;
+    for mask in masks.iter().rev() {
+        let (x, y, w, h) = mask.layer.clip_rect;
+        let inside = doc_x >= x && doc_y >= y && doc_x < x + w && doc_y < y + h;
+        let own = if inside { mask.color(doc_x, doc_y) >> 24 } else { 0 };
+        element = match mask.layer.joins {
+            Some(way) => way.join(own, element),
+            None => {
+                alpha = alpha * element / 255;
+                if alpha == 0 {
+                    return 0;
+                }
+                own
+            }
+        };
     }
-    alpha
+    alpha * element / 255
 }
 
 fn rounded_clips_contain(doc_x: i32, doc_y: i32, clips: &[RoundedClip]) -> bool {

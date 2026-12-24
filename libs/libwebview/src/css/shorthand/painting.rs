@@ -38,7 +38,7 @@ fn expand_border_shorthand(value_str: &str) -> Vec<Declaration> {
 fn expand_layer_shorthand(value: &str, mask: bool) -> Vec<Declaration> {
     let layers = split_layers(value);
     let mut color = CssValue::Color(0);
-    let mut lists: [Vec<String>; 6] = Default::default();
+    let mut lists: [Vec<String>; 7] = Default::default();
     for (index, layer) in layers.iter().enumerate() {
         let mut tokens = Vec::new();
         for part in split_top_level_whitespace(layer) {
@@ -47,6 +47,7 @@ fn expand_layer_shorthand(value: &str, mask: bool) -> Vec<Declaration> {
         let (mut image, mut repeat, mut position, mut size, mut boxes) =
             (None, Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut after_slash = false;
+        let mut way = None;
         for token in tokens {
             let lower = to_ascii_lower(token);
             let name = lower.split('(').next().unwrap_or("");
@@ -68,9 +69,12 @@ fn expand_layer_shorthand(value: &str, mask: bool) -> Vec<Declaration> {
                 | "fill-box" | "stroke-box" | "view-box")
             {
                 boxes.push(lower);
+            } else if mask && matches!(lower.as_str(), "add" | "subtract" | "intersect" | "exclude"
+                | "source-over" | "source-in" | "source-out" | "xor")
+            {
+                way = Some(lower);
             } else if matches!(lower.as_str(), "scroll" | "fixed" | "local")
-                || mask && matches!(lower.as_str(), "alpha" | "luminance" | "match-source" | "add" | "subtract"
-                    | "intersect" | "exclude" | "source-over" | "source-in" | "source-out" | "xor")
+                || mask && matches!(lower.as_str(), "alpha" | "luminance" | "match-source")
             {
             } else if !mask && index + 1 == layers.len() {
                 color = match lower.as_str() {
@@ -96,15 +100,16 @@ fn expand_layer_shorthand(value: &str, mask: bool) -> Vec<Declaration> {
         lists[4].push(boxes.first().filter(|name| *name != "text").cloned()
             .unwrap_or_else(|| String::from(if mask { "border-box" } else { "padding-box" })));
         lists[5].push(boxes.pop().unwrap_or_else(|| String::from("border-box")));
+        lists[6].push(way.unwrap_or_else(|| String::from("add")));
     }
-    let properties = if mask {
-        [Property::MaskImage, Property::MaskPosition, Property::MaskSize, Property::MaskRepeat,
-            Property::MaskOrigin, Property::MaskClip]
+    let properties: &[Property] = if mask {
+        &[Property::MaskImage, Property::MaskPosition, Property::MaskSize, Property::MaskRepeat,
+            Property::MaskOrigin, Property::MaskClip, Property::MaskComposite]
     } else {
-        [Property::BackgroundImage, Property::BackgroundPosition, Property::BackgroundSize,
+        &[Property::BackgroundImage, Property::BackgroundPosition, Property::BackgroundSize,
             Property::BackgroundRepeat, Property::BackgroundOrigin, Property::BackgroundClip]
     };
-    let mut decls: Vec<Declaration> = properties.into_iter().zip(lists)
+    let mut decls: Vec<Declaration> = properties.iter().cloned().zip(lists)
         .map(|(property, list)| Declaration { property, value: CssValue::Keyword(list.join(",")), important: false })
         .collect();
     if !mask {

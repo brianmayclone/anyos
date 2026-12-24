@@ -65,11 +65,12 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
     }
     // The first entry of a layered property and those after it.
     macro_rules! layers {
-        ($tail:ident, $($part:ident . $field:ident),+) => {{
+        ($tail:ident, $($part:ident . $field:ident),+) => { layers!(backdrop.background_rest, $tail, $($part . $field),+) };
+        ($holder:ident . $rest:ident, $tail:ident, $($part:ident . $field:ident),+) => {{
             copy!($($part . $field),+);
-            let tail = from.backdrop.background_rest.as_ref().map(|rest| rest.$tail.clone()).unwrap_or_default();
-            if !tail.is_empty() || style.backdrop.background_rest.is_some() {
-                style.backdrop.background_rest.get_or_insert_with(Default::default).$tail = tail;
+            let tail = from.$holder.$rest.as_ref().map(|rest| rest.$tail.clone()).unwrap_or_default();
+            if !tail.is_empty() || style.$holder.$rest.is_some() {
+                style.$holder.$rest.get_or_insert_with(Default::default).$tail = tail;
             }
         }};
     }
@@ -85,7 +86,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
             BackgroundColor, BackgroundImage, BackgroundPosition, BackgroundRepeat, BackgroundSize, BackgroundClip,
             BackgroundOrigin,
         ),
-        Property::Mask => each!(MaskImage, MaskPosition, MaskRepeat, MaskSize, MaskClip, MaskOrigin),
+        Property::Mask => each!(MaskImage, MaskPosition, MaskRepeat, MaskSize, MaskClip, MaskOrigin, MaskComposite),
         Property::FontSize => copy!(font_size),
         Property::FontWeight => copy!(font_weight),
         Property::FontStyle => copy!(font_style),
@@ -234,13 +235,16 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::BackgroundSize => layers!(sizes, backdrop.background_size),
         Property::BackgroundClip => layers!(clips, backdrop.background_clip),
         Property::BackgroundOrigin => layers!(origins, backdrop.background_origin),
-        Property::MaskImage => copy!(mask.mask_image),
-        Property::MaskPosition =>
-            copy!(mask.mask_position_x, mask.mask_position_x_is_percent, mask.mask_position_y, mask.mask_position_y_is_percent, mask.mask_offset),
-        Property::MaskRepeat => copy!(mask.mask_repeat),
-        Property::MaskSize => copy!(mask.mask_size),
-        Property::MaskClip => copy!(mask.mask_clip),
-        Property::MaskOrigin => copy!(mask.mask_origin),
+        Property::MaskImage => layers!(mask.mask_rest, images, mask.mask_image),
+        Property::MaskPosition => {
+            layers!(mask.mask_rest, xs, mask.mask_position_x, mask.mask_position_x_is_percent, mask.mask_offset);
+            layers!(mask.mask_rest, ys, mask.mask_position_y, mask.mask_position_y_is_percent);
+        }
+        Property::MaskRepeat => layers!(mask.mask_rest, repeats, mask.mask_repeat),
+        Property::MaskSize => layers!(mask.mask_rest, sizes, mask.mask_size),
+        Property::MaskClip => layers!(mask.mask_rest, clips, mask.mask_clip),
+        Property::MaskOrigin => layers!(mask.mask_rest, origins, mask.mask_origin),
+        Property::MaskComposite => copy!(mask.mask_composite),
         Property::Transform => copy!(
             effects.transform_tx, effects.transform_ty, effects.transform_tx_pct, effects.transform_ty_pct, effects.transform_sx, effects.transform_sy, effects.transform_rotate,
         ),

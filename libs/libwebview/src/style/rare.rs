@@ -53,6 +53,9 @@ pub struct StyleMask {
     pub mask_position_x_is_percent: bool,
     pub mask_position_y: i32,
     pub mask_position_y_is_percent: bool,
+    pub mask_rest: Option<alloc::boxed::Box<LayerTails>>,
+    /// The way each mask joins those below it, starting over when too short.
+    pub mask_composite: Vec<MaskComposite>,
 }
 
 usual!(StyleMask {
@@ -66,6 +69,8 @@ usual!(StyleMask {
     mask_position_x_is_percent: true,
     mask_position_y: 0,
     mask_position_y_is_percent: true,
+    mask_rest: None,
+    mask_composite: Vec::new(),
 });
 
 /// The images of a background and where they go.
