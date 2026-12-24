@@ -3,6 +3,7 @@
 // available until explicitly disposed, independently of other callers.
 #include "../graphics_stats.h"
 #include "dispatcher.h"
+#include "gdiplus_types.h"
 #ifndef _M_IX86
 typedef uint8_t u8;
 int wxe_read_image(void *, u8 **, u32 *);
@@ -15,7 +16,6 @@ int GdiFlush(void);
 void *malloc(size_t);
 void free(void *);
 
-enum { OK, FAILURE, INVALID, NO_MEMORY, BUSY, UNSUPPORTED = 6, VERSION = 17, UNINITIALIZED };
 // The WXE renderer executes synchronously on the calling thread. In
 // suppressed-thread mode the application owns notification lifetimes
 // around its message loop, independently of the GDI+ startup tokens.
@@ -122,24 +122,6 @@ int WIN(GdipDeleteBrush, 4) GdipDeleteBrush(Brush *brush) {
     free(brush);
     return OK;
 }
-
-typedef struct {
-    int width, height, pitch;
-    u32 *pixels;
-    int owns, busy, rgb;
-    void *locked;
-} Bitmap;
-typedef struct {
-    Bitmap *target;
-    uintptr_t dc, borrowed;
-#ifndef _M_IX86
-    uintptr_t scratch;
-    u32 *bits;
-    int saved;
-#endif
-    int quality, smoothing, interpolation, compositing, text_hint, page_unit;
-} Graphics;
-enum { RGB32 = 0x22009, ARGB32 = 0x26200a, MAX_SIDE = 8192 };
 
 #include "bmp.h"
 int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap **out) {
@@ -333,6 +315,7 @@ int WIN(GdipGetImageGraphicsContext, 8) GdipGetImageGraphicsContext(Bitmap *b, G
     b->busy = 1;
     return OK;
 }
+int __stdcall GetDeviceCaps(uintptr_t, int);
 int WIN(GdipCreateFromHDC, 8) GdipCreateFromHDC(uintptr_t dc, Graphics **out) {
     if (!out)
         return INVALID;
@@ -347,8 +330,11 @@ int WIN(GdipCreateFromHDC, 8) GdipCreateFromHDC(uintptr_t dc, Graphics **out) {
     int pitch;
     u32 *pixels = wxe_dc_pixels(dc, &width, &height, &pitch);
 #endif
-    if (!pixels)
+    int metric = !pixels && GetDeviceCaps(dc, 88);
+    if (!pixels && !metric)
         return INVALID;
+    if (metric)
+        width = height = pitch = 1;
     Bitmap *view;
     int status = GdipCreateBitmapFromScan0(width, height, pitch * 4, ARGB32, pixels, &view);
     if (status)
@@ -358,7 +344,9 @@ int WIN(GdipCreateFromHDC, 8) GdipCreateFromHDC(uintptr_t dc, Graphics **out) {
         GdipDisposeImage(view);
         return status;
     }
-    (*out)->dc = dc;
+    (*out)->private_target = metric;
+    if (!metric)
+        (*out)->dc = dc;
     return OK;
 }
 uintptr_t __stdcall CreateDIBSection(uintptr_t, const void *, unsigned, void **, uintptr_t, unsigned);
@@ -435,7 +423,10 @@ int WIN(GdipDeleteGraphics, 4) GdipDeleteGraphics(Graphics *g) {
         if (wxe_dc_valid(g->dc, g->target->pixels, g->target->width, g->target->height) && !GdiFlush())
             status = FAILURE;
         GdipDisposeImage(g->target);
+    } else if (g->private_target) {
+        GdipDisposeImage(g->target);
     }
+    gdip_release_window(g);
     free(g);
     return status;
 }

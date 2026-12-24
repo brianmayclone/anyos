@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT
+// Objects of the GDI+ flat API, shared by its source files.
+#ifndef WXE_GDIPLUS_TYPES_H
+#define WXE_GDIPLUS_TYPES_H
+enum { OK, FAILURE, INVALID, NO_MEMORY, BUSY, UNSUPPORTED = 6, VERSION = 17, UNINITIALIZED };
+enum { RGB32 = 0x22009, ARGB32 = 0x26200a, MAX_SIDE = 8192 };
+typedef struct {
+    int width, height, pitch;
+    u32 *pixels;
+    int owns, busy, rgb;
+    void *locked;
+} Bitmap;
+typedef struct {
+    Bitmap *target;
+    uintptr_t dc, borrowed;
+#ifndef _M_IX86
+    uintptr_t scratch;
+    u32 *bits;
+    int saved;
+#endif
+    int quality, smoothing, interpolation, compositing, text_hint, page_unit;
+    // A DC without pixels of its own, such as the one of the screen, gets a
+    // small private target. Metrics work as usual, drawing has no effect.
+    int private_target;
+    uintptr_t window, window_dc; // from GdipCreateFromHWND, released at the end
+} Graphics;
+int __stdcall GdipCreateFromHDC(uintptr_t dc, Graphics **out);
+// Called for every graphics object that goes away.
+void gdip_release_window(const Graphics *g);
+#endif
