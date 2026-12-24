@@ -124,15 +124,8 @@ fn main() {
     println!("cargo:rerun-if-changed=../libfont/src/cff.rs");
     println!("cargo:rerun-if-changed=d2d_author.h");
     println!("cargo:rerun-if-changed=dxgi_surface.h");
-    println!("cargo:rerun-if-changed=dcomp_value.h");
-    println!("cargo:rerun-if-changed=dcomp_surface.h");
-    println!("cargo:rerun-if-changed=d3d_surface.h");
-    println!("cargo:rerun-if-changed=d3d_device.h");
-    println!("cargo:rerun-if-changed=d3d10.h");
-    println!("cargo:rerun-if-changed=d3d_blend.h");
-    println!("cargo:rerun-if-changed=d3d_swap.h");
-    println!("cargo:rerun-if-changed=d3d_real.h");
-    println!("cargo:rerun-if-changed=d3d_adapter.h");
+    println!("cargo:rerun-if-changed=d3d11");
+    println!("cargo:rerun-if-changed=dcomp");
     println!("cargo:rerun-if-env-changed=WXE_GRAPHICS_STATS");
     println!("cargo:rerun-if-changed=graphics_stats.h");
     println!("cargo:rerun-if-changed=gdi_text.h");
@@ -463,7 +456,32 @@ fn build_graphics() {
         "gdi",
         "d2d",
         "wic",
-        "dxgi",
+        "d3d11/adapter",
+        "d3d11/context",
+        "d3d11/cpu_surface",
+        "d3d11/d2d_access",
+        "d3d11/device",
+        "d3d11/device10",
+        "d3d11/dxgi_device",
+        "d3d11/factory",
+        "d3d11/object",
+        "d3d11/provider",
+        "d3d11/state",
+        "d3d11/swap_buffers",
+        "d3d11/swap_create",
+        "d3d11/swap_present",
+        "d3d11/swapchain",
+        "d3d11/texture",
+        "d3d11/view",
+        "dcomp/device",
+        "dcomp/draw",
+        "dcomp/matrix",
+        "dcomp/scene",
+        "dcomp/surface",
+        "dcomp/surface_factory",
+        "dcomp/target",
+        "dcomp/value",
+        "dcomp/visual",
         "d3d9",
         "profile",
         "crt_exit",
@@ -539,7 +557,7 @@ fn build_graphics() {
             }
             _ => format!("{source}.c"),
         };
-        let obj = format!("{source}.obj");
+        let obj = format!("{}.obj", source.replace('/', "_"));
         println!("cargo:rerun-if-changed={file}");
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
             .args(env::var_os("WXE_GRAPHICS_STATS").filter(|v| v == "1").map(|_| "-DWXE_GRAPHICS_STATS"))

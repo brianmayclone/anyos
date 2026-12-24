@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
-// D3D10.1 has no public immediate context. Commands operate on the device
-// and texture directly, with the same synchronization and storage as D3D11.
-#pragma once
+#include "device10.h"
+#include "context.h"
+#include "dxgi_device.h"
+#include "state.h"
+#include "view.h"
+#include "../graphics_stats.h"
 
 __declspec(dllimport) void EnterCriticalSection(void *);
 __declspec(dllimport) void LeaveCriticalSection(void *);
@@ -14,8 +17,8 @@ static D3DDevice *ten_owner(Object *mt) {
 static Hr ten_query(Object *mt, const Guid *iid, void **out) {
     return device_query(&ten_owner(mt)->base, iid, out);
 }
-static unsigned ten_retain(Object *mt) { return retain(&ten_owner(mt)->base); }
-static unsigned ten_release(Object *mt) { return release(&ten_owner(mt)->base); }
+static unsigned ten_retain(Object *mt) { return com_retain(&ten_owner(mt)->base); }
+static unsigned ten_release(Object *mt) { return com_release(&ten_owner(mt)->base); }
 static void ten_enter(Object *mt) { EnterCriticalSection(ten_owner(mt)->thread_lock); }
 static void ten_leave(Object *mt) { LeaveCriticalSection(ten_owner(mt)->thread_lock); }
 static unsigned ten_protect(Object *mt, int value) {
@@ -35,7 +38,6 @@ static Object *ten_begin(D3DDevice *dev) {
 static void ten_end(Object **mt) { if (*mt) ten_leave(*mt); }
 #define TEN_GUARD(d) Object *guard __attribute__((cleanup(ten_end))) = ten_begin(d)
 
-
 typedef struct { void *data; unsigned pitch; } TenMapped;
 static Hr ten_map(D3DTexture *t, unsigned sub, unsigned mode, unsigned flags, TenMapped *out) {
     D3DDevice *dev = (D3DDevice *)t->device;
@@ -50,8 +52,8 @@ static void ten_unmap(D3DTexture *t, unsigned sub) {
     TEN_GUARD((D3DDevice *)t->device);
     d3d_unmap(&((D3DDevice *)t->device)->immediate, t, sub);
 }
-static const void *const tex10_methods[13] = {
-    tex_query, retain, tex_release, tex_device, read_data, private_data, private_interface,
+const void *const tex10_methods[13] = {
+    tex_query, com_retain, tex_release, tex_device, com_get_data, com_set_data, com_set_interface,
     tex_type, tex_set_priority, tex_priority, ten_map, ten_unmap, tex_desc
 };
 
@@ -78,18 +80,18 @@ static void ten_reset(D3DDevice *d) { TEN_GUARD(d); clear_state(&d->immediate); 
 static void ten_topology(D3DDevice *d, unsigned value) { TEN_GUARD(d); set_topology(&d->immediate, value); }
 static void ten_read_topology(D3DDevice *d, unsigned *out) { TEN_GUARD(d); get_topology(&d->immediate, out); }
 
-static const void *const d3d10_device_methods[101] = {
-    device_query, retain, release, [3 ... 17] = d3d_unsupported,
-    [18] = ten_topology, [19 ... 31] = d3d_unsupported, [32] = ten_copy_region,
+const void *const d3d10_device_methods[101] = {
+    device_query, com_retain, com_release, [3 ... 17] = com_unsupported,
+    [18] = ten_topology, [19 ... 31] = com_unsupported, [32] = ten_copy_region,
     [33] = ten_copy, [34] = ten_update, [35] = ten_clear,
-    [36 ... 49] = d3d_unsupported, [50] = ten_read_topology,
-    [51 ... 62] = d3d_unsupported, [63] = device_error,
-    [64 ... 65] = d3d_unsupported, [66] = read_data,
-    [67] = private_data, [68] = private_interface, [69] = ten_reset, [70] = d3d_zero,
-    [71 ... 72] = d3d_unsupported, [73] = d3d_texture, [74] = d3d_unsupported,
-    [75] = d3d_srv, [76] = d3d_rtv, [77 ... 89] = d3d_unsupported,
-    [90] = device_format, [91] = device_samples, [92 ... 93] = d3d_unsupported,
-    [94] = device_flags, [95 ... 99] = d3d_unsupported, [100] = device_level
+    [36 ... 49] = com_unsupported, [50] = ten_read_topology,
+    [51 ... 62] = com_unsupported, [63] = device_error,
+    [64 ... 65] = com_unsupported, [66] = com_get_data,
+    [67] = com_set_data, [68] = com_set_interface, [69] = ten_reset, [70] = com_zero,
+    [71 ... 72] = com_unsupported, [73] = d3d_texture, [74] = com_unsupported,
+    [75] = d3d_srv, [76] = d3d_rtv, [77 ... 89] = com_unsupported,
+    [90] = device_format, [91] = device_samples, [92 ... 93] = com_unsupported,
+    [94] = device_flags, [95 ... 99] = com_unsupported, [100] = device_level
 };
 
 // D3D10.1 has its own driver enumeration. Unlike D3D11, HARDWARE is 0,

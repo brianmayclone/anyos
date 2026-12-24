@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+#include "swap_create.h"
+#include "adapter.h"
+#include "device.h"
+#include "dxgi_device.h"
+#include "provider.h"
+#include "swap_buffers.h"
+#include "window_pixels.h"
+
+// DEVICE is one of this library, or REAL is one of another.
+static Hr swap_create(Object *f, Object *device, Object *real, const SwapDesc *d, unsigned stretch,
+                      unsigned alpha, void **out) {
+    uintptr_t dc = d->window ? WxeGetSurface(d->window) : 0;
+    if (d->window && !dc) return INVALID_CALL;
+    Swap *s = HeapAlloc(GetProcessHeap(),8,sizeof(*s));
+    if (!s) return NO_MEMORY;
+    s->base = (Object){swap_methods,1};
+    s->desc = *d;
+    s->dc = dc;
+    s->stretch = stretch;
+    s->alpha = alpha;
+    void *own = NULL;
+    Hr hr = 0;
+    if (real) {
+        hr = wxe_builtin_device(&own);
+        if (!hr) {
+            device = own;
+            ((D3DDevice *)own)->edge = 8192;
+            REAL(real,COM_RETAIN)(real);
+            s->real = real;
+            s->context = real_context(real);
+        }
+    }
+    s->device = device;
+    if (!hr) hr = swap_allocate(s,d->buffers,d->width,d->height,d->format);
+    if (own) com_release(own); // the texture keeps it
+    if (hr) {
+        real_release(s->context);
+        real_release(s->real);
+        HeapFree(GetProcessHeap(),0,s);
+        return hr;
+    }
+    com_retain(f);
+    s->factory = f;
+    *out = s;
+    return 0;
+}
+Hr factory_swapchain(Object *f, void *raw, void *desc, void **out) {
+    if (!out) return INVALID_CALL;
+    *out = NULL;
+    Object *device = raw;
+    // A factory accepts IDXGIDevice as well as the D3D interface. Retain
+    // the canonical device through the swap texture, never the tear-off.
+    if (device && device->methods == dx_device_methods)
+        device = &dx_owner(device)->base;
+    SwapDesc *d = desc;
+    if (!device || !d || !d->window) return INVALID_CALL;
+    Object *real = NULL;
+    if (device->methods != d3d_device_methods && !is_ten(device) && !(real = real_device(device))) return INVALID_CALL;
+    // The single buffer is preserved across Present. This also supplies
+    // the sequential model's content guarantee without a buffer rotation.
+    if (!d->windowed || !dx_color_format(d->format) || d->effect > 1 || d->flags || d->samples != 1 ||
+        d->quality || d->buffers != 1 || (d->usage & ~0x10u) != 0x20) {
+        real_release(real);
+        return UNSUPPORTED;
+    }
+    Hr hr = swap_create(f,device,real,d,0,0,out);
+    real_release(real);
+    return hr;
+}
+// The DXGI 1.2 entry points. The bit block transfer models keep their single
+// preserved buffer, the flip models rotate between two and sixteen.
+static Hr swap_create1(Object *f, void *raw, uintptr_t window, const SwapDesc1 *d,
+                       const FullscreenDesc *full, void *output, void **out) {
+    if (!out) return INVALID_CALL;
+    *out = NULL;
+    Object *device = raw;
+    if (device && device->methods == dx_device_methods)
+        device = &dx_owner(device)->base;
+    if (!device || !d) return INVALID_CALL;
+    int flips = d->effect == 3 || d->effect == 4;
+    if (d->effect > 4 || d->effect == 2 || d->alpha > ALPHA_IGNORE || d->scaling > 2 ||
+        (flips && (d->buffers < 2 || d->buffers > SWAP_BUFFERS || d->samples != 1)) ||
+        (!flips && d->scaling)) return INVALID_CALL;
+    // Composition chains stretch, flip and never carry straight alpha. A
+    // window chain has no use for its alpha channel.
+    if (window ? d->alpha == ALPHA_PREMULTIPLIED || d->alpha == ALPHA_STRAIGHT
+               : !flips || d->scaling || d->alpha == ALPHA_STRAIGHT) return INVALID_CALL;
+    if (d->stereo || d->quality || d->samples != 1 || output || (full && !full->windowed) ||
+        !dx_color_format(d->format) || d->format != dx_linear_format(d->format) ||
+        (d->flags & ~2u) || (d->usage & ~0x30u) || (!flips && d->buffers != 1)) return UNSUPPORTED;
+    SwapDesc old = {d->width,d->height,0,0,d->format,0,0,1,0,d->usage,d->buffers,window,1,d->effect,d->flags};
+    if (full) {
+        old.numerator = full->numerator;
+        old.denominator = full->denominator;
+        old.scan = full->scan;
+        old.scaling = full->scaling;
+    }
+    Object *real = NULL;
+    if (device->methods != d3d_device_methods && !is_ten(device) && !(real = real_device(device))) return INVALID_CALL;
+    Hr hr = swap_create(f,device,real,&old,d->scaling,d->alpha,out);
+    real_release(real);
+    return hr;
+}
+Hr swap_for_window(Object *f, void *device, uintptr_t window, const SwapDesc1 *d,
+                          const FullscreenDesc *full, void *output, void **out) {
+    if (out) *out = NULL;
+    return window ? swap_create1(f,device,window,d,full,output,out) : INVALID_CALL;
+}
+Hr swap_for_composition(Object *f, void *device, const SwapDesc1 *d, void *output, void **out) {
+    return swap_create1(f,device,0,d,NULL,output,out);
+}
+
+__declspec(dllexport) Hr D3D11CreateDeviceAndSwapChain(void *adapter, unsigned driver,
+    uintptr_t module, unsigned flags, const unsigned *levels, unsigned count, unsigned sdk,
+    SwapDesc *desc, void **swap, void **device, unsigned *selected, void **context) {
+    if (swap) *swap = NULL;
+    if (device) *device = NULL;
+    if (context) *context = NULL;
+    if (selected) *selected = 0;
+    if (!swap && !desc)
+        return D3D11CreateDevice(adapter,driver,module,flags,levels,count,sdk,device,selected,context);
+    if (!swap || !desc) return 0x80070057;
+    void *dev = NULL, *ctx = NULL;
+    unsigned level = 0;
+    Hr hr = D3D11CreateDevice(adapter,driver,module,flags,levels,count,sdk,&dev,&level,
+                              context ? &ctx : NULL);
+    if (hr) return hr;
+    int own = ((Object *)dev)->methods == d3d_device_methods;
+    DxBackend *backend = own ? (DxBackend *)((D3DDevice *)dev)->adapter : adapter ? adapter : &dx_backends[0];
+    hr = factory_swapchain(dx_factory_of(backend),dev,desc,swap);
+    if (!hr && selected) *selected = level;
+    if (!hr && context) *context = ctx;
+    else real_release(ctx);
+    if (!hr && device) *device = dev;
+    else real_release(dev);
+    return hr;
+}

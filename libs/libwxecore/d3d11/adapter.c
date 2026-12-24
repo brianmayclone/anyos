@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: MIT
+// IDXGIAdapter1 for the renderers of WXE and for Vulkan adapters.
+#include "adapter.h"
+#include "dxgi_device.h"
+#include "factory.h"
+#include "device.h"
+
+const Guid dx_adapter_id = {0x2411e7e1,0x12ac,0x4ccf,{0xbd,0x14,0x97,0x98,0xe8,0x53,0x4d,0xc0}};
+const Guid dx_adapter1_id = {0x29038f61,0x3839,0x4626,{0x91,0xfd,0x08,0x68,0x79,0x01,0x1a,0x05}};
+DxBackend dx_backends[] = {
+    {{dx_adapter_methods, 0}, {dx_factory_methods, 0}, 0, NULL, NULL},
+    {{dx_adapter_methods, 0}, {dx_factory_methods, 0}, 1, NULL, NULL},
+};
+unsigned dx_backend_release(Object *o) {
+    return __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
+}
+// A directly created factory embeds a snapshot of the usable adapters.
+// Each outstanding adapter reference pins its factory. The factory owns no
+// adapter references, so releasing the final adapter can free both objects.
+unsigned dx_adapter_retain(Object *o) {
+    Object *parent = ((DxBackend *)o)->parent;
+    if (parent) com_retain(parent);
+    return com_retain(o);
+}
+unsigned dx_adapter_release(Object *o) {
+    Object *parent = ((DxBackend *)o)->parent;
+    unsigned n = dx_backend_release(o);
+    if (parent) com_release(parent);
+    return n;
+}
+Object *dx_factory_of(DxBackend *backend) {
+    return backend->parent ? backend->parent : &backend->factory;
+}
+Hr dx_adapter_query(Object *o, const Guid *iid, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!iid) return POINTER;
+    if (!guid_equal(iid, &iid_unknown) && !guid_equal(iid, &iid_dxgi_object) &&
+        !guid_equal(iid, &dx_adapter_id) && !guid_equal(iid, &dx_adapter1_id)) return NO_INTERFACE;
+    dx_adapter_retain(o);
+    *out = o;
+    return 0;
+}
+static Hr dx_adapter_parent(DxBackend *backend, const Guid *iid, void **out) {
+    return factory_query(dx_factory_of(backend), iid, out);
+}
+static Hr dx_adapter_desc(DxBackend *backend, AdapterDesc *out) {
+    if (!out) return INVALID_CALL;
+    if (backend->venus) {
+        *out = *backend->venus;
+        return 0;
+    }
+    *out = (AdapterDesc){0};
+    const char *name = backend->gpu ? "anyOS WXE GPU compute" : "anyOS WXE software renderer";
+    for (unsigned i = 0; name[i]; ++i) out->name[i] = (uint16_t)name[i];
+    // Stable identifiers for the logical WXE adapters, independent of the
+    // process address space. Do not copy the host's physical adapter IDs.
+    out->luid = 0x5758450000000001ull + backend->gpu;
+    return 0;
+}
+Hr dx_adapter_desc1(DxBackend *backend, AdapterDesc1 *out) {
+    if (!out) return INVALID_CALL;
+    out->flags = backend->gpu ? 0 : 2; // DXGI_ADAPTER_FLAG_SOFTWARE
+    return dx_adapter_desc(backend, &out->desc);
+}
+static Hr dx_driver_support(Object *o, const Guid *id, uint64_t *version) {
+    (void)o;
+    if (version) *version = 0;
+    // Programs ask with IDXGIDevice for the version of the display driver.
+    if (!id || !guid_equal(id, &dx_device_id)) return UNSUPPORTED;
+    if (version) *version = 1ull << 48;
+    return 0;
+}
+static Hr dx_adapter_output(Object *f, unsigned index, void **out) {
+    (void)f; (void)index;
+    if (!out) return INVALID_CALL;
+    *out = NULL;
+    return NOT_FOUND;
+}
+const void *const dx_adapter_methods[] = {
+    dx_adapter_query, dx_adapter_retain, dx_adapter_release, com_set_data, com_set_interface,
+    com_get_data, dx_adapter_parent, dx_adapter_output, dx_adapter_desc, dx_driver_support, dx_adapter_desc1
+};
+
+// A process may use several Venus instances on the same virtual GPU.
+// Keep immutable snapshots, even after the registering ICD has unloaded.
+// No host adapter handles, pointers into the ICD or process IDs are exposed.
+static struct {
+    unsigned state;
+    AdapterDesc desc;
+} venus_adapters[VENUS_SLOTS];
+
+__declspec(dllexport) uint64_t WxeVenusAdapter(unsigned index, unsigned vendor,
+    unsigned device, const char *name, uint64_t local_bytes) {
+    if (index >= VENUS_SLOTS || !name || !*name) return 0;
+    AdapterDesc *desc = &venus_adapters[index].desc;
+    unsigned *state = &venus_adapters[index].state;
+    unsigned empty = 0;
+    if (__atomic_compare_exchange_n(state, &empty, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        for (unsigned i = 0; i < 127 && name[i]; ++i)
+            desc->name[i] = (unsigned char)name[i];
+        desc->vendor = vendor;
+        desc->device = device;
+        desc->video = local_bytes;
+        // The ordinal is local to the same virtual display's enumeration.
+        desc->luid = 0x5758455600000001ull + index;
+        __atomic_store_n(state, 2, __ATOMIC_RELEASE);
+    } else {
+        while (__atomic_load_n(state, __ATOMIC_ACQUIRE) == 1) __builtin_ia32_pause();
+    }
+    if (desc->vendor != vendor || desc->device != device) return 0;
+    return desc->luid;
+}
+const AdapterDesc *dx_venus_adapter(unsigned index) {
+    if (index >= VENUS_SLOTS || __atomic_load_n(&venus_adapters[index].state, __ATOMIC_ACQUIRE) != 2) return NULL;
+    return &venus_adapters[index].desc;
+}
+// Use the first registered adapter in the same order as EnumAdapters1.
+uint64_t wxe_display_luid(void) {
+    for (unsigned i = 0; i < VENUS_SLOTS; ++i) {
+        const AdapterDesc *venus = dx_venus_adapter(i);
+        if (venus) return venus->luid;
+    }
+    AdapterDesc desc;
+    dx_adapter_desc(&dx_backends[d3d_gpu_available() ? 1 : 0], &desc);
+    return desc.luid;
+}
