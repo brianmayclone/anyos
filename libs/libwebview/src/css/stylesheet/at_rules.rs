@@ -272,7 +272,9 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
                     _ => word.parse::<f32>().ok().map(|weight| weight as u32),
                 });
                 let low = bounds.next().unwrap_or(400);
-                weight = 400.clamp(low, bounds.next().unwrap_or(low).max(low));
+                let high = bounds.next().unwrap_or(low).max(low);
+                // Without the lighter weights the file is the bold cut.
+                weight = if low >= 500 { 700 } else { 400 }.clamp(low, high);
             }
             "font-style" => italic = decl.value.raw.trim_start().starts_with(['i', 'o']),
             "unicode-range" => partial = !covers_latin(&decl.value.raw),
@@ -343,4 +345,12 @@ fn latin_font_files_win_over_other_scripts() {
     ].concat());
     let files: Vec<_> = sheet.font_faces.iter().map(|face| (face.src_url.as_str(), face.weight)).collect();
     assert_eq!(files, [("latin", 400), ("icons", 700)]);
+}
+
+#[test]
+fn a_range_of_bold_weights_is_a_bold_face() {
+    for (range, weight) in [("530 700", 700), ("500", 500), ("300 400", 400), ("100 900", 400), ("600 650", 650)] {
+        let sheet = parse_stylesheet(&alloc::format!("@font-face{{font-family:X;font-weight:{range};src:url(a.woff)}}"));
+        assert_eq!(sheet.font_faces[0].weight, weight, "{range}");
+    }
 }
