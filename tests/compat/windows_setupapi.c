@@ -107,6 +107,12 @@ static U probe(void) {
     CHECK(16, !SetupGetLineTextA(0, h, "Lines", "KEY", line, 10, 0) && GetLastError() == 122);
     CHECK(17, !SetupGetLineTextA(0, h, "Lines", "absent", line, sizeof line, 0) &&
                   GetLastError() == 0xe0000102u);
+    // Numbers name directories: 10 is that of Windows, 11 that for libraries.
+    CHECK(18, SetupGetLineTextA(0, h, "Numbers", "Windows", line, sizeof line, 0) &&
+                  same(line, "C:\\Windows\\a.dll"));
+    CHECK(19, SetupGetLineTextA(0, h, "Numbers", "System", line, sizeof line, 0) &&
+                  same(line, sizeof(void *) == 8 ? "C:\\Windows\\System32\\a.dll"
+                                                 : "C:\\Windows\\SysWOW64\\a.dll"));
 
     CHECK(20, refused(h, "Absent", 0xe0000101u));
     CHECK(21, refused(h, "Unsupported", 50));
@@ -147,6 +153,7 @@ void mainCRTStartup(void) {
     join(target, "new\\deep\\payload.bin");
     add(text, "[Version]\r\nSignature = \"$Windows NT$\"\r\n[Strings]\r\nTitle = \"Setup probe\"\r\n"
               "[Lines]\r\nplain ; comment\r\n\"a;b\", %Title%\r\nKey = one, \"two, t\" \r\n"
+              "[Numbers]\r\nWindows = %10%\\a.dll\r\nSystem = %11%\\a.dll\r\n"
               "[Good]\r\nCopyFiles = Files\r\nAddReg = Values\r\n"
               "[Once]\r\nCopyFiles = Keep\r\n[Clean]\r\nDelReg = Gone\r\n"
               "[Unsupported]\r\nCopyFiles = Files\r\nAddReg = Values\r\nDelFiles = Files\r\n"

@@ -139,6 +139,23 @@ static int inf_parse(RegInf *inf) {
     return 1;
 }
 
+static int inf_number(const char *s, u32 *out) {
+    unsigned base = 10, value = 0;
+    if (*s == '0' && inf_lower(s[1]) == 'x') { s += 2; base = 16; }
+    if (!*s) return 0;
+    while (*s) {
+        unsigned c = inf_lower(*s++);
+        unsigned n = c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= '0' && c <= '9' ? c - '0' : 16;
+        if (n >= base || value > (UINT32_MAX - n) / base) return 0;
+        value = value * base + n;
+    }
+    *out = value;
+    return 1;
+}
+
+// A number between percent signs names a directory, unless [Strings] has it.
+static const char *inf_directory(u32 id);
+
 // Substitute only after splitting fields. Neither a comma in a caller
 // value nor a percent sign in a path can introduce another directive.
 static int inf_expand(RegInf *inf, char *src, char *dst) {
@@ -168,6 +185,8 @@ static int inf_expand(RegInf *inf, char *src, char *dst) {
                 value = inf->strings[i-1].value;
                 break;
             }
+        u32 id;
+        if (!value && inf_number(token, &id)) value = inf_directory(id);
         if (!value) return 0;
         while (*value) {
             if (used == 2047) return 0;
@@ -175,20 +194,6 @@ static int inf_expand(RegInf *inf, char *src, char *dst) {
         }
     }
     dst[used] = 0;
-    return 1;
-}
-
-static int inf_number(const char *s, u32 *out) {
-    unsigned base = 10, value = 0;
-    if (*s == '0' && inf_lower(s[1]) == 'x') { s += 2; base = 16; }
-    if (!*s) return 0;
-    while (*s) {
-        unsigned c = inf_lower(*s++);
-        unsigned n = c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= '0' && c <= '9' ? c - '0' : 16;
-        if (n >= base || value > (UINT32_MAX - n) / base) return 0;
-        value = value * base + n;
-    }
-    *out = value;
     return 1;
 }
 
