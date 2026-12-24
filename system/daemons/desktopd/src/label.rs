@@ -16,7 +16,8 @@ pub fn lines(name: &str, fits: impl Fn(&str) -> bool) -> (String, Option<String>
     (name[..end].trim_end().into(), Some(shorten(name[end..].trim_start(), fits)))
 }
 
-fn shorten(text: &str, fits: impl Fn(&str) -> bool) -> String {
+/// Leaves out the middle, so the end stays readable.
+pub fn shorten(text: &str, fits: impl Fn(&str) -> bool) -> String {
     if fits(text) {
         return text.into();
     }

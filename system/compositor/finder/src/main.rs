@@ -26,6 +26,7 @@ const ICON_SIZE_SMALL: u32 = 16;
 const ICON_SIZE_LARGE: u32 = 56;
 const GRID_CELL_W: u32 = 104;
 const GRID_CELL_H: u32 = 92;
+const SIDEBAR_WIDTH: u32 = 190;
 
 const MAX_LOCATIONS: usize = 16;
 const MIGRATION_MARKER: &str = "#migrated-management";
@@ -100,6 +101,9 @@ struct Location {
 }
 
 mod volumes;
+#[path = "../../../daemons/desktopd/src/label.rs"]
+#[allow(dead_code)]
+mod label;
 mod unc;
 mod network;
 mod transfers;
@@ -341,6 +345,9 @@ struct AppState {
     quick_access_append: bool,
     volumes: Vec<Volume>,
     volume_item_ids: Vec<u32>,
+    /// Full names of the rows in volume_item_ids.
+    volume_names: Vec<String>,
+    sidebar_scroll: ui::ScrollView,
     // Status bar
     network_task: Option<process::Thread>,
     share_names: Vec<(String, String, String)>,
@@ -1172,6 +1179,7 @@ fn rebuild_sidebar() {
     s.root_id = root.id();
     s.sidebar_panel.add(&row);
     s.volume_item_ids.resize(s.volumes.len(), 0);
+    s.volume_names = alloc::vec![String::new(); s.volumes.len()];
     let network = s.volumes.iter().any(|v| v.network);
     for remote in [false, true] {
         if remote {
@@ -1187,19 +1195,36 @@ fn rebuild_sidebar() {
             if let Some((_, host, share)) = share {
                 label.set_tooltip(&anyos_std::format!(r"\\{}\{}", host, share));
             } else {
-                label.set_tooltip(&anyos_std::format!("{} · {}", vol.mount_path, vol.fs_type));
+                label.set_tooltip(&anyos_std::format!("{} · {} · {}", name, vol.mount_path, vol.fs_type));
             }
             label.on_click_raw(volume_click_handler, vi as u64);
             icon.on_click_raw(volume_click_handler, vi as u64);
             attach_volume_menu(&label, &s.sidebar_panel, vi, remote, vol.can_eject());
             s.volume_item_ids[vi] = label.id();
+            s.volume_names[vi] = String::from(name);
             s.sidebar_panel.add(&row);
         }
     }
     let rows = s.locations.len() + 1 + s.volumes.len();
     s.sidebar_panel.set_size(0, rows as u32 * 32 + if network { 114 } else { 78 });
 
+    fit_volume_names();
     refresh_sidebar_selection_visuals();
+}
+
+/// Shortens drive names in the middle: the number at the end tells two drives
+/// of one model apart.
+fn fit_volume_names() {
+    let s = app();
+    // No size before the first layout
+    let panel = match s.sidebar_scroll.get_size().0 { 0 => SIDEBAR_WIDTH, width => width };
+    for ((&id, name), vol) in s.volume_item_ids.iter().zip(&s.volume_names).zip(&s.volumes) {
+        // Margins and paddings of sidebar_row
+        let taken = 56 + if vol.can_eject() { 24 } else { 0 };
+        if id == 0 || panel <= taken { continue; }
+        let text = label::shorten(name, |line| ui::measure_text(line, 0, 13).0 <= panel - taken);
+        ui::Control::from_id(id).set_text(&text);
+    }
 }
 
 fn pin_selection() {
@@ -3082,7 +3107,7 @@ fn main() {
     split.set_dock(ui::DOCK_FILL);
     split.set_orientation(ui::ORIENTATION_HORIZONTAL);
     split.set_split_ratio(23);
-    split.set_first_size(190);
+    split.set_first_size(SIDEBAR_WIDTH);
     split.set_min_split(10);
     split.set_max_split(40);
     win.add(&split);
@@ -3096,6 +3121,7 @@ fn main() {
     sidebar_scroll.set_color(tc.window_bg);
     sidebar_scroll.add(&sidebar_panel);
     split.add(&sidebar_scroll);
+    split.on_split_changed(|_| fit_volume_names());
 
     // ── Right: content area (holds both DataGrid and Canvas) ─────────────
     let content_panel = ui::View::new();
@@ -3198,6 +3224,8 @@ fn main() {
             quick_access_append: false,
             volumes: Vec::new(),
             volume_item_ids: Vec::new(),
+            volume_names: Vec::new(),
+            sidebar_scroll,
             network_task: None,
             share_names: Vec::new(),
             sb_items_label,

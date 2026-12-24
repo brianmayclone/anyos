@@ -43,6 +43,14 @@ fn tr(name: &str) -> &str {
     name
 }
 
+/// Some drives name their maker twice ("QEMU QEMU HARDDISK").
+fn without_repeated_maker(model: &str) -> &str {
+    match model.split_once(' ') {
+        Some((maker, rest)) if rest.split(' ').next() == Some(maker) => rest,
+        _ => model,
+    }
+}
+
 fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
     let mut list = Vec::new();
     for line in mounts.split_terminator('\n') {
@@ -77,7 +85,7 @@ fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
                     tr("Disk")
                 }
             } else {
-                model
+                without_repeated_maker(model)
             };
             label = if record[2] == 255 {
                 format!("{} {}", title, disk_id)
@@ -173,6 +181,12 @@ mod tests {
         assert!(list[0].can_eject());
         assert!(!list[1].can_eject());
         assert!(list[2].network);
+    }
+    #[test]
+    fn the_maker_is_named_once() {
+        assert_eq!(without_repeated_maker("QEMU QEMU HARDDISK"), "QEMU HARDDISK");
+        assert_eq!(without_repeated_maker("QEMU"), "QEMU");
+        assert_eq!(without_repeated_maker("SD/SDHC Card"), "SD/SDHC Card");
     }
     #[test]
     fn never_infer_ejectable_from_name() {
