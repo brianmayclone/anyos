@@ -6,7 +6,7 @@ mkdir -p "$d"
 export d
 {
     ls tests/graphics/forger.rs tests/graphics/forger_visuals.rs tests/graphics/gpu_shaders.rs \
-        tests/graphics/shader_execution.rs tests/graphics/gl_framebuffer.rs \
+        tests/graphics/shader_execution.rs tests/graphics/gl_framebuffer.rs tests/graphics/gl_targets.rs \
         tests/graphics/virgl_commands.rs tests/graphics/gpu_surface.rs \
         tests/graphics/gpu_subimages.rs tests/graphics/gpu_contexts.rs \
         tests/graphics/glassy_native.rs

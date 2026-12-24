@@ -759,6 +759,7 @@ pub extern "C" fn glTexImage2D(
     }
     c.textures.tex_image_2d(tex_id, width as u32, height as u32, format, data_slice);
     if let Some(t) = c.textures.get_mut(tex_id) { t.half_float = half_float; }
+    targets::resized(c, tex_id, width as u32, height as u32);
 }
 
 /// Update a byte-format rectangle of the base texture, respecting row
@@ -790,7 +791,13 @@ pub extern "C" fn glTexSubImage2D(
         Err(error) => { c.set_error(error); return; }
         Ok(true) => {}
     }
-    if let Some(release) = drv_loader::drv().and_then(|d| d.drv_release_texture) {
+    let drv = drv_loader::drv();
+    // Keep what the graphics card has drawn around the new part.
+    if tex.rendered {
+        let rect = [xoffset, yoffset, width, height].map(|v| v as u32);
+        if drv.is_some_and(|d| targets::replace(d, id, tex, rect)) { return; }
+    }
+    if let Some(release) = drv.and_then(|d| d.drv_release_texture) {
         release(id);
     }
 }

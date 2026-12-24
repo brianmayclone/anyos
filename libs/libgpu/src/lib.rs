@@ -290,8 +290,11 @@ pub struct GpuDrv {
     pub drv_shadow_bind: Option<extern "C" fn(u32)>,
 
     // Textures as render targets (optional). Kinds: 0 RGBA8, 1 RGBA16F,
-    // 2 depth. create(texture, width, height, kind) -> resource
-    pub drv_target_create: Option<extern "C" fn(u32, u32, u32, u32) -> u32>,
+    // 2 depth. create(texture, width, height, kind, first pixels or null)
+    // -> resource
+    pub drv_target_create: Option<extern "C" fn(u32, u32, u32, u32, *const u32) -> u32>,
+    /// Replace a rectangle of a texture and keep the pixels around it.
+    pub drv_replace_rect: Option<abi::UpdateRect2d>,
     /// bind(color texture, depth texture) -> 1. Zeros select the main target.
     pub drv_target_bind: Option<extern "C" fn(u32, u32) -> u32>,
     /// upload(texture, level pointers, levels, width, height) -> resource
@@ -506,6 +509,7 @@ fn resolve_graphics(handle: DlHandle) -> Option<GpuDrv> {
             drv_shadow_end: resolve(&handle, "drv_shadow_end"),
             drv_shadow_bind: resolve(&handle, "drv_shadow_bind"),
             drv_target_create: resolve(&handle, "drv_target_create_v1"),
+            drv_replace_rect: resolve(&handle, "drv_replace_rect_2d"),
             drv_target_bind: resolve(&handle, "drv_target_bind_v1"),
             drv_upload_mips: resolve(&handle, "drv_upload_mips_v1"),
             drv_bind_sampler_v2: resolve(&handle, "drv_bind_sampler_v2"),

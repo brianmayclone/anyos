@@ -18,9 +18,12 @@ const RGBA16F: u32 = 1;
 const DEPTH: u32 = 2;
 
 /// Create the texture `id` or return it if it exists with this shape.
-/// The result is its resource, 0 on failure.
+/// The result is its resource, 0 on failure. `pixels` is null or holds the
+/// first content of an RGBA8 texture, which is ignored if it exists already.
 #[unsafe(no_mangle)]
-pub extern "C" fn drv_target_create_v1(id: u32, width: u32, height: u32, kind: u32) -> u32 {
+pub extern "C" fn drv_target_create_v1(
+    id: u32, width: u32, height: u32, kind: u32, pixels: *const u32,
+) -> u32 {
     let (format, bind) = match kind {
         RGBA8 => (PIPE_FORMAT_B8G8R8A8_UNORM, VIRGL_BIND_RENDER_TARGET),
         RGBA16F => (PIPE_FORMAT_R16G16B16A16_FLOAT, VIRGL_BIND_RENDER_TARGET),
@@ -40,6 +43,13 @@ pub extern "C" fn drv_target_create_v1(id: u32, width: u32, height: u32, kind: u
     );
     if resource == u32::MAX {
         return 0;
+    }
+    if kind == RGBA8 && !pixels.is_null() {
+        let bytes = unsafe { slice::from_raw_parts(pixels.cast(), width as usize * height as usize * 4) };
+        if libsyscall::gpu_3d_surface_dma(resource, bytes, width, height) != 0 {
+            libsyscall::gpu_3d_resource_destroy(resource);
+            return 0;
+        }
     }
     let mut texture = samplers::Texture::new(id, resource, width, height);
     texture.format = format;
