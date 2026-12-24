@@ -13,9 +13,9 @@ const WRITERS: usize = 4;
 const PIECE: usize = 1536;
 const PIECES: usize = 480;
 
-struct Job { path: String, order: Vec<usize>, next: usize, busy: usize, failed: Option<String>, seed: u64 }
+struct Job { append: bool, path: String, order: Vec<usize>, next: usize, busy: usize, failed: Option<String>, seed: u64 }
 static JOB: Spinlock<Job> = Spinlock::new(Job {
-    path: String::new(), order: Vec::new(), next: 0, busy: 0, failed: None, seed: 0,
+    append: false, path: String::new(), order: Vec::new(), next: 0, busy: 0, failed: None, seed: 0,
 });
 
 /// Let the other writers go on between two steps that belong together. Their
@@ -100,13 +100,84 @@ fn write_pieces(random: &mut Random) -> Result<(), String> {
     }
 }
 
+/// Records of one size. Each has the number of its piece in every byte pair.
+const RECORD: usize = 700;
+
+fn append_records(random: &mut Random) -> Result<(), String> {
+    let fail = |e: FsError| format!("append: {e:?}");
+    let path = JOB.lock().path.clone();
+    let mut fd = None;
+    loop {
+        let piece = {
+            let mut job = JOB.lock();
+            if job.next == PIECES { break; }
+            job.next += 1;
+            job.next - 1
+        };
+        // Some of them open the file again, others keep it.
+        let file = match fd {
+            Some(file) => file,
+            None => open(&path, FileFlags { write: true, append: true, ..FileFlags::READ_ONLY }).map_err(fail)?,
+        };
+        fd = Some(file);
+        let data: Vec<u8> = (0..RECORD).map(|at| (piece >> (at % 2 * 8)) as u8).collect();
+        if write_back(file, &data).map_err(fail)? != RECORD { return Err(String::from("short append")); }
+        if random.below(5) == 0 { close(file).map_err(fail)?; fd = None; }
+    }
+    fd.map_or(Ok(()), close).map_err(fail)
+}
+
+/// Every record is there once and in one piece, in any order.
+fn records(data: &[u8]) -> Result<(), String> {
+    let mut seen = vec![0; PIECES];
+    for record in data.chunks(RECORD) {
+        let piece = record[0] as usize | (*record.get(1).unwrap_or(&0) as usize) << 8;
+        if record.len() == RECORD && piece < PIECES && record.chunks(2).all(|pair| pair == &record[..2]) {
+            seen[piece] += 1;
+        }
+    }
+    match seen.iter().filter(|count| **count != 1).count() {
+        0 if data.len() == PIECES * RECORD => Ok(()),
+        wrong => Err(format!("{wrong} records are lost or damaged, {} bytes", data.len())),
+    }
+}
+
+fn append_round(seed: u64) -> Result<(), String> {
+    let fail = |e: FsError| format!("{e:?}");
+    let path = format!("{MOUNT}/log{seed}");
+    let fd = open(&path, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
+    close(fd).map_err(fail)?;
+    start(&path, Vec::new(), true, seed)?;
+    records(&content(&path).map_err(fail)?)?;
+    unmount().map_err(fail)?;
+    mount().map_err(fail)?;
+    records(&content(&path).map_err(fail)?)?;
+    delete(&path).map_err(fail)
+}
+
+/// Run the writers and wait for them.
+fn start(path: &str, order: Vec<usize>, append: bool, seed: u64) -> Result<(), String> {
+    *JOB.lock() = Job { append, path: String::from(path), order, next: 0, busy: WRITERS, failed: None, seed };
+    for _ in 0..WRITERS { scheduler::spawn_worker(writer, 100, "kunit/extent"); }
+    let now = crate::arch::hal::timer_current_ticks;
+    let start = now();
+    while JOB.lock().busy != 0 {
+        if now().wrapping_sub(start) > 20_000 { return Err(String::from("the writers hang")); }
+        scheduler::sleep_until(now().wrapping_add(1));
+        core::hint::spin_loop();
+    }
+    JOB.lock().failed.take().map_or(Ok(()), Err)
+}
+
 extern "C" fn writer() {
     let seed = {
         let mut job = JOB.lock();
         job.seed = job.seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         job.seed
     };
-    let result = write_pieces(&mut Random(seed));
+    let append = JOB.lock().append;
+    let mut random = Random(seed);
+    let result = if append { append_records(&mut random) } else { write_pieces(&mut random) };
     let mut job = JOB.lock();
     if let Err(e) = result { job.failed = Some(e); }
     job.busy -= 1;
@@ -153,24 +224,7 @@ fn round(seed: u64) -> Result<(), String> {
     let keep = open(&path, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
     write_back(keep, &vec![0xee; random.below(20_000)]).map_err(fail)?;
     truncate_to(&path, random.below(9_000) as u64).map_err(fail)?;
-    {
-        let mut job = JOB.lock();
-        job.path = path.clone();
-        job.order = order;
-        job.next = 0;
-        job.busy = WRITERS;
-        job.failed = None;
-        job.seed = seed;
-    }
-    for _ in 0..WRITERS { scheduler::spawn(writer, 100, "kunit/extent"); }
-    let now = crate::arch::hal::timer_current_ticks;
-    let start = now();
-    while JOB.lock().busy != 0 {
-        if now().wrapping_sub(start) > 20_000 { return Err(String::from("the writers hang")); }
-        scheduler::sleep_until(now().wrapping_add(1));
-        core::hint::spin_loop();
-    }
-    if let Some(e) = JOB.lock().failed.take() { return Err(e); }
+    start(&path, order, false, seed)?;
     if fstat(keep).map_err(fail)?.1 != (PIECES * PIECE) as u64 { return Err(String::from("size of the open file")); }
     close(keep).map_err(fail)?;
     compare(&content(&path).map_err(fail)?, "open volume")?;
@@ -190,7 +244,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
     ctx.expect_true(mounted, "the test volume is mounted");
     if mounted {
         for seed in 1..=60 {
-            if let Err(e) = round(seed) {
+            if let Err(e) = round(seed).and_then(|_| append_round(seed)) {
                 crate::serial_println!("    several writers, round {}: {}", seed, e);
                 wrong += 1;
                 if wrong == 6 { break; }

@@ -1050,7 +1050,15 @@ enum DetachedWriteResult {
 enum DetachedWritePrep {
     Unsupported,
     Empty,
+    /// The buffer of this description has to be written first.
+    Peer(FileDescriptor),
     Ready(DetachedWrite),
+}
+
+enum DetachedWritten {
+    Bytes(usize),
+    Unsupported,
+    Peer(FileDescriptor),
 }
 
 enum ExFatAppendBufferWrite {
@@ -4225,6 +4233,11 @@ fn prepare_detached_write(
 
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    if offset.is_none() {
+        if let Some(peer) = extent::to_end(state, slot_id) {
+            return Ok(DetachedWritePrep::Peer(peer));
+        }
+    }
     let (
         fs_id,
         path,
@@ -4335,11 +4348,12 @@ impl DetachedWrite {
 }
 
 /// Everything from reading the size to publishing the new one is one step.
-fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>) -> Result<Option<usize>, FsError> {
+fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>) -> Result<DetachedWritten, FsError> {
     let mut gate = extent::gate_of(slot)?;
     let plan = match prepare_detached_write(slot, buf.len(), offset)? {
-        DetachedWritePrep::Empty => return Ok(Some(0)),
-        DetachedWritePrep::Unsupported => return Ok(None),
+        DetachedWritePrep::Empty => return Ok(DetachedWritten::Bytes(0)),
+        DetachedWritePrep::Unsupported => return Ok(DetachedWritten::Unsupported),
+        DetachedWritePrep::Peer(peer) => return Ok(DetachedWritten::Peer(peer)),
         DetachedWritePrep::Ready(plan) => plan,
     };
     if plan.overwrites() {
@@ -4357,7 +4371,7 @@ fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>) -> Resu
             maybe_flush_exfat_metadata_periodic();
         }
     }
-    Ok(Some(written))
+    Ok(DetachedWritten::Bytes(written))
 }
 
 fn execute_detached_write(
@@ -4691,9 +4705,14 @@ fn prepare_exfat_append_buffer_write(
     // The slot writer serializes this descriptor across the allocation.
     // Recheck position and extent after reacquiring VFS (a peer can grow EOF).
     let mut spare = Vec::new();
+    // The end of the file must stay the same until the data is in the buffer.
+    let gate = extent::gate_to_append(slot_id)?;
     let flush_after = loop {
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
+        if gate.is_some() && !extent::may_buffer(state, slot_id) {
+            return Ok(ExFatAppendBufferWrite::NotApplicable);
+        }
         let file = state
             .open_files
             .get_mut(slot_id as usize)
@@ -4750,6 +4769,7 @@ fn prepare_exfat_append_buffer_write(
         file.readahead.reset(file.position);
         break file.append_buffer.len() >= limit;
     };
+    drop(gate);
     // Free the replaced allocation outside VFS, before allocating a flush snapshot.
     drop(spare);
 
@@ -5198,7 +5218,10 @@ pub(crate) fn write_mapped(slot: FileDescriptor, offset: u64, buf: &[u8]) -> Res
     let writer = slot_writer(slot)?;
     protected::descriptor(slot)?;
     flush_exfat_append_locked(slot, &writer)?;
-    write_detached(slot, buf, Some(offset))?.ok_or(FsError::IoError)
+    match write_detached(slot, buf, Some(offset))? {
+        DetachedWritten::Bytes(written) => Ok(written),
+        _ => Err(FsError::IoError),
+    }
 }
 
 pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
@@ -5226,6 +5249,8 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
             break;
         }
     }
+    #[cfg(feature = "kunit")]
+    extent_test::pause();
     // Fill the buffer to its end first if the data does not fit.
     if let Some(room) = append_room(slot_id, buf.len()) {
         if let ExFatAppendBufferWrite::Buffered(first) =
@@ -5250,8 +5275,21 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
         }
         ExFatAppendBufferWrite::NotApplicable => {}
     }
-    if let Some(written) = write_detached(slot_id, buf, None)? {
-        return Ok(written);
+    loop {
+        match write_detached(slot_id, buf, None)? {
+            DetachedWritten::Bytes(written) => return Ok(written),
+            DetachedWritten::Unsupported => break,
+            // Others can start to buffer until the gate is held.
+            DetachedWritten::Peer(peer) => {
+                drop(writer);
+                match flush_exfat_append_buffer(peer) {
+                    // It was closed meanwhile, which has written its data.
+                    Ok(_) | Err(FsError::BadFd) => {}
+                    Err(err) => return Err(err),
+                }
+                writer = slot_writer(slot_id)?;
+            }
+        }
     }
 
     drop(writer);

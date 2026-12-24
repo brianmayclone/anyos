@@ -97,6 +97,51 @@ pub(super) fn resized(state: &mut VfsState, path: &str, inode: u32, size: u64, t
     }
 }
 
+fn appends(state: &VfsState, slot: FileDescriptor) -> bool {
+    state.open_files.get(slot as usize).and_then(Option::as_ref)
+        .is_some_and(|file| file.flags.append && matches!(file.fs_id, 3 | 6))
+}
+
+/// The gate for a description with O_APPEND. Two of them must not choose the
+/// same end of the file.
+pub(super) fn gate_to_append(slot: FileDescriptor) -> Result<Option<FileGate>, FsError> {
+    let append = vfs_lock().as_ref().is_some_and(|state| appends(state, slot));
+    if append { gate_of(slot) } else { Ok(None) }
+}
+
+/// Whether data for the end of the file can wait in the buffer. With another
+/// writer it goes to the file at once: that one has to see the new end.
+pub(super) fn may_buffer(state: &mut VfsState, slot: FileDescriptor) -> bool {
+    let Some(Some(file)) = state.open_files.get(slot as usize) else { return false };
+    if !file.append_buffer.is_empty() {
+        return true;
+    }
+    let shared = state.open_files.iter().enumerate().any(|(at, other)| {
+        at != slot as usize && other.as_ref().is_some_and(|other| {
+            other.flags.write && other.fs_id == file.fs_id && other.path_retired == file.path_retired
+                && other.path.eq_ignore_ascii_case(&file.path)
+        })
+    });
+    !shared && to_end(state, slot).is_none()
+}
+
+/// Move a description with O_APPEND to the end of the file, for somebody who
+/// holds the gate. Returns another one whose buffer has to be written before.
+pub(super) fn to_end(state: &mut VfsState, slot: FileDescriptor) -> Option<FileDescriptor> {
+    if !appends(state, slot) {
+        return None;
+    }
+    if let Some(peer) = ofd::unwritten_peer(state, slot) {
+        return Some(peer);
+    }
+    let file = state.open_files[slot as usize].as_mut()?;
+    if file.position != file.size {
+        file.position = file.size;
+        file.readahead.reset(file.position);
+    }
+    None
+}
+
 /// First cluster and size on the disk, from the open descriptions. The size of
 /// one with a buffer includes data that is not written yet.
 fn current(state: &VfsState, path: &str) -> Option<(u32, u64)> {
