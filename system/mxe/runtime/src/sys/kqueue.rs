@@ -19,6 +19,14 @@ pub struct Event {
     udata: u64,
 }
 
+/// `struct kevent64_s`: for messages, their place in memory and their size.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Event64 {
+    event: Event,
+    extra: [u64; 2],
+}
+
 const READ: i16 = -1;
 const WRITE: i16 = -2;
 const VNODE: i16 = -4;
@@ -41,6 +49,7 @@ const TRIGGER: u32 = 0x0100_0000;
 
 struct Watch {
     event: Event,
+    extra: [u64; 2],
     enabled: bool,
     /// Descriptor in the epoll set, for timers, processes and user events.
     helper: c_int,
@@ -219,7 +228,7 @@ unsafe fn file_notes(watcher: c_int, fd: c_int) -> u32 {
     notes
 }
 
-unsafe fn change(kq: c_int, queue: &mut Queue, e: &Event) -> Result<(), c_int> {
+unsafe fn change(kq: c_int, queue: &mut Queue, Event64 { event: e, extra }: &Event64) -> Result<(), c_int> {
     let key = (e.ident, e.filter);
     if e.flags & DELETE != 0 {
         return if remove(kq, queue, key) { Ok(()) } else { Err(libc::ENOENT) };
@@ -263,7 +272,7 @@ unsafe fn change(kq: c_int, queue: &mut Queue, e: &Event) -> Result<(), c_int> {
         if e.filter == TIMER {
             arm_timer(helper, e);
         }
-        queue.watches.insert(key, Watch { event: *e, enabled: e.flags & DISABLE == 0, helper, file: false });
+        queue.watches.insert(key, Watch { event: *e, extra: *extra, enabled: e.flags & DISABLE == 0, helper, file: false });
     }
     let Some(w) = queue.watches.get_mut(&key) else { return Err(libc::ENOENT) };
     if e.flags & ENABLE != 0 {
@@ -296,7 +305,7 @@ unsafe fn pending_bytes(fd: c_int) -> i64 {
 }
 
 /// Turns one epoll result into events of the program.
-unsafe fn report(kq: c_int, queue: &mut Queue, raw: &libc::epoll_event, out: &mut Vec<Event>, room: usize) {
+unsafe fn report(kq: c_int, queue: &mut Queue, raw: &libc::epoll_event, out: &mut Vec<Event64>, room: usize) {
     let bits = raw.events as c_int;
     let mut keys = Vec::new();
     if raw.u64 & HELPER != 0 {
@@ -316,6 +325,7 @@ unsafe fn report(kq: c_int, queue: &mut Queue, raw: &libc::epoll_event, out: &mu
         }
         let Some(w) = queue.watches.get_mut(&key).filter(|w| w.enabled) else { continue };
         let mut e = Event { data: 0, ..w.event };
+        let mut extra = w.extra;
         e.flags &= ADD | ONESHOT | CLEAR | DISPATCH;
         match key.1 {
             READ | WRITE => {
@@ -336,8 +346,13 @@ unsafe fn report(kq: c_int, queue: &mut Queue, raw: &libc::epoll_event, out: &mu
                 e.flags |= EOF | ONESHOT;
             }
             PORT => {
-                if !port::port_is_ready(key.0 as u32, w.helper) {
-                    continue;
+                // Of a set, the port that has the message.
+                let Some(name) = port::ready_port(key.0 as u32, w.helper) else { continue };
+                e.data = name as i64;
+                if e.fflags & port::RECEIVE as u32 != 0 {
+                    let Some((result, size)) = port::receive_event(name, extra, e.fflags) else { continue };
+                    e.fflags = result as u32;
+                    extra[1] = size as u64;
                 }
             }
             VNODE => {
@@ -359,7 +374,7 @@ unsafe fn report(kq: c_int, queue: &mut Queue, raw: &libc::epoll_event, out: &mu
             }
         }
         let (once, dispatch) = (e.flags & ONESHOT != 0, e.flags & DISPATCH != 0);
-        out.push(e);
+        out.push(Event64 { event: e, extra });
         if once {
             remove(kq, queue, key);
         } else if dispatch {
@@ -375,32 +390,61 @@ pub unsafe extern "C" fn kevent(
     kq: c_int, changes: *const Event, change_count: c_int,
     events: *mut Event, event_count: c_int, timeout: *const libc::timespec,
 ) -> c_int {
-    let room = event_count.max(0) as usize;
-    let mut out: Vec<Event> = Vec::new();
+    let changes: Vec<_> = (0..change_count.max(0) as usize).map(|i| Event64 { event: *changes.add(i), extra: [0; 2] }).collect();
+    match events_of(kq, &changes, event_count.max(0) as usize, timeout) {
+        Ok(all) => {
+            for (i, e) in all.iter().enumerate() {
+                *events.add(i) = e.event;
+            }
+            all.len() as c_int
+        }
+        Err(e) => errno::fail(e),
+    }
+}
+pub unsafe extern "C" fn kevent64(
+    kq: c_int, changes: *const Event64, change_count: c_int,
+    events: *mut Event64, event_count: c_int, flags: u32, timeout: *const libc::timespec,
+) -> c_int {
+    const IMMEDIATE: u32 = 1;
+    let now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let changes: Vec<_> = (0..change_count.max(0) as usize).map(|i| *changes.add(i)).collect();
+    match events_of(kq, &changes, event_count.max(0) as usize, if flags & IMMEDIATE != 0 { &now } else { timeout }) {
+        Ok(all) => {
+            for (i, e) in all.iter().enumerate() {
+                *events.add(i) = *e;
+            }
+            all.len() as c_int
+        }
+        Err(e) => errno::fail(e),
+    }
+}
+
+/// Makes the changes. Without an error among them, waits for events.
+unsafe fn events_of(kq: c_int, changes: &[Event64], room: usize, timeout: *const libc::timespec) -> Result<Vec<Event64>, c_int> {
+    let mut out: Vec<Event64> = Vec::new();
     let mut files_ready = false;
     {
         let mut all = QUEUES.lock().unwrap();
         let Some(queue) = all.as_mut().and_then(|q| q.get_mut(&kq)) else {
-            return errno::fail(libc::EBADF);
+            return Err(libc::EBADF);
         };
-        for i in 0..change_count.max(0) as usize {
-            // Changes and results may share one buffer.
-            let e = *changes.add(i);
-            let result = change(kq, queue, &e);
+        for all in changes {
+            let e = all.event;
+            let result = change(kq, queue, all);
             if result.is_ok() && e.flags & RECEIPT == 0 {
                 continue;
             }
             let error = result.err().unwrap_or(0);
             if out.len() == room {
-                return errno::fail(error);
+                return Err(error);
             }
-            out.push(Event { flags: ERROR, data: errno::to_mac(error) as i64, ..e });
+            out.push(Event64 { event: Event { flags: ERROR, data: errno::to_mac(error) as i64, ..e }, extra: all.extra });
         }
         if out.is_empty() {
             let ready: Vec<_> = queue.watches.iter().filter(|(_, w)| w.file && w.enabled).map(|(k, w)| (*k, w.event)).take(room).collect();
             for (key, e) in ready {
                 files_ready = true;
-                out.push(Event { flags: e.flags & (ADD | ONESHOT | CLEAR), fflags: 0, data: 1, ..e });
+                out.push(Event64 { event: Event { flags: e.flags & (ADD | ONESHOT | CLEAR), fflags: 0, data: 1, ..e }, extra: [0; 2] });
                 if e.flags & ONESHOT != 0 {
                     queue.watches.remove(&key);
                 } else if e.flags & (CLEAR | DISPATCH) != 0 {
@@ -413,8 +457,7 @@ pub unsafe extern "C" fn kevent(
     }
     let _ = files_ready;
     if !out.is_empty() || room == 0 {
-        std::ptr::copy_nonoverlapping(out.as_ptr(), events, out.len());
-        return out.len() as c_int;
+        return Ok(out);
     }
 
     let deadline = (!timeout.is_null()).then(|| {
@@ -430,19 +473,18 @@ pub unsafe extern "C" fn kevent(
         };
         let n = libc::epoll_wait(kq, raw.as_mut_ptr(), raw.len() as c_int, wait);
         if n < 0 {
-            return -1;
+            return Err(last_error());
         }
         let mut all = QUEUES.lock().unwrap();
         let Some(queue) = all.as_mut().and_then(|q| q.get_mut(&kq)) else {
-            return errno::fail(libc::EBADF);
+            return Err(libc::EBADF);
         };
         for e in &raw[..n as usize] {
             report(kq, queue, e, &mut out, room);
         }
         drop(all);
         if !out.is_empty() || (n == 0 && deadline.is_some_and(|d| super::time::mach_absolute_time() >= d)) {
-            std::ptr::copy_nonoverlapping(out.as_ptr(), events, out.len());
-            return out.len() as c_int;
+            return Ok(out);
         }
     }
 }

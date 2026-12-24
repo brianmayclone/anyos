@@ -27,6 +27,8 @@ pub enum Watched {
     Inward(u32),
     Outward(u32),
     Service(Vec<u8>, OwnedFd),
+    /// Others ask here for the ports of this process.
+    Task(Arc<OwnedFd>),
 }
 
 pub fn pair() -> Option<(OwnedFd, OwnedFd)> {
@@ -72,7 +74,7 @@ fn control(what: c_int, fd: c_int, token: u64, bits: c_int) {
 }
 
 impl Space {
-    fn watch(&mut self, fd: c_int, bits: c_int, what: Watched) -> u64 {
+    pub fn watch(&mut self, fd: c_int, bits: c_int, what: Watched) -> u64 {
         self.last_token += 1;
         self.watched.insert(self.last_token, what);
         control(libc::EPOLL_CTL_ADD, fd, self.last_token, bits);
@@ -135,6 +137,10 @@ impl Space {
             Some(Watched::Service(name, listener)) => {
                 let (name, fd) = (name.clone(), listener.as_raw_fd());
                 bootstrap::answer(self, &name, fd);
+            }
+            Some(Watched::Task(door)) => {
+                let door = door.clone();
+                self.asked(&door);
             }
             None => {}
         }

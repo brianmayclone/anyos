@@ -453,18 +453,6 @@ void DNSServiceRefDeallocate(void *s) { } int DNSServiceRefSockFD(void *s) { ret
 // ---- streams with functions of the program behind them. The host cannot call those.
 FILE *funopen(const void *x, int (*r)(void *, char *, int), int (*w)(void *, const char *, int), fpos_t (*s)(void *, fpos_t, int), int (*c)(void *)) { errno = ENOTSUP; return NULL; }
 
-// ---- events with two more values, which only Mach messages would fill
-struct kevent64_s { uint64_t ident; int16_t filter; uint16_t flags; uint32_t fflags; int64_t data; uint64_t udata, ext[2]; };
-int kevent64(int q, const struct kevent64_s *in, int n, struct kevent64_s *out, int most, unsigned flags, const struct timespec *wait) {
-  enum { AT_ONCE = 1, SOME = 32 }; // KEVENT_FLAG_IMMEDIATE
-  static const struct timespec now = {0, 0}; struct kevent few[2 * SOME], *a = few, *b = few + SOME; if (n < 0 || most < 0) { errno = EINVAL; return -1; }
-  if (n > SOME || most > SOME) { if (!(a = malloc(((size_t)n + (size_t)most) * sizeof *a))) return -1; b = a + n; }
-  for (int i = 0; i < n; i++) EV_SET(a + i, in[i].ident, in[i].filter, in[i].flags, in[i].fflags, in[i].data, in[i].udata);
-  int done = kevent(q, a, n, b, most, flags & AT_ONCE ? &now : wait), why = errno;
-  for (int i = 0; i < done; i++) out[i] = (struct kevent64_s){.ident = b[i].ident, .filter = b[i].filter, .flags = b[i].flags, .fflags = b[i].fflags, .data = b[i].data, .udata = (uint64_t)b[i].udata};
-  if (a != few) free(a);
-  errno = why; return done;
-}
 char *getsectdatafromheader_64(const struct mach_header_64 *h, const char *segment, const char *section, uint64_t *size) {
   // The address without the place of the image, as in the file.
   for (const struct load_command *c = (const void *)(h + 1), *end = (const void *)((const char *)c + h->sizeofcmds); c < end; c = (const void *)((const char *)c + c->cmdsize)) {

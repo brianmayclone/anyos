@@ -30,8 +30,10 @@ OSStatus PasteboardCopyItemFlavors(CFTypeRef p, void *id, CFArrayRef *out) { if 
 OSStatus PasteboardGetItemFlavorFlags(CFTypeRef p, void *id, CFStringRef f, UInt32 *out) { if (!p || !out) return WRONG; NSPasteboardItem *i = item(B(p), id); if (!i) return NO_ITEM; *out = [i _isPromised:(NSString *)f] ? 0x200 : 0; return [[i types] containsObject:(NSString *)f] ? 0 : NOTHING; }
 OSStatus PasteboardCopyItemFlavorData(CFTypeRef p, void *id, CFStringRef f, CFDataRef *out) { if (!p || !out) return WRONG; *out = NULL; NSData *d = [item(B(p), id) dataForType:(NSString *)f]; if (!d) return NOTHING; *out = (CFDataRef)[d copy]; return 0; }
 OSStatus PlotIconRefInContext(CGContextRef c, const CGRect *r, SInt16 a, SInt16 t, const void *l, UInt32 f, void *i) { return -50; }
-// Programs that start without a bundle ask for a place in the Dock this way.
-OSStatus TransformProcessType(const void *who, UInt32 kind) { NSApplicationActivationPolicy p = kind == 1 ? NSApplicationActivationPolicyRegular : kind == 4 ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyProhibited; return [[NSApplication sharedApplication] setActivationPolicy:p] ? 0 : -50; }
+// Programs that start without a bundle ask for a place in the Dock this way,
+// often before they make their own kind of NSApplication.
+extern void _MXESetActivationPolicy(NSApplicationActivationPolicy);
+OSStatus TransformProcessType(const void *who, UInt32 kind) { NSApplicationActivationPolicy p = kind == 1 ? NSApplicationActivationPolicyRegular : kind == 4 ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyProhibited; _MXESetActivationPolicy(p); return 0; }
 // There is no magnifier that follows the insertion point.
 Boolean UAZoomEnabled(void) { return false; }
 OSStatus UAZoomChangeFocus(const CGRect *r, const CGRect *selected, UInt32 what) { return 0; }

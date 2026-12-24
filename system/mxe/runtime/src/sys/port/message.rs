@@ -1,13 +1,13 @@
 //! Sending and receiving messages.
 use super::super::{get, put, sync, time::mach_absolute_time};
 use super::wire::{arrived, new_memory, parts, Part, Sent, COMPLEX};
-use super::{codes::*, new_port, space, Bell, Lock, Message, HEADER};
+use super::{codes::*, new_port, space, Bell, Lock, Message, HEADER, MAKE_SEND_ONCE, MOVE_SEND_ONCE};
 use std::ffi::{c_int, c_void};
 use std::os::fd::AsRawFd;
 use std::sync::Arc;
 
 const SEND: c_int = 1;
-const RECEIVE: c_int = 2;
+pub const RECEIVE: c_int = 2;
 const LARGE: c_int = 4;
 const SEND_TIMEOUT: c_int = 0x10;
 const RECEIVE_TIMEOUT: c_int = 0x100;
@@ -101,7 +101,8 @@ unsafe fn send(message: *const u8, size: usize, until: Option<u64>) -> c_int {
         let mut s = space();
         match s.ports.get(&to) {
             Some(p) if p.receive => {
-                if p.messages.len() < p.limit {
+                // A right to send once always goes, so an answer cannot block.
+                if p.messages.len() < p.limit || matches!(with, MOVE_SEND_ONCE | MAKE_SEND_ONCE) {
                     super::Space::rights(message, |name, kind| s.acquire(name, kind));
                     let from = libc::getpid();
                     if let Some(p) = s.ports.get_mut(&to) {
@@ -187,8 +188,24 @@ fn trailer(option: c_int, from: c_int) -> Vec<u32> {
     let all = [0, size, 0, uid, gid, uid, uid, gid, uid, gid, from as u32, 0, 1, 0, 0, 0, 0];
     all[..size as usize / 4].to_vec()
 }
+/// For an event queue that takes the message along: what came of it, and its
+/// size with the trailer. None if another thread was faster.
+pub unsafe fn receive_event(name: u32, [place, room]: [u64; 2], option: u32) -> Option<(c_int, u32)> {
+    let out = place as *mut u8;
+    let room = if out.is_null() { 0 } else { room as usize };
+    let mut head = [0u8; HEADER];
+    let to = if room >= HEADER { out } else { head.as_mut_ptr() };
+    match receive(to, room.max(HEADER), name, option as c_int, Some(0)) {
+        RECEIVE_TIMED_OUT => None,
+        SUCCESS => {
+            let size: u32 = get(to, 4);
+            Some((SUCCESS, size + get::<u32>(to, size as usize + 4)))
+        }
+        other => Some((other, get(to, 4))),
+    }
+}
 unsafe fn receive(out: *mut u8, room: usize, name: u32, option: c_int, until: Option<u64>) -> c_int {
-    let mut known = false;
+    let (mut known, mut looked) = (false, false);
     loop {
         let mut s = space();
         if !s.ports.get(&name).is_some_and(|p| p.is_set || p.receive) {
@@ -232,7 +249,12 @@ unsafe fn receive(out: *mut u8, room: usize, name: u32, option: c_int, until: Op
             }
         };
         if !sleep(s, name, until, timer) {
-            return RECEIVE_TIMED_OUT;
+            if looked {
+                return RECEIVE_TIMED_OUT;
+            }
+            // The thread for ports may be behind what has already arrived.
+            looked = true;
+            space().look_again(name);
         }
     }
 }

@@ -167,6 +167,10 @@ unsafe fn find(p: *const c_void) -> Option<(usize, usize)> {
         (size != 0).then_some((z, size))
     })
 }
+/// Whether `malloc` takes from an allocator of the program.
+pub fn has_foreign() -> bool {
+    first().is_some()
+}
 /// Whether the block comes from an allocator of the program. Without one this
 /// costs a look at one number.
 #[inline]

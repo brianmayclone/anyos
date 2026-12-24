@@ -34,6 +34,7 @@ kern_return_t mach_port_destruct(ipc_space_t, mach_port_name_t, mach_port_delta_
 kern_return_t mach_port_deallocate(ipc_space_t, mach_port_name_t); kern_return_t mach_port_mod_refs(ipc_space_t, mach_port_name_t, mach_port_right_t, mach_port_delta_t);
 kern_return_t mach_port_insert_right(ipc_space_t, mach_port_name_t, mach_port_t, mach_msg_type_name_t); kern_return_t mach_port_insert_member(ipc_space_t, mach_port_name_t, mach_port_name_t);
 kern_return_t mach_port_extract_member(ipc_space_t, mach_port_name_t, mach_port_name_t); kern_return_t mach_port_type(ipc_space_t, mach_port_name_t, mach_port_type_t *);
+typedef int *mach_port_info_t; kern_return_t mach_port_extract_right(ipc_space_t, mach_port_name_t, mach_msg_type_name_t, mach_port_t *, mach_msg_type_name_t *);
 kern_return_t mach_port_get_refs(ipc_space_t, mach_port_name_t, mach_port_right_t, __uint32_t *); kern_return_t mach_port_set_attributes(ipc_space_t, mach_port_name_t, int, int *, __uint32_t);
 kern_return_t mach_vm_allocate(vm_map_t, mach_vm_address_t *, mach_vm_size_t, int); kern_return_t mach_vm_deallocate(vm_map_t, mach_vm_address_t, mach_vm_size_t);
 kern_return_t vm_allocate(vm_map_t, vm_address_t *, vm_size_t, int); kern_return_t vm_deallocate(vm_map_t, vm_address_t, vm_size_t);

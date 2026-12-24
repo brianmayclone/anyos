@@ -201,7 +201,7 @@ fn own(t: &mut Table) {
         "OSSpinLockLock" => sync::os_unfair_lock_lock, "OSSpinLockUnlock" => sync::os_unfair_lock_unlock,
         "dispatch_time" => sync::dispatch_time, "dispatch_walltime" => sync::dispatch_walltime,
         "dispatch_once" => sync::dispatch_once, "dispatch_once_f" => sync::dispatch_once_f,
-        "kqueue" => kqueue::kqueue, "kevent" => kqueue::kevent,
+        "kqueue" => kqueue::kqueue, "kevent" => kqueue::kevent, "kevent64" => kqueue::kevent64,
 
         "socket" => net::socket, "socketpair" => net::socketpair, "bind" => net::bind, "connect" => net::connect,
         "accept" => net::accept, "getsockname" => net::getsockname, "getpeername" => net::getpeername, "getpeereid" => net::getpeereid,
@@ -318,6 +318,8 @@ fn own(t: &mut Table) {
         "malloc_zone_free" => zones::malloc_zone_free, "malloc_zone_memalign" => zones::malloc_zone_memalign,
         "malloc_zone_register" => zones::malloc_zone_register, "malloc_zone_unregister" => zones::malloc_zone_unregister, "malloc_get_all_zones" => zones::malloc_get_all_zones,
         "malloc_default_purgeable_zone" => zones::malloc_default_purgeable_zone, "malloc_zone_from_ptr" => zones::malloc_zone_from_ptr,
+        "strdup" => given::strdup, "strndup" => given::strndup, "wcsdup" => given::wcsdup, "getcwd" => given::getcwd, "tempnam" => given::tempnam,
+        "getline" => given::getline, "getdelim" => given::getdelim, "asprintf" => locale::asprintf, "vasprintf" => locale::vasprintf,
         "reallocf" => zones::reallocf, "aligned_alloc" => zones::aligned_alloc,
         "memset_pattern4" => misc::memset_pattern4, "memset_pattern8" => misc::memset_pattern8,
         "memset_pattern16" => misc::memset_pattern16, "__bzero" => misc::bzero,

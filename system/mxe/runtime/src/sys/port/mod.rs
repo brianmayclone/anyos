@@ -8,6 +8,7 @@ mod memory;
 mod message;
 mod notify;
 mod semaphore;
+mod task;
 mod timer;
 mod wire;
 
@@ -21,6 +22,7 @@ pub use timer::*;
 use super::{sync, time::mach_absolute_time};
 use codes::*;
 use link::{Inward, Outward, Watched};
+use task::{ask, Act};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_int;
 use std::os::fd::OwnedFd;
@@ -55,7 +57,9 @@ struct Message {
 /// What the kernel of macOS has behind a name instead of messages.
 #[derive(Clone)]
 enum Thing {
-    Task(c_int),
+    Task(c_int, Option<task::Door>),
+    /// A thread of another process: only a name that can be passed on.
+    Thread(c_int, c_int),
     Memory(Memory),
     File(Arc<OwnedFd>),
 }
@@ -171,11 +175,14 @@ impl Space {
         true
     }
     fn add_thing(&mut self, thing: Thing) -> u32 {
-        let task = |t: &Thing| if let Thing::Task(pid) = t { Some(*pid) } else { None };
-        if let Some(pid) = task(&thing) {
-            let same = self.ports.iter_mut().find(|(_, p)| p.thing.as_ref().and_then(task) == Some(pid));
+        if let Thing::Task(pid, _) = thing {
+            let same = self.ports.iter_mut().find(|(_, p)| matches!(p.thing, Some(Thing::Task(other, _)) if other == pid));
             if let Some((name, p)) = same {
                 p.sends += 1;
+                // The process with this number may be a new one.
+                if matches!(thing, Thing::Task(_, Some(_))) {
+                    p.thing = Some(thing);
+                }
                 return *name;
             }
         }
@@ -249,6 +256,72 @@ impl Space {
         Self::rights(message, |name, kind| self.spend(name, kind));
     }
 
+    fn allocate(&mut self, right: u32) -> Result<u32, c_int> {
+        match right {
+            RIGHT_RECEIVE => Ok(self.add(new_port(5))),
+            RIGHT_SET => Ok(self.add(Port { is_set: true, ..Default::default() })),
+            RIGHT_DEAD => Ok(self.name()),
+            _ => Err(INVALID_ARGUMENT),
+        }
+    }
+    fn change_refs(&mut self, name: u32, right: u32, delta: c_int) -> c_int {
+        match right {
+            RIGHT_RECEIVE | RIGHT_SET if delta < 0 => match self.ports.get(&name) {
+                None => INVALID_NAME,
+                Some(p) if p.is_set != (right == RIGHT_SET) => INVALID_RIGHT,
+                _ => {
+                    self.remove(name);
+                    SUCCESS
+                }
+            },
+            RIGHT_SEND | RIGHT_ONCE if delta < 0 => {
+                for _ in 0..delta.unsigned_abs().min(1 << 16) {
+                    self.spend(name, if right == RIGHT_SEND { MOVE_SEND } else { MOVE_SEND_ONCE });
+                }
+                SUCCESS
+            }
+            RIGHT_SEND => {
+                let Some(p) = self.ports.get_mut(&name) else { return INVALID_NAME };
+                p.sends += delta as u32;
+                SUCCESS
+            }
+            _ => SUCCESS,
+        }
+    }
+    fn set_limit(&mut self, name: u32, limit: u32) -> c_int {
+        let Some(p) = self.ports.get_mut(&name) else { return INVALID_NAME };
+        p.limit = limit.max(1) as usize;
+        self.wake(name);
+        SUCCESS
+    }
+    /// One bit for each kind of right.
+    fn kinds(&self, name: u32) -> Result<u32, c_int> {
+        Ok(match self.ports.get(&name).ok_or(INVALID_NAME)? {
+            p if p.is_set => 1 << 19,
+            p if !p.receive && p.outward.as_ref().is_some_and(|o| notify::is_gone(&o.fd)) => 1 << 20,
+            p => (p.receive as u32) << 17 | ((p.sends > 0) as u32) << 16 | ((p.once > 0) as u32) << 18,
+        })
+    }
+    fn count(&self, name: u32, right: u32) -> Result<u32, c_int> {
+        let p = self.ports.get(&name).ok_or(INVALID_NAME)?;
+        Ok(match right {
+            RIGHT_SEND => p.sends,
+            RIGHT_ONCE => p.once,
+            RIGHT_RECEIVE => p.receive as u32,
+            RIGHT_SET => p.is_set as u32,
+            _ => 0,
+        })
+    }
+    /// Reads once more what other processes have sent.
+    fn look_again(&mut self, name: u32) {
+        let Some(p) = self.ports.get(&name) else { return };
+        for n in if p.is_set { p.members.clone() } else { vec![name] } {
+            if let Some(p) = self.ports.get_mut(&n) {
+                p.inward.iter_mut().for_each(|i| i.ready = true);
+            }
+        }
+    }
+
     /// The port to receive from now, or the time of the next timer.
     fn ready(&mut self, name: u32) -> Result<u32, Option<u64>> {
         let p = &self.ports[&name];
@@ -270,6 +343,11 @@ impl Space {
         Err(next)
     }
 }
+/// Threads are named by their number, which is far below the names of ports. A
+/// right to a thread stays valid after its end.
+fn is_own_thread(name: u32) -> bool {
+    (1..0x4000_0003).contains(&name)
+}
 /// Queues wait for messages with an event descriptor.
 pub fn watch_port(name: u32, event: c_int) -> bool {
     let mut s = space();
@@ -285,15 +363,18 @@ pub fn unwatch_port(name: u32, event: c_int) {
         p.watchers.retain(|w| *w != event);
     }
 }
-/// Whether a message waits. Otherwise the event is quiet until the next one.
-pub fn port_is_ready(name: u32, event: c_int) -> bool {
+/// The port with a message: this one, or a member of this set. Without one, the
+/// event is quiet until the next message.
+pub fn ready_port(name: u32, event: c_int) -> Option<u32> {
     let mut s = space();
-    if has_message(&mut s, name) {
-        return true;
+    if s.ports.contains_key(&name) {
+        if let Ok(ready) = s.ready(name) {
+            return Some(ready);
+        }
     }
     let mut count = 0u64;
     unsafe { libc::read(event, (&raw mut count).cast(), 8) };
-    false
+    None
 }
 fn has_message(s: &mut Space, name: u32) -> bool {
     s.ports.contains_key(&name) && s.ready(name).is_ok()
@@ -308,18 +389,22 @@ const RIGHT_RECEIVE: u32 = 1;
 const RIGHT_ONCE: u32 = 2;
 const RIGHT_SET: u32 = 3;
 const RIGHT_DEAD: u32 = 4;
-pub unsafe extern "C" fn mach_port_allocate(_task: u32, right: u32, out: *mut u32) -> c_int {
-    let port = match right {
-        RIGHT_RECEIVE => new_port(5),
-        RIGHT_SET => Port { is_set: true, ..Default::default() },
-        RIGHT_DEAD => {
-            *out = space().name();
-            return SUCCESS;
+/// A result with a value for the program.
+unsafe fn give(result: Result<u32, c_int>, out: *mut u32) -> c_int {
+    match result {
+        Ok(value) => {
+            *out = value;
+            SUCCESS
         }
-        _ => return INVALID_ARGUMENT,
-    };
-    *out = space().add(port);
-    SUCCESS
+        Err(e) => e,
+    }
+}
+fn split((result, value): (c_int, u32)) -> Result<u32, c_int> {
+    if result == SUCCESS { Ok(value) } else { Err(result) }
+}
+pub unsafe extern "C" fn mach_port_allocate(task: u32, right: u32, out: *mut u32) -> c_int {
+    let there = ask(task, Act::Allocate, [right, 0, 0]);
+    give(there.map_or_else(|| space().allocate(right), split), out)
 }
 /// `mach_port_options_t`: flags, message limit, two reserved words.
 pub unsafe extern "C" fn mach_port_construct(_task: u32, options: *const u32, context: u64, out: *mut u32) -> c_int {
@@ -339,58 +424,55 @@ pub extern "C" fn mach_port_destruct(_task: u32, name: u32, _send: c_int, contex
     s.remove(name);
     SUCCESS
 }
-pub extern "C" fn mach_port_destroy(_task: u32, name: u32) -> c_int {
-    if space().remove(name) { SUCCESS } else { INVALID_NAME }
+pub extern "C" fn mach_port_destroy(task: u32, name: u32) -> c_int {
+    match ask(task, Act::Destroy, [name, 0, 0]) {
+        Some((result, _)) => result,
+        None if space().remove(name) => SUCCESS,
+        None => INVALID_NAME,
+    }
 }
 /// Unknown names succeed: threads and the host have no entry here.
-pub extern "C" fn mach_port_deallocate(_task: u32, name: u32) -> c_int {
+pub extern "C" fn mach_port_deallocate(task: u32, name: u32) -> c_int {
+    if let Some((result, _)) = ask(task, Act::Refs, [name, RIGHT_SEND, -1i32 as u32]) {
+        return result;
+    }
     let mut s = space();
     let once = s.ports.get(&name).is_some_and(|p| p.sends == 0 && p.once > 0);
     s.spend(name, if once { MOVE_SEND_ONCE } else { MOVE_SEND });
     SUCCESS
 }
-pub extern "C" fn mach_port_mod_refs(_task: u32, name: u32, right: u32, delta: c_int) -> c_int {
+pub extern "C" fn mach_port_mod_refs(task: u32, name: u32, right: u32, delta: c_int) -> c_int {
+    let there = ask(task, Act::Refs, [name, right, delta as u32]);
+    there.map_or_else(|| space().change_refs(name, right, delta), |r| r.0)
+}
+pub extern "C" fn mach_port_insert_right(task: u32, name: u32, _port: u32, kind: u32) -> c_int {
+    const NOT_SUPPORTED: c_int = 46;
+    if process(task).is_some_and(|pid| pid != unsafe { libc::getpid() }) {
+        return NOT_SUPPORTED;
+    }
     let mut s = space();
-    match right {
-        RIGHT_RECEIVE | RIGHT_SET if delta < 0 => match s.ports.get(&name) {
-            None => INVALID_NAME,
-            Some(p) if p.is_set != (right == RIGHT_SET) => INVALID_RIGHT,
-            _ => {
-                s.remove(name);
-                SUCCESS
+    if !s.ports.contains_key(&name) {
+        return INVALID_NAME;
+    }
+    s.acquire(name, kind);
+    SUCCESS
+}
+pub unsafe extern "C" fn mach_port_extract_right(task: u32, name: u32, kind: u32, out: *mut u32, got: *mut u32) -> c_int {
+    let result = ask(task, Act::Extract, [name, kind, 0]).map_or_else(
+        || {
+            let mut s = space();
+            if !s.ports.contains_key(&name) {
+                return Err(INVALID_NAME);
             }
+            s.acquire(name, kind);
+            Ok(name)
         },
-        RIGHT_SEND | RIGHT_ONCE if delta < 0 => {
-            for _ in 0..delta.unsigned_abs().min(1 << 16) {
-                s.spend(name, if right == RIGHT_SEND { MOVE_SEND } else { MOVE_SEND_ONCE });
-            }
-            SUCCESS
-        }
-        RIGHT_SEND => {
-            let Some(p) = s.ports.get_mut(&name) else { return INVALID_NAME };
-            p.sends += delta as u32;
-            SUCCESS
-        }
-        _ => SUCCESS,
+        split,
+    );
+    if result.is_ok() {
+        *got = wire::arrived(kind);
     }
-}
-pub extern "C" fn mach_port_insert_right(_task: u32, name: u32, _port: u32, kind: u32) -> c_int {
-    let mut s = space();
-    if !s.ports.contains_key(&name) {
-        return INVALID_NAME;
-    }
-    s.acquire(name, kind);
-    SUCCESS
-}
-pub unsafe extern "C" fn mach_port_extract_right(_task: u32, name: u32, kind: u32, out: *mut u32, got: *mut u32) -> c_int {
-    let mut s = space();
-    if !s.ports.contains_key(&name) {
-        return INVALID_NAME;
-    }
-    s.acquire(name, kind);
-    *out = name;
-    *got = wire::arrived(kind);
-    SUCCESS
+    give(result, out)
 }
 pub extern "C" fn mach_port_insert_member(_task: u32, name: u32, set: u32) -> c_int {
     let mut s = space();
@@ -426,36 +508,21 @@ pub extern "C" fn mach_port_move_member(task: u32, name: u32, set: u32) -> c_int
     }
     if set == 0 { SUCCESS } else { mach_port_insert_member(task, name, set) }
 }
-pub unsafe extern "C" fn mach_port_type(_task: u32, name: u32, out: *mut u32) -> c_int {
-    match space().ports.get(&name) {
-        None => return INVALID_NAME,
-        Some(p) if p.is_set => *out = 1 << 19,
-        Some(p) if !p.receive && p.outward.as_ref().is_some_and(|o| notify::is_gone(&o.fd)) => *out = 1 << 20,
-        Some(p) => *out = (p.receive as u32) << 17 | ((p.sends > 0) as u32) << 16 | ((p.once > 0) as u32) << 18,
-    }
-    SUCCESS
+pub unsafe extern "C" fn mach_port_type(task: u32, name: u32, out: *mut u32) -> c_int {
+    let there = ask(task, Act::Type, [name, 0, 0]);
+    give(there.map_or_else(|| space().kinds(name), split), out)
 }
-pub unsafe extern "C" fn mach_port_get_refs(_task: u32, name: u32, right: u32, out: *mut u32) -> c_int {
-    let s = space();
-    let Some(p) = s.ports.get(&name) else { return INVALID_NAME };
-    *out = match right {
-        RIGHT_SEND => p.sends,
-        RIGHT_ONCE => p.once,
-        RIGHT_RECEIVE => p.receive as u32,
-        RIGHT_SET => p.is_set as u32,
-        _ => 0,
-    };
-    SUCCESS
+pub unsafe extern "C" fn mach_port_get_refs(task: u32, name: u32, right: u32, out: *mut u32) -> c_int {
+    let there = ask(task, Act::Count, [name, right, 0]);
+    give(there.map_or_else(|| space().count(name, right), split), out)
 }
-pub unsafe extern "C" fn mach_port_set_attributes(_task: u32, name: u32, flavor: c_int, info: *const u32, count: u32) -> c_int {
+pub unsafe extern "C" fn mach_port_set_attributes(task: u32, name: u32, flavor: c_int, info: *const u32, count: u32) -> c_int {
     const LIMITS: c_int = 1;
-    let mut s = space();
-    let Some(p) = s.ports.get_mut(&name) else { return INVALID_NAME };
     if flavor == LIMITS && count >= 1 {
-        p.limit = (*info).max(1) as usize;
-        s.wake(name);
+        let there = ask(task, Act::Limit, [name, *info, 0]);
+        return there.map_or_else(|| space().set_limit(name, *info), |r| r.0);
     }
-    SUCCESS
+    if space().ports.contains_key(&name) { SUCCESS } else { INVALID_NAME }
 }
 pub unsafe extern "C" fn mach_port_request_notification(_task: u32, name: u32, event: c_int, _sync: u32, to: u32, kind: u32, previous: *mut u32) -> c_int {
     match space().request(name, event, to, kind) {

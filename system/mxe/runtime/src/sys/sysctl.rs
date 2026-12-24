@@ -80,7 +80,12 @@ fn by_name(name: &str) -> Option<Value> {
         "hw.machine" => Text("x86_64".into()),
         "hw.model" => Text("anyOS".into()),
         "hw.ncpu" | "hw.activecpu" | "hw.availcpu" | "hw.logicalcpu" | "hw.logicalcpu_max"
-        | "hw.physicalcpu" | "hw.physicalcpu_max" | "machdep.cpu.core_count" | "machdep.cpu.thread_count" => Int(processors()),
+        | "hw.physicalcpu" | "hw.physicalcpu_max" | "machdep.cpu.core_count" | "machdep.cpu.thread_count"
+        | "hw.perflevel0.logicalcpu" | "hw.perflevel0.logicalcpu_max" | "hw.perflevel0.physicalcpu"
+        | "hw.perflevel0.physicalcpu_max" => Int(processors()),
+        // Memory is not short: 1 is the normal state, and all of it is free.
+        "kern.memorystatus_vm_pressure_level" => Int(1),
+        "kern.memorystatus_level" => Int(100),
         "hw.nperflevels" | "hw.packages" => Int(1),
         "hw.memsize" | "hw.memsize_usable" => Long(memory()),
         "hw.pagesize" => Long(4096),

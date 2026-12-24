@@ -8,6 +8,7 @@ pub mod errno;
 pub mod extra;
 pub mod names;
 pub mod fs;
+pub mod given;
 pub mod image;
 pub mod kqueue;
 pub mod locale;

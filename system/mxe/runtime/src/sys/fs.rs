@@ -290,7 +290,7 @@ pub unsafe extern "C" fn futimes(fd: c_int, t: *const u8) -> c_int {
 const PATH_MAX: usize = 1024;
 pub unsafe extern "C" fn realpath(path: *const c_char, out: *mut c_char) -> *mut c_char {
     if out.is_null() {
-        return names::with(path, |path| libc::realpath(path, out));
+        return super::given::realpath(path);
     }
     // The buffer of the program is only 1024 bytes long.
     let full = names::with(path, |path| libc::realpath(path, std::ptr::null_mut()));

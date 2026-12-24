@@ -24,6 +24,7 @@ const TASK: u32 = 4;
 const MEMORY: u32 = 5;
 const FILE: u32 = 6;
 const SEMAPHORE: u32 = 7;
+const THREAD: u32 = 8;
 
 /// A packet that is ready to go.
 pub struct Packet {
@@ -126,13 +127,19 @@ impl Space {
             return Some(Slot::plain(NOTHING, name as u64));
         }
         if name == unsafe { super::super::mach::TASK_SELF } {
-            return Some(Slot::plain(TASK, unsafe { libc::getpid() } as u64));
+            let fds = self.own_door().into_iter().collect();
+            return Some(Slot { kind: TASK, id: 0, value: unsafe { libc::getpid() } as u64, fds });
         }
         if let Some(s) = self.semaphores.get(&name) {
             return Some(Slot { kind: SEMAPHORE, id: 0, value: s.place() as u64, fds: vec![s.file()] });
         }
+        let thread = |pid: c_int, thread: c_int| Some(Slot { kind: THREAD, id: pid as u64, value: thread as u64, fds: Vec::new() });
+        if !self.ports.contains_key(&name) && super::is_own_thread(name) {
+            return thread(unsafe { libc::getpid() }, name as c_int);
+        }
         match self.ports.get(&name)?.thing.clone() {
-            Some(Thing::Task(pid)) => return Some(Slot::plain(TASK, pid as u64)),
+            Some(Thing::Thread(pid, number)) => return thread(pid, number),
+            Some(Thing::Task(pid, door)) => return Some(Slot { kind: TASK, id: 0, value: pid as u64, fds: door.into_iter().collect() }),
             Some(Thing::Memory(m)) => return Some(Slot { kind: MEMORY, id: m.offset, value: m.size, fds: vec![m.file] }),
             Some(Thing::File(f)) => return Some(Slot { kind: FILE, id: 0, value: 0, fds: vec![f] }),
             None => {}
@@ -236,7 +243,9 @@ impl Space {
         match kind {
             NOTHING => value as u32,
             TASK if value == unsafe { libc::getpid() } as u64 => unsafe { super::super::mach::TASK_SELF },
-            TASK => self.add_thing(Thing::Task(value as c_int)),
+            TASK => self.add_thing(Thing::Task(value as c_int, first.map(Arc::new))),
+            THREAD if id == unsafe { libc::getpid() } as u64 => value as u32,
+            THREAD => self.add_thing(Thing::Thread(id as c_int, value as c_int)),
             MEMORY => first.map_or(0, |f| self.add_thing(Thing::Memory(super::Memory { file: Arc::new(f), offset: id, size: value }))),
             FILE => first.map_or(0, |f| self.add_thing(Thing::File(Arc::new(f)))),
             SEMAPHORE => first.map_or(0, |f| self.add_semaphore(f, value as usize)),
@@ -377,6 +386,9 @@ pub enum Sent {
     Gone,
 }
 impl Packet {
+    pub fn new(bytes: Vec<u8>, fds: Vec<Arc<OwnedFd>>) -> Packet {
+        Packet { bytes, fds }
+    }
     pub fn send(&self, to: &OwnedFd) -> Sent {
         let raw: Vec<c_int> = self.fds.iter().map(|f| f.as_raw_fd()).collect();
         let size = std::mem::size_of_val(&raw[..]);

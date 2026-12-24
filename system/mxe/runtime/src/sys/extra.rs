@@ -104,7 +104,7 @@ pub unsafe extern "C" fn backtrace(out: *mut usize, most: c_int) -> c_int {
 pub unsafe extern "C" fn backtrace_symbols(chain: *const usize, count: c_int) -> *mut *mut c_char {
     let lines: Vec<String> = (0..count.max(0) as usize).map(|i| format!("{i:<4}{:#018x}", *chain.add(i))).collect();
     let table = lines.len() * 8;
-    let all = libc::malloc(table + lines.iter().map(|l| l.len() + 1).sum::<usize>() + 1) as *mut u8;
+    let all = super::zones::malloc(table + lines.iter().map(|l| l.len() + 1).sum::<usize>() + 1) as *mut u8;
     if all.is_null() {
         return std::ptr::null_mut();
     }

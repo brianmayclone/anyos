@@ -165,12 +165,12 @@ pub extern "C" fn fileport_makefd(name: u32) -> c_int {
 }
 
 /// The process that a task port stands for.
-fn process(task: u32) -> Option<c_int> {
+pub fn process(task: u32) -> Option<c_int> {
     if task == unsafe { super::super::mach::TASK_SELF } {
         return Some(unsafe { libc::getpid() });
     }
     match space().ports.get(&task)?.thing {
-        Some(Thing::Task(pid)) => Some(pid),
+        Some(Thing::Task(pid, _)) => Some(pid),
         _ => None,
     }
 }

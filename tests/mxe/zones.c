@@ -10,11 +10,13 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <wchar.h>
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 extern kern_return_t malloc_get_all_zones(task_t, void *, vm_address_t **, unsigned *);
 extern void malloc_zone_register(malloc_zone_t *), malloc_zone_unregister(malloc_zone_t *);
 extern malloc_zone_t *malloc_default_purgeable_zone(void);
+extern char **backtrace_symbols(void *const *, int);
 
 // Blocks from one piece of memory, with their size before them.
 enum { ROOM = 64 << 20 };
@@ -51,7 +53,12 @@ int main(void) {
     before = realloc(before, 9000); CHECK(!mine(before) && !strcmp(before, "from the system") && malloc_zone_from_ptr(before) == system); int g = given; free(before); CHECK(given == g);
     // The system frees and grows what the program got from its own allocator.
     FILE *f = tmpfile(); for (int i = 0; i < 3000; i++) fputc('x', f); fputc('\n', f); rewind(f); size_t cap = 4; char *line = malloc(cap); CHECK(getline(&line, &cap, f) == 3001 && line[2999] == 'x'); free(line); fclose(f);
-    char *copy = strdup("copied"); CHECK(!strcmp(copy, "copied") && malloc_size(copy) >= 7); free(copy); CHECK(asprintf(&copy, "%d", 77) == 2 && !strcmp(copy, "77")); free(copy);
+    char *copy = strdup("copied"); CHECK(!strcmp(copy, "copied") && malloc_size(copy) >= 7);
+    // A program may give these back to its allocator without asking the system.
+    CHECK(mine(copy)); free(copy); CHECK(asprintf(&copy, "%d %s", 77, "x") == 4 && !strcmp(copy, "77 x") && mine(copy)); free(copy);
+    CHECK(mine(copy = strndup("abcdef", 3)) && !strcmp(copy, "abc")); free(copy); CHECK(mine(copy = realpath("/", NULL)) && !strcmp(copy, "/")); free(copy); CHECK(mine(copy = getcwd(NULL, 0)) && *copy == '/'); free(copy);
+    wchar_t *wide = wcsdup(L"wide"); CHECK(mine(wide) && wide[3] == L'e' && !wide[4]); free(wide); void *here[1] = {(void *)main}; char **names = backtrace_symbols(here, 1); CHECK(mine(names) && *names[0]); free(names);
+    f = tmpfile(); fputs("one\ntwo", f); rewind(f); line = NULL; cap = 0; CHECK(getline(&line, &cap, f) == 4 && mine(line)); CHECK(getline(&line, &cap, f) == 3 && !strcmp(line, "two")); free(line); fclose(f);
     pthread_t t[4]; for (int i = 0; i < 4; i++) pthread_create(&t[i], NULL, work, NULL); for (int i = 0; i < 4; i++) { void *good = NULL; pthread_join(t[i], &good); CHECK(good); }
     malloc_zone_unregister(&zone); CHECK(front() != &zone && !mine(p = malloc(5))); free(p);
     printf("zones: %d checks, %d failures\n", checks, failures); return failures != 0;

@@ -1,5 +1,5 @@
 //! Character classes and locale numbers.
-use super::put;
+use super::{given, put};
 use std::ffi::{c_char, c_int};
 
 /// `_RuneLocale`. Inline functions such as `isalpha` read it directly.
@@ -267,7 +267,13 @@ pub unsafe extern "C" fn vsnprintf_l(out: *mut c_char, len: usize, locale: Local
 }
 pub unsafe extern "C" fn vasprintf_l(out: *mut *mut c_char, locale: Locale, format: *const c_char, args: List) -> c_int {
     let _using = Using::new(locale);
-    raw::vasprintf(out, format, args)
+    given::printed(out, raw::vasprintf(out, format, args))
+}
+pub unsafe extern "C" fn vasprintf(out: *mut *mut c_char, format: *const c_char, args: List) -> c_int {
+    given::printed(out, raw::vasprintf(out, format, args))
+}
+pub unsafe extern "C" fn asprintf(out: *mut *mut c_char, format: *const c_char, args: ...) -> c_int {
+    given::printed(out, list::vasprintf(out, format, args))
 }
 pub unsafe extern "C" fn vsscanf_l(text: *const c_char, locale: Locale, format: *const c_char, args: List) -> c_int {
     let _using = Using::new(locale);
@@ -283,7 +289,7 @@ pub unsafe extern "C" fn snprintf_l(out: *mut c_char, len: usize, locale: Locale
 }
 pub unsafe extern "C" fn asprintf_l(out: *mut *mut c_char, locale: Locale, format: *const c_char, args: ...) -> c_int {
     let _using = Using::new(locale);
-    list::vasprintf(out, format, args)
+    given::printed(out, list::vasprintf(out, format, args))
 }
 pub unsafe extern "C" fn sscanf_l(text: *const c_char, locale: Locale, format: *const c_char, args: ...) -> c_int {
     let _using = Using::new(locale);
