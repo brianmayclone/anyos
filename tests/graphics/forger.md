@@ -233,3 +233,11 @@ cat "$d/benchmark.log"
 The test evaluates one floor fragment from the real demo, with ray tracing and shadows disabled. It compares the same compiled program with and without skipping inactive branches, using seven groups of 20,000 invocations per case. One x86-64 host run measured medians of 873 and 202 ns per fragment respectively. This isolates interpreter work. Whole-frame timings also depend on the driver, geometry, texture filtering and presentation.
 
 For a guest comparison, the four-vCPU test with the GL Demo at 520×460 and VirGL backed by llvmpipe logged 47–48 FPS through the final sequence of button presses. The same guest switched to the CPU shader and back, entered 1024×768 fullscreen, and returned to the window. The CPU-only Forger showcase with shadows and reflections reached 6 FPS at native 800×600 in one run. With a 400×300 internal scene and an 800×600 HUD it ranged from 8 to 15 FPS during a separate run. Concurrent workloads varied, so these short samples are useful for smoke checks only. Direct hardware drivers need separate validation.
+
+## Villages, workbench and tasks
+
+`--showcase --land=1 --seed=42 --village` stands at the well of a village, one
+house has a hole that its people close again. `--talk --tasks` speaks to
+somebody every five seconds, first the question, then the swap, with the tasks
+of a new game in the corner. `forger_life` covers the day of the people, mending
+and swapping, `forger_net` the same for guests of a server.

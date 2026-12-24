@@ -1,7 +1,7 @@
 use crate::block;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [u8; 30] = [
+pub const MATERIALS: [u8; 31] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -32,50 +32,49 @@ pub const MATERIALS: [u8; 30] = [
     block::GATE_XOR,
     block::GATE_NOT,
     block::CHARGE,
+    block::WORKBENCH,
 ];
 
 pub struct Recipe {
-    pub ingredient: u8,
-    pub cost: u16,
+    pub needs: &'static [(u8, u16)],
     pub product: u8,
     pub yield_count: u16,
+    /// Only beside a workbench.
+    pub bench: bool,
 }
 
-pub const RECIPES: [Recipe; 13] = [
-    Recipe {
-        ingredient: block::WOOD_LOG,
-        cost: 1,
-        product: block::WOOD_PLANKS,
-        yield_count: 4,
-    },
-    Recipe {
-        ingredient: block::STONE,
-        cost: 2,
-        product: block::BRICK,
-        yield_count: 2,
-    },
-    Recipe {
-        ingredient: block::SAND,
-        cost: 3,
-        product: block::GLASS,
-        yield_count: 1,
-    },
-    Recipe {
-        ingredient: block::WOOD_PLANKS,
-        cost: 2,
-        product: block::TORCH,
-        yield_count: 1,
-    },
-    Recipe { ingredient: block::SAND, cost: 2, product: block::LAMP, yield_count: 1 },
-    Recipe { ingredient: block::IRON_ORE, cost: 1, product: block::CABLE, yield_count: 6 },
-    Recipe { ingredient: block::GOLD_ORE, cost: 1, product: block::BATTERY, yield_count: 1 },
-    Recipe { ingredient: block::IRON_ORE, cost: 1, product: block::SWITCH, yield_count: 2 },
-    Recipe { ingredient: block::CLAY, cost: 1, product: block::GATE_AND, yield_count: 1 },
-    Recipe { ingredient: block::CLAY, cost: 1, product: block::GATE_OR, yield_count: 1 },
-    Recipe { ingredient: block::CLAY, cost: 1, product: block::GATE_XOR, yield_count: 1 },
-    Recipe { ingredient: block::CLAY, cost: 1, product: block::GATE_NOT, yield_count: 1 },
-    Recipe { ingredient: block::COAL_ORE, cost: 3, product: block::CHARGE, yield_count: 1 },
+const fn by_hand(needs: &'static [(u8, u16)], product: u8, yield_count: u16) -> Recipe {
+    Recipe { needs, product, yield_count, bench: false }
+}
+
+const fn at_bench(needs: &'static [(u8, u16)], product: u8, yield_count: u16) -> Recipe {
+    Recipe { needs, product, yield_count, bench: true }
+}
+
+pub const RECIPES: [Recipe; 16] = [
+    by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
+    by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
+    by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
+    by_hand(&[(block::WOOD_PLANKS, 1), (block::COAL_ORE, 1)], block::TORCH, 4),
+    at_bench(&[(block::STONE, 2)], block::BRICK, 2),
+    at_bench(&[(block::SAND, 3)], block::GLASS, 1),
+    at_bench(&[(block::SAND, 4)], block::SANDSTONE, 2),
+    at_bench(&[(block::IRON_ORE, 1)], block::CABLE, 6),
+    at_bench(&[(block::GLASS, 1), (block::CABLE, 1)], block::LAMP, 1),
+    at_bench(&[(block::IRON_ORE, 1), (block::COAL_ORE, 2)], block::BATTERY, 1),
+    at_bench(&[(block::IRON_ORE, 1), (block::WOOD_PLANKS, 1)], block::SWITCH, 2),
+    at_bench(&[(block::COAL_ORE, 3), (block::SAND, 1)], block::CHARGE, 1),
+    at_bench(&[(block::CLAY, 1), (block::CABLE, 1)], block::GATE_AND, 1),
+    at_bench(&[(block::CLAY, 1), (block::CABLE, 1)], block::GATE_OR, 1),
+    at_bench(&[(block::CLAY, 1), (block::CABLE, 1)], block::GATE_XOR, 1),
+    at_bench(&[(block::CLAY, 1), (block::CABLE, 1)], block::GATE_NOT, 1),
 ];
+
+/// Whether a workbench stands in reach of somebody at `pos`.
+pub fn bench_near(world: &crate::world::World, pos: crate::math::V3) -> bool {
+    let [x, y, z] = crate::math::cell(pos);
+    (-4..=4).any(|dx| (-4..=4).any(|dz| (-2..=3).any(|dy| world.get_block(x + dx, y + dy, z + dz) == block::WORKBENCH)))
+}
 
 pub struct Inventory {
     counts: [u16; block::BLOCK_COUNT],
@@ -125,19 +124,21 @@ impl Inventory {
         true
     }
 
-    pub fn craft(&mut self, index: usize) -> bool {
-        let Some(recipe) = RECIPES.get(index) else {
+    /// Whether everything for it is there.
+    pub fn can_craft(&self, recipe: &Recipe, bench: bool) -> bool {
+        (bench || !recipe.bench)
+            && recipe.needs.iter().all(|&(id, count)| self.count(id) >= count)
+            && self.count(recipe.product).checked_add(recipe.yield_count).is_some()
+    }
+
+    /// `bench` tells whether a workbench is near.
+    pub fn craft(&mut self, index: usize, bench: bool) -> bool {
+        let Some(recipe) = RECIPES.get(index).filter(|r| self.can_craft(r, bench)) else {
             return false;
         };
-        if self.count(recipe.ingredient) < recipe.cost
-            || self
-                .count(recipe.product)
-                .checked_add(recipe.yield_count)
-                .is_none()
-        {
-            return false;
+        for &(id, count) in recipe.needs {
+            self.remove(id, count);
         }
-        self.remove(recipe.ingredient, recipe.cost);
         for _ in 0..recipe.yield_count {
             self.add_block(recipe.product);
         }

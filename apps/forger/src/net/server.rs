@@ -314,7 +314,8 @@ impl Server {
                 }
             }
             ToServer::Craft(n) => {
-                guest.inventory.craft(n as usize);
+                let bench = crate::inventory::bench_near(&sim.world, guest.pos);
+                guest.inventory.craft(n as usize, bench);
                 guest.supplies = None;
             }
             ToServer::Chat(text) => {

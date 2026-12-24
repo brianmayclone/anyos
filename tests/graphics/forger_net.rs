@@ -366,3 +366,44 @@ fn guests_see_the_weather_of_the_server_and_start_beside_each_other() {
     g.run(6 * 60);
     assert_eq!(g.guests[a].sim.weather.kind, weather::Kind::Clear);
 }
+
+#[test]
+fn a_guest_swaps_with_a_villager_and_uses_a_workbench() {
+    use life::village::{Home, NAMES};
+    let mut g = game(false);
+    let a = g.join("Ada");
+    g.run(5);
+    let me = g.guests[a].pos;
+    let id = g.sim.life.add(Species::Villager, [me[0] + 1.5, me[1], me[2]]).id;
+    let c = g.sim.life.creatures.iter_mut().find(|c| c.id == id).unwrap();
+    let bed = math::cell(me);
+    c.mind.home = Some(Home { address: ([0, 0, 0], 2), step: bed, bed });
+    // Nobody hits people of a village, and nobody talks from afar.
+    let health = c.health;
+    g.guests[a].client.send(ToServer::Hit(id));
+    g.guests[a].client.send(ToServer::Talk(id));
+    g.run(10);
+    assert_eq!(g.sim.life.creatures.iter().find(|c| c.id == id).unwrap().health, health);
+    let speech = |g: &Game| g.guests[a].news.iter().rev().find_map(|n| if let News::Speech(s) = n { Some(*s) } else { None });
+    let first = speech(&g).expect("an answer");
+    assert!(!first.thanks && (first.name as usize) < NAMES.len());
+    let (want, give) = (first.favour.want, first.favour.give);
+    let count = |g: &Game, id| g.server.guests[0].inventory.count(id);
+    let before = (count(&g, want.0), count(&g, give.0));
+    assert!(before.0 >= want.1);
+    g.guests[a].client.send(ToServer::Talk(id));
+    g.run(10);
+    assert!(speech(&g).unwrap().thanks);
+    assert_eq!((count(&g, want.0), count(&g, give.0)), (before.0 - want.1, before.1 + give.1));
+
+    // Glass, only beside a workbench.
+    let glass = count(&g, block::GLASS);
+    g.guests[a].client.send(ToServer::Craft(5));
+    g.run(10);
+    assert_eq!(count(&g, block::GLASS), glass);
+    let [x, y, z] = math::cell(g.guests[a].pos);
+    g.sim.world.set_block(x + 2, y, z, block::WORKBENCH);
+    g.guests[a].client.send(ToServer::Craft(5));
+    g.run(10);
+    assert_eq!(count(&g, block::GLASS), glass + 1);
+}

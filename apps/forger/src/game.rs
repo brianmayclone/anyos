@@ -185,6 +185,7 @@ fn advance(s: &mut crate::state::GameState, now: u32) -> u32 {
         for _ in 0..steps {
             simulate(s);
             crate::session::step(s);
+            crate::session::look_at_goals(s);
         }
     }
     steps
@@ -350,6 +351,8 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.rescue_notice > 0,
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,
+            crate::session::bench(s),
+            s.goals.next().filter(|_| s.vitals.survival && s.settings.tasks),
         );
     } else {
         crate::menu::draw(s);

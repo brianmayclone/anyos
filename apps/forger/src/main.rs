@@ -14,6 +14,7 @@ mod audio;
 mod block;
 mod circuit;
 mod game;
+mod goals;
 mod icons;
 mod inventory;
 mod land;
@@ -239,6 +240,8 @@ fn main() {
             search: None,
             day_seconds: 600,
             talk: Vec::new(),
+            goals: goals::Goals::default(),
+            goals_in: 0,
             chat: None,
             orders: false,
             struck: 0.0,
@@ -278,7 +281,7 @@ fn main() {
             opts.split_whitespace().find_map(|arg| arg.strip_prefix(name)?.parse::<u32>().ok())
         };
         if opts.split_whitespace().any(|arg| arg == "--showcase") {
-            state::load_runtime_world(s, save::fresh_world(number("--seed=").unwrap_or(164), number("--land=").unwrap_or(0) as u8, false));
+            state::load_runtime_world(s, save::fresh_world(number("--seed=").unwrap_or(164), number("--land=").unwrap_or(0) as u8, opts.split_whitespace().any(|arg| arg == "--tasks")));
             s.app_mode = AppMode::InGame;
             s.settings.shadows_enabled = true;
             if opts.split_whitespace().any(|arg| arg == "--ruin") {
@@ -292,6 +295,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--village") {
                 s.demo = Some(demo::village(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--talk") {
+                s.demo = Some(demo::talk(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--pond") {
                 s.demo = Some(demo::pond(s));
@@ -461,7 +467,8 @@ fn main() {
         }
         if s.backpack {
             if button == 1 {
-                if let Some(recipe) = ui::inventory_click(&mut s.inventory, s.canvas_w, s.canvas_h, x, y) {
+                let bench = session::bench(s);
+                if let Some(recipe) = ui::inventory_click(&mut s.inventory, bench, s.canvas_w, s.canvas_h, x, y) {
                     if let Some(client) = s.session.guest() {
                         client.send(net::protocol::ToServer::Craft(recipe as u8));
                     }

@@ -347,6 +347,7 @@ fn settings(v: &mut View, s: &GameState) -> Option<Action> {
         changed = true;
     }
     changed |= v.switch(x, next(), w, t("Weather and seasons"), &mut c.weather);
+    changed |= v.switch(x, next(), w, t("Show tasks"), &mut c.tasks);
     changed |= v.slider(x, next(), w, t("Volume"), &mut c.volume);
     changed |= v.slider(x, next(), w, t("Mouse speed"), &mut c.mouse_speed);
     changed |= v.switch(x, next(), w, t("Show frame rate"), &mut c.show_fps);

@@ -239,3 +239,19 @@ fn people_ask_first_and_then_swap() {
     assert!(!life.talk(id, 1, |_| 99).unwrap().thanks, "the next wish starts with a question");
     assert_eq!(life.village.done.values().sum::<u16>(), 1);
 }
+
+#[test]
+fn nobody_walks_through_a_player() {
+    let (mut w, site) = village(42);
+    let [x, h, z] = site.pos;
+    let mut life = Life::new(3);
+    let who = Person { id: 1, pos: [x as f32 + 3.5, h as f32 + 1.0, z as f32 + 3.5], ahead: [0.0, 0.0, -1.0], mortal: false };
+    let mut nearest = f32::MAX;
+    for _ in 0..600 {
+        run(&mut w, &mut life, who, false, 0.1);
+        for c in &life.creatures {
+            nearest = nearest.min(math::length(math::sub(c.pos, who.pos)));
+        }
+    }
+    assert!(nearest > 0.45, "{nearest}");
+}

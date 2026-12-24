@@ -54,6 +54,9 @@ pub struct GameState {
     pub day_seconds: u32,
     /// Lines of the talk and when they came.
     pub talk: Vec<(String, u32)>,
+    pub goals: crate::goals::Goals,
+    /// Steps until the tasks are looked at again.
+    pub goals_in: u32,
     /// The line being written.
     pub chat: Option<String>,
     /// The orders for the helper are open.
@@ -142,6 +145,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
         helper.load = old.load;
     }
     s.sim.life.village.done = snapshot.favours;
+    s.goals = snapshot.goals;
     show_land(s);
 
     s.inventory.restore_snapshot(
@@ -206,6 +210,7 @@ pub fn enter_as_guest(s: &mut GameState, survival: bool, pos: crate::math::V3) {
     s.sim.world.ensure_chunks_around(pos[0] as i32, pos[2] as i32, 2);
     show_land(s);
     s.inventory = Inventory::new();
+    s.goals = crate::goals::Goals::default();
     begin(s, crate::survival::Vitals::new(survival), pos);
     s.search = None;
     s.app_mode = AppMode::InGame;
@@ -238,6 +243,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
             _ => s.absent.clone(),
         },
         weather: Some(crate::save::WeatherSnapshot::of(&s.sim.weather)),
+        goals: s.goals,
         favours: s.sim.life.village.done.clone(),
         helper: helper.map(|c| crate::save::HelperSnapshot { pos: c.pos, order: c.order, load: c.load }),
     })

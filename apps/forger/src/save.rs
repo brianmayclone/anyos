@@ -48,6 +48,7 @@ pub struct WorldSnapshot {
     pub helper: Option<HelperSnapshot>,
     /// Favours done for people of the villages.
     pub favours: BTreeMap<Address, u16>,
+    pub goals: crate::goals::Goals,
     pub weather: Option<WeatherSnapshot>,
 }
 
@@ -182,6 +183,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
     }
     WorldSnapshot {
         favours: BTreeMap::new(),
+        goals: crate::goals::Goals::default(),
         summary: WorldSummary {
             id: String::new(),
             name: String::from("Panorama"),
@@ -337,6 +339,10 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
     Some(WorldSnapshot {
         guests,
         helper,
+        goals: crate::goals::Goals {
+            done: root["goals"]["done"].as_u64().unwrap_or(0) as u16,
+            favours: root["goals"]["favours"].as_u64().unwrap_or(0).min(9999) as u16,
+        },
         favours,
         weather,
         summary: WorldSummary {
@@ -440,6 +446,10 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
         favours.push(item);
     }
     root.set("favours", favours);
+    let mut goals = Value::new_object();
+    goals.set("done", (snapshot.goals.done as u32).into());
+    goals.set("favours", (snapshot.goals.favours as u32).into());
+    root.set("goals", goals);
 
     anyos_std::fs::write_bytes(
         &world_file_path(&snapshot.summary.id),
