@@ -74,11 +74,15 @@ fn main() {
                 map.save_png(format!("{}/icon_{n}x{n}{more}.png", a[1])).unwrap();
             }
         }
-        // The whole job without a window: file, then parts of chip names
+        // The whole job without a window: file or `stick:` with the name of a
+        // drive that is offered, then parts of chip names
         Some("make") => {
             let (all, _) = release::list(&cache()).unwrap();
             let chips = chips::CHIPS.iter().filter(|c| a[2..].iter().any(|k| c.key.contains(k.as_str()))).collect();
-            let target = job::Target::File(a[1].clone().into());
+            let target = match a[1].strip_prefix("stick:") {
+                Some(id) => job::Target::Stick(stick::list().into_iter().find(|d| d.id == id).expect("drive")),
+                None => job::Target::File(a[1].clone().into()),
+            };
             let plan = job::Plan { cache: cache(), release: all[release::newest(&all)].clone(), chips, target };
             let last = std::sync::Mutex::new((None, std::time::Instant::now()));
             job::run(&plan, &net::Stop::default(), &|e| match e {
