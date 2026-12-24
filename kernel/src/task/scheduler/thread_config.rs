@@ -632,7 +632,8 @@ pub fn current_pd_active_cpu_mask() -> u64 {
     let Some(idx) = sched.current_idx(cpu_id) else {
         return 0;
     };
-    let Some(pd) = sched.threads[idx].page_directory else {
+    // The caller itself may have been ended from outside in the meantime.
+    let Some(pd) = sched.threads[idx].page_directory.or(sched.threads[idx].retiring_pd) else {
         return 0;
     };
 
@@ -645,7 +646,8 @@ pub fn current_pd_active_cpu_mask() -> u64 {
             continue;
         };
         let thread = &sched.threads[tidx];
-        if thread.state != ThreadState::Terminated && thread.page_directory == Some(pd) {
+        // A thread that was ended runs on until its processor notices.
+        if thread.page_directory.or(thread.retiring_pd) == Some(pd) {
             mask |= 1u64 << cpu;
         }
     }

@@ -2054,12 +2054,30 @@ fn reserve_cow_pin() -> Option<*mut CowPins> {
 }
 
 /// Complete a batch of user page-table changes in ordinary thread context.
-/// Reload locally in case the thread migrated during the batch, then target
-/// running siblings and invalidate retained translations on other CPUs.
+/// After pages of this process got other rights or frames: no processor uses
+/// the old translations any more when this returns. Processors that run
+/// something else are not woken. Without PCID they load CR3 before they come
+/// back, idle and kernel threads have one of their own. With PCID a mark makes
+/// them flush.
 pub(crate) fn flush_user_translations() {
+    // The thread may have changed processors since it changed the pages, and
+    // the new one is left out as that of the sender. So flush it as well, and
+    // stay on it: a switch between threads of one process does not load CR3.
+    let saved = crate::arch::hal::save_and_disable_interrupts();
     let cr3 = current_cr3();
     unsafe { asm!("mov cr3, {}", in(reg) cr3, options(nostack, preserves_flags)) };
     crate::arch::x86::smp::tlb_shootdown_pcid(current_pcid());
+    crate::arch::hal::restore_interrupt_state(saved);
+}
+
+/// The same after pages of this process got other rights. Without PCID this
+/// still wakes every processor.
+pub(crate) fn flush_user_protection() {
+    if pcid_enabled() {
+        flush_user_translations();
+    } else {
+        crate::arch::x86::smp::flush_shared_kernel_mappings();
+    }
 }
 
 /// Called outside IRQ-disabling locks before returning from a syscall.
@@ -2078,12 +2096,10 @@ pub(crate) fn finish_cow_writes() {
     // Inactive PCIDs were already marked pending when the PTE was replaced.
     let first = physmap::phys_to_virt(PhysAddr::new(head)).expect("CoW pin page");
     let owner = unsafe { (*first.cast::<CowPins>()).owner_cr3 };
-    let cr3 = current_cr3();
-    unsafe { asm!("mov cr3, {}", in(reg) cr3, options(nostack, preserves_flags)) };
-    if owner == cr3 {
-        crate::arch::x86::smp::tlb_shootdown_pcid(current_pcid());
+    if owner == current_cr3() {
+        flush_user_translations();
     } else {
-        crate::arch::x86::smp::tlb_shootdown_full();
+        crate::arch::x86::smp::flush_shared_kernel_mappings();
     }
     while head != 0 {
         let frame = PhysAddr::new(head);
@@ -2144,13 +2160,12 @@ pub fn handle_cow_fault(cr2: u64, may_enable_irqs: bool) -> bool {
     true
 }
 
-/// Never synchronously wait for an IPI under PAGE_TABLE_LOCK or with IF=0.
+/// Not under PAGE_TABLE_LOCK. Interrupts stay off since the entry changed, so
+/// this is still the processor that dropped its own translation. The shootdown
+/// serves the requests of others while it waits.
 fn flush_after_cow(may_enable_irqs: bool) {
     if may_enable_irqs {
-        let pcid = current_pcid();
-        crate::arch::hal::enable_interrupts();
-        crate::arch::x86::smp::tlb_shootdown_pcid(pcid);
-        crate::arch::hal::disable_interrupts();
+        crate::arch::x86::smp::tlb_shootdown_pcid(current_pcid());
     }
 }
 
@@ -2377,11 +2392,7 @@ pub(crate) fn restrict_shared_user_pages(addr: u64, end: u64, prot: u64) -> bool
 fn apply_user_protection(addr: u64, end: u64, prot: u64, restrict_shared: bool) -> bool {
     let (changed, allowed) = change_user_protection(addr, end, prot, restrict_shared);
     if changed {
-        if pcid_enabled() {
-            crate::arch::x86::smp::tlb_shootdown_pcid(current_pcid());
-        } else {
-            crate::arch::x86::smp::tlb_shootdown_full();
-        }
+        flush_user_protection();
     }
     allowed
 }

@@ -79,11 +79,7 @@ impl FilePages {
         drop(frames);
         if !replaced.is_empty() {
             // MAP_FIXED can replace a range that other threads look at.
-            if virtual_mem::pcid_enabled() {
-                crate::arch::x86::smp::tlb_shootdown_pcid(virtual_mem::current_pcid());
-            } else {
-                crate::arch::x86::smp::tlb_shootdown_full();
-            }
+            virtual_mem::flush_user_protection();
             replaced.into_iter().for_each(virtual_mem::release_shared_frame);
         }
         true
