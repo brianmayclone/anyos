@@ -59,7 +59,7 @@ tried. **✗** means that it did not get that far.
 | 99Managers Futsal Edition | v1.0.0 | ARM64 | ✓ | **?** Godot. Reached the choice of the language, the first start takes more than 20 seconds. Nothing was played. |
 | Armbat | 0.2.1 | ARM64 | ✓ | **?** Opened its empty start page. No app was added. |
 | Arrow Escape: Infinite Puzzle | 1.0.16 | x86-64 | ✓ | **✓** Sent the first arrows off the board in the first level. |
-| Bati: Fitness RPG | 3.1.0 | ARM64 | ✓ | **?** Opened its start page. Nothing was entered. |
+| Bati: Fitness RPG | 3.1.0 | ARM64 | ✓ | **?** Went through the introduction to the start page. No training was entered. |
 | Block Blast | 1.0.7 | x86-64 | ✓ | **?** Started the first level. No move was made. |
 | Block Sort - Reassemble Grid | 1.0.1 | x86-64 | ✓ | **✓** Turned a piece and placed it in the first level. |
 | BlockDrop: Block Puzzle | 1.0.82 | x86-64 | ✓ | **✓** Placed blocks in a running game. |
@@ -72,12 +72,12 @@ tried. **✗** means that it did not get that far.
 | Como | 3.0.1 | x86-64 | ✓ | **?** Showed the current state from the internet. No sign-in. |
 | Couch & Cookies | 2.0.1 | ARM64 | ✓ | **?** Godot. Opened the main menu. |
 | Dacit | 3.0.7 | x86-64 | ✓ | **?** Opened an exercise. The recordings for it were not loaded. |
-| Daily Crossword | 1.0.2 | x86-64 | ✓ | **?** Opened the archive of puzzles. No puzzle was solved. |
+| Daily Crossword | 1.0.2 | x86-64 | ✓ | **✓** Entered the first word of the daily puzzle. |
 | Dima Defense ⚔️ | 1.4.1 | x86-64 | ✓ | **?** Opened the options from the main menu. Nothing was played. |
 | Disc Tracker | 0.28.1 | ARM64 | ✓ | **?** Opened the empty bag. No disc was added. |
 | Dolphin Emulator | 2603a | x86-64 | ✓ | **✗** Ends at start on processors with AVX-512, which anyOS does not offer to programs yet. |
 | Dungeon Crawl Stone Soup | 0.35.0-2-g68a83ab4c3 | x86-64 | ✓ | **?** Started the game up to the choice of the kind of game. |
-| Easter Eggs | 5.8.2 | x86-64 | ✓ | **?** Opened the overview of Android versions with its confetti. |
+| Easter Eggs | 5.8.2 | x86-64 | ✓ | **?** Opened the entry of a version with its time line. No egg was started. |
 | Echo Tiles - Play Your Music | 1.0.2 | x86-64 | ✓ | **?** Started the included song up to its first tile. It was not played. |
 | Endless Sky | 0.11.4-64 | ARM64 | ✓ | **?** Opened the main menu. No game was started. |
 | Forkyz | 88 | x86-64 | ✓ | **?** Opened the start page and its menu to add puzzles. No puzzle was loaded. |
@@ -101,7 +101,7 @@ tried. **✗** means that it did not get that far.
 | Nonogram | 1.0.10 | x86-64 | ✓ | **✓** Solved the first level. |
 | Open Sudoku | 5.0.6 | x86-64 | ✓ | **✓** Solved a whole puzzle. |
 | OpenSGolf | 0.9.20 | x86-64 | ✓ | **?** Opened the start page. Nothing was played. |
-| OpenTTD | 14.1.rev128 | x86-64 | ✓ | **?** Opened the title screen with its moving map and the list of saved games. No game was started. |
+| OpenTTD | 14.1.rev128 | x86-64 | ✓ | **✓** Created a map and started a game, its time runs. |
 | Planes Android | 0.5.0.8 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
 | Pocket Foundry | 0.9.7 | ARM64 | ✓ | **?** Opened, but calls the package from the store a modified copy. It was not continued. |
 | PPSSPP | v2.0 | x86-64 | ✓ | **?** Opened the list of games. No game was loaded. |
@@ -135,7 +135,7 @@ tried. **✗** means that it did not get that far.
 | Aurora Store | 4.8.6 | x86-64 | ✓ | **?** Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | Baby Dots | 1.10.0 | none | ✓ | **?** Showed the moving shapes. |
 | Breezy Weather | 6.2.3_freenet | x86-64 | ✓ | **?** Opened the search for a place. No forecast was loaded. |
-| Briar | 1.5.24 | x86-64 | ✓ | **?** Opened the page for a new account. No account was created. |
+| Briar | 1.5.24 | x86-64 | ✓ | **?** Created an account that exists only on the computer and opened the contacts. No message was sent. |
 | Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **✓** Added a card with a number and a name. Codes cannot be scanned without a camera. |
 | Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. Listening was not tried. |
 | Droid-ify | 0.7.8 | x86-64 | ✓ | **?** Loaded the list of apps from the internet, which took about a minute. No app was installed. |
@@ -163,7 +163,7 @@ tried. **✗** means that it did not get that far.
 | KDE Connect | 1.37.6 | x86-64 | ✓ | **?** Opened its menu. No device was paired. |
 | KeePassDX Passkey Vault | 4.6.2 | x86-64 | ✓ | **?** Opened the start page. No vault was created. |
 | Key Mapper | 4.7.2-foss | x86-64 | ✓ | **?** Opened the list of key maps. The access it needs is not available. |
-| KOReader | v2026.07.1 | ARM64 | ✓ | **?** Opened its quick start guide. |
+| KOReader | v2026.07.1 | ARM64 | ✓ | **✓** Turned the pages of its quick start guide. |
 | LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **?** Opened its start page and the file dialog of anyOS. No document was opened. |
 | Librera Reader | 10.3.0-fdroid | x86-64 | ✓ | **✓** Opened the included book Alice in Wonderland and showed its first page. |
 | LibreTorrent | 4.1.1 | x86-64 | ✓ | **?** Opened the empty list. Nothing was loaded. |

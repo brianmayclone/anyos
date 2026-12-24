@@ -238,11 +238,11 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [LocalSend 1.19.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Flutter. Opened the settings. No file was sent. |
 | [Jami 20261208-01](axe/apps.md) | Android · AXE | ? | ? | Opened the page to create an account. No account was created. |
 | [Open Camera 1.57](axe/apps.md) | Android · AXE | ? | ✗ | Opens and says that it may not use a camera. There is none for Android apps yet. |
-| [Briar 1.5.24](axe/apps.md) | Android · AXE | ? | ? | Opened the page for a new account. No account was created. |
-| [KOReader v2026.07.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its quick start guide. |
+| [Briar 1.5.24](axe/apps.md) | Android · AXE | ? | ? | Created an account that exists only on the computer and opened the contacts. No message was sent. |
+| [KOReader v2026.07.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Turned the pages of its quick start guide. |
 | [PPSSPP v2.0](axe/apps.md) | Android · AXE | ? | ? | Opened the list of games. No game was loaded. |
 | [RetroArch 1.22.2](axe/apps.md) | Android · AXE | ? | ? | Opened the main menu. No game was loaded. |
-| [OpenTTD 14.1.rev128](axe/apps.md) | Android · AXE | ? | ? | Opened the title screen with its moving map and the list of saved games. No game was started. |
+| [OpenTTD 14.1.rev128](axe/apps.md) | Android · AXE | ? | ✓ | Created a map and started a game, its time runs. |
 | [Dicio assistant 4.2](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. Listening was not tried. |
 | [SimpleX Chat 7.1.9](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the page to create a profile. No profile was created. |
 | [Home Assistant 2026.11.1-minimal](axe/apps.md) | Android · AXE | ? | ? | Searched the network for a server. It needs an own server. |
@@ -276,7 +276,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [21Life 9.3.2](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page with sign-in and quick game. Nothing was played. |
 | [99Managers Futsal Edition v1.0.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Godot. Reached the choice of the language, the first start takes more than 20 seconds. Nothing was played. |
 | [Arrow Escape: Infinite Puzzle 1.0.16](axe/apps.md) | Android · AXE | ? | ✓ | Sent the first arrows off the board in the first level. |
-| [Bati: Fitness RPG 3.1.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its start page. Nothing was entered. |
+| [Bati: Fitness RPG 3.1.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Went through the introduction to the start page. No training was entered. |
 | [Block Blast 1.0.7](axe/apps.md) | Android · AXE | ? | ? | Started the first level. No move was made. |
 | [Block Sort - Reassemble Grid 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Turned a piece and placed it in the first level. |
 | [Cards With Cats 1.6.1](axe/apps.md) | Android · AXE | ? | ✓ | Passed cards to another player in a game of Hearts. |
@@ -285,9 +285,9 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Colorgram 1.0.5](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
 | [Como 3.0.1](axe/apps.md) | Android · AXE | ? | ? | Showed the current state from the internet. No sign-in. |
 | [Dacit 3.0.7](axe/apps.md) | Android · AXE | ? | ? | Opened an exercise. The recordings for it were not loaded. |
-| [Daily Crossword 1.0.2](axe/apps.md) | Android · AXE | ? | ? | Opened the archive of puzzles. No puzzle was solved. |
+| [Daily Crossword 1.0.2](axe/apps.md) | Android · AXE | ? | ✓ | Entered the first word of the daily puzzle. |
 | [Dima Defense ⚔️ 1.4.1](axe/apps.md) | Android · AXE | ? | ? | Opened the options from the main menu. Nothing was played. |
-| [Easter Eggs 5.8.2](axe/apps.md) | Android · AXE | ? | ? | Opened the overview of Android versions with its confetti. |
+| [Easter Eggs 5.8.2](axe/apps.md) | Android · AXE | ? | ? | Opened the entry of a version with its time line. No egg was started. |
 | [Echo Tiles - Play Your Music 1.0.2](axe/apps.md) | Android · AXE | ? | ? | Started the included song up to its first tile. It was not played. |
 | [Endless Sky 0.11.4-64](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the main menu. No game was started. |
 | [Goose: Tap & Fly Arcade 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Played a round up to its end. |

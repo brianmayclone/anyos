@@ -32,6 +32,7 @@ final class Misc {
         Services.add("android.app.INotificationManager", new Notices());
         Services.add("android.os.IUserManager", new Users());
         Services.add("android.os.IPowerManager", new Power());
+        Services.add("android.os.IDeviceIdleController", new Idle());
         Services.add("android.app.IAlarmManager", new Alarms());
         Services.add("android.app.job.IJobScheduler", new Jobs());
         Services.add("android.os.storage.IStorageManager", new Storage());
@@ -185,6 +186,12 @@ final class Misc {
         boolean isIgnoringBatteryOptimizations(String p) { return true; }
         PowerSaveState getPowerSaveState(int s) { return new PowerSaveState.Builder().build(); }
         float getBrightnessConstraint(int c) { return c == PowerManager.BRIGHTNESS_CONSTRAINT_TYPE_MINIMUM ? 0f : 1f; }
+    }
+
+    /** anyOS does not slow down apps to save the battery. */
+    static final class Idle {
+        boolean isPowerSaveWhitelistApp(String p) { return true; }
+        boolean isPowerSaveWhitelistExceptIdleApp(String p) { return true; }
     }
 
     static final class Alarms {
