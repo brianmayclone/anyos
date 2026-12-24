@@ -24,6 +24,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "exfat_entry_set_across_clusters",
+            run: crate::fs::exfat::links_test::crossing,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "exfat_hard_links_survive_interrupted_writes",
             run: crate::fs::exfat::links_test::test,
         },

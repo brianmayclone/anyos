@@ -323,3 +323,93 @@ pub(crate) fn test(ctx: &mut TestContext) {
     ctx.expect_eq(failed, 0, "files survive interrupted writes");
     ctx.expect_true(torn > 0, "the test covers names across two sectors");
 }
+
+/// Another system lets an entry set continue in the next cluster (#2286).
+fn across_clusters() -> Result<(), FsError> {
+    const CLUSTER: usize = 4096;
+    format();
+    let mut fs = ExFatFs::new(DISK as u32, 0)?;
+    let dir = fs.create_dir(fs.root_cluster, "d")?;
+    for name in ["change", "mode", "rename", "Case", "delete", "link"] {
+        // 42 sets of three entries leave two unused ones in a cluster.
+        while fs.read_dir(dir)?.len() < 42 {
+            let filler = format!("file{}", fs.read_dir(dir)?.len());
+            fs.create_file(dir, &filler)?;
+        }
+        fs.create_file(dir, name)?;
+        let next = fs.next_cluster(dir).ok_or(FsError::NotFound)?;
+        let (mut a, mut b) = (vec![0u8; CLUSTER], vec![0u8; CLUSTER]);
+        fs.read_cluster(dir, &mut a)?;
+        fs.read_cluster(next, &mut b)?;
+        let set: Vec<u8> = b[..96].to_vec();
+        a[CLUSTER - 64..].copy_from_slice(&set[..64]);
+        b[..32].copy_from_slice(&set[64..]);
+        b[32..96].fill(0);
+        fs.write_cluster(dir, &a)?;
+        fs.write_cluster(next, &b)?;
+        fs.flush_metadata()?;
+        drop(fs);
+        crate::fs::blockcache::writeback_flush(DISK);
+        store(|| true);
+        crate::fs::blockcache::invalidate_disk(DISK);
+        fs = ExFatFs::new(DISK as u32, 0)?;
+        let mut last = name;
+        match name {
+            "change" => {
+                let (inode, size) = fs.write_file(0, 0, &content(1), 0)?;
+                fs.update_entry(dir, name, size, inode)?;
+                fs.dir_cache_clear_dir(dir);
+                let (inode, _, size, ..) = fs.lookup_in_dir(dir, name)?;
+                let mut data = vec![0; size as usize];
+                fs.read_file(inode, 0, &mut data)?;
+                if data != content(1) { return Err(FsError::IoError); }
+            }
+            "mode" => {
+                fs.set_mode("d/mode", 0xF11)?;
+                fs.dir_cache_clear_dir(dir);
+                if fs.get_permissions("d/mode")?.2 != 0xF11 { return Err(FsError::PermissionDenied); }
+            }
+            "rename" => {
+                last = "renamed";
+                fs.rename_entry(dir, name, dir, last)?;
+            }
+            "Case" => {
+                last = "cASE";
+                fs.rename_entry(dir, name, dir, last)?;
+                fs.dir_cache_clear_dir(dir);
+                if !fs.read_dir(dir)?.iter().any(|e| e.name == last) { return Err(FsError::NotFound); }
+            }
+            "link" => {
+                fs.move_to_store(dir, name)?;
+                fs.add_name(dir, name, fs.root_cluster, "second")?;
+                fs.link_barrier()?;
+            }
+            _ => {}
+        }
+        fs.delete_file(dir, last)?;
+        fs.dir_cache_clear_dir(dir);
+        // Nothing of the set may remain, in either cluster.
+        fs.read_cluster(dir, &mut a)?;
+        fs.read_cluster(next, &mut b)?;
+        if a[CLUSTER - 64] & 0x80 != 0 || a[CLUSTER - 32] & 0x80 != 0 || b[0] & 0x80 != 0
+            || fs.read_dir(dir)?.len() != 42
+        {
+            return Err(FsError::AlreadyExists);
+        }
+        fs.write_cluster(next, &vec![0u8; CLUSTER])?;
+        a[CLUSTER - 64..].fill(0);
+        fs.write_cluster(dir, &a)?;
+        fs.dir_cache_clear_dir(dir);
+    }
+    Ok(())
+}
+
+pub(crate) fn crossing(ctx: &mut TestContext) {
+    crate::drivers::storage::blockdev::mark_removable(DISK);
+    crate::drivers::storage::register_device_io(DISK, read, write);
+    let result = across_clusters();
+    if let Err(e) = &result { crate::serial_println!("    entry set across clusters: {:?}", e); }
+    crate::drivers::storage::unregister_device_io(DISK);
+    *MEDIUM.lock() = Disk { stored: Vec::new(), log: Vec::new(), flushes: 0 };
+    ctx.expect_true(result.is_ok(), "change, rename, link and delete such a file");
+}

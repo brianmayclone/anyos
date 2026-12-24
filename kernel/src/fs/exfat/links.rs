@@ -262,18 +262,17 @@ impl ExFatFs {
         &mut self, dir: u32, name: &str, edit: impl FnOnce(&mut [u8]) -> Result<(), FsError>,
     ) -> Result<(), FsError> {
         let mut cur = dir;
-        let mut buf = vec![0u8; self.cluster_size() as usize];
         loop {
-            self.read_cluster(cur, &mut buf)?;
-            if let Some(found) = self.find_entry_in_buf(&buf, name) {
+            let mut part = self.read_dir_part(cur)?;
+            if let Some(found) = self.find_entry_in_buf(&part.data, name) {
                 let off = found.file_entry_offset;
-                let set = &mut buf[off..off + (1 + found.secondary_count as usize) * 32];
+                let set = &mut part.data[off..off + (1 + found.secondary_count as usize) * 32];
                 edit(set)?;
                 seal(set);
-                self.write_cluster(cur, &buf)?;
+                self.write_dir_part(&part)?;
                 self.metadata_dirty = true;
                 self.dir_cache_remove(dir, name);
-                if let Some(found) = self.find_entry_in_buf(&buf, name) {
+                if let Some(found) = self.find_entry_in_buf(&part.data, name) {
                     self.dir_cache_insert(dir, name, found);
                 }
                 return Ok(());

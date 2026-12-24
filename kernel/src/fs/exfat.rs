@@ -2,6 +2,7 @@
 //! Supports reading and writing files/directories on an exFAT partition.
 //! Designed to coexist with the FAT16 driver — VFS auto-detects which to use.
 
+mod dir_part;
 pub(crate) mod links;
 #[cfg(feature = "kunit")]
 pub(crate) mod links_test;
@@ -2646,13 +2647,12 @@ impl ExFatFs {
         filename: &str,
         patch: impl FnOnce(&mut [u8], FoundEntry) -> Result<(), FsError>,
     ) -> Result<FileTimes, FsError> {
-        let cs = self.cluster_size() as usize;
         let mut cur = parent_cluster;
         loop {
-            let mut cbuf = vec![0u8; cs];
-            self.read_cluster(cur, &mut cbuf)?;
+            let mut part = self.read_dir_part(cur)?;
+            let cbuf = &mut part.data;
 
-            if let Some(found) = self.find_entry_in_buf(&cbuf, filename) {
+            if let Some(found) = self.find_entry_in_buf(cbuf, filename) {
                 if let Some(id) = found.link() {
                     return Err(FsError::HardLink(id));
                 }
@@ -2666,8 +2666,8 @@ impl ExFatFs {
                 let checksum = Self::entry_set_checksum(&cbuf[i..i + total * 32], total);
                 cbuf[i + 2..i + 4].copy_from_slice(&checksum.to_le_bytes());
                 // Write back
-                self.write_cluster(cur, &cbuf)?;
-                let updated = self.find_entry_in_buf(&cbuf[i..], filename).ok_or(FsError::IoError)?;
+                self.write_dir_part(&part)?;
+                let updated = self.find_entry_in_buf(&part.data[i..], filename).ok_or(FsError::IoError)?;
                 self.dir_cache_insert(parent_cluster, filename, FoundEntry { file_entry_offset: i, ..updated });
                 self.metadata_dirty = true;
                 return Ok(updated.times);
@@ -3544,12 +3544,11 @@ impl ExFatFs {
             let target_name = Self::encode_name_utf16(name);
             let mut cur = parent_cluster;
             loop {
-                let mut cbuf = vec![0u8; cs];
-                self.read_cluster(cur, &mut cbuf)?;
-
+                let mut cbuf = self.read_dir_part(cur)?.data;
                 if self.find_entry_in_buf_utf16(&cbuf, &target_name).is_some() {
                     return Err(FsError::AlreadyExists);
                 }
+                cbuf.truncate(cs);
 
                 if let Some(off) = Self::find_free_entries(&cbuf, num) {
                     cbuf[off..off + entry_set.len()].copy_from_slice(entry_set);
@@ -3740,12 +3739,11 @@ impl ExFatFs {
             self.begin_link_change()?;
         }
         // Delete old directory entries WITHOUT freeing cluster chain
-        let cs = self.cluster_size() as usize;
         let mut cur = old_parent;
         loop {
-            let mut cbuf = vec![0u8; cs];
-            self.read_cluster(cur, &mut cbuf)?;
-            if let Some(f) = self.find_entry_in_buf(&cbuf, old_name) {
+            let mut part = self.read_dir_part(cur)?;
+            let cbuf = &mut part.data;
+            if let Some(f) = self.find_entry_in_buf(cbuf, old_name) {
                 let total = 1 + f.secondary_count as usize;
                 let off = f.file_entry_offset;
                 for e in 0..total {
@@ -3754,7 +3752,7 @@ impl ExFatFs {
                         cbuf[eoff] &= 0x7F; // clear InUse bit
                     }
                 }
-                self.write_cluster(cur, &cbuf)?;
+                self.write_dir_part(&part)?;
                 self.dir_cache_remove(old_parent, old_name);
                 self.set_dir_insert_hint(old_parent, cur);
                 break;
@@ -3801,14 +3799,13 @@ impl ExFatFs {
 
     /// Delete a file or directory and free its cluster chain.
     pub fn delete_file(&mut self, parent_cluster: u32, name: &str) -> Result<(), FsError> {
-        let cs = self.cluster_size() as usize;
         let mut cur = parent_cluster;
 
         loop {
-            let mut cbuf = vec![0u8; cs];
-            self.read_cluster(cur, &mut cbuf)?;
+            let mut part = self.read_dir_part(cur)?;
+            let cbuf = &mut part.data;
 
-            if let Some(found) = self.find_entry_in_buf(&cbuf, name) {
+            if let Some(found) = self.find_entry_in_buf(cbuf, name) {
                 if self.pinned_swap.contains(&found.first_cluster) {
                     return Err(FsError::PermissionDenied);
                 }
@@ -3830,7 +3827,7 @@ impl ExFatFs {
                         cbuf[eoff] &= 0x7F;
                     }
                 }
-                self.write_cluster(cur, &cbuf)?;
+                self.write_dir_part(&part)?;
                 self.dir_cache_remove(parent_cluster, name);
                 self.set_dir_insert_hint(parent_cluster, cur);
                 if found.attributes & ATTR_DIRECTORY != 0 {
@@ -3873,7 +3870,6 @@ impl ExFatFs {
             );
             return Err(FsError::IoError);
         }
-        let cs = self.cluster_size() as usize;
         // A new file is usually where the last entry was added.
         let hint = match self.dir_insert_hint(parent_cluster) {
             Some(hint) if self.dir_cluster_chain(parent_cluster)?.contains(&hint) => Some(hint),
@@ -3883,10 +3879,10 @@ impl ExFatFs {
         let mut cur = hint.unwrap_or(parent_cluster);
 
         loop {
-            let mut cbuf = vec![0u8; cs];
-            self.read_cluster(cur, &mut cbuf)?;
+            let mut part = self.read_dir_part(cur)?;
+            let cbuf = &mut part.data;
 
-            if let Some(found) = self.find_entry_in_buf(&cbuf, name) {
+            if let Some(found) = self.find_entry_in_buf(cbuf, name) {
                 if let Some(id) = found.link() {
                     // The file was linked while a write was on its way.
                     let shard = self.shard(id)?;
@@ -3919,7 +3915,7 @@ impl ExFatFs {
                 let checksum = Self::entry_set_checksum(&cbuf[off..], total);
                 cbuf[off + 2..off + 4].copy_from_slice(&checksum.to_le_bytes());
 
-                self.write_cluster(cur, &cbuf)?;
+                self.write_dir_part(&part)?;
                 self.metadata_dirty = true;
                 self.dir_cache_insert(
                     parent_cluster,
@@ -3935,7 +3931,7 @@ impl ExFatFs {
                         uid: found.uid,
                         gid: found.gid,
                         mode: found.mode,
-                        times: timestamps::read(&cbuf[off..]),
+                        times: timestamps::read(&part.data[off..]),
                     },
                 );
                 return Ok(());
