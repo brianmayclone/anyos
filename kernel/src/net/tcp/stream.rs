@@ -122,12 +122,13 @@ pub(in crate::net) fn unreachable(
     local: crate::net::types::IpAddr,
     remote: crate::net::types::IpAddr,
     quoted: &[u8],
+    failure: ConnectFailure,
 ) {
     let mut connections = stack.tcp.lock();
     let Some(table) = connections.as_mut() else { return };
     let Some((id, seq)) = quoted_connection(table, local, remote, quoted) else { return };
     let Some(t) = table[id].as_mut() else { return };
-    if !refuse_connect(t, seq) {
+    if !refuse_connect(t, seq, failure) {
         return;
     }
     let waiting = core::mem::take(&mut t.waiting_tid);
@@ -139,13 +140,29 @@ pub(in crate::net) fn unreachable(
 }
 
 /// Only a report that quotes our SYN counts, others may be old or forged.
-fn refuse_connect(t: &mut Tcb, seq: u32) -> bool {
+fn refuse_connect(t: &mut Tcb, seq: u32, failure: ConnectFailure) -> bool {
     if t.state != TcpState::SynSent || seq != t.snd_iss {
         return false;
     }
+    fail_connect(t, failure);
+    true
+}
+
+/// End an attempt to connect that nobody answered, after the last repetition.
+pub(super) fn expire_connect(t: &mut Tcb, now: u32) -> bool {
+    let expired = t.state == TcpState::SynSent
+        && t.retransmit_count >= MAX_RETRANSMITS
+        && now.wrapping_sub(t.last_send_tick) >= RETRANSMIT_TICKS << MAX_RETRANSMITS.min(5);
+    if expired {
+        fail_connect(t, ConnectFailure::TimedOut);
+    }
+    expired
+}
+
+fn fail_connect(t: &mut Tcb, failure: ConnectFailure) {
+    t.connect_failure = failure;
     t.reset_received = true;
     t.state = TcpState::Closed;
-    true
 }
 
 /// The connection an ICMP error quotes, and the quoted sequence number.
@@ -180,13 +197,36 @@ pub(crate) fn kunit_unreachable() -> [bool; 4] {
     let mut t = Tcb::new(ip, 61001, ip, 443);
     let syn = t.snd_iss;
     t.state = TcpState::SynSent;
-    let other = refuse_connect(&mut t, syn.wrapping_add(1));
-    let ours = refuse_connect(&mut t, syn);
-    let closed = t.state == TcpState::Closed && t.reset_received;
+    let other = refuse_connect(&mut t, syn.wrapping_add(1), ConnectFailure::HostUnreachable);
+    let ours = refuse_connect(&mut t, syn, ConnectFailure::NetUnreachable);
+    let closed = t.state == TcpState::Closed && t.connect_failure == ConnectFailure::NetUnreachable;
     let mut open = Tcb::new(ip, 61002, ip, 443);
     open.state = TcpState::Established;
     let syn = open.snd_iss;
-    [other, ours, closed, refuse_connect(&mut open, syn)]
+    [other, ours, closed, refuse_connect(&mut open, syn, ConnectFailure::NetUnreachable)]
+}
+
+/// KUnit hook: attempts without an answer: too few repetitions, the last one
+/// still waiting, and expired. The last value is an open connection.
+#[cfg(feature = "kunit")]
+pub(crate) fn kunit_connect_expiry() -> [bool; 4] {
+    let ip = crate::net::types::Ipv4Addr([10, 255, 0, 1]);
+    let wait = RETRANSMIT_TICKS << MAX_RETRANSMITS.min(5);
+    let mut t = Tcb::new(ip, 61001, ip, 443);
+    // The tick counter wraps around while the attempt waits.
+    t.last_send_tick = u32::MAX - 5;
+    let end = t.last_send_tick.wrapping_add(wait);
+    t.state = TcpState::SynSent;
+    t.retransmit_count = MAX_RETRANSMITS - 1;
+    let few = expire_connect(&mut t, end);
+    t.retransmit_count = MAX_RETRANSMITS;
+    let early = expire_connect(&mut t, end.wrapping_sub(1));
+    let expired = expire_connect(&mut t, end) && t.connect_failure == ConnectFailure::TimedOut;
+    let mut open = Tcb::new(ip, 61002, ip, 443);
+    open.state = TcpState::Established;
+    open.retransmit_count = MAX_RETRANSMITS;
+    open.last_send_tick = t.last_send_tick;
+    [few, early, expired, expire_connect(&mut open, end)]
 }
 
 /// KUnit hook: segment sizes before and after each step.

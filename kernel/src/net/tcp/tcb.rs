@@ -38,8 +38,21 @@ const DEFAULT_MSS_V6: u16 = 1220;
 const MIN_MSS: u16 = 88;
 /// Leave room for IPv4 and TCP headers within the 16-bit IP length.
 pub(crate) const LOOPBACK_PAYLOAD: usize = 60 * 1024;
-/// Base retransmission timeout in ticks (3 seconds at 100 Hz).
+/// Base retransmission timeout in ticks (300 ms at 1000 Hz).
 pub(crate) const RETRANSMIT_TICKS: u32 = 300;
+/// Why an attempt to connect ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectFailure {
+    /// The other side does not accept connections on this port.
+    Refused,
+    NetUnreachable,
+    HostUnreachable,
+    /// A router or a firewall reported that it forbids the connection.
+    Prohibited,
+    /// Nobody answered.
+    TimedOut,
+}
+
 /// Maximum retransmission attempts before giving up.
 pub(crate) const MAX_RETRANSMITS: u32 = 5;
 /// TIME_WAIT duration in ticks (2 seconds at 100 Hz).
@@ -193,6 +206,8 @@ pub(crate) struct Tcb {
     // ── State flags ──
     pub fin_received: bool,
     pub reset_received: bool,
+    /// Why an attempt to connect ended, once the connection is closed.
+    pub connect_failure: ConnectFailure,
 
     // ── Delayed ACK support ──
     pub pending_ack: bool,
@@ -254,6 +269,7 @@ impl Tcb {
             dup_ack_count: 0,
             fin_received: false,
             reset_received: false,
+            connect_failure: ConnectFailure::Refused,
             pending_ack: false,
             ack_seg_count: 0,
             last_ack_tick: 0,

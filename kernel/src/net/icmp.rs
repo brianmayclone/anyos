@@ -364,7 +364,14 @@ fn unreachable(stack: &super::namespace::NetworkNamespace, data: &[u8]) {
         let mtu = u16::from_be_bytes([data[6], data[7]]) as usize;
         super::tcp::stream::too_big(stack, address(12), address(16), quoted, mtu);
     } else {
-        super::tcp::stream::unreachable(stack, address(12), address(16), quoted);
+        use super::tcp::ConnectFailure::*;
+        // Codes of RFC 1122 and RFC 1812, meanings as in Linux.
+        let failure = match data[1] {
+            3 => Refused,
+            0 | 6 | 9 | 11 => NetUnreachable,
+            _ => HostUnreachable,
+        };
+        super::tcp::stream::unreachable(stack, address(12), address(16), quoted, failure);
     }
 }
 

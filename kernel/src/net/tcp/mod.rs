@@ -152,6 +152,7 @@ pub fn connect(
 }
 
 pub use connect::ConnectStatus;
+pub use tcb::ConnectFailure;
 
 /// Start an IPv4 active open without blocking.
 pub fn connect_start(remote_ip: crate::net::types::Ipv4Addr, remote_port: u16) -> u32 {
@@ -166,6 +167,11 @@ pub fn connect_start_v6(remote_ip: crate::net::types::Ipv6Addr, remote_port: u16
 /// Poll an active-open socket created by `connect_start`.
 pub fn connect_status(socket_id: u32) -> ConnectStatus {
     connect::connect_status(socket_id)
+}
+
+/// Like `connect_status`: open, still trying, or why it failed.
+pub fn connect_result(socket_id: u32) -> Result<bool, ConnectFailure> {
+    connect::connect_result(socket_id, None)
 }
 
 /// Return the endpoint chosen for this active or accepted connection.

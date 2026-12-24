@@ -38,6 +38,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "tcp_connect_status_ignores_recycled_slot", run: test_tcp_slot_identity },
         TestCase { name: "tcp_segments_fit_peer_and_path", run: test_tcp_segment_size },
         TestCase { name: "tcp_unreachable_ends_connect", run: test_tcp_unreachable },
+        TestCase { name: "tcp_connect_without_answer_ends", run: test_tcp_connect_expiry },
         TestCase { name: "dns_waits_for_the_reply_to_its_query", run: test_dns_reply },
     ],
 };
@@ -295,6 +296,13 @@ fn test_tcp_unreachable(ctx: &mut TestContext) {
     ctx.expect_false(other, "a report about another packet changes nothing");
     ctx.expect_true(ours && closed, "a report about our SYN ends the attempt");
     ctx.expect_false(open, "an open connection survives");
+}
+
+fn test_tcp_connect_expiry(ctx: &mut TestContext) {
+    let [few, early, expired, open] = crate::net::tcp::stream::kunit_connect_expiry();
+    ctx.expect_false(few || early, "the last repetition gets its full time");
+    ctx.expect_true(expired, "then the attempt ends as timed out");
+    ctx.expect_false(open, "an open connection is not affected");
 }
 
 fn test_dns_reply(ctx: &mut TestContext) {

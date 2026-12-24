@@ -109,39 +109,44 @@ pub fn connect_status(socket_id: u32) -> ConnectStatus {
 /// thread's `connect_start`. Without this check the first thread would
 /// report the other thread's connection as its own (false "open").
 pub(crate) fn connect_status_for(socket_id: u32, local_port: Option<u16>) -> ConnectStatus {
+    match connect_result(socket_id, local_port) {
+        Ok(true) => ConnectStatus::Established,
+        Ok(false) => ConnectStatus::InProgress,
+        Err(_) => ConnectStatus::Failed,
+    }
+}
+
+/// Whether the connection is open, or why it failed. A failure is reported
+/// once and releases the slot.
+pub(crate) fn connect_result(socket_id: u32, local_port: Option<u16>) -> Result<bool, ConnectFailure> {
     let stack = &*namespace::current();
     let slot_id = socket_id as usize;
     let mut conns = stack.tcp.lock();
     let table = match conns.as_mut() {
         Some(t) => t,
-        None => return ConnectStatus::Failed,
+        None => return Err(ConnectFailure::Refused),
     };
     let Some(tcb) = table.get_mut(slot_id).and_then(Option::as_mut) else {
-        return ConnectStatus::Failed;
+        return Err(ConnectFailure::Refused);
     };
     if let Some(lp) = local_port {
         if tcb.local_port != lp {
             // Slot was reclaimed and reused: our connection is gone (reset).
-            return ConnectStatus::Failed;
+            return Err(ConnectFailure::Refused);
         }
     }
     match tcb.state {
         TcpState::Established => {
             tcb.waiting_tid = 0;
-            ConnectStatus::Established
+            Ok(true)
         }
-        TcpState::Closed => {
-            tcb.waiting_tid = 0;
+        state if state == TcpState::Closed || tcb.reset_received => {
+            let failure = tcb.connect_failure;
             remove_slot_hash(stack, table, slot_id);
             table[slot_id] = None;
-            ConnectStatus::Failed
+            Err(failure)
         }
-        _ if tcb.reset_received => {
-            remove_slot_hash(stack, table, slot_id);
-            table[slot_id] = None;
-            ConnectStatus::Failed
-        }
-        _ => ConnectStatus::InProgress,
+        _ => Ok(false),
     }
 }
 

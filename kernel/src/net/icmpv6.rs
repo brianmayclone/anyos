@@ -168,7 +168,15 @@ pub fn handle_icmpv6(stack: &super::namespace::NetworkNamespace, pkt: &Ipv6Packe
                 IpAddr::V6(Ipv6Addr(ip))
             };
             if icmp_type == 1 {
-                super::tcp::stream::unreachable(stack, address(16), address(32), &data[48..]);
+                use super::tcp::ConnectFailure::*;
+                // Codes of RFC 4443, meanings as in Linux.
+                let failure = match data[1] {
+                    0 => NetUnreachable,
+                    1 | 5 | 6 => Prohibited,
+                    4 => Refused,
+                    _ => HostUnreachable,
+                };
+                super::tcp::stream::unreachable(stack, address(16), address(32), &data[48..], failure);
             } else {
                 let mtu = u32::from_be_bytes([data[4], data[5], data[6], data[7]]) as usize;
                 super::tcp::stream::too_big(stack, address(16), address(32), &data[48..], mtu);
