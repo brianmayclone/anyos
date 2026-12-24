@@ -2,6 +2,7 @@
 //! address only, with its own keys and settings. Skipped without `sshd`.
 
 use libssh::keys::KeyPair;
+use libssh::sftp::{self, Kind, Link, Sftp};
 use libssh::{known_hosts, Client, Error, Event};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -210,4 +211,92 @@ fn terminal() {
 fn no_common_method() {
     let Some(server) = server("old", &["ed25519"], "Ciphers aes128-ctr") else { return };
     assert_eq!(Connection::new(server.port).event(), Err(Error::NoCommon("encryption")));
+}
+
+impl Link for Connection {
+    fn client(&mut self) -> &mut Client {
+        &mut self.client
+    }
+
+    fn poll(&mut self) -> Result<Option<Event>, String> {
+        if let Some(event) = self.client.next().map_err(|error| error.to_string())? {
+            return Ok(Some(event));
+        }
+        self.flush();
+        self.stream.set_read_timeout(Some(Duration::from_millis(5))).unwrap();
+        let mut buf = [0; 5000];
+        match self.stream.read(&mut buf) {
+            Ok(0) => return Err("connection closed".into()),
+            Ok(count) => self.client.feed(&buf[..count]),
+            Err(_) => {}
+        }
+        Ok(None)
+    }
+}
+
+#[test]
+fn files() {
+    let Some(server) = server("files", &["ed25519"], "RekeyLimit 4M") else { return };
+    let mut sftp = Sftp::open(Connection::sign_in(&server)).unwrap();
+    let base = server.dir.join("Grüße an alle");
+    let path = |name: &str| base.join(name).display().to_string();
+    sftp.make_folder(base.to_str().unwrap()).unwrap();
+    assert!(sftp.real_path(".").unwrap().starts_with('/'));
+
+    for size in [0, 1, 32 * 1024, 32 * 1024 + 1, 9_000_000] {
+        let content: Vec<u8> = (0..size as u32).map(|i| (i * 7 / 5) as u8).collect();
+        let mut rest = &content[..];
+        // Uneven pieces, as from a pipe
+        sftp.write(&path("a"), |buf| rest.read(&mut buf[..30_001]).map_err(|error| error.to_string())).unwrap();
+        assert!(std::fs::read(path("a")).unwrap() == content, "{size}");
+        let mut out = Vec::new();
+        sftp.read(&path("a"), |data| Ok(out.extend_from_slice(data))).unwrap();
+        assert!(out == content, "{size}");
+        assert_eq!(sftp.attributes(&path("a")).unwrap().size, size as u64);
+    }
+
+    // Errors of one file leave the connection usable.
+    let refused = |text: &str| Err(sftp::Error::Refused(text.into()));
+    assert_eq!(sftp.read(&path("missing"), |_| Ok(())), refused("no such file or folder"));
+    assert_eq!(sftp.write("/proc/version", |_| Ok(0)), refused("permission denied"));
+    assert_eq!(sftp.read(&path("a"), |_| Err("disk full".into())), Err(sftp::Error::Local("disk full".into())));
+    assert_eq!(sftp.write(&path("b"), |_| Err("unreadable".into())), Err(sftp::Error::Local("unreadable".into())));
+    assert!(matches!(sftp.write("/dev/full", |buf| Ok(buf.len())), Err(sftp::Error::Refused(_))));
+    // The size of this file is 0, but it has content.
+    let mut out = Vec::new();
+    sftp.read("/proc/version", |data| Ok(out.extend_from_slice(data))).unwrap();
+    assert!(out == std::fs::read("/proc/version").unwrap());
+
+    std::os::unix::fs::symlink("a", path("link")).unwrap();
+    sftp.make_folder(&path("sub")).unwrap();
+    std::fs::write(path("back\\slash"), "").unwrap();
+    for i in 0..500 {
+        std::fs::write(path(&format!("sub/{i:03}")), "x").unwrap();
+    }
+    let (entries, left_out) = sftp.list(base.to_str().unwrap()).unwrap();
+    let kinds: Vec<_> = entries.iter().map(|entry| (&entry.name[..], entry.attributes.kind)).collect();
+    assert_eq!(kinds, [("a", Kind::File), ("b", Kind::File), ("link", Kind::Link), ("sub", Kind::Folder)]);
+    assert_eq!(left_out, 1);
+    assert_eq!(sftp.attributes(&path("link")).unwrap().kind, Kind::File);
+    assert_eq!(sftp.link_attributes(&path("link")).unwrap().kind, Kind::Link);
+    let (entries, _) = sftp.list(&path("sub")).unwrap();
+    assert!(entries.len() == 500 && entries[499].name == "499");
+
+    sftp.rename(&path("a"), &path("c")).unwrap();
+    sftp.remove(&path("c")).unwrap();
+    assert!(!base.join("a").exists() && !base.join("c").exists());
+    assert!(sftp.remove_folder(&path("sub")).is_err());
+    assert!(sftp.list(&path("missing")).is_err());
+}
+
+#[test]
+fn no_file_transfer() {
+    let Some(server) = server("nofiles", &["ed25519"], "ForceCommand false\nDisableForwarding yes") else { return };
+    let mut connection = Connection::sign_in(&server);
+    let id = connection.client.open().unwrap();
+    assert_eq!(connection.event().unwrap(), Event::Opened(id));
+    connection.client.subsystem(id, "unknown").unwrap();
+    assert_eq!(connection.event().unwrap(), Event::Refused(id));
+    // Here the server takes the request, but the program ends at once.
+    assert!(matches!(Sftp::open(connection), Err(sftp::Error::Broken(_))));
 }

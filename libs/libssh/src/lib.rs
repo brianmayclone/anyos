@@ -12,6 +12,9 @@ mod cipher;
 mod client;
 pub mod keys;
 pub mod known_hosts;
+pub mod sftp;
+#[cfg(feature = "terminal")]
+pub mod copy;
 #[cfg(feature = "terminal")]
 pub mod terminal;
 mod transport;

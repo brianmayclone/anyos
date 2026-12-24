@@ -101,7 +101,8 @@ pub fn ask(prompt: &str) -> Option<String> {
             byte => line.push(byte),
         }
     }
-    None
+    // The last line of a file may have no line end.
+    String::from_utf8(line).ok().filter(|line| !line.is_empty())
 }
 
 pub struct Session {

@@ -3153,6 +3153,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "scp"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libssh",
+]
+
+[[package]]
 name = "screenshot"
 version = "0.1.0"
 dependencies = [
@@ -3271,6 +3279,14 @@ dependencies = [
  "libdisplay_client",
  "libimage_client",
  "libkeyring",
+]
+
+[[package]]
+name = "sftp"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libssh",
 ]
 
 [[package]]
