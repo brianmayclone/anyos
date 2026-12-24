@@ -33,7 +33,8 @@ def main():
         print("PASS", step, flush=True)
 
     with boot(args, disk, install=True) as guest:
-        guest.command("lxe apt install -y libsecret-tools dbus-daemon dbus-bin dbus-session-bus-common", 600)
+        # Every graphical program brings libxcb1; secret-tool alone does not.
+        guest.command("lxe apt install -y libxcb1 libsecret-tools dbus-daemon dbus-bin dbus-session-bus-common", 600)
         run(guest, "/bin/sh", "write")
         run(guest, "/bin/dash", "other")
         guest.command("sync")
