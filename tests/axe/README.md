@@ -541,3 +541,9 @@ picture, announces a file and then looks for music of the user. With songs in th
 folder and permission given, it also reads one by address, by path and from native code, and
 checks that it cannot change or delete it. The window shows `Passed`, the log ends with
 `MEDIA_TEST failures=0`.
+
+## Drag and drop
+
+`drag/` has a red and a green field. Drag the red one onto the green one, then across it and
+beside it. The green field says `Passed 1`, then `Passed 2`. The log shows the events after
+`DRAG_TEST`.

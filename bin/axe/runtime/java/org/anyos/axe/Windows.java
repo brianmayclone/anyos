@@ -139,6 +139,8 @@ final class Windows {
     }
 
     static synchronized Win focused() { return focused; }
+    static synchronized List<Win> all() { return new ArrayList<>(windows); }
+    static SurfaceControl root() { return root; }
 
     /** The topmost touchable window at a point. Modal windows take all input. */
     static synchronized Win hit(float x, float y) {
@@ -277,7 +279,16 @@ final class Windows {
                 if (focused == w) focused = null;
             }
             refresh();
+            Drag.closed(w);
         }
+        IBinder performDrag(IWindow c, int flags, SurfaceControl shadow, int source, float x, float y, float dx, float dy,
+                android.content.ClipData data) {
+            return Drag.start(flags, shadow, x, y, dx, dy, data);
+        }
+        void reportDropResult(IWindow c, boolean taken) { Drag.report(c, taken); }
+        void cancelDragAndDrop(IBinder token, boolean skipAnimation) { Drag.cancel(token); }
+        void dragRecipientEntered(IWindow c) {}
+        void dragRecipientExited(IWindow c) {}
         boolean cancelDraw(IWindow c) { return false; }
         boolean outOfMemory(IWindow c) { return false; }
         boolean performHapticFeedback(int effect, boolean always) { return false; }

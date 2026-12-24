@@ -90,8 +90,22 @@ final class Input {
                 new MotionEvent.PointerCoords[] {c}, 0, 0, 1, 1, 0, 0, source, 0);
     }
 
+    /** A drag takes over the pointer, the window sees its touch end. False: nothing is pressed. */
+    static boolean release() {
+        if (!pressing) return false;
+        if (captured != null) send(captured, motion(MotionEvent.ACTION_CANCEL, down, 0, 0, InputDevice.SOURCE_TOUCHSCREEN));
+        pressing = false;
+        captured = null;
+        return true;
+    }
+
     /** Actions: 0 press, 1 release, 2 move. */
     private static void pointer(int action, float x, float y) {
+        if (action != 0 && Drag.active()) {
+            if (action == 1) Drag.drop(x, y);
+            else Drag.move(x, y);
+            return;
+        }
         if (action == 0) {
             pressing = true;
             captured = Windows.hit(x, y);

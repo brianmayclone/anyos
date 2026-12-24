@@ -42,6 +42,8 @@ int front;      // The process whose activity is on top, 0 for this one.
 int out_fd = -1, in_fd = -1;
 
 struct Rect { int l = 0, t = 0, r = -1, b = -1; bool valid() const { return r > l && b > t; } };
+struct Queue;
+std::vector<Queue *> orphans;  // To be destroyed without the mutex.
 struct Layer {
   std::atomic<int> refs{1};
   Layer *parent = nullptr, *relative = nullptr;
@@ -53,6 +55,8 @@ struct Layer {
   bool hidden = false, opaque = false, solid = false;
   Rect crop, dest, source;
   AHardwareBuffer *buffer = nullptr;
+  int width = 0, height = 0;
+  Queue *own = nullptr;  // For an app that draws into the layer itself.
 };
 Layer *root;
 
@@ -77,8 +81,10 @@ void order_by(Layer *l, Layer *other) {  // Caller holds the mutex. Null: by the
   l->relative = other;
   if (other) other->relatives.push_back(l);
 }
+void orphan(Queue *q);
 void release(Layer *l) {  // Caller holds the mutex.
   if (!l || --l->refs) return;
+  if (l->own) orphan(l->own);
   for (Layer *c : l->children) c->parent = nullptr;
   attach(l, nullptr);
   order_by(l, nullptr);
@@ -418,16 +424,22 @@ template <class F> void step(jlong t, jlong layer, F f) {
 jlong zero() { return 0; }
 
 // SurfaceControl
-jlong sc_create(JNIEnv *, jclass, jobject, jstring, jint, jint, jint, jint flags, jlong parent, jobject) {
+jlong sc_create(JNIEnv *, jclass, jobject, jstring, jint w, jint h, jint, jint flags, jlong parent, jobject) {
   std::lock_guard<std::mutex> g(mutex);
   auto *l = new Layer;
   l->hidden = flags & 4;
+  l->width = w;
+  l->height = h;
   l->opaque = flags & 0x400;
   l->solid = (flags & 0xf0000) == 0x20000;
   attach(l, (Layer *)parent);
   return (jlong)l;
 }
-void sc_free(void *p) { std::lock_guard<std::mutex> g(mutex); release((Layer *)p); invalidate(); }
+void destroy_orphans();
+void sc_free(void *p) {
+  { std::lock_guard<std::mutex> g(mutex); release((Layer *)p); invalidate(); }
+  destroy_orphans();
+}
 jlong sc_finalizer(JNIEnv *, jclass) { return (jlong)sc_free; }
 jlong sc_copy(JNIEnv *, jclass, jlong l) { retain((Layer *)l); return l; }
 jlong sc_handle(JNIEnv *, jclass, jlong l) { return l; }
@@ -671,6 +683,12 @@ void q_destroy(JNIEnv *, jclass, jlong p) {
   for (AHardwareBuffer *b : q->converted) if (b) AHardwareBuffer_release(b);
   delete q;
 }
+void orphan(Queue *q) { q->layer = nullptr; orphans.push_back(q); }
+void destroy_orphans() {
+  std::vector<Queue *> all;
+  { std::lock_guard<std::mutex> g(mutex); all.swap(orphans); }
+  for (Queue *q : all) q_destroy(nullptr, nullptr, (jlong)q);
+}
 jlong q_frame(JNIEnv *, jclass, jlong p) { return ((Queue *)p)->frames; }
 jboolean q_same(JNIEnv *, jclass, jlong p, jlong l) { return ((Queue *)p)->layer == (Layer *)l; }
 void q_merge(JNIEnv *e, jclass c, jlong, jlong t, jlong) { t_apply(e, c, t, false); }
@@ -698,6 +716,22 @@ jlong surface_from_queue(JNIEnv *e, jclass c, jlong current, jlong p) {
   e->DeleteLocalRef(s);
   return native;
 }
+
+jlong surface_from_layer(JNIEnv *e, jclass c, jlong current, jlong layer) {
+  auto *l = (Layer *)layer;
+  if (!l) return 0;
+  Queue *q;
+  { std::lock_guard<std::mutex> g(mutex); q = l->own; }
+  if (!q) {
+    q = (Queue *)q_create(e, c, nullptr, false);
+    q_update(e, c, (jlong)q, 0, l->width, l->height, 0);
+    std::lock_guard<std::mutex> g(mutex);
+    q->layer = l;  // Not counted: the layer owns the queue.
+    l->own = q;
+  }
+  return surface_from_queue(e, c, current, (jlong)q);
+}
+jlong surface_of_layer(JNIEnv *e, jclass c, jlong layer) { return surface_from_layer(e, c, 0, layer); }
 
 jlong session_create(JNIEnv *, jclass) { return 1; }
 
@@ -734,8 +768,8 @@ void redirect(JNIEnv *e, const char *name, void (*f)(void *)) {
 void host_bind(JNIEnv *e, jclass) {
   bind(e, "android/view/Surface", {
       {"nativeGetFromBlastBufferQueue", "(JJ)J", (void *)surface_from_queue},
-      {"nativeGetFromSurfaceControl", "(JJ)J", (void *)zero},
-      {"nativeCreateFromSurfaceControl", "(J)J", (void *)zero}});
+      {"nativeGetFromSurfaceControl", "(JJ)J", (void *)surface_from_layer},
+      {"nativeCreateFromSurfaceControl", "(J)J", (void *)surface_of_layer}});
   bind(e, "android/view/SurfaceSession", {{"nativeCreate", "()J", (void *)session_create}});
   bind(e, "android/graphics/BLASTBufferQueue", {
       {"nativeCreate", "(Ljava/lang/String;Z)J", (void *)q_create},
