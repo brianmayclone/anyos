@@ -407,7 +407,7 @@ fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
 }
 
 /// Write captured output to redirect target — delegates to anyos_std::shell.
-fn write_redirect(redirect: &mut Redirect, data: &str) {
+fn write_redirect(redirect: &mut Redirect, data: impl AsRef<[u8]>) {
     anyos_std::shell::write_redirect(redirect, data)
 }
 
@@ -3164,13 +3164,12 @@ impl Shell {
                     if n == 0 || n == u32::MAX {
                         break;
                     }
-                    if let Ok(s) = core::str::from_utf8(&read_buf[..n as usize]) {
-                        if let Some(ref mut redir) = fp.redirect {
-                            write_redirect(redir, s);
-                        } else {
-                            buf.current_fg = COLOR_FG;
-                            buf.write_str(s);
-                        }
+                    let data = &read_buf[..n as usize];
+                    if let Some(ref mut redir) = fp.redirect {
+                        write_redirect(redir, data);
+                    } else if let Ok(s) = core::str::from_utf8(data) {
+                        buf.current_fg = COLOR_FG;
+                        buf.write_str(s);
                     }
                 }
             }
@@ -3183,13 +3182,12 @@ impl Shell {
                         if n == 0 || n == u32::MAX {
                             break;
                         }
-                        if let Ok(s) = core::str::from_utf8(&read_buf[..n as usize]) {
-                            if let Some(ref mut redir) = fp.redirect {
-                                write_redirect(redir, s);
-                            } else {
-                                buf.current_fg = COLOR_FG;
-                                buf.write_str(s);
-                            }
+                        let data = &read_buf[..n as usize];
+                        if let Some(ref mut redir) = fp.redirect {
+                            write_redirect(redir, data);
+                        } else if let Ok(s) = core::str::from_utf8(data) {
+                            buf.current_fg = COLOR_FG;
+                            buf.write_str(s);
                         }
                     }
                     ipc::pipe_close(fp.pipe_id);
@@ -4456,10 +4454,8 @@ fn render_pane_to_canvas(
 
             // Apply reverse video attribute
             if attr & ATTR_REVERSE != 0 {
-                core::mem::swap(&mut fg, &mut cell_bg);
-                if cell_bg == 0 {
-                    cell_bg = bg;
-                }
+                // 0 is the background of the window.
+                (fg, cell_bg) = (if cell_bg == 0 { bg } else { cell_bg }, fg);
             }
 
             let selected = if let Some((ref s, ref e)) = sel_range {
@@ -4976,6 +4972,10 @@ fn read_child(fp: &mut ForegroundProcess, buf: &mut TerminalBuffer, limit: usize
     if fp.pipe_id == 0 {
         return false;
     }
+    if let Some(redirect) = &mut fp.redirect {
+        save_child(fp.pipe_id, redirect, limit == usize::MAX);
+        return false;
+    }
     let mut bytes = [0u8; 2048];
     let mut changed = false;
     for _ in 0..limit {
@@ -4984,23 +4984,38 @@ fn read_child(fp: &mut ForegroundProcess, buf: &mut TerminalBuffer, limit: usize
             break;
         }
         let data = &bytes[..n as usize];
-        if let Some(ref mut redir) = fp.redirect {
-            if let Ok(s) = core::str::from_utf8(data) {
-                write_redirect(redir, s);
-            }
-        } else {
-            buf.child_bytes(data, fp.filter_progress);
-            let replies = core::mem::take(&mut buf.replies);
-            if fp.stdin_pipe != 0 && !replies.is_empty() {
-                ipc::pipe_write(fp.stdin_pipe, &replies);
-            }
-            if let Some(text) = buf.copied.take() {
-                anyui::clipboard_set(&text);
-            }
-            changed = true;
+        buf.child_bytes(data, fp.filter_progress);
+        let replies = core::mem::take(&mut buf.replies);
+        if fp.stdin_pipe != 0 && !replies.is_empty() {
+            ipc::pipe_write(fp.stdin_pipe, &replies);
         }
+        if let Some(text) = buf.copied.take() {
+            anyui::clipboard_set(&text);
+        }
+        changed = true;
     }
     changed
+}
+
+/// Writes the output of a program to its file. A program that writes a lot
+/// gets part of each timer tick, the window needs the rest.
+fn save_child(pipe: u32, redirect: &mut Redirect, all: bool) {
+    let mut bytes = alloc::vec![0u8; 64 * 1024];
+    let start = anyos_std::sys::uptime_ms();
+    let mut any = false;
+    while all || anyos_std::sys::uptime_ms().wrapping_sub(start) < 25 {
+        match ipc::pipe_read(pipe, &mut bytes) {
+            0 | u32::MAX if any && !all => {
+                any = false;
+                process::sleep(1);
+            }
+            0 | u32::MAX => return,
+            n => {
+                any = true;
+                write_redirect(redirect, &bytes[..n as usize]);
+            }
+        }
+    }
 }
 
 fn poll_session(sess: &mut Session, focused: bool, now: u32) {

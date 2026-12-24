@@ -174,6 +174,25 @@ fn write_inner(pipe_id: u32, data: &[u8], notify_pty: bool) -> u32 {
     written
 }
 
+/// Write all of `data` to the output pipe of a program, 0 for none. A full
+/// pipe blocks the writer until the reader drains it. Stops if the reader
+/// exited or the pipe was destroyed.
+pub fn write_all(pipe_id: u32, mut data: &[u8], notify_pty: bool) {
+    while pipe_id != 0 && !data.is_empty() {
+        match write_inner(pipe_id, data, notify_pty) {
+            u32::MAX => break,
+            0 => {
+                if is_reader_gone(pipe_id) || crate::task::scheduler::user_retirement_requested() {
+                    break;
+                }
+                let wake_at = crate::arch::hal::timer_current_ticks().wrapping_add(1);
+                crate::task::scheduler::sleep_until(wake_at);
+            }
+            n => data = &data[n as usize..],
+        }
+    }
+}
+
 /// Read available data from a pipe. Returns bytes read, or u32::MAX if pipe not found.
 /// Non-blocking: returns 0 if the pipe is empty.
 pub fn read(pipe_id: u32, buf: &mut [u8]) -> u32 {

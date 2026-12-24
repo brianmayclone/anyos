@@ -400,12 +400,12 @@ pub fn write_slave(id: u32, data: &[u8]) -> u32 {
             out.push(byte);
         }
         if out.len() >= 4096 {
-            let _ = crate::ipc::pipe::write_no_pty_notify(output_pipe, &out);
+            crate::ipc::pipe::write_all(output_pipe, &out, false);
             out.clear();
         }
     }
     if !out.is_empty() {
-        let _ = crate::ipc::pipe::write_no_pty_notify(output_pipe, &out);
+        crate::ipc::pipe::write_all(output_pipe, &out, false);
     }
     data.len() as u32
 }

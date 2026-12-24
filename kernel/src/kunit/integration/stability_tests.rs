@@ -58,6 +58,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_pty_keys,
         },
         TestCase {
+            name: "pty_output_waits_for_reader",
+            run: test_pty_output,
+        },
+        TestCase {
             name: "desktop_keys_stay_with_compositor",
             run: test_console_keys,
         },
@@ -268,6 +272,50 @@ fn test_pty_keys(ctx: &mut TestContext) {
     ctx.expect_true(echo(b"e") == b"e", "echo is back");
     ctx.expect_false(pty::set_keys(0, tid, true), "no terminal");
 
+    pty::destroy(id);
+    pipe::close(input);
+    pipe::close(output);
+}
+
+static OUTPUT_PTY: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+const OUTPUT_LINES: usize = 60_000;
+
+extern "C" fn write_pty_output() {
+    let id = OUTPUT_PTY.load(core::sync::atomic::Ordering::Acquire);
+    for _ in 0..OUTPUT_LINES / 100 {
+        crate::ipc::pty::write_slave(id, &b"0123456789\n".repeat(100));
+    }
+    scheduler::exit_current(0);
+}
+
+/// More output than the pipe holds must arrive complete at a slow reader.
+fn test_pty_output(ctx: &mut TestContext) {
+    use crate::ipc::{pipe, pty};
+    let (input, output) = (pipe::create("kunit_out_in"), pipe::create("kunit_out_out"));
+    let id = pty::create(input, output);
+    OUTPUT_PTY.store(id, core::sync::atomic::Ordering::Release);
+    scheduler::spawn(write_pty_output, 100, "kunit/pty_output");
+
+    let mut buf = alloc::vec![0u8; 16 * 1024];
+    let (mut bytes, mut lines, mut idle) = (0, 0, 0);
+    while idle < 500 && lines < OUTPUT_LINES {
+        // Slower than the writer, so that the pipe fills up.
+        scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(1));
+        match pipe::read(output, &mut buf) {
+            0 | u32::MAX => idle += 1,
+            n => {
+                idle = 0;
+                bytes += n as usize;
+                lines += buf[..n as usize].iter().filter(|b| **b == b'\n').count();
+            }
+        }
+    }
+    ctx.expect_eq(lines, OUTPUT_LINES, "every line");
+    ctx.expect_eq(bytes, OUTPUT_LINES * 12, "every byte");
+
+    pipe::set_reader_gone(output);
+    pty::write_slave(id, &alloc::vec![b'x'; 300 * 1024]);
+    ctx.expect_true(true, "does not wait for a reader that has ended");
     pty::destroy(id);
     pipe::close(input);
     pipe::close(output);

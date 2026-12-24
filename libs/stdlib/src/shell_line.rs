@@ -9,6 +9,8 @@ use alloc::vec::Vec;
 pub struct Redirect {
     pub target: String,
     pub append: bool,
+    /// The open file after the first output.
+    pub(crate) file: Option<alloc::rc::Rc<crate::fs::File>>,
 }
 
 /// Input redirect descriptor.
@@ -132,15 +134,9 @@ pub fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
             let cmd_part = line[..pos].trim();
             let after = line[pos + pattern.len()..].trim_start();
 
-            // 2>&1: redirect stderr to stdout — treat as /dev/null for display
+            // 2>&1: errors already go the same way as the output.
             if pattern == "2>&1" {
-                return (
-                    String::from(cmd_part),
-                    Some(Redirect {
-                        target: String::from("/dev/null"),
-                        append: false,
-                    }),
-                );
+                return parse_redirects(format!("{} {}", cmd_part, after).trim_end(), cwd);
             }
 
             let (target, rest) = split_target(after);
@@ -160,6 +156,7 @@ pub fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
                 Some(Redirect {
                     target: abs_target,
                     append: is_append,
+                    file: None,
                 }),
             );
         }

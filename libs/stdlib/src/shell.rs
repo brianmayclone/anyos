@@ -67,23 +67,24 @@ pub fn join(tokens: &[String]) -> String {
 
 // ─── Redirect output ────────────────────────────────────────────────────────
 
-/// Write data to a redirect target file. On first `>` call the file is
-/// truncated; subsequent calls (after `append` flips to true) append.
-pub fn write_redirect(redirect: &mut Redirect, data: &str) {
+/// Write data to a redirect target file. The first call opens it, and empties
+/// it for `>`. It stays open until the redirect is dropped.
+pub fn write_redirect(redirect: &mut Redirect, data: impl AsRef<[u8]>) {
     if redirect.target == "/dev/null" {
         return;
     }
-    if redirect.append {
-        // Preserve arbitrary existing bytes and avoid rereading the entire
-        // destination for every chunk of a long-running command.
-        use crate::fs::Write;
-        let flags = fs::O_WRITE | fs::O_CREATE | fs::O_APPEND;
-        if let Ok(mut file) = fs::File::open_with(&redirect.target, flags) {
-            let _ = file.write_all(data.as_bytes());
+    if redirect.file.is_none() {
+        let mode = if redirect.append { fs::O_APPEND } else { fs::O_TRUNC };
+        let flags = fs::O_WRITE | fs::O_CREATE | mode;
+        redirect.file = fs::File::open_with(&redirect.target, flags).ok().map(alloc::rc::Rc::new);
+    }
+    let Some(file) = &redirect.file else { return };
+    let mut data = data.as_ref();
+    while !data.is_empty() {
+        match fs::write(file.fd(), data) {
+            0 | u32::MAX => return,
+            n => data = &data[(n as usize).min(data.len())..],
         }
-    } else {
-        let _ = fs::write_bytes(&redirect.target, data.as_bytes());
-        redirect.append = true; // next chunk appends
     }
 }
 

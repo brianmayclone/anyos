@@ -135,7 +135,7 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                     // Bidirectional streams without a terminal carry private
                     // protocol data, including MCP accessibility snapshots.
                     let pipe_id = crate::task::scheduler::current_thread_stdout_pipe();
-                    write_stdout_pipe(pipe_id, &buf);
+                    crate::ipc::pipe::write_all(pipe_id, &buf, true);
                     if crate::drivers::serial::is_verbose()
                         && (pipe_id == 0 || crate::task::scheduler::current_thread_stdin_pipe() == 0
                             || crate::task::scheduler::current_thread_pty_id() != 0)
@@ -333,30 +333,6 @@ fn read_pty_to_user(pty_id: u32, buf_ptr: u64, len: usize, blocking: bool) -> u3
     n
 }
 
-/// Write all of `data` to the output pipe of a program, 0 for none. A full
-/// pipe blocks the writer until the reader drains it. Stops if the reader
-/// exited or the pipe was destroyed.
-fn write_stdout_pipe(pipe_id: u32, data: &[u8]) {
-    let mut off = 0usize;
-    while pipe_id != 0 && off < data.len() {
-        let n = crate::ipc::pipe::write(pipe_id, &data[off..]);
-        if n == u32::MAX {
-            break;
-        }
-        if n != 0 {
-            off += n as usize;
-            continue;
-        }
-        if crate::ipc::pipe::is_reader_gone(pipe_id)
-            || crate::task::scheduler::user_retirement_requested()
-        {
-            break;
-        }
-        let wake_at = crate::arch::hal::timer_current_ticks().wrapping_add(1);
-        crate::task::scheduler::sleep_until(wake_at);
-    }
-}
-
 /// Write a kernel-owned byte slice to an fd, mirroring `sys_write`'s FD-kind
 /// dispatch. wxe console services synthesize bytes (e.g. UTF-16 → UTF-8) and so
 /// cannot hand a user pointer to `sys_write`; this is their write path.
@@ -382,7 +358,7 @@ pub fn write_fd_kernel(fd: u32, data: &[u8]) -> u32 {
             FdKind::PipeWrite { pipe_id } | FdKind::PipeReadWrite { pipe_id } => crate::ipc::anon_pipe::write(pipe_id, data),
             FdKind::Tty => {
                 let pipe_id = crate::task::scheduler::current_thread_stdout_pipe();
-                write_stdout_pipe(pipe_id, data);
+                crate::ipc::pipe::write_all(pipe_id, data, true);
                 serial_echo(data);
                 data.len() as u32
             }
@@ -395,7 +371,7 @@ pub fn write_fd_kernel(fd: u32, data: &[u8]) -> u32 {
         None => {
             if fd == 1 || fd == 2 {
                 let pipe_id = crate::task::scheduler::current_thread_stdout_pipe();
-                write_stdout_pipe(pipe_id, data);
+                crate::ipc::pipe::write_all(pipe_id, data, true);
                 serial_echo(data);
                 data.len() as u32
             } else {

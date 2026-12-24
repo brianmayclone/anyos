@@ -168,6 +168,10 @@ fn pump_pipe(pipe: u32, keys: u32, tid: u32, redirect: Option<Redirect>) -> u32 
 /// Write `buf[..len]` to the console or the redirect target. A character that
 /// is not complete yet moves to the start of `buf`; returns its length.
 fn write_output(buf: &mut [u8], len: usize, redirect: &mut Option<Redirect>) -> usize {
+    if let Some(redirect) = redirect {
+        shell::write_redirect(redirect, &buf[..len]);
+        return 0;
+    }
     let mut at = 0;
     while at < len {
         let (valid, skip) = match core::str::from_utf8(&buf[at..len]) {
@@ -175,12 +179,7 @@ fn write_output(buf: &mut [u8], len: usize, redirect: &mut Option<Redirect>) -> 
             Err(error) => (error.valid_up_to(), error.error_len().unwrap_or(0)),
         };
         if let Ok(text) = core::str::from_utf8(&buf[at..at + valid]) {
-            match redirect {
-                Some(ref mut r) => shell::write_redirect(r, text),
-                None => {
-                    sys::con_write(text);
-                }
-            }
+            sys::con_write(text);
         }
         at += valid + skip;
         if skip == 0 {

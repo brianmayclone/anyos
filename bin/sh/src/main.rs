@@ -73,7 +73,7 @@ fn relay(
         }
         let data = &buf[..count as usize];
         if let Some(target) = redirect.as_mut() {
-            shell::write_redirect(target, &String::from_utf8_lossy(data));
+            shell::write_redirect(target, data);
         } else {
             fs::write(1, data);
         }
