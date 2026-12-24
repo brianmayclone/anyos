@@ -433,23 +433,34 @@ impl Renderer {
         let atlas_tex = texture(atlas_w, atlas_h, &atlas.color, gl::GL_LINEAR);
         let mut terrain_tex = atlas_tex;
         let normal_tex;
+        let begin = anyos_std::sys::uptime_ms();
         if rich {
-            use crate::textures::{with_borders, WIDE};
-            terrain_tex = texture(WIDE as u32, WIDE as u32, &with_borders(&atlas.color), gl::GL_LINEAR);
-            normal_tex = texture(WIDE as u32, WIDE as u32, &with_borders(&atlas.normals), gl::GL_LINEAR);
+            use crate::textures::{fine_tiles, FINE, WIDE};
+            let empty = alloc::vec![0; WIDE * WIDE * 4];
+            let pair = [(); 2].map(|_| texture(WIDE as u32, WIDE as u32, &empty, gl::GL_LINEAR));
+            let side = (FINE + FINE / 4) as i32;
+            for (at, parts) in fine_tiles() {
+                for (id, pixels) in pair.iter().zip(&parts) {
+                    gl::bind_texture(gl::GL_TEXTURE_2D, *id);
+                    gl::tex_sub_image_2d(gl::GL_TEXTURE_2D, 0, at.map(|v| v as i32), [side; 2], gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, pixels);
+                }
+            }
+            [terrain_tex, normal_tex] = pair;
         } else {
             normal_tex = texture(atlas_w, atlas_h, &atlas.normals, gl::GL_LINEAR);
         }
         if rich {
-            // Three smaller levels keep eight texels per tile. Below that
+            // Five smaller levels keep eight texels per tile. Below that
             // neighbouring materials of the atlas would run together.
             for id in [terrain_tex, normal_tex] {
                 gl::bind_texture(gl::GL_TEXTURE_2D, id);
                 gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MIN_FILTER, gl::GL_LINEAR_MIPMAP_LINEAR as i32);
-                gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MAX_LEVEL, 3);
+                gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MAX_LEVEL, 5);
                 gl::generate_mipmap(gl::GL_TEXTURE_2D);
             }
         }
+
+        anyos_std::println!("forger: textures painted in {} ms", anyos_std::sys::uptime_ms().wrapping_sub(begin));
 
         // -- Sky quad VBO --
         let sky_verts: [f32; 12] = [

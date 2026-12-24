@@ -47,9 +47,15 @@ impl Site {
     }
 }
 
+/// The square of the map a column is in.
+pub fn square(x: i32, z: i32) -> (i32, i32) {
+    (x.div_euclid(SQUARE), z.div_euclid(SQUARE))
+}
+
 /// The place whose ground reaches this column.
 pub fn near(seed: u32, x: i32, z: i32) -> Option<Site> {
-    site(seed, x.div_euclid(SQUARE), z.div_euclid(SQUARE))
+    let (rx, rz) = square(x, z);
+    site(seed, rx, rz)
 }
 
 pub fn site(seed: u32, rx: i32, rz: i32) -> Option<Site> {
@@ -140,6 +146,21 @@ impl House {
     /// Half of the length on both axes.
     fn half(&self) -> (i32, i32) {
         if self.n >> 4 & 1 == 0 { (3, 4) } else { (4, 3) }
+    }
+
+    /// Walls, corners, roof and foundation.
+    fn stuff(&self) -> [u8; 4] {
+        [
+            [block::WOOD_PLANKS, block::WOOD_LOG, block::BRICK, block::COBBLESTONE],
+            [block::BRICK, block::WOOD_LOG, block::WOOD_PLANKS, block::STONE],
+            [block::COBBLESTONE, block::WOOD_LOG, block::WOOD_PLANKS, block::COBBLESTONE],
+            [block::CLAY, block::WOOD_LOG, block::WOOD_PLANKS, block::COBBLESTONE],
+        ][self.n as usize % 4]
+    }
+
+    /// Height of the walls.
+    fn tall(&self) -> i32 {
+        4 + (self.n >> 6 & 1) as i32
     }
 
     /// The free cell in front of the door.
@@ -240,16 +261,11 @@ fn garden(p: &mut Plot, [x, h, z]: [i32; 3]) {
 
 fn house(p: &mut Plot, home: &House) {
     let House { middle: [x, h, z], door, n, .. } = *home;
-    let [wall, post, roof, base] = [
-        [block::WOOD_PLANKS, block::WOOD_LOG, block::BRICK, block::COBBLESTONE],
-        [block::BRICK, block::WOOD_LOG, block::WOOD_PLANKS, block::STONE],
-        [block::COBBLESTONE, block::WOOD_LOG, block::WOOD_PLANKS, block::COBBLESTONE],
-        [block::CLAY, block::WOOD_LOG, block::WOOD_PLANKS, block::COBBLESTONE],
-    ][n as usize % 4];
+    let [wall, post, roof, base] = home.stuff();
     // The ridge runs along the longer side.
     let (rx, rz) = home.half();
     let along_x = rx > rz;
-    let tall = 4 + (n >> 6 & 1) as i32;
+    let tall = home.tall();
     for dx in -rx - 1..=rx + 1 {
         for dz in -rz - 1..=rz + 1 {
             let (px, pz) = (x + dx, z + dz);
@@ -385,4 +401,45 @@ fn temple(p: &mut Plot, site: &Site) {
     p.put(x, h + 2, z - 3, block::DIAMOND_ORE);
     p.put(x - 1, h + 1, z - 3, block::SANDSTONE);
     p.put(x + 1, h + 1, z - 3, block::SANDSTONE);
+}
+
+/// A body with four sides: rectangles below and above, of one stuff.
+pub struct Shape {
+    pub stuff: u8,
+    pub middle: [f32; 2],
+    /// Half the sides below and above.
+    pub below: [f32; 2],
+    pub above: [f32; 2],
+    /// From where to where it goes up.
+    pub height: [f32; 2],
+}
+
+/// What is seen of a place from afar.
+pub fn shapes(site: &Site) -> alloc::vec::Vec<Shape> {
+    let [x, h, z] = site.pos.map(|v| v as f32);
+    let ground = h + 1.0;
+    let mut out = alloc::vec::Vec::new();
+    let mut add = |stuff, middle: [f32; 2], below, above, height: [f32; 2]| out.push(Shape { stuff, middle, below, above, height });
+    match site.kind {
+        Kind::Village => {
+            for home in houses(site) {
+                let ([mx, _, mz], (rx, rz)) = (home.middle, home.half());
+                let middle = [mx as f32 + 0.5, mz as f32 + 0.5];
+                let [wall, _, roof, _] = home.stuff();
+                let half = [rx as f32 + 0.5, rz as f32 + 0.5];
+                let eaves = ground + home.tall() as f32 - 0.5;
+                add(wall, middle, half, half, [h, eaves]);
+                // The ridge runs along the longer side.
+                let ridge = if rx > rz { [half[0] + 1.0, 0.3] } else { [0.3, half[1] + 1.0] };
+                add(roof, middle, [half[0] + 1.0, half[1] + 1.0], ridge, [eaves, eaves + rx.min(rz) as f32 + 1.5]);
+            }
+            let middle = [x + 0.5, z + 0.5];
+            add(block::COBBLESTONE, middle, [2.5, 2.5], [2.5, 2.5], [h, ground + 1.0]);
+            add(block::WOOD_LOG, middle, [1.9, 1.9], [1.9, 1.9], [ground + 1.0, ground + 3.0]);
+            add(block::WOOD_PLANKS, middle, [2.5, 2.5], [1.2, 1.2], [ground + 3.0, ground + 5.0]);
+        }
+        Kind::Tower => add(block::COBBLESTONE, [x + 0.5, z + 0.5], [4.0, 4.0], [3.7, 3.7], [h, ground + 10.0]),
+        Kind::Temple => add(block::SANDSTONE, [x + 0.5, z + 0.5], [10.5, 10.5], [0.5, 0.5], [h, ground + 10.5]),
+    }
+    out
 }

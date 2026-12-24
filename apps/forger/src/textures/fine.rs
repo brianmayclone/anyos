@@ -1,0 +1,469 @@
+//! Materials painted in any size. Everything here is given in parts of a
+//! tile, so a graphics card gets four times the detail of the small atlas
+//! from the same description, and all patterns go on without a seam.
+
+use alloc::vec::Vec;
+
+use super::{material, Color, BENCH_TOP, CANOPY, CUT_LOG, DARK, FUR, GRASS_BANK, HAIR, HUSK, METAL, NEEDLE_TOP, RED, SHIRT, SHIRT_END, SKIN, TEX_SIZE, TROUSERS, WOOL};
+use crate::block;
+use crate::math::{sin_cos, sqrt};
+
+/// Colour from 0 to 255, height in parts of a tile times 256.
+type Point = ([f32; 3], f32);
+
+fn floor(x: f32) -> i32 {
+    let whole = x as i32;
+    whole - (whole as f32 > x) as i32
+}
+
+fn hash(x: i32, y: i32, seed: u32) -> u32 {
+    let mut h = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263) ^ seed.wrapping_mul(2_654_435_761);
+    h = (h ^ h >> 15).wrapping_mul(0x85EB_CA6B);
+    h = (h ^ h >> 13).wrapping_mul(0xC2B2_AE35);
+    h ^ h >> 16
+}
+
+/// From zero to one.
+fn chance(x: i32, y: i32, seed: u32) -> f32 {
+    (hash(x, y, seed) >> 8) as f32 / 16_777_216.0
+}
+
+fn smooth(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The place on the tile, wherever it goes on beside it.
+fn turn(x: f32) -> f32 {
+    x - floor(x) as f32
+}
+
+/// Soft noise from -1 to 1 with `fx` by `fy` waves on the tile.
+fn noise(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> f32 {
+    let (x, y) = (u * fx as f32, v * fy as f32);
+    let (ix, iy) = (floor(x), floor(y));
+    let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (dx, dy) = (ease(x - ix as f32), ease(y - iy as f32));
+    let at = |a: i32, b: i32| chance((ix + a).rem_euclid(fx), (iy + b).rem_euclid(fy), seed);
+    let row = |b| at(0, b) + (at(1, b) - at(0, b)) * dx;
+    (row(0) + (row(1) - row(0)) * dy) * 2.0 - 1.0
+}
+
+/// Four octaves of it.
+fn cloud(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> f32 {
+    noise(u, v, fx, fy, seed) * 0.5
+        + noise(u, v, fx * 2, fy * 2, seed + 1) * 0.26
+        + noise(u, v, fx * 4, fy * 4, seed + 2) * 0.15
+        + noise(u, v, fx * 8, fy * 8, seed + 3) * 0.09
+}
+
+/// Thin lines where noise changes its sign, one on the line.
+fn crack(u: f32, v: f32, f: i32, seed: u32, width: f32) -> f32 {
+    let n = noise(u, v, f, f, seed) + 0.45 * noise(u, v, f * 3, f * 3, seed + 1) + 0.2 * noise(u, v, f * 8, f * 8, seed + 2);
+    1.0 - smooth(0.0, width, n.abs())
+}
+
+/// Stones side by side: way to the gap in parts of a stone, and its number.
+fn stones(u: f32, v: f32, fx: i32, fy: i32, seed: u32) -> (f32, u32) {
+    let (x, y) = (u * fx as f32, v * fy as f32);
+    let (ix, iy) = (floor(x), floor(y));
+    let (mut first, mut second, mut number) = (9.0f32, 9.0f32, 0);
+    for (a, b) in (0..9).map(|i| (ix + i % 3 - 1, iy + i / 3 - 1)) {
+        let (wx, wy) = (a.rem_euclid(fx), b.rem_euclid(fy));
+        let (dx, dy) = (a as f32 + 0.5 + (chance(wx, wy, seed) - 0.5) * 0.8 - x, b as f32 + 0.5 + (chance(wx, wy, seed + 1) - 0.5) * 0.8 - y);
+        let far = sqrt(dx * dx + dy * dy);
+        if far < first {
+            (second, first, number) = (first, far, hash(wx, wy, seed + 2));
+        } else if far < second {
+            second = far;
+        }
+    }
+    (second - first, number)
+}
+
+fn tint(base: [f32; 3], light: f32) -> [f32; 3] {
+    base.map(|c| c + light)
+}
+
+fn blend(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+fn rock(u: f32, v: f32) -> Point {
+    let broad = cloud(u, v, 4, 6, 100);
+    let layers = noise(u, v + broad * 0.06, 3, 14, 104);
+    let grain = noise(u, v, 90, 90, 105);
+    let fleck = smooth(0.72, 0.95, noise(u, v, 60, 60, 106));
+    let line = crack(u, v, 3, 107, 0.035) * smooth(0.0, 0.5, noise(u, v, 5, 5, 111));
+    let light = broad * 34.0 + layers * 9.0 + grain * 6.0 + fleck * 20.0 - line * 34.0;
+    (tint([143.0, 142.0, 145.0], light), broad * 5.0 + layers * 1.6 + grain * 0.35 - line * 2.0)
+}
+
+fn soil(u: f32, v: f32) -> Point {
+    let broad = cloud(u, v, 5, 5, 120);
+    let crumbs = noise(u, v, 38, 38, 124) * 0.6 + noise(u, v, 80, 80, 125) * 0.4;
+    let (gap, number) = stones(u, v, 9, 9, 126);
+    // Only a few of the places have a pebble.
+    let pebble = if number % 7 == 0 { smooth(0.35, 0.6, gap) } else { 0.0 };
+    let ground = tint([136.0, 97.0, 65.0], broad * 34.0 + crumbs * 20.0);
+    (blend(ground, tint([158.0, 136.0, 114.0], crumbs * 9.0), pebble), broad * 2.5 + crumbs * 1.5 + pebble * 4.0)
+}
+
+/// Fibres of wood along `u`, with a knot here and there.
+fn fibres(u: f32, v: f32, seed: u32) -> f32 {
+    let bend = v + noise(u, v, 2, 4, seed) * 0.02;
+    noise(u, bend, 3, 48, seed + 1) * 0.5 + noise(u, bend, 5, 110, seed + 2) * 0.35 + noise(u, bend, 2, 16, seed + 3) * 0.35
+}
+
+fn planks(u: f32, v: f32) -> Point {
+    let board = floor(v * 4.0).clamp(0, 3);
+    let across = v * 4.0 - board as f32;
+    let seam = [0.0, 0.4375, 0.1875, 0.6875][board as usize];
+    let along = turn(u - seam);
+    let edge = across.min(1.0 - across) * 0.25;
+    let end = along.min(1.0 - along);
+    let gap = 1.0 - smooth(0.004, 0.013, edge.min(end));
+    let grain = fibres(u, v, 140 + board as u32 * 9);
+    let (kx, ky) = (along - 0.2 - chance(board, 1, 141) * 0.6, (across - 0.35 - chance(board, 2, 141) * 0.3) * 0.25);
+    let ring = sqrt(kx * kx * 0.4 + ky * ky) * 60.0;
+    let knot = 1.0 - smooth(0.6, 1.7, ring);
+    let halo = (1.0 - smooth(1.0, 5.0, ring)) * 0.5;
+    let nail = if (end - 0.045).abs() < 0.008 && ((across - 0.22).abs() < 0.035 || (across - 0.78).abs() < 0.035) { 1.0 } else { 0.0 };
+    let own = (chance(board, 3, 141) - 0.5) * 26.0;
+    let light = own + grain * 24.0 - gap * 92.0 - knot * 52.0 - halo * 20.0 - nail * 70.0;
+    (tint([194.0, 139.0, 76.0], light), grain * 1.1 - gap * 6.0 - knot * 0.8)
+}
+
+fn bricks(u: f32, v: f32) -> Point {
+    let row = floor(v * 8.0);
+    let x = u * 4.0 + (row % 2) as f32 * 0.5;
+    let column = floor(x).rem_euclid(4);
+    // Edges are chipped a little.
+    let rough = noise(u, v, 40, 40, 160) * 0.006 + noise(u, v, 90, 90, 161) * 0.003;
+    let (dx, dy) = (x - floor(x) as f32, v * 8.0 - row as f32);
+    let edge = (dx.min(1.0 - dx) * 0.25).min(dy.min(1.0 - dy) * 0.125) + rough;
+    let body = smooth(0.006, 0.013, edge);
+    let own = chance(column, row, 162);
+    let grain = cloud(u, v, 12, 12, 163) * 26.0 + noise(u, v, 100, 100, 167) * 9.0;
+    let burnt = if chance(column, row, 168) > 0.86 { 34.0 } else { 0.0 };
+    let clay = tint(blend([168.0, 72.0, 50.0], [190.0, 96.0, 68.0], own), grain - burnt);
+    let mortar = tint([186.0, 172.0, 152.0], noise(u, v, 70, 70, 169) * 14.0);
+    (blend(mortar, clay, body), body * 4.0 + grain * 0.04)
+}
+
+fn cobbles(u: f32, v: f32) -> Point {
+    let (du, dv) = (noise(u, v, 9, 9, 180) * 0.012, noise(u, v, 9, 9, 181) * 0.012);
+    let (gap, number) = stones(turn(u + du), turn(v + dv), 4, 5, 182);
+    let body = smooth(0.05, 0.16, gap);
+    let dome = smooth(0.05, 0.7, gap);
+    let own = (number % 64) as f32 / 64.0;
+    let grain = cloud(u, v, 8, 8, 185) * 30.0 + noise(u, v, 95, 95, 189) * 8.0;
+    let stone = tint(blend([118.0, 119.0, 126.0], [156.0, 150.0, 143.0], own), grain + dome * 16.0 - 8.0);
+    (blend(tint([72.0, 70.0, 70.0], grain * 0.4), stone, body), dome * 11.0 + grain * 0.05)
+}
+
+fn gravel(u: f32, v: f32) -> Point {
+    let (gap, number) = stones(u, v, 11, 11, 200);
+    let body = smooth(0.03, 0.2, gap);
+    let own = (number % 64) as f32 / 64.0;
+    let grain = noise(u, v, 80, 80, 203) * 9.0 + noise(u, v, 24, 24, 204) * 8.0;
+    let stone = tint(blend([112.0, 104.0, 102.0], [172.0, 162.0, 154.0], own), grain);
+    (blend([70.0, 63.0, 60.0], stone, body), smooth(0.03, 0.55, gap) * 7.0)
+}
+
+fn ore(id: u8, u: f32, v: f32) -> Point {
+    let (ground, height) = rock(u, v);
+    let base = match id {
+        block::COAL_ORE => [36.0, 40.0, 50.0],
+        block::IRON_ORE => [206.0, 134.0, 98.0],
+        block::GOLD_ORE => [246.0, 184.0, 62.0],
+        _ => [60.0, 208.0, 214.0],
+    };
+    // Lumps with facets, together in a few places. Every ore has others.
+    let moved = (id - block::IRON_ORE) as f32;
+    let (u, v) = (turn(u + moved * 0.31), turn(v + moved * 0.57));
+    let (gap, number) = stones(u, v, 9, 9, 234);
+    let place = noise(u, v, 3, 3, 238) + 0.12;
+    let here = if number % 5 < 3 { smooth(0.02, 0.3, place) } else { 0.0 };
+    let body = smooth(0.12, 0.2, gap) * here;
+    let facet = (number >> 8) % 3;
+    let light = [26.0, -4.0, -26.0][facet as usize] + smooth(0.2, 0.7, gap) * 26.0 + noise(u, v, 60, 60, 226) * 7.0;
+    let rim = smooth(0.02, 0.12, gap) * here * (1.0 - body);
+    (blend(tint(ground, -rim * 40.0), tint(base, light), body), height + body * 7.0)
+}
+
+fn bark(u: f32, v: f32) -> Point {
+    let bend = u + noise(u, v, 4, 4, 240) * 0.03 + noise(u, v, 10, 10, 241) * 0.008;
+    let bend = turn(bend);
+    let plate = noise(bend, v, 11, 3, 242) + 0.5 * noise(bend, v, 22, 7, 243);
+    let deep = 1.0 - smooth(0.0, 0.34, plate.abs());
+    let across = (1.0 - smooth(0.0, 0.10, noise(bend, v, 9, 18, 244).abs())) * 0.4;
+    let fine = noise(bend, v, 60, 14, 245) * 0.6 + noise(bend, v, 110, 40, 246) * 0.4;
+    let light = plate * 14.0 + fine * 17.0 - deep * 46.0 - across * 26.0;
+    (tint([137.0, 95.0, 61.0], light), 5.0 - deep * 8.0 - across * 3.0 + fine * 1.2)
+}
+
+fn end_grain(u: f32, v: f32) -> Point {
+    let (dx, dy) = (u - 0.48, v - 0.5);
+    let far = sqrt(dx * dx + dy * dy);
+    let uneven = noise(u, v, 3, 3, 260) * 0.018 + noise(u, v, 9, 9, 261) * 0.004;
+    let r = far + uneven;
+    let edge = u.min(v).min(1.0 - u).min(1.0 - v) + noise(u, v, 14, 14, 262) * 0.01;
+    if edge < 0.045 {
+        let fine = noise(u, v, 60, 60, 263);
+        return (tint([112.0, 76.0, 50.0], fine * 22.0), 5.0 + fine);
+    }
+    let (wave, _) = sin_cos(r * 105.0);
+    let ring = smooth(0.35, 0.95, wave);
+    // Dry wood tears from the middle outwards.
+    let split = if dx > 0.0 { (1.0 - smooth(0.0, 0.012, (dy - dx * 0.35 + uneven * 0.6).abs())) * smooth(0.02, 0.1, dx) * (1.0 - smooth(0.25, 0.4, dx)) } else { 0.0 };
+    let grain = noise(u, v, 90, 90, 264) * 7.0;
+    let heart = (1.0 - smooth(0.0, 0.25, r)) * 16.0;
+    (tint([203.0, 153.0, 95.0], grain - ring * 32.0 - heart - split * 80.0), 2.0 - ring * 1.2 - split * 5.0)
+}
+
+/// Materials with a painting of their own, `None` for all others.
+fn painted(id: u8, u: f32, v: f32) -> Option<Point> {
+    Some(match id {
+        block::STONE => rock(u, v),
+        block::DIRT => soil(u, v),
+        block::SAND => {
+            let broad = cloud(u, v, 3, 3, 280);
+            let (wave, _) = sin_cos((v * 7.0 + noise(u, v, 3, 3, 284) * 0.5) * 6.283_185);
+            let grain = noise(u, v, 110, 110, 285) * 0.6 + noise(u, v, 60, 60, 286) * 0.4;
+            let dark = smooth(0.75, 0.95, noise(u, v, 100, 100, 287));
+            (tint([203.0, 174.0, 122.0], broad * 14.0 + wave * 4.0 + grain * 11.0 - dark * 26.0), broad * 2.0 + wave * 1.2 + grain * 0.45)
+        }
+        block::GRAVEL => gravel(u, v),
+        block::BEDROCK => {
+            let (gap, number) = stones(u, v, 4, 4, 300);
+            let light = cloud(u, v, 6, 6, 303) * 30.0 + (number % 24) as f32 - (1.0 - smooth(0.0, 0.12, gap)) * 26.0;
+            (tint([48.0, 52.0, 64.0], light), smooth(0.0, 0.5, gap) * 9.0)
+        }
+        block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE => ore(id, u, v),
+        block::WOOD_PLANKS => planks(u, v),
+        block::BRICK => bricks(u, v),
+        block::COBBLESTONE => cobbles(u, v),
+        block::SNOW => {
+            let soft = cloud(u, v, 3, 3, 320);
+            let spark = smooth(0.8, 0.97, noise(u, v, 100, 100, 324));
+            (tint([205.0, 214.0, 226.0], soft * 12.0 + spark * 10.0), soft * 4.0 + spark)
+        }
+        block::CLAY => {
+            let soft = cloud(u, v, 3, 9, 340);
+            let line = crack(u, v, 2, 344, 0.03) * 0.6;
+            (tint([179.0, 132.0, 117.0], soft * 24.0 + noise(u, v, 90, 90, 347) * 4.0 - line * 30.0), soft * 2.5 - line * 3.0)
+        }
+        block::WOOD_LOG => bark(u, v),
+        CUT_LOG => end_grain(u, v),
+        _ => return None,
+    })
+}
+
+/// The small picture in a larger size, with the fine structure of the stuff.
+fn enlarged(id: u8, size: usize) -> Vec<Point> {
+    let small: Vec<Point> = (0..TEX_SIZE * TEX_SIZE)
+        .map(|i| {
+            let ((r, g, b, _), height) = material(id, i % TEX_SIZE, i / TEX_SIZE);
+            ([r as f32, g as f32, b as f32], height as f32 * 0.25)
+        })
+        .collect();
+    let n = TEX_SIZE as i32;
+    // Weights of the four points around a place between the two in the middle.
+    let weights = |t: f32| [((2.0 - t) * t - 1.0) * t * 0.5, ((3.0 * t - 5.0) * t * t + 2.0) * 0.5, ((4.0 - 3.0 * t) * t + 1.0) * t * 0.5, (t - 1.0) * t * t * 0.5];
+    let split = |i: usize| {
+        let at = (i as f32 + 0.5) * n as f32 / size as f32 - 0.5;
+        (floor(at), weights(at - floor(at) as f32))
+    };
+    (0..size * size)
+        .map(|i| {
+            let ((x, wx), (y, wy)) = (split(i % size), split(i / size));
+            let mut sum = [0.0f32; 4];
+            for (j, i) in (0..16).map(|k| (k / 4, k % 4)) {
+                let w = wx[i] * wy[j];
+                // Pictures end at their edge, stuffs go on there as well.
+                let (px, py) = ((x + i as i32 - 1).clamp(0, n - 1), (y + j as i32 - 1).clamp(0, n - 1));
+                let (c, h) = small[(py * n + px) as usize];
+                (0..3).for_each(|k| sum[k] += c[k] * w);
+                sum[3] += h * w;
+            }
+            let (u, v) = (((i % size) as f32 + 0.5) / size as f32, ((i / size) as f32 + 0.5) / size as f32);
+            let (light, height) = structure(id, u, v);
+            (tint([sum[0], sum[1], sum[2]], light), sum[3] + height)
+        })
+        .collect()
+}
+
+fn structure(id: u8, u: f32, v: f32) -> (f32, f32) {
+    let grain = noise(u, v, 100, 100, 400 + id as u32);
+    match id {
+        block::HELM | block::WHEEL | BENCH_TOP | block::CHARGE => {
+            let f = fibres(u, v, 420);
+            (f * 15.0, f * 0.8)
+        }
+        block::WORKBENCH => {
+            let f = fibres(v, u, 430);
+            (f * 15.0, f * 0.8)
+        }
+        TROUSERS | RED | SHIRT..=SHIRT_END => {
+            // Threads over and under each other.
+            let ((a, _), (b, _)) = (sin_cos(u * 48.0 * 6.283_185), sin_cos(v * 48.0 * 6.283_185));
+            (a * b * 9.0 + grain * 5.0, a * b * 0.9)
+        }
+        FUR | HAIR => {
+            let strand = noise(u, v, 90, 9, 440) + 0.5 * noise(u, v, 50, 5, 441);
+            (strand * 17.0, strand * 1.2)
+        }
+        WOOL => (noise(u, v, 40, 40, 450) * 10.0 + grain * 6.0, noise(u, v, 40, 40, 450)),
+        SKIN | METAL | HUSK | DARK => (grain * 2.5, 0.0),
+        block::SANDSTONE | block::CACTUS => (grain * 9.0 + noise(u, v, 50, 50, 460) * 5.0, grain * 0.5),
+        _ => (0.0, 0.0),
+    }
+}
+
+/// A leaf or blade: middle, half its length and width, direction.
+struct Leaf {
+    at: [f32; 2],
+    half: [f32; 2],
+    way: (f32, f32),
+    color: [f32; 3],
+    /// Height at the root and at the tip.
+    rise: [f32; 2],
+    wraps: bool,
+}
+
+fn stamp(tile: &mut [Point], size: usize, leaf: &Leaf) {
+    let s = size as f32;
+    let reach = (leaf.half[0] + leaf.half[1]) * s;
+    let (cx, cy) = (leaf.at[0] * s, leaf.at[1] * s);
+    let (sin, cos) = leaf.way;
+    for y in floor(cy - reach)..=floor(cy + reach) + 1 {
+        for x in floor(cx - reach)..=floor(cx + reach) + 1 {
+            if !leaf.wraps && !(0..size as i32).contains(&y) {
+                continue;
+            }
+            let (dx, dy) = ((x as f32 + 0.5 - cx) / s, (y as f32 + 0.5 - cy) / s);
+            let (a, b) = ((dx * cos + dy * sin) / leaf.half[0], (dy * cos - dx * sin) / leaf.half[1]);
+            // Broad near the root, pointed at the tip.
+            let width = (1.0 - a * a) * (1.0 - a * 0.35);
+            if a.abs() >= 1.0 || b.abs() >= width {
+                continue;
+            }
+            let cell = &mut tile[y.rem_euclid(size as i32) as usize * size + x.rem_euclid(size as i32) as usize];
+            let edge = b.abs() / width;
+            let rib = 1.0 - smooth(0.0, 0.22, b.abs());
+            let light = a * 13.0 + b * 8.0 + rib * 12.0 - edge * edge * 20.0;
+            let height = leaf.rise[0] + (leaf.rise[1] - leaf.rise[0]) * (a * 0.5 + 0.5);
+            *cell = (tint(leaf.color, light), height + (1.0 - edge) * 1.6);
+        }
+    }
+}
+
+/// Leaves, needles and blades of grass, one over the other.
+fn plants(id: u8, size: usize) -> Vec<Point> {
+    let grass = matches!(id, block::GRASS | GRASS_BANK);
+    let ground = match id {
+        CANOPY => [66.0, 112.0, 44.0],
+        block::LEAVES => [30.0, 68.0, 34.0],
+        NEEDLE_TOP => [42.0, 80.0, 64.0],
+        block::NEEDLES => [20.0, 46.0, 40.0],
+        _ => [82.0, 128.0, 50.0],
+    };
+    let mut tile: Vec<Point> = (0..size * size)
+        .map(|i| {
+            let (u, v) = (((i % size) as f32 + 0.5) / size as f32, ((i / size) as f32 + 0.5) / size as f32);
+            if id == GRASS_BANK && v > 0.1 {
+                let (c, h) = soil(u, v);
+                // The turf throws a little shadow.
+                let dark = (1.0 - smooth(0.16, 0.42, v)) * 34.0;
+                return (tint(c, -dark), h);
+            }
+            (tint(ground, cloud(u, v, 6, 6, 500 + id as u32) * 30.0), 0.0)
+        })
+        .collect();
+    let needles = matches!(id, block::NEEDLES | NEEDLE_TOP);
+    let count = if id == GRASS_BANK { 330 } else if grass { 1500 } else if needles { 900 } else { 330 };
+    for i in 0..count {
+        let r = |k| chance(i, k, 520 + id as u32);
+        let own = r(2) * 2.0 - 1.0;
+        let green = r(3) * 2.0 - 1.0;
+        let color = match id {
+            block::GRASS | GRASS_BANK => [108.0 + green * 17.0, 160.0, 58.0],
+            CANOPY => [104.0 + green * 15.0, 158.0, 56.0],
+            block::LEAVES => [60.0 + green * 13.0, 120.0, 52.0],
+            NEEDLE_TOP => [62.0 + green * 10.0, 110.0, 82.0],
+            _ => [36.0 + green * 8.0, 76.0, 62.0],
+        };
+        let layer = i as f32 / count as f32;
+        let mut leaf = Leaf {
+            at: [r(0), r(1)],
+            half: if grass { [0.035 + r(4) * 0.04, 0.0055 + r(5) * 0.004] } else if needles { [0.05 + r(4) * 0.035, 0.006] } else { [0.05 + r(4) * 0.035, 0.022 + r(5) * 0.014] },
+            way: sin_cos(r(6) * 6.283_185),
+            color: tint(color, own * 15.0 + layer * 22.0 - 16.0),
+            rise: [layer * 5.0, layer * 5.0 + 2.5],
+            wraps: true,
+        };
+        if id == GRASS_BANK {
+            // Hanging over the edge, longer in some places than in others.
+            let u = leaf.at[0];
+            let long = 0.07 + r(1) * 0.07 + (noise(u, 0.0, 5, 1, 540) + 1.0) * 0.035;
+            leaf.at[1] = long * 0.8;
+            leaf.half = [long, 0.009 + r(5) * 0.006];
+            leaf.way = sin_cos(1.570_796 + (r(6) - 0.5) * 0.5);
+            leaf.color = tint(color, own * 15.0 - r(1) * 16.0);
+            leaf.wraps = false;
+        }
+        stamp(&mut tile, size, &leaf);
+    }
+    tile
+}
+
+/// A whole tile of any size.
+fn tile(id: u8, size: usize) -> Vec<Point> {
+    if matches!(id, block::GRASS | GRASS_BANK | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP) {
+        return plants(id, size);
+    }
+    if painted(id, 0.5, 0.5).is_none() {
+        return enlarged(id, size);
+    }
+    let at = |i: usize| (i as f32 + 0.5) / size as f32;
+    (0..size * size).filter_map(|i| painted(id, at(i % size), at(i / size))).collect()
+}
+
+/// The same picture for the small atlas, `None` if that has its own.
+pub fn reduced(id: u8) -> Option<Vec<(Color, i16)>> {
+    painted(id, 0.5, 0.5)?;
+    let large = tile(id, TEX_SIZE * 2);
+    let quarter = |x: usize, y: usize| [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| large[(y * 2 + b) * TEX_SIZE * 2 + x * 2 + a]);
+    Some(
+        (0..TEX_SIZE * TEX_SIZE)
+            .map(|i| {
+                let four = quarter(i % TEX_SIZE, i / TEX_SIZE);
+                let c = [0, 1, 2].map(|k| (four.iter().map(|p| p.0[k]).sum::<f32>() * 0.25).clamp(0.0, 255.0) as u8);
+                ((c[0], c[1], c[2], 255), (four.iter().map(|p| p.1).sum::<f32>() * 0.9) as i16)
+            })
+            .collect(),
+    )
+}
+
+/// Colours and slopes of one tile with a border of an eighth around it, in
+/// which it goes on from the other side.
+pub fn framed(id: u8, size: usize, soft: u8) -> [Vec<u8>; 2] {
+    let tile = tile(id, size);
+    let border = size / 8;
+    let wide = size + 2 * border;
+    let mut out = [Vec::with_capacity(wide * wide * 4), Vec::with_capacity(wide * wide * 4)];
+    let from = |i: usize| (i + size - border) % size;
+    let height = |x: usize, y: usize| tile[y % size * size + x % size].1;
+    // Heights are for a tile of 256 points.
+    let steep = size as f32 / 256.0 * 0.32;
+    for (x, y) in (0..wide * wide).map(|i| (from(i % wide), from(i / wide))) {
+        let [r, g, b] = tile[y * size + x].0.map(|c| c.clamp(0.0, 255.0) as u8);
+        out[0].extend([r, g, b, 255]);
+        let dx = (height(x + size - 1, y) - height(x + 1, y)) * steep;
+        let dy = (height(x, y + size - 1) - height(x, y + 1)) * steep;
+        let k = 127.0 / sqrt(dx * dx + dy * dy + 1.0);
+        out[1].extend([(128.0 + dx * k) as u8, (128.0 + dy * k) as u8, (128.0 + k) as u8, soft]);
+    }
+    out
+}
