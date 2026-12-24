@@ -43,6 +43,13 @@ When tools for Direct3D or the macOS runtime are missing, the build stops and
 names the parts. Add `--iso` for an installer or `--all` for every image, and
 `--jobs N` to limit parallel jobs.
 
+Measured on a new Ubuntu 26.04 virtual machine with 8 virtual CPUs and 12 GB of
+memory: setup took 2 minutes and the first `build.sh --all` 52 minutes, with up
+to 7 GB of memory in use. The build folder grew to 16 GB, and `~/.cache` and
+`~/.rustup` to 5 GB together. Keep 30 GB free. AMD's graphics driver needs a
+network during the build. Without one the build continues and names the missing
+driver at the end.
+
 For quick work on the kernel or native apps, `build.sh --basic` leaves out these
 runtimes, Direct3D, the local AI model and the offline Debian base. The result is
 not the complete system.
