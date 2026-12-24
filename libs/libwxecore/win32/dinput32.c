@@ -9,6 +9,7 @@ void free(void *);
 int __stdcall IsWindow(u32);
 int __stdcall SetEvent(u32);
 int __stdcall ShowCursor(int);
+void wxe_exclusive_pointer(int);
 u32 __stdcall GetForegroundWindow(void);
 void wxe_stage_input(void);
 u32 __stdcall GetWindowThreadProcessId(u32, u32 *);
@@ -142,7 +143,10 @@ static void drop(Device *d, int lost) {
     if (!d->acquired) return;
     d->acquired = 0;
     d->lost = lost;
-    if (d->type == MOUSE && (d->level & EXCLUSIVE)) ShowCursor(1);
+    if (d->type == MOUSE && (d->level & EXCLUSIVE)) {
+        wxe_exclusive_pointer(0);
+        ShowCursor(1);
+    }
     if (lost && d->notify) SetEvent(d->notify);
 }
 static void press(u32 type, u32 object, int down, u32 time) {
@@ -162,8 +166,9 @@ static void move(u32 axis, int delta, u32 time) {
     }
 }
 // Called by the message pump for each native event, without its lock.
-// Mouse positions are in screen coordinates.
-void wxe_input_event(u32 msg, u32 w, u32 l, int x, int y) {
+// Mouse positions are in screen coordinates. `motion` replaces them while
+// the pointer is captured.
+void wxe_input_event(u32 msg, u32 w, u32 l, int x, int y, const int *motion) {
     if (!__atomic_load_n(&devices, __ATOMIC_ACQUIRE)) return;
     int key = msg == 0x100 || msg == 0x101 || msg == 0x104 || msg == 0x105;
     if (!key && (msg < 0x200 || msg > 0x20d)) return;
@@ -178,13 +183,16 @@ void wxe_input_event(u32 msg, u32 w, u32 l, int x, int y) {
     } else if (msg == 0x20a)
         move(2, (int16_t)(w >> 16), time);
     else {
-        if (positioned) {
+        if (motion) {
+            move(0, motion[0], time);
+            move(1, motion[1], time);
+        } else if (positioned) {
             move(0, x - last[0], time);
             move(1, y - last[1], time);
         }
         last[0] = x;
         last[1] = y;
-        positioned = 1;
+        positioned = !motion;
         // Down, up and double click for left, right, middle and X buttons.
         if (msg > 0x200 && msg != 0x20a) {
             u32 n = msg < 0x20a ? msg - 0x201 : msg - 0x20b + 9;
@@ -361,7 +369,10 @@ static u32 CALL acquire(Device *d) {
     for (u32 i = 0; i < AXES; ++i) d->axis[i] = d->total[i] = 0;
     d->head = d->count = d->overflow = d->lost = 0;
     d->acquired = 1;
-    if (d->type == MOUSE && (d->level & EXCLUSIVE)) ShowCursor(0);
+    if (d->type == MOUSE && (d->level & EXCLUSIVE)) {
+        ShowCursor(0);
+        wxe_exclusive_pointer(1);
+    }
     return leave(0);
 }
 static u32 CALL unacquire(Device *d) {

@@ -1033,7 +1033,7 @@ static int cursor_limited, cursor_area[4];
 // motion, which moves this virtual one inside the clip.
 int wxe_capture_pointer(int);
 uintptr_t WIN(GetFocus, 0) GetFocus(void);
-static int pointer_relative, pointer_virtual[2];
+static int pointer_relative, pointer_exclusive, pointer_virtual[2];
 
 static int cursor_bounds(int *rect) {
     enter();
@@ -1068,10 +1068,13 @@ int WIN(ClipCursor, 4) ClipCursor(const int *rect) {
         area[3] = rect[3] > h ? h : rect[3];
         if (area[0] >= area[2] || area[1] >= area[3]) return fail(87);
     }
-    if (!rect) wxe_capture_pointer(0);
+    enter();
+    int exclusive = pointer_exclusive;
+    leave();
+    if (!rect && !exclusive) wxe_capture_pointer(0);
     enter();
     cursor_limited = rect != NULL;
-    if (!rect) pointer_relative = 0;
+    if (!rect && !exclusive) pointer_relative = 0;
 #ifndef _M_IX86
     cursor_offset[0] = cursor_offset[1] = 0;
 #endif
@@ -1098,7 +1101,7 @@ int WIN(WxeCursorPos, 4) WxeCursorPos(int *pt) {
     int area[4];
     int limited = cursor_bounds(area);
     enter();
-    int relative = limited && pointer_relative;
+    int relative = (limited || pointer_exclusive) && pointer_relative;
     if (relative) {
         pt[0] = pointer_virtual[0];
         pt[1] = pointer_virtual[1];
@@ -1139,7 +1142,7 @@ int WIN(SetCursorPos, 8) SetCursorPos(int x, int y) {
         leave();
         if (relative || (GetFocus() && wxe_capture_pointer(1))) {
             enter();
-            pointer_relative = cursor_limited;
+            pointer_relative = cursor_limited || pointer_exclusive;
             pointer_virtual[0] = target[0];
             pointer_virtual[1] = target[1];
             leave();
@@ -1166,6 +1169,27 @@ int WIN(SetCursorPos, 8) SetCursorPos(int x, int y) {
     return fail(5);
 }
 
+#ifdef _M_IX86
+// DirectInput acquired the mouse for itself, or gave it back. Its programs
+// want motion without an end at the edge of the screen.
+void wxe_exclusive_pointer(int on) {
+    int pos[2] = {0, 0};
+    GetCursorPos(pos);
+    int captured = on && GetFocus() && wxe_capture_pointer(1);
+    enter();
+    int release = !on && pointer_exclusive && !cursor_limited;
+    pointer_exclusive = captured;
+    if (captured) {
+        pointer_relative = 1;
+        pointer_virtual[0] = pos[0];
+        pointer_virtual[1] = pos[1];
+    } else if (release)
+        pointer_relative = 0;
+    leave();
+    if (release) wxe_capture_pointer(0);
+}
+#endif
+
 // Native mouse coordinates are client relative except for wheel messages.
 // Apply the screen-space clip before capture and child hit testing.
 static void confine_mouse(uint64_t *event) {
@@ -1187,10 +1211,11 @@ static int relative_mouse(uint64_t *event, int *motion) {
     if (event[1] == 0x200) {
         u32 packed = (u32)event[2] >> 16;
         event[2] &= 0xffff;
-        pointer_relative = packed && cursor_limited;
+        pointer_relative = packed && (cursor_limited || pointer_exclusive);
         motion[0] = (signed char)packed;
         motion[1] = (signed char)(packed >> 8);
-        if (pointer_relative) {
+        // The cursor rests while DirectInput owns the mouse.
+        if (pointer_relative && !pointer_exclusive) {
             pointer_virtual[0] += motion[0];
             pointer_virtual[1] += motion[1];
             confine_point(pointer_virtual, cursor_area);
@@ -1991,8 +2016,8 @@ static int poll_native(uintptr_t painting) {
     }
     leave();
 #ifdef _M_IX86
-    extern void wxe_input_event(u32, u32, u32, int, int);
-    wxe_input_event(msg, event[2], event[3], point[0], point[1]);
+    extern void wxe_input_event(u32, u32, u32, int, int, const int *);
+    wxe_input_event(msg, event[2], event[3], point[0], point[1], relative ? motion : NULL);
 #endif
     return msg == 0x12 ? POLL_IDLE : POLL_STAGED;
 }
