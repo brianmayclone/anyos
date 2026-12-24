@@ -397,7 +397,7 @@ fn used_row(d: &Dialog, package: &Package) {
         let button = ui::PlainButton::new("");
         button.set_position(INNER as i32 - right, 14);
         button.set_size(30, 30);
-        button.set_system_icon(icon, ui::IconType::Outline, tc.text_secondary, 18);
+        button.set_system_icon(icon, ui::IconType::Outline, tc.text, 18);
         button.set_tooltip(tip);
         row.add(&button);
         button

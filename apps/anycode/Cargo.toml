@@ -17,7 +17,6 @@ libterminal = { path = "../../libs/libterminal" }
 libhttp_client = { path = "../../libs/libhttp_client" }
 libconf_schema = { path = "../../libs/libconf_schema" }
 libkeyring = { path = "../../libs/libkeyring" }
-anyrc = { path = "../../libs/anyrc" }
 
 [profile.dev]
 panic = "abort"

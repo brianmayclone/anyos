@@ -425,7 +425,7 @@ fn build_and_run(
         .item(21, t("Source Control"), 0)
         .item(22, t("Search"), 0)
         .item(23, t("Run and Debug"), 0)
-        .item(24, t("Outline"), 0)
+        .item(24, t("Document Outline"), 0)
         .item(25, t("Extensions"), 0)
         .separator()
         .item(26, t("Output"), 0)

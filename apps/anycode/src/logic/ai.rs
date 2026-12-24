@@ -28,11 +28,16 @@ impl AiProvider {
         }
     }
 
-    pub fn default_model(&self) -> &'static str {
+    /// What can be chosen, the default first.
+    pub fn models(&self) -> &'static [&'static str] {
         match self {
-            Self::OpenAI => "gpt-5.3-codex",
-            Self::Anthropic => "claude-sonnet-4-20250514",
+            Self::OpenAI => &["gpt-5.3-codex", "gpt-5.4", "gpt-5.4-mini", "gpt-4o"],
+            Self::Anthropic => &["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
         }
+    }
+
+    pub fn default_model(&self) -> &'static str {
+        self.models()[0]
     }
 
     pub fn api_url(&self) -> &'static str {
@@ -125,8 +130,7 @@ const AI_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/provider", "openai"),
     default_string("config/api_key", ""),
     default_string("config/model", "gpt-5.3-codex"),
-    default_int("config/max_tokens", 4096),
-    default_string("config/temperature", "0.2"),
+    default_int("config/max_tokens", 16000),
     default_string("config/endpoint", ""),
     default_string("config/reasoning_effort", "medium"),
     default_bool("config/privacy_mode", true),
@@ -173,7 +177,6 @@ pub struct AiConfig {
     pub api_key: String,
     pub model: String,
     pub max_tokens: u32,
-    pub temperature: f64,
     pub reasoning_effort: String,
     pub privacy_mode: bool,
     pub require_patch_review: bool,
@@ -206,8 +209,8 @@ impl AiConfig {
             provider: AiProvider::OpenAI,
             api_key: String::new(),
             model: String::from("gpt-5.3-codex"),
-            max_tokens: 4096,
-            temperature: 0.2,
+            // Thinking counts too.
+            max_tokens: 16000,
             reasoning_effort: String::from("medium"),
             privacy_mode: true,
             require_patch_review: true,
@@ -236,8 +239,6 @@ impl AiConfig {
         }
         let _ = ai_schema().write_string("config/model", &self.model);
         let _ = ai_schema().write_i64("config/max_tokens", self.max_tokens as i64);
-        let temp = format!("{}", self.temperature);
-        let _ = ai_schema().write_string("config/temperature", &temp);
         let _ = ai_schema().write_string("config/endpoint", &self.custom_endpoint);
         let _ = ai_schema().write_string("config/reasoning_effort", &self.reasoning_effort);
         let _ = ai_schema().write_bool("config/privacy_mode", self.privacy_mode);
@@ -269,16 +270,13 @@ fn load_from_confd() -> Option<AiConfig> {
     let model = ai_schema()
         .read_string("config/model")
         .or_else(|| ai_system_schema().read_string("config/model"))
-        .filter(|v| !v.is_empty())
+        // These two are no longer served.
+        .filter(|v| !v.is_empty() && !matches!(v.as_str(), "claude-sonnet-4-20250514" | "claude-opus-4-20250514"))
         .unwrap_or_else(|| String::from(provider.default_model()));
     let max_tokens = ai_schema()
         .read_i64("config/max_tokens")
-        .unwrap_or(4096)
+        .unwrap_or(16000)
         .max(0) as u32;
-    let temperature = ai_schema()
-        .read_string("config/temperature")
-        .and_then(|v| v.parse::<f64>().ok())
-        .unwrap_or(0.7);
     let stored_key = ai_schema().read_string("config/api_key").unwrap_or_default();
     let api_key = if stored_key == KEYRING_MARKER {
         libkeyring::Keyring::connect().and_then(|mut keyring| keyring.load(API_KEY_SECRET)).ok()
@@ -296,7 +294,6 @@ fn load_from_confd() -> Option<AiConfig> {
         api_key,
         model,
         max_tokens,
-        temperature,
         reasoning_effort: ai_schema()
             .read_string("config/reasoning_effort")
             .filter(|v| !v.is_empty())
@@ -426,7 +423,7 @@ impl AiClient {
         if self.config.api_url() == self.config.provider.api_url() {
             let client = libai::Profile::new(libai::Provider::OpenAI, &self.config.model, 443, false)
                 .map_err(String::from)?;
-            return client.send_json(&self.config.api_key, &body).map_err(String::from);
+            return client.send_json(&self.config.api_key, &body).map_err(|e| String::from(anyos_std::i18n::t(e)));
         }
         let headers = format!("Authorization: Bearer {}\r\n", self.config.api_key);
 
@@ -549,7 +546,7 @@ impl AiClient {
         if self.config.api_url() == self.config.provider.api_url() {
             let client = libai::Profile::new(libai::Provider::Claude, &self.config.model, 443, false)
                 .map_err(String::from)?;
-            return client.send_json(&self.config.api_key, &body).map_err(String::from);
+            return client.send_json(&self.config.api_key, &body).map_err(|e| String::from(anyos_std::i18n::t(e)));
         }
         let headers = format!(
             "x-api-key: {}\r\nanthropic-version: 2023-06-01\r\n",
@@ -587,13 +584,20 @@ impl AiClient {
         let val =
             Value::parse(resp_str).map_err(|_| String::from("Failed to parse API response"))?;
 
-        // Extract: content[0].text
+        // Blocks with thoughts may stand before the answer.
         if let Some(content) = val["content"].as_array() {
-            if let Some(first) = content.first() {
-                if let Some(text) = first["text"].as_str() {
-                    return Ok(String::from(text));
-                }
+            let text: String = content.iter()
+                .filter(|block| block["type"].as_str() == Some("text"))
+                .filter_map(|block| block["text"].as_str())
+                .collect();
+            if !text.is_empty() {
+                return Ok(text);
             }
+        }
+        match val["stop_reason"].as_str() {
+            Some("refusal") => return Err(String::from(anyos_std::i18n::t("The model declined to answer."))),
+            Some("max_tokens") => return Err(String::from(anyos_std::i18n::t("The answer was too long. Raise Max Tokens in the settings."))),
+            _ => {}
         }
 
         // Check for error
@@ -662,9 +666,6 @@ fn build_code_action_prompt(context: &AiCodeContext<'_>, privacy_mode: bool) -> 
 }
 
 fn truncate(s: &str, max: usize) -> &str {
-    if s.len() <= max {
-        s
-    } else {
-        &s[..max]
-    }
+    let end = s.char_indices().map(|(i, _)| i).take_while(|i| *i <= max).last().unwrap_or(0);
+    if s.len() <= max { s } else { &s[..end] }
 }

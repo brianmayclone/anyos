@@ -105,12 +105,7 @@ impl RunPanel {
 
         let t = anyos_std::i18n::t;
 
-        let header = ui::Label::new(t("RUN AND DEBUG"));
-        header.set_dock(ui::DOCK_TOP);
-        header.set_size(200, 24);
-        header.set_font_size(11);
-        header.set_text_color(tc.text_secondary);
-        header.set_margin(10, 8, 0, 2);
+        let header = super::title(t("Run and Debug"));
         outer.add(&header);
 
         let session = ui::View::new();
@@ -123,7 +118,7 @@ impl RunPanel {
         panel.set_color(tc.sidebar_bg);
         outer.add(&panel);
 
-        let active_heading = section_label(t("ACTIVE TARGET"));
+        let active_heading = super::section(t("Active Target"));
         panel.add(&active_heading);
 
         let run_config_label = ui::Label::new(t("Select a run target"));
@@ -131,7 +126,7 @@ impl RunPanel {
         run_config_label.set_size(200, 22);
         run_config_label.set_font_size(13);
         run_config_label.set_text_color(tc.text);
-        run_config_label.set_margin(10, 2, 8, 0);
+        run_config_label.set_margin(14, 2, 8, 0);
         panel.add(&run_config_label);
 
         let run_command_label = ui::Label::new("");
@@ -139,7 +134,7 @@ impl RunPanel {
         run_command_label.set_size(200, 22);
         run_command_label.set_font_size(11);
         run_command_label.set_text_color(tc.text_secondary);
-        run_command_label.set_margin(10, 0, 8, 2);
+        run_command_label.set_margin(14, 0, 8, 2);
         panel.add(&run_command_label);
 
         let toolchain_label = ui::Label::new(t("Toolchain: not configured"));
@@ -147,51 +142,45 @@ impl RunPanel {
         toolchain_label.set_size(200, 18);
         toolchain_label.set_font_size(11);
         toolchain_label.set_text_color(tc.text_secondary);
-        toolchain_label.set_margin(10, 0, 8, 4);
+        toolchain_label.set_margin(14, 0, 8, 4);
         panel.add(&toolchain_label);
 
         let link = |text: &str| {
             let link = ui::LinkLabel::new(text);
             link.set_dock(ui::DOCK_TOP);
             link.set_size(200, 22);
-            link.set_margin(10, 2, 8, 2);
+            link.set_margin(14, 2, 8, 2);
             link.set_font_size(12);
             panel.add(&link);
             link
         };
         let btn_target = link(t("Program and Arguments..."));
 
-        let action_heading = section_label(t("STARTUP ACTIONS"));
+        let action_heading = super::section(t("Startup Actions"));
         panel.add(&action_heading);
 
         let btn_bar = ui::FlowPanel::new();
         btn_bar.set_dock(ui::DOCK_TOP);
         btn_bar.set_size(200, 34);
         btn_bar.set_color(tc.sidebar_bg);
-        btn_bar.set_padding(6, 0, 6, 0);
+        btn_bar.set_padding(10, 0, 6, 0);
         panel.add(&btn_bar);
 
-        let btn_run = action_button(
-            "player-play",
-            t("Run"),
-            tc.success,
-            82,
-            t("Run selected target"),
-        );
+        let btn_run = plain_icon_button("player-play", tc.text, t("Run selected target"));
         btn_bar.add(&btn_run);
 
-        let btn_debug = action_button("bug", t("Debug"), tc.warning, 76, t("Start debugging"));
+        let btn_debug = plain_icon_button("bug", tc.text, t("Start debugging"));
         btn_bar.add(&btn_debug);
 
-        let btn_build = plain_icon_button("hammer", tc.accent, t("Build selected target"));
+        let btn_build = plain_icon_button("hammer", tc.text, t("Build selected target"));
         btn_build.set_tooltip(t("Build selected target"));
         btn_bar.add(&btn_build);
 
-        let btn_test = plain_icon_button("flask-2", tc.warning, t("Run tests"));
+        let btn_test = plain_icon_button("flask", tc.text, t("Run tests"));
         btn_test.set_tooltip(t("Run tests"));
         btn_bar.add(&btn_test);
 
-        let btn_stop = plain_icon_button("player-stop", tc.destructive, t("Stop current process"));
+        let btn_stop = plain_icon_button("player-stop", tc.text, t("Stop current process"));
         btn_stop.set_tooltip(t("Stop current process"));
         btn_bar.add(&btn_stop);
 
@@ -200,7 +189,7 @@ impl RunPanel {
         debug_status_label.set_dock(ui::DOCK_TOP);
         debug_status_label.set_size(200, 24);
         debug_status_label.set_font_size(13);
-        debug_status_label.set_margin(10, 4, 8, 4);
+        debug_status_label.set_margin(14, 4, 8, 4);
         session.add(&debug_status_label);
         let watch_input = ui::TextField::new();
         watch_input.set_dock(ui::DOCK_BOTTOM);
@@ -221,7 +210,7 @@ impl RunPanel {
         breakpoints_view.set_size(200, 130);
         breakpoints_view.set_color(tc.sidebar_bg);
         breakpoints_view.set_visible(false);
-        breakpoints_view.add(&section_label(t("BREAKPOINTS")));
+        breakpoints_view.add(&super::section(t("Breakpoints")));
         let breakpoints = ui::TreeView::new(200, 100);
         breakpoints.set_color(tc.sidebar_bg);
         breakpoints.set_dock(ui::DOCK_FILL);
@@ -235,7 +224,7 @@ impl RunPanel {
         task_section.set_color(tc.sidebar_bg);
         panel.add(&task_section);
 
-        let task_heading = section_label(t("TASKS"));
+        let task_heading = super::section(t("Tasks"));
         task_section.add(&task_heading);
 
         // Tasks tree
@@ -635,29 +624,9 @@ fn breakpoint_row(tree: &ui::TreeView, parent: u32, debug: &Debugging, index: us
     tree.set_node_text_color(node, if active { tc.text } else { tc.text_secondary });
 }
 
-fn section_label(text: &str) -> ui::Label {
-    let tc = ui::theme::colors();
-    let label = ui::Label::new(text);
-    label.set_dock(ui::DOCK_TOP);
-    label.set_size(200, 20);
-    label.set_font_size(10);
-    label.set_text_color(tc.text_secondary);
-    label.set_margin(10, 8, 0, 0);
-    label
-}
-
-fn action_button(icon: &str, text: &str, color: u32, width: u32, tooltip: &str) -> ui::PlainButton {
-    let btn = ui::PlainButton::new(text);
-    btn.set_size(width, 24);
-    btn.set_system_icon(icon, IconType::Outline, color, 15);
-    btn.set_text_color(color);
-    btn.set_tooltip(tooltip);
-    btn
-}
-
 fn plain_icon_button(icon: &str, color: u32, tooltip: &str) -> ui::PlainButton {
     let btn = ui::PlainButton::new("");
-    btn.set_size(26, 24);
+    btn.set_size(32, 28);
     btn.set_system_icon(icon, IconType::Outline, color, 17);
     btn.set_tooltip(tooltip);
     btn
@@ -673,7 +642,7 @@ fn icon_for_task_category(category: TaskCategory) -> &'static str {
     match category {
         TaskCategory::Build => "hammer",
         TaskCategory::Run => "player-play",
-        TaskCategory::Test => "flask-2",
+        TaskCategory::Test => "flask",
         TaskCategory::Check => "check",
         TaskCategory::Clean => "trash",
         TaskCategory::Custom => "terminal",

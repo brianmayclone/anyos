@@ -105,23 +105,19 @@ impl Sidebar {
         let t = anyos_std::i18n::t;
         let strip = ui::View::new();
         strip.set_dock(ui::DOCK_TOP);
-        strip.set_size(220, 38);
-        strip.set_margin(14, 3, 8, 2);
+        strip.set_size(220, 40);
+        strip.set_margin(0, 0, 0, 4);
         explorer_panel.add(&strip);
         let create = ui::PlainButton::new("");
         create.set_system_icon("plus", ui::IconType::Outline, tc.text, 17);
-        create.set_size(26, 26);
+        create.set_size(28, 28);
         create.set_dock(ui::DOCK_RIGHT);
-        create.set_margin(0, 6, 0, 6);
+        create.set_margin(0, 6, 8, 6);
         create.set_tooltip(t("New Item"));
         create.on_click(|_| crate::logic::commands::new_file());
         strip.add(&create);
-        let header = ui::Label::new(t("Explorer"));
+        let header = super::title(t("Explorer"));
         header.set_dock(ui::DOCK_FILL);
-        header.set_font_size(14);
-        header.set_font(1);
-        header.set_text_color(tc.text);
-        header.set_margin(0, 10, 0, 4);
         strip.add(&header);
 
         let search = ui::SearchField::new();

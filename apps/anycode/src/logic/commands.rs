@@ -782,7 +782,7 @@ pub fn ai_action(action: ai::CodeAction) {
 
     // Get current file content (or selection — full file for now)
     if s.file_mgr.count() == 0 {
-        s.ai_panel.append_error("No file open.");
+        s.ai_panel.append_error(anyos_std::i18n::t("No file open."));
         return;
     }
 
@@ -793,21 +793,21 @@ pub fn ai_action(action: ai::CodeAction) {
     let mut buf = vec![0u8; 64 * 1024];
     let len = s.editor_view.get_editor_text(s.file_mgr.active, &mut buf);
     if len == 0 {
-        s.ai_panel.append_error("Editor is empty.");
+        s.ai_panel.append_error(anyos_std::i18n::t("Editor is empty."));
         return;
     }
 
     let code = match core::str::from_utf8(&buf[..len as usize]) {
         Ok(s) => s,
         Err(_) => {
-            s.ai_panel.append_error("Invalid UTF-8 in editor.");
+            s.ai_panel.append_error(anyos_std::i18n::t("Invalid UTF-8 in editor."));
             return;
         }
     };
 
     // Switch to AI panel
     switch_sidebar_view(5);
-    s.ai_panel.set_status(&format!("{}...", action.label()));
+    s.ai_panel.set_status(anyos_std::i18n::t("Thinking..."));
 
     let diagnostics = ai_diagnostics_context(&active_path);
     let symbols = ai_symbols_context(&active_path);
@@ -885,7 +885,7 @@ fn ai_symbols_context(file_path: &str) -> String {
 
 /// Open the AI settings dialog.
 pub fn ai_settings() {
-    crate::ui::ai_settings_dialog::AiSettingsDialog::show();
+    crate::ui::ai_settings_dialog::show();
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -3273,7 +3273,7 @@ fn run_static_analysis_for_editor(editor_index: usize) {
         }
     };
 
-    let live_diags = language_service::analyze_document_with_config(&file_path, text, &s.config);
+    let live_diags = language_service::analyze_document(&file_path, text);
     s.diagnostics
         .remove_source_for_file(live_analysis::LIVE_SOURCE, &file_path);
     s.diagnostics.append_many(live_diags);

@@ -82,15 +82,15 @@ impl ViewsPanel {
             view
         };
         let panel = strip(ui::DOCK_FILL, 400);
-        let header = strip(ui::DOCK_TOP, 32);
+        let header = strip(ui::DOCK_TOP, 40);
         panel.add(&header);
         // The first one added is the rightmost.
         let tool = |icon: &str, tip: &str| {
             let button = ui::PlainButton::new("");
             button.set_dock(ui::DOCK_RIGHT);
             button.set_size(28, 28);
-            button.set_margin(0, 2, 2, 2);
-            button.set_system_icon(icon, ui::IconType::Outline, tc.text_secondary, ICON);
+            button.set_margin(0, 6, 4, 6);
+            button.set_system_icon(icon, ui::IconType::Outline, tc.text, ICON);
             button.set_tooltip(tip);
             button.set_visible(false);
             header.add(&button);
@@ -98,11 +98,8 @@ impl ViewsPanel {
         };
         let more = tool("dots", t("More"));
         let tools = core::array::from_fn(|_| tool("point", ""));
-        let title = ui::Label::new(t("VIEWS"));
-        title.set_position(12, 9);
-        title.set_size(90, 16);
-        title.set_font_size(11);
-        title.set_text_color(tc.text_secondary);
+        let title = super::title(t("Views"));
+        title.set_dock(ui::DOCK_FILL);
         header.add(&title);
 
         let list = ui::DropDown::new("");
@@ -460,7 +457,7 @@ impl ViewsPanel {
             let command = quick.get(i).map(|at| &self.commands[*at]);
             button.set_visible(command.is_some());
             if let Some(command) = command {
-                button.set_system_icon(&command.icon, ui::IconType::Outline, tc.text_secondary, ICON);
+                button.set_system_icon(&command.icon, ui::IconType::Outline, tc.text, ICON);
                 button.set_tooltip(&command.title);
             }
         }

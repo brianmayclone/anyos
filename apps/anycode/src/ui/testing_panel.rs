@@ -93,7 +93,7 @@ fn tool(parent: &ui::View, icon: &str, color: u32, tip: &str) -> ui::PlainButton
     let button = ui::PlainButton::new("");
     button.set_dock(ui::DOCK_RIGHT);
     button.set_size(28, 28);
-    button.set_margin(0, 2, 2, 2);
+    button.set_margin(0, 6, 4, 6);
     button.set_system_icon(icon, ui::IconType::Outline, color, ICON);
     button.set_tooltip(tip);
     parent.add(&button);
@@ -104,19 +104,16 @@ impl TestingPanel {
     pub fn new() -> Self {
         let tc = ui::theme::colors();
         let panel = strip(ui::DOCK_FILL, 400);
-        let header = strip(ui::DOCK_TOP, 32);
+        let header = strip(ui::DOCK_TOP, 40);
         panel.add(&header);
         // The first one added is the rightmost.
-        let refresh = tool(&header, "refresh", tc.text_secondary, t("Look for tests again"));
-        let stop = tool(&header, "player-stop", tc.destructive, t("Stop"));
-        let coverage = tool(&header, "chart-bar", tc.text_secondary, t("Run all with coverage"));
-        let again = tool(&header, "repeat", tc.text_secondary, t("Run failed tests"));
-        let run = tool(&header, "player-play", tc.success, t("Run all tests"));
-        let title = ui::Label::new(t("TESTS"));
-        title.set_position(12, 9);
-        title.set_size(90, 16);
-        title.set_font_size(11);
-        title.set_text_color(tc.text_secondary);
+        let refresh = tool(&header, "refresh", tc.text, t("Look for tests again"));
+        let stop = tool(&header, "player-stop", tc.text, t("Stop"));
+        let coverage = tool(&header, "chart-bar", tc.text, t("Run all with coverage"));
+        let again = tool(&header, "repeat", tc.text, t("Run failed tests"));
+        let run = tool(&header, "player-play", tc.text, t("Run all tests"));
+        let title = super::title(t("Tests"));
+        title.set_dock(ui::DOCK_FILL);
         header.add(&title);
 
         let filter = ui::SearchField::new();

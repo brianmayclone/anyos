@@ -36,20 +36,20 @@ impl AppToolbar {
         let tc = ui::theme::colors();
         let toolbar = ui::View::new();
         toolbar.set_dock(ui::DOCK_TOP);
-        toolbar.set_size(1024, 44);
+        toolbar.set_size(1024, 46);
         toolbar.set_color(tc.toolbar_bg);
         let line = ui::View::new();
         line.set_dock(ui::DOCK_BOTTOM);
         line.set_size(1024, 1);
         line.set_color(tc.separator);
         toolbar.add(&line);
-        toolbar.set_padding(7, 0, 7, 0);
+        toolbar.set_padding(9, 0, 9, 0);
 
         let button = |icon: &str, label: &str, color, dock| {
             let b = ui::PlainButton::new("");
             b.set_dock(dock);
-            b.set_size(32, 32);
-            b.set_margin(1, 5, 1, 6);
+            b.set_size(32, 30);
+            b.set_margin(1, 7, 1, 8);
             b.set_system_icon(icon, IconType::Outline, color, 19);
             b.set_tooltip(label);
             toolbar.add(&b);
@@ -60,11 +60,11 @@ impl AppToolbar {
         let btn_new = left("file-plus", t("New..."), tc.text);
         let btn_open = left("folder-open", t("Open Folder"), tc.text);
         let btn_save = left("device-floppy", t("Save"), tc.text);
-        let btn_save_all = left("files", t("Save All"), tc.text);
+        let btn_save_all = left("stack-2", t("Save All"), tc.text);
         let separator = ui::View::new();
         separator.set_dock(ui::DOCK_LEFT);
         separator.set_size(1, 20);
-        separator.set_margin(8, 12, 8, 11);
+        separator.set_margin(8, 13, 8, 12);
         separator.set_color(tc.separator);
         toolbar.add(&separator);
 
@@ -72,24 +72,24 @@ impl AppToolbar {
             let list = ui::DropDown::new(text);
             list.set_dock(ui::DOCK_LEFT);
             list.set_size(w, 28);
-            list.set_margin(5, 7, 5, 8);
+            list.set_margin(5, 8, 5, 9);
             list.set_tooltip(tooltip);
             toolbar.add(&list);
             list
         };
-        let btn_build = left("hammer", t("Build"), tc.accent);
+        let btn_build = left("hammer", t("Build"), tc.text);
         let run_config = dropdown(t("No run target"), 216, t("Active run configuration"));
         let btn_run_config = left(
             "adjustments",
             t("Program and Arguments"),
-            tc.text_secondary,
+            tc.text,
         );
         let debug_profile = dropdown("Debug|Release", 98, t("Build profile for debugging"));
-        let btn_run = left("player-play", t("Run"), tc.success);
-        let btn_debug = left("bug", t("Start Debugging (F5)"), tc.warning);
-        let btn_debug_continue = left("player-play", t("Continue (F5)"), tc.success);
+        let btn_run = left("player-play", t("Run"), tc.text);
+        let btn_debug = left("bug", t("Start Debugging (F5)"), tc.text);
+        let btn_debug_continue = left("player-play", t("Continue (F5)"), tc.text);
         let btn_debug_pause = left("player-pause", t("Pause"), tc.text);
-        let btn_stop = left("player-stop", t("Stop (Shift+F5)"), tc.badge_red);
+        let btn_stop = left("player-stop", t("Stop (Shift+F5)"), tc.text);
         let btn_restart = left("rotate-clockwise", t("Restart"), tc.text);
         let btn_step_over = left("arrow-bounce", t("Step Over (F10)"), tc.text);
         let btn_step_into = left("step-into", t("Step Into (F11)"), tc.text);
@@ -98,7 +98,7 @@ impl AppToolbar {
         let quick_open = ui::View::new();
         quick_open.set_dock(ui::DOCK_LEFT);
         quick_open.set_size(172, 30);
-        quick_open.set_margin(4, 6, 0, 7);
+        quick_open.set_margin(4, 7, 0, 8);
         if let Some(icon) = ui::Icon::system("search", IconType::Outline, tc.text, 17) {
             let search = icon.into_image_view(17, 17);
             search.set_dock(ui::DOCK_LEFT);
@@ -133,7 +133,7 @@ impl AppToolbar {
         let shortcuts = ui::Label::new(&super::keys("Ctrl+Shift+P"));
         shortcuts.set_dock(ui::DOCK_RIGHT);
         shortcuts.set_size(116, 26);
-        shortcuts.set_margin(0, 10, 4, 7);
+        shortcuts.set_margin(0, 11, 4, 8);
         shortcuts.set_font_size(12);
         shortcuts.set_text_color(tc.text_secondary);
         shortcuts.set_text_align(ui::TEXT_ALIGN_RIGHT);

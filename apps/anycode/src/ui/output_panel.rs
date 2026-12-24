@@ -97,17 +97,8 @@ impl OutputPanel {
         );
         let tab_bar = ui::TabBar::new(&tabs);
         tab_bar.set_dock(ui::DOCK_TOP);
-        tab_bar.set_size(400, 30);
+        tab_bar.set_size(400, 36);
         tab_bar.set_color(tc.toolbar_bg);
-        tab_bar.set_style(ui::STYLE_BG, tc.toolbar_bg);
-        tab_bar.set_style(ui::STYLE_BORDER, tc.separator);
-        tab_bar.set_style(ui::STYLE_ACTIVE_BG, tc.editor_bg);
-        tab_bar.set_style(ui::STYLE_ACTIVE_TEXT, tc.text);
-        tab_bar.set_style(ui::STYLE_INACTIVE_BG, tc.toolbar_bg);
-        tab_bar.set_style(ui::STYLE_INACTIVE_TEXT, tc.text_secondary);
-        tab_bar.set_style(ui::STYLE_HOVER_BG, tc.sidebar_bg);
-        tab_bar.set_style(ui::STYLE_ACCENT, tc.accent);
-        tab_bar.set_style(ui::STYLE_RADIUS, 6);
         panel.add(&tab_bar);
 
         // ── Output sub-panel ──
@@ -120,7 +111,7 @@ impl OutputPanel {
         output_area.set_dock(ui::DOCK_FILL);
         output_area.set_font(4); // monospace
         output_area.set_font_size(config.terminal_font_size);
-        output_area.set_color(tc.editor_bg);
+        output_area.set_color(super::NO_FIELD);
         output_area.set_text_color(tc.text);
         output_panel_view.add(&output_area);
 
@@ -145,7 +136,7 @@ impl OutputPanel {
         debug_console_area.set_dock(ui::DOCK_FILL);
         debug_console_area.set_font(4);
         debug_console_area.set_font_size(config.terminal_font_size);
-        debug_console_area.set_color(tc.editor_bg);
+        debug_console_area.set_color(super::NO_FIELD);
         debug_console_area.set_text_color(tc.text);
         let debug_input = ui::TextField::new();
         debug_input.set_dock(ui::DOCK_BOTTOM);

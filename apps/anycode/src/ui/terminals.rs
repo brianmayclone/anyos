@@ -98,12 +98,12 @@ impl Terminals {
             button.set_dock(ui::DOCK_RIGHT);
             button.set_size(28, 28);
             button.set_margin(0, 3, 4, 3);
-            button.set_system_icon(icon, ui::IconType::Outline, tc.text_secondary, 16);
+            button.set_system_icon(icon, ui::IconType::Outline, tc.text, 16);
             button.set_tooltip(tip);
             header.add(&button);
             button
         };
-        let close = tool("trash", t("Close Terminal"));
+        let close = tool("x", t("Close Terminal"));
         let add = tool("plus", t("New Terminal"));
         let list = ui::DropDown::new("");
         list.set_position(6, 3);

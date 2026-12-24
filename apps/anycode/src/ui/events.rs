@@ -290,10 +290,7 @@ pub fn wire_activity_bar() {
                 4 => commands::refresh_symbols(),
                 5 => {
                     let s = app();
-                    if !s.ai_client.config.is_configured() {
-                        s.ai_panel.show_setup_needed();
-                    }
-                    s.ai_panel.set_provider(s.ai_client.config.provider);
+                    s.ai_panel.set_provider(s.ai_client.config.provider, s.ai_client.config.is_configured());
                 }
                 _ => {}
             }
@@ -876,6 +873,7 @@ pub fn wire_ai_panel() {
         .ai_panel
         .btn_settings
         .on_click(|_| commands::ai_settings());
+    app().ai_panel.btn_setup.on_click(|_| commands::ai_settings());
 }
 
 // ── Extensions panel ───────────────────────────────────────────

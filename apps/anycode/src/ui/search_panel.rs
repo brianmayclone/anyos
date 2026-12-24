@@ -36,12 +36,7 @@ impl SearchPanel {
         panel.set_dock(ui::DOCK_FILL);
         panel.set_color(tc.sidebar_bg);
 
-        let header = ui::Label::new(t("SEARCH"));
-        header.set_dock(ui::DOCK_TOP);
-        header.set_size(200, 20);
-        header.set_font_size(11);
-        header.set_text_color(tc.text_secondary);
-        header.set_margin(12, 8, 0, 4);
+        let header = super::title(t("Search"));
         panel.add(&header);
 
         let field = |hint: &str| {

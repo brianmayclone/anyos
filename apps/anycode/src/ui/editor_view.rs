@@ -105,15 +105,6 @@ impl EditorView {
         tab_bar.set_dock(ui::DOCK_TOP);
         tab_bar.set_size(600, 38);
         tab_bar.set_color(tc.toolbar_bg);
-        tab_bar.set_style(ui::STYLE_BG, tc.toolbar_bg);
-        tab_bar.set_style(ui::STYLE_BORDER, tc.separator);
-        tab_bar.set_style(ui::STYLE_ACTIVE_BG, tc.editor_bg);
-        tab_bar.set_style(ui::STYLE_ACTIVE_TEXT, tc.text);
-        tab_bar.set_style(ui::STYLE_INACTIVE_BG, tc.toolbar_bg);
-        tab_bar.set_style(ui::STYLE_INACTIVE_TEXT, tc.text_secondary);
-        tab_bar.set_style(ui::STYLE_HOVER_BG, tc.sidebar_bg);
-        tab_bar.set_style(ui::STYLE_ACCENT, tc.accent);
-        tab_bar.set_style(ui::STYLE_RADIUS, 9);
         panel.add(&tab_bar);
 
         let breadcrumb_bar = ui::View::new();

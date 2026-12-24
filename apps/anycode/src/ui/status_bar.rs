@@ -27,25 +27,21 @@ impl StatusBar {
     pub fn new() -> Self {
         let tc = ui::theme::colors();
         let panel = ui::View::new();
-        panel.set_color(tc.toolbar_bg);
+        panel.set_color(tc.card_bg);
         panel.set_size(900, 28);
-        let rule = ui::View::new();
-        rule.set_dock(ui::DOCK_TOP);
-        rule.set_size(900, 1);
-        rule.set_color(tc.separator);
-        panel.add(&rule);
+        panel.set_padding(8, 0, 8, 0);
         let item = |text: &str, w, dock, color| {
             let label = ui::Label::new(text);
             label.set_dock(dock);
             label.set_size(w, 20);
-            label.set_margin(8, 6, 8, 1);
-            label.set_font_size(11);
+            label.set_margin(8, 6, 8, 2);
+            label.set_font_size(12);
             label.set_text_color(color);
             panel.add(&label);
             label
         };
         Self {
-            cursor: item("", 114, ui::DOCK_RIGHT, tc.text),
+            cursor: item("", 122, ui::DOCK_RIGHT, tc.text_secondary),
             encoding: item("UTF-8", 44, ui::DOCK_RIGHT, tc.text_secondary),
             language: item("", 90, ui::DOCK_RIGHT, tc.text_secondary),
             slots: core::array::from_fn(|i| {
@@ -53,7 +49,7 @@ impl StatusBar {
                 button.set_dock(ui::DOCK_RIGHT);
                 button.set_size(60, 22);
                 button.set_margin(2, 1, 2, 4);
-                button.set_font_size(11);
+                button.set_font_size(12);
                 button.set_text_color(tc.text_secondary);
                 button.set_visible(false);
                 button.on_click(move |_| {
@@ -66,9 +62,9 @@ impl StatusBar {
                 button
             }),
             items: RefCell::new(Vec::new()),
-            file: item("", 126, ui::DOCK_LEFT, tc.text),
+            file: item("", 130, ui::DOCK_LEFT, tc.text_secondary),
             problems: item("", 170, ui::DOCK_LEFT, tc.text_secondary),
-            branch: item("", 104, ui::DOCK_LEFT, tc.accent),
+            branch: item("", 104, ui::DOCK_LEFT, tc.text_secondary),
             project: item("", 132, ui::DOCK_LEFT, tc.text_secondary),
             analysis: item("", 120, ui::DOCK_FILL, tc.text_secondary),
             panel,

@@ -30,12 +30,7 @@ impl SymbolsPanel {
         let t = anyos_std::i18n::t;
 
         // Header
-        let header = ui::Label::new(t("OUTLINE"));
-        header.set_dock(ui::DOCK_TOP);
-        header.set_size(200, 20);
-        header.set_font_size(11);
-        header.set_text_color(tc.text_secondary);
-        header.set_margin(8, 6, 0, 2);
+        let header = super::title(t("Document Outline"));
         panel.add(&header);
 
         // Filter field

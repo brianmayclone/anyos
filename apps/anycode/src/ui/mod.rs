@@ -53,3 +53,35 @@ pub fn keys(combination: &str) -> anyos_std::String {
     let parts: anyos_std::Vec<&str> = combination.split('+').map(anyos_std::i18n::t).collect();
     parts.join("+")
 }
+
+use libanyui_client as ui;
+
+// The Finder is the model for bars, lists and symbols.
+
+/// The colour of a text area that stands on its panel without a field.
+pub const NO_FIELD: u32 = 0x0000_0001;
+
+/// The name of a view at its upper edge. The place for its buttons is right
+/// of it.
+pub fn title(text: &str) -> ui::Label {
+    let label = ui::Label::new(text);
+    label.set_dock(ui::DOCK_TOP);
+    label.set_size(200, 24);
+    label.set_margin(14, 10, 8, 6);
+    label.set_font(1);
+    label.set_font_size(14);
+    label.set_text_color(ui::theme::colors().text);
+    label
+}
+
+/// Names a group within a view.
+pub fn section(text: &str) -> ui::Label {
+    let label = ui::Label::new(text);
+    label.set_dock(ui::DOCK_TOP);
+    label.set_size(200, 22);
+    label.set_padding(0, 3, 0, 0);
+    label.set_margin(14, 8, 8, 2);
+    label.set_font_size(12);
+    label.set_text_color(ui::theme::colors().text_secondary);
+    label
+}

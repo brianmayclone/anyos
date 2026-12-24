@@ -52,7 +52,6 @@ pub struct Config {
     pub run_arguments: Vec<String>,
     pub rust_check_on_save: bool,
     pub rust_format_on_save: bool,
-    pub rust_use_anyrc_library: bool,
 }
 
 const LEGACY_SETTINGS_PATH: &str = "/Users/settings/anycode.json";
@@ -90,7 +89,6 @@ const ANYCODE_SYSTEM_SCHEMA: ServiceSchema<'static> =
 const ANYCODE_RUST_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/check_on_save", true),
     default_bool("config/format_on_save", false),
-    default_bool("config/use_anyrc_library", true),
     default_string("config/check_command", "ccargo check"),
 ];
 const ANYCODE_RUST_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
@@ -220,11 +218,6 @@ impl Config {
                 "rust_format_on_save",
                 defaults.rust_format_on_save,
             ),
-            rust_use_anyrc_library: json_bool(
-                &val,
-                "rust_use_anyrc_library",
-                defaults.rust_use_anyrc_library,
-            ),
         };
         if !importing {
             cfg.apply_scoped_confd();
@@ -317,10 +310,6 @@ impl Config {
         obj.set("run_arguments", json_string_array(&self.run_arguments));
         obj.set("rust_check_on_save", Value::Bool(self.rust_check_on_save));
         obj.set("rust_format_on_save", Value::Bool(self.rust_format_on_save));
-        obj.set(
-            "rust_use_anyrc_library",
-            Value::Bool(self.rust_use_anyrc_library),
-        );
         let json = obj.to_json_string();
         let _ = ANYCODE_SCHEMA.write_string("config/settings_json", &json);
     }
@@ -329,8 +318,6 @@ impl Config {
         self.save_workspace();
         let _ = ANYCODE_RUST_SCHEMA.write_bool("config/check_on_save", self.rust_check_on_save);
         let _ = ANYCODE_RUST_SCHEMA.write_bool("config/format_on_save", self.rust_format_on_save);
-        let _ =
-            ANYCODE_RUST_SCHEMA.write_bool("config/use_anyrc_library", self.rust_use_anyrc_library);
         let _ = ANYCODE_NODE_SCHEMA.write_string("config/node_path", &self.node_path);
         let _ = ANYCODE_NODE_SCHEMA.write_string("config/npm_path", &self.npm_path);
         let _ = ANYCODE_NODE_SCHEMA.write_string("config/eslint_path", &self.eslint_path);
@@ -390,7 +377,6 @@ impl Config {
             run_arguments: Vec::new(),
             rust_check_on_save: true,
             rust_format_on_save: false,
-            rust_use_anyrc_library: true,
         }
     }
 
@@ -403,9 +389,6 @@ impl Config {
         }
         if let Some(v) = ANYCODE_RUST_SCHEMA.read_bool("config/format_on_save") {
             self.rust_format_on_save = v;
-        }
-        if let Some(v) = ANYCODE_RUST_SCHEMA.read_bool("config/use_anyrc_library") {
-            self.rust_use_anyrc_library = v;
         }
         if let Some(path) = ANYCODE_NODE_SCHEMA.read_string("config/node_path") {
             if !path.is_empty() {

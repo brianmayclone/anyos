@@ -49,15 +49,15 @@ impl ExtensionsPanel {
 
         let header = ui::View::new();
         header.set_dock(ui::DOCK_TOP);
-        header.set_size(200, 32);
+        header.set_size(200, 40);
         header.set_color(tc.sidebar_bg);
         panel.add(&header);
         let tool = |icon: &str, tip: &str| {
             let button = ui::PlainButton::new("");
             button.set_dock(ui::DOCK_RIGHT);
             button.set_size(28, 28);
-            button.set_margin(0, 2, 4, 2);
-            button.set_system_icon(icon, ui::IconType::Outline, tc.text_secondary, 16);
+            button.set_margin(0, 6, 4, 6);
+            button.set_system_icon(icon, ui::IconType::Outline, tc.text, 17);
             button.set_tooltip(tip);
             header.add(&button);
             button
@@ -65,11 +65,8 @@ impl ExtensionsPanel {
         let btn_settings = tool("settings", t("Extension Settings"));
         let btn_theme = tool("palette", t("Colour Theme"));
         let btn_file = tool("file-import", t("Install from File..."));
-        let title = ui::Label::new(t("EXTENSIONS"));
-        title.set_position(12, 9);
-        title.set_size(120, 16);
-        title.set_font_size(11);
-        title.set_text_color(tc.text_secondary);
+        let title = super::title(t("Extensions"));
+        title.set_dock(ui::DOCK_FILL);
         header.add(&title);
 
         let search = ui::SearchField::new();

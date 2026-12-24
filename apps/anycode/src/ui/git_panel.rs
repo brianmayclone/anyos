@@ -46,12 +46,7 @@ impl GitPanel {
 
         // Header
         let t = anyos_std::i18n::t;
-        let header = ui::Label::new(t("SOURCE CONTROL"));
-        header.set_dock(ui::DOCK_TOP);
-        header.set_size(200, 20);
-        header.set_font_size(11);
-        header.set_text_color(tc.text_secondary);
-        header.set_margin(8, 6, 0, 2);
+        let header = super::title(t("Source Control"));
         panel.add(&header);
 
         // Branch and what concerns the whole repository
@@ -60,9 +55,9 @@ impl GitPanel {
         repo_bar.set_size(200, 30);
         repo_bar.set_color(tc.sidebar_bg);
         panel.add(&repo_bar);
-        let btn_refresh = icon_button("refresh", tc.text_secondary, t("Refresh"));
-        let btn_push = icon_button("arrow-bar-to-up", tc.text_secondary, t("Push"));
-        let btn_pull = icon_button("arrow-bar-to-down", tc.text_secondary, t("Pull"));
+        let btn_refresh = icon_button("refresh", tc.text, t("Refresh"));
+        let btn_push = icon_button("arrow-bar-to-up", tc.text, t("Push"));
+        let btn_pull = icon_button("arrow-bar-to-down", tc.text, t("Pull"));
         for button in [&btn_refresh, &btn_push, &btn_pull] {
             button.set_dock(ui::DOCK_RIGHT);
             button.set_margin(0, 3, 4, 3);
@@ -106,20 +101,18 @@ impl GitPanel {
         btn_stage_all.set_tooltip(t("Stage all changes"));
         btn_bar.add(&btn_stage_all);
 
-        let changes_label = ui::Label::new(t("CHANGES"));
+        let changes_label = super::section(t("Changes"));
         changes_label.set_dock(ui::DOCK_FILL);
-        changes_label.set_font_size(10);
-        changes_label.set_text_color(tc.text_secondary);
-        changes_label.set_margin(8, 9, 0, 0);
+        changes_label.set_margin(14, 5, 0, 0);
         let changes_bar = ui::View::new();
         changes_bar.set_dock(ui::DOCK_TOP);
         changes_bar.set_size(200, 30);
         changes_bar.set_color(tc.sidebar_bg);
         panel.add(&changes_bar);
         // The first one is at the right end.
-        let btn_stage = icon_button("plus", tc.text_secondary, t("Stage"));
-        let btn_discard = icon_button("arrow-back-up", tc.text_secondary, t("Discard Changes"));
-        let btn_compare = icon_button("file-diff", tc.text_secondary, t("Show Changes"));
+        let btn_stage = icon_button("plus", tc.text, t("Stage"));
+        let btn_discard = icon_button("arrow-back-up", tc.text, t("Discard Changes"));
+        let btn_compare = icon_button("file-diff", tc.text, t("Show Changes"));
         for button in [&btn_stage, &btn_discard, &btn_compare] {
             button.set_dock(ui::DOCK_RIGHT);
             button.set_margin(0, 3, 4, 3);
@@ -159,12 +152,7 @@ impl GitPanel {
         timeline_panel.set_color(tc.sidebar_bg);
         panel.add(&timeline_panel);
 
-        let timeline_header = ui::Label::new(t("TIMELINE"));
-        timeline_header.set_dock(ui::DOCK_TOP);
-        timeline_header.set_size(200, 20);
-        timeline_header.set_font_size(11);
-        timeline_header.set_text_color(tc.text_secondary);
-        timeline_header.set_margin(8, 6, 0, 2);
+        let timeline_header = super::section(t("Timeline"));
         timeline_panel.add(&timeline_header);
 
         let timeline_tree = ui::TreeView::new(200, 140);
@@ -232,7 +220,7 @@ impl GitPanel {
         let unstaged: Vec<&ChangedFile> =
             state.changed_files.iter().filter(|f| !f.staged).collect();
         self.changes_label
-            .set_text(&format!("{}  {}", t("CHANGES"), state.changed_files.len()));
+            .set_text(&format!("{}  {}", t("Changes"), state.changed_files.len()));
 
         self.add_section(t("Staged Changes"), &staged);
         self.add_section(t("Changes"), &unstaged);
@@ -339,7 +327,7 @@ impl GitPanel {
     pub fn show_not_installed(&mut self) {
         let tc = ui::theme::colors();
         let t = anyos_std::i18n::t;
-        self.changes_label.set_text(t("CHANGES"));
+        self.changes_label.set_text(t("Changes"));
         self.shown = None;
         self.show_controls(false, false);
         self.tree.clear();
@@ -359,7 +347,7 @@ impl GitPanel {
     pub fn show_no_repo(&mut self) {
         let tc = ui::theme::colors();
         let t = anyos_std::i18n::t;
-        self.changes_label.set_text(t("CHANGES"));
+        self.changes_label.set_text(t("Changes"));
         self.shown = None;
         self.show_controls(false, true);
         self.tree.clear();

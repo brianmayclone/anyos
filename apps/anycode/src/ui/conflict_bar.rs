@@ -46,7 +46,7 @@ impl ConflictBar {
             button.set_dock(ui::DOCK_RIGHT);
             button.set_size(28, 28);
             button.set_margin(0, 6, 4, 6);
-            button.set_system_icon(icon, IconType::Outline, tc.text_secondary, 17);
+            button.set_system_icon(icon, IconType::Outline, tc.text, 17);
             button.set_tooltip(tooltip);
             button.on_click(move |_| source_control::go_to_conflict(step));
             choices.add(&button);

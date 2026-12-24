@@ -121,7 +121,7 @@ impl PerformancePanel {
             button.set_dock(ui::DOCK_RIGHT);
             button.set_size(26, 26);
             button.set_margin(0, 0, 6, 2);
-            button.set_system_icon(name, IconType::Outline, tc.text_secondary, 17);
+            button.set_system_icon(name, IconType::Outline, tc.text, 17);
             button.set_tooltip(tooltip);
             tools.add(&button);
             button

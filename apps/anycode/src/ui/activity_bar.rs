@@ -3,26 +3,25 @@ use alloc::string::String;
 use libanyui_client as ui;
 use ui::IconType;
 
-/// VS Code-style vertical activity bar on the left edge.
-/// Uses PlainButton — no border, no fill, only hover highlight.
+/// Chooses the view beside it. The chosen one looks like a selected place in
+/// the side bar of the Finder.
 pub struct ActivityBar {
     pub panel: ui::View,
     pub buttons: [ui::PlainButton; BUTTON_COUNT],
     git_badge: ui::Badge,
     rows: [ui::View; BUTTON_COUNT],
-    indicators: [ui::View; BUTTON_COUNT],
     active_index: u32,
 }
 
 const BAR_WIDTH: u32 = 52;
-const BTN_SIZE: u32 = 42;
-const ICON_SZ: u32 = 21;
+const BTN_SIZE: u32 = 36;
+const ICON_SZ: u32 = 20;
 const BUTTON_COUNT: usize = 9;
 /// From top to bottom.
 const ORDER: [usize; BUTTON_COUNT] = [0, 1, 2, 3, 8, 4, 5, 6, 7];
 
 const ICON_NAMES: [&str; BUTTON_COUNT] = [
-    "files",       // 0: Explorer
+    "folder",      // 0: Explorer
     "git-branch",  // 1: Source Control
     "search",      // 2: Search
     "player-play", // 3: Run & Debug
@@ -30,7 +29,7 @@ const ICON_NAMES: [&str; BUTTON_COUNT] = [
     "sparkles",    // 5: AI Assistant
     "puzzle",      // 6: Extensions
     "layout-list", // 7: Views of extensions
-    "flask-2",     // 8: Tests
+    "flask",       // 8: Tests
 ];
 
 const TOOLTIP_KEYS: [&str; BUTTON_COUNT] = [
@@ -38,7 +37,7 @@ const TOOLTIP_KEYS: [&str; BUTTON_COUNT] = [
     "Source Control",
     "Search",
     "Run and Debug",
-    "Outline",
+    "Document Outline",
     "AI Assistant",
     "Extensions",
     "Views of Extensions",
@@ -57,30 +56,25 @@ impl ActivityBar {
 
         let top_spacer = ui::View::new();
         top_spacer.set_dock(ui::DOCK_TOP);
-        top_spacer.set_size(BAR_WIDTH, 14);
+        top_spacer.set_size(BAR_WIDTH, 8);
         top_spacer.set_color(tc.window_bg);
         panel.add(&top_spacer);
 
         let mut buttons: [Option<ui::PlainButton>; BUTTON_COUNT] = Default::default();
         let mut rows: [Option<ui::View>; BUTTON_COUNT] = Default::default();
-        let mut indicators: [Option<ui::View>; BUTTON_COUNT] = Default::default();
 
         for i in ORDER {
             let row = ui::View::new();
             row.set_dock(ui::DOCK_TOP);
-            row.set_size(BAR_WIDTH, BTN_SIZE);
-            row.set_color(if i == 0 { tc.sidebar_bg } else { tc.window_bg });
-
-            let ind = ui::View::new();
-            ind.set_dock(ui::DOCK_LEFT);
-            ind.set_size(2, BTN_SIZE);
-            ind.set_color(if i == 0 { tc.accent } else { 0x00000000 });
-            row.add(&ind);
+            row.set_size(BAR_WIDTH - 14, BTN_SIZE);
+            row.set_margin(7, 2, 7, 2);
+            row.set_style(ui::STYLE_RADIUS, 8);
+            row.set_color(if i == 0 { tc.control_bg } else { 0 });
 
             let btn = ui::PlainButton::new("");
-            btn.set_size(BAR_WIDTH - 2, BTN_SIZE);
+            btn.set_size(BAR_WIDTH - 14, BTN_SIZE);
             btn.set_dock(ui::DOCK_FILL);
-            let icon_color = if i == 0 { tc.text } else { tc.text_secondary };
+            let icon_color = if i == 0 { tc.accent } else { tc.text };
             btn.set_system_icon(ICON_NAMES[i], IconType::Outline, icon_color, ICON_SZ);
             btn.set_tooltip(t(TOOLTIP_KEYS[i]));
             row.add(&btn);
@@ -88,12 +82,11 @@ impl ActivityBar {
             panel.add(&row);
             rows[i] = Some(row);
             buttons[i] = Some(btn);
-            indicators[i] = Some(ind);
         }
 
         let git_badge = ui::Badge::new("");
         git_badge.set_size(18, 16);
-        git_badge.set_position(30, 4);
+        git_badge.set_position(20, 0);
         git_badge.set_color(tc.badge_red);
         git_badge.set_text_color(0xFFFFFFFF);
         git_badge.set_font_size(10);
@@ -111,7 +104,6 @@ impl ActivityBar {
             buttons: buttons.map(Option::unwrap),
             git_badge,
             rows: rows.map(Option::unwrap),
-            indicators: indicators.map(Option::unwrap),
             active_index: 0,
         }
     }
@@ -125,10 +117,9 @@ impl ActivityBar {
         let tc = ui::theme::colors();
         for i in [previous, index as usize] {
             let active = i == index as usize;
-            let color = if active { tc.text } else { tc.text_secondary };
+            let color = if active { tc.accent } else { tc.text };
             self.buttons[i].set_system_icon(ICON_NAMES[i], IconType::Outline, color, ICON_SZ);
-            self.indicators[i].set_color(if active { tc.accent } else { 0 });
-            self.rows[i].set_color(if active { tc.sidebar_bg } else { tc.window_bg });
+            self.rows[i].set_color(if active { tc.control_bg } else { 0 });
         }
     }
 
