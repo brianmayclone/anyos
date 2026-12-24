@@ -456,7 +456,7 @@ impl Form {
         self.busy(false);
         let p = JOB.swap(ptr::null_mut(), Ordering::Acquire);
         if p.is_null() {
-            self.report("SYSVOL unavailable", false);
+            self.report(anyos_std::i18n::t("SYSVOL unavailable"), false);
             return;
         }
         let mut r = unsafe { Box::from_raw(p) };
@@ -479,7 +479,7 @@ impl Form {
                     true,
                 );
             }
-            Err(msg) => self.report(msg, false),
+            Err(msg) => self.report(anyos_std::i18n::t(msg), false),
         }
     }
 }

@@ -189,7 +189,7 @@ impl Wizard {
             Some(Ok(Done::Current)) => self
                 .status
                 .set_text(tr("Policies are up to date.", "Richtlinien sind aktuell.")),
-            Some(Err(e)) => self.status.set_text(e),
+            Some(Err(e)) => self.status.set_text(anyos_std::i18n::t(e)),
             None => self
                 .status
                 .set_text(tr("Check interrupted.", "Prüfung unterbrochen.")),
