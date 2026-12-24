@@ -38,7 +38,9 @@ static void add(const W *s) {
     text[length] = 0;
 }
 static void add_code(U code) {
-    W digits[11] = L"0x00000000";
+    // No initializer: clang 18 would copy it with memcpy, which is not linked.
+    W digits[11];
+    digits[0] = '0', digits[1] = 'x', digits[10] = 0;
     for (int i = 9; i > 1; --i, code >>= 4) digits[i] = L"0123456789ABCDEF"[code & 15];
     add(digits);
 }
