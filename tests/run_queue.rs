@@ -418,7 +418,8 @@ fn lower_normal_workers_eventually_run_even_when_two_hot_peers_alternate() {
     q.enqueue(1, 102);
     q.enqueue(2, 102);
     let mut counts = [0; 103];
-    for _ in 0..256 {
+    // One turn in 16 is reserved, for five classes in rotation.
+    for _ in 0..320 {
         let (p, off, tid) = q.find_candidate(Some).unwrap();
         assert_eq!(q.take_candidate(p, off), Some(tid));
         counts[p] += 1;
@@ -426,7 +427,7 @@ fn lower_normal_workers_eventually_run_even_when_two_hot_peers_alternate() {
         q.enqueue(tid, p as u8);
     }
     assert!(counts[98..102].iter().all(|&n| n >= 4));
-    assert!(counts[102] >= 240);
+    assert!(counts[102] >= 300);
 }
 
 #[test]

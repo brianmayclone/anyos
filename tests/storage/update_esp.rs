@@ -24,6 +24,9 @@ pub mod vfs {
     pub mod ofd {
         pub struct Lock;
     }
+    pub mod links {
+        pub struct LinkName;
+    }
 }
 
 #[macro_export]
@@ -54,6 +57,9 @@ mod task {
         pub fn current_thread_uid() -> u32 {
             crate::UID.get()
         }
+        pub fn current_thread_is_root() -> bool {
+            crate::UID.get() == 0
+        }
     }
 }
 mod drivers {
@@ -66,7 +72,7 @@ mod drivers {
             pub minutes: u8,
             pub seconds: u8,
         }
-        pub fn read_time() -> Time {
+        pub fn recent_time() -> Time {
             unreachable!()
         }
     }

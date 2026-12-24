@@ -20,6 +20,14 @@ mod sync {
     }
 }
 
+mod arch {
+    pub mod hal {
+        pub fn timer_current_ticks() -> u32 {
+            0
+        }
+    }
+}
+
 // Deliver a write in the precise gap between blocking and scheduling.
 // This also checks that notification happens outside the pipe lock.
 mod task {
@@ -33,6 +41,8 @@ mod task {
             TARGET.set(Some(id));
         }
         pub fn current_tid() -> u32 { 7 }
+        pub fn user_retirement_requested() -> bool { false }
+        pub fn sleep_until(_: u32) {}
         pub fn prepare_to_block_current() {
             assert!(crate::pipe::is_pipe_locked());
             assert!(!BLOCKED.replace(true));
@@ -53,6 +63,7 @@ mod task {
 
 mod ipc {
     pub mod pty {
+        pub fn input_closed(_: u32) {}
         pub fn notify_input_pipe_written(_: u32) {
             assert!(!crate::pipe::is_pipe_locked());
         }

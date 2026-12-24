@@ -41,6 +41,8 @@ fn is_text_unicode_detects_requested_signatures() {
     assert_eq!(codepage::signature(&[0xff, 0xfe], 0x80), 0);
 }
 
+// The limit of the parent module in the kernel
+const WXE_COMMAND_LINE_UNITS: usize = 32768;
 #[path = "../../kernel/src/task/loader/windows/args.rs"]
 mod args;
 

@@ -7,6 +7,8 @@ pub mod ecam;
 mod pad_host;
 extern crate alloc;
 #[macro_export]
+macro_rules! serial_println { ($($a:tt)*) => { println!($($a)*) }; }
+#[macro_export]
 macro_rules! serial_verbose_println { ($($a:tt)*) => { println!($($a)*) }; }
 mod boot_info {
     #[derive(Clone)]
@@ -108,6 +110,14 @@ mod x86 {
     pub mod acpi_pm {
         pub fn rsdp_phys() -> Option<u64> {
             None
+        }
+        pub mod events {
+            pub fn methods() -> bool {
+                false
+            }
+            pub fn wanted() -> bool {
+                false
+            }
         }
     }
     pub mod smp {

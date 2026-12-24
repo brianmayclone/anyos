@@ -22,7 +22,7 @@ mod drivers {
             pub minutes: u8,
             pub seconds: u8,
         }
-        pub fn read_time() -> Time {
+        pub fn recent_time() -> Time {
             unreachable!()
         }
     }
@@ -116,11 +116,7 @@ fn omit_preserves_offset_and_subseconds() {
 
 #[test]
 fn invalid_update_leaves_both_fields_untouched() {
-    for bad in [
-        (0, 0),
-        (exfat::MIN_SECONDS - 1, 0),
-        (u32::MAX, 1_000_000_000),
-    ] {
+    for bad in [(u32::MAX, 1_000_000_000)] {
         let mut entry = [0xaa; 32];
         assert!(!exfat::apply(
             &mut entry,
@@ -130,6 +126,21 @@ fn invalid_update_leaves_both_fields_untouched() {
             }
         ));
         assert_eq!(entry, [0xaa; 32]);
+    }
+}
+
+#[test]
+fn dates_before_1980_are_stored_as_the_first_date() {
+    for early in [(0, 0), (exfat::MIN_SECONDS - 1, 0)] {
+        let mut entry = [0; 32];
+        assert!(exfat::apply(
+            &mut entry,
+            TimeUpdate {
+                atime: None,
+                mtime: Some(early)
+            }
+        ));
+        assert_eq!(exfat::read(&entry).mtime, exfat::MIN_SECONDS);
     }
 }
 
