@@ -60,7 +60,7 @@ tried. **✗** means that it did not get that far.
 |---|---|---|---|---|
 | 2048 (Privacy Friendly) | 1.4.2 | none | ✓ | **✓** Played some moves with swipes and scored. |
 | 21Life | 9.3.2 | ARM64 | ✓ | **?** Opened the start page with sign-in and quick game. Nothing was played. |
-| 99Managers Futsal Edition | v1.0.0 | ARM64 | ✓ | **?** Godot. Reached the choice of the language, the first start takes more than 20 seconds. Nothing was played. |
+| 99Managers Futsal Edition | v1.0.0 | ARM64 | ✓ | **✓** Godot. Created a manager, took over a team and reached the season overview. The first start takes more than 20 seconds. |
 | Armbat | 0.2.1 | ARM64 | ✓ | **?** Opened its empty start page. No app was added. |
 | Arrow Escape: Infinite Puzzle | 1.0.16 | x86-64 | ✓ | **✓** Sent the first arrows off the board in the first level. |
 | Bati: Fitness RPG | 3.1.0 | ARM64 | ✓ | **?** Went through the introduction to the start page. No training was entered. |
@@ -155,7 +155,7 @@ tried. **✗** means that it did not get that far.
 | Fossify Clock | 1.6.0 | x86-64 | ✓ | **✓** A timer of four seconds ran out, and its notification appeared on the desktop. |
 | Fossify Gallery | 1.14.3 | x86-64 | ✓ | **✓** Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ | **?** Opened the sign-in page and its list of providers. No sign-in. |
-| Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ | **?** Opened the list of projects. No project was created. |
+| Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ | **✓** Created a project, opened it in the editor and added a 3D scene. |
 | Godot Engine 4 (release) | 4.7.2.stable | ARM64 | ✓ | **?** Opened its store and loaded the list with pictures from the internet. No project was created. |
 | Gramophone | 1.1.2 | x86-64 | ✓ | **✓** Asked for the music of the user, listed the songs with their covers and played one of them. |
 | Home Assistant | 2026.11.1-minimal | x86-64 | ✓ | **?** Searched the network for a server. It needs an own server. |
@@ -173,7 +173,7 @@ tried. **✗** means that it did not get that far.
 | LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **✓** Showed a text document that was opened from Finder. |
 | Librera Reader | 10.3.0-fdroid | x86-64 | ✓ | **✓** Opened the included book Alice in Wonderland and showed its first page. |
 | LibreTorrent | 4.1.1 | x86-64 | ✓ | **?** Opened the empty list. Nothing was loaded. |
-| LibreTube | 32.1 | none | ✓ | **?** Opened the pages for subscriptions. No video was played. |
+| LibreTube | 32.1 | none | ✓ | **✓** Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
 | LocalSend | 1.19.1 | ARM64 | ✓ | **?** Flutter. Took over files that were shared from Finder. Nothing was sent. |
 | Markor | 2026.10.0 | none | ✓ | **✓** Created a note and wrote in it. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
@@ -191,7 +191,7 @@ tried. **✗** means that it did not get that far.
 | openHAB | 3.21.1 | none | ✓ | **?** Went through the introduction. It needs an own server. |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ | **✓** Created a key for a test person. |
 | Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **✓** Downloaded the world map, moved and enlarged it and opened the details of a country. |
-| OsmAnd~ | 5.5.4 | ARM64 | ✓ | **?** Opened the welcome page with a suggested map. No map was loaded. |
+| OsmAnd~ | 5.5.4 | ARM64 | ✓ | **?** Skipped the first download and opened the overview map with its towns. No detailed map was loaded. |
 | OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ | **?** Opened the start page and its import menu. No document was read. |
 | Pachli for Mastodon | 3.11.0 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
 | Proton VPN (non-reproducible builds) | 5.22.38.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in and no connection. |

@@ -198,7 +198,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [NotallyX - Quick Notes/Tasks 7.11.4](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, saved a backup to the desktop and imported it again. |
 | [GoDroid 1.6.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Played moves against GNU Go, which runs as an ARM64 program of its own. |
 | [Armbat 0.2.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its empty start page. No app was added. |
-| [OsmAnd~ 5.5.4](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the welcome page with a suggested map. No map was loaded. |
+| [OsmAnd~ 5.5.4](axe/apps.md) | Android · AXE | ? | ? | ARM64. Skipped the first download and opened the overview map with its towns. No detailed map was loaded. |
 | [Fennec F-Droid 162.0.0](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | [Aurora Store 4.8.6](axe/apps.md) | Android · AXE | ? | ? | Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | [Wikipedia r/50625-r-2026-12-14](axe/apps.md) | Android · AXE | ? | ✓ | Searched, opened the article of the day with its pictures and scrolled in it. |
@@ -220,7 +220,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Element X - Secure Chat & Call 26.12.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
 | [VLC 3.7.2](axe/apps.md) | Android · AXE | ? | ✓ | Played a local video that was opened from the Finder. The sound was not checked. |
 | [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ✓ | Downloaded the world map, moved and enlarged it and opened the details of a country. |
-| [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ? | Opened the pages for subscriptions. No video was played. |
+| [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
 | [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ? | ✓ | Played a live video with picture and used its controls. |
 | [Fossify Calendar 1.12.2](axe/apps.md) | Android · AXE | ? | ✓ | Entered an event with a title, the month shows it. |
 | [AntennaPod - Podcast Player 3.13.0](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a podcast and played an episode from the internet with sound. A folder of the user can be added as a podcast, it was not played. |
@@ -278,7 +278,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [mpv-android 2026-09-17-release](axe/apps.md) | Android · AXE | ? | ✓ | Played a film with sound that was opened from Finder. |
 | [2048 (Privacy Friendly) 1.4.2](axe/apps.md) | Android · AXE | ? | ✓ | Played some moves with swipes and scored. |
 | [21Life 9.3.2](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page with sign-in and quick game. Nothing was played. |
-| [99Managers Futsal Edition v1.0.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Godot. Reached the choice of the language, the first start takes more than 20 seconds. Nothing was played. |
+| [99Managers Futsal Edition v1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Godot. Created a manager, took over a team and reached the season overview. The first start takes more than 20 seconds. |
 | [Arrow Escape: Infinite Puzzle 1.0.16](axe/apps.md) | Android · AXE | ? | ✓ | Sent the first arrows off the board in the first level. |
 | [Bati: Fitness RPG 3.1.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Went through the introduction to the start page. No training was entered. |
 | [Block Blast 1.0.7](axe/apps.md) | Android · AXE | ? | ✓ | Placed a block in the first level and got points for it. |
@@ -319,7 +319,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [F-Droid 2.1.0-alpha1](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of apps from the internet and went through the first start. No app was installed. |
 | [FairEmail 1.2344](axe/apps.md) | Android · AXE | ? | ? | Opened the welcome page. No account was added. |
 | [Fossify Gallery 1.14.3](axe/apps.md) | Android · AXE | ? | ✓ | Showed the pictures and videos of the user after the question of anyOS and opened one. Deleting it removed it only in the app, the file of the user stayed. |
-| [Godot Editor 3 3.6.3.stable](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the list of projects. No project was created. |
+| [Godot Editor 3 3.6.3.stable](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Created a project, opened it in the editor and added a 3D scene. |
 | [Godot Engine 4 (release) 4.7.2.stable](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its store and loaded the list with pictures from the internet. No project was created. |
 | [Impress Remote 2.6.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a computer. No computer was connected. |
 | [Key Mapper 4.7.2-foss](axe/apps.md) | Android · AXE | ? | ? | Opened the list of key maps. The access it needs is not available. |
