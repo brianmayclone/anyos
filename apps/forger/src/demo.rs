@@ -242,6 +242,54 @@ pub fn company() {
     anyos_std::process::sleep(5000);
 }
 
+/// A pond with torches at its shore beside a hut of two rooms, only one of
+/// which has a torch.
+pub fn pond(s: &mut GameState) -> Demo {
+    use crate::block::*;
+    let (px, _, pz) = s.player.position();
+    let (x0, z0) = (px as i32 - 9, pz as i32 - 16);
+    let y = (0..18).flat_map(|i| [s.sim.world.top(x0 + i, z0), s.sim.world.top(x0 + i, z0 + 13)]).max().unwrap_or(70);
+    let w = &mut s.sim.world;
+    for x in 0..19 {
+        for z in 0..14 {
+            for deep in (1..y).rev().take_while(|&d| d > y - 24) {
+                if !w.is_solid(x0 + x, deep, z0 + z) {
+                    w.set_block(x0 + x, deep, z0 + z, STONE);
+                }
+            }
+            let (dx, dz) = (x as f32 - 4.6, z as f32 - 6.2);
+            let round = dx * dx / 20.0 + dz * dz / 30.0;
+            let floor = if x > 10 { WOOD_PLANKS } else if round < 1.5 { SAND } else { GRASS };
+            w.set_block(x0 + x, y - 1, z0 + z, if floor == GRASS { DIRT } else { floor });
+            w.set_block(x0 + x, y, z0 + z, if round < 1.0 { WATER } else { floor });
+            for above in 1..20 {
+                if w.get_block(x0 + x, y + above, z0 + z) != AIR {
+                    w.set_block(x0 + x, y + above, z0 + z, AIR);
+                }
+            }
+        }
+    }
+    let mut put = |x: i32, up: i32, z: i32, id| w.set_block(x0 + x, y + up, z0 + z, id);
+    for (x, z) in [(1, 0), (8, 0), (10, 9)] {
+        put(x, 1, z, WOOD_LOG);
+        put(x, 2, z, TORCH);
+    }
+    for x in 11..19 {
+        for z in 1..8 {
+            for up in 1..4 {
+                if z == 1 || matches!(x, 11 | 15 | 18) {
+                    put(x, up, z, BRICK);
+                }
+            }
+            put(x, 4, z, WOOD_PLANKS);
+        }
+    }
+    put(13, 1, 3, TORCH);
+    let at = |x: f32, up: f32, z: f32| [x0 as f32 + x, y as f32 + up, z0 as f32 + z];
+    let stops = alloc::vec![Stop { from: at(10.5, 6.0, 17.5), to: at(9.0, 1.0, 4.0) }, Stop { from: at(6.5, 3.2, 13.5), to: at(4.5, 0.5, 5.0) }];
+    Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Tour(stops) }
+}
+
 /// Glass, gates, lamps and explosives on a paved place before the player.
 pub fn workshop(s: &mut GameState) {
     use crate::block::*;

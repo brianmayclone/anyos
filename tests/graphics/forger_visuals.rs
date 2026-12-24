@@ -13,6 +13,8 @@ mod physics;
 mod mesh;
 #[path = "../../apps/forger/src/noise.rs"]
 mod noise;
+#[path = "../../apps/forger/src/render/glow.rs"]
+mod glow;
 #[path = "../../apps/forger/src/render/surface.rs"]
 mod surface;
 #[path = "../../apps/forger/src/textures.rs"]
@@ -433,4 +435,68 @@ fn seasons_recolour_only_green_and_snow_covers_only_tops() {
     for id in [block::STONE, block::DIRT, block::LEAVES, block::WOOD_PLANKS] {
         assert_eq!(mean(&winter, id), mean(&plain, id));
     }
+}
+
+/// An empty place high above the land with a wall of stone at x = 8.
+fn walled() -> world::World {
+    let mut w = world::World::new(1);
+    for cx in -1..=1 {
+        for cz in -1..=1 {
+            w.generate_chunk(cx, cz);
+        }
+    }
+    for x in -8..24 {
+        for z in -8..24 {
+            for y in 110..122 {
+                let edge = x == -8 || x == 23 || z == -8 || z == 23 || y == 110 || y == 121;
+                w.set_block(x, y, z, if edge || x == 8 { block::STONE } else { block::AIR });
+            }
+        }
+    }
+    w
+}
+
+#[test]
+fn torchlight_stops_at_a_wall_and_goes_through_a_door() {
+    let mut w = walled();
+    let from = glow::Flood::start([8.0, 115.0, 8.0]);
+    let flame = [[6.5, 112.8, 8.5]];
+    let dark = glow::Flood::new(&w, from, &flame);
+    assert_eq!(dark.way(6, 112, 8), Some(0.0));
+    assert_eq!(dark.way(6, 112, 5), Some(3.0));
+    assert_eq!(dark.way(9, 112, 8), None, "through the wall");
+    // Walls take no part in the mean of the shader, unlit air does.
+    let pixels = dark.pixels();
+    let at = |x: i32, y: i32, z: i32| {
+        let [x, y, z] = [x - from[0], y - from[1], z - from[2]];
+        let i = ((y / 8 * 64 + z) * glow::WIDTH + y % 8 * 64 + x) as usize * 4;
+        (pixels[i], pixels[i + 3])
+    };
+    assert_eq!(at(6, 112, 8), (255, 255));
+    assert_eq!(at(8, 112, 8), (0, 0));
+    assert_eq!(at(9, 112, 8), (0, 255));
+
+    w.set_block(8, 112, 11, block::AIR);
+    let lit = glow::Flood::new(&w, from, &flame);
+    let way = lit.way(9, 112, 8).expect("the door is open");
+    // One across and three straight to the door, four behind it.
+    assert!((way - 8.4).abs() < 0.01, "{way}");
+}
+
+#[test]
+fn water_knows_its_shore() {
+    let mut w = walled();
+    for x in -7..8 {
+        for z in -7..23 {
+            w.set_block(x, 111, z, block::WATER);
+        }
+    }
+    let mesh = mesh::build_chunk_mesh(&w, 0, 0);
+    // Water at the wall reaches from open water at x = 7 to land at x = 8.
+    let mut seen = [0; 2];
+    for v in mesh.vertices.chunks(10).filter(|v| v[1] == 112.0 && v[9] == 1.0) {
+        assert_eq!(v[3], if v[0] == 8.0 { 1.0 } else { 0.0 }, "{v:?}");
+        seen[(v[0] == 8.0) as usize] += 1;
+    }
+    assert!(seen[0] > 0 && seen[1] > 0);
 }

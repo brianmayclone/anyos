@@ -73,6 +73,10 @@ mod gpu_shaders;
 pub mod movers;
 #[path = "render/figures.rs"]
 mod figures;
+#[path = "render/glow.rs"]
+mod glow;
+#[path = "render/shore.rs"]
+mod shore;
 #[path = "render/lamps.rs"]
 mod lamps;
 #[path = "render/post.rs"]
@@ -108,6 +112,7 @@ pub struct Renderer {
     fall: fall::Fall,
     /// Only with the high quality picture.
     far: Option<far::Far>,
+    shore: Option<shore::Shore>,
     /// The land is visible up to the horizon, not only the chunks.
     wide: bool,
     pub phases: phases::Phases,
@@ -515,9 +520,10 @@ impl Renderer {
             weather: Weather::new(1),
             fall: fall::Fall::new(rich),
             far: rich.then(far::Far::new),
+            shore: rich.then(shore::Shore::new),
             wide: false,
             phases: phases::Phases::default(),
-            lamps: lamps::Lamps::new(block_program),
+            lamps: lamps::Lamps::new(block_program, rich),
             block_program,
             sky_program,
             shadow_program,
@@ -600,6 +606,7 @@ impl Renderer {
         if self.surface.chunks.remove(&(cx, cz)).is_some() {
             self.surface.invalidate_chunk(cx, cz);
         }
+        self.lamps.changed(cx, cz);
         if let Some(chunk) = self.chunk_vbos.remove(&(cx, cz)) {
             gl::delete_buffers(&[chunk.vbo]);
         }
@@ -611,6 +618,7 @@ impl Renderer {
             return;
         }
         let key = (cx, cz);
+        self.lamps.changed(cx, cz);
         self.shadow_cache = None;
         if self.surface.chunks.get(&key) != mesh.surface.as_ref() {
             self.surface.invalidate_chunk(cx, cz);
@@ -974,6 +982,13 @@ impl Renderer {
         );
         gl::enable(gl::GL_BLEND);
         self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
+        if let (Some(shore), Some((_, fog, light))) = (&self.shore, rich) {
+            let light = [0, 1, 2].map(|k| light[0][k] * 0.5 + light[1][k]);
+            shore.begin(&shore::Scene { mvp: &mvp, eye: [cam_x, cam_y, cam_z], light, fog, now, clouds: self.clouds }, &self.lamps);
+            gl::depth_func(gl::GL_LEQUAL);
+            self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
+            gl::depth_func(gl::GL_LESS);
+        }
         gl::disable(gl::GL_BLEND);
         self.phases.mark(4);
         if self.glass_in_view(cam_x, cam_z, &mvp) {
@@ -1082,6 +1097,11 @@ impl Renderer {
         if let Some(far) = &mut self.far {
             far.follow(world, x, z);
         }
+    }
+
+    /// Let the light of the torches spread around the camera.
+    pub fn spread_light(&mut self, world: &World, eye: [f32; 3], now: u32) {
+        self.lamps.spread(world, self.chunk_vbos.values().flat_map(|c| &c.torches), eye, now);
     }
 
     /// Build all programs and textures again and keep the world.

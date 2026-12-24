@@ -47,6 +47,8 @@ struct MaskCell {
     tex_id: u8,
     face: usize,
     water_depth: u8,
+    /// Corners of a water surface that touch the land, one bit each.
+    shore: u8,
     /// Under a roof or in a cave, neither rain nor the sky reach it.
     roofed: bool,
 }
@@ -415,7 +417,20 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         tex_id: textures::face_block_id(id, tex_face),
         face,
         water_depth,
+        shore: if id == block::WATER { shore(world, wx, wy, wz) } else { 0 },
         roofed: false,
+    })
+}
+
+/// Bit x + 2 z for each corner of the cell with land beside it.
+fn shore(world: &World, x: i32, y: i32, z: i32) -> u8 {
+    let mut land = [false; 9];
+    for (i, land) in land.iter_mut().enumerate() {
+        *land = block::is_solid(world.get_block(x + i as i32 % 3 - 1, y, z + i as i32 / 3 - 1));
+    }
+    (0..4).fold(0, |bits, corner| {
+        let first = corner % 2 + corner / 2 * 3;
+        bits | (([0, 1, 3, 4].iter().any(|i| land[first + i]) as u8) << corner)
     })
 }
 
@@ -505,7 +520,11 @@ fn emit_quad(
     if cell.face >= 2 {
         core::mem::swap(&mut v0, &mut v1);
     }
-    let uvs = [(u0, v0), (u1, v1), (u1, v0), (u0, v0), (u0, v1), (u1, v1)];
+    let mut uvs = [(u0, v0), (u1, v1), (u1, v0), (u0, v0), (u0, v1), (u1, v1)];
+    if cell.block_id == block::WATER {
+        // Water has no picture. Its corners tell where the land is.
+        uvs = [0, 3, 1, 0, 2, 3].map(|corner| (f32::from(cell.shore >> corner & 1), 0.0));
+    }
     // The water pass reuses the scalar light slot for optical depth.
     let light = if cell.block_id == block::TORCH {
         // A slim free-standing lantern. Every face comes from an unmerged
