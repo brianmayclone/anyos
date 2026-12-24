@@ -83,9 +83,21 @@ static unsigned read_descriptor(const Unit *text, Unit product[39], Unit feature
     return machine_value(key, feature, members, 64) >= 20 && feature_guid(component, members) ? end + 1 : 0;
 }
 
+int API MsiGetComponentPathW(const Unit *product, const Unit *component, Unit *out, unsigned *size);
+
 // Nothing is installed on demand: a component is there, or its source is not.
 static unsigned provide(const Unit *product, const Unit *component, int mode, Unit *out, unsigned *size) {
+    const unsigned capacity = size ? *size : 0;
     unsigned status = registered_path(product, component, mode >= -1, out, size);
+    if (status == UNKNOWN_COMPONENT || status == NOT_SUPPORTED) {
+        // App-V packages keep their paths relative to the package, WXE's own
+        // engine has its inventory. The index has both.
+        if (size) *size = capacity;
+        const int state = MsiGetComponentPathW(product, component, out, size);
+        if (state == STATE_MORE) return MORE_DATA;
+        if (state == STATE_LOCAL) return 0;
+        if (state == STATE_ABSENT) status = mode >= -1 ? MISSING_FILE : 0;
+    }
     return status == MISSING_FILE && mode >= 0 ? SOURCE_ABSENT : status;
 }
 static int known_mode(int mode) { return mode >= -4 && mode <= 0xfff; }
