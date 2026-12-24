@@ -1,3 +1,4 @@
+#include <atomic>
 #include <sched.h>
 // Replacements for Android platform services that need a device: system
 // properties, the Binder driver and graphics memory. Loaded ahead of the
@@ -697,6 +698,16 @@ int heap_end(void *, unsigned, int, void *, void *) { return 0; }
 V bool process_priority(void *, int, int *out) __asm__("_ZN7android11ProcessInfo11getPriorityEiPi");
 bool process_priority(void *, int, int *out) { *out = 0; return true; }
 
+// Apps that record ask for the formats of the microphone first. The mixer knows
+// them from the driver, which only the policy loads.
+V int record_size(size_t *, unsigned, int, unsigned) __asm__("_ZN7android11AudioRecord16getMinFrameCountEPmj14audio_format_t20audio_channel_mask_t");
+int record_size(size_t *frames, unsigned rate, int format, unsigned channels) {
+  static auto ask = (decltype(&record_size))symbol("libaudioclient.so", "_ZN7android11AudioRecord16getMinFrameCountEPmj14audio_format_t20audio_channel_mask_t");
+  void *policy = nullptr;
+  lookup(&policy, u"media.audio_policy");
+  return ask ? ask(frames, rate, format, channels) : -38;
+}
+
 // A request for the media player starts with the name of its interface, which
 // the receiving process would take off. Here both are the same process.
 V int player_invoke(void *, const void *request, void *reply) __asm__("_ZN7android11MediaPlayer6invokeERKNS_6ParcelEPS1_");
@@ -720,21 +731,66 @@ int player_invoke(void *player, const void *request, void *reply) {
 static long desktop_pcm(int request, const void *data = nullptr, size_t frames = 0) {
   return syscall(0x41595043, request, data, frames);
 }
-struct Output { bool device; int64_t due; };
+struct Output { bool device; int64_t due; bool in = false; };
 static int64_t now_us() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000ll + t.tv_nsec / 1000; }
+// The driver opens the input when an app starts to record. The desktop asks the
+// user then. Until the sound comes, and without consent, there is silence.
+// Sound arrives in uneven portions, so some is kept back.
+static constexpr size_t RESERVE = 48000 * 4 / 25, HEARD = 48000 * 4 / 5;
+static struct { std::mutex lock; std::condition_variable more; std::deque<char> sound; int readers; bool started; } microphone;
+void axe_record(bool on);  // display.cpp
+void axe_heard(const char *sound, size_t size) {
+  std::lock_guard g(microphone.lock);
+  auto &s = microphone.sound;
+  if (microphone.readers) s.insert(s.end(), sound, sound + size);
+  microphone.started = size && (microphone.started || s.size() >= RESERVE);
+  if (s.size() > HEARD) s.erase(s.begin(), s.end() - HEARD);
+  microphone.more.notify_all();
+}
 extern "C" {
 V Output *pcm_open(unsigned, unsigned, unsigned flags, const void *) {
   constexpr unsigned IN = 0x10000000;
-  if (flags & IN) return nullptr;  // Recording needs the consent of the user first.
+  if (flags & IN) {
+    std::lock_guard g(microphone.lock);
+    if (!microphone.readers++) {
+      microphone.sound.clear();
+      microphone.started = false;
+      axe_record(true);
+    }
+    return new Output{true, 0, true};
+  }
   return new Output{desktop_pcm(0) == 48000, 0};
 }
 V int pcm_is_ready(const Output *out) { return out != nullptr; }
 V int pcm_prepare(Output *) { return 0; }
 V const char *pcm_get_error(const Output *) { return "no sound device"; }
-V int pcm_close(Output *out) { delete out; return 0; }
-V int pcm_readi(Output *, void *, unsigned) { return -ENODEV; }
+V int pcm_close(Output *out) {
+  if (out && out->in) {
+    std::lock_guard g(microphone.lock);
+    if (!--microphone.readers) axe_record(false);
+  }
+  delete out;
+  return 0;
+}
+V int pcm_readi(Output *in, void *data, unsigned frames) {
+  if (!in || !in->in) return -ENODEV;
+  const size_t size = (size_t)frames * 4;
+  const int64_t length = frames * 1000000ll / 48000;
+  // As fast as a real device, in silence as well.
+  in->due = std::max(in->due + length, now_us() - 100000);
+  if (const int64_t early = in->due - now_us(); early > 0) usleep(early);
+  std::unique_lock g(microphone.lock);
+  auto &s = microphone.sound;
+  if (microphone.started && !microphone.more.wait_for(g, std::chrono::milliseconds(100), [&] { return s.size() >= size; }))
+    microphone.started = false;  // Collects a reserve again.
+  const size_t n = microphone.started ? size : 0;
+  std::copy_n(s.begin(), n, (char *)data);
+  s.erase(s.begin(), s.begin() + n);
+  memset((char *)data + n, 0, size - n);
+  return frames;
+}
 V int pcm_writei(Output *out, const void *data, unsigned frames) {
-  if (!out) return -ENODEV;
+  if (!out || out->in) return -ENODEV;
   unsigned done = 0;
   for (int stalls = 0; out->device && done < frames && stalls < 100;) {
     long n = desktop_pcm(1, (const char *)data + done * 4, std::min(frames - done, 4096u));
@@ -769,9 +825,33 @@ void **stream_info(void **out, void *, void **answer) {
   memset(out, 0, 0x28);  // "No error".
   return out;
 }
+V void **input_info(void **out, void *stream, void **answer) __asm__("_ZN7android8hardware5audio4V7_09IStreamIn12getDebugInfoENSt3__18functionIFvRKNS_4hidl4base4V1_09DebugInfoEEEE");
+void **input_info(void **out, void *stream, void **answer) { return stream_info(out, stream, answer); }
 // Any app may play sound. The user turns it down in the desktop.
 V int may_play(void *, int, int, int, const void *) __asm__("_ZN7android13AppOpsManager19checkAudioOpNoThrowEiiiRKNS_8String16E");
 int may_play(void *, int, int, int, const void *) { return 0; }
+// The mixer asks the permission service of a device. An app needs to announce that
+// it records. Whether it hears something is up to the user, see pcm_open.
+static std::atomic<bool> may_record;
+void axe_may_record(bool yes) { may_record = yes; }
+static int record_right(const char16_t *right) {
+  return may_record && !std::u16string_view(right).compare(u"android.permission.RECORD_AUDIO") ? 0 : 2;  // Granted or denied.
+}
+#define RIGHT(n, sym) V int n(void *, const char16_t **right, const void *, const void *, int) __asm__(sym); \
+  int n(void *, const char16_t **right, const void *, const void *, int) { return record_right(*right); }
+RIGHT(right_0, "_ZN7android10permission17PermissionChecker27checkPermissionForPreflightERKNS_8String16ERKNS_7content22AttributionSourceStateES4_i")
+RIGHT(right_1, "_ZN7android10permission17PermissionChecker41checkPermissionForPreflightFromDatasourceERKNS_8String16ERKNS_7content22AttributionSourceStateES4_i")
+RIGHT(right_2, "_ZN7android10permission17PermissionChecker44checkPermissionForDataDeliveryFromDatasourceERKNS_8String16ERKNS_7content22AttributionSourceStateES4_i")
+RIGHT(right_3, "_ZN7android10permission17PermissionChecker49checkPermissionForStartDataDeliveryFromDatasourceERKNS_8String16ERKNS_7content22AttributionSourceStateES4_i")
+V int right_now(void *, int, int, const void *) __asm__("_ZN7android13AppOpsManager7checkOpEiiRKNS_8String16E");
+int right_now(void *, int operation, int, const void *) { return operation == 27 && may_record ? 0 : 1; }  // OP_RECORD_AUDIO
+// Apps in the background are not heard. There is no other app here.
+V bool app_active(void *, unsigned, const void *) __asm__("_ZN7android15ActivityManager11isUidActiveEjRKNS_8String16E");
+bool app_active(void *, unsigned, const void *) { return true; }
+V int app_state(void *, unsigned, const void *) __asm__("_ZN7android15ActivityManager18getUidProcessStateEjRKNS_8String16E");
+int app_state(void *, unsigned, const void *) { return 2; }  // PROCESS_STATE_TOP
+V void right_end(void *, int, const void *) __asm__("_ZN7android10permission17PermissionChecker32finishDataDeliveryFromDatasourceEiRKNS_7content22AttributionSourceStateE");
+void right_end(void *, int, const void *) {}
 // A native program does not name itself, and the mixer silences whoever it
 // cannot find. There is one app here.
 V void app_packages(void *, unsigned, void *names) __asm__("_ZN7android20PermissionController17getPackagesForUidEjRNS_6VectorINS_8String16EEE");
@@ -790,11 +870,52 @@ void watch_right_with(void *, int, const void *, int, const void *) {}
 V void unwatch_right(void *, const void *) __asm__("_ZN7android13AppOpsManager16stopWatchingModeERKNS_2spINS_15IAppOpsCallbackEEE");
 void unwatch_right(void *, const void *) {}
 
+extern JavaVM *axe_vm();
+// The mixer tells a recording or a player its device while the start of the same
+// one waits for the mixer. Between two processes this would never wait.
+struct DeviceNews { void (*tell)(void *, int, int); void *who; int io, device; };
+static void device_news(DeviceNews news) {
+  static auto &lock = *new std::mutex;
+  static auto &wake = *new std::condition_variable;
+  static auto &all = *new std::deque<DeviceNews>;
+  if (!news.tell) return;
+  hold(news.who);
+  std::lock_guard g(lock);
+  static bool started = [] {
+    std::thread([] {
+      pthread_setname_np(pthread_self(), "axe-device");
+      JNIEnv *env;
+      axe_vm()->AttachCurrentThreadAsDaemon(&env, nullptr);
+      for (;;) {
+        DeviceNews n;
+        {
+          std::unique_lock u(lock);
+          wake.wait(u, [] { return !all.empty(); });
+          n = all.front();
+          all.pop_front();
+        }
+        n.tell(n.who, n.io, n.device);
+        ref_release((char *)n.who + (*(intptr_t **)n.who)[-3], n.who);
+      }
+    }).detach();
+    return true;
+  }();
+  (void)started;
+  all.push_back(news);
+  wake.notify_one();
+}
+#define DEVICE_NEWS(n, sym) V void n(void *, int, int) __asm__(sym); \
+  void n(void *who, int io, int device) { \
+    static auto tell = (decltype(&n))symbol("libaudioclient.so", sym); \
+    device_news({tell, who, io, device}); \
+  }
+DEVICE_NEWS(record_device, "_ZN7android11AudioRecord19onAudioDeviceUpdateEii")
+DEVICE_NEWS(track_device, "_ZN7android10AudioTrack19onAudioDeviceUpdateEii")
+
 // --- Events of the media player ---------------------------------------------
 // The player calls back from its own thread while the app may hold the lock of
 // the player object and wait for an answer. Between two processes a callback
 // never waits, and neither may it here: one thread passes them on in order.
-extern JavaVM *axe_vm();
 struct PlayerEvent { void *player; int message, ext1, ext2; void *parcel; };
 V void player_notify(void *, int, int, int, const void *) __asm__("_ZN7android11MediaPlayer6notifyEiiiPKNS_6ParcelE");
 void player_notify(void *player, int message, int ext1, int ext2, const void *parcel) {

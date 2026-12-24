@@ -20,7 +20,10 @@ final class Permissions {
     private static final java.util.Set<String> STORAGE = new java.util.HashSet<>(java.util.Arrays.asList(
             "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "MANAGE_EXTERNAL_STORAGE", "READ_MEDIA_IMAGES",
             "READ_MEDIA_VIDEO", "READ_MEDIA_AUDIO", "ACCESS_MEDIA_LOCATION"));
-    static boolean ask(String name) { return dangerous(name) && !STORAGE.contains(name.substring(19)); }
+    /** The microphone needs none here either: anyOS itself asks the user at every recording. */
+    static boolean ask(String name) {
+        return dangerous(name) && !STORAGE.contains(name.substring(19)) && !name.endsWith(".RECORD_AUDIO");
+    }
 
     static boolean dangerous(String name) {
         return name.startsWith("android.permission.") && DANGEROUS.contains(name.substring(19));
@@ -33,7 +36,7 @@ final class Permissions {
         java.util.Set<String> things = new java.util.LinkedHashSet<>();
         for (String name : names) {
             if (Packages.granted.contains(name)) continue;
-            String thing = name.endsWith(".CAMERA") ? "the camera" : name.endsWith(".RECORD_AUDIO") ? "the microphone"
+            String thing = name.endsWith(".CAMERA") ? "the camera"
                     : name.endsWith("_LOCATION") && !name.endsWith("MEDIA_LOCATION") ? "your location"
                     : name.endsWith("_CONTACTS") ? "your contacts" : name.endsWith("_CALENDAR") ? "your calendar" : null;
             if (thing != null && explained.add(thing)) things.add(thing);

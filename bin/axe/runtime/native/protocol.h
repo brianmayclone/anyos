@@ -12,6 +12,7 @@ enum {
   AXE_PICK = 12,    // axe_pick, then extensions separated by commas, 0x1f and a name.
   AXE_OPENS = 13,   // for the installer: extensions the app can show, or an asterisk.
   AXE_FOLDER = 15,  // axe_folder, then a path below the folder, 0x1f and an argument.
+  AXE_RECORD = 16,  // "1": the app records from now on, "0": no longer. The user is asked first.
   AXE_RESTART = 14, // only from a further process of the app to the first: start again.
 };
 struct axe_frame { uint32_t surface_width, surface_height, x, y, width, height; };
@@ -39,6 +40,9 @@ enum {
   AXE_FILE = 11,
   // a: length of the text that follows, b: request, c: 1 if it was carried out.
   AXE_ANSWER = 12,
+  // a: length of the sound from the microphone that follows, 48 kHz stereo in
+  // 16 bits. 0: this recording gets no more, the user refused or ended it.
+  AXE_SOUND = 13,
   AXE_FRAME_DONE = 100,
   AXE_SHOW = 101,   // only from the first process of the app to another: draw everything again.
 };

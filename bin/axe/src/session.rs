@@ -2,6 +2,7 @@
 //! process in its own container and shares its picture through memory. All it
 //! sends is untrusted: sizes are checked, texts are only shown.
 use crate::folders::Folders;
+use crate::microphone::{Microphone, News};
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
 use anyos_std::{format, fs, println, process, sys, vec, String, Vec};
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +34,7 @@ mod event {
     pub const NETWORK: i32 = 10;
     pub const FILE: i32 = 11;
     pub const ANSWER: i32 = 12;
+    pub const SOUND: i32 = 13;
     pub const FRAME_DONE: i32 = 100;
 }
 mod message {
@@ -49,6 +51,7 @@ mod message {
     pub const PICK: u32 = 12;
     pub const OPENS: u32 = 13;
     pub const FOLDER: u32 = 15;
+    pub const RECORD: u32 = 16;
 }
 
 /// The app asks the user for files.
@@ -74,6 +77,9 @@ struct State {
     buffer: Option<(LxeBuffer, u32, u32)>,
     icon: Option<crate::dock_icon::Published>,
     title: String,
+    /// From the package. The app cannot change it.
+    name: String,
+    microphone: Microphone,
     failure: String,
     clipboard: String,
     scale: u32,
@@ -188,6 +194,27 @@ fn flush() {
     }
 }
 
+/// Pass on what the microphone hears. An app that does not read loses it.
+fn listen() {
+    let mut sound = [0; 4096];
+    while app().output.len() < 65536 {
+        let a = app();
+        match a.microphone.poll(&a.name, &mut sound) {
+            Some(News::Sound(n)) => {
+                send(event::SOUND, n as i32, 0, 0, 0);
+                a.output.extend_from_slice(&sound[..n]);
+            }
+            Some(News::Ended(unavailable)) => {
+                send(event::SOUND, 0, 0, 0, 0);
+                if unavailable {
+                    anyos_std::ui::window::show_notification(&a.name, "There is no free microphone for this app.", 3000);
+                }
+            }
+            None => return,
+        }
+    }
+}
+
 fn word(data: &[u8], index: usize) -> Option<u32> {
     Some(u32::from_le_bytes(data.get(index * 4..index * 4 + 4)?.try_into().ok()?))
 }
@@ -295,6 +322,7 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
                 ui::clipboard_set(text);
             }
         }
+        message::RECORD => a.microphone.want(data == b"1"),
         message::IME => a.typing = data == b"1",
         message::FAILED => a.failure = text(data, 300),
         message::ICON if data.len() == 128 * 128 * 4 => {
@@ -498,6 +526,7 @@ fn pick(wish: Wish) {
         if !app().gone && receive().is_none() {
             app().gone = true;
         }
+        listen();
         flush();
         if app().gone || app().closing {
             ui::FilePanel::cancel();
@@ -733,6 +762,8 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             buffer: None,
             icon: dock,
             title: String::from(title),
+            name: String::from(title),
+            microphone: Microphone::default(),
             failure: String::new(),
             clipboard: String::new(),
             scale,
@@ -762,6 +793,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             a.stream = listener.accept().ok().flatten();
         }
         let gone = a.gone || a.stream.is_some() && receive().map(|busy| if busy { last = sys::uptime_ms() }).is_none();
+        listen();
         flush();
         if !gone && !a.closing && a.stream.is_some() {
             if let Some(document) = document.take() {
@@ -813,6 +845,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
         process::sleep(if now.wrapping_sub(last) < 500 { 2 } else { 8 });
     }
     app().stream = None;
+    app().microphone.want(false);
     for _ in 0..200 {
         if status != process::STILL_RUNNING {
             break;

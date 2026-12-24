@@ -83,6 +83,7 @@ final class Packages {
         for (PackageParser.Provider p : pkg.providers) fix(p.info, p.metaData);
         // Install-time permissions are granted. Dangerous ones need the user.
         for (String p : pkg.requestedPermissions) if (!Permissions.ask(p)) granted.add(p);
+        Host.mayRecord(granted.contains("android.permission.RECORD_AUDIO"));
         info = PackageParser.generatePackageInfo(pkg, new int[] {3003}, ALL,
                 apk.lastModified(), apk.lastModified(), granted, android.content.pm.pkg.FrameworkPackageUserState.DEFAULT);
         info.applicationInfo = app;
@@ -145,7 +146,7 @@ final class Packages {
         for (String n : new String[] {"android.hardware.touchscreen", "android.hardware.touchscreen.multitouch",
                 "android.hardware.touchscreen.multitouch.distinct", "android.hardware.faketouch",
                 "android.hardware.screen.portrait", "android.hardware.screen.landscape", "android.hardware.wifi",
-                "android.hardware.ethernet", "android.hardware.audio.output", "android.hardware.ram.normal",
+                "android.hardware.ethernet", "android.hardware.audio.output", "android.hardware.microphone", "android.hardware.ram.normal",
                 "android.hardware.type.pc", "android.software.webview", "android.software.input_methods",
                 "android.software.activities_on_secondary_displays", "android.software.freeform_window_management"})
             features.put(n, 0);

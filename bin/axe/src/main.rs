@@ -6,6 +6,7 @@ mod dock_icon;
 mod apps;
 mod folders;
 mod installer;
+mod microphone;
 mod play;
 mod repo;
 mod session;

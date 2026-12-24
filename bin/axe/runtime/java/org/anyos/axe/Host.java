@@ -41,6 +41,8 @@ final class Host {
     static native void front(int process);
     /** Use this name server, 0 for none. */
     static native void network(int server);
+    /** Whether the app may ask for the microphone. */
+    static native void mayRecord(boolean yes);
     /** If the app ends now, it wants to start again: it has asked for an activity that is not there yet. */
     static native void restart(boolean wanted, int width, int height);
 

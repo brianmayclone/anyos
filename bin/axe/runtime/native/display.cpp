@@ -342,6 +342,8 @@ void present() {
 }
 }  // namespace
 void axe_restart(bool wanted, int width, int height);  // binder.cpp
+void axe_heard(const char *sound, size_t size);  // system.cpp
+void axe_may_record(bool yes);
 namespace {
 void invalidate() { dirty = true; changed.notify_all(); }
 
@@ -372,6 +374,7 @@ void relay(int process, int fd) {
       axe_restart(true, w, h);  // Also if another activity started meanwhile.
       kill(getpid(), SIGKILL);
     }
+    if (m.type == AXE_RECORD) continue;  // Only the first process hears something yet.
     bool picture = m.type == AXE_FRAME || m.type == AXE_BUFFER;
     {
       std::lock_guard<std::mutex> out(out_mutex);
@@ -794,6 +797,12 @@ jlongArray host_next(JNIEnv *e, jclass) {
   for (;;) {
     if (!receive(in_fd, &v, sizeof v, &file)) return nullptr;
     if (v.type != AXE_FILE && v.type != AXE_ANSWER && file >= 0) close(file);
+    if (v.type == AXE_SOUND) {
+      std::vector<char> sound(std::clamp(v.a, 0, 65536));
+      if (!transfer(in_fd, sound.data(), sound.size(), true)) return nullptr;
+      axe_heard(sound.data(), sound.size());
+      continue;
+    }
     if (pass_on(v)) continue;
     if (v.type != AXE_FRAME_DONE && v.type != AXE_SHOW) break;
     std::lock_guard<std::mutex> g(mutex);
@@ -832,6 +841,12 @@ bool axe_ask_restart() {
   return transfer(out_fd, (void *)&m, sizeof m, false);
 }
 JavaVM *axe_vm() { return vm; }
+void axe_record(bool on) {
+  if (out_fd < 0) return;
+  struct { axe_message m; char on; } __attribute__((packed)) message = {{AXE_RECORD, 1}, on ? '1' : '0'};
+  std::lock_guard<std::mutex> g(out_mutex);
+  transfer(out_fd, &message, sizeof message, false);
+}
 bool axe_hold_output() { return hold_output(); }
 void axe_images(JNIEnv *e);  // images.cpp
 // binder.cpp
@@ -952,6 +967,7 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
       {"spawn", "(Ljava/lang/String;ZZ)I", (void *)host_spawn},
       {"front", "(I)V", (void *)host_front},
       {"network", "(I)V", (void *)host_network},
+      {"mayRecord", "(Z)V", (void *)+[](JNIEnv *, jclass, jboolean yes) { axe_may_record(yes); }},
       {"restart", "(ZII)V", (void *)host_restart}});
   return e->ExceptionCheck() ? -1 : JNI_VERSION_1_6;
 }
