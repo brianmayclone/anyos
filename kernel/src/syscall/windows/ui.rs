@@ -360,6 +360,19 @@ fn request_bytes(surface: &Surface, target: u32, op: u32, args: &[u32], data: &[
     None
 }
 
+/// The top-level window of this process that a message box for `owner` belongs
+/// to, and whether the calling thread may use its command slot.
+pub(super) fn dialog_owner(owner: u64) -> Option<(u64, bool)> {
+    let tid = scheduler::current_tid();
+    let window = desktop(current_process_pd()?, |d| {
+        d.windows.iter().find(|w| {
+            w.host != 0 && (owner == w.shm as u64
+                || owner.wrapping_sub(w.control_base as u64) < CONTROL_LIMIT as u64)
+        }).copied()
+    })??;
+    Some((window.shm as u64, window.owner == tid))
+}
+
 /// The request acknowledges creation only. A user can take arbitrarily
 /// long to respond. Keep the process table unlocked throughout both waits.
 pub(super) fn dialog(owner: u64, flags: u32, caption: &str, text: &str) -> Option<u64> {

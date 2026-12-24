@@ -2895,14 +2895,26 @@ fn message_box(owner: u64, text: u64, caption: u64, flags: u32, wide: bool) -> u
     show_message_box(owner, &text, &caption, flags)
 }
 
+/// ARGS_MAX of the window host, with the terminator.
+const MAX_BOX_ARGUMENTS: usize = 4095;
+
 fn show_message_box(owner: u64, text: &str, caption: &str, flags: u32) -> u64 {
     if owner != 0 {
-        return ui::dialog(owner, flags, caption, text).unwrap_or(0);
+        match ui::dialog_owner(owner) {
+            None => return 0,
+            Some((window, true)) => return ui::dialog(window, flags, caption, text).unwrap_or(0),
+            // The window of another thread keeps its own requests. The box
+            // appears beside it, and only the calling thread waits.
+            Some((_, false)) => {}
+        }
     }
-    let args = alloc::format!("wxeui {} {} {}{}", flags, caption.len(), caption, text);
-    if args.len() > 255 {
-        return 0;
+    let mut args = alloc::format!("wxeui {} {} {}{}", flags, caption.len(), caption, text);
+    // Show the beginning of a text beyond the limit of program arguments.
+    let mut end = args.len().min(MAX_BOX_ARGUMENTS);
+    while !args.is_char_boundary(end) {
+        end -= 1;
     }
+    args.truncate(end);
     let Ok(tid) = crate::task::loader::load_and_run_with_args(
         "/System/bin/wxeui", "wxeui", &args,
     ) else {
