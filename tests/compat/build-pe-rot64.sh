@@ -19,7 +19,7 @@ for bits in 32 64; do
     else
         target=x86_64; machine=i386:x86-64; arch=x64
         def kernel32 ExitProcess CreateProcessW GetCurrentThreadId GetTickCount WaitForSingleObject GetExitCodeProcess CloseHandle
-        def ole32 CoInitializeEx CoUninitialize GetRunningObjectTable CreateItemMoniker
+        def ole32 CoInitializeEx CoUninitialize GetRunningObjectTable CreateItemMoniker CreateClassMoniker
         def user32 PeekMessageW TranslateMessage DispatchMessageW
     fi
     clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector \

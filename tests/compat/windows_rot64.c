@@ -62,6 +62,7 @@ static U check(Rot *rot, Obj *item) {
     return 0;
 }
 #else
+API U CreateClassMoniker(const uint8_t *, Obj **);
 API U PeekMessageW(void *, H, U, U, U);
 API U TranslateMessage(void *);
 API intptr_t DispatchMessageW(void *);
@@ -122,11 +123,27 @@ static U client(W *line) {
     return result;
 }
 
+// Programs enter their application object with a weak registration of its
+// class. It holds until it is revoked.
+static U check_class(Rot *rot) {
+    static const uint8_t class[16] = {0x57, 0x58, 0x45, 1};
+    Obj *name = NULL, *found = NULL;
+    U key = 0, before = refs;
+    if (CreateClassMoniker(class, &name) || !name) return 17;
+    if (rot->v->publish(rot, 0, &server, name, &key) || !key) return 18;
+    if (rot->v->running(rot, name) || rot->v->get(rot, name, &found) || found != &server) return 19;
+    release(found);
+    if (rot->v->revoke(rot, key) || rot->v->running(rot, name) != 1 || refs != before) return 20;
+    name->v->release(name);
+    return 0;
+}
+
 static U check(Rot *rot, Obj *item) {
     static W first[] = L"C:\\rot32.exe";
     static W second[] = L"C:\\rot32.exe /absent";
     owner = GetCurrentThreadId();
-    U key = 0;
+    U key = check_class(rot);
+    if (key) return key;
     if (rot->v->publish(rot, 1, &server, item, &key) || !key) return 13;
     U initial = queries;
     U status = client(first);

@@ -455,13 +455,16 @@ static uint32_t API rot_register(RunningTable *t, uint32_t flags, Object *obj,
     // Preserve local strong references for objects without canonical IUnknown.
     if (!publish)
     {
-        if (!(flags & 1)) return NOT_IMPL;
+        // Without clients in other processes nothing ends a weak entry but its
+        // revocation. Programs enter their application object this way, with
+        // a class moniker, before they register the class itself.
+        if (!(flags & 1) && rot_shareable(name)) return NOT_IMPL;
         obj->vt->add_ref(obj);
     }
     mk_add(name);
     u32 publication = publish ? rot_key(name, 9) : 0;
     if (publication >> 31) publication = 0;
-    if (!publication && !(flags & 1)) {
+    if (publish && !publication && !(flags & 1)) {
         mk_release(name);
         obj->vt->release(obj);
         return NOT_IMPL;
