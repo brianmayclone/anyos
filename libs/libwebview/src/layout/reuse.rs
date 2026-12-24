@@ -103,9 +103,11 @@ impl LayoutReuse {
         let surroundings = mix(0x51, crate::font_generation());
         // An image only concerns the elements that show it as their content.
         // Backgrounds have no influence on the size of a box.
-        let sizes: BTreeMap<&str, (u32, u32)> =
-            images.entries.iter().map(|image| (image.src.as_str(), (image.width, image.height))).collect();
-        let size = |src: &str| sizes.get(src).map_or(0, |size| u64::from(size.0) << 32 | u64::from(size.1));
+        let sizes: BTreeMap<&str, u64> = images.entries.iter().map(|image| {
+            let size = u64::from(image.width) << 32 | u64::from(image.height);
+            (image.src.as_str(), size << 1 | u64::from(image.ratio_only))
+        }).collect();
+        let size = |src: &str| sizes.get(src).copied().unwrap_or(0);
         let mut prints: Vec<u64> = (0..count).map(|id| print(dom, id)).collect();
         for id in 0..count {
             if dom.tag(id) == Some(Tag::Svg) {
@@ -184,7 +186,7 @@ impl LayoutReuse {
 
 /// Where a layout pass finds the boxes of the last one.
 #[derive(Default)]
-pub(crate) struct ReuseSlot(RefCell<Option<Box<LayoutReuse>>>);
+pub(crate) struct ReuseSlot(RefCell<Option<Box<LayoutReuse>>>, core::cell::Cell<bool>);
 
 // Copies of the styles belong to other passes.
 impl Clone for ReuseSlot {
@@ -206,6 +208,20 @@ impl ReuseSlot {
 
     pub fn take(&self) -> Option<Box<LayoutReuse>> {
         self.0.take()
+    }
+
+    /// The budget of the pass ended the box that is being built.
+    pub(super) fn cut(&self) {
+        self.1.set(true);
+    }
+
+    /// Build a box and tell whether it became complete.
+    pub(super) fn watch<T>(&self, build: impl FnOnce() -> T) -> (T, bool) {
+        let outside = self.1.replace(false);
+        let made = build();
+        let complete = !self.1.get();
+        self.1.set(outside || !complete);
+        (made, complete)
     }
 
     pub(super) fn accepts(&self, id: NodeId) -> bool {
@@ -314,6 +330,37 @@ mod tests {
             page.relayout();
         }
         assert!(page.layout_reuse.as_ref().is_some_and(|reuse| reuse.found.get() > 100));
+    }
+
+    // Long pages end at a budget at first. What it cut off is no box to keep.
+    #[test]
+    fn passes_with_a_budget_share_complete_boxes() {
+        let mut html = alloc::string::String::from("<style>.f{display:flex}.h{height:90px;overflow:visible}</style><body><main>");
+        for at in 0..900 {
+            let class = ["", "f", "h"][at % 3];
+            html.push_str(&alloc::format!("<section class='{class}'><div id=s{at}><p>text {at}</p><p>more</p></div></section>"));
+        }
+        html.push_str("</main><script>var ready=1</script>");
+        let mut page = WebView::new_headless(500, 400);
+        page.set_html(&html);
+        page.relayout();
+        let mut budgets = 0;
+        for step in 0..12 {
+            budgets += usize::from(page.deferred_full_layout_pending);
+            page.eval_js_for_devtools(&alloc::format!("document.getElementById('s{}').firstChild.textContent='other '.repeat(40)", step * 7));
+            page.relayout();
+            if step % 3 == 2 {
+                page.upgrade_deferred_layout();
+            }
+        }
+        while page.deferred_full_layout_pending {
+            page.upgrade_deferred_layout();
+        }
+        assert!(budgets > 4 && page.layout_reuse.as_ref().is_some_and(|reuse| reuse.found.get() > 100));
+        let made = page.layout_root.take();
+        page.layout_reuse = None;
+        page.relayout();
+        assert!(made == page.layout_root, "differs from a new layout");
     }
 
     // Pictures arrive one by one and links move around their contents.

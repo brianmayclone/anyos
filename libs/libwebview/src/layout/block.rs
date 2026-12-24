@@ -292,17 +292,17 @@ pub(super) fn build_block_internal(
     cell_borders: Option<[BorderSide; 4]>,
 ) -> LayoutBox {
     let floats = pseudo.around.arrive();
-    let fresh = || {
+    let fresh = |budget| {
         pseudo.around.enter(node_id, &floats);
         let made = build_block_fresh(
             dom, styles, pseudo, node_id, available_width, images, viewport_w, parent_height,
-            abs_y, layout_budget_bottom, forced_outer_width, forced_outer_height, ordinal, cell_borders,
+            abs_y, budget, forced_outer_width, forced_outer_height, ordinal, cell_borders,
         );
         pseudo.around.leave(&floats);
         made
     };
-    if layout_budget_bottom.is_some() || !pseudo.reuse.accepts(node_id) {
-        return fresh();
+    if !pseudo.reuse.accepts(node_id) {
+        return fresh(layout_budget_bottom);
     }
     let input = super::reuse::Input {
         available_width, viewport_w, parent_height, forced_outer_width, forced_outer_height, ordinal, cell_borders,
@@ -311,15 +311,18 @@ pub(super) fn build_block_internal(
     if let Some(known) = pseudo.reuse.find(node_id, &input) {
         #[cfg(feature = "host")]
         super::reuse::verify(node_id, &known, || {
-            let mut made = fresh();
+            let mut made = fresh(None);
             super::compute_subtree_bottom(&mut made, Some(pseudo));
             made
         });
         return known;
     }
-    let mut made = fresh();
+    let (mut made, complete) = pseudo.reuse.watch(|| fresh(layout_budget_bottom));
     super::compute_subtree_bottom(&mut made, Some(pseudo));
-    pseudo.reuse.store(node_id, input, &made);
+    // The budget leaves out what follows below. Such a box is of no use later.
+    if complete {
+        pseudo.reuse.store(node_id, input, &made);
+    }
     made
 }
 

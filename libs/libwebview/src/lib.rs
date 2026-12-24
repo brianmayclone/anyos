@@ -6234,7 +6234,7 @@ impl WebView {
         self.layout_root = None;
         let layout_budget = self.layout_budget_for_document(d);
         let style_budget = self.style_budget_for_document(d);
-        if layout_budget.is_none() && style_budget.is_none() {
+        if style_budget.is_none() {
             let mut reuse = self.layout_reuse.take().unwrap_or_default();
             // Unless a mutation was applied to a copy, these are the styles
             // of the last cascade.
@@ -6855,7 +6855,7 @@ impl WebView {
         let layout_start_ms = anyos_std::sys::uptime_ms();
         #[cfg(feature = "host")]
         let layout_start = std::time::Instant::now();
-        if layout_budget.is_none() && style_budget.is_none() {
+        if style_budget.is_none() {
             let mut reuse = self.layout_reuse.take().unwrap_or_default();
             let (pass, replaced) = self.style_reuse.last_pass();
             let previous = if replaced.is_some() { pass - 1 } else { 0 };

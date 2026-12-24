@@ -2469,6 +2469,7 @@ pub(super) fn layout_children_ex_with_budget(
             .map(|budget_bottom| abs_y + cursor_y >= budget_bottom && !parent.children.is_empty())
             .unwrap_or(false)
         {
+            pseudo.reuse.cut();
             break;
         }
 
@@ -2883,6 +2884,7 @@ pub(super) fn layout_children_ex_with_budget(
                 .map(|budget_bottom| abs_y + cursor_y >= budget_bottom)
                 .unwrap_or(false)
             {
+                pseudo.reuse.cut();
                 break;
             }
             i += 1;
@@ -3085,6 +3087,7 @@ pub(super) fn layout_children_ex_with_budget(
                 .map(|budget_bottom| abs_y + cursor_y >= budget_bottom)
                 .unwrap_or(false)
             {
+                pseudo.reuse.cut();
                 break;
             }
         }
