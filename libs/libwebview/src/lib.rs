@@ -2750,11 +2750,26 @@ impl WebView {
         dom.active_modal().is_none_or(|modal| dom.within(id, modal))
     }
 
+    /// The enabled button of a kind at a place of the page. What was hit may
+    /// be a text or picture within a `<button>`.
+    fn form_button_at(&self, x: i32, doc_y: i32, kind: &str) -> Option<usize> {
+        let mut node = self.hit_test_node_document(x, doc_y)?;
+        let dom = self.dom_val.as_ref()?;
+        while !matches!(dom.tag(node), Some(dom::Tag::Button | dom::Tag::Input)) {
+            node = dom.get(node).parent?;
+        }
+        let matches = match kind {
+            "submit" => self.node_is_submit_button(node),
+            _ => dom.attr(node, "type").is_some_and(|given| given.eq_ignore_ascii_case(kind)),
+        };
+        (matches && dom.attr(node, "disabled").is_none() && self.interactive_target(node)).then_some(node)
+    }
+
     /// Check if a canvas click hit a submit button.  Returns the DOM node_id
     /// of the submit element, or None.
     pub fn canvas_submit_hit(&self, control_id: u32) -> Option<usize> {
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_submit_at(mx, doc_y).filter(|&id| self.interactive_target(id));
+            return self.form_button_at(mx, doc_y, "submit");
         }
         None
     }
@@ -2763,7 +2778,7 @@ impl WebView {
     /// of the reset element, or None.
     pub fn canvas_reset_hit(&self, control_id: u32) -> Option<usize> {
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_reset_at(mx, doc_y).filter(|&id| self.interactive_target(id));
+            return self.form_button_at(mx, doc_y, "reset");
         }
         None
     }
@@ -3466,7 +3481,7 @@ impl WebView {
 
     /// Find the submit-button DOM node_id at viewport position (vx, vy).
     pub fn hit_test_submit_viewport(&self, vx: i32, vy: i32, scroll_y: i32) -> Option<usize> {
-        self.renderer.hit_test_submit_at(vx, scroll_y + vy).filter(|&id| self.interactive_target(id))
+        self.form_button_at(vx, scroll_y + vy, "submit")
     }
 
     /// Find the form control (TextInput / Textarea) at viewport position (vx, vy).

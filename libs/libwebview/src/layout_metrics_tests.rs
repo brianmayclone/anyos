@@ -3313,3 +3313,41 @@ fn positioned_generated_text_appears_once() {
         <p><a>link</a> after</p><p><b>bold</b> after</p>"#);
     assert_eq!(count(view.layout_root_ref().unwrap()), 2);
 }
+
+#[test]
+fn clicks_reach_the_check_box_and_the_button_of_a_form_with_focus() {
+    let mut view = WebView::new_headless(878, 540);
+    view.set_html(r#"<!DOCTYPE html><body style="font:18px sans-serif;margin:40px"><h1>Anmeldung</h1>
+<form action="anmeldung.html"><p><label>Name <input name=name autofocus></label><p><label>Kennwort <input type=password name=kennwort></label><p><label><input type=checkbox name=merken> Merken</label><p><button>Anmelden</button></form><p id=r></p>"#);
+    for _ in 0..5 { view.tick(100); view.render_viewport_at(0); }
+    let find = |view: &WebView, wanted: &dyn Fn(&WebView, i32, i32) -> bool| {
+        (0..540).flat_map(|y| (0..200).map(move |x| (x, y))).find(|&(x, y)| wanted(view, x, y))
+            .map(|(x, y)| (x + 5, y + 5)).unwrap()
+    };
+    let name = |view: &WebView, x, y| {
+        view.hit_test_node_viewport(x, y, 0).and_then(|id| view.dom().unwrap().attr(id, "name").map(String::from))
+    };
+    let (x, y) = find(&view, &|v, x, y| name(v, x, y).as_deref() == Some("merken"));
+    let id = view.hit_test_node_viewport(x, y, 0).unwrap();
+    view.mouse_button_click_target(x, y, 0, true);
+    let target = view.mouse_button_click_target(x, y, 0, false).unwrap();
+    view.dispatch_click(Some(target), x, y, 0);
+    assert!(view.dom().unwrap().attr(id, "checked").is_some());
+
+    // The text of a button belongs to the button. Only submit buttons submit.
+    let (x, y) = find(&view, &|v, x, y| v.hit_test_submit_viewport(x, y, 0).is_some());
+    view.mouse_button_click_target(x, y, 0, true);
+    assert!(view.mouse_button_click_target(x, y, 0, false).is_some());
+    let button = view.hit_test_submit_viewport(x, y, 0).unwrap();
+    assert!(view.dom().unwrap().tag(button) == Some(crate::dom::Tag::Button));
+    assert!(view.form_action_for_node(button).is_some());
+    for other in [r#"<button type="button">A</button>"#, r#"<button type="reset">A</button>"#,
+        "<button disabled>A</button>", r#"<input type="button" value="A">"#, r#"<input type="submit" disabled>"#] {
+        view.set_html(&alloc::format!("<form>{other}</form>"));
+        assert!((0..60).all(|y| view.hit_test_submit_viewport(20, y, 0).is_none()), "{other}");
+    }
+    for submit in [r#"<button type="submit"><b>A</b></button>"#, r#"<input type="submit">"#] {
+        view.set_html(&alloc::format!("<form>{submit}</form>"));
+        assert!((0..60).any(|y| view.hit_test_submit_viewport(20, y, 0).is_some()), "{submit}");
+    }
+}

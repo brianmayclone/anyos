@@ -1,34 +1,4 @@
 impl Renderer {
-    pub fn hit_test_submit_at(&self, x: i32, doc_y: i32) -> Option<usize> {
-        for region in self.hit_regions.iter().rev() {
-            if x >= region.x
-                && x < region.x + region.w
-                && doc_y >= region.y
-                && doc_y < region.y + region.h
-            {
-                if let HitKind::Submit(node_id) = region.kind {
-                    return Some(node_id);
-                }
-            }
-        }
-        None
-    }
-
-    pub fn hit_test_reset_at(&self, x: i32, doc_y: i32) -> Option<usize> {
-        for region in self.hit_regions.iter().rev() {
-            if x >= region.x
-                && x < region.x + region.w
-                && doc_y >= region.y
-                && doc_y < region.y + region.h
-            {
-                if let HitKind::Reset(node_id) = region.kind {
-                    return Some(node_id);
-                }
-            }
-        }
-        None
-    }
-
     pub fn hit_test_range_at(&self, x: i32, doc_y: i32) -> Option<usize> {
         for region in self.hit_regions.iter().rev() {
             if x >= region.x
