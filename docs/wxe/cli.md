@@ -20,6 +20,8 @@ wxe libreoffice [--version | --writer | --calc | --draw | --impress]
 wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]
 wxe shell [--builtin]
 wxe apps
+wxe package info|add <native-package-path>
+wxe package remove <full-name>
 wxe inspect <windows-pe>
 wxe dlls
 wxe import-ms <source>

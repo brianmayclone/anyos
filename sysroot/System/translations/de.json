@@ -6424,5 +6424,18 @@
   "X must be a number": "Die Position muss eine Zahl sein",
   "Y must be a number": "Die Position muss eine Zahl sein",
   "{} controls": "{} Elemente",
-  "Toggle Switch": "Schalter"
+  "Toggle Switch": "Schalter",
+  "Install Windows App": "Windows-App installieren",
+  "Install this Windows app?": "Diese Windows-App installieren?",
+  "Install this Windows app again?": "Diese Windows-App erneut installieren?",
+  "The package was changed after it was signed.": "Das Paket wurde nach dem Signieren verändert.",
+  "The package has no signature that anyOS trusts.": "Das Paket hat keine Signatur, der anyOS vertraut.",
+  "The signature could not be checked. Check the network connection and try again.": "Die Signatur konnte nicht geprüft werden. Prüfe die Netzwerkverbindung und versuche es erneut.",
+  "A newer version is already installed.": "Eine neuere Version ist bereits installiert.",
+  "The program is running. Close it and try again.": "Das Programm läuft gerade. Schließe es und versuche es erneut.",
+  "This package is made for another type of processor.": "Dieses Paket ist für einen anderen Prozessortyp bestimmt.",
+  "There is not enough free space.": "Es ist nicht genug Speicherplatz frei.",
+  "The installation could not be started.": "Die Installation konnte nicht gestartet werden.",
+  "The package could not be read.": "Das Paket konnte nicht gelesen werden.",
+  "The package is damaged or of an unknown kind.": "Das Paket ist beschädigt oder von unbekannter Art."
 }

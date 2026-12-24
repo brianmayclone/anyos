@@ -122,9 +122,10 @@ class InstallTest(unittest.TestCase):
 
     def rejects(self, data, *codes, options=()):
         before = self.everything()
-        [(status, keys)] = self.run_host(*options, "add", "C:\\p.msix", data=data)
+        [(status, keys, menu)] = self.run_host(*options, "add", "C:\\p.msix", data=data)
         self.assertIn(status, codes)
         self.assertEqual(keys, "0", "a registration is left")
+        self.assertEqual(menu, "0", "a menu entry is left")
         self.assertEqual(self.everything(), before, "files are left")
 
     def test_install_and_remove(self):
@@ -132,9 +133,9 @@ class InstallTest(unittest.TestCase):
         files = [("app.exe", b"program"), ("sub/a%20file", big), ("empty", b"")]
         mapped = [("AppxManifest.xml", manifest()), ("app.exe", b"program"), ("sub\\a file", big), ("empty", b"")]
         data = package(files, mapped=mapped)
-        self.assertEqual(self.run_host("add", "C:\\p.msix", data=data), [("00000000", "1")])
+        self.assertEqual(self.run_host("add", "C:\\p.msix", data=data), [("00000000", "1", "1")])
         self.assertEqual((self.packages / self.full / "sub/a file").read_bytes(), big)
-        self.assertEqual(self.run_host("add", "C:\\p.msix", "remove", self.full), [("00000000", "1"), ("00000000", "0")])
+        self.assertEqual(self.run_host("add", "C:\\p.msix", "remove", self.full), [("00000000", "1", "1"), ("00000000", "0", "0")])
         self.assertEqual(list(self.packages.iterdir()), [])
 
     def test_every_changed_byte(self):
@@ -144,7 +145,7 @@ class InstallTest(unittest.TestCase):
             changed[at] ^= 1
             with self.subTest(offset=at):
                 (self.root / "p.msix").write_bytes(changed)
-                [(status, keys)] = self.run_host("add", "C:\\p.msix")
+                [(status, keys, menu)] = self.run_host("add", "C:\\p.msix")
                 if status == "00000000":
                     # Bytes that nothing reads: CRC and other fields of the signature's own record.
                     self.assertGreaterEqual(at, data.index(b"AppxSignature.p7x") - 30)
@@ -204,7 +205,7 @@ class InstallTest(unittest.TestCase):
         # A Unix mode of a link in the archive is just a file with a text.
         target = b"../../../../evil"
         data = package([("link", target), ("link2", b"x")], attributes={"link": 0o120777 << 16})
-        self.assertEqual(self.run_host("add", "C:\\p.msix", data=data), [("00000000", "1")])
+        self.assertEqual(self.run_host("add", "C:\\p.msix", data=data), [("00000000", "1", "1")])
         written = self.packages / self.full / "link"
         self.assertFalse(written.is_symlink())
         self.assertEqual(written.read_bytes(), target)
@@ -222,7 +223,7 @@ class InstallTest(unittest.TestCase):
         (left / "folder").symlink_to(precious)
         (left / "app.exe").symlink_to(precious / "file")
         data = package([("app.exe", b"program"), ("folder/file", b"new")])
-        self.assertEqual(self.run_host("add", "C:\\p.msix", data=data), [("00000000", "1")])
+        self.assertEqual(self.run_host("add", "C:\\p.msix", data=data), [("00000000", "1", "1")])
         self.assertEqual((precious / "file").read_text(), "keep")
         self.assertFalse((left / "folder").is_symlink())
         self.assertEqual((left / "app.exe").read_bytes(), b"program")
@@ -247,7 +248,7 @@ class InstallTest(unittest.TestCase):
             with self.subTest(values=values):
                 self.rejects(data, "80070005", options=("registry", str(values)))
         # The same package installs afterwards.
-        self.assertEqual(self.run_host("add", "C:\\p.msix", data=data), [("00000000", "1")])
+        self.assertEqual(self.run_host("add", "C:\\p.msix", data=data), [("00000000", "1", "1")])
 
 
 if __name__ == "__main__":

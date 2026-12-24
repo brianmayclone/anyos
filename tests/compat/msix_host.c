@@ -188,10 +188,15 @@ u32 wxe_trust_package(SignatureBytes s, Digests *out, u16 *publisher, u32 units)
     return status;
 }
 
+// ---- The start menu: how many packages have entries
+static int menu;
+u32 package_menu_add(const void *package, const u8 *manifest, u32 bytes) { (void)package, (void)manifest, (void)bytes; return ++menu, 0; }
+void package_menu_remove(const void *package) { (void)package; --menu; }
+
 u32 msix_add(const u16 *path, void (*progress)(void *, u32), void *context, u16 full[128]);
 u32 msix_remove(const u16 *full);
 // msix_host SANDBOX COMMAND...: "add FILE", "remove NAME", "disk N" lets N
-// writes succeed, "registry N" the same for values. Prints status and keys.
+// writes succeed, "registry N" the same for values. Prints status, keys and menu entries.
 int main(int argc, char **argv) {
     sandbox = argv[1];
     for (int i = 2; i + 1 < argc; i += 2) {
@@ -203,7 +208,7 @@ int main(int argc, char **argv) {
             u32 status = !strcmp(argv[i], "add") ? msix_add(text, NULL, NULL, full) : msix_remove(text);
             int used = 0;
             for (int k = 0; k < 8; ++k) used += keys[k].used;
-            printf("%08x %d\n", status, used);
+            printf("%08x %d %d\n", status, used, menu);
         }
     }
     return 0;

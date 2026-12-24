@@ -45,14 +45,18 @@ of those contracts. Check individual types and members for availability.
 
 ### MSIX packages
 
-`appxdeploy.exe` in `C:\Windows\System32` installs a signed MSIX package for the
-current user, and removes it again:
+Open an `.msix` or `.appx` file in the Finder. WXE checks the signature, shows
+name, version and publisher, and asks before it installs the package. Its
+applications then appear in the launcher. The same on the command line, for the
+current user:
 
 ```
-wxe run C:/Windows/System32/appxdeploy.exe add C:/path/package.msix
-wxe run C:/Windows/System32/appxdeploy.exe remove <full name>
+wxe package info /path/package.msix
+wxe package add /path/package.msix
+wxe package remove <full name>
 ```
 
+These run `appxdeploy.exe` in `C:\Windows\System32` with the same arguments.
 The exit code is the `HRESULT`. Nothing reaches the disk before these checks
 have passed (`win32/msix_archive.c`, `msix_deploy.c`):
 

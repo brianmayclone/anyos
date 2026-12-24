@@ -4,6 +4,7 @@
 #![no_main]
 
 mod licensing;
+mod package;
 mod tasks;
 use anyos_std::process;
 
@@ -26,6 +27,9 @@ fn main() {
     // Finder passes the entire absolute pathname after argv[0]. Do not
     // split filenames containing spaces into Windows command arguments.
     if raw.starts_with('/') {
+        if package::accepts(raw) {
+            return package::show(raw);
+        }
         if let Err(message) = libwxecore::cli::open_document(raw) {
             libwxecore::cli::show_error(message);
             process::exit(1);

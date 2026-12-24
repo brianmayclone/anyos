@@ -3,6 +3,7 @@
 #include "authenticode.h"
 #include "msix_archive.h"
 #include "package_identity.h"
+#include "package_menu.h"
 #include "xml_query.h"
 #include <bearssl_hash.h>
 #ifdef _M_IX86
@@ -345,58 +346,126 @@ static u32 install(MsixArchive *a, const XmlTree *map, const PackageIdentity *p,
     package_free(old);
     return status;
 }
-u32 msix_add(const u16 *path, MsixProgress progress, void *context, u16 full[PACKAGE_NAME]) {
-    MsixArchive *a;
-    u8 *blocks = NULL, *manifest = NULL;
-    u32 block_bytes = 0, manifest_bytes = 0;
-    XmlTree *map = NULL;
-    PackageIdentity *p = NULL;
-    Writer w = {.progress = NULL, .file = UINTPTR_MAX};
-    full[0] = 0;
-    u32 status = msix_open(path, &a);
+// A package whose signature, publisher and block map were verified.
+enum { PUBLISHER_UNITS = 1024 };
+typedef struct {
+    MsixArchive *archive;
+    u16 *publisher; // and an XmlError behind it
+    u8 *blocks, *manifest;
+    u32 block_bytes, manifest_bytes;
+    XmlTree *map;
+    PackageIdentity *identity;
+    Writer writer;
+} Checked;
+static void close_checked(Checked *c) {
+    if (c->identity) free(c->identity);
+    if (c->map) xml_release(c->map);
+    if (c->manifest) free(c->manifest);
+    if (c->blocks) free(c->blocks);
+    if (c->publisher) free(c->publisher);
+    if (c->writer.buffer) free(c->writer.buffer);
+    if (c->archive) msix_close(c->archive);
+}
+// Close the result in any case.
+static u32 open_checked(const u16 *path, Checked *c) {
+    *c = (Checked){.writer = {.file = UINTPTR_MAX}};
+    u32 status = msix_open(path, &c->archive);
+    if (status) {
+        c->archive = NULL;
+        return status;
+    }
+    c->publisher = malloc(PUBLISHER_UNITS * 2 + sizeof(XmlError));
+    c->writer.buffer = malloc(BUFFER);
+    if (!c->publisher || !c->writer.buffer)
+        return MSIX_NO_MEMORY;
+    status = verify_signature(c->archive, c->publisher, PUBLISHER_UNITS, &c->blocks, &c->block_bytes);
     if (status)
         return status;
-    enum { UNITS = 1024 };
-    u16 *publisher = malloc(UNITS * 2 + sizeof(XmlError));
-    w.buffer = malloc(BUFFER);
-    status = publisher && w.buffer ? verify_signature(a, publisher, UNITS, &blocks, &block_bytes) : MSIX_NO_MEMORY;
-    if (!status && !(map = xml_parse_file(blocks, block_bytes, 0, (XmlError *)(publisher + UNITS))))
-        status = BAD_BLOCK_MAP;
-    if (!status) {
-        w.map = map;
-        status = walk(a, map, NULL, &w, &manifest, &manifest_bytes);
-    }
-    if (!status && package_parse(manifest, manifest_bytes, NULL, &p))
+    c->map = xml_parse_file(c->blocks, c->block_bytes, 0, (XmlError *)(c->publisher + PUBLISHER_UNITS));
+    if (!c->map)
+        return BAD_BLOCK_MAP;
+    c->writer.map = c->map;
+    status = walk(c->archive, c->map, NULL, &c->writer, &c->manifest, &c->manifest_bytes);
+    if (status)
+        return status;
+    if (package_parse(c->manifest, c->manifest_bytes, NULL, &c->identity))
+        return BAD_MANIFEST;
+    const PackageIdentity *p = c->identity;
+    u32 n = package_length(c->publisher);
+    if (n != package_length(p->publisher) || __builtin_memcmp(c->publisher, p->publisher, n * 2))
+        return WRONG_PUBLISHER;
+    return p->architecture != 9 && p->architecture != 11 && p->architecture ? WRONG_ARCHITECTURE : 0;
+}
+
+// Texts that are only in the resources of the package are not read.
+static void describe(const XmlTree *tree, u32 parent, const u16 *name, const u16 *otherwise, u16 *out, u32 units) {
+    static const u16 resource[] = L"ms-resource:";
+    u32 i = parent ? xml_child(tree, parent, name) : 0;
+    XmlSlice text = {NULL, 0};
+    for (u32 k = i ? tree->nodes[i].first : 0; k && !text.len; k = tree->nodes[k].next)
+        if (tree->nodes[k].type == XML_TEXT || tree->nodes[k].type == XML_CDATA)
+            text = tree->nodes[k].value;
+    if (!text.len || (text.len >= 12 && package_same(text.p, resource, 12)))
+        text = (XmlSlice){otherwise, package_length(otherwise)};
+    if (text.len >= units)
+        text.len = units - 1;
+    xml_copy(out, units, text);
+}
+u32 msix_describe(const u16 *path, MsixSummary *out) {
+    Checked c;
+    u32 status = open_checked(path, &c);
+    *out = (MsixSummary){0};
+    XmlTree *tree = NULL;
+    if (!status && !(tree = xml_parse_file(c.manifest, c.manifest_bytes, 0, (XmlError *)(c.publisher + PUBLISHER_UNITS))))
         status = BAD_MANIFEST;
     if (!status) {
-        u32 n = package_length(publisher);
-        if (n != package_length(p->publisher) || __builtin_memcmp(publisher, p->publisher, n * 2))
-            status = WRONG_PUBLISHER;
-        else if (p->architecture != 9 && p->architecture != 11 && p->architecture)
-            status = WRONG_ARCHITECTURE;
+        const PackageIdentity *p = c.identity;
+        u32 properties = xml_child(tree, tree->root, L"Properties");
+        describe(tree, properties, L"DisplayName", p->name, out->name, MSIX_TEXT);
+        describe(tree, properties, L"PublisherDisplayName", p->publisher, out->publisher, MSIX_TEXT);
+        out->version = p->version;
+        u16 folder[4];
+        out->installed = package_value(p->full, L"PackageRootFolder", folder, 4) != 2;
+        xml_release(tree);
+    }
+    close_checked(&c);
+    return status;
+}
+
+u32 msix_add(const u16 *path, MsixProgress progress, void *context, u16 full[PACKAGE_NAME]) {
+    Checked c;
+    full[0] = 0;
+    u32 status = open_checked(path, &c);
+    if (!status) {
+        c.writer.done = 0;
+        c.writer.progress = progress;
+        c.writer.context = context;
+        status = install(c.archive, c.map, c.identity, &c.writer);
     }
     if (!status) {
-        w.done = 0;
-        w.progress = progress;
-        w.context = context;
-        status = install(a, map, p, &w);
+        __builtin_memcpy(full, c.identity->full, sizeof c.identity->full);
+        // The package works without its entry in the menu.
+        PackageIdentity *installed = NULL;
+        u16 *root = c.publisher; // no longer needed
+        if (join(root, packages, full) && !package_read(root, NULL, &installed)) {
+            package_menu_add(installed, c.manifest, c.manifest_bytes);
+            free(installed);
+        }
     }
-    if (!status)
-        __builtin_memcpy(full, p->full, sizeof p->full);
-    if (p) free(p);
-    if (map) xml_release(map);
-    if (manifest) free(manifest);
-    if (blocks) free(blocks);
-    if (publisher) free(publisher);
-    if (w.buffer) free(w.buffer);
-    msix_close(a);
+    close_checked(&c);
     return status;
 }
 u32 msix_remove(const u16 *full) {
     u16 path[PATH], expected[sizeof packages / 2 + PACKAGE_NAME];
     if (package_value(full, L"PackageRootFolder", path, 260))
         return NOT_INSTALLED;
+    PackageIdentity *p = NULL;
+    package_read(path, NULL, &p); // the menu needs the family
     int err = package_unregister(full);
+    if (p) {
+        if (!err) package_menu_remove(p);
+        free(p);
+    }
     if (err)
         return 0x80070000u | (u32)err;
     // A package registered from another folder keeps its files.
@@ -406,6 +475,7 @@ u32 msix_remove(const u16 *full) {
 }
 
 // For the installer program, which is a process of its own.
+u32 WIN(WxeDescribePackage, 8) WxeDescribePackage(const u16 *path, MsixSummary *out) { return msix_describe(path, out); }
 u32 WIN(WxeAddPackage, 16) WxeAddPackage(const u16 *path, MsixProgress progress, void *context, u16 *full) {
     return msix_add(path, progress, context, full);
 }

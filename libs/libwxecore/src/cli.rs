@@ -168,6 +168,23 @@ pub fn run_cli(raw: &str) {
                 process::exit(1);
             }
         }
+        // Reads, installs or removes an MSIX package. The rest of the line is
+        // a path, or the full name of an installed package.
+        Some("package") => {
+            let rest = raw.split_once("package ").map_or("", |(_, rest)| rest.trim());
+            let (action, name) = rest.split_once(' ').unwrap_or((rest, ""));
+            let name = name.trim().trim_matches('"');
+            if !matches!(action, "info" | "add" | "remove") || name.is_empty() || name.contains('"') {
+                usage();
+                process::exit(1);
+            }
+            if !ensure_runtime(&config) {
+                process::exit(1);
+            }
+            let program = join_native(&config.drive_c, "Windows/System32/appxdeploy.exe");
+            let code = launch(&program, &[action, &alloc::format!("\"{name}\"")]).unwrap_or(1);
+            process::exit(code);
+        }
         // Applications made from the start menu name their shortcut.
         Some("link") => {
             let name = raw.split_once("link ").map_or("", |(_, rest)| rest.trim());
@@ -216,6 +233,7 @@ fn usage() {
     println!("  wxe bootstrap-ms --accept-microsoft-licenses");
     println!("  wxe apps     (show start menu programs in Applications again)");
     println!("  wxe msi /i|/x|/inspect|/verify <native-package-path>");
+    println!("  wxe package info|add <native-package-path> | remove <full-name>    (MSIX)");
     println!("  wxe inspect <windows-pe>");
     println!("  wxe run [--compat-build 17763|19041] <windows-pe> [args...]");
     println!("  wxe run -- <path with spaces> [-- args...]");
