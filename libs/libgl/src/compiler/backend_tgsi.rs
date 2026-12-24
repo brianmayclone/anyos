@@ -71,6 +71,56 @@ pub fn compile(program: &Program, is_vertex: bool, num_samplers: u32, const_base
     ctx.out
 }
 
+/// Registers whose four lanes always hold the same value, as those of
+/// `float` variables do. Anything uncertain counts as a vector.
+fn scalar_regs(prog: &Program) -> Vec<bool> {
+    let mut scalar = Vec::new();
+    scalar.resize(prog.num_regs as usize, true);
+    let mut float_slots = Vec::new();
+    for uni in &prog.uniforms {
+        let slots = match uni.components { 9 => 3, 16 => 4, _ => 1 };
+        for _ in 0..slots {
+            float_slots.push(uni.components == 1);
+        }
+    }
+    loop {
+        let mut changed = false;
+        for inst in &prog.instructions {
+            let is = |r: &Reg| scalar[*r as usize];
+            let (dst, same) = match inst {
+                Inst::StorePosition(_) | Inst::StoreFragColor(_) | Inst::StorePointSize(_)
+                | Inst::StoreVarying(_, _) | Inst::Discard => continue,
+                Inst::LoadConst(d, v) => (d, v.iter().all(|x| x.to_bits() == v[0].to_bits())),
+                Inst::LoadUniform(d, slot) => (d, float_slots.get(*slot as usize) == Some(&true)),
+                Inst::LoadVarying(d, i) => (d, prog.varyings.get(*i as usize).is_some_and(|v| v.components == 1)),
+                Inst::LoadAttribute(d, i) => (d, prog.attributes.get(*i as usize).is_some_and(|v| v.components == 1)),
+                Inst::Dp3(d, _, _) | Inst::Dp4(d, _, _) | Inst::Length(d, _)
+                | Inst::CmpLt(d, _, _) | Inst::CmpEq(d, _, _) => (d, true),
+                Inst::Swizzle(d, s, lanes, count) => {
+                    (d, *count == 1 || lanes.iter().all(|l| *l == lanes[0]) || is(s))
+                }
+                Inst::WriteMask(d, s, mask) => (d, *mask & 15 == 15 && is(s)),
+                Inst::Mov(d, a) | Inst::Neg(d, a) | Inst::Abs(d, a) | Inst::Floor(d, a)
+                | Inst::Fract(d, a) | Inst::Sqrt(d, a) | Inst::Rsqrt(d, a) | Inst::Sin(d, a)
+                | Inst::Cos(d, a) | Inst::IntToFloat(d, a) | Inst::FloatToInt(d, a) => (d, is(a)),
+                Inst::Add(d, a, b) | Inst::Sub(d, a, b) | Inst::Mul(d, a, b) | Inst::Div(d, a, b)
+                | Inst::Min(d, a, b) | Inst::Max(d, a, b) | Inst::Pow(d, a, b)
+                | Inst::Select(d, _, a, b) => (d, is(a) && is(b)),
+                Inst::Clamp(d, a, b, c) | Inst::Mix(d, a, b, c) => (d, is(a) && is(b) && is(c)),
+                Inst::Cross(d, _, _) | Inst::Normalize(d, _) | Inst::Reflect(d, _, _)
+                | Inst::TexSample(d, _, _) | Inst::MatMul3(d, _, _) | Inst::MatMul4(d, _, _) => (d, false),
+            };
+            if !same && scalar[*dst as usize] {
+                scalar[*dst as usize] = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            return scalar;
+        }
+    }
+}
+
 struct TgsiCtx<'a> {
     prog: &'a Program,
     is_vertex: bool,
@@ -91,6 +141,8 @@ struct TgsiCtx<'a> {
     const_base: u32,
     /// Maps IR register → sampler unit index for TexSample.
     sampler_map: Vec<u32>,
+    /// See `scalar_regs`.
+    scalar: Vec<bool>,
 }
 
 impl<'a> TgsiCtx<'a> {
@@ -198,6 +250,30 @@ impl<'a> TgsiCtx<'a> {
             num_consts,
             const_base,
             sampler_map,
+            scalar: scalar_regs(prog),
+        }
+    }
+
+    /// Roots, powers, sines and cosines only take one number in TGSI, GLSL
+    /// has them for each component of a vector.
+    fn emit_scalar_op(&mut self, op: &str, d: Reg, args: &[Reg]) {
+        let vector = args.iter().any(|r| !self.scalar[*r as usize]);
+        let dst = self.dst(d);
+        let lanes: &[(&str, &str)] = if vector {
+            &[(".x", "xxxx"), (".y", "yyyy"), (".z", "zzzz"), (".w", "wwww")]
+        } else {
+            &[("", "xxxx")]
+        };
+        for (mask, lane) in lanes {
+            let to = format!("{dst}{mask}");
+            let line = match args {
+                [a, b] => fmt3(op, &to, &swz(&self.src(*a), lane), &swz(&self.src(*b), lane)),
+                _ => fmt2(op, &to, &swz(&self.src(args[0]), lane)),
+            };
+            self.emit(&line);
+        }
+        if !vector {
+            self.emit_broadcast_x(d);
         }
     }
 
@@ -450,32 +526,11 @@ impl<'a> TgsiCtx<'a> {
                 self.emit(&line);
             }
 
-            Inst::Pow(d, base, exp) => {
-                let line = fmt3("POW", &self.dst(*d), &swz(&self.src(*base), "xxxx"), &swz(&self.src(*exp), "xxxx"));
-                self.emit(&line);
-                self.emit_broadcast_x(*d);
-            }
-            Inst::Sqrt(d, s) => {
-                let line = fmt2("SQRT", &self.dst(*d), &self.src(*s));
-                self.emit(&line);
-                self.emit_broadcast_x(*d);
-            }
-            Inst::Rsqrt(d, s) => {
-                let line = fmt2("RSQ", &self.dst(*d), &self.src(*s));
-                self.emit(&line);
-                self.emit_broadcast_x(*d);
-            }
-
-            Inst::Sin(d, s) => {
-                let line = fmt2("SIN", &self.dst(*d), &swz(&self.src(*s), "xxxx"));
-                self.emit(&line);
-                self.emit_broadcast_x(*d);
-            }
-            Inst::Cos(d, s) => {
-                let line = fmt2("COS", &self.dst(*d), &swz(&self.src(*s), "xxxx"));
-                self.emit(&line);
-                self.emit_broadcast_x(*d);
-            }
+            Inst::Pow(d, base, exp) => self.emit_scalar_op("POW", *d, &[*base, *exp]),
+            Inst::Sqrt(d, s) => self.emit_scalar_op("SQRT", *d, &[*s]),
+            Inst::Rsqrt(d, s) => self.emit_scalar_op("RSQ", *d, &[*s]),
+            Inst::Sin(d, s) => self.emit_scalar_op("SIN", *d, &[*s]),
+            Inst::Cos(d, s) => self.emit_scalar_op("COS", *d, &[*s]),
 
             Inst::Reflect(d, i, n) => {
                 // reflect(I, N) = I - 2 * dot(N, I) * N
