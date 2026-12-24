@@ -54,6 +54,7 @@ struct Client<T> {
     client: T,
     slot: u8,
     contexts: alloc::collections::BTreeSet<u32>,
+    queries: Queries,
     closed: bool,
     resources: BTreeMap<u32, Resource>,
     budget: ResourceBudget,
@@ -213,6 +214,7 @@ impl<T: Stream> Client<T> {
             slot,
             closed: false,
             contexts: alloc::collections::BTreeSet::new(),
+            queries: Queries::new(),
             resources: BTreeMap::new(),
             budget: ResourceBudget::default(),
             initialized: false,
@@ -440,6 +442,7 @@ impl<T: Stream> Client<T> {
                     .remove(&words[0])
                     .ok_or("unknown VirGL release")?;
                 self.budget.release(released.charge);
+                self.queries.remove(&released.id);
             }
             SUBMIT if self.shared && caps.storage && words[0] == (11 << 16 | 48) => {
                 self.blob = Some(Blob::parse(words)?);
@@ -497,6 +500,7 @@ impl<T: Stream> Client<T> {
                     self.resources.get(&handle).map(|r| r.id)
                 })?;
                 scope_contexts(words, self.slot, &mut self.contexts)?;
+                track_queries(words, &mut self.queries);
                 for res in self
                     .resources
                     .values_mut()
@@ -637,6 +641,13 @@ impl<T: Stream> Client<T> {
                 );
             }
             return Err("invalid transfer bounds");
+        }
+        // The host looks at pending queries only on request or when a fence
+        // completes. Mesa polls the result by reading, without either.
+        if op == GET {
+            if let Some(&(context, query)) = self.queries.get(&res.id) {
+                gpu::gpu_3d_submit(&query_result(context, query));
+            }
         }
         if let Some(bytes) = bc_bytes(res.target, res.format) {
             if op != PUT || d != 1

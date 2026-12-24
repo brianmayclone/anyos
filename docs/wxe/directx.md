@@ -53,6 +53,14 @@ when the machine has a virtio GPU with VirGL. Nothing needs to be copied or
 selected. Without VirGL, programs get the built-in device, and
 `Direct3DCreate9Ex` reports `D3DERR_NOTAVAILABLE`.
 
+Queries return the results of the host: occlusion, events and timestamps. The
+guest answers whether timestamps are continuous, because the host has no such
+query. The transport accepts all uncompressed formats and BC1 to BC7.
+
+Games often need `d3dx9_NN.dll` from the DirectX runtime of June 2010. It is
+not part of anyOS. The setup program of the game or Microsoft's own package
+installs it.
+
 The variable `WXE_D3D9_PROVIDER` changes the choice for one launch:
 
 | Value | Direct3D 9 comes from |

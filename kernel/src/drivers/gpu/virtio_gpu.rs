@@ -1489,6 +1489,11 @@ impl VirtioGpu {
             return false;
         };
         let pages = (stride * rows).div_ceil(4096);
+        // Host memory resources, such as query results, move into the
+        // backing when it is attached. Clear it before, never afterwards.
+        if matches!(dma, ColorDma::Download(_)) {
+            unsafe { core::ptr::write_bytes(self.cmd_3d_buf_ptr(), 0, stride * rows); }
+        }
         if !self.cmd_attach_backing(sid, self.cmd_3d_buf, pages) {
             return false;
         }
@@ -1513,7 +1518,6 @@ impl VirtioGpu {
                     )
                 }
                 ColorDma::Download(dst) => {
-                    unsafe { core::ptr::write_bytes(staging, 0, end - start); }
                     let received = self.cmd_transfer_from_host_3d(
                         sid, left, top, 0, w, count, 1, 0, 0, pitch, 0, ctx,
                     );

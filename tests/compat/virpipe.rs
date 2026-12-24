@@ -743,3 +743,24 @@ fn clear_surface_uses_the_context_local_surface_handle() {
     let mut short = [9 << 16 | 62, 1, 7, 0, 0, 0, 0, 0, 0, 64];
     assert!(relocate(&mut short, LEGACY_WORDS, Some).is_err());
 }
+
+#[test]
+fn query_results_are_requested_from_their_own_subcontext() {
+    let mut live = Queries::new();
+    let create = |handle, resource| [4 << 16 | 0x901, handle, 2, 0, resource];
+    let mut batch = vec![1 << 16 | 28, 0x100_0001];
+    batch.extend(create(19, 141));
+    batch.extend([1 << 16 | 20, 19]);
+    batch.extend(create(20, 142));
+    batch.extend([1 << 16 | 28, 0x100_0002]);
+    batch.extend(create(19, 143));
+    track_queries(&batch, &mut live);
+    assert_eq!(live[&141], (0x100_0001, 19));
+    assert_eq!(live[&143], (0x100_0002, 19));
+    assert_eq!(query_result(0x100_0001, 19), [1 << 16 | 28, 0x100_0001, 2 << 16 | 21, 19, 0]);
+    // Deleting a query leaves the one of the same number elsewhere alone.
+    track_queries(&[1 << 16 | 28, 0x100_0001, 1 << 16 | 0x903, 19], &mut live);
+    assert!(!live.contains_key(&141) && live.contains_key(&143));
+    track_queries(&[1 << 16 | 30, 0x100_0001], &mut live);
+    assert_eq!(live.keys().copied().collect::<Vec<_>>(), [143]);
+}

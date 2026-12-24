@@ -564,3 +564,59 @@ index 8b3c37d..aae23d9 100644
  int virgl_vtest_busy_wait(struct virgl_vtest_winsys *vws, int handle,
                            int flags);
  
+--- a/src/gallium/drivers/virgl/virgl_query.c
++++ b/src/gallium/drivers/virgl/virgl_query.c
+@@ -131,7 +131,9 @@
+ 
+    query->type = query_type;
+ 
+-   if (query->type == PIPE_QUERY_GPU_FINISHED)
++   /* The host has no object for the clock itself. */
++   if (query->type == PIPE_QUERY_GPU_FINISHED ||
++       query->type == PIPE_QUERY_TIMESTAMP_DISJOINT)
+       return (struct pipe_query *)query;
+ 
+    query->buf = (struct virgl_resource *)
+@@ -172,7 +174,7 @@
+ 
+    if (query->type == PIPE_QUERY_GPU_FINISHED) {
+       ctx->screen->fence_reference(ctx->screen, &query->fence, NULL);
+-   } else {
++   } else if (query->type != PIPE_QUERY_TIMESTAMP_DISJOINT) {
+       virgl_encode_delete_object(vctx, query->handle, VIRGL_OBJECT_QUERY);
+       pipe_resource_reference((struct pipe_resource **)&query->buf, NULL);
+    }
+@@ -186,6 +188,9 @@
+    struct virgl_context *vctx = virgl_context(ctx);
+    struct virgl_query *query = virgl_query(q);
+ 
++   if (query->type == PIPE_QUERY_TIMESTAMP_DISJOINT)
++      return true;
++
+    virgl_encoder_begin_query(vctx, query->handle);
+ 
+    return true;
+@@ -204,6 +209,9 @@
+       return true;
+    }
+ 
++   if (query->type == PIPE_QUERY_TIMESTAMP_DISJOINT)
++      return true;
++
+    host_state = vs->vws->resource_map(vs->vws, query->buf->hw_res);
+    if (!host_state)
+       return false;
+@@ -234,6 +242,13 @@
+       return result->b;
+    }
+ 
++   /* GL timestamps are nanoseconds of a continuous clock. */
++   if (query->type == PIPE_QUERY_TIMESTAMP_DISJOINT) {
++      result->timestamp_disjoint.frequency = 1000000000;
++      result->timestamp_disjoint.disjoint = false;
++      return true;
++   }
++
+    if (!query->ready) {
+       struct virgl_screen *vs = virgl_screen(ctx->screen);
+       struct virgl_context *vctx = virgl_context(ctx);

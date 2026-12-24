@@ -575,6 +575,35 @@ impl InlineUpload {
     }
 }
 
+/// Host resource of a query result, with the subcontext and handle of the query.
+pub type Queries = alloc::collections::BTreeMap<u32, (u32, u32)>;
+
+/// Follow queries through a batch that has been validated and scoped.
+pub fn track_queries(mut words: &[u32], live: &mut Queries) {
+    let mut context = 0;
+    while let Some(&header) = words.first() {
+        let Some((packet, rest)) = words.split_at_checked((header >> 16) as usize + 1) else {
+            return;
+        };
+        match (header & 0xffff, packet) {
+            (28, [_, id]) => context = *id,
+            (30, [_, id]) => live.retain(|_, query| query.0 != *id),
+            // Create and destroy a query object.
+            (0x901, [_, handle, _, _, resource]) => {
+                live.insert(*resource, (context, *handle));
+            }
+            (0x903, [_, handle]) => live.retain(|_, query| *query != (context, *handle)),
+            _ => (),
+        }
+        words = rest;
+    }
+}
+
+/// Ask for the result of a query without waiting for it.
+pub fn query_result(context: u32, query: u32) -> [u32; 5] {
+    [1 << 16 | 28, context, 2 << 16 | 21, query, 0]
+}
+
 /// Mesa selects its subcontext at the start of each command buffer. IDs
 /// restart at 1 per process. Reserve a byte for the nonzero stream slot.
 /// Keep changes local until every packet in the batch has been validated.

@@ -23,21 +23,33 @@ pub const SYS_GPU_3D_RESOURCE_CREATE_EXT: u32 = 521;
 /// A pipe buffer is byte-addressed even when it backs typed vertices.
 pub fn virgl_texel_bytes(target: u32, format: u32) -> Option<u32> {
     if target == 0 { return Some(1); }
+    // Subsampled video formats and the blocks of compressed ones are not here.
     match format {
-        1..=4 | 17..=22 | 68 | 98..=104 | 121 | 134 => Some(4),
+        // The four channel sizes of a run come one after the other.
+        24..=27 => Some((format - 23) * 8),
+        28..=47 | 87..=90 | 193..=200 => {
+            let first = if format < 48 { 28 } else if format < 91 { 87 } else { 193 };
+            Some(((format - first) % 4 + 1) * 4)
+        }
+        48..=63 | 91..=94 | 185..=192 => {
+            let first = if format < 64 { 48 } else if format < 95 { 91 } else { 185 };
+            Some(((format - first) % 4 + 1) * 2)
+        }
+        64..=67 | 69..=72 | 74..=77 | 82..=85 | 177..=184 => {
+            let first = match format { 64..=67 => 64, 69..=72 => 69, 74..=77 => 74, 82..=85 => 82, _ => 177 };
+            Some((format - first) % 4 + 1)
+        }
+        9..=11 | 23 | 95 | 130 | 139 | 147 | 148 | 150 | 168 | 169 | 201..=203 | 205..=207 => Some(1),
+        5..=7 | 12 | 13 | 16 | 96 | 120 | 122 | 133 | 135 | 141 | 142 | 149 | 151 | 152 | 154..=156
+        | 158 | 170 | 171 | 204 | 208..=211 | 213..=215 | 242 | 247 | 248 | 254 | 259..=261 | 263
+        | 264 => Some(2),
         97 => Some(3), // R8G8B8_SRGB
-        124 | 125 => Some(4), // packed R11G11B10_FLOAT and R9G9B9E5_FLOAT
-        // R8G8B8X8_{SNORM,SRGB,UINT,SINT} and B10G10R10X2_UNORM.
-        // The unused X component still occupies storage on the wire.
-        229..=233 => Some(4),
-        5..=7 | 12 | 96 | 170 | 171 | 263 => Some(2),
-        9..=11 | 95 => Some(1),
-        28..=31 => Some((format - 27) * 4),
-        48..=51 => Some((format - 47) * 2),
-        56..=59 => Some((format - 55) * 2),
-        64..=67 => Some(format - 63),
-        74..=77 => Some(format - 73),
-        91..=94 => Some((format - 90) * 2),
+        // Unused X components still occupy storage on the wire.
+        1..=4 | 8 | 17..=22 | 68 | 98..=104 | 119 | 121 | 123..=125 | 128 | 129 | 131 | 132 | 134
+        | 136 | 137 | 140 | 153 | 157 | 159 | 160 | 162 | 172..=176 | 212 | 216..=219 | 221..=223
+        | 225 | 229..=233 | 243..=245 | 249 | 250 | 253 | 262 | 265..=268 => Some(4),
+        126 | 138 | 161 | 220 | 224 | 234..=238 | 246 | 251 | 252 => Some(8),
+        239..=241 => Some(16),
         _ => None,
     }
 }
@@ -161,6 +173,15 @@ mod tests {
             assert_eq!(virgl_texel_bytes(0, format), Some(1));
         }
         assert_eq!(virgl_texel_bytes(2, u32::MAX), None);
+        // R10G10B10A2, Z16, L16, S8, R32G32_SNORM, R16G16B16A16_USCALED,
+        // B5G5R5X1, Z32F_S8X24, B10G10R10A2, R16A16 and R32G32B32X32_FLOAT.
+        for (format, bytes) in [(8, 4), (16, 2), (13, 2), (23, 1), (41, 8), (55, 8), (122, 2),
+            (126, 8), (131, 4), (243, 4), (239, 16), (188, 8), (200, 16), (184, 4)] {
+            assert_eq!(virgl_texel_bytes(2, format), Some(bytes), "{format}");
+        }
+        for block in [105, 116, 255, 269] {
+            assert_eq!(virgl_texel_bytes(2, block), None);
+        }
     }
 
     #[test]
