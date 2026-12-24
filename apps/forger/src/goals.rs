@@ -1,0 +1,65 @@
+//! What there is to do for somebody new: one task after the other, from the
+//! first tree to a lamp that burns by a circuit.
+
+use crate::block;
+
+/// What the tasks look at.
+pub struct Facts<'a> {
+    pub count: &'a dyn Fn(u8) -> u16,
+    /// A workbench stands close by.
+    pub bench: bool,
+    /// Kind of the place somebody stands in.
+    pub place: Option<crate::land::Kind>,
+    pub height: f32,
+    /// Favours done for people of the villages.
+    pub favours: u16,
+    /// A lamp under power is near.
+    pub lamp: bool,
+}
+
+pub struct Goal {
+    pub name: &'static str,
+    pub hint: &'static str,
+    reached: fn(&Facts) -> bool,
+}
+
+pub const GOALS: [Goal; 12] = [
+    Goal { name: "The first tree", hint: "Hold the left button on a trunk and collect a log.", reached: |f| (f.count)(block::WOOD_LOG) > 0 },
+    Goal { name: "Planks", hint: "Open the supplies with E and make planks from a log.", reached: |f| (f.count)(block::WOOD_PLANKS) > 0 },
+    Goal { name: "A workbench", hint: "Make a workbench from planks and put it down with the right button.", reached: |f| f.bench },
+    Goal { name: "Light for the night", hint: "Make a torch. Husks keep away from light at night.", reached: |f| (f.count)(block::TORCH) > 0 },
+    Goal { name: "Bricks", hint: "Dig stone and make bricks beside the workbench.", reached: |f| (f.count)(block::BRICK) > 0 },
+    Goal { name: "Neighbours", hint: "Find a village. Its lanterns can be seen from afar at night.", reached: |f| f.place == Some(crate::land::Kind::Village) },
+    Goal { name: "A favour", hint: "Speak to somebody in a village with the right button and bring what they ask for.", reached: |f| f.favours > 0 },
+    Goal { name: "Iron", hint: "Look for iron in caves and on bare slopes.", reached: |f| (f.count)(block::IRON_ORE) > 0 },
+    Goal { name: "Old walls", hint: "Find a ruined tower or a temple in the desert.", reached: |f| matches!(f.place, Some(crate::land::Kind::Tower | crate::land::Kind::Temple)) },
+    Goal { name: "Electric light", hint: "Join a power cell, cables and a lamp.", reached: |f| f.lamp },
+    Goal { name: "The summit", hint: "Climb a mountain up to the snow.", reached: |f| f.height > 118.0 },
+    Goal { name: "A good friend", hint: "Do five favours in the villages.", reached: |f| f.favours >= 5 },
+];
+
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Goals {
+    /// One bit each.
+    pub done: u16,
+    pub favours: u16,
+}
+
+impl Goals {
+    /// The task on the picture, `None` when all are done.
+    pub fn next(&self) -> Option<&'static Goal> {
+        (0..GOALS.len()).find(|i| self.done >> i & 1 == 0).map(|i| &GOALS[i])
+    }
+
+    /// Note what has been reached. The names of the new ones come out.
+    pub fn check(&mut self, facts: &Facts) -> impl Iterator<Item = &'static str> {
+        let before = self.done;
+        for (i, goal) in GOALS.iter().enumerate() {
+            if (goal.reached)(facts) {
+                self.done |= 1 << i;
+            }
+        }
+        let new = self.done & !before;
+        (0..GOALS.len()).filter(move |i| new >> i & 1 == 1).map(|i| GOALS[i].name)
+    }
+}

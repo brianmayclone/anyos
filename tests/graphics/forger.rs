@@ -43,13 +43,22 @@ fn full_palette_rebind_and_wheel() {
 #[test]
 fn crafting_is_atomic_and_round_trips() {
     let mut inv = Inventory::new();
-    assert!(!inv.craft(0));
+    assert!(!inv.craft(0, false));
     inv.add_block(block::WOOD_LOG);
-    assert!(inv.craft(0));
-    assert!(!inv.craft(0));
+    assert!(inv.craft(0, false));
+    assert!(!inv.craft(0, false));
     assert_eq!(inv.count(block::WOOD_LOG), 0);
     assert_eq!(inv.count(block::WOOD_PLANKS), 4);
-    assert!(inv.craft(3));
+    assert!(inv.craft(2, false));
+    // Bricks need a workbench, and all ingredients count.
+    let mut mason = Inventory::new();
+    for _ in 0..4 {
+        mason.add_block(block::STONE);
+    }
+    assert!(!mason.craft(4, false) && mason.craft(4, true));
+    mason.add_block(block::GLASS);
+    assert!(!mason.craft(8, true), "no cable for the lamp");
+    assert_eq!(mason.count(block::GLASS), 1);
     let mut restored = Inventory::new();
     restored.restore_snapshot(
         inv.counts_snapshot(),
@@ -72,7 +81,7 @@ fn stale_and_malformed_snapshot_is_sanitized() {
     assert_eq!(inv.hotbar_snapshot(), [0, 0, 0, 0, 1, 0, 0, 0, 0]);
     assert!(!inv.add_block(255));
     assert!(!inv.add_block(block::WOOD_PLANKS));
-    assert!(!inv.craft(0));
+    assert!(!inv.craft(0, false));
     assert_eq!(inv.count(block::WOOD_LOG), 65535);
 }
 

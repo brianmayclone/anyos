@@ -30,6 +30,8 @@ pub struct GameSettings {
     pub show_fps: bool,
     /// Seasons, clouds, rain and snow. Without them it is always summer.
     pub weather: bool,
+    /// Show the next task.
+    pub tasks: bool,
     /// Name in games with others, empty for the name of the user.
     pub player_name: String,
 }
@@ -52,6 +54,7 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_int("config/volume", 70),
     default_bool("config/show_fps", false),
     default_bool("config/weather", true),
+    default_bool("config/tasks", true),
     default_string("config/player_name", ""),
 ];
 const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
@@ -99,6 +102,7 @@ impl GameSettings {
             mouse_speed: schema().read_i64("config/mouse_speed").unwrap_or(50).clamp(0, 100) as u32,
             volume: schema().read_i64("config/volume").unwrap_or(70).clamp(0, 100) as u32,
             show_fps: schema().read_bool("config/show_fps").unwrap_or(false),
+            tasks: schema().read_bool("config/tasks").unwrap_or(true),
             weather: schema().read_bool("config/weather").unwrap_or(true),
             player_name: text("config/player_name"),
         }
@@ -132,6 +136,9 @@ impl GameSettings {
         }
         if self.weather != old.weather {
             let _ = schema().write_bool("config/weather", self.weather);
+        }
+        if self.tasks != old.tasks {
+            let _ = schema().write_bool("config/tasks", self.tasks);
         }
         if self.volume != old.volume {
             let _ = schema().write_i64("config/volume", self.volume as i64);

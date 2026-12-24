@@ -21,6 +21,7 @@ enum Scene {
     Reload,
     /// Regions and places of the open world, one after the other.
     Tour(alloc::vec::Vec<Stop>),
+    Talk,
 }
 
 /// Where to stand and what to look at.
@@ -93,6 +94,26 @@ impl Demo {
         let level = crate::math::length([way[0], 0.0, way[2]]);
         s.player.yaw = crate::math::atan2(way[0], -way[2]);
         s.player.pitch = crate::math::atan2(-way[1], level);
+    }
+
+    /// Go to somebody, ask, ask again to swap.
+    fn converse(&mut self, s: &mut GameState, second: u32) {
+        let (x, y, z) = s.player.position();
+        let far = |c: &crate::life::Creature| crate::math::length(crate::math::sub(c.pos, [x, y, z]));
+        let people = s.sim.life.creatures.iter().filter(|c| c.species == crate::life::Species::Villager);
+        let Some(near) = people.min_by(|a, b| far(a).total_cmp(&far(b))) else { return };
+        let (at, away) = (near.pos, far(near));
+        if away > 3.5 {
+            s.player.move_to(at[0], at[1], at[2] - 2.2);
+        }
+        let (px, py, pz) = s.player.position();
+        let way = crate::math::sub([at[0], at[1] + 1.4, at[2]], [px, py + 1.6, pz]);
+        s.player.yaw = crate::math::atan2(way[0], -way[2]);
+        s.player.pitch = crate::math::atan2(-way[1], crate::math::length([way[0], 0.0, way[2]]));
+        if second / 5 != self.stage && second > 3 && crate::session::speak(s) {
+            self.stage = second / 5;
+            anyos_std::println!("forger: spoke, {} favours done, tasks {:b}", s.goals.favours, s.goals.done);
+        }
     }
 
     pub fn reload() -> Demo {
@@ -181,6 +202,7 @@ impl Demo {
             Scene::Year => return self.show_year(s, second),
             Scene::Reload => return self.check_reload(s, second),
             Scene::Tour(_) => return self.travel(s, second),
+            Scene::Talk => return self.converse(s, second),
             Scene::Collapse => {}
         }
         let [x0, y0, z0] = self.tower;
@@ -255,9 +277,29 @@ pub fn village(s: &mut GameState) -> Demo {
             s.sim.world.set_block(bx + dx, by + dy, bz + dz, crate::block::AIR);
         }
     }
+    // In reach from both places.
+    for (dx, dz) in [(-1, -9), (-5, 2)] {
+        s.sim.world.set_block(x + dx, h + 1, z + dz, crate::block::WORKBENCH);
+    }
     let at = |dx: f32, up: f32, dz: f32| [x as f32 + dx, h as f32 + up, z as f32 + dz];
     let stops = alloc::vec![Stop { from: at(1.0, 4.5, -11.0), to: at(4.0, 1.5, 4.0) }, Stop { from: at(-7.0, 3.2, 3.5), to: at(3.0, 1.2, 0.0) }];
     Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Tour(stops) }
+}
+
+/// A talk with somebody in the nearest village, with goods to swap.
+pub fn talk(s: &mut GameState) -> Demo {
+    village(s);
+    let (x0, z0) = s.sim.world.start;
+    let site = (0..49).filter_map(|i| s.sim.world.village(x0 + (i % 7 - 3) * 192, z0 + (i / 7 - 3) * 192)).min_by_key(|p| (p.pos[0] - x0).abs() + (p.pos[2] - z0).abs());
+    if let Some([x, h, z]) = site.map(|p| p.pos) {
+        s.player.move_to(x as f32 + 3.5, h as f32 + 1.0, z as f32 + 3.5);
+    }
+    for id in crate::inventory::MATERIALS {
+        for _ in 0..40 {
+            s.inventory.add_block(id);
+        }
+    }
+    Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Talk }
 }
 
 /// A pond with torches at its shore beside a hut of two rooms, only one of

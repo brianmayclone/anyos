@@ -393,7 +393,7 @@ impl Cube {
         self.age += dt;
         let [x, y, z] = cell(self.pos);
         let wet = world.get_block(x, y, z) == block::WATER;
-        let floats = matches!(self.id, block::WOOD_LOG | block::WOOD_PLANKS | block::LEAVES | block::NEEDLES) || self.kind == Kind::Item;
+        let floats = matches!(self.id, block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::LEAVES | block::NEEDLES) || self.kind == Kind::Item;
         self.vel[1] -= GRAVITY * dt;
         if wet {
             // Wood and small things rise to the surface, stones sink slowly.

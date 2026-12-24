@@ -141,6 +141,9 @@ pub struct Life {
     until_spawn: f32,
 }
 
+/// In a crowd: not a creature but a player.
+const PLAYER: u32 = u32::MAX;
+
 impl Life {
     pub fn new(seed: u32) -> Self {
         Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), next: 1, until_spawn: 1.0 }
@@ -164,10 +167,13 @@ impl Life {
             self.tend_villages(world, people, 1.5);
         }
         let others: Vec<(u32, Species, V3)> = self.creatures.iter().map(|c| (c.id, c.species, c.pos)).collect();
+        // Everybody but husks leaves room for players.
+        let mut crowd = others.clone();
+        crowd.extend(people.iter().map(|p| (PLAYER, Species::Villager, p.pos)));
         let mut fights = Vec::new();
         for c in &mut self.creatures {
             let wish = mind::think(c, world, people, &others, &mut self.village, dark, &mut self.random, &mut deeds, &mut fights, dt);
-            c.walk(world, wish, &others, dt);
+            c.walk(world, wish, if c.species == Species::Husk { &others } else { &crowd }, dt);
         }
         for (id, damage, from) in fights {
             self.hit(id, damage, from, &mut deeds);
@@ -323,11 +329,12 @@ impl Creature {
         // Keep some distance to each other.
         for &(id, species, pos) in others {
             let apart = sub(self.pos, pos);
-            let room = self.species.size().0 + species.size().0;
+            // Nobody walks through the eyes of a player.
+            let (room, push) = if id == PLAYER { (1.0, 4.0) } else { (self.species.size().0 + species.size().0, 1.2) };
             let far = sqrt(apart[0] * apart[0] + apart[2] * apart[2]);
             if id != self.id && far < room && apart[1].abs() < 1.5 {
-                target[0] += apart[0] / far.max(0.05) * 1.2;
-                target[2] += apart[2] / far.max(0.05) * 1.2;
+                target[0] += apart[0] / far.max(0.05) * push;
+                target[2] += apart[2] / far.max(0.05) * push;
             }
         }
         // A push from a hit fades before the will counts again.

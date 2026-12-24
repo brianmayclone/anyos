@@ -53,7 +53,8 @@ pub const SHIRT: u8 = RED + 1;
 const SHIRT_END: u8 = SHIRT + 4;
 pub const COPPER_LIVE: u8 = SHIRT + 5;
 const LAMP_LIT: u8 = COPPER_LIVE + 1;
-const TILE_COUNT: usize = LAMP_LIT as usize + 1;
+const BENCH_TOP: u8 = LAMP_LIT + 1;
+const TILE_COUNT: usize = BENCH_TOP as usize + 1;
 
 /// Signs on the gates, five by seven dots a letter.
 const SIGNS: [&[[u8; 7]]; 4] = [
@@ -165,6 +166,8 @@ pub fn face_block_id(id: u8, face: Face) -> u8 {
         (block::LEAVES, Face::Top) => CANOPY,
         (block::NEEDLES, Face::Top) => NEEDLE_TOP,
         (block::TORCH, Face::Top) => FLAME,
+        (block::WORKBENCH, Face::Top) => BENCH_TOP,
+        (block::WORKBENCH, Face::Bottom) => block::WOOD_PLANKS,
         (block::LAMP_ON, _) => LAMP_LIT,
         (block::CABLE_ON, _) => COPPER_LIVE,
         _ => block::item(id),
@@ -269,6 +272,30 @@ fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
             let layer = field(0, row, 1, 6, 43);
             let gap = (row % 21 < 2) as i16;
             (shade([208, 178, 122], layer + patch / 3 + grain / 3 - gap * 34), layer / 2 - gap * 12)
+        }
+        BENCH_TOP => {
+            // Thick boards in a frame, with a rule along one side.
+            let rim = x.min(y).min(63 - x).min(63 - y);
+            let gap = rim >= 6 && y % 13 == 6;
+            let mark = (50..56).contains(&y) && (8..56).contains(&x);
+            if mark {
+                let line = x % 8 == 0 || x % 4 == 0 && y < 53;
+                (shade(if line { [70, 58, 44] } else { [214, 190, 130] }, grain / 4), 14)
+            } else {
+                let base = if rim < 6 { [112, 72, 42] } else { [188, 138, 84] };
+                (shade(base, field(x, y, 24, 2, 51) / 2 + grain / 4 - gap as i16 * 60), if gap { -24 } else if rim == 6 { -10 } else { 6 })
+            }
+        }
+        block::WORKBENCH => {
+            // Two legs, a drawer with a knob and a saw on the wall behind.
+            let leg = x < 9 || x >= 55 || y < 11;
+            let drawer = (15..49).contains(&x) && (17..33).contains(&y);
+            let edge = drawer && (x == 15 || x == 48 || y == 17 || y == 32);
+            let knob = (30..34).contains(&x) && (23..27).contains(&y);
+            let blade = (14..50).contains(&x) && (42..50).contains(&y) && y - 42 < 9 - (x - 14) / 7;
+            let base = if knob || blade { [176, 184, 190] } else if leg { [122, 80, 46] } else if drawer { [186, 134, 80] } else { [96, 62, 38] };
+            let high = if knob { 40 } else if edge { -20 } else if leg { 24 } else if drawer || blade { 10 } else { -14 };
+            (shade(base, field(x, y, 3, 18, 52) / 2 + grain / 4 - edge as i16 * 45), high)
         }
         block::CACTUS => {
             // Ribs with pale thorns.

@@ -19,6 +19,8 @@ pub fn draw_hud(
     rescued: bool,
     fps: Option<u32>,
     icons: &Icons,
+    bench: bool,
+    goal: Option<&crate::goals::Goal>,
 ) {
     let cx = canvas_w as i32 / 2;
     let cy = canvas_h as i32 / 2;
@@ -38,8 +40,11 @@ pub fn draw_hud(
     }
     draw_hotbar(canvas, canvas_w, canvas_h, inventory, icons);
     if backpack {
-        draw_backpack(canvas, canvas_w, canvas_h, inventory, icons);
+        draw_backpack(canvas, canvas_w, canvas_h, inventory, icons, bench);
     } else {
+        if let Some(goal) = goal {
+            draw_goal(canvas, canvas_w as i32, goal);
+        }
         draw_crosshair(canvas, canvas_w, canvas_h);
         draw_mining_overlay(canvas, canvas_w, canvas_h, mining_progress, target_block);
         if rescued || !captured {
@@ -55,6 +60,31 @@ pub fn draw_hud(
     }
 }
 
+/// The next task in the upper right corner, its hint in as many lines as it takes.
+fn draw_goal(c: &libanyui_client::Canvas, w: i32, goal: &crate::goals::Goal) {
+    const WIDE: i32 = 236;
+    let width = |text: &str| libanyui_client::measure_text(text, 1, 12).0 as i32;
+    let mut lines: alloc::vec::Vec<alloc::string::String> = alloc::vec![alloc::string::String::new()];
+    for word in t(goal.hint).split(' ') {
+        let line = lines.last_mut().unwrap();
+        let longer = if line.is_empty() { alloc::string::String::from(word) } else { format!("{} {}", line, word) };
+        if line.is_empty() || width(&longer) <= WIDE - 28 {
+            *line = longer;
+        } else {
+            lines.push(alloc::string::String::from(word));
+        }
+    }
+    let (x, y) = (w - WIDE - 14, 14);
+    let h = 38 + lines.len() as i32 * 16;
+    let p = Painter::new(c);
+    p.panel(x, y, WIDE, h, 10, 0xB8242B32, 0xC4171C21);
+    p.fill(x + 12, y + 12, 3, 13, 1, ACCENT);
+    c.draw_text(x + 21, y + 10, 0xFFFFFFFF, 1, 14, t(goal.name));
+    for (i, line) in lines.iter().enumerate() {
+        c.draw_text(x + 14, y + 31 + i as i32 * 16, 0xFFD0D6DA, 1, 12, line);
+    }
+}
+
 const BAR_W: i32 = 200;
 
 /// A thin bar with its name above, readable on any background.
@@ -66,14 +96,16 @@ fn bar(c: &libanyui_client::Canvas, x: i32, y: i32, name: &str, part: f32, color
     p.fill(x, y + 2, ((BAR_W as f32 * part.clamp(0.0, 1.0)) as i32).max(6), 6, 3, color);
 }
 
-const COLUMNS: i32 = 9;
-const CELL_W: i32 = 74;
+const COLUMNS: i32 = 11;
+const CELL_W: i32 = 64;
 const CELL_H: i32 = 66;
 const BAG_W: i32 = COLUMNS * CELL_W + 32;
-const BAG_H: i32 = 436;
-const RECIPES_Y: i32 = 296;
-const RECIPE_W: i32 = COLUMNS * CELL_W / 3;
-const RECIPE_H: i32 = 26;
+const ROWS: i32 = (MATERIALS.len() as i32 + COLUMNS - 1) / COLUMNS;
+const RECIPES_Y: i32 = 66 + ROWS * CELL_H + 32;
+const RECIPE_COLUMNS: i32 = 4;
+const RECIPE_W: i32 = COLUMNS * CELL_W / RECIPE_COLUMNS;
+const RECIPE_H: i32 = 45;
+const BAG_H: i32 = RECIPES_Y + (RECIPES.len() as i32 + RECIPE_COLUMNS - 1) / RECIPE_COLUMNS * RECIPE_H + 12;
 
 fn bag_origin(w: u32, h: u32) -> (i32, i32) {
     ((w as i32 - BAG_W) / 2, ((h as i32 - 60 - BAG_H) / 2).max(4))
@@ -86,17 +118,17 @@ fn hit(x: i32, y: i32, cw: i32, ch: i32, columns: i32, count: usize) -> Option<u
     (inside && i < count).then_some(i)
 }
 
-pub fn inventory_click(inventory: &mut Inventory, w: u32, h: u32, x: i32, y: i32) -> Option<usize> {
+pub fn inventory_click(inventory: &mut Inventory, bench: bool, w: u32, h: u32, x: i32, y: i32) -> Option<usize> {
     let (ox, oy) = bag_origin(w, h);
     let (x, y) = (x - ox - 18, y - oy);
     if let Some(i) = hit(x, y - 66, CELL_W, CELL_H, COLUMNS, MATERIALS.len()) {
         inventory.bind(MATERIALS[i]);
     }
-    let recipe = hit(x, y - RECIPES_Y, RECIPE_W, RECIPE_H, 3, RECIPES.len())?;
-    inventory.craft(recipe).then_some(recipe)
+    let recipe = hit(x, y - RECIPES_Y, RECIPE_W, RECIPE_H, RECIPE_COLUMNS, RECIPES.len())?;
+    inventory.craft(recipe, bench).then_some(recipe)
 }
 
-fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Inventory, icons: &Icons) {
+fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Inventory, icons: &Icons, bench: bool) {
     let (ox, oy) = bag_origin(w, h);
     let p = Painter::new(c);
     p.panel(ox, oy, BAG_W, BAG_H, 14, 0xE8242B32, 0xF0171C21);
@@ -129,29 +161,48 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
         let count = format!("{}", n);
         let cw = libanyui_client::measure_text(&count, 1, 12).0 as i32;
         c.draw_text(x + w - 6 - cw, y + 24, if n > 0 { 0xFFFFFFFF } else { 0xFF7C868E }, 1, 12, &count);
-        c.draw_text(x + 5, y + 44, if n > 0 { 0xFFE4E8EA } else { 0xFF7C868E }, 1, 10, t(block::BLOCK_NAMES[id as usize]));
+        let (size, name) = fitted(t(block::BLOCK_NAMES[id as usize]), w - 8);
+        c.draw_text(x + 4, y + 44, if n > 0 { 0xFFE4E8EA } else { 0xFF7C868E }, 1, size, &name);
     }
     c.draw_text(ox + 18, oy + RECIPES_Y - 24, 0xFFFFFFFF, 1, 14, t("Crafting"));
+    let note = if bench { t("At the workbench") } else { t("The quiet ones need a workbench close by") };
+    let nw = libanyui_client::measure_text(note, 1, 12).0 as i32;
+    c.draw_text(ox + BAG_W - 18 - nw, oy + RECIPES_Y - 22, 0xFFA8B0B8, 1, 12, note);
     for (i, r) in RECIPES.iter().enumerate() {
-        let x = ox + 18 + i as i32 % 3 * RECIPE_W;
-        let y = oy + RECIPES_Y + i as i32 / 3 * RECIPE_H;
-        let available = inventory.count(r.ingredient) >= r.cost;
-        p.fill(x, y, RECIPE_W - 4, RECIPE_H - 3, 6, if available { 0x34FFFFFF } else { 0x0CFFFFFF });
-        c.draw_text(
-            x + 8,
-            y + 5,
-            if available { 0xFFFFFFFF } else { 0xFF7C868E },
-            1,
-            11,
-            &format!(
-                "{} {}   →   {} {}",
-                r.cost,
-                t(block::BLOCK_NAMES[r.ingredient as usize]),
-                r.yield_count,
-                t(block::BLOCK_NAMES[r.product as usize])
-            ),
-        );
+        let x = ox + 18 + i as i32 % RECIPE_COLUMNS * RECIPE_W;
+        let y = oy + RECIPES_Y + i as i32 / RECIPE_COLUMNS * RECIPE_H;
+        let ready = inventory.can_craft(r, bench);
+        p.fill(x, y, RECIPE_W - 4, RECIPE_H - 3, 6, if ready { 0x34FFFFFF } else { 0x0CFFFFFF });
+        p.image(x + 3, y + 3, icons::SIZE, icons.get(r.product), !ready);
+        let (bright, soft) = if ready { (0xFFFFFFFF, 0xFFD0D6DA) } else { (0xFF8C969E, 0xFF7C868E) };
+        c.draw_text(x + 43, y + 6, bright, 1, 11, &format!("{} {}", r.yield_count, t(block::BLOCK_NAMES[r.product as usize])));
+        let mut needs = alloc::string::String::new();
+        for (id, count) in r.needs {
+            let gap = if needs.is_empty() { "" } else { " + " };
+            needs = format!("{}{}{} {}", needs, gap, count, t(block::BLOCK_NAMES[*id as usize]));
+        }
+        c.draw_text(x + 43, y + 23, soft, 1, 10, &needs);
     }
+}
+
+/// A name that stays inside of its cell: a little smaller if need be, else cut.
+fn fitted(name: &str, room: i32) -> (u16, alloc::string::String) {
+    let wide = |text: &str, size: u16| libanyui_client::measure_text(text, 1, size).0 as i32;
+    let mut text = alloc::string::String::from(name);
+    if let Some(size) = [10, 9].into_iter().find(|&size| wide(name, size) <= room) {
+        return (size, text);
+    }
+    // "OR gate" is still clear without its second half.
+    if let Some((first, _)) = name.split_once('-') {
+        return (10, first.into());
+    }
+    while text.pop().is_some() {
+        let cut = format!("{}…", text.trim_end_matches(['-', ' ']));
+        if wide(&cut, 9) <= room {
+            return (9, cut);
+        }
+    }
+    (9, text)
 }
 
 fn draw_crosshair(canvas: &libanyui_client::Canvas, canvas_w: u32, canvas_h: u32) {
@@ -316,6 +367,9 @@ pub fn draw_company(s: &crate::state::GameState) {
         let y = h / 2 - (dot(to, up) * unit) as i32 - 18;
         p.fill(x - 6, y - 3, tw as i32 + 12, 20, 5, 0x70101418);
         c.draw_text(x, y, 0xFFFFFFFF, 1, 13, &name);
+    }
+    if s.backpack {
+        return;
     }
     let mut y = h - 120 - s.talk.len() as i32 * 19;
     for (line, _) in &s.talk {

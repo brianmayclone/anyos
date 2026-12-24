@@ -353,20 +353,61 @@ pub fn speak(s: &mut GameState) -> bool {
 
 /// What somebody of a village says, in the language of this player.
 fn answer(s: &mut GameState, speech: Speech) {
-    let goods = |(id, count): (u8, u16)| alloc::format!("{} {}", count, t(block::BLOCK_NAMES[id as usize]));
+    let goods = |(id, count): (u8, u16)| alloc::format!("{} × {}", count, t(block::BLOCK_NAMES[id as usize]));
     let Favour { want, give } = speech.favour;
     let text = if speech.thanks {
-        tf("Thank you! Here are {} for you.", &[&goods(give)])
+        tf("Thank you! This is for you: {}.", &[&goods(give)])
     } else if s.inventory.count(want.0) >= want.1 {
         tf("I need {}. You have them! I would give you {}. Shall we swap?", &[&goods(want), &goods(give)])
     } else {
         tf("Could you bring me {}? I would give you {}.", &[&goods(want), &goods(give)])
     };
+    s.goals.favours = s.goals.favours.saturating_add(speech.thanks as u16);
     if let Some(sound) = &mut s.sound {
         sound.near(if speech.thanks { crate::audio::sounds::PICK_UP } else { crate::audio::sounds::VILLAGER }, 0.9);
     }
     s.talk.retain(|(line, _)| !line.starts_with(NAMES[speech.name as usize]));
     say(s, NAMES[speech.name as usize], &text);
+}
+
+/// Whether the player can use a workbench.
+pub fn bench(s: &GameState) -> bool {
+    crate::inventory::bench_near(&s.sim.world, place(s))
+}
+
+/// Twice a second: has a task been done?
+pub fn look_at_goals(s: &mut GameState) {
+    s.goals_in = s.goals_in.saturating_sub(1);
+    if s.goals_in > 0 || !s.vitals.survival {
+        return;
+    }
+    s.goals_in = 30;
+    let pos = place(s);
+    let [x, y, z] = cell(pos);
+    let world = &s.sim.world;
+    let site = (world.land > 0).then(|| crate::land::near(world.seed, x, z)).flatten().filter(|p| p.reach(x, z) > 0.9);
+    let lamp = (-5..=5).any(|dx| (-5..=5).any(|dz| (-3..=4).any(|dy| world.get_block(x + dx, y + dy, z + dz) == block::LAMP_ON)));
+    let inventory = &s.inventory;
+    let facts = crate::goals::Facts {
+        count: &|id| inventory.count(id),
+        bench: bench(s),
+        place: site.map(|p| p.kind),
+        height: pos[1],
+        favours: s.goals.favours,
+        lamp,
+    };
+    let mut goals = s.goals;
+    let done: Vec<&str> = goals.check(&facts).collect();
+    s.goals = goals;
+    if !s.settings.tasks {
+        return;
+    }
+    for name in done {
+        say(s, "", &tf("Task done: {}", &[&t(name)]));
+        if let Some(sound) = &mut s.sound {
+            sound.near(crate::audio::sounds::PICK_UP, 1.0);
+        }
+    }
 }
 
 /// Hit the creature in view.
