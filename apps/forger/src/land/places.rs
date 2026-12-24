@@ -125,6 +125,48 @@ pub fn build(_seed: u32, site: &Site, x0: i32, z0: i32, chunk: &mut Chunk) {
 const HOUSES: [(i32, i32, bool); 8] =
     [(8, 8, true), (-8, 9, true), (9, -8, true), (-8, -8, true), (8, 19, true), (-8, -19, true), (19, -8, false), (-19, 8, false)];
 
+/// A house of a village, for those who live there.
+#[derive(Clone, Copy, Debug)]
+pub struct House {
+    pub number: u8,
+    middle: [i32; 3],
+    /// Side of the door.
+    door: [i32; 2],
+    /// Its looks.
+    n: u32,
+}
+
+impl House {
+    /// Half of the length on both axes.
+    fn half(&self) -> (i32, i32) {
+        if self.n >> 4 & 1 == 0 { (3, 4) } else { (4, 3) }
+    }
+
+    /// The free cell in front of the door.
+    pub fn step(&self) -> [i32; 3] {
+        let ([x, h, z], (rx, rz), [dx, dz]) = (self.middle, self.half(), self.door);
+        [x + dx * (rx + 1), h + 1, z + dz * (rz + 1)]
+    }
+
+    /// A free cell inside.
+    pub fn bed(&self) -> [i32; 3] {
+        let [x, h, z] = self.middle;
+        [x, h + 1, z]
+    }
+}
+
+/// All houses, without the places that are gardens.
+pub fn houses(site: &Site) -> impl Iterator<Item = House> + '_ {
+    let [x, h, z] = site.pos;
+    let village = site.kind == Kind::Village;
+    HOUSES.into_iter().enumerate().filter(move |_| village).filter_map(move |(i, (dx, dz, along_x))| {
+        let n = mix(site.seed ^ (i as u32 + 1).wrapping_mul(0x9E37_79B9));
+        // The door looks to the nearer way.
+        let door = if along_x { [-dx.signum(), 0] } else { [0, -dz.signum()] };
+        (n % 100 < 82).then_some(House { number: i as u8, middle: [x + dx, h, z + dz], door, n: n >> 8 })
+    })
+}
+
 fn village(p: &mut Plot, site: &Site) {
     let [x, h, z] = site.pos;
     // Two ways that cross at the well.
@@ -140,14 +182,10 @@ fn village(p: &mut Plot, site: &Site) {
         }
     }
     well(p, x, h, z);
-    for (i, (dx, dz, along_x)) in HOUSES.into_iter().enumerate() {
-        let n = mix(site.seed ^ (i as u32 + 1).wrapping_mul(0x9E37_79B9));
-        if n % 100 < 82 {
-            // The door looks to the nearer way.
-            let door = if along_x { [-dx.signum(), 0] } else { [0, -dz.signum()] };
-            house(p, [x + dx, h, z + dz], door, n >> 8);
-        } else {
-            garden(p, [x + dx, h, z + dz]);
+    for (i, (dx, dz, _)) in HOUSES.into_iter().enumerate() {
+        match houses(site).find(|house| house.number as usize == i) {
+            Some(home) => house(p, &home),
+            None => garden(p, [x + dx, h, z + dz]),
         }
     }
     for (dx, dz) in [(3, 13), (-3, -13), (13, -3), (-13, 3), (3, 24), (-3, -24), (24, 3), (-24, -3)] {
@@ -200,7 +238,8 @@ fn garden(p: &mut Plot, [x, h, z]: [i32; 3]) {
     }
 }
 
-fn house(p: &mut Plot, [x, h, z]: [i32; 3], door: [i32; 2], n: u32) {
+fn house(p: &mut Plot, home: &House) {
+    let House { middle: [x, h, z], door, n, .. } = *home;
     let [wall, post, roof, base] = [
         [block::WOOD_PLANKS, block::WOOD_LOG, block::BRICK, block::COBBLESTONE],
         [block::BRICK, block::WOOD_LOG, block::WOOD_PLANKS, block::STONE],
@@ -208,7 +247,7 @@ fn house(p: &mut Plot, [x, h, z]: [i32; 3], door: [i32; 2], n: u32) {
         [block::CLAY, block::WOOD_LOG, block::WOOD_PLANKS, block::COBBLESTONE],
     ][n as usize % 4];
     // The ridge runs along the longer side.
-    let (rx, rz) = if n >> 4 & 1 == 0 { (3, 4) } else { (4, 3) };
+    let (rx, rz) = home.half();
     let along_x = rx > rz;
     let tall = 4 + (n >> 6 & 1) as i32;
     for dx in -rx - 1..=rx + 1 {

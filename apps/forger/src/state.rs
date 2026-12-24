@@ -141,6 +141,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
         helper.order = old.order;
         helper.load = old.load;
     }
+    s.sim.life.village.done = snapshot.favours;
     show_land(s);
 
     s.inventory.restore_snapshot(
@@ -237,6 +238,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
             _ => s.absent.clone(),
         },
         weather: Some(crate::save::WeatherSnapshot::of(&s.sim.weather)),
+        favours: s.sim.life.village.done.clone(),
         helper: helper.map(|c| crate::save::HelperSnapshot { pos: c.pos, order: c.order, load: c.load }),
     })
 }

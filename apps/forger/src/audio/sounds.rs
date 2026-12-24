@@ -122,6 +122,13 @@ const HUSK: &[Layer] = &[
 ];
 const HELPER: &[Layer] = &[t(Sine, 620.0, 780.0, 0.1, 0.25).swell(0.02), t(Sine, 780.0, 930.0, 0.12, 0.22).after(0.13).swell(0.02)];
 
+/// A murmur of three syllables without words.
+pub const VILLAGER: &[Layer] = &[
+    t(Triangle, 190.0, 225.0, 0.13, 0.5).swell(0.03).within(150.0, 1400.0),
+    t(Triangle, 230.0, 180.0, 0.11, 0.45).after(0.16).swell(0.03).within(150.0, 1700.0),
+    t(Triangle, 175.0, 150.0, 0.2, 0.45).after(0.3).swell(0.04).within(130.0, 1100.0),
+];
+
 /// The voice of a creature, and what it says when hit.
 pub fn voice(species: Species) -> &'static [Layer] {
     match species {
@@ -129,6 +136,7 @@ pub fn voice(species: Species) -> &'static [Layer] {
         Species::Hopper => HOPPER,
         Species::Husk => HUSK,
         Species::Helper => HELPER,
+        Species::Villager => VILLAGER,
     }
 }
 

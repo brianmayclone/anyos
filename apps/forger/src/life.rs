@@ -5,6 +5,8 @@
 pub mod path;
 #[path = "life/mind.rs"]
 pub mod mind;
+#[path = "life/village.rs"]
+pub mod village;
 
 use alloc::vec::Vec;
 
@@ -31,11 +33,13 @@ pub enum Species {
     Husk = 2,
     /// Helps a player.
     Helper = 3,
+    /// Lives in a village.
+    Villager = 4,
 }
 
 impl Species {
     pub fn from_u8(v: u8) -> Option<Self> {
-        [Self::Woolly, Self::Hopper, Self::Husk, Self::Helper].get(v as usize).copied()
+        [Self::Woolly, Self::Hopper, Self::Husk, Self::Helper, Self::Villager].get(v as usize).copied()
     }
     /// Half of the width, and the height.
     pub fn size(self) -> (f32, f32) {
@@ -44,6 +48,7 @@ impl Species {
             Self::Hopper => (0.22, 0.55),
             Self::Husk => (0.35, 1.85),
             Self::Helper => (0.3, 1.5),
+            Self::Villager => (0.3, 1.75),
         }
     }
     pub fn health(self) -> f32 {
@@ -52,6 +57,7 @@ impl Species {
             Self::Hopper => 8.0,
             Self::Husk => 40.0,
             Self::Helper => 60.0,
+            Self::Villager => 45.0,
         }
     }
     pub fn speed(self) -> f32 {
@@ -60,6 +66,7 @@ impl Species {
             Self::Hopper => 3.4,
             Self::Husk => 3.1,
             Self::Helper => 4.4,
+            Self::Villager => 3.0,
         }
     }
 }
@@ -96,7 +103,7 @@ pub struct Creature {
     /// Seconds since the last hit, for the red flash and fear.
     pub hurt: f32,
     pub grounded: bool,
-    /// Player a helper belongs to.
+    /// Player a helper belongs to, or the number of a villager's name.
     pub master: u32,
     pub order: Order,
     /// Load of a helper: material and number.
@@ -129,13 +136,14 @@ pub enum Deed {
 pub struct Life {
     pub creatures: Vec<Creature>,
     pub random: Random,
+    pub village: village::Village,
     next: u32,
     until_spawn: f32,
 }
 
 impl Life {
     pub fn new(seed: u32) -> Self {
-        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), next: 1, until_spawn: 1.0 }
+        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), next: 1, until_spawn: 1.0 }
     }
 
     pub fn add(&mut self, species: Species, pos: V3) -> &mut Creature {
@@ -153,11 +161,12 @@ impl Life {
         if self.until_spawn <= 0.0 {
             self.until_spawn = 1.5;
             self.spawn(world, people, dark);
+            self.tend_villages(world, people, 1.5);
         }
         let others: Vec<(u32, Species, V3)> = self.creatures.iter().map(|c| (c.id, c.species, c.pos)).collect();
         let mut fights = Vec::new();
         for c in &mut self.creatures {
-            let wish = mind::think(c, world, people, &others, dark, &mut self.random, &mut deeds, &mut fights, dt);
+            let wish = mind::think(c, world, people, &others, &mut self.village, dark, &mut self.random, &mut deeds, &mut fights, dt);
             c.walk(world, wish, &others, dt);
         }
         for (id, damage, from) in fights {
@@ -187,6 +196,7 @@ impl Life {
             return;
         }
         let c = self.creatures.swap_remove(at);
+        self.mourn(&c);
         let middle = add(c.pos, [0.0, 0.5, 0.0]);
         deeds.push(Deed::Gone { species: c.species, pos: middle });
         if let Some((id, count)) = c.load {

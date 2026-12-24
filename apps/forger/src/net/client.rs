@@ -31,6 +31,7 @@ pub struct Other {
 /// What the game has to do with itself.
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
+    Speech(crate::life::village::Speech),
     /// The world is known, begin to play here.
     Begin { survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
     Supplies([u16; block::BLOCK_COUNT]),
@@ -188,6 +189,7 @@ impl Client {
             ToGuest::Strike { damage, from } => news.push(News::Strike { damage, from }),
             ToGuest::Teleport(pos) => news.push(News::Teleport(pos)),
             ToGuest::Chat { from, text } => news.push(News::Said { from, text }),
+            ToGuest::Speech(speech) => news.push(News::Speech(speech)),
             ToGuest::Hour(hour) => news.push(News::Hour(hour)),
             ToGuest::Weather { season, kind, wet, snow } => {
                 sim.weather.set(season, kind, wet, snow);

@@ -194,6 +194,19 @@ impl Inventory {
         has
     }
 
+    /// Swap goods, all or nothing.
+    pub fn trade(&mut self, (want, much): (u8, u16), (give, more): (u8, u16)) -> bool {
+        let fits = self.count(give).checked_add(more).is_some();
+        if self.count(want) < much || !fits {
+            return false;
+        }
+        self.remove(want, much);
+        for _ in 0..more {
+            self.add_block(give);
+        }
+        true
+    }
+
     /// Take over counts from outside and keep the order of the hotbar.
     pub fn receive(&mut self, counts: &[u16; block::BLOCK_COUNT]) {
         for id in MATERIALS {

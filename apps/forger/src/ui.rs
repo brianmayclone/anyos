@@ -300,19 +300,22 @@ pub fn draw_company(s: &crate::state::GameState) {
     let ahead = [sy * cp, -sp, -cy * cp];
     let right = [cy, 0.0, sy];
     let up = cross(right, ahead);
-    for other in s.session.others() {
-        let to = sub(add(other.pos, [0.0, 2.1, 0.0]), [ex, ey, ez]);
+    let here = [ex, ey, ez];
+    let villagers = s.sim.life.creatures.iter().filter(|c| c.species == crate::life::Species::Villager && length(sub(c.pos, here)) < 7.0);
+    let villagers = villagers.filter_map(|c| Some((alloc::string::String::from(*crate::life::village::NAMES.get(c.master as usize)?), c.pos)));
+    for (name, pos) in s.session.others().into_iter().map(|o| (o.name, o.pos)).chain(villagers) {
+        let to = sub(add(pos, [0.0, 2.1, 0.0]), here);
         let far = dot(to, ahead);
         if !(0.5..60.0).contains(&far) {
             continue;
         }
         // Half of the picture is tan 35 degrees high.
         let unit = h as f32 * 0.5 / (0.7002 * far);
-        let tw = libanyui_client::measure_text(&other.name, 1, 13).0;
+        let tw = libanyui_client::measure_text(&name, 1, 13).0;
         let x = w / 2 + (dot(to, right) * unit) as i32 - tw as i32 / 2;
         let y = h / 2 - (dot(to, up) * unit) as i32 - 18;
         p.fill(x - 6, y - 3, tw as i32 + 12, 20, 5, 0x70101418);
-        c.draw_text(x, y, 0xFFFFFFFF, 1, 13, &other.name);
+        c.draw_text(x, y, 0xFFFFFFFF, 1, 13, &name);
     }
     let mut y = h - 120 - s.talk.len() as i32 * 19;
     for (line, _) in &s.talk {

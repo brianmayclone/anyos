@@ -33,6 +33,7 @@ pub fn run(options: &str) {
     if let Some(weather) = snapshot.weather {
         weather.restore(&mut sim.weather);
     }
+    sim.life.village.done = core::mem::take(&mut snapshot.favours);
     let Some(mut door) = Door::open(&summary.name) else {
         anyos_std::println!("forger: port {} is taken", super::protocol::PORT);
         return;
@@ -70,6 +71,7 @@ pub fn run(options: &str) {
             saved = now;
             snapshot.modifications = sim.world.modifications.clone();
             snapshot.guests = everybody(&server);
+            snapshot.favours = sim.life.village.done.clone();
             snapshot.weather = Some(save::WeatherSnapshot::of(&sim.weather));
             save::save_world_snapshot(&snapshot);
         }

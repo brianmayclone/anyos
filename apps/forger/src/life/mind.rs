@@ -13,20 +13,22 @@ use crate::world::World;
 pub struct Mind {
     pub age: f32,
     /// Cells still to go, the next one last.
-    way: Vec<Cell>,
-    goal: Cell,
+    pub(super) way: Vec<Cell>,
+    pub(super) goal: Cell,
     /// Seconds until the way may be looked for again.
     wait: f32,
-    rest: f32,
-    strike: f32,
-    work: f32,
+    pub(super) rest: f32,
+    pub(super) strike: f32,
+    pub(super) work: f32,
     stuck: f32,
     last: V3,
     /// Where a helper builds, and how far it is.
     site: Option<(Cell, usize)>,
+    /// Where somebody of a village lives.
+    pub home: Option<super::village::Home>,
 }
 
-type Others<'a> = &'a [(u32, Species, V3)];
+pub(super) type Others<'a> = &'a [(u32, Species, V3)];
 
 #[allow(clippy::too_many_arguments)]
 pub fn think(
@@ -34,6 +36,7 @@ pub fn think(
     world: &World,
     people: &[Person],
     others: Others,
+    village: &mut super::village::Village,
     dark: bool,
     random: &mut Random,
     deeds: &mut Vec<Deed>,
@@ -46,11 +49,12 @@ pub fn think(
     match c.species {
         Species::Woolly | Species::Hopper => graze(c, world, people, dark, random, dt),
         Species::Husk => hunt(c, world, people, others, random, deeds, fights, dt),
+        Species::Villager => super::village::dwell(c, world, people, others, village, dark, random, deeds, dt),
         Species::Helper => help(c, world, people, others, random, deeds, fights, dt),
     }
 }
 
-fn nearest(people: &[Person], pos: V3, only: impl Fn(&Person) -> bool) -> Option<(Person, f32)> {
+pub(super) fn nearest(people: &[Person], pos: V3, only: impl Fn(&Person) -> bool) -> Option<(Person, f32)> {
     people
         .iter()
         .filter(|p| only(p))
@@ -59,7 +63,7 @@ fn nearest(people: &[Person], pos: V3, only: impl Fn(&Person) -> bool) -> Option
 }
 
 /// Walk towards a cell, along a way that is looked for now and then.
-fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f32, dt: f32) -> Wish {
+pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f32, dt: f32) -> Wish {
     let here = cell(add(c.pos, [0.0, 0.2, 0.0]));
     let moved = (0..3).any(|i| (c.mind.goal[i] - to[i]).abs() > 1);
     c.mind.stuck = if length(sub(c.pos, c.mind.last)) > 0.02 { 0.0 } else { c.mind.stuck + dt };
@@ -123,7 +127,7 @@ fn hunt(c: &mut Creature, world: &World, people: &[Person], others: Others, rand
     // A helper in the way is attacked as well.
     let helper = others
         .iter()
-        .filter(|(_, species, _)| *species == Species::Helper)
+        .filter(|(_, species, _)| matches!(species, Species::Helper | Species::Villager))
         .map(|&(id, _, pos)| (id, pos, length(sub(pos, c.pos))))
         .min_by(|a, b| a.2.total_cmp(&b.2));
     if let Some((id, pos, far)) = helper.filter(|(_, _, far)| *far < 1.7) {

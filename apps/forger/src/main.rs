@@ -68,6 +68,9 @@ pub(crate) fn release_mouse(s: &mut GameState) {
 }
 
 fn place_targeted_block(s: &mut GameState) {
+    if session::speak(s) {
+        return;
+    }
     let (ex, ey, ez) = s.player.eye_position();
     if let Some(hit) = player::raycast(&s.sim.world, ex, ey, ez, s.player.yaw, s.player.pitch) {
         if session::touch(s, [hit.x, hit.y, hit.z]) {
@@ -286,6 +289,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--tour") {
                 s.demo = Some(demo::Demo::tour(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--village") {
+                s.demo = Some(demo::village(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--pond") {
                 s.demo = Some(demo::pond(s));

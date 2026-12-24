@@ -8,6 +8,7 @@ use anyos_std::json::Value;
 
 use crate::block;
 use crate::weather::Kind;
+use crate::life::village::Address;
 use crate::life::Order;
 use crate::math::V3;
 use crate::net::server::Absent;
@@ -45,6 +46,8 @@ pub struct WorldSnapshot {
     /// Guests of earlier games and what they own.
     pub guests: Vec<Absent>,
     pub helper: Option<HelperSnapshot>,
+    /// Favours done for people of the villages.
+    pub favours: BTreeMap<Address, u16>,
     pub weather: Option<WeatherSnapshot>,
 }
 
@@ -178,6 +181,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         }
     }
     WorldSnapshot {
+        favours: BTreeMap::new(),
         summary: WorldSummary {
             id: String::new(),
             name: String::from("Panorama"),
@@ -324,9 +328,16 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         .and_then(|n| Kind::from_u8(n.min(255) as u8))
         .map(|kind| WeatherSnapshot { season: part("season"), kind, wet: part("wet"), snow: part("snow") });
 
+    let mut favours = BTreeMap::new();
+    for item in root["favours"].as_array().into_iter().flatten() {
+        let [x, y, z] = ["x", "y", "z"].map(|k| item[k].as_i64().unwrap_or(0) as i32);
+        favours.insert(([x, y, z], item["house"].as_u64().unwrap_or(0) as u8), item["count"].as_u64().unwrap_or(0).min(9999) as u16);
+    }
+
     Some(WorldSnapshot {
         guests,
         helper,
+        favours,
         weather,
         summary: WorldSummary {
             id: String::from(id),
@@ -419,6 +430,16 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
         }
         root.set("helper", item);
     }
+
+    let mut favours = Value::new_array();
+    for (&([x, y, z], house), &count) in &snapshot.favours {
+        let mut item = Value::new_object();
+        for (k, n) in [("x", x), ("y", y), ("z", z), ("house", house as i32), ("count", count as i32)] {
+            item.set(k, (n as i64).into());
+        }
+        favours.push(item);
+    }
+    root.set("favours", favours);
 
     anyos_std::fs::write_bytes(
         &world_file_path(&snapshot.summary.id),

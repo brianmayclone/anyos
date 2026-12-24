@@ -262,6 +262,7 @@ fn creatures(a: &mut Sound, s: &GameState, dt: f32) {
         let pause = match c.species {
             Species::Husk => 6.0,
             Species::Helper => 40.0,
+            Species::Villager => 18.0,
             _ => 22.0,
         };
         if a.random.unit() < dt / pause {
