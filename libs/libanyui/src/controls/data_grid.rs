@@ -612,6 +612,22 @@ impl DataGrid {
         if !self.is_col_editable(logical_col) {
             return false;
         }
+        self.edit(data_row, display_col)
+    }
+
+    /// True while the user types into a cell.
+    pub fn is_editing(&self) -> bool {
+        self.editing_row.is_some()
+    }
+
+    /// Starts editing a cell for the program, whatever its column allows the user.
+    pub fn edit_cell(&mut self, data_row: usize, logical_col: usize) -> bool {
+        let place = self.display_order.iter().position(|&c| c == logical_col);
+        data_row < self.row_count && place.is_some_and(|display_col| self.edit(data_row, display_col))
+    }
+
+    fn edit(&mut self, data_row: usize, display_col: usize) -> bool {
+        let logical_col = self.display_order[display_col];
         if self.typed_editor_active(data_row, logical_col)
             && matches!(self.row_editor_kind(data_row), 2 | 4)
         {
@@ -1833,6 +1849,17 @@ impl Control for DataGrid {
                 self.toggled = Some(row);
                 return EventResponse::CHANGED;
             }
+        }
+
+        // A click elsewhere keeps what was typed.
+        if button & 0x01 != 0 && self.editing_row.is_some() {
+            let row = self.row_at_y(ly).map(|vis_row| self.data_row(vis_row));
+            let col = self.column_at_x(lx).map(|c| self.display_order[c]);
+            if row == self.editing_row && col == self.editing_col {
+                return EventResponse::CONSUMED;
+            }
+            self.commit_edit();
+            return EventResponse::SUBMIT;
         }
 
         // Right-click on a row: select it so context menu targets the right entry

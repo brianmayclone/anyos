@@ -2572,6 +2572,20 @@ pub extern "C" fn anyui_datagrid_set_selection_mode(id: ControlId, mode: u32) {
     }
 }
 
+/// 1 while the user types into a cell.
+#[no_mangle]
+pub extern "C" fn anyui_datagrid_is_editing(id: ControlId) -> u32 {
+    let control = state().controls.iter_mut().find(|c| c.id() == id);
+    control.and_then(as_data_grid).is_some_and(|grid| grid.is_editing()) as u32
+}
+
+/// Starts editing one cell. Returns 1 if the cell exists.
+#[no_mangle]
+pub extern "C" fn anyui_datagrid_edit_cell(id: ControlId, row: u32, col: u32) -> u32 {
+    let control = state().controls.iter_mut().find(|c| c.id() == id);
+    control.and_then(as_data_grid).is_some_and(|grid| grid.edit_cell(row as usize, col as usize)) as u32
+}
+
 #[no_mangle]
 pub extern "C" fn anyui_datagrid_set_editable_columns(id: ControlId, mask: u32) {
     let st = state();

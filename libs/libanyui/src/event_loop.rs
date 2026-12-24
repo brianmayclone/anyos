@@ -861,6 +861,14 @@ pub fn run_once() -> u32 {
                                     &mut pending_cbs,
                                 );
                             }
+                            if resp.fire_submit {
+                                fire_event_callback(
+                                    &st.controls,
+                                    target_id,
+                                    control::EVENT_SUBMIT,
+                                    &mut pending_cbs,
+                                );
+                            }
                         }
                     }
                 }

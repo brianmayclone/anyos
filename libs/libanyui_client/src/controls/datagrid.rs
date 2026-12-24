@@ -191,6 +191,17 @@ impl DataGrid {
         (lib().datagrid_set_editable_columns)(self.ctrl.id, mask);
     }
 
+    /// Whether the user is typing into a cell.
+    pub fn is_editing(&self) -> bool {
+        (lib().datagrid_is_editing)(self.ctrl.id) != 0
+    }
+
+    /// Start editing a cell, also in a column that the user cannot edit by a
+    /// double click. The end of it arrives as a submit event.
+    pub fn edit_cell(&self, row: u32, col: u32) -> bool {
+        (lib().datagrid_edit_cell)(self.ctrl.id, row, col) != 0
+    }
+
     pub fn set_row_editor_kinds(&self, kinds: &str) {
         (lib().datagrid_set_row_editor_kinds)(self.ctrl.id, kinds.as_ptr(), kinds.len() as u32);
     }
