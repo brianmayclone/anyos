@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use crate::dom::{Dom, NodeId, NodeType, Tag};
 use crate::style::{
-    resolve_inset, resolve_margins, BoxSizing, ComputedStyle, Display, OverflowVal, Position,
+    resolve_inset, resolve_margins, BoxSizing, ComputedStyle, Display, FloatVal, OverflowVal, Position,
     PseudoStyles, TextAlignVal, TextTransform, VerticalAlign, Visibility, WhiteSpace,
 };
 use crate::ImageCache;
@@ -604,7 +604,7 @@ pub fn layout_inline_content_with_pseudo(
     parent_height: i32,
     before_ps: Option<&ComputedStyle>,
     after_ps: Option<&ComputedStyle>,
-    beside: Option<super::LineSpace>,
+    mut beside: Option<&mut super::LineSpace>,
     block: Option<&ComputedStyle>,
 ) -> Vec<LayoutBox> {
     // Generated content alone has no child that leads to its block.
@@ -653,16 +653,25 @@ pub fn layout_inline_content_with_pseudo(
     );
     let least_h = (strut.above + strut.below).max(1);
     let next_y = |lines: &[LayoutBox]| lines.iter().map(|line| line.y + line.height).sum::<i32>();
-    let new_line = |lines: &[LayoutBox]| {
+    // Floats that did not fit beside a line stand below it.
+    let mut waiting: Vec<(LayoutBox, &ComputedStyle)> = Vec::new();
+    let place_waiting = |waiting: &mut Vec<(LayoutBox, &ComputedStyle)>, lines: &[LayoutBox], beside: &mut Option<&mut super::LineSpace>| {
+        if let Some(beside) = beside {
+            for (float, style) in waiting.drain(..) {
+                beside.place(float, style, next_y(lines), start_x);
+            }
+        }
+    };
+    let new_line = |lines: &[LayoutBox], beside: &Option<&mut super::LineSpace>| {
         let mut line = LayoutBox::new(None, BoxType::LineBox);
         (line.x, line.width) = (start_x, available_width);
-        if let Some(beside) = &beside {
+        if let Some(beside) = beside {
             let (x, width) = beside.at(next_y(lines), least_h);
             (line.x, line.width) = (start_x + x, width);
         }
         line
     };
-    let mut line = new_line(&lines);
+    let mut line = new_line(&lines, &beside);
     let mut advances: Vec<i32> = Vec::new();
     // Apply text-indent to the first line
     let mut line_x = text_indent;
@@ -688,11 +697,31 @@ pub fn layout_inline_content_with_pseudo(
     let mut starts: Vec<i32> = Vec::new();
     let can_break = break_opportunities(dom, &fragments, &leading, &trailing, styles);
     let balanced = child_ids.first().and_then(|&id| dom.get(id).parent).and_then(|id| styles.get(id))
-        .filter(|style| style.balances_lines && beside.is_none())
+        .filter(|style| style.balances_lines && beside.as_ref().is_none_or(|beside| beside.is_free()))
         .and_then(|_| balanced_width(&fragments, &can_break, text_indent, available_width));
     for (frag_index, frag) in fragments.drain(..).enumerate() {
-        let fw = frag.width;
-        let fh = frag.height;
+        let (mut fw, mut fh) = (frag.width, frag.height);
+        let mut frag = frag;
+        if let Some(style) = floating(&frag.layout_box, styles) {
+            let float = &mut frag.layout_box;
+            float.is_out_of_flow = false;
+            fw = float.width + float.margin.left + float.margin.right;
+            fh = float.height + float.margin.top + float.margin.bottom;
+            if let Some(beside) = beside.as_deref_mut() {
+                // Beside what the line holds so far, or else below it.
+                let y = next_y(&lines) + line.y;
+                let space = line.children.last().filter(|child| child.text.as_deref() == Some(" "));
+                let used = line_x - space.map_or(0, |space| space.width);
+                if !waiting.is_empty() || !line.children.is_empty() && used + fw > line.width {
+                    waiting.push((frag.layout_box, style));
+                    continue;
+                }
+                beside.place(frag.layout_box, style, y, start_x);
+                let (x, width) = beside.at(y, least_h);
+                (line.x, line.width) = (start_x + x, width);
+                continue;
+            }
+        }
         let is_collapsible_space = matches!(frag.layout_box.text.as_deref(), Some(" "));
 
         // CSS 2.1 §9.2.1.1: a block nested in an inline splits the run
@@ -704,7 +733,8 @@ pub fn layout_inline_content_with_pseudo(
             origins.push(core::mem::take(&mut origin));
             starts.clear();
             lines.push(line);
-            line = new_line(&lines);
+            place_waiting(&mut waiting, &lines, &mut beside);
+            line = new_line(&lines, &beside);
             line_x = 0;
             line_h = 0;
         }
@@ -719,7 +749,8 @@ pub fn layout_inline_content_with_pseudo(
             wrapper.children.push(frag.layout_box);
             lines.push(wrapper);
             origins.push(Vec::new());
-            line = new_line(&lines);
+            place_waiting(&mut waiting, &lines, &mut beside);
+            line = new_line(&lines, &beside);
             line_x = 0;
             continue;
         }
@@ -763,7 +794,8 @@ pub fn layout_inline_content_with_pseudo(
                 finish_line(&mut line, &mut advances, line_h, &strut, styles);
                 lines.push(line);
                 origins.push(core::mem::replace(&mut origin, moved_origin));
-                line = new_line(&lines);
+                place_waiting(&mut waiting, &lines, &mut beside);
+                line = new_line(&lines, &beside);
                 line_h = height(&moved, &moved_advances);
                 // No text-indent on subsequent lines
                 let shift = moved_starts.first().copied().unwrap_or(line_x);
@@ -836,7 +868,8 @@ pub fn layout_inline_content_with_pseudo(
             lines.push(line);
             origins.push(core::mem::take(&mut origin));
             starts.clear();
-            line = new_line(&lines);
+            place_waiting(&mut waiting, &lines, &mut beside);
+            line = new_line(&lines, &beside);
             line_x = 0;
             line_h = 0;
         }
@@ -856,6 +889,7 @@ pub fn layout_inline_content_with_pseudo(
         lines.push(line);
         origins.push(origin);
     }
+    place_waiting(&mut waiting, &lines, &mut beside);
 
     let ellipsis = child_ids.first()
         .and_then(|&id| dom.get(id).parent)
@@ -1350,6 +1384,12 @@ fn annotate_text_clip_gradient_runs(lines: &mut [LayoutBox]) {
 }
 
 /// Recursively collect inline fragments from a node and its inline children.
+/// The style of a float that waits for its place.
+fn floating<'a>(bx: &LayoutBox, styles: &'a [ComputedStyle]) -> Option<&'a ComputedStyle> {
+    let style = styles.get(bx.node_id.filter(|_| bx.is_out_of_flow)?)?;
+    (style.float != FloatVal::None && !matches!(style.position, Position::Absolute | Position::Fixed)).then_some(style)
+}
+
 fn collect_inline_fragments(
     dom: &Dom,
     styles: &[ComputedStyle],
@@ -1390,6 +1430,16 @@ fn collect_inline_fragments(
             layout_box: oof_box,
             breaks_after: false,
         });
+        return;
+    }
+
+    if style.float != FloatVal::None && matches!(node.node_type, NodeType::Element { .. }) {
+        let mut float = super::build_float(
+            dom, styles, pseudo, node_id, available_width, images, viewport_w, parent_height,
+        );
+        // Takes no part in the line, see `floating`.
+        float.is_out_of_flow = true;
+        out.push(InlineFragment { width: 0, height: 0, layout_box: float, breaks_after: false });
         return;
     }
 

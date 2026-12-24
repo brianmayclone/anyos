@@ -990,7 +990,7 @@ fn build_block_fresh(
             && style.height_pct.is_none()
             && style.height_calc.is_none()
             && forced_outer_height.is_none();
-        if !super::establishes_block_formatting_context(style)
+        if !super::contains_its_flow(dom, styles, node_id)
             && height_is_auto
             && cell_borders.is_none()
             && bx.padding.bottom == 0

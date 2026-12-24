@@ -2436,6 +2436,16 @@ fn establishes_block_formatting_context(style: &ComputedStyle) -> bool {
         || !style.align_content_is_normal
 }
 
+/// The same for a node in its place. Items of flex and grid containers keep
+/// their floats and margins to themselves, whatever their display.
+fn contains_its_flow(dom: &Dom, styles: &[ComputedStyle], node: NodeId) -> bool {
+    let around = core::iter::successors(dom.get(node).parent, |&id| dom.get(id).parent)
+        .filter_map(|id| styles.get(id)).find(|style| style.display != Display::Contents);
+    establishes_block_formatting_context(&styles[node])
+        || around.is_some_and(|style| matches!(style.display,
+            Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid))
+}
+
 /// CSS 2.1 §8.3.1 combines the largest positive and most negative
 /// contributions. Keep both when a margin continues through a parent.
 fn adjoining_margins(
@@ -2499,7 +2509,7 @@ pub(super) fn layout_children_ex_with_budget(
     // The most negative of the margins that were combined into it.
     let mut prev_negative: i32 = 0;
     let mut float_ctx = FloatContext::new(flow_width);
-    let parent_is_bfc = establishes_block_formatting_context(&styles[_parent_node]);
+    let parent_is_bfc = contains_its_flow(dom, styles, _parent_node);
     // Floats from around this block, measured from its own content edge.
     let inset = parent.margin.left + bw + parent.padding.left;
     float_ctx.floats = pseudo.around.of(_parent_node);
@@ -2556,19 +2566,18 @@ pub(super) fn layout_children_ex_with_budget(
         .filter(|ps| !block::is_block_pseudo(ps) || block::is_inline_decoration(ps)).cloned();
     let (mut before_inline, mut after_inline) = (generated(&pseudo.before), generated(&pseudo.after));
     let generated_line = |before: Option<&ComputedStyle>, after: Option<&ComputedStyle>, parent: &mut LayoutBox,
-                          float_ctx: &FloatContext, cursor_y: &mut i32| {
+                          float_ctx: &mut FloatContext, cursor_y: &mut i32| {
         if !own_flow || before.is_none() && after.is_none() {
             return false;
         }
-        let space = (!float_ctx.floats.is_empty()).then(|| LineSpace { floats: float_ctx, top: *cursor_y });
-        let beside = space.is_some();
+        let mut space = LineSpace { floats: float_ctx, top: *cursor_y, placed: Vec::new() };
         let lines = layout_inline_content_with_pseudo(
             dom, styles, pseudo, &[], flow_width, bw + parent.padding.left, images, container.text_align,
-            container.line_height, viewport_w, parent_height, before, after, space, Some(container),
+            container.line_height, viewport_w, parent_height, before, after, Some(&mut space), Some(container),
         );
         let any = !lines.is_empty();
         for mut line in lines {
-            *cursor_y += if beside { line.y } else { 0 };
+            *cursor_y += line.y;
             line.y = *cursor_y;
             *cursor_y += line.height;
             parent.children.push(line);
@@ -2600,7 +2609,7 @@ pub(super) fn layout_children_ex_with_budget(
         }
 
         if before_inline.is_some() && in_flow_block(cid)
-            && generated_line(before_inline.take().as_ref(), None, parent, &float_ctx, &mut cursor_y)
+            && generated_line(before_inline.take().as_ref(), None, parent, &mut float_ctx, &mut cursor_y)
         {
             can_collapse_top = false;
             prev_margin_bottom = 0;
@@ -2667,80 +2676,10 @@ pub(super) fn layout_children_ex_with_budget(
 
         let is_block = is_block_level(dom, cid, style);
         if is_block {
-            let float_val = style.float;
-
             // ── Floated elements ──
-            if float_val != FloatVal::None {
-                let stf_width =
-                    shrink_to_fit_width(dom, styles, pseudo, cid, flow_width, images, viewport_w);
-                let has_definite_float_width = style.width.is_some()
-                    || style.width_pct.is_some()
-                    || style.width_calc.is_some();
-                let mut placed = if table::part(style) == crate::style::TablePart::Table {
-                    // A table finds its own width, at least that of its content.
-                    build_block(dom, styles, pseudo, cid, flow_width, images, viewport_w, parent_height)
-                } else if has_definite_float_width {
-                    build_block_with_forced_outer_width(
-                        dom,
-                        styles,
-                        pseudo,
-                        cid,
-                        stf_width,
-                        images,
-                        viewport_w,
-                        parent_height,
-                        stf_width,
-                    )
-                } else {
-                    build_block(
-                        dom,
-                        styles,
-                        pseudo,
-                        cid,
-                        stf_width,
-                        images,
-                        viewport_w,
-                        parent_height,
-                    )
-                };
-
-                let total_w = placed.width + placed.margin.left + placed.margin.right;
-                let total_h = placed.height + placed.margin.top + placed.margin.bottom;
-                let container = &styles[_parent_node];
-                let from_y = cursor_y.max(float_ctx.clear_y(style.clear));
-                let place_y = parent.children.last_mut()
-                    .filter(|_| style.clear == ClearVal::None && container.text_indent == 0 && container.text_indent_pct == 0)
-                    .and_then(|line| float_ctx.fit_on_line(
-                        line, cursor_y, float_val, total_w, total_h, container.text_align,
-                    ))
-                    .unwrap_or_else(|| float_ctx.find_y_for_float(float_val, total_w, total_h, from_y));
-                let relative_x = placed.x;
-                let relative_y = placed.y;
-
-                let li = float_ctx.left_intrusion_at(place_y, total_h);
-                let ri = float_ctx.right_intrusion_at(place_y, total_h);
-
-                if float_val == FloatVal::Left {
-                    placed.x = bw + parent.padding.left + li + placed.margin.left + relative_x;
-                } else {
-                    let right_edge = flow_width - ri;
-                    placed.x =
-                        bw + parent.padding.left + right_edge - placed.width - placed.margin.right
-                            + relative_x;
-                }
-                placed.y = place_y + placed.margin.top + relative_y;
-
-                float_ctx.add(PlacedFloat {
-                    side: float_val,
-                    // Intrusions are measured from the content edge, before
-                    // relative positioning changes the painted location.
-                    x: placed.x - relative_x - bw - parent.padding.left - placed.margin.left,
-                    y: place_y,
-                    width: total_w,
-                    height: total_h,
-                });
-
-                parent.children.push(placed);
+            if style.float != FloatVal::None {
+                let placed = build_float(dom, styles, pseudo, cid, flow_width, images, viewport_w, parent_height);
+                parent.children.push(float_ctx.place(placed, style, cursor_y, bw + parent.padding.left));
                 i += 1;
                 continue;
             }
@@ -3062,6 +3001,11 @@ pub(super) fn layout_children_ex_with_budget(
                     i += 1;
                     continue;
                 }
+                // The lines find the place of a float among them.
+                if ss.float != FloatVal::None && last_inline.is_some() {
+                    i += 1;
+                    continue;
+                }
                 if is_block_level(dom, sid, ss) {
                     break;
                 }
@@ -3105,8 +3049,7 @@ pub(super) fn layout_children_ex_with_budget(
             }
 
             // Query float intrusions for inline content.
-            let space = (!float_ctx.floats.is_empty()).then(|| LineSpace { floats: &float_ctx, top: cursor_y });
-            let floats_beside = space.is_some();
+            let mut space = LineSpace { floats: &mut float_ctx, top: cursor_y, placed: Vec::new() };
 
             let parent_style = &styles[_parent_node];
             let parent_align = parent_style.text_align;
@@ -3128,9 +3071,10 @@ pub(super) fn layout_children_ex_with_budget(
                 parent_height,
                 before_inline_ps.as_ref(),
                 after_inline_ps.as_ref(),
-                space,
+                Some(&mut space),
                 Some(parent_style),
             );
+            let placed_floats = space.placed;
             for placed in &mut line_boxes {
                 let h = placed.height;
                 if flow_width > 0 && placed.width > flow_width {
@@ -3148,9 +3092,7 @@ pub(super) fn layout_children_ex_with_budget(
                     placed.width = flow_width;
                 }
                 // Lines without room beside a float leave a gap.
-                if floats_beside {
-                    cursor_y += placed.y;
-                }
+                cursor_y += placed.y;
                 placed.y = cursor_y;
                 cursor_y += h;
             }
@@ -3179,6 +3121,7 @@ pub(super) fn layout_children_ex_with_budget(
             } else {
                 parent.children.extend(line_boxes);
             }
+            parent.children.extend(placed_floats);
             prev_margin_bottom = 0;
             prev_negative = 0;
             if layout_budget_bottom
@@ -3192,7 +3135,7 @@ pub(super) fn layout_children_ex_with_budget(
     }
 
     if i >= child_ids.len()
-        && generated_line(before_inline.as_ref(), after_inline.as_ref(), parent, &float_ctx, &mut cursor_y)
+        && generated_line(before_inline.as_ref(), after_inline.as_ref(), parent, &mut float_ctx, &mut cursor_y)
     {
         prev_margin_bottom = 0;
         prev_negative = 0;
@@ -3558,9 +3501,11 @@ impl Around {
 
 /// The room that floats leave for the lines of a paragraph.
 pub(crate) struct LineSpace<'a> {
-    floats: &'a FloatContext,
+    floats: &'a mut FloatContext,
     /// Where the first line starts.
     top: i32,
+    /// The floats that stood between the lines.
+    placed: Vec<LayoutBox>,
 }
 
 impl LineSpace<'_> {
@@ -3570,9 +3515,39 @@ impl LineSpace<'_> {
         (self.floats.left_intrusion_at(y, height), self.floats.available_width_at(y, height))
     }
 
+    fn is_free(&self) -> bool {
+        self.floats.floats.is_empty()
+    }
+
+    /// Place a float that belongs to a line at `y` or below it.
+    fn place(&mut self, float: LayoutBox, style: &ComputedStyle, y: i32, edge: i32) {
+        let float = self.floats.place(float, style, self.top + y, edge);
+        self.placed.push(float);
+    }
+
     /// The first position from `y` on with room for `width`.
     fn below(&self, y: i32, height: i32, width: i32) -> i32 {
         self.floats.find_y_for_float(FloatVal::None, width, height, self.top + y) - self.top
+    }
+}
+
+/// Lay out a float. Only its place is still open.
+fn build_float(
+    dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, id: NodeId, flow_width: i32,
+    images: &ImageCache, viewport_w: i32, parent_height: i32,
+) -> LayoutBox {
+    let style = &styles[id];
+    if table::part(style) == crate::style::TablePart::Table {
+        // A table finds its own width, at least that of its content.
+        return build_block(dom, styles, pseudo, id, flow_width, images, viewport_w, parent_height);
+    }
+    let width = shrink_to_fit_width(dom, styles, pseudo, id, flow_width, images, viewport_w);
+    if style.width.is_some() || style.width_pct.is_some() || style.width_calc.is_some() {
+        build_block_with_forced_outer_width(
+            dom, styles, pseudo, id, width, images, viewport_w, parent_height, width,
+        )
+    } else {
+        build_block(dom, styles, pseudo, id, width, images, viewport_w, parent_height)
     }
 }
 
@@ -3664,39 +3639,22 @@ impl FloatContext {
         max_bottom
     }
 
-    /// A float following inline content can occupy the remaining space of
-    /// that line. If no wrapping is needed, realign the fragments in place.
-    fn fit_on_line(
-        &self, line: &mut LayoutBox, cursor: i32, side: FloatVal,
-        width: i32, height: i32, align: TextAlignVal,
-    ) -> Option<i32> {
-        if line.box_type != BoxType::LineBox || line.y + line.height != cursor
-            || width <= 0 || height <= 0 || line.height <= 0
-            || self.available_width_at(line.y, height) != line.width
-        {
-            return None;
-        }
-        let first = line.children.first()?;
-        let last = line.children.last()?;
-        let start = first.x - first.margin.left;
-        let end = last.x + last.width + last.margin.right;
-        let remaining = line.width - width - (end - start);
-        if remaining < 0 || start < 0 || end > line.width {
-            return None;
-        }
-        let offset = match align {
-            TextAlignVal::Right => remaining,
-            TextAlignVal::Center => remaining / 2,
-            _ => 0,
+    /// Put a float at the first place from `y` on. `edge` is the distance of
+    /// the content from the box around it.
+    fn place(&mut self, mut placed: LayoutBox, style: &ComputedStyle, y: i32, edge: i32) -> LayoutBox {
+        let width = placed.width + placed.margin.left + placed.margin.right;
+        let height = placed.height + placed.margin.top + placed.margin.bottom;
+        let y = self.find_y_for_float(style.float, width, height, y.max(self.clear_y(style.clear)));
+        let x = if style.float == FloatVal::Left {
+            self.left_intrusion_at(y, height)
+        } else {
+            self.container_width - self.right_intrusion_at(y, height) - width
         };
-        if side == FloatVal::Left {
-            line.x += width;
-        }
-        line.width -= width;
-        for child in &mut line.children {
-            child.x += offset - start;
-        }
-        Some(line.y)
+        // Relative positioning only moves what is painted.
+        placed.x += edge + x + placed.margin.left;
+        placed.y += y + placed.margin.top;
+        self.add(PlacedFloat { side: style.float, x, y, width, height });
+        placed
     }
 
     /// Find the Y position where a float of `width` can be placed.
@@ -4125,6 +4083,32 @@ fn measure_abs_auto_width(
     let (_, right, _, left) = resolve_margins(style, max_width);
     content.max(pad_border).saturating_add(left).saturating_add(right)
         .min(max_width).max(1)
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn floats_among_inline_content() {
+    // Place of each box in the paragraph as Chrome shows it.
+    for (html, expected) in [
+        ("<a><i></i><b></b><i></i></a>", &[(0, 0), (240, 0), (40, 0)][..]),
+        ("<i></i><b class=l></b><i></i>", &[(60, 0), (0, 0), (100, 0)]),
+        ("<i></i><b class='l t'></b><i></i><i></i><i></i><i></i><i></i><i></i><i></i>",
+            &[(60, 0), (0, 0), (100, 0), (140, 0), (180, 0), (220, 0), (260, 0), (60, 20), (100, 20)]),
+        ("<i></i><i></i><b style='width:250px'></b><i></i>", &[(0, 0), (40, 0), (50, 20), (80, 0)]),
+        ("<i></i><br><i></i><b></b><i></i>", &[(0, 0), (0, 20), (240, 20), (40, 20)]),
+        ("<i></i><b></b><b style='clear:both'></b>", &[(0, 0), (240, 0), (240, 30)]),
+        ("<div style='text-align:center'><i></i><b class=l></b><i></i></div>", &[(140, 0), (0, 0), (180, 0)]),
+    ] {
+        let mut view = crate::WebView::new_headless(900, 547);
+        view.set_html_no_js(&format!("<style>body {{ margin:0 }} section {{ width:300px; font:16px/20px monospace }}
+            i {{ display:inline-block; vertical-align:top; width:40px; height:20px }} b {{ float:right; width:60px; height:30px }}
+            .l {{ float:left }} .t {{ height:50px }}</style><section>{html}</section>"));
+        let dom = view.dom().unwrap();
+        let places: Vec<(i32, i32)> = (0..dom.nodes.len())
+            .filter(|&id| matches!(dom.tag(id), Some(crate::dom::Tag::I | crate::dom::Tag::B)))
+            .filter_map(|id| view.node_bounds(id)).map(|(x, y, _, _)| (x, y)).collect();
+        assert_eq!(places, expected, "{html}");
+    }
 }
 
 #[cfg(all(test, feature = "host"))]
