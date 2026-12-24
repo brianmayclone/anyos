@@ -5,10 +5,10 @@
 
 mod terminal;
 
-use anyos_std::{format, fs, ipc, print, println, process, shell, String, Vec};
+use anyos_std::{args, eprintln, format, fs, ipc, print, println, process, shell, String, Vec};
 use libshellcommon::{
     interpreter::{self, ShellAction, ShellOutput, ShellState},
-    LogicalOp,
+    LogicalOp, ScriptControl, ScriptExecResult, ScriptExecutor,
 };
 
 anyos_std::entry!(main);
@@ -85,6 +85,26 @@ fn foreground(
     redirect: Option<shell::Redirect>,
     input: Option<Vec<u8>>,
 ) -> u32 {
+    if args.len() >= process::ARGS_MAX {
+        eprintln!("sh: command line too long");
+        return 126;
+    }
+    if redirect.is_none() && input.is_none() && !terminal::active() {
+        // The program talks to our terminal or pipes itself, so it can also
+        // ask for a password.
+        let tid = process::spawn_here(path, args);
+        if tid == 0 || tid >= process::STOPPED {
+            eprintln!("sh: cannot start {}", path);
+            return 127;
+        }
+        loop {
+            let code = process::try_waitpid(tid);
+            if code != process::STILL_RUNNING && code != process::STOPPED {
+                return code;
+            }
+            process::sleep(5);
+        }
+    }
     let pipe = ipc::pipe_create(&format!("sh:out:{}", process::getpid()));
     if pipe == 0 || pipe == u32::MAX {
         return 1;
@@ -115,6 +135,9 @@ fn foreground(
 fn command(state: &mut ShellState, line: &str) -> u32 {
     if line.is_empty() || line.starts_with('#') {
         return 0;
+    }
+    if let Some(status) = libshellcommon::test_command::run(line, &state.cwd, &mut |message| eprintln!("{}", message)) {
+        return status;
     }
     if let Some(value) = line.strip_prefix("exit ") {
         process::exit(value.trim().parse().unwrap_or(2));
@@ -207,6 +230,39 @@ fn run(state: &mut ShellState, line: &str) -> u32 {
     status
 }
 
+struct Script<'a>(&'a mut ShellState);
+
+impl ScriptExecutor for Script<'_> {
+    fn run_command(&mut self, line: &str) -> ScriptExecResult {
+        let line = line.trim();
+        libshellcommon::control_command(line, &self.0.cwd, &mut |message| eprintln!("{}", message))
+            .unwrap_or_else(|| ScriptExecResult { status: run(self.0, line), control: ScriptControl::None })
+    }
+    fn set_var(&mut self, name: &str, value: &str) {
+        anyos_std::env::set(name, value);
+    }
+    fn expand_words(&mut self, words: &str) -> Vec<String> {
+        shell::expand_args(words, &self.0.cwd)
+    }
+    fn error(&mut self, message: &str) {
+        eprintln!("{}", message);
+    }
+}
+
+fn run_file(state: &mut ShellState, path: &str, args: &[String]) -> u32 {
+    let program = libshellcommon::load_shell_script(path, &state.cwd).and_then(|script| {
+        libshellcommon::set_script_args(&script.path, args);
+        libshellcommon::parse_shell_program(&script.commands)
+    });
+    match program {
+        Ok(program) => libshellcommon::run_shell_program(&program, &mut Script(state)).status,
+        Err(error) => {
+            eprintln!("{}", error.message());
+            127
+        }
+    }
+}
+
 // Decode the outer double-quoted command passed by spawn("sh -lc …").
 // Keep inner quoting intact for the shell's regular tokenizer.
 fn script(raw: &str) -> String {
@@ -241,8 +297,12 @@ fn main() -> u32 {
     if let Some(size) = raw.strip_prefix("-t") {
         return terminal::run(&mut state, size);
     }
+    if !raw.is_empty() && !raw.starts_with('-') {
+        let words = args::tokenize(raw);
+        return run_file(&mut state, &words[0], &words[1..]);
+    }
     if !matches!(raw, "" | "-i") {
-        println!("Usage: sh [-i | -t columns rows | -c command | -lc command]");
+        println!("Usage: sh [FILE [arguments] | -i | -t columns rows | -c command | -lc command]");
         return 2;
     }
     let mut input = [0u8; 512];

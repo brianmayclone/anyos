@@ -3104,7 +3104,7 @@
   "fg: no current job\n": "fg: kein laufender Prozess\n",
   "bg: no stopped job\n": "bg: kein angehaltener Prozess\n",
   "Shutting down...\n": "System wird heruntergefahren …\n",
-  "[bg] script background not supported, running in foreground\n": "[bg] Skripte laufen nur im Vordergrund\n",
+  "Command line too long\n": "Befehlszeile zu lang\n",
   "\nType 'help' for available commands.\n": "\n„help“ zeigt alle Befehle.\n",
   "Type 'help' for available commands.\n\n": "„help“ zeigt alle Befehle.\n\n",
   "sh: maximum script recursion depth reached\n": "sh: Skripte sind zu tief verschachtelt\n",

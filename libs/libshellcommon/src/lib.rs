@@ -9,6 +9,7 @@
 //! and a full shell interpreter with builtins.
 
 pub mod interpreter;
+pub mod test_command;
 
 use anyos_std::fs;
 use anyos_std::{format, String, Vec};
@@ -190,6 +191,42 @@ pub enum ScriptControl {
 pub struct ScriptExecResult {
     pub status: u32,
     pub control: ScriptControl,
+}
+
+/// Commands that steer the script itself. None for all others.
+pub fn control_command(
+    command: &str,
+    cwd: &str,
+    error: &mut dyn FnMut(&str),
+) -> Option<ScriptExecResult> {
+    if split_logical_operators(command).is_none() {
+        if let Some(status) = test_command::run(command, cwd, error) {
+            return Some(ScriptExecResult { status, control: ScriptControl::None });
+        }
+    }
+    let mut words = command.split_whitespace();
+    let name = words.next().unwrap_or("true");
+    let value = words.next().and_then(|word| word.parse::<u32>().ok());
+    if words.next().is_some() || command.contains([';', '&', '|', '<', '>']) {
+        return None;
+    }
+    let (status, control) = match name {
+        "true" => (0, ScriptControl::None),
+        "false" => (1, ScriptControl::None),
+        "break" => (0, ScriptControl::Break),
+        "continue" => (0, ScriptControl::Continue),
+        "return" => (value.unwrap_or(0), ScriptControl::Return),
+        "exit" => (value.unwrap_or(0), ScriptControl::Exit),
+        "shift" => {
+            let status = shift_positional_args(value.unwrap_or(1) as usize);
+            if status != 0 {
+                error("shift: can't shift that many");
+            }
+            (status, ScriptControl::None)
+        }
+        _ => return None,
+    };
+    Some(ScriptExecResult { status, control })
 }
 
 pub trait ScriptExecutor {

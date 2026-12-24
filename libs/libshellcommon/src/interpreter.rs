@@ -568,9 +568,13 @@ impl ShellState {
         };
 
         let mut bg_parts = cmd_line.splitn(2, ' ');
-        let bg_cmd = bg_parts.next().unwrap_or("");
+        let mut bg_cmd = bg_parts.next().unwrap_or("");
         let raw_bg_args = bg_parts.next().unwrap_or("");
         let mut bg_tokens = shell::expand_args(raw_bg_args, &self.cwd);
+        if crate::is_shell_script_name(bg_cmd) {
+            bg_tokens.insert(0, String::from(bg_cmd));
+            bg_cmd = "sh";
+        }
 
         // Default args for ls
         if bg_cmd == "ls" {

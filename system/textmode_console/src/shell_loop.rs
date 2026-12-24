@@ -119,6 +119,10 @@ fn execute_command_line(
         return ExecResult::Continue(last_status);
     }
 
+    if let Some(status) = libshellcommon::test_command::run(line_trimmed, cwd, &mut |message| println(message)) {
+        return ExecResult::Continue(status);
+    }
+
     // ── Parse redirects ────────────────────────────────────────────────────
     let (line_no_out, mut redirect) = shell::parse_redirects(line_trimmed, cwd);
     shell::open_redirect(&mut redirect);
@@ -206,8 +210,8 @@ fn execute_command_line(
             return ExecResult::Continue(status);
         }
 
-        // `sh -c …` is for the program, only scripts run in this shell.
-        "sh" | "source" | "." if cmd != "sh" || !args_expanded.first().is_some_and(|arg| arg.starts_with('-')) => {
+        // These run in this shell, `sh FILE` is a program of its own.
+        "source" | "." => {
             if args_expanded.is_empty() {
                 println("sh: missing script path");
                 return ExecResult::Continue(2);
@@ -235,12 +239,13 @@ fn execute_command_line(
                 (cmd, args_expanded, background)
             };
 
-            if libshellcommon::is_shell_script_name(cmd) {
-                if background {
-                    println("[bg] script background not supported, running in foreground");
-                }
-                return run_shell_script(cmd, args_expanded, cwd, pipe_counter, script_depth);
-            }
+            let script_args: Vec<String>;
+            let (cmd, args_expanded) = if libshellcommon::is_shell_script_name(cmd) {
+                script_args = core::iter::once(String::from(cmd)).chain(args_expanded.iter().cloned()).collect();
+                ("sh", &script_args[..])
+            } else {
+                (cmd, args_expanded)
+            };
 
             if shell::has_pipe(cmd_line) {
                 if background {
@@ -341,6 +346,9 @@ struct TextScriptExecutor<'a> {
 
 impl<'a> libshellcommon::ScriptExecutor for TextScriptExecutor<'a> {
     fn run_command(&mut self, command: &str) -> libshellcommon::ScriptExecResult {
+        if let Some(result) = libshellcommon::control_command(command.trim(), self.cwd, &mut |message| println(message)) {
+            return result;
+        }
         match execute_command_line(
             command.trim(),
             self.cwd,

@@ -2703,8 +2703,9 @@ impl Shell {
                 }
                 return (true, None, None);
             }
-            // `sh -c …` is for the program, only scripts run in this shell.
-            "sh" | "source" | "." if cmd != "sh" || !tokens.first().is_some_and(|arg| arg.starts_with('-')) => {
+            // These run in this shell. `sh FILE` is a program of its own, so
+            // it can ask for input and be interrupted.
+            "source" | "." => {
                 if tokens.is_empty() {
                     buf.current_fg = COLOR_FG;
                     buf.write_str(anyos_std::i18n::t("sh: missing script path\n"));
@@ -2837,20 +2838,15 @@ impl Shell {
 
                 // Re-parse cmd and args from the (possibly trimmed) line
                 let mut bg_parts = cmd_line.splitn(2, ' ');
-                let bg_cmd = bg_parts.next().unwrap_or("");
+                let mut bg_cmd = bg_parts.next().unwrap_or("");
                 let raw_bg_args = bg_parts.next().unwrap_or("");
 
                 // POSIX-style expansions: tilde and glob
                 let mut bg_tokens = expand_args(raw_bg_args, &self.cwd);
 
                 if libshellcommon::is_shell_script_name(bg_cmd) {
-                    if background {
-                        buf.current_fg = COLOR_DIM;
-                        buf.write_str(
-                            anyos_std::i18n::t("[bg] script background not supported, running in foreground\n"),
-                        );
-                    }
-                    return self.execute_shell_script(bg_cmd, &bg_tokens, buf);
+                    bg_tokens.insert(0, String::from(bg_cmd));
+                    bg_cmd = "sh";
                 }
 
                 // Default args for specific commands (e.g. ls defaults to cwd)
@@ -2894,6 +2890,12 @@ impl Shell {
                     full_args_buf = format!("{} {}", bg_cmd, bg_args_quoted);
                     &full_args_buf
                 };
+
+                if full_args.len() >= process::ARGS_MAX {
+                    buf.current_fg = COLOR_FG;
+                    buf.write_str(anyos_std::i18n::t("Command line too long\n"));
+                    return (true, None, None);
+                }
 
                 if background {
                     // Background: spawn without pipe or waiting
@@ -3629,67 +3631,12 @@ struct TerminalScriptExecutor<'a> {
 impl<'a> libshellcommon::ScriptExecutor for TerminalScriptExecutor<'a> {
     fn run_command(&mut self, command: &str) -> libshellcommon::ScriptExecResult {
         let trimmed = command.trim();
-        if trimmed.is_empty() || trimmed == "true" {
-            return libshellcommon::ScriptExecResult {
-                status: 0,
-                control: libshellcommon::ScriptControl::None,
-            };
-        }
-        if trimmed == "false" {
-            return libshellcommon::ScriptExecResult {
-                status: 1,
-                control: libshellcommon::ScriptControl::None,
-            };
-        }
-        if trimmed == "break" {
-            return libshellcommon::ScriptExecResult {
-                status: 0,
-                control: libshellcommon::ScriptControl::Break,
-            };
-        }
-        if trimmed == "continue" {
-            return libshellcommon::ScriptExecResult {
-                status: 0,
-                control: libshellcommon::ScriptControl::Continue,
-            };
-        }
-        if trimmed == "return" || trimmed.starts_with("return ") {
-            let status = trimmed
-                .split_whitespace()
-                .nth(1)
-                .and_then(|s| s.parse::<u32>().ok())
-                .unwrap_or(0);
-            return libshellcommon::ScriptExecResult {
-                status,
-                control: libshellcommon::ScriptControl::Return,
-            };
-        }
-        if trimmed == "shift" || trimmed.starts_with("shift ") {
-            let count = trimmed
-                .split_whitespace()
-                .nth(1)
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(1);
-            let status = libshellcommon::shift_positional_args(count);
-            if status != 0 {
-                self.buf.current_fg = COLOR_FG;
-                self.buf.write_str(anyos_std::i18n::t("shift: can't shift that many\n"));
-            }
-            return libshellcommon::ScriptExecResult {
-                status,
-                control: libshellcommon::ScriptControl::None,
-            };
-        }
-        if trimmed == "exit" || trimmed.starts_with("exit ") {
-            let status = trimmed
-                .split_whitespace()
-                .nth(1)
-                .and_then(|s| s.parse::<u32>().ok())
-                .unwrap_or(0);
-            return libshellcommon::ScriptExecResult {
-                status,
-                control: libshellcommon::ScriptControl::Exit,
-            };
+        if let Some(result) = libshellcommon::control_command(trimmed, &self.shell.cwd, &mut |message| {
+            self.buf.current_fg = COLOR_FG;
+            self.buf.write_str(anyos_std::i18n::t(message));
+            self.buf.write_char('\n');
+        }) {
+            return result;
         }
 
         let (cont, fg, su) = self.shell.execute_single_command(trimmed, self.buf);
