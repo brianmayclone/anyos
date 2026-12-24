@@ -19,10 +19,10 @@ pub struct Parser {
     matching_rbrace: Vec<u32>,
     pos: usize,
     pub errors: Vec<alloc::string::String>,
-    /// When true, the `in` keyword is NOT treated as a binary operator in
-    /// relational expressions.  This implements the [~In] grammar parameter
-    /// required by the ECMAScript spec for `for` loop initializers.
-    no_in: bool,
+    /// Where the initializer of a `for` loop starts that is being parsed. An
+    /// `in` outside of its brackets makes it a for-in loop and is no operator
+    /// ([~In] in the grammar).
+    no_in: Option<usize>,
     /// Parser recursion depth — prevents stack overflow on deeply nested input.
     depth: usize,
     /// Whether `super` is currently syntactically valid.
@@ -149,7 +149,7 @@ impl Parser {
             matching_rbrace,
             pos: 0,
             errors: Vec::new(),
-            no_in: false,
+            no_in: None,
             depth: 0,
             allow_super: 0,
             module_url: None,
@@ -1213,7 +1213,7 @@ impl Parser {
                     };
                 }
                 // Use [~In] for var-init expressions per ES spec
-                self.no_in = true;
+                let outer = self.no_in.replace(self.pos);
                 let init_val = if self.eat(&TokenKind::Eq) {
                     Some(self.parse_assignment_expr())
                 } else {
@@ -1232,16 +1232,16 @@ impl Parser {
                     };
                     decls.push(VarDeclarator { name: n, init: i });
                 }
-                self.no_in = false;
+                self.no_in = outer;
                 Some(Box::new(ForInit::VarDecl { kind, decls }))
             }
             _ => {
                 // Parse with [~In] to prevent `in` being consumed as a
                 // binary operator — this is required by the ES spec so that
                 // `for(x in obj)` is correctly recognised as for-in.
-                self.no_in = true;
+                let outer = self.no_in.replace(self.pos);
                 let expr = self.parse_expression();
-                self.no_in = false;
+                self.no_in = outer;
                 // Check for for-in / for-of
                 if matches!(self.peek(), TokenKind::In) {
                     self.pos += 1;
@@ -2269,6 +2269,20 @@ impl Parser {
         left
     }
 
+    /// Whether the `in` at the current position is the operator.
+    fn in_is_operator(&self) -> bool {
+        let Some(start) = self.no_in else { return true };
+        let mut depth = 0;
+        for token in self.tokens.get(start..self.pos).unwrap_or_default() {
+            match token.kind {
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace | TokenKind::Question => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace | TokenKind::Colon => depth -= 1,
+                _ => {}
+            }
+        }
+        depth > 0
+    }
+
     fn parse_relational(&mut self) -> Expr {
         let mut left = self.parse_shift();
         loop {
@@ -2278,7 +2292,7 @@ impl Parser {
                 TokenKind::LtEq => BinaryOp::Le,
                 TokenKind::GtEq => BinaryOp::Ge,
                 TokenKind::Instanceof => BinaryOp::InstanceOf,
-                TokenKind::In if !self.no_in => BinaryOp::In,
+                TokenKind::In if self.in_is_operator() => BinaryOp::In,
                 _ => break,
             };
             self.pos += 1;

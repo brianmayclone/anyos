@@ -451,3 +451,19 @@ fn the_prototype_of_a_constructor_keeps_its_attributes() {
         check(&format!("{setup}{code}"), expected);
     }
 }
+
+#[test]
+fn in_inside_brackets_of_a_for_loop_is_an_operator() {
+    let setup = "var o={a:1,b:2},r='',n,e;";
+    for (code, expected) in [
+        ("for((e=!('a'in o)||1===2,n=0);n<3;n++)r+=n;e+r", "false012"),
+        ("for(e=['a'in o,{x:'c'in o}],n=0;n<2;n++)r+=n;e[0]+r+e[1].x", "true01false"),
+        ("for(var i=('a'in o)?1:0;i<3;i++)r+=i;r", "12"),
+        ("for(var i=1?'a'in o:0,k=0;k<2;k++)r+=k;i+r", "true01"),
+        ("for(var f=function(){for(var k in o)r+=k;return 'b'in o},i=0;i<1;i++)e=f();r+e", "abtrue"),
+        ("for(n in o)r+=n;for(var k in o)r+=k;for((n)in o)r+=n;for(o['z']in{q:1})r+=o.z;r", "abababq"),
+        ("for(var x of['a','c'])r+=x in o;r", "truefalse"),
+    ] {
+        check(&format!("{setup}{code}"), expected);
+    }
+}
