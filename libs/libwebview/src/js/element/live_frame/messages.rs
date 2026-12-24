@@ -242,6 +242,7 @@ impl WebView {
             nodes: BTreeMap::new(),
             element_prototype: JsValue::Undefined,
             dirty: false,
+            delayed_since: None,
             source: src.into(),
             prepared: None,
             layout_pending: false,

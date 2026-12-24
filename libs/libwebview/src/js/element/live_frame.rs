@@ -26,6 +26,8 @@ pub(crate) struct LiveFrame {
     nodes: BTreeMap<usize, JsValue>,
     element_prototype: JsValue,
     pub(crate) dirty: bool,
+    /// When a due task first went ahead of the picture, see `gives_way`.
+    delayed_since: Option<u32>,
     source: String,
     // Keep pixels on their owning frame until the parent DOM commits.
     // Replacing a document automatically drops any unpublished snapshot.
@@ -321,6 +323,7 @@ impl WebView {
             element_prototype: proxy_prototype(),
             // Finish a long page once its first picture is shown.
             dirty: unfinished,
+            delayed_since: None,
             source: src.into(),
             prepared: None,
             layout_pending: unfinished,
@@ -382,6 +385,7 @@ impl WebView {
         // A script can remove, navigate or sandbox an iframe before its
         // parent mutations have been committed. Never publish that result.
         self.js_runtime.live_frames.retain(|&id, frame| frame.attached(dom, id));
+        let busy = self.js_runtime.has_due_task();
         for (&id, frame) in &mut self.js_runtime.live_frames {
             // Inline execution and edits newer than a staged image still
             // take the same rendering path exactly once.
@@ -395,7 +399,10 @@ impl WebView {
                     }
                 }
             }
-            frame.prepare_snapshot(id);
+            // The worker makes the picture after the task that is due.
+            if !busy || !frame.gives_way(if cfg!(feature = "host") { FRAME_MS } else { u32::MAX }) {
+                frame.prepare_snapshot(id);
+            }
             if let Some(image) = frame.prepared.take() {
                 self.images.add_prepared(image);
                 changed = true;
@@ -418,8 +425,9 @@ impl JsExecutionState {
     /// between listeners. Only the UI can publish to its own image cache.
     pub fn prepare_child_snapshots(&mut self) -> usize {
         let mut prepared = 0;
+        let busy = self.runtime.has_due_task();
         for (&id, frame) in &mut self.runtime.live_frames {
-            if frame.dirty && frame.attached(&self.dom, id) {
+            if frame.dirty && frame.attached(&self.dom, id) && !(busy && frame.gives_way(FRAME_MS)) {
                 frame.prepare_snapshot(id);
                 prepared += usize::from(frame.prepared.is_some());
             }
@@ -428,7 +436,22 @@ impl JsExecutionState {
     }
 }
 
+/// Longest time that due tasks can hold back the picture of a frame.
+const FRAME_MS: u32 = 16;
+
 impl LiveFrame {
+    /// Whether a task that is due goes ahead of a new picture. It often changes
+    /// the document again, and the picture before that would never be shown.
+    fn gives_way(&mut self, limit: u32) -> bool {
+        // The first picture of a document does not wait. Observers of sizes
+        // and intersections may only be told about a finished layout.
+        if !self.dirty || self.page.layout_root.is_none() || self.page.js_runtime.awaits_layout() {
+            return false;
+        }
+        let now = anyos_std::sys::uptime_ms();
+        now.wrapping_sub(*self.delayed_since.get_or_insert(now)) < limit
+    }
+
     fn attached(&self, dom: &Dom, id: usize) -> bool {
         descendant(dom, id, 0)
             && dom.tag(id) == Some(Tag::Iframe)
@@ -444,6 +467,7 @@ impl LiveFrame {
         }
         debug_assert!(self.page.headless);
         self.prepared = None;
+        self.delayed_since = None;
         if self.page.update_canvas_pixels() {
             self.page.repaint_from_cached_layout();
         }

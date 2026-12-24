@@ -395,6 +395,10 @@ fn sync_child_dom_timing() {
 }
 
 fn click_in_detached_page(page: &mut WebView) -> JsExecutionState {
+    // Events of loading would otherwise be due before the picture.
+    while page.next_js_task_delay_ms().is_some_and(|delay| delay <= 1) {
+        page.run_timers_with_budget(1, 8);
+    }
     let mut state = page.take_js_execution_state().unwrap();
     state.execute_script_source(String::from(
         "f.contentDocument.querySelector('#resize').click();",
@@ -428,6 +432,33 @@ fn detached_paint_matches_inline_and_publishes_only_at_commit() {
         reference.js_runtime.live_frames[&other].page.js_runtime.geometry
     );
     assert!(!page.update_child_pixels());
+}
+
+#[test]
+fn pictures_wait_for_due_tasks_but_not_for_long() {
+    let (mut page, id) = panel();
+    let mut state = click_in_detached_page(&mut page);
+    state.execute_script_source(String::from("setTimeout(function () {}, 0)"));
+    assert_eq!(state.prepare_child_snapshots(), 0);
+    assert!(state.runtime.live_frames[&id].dirty);
+    std::thread::sleep(std::time::Duration::from_millis(FRAME_MS as u64 + 4));
+    assert_eq!(state.prepare_child_snapshots(), 1);
+
+    state.execute_script_source(String::from("f.contentDocument.querySelector('#resize').click()"));
+    assert_eq!(state.prepare_child_snapshots(), 0);
+    state.run_worker_tasks(1, 8);
+    assert_eq!(state.prepare_child_snapshots(), 1);
+
+    // Observers of the frame may only see a finished layout.
+    state.execute_script_source(String::from("f.contentDocument.querySelector('#resize').click(); setTimeout(function () {}, 0)"));
+    state.runtime.live_frames[&id].page.js_runtime.intersections.borrow_mut().dirty = true;
+    assert_eq!(state.prepare_child_snapshots(), 1);
+    state.run_worker_tasks(1, 8);
+    state.prepare_child_snapshots();
+
+    // Nobody has to wait for a task of later.
+    state.execute_script_source(String::from("f.contentDocument.querySelector('#resize').click(); setTimeout(function () {}, 500)"));
+    assert_eq!(state.prepare_child_snapshots(), 1);
 }
 
 #[test]

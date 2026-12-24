@@ -4846,6 +4846,16 @@ impl JsRuntime {
         fired
     }
 
+    /// Whether observers wait for the next layout.
+    pub(crate) fn awaits_layout(&self) -> bool {
+        self.intersections.borrow().dirty
+    }
+
+    /// Whether the next turn follows at once.
+    pub(crate) fn has_due_task(&self) -> bool {
+        self.has_pending_microtasks() || self.next_timer_delay_ms().is_some_and(|delay| delay <= 1)
+    }
+
     pub fn next_timer_delay_ms(&self) -> Option<u64> {
         if self.intersections.borrow().dirty || self.late.pending() || self.window_load_pending || self.has_pending_media_events()
             || !self.image_events.is_empty() || !self.scroll_events.is_empty() {
