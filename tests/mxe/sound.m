@@ -10,7 +10,7 @@ extern OSStatus AudioObjectGetPropertyData(UInt32, const Address *, UInt32, cons
 extern OSStatus AudioDeviceCreateIOProcID(UInt32, void *, void *, void **), AudioDeviceDestroyIOProcID(UInt32, void *), AudioDeviceStart(UInt32, void *), AudioDeviceStop(UInt32, void *);
 extern void *AudioComponentFindNext(void *, const Description *);
 extern OSStatus AudioComponentInstanceNew(void *, void **), AudioComponentInstanceDispose(void *), AudioUnitInitialize(void *), AudioOutputUnitStart(void *), AudioOutputUnitStop(void *), AudioUnitSetProperty(void *, UInt32, UInt32, UInt32, const void *, UInt32), AudioUnitGetProperty(void *, UInt32, UInt32, UInt32, void *, UInt32 *);
-extern OSStatus AudioConverterNew(const Format *, const Format *, void **), AudioConverterDispose(void *), AudioConverterFillComplexBuffer(void *, void *, void *, UInt32 *, Buffers *, void *), AudioConverterConvertBuffer(void *, UInt32, const void *, UInt32 *, void *);
+extern OSStatus AudioConverterNew(const Format *, const Format *, void **), AudioConverterDispose(void *), AudioConverterFillComplexBuffer(void *, void *, void *, UInt32 *, Buffers *, void *), AudioConverterSetProperty(void *, UInt32, UInt32, const void *), AudioConverterGetProperty(void *, UInt32, UInt32 *, void *), AudioConverterConvertBuffer(void *, UInt32, const void *, UInt32 *, void *);
 extern OSStatus AudioQueueNewOutput(const Format *, void *, void *, CFRunLoopRef, CFStringRef, UInt32, void **), AudioQueueAllocateBuffer(void *, UInt32, Piece **), AudioQueueEnqueueBuffer(void *, Piece *, UInt32, const void *), AudioQueueStart(void *, const Stamp *), AudioQueueStop(void *, Boolean), AudioQueueDispose(void *, Boolean), AudioQueueGetProperty(void *, UInt32, void *, UInt32 *);
 
 static OSStatus feed(void *c, UInt32 *n, Buffers *b, void **d, void *x) { // a tone of 441 Hz at 44.1 kHz, one second
@@ -23,7 +23,38 @@ static void formats(void) {
   float back[4]; n = sizeof back; CHECK(!AudioConverterNew(&big, &one, &c) && !AudioConverterConvertBuffer(c, sizeof bytes, bytes, &n, back)); CHECK(n == 16 && back[1] == 0.5f && back[2] == -1 && back[3] > 0.999f); AudioConverterDispose(c);
   Format slow = floats(44100, 1, false); UInt32 at = 0, total = 0; double worst = 0; CHECK(!AudioConverterNew(&slow, &one, &c));
   for (;;) { float block[777]; Buffers b = {1, {{1, sizeof block, block}}}; n = 777; if (AudioConverterFillComplexBuffer(c, feed, &at, &n, &b, NULL) || !n) break; for (UInt32 i = 0; i < n; i++) worst = fmax(worst, fabs(block[i] - sin((total + i) * 441 * 2 * M_PI / 48000))); total += n; if (n < 777) break; }
-  CHECK(total > 47990 && total <= 48000); CHECK(worst < 0.01); AudioConverterDispose(c); Format odd = one; odd.kind = 'aac '; CHECK(AudioConverterNew(&odd, &one, &c) && !c);
+  CHECK(total > 47990 && total <= 48000); CHECK(worst < 0.01); AudioConverterDispose(c); Format odd = one; odd.kind = 'xyz '; CHECK(AudioConverterNew(&odd, &one, &c) && !c);
+}
+
+// Into AAC and back: a tone on each channel, `RUN` samples long.
+typedef struct { SInt64 start; UInt32 frames, bytes; } Place;
+enum { RUN = 50000 };
+typedef struct { UInt32 channels, at, stop; float block[1000 * 6]; } Tones;
+static OSStatus tones(void *c, UInt32 *n, Buffers *b, void **d, void *x) {
+  Tones *t = x; UInt32 m = MIN(MIN(*n, 1000), RUN - t->at); if (t->at == t->stop && t->stop) { t->stop = 0; *n = 0; return 'more'; }
+  if (t->stop) m = MIN(m, t->stop - t->at);
+  for (UInt32 i = 0; i < m; i++) for (UInt32 k = 0; k < t->channels; k++) t->block[i * t->channels + k] = 0.4f * sinf((t->at + i) * 2 * (float)M_PI * 300 * (k + 1) / 48000);
+  b->buffers[0].data = t->block; b->buffers[0].bytes = m * t->channels * 4; t->at += m; *n = m; return 0;
+}
+typedef struct { NSMutableData *all; NSMutableArray *sizes; UInt32 next, at; Place place; } Packets;
+static OSStatus packets(void *c, UInt32 *n, Buffers *b, void **d, void *x) {
+  Packets *p = x; if (p->next == p->sizes.count) { *n = 0; return 0; } UInt32 size = [p->sizes[p->next++] unsignedIntValue];
+  b->buffers[0].data = (UInt8 *)p->all.mutableBytes + p->at; b->buffers[0].bytes = size; p->at += size; p->place = (Place){0, 0, size}; if (d) *d = &p->place; *n = 1; return 0;
+}
+static void aac(UInt32 channels, UInt32 layout) {
+  Format plain = floats(48000, channels, false), coded = {48000, 'aac ', 0, 0, 1024, 0, channels, 0, 0}, told; void *c = NULL; UInt32 n, prime[2] = {0}, rate = 64000 * channels, most = 0; UInt8 cookie[128]; UInt32 cooked = sizeof cookie; Packets p = {[NSMutableData data], [NSMutableArray array]};
+  CHECK(!AudioConverterNew(&plain, &coded, &c) && c); if (!c) return; if (layout) CHECK(!AudioConverterSetProperty(c, 'icl ', 4, &layout));
+  CHECK(!AudioConverterSetProperty(c, 'brat', 4, &rate)); n = 4; rate = 0; CHECK(!AudioConverterGetProperty(c, 'brat', &n, &rate) && rate == 64000 * channels);
+  n = 4; CHECK(!AudioConverterGetProperty(c, 'xops', &n, &most) && most >= 256); n = 8; CHECK(!AudioConverterGetProperty(c, 'prim', &n, prime) && prime[0] >= 1024 && prime[0] < 3000);
+  CHECK(!AudioConverterGetProperty(c, 'cmgc', &cooked, cookie) && cooked > 20 && cookie[0] == 3); n = sizeof told; CHECK(!AudioConverterGetProperty(c, 'acod', &n, &told) && told.packet_frames == 1024 && told.rate == 48000);
+  Tones t = {channels, 0, 20480}; int waits = 0; UInt8 *out = malloc(3 * most); // the source has nothing for a moment in between
+  for (;;) { Place places[3]; Buffers b = {1, {{channels, 3 * most, out}}}; n = 3; OSStatus e = AudioConverterFillComplexBuffer(c, tones, &t, &n, &b, places); for (UInt32 i = 0; i < n; i++) { [p.sizes addObject:@(places[i].bytes)]; [p.all appendBytes:out + places[i].start length:places[i].bytes]; } if (e == 'more') { waits++; continue; } CHECK(!e); if (e || !n) break; }
+  free(out); CHECK(waits == 1); CHECK(p.sizes.count >= (RUN + 1023) / 1024 && p.sizes.count < 54); double kbps = p.all.length * 8 / (RUN / 48000.) / 1000; CHECK(kbps > 5 && kbps < 90 * channels); AudioConverterDispose(c); c = NULL;
+  Format back = floats(48000, channels, true); CHECK(!AudioConverterNew(&coded, &back, &c) && c); if (!c) return; CHECK(!AudioConverterSetProperty(c, 'cmgc', cooked, cookie)); if (layout) CHECK(!AudioConverterSetProperty(c, 'ocl ', 4, &layout));
+  static float heard[6][60000]; UInt32 total = 0; Buffers *b = calloc(1, sizeof(Buffers) + 6 * sizeof(Buffer));
+  for (;;) { n = 700; b->count = channels; for (UInt32 k = 0; k < channels; k++) b->buffers[k] = (Buffer){1, n * 4, heard[k] + total}; if (AudioConverterFillComplexBuffer(c, packets, &p, &n, b, NULL) || !n) break; total += n; if (total > 59000) break; }
+  free(b); CHECK(total >= RUN + prime[0] - 1024 && total <= RUN + prime[0] + 2048); AudioConverterDispose(c);
+  for (UInt32 k = 0; k < channels; k++) { double wrong = 0, whole = 0; for (UInt32 i = 4000; i < 44000; i++) { double s = 0.4 * sin(i * 2 * M_PI * 300 * (k + 1) / 48000), h = heard[k][i + prime[0]]; wrong += (h - s) * (h - s); whole += s * s; } if (channels == 6 && k == (layout ? 3 : 5)) continue; CHECK(wrong / whole < 0.01); if (wrong / whole >= 0.01) printf("channel %u of %u: %g\n", k, channels, wrong / whole); }
 }
 
 typedef struct { double at, rate, hertz; _Atomic int calls; bool wrong; } Tone;
@@ -39,7 +70,7 @@ static int finished; static void used(void *x, void *q, Piece *p) { finished++; 
 
 int main(int argc, char **argv) {
   @autoreleasepool {
-    formats(); Address a = {'dOut', 'glob', 0}; UInt32 d = 0, n = 4; CHECK(!AudioObjectGetPropertyData(1, &a, 0, NULL, &n, &d));
+    formats(); aac(1, 0); aac(2, 0); aac(6, 0); aac(6, 121 << 16 | 6); Address a = {'dOut', 'glob', 0}; UInt32 d = 0, n = 4; CHECK(!AudioObjectGetPropertyData(1, &a, 0, NULL, &n, &d));
     if (!d) { CHECK(!AudioComponentFindNext(NULL, &(Description){'auou'})); printf("sound: no output, %d checks, %d failures\n", checks, failures); return failures != 0; }
     a.selector = 'dev#'; UInt32 list[4] = {0}; CHECK(!AudioObjectGetPropertyDataSize(1, &a, 0, NULL, &n) && n == 4); CHECK(!AudioObjectGetPropertyData(1, &a, 0, NULL, &n, list) && list[0] == d);
     CFStringRef name = NULL; a.selector = 'lnam'; n = 8; CHECK(!AudioObjectGetPropertyData(d, &a, 0, NULL, &n, &name) && name && CFStringGetLength(name)); if (name) CFRelease(name); char text[4]; a.selector = 'name'; n = 4; CHECK(!AudioObjectGetPropertyData(d, &a, 0, NULL, &n, text) && !text[3]);

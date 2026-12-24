@@ -106,7 +106,9 @@ above and verifies its [checksum](../drivers/network/wlan/firmware.sha256).
 Its SHA-256 is `8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac`.
 The [license text](ffmpeg/COPYING.LGPLv2.1) accompanies the loadable
 [video provider](../docs/video-codecs.md). Its build options are in
-[`build-codecs.sh`](../libs/libvideo/build-codecs.sh).
+[`build-codecs.sh`](../libs/libvideo/build-codecs.sh). MXE builds its AAC
+encoder and decoder for macOS programs, see
+[`build.sh`](../system/mxe/codec/build.sh).
 
 ## LLVM runtimes
 

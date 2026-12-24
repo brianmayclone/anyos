@@ -7,10 +7,12 @@ The last arguments build the C++ test program against the result.
 
 Clang and ld64.lld are enough. The headers in `include` are our own, so no
 SDK is needed."""
+import hashlib
 import lzma
 import os
 import plistlib
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -92,7 +94,7 @@ TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
 
 
 def run(*command):
-    command = (os.environ.get(TOOLS[command[0]], command[0]), *command[1:])
+    command = (os.environ.get(TOOLS.get(command[0], ""), command[0]), *command[1:])
     done = subprocess.run([str(c) for c in command], capture_output=True, text=True)
     if done.returncode:
         raise RuntimeError(f"{' '.join(map(str, command))}\n{done.stdout}{done.stderr}")
@@ -277,6 +279,7 @@ class Builder:
         if ARCH == "arm64":
             jump = self.objects("jump", [HERE / "system/jump-arm64.S"], [])
             self.link("/usr/lib/system/libmxe_jump.dylib", jump, self.libsystem(jump))
+        self.codec()
         more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c")], [*self.system, "-fno-builtin"])
         self.link("/usr/lib/system/libsystem_more.dylib", more, self.libsystem(more))
         system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit + opengl
@@ -346,6 +349,22 @@ class Builder:
         parts = self.objects("toybox-lib", [toybox / "main.c", *sorted((toybox / "lib").glob("*.c"))], flags)
         parts += self.objects("toybox", sorted(toybox.glob("toys/*/*.c")), flags)
         self.program("/usr/bin/toybox", parts)
+
+    def codec(self):
+        """Sound in AAC by FFmpeg, whose archive libs/libvideo uses too."""
+        archive = HERE.parent.parent / "third_party/ffmpeg/ffmpeg-8.1.4.tar.xz"
+        folder, script, uses = self.work / "ffmpeg", HERE / "codec/build.sh", self.work / "ffmpeg/uses"
+        stamp = hashlib.sha256(archive.read_bytes() + script.read_bytes()).hexdigest()
+        if not uses.exists() or uses.read_text() != stamp:
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir(parents=True)
+            run("tar", "xf", archive, "-C", folder)
+            run("sh", script, folder / archive.name.removesuffix(".tar.xz"), folder / "made", ARCH)
+            uses.write_text(stamp)
+        source, made = folder / archive.name.removesuffix(".tar.xz"), folder / "made"
+        parts = [*self.objects("codec", [HERE / "codec/aac.c"], ["-I", made, "-I", source, *self.system]), made / "libavcodec/libavcodec.a", made / "libavutil/libavutil.a"]
+        self.link("/usr/lib/system/libmxe_codec.dylib", parts, "-exported_symbol", "_mxe_aac_*", "-dead_strip", self.libsystem(parts))
+        write(self.root / "usr/share/licenses/ffmpeg/COPYING.LGPLv2.1", (archive.parent / "COPYING.LGPLv2.1").read_text())
 
     def program(self, place, objects):
         out = self.root / place.lstrip("/")
