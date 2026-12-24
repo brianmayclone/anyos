@@ -498,15 +498,7 @@ fn build_block_fresh(
 
     // max-content / min-content / fit-content: measure intrinsic width.
     let intrinsic_w: Option<i32> = if style.width_max_content {
-        let content_w = super::intrinsic_width(
-            dom,
-            styles,
-            pseudo,
-            node_id,
-            available_width,
-            images,
-            viewport_w,
-        );
+        let content_w = super::intrinsic_width(dom, styles, pseudo, node_id, images, viewport_w);
         Some(content_w)
     } else if style.width_min_content {
         // min-content: use the minimum (longest unbreakable word).
@@ -515,15 +507,7 @@ fn build_block_fresh(
         Some(content_w)
     } else if style.width_fit_content {
         // fit-content: min(max-content, max(min-content, available)).
-        let max_w = super::intrinsic_width(
-            dom,
-            styles,
-            pseudo,
-            node_id,
-            available_width,
-            images,
-            viewport_w,
-        );
+        let max_w = super::intrinsic_width(dom, styles, pseudo, node_id, images, viewport_w);
         let min_w = super::intrinsic_min_width(dom, styles, pseudo, node_id, images, viewport_w);
         let avail = available_width - bx.margin.left - bx.margin.right;
         Some(max_w.min(avail).max(min_w))
@@ -1186,8 +1170,7 @@ pub(super) fn append_out_of_flow_children(
         let right = resolve_inset(abs_style.right_offset, abs_style.right_calc, content_w, true);
         let sizing_width = if abs_style.position == Position::Absolute
             && matches!(abs_style.display, Display::Flex | Display::InlineFlex)
-            && abs_style.width.is_none() && abs_style.width_pct.is_none()
-            && abs_style.width_calc.is_none() && left.is_some() != right.is_some()
+            && super::has_auto_width(abs_style) && left.is_some() != right.is_some()
         {
             let available = content_w.saturating_sub(left.or(right).unwrap_or(0)).max(0);
             super::measure_abs_auto_width(dom, styles, pseudo, abs_id, images, viewport_w, available)

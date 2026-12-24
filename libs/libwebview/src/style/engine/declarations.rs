@@ -996,6 +996,8 @@ pub fn apply_declaration(
         }
         Property::FlexFlow => {
             if let CssValue::Keyword(ref kw) = decl.value {
+                // The part left out returns to its initial value.
+                (style.flex_direction, style.flex_wrap) = (FlexDirection::Row, FlexWrap::Nowrap);
                 for part in kw.split_whitespace() {
                     match part {
                         "row" => style.flex_direction = FlexDirection::Row,

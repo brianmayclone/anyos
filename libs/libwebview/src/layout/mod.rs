@@ -2045,8 +2045,7 @@ fn resolve_absolute_alignment_rec(
                     // the real containing block is known, lay out the items
                     // again if shrink-to-fit changed, before resolving right.
                     if let Some(id) = child.node_id.filter(|_| {
-                        !is_fixed && style.width.is_none() && style.width_pct.is_none()
-                            && style.width_calc.is_none()
+                        !is_fixed && has_auto_width(style)
                             && (in_anchor || matches!(style.display, Display::Flex | Display::InlineFlex))
                             && (left.is_some() != right.is_some())
                             && horizontal_cb_size != parent_border_w
@@ -2089,12 +2088,7 @@ fn resolve_absolute_alignment_rec(
                         horizontal_cb_size,
                         static_start_abs_x,
                         static_size_x,
-                        style.width.is_none()
-                            && style.width_pct.is_none()
-                            && style.width_calc.is_none()
-                            && !style.width_fit_content
-                            && !style.width_min_content
-                            && !style.width_max_content,
+                        has_auto_width(style),
                         true,
                         child.padding.left
                             + child.padding.right
@@ -3107,19 +3101,14 @@ pub(super) fn layout_children_ex_with_budget(
         // CSS §10.3.7: For absolute elements with width:auto and BOTH left and right
         // specified, width = cb_width - left - right (- margins, treated as 0).
         // This pre-computes the width to pass into build_block.
-        let sizing_width = if abs_style.width.is_none()
-            && abs_style.width_pct.is_none()
-            && abs_style.width_calc.is_none()
+        let sizing_width = if has_auto_width(abs_style)
             && abs_style.left_offset.is_some()
             && abs_style.right_offset.is_some()
         {
             let l = abs_style.left_offset.unwrap_or(0);
             let r = abs_style.right_offset.unwrap_or(0);
             (cb_width - l - r).max(0)
-        } else if abs_style.width.is_none()
-            && abs_style.width_pct.is_none()
-            && abs_style.width_calc.is_none()
-        {
+        } else if has_auto_width(abs_style) {
             measure_abs_auto_width(dom, styles, pseudo, abs_id, images, viewport_w, cb_width)
         } else {
             cb_width
@@ -3136,9 +3125,7 @@ pub(super) fn layout_children_ex_with_budget(
                 cb_height,
             );
 
-        if abs_style.width.is_none()
-            && abs_style.width_pct.is_none()
-            && abs_style.width_calc.is_none()
+        if has_auto_width(abs_style)
             && !(abs_style.left_offset.is_some() && abs_style.right_offset.is_some())
         {
             shrink_abs_box_to_contents(&mut abs_box);
@@ -3601,13 +3588,16 @@ pub(super) fn intrinsic_width(
     styles: &[ComputedStyle],
     pseudo: &PseudoStyles,
     node_id: NodeId,
-    available_width: i32,
     images: &ImageCache,
     viewport_w: i32,
 ) -> i32 {
-    flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w)
-        .min(available_width)
-        .max(0)
+    flex::max_content_width(dom, styles, pseudo, node_id, images, viewport_w).max(0)
+}
+
+/// Neither a length nor one of the keywords for the size of the content.
+fn has_auto_width(style: &ComputedStyle) -> bool {
+    style.width.is_none() && style.width_pct.is_none() && style.width_calc.is_none()
+        && !style.width_fit_content && !style.width_min_content && !style.width_max_content
 }
 
 /// Compute min-content width (minimum width without breaking words) for a DOM node.
@@ -4003,4 +3993,28 @@ fn fit_content_preserves_inline_auto_margins_and_capped_child() {
         let (x, _, w, h) = view.node_bounds(node).unwrap();
         assert_eq!((x, w, h), (197, width, 52), "{id}");
     }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn positioned_boxes_are_as_wide_as_their_content_asks() {
+    let mut view = crate::WebView::new_headless(1100, 800);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        .o { position:fixed; left:50%; top:0; width:max-content; padding:56px; max-width:1036px; margin:auto }
+        .o > div { display:flex; flex-direction:column; height:20px }
+        .f { display:flex; flex-direction:column } .f i { width:20px; height:10px } #w { flex-flow:wrap }
+        </style>
+        <div class=o id=a><div style="width:min(902px, calc(100vw - 96px))"></div></div>
+        <div class=o id=b><div style="width:calc(100vw - 96px)"></div></div>
+        <div class=o id=c style="position:absolute;width:fit-content"><div style="width:300px"></div></div>
+        <div style="width:100px"><div id=d style="width:max-content"><div style="width:300px;height:1px"></div></div></div>
+        <div class=f id=w><i></i><i id=e></i></div>"#);
+    let dom = view.dom().unwrap();
+    let bounds = |id: &str| {
+        let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        view.node_bounds(node).unwrap()
+    };
+    assert_eq!(["a", "b", "c", "d"].map(|id| bounds(id).2), [1014, 1116, 412, 300]);
+    assert_eq!(bounds("e").0, 20, "flex-flow without a direction means a row");
 }
