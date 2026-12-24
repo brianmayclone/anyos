@@ -578,6 +578,39 @@ EXPORT size_t wcscspn(const Unit *text, const Unit *reject) {
     }
     return i;
 }
+EXPORT size_t wcsspn(const Unit *text, const Unit *accept) {
+    size_t i = 0;
+    for (; text[i]; ++i) {
+        const Unit *a = accept;
+        while (*a && *a != text[i]) ++a;
+        if (!*a) break;
+    }
+    return i;
+}
+// The case of the C locale changes ASCII letters only.
+EXPORT int _strlwr_s(char *text, size_t cap) {
+    size_t n = 0;
+    while (text && n < cap && text[n]) ++n;
+    if (!text || n == cap) {
+        if (text && cap) text[0] = 0;
+        return *_errno() = 22;
+    }
+    while (n--)
+        if (text[n] >= 'A' && text[n] <= 'Z') text[n] += 32;
+    return 0;
+}
+// An odd last byte is left out.
+EXPORT void _swab(char *from, char *to, int bytes) {
+    if (!from || !to || bytes < 0) {
+        *_errno() = 22;
+        return;
+    }
+    for (; bytes > 1; bytes -= 2, from += 2, to += 2) {
+        char first = from[0];
+        to[0] = from[1];
+        to[1] = first;
+    }
+}
 EXPORT size_t strcspn(const char *text, const char *reject) {
     return string_span(text, reject, 0);
 }

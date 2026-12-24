@@ -245,6 +245,14 @@ CRT double wcstod(const u16 *text, u16 **end) {
     return result.number;
 }
 
+CRT float wcstof(const u16 *text, u16 **end) {
+    size_t used;
+    union { uint32_t bits; float number; } result = {(uint32_t)parse_number((NumberText){.wide = text}, &used, 1)};
+    if (end)
+        *end = text ? (u16 *)text + used : NULL;
+    return result.number;
+}
+
 CRT double atof(const char *text) { return strtod(text, NULL); }
 #ifndef _M_IX86
 // The only supported numeric locale is C.

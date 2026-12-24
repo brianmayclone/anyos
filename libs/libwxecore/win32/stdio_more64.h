@@ -151,3 +151,22 @@ CRT int _dup2(int from, int to) {
     }
     return SetStdHandle(-10 - to, copy) ? 0 : -1;
 }
+
+CRT u16 *fgetws(u16 *buf, int capacity, Stream *s) {
+    if (!buf || !s || capacity < 1) {
+        crt_errno = 22;
+        return NULL;
+    }
+    _lock_file(s);
+    int used = 0;
+    while (used < capacity - 1) {
+        u16 c = fgetwc(s);
+        if (c == UINT16_MAX) break;
+        buf[used++] = c;
+        if (c == '\n') break;
+    }
+    int ended = !s->error && (used || capacity == 1);
+    if (ended) buf[used] = 0;
+    _unlock_file(s);
+    return ended ? buf : NULL;
+}

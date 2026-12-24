@@ -254,17 +254,12 @@ EXPORT int LCMapStringA(u32 locale, u32 flags, const char *src, int n, char *out
     free(text);
     return result;
 }
-int __stdio_common_vsprintf(uint64_t, char *, size_t, const char *, void *, const uintptr_t *);
+int wvsprintfA(char *, const char *, const void *);
 EXPORT int wsprintfA(char *out, const char *format, ...) {
     __builtin_ms_va_list args;
     __builtin_ms_va_start(args, format);
-    // Without _CRT_INTERNAL_PRINTF_STANDARD_SNPRINTF_BEHAVIOR a full buffer
-    // gives -1. The documented limit is 1024 characters.
-    int n = __stdio_common_vsprintf(0, out, 1025, format, NULL, (const uintptr_t *)args);
+    int n = wvsprintfA(out, format, args);
     __builtin_ms_va_end(args);
-    if (n >= 0) return n;
-    out[1024] = 0;
-    for (n = 0; out[n];) ++n;
     return n;
 }
 

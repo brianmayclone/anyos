@@ -16,6 +16,7 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 #define CRT __declspec(dllexport)
+#define WIN(name, bytes) CRT
 #define IMPORT __declspec(dllimport)
 IMPORT int *_errno(void);
 IMPORT uintptr_t GetProcessHeap(void);
@@ -539,15 +540,23 @@ static int format(uint64_t options, void *dst, size_t cap, size_t limit, const v
     return -1;
 }
 
-#ifdef _M_IX86
 #include <stdarg.h>
-// USER32 variadic functions use cdecl, unlike their va_list counterparts.
+// USER32 formats at most 1024 characters. A longer text is cut.
+static int user_format(void *dst, const void *fmt, const Arg *args, int wide) {
+    enum { CAPACITY = sizeof(void *) == 8 ? 1025 : 1024 };
+    int n = format(wide ? 4 : 0, dst, CAPACITY, 0, fmt, args, wide, 0, 1);
+    if (n >= 0 || !dst || !fmt) return n;
+    for (n = 0; wide ? ((u16 *)dst)[n] : ((char *)dst)[n];) ++n;
+    return n;
+}
 int WIN(wvsprintfW, 12) wvsprintfW(u16 *dst, const u16 *fmt, const Arg *args) {
-    return format(4, dst, 1024, 0, fmt, args, 1, 0, 1);
+    return user_format(dst, fmt, args, 1);
 }
 int WIN(wvsprintfA, 12) wvsprintfA(char *dst, const char *fmt, const Arg *args) {
-    return format(0, dst, 1024, 0, fmt, args, 0, 0, 1);
+    return user_format(dst, fmt, args, 0);
 }
+#ifdef _M_IX86
+// USER32 variadic functions use cdecl, unlike their va_list counterparts.
 CRT int wsprintfW(u16 *dst, const u16 *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -661,7 +670,6 @@ static uintptr_t WxeFindResource(uintptr_t module, uintptr_t kind, uintptr_t nam
     return wxe_call(0x2a2, module, kind, name, U(len));
 }
 #else
-#define WIN(name, bytes) CRT
 IMPORT uintptr_t WxeFindResource(uintptr_t, uintptr_t, uintptr_t, u32 *);
 IMPORT void SetLastError(u32);
 #endif

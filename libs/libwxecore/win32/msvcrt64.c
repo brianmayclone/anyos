@@ -5,7 +5,7 @@
 #define CRT __declspec(dllexport)
 typedef uint8_t u8;
 int *_errno(void);
-int __stdio_common_vfprintf(uint64_t, void *, const char *, void *, const uintptr_t *);
+int fprintf(void *, const char *, ...); // crt_printf.c
 int __stdio_common_vsnprintf_s(uint64_t, char *, size_t, size_t, const char *, void *, const uintptr_t *);
 void *__acrt_iob_func(unsigned);
 int _crt_atexit(void (*)(void));
@@ -16,20 +16,6 @@ DISPATCH_IMPORT int SetFileTime(uintptr_t, const uint64_t *, const uint64_t *, c
 DISPATCH_IMPORT void GetSystemTimeAsFileTime(uint64_t *);
 DISPATCH_IMPORT u32 GetLastError(void);
 
-CRT int fprintf(void *stream, const char *format, ...) {
-    __builtin_va_list args;
-    __builtin_va_start(args, format);
-    int n = __stdio_common_vfprintf(0, stream, format, NULL, (const uintptr_t *)args);
-    __builtin_va_end(args);
-    return n;
-}
-CRT int printf(const char *format, ...) {
-    __builtin_va_list args;
-    __builtin_va_start(args, format);
-    int n = __stdio_common_vfprintf(0, __acrt_iob_func(1), format, NULL, (const uintptr_t *)args);
-    __builtin_va_end(args);
-    return n;
-}
 CRT int _vsnprintf_s(char *out, size_t size, size_t count, const char *format, const uintptr_t *args) {
     return __stdio_common_vsnprintf_s(0, out, size, count, format, NULL, args);
 }
@@ -103,13 +89,4 @@ CRT int _wutime64(const u16 *path, const FileTimes *times) {
     if (!ok) *_errno() = path && GetLastError() == 5 ? 13 : 2;
     if (file != UINTPTR_MAX) dispatch_close(file);
     return ok ? 0 : -1;
-}
-
-int __stdio_common_vsprintf(uint64_t, char *, size_t, const char *, void *, const uintptr_t *);
-CRT int sprintf(char *out, const char *format, ...) {
-    __builtin_va_list args;
-    __builtin_va_start(args, format);
-    int n = __stdio_common_vsprintf(0, out, SIZE_MAX, format, NULL, (const uintptr_t *)args);
-    __builtin_va_end(args);
-    return n;
 }

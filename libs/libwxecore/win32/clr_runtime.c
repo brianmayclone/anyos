@@ -140,6 +140,78 @@ WIN(PathAddBackslashW, 4) u16 *PathAddBackslashW(u16 *path) {
     }
     return path + n;
 }
+int __stdcall PathCommonPrefixW(const u16 *, const u16 *, u16 *);
+int WIN(PathIsPrefixW, 8) PathIsPrefixW(const u16 *prefix, const u16 *path) {
+    int n = 0;
+    if (!prefix || !path) return 0;
+    while (prefix[n]) ++n;
+    return PathCommonPrefixW(path, prefix, 0) == n;
+}
+// Only a name without an extension gets one. NULL stands for ".exe".
+int WIN(PathAddExtensionW, 8) PathAddExtensionW(u16 *path, const u16 *extension) {
+    u32 n = 0, dot = 0, m = 0;
+    if (!path) return 0;
+    if (!extension) extension = L".exe";
+    for (; path[n]; ++n) {
+        if (path[n] == '.') dot = 1;
+        if (path[n] == '\\' || path[n] == ' ') dot = 0;
+    }
+    while (extension[m]) ++m;
+    if (dot || n + m >= 260) return 0;
+    for (u32 i = 0; i <= m; ++i) path[n + i] = extension[i];
+    return 1;
+}
+static int parse_integer(const char *s, const u16 *w, u32 flags, int64_t *out) {
+    if ((!s && !w) || !out || flags > 1) return 0;
+#define AT(i) (s ? (u16)(uint8_t)s[i] : w[i])
+    size_t i = 0;
+    while (AT(i) == ' ' || (AT(i) >= 9 && AT(i) <= 13)) ++i;
+    int negative = AT(i) == '-', digits = 0;
+    if (AT(i) == '-' || AT(i) == '+') ++i;
+    uint64_t v = 0;
+    if ((flags & 1) && AT(i) == '0' && (AT(i + 1) | 32) == 'x') { // STIF_SUPPORT_HEX, never negative
+        negative = 0;
+        for (i += 2;; ++i, ++digits) {
+            u32 c = AT(i), letter = (c | 32) - 'a';
+            if (c - '0' > 9 && letter > 5) break;
+            v = v * 16 + (c - '0' <= 9 ? c - '0' : letter + 10);
+        }
+    } else for (; AT(i) >= '0' && AT(i) <= '9'; ++i, ++digits) v = v * 10 + (u32)(AT(i) - '0');
+#undef AT
+    if (!digits) return 0;
+    *out = (int64_t)(negative ? 0 - v : v);
+    return 1;
+}
+int WIN(StrToInt64ExA, 12) StrToInt64ExA(const char *s, u32 flags, int64_t *out) { return parse_integer(s, NULL, flags, out); }
+int WIN(StrToInt64ExW, 12) StrToInt64ExW(const u16 *s, u32 flags, int64_t *out) { return parse_integer(NULL, s, flags, out); }
+int WIN(StrToIntExA, 12) StrToIntExA(const char *s, u32 flags, int *out) {
+    int64_t v;
+    if (!out || !parse_integer(s, NULL, flags, &v)) return 0;
+    *out = (int)v;
+    return 1;
+}
+int WIN(StrToIntExW, 12) StrToIntExW(const u16 *s, u32 flags, int *out) {
+    int64_t v;
+    if (!out || !parse_integer(NULL, s, flags, &v)) return 0;
+    *out = (int)v;
+    return 1;
+}
+
+// The new extension takes the place of the old one, or follows the name.
+int WIN(PathRenameExtensionW, 8) PathRenameExtensionW(u16 *path, const u16 *extension) {
+    u32 n = 0, end = 0, m = 0;
+    int dot = 0;
+    if (!path || !extension) return 0;
+    for (; path[n]; ++n) {
+        if (path[n] == '.') end = n, dot = 1;
+        if (path[n] == '\\' || path[n] == ' ') dot = 0;
+    }
+    if (!dot) end = n;
+    while (extension[m]) ++m;
+    if (end + m >= 260) return 0;
+    for (u32 i = 0; i <= m; ++i) path[end + i] = extension[i];
+    return 1;
+}
 WIN(StrRChrW, 12) const u16 *StrRChrW(const u16 *start, const u16 *end, u16 c) {
     const u16 *found = 0;
     for (; start && (end ? start < end : *start != 0); ++start)

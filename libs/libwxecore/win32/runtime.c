@@ -344,7 +344,13 @@ int WIN(HeapSetInformation, 16) HeapSetInformation(u32 heap, u32 cls, const u32 
     SetLastError(87);
     return 0;
 }
+#include "heap_lock.h"
+static void heap_settle(void) {
+    lock_heaps();
+    unlock_heaps();
+}
 void *WIN(HeapAlloc, 12) HeapAlloc(u32 heap, u32 flags, u32 n) {
+    heap_gate();
     if (flags & ~9u) {
         SetLastError(87);
         return NULL;
@@ -352,6 +358,7 @@ void *WIN(HeapAlloc, 12) HeapAlloc(u32 heap, u32 flags, u32 n) {
     return heap == GetProcessHeap() ? malloc(n) : private_resize(heap, NULL, n, flags);
 }
 int WIN(HeapFree, 12) HeapFree(u32 heap, u32 flags, void *p) {
+    heap_gate();
     if (flags & ~1u) {
         SetLastError(87);
         return 0;
@@ -708,7 +715,15 @@ CRT Init __dllonexit(Init fn, Init **first, Init **last) {
     return result;
 }
 CRT Init _onexit(Init fn) { return _crt_atexit(fn) == 0 ? fn : NULL; }
-CRT __declspec(noreturn) int _purecall(void) { abort(); }
+// A call of a pure virtual function goes to the handler of the program first.
+static Init pure_handler;
+CRT Init _set_purecall_handler(Init fn) { return __atomic_exchange_n(&pure_handler, fn, __ATOMIC_ACQ_REL); }
+CRT Init _get_purecall_handler(void) { return __atomic_load_n(&pure_handler, __ATOMIC_ACQUIRE); }
+CRT __declspec(noreturn) int _purecall(void) {
+    Init fn = _get_purecall_handler();
+    if (fn) fn();
+    abort();
+}
 
 // x86 instruction and data caches are coherent. Serialize local instruction
 // fetch after writes, without changing page permissions or reading the range.
@@ -1841,6 +1856,7 @@ int WIN(LoadStringA, 16) LoadStringA(u32 module, u32 id, char *out, int cap) {
 
 size_t __stdcall HeapSize(uintptr_t, u32, const void *);
 void *WIN(HeapReAlloc, 16) HeapReAlloc(u32 heap, u32 flags, void *p, u32 n) {
+    heap_gate();
     if (!p || (flags & ~25u)) {
         SetLastError(87);
         return NULL;

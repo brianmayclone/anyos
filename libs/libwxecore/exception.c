@@ -273,6 +273,14 @@ EXPORT __declspec(noreturn) void terminate(void) {
 
 EXPORT __declspec(noreturn) void __std_terminate(void) { terminate(); }
 
+// C++/CLI code runs destructors under this filter while it unwinds. A C++
+// exception that leaves a destructor there ends the program. Managed and
+// system exceptions go on to the next frame.
+EXPORT int __FrameUnwindFilter(Record **pointers) {
+    if (pointers && *pointers && (*pointers)->code == CXX) terminate();
+    return 0; // EXCEPTION_CONTINUE_SEARCH
+}
+
 // AMD64 DISPATCHER_CONTEXT prefix followed by dispatch-local bookkeeping.
 // No frames are unwound until a filter or typed catch accepts the record.
 typedef struct {
@@ -1101,6 +1109,9 @@ __declspec(noreturn) void wxe_restore_consolidated(Context *ctx, Record *record)
 #include "dbghelp.h"
 
 // The caller's frames are described by its own context at this call.
+EXPORT __declspec(noreturn) void RtlUnwind(void *, void *, Record *, void *);
+// Leave the __try blocks up to `target` in the function of `frame`.
+EXPORT __declspec(noreturn) void _local_unwind(void *frame, void *target) { RtlUnwind(frame, target, NULL, NULL); }
 EXPORT __declspec(noreturn) void RtlUnwind(void *frame, void *target, Record *record, void *value) {
     Context ctx;
     RtlUnwindEx((U64)frame, (U64)target, record, (U64)value, &ctx, NULL);

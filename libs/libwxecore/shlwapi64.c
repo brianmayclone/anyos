@@ -86,25 +86,6 @@ int WIN(StrToIntW, 0) StrToIntW(const u16 *s) {
     for (s += negative; *s >= '0' && *s <= '9'; ++s) v = v * 10 + *s - '0';
     return (int)(negative ? 0 - v : v);
 }
-int WIN(StrToIntExA, 0) StrToIntExA(const char *s, u32 flags, int *out) {
-    if (!s || !out || flags > 1) return 0;
-    while (*s == ' ' || (*s >= 9 && *s <= 13)) ++s;
-    int negative = *s == '-', digits = 0;
-    if (*s == '-' || *s == '+') ++s;
-    u32 v = 0;
-    if ((flags & 1) && s[0] == '0' && (s[1] | 32) == 'x') { // STIF_SUPPORT_HEX, never negative
-        negative = 0;
-        for (s += 2;; ++s, ++digits) {
-            int d = shu_hex((u16)(uint8_t)*s);
-            if (d < 0) break;
-            v = v * 16 + (u32)d;
-        }
-    } else for (; *s >= '0' && *s <= '9'; ++s, ++digits) v = v * 10 + (u32)(*s - '0');
-    if (!digits) return 0;
-    *out = (int)(negative ? 0 - v : v);
-    return 1;
-}
-
 typedef struct {
     u32 kind;
     union { u16 *wide; u32 offset; char text[260]; };

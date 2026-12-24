@@ -39,8 +39,10 @@ static u32 *slot_records(SmallHeap *heap, u32 cls) {
 static SmallHeap *arenas[ARENAS];
 static u32 creating_heap[ARENAS];
 
+#include "heap_lock.h"
 static void lock_bin(HeapBin *bin) {
     unsigned spins = 0;
+retry:
     while (__atomic_load_n(&bin->busy, __ATOMIC_RELAXED) ||
            __atomic_exchange_n(&bin->busy, 1, __ATOMIC_ACQUIRE)) {
         // A preempted owner may have a lower scheduling priority than all
@@ -52,10 +54,25 @@ static void lock_bin(HeapBin *bin) {
             __asm__ volatile ("pause");
         }
     }
+    if (heap_barred()) {
+        __atomic_store_n(&bin->busy, 0, __ATOMIC_RELEASE);
+        heap_gate();
+        goto retry;
+    }
 }
 
 static void unlock_bin(HeapBin *bin) {
     __atomic_store_n(&bin->busy, 0, __ATOMIC_RELEASE);
+}
+
+static void heap_settle(void) {
+    for (unsigned i = 0; i < ARENAS; ++i) {
+        SmallHeap *heap = __atomic_load_n(&arenas[i], __ATOMIC_ACQUIRE);
+        for (unsigned c = 0; heap && c < BIN_COUNT; ++c) {
+            lock_bin(heap->bins + c);
+            unlock_bin(heap->bins + c);
+        }
+    }
 }
 
 static SmallHeap *heap_for(const void *p) {
@@ -105,6 +122,7 @@ CRT void *PoolAlloc(size_t size) {
     // Pool a page-sized class only if the independent mapping would
     // use just as many pages. Leave three-page allocations on their
     // own mappings to avoid reserving an unnecessary fourth page.
+    heap_gate();
     if (size > MAX_BLOCK || (size > 2 * 4096 && size <= 3 * 4096))
         return WxeRawAlloc(size);
     u32 cls = 0;
@@ -172,6 +190,7 @@ retry:;
 CRT size_t PoolFree(void *p) {
     if (!p)
         return 1;
+    heap_gate();
     SmallHeap *heap = heap_for(p);
     return heap ? slot_size(heap, p, 1, 0) != 0 : WxeRawFree(p);
 }
@@ -179,6 +198,7 @@ CRT size_t PoolFree(void *p) {
 CRT void *PoolRealloc(void *p, size_t size) {
     if (!p)
         return PoolAlloc(size);
+    heap_gate();
     SmallHeap *heap = heap_for(p);
     if (!heap)
         return WxeRawRealloc(p, size);

@@ -778,6 +778,97 @@ int WIN(GdipDrawImageRect, 24)
 int WIN(GdipFillRectangleI, 24) GdipFillRectangleI(Graphics *g, const Brush *b, int x, int y, int w, int h) {
     return b ? draw(g, NULL, b->argb, x, y, w, h, 0, NULL) : INVALID;
 }
+// Clearing replaces the pixels, whatever the way of compositing.
+int WIN(GdipGraphicsClear, 8) GdipGraphicsClear(Graphics *g, u32 color) {
+    if (!g) return INVALID;
+    int kept = g->compositing;
+    g->compositing = 1;
+    int status = draw(g, NULL, color, 0, 0, g->target->width, g->target->height, 0, NULL);
+    g->compositing = kept;
+    return status;
+}
+typedef struct {
+    u32 argb;
+    float width;
+} Pen;
+int WIN(GdipCreatePen1, 16) GdipCreatePen1(u32 color, float width, int unit, Pen **out) {
+    if (!active()) return UNINITIALIZED;
+    if (!out || !(width >= 0) || unit < 0 || unit > 6 || unit == 1) return INVALID;
+    *out = NULL;
+    if (unit != 0 && unit != 2) return UNSUPPORTED; // pixels only, as for images
+    Pen *pen = malloc(sizeof *pen);
+    if (!pen) return NO_MEMORY;
+    *pen = (Pen){color, width};
+    *out = pen;
+    return OK;
+}
+int WIN(GdipDeletePen, 4) GdipDeletePen(Pen *pen) {
+    if (!pen) return INVALID;
+    free(pen);
+    return OK;
+}
+// One span across the line for every pixel along it, so that no pixel is
+// blended twice. The last point is drawn as well.
+int WIN(GdipDrawLineI, 24) GdipDrawLineI(Graphics *g, const Pen *pen, int x1, int y1, int x2, int y2) {
+    if (!g || !pen) return INVALID;
+    int64_t dx = (int64_t)x2 - x1, dy = (int64_t)y2 - y1;
+    int64_t ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    if (ax > 65534 || ay > 65534 || pen->width > 65535) return INVALID;
+    int thick = pen->width < 1 ? 1 : (int)(pen->width + .5f), flat = ax >= ay;
+    if (!dx || !dy)
+        return flat ? draw(g, NULL, pen->argb, x1 < x2 ? x1 : x2, y1 - thick / 2, (int)ax + 1, thick, 0, NULL)
+                    : draw(g, NULL, pen->argb, x1 - thick / 2, y1 < y2 ? y1 : y2, thick, (int)ay + 1, 0, NULL);
+    int steps = (int)(flat ? ax : ay), side = (int)(flat ? dy : dx), status = OK;
+    int along = flat ? (dx < 0 ? -1 : 1) : (dy < 0 ? -1 : 1), across = side < 0 ? -1 : 1, rest = steps / 2;
+    side *= across;
+    for (int i = 0, x = x1, y = y1; i <= steps && status == OK; ++i) {
+        status = flat ? draw(g, NULL, pen->argb, x, y - thick / 2, 1, thick, 0, NULL)
+                      : draw(g, NULL, pen->argb, x - thick / 2, y, thick, 1, 0, NULL);
+        if (flat) x += along;
+        else y += along;
+        if ((rest -= side) < 0) {
+            rest += steps;
+            if (flat) y += across;
+            else x += across;
+        }
+    }
+    return status;
+}
+
+// A bitmap resource is a bitmap file without the first header.
+uintptr_t __stdcall FindResourceW(uintptr_t, const u16 *, const u16 *);
+uintptr_t __stdcall LoadResource(uintptr_t, uintptr_t);
+u32 __stdcall SizeofResource(uintptr_t, uintptr_t);
+int WIN(GdipCreateBitmapFromResource, 12) GdipCreateBitmapFromResource(uintptr_t module, const u16 *name, Bitmap **out) {
+    if (!out || !name) return INVALID;
+    *out = NULL;
+    if (!active()) return UNINITIALIZED;
+    uintptr_t found = FindResourceW(module, name, (const u16 *)2); // RT_BITMAP
+    const u8 *dib = found ? (const u8 *)LoadResource(module, found) : NULL;
+    u32 bytes = found ? SizeofResource(module, found) : 0, width, height, *pixels;
+    if (!dib || bytes < 40 || bytes > INT32_MAX) return INVALID;
+    u32 header = bmp_u32(dib), bits = dib[14] | dib[15] << 8, colors = bmp_u32(dib + 32);
+    if (header < 40 || header > bytes || colors > 256) return INVALID;
+    if (!colors && bits <= 8) colors = 1u << bits;
+    u32 start = 14 + header + colors * 4 + (header == 40 && bmp_u32(dib + 16) == 3 ? 12 : 0);
+    u8 *file = malloc(14 + (size_t)bytes);
+    if (!file) return NO_MEMORY;
+    __builtin_memset(file, 0, 14);
+    file[0] = 'B', file[1] = 'M';
+    __builtin_memcpy(file + 10, &start, 4);
+    for (u32 i = 0; i < bytes; ++i) file[14 + i] = dib[i];
+    int status = bmp_decode(file, 14 + bytes, MAX_SIDE, &width, &height, &pixels);
+    free(file);
+    if (status) return status;
+    Bitmap *b = malloc(sizeof *b);
+    if (!b) {
+        free(pixels);
+        return NO_MEMORY;
+    }
+    *b = (Bitmap){(int)width, (int)height, (int)width, pixels, 1, 0, 1, NULL};
+    *out = b;
+    return OK;
+}
 int WIN(GdipFillEllipseI, 24) GdipFillEllipseI(Graphics *g, const Brush *b, int x, int y, int w, int h) {
     return b ? draw(g, NULL, b->argb, x, y, w, h, 1, NULL) : INVALID;
 }

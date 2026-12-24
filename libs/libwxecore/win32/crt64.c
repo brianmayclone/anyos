@@ -616,3 +616,16 @@ CRT int AllocateLocallyUniqueId(uint64_t *out) {
     *out = now;
     return 1;
 }
+
+// A call of a pure virtual function goes to the handler of the program first.
+typedef void (*PureHandler)(void);
+static PureHandler pure_handler;
+CRT PureHandler _set_purecall_handler(PureHandler fn) { return __atomic_exchange_n(&pure_handler, fn, __ATOMIC_ACQ_REL); }
+CRT PureHandler _get_purecall_handler(void) { return __atomic_load_n(&pure_handler, __ATOMIC_ACQUIRE); }
+CRT __declspec(noreturn) int _purecall(void) {
+    PureHandler fn = _get_purecall_handler();
+    if (fn) fn();
+    raise(22); // SIGABRT, as abort does
+    ExitProcess(3);
+    __builtin_unreachable();
+}

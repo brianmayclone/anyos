@@ -1315,6 +1315,8 @@ fn build_export_section(
                 "ConnectToConnectionPoint" => 168,
                 "IUnknown_GetWindow" => 172,
                 "IUnknown_QueryService" => 176,
+                "IStream_Read" => 184,
+                "IStream_Write" => 212,
                 "QISearch" => 219,
                 "IsOS" => 437,
                 _ => 4096 + idx,
