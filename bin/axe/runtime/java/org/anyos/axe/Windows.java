@@ -232,6 +232,7 @@ final class Windows {
                     if (!w.shown) {
                         result |= WindowManagerGlobal.RELAYOUT_RES_FIRST_TIME;
                         Textures.watch(view(w));
+                        calmFocus(view(w));
                     }
                     w.shown = true;
                     Point size = new Point();
@@ -295,6 +296,21 @@ final class Windows {
         boolean cancelDraw(IWindow c) { return false; }
         boolean outOfMemory(IWindow c) { return false; }
         boolean performHapticFeedback(int effect, boolean always) { return false; }
+    }
+
+    /**
+     * With a keyboard Android frames the view that has the focus. A view that
+     * fills the whole window, as in Flutter apps and games, needs no frame: it
+     * would be drawn around the window as soon as somebody types.
+     */
+    private static void calmFocus(android.view.ViewRootImpl root) {
+        View top = root == null ? null : root.getView();
+        if (top == null) return;
+        top.getViewTreeObserver().addOnGlobalFocusChangeListener((before, now) -> {
+            View all = now == null ? null : now.getRootView();
+            if (all != null && now.getWidth() >= all.getWidth() && now.getHeight() >= all.getHeight())
+                now.setDefaultFocusHighlightEnabled(false);
+        });
     }
 
     private static void drop(SurfaceControl s) {

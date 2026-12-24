@@ -395,7 +395,11 @@ final class Packages {
     static ApplicationInfo code() {
         if (Processes.first() || !Processes.name().startsWith(WEBVIEW + ":")) return app;
         List<ServiceInfo> all = engineServices();
-        return all.isEmpty() ? app : all.get(0).applicationInfo;
+        if (all.isEmpty()) return app;
+        // The engine has the name of the app, not its resources. Android would
+        // look there for the fonts that the app wants loaded early, and fail.
+        if (app.metaData != null) app.metaData.remove(ApplicationInfo.METADATA_PRELOADED_FONTS);
+        return all.get(0).applicationInfo;
     }
 
     static final class Manager {

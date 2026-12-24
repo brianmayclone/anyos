@@ -161,4 +161,3 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
       {"restart", "(ZII)V", (void *)host_restart}});
   return e->ExceptionCheck() ? -1 : JNI_VERSION_1_6;
 }
-
