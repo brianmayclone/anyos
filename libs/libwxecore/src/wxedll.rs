@@ -631,6 +631,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:window:icon" => raw_syscall_stub(libwxeui::WINDOW_ICON),
         "wxe-ui:window:layer" => raw_syscall_stub(libwxeui::LAYER_PIXELS),
         "wxe-ui:window:menu" => raw_syscall_stub(libwxeui::WINDOW_MENU),
+        "wxe-ui:window:style" => raw_syscall_stub(libwxeui::WINDOW_STYLE),
         "wxe-ui:window:progress" => raw_syscall_stub(libwxeui::WINDOW_PROGRESS),
         "wxe-ui:class:unregister-a" => raw_syscall_stub(libwxeui::UNREGISTER_A),
         "wxe-ui:class:unregister-w" => raw_syscall_stub(libwxeui::UNREGISTER_W),

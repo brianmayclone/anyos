@@ -304,10 +304,14 @@ pub const CMD_SET_GLASS: u32 = 0x103B;
 pub const CMD_GLASS_POLICY: u32 = 0x103A;
 /// [command, owner_tid, listed, 0, 0]. Only for single-window task hosts.
 pub const CMD_SET_TASK_VISIBILITY: u32 = 0x103C;
-/// Single-window owner command: [cmd, tid, frame, show, 0]. A frame of
+/// Single-window owner command: [cmd, tid, frame, show, traits]. A frame of
 /// 1 requests decorations, 2 client chrome, 3 a client caption with buttons.
-/// Show 1 restores, 2 maximizes, 3 starts a held pointer drag, 4 toggles zoom.
-/// Zero leaves the corresponding property unchanged.
+/// Show 1 restores, 2 maximizes, 3 starts a held pointer drag, 4 toggles zoom,
+/// 5 brings a hidden window to the front and leaves the focus where it is.
+/// Traits: TASK_FRAME_TRAITS and the WIN_FLAG_* bits for not resizable, no
+/// minimize, no maximize, no focus on click and alpha hit test (a bare popup
+/// without a shadow). Zero leaves the corresponding property unchanged.
+pub const TASK_FRAME_TRAITS: u32 = 0x8000_0000;
 pub const CMD_SET_TASK_FRAME: u32 = 0x103D;
 /// Reload the current user's animation preference. No caller-supplied policy.
 pub const CMD_REFRESH_MOTION: u32 = 0x103E;

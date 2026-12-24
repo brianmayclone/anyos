@@ -152,7 +152,10 @@ pub const WINDOW_MENU: u32 = 0x0189;
 /// Like BLIT, for a window whose pixels carry their own opacity (straight
 /// alpha). From then on BLIT no longer changes the window.
 pub const LAYER_PIXELS: u32 = 0x018a;
-pub const LAST_SERVICE: u32 = LAYER_PIXELS;
+/// The style (low half) and extended style of a top-level window changed.
+/// Computes the frame again and keeps the outer bounds.
+pub const WINDOW_STYLE: u32 = 0x018b;
+pub const LAST_SERVICE: u32 = WINDOW_STYLE;
 /// One parent index, size and offset pairs (absolute and relative), opacity
 /// and an optional solid ARGB brush. All coordinates use IEEE-754 binary32.
 pub const SPRITE_BYTES: usize = 44;
@@ -429,6 +432,8 @@ pub struct Surface {
     pub maximized: AtomicU32,
     /// The program supplies the opacity of each pixel, see LAYER_PIXELS.
     pub layered: AtomicU32,
+    /// The last call that showed the window asked not to activate it.
+    pub passive: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;

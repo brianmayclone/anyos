@@ -2593,6 +2593,7 @@ int WIN(ShowWindow, 8) ShowWindow(uintptr_t h, int mode) {
     }
     if (mode == 3) keep_normal(h);
     if (mode == 3 || mode == 9) zoom_now(h, mode == 3);
+    if (mode) apply_style(h);
     int was_visible = WxeShowWindow(h, mode);
     if (!mode || was_visible)
         return was_visible;

@@ -461,12 +461,26 @@ impl Desktop {
                 None
             }
             proto::CMD_SET_TASK_FRAME => {
-                let [_, tid, frame, show, _] = *cmd;
-                if tid == 0 || frame > 3 || show > 4 { return None; }
+                let [_, tid, frame, show, traits] = *cmd;
+                if tid == 0 || frame > 3 || show > 5 { return None; }
                 let mut owned = self.windows.iter().enumerate().filter(|(_, w)| w.owner_tid == tid);
                 let (index, window) = owned.next()?;
                 if owned.next().is_some() || window.fullscreen { return None; }
                 let id = window.id;
+                if traits & proto::TASK_FRAME_TRAITS != 0 {
+                    const MASK: u32 = WIN_FLAG_NOT_RESIZABLE | WIN_FLAG_NO_MINIMIZE
+                        | WIN_FLAG_NO_MAXIMIZE | WIN_FLAG_ALPHA_HIT_TEST | WIN_FLAG_NO_FOCUS_ON_CLICK;
+                    let win = &mut self.windows[index];
+                    win.flags = win.flags & !MASK | traits & MASK;
+                    // A bare popup has no shadow, as at its creation.
+                    let shadow = traits & WIN_FLAG_ALPHA_HIT_TEST == 0 || win.flags & WIN_FLAG_SHADOW != 0;
+                    let layer = win.layer_id;
+                    if let Some(layer) = self.compositor.get_layer_mut(layer) {
+                        layer.rounded_frame &= shadow;
+                        layer.has_shadow = shadow;
+                    }
+                    if frame == 0 { self.render_window(id); }
+                }
                 if frame != 0 {
                     let win = &mut self.windows[index];
                     win.flags &= !WIN_FLAG_CLIENT_CAPTION;
@@ -476,6 +490,12 @@ impl Desktop {
                     self.compositor.resize_layer(win.layer_id, win.content_width, win.full_height());
                     if win.maximized { self.fit_maximized(index); }
                     self.render_window(id);
+                }
+                if show == 5 {
+                    self.restore_window(index);
+                    self.raise_with_dialogs(id);
+                    self.ensure_top_layers();
+                    return None;
                 }
                 let win = &self.windows[index];
                 if show == 3 {

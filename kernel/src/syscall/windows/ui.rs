@@ -14,6 +14,7 @@ mod find;
 mod file_dialog;
 mod formats;
 mod keys;
+mod window_style;
 mod palette;
 mod paint;
 pub(super) mod peers;
@@ -735,6 +736,7 @@ fn place_window(surface: &Surface, x: u32, y: u32, flags: u32) {
         surface.move_pending.store(1, Ordering::Release);
     }
     if flags & 0xc0 != 0 { // SWP_SHOWWINDOW / SWP_HIDEWINDOW
+        surface.passive.store((flags & 0x10 != 0) as u32, Ordering::Release); // SWP_NOACTIVATE
         show_window(surface, flags & 0x40 != 0);
     }
 }
@@ -1665,7 +1667,11 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     // them: main windows around their content, dialogs that unfold.
     const WS_CAPTION: u32 = 0x00c0_0000;
     let titled = style & WS_CAPTION == WS_CAPTION;
-    if standalone_popup || lender || titled || embedded != 0 || style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
+    // Neither popup nor child: the program may add its frame later.
+    let overlapped = style & 0xc000_0000 == 0;
+    // Menus and tooltips often start empty and get their size when shown.
+    let empty = width <= 1 || height <= 1;
+    if overlapped || empty || standalone_popup || lender || titled || embedded != 0 || style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
         if let Some((w, h)) = screen_size() {
             // Room for SM_CXMAXTRACK by SM_CYMAXTRACK at the largest scale.
             if let Some(full) = surface_size((w + 28).min(4096), (h + 28).min(4096)) {
@@ -2032,7 +2038,7 @@ fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs
     let (w, h) = (u32::try_from(regs.rdx).ok()?, u32::try_from(regs.r8).ok()?);
     let bytes = child_frame_bytes(w, h, root.capacity)?;
     let pixels = helpers::copy_user_bytes(regs.r9, bytes, root.capacity - PIXELS)?;
-    publish_worker_frame(pd, root, Some(hwnd), w, h, &pixels, false)
+    publish_worker_frame(pd, root, Some(hwnd), w, h, &pixels, false, false)
 }
 
 // Turns of 2 ms to wait until the window host has taken the previous frame.
@@ -2052,13 +2058,13 @@ fn publish_worker_frame(
     h: u32,
     pixels: &[u8],
     bottom_up: bool,
+    layer: bool,
 ) -> Option<u64> {
     let len = PIXELS + pixels.len();
     for _ in 0..FRAME_TURNS {
         if !helpers::is_user_range_writable(root.address, len as u64) {
             return None;
         }
-    layer: bool,
         // Recheck the live mapping and the child after each sleep. The owner
         // removes the root under this lock before unmapping its shared buffer.
         let result = desktop(pd, |d| {
@@ -2074,27 +2080,27 @@ fn publish_worker_frame(
             if surface.closed.load(Ordering::Acquire) != 0 {
                 return None;
             }
+            // Once a program supplies the opacity, ordinary drawing is ignored.
+            if child.is_none() && !layer && surface.layered.load(Ordering::Relaxed) != 0 {
+                return Some(1);
+            }
             // CreateWindow may return while wxeui is still negotiating
             // the caption. Let the host initialize before its first frame.
             if surface.frame_protocol.load(Ordering::Acquire) != 1 {
                 return if child.is_none() { Some(0) } else { None };
             }
             if surface.frame_ready.compare_exchange(0, FRAME_WRITING,
-            // Once a program supplies the opacity, ordinary drawing is ignored.
-            if child.is_none() && !layer && surface.layered.load(Ordering::Relaxed) != 0 {
-                return Some(1);
-            }
                 Ordering::Acquire, Ordering::Relaxed).is_err()
             {
                 return Some(0);
             }
+            if layer { surface.layered.store(1, Ordering::Relaxed); }
             let dest = (root.address as usize + PIXELS) as *mut u8;
             unsafe {
                 if bottom_up {
                     let stride = w as usize * 4;
                     for (i, row) in pixels.chunks_exact(stride).rev().enumerate() {
                         core::ptr::copy_nonoverlapping(row.as_ptr(), dest.add(i * stride), stride);
-            if layer { surface.layered.store(1, Ordering::Relaxed); }
                     }
                 } else {
                     core::ptr::copy_nonoverlapping(pixels.as_ptr(), dest, pixels.len());
@@ -2867,7 +2873,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     // A worker can present a notification owned by another thread. Never
     // borrow that thread's synchronous command slot or invoke its WNDPROC.
     // Only process-owned root windows may receive these atomic updates.
-    if matches!(nr, SHOW | IS_VISIBLE | GET_WINDOW_RECT | GET_RECT | SET_POS | CLIENT_FRAME)
+    if matches!(nr, SHOW | IS_VISIBLE | GET_WINDOW_RECT | GET_RECT | SET_POS | CLIENT_FRAME | WINDOW_STYLE)
         && arg != 0 && arg < 0x4000_0000
     {
         let target = desktop(pd, |d| d.windows.iter().copied().find(|w| {
@@ -2879,6 +2885,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         let surface = unsafe { &*(target.address as *const Surface) };
         match nr {
+            WINDOW_STYLE => return window_style::change(pd, &target, surface, regs.rdx),
             CLIENT_FRAME => {
                 if target.owner != scheduler::current_tid() {
                     return 0;
@@ -2921,6 +2928,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 let request = if matches!(mode, 2 | 6 | 7 | 11) { 6 } else { mode };
                 if matches!(request, 3 | 6 | 9) {
                     surface.show_request.store(request, Ordering::Release);
+                }
+                if mode != 0 { // SW_SHOWNOACTIVATE, SW_SHOWNA
+                    surface.passive.store(matches!(mode, 4 | 8) as u32, Ordering::Release);
                 }
                 return show_window(surface, mode != 0);
             }

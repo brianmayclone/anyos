@@ -548,7 +548,10 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
     u32 root = window && !child_parent(window) && window->tid == me() ? window->serial : 0;
     u32 style = root ? window->style : 0;
     leave();
-    if (root && (p.flags & 0x20)) client_frame(h, root, style); // SWP_FRAMECHANGED
+    if (root && (p.flags & 0x20)) { // SWP_FRAMECHANGED
+        apply_style(h);
+        client_frame(h, root, style);
+    }
     u32 layout = (p.flags & 0x7fffffffu) | (popup ? 0x80000000u : 0);
     int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, layout);
     if (result && serial) {

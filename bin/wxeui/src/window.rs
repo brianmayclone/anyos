@@ -22,6 +22,29 @@ fn embed(inside: bool) {
         &[0x1046, anyos_std::process::getpid(), inside as u32, 0, 0]);
 }
 
+const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+
+/// What the styles of a window mean for its native frame.
+#[derive(Clone, Copy, PartialEq)]
+struct Shape {
+    borderless: bool,
+    /// WIN_FLAG_* bits for missing abilities.
+    traits: u32,
+}
+
+impl Shape {
+    fn of(style: u32, extended: u32) -> Self {
+        let mut traits = 0;
+        if style & WS_THICKFRAME == 0 { traits |= ui::WIN_FLAG_NOT_RESIZABLE; }
+        if style & WS_MAXIMIZEBOX == 0 { traits |= ui::WIN_FLAG_NO_MAXIMIZE; }
+        if style & 0x20000 == 0 { traits |= ui::WIN_FLAG_NO_MINIMIZE; }
+        let borderless = borderless_window(style, extended);
+        if borderless { traits |= ui::WIN_FLAG_ALPHA_HIT_TEST; }
+        if extended & WS_EX_NOACTIVATE != 0 { traits |= ui::WIN_FLAG_NO_FOCUS_ON_CLICK; }
+        Self { borderless, traits }
+    }
+}
+
 pub fn run(args: &str) {
     let mut fields = args.splitn(4, ' ');
     let mut number = || fields.next()?.parse::<u32>().ok();
@@ -69,14 +92,8 @@ pub fn run(args: &str) {
     let base = surface.control_base.load(Ordering::Acquire);
     let controls = Rc::new(RefCell::new(crate::controls::Controls::new(shm, title, scale, base.max(0x10000))));
     let style = surface.window_style.load(Ordering::Acquire);
-    let mut flags = 0;
-    if style & WS_THICKFRAME == 0 {
-        flags |= ui::WIN_FLAG_NOT_RESIZABLE;
-    }
-    if style & WS_MAXIMIZEBOX == 0 {
-        flags |= ui::WIN_FLAG_NO_MAXIMIZE;
-    }
-    if style & 0x20000 == 0 { flags |= ui::WIN_FLAG_NO_MINIMIZE; }
+    let ex_style = surface.window_ex_style.load(Ordering::Acquire);
+    let mut flags = Shape::of(style, ex_style).traits & !ui::WIN_FLAG_ALPHA_HIT_TEST;
     if frame != 0 {
         flags |= ui::WIN_FLAG_BORDERLESS;
         if surface.caption_height.load(Ordering::Acquire) != 0 {
@@ -102,7 +119,7 @@ pub fn run(args: &str) {
     }
     // Hidden Win32 helpers must not take keyboard focus during creation.
     let mut visible = style & WS_VISIBLE != 0;
-    if !visible {
+    if !visible || ex_style & WS_EX_NOACTIVATE != 0 {
         flags |= ui::WIN_FLAG_NO_ACTIVATE;
     }
     let win = ui::Window::new_with_flags(
@@ -304,10 +321,17 @@ pub fn run(args: &str) {
     }
     let resized = Rc::new(core::cell::Cell::new(false));
     let grown = core::cell::Cell::new(false);
-    if style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
-        let signal = resized.clone();
-        win.on_resize(move |_| signal.set(true));
-    }
+    // The program may add or remove the sizing frame later.
+    let signal = resized.clone();
+    let maximizes = Rc::new(core::cell::Cell::new(false));
+    let grows = maximizes.clone();
+    win.on_resize(move |_| {
+        if grows.get()
+            || surface.window_style.load(Ordering::Acquire) & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0
+        {
+            signal.set(true);
+        }
+    });
     let zoomed = Rc::new(core::cell::Cell::new(false));
     let signal = zoomed.clone();
     win.on_maximized(move |on| {
@@ -331,6 +355,7 @@ pub fn run(args: &str) {
     // When a desktop-mode window last left full screen without asking.
     let mut left: Option<u32> = None;
     let mut custom_frame = frame != 0;
+    let mut shape = Shape::of(style, surface.window_ex_style.load(Ordering::Acquire));
     // Native size while the host carries a lent child.
     let mut carried = None;
     let mut loaned = false;
@@ -494,6 +519,14 @@ pub fn run(args: &str) {
             // Released windows return to their own place on the desktop.
             moved_while_hidden |= !inside;
         }
+        // The compositor refuses a new frame while the window is full screen.
+        let now = Shape::of(style, surface.window_ex_style.load(Ordering::Acquire));
+        if now != shape && !fullscreen && asked.is_none() && !embedded {
+            let frame = if custom_frame { 0 } else if now.borderless { 2 } else { 1 };
+            ipc::evt_chan_emit(ui::get_compositor_channel(),
+                &[0x103d, anyos_std::process::getpid(), frame, 0, 0x8000_0000 | now.traits]);
+            shape = now;
+        }
         let task = task_for(style);
         if task != listed {
             ui::set_task_visibility(anyos_std::process::getpid(), task);
@@ -501,7 +534,13 @@ pub fn run(args: &str) {
         }
         if visible != show {
             if show {
-                ui::focus_by_tid(anyos_std::process::getpid());
+                let ex_style = surface.window_ex_style.load(Ordering::Acquire);
+                if surface.passive.load(Ordering::Acquire) != 0 || ex_style & WS_EX_NOACTIVATE != 0 {
+                    ipc::evt_chan_emit(ui::get_compositor_channel(),
+                        &[0x103d, anyos_std::process::getpid(), 0, 5, 0]);
+                } else {
+                    ui::focus_by_tid(anyos_std::process::getpid());
+                }
             } else {
                 win.minimize();
             }
@@ -517,10 +556,17 @@ pub fn run(args: &str) {
             let request = surface.show_request.swap(0, Ordering::AcqRel);
             if request == 6 { win.minimize(); }
             let action = match request { 3 => 2, 9 => 1, 0xf012 => 3, 0xf030 => 4, _ => 0 };
-            if action != 0 {
+            // The user cannot maximize a window without these abilities, the
+            // program can.
+            let limits = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
+            let lift = action == 2 && shape.traits & limits != 0;
+            if action == 2 { maximizes.set(true); }
+            let mut frame_command = |action, traits| {
                 ipc::evt_chan_emit(ui::get_compositor_channel(),
-                    &[0x103d, anyos_std::process::getpid(), 0, action, 0]);
-            }
+                    &[0x103d, anyos_std::process::getpid(), 0, action, traits]);
+            };
+            if action != 0 { frame_command(action, if lift { 0x8000_0000 | (shape.traits & !limits) } else { 0 }); }
+            if lift { frame_command(0, 0x8000_0000 | shape.traits); }
         }
         moved_while_hidden |= surface.move_pending.swap(0, Ordering::AcqRel) != 0;
         if visible && !embedded && first_show && moved_while_hidden && !custom_frame && !desktop_client

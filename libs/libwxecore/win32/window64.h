@@ -20,6 +20,7 @@ typedef struct {
     Placement64 destroying;
     uintptr_t h, proc, instance, parent, id, user, child_of, font;
     u32 style, extended, tid, serial, size;
+    u32 framed, framed_ex; // the styles behind the current frame
     u32 layer_flags, color_key, alpha;
     void *composition[2];
     u32 caption, caption_press, caption_button;
@@ -309,6 +310,7 @@ __declspec(dllexport) int GetLayeredWindowAttributes(uintptr_t hwnd, u32 *key, u
 }
 
 DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
+static uintptr_t change_style(uintptr_t h, u32 serial, int index, u32 old, u32 value);
 static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintptr_t value) {
     if (h == DESKTOP_WINDOW) {
         if (write) return fail(5);
@@ -348,25 +350,21 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
     case -20:
     case -16: {
         u32 style = index == -20 ? b->extended : b->style;
-        // The native child visibility bit follows ShowWindow, SetWindowPos
-        // and rebar changes. Query it outside the message queue lock.
-        if (!write && index == -16 && child_parent(b) && b->tid == me()) {
+        // The visible bit follows ShowWindow, SetWindowPos and rebar
+        // changes. Query it outside the message queue lock.
+        if (!write && index == -16 && b->tid == me()) {
             leave();
             return (style & ~0x10000000u) | (IsWindowVisible(h) ? 0x10000000u : 0);
         }
-        // A resizable top-level window may switch between its decorated
-        // style and a borderless popup for desktop fullscreen. SetWindowPos
-        // applies the new layout. Keep ownership and child bindings fixed.
-        // WS_CLIPCHILDREN and WS_CLIPSIBLINGS can change with the
-        // frame. They do not change ownership or the child relationship.
-        const u32 frame_bits = 0x86cf0000u;
-        if (write && index == -16 && !b->child_of && !((style ^ (u32)value) & ~frame_bits) &&
-            ((style ^ (u32)value) & 0x80000000u)) {
-            b->style = (u32)value;
-            write = 0;
-        }
+        // WS_CHILD changes with SetParent only. Controls drawn by the
+        // desktop keep the style of their creation.
+        u32 serial = b->serial;
+        int own = b->proc && b->tid == me() &&
+            (index == -20 || !((style ^ (u32)value) & 0x40000000u));
         leave();
-        return write ? fail(50) : style;
+        if (!write) return style;
+        if (own && index == -16) style = (style & ~0x10000000u) | (IsWindowVisible(h) ? 0x10000000u : 0);
+        return own ? change_style(h, serial, index, style, (u32)value) : fail(50);
     }
     case -12: field = &b->id; break;
     case -8: field = &b->parent; break;
@@ -531,7 +529,7 @@ static u32 create_binding(uintptr_t h, uintptr_t *create, uintptr_t *icon) {
     *b = (Window64){.h = h, .proc = proc, .instance = create[1], .parent = create[3],
                     .id = create[2], .style = style, // a menu for a top-level window
                     .child_of = style & 0x40000000 ? create[3] : 0,
-                    .extended = (u32)create[9], .tid = me(), .serial = serial,
+                    .extended = (u32)create[9], .framed = style, .framed_ex = (u32)create[9], .tid = me(), .serial = serial,
                     .scroll = {{.max = 100}, {.max = 100}, {0}},
                     .size = size, .extra = extra};
     leave();
@@ -564,7 +562,8 @@ static int caption_hit(uintptr_t h, uintptr_t point) {
 static void zoom_now(uintptr_t h, int on) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
-    if (b && !child_parent(b) && (b->style & 0x80c50000u) == 0x00c50000u) {
+    // Any window but a popup or child, a program may add its frame later.
+    if (b && !child_parent(b) && !(b->style & 0xc0000000u)) {
         b->style = (b->style & ~0x01000000u) | (on ? 0x01000000u : 0);
         b->zoom_request = b->zoomed == on ? 0 : on ? 2 : 1;
     }
@@ -595,6 +594,7 @@ static uintptr_t caption_button(uintptr_t h, int down, uintptr_t hit, uintptr_t 
 }
 
 int WIN(GetSystemMetrics, 4) GetSystemMetrics(int);
+#include "window_style64.h"
 static void client_frame(uintptr_t h, u32 serial, u32 style) {
     // Resizable, captioned, non-popup root. The proposed outer rectangle
     // becomes the entire client only when the class leaves it unchanged. The
@@ -620,6 +620,12 @@ static void client_frame(uintptr_t h, u32 serial, u32 style) {
     uint64_t border = (u16)(GetSystemMetrics(33) + GetSystemMetrics(92));
     if (IsZoomed(h) && border && inset == border * 0x0001000100010001u)
         inset = (border + (u16)GetSystemMetrics(4)) << 16;
+    // Since Windows 10 the sizing border is invisible. Many programs take the
+    // caption away and keep that border. All of the window is theirs here.
+    const u16 *edge = (const u16 *)&inset; // left, top, right, bottom
+    // A maximized window may give up a part of its upper border as well.
+    if (edge[0] == edge[2] && edge[0] <= border && edge[3] <= border &&
+        (!edge[1] || (IsZoomed(h) && edge[1] < border))) inset = 0;
     if (WxeClientFrame(h, !inset, inset, style)) {
         enter();
         Window64 *b = binding(h);
