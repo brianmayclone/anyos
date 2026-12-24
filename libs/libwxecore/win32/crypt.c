@@ -67,10 +67,12 @@ static int error(u32 code) {
 
 // A message and a store can refer to the same immutable certificate set.
 // Handles are process-local IDs, never pointers supplied by the caller.
+enum { STORE_ENTRIES = 128 };
 typedef struct {
     u32 refs, message, store, ready, provider, copies;
     u32 count;
-    Blob entries[32];
+    Blob entries[STORE_ENTRIES]; // no data: a deleted one
+    uintptr_t key; // of a named store, see cert_named_store.h
     SignedData parsed;
     u8 *bytes;
 } Object;
@@ -84,9 +86,11 @@ static void lock(void) {
 }
 static void unlock(void) { __atomic_clear(&busy, __ATOMIC_RELEASE); }
 
+long __stdcall RegCloseKey(uintptr_t);
 static void drop(Object *obj) {
     if (!__atomic_sub_fetch(&obj->refs, 1, __ATOMIC_ACQ_REL)) {
         for (u32 i = 0; i < obj->count; ++i) free(obj->entries[i].data);
+        if (obj->key) RegCloseKey(obj->key);
         free(obj->bytes);
         free(obj);
     }
@@ -104,6 +108,7 @@ static int publish(Object *obj, uintptr_t *store, uintptr_t *message, u32 provid
         obj->ready = obj->bytes ? 1 : 0;
         obj->provider = provider;
         obj->count = obj->copies = 0;
+        obj->key = 0;
         objects[i] = obj;
         unlock();
         if (store)

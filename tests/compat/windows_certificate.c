@@ -15,6 +15,7 @@ API void ExitProcess(U);
 API U GetLastError(void);
 API H CertOpenStore(H, U, H, U, const void *);
 API int CertCloseStore(H, U);
+API int CertDeleteCertificateFromStore(const Context *);
 API const Context *CertEnumCertificatesInStore(H, const Context *);
 API int CertFreeCertificateContext(const Context *);
 API int CryptQueryObject(U, const void *, U, U, U, U *, U *, U *, H *, H *, const void **);
@@ -128,6 +129,23 @@ void mainCRTStartup(void) {
     H my = CertOpenStore(10, 0x10001, 0, 0x1c204, L"My");
     CHECK(my && !CertEnumCertificatesInStore(my, NULL) && GetLastError() == 0x80092004 && CertCloseStore(my, 0));
     CHECK(!CertOpenStore(10, 0, 0, 0x14000, L"Mya") && GetLastError() == 2 && !CertOpenStore(10, 0, 0, 0x14000, L"M"));
+    // A store with a name of its own is created, kept and written through.
+    static const W own[] = L"WxeCertificateTest";
+    my = CertOpenStore(10, 0, 0, 0x10000, own); // may be left over
+    CHECK(my);
+    while ((member = CertEnumCertificatesInStore(my, NULL))) CHECK(CertDeleteCertificateFromStore(member));
+    CHECK(CertAddCertificateLinkToStore(my, copy, 1, NULL));
+    CHECK(!CertAddCertificateLinkToStore(my, copy, 1, NULL) && GetLastError() == 0x80092005 && CertCloseStore(my, 0));
+    CHECK(!CertOpenStore(10, 0, 0, 0x12000, own) && GetLastError() == 80);
+    my = CertOpenStore(10, 0, 0, 0x1c000, own); // read only
+    CHECK(my && (member = CertEnumCertificatesInStore(my, NULL)) && member->size == copy->size && same(member->data, copy->data, copy->size));
+    CHECK(!CertDeleteCertificateFromStore(member) && GetLastError() == 5);
+    CHECK(!CertAddCertificateLinkToStore(my, copy, 4, NULL) && GetLastError() == 5 && CertCloseStore(my, 0));
+    my = CertOpenStore(9, 0, 0, 0x14000, "wxecertificatetest");
+    CHECK(my && (member = CertEnumCertificatesInStore(my, NULL)) && CertDeleteCertificateFromStore(member));
+    CHECK(!CertEnumCertificatesInStore(my, NULL) && CertCloseStore(my, 0));
+    my = CertOpenStore(10, 0, 0, 0x14000, own);
+    CHECK(my && !CertEnumCertificatesInStore(my, NULL) && CertCloseStore(my, 0));
     // Search by hash, by a part of the name in any case and by anything.
     my = CertOpenStore(2, 0, 0, 0x2204, NULL);
     CHECK(my && CertAddCertificateLinkToStore(my, copy, 4, NULL));

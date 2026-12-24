@@ -5,6 +5,7 @@ static const Bytes root_certificates[] = {
 #include "root_certificates.inc"
 };
 extern int wxe_certificate_time(Bytes *, AuthTime *);
+#include "cert_named_store.h"
 
 static int certificate_metadata(Bytes bytes, AuthCertificate *cert) {
     Bytes outer, tbs, version, v, validity, extensions, signature;
@@ -37,10 +38,10 @@ CertOpenStore(uintptr_t provider, u32 encoding, uintptr_t crypt, u32 flags, cons
         return publish(obj, &handle, NULL, 2) ? handle : 0;
     }
     // CERT_STORE_PROV_SYSTEM_A/W, CURRENT_USER and LOCAL_MACHINE. The other
-    // stores of Windows exist but hold nothing.
+    // stores of Windows exist but hold nothing. Programs can add their own.
     u32 location = flags >> 16;
     if ((provider != 9 && provider != 10) || !name || crypt ||
-        (location != 1 && location != 2) || (flags & 0xffff & ~0xd205u))
+        (location != 1 && location != 2) || (flags & 0xffff & ~0xf205u))
         return error(50);
     static const char *const stores[] = {"ROOT", "AUTHROOT", "MY", "CA", "TRUST", "DISALLOWED",
                                          "TRUSTEDPUBLISHER", "TRUSTEDPEOPLE", "ADDRESSBOOK"};
@@ -53,7 +54,7 @@ CertOpenStore(uintptr_t provider, u32 encoding, uintptr_t crypt, u32 flags, cons
         } while (ch == (u8)stores[which][i] && stores[which][i++]);
         if (!ch && !stores[which][i ? i - 1 : 0]) break;
     }
-    if (which == sizeof stores / sizeof *stores) return error(2);
+    if (which == sizeof stores / sizeof *stores) return open_named(name, provider == 10, location, flags);
     Object *obj = malloc(sizeof *obj);
     if (!obj) return error(NO_MEMORY);
     obj->bytes = NULL;
@@ -163,8 +164,9 @@ CertEnumCertificatesInStore(uintptr_t handle, const WxeCertContext *previous) {
             }
         }
     }
-    if (provider == 2) {
+    if (provider == 2 || provider == NAMED_STORE) {
         lock();
+        while (index < store->count && !store->entries[index].data) ++index;
         if (index < store->count)
             data = (Bytes){store->entries[index].data, store->entries[index].count};
         unlock();
@@ -209,7 +211,7 @@ CertAddEncodedCertificateToStore(uintptr_t handle, u32 encoding, const u8 *data,
     if (disposition != 1 && disposition != 2 && disposition != 4) return error(50);
     Object *store = acquire(handle, 1, 0);
     if (!store) return error(INVALID_HANDLE);
-    if (store->provider != 2) {
+    if (store->provider != 2 && (store->provider != NAMED_STORE || !(store->ready & 2))) {
         drop(store);
         return error(5);
     }
@@ -224,7 +226,7 @@ CertAddEncodedCertificateToStore(uintptr_t handle, u32 encoding, const u8 *data,
     if (disposition != 4) {
         for (u32 i = 0; i < store->count; ++i) {
             Blob b = store->entries[i];
-            if (b.count == bytes && !__builtin_memcmp(b.data, copy, bytes)) {
+            if (b.data && b.count == bytes && !__builtin_memcmp(b.data, copy, bytes)) {
                 index = i;
                 break;
             }
@@ -233,12 +235,19 @@ CertAddEncodedCertificateToStore(uintptr_t handle, u32 encoding, const u8 *data,
     u32 code = 0;
     if (index < store->count) {
         if (disposition == 1) code = 0x80092005u; // CRYPT_E_EXISTS
-    } else if (index >= 32) code = NO_MEMORY;
+    } else if (index >= STORE_ENTRIES) code = NO_MEMORY;
     else {
         store->entries[store->count++] = (Blob){bytes, copy};
         copy = NULL;
     }
+    int added = !copy;
     unlock();
+    if (added && store->provider == NAMED_STORE && (code = save_named(store, data, bytes))) {
+        lock();
+        free(store->entries[index].data);
+        store->entries[index] = (Blob){0};
+        unlock();
+    }
     drop(store);
     free(copy);
     if (out && !code) *out = expose(c, handle, index);
@@ -256,6 +265,31 @@ CertAddCertificateContextToStore(uintptr_t handle, ContextPointer c, u32 disposi
 int WIN(CertAddCertificateLinkToStore, 16)
 CertAddCertificateLinkToStore(uintptr_t handle, ContextPointer c, u32 disposition, ContextPointer *out) {
     return CertAddCertificateContextToStore(handle, c, disposition, out);
+}
+
+// The context is released in every case. It must come from its store.
+int WIN(CertDeleteCertificateFromStore, 4) CertDeleteCertificateFromStore(const WxeCertContext *value) {
+    if (!value) return error(BAD_ARGUMENT);
+    Object *store = acquire((uintptr_t)value->store, 1, 0);
+    u32 next = 0, code = store ? 5 : INVALID_HANDLE; // a system store is fixed
+    if (!context_ref(value, 1, (uintptr_t)value->store, &next)) code = BAD_ARGUMENT;
+    else {
+        if (store && (store->provider == 2 || (store->provider == NAMED_STORE && (store->ready & 2)))) {
+            code = store->provider == NAMED_STORE ? remove_named(store, value->encoded, value->size) : 0;
+            lock();
+            Blob *b = store->entries + next - 1;
+            if (!code && next <= store->count && b->data && b->count == value->size &&
+                !__builtin_memcmp(b->data, value->encoded, b->count)) {
+                free(b->data);
+                *b = (Blob){0};
+            }
+            unlock();
+        }
+        context_ref(value, 0, 0, NULL);
+        context_ref(value, 0, 0, NULL);
+    }
+    if (store) drop(store);
+    return code ? error(code) : 1;
 }
 
 // Every store is already in its final state: the system stores are fixed and

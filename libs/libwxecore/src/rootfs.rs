@@ -4173,6 +4173,7 @@ crypt32.dll!CertGetNameStringW=forward:wxegdi.dll!CertGetNameStringW
 crypt32.dll!CertCloseStore=forward:wxegdi.dll!CertCloseStore
 crypt32.dll!CertDuplicateStore=forward:wxegdi.dll!CertDuplicateStore
 crypt32.dll!CertOpenStore=forward:wxegdi.dll!CertOpenStore
+crypt32.dll!CertDeleteCertificateFromStore=forward:wxegdi.dll!CertDeleteCertificateFromStore
 crypt32.dll!CertGetCertificateChain=forward:wxegdi.dll!CertGetCertificateChain
 crypt32.dll!CertDuplicateCertificateChain=forward:wxegdi.dll!CertDuplicateCertificateChain
 crypt32.dll!CertFreeCertificateChainEngine=forward:wxegdi.dll!CertFreeCertificateChainEngine
