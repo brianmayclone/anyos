@@ -31,6 +31,11 @@ pub(crate) const RECV_BUF_INITIAL_CAP: usize = 64 * 1024;
 /// Maximum segment size (standard Ethernet MTU minus IP+TCP headers).
 pub(crate) const MSS: usize = 1460;
 pub(crate) const MSS_V6: usize = MSS - 20;
+/// What a peer accepts that names no size (RFC 9293, 3.7.1).
+const DEFAULT_MSS: u16 = 536;
+const DEFAULT_MSS_V6: u16 = 1220;
+/// Nobody may force us into tiny segments.
+const MIN_MSS: u16 = 88;
 /// Leave room for IPv4 and TCP headers within the 16-bit IP length.
 pub(crate) const LOOPBACK_PAYLOAD: usize = 60 * 1024;
 /// Base retransmission timeout in ticks (3 seconds at 100 Hz).
@@ -157,6 +162,8 @@ pub(crate) struct Tcb {
     pub snd_una: u32, // oldest unacknowledged
     pub snd_nxt: u32, // next to send
     pub snd_wnd: u32, // send window (scaled by snd_wnd_shift)
+    /// Largest segment for the other side and the path to it.
+    pub snd_mss: u16,
 
     // ── Receive sequence variables ──
     pub rcv_irs: u32, // initial receive sequence number
@@ -233,6 +240,7 @@ impl Tcb {
             snd_una: iss,
             snd_nxt: iss,
             snd_wnd: 0,
+            snd_mss: MSS as u16,
             rcv_irs: 0,
             rcv_nxt: 0,
             snd_wnd_shift: 0,
@@ -290,6 +298,12 @@ impl Tcb {
             && self.parent_listener == Some(listener as u16)
             && !self.accepted
             && matches!(self.state, TcpState::Established | TcpState::CloseWait)
+    }
+
+    /// The SYN of the other side names the largest segment it accepts.
+    pub(super) fn learn_mss(&mut self, named: Option<u16>) {
+        let default = if self.is_ipv6 { DEFAULT_MSS_V6 } else { DEFAULT_MSS };
+        self.snd_mss = named.filter(|size| *size != 0).unwrap_or(default).max(MIN_MSS);
     }
 
     /// Compute the receive window value to advertise (scaled down by rcv_wnd_shift).

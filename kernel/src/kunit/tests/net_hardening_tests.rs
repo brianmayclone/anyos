@@ -36,6 +36,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "trace_udp_probe_answers_match", run: test_trace_udp },
         TestCase { name: "trace_tcp_probe_answers_match", run: test_trace_tcp },
         TestCase { name: "tcp_connect_status_ignores_recycled_slot", run: test_tcp_slot_identity },
+        TestCase { name: "tcp_segments_fit_peer_and_path", run: test_tcp_segment_size },
         TestCase { name: "dns_waits_for_the_reply_to_its_query", run: test_dns_reply },
     ],
 };
@@ -279,6 +280,13 @@ fn test_tcp_slot_identity(ctx: &mut TestContext) {
     ctx.expect_true(own == ConnectStatus::Established, "own connection is reported");
     ctx.expect_true(foreign == ConnectStatus::Failed, "a recycled slot counts as failed");
     ctx.expect_true(untouched, "the other connection is not removed");
+}
+
+fn test_tcp_segment_size(ctx: &mut TestContext) {
+    let sizes = crate::net::tcp::stream::kunit_segment_sizes();
+    ctx.expect_true(sizes == [536, 1460, 1388, 1388, 1260, 0], "segments fit the other side and the path");
+    let sizes = crate::net::tcp::stream::kunit_segment_sizes_v6();
+    ctx.expect_true(sizes == [1220, 1440, 1368, 1240], "the same over IPv6");
 }
 
 fn test_dns_reply(ctx: &mut TestContext) {

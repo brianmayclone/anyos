@@ -159,6 +159,17 @@ pub fn handle_icmpv6(stack: &super::namespace::NetworkNamespace, pkt: &Ipv6Packe
             compute_icmpv6_checksum(&mut reply, &src, &pkt.src);
             super::ipv6::send_ipv6_from(stack, Some(src), pkt.src, super::ipv6::PROTO_ICMPV6, &reply, 64);
         }
+        // Packet too big. The quoted packet is one of ours.
+        2 if data.len() >= 56 && data[14] == super::ipv6::PROTO_TCP => {
+            use super::types::IpAddr;
+            let address = |at: usize| {
+                let mut ip = [0u8; 16];
+                ip.copy_from_slice(&data[at..at + 16]);
+                IpAddr::V6(Ipv6Addr(ip))
+            };
+            let mtu = u32::from_be_bytes([data[4], data[5], data[6], data[7]]) as usize;
+            super::tcp::stream::too_big(stack, address(16), address(32), &data[48..], mtu);
+        }
         ICMPV6_ECHO_REPLY => {
             // Traceroute identifiers belong only to its private pending queue.
             if data.len() >= 8 && u16::from_be_bytes([data[4],data[5]]) != 1 { return; }

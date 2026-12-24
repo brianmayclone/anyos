@@ -143,6 +143,7 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
                                 tcb.parent_listener = Some(lid as u16);
                                 tcb.last_send_tick = crate::arch::hal::timer_current_ticks();
                                 // Store peer's window scale if present (RFC 7323)
+                                tcb.learn_mss(seg.peer_mss);
                                 if let Some(shift) = seg.wscale {
                                     tcb.snd_wnd_shift = shift;
                                     tcb.rcv_wnd_shift = OUR_WINDOW_SHIFT;
@@ -382,6 +383,7 @@ fn handle_syn_sent(tcb: &mut Tcb, seg: &TcpSegment) -> Option<DeferredSend> {
             tcb.snd_una = seg.ack;
             // SYN-ACK window is NOT scaled (RFC 7323)
             tcb.snd_wnd = seg.window as u32;
+            tcb.learn_mss(seg.peer_mss);
             if let Some(shift) = seg.wscale {
                 tcb.snd_wnd_shift = shift;
                 tcb.rcv_wnd_shift = OUR_WINDOW_SHIFT;
@@ -654,6 +656,7 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
                                 tcb.snd_nxt = tcb.snd_iss.wrapping_add(1);
                                 tcb.parent_listener = Some(lid as u16);
                                 tcb.last_send_tick = crate::arch::hal::timer_current_ticks();
+                                tcb.learn_mss(seg.peer_mss);
                                 if let Some(shift) = seg.wscale {
                                     tcb.snd_wnd_shift = shift;
                                     tcb.rcv_wnd_shift = OUR_WINDOW_SHIFT;

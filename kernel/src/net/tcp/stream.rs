@@ -70,11 +70,111 @@ fn connected(t: &Tcb) -> bool {
 
 pub(super) fn mss(t: &Tcb) -> usize {
     // The basic IPv6 header uses twenty bytes more than IPv4.
-    if t.is_ipv6 {
-        MSS_V6
-    } else {
-        MSS
+    let own = if t.is_ipv6 { MSS_V6 } else { MSS };
+    own.min(t.snd_mss as usize)
+}
+
+/// A router could not pass on a packet of this connection. Returns true if
+/// smaller segments are used from now on.
+fn shrink(t: &mut Tcb, seq: u32, mtu: usize, now: u32) -> bool {
+    let (headers, least) = if t.is_ipv6 { (60, 1280) } else { (40, 576) };
+    let size = mtu.max(least) - headers;
+    // Only a quoted packet that is on its way can be genuine.
+    if !connected(t) || seq.wrapping_sub(t.snd_una) as usize >= in_flight(t) || size >= mss(t) {
+        return false;
     }
+    t.snd_mss = size as u16;
+    t.retransmit_count = 0;
+    if t.stream.key != 0 {
+        // Send everything again that is not acknowledged.
+        t.snd_nxt = t.snd_una;
+        t.stream.short_end = None;
+        t.dup_ack_count = 0;
+    } else {
+        t.last_send_tick = now.wrapping_sub(RETRANSMIT_TICKS);
+    }
+    true
+}
+
+/// "Packet too big" for a TCP packet of ours. `quoted` starts at its TCP header.
+pub(in crate::net) fn too_big(
+    stack: &NetworkNamespace,
+    local: crate::net::types::IpAddr,
+    remote: crate::net::types::IpAddr,
+    quoted: &[u8],
+    mtu: usize,
+) {
+    use crate::net::types::IpAddr;
+    let Some(head) = quoted.get(..8) else { return };
+    let ports = (u16::from_be_bytes([head[0], head[1]]), u16::from_be_bytes([head[2], head[3]]));
+    let seq = u32::from_be_bytes([head[4], head[5], head[6], head[7]]);
+    let mut connections = stack.tcp.lock();
+    let Some(table) = connections.as_mut() else { return };
+    for (id, slot) in table.iter_mut().enumerate() {
+        let Some(t) = slot.as_mut().filter(|t| (t.local_port, t.remote_port) == ports) else { continue };
+        let ends = if t.is_ipv6 {
+            (IpAddr::V6(t.local_ip6), IpAddr::V6(t.remote_ip6))
+        } else {
+            (IpAddr::V4(t.local_ip), IpAddr::V4(t.remote_ip))
+        };
+        if ends != (local, remote) {
+            continue;
+        }
+        if shrink(t, seq, mtu, timer_current_ticks()) && t.stream.key != 0 {
+            let key = t.stream.key;
+            drop(connections);
+            pump_in(stack, id as u32, key);
+        }
+        return;
+    }
+}
+
+/// KUnit hook: segment sizes before and after each step.
+#[cfg(feature = "kunit")]
+pub(crate) fn kunit_segment_sizes() -> [usize; 6] {
+    let ip = crate::net::types::Ipv4Addr([10, 255, 0, 1]);
+    let mut t = Tcb::new(ip, 61001, ip, 443);
+    t.state = TcpState::Established;
+    t.snd_wnd = 65535;
+    t.stream.key = 1;
+    t.send_buf.extend([0u8; 4000]);
+    t.learn_mss(None);
+    let unnamed = next_len(&t, 0);
+    t.learn_mss(Some(9000));
+    let large = next_len(&t, 0);
+    t.learn_mss(Some(1388));
+    let named = next_len(&t, 0);
+    t.snd_nxt = t.snd_una.wrapping_add(2776);
+    // Neither a sequence number that was never sent nor a larger size count.
+    let (seq, end) = (t.snd_una, t.snd_nxt);
+    let refused = shrink(&mut t, end, 1300, 0) || shrink(&mut t, seq, 1500, 0);
+    let kept = if refused { 0 } else { mss(&t) };
+    let shrunk = if shrink(&mut t, seq, 1300, 0) { next_len(&t, 0) } else { 0 };
+    [unnamed, large, named, kept, shrunk, in_flight(&t)]
+}
+
+/// KUnit hook: the same for IPv6: unnamed, large, named, after a router's report.
+#[cfg(feature = "kunit")]
+pub(crate) fn kunit_segment_sizes_v6() -> [usize; 4] {
+    let mut address = [0u8; 16];
+    (address[0], address[1], address[15]) = (0xfd, 1, 1);
+    let ip = crate::net::types::Ipv6Addr(address);
+    let mut t = Tcb::new_v6(ip, 61001, ip, 443);
+    t.state = TcpState::Established;
+    t.snd_wnd = 65535;
+    t.stream.key = 1;
+    t.send_buf.extend([0u8; 4000]);
+    let mut sizes = [0; 4];
+    for (size, named) in sizes.iter_mut().zip([None, Some(9000), Some(1368)]) {
+        t.learn_mss(named);
+        *size = next_len(&t, 0);
+    }
+    t.snd_nxt = t.snd_una.wrapping_add(1368);
+    let seq = t.snd_una;
+    if shrink(&mut t, seq, 1300, 0) {
+        sizes[3] = next_len(&t, 0);
+    }
+    sizes
 }
 
 pub(super) fn in_flight(t: &Tcb) -> usize {
