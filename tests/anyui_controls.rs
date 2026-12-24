@@ -68,6 +68,8 @@ mod color;
 mod control;
 #[path = "../libs/libanyui/src/motion.rs"]
 mod motion;
+#[path = "../libs/libanyui/src/caret.rs"]
+mod caret;
 #[path = "../libs/libanyui/src/controls/radio_button.rs"]
 mod radio_button;
 #[path = "../libs/librender/src/rect.rs"]
@@ -170,9 +172,7 @@ mod draw {
     ) {
         unreachable!()
     }
-    pub fn draw_rounded_border(_: &Surface, _: i32, _: i32, _: u32, _: u32, _: u32, _: u32) {
-        unreachable!()
-    }
+    pub fn draw_rounded_border(_: &Surface, _: i32, _: i32, _: u32, _: u32, _: u32, _: u32) {}
     pub fn text_size_at(text: &[u8], size: u16) -> (u32,u32) {
         (theme::scale(text.len() as u32 * 8),size as u32)
     }
@@ -207,9 +207,7 @@ mod draw {
             core::str::from_utf8(&text[..end]).unwrap().chars().count() as u32 * 8
         })
     }
-    pub fn draw_text_sized(_: &Surface, _: i32, _: i32, _: u32, _: &[u8], _: u16) {
-        unreachable!()
-    }
+    pub fn draw_text_sized(_: &Surface, _: i32, _: i32, _: u32, _: &[u8], _: u16) {}
 }
 use control::{Control, ControlBase, TextControlBase};
 #[test]
@@ -941,4 +939,54 @@ fn arrow_keys_move_between_the_rows_of_a_list() {
     assert_eq!(next_row(&all, 2, KEY_RIGHT), None);
     all[1].base_mut().tab_index = control::NO_TAB_STOP;
     assert!(!control::tab_stop(&all, 2));
+}
+
+#[test]
+fn the_text_cursor_blinks_and_stays_visible_while_typing() {
+    use caret::{Clock, HALF_MS};
+    let mut clock = Clock::default();
+    // Without a text field nothing wakes the program.
+    assert!(!clock.update(0, None));
+    assert_eq!(clock.wait_ms(0), None);
+
+    assert!(clock.update(1000, Some(7)));
+    assert_eq!(clock.wait_ms(1000), Some(HALF_MS));
+    assert!(!clock.update(1000 + HALF_MS - 1, Some(7)));
+    assert!(clock.update(1000 + HALF_MS, Some(7)));
+    assert!(clock.update(1000 + 2 * HALF_MS, Some(7)));
+    // A key shows a hidden cursor and starts the time again.
+    assert!(clock.update(1000 + 3 * HALF_MS, Some(7)));
+    let typed = 1010 + 3 * HALF_MS;
+    clock.wake(typed);
+    assert!(clock.update(typed, Some(7)));
+    assert!(!clock.update(typed + HALF_MS - 1, Some(7)));
+    // Hidden and quiet while another window has the keys.
+    clock.leave();
+    assert!(clock.update(typed + 100, Some(7)));
+    assert!(!clock.update(typed + 5000, Some(7)));
+    assert_eq!(clock.wait_ms(typed + 5000), None);
+    // The next field starts visible.
+    assert!(clock.update(typed + 6000, Some(8)));
+    assert_eq!(clock.wait_ms(typed + 6000), Some(HALF_MS));
+    assert!(!clock.update(typed + 6100, None));
+    assert_eq!(clock.wait_ms(typed + 6100), None);
+}
+
+#[test]
+fn an_empty_field_shows_the_text_cursor_before_its_hint() {
+    let mut f = field("");
+    f.placeholder = b"Password".to_vec();
+    f.text_base.base.w = 180;
+    f.text_base.base.h = 30;
+    // One row through the text, without the edges of the frame.
+    let paint = |f: &textfield::TextField| {
+        let mut pixels = vec![0xff101010u32; 200 * 40];
+        f.render(&draw::Surface(pixels.as_mut_ptr(), 200, 40), 0, 0);
+        let accent = theme::colors().accent;
+        pixels[200 * 15 + 4..200 * 15 + 176].iter().filter(|&&p| p == accent).count()
+    };
+    assert_eq!(paint(&f), 0);
+    f.handle_focus();
+    assert_eq!(paint(&f), 2);
+    assert!(f.has_caret());
 }

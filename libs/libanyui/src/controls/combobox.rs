@@ -303,7 +303,7 @@ impl Control for ComboBox {
                 0
             };
             let cursor_x = text_x + cursor_px - crate::theme::scale_i32(self.scroll_x);
-            crate::draw::fill_rect(&content, cursor_x, ty, 2, font_size as u32, text_color);
+            crate::caret::draw(&content, cursor_x, ty, crate::theme::scale(2), font_size as u32, text_color);
         }
 
         super::chrome::draw_symbol(
@@ -313,6 +313,10 @@ impl Control for ComboBox {
             super::chrome::Symbol::Down,
             if ctx.disabled { tc.text_disabled } else { tc.text_secondary },
         );
+    }
+
+    fn has_caret(&self) -> bool {
+        self.editable
     }
 
     fn is_interactive(&self) -> bool {

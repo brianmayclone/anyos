@@ -1633,7 +1633,7 @@ impl Control for RichTextEditor {
                 let px = self.style_px(&st);
                 let ch = Self::line_height_px(px).min(line.h);
                 let cy = y + line.y - sc + (line.h - ch);
-                crate::draw::fill_rect(&clipped, x + cx, cy, crate::theme::scale(2), ch as u32, tc.accent);
+                crate::caret::draw(&clipped, x + cx, cy, crate::theme::scale(2), ch as u32, tc.accent);
             }
         }
 
@@ -1657,6 +1657,10 @@ impl Control for RichTextEditor {
     fn is_interactive(&self) -> bool {
         true
     }
+    fn has_caret(&self) -> bool {
+        true
+    }
+
     fn accepts_focus(&self) -> bool {
         true
     }

@@ -78,6 +78,7 @@ pub mod font_bitmap;
 pub mod icons;
 mod layout;
 mod marshal;
+mod caret;
 mod motion;
 mod sort_key;
 mod glide;
@@ -482,6 +483,7 @@ pub(crate) struct AnyuiState {
     // ── Timers ───────────────────────────────────────────────────────
     pub timers: timer::TimerState,
     pub motion_clock: motion::Clock,
+    pub caret: caret::Clock,
 
     // ── Dirty tracking (push-based, avoids per-frame O(n) scans) ─────
     /// True when at least one control has been marked dirty since last render.
@@ -676,6 +678,7 @@ pub extern "C" fn anyui_init() -> u32 {
             incoming_release_pending: false,
             timers: timer::TimerState::new(),
             motion_clock: motion::Clock::default(),
+            caret: caret::Clock::default(),
             needs_repaint: true,
             needs_layout: true,
             last_keycode: 0,

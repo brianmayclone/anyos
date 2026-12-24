@@ -251,8 +251,12 @@ impl Control for AutoCompleteTextField {
                 0
             };
             let cursor_x = text_x + cursor_px - crate::theme::scale_i32(self.scroll_x);
-            crate::draw::fill_rect(surface, cursor_x, ty, 2, font_size as u32, text_color);
+            crate::caret::draw(surface, cursor_x, ty, crate::theme::scale(2), font_size as u32, text_color);
         }
+    }
+
+    fn has_caret(&self) -> bool {
+        true
     }
 
     fn is_interactive(&self) -> bool {

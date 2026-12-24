@@ -1234,6 +1234,10 @@ impl Control for TextEditor {
         true
     }
 
+    fn has_caret(&self) -> bool {
+        true
+    }
+
     fn accepts_focus(&self) -> bool {
         true
     }
@@ -1525,7 +1529,7 @@ impl Control for TextEditor {
                 let column = self.screen_column(row, self.cursor_col);
                 let cursor_x = text_x_base + column as i32 * s_char_w as i32 - s_scroll_x;
                 let cursor_w = crate::theme::scale(2);
-                crate::draw::fill_rect(
+                crate::caret::draw(
                     &inside,
                     cursor_x,
                     row_y + 1,

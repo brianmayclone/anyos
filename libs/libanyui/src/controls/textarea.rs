@@ -493,7 +493,7 @@ impl Control for TextArea {
                 self.width(col_slice, col_slice.len(), font_size) as i32;
             let cy = y + pad_y + (cur_line as i32) * lh - scaled_scroll_y;
             let cursor_w = crate::theme::scale(2);
-            crate::draw::fill_rect(
+            crate::caret::draw(
                 &clipped,
                 x + pad_x + cx_offset,
                 cy,
@@ -530,6 +530,10 @@ impl Control for TextArea {
     fn is_interactive(&self) -> bool {
         true
     }
+    fn has_caret(&self) -> bool {
+        true
+    }
+
     fn accepts_focus(&self) -> bool {
         true
     }

@@ -228,30 +228,35 @@ impl Control for SearchField {
                 &self.text_base.text,
                 font_size,
             );
+        }
 
-            if self.focused {
-                let cursor = self.cursor_pos.min(self.text_base.text.len());
-                let cursor_px =
-                    crate::draw::text_width_n_at(&self.text_base.text, cursor, font_size) as i32;
-                let cursor_w = crate::theme::scale(2);
-                let cursor_h =
-                    (font_size as u32 + crate::theme::scale(4)).min(h.saturating_sub(2).max(1));
-                let cursor_y = y + ((h as i32 - cursor_h as i32) / 2).max(0);
-                crate::draw::fill_rect(
-                    &clipped,
-                    text_x + cursor_px,
-                    cursor_y,
-                    cursor_w,
-                    cursor_h,
-                    tc.accent,
-                );
-            }
+        // Also in front of the placeholder of an empty field.
+        if self.focused {
+            let cursor = self.cursor_pos.min(self.text_base.text.len());
+            let cursor_px =
+                crate::draw::text_width_n_at(&self.text_base.text, cursor, font_size) as i32;
+            let cursor_w = crate::theme::scale(2);
+            let cursor_h =
+                (font_size as u32 + crate::theme::scale(4)).min(h.saturating_sub(2).max(1));
+            let cursor_y = y + ((h as i32 - cursor_h as i32) / 2).max(0);
+            crate::caret::draw(
+                &clipped,
+                text_x + cursor_px,
+                cursor_y,
+                cursor_w,
+                cursor_h,
+                tc.accent,
+            );
         }
     }
 
     fn is_interactive(&self) -> bool {
         !self.text_base.base.disabled
     }
+    fn has_caret(&self) -> bool {
+        true
+    }
+
     fn accepts_focus(&self) -> bool {
         !self.text_base.base.disabled
     }

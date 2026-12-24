@@ -608,6 +608,11 @@ fn on_submit(&self, f: impl FnMut(&SubmitEvent) + 'static)   // Enter key
 
 Use `set_text()` / `get_text()` from Control base to read/write content.
 
+The text cursor of every control with text input blinks by itself, also in
+an empty field. It is visible at once after a key or a click and hidden while
+another window has the keys. Controls inside libanyui draw it with
+`caret::draw` and answer `has_caret()`; only its place is painted again.
+
 ### TextArea
 
 Multi-line text input.

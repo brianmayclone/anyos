@@ -985,6 +985,11 @@ pub trait Control {
         self.is_interactive()
     }
 
+    /// Whether the focused control shows a blinking text cursor now.
+    fn has_caret(&self) -> bool {
+        false
+    }
+
     /// Whether this control displays text (and supports TextStyle properties).
     #[allow(dead_code)]
     fn is_text_control(&self) -> bool {

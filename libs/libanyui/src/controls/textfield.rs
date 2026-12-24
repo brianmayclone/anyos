@@ -483,7 +483,7 @@ impl Control for TextField {
                     && self.cursor_pos >= a
                     && (self.cursor_pos < b || b == self.text_base.text.len())
                 {
-                    crate::draw::fill_rect(
+                    crate::caret::draw(
                         &clipped,
                         pos(self.cursor_pos),
                         top,
@@ -537,24 +537,29 @@ impl Control for TextField {
 
             // Draw text.
             crate::draw::draw_text_sized(&clipped, text_x, text_y, text_color, &display, font_size);
+        }
 
-            // Cursor.
-            if self.focused {
-                let cursor = self.display_offset(self.cursor_pos);
-                let cursor_px = crate::draw::text_width_n_at(&display, cursor, font_size) as i32;
-                let cx = text_x + cursor_px;
-                let cursor_w = crate::theme::scale(2);
-                let cursor_h =
-                    (font_size as u32 + crate::theme::scale(4)).min(h.saturating_sub(2).max(1));
-                let cursor_y = y + ((h as i32 - cursor_h as i32) / 2).max(0);
-                crate::draw::fill_rect(&clipped, cx, cursor_y, cursor_w, cursor_h, accent);
-            }
+        // Cursor, also in front of the placeholder of an empty field.
+        if self.focused {
+            let display = self.display_text();
+            let cursor = self.display_offset(self.cursor_pos);
+            let cursor_px = crate::draw::text_width_n_at(&display, cursor, font_size) as i32;
+            let cx = text_x + cursor_px;
+            let cursor_w = crate::theme::scale(2);
+            let cursor_h =
+                (font_size as u32 + crate::theme::scale(4)).min(h.saturating_sub(2).max(1));
+            let cursor_y = y + ((h as i32 - cursor_h as i32) / 2).max(0);
+            crate::caret::draw(&clipped, cx, cursor_y, cursor_w, cursor_h, accent);
         }
     }
 
     fn is_interactive(&self) -> bool {
         !self.text_base.base.disabled
     }
+    fn has_caret(&self) -> bool {
+        true
+    }
+
     fn accepts_focus(&self) -> bool {
         !self.text_base.base.disabled
     }

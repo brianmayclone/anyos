@@ -1536,7 +1536,7 @@ impl Control for DataGrid {
                             let cursor_prefix = &text[..self.edit_cursor.min(text.len())];
                             let (prefix_w, _) = crate::draw::text_size_at(cursor_prefix, fs);
                             let caret_x = text_x + prefix_w as i32 + 1;
-                            crate::draw::fill_rect(
+                            crate::caret::draw(
                                 &cell_clip,
                                 caret_x,
                                 row_y + 5,
@@ -2321,6 +2321,10 @@ impl Control for DataGrid {
             }
         }
         EventResponse::CONSUMED
+    }
+
+    fn has_caret(&self) -> bool {
+        self.is_editing()
     }
 
     fn accepts_focus(&self) -> bool {

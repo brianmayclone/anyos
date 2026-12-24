@@ -92,6 +92,9 @@ pub fn run() {
         if let Some(wait) = st.motion_clock.wait_ms(now) {
             min_wait = min_wait.min(wait);
         }
+        if let Some(wait) = st.caret.wait_ms(now) {
+            min_wait = min_wait.min(wait);
+        }
 
         // Tooltip delay: wake up when tooltip should appear
         if st.tooltip_pending_id.is_some() {
@@ -592,9 +595,15 @@ pub fn run_once() -> u32 {
 
             match ev[0] {
                 compositor::EVT_FOCUS_GAINED => {
+                    if holds_focus(st, win_id) {
+                        st.caret.wake(crate::syscall::uptime_ms());
+                    }
                     fire_event_callback(&st.controls, win_id, control::EVENT_FOCUS, &mut pending_cbs);
                 }
                 compositor::EVT_FOCUS_LOST => {
+                    if holds_focus(st, win_id) {
+                        st.caret.leave();
+                    }
                     // The other window gets to know when the keys are released.
                     st.tracked_modifiers = 0;
                     // The compositor drops a hidden cursor with the focus.
@@ -769,6 +778,7 @@ pub fn run_once() -> u32 {
                 }
 
                 compositor::EVT_MOUSE_DOWN => {
+                    st.caret.wake(crate::syscall::uptime_ms());
                     dismiss_tooltip(st);
                     // arg1=local_x, arg2=local_y (physical), arg3=buttons|modifiers<<8.
                     // Convert to logical pixels for the control tree.
@@ -1268,6 +1278,9 @@ pub fn run_once() -> u32 {
                     let focused = st.focused.filter(|&id| {
                         accepts_input(&st.controls, win_id, id)
                     });
+                    if focused.is_some() {
+                        st.caret.wake(crate::syscall::uptime_ms());
+                    }
                     if let Some(focus_id) = focused {
                         if let Some(idx) = control::find_idx(&st.controls, focus_id) {
                             let resp =
@@ -2145,6 +2158,8 @@ pub fn run_once() -> u32 {
         st.motion_clock.finish(now, due, active);
     }
 
+    blink(st, now);
+
     // ── Phase 3.7: Compute per-window dirty flags + dirty rects ─────
     // Push-based: only scan when mark_dirty() was called since last render.
     // On idle frames (no events, no timers), this entire phase is skipped.
@@ -2516,6 +2531,41 @@ fn fire_key_callback(
 
 /// A stored focus or pointer capture can outlive the panel that owned it.
 /// Walk the same enabled, visible path for keyboard, Tab and captured input.
+/// Whether the focused control belongs to this window.
+fn holds_focus(st: &crate::AnyuiState, window: ControlId) -> bool {
+    st.focused.is_some_and(|id| accepts_input(&st.controls, window, id))
+}
+
+/// Show or hide the text cursor of the focused control when its time comes.
+fn blink(st: &mut crate::AnyuiState, now: u32) {
+    let owner = st.focused.filter(|&id| {
+        control::find_idx(&st.controls, id).is_some_and(|i| st.controls[i].has_caret())
+    });
+    if !st.caret.update(now, owner) {
+        return;
+    }
+    let Some(id) = owner else { return };
+    let window = (0..st.windows.len())
+        .find(|&i| accepts_input(&st.controls, st.windows[i], id));
+    match (window, crate::caret::area()) {
+        // Nothing else to paint: only the place of the cursor.
+        (Some(i), Some((x, y, w, h))) if !st.needs_repaint => {
+            let cw = &mut st.comp_windows[i];
+            if !cw.dirty || cw.dirty_rect.is_some() {
+                cw.dirty = true;
+                cw.dirty_rect = Some(union_rect(cw.dirty_rect, x, y, w, h));
+            }
+        }
+        (Some(_), _) => {
+            if let Some(i) = control::find_idx(&st.controls, id) {
+                st.controls[i].base_mut().mark_dirty();
+                st.needs_repaint = true;
+            }
+        }
+        _ => {}
+    }
+}
+
 fn accepts_input(controls: &[Box<dyn Control>], window: ControlId, mut id: ControlId) -> bool {
     let mut child_x = None;
     for _ in 0..controls.len() {
