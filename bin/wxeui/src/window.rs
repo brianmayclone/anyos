@@ -118,6 +118,7 @@ pub fn run(args: &str) {
     }
     if embedded {
         embed(true);
+        win.set_color(0); // the containing window shows until the first picture
     }
     win.on_focus(move |_| {
         if surface.foreground.swap(1, Ordering::AcqRel) == 0 {
@@ -139,6 +140,7 @@ pub fn run(args: &str) {
     canvas.set_size(lw, lh);
     canvas.set_interactive(true);
     win.add(&canvas);
+    controls.borrow_mut().set_canvas(*canvas);
     // A desktop-mode PE keeps its monitor-sized drawable when the user
     // temporarily leaves fullscreen. Project pointer coordinates through
     // the same viewport as the scaled canvas.
@@ -331,6 +333,7 @@ pub fn run(args: &str) {
     let mut custom_frame = frame != 0;
     // Native size while the host carries a lent child.
     let mut carried = None;
+    let mut loaned = false;
     let mut pump = move || {
         if surface.closed.load(Ordering::Acquire) != 0 {
             ui::quit();
@@ -453,6 +456,7 @@ pub fn run(args: &str) {
             surface.mark_placed();
             true
         });
+        controls.fit_backdrop();
         let style = surface.window_style.load(Ordering::Acquire);
         let lent = surface.lent.load(Ordering::Acquire);
         let loan = (lent != 0 && surface.child_visibility(lent) == Some(true))
@@ -462,6 +466,18 @@ pub fn run(args: &str) {
             let end = |at: u32, size: u32, own: u32| (at as i32 + size as i32).max(own as i32).max(1) as u32;
             (end(x, w, dimensions.0), end(y, h, dimensions.1))
         });
+        // Only the lent child is on screen, never the picture of its hidden
+        // window. What the child leaves open shows the containing window.
+        if (lent != 0) != loaned {
+            loaned = lent != 0;
+            if loaned {
+                win.set_color(0);
+                pixels.fill(0);
+                canvas.clear(0);
+            } else {
+                surface.push(WM_PAINT, 0, 0); // covers the whole window again
+            }
+        }
         if size != carried && (size.is_some() || lent == 0) {
             let (w, h) = size.unwrap_or(dimensions);
             win.resize(dpi::logical_size(w, scale).max(1), dpi::logical_size(h, scale).max(1));
@@ -473,6 +489,7 @@ pub fn run(args: &str) {
             ipc::evt_chan_emit(ui::get_compositor_channel(),
                 &[0x103d, anyos_std::process::getpid(), frame, 0, 0]);
             embed(inside);
+            if inside { win.set_color(0); }
             embedded = inside;
             // Released windows return to their own place on the desktop.
             moved_while_hidden |= !inside;
@@ -601,7 +618,7 @@ pub fn run(args: &str) {
             native_position = win.get_position();
         }
         let frame = surface.frame_ready.load(Ordering::Acquire);
-        if frame == FRAME_CHILD {
+        if frame == FRAME_CHILD || frame == FRAME_CHILD_ALPHA {
             let target = surface.frame_child.load(Ordering::Relaxed);
             let size = surface.frame_size.load(Ordering::Relaxed);
             let (w, h) = (size & 0xffff, size >> 16);
@@ -612,11 +629,12 @@ pub fn run(args: &str) {
                 child_pixels.clear();
                 if child_pixels.try_reserve(count).is_ok() {
                     let src = (addr + PIXELS) as *const u32;
+                    let opaque = if frame == FRAME_CHILD_ALPHA { 0 } else { 0xff000000 };
                     for i in 0..count {
-                        child_pixels.push(unsafe { src.add(i).read_volatile() } | 0xff000000);
+                        child_pixels.push(unsafe { src.add(i).read_volatile() } | opaque);
                     }
                     surface.frame_ready.store(0, Ordering::Release);
-                    controls.present_child(target, &child_pixels, w, h);
+                    controls.present_child(target, &child_pixels, w, h, frame == FRAME_CHILD_ALPHA);
                     return;
                 }
             }
@@ -645,7 +663,8 @@ pub fn run(args: &str) {
             0xff000000
         };
         for (i, p) in pixels.iter_mut().enumerate() {
-            *p = unsafe { src.add(i).read_volatile() } | solid;
+            let pixel = unsafe { src.add(i).read_volatile() } | solid;
+            *p = if loaned { 0 } else { pixel };
         }
         surface.frame_ready.store(0, Ordering::Release);
         if !pixels.is_empty() {

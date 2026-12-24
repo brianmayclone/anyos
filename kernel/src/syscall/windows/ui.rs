@@ -449,6 +449,8 @@ struct ChildClass {
     bounds: [i32; 4],
     visible: bool,
     staged_paint: bool,
+    /// Frames carry premultiplied opacity (CHILD_LAYER 4).
+    pixel_alpha: bool,
     owner: u32,
     atom: u64,
     procedure: u64,
@@ -540,7 +542,7 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
             let bounds = [0, 0, args[4] as i32, args[5] as i32];
             let visible = flags & CHILD_HIDDEN == 0;
             process.ui.children.push(ChildClass {
-                hwnd, owner: s.owner, atom, procedure, creation, bounds, visible, staged_paint: false, clipboard_seen: None,
+                hwnd, owner: s.owner, atom, procedure, creation, bounds, visible, staged_paint: false, clipboard_seen: None, pixel_alpha: false,
             });
             if visible {
                 let _ = process.ui.damage.update(hwnd, bounds, None, false);
@@ -765,14 +767,14 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             }
             Some(1)
         }
-        CHILD_SPRITES if target.wrapping_sub(s.control_base) < CONTROL_LIMIT
+        CHILD_SPRITES if (target == s.shm || target.wrapping_sub(s.control_base) < CONTROL_LIMIT)
             && regs.r10 == u64::from(target) && a <= SPRITE_LIMIT as u64 => {
             if a == 0 { return send(nr, &[0], ""); }
             let bytes = helpers::copy_user_bytes(b, a as usize * SPRITE_BYTES, TEXT_CAP)?;
             request_bytes(surface, target, nr, &[a as u32], &bytes).map(u64::from)
         }
         CHILD_LAYER if target.wrapping_sub(s.control_base) < CONTROL_LIMIT
-            && regs.r10 == u64::from(target) && (1..=3).contains(&a) && c <= 255 => {
+            && regs.r10 == u64::from(target) && (1..=4).contains(&a) && c <= 255 => {
             send(nr, &[a as u32, b as u32, c as u32], "")
         }
         WINDOW_REGION if target == s.shm && regs.r10 == u64::from(target) => {
@@ -1967,6 +1969,14 @@ fn renderer_child(pd: u64, nr: u32, regs: &SyscallRegs) -> Option<u64> {
             !w.close_sent && w.quit.is_none())?;
         Some((*w, c.bounds))
     })??;
+    // The mode travels with each frame, whichever thread presents it.
+    if nr == CHILD_LAYER {
+        desktop(pd, |d| {
+            if let Some(child) = d.children.iter_mut().find(|c| c.hwnd == hwnd) {
+                child.pixel_alpha = regs.rdx == 4;
+            }
+        });
+    }
     if root.owner == scheduler::current_tid() {
         // The owner can use the same single-publication path for large
         // custom child images instead of synchronously staging every strip.
@@ -1980,6 +1990,8 @@ fn renderer_child(pd: u64, nr: u32, regs: &SyscallRegs) -> Option<u64> {
         GET_DC => Some(regs.r10),
         GET_RECT => Some(copy_rect(regs.rdx, 0, 0, bounds[2] as u32, bounds[3] as u32)),
         CONTROL_PIXELS => Some(publish_child_frame(pd, root, hwnd, regs).unwrap_or(0)),
+        // The other modes need the host, which only the owner may ask.
+        CHILD_LAYER => Some((regs.rdx == 4) as u64),
         _ => None,
     }
 }
@@ -2052,7 +2064,11 @@ fn publish_worker_frame(
             }
             surface.frame_child.store(child.unwrap_or(0), Ordering::Relaxed);
             surface.frame_size.store(w | (h << 16), Ordering::Relaxed);
-            surface.frame_ready.store(if child.is_some() { FRAME_CHILD } else { FRAME_ROOT }, Ordering::Release);
+            surface.frame_ready.store(match child {
+                None => FRAME_ROOT,
+                Some(hwnd) if d.children.iter().any(|c| c.hwnd == hwnd && c.pixel_alpha) => FRAME_CHILD_ALPHA,
+                Some(_) => FRAME_CHILD,
+            }, Ordering::Release);
             Some(1)
         })??;
         if result == 1 { return Some(result); }
@@ -2496,7 +2512,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         // that sees neither the pointer nor a key.
         s = input_window(pd).unwrap_or(s);
     }
-    if regs.r10 >= 0x4000_0000 && matches!(nr, GET_DC | GET_RECT | CONTROL_PIXELS) {
+    if regs.r10 >= 0x4000_0000 && matches!(nr, GET_DC | GET_RECT | CONTROL_PIXELS | CHILD_LAYER) {
         if let Some(result) = renderer_child(pd, nr, regs) { return result; }
     }
     // GetDC(hwnd) and a complete DIB transfer are usable by a renderer

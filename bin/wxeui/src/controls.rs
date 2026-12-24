@@ -65,6 +65,10 @@ struct Child {
 }
 
 impl Child {
+    fn pixel_alpha(&self) -> bool {
+        self.layer.is_some_and(|(flags, ..)| flags & 4 != 0)
+    }
+
     fn owner_drawn(&self) -> bool {
         matches!((self.kind, self.button_type), (STATIC, 13) | (BUTTON, 11))
     }
@@ -97,6 +101,10 @@ impl Child {
         *self.face.get_or_insert_with(|| {
             let view = ui::ImageView::new(0, 0);
             view.set_scale_mode(if icon { ui::SCALE_FIT } else { ui::SCALE_STRETCH });
+            if !icon {
+                // An empty ImageView draws a placeholder.
+                view.set_pixels(&[0], 1, 1);
+            }
             ctrl.add_child(view.id());
             view
         })
@@ -110,6 +118,19 @@ impl Child {
             face.set_pixels(pixels, width, height);
             return;
         };
+        if flags & 4 != 0 {
+            // DirectComposition works with premultiplied colors.
+            let mut frame = Vec::new();
+            if frame.try_reserve_exact(pixels.len()).is_err() { return; }
+            frame.extend(pixels.iter().map(|&pixel| {
+                let a = pixel >> 24;
+                if a == 0 || a == 255 { return if a == 0 { 0 } else { pixel }; }
+                let channel = |shift: u32| ((((pixel >> shift) & 255) * 255 + a / 2) / a).min(255) << shift;
+                a << 24 | channel(16) | channel(8) | channel(0)
+            }));
+            face.set_pixels(&frame, width, height);
+            return;
+        }
         // Apply the COLORREF key to the source before applying global alpha.
         // ImageView composites straight ARGB against the actual parent.
         let rgb = (key & 0xff00) | ((key & 255) << 16) | ((key >> 16) & 255);
@@ -182,6 +203,10 @@ pub struct Controls {
     focus: u32,
     buf: Vec<u8>,
     control_pixels: Vec<u32>,
+    /// The composition tree between the window's own picture and its children.
+    backdrop: Option<sprites::Sprites>,
+    canvas: Option<ui::Control>,
+    canvas_size: (u32, u32),
     svg_ready: bool,
     fonts_ready: bool,
     labels_changed: bool,
@@ -210,6 +235,9 @@ impl Controls {
 
     pub fn new(parent: u32, title: &str, scale: u32, control_base: u32) -> Self {
         Self {
+            backdrop: None,
+            canvas: None,
+            canvas_size: (0, 0),
             scale,
             children: Vec::new(),
             tools: Vec::new(),
@@ -231,9 +259,28 @@ impl Controls {
         }
     }
 
-    pub fn present_child(&mut self, hwnd: u32, pixels: &[u32], width: u32, height: u32) {
+    /// The canvas holds the window's own picture.
+    pub fn set_canvas(&mut self, canvas: ui::Control) {
+        self.canvas = Some(canvas);
+    }
+
+    /// The tree resolves relative sizes against the window.
+    pub fn fit_backdrop(&mut self) {
+        let Some(canvas) = self.canvas else { return };
+        let size = canvas.get_size();
+        if size != self.canvas_size {
+            self.canvas_size = size;
+            if let Some(scene) = &self.backdrop {
+                let _ = scene.update(size, self.scale);
+            }
+        }
+    }
+
+    pub fn present_child(&mut self, hwnd: u32, pixels: &[u32], width: u32, height: u32, alpha: bool) {
         if let Some(child) = self.children.iter_mut().find(|c| c.hwnd == hwnd && (c.kind == CUSTOM_CHILD || c.owner_drawn())) {
+            if alpha { child.layer = Some((4, 0, 0)); }
             child.present(pixels, width, height);
+            if alpha { return; }
             child.shade = pixels.get((height / 2 * width + width / 2) as usize).copied();
             self.match_contrast(hwnd, |x, y| {
                 (x < width).then(|| pixels.get(y as usize * width as usize + x as usize).copied()).flatten()
@@ -514,6 +561,14 @@ impl Controls {
         let scale = self.scale;
         let pos = |v: u32| dpi::logical_edge((v as i32).clamp(-4096, 4096), scale);
         let size = |v: u32| dpi::logical_size(v.min(4096), scale).max(u32::from(v != 0));
+        if op == CHILD_SPRITES && target == self.parent && a as usize <= SPRITE_LIMIT {
+            let bytes = if a == 0 { &[][..] } else { cmd.read_bytes(&mut self.buf)? };
+            if bytes.len() != a as usize * SPRITE_BYTES { return None; }
+            let canvas = self.canvas?;
+            sprites::Sprites::attach(&mut self.backdrop, canvas, bytes, scale)?;
+            self.canvas_size = canvas.get_size();
+            return Some(1);
+        }
         if op == WINDOW_REGION && target == self.parent && a <= 3 {
             // The kernel has refused regions that cut a native title bar and
             // passes client coordinates.
@@ -1072,7 +1127,7 @@ impl Controls {
                 sprites::Sprites::set(child, bytes, scale)?;
                 return Some(1);
             }
-            CHILD_LAYER if child.kind == CUSTOM_CHILD && (1..=3).contains(&a) && c <= 255 => {
+            CHILD_LAYER if child.kind == CUSTOM_CHILD && (1..=4).contains(&a) && c <= 255 => {
                 child.layer = Some((a, b, c));
                 return Some(1);
             }
@@ -1096,8 +1151,9 @@ impl Controls {
                 if pixels.len() != (a * c) as usize {
                     return None;
                 }
+                let alpha = child.pixel_alpha() || (child.kind == STATIC && !child.owner_drawn());
                 pixels.extend(bytes.chunks_exact(4).map(|p| {
-                    u32::from_le_bytes([p[0], p[1], p[2], if child.kind == STATIC && !child.owner_drawn() { p[3] } else { 255 }])
+                    u32::from_le_bytes([p[0], p[1], p[2], if alpha { p[3] } else { 255 }])
                 }));
                 if pixels.len() == count {
                     child.present(pixels, a, b);

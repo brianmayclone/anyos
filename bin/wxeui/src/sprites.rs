@@ -131,17 +131,23 @@ impl<'a> Texture<'a> {
 
 impl Sprites {
     pub(super) fn set(child: &mut Child, data: &[u8], scale: u32) -> Option<()> {
+        if !data.is_empty() {
+            // Keep the original GDI layer below the composition overlay.
+            child.backing_view();
+        }
+        Self::attach(&mut child.sprites, child.ctrl, data, scale)
+    }
+
+    /// Show the tree above the own picture of `ctrl`. An empty one removes it.
+    pub(super) fn attach(slot: &mut Option<Self>, ctrl: ui::Control, data: &[u8], scale: u32) -> Option<()> {
         if data.is_empty() {
-            if let Some(old) = child.sprites.take() {
+            if let Some(old) = slot.take() {
                 old.image.remove();
             }
             return Some(());
         }
-        let ctrl = child.ctrl;
         let size = ctrl.get_size();
-        // Keep the original GDI layer below the composition overlay.
-        child.backing_view();
-        let sprites = child.sprites.get_or_insert_with(|| {
+        let sprites = slot.get_or_insert_with(|| {
             let image = ui::ImageView::new(0, 0);
             image.set_scale_mode(ui::SCALE_STRETCH);
             ctrl.add_child(image.id());
@@ -160,7 +166,7 @@ impl Sprites {
         let w = dpi::scale_size(size.0, scale) as usize;
         let h = dpi::scale_size(size.1, scale) as usize;
         let count = w.checked_mul(h)?;
-        if count > 1024 * 1024 {
+        if count > 4096 * 4096 {
             return None;
         }
         self.image.set_size(size.0, size.1);

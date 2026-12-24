@@ -434,6 +434,8 @@ const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;
 pub const FRAME_WRITING: u32 = 2;
 pub const FRAME_CHILD: u32 = 3;
+/// Like FRAME_CHILD, for pixels with premultiplied opacity.
+pub const FRAME_CHILD_ALPHA: u32 = 4;
 
 const WS_EX_TOOLWINDOW: u32 = 0x80;
 
