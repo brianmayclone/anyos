@@ -3286,3 +3286,19 @@ fn balanced_text_has_lines_of_similar_length() {
     assert_eq!((rect(&view, "fifth").0, rect(&view, "fifth").1), (0, 30));
     assert!(rect(&view, "n").3 < 20);
 }
+
+/// Margins of empty blocks are one with those around them (CSS 2, 8.3.1).
+#[test]
+fn margins_pass_through_empty_blocks() {
+    let mut page = crate::WebView::new_headless(500, 400);
+    page.set_html_no_js("<style>body{margin:0}div{margin:0}p{margin:10px 0;height:20px}i{display:block;margin:15px 0 25px}</style>\
+        <div id=a><p></p><i></i><p id=b></p></div><div id=c><p></p><i></i></div><div id=d><i></i><p id=e></p></div>\
+        <div id=f style='border-top:1px solid'><i></i><i style='margin:-5px 0 -9px'></i><p id=g></p></div>\
+        <div id=h><div><i></i></div></div><div id=j style='padding-bottom:3px'><p style='margin-bottom:30px'></p><i></i></div>\
+        <i style='padding-top:1px'></i><div id=k>x</div>");
+    page.execute_js(&[String::from("window.seen = [...document.querySelectorAll('[id]')].map(e => { \
+        const r = e.getBoundingClientRect(); return e.id + ' ' + r.y + ' ' + r.height }).join('|');")]);
+    let seen = page.js_runtime.eval_with_dom("window.seen", page.dom_val.as_ref().unwrap());
+    assert_eq!(seen.to_js_string(), "a 10 65|b 55 20|c 85 20|d 130 20|e 130 20|\
+        f 160 37|g 177 20|h 222 0|j 222 53|k 316 19");
+}

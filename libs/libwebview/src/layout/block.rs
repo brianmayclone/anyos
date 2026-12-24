@@ -1001,10 +1001,22 @@ fn build_block_fresh(
             && bx.padding.bottom == 0
             && bx.border_bottom_width == 0
         {
-            if let Some(last_child) = bx.children.iter().rev().find(|c| {
-                !c.is_out_of_flow && c.node_id.and_then(|id| styles.get(id)).map_or(true, |style| style.float == crate::style::FloatVal::None)
-            }) {
-                let last_margin = last_child.margin.bottom.max(0);
+            let mut last_margin = 0;
+            let mut last = None;
+            for c in bx.children.iter().rev() {
+                let own = c.node_id.and_then(|id| styles.get(id));
+                if c.is_out_of_flow || own.is_some_and(|style| style.float != crate::style::FloatVal::None) {
+                    continue;
+                }
+                last_margin = last_margin.max(c.margin.bottom);
+                last = Some(c);
+                // An empty block at the end lets the margins before it pass.
+                if !own.is_some_and(|style| super::margins_meet(c, style)) {
+                    break;
+                }
+                last_margin = last_margin.max(c.margin.top);
+            }
+            if let Some(last_child) = last {
                 // Only collapse when that margin actually forms the bottom
                 // edge of the content (nothing else — e.g. a float or a later
                 // sibling — extends below it).
@@ -1012,7 +1024,8 @@ fn build_block_fresh(
                     if last_margin > bx.margin.bottom {
                         bx.margin.bottom = last_margin;
                     }
-                    ch -= last_margin;
+                    // Margins that passed the top left no space here.
+                    ch = (ch - last_margin).max(0);
                 }
             }
         }

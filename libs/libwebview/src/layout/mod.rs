@@ -2384,6 +2384,21 @@ fn adjoining_margins(
     ((previous - a).max(next - b) + negative, negative)
 }
 
+/// Whether the top and bottom margins of a block touch each other, as nothing
+/// in it separates them (CSS 2, section 8.3.1).
+pub(super) fn margins_meet(made: &LayoutBox, style: &ComputedStyle) -> bool {
+    made.height == 0
+        && made.padding.top == 0
+        && made.padding.bottom == 0
+        && made.border_top_width == 0
+        && made.border_bottom_width == 0
+        && style.clear == ClearVal::None
+        && made.form_field.is_none()
+        && made.image_src.is_none()
+        && !establishes_block_formatting_context(style)
+        && made.children.iter().all(|c| c.is_out_of_flow || c.height == 0)
+}
+
 /// Like `layout_children` but also accepts optional pre-built block pseudo-element boxes
 /// (from the parent's `::before` / `::after`) that must be placed INSIDE the flow.
 pub(super) fn layout_children_ex_with_budget(
@@ -2415,6 +2430,8 @@ pub(super) fn layout_children_ex_with_budget(
     };
     let mut cursor_y: i32 = top_border + parent.padding.top;
     let mut prev_margin_bottom: i32 = 0;
+    // The most negative of the margins that were combined into it.
+    let mut prev_negative: i32 = 0;
     let mut float_ctx = FloatContext::new(flow_width);
     let parent_is_bfc = establishes_block_formatting_context(&styles[_parent_node]);
     // Floats from around this block, measured from its own content edge.
@@ -2453,6 +2470,7 @@ pub(super) fn layout_children_ex_with_budget(
         b.y += cursor_y + mt;
         cursor_y += b.height + mt + mb;
         prev_margin_bottom = mb;
+        prev_negative = 0;
         parent.children.push(b);
     }
 
@@ -2520,6 +2538,7 @@ pub(super) fn layout_children_ex_with_budget(
         {
             can_collapse_top = false;
             prev_margin_bottom = 0;
+            prev_negative = 0;
         }
 
         // Only elements with generated content are left here, see `flat`.
@@ -2570,11 +2589,12 @@ pub(super) fn layout_children_ex_with_budget(
             let edge = if can_collapse_top {
                 cursor_y
             } else {
-                cursor_y + adjoining_margins(prev_margin_bottom, 0, margin, 0).0 - prev_margin_bottom
+                cursor_y + adjoining_margins(prev_margin_bottom, prev_negative, margin, 0).0 - prev_margin_bottom
             };
             if clear_to > edge {
                 cursor_y = clear_to - margin;
                 prev_margin_bottom = 0;
+                prev_negative = 0;
                 can_collapse_top = false;
             }
         }
@@ -2669,7 +2689,7 @@ pub(super) fn layout_children_ex_with_budget(
             let mut edge = if can_collapse_top {
                 cursor_y
             } else {
-                cursor_y + adjoining_margins(prev_margin_bottom, 0, child_style.margin_top, 0).0 - prev_margin_bottom
+                cursor_y + adjoining_margins(prev_margin_bottom, prev_negative, child_style.margin_top, 0).0 - prev_margin_bottom
             };
             if !beside && !float_ctx.floats.is_empty() {
                 let edges = if child_style.box_sizing == BoxSizing::BorderBox { 0 } else { inline_edges(child_style) };
@@ -2681,6 +2701,7 @@ pub(super) fn layout_children_ex_with_budget(
                         edge = y;
                         cursor_y = y - child_style.margin_top;
                         prev_margin_bottom = 0;
+                        prev_negative = 0;
                         can_collapse_top = false;
                     }
                 }
@@ -2764,7 +2785,7 @@ pub(super) fn layout_children_ex_with_budget(
                 )
             } else {
                 let child_margin_top = child_style.margin_top;
-                let (collapsed, _) = adjoining_margins(prev_margin_bottom, 0, child_margin_top, 0);
+                let (collapsed, _) = adjoining_margins(prev_margin_bottom, prev_negative, child_margin_top, 0);
                 let child_y = cursor_y + collapsed - prev_margin_bottom;
                 let ordinal = if dom.tag(cid) == Some(Tag::Li)
                     && core::ptr::eq(child_ids, pseudo.children(dom, _parent_node))
@@ -2809,7 +2830,7 @@ pub(super) fn layout_children_ex_with_budget(
                 let y = if can_collapse_top {
                     cursor_y
                 } else {
-                    cursor_y + adjoining_margins(prev_margin_bottom, 0, made.margin.top, made.collapsed_top_negative).0
+                    cursor_y + adjoining_margins(prev_margin_bottom, prev_negative, made.margin.top, made.collapsed_top_negative).0
                         - prev_margin_bottom
                 };
                 if beside && y != guess { build(y) } else { made }
@@ -2818,6 +2839,7 @@ pub(super) fn layout_children_ex_with_budget(
             // Collapse before placement, using margins rather than the
             // visual y coordinate. Relative positioning and transforms
             // must not change the position of following siblings.
+            let mut passes = None;
             let placed_y = if can_collapse_top {
                 (parent.margin.top, parent.collapsed_top_negative) = adjoining_margins(
                     parent.margin.top,
@@ -2827,25 +2849,25 @@ pub(super) fn layout_children_ex_with_budget(
                 );
                 // Empty wrappers (including those containing only fixed
                 // descendants) leave the first margin adjoining the parent.
-                can_collapse_top = child_box.height == 0
-                    && child_box.margin.bottom == 0
-                    && child_box.padding.top == 0
-                    && child_box.padding.bottom == 0
-                    && child_box.border_top_width == 0
-                    && child_box.border_bottom_width == 0
-                    && !establishes_block_formatting_context(child_style)
-                    && child_box
-                        .children
-                        .iter()
-                        .all(|c| c.is_out_of_flow || c.height == 0);
+                can_collapse_top = margins_meet(&child_box, child_style);
+                if can_collapse_top {
+                    (parent.margin.top, parent.collapsed_top_negative) = adjoining_margins(
+                        parent.margin.top, parent.collapsed_top_negative, child_box.margin.bottom, 0,
+                    );
+                    passes = Some((cursor_y, 0, 0));
+                }
                 cursor_y
             } else {
-                let (collapsed, _) = adjoining_margins(
+                let (collapsed, negative) = adjoining_margins(
                     prev_margin_bottom,
-                    0,
+                    prev_negative,
                     child_box.margin.top,
                     child_box.collapsed_top_negative,
                 );
+                if margins_meet(&child_box, child_style) {
+                    let (all, negative) = adjoining_margins(collapsed, negative, child_box.margin.bottom, 0);
+                    passes = Some((cursor_y + all - prev_margin_bottom, all, negative));
+                }
                 cursor_y + collapsed - prev_margin_bottom
             };
 
@@ -2918,8 +2940,9 @@ pub(super) fn layout_children_ex_with_budget(
                     float_ctx.add(f);
                 }
             }
-            cursor_y = placed_y + placed.height + placed.margin.bottom;
-            prev_margin_bottom = placed.margin.bottom;
+            // The margin behind an empty block is one with that before it.
+            (cursor_y, prev_margin_bottom, prev_negative) = passes
+                .unwrap_or((placed_y + placed.height + placed.margin.bottom, placed.margin.bottom, 0));
 
             parent.children.push(placed);
             if layout_budget_bottom
@@ -3091,6 +3114,7 @@ pub(super) fn layout_children_ex_with_budget(
                 parent.children.extend(line_boxes);
             }
             prev_margin_bottom = 0;
+            prev_negative = 0;
             if layout_budget_bottom
                 .map(|budget_bottom| abs_y + cursor_y >= budget_bottom)
                 .unwrap_or(false)
@@ -3105,6 +3129,7 @@ pub(super) fn layout_children_ex_with_budget(
         && generated_line(before_inline.as_ref(), after_inline.as_ref(), parent, &float_ctx, &mut cursor_y)
     {
         prev_margin_bottom = 0;
+        prev_negative = 0;
     }
 
     // Position absolutely/fixed elements out of flow.
