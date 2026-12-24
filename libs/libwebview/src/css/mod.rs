@@ -26,5 +26,6 @@ include!("color.rs");
 include!("color_named.rs");
 include!("primitives.rs");
 
+pub(crate) mod deferred;
 mod urls;
 pub use urls::rewrite_urls;

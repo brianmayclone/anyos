@@ -1,5 +1,6 @@
 //! Flexbox layout: `layout_flex()` implements the CSS Flexible Box Layout.
 
+use crate::css::deferred::percent_of;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -78,7 +79,7 @@ fn automatic_minimum(
     );
     let (content, specified) = if is_row {
         let content = super::content_min_width(dom, styles, pseudo, item.node_id, images, viewport_w);
-        let percent = |pct: i32| (available_width as i64 * pct as i64 / 10000) as i32;
+        let percent = |pct: i32| percent_of(available_width, pct);
         let width = st.width
             .or_else(|| st.width_pct.map(percent))
             .or_else(|| st.width_calc.map(|(px, pct)| px / 100 + percent(pct)));
@@ -330,7 +331,7 @@ fn flex_item_baseline(style: &ComputedStyle, bx: &LayoutBox, is_row: bool) -> i3
 
 fn resolve_intrinsic_width_constraint(raw: i32, containing_w: i32) -> i32 {
     if raw < 0 {
-        (containing_w.max(0) as i64 * (-raw) as i64 / 10000) as i32
+        percent_of(containing_w.max(0), -raw)
     } else {
         raw
     }
@@ -338,7 +339,7 @@ fn resolve_intrinsic_width_constraint(raw: i32, containing_w: i32) -> i32 {
 
 fn resolve_intrinsic_width_calc(calc: (i32, i32), containing_w: i32) -> i32 {
     let (px100, pct100) = calc;
-    px100 / 100 + (containing_w.max(0) as i64 * pct100 as i64 / 10000) as i32
+    px100 / 100 + percent_of(containing_w.max(0), pct100)
 }
 
 fn constraint_to_outer_width(style: &ComputedStyle, value: i32, pad_border: i32) -> i32 {
@@ -839,14 +840,14 @@ pub fn layout_flex(
         Some(h)
     } else if let Some(pct) = parent_style.height_pct {
         if pct > 0 && parent_height > 0 {
-            Some((parent_height as i64 * pct as i64 / 10000) as i32)
+            Some(percent_of(parent_height, pct))
         } else {
             None
         }
     } else if let Some((px100, pct100)) = parent_style.height_calc {
         let px_part = px100 / 100;
         let pct_part = if parent_height > 0 {
-            (parent_height as i64 * pct100 as i64 / 10000) as i32
+            percent_of(parent_height, pct100)
         } else {
             0
         };
@@ -1053,7 +1054,7 @@ pub fn layout_flex(
         let basis = st.flex_basis.or_else(|| {
             let whole = definite_main?;
             let (px, pct) = st.flex_basis_calc.or(st.flex_basis_pct.map(|pct| (0, pct)))?;
-            Some((px as i64 / 100 + whole as i64 * pct as i64 / 10000).max(0) as i32)
+            Some((px / 100 + percent_of(whole, pct)).max(0))
         });
         if let Some(basis) = basis {
             item.main_base = outer(basis);
@@ -1061,10 +1062,10 @@ pub fn layout_flex(
             if let Some(w) = st.width {
                 item.main_base = outer(w);
             } else if let Some(pct) = st.width_pct {
-                item.main_base = outer((available_width as i64 * pct as i64 / 10000) as i32);
+                item.main_base = outer(percent_of(available_width, pct));
             } else if let Some((px100, pct100)) = st.width_calc {
                 item.main_base = outer(px100 / 100
-                    + (available_width as i64 * pct100 as i64 / 10000) as i32);
+                    + percent_of(available_width, pct100));
             } else {
                 // Case E: flex-basis:auto + width:auto → max-content size.
                 // Measure the natural content width by recursively walking the
@@ -1111,10 +1112,10 @@ pub fn layout_flex(
 
         // Explicit limits. Percentages of an unknown height do not apply.
         let resolve = |raw: i32, calc: Option<(i32, i32)>| match (calc, definite_main) {
-            (Some((px, pct)), Some(whole)) => Some(px / 100 + (whole as i64 * pct as i64 / 10000) as i32),
+            (Some((px, pct)), Some(whole)) => Some(px / 100 + percent_of(whole, pct)),
             (Some((px, 0)), None) => Some(px / 100),
             (Some(_), None) => None,
-            (None, Some(whole)) if raw < 0 => Some((whole as i64 * -(raw as i64) / 10000) as i32),
+            (None, Some(whole)) if raw < 0 => Some(percent_of(whole, -raw)),
             (None, None) if raw < 0 => None,
             _ => Some(raw),
         };

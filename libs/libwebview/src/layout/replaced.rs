@@ -1,6 +1,7 @@
 //! Used size of replaced elements (CSS 2, 10.3.2 to 10.7, and CSS Sizing 4,
 //! section 5): images, canvases, videos and embedded pages.
 
+use crate::css::deferred::percent_of;
 use crate::style::{BoxSizing, ComputedStyle};
 
 /// `aspect-ratio` is stored as width / height in this fixed-point scale.
@@ -47,7 +48,7 @@ pub(super) fn used_size(style: &ComputedStyle, natural: Natural, around: Surroun
     let content = |size: i32, edges: i32| if border_box { size - edges } else { size }.max(0);
     let across = |size: i32| content(size, around.edges.0);
     let down = |size: i32| content(size, around.edges.1);
-    let share = |(px100, pct): (i32, i32), base: i32| px100 / 100 + (base as i64 * pct as i64 / 10_000) as i32;
+    let share = |(px100, pct): (i32, i32), base: i32| px100 / 100 + percent_of(base, pct);
     // A percentage of something that is not known yet behaves as `auto`.
     let of_width = |calc: (i32, i32)| match around.width {
         Some(base) => Some(share(calc, base.max(0))),

@@ -59,7 +59,11 @@ impl Track {
 pub(super) fn length(breadth: TrackBreadth, basis: Option<i32>) -> Option<i32> {
     match breadth {
         TrackBreadth::Length { px, pct } if pct == 0 || basis.is_some() => {
-            let part = i64::from(pct) * i64::from(basis.unwrap_or(0)) / 100;
+            let basis = basis.unwrap_or(0);
+            if crate::css::deferred::is_expression(pct) {
+                return Some(crate::css::deferred::percent_of(basis, pct));
+            }
+            let part = i64::from(pct) * i64::from(basis) / 100;
             Some(((i64::from(px) + part + 50).div_euclid(100)) as i32)
         }
         _ => None,

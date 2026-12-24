@@ -50,7 +50,7 @@ fn breadth_of(value: &CssValue, units: TrackUnits) -> Option<TrackBreadth> {
         CssValue::ViewportMath(text) => {
             let viewport = super::lengths::viewport();
             let (font_size, root_font_size) = (units.font_size, units.root_font_size);
-            match crate::css::resolve_math(text, crate::css::MathBasis { viewport, font_size, root_font_size }) {
+            match crate::css::resolve_layout_math(text, crate::css::MathBasis { viewport, font_size, root_font_size }) {
                 CssValue::ViewportMath(_) => return None,
                 value => return breadth_of(&value, units),
             }
@@ -281,12 +281,14 @@ fn apply_padding_side(
     parent_fs: i32,
     root_fs: i32,
 ) {
-    let parsed = crate::css::parse_value(property, value);
-    if let CssValue::Percentage(v) = parsed {
-        *pct_slot = Some(v);
-    } else if let Some(px) = resolve_length(&parsed, parent_fs, root_fs) {
-        *px_slot = px;
-        *pct_slot = None;
+    let mut parsed = crate::css::parse_value(property, value);
+    if let CssValue::ViewportMath(text) = &parsed {
+        let viewport = super::lengths::viewport();
+        let basis = crate::css::MathBasis { viewport, font_size: parent_fs, root_font_size: root_fs };
+        parsed = crate::css::resolve_layout_math(text, basis);
+    }
+    if let Some(size) = padding_length(&parsed, parent_fs, root_fs) {
+        (*px_slot, *pct_slot) = size;
     }
 }
 

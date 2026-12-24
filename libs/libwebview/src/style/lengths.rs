@@ -1,5 +1,6 @@
 use crate::css::{CssValue, Unit};
 
+use crate::css::deferred::percent_of;
 use super::ComputedStyle;
 
 thread_slot!(static VIEWPORT: (i32, i32));
@@ -64,7 +65,7 @@ pub(super) fn resolve_fine_length(val: &CssValue, font_size: i32, root_fs: i32) 
 }
 
 fn resolve_margin_calc(calc: (i32, i32), containing_width: i32) -> i32 {
-    calc.0 / 100 + (containing_width as i64 * calc.1 as i64 / 10000) as i32
+    calc.0 / 100 + percent_of(containing_width, calc.1)
 }
 
 pub fn resolve_inset(
@@ -77,7 +78,7 @@ pub fn resolve_inset(
         if pct != 0 && !has_definite_size {
             return None;
         }
-        return Some(px / 100 + (containing_size as i64 * pct as i64 / 10000) as i32);
+        return Some(px / 100 + percent_of(containing_size, pct));
     }
     value
 }

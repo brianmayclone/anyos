@@ -1,5 +1,6 @@
 //! Inline layout: line-breaking, word wrapping, and inline element fragments.
 
+use crate::css::deferred::percent_of;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -610,7 +611,7 @@ pub fn layout_inline_content_with_pseudo(
     // Generated content alone has no child that leads to its block.
     let block = child_ids.first().and_then(|&id| dom.get(id).parent).and_then(|id| styles.get(id)).or(block);
     let text_indent = block.map_or(0, |block| {
-        block.text_indent.saturating_add((available_width.max(0) as i64 * block.text_indent_pct as i64 / 10000) as i32)
+        block.text_indent.saturating_add(percent_of(available_width.max(0), block.text_indent_pct))
     });
 
     // 1. Flatten all inline children into fragments.

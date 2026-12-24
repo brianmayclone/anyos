@@ -11,6 +11,29 @@ fn relative_margin(value: &CssValue) -> Option<(i32, i32)> {
     }
 }
 
+/// Whole pixels, or a share of the containing block's width.
+pub(super) fn padding_length(value: &CssValue, parent_fs: i32, root_fs: i32) -> Option<(i32, Option<i32>)> {
+    match *value {
+        CssValue::Percentage(share) => Some((0, Some(share))),
+        CssValue::Calc(0, share) => Some((0, Some(share))),
+        CssValue::Calc(px, share) if share != 0 => {
+            let sum = [crate::css::deferred::Node::Linear(px, share)];
+            Some((px / 100, crate::css::deferred::intern(&sum)))
+        }
+        _ => Some((resolve_length(value, parent_fs, root_fs)?, None)),
+    }
+}
+
+/// Layout computes these with the size of the containing block.
+fn waits_for_layout(property: &Property) -> bool {
+    matches!(property, Property::Width | Property::Height | Property::InlineSize | Property::BlockSize
+        | Property::MinWidth | Property::MinHeight | Property::MaxWidth | Property::MaxHeight | Property::FlexBasis
+        | Property::Margin | Property::MarginTop | Property::MarginRight | Property::MarginBottom | Property::MarginLeft
+        | Property::Padding | Property::PaddingTop | Property::PaddingRight | Property::PaddingBottom
+        | Property::PaddingLeft | Property::PaddingInline | Property::PaddingBlock | Property::MarginInline
+        | Property::MarginBlock | Property::Inset | Property::InsetInline | Property::InsetBlock | Property::Top | Property::Right | Property::Bottom | Property::Left)
+}
+
 fn apply_inset_side(
     value: &CssValue,
     offset: &mut Option<i32>,
@@ -92,7 +115,11 @@ pub fn apply_declaration(
         };
         resolved = Declaration {
             property: decl.property.clone(),
-            value: crate::css::resolve_math(raw, basis),
+            value: if waits_for_layout(&decl.property) {
+                crate::css::resolve_layout_math(raw, basis)
+            } else {
+                crate::css::resolve_math(raw, basis)
+            },
             important: decl.important,
         };
         &resolved
@@ -684,20 +711,11 @@ pub fn apply_declaration(
         Property::Padding => {
             if let CssValue::Keyword(ref value) = decl.value {
                 apply_padding_shorthand(style, value, parent_fs, root_fs);
-            } else if let CssValue::Percentage(v) = decl.value {
-                style.padding_top_pct = Some(v);
-                style.padding_right_pct = Some(v);
-                style.padding_bottom_pct = Some(v);
-                style.padding_left_pct = Some(v);
-            } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                style.padding_top = px;
-                style.padding_right = px;
-                style.padding_bottom = px;
-                style.padding_left = px;
-                style.padding_top_pct = None;
-                style.padding_right_pct = None;
-                style.padding_bottom_pct = None;
-                style.padding_left_pct = None;
+            } else if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
+                (style.padding_top, style.padding_top_pct) = size;
+                (style.padding_right, style.padding_right_pct) = size;
+                (style.padding_bottom, style.padding_bottom_pct) = size;
+                (style.padding_left, style.padding_left_pct) = size;
             }
         }
         Property::PaddingTop => {
@@ -706,11 +724,8 @@ pub fn apply_declaration(
                     style.padding_top = parent.padding_top;
                     style.padding_top_pct = parent.padding_top_pct;
                 }
-            } else if let CssValue::Percentage(v) = decl.value {
-                style.padding_top_pct = Some(v);
-            } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                style.padding_top = px;
-                style.padding_top_pct = None;
+            } else if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
+                (style.padding_top, style.padding_top_pct) = size;
             }
         }
         Property::PaddingRight => {
@@ -719,11 +734,8 @@ pub fn apply_declaration(
                     style.padding_right = parent.padding_right;
                     style.padding_right_pct = parent.padding_right_pct;
                 }
-            } else if let CssValue::Percentage(v) = decl.value {
-                style.padding_right_pct = Some(v);
-            } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                style.padding_right = px;
-                style.padding_right_pct = None;
+            } else if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
+                (style.padding_right, style.padding_right_pct) = size;
             }
         }
         Property::PaddingBottom => {
@@ -732,11 +744,8 @@ pub fn apply_declaration(
                     style.padding_bottom = parent.padding_bottom;
                     style.padding_bottom_pct = parent.padding_bottom_pct;
                 }
-            } else if let CssValue::Percentage(v) = decl.value {
-                style.padding_bottom_pct = Some(v);
-            } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                style.padding_bottom = px;
-                style.padding_bottom_pct = None;
+            } else if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
+                (style.padding_bottom, style.padding_bottom_pct) = size;
             }
         }
         Property::PaddingLeft => {
@@ -745,11 +754,8 @@ pub fn apply_declaration(
                     style.padding_left = parent.padding_left;
                     style.padding_left_pct = parent.padding_left_pct;
                 }
-            } else if let CssValue::Percentage(v) = decl.value {
-                style.padding_left_pct = Some(v);
-            } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                style.padding_left = px;
-                style.padding_left_pct = None;
+            } else if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
+                (style.padding_left, style.padding_left_pct) = size;
             }
         }
         Property::BorderWidth => {
@@ -2403,15 +2409,15 @@ pub fn apply_declaration(
         }
         // CSS Logical Properties — expand to physical sides (LTR assumption)
         Property::PaddingInline => {
-            if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                style.padding_left = px;
-                style.padding_right = px;
+            if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
+                (style.padding_left, style.padding_left_pct) = size;
+                (style.padding_right, style.padding_right_pct) = size;
             }
         }
         Property::PaddingBlock => {
-            if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                style.padding_top = px;
-                style.padding_bottom = px;
+            if let Some(size) = padding_length(&decl.value, parent_fs, root_fs) {
+                (style.padding_top, style.padding_top_pct) = size;
+                (style.padding_bottom, style.padding_bottom_pct) = size;
             }
         }
         Property::MarginInline => {

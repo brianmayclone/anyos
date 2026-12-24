@@ -14,15 +14,18 @@ struct MathValue {
     px: f64,
     percent: f64,
     number: bool,
+    /// What the value really is if layout has to compare percentages. The
+    /// other fields then are those of the part that would win in the window.
+    node: Option<u16>,
 }
 
 impl MathValue {
     fn number(value: f64) -> Self {
-        Self { px: value, percent: 0.0, number: true }
+        Self { px: value, percent: 0.0, number: true, node: None }
     }
 
     fn map(self, f: impl Fn(f64) -> f64) -> Self {
-        Self { px: f(self.px), percent: f(self.percent), number: self.number }
+        Self { px: f(self.px), percent: f(self.percent), number: self.number, node: None }
     }
 
     fn add(self, other: Self, sign: f64) -> Self {
@@ -30,6 +33,7 @@ impl MathValue {
             px: self.px + sign * other.px,
             percent: self.percent + sign * other.percent,
             number: self.number && other.number,
+            node: None,
         }
     }
 
@@ -55,7 +59,7 @@ impl MathValue {
 /// keeps its text for the cascade.
 fn parse_math_value(text: &str) -> CssValue {
     let lower = text.trim().to_ascii_lowercase();
-    let mut parser = MathParser { rest: &lower, basis: None, relative: false };
+    let mut parser = MathParser { rest: &lower, basis: None, relative: false, nodes: Vec::new() };
     let value = parser.whole();
     if parser.relative {
         return CssValue::ViewportMath(lower);
@@ -63,9 +67,18 @@ fn parse_math_value(text: &str) -> CssValue {
     value.map_or(CssValue::Keyword(lower.clone()), MathValue::into_css)
 }
 
+/// Evaluate the kept text for one element, for a property that layout
+/// resolves with [`deferred::percent_of`].
+pub(crate) fn resolve_layout_math(text: &str, basis: MathBasis) -> CssValue {
+    let mut parser = MathParser { rest: text, basis: Some(basis), relative: false, nodes: Vec::new() };
+    let Some(value) = parser.whole() else { return CssValue::Keyword(String::from(text)) };
+    let kept = value.node.and_then(|node| deferred::intern(&parser.nodes[..=node as usize]));
+    kept.map_or_else(|| value.into_css(), |percent| CssValue::Calc(0, percent))
+}
+
 /// Evaluate the kept text for one element.
 pub(crate) fn resolve_math(text: &str, basis: MathBasis) -> CssValue {
-    let mut parser = MathParser { rest: text, basis: Some(basis), relative: false };
+    let mut parser = MathParser { rest: text, basis: Some(basis), relative: false, nodes: Vec::new() };
     parser.whole().map_or(CssValue::Keyword(String::from(text)), MathValue::into_css)
 }
 
@@ -74,12 +87,56 @@ struct MathParser<'a> {
     basis: Option<MathBasis>,
     /// The result depends on something that is not known yet.
     relative: bool,
+    nodes: Vec<deferred::Node>,
 }
 
 impl MathParser<'_> {
     fn whole(&mut self) -> Option<MathValue> {
         let value = self.operand(0)?;
         self.rest.trim().is_empty().then_some(value)
+    }
+
+    fn node(&mut self, value: MathValue) -> Option<u16> {
+        value.node.or_else(|| {
+            let fixed = |value: f64| (value * 100.0).clamp(-1e8, 1e8) as i32;
+            self.keep(deferred::Node::Linear(fixed(value.px), fixed(value.percent)))
+        })
+    }
+
+    fn keep(&mut self, node: deferred::Node) -> Option<u16> {
+        let index = u16::try_from(self.nodes.len()).ok().filter(|&index| index < 256)?;
+        self.nodes.push(node);
+        Some(index)
+    }
+
+    fn scale(&mut self, value: MathValue, factor: f64) -> MathValue {
+        let node = value.node.and_then(|node| self.keep(deferred::Node::Scale(node, factor)));
+        MathValue { node, ..value.map(|v| v * factor) }
+    }
+
+    /// `result` of two values, one of which layout has to find out.
+    fn combine(
+        &mut self, a: MathValue, b: MathValue, result: MathValue, join: fn(u16, u16) -> deferred::Node,
+    ) -> MathValue {
+        if a.node.is_none() && b.node.is_none() {
+            return result;
+        }
+        let node = self.node(a).zip(self.node(b)).and_then(|(a, b)| self.keep(join(a, b)));
+        MathValue { node, ..result }
+    }
+
+    /// The smaller or larger one of two values.
+    fn choose(&mut self, a: MathValue, b: MathValue, larger: bool, whole: f64) -> MathValue {
+        let size = |value: &MathValue| value.px + value.percent * whole / 100.0;
+        let second = if larger { size(&b) > size(&a) } else { size(&b) < size(&a) };
+        let result = if second { b } else { a };
+        if a.percent == b.percent && a.node.is_none() && b.node.is_none() {
+            return result;
+        }
+        let node = self.node(a).zip(self.node(b)).and_then(|(a, b)| self.keep(
+            if larger { deferred::Node::Max(a, b) } else { deferred::Node::Min(a, b) },
+        ));
+        MathValue { node, ..result }
     }
 
     fn take(&mut self, c: char) -> bool {
@@ -103,7 +160,9 @@ impl MathParser<'_> {
             } else {
                 return Some(value);
             };
-            value = value.add(self.product(depth)?, sign);
+            let other = self.product(depth)?;
+            let other = if sign < 0.0 && other.node.is_some() { self.scale(other, -1.0) } else { other.map(|v| v * sign) };
+            value = self.combine(value, other, value.add(other, 1.0), deferred::Node::Sum);
         }
     }
 
@@ -113,8 +172,8 @@ impl MathParser<'_> {
             if self.take('*') {
                 let other = self.operand(depth)?;
                 value = match (value.number, other.number) {
-                    (_, true) => value.map(|v| v * other.px),
-                    (true, _) => other.map(|v| v * value.px),
+                    (_, true) => self.scale(value, other.px),
+                    (true, _) => self.scale(other, value.px),
                     _ => return None,
                 };
             } else if self.take('/') {
@@ -123,7 +182,7 @@ impl MathParser<'_> {
                     if other.px == 0.0 {
                         return None;
                     }
-                    value = value.map(|v| v / other.px);
+                    value = self.scale(value, 1.0 / other.px);
                 } else if value.number || other.px == 0.0 {
                     return None;
                 } else {
@@ -150,7 +209,8 @@ impl MathParser<'_> {
         let signed_word = first == b'-' && bytes.get(1).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'(');
         if signed_word {
             self.rest = &self.rest[1..];
-            return Some(self.operand(depth + 1)?.map(|v| -v));
+            let value = self.operand(depth + 1)?;
+            return Some(self.scale(value, -1.0));
         }
         if first.is_ascii_alphabetic() {
             let end = bytes.iter().position(|c| !c.is_ascii_alphanumeric() && *c != b'-').unwrap_or(bytes.len());
@@ -186,7 +246,7 @@ impl MathParser<'_> {
             return Some(MathValue::number(number));
         }
         if unit == "%" {
-            return Some(MathValue { px: 0.0, percent: number, number: false });
+            return Some(MathValue { px: 0.0, percent: number, number: false, node: None });
         }
         let scale = match unit {
             "px" => 1.0,
@@ -215,7 +275,7 @@ impl MathParser<'_> {
                 }
             }
         };
-        Some(MathValue { px: number * scale, percent: 0.0, number: false })
+        Some(MathValue { px: number * scale, percent: 0.0, number: false, node: None })
     }
 
     fn function(&mut self, name: &str, depth: u32) -> Option<MathValue> {
@@ -226,7 +286,7 @@ impl MathParser<'_> {
             if self.take(',') {
                 self.sum(depth)?;
             }
-            return (self.take(')') || self.rest.is_empty()).then_some(MathValue { px: 0.0, percent: 0.0, number: false });
+            return (self.take(')') || self.rest.is_empty()).then_some(MathValue { px: 0.0, percent: 0.0, number: false, node: None });
         }
         let mut args = Vec::new();
         let mut strategy = "nearest";
@@ -240,7 +300,7 @@ impl MathParser<'_> {
                 if word == "none" {
                     // An open end of clamp().
                     let bound = if args.is_empty() { -1e9 } else { 1e9 };
-                    args.push(MathValue { px: bound, percent: 0.0, number: false });
+                    args.push(MathValue { px: bound, percent: 0.0, number: false, node: None });
                 } else {
                     strategy = word;
                 }
@@ -264,20 +324,21 @@ impl MathParser<'_> {
             self.relative = true;
         }
         let size = |value: &MathValue| value.px + value.percent * whole / 100.0;
-        let smaller = |a: MathValue, b: MathValue| if size(&b) < size(&a) { b } else { a };
-        let larger = |a: MathValue, b: MathValue| if size(&b) > size(&a) { b } else { a };
         let number = |value: f64| Some(MathValue::number(value));
         match (name, args.as_slice()) {
             ("calc" | "-webkit-calc" | "-moz-calc", [value]) => Some(*value),
-            ("min", _) => args.into_iter().reduce(smaller),
-            ("max", _) => args.into_iter().reduce(larger),
-            ("clamp", &[low, value, high]) => Some(larger(smaller(value, high), low)),
-            ("abs", [value]) => Some(if size(value) < 0.0 { value.map(|v| -v) } else { *value }),
+            ("min", _) => args.into_iter().reduce(|a, b| self.choose(a, b, false, whole)),
+            ("max", _) => args.into_iter().reduce(|a, b| self.choose(a, b, true, whole)),
+            ("clamp", &[low, value, high]) => {
+                let value = self.choose(value, high, false, whole);
+                Some(self.choose(value, low, true, whole))
+            },
+            ("abs", [value]) => Some(if size(value) < 0.0 { self.scale(*value, -1.0) } else { *value }),
             ("sign", [value]) => number(if size(value) > 0.0 { 1.0 } else if size(value) < 0.0 { -1.0 } else { 0.0 }),
             ("sqrt", [value]) if value.number && value.px >= 0.0 => number(math_sqrt(value.px)),
             ("hypot", values) => {
                 let sum = values.iter().map(|v| v.px * v.px).sum();
-                Some(MathValue { px: math_sqrt(sum), percent: 0.0, number: first.number })
+                Some(MathValue { px: math_sqrt(sum), percent: 0.0, number: first.number, node: None })
             }
             ("pow", [base, exponent]) if exponent.px == exponent.px as i32 as f64 => {
                 let count = (exponent.px as i32).unsigned_abs().min(64);

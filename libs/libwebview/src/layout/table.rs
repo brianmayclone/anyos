@@ -3,6 +3,7 @@
 //! Tables, row groups and rows get boxes of their own. Missing parts of a
 //! table are generated, so that `display: table` works on any element.
 
+use crate::css::deferred::percent_of;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -95,10 +96,6 @@ pub(super) fn is_internal(style: &ComputedStyle) -> bool {
 
 fn span(dom: &Dom, node: NodeId, name: &str) -> Option<usize> {
     dom.attr(node, name)?.trim().parse().ok()
-}
-
-fn percent_of(whole: i32, percent: i32) -> i32 {
-    (whole as i64 * percent as i64 / 10000) as i32
 }
 
 impl<'a> Context<'a> {
@@ -687,7 +684,7 @@ impl Context<'_> {
         };
         let resolve = |raw: i32, calc: Option<(i32, i32)>| match calc {
             Some((px, percent)) => px / 100 + percent_of(available, percent),
-            None if raw < 0 => (available as i64 * -(raw as i64) / 10000) as i32,
+            None if raw < 0 => percent_of(available, -raw),
             None => raw,
         };
         let width = space.forced_width.or_else(|| {

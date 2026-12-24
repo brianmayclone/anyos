@@ -1,5 +1,6 @@
 //! Block-level layout: `build_block()` builds a block box for a single DOM node.
 
+use crate::css::deferred::percent_of;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -22,7 +23,7 @@ use super::{
 // CSS percentage padding on all four sides uses the containing inline size.
 pub(super) fn resolve_box_padding(style: &ComputedStyle, padding_pct_basis: i32) -> super::Edges {
     let resolve_padding = |px: i32, pct: Option<i32>| -> i32 {
-        pct.map(|v| (padding_pct_basis as i64 * v as i64 / 10000) as i32)
+        pct.map(|v| percent_of(padding_pct_basis, v))
             .unwrap_or(px)
     };
     edges_from(
@@ -38,7 +39,7 @@ pub(super) fn resolve_definite_block_calc(calc: (i32, i32), containing_height: i
     if pct100 != 0 && containing_height <= 0 {
         return None;
     }
-    Some((px100 / 100 + (containing_height.max(0) as i64 * pct100 as i64 / 10000) as i32).max(0))
+    Some((px100 / 100 + percent_of(containing_height.max(0), pct100)).max(0))
 }
 
 /// The style of a replaced element whose container already chose its width.
@@ -434,7 +435,7 @@ fn build_block_fresh(
         Some(h)
     } else if let Some(pct) = style.height_pct {
         if pct > 0 && parent_height > 0 {
-            Some((parent_height as i64 * pct as i64 / 10000) as i32)
+            Some(percent_of(parent_height, pct))
         } else {
             None
         }
@@ -469,11 +470,11 @@ fn build_block_fresh(
     } else if let Some(w) = style.width {
         Some(w)
     } else if let Some(pct) = style.width_pct {
-        Some((available_width as i64 * pct as i64 / 10000) as i32)
+        Some(percent_of(available_width, pct))
     } else if let Some((px100, pct100)) = style.width_calc {
         // calc(): px component (fixed-100) + pct component (fixed-100) of container width.
         let px_part = px100 / 100;
-        let pct_part = (available_width as i64 * pct100 as i64 / 10000) as i32;
+        let pct_part = percent_of(available_width, pct100);
         Some(px_part + pct_part)
     } else if style.aspect_ratio > 0 {
         definite_h_for_aspect.map(|h| {
@@ -535,13 +536,13 @@ fn build_block_fresh(
     // Apply min-width / max-width.
     let resolve_min_max = |val: i32| -> i32 {
         if val < 0 {
-            (available_width as i64 * (-val) as i64 / 10000) as i32
+            percent_of(available_width, -val)
         } else {
             val
         }
     };
     let resolve_min_max_calc = |calc: (i32, i32)| -> i32 {
-        calc.0 / 100 + (available_width as i64 * calc.1 as i64 / 10000) as i32
+        calc.0 / 100 + percent_of(available_width, calc.1)
     };
     if let Some(mw) = style
         .max_width
@@ -740,7 +741,7 @@ fn build_block_fresh(
         })
     } else if let Some(pct) = style.height_pct {
         if pct > 0 && parent_height > 0 {
-            let resolved_h = (parent_height as i64 * pct as i64 / 10000) as i32;
+            let resolved_h = percent_of(parent_height, pct);
             Some(if is_border_box {
                 resolved_h
             } else {
@@ -970,7 +971,7 @@ fn build_block_fresh(
         // Percentage heights require a definite parent height (CSS spec §10.5).
         // If parent_height == 0 (no definite height), treat as `auto`.
         if pct > 0 && parent_height > 0 {
-            Some((parent_height as i64 * pct as i64 / 10000) as i32)
+            Some(percent_of(parent_height, pct))
         } else {
             None
         }
@@ -1307,7 +1308,7 @@ pub(super) fn generated_outer_width(
         BoxSizing::BorderBox => w.max(edges),
         BoxSizing::ContentBox => w.saturating_add(edges),
     };
-    let share = |pct: i32| (available_w as i64 * pct as i64 / 10000) as i32;
+    let share = |pct: i32| percent_of(available_w, pct);
     let limit = |raw: i32| if raw < 0 { share(-raw) } else { raw };
     let calc = |(px, pct): (i32, i32)| px / 100 + share(pct);
     let mut width = match (ps.width, ps.width_pct, ps.width_calc) {
@@ -1466,7 +1467,7 @@ fn build_generated_box(
             };
         } else if ps.width_pct.is_some() {
             let pct = ps.width_pct.unwrap_or(0);
-            pb.width = (available_w as i64 * pct as i64 / 10000) as i32;
+            pb.width = percent_of(available_w, pct);
         } else {
             pb.width = available_w;
         }

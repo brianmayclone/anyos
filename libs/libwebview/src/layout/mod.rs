@@ -20,6 +20,7 @@ mod tracks;
 pub mod inline;
 pub mod table;
 
+use crate::css::deferred::percent_of;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -785,7 +786,7 @@ pub(super) fn apply_transform_translation(bx: &mut LayoutBox, style: &ComputedSt
 }
 
 fn transform_shift(bx: &LayoutBox, style: &ComputedStyle) -> [i32; 2] {
-    let part = |size: i32, percent: i32| (size as i64 * percent as i64 / 10000) as i32;
+    let part = |size: i32, percent: i32| percent_of(size, percent);
     [
         style.transform_tx + part(bx.width, style.transform_tx_pct),
         style.transform_ty + part(bx.height, style.transform_ty_pct),
@@ -1523,7 +1524,7 @@ pub fn layout_with_budget(
         .filter(|_| dom.find_html() != Some(body_id))
         .map_or((0, 0, 0, viewport_width), |html| html_content_box(html, viewport_width));
     let padding = |px: i32, pct: Option<i32>| {
-        pct.map(|v| (html_width as i64 * v as i64 / 10000) as i32)
+        pct.map(|v| percent_of(html_width, v))
             .unwrap_or(px)
     };
     block::copy_borders(&mut root, style);
@@ -1563,12 +1564,12 @@ pub fn layout_with_budget(
         h.max(0)
     } else if let Some(pct) = style.height_pct {
         if pct > 0 && viewport_height > 0 {
-            (viewport_height as i64 * pct as i64 / 10000) as i32
+            percent_of(viewport_height, pct)
         } else {
             0
         }
     } else if let Some((px100, pct100)) = style.height_calc {
-        px100 / 100 + (viewport_height.max(0) as i64 * pct100 as i64 / 10000) as i32
+        px100 / 100 + percent_of(viewport_height.max(0), pct100)
     } else {
         0
     };
@@ -1861,7 +1862,7 @@ fn constrained_outer_size(
             px.max(0).saturating_add(edges)
         }
     };
-    let percentage = |p: i32| (containing as i64 * p as i64 / 10000) as i32;
+    let percentage = |p: i32| percent_of(containing, p);
     let limit = |v: i32| {
         if v < 0 {
             percentage(v.saturating_neg())
@@ -2146,21 +2147,19 @@ fn resolve_absolute_alignment_rec(
                     // the real containing block is known, lay out the items
                     // again if shrink-to-fit changed, before resolving right.
                     if let Some(id) = child.node_id.filter(|_| {
-                        !is_fixed && has_auto_width(style)
-                            && (in_anchor || item.is_some() || matches!(style.display, Display::Flex | Display::InlineFlex))
-                            && (left.is_some() != right.is_some() || item.is_some() && left.is_none())
+                        !is_fixed && has_auto_width(style) && !(left.is_some() && right.is_some())
                             && horizontal_cb_size != parent_border_w
                     }) {
                         let available = horizontal_cb_size
                             .saturating_sub(left.or(right).unwrap_or(0)).max(0);
-                        let preferred = measure_abs_auto_width(
-                            dom, styles, pseudo, id, images, viewport_w, available,
+                        let preferred = fitting_width(
+                            dom, styles, pseudo, id, available, horizontal_cb_size, images, viewport_w,
                         );
-                        if preferred != child.width + child.margin.left + child.margin.right {
-                            let mut group = build_block(
-                                dom, styles, pseudo, id, preferred, images, viewport_w, vertical_cb_size,
+                        if preferred.is_some_and(|width| width != child.width) {
+                            let mut group = block::build_block_internal(
+                                dom, styles, pseudo, id, horizontal_cb_size, images, viewport_w,
+                                vertical_cb_size, 0, None, preferred, None, None, None,
                             );
-                            shrink_abs_box_to_contents(&mut group);
                             group.is_out_of_flow = true;
                             group.is_positioned = true;
                             group.static_position_x = child.static_position_x;
@@ -2198,7 +2197,7 @@ fn resolve_absolute_alignment_rec(
                             + child.border_right_width,
                     );
                     // The children were laid out for the width known then.
-                    if width != child.width && in_anchor && !child.children.is_empty() {
+                    if width != child.width && !child.children.is_empty() {
                         if let Some(id) = child.node_id {
                             let relaid = block::build_block_internal(
                                 dom, styles, pseudo, id, horizontal_cb_size, images, viewport_w,
@@ -2766,7 +2765,7 @@ pub(super) fn layout_children_ex_with_budget(
                 && !child_style.width_fit_content
                 && (has_explicit_self_alignment || is_widget_like);
             let fitting = if use_fit_content_width {
-                fitting_width(dom, styles, pseudo, cid, effective_avail, images, viewport_w)
+                fitting_width(dom, styles, pseudo, cid, effective_avail, effective_avail, images, viewport_w)
             } else {
                 None
             };
@@ -3526,7 +3525,7 @@ fn build_fitting(
     dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, id: NodeId, available: i32,
     images: &ImageCache, viewport_w: i32, parent_height: i32,
 ) -> LayoutBox {
-    let width = fitting_width(dom, styles, pseudo, id, available, images, viewport_w);
+    let width = fitting_width(dom, styles, pseudo, id, available, available, images, viewport_w);
     block::build_block_internal(
         dom, styles, pseudo, id, available, images, viewport_w, parent_height, 0, None, width, None, None, None,
     )
@@ -3546,8 +3545,9 @@ fn rendered_legend(dom: &Dom, styles: &[ComputedStyle], children: &[NodeId], nod
 }
 
 /// The width of the border box, unless the box finds it on its own.
+/// Percentages refer to the containing block of the width `basis`.
 fn fitting_width(
-    dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, id: NodeId, available: i32,
+    dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, id: NodeId, available: i32, basis: i32,
     images: &ImageCache, viewport_w: i32,
 ) -> Option<i32> {
     let style = &styles[id];
@@ -3557,14 +3557,14 @@ fn fitting_width(
     {
         return None;
     }
-    let (_, right, _, left) = resolve_margins(style, available);
+    let (_, right, _, left) = resolve_margins(style, basis);
     let inner = available - left - right;
     let width = filled_width(dom, id, images, style, available).unwrap_or_else(|| {
-        let padding = block::resolve_box_padding(style, available);
+        let padding = block::resolve_box_padding(style, basis);
         let percent = padding.left + padding.right - style.padding_left - style.padding_right;
         content_size(dom, styles, pseudo, id, images, viewport_w, ContentSize::Fit, inner - percent) + percent
     });
-    let width = flex::clamp_outer_width(style, width, inline_edges(style), available);
+    let width = flex::clamp_outer_width(style, width, inline_edges(style), basis);
     let keyword = |kind| content_size(dom, styles, pseudo, id, images, viewport_w, kind, inner);
     let width = style.max_width_content.map_or(width, |kind| width.min(keyword(kind)));
     Some(style.min_width_content.map_or(width, |kind| width.max(keyword(kind))))
@@ -4217,4 +4217,40 @@ fn escaped_class_names_select() {
     let widths: Vec<i32> = (0..dom.nodes.len()).filter(|&id| dom.tag(id) == Some(Tag::B))
         .filter_map(|id| view.node_bounds(id)).map(|place| place.2).collect();
     assert_eq!(widths, [1, 2, 3, 4, 5, 6, 7]);
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn sizes_compare_percentages_with_the_container() {
+    // Left edge and size of the box in a section of 240 by 100 pixels.
+    for (style, expected) in [
+        ("width:min(100%,400px)", (0, 240, 20)),
+        ("width:max(100%,400px)", (0, 400, 20)),
+        ("width:clamp(100px,50%,110px)", (0, 110, 20)),
+        ("max-width:min(50%,500px)", (0, 120, 20)),
+        ("width:calc(min(100%,400px) - 40px)", (0, 200, 20)),
+        ("width:calc(-1 * max(-50%,-500px))", (0, 120, 20)),
+        ("width:min(min(100%,400px),max(10%,230px))", (0, 230, 20)),
+        ("height:min(50%,400px)", (0, 240, 50)),
+        ("padding-top:calc(10% + 5px)", (0, 240, 49)),
+        ("padding-block:max(5%,3px)", (0, 240, 44)),
+        ("margin:0 min(10%,100px)", (24, 192, 20)),
+        ("position:absolute;inset:min(10%,30px)", (24, 192, 80)),
+        ("position:absolute;width:100%;left:0", (0, 240, 20)),
+    ] {
+        let mut view = crate::WebView::new_headless(900, 547);
+        view.set_html_no_js(&format!("<style>* {{ box-sizing:border-box }} body {{ margin:0; font:16px/20px monospace }}
+            section {{ position:relative; width:240px; height:100px }}</style><section><div style='{style}'>a</div></section>"));
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(Tag::Div)).unwrap();
+        let (x, _, w, h) = view.node_bounds(id).unwrap();
+        assert_eq!((x, w, h), expected, "{style}");
+    }
+    // The content follows when the container turns out to be wider.
+    let mut view = crate::WebView::new_headless(900, 547);
+    view.set_html_no_js("<style>body { margin:0; position:relative; width:600px } section { width:95px }
+        div { position:absolute; left:0; width:100% }</style><section><div><p>a</p></div></section>");
+    let dom = view.dom().unwrap();
+    let id = (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(Tag::P)).unwrap();
+    assert_eq!(view.node_bounds(id).unwrap().2, 600);
 }
