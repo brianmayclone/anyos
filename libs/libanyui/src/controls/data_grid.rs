@@ -1386,8 +1386,10 @@ impl Control for DataGrid {
                     }
 
                     if !text.is_empty() || editing_this_cell {
+                        // The accent colour would vanish on the selection.
                         let default_color = if cell_idx < self.cell_colors.len()
                             && self.cell_colors[cell_idx] != 0
+                            && !(selected && self.cell_colors[cell_idx] == tc.accent)
                         {
                             self.cell_colors[cell_idx]
                         } else if editing_this_cell {
