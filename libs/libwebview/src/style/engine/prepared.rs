@@ -1196,7 +1196,7 @@ fn resolve_pseudo_matches(
     if ps.content.is_none() {
         return None;
     }
-    if flags & SET_TEXT_DECO == 0 {
+    if ps.text_decoration == TextDeco::None {
         propagate_decoration(&mut ps, base);
     }
     resolve_line_height(&mut ps);

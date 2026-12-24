@@ -332,7 +332,10 @@ mod wide_keyword_tests {
         assert_eq!(of("text-decoration-color:green;text-decoration-line:underline"), Some(0xff008000));
         assert_eq!(of("text-decoration:underline;text-decoration:underline 3 wrong"), Some(0));
         assert_eq!(of("text-decoration:underline transparent").map(|color| color >> 24), Some(0));
-        assert_eq!(of("text-decoration:none"), None);
+        assert_eq!(of("text-decoration:none"), Some(0xff0000ff));
+        assert_eq!(of("text-decoration:none;float:left"), None);
+        // The line of the link goes on, a box that is not there has none.
+        assert_eq!(of("display:contents;text-decoration:underline"), Some(0xff0000ff));
         for rule in ["position:absolute", "position:fixed", "float:left", "display:inline-block", "display:inline-flex"] {
             assert_eq!(of(rule), None, "{rule}");
         }

@@ -82,7 +82,9 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
     if set & SET_LIST_STYLE_POS == 0 {
         child.list_style_position = parent.list_style_position;
     }
-    if set & SET_TEXT_DECO == 0 {
+    // `none` does not end the line of an element around it. Without a box
+    // there is nothing to draw a line of its own across.
+    if set & SET_TEXT_DECO == 0 || child.text_decoration == TextDeco::None || child.display == Display::Contents {
         propagate_decoration(child, parent);
     }
     if set & SET_VISIBILITY == 0 {
