@@ -186,7 +186,7 @@ again:
 - (void)_settle {
   NSView *top = top_of(self); for (int i = 0; i < 4 && !settling && (top->_unsettled || (alive && top->_outdated)); i++) { [top updateConstraintsForSubtreeIfNeeded]; top->_unsettled = NO; settling = YES; @try { settle(top, NO); NSWindow *w = top->_window; if (w && w->_content == top && !w->_resizing) { NSSize s = settle(top, YES); if (s.width >= 0 && !NSEqualSizes(s, w->_fitting)) { w->_fitting = s; [w _limits]; } } } @finally { settling = NO; } }
 }
-- (NSSize)fittingSize { NSSize s = NSMakeSize(-1, -1); if (alive && !settling) { [self updateConstraintsForSubtreeIfNeeded]; settling = YES; @try { s = settle(self, YES); } @finally { settling = NO; } } return s.width < 0 ? [self _plainFit] : s; }
+- (NSSize)fittingSize { NSSize s = NSMakeSize(-1, -1); if ((alive || _outdated) && !settling) [self updateConstraintsForSubtreeIfNeeded]; if (alive && !settling) { settling = YES; @try { s = settle(self, YES); } @finally { settling = NO; } } return s.width < 0 ? [self _plainFit] : s; }
 @end
 @implementation NSWindow (NSConstraintBasedLayout)
 - (void)layoutIfNeeded { [_content layoutSubtreeIfNeeded]; } - (void)updateConstraintsIfNeeded { [_content updateConstraintsForSubtreeIfNeeded]; }

@@ -274,7 +274,7 @@ class Builder:
         if ARCH == "arm64":
             jump = self.objects("jump", [HERE / "system/jump-arm64.S"], [])
             self.link("/usr/lib/system/libmxe_jump.dylib", jump, self.libsystem(jump))
-        more = self.objects("more", [HERE / "system/more.c"], [*self.system, "-fno-builtin"])
+        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c")], [*self.system, "-fno-builtin"])
         self.link("/usr/lib/system/libsystem_more.dylib", more, self.libsystem(more))
         system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit + opengl
                                 + zlib + ssl + curl + terminal + xml + xslt + exslt + ffi + sqlite + [o for group in (small, quartz) for part in group.values() for o in part])
@@ -376,7 +376,7 @@ class Builder:
         appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/AppKit".lstrip("/")
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/ImageIO".lstrip("/")
         layers, surface, opengl = (self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface", "OpenGL"))
-        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "cells", "values", "drag", "print", "opengl"):
+        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "arrange", "layers", "cells", "values", "drag", "print", "opengl"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, opengl, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, opengl, appkit]), "-o", out / name)
         sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
@@ -388,7 +388,7 @@ class Builder:
         video = self.root / f"{FRAMEWORKS}/CoreVideo.framework/CoreVideo".lstrip("/")
         parts = self.objects("test", [source / "video.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
         run("ld64.lld", *common, *parts, video, core, objc, self.libsystem(parts, [cxx, abi, objc, core, video]), "-o", out / "video")
-        for name in ("network", "remote", "service"):
+        for name in ("network", "remote", "service", "undo"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)
         security = self.root / f"{FRAMEWORKS}/Security.framework/Security".lstrip("/")

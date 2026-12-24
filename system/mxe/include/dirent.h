@@ -20,4 +20,5 @@ __BEGIN_DECLS
 
 DIR *opendir(const char *) __DARWIN_INODE64(opendir); DIR *fdopendir(int) __DARWIN_INODE64(fdopendir); struct dirent *readdir(DIR *) __DARWIN_INODE64(readdir);
 int closedir(DIR *); void rewinddir(DIR *) __DARWIN_INODE64(rewinddir); int dirfd(DIR *); int readdir_r(DIR *, struct dirent *, struct dirent **) __DARWIN_INODE64(readdir_r);
+int scandir(const char *, struct dirent ***, int (*)(const struct dirent *), int (*)(const struct dirent **, const struct dirent **)); int alphasort(const struct dirent **, const struct dirent **);
 __END_DECLS

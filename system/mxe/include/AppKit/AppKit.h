@@ -21,3 +21,5 @@
 #import <AppKit/NSPrinting.h>
 #import <AppKit/NSValueViews.h>
 #import <AppKit/NSPromises.h>
+#import <AppKit/NSGrids.h>
+#import <AppKit/NSSplits.h>

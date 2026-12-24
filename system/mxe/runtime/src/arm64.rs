@@ -38,7 +38,7 @@ pub fn activate() {
 /// Functions that need registers of the program, written in its machine code.
 pub const JUMP: &str = "/usr/lib/system/libmxe_jump.dylib";
 pub const JUMP_NAMES: [&str; 8] = ["_setjmp", "__setjmp", "_sigsetjmp", "_longjmp", "__longjmp", "_siglongjmp",
-    "___chkstk_darwin", "__tlv_bootstrap"];
+    "____chkstk_darwin", "__tlv_bootstrap"];
 
 #[repr(C)]
 struct Cpu([u8; 0]);
@@ -689,7 +689,7 @@ unsafe fn plain_format(format: *const c_char, scan: bool) -> Option<Vec<u8>> {
 
 const FUNCTIONS: &[(&str, &[usize])] = &[
     ("qsort", &[3]), ("qsort_r", &[4]), ("bsearch", &[4]), ("lfind", &[4]), ("lsearch", &[4]),
-    ("tsearch", &[2]), ("tfind", &[2]), ("tdelete", &[2]), ("twalk", &[1]), ("nftw", &[1]), ("scandir", &[2, 3]),
+    ("tsearch", &[2]), ("tfind", &[2]), ("tdelete", &[2]), ("twalk", &[1]), ("nftw", &[1]),
     ("atexit", &[0]), ("__cxa_atexit", &[0]), ("_tlv_atexit", &[0]), ("pthread_create", &[2]),
     ("pthread_once", &[1]), ("pthread_key_create", &[1]), ("pthread_atfork", &[0, 1, 2]), ("dispatch_once_f", &[2]),
     ("_dyld_register_func_for_add_image", &[0]), ("_mxe_register_func_for_start_image", &[0]),

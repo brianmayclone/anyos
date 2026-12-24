@@ -116,7 +116,12 @@ static void on_call(int n) { char b[32]; (void)n; snprintf(b, sizeof b, "%d %g",
 static int results(void) {
     int bad = 0; pid_t me = getpid();
     struct timespec from, now; clock_gettime(CLOCK_MONOTONIC, &from);
+    /* Each alarm is set after the one before it, so slow ones cannot keep the
+       program from getting anywhere. */
+    struct itimerval once = {{0, 0}, {0, 150}};
+    int seen = -1;
     do for (int i = 0; i < 1000; i++) {
+        if (seen != calls_seen) { seen = calls_seen; setitimer(ITIMER_REAL, &once, NULL); }
         bad += getpid() != me; bad += atoi("1234") != 1234; bad += strtod("2.25", NULL) != 2.25; bad += strlen("seven..") != 7;
         clock_gettime(CLOCK_MONOTONIC, &now);
     } while (now.tv_sec - from.tv_sec < 2);
@@ -158,9 +163,7 @@ int main(void) {
     setitimer(ITIMER_REAL, &off, NULL);
     CHECK(wrong == 0);
 
-    struct itimerval often = {{0, 150}, {0, 150}};
     signal(SIGALRM, on_call);
-    setitimer(ITIMER_REAL, &often, NULL);
     int bad_results = results();
     setitimer(ITIMER_REAL, &off, NULL);
     if (bad_results) printf("%d of the results are wrong\n", bad_results);

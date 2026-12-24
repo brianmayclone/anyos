@@ -23,4 +23,11 @@
 #import <Foundation/NSProgress.h>
 #import <Foundation/NSAppleEvents.h>
 #import <Foundation/NSBookmarks.h>
+#import <Foundation/NSUndoManager.h>
+#import <Foundation/NSURLProtocol.h>
+#import <Foundation/NSScripts.h>
+#import <Foundation/NSBackground.h>
+#import <Foundation/NSPointerTables.h>
+#import <Foundation/NSIndexPath.h>
+#import <Foundation/NSURLComponents.h>
 #endif

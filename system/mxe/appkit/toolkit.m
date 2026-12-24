@@ -75,8 +75,12 @@ NUMBER(BOOL, hasDestructiveAction, setHasDestructiveAction, numberWithBool, NO)
 @implementation NSMenuItem (NSToolkit)
 // The menu bar of the desktop shows texts only. The view is kept for its owner.
 - (NSView *)view { return objc_getAssociatedObject(self, @selector(view)); } - (void)setView:(NSView *)v { objc_setAssociatedObject(self, @selector(view), v, OBJC_ASSOCIATION_RETAIN); }
+- (BOOL)allowsKeyEquivalentWhenHidden { return [objc_getAssociatedObject(self, @selector(allowsKeyEquivalentWhenHidden)) boolValue]; }
+- (void)setAllowsKeyEquivalentWhenHidden:(BOOL)y { objc_setAssociatedObject(self, @selector(allowsKeyEquivalentWhenHidden), @(y), OBJC_ASSOCIATION_RETAIN); }
 @end
 @implementation NSFontManager (NSToolkit)
+- (NSMenu *)fontMenu:(BOOL)create { return objc_getAssociatedObject(self, @selector(fontMenu:)); }
+- (void)setFontMenu:(NSMenu *)m { objc_setAssociatedObject(self, @selector(fontMenu:), m, OBJC_ASSOCIATION_RETAIN); }
 - (NSString *)localizedNameForFamily:(NSString *)f face:(NSString *)n { return [n length] && ![n isEqual:@"Regular"] ? [NSString stringWithFormat:@"%@ %@", f, n] : f; }
 @end
 
@@ -85,27 +89,6 @@ NUMBER(BOOL, hasDestructiveAction, setHasDestructiveAction, numberWithBool, NO)
 @implementation NSFontPanel
 static NSFontPanel *fonts; + (NSFontPanel *)sharedFontPanel { if (!fonts) fonts = [[self alloc] init]; return fonts; } + (BOOL)sharedFontPanelExists { return fonts != nil; }
 - (void)setPanelFont:(NSFont *)f isMultiple:(BOOL)y { self.font = f; } - (NSFont *)panelConvertFont:(NSFont *)f { return self.font ? self.font : f; } - (void)dealloc { [_font release]; [super dealloc]; }
-@end
-
-// Views side by side, or one above the other, with a line between them that can be moved.
-@interface NSSplitView : NSView { NSInteger _held; } @property (assign) id delegate; @property (getter=isVertical) BOOL vertical; @property (nonatomic) NSInteger dividerStyle; @property (copy) NSString *autosaveName; @property (nonatomic, retain) NSColor *dividerColor; @end
-@interface NSObject (NSSplitViewDelegate)
-- (CGFloat)splitView:(NSSplitView *)s constrainMinCoordinate:(CGFloat)c ofSubviewAt:(NSInteger)i; - (CGFloat)splitView:(NSSplitView *)s constrainMaxCoordinate:(CGFloat)c ofSubviewAt:(NSInteger)i; - (void)splitView:(NSSplitView *)s resizeSubviewsWithOldSize:(NSSize)o; - (void)splitViewDidResizeSubviews:(NSNotification *)n;
-@end
-NSString *const NSSplitViewDidResizeSubviewsNotification = @"NSSplitViewDidResizeSubviewsNotification", *const NSSplitViewWillResizeSubviewsNotification = @"NSSplitViewWillResizeSubviewsNotification";
-@implementation NSSplitView
-- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _held = -1; _vertical = [c decodeBoolForKey:@"NSIsVertical"]; if ([c containsValueForKey:@"NSDividerStyle"]) _dividerStyle = [c decodeIntegerForKey:@"NSDividerStyle"]; _autosaveName = [[c decodeObjectForKey:@"NSAutosaveName"] copy]; } return self; }
-- (void)dealloc { [_autosaveName release]; [_dividerColor release]; [super dealloc]; } - (BOOL)isFlipped { return YES; } - (CGFloat)dividerThickness { return _dividerStyle == 2 ? 1 : 6; } - (NSArray *)arrangedSubviews { return [self subviews]; } - (void)addArrangedSubview:(NSView *)v { [self addSubview:v]; [self adjustSubviews]; } - (BOOL)isSubviewCollapsed:(NSView *)v { return [v isHidden]; }
-- (CGFloat)_length:(NSView *)v { NSSize s = v.frame.size; return _vertical ? s.width : s.height; }
-- (void)_put:(const CGFloat *)size { CGFloat at = 0; NSSize all = self.bounds.size; NSArray *a = [self subviews]; for (NSUInteger i = 0; i < [a count]; i++) { NSView *v = [a objectAtIndex:i]; [v setFrame:_vertical ? NSMakeRect(at, 0, size[i], all.height) : NSMakeRect(0, at, all.width, size[i])]; at += size[i] + [self dividerThickness]; } [self setNeedsDisplay:YES]; NSNotification *n = [NSNotification notificationWithName:NSSplitViewDidResizeSubviewsNotification object:self]; [[NSNotificationCenter defaultCenter] postNotification:n]; if ([_delegate respondsToSelector:@selector(splitViewDidResizeSubviews:)]) [_delegate splitViewDidResizeSubviews:n]; }
-- (void)adjustSubviews { NSArray *a = [self subviews]; NSUInteger n = [a count]; if (!n) return; CGFloat size[n], sum = 0, room = (_vertical ? self.bounds.size.width : self.bounds.size.height) - [self dividerThickness] * (n - 1); for (NSUInteger i = 0; i < n; i++) sum += size[i] = [self _length:[a objectAtIndex:i]]; for (NSUInteger i = 0; i < n; i++) size[i] = fmax(0, sum > 0 ? size[i] * room / sum : room / n); [self _put:size]; }
-- (void)resizeSubviewsWithOldSize:(NSSize)o { if ([_delegate respondsToSelector:@selector(splitView:resizeSubviewsWithOldSize:)]) [_delegate splitView:self resizeSubviewsWithOldSize:o]; else [self adjustSubviews]; }
-- (void)setPosition:(CGFloat)p ofDividerAtIndex:(NSInteger)i { NSArray *a = [self subviews]; NSUInteger n = [a count]; if (i < 0 || (NSUInteger)i + 1 >= n) return; CGFloat size[n], start = 0; for (NSUInteger k = 0; k < n; k++) { size[k] = [self _length:[a objectAtIndex:k]]; if (k < (NSUInteger)i) start += size[k] + [self dividerThickness]; } CGFloat both = size[i] + size[i + 1], low = start, high = start + both; if ([_delegate respondsToSelector:@selector(splitView:constrainMinCoordinate:ofSubviewAt:)]) low = [_delegate splitView:self constrainMinCoordinate:low ofSubviewAt:i]; if ([_delegate respondsToSelector:@selector(splitView:constrainMaxCoordinate:ofSubviewAt:)]) high = [_delegate splitView:self constrainMaxCoordinate:high ofSubviewAt:i]; p = fmin(fmax(p, low), high); size[i] = fmin(fmax(0, p - start), both); size[i + 1] = both - size[i]; [self _put:size]; }
-- (NSInteger)_lineAt:(NSPoint)p { CGFloat x = _vertical ? p.x : p.y, at = 0; NSArray *a = [self subviews]; for (NSUInteger i = 0; i + 1 < [a count]; i++) { at += [self _length:[a objectAtIndex:i]]; if (x >= at - 2 && x <= at + [self dividerThickness] + 2) return (NSInteger)i; at += [self dividerThickness]; } return -1; }
-- (NSView *)hitTest:(NSPoint)p { NSView *v = [super hitTest:p]; return v && [self _lineAt:[self convertPoint:p fromView:[self superview]]] >= 0 ? self : v; }
-- (void)mouseDown:(NSEvent *)e { _held = [self _lineAt:[self convertPoint:[e locationInWindow] fromView:nil]]; } - (void)mouseDragged:(NSEvent *)e { NSPoint p = [self convertPoint:[e locationInWindow] fromView:nil]; if (_held >= 0) [self setPosition:_vertical ? p.x : p.y ofDividerAtIndex:_held]; }
-- (void)drawRect:(NSRect)r { NSArray *a = [self subviews]; for (NSUInteger i = 0; i + 1 < [a count]; i++) { NSRect f = [[a objectAtIndex:i] frame]; [self drawDividerInRect:_vertical ? NSMakeRect(NSMaxX(f), 0, [self dividerThickness], self.bounds.size.height) : NSMakeRect(0, NSMaxY(f), self.bounds.size.width, [self dividerThickness])]; } }
-- (void)drawDividerInRect:(NSRect)r { [_dividerColor ? _dividerColor : [NSColor separatorColor] set]; NSRectFill(_vertical ? NSMakeRect(NSMidX(r) - .5, r.origin.y, 1, r.size.height) : NSMakeRect(r.origin.x, NSMidY(r) - .5, r.size.width, 1)); }
 @end
 
 // A text field with a list of proposals. The list cannot be opened yet.

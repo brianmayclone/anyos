@@ -70,7 +70,7 @@ ENTRY _siglongjmp
 // Large stack frames are probed by a function that must keep all registers.
 // The guard page below the stack does the same work.
 .p2align 4
-ENTRY ___chkstk_darwin
+ENTRY ____chkstk_darwin
     ret
 
 // X0 points to the descriptor of a thread-local variable: function, slot,

@@ -1,5 +1,6 @@
 /* The rarer functions of libSystem, and streams that a program reads and
  * writes with the `getc` and `putc` it brings along. */
+#include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <arpa/inet.h>
@@ -133,8 +134,19 @@ static void java(void) {
   CHECK(!getutxent());
 }
 
+extern int sysctl(int *, unsigned, void *, size_t *, void *, size_t), copyfile(const char *, const char *, void *, unsigned); extern char *basename_r(const char *, char *), *dirname_r(const char *, char *);
+static bool named(const char *path, const char *folder_, const char *name) { static char a[1024], b[1024]; return dirname_r(path, a) && basename_r(path, b) && !strcmp(a, folder_) && !strcmp(b, name); }
+static void files(void) {
+  CHECK(named("/usr/lib/x", "/usr/lib", "x") && named("/usr//lib/", "/usr", "lib") && named("/", "/", "/") && named("x", ".", "x") && named("", ".", ".") && named("/x", "/", "x"));
+  int ask[] = {8, 1}; size_t n = 0; char list[200]; CHECK(!sysctl(ask, 2, NULL, &n, NULL, 0) && n > 4 && n < sizeof list && !sysctl(ask, 2, list, &n, NULL, 0) && strlen(list) == n - 1 && strstr(list, "/usr/bin"));
+  char a[80], b[80], got[8] = ""; snprintf(a, sizeof a, "%s/from", folder); snprintf(b, sizeof b, "%s/to", folder); FILE *f = fopen(a, "w"); fputs("text", f); fclose(f); chmod(a, 0640);
+  struct stat s; CHECK(!copyfile(a, b, NULL, 15) && !stat(b, &s) && s.st_size == 4 && (s.st_mode & 0777) == 0640); CHECK(copyfile(a, b, NULL, 8 | 1 << 17) == -1 && errno == EEXIST);
+  CHECK(!copyfile(a, a, NULL, 8) && !stat(a, &s) && s.st_size == 4); CHECK(!copyfile(a, b, NULL, 8 | 1 << 20 | 1 << 21) && access(a, F_OK) && (f = fopen(b, "r")) && fread(got, 1, 8, f) == 4 && !strcmp(got, "text")); if (f) fclose(f);
+  struct dirent **all; int count = scandir(folder, &all, NULL, alphasort), seen = 0; for (int i = 0; i < count; i++) { seen += !strcmp(all[i]->d_name, "to") || !strcmp(all[i]->d_name, "."); CHECK(!i || strcoll(all[i - 1]->d_name, all[i]->d_name) <= 0); free(all[i]); } CHECK(count > 2 && seen == 2); free(all);
+}
+
 int main(void) {
-  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); machine(); java();
+  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); machine(); java(); files();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);
   fts_close(t); CHECK(access(folder, F_OK));

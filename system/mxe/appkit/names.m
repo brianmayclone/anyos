@@ -1,0 +1,32 @@
+// Names of attributes, bindings, pictures and notifications that nothing in
+// AppKit uses itself. Programs compare them or hand them on.
+#import "kit.h"
+
+const CGFloat NSBlack = 0;
+NAMED(NSFindPboard, "Apple CFPasteboard find")
+NAMED(NSExpansionAttributeName, "NSExpansion") NAMED(NSGlyphInfoAttributeName, "NSGlyphInfo")
+NAMED(NSFontFeatureSettingsAttribute, "NSCTFontFeatureSettingsAttribute")
+NAMED(NSFontFeatureTypeIdentifierKey, "CTFeatureTypeIdentifier") NAMED(NSFontFeatureSelectorIdentifierKey, "CTFeatureSelectorIdentifier")
+
+NAMED(NSAnimateBinding, "animate") NAMED(NSContentBinding, "content") NAMED(NSContentValuesBinding, "contentValues")
+NAMED(NSDocumentEditedBinding, "documentEdited") NAMED(NSEditableBinding, "editable") NAMED(NSImageBinding, "image")
+NAMED(NSSelectedValueBinding, "selectedValue") NAMED(NSSelectionIndexesBinding, "selectionIndexes") NAMED(NSToolTipBinding, "toolTip")
+NAMED(NSContinuouslyUpdatesValueBindingOption, "NSContinuouslyUpdatesValue") NAMED(NSNullPlaceholderBindingOption, "NSNullPlaceholder")
+NAMED(NSObservedObjectKey, "NSObservedObject") NAMED(NSObservedKeyPathKey, "NSObservedKeyPath")
+
+NAMED(NSImageNameActionTemplate, "NSActionTemplate") NAMED(NSImageNameRefreshTemplate, "NSRefreshTemplate")
+NAMED(NSImageNameStopProgressFreestandingTemplate, "NSStopProgressFreestandingTemplate")
+NAMED(NSImageNameTouchBarBookmarksTemplate, "NSTouchBarBookmarksTemplate") NAMED(NSImageNameTouchBarSearchTemplate, "NSTouchBarSearchTemplate")
+NAMED(NSImageNameTouchBarGoBackTemplate, "NSTouchBarGoBackTemplate") NAMED(NSImageNameTouchBarGoForwardTemplate, "NSTouchBarGoForwardTemplate")
+NAMED(NSImageNameTouchBarGoUpTemplate, "NSTouchBarGoUpTemplate") NAMED(NSImageNameTouchBarGoDownTemplate, "NSTouchBarGoDownTemplate")
+
+NAMED(NSPopUpButtonWillPopUpNotification, "NSPopUpButtonWillPopUpNotification")
+NAMED(NSWindowDidMiniaturizeNotification, "NSWindowDidMiniaturizeNotification")
+NAMED(NSWindowDidDeminiaturizeNotification, "NSWindowDidDeminiaturizeNotification")
+NAMED(NSWindowDidExposeNotification, "NSWindowDidExposeNotification")
+NAMED(NSWorkspaceDidRenameVolumeNotification, "NSWorkspaceDidRenameVolumeNotification")
+NAMED(NSWorkspaceLaunchConfigurationAppleEvent, "NSWorkspaceLaunchConfigurationAppleEvent")
+NAMED(NSWorkspaceLaunchConfigurationArguments, "NSWorkspaceLaunchConfigurationArguments")
+
+NAMED(NSAccessibilityException, "NSAccessibilityException") NAMED(NSAccessibilityLinkTextAttribute, "AXLink")
+NAMED(NSAccessibilitySelectedRowsChangedNotification, "AXSelectedRowsChanged") NAMED(NSAccessibilityURLAttribute, "AXURL")

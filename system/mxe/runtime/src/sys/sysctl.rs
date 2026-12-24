@@ -181,6 +181,8 @@ pub unsafe extern "C" fn sysctl(mib: *const c_int, count: u32, out: *mut u8, len
     }
     let mib = std::slice::from_raw_parts(mib, count as usize);
     match *mib {
+        // The folders of the standard programs.
+        [8, 1] => answer(Some(Text("/usr/bin:/bin:/usr/sbin:/sbin".into())), out, len),
         [6, 7] => answer(Some(Int(4096)), out, len),
         // Without such a process the answer is empty.
         [1, 14, 1, pid] => answer(Some(Bytes(process(pid).unwrap_or_default())), out, len),
