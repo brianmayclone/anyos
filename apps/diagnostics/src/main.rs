@@ -162,7 +162,7 @@ fn bench_file_stat(state: &mut BenchState, hz: u32) {
     let mut stat_buf = [0u32; 7];
     let t0 = ticks_now();
     for _ in 0..iters {
-        let _ = fs::stat("/Applications/Diagnostics.app", &mut stat_buf);
+        let _ = fs::stat("/System/fonts/inter-regular.ttf", &mut stat_buf);
     }
     let t1 = ticks_now();
     let us = ticks_to_us(t1.wrapping_sub(t0), hz);
@@ -410,7 +410,7 @@ fn stress_iteration(_hz: u32) -> (u32, u32) {
     // 3. File stat
     for _ in 0..20 {
         let mut stat_buf = [0u32; 7];
-        let r = fs::stat("/Applications/Diagnostics.app", &mut stat_buf);
+        let r = fs::stat("/System/fonts/inter-regular.ttf", &mut stat_buf);
         calls += 1;
         if r == u32::MAX {
             errors += 1;
@@ -543,7 +543,7 @@ fn update_ui() {
             a.btn_start.set_text(i18n::t("Start"));
             symbol(&a.btn_start, "player-play");
             a.btn_stress.set_text(i18n::t("Stress Test"));
-            a.btn_stress.set_size(150, 28);
+            a.btn_stress.set_visible(true);
         }
         Mode::Bench => {
             let cur = a.bench.current_test;
@@ -566,7 +566,7 @@ fn update_ui() {
             a.progress.set_state(pct);
             a.grid.set_size(0, 0);
             a.btn_start.set_text("...");
-            a.btn_stress.set_size(0, 0);
+            a.btn_stress.set_visible(false);
         }
         Mode::BenchDone => {
             a.lbl_line1.set_text("");
@@ -581,7 +581,7 @@ fn update_ui() {
             a.btn_start.set_text(i18n::t("Re-run"));
             symbol(&a.btn_start, "refresh");
             a.btn_stress.set_text(i18n::t("Stress Test"));
-            a.btn_stress.set_size(150, 28);
+            a.btn_stress.set_visible(true);
         }
         Mode::Stress => {
             let elapsed = ticks_to_sec(ticks_now().wrapping_sub(a.stress.start_tick), a.hz);
@@ -620,7 +620,7 @@ fn update_ui() {
             a.grid.set_size(0, 0);
             a.btn_start.set_text(i18n::t("Stop"));
             symbol(&a.btn_start, "player-stop");
-            a.btn_stress.set_size(0, 0);
+            a.btn_stress.set_visible(false);
         }
         Mode::StressDone => {
             let mark = if a.stress.errors == 0 { anyui::Mark::Success } else { anyui::Mark::Error };
@@ -661,7 +661,7 @@ fn update_ui() {
             a.btn_start.set_text(i18n::t("Re-run"));
             symbol(&a.btn_start, "refresh");
             a.btn_stress.set_text(i18n::t("Stress Test"));
-            a.btn_stress.set_size(150, 28);
+            a.btn_stress.set_visible(true);
         }
     }
 }
