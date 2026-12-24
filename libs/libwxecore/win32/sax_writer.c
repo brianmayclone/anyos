@@ -234,8 +234,10 @@ static u32 API ct_prefix(void *p, const u16 *a, int an, const u16 *u, int un) {
 static u32 API ct_prefix_end(void *p, const u16 *a, int an) { (void)p, (void)a, (void)an; return 0; }
 static u32 API ct_element(void *p, const u16 *u, int un, const u16 *l, int ln, const u16 *q, int qn, void *attributes) {
     Writer *w = side(p, CONTENT);
-    (void)un, (void)ln;
-    if (!u || !l || !q || qn < 0) return BAD_ARG;
+    // The text needs the qualified name only. MSXML 6, unlike older ones,
+    // takes elements without namespace and local name; Word writes them.
+    (void)u, (void)un, (void)l, (void)ln;
+    if (!q || qn < 0) return BAD_ARG;
     close_start(w);
     new_line(w);
     puts16(w, L"<");
@@ -259,8 +261,8 @@ static u32 API ct_element(void *p, const u16 *u, int un, const u16 *l, int ln, c
 }
 static u32 API ct_element_end(void *p, const u16 *u, int un, const u16 *l, int ln, const u16 *q, int qn) {
     Writer *w = side(p, CONTENT);
-    (void)un, (void)ln;
-    if (!u || !l || !q || qn < 0) return BAD_ARG;
+    (void)u, (void)un, (void)l, (void)ln;
+    if (!q || qn < 0) return BAD_ARG;
     if (w->depth) --w->depth;
     if (w->pending) {
         w->pending = 0;

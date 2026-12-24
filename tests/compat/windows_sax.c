@@ -176,5 +176,13 @@ void start(void) {
     CHECK(!CALL(content, 9, (void *, const W *, int, const W *, int, const W *, int), L"", 0, L"r", 1, L"r", 1));
     text = output(writer);
     CHECK(same(text + SysStringLen(text) - 10, L"<r v=\"k\"/>"));
+    SysFreeString(text);
+    // The qualified name is enough, but it has to be there.
+    CHECK(!CALL(content, 4, (void *)));
+    CHECK(!CALL(content, 8, (void *, const W *, int, const W *, int, const W *, int, void *), 0, 0, 0, 0, L"p:r", 3, 0));
+    CHECK(CALL(content, 8, (void *, const W *, int, const W *, int, const W *, int, void *), 0, 0, 0, 0, 0, 0, 0) == (int)0x80070057);
+    CHECK(!CALL(content, 9, (void *, const W *, int, const W *, int, const W *, int), 0, 0, 0, 0, L"p:r", 3));
+    text = output(writer);
+    CHECK(same(text + SysStringLen(text) - 6, L"<p:r/>"));
     ExitProcess(0);
 }
