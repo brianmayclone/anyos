@@ -2038,9 +2038,9 @@ fn open_right() {
 fn save_as_left() {
     let s = app();
     let default = if s.left_path.is_empty() {
-        "untitled.txt"
+        anyos_std::i18n::t("untitled.txt")
     } else {
-        s.left_path.rsplit('/').next().unwrap_or("untitled.txt")
+        s.left_path.rsplit('/').next().unwrap_or(anyos_std::i18n::t("untitled.txt"))
     };
     if let Some(path) = anyui::FileDialog::save_file(default) {
         if save_file(&path, &s.left_lines) {
@@ -2055,9 +2055,9 @@ fn save_as_left() {
 fn save_as_right() {
     let s = app();
     let default = if s.right_path.is_empty() {
-        "untitled.txt"
+        anyos_std::i18n::t("untitled.txt")
     } else {
-        s.right_path.rsplit('/').next().unwrap_or("untitled.txt")
+        s.right_path.rsplit('/').next().unwrap_or(anyos_std::i18n::t("untitled.txt"))
     };
     if let Some(path) = anyui::FileDialog::save_file(default) {
         if save_file(&path, &s.right_lines) {

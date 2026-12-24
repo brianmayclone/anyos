@@ -685,7 +685,7 @@ fn open_file() {
 }
 
 fn save_file() {
-    let path = match ui::FileDialog::save_file("image.bmp") {
+    let path = match ui::FileDialog::save_file(anyos_std::i18n::t("image.bmp")) {
         Some(p) => p,
         None => return,
     };

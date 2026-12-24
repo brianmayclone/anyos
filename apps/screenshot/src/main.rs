@@ -239,7 +239,7 @@ fn save_picture() {
     let Some(picture) = app().picture.as_ref() else {
         return;
     };
-    let Some(mut path) = ui::FileDialog::save_file("screenshot.png") else {
+    let Some(mut path) = ui::FileDialog::save_file(anyos_std::i18n::t("screenshot.png")) else {
         return;
     };
     if !path.ends_with(".png") {

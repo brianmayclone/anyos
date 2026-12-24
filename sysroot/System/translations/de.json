@@ -6011,5 +6011,17 @@
   "The key is too large for the keyring or could not be stored.": "Der Schlüssel ist zu groß für den Schlüsselbund oder ließ sich nicht sichern.",
   "Account does not use OAuth.": "Das Konto nutzt kein OAuth.",
   "Small": "Klein",
-  "Large": "Groß"
+  "Large": "Groß",
+  "The password has at least 8 characters.": "Das Passwort hat mindestens 8 Zeichen.",
+  "Could not connect. Check the password.": "Nicht verbunden. Prüfe das Passwort.",
+  "Forward message": "Weiterleiten",
+  "Test account test@anyos created": "Testkonto test@anyos angelegt",
+  "Archive folder": "Archiv",
+  "{} messages   ·   {} unread": "{} Nachrichten   ·   {} ungelesen",
+  "{}   ·   {} shown   ·   {} unread": "{}   ·   {} angezeigt   ·   {} ungelesen",
+  "untitled.txt": "Unbenannt.txt",
+  "image.bmp": "Bild.bmp",
+  "screenshot.png": "Bildschirmfoto.png",
+  "message.eml": "Nachricht.eml",
+  "attachments.zip": "Anhänge.zip"
 }
