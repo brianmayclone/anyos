@@ -3,6 +3,7 @@
 //!
 //! As on macOS since version 13, a freed block is filled with zeros and small
 //! blocks stay mapped. Programs that look into a freed object find it empty.
+use crate::sys::zones;
 use std::ffi::{c_int, c_void};
 
 extern "C" {
@@ -27,12 +28,18 @@ unsafe extern "C" fn calloc(count: usize, size: usize) -> *mut c_void {
 }
 #[no_mangle]
 unsafe extern "C" fn realloc(p: *mut c_void, size: usize) -> *mut c_void {
+    if zones::is_foreign(p) {
+        return zones::realloc_foreign(p, size);
+    }
     mi_realloc(p, size)
 }
 #[no_mangle]
 unsafe extern "C" fn free(p: *mut c_void) {
     if p.is_null() {
         return;
+    }
+    if zones::is_foreign(p) {
+        return zones::free_foreign(p);
     }
     let size = mi_usable_size(p);
     if size <= CLEARED {
@@ -54,5 +61,8 @@ unsafe extern "C" fn posix_memalign(out: *mut *mut c_void, alignment: usize, siz
 }
 #[no_mangle]
 unsafe extern "C" fn malloc_usable_size(p: *const c_void) -> usize {
+    if zones::is_foreign(p) {
+        return zones::size_of_foreign(p);
+    }
     mi_usable_size(p)
 }

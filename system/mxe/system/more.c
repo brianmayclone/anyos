@@ -7,8 +7,11 @@
 #include <fts.h>
 #include <glob.h>
 #include <ifaddrs.h>
+#include <inttypes.h>
 #include <mach/machine.h>
+#include <mach/message.h>
 #include <mach-o/arch.h>
+#include <mach-o/loader.h>
 #include <libproc.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -21,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/event.h>
 #include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -353,6 +357,7 @@ double _Complex __muldc3(double a, double b, double c, double d) { double _Compl
 void *getutxent(void) { return NULL; } void setutxent(void) { } void endutxent(void) { }
 // Files cannot share their contents. Programs copy them then.
 int clonefile(const char *from, const char *to, uint32_t f) { errno = ENOTSUP; return -1; } int clonefileat(int a, const char *from, int b, const char *to, uint32_t f) { errno = ENOTSUP; return -1; } int fclonefileat(int fd, int at, const char *to, uint32_t f) { errno = ENOTSUP; return -1; }
+int copyfile_state_get(void *s, uint32_t what, void *v) { errno = EINVAL; return -1; }
 int copyfile_state_set(void *s, uint32_t what, const void *v) { return 0; } // who wants to hear of the progress hears nothing
 // Times are the only attributes that can be set. The time of creation is accepted without effect.
 struct attributes { unsigned short count, reserved; uint32_t common, volume, directory, file, fork; };
@@ -447,3 +452,31 @@ void DNSServiceRefDeallocate(void *s) { } int DNSServiceRefSockFD(void *s) { ret
 
 // ---- streams with functions of the program behind them. The host cannot call those.
 FILE *funopen(const void *x, int (*r)(void *, char *, int), int (*w)(void *, const char *, int), fpos_t (*s)(void *, fpos_t, int), int (*c)(void *)) { errno = ENOTSUP; return NULL; }
+
+// ---- events with two more values, which only Mach messages would fill
+struct kevent64_s { uint64_t ident; int16_t filter; uint16_t flags; uint32_t fflags; int64_t data; uint64_t udata, ext[2]; };
+int kevent64(int q, const struct kevent64_s *in, int n, struct kevent64_s *out, int most, unsigned flags, const struct timespec *wait) {
+  enum { AT_ONCE = 1, SOME = 32 }; // KEVENT_FLAG_IMMEDIATE
+  static const struct timespec now = {0, 0}; struct kevent few[2 * SOME], *a = few, *b = few + SOME; if (n < 0 || most < 0) { errno = EINVAL; return -1; }
+  if (n > SOME || most > SOME) { if (!(a = malloc(((size_t)n + (size_t)most) * sizeof *a))) return -1; b = a + n; }
+  for (int i = 0; i < n; i++) EV_SET(a + i, in[i].ident, in[i].filter, in[i].flags, in[i].fflags, in[i].data, in[i].udata);
+  int done = kevent(q, a, n, b, most, flags & AT_ONCE ? &now : wait), why = errno;
+  for (int i = 0; i < done; i++) out[i] = (struct kevent64_s){.ident = b[i].ident, .filter = b[i].filter, .flags = b[i].flags, .fflags = b[i].fflags, .data = b[i].data, .udata = (uint64_t)b[i].udata};
+  if (a != few) free(a);
+  errno = why; return done;
+}
+char *getsectdatafromheader_64(const struct mach_header_64 *h, const char *segment, const char *section, uint64_t *size) {
+  // The address without the place of the image, as in the file.
+  for (const struct load_command *c = (const void *)(h + 1), *end = (const void *)((const char *)c + h->sizeofcmds); c < end; c = (const void *)((const char *)c + c->cmdsize)) {
+    const struct segment_command_64 *g = (const void *)c; if (c->cmd != LC_SEGMENT_64 || strncmp(g->segname, segment, 16)) continue;
+    const struct section_64 *s = (const void *)(g + 1); for (uint32_t i = 0; i < g->nsects; i++) if (!strncmp(s[i].sectname, section, 16)) { *size = s[i].size; return (char *)s[i].addr; }
+  }
+  *size = 0; return NULL;
+}
+imaxdiv_t imaxdiv(intmax_t a, intmax_t b) { return (imaxdiv_t){a / b, a % b}; }
+// Threads have no classes of urgency.
+void *pthread_override_qos_class_start_np(pthread_t t, unsigned c, int p) { static char one; return &one; } int pthread_override_qos_class_end_np(void *o) { return 0; }
+// Rules that a program gives itself are not enforced: it keeps the rights of
+// its user in anyOS. Programs that insist on them would not start otherwise.
+int sandbox_init_with_parameters(const char *rules, uint64_t flags, const char *const *values, char **error) { if (error) *error = NULL; return 0; }
+void sandbox_free_error(char *error) { }

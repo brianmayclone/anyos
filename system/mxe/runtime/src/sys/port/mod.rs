@@ -367,9 +367,8 @@ pub extern "C" fn mach_port_mod_refs(_task: u32, name: u32, right: u32, delta: c
             SUCCESS
         }
         RIGHT_SEND => {
-            if let Some(p) = s.ports.get_mut(&name) {
-                p.sends += delta as u32;
-            }
+            let Some(p) = s.ports.get_mut(&name) else { return INVALID_NAME };
+            p.sends += delta as u32;
             SUCCESS
         }
         _ => SUCCESS,

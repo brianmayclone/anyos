@@ -31,6 +31,7 @@ pub mod time;
 pub mod tlv;
 pub mod tty;
 pub mod watch;
+pub mod zones;
 
 /// Prepares the calling thread as the main thread.
 pub fn init() {
