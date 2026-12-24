@@ -456,7 +456,12 @@ static void test_process_owner(unsigned uid) {
         !GetSecurityDescriptorGroup(sd, &field, &inferred) || field != group || inferred ||
         !IsValidSid(group) || ((unsigned *)group)[2] != 2 || LocalFree(sd))
         ExitProcess(1791);
-    if (named(path, 1, 4, NULL, NULL, &field, NULL, &sd) != 50 || field || sd ||
+    int (*valid_acl)(void *) = GetProcAddress(GetModuleHandleA("advapi32.dll"), "IsValidAcl");
+    // The access list follows the owner, group and mode of the file. The
+    // auditing list needs a privilege.
+    if (named(path, 1, 4, NULL, NULL, &field, NULL, &sd) || !field || !sd || !valid_acl || !valid_acl(field) ||
+        !((unsigned short *)field)[2] || LocalFree(sd) ||
+        named(path, 1, 8, NULL, NULL, NULL, &field, &sd) != 1314 || field || sd ||
         named(path, 4, 1, &owner, NULL, NULL, NULL, &sd) != 87 || owner || sd || // no key of that name
         named(L"MACHINE\\Software", 4, 1, &owner, NULL, NULL, NULL, &sd) || !IsValidSid(owner) || LocalFree(sd) ||
         named(L"C:\\Windows\\System32\\wxe-no-such-file-1791", 1, 1, &owner, NULL,

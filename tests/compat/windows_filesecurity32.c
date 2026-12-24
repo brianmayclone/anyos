@@ -33,8 +33,20 @@ static U check(const char *file) {
             required != sizeof(part) || part[kind] != 20 || part[3-kind] ||
             part[7] != kind || part[8] != sd[4 + 4*kind]) return 6;
     }
-    if (GetFileSecurityA(file, 5, sd, sizeof(sd), &required) ||
-        GetLastError() != 50 || required != 0) return 7;
+    // Owner and access list: every entry is complete and grants or denies.
+    U list[64], *acl;
+    if (!GetFileSecurityA(file, 5, list, sizeof(list), &required) || !IsValidSecurityDescriptor(list) ||
+        GetSecurityDescriptorLength(list) != required || list[1] != 20 || list[2] || list[4] != 36 ||
+        !(list[0] & 0x40000)) return 7;
+    acl = list + 9;
+    U at = 2, owner = 0;
+    for (U i = 0; i < acl[1]; ++i) {
+        if ((acl[at] & 255) > 1 || !acl[at + 1]) return 10;
+        if (!(acl[at] & 255) && acl[at + 2] == 0x201 && acl[at + 4] == 1 && acl[at + 5] == list[8]) owner = acl[at + 1];
+        at += (acl[at] >> 16) / 4;
+    }
+    if (at * 4 != acl[0] >> 16 || (owner & 0x12019f) != 0x12019f) return 11; // its owner reads and writes it
+    if (GetFileSecurityA(file, 8, sd, sizeof(sd), &required) || GetLastError() != 1314 || required) return 12;
     return 0;
 }
 

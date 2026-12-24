@@ -637,7 +637,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             if !super::syscall_capability_allowed(super::SYS_STAT) {
                 return 5;
             }
-            return files::named_principal(a1, a2).err().unwrap_or(0) as u64;
+            return files::named_principal(a1, a2, a3).err().unwrap_or(0) as u64;
         }
         // The WXE caller's effective anyOS principal, in one PE32-sized
         // word. Keep the success bit separate, since uid/gid zero is valid.

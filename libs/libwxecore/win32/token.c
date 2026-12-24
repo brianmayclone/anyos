@@ -1663,63 +1663,9 @@ static u32 describe_owner(u32 identity, u32 info, void **owner, void **group, vo
     return 0;
 }
 
-#ifdef _M_IX86
-static u32 WxeNamedPrincipal(const u16 *name, u32 *identity) {
-    return wxe_call(0x310, U(name), U(identity), 0, 0);
-}
-#else
-DISPATCH_IMPORT u32 WxeNamedPrincipal(const u16 *, u32 *);
-#endif
-
-static u32 file_principal(const u16 *name, u32 *identity) {
-    u32 caller, process;
-    if (!WxeCurrentPrincipal(&process) ||
-        (wxe_rpc_thread_identity(&caller) && caller != process)) return 5;
-    return WxeNamedPrincipal(name, identity);
-}
-
-#ifdef _M_IX86
-// File owners and groups are backed by the native stat result. The host
-// has no matching Windows discretionary or auditing ACL for a file.
-int WIN(GetFileSecurityW, 20) GetFileSecurityW(const u16 *name, u32 info,
-        void *out, u32 capacity, u32 *needed) {
-    if (!name || !needed || !info) return error(87);
-    *needed = 0;
-    if (info & ~3u) return error(50);
-    u32 identity;
-    u32 status = file_principal(name, &identity);
-    if (status) return error(status);
-    u32 bytes = info == 3 ? 52 : 36;
-    *needed = bytes;
-    if (capacity < bytes) return error(122);
-    if (!out) return error(87);
-    u32 sd[13];
-    fill_owner(sd, identity, info, NULL, NULL);
-    __builtin_memcpy(out, sd, bytes);
-    return 1;
-}
-
-// An access list would not take effect, see SetSecurityInfo.
-int WIN(SetFileSecurityW, 12) SetFileSecurityW(const u16 *name, u32 info, const void *descriptor) {
-    (void)info;
-    return error(name && descriptor ? 50 : 87);
-}
-int WIN(SetFileSecurityA, 12) SetFileSecurityA(const char *name, u32 info, const void *descriptor) {
-    (void)info;
-    return error(name && descriptor ? 50 : 87);
-}
-
-int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
-int WIN(GetFileSecurityA, 20) GetFileSecurityA(const char *name, u32 info,
-        void *out, u32 capacity, u32 *needed) {
-    if (!name) return error(87);
-    u16 path[1024];
-    if (!MultiByteToWideChar(0, 0, name, -1, path, 1024)) return 0;
-    return GetFileSecurityW(path, info, out, capacity, needed);
-}
-#endif
 #include "key_security.h"
 #include "com_access.h"
+#include "file_security.h"
 u32 WIN(GetNamedSecurityInfoW, 32) GetNamedSecurityInfoW(const u16 *name, u32 type, u32 info,
         void **owner, void **group, void **dacl, void **sacl, void **descriptor) {
     if (descriptor) *descriptor = NULL;
@@ -1729,11 +1675,18 @@ u32 WIN(GetNamedSecurityInfoW, 32) GetNamedSecurityInfoW(const u16 *name, u32 ty
     if (sacl) *sacl = NULL;
     if (!name || !descriptor || !info) return 87;
     if (key_object(type)) return named_key_descriptor(name, type, info, owner, group, dacl, descriptor);
-    if (type != 1 || (info & ~3u)) return 50;
-    u32 identity;
-    u32 status = file_principal(name, &identity);
-    if (status) return status;
-    return describe_owner(identity, info, owner, group, descriptor);
+    if (type != 1) return 50;
+    u32 status, *sd = sid_alloc(FILE_DESCRIPTOR_MAX);
+    if (!sd) return 8;
+    if (!wxe_file_descriptor(name, info, sd, &status)) {
+        sid_free(sd);
+        return status;
+    }
+    if (owner && sd[1]) *owner = (u8 *)sd + sd[1];
+    if (group && sd[2]) *group = (u8 *)sd + sd[2];
+    if (dacl && sd[4]) *dacl = (u8 *)sd + sd[4];
+    *descriptor = sd;
+    return 0;
 }
 
 // A pseudo-handle names the current process with full query access.
