@@ -1201,20 +1201,8 @@ pub(super) fn fill_rect_buf(
             let offset = row as usize * stride as usize + x0 as usize;
             let ptr = buf.add(offset);
             if alpha >= 255 {
-                // Fast path: 4-pixel unrolled opaque fill.
-                let mut i = 0usize;
-                let cw4 = cw & !3;
-                while i < cw4 {
-                    *ptr.add(i) = color;
-                    *ptr.add(i + 1) = color;
-                    *ptr.add(i + 2) = color;
-                    *ptr.add(i + 3) = color;
-                    i += 4;
-                }
-                while i < cw {
-                    *ptr.add(i) = color;
-                    i += 1;
-                }
+                // The clipped row lies within the buffer.
+                core::slice::from_raw_parts_mut(ptr, cw).fill(color);
             } else if alpha > 0 {
                 let inv_a = 255 - alpha;
                 let sr = (color >> 16) & 0xFF;

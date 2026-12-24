@@ -138,10 +138,8 @@ impl TileCache {
     /// Take a buffer from the pool or allocate a new one.
     pub(super) fn take_buf(&mut self, pixel_count: usize, clear_color: u32) -> Vec<u32> {
         if let Some(mut buf) = self.free_bufs.pop() {
+            buf.clear();
             buf.resize(pixel_count, clear_color);
-            for px in buf.iter_mut() {
-                *px = clear_color;
-            }
             buf
         } else {
             let mut buf = Vec::with_capacity(pixel_count);
