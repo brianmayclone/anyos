@@ -122,7 +122,7 @@ fn main() {
     copyright1.set_size(WIN_W, 16);
     copyright1.set_margin(0, 20, 0, 0);
     copyright1.set_font_size(11);
-    copyright1.set_text_color(tc.text_disabled);
+    copyright1.set_text_color(tc.text_secondary);
     copyright1.set_text_align(ui::TEXT_ALIGN_CENTER);
     root.add(&copyright1);
 
@@ -131,7 +131,7 @@ fn main() {
     copyright2.set_size(WIN_W, 16);
     copyright2.set_margin(0, 2, 0, 0);
     copyright2.set_font_size(11);
-    copyright2.set_text_color(tc.text_disabled);
+    copyright2.set_text_color(tc.text_secondary);
     copyright2.set_text_align(ui::TEXT_ALIGN_CENTER);
     root.add(&copyright2);
 
