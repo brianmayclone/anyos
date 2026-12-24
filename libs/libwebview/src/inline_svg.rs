@@ -254,6 +254,26 @@ impl PaintKey {
     }
 }
 
+/// A size attribute of a drawing. `em` is the font size around it.
+pub(crate) fn length_in_pixels(text: &str, em: f32) -> Option<f32> {
+    let text = text.trim();
+    let unit = text.find(|c: char| c.is_ascii_alphabetic() && !matches!(c, 'e' | 'E') || c == '%').unwrap_or(text.len());
+    let (number, unit) = text.split_at(text[..unit].strip_suffix("e").map_or(unit, str::len));
+    let pixels = match unit.trim() {
+        "" | "px" => 1.0,
+        "pt" => 96.0 / 72.0,
+        "em" => em,
+        "pc" | "rem" => 16.0,
+        "ex" => em / 2.0,
+        "mm" => 96.0 / 25.4,
+        "cm" => 96.0 / 2.54,
+        "in" => 96.0,
+        _ => return None,
+    };
+    let length = number.trim().parse::<f32>().ok()? * pixels;
+    (length > 0.0).then_some(length)
+}
+
 /// Size in pixels that an SVG file asks for by its attributes or its view box.
 pub fn natural_size(data: &[u8]) -> Option<(u32, u32)> {
     let text = core::str::from_utf8(data).ok()?;
@@ -269,21 +289,7 @@ pub fn natural_size(data: &[u8]) -> Option<(u32, u32)> {
     let (attrs, _) = crate::html::parse_attrs(data, &mut at);
     let value = |name: &str| attrs.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.trim());
     let length = |name| {
-        let text = value(name)?;
-        let unit = text.find(|c: char| c.is_ascii_alphabetic() && !matches!(c, 'e' | 'E') || c == '%').unwrap_or(text.len());
-        let (number, unit) = text.split_at(text[..unit].strip_suffix("e").map_or(unit, str::len));
-        let pixels = match unit.trim() {
-            "" | "px" => 1.0,
-            "pt" => 96.0 / 72.0,
-            "pc" | "em" | "rem" => 16.0,
-            "ex" => 8.0,
-            "mm" => 96.0 / 25.4,
-            "cm" => 96.0 / 2.54,
-            "in" => 96.0,
-            _ => return None,
-        };
-        let length = number.trim().parse::<f32>().ok()? * pixels;
-        (length > 0.0).then_some(length)
+        length_in_pixels(value(name)?, 16.0)
     };
     let view_box = value("viewBox").and_then(|text| {
         let mut numbers = text.split(|c: char| c.is_ascii_whitespace() || c == ',').filter(|part| !part.is_empty()).skip(2);

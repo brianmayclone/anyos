@@ -623,25 +623,21 @@ pub(super) fn max_content_width(
                 continue;
             }
             if contribution > 0 && total > 0 {
-                if let Some(id) = pending_space.take() {
-                    let space = &styles[id];
-                    let bold = super::is_bold(space);
-                    let italic = super::is_italic(space);
-                    let font = space
-                        .font_family
-                        .as_ref()
-                        .and_then(|family| crate::lookup_web_font_variant(family, space.font_weight.0, italic))
-                        .unwrap_or(0);
-                    total += super::measure_text(" ", space.font_size, font, bold, italic).0
-                        + space.word_spacing;
-                }
+                total += pending_space.take().map_or(0, |id| space_width(&styles[id]));
             }
             total += contribution;
             if contribution > 0 {
                 pending_space = trailing.then_some(cid);
             }
         }
-        total += pseudo.after.get(node_id).and_then(|p| p.as_deref()).map_or(0, generated);
+        if let Some(after) = pseudo.after.get(node_id).and_then(|p| p.as_deref()) {
+            let width = generated(after);
+            // Its own first space takes the place of the one before it.
+            if width > 0 && total > 0 && !after.content.as_deref().is_some_and(|text| text.starts_with(' ')) {
+                total += pending_space.map_or(0, |id| space_width(&styles[id]));
+            }
+            total += width;
+        }
         return clamp_intrinsic_outer_width(st, widest.max(total.saturating_add(floats)) + pad_border, pad_border, viewport_w);
     }
 
@@ -721,6 +717,14 @@ pub(super) fn max_content_width(
         max_w = floated_row_w;
     }
     clamp_intrinsic_outer_width(st, max_w + pad_border, pad_border, viewport_w)
+}
+
+fn space_width(style: &ComputedStyle) -> i32 {
+    let italic = super::is_italic(style);
+    let font = style.font_family.as_ref()
+        .and_then(|family| crate::lookup_web_font_variant(family, style.font_weight.0, italic))
+        .unwrap_or(0);
+    super::measure_text(" ", style.font_size, font, super::is_bold(style), italic).0 + style.word_spacing
 }
 
 pub(super) fn inline_fragment(display: Display) -> bool {

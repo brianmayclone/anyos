@@ -354,6 +354,19 @@ pub(super) fn copy_borders(bx: &mut LayoutBox, style: &ComputedStyle) {
     bx.border_left_style = style.border_left.style;
 }
 
+/// Whether the box is an item of a flex or grid container. `z-index` counts
+/// for those without a position too (Flexbox 5.4, Grid 1 section 10).
+fn is_item(dom: &Dom, styles: &[ComputedStyle], node_id: NodeId) -> bool {
+    let mut parent = dom.get(node_id).parent;
+    while let Some(id) = parent {
+        match styles[id].display {
+            Display::Contents => parent = dom.get(id).parent,
+            display => return matches!(display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid),
+        }
+    }
+    false
+}
+
 /// The part of `styled_box` that generated boxes share with elements.
 fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
     let mut bx = LayoutBox::new(node_id, BoxType::Block);
@@ -474,6 +487,9 @@ fn build_block_fresh(
     }
 
     let mut bx = styled_box(dom, node_id, style, ordinal);
+    if style.position == Position::Static && !style.z_index_auto && is_item(dom, styles, node_id) {
+        (bx.z_index, bx.z_index_auto, bx.creates_stacking_context) = (style.z_index, false, true);
+    }
     if let Some([top, right, bottom, left]) = cell_borders {
         bx.border_width = top.width;
         (bx.border_top_width, bx.border_top_color, bx.border_top_style) = (top.width, top.color, top.style);

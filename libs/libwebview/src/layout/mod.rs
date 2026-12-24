@@ -1136,8 +1136,8 @@ fn parse_svg_viewbox_size(value: &str) -> Option<(i32, i32)> {
     }
 }
 
-/// The sizes a drawing names itself arrive with its style. What is left is
-/// the ratio of its view box or of its size attributes.
+/// The sizes a drawing names itself arrive with its style, unless a rule sets
+/// them back to `auto`. Then they are its natural size.
 fn natural_drawing(dom: &Dom, node_id: NodeId, style: &ComputedStyle) -> replaced::Natural {
     let view_box = dom
         .attr(node_id, "viewBox")
@@ -1145,12 +1145,21 @@ fn natural_drawing(dom: &Dom, node_id: NodeId, style: &ComputedStyle) -> replace
         .and_then(parse_svg_viewbox_size)
         .filter(|&(w, h)| w > 0 && h > 0);
     let length = |name| {
-        dom.attr(node_id, name).filter(|value| !value.trim_end().ends_with('%')).and_then(parse_attr_int)
+        let length = crate::inline_svg::length_in_pixels(dom.attr(node_id, name)?, font_size_px(style) as f32)?;
+        Some(((length + 0.5) as i32).clamp(1, 65535))
     };
+    let own = (length("width"), length("height"));
+    let scaled = |size: i32, by: i32, from: i32| (size as i64 * by as i64 / from.max(1) as i64) as i32;
+    let ratio = own.0.zip(own.1).or(view_box);
     replaced::Natural {
-        size: view_box.map_or((300, 150), |(w, h)| (300, (300 * h as i64 / w as i64) as i32)),
-        ratio: view_box.or_else(|| length("width").zip(length("height"))),
-        fills: view_box.is_some() && !matches!(style.position, Position::Absolute | Position::Fixed),
+        size: match (own, ratio) {
+            ((Some(w), Some(h)), _) => (w, h),
+            ((Some(w), None), ratio) => (w, ratio.map_or(150, |(rw, rh)| scaled(w, rh, rw))),
+            ((None, Some(h)), ratio) => (ratio.map_or(300, |(rw, rh)| scaled(h, rw, rh)), h),
+            (_, ratio) => (300, ratio.map_or(150, |(rw, rh)| scaled(300, rh, rw))),
+        },
+        ratio,
+        fills: own == (None, None) && view_box.is_some() && !matches!(style.position, Position::Absolute | Position::Fixed),
     }
 }
 

@@ -3040,6 +3040,47 @@ fn stretched_column_items_keep_their_limits_and_keywords() {
     assert_eq!(widths, [110, 210, 510, 210, 40, 400]);
 }
 
+/// `width: auto` in a rule leaves a drawing the size its attributes name.
+#[test]
+fn drawings_keep_the_size_of_their_attributes() {
+    let mut view = WebView::new_headless(800, 600);
+    view.set_html_no_js(r#"<body style="margin:0;font-size:20px"><style>svg{width:auto;height:auto}</style>
+        <div style="display:inline-flex"><svg id=a viewBox="0 0 40 40" width="1em" height="1em"></svg></div>
+        <div style="display:flex"><svg id=b style="height:30px" viewBox="0 0 95 30" width="1em" height="1em"></svg></div>
+        <div style="display:flex"><svg id=c viewBox="0 0 40 20" height="10"></svg></div>"#);
+    assert_eq!(["a", "b", "c"].map(|id| { let r = rect(&view, id); (r.2, r.3) }), [(20, 20), (30, 30), (20, 10)]);
+}
+
+/// The space at the start of generated text joins the one before it.
+#[test]
+fn generated_text_fits_its_button() {
+    let mut view = WebView::new_headless(800, 600);
+    view.set_html_no_js("<body><style>a{display:inline-block}.s:after{content:' yy'}.n:after{content:'yy'}</style>\
+        <div><a id=a>Word</a> <a id=b class=s>Word</a> <a id=c class=s>\n Word \n</a> <a id=d class=n>\n Word \n</a> <a id=e>Word yy</a></div>");
+    let [plain, joined, spaced, own, whole] = ["a", "b", "c", "d", "e"].map(|id| rect(&view, id));
+    assert_eq!([joined.3, spaced.3, own.3, whole.3], [plain.3; 4]);
+    assert!([joined.2, spaced.2, own.2].iter().all(|w| (w - whole.2).abs() <= 1), "{joined:?} {spaced:?} {own:?} {whole:?}");
+}
+
+#[test]
+fn items_have_a_z_index_without_a_position() {
+    let mut view = WebView::new_headless(400, 200);
+    view.set_html_no_js(r#"<body style="margin:0"><div style="display:flex;position:relative"><div id=a style="z-index:3">x</div>
+        <div id=b>y</div></div><div style="position:relative"><div id=c style="z-index:3">x</div></div>"#);
+    fn layer(bx: &crate::LayoutBox, id: usize) -> Option<(bool, i32)> {
+        if bx.node_id == Some(id) {
+            return Some((bx.is_layer(), bx.layer_level()));
+        }
+        bx.children.iter().find_map(|child| layer(child, id))
+    }
+    let dom = view.dom().unwrap();
+    let found = ["a", "b", "c"].map(|name| {
+        let id = (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some(name)).unwrap();
+        layer(view.layout_root_ref().unwrap(), id).unwrap()
+    });
+    assert_eq!(found, [(true, 3), (false, 0), (false, 0)]);
+}
+
 #[test]
 fn only_list_items_have_a_marker() {
     let mut view = WebView::new_headless(800, 600);

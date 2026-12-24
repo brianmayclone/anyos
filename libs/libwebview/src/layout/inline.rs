@@ -107,6 +107,19 @@ fn push_generated_fragment(
         }
         return;
     }
+    // A space after another one, or at the start of the line, collapses.
+    if matches!(ps.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)
+        && out.last().is_none_or(|before| before.breaks_after || before.layout_box.text.as_deref() == Some(" "))
+    {
+        let text = ps.content.as_deref().unwrap_or_default();
+        let shown = text.trim_start_matches(' ');
+        if !shown.is_empty() && shown.len() < text.len() {
+            let mut style = ps.clone();
+            style.content = Some(String::from(shown));
+            push_generated_fragment(&style, available, images, viewport_w, cache, out);
+            return;
+        }
+    }
     let Some((width, height, font, left, right)) =
         generated_text_metrics(ps, available, Some(cache)) else { return };
     let size = font_size_px(ps);
