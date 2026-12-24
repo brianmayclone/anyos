@@ -52,4 +52,5 @@ int stat(const char *, struct stat *) __DARWIN_INODE64(stat); int fstat(int, str
 int lstat(const char *, struct stat *) __DARWIN_INODE64(lstat); int fstatat(int, const char *, struct stat *, int) __DARWIN_INODE64(fstatat);
 int chmod(const char *, mode_t); int fchmod(int, mode_t); int fchmodat(int, const char *, mode_t, int); int mkdir(const char *, mode_t); int mkdirat(int, const char *, mode_t);
 int mkfifo(const char *, mode_t); mode_t umask(mode_t); int futimens(int, const struct timespec *); int utimensat(int, const char *, const struct timespec *, int);
+int mknod(const char *, mode_t, dev_t);
 __END_DECLS

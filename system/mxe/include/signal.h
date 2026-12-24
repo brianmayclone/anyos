@@ -39,6 +39,8 @@
 #define NSIG 32
 typedef int sig_atomic_t; typedef __uint32_t sigset_t;
 union sigval { int sival_int; void *sival_ptr; };
+enum { SIGEV_NONE, SIGEV_SIGNAL, SIGEV_THREAD = 3 }; struct sigevent { int sigev_notify, sigev_signo; union sigval sigev_value; void (*sigev_notify_function)(union sigval); void *sigev_notify_attributes; };
+enum { CLD_NOOP, CLD_EXITED, CLD_KILLED, CLD_DUMPED, CLD_TRAPPED, CLD_STOPPED, CLD_CONTINUED };
 typedef struct __siginfo { int si_signo, si_errno, si_code; pid_t si_pid; uid_t si_uid; int si_status; void *si_addr; union sigval si_value; long si_band; unsigned long __pad[7]; } siginfo_t;
 struct sigaction { union { void (*__sa_handler)(int); void (*__sa_sigaction)(int, struct __siginfo *, void *); } __sigaction_u; sigset_t sa_mask; int sa_flags; };
 #define sa_handler __sigaction_u.__sa_handler

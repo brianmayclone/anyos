@@ -139,6 +139,15 @@ with the files that its build generates, unmodified and under the
 [BSD license](dash/LICENSE). `config.h` and `signames.c` were written for anyOS;
 the generator of the original signal table is under the GPL and not included.
 
+## toybox
+
+`toybox` holds the sources of [toybox 0.8.13](https://landley.net/toybox/downloads/toybox-0.8.13.tar.gz)
+(SHA-256 `9d4c124d7d731a2db399f6278baa2b42c2e3511f610c6ad30cc3f1a52581334b`) that MXE needs
+for the command line tools of macOS programs, under the [0BSD license](toybox/LICENSE).
+`generated` comes from its own build with the options for macOS. Two files are changed,
+marked with "anyOS": `bzcat.c` reads files of several bzip2 streams, `tar.c` accepts the
+options of the `tar` of macOS that turn off its additions.
+
 ## curl and zlib
 
 `curl` holds the library sources of [curl 8.11.1](https://curl.se/download/curl-8.11.1.tar.xz)

@@ -20,4 +20,5 @@ __BEGIN_DECLS
 
 int gettimeofday(struct timeval *, void *); int utimes(const char *, const struct timeval *); int futimes(int, const struct timeval *);
 int setitimer(int, const struct itimerval *, struct itimerval *); int getitimer(int, struct itimerval *);
+int settimeofday(const struct timeval *, const struct timezone *);
 __END_DECLS

@@ -195,7 +195,7 @@ static NSFont *family(NSString *n, CGFloat s, NSFontWeight w) { NSDictionary *d 
 + (NSFont *)userFontOfSize:(CGFloat)s { return family(@"Inter", s > 0 ? s : 12, 0); }
 + (NSFont *)userFixedPitchFontOfSize:(CGFloat)s { return family(@"JetBrains Mono", s > 0 ? s : 11, 0); }
 #define SAME(name, size) + (NSFont *)name:(CGFloat)s { return family(@"Inter", s > 0 ? s : size, 0); }
-SAME(labelFontOfSize, 10) SAME(menuFontOfSize, 13) SAME(messageFontOfSize, 13) SAME(titleBarFontOfSize, 13) SAME(toolTipsFontOfSize, 11) SAME(controlContentFontOfSize, 12)
+SAME(labelFontOfSize, 10) SAME(menuFontOfSize, 13) SAME(menuBarFontOfSize, 13) SAME(messageFontOfSize, 13) SAME(titleBarFontOfSize, 13) SAME(toolTipsFontOfSize, 11) SAME(controlContentFontOfSize, 12)
 + (CGFloat)systemFontSize { return 13; } + (CGFloat)smallSystemFontSize { return 11; } + (CGFloat)labelFontSize { return 10; }
 + (CGFloat)systemFontSizeForControlSize:(NSUInteger)k { return k == 1 ? 11 : k == 2 ? 9 : 13; }
 - (NSString *)fontName { return [(id)CTFontCopyPostScriptName(F) autorelease]; }

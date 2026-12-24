@@ -529,10 +529,19 @@ pub struct Passwd {
     shell: *mut c_char,
     expire: i64,
 }
+/// The folder that Core Foundation takes for that of the user, for tests.
+fn fixed_home() -> Option<*mut c_char> {
+    struct Text(Option<std::ffi::CString>);
+    static HOME: std::sync::OnceLock<Text> = std::sync::OnceLock::new();
+    let text = HOME.get_or_init(|| Text(std::env::var("CFFIXED_USER_HOME").ok().and_then(|v| std::ffi::CString::new(v).ok())));
+    text.0.as_ref().map(|t| t.as_ptr().cast_mut())
+}
 fn passwd(p: &libc::passwd) -> Passwd {
+    let own = p.pw_uid == unsafe { libc::getuid() };
+    let dir = if own { fixed_home() } else { None }.unwrap_or(p.pw_dir);
     Passwd {
         name: p.pw_name, password: p.pw_passwd, uid: p.pw_uid, gid: p.pw_gid, change: 0,
-        class: c"".as_ptr(), gecos: p.pw_gecos, dir: p.pw_dir, shell: p.pw_shell, expire: 0,
+        class: c"".as_ptr(), gecos: p.pw_gecos, dir, shell: p.pw_shell, expire: 0,
     }
 }
 static mut PASSWD: std::mem::MaybeUninit<Passwd> = std::mem::MaybeUninit::uninit();

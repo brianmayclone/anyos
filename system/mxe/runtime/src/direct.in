@@ -12,7 +12,7 @@ direct! {
     fread freelocale frexp frexpf frexpl fscanf fseek fseeko fsetpos fsync ftell ftello
     ftok ftruncate ftrylockfile funlockfile fwide fwrite gcvt getc getc_unlocked getchar getcwd
     getdelim getdtablesize getegid getentropy getenv geteuid getgid getgrent getgrgid getgrgid_r
-    getgrnam getgrnam_r getgroups gethostbyname gethostname getline getlogin getlogin_r getopt
+    getgrnam getgrnam_r getgrouplist getgroups gethostbyname gethostname getline getlogin getlogin_r getopt
     getopt_long getopt_long_only getpagesize getpgid getpgrp getpid getppid getpriority
     getprotobyname getpwent gets getservbyname getservbyport getsid getsubopt getuid getw getwc
     getwchar gmtime gmtime_r grantpt hcreate hdestroy herror hsearch hstrerror hypot hypotf hypotl
@@ -30,7 +30,7 @@ direct! {
     nanosleep nearbyint nearbyintf nextafter nextafterf nexttoward nftw nice nrand48 open_memstream
     openpty pause pipe poll posix_memalign posix_openpt pow powf powl pread printf
     ptsname putc putc_unlocked putchar putenv puts putwc putwchar pwrite qsort quick_exit rand
-    rand_r random readv regcomp regerror regexec regfree remainder remainderf     remque remquo rewind rint rintf rintl round roundf roundl scalb scalbln scalbn
+    rand_r random readv remainder remainderf     remque remquo rewind rint rintf rintl round roundf roundl scalb scalbln scalbn
     scalbnf scanf sched_get_priority_max sched_get_priority_min sched_yield seed48
     sem_close sem_open sem_post sem_trywait sem_unlink sem_wait setegid setenv seteuid
     setgid setgrent setgroups setpgid setpriority setpwent setregid setreuid setsid setuid

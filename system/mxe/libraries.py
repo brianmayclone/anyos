@@ -335,6 +335,13 @@ class Builder:
         parts = self.objects("dash", [*sorted(dash.glob("*.c")), *sorted((dash / "bltin").glob("*.c"))],
                              ["-w", "-include", dash / "config.h", "-DBSD=1", "-DSHELL", "-I", dash, *self.system])
         self.program("/bin/sh", parts)
+        # One program is all the others; it goes by the name it is started with.
+        toybox = party / "toybox"
+        flags = ["-w", "-funsigned-char", "-fno-strict-aliasing", "-I", toybox, "-include", "time.h", "-include", "signal.h", *self.system]
+        # Some tools have the name of a file in lib.
+        parts = self.objects("toybox-lib", [toybox / "main.c", *sorted((toybox / "lib").glob("*.c"))], flags)
+        parts += self.objects("toybox", sorted(toybox.glob("toys/*/*.c")), flags)
+        self.program("/usr/bin/toybox", parts)
 
     def program(self, place, objects):
         out = self.root / place.lstrip("/")

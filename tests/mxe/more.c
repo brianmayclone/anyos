@@ -1,5 +1,6 @@
 /* The rarer functions of libSystem, and streams that a program reads and
  * writes with the `getc` and `putc` it brings along. */
+#include <regex.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -145,8 +146,21 @@ static void files(void) {
   struct dirent **all; int count = scandir(folder, &all, NULL, alphasort), seen = 0, sorted = 1; for (int i = 0; i < count; i++) { seen += !strcmp(all[i]->d_name, "to") || !strcmp(all[i]->d_name, "."); sorted &= !i || strcoll(all[i - 1]->d_name, all[i]->d_name) <= 0; free(all[i]); } CHECK(count > 2 && seen == 2 && sorted); free(all);
 }
 
+/* Expressions of the C library, whose structures and flags differ between the systems. */
+static void expressions(void) {
+  regex_t r; regmatch_t m[3];
+  CHECK(sizeof r == 32 && sizeof m[0] == 16);
+  CHECK(!regcomp(&r, "([a-z]+)([0-9]+)", REG_EXTENDED | REG_ICASE) && r.re_nsub == 2);
+  CHECK(!regexec(&r, "--Ab12", 3, m, 0) && m[0].rm_so == 2 && m[0].rm_eo == 6 && m[2].rm_so == 4);
+  m[0].rm_so = 1; m[0].rm_eo = 5; CHECK(!regexec(&r, "x1Ab123", 3, m, REG_STARTEND) && m[0].rm_so == 2 && m[0].rm_eo == 5);
+  CHECK(regexec(&r, "none", 3, m, 0) == REG_NOMATCH); regfree(&r);
+  CHECK(!regcomp(&r, "a.c", REG_LITERAL) && !regexec(&r, "xa.c", 1, m, 0) && regexec(&r, "abc", 1, m, 0) == REG_NOMATCH); regfree(&r);
+  CHECK(!regcomp(&r, "^b$", REG_NEWLINE) && !regexec(&r, "a\nb\nc", 1, m, 0) && m[0].rm_so == 2); regfree(&r);
+  CHECK(regcomp(&r, "(", REG_EXTENDED) == REG_EPAREN);
+}
+
 int main(void) {
-  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); machine(); java(); files();
+  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); machine(); java(); files(); expressions();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);
   fts_close(t); CHECK(access(folder, F_OK));

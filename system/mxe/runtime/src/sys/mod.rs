@@ -18,6 +18,7 @@ pub mod pdf;
 pub mod picture;
 pub mod pixels;
 pub mod place;
+pub mod regex;
 pub mod port;
 pub mod proc;
 pub mod pthread;

@@ -92,7 +92,7 @@ def main():
         files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
         if libraries:
             files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("libcxx-test.dylib", *TESTS)]
-            files.append((Path(__file__).resolve().parents[1] / "mxe/shell.sh", f"{NATIVE}/shell.sh"))
+            files += [(Path(__file__).resolve().parents[1] / "mxe" / name, f"{NATIVE}/{name}") for name in ("shell.sh", "tools.sh")]
         files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
                   (args.command.resolve(strict=True), "/System/bin/mxe")]
         if args.anyui:
@@ -118,7 +118,7 @@ def main():
                    ("mac editor | grep -i -e checks -e fail", "editor: 31 checks, 0 failures"),
                    ("mac panel | grep -i -e checks -e fail", "panel: 18 checks, 0 failures"),
                    ("mac layout | grep -i -e checks -e fail", "layout: 63 checks, 0 failures"),
-                   ("mac arrange | grep -i -e checks -e fail", "arrange: 15 checks, 0 failures"),
+                   ("mac arrange | grep -i -e checks -e fail", "arrange: 30 checks, 0 failures"),
                    ("mac layers | grep -i -e checks -e fail", "layers: 64 checks, 0 failures"),
                    ("mac network | grep -i -e checks -e fail", "network: 20 checks, 0 failures"),
                    ("mac remote | grep -i -e checks -e fail", "remote: 30 checks, 0 failures"),
@@ -132,7 +132,7 @@ def main():
                    ("mac sound | grep -i -e checks -e fail", "sound: 53 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
                    ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
-                   ("mac more | grep -i -e checks -e fail", "more: 93 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 101 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
     checks += [item for name in programs for item in WORK[name]]
@@ -163,7 +163,7 @@ def main():
                             "lxe run /bin/sh /opt/mxe/shared.sh has b",
                             f"mxe run {NATIVE}/abi-chained",
                             *([f"mxe run {NATIVE}/{name}" for name in TESTS if name not in ("more", "video")]
-                              + [f"mxe run /System/mxe/root/bin/sh {NATIVE}/shell.sh"] if libraries else [])):
+                              + [f"mxe run /System/mxe/root/bin/sh {NATIVE}/{name}" for name in ("shell.sh", "tools.sh")] if libraries else [])):
                 start = guest.log.stat().st_size
                 try:
                     native[command] = guest.command(command, 40).decode(errors="replace")

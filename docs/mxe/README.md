@@ -52,7 +52,10 @@ Control, which editors and terminals need.
 `/bin/sh` is [dash](../../third_party/dash/LICENSE), built as a macOS program;
 `bash`, `zsh` and `ksh` lead to it as well. The host looks for programs of the
 system folders in its own library folder first (`system/mxe/runtime/src/sys/place.rs`)
-and starts scripts by their `#!` line. Other commands such as `ls` are missing.
+and starts scripts by their `#!` line. Tools such as `tar`, `sed`, `grep`, `find`
+and `ls` are one program, [toybox](../../third_party/toybox/LICENSE), which goes by the
+name it is started with. Their options are those of toybox: where macOS differs, as in
+`stat -f` or `date -r SECONDS`, a script may fail. Packing with bzip2 or xz is missing.
 
 The image build includes MXE if Rust has the target
 `x86_64-unknown-linux-musl` (see below), and says so if it is missing.

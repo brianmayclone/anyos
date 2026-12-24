@@ -110,3 +110,5 @@ failed:
   errno = ENOMEM;
   return -1;
 }
+
+int settimeofday(const struct timeval *t, const struct timezone *z) { errno = EPERM; return -1; } // only root may

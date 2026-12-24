@@ -12,6 +12,10 @@ struct rusage { struct timeval ru_utime, ru_stime; long ru_maxrss, ru_ixrss, ru_
 #define RLIMIT_NOFILE 8
 #define RUSAGE_SELF 0
 #define RUSAGE_CHILDREN (-1)
+#define PRIO_PROCESS 0
+#define PRIO_PGRP 1
+#define PRIO_USER 2
 __BEGIN_DECLS
 int getrlimit(int, struct rlimit *); int setrlimit(int, const struct rlimit *); int getrusage(int, struct rusage *);
+int getpriority(int, id_t); int setpriority(int, id_t, int);
 __END_DECLS

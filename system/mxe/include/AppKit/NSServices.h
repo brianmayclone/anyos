@@ -35,7 +35,7 @@ typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) { NSTrackingMouseEnteredAn
 @end
 @interface NSWindow (NSPlaces)
 @property (readonly, copy) NSString *frameAutosaveName;
-- (BOOL)setFrameAutosaveName:(NSString *)n; - (BOOL)setFrameUsingName:(NSString *)n; - (void)saveFrameUsingName:(NSString *)n;
+@property (readonly, copy) NSString *stringWithSavedFrame; - (void)setFrameFromString:(NSString *)s; - (BOOL)setFrameAutosaveName:(NSString *)n; - (BOOL)setFrameUsingName:(NSString *)n; - (void)saveFrameUsingName:(NSString *)n;
 @property (strong, nullable) NSViewController *contentViewController;
 @property NSUInteger collectionBehavior;
 @property (getter=isMovableByWindowBackground) BOOL movableByWindowBackground;

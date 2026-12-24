@@ -46,4 +46,6 @@ unsigned sleep(unsigned); int pause(void); int usleep(useconds_t); unsigned alar
 int getentropy(void *, size_t); int issetugid(void); int getopt(int, char *const *, const char *); size_t confstr(int, char *, size_t);
 extern char *optarg; extern int optind, opterr, optopt;
 pid_t getpgrp(void); int setpgid(pid_t, pid_t); pid_t getpgid(pid_t); pid_t vfork(void); pid_t getsid(pid_t); pid_t tcgetpgrp(int); int tcsetpgrp(int, pid_t);
+pid_t setsid(void); int setuid(uid_t); int setgid(gid_t); int initgroups(const char *, int); int getgrouplist(const char *, int, int *, int *); int getgroups(int, gid_t *); int chroot(const char *); int fchownat(int, const char *, uid_t, gid_t, int); void sync(void); int sethostname(const char *, int); int nice(int); char *ttyname(int);
+int syscall(int, ...);
 __END_DECLS

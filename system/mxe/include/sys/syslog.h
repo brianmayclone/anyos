@@ -12,7 +12,16 @@
 #define LOG_NOTICE 5
 #define LOG_INFO 6
 #define LOG_DEBUG 7
+#define LOG_KERN 0
 #define LOG_USER 8
+#define LOG_MAIL 16
+#define LOG_DAEMON 24
+#define LOG_AUTH 32
+#define LOG_LOCAL0 128
+#define LOG_PID 1
+#define LOG_CONS 2
+#define LOG_NDELAY 8
+#define LOG_PERROR 32
 __BEGIN_DECLS
 
 void openlog(const char *, int, int); void closelog(void); void syslog(int, const char *, ...) __printflike(2, 3); void vsyslog(int, const char *, va_list);

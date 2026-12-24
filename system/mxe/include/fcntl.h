@@ -46,6 +46,12 @@
 #define F_UNLCK 2
 #define F_WRLCK 3
 struct flock { off_t l_start, l_len; pid_t l_pid; short l_type, l_whence; };
+#define F_PREALLOCATE 42
+#define F_ALLOCATECONTIG 2
+#define F_ALLOCATEALL 4
+#define F_PEOFPOSMODE 3
+#define F_VOLPOSMODE 4
+typedef struct fstore { unsigned int fst_flags; int fst_posmode; off_t fst_offset, fst_length, fst_bytesalloc; } fstore_t;
 __BEGIN_DECLS
 
 int open(const char *, int, ...); int openat(int, const char *, int, ...); int creat(const char *, mode_t); int fcntl(int, int, ...);

@@ -133,7 +133,7 @@ APPKIT_EXTERN const NSFontWeight NSFontWeightUltraLight, NSFontWeightThin, NSFon
 + (nullable NSFont *)userFontOfSize:(CGFloat)s;
 + (nullable NSFont *)userFixedPitchFontOfSize:(CGFloat)s;
 + (NSFont *)labelFontOfSize:(CGFloat)s;
-+ (NSFont *)menuFontOfSize:(CGFloat)s;
++ (NSFont *)menuFontOfSize:(CGFloat)s; + (NSFont *)menuBarFontOfSize:(CGFloat)s;
 + (NSFont *)messageFontOfSize:(CGFloat)s;
 + (NSFont *)titleBarFontOfSize:(CGFloat)s;
 + (NSFont *)toolTipsFontOfSize:(CGFloat)s;

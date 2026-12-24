@@ -122,7 +122,23 @@ static NSView *wanting_keys(NSView *v) {
 - (NSString *)frameAutosaveName { return _saveName ? _saveName : @""; } - (NSString *)_saveKey:(NSString *)n { return [@"NSWindow Frame " stringByAppendingString:n]; }
 - (BOOL)setFrameAutosaveName:(NSString *)n { [_saveName autorelease]; _saveName = nil; if (![n length]) return YES; [self setFrameUsingName:n]; _saveName = [n copy]; return YES; }
 - (void)_save { if (_saveName) [self saveFrameUsingName:_saveName]; } - (void)saveFrameUsingName:(NSString *)n { [[NSUserDefaults standardUserDefaults] setObject:NSStringFromRect(_frame) forKey:[self _saveKey:n]]; }
-- (BOOL)setFrameUsingName:(NSString *)n { NSString *s = [[NSUserDefaults standardUserDefaults] stringForKey:[self _saveKey:n]]; NSRect r = s ? NSRectFromString(s) : NSZeroRect, room = [[NSScreen mainScreen] visibleFrame]; if (r.size.width < 40 || r.size.height < 40 || !NSIntersectsRect(r, room)) return NO; if (!(_style & NSWindowStyleMaskResizable)) r.size = _frame.size; [self setFrame:r display:YES]; return YES; }
+- (BOOL)_placeAt:(NSRect)r {
+  if (r.size.width < 40 || r.size.height < 40 || !NSIntersectsRect(r, [[NSScreen mainScreen] visibleFrame])) return NO;
+  if (!(_style & NSWindowStyleMaskResizable)) r.size = _frame.size;
+  [self setFrame:r display:YES];
+  return YES;
+}
+- (BOOL)setFrameUsingName:(NSString *)n { NSString *s = [[NSUserDefaults standardUserDefaults] stringForKey:[self _saveKey:n]]; return s && [self _placeAt:NSRectFromString(s)]; }
+// The frame of the window, then that of the screen.
+- (NSString *)stringWithSavedFrame {
+  NSRect f = _frame, s = [[NSScreen mainScreen] visibleFrame];
+  return [NSString stringWithFormat:@"%.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f ", f.origin.x, f.origin.y, f.size.width, f.size.height,
+                   s.origin.x, s.origin.y, s.size.width, s.size.height];
+}
+- (void)setFrameFromString:(NSString *)text {
+  double v[4];
+  if (sscanf([text UTF8String] ?: "", "%lf %lf %lf %lf", v, v + 1, v + 2, v + 3) == 4) [self _placeAt:NSMakeRect(v[0], v[1], v[2], v[3])];
+}
 - (BOOL)setFrameUsingName:(NSString *)n force:(BOOL)f { return [self setFrameUsingName:n]; }
 - (NSViewController *)contentViewController { return _controller; } - (void)setContentViewController:(NSViewController *)c { [c retain]; [_controller release]; _controller = c; if (c) { NSSize s = [[c view] frame].size; [self setContentView:[c view]]; if (s.width > 0 && s.height > 0) [self setContentSize:s]; } }
 - (NSUInteger)collectionBehavior { return _behavior; } - (void)setCollectionBehavior:(NSUInteger)b { _behavior = b; } - (void)setContentBorderThickness:(CGFloat)t forEdge:(NSRectEdge)e { } - (void)setAutorecalculatesContentBorderThickness:(BOOL)y forEdge:(NSRectEdge)e { }

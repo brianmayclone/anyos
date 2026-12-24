@@ -15,6 +15,10 @@ enum { VEOF, VEOL, VEOL2, VERASE, VWERASE, VKILL, VREPRINT, VINTR = 8, VQUIT, VS
 #define IGNCR 0x80
 #define ICRNL 0x100
 #define IXON 0x200
+#define IXANY 0x800
+#define IUTF8 0x4000
+#define ECHOKE 0x1
+#define ECHOCTL 0x40
 #define IXOFF 0x400
 #define OPOST 0x1
 #define ONLCR 0x2
@@ -36,4 +40,5 @@ __BEGIN_DECLS
 int tcgetattr(int, struct termios *), tcsetattr(int, int, const struct termios *), tcflush(int, int), tcdrain(int), tcsendbreak(int, int);
 speed_t cfgetispeed(const struct termios *), cfgetospeed(const struct termios *); int cfsetispeed(struct termios *, speed_t), cfsetospeed(struct termios *, speed_t); void cfmakeraw(struct termios *);
 pid_t tcgetpgrp(int); int tcsetpgrp(int, pid_t); pid_t tcgetsid(int);
+int cfsetspeed(struct termios *, speed_t);
 __END_DECLS

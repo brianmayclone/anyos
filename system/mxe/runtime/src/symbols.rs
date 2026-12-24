@@ -215,6 +215,7 @@ fn own(t: &mut Table) {
         "cfsetispeed" => tty::cfsetspeed, "cfsetspeed" => tty::cfsetspeed, "ioctl" => tty::ioctl,
 
         "sysctl" => sysctl::sysctl, "sysctlbyname" => sysctl::sysctlbyname, "sysctlnametomib" => sysctl::sysctlnametomib, "sysconf" => sysctl::sysconf,
+        "regcomp" => regex::regcomp, "regexec" => regex::regexec, "regfree" => regex::regfree, "regerror" => regex::regerror,
         "uname" => sysctl::uname, "confstr" => sysctl::confstr,
 
         "mach_host_self" => mach::host_self, "mach_thread_self" => mach::thread_self,

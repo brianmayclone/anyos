@@ -7,6 +7,21 @@ const FOLDERS: [&[u8]; 4] = [b"/bin/", b"/usr/bin/", b"/sbin/", b"/usr/sbin/"];
 /// One shell stands for all of them.
 const SHELLS: [&[u8]; 5] = [b"bash", b"zsh", b"dash", b"ksh", b"sh"];
 
+/// `/usr/bin/toybox` goes by the name that it is started with.
+const TOOLS: [&[u8]; 109] = [
+    b"[", b"awk", b"base64", b"basename", b"bunzip2", b"bzcat", b"cal", b"cat", b"chgrp", b"chmod", b"chown",
+    b"cksum", b"clear", b"cmp", b"comm", b"cp", b"cpio", b"crc32", b"cut", b"date", b"dd", b"df", b"diff",
+    b"dirname", b"du", b"echo", b"egrep", b"env", b"expand", b"expr", b"false", b"fgrep", b"file", b"find",
+    b"flock", b"fmt", b"fold", b"grep", b"groups", b"gunzip", b"gzip", b"head", b"hostname", b"iconv", b"id",
+    b"install", b"kill", b"link", b"ln", b"logname", b"ls", b"md5sum", b"mkdir", b"mkfifo", b"mktemp", b"mv",
+    b"nice", b"nl", b"nohup", b"od", b"paste", b"patch", b"printenv", b"printf", b"pwd", b"readlink",
+    b"realpath", b"rev", b"rm", b"rmdir", b"sed", b"seq", b"sha1sum", b"sha224sum", b"sha256sum",
+    b"sha384sum", b"sha3sum", b"sha512sum", b"sleep", b"sort", b"split", b"stat", b"strings", b"sync", b"tac",
+    b"tail", b"tar", b"tee", b"test", b"time", b"timeout", b"touch", b"tr", b"true", b"truncate", b"tty",
+    b"uname", b"uniq", b"unlink", b"uudecode", b"uuencode", b"uuidgen", b"wc", b"which", b"whoami", b"xargs",
+    b"xxd", b"yes", b"zcat",
+];
+
 fn exists(path: &CStr) -> bool {
     unsafe { libc::access(path.as_ptr(), libc::F_OK) == 0 }
 }
@@ -36,7 +51,11 @@ pub fn find(path: &CStr) -> Cow<'_, CStr> {
     };
     let errno = unsafe { *libc::__errno_location() };
     let own = |name: &[u8]| CString::new([crate::dyld::library_root().as_bytes(), name].concat()).ok().filter(|p| exists(p));
-    let found = own(name).or_else(|| SHELLS.contains(&&name[folder.len()..]).then(|| own(b"/bin/sh")).flatten());
+    let tool = &name[folder.len()..];
+    let found = own(name).or_else(|| {
+        let program: &[u8] = if SHELLS.contains(&tool) { b"/bin/sh" } else if !folder.ends_with(b"sbin/") && TOOLS.contains(&tool) { b"/usr/bin/toybox" } else { return None };
+        own(program)
+    });
     unsafe { *libc::__errno_location() = errno };
     found.map_or(Cow::Borrowed(path), Cow::Owned)
 }
