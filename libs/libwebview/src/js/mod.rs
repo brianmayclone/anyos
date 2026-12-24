@@ -9,6 +9,7 @@ mod canvas;
 mod click_attribute;
 pub mod media;
 mod classlist;
+mod created;
 mod document;
 mod node_iterator;
 mod tree_walker;
@@ -48,6 +49,7 @@ mod xhr;
 mod xhr_async;
 pub use xhr_async::{Loaded, XhrJob};
 
+use created::{RealNodes, VirtualNode, VirtualNodes};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::rc::Rc;
@@ -705,7 +707,7 @@ struct DomBridge {
     /// Virtual nodes created by createElement.
     virtual_nodes: VirtualNodes,
     /// Persistent mapping from JS virtual node IDs to real DOM node IDs.
-    real_node_ids: BTreeMap<i64, usize>,
+    real_node_ids: RealNodes,
     // JS identity for script-visible elements. Libraries keep private state
     // and event delegation metadata on the DOM object itself.
     geometry: Arc<Geometry>,
@@ -773,18 +775,18 @@ impl DomBridge {
     }
 
     fn get_virtual(&self, id: i64) -> Option<&VirtualNode> {
-        find_virtual(&self.virtual_nodes, id)
+        self.virtual_nodes.find(id)
     }
 
     fn get_virtual_mut(&mut self, id: i64) -> Option<&mut VirtualNode> {
-        find_virtual_mut(&mut self.virtual_nodes, id)
+        self.virtual_nodes.find_mut(id)
     }
 
     fn resolve_node_id(&self, id: i64) -> Option<usize> {
         if id >= 0 {
             Some(id as usize)
         } else {
-            self.real_node_ids.get(&id).copied()
+            self.real_node_ids.get(id)
         }
     }
 
@@ -822,68 +824,6 @@ fn get_bridge(vm: &mut Vm) -> Option<&mut DomBridge> {
 // Public types
 // ═══════════════════════════════════════════════════════════
 
-#[allow(dead_code)]
-/// A virtual node created via document.createElement().
-#[derive(Clone)]
-struct VirtualNode {
-    id: i64,
-    tag: String,
-    attrs: Vec<(String, String)>,
-    text_content: String,
-    child_ids: Vec<i64>,
-    parent_id: Option<i64>,
-}
-
-/// All nodes that scripts created, in order. They stay when they become part
-/// of the document.
-#[derive(Default)]
-struct VirtualNodes {
-    list: Vec<VirtualNode>,
-    /// The positions of those outside the document's arena, and how many
-    /// nodes were looked at for that.
-    open: RefCell<(Vec<usize>, usize)>,
-    /// Whether a `<base>` is among the nodes looked at so far, and how many.
-    base: Cell<(bool, usize)>,
-}
-
-impl core::ops::Deref for VirtualNodes {
-    type Target = Vec<VirtualNode>;
-    fn deref(&self) -> &Self::Target {
-        &self.list
-    }
-}
-
-impl core::ops::DerefMut for VirtualNodes {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.list
-    }
-}
-
-impl VirtualNodes {
-    /// Whether scripts ever created a `<base>`.
-    fn has_base(&self) -> bool {
-        let (known, seen) = self.base.get();
-        let found = known || self.list.iter().skip(seen).any(|node| node.tag.eq_ignore_ascii_case("base"));
-        self.base.set((found, self.list.len()));
-        found
-    }
-
-    /// The nodes that have no counterpart in the arena yet and pass `test`.
-    fn open(&self, real: &BTreeMap<i64, usize>, test: impl Fn(&VirtualNode) -> bool) -> Vec<i64> {
-        let mut open = self.open.borrow_mut();
-        let (positions, seen) = &mut *open;
-        if *seen > self.list.len() {
-            // The page was replaced.
-            positions.clear();
-            *seen = 0;
-        }
-        positions.extend(*seen..self.list.len());
-        *seen = self.list.len();
-        positions.retain(|&at| !real.contains_key(&self.list[at].id));
-        positions.iter().map(|&at| &self.list[at]).filter(|node| test(node)).map(|node| node.id).collect()
-    }
-}
-
 /// Keep pending measurement and committed markup on the same tag and
 /// attribute representation, including author-defined element names.
 fn virtual_element_type(tag: &str, node: Option<&VirtualNode>) -> NodeType {
@@ -899,23 +839,6 @@ fn virtual_element_type(tag: &str, node: Option<&VirtualNode>) -> NodeType {
         });
     }
     NodeType::Element { tag: real_tag, attrs }
-}
-
-/// Virtual nodes are appended in descending allocation order. IDs are sparse:
-/// text nodes can be queued without a VirtualNode, and -9999 is reserved.
-/// Avoid scanning the page's entire creation history for every DOM operation.
-fn virtual_index(nodes: &[VirtualNode], id: i64) -> Option<usize> {
-    nodes.binary_search_by(|node| id.cmp(&node.id)).ok()
-}
-
-fn find_virtual(nodes: &[VirtualNode], id: i64) -> Option<&VirtualNode> {
-    let index = virtual_index(nodes, id)?;
-    nodes.get(index)
-}
-
-fn find_virtual_mut(nodes: &mut [VirtualNode], id: i64) -> Option<&mut VirtualNode> {
-    let index = virtual_index(nodes, id)?;
-    nodes.get_mut(index)
 }
 
 #[derive(Clone)]
@@ -1778,7 +1701,7 @@ pub struct JsRuntime {
     /// Virtual DOM nodes created by JS but not yet inserted into real DOM.
     virtual_nodes: VirtualNodes,
     next_virtual_id: i64,
-    real_node_ids: BTreeMap<i64, usize>,
+    real_node_ids: RealNodes,
     // JS identity for script-visible elements. Libraries keep private state
     // and event delegation metadata on the DOM object itself.
     pub(super) geometry: Arc<Geometry>,
@@ -2301,7 +2224,7 @@ impl JsRuntime {
             mutations: Vec::new(),
             virtual_nodes: Default::default(),
             next_virtual_id: -1,
-            real_node_ids: BTreeMap::new(),
+            real_node_ids: RealNodes::default(),
             geometry: Arc::new(Geometry::default()), prepared: Default::default(),
             stuck: Arc::default(),
             measurement_css: None,
@@ -3663,7 +3586,7 @@ impl JsRuntime {
     }
 
     pub(crate) fn resolve_style_node(&self, id: i64) -> Option<usize> {
-        usize::try_from(id).ok().or_else(|| self.real_node_ids.get(&id).copied())
+        usize::try_from(id).ok().or_else(|| self.real_node_ids.get(id))
     }
 
     /// Replacing markup detaches an entire subtree. Drop the cache's
@@ -3720,7 +3643,7 @@ impl JsRuntime {
         for m in &mutations {
             match m {
                 DomMutation::CreateElement { virtual_id, tag } => {
-                    let node = virtual_element_type(tag, find_virtual(&self.virtual_nodes, *virtual_id));
+                    let node = virtual_element_type(tag, self.virtual_nodes.find(*virtual_id));
                     let real_id = dom.add_node(node, None);
                     id_map.insert(*virtual_id, real_id);
                     self.real_node_ids.insert(*virtual_id, real_id);
@@ -3810,7 +3733,7 @@ impl JsRuntime {
                         }
                         dom.set_attr(real_id, name, value);
                     } else if *node_id < 0 {
-                        if let Some(vn) = find_virtual_mut(&mut self.virtual_nodes, *node_id)
+                        if let Some(vn) = self.virtual_nodes.find_mut(*node_id)
                         {
                             if let Some((_, existing)) =
                                 vn.attrs.iter_mut().find(|(k, _)| k == name)
@@ -3836,7 +3759,7 @@ impl JsRuntime {
                         }
                         dom.remove_attr(real_id, name);
                     } else if *node_id < 0 {
-                        if let Some(vn) = find_virtual_mut(&mut self.virtual_nodes, *node_id)
+                        if let Some(vn) = self.virtual_nodes.find_mut(*node_id)
                         {
                             vn.attrs.retain(|(k, _)| k != name);
                         }
@@ -3850,7 +3773,7 @@ impl JsRuntime {
                         }
                         dom.set_text(real_id, text);
                     } else if *node_id < 0 {
-                        if let Some(vn) = find_virtual_mut(&mut self.virtual_nodes, *node_id)
+                        if let Some(vn) = self.virtual_nodes.find_mut(*node_id)
                         {
                             vn.text_content = text.clone();
                         }
@@ -4040,7 +3963,7 @@ impl JsRuntime {
         let doc = self.engine.get_global("document");
         let active = doc.get_property("__activeElement");
         let id = element::extract_node_id_pub(&active);
-        let resolved = usize::try_from(id).ok().or_else(|| self.real_node_ids.get(&id).copied());
+        let resolved = usize::try_from(id).ok().or_else(|| self.real_node_ids.get(id));
         if let Some(dialog) = dom.active_modal() {
             return Some(resolved.filter(|&target| dom.within(target, dialog)).unwrap_or(dialog));
         }
@@ -5028,8 +4951,8 @@ impl JsRuntime {
                 continue;
             }
             if anim.node_id < 0 {
-                if let Some(real) = self.real_node_ids.get(&anim.node_id) {
-                    anim.node_id = *real as i64;
+                if let Some(real) = self.real_node_ids.get(anim.node_id) {
+                    anim.node_id = real as i64;
                 }
             }
             anim.elapsed_ms = anim.elapsed_ms.saturating_add(delta_ms);
@@ -5459,14 +5382,14 @@ fn js_escape_string(s: &str) -> String {
 fn resolve_id(
     id: i64,
     map: &BTreeMap<i64, usize>,
-    persistent_map: &BTreeMap<i64, usize>,
+    persistent_map: &RealNodes,
 ) -> Option<usize> {
     if id >= 0 {
         Some(id as usize)
     } else {
         map.get(&id)
             .copied()
-            .or_else(|| persistent_map.get(&id).copied())
+            .or_else(|| persistent_map.get(id))
     }
 }
 

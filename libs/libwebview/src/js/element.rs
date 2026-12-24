@@ -5129,7 +5129,7 @@ fn style_property_hook(data: *mut u8, key: &str, value: &JsValue) {
     // attribute and the eventual real node in sync across frames.
     if node_id < 0 {
         let vnodes = unsafe { &mut (*target).virtual_nodes };
-        if let Some(vn) = super::find_virtual_mut(vnodes, node_id) {
+        if let Some(vn) = vnodes.find_mut(node_id) {
             if let Some(attr) = vn.attrs.iter_mut().find(|(k, _)| k == "style") {
                 attr.1 = crate::css::update_inline_style(&attr.1, &css_prop, &val_str);
             } else if !val_str.is_empty() {

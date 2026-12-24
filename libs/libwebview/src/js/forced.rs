@@ -4,7 +4,7 @@
 //! document is borrowed until then. Geometry reads therefore lay out a
 //! private copy which receives the queued changes early. The copy survives
 //! between turns, so each pass only styles and measures what is different.
-use super::{find_virtual, virtual_element_type, DomBridge, DomMutation};
+use super::{virtual_element_type, DomBridge, DomMutation};
 use crate::{
     dom::{Dom, NodeType, Tag},
     WebView,
@@ -412,7 +412,7 @@ impl DomBridge {
         for change in queued {
             let (id, node) = match change {
                 DomMutation::CreateElement { virtual_id, tag } =>
-                    (*virtual_id, virtual_element_type(tag, find_virtual(&self.virtual_nodes, *virtual_id))),
+                    (*virtual_id, virtual_element_type(tag, self.virtual_nodes.find(*virtual_id))),
                 DomMutation::CreateTextNode { virtual_id, text } => (*virtual_id, NodeType::Text(text.clone())),
                 DomMutation::CreateComment { virtual_id, text } => (*virtual_id, NodeType::Comment(text.clone())),
                 _ => continue,
