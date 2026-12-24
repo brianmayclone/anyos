@@ -17,7 +17,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::{fs, log_info, log_warn, net, process, sys};
 
-const BUF_SIZE: usize = 4096;
+/// A send returns once all of it has arrived, so small pieces would wait for
+/// the way there and back each time.
+const BUF_SIZE: usize = 128 * 1024;
 const CMD_BUF: usize = 512;
 /// Connection idle timeout in milliseconds (15 minutes).
 const IDLE_TIMEOUT_MS: u32 = 15 * 60 * 1000;
@@ -1101,7 +1103,7 @@ impl<'a> Session<'a> {
         self.reply("150", "Opening data connection.");
         let ascii = self.transfer_type == TransferType::Ascii;
         let mut total: u64 = 0;
-        let mut buf = [0u8; BUF_SIZE];
+        let mut buf = alloc::vec![0u8; BUF_SIZE];
         loop {
             let n = fs::read(fd, &mut buf);
             if n == 0 || n == u32::MAX {
@@ -1182,7 +1184,7 @@ impl<'a> Session<'a> {
         self.reply("150", "Opening data connection.");
         let ascii = self.transfer_type == TransferType::Ascii;
         let mut total: u64 = 0;
-        let mut buf = [0u8; BUF_SIZE];
+        let mut buf = alloc::vec![0u8; BUF_SIZE];
         loop {
             let n = net::tcp_recv(data_sock, &mut buf);
             if n == 0 || n == u32::MAX {
@@ -1327,7 +1329,7 @@ impl<'a> Session<'a> {
         }
         let ascii = self.transfer_type == TransferType::Ascii;
         let mut total: u64 = 0;
-        let mut buf = [0u8; BUF_SIZE];
+        let mut buf = alloc::vec![0u8; BUF_SIZE];
         loop {
             let n = fs::read(fd, &mut buf);
             if n == 0 || n == u32::MAX {
@@ -1413,7 +1415,7 @@ impl<'a> Session<'a> {
         }
         let ascii = self.transfer_type == TransferType::Ascii;
         let mut total: u64 = 0;
-        let mut buf = [0u8; BUF_SIZE];
+        let mut buf = alloc::vec![0u8; BUF_SIZE];
         loop {
             let n = net::tcp_recv(data_sock, &mut buf);
             if n == 0 || n == u32::MAX {

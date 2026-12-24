@@ -19,7 +19,9 @@ const IPC_PIPE_NAME: &str = "httpd";
 const SERVER_NAME: &str = "anyOS-httpd/1.0";
 const MAX_REQUEST_SIZE: usize = 8192;
 const MAX_RESPONSE_HEADER: usize = 1024;
-const FILE_READ_BUF: usize = 4096;
+/// A send returns once all of it has arrived, so small pieces would wait for
+/// the way there and back each time.
+const FILE_READ_BUF: usize = 128 * 1024;
 
 const HTTPD_DIRS: &[&str] = &["config", "sites", "sites/default"];
 const HTTPD_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
@@ -488,7 +490,7 @@ fn serve_file(sock: u32, file_path: &str, file_size: u32) {
     if fd == u32::MAX {
         return;
     }
-    let mut buf = [0u8; FILE_READ_BUF];
+    let mut buf = vec![0u8; FILE_READ_BUF];
     loop {
         let n = fs::read(fd, &mut buf);
         if n == 0 || n == u32::MAX {

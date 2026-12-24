@@ -302,14 +302,16 @@ impl FtpClient {
         }
 
         let mut offset = 0;
+        // A send returns once all of it has arrived. Small pieces would
+        // wait for the way there and back each time.
         while offset < file_data.len() {
-            let end = (offset + 1460).min(file_data.len());
+            let end = (offset + 256 * 1024).min(file_data.len());
             let sent = net::tcp_send(data_sock, &file_data[offset..end]);
-            if sent == u32::MAX {
+            if sent == 0 || sent == u32::MAX {
                 println!("Send error at offset {}", offset);
                 break;
             }
-            offset = end;
+            offset += sent as usize;
         }
         net::tcp_close(data_sock);
 
