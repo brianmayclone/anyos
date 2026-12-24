@@ -23,6 +23,9 @@ Settings|/Applications/Settings.app\n";
 const ACTIVITY_MONITOR_OLD_PATH: &str = "/Applications/Activity Monitor.app";
 const ACTIVITY_MONITOR_PATH: &str = "/Applications/Management/Activity Monitor.app";
 
+const CODE_OLD_PATH: &str = "/Applications/anyOS Code.app";
+const STUDIO_PATH: &str = "/Applications/anyOS Studio.app";
+
 const DOCK_ITEMS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] =
     &[default_string("config/pinned_items_blob", LEGACY_DOCK_DEFAULT)];
 const DOCK_ITEMS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
@@ -122,6 +125,22 @@ fn ensure_installer_on_live_cd(items: &mut Vec<DockItem>) {
     });
 }
 
+/// anyOS Code is anyOS Studio now. True if something changed.
+fn rename_code(items: &mut Vec<DockItem>) -> bool {
+    let Some(old) = items.iter().position(|it| it.bin_path == CODE_OLD_PATH) else {
+        return false;
+    };
+    items[old].name = String::from("anyOS Studio");
+    items[old].bin_path = String::from(STUDIO_PATH);
+    // The program keeps one place, the first one.
+    let mut seen = false;
+    items.retain(|it| {
+        (it.bin_path != STUDIO_PATH && it.bin_path != CODE_OLD_PATH)
+            || !core::mem::replace(&mut seen, true)
+    });
+    true
+}
+
 /// Load dock items from config file.
 ///
 /// Format: one item per line: `name|path`
@@ -141,6 +160,7 @@ pub fn load_dock_config() -> Vec<DockItem> {
             migrated = true;
         }
     }
+    migrated |= rename_code(&mut items);
 
     if items.is_empty() {
         items = parse_config(LEGACY_DOCK_DEFAULT);

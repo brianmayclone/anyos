@@ -22,6 +22,7 @@ anyos_std::entry!(main);
 
 mod assets;
 mod retire_asl;
+mod retire_code;
 
 const POWER_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "profile/power",
@@ -293,6 +294,7 @@ fn worker_entry() {
         recover_pending_upgrade();
     }
     retire_asl::migrate(recovering);
+    retire_code::migrate(recovering);
 
     if wait_for_confd_ready() {
         apply_power_config();

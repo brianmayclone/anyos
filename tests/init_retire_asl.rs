@@ -5,6 +5,8 @@ pub use std::{format, println, string::String, vec::Vec};
 
 #[path = "../system/init/src/retire_asl.rs"]
 mod retire_asl;
+#[path = "../system/init/src/retire_code.rs"]
+mod retire_code;
 
 use std::fs as host;
 use std::os::unix::fs::symlink;
@@ -57,6 +59,9 @@ mod fs {
         host::rename(path(old), path(new)).is_err() as u32
     }
     pub fn sync() {}
+    pub fn remove_tree(name: &str) -> bool {
+        !path("/busy").exists() && host::remove_dir_all(path(name)).is_ok()
+    }
 }
 
 struct Fixture;
@@ -195,4 +200,60 @@ fn retry_metadata_and_rename_failures_without_exhausting_backups() {
     retire_asl::migrate(false);
     assert!(path(DONE).exists());
     check("/System/.retired-asl-v1/save-1/asld", DAEMON);
+}
+
+fn bundle(name: &str, id: &str) {
+    write(&format!("/Applications/{name}.app/Info.conf"), &format!("id={id}\nname={name}\nexec={name}\n"));
+    write(&format!("/Applications/{name}.app/{name}"), "program");
+}
+const CODE: &str = "/Applications/anyOS Code.app";
+const STUDIO: &str = "/Applications/anyOS Studio.app/anyOS Studio";
+
+#[test]
+fn the_former_studio_goes_only_when_the_new_one_is_complete() {
+    let _fixture = Fixture::new();
+    bundle("anyOS Code", "com.anyos.code");
+    bundle("Notes", "com.anyos.notes");
+    retire_code::migrate(false);
+    assert!(path(CODE).exists());
+    bundle("anyOS Studio", "com.anyos.code");
+    write(STUDIO, "");
+    retire_code::migrate(false);
+    assert!(path(CODE).exists());
+    write(STUDIO, "program");
+    retire_code::migrate(true);
+    assert!(path(CODE).exists());
+    retire_code::migrate(false);
+    assert!(!path(CODE).exists());
+    check(STUDIO, "program");
+    check("/Applications/Notes.app/Notes", "program");
+    assert_eq!(host::read_dir(path("/System")).unwrap().count(), 0);
+    retire_code::migrate(false);
+    check(STUDIO, "program");
+}
+
+#[test]
+fn the_former_studio_is_out_of_sight_until_it_can_be_deleted() {
+    let _fixture = Fixture::new();
+    bundle("anyOS Code", "com.anyos.code");
+    bundle("anyOS Studio", "com.anyos.code");
+    write("/busy", "");
+    retire_code::migrate(false);
+    assert!(!path(CODE).exists() && path("/System/.retired-code").exists());
+    host::remove_file(path("/busy")).unwrap();
+    retire_code::migrate(false);
+    assert!(!path("/System/.retired-code").exists());
+}
+
+#[test]
+fn other_programs_under_the_former_name_and_links_stay() {
+    let _fixture = Fixture::new();
+    bundle("anyOS Studio", "com.anyos.code");
+    bundle("anyOS Code", "org.example.code");
+    retire_code::migrate(false);
+    check(&format!("{CODE}/anyOS Code"), "program");
+    host::remove_dir_all(path(CODE)).unwrap();
+    symlink(path("/Applications/anyOS Studio.app"), path(CODE)).unwrap();
+    retire_code::migrate(false);
+    assert!(path(CODE).is_symlink());
 }

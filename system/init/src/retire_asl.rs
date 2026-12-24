@@ -17,7 +17,7 @@ const PROGRAMS: &[&str] = &[
     "aslobsd",
 ];
 
-fn metadata(path: &str) -> Result<Option<[u32; 7]>, ()> {
+pub(crate) fn metadata(path: &str) -> Result<Option<[u32; 7]>, ()> {
     let mut st = [0; 7];
     match fs::lstat_result(path, &mut st) {
         Ok(_) => Ok(Some(st)),
@@ -26,11 +26,11 @@ fn metadata(path: &str) -> Result<Option<[u32; 7]>, ()> {
     }
 }
 
-fn directory(path: &str) -> Result<bool, ()> {
+pub(crate) fn directory(path: &str) -> Result<bool, ()> {
     Ok(metadata(path)?.is_some_and(|s| s[0] == 1 && s[2] == 0 && s[3] == 0))
 }
 
-fn regular_size(path: &str) -> Result<Option<usize>, ()> {
+pub(crate) fn regular_size(path: &str) -> Result<Option<usize>, ()> {
     Ok(metadata(path)?
         .filter(|s| s[0] == 0 && s[2] == 0 && s[3] == 0)
         .map(|s| s[1] as usize))
@@ -38,7 +38,7 @@ fn regular_size(path: &str) -> Result<Option<usize>, ()> {
 
 // Do not treat an unrelated application, a local replacement, or a link
 // under the same name as a system package.
-fn stock_file(path: &str, max: usize, matches: impl FnOnce(&[u8]) -> bool) -> Result<bool, ()> {
+pub(crate) fn stock_file(path: &str, max: usize, matches: impl FnOnce(&[u8]) -> bool) -> Result<bool, ()> {
     let Some(size) = regular_size(path)? else {
         return Ok(false);
     };

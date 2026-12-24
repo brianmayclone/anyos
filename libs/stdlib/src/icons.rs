@@ -440,6 +440,14 @@ fn load_mimetypes_inner() -> Vec<MimeEntry> {
     entries
 }
 
+/// Where a program is now that a user chose under its former name.
+fn current_path(app: &str) -> &str {
+    match app {
+        "/Applications/anyOS Code.app" => "/Applications/anyOS Studio.app",
+        _ => app,
+    }
+}
+
 fn load_user_overrides() -> Vec<MimeOverride> {
     let fd = fs::open(USER_MIMETYPES_PATH, 0);
     if fd == u32::MAX {
@@ -473,7 +481,7 @@ fn load_user_overrides() -> Vec<MimeOverride> {
             if !ext.is_empty() {
                 overrides.push(MimeOverride {
                     ext: String::from(ext),
-                    app: String::from(app),
+                    app: String::from(current_path(app)),
                 });
             }
         }

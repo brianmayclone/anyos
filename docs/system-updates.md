@@ -37,7 +37,9 @@ and does not perform the signed release check described here.
 The manifest covers selected files under /Applications, /Libraries and
 /System plus the flat kernel. It excludes user directories, ConfD data,
 configuration, LXE state, build sources under /Libraries/sources and symlinks.
-There is no automatic deletion of obsolete files. The updater does not
+The updater does not delete obsolete files. Programs that got another name
+are the exception: init removes the former bundle with the next start, once
+the new one is complete (system/init/src/retire_code.rs). The updater does not
 replace a bootloader, change partitions or migrate data between filesystems.
 
 The native client verifies an RSA-3072 signature on the manifest using either
