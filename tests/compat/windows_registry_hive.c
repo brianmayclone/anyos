@@ -36,10 +36,12 @@ API long CALL RegSetKeyValueW(H, const W *, const W *, U, const void *, U);
 API long CALL RegDeleteKeyValueW(H, const W *, const W *);
 API long CALL RegOpenCurrentUser(U, H *);
 API long CALL RegFlushKey(H);
+API long CALL RegLoadAppKeyW(const W *, H *, U, U, U);
 #define CHECK(c) do { if (!(c)) ExitProcess(__LINE__); } while (0)
 #define MACHINE ((H)(int)0x80000002)
 #define ALL 0xf003f
 #define FILE L"C:\\registry-hive.tmp"
+#define APP_FILE L"C:\\registry-app.tmp"
 enum { MANY = 1100, BIG = 40000 };
 static unsigned char big[BIG], back[BIG];
 
@@ -59,7 +61,20 @@ static U count(H h, U *values) {
 }
 static const W *const long_name = L"{a.b} (c.d) [e.f] {a.b} (c.d) [e.f] {a.b} (c.d) [e.f] {a.b} (c.d) [e.f] {a.b}";
 
+// Names come back as they were written. Searches ignore the case.
+static int listed(H h, int values, const W *want) {
+    for (U i = 0;; ++i) {
+        W name[128];
+        U n = 128, j = 0;
+        if (values ? RegEnumValueW(h, i, name, &n, 0, 0, 0, 0) : RegEnumKeyExW(h, i, name, &n, 0, 0, 0, 0)) return 0;
+        while (want[j] && name[j] == want[j]) ++j;
+        if (!want[j] && !name[j]) return 1;
+    }
+}
 static void check_tree(H root) {
+    CHECK(listed(root, 0, L"Many") && listed(root, 0, L"Third") && listed(root, 0, L"text/html \x416"));
+    CHECK(listed(root, 1, L"big") && listed(root, 1, L"empty") && listed(root, 1, long_name));
+    CHECK(!RegQueryValueExW(root, L"BIG", 0, 0, 0, 0));
     U values, type, bytes, v = 0;
     CHECK(count(root, &values) == 3 && values == 4);
     bytes = 4;
@@ -114,6 +129,16 @@ void start(void) {
     check_tree(a);
 
     CHECK(RegSaveKeyExW(a, FILE, 0, 3) == 87 && !RegSaveKeyExW(a, FILE, 0, 1) && RegSaveKeyExW(a, FILE, 0, 1) == 183);
+    // The keys of a program's own hive live in memory.
+    H app;
+    DeleteFileW(APP_FILE);
+    CHECK(!RegSaveKeyExW(a, APP_FILE, 0, 1) && !RegLoadAppKeyW(APP_FILE, &app, ALL, 0, 0));
+    check_tree(app);
+    CHECK(!RegCloseKey(key(app, L"Mixed Case")) && !RegSetValueExW(app, L"ViewFactory", 0, 4, &v, 4));
+    CHECK(!RegSetValueExW(app, L"VIEWFACTORY", 0, 4, &v, 4) && listed(app, 1, L"ViewFactory"));
+    CHECK(listed(app, 0, L"Mixed Case") && !RegCloseKey(app) && !RegLoadAppKeyW(APP_FILE, &app, ALL, 0, 0));
+    CHECK(listed(app, 1, L"ViewFactory") && listed(app, 0, L"Mixed Case") && !RegCloseKey(app));
+    DeleteFileW(APP_FILE);
     H b = key(base, L"Second");
     CHECK(!RegSetKeyValueW(b, L"Old\\Key", L"x", 4, &v, 4));
     CHECK(!RegRestoreKeyW(b, FILE, 8));
@@ -141,6 +166,7 @@ void start(void) {
     CHECK(RegRenameKey(base, L"First", L"Second") == 5 && RegRenameKey(base, L"First", L"a\\b") == 87);
     CHECK(!RegRenameKey(base, L"First", L"A longer name"));
     check_tree(a);
+    CHECK(listed(base, 0, L"A longer name") && listed(base, 0, L"Second"));
     CHECK(RegOpenKeyExW(base, L"First", 0, 0x20019, &h) == 2);
     CHECK(!RegOpenKeyExW(base, L"A longer name\\Many\\0042", 0, 0x20019, &h) && !RegCloseKey(h));
     CHECK(!RegDeleteKeyValueW(base, L"Second", L"big") && RegQueryValueExW(b, L"big", 0, 0, 0, 0) == 2);

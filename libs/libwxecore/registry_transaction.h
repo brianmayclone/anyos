@@ -101,9 +101,12 @@ static int tx_open(RegistryTransaction *t, Handle parent, const Unit *name, unsi
         if (!*base.path || !name || !*name) return UNSUPPORTED;
         unsigned n = 0;
         while (base.path[n]) n++;
+        const Unit *spelling = name;
+        unsigned part = n + 2;
         if ((err = component(base.path, &n, &name, 0))) return err;
         if (*name) return UNSUPPORTED;
         base.access = access;
+        spell(base.path + part, spelling);
         t->key = base;
         t->create = 1;
     }
@@ -185,7 +188,10 @@ static int tx_finish(Handle transaction, int commit) {
             if (!CreateDirectoryW(t->key.path, NULL)) {
                 err = GetLastError();
                 if (err == 183 || !err) err = KTM_CONFLICT;
-            } else changed(t->key.path, 1);
+            } else {
+                unspell(t->key.path + ROOT_UNITS);
+                changed(t->key.path, 1);
+            }
         } else if (commit && t->staged) {
             err = set_key(&t->key, t->value, t->type, t->data, t->bytes);
         }

@@ -81,7 +81,7 @@ const ZONES: [(&str, i32, &str, Rule); 59] = [
     ("Line Islands Standard Time", -840, "Kiritimati Island", NONE),
 ];
 const UTC: &str = "Coordinated Universal Time";
-const VERSION: &str = "KSOFTWARE/KMICROSOFT/KWINDOWS~0020NT/KCURRENTVERSION";
+const VERSION: &str = "KSOFTWARE/KMicrosoft/KWindows~0020NT/KCurrentVersion";
 
 /// Both registry views share the list, see registry.c. It lives in the
 /// 64-bit one, the other only has the keys above it.
@@ -90,7 +90,7 @@ fn version(drive: &str, view: char) -> String {
 }
 
 fn list(drive: &str) -> String {
-    format!("{}/KTIME~0020ZONES", version(drive, '6'))
+    format!("{}/KTime~0020Zones", version(drive, '6'))
 }
 
 fn text(value: &str) -> Vec<u8> {
@@ -127,9 +127,9 @@ fn names(name: &str, bias: i32, places: &str) -> (String, String, String) {
 /// Registry file name of a key, see component() in registry.c.
 fn component(name: &str) -> String {
     let mut out = String::from("K");
-    for c in name.chars().map(|c| c.to_ascii_uppercase()) {
+    for c in name.chars() {
         match c {
-            'A'..='Z' | '0'..='9' | '_' | '-' => out.push(c),
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '_' | '-' => out.push(c),
             _ => out.push_str(&format!("~{:04X}", c as u32)),
         }
     }
@@ -162,9 +162,9 @@ pub(crate) fn seed(drive: &str) -> bool {
             }
             let (display, standard, daylight) = names(name, *bias, places);
             ensure_dir(&key)
-                && fs::write_bytes(&format!("{key}/VDISPLAY"), &text(&display)).is_ok()
-                && fs::write_bytes(&format!("{key}/VSTD"), &text(&standard)).is_ok()
-                && fs::write_bytes(&format!("{key}/VDLT"), &text(&daylight)).is_ok()
+                && fs::write_bytes(&format!("{key}/VDisplay"), &text(&display)).is_ok()
+                && fs::write_bytes(&format!("{key}/VStd"), &text(&standard)).is_ok()
+                && fs::write_bytes(&format!("{key}/VDlt"), &text(&daylight)).is_ok()
                 && fs::write_bytes(&format!("{key}/VTZI"), &format_rule(*bias, *rule)).is_ok()
         })
 }
@@ -185,6 +185,6 @@ mod tests {
         assert_eq!(names(berlin.0, berlin.1, "Berlin").0, "(UTC+01:00) Berlin");
         assert_eq!(names(berlin.0, berlin.1, "").2, "W. Europe Daylight Time");
         assert_eq!(names("UTC", 0, UTC).1, UTC);
-        assert_eq!(component(berlin.0), "KW~002E~0020EUROPE~0020STANDARD~0020TIME");
+        assert_eq!(component(berlin.0), "KW~002E~0020Europe~0020Standard~0020Time");
     }
 }

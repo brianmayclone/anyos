@@ -129,11 +129,14 @@ static uint32_t app_node(App *a) {
     return at;
 }
 
-// Entries are sorted by their encoded name, which is plain ASCII.
+// Entries are sorted by their encoded name, which is plain ASCII. They keep
+// the spelling of their creator, which has no part in the order.
+static unsigned app_capital(unsigned c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 static int app_order(const App *a, uint32_t name, const Unit *part, unsigned units) {
     const uint8_t *s = app_at(a, name);
     for (unsigned i = 0; i < units; ++i)
-        if (s[i] != part[i]) return s[i] < part[i] ? -1 : 1;
+        if (s[i] != part[i] && app_capital(s[i]) != app_capital(part[i]))
+            return app_capital(s[i]) < app_capital(part[i]) ? -1 : 1;
     return s[units] ? 1 : 0;
 }
 static int app_find(const App *a, const AppNode *node, const Unit *part, unsigned units, unsigned *at) {

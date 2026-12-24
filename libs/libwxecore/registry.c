@@ -393,6 +393,24 @@ static int component(Unit *path, unsigned *pos, const Unit **src, int value) {
     }
     return 0;
 }
+// Paths compare in capitals, but a key or value keeps the spelling of the
+// name that created it. Put it into the last component, just behind its
+// marker, before the storage makes the entry, and take it back afterwards.
+static void spell(Unit *part, const Unit *name) {
+    while (*part && *part != '\\') {
+        if (*part == '~') part += 5;
+        else if (*part == '!') part += 3;
+        else {
+            if (*name >= 'a' && *name <= 'z') *part |= 0x20;
+            ++part;
+        }
+        ++name;
+    }
+}
+static void unspell(Unit *part) {
+    for (; *part; ++part)
+        if (*part >= 'a' && *part <= 'z') *part &= ~0x20;
+}
 static int directory(Unit *path) {
     if (key_mkdir(path))
         return 0;
@@ -423,7 +441,7 @@ static int mirror_parents(Unit *path, unsigned marker) {
 
 // Returns the disposition for just this component. The storage of an
 // existing key is unchanged even if the caller requests a different type.
-static int key_component(Key *key, unsigned marker, int create, unsigned *disposition) {
+static int key_component(Key *key, unsigned marker, const Unit *name, int create, unsigned *disposition) {
     Unit *path = key->path;
     *disposition = 2;
     if (is_directory(path))
@@ -449,7 +467,11 @@ static int key_component(Key *key, unsigned marker, int create, unsigned *dispos
         return MISSING;
     if (key->temporary && create != VOLATILE)
         return 1021; // ERROR_CHILD_MUST_BE_VOLATILE
-    if (key_mkdir(path)) {
+    // The volatile hive of the system tells capitals from small letters.
+    if (!key->temporary || in_app(path)) spell(path + marker + 1, name);
+    int made = key_mkdir(path);
+    unspell(path + marker + 1);
+    if (made) {
         changed(path, 1);
         *disposition = 1;
         return 0;
@@ -583,6 +605,7 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
         unsigned marker = n + 1;
         const Unit *part = name;
         control_set(&key, &part);
+        const Unit *spelling = part;
         if (part != name)
             while (*name && *name != '\\') name++;
         if ((err = component(path, &n, part == name ? &name : &part, 0)))
@@ -606,7 +629,7 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
                 if (err) return err;
                 if (!(rights & ACCESS_CREATE)) return DENIED;
             }
-            err = key_component(&key, marker, create, &disposition);
+            err = key_component(&key, marker, spelling, create, &disposition);
             if (err && (err != MISSING || create || !package_key(&key)))
                 return err;
             key.package = err == MISSING;
@@ -891,7 +914,7 @@ static int add_entry(Inventory *inv, const FindData *entry, Selection *pick, int
             }
             if (!c || (directory && c == '\\'))
                 return CORRUPT;
-        } else if (!plain(c))
+        } else if (!plain(c) && !(c >= 'a' && c <= 'z'))
             return CORRUPT;
         if (selected)
             pick->name[units] = c;
@@ -1356,8 +1379,14 @@ static int set_key(const Key *to, const Unit *name, unsigned kind, const void *d
     int err = value_path(&key, name, ACCESS_SET);
     if (err)
         return err;
+    unsigned marker = 0;
+    while (to->path[marker]) ++marker;
+    ++marker; // the V behind the separator
     if (in_app(key.path)) {
-        if (!app_put(key.path, &kind, 4, data, n)) return (int)GetLastError();
+        spell(key.path + marker + 1, name ? name : L"");
+        int put = app_put(key.path, &kind, 4, data, n);
+        unspell(key.path + marker + 1);
+        if (!put) return (int)GetLastError();
         changed(key.path, 4);
         return 0;
     }
@@ -1378,8 +1407,10 @@ static int set_key(const Key *to, const Unit *name, unsigned kind, const void *d
         err = 29;
     }
     if (!CloseHandle(file)) err = 29;
+    if (!key.temporary) spell(key.path + marker + 1, name ? name : L"");
     if (!err && !MoveFileExW(temp, key.path, 1))
         err = DENIED;
+    unspell(key.path + marker + 1);
     if (err)
         DeleteFileW(temp);
     else

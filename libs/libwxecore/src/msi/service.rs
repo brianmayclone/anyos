@@ -20,10 +20,10 @@ fn number(value: u32) -> Vec<u8> {
     record
 }
 
-const PATH: &str = "Windows/WXERegistry/800000026/KSYSTEM/KCURRENTCONTROLSET/KSERVICES";
+const PATH: &str = "Windows/WXERegistry/800000026/KSYSTEM/KCurrentControlSet/KServices";
 
 pub(crate) fn present(drive: &str) -> bool {
-    path_exists(&format!("{drive}/{PATH}/KMSISERVER"))
+    path_exists(&format!("{drive}/{PATH}/Kmsiserver"))
 }
 
 /// True if the machine hive has a service that starts with the system.
@@ -33,14 +33,14 @@ pub(crate) fn automatic(drive: &str) -> bool {
     let root = format!("{drive}/{PATH}");
     fs::read_dir(&root).is_ok_and(|mut entries| {
         entries.any(|entry| {
-            fs::read_to_vec(&format!("{root}/{}/VSTART", entry.name))
+            fs::read_to_vec(&format!("{root}/{}/VStart", entry.name))
                 .is_ok_and(|bytes| bytes == number(2))
         })
     })
 }
 
 pub(crate) fn seed(drive: &str) -> bool {
-    // registry.c uses the HKLM 64-bit view and uppercase K/V components
+    // registry.c uses the HKLM 64-bit view and K/V components
     // for the service database, including requests from PE32.
     let mut dir = format!("{drive}");
     for part in PATH.split('/') {
@@ -50,7 +50,7 @@ pub(crate) fn seed(drive: &str) -> bool {
             return false;
         }
     }
-    let key = format!("{dir}/KMSISERVER");
+    let key = format!("{dir}/Kmsiserver");
     if path_exists(&key) {
         return true;
     }
@@ -63,12 +63,12 @@ pub(crate) fn seed(drive: &str) -> bool {
         return false;
     };
     let values = [
-        ("VIMAGEPATH", string(2, r"C:\Windows\System32\wxeinst.exe")),
-        ("VDISPLAYNAME", string(1, "Windows Installer")),
-        ("VOBJECTNAME", string(1, "LocalSystem")),
-        ("VSTART", number(3)),
-        ("VERRORCONTROL", number(1)),
-        ("VTYPE", number(16)),
+        ("VImagePath", string(2, r"C:\Windows\System32\wxeinst.exe")),
+        ("VDisplayName", string(1, "Windows Installer")),
+        ("VObjectName", string(1, "LocalSystem")),
+        ("VStart", number(3)),
+        ("VErrorControl", number(1)),
+        ("VType", number(16)),
     ];
     let complete = values.iter().all(|(name, bytes)| {
         fs::write_bytes(&format!("{stage}/{name}"), bytes).is_ok()

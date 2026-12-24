@@ -183,7 +183,11 @@ static __attribute__((noinline)) int restore_value(HiveReader *h, Key *key, unsi
             else err = BAD_HIVE;
         }
     } else copy(record + 4, data, size);
-    if (!err && h->write) err = create_value(key->path, record, size + 4, 2);
+    if (!err && h->write) {
+        spell(key->path + end + 2, h->label);
+        err = create_value(key->path, record, size + 4, 2);
+        unspell(key->path + end + 2);
+    }
     if (record != local) HeapFree(GetProcessHeap(), 0, record);
     return err;
 }
@@ -213,8 +217,13 @@ static int restore_key(HiveReader *h, Key *key, unsigned end, unsigned at, int r
         if (!cell(h, at, 76 + get16(nk + 72)) ||
             !hive_label(h, nk + 76, get16(nk + 72), get16(nk + 2) & 0x20, 0)) return BAD_HIVE;
         const Unit *name = h->label;
+        unsigned part = end + 2;
         err = component(key->path, &end, &name, 0);
-        if (!err && h->write) err = directory(key->path);
+        if (!err && h->write) {
+            spell(key->path + part, h->label);
+            err = directory(key->path);
+            unspell(key->path + part);
+        }
     }
     unsigned values = get32(nk + 36);
     if (!err && values) {
@@ -543,6 +552,7 @@ static __attribute__((noinline)) int copy_values(Key *from, unsigned nf, Key *to
         uint8_t *record;
         if ((err = component(from->path, &source, &a, 1)) || (err = component(to->path, &target, &b, 1)) ||
             (err = read_all(from->path, LIMIT + 4, &record, &bytes))) break;
+        spell(to->path + nt + 2, record_name(&names, at));
         err = create_value(to->path, record, bytes, 1);
         if (err == 80 || err == 183) err = create_value(to->path, record, bytes, 2);
         HeapFree(GetProcessHeap(), 0, record);
@@ -571,7 +581,9 @@ static int copy_keys(Key *from, unsigned nf, Key *to, unsigned nt) {
             from->path[nf + 1] = 'T';
             from->temporary = 1;
         }
+        spell(to->path + nt + 2, record_name(&names, at));
         err = directory(to->path);
+        unspell(to->path + nt + 2);
         if (!err) err = copy_keys(from, source, to, target);
         if (shadow) {
             copy(from->path, disk_root, ROOT_UNITS * sizeof(Unit));
@@ -649,13 +661,17 @@ __attribute__((noinline)) static int rename_key(Handle h, const Unit *fresh) {
     unsigned marker = n + 1;
     copy(path, key.path, 2 * (units + 1));
     path[n] = 0;
+    const Unit *spelling = fresh;
     err = component(path, &n, &fresh, 0);
     if (err) return err;
     if (key.path[marker] == 'T') path[marker] = 'T';
     if (equal(path, key.path)) return 0;
     close_cursors(0, key.path, 1);
     if (is_directory(path)) return DENIED;
-    if (!key_move(key.path, path, 0)) {
+    if (!key.temporary || in_app(path)) spell(path + marker + 1, spelling);
+    int moved = key_move(key.path, path, 0);
+    unspell(path + marker + 1);
+    if (!moved) {
         unsigned error = GetLastError();
         return error == 183 ? DENIED : error ? (int)error : DENIED;
     }

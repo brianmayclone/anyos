@@ -11,7 +11,7 @@ static STDOLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/stdole2.tlb"));
 const FILES: [&str; 2] = ["Windows/System32/stdole2.tlb", "Windows/SysWOW64/stdole2.tlb"];
 
 fn version(drive: &str, view: char) -> String {
-    format!("{drive}/Windows/WXERegistry/80000002{view}/KSOFTWARE/KCLASSES/KTYPELIB/K~007B00020430-0000-0000-C000-000000000046~007D/K2~002E0")
+    format!("{drive}/Windows/WXERegistry/80000002{view}/KSOFTWARE/KClasses/KTypeLib/K~007B00020430-0000-0000-C000-000000000046~007D/K2~002E0")
 }
 
 pub(crate) fn present(drive: &str) -> bool {
@@ -29,8 +29,8 @@ pub(crate) fn seed(drive: &str) -> bool {
             continue;
         }
         for (name, value) in [
-            ("K0/KWIN32", r"C:\Windows\SysWOW64\stdole2.tlb"),
-            ("K0/KWIN64", r"C:\Windows\System32\stdole2.tlb"),
+            ("K0/Kwin32", r"C:\Windows\SysWOW64\stdole2.tlb"),
+            ("K0/Kwin64", r"C:\Windows\System32\stdole2.tlb"),
             ("KFLAGS", "0"),
         ] {
             let part = format!("{key}/{name}");

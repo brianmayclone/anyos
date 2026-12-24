@@ -9,11 +9,11 @@ use anyos_std::fs;
 const REG_BINARY: u32 = 3;
 
 fn key(drive: &str, view: char) -> String {
-    format!("{drive}/Windows/WXERegistry/80000002{view}/KSOFTWARE/KMICROSOFT/KDIRECTX")
+    format!("{drive}/Windows/WXERegistry/80000002{view}/KSOFTWARE/KMicrosoft/KDirectX")
 }
 
 pub(crate) fn present(drive: &str) -> bool {
-    ['6', '3'].iter().all(|view| path_exists(&format!("{}/VVERSION", key(drive, *view))))
+    ['6', '3'].iter().all(|view| path_exists(&format!("{}/VVersion", key(drive, *view))))
 }
 
 /// Existing entries stay as they are. The version is written last, so an
@@ -22,14 +22,14 @@ pub(crate) fn seed(drive: &str) -> bool {
     let mut ok = true;
     for view in ['6', '3'] {
         let key = key(drive, view);
-        if path_exists(&format!("{key}/VVERSION")) {
+        if path_exists(&format!("{key}/VVersion")) {
             continue;
         }
         let mut installed = REG_BINARY.to_le_bytes().to_vec();
         installed.extend_from_slice(&[0, 0, 0, 9, 0, 0, 0, 0]);
         ok &= create(drive, &key)
-            && fs::write_bytes(&format!("{key}/VINSTALLEDVERSION"), &installed).is_ok()
-            && fs::write_bytes(&format!("{key}/VVERSION"), &text("4.09.00.0904")).is_ok();
+            && fs::write_bytes(&format!("{key}/VInstalledVersion"), &installed).is_ok()
+            && fs::write_bytes(&format!("{key}/VVersion"), &text("4.09.00.0904")).is_ok();
     }
     ok
 }

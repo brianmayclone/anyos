@@ -34,15 +34,15 @@ pub(crate) fn text(value: &str) -> Vec<u8> {
 }
 
 fn root(drive: &str, view: char) -> String {
-    format!("{drive}/Windows/WXERegistry/80000002{view}/KSOFTWARE/KMICROSOFT/K~002ENETFRAMEWORK")
+    format!("{drive}/Windows/WXERegistry/80000002{view}/KSOFTWARE/KMicrosoft/K~002ENETFramework")
 }
 
 fn key(drive: &str, view: char, class: &str) -> String {
-    format!("{drive}/Windows/WXERegistry/80000002{view}/KSOFTWARE/KCLASSES/KCLSID/K~007B{class}~007D/KINPROCSERVER32")
+    format!("{drive}/Windows/WXERegistry/80000002{view}/KSOFTWARE/KClasses/KCLSID/K~007B{class}~007D/KInprocServer32")
 }
 
 pub(crate) fn present(drive: &str) -> bool {
-    VIEWS.iter().all(|(view, _, _)| path_exists(&format!("{}/VINSTALLROOT", root(drive, *view))) && CLASSES.iter().all(|class| path_exists(&format!("{}/V", key(drive, *view, class)))))
+    VIEWS.iter().all(|(view, _, _)| path_exists(&format!("{}/VInstallRoot", root(drive, *view))) && CLASSES.iter().all(|class| path_exists(&format!("{}/V", key(drive, *view, class)))))
 }
 
 /// Create a key with everything above it.
@@ -56,9 +56,9 @@ pub(crate) fn seed(drive: &str) -> bool {
     let mut ok = true;
     for (view, library, runtimes) in VIEWS {
         let framework = root(drive, view);
-        if !path_exists(&format!("{framework}/VINSTALLROOT")) {
+        if !path_exists(&format!("{framework}/VInstallRoot")) {
             ok &= create(drive, &framework)
-                && fs::write_bytes(&format!("{framework}/VINSTALLROOT"), &text(runtimes)).is_ok();
+                && fs::write_bytes(&format!("{framework}/VInstallRoot"), &text(runtimes)).is_ok();
         }
         for class in CLASSES {
             let key = key(drive, view, class);
@@ -66,7 +66,7 @@ pub(crate) fn seed(drive: &str) -> bool {
                 continue;
             }
             ok &= create(drive, &key)
-                && fs::write_bytes(&format!("{key}/VTHREADINGMODEL"), &text("Both")).is_ok()
+                && fs::write_bytes(&format!("{key}/VThreadingModel"), &text("Both")).is_ok()
                 && fs::write_bytes(&format!("{key}/V"), &text(library)).is_ok();
         }
     }
