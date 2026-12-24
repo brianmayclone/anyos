@@ -385,3 +385,36 @@ fn object_rest_copies_like_object_spread() {
          4,{\"b\":1},5,7,\"TypeError\",1]"
     );
 }
+
+#[test]
+fn class_fields_see_no_variables_of_the_constructor() {
+    let setup = "var log=[],f={X:7},a='outer',arr=()=>a;";
+    for (code, expected) in [
+        ("class A{v=f.X;constructor(a){let {f=1}=a;this.w=f}}let o=new A({});[o.v,o.w].join()", "7,1"),
+        ("class A{v=a;constructor(a){this.w=a;var f=2}}let o=new A('in');[o.v,o.w].join()", "outer,in"),
+        ("class A{v=()=>a+f.X;constructor(a,f){this.w=()=>a+f}}let o=new A(1,2);[o.v(),o.w()].join()", "outer7,3"),
+        ("class B{}class A extends B{v=[f.X,()=>()=>a];constructor(a){let f=a;super();this.w=f}}let o=new A(3);[o.v[0],o.v[1]()(),o.w].join()", "7,outer,3"),
+        ("(function(){let f=5,g=6;class A{x=f+g;['k'+f]=()=>this.x+f;#p=g;constructor(f){let g=f;this.q=this.#p+f+g}}let o=new A(1);return[o.x,o.k5(),o.q].join()})()", "11,16,8"),
+        ("class A{v=(a=>a+1)(4);w=this.v;constructor(v){this.z=[v,this.v]}}let o=new A(0);[o.v,o.w,o.z].join()", "5,5,0,5"),
+        ("class A{v=class{u=a;constructor(a){this.t=a}};constructor(a){this.i=new this.v(a)}}let o=new A(9);[o.i.u,o.i.t].join()", "outer,9"),
+        ("class A{v=function(){return a};constructor(a){for(let f of[1])this.w=()=>f+a}}let o=new A(2);[o.v(),o.w()].join()", "outer,3"),
+    ] {
+        check(&format!("{setup}{code}"), expected);
+    }
+}
+
+#[test]
+fn the_prototype_of_a_constructor_keeps_its_attributes() {
+    let setup = "var D=o=>{const d=Object.getOwnPropertyDescriptor(o,'prototype');return d?''+[+d.writable,+d.enumerable,+d.configurable]:'-'};";
+    for (code, expected) in [
+        ("[Map,Error,Array,Promise,Intl.DateTimeFormat,Object].map(D).join(' ')", "0,0,0 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0"),
+        ("function f(){}f.prototype={a:1};D(f)+new f().a+Object.keys(f)", "1,0,01"),
+        ("let f=()=>1;f.prototype=2;D(f)+Object.keys(f)", "1,1,1prototype"),
+        ("var F=Intl.DateTimeFormat;function f(){}const d=Object.getOwnPropertyDescriptors(F);d.prototype.value=f.prototype={x:5};\
+          Object.defineProperties(f,d);D(f)+' '+new f().x", "0,0,0 5"),
+        ("try{Object.defineProperty(Map,'prototype',{value:{}});'nein'}catch(e){e.name}", "TypeError"),
+        ("class A{static prototypes=1}Object.keys(A).join()", "prototypes"),
+    ] {
+        check(&format!("{setup}{code}"), expected);
+    }
+}

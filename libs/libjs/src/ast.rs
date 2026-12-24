@@ -28,6 +28,10 @@ pub enum Stmt {
     /// Block: `{ ... }`
     Block(Vec<Stmt>),
 
+    /// Initializers of class fields inside a constructor. They see nothing of
+    /// its parameters and variables.
+    Fields(Vec<Stmt>),
+
     /// If statement: `if (cond) then else`
     If {
         condition: Expr,
@@ -671,6 +675,7 @@ pub fn stmt_variant_name(stmt: &Stmt) -> &'static str {
         Stmt::Expr(_) => "Expr",
         Stmt::VarDecl { .. } => "VarDecl",
         Stmt::Block(_) => "Block",
+        Stmt::Fields(_) => "Fields",
         Stmt::If { .. } => "If",
         Stmt::While { .. } => "While",
         Stmt::DoWhile { .. } => "DoWhile",

@@ -151,6 +151,13 @@ fn function_public_own_prop_names(func: &JsFunction) -> Vec<JsStr> {
 }
 
 fn function_descriptor_flag(func: &JsFunction, key: &str, flag: &str, default: bool) -> bool {
+    // The `prototype` of a constructor is neither listed nor removable, and
+    // that of a built-in one cannot be replaced either.
+    let default = match (key, &func.kind) {
+        ("prototype", FnKind::Native(_)) => false,
+        ("prototype", FnKind::Bytecode(chunk)) if chunk.is_constructable() || chunk.is_generator => flag == "writable",
+        _ => default,
+    };
     match func.own_props.get(&function_desc_flag_key(key, flag)) {
         Some(JsValue::Bool(v)) => *v,
         _ => default,

@@ -1436,6 +1436,13 @@ impl Compiler {
                 }
             }
             Stmt::Block(stmts) => self.compile_statement_block(stmts),
+            Stmt::Fields(stmts) => {
+                let scope = self.scope_mut();
+                let own = 0..scope.locals.len();
+                scope.left_blocks.push(own);
+                self.compile_statement_block(stmts);
+                self.scope_mut().left_blocks.pop();
+            }
             Stmt::If {
                 condition,
                 consequent,
@@ -3440,6 +3447,9 @@ impl Compiler {
                 let key = computed_key_locals[member_idx].as_ref();
                 instance_inits.push(Self::field_initializer(&member.key, key, value));
             }
+        }
+        if !instance_inits.is_empty() {
+            instance_inits = vec![Stmt::Fields(instance_inits)];
         }
 
         // Step 3: compile the constructor (or a default one), with instance field
