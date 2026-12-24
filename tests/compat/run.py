@@ -712,6 +712,10 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                       "queued real-time signals")
                 check(b"linux_epoll_edge: PASS" in guest.command("lxe run /opt/linux_epoll_edge"),
                       "edge-triggered epoll after a drained buffer")
+                # An environment from before the service made the private folders.
+                guest.command("lxe run /bin/rm -rf /home/lxe-0")
+                guest.command("lxe run /bin/chmod 755 /home")
+                guest.command("lxe run --user /usr/bin/test -O /home/lxe-0")
                 check(b"linux_folder_rights: PASS" in guest.command("lxe run --user /opt/linux_folder_rights /tmp"),
                       "Linux programs changed a folder without permission")
                 check(b"linux_path_race: PASS" in guest.command("lxe run /opt/linux_path_race /tmp/race", 180),

@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use anyos_std::fs;
 use liblxecore::config::LxeConfig;
 
-use crate::threads::is_thread_alive;
+use crate::threads::{account, is_thread_alive};
 
 pub(crate) struct RuntimeState {
     pub(crate) config: LxeConfig,
@@ -65,9 +65,18 @@ impl RuntimeState {
         }
         if !contains_tid(&self.active_runs, tid) {
             liblxecore::runtime::refresh_settings(&self.config);
+            self.prepare_home(tid);
             self.active_runs.push(tid);
         }
         self.ok()
+    }
+
+    /// The caller only names a thread: nobody gets more than an empty folder
+    /// of their own.
+    pub(crate) fn prepare_home(&self, tid: u32) {
+        if let Some((uid, gid)) = account(tid) {
+            liblxecore::homes::prepare(&self.config, uid, gid);
+        }
     }
 
     pub(crate) fn end_run(&mut self, tid: u32) -> String {

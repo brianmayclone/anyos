@@ -6,3 +6,9 @@ pub(crate) fn is_thread_alive(tid: u32) -> bool {
     let mut info = ThreadInfoEx::default();
     thread_info_ex(tid, &mut info) && info.state != 3
 }
+
+/// The account that a living thread belongs to.
+pub(crate) fn account(tid: u32) -> Option<(u16, u16)> {
+    let mut info = ThreadInfoEx::default();
+    (thread_info_ex(tid, &mut info) && info.state != 3).then_some((info.uid, info.gid))
+}

@@ -4,6 +4,8 @@
 Requires the stock 1024x768 English desktop, German keymap, UID 1000, the
 image's passwordless test administrator and access to Debian mirrors.
 The code variant also needs Microsoft's download service and a 6 GiB disk.
+The claude-code variant needs Anthropic's, and checks a program in the Terminal
+that starts with the private home folder of an account without one.
 The calc and xboard variants require a preloaded LXE base with Pillow on the host.
 The claude-progress variant verifies the LXE setup UI and Dock, stopping
 before app installation. The XZoom check covers opening a window. It does not check magnification.
@@ -102,7 +104,7 @@ def wait_for_reply(guest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--package", choices=("xzoom", "code", "calc", "xboard", "claude-progress"), default="xzoom",
+    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress"), default="xzoom",
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
@@ -191,6 +193,13 @@ def main():
                         guest.key(key)
                     time.sleep(1)
                     guest.screenshot("results")
+                elif args.package == "claude-code":
+                    action = (552, 209)
+                    click(125, 105)
+                    for key in "claude code":
+                        guest.key("spc" if key == " " else key)
+                    time.sleep(1)
+                    guest.screenshot("results")
                 elif args.package == "code":
                     action = (552, 428)  # Discover, first editor's pick
                     guest.screenshot("discover")
@@ -226,17 +235,30 @@ def main():
                 time.sleep(1)
                 guest.screenshot("package-approval")
                 click(620, 505)
-                if args.package == "code":
-                    guest.wait(rb"lxe: verified SHA-256 for code", 900)
-                    result = guest.wait(rb"lxe: desktop package code [^ ]+ ready|"
+                if args.package in ("code", "claude-code"):
+                    package = args.package.encode()
+                    guest.wait(rb"lxe: verified SHA-256 for " + package, 900)
+                    result = guest.wait(rb"lxe: desktop package " + package + rb" [^ ]+ ready|"
                                         rb"\[ERROR\]\s+lxe desktop-install:", 1200)
-                    check(b"lxe: desktop package code " in result, "VS Code install failed")
+                    check(b"lxe: desktop package " + package in result, args.package + " install failed")
                 else:
                     guest.wait(rb"Setting up xzoom ", 300)
                 guest.wait(rb"lxe exit: tid=" + installer + rb" parent=\d+ code=0 ", 180)
                 time.sleep(2)
                 guest.screenshot("installed")
                 click(*action)
+                if args.package == "claude-code":
+                    guest.wait(rb"PERM_NEEDED for '/Applications/Claude Code.app'")
+                    time.sleep(.8)
+                    guest.key("ret")
+                    started = guest.wait(rb"execve: .*linux='/usr/bin/claude'|home directory unavailable", 60)
+                    check(b"unavailable" not in started, "no private home folder")
+                    time.sleep(20)
+                    guest.screenshot("launched")
+                    guest.open_terminal()
+                    guest.command("lxe run --user /usr/bin/test -O /home/lxe-1000")
+                    guest.command("lxe run --user /usr/bin/test -w /home", expected_status=1)
+                    return
                 if args.package == "code":
                     guest.wait(rb"PERM_NEEDED for '/Applications/Visual Studio Code.app'")
                     time.sleep(.8)

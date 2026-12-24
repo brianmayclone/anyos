@@ -73,6 +73,10 @@ fn dispatch(runtime: &mut RuntimeState, tid: u32, command: &str) -> String {
             runtime.ok()
         }
         "BEGIN_RUN" => runtime.begin_run(tid),
+        "HOME" => {
+            runtime.prepare_home(tid);
+            runtime.ok()
+        }
         "END_RUN" => runtime.end_run(tid),
         "BEGIN_WRITE" => runtime.begin_write(tid),
         "BEGIN_INSTALL" => runtime.begin_install(tid),

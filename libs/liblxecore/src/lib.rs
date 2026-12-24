@@ -31,6 +31,8 @@ pub mod config;
 pub mod model;
 
 #[cfg(not(feature = "host"))]
+pub mod homes;
+#[cfg(not(feature = "host"))]
 pub mod cli;
 #[cfg(not(feature = "host"))]
 pub mod daemon;

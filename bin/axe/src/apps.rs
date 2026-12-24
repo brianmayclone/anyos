@@ -3,7 +3,7 @@
 //! store of the account. Each app has its own data folder.
 extern crate alloc;
 use crate::{repo, session, signature};
-use anyos_std::{format, fs, process, String, Vec};
+use anyos_std::{format, fs, ipc, process, String, Vec};
 use libaxe::ManifestInfo;
 use libtls::crypto::sha256::sha256;
 use libzip::zip::ZipReader;
@@ -204,6 +204,27 @@ pub fn folder(path: &str, mode: u16) -> Result<()> {
     if is_folder(path) { Ok(()) } else { Err("The folder for Android apps is not available.".into()) }
 }
 
+/// Only root creates names in /home of the Linux base. Its service does it for
+/// ordinary accounts, and before every start of a Linux program.
+fn prepare_home(mode: u16) -> Result<()> {
+    let path = native(&home());
+    if process::getuid() != 0 && !is_folder(&path) {
+        let pipe = || Some(ipc::pipe_open("lxed")).filter(|p| *p != 0 && *p != u32::MAX);
+        if pipe().is_none() {
+            let tid = process::spawn("/System/bin/svc", "/System/bin/svc start lxed");
+            if tid != 0 && tid != u32::MAX {
+                process::waitpid(tid);
+            }
+            settled(|| pipe().is_some());
+        }
+        if let Some(pipe) = pipe() {
+            ipc::pipe_write(pipe, format!("{}\tHOME\n", process::getpid()).as_bytes());
+            settled(|| info(&path).is_some_and(|s| s[3] == process::getuid() as u32));
+        }
+    }
+    folder(&path, mode)
+}
+
 /// The account's folder as the Linux side names it.
 fn home() -> String {
     format!("/home/axe-{}", process::getuid())
@@ -296,7 +317,7 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
         }
     }
     let shared = if process::getuid() == 0 { READABLE } else { PRIVATE };
-    folder(&native(&home()), shared)?;
+    prepare_home(shared)?;
     folder(&native(&format!("{}/.apps", home())), shared)?;
     let staged = native(&format!("{}/.apps/{id}.new", home()));
     if !drop_parts(&staged, 1) {
