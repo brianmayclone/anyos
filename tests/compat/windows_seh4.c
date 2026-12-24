@@ -11,6 +11,9 @@ __declspec(dllimport) int __cdecl _vsnwprintf(W *, u32, const W *, __builtin_va_
 __declspec(dllimport) W *__cdecl _itow(int, W *, int);
 __declspec(dllimport) const W *__cdecl wcsstr(const W *, const W *);
 __declspec(dllimport) int __stdcall I_RpcMapWin32Status(u32);
+__declspec(dllimport) void __cdecl __set_app_type(int);
+__declspec(dllimport) int __cdecl __getmainargs(int *, char ***, char ***, int, const int *);
+__declspec(dllimport) extern char *_acmdln;
 static u32 checks;
 void __fastcall __security_check_cookie(u32 value) {
     if (value != __security_cookie) ExitProcess(20);
@@ -28,6 +31,11 @@ static int print(W *out, u32 size, const W *format, ...) {
 }
 void more(void) {
     W text[16];
+    int argc = 0, start = 0;
+    char **argv = 0, **env = 0;
+    __set_app_type(1);
+    if (!_acmdln || !*_acmdln) ExitProcess(29);
+    if (__getmainargs(&argc, &argv, &env, 0, &start) || argc != 1 || !argv || !argv[0] || argv[1] || !env) ExitProcess(30);
     if (!checks) ExitProcess(21);
     if (print(text, 16, L"%s-%d", L"ab", -7) != 5 || text[0] != 'a' || text[4] != '7' || text[5]) ExitProcess(22);
     text[3] = '#';

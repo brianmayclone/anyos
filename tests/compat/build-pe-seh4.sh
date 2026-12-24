@@ -7,7 +7,8 @@ src=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 RaiseException@16 >"$tmp/kernel32.def"
-printf '%s\n' 'LIBRARY msvcrt.dll' EXPORTS _except_handler4_common _vsnwprintf _itow wcsstr >"$tmp/msvcrt.def"
+printf '%s\n' 'LIBRARY msvcrt.dll' EXPORTS _except_handler4_common _vsnwprintf _itow wcsstr \
+    __set_app_type __getmainargs '_acmdln DATA' >"$tmp/msvcrt.def"
 printf '%s\n' 'LIBRARY rpcrt4.dll' EXPORTS I_RpcMapWin32Status@4 >"$tmp/rpcrt4.def"
 for lib in kernel32 msvcrt rpcrt4; do llvm-dlltool -m i386 -k -d "$tmp/$lib.def" -l "$tmp/$lib.lib"; done
 flags=(--target=i686-pc-windows-msvc -Os -fno-stack-protector -Wall -Wextra -Werror)

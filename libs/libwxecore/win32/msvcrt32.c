@@ -3,8 +3,31 @@
 #include "runtime.h"
 void _set_app_type(int);
 int _itow_s(int, u16 *, size_t, int);
+int _configure_narrow_argv(int);
+int _initialize_narrow_environment(void);
+int _set_new_mode(int);
+int *__p___argc(void);
+char ***__p___argv(void);
+char ***__p__environ(void);
+char *__stdcall GetCommandLineA(void);
 
-CRT void __set_app_type(int type) { _set_app_type(type); }
+// The start code of every program calls __set_app_type before anything else.
+// It fills the command line that WinMain programs read as a variable.
+CRT char *_acmdln;
+CRT void __set_app_type(int type) {
+    _acmdln = GetCommandLineA();
+    _set_app_type(type);
+}
+CRT int __getmainargs(int *argc, char ***argv, char ***env, int wildcards, const int *start) {
+    (void)wildcards; // arguments are never expanded, as in the Universal CRT here
+    _configure_narrow_argv(1);
+    _initialize_narrow_environment();
+    *argc = *__p___argc();
+    *argv = *__p___argv();
+    *env = *__p__environ();
+    if (start) _set_new_mode(*start);
+    return 0;
+}
 // 33 characters hold every number in every base.
 CRT u16 *_itow(int value, u16 *out, int base) {
     _itow_s(value, out, 33, base);

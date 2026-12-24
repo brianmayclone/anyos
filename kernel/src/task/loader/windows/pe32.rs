@@ -77,7 +77,8 @@ fn word(block: &mut [u8], offset: usize, value: u64) {
     block[offset..offset + 4].copy_from_slice(&(value as u32).to_le_bytes());
 }
 
-// Read the generated runtime's named, executable exports once per launch.
+// Read the generated runtime's named exports once per launch: functions and the
+// variables of the old C runtime.
 fn exports(data: &[u8], info: &PeImageInfo) -> Result<BTreeMap<String, u32>, &'static str> {
     let dir = offset(data, info, info.export_rva, 40)?;
     let count = read_u32(data, dir + 20)? as usize;
@@ -95,7 +96,9 @@ fn exports(data: &[u8], info: &PeImageInfo) -> Result<BTreeMap<String, u32>, &'s
             return Err(BAD);
         }
         let rva = read_u32(data, functions + 4 * index)?;
-        if !tls::section_contains(data, info, rva, 1, IMAGE_SCN_MEM_EXECUTE) {
+        if !tls::section_contains(data, info, rva, 1, IMAGE_SCN_MEM_EXECUTE)
+            && !tls::section_contains(data, info, rva, 4, IMAGE_SCN_MEM_WRITE)
+        {
             return Err(BAD);
         }
         let name = read_cstr_rva(data, info, read_u32(data, labels + 4 * i)?, 256)?;
