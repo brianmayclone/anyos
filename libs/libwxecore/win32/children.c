@@ -856,6 +856,13 @@ static int open_page(const void *file, unsigned n, int wide) {
     url[n] = 0;
     return WxeOpenPage(url) != 0;
 }
+DISPATCH_IMPORT void __stdcall OutputDebugStringA(const char *);
+static int unsupported_options(ShellInfo *info, u32 options) {
+    char line[] = "wxe shell: options 0x00000000 are not supported\n";
+    for (int i = 28; options; --i, options >>= 4) line[i] = "0123456789abcdef"[options & 15];
+    OutputDebugStringA(line);
+    return shell_error(info, 50, 31);
+}
 static int execute(ShellInfo *info, int wide) {
     if (!info || info->size != sizeof *info) {
         SetLastError(87);
@@ -864,14 +871,14 @@ static int execute(ShellInfo *info, int wide) {
     info->process = 0;
     // Direct executable launches are synchronous up to process creation.
     // No implicit association or class activation. Web pages open in the browser.
-    enum { KEEP_PROCESS = 0x40, CONNECT_DRIVE = 0x80, NO_ASYNC = 0x100, EXPAND_ENV = 0x200, NO_UI = 0x400, UNICODE_INFO = 0x4000,
-           NO_CONSOLE = 0x8000, ASYNC_OK = 0x100000, NO_ZONE_CHECKS = 0x800000,
-           LOG_USAGE = 0x4000000 /* The start menu counts nothing. */ };
-    // Files here carry no zone that a check could look at. Shares are
-    // reached by their path and need no drive letter first.
-    if (info->mask & ~(KEEP_PROCESS | CONNECT_DRIVE | NO_ASYNC | NO_UI | UNICODE_INFO | NO_CONSOLE | ASYNC_OK | NO_ZONE_CHECKS |
-                       LOG_USAGE | (wide ? EXPAND_ENV : 0)))
-        return shell_error(info, 50, 31);
+    // Shares are reached by their path and files carry no zone, so the options
+    // for a drive letter (0x80) and against zone checks (0x800000) change
+    // nothing. Neither do NOASYNC, NO_UI, NO_CONSOLE and ASYNCOK.
+    enum { KEEP_PROCESS = 0x40, EXPAND_ENV = 0x200 };
+    // Classes, item lists, icons, hot keys, monitors, waiting for idle and a
+    // site. Bits without a documented meaning are ignored, as on Windows.
+    u32 unknown = info->mask & (0x0b20003fu | (wide ? 0 : EXPAND_ENV));
+    if (unknown) return unsupported_options(info, unknown);
     if (info->verb && unit(info->verb, 0, wide) && !shell_equal(info->verb, 0, wide, "open")) {
         if (!shell_equal(info->verb, 0, wide, "runas"))
             return shell_error(info, 1155, 31);
