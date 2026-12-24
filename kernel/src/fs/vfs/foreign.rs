@@ -57,7 +57,7 @@ pub(super) fn open(path: &str, flags: FileFlags) -> Result<(), FsError> {
     }
 }
 
-pub(super) fn read(path: &str) -> Result<(), FsError> {
+pub(crate) fn read(path: &str) -> Result<(), FsError> {
     if active() { need(path, PERM_READ) } else { Ok(()) }
 }
 

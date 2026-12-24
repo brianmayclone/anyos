@@ -254,6 +254,10 @@ pub(in crate::syscall::linux) fn add(fd: u32, ptr: u64, mask: u32) -> u64 {
     if check != 0 {
         return check;
     }
+    // Names in a folder are as private as its list.
+    if let Err(e) = crate::fs::vfs::foreign::read(&path) {
+        return linux_fs_err(e);
+    }
     let directory = st.file_type == crate::fs::file::FileType::Directory;
     if mask & ONLYDIR != 0 && !directory {
         return linux_err(ENOTDIR);

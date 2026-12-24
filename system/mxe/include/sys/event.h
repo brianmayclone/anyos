@@ -22,6 +22,13 @@ struct kevent { uintptr_t ident; int16_t filter; uint16_t flags; uint32_t fflags
 #define EV_DISPATCH 0x80
 #define EV_ERROR 0x4000
 #define EV_EOF 0x8000
+#define NOTE_DELETE 0x1
+#define NOTE_WRITE 0x2
+#define NOTE_EXTEND 0x4
+#define NOTE_ATTRIB 0x8
+#define NOTE_LINK 0x10
+#define NOTE_RENAME 0x20
+#define NOTE_REVOKE 0x40
 #define NOTE_TRIGGER 0x01000000
 #define NOTE_EXIT 0x80000000
 #define NOTE_FORK 0x40000000

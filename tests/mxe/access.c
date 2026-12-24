@@ -102,6 +102,9 @@ static void attack(void) {
   DENIED(unlink("/System/mxe/bin/mxe-host"));
   CHECK(open("/dev/hda", 0) == -1 && open("/dev/sda", 0) == -1);
   /* Calls that the host never issues, and programs that are not the host. */
+  long watcher = raw(294, 0, 0, 0); CHECK(watcher >= 0 && raw(254, watcher, (long)dir, 0x100) > 0);
+  CHECK(raw(254, watcher, (long)in("closed"), 0x100) == -13 && raw(254, watcher, (long)in("secret"), 2) == -13); /* names and changes */
+  close((int)watcher);
   CHECK(raw(165, 0, 0, 0) == -38);                     /* mount */
   CHECK(raw(161, (long)"/tmp", 0, 0) == -38);          /* chroot */
   CHECK(raw(101, 0, 0, 0) == -38);                     /* ptrace */

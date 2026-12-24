@@ -1,7 +1,8 @@
 //! Event queues on top of epoll.
 //!
 //! The queue descriptor is the epoll descriptor, so it can itself be polled
-//! and closed. Timers and user events have their own helper descriptors.
+//! and closed. Timers, user events and watched files have their own helper
+//! descriptors.
 use super::errno;
 use std::collections::HashMap;
 use std::ffi::c_int;
@@ -20,6 +21,7 @@ pub struct Event {
 
 const READ: i16 = -1;
 const WRITE: i16 = -2;
+const VNODE: i16 = -4;
 const PROC: i16 = -5;
 const TIMER: i16 = -7;
 const USER: i16 = -10;
@@ -137,12 +139,85 @@ unsafe fn arm_timer(fd: c_int, e: &Event) {
     libc::timerfd_settime(fd, if absolute { libc::TFD_TIMER_ABSTIME } else { 0 }, &spec, std::ptr::null_mut());
 }
 
+const NOTE_DELETE: u32 = 1;
+const NOTE_WRITE: u32 = 2;
+const NOTE_EXTEND: u32 = 4;
+const NOTE_ATTRIB: u32 = 8;
+const NOTE_LINK: u32 = 0x10;
+const NOTE_RENAME: u32 = 0x20;
+
+/// A descriptor that tells what happens to the open file `fd`.
+unsafe fn watch_file(fd: c_int) -> c_int {
+    let watcher = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
+    if watcher < 0 {
+        return watcher;
+    }
+    const ENTRIES: u32 = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO;
+    let mask = libc::IN_MODIFY | libc::IN_ATTRIB | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | ENTRIES;
+    // anyOS follows the link itself only for `readlink`.
+    let link = std::ffi::CString::new(format!("/proc/self/fd/{fd}")).unwrap();
+    let mut path = [0u8; libc::PATH_MAX as usize];
+    let n = libc::readlink(link.as_ptr(), path.as_mut_ptr().cast(), path.len() - 1);
+    if n > 0 && libc::inotify_add_watch(watcher, path.as_ptr().cast(), mask) >= 0 {
+        return watcher;
+    }
+    let error = if n < 0 { libc::EBADF } else { last_error() };
+    libc::close(watcher);
+    *libc::__errno_location() = error;
+    -1
+}
+
+/// What happened since the last call, as the notes of macOS.
+unsafe fn file_notes(watcher: c_int, fd: c_int) -> u32 {
+    let mut notes = 0;
+    let mut buffer = [0u8; 4096];
+    loop {
+        let n = libc::read(watcher, buffer.as_mut_ptr().cast(), buffer.len());
+        if n <= 0 {
+            break;
+        }
+        let mut at = 0;
+        while at + 16 <= n as usize {
+            let word = |i: usize| u32::from_ne_bytes(buffer[at + i..at + i + 4].try_into().unwrap());
+            let mut mask = word(4);
+            // With a name it is about a file in the folder, whose content does not count.
+            if word(12) != 0 {
+                mask &= !(libc::IN_MODIFY | libc::IN_ATTRIB);
+            }
+            for (bits, note) in [
+                (libc::IN_MODIFY, NOTE_WRITE | NOTE_EXTEND),
+                (libc::IN_ATTRIB, NOTE_ATTRIB),
+                (libc::IN_DELETE_SELF, NOTE_DELETE),
+                (libc::IN_MOVE_SELF, NOTE_RENAME),
+                (libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO, NOTE_WRITE),
+                // Events were lost.
+                (libc::IN_Q_OVERFLOW, NOTE_WRITE | NOTE_ATTRIB),
+            ] {
+                if mask & bits != 0 {
+                    notes |= note;
+                }
+            }
+            // A folder counts its subfolders as links.
+            if mask & libc::IN_ISDIR != 0 && mask & (libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO) != 0 {
+                notes |= NOTE_LINK;
+            }
+            at += 16 + word(12) as usize;
+        }
+    }
+    // The name of an open file can go without the end of the file.
+    let mut stat: libc::stat = std::mem::zeroed();
+    if notes & NOTE_ATTRIB != 0 && libc::fstat(fd, &mut stat) == 0 && stat.st_nlink == 0 {
+        notes |= NOTE_DELETE | NOTE_LINK;
+    }
+    notes
+}
+
 unsafe fn change(kq: c_int, queue: &mut Queue, e: &Event) -> Result<(), c_int> {
     let key = (e.ident, e.filter);
     if e.flags & DELETE != 0 {
         return if remove(kq, queue, key) { Ok(()) } else { Err(libc::ENOENT) };
     }
-    if !matches!(e.filter, READ | WRITE | PROC | TIMER | USER) {
+    if !matches!(e.filter, READ | WRITE | VNODE | PROC | TIMER | USER) {
         return Err(libc::EINVAL);
     }
     if e.flags & ADD != 0 {
@@ -157,6 +232,7 @@ unsafe fn change(kq: c_int, queue: &mut Queue, e: &Event) -> Result<(), c_int> {
                         let clock = if e.fflags & 8 != 0 { libc::CLOCK_REALTIME } else { libc::CLOCK_MONOTONIC };
                         libc::timerfd_create(clock, libc::TFD_NONBLOCK | libc::TFD_CLOEXEC)
                     }
+                    VNODE => watch_file(e.ident as c_int),
                     _ => libc::syscall(libc::SYS_pidfd_open, e.ident as c_int, 0) as c_int,
                 };
                 if fd < 0 {
@@ -246,6 +322,12 @@ unsafe fn report(kq: c_int, queue: &mut Queue, raw: &libc::epoll_event, out: &mu
             PROC => {
                 e.fflags = 0x8000_0000; // NOTE_EXIT
                 e.flags |= EOF | ONESHOT;
+            }
+            VNODE => {
+                e.fflags = file_notes(w.helper, key.0 as c_int) & w.event.fflags;
+                if e.fflags == 0 {
+                    continue;
+                }
             }
             _ => {
                 let mut count = 0u64;

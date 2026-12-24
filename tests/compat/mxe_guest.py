@@ -116,7 +116,7 @@ def main():
                    ("mac remote | grep -i -e checks -e fail", "remote: 30 checks, 0 failures"),
                    ("mac curl | grep -i -e checks -e fail", "12 checks, 0 failures"),
                    ("mac dispatch deadlock 2>&1 | grep -o 'dispatch_sync waits'", "dispatch_sync waits"),
-                   ("mac share | grep -i -e checks -e fail", "share: 17 checks, 0 failures"),
+                   ("mac share | grep -i -e checks -e fail", "share: 31 checks, 0 failures"),
                    ("mac sound | grep -i -e checks -e fail", "sound: 53 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
                    ("mac more | grep -i -e checks -e fail", "more: 54 checks, 0 failures"),

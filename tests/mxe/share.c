@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/event.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -21,6 +24,23 @@ int proc_name(int, void *, unsigned);
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 enum { CREATE = 01000, GET = 5, SET = 8, REMOVE = 0, STAT = 2 };
+
+// What happens to an open file or folder arrives in the event queue.
+static void watched(void) {
+    char folder[] = "/tmp/mxe-watch-XXXXXX", file[64], other[64]; CHECK(mkdtemp(folder) != 0);
+    snprintf(file, sizeof file, "%s/a", folder); snprintf(other, sizeof other, "%s/b", folder);
+    int q = kqueue(), d = open(folder, O_RDONLY), f = open(file, O_CREAT | O_RDWR, 0600); CHECK(q >= 0 && d >= 0 && f >= 0);
+    unsigned all = NOTE_DELETE | NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_RENAME; struct timespec none = {0, 0}, second = {1, 0};
+    struct kevent k[2], e[2]; EV_SET(&k[0], f, EVFILT_VNODE, EV_ADD | EV_CLEAR, all, 0, (void *)1); EV_SET(&k[1], d, EVFILT_VNODE, EV_ADD | EV_CLEAR, all, 0, (void *)2);
+    CHECK(kevent(q, k, 2, 0, 0, 0) == 0); CHECK(kevent(q, 0, 0, e, 2, &none) == 0);
+    CHECK(write(f, "x", 1) == 1); CHECK(kevent(q, 0, 0, e, 2, &second) == 1 && e[0].udata == (void *)1 && e[0].filter == EVFILT_VNODE && e[0].fflags & NOTE_WRITE);
+    CHECK(kevent(q, 0, 0, e, 2, &none) == 0);
+    CHECK(rename(file, other) == 0); unsigned seen[3] = {0}; for (int n; (n = kevent(q, 0, 0, e, 2, &(struct timespec){0, 200000000})) > 0;) while (n--) seen[(size_t)e[n].udata] |= e[n].fflags;
+    CHECK(seen[1] & NOTE_RENAME); CHECK(seen[2] & NOTE_WRITE);
+    CHECK(unlink(other) == 0); seen[1] = seen[2] = 0; for (int n; (n = kevent(q, 0, 0, e, 2, &(struct timespec){0, 200000000})) > 0;) while (n--) seen[(size_t)e[n].udata] |= e[n].fflags;
+    CHECK(seen[1] & NOTE_DELETE); CHECK(seen[2] & NOTE_WRITE);
+    k[0].flags = EV_DELETE; CHECK(kevent(q, k, 1, 0, 0, 0) == 0); close(f); close(d); close(q); rmdir(folder);
+}
 
 int main(void) {
     int m = shmget(0, 8192, CREATE | 0600), s = semget(0, 1, CREATE | 0600);
@@ -45,6 +65,7 @@ int main(void) {
     const char *page = (const char *)0x7fffffe00000; uint64_t can = *(uint64_t *)(page + 16);
     CHECK(!strcmp(page, "commpage 64-bit")); CHECK((can & 0x207) == 0x207); CHECK((uint8_t)page[0x36] == (can >> 16 & 255) && page[0x36]);
 #endif
+    watched();
     printf("share: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }
