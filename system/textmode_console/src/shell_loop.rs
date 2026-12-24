@@ -197,7 +197,8 @@ fn execute_command_line(
             return ExecResult::Continue(status);
         }
 
-        "sh" | "source" | "." => {
+        // `sh -c …` is for the program, only scripts run in this shell.
+        "sh" | "source" | "." if cmd != "sh" || !args_expanded.first().is_some_and(|arg| arg.starts_with('-')) => {
             if args_expanded.is_empty() {
                 println("sh: missing script path");
                 return ExecResult::Continue(2);

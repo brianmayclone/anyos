@@ -40,7 +40,7 @@ fn find_tail_start(fd: u32, size: u64, n: u32) -> u64 {
     if n == 0 || size == 0 {
         return size;
     }
-    let mut need = n as u64 + 1;
+    let mut need = n as u64;
     let mut pos = size;
     let mut buf = anyos_std::vec![0u8; 64 * 1024];
     while pos > 0 {

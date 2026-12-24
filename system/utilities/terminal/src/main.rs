@@ -2701,7 +2701,8 @@ impl Shell {
                 }
                 return (true, None, None);
             }
-            "sh" | "source" | "." => {
+            // `sh -c …` is for the program, only scripts run in this shell.
+            "sh" | "source" | "." if cmd != "sh" || !tokens.first().is_some_and(|arg| arg.starts_with('-')) => {
                 if tokens.is_empty() {
                     buf.current_fg = COLOR_FG;
                     buf.write_str(anyos_std::i18n::t("sh: missing script path\n"));
