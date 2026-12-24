@@ -38,6 +38,8 @@ I int IsValidAcl(void *);
 I int AddMandatoryAce(void *, u32, u32, u32, const void *);
 I void BuildTrusteeWithSidW(void *, const void *);
 I int DuplicateHandle(P, P, P, P *, u32, int, u32);
+I int GetHandleInformation(P, u32 *);
+I int SetHandleInformation(P, u32, u32);
 I int SetTokenInformation(P, u32, const void *, u32);
 I int AdjustTokenPrivileges(P, int, const void *, u32, void *, u32 *);
 I int IsTokenRestricted(P);
@@ -246,6 +248,10 @@ void mainCRTStartup(void) {
     CHECK(SetTokenInformation(same, 25, &(Entry){&low, 0x20}, sizeof(Entry)) && level(token) == 0x1000);
     CHECK(DuplicateHandle((P)-1, token, (P)-1, &same, 0xf01ff, 0, 1) && !CloseHandle(token) && level(same) == 0x1000);
     CHECK(CloseHandle(query) && CloseHandle(same));
+    // The inheritance flag belongs to one handle
+    CHECK(DuplicateHandle((P)-1, own, (P)-1, &query, 0, 1, 2) && GetHandleInformation(query, &size) && size == 1);
+    CHECK(GetHandleInformation(own, &size) && !size && SetHandleInformation(query, 1, 0));
+    CHECK(GetHandleInformation(query, &size) && !size && CloseHandle(query) && !GetHandleInformation(query, &size));
 
     // Every identity of the user is disabled and none that it has remains.
     u32 storage[128], user[32], length;

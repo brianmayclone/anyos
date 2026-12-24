@@ -428,7 +428,8 @@ fn process_access(request: u32) -> Option<u32> {
         if mask & QUERY != 0 { mask |= LIMITED_QUERY; }
         return (mask & !PROCESS_ALL == 0).then_some(mask);
     }
-    if request & !(QUERY | LIMITED_QUERY | SYNCHRONIZE | PROCESS_DUP_HANDLE) != 0 {
+    // READ_CONTROL: the runtime describes the owner and the access list.
+    if request & !(QUERY | LIMITED_QUERY | SYNCHRONIZE | PROCESS_DUP_HANDLE | 0x2_0000) != 0 {
         return None;
     }
     Some(if request & QUERY != 0 { request | LIMITED_QUERY } else { request })

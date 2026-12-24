@@ -104,10 +104,16 @@ int WIN(CreatePipe, 16) CreatePipe(uintptr_t *read, uintptr_t *write, const Secu
     *write = fds[1];
     return 1;
 }
+int wxe_token_flags(uintptr_t, int change, u32 value);
 int WIN(GetHandleInformation, 8) GetHandleInformation(uintptr_t h, u32 *flags) {
     if (!flags) {
         SetLastError(87);
         return 0;
+    }
+    int token = wxe_token_flags(h, 0, 0);
+    if (token >= 0) {
+        *flags = (u32)token;
+        return 1;
     }
     u32 value = WxeDescriptor(h, 1, 0);
     if (value > 1) {
@@ -124,6 +130,7 @@ int WIN(SetHandleInformation, 12) SetHandleInformation(uintptr_t h, u32 mask, u3
     }
     if (!mask)
         return GetHandleInformation(h, &flags);
+    if (wxe_token_flags(h, 1, flags) >= 0) return 1;
     if (WxeDescriptor(h, 2, (flags & 1) ^ 1)) {
         SetLastError(6);
         return 0;

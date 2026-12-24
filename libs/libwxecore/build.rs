@@ -454,6 +454,8 @@ fn build_graphics() {
         "apartment",
         "winrt",
         "ro_metadata",
+        "lsa",
+        "url_cache",
         "packages",
         "format",
         "com",
@@ -499,7 +501,7 @@ fn build_graphics() {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "setup_inf" | "calendar" | "version"
-            | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "ro_metadata" | "winrt_iid" | "packages" | "format"
+            | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "winrt_iid" | "packages" | "format"
             | "departing" | "decimal64"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl"

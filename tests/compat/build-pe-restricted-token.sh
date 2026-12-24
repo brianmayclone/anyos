@@ -10,7 +10,7 @@ library() {
     printf '%s\n' "LIBRARY $dll.dll" EXPORTS "$@" >"$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-library kernel32 ExitProcess GetCommandLineW CloseHandle DuplicateHandle GetModuleFileNameW CreateProcessW WaitForSingleObject \
+library kernel32 ExitProcess GetCommandLineW CloseHandle DuplicateHandle GetHandleInformation SetHandleInformation GetModuleFileNameW CreateProcessW WaitForSingleObject \
     GetExitCodeProcess ResumeThread GetLastError OpenProcess GetCurrentProcessId CreateFileW DeleteFileW \
     CreateEventW OpenEventW SetEvent CreateThread GlobalMemoryStatusEx CreateNamedPipeW LoadLibraryExW GetProcAddress
 library ntdll NtQueryInformationProcess

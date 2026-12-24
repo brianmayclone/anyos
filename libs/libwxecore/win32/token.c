@@ -69,6 +69,7 @@ typedef struct {
     u32 principal, rights, type, level, session;
     u32 traverse; // attributes of SeChangeNotifyPrivilege, 0 once removed
     u32 live; // stands for the token of this process, not for a copy
+    u32 inherit; // HANDLE_FLAG_INHERIT, see wxe_duplicate_token
     uint64_t limits;
     uintptr_t object; // shared by the handles DuplicateHandle made of one token
     u32 *acl; // set as default access list, never freed while a copy may read it
@@ -148,7 +149,7 @@ static int allocate(u32 identity, u32 rights, u32 type, u32 level, u32 session, 
         tokens[idx].type = type;
         tokens[idx].level = level;
         tokens[idx].session = session;
-        tokens[idx].live = 0;
+        tokens[idx].live = tokens[idx].inherit = 0;
         tokens[idx].traverse = BY_DEFAULT | ENABLED;
         tokens[idx].limits = 0x4000ull << 32; // none
         tokens[idx].acl = NULL;
@@ -259,12 +260,13 @@ int close_token(uintptr_t handle) {
 
 // DuplicateHandle for a token. The new handle stands for the same token and
 // has at most the rights of the source. Token handles exist only in their
-// own process, so they can neither go to another one nor be inherited.
+// own process and cannot go to another one. The inheritance flag is kept
+// and reported, but a child finds an invalid handle under that number.
 int wxe_duplicate_token(uintptr_t source, uintptr_t handle, uintptr_t target, uintptr_t *out, u32 access, int inherit,
                         u32 flags) {
     enum { CLOSE_SOURCE = 1, SAME_ACCESS = 2 };
     if (!out || (flags & ~(u32)(CLOSE_SOURCE | SAME_ACCESS))) return error(87);
-    if (source != UINTPTR_MAX || target != UINTPTR_MAX || inherit) return error(50);
+    if (source != UINTPTR_MAX || target != UINTPTR_MAX) return error(50);
     Token token;
     if (!lookup(handle, &token)) return error(6);
     if (flags & CLOSE_SOURCE) close_token(handle);
@@ -275,6 +277,7 @@ int wxe_duplicate_token(uintptr_t source, uintptr_t handle, uintptr_t target, ui
     Token *copy = &tokens[*out % MAX_TOKENS];
     if (copy->handle == *out) {
         copy->live = token.live;
+        copy->inherit = !!inherit;
         copy->traverse = token.traverse;
         copy->limits = token.limits;
         copy->acl = token.acl;
@@ -282,6 +285,19 @@ int wxe_duplicate_token(uintptr_t source, uintptr_t handle, uintptr_t target, ui
     }
     leave();
     return 1;
+}
+
+// Read or change the inheritance flag, -1 if this is no token.
+int wxe_token_flags(uintptr_t handle, int change, u32 value) {
+    int result = -1;
+    enter();
+    Token *token = &tokens[handle % MAX_TOKENS];
+    if (handle && token->handle == handle) {
+        if (change) token->inherit = value & 1;
+        result = (int)token->inherit;
+    }
+    leave();
+    return result;
 }
 
 // Do not attribute the current desktop to a different RPC identity.
@@ -851,7 +867,6 @@ LookupAccountSidW(const u16 *system, const u8 *id, u16 *name, u32 *name_len,
     return 1;
 }
 
-#ifndef _M_IX86
 // The name part of an account, without regard to ASCII case.
 static int same_name(const u16 *a, const u16 *b, u32 n) {
     for (u32 i = 0; i < n; ++i) {
@@ -902,7 +917,6 @@ LookupAccountNameW(const u16 *system, const u16 *name, void *out, u32 *bytes, u1
     *use = type;
     return 1;
 }
-#endif
 
 // Binary SID, ACL and security descriptor builders for both Windows ABIs.
 // All data belongs to the caller. These APIs never modify anyOS permissions.
@@ -1749,12 +1763,40 @@ u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 inf
         return 0;
     }
 #endif
-    if (type != 6 || object != UINTPTR_MAX || (info & ~3u)) return 50;
-    u32 identity, caller;
-    if (!WxeCurrentPrincipal(&identity) ||
-        (wxe_rpc_thread_identity(&caller) && caller != identity)) return 5;
-
-    return describe_owner(identity, info, owner, group, descriptor);
+    if (type != 6 || (info & ~7u)) return 50;
+    u32 identity[2], caller;
+    if (object == UINTPTR_MAX) {
+        if (!WxeCurrentPrincipal(identity) || (wxe_rpc_thread_identity(&caller) && caller != identity[0])) return 5;
+    } else if (!wxe_process_owner(object, identity)) {
+        return GetLastError() == 5 ? 5 : 50;
+    }
+    if (!(info & 4)) return describe_owner(identity[0], info, owner, group, descriptor);
+    // Who may open a process: its user and the administrators.
+    u32 *sd = sid_alloc(20 + 32 + 56);
+    if (!sd) return 8;
+    fill_owner(sd, identity[0], info, owner, group);
+    u32 *acl = sd + 5 + (info & 1 ? 4 : 0) + (info & 2 ? 4 : 0);
+    standard_acl(acl, identity[0]);
+    acl[3] = acl[9] = 0x1fffff; // PROCESS_ALL_ACCESS
+    sd[0] |= 4u << 16; // SE_DACL_PRESENT
+    sd[4] = (u32)(acl - sd) * 4;
+    if (dacl) *dacl = acl;
+    *descriptor = sd;
+    return 0;
+}
+int WIN(GetKernelObjectSecurity, 20)
+GetKernelObjectSecurity(uintptr_t object, u32 info, void *out, u32 capacity, u32 *needed) {
+    if (!needed) return error(87);
+    *needed = 0;
+    void *sd;
+    u32 status = GetSecurityInfo(object, 6, info, NULL, NULL, NULL, NULL, &sd);
+    if (status) return error(status);
+    u32 size = GetSecurityDescriptorLength(sd);
+    *needed = size;
+    int ok = out && capacity >= size;
+    if (ok) __builtin_memcpy(out, sd, size);
+    sid_free(sd);
+    return ok || error(122);
 }
 
 int WIN(GetSecurityDescriptorOwner, 12)

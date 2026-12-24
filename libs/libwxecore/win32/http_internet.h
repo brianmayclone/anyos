@@ -692,11 +692,6 @@ int WIN(InternetCanonicalizeUrlW, 16)
     u32 hr = UrlCanonicalizeW(url, out, size, flags ^ 0x20000000);
     return hr == 0x80004003 ? fail(122) : hr ? fail(87) : 1;
 }
-int WIN(GetUrlCacheEntryInfoW, 12) GetUrlCacheEntryInfoW(const u16 *url, void *info, u32 *size) {
-    (void)info;
-    return fail(url && size ? 2 : 87); // Nothing is cached.
-}
-
 // InternetConnect opens no FTP or Gopher session, so any valid handle has
 // the wrong type for these functions.
 static int no_transfer(Handle h) {
