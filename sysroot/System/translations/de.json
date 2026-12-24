@@ -573,6 +573,8 @@
   "FAILED - errors detected": "FEHLGESCHLAGEN - Fehler erkannt",
   "Failed to get memory info.": "Speicherinformationen konnten nicht abgerufen werden.",
   "Failed to install": "Installation fehlgeschlagen",
+  "Another Linux app still needs this app.": "Eine andere Linux-App braucht diese App noch.",
+  "The app is not installed, or LXE did not install it.": "Die App ist nicht installiert oder wurde nicht von LXE installiert.",
   "Failed to remove": "Entfernung fehlgeschlagen",
   "Failed to update": "Aktualisierung fehlgeschlagen",
   "Failed to update index": "Index-Aktualisierung fehlgeschlagen",

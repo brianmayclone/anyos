@@ -230,6 +230,8 @@
   "FAILED - errors detected": "FÄHLGSCHLAGE - Fähler erkennt",
   "Failed to get memory info.": "Speicherinfo het nöd chönne abgrüeft wärde.",
   "Failed to install": "Installierig fählgschlage",
+  "Another Linux app still needs this app.": "En anderi Linux-App bruucht die App no.",
+  "The app is not installed, or LXE did not install it.": "D App isch nid installiert oder isch nid vo LXE installiert worde.",
   "Failed to remove": "Entfernig fählgschlage",
   "Failed to update": "Aktualisierig fählgschlage",
   "Failed to update index": "Index-Aktualisierig fählgschlage",

@@ -91,15 +91,21 @@ fn desktop_companions_are_local_package_names() {
 }
 
 #[test]
-fn only_apps_unpacked_by_lxe_can_be_removed() {
-    let known = catalog::merge(TESTED, None);
-    let mut count = 0;
-    for app in &known {
-        if let Some(command) = app.remove_command() {
-            assert_eq!(command, format!("lxe desktop-remove {}", app.id));
-            assert_eq!(app.command().unwrap(), format!("lxe desktop-install {}", app.id));
-            count += 1;
-        }
+fn remove_what_was_installed() {
+    let find = |id: &str| {
+        let known = catalog::merge(TESTED, None);
+        known.iter().find(|app| app.id == id).unwrap().remove_command()
+    };
+    for id in ["chatgpt", "claude-desktop", "claude-code", "code", "slack-desktop"] {
+        assert_eq!(find(id).unwrap(), format!("lxe desktop-remove {id}"));
     }
-    assert_eq!(count, 5);
+    assert_eq!(find("gimp").unwrap(), "lxe apt remove -y gimp");
+    let suite = find("libreoffice").unwrap();
+    assert!(suite.starts_with("lxe apt remove -y libreoffice-core ") && suite.len() < 240);
+    for id in ["teams-web", "google-chrome-stable", "geekbench", "mosaic"] {
+        assert!(find(id).is_none(), "{id}");
+    }
+    let vlc = catalog::search_debian(DEBIAN, &[], "vlc");
+    let vlc = vlc.iter().find(|app| app.id == "vlc").unwrap();
+    assert_eq!(vlc.remove_command().unwrap(), "lxe apt remove -y vlc");
 }

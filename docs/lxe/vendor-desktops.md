@@ -49,7 +49,7 @@ The Store lists an application under **Updates** when anyOS knows another review
 - Debian packages that were installed with it, because other programs can use them
 - files that another package lists as well
 
-If removing stops halfway, repeat it. Applications installed with `lxe apt install` cannot be removed this way yet.
+If removing stops halfway, repeat it. For Debian packages, see [Remove packages](cli.md#remove-packages).
 
 ## Compatibility
 

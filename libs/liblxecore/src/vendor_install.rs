@@ -1,6 +1,9 @@
 //! Install reviewed, large desktop packages without keeping their tarball,
 //! decompressed contents and additional copies in the native process heap.
-use super::{apt_install, daemon, ensure_rootfs_layout};
+use super::{
+    apt_install, daemon, ensure_rootfs_layout,
+    package_remove::{delete, keep_shared, linux_programs_run, BUSY},
+};
 use crate::{
     config::LxeConfig,
     desktop,
@@ -270,9 +273,9 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
     let kept: BTreeSet<&String> = paths.iter().collect();
     let mut old: Vec<String> = previous.into_iter().filter(|p| !kept.contains(p)).collect();
     if !old.is_empty() {
-        keep_shared(config, name, &mut old)?;
+        keep_shared(config, &[name].into(), &mut old)?;
     }
-    if !delete(config, app, &old) {
+    if !delete(config, &old, |rel| app.owns_folder(rel)) {
         println!("lxe: some files of the previous version are left");
     }
     fs::sync();
@@ -295,64 +298,6 @@ fn files(config: &LxeConfig, name: &str) -> Vec<String> {
         .collect()
 }
 
-/// Leaves out the paths that another package lists as well.
-fn keep_shared(config: &LxeConfig, name: &str, paths: &mut Vec<String>) -> Result<()> {
-    let folder = linux_path_in_rootfs(&config.rootfs, "/var/lib/dpkg/info");
-    let own = format!("{name}.list");
-    let mut left: BTreeSet<String> = paths.drain(..).collect();
-    for entry in fs::read_dir(&folder).map_err(|_| "could not read the list of packages")? {
-        if entry.name == own || !entry.name.ends_with(".list") {
-            continue;
-        }
-        let text = fs::read_to_string(&format!("{folder}/{}", entry.name))
-            .map_err(|_| "could not read the list of packages")?;
-        for line in text.lines() {
-            left.remove(line.trim_start_matches('/'));
-        }
-    }
-    paths.extend(left);
-    Ok(())
-}
-
-/// Deletes files, then the folders of this application that are empty.
-fn delete(config: &LxeConfig, app: &Package, paths: &[String]) -> bool {
-    use crate::rootfs::path_is_symlink;
-    let mut ok = true;
-    let mut folders = Vec::new();
-    for rel in paths {
-        // Do not follow links in parent folders.
-        let mut path = config.rootfs.clone();
-        let mut parts = rel.split('/').peekable();
-        let mut linked = false;
-        while let Some(part) = parts.next() {
-            path.push('/');
-            path.push_str(part);
-            linked |= parts.peek().is_some() && path_is_symlink(&path);
-        }
-        if linked || path.len() > 255 || !path_exists_no_follow(&path) {
-            continue;
-        }
-        let mut stat = [0u32; 7];
-        if !path_is_symlink(&path) && fs::stat(&path, &mut stat) == 0 && stat[0] == 1 {
-            if app.owns_folder(rel) {
-                folders.push(path);
-            }
-        } else if fs::unlink(&path) != 0 {
-            println!("lxe: could not delete /{rel}");
-            ok = false;
-        }
-    }
-    folders.sort_unstable_by_key(|path| core::cmp::Reverse(path.len()));
-    for path in folders {
-        let empty = fs::read_dir(&path)
-            .is_ok_and(|mut list| list.all(|e| matches!(e.name.as_str(), "." | "..")));
-        if empty {
-            let _ = fs::unlink(&path);
-        }
-    }
-    ok
-}
-
 /// Removes an application. Debian packages it needed and the files in the
 /// home folders, such as settings and sign-ins, stay.
 pub(super) fn remove(config: &mut LxeConfig, args: &[&str]) -> Result<()> {
@@ -362,20 +307,20 @@ pub(super) fn remove(config: &mut LxeConfig, args: &[&str]) -> Result<()> {
     };
     let app = vendor::lookup(name).ok_or(usage)?;
     // Ask nobody to approve a change that cannot start.
-    if daemon::status().is_ok_and(|now| now.active_processes != 0 || now.active_runs != 0) {
-        return Err("LXE is busy. Close Linux apps and try again.");
+    if linux_programs_run() {
+        return Err(BUSY);
     }
     let _lease = lease(config)?;
     let mut paths = files(config, name);
     if paths.is_empty() {
         return Err("the application is not installed");
     }
-    keep_shared(config, name, &mut paths)?;
+    keep_shared(config, &[*name].into(), &mut paths)?;
     if !desktop::unpublish(config, app.desktop) {
         return Err("could not remove the application from Applications");
     }
     // Keep the record if something is left, so that removing can be repeated.
-    if !delete(config, app, &paths) {
+    if !delete(config, &paths, |rel| app.owns_folder(rel)) {
         return Err("some files could not be deleted, close the application and try again");
     }
     if !package::mark_removed(config, name, &config.rootfs) {

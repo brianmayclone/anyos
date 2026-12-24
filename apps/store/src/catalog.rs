@@ -166,14 +166,22 @@ impl Entry {
         }
     }
 
-    /// Applications that LXE unpacks itself. Debian packages stay for now,
-    /// because other programs can need them.
+    /// Packages that LXE did not install from a list cannot be removed yet.
     pub fn remove_command(&self) -> Option<String> {
-        matches!(
-            self.id.as_str(),
-            "chatgpt" | "claude-desktop" | "claude-code" | "code" | "slack-desktop"
-        )
-        .then(|| format!("lxe desktop-remove {}", self.id))
+        match self.id.as_str() {
+            "chatgpt" | "claude-desktop" | "claude-code" | "code" | "slack-desktop" => {
+                Some(format!("lxe desktop-remove {}", self.id))
+            }
+            // Its setup names the parts of the suite.
+            "libreoffice" => Some(String::from(
+                "lxe apt remove -y libreoffice-core libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-style-colibre",
+            )),
+            "teams-web" => None,
+            _ => {
+                self.command()?;
+                Some(format!("lxe apt remove -y {}", self.id))
+            }
+        }
     }
 
     pub fn command(&self) -> Option<String> {

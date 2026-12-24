@@ -43,6 +43,8 @@ macro_rules! log_fatal {
     };
 }
 
+#[path = "package_remove.rs"]
+mod package_remove;
 #[path = "vendor_install.rs"]
 mod vendor_install;
 #[path = "toolchain_install.rs"]
@@ -768,8 +770,15 @@ fn apt(config: &mut LxeConfig, args: &[&str], verbose: bool) {
         apt_plan(config, &packages, verbose);
         return;
     }
+    if subcommand == Some("remove") {
+        if let Err(message) = package_remove::remove(config, &packages, assume_yes) {
+            log_error!("lxe apt remove: {}", message);
+            process::exit(1);
+        }
+        return;
+    }
     if subcommand != Some("install") {
-        log_error!("lxe apt: expected 'install <package>...' or 'plan <package>...'");
+        log_error!("lxe apt: expected 'install', 'remove' or 'plan' and package names");
         return;
     }
     if packages.is_empty() {
@@ -845,6 +854,7 @@ fn apt_install(
         .collect();
 
     if new_packages.is_empty() {
+        package_remove::note_install(config, &[], packages);
         for pkg in packages {
             println!("{} is already the newest version.", pkg);
         }
@@ -873,6 +883,7 @@ fn apt_install(
         return false;
     }
 
+    package_remove::note_install(config, &new_packages, packages);
     if !prefetch_install_plan(config, &archives.missing, &mut progress) {
         if progress.space_error.is_some() {
             return false;

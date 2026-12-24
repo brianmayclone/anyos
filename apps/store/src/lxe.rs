@@ -52,6 +52,11 @@ pub fn installed(config: &LxeConfig, id: &str) -> bool {
     }
 }
 
+/// The base system of LXE has no button to remove it.
+pub fn removable(config: &LxeConfig, app: &Entry) -> bool {
+    app.remove_command().is_some() && !config.bootstrap_seed.contains(&app.id)
+}
+
 pub struct Install {
     pub app: Entry,
     pub setup: bool,
@@ -163,6 +168,7 @@ pub fn failure_reason() -> Option<String> {
                 .trim();
             let reason = reason
                 .strip_prefix("lxe desktop-remove: ")
+                .or_else(|| reason.strip_prefix("lxe apt remove: "))
                 .unwrap_or(reason);
             (!reason.is_empty() && !reason.starts_with("Administrator approval"))
                 .then(|| reason.chars().take(180).collect())

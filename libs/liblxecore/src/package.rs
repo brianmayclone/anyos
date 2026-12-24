@@ -445,55 +445,10 @@ pub(crate) fn resolve_from_index(
             return None;
         }
     }
-    // Minimal roots lack Debian's Essential packages and the recommended
-    // helper packages that supply GTK loaders and the Mesa GLX vendor.
-    let uses = |name| plan_contains(&plan, name) || is_installed(config, name, rootfs);
-    let mut support = Vec::new();
-    if uses("libx11-6") {
-        support.extend([
-            "base-files",
-            "libc-bin",
-            "coreutils",
-            "sed",
-            "dash",
-            "bash",
-            "fontconfig",
-            "fonts-dejavu-core",
-        ]);
-    }
-    let gtk2 = uses("libgtk2.0-0");
-    let gtk = gtk2 || uses("libgtk-3-0") || uses("libgtk-4-1");
-    let qt = uses("libqt5gui5") || uses("libqt6gui6");
-    if gtk || qt {
-        support.push("adwaita-icon-theme");
-    }
-    // A session bus is needed for Qt applications that register their
-    // main instance before showing a window. The user launcher already
-    // starts one per display when the daemon is present.
-    if qt && (uses("libqt5dbus5") || uses("libqt6dbus6")) {
-        support.push("dbus-daemon");
-    }
-    if gtk {
-        support.extend([
-            "libgdk-pixbuf2.0-bin",
-            "shared-mime-info",
-            "librsvg2-common",
-            "libglib2.0-bin",
-            // Settings of the desktop that programs read without naming
-            // this package, for example GNOME Text Editor.
-            "gsettings-desktop-schemas",
-        ]);
-    }
-    if gtk2 {
-        support.push("gtk2-engines-pixbuf");
-    }
-    if uses("libgl1") || uses("libglx0") {
-        support.extend(["libgl1-mesa-dri", "libglx-mesa0"]);
-    }
-    // Kdenlive reports these at every start if they are missing.
-    if uses("kdenlive") {
-        support.extend(["mediainfo", "frei0r-plugins"]);
-    }
+    // This does not count as asked for, see removal.rs.
+    let support = crate::removal::support(|name| {
+        plan_contains(&plan, name) || is_installed(config, name, rootfs)
+    });
     for pkg in support {
         if !resolve_package_plan_inner(
             config,
@@ -1680,7 +1635,7 @@ fn provides_package_bytes(para: &[u8], wanted: &str) -> bool {
     false
 }
 
-fn field_value(para: &[u8], key: &[u8]) -> Option<String> {
+pub(crate) fn field_value(para: &[u8], key: &[u8]) -> Option<String> {
     let mut line_start = 0usize;
     let mut collecting = false;
     let mut out = String::new();
@@ -1724,7 +1679,7 @@ fn push_utf8_trimmed(out: &mut String, bytes: &[u8]) {
     }
 }
 
-fn parse_depends(raw: &str) -> Vec<Vec<String>> {
+pub(crate) fn parse_depends(raw: &str) -> Vec<Vec<String>> {
     let mut out = Vec::new();
     for part in raw.split(',') {
         let mut group = Vec::new();
@@ -2600,7 +2555,7 @@ fn write_dpkg_info_list(rootfs: &str, marker: &str) {
     let _ = write_bytes_atomic(&list_path, list.as_bytes());
 }
 
-fn marker_field<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn marker_field<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let mut prefix = String::new();
     prefix.push_str(name);
     prefix.push_str(": ");
@@ -2655,7 +2610,7 @@ fn replace_lxe_dpkg_status_record(status: &str, package: &str, record: &str) -> 
     next
 }
 
-fn dpkg_status_record_is_lxe(paragraph: &str) -> bool {
+pub(crate) fn dpkg_status_record_is_lxe(paragraph: &str) -> bool {
     paragraph.contains("Maintainer: LXE Bootstrap")
         || paragraph.contains("Description: LXE bootstrapped Debian package")
 }
@@ -2765,7 +2720,7 @@ fn installed_manifest_valid(rootfs: &str, pkg: &str, data: &[u8]) -> bool {
     true
 }
 
-fn installed_payload_path_exists(rootfs: &str, rel: &str) -> bool {
+pub(crate) fn installed_payload_path_exists(rootfs: &str, rel: &str) -> bool {
     let path = normalize_abs_path(&alloc::format!("{}/{}", rootfs, rel));
     path_under_rootfs(rootfs, &path) && path_exists_no_follow(&path)
 }
@@ -2784,7 +2739,7 @@ pub(crate) fn installed_package_path(config: &LxeConfig, pkg: &str, rootfs: &str
     alloc::format!("{}/{}", installed_db_dir(config, rootfs), package_key)
 }
 
-fn installed_db_dir(config: &LxeConfig, rootfs: &str) -> String {
+pub(crate) fn installed_db_dir(config: &LxeConfig, rootfs: &str) -> String {
     let mut key = String::new();
     push_cache_safe(&mut key, rootfs);
     alloc::format!("{}/{}", config.installed_db, key)
@@ -3233,7 +3188,7 @@ fn mark_required_package(para: &[u8], required: &[String], found: &mut [bool]) {
     }
 }
 
-fn read_compressed_package_index(config: &LxeConfig) -> Option<Vec<u8>> {
+pub(crate) fn read_compressed_package_index(config: &LxeConfig) -> Option<Vec<u8>> {
     let packages_gz = config.package_index_gz();
     let gz = match fs::read_to_vec(&packages_gz) {
         Ok(data) => data,

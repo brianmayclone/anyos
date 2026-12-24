@@ -128,6 +128,24 @@ impl Group {
         self.choices.sort_by(|a, b| a.target.cmp(&b.target));
     }
 
+    /// Drops the choices whose program is gone. Returns whether that changed
+    /// anything. The choice of the user stays while its program does.
+    pub fn prune(&mut self, there: impl Fn(&str) -> bool, current: Option<&str>) -> bool {
+        let before = self.choices.len();
+        self.choices.retain(|choice| there(&choice.target));
+        if !self.choices.iter().any(|choice| current == Some(choice.target.as_str())) {
+            self.manual = false;
+        }
+        self.choices.len() != before
+    }
+
+    /// Name and link of the command and everything that follows it.
+    fn all_links(&self, name: &str) -> Vec<(String, String)> {
+        let mut all = alloc::vec![(String::from(name), self.link.clone())];
+        all.extend(self.slaves.iter().cloned());
+        all
+    }
+
     pub fn text(&self) -> String {
         let mut out = String::from(if self.manual { "manual\n" } else { "auto\n" });
         let _ = writeln!(out, "{}", self.link);
@@ -216,6 +234,64 @@ mod apply {
         })
     }
 
+    /// Point the links at choices that are still installed.
+    pub(crate) fn prune(rootfs: &str) -> bool {
+        let there = |path: &str| path_exists_no_follow(&linux_path_in_rootfs(rootfs, path));
+        let Ok(files) = fs::read_dir(&linux_path_in_rootfs(rootfs, DIR)) else { return true };
+        let mut ok = true;
+        for name in files.map(|entry| entry.name).filter(|name| !name.starts_with('.')) {
+            let file = linux_path_in_rootfs(rootfs, &alloc::format!("{DIR}/{name}"));
+            let Some(mut group) = read_text_file(&file).and_then(|text| Group::parse(&text)) else {
+                continue;
+            };
+            let chosen = alloc::format!("/etc/alternatives/{name}");
+            let current = group.choices.iter().map(|choice| choice.target.clone())
+                .find(|target| symlink_points_to(&linux_path_in_rootfs(rootfs, &chosen), target));
+            // Linux programs can write this file.
+            let valid = |(name, link): &(String, String)| {
+                path(link) && plain(name) && !name.contains('/')
+            };
+            if !group.all_links(&name).iter().all(valid) || !group.prune(&there, current.as_deref()) {
+                continue;
+            }
+            let links = if group.choices.is_empty() { Vec::new() } else {
+                match group.selected(&name) {
+                    Some(links) => links,
+                    // The user's choice is still installed.
+                    None => {
+                        ok &= write_bytes_atomic(&file, group.text().as_bytes());
+                        continue;
+                    }
+                }
+            };
+            for (name, link) in group.all_links(&name) {
+                let chosen = alloc::format!("/etc/alternatives/{name}");
+                let new = links.iter().find(|l| l.name == name && there(&l.target));
+                if let Some(new) = new {
+                    ok &= set(rootfs, &chosen, &new.target);
+                    let path = linux_path_in_rootfs(rootfs, &link);
+                    ok &= path_exists_no_follow(&path) && !path_is_symlink(&path)
+                        || set(rootfs, &link, &chosen);
+                    continue;
+                }
+                let path = linux_path_in_rootfs(rootfs, &link);
+                if symlink_points_to(&path, &chosen) {
+                    ok &= fs::unlink(&path) == 0;
+                }
+                let path = linux_path_in_rootfs(rootfs, &chosen);
+                if path_is_symlink(&path) {
+                    ok &= fs::unlink(&path) == 0;
+                }
+            }
+            ok &= if group.choices.is_empty() {
+                fs::unlink(&file) == 0
+            } else {
+                write_bytes_atomic(&file, group.text().as_bytes())
+            };
+        }
+        ok
+    }
+
     pub(crate) fn configure(rootfs: &str, script: &str) -> bool {
         installs(script).iter().all(|install| {
             let ok = register(rootfs, install);
@@ -227,7 +303,7 @@ mod apply {
     }
 }
 #[cfg(not(feature = "host"))]
-pub(crate) use apply::configure;
+pub(crate) use apply::{configure, prune};
 
 #[cfg(test)]
 mod tests {
@@ -264,6 +340,24 @@ exit 0
         assert_eq!(all.len(), 2);
         assert_eq!((all[0].master.link.as_str(), all[0].slaves.len()), ("/usr/games/wesnoth", 0));
         assert_eq!((all[1].master.link.as_str(), all[1].priority), ("/usr/bin/x", -5));
+    }
+
+    #[test]
+    fn prune_moves_to_a_program_that_is_left() {
+        let text = "manual\n/usr/bin/editor\n\n/bin/nano\n40\n/usr/bin/vim\n30\n\n";
+        let target = |group: &Group| group.selected("editor").map(|links| links[0].target.clone());
+        let mut group = Group::parse(text).unwrap();
+        assert!(!group.prune(|_| true, Some("/usr/bin/vim")));
+        assert!(target(&group).is_none());
+        // The choice of the user is left.
+        assert!(group.prune(|p| p == "/usr/bin/vim", Some("/usr/bin/vim")));
+        assert!(target(&group).is_none());
+        // It is gone.
+        let mut group = Group::parse(text).unwrap();
+        assert!(group.prune(|p| p == "/usr/bin/vim", Some("/bin/nano")));
+        assert_eq!(target(&group).unwrap(), "/usr/bin/vim");
+        assert!(group.prune(|_| false, None));
+        assert!(target(&group).is_none());
     }
 
     #[test]

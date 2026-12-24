@@ -230,6 +230,8 @@
   "FAILED - errors detected": "FALLITO - errori rilevati",
   "Failed to get memory info.": "Impossibile ottenere le informazioni sulla memoria.",
   "Failed to install": "Installazione fallita",
+  "Another Linux app still needs this app.": "Un’altra app Linux ha ancora bisogno di questa app.",
+  "The app is not installed, or LXE did not install it.": "L’app non è installata oppure non è stata installata da LXE.",
   "Failed to remove": "Rimozione fallita",
   "Failed to update": "Aggiornamento fallito",
   "Failed to update index": "Aggiornamento indice fallito",

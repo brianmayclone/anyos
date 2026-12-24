@@ -29,8 +29,21 @@ lxe desktop-install <claude-desktop|claude-code|chatgpt|code|slack-desktop|teams
 lxe desktop-remove <claude-desktop|claude-code|chatgpt|code|slack-desktop>
 lxe apt install <package> [package...]
 lxe apt plan <package> [package...]
+lxe apt remove <package> [package...]
 lxe toolchain <plan|install> <rust|node|coverage>
 ```
+
+## Remove packages
+
+`lxe apt remove galculator` removes a Debian package, as does **Remove** in the App Store. All Linux programs must be closed, and an administrator has to approve it.
+
+- Packages that LXE installed only as dependencies go as well, once no other package needs them.
+- These stay: the Linux base system, packages you asked for by name, and packages from before LXE kept this record.
+- LXE refuses if another installed package needs the first package named.
+- Settings in `/etc`, data in `/var` and files in the home folders stay.
+- Commands such as `editor` move to another installed program, or go if there is none.
+
+LXE keeps the record in `auto-packages` in its database folder. Do not run `apt autoremove` in the Linux shell: the records that LXE writes for dpkg name no dependencies.
 
 ## Sizes before an installation
 

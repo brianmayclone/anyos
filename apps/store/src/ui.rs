@@ -728,7 +728,8 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             _=>"Desktop launchers appear directly in Applications.",
         };
         line(t(note), 244, 13, tc.text_secondary);
-        let ready = lxe::ready(&liblxecore::config::LxeConfig::load());
+        let config = liblxecore::config::LxeConfig::load();
+        let ready = lxe::ready(&config);
         if pkg.present && ready {
             if pkg.bundle.is_some() {
                 pill(
@@ -758,7 +759,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
                     move |_| crate::install_linux(index, false));
                 x += 146;
             }
-            if entry.remove_command().is_some() {
+            if lxe::removable(&config, entry) {
                 pill(view, x, y, 130, t("Remove"), tc.control_hover, tc.destructive,
                     move |_| crate::remove_linux(index));
             }
