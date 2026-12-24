@@ -26,6 +26,18 @@ fn page(url: &str, form: Option<&str>) -> Result<String> {
     }
     String::from_utf8(body.ok_or("network")?).map_err(|_| "network")
 }
+/// Ask the catalog. When it is busy it answers with an error page, which would
+/// look like a driver that is not there. Good pages contain one of `marks`.
+fn ask(url: &str, form: Option<&str>, marks: &[&str]) -> Result<Option<String>> {
+    for pause in [0, 1000, 3000, 6000] {
+        process::sleep(pause);
+        let page = page(url, form)?;
+        if marks.iter().any(|m| page.contains(m)) {
+            return Ok(Some(page));
+        }
+    }
+    Ok(None)
+}
 fn unpack(bytes: &[u8]) -> Option<()> {
     let cab = libcab::Cabinet::open(bytes)?;
     for file in &cab.files {
@@ -77,13 +89,17 @@ fn entries(usb: bool, id: [u16; 2]) -> Result<Vec<catalog::Entry>> {
     if !libhttp_client::init() {
         return Err("network");
     }
-    Ok(catalog::entries(&page(&catalog::search(usb, id[0], id[1]), None)?))
+    let url = catalog::search(usb, id[0], id[1]);
+    let page = ask(&url, None, &["_updateMatches\"", "_noResultText\""])?.ok_or("network")?;
+    Ok(catalog::entries(&page))
 }
 
 /// Get the best signed package for a device into `FOLDER`, newer than a
 /// version if there is one.
 fn fetch(device: &Device, above: Option<[u32; 4]>) -> Result<Option<Package>> {
     let mut seen: Vec<[u8; 32]> = Vec::new();
+    // False if the catalog did not tell where an entry is
+    let mut whole = true;
     for entry in entries(device.board.usb, device.id)?.iter().filter(|e| e.bytes <= ARCHIVE_LIMIT) {
         if seen.len() == TRIES {
             break;
@@ -92,10 +108,12 @@ fn fetch(device: &Device, above: Option<[u32; 4]>) -> Result<Option<Package>> {
         if above.is_some_and(|old| catalog::numbers(&entry.version).is_some_and(|new| new <= old)) {
             continue;
         }
-        let Some(archive) = catalog::archive(&page(catalog::DOWNLOAD, Some(&catalog::form(&entry.id)))?)
-        else {
+        let form = catalog::form(&entry.id);
+        let Some(answer) = ask(catalog::DOWNLOAD, Some(&form), &["downloadInformation["])? else {
+            whole = false;
             continue;
         };
+        let Some(archive) = catalog::archive(&answer) else { continue };
         if seen.contains(&archive.sha256) {
             continue;
         }
@@ -127,7 +145,8 @@ fn fetch(device: &Device, above: Option<[u32; 4]>) -> Result<Option<Package>> {
         }
     }
     clear(FOLDER);
-    Ok(None)
+    // A driver that could not be looked at must not count as unsuitable.
+    if whole { Ok(None) } else { Err("network") }
 }
 
 /// Fetch a package for Device Manager, which asks before it installs.
