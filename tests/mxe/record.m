@@ -28,6 +28,17 @@ static OSStatus direct(UInt32 d, const Stamp *now, const Buffers *in, const Stam
   Ear *e = x; if (in->count != 1 || in->buffers[0].channels != 2 || out->count || t->host > now->host) { e->wrong = true; return 0; } const float *f = in->buffers[0].data; for (UInt32 i = 0; i < in->buffers[0].bytes / 8; i++) hear(e, f[2 * i], f[2 * i + 1]); atomic_fetch_add(&e->calls, 1); return 0;
 }
 static void filled(void *x, void *q, Piece *p, const Stamp *t, UInt32 n, const void *none) { Ear *e = x; const SInt16 *s = p->data; if (n * 4 != p->bytes) e->wrong = true; for (UInt32 i = 0; i < n; i++) hear(e, s[2 * i] / 32768.f, s[2 * i + 1] / 32768.f); atomic_fetch_add(&e->calls, 1); AudioQueueEnqueueBuffer(q, p, 0, NULL); }
+typedef struct { int64_t value; int32_t scale; uint32_t flags; int64_t epoch; } Time; extern NSString *const AVMediaTypeAudio, *const AVMediaTypeVideo, *const AVFormatIDKey, *const AVSampleRateKey, *const AVNumberOfChannelsKey, *const AVLinearPCMBitDepthKey, *const AVLinearPCMIsFloatKey;
+extern OSStatus CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(CFTypeRef, size_t *, Buffers *, size_t, CFAllocatorRef, CFAllocatorRef, uint32_t, CFTypeRef *); extern long CMSampleBufferGetNumSamples(CFTypeRef); extern Time CMSampleBufferGetPresentationTimeStamp(CFTypeRef);
+@interface AVCaptureDevice : NSObject + (NSArray *)devicesWithMediaType:(NSString *)t; + (AVCaptureDevice *)defaultDeviceWithMediaType:(NSString *)t; + (AVCaptureDevice *)deviceWithUniqueID:(NSString *)n; @property(readonly) NSString *uniqueID, *localizedName; @end
+@interface AVCaptureDeviceInput : NSObject + (instancetype)deviceInputWithDevice:(AVCaptureDevice *)d error:(NSError **)e; @end
+@interface AVCaptureAudioDataOutput : NSObject @property(copy, nonatomic) NSDictionary *audioSettings; - (void)setSampleBufferDelegate:(id)d queue:(dispatch_queue_t)q; @end
+@interface AVCaptureSession : NSObject @property(readonly, getter=isRunning) BOOL running; - (void)addInput:(id)i; - (void)addOutput:(id)o; - (BOOL)canAddOutput:(id)o; - (void)startRunning; - (void)stopRunning; @end
+@interface Taker : NSObject { @public Ear ear; double at; } @end
+@implementation Taker - (void)captureOutput:(id)o didOutputSampleBuffer:(CFTypeRef)s fromConnection:(id)c {
+  Buffers b; CFTypeRef block = NULL; size_t need = 0; long n = CMSampleBufferGetNumSamples(s); Time t = CMSampleBufferGetPresentationTimeStamp(s); double now = (double)t.value / t.scale; if (CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(s, &need, &b, sizeof b, NULL, NULL, 0, &block) || need != sizeof b || !block || now < at) { ear.wrong = true; return; } at = now;
+  const SInt16 *w = b.buffers[0].data; const float *f = b.buffers[0].data; bool mono = b.buffers[0].channels == 1; if (b.buffers[0].bytes != n * (mono ? 2 : 8)) ear.wrong = true; for (long i = 0; i < n; i++) hear(&ear, mono ? w[i] / 32768.f : f[2 * i], mono ? -w[i] / 32768.f : f[2 * i + 1]); atomic_fetch_add(&ear.calls, 1); CFRelease(block);
+} @end
 // The user can take a while to allow it.
 static void wait(Ear *e) { for (int i = 0; i < 600 && e->frames < e->rate; i++) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false); }
 
@@ -47,6 +58,13 @@ int main(int argc, char **argv) {
 
     // The queue gives its last piece back unfilled.
     e = (Ear){.rate = 48000}; CHECK(!AudioQueueNewInput(&two, filled, &e, CFRunLoopGetCurrent(), NULL, 0, &q) && q); for (int i = 0; i < 3; i++) { Piece *p = NULL; CHECK(!AudioQueueAllocateBuffer(q, 9600, &p) && !AudioQueueEnqueueBuffer(q, p, 0, NULL)); } CHECK(!AudioQueueStart(q, NULL)); wait(&e); CHECK(!AudioQueueStop(q, true)); CHECK(good(&e, "queue")); CHECK(!AudioQueueDispose(q, true)); CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+
+    // AVFoundation: whole numbers of 16 bits, mono at 32 kHz, then the usual format.
+    CHECK([AVCaptureDevice devicesWithMediaType:AVMediaTypeVideo].count == 0); AVCaptureDevice *mic = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio]; CHECK(mic && [mic.localizedName length] && [AVCaptureDevice deviceWithUniqueID:mic.uniqueID] == mic); NSError *error = nil;
+    for (int i = 0; i < 2; i++) {
+      Taker *taker = [Taker new]; taker->ear = (Ear){.rate = i ? 48000 : 32000}; AVCaptureSession *session = [AVCaptureSession new]; [session addInput:[AVCaptureDeviceInput deviceInputWithDevice:mic error:&error]]; AVCaptureAudioDataOutput *out = [AVCaptureAudioDataOutput new]; CHECK([session canAddOutput:out]); [session addOutput:out]; CHECK(![session canAddOutput:out]);
+      if (!i) out.audioSettings = @{AVFormatIDKey: @((UInt32)'lpcm'), AVSampleRateKey: @32000, AVNumberOfChannelsKey: @1, AVLinearPCMBitDepthKey: @16, AVLinearPCMIsFloatKey: @NO}; dispatch_queue_t line = dispatch_queue_create("line", NULL); [out setSampleBufferDelegate:taker queue:line]; [session startRunning]; CHECK(session.isRunning); wait(&taker->ear); [session stopRunning]; CHECK(!session.isRunning); dispatch_sync(line, ^{}); CHECK(good(&taker->ear, i ? "session" : "session, mono"));
+    }
 
     usleep(3000000); e = (Ear){.rate = 48000}; void *proc = NULL; CHECK(!AudioDeviceCreateIOProcID(d, direct, &e, &proc) && proc); CHECK(!AudioDeviceStart(d, proc)); wait(&e); CHECK(!AudioDeviceStop(d, proc)); CHECK(good(&e, "device")); CHECK(!AudioDeviceDestroyIOProcID(d, proc));
   }

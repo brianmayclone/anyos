@@ -15,6 +15,10 @@ OSStatus AudioConverterDispose(Converter *c) { if (!c || c->magic != 'conv') ret
 OSStatus AudioConverterSetProperty(Converter *c, UInt32 p, UInt32 n, const void *v) { if (!c || !v) return -50; switch (p) { case 'chmp': if (n > sizeof c->map) return BAD_SIZE; memcpy(c->map, v, n); return 0; case 'srcq': case 'srca': case 'prmm': case 'cdqu': return 0; } return NO_PROPERTY; }
 OSStatus AudioConverterGetProperty(Converter *c, UInt32 p, UInt32 *n, void *v) { if (!c || !n || !v) return -50; UInt32 w; switch (p) { case 'acfd': case 'acod': if (*n < sizeof(Format)) return BAD_SIZE; memcpy(v, p == 'acfd' ? &c->from : &c->to, *n = sizeof(Format)); return 0; case 'xops': case 'mops': w = c->to.packet_bytes; break; case 'mips': case 'xips': w = c->from.packet_bytes; break;
     case 'cobs': if (*n < 4) return BAD_SIZE; memcpy(&w, v, 4); w = (UInt32)(w / c->from.frame_bytes * c->to.rate / c->from.rate) * c->to.frame_bytes; break; case 'cibs': if (*n < 4) return BAD_SIZE; memcpy(&w, v, 4); w = (UInt32)ceil(w / c->to.frame_bytes * c->from.rate / c->to.rate) * c->from.frame_bytes; break; default: return NO_PROPERTY; } if (*n < 4) return BAD_SIZE; memcpy(v, &w, *n = 4); return 0; }
+OSStatus AudioConverterGetPropertyInfo(Converter *c, UInt32 p, UInt32 *n, Boolean *writable) {
+  if (!c || c->magic != 'conv') return -50; UInt32 size;
+  switch (p) { case 'acfd': case 'acod': size = sizeof(Format); break; case 'xops': case 'mops': case 'mips': case 'xips': case 'cobs': case 'cibs': size = 4; break; default: return NO_PROPERTY; } if (n) *n = size; if (writable) *writable = false; return 0;
+}
 static void take(Converter *c, const Buffers *b, UInt32 from, UInt32 n) { for (UInt32 k = 0; k < c->from.channels; k++) load(&c->from, b, k, from, n, c->held[k] + c->have); c->have += n; }
 // Makes up to `n` frames of what is held, and forgets what is no longer needed.
 static UInt32 give(Converter *c, Buffers *b, UInt32 done, UInt32 n) {

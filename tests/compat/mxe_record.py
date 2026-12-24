@@ -41,7 +41,7 @@ with boot(args, disk, fresh=True, qmp=q, cpus=4, online=False, standard_user=Tru
         guest.enter(run)
         for name in ("unit", "device"):
             answer(guest, mouse, args.output, name)
-        guest.wait(rb"record: 3\d checks, 0 failures", 40)
+        guest.wait(rb"record: [1-9]\d checks, 0 failures", 40)
         guest.enter(run + " 8")
         answer(guest, mouse, args.output, "refused", allow=False)
         guest.wait(rb"record: silence, \d+ checks, 0 failures", 40)
