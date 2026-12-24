@@ -333,7 +333,16 @@ pub fn choose_target(start: Option<Begin>) {
         choose_profile(start.unwrap_or(Begin::Debug), true);
         return;
     }
-    let programs = debugger::programs(project);
+    let mut programs = debugger::programs(project);
+    if start.is_none() {
+        // Arguments can be given before the first build.
+        let known = s.task_mgr.tasks.iter().filter(|t| t.category == TaskCategory::Run).filter_map(|t| t.program.clone());
+        for program in known {
+            if !programs.contains(&program) {
+                programs.push(program);
+            }
+        }
+    }
     if programs.is_empty() {
         status(t("Build the project first"));
         return;

@@ -321,7 +321,7 @@ pub fn wire_toolbar(tb: &AppToolbar) {
     tb.run_config
         .on_selection_changed(|e| commands::select_run_config_from_toolbar(e.index as usize));
     tb.btn_run_config
-        .on_click(|_| commands::configure_run_profiles());
+        .on_click(|_| debugging::choose_target(None));
     tb.btn_run.on_click(|_| commands::run());
     tb.debug_profile.on_selection_changed(|e| {
         if e.index == 1 {
@@ -410,7 +410,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         33 => commands::check(),
         34 => commands::stop(),
         35 => commands::clean(),
-        36 => commands::configure_run_profiles(),
+        36 => debugging::choose_target(None),
         37 => commands::manage_crates(),
         38 => commands::show_project_properties(),
         40 => commands::about(),
@@ -565,7 +565,7 @@ pub fn wire_sidebar() {
                 _ => {}
             },
             SidebarContextKind::BuildRun => match e.index {
-                0 => commands::configure_run_profiles(),
+                0 => debugging::choose_target(None),
                 2 => commands::build(),
                 3 => commands::run(),
                 4 => commands::test(),
@@ -573,7 +573,7 @@ pub fn wire_sidebar() {
             },
             SidebarContextKind::Configurations => match e.index {
                 0 => commands::show_project_properties(),
-                1 => commands::configure_run_profiles(),
+                1 => debugging::choose_target(None),
                 _ => {}
             },
             SidebarContextKind::Solution => match e.index {
@@ -670,10 +670,6 @@ pub fn wire_run_panel() {
     app().run_panel.btn_build.on_click(|_| commands::build());
     app().run_panel.btn_test.on_click(|_| commands::test());
     app().run_panel.btn_stop.on_click(|_| commands::stop());
-    app()
-        .run_panel
-        .btn_configure
-        .on_click(|_| commands::configure_run_profiles());
 
     app().run_panel.tree.on_selection_changed(|e| {
         let s = app();

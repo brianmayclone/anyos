@@ -441,7 +441,7 @@ fn build_and_run(
         .item(34, t("Stop"), 0)
         .item(35, t("Clean"), 0)
         .separator()
-        .item(36, t("Run Configurations..."), 0)
+        .item(36, t("Program and Arguments..."), 0)
         .item(37, t("Manage Packages..."), 0)
         .item(38, t("Project Properties..."), 0)
         .separator()

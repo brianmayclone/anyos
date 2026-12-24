@@ -854,9 +854,9 @@ fn context_menu_items(kind: SidebarContextKind) -> &'static str {
             "Add Connected Service...|Manage Connected Services..."
         }
         SidebarContextKind::BuildRun => {
-            "Configure Run Profiles...|-|Build|Run|Test"
+            "Program and Arguments...|-|Build|Run|Test"
         }
-        SidebarContextKind::Configurations => "Project Properties...|Configure Run Profiles...",
+        SidebarContextKind::Configurations => "Project Properties...|Program and Arguments...",
         SidebarContextKind::Solution => {
             "Project Properties...|-|Add New Project...|Add Existing Project..."
         }

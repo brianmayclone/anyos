@@ -24,7 +24,6 @@ pub struct RunPanel {
     pub btn_build: ui::PlainButton,
     pub btn_test: ui::PlainButton,
     pub btn_stop: ui::PlainButton,
-    pub btn_configure: ui::LinkLabel,
     pub run_config_label: ui::Label,
     pub run_command_label: ui::Label,
     pub toolchain_label: ui::Label,
@@ -160,7 +159,6 @@ impl RunPanel {
             panel.add(&link);
             link
         };
-        let btn_configure = link(t("Run Configurations..."));
         let btn_target = link(t("Program and Arguments..."));
 
         let action_heading = section_label(t("STARTUP ACTIONS"));
@@ -258,7 +256,6 @@ impl RunPanel {
             btn_build,
             btn_test,
             btn_stop,
-            btn_configure,
             run_config_label,
             run_command_label,
             toolchain_label,

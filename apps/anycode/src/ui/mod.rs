@@ -22,7 +22,6 @@ pub mod output_panel;
 pub mod problems_panel;
 pub mod project_properties_dialog;
 pub mod rename_dialog;
-pub mod run_config_dialog;
 pub mod run_panel;
 pub mod testing_panel;
 pub mod search_panel;

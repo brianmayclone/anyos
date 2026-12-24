@@ -81,7 +81,7 @@ impl AppToolbar {
         let run_config = dropdown(t("No run target"), 216, t("Active run configuration"));
         let btn_run_config = left(
             "adjustments",
-            t("Configure Run Profiles"),
+            t("Program and Arguments"),
             tc.text_secondary,
         );
         let debug_profile = dropdown("Debug|Release", 98, t("Build profile for debugging"));
