@@ -617,3 +617,6 @@ Labels and group boxes lie on what the program painted. If the text color of
 the theme would not be readable there, labels turn dark or light, and the
 group box takes the color of the background with a faint edge instead of the
 card color of the theme.
+
+All other controls, also disabled ones, take the light or dark appearance
+that belongs to the background (`Control::set_appearance` of anyUI).

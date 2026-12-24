@@ -49,6 +49,7 @@ struct Child {
     read_only: bool,
     progress: (i32, i32, i32, i32), // low, high, position, step
     label_color: u32,
+    appearance: u32,
     button_type: u32,
     caption_style: mnemonic::CaptionStyle,
     requested_font: u16,
@@ -225,8 +226,8 @@ impl Controls {
         }
     }
 
-    /// Transparent STATIC and SysLink labels sit directly over the PE's own canvas.
-    /// Keep the native text color unless it would blend into that surface.
+    /// Controls sit directly over the PE's own canvas. Keep the look of the
+    /// desktop unless its text would blend into that surface.
     pub fn match_label_contrast(&mut self, pixels: &[u32], width: u32, painted: bool) {
         if !painted && !self.labels_changed {
             return;
@@ -239,7 +240,7 @@ impl Controls {
         let native = brightness(ui::theme::colors().text);
         for ch in &mut self.children {
             let group = ch.kind == BUTTON && ch.button_type == 7;
-            if !(group || ch.transparent()) || ch.parent != self.parent || !ch.enabled {
+            if ch.parent != self.parent {
                 continue;
             }
             let (x, y) = ch.ctrl.get_position();
@@ -260,6 +261,20 @@ impl Controls {
             } else {
                 0xfffafafa
             };
+            // Buttons, lists and fields take the appearance that belongs to
+            // the background, disabled ones too.
+            let appearance = match color {
+                0 => 0,
+                _ if bg >= 128 => 2,
+                _ => 1,
+            };
+            if ch.appearance != appearance {
+                ch.ctrl.set_appearance(appearance);
+                ch.appearance = appearance;
+            }
+            if !(group || ch.transparent()) || !ch.enabled {
+                continue;
+            }
             if group && ch.label_color != color {
                 // The card of the theme would hide the background that the
                 // labels on it are matched with.
@@ -792,7 +807,7 @@ impl Controls {
             if !enabled {
                 ctrl.set_enabled(false);
             }
-            self.labels_changed |= matches!(kind, STATIC | SYSLINK | BUTTON);
+            self.labels_changed = true;
             let z_order = self.children.iter().map(|ch| ch.z_order).max().unwrap_or(0) + 1;
             self.children.push(Child {
                 z_order,
@@ -826,6 +841,7 @@ impl Controls {
                 read_only,
                 progress: (0, 100, 0, 10),
                 label_color: 0,
+                appearance: 0,
             });
             self.children.last()?.reflow();
             surface.publish_visibility(hwnd, Some(visible));
@@ -1237,7 +1253,7 @@ impl Controls {
             ENABLE_WINDOW => {
                 let was_disabled = !child.enabled;
                 child.enabled = a != 0;
-                self.labels_changed |= child.transparent();
+                self.labels_changed = true;
                 ctrl.set_enabled(child.enabled);
                 return Some(was_disabled as u32);
             }
@@ -1373,7 +1389,7 @@ impl Controls {
                 return Some(core::mem::replace(&mut self.focus, target));
             }
             SET_POS => {
-                self.labels_changed |= child.transparent();
+                self.labels_changed = true;
                 if e & 2 == 0 {
                     ctrl.set_position(pos(a), pos(b));
                 }

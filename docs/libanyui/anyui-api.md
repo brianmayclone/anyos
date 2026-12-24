@@ -346,6 +346,7 @@ fn get_state(&self) -> u32
 ```rust
 fn set_color(&self, color: u32)          // ARGB background color
 fn set_text_color(&self, color: u32)     // ARGB text color
+fn set_appearance(&self, scheme: u32)     // 0 = like the surroundings, 1 = dark, 2 = light; with everything on it
 fn set_text(&self, text: &str)
 fn get_text(&self, buf: &mut [u8]) -> u32  // Returns bytes written
 ```

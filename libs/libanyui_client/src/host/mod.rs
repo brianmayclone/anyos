@@ -205,6 +205,7 @@ impl Control {
     }
     pub fn set_font(&self, _font_id: u32) {}
     pub fn set_text_color(&self, _color: u32) {}
+    pub fn set_appearance(&self, _scheme: u32) {}
     pub fn set_tooltip(&self, _text: &str) {}
     pub fn set_tab_index(&self, _index: u32) {}
     pub fn set_draggable(&self, _draggable: bool) {}

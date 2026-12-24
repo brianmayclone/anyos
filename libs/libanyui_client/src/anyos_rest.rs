@@ -348,6 +348,7 @@ struct AnyuiLib {
     timeline_set_data: Option<extern "C" fn(u32, *const TimelineItem, u32, *const u8, u32, *const u8, u32, u64)>,
     timeline_set_head: Option<extern "C" fn(u32, u32)>,
     timeline_show: Option<extern "C" fn(u32, u64, u64)>,
+    set_appearance: Option<extern "C" fn(u32, u32)>,
     timeline_get: Option<extern "C" fn(u32, *mut u64, *mut u64) -> u32>,
     datagrid_take_toggled: Option<extern "C" fn(u32) -> u32>,
     datagrid_set_row_selected: Option<extern "C" fn(u32, u32, u32)>,
@@ -755,6 +756,7 @@ pub fn init() -> bool {
             timeline_set_data: resolve_optional(&handle, "anyui_timeline_set_data"),
             timeline_set_head: resolve_optional(&handle, "anyui_timeline_set_head"),
             timeline_show: resolve_optional(&handle, "anyui_timeline_show"),
+            set_appearance: resolve_optional(&handle, "anyui_set_appearance"),
             timeline_get: resolve_optional(&handle, "anyui_timeline_get"),
             datagrid_take_toggled: resolve_optional(&handle, "anyui_datagrid_take_toggled"),
             datagrid_set_row_selected: resolve_optional(&handle, "anyui_datagrid_set_row_selected"),
@@ -1264,6 +1266,14 @@ impl Control {
 
     pub fn set_text_color(&self, color: u32) {
         (lib().set_text_color)(self.id, color);
+    }
+
+    /// Draw this control and everything on it for a background that does not
+    /// follow the desktop: 0 = like the surroundings, 1 = dark, 2 = light.
+    pub fn set_appearance(&self, scheme: u32) {
+        if let Some(set) = lib().set_appearance {
+            set(self.id, scheme);
+        }
     }
 
     // ── Events / Callbacks (raw FFI) ──

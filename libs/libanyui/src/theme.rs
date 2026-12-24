@@ -172,20 +172,39 @@ pub fn get_theme() -> u32 {
 /// correct palette regardless of which process changed the theme.
 #[inline(always)]
 pub fn colors() -> &'static ThemeColors {
-    let t = unsafe { core::ptr::read_volatile(THEME_SHARED_ADDR) };
     unsafe {
-        if t == 0 {
-            &*core::ptr::addr_of!(DARK)
-        } else {
+        if is_light() {
             &*core::ptr::addr_of!(LIGHT)
+        } else {
+            &*core::ptr::addr_of!(DARK)
         }
     }
+}
+
+/// Appearance of the subtree that is being drawn: 0 follows the desktop,
+/// 1 is dark, 2 is light.
+static SCHEME: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Draw with the appearance of one control and everything on it.
+/// 0 keeps the appearance of the surroundings.
+pub fn with_scheme<R>(scheme: u8, draw: impl FnOnce() -> R) -> R {
+    use core::sync::atomic::Ordering::Relaxed;
+    if scheme == 0 {
+        return draw();
+    }
+    let outer = SCHEME.swap(scheme, Relaxed);
+    let result = draw();
+    SCHEME.store(outer, Relaxed);
+    result
 }
 
 /// Check if the current theme is light.
 #[inline(always)]
 pub fn is_light() -> bool {
-    unsafe { core::ptr::read_volatile(THEME_SHARED_ADDR) != 0 }
+    match SCHEME.load(core::sync::atomic::Ordering::Relaxed) {
+        0 => unsafe { core::ptr::read_volatile(THEME_SHARED_ADDR) != 0 },
+        scheme => scheme == 2,
+    }
 }
 
 /// Return a raw pointer to the current theme palette.

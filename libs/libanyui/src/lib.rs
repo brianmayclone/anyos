@@ -1187,6 +1187,21 @@ pub extern "C" fn anyui_set_text_color(id: ControlId, color: u32) {
     }
 }
 
+/// Appearance of a control and everything on it, for a background that does
+/// not follow the desktop: 0 = like the surroundings, 1 = dark, 2 = light.
+#[no_mangle]
+pub extern "C" fn anyui_set_appearance(id: ControlId, scheme: u32) {
+    let st = state();
+    if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
+        let base = ctrl.base_mut();
+        let scheme = if scheme <= 2 { scheme as u8 } else { 0 };
+        if base.scheme != scheme {
+            base.scheme = scheme;
+            base.mark_dirty();
+        }
+    }
+}
+
 // ── Layout orientation ───────────────────────────────────────────────
 
 #[no_mangle]

@@ -3846,6 +3846,23 @@ fn render_tree(
         }
     }
 
+    crate::theme::with_scheme(controls[idx].base().scheme, || {
+        render_visible(controls, idx, surface, parent_abs_x, parent_abs_y, dirty_rect)
+    });
+}
+
+fn render_visible(
+    controls: &[Box<dyn Control>],
+    idx: usize,
+    surface: &crate::draw::Surface,
+    parent_abs_x: i32,
+    parent_abs_y: i32,
+    dirty_rect: Option<(i32, i32, u32, u32)>,
+) {
+    let id = controls[idx].id();
+    let (cx, cy) = controls[idx].position();
+    let (abs_x, abs_y) = (parent_abs_x + cx, parent_abs_y + cy);
+    let (cw, ch) = controls[idx].size();
     if controls[idx].kind() == ControlKind::AntiAliasFilterContainer {
         render_antialias_filter_container(
             controls,

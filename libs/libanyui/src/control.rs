@@ -476,6 +476,8 @@ pub struct ControlBase {
     pub color_set: bool,
     /// Palette entry behind `color`, kept across theme changes. 0 = unknown.
     pub color_slot: u8,
+    /// Appearance of this subtree: 0 = surroundings, 1 = dark, 2 = light.
+    pub scheme: u8,
     pub state: u32,
     pub style: ControlStyle,
 
@@ -557,6 +559,7 @@ impl ControlBase {
             color: 0,
             color_set: false,
             color_slot: 0,
+            scheme: 0,
             state: 0,
             style: ControlStyle::default(),
             dirty: true,
