@@ -6,8 +6,9 @@ every picture on the processor and turns shaders into x86-64 code. It replaced
 SwiftShader. `scripts/build_axe_lavapipe.py` builds it from pinned sources,
 `bin/axe/runtime/lavapipe.patch` holds the changes below. `lavapipe-raster.patch` holds
 two later changes of Mesa: lines that come close to the camera no longer fill whole
-tiles of the picture.
-
+tiles of the picture. `lavapipe-micromap.patch` adds an extension that Mesa lacks for this
+driver, `VK_EXT_opacity_micromap`: maps that tell for the parts of a triangle whether a ray
+passes through. `tests/axe/micromap` compares it with the reference code of the extension.
 
 - Pictures are drawn directly into the buffers the window shows.
 - Compressed textures (ETC2, EAC, ASTC with 8 bits per color) are unpacked when an app

@@ -1,0 +1,665 @@
+lavapipe: VK_EXT_opacity_micromap, which tells for the parts of a triangle whether a ray passes through.
+Without it, apps with traced rays that need it refuse to start their picture.
+tests/axe/micromap compares every state with the reference code of the extension.
+
+--- a/src/compiler/spirv/spirv_to_nir.c
++++ b/src/compiler/spirv/spirv_to_nir.c
+@@ -136,6 +136,7 @@
+    .RayQueryKHR = true,
+    .RayQueryPositionFetchKHR = true,
+    .RayTracingKHR = true,
++   .RayTracingOpacityMicromapEXT = true,
+    .RayTracingPositionFetchKHR = true,
+    .RayTraversalPrimitiveCullingKHR = true,
+    .ReplicatedCompositesEXT = true,
+--- a/src/gallium/frontends/lavapipe/lvp_acceleration_structure.c
++++ b/src/gallium/frontends/lavapipe/lvp_acceleration_structure.c
+@@ -5,6 +5,7 @@
+ 
+ #include "lvp_acceleration_structure.h"
+ #include "lvp_entrypoints.h"
++#include "lvp_micromap.h"
+ 
+ #include "util/format/format_utils.h"
+ #include "util/half_float.h"
+@@ -137,6 +138,10 @@
+       ret |= LVP_INSTANCE_TRIANGLE_FACING_CULL_DISABLE;
+    if (flags & VK_GEOMETRY_INSTANCE_TRIANGLE_FLIP_FACING_BIT_KHR)
+       ret |= LVP_INSTANCE_TRIANGLE_FLIP_FACING;
++   if (flags & VK_GEOMETRY_INSTANCE_FORCE_OPACITY_MICROMAP_2_STATE_EXT)
++      ret |= LVP_INSTANCE_FORCE_OPACITY_2_STATE;
++   if (flags & VK_GEOMETRY_INSTANCE_DISABLE_OPACITY_MICROMAPS_EXT)
++      ret |= LVP_INSTANCE_DISABLE_OPACITY_MICROMAPS;
+    return ret;
+ }
+ 
+@@ -339,6 +344,8 @@
+          VkDeviceSize stride = geom->geometry.triangles.vertexStride;
+          VkFormat vertex_format = geom->geometry.triangles.vertexFormat;
+          VkIndexType index_type = geom->geometry.triangles.indexType;
++         const VkAccelerationStructureTrianglesOpacityMicromapEXT *opacity = vk_find_struct_const(
++            geom->geometry.triangles.pNext, ACCELERATION_STRUCTURE_TRIANGLES_OPACITY_MICROMAP_EXT);
+ 
+          for (uint32_t j = 0; j < range->primitiveCount; j++) {
+             struct lvp_bvh_triangle_node *node = leaf_nodes;
+@@ -346,6 +353,7 @@
+ 
+             node->primitive_id = j;
+             node->geometry_id_and_flags = geometry_id_and_flags;
++            node->opacity = opacity ? lvp_triangle_opacity(opacity, j) : 0;
+ 
+             for (uint32_t v = 0; v < 3; v++) {
+                uint32_t index = range->firstVertex;
+--- a/src/gallium/frontends/lavapipe/lvp_acceleration_structure.h
++++ b/src/gallium/frontends/lavapipe/lvp_acceleration_structure.h
+@@ -16,6 +16,8 @@
+ #define LVP_INSTANCE_NO_FORCE_NOT_OPAQUE          (1u << 30)
+ #define LVP_INSTANCE_TRIANGLE_FACING_CULL_DISABLE (1u << 29)
+ #define LVP_INSTANCE_TRIANGLE_FLIP_FACING         (1u << 28)
++#define LVP_INSTANCE_FORCE_OPACITY_2_STATE        (1u << 27)
++#define LVP_INSTANCE_DISABLE_OPACITY_MICROMAPS    (1u << 26)
+ 
+ #define lvp_bvh_node_triangle 0
+ #define lvp_bvh_node_internal 1
+@@ -45,6 +47,9 @@
+    uint32_t primitive_id;
+    /* flags in upper 4 bits */
+    uint32_t geometry_id_and_flags;
++
++   /* see lvp_triangle_opacity */
++   uint64_t opacity;
+ };
+ 
+ struct lvp_bvh_aabb_node {
+--- a/src/gallium/frontends/lavapipe/lvp_device.c
++++ b/src/gallium/frontends/lavapipe/lvp_device.c
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include "lvp_private.h"
++#include "lvp_micromap.h"
+ #include "lvp_conv.h"
+ 
+ #include "pipe-loader/pipe_loader.h"
+@@ -235,6 +236,7 @@
+ #if DETECT_OS_LINUX
+    .EXT_pageable_device_local_memory      = true,
+ #endif
++   .EXT_opacity_micromap                  = true,
+    .EXT_pipeline_creation_feedback        = true,
+    .EXT_pipeline_creation_cache_control   = true,
+    .EXT_pipeline_library_group_handles    = true,
+@@ -536,6 +538,11 @@
+       /* VK_EXT_attachment_feedback_loop_layout_dynamic_state */
+       .attachmentFeedbackLoopDynamicState = true,
+ 
++      /* VK_EXT_opacity_micromap */
++      .micromap = true,
++      .micromapCaptureReplay = false,
++      .micromapHostCommands = false,
++
+       /* VK_KHR_ray_query */
+       .rayQuery = true,
+ 
+@@ -1181,6 +1188,10 @@
+       .maxDescriptorSetUpdateAfterBindAccelerationStructures = MAX_DESCRIPTORS,
+       .minAccelerationStructureScratchOffsetAlignment = 8,
+ 
++      /* VK_EXT_opacity_micromap */
++      .maxOpacity2StateSubdivisionLevel = LVP_MICROMAP_MAX_LEVEL,
++      .maxOpacity4StateSubdivisionLevel = LVP_MICROMAP_MAX_LEVEL,
++
+       /* VK_EXT_legacy_vertex_attributes */
+       .nativeUnalignedPerformance = true,
+ 
+--- a/src/gallium/frontends/lavapipe/lvp_execute.c
++++ b/src/gallium/frontends/lavapipe/lvp_execute.c
+@@ -25,6 +25,7 @@
+ 
+ #include "lvp_private.h"
+ #include "lvp_acceleration_structure.h"
++#include "lvp_micromap.h"
+ 
+ #include "pipe/p_context.h"
+ #include "pipe/p_state.h"
+@@ -4673,6 +4674,25 @@
+    }
+ }
+ 
++static void
++handle_write_micromaps_properties(struct vk_cmd_queue_entry *cmd, struct rendering_state *state)
++{
++   struct vk_cmd_write_micromaps_properties_ext *write = &cmd->u.write_micromaps_properties_ext;
++
++   VK_FROM_HANDLE(lvp_query_pool, pool, write->query_pool);
++
++   uint64_t *dst = pool->data;
++   dst += write->first_query;
++
++   for (uint32_t i = 0; i < write->micromap_count; i++) {
++      VK_FROM_HANDLE(lvp_micromap, micromap, write->micromaps[i]);
++
++      dst[i] = lvp_micromap_data(micromap)->size;
++      if ((uint32_t)pool->base_type == LVP_QUERY_MICROMAP_SERIALIZATION_SIZE)
++         dst[i] += sizeof(struct lvp_micromap_serialization_header);
++   }
++}
++
+ static void emit_ray_tracing_state(struct rendering_state *state)
+ {
+    bool pcbuf_dirty = state->pcbuf_dirty[MESA_SHADER_RAYGEN];
+@@ -4953,6 +4973,11 @@
+    ENQUEUE_CMD(CmdBuildAccelerationStructuresIndirectKHR)
+    ENQUEUE_CMD(CmdWriteAccelerationStructuresPropertiesKHR)
+ 
++   ENQUEUE_CMD(CmdCopyMicromapEXT)
++   ENQUEUE_CMD(CmdCopyMicromapToMemoryEXT)
++   ENQUEUE_CMD(CmdCopyMemoryToMicromapEXT)
++   ENQUEUE_CMD(CmdWriteMicromapsPropertiesEXT)
++
+    ENQUEUE_CMD(CmdSetRayTracingPipelineStackSizeKHR)
+    ENQUEUE_CMD(CmdTraceRaysIndirect2KHR)
+    ENQUEUE_CMD(CmdTraceRaysIndirectKHR)
+@@ -5335,6 +5360,22 @@
+          break;
+       case VK_CMD_BUILD_ACCELERATION_STRUCTURES_INDIRECT_KHR:
+          break;
++      case VK_CMD_BUILD_MICROMAPS_EXT:
++         for (uint32_t i = 0; i < cmd->u.build_micromaps_ext.info_count; i++)
++            lvp_build_micromap(&cmd->u.build_micromaps_ext.infos[i]);
++         break;
++      case VK_CMD_COPY_MICROMAP_EXT:
++         lvp_copy_micromap(cmd->u.copy_micromap_ext.info);
++         break;
++      case VK_CMD_COPY_MICROMAP_TO_MEMORY_EXT:
++         lvp_copy_micromap_to_memory(cmd->u.copy_micromap_to_memory_ext.info);
++         break;
++      case VK_CMD_COPY_MEMORY_TO_MICROMAP_EXT:
++         lvp_copy_memory_to_micromap(cmd->u.copy_memory_to_micromap_ext.info);
++         break;
++      case VK_CMD_WRITE_MICROMAPS_PROPERTIES_EXT:
++         handle_write_micromaps_properties(cmd, state);
++         break;
+       case VK_CMD_WRITE_ACCELERATION_STRUCTURES_PROPERTIES_KHR:
+          handle_write_acceleration_structures_properties(cmd, state);
+          break;
+--- a/src/gallium/frontends/lavapipe/lvp_nir_ray_tracing.c
++++ b/src/gallium/frontends/lavapipe/lvp_nir_ray_tracing.c
+@@ -6,6 +6,7 @@
+ 
+ #include "lvp_nir_ray_tracing.h"
+ #include "lvp_acceleration_structure.h"
++#include "lvp_micromap.h"
+ #include "lvp_private.h"
+ 
+ #include "compiler/spirv/spirv.h"
+@@ -283,6 +284,97 @@
+    return opaque;
+ }
+ 
++/* The place of a point of a triangle in its micromap: the reference code of
++ * VK_EXT_opacity_micromap.
++ */
++static nir_def *
++lvp_build_micromap_index(nir_builder *b, nir_def *barycentrics, nir_def *level)
++{
++   nir_def *one = nir_imm_int(b, 1);
++   nir_def *steps = nir_ishl(b, one, level);
++   nir_def *last = nir_iadd_imm(b, steps, -1);
++
++   nir_def *scaled = nir_fmul(b, nir_fsat(b, barycentrics), nir_u2f32(b, steps));
++   nir_def *whole = nir_f2u32(b, scaled);
++   nir_def *rest = nir_fsub(b, scaled, nir_u2f32(b, whole));
++
++   nir_def *u = nir_umin(b, nir_channel(b, whole, 0), last);
++   nir_def *v = nir_umin(b, nir_channel(b, whole, 1), last);
++   nir_def *sum = nir_iadd(b, u, v);
++   u = nir_bcsel(b, nir_uge(b, sum, steps), nir_iadd_imm(b, nir_isub(b, u, nir_isub(b, sum, steps)), -1), u);
++
++   nir_def *w = nir_inot(b, nir_iadd(b, u, v));
++   nir_def *upper = nir_iand(b, nir_fge_imm(b, nir_fadd(b, nir_channel(b, rest, 0), nir_channel(b, rest, 1)), 1.0f),
++                             nir_ult(b, sum, last));
++   w = nir_bcsel(b, upper, nir_iadd_imm(b, w, -1), w);
++
++   nir_def *b0 = nir_iand(b, nir_inot(b, nir_ixor(b, u, w)), last);
++   nir_def *t = nir_iand(b, nir_ixor(b, u, v), b0);
++   nir_def *f = t;
++   for (unsigned shift = 1; shift <= 8; shift *= 2)
++      f = nir_ixor(b, f, nir_ushr_imm(b, f, shift));
++   nir_def *b1 = nir_ior(b, nir_iand(b, nir_ixor(b, f, u), nir_inot(b, b0)), t);
++
++   static const uint32_t masks[] = {0x00ff00ff, 0x0f0f0f0f, 0x33333333, 0x55555555};
++   for (unsigned i = 0; i < ARRAY_SIZE(masks); i++) {
++      b0 = nir_iand_imm(b, nir_ior(b, b0, nir_ishl_imm(b, b0, 8 >> i)), masks[i]);
++      b1 = nir_iand_imm(b, nir_ior(b, b1, nir_ishl_imm(b, b1, 8 >> i)), masks[i]);
++   }
++   return nir_ior(b, b0, nir_ishl_imm(b, b1, 1));
++}
++
++/* Looks up the micromap of a triangle. Returns whether the ray passes through
++ * at this point, and sets the flag for opaque geometry to what the map says.
++ */
++static nir_def *
++lvp_build_opacity_micromap(nir_builder *b, const struct lvp_ray_traversal_args *args, nir_def *node_addr,
++                           nir_def *barycentrics, nir_def **geometry_id_and_flags)
++{
++   nir_def *instance_flags = nir_load_deref(b, args->vars.sbt_offset_and_flags);
++   nir_def *opacity =
++      nir_build_load_global(b, 1, 64, nir_iadd_imm(b, node_addr, offsetof(struct lvp_bvh_triangle_node, opacity)));
++
++   nir_def *old_flags = *geometry_id_and_flags;
++   nir_def *flags, *ignored;
++   nir_push_if(b, nir_iand(b, nir_ine_imm(b, opacity, 0),
++                           nir_inot(b, nir_test_mask(b, instance_flags, LVP_INSTANCE_DISABLE_OPACITY_MICROMAPS))));
++   {
++      nir_def *special, *value;
++      nir_push_if(b, nir_ule_imm(b, opacity, 4));
++      {
++         special = nir_iadd_imm(b, nir_u2u32(b, opacity), -1);
++      }
++      nir_push_else(b, NULL);
++      {
++         nir_def *entry = nir_build_load_global(b, 2, 32, opacity);
++         nir_def *level = nir_iand_imm(b, nir_channel(b, entry, 1), 0xffff);
++         nir_def *bits = nir_ushr_imm(b, nir_channel(b, entry, 1), 16);
++
++         nir_def *bit = nir_imul(b, lvp_build_micromap_index(b, barycentrics, level), bits);
++         nir_def *offset = nir_iadd(b, nir_channel(b, entry, 0), nir_ishl_imm(b, nir_ushr_imm(b, bit, 5), 2));
++         nir_def *word = nir_build_load_global(b, 1, 32, nir_iadd(b, opacity, nir_u2u64(b, offset)));
++         value = nir_iand(b, nir_ushr(b, word, nir_iand_imm(b, bit, 31)), nir_iadd_imm(b, nir_ishl_imm(b, bits, 1), -1));
++      }
++      nir_pop_if(b, NULL);
++      nir_def *state = nir_if_phi(b, special, value);
++
++      /* With two states, 2 (unknown, rather transparent) is 0 and 3 is 1. */
++      nir_def *two_states = nir_ior(b, nir_test_mask(b, instance_flags, LVP_INSTANCE_FORCE_OPACITY_2_STATE),
++                                    nir_test_mask(b, args->flags, SpvRayFlagsForceOpacityMicromap2StateEXTMask));
++      state = nir_bcsel(b, two_states, nir_iand_imm(b, state, 1), state);
++
++      ignored = nir_ieq_imm(b, state, LVP_OPACITY_TRANSPARENT);
++      flags = nir_bcsel(b, nir_ieq_imm(b, state, LVP_OPACITY_OPAQUE), nir_ior_imm(b, old_flags, LVP_GEOMETRY_OPAQUE),
++                        nir_iand_imm(b, old_flags, ~LVP_GEOMETRY_OPAQUE));
++   }
++   nir_push_else(b, NULL);
++   nir_def *not_ignored = nir_imm_false(b);
++   nir_pop_if(b, NULL);
++
++   *geometry_id_and_flags = nir_if_phi(b, flags, old_flags);
++   return nir_if_phi(b, ignored, not_ignored);
++}
++
+ static void
+ lvp_build_triangle_case(nir_builder *b, const struct lvp_ray_traversal_args *args,
+                         const struct lvp_ray_flags *ray_flags, nir_def *result,
+@@ -321,13 +413,15 @@
+                          offsetof(struct lvp_bvh_triangle_node, primitive_id)));
+          intersection.base.primitive_id = nir_channel(b, triangle_info, 0);
+          intersection.base.geometry_id_and_flags = nir_channel(b, triangle_info, 1);
++         nir_def *ignored = lvp_build_opacity_micromap(b, args, node_addr, intersection.barycentrics,
++                                                       &intersection.base.geometry_id_and_flags);
+          intersection.base.opaque =
+             lvp_build_hit_is_opaque(b, nir_load_deref(b, args->vars.sbt_offset_and_flags), ray_flags,
+                                     intersection.base.geometry_id_and_flags);
+ 
+          not_cull = nir_bcsel(b, intersection.base.opaque, ray_flags->no_cull_opaque,
+                               ray_flags->no_cull_no_opaque);
+-         nir_push_if(b, not_cull);
++         nir_push_if(b, nir_iand(b, not_cull, nir_inot(b, ignored)));
+          {
+             args->triangle_cb(b, &intersection, args, ray_flags);
+          }
+--- a/src/gallium/frontends/lavapipe/lvp_private.h
++++ b/src/gallium/frontends/lavapipe/lvp_private.h
+@@ -610,6 +610,8 @@
+ #define LVP_QUERY_ACCELERATION_STRUCTURE_SERIALIZATION_SIZE (PIPE_QUERY_TYPES + 1)
+ #define LVP_QUERY_ACCELERATION_STRUCTURE_SIZE (PIPE_QUERY_TYPES + 2)
+ #define LVP_QUERY_ACCELERATION_STRUCTURE_INSTANCE_COUNT (PIPE_QUERY_TYPES + 3)
++#define LVP_QUERY_MICROMAP_COMPACTED_SIZE (PIPE_QUERY_TYPES + 4)
++#define LVP_QUERY_MICROMAP_SERIALIZATION_SIZE (PIPE_QUERY_TYPES + 5)
+ 
+ struct lvp_query_pool {
+    struct vk_object_base base;
+--- a/src/gallium/frontends/lavapipe/lvp_query.c
++++ b/src/gallium/frontends/lavapipe/lvp_query.c
+@@ -67,6 +67,14 @@
+       query_size = sizeof(uint64_t);
+       pipeq = LVP_QUERY_ACCELERATION_STRUCTURE_INSTANCE_COUNT;
+       break;
++   case VK_QUERY_TYPE_MICROMAP_COMPACTED_SIZE_EXT:
++      query_size = sizeof(uint64_t);
++      pipeq = LVP_QUERY_MICROMAP_COMPACTED_SIZE;
++      break;
++   case VK_QUERY_TYPE_MICROMAP_SERIALIZATION_SIZE_EXT:
++      query_size = sizeof(uint64_t);
++      pipeq = LVP_QUERY_MICROMAP_SERIALIZATION_SIZE;
++      break;
+    default:
+       return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+--- a/src/gallium/frontends/lavapipe/meson.build
++++ b/src/gallium/frontends/lavapipe/meson.build
+@@ -28,6 +28,7 @@
+     'lvp_lower_input_attachments.c',
+     'lvp_nir_lower_ray_queries.c',
+     'lvp_nir_lower_sparse_residency.c',
++    'lvp_micromap.c',
+     'lvp_nir_ray_tracing.c',
+     'lvp_nir_ray_tracing.h',
+     'lvp_pipe_sync.c',
+--- a/src/vulkan/runtime/vk_cmd_enqueue.c
++++ b/src/vulkan/runtime/vk_cmd_enqueue.c
+@@ -674,8 +674,11 @@
+       for (uint32_t i = 0; i < infoCount; i++) {
+          uint32_t geometries_size =
+             build->infos[i].geometryCount * sizeof(VkAccelerationStructureGeometryKHR);
++         /* Behind the geometries: what their triangles say about opacity. */
++         uint32_t opacity_size =
++            build->infos[i].geometryCount * sizeof(VkAccelerationStructureTrianglesOpacityMicromapEXT);
+          VkAccelerationStructureGeometryKHR *geometries =
+-            vk_zalloc(queue->alloc, geometries_size, 8, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++            vk_zalloc(queue->alloc, geometries_size + opacity_size, 8, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+          if (!geometries)
+             goto err;
+ 
+@@ -686,6 +689,22 @@
+                memcpy(&geometries[j], pInfos[i].ppGeometries[j], sizeof(VkAccelerationStructureGeometryKHR));
+          }
+ 
++         VkAccelerationStructureTrianglesOpacityMicromapEXT *opacity =
++            (void *)(geometries + build->infos[i].geometryCount);
++         for (uint32_t j = 0; j < build->infos[i].geometryCount; j++) {
++            if (geometries[j].geometryType != VK_GEOMETRY_TYPE_TRIANGLES_KHR)
++               continue;
++            VkAccelerationStructureGeometryTrianglesDataKHR *triangles = &geometries[j].geometry.triangles;
++            const VkAccelerationStructureTrianglesOpacityMicromapEXT *src = vk_find_struct_const(
++               triangles->pNext, ACCELERATION_STRUCTURE_TRIANGLES_OPACITY_MICROMAP_EXT);
++            triangles->pNext = NULL;
++            if (src) {
++               opacity[j] = *src;
++               opacity[j].pNext = NULL;
++               triangles->pNext = &opacity[j];
++            }
++         }
++
+          build->infos[i].pGeometries = geometries;
+       }
+    }
+--- /dev/null
++++ b/src/gallium/frontends/lavapipe/lvp_micromap.h
+@@ -0,0 +1,62 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Opacity micromaps: for every triangle a map that tells which parts of it
++ * a ray passes through (VK_EXT_opacity_micromap).
++ */
++
++#ifndef LVP_MICROMAP_H
++#define LVP_MICROMAP_H
++
++#include "lvp_private.h"
++
++#define LVP_MICROMAP_MAX_LEVEL 12
++
++/* States of a part of a triangle, and of a whole one without a map. */
++#define LVP_OPACITY_TRANSPARENT 0
++#define LVP_OPACITY_OPAQUE      1
++
++struct lvp_micromap {
++   struct vk_object_base base;
++
++   VkBuffer buffer;
++   uint64_t offset;
++   uint64_t size;
++};
++
++VK_DEFINE_NONDISP_HANDLE_CASTS(lvp_micromap, base, VkMicromapEXT, VK_OBJECT_TYPE_MICROMAP_EXT)
++
++/* In the buffer: this header, one entry for each triangle, the maps. */
++struct lvp_micromap_header {
++   uint32_t triangle_count;
++   uint32_t padding;
++   uint64_t size;
++};
++
++struct lvp_micromap_triangle {
++   uint32_t data_offset; /* from this entry, a multiple of 4 */
++   uint16_t level;
++   uint16_t format; /* VkOpacityMicromapFormatEXT, which is also the number of bits per part */
++};
++
++struct lvp_micromap_serialization_header {
++   uint8_t driver_uuid[VK_UUID_SIZE];
++   uint8_t compat[VK_UUID_SIZE];
++   uint64_t serialization_size;
++   uint64_t size;
++};
++
++struct lvp_micromap_header *lvp_micromap_data(struct lvp_micromap *micromap);
++
++void lvp_build_micromap(const VkMicromapBuildInfoEXT *info);
++void lvp_copy_micromap(const VkCopyMicromapInfoEXT *info);
++void lvp_copy_micromap_to_memory(const VkCopyMicromapToMemoryInfoEXT *info);
++void lvp_copy_memory_to_micromap(const VkCopyMemoryToMicromapInfoEXT *info);
++
++/* What a triangle in an acceleration structure keeps: 0 without a micromap,
++ * its state + 1 if all of it has the same, else the address of its entry.
++ */
++uint64_t lvp_triangle_opacity(const VkAccelerationStructureTrianglesOpacityMicromapEXT *info,
++                              uint32_t triangle);
++
++#endif
+--- /dev/null
++++ b/src/gallium/frontends/lavapipe/lvp_micromap.c
+@@ -0,0 +1,211 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "lvp_micromap.h"
++#include "lvp_entrypoints.h"
++#include "vk_cmd_enqueue_entrypoints.h"
++
++static_assert(VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT == 1 && VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT == 2,
++              "the format is the number of bits");
++
++static uint32_t
++map_size(uint32_t level, uint32_t format)
++{
++   return align(DIV_ROUND_UP(format << (2 * level), 8), 4);
++}
++
++static const VkMicromapUsageEXT *
++usage(const VkMicromapBuildInfoEXT *info, uint32_t i)
++{
++   return info->pUsageCounts ? &info->pUsageCounts[i] : info->ppUsageCounts[i];
++}
++
++struct lvp_micromap_header *
++lvp_micromap_data(struct lvp_micromap *micromap)
++{
++   struct vk_device *device = micromap->base.device;
++   VkBufferDeviceAddressInfo info = {
++      .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
++      .buffer = micromap->buffer,
++   };
++   return (void *)(uintptr_t)(device->dispatch_table.GetBufferDeviceAddress(vk_device_to_handle(device), &info) +
++                              micromap->offset);
++}
++
++VKAPI_ATTR VkResult VKAPI_CALL
++lvp_CreateMicromapEXT(VkDevice _device, const VkMicromapCreateInfoEXT *pCreateInfo,
++                      const VkAllocationCallbacks *pAllocator, VkMicromapEXT *pMicromap)
++{
++   VK_FROM_HANDLE(vk_device, device, _device);
++
++   struct lvp_micromap *micromap =
++      vk_object_alloc(device, pAllocator, sizeof(*micromap), VK_OBJECT_TYPE_MICROMAP_EXT);
++   if (!micromap)
++      return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
++
++   micromap->buffer = pCreateInfo->buffer;
++   micromap->offset = pCreateInfo->offset;
++   micromap->size = pCreateInfo->size;
++
++   *pMicromap = lvp_micromap_to_handle(micromap);
++   return VK_SUCCESS;
++}
++
++VKAPI_ATTR void VKAPI_CALL
++lvp_DestroyMicromapEXT(VkDevice _device, VkMicromapEXT _micromap, const VkAllocationCallbacks *pAllocator)
++{
++   VK_FROM_HANDLE(vk_device, device, _device);
++   VK_FROM_HANDLE(lvp_micromap, micromap, _micromap);
++
++   if (micromap)
++      vk_object_free(device, pAllocator, micromap);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++lvp_GetMicromapBuildSizesEXT(VkDevice _device, VkAccelerationStructureBuildTypeKHR buildType,
++                             const VkMicromapBuildInfoEXT *pBuildInfo, VkMicromapBuildSizesInfoEXT *pSizeInfo)
++{
++   uint64_t size = sizeof(struct lvp_micromap_header);
++   for (uint32_t i = 0; i < pBuildInfo->usageCountsCount; i++) {
++      const VkMicromapUsageEXT *u = usage(pBuildInfo, i);
++      size += (uint64_t)u->count * (sizeof(struct lvp_micromap_triangle) + map_size(u->subdivisionLevel, u->format));
++   }
++
++   pSizeInfo->micromapSize = size;
++   pSizeInfo->buildScratchSize = 0;
++   pSizeInfo->discardable = false;
++}
++
++VKAPI_ATTR void VKAPI_CALL
++lvp_GetDeviceMicromapCompatibilityEXT(VkDevice _device, const VkMicromapVersionInfoEXT *pVersionInfo,
++                                      VkAccelerationStructureCompatibilityKHR *pCompatibility)
++{
++   uint8_t uuid[VK_UUID_SIZE];
++   lvp_device_get_cache_uuid(uuid);
++   *pCompatibility = memcmp(pVersionInfo->pVersionData, uuid, VK_UUID_SIZE) == 0
++                        ? VK_ACCELERATION_STRUCTURE_COMPATIBILITY_COMPATIBLE_KHR
++                        : VK_ACCELERATION_STRUCTURE_COMPATIBILITY_INCOMPATIBLE_KHR;
++}
++
++/* The list of counts only lives until this returns, and all the build needs
++ * of it is the number of triangles. So that is what the queue gets.
++ */
++VKAPI_ATTR void VKAPI_CALL
++lvp_CmdBuildMicromapsEXT(VkCommandBuffer commandBuffer, uint32_t infoCount, const VkMicromapBuildInfoEXT *pInfos)
++{
++   for (uint32_t i = 0; i < infoCount; i++) {
++      VkMicromapBuildInfoEXT info = pInfos[i];
++      uint32_t triangles = 0;
++      for (uint32_t j = 0; j < info.usageCountsCount; j++)
++         triangles += usage(&info, j)->count;
++
++      info.pNext = NULL;
++      info.usageCountsCount = triangles;
++      info.pUsageCounts = NULL;
++      info.ppUsageCounts = NULL;
++      vk_cmd_enqueue_CmdBuildMicromapsEXT(commandBuffer, 1, &info);
++   }
++}
++
++void
++lvp_build_micromap(const VkMicromapBuildInfoEXT *info)
++{
++   VK_FROM_HANDLE(lvp_micromap, micromap, info->dstMicromap);
++
++   struct lvp_micromap_header *header = lvp_micromap_data(micromap);
++   struct lvp_micromap_triangle *triangles = (void *)(header + 1);
++   const uint32_t count = info->usageCountsCount;
++   uint8_t *map = (uint8_t *)(triangles + count);
++
++   for (uint32_t i = 0; i < count; i++) {
++      const VkMicromapTriangleEXT *src =
++         (const void *)((const uint8_t *)info->triangleArray.hostAddress + i * info->triangleArrayStride);
++
++      triangles[i].data_offset = map - (uint8_t *)&triangles[i];
++      triangles[i].level = src->subdivisionLevel;
++      triangles[i].format = src->format;
++
++      memcpy(map, (const uint8_t *)info->data.hostAddress + src->dataOffset,
++             DIV_ROUND_UP((uint32_t)src->format << (2 * src->subdivisionLevel), 8));
++      map += map_size(src->subdivisionLevel, src->format);
++   }
++
++   header->triangle_count = count;
++   header->size = map - (uint8_t *)header;
++}
++
++void
++lvp_copy_micromap(const VkCopyMicromapInfoEXT *info)
++{
++   VK_FROM_HANDLE(lvp_micromap, src, info->src);
++   VK_FROM_HANDLE(lvp_micromap, dst, info->dst);
++
++   const struct lvp_micromap_header *header = lvp_micromap_data(src);
++   memcpy(lvp_micromap_data(dst), header, header->size);
++}
++
++void
++lvp_copy_micromap_to_memory(const VkCopyMicromapToMemoryInfoEXT *info)
++{
++   VK_FROM_HANDLE(lvp_micromap, src, info->src);
++
++   const struct lvp_micromap_header *header = lvp_micromap_data(src);
++   struct lvp_micromap_serialization_header *dst = info->dst.hostAddress;
++
++   lvp_device_get_cache_uuid(dst->driver_uuid);
++   lvp_device_get_cache_uuid(dst->compat);
++   dst->serialization_size = sizeof(*dst) + header->size;
++   dst->size = header->size;
++   memcpy(dst + 1, header, header->size);
++}
++
++void
++lvp_copy_memory_to_micromap(const VkCopyMemoryToMicromapInfoEXT *info)
++{
++   VK_FROM_HANDLE(lvp_micromap, dst, info->dst);
++
++   const struct lvp_micromap_serialization_header *src = info->src.hostAddress;
++   memcpy(lvp_micromap_data(dst), src + 1, src->size);
++}
++
++uint64_t
++lvp_triangle_opacity(const VkAccelerationStructureTrianglesOpacityMicromapEXT *info, uint32_t triangle)
++{
++   const uint8_t *place = info->indexBuffer.hostAddress;
++   if (info->indexType != VK_INDEX_TYPE_NONE_KHR)
++      place += triangle * info->indexStride;
++
++   /* The special values are the highest ones of the type. */
++   int64_t index;
++   switch (info->indexType) {
++   case VK_INDEX_TYPE_NONE_KHR:
++      index = triangle;
++      break;
++   case VK_INDEX_TYPE_UINT8_EXT:
++      index = *place >= 0xfc ? (int8_t)*place : *place;
++      break;
++   case VK_INDEX_TYPE_UINT16: {
++      uint16_t value = *(const uint16_t *)place;
++      index = value >= 0xfffc ? (int16_t)value : value;
++      break;
++   }
++   case VK_INDEX_TYPE_UINT32: {
++      uint32_t value = *(const uint32_t *)place;
++      index = value >= 0xfffffffc ? (int64_t)(int32_t)value : value;
++      break;
++   }
++   default:
++      unreachable("Unhandled index type of a micromap");
++   }
++
++   if (index < 0)
++      return -index; /* FULLY_TRANSPARENT is -1 and state 0, and so on */
++
++   VK_FROM_HANDLE(lvp_micromap, micromap, info->micromap);
++   if (!micromap)
++      return 0;
++
++   struct lvp_micromap_triangle *triangles = (void *)(lvp_micromap_data(micromap) + 1);
++   return (uintptr_t)&triangles[index + info->baseTriangle];
++}
