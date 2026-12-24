@@ -1469,10 +1469,12 @@ fn sync_path(path: &str) -> Result<(), u32> {
     result.map_err(file_error)
 }
 
-/// ReplaceFileW without a backup. Keep both regular files intact until
-/// the filesystem performs its rename. Never delete the destination first.
+/// ReplaceFileW. Without a backup, both regular files stay intact until the
+/// filesystem performs its rename. Never delete the destination first.
+/// With a backup, the replaced file takes that name before it is replaced.
 pub(super) fn replace_file(dst: u64, src: u64, backup: u64, flags: u32) -> Result<u64, u32> {
-    if backup != 0 || flags & !7 != 0 {
+    use crate::fs::vfs::{self, FsError};
+    if flags & !7 != 0 {
         return Err(50);
     }
     let old = existing_file(dst)?;
@@ -1481,13 +1483,37 @@ pub(super) fn replace_file(dst: u64, src: u64, backup: u64, flags: u32) -> Resul
     if old.eq_ignore_ascii_case(&new) {
         return Err(87);
     }
+    let backup = if backup == 0 {
+        None
+    } else {
+        let name = edit_path(&read_wxe_string(backup, true).ok_or(87u32)?, true)?;
+        if name.eq_ignore_ascii_case(&old) || name.eq_ignore_ascii_case(&new) {
+            return Err(87);
+        }
+        match vfs::lstat(&name) {
+            Ok(_) => _ = existing_file(backup)?,
+            Err(FsError::NotFound) => {}
+            Err(e) => return Err(file_error(e)),
+        }
+        Some(name)
+    };
     let _target = sharing::Reservation::deletion(&old)?;
     let _source = sharing::Reservation::deletion(&new)?;
+    let _backup = backup.as_deref().map(sharing::Reservation::deletion).transpose()?;
     // REPLACEFILE_WRITE_THROUGH requests durable replacement data.
     if flags & 1 != 0 {
         sync_path(&new)?;
     }
-    crate::fs::vfs::rename(&new, &old).map_err(file_error)?;
+    let Some(backup) = backup else {
+        vfs::rename(&new, &old).map_err(file_error)?;
+        return Ok(1);
+    };
+    vfs::rename(&old, &backup).map_err(|_| 1175u32)?; // ERROR_UNABLE_TO_REMOVE_REPLACED
+    if vfs::rename(&new, &old).is_err() {
+        // ERROR_UNABLE_TO_MOVE_REPLACEMENT: all names are as before.
+        // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the old file is the backup.
+        return Err(if vfs::rename(&backup, &old).is_ok() { 1176 } else { 1177 });
+    }
     Ok(1)
 }
 
