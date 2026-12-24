@@ -7,8 +7,6 @@ use ui::Widget;
 
 anyos_std::entry!(main);
 
-// ---- Colors ----
-
 // ---- Sample text ----
 const SAMPLE: &str = "The quick brown fox jumps over the lazy dog";
 const SAMPLE_UPPER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -25,6 +23,7 @@ struct AppState {
     font_path: String,
     font_name: String,
     scroll_y: i32,
+    scroll_max: i32,
     canvas: ui::Canvas,
     win: ui::Window,
     needs_redraw: bool,
@@ -47,8 +46,22 @@ fn render() {
 
     // Get canvas dimensions from the canvas height (which updates on dock resize)
     let canvas_h = canvas.get_height();
-    let ww: i32 = 640; // We'll use a reasonable default; canvas width is set at creation
+    let ww = canvas.get_stride() as i32;
     let wh = canvas_h as i32;
+    // Samples continue on the next line instead of leaving the window.
+    let sample = |mut y: i32, size: u16, text_value: &str| {
+        let mut rest = text_value;
+        while !rest.is_empty() {
+            let (line, next) = fit(rest, font_id as u16, size, (ww - 32).max(1) as u32);
+            let (_, height) = ui::measure_text(line, font_id as u16, size);
+            if y > -(height as i32) && y < wh {
+                canvas.draw_text(16, y, text, font_id, size, line);
+            }
+            y += height as i32;
+            rest = next;
+        }
+        y
+    };
 
     canvas.clear(bg);
 
@@ -78,11 +91,7 @@ fn render() {
         canvas.draw_text(16, y, text_dim, 0, 11, &label);
         y += 14;
 
-        if y > -60 && y < wh + 60 {
-            canvas.draw_text(16, y, text, font_id, sz, SAMPLE);
-        }
-        let (_, th) = ui::measure_text(SAMPLE, font_id as u16, sz);
-        y += th as i32 + 16;
+        y = sample(y, sz, SAMPLE) + 16;
     }
 
     // Divider
@@ -92,31 +101,19 @@ fn render() {
     // Character sets
     canvas.draw_text(16, y, text_dim, 0, 13, anyos_std::i18n::t("Uppercase"));
     y += 18;
-    if y > -40 && y < wh + 40 {
-        canvas.draw_text(16, y, text, font_id, 24, SAMPLE_UPPER);
-    }
-    y += 34;
+    y = sample(y, 24, SAMPLE_UPPER) + 8;
 
     canvas.draw_text(16, y, text_dim, 0, 13, anyos_std::i18n::t("Lowercase"));
     y += 18;
-    if y > -40 && y < wh + 40 {
-        canvas.draw_text(16, y, text, font_id, 24, SAMPLE_LOWER);
-    }
-    y += 34;
+    y = sample(y, 24, SAMPLE_LOWER) + 8;
 
     canvas.draw_text(16, y, text_dim, 0, 13, anyos_std::i18n::t("Digits"));
     y += 18;
-    if y > -40 && y < wh + 40 {
-        canvas.draw_text(16, y, text, font_id, 24, SAMPLE_DIGITS);
-    }
-    y += 34;
+    y = sample(y, 24, SAMPLE_DIGITS) + 8;
 
     canvas.draw_text(16, y, text_dim, 0, 13, anyos_std::i18n::t("Symbols"));
     y += 18;
-    if y > -40 && y < wh + 40 {
-        canvas.draw_text(16, y, text, font_id, 24, SAMPLE_SYMBOLS);
-    }
-    y += 34;
+    y = sample(y, 24, SAMPLE_SYMBOLS) + 8;
 
     // Divider
     canvas.fill_rect(16, y, (ww - 32) as u32, 1, divider);
@@ -150,6 +147,37 @@ fn render() {
             y += cell_sz + 4;
         }
     }
+    if col > 0 {
+        y += cell_sz + 4;
+    }
+    a.scroll_max = (y + scroll_y + 8 - wh).max(0);
+    // The window may have grown at the end of the page.
+    if scroll_y > a.scroll_max {
+        a.scroll_y = a.scroll_max;
+        render();
+    }
+}
+
+/// The part of `text` that fits into `width` and the rest. Words stay whole.
+fn fit(text: &str, font: u16, size: u16, width: u32) -> (&str, &str) {
+    if ui::measure_text(text, font, size).0 <= width {
+        return (text, "");
+    }
+    let mut end = text.chars().next().map_or(0, char::len_utf8);
+    for (i, _) in text.char_indices().skip(2) {
+        if ui::measure_text(&text[..i], font, size).0 > width {
+            break;
+        }
+        end = i;
+    }
+    let cut = text[..end].rfind(' ').filter(|n| *n > 0).unwrap_or(end);
+    (&text[..cut], text[cut..].trim_start())
+}
+
+fn scroll_by(delta: i32) {
+    let a = app();
+    a.scroll_y = (a.scroll_y + delta).clamp(0, a.scroll_max);
+    a.needs_redraw = true;
 }
 
 fn open_font() {
@@ -225,6 +253,7 @@ fn main() {
             font_path,
             font_name,
             scroll_y: 0,
+            scroll_max: 0,
             canvas,
             win,
             needs_redraw: true,
@@ -236,28 +265,16 @@ fn main() {
 
     // Keyboard events for scrolling
     app().win.on_key_down(|ke| match ke.keycode {
-        ui::KEY_UP => {
-            app().scroll_y = (app().scroll_y - 40).max(0);
-            app().needs_redraw = true;
-        }
-        ui::KEY_DOWN => {
-            app().scroll_y += 40;
-            app().needs_redraw = true;
-        }
-        ui::KEY_PAGE_UP => {
-            app().scroll_y = (app().scroll_y - 200).max(0);
-            app().needs_redraw = true;
-        }
-        ui::KEY_PAGE_DOWN => {
-            app().scroll_y += 200;
-            app().needs_redraw = true;
-        }
-        ui::KEY_HOME => {
-            app().scroll_y = 0;
-            app().needs_redraw = true;
-        }
+        ui::KEY_UP => scroll_by(-40),
+        ui::KEY_DOWN => scroll_by(40),
+        ui::KEY_PAGE_UP => scroll_by(-200),
+        ui::KEY_PAGE_DOWN => scroll_by(200),
+        ui::KEY_HOME => scroll_by(i32::MIN / 2),
+        ui::KEY_END => scroll_by(i32::MAX / 2),
         _ => {}
     });
+
+    app().canvas.on_wheel(|steps| scroll_by(-steps * 40));
 
     // Resize handler
     app().win.on_resize(|_| {
