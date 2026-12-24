@@ -1735,6 +1735,11 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     let mut obj = JsObject::new();
+    // Nothing applies to an element outside of the document (CSSOM, 7.2).
+    if matches!(vm.get_property_invoking_getter(el, "isConnected"), JsValue::Bool(false)) {
+        super::element::attach_style_prototype(vm, &mut obj, true);
+        return JsValue::Object(Rc::new(RefCell::new(obj)));
+    }
 
     // Copy all properties from the element's inline style object.
     let style = super::element::inline_style::cached(&el);

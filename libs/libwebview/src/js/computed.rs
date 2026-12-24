@@ -564,3 +564,18 @@ fn computed_values_of_generated_content() {
     assert_eq!(seen.to_js_string(), "\"wide\"|none|\"\\\"x\"|rgb(0, 0, 255)|block|12px|absolute|rgb(255, 0, 0)|700|\
         none|inline|rgb(255, 0, 0)|20px|none|\"\\\"x\"");
 }
+
+#[test]
+fn detached_elements_have_no_computed_values() {
+    let mut page = crate::WebView::new_headless(500, 400);
+    page.set_html_no_js("<style>div{color:red}</style><p id=a></p>");
+    page.execute_js(&[String::from(r#"
+        const d = document.createElement('div'), s = getComputedStyle(d), a = document.getElementById('a');
+        const seen = [s.color === '', s.display === '', s.getPropertyValue('width') === ''];
+        a.appendChild(d); seen.push(getComputedStyle(d).color);
+        a.remove(); seen.push(getComputedStyle(a).display === '', getComputedStyle(d).color === '');
+        window.seen = seen.join('|');
+    "#)]);
+    let seen = page.js_runtime.eval_with_dom("window.seen", page.dom_val.as_ref().unwrap());
+    assert_eq!(seen.to_js_string(), "true|true|true|rgb(255, 0, 0)|true|true");
+}
