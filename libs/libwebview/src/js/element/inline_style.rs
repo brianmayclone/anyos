@@ -78,34 +78,10 @@ fn text(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         return JsValue::String(String::new().into());
     }
     let id = this_node_id(vm);
-    let raw = super::super::live_attribute(vm, id, "style");
-    let mut css = match raw {
+    let css = match super::super::live_attribute(vm, id, "style") {
         JsValue::String(s) => s,
         _ => String::new().into(),
     };
-    if let Some(b) = get_bridge(vm) {
-        if let Some(real) = b.resolve_node_id(id) {
-            let replaced = b.mutations.iter().rposition(|m| match m {
-                DomMutation::SetAttribute { node_id, name, .. }
-                | DomMutation::RemoveAttribute { node_id, name } => {
-                    name.eq_ignore_ascii_case("style") && b.resolve_node_id(*node_id) == Some(real)
-                }
-                _ => false,
-            });
-            for change in &b.mutations[replaced.map_or(0, |i| i + 1)..] {
-                if let DomMutation::SetStyleProperty {
-                    node_id,
-                    property,
-                    value,
-                } = change
-                {
-                    if b.resolve_node_id(*node_id) == Some(real) {
-                        css = crate::css::update_inline_style(&css, property, value).into();
-                    }
-                }
-            }
-        }
-    }
     let mut result = String::new();
     crate::css::visit_declarations(&css, |name, value| {
         if supported(name) && !value.is_empty() {
@@ -203,4 +179,22 @@ fn replacing_inline_css_updates_the_committed_box_and_clears_old_rules() {
         "document.getElementById('x').style.cssText='width: 99px'",
     )]);
     assert_eq!(page.node_bounds(id).unwrap().2, 99);
+}
+
+/// The style attribute with the properties that scripts have set since it was
+/// last written as a whole. None if there are none. `raw` is its value apart
+/// from those.
+pub(in crate::js) fn with_writes(bridge: &super::super::DomBridge, node: usize, raw: &str) -> Option<String> {
+    let mut css = None;
+    for change in &bridge.mutations {
+        match change {
+            DomMutation::SetAttribute { node_id, name, .. } | DomMutation::RemoveAttribute { node_id, name }
+                if name.eq_ignore_ascii_case("style") && bridge.resolve_node_id(*node_id) == Some(node) => css = None,
+            DomMutation::SetStyleProperty { node_id, property, value } if bridge.resolve_node_id(*node_id) == Some(node) => {
+                css = Some(crate::css::update_inline_style(css.as_deref().unwrap_or(raw), property, value));
+            }
+            _ => {}
+        }
+    }
+    css
 }

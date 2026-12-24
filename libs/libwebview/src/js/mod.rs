@@ -5230,6 +5230,20 @@ fn make_array(elements: Vec<JsValue>) -> JsValue {
 /// Live reads for content attribute accessors. Avoid scanning the mutation
 /// list for every default property when constructing a new element wrapper.
 fn live_attribute(vm: &mut Vm, node_id: i64, name: &str) -> JsValue {
+    let value = written_attribute(vm, node_id, name);
+    if name.eq_ignore_ascii_case("style") {
+        if let Some(bridge) = get_bridge(vm) {
+            let raw = if let JsValue::String(text) = &value { text.as_str() } else { "" };
+            if let Some(css) = bridge.resolve_node_id(node_id).and_then(|id| element::inline_style::with_writes(bridge, id, raw)) {
+                return JsValue::String(css.into());
+            }
+        }
+    }
+    value
+}
+
+/// Without the properties that scripts set in the style attribute.
+fn written_attribute(vm: &mut Vm, node_id: i64, name: &str) -> JsValue {
     if let Some(bridge) = get_bridge(vm) {
         if let Some(nid) = bridge.resolve_node_id(node_id) {
             // Parsed nodes and already committed wrappers read from a snapshot.

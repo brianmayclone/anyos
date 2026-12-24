@@ -2861,8 +2861,15 @@ fn node_attributes(vm: &mut Vm, id: i64) -> Vec<(String, String)> {
     };
     // With what scripts changed before the next commit.
     let query = super::selector::Query::live(bridge, 0);
-    let list: Vec<(String, String)> = query.pending.attributes(bridge.dom(), real).iter().filter(|a| !a.name.starts_with('\0'))
+    let mut list: Vec<(String, String)> = query.pending.attributes(bridge.dom(), real).iter().filter(|a| !a.name.starts_with('\0'))
         .map(|a| (a.name.clone(), a.value.clone())).collect();
+    let known = list.iter().position(|(name, _)| name == "style");
+    if let Some(css) = inline_style::with_writes(bridge, real, known.map_or("", |at| &list[at].1)) {
+        match known {
+            Some(at) => list[at].1 = css,
+            None => list.push(("style".into(), css)),
+        }
+    }
     list
 }
 

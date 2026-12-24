@@ -235,6 +235,9 @@ pub(crate) fn update_inline_style(current: &str, property: &str, value: &str) ->
         }
         for _ in 0..depth { updated.push(')'); }
     }
+    if !updated.is_empty() {
+        updated.push(';');
+    }
     updated
 }
 
@@ -246,15 +249,15 @@ mod inline_write_tests {
         let s = update_inline_style("", "width", "calc(100% - var(--gap, 0px");
         let s = update_inline_style(&s, "background", "url('(')");
         let s = update_inline_style(&s, "width", "calc(100% - 1px");
-        assert_eq!(s, "background: url('('); width: calc(100% - 1px)");
+        assert_eq!(s, "background: url('('); width: calc(100% - 1px);");
     }
 
     #[test]
     fn replacement_preserves_custom_properties_quotes_and_data_urls() {
         let initial = r#"Opacity: 0; --X: 'a;b'; --x: b; background: url(data:image/png;base64,abc); opacity: 1 !important"#;
         let s = update_inline_style(initial, "opacity", ".25");
-        assert_eq!(s, r#"--X: 'a;b'; --x: b; background: url(data:image/png;base64,abc); opacity: .25"#);
+        assert_eq!(s, r#"--X: 'a;b'; --x: b; background: url(data:image/png;base64,abc); opacity: .25;"#);
         let s = update_inline_style(&s, "--x", "");
-        assert_eq!(s, r#"--X: 'a;b'; background: url(data:image/png;base64,abc); opacity: .25"#);
+        assert_eq!(s, r#"--X: 'a;b'; background: url(data:image/png;base64,abc); opacity: .25;"#);
     }
 }
