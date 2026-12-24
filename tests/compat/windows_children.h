@@ -234,7 +234,7 @@ static void test_children(void) {
         !CreateProcessW(NULL, line, NULL, NULL, 1, 0x08000020,
                                                 NULL, NULL, &startup, &child) ||
         !CloseHandle(w) || !child.pid || child.pid != child.tid ||
-        child.process == child.thread || child.process <= UINT32_MAX)
+        child.process == child.thread)
         ExitProcess(224);
     unsigned status, session, mine;
     if (!ProcessIdToSessionId(GetCurrentProcessId(), &mine) ||

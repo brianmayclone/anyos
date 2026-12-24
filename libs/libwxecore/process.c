@@ -12,8 +12,6 @@ IMPORT unsigned GetModuleFileNameW(uintptr_t, uint16_t *, unsigned);
 IMPORT unsigned GetModuleFileNameA(uintptr_t, char *, unsigned);
 
 IMPORT unsigned WxeProcessQuery(uintptr_t, unsigned, void *);
-IMPORT int WxeCloseHandle(uintptr_t);
-uintptr_t wxe_child_process(uintptr_t, unsigned, int);
 
 static int reject(unsigned error) {
     SetLastError(error);
@@ -32,13 +30,12 @@ static unsigned module_path(uintptr_t process, uintptr_t module, void *out, unsi
         return reject(87);
     if (!own_process(process)) {
         if (!process) return reject(6);
-        uintptr_t own = process >> 24 == 0x51 << 8 ? wxe_child_process(process, 0x1000, 0) : process;
         if (cap > 0xffff) cap = 0xffff;
         // A library is named by its base at the start of a buffer of our own.
         uint16_t path[1024];
         __builtin_memcpy(path, &module, sizeof module);
-        unsigned count = !own ? 0 : module ? WxeProcessQuery(own, (wide ? 7 : 8) | 1024 << 8, path)
-                                           : WxeProcessQuery(own, (wide ? 5 : 6) | cap << 8, out);
+        unsigned count = module ? WxeProcessQuery(process, (wide ? 7 : 8) | 1024 << 8, path)
+                                : WxeProcessQuery(process, (wide ? 5 : 6) | cap << 8, out);
         if (module && count) {
             if (count > cap) count = cap;
             unsigned text = count < cap ? count : cap - 1;
@@ -46,7 +43,6 @@ static unsigned module_path(uintptr_t process, uintptr_t module, void *out, unsi
             if (wide) ((uint16_t *)out)[text] = 0;
             else ((char *)out)[text] = 0;
         }
-        if (own && own != process) WxeCloseHandle(own);
         if (count >= cap) SetLastError(122);
         return count;
     }
@@ -363,13 +359,6 @@ IMPORT unsigned GetLastError(void);
 // The program comes first, then its libraries in the order of loading.
 EXPORT int K32EnumProcessModules(uintptr_t process, uintptr_t *out, unsigned bytes, unsigned *needed) {
     if (!needed || (bytes && !out)) return reject(998);
-    if (process >> 24 == 0x51 << 8) { // from CreateProcess
-        uintptr_t own = wxe_child_process(process, 0x410, 0);
-        int ok = own && K32EnumProcessModules(own, out, bytes, needed);
-        unsigned error = ok ? 0 : GetLastError();
-        if (own) WxeCloseHandle(own);
-        return ok ? 1 : reject(error);
-    }
     unsigned count = 0;
     for (;; ++count) {
         uintptr_t base = WxeObjectInfo(process, 3 + 256ull * count);

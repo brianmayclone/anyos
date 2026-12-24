@@ -767,6 +767,9 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             }
             return 0;
         }
+        // The same for a process handle, whose process need not be a child.
+        #[cfg(target_arch = "x86_64")]
+        0x02db if a3 == 1 => return handles::input_idle(a1),
         #[cfg(target_arch = "x86_64")]
         0x02a0 | 0x02db => {
             // Validate parentage before consulting UI state. Never hold the

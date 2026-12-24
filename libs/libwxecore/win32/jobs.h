@@ -38,7 +38,7 @@ static int enforce(const Job *j, const Child *c) {
 }
 static int enforce_all(const Job *j) {
     for (unsigned i = 0; i < COUNT; ++i)
-        if (children[i].job == j->handle && !children[i].done && !enforce(j, children + i)) return 0;
+        if (children[i].job == j->handle && !ended(children + i) && !enforce(j, children + i)) return 0;
     return 1;
 }
 
@@ -142,21 +142,46 @@ SetInformationJobObject(uintptr_t handle, u32 cls, const void *input, u32 size) 
     return 1;
 }
 
+DISPATCH_IMPORT u32 NtTerminateProcess(uintptr_t, u32);
+// The record of a process. One whose thread handle is closed gets a new one.
+static Child *member_record(uintptr_t process) {
+    u32 pid = WxeNativeProcessId(process);
+    if (!pid) return NULL;
+    if (pid == GetCurrentProcessId()) {
+        // Its exit would have to end the other members first.
+        SetLastError(50);
+        return NULL;
+    }
+    Child *free = NULL;
+    for (unsigned i = 0; i < COUNT; ++i) {
+        Child *c = children + i;
+        if (c->open && c->open != 4 && c->tid == pid && !ended(c)) return c;
+        if (!c->open && !free) free = c;
+    }
+    if (!free) {
+        SetLastError(4);
+        return NULL;
+    }
+    uintptr_t own = OpenProcess(0x1fffff, 0, pid);
+    if (!own && !WxeNativeDuplicate(UINTPTR_MAX, process, UINTPTR_MAX, &own, 0, 0, 2)) return NULL;
+    if (free->own) dispatch_close(free->own);
+    *free = (Child){.tid = pid, .own = own};
+    return free;
+}
+
 int WIN(AssignProcessToJobObject, 8)
 AssignProcessToJobObject(uintptr_t handle, uintptr_t process) {
     enter();
     Job *j = job_lookup(handle);
-    Child *child = (process & 1) ? NULL : lookup(process);
-    if (!j || !child) return job_failure(6);
-    if (child->job || child->done) return job_failure(5);
-    u32 status = WxePollChild(child->tid, &child->code, 0);
-    if (status == 1) child->done = 1;
-    if (status != 2) return job_failure(5);
+    if (!j) return job_failure(6);
+    Child *child = member_record(process);
+    if (!child) return job_failure(GetLastError());
+    if (child->job || ended(child)) return job_failure(5);
     if (!enforce(j, child)) return job_failure(GetLastError());
     if (!WxeRestrict(JOB_JOIN, child->own, j->id)) {
         u32 error = GetLastError();
         // Windows ends a process that would exceed the limit.
-        if (error == 1816) WxeTerminateChild(child->tid, error);
+        if (error == 1816) NtTerminateProcess(child->own, error);
         return job_failure(error);
     }
     child->job = handle;
@@ -176,8 +201,7 @@ void poll_jobs(uintptr_t port) {
         if (!c->job) continue;
         Job *j = job_lookup(c->job);
         if (!j || (port && j->port != port)) continue;
-        if (!c->done && WxePollChild(c->tid, &c->code, 0) != 1) continue;
-        c->done = 1;
+        if (!ended(c)) continue;
         c->job = 0;
         c->open &= ~JOB_REF;
         --j->active;

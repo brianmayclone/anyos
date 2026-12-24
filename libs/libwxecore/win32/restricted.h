@@ -10,7 +10,6 @@ enum { ACTING_SHIFT = 20 }; // impersonation level
 enum { ID_USER = 1, ID_GROUP = 2, ID_ADMINISTRATORS = 4, ID_AUTHENTICATED = 8, ID_EVERYONE = 16, ID_LOGON = 32 };
 static const uint64_t HAS_ONLY = 1 << 16, VALID = 1ull << 63;
 int wxe_is_child(uintptr_t);
-uintptr_t wxe_child_process(uintptr_t, u32, int);
 uintptr_t wxe_child_owner(uintptr_t, u32);
 
 static u32 limits_level(uint64_t limits, u32 principal) {
@@ -38,10 +37,7 @@ static u32 identity_of(const u8 *s, u32 principal, u32 session) {
 }
 
 static uint64_t process_limits(uintptr_t process) {
-    uintptr_t own = wxe_is_child(process) ? wxe_child_process(process, 0x1000, 0) : process;
-    uint64_t limits = own ? WxeRestrict(LIMITS_PROCESS, own, 0) : 0;
-    if (own && own != process) dispatch_close(own);
-    return limits & ~VALID;
+    return WxeRestrict(LIMITS_PROCESS, process, 0) & ~VALID;
 }
 
 static void set_limits(uintptr_t handle, uint64_t limits, u32 live) {

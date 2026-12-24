@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The initial thread and process have independent handles but one lifetime.
-// Only the native loader can create the child. Cache its actual exit code
-// while either handle survives, serializing poll and close across threads.
+// Only the native loader can create the child. PE32 stands for both with a
+// record of this module and caches the exit code while either handle survives.
+// PE32+ returns the kernel's process handle, which other processes can take
+// over. There a record only serves the first thread and the job.
 #include "dispatcher.h"
 
 #ifdef _M_IX86
@@ -10,7 +12,7 @@
 #define WxePollChild(tid, code, detach) wxe_call(0x2a0, tid, U(code), detach, 0)
 #else
 DISPATCH_IMPORT uint64_t WxeSpawnChild(const void *, const void *, int, const void *);
-DISPATCH_IMPORT u32 WxePollIdle(u32, u32 *);
+DISPATCH_IMPORT u32 WxePollIdle(uintptr_t, u32 *, u32);
 DISPATCH_IMPORT u32 WxePollChild(u32, u32 *, u32);
 DISPATCH_IMPORT const uint8_t *RtlGetCurrentPeb(void);
 #endif
@@ -45,7 +47,7 @@ typedef struct {
 #ifdef _WIN64
     uintptr_t job;
     uintptr_t copies[16];
-    uintptr_t own; // kernel handle, keeps the process known after its end
+    uintptr_t own; // handle of this record, keeps the process known after its end
 #endif
 } Child;
 static Child children[COUNT];
@@ -82,53 +84,25 @@ static Child *lookup(uintptr_t h) {
 DISPATCH_IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
 DISPATCH_IMPORT uintptr_t OpenProcess(u32, int, u32);
 static int is_child(uintptr_t h) { return (h & ~DISPATCH_ID_MASK) == DISPATCH_CHILD; }
-// CreateProcess handles belong to this module. The kernel needs one of its
-// own to reach the process. It stays valid after the end of the child.
-static uintptr_t child_handle(uintptr_t h, u32 access, int inherit, unsigned thread) {
+DISPATCH_IMPORT u32 WxeNativeProcessId(uintptr_t);
+DISPATCH_IMPORT int WxeNativeExitCode(uintptr_t, u32 *);
+int wxe_is_child(uintptr_t h) { return is_child(h); }
+// The process of a first thread. The handle stays valid after its end.
+uintptr_t wxe_child_owner(uintptr_t thread, u32 access) {
     enter();
-    Child *child = (h & 1) != thread ? NULL : lookup(h);
+    Child *child = lookup(thread);
     uintptr_t process = 0;
-    if (child && !(child->own && WxeNativeDuplicate(UINTPTR_MAX, child->own, UINTPTR_MAX, &process,
-                                                    access, inherit, 0)))
-        process = OpenProcess(access, inherit, child->tid);
+    if (child && !(child->own && WxeNativeDuplicate(UINTPTR_MAX, child->own, UINTPTR_MAX, &process, access, 0, 0)))
+        process = OpenProcess(access, 0, child->tid);
     u32 error = !child ? 6 : GetLastError();
     leave();
     if (!process) SetLastError(error);
     return process;
 }
-uintptr_t wxe_child_process(uintptr_t h, u32 access, int inherit) { return child_handle(h, access, inherit, 0); }
-int wxe_is_child(uintptr_t h) { return is_child(h); }
-// The same for the handle of its first thread.
-uintptr_t wxe_child_owner(uintptr_t thread, u32 access) { return child_handle(thread, access, 0, 1); }
 __declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
                                               uintptr_t *out, u32 access, int inherit, u32 flags) {
-    enum { DUP_HANDLE = 0x40, ALL_ACCESS = 0x1fffff, CLOSE_SOURCE = 1, SAME_ACCESS = 2 };
     if ((object & ~DISPATCH_ID_MASK) == DISPATCH_TOKEN && src == UINTPTR_MAX)
         return wxe_duplicate_token(src, object, dst, out, access, inherit, flags);
-    if (is_child(src) || is_child(dst)) {
-        uintptr_t from = is_child(src) ? wxe_child_process(src, DUP_HANDLE, 0) : src;
-        uintptr_t to = from && is_child(dst) ? wxe_child_process(dst, DUP_HANDLE, 0) : dst;
-        int ok = from && (to || !dst) && WxeDispatchDuplicate(from, object, to, out, access, inherit, flags);
-        u32 error = ok ? 0 : GetLastError();
-        if (from && from != src) dispatch_close(from);
-        if (to && to != dst) dispatch_close(to);
-        if (!ok) SetLastError(error);
-        return ok;
-    }
-    if (is_child(object) && !(object & 1) && src == UINTPTR_MAX &&
-        (dst != UINTPTR_MAX || inherit || !(flags & SAME_ACCESS))) {
-        if (dst == UINTPTR_MAX && !out) {
-            SetLastError(87);
-            return 0;
-        }
-        uintptr_t process = wxe_child_process(object, flags & SAME_ACCESS ? ALL_ACCESS : access, inherit);
-        if (!process) return 0;
-        int ok = 1;
-        if (dst == UINTPTR_MAX) *out = process;
-        else ok = WxeNativeDuplicate(src, process, dst, out, access, inherit, SAME_ACCESS | CLOSE_SOURCE);
-        if (ok && (flags & CLOSE_SOURCE)) dispatch_close(object);
-        return ok;
-    }
     if ((object & ~DISPATCH_ID_MASK) != DISPATCH_CHILD)
         return WxeNativeDuplicate(src, object, dst, out, access, inherit, flags);
     if (!out || (flags & ~3u)) {
@@ -166,14 +140,23 @@ __declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, 
 #endif
 
 static int has_process_handle(Child *c) {
-    if (c->open & 1) return 1;
 #ifdef _WIN64
-    for (unsigned i = 0; i < 16; ++i)
-        if ((c->open & (16u << i)) && !(c->copies[i] & 1))
-            return 1;
+    return c->open != 0;
+#else
+    return c->open & 1;
 #endif
-    return 0;
 }
+
+#ifdef _WIN64
+// Whether the process of a record has ended. It may no longer be a child.
+static int ended(Child *c) {
+    if (c->done) return 1;
+    if (!c->own) return c->done = WxePollChild(c->tid, &c->code, 0) == 1;
+    if (dispatch_wait(c->own, 0)) return 0;
+    WxeNativeExitCode(c->own, &c->code);
+    return c->done = 1;
+}
+#endif
 
 // The user of a process and its session, for a handle that may query it.
 #ifdef _M_IX86
@@ -181,7 +164,6 @@ extern u32 __stdcall OpenProcess(u32, int, u32);
 int wxe_process_owner(uintptr_t process, u32 *out) { return wxe_call(0x2dd, process, 3, U(out), 0); }
 #else
 DISPATCH_IMPORT int WxeProcessPrincipal(uintptr_t, u32 *);
-DISPATCH_IMPORT int WxeNativeExitCode(uintptr_t, u32 *);
 int wxe_process_owner(uintptr_t process, u32 *out) { return WxeProcessPrincipal(process, out); }
 #endif
 
@@ -679,25 +661,30 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
         return 0;
     }
     uintptr_t handle = DISPATCH_CHILD | ((++generation << 7) & DISPATCH_ID_MASK) | (slot << 1);
-    *child = (Child){handle, tid, 3, 0, 0, above ? 0x8000u : 0x20u};
 #ifdef _WIN64
-    child->own = spawned >> 32;
+    *child = (Child){handle, tid, 2, 0, 0, above ? 0x8000u : 0x20u};
+    uintptr_t thread = handle + 1;
+    handle = spawned >> 32;
+    int known = handle && WxeNativeDuplicate(UINTPTR_MAX, handle, UINTPTR_MAX, &child->own, 0, 0, 2);
+#else
+    *child = (Child){handle, tid, 3, 0, 0, above ? 0x8000u : 0x20u};
+    uintptr_t thread = handle + 1;
 #endif
     leave();
-    *out = (Result){handle, handle + 1, tid, tid};
+    *out = (Result){handle, thread, tid, tid};
 #ifdef _WIN64
     // The process joins its job before it runs.
-    if ((job && !AssignProcessToJobObject(job, handle)) ||
-        (attributes && attributes->childless && !WxeRestrict(6, spawned >> 32, 0x200))) {
+    if (!known || (job && !AssignProcessToJobObject(job, handle)) ||
+        (attributes && attributes->childless && !WxeRestrict(6, handle, 0x200))) {
         u32 error = GetLastError();
         WxeTerminateChild(tid, error);
-        dispatch_close(handle + 1);
+        dispatch_close(thread);
         dispatch_close(handle);
         *out = (Result){0};
         SetLastError(error);
         return 0;
     }
-    if (prepare && !(flags & 4)) ResumeThread(handle + 1);
+    if (prepare && !(flags & 4)) ResumeThread(thread);
 #endif
     return 1;
 }
@@ -781,38 +768,25 @@ int WIN(GetProcessHandleCount, 8) GetProcessHandleCount(uintptr_t h, u32 *out) {
         SetLastError(87);
         return 0;
     }
-    uintptr_t process = is_child(h) ? wxe_child_process(h, 0x1000, 0) : h;
-    u32 count = process ? WxeObjectInfo(process, 2) : 0;
-    if (process && process != h) dispatch_close(process);
+    u32 count = WxeObjectInfo(h, 2);
     if (count) *out = count;
     return count != 0;
 }
 DISPATCH_IMPORT u32 WxeProcessQuery(uintptr_t, u32, void *);
 DISPATCH_IMPORT int WxeProcessTimes(uintptr_t, uint64_t *, uint64_t *, uint64_t *, uint64_t *);
-// A kernel handle for queries, to close if it differs from `h`.
-static uintptr_t kernel_process(uintptr_t h) {
-    if (is_child(h)) return wxe_child_process(h, 0x1000, 0);
-    if (!h) SetLastError(6);
-    return h;
-}
 __declspec(dllexport) int IsWow64Process(uintptr_t h, int *out) {
     if (!out) {
         SetLastError(87);
         return 0;
     }
-    uintptr_t process = kernel_process(h);
     // This library serves native processes only.
-    u32 kind = process == UINTPTR_MAX ? 1 : process ? WxeProcessQuery(process, 4, NULL) : 0;
-    if (process && process != h) dispatch_close(process);
+    u32 kind = h == UINTPTR_MAX ? 1 : WxeProcessQuery(h, 4, NULL);
     if (kind) *out = kind == 2;
     return kind != 0;
 }
 __declspec(dllexport) int GetProcessTimes(uintptr_t h, uint64_t *created, uint64_t *ended,
                                           uint64_t *kernel, uint64_t *user) {
-    uintptr_t process = kernel_process(h);
-    int ok = process && WxeProcessTimes(process, created, ended, kernel, user);
-    if (process && process != h) dispatch_close(process);
-    return ok;
+    return WxeProcessTimes(h, created, ended, kernel, user);
 }
 #endif
 
@@ -953,11 +927,11 @@ static int execute(ShellInfo *info, int wide) {
         u32 err = GetLastError();
         return shell_error(info, err, err == 2 ? 2 : 8);
     }
-    close_child(child.thread);
+    dispatch_close(child.thread);
     if (info->mask & KEEP_PROCESS)
         info->process = child.process;
     else
-        close_child(child.process);
+        dispatch_close(child.process);
     info->instance = 33;
     return 1;
 }
@@ -1005,13 +979,9 @@ u32 WIN(GetProcessId, 4) GetProcessId(u32 h) {
     if ((h >> 24) == 0x52)
         return wxe_call(0x2dd, h, 0, 0, 0);
 #else
-DISPATCH_IMPORT u32 WxeNativeProcessId(uintptr_t);
-__declspec(dllexport) u32 WxeProcessId(uintptr_t h) {
-    // OpenProcess and pseudo-handles keep the kernel's access checks.
-    // Only the owner of the launch table can resolve a child slot.
-    if ((h & ~DISPATCH_ID_MASK) != DISPATCH_CHILD)
-        return WxeNativeProcessId(h);
+__declspec(dllexport) u32 WxeProcessId(uintptr_t h) { return WxeNativeProcessId(h); }
 #endif
+#ifdef _M_IX86
     if (h & 1) {
         SetLastError(6);
         return 0;
@@ -1022,33 +992,41 @@ __declspec(dllexport) u32 WxeProcessId(uintptr_t h) {
     leave();
     return pid;
 }
+#endif
 int WIN(GetExitCodeProcess, 8) GetExitCodeProcess(uintptr_t h, u32 *out) {
     if (out && h == UINTPTR_MAX) {
         *out = 259; // STILL_ACTIVE: a self query is necessarily live.
         return 1;
     }
+    if (!out) {
+        SetLastError(87);
+        return 0;
+    }
 #ifdef _M_IX86
-    if (out && (h >> 24) == 0x52)
+    if ((h >> 24) == 0x52)
         return wxe_call(0x2dd, h, 2, U(out), 0);
-#else
-    if (out && (h & ~DISPATCH_ID_MASK) != DISPATCH_CHILD)
-        return WxeNativeExitCode(h, out);
-#endif
-    if (!out || (h & 1)) {
-        SetLastError(!out ? 87 : 6);
+    if (h & 1) {
+        SetLastError(6);
         return 0;
     }
     return poll(h, out) != 0;
+#else
+    return WxeNativeExitCode(h, out);
+#endif
 }
 u32 WIN(WaitForInputIdle, 8) WaitForInputIdle(uintptr_t h, u32 ms) {
     u32 start = GetTickCount();
     for (;;) {
+#ifdef _WIN64
+        u32 state = WxePollIdle(h, NULL, 1);
+#else
         enter();
         Child *c = (h & 1) ? NULL : lookup(h);
         u32 state = !c ? 0 : c->done ? 1 : WxePollIdle(c->tid, &c->code);
         if (state == 1)
             c->done = 1; // Preserve exit status for GetExitCodeProcess.
         leave();
+#endif
         if (state == 3)
             return 0;
         if (state != 2) {
@@ -1128,48 +1106,41 @@ DISPATCH_IMPORT u32 WxePriorityClass(uintptr_t, uintptr_t, u32);
 #endif
 // The kernel keeps the class. A child that has ended still has its last
 // known one, which only its creator remembers.
-static u32 priority_class(uintptr_t handle, u32 wanted, u32 right) {
+static u32 priority_class(uintptr_t handle, u32 wanted) {
     if (handle == UINTPTR_MAX) return WxePriorityClass(handle, wanted, 0);
 #ifdef _WIN64
-    uintptr_t process = is_child(handle) ? wxe_child_process(handle, right, 0) : handle;
-    u32 class = process ? WxePriorityClass(process, wanted, 0) : 0, error = class ? 0 : GetLastError();
-    if (process && process != handle) dispatch_close(process);
+    return WxePriorityClass(handle, wanted, 0);
 #else
-    (void)right;
-    u32 class = 0, error = 6;
-#endif
-    if (!wanted || class) {
+    u32 class = 0;
+    if (!wanted) {
         enter();
         Child *child = (handle & 1) ? NULL : lookup(handle);
-        if (child && class) child->priority = class;
-        else if (child) class = child->priority;
+        if (child) class = child->priority;
         leave();
     }
-    if (!class) SetLastError(error);
+    if (!class) SetLastError(6);
     return class;
+#endif
 }
 int WIN(SetPriorityClass, 8) SetPriorityClass(uintptr_t handle, u32 class) {
     if (!class) {
         SetLastError(87);
         return 0;
     }
-    return priority_class(handle, class, 0x200) != 0;
+    return priority_class(handle, class) != 0;
 }
-u32 WIN(GetPriorityClass, 4) GetPriorityClass(uintptr_t handle) { return priority_class(handle, 0, 0x1000); }
+u32 WIN(GetPriorityClass, 4) GetPriorityClass(uintptr_t handle) { return priority_class(handle, 0); }
 
 #ifdef _WIN64
 static int process_information(uintptr_t handle, u32 class, void *data, u32 size, u32 op) {
     enum { POWER_THROTTLING = 4, CLASSES = 13 };
     u32 error = class >= CLASSES || !data || (class == POWER_THROTTLING && size != 12) ? 87
               : class != POWER_THROTTLING ? 50 : 0;
-    uintptr_t process = error ? 0 : is_child(handle) ? wxe_child_process(handle, op == 2 ? 0x200 : 0x1000, 0) : handle;
-    if (error) SetLastError(error);
-    if (!process) return 0;
-    int ok = WxePriorityClass(process, (uintptr_t)data, op) != 0;
-    error = ok ? 0 : GetLastError();
-    if (process != handle) dispatch_close(process);
-    if (!ok) SetLastError(error);
-    return ok;
+    if (error) {
+        SetLastError(error);
+        return 0;
+    }
+    return WxePriorityClass(handle, (uintptr_t)data, op) != 0;
 }
 __declspec(dllexport) int GetProcessInformation(uintptr_t process, u32 class, void *data, u32 size) {
     return process_information(process, class, data, size, 1);
@@ -1222,12 +1193,14 @@ int WIN(TerminateProcess, 8) TerminateProcess(uintptr_t process, u32 code) {
     if (process == UINTPTR_MAX)
         WxeExitProcess(code);
 #ifdef _WIN64
-    if (process && !is_child(process)) {
-        u32 status = NtTerminateProcess(process, code);
-        if (status) SetLastError(status == 0xc0000008u ? 6 : 5);
-        return !status;
+    if (!process) {
+        SetLastError(87);
+        return 0;
     }
-#endif
+    u32 status = NtTerminateProcess(process, code);
+    if (status) SetLastError(status == 0xc0000008u ? 6 : 5);
+    return !status;
+#else
     if ((process & ~DISPATCH_ID_MASK) != DISPATCH_CHILD || (process & 1)) {
         SetLastError(process ? 6 : 87);
         return 0;
@@ -1245,6 +1218,7 @@ int WIN(TerminateProcess, 8) TerminateProcess(uintptr_t process, u32 code) {
     if (!ok)
         SetLastError(5);
     return ok;
+#endif
 }
 #ifndef _M_IX86
 __declspec(dllexport) __declspec(noreturn) void WxeDispatchExit(u32 code) {

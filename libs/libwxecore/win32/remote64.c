@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Memory and first thread of another process on PE32+. The kernel checks the
-// rights of the handle. CreateProcess handles stand for a record of this
-// process and are exchanged for the kernel handle behind it.
+// rights of the handle. The first thread of a child is reached through the
+// kernel handle of its process.
 #include "dispatcher.h"
 #define EXPORT __declspec(dllexport)
 
@@ -13,52 +13,44 @@ DISPATCH_IMPORT void *VirtualAlloc(void *, size_t, u32, u32);
 DISPATCH_IMPORT int VirtualFree(void *, size_t, u32);
 DISPATCH_IMPORT int VirtualProtect(void *, size_t, u32, u32 *);
 DISPATCH_IMPORT size_t VirtualQuery(const void *, void *, size_t);
-uintptr_t wxe_child_process(uintptr_t, u32, int);
 
 enum { READ, WRITE, QUERY, PROTECT, ALLOCATE, FREE };
-enum { VM_OPERATION = 8, VM_READ = 0x10, VM_WRITE = 0x20, SUSPEND_RESUME = 0x800, LIMITED_QUERY = 0x1000 };
+enum { SUSPEND_RESUME = 0x800 };
 static const uintptr_t SELF = UINTPTR_MAX;
 
 static int is_child(uintptr_t h) { return (h & ~DISPATCH_ID_MASK) == DISPATCH_CHILD; }
 
-static uintptr_t remote(uintptr_t process, u32 op, u32 rights, const void *address, uint64_t second,
+static uintptr_t remote(uintptr_t process, u32 op, const void *address, uint64_t second,
                         uint64_t third, uint64_t fourth) {
     const uint64_t args[4] = {(uintptr_t)address, second, third, fourth};
     if (!process) {
         SetLastError(6);
         return 0;
     }
-    if (!is_child(process)) return WxeRemoteMemory(process, op, args);
-    uintptr_t own = wxe_child_process(process, rights, 0);
-    if (!own) return 0;
-    uintptr_t result = WxeRemoteMemory(own, op, args);
-    u32 error = result ? 0 : GetLastError();
-    dispatch_close(own);
-    if (error) SetLastError(error);
-    return result;
+    return WxeRemoteMemory(process, op, args);
 }
 
 EXPORT int ReadProcessMemory(uintptr_t process, const void *address, void *out, size_t bytes, size_t *done) {
-    return !!remote(process, READ, VM_READ, address, (uintptr_t)out, bytes, (uintptr_t)done);
+    return !!remote(process, READ, address, (uintptr_t)out, bytes, (uintptr_t)done);
 }
 EXPORT int WriteProcessMemory(uintptr_t process, void *address, const void *data, size_t bytes, size_t *done) {
-    return !!remote(process, WRITE, VM_WRITE | VM_OPERATION, address, (uintptr_t)data, bytes, (uintptr_t)done);
+    return !!remote(process, WRITE, address, (uintptr_t)data, bytes, (uintptr_t)done);
 }
 EXPORT size_t VirtualQueryEx(uintptr_t process, const void *address, void *out, size_t bytes) {
     if (process == SELF) return VirtualQuery(address, out, bytes);
-    return remote(process, QUERY, LIMITED_QUERY, address, (uintptr_t)out, bytes, 0);
+    return remote(process, QUERY, address, (uintptr_t)out, bytes, 0);
 }
 EXPORT int VirtualProtectEx(uintptr_t process, void *address, size_t bytes, u32 protection, u32 *old) {
     if (process == SELF) return VirtualProtect(address, bytes, protection, old);
-    return !!remote(process, PROTECT, VM_OPERATION, address, bytes, protection, (uintptr_t)old);
+    return !!remote(process, PROTECT, address, bytes, protection, (uintptr_t)old);
 }
 EXPORT void *VirtualAllocEx(uintptr_t process, void *address, size_t bytes, u32 kind, u32 protection) {
     if (process == SELF) return VirtualAlloc(address, bytes, kind, protection);
-    return (void *)remote(process, ALLOCATE, VM_OPERATION, address, bytes, kind, protection);
+    return (void *)remote(process, ALLOCATE, address, bytes, kind, protection);
 }
 EXPORT int VirtualFreeEx(uintptr_t process, void *address, size_t bytes, u32 kind) {
     if (process == SELF) return VirtualFree(address, bytes, kind);
-    return !!remote(process, FREE, VM_OPERATION, address, bytes, kind, 0);
+    return !!remote(process, FREE, address, bytes, kind, 0);
 }
 
 static u32 memory_status(void) {
@@ -78,12 +70,7 @@ EXPORT u32 NtWriteVirtualMemory(uintptr_t process, void *address, const void *da
 
 DISPATCH_IMPORT u32 WxeNtQueryInformationProcess(uintptr_t, u32, void *, u32, u32 *);
 EXPORT u32 NtQueryInformationProcess(uintptr_t process, u32 class, void *out, u32 bytes, u32 *used) {
-    if (!is_child(process)) return WxeNtQueryInformationProcess(process, class, out, bytes, used);
-    uintptr_t own = wxe_child_process(process, LIMITED_QUERY, 0);
-    if (!own) return 0xc0000008u;
-    u32 status = WxeNtQueryInformationProcess(own, class, out, bytes, used);
-    dispatch_close(own);
-    return status;
+    return WxeNtQueryInformationProcess(process, class, out, bytes, used);
 }
 
 // The first thread of a child shares its number with the process.

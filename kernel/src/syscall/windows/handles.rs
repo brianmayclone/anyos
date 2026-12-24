@@ -333,6 +333,22 @@ pub(super) fn process_times(handle: u64) -> Result<[u64; 4], u32> {
     Ok([0, 1, 2, 3].map(|i| status.times[i].load(Ordering::Relaxed)))
 }
 
+/// Whether the process behind a handle waits for input: 0 for a handle that
+/// does not say, 1 after its end, 2 while it is busy, 3 once it is idle.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn input_idle(handle: u64) -> u64 {
+    let Some(Object::Process { access, status, .. }) = lookup(handle) else { return 0 };
+    if access & (QUERY | LIMITED_QUERY) == 0 {
+        return 0;
+    }
+    if status.load(Ordering::Acquire) & EXITED != 0 {
+        return 1;
+    }
+    let table = WXE_PROCESSES.lock();
+    let idle = table.iter().any(|p| Arc::ptr_eq(&p.handles.status, &status) && p.ui.input_idle);
+    if idle { 3 } else { 2 }
+}
+
 #[cfg(target_arch = "x86_64")]
 pub(super) fn is_current_process(handle: u64) -> bool {
     matches!(lookup(handle), Some(Object::Process { access, status, .. })
