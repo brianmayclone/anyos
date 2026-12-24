@@ -2,6 +2,9 @@
 //! rustc --edition=2021 --test tests/anysonar_ipv6.rs -o /tmp/anysonar-ipv6
 #![allow(dead_code)]
 extern crate alloc;
+#[macro_use]
+#[path = "../apps/anysonar/src/tr.rs"]
+mod tr;
 #[path = "../kernel/src/net/probe_budget.rs"]
 mod probe_budget;
 #[path = "../apps/anysonar/src/address.rs"]
@@ -179,14 +182,14 @@ fn ipv6_health_does_not_confuse_dns_records_with_connectivity() {
     v6.dns_transport = Result::Passed;
     v6.a = Result::Passed;
     v6.aaaa = Result::Passed;
-    assert_ne!(v6.label(), "funktioniert");
+    assert_ne!(v6.label(), "works");
     v6.internet = Result::Passed;
     assert_eq!(
         dual_health::summary(&v4, &v6),
-        "IPv4 nicht konfiguriert · IPv6 funktioniert"
+        "IPv4 not configured · IPv6 works"
     );
     v6.internet = Result::Failed;
-    assert_eq!(v6.label(), "gestört");
+    assert_eq!(v6.label(), "disturbed");
 }
 #[test]
 fn icmpv6_quote_decoder_rejects_truncation_and_unrelated_packets() {
@@ -281,9 +284,9 @@ fn dns_response_with_failed_records_does_not_report_working_internet() {
     v6.dns_transport = Result::Passed;
     v6.a = Result::Failed;
     v6.aaaa = Result::Failed;
-    assert_ne!(v6.label(), "funktioniert");
+    assert_ne!(v6.label(), "works");
     v6.a = Result::Passed;
-    assert_ne!(v6.label(), "funktioniert", "the AAAA lookup still failed");
+    assert_ne!(v6.label(), "works", "the AAAA lookup still failed");
 }
 
 #[test]
@@ -307,7 +310,7 @@ fn ipv6_link_local_only_or_external_checks_disabled_remains_incomplete() {
     assert_eq!(v6.router, Result::NotConfigured);
     assert_eq!(v6.dns_transport, Result::NotConfigured);
     assert_eq!(v6.internet, Result::NotTested);
-    assert_eq!(v6.label(), "nur lokal / unvollständig geprüft");
+    assert_eq!(v6.label(), "local only / not fully checked");
     assert_eq!(overall_level(&[Family::empty(), v6], 1), 1);
 }
 

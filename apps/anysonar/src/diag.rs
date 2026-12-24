@@ -59,19 +59,19 @@ static PING_ACTIVE: AtomicU32 = AtomicU32::new(0);
 pub fn parse_targets(text: &str) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     for t in text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|t| !t.is_empty()) {
-        if t.len() > 253 { return Err(String::from("Ziel zu lang")); }
+        if t.len() > 253 { return Err(String::from("Target too long")); }
         if out.iter().any(|o| o.eq_ignore_ascii_case(t)) { continue; }
         if out.len() == MAX_TARGETS {
-            return Err(format!("Höchstens {} Ziele gleichzeitig", MAX_TARGETS));
+            return Err(tr!("At most {} targets at the same time", MAX_TARGETS));
         }
         out.push(String::from(t));
     }
-    if out.is_empty() { Err(String::from("Bitte IP oder Domain eingeben")) } else { Ok(out) }
+    if out.is_empty() { Err(String::from("Enter an IP address or domain")) } else { Ok(out) }
 }
 
 pub fn ping_start(pool: &mut util::Pool, targets: &str, interval: u32) -> Result<(), String> {
     if PING_RUN.load(Ordering::Acquire) || pool.busy() {
-        return Err(String::from("Ping läuft bereits"));
+        return Err(String::from("Ping is already running"));
     }
     let list = parse_targets(targets)?;
     let now = util::now_ms();
@@ -82,7 +82,7 @@ pub fn ping_start(pool: &mut util::Pool, targets: &str, interval: u32) -> Result
             let mut st = PingState::new();
             st.target = t.clone();
             st.started = now;
-            st.status = String::from("Löse Ziel auf…");
+            st.status = String::from("Resolving the target…");
             all.push(st);
         }
     }
@@ -95,14 +95,14 @@ pub fn ping_start(pool: &mut util::Pool, targets: &str, interval: u32) -> Result
             // The targets that never got a thread are marked failed.
             let mut all = PINGS.lock();
             for st in all.iter_mut().skip(i) {
-                st.status = String::from("Thread-Start fehlgeschlagen");
+                st.status = String::from("The thread could not be started");
                 st.error = true;
             }
             let missing = (list.len() - i) as u32;
             drop(all);
             if PING_ACTIVE.fetch_sub(missing, Ordering::AcqRel) == missing {
                 PING_RUN.store(false, Ordering::Release);
-                return Err(String::from("Thread-Start fehlgeschlagen"));
+                return Err(String::from("The thread could not be started"));
             }
             break;
         }
@@ -120,7 +120,7 @@ fn ping_finish(idx: usize, status: Option<String>) {
         if let Some(st) = all.get_mut(idx) {
             match status {
                 Some(s) => { st.status = s; st.error = true; }
-                None => st.status = String::from("Gestoppt"),
+                None => st.status = String::from("Stopped"),
             }
         }
     }
@@ -139,10 +139,9 @@ fn record_ping_runs() {
             let lost = st.sent - st.recv;
             let (loss_i, loss_f) = (lost * 1000 / st.sent / 10, lost * 1000 / st.sent % 10);
             let secs = st.samples.last().map(|x| x.at / 1000).unwrap_or(0);
-            let summary = format!("{} Pakete · {}.{}% Verlust · Median {}", st.sent, loss_i, loss_f, util::fmt_us(s.median));
-            let land = crate::geo::code(st.ip).map(|c| format!(" · {}", c)).unwrap_or_default();
-            let detail = format!(
-                "Ziel:    {} ({}){}\nDauer:   {} s\nGesendet {} · Empfangen {} · Verloren {}\nMin {} · Ø {} · Median {}\nP95 {} · Max {} · Jitter {}\n",
+            let summary = tr!("{} packets · {}.{}% loss · median {}", st.sent, loss_i, loss_f, util::fmt_us(s.median));
+            let land = crate::geo::code(st.ip).map(|c| tr!(" · {}", c)).unwrap_or_default();
+            let detail = tr!("Target:   {} ({}){}\nDuration: {} s\nSent {} · Received {} · Lost {}\nMin {} · Ø {} · Median {}\nP95 {} · Max {} · Jitter {}\n",
                 st.target, st.ip, land, secs, st.sent, st.recv, lost,
                 util::fmt_us(s.min), util::fmt_us(s.avg), util::fmt_us(s.median),
                 util::fmt_us(s.p95), util::fmt_us(s.max), util::fmt_us(s.jitter));
@@ -166,7 +165,7 @@ fn ping_thread() {
     };
     if let Some(st) = PINGS.lock().get_mut(idx) {
         st.ip = ip;
-        st.status = format!("Pinge {} …", ip);
+        st.status = tr!("Pinging {} …", ip);
     }
     while PING_RUN.load(Ordering::Acquire) {
         let t0 = util::now_ms();
@@ -304,10 +303,10 @@ static TRACE_INFLIGHT: AtomicU32 = AtomicU32::new(0);
 
 pub fn trace_start(pool: &mut util::Pool, target: &str) -> Result<(), String> {
     if TRACE_RUN.load(Ordering::Acquire) || pool.busy() {
-        return Err(String::from("Traceroute läuft bereits"));
+        return Err(String::from("Traceroute is already running"));
     }
     if target.trim().is_empty() {
-        return Err(String::from("Bitte Zielserver eingeben"));
+        return Err(String::from("Enter a target server"));
     }
     {
         let mut st = TRACE.lock();
@@ -318,12 +317,12 @@ pub fn trace_start(pool: &mut util::Pool, target: &str) -> Result<(), String> {
         st.error = false;
         st.current_ttl = 0;
         st.started = util::now_ms();
-        st.status = String::from("Löse Ziel auf…");
+        st.status = String::from("Resolving the target…");
     }
     TRACE_RUN.store(true, Ordering::Release);
     if !pool.spawn(trace_thread, "traceroute") {
         TRACE_RUN.store(false, Ordering::Release);
-        return Err(String::from("Thread-Start fehlgeschlagen"));
+        return Err(String::from("The thread could not be started"));
     }
     Ok(())
 }
@@ -345,7 +344,7 @@ fn trace_thread() {
     {
         let mut st = TRACE.lock();
         st.ip = ip;
-        st.status = format!("Verfolge Route zu {} …", util::ip_str(&ip));
+        st.status = tr!("Tracing the route to {} …", util::ip_str(&ip));
     }
     TRACE_NEXT.store(1, Ordering::Release);
     TRACE_LAST.store(0, Ordering::Release);
@@ -361,11 +360,11 @@ fn trace_thread() {
     }
     let n = st.hops.len();
     st.status = if st.reached {
-        format!("Ziel nach {} {} erreicht", n, if n == 1 { "Hop" } else { "Hops" })
+        tr!("Target reached after {} {}", n, if n == 1 { "hop" } else { "hops" })
     } else if !TRACE_RUN.load(Ordering::Acquire) {
-        String::from("Abgebrochen")
+        String::from("Canceled")
     } else {
-        format!("Ziel nicht erreicht ({} {} geprüft)", n, if n == 1 { "Hop" } else { "Hops" })
+        tr!("Target not reached ({} {} checked)", n, if n == 1 { "hop" } else { "hops" })
     };
     let (summary, detail) = (st.status.clone(), trace_report(&st));
     drop(st);
@@ -376,7 +375,7 @@ fn trace_thread() {
 }
 
 fn trace_report(st: &TraceState) -> String {
-    let mut out = format!("Ziel: {} ({})\n\n", st.target, util::ip_str(&st.ip));
+    let mut out = tr!("Target: {} ({})\n\n", st.target, util::ip_str(&st.ip));
     let hop_in: Vec<crate::geo::HopIn> = st.hops.iter().map(|h| crate::geo::HopIn { ip: h.ip, name: &h.name, rtt: h.rtts.iter().copied().filter(|&r| r != LOST).min() }).collect();
     let located = crate::geo::locate_route(&hop_in);
     for (h, loc) in st.hops.iter().zip(&located) {
@@ -386,7 +385,7 @@ fn trace_report(st: &TraceState) -> String {
         let (cc, place) = match loc {
             Some(l) => (
                 String::from(core::str::from_utf8(&l.place.cc).unwrap_or("  ")),
-                format!("  {}{}", if l.src == crate::geo_city::Src::Dbip { "≈" } else { "" }, l.place.label()),
+                tr!("  {}{}", if l.src == crate::geo_city::Src::Dbip { "≈" } else { "" }, l.place.label()),
             ),
             None => (h.ip.and_then(crate::geo::code).unwrap_or_else(|| String::from("  ")), String::new()),
         };
@@ -495,13 +494,13 @@ pub static DNS: Lock<DnsState> =
 
 pub fn dns_start(pool: &mut util::Pool, query: &str, server: core::net::IpAddr, qtype: u16) -> Result<(), String> {
     if pool.busy() {
-        return Err(String::from("Abfrage läuft bereits"));
+        return Err(String::from("A query is already running"));
     }
     if query.trim().is_empty() {
-        return Err(String::from("Bitte Domain oder IP eingeben"));
+        return Err(String::from("Enter a domain or IP address"));
     }
     if server.is_unspecified() {
-        return Err(String::from("Kein DNS-Server gewählt"));
+        return Err(String::from("No DNS server selected"));
     }
     {
         let mut st = DNS.lock();
@@ -514,7 +513,7 @@ pub fn dns_start(pool: &mut util::Pool, query: &str, server: core::net::IpAddr, 
     }
     if !pool.spawn(dns_thread, "dnslookup") {
         DNS.lock().busy = false;
-        return Err(String::from("Thread-Start fehlgeschlagen"));
+        return Err(String::from("The thread could not be started"));
     }
     Ok(())
 }
@@ -540,22 +539,22 @@ fn dns_thread() {
 
 fn dns_report(server: core::net::IpAddr, r: &Result<dns::Answer, String>) -> (String, String) {
     match r {
-        Err(e) => (e.clone(), format!("Server: {}\n{}\n", server, e)),
+        Err(e) => (e.clone(), tr!("Server: {}\n{}\n", server, e)),
         Ok(a) => {
             let n = a.records.iter().filter(|x| x.section == 0).count();
             let summary = if a.rcode != 0 {
-                format!("Fehlercode {} · {} ms · {}", a.rcode, a.time_ms, server)
+                tr!("Error code {} · {} ms · {}", a.rcode, a.time_ms, server)
             } else {
-                format!("{} {} · {} ms · {}", n, if n == 1 { "Eintrag" } else { "Einträge" }, a.time_ms, server)
+                tr!("{} {} · {} ms · {}", n, if n == 1 { "record" } else { "records" }, a.time_ms, server)
             };
-            let mut detail = format!("Server: {} · Antwortcode {} · {} ms\n\n", server, a.rcode, a.time_ms);
+            let mut detail = tr!("Server: {} · response code {} · {} ms\n\n", server, a.rcode, a.time_ms);
             for x in &a.records {
                 let land = if x.rtype == dns::T_A || x.rtype == dns::T_AAAA {
-                    x.data.trim().parse().ok().and_then(crate::geo::code).map(|c| format!("  [{}]", c)).unwrap_or_default()
+                    x.data.trim().parse().ok().and_then(crate::geo::code).map(|c| tr!("  [{}]", c)).unwrap_or_default()
                 } else {
                     String::new()
                 };
-                detail.push_str(&format!("{}  {}  {}s  {}{}\n", x.name, dns::type_name(x.rtype), x.ttl, x.data, land));
+                detail.push_str(&tr!("{}  {}  {}s  {}{}\n", x.name, dns::type_name(x.rtype), x.ttl, x.data, land));
             }
             (summary, detail)
         }
@@ -591,7 +590,7 @@ pub fn read_ifaces() -> IfInfo {
         let name = String::from(core::str::from_utf8(&e[2..2 + nl]).unwrap_or("?"));
         let method = match e[0] {
             0 => "DHCP",
-            1 => "Statisch",
+            1 => "Static",
             2 => "Loopback",
             _ => "?",
         };

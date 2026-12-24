@@ -25,9 +25,9 @@ pub enum Ref {
 impl Ref {
     pub fn label(self) -> &'static str {
         match self {
-            Ref::Router => "laut Router",
-            Ref::Ipv6 => "laut eigener IPv6-Adresse",
-            Ref::Remembered => "gemerkt",
+            Ref::Router => "according to the router",
+            Ref::Ipv6 => "according to the own IPv6 address",
+            Ref::Remembered => "remembered",
         }
     }
 }

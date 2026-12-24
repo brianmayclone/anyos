@@ -23,12 +23,12 @@ static NOTICE: Lock<Option<String>> = Lock::new(None);
 pub fn start(pool: &mut Pool, ip: core::net::IpAddr, port: u16, udp: bool) -> Result<(), String> {
     util::check_scan_ip(ip)?;
     if pool.busy() || JOB.lock().is_some() {
-        return Err(String::from("Eine Prüfung läuft noch – einen Moment"));
+        return Err(String::from("A check is still running – one moment"));
     }
     *JOB.lock() = Some((ip, port, udp));
     if !pool.spawn(worker, "sonar-check") {
         *JOB.lock() = None;
-        return Err(String::from("Prüfung konnte nicht gestartet werden"));
+        return Err(String::from("The check could not be started"));
     }
     Ok(())
 }
@@ -47,9 +47,9 @@ pub fn take_notice() -> Option<String> {
 
 pub fn state_text(s: State) -> &'static str {
     match s {
-        State::Open => "erreichbar (offen)",
-        State::Closed => "geschlossen",
-        State::Filtered => "keine Antwort (gefiltert)",
+        State::Open => "reachable (open)",
+        State::Closed => "closed",
+        State::Filtered => "no answer (filtered)",
     }
 }
 
@@ -79,8 +79,7 @@ fn worker() {
         l.insert(0, Outcome { ip, port, udp, state, ms, at });
         l.truncate(64);
     }
-    *NOTICE.lock() = Some(format!(
-        "{}:{} {} – {} ({} ms) · in der Historie vermerkt",
+    *NOTICE.lock() = Some(tr!("{}:{} {} – {} ({} ms) · noted in the history",
         util::ip_str(&ip),
         port,
         if udp { "UDP" } else { "TCP" },

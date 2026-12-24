@@ -223,8 +223,7 @@ pub fn port(
     if !util::is_local_ip(ip.ip) || state == crate::port_log::State::Filtered {
         return;
     }
-    let subject = format!(
-        "{} · {} {}",
+    let subject = tr!("{} · {} {}",
         ip.display(),
         if udp { "UDP" } else { "TCP" },
         port
@@ -244,8 +243,8 @@ pub fn port(
     observe(
         &subject,
         "port-check",
-        "Port geprüft",
-        "Erreichbarkeit ist kein Nachweis einer sicheren Konfiguration.",
+        "Port checked",
+        "Being reachable does not prove a safe configuration.",
         0,
         false,
     );
@@ -347,7 +346,7 @@ fn passive() {
         };
         drop(routers);
         {let mut m=MODEL.lock();for e in &mut m.evidence {if e.network==n&&e.code=="gateway-mac"{e.current=false;}}}
-        observe(&format!("Gateway {}",util::mac_str(&gw.mac)),"gateway-mac","Router-Adresse hat sich geändert","Gateway-MAC vergleichen. Bei unerwarteter Änderung Verbindung trennen und Router prüfen. Auch Routertausch oder Redundanz kann dies auslösen.",25,changed);
+        observe(&format!("Gateway {}",util::mac_str(&gw.mac)),"gateway-mac","The router address has changed","Compare the gateway MAC. If the change is unexpected, disconnect and check the router. A new router or redundancy can cause this too.",25,changed);
     }
     let wifi = anyos_std::net::wifi_status();
     if wifi.connected {
@@ -361,11 +360,11 @@ fn passive() {
                 WifiSecurity::WpaPersonal => 15,
                 _ => 0,
             };
-            observe("WLAN","wifi-security",if weight>0{"WLAN ohne zeitgemäßen Schutz"}else{"WLAN-Schutz erkannt"},"Im Router WPA2-AES oder WPA3 konfigurieren. PMF und WPS sind mit der vorhandenen Scan-API nicht geprüft.",weight,weight>0);
+            observe("WI-FI","wifi-security",if weight>0{"Wi-Fi without up-to-date protection"}else{"Wi-Fi protection detected"},"Set WPA2-AES or WPA3 in the router. PMF and WPS are not checked with the available scan API.",weight,weight>0);
         }
     }
     MODEL.lock().checkpoint(&n, &util::date_label());
-    *STATUS.lock() = "Passiver Check abgeschlossen".into();
+    *STATUS.lock() = "Passive check finished".into();
     RUN.store(false, Ordering::Release);
     persist();
 }
@@ -442,8 +441,8 @@ pub fn persist() {
 }
 pub fn report(redact: bool) -> String {
     let (rows, accepted, history, score) = snapshot();
-    let mut out=format!("anySonar Sicherheitsübersicht\n{}\nBefundwert {:?}, ausschließlich erneut geprüfte Bereiche.\n",util::date_label(),score);
-    out.push_str("Nicht geprüft: Bluetooth, USB, Paketmitschnitt, WPS/PMF, DHCP-Angebote. ARP-Cache erlaubt keine Aussage über alle empfangenen Frames. DNS-Unterschiede sind kein Angriffsbeweis.\n");
+    let mut out=tr!("anySonar security overview\n{}\nFinding score {}, only areas that were checked again.\n",util::date_label(),format_args!("{:?}", score));
+    out.push_str(crate::tr::t("Not checked: Bluetooth, USB, packet capture, WPS/PMF, DHCP offers. The ARP cache says nothing about all received frames. DNS differences do not prove an attack.\n"));
     for e in rows.iter().filter(|e| e.active) {
         let subject = &e.subject;
         let reason = accepted
@@ -455,30 +454,28 @@ pub fn report(redact: bool) -> String {
             out.push_str(&crate::security_model::redacted_line(e, !reason.is_empty()));
             continue;
         }
-        out.push_str(&format!(
-            "{} · {} · {} · {}\n{}\n",
+        out.push_str(&tr!("{} · {} · {} · {}\n{}\n",
             subject,
             e.title,
             e.at,
-            if e.current { "aktuell" } else { "historisch" },
+            if e.current { "current" } else { "past" },
             e.remedy
         ));
         if !reason.is_empty() {
             out.push_str(if redact {
-                "Akzeptiert (Begründung geschwärzt)\n"
+                "Accepted (reason redacted)\n"
             } else {
                 reason
             });
             out.push('\n');
         }
     }
-    out.push_str("\nVerlauf\n");
+    out.push_str(crate::tr::t("\nHistory\n"));
     for h in history.iter().rev().take(20) {
         if redact {
-            out.push_str(&format!("{} / 100 · {} Prüfungen\n", h.score, h.checks));
+            out.push_str(&tr!("{} / 100 · {} checks\n", h.score, h.checks));
         } else {
-            out.push_str(&format!(
-                "{} · {} / 100 · {} Prüfungen\n",
+            out.push_str(&tr!("{} · {} / 100 · {} checks\n",
                 h.at, h.score, h.checks
             ));
         }

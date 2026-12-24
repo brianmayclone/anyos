@@ -22,15 +22,15 @@ fn recv(fd:u32,buf:&mut[u8])->i32 {
 }
 pub fn inspect(ip:impl Into<core::net::IpAddr>,port:u16,host:&str)->(String,String) {
     let fd=util::connect_ip(ip.into(),port,1200);
-    if fd==u32::MAX {return (String::from("TLS-Metadaten: Verbindung fehlgeschlagen"),String::new());}
+    if fd==u32::MAX {return (String::from("TLS metadata: connection failed"),String::new());}
     SOCKETS.lock().push((fd,util::now_ms().wrapping_add(5000)));
     libtls::set_transport(send,recv,util::sleep,anyos_std::sys::random);
     let handle=libtls::connect(fd,host);
     let result=if handle>0 {
         let cert=libtls::peer_certificate(handle as u32);
         libtls::close(handle as u32);
-        (port_certificate::names(&cert).unwrap_or_else(||String::from("TLS verbunden · Zertifikatnamen nicht verfügbar · Vertrauen nicht geprüft")),port_rules::raw_text(&cert))
-    }else{(String::from("TLS-Zertifikat nicht gelesen (Handshake/Timeout); kein Urteil über das Zertifikat"),String::new())};
+        (port_certificate::names(&cert).unwrap_or_else(||String::from("TLS connected · certificate names not available · trust not checked")),port_rules::raw_text(&cert))
+    }else{(String::from("TLS certificate not read (handshake/timeout); no verdict on the certificate"),String::new())};
     SOCKETS.lock().retain(|s|s.0!=fd);
     anyos_std::net::tcp_close(fd);
     result
@@ -82,19 +82,19 @@ pub fn inspect_verified_target(target:&crate::address::Target,port:u16,host:&str
  inspect_verified_at(target.ip,port,&canonical,roots,days,seconds)
 }
 pub fn inspect_verified_at(ip:core::net::IpAddr,port:u16,host:&str,roots:&[Vec<u8>],days:u32,seconds:u32)->String {
- let fd=util::connect_ip(ip,port,1200);if fd==u32::MAX{return String::from("TLS-Verbindung fehlgeschlagen");}
+ let fd=util::connect_ip(ip,port,1200);if fd==u32::MAX{return String::from("TLS connection failed");}
  SOCKETS.lock().push((fd,util::now_ms().wrapping_add(5000)));
  libtls::set_transport(send,recv,util::sleep,anyos_std::sys::random);
  let handle=libtls::connect(fd,host);
  let result=if handle>0 {let cert=libtls::peer_certificate(handle as u32);let negotiated=libtls::negotiated(handle as u32);let chain=libtls::peer_chain(handle as u32);libtls::close(handle as u32);
  let mut metadata=port_certificate::names(&cert).unwrap_or_default();
- if let Some((_,end))=port_certificate::validity(&cert){if let Some(last)=port_certificate::calendar_days(end[0],end[1],end[2]){metadata.push_str(&anyos_std::format!(" · gültig bis {:04}-{:02}-{:02} · {} Tage",end[0],end[1],end[2],last as i64-days as i64));}}
+ if let Some((_,end))=port_certificate::validity(&cert){if let Some(last)=port_certificate::calendar_days(end[0],end[1],end[2]){metadata.push_str(&tr!(" · valid until {}-{}-{} · {} days",format_args!("{:04}", end[0]),format_args!("{:02}", end[1]),format_args!("{:02}", end[2]),last as i64-days as i64));}}
  let mut validation=Err(62);for root in roots {validation=port_certificate::verify_chain(&chain,root,host,days,seconds);if validation.is_ok(){break;}}
- if validation.is_ok(){metadata=metadata.replace(" · nicht als vertrauenswürdig geprüft","");}
- let text=match validation {Ok(())=>String::from("Vertrauen, Hostname und Gültigkeit gegen gewählte CA bestätigt"),Err(code)=>anyos_std::format!("Zertifikatprüfung fehlgeschlagen (BearSSL {})",code)};
- crate::security::observe(host,"certificate-validation","Zertifikatprüfung fehlgeschlagen","Zertifikatskette, Hostname, Systemzeit und gewählte CA prüfen.",8,validation.is_err());
- anyos_std::format!("{} · {} · {}",text,negotiated,metadata)
- }else{String::from("TLS-Handshake fehlgeschlagen; Zertifikat nicht geprüft")};
+ if validation.is_ok(){metadata=metadata.replace(" · trust not checked","");}
+ let text=match validation {Ok(())=>String::from("Trust, host name and validity confirmed against the selected CA"),Err(code)=>tr!("Certificate check failed (BearSSL {})",code)};
+ crate::security::observe(host,"certificate-validation","Certificate check failed","Check certificate chain, host name, system time and the selected CA.",8,validation.is_err());
+ tr!("{} · {} · {}",text,negotiated,metadata)
+ }else{String::from("TLS handshake failed; certificate not checked")};
  SOCKETS.lock().retain(|s|s.0!=fd);anyos_std::net::tcp_close(fd);result
 }
 

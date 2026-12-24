@@ -49,11 +49,11 @@ pub fn start(pool: &mut Pool, directory: &str) -> Result<(), &'static str> {
         || directory.contains('\0')
         || directory.len() > 200
     {
-        return Err("Absoluten Ordnerpfad eingeben");
+        return Err("Enter an absolute folder path");
     }
     let mut s = STATE.lock();
     if s.running {
-        return Err("Messung läuft bereits");
+        return Err("A measurement is already running");
     }
     // A fresh private directory prevents truncating any existing user file.
     let path = format!(
@@ -75,13 +75,13 @@ pub fn start(pool: &mut Pool, directory: &str) -> Result<(), &'static str> {
     s.read_ok = false;
     s.write_ms = 0;
     s.read_ms = 0;
-    s.message = String::from("Schreiben: 32 MiB");
+    s.message = String::from("Writing: 32 MiB");
     CANCEL.store(false, Ordering::Release);
     drop(s);
     if !pool.spawn(run, "sonar-speed") {
         let mut s = STATE.lock();
         s.running = false;
-        return Err("Worker konnte nicht starten");
+        return Err("The worker could not start");
     }
     Ok(())
 }
@@ -90,7 +90,7 @@ fn run() {
     if anyos_std::fs::mkdir(&dir) != 0 {
         let mut s = STATE.lock();
         s.running = false;
-        s.message = String::from("Testordner konnte nicht angelegt werden");
+        s.message = String::from("The test folder could not be created");
         return;
     }
     let path = format!("{}/payload", dir);
@@ -100,13 +100,13 @@ fn run() {
     let mut s = STATE.lock();
     s.running = false;
     s.message = String::from(if removed != 0 || dir_removed != 0 {
-        "Testdatei konnte nicht entfernt werden; Testordner prüfen"
+        "The test file could not be removed; check the test folder"
     } else if CANCEL.load(Ordering::Acquire) {
-        "Abgebrochen; Testdatei entfernt"
+        "Canceled; test file removed"
     } else if let Some(e) = error {
         e
     } else {
-        "Fertig; Dateisystem- und Cache-Durchsatz, keine reine Leitungsmessung"
+        "Finished; file system and cache throughput, not a pure line measurement"
     });
     drop(s);
     save_history();
@@ -115,7 +115,7 @@ fn measure(path: &str) -> Option<&'static str> {
     use anyos_std::fs;
     let fd = fs::open(path, fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC);
     if fd == u32::MAX {
-        return Some("Testdatei konnte nicht geöffnet werden");
+        return Some("The test file could not be opened");
     }
     let block = [0xA7u8; 16384];
     let start = util::now_ms();
@@ -127,7 +127,7 @@ fn measure(path: &str) -> Option<&'static str> {
         let n = fs::write(fd, &block);
         if n == 0 || n == u32::MAX || n as usize > block.len() {
             fs::close(fd);
-            return Some("Schreibfehler");
+            return Some("Write error");
         }
         total += n as u64;
         STATE.lock().bytes = total;
@@ -135,13 +135,13 @@ fn measure(path: &str) -> Option<&'static str> {
     fs::close(fd);
     STATE.lock().write_ms = util::now_ms().wrapping_sub(start).max(1);
     if total < LIMIT {
-        return Some("Schreibmessung unvollständig oder Zeitlimit erreicht");
+        return Some("Write measurement incomplete or time limit reached");
     }
     STATE.lock().write_ok = true;
-    STATE.lock().message = String::from("Lesen: 32 MiB");
+    STATE.lock().message = String::from("Reading: 32 MiB");
     let fd = fs::open(path, 0);
     if fd == u32::MAX {
-        return Some("Lesetest konnte nicht starten");
+        return Some("The read test could not start");
     }
     let start = util::now_ms();
     let mut got = 0;
@@ -160,7 +160,7 @@ fn measure(path: &str) -> Option<&'static str> {
     fs::close(fd);
     STATE.lock().read_ms = util::now_ms().wrapping_sub(start).max(1);
     if got != total {
-        Some("Lesemessung unvollständig oder Zeitlimit erreicht")
+        Some("Read measurement incomplete or time limit reached")
     } else {
         STATE.lock().read_ok = true;
         None
@@ -176,11 +176,11 @@ pub fn peer_start(
     server: bool,
 ) -> Result<(), &'static str> {
     if port < 1024 {
-        return Err("Testport muss mindestens 1024 sein");
+        return Err("The test port must be at least 1024");
     }
     let mut s = STATE.lock();
     if s.running {
-        return Err("Messung läuft bereits");
+        return Err("A measurement is already running");
     }
     s.running = true;
     s.baseline_ms = 0;
@@ -202,15 +202,15 @@ pub fn peer_start(
         port
     );
     s.message = String::from(if server {
-        "Warte bis zu 30 Sekunden auf Gegenstelle"
+        "Waiting up to 30 seconds for the peer"
     } else {
-        "Verbinde Gegenstelle"
+        "Connecting to the peer"
     });
     CANCEL.store(false, Ordering::Release);
     drop(s);
     if !pool.spawn(peer_run, "sonar-speed-peer") {
         STATE.lock().running = false;
-        return Err("Worker konnte nicht starten");
+        return Err("The worker could not start");
     }
     Ok(())
 }
@@ -224,7 +224,7 @@ fn peer_run() {
     if server {
         let listener = anyos_std::net::tcp_listen(port, 4);
         if listener == u32::MAX {
-            finish_peer("Testport kann nicht geöffnet werden");
+            finish_peer("The test port cannot be opened");
             return;
         }
         let begin = util::now_ms();
@@ -264,11 +264,11 @@ fn peer_run() {
         anyos_std::net::tcp_close(fd);
     }
     finish_peer(if CANCEL.load(Ordering::Acquire) {
-        "Abgebrochen"
+        "Canceled"
     } else if ok {
-        "LAN-Messung mit 4 Streams abgeschlossen"
+        "LAN measurement with 4 streams finished"
     } else {
-        "Gegenstelle, Protokoll oder Zeitlimit prüfen"
+        "Check peer, protocol or time limit"
     });
 }
 fn multi_transfer(sockets: &[u32], send: bool, limit: u64, record: bool) -> bool {
@@ -342,13 +342,13 @@ fn finish_peer(message: &str) {
 pub fn http_start(pool: &mut Pool, url: &str) -> Result<(), &'static str> {
     let rest = url
         .strip_prefix("http://")
-        .ok_or("Mess-Endpunkt als http://host:port/pfad angeben")?;
+        .ok_or("Enter the test endpoint as http://host:port/path")?;
     if rest.is_empty() || rest.contains(['\r', '\n', '\0', '@', '|']) {
-        return Err("Ungültiger Mess-Endpunkt");
+        return Err("Invalid test endpoint");
     }
     let mut s = STATE.lock();
     if s.running {
-        return Err("Messung läuft bereits");
+        return Err("A measurement is already running");
     }
     s.running = true;
     s.baseline_ms = 0;
@@ -364,12 +364,12 @@ pub fn http_start(pool: &mut Pool, url: &str) -> Result<(), &'static str> {
     s.read_ms = 0;
     s.write_ok = false;
     s.read_ok = false;
-    s.message = String::from("HTTP-Messung zum gewählten Endpunkt");
+    s.message = String::from("HTTP measurement to the selected endpoint");
     CANCEL.store(false, Ordering::Release);
     drop(s);
     if !pool.spawn(http_run, "sonar-speed-http") {
         STATE.lock().running = false;
-        return Err("Worker konnte nicht starten");
+        return Err("The worker could not start");
     }
     Ok(())
 }
@@ -383,7 +383,7 @@ fn http_run() {
     let target = match util::resolve_target(host) {
         Ok(t) => t,
         Err(_) => {
-            finish_peer("Mess-Endpunkt nicht auflösbar");
+            finish_peer("Test endpoint not resolvable");
             return;
         }
     };
@@ -391,7 +391,7 @@ fn http_run() {
     let fd = util::connect_ip(target.ip, port, 2000);
     STATE.lock().baseline_ms = util::now_ms().wrapping_sub(baseline_start);
     if fd == u32::MAX {
-        finish_peer("Mess-Endpunkt nicht erreichbar");
+        finish_peer("Test endpoint not reachable");
         return;
     }
     let request = format!(
@@ -410,15 +410,15 @@ fn http_run() {
     }
     if !ok || !body || total == 0 {
         ping_stop(sampler);
-        finish_peer("HTTP-Download fehlgeschlagen (Status/Header/Timeout)");
+        finish_peer("HTTP download failed (status/header/timeout)");
         return;
     }
     let uploaded = parallel_upload(target.ip, port, authority, path);
     ping_stop(sampler);
     finish_peer(if uploaded {
-        "HTTP-Download und bestätigter Upload abgeschlossen"
+        "HTTP download and confirmed upload finished"
     } else {
-        "HTTP-Upload unvollständig oder nicht bestätigt"
+        "HTTP upload incomplete or not confirmed"
     });
 }
 

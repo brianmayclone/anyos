@@ -18,7 +18,7 @@ impl Target {
         let text = if bracketed {
             text.strip_prefix('[')
                 .and_then(|s| s.strip_suffix(']'))
-                .ok_or_else(|| String::from("Ungültige IPv6-Klammern; Port separat angeben"))?
+                .ok_or_else(|| String::from("Invalid IPv6 brackets; enter the port separately"))?
         } else {
             text
         };
@@ -30,7 +30,7 @@ impl Target {
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
                 {
-                    return Err(String::from("Ungültige IPv6-Zone"));
+                    return Err(String::from("Invalid IPv6 zone"));
                 }
                 (ip, Some(String::from(zone)))
             }
@@ -38,9 +38,9 @@ impl Target {
         };
         let ip: IpAddr = literal
             .parse()
-            .map_err(|_| String::from("Ungültige IP-Adresse"))?;
+            .map_err(|_| String::from("Invalid IP address"))?;
         if bracketed && !matches!(ip, IpAddr::V6(_)) {
-            return Err(String::from("Klammern sind nur für IPv6 zulässig"));
+            return Err(String::from("Brackets are only allowed for IPv6"));
         }
         let ip = match ip {
             IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
@@ -50,7 +50,7 @@ impl Target {
             v4 => v4,
         };
         if zone.is_some() && !matches!(ip, IpAddr::V6(_)) {
-            return Err(String::from("Eine Zone ist nur für IPv6 zulässig"));
+            return Err(String::from("A zone is only allowed for IPv6"));
         }
         Ok(Self { ip, zone })
     }
@@ -74,12 +74,12 @@ impl Target {
     pub fn check_transport(&self) -> Result<(), String> {
         if self.zone.is_none() && matches!(self.ip, IpAddr::V6(ip) if ip.is_unicast_link_local()) {
             return Err(String::from(
-                "IPv6-Link-Local benötigt eine Schnittstelle, z. B. %eth0",
+                "IPv6 link-local needs an interface, for example %eth0",
             ));
         }
         if self.ip.is_unspecified() || self.ip.is_multicast() {
             return Err(String::from(
-                "Bitte eine einzelne Unicast-Zieladresse angeben",
+                "Enter a single unicast target address",
             ));
         }
         Ok(())
@@ -143,7 +143,7 @@ impl Family {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Automatisch",
+            Self::Auto => "Automatic",
             Self::V4 => "IPv4",
             Self::V6 => "IPv6",
         }

@@ -1,36 +1,19 @@
 //! Speedtest result panel. Input and start/cancel actions are owned by the main UI.
 use crate::{
-    gfx::{Fb, FONT_BOLD, FONT_REG},
+    gfx::{Fb, FONT_REG},
     speed,
     ui::{self, Rect},
 };
 use anyos_std::format;
 pub fn draw(fb: &mut Fb, area: Rect) {
     let s = speed::STATE.lock();
-    fb.text(
-        area.x + 20,
-        area.y + 18,
-        22,
-        FONT_BOLD,
-        ui::TEXT,
-        "Speedtest · Durchsatz",
-    );
-    fb.text_fit(
-        area.x + 20,
-        area.y + 56,
-        14,
-        FONT_REG,
-        ui::TEXT_DIM,
-        "32 MiB pro Richtung · LAN-Gegenstelle, HTTP-Endpunkt oder Testlaufwerk.",
-        area.w - 40,
-    );
     fb.text_fit(
         area.x + 20,
         area.y + 84,
         14,
         FONT_REG,
         ui::YELLOW,
-        "Laufwerksergebnisse enthalten Cacheeffekte. TCP/HTTP misst Nutzdaten, kein iperf-Protokoll.",
+        "Drive results include cache effects. TCP/HTTP measures payload, not the iperf protocol.",
         area.w - 40,
     );
     fb.text_fit(
@@ -55,11 +38,10 @@ pub fn draw(fb: &mut Fb, area: Rect) {
         18,
         FONT_REG,
         ui::TEXT,
-        &format!(
-            "Schreiben: {} MB/s · {} Mbit/s{}",
+        &tr!("Write: {} MB/s · {} Mbit/s{}",
             write / 1_000_000,
             write / 125_000,
-            if s.write_ok { "" } else { " (unvollständig)" }
+            if s.write_ok { "" } else { " (incomplete)" }
         ),
     );
     fb.text(
@@ -68,11 +50,10 @@ pub fn draw(fb: &mut Fb, area: Rect) {
         18,
         FONT_REG,
         ui::TEXT,
-        &format!(
-            "Lesen: {} MB/s · {} Mbit/s{}",
+        &tr!("Read: {} MB/s · {} Mbit/s{}",
             read / 1_000_000,
             read / 125_000,
-            if s.read_ok { "" } else { " (unvollständig)" }
+            if s.read_ok { "" } else { " (incomplete)" }
         ),
     );
     fb.text_fit(
@@ -90,16 +71,16 @@ pub fn draw(fb: &mut Fb, area: Rect) {
         12,
         FONT_REG,
         ui::TEXT_DIM,
-        &format!("TCP-Verbindungszeit vor Messung {} ms", s.baseline_ms),
+        &tr!("TCP connection time before the measurement {} ms", s.baseline_ms),
         area.w - 40,
     );
     let baseline = if s.ping_baseline_us == u32::MAX {
-        anyos_std::String::from("unbekannt")
+        anyos_std::String::from("unknown")
     } else {
         format!("{} ms", s.ping_baseline_us / 1000)
     };
     let loaded = if s.ping_loaded_us == u32::MAX {
-        anyos_std::String::from("unbekannt")
+        anyos_std::String::from("unknown")
     } else {
         format!("{} ms", s.ping_loaded_us / 1000)
     };
@@ -109,14 +90,13 @@ pub fn draw(fb: &mut Fb, area: Rect) {
         12,
         FONT_REG,
         ui::TEXT_DIM,
-        &format!(
-            "ICMP · vorher {} · unter Last max. {} · Verlust {}/{}",
+        &tr!("ICMP · before {} · under load at most {} · loss {}/{}",
             baseline, loaded, s.ping_lost, s.ping_sent
         ),
         area.w - 40,
     );
     } else {
-        fb.text_fit(area.x+20,area.y+150,15,FONT_REG,ui::TEXT_DIM,"Noch keine Messung gestartet. Modus und Gegenstelle oben auswählen.",area.w-40);
+        fb.text_fit(area.x+20,area.y+150,15,FONT_REG,ui::TEXT_DIM,"No measurement started yet. Choose mode and peer above.",area.w-40);
     }
     drop(s);
     let history = crate::store::section("speed_history");
@@ -128,8 +108,7 @@ pub fn draw(fb: &mut Fb, area: Rect) {
                 11,
                 FONT_REG,
                 ui::TEXT_DIM,
-                &format!(
-                    "{} · ↓ {} Mbit/s · ↑ {} Mbit/s",
+                &tr!("{} · ↓ {} Mbit/s · ↑ {} Mbit/s",
                     item["time"].as_str().unwrap_or(""),
                     item["download_bps"].as_i64().unwrap_or(0) / 125000,
                     item["upload_bps"].as_i64().unwrap_or(0) / 125000

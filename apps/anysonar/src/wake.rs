@@ -10,10 +10,10 @@ pub static STATUS: Lock<String> = Lock::new(String::new());
 static TARGET: Lock<(core::net::IpAddr,[u8;6])> = Lock::new((crate::address::UNRESOLVED,[0;6]));
 pub fn start(pool: &mut util::Pool, ip: core::net::IpAddr) -> Result<(), String> {
     if pool.busy() || RUN.load(Ordering::Acquire) {
-        return Err("Wake-on-LAN läuft bereits".into());
+        return Err("Wake-on-LAN is already running".into());
     }
     if !util::is_local_ip(ip) {
-        return Err("Wake-on-LAN ist nur im eigenen Netz möglich".into());
+        return Err("Wake-on-LAN only works in your own network".into());
     }
     let mac = scan::ST
         .lock()
@@ -21,16 +21,16 @@ pub fn start(pool: &mut util::Pool, ip: core::net::IpAddr) -> Result<(), String>
         .iter()
         .find(|d| d.ip == ip && d.link==util::active_link())
         .map(|d| d.mac)
-        .ok_or("Gerät nicht gefunden")?;
-    wol::packet(mac).ok_or("Keine geeignete MAC-Adresse bekannt")?;
+        .ok_or("Device not found")?;
+    wol::packet(mac).ok_or("No suitable MAC address known")?;
     let cfg = util::net_cfg();
-    wol::broadcast(cfg.ip,cfg.mask).ok_or("Wake-on-LAN benötigt einen IPv4-Broadcast-Sendeweg auf diesem Link")?;
+    wol::broadcast(cfg.ip,cfg.mask).ok_or("Wake-on-LAN needs an IPv4 broadcast path on this link")?;
     *TARGET.lock() = (ip, mac);
-    *STATUS.lock() = format!("Wecke {}…", util::ip_str(&ip));
+    *STATUS.lock() = tr!("Waking {}…", util::ip_str(&ip));
     RUN.store(true, Ordering::Release);
     if !pool.spawn(worker, "sonar-wol") {
         RUN.store(false, Ordering::Release);
-        return Err("Konnte Wake-on-LAN nicht starten".into());
+        return Err("Wake-on-LAN could not be started".into());
     }
     Ok(())
 }
@@ -66,10 +66,10 @@ fn worker() {
         Some(false)
     })();
     *STATUS.lock() = match result {
-        Some(true) => format!("{} ist wach", util::ip_str(&ip)),
-        Some(false) if !RUN.load(Ordering::Relaxed) => String::from("Wake-on-LAN abgebrochen"),
-        Some(false) => String::from("Keine Antwort – Wake-on-LAN im BIOS und Netzadapter prüfen"),
-        None => String::from("Magic Packet konnte nicht gesendet werden"),
+        Some(true) => tr!("{} is awake", util::ip_str(&ip)),
+        Some(false) if !RUN.load(Ordering::Relaxed) => String::from("Wake-on-LAN canceled"),
+        Some(false) => String::from("No answer – check Wake-on-LAN in the BIOS and network adapter"),
+        None => String::from("The magic packet could not be sent"),
     };
     scan::checkpoint();
     RUN.store(false, Ordering::Release);

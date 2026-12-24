@@ -387,20 +387,20 @@ fn nvme_discover(ip: [u8; 4], port: u16) -> Vec<String> {
 /// Re-query the selected discovery endpoint. No normal I/O session is opened.
 pub fn inspect(source: &str) -> Result<(Vec<String>, core::net::IpAddr), String> {
     if source.chars().any(|c| c.is_control()) {
-        return Err("Ungültige Storage-Adresse".into());
+        return Err("Invalid storage address".into());
     }
-    let (scheme, rest) = source.split_once("://").ok_or("Storage-Protokoll fehlt")?;
+    let (scheme, rest) = source.split_once("://").ok_or("Storage protocol missing")?;
     let authority = rest.split('/').next().unwrap_or("");
     if authority.contains('@') {
-        return Err("Keine Zugangsdaten in Storage-Adressen".into());
+        return Err("No sign-in data in storage addresses".into());
     }
     let default = match scheme {
         "iscsi" => 3260,
         "nvme+tcp" => 8009,
-        _ => return Err("Storage-Protokoll unbekannt".into()),
+        _ => return Err("Storage protocol unknown".into()),
     };
     let (host, port) = if let Some((h, p)) = authority.rsplit_once(':') {
-        (h, p.parse::<u16>().map_err(|_| "Port ungültig")?)
+        (h, p.parse::<u16>().map_err(|_| "Invalid port")?)
     } else {
         (authority, default)
     };
@@ -410,16 +410,16 @@ pub fn inspect(source: &str) -> Result<(Vec<String>, core::net::IpAddr), String>
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
     {
-        return Err("Storage-Server ungültig".into());
+        return Err("Storage server invalid".into());
     }
-    let ip = crate::util::resolve(host).ok_or("Storage-Server nicht auflösbar")?;
+    let ip = crate::util::resolve(host).ok_or("Storage server not resolvable")?;
     let out = if scheme == "iscsi" {
         iscsi(ip, port)
     } else {
         nvme_discover(ip, port)
     };
     if out.is_empty() {
-        Err("Discovery fehlgeschlagen. Protokoll, Port oder Zugriff prüfen. Kein Blockgerät eingebunden.".into())
+        Err("Discovery failed. Check protocol, port or access. No block device attached.".into())
     } else {
         Ok((out, ip.into()))
     }

@@ -37,7 +37,7 @@ const BANDS: [(u32, f32, f32, &str); 5] = [
     (5_000, 0.38, 0.54, "5 ms"),
     (20_000, 0.56, 0.70, "20 ms"),
     (100_000, 0.72, 0.84, "100 ms"),
-    (u32::MAX, 0.86, 0.96, "langsam"),
+    (u32::MAX, 0.86, 0.96, "slow"),
 ];
 
 fn hash(ip: &[u8]) -> u32 {
@@ -456,25 +456,25 @@ impl Radar {
         let mut lines: Vec<(anyos_std::String, u32, u16, u32)> = Vec::new();
         lines.push((d.title(), ui::TEXT, 14, FONT_BOLD));
         lines.push((d.address_label(), ui::CYAN, 13, crate::gfx::FONT_MONO));
-        let state = if d.is_new { "NEU · noch nicht als bekannt markiert" } else if d.online { "online" } else { "offline" };
-        lines.push((format!("{} · {}", d.kind.label(), state), if d.is_new { ui::YELLOW } else if d.online { ui::GREEN } else { ui::TEXT_FAINT }, 12, FONT_REG));
+        let state = if d.is_new { "NEW · not marked as known yet" } else if d.online { "online" } else { "offline" };
+        lines.push((tr!("{} · {}", d.kind.label(), state), if d.is_new { ui::YELLOW } else if d.online { ui::GREEN } else { ui::TEXT_FAINT }, 12, FONT_REG));
         if !d.vendor.is_empty() {
-            lines.push((format!("Hersteller: {}", d.vendor), ui::TEXT_DIM, 11, FONT_REG));
+            lines.push((tr!("Manufacturer: {}", d.vendor), ui::TEXT_DIM, 11, FONT_REG));
         }
         if d.mac != [0; 6] {
             lines.push((format!("MAC {}", crate::util::mac_str(&d.mac)), ui::TEXT_DIM, 11, crate::gfx::FONT_MONO));
         }
         if !d.name.is_empty() && !d.name_src.is_empty() {
-            lines.push((format!("Name via {}", d.name_src), ui::TEXT_FAINT, 11, FONT_REG));
+            lines.push((tr!("Name via {}", d.name_src), ui::TEXT_FAINT, 11, FONT_REG));
         }
         if let Some(p) = &d.product {
-            lines.push((format!("Gerät: {} (ca. {} %)", p.name, p.confidence), ui::TEXT_DIM, 11, FONT_REG));
+            lines.push((tr!("Device: {} (about {} %)", p.name, p.confidence), ui::TEXT_DIM, 11, FONT_REG));
         }
         if let Some(o) = &d.os {
-            lines.push((format!("System: {} (ca. {} %)", o.label, o.confidence), ui::TEXT_DIM, 11, FONT_REG));
+            lines.push((tr!("System: {} (about {} %)", o.label, o.confidence), ui::TEXT_DIM, 11, FONT_REG));
         }
         lines.push((
-            if d.rtt_us == u32::MAX { anyos_std::String::from("Keine Ping-Antwort") } else { format!("Antwortzeit {} · Verlust {} %", crate::util::fmt_us(d.rtt_us), d.loss_pct()) },
+            if d.rtt_us == u32::MAX { anyos_std::String::from("No ping answer") } else { tr!("Response time {} · Loss {} %", crate::util::fmt_us(d.rtt_us), d.loss_pct()) },
             ui::latency_color(d.rtt_us),
             12,
             FONT_BOLD,
@@ -482,15 +482,15 @@ impl Radar {
         if !d.ports.is_empty() {
             let list: Vec<anyos_std::String> = d.ports.iter().take(8).map(|p| {
                 let n = crate::ports::service_name(*p, crate::ports::Proto::Tcp);
-                if n.is_empty() { format!("{}", p) } else { format!("{} {}", p, n) }
+                if n.is_empty() { format!("{}", p) } else { tr!("{} {}", p, n) }
             }).collect();
             let more = if d.ports.len() > 8 { format!(" +{}", d.ports.len() - 8) } else { anyos_std::String::new() };
-            lines.push((format!("Ports: {}{}", list.join(", "), more), ui::TEAL, 11, FONT_REG));
+            lines.push((tr!("Ports: {}{}", list.join(", "), more), ui::TEAL, 11, FONT_REG));
         }
         if !d.last_date.is_empty() {
-            lines.push((format!("Zuletzt gesehen {}", d.last_date), ui::TEXT_FAINT, 11, FONT_REG));
+            lines.push((tr!("Last seen {}", d.last_date), ui::TEXT_FAINT, 11, FONT_REG));
         }
-        let hint = if selected == Some(d.ip) { "Doppelklick: Port-Scan" } else { "Klick: markieren · Doppelklick: Port-Scan" };
+        let hint = if selected == Some(d.ip) { "Double-click: port scan" } else { "Click: mark · Double-click: port scan" };
         lines.push((anyos_std::String::from(hint), ui::TEXT_FAINT, 11, FONT_REG));
         ui::tooltip(&mut ui.fb, ui.mx, ui.my, bounds, &lines);
     }

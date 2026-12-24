@@ -88,7 +88,7 @@ pub fn label(min: u32) -> String {
 }
 /// "Mo", "Di", … of a minute index (1970-01-01 was a Thursday).
 pub fn weekday(min: u32) -> &'static str {
-    ["Do", "Fr", "Sa", "So", "Mo", "Di", "Mi"][((min / 1440) % 7) as usize]
+    ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][((min / 1440) % 7) as usize]
 }
 
 // ── JSON ────────────────────────────────────────────────────────────────────
@@ -231,7 +231,7 @@ fn from_json(v: &Value) -> Vec<Rec> {
 
 pub fn init() {
     let Some(dir) = crate::store::dir() else {
-        *ERROR.lock() = String::from("Kein Benutzerordner: Gerätedaten werden nicht gespeichert");
+        *ERROR.lock() = String::from("No user folder: device data is not saved");
         return;
     };
     let path = format!("{}/devices.json", dir);
@@ -252,7 +252,7 @@ pub fn init() {
             Some(v) if bytes.len() <= MAX_BYTES && v["version"].as_i64() == Some(1) => *DB.lock() = from_json(&v),
             _ => {
                 LOCKED.store(true, Ordering::Release);
-                *ERROR.lock() = String::from("Gerätedaten unlesbar; Original bleibt erhalten");
+                *ERROR.lock() = String::from("Device data unreadable; the original is kept");
             }
         }
     }
@@ -288,7 +288,7 @@ pub fn flush() {
         json
     };
     if json.len() > MAX_BYTES {
-        *ERROR.lock() = String::from("Speicherlimit der Gerätedaten erreicht");
+        *ERROR.lock() = String::from("Storage limit for device data reached");
         return;
     }
     let tmp = format!("{}.tmp", path);
@@ -296,14 +296,14 @@ pub fn flush() {
         anyos_std::fs::chmod(&tmp, 0o600);
         if anyos_std::fs::rename(&tmp, &path) == 0 {
             *ERROR.lock() = if dropped > 0 {
-                format!("Speicherlimit: {} älteste Geräte aus dem Verlauf entfernt", dropped)
+                tr!("Storage limit: removed the {} oldest devices from the history", dropped)
             } else {
                 String::new()
             };
             return;
         }
     }
-    *ERROR.lock() = String::from("Gerätedaten konnten nicht gespeichert werden");
+    *ERROR.lock() = String::from("Device data could not be saved");
     DIRTY.store(true, Ordering::Release);
 }
 

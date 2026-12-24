@@ -112,7 +112,7 @@ impl Device {
         if matches!(ip, core::net::IpAddr::V6(ip) if ip.is_unicast_link_local()) { target.zone = Some(link.clone()); }
         Device {
             device_id, link, address_choice:false,
-            addresses: alloc::vec![crate::inventory::Address::observed(target, "Eingabe", &util::date_label(), now)],
+            addresses: alloc::vec![crate::inventory::Address::observed(target, "Input", &util::date_label(), now)],
             ip,
             mac,
             vendor: names::vendor(&mac),
@@ -218,12 +218,12 @@ impl Device {
             {
                 self.model.clone()
             } else {
-                format!("{} {}", self.vendor.split(' ').next().unwrap_or(""), self.model)
+                tr!("{} {}", self.vendor.split(' ').next().unwrap_or(""), self.model)
             }
         } else if !self.name.is_empty() {
             self.name.clone()
         } else if !self.vendor.is_empty() && !self.vendor.starts_with("Private") {
-            format!("{}-Gerät", self.vendor.split(' ').next().unwrap_or(""))
+            tr!("{} device", self.vendor.split(' ').next().unwrap_or(""))
         } else {
             self.address_label()
         }
@@ -306,7 +306,7 @@ impl Device {
             for row in rows.iter().take(crate::inventory::MAX_ADDRESSES) {
                 if let Some(target) = row["target"].as_str().and_then(|s| crate::address::Target::parse(s).ok()) {
                     if d.addresses.iter().any(|a| a.target == target) { continue; }
-                    d.addresses.push(crate::inventory::Address { target, source: row["source"].as_str().unwrap_or("gespeichert").chars().filter(|c|!c.is_control()).take(80).collect(), first: row["first"].as_str().unwrap_or("").chars().take(32).collect(), last: row["last"].as_str().unwrap_or("").chars().take(32).collect(), online: false, temporary: row["temporary"].as_bool(), seen_ms: None });
+                    d.addresses.push(crate::inventory::Address { target, source: row["source"].as_str().unwrap_or("saved").chars().filter(|c|!c.is_control()).take(80).collect(), first: row["first"].as_str().unwrap_or("").chars().take(32).collect(), last: row["last"].as_str().unwrap_or("").chars().take(32).collect(), online: false, temporary: row["temporary"].as_bool(), seen_ms: None });
                 }
             }
         }
@@ -352,7 +352,7 @@ impl Device {
         d.online = false;
         d.last_seen = util::now_ms().wrapping_sub(60_000);
         d.remembered = true;
-        d.name_src = "gespeichert";
+        d.name_src = "saved";
         if let Some(svcs) = v["services"].as_array() {
             d.services = svcs
                 .iter()
@@ -441,26 +441,26 @@ pub enum Phase {
 impl Phase {
     pub fn label(self) -> &'static str {
         match self {
-            Phase::Idle => "Bereit",
-            Phase::Arp => "ARP-Sweep",
-            Phase::Ping => "ICMP-Ping",
-            Phase::Names => "Namensauflösung",
-            Phase::Ports => "Dienst-Fingerprint",
-            Phase::Live => "Live-Überwachung",
-            Phase::Error => "Fehler",
+            Phase::Idle => "Ready",
+            Phase::Arp => "ARP sweep",
+            Phase::Ping => "ICMP ping",
+            Phase::Names => "Name resolution",
+            Phase::Ports => "Service fingerprint",
+            Phase::Live => "Live monitoring",
+            Phase::Error => "Error",
         }
     }
 
     /// Compact label for narrow status tiles.
     pub fn short(self) -> &'static str {
         match self {
-            Phase::Idle => "Bereit",
+            Phase::Idle => "Ready",
             Phase::Arp => "ARP",
             Phase::Ping => "Ping",
-            Phase::Names => "Namen",
-            Phase::Ports => "Dienste",
+            Phase::Names => "Names",
+            Phase::Ports => "Services",
             Phase::Live => "Live",
-            Phase::Error => "Fehler",
+            Phase::Error => "Error",
         }
     }
 }
@@ -714,10 +714,10 @@ pub(crate) fn observe(ip: core::net::IpAddr, mac: [u8;6], confirmed: bool, age_m
     let label = if d.vendor.is_empty() {
         String::new()
     } else {
-        format!(" · {}", d.vendor)
+        tr!(" · {}", d.vendor)
     };
     st.devices.push(d);
-    feed(&mut st, format!("Gerät entdeckt {}{}", util::ip_str(&ip), label));
+    feed(&mut st, tr!("Device discovered {}{}", util::ip_str(&ip), label));
     true
 }
 
@@ -883,14 +883,14 @@ fn ports_worker() {
                 d.os = Some(OsInfo {
                     label: String::from("anyOS"),
                     confidence: 95,
-                    basis: String::from("dieses Gerät"),
+                    basis: String::from("this device"),
                 });
             }
         });
         if let Some(k) = new_kind {
             if k != Kind::Unknown {
                 let mut st = ST.lock();
-                feed(&mut st, format!("{} erkannt: {}", util::ip_str(&ip), k.label()));
+                feed(&mut st, tr!("{} detected: {}", util::ip_str(&ip), k.label()));
             }
         }
         job_finished();
@@ -917,13 +917,12 @@ fn live_ping_worker() {
         if let Some((on, title)) = went {
             feed(
                 &mut st,
-                format!(
-                    "{} {}",
+                tr!("{} {}",
                     title,
                     if on {
-                        "ist wieder online"
+                        "is online again"
                     } else {
-                        "ist offline gegangen"
+                        "went offline"
                     }
                 ),
             );
@@ -949,9 +948,9 @@ fn coordinator() {
         st.cfg = cfg;
         st.phase = Phase::Error;
         st.status = String::from(if cfg.link {
-            "Keine IPv4- oder IPv6-Adresse konfiguriert"
+            "No IPv4 or IPv6 address configured"
         } else {
-            "Kein Netzwerk-Link"
+            "No network link"
         });
         drop(st);
         RUN.store(false, Ordering::Release);
@@ -987,29 +986,29 @@ fn coordinator() {
         let mut me = Device::new(own, cfg.mac);
         for ip in [cfg6.link_local,cfg6.global].into_iter().filter(|ip| *ip != [0;16]) {
             let target = crate::address::Target { ip: core::net::IpAddr::V6(ip.into()), zone: if ip[0]==0xfe && ip[1]&0xc0==0x80 {Some(me.link.clone())} else {None} };
-            if !me.addresses.iter().any(|a| a.target == target) { me.addresses.push(crate::inventory::Address::observed(target,"lokal",&util::date_label(),util::now_ms())); }
+            if !me.addresses.iter().any(|a| a.target == target) { me.addresses.push(crate::inventory::Address::observed(target,"local",&util::date_label(),util::now_ms())); }
         }
-        for address in &mut me.addresses { address.online = true; address.source = String::from("lokal"); }
+        for address in &mut me.addresses { address.online = true; address.source = String::from("local"); }
         me.is_self = true;
         me.kind = Kind::ThisDevice;
-        me.name = String::from("anyOS (dieses Gerät)");
-        me.name_src = "lokal";
+        me.name = String::from("anyOS (this device)");
+        me.name_src = "local";
         me.named = true;
         me.fingerprinted = true;
         me.rtt_us = 0;
         st.devices.push(me);
         if count > 0 {
             let prefix = util::prefix_len(&cfg.mask);
-            feed(&mut st, format!("Scanne {}/{} ({} Adressen)", util::ip_str(&util::u32_ip(ip & mask)), prefix, count));
+            feed(&mut st, tr!("Scanning {}/{} ({} addresses)", util::ip_str(&util::u32_ip(ip & mask)), prefix, count));
         }
         if cfg6.link_local != [0; 16] || cfg6.global != [0; 16] {
-            feed(&mut st, String::from("IPv6: Nachbar-Cache und Dienstsuche"));
+            feed(&mut st, String::from("IPv6: neighbor cache and service search"));
         }
     }
 
     // Collect the finite neighbor candidates, ARP only when configured.
     if count > 0 {
-        set_phase(Phase::Arp, "Sende ARP-Anfragen an lokale IPv4-Adressen…");
+        set_phase(Phase::Arp, "Sending ARP requests to local IPv4 addresses…");
         let t0 = util::now_ms();
         arp_sweep_range(2);
         util::sleep(600);
@@ -1031,12 +1030,12 @@ fn coordinator() {
     collect_ndp();
     // 2. ICMP latency.
     if running() {
-        set_phase(Phase::Ping, "Messe Antwortzeiten (ICMP)…");
+        set_phase(Phase::Ping, "Measuring response times (ICMP)…");
         run_jobs(pending(|d| !d.is_self), ping_worker, 16);
     }
     // 3. Hostnames.
     if running() {
-        set_phase(Phase::Names, "Löse Hostnamen auf (DNS, mDNS, NetBIOS)…");
+        set_phase(Phase::Names, "Resolving host names (DNS, mDNS, NetBIOS)…");
         run_jobs(pending(|d| d.online && !d.named), names_worker, 12);
     }
     if running() {
@@ -1044,7 +1043,7 @@ fn coordinator() {
     }
     // 4. Service fingerprint.
     if running() {
-        set_phase(Phase::Ports, "Prüfe typische Dienste…");
+        set_phase(Phase::Ports, "Checking typical services…");
         run_jobs(pending(|d| d.online && !d.fingerprinted), ports_worker, 16);
     }
     {
@@ -1052,7 +1051,7 @@ fn coordinator() {
         st.finished = util::now_ms();
         let n = st.devices.len();
         let secs = st.finished.wrapping_sub(st.started) / 1000;
-        feed(&mut st, format!("Scan abgeschlossen: {} Geräte in {} s", n, secs));
+        feed(&mut st, tr!("Scan finished: {} devices in {} s", n, secs));
         if running() && !st.baseline {
             for d in &mut st.devices {
                 d.trusted = true;
@@ -1061,7 +1060,7 @@ fn coordinator() {
             st.baseline = true;
             feed(
                 &mut st,
-                String::from("Erster Scan – Geräte als Ausgangsbestand gespeichert"),
+                String::from("First scan – devices saved as the starting point"),
             );
         }
     }
@@ -1071,11 +1070,11 @@ fn coordinator() {
     }
     checkpoint();
     // 5. Live monitor until stopped.
-    set_phase(Phase::Live, "Überwache Geräte live");
+    set_phase(Phase::Live, "Watching devices live");
     ST.lock().progress = 1000;
     // Passive OS fingerprinting listens to SYNs that reach this host. Root only.
     if crate::osprobe::passive_start() {
-        feed(&mut ST.lock(), String::from("Passiver OS-Fingerprint aktiv (root)"));
+        feed(&mut ST.lock(), String::from("Passive OS fingerprint active (root)"));
     }
     let mut last_sweep = util::now_ms();
     while running() {
@@ -1084,7 +1083,7 @@ fn coordinator() {
         if !current.link || current.mac != cfg.mac || current.ip != cfg.ip || current.mask != cfg.mask || current.gw != cfg.gw
             || util::active_link() != link || current6.link_local != cfg6.link_local || current6.global != cfg6.global || current6.prefix != cfg6.prefix || current6.gateway != cfg6.gateway {
             stop();
-            feed(&mut ST.lock(), String::from("Netz geändert – bitte neu scannen"));
+            feed(&mut ST.lock(), String::from("Network changed – scan again"));
             break;
         }
         let round_start = util::now_ms();
@@ -1131,7 +1130,7 @@ fn coordinator() {
     let mut st = ST.lock();
     if st.phase != Phase::Error {
         st.phase = Phase::Idle;
-        st.status = String::from("Gestoppt");
+        st.status = String::from("Stopped");
     }
 }
 
@@ -1218,11 +1217,11 @@ fn record_history() {
                 d.address_label(),
                 if d.online { "online" } else { "offline" },
                 if name.is_empty() { "–" } else { name },
-                if d.vendor.is_empty() { String::new() } else { format!(" · {}", d.vendor) },
-                if d.is_new && !d.is_self { " · NEU" } else { "" },
+                if d.vendor.is_empty() { String::new() } else { tr!(" · {}", d.vendor) },
+                if d.is_new && !d.is_self { crate::tr::t(" · NEW") } else { "" },
             ));
         }
-        (format!("{} Geräte, {} online, {} neu · {} s", total, online, new, secs), detail)
+        (tr!("{} devices, {} online, {} new · {} s", total, online, new, secs), detail)
     };
     crate::store::activity_add("scan", &util::own_subnet(), &summary, &detail);
 }

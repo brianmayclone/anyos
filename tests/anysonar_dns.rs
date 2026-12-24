@@ -5,6 +5,9 @@ extern crate alloc;
 extern crate self as anyos_std;
 use std::{cell::RefCell, net::IpAddr};
 pub use std::{format, string::String, vec::Vec};
+#[macro_use]
+#[path = "../apps/anysonar/src/tr.rs"]
+mod tr;
 #[path = "../apps/anysonar/src/address.rs"]
 mod address;
 #[path = "../apps/anysonar/src/dns.rs"]

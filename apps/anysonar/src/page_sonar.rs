@@ -27,15 +27,15 @@ fn sorted_devices() -> (Vec<Device>, Phase, u32, String, Option<(u32, String)>, 
 pub fn draw(app: &mut App, area: Rect) {
     let (devs, phase, progress, status, last_feed, started, finished) = sorted_devices();
     let running = scan::RUN.load(Ordering::Relaxed);
-    let body = header(app, area, "Sonar", "Alle Geräte in deinem Netzwerk – identifiziert und live überwacht");
+    let body = header(app, area, "Sonar", "All devices in your network, live");
 
     // Header actions.
     let bw = 150;
     let br = Rect::new(area.right() - bw, area.y + 6, bw, 38);
     if running {
-        ui::button(&mut app.ui, br, "Scan stoppen", Act::ScanStop, BtnStyle::Danger, true);
+        ui::button(&mut app.ui, br, "Stop scan", Act::ScanStop, BtnStyle::Danger, true);
     } else {
-        ui::button(&mut app.ui, br, "Neu scannen", Act::ScanStart, BtnStyle::Primary, !app.scan_pool.busy());
+        ui::button(&mut app.ui, br, "Scan again", Act::ScanStart, BtnStyle::Primary, !app.scan_pool.busy());
     }
     crate::page_activity::button(app, area, "scan");
     // Activity ticker.
@@ -44,7 +44,7 @@ pub fn draw(app: &mut App, area: Rect) {
         let c = if age < 3000 { ui::CYAN } else { ui::TEXT_FAINT };
         let fb = &mut app.ui.fb;
         let x = br.x - 134;
-        fb.text_right(x, area.y + 8, 11, FONT_BOLD, ui::TEXT_FAINT, "LETZTE AKTIVITÄT");
+        fb.text_right(x, area.y + 8, 11, FONT_BOLD, ui::TEXT_FAINT, "LATEST ACTIVITY");
         let mw = (x - area.x - 420).max(120);
         let tw = Fb::text_w(&msg, 12, FONT_REG).min(mw);
         fb.text_fit(x - tw, area.y + 26, 12, FONT_REG, c, &msg, mw);
@@ -69,7 +69,7 @@ pub fn draw(app: &mut App, area: Rect) {
     }
     // Reset in the free bottom-left corner, clear of the compass labels.
     if app.radar.zoom > 1.01 || app.radar.rot != 0.0 {
-        ui::chip(&mut app.ui, radar_r.x, radar_r.bottom() - 30, "Zurücksetzen", false, Act::RadarReset, true);
+        ui::chip(&mut app.ui, radar_r.x, radar_r.bottom() - 30, "Reset", false, Act::RadarReset, true);
     }
 
     // Right column.
@@ -80,11 +80,11 @@ pub fn draw(app: &mut App, area: Rect) {
     let rtts: Vec<u32> = devs.iter().filter(|d| !d.is_self && d.rtt_us != u32::MAX).map(|d| d.rtt_us).collect();
     let avg = if rtts.is_empty() { u32::MAX } else { rtts.iter().sum::<u32>() / rtts.len() as u32 };
     let tw = (rw - 24) / 3;
-    ui::stat_tile(&mut app.ui, Rect::new(rx, body.y, tw, tile_h), "GERÄTE ONLINE", &format!("{} / {}", online, devs.len()), ui::GREEN, "im lokalen Subnetz");
-    ui::stat_tile(&mut app.ui, Rect::new(rx + tw + 12, body.y, tw, tile_h), "Ø ANTWORTZEIT", &util::fmt_us(avg), ui::latency_color(avg), &if rtts.len() == 1 { String::from("1 Gerät antwortet auf Ping") } else { format!("{} Geräte antworten auf Ping", rtts.len()) });
+    ui::stat_tile(&mut app.ui, Rect::new(rx, body.y, tw, tile_h), "ONLINE", &format!("{} / {}", online, devs.len()), ui::GREEN, "local subnet");
+    ui::stat_tile(&mut app.ui, Rect::new(rx + tw + 12, body.y, tw, tile_h), "Ø RESPONSE", &util::fmt_us(avg), ui::latency_color(avg), &if rtts.len() == 1 { String::from("1 answers") } else { tr!("{} answer", rtts.len()) });
     let pr = Rect::new(rx + 2 * (tw + 12), body.y, rw - 2 * (tw + 12), tile_h);
     let elapsed = if finished != 0 { finished.wrapping_sub(started) } else { util::now_ms().wrapping_sub(started) };
-    let sub = if phase == Phase::Live { format!("Scan in {}", util::fmt_duration(elapsed)) } else { status.clone() };
+    let sub = if phase == Phase::Live { tr!("Scan in {}", util::fmt_duration(elapsed)) } else { status.clone() };
     let phase_col = match phase {
         Phase::Error => ui::RED,
         Phase::Live => ui::TEAL,
@@ -107,7 +107,7 @@ pub fn draw(app: &mut App, area: Rect) {
 
     if crate::wake::RUN.load(Ordering::Relaxed) {
         app.ui.fb.text_fit(body.x,radar_r.bottom()-12,11,FONT_REG,ui::CYAN,&crate::wake::STATUS.lock(),rs-95);
-        ui::button(&mut app.ui,Rect::new(radar_r.right()-90,radar_r.bottom()-20,90,26),"Abbrechen",Act::WakeStop,BtnStyle::Secondary,true);
+        ui::button(&mut app.ui,Rect::new(radar_r.right()-90,radar_r.bottom()-20,90,26),"Cancel",Act::WakeStop,BtnStyle::Secondary,true);
     }
     let error=crate::store::error();
     let reserve=if error.is_empty() {0}else{22};
@@ -121,7 +121,7 @@ pub fn draw(app: &mut App, area: Rect) {
 
 fn draw_detail(app: &mut App, r: Rect, devs: &[Device]) {
     let sel = app.selected.and_then(|ip| devs.iter().find(|d| d.ip == ip)).cloned();
-    let content = ui::card(&mut app.ui, r, "ZIEL-DOSSIER");
+    let content = ui::card(&mut app.ui, r, "TARGET DOSSIER");
     let t = app.ui.t;
     let Some(d) = sel else {
         let fb = &mut app.ui.fb;
@@ -131,12 +131,12 @@ fn draw_detail(app: &mut App, r: Rect, devs: &[Device]) {
         fb.ring(cx, cy, 18.0 + p * 30.0, 1.4, ui::CYAN, ((1.0 - p) * 160.0) as u32);
         fb.ring(cx, cy, 16.0, 1.4, ui::CYAN_DIM, 160);
         fb.disc(cx, cy, 3.0, ui::CYAN, 255);
-        fb.text_center(cx as i32, cy as i32 + 44, 13, FONT_BOLD, ui::TEXT_DIM, "Kein Ziel ausgewählt");
-        fb.text_center(cx as i32, cy as i32 + 64, 12, FONT_REG, ui::TEXT_FAINT, "Klicke einen Punkt im Radar oder eine Zeile der Liste an");
-        fb.text_center(cx as i32, cy as i32 + 82, 11, FONT_REG, ui::TEXT_FAINT, "Radar: Mausrad zoomt, Ziehen dreht");
+        fb.text_center(cx as i32, cy as i32 + 44, 13, FONT_BOLD, ui::TEXT_DIM, "No target selected");
+        fb.text_center(cx as i32, cy as i32 + 64, 12, FONT_REG, ui::TEXT_FAINT, "Click a dot in the radar or a row of the list");
+        fb.text_center(cx as i32, cy as i32 + 82, 11, FONT_REG, ui::TEXT_FAINT, "Radar: the wheel zooms, dragging rotates");
         return;
     };
-    ui::button(&mut app.ui,Rect::new(content.right()-100,content.y+27,100,26),"Bearbeiten",Act::DeviceEdit(d.ip),BtnStyle::Secondary,true);
+    ui::button(&mut app.ui,Rect::new(content.right()-100,content.y+27,100,26),"Edit",Act::DeviceEdit(d.ip),BtnStyle::Secondary,true);
     let fb = &mut app.ui.fb;
     // Identity block.
     let ix = content.x as f32 + 26.0;
@@ -159,36 +159,36 @@ fn draw_detail(app: &mut App, r: Rect, devs: &[Device]) {
     // Facts grid.
     let gy = content.y + 62;
     let colw = content.w / 2 - 8;
-    let host = if d.name.is_empty() { String::from("—") } else if d.name_src.is_empty() { d.name.clone() } else { format!("{}  ({})", d.name, d.name_src) };
+    let host = if d.name.is_empty() { String::from("—") } else if d.name_src.is_empty() { d.name.clone() } else { tr!("{}  ({})", d.name, d.name_src) };
     let mac = if d.mac == [0; 6] { String::from("—") } else { util::mac_str(&d.mac) };
     let (os_text, os_color) = match &d.os {
         Some(o) => (
-            format!("{} · ca. {} %", o.label, o.confidence),
+            tr!("{} · about {} %", o.label, o.confidence),
             if o.confidence >= 70 { ui::TEXT } else { ui::TEXT_DIM },
         ),
-        None if d.is_self || d.fingerprinted => (String::from("nicht erkannt"), ui::TEXT_FAINT),
-        None => (String::from("wird geprüft…"), ui::TEXT_FAINT),
+        None if d.is_self || d.fingerprinted => (String::from("not detected"), ui::TEXT_FAINT),
+        None => (String::from("being checked…"), ui::TEXT_FAINT),
     };
     let (product_text, product_color) = match &d.product {
         Some(p) => (
-            format!("{} · ca. {} %", p.name, p.confidence),
+            tr!("{} · about {} %", p.name, p.confidence),
             if p.confidence >= 70 { ui::TEXT } else { ui::TEXT_DIM },
         ),
-        None if d.is_self => (String::from("dieses Gerät"), ui::TEXT_FAINT),
-        None if d.fingerprinted => (String::from("nicht erkannt"), ui::TEXT_FAINT),
-        None => (String::from("wird geprüft…"), ui::TEXT_FAINT),
+        None if d.is_self => (String::from("this device"), ui::TEXT_FAINT),
+        None if d.fingerprinted => (String::from("not detected"), ui::TEXT_FAINT),
+        None => (String::from("being checked…"), ui::TEXT_FAINT),
     };
     let facts: [(&str, String, u32); 9] = [
         // Most important first: small windows show only the first rows.
-        ("IP-ADRESSE", format!("{} · {} Adressen", d.address_label(), d.addresses.len()), ui::TEXT),
-        ("ANTWORTZEIT", if d.is_self { String::from("lokal") } else { util::fmt_us(d.rtt_us) }, ui::latency_color(d.rtt_us)),
-        ("HERSTELLER", ui::or_dash(&d.vendor), ui::TEXT),
-        ("GERÄT (VERMUTUNG)", product_text, product_color),
-        ("BETRIEBSSYSTEM (VERMUTUNG)", os_text, os_color),
-        ("HOSTNAME", host, ui::TEXT),
-        ("MAC-ADRESSE", mac, ui::TEXT),
-        ("ERSTMALS GESEHEN", d.first_date.clone(), ui::TEXT_DIM),
-        ("ZULETZT GESEHEN", d.last_date.clone(), ui::TEXT_DIM),
+        ("IP ADDRESS", tr!("{} · {} addresses", d.address_label(), d.addresses.len()), ui::TEXT),
+        ("RESPONSE TIME", if d.is_self { String::from("local") } else { util::fmt_us(d.rtt_us) }, ui::latency_color(d.rtt_us)),
+        ("MANUFACTURER", ui::or_dash(&d.vendor), ui::TEXT),
+        ("DEVICE (ASSUMED)", product_text, product_color),
+        ("OPERATING SYSTEM (ASSUMED)", os_text, os_color),
+        ("HOST NAME", host, ui::TEXT),
+        ("MAC ADDRESS", mac, ui::TEXT),
+        ("FIRST SEEN", d.first_date.clone(), ui::TEXT_DIM),
+        ("LAST SEEN", d.last_date.clone(), ui::TEXT_DIM),
     ];
     let row_h = 40;
     let rows = ((content.bottom() - gy - 90) / row_h).clamp(1, 5) as usize;
@@ -202,16 +202,16 @@ fn draw_detail(app: &mut App, r: Rect, devs: &[Device]) {
     // Open services + latency trend.
     let mut y = after;
     if y + 60 < content.bottom() {
-        fb.text(content.x, y, 11, FONT_BOLD, ui::TEXT_FAINT, "OFFENE DIENSTE");
+        fb.text(content.x, y, 11, FONT_BOLD, ui::TEXT_FAINT, "OPEN SERVICES");
         let mut x = content.x;
         let py = y + 16;
         if d.ports.is_empty() {
-            let s = if !d.services.is_empty() { d.services[0].as_str() } else if !d.online { "offline · letzter Stand gespeichert" } else if d.fingerprinted { "keine typischen Ports offen" } else { "wird geprüft…" };
+            let s = if !d.services.is_empty() { d.services[0].as_str() } else if !d.online { "offline · last state saved" } else if d.fingerprinted { "no typical ports open" } else { "being checked…" };
             fb.text_fit(x, py + 3, 12, FONT_REG, ui::TEXT_DIM, s, content.w);
         }
         for p in &d.ports {
             let name = crate::ports::service_name(*p, crate::ports::Proto::Tcp);
-            let label = if name.is_empty() { format!("{}", p) } else { format!("{} {}", p, name) };
+            let label = if name.is_empty() { format!("{}", p) } else { tr!("{} {}", p, name) };
             let w = Fb::text_w(&label, 11, FONT_BOLD) + 16;
             if x + w > content.right() {
                 break;
@@ -222,8 +222,8 @@ fn draw_detail(app: &mut App, r: Rect, devs: &[Device]) {
         y += 48;
     }
     if y + 50 < content.bottom() - 44 && d.hist.len() > 1 {
-        fb.text(content.x, y, 11, FONT_BOLD, ui::TEXT_FAINT, "LATENZ-VERLAUF");
-        let loss = format!("Verlust {}%", d.loss_pct());
+        fb.text(content.x, y, 11, FONT_BOLD, ui::TEXT_FAINT, "LATENCY HISTORY");
+        let loss = tr!("Loss {}%", d.loss_pct());
         fb.text_right(content.right(), y, 11, FONT_REG, ui::TEXT_DIM, &loss);
         let sr = Rect::new(content.x, y + 16, content.w, (content.bottom() - 50 - y - 16).min(56));
         ui::sparkline(fb, sr, &d.hist, ui::latency_color(d.rtt_us));
@@ -235,18 +235,18 @@ fn draw_detail(app: &mut App, r: Rect, devs: &[Device]) {
     let web = admin.or_else(|| [80u16, 443, 8080, 8000, 5000].iter().copied().find(|p| d.ports.contains(p)));
     let mut acts: Vec<(&str, Act, BtnStyle)> = Vec::new();
     if !d.online && d.mac != [0;6] {
-        acts.push(("Wecken",Act::DeviceWake(d.ip),BtnStyle::Primary));
+        acts.push(("Wake",Act::DeviceWake(d.ip),BtnStyle::Primary));
     }
-    if d.is_new { acts.push(("Ist bekannt",Act::DeviceTrust(d.ip),BtnStyle::Secondary)); }
+    if d.is_new { acts.push(("Is known",Act::DeviceTrust(d.ip),BtnStyle::Secondary)); }
     acts.extend_from_slice(&[
-        ("Ports scannen", Act::DeviceTool(d.ip, 1), BtnStyle::Primary),
+        ("Scan ports", Act::DeviceTool(d.ip, 1), BtnStyle::Primary),
         ("Ping", Act::DeviceTool(d.ip, 2), BtnStyle::Secondary),
         ("Traceroute", Act::DeviceTool(d.ip, 3), BtnStyle::Secondary),
-        ("DNS-Abfrage", Act::DeviceTool(d.ip, 4), BtnStyle::Secondary),
-        ("Gerätemonitor", Act::DeviceOpen(d.ip), BtnStyle::Secondary),
+        ("DNS query", Act::DeviceTool(d.ip, 4), BtnStyle::Secondary),
+        ("Device monitor", Act::DeviceOpen(d.ip), BtnStyle::Secondary),
     ]);
     if let Some(p) = web {
-        let label = if admin.is_some() { "Admin-Seite öffnen" } else { "Web öffnen" };
+        let label = if admin.is_some() { "Open admin page" } else { "Open web page" };
         acts.push((label, Act::DeviceWeb(d.ip, p), BtnStyle::Secondary));
     }
     let mut bx = content.x;
@@ -304,19 +304,19 @@ fn draw_table(app: &mut App, r: Rect, devs: &[Device]) {
     let mut devs = devs.to_vec();
     sort_devices(&mut devs, app.sorts[ui::SORT_DEVICES as usize]);
     let devs = &devs[..];
-    let content = ui::card(&mut app.ui, r, "ENTDECKTE GERÄTE");
+    let content = ui::card(&mut app.ui, r, "DISCOVERED DEVICES");
     {
         let fb = &mut app.ui.fb;
-        let n = format!("{} Einträge · Doppelklick = Port-Scan · > = Gerätemonitor", devs.len());
+        let n = tr!("{} entries · Double-click = port scan · > = device monitor", devs.len());
         fb.text_right(r.right() - 18, r.y + 14, 11, FONT_REG, ui::TEXT_FAINT, &n);
     }
     let ipv6 = devs.iter().any(|d| d.ip.is_ipv6());
     let ip_width = if ipv6 { (content.w / 4).clamp(124, 260) } else { 130 };
     let wide = content.w > if ipv6 { 1040 } else { 900 };
     let cols: Vec<(&str, i32, u8)> = if wide {
-        alloc::vec![("", 30, ui::NO_SORT), ("IP-ADRESSE", ip_width, D_IP), ("NAME", 0, D_NAME), ("HERSTELLER", 190, D_VENDOR), ("TYP", 150, D_KIND), ("MAC", 160, D_MAC), ("LATENZ", 80, D_RTT), ("PORTS", 70, D_PORTS)]
+        alloc::vec![("", 30, ui::NO_SORT), ("IP ADDRESS", ip_width, D_IP), ("NAME", 0, D_NAME), ("MANUFACTURER", 190, D_VENDOR), ("TYPE", 150, D_KIND), ("MAC", 160, D_MAC), ("LATENCY", 80, D_RTT), ("PORTS", 70, D_PORTS)]
     } else {
-        alloc::vec![("", 30, ui::NO_SORT), ("IP-ADRESSE", ip_width, D_IP), ("NAME", 0, D_NAME), ("HERSTELLER", 150, D_VENDOR), ("TYP", 130, D_KIND), ("LATENZ", 76, D_RTT)]
+        alloc::vec![("", 30, ui::NO_SORT), ("IP ADDRESS", ip_width, D_IP), ("NAME", 0, D_NAME), ("MANUFACTURER", 150, D_VENDOR), ("TYPE", 130, D_KIND), ("LATENCY", 76, D_RTT)]
     };
     let fixed: i32 = cols.iter().map(|c| c.1).sum();
     let flex = (content.w - fixed - 10).max(80);
@@ -384,7 +384,7 @@ fn draw_table(app: &mut App, r: Rect, devs: &[Device]) {
         x += widths[0];
         fb.text_fit(x, ty, 13, FONT_MONO, if sel { ui::TEXT } else { rgb(190, 225, 250) }, &d.address_label(), widths[1] - 12);
         x += widths[1];
-        let title=if d.is_new {format!("NEU · {}",d.title())}else{d.title()};
+        let title=if d.is_new {tr!("NEW · {}",d.title())}else{d.title()};
         fb.text_fit(x, ty, 13, FONT_BOLD, if d.is_new {ui::YELLOW}else if d.online {ui::TEXT}else{ui::TEXT_FAINT}, &title, widths[2] - 12);
         x += widths[2];
         fb.text_fit(x, ty, 12, FONT_REG, ui::TEXT_DIM, &ui::or_dash(&d.vendor), widths[3] - 12);
@@ -397,7 +397,7 @@ fn draw_table(app: &mut App, r: Rect, devs: &[Device]) {
             fb.text(x, ty, 12, FONT_MONO, ui::TEXT_FAINT, &mac);
             x += widths[5];
         }
-        let lat = if d.is_self { String::from("lokal") } else { util::fmt_us(d.rtt_us) };
+        let lat = if d.is_self { String::from("local") } else { util::fmt_us(d.rtt_us) };
         fb.text(x, ty, 12, FONT_BOLD, ui::latency_color(if d.is_self { 0 } else { d.rtt_us }), &lat);
         x += widths[if wide { 6 } else { 5 }];
         if wide {
@@ -415,7 +415,7 @@ fn draw_table(app: &mut App, r: Rect, devs: &[Device]) {
     }
     if devs.len() <= 1 {
         let fb = &mut app.ui.fb;
-        let msg = if scan::RUN.load(Ordering::Relaxed) { "Suche nach Geräten…" } else { "Noch keine Geräte gefunden – starte einen Scan" };
+        let msg = if scan::RUN.load(Ordering::Relaxed) { "Looking for devices…" } else { "No devices found yet – start a scan" };
         fb.text_center(content.x + content.w / 2, list.y + row_h + 10, 13, FONT_REG, ui::TEXT_FAINT, msg);
         if scan::RUN.load(Ordering::Relaxed) {
             ui::spinner(fb, (content.x + content.w / 2) as f32, (list.y + row_h + 46) as f32, 10.0, app.ui.t, ui::CYAN);

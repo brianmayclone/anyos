@@ -74,9 +74,9 @@ pub fn syn_note() -> String {
     }
     let n = SYN_FALLBACK.load(Ordering::Acquire);
     if n == 0 {
-        String::from(" · SYN-Scan")
+        String::from(" · SYN scan")
     } else {
-        format!(" · SYN-Scan, {} Ports per Connect (SYN vom Kernel verweigert)", n)
+        tr!(" · SYN scan, {} ports with connect (SYN refused by the kernel)", n)
     }
 }
 
@@ -199,10 +199,10 @@ pub fn service_name(port: u16, proto: Proto) -> &'static str {
         389 => "LDAP",
         443 | 8443 | 6443 => "HTTPS",
         445 => "SMB",
-        515 => "LPD (Drucker)",
+        515 => "LPD (printer)",
         548 => "AFP (Apple)",
-        554 => "RTSP (Stream)",
-        631 => "IPP (Drucker)",
+        554 => "RTSP (stream)",
+        631 => "IPP (printer)",
         636 => "LDAPS",
         993 => "IMAPS",
         995 => "POP3S",
@@ -216,11 +216,11 @@ pub fn service_name(port: u16, proto: Proto) -> &'static str {
         8200 => "HTTP / DLNA",
         2049 => "NFS",
         2375 => "Docker API",
-        3000 => "Web-App",
+        3000 => "Web app",
         3306 => "MySQL",
         3389 => "RDP",
-        5000 => "HTTP / NAS-Web",
-        5001 => "HTTPS / NAS-Web",
+        5000 => "HTTP / NAS web",
+        5001 => "HTTPS / NAS web",
         5060 => "SIP",
         5432 => "PostgreSQL",
         5900..=5909 => "VNC",
@@ -228,9 +228,9 @@ pub fn service_name(port: u16, proto: Proto) -> &'static str {
         6379 => "Redis",
         7000 => "AirPlay",
         8008 | 8009 => "Chromecast",
-        9000 => "Web-Admin",
-        9090 => "Web-Konsole",
-        9100 => "JetDirect (Drucker)",
+        9000 => "Web admin",
+        9090 => "Web console",
+        9100 => "JetDirect (printer)",
         9200 => "Elasticsearch",
         10000 => "Webmin",
         11211 => "Memcached",
@@ -323,7 +323,7 @@ pub fn grab_detail_ip(ip: core::net::IpAddr, port: u16) -> (String, String, Stri
         if anyos_std::net::tcp_send(sock,&request)!=u32::MAX { recv_for(sock,1200,&mut data); }
         anyos_std::net::tcp_close(sock);
         let v1=crate::port_rules::smb1_reply(&data);
-        return (String::from(if v1 {"SMBv1"}else{"SMB"}),String::from(if v1 {"SMBv1-Negotiation akzeptiert (ohne Anmeldung)"}else{"SMB-Port erreichbar; Version nicht bestätigt"}),crate::port_rules::raw_text(&data));
+        return (String::from(if v1 {"SMBv1"}else{"SMB"}),String::from(if v1 {"SMBv1 negotiation accepted (without sign-in)"}else{"SMB port reachable; version not confirmed"}),crate::port_rules::raw_text(&data));
     }
     if data.is_empty() {
         let probe = if is_http_port(port) || base.starts_with("HTTP") || base.is_empty() {
@@ -356,11 +356,11 @@ pub fn grab_detail_ip(ip: core::net::IpAddr, port: u16) -> (String, String, Stri
 fn identify(port: u16, base: &str, data: &[u8]) -> (String, String) {
     if data.is_empty() {
         let info = match port {
-            443 | 8443 | 6443 => "TLS-verschlüsselt",
-            445 => "Windows-Dateifreigabe",
+            443 | 8443 | 6443 => "TLS encrypted",
+            445 => "Windows file sharing",
             3389 => "Windows Remote Desktop",
-            139 => "NetBIOS-Sitzung",
-            135 => "Windows RPC-Endpunkt",
+            139 => "NetBIOS session",
+            135 => "Windows RPC endpoint",
             _ => "",
         };
         return (String::from(base), String::from(info));
@@ -385,7 +385,7 @@ fn identify(port: u16, base: &str, data: &[u8]) -> (String, String) {
         if info.is_empty() {
             info = status.clone();
         } else if !status.starts_with("200") {
-            info.push_str(&format!("  [{}]", status));
+            info.push_str(&tr!("  [{}]", status));
         }
         if let Some(loc) = header(text, "Location") {
             if loc.starts_with("https") {
@@ -395,10 +395,10 @@ fn identify(port: u16, base: &str, data: &[u8]) -> (String, String) {
         return (String::from(if base.is_empty() || base == "HTTP" { "HTTP" } else { base }), info);
     }
     if line.starts_with("RFB ") {
-        return (String::from("VNC"), format!("Protokoll {}", line.get(4..).unwrap_or("")));
+        return (String::from("VNC"), tr!("Protocol {}", line.get(4..).unwrap_or("")));
     }
     if line.starts_with("+PONG") {
-        return (String::from("Redis"), String::from("antwortet ohne Passwort!"));
+        return (String::from("Redis"), String::from("answers without a password!"));
     }
     if line.starts_with("+OK") {
         return (String::from("POP3"), line);
@@ -425,7 +425,7 @@ fn identify(port: u16, base: &str, data: &[u8]) -> (String, String) {
         }
     }
     let p = util::printable(data, 120);
-    (String::from(base), if p.len() >= 3 { p } else { format!("{} Bytes Binärdaten", data.len()) })
+    (String::from(base), if p.len() >= 3 { p } else { tr!("{} bytes of binary data", data.len()) })
 }
 
 // ── UDP probes ──────────────────────────────────────────────────────────────
@@ -451,7 +451,7 @@ pub fn udp_probe_ip(ip: core::net::IpAddr, port: u16) -> Option<String> {
         137 => {
             // Reuse the NetBIOS status query.
             let core::net::IpAddr::V4(v4) = ip else { return None };
-            return crate::names::netbios(v4.octets(), 900).map(|n| format!("Name: {}", n));
+            return crate::names::netbios(v4.octets(), 900).map(|n| tr!("Name: {}", n));
         }
         161 => snmp_get_sysdescr(),
         1900 => format!(
@@ -460,7 +460,7 @@ pub fn udp_probe_ip(ip: core::net::IpAddr, port: u16) -> Option<String> {
         )
         .into_bytes(),
         5353 => {
-            if let core::net::IpAddr::V4(v4)=ip{return crate::names::mdns(v4.octets(),900).map(|n|format!("Bonjour-Name: {}",n));}
+            if let core::net::IpAddr::V4(v4)=ip{return crate::names::mdns(v4.octets(),900).map(|n|tr!("Bonjour name: {}",n));}
             crate::dns::build_query("_services._dns-sd._udp.local",crate::dns::T_PTR,0xBEEF,false)
         }
         5060 => format!(
@@ -487,22 +487,22 @@ pub fn udp_probe_ip(ip: core::net::IpAddr, port: u16) -> Option<String> {
         53 => match crate::dns::parse(&resp, 0xBEEF) {
             Some(a) => {
                 let v = a.records.iter().find(|r| r.rtype == crate::dns::T_TXT).map(|r| r.data.clone());
-                format!("{}{}", crate::dns::rcode_name(a.rcode), v.map(|v| format!(" · {}", v)).unwrap_or_default())
+                format!("{}{}", crate::dns::rcode_name(a.rcode), v.map(|v| tr!(" · {}", v)).unwrap_or_default())
             }
-            None => String::from("DNS-Antwort"),
+            None => String::from("DNS answer"),
         },
-        123 if resp.len() >= 2 => format!("NTP v{} · Stratum {}", (resp[0] >> 3) & 7, resp[1]),
-        161 => parse_snmp_string(&resp).map(|s| format!("sysDescr: {}", s)).unwrap_or_else(|| String::from("SNMP antwortet (Community \"public\")")),
+        123 if resp.len() >= 2 => tr!("NTP v{} · Stratum {}", (resp[0] >> 3) & 7, resp[1]),
+        161 => parse_snmp_string(&resp).map(|s| tr!("sysDescr: {}", s)).unwrap_or_else(|| String::from("SNMP answers (community \"public\")")),
         1900 => {
             let t = core::str::from_utf8(&resp).unwrap_or("");
-            header(t, "SERVER").or_else(|| header(t, "ST")).unwrap_or_else(|| String::from("UPnP-Gerät"))
+            header(t, "SERVER").or_else(|| header(t, "ST")).unwrap_or_else(|| String::from("UPnP device"))
         }
         5060 => {
             let t = core::str::from_utf8(&resp).unwrap_or("");
             header(t, "User-Agent").or_else(|| header(t, "Server")).unwrap_or_else(|| util::first_line(&resp))
         }
         11211 => util::first_line(&resp),
-        _ => format!("{} Bytes Antwort", resp.len()),
+        _ => tr!("{} bytes received", resp.len()),
     })
 }
 
@@ -566,7 +566,7 @@ pub fn split(choice: u8, tcp: Vec<u16>, preset: bool) -> Result<(Vec<u16>, Vec<u
     let udp: Vec<u16> = if preset { UDP_PORTS.to_vec() } else { tcp.iter().copied().filter(|p| UDP_PORTS.contains(p)).collect() };
     if choice == 1 {
         if udp.is_empty() {
-            return Err(String::from("Im Bereich liegt kein unterstützter UDP-Dienst"));
+            return Err(String::from("The range contains no supported UDP service"));
         }
         return Ok((Vec::new(), udp));
     }
@@ -617,16 +617,16 @@ static SCAN_FAMILY: AtomicU32 = AtomicU32::new(0);
 
 pub fn start(pool: &mut util::Pool, target: &str, tcp: Vec<u16>, udp: Vec<u16>, options: Options, family: crate::address::Family) -> Result<(), String> {
     if RUN.load(Ordering::Acquire) || pool.busy() {
-        return Err(String::from("Scan läuft bereits"));
+        return Err(String::from("A scan is already running"));
     }
     let target = String::from(target.trim());
     if target.is_empty() {
-        return Err(String::from("Bitte ein Ziel eingeben"));
+        return Err(String::from("Enter a target"));
     }
     let proto = proto_of(&tcp, &udp);
     let ports = interleave(&tcp, &udp);
     if ports.is_empty() {
-        return Err(String::from("Keine Ports ausgewählt"));
+        return Err(String::from("No ports selected"));
     }
     {
         let mut st = ST.lock();
@@ -642,7 +642,7 @@ pub fn start(pool: &mut util::Pool, target: &str, tcp: Vec<u16>, udp: Vec<u16>, 
         st.finished = 0;
         st.error = false;
         st.skipped = 0;
-        st.status = String::from("Löse Ziel auf…");
+        st.status = String::from("Resolving the target…");
     }
     *OPTIONS.lock() = options;
     SCAN_FAMILY.store(family as u32, Ordering::Release);
@@ -653,7 +653,7 @@ pub fn start(pool: &mut util::Pool, target: &str, tcp: Vec<u16>, udp: Vec<u16>, 
     RUN.store(true, Ordering::Release);
     if !pool.spawn(coordinator, "portscan") {
         RUN.store(false, Ordering::Release);
-        return Err(String::from("Konnte Scan-Thread nicht starten"));
+        return Err(String::from("The scan thread could not be started"));
     }
     Ok(())
 }
@@ -709,11 +709,11 @@ fn coordinator() {
     let proto = {
         let mut st = ST.lock();
         st.ip = ip;
-        st.status = String::from("Scanne…");
+        st.status = String::from("Scanning…");
         st.proto
     };
     if !RUN.load(Ordering::Acquire) {
-        let mut st = ST.lock(); st.status = String::from("Abgebrochen"); st.finished = util::now_ms(); return;
+        let mut st = ST.lock(); st.status = String::from("Canceled"); st.finished = util::now_ms(); return;
     }
     let options = *OPTIONS.lock();
     TIMEOUT.store(options.timeout, Ordering::Release);
@@ -730,7 +730,7 @@ fn coordinator() {
         st.skipped = skipped;
         st.total = st.total.saturating_sub(skipped);
         if empty {
-            st.status = format!("Alle {} Ports wurden schon geprüft – siehe Historie", skipped);
+            st.status = tr!("All {} ports were already checked – see the history", skipped);
             st.finished = util::now_ms();
             drop(st);
             RUN.store(false, Ordering::Release);
@@ -745,16 +745,15 @@ fn coordinator() {
     st.finished = util::now_ms();
     let stopped = !RUN.load(Ordering::Acquire);
     let n = st.results.len();
-    st.status = format!(
-        "{} – {} {} gefunden",
-        if stopped && st.scanned < st.total { "Abgebrochen" } else { "Fertig" },
+    st.status = tr!("{} – {} {} found",
+        if stopped && st.scanned < st.total { "Canceled" } else { "Scan done" },
         n,
-        if n == 1 { "offener Port" } else { "offene Ports" }
+        if n == 1 { "open port" } else { "open ports" }
     );
     st.status.push_str(&syn_note());
     if st.skipped > 0 {
         let skipped = st.skipped;
-        st.status.push_str(&format!(" · {} schon geprüft", skipped));
+        st.status.push_str(&tr!(" · {} already checked", skipped));
     }
     st.results.sort_by_key(|r| (r.port, r.proto == Proto::Udp));
     drop(st);
@@ -840,7 +839,7 @@ fn udp_one(ip: core::net::IpAddr, port: u16) {
             port,
             proto: Proto::Udp,
             service: String::from(service_name(port, Proto::Udp)),
-            raw: String::from("UDP-Protokollzusammenfassung; Rohpaket wird nicht aufbewahrt."),
+            raw: String::from("UDP protocol summary; the raw packet is not kept."),
             elapsed_ms,
             banner: info,
             found_at: util::now_ms(),
@@ -863,8 +862,8 @@ pub fn open_service(ip: impl Into<core::net::IpAddr>, port: u16, service: &str) 
             else if svc == "FTP" || port == 21 { "ftp" } else { "tcp" };
         let uri = format!("{}://{}/", scheme, target.authority(port));
         libanyui_client::clipboard_set(&uri);
-        return format!("{} kopiert – IPv6-Aufruf der Zielanwendung noch nicht unterstützt{}", uri,
-            if v6.is_unicast_link_local() { " (Interface erforderlich)" } else { "" });
+        return tr!("{} copied – the target application does not support IPv6 yet{}", uri,
+            if v6.is_unicast_link_local() { " (interface required)" } else { "" });
     }
     // process::args() skips the first token as argv[0], so it must be prepended.
     let launch = |app: &str, args: &str| {
@@ -874,20 +873,20 @@ pub fn open_service(ip: impl Into<core::net::IpAddr>, port: u16, service: &str) 
     if svc.starts_with("HTTPS") || matches!(port, 443 | 8443 | 6443 | 5001 | 8006 | 9443) {
         let url = if port == 443 { format!("https://{}/", host) } else { format!("https://{}:{}/", host, port) };
         launch("/Applications/Surf.app", &url);
-        return format!("Öffne {} in Surf", url);
+        return tr!("Opening {} in Surf", url);
     }
     if svc.starts_with("HTTP") || svc.contains("WEB") || is_http_port(port) {
         let url = if port == 80 { format!("http://{}/", host) } else { format!("http://{}:{}/", host, port) };
         launch("/Applications/Surf.app", &url);
-        return format!("Öffne {} in Surf", url);
+        return tr!("Opening {} in Surf", url);
     }
     if port == 21 || svc == "FTP" {
         launch("/Applications/anyzilla.app", &format!("ftp://{}:{}", host, port));
-        return format!("Öffne FTP {} in anyzilla", host);
+        return tr!("Opening FTP {} in anyZilla", host);
     }
     if port == 3389 || svc == "RDP" {
         launch("/Applications/Remote Desktop.app", &host);
-        return format!("Öffne Remote Desktop zu {}", host);
+        return tr!("Opening Remote Desktop to {}", host);
     }
     if svc == "SSH" || svc == "TELNET" {
         let cmd = if svc == "SSH" {
@@ -897,11 +896,11 @@ pub fn open_service(ip: impl Into<core::net::IpAddr>, port: u16, service: &str) 
         };
         libanyui_client::clipboard_set(&cmd);
         launch("/Applications/Terminal.app", &format!("--run {}", cmd));
-        return format!("Terminal: {}  (auch in Zwischenablage)", cmd);
+        return tr!("Terminal: {}  (also on the clipboard)", cmd);
     }
     let addr = format!("{}:{}", host, port);
     libanyui_client::clipboard_set(&addr);
-    format!("{} in die Zwischenablage kopiert", addr)
+    tr!("{} copied to the clipboard", addr)
 }
 
 

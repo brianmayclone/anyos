@@ -2,6 +2,7 @@
 //! antialiased shapes via signed distances, and a small math kit
 //! (no libm in no_std, so sqrt/sin/atan2 are implemented here).
 
+use crate::tr::t;
 use anyos_std::{String, Vec};
 
 // ── Math ────────────────────────────────────────────────────────────────────
@@ -187,7 +188,13 @@ impl Fb {
 
     // ── Text ────────────────────────────────────────────────────────────────
 
+    /// Every text is looked up in the language of the system, here and in the
+    /// helpers below, so measuring and drawing agree.
     pub fn text(&mut self, x: i32, y: i32, size: u16, font: u32, color: u32, s: &str) {
+        self.text_as_is(x, y, size, font, color, t(s));
+    }
+
+    fn text_as_is(&mut self, x: i32, y: i32, size: u16, font: u32, color: u32, s: &str) {
         if s.is_empty() || y > self.clip.3 || y + size as i32 <= self.clip.1 {
             return;
         }
@@ -198,13 +205,17 @@ impl Fb {
     /// so an opaque popup has to remove the text underneath it explicitly.
     pub fn cover_texts(&mut self, x: i32, y: i32, w: i32, h: i32) {
         self.texts.retain(|t| {
-            let tw = Fb::text_w(&t.text, t.size, t.font);
+            let tw = Fb::width_as_is(&t.text, t.size, t.font);
             let th = t.size as i32 + 4;
             t.x + tw <= x || t.x >= x + w || t.y + th <= y || t.y >= y + h
         });
     }
 
     pub fn text_w(s: &str, size: u16, font: u32) -> i32 {
+        Self::width_as_is(t(s), size, font)
+    }
+
+    fn width_as_is(s: &str, size: u16, font: u32) -> i32 {
         if s.is_empty() {
             return 0;
         }
@@ -226,10 +237,11 @@ impl Fb {
         if max_w <= 8 {
             return;
         }
+        let s = t(s);
         // Cheap estimate first: most strings fit and need no measuring.
         let est = s.chars().count() as i32 * size as i32 * 6 / 10;
-        if est <= max_w * 8 / 10 || Self::text_w(s, size, font) <= max_w {
-            self.text(x, y, size, font, color, s);
+        if est <= max_w * 8 / 10 || Self::width_as_is(s, size, font) <= max_w {
+            self.text_as_is(x, y, size, font, color, s);
             return;
         }
         let chars: Vec<char> = s.chars().collect();
@@ -239,7 +251,7 @@ impl Fb {
             let mid = (lo + hi + 1) / 2;
             let mut t: String = chars[..mid].iter().collect();
             t.push('…');
-            if Self::text_w(&t, size, font) <= max_w {
+            if Self::width_as_is(&t, size, font) <= max_w {
                 lo = mid;
             } else {
                 hi = mid - 1;
@@ -247,7 +259,7 @@ impl Fb {
         }
         let mut t: String = chars[..lo].iter().collect();
         t.push('…');
-        self.text(x, y, size, font, color, &t);
+        self.text_as_is(x, y, size, font, color, &t);
     }
 
     // ── Pixels ──────────────────────────────────────────────────────────────

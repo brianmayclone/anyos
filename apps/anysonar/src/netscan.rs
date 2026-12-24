@@ -85,12 +85,12 @@ pub enum Phase {
 impl Phase {
     pub fn label(self) -> &'static str {
         match self {
-            Phase::Idle => "Bereit",
-            Phase::Resolve => "Löse Namen auf",
-            Phase::Discover => "Suche Hosts",
-            Phase::Names => "Ermittle Namen",
-            Phase::Ports => "Scanne Ports",
-            Phase::Done => "Fertig",
+            Phase::Idle => "Ready",
+            Phase::Resolve => "Resolving names",
+            Phase::Discover => "Looking for hosts",
+            Phase::Names => "Finding names",
+            Phase::Ports => "Scanning ports",
+            Phase::Done => "Scan done",
         }
     }
 }
@@ -159,7 +159,7 @@ pub fn parse_targets(spec: &str) -> Result<(Vec<core::net::IpAddr>, Vec<String>)
     let mut ips=Vec::new();
     for target in targets{
         util::validate_target(&target)?;
-        if !crate::address::Family::from_u32(util::PORT_FAMILY.load(Ordering::Acquire)).accepts(target.ip){return Err(String::from("Ziel passt nicht zur gewählten Adressfamilie"));}
+        if !crate::address::Family::from_u32(util::PORT_FAMILY.load(Ordering::Acquire)).accepts(target.ip){return Err(String::from("The target does not match the selected address family"));}
         util::check_scan_ip(target.ip)?;if !ips.contains(&target.ip){ips.push(target.ip);}
     }
     Ok((ips, names))
@@ -169,18 +169,17 @@ pub fn parse_targets(spec: &str) -> Result<(Vec<core::net::IpAddr>, Vec<String>)
 
 pub fn start(pool: &mut util::Pool, spec: &str, tcp: Vec<u16>, udp: Vec<u16>, options: Options) -> Result<(), String> {
     if RUN.load(Ordering::Acquire) || pool.busy() {
-        return Err(String::from("Scan läuft bereits"));
+        return Err(String::from("A scan is already running"));
     }
     let (ips, names) = parse_targets(spec)?;
     let proto = ports::proto_of(&tcp, &udp);
     let ports = ports::interleave(&tcp, &udp);
     if ports.is_empty() {
-        return Err(String::from("Keine Ports ausgewählt"));
+        return Err(String::from("No ports selected"));
     }
     let n_hosts = ips.len() + names.len();
     if n_hosts * ports.len() > MAX_ITEMS {
-        return Err(format!(
-            "{} Hosts × {} Ports sind zu viel – höchstens {} Proben pro Scan",
+        return Err(tr!("{} hosts × {} ports are too many – at most {} probes per scan",
             n_hosts,
             ports.len(),
             MAX_ITEMS
@@ -194,7 +193,7 @@ pub fn start(pool: &mut util::Pool, spec: &str, tcp: Vec<u16>, udp: Vec<u16>, op
         st.total = 0;
         st.scanned = 0;
         st.phase = Phase::Resolve;
-        st.status = String::from("Bereite Scan vor…");
+        st.status = String::from("Preparing the scan…");
         st.error = false;
         st.started = util::now_ms();
         st.finished = 0;
@@ -211,7 +210,7 @@ pub fn start(pool: &mut util::Pool, spec: &str, tcp: Vec<u16>, udp: Vec<u16>, op
     RUN.store(true, Ordering::Release);
     if !pool.spawn(coordinator, "netscan") {
         RUN.store(false, Ordering::Release);
-        return Err(String::from("Konnte Scan-Thread nicht starten"));
+        return Err(String::from("The scan thread could not be started"));
     }
     Ok(())
 }
@@ -254,7 +253,7 @@ fn coordinator() {
     // 1. Host names → addresses (rights are checked per resolved address).
     let names = core::mem::take(&mut *NAMES.lock());
     if !names.is_empty() {
-        set_phase(Phase::Resolve, format!("Löse {} Namen auf…", names.len()));
+        set_phase(Phase::Resolve, tr!("Resolving {} names…", names.len()));
     }
     for n in names {
         if !running() {
@@ -268,11 +267,11 @@ fn coordinator() {
             if util::check_scan_ip(ip).is_err() { ST.lock().blocked += 1; continue; }
             let mut st = ST.lock();
             if let Some(h) = st.hosts.iter_mut().find(|h| h.ip == ip) {
-                h.name = n.clone(); h.name_src = "Eingabe";
+                h.name = n.clone(); h.name_src = "Input";
             } else if st.hosts.len() < MAX_HOSTS {
-                let mut h = Host::new(ip); h.name = n.clone(); h.name_src = "Eingabe"; st.hosts.push(h);
+                let mut h = Host::new(ip); h.name = n.clone(); h.name_src = "Input"; st.hosts.push(h);
             } else {
-                st.error=true;st.status=format!("Mehr als {} aufgelöste Adressen; Scan nicht gestartet",MAX_HOSTS);st.phase=Phase::Done;st.finished=util::now_ms();RUN.store(false,Ordering::Release);return;
+                st.error=true;st.status=tr!("More than {} resolved addresses; scan not started",MAX_HOSTS);st.phase=Phase::Done;st.finished=util::now_ms();RUN.store(false,Ordering::Release);return;
             }
         }
     }
@@ -296,7 +295,7 @@ fn coordinator() {
     }
 
     if ST.lock().hosts.len().saturating_mul(PORTS.lock().len())>MAX_ITEMS{
-        let mut st=ST.lock();st.error=true;st.status=format!("Aufgelöste Ziele überschreiten das Limit von {} Proben",MAX_ITEMS);st.phase=Phase::Done;st.finished=util::now_ms();RUN.store(false,Ordering::Release);return;
+        let mut st=ST.lock();st.error=true;st.status=tr!("The resolved targets exceed the limit of {} probes",MAX_ITEMS);st.phase=Phase::Done;st.finished=util::now_ms();RUN.store(false,Ordering::Release);return;
     }
     // 2. Discovery: ARP for local hosts, ICMP for everyone.
     if running() {
@@ -324,23 +323,22 @@ fn coordinator() {
     let alive = st.hosts.iter().filter(|h| h.alive).count();
     let open: usize = st.hosts.iter().map(|h| h.ports.len()).sum();
     let stopped = !RUN.load(Ordering::Acquire);
-    let mut msg = format!(
-        "{} – {} {} aktiv, {} {}",
-        if stopped { "Abgebrochen" } else { "Fertig" },
+    let mut msg = tr!("{} – {} {} active, {} {}",
+        if stopped { "Canceled" } else { "Scan done" },
         alive,
-        if alive == 1 { "Host" } else { "Hosts" },
+        if alive == 1 { "host" } else { "hosts" },
         open,
-        if open == 1 { "offener Port" } else { "offene Ports" }
+        if open == 1 { "open port" } else { "open ports" }
     );
     msg.push_str(&ports::syn_note());
     if st.blocked > 0 {
-        msg.push_str(&format!(" · {} außerhalb des Netzes übersprungen (nur root)", st.blocked));
+        msg.push_str(&tr!(" · skipped {} outside the network (root only)", st.blocked));
     }
     if st.unresolved > 0 {
-        msg.push_str(&format!(" · {} Namen nicht auflösbar", st.unresolved));
+        msg.push_str(&tr!(" · {} names not resolvable", st.unresolved));
     }
     if st.skipped > 0 {
-        msg.push_str(&format!(" · {} Proben übersprungen (schon geprüft)", st.skipped));
+        msg.push_str(&tr!(" · skipped {} probes (already checked)", st.skipped));
     }
     if !st.error { st.status = msg; }
     st.phase = Phase::Done;
@@ -357,7 +355,7 @@ static DISC_DONE: AtomicU32 = AtomicU32::new(0);
 
 fn discover() {
     let list: Vec<(core::net::IpAddr, bool)> = ST.lock().hosts.iter().map(|h| (h.ip, h.local)).collect();
-    set_phase(Phase::Discover, format!("Suche aktive Hosts unter {} Adressen…", list.len()));
+    set_phase(Phase::Discover, tr!("Looking for active hosts among {} addresses…", list.len()));
     let own = util::net_cfg().ip;
     // Only IPv4 participates in ARP. IPv6 candidates are explicit addresses;
     // never sweep their prefix or infer absence from a missing NDP entry.
@@ -390,7 +388,7 @@ fn discover() {
             h.alive = true;
             h.found_at = now;
             if h.name.is_empty() {
-                h.name = String::from("Dieser Rechner");
+                h.name = String::from("This computer");
                 h.name_src = "anyOS";
             }
             continue;
@@ -443,7 +441,7 @@ fn ping_worker() {
         }
         if done as usize % 8 == 0 || done as usize == total {
             let alive = st.hosts.iter().filter(|h| h.alive).count();
-            st.status = format!("Suche aktive Hosts… {} / {} geprüft, {} antworten", done, total, alive);
+            st.status = tr!("Looking for active hosts… {} / {} checked, {} answer", done, total, alive);
         }
     }
 }
@@ -455,7 +453,7 @@ fn lookup_names() {
     if list.is_empty() {
         return;
     }
-    set_phase(Phase::Names, format!("Ermittle Namen von {} Hosts…", list.len()));
+    set_phase(Phase::Names, tr!("Finding the names of {} hosts…", list.len()));
     *TARGETS.lock() = list;
     NEXT.store(0, Ordering::Release);
     // Drop the target lock before joining workers which also acquire it.
@@ -526,17 +524,16 @@ fn scan_ports() {
         st.total = jobs.len() as u32;
         st.scanned = 0;
         st.phase = Phase::Ports;
-        st.status = format!(
-            "Scanne {} {} auf {} {}…",
+        st.status = tr!("Scanning {} {} on {} {}…",
             ports.len(),
-            if ports.len() == 1 { "Port" } else { "Ports" },
+            if ports.len() == 1 { "port" } else { "ports" },
             live.len(),
-            if live.len() == 1 { "Host" } else { "Hosts" }
+            if live.len() == 1 { "host" } else { "hosts" }
         );
     }
     if jobs.len() > MAX_ITEMS {
         let mut st = ST.lock(); st.error = true;
-        st.status = format!("Aufgelöste Adressen ergeben zu viele Proben (höchstens {})", MAX_ITEMS);
+        st.status = tr!("The resolved addresses give too many probes (at most {})", MAX_ITEMS);
         return;
     }
     let n = jobs.len();
@@ -647,7 +644,7 @@ fn udp_one(hi: usize, ip: core::net::IpAddr, port: u16) {
                     port,
                     proto: Proto::Udp,
                     service: String::from(ports::service_name(port, Proto::Udp)),
-                    raw: String::from("UDP-Protokollzusammenfassung; Rohpaket wird nicht aufbewahrt."),
+                    raw: String::from("UDP protocol summary; the raw packet is not kept."),
                     elapsed_ms,
                     banner: info,
                     found_at: now,

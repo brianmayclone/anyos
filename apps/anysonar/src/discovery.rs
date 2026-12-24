@@ -11,7 +11,7 @@ pub fn browse() {
     if !running() {
         return;
     }
-    scan::ST.lock().status = String::from("Entdecke Dienste (mDNS / SSDP)…");
+    scan::ST.lock().status = String::from("Discovering services (mDNS / SSDP)…");
     if util::net_cfg().ip != [0;4] { browse_mdns(false); }
     if running() && util::net_cfg6().link_local != [0;16] { browse_mdns(true); }
     if running() {
@@ -113,7 +113,7 @@ fn browse_mdns(v6:bool) {
         let mut ips:Vec<core::net::IpAddr>=addresses.iter().filter(|(n,_)|n.eq_ignore_ascii_case(&svc.target)).map(|(_,ip)|*ip).filter(|ip|util::is_local_ip(*ip)).collect();
         if ips.is_empty(){ips.push(source);}
         let title = svc.instance.split("._").next().unwrap_or(&svc.instance);
-        let label = format!("{} · Port {}", svc.instance, svc.port);
+        let label = tr!("{} · Port {}", svc.instance, svc.port);
         for ip in ips{scan::discovered_from(ip,source,title,&svc.model,&[label.clone()]);}
     }
 }
@@ -156,7 +156,7 @@ fn browse_ssdp(v6:bool) {
                         device_type = wire::xml_field(&xml, "deviceType");
                         let vendor = wire::xml_field(&xml, "manufacturer");
                         let name = wire::xml_field(&xml, "modelName");
-                        model = format!("{} {}", vendor, name).trim().into();
+                        model = tr!("{} {}", vendor, name).trim().into();
                     }
                 }
             }

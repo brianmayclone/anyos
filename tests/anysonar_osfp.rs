@@ -1,6 +1,9 @@
 //! Host tests of the OS fingerprint classifier (no network, no kernel).
 //! rustc --edition=2021 --test tests/anysonar_osfp.rs -o /tmp/anysonar-osfp
 extern crate alloc;
+#[macro_use]
+#[path = "../apps/anysonar/src/tr.rs"]
+mod tr;
 #[path = "../apps/anysonar/src/osfp.rs"]
 mod osfp;
 use osfp::*;
@@ -111,11 +114,11 @@ fn unknown_layout_falls_back_to_ttl_with_low_confidence() {
     // TTL 128 mostly means Windows, but alone it stays unsure.
     let g = guess(&[syn(128, 1000, SYN_ONLY, &odd, None)], &Hints::default()).unwrap();
     assert_eq!(g.family, Family::Windows);
-    assert_eq!(certainty(g.confidence), "unsicher");
+    assert_eq!(certainty(g.confidence), "unsure");
     // TTL 64 fits Linux, macOS and BSD alike: shown, but with a low percentage and both names.
     let g = guess(&[syn(64, 1000, SYN_ONLY, &odd, None)], &Hints::default()).unwrap();
     assert!(g.confidence < 25, "{}", g.confidence);
-    assert!(g.label.contains(" oder "), "{}", g.label);
+    assert!(g.label.contains(" or "), "{}", g.label);
 }
 
 #[test]
@@ -136,7 +139,7 @@ fn hints_alone_are_capped() {
     let g = guess(&[], &Hints { text: "Microsoft-IIS/10.0", ports: &[135, 3389], ..Hints::default() }).unwrap();
     assert_eq!(g.family, Family::Windows);
     assert!(g.confidence <= 40);
-    assert!(g.basis.contains("nur Hinweise"));
+    assert!(g.basis.contains("evidence only"));
 }
 
 #[test]

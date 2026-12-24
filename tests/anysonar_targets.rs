@@ -1,6 +1,9 @@
 //! Host-only target parser regression tests (no network access).
 //! Run manually: rustc --edition=2021 --test tests/anysonar_targets.rs -o /tmp/anysonar-targets && /tmp/anysonar-targets
 extern crate alloc;
+#[macro_use]
+#[path = "../apps/anysonar/src/tr.rs"]
+mod tr;
 #[path = "../apps/anysonar/src/address.rs"]
 mod address;
 #[path = "../apps/anysonar/src/targets.rs"]

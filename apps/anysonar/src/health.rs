@@ -113,7 +113,7 @@ pub(crate) fn start_reference(pool: &mut util::Pool, external: bool) -> Result<(
     let cfg4 = util::net_cfg();
     let cfg6 = util::net_cfg6();
     if !reference_config(&cfg4, &cfg6) {
-        return Err("Referenznetz ist nicht entsprechend konfiguriert".into());
+        return Err("The reference network is not configured accordingly".into());
     }
     start_with_plan(pool, external, false, true, REFERENCE)
 }
@@ -139,21 +139,21 @@ pub fn start(pool: &mut util::Pool, external: bool, compare_dns: bool, quiet: bo
 
 fn start_with_plan(pool: &mut util::Pool, external: bool, compare_dns: bool, quiet: bool, plan: ProbePlan) -> Result<(), String> {
     if pool.busy() || RUN.load(Ordering::Acquire) {
-        return Err("Gesundheitscheck läuft bereits".into());
+        return Err("The health check is already running".into());
     }
     *ST.lock() = State {
         families:[crate::dual_health::Family::empty(),crate::dual_health::Family::empty()],
         steps: (0..4)
             .map(|_| Step {
                 state: 0,
-                detail: "Noch nicht geprüft".into(),
+                detail: "Not checked yet".into(),
             })
             .collect(),
-        steps6: (0..4).map(|_| Step { state: 0, detail: "Noch nicht geprüft".into() }).collect(),
+        steps6: (0..4).map(|_| Step { state: 0, detail: "Not checked yet".into() }).collect(),
         diagnosis: None,
         series: (0..3).map(|_| Vec::new()).collect(),
         series6: (0..3).map(|_| Vec::new()).collect(),
-        status: "Prüfe Netzwerk…".into(),
+        status: "Checking the network…".into(),
         external,
         compare_dns,
         public_tested: false,
@@ -165,7 +165,7 @@ fn start_with_plan(pool: &mut util::Pool, external: bool, compare_dns: bool, qui
     RUN.store(true, Ordering::Release);
     if !pool.spawn(worker, "sonar-health") {
         RUN.store(false, Ordering::Release);
-        return Err("Konnte Gesundheitscheck nicht starten".into());
+        return Err("The health check could not be started".into());
     }
     Ok(())
 }
@@ -188,9 +188,9 @@ fn worker() {
     run_check();
     let mut st = ST.lock();
     if st.diagnosis.is_none() {
-        st.status = "Gesundheitscheck abgebrochen".into();
-        for s in &mut st.steps { if s.state <= 1 { s.state = 0; s.detail = "Abgebrochen".into(); } }
-        for s in &mut st.steps6 { if s.state <= 1 { s.state = 0; s.detail = "Abgebrochen".into(); } }
+        st.status = "Health check canceled".into();
+        for s in &mut st.steps { if s.state <= 1 { s.state = 0; s.detail = "Canceled".into(); } }
+        for s in &mut st.steps6 { if s.state <= 1 { s.state = 0; s.detail = "Canceled".into(); } }
     }
     RUN.store(false, Ordering::Release);
 }
@@ -216,14 +216,13 @@ fn run_check() {
     step(
         0,
         if cfg.ip == [0;4] {0} else if e.link && e.address { 2 } else { 4 },
-        if cfg.ip == [0;4] { "IPv4 nicht konfiguriert".into() }
+        if cfg.ip == [0;4] { "IPv4 not configured".into() }
         else if !cfg.link {
-            "Kein aktiver Netzwerk-Link".into()
+            "No active network link".into()
         } else if cfg.ip[..2] == [169, 254] {
-            "Selbst zugewiesene Adresse (169.254): DHCP prüfen".into()
+            "Self-assigned address (169.254): check DHCP".into()
         } else {
-            format!(
-                "IPv4 {} /{} · Gateway {}",
+            tr!("IPv4 {} /{} · Gateway {}",
                 util::ip_str(&cfg.ip),
                 mask.count_ones(),
                 util::ip_str(&cfg.gw)
@@ -231,7 +230,7 @@ fn run_check() {
         },
     );
     if running() && cfg.ip != [0;4] && cfg.gw != [0; 4] && cfg.link {
-        step(1, 1, "Prüfe Router mit ARP und Ping…".into());
+        step(1, 1, "Checking the router with ARP and ping…".into());
         anyos_std::net::arp_sweep(&cfg.gw, 1);
         // Take every sample even if the first echo is lost; ARP alone is enough.
         let mut rtt = u32::MAX;
@@ -251,18 +250,18 @@ fn run_check() {
             1,
             if e.gateway { 2 } else { 3 },
             if rtt != u32::MAX {
-                format!("Router antwortet: {}", util::fmt_us(rtt))
+                tr!("Router answers: {}", util::fmt_us(rtt))
             } else if arp {
-                "Router antwortet auf ARP; Ping wird möglicherweise gefiltert".into()
+                "Router answers ARP; ping may be filtered".into()
             } else {
-                "Weder frische ARP-Antwort noch Ping-Antwort".into()
+                "Neither a fresh ARP answer nor a ping answer".into()
             },
         );
     } else {
-        step(1, 0, "Kein Gateway oder kein aktiver IPv4-Link".into());
+        step(1, 0, "No gateway or no active IPv4 link".into());
     }
     if running() && cfg.link && cfg.ip != [0;4] {
-        step(2, 1, "Frage den konfigurierten DNS-Server…".into());
+        step(2, 1, "Asking the configured DNS server…".into());
         let t0 = util::now_ms();
         let answer = if cfg.dns != [0; 4] { dns::query(cfg.dns, plan.lookup, dns::T_A, 1200).ok() } else { None };
         dns_transport4=answer.is_some();
@@ -275,17 +274,16 @@ fn run_check() {
             dns::answer_addresses(a,plan.lookup,dns::T_A).iter().map(|ip|format!("{}",ip)).collect()
         };
         let own_a: Vec<String> = answer.as_ref().map(|a| a_set(a)).unwrap_or_default();
-        let mut detail = format!(
-            "DNS {}: {}",
+        let mut detail = tr!("DNS {}: {}",
             util::ip_str(&cfg.dns),
             if e.dns {
-                format!("Antwort gültig nach {} ms", dns_ms)
+                tr!("Valid answer after {} ms", dns_ms)
             } else {
-                "keine gültige A-Antwort".into()
+                "no valid A answer".into()
             }
         );
         if e.dns && dns_ms > 500 {
-            detail.push_str(" (langsam)");
+            detail.push_str(crate::tr::t(" (slow)"));
         }
         if (external || compare) && running() {
             // Some(addresses) when the resolver gave a valid A answer.
@@ -312,28 +310,27 @@ fn run_check() {
             detail.push_str(&match &worked {
                 Some((ip, set)) if e.dns => {
                     let differs = !own_a.is_empty() && !own_a.iter().any(|a| set.contains(a));
-                    format!(
-                        " · Vergleich {} funktioniert ebenfalls{}",
+                    tr!(" · comparison {} works too{}",
                         util::ip_str(ip),
                         if differs {
-                            "; die Adressen weichen ab (Umleitung oder CDN-Verteilung möglich)"
+                            "; the addresses differ (redirect or CDN distribution possible)"
                         } else {
                             ""
                         }
                     )
                 }
-                Some((ip, _)) => format!(" · öffentlicher DNS {} funktioniert", util::ip_str(ip)),
-                None if e.public_tested => " · auch öffentliche DNS-Server ohne Antwort".into(),
+                Some((ip, _)) => tr!(" · public DNS {} works", util::ip_str(ip)),
+                None if e.public_tested => " · public DNS servers do not answer either".into(),
                 None => String::new(),
             });
         }
         if !running() { return; }
         step(2, if cfg.dns == [0;4] {0} else if e.dns { 2 } else { 4 }, detail);
     } else {
-        step(2, 0, "Kein DNS-Server oder kein aktiver IPv4-Link".into());
+        step(2, 0, "No DNS server or no active IPv4 link".into());
     }
     if running() && external && cfg.link && cfg.ip != [0;4] {
-        step(3, 1, "Prüfe externe IPs, TCP 443 und HTTP-Prüfantwort…".into());
+        step(3, 1, "Checking external IPs, TCP 443 and the HTTP test answer…".into());
         for (n, ip) in plan.targets4.into_iter().enumerate() {
             if !running() {
                 break;
@@ -383,27 +380,25 @@ fn run_check() {
         step(
             3,
             if e.tcp && e.http_ok { 2 } else { 3 },
-            format!(
-                "TCP 443: {} · HTTP-Prüfung: {}",
-                if e.tcp { "erreichbar" } else { "keine Verbindung" },
+            tr!("TCP 443: {} · HTTP check: {}",
+                if e.tcp { "reachable" } else { "no connection" },
                 if e.http_ok {
-                    "erwartete Antwort"
+                    "expected answer"
                 } else if e.portal {
-                    "Umleitung/fremde Seite"
+                    "redirect or foreign page"
                 } else {
-                    "keine eindeutige Antwort"
+                    "no clear answer"
                 }
             ) + &if e.provider_tested {
-                format!(
-                    " · Anbieter-Hop: {}",
-                    if e.provider_hop { "antwortet" } else { "keine Antwort" }
+                tr!(" · Provider hop: {}",
+                    if e.provider_hop { "answers" } else { "no answer" }
                 )
             } else {
                 String::new()
             },
         );
     } else {
-        step(3, 0, if !external { "Nicht geprüft – externe Tests ausgeschaltet" } else { "Nicht geprüft – kein Link oder abgebrochen" }.into());
+        step(3, 0, if !external { "Not checked – external tests are off" } else { "Not checked – no link or canceled" }.into());
     }
     if running() {
         use crate::dual_health::{Family,Result as Check};
@@ -475,16 +470,15 @@ fn run_check() {
             }
         }
         if ST.lock().quiet && prev.map(|p| p.diag.level() != diagnosis.level()).unwrap_or(false) {
-            *NOTICE.lock() = Some(format!("Netzwerk: {}", diagnosis.verdict()));
+            *NOTICE.lock() = Some(tr!("Network: {}", diagnosis.verdict()));
         }
         ST.lock().notes = notes;
-        let record = format!(
-            "{} · {} · {}{}",
+        let record = tr!("{} · {} · {}{}",
             util::date_label(),
             family_summary,
             diagnosis.title(),
             match quality {
-                Some((avg, _, loss)) => format!(" · Ping {} · {}.{}% Verlust", util::fmt_us(avg), loss / 10, loss % 10),
+                Some((avg, _, loss)) => tr!(" · Ping {} · {}.{}% loss", util::fmt_us(avg), loss / 10, loss % 10),
                 None => String::new(),
             }
         );
@@ -513,7 +507,7 @@ fn check_ipv6(external:bool, compare:bool, plan: ProbePlan, cfg4: &util::NetCfg,
     let link=util::net_cfg().link;
     let mut result=Family::configured(cfg.gateway!=[0;16],cfg.dns!=[0;16]);
     if cfg.global == [0;16] && cfg.link_local == [0;16] {
-        for i in 0..4 { step6(i,0,"Nicht konfiguriert".into()); }
+        for i in 0..4 { step6(i,0,"Not configured".into()); }
         return (Family::empty(),false,false,false);
     }
     if !running() { return (result,false,false,false); }
@@ -522,13 +516,13 @@ fn check_ipv6(external:bool, compare:bool, plan: ProbePlan, cfg4: &util::NetCfg,
     let global_valid = !global.is_unspecified() && !global.is_multicast() && !global.is_loopback() && !global.is_unicast_link_local() && cfg.prefix>0 && cfg.prefix<=128;
     let valid=(global.is_unspecified() || global_valid) && (global_valid || local.is_unicast_link_local());
     result.address=if link && valid {Result::Passed}else{Result::Failed};
-    step6(0,if result.address==Result::Passed {2}else{4},if !link {"Kein aktiver Netzwerk-Link".into()} else if !valid {"Ungültige IPv6-Konfiguration".into()} else if global_valid {"IPv6-Adresse und Präfix vorhanden".into()} else {"Nur Link-Local-Adresse vorhanden".into()});
+    step6(0,if result.address==Result::Passed {2}else{4},if !link {"No active network link".into()} else if !valid {"Invalid IPv6 configuration".into()} else if global_valid {"IPv6 address and prefix present".into()} else {"Only a link-local address present".into()});
     if result.address==Result::Failed {
-        for i in 1..4 {step6(i,0,"Nicht geprüft – keine gültige Verbindung".into());}
+        for i in 1..4 {step6(i,0,"Not checked – no valid connection".into());}
         return (result,false,false,false);
     }
     if cfg.gateway!=[0;16] && running() {
-        step6(1,1,"Prüfe IPv6-Router mit Ping…".into());
+        step6(1,1,"Checking the IPv6 router with ping…".into());
         let gateway=core::net::IpAddr::V6(cfg.gateway.into());
         let mut best=u32::MAX;
         for seq in 0..probes {
@@ -540,36 +534,36 @@ fn check_ipv6(external:bool, compare:bool, plan: ProbePlan, cfg4: &util::NetCfg,
         }
         if !running() { return (result,false,false,false); }
         result.router=if best!=u32::MAX {Result::Passed}else{Result::Failed};
-        step6(1,if best!=u32::MAX {2}else{3},if best!=u32::MAX {format!("Router antwortet: {}",util::fmt_us(best))}else{"Keine Ping-Antwort (Filter möglich)".into()});
-    } else { step6(1,0,"Kein IPv6-Standardrouter".into()); }
+        step6(1,if best!=u32::MAX {2}else{3},if best!=u32::MAX {tr!("Router answers: {}",util::fmt_us(best))}else{"No ping answer (a filter is possible)".into()});
+    } else { step6(1,0,"No IPv6 default router".into()); }
     if !running() { return (result,false,false,false); }
-    let mut detail=String::from("Kein IPv6-DNS-Server konfiguriert");
+    let mut detail=String::from("No IPv6 DNS server configured");
     if cfg.dns!=[0;16] {
-        step6(2,1,"Frage IPv6-DNS-Server nach A und AAAA…".into());
+        step6(2,1,"Asking the IPv6 DNS server for A and AAAA…".into());
         let server=core::net::IpAddr::V6(cfg.dns.into());
         let (a_received,a)=record_answer(server,plan.lookup,dns::T_A);
         let (aaaa_received,aaaa)=record_answer(server,plan.lookup,dns::T_AAAA);
         if !running() { return (result,false,false,false); }
         result.dns_transport=if a_received||aaaa_received{Result::Passed}else{Result::Failed};
         result.a=a; result.aaaa=aaaa;
-        detail=format!("DNS-Transport {} · A {} · AAAA {}",result.dns_transport.label(),a.label(),aaaa.label());
+        detail=tr!("DNS transport {} · A {} · AAAA {}",result.dns_transport.label(),a.label(),aaaa.label());
     }
     let mut public_ok=false;
     if (external || compare) && global_valid && running() {
-        step6(2,1,"Vergleiche IPv6-DNS mit öffentlichem Resolver…".into());
+        step6(2,1,"Comparing IPv6 DNS with a public resolver…".into());
         let (_,answer)=record_answer(plan.compare6.parse().unwrap(),plan.compare_lookup,dns::T_AAAA);
         if !running() { return (result,false,false,false); }
         public_ok=answer==Result::Passed;
         ST.lock().public_tested=true;
-        detail.push_str(&format!(" · öffentlicher DNS {}",answer.label()));
+        detail.push_str(&tr!(" · public DNS {}",answer.label()));
     }
     step6(2,if result.dns_usable(){2}else if result.dns_transport==Result::NotConfigured{0}else{4},detail);
     if !running() { return (result,false,false,false); }
     if !external || !global_valid {
-        step6(3,0,if !external {"Externe Tests ausgeschaltet".into()}else{"Nur Link-Local: keine externe IPv6-Adresse".into()});
+        step6(3,0,if !external {"External tests are off".into()}else{"Link-local only: no external IPv6 address".into()});
         return (result,false,false,public_ok);
     }
-    step6(3,1,"Prüfe externe IPv6-Ziele und HTTP…".into());
+    step6(3,1,"Checking external IPv6 targets and HTTP…".into());
     let mut tcp=false;
     for (n, ip) in plan.targets6.into_iter().enumerate() {
         if !running() { return (result,false,false,false); }
@@ -598,6 +592,6 @@ fn check_ipv6(external:bool, compare:bool, plan: ProbePlan, cfg4: &util::NetCfg,
     }
     if !running() { return (result,false,false,false); }
     result.internet=if tcp||http_ok{Result::Passed}else{Result::Failed};
-    step6(3,if http_ok&&tcp {2}else{3},format!("TCP 443 {} · HTTP {}",if tcp {"erreichbar"}else{"keine Verbindung"},if http_ok {"erwartete Antwort"}else if portal {"Umleitung/fremde Seite"}else{"keine eindeutige Antwort"}));
+    step6(3,if http_ok&&tcp {2}else{3},tr!("TCP 443 {} · HTTP {}",if tcp {"reachable"}else{"no connection"},if http_ok {"expected answer"}else if portal {"redirect or foreign page"}else{"no clear answer"}));
     (result,portal,http_ok,public_ok)
 }

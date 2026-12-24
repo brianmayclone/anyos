@@ -67,17 +67,17 @@ pub fn init() {
                                 anyos_std::fs::close(old);saved==bytes
                             }else{anyos_std::fs::write_bytes(&backup,&bytes).is_ok() && anyos_std::fs::chmod(&backup,0o600)==0};
                             if backed_up { migrate_v1(&mut v); st.dirty = true; }
-                            else { st.error = String::from("Migration nicht gesichert; Original bleibt erhalten"); }
+                            else { st.error = String::from("Migration not secured; the original is kept"); }
                         }
                         doc = v
                     }
-                    _ => st.error = String::from("Gespeicherte Daten unlesbar; Original bleibt erhalten"),
+                    _ => st.error = String::from("Saved data unreadable; the original is kept"),
                 }
             }
         }
     }
     if st.path.is_empty() {
-        st.error = String::from("Kein Benutzerordner: Daten werden nicht gespeichert");
+        st.error = String::from("No user folder: data is not saved");
     }
     if st.error.is_empty() { doc.set("version", 2i64.into()); }
     st.doc = Some(doc);
@@ -522,7 +522,7 @@ pub fn flush() {
     let _io = IO.lock();
     let (path, doc, revision) = {
         let st = ST.lock();
-        if !st.dirty || st.path.is_empty() || st.error.contains("Original bleibt") {
+        if !st.dirty || st.path.is_empty() || st.error.contains("original is kept") {
             return;
         }
         let Some(doc) = st.doc.as_ref() else { return };
@@ -531,7 +531,7 @@ pub fn flush() {
     // Serialization and disk access never hold the state lock used by the UI.
     let json = doc.to_json_string();
     if json.len() > MAX_BYTES {
-        ST.lock().error = String::from("Speicherlimit für Gerätedaten erreicht");
+        ST.lock().error = String::from("Storage limit for devices reached");
         return;
     }
     let tmp = format!("{}.tmp", path);
@@ -546,7 +546,7 @@ pub fn flush() {
             return;
         }
     }
-    ST.lock().error = String::from("Speichern fehlgeschlagen – Benutzerordner prüfen");
+    ST.lock().error = String::from("Saving failed – check the user folder");
 }
 
 /// Application-owned bounded sections share the normal atomic save worker.

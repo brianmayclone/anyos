@@ -312,19 +312,19 @@ pub fn info(src: u8) -> Option<(String, usize)> {
 pub fn attribution_short() -> String {
     let Some((date, _)) = info(if dbip_active() { SRC_DBIP } else { SRC_RIR }) else {
         return if city_active() {
-            String::from("Orte: DB-IP.com (CC BY 4.0) · Ländertabelle nicht verfügbar")
+            String::from("Places: DB-IP.com (CC BY 4.0) · country table not available")
         } else if loading() {
-            String::from("Ländertabelle wird geladen…")
+            String::from("Loading the country table…")
         } else {
-            String::from("IP-Ländertabelle nicht verfügbar")
+            String::from("IP country table not available")
         };
     };
     if dbip_active() {
-        format!("IP-Geolokalisierung von DB-IP.com (CC BY 4.0) · Stand {}", date)
+        tr!("IP geolocation by DB-IP.com (CC BY 4.0) · as of {}", date)
     } else if city_active() {
-        format!("Länder laut RIPE NCC, ARIN, APNIC, LACNIC, AFRINIC · Orte: IP-Geolokalisierung von DB-IP.com (CC BY 4.0) · Stand {}", date)
+        tr!("Countries by RIPE NCC, ARIN, APNIC, LACNIC, AFRINIC · Places: IP geolocation by DB-IP.com (CC BY 4.0) · as of {}", date)
     } else {
-        format!("Registrierungsland laut RIPE NCC, ARIN, APNIC, LACNIC, AFRINIC · Stand {}", date)
+        tr!("Country of registration by RIPE NCC, ARIN, APNIC, LACNIC, AFRINIC · as of {}", date)
     }
 }
 
@@ -395,7 +395,7 @@ pub fn draw_tag(fb: &mut gfx::Fb, x: i32, ty: i32, ip: IpAddr, long: bool, max_w
             let fw = if max_w >= 24 { draw_flag(fb, x, ty - 1, c) } else { 0 };
             (fw, if long { name(c) } else { code_of(c) }, ui::TEXT_DIM)
         }
-        Tag::Local => (0, String::from("Lokal"), ui::TEXT_FAINT),
+        Tag::Local => (0, String::from("Local"), ui::TEXT_FAINT),
         Tag::Loading => (0, String::from("…"), ui::TEXT_FAINT),
         Tag::Unknown => return 0,
     };
@@ -417,7 +417,7 @@ pub fn tag_width(ip: IpAddr, long: bool) -> i32 {
             let t = if long { name(c) } else { code_of(c) };
             fw + 6 + gfx::Fb::text_w(&t, 12, gfx::FONT_REG)
         }
-        Tag::Local => gfx::Fb::text_w("Lokal", 12, gfx::FONT_REG),
+        Tag::Local => gfx::Fb::text_w("Local", 12, gfx::FONT_REG),
         Tag::Loading => gfx::Fb::text_w("…", 12, gfx::FONT_REG),
         Tag::Unknown => 0,
     }
@@ -426,6 +426,6 @@ pub fn tag_width(ip: IpAddr, long: bool) -> i32 {
 /// Source line for pages that show countries; only DB-IP requires it.
 pub fn draw_attribution(fb: &mut gfx::Fb, x: i32, y: i32, w: i32) {
     if dbip_active() {
-        fb.text_fit(x, y, 10, gfx::FONT_REG, crate::ui::TEXT_FAINT, "Länder: IP-Geolokalisierung von DB-IP.com (CC BY 4.0)", w);
+        fb.text_fit(x, y, 10, gfx::FONT_REG, crate::ui::TEXT_FAINT, "Countries: IP geolocation by DB-IP.com (CC BY 4.0)", w);
     }
 }

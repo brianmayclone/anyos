@@ -154,21 +154,20 @@ impl Model {
 /// Redacted exports deliberately omit all persisted free text.
 pub fn redacted_line(e: &Evidence, accepted: bool) -> String {
     let label=match e.code.as_str(){
-        "Telnet erreichbar"=>"Telnet erreichbar. SSH verwenden oder Zugriff begrenzen.",
-        "FTP erreichbar"=>"FTP erreichbar. Verschlüsselung prüfen oder SFTP verwenden.",
-        "SMBv1 erkannt"=>"SMBv1 erkannt. SMB2/3 verwenden.",
-        "Datenbank erreichbar"=>"Datenbank erreichbar. Clientzugriff und Anmeldung prüfen.",
-        "Fernzugriff erreichbar"=>"Fernzugriff erreichbar. Zugriff und Updates prüfen.",
-        "gateway-mac"=>"Gateway-MAC hat sich geändert. Router und Verbindung prüfen.",
-        "wifi-security"=>"WLAN-Schutz prüfen. WPA2-AES oder WPA3 verwenden.",
-        "certificate-validation"=>"Zertifikatsprüfung fehlgeschlagen. CA, Hostname und Systemzeit prüfen.",
-        "dns-difference"=>"DNS-Resolver unterscheiden sich. Cache, CDN oder Filter sind mögliche Ursachen.",
-        _=>"Gespeicherter Sicherheitsbefund. Details sind geschwärzt."
+        "Telnet reachable"=>"Telnet reachable. Use SSH or limit access.",
+        "FTP reachable"=>"FTP reachable. Check encryption or use SFTP.",
+        "SMBv1 detected"=>"SMBv1 detected. Use SMB2/3.",
+        "Database reachable"=>"Database reachable. Check client access and sign-in.",
+        "Remote access reachable"=>"Remote access reachable. Check access and updates.",
+        "gateway-mac"=>"The gateway MAC has changed. Check router and connection.",
+        "wifi-security"=>"Check the Wi-Fi protection. Use WPA2-AES or WPA3.",
+        "certificate-validation"=>"Certificate check failed. Check CA, host name and system time.",
+        "dns-difference"=>"DNS resolvers differ. Cache, CDN or filters are possible causes.",
+        _=>"Saved security finding. Details are redacted."
     };
-    alloc::format!(
-        "[Gerät geschwärzt] · {} · Gewicht {} · {} · {}\n",label,
+    tr!("[device redacted] · {} · weight {} · {} · {}\n",label,
         e.weight,
-        if e.current { "aktuell" } else { "historisch" },
-        if accepted { "akzeptiert" } else { "offen" }
+        if e.current { "current" } else { "past" },
+        if accepted { "accepted" } else { "open" }
     )
 }

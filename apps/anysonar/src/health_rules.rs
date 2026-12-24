@@ -37,36 +37,36 @@ pub struct Evidence {
 impl Diagnosis {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Link => "Keine Netzwerkverbindung",
-            Self::Address => "Keine gültige Netzkonfiguration",
-            Self::Apipa => "Keine Adresse vom Router erhalten",
-            Self::Gateway => "Router antwortet nicht",
-            Self::Dns => "Namensauflösung gestört",
-            Self::DnsServer => "Der konfigurierte DNS-Server antwortet nicht",
-            Self::Portal => "Das Netz verlangt möglicherweise eine Anmeldung",
-            Self::Upstream => "Internetverbindung gestört",
-            Self::Modem => "Keine Antwort hinter dem Router",
-            Self::Healthy => "Netzwerk und Internet erreichbar",
-            Self::LocalOnly => "Lokales Netzwerk geprüft",
-            Self::Uncertain => "Internet nur teilweise geprüft",
-            Self::Partial => "Verbindung teilweise gestört",
+            Self::Link => "No network connection",
+            Self::Address => "No valid network configuration",
+            Self::Apipa => "No address received from the router",
+            Self::Gateway => "Router does not answer",
+            Self::Dns => "Name resolution disturbed",
+            Self::DnsServer => "The configured DNS server does not answer",
+            Self::Portal => "The network may require you to sign in",
+            Self::Upstream => "Internet connection disturbed",
+            Self::Modem => "No answer from behind the router",
+            Self::Healthy => "Network and internet reachable",
+            Self::LocalOnly => "Local network checked",
+            Self::Uncertain => "Internet only partly checked",
+            Self::Partial => "Connection partly disturbed",
         }
     }
     pub fn help(self) -> &'static str {
         match self {
-        Self::Link=>"Prüfe das Netzwerkkabel oder verbinde dich mit einem WLAN.",
-        Self::Apipa=>"Dein Gerät hat eine selbst zugewiesene Adresse (169.254). Prüfe DHCP am Router oder starte den Router neu.",
-        Self::Address=>"Prüfe Adressen, Präfixe, Router und automatische Konfiguration in den Systemeinstellungen.",
-        Self::Gateway=>"Prüfe die Router-Adresse und die Verbindung zum Router. Eine fehlende Antwort kann auch an einer Firewall liegen.",
-        Self::Dns=>"Teste einen öffentlichen DNS-Server. Prüfe anschließend den eingestellten DNS-Server am Router.",
-        Self::DnsServer=>"Das Internet funktioniert, ein öffentlicher DNS-Server antwortet aber der eingestellte nicht. Der DNS-Server des Routers hat vermutlich ein Problem; ein öffentlicher DNS-Server als Ersatz hilft.",
-        Self::Portal=>"Öffne eine Webseite im Browser und prüfe die Anmeldung. Die Antwort kann auch von einem Filter oder Proxy stammen.",
-        Self::Upstream=>"Der Router ist erreichbar. Prüfe dessen Internetstatus und eine mögliche Störung beim Anbieter.",
-        Self::Modem=>"Der Router ist erreichbar, aber externe Proben bleiben ohne Antwort. Prüfe Modem, Leitung und Anbieterstatus; Filter können diese Proben ebenfalls blockieren.",
-        Self::Healthy=>"Namensauflösung und externe Erreichbarkeit wurden erfolgreich geprüft.",
-        Self::LocalOnly=>"Prüfe Router und DNS-Konfiguration. Aktiviere Internettests für die Prüfung externer Ziele.",
-        Self::Uncertain=>"Eine externe Verbindung funktioniert, aber die HTTP-Prüfantwort fehlt. Das allein beweist keine Störung.",
-        Self::Partial=>"Mindestens ein Teil der Verbindung funktioniert. Prüfe die fehlgeschlagenen IPv4- oder IPv6-Tests in den Karten.", }
+        Self::Link=>"Check the network cable or connect to a Wi-Fi network.",
+        Self::Apipa=>"Your device has a self-assigned address (169.254). Check DHCP on the router or restart the router.",
+        Self::Address=>"Check addresses, prefixes, router and automatic configuration in the system settings.",
+        Self::Gateway=>"Check the router address and the connection to the router. A firewall can also cause a missing answer.",
+        Self::Dns=>"Test a public DNS server. Then check the DNS server set in the router.",
+        Self::DnsServer=>"The internet works and a public DNS server answers, but the configured one does not. The DNS server of the router probably has a problem; a public DNS server as a replacement helps.",
+        Self::Portal=>"Open a web page in the browser and check the sign-in. The answer can also come from a filter or proxy.",
+        Self::Upstream=>"The router is reachable. Check its internet status and a possible outage at the provider.",
+        Self::Modem=>"The router is reachable, but external probes stay unanswered. Check the modem, the line and the provider status; filters can block these probes too.",
+        Self::Healthy=>"Name resolution and external reachability were checked successfully.",
+        Self::LocalOnly=>"Check the router and the DNS configuration. Turn on internet tests to check external targets.",
+        Self::Uncertain=>"An external connection works, but the HTTP test answer is missing. This alone does not prove a fault.",
+        Self::Partial=>"At least a part of the connection works. Check the failed IPv4 or IPv6 tests in the cards.", }
     }
 }
 impl Diagnosis {
@@ -81,19 +81,19 @@ impl Diagnosis {
     /// One-sentence verdict for the big status line.
     pub fn verdict(self) -> &'static str {
         match self {
-            Self::Link => "Kein Netzwerk – Kabel oder WLAN prüfen",
-            Self::Address => "Verbunden, aber ohne gültige Adresse",
-            Self::Apipa => "Keine DHCP-Adresse – Router prüfen",
-            Self::Gateway => "Der Router antwortet nicht",
-            Self::Dns => "Namensauflösung funktioniert nicht",
-            Self::DnsServer => "Internet läuft – nur dein DNS-Server antwortet nicht",
-            Self::Portal => "Dieses Netz verlangt eine Anmeldung",
-            Self::Upstream => "Router ok, aber kein Internet",
-            Self::Modem => "Router ok, aber keine Verbindung zum Anbieter",
-            Self::Healthy => "Alles gut",
-            Self::LocalOnly => "Lokales Netz ok – Internet nicht geprüft",
-            Self::Uncertain => "Internet erreichbar – Prüfantwort unklar",
-            Self::Partial => "Netzwerk teilweise erreichbar",
+            Self::Link => "No network – check the cable or Wi-Fi",
+            Self::Address => "Connected, but without a valid address",
+            Self::Apipa => "No DHCP address – check the router",
+            Self::Gateway => "The router does not answer",
+            Self::Dns => "Name resolution does not work",
+            Self::DnsServer => "The internet works – only your DNS server does not answer",
+            Self::Portal => "This network requires you to sign in",
+            Self::Upstream => "Router fine, but no internet",
+            Self::Modem => "Router fine, but no connection to the provider",
+            Self::Healthy => "Everything is fine",
+            Self::LocalOnly => "Local network fine – internet not checked",
+            Self::Uncertain => "Internet reachable – test answer unclear",
+            Self::Partial => "Network partly reachable",
         }
     }
     pub fn code(self) -> &'static str {
@@ -162,8 +162,7 @@ pub fn baseline(runs: &[Run]) -> Option<u32> {
 pub fn latency_note(avg: u32, base: Option<u32>) -> Option<alloc::string::String> {
     let b = base?;
     if avg > 20_000 && avg / 2 > b {
-        Some(alloc::format!(
-            "Der Ping ist etwa {}× höher als in diesem Netz üblich.",
+        Some(tr!("The ping is about {}× higher than usual in this network.",
             (avg / b.max(1)).max(2)
         ))
     } else {
@@ -176,7 +175,7 @@ pub fn change_note(prev: Option<&Run>, cur: Diagnosis) -> Option<alloc::string::
     if p.diag == cur {
         None
     } else {
-        Some(alloc::format!("Vorher: {} – {}", p.at, p.diag.verdict()))
+        Some(tr!("Before: {} – {}", p.at, p.diag.verdict()))
     }
 }
 /// How many of the newest runs share the level of the latest one, with that level.
@@ -291,31 +290,31 @@ pub struct Usage {
 }
 pub const USAGES: [Usage; 3] = [
     Usage {
-        name: "Surfen / E-Mail",
+        name: "Browsing / email",
         max_avg: 150_000,
         max_jitter: u32::MAX,
         max_loss: 20,
-        high_latency: "Hohe Latenz – Webseiten reagieren träge",
+        high_latency: "High latency – web pages react slowly",
         high_jitter: "",
-        loss: "Paketverlust – Webseiten und E-Mails laden eventuell stockend",
+        loss: "Packet loss – web pages and emails may load haltingly",
     },
     Usage {
-        name: "Videoanrufe*",
+        name: "Video calls*",
         max_avg: 150_000,
         max_jitter: 30_000,
         max_loss: 10,
-        high_latency: "Hohe Latenz – Gespräche kommen verzögert an",
-        high_jitter: "Hoher Jitter – Videoanrufe könnten ruckeln",
-        loss: "Paketverlust – Bild und Ton könnten aussetzen",
+        high_latency: "High latency – calls arrive with a delay",
+        high_jitter: "High jitter – video calls could stutter",
+        loss: "Packet loss – picture and sound could drop out",
     },
     Usage {
         name: "Gaming",
         max_avg: 50_000,
         max_jitter: 15_000,
         max_loss: 5,
-        high_latency: "Hoher Ping – Spiele reagieren verzögert",
-        high_jitter: "Hoher Jitter – Spiele könnten ruckeln",
-        loss: "Paketverlust – Spiele könnten Aussetzer zeigen",
+        high_latency: "High ping – games react with a delay",
+        high_jitter: "High jitter – games could stutter",
+        loss: "Packet loss – games could drop out",
     },
 ];
 /// 0 green, 1 yellow, 2 red.

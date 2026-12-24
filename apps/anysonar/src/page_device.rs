@@ -53,8 +53,8 @@ impl Row {
 fn wrap(s: &str, w: i32, size: u16) -> Vec<String> {
     let mut out = Vec::new();
     let mut line = String::new();
-    for word in s.split_whitespace() {
-        let cand = if line.is_empty() { String::from(word) } else { format!("{} {}", line, word) };
+    for word in crate::tr::t(s).split_whitespace() {
+        let cand = if line.is_empty() { String::from(word) } else { tr!("{} {}", line, word) };
         if !line.is_empty() && Fb::text_w(&cand, size, FONT_REG) > w {
             out.push(core::mem::take(&mut line));
             line = String::from(word);
@@ -93,116 +93,116 @@ fn state_label(s: State) -> &'static str {
 fn build(d: &Device, w: i32) -> Vec<Row> {
     let mut r: Vec<Row> = Vec::new();
     let ip = d.ip;
-    let ports_chip: Chip = ("Ports scannen", Act::MonJump(ip, J_PORTS));
-    let scan_chip: Chip = ("Neu scannen", Act::MonJump(ip, J_SCAN));
+    let ports_chip: Chip = ("Scan ports", Act::MonJump(ip, J_PORTS));
+    let scan_chip: Chip = ("Scan again", Act::MonJump(ip, J_SCAN));
 
     // ── Identität ──
-    r.push(Row::Head("IDENTITÄT"));
-    kv_opt(&mut r, "EIGENER NAME", if d.alias.is_empty() { None } else { Some(d.alias.clone()) }, ("Benennen", Act::DeviceEdit(ip)));
-    kv(&mut r, "ANZEIGENAME", &d.title(), ui::TEXT);
-    let kind = if d.kind_override.is_some() { format!("{} (manuell)", d.kind.label()) } else { String::from(d.kind.label()) };
-    kv(&mut r, "GERÄTETYP", &kind, ui::TEXT);
-    let role = if d.is_self { "Dieses Gerät" } else if d.is_gw { "Router / Gateway" } else { "Gerät im lokalen Netz" };
-    kv(&mut r, "ROLLE", role, ui::TEXT);
+    r.push(Row::Head("IDENTITY"));
+    kv_opt(&mut r, "CUSTOM NAME", if d.alias.is_empty() { None } else { Some(d.alias.clone()) }, ("Rename", Act::DeviceEdit(ip)));
+    kv(&mut r, "DISPLAY NAME", &d.title(), ui::TEXT);
+    let kind = if d.kind_override.is_some() { tr!("{} (manual)", d.kind.label()) } else { String::from(d.kind.label()) };
+    kv(&mut r, "DEVICE TYPE", &kind, ui::TEXT);
+    let role = if d.is_self { "This device" } else if d.is_gw { "Router / Gateway" } else { "Device in the local network" };
+    kv(&mut r, "ROLE", role, ui::TEXT);
     match &d.product {
         Some(p) => {
-            kv(&mut r, "PRODUKT (VERMUTUNG)", &format!("{} · ca. {} %", p.name, p.confidence), if p.confidence >= 70 { ui::TEXT } else { ui::TEXT_DIM });
+            kv(&mut r, "PRODUCT (ASSUMED)", &tr!("{} · about {} %", p.name, p.confidence), if p.confidence >= 70 { ui::TEXT } else { ui::TEXT_DIM });
             if !p.basis.is_empty() {
-                text_rows(&mut r, &format!("Grundlage: {}", p.basis), ui::TEXT_FAINT, w);
+                text_rows(&mut r, &tr!("Based on: {}", p.basis), ui::TEXT_FAINT, w);
             }
             if let Some((port, https)) = p.admin {
-                kv(&mut r, "VERWALTUNGSSEITE", &format!("{}://{}:{}", if https { "https" } else { "http" }, util::ip_str(&ip), port), ui::TEXT);
-                r.push(Row::Kv(String::new(), String::new(), ui::TEXT, Some(("Admin-Seite öffnen", Act::DeviceWeb(ip, port)))));
+                kv(&mut r, "ADMIN PAGE", &format!("{}://{}:{}", if https { "https" } else { "http" }, util::ip_str(&ip), port), ui::TEXT);
+                r.push(Row::Kv(String::new(), String::new(), ui::TEXT, Some(("Open admin page", Act::DeviceWeb(ip, port)))));
             }
         }
-        None if d.is_self => kv(&mut r, "PRODUKT (VERMUTUNG)", "dieses Gerät", ui::TEXT_FAINT),
-        None => r.push(Row::Kv(String::from("PRODUKT (VERMUTUNG)"), String::from("nicht erkannt"), ui::TEXT_FAINT, Some(ports_chip))),
+        None if d.is_self => kv(&mut r, "PRODUCT (ASSUMED)", "this device", ui::TEXT_FAINT),
+        None => r.push(Row::Kv(String::from("PRODUCT (ASSUMED)"), String::from("not detected"), ui::TEXT_FAINT, Some(ports_chip))),
     }
-    kv_opt(&mut r, "MODELL (UPNP / MDNS)", if d.model.is_empty() { None } else { Some(d.model.clone()) }, scan_chip);
-    kv_opt(&mut r, "HERSTELLER (MAC)", if d.vendor.is_empty() { None } else { Some(d.vendor.clone()) }, scan_chip);
-    let host = if d.name.is_empty() { None } else if d.name_src.is_empty() { Some(d.name.clone()) } else { Some(format!("{}  ({})", d.name, d.name_src)) };
-    kv_opt(&mut r, "HOSTNAME", host, ("DNS-Abfrage", Act::MonJump(ip, J_DNS)));
-    kv(&mut r,"GERÄTE-ID",&d.device_id,ui::TEXT_DIM);
+    kv_opt(&mut r, "MODEL (UPNP / MDNS)", if d.model.is_empty() { None } else { Some(d.model.clone()) }, scan_chip);
+    kv_opt(&mut r, "MANUFACTURER (MAC)", if d.vendor.is_empty() { None } else { Some(d.vendor.clone()) }, scan_chip);
+    let host = if d.name.is_empty() { None } else if d.name_src.is_empty() { Some(d.name.clone()) } else { Some(tr!("{}  ({})", d.name, d.name_src)) };
+    kv_opt(&mut r, "HOST NAME", host, ("DNS query", Act::MonJump(ip, J_DNS)));
+    kv(&mut r,"DEVICE ID",&d.device_id,ui::TEXT_DIM);
     kv(&mut r,"LINK",&d.link,ui::TEXT_DIM);
     for (index, address) in d.addresses.iter().enumerate() {
         let family = if address.target.ip.is_ipv4() { "IPv4" } else { "IPv6" };
         let selected = address.target.ip == ip;
-        let status = if address.online { "erreichbar" } else if address.probeable(util::now_ms()) { "beobachtet" } else { "nicht frisch bestätigt" };
+        let status = if address.online { "reachable" } else if address.probeable(util::now_ms()) { "observed" } else { "not freshly confirmed" };
         let color = if address.online { ui::GREEN } else { ui::TEXT_DIM };
-        r.push(Row::Kv(format!("{}{}", family, if selected { " · ausgewählt" } else { "" }), address.target.display(), ui::TEXT,
-            if selected { None } else { Some(("Auswählen", Act::DeviceAddress(ip, index))) }));
-        kv(&mut r, "ADRESSSTATUS", &format!("{} · {}", address.source, status), color);
+        r.push(Row::Kv(tr!("{}{}", family, if selected { " · selected" } else { "" }), address.target.display(), ui::TEXT,
+            if selected { None } else { Some(("Select", Act::DeviceAddress(ip, index))) }));
+        kv(&mut r, "ADDRESS STATE", &tr!("{} · {}", address.source, status), color);
     }
-    kv_opt(&mut r, "MAC-ADRESSE", if d.mac == [0; 6] { None } else { Some(util::mac_str(&d.mac)) }, scan_chip);
+    kv_opt(&mut r, "MAC ADDRESS", if d.mac == [0; 6] { None } else { Some(util::mac_str(&d.mac)) }, scan_chip);
     if d.mac != [0; 6] && d.mac[0] & 0x02 != 0 {
-        text_rows(&mut r, "Die MAC-Adresse ist lokal vergeben (zufällig oder virtuell). Hersteller und Gerätetyp lassen sich daraus nicht ableiten.", ui::TEXT_FAINT, w);
+        text_rows(&mut r, "The MAC address is assigned locally (random or virtual). Manufacturer and device type cannot be derived from it.", ui::TEXT_FAINT, w);
     }
     if d.is_new {
-        r.push(Row::Kv(String::from("VERTRAUEN"), String::from("neu im Netz – noch nicht bestätigt"), ui::YELLOW, Some(("Ist bekannt", Act::DeviceTrust(ip)))));
+        r.push(Row::Kv(String::from("TRUST"), String::from("new in the network – not confirmed yet"), ui::YELLOW, Some(("Is known", Act::DeviceTrust(ip)))));
     } else if d.trusted {
-        kv(&mut r, "VERTRAUEN", "als bekannt markiert", ui::GREEN);
+        kv(&mut r, "TRUST", "marked as known", ui::GREEN);
     }
     r.push(Row::Gap);
 
     // ── Betriebssystem ──
-    r.push(Row::Head("BETRIEBSSYSTEM"));
+    r.push(Row::Head("OPERATING SYSTEM"));
     match &d.os {
         Some(o) => {
-            kv(&mut r, "VERMUTUNG", &format!("{} · ca. {} % ({})", o.label, o.confidence, o.certainty()), if o.confidence >= 70 { ui::TEXT } else { ui::TEXT_DIM });
+            kv(&mut r, "ASSUMPTION", &tr!("{} · about {} % ({})", o.label, o.confidence, o.certainty()), if o.confidence >= 70 { ui::TEXT } else { ui::TEXT_DIM });
             if !o.basis.is_empty() {
-                text_rows(&mut r, &format!("Grundlage: {}", o.basis), ui::TEXT_FAINT, w);
+                text_rows(&mut r, &tr!("Based on: {}", o.basis), ui::TEXT_FAINT, w);
             }
         }
-        None if d.is_self => kv(&mut r, "VERMUTUNG", "dieses Gerät", ui::TEXT_FAINT),
-        None => r.push(Row::Kv(String::from("VERMUTUNG"), String::from(if d.fingerprinted { "nicht erkannt" } else { "wird noch geprüft" }), ui::TEXT_FAINT, Some(ports_chip))),
+        None if d.is_self => kv(&mut r, "ASSUMPTION", "this device", ui::TEXT_FAINT),
+        None => r.push(Row::Kv(String::from("ASSUMPTION"), String::from(if d.fingerprinted { "not detected" } else { "still being checked" }), ui::TEXT_FAINT, Some(ports_chip))),
     }
     if d.evidence.is_empty() {
-        r.push(Row::Kv(String::from("TCP-BEOBACHTUNGEN"), String::from("keine gespeichert"), ui::TEXT_FAINT, if d.is_self { None } else { Some(ports_chip) }));
+        r.push(Row::Kv(String::from("TCP OBSERVATIONS"), String::from("none saved"), ui::TEXT_FAINT, if d.is_self { None } else { Some(ports_chip) }));
     } else {
-        kv(&mut r, "TCP-BEOBACHTUNGEN", &format!("{} gespeichert", d.evidence.len()), ui::TEXT);
+        kv(&mut r, "TCP OBSERVATIONS", &tr!("{} saved", d.evidence.len()), ui::TEXT);
         for e in d.evidence.iter().rev() {
             let o = crate::osfp::parse_options(&e.opts);
-            let mut t = format!("TTL {} (Start {}) · Fenster {} · Optionen {}", e.ttl, crate::osfp::initial_ttl(e.ttl), e.window, if o.layout.is_empty() { "—" } else { o.layout.as_str() });
-            if let Some(m) = o.mss { t.push_str(&format!(" · MSS {}", m)); }
-            if let Some(s) = o.wscale { t.push_str(&format!(" · WS {}", s)); }
-            t.push_str(if e.df { " · DF" } else { " · kein DF" });
+            let mut t = tr!("TTL {} (start {}) · window {} · options {}", e.ttl, crate::osfp::initial_ttl(e.ttl), e.window, if o.layout.is_empty() { "—" } else { o.layout.as_str() });
+            if let Some(m) = o.mss { t.push_str(&tr!(" · MSS {}", m)); }
+            if let Some(s) = o.wscale { t.push_str(&tr!(" · WS {}", s)); }
+            t.push_str(if e.df { " · DF" } else { " · no DF" });
             r.push(Row::Text(t, ui::TEXT_FAINT));
         }
     }
     r.push(Row::Gap);
 
     // ── Erreichbarkeit ──
-    r.push(Row::Head("ERREICHBARKEIT"));
+    r.push(Row::Head("REACHABILITY"));
     if d.online {
         kv(&mut r, "STATUS", "online", ui::GREEN);
     } else {
-        let chip = if d.mac != [0; 6] { Some(("Wecken", Act::DeviceWake(ip))) } else { None };
+        let chip = if d.mac != [0; 6] { Some(("Wake", Act::DeviceWake(ip))) } else { None };
         r.push(Row::Kv(String::from("STATUS"), String::from("offline"), ui::RED, chip));
     }
     if d.is_self {
-        kv(&mut r, "ANTWORTZEIT", "lokal", ui::TEXT);
+        kv(&mut r, "RESPONSE TIME", "local", ui::TEXT);
     } else if d.rtt_us == u32::MAX {
-        r.push(Row::Kv(String::from("ANTWORTZEIT"), String::from("keine Antwort"), ui::TEXT_FAINT, Some(("Ping", Act::MonJump(ip, J_PING)))));
+        r.push(Row::Kv(String::from("RESPONSE TIME"), String::from("no answer"), ui::TEXT_FAINT, Some(("Ping", Act::MonJump(ip, J_PING)))));
     } else {
-        kv(&mut r, "ANTWORTZEIT", &util::fmt_us(d.rtt_us), ui::latency_color(d.rtt_us));
+        kv(&mut r, "RESPONSE TIME", &util::fmt_us(d.rtt_us), ui::latency_color(d.rtt_us));
     }
     if d.sent > 0 {
-        kv(&mut r, "PAKETVERLUST", &format!("{} % ({} von {} Antworten)", d.loss_pct(), d.recv, d.sent), if d.loss_pct() > 5 { ui::ORANGE } else { ui::TEXT });
+        kv(&mut r, "PACKET LOSS", &tr!("{} % ({} of {} answers)", d.loss_pct(), d.recv, d.sent), if d.loss_pct() > 5 { ui::ORANGE } else { ui::TEXT });
     }
-    kv(&mut r, "ERSTMALS GESEHEN", &d.first_date, ui::TEXT_DIM);
-    kv(&mut r, "ZULETZT GESEHEN", &d.last_date, ui::TEXT_DIM);
+    kv(&mut r, "FIRST SEEN", &d.first_date, ui::TEXT_DIM);
+    kv(&mut r, "LAST SEEN", &d.last_date, ui::TEXT_DIM);
     if d.hist.len() > 1 {
         r.push(Row::Spark(d.hist.clone(), ui::latency_color(d.rtt_us)));
     } else if !d.is_self {
-        r.push(Row::Kv(String::from("LATENZ-VERLAUF"), String::from("noch nicht erfasst"), ui::TEXT_FAINT, Some(("Ping-Monitor", Act::MonJump(ip, J_PING)))));
+        r.push(Row::Kv(String::from("LATENCY HISTORY"), String::from("not recorded yet"), ui::TEXT_FAINT, Some(("Ping monitor", Act::MonJump(ip, J_PING)))));
     }
     if !d.is_self {
-        r.push(Row::Kv(String::from("ROUTE"), String::from("nicht erfasst"), ui::TEXT_FAINT, Some(("Traceroute", Act::MonJump(ip, J_TRACE)))));
+        r.push(Row::Kv(String::from("ROUTE"), String::from("not recorded"), ui::TEXT_FAINT, Some(("Traceroute", Act::MonJump(ip, J_TRACE)))));
     }
     r.push(Row::Gap);
 
     // ── Dienste ──
-    r.push(Row::Head("DIENSTE"));
+    r.push(Row::Head("SERVICES"));
     // Open ports from both sources: the quick fingerprint of the sonar scan and the port scanner's history.
     let host = port_history::host(ip);
     let mut open: Vec<(u16, bool, String)> = Vec::new();
@@ -220,69 +220,69 @@ fn build(d: &Device, w: i32) -> Vec<Row> {
     open.sort_by_key(|o| (o.1, o.0));
     if open.is_empty() {
         let v = match &host {
-            Some(h) => format!("keine offen (letzter Scan {})", h.last_scan),
-            None if d.fingerprinted => String::from("keine typischen Ports offen (nur Kurzcheck)"),
-            None => String::from("noch nicht geprüft"),
+            Some(h) => tr!("none open (last scan {})", h.last_scan),
+            None if d.fingerprinted => String::from("no typical ports open (quick check only)"),
+            None => String::from("not checked yet"),
         };
-        r.push(Row::Kv(String::from("OFFENE PORTS"), v, ui::TEXT_FAINT, Some(ports_chip)));
+        r.push(Row::Kv(String::from("OPEN PORTS"), v, ui::TEXT_FAINT, Some(ports_chip)));
     }
     for (p, udp, name) in &open {
-        let (v, col) = with_check(String::from(if name.is_empty() { "offen" } else { name.as_str() }), ui::TEAL, ip, *p, *udp);
-        r.push(Row::Kv(format!("{} {}", if *udp { "UDP" } else { "TCP" }, p), v, col, Some(check_chip(ip, *p, *udp))));
+        let (v, col) = with_check(String::from(if name.is_empty() { "open" } else { name.as_str() }), ui::TEAL, ip, *p, *udp);
+        r.push(Row::Kv(tr!("{} {}", if *udp { "UDP" } else { "TCP" }, p), v, col, Some(check_chip(ip, *p, *udp))));
     }
     for s in &d.services {
-        r.push(Row::Kv(String::from("ANGEBOTEN"), s.clone(), ui::TEXT, None));
+        r.push(Row::Kv(String::from("OFFERED"), s.clone(), ui::TEXT, None));
     }
     if d.services.is_empty() && !d.is_self {
-        r.push(Row::Kv(String::from("MDNS / UPNP"), String::from("nichts angekündigt"), ui::TEXT_FAINT, Some(scan_chip)));
+        r.push(Row::Kv(String::from("MDNS / UPNP"), String::from("nothing announced"), ui::TEXT_FAINT, Some(scan_chip)));
     }
     for pg in &d.pages {
-        let mut v = format!("{} {}", if pg.https { "HTTPS" } else { "HTTP" }, pg.status);
+        let mut v = tr!("{} {}", if pg.https { "HTTPS" } else { "HTTP" }, pg.status);
         if !pg.server.is_empty() {
-            v.push_str(&format!(" · {}", pg.server));
+            v.push_str(&tr!(" · {}", pg.server));
         }
         if !pg.title.is_empty() {
-            v.push_str(&format!(" · „{}“", pg.title));
+            v.push_str(&tr!(" · „{}“", pg.title));
         }
-        r.push(Row::Kv(format!("WEB :{}", pg.port), v, ui::TEXT, Some(("Öffnen", Act::DeviceWeb(ip, pg.port)))));
+        r.push(Row::Kv(format!("WEB :{}", pg.port), v, ui::TEXT, Some(("Open", Act::DeviceWeb(ip, pg.port)))));
         if !pg.location.is_empty() {
-            text_rows(&mut r, &format!("Weiterleitung: {}", pg.location), ui::TEXT_FAINT, w);
+            text_rows(&mut r, &tr!("Redirect: {}", pg.location), ui::TEXT_FAINT, w);
         }
         if !pg.cert.is_empty() {
-            text_rows(&mut r, &format!("Zertifikat: {}", pg.cert), ui::TEXT_FAINT, w);
+            text_rows(&mut r, &tr!("Certificate: {}", pg.cert), ui::TEXT_FAINT, w);
         }
     }
     r.push(Row::Gap);
 
     // ── Port-Historie ──
-    r.push(Row::Head("PORT-HISTORIE"));
+    r.push(Row::Head("PORT HISTORY"));
     match &host {
         Some(h) => {
             kv(&mut r, "SCANS", &format!("{}", h.scans), ui::TEXT);
-            kv(&mut r, "ERSTER SCAN", &h.first_scan, ui::TEXT_DIM);
-            kv(&mut r, "LETZTER SCAN", &h.last_scan, ui::TEXT_DIM);
+            kv(&mut r, "FIRST SCAN", &h.first_scan, ui::TEXT_DIM);
+            kv(&mut r, "LAST SCAN", &h.last_scan, ui::TEXT_DIM);
             if h.ports.is_empty() {
-                kv(&mut r, "JE OFFEN GEWESEN", "keine Ports", ui::TEXT_DIM);
+                kv(&mut r, "EVER OPEN", "no ports", ui::TEXT_DIM);
             }
             for p in &h.ports {
                 let proto = if p.udp { "UDP" } else { "TCP" };
-                let svc = if p.service.is_empty() { String::new() } else { format!("{} · ", p.service) };
-                let v = format!("{}{} · {}× offen · seit {}", svc, state_label(p.last_state), p.open_count, p.first_open);
+                let svc = if p.service.is_empty() { String::new() } else { tr!("{} · ", p.service) };
+                let v = tr!("{}{} · {}× open · since {}", svc, state_label(p.last_state), p.open_count, p.first_open);
                 let col = if p.last_state == State::Open { ui::TEAL } else { ui::TEXT_DIM };
                 let (v, col) = with_check(v, col, ip, p.port, p.udp);
-                r.push(Row::Kv2(format!("{} {}", proto, p.port), v, col, check_chip(ip, p.port, p.udp), ("Verlauf", Act::HistOpen(crate::port_history::address_key(ip), p.port, p.udp))));
+                r.push(Row::Kv2(tr!("{} {}", proto, p.port), v, col, check_chip(ip, p.port, p.udp), ("History", Act::HistOpen(crate::port_history::address_key(ip), p.port, p.udp))));
                 if !p.banner.is_empty() {
                     let b: String = p.banner.chars().filter(|c| !c.is_control()).take(200).collect();
-                    text_rows(&mut r, &format!("Banner: {}", b), ui::TEXT_FAINT, w);
+                    text_rows(&mut r, &tr!("Banner: {}", b), ui::TEXT_FAINT, w);
                 }
             }
         }
-        None => r.push(Row::Kv(String::from("SCANS"), String::from("noch nie gescannt"), ui::TEXT_FAINT, Some(ports_chip))),
+        None => r.push(Row::Kv(String::from("SCANS"), String::from("never scanned yet"), ui::TEXT_FAINT, Some(ports_chip))),
     }
     r.push(Row::Gap);
 
     // ── Sicherheit ──
-    r.push(Row::Head("SICHERHEIT"));
+    r.push(Row::Head("SECURITY"));
     let mut found = 0;
     let mut seen: Vec<(u16, bool)> = Vec::new();
     let mut check = |r: &mut Vec<Row>, port: u16, udp: bool, service: &str, banner: &str| {
@@ -292,7 +292,7 @@ fn build(d: &Device, w: i32) -> Vec<Row> {
         seen.push((port, udp));
         for a in port_rules::advisories(port, udp, service, banner) {
             found += 1;
-            r.push(Row::Kv(format!("{} {}", if udp { "UDP" } else { "TCP" }, port), String::from("Hinweis"), ui::ORANGE, None));
+            r.push(Row::Kv(tr!("{} {}", if udp { "UDP" } else { "TCP" }, port), String::from("Notice"), ui::ORANGE, None));
             text_rows(r, a, ui::TEXT_DIM, w);
         }
     };
@@ -305,11 +305,11 @@ fn build(d: &Device, w: i32) -> Vec<Row> {
         check(&mut r, *p, false, ports::service_name(*p, ports::Proto::Tcp), "");
     }
     if found == 0 {
-        let v = if host.is_some() || !d.ports.is_empty() { "keine Auffälligkeiten in den vorhandenen Daten" } else { "keine Datenbasis – erst Ports scannen" };
+        let v = if host.is_some() || !d.ports.is_empty() { "nothing unusual in the available data" } else { "no data – scan ports first" };
         let chip = if host.is_none() && d.ports.is_empty() { Some(ports_chip) } else { None };
-        r.push(Row::Kv(String::from("PORT-HINWEISE"), String::from(v), if chip.is_some() { ui::TEXT_FAINT } else { ui::GREEN }, chip));
+        r.push(Row::Kv(String::from("PORT NOTICES"), String::from(v), if chip.is_some() { ui::TEXT_FAINT } else { ui::GREEN }, chip));
     }
-    r.push(Row::Kv(String::from("SICHERHEITSPRÜFUNG"), String::from("folgt – dieser Bereich nimmt die Prüfergebnisse auf"), ui::TEXT_FAINT, None));
+    r.push(Row::Kv(String::from("SECURITY CHECK"), String::from("coming – this area will hold the check results"), ui::TEXT_FAINT, None));
     r
 }
 
@@ -337,7 +337,7 @@ pub fn draw(app: &mut App, area: Rect) {
         }
     });
     devs.sort_by_key(|d| (!d.is_self, !d.is_new, !d.online, d.ip));
-    let body = crate::page_sonar::header(app, area, "Gerätemonitor", "Alles, was über ein Gerät bekannt ist – fehlende Daten lassen sich direkt nachholen");
+    let body = crate::page_sonar::header(app, area, "Device monitor", "Everything known about a device – missing data can be fetched right here");
 
     if app.selected.map(|ip| !devs.iter().any(|d| d.ip == ip)).unwrap_or(true) {
         app.selected = devs.first().map(|d| d.ip);
@@ -349,7 +349,7 @@ pub fn draw(app: &mut App, area: Rect) {
 
     // ── Device list ──
     let running = scan::RUN.load(Ordering::Relaxed);
-    let lc = ui::card(&mut app.ui, list_r, "GERÄTE");
+    let lc = ui::card(&mut app.ui, list_r, "DEVICES");
     let row_h = 44;
     let list = Rect::new(lc.x - 6, lc.y + 8, lc.w + 12, lc.bottom() - lc.y - 4);
     let visible = (list.h / row_h).max(1) as usize;
@@ -386,27 +386,27 @@ pub fn draw(app: &mut App, area: Rect) {
         app.ui.hit(rr, Act::MonSelect(d.ip));
     }
     if devs.is_empty() {
-        let msg = if running { "Suche nach Geräten…" } else { "Noch keine Geräte – im Sonar scannen" };
+        let msg = if running { "Looking for devices…" } else { "No devices yet – scan in Sonar" };
         app.ui.fb.text_fit(lc.x, lc.y + 20, 12, FONT_REG, ui::TEXT_FAINT, msg, lc.w);
     }
     ui::scrollbar(&mut app.ui.fb, Rect::new(list.right() - 6, list.y, 4, list.h), devs.len(), visible, app.dev_scroll);
 
     // ── Detail ──
     let Some(d) = app.selected.and_then(|ip| devs.iter().find(|d| d.ip == ip)).cloned() else {
-        let c = ui::card(&mut app.ui, detail_r, "GERÄTEDATEN");
-        app.ui.fb.text_fit(c.x, c.y + 20, 13, FONT_REG, ui::TEXT_FAINT, "Kein Gerät ausgewählt", c.w);
+        let c = ui::card(&mut app.ui, detail_r, "DEVICE DATA");
+        app.ui.fb.text_fit(c.x, c.y + 20, 13, FONT_REG, ui::TEXT_FAINT, "No device selected", c.w);
         return;
     };
     if Some(d.ip) == fallback_ip {
-        let c = ui::card(&mut app.ui, detail_r, "GERÄTEDATEN");
+        let c = ui::card(&mut app.ui, detail_r, "DEVICE DATA");
         app.ui.fb.text_fit(c.x, c.y + 6, 20, FONT_BOLD, ui::TEXT, &d.address_label(), c.w);
         app.ui.fb.text_fit(c.x, c.y + 36, 13, FONT_REG, ui::TEXT_DIM,
-            "Server aus der Netzlaufwerkliste · noch kein Eintrag im Geräteinventar", c.w);
+            "Server from the network drive list · not in the device inventory yet", c.w);
         return;
     }
     let mut d = d;
     crate::devdata::restore(&mut d);
-    let card = ui::card(&mut app.ui, detail_r, "GERÄTEDATEN");
+    let card = ui::card(&mut app.ui, detail_r, "DEVICE DATA");
     let dc = crate::page_device_stats::toolbar(app, card);
     if app.mon_tab == 1 {
         crate::page_device_stats::draw(app, dc, &d);
@@ -450,7 +450,7 @@ pub fn draw(app: &mut App, area: Rect) {
             }
             Row::Spark(hist, color) => {
                 let fb = &mut app.ui.fb;
-                fb.text(dc.x, y + 4, 11, FONT_BOLD, ui::TEXT_FAINT, "LATENZ-VERLAUF");
+                fb.text(dc.x, y + 4, 11, FONT_BOLD, ui::TEXT_FAINT, "LATENCY HISTORY");
                 ui::sparkline(fb, Rect::new(dc.x + label_w, y + 2, dc.w - label_w - 14, 64), hist, *color);
             }
             Row::Gap => {}
@@ -485,7 +485,7 @@ fn kv_row(app: &mut App, dc: Rect, y: i32, label_w: i32, label: &str, value: &st
 
 /// "Prüfen" chip of a port, or a passive "prüft…" while its check runs.
 fn check_chip(ip: core::net::IpAddr, port: u16, udp: bool) -> Chip {
-    if crate::portcheck::running(ip, port, udp) { ("prüft…", Act::Noop) } else { ("Prüfen", Act::MonCheck(ip, port, udp)) }
+    if crate::portcheck::running(ip, port, udp) { ("checking…", Act::Noop) } else { ("Check", Act::MonCheck(ip, port, udp)) }
 }
 
 /// Value text of a port row with the result of the latest check appended.
@@ -493,7 +493,7 @@ fn with_check(base: String, color: u32, ip: core::net::IpAddr, port: u16, udp: b
     match crate::portcheck::last(ip, port, udp) {
         Some(o) => {
             let c = match o.state { State::Open => ui::TEAL, State::Closed => ui::RED, State::Filtered => ui::ORANGE };
-            (format!("{} · Prüfung {}: {}", base, &o.at[o.at.len().min(11)..o.at.len().min(16)], crate::portcheck::state_text(o.state)), c)
+            (tr!("{} · check {}: {}", base, &o.at[o.at.len().min(11)..o.at.len().min(16)], crate::portcheck::state_text(o.state)), c)
         }
         None => (base, color),
     }

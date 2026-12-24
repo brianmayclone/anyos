@@ -21,7 +21,7 @@ pub const MAX_DELAY_MS: u32 = 60 * 60 * 1000;
 
 /// "500ms", "5s", "2min", "1h"; a bare number means milliseconds.
 pub fn parse_delay(s: &str) -> Result<u32, String> {
-    let err = || String::from("Pause: z. B. 500ms, 5s oder 2min (höchstens 60min)");
+    let err = || String::from("Pause: e.g. 500ms, 5s or 2min (at most 60min)");
     let t = s.trim().to_ascii_lowercase();
     let split = t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len());
     let (num, unit) = t.split_at(split);
@@ -52,9 +52,9 @@ impl Options {
     }
     pub fn parse(parallel: &str, timeout: &str) -> Result<Self, String> {
         let parallel = parallel.trim().parse::<usize>().ok().filter(|n| (1..=256).contains(n))
-            .ok_or_else(|| String::from("Parallelität: 1 bis 256 Verbindungen"))?;
+            .ok_or_else(|| String::from("Parallelism: 1 to 256 connections"))?;
         let timeout = timeout.trim().parse::<u32>().ok().filter(|n| (100..=10000).contains(n))
-            .ok_or_else(|| String::from("Timeout: 100 bis 10000 ms"))?;
+            .ok_or_else(|| String::from("Timeout: 100 to 10000 ms"))?;
         Ok(Self { parallel, timeout, ..Self::DEFAULT })
     }
 }
@@ -76,16 +76,16 @@ pub fn parse_ports(s: &str) -> Option<Vec<u16>> {
 
 pub fn label(port: u16, service: &str) -> &'static str {
     match port {
-        22 => "Fernzugriff (SSH)", 23 => "Telnet (unverschlüsselt)",
-        21 => "Dateiübertragung (FTP)", 139|445 => "Windows-/NAS-Dateifreigabe",
-        548 => "Apple-Dateifreigabe", 2049 => "NFS-Dateifreigabe",
-        515|631|9100 => "Druckdienst", 3389 => "Bildschirm-Fernzugriff (RDP)",
-        5900..=5909 => "Bildschirm-Fernzugriff (VNC)",
-        32400|8096|8200 => "Medienserver", 1883|8883 => "Smart Home (MQTT)",
-        53 => "Namensauflösung (DNS)", 1433|1521|3306|5432|6379|27017 => "Datenbank",
-        25|465|587 => "E-Mail-Versand", 110|143|993|995 => "E-Mail-Abruf",
-        _ if service.starts_with("HTTP") || matches!(port,80|81|443|3000|5000|5001|8000|8080|8443|9000|9090) => "Web-Oberfläche",
-        _ => "Netzwerkdienst",
+        22 => "Remote access (SSH)", 23 => "Telnet (unencrypted)",
+        21 => "File transfer (FTP)", 139|445 => "Windows/NAS file sharing",
+        548 => "Apple file sharing", 2049 => "NFS file sharing",
+        515|631|9100 => "Print service", 3389 => "Remote desktop (RDP)",
+        5900..=5909 => "Remote desktop (VNC)",
+        32400|8096|8200 => "Media server", 1883|8883 => "Smart Home (MQTT)",
+        53 => "Name resolution (DNS)", 1433|1521|3306|5432|6379|27017 => "Database",
+        25|465|587 => "Sending email", 110|143|993|995 => "Receiving email",
+        _ if service.starts_with("HTTP") || matches!(port,80|81|443|3000|5000|5001|8000|8080|8443|9000|9090) => "Web interface",
+        _ => "Network service",
     }
 }
 
@@ -94,18 +94,18 @@ pub fn advisories(port: u16, udp: bool, service: &str, banner: &str) -> Vec<&'st
     let mut out = Vec::new();
     if !udp {
         match port {
-            23 => out.push("Unverschlüsselter Fernzugriff. Passwörter können mitgelesen werden. Wenn möglich abschalten oder SSH nutzen."),
-            21 => out.push("FTP kann Dateien und Anmeldedaten unverschlüsselt übertragen. Ob FTPS verwendet wird, wurde nicht geprüft."),
-            1433|1521|3306|5432|6379|27017 => out.push("Eine Datenbank ist im Netz erreichbar. Das ist meist nur für Server gewollt."),
-            3389|5900..=5909 => out.push("Bildschirm-Fernzugriff ist eingeschaltet. Prüfe, ob das gewollt ist."),
+            23 => out.push("Unencrypted remote access. Passwords can be read by others. Turn it off if possible or use SSH."),
+            21 => out.push("FTP can transfer files and sign-in data unencrypted. Whether FTPS is used was not checked."),
+            1433|1521|3306|5432|6379|27017 => out.push("A database is reachable in the network. This is usually intended for servers only."),
+            3389|5900..=5909 => out.push("Remote desktop access is on. Check whether this is intended."),
             _ => {}
         }
     }
     if service == "SMBv1" {
-        out.push("Veraltete Dateifreigabe mit bekannten Sicherheitslücken. SMBv1 möglichst abschalten.");
+        out.push("Outdated file sharing with known security holes. Turn SMBv1 off if possible.");
     }
     if banner.contains("InternetGatewayDevice") || banner.contains("WANIPConnection") || banner.contains("WANPPPConnection") {
-        out.push("UPnP-Gateway erkannt: Programme können abhängig von der Router-Konfiguration selbstständig Ports öffnen.");
+        out.push("UPnP gateway detected: depending on the router configuration, programs can open ports on their own.");
     }
     out
 }

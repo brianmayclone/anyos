@@ -317,11 +317,11 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
     let guard = geo::WORLD.lock();
     let Some(w) = guard.as_ref() else {
         if geo::world_load_finished() {
-            fb.text_center(m.x + m.w / 2, m.y + m.h / 2, 12, FONT_REG, ui::TEXT_DIM, "Kartendaten fehlen oder sind beschädigt.");
+            fb.text_center(m.x + m.w / 2, m.y + m.h / 2, 12, FONT_REG, ui::TEXT_DIM, "Map data is missing or damaged.");
             return;
         }
         ui::spinner(fb, (m.x + m.w / 2) as f32, (m.y + m.h / 2 - 10) as f32, 14.0, t, ui::CYAN);
-        fb.text_center(m.x + m.w / 2, m.y + m.h / 2 + 16, 12, FONT_REG, ui::TEXT_FAINT, "Lade Weltkarte…");
+        fb.text_center(m.x + m.w / 2, m.y + m.h / 2 + 16, 12, FONT_REG, ui::TEXT_FAINT, "Loading the world map…");
         return;
     };
     view.prepare(w);
@@ -377,13 +377,13 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
     // The manual reset button occupies this strip during navigation.
     if nodes.is_empty() && !view.camera.manual() {
         let msg = if running {
-            "Warte auf die erste Station mit bekanntem Land…"
+            "Waiting for the first station with a known country…"
         } else if !any_hops {
-            "Die Route erscheint hier, sobald Stationen antworten"
+            "The route appears here as soon as stations answer"
         } else if stops.is_empty() {
-            "Keine Station mit öffentlicher Adresse – kein Land zuzuordnen"
+            "No station with a public address – no country to assign"
         } else {
-            "Für diese Länder ist keine Position bekannt"
+            "No position is known for these countries"
         };
         let tw = (Fb::text_w(msg, 12, FONT_REG) + 24).min(m.w);
         let y = m.bottom() - 54 - if any_hops { 18 } else { 0 };
@@ -394,11 +394,11 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
         let y = m.bottom() - 34;
         fb.blend_rect(m.x, y, m.w, 18, ui::PANEL, 225);
         let caption = if view.cables.is_empty() {
-            String::from("Keine passenden Seekabel im Katalog")
+            String::from("No matching submarine cables in the catalog")
         } else if view.cables.len() == 1 {
-            format!("Seekabel-Kandidat: {} · schematisch", view.cables[0].name)
+            tr!("Submarine cable candidate: {} · schematic", view.cables[0].name)
         } else {
-            format!("{} Seekabel-Kandidaten · schematisch", view.cables.len())
+            tr!("{} submarine cable candidates · schematic", view.cables.len())
         };
         let color = if view.cables.is_empty() { ui::TEXT_FAINT } else { ui::ORANGE };
         let inset = if view.cables.is_empty() { 4 } else {
@@ -937,13 +937,13 @@ fn labels(fb: &mut Fb, w: &World, area: &Rect, nodes: &[Node], shown: &[(usize, 
         let country = w.countries.get(s.country).map(|c| c.name.as_str()).unwrap_or("");
         // City (without region) when the stop was located, else the country.
         let name = s.place.and_then(|p| geo::place_name(p.id)).map(|l| String::from(l.split(", ").next().unwrap_or(""))).unwrap_or_else(|| String::from(country));
-        let title = if s.origin { format!("Du · {}", name) } else { name };
+        let title = if s.origin { tr!("You · {}", name) } else { name };
         let hops = match s.hops {
-            0 => String::from("Dein Standort"),
+            0 => String::from("Your location"),
             _ if s.first_ttl == s.last_ttl => format!("Hop {}", s.first_ttl),
             _ => format!("Hop {}–{}", s.first_ttl, s.last_ttl),
         };
-        let sub = if s.rtt == u32::MAX { hops } else { format!("{} · {}", hops, util::fmt_us(s.rtt)) };
+        let sub = if s.rtt == u32::MAX { hops } else { tr!("{} · {}", hops, util::fmt_us(s.rtt)) };
         let fw = if w.flag(s.country).is_some() { w.flag_w as i32 + 6 } else { 0 };
         let (tw, h) = if compact {
             (Fb::text_w(&title, 11, FONT_BOLD).min(110), 22)

@@ -153,8 +153,8 @@ pub fn set_home(code: &str) {
 /// Short badge for the verdict: (text, colour), `None` when undecided.
 pub fn badge(v: Verdict) -> Option<(&'static str, u32)> {
     match v {
-        Verdict::SameAddress => Some(("DIREKT", ui::GREEN)),
-        Verdict::Match(..) => Some(("LAND PASST", ui::GREEN)),
+        Verdict::SameAddress => Some(("DIRECT", ui::GREEN)),
+        Verdict::Match(..) => Some(("COUNTRY MATCHES", ui::GREEN)),
         Verdict::CountryDiffers { .. } => Some(("VPN / PROXY?", ui::ORANGE)),
         Verdict::OtherAddress(_) => Some(("VPN / PROXY?", ui::YELLOW)),
         Verdict::Unknown => None,
@@ -163,28 +163,27 @@ pub fn badge(v: Verdict) -> Option<(&'static str, u32)> {
 
 /// One explanatory line for the "Mein Netzwerk" page: (text, colour).
 pub fn describe(i: &Inputs, v: Verdict) -> (String, u32) {
-    let nat = if wan_rules::router_behind_nat(i) { " Der Router hat selbst keine öffentliche WAN-Adresse (Provider-NAT)." } else { "" };
+    let nat = if wan_rules::router_behind_nat(i) { " The router itself has no public WAN address (provider NAT)." } else { "" };
     match v {
         Verdict::Unknown if i.public.is_none() => (String::new(), ui::TEXT_FAINT),
-        Verdict::Unknown if geo::loading() => (String::from("Länderdaten werden geladen…"), ui::TEXT_FAINT),
-        Verdict::Unknown if i.public_cc.is_none() => (String::from("Für die öffentliche IP ist kein Land bekannt."), ui::TEXT_FAINT),
+        Verdict::Unknown if geo::loading() => (String::from("Loading country data…"), ui::TEXT_FAINT),
+        Verdict::Unknown if i.public_cc.is_none() => (String::from("No country is known for the public IP."), ui::TEXT_FAINT),
         Verdict::Unknown => (
-            format!("Kein Vergleichswert: Router ohne UPnP-Auskunft, keine globale IPv6-Adresse.{} Ohne aktives VPN kannst du das Land merken.", nat),
+            tr!("Nothing to compare with: router without UPnP information, no global IPv6 address.{} Without an active VPN you can remember the country.", nat),
             ui::TEXT_DIM,
         ),
-        Verdict::SameAddress => (String::from("Die öffentliche IP ist die WAN-Adresse deines Routers: kein VPN und kein Proxy im Weg."), ui::GREEN),
-        Verdict::Match(r, cc) => (format!("Öffentliche IP und Anschluss: {} ({}).{}", country_name(cc), r.label(), nat), ui::GREEN),
+        Verdict::SameAddress => (String::from("The public IP is the WAN address of your router: no VPN and no proxy in the way."), ui::GREEN),
+        Verdict::Match(r, cc) => (tr!("Public IP and connection: {} ({}).{}", country_name(cc), r.label(), nat), ui::GREEN),
         Verdict::CountryDiffers { reference: Ref::Remembered, public, home } => (
-            format!("Öffentliche IP: {} · Anschluss: {} (gemerkt). Ein VPN oder Proxy ist aktiv, oder du bist unterwegs.", country_name(public), country_name(home)),
+            tr!("Public IP: {} · Connection: {} (remembered). A VPN or proxy is active, or you are traveling.", country_name(public), country_name(home)),
             ui::ORANGE,
         ),
         Verdict::CountryDiffers { reference, public, home } => (
-            format!("Öffentliche IP: {} · Anschluss: {} ({}). Vermutlich ist ein VPN oder Proxy aktiv.", country_name(public), country_name(home), reference.label()),
+            tr!("Public IP: {} · Connection: {} ({}). A VPN or proxy is probably active.", country_name(public), country_name(home), reference.label()),
             ui::ORANGE,
         ),
         Verdict::OtherAddress(cc) => (
-            format!(
-                "Öffentliche IP ({}) ist nicht die WAN-Adresse deines Routers ({}). Vermutlich ein VPN oder Proxy im selben Land.",
+            tr!("The public IP ({}) is not the WAN address of your router ({}). Probably a VPN or proxy in the same country.",
                 country_name(cc),
                 i.router.map(|r| format!("{}", r)).unwrap_or_default()
             ),

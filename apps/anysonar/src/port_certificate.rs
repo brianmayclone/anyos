@@ -51,7 +51,7 @@ pub fn names(der:&[u8])->Option<String> {
     let issuer=fields.get(skip+2).map(|(_,v)| distinguished(v)).unwrap_or_default();
     let validity=fields.get(skip+3).map(|(_,v)|items(v).iter().map(|(_,v)|text(v)).collect::<Vec<_>>().join(" – ")).unwrap_or_default();
     let self_issued=fields.get(skip+2).map(|(_,v)|*v==subject).unwrap_or(false);
-    Some(format!("Aussteller {} · Zeitraum {} · selbst ausgestellt {} · CN: {} · SAN: {} · nicht als vertrauenswürdig geprüft",issuer,validity,if self_issued{"ja (Signatur ungeprüft)"}else{"nein"},if cn.is_empty(){"—"}else{&cn},if san.is_empty(){String::from("—")}else{san.join(", ")}))
+    Some(tr!("Issuer {} · period {} · self-issued {} · CN: {} · SAN: {} · trust not checked",issuer,validity,if self_issued{"yes (signature not checked)"}else{"no"},if cn.is_empty(){"—"}else{&cn},if san.is_empty(){String::from("—")}else{san.join(", ")}))
 }
 
 fn distinguished(data:&[u8])->String {

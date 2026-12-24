@@ -1,6 +1,9 @@
 //! Host-only tests of ping statistics and traceroute classification.
 //! rustc --edition=2021 --test tests/anysonar_diag_stats.rs -o /tmp/anysonar-diag-stats && /tmp/anysonar-diag-stats
 extern crate alloc;
+#[macro_use]
+#[path = "../apps/anysonar/src/tr.rs"]
+mod tr;
 #[path = "../apps/anysonar/src/diag_stats.rs"]
 mod diag_stats;
 use diag_stats::*;

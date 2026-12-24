@@ -1,6 +1,9 @@
 //! Host tests of the product identification (no network).
 //! rustc --edition=2021 --test tests/anysonar_devid.rs -o /tmp/anysonar-devid
 extern crate alloc;
+#[macro_use]
+#[path = "../apps/anysonar/src/tr.rs"]
+mod tr;
 #[path = "../apps/anysonar/src/devid.rs"]
 mod devid;
 use devid::*;
@@ -84,7 +87,7 @@ fn hue_bridge_and_homeassistant() {
     let pages = [page(8123, "Home Assistant", "", "")];
     let ha = Evidence { ports: &[8123], pages: &pages, ..Default::default() };
     let id = identify(&ha).unwrap();
-    assert_eq!(id.product, "Home Assistant Smart-Home-Zentrale");
+    assert_eq!(id.product, "Home Assistant Smart home hub");
     assert_eq!(id.admin, Some((8123, false)));
 }
 

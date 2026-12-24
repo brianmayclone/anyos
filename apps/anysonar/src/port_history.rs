@@ -24,14 +24,14 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 pub fn now() -> String {
     let mut t = [0u8; 8];
     if anyos_std::timezone::local_time(&mut t) == u32::MAX {
-        return String::from("Datum unbekannt");
+        return String::from("Date unknown");
     }
     port_log::stamp(&t)
 }
 
 pub fn init() {
     let Some(dir) = crate::store::dir() else {
-        *ERROR.lock() = String::from("Kein Benutzerordner: Port-Historie wird nicht gespeichert");
+        *ERROR.lock() = String::from("No user folder: the port history is not saved");
         return;
     };
     let path = format!("{}/ports.json", dir);
@@ -54,7 +54,7 @@ pub fn init() {
             }
             _ => {
                 LOCKED.store(true, Ordering::Release);
-                *ERROR.lock() = String::from("Port-Historie unlesbar; Original bleibt erhalten");
+                *ERROR.lock() = String::from("Port history unreadable; the original is kept");
             }
         }
     }
@@ -247,23 +247,23 @@ pub fn export_all() -> String {
 /// is shown to the user.
 pub fn import_all(bytes: &[u8]) -> Result<String, String> {
     if bytes.len() > 2 * MAX_BYTES {
-        return Err(String::from("Datei zu groß für einen anySonar-Export"));
+        return Err(String::from("The file is too large for an anySonar export"));
     }
     if LOCKED.load(Ordering::Acquire) {
-        return Err(String::from("Lokale Port-Historie ist unlesbar – Import würde sie nicht sichern können"));
+        return Err(String::from("The local port history is unreadable – an import could not save it"));
     }
     let v = core::str::from_utf8(bytes)
         .ok()
         .and_then(|s| Value::parse(s).ok())
-        .ok_or_else(|| String::from("Keine gültige JSON-Datei"))?;
+        .ok_or_else(|| String::from("Not a valid JSON file"))?;
     if v["format"].as_str() != Some("anysonar-export") {
-        return Err(String::from("Das ist kein anySonar-Export"));
+        return Err(String::from("This is not an anySonar export"));
     }
     if v["version"].as_i64() != Some(1) {
-        return Err(String::from("Export stammt von einer neueren Version"));
+        return Err(String::from("The export comes from a newer version"));
     }
     if !matches!(v["port_history"]["version"].as_i64(), Some(1 | 2 | 3)) {
-        return Err(String::from("Nicht unterstützte Port-Historie-Version"));
+        return Err(String::from("Unsupported port history version"));
     }
     let incoming = from_json(&v["port_history"]);
     let hosts = incoming.hosts.len();
@@ -272,8 +272,7 @@ pub fn import_all(bytes: &[u8]) -> Result<String, String> {
     DIRTY.store(true, Ordering::Release);
     URGENT.store(true, Ordering::Release);
     let (nets, devs, skipped_nets, targets, acts) = crate::store::merge_state(&v["state"]);
-    let mut msg = format!(
-        "Importiert: {} Hosts ({} offene Ports), {} Netze ({} neue Geräte), {} Ziele, {} Verlaufseinträge",
+    let mut msg = tr!("Imported: {} hosts ({} open ports), {} networks ({} new devices), {} targets, {} history entries",
         hosts - skipped_hosts.min(hosts),
         ports,
         nets,
@@ -282,7 +281,7 @@ pub fn import_all(bytes: &[u8]) -> Result<String, String> {
         acts
     );
     if skipped_hosts + skipped_nets > 0 {
-        msg.push_str(&format!(" · {} wegen Speicherlimit übersprungen", skipped_hosts + skipped_nets));
+        msg.push_str(&tr!(" · skipped {} because of the storage limit", skipped_hosts + skipped_nets));
     }
     Ok(msg)
 }
@@ -303,7 +302,7 @@ pub fn flush() {
     URGENT.store(false, Ordering::Release);
     let json = to_json(&snapshot()).to_json_string();
     if json.len() > MAX_BYTES {
-        *ERROR.lock() = String::from("Speicherlimit der Port-Historie erreicht");
+        *ERROR.lock() = String::from("Storage limit of the port history reached");
         return;
     }
     let tmp = format!("{}.tmp", path);
@@ -315,7 +314,7 @@ pub fn flush() {
         }
     }
     DIRTY.store(true, Ordering::Release);
-    *ERROR.lock() = String::from("Port-Historie konnte nicht gespeichert werden");
+    *ERROR.lock() = String::from("The port history could not be saved");
 }
 
 

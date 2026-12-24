@@ -44,24 +44,23 @@ fn valid_hostname(s: &str) -> bool {
 pub fn parse(spec: &str) -> Result<(Vec<[u8; 4]>, Vec<String>), String> {
     let mut ips: Vec<u32> = Vec::new();
     let mut names: Vec<String> = Vec::new();
-    let too_many = || format!("Zu viele Hosts – höchstens {} pro Scan", MAX_HOSTS);
+    let too_many = || tr!("Too many hosts – at most {} per scan", MAX_HOSTS);
     for tok in spec.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
         let tok = tok.trim();
         if tok.is_empty() {
             continue;
         }
         if let Some((base, pre)) = tok.split_once('/') {
-            let ip = parse_ip(base).ok_or_else(|| format!("Ungültiges Netz: {}", tok))?;
+            let ip = parse_ip(base).ok_or_else(|| tr!("Invalid network: {}", tok))?;
             let pre: u32 = pre
                 .trim()
                 .parse()
-                .map_err(|_| format!("Ungültiges Präfix: {}", tok))?;
+                .map_err(|_| tr!("Invalid prefix: {}", tok))?;
             if pre > 32 {
-                return Err(format!("Ungültiges Präfix: {}", tok));
+                return Err(tr!("Invalid prefix: {}", tok));
             }
             if pre < 22 {
-                return Err(format!(
-                    "{} ist zu groß – kleinstes Präfix ist /22 (1024 Hosts)",
+                return Err(tr!("{} is too large – the smallest prefix is /22 (1024 hosts)",
                     tok
                 ));
             }
@@ -77,20 +76,20 @@ pub fn parse(spec: &str) -> Result<(Vec<[u8; 4]>, Vec<String>), String> {
                 ips.push(first + offset);
             }
         } else if let Some((a, b)) = tok.split_once('-').filter(|(a, _)| parse_ip(a).is_some()) {
-            let start = parse_ip(a).ok_or_else(|| format!("Ungültiger Bereich: {}", tok))?;
+            let start = parse_ip(a).ok_or_else(|| tr!("Invalid range: {}", tok))?;
             let end = match parse_ip(b) {
                 Some(e) => e,
                 None => {
                     let last: u8 = b
                         .trim()
                         .parse()
-                        .map_err(|_| format!("Ungültiger Bereich: {}", tok))?;
+                        .map_err(|_| tr!("Invalid range: {}", tok))?;
                     [start[0], start[1], start[2], last]
                 }
             };
             let (s, e) = (ip_u32(&start), ip_u32(&end));
             if e < s {
-                return Err(format!("Ungültiger Bereich: {}", tok));
+                return Err(tr!("Invalid range: {}", tok));
             }
             if (e - s) as usize >= MAX_HOSTS {
                 return Err(too_many());
@@ -105,7 +104,7 @@ pub fn parse(spec: &str) -> Result<(Vec<[u8; 4]>, Vec<String>), String> {
                 names.push(String::from(tok));
             }
         } else {
-            return Err(format!("Unbekanntes Ziel: {}", tok));
+            return Err(tr!("Unknown target: {}", tok));
         }
         if names.len() > MAX_HOSTS || ips.len() > MAX_HOSTS * 4 {
             return Err(too_many());
@@ -117,7 +116,7 @@ pub fn parse(spec: &str) -> Result<(Vec<[u8; 4]>, Vec<String>), String> {
         return Err(too_many());
     }
     if ips.is_empty() && names.is_empty() {
-        return Err(String::from("Bitte mindestens ein Ziel eingeben"));
+        return Err(String::from("Enter at least one target"));
     }
     let ips: Vec<[u8; 4]> = ips.into_iter().map(u32_ip).collect();
     Ok((ips, names))
@@ -134,7 +133,7 @@ pub fn parse_dual(spec: &str) -> Result<(Vec<core::net::IpAddr>, Vec<String>), S
         if token.contains(':') {
             if token.contains('/') {
                 return Err(String::from(
-                    "IPv6-Präfixe werden nicht gescannt; einzelne bekannte Adressen angeben",
+                    "IPv6 prefixes are not scanned; enter single known addresses",
                 ));
             }
             let target = crate::address::Target::parse(token)?;
@@ -152,11 +151,11 @@ pub fn parse_dual(spec: &str) -> Result<(Vec<core::net::IpAddr>, Vec<String>), S
         ips.sort_unstable();
         ips.dedup();
         if ips.len() + names.len() > MAX_HOSTS {
-            return Err(format!("Zu viele Hosts – höchstens {} pro Scan", MAX_HOSTS));
+            return Err(tr!("Too many hosts – at most {} per scan", MAX_HOSTS));
         }
     }
     if ips.is_empty() && names.is_empty() {
-        return Err(String::from("Bitte mindestens ein Ziel eingeben"));
+        return Err(String::from("Enter at least one target"));
     }
     Ok((ips, names))
 }
@@ -169,10 +168,10 @@ pub fn parse_with_known(spec:&str,known:&[crate::address::Target])->Result<(Vec<
     for token in spec.split(|c:char|c==','||c==';'||c.is_whitespace()).filter(|s|!s.is_empty()){
         if token.contains(':')&&token.contains('/'){
             filtered=true;
-            let(base,prefix)=token.split_once('/').ok_or("Ungültiges IPv6-Präfix")?;
-            let base=Target::parse(base)?;let prefix=prefix.parse::<u8>().map_err(|_|String::from("Ungültiges IPv6-Präfix"))?;
-            if !base.ip.is_ipv6()||prefix>128{return Err(String::from("Ungültiges IPv6-Präfix"));}
-            if matches!(base.ip,core::net::IpAddr::V6(ip)if ip.is_unicast_link_local())&&base.zone.is_none(){return Err(String::from("Link-Local-Präfix benötigt eine Schnittstelle"));}
+            let(base,prefix)=token.split_once('/').ok_or("Invalid IPv6 prefix")?;
+            let base=Target::parse(base)?;let prefix=prefix.parse::<u8>().map_err(|_|String::from("Invalid IPv6 prefix"))?;
+            if !base.ip.is_ipv6()||prefix>128{return Err(String::from("Invalid IPv6 prefix"));}
+            if matches!(base.ip,core::net::IpAddr::V6(ip)if ip.is_unicast_link_local())&&base.zone.is_none(){return Err(String::from("A link-local prefix needs an interface"));}
             for target in known.iter().filter(|t|in_prefix(t.ip,base.ip,prefix)&&base.zone.as_ref().map(|zone|t.zone.as_ref()==Some(zone)).unwrap_or(true)){
                 if target.check_transport().is_ok()&&!addresses.contains(target){addresses.push(target.clone());}
             }
@@ -183,8 +182,8 @@ pub fn parse_with_known(spec:&str,known:&[crate::address::Target])->Result<(Vec<
             for ip in ips{let target=Target{ip:ip.into(),zone:None};if !addresses.contains(&target){addresses.push(target);}}
             for host in hosts{if !names.iter().any(|n|n.eq_ignore_ascii_case(&host)){names.push(host);}}
         }
-        if addresses.len()+names.len()>MAX_HOSTS{return Err(format!("Zu viele Ziele (höchstens {})",MAX_HOSTS));}
+        if addresses.len()+names.len()>MAX_HOSTS{return Err(tr!("Too many targets (at most {})",MAX_HOSTS));}
     }
-    if addresses.is_empty()&&names.is_empty(){return Err(String::from(if filtered{"Keine bekannten Ziele in diesem IPv6-Präfix; das Netz wird nicht gesweept"}else{"Bitte mindestens ein Ziel eingeben"}));}
+    if addresses.is_empty()&&names.is_empty(){return Err(String::from(if filtered{"No known targets in this IPv6 prefix; the network is not swept"}else{"Enter at least one target"}));}
     Ok((addresses,names))
 }

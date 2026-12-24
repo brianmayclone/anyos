@@ -8,12 +8,12 @@ pub fn rate(bytes: u64, ms: u32) -> u64 {
 }
 pub fn classification(bytes_per_second: u64) -> &'static str {
     match bytes_per_second.saturating_mul(8) / 1_000_000 {
-        0..=9 => "Unter 10 Mbit/s",
-        10..=89 => "Unter Fast-Ethernet-Niveau",
-        90..=199 => "Fast-Ethernet-Niveau",
-        200..=899 => "Schnelles WLAN / LAN",
-        900..=1100 => "Gigabit-Niveau",
-        _ => "Über Gigabit-Niveau",
+        0..=9 => "Below 10 Mbit/s",
+        10..=89 => "Below Fast Ethernet level",
+        90..=199 => "Fast Ethernet level",
+        200..=899 => "Fast Wi-Fi / LAN",
+        900..=1100 => "Gigabit level",
+        _ => "Above gigabit level",
     }
 }
 /// Versioned peer greeting prevents bulk data from being sent to unrelated services.

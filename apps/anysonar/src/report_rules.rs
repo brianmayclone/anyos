@@ -4,6 +4,6 @@ pub fn html(text:&str)->String{let mut out=String::new();for c in text.chars(){m
 
 /// Validate stored time labels before including them in a redacted report.
 pub fn date(text:&str)->&str {
- let b=text.as_bytes();if !matches!(b.len(),16|19){return "Zeit unbekannt";}
- for (i,c) in b.iter().enumerate(){let valid=match i{4|7=>*c==b'-',10=>*c==b' ',13|16=>*c==b':',_=>c.is_ascii_digit()};if !valid{return "Zeit unbekannt";}}text
+ let b=text.as_bytes();if !matches!(b.len(),16|19){return "Time unknown";}
+ for (i,c) in b.iter().enumerate(){let valid=match i{4|7=>*c==b'-',10=>*c==b' ',13|16=>*c==b':',_=>c.is_ascii_digit()};if !valid{return "Time unknown";}}text
 }

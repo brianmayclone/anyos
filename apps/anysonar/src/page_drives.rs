@@ -189,7 +189,7 @@ fn start(app: &mut App, operation: u8) {
     let count = app.tf[crate::TF_DRIVE_PASSWORD].get_text(&mut secret) as usize;
     if count >= 1024 {
         secret.fill(0);
-        s.status = "Passwort zu lang (maximal 1023 Bytes)".into();
+        s.status = "Password too long (at most 1023 bytes)".into();
         return;
     }
     let password = secret[..count].to_vec();
@@ -211,7 +211,7 @@ fn start(app: &mut App, operation: u8) {
         autoconnect: !remote && app.drives.autoconnect,
     });
     s.busy = true;
-    s.status = "Verbindung wird bearbeitet …".into();
+    s.status = "Working on the connection …".into();
     drop(s);
     app.tf[crate::TF_DRIVE_PASSWORD].set_text("");
     if !app.drives.pool.spawn(worker, "sonar-smb") {
@@ -220,7 +220,7 @@ fn start(app: &mut App, operation: u8) {
             job.password.fill(0);
         }
         s.busy = false;
-        s.status = "Worker konnte nicht gestartet werden".into();
+        s.status = "The worker could not be started".into();
     }
 }
 fn worker() {
@@ -249,11 +249,11 @@ fn worker() {
     match result {
         Ok(path) => {
             s.status = if job.discover {
-                "Freigaben geladen".into()
+                "Shares loaded".into()
             } else if job.unmount {
-                "Netzlaufwerk getrennt".into()
+                "Network drive disconnected".into()
             } else {
-                format!("Verbunden unter {}", path)
+                tr!("Connected at {}", path)
             };
             if let Some(error) = persistence_error {
                 s.status.push_str(" · ");
@@ -261,7 +261,7 @@ fn worker() {
             }
             if job.warning {
                 s.status.push_str(
-                    " · Passwort und Login-Automatik nicht gespeichert (Schlüsselbund prüfen)",
+                    " · password and automatic sign-in not saved (check the keyring)",
                 );
             }
             if !job.discover {
@@ -272,25 +272,25 @@ fn worker() {
     }
 }
 fn connect(job: &mut Job) -> Result<String, &'static str> {
-    if !job.unmount && job.source.starts_with("nfs://") { return Err("NFS-Export gefunden. Ein NFS-Mounttreiber ist noch nicht verfügbar."); }
+    if !job.unmount && job.source.starts_with("nfs://") { return Err("NFS export found. An NFS mount driver is not available yet."); }
     if job.unmount {
         if !(job.target.starts_with("/Volumes/SMB-private-")
             || drive_rules::mountpoint(&job.target).is_ok())
         {
-            return Err("Ungültiger Mountpunkt");
+            return Err("Invalid mount point");
         }
         return if anyos_std::fs::umount(&job.target) == 0 {
             Ok(String::new())
         } else {
-            Err("Trennen fehlgeschlagen. Offene Dateien schließen.")
+            Err("Disconnecting failed. Close open files.")
         };
     }
     if block_source(&job.source) {
         let target=drive_rules::mountpoint(&job.target)?;
-        if !job.login.is_empty() || !job.password.is_empty(){return Err("Storage-Anmeldung derzeit ohne Benutzer/Passwort; Zugangsdaten entfernen");}
+        if !job.login.is_empty() || !job.password.is_empty(){return Err("Storage sign-in currently works without user and password; remove the sign-in data");}
         let _=anyos_std::fs::mkdir("/mnt");let _=anyos_std::fs::mkdir(&target);
         let kind=if job.source.starts_with("iscsi://"){9}else{10};
-        return if anyos_std::fs::mount(&target,&job.source,kind)==0{Ok(target)}else{Err("Storage-Mount fehlgeschlagen. Target, LUN/Namespace, Partition und Dateisystem prüfen.")};
+        return if anyos_std::fs::mount(&target,&job.source,kind)==0{Ok(target)}else{Err("Storage mount failed. Check target, LUN/namespace, partition and file system.")};
     }
     if job.source.trim().is_empty() {
         load_definition(job)?;
@@ -303,22 +303,22 @@ fn connect(job: &mut Job) -> Result<String, &'static str> {
         let target = drive_rules::mountpoint(&job.target)?;
         let _ = anyos_std::fs::mkdir("/mnt");
         let _ = anyos_std::fs::mkdir(&target);
-        let ip = crate::util::resolve(host).ok_or("Server nicht auflösbar")?;
+        let ip = crate::util::resolve(host).ok_or("Server not resolvable")?;
         let numeric = format!("//{}.{}.{}.{}/{}", ip[0], ip[1], ip[2], ip[3], share);
         return if anyos_std::fs::mount(&target, &numeric, 5) == 0 {
             Ok(target)
         } else {
-            Err("Gastverbindung fehlgeschlagen. Server, Freigabe und Gastzugriff prüfen.")
+            Err("Guest connection failed. Check server, share and guest access.")
         };
     }
-    let ip = crate::util::resolve(host).ok_or("Server hat keine erreichbare IPv4-Adresse")?;
+    let ip = crate::util::resolve(host).ok_or("The server has no reachable IPv4 address")?;
     let key = credential_key(host, share, &job.login);
     if job.password.is_empty() {
         job.password = load_credential(host, share, &job.login)
-            .map_err(|_| "Passwort eingeben; gespeicherte Zugangsdaten nicht verfügbar")?;
+            .map_err(|_| "Enter the password; saved sign-in data is not available")?;
     }
     if job.password.contains(&0) || job.login.contains('\0') {
-        return Err("Zugangsdaten enthalten ungültige Zeichen");
+        return Err("The sign-in data contains invalid characters");
     }
     let nonce = (anyos_std::process::getpid() as u64) << 32 | crate::util::now_ms() as u64;
     let mut request = Vec::new();
@@ -332,7 +332,7 @@ fn connect(job: &mut Job) -> Result<String, &'static str> {
     let result = anyos_std::fs::mount_private_smb(&request);
     request.fill(0);
     if result != 0 {
-        return Err("Anmeldung fehlgeschlagen. Adresse, Freigabe und Zugangsdaten prüfen.");
+        return Err("Sign-in failed. Check address, share and sign-in data.");
     }
     if job.remember || job.autoconnect {
         if libkeyring::Keyring::connect()
@@ -358,18 +358,20 @@ pub fn draw(app: &mut App, area: Rect) {
     let body = header(
         app,
         area,
-        "Netzlaufwerke",
-        "Netzwerkspeicher suchen · SMB, iSCSI und NVMe/TCP verbinden",
+        "Network drives",
+        "Find network storage · connect SMB, iSCSI and NVMe/TCP",
     );
+    // Room for the caption above the first field.
+    let body = Rect::new(body.x, body.y + 14, body.w, body.h - 14);
     let field_w = body.w.min(450);
     let search_w=(body.w-260).max(120).min(450);
-    app.want_field(crate::TF_DRIVE_SEARCH, Rect::new(body.x, body.y, search_w, 34), "Suchziele: 192.168.1.1-254, server oder CIDR");
-    ui::button(&mut app.ui, Rect::new(body.x + search_w + 10, body.y, 140, 34), "Netzsuche", Act::DriveScan, BtnStyle::Primary, !STATE.lock().busy);
+    app.want_field(crate::TF_DRIVE_SEARCH, Rect::new(body.x, body.y, search_w, 34), "Search targets: 192.168.1.1-254, server or CIDR");
+    ui::button(&mut app.ui, Rect::new(body.x + search_w + 10, body.y, 140, 34), "Search network", Act::DriveScan, BtnStyle::Primary, !STATE.lock().busy);
     ui::button(&mut app.ui, Rect::new(body.x + search_w + 160, body.y, 90, 34), "Stop", Act::DriveScanStop, BtnStyle::Secondary, STATE.lock().busy);
     let body = Rect::new(body.x, body.y + 64, body.w, body.h - 64);
     for (index, offset, hint) in [
-        (TF_DRIVE_SOURCE, 0, "Freigabe oder Dienst-URL"),
-        (TF_DRIVE_MOUNT, 60, "Lokaler Mountpunkt (/mnt/name)"),
+        (TF_DRIVE_SOURCE, 0, "Share or service URL"),
+        (TF_DRIVE_MOUNT, 60, "Local mount point (/mnt/name)"),
     ] {
         app.want_field(index, Rect::new(body.x, body.y + offset, field_w, 34), hint);
     }
@@ -377,12 +379,12 @@ pub fn draw(app: &mut App, area: Rect) {
     app.want_field(
         crate::TF_DRIVE_USER,
         Rect::new(body.x, body.y + 120, credential_w, 34),
-        "Benutzer (leer = Gast)",
+        "User (empty = guest)",
     );
     app.want_field(
         crate::TF_DRIVE_PASSWORD,
         Rect::new(body.x + credential_w + 10, body.y + 120, credential_w, 34),
-        "Passwort (leer = aus Schlüsselbund)",
+        "Password (empty = from the keyring)",
     );
     let selected_source = app.field_text(TF_DRIVE_SOURCE);
     let remote_selected = remote_source(&selected_source);
@@ -392,7 +394,7 @@ pub fn draw(app: &mut App, area: Rect) {
     ui::button(
         &mut app.ui,
         Rect::new(body.x + field_w + 10, body.y + 60, 140, 34),
-        "Ordner wählen…",
+        "Choose folder…",
         Act::DriveChoosePath,
         BtnStyle::Secondary,
         !s.busy,
@@ -400,7 +402,7 @@ pub fn draw(app: &mut App, area: Rect) {
     ui::button(
         &mut app.ui,
         Rect::new(body.x + field_w + 10, body.y, 140, 34),
-        if block_source(&selected_source){"Target prüfen"}else{"Freigaben suchen"},
+        if block_source(&selected_source){"Check target"}else{"Find shares"},
         Act::DriveDiscover,
         BtnStyle::Secondary,
         !s.busy,
@@ -408,7 +410,7 @@ pub fn draw(app: &mut App, area: Rect) {
     ui::button(
         &mut app.ui,
         Rect::new(body.x + 280, body.y + 172, 120, 36),
-        "Aktualisieren",
+        "Refresh",
         Act::DriveRefresh,
         BtnStyle::Secondary,
         !s.busy,
@@ -424,7 +426,7 @@ pub fn draw(app: &mut App, area: Rect) {
     ui::button(
         &mut app.ui,
         Rect::new(body.x, body.y + 172, 140, 36),
-        if remote_selected && !block_source(&selected_source) {"Dienst prüfen"} else {"Verbinden"},
+        if remote_selected && !block_source(&selected_source) {"Check service"} else {"Connect"},
         Act::DriveMount,
         BtnStyle::Primary,
         !s.busy,
@@ -432,7 +434,7 @@ pub fn draw(app: &mut App, area: Rect) {
     ui::button(
         &mut app.ui,
         Rect::new(body.x + 150, body.y + 172, 120, 36),
-        "Trennen",
+        "Disconnect",
         Act::DriveUnmount,
         BtnStyle::Secondary,
         !s.busy,
@@ -440,10 +442,10 @@ pub fn draw(app: &mut App, area: Rect) {
     ui::button(
         &mut app.ui,
         Rect::new(body.x, body.y + 218, field_w / 2 - 4, 34),
-        if !remember_available {"Passwort merken (nicht verfügbar)"} else if remember {
-            "Passwort merken: an"
+        if !remember_available {"Remember password (not available)"} else if remember {
+            "Remember password: on"
         } else {
-            "Passwort merken: aus"
+            "Remember password: off"
         },
         Act::DriveRemember,
         BtnStyle::Secondary,
@@ -452,10 +454,10 @@ pub fn draw(app: &mut App, area: Rect) {
     ui::button(
         &mut app.ui,
         Rect::new(body.x + field_w / 2 + 4, body.y + 218, field_w / 2 - 4, 34),
-        if remote_selected {"Login-Automatik (SMB)"} else if app.drives.autoconnect {
-            "Beim Login: an"
+        if remote_selected {"Automatic sign-in (SMB)"} else if app.drives.autoconnect {
+            "At login: on"
         } else {
-            "Beim Login: aus"
+            "At login: off"
         },
         Act::DriveAuto,
         BtnStyle::Secondary,
@@ -477,14 +479,14 @@ pub fn draw(app: &mut App, area: Rect) {
         12,
         FONT_REG,
         ui::TEXT_DIM,
-        "Leere Adresse verbindet das letzte Laufwerk. Login-Auto-Connect ist pro Verbindung wählbar.",
+        "An empty address connects the last drive. Connecting at login can be set for each connection.",
         body.w,
     );
     let mut y = body.y + 324;
     for (view, label) in [
-        (0, "Gespeichert"),
-        (1, "Freigaben"),
-        (2, "Verbunden"),
+        (0, "Saved"),
+        (1, "Shares"),
+        (2, "Connected"),
         (3, "Server"),
     ] {
         ui::button(
@@ -515,7 +517,7 @@ pub fn draw(app: &mut App, area: Rect) {
     ui::button(
         &mut app.ui,
         Rect::new(body.x, y, 100, 28),
-        "Zurück",
+        "Back",
         Act::DriveSharePage(-1),
         BtnStyle::Secondary,
         page > 0,
@@ -523,24 +525,24 @@ pub fn draw(app: &mut App, area: Rect) {
     ui::button(
         &mut app.ui,
         Rect::new(body.x + 110, y, 100, 28),
-        "Weitere",
+        "More",
         Act::DriveSharePage(1),
         BtnStyle::Secondary,
         (page + 1) * per < len,
     );
     app.ui.fb.text_fit(
         body.x + 226, y + 8, 12, FONT_REG, ui::TEXT_DIM,
-        &format!("{} Einträge", len), body.w - 226,
+        &tr!("{} entries", len), body.w - 226,
     );
     y += 34;
 
     // Use the same widths for the header and each row, including when resized.
     let (headers, percentages): (&[&str], &[i32]) = match view {
-        0 => (&["FREIGABE", "BENUTZER", "MOUNTPUNKT"], &[40, 25, 35]),
-        1 => (&["PROTOKOLL", "SERVER-IP", "NAME", "PORT", "ADRESSE / FREIGABE", "STATUS"],
+        0 => (&["SHARE", "USER", "MOUNT POINT"], &[40, 25, 35]),
+        1 => (&["PROTOCOL", "SERVER IP", "NAME", "PORT", "ADDRESS / SHARE", "STATUS"],
               &[13, 21, 13, 9, 25, 19]),
-        2 => (&["MOUNTPUNKT", "BELEGT", "FREI (MiB)", "GESAMT (MiB)"], &[49, 13, 19, 19]),
-        _ => (&["SERVER", "DATEIDIENSTE"], &[38, 62]),
+        2 => (&["MOUNT POINT", "USED", "FREE (MiB)", "TOTAL (MiB)"], &[49, 13, 19, 19]),
+        _ => (&["SERVER", "FILE SERVICES"], &[38, 62]),
     };
     let widths: Vec<i32> = percentages.iter().map(|p| row_width * p / 100).collect();
     let mut x = body.x + 8;
@@ -558,13 +560,13 @@ pub fn draw(app: &mut App, area: Rect) {
                 let source = saved["source"].as_str().unwrap_or("");
                 let account = saved["account"].as_str().unwrap_or("");
                 let mount = saved["mountpoint"].as_str().unwrap_or("");
-                let cells = [source, if account.is_empty() { "Gast" } else { account }, mount];
+                let cells = [source, if account.is_empty() { "Guest" } else { account }, mount];
                 list_row(&mut app.ui, r, &cells, &widths, &[], Act::DriveSaved(index), vi,
                     source == selected_source.as_str(), !s.busy);
                 ui::button(
                     &mut app.ui,
                     Rect::new(body.x + row_width + 8, y, 90, 28),
-                    "Entfernen",
+                    "Remove",
                     Act::DriveForget(index),
                     BtnStyle::Secondary,
                     !s.busy,
@@ -602,7 +604,7 @@ pub fn draw(app: &mut App, area: Rect) {
     }
     if len == 0 {
         app.ui.fb.text_center(body.x + body.w / 2, y + 12, 13, FONT_REG,
-            ui::TEXT_FAINT, "Keine Einträge");
+            ui::TEXT_FAINT, "No entries");
     }
 
 }
@@ -651,11 +653,11 @@ fn list_row(
 
 fn share_columns(source: &str) -> (&'static str, &'static str) {
     if source.starts_with("nfs://") && !source[6..].contains('/') {
-        ("NFS Dienst", "Exportliste nicht verfügbar")
+        ("NFS service", "Export list not available")
     } else if source.starts_with("//") && !source[2..].contains('/') {
-        ("SMB Server", "Anmeldung / keine öffentliche Liste")
+        ("SMB server", "Sign-in / no public list")
     } else {
-        (protocol_label(source), "Gefunden")
+        (protocol_label(source), "Found")
     }
 }
 
@@ -670,9 +672,9 @@ fn definition_path() -> Option<String> {
     Some(format!("{}/shares.json", dir))
 }
 fn save_definition(job: &Job) -> Result<(), &'static str> {
-    let path = definition_path().ok_or("Benutzerverzeichnis nicht verfügbar")?;
+    let path = definition_path().ok_or("User folder not available")?;
     let mut entries = read_definitions()
-        .map_err(|_| "Verbindungsdatei ungültig oder unlesbar; Original bleibt erhalten")?;
+        .map_err(|_| "Connection file invalid or unreadable; the original is kept")?;
     if let Some((directory, _)) = path.rsplit_once('/') {
         if let Some((parent, _)) = directory.rsplit_once('/') {
             let _ = anyos_std::fs::mkdir(parent);
@@ -684,7 +686,7 @@ fn save_definition(job: &Job) -> Result<(), &'static str> {
             || entry["account"].as_str() != Some(job.login.as_str())
     });
     if entries.len() >= 32 {
-        return Err("32 Verbindungen gespeichert: Vor einer neuen Definition eine entfernen");
+        return Err("32 connections saved: remove one before adding another");
     }
     let mut entry = anyos_std::json::Value::new_object();
     entry.set("autoconnect", job.autoconnect.into());
@@ -694,13 +696,13 @@ fn save_definition(job: &Job) -> Result<(), &'static str> {
     } else if !job.login.is_empty() {
         "/mnt/nas"
     } else {
-        return Err("Ungültiger Mountpunkt: Verbindung nicht gespeichert");
+        return Err("Invalid mount point: connection not saved");
     };
     entry.set("mountpoint", mountpoint.into());
     entry.set("account", job.login.as_str().into());
     entries.insert(0, entry);
     write_definitions(&entries)
-        .map_err(|_| "Verbindung nicht gespeichert: Dateigröße, Rechte oder Speicherplatz prüfen")
+        .map_err(|_| "Connection not saved: check file size, permissions or free space")
 }
 fn write_definitions(entries: &[anyos_std::json::Value]) -> Result<(), ()> {
     let _ = read_definitions()?;
@@ -791,7 +793,7 @@ fn load_definition(job: &mut Job) -> Result<(), &'static str> {
     let entries = definitions();
     let doc = entries
         .first()
-        .ok_or("Keine gespeicherte Verbindung vorhanden")?;
+        .ok_or("No saved connection")?;
     job.source = doc["source"].as_str().unwrap_or("").into();
     job.target = doc["mountpoint"].as_str().unwrap_or("").into();
     job.login = doc["account"].as_str().unwrap_or("").into();
@@ -812,13 +814,13 @@ pub fn saved(app: &mut App, index: usize) {
 pub fn open(app: &mut App) {
     let path = STATE.lock().active.clone();
     if path.is_empty() {
-        app.toast("Zuerst ein Laufwerk verbinden");
+        app.toast("Connect a drive first");
         return;
     }
     if anyos_std::process::launch_app("/Applications/Finder.app", &format!("Finder {}", path))
         == u32::MAX
     {
-        app.toast("Finder konnte nicht gestartet werden");
+        app.toast("Finder could not be started");
     }
 }
 
@@ -864,8 +866,7 @@ pub fn reconnect_saved() {
     if failed > 0 && libanyui_client::init() {
         libanyui_client::show_notification(
             "anySonar",
-            &format!(
-                "{} Netzlaufwerk-Verbindungen fehlgeschlagen. Zugangsdaten und Netzwerk prüfen.",
+            &tr!("{} network drive connections failed. Check sign-in data and network.",
                 failed
             ),
             None,
@@ -882,7 +883,7 @@ fn prepare_login(job: &mut Job) -> Result<(), &'static str> {
             break;
         }
         if crate::util::now_ms().wrapping_sub(deadline) >= 30000 {
-            return Err("Netzwerk beim Login noch nicht bereit");
+            return Err("Network not ready yet at login");
         }
         crate::util::sleep(100);
     }
@@ -905,7 +906,7 @@ fn prepare_login(job: &mut Job) -> Result<(), &'static str> {
             {
                 crate::util::sleep(100)
             }
-            Err(_) => return Err("Gespeicherte Zugangsdaten nicht verfügbar"),
+            Err(_) => return Err("Saved sign-in data not available"),
         }
     }
 }
@@ -919,11 +920,11 @@ fn enumerate(job: &mut Job) -> Result<String, &'static str> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
     {
-        return Err("Server als //server eingeben");
+        return Err("Enter the server as //server");
     }
-    let ip = crate::util::resolve(host).ok_or("Server nicht auflösbar")?;
+    let ip = crate::util::resolve(host).ok_or("Server not resolvable")?;
     if job.login.contains('\0') || job.password.contains(&0) {
-        return Err("Ungültige Zugangsdaten");
+        return Err("Invalid sign-in data");
     }
     let mut request = Vec::new();
     request.extend_from_slice(&0u64.to_le_bytes());
@@ -941,8 +942,8 @@ fn enumerate(job: &mut Job) -> Result<String, &'static str> {
     let mut reply = [0u8; 65536];
     let result = anyos_std::fs::smb_shares(&request, &mut reply);
     request.fill(0);
-    let n = result.ok_or("Freigaben konnten nicht geladen werden. Anmeldung und Server prüfen.")?;
-    let text = core::str::from_utf8(&reply[..n - 1]).map_err(|_| "Ungültige Serverantwort")?;
+    let n = result.ok_or("The shares could not be loaded. Check sign-in and server.")?;
+    let text = core::str::from_utf8(&reply[..n - 1]).map_err(|_| "Invalid server response")?;
     let mut shares = Vec::new();
     for share in text.lines() {
         if share != "IPC$" {
@@ -959,7 +960,7 @@ pub fn share(app: &mut App, index: usize) {
     let source = STATE.lock().shares.get(index).cloned();
     if let Some(source) = source {
         app.set_field(TF_DRIVE_SOURCE, &source);
-        STATE.lock().status = if block_source(&source) {String::from("Storage-Target ausgewählt. Mountpunkt und LUN/Namespace prüfen, dann Verbinden. Target prüfen fragt Discovery ab.")} else if remote_source(&source) {format!("{} ausgewählt. Zugangsdaten ergänzen und Verzeichnis/Dienst prüfen. Kein Mountbackend vorhanden.",protocol_label(&source))} else if source.starts_with("nfs://") { if !source[6..].contains('/') {"NFS-Dienst gefunden. Exportliste nicht verfügbar; Mounttreiber fehlt.".into()} else {"NFS-Export ausgewählt. NFS-Mounttreiber noch nicht verfügbar.".into()} } else { "Freigabe ausgewählt. Zugangsdaten ergänzen oder Freigaben suchen.".into() };
+        STATE.lock().status = if block_source(&source) {String::from("Storage target selected. Check mount point and LUN/namespace, then connect. “Check target” asks discovery.")} else if remote_source(&source) {tr!("{} selected. Complete the sign-in data and check the folder or service. No mount backend available.",protocol_label(&source))} else if source.starts_with("nfs://") { if !source[6..].contains('/') {"NFS service found. Export list not available; the mount driver is missing.".into()} else {"NFS export selected. NFS mount driver not available yet.".into()} } else { "Share selected. Complete the sign-in data or find shares.".into() };
     }
 }
 
@@ -1118,15 +1119,15 @@ fn servers() -> Vec<(String, String)> {
         }
         if smb || nfs || afp {
             let source = format!("//{}", host.ip.display());
-            let label = format!(
+            let label = tr!(
                 "{}{}{}",
                 if smb { "SMB " } else { "" },
                 if nfs {
-                    "NFS (Mount nicht verfügbar) "
+                    "NFS (mount not available) "
                 } else {
                     ""
                 },
-                if afp { "AFP (Anzeige)" } else { "" }
+                if afp { "AFP (display only)" } else { "" }
             );
             out.push((source, label));
         }
@@ -1156,7 +1157,7 @@ pub fn mounted(app: &mut App, index: usize) {
     if let Some((path, _, _, _)) = s.rows.get(index).cloned() {
         s.active = path.clone();
         app.set_field(TF_DRIVE_MOUNT, &path);
-        s.status = format!("Ausgewählt {}", path);
+        s.status = tr!("Selected {}", path);
     }
 }
 static FORGET: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
@@ -1185,9 +1186,9 @@ fn forget_worker() {
     s.busy = false;
     if result.is_ok() {
         s.saved = entries;
-        s.status = "Verbindungsdefinition entfernt; Schlüsselbund bleibt erhalten".into();
+        s.status = "Connection definition removed; the keyring is kept".into();
     } else {
-        s.status = "Verbindung konnte nicht entfernt werden".into();
+        s.status = "The connection could not be removed".into();
     }
 }
 
@@ -1208,7 +1209,7 @@ pub fn toggle_auto(app: &mut App) {
         entry["source"].as_str() == Some(source.as_str())
             && entry["account"].as_str() == Some(account.as_str())
     }) {
-        state.status = "Login-Auswahl wird beim Verbinden gespeichert".into();
+        state.status = "The login choice is saved when you connect".into();
         return;
     }
     *AUTO_JOB.lock() = Some((source, account, app.drives.autoconnect));
@@ -1255,15 +1256,15 @@ fn auto_worker() {
     if result.is_ok() {
         state.saved = entries;
         state.status = if pending {
-            "Nach erfolgreichem Verbinden mit Passwort merken verfügbar"
+            "Available after connecting successfully with a remembered password"
         } else if effective {
-            "Beim Login verbinden: gespeichert"
+            "Connect at login: saved"
         } else {
-            "Login-Verbindung ausgeschaltet und gespeichert"
+            "Login connection turned off and saved"
         }
         .into();
     } else {
-        state.status = "Login-Auswahl konnte nicht gespeichert werden".into();
+        state.status = "The login choice could not be saved".into();
     }
 }
 
@@ -1490,7 +1491,7 @@ pub fn scan(app: &mut App) {
     *SCAN_NAMES.lock()=names;
     ips.sort_unstable(); ips.dedup();
     *SCAN.lock()=ScanState{ips,next:0,active:4,done:0,cancel:false,seen:Vec::new(),started:anyos_std::sys::uptime_ms(),total};
-    {let mut s=STATE.lock();s.busy=true;s.shares.clear();s.status="Netzlaufwerksuche läuft …".into();}
+    {let mut s=STATE.lock();s.busy=true;s.shares.clear();s.status="Looking for network drives …".into();}
     app.drives.view=1; app.drives.share_page=0;
     for _ in 0..4 { if !app.drives.pool.spawn(scan_worker,"sonar-drive-search") {finish_scan_worker();} }
 }
@@ -1526,13 +1527,13 @@ fn scan_worker() {
             match crate::nfs_discovery::exports(ip) {Ok(exports) if !exports.is_empty()=>{for export in exports {discovered(format!("nfs://{}{}",host,export));}},_=>{let fd=anyos_std::net::tcp_connect(&ip,2049,350);if fd!=u32::MAX && fd!=0 {anyos_std::net::tcp_close(fd);discovered(format!("nfs://{}",host));}}}
         }
         let mut scan=SCAN.lock();scan.done+=1;
-        let mut s=STATE.lock(); s.status=format!("{} / {} Ziele geprüft · {} Ergebnisse",scan.done,scan.total,s.shares.len());
+        let mut s=STATE.lock(); s.status=tr!("{} / {} targets checked · {} results",scan.done,scan.total,s.shares.len());
     }
     finish_scan_worker();
 }
 fn finish_scan_worker() {
     let mut scan=SCAN.lock();scan.active=scan.active.saturating_sub(1);
-    if scan.active==0 {let mut s=STATE.lock();s.busy=false;s.status=format!("{} · {} Ziele · {} Ergebnisse{}",if scan.cancel{if anyos_std::sys::uptime_ms().wrapping_sub(scan.started)>=120_000+scan.total.min(1024)as u32*1000{"Zeitlimit erreicht"}else{"Suche gestoppt"}}else{"Suche beendet"},scan.done,s.shares.len(),if s.shares.len()>=2048{" (Limit erreicht)"}else{""});}
+    if scan.active==0 {let mut s=STATE.lock();s.busy=false;s.status=tr!("{} · {} targets · {} results{}",if scan.cancel{if anyos_std::sys::uptime_ms().wrapping_sub(scan.started)>=120_000+scan.total.min(1024)as u32*1000{"Time limit reached"}else{"Search stopped"}}else{"Search finished"},scan.done,s.shares.len(),if s.shares.len()>=2048{" (limit reached)"}else{""});}
 }
 fn enumerate_scan(job:&mut Job)->Result<(),()> {
     let host=job.source.trim_start_matches("//");
@@ -1586,7 +1587,7 @@ fn list_remote(job: &mut Job) -> Result<(Vec<String>, core::net::IpAddr), String
             match libkeyring::Keyring::connect().and_then(|mut k| k.load(key)) {
                 Ok(password) => job.password = password,
                 Err(libkeyring::Error::NotFound) => {},
-                Err(_) => return Err("Schlüsselbund nicht verfügbar; Passwort eingeben".into()),
+                Err(_) => return Err("Keyring not available; enter the password".into()),
             }
         }
     }
@@ -1604,7 +1605,7 @@ fn list_remote(job: &mut Job) -> Result<(Vec<String>, core::net::IpAddr), String
 fn protocol_label(source:&str)->&'static str {
     match source.split("://").next().unwrap_or("") {
         "nfs"=>"NFS", "ftp"=>"FTP", "ftps"|"ftps+implicit"=>"FTPS",
-        "sftp"=>"SFTP", "ssh"=>"SSH · SFTP unbestätigt",
+        "sftp"=>"SFTP", "ssh"=>"SSH · SFTP not confirmed",
         "webdav"=>"WebDAV", "webdavs"=>"WebDAVS",
         "iscsi"=>"iSCSI", "nvme+tcp"=>"NVMe/TCP", _=>"SMB"
     }
@@ -1628,12 +1629,12 @@ fn remote_inspect(job:&mut Job) {
                 rows.into_iter().filter_map(|row|crate::remote_paths::child(&job.source,&row)).collect()
             };
             state.status = if storage {
-                "Discovery abgeschlossen · Target auswählen und am Mountpunkt verbinden".into()
+                "Discovery finished · select a target and connect it at the mount point".into()
             } else {
-                "Verzeichnisabfrage abgeschlossen · kein Dateisystem eingebunden".into()
+                "Folder query finished · no file system mounted".into()
             };
             if job.warning {
-                state.status.push_str(" · Passwort nicht gespeichert (Schlüsselbund prüfen)");
+                state.status.push_str(crate::tr::t(" · password not saved (check the keyring)"));
             }
         }
         Err(error)=>state.status=error,

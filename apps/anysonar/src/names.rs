@@ -33,13 +33,13 @@ pub fn vendor(mac: &[u8; 6]) -> String {
     // Well-known virtual NICs use locally administered prefixes, so check
     // them before the generic "private MAC" rule.
     if mac[0..3] == [0x52, 0x54, 0x00] {
-        return String::from("QEMU / KVM (virtuell)");
+        return String::from("QEMU / KVM (virtual)");
     }
     if mac[0..2] == [0x52, 0x55] {
-        return String::from("QEMU User-Netz (virtuell)");
+        return String::from("QEMU user network (virtual)");
     }
     if mac[0] & 0x02 != 0 {
-        return String::from("Private MAC (zufällig)");
+        return String::from("Private MAC (random)");
     }
     let g = OUI.lock();
     let Some(d) = g.as_ref() else { return String::new() };
@@ -205,22 +205,22 @@ impl Kind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Unknown => "Unbekannt",
-            Kind::ThisDevice => "Dieses Gerät",
+            Kind::Unknown => "Unknown",
+            Kind::ThisDevice => "This device",
             Kind::Router => "Router / Gateway",
             Kind::Computer => "Computer",
-            Kind::Windows => "Windows-PC",
-            Kind::Apple => "Apple-Gerät",
+            Kind::Windows => "Windows PC",
+            Kind::Apple => "Apple device",
             Kind::Phone => "Smartphone / Tablet",
             Kind::Server => "Server",
-            Kind::Nas => "NAS / Speicher",
-            Kind::Printer => "Drucker",
+            Kind::Nas => "NAS / storage",
+            Kind::Printer => "Printer",
             Kind::Tv => "TV / Streaming",
-            Kind::Speaker => "Lautsprecher",
-            Kind::Camera => "Kamera",
+            Kind::Speaker => "Speaker",
+            Kind::Camera => "Camera",
             Kind::Iot => "Smart Home / IoT",
-            Kind::Console => "Spielkonsole",
-            Kind::Virtual => "Virtuelle Maschine",
+            Kind::Console => "Game console",
+            Kind::Virtual => "Virtual machine",
         }
     }
 }

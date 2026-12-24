@@ -4,7 +4,7 @@ use alloc::string::String;
 /// Accept a single SMB server/share without embedding credentials or folders.
 pub fn source(input: &str) -> Result<String, &'static str> {
     let value = input.trim();
-    let rest = value.strip_prefix("//").ok_or("SMB-Adresse als //server/freigabe eingeben")?;
+    let rest = value.strip_prefix("//").ok_or("Enter the SMB address as //server/share")?;
     let mut parts = rest.split('/');
     let host = parts.next().unwrap_or("");
     let share = parts.next().unwrap_or("");
@@ -12,15 +12,15 @@ pub fn source(input: &str) -> Result<String, &'static str> {
         || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
         || share.len()>255 || share.chars().any(|c|c.is_control()||"\\/:*?\"<>|".contains(c)) || share.ends_with(['.',' '])
         || share == "." || share == ".." {
-        return Err("Server und Freigabe prüfen; Zugangsdaten gehören nicht in die Adresse");
+        return Err("Check server and share; sign-in data does not belong in the address");
     }
     Ok(String::from(value))
 }
 pub fn mountpoint(input: &str) -> Result<String, &'static str> {
     let value = input.trim();
-    let name = value.strip_prefix("/mnt/").ok_or("Mountpunkt muss unter /mnt liegen")?;
+    let name = value.strip_prefix("/mnt/").ok_or("The mount point must be below /mnt")?;
     if name.is_empty() || name.len()>80 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)) {
-        return Err("Mountpunkt als /mnt/name eingeben");
+        return Err("Enter the mount point as /mnt/name");
     }
     Ok(String::from(value))
 }

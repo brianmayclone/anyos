@@ -21,7 +21,7 @@ pub fn start(app: &mut App) {
         1 => match ports::parse_ports(&app.field_text(TF_PORTS_RANGE)) {
             Some(p) => p,
             None => {
-                app.toast("Ungültiger Bereich – Beispiel: 1-1024, 3389, 8000-8100");
+                app.toast("Invalid range – example: 1-1024, 3389, 8000-8100");
                 return;
             }
         },
@@ -91,7 +91,7 @@ fn snap() -> Snap {
 
 /// Segmented tab switch between single-target and multi-target scans.
 fn tabs(app: &mut App, x: i32, y: i32) -> i32 {
-    let labels = ["Einzelnes Ziel", "Mehrere Ziele & Netze", "Historie"];
+    let labels = ["Single target", "Several targets & networks", "Port history"];
     let widths: Vec<i32> = labels.iter().map(|l| Fb::text_w(l, 13, FONT_BOLD) + 36).collect();
     let total: i32 = widths.iter().sum::<i32>() + 8;
     let h = 36;
@@ -128,14 +128,14 @@ pub fn draw(app: &mut App, area: Rect) {
     crate::geo::ensure(&mut app.geo_pool);
     let s = snap();
     let running = ports::RUN.load(Ordering::Relaxed);
-    let body = header(app, area, "Port-Scanner", "Findet offene Ports und liest aus, welcher Dienst dahinter läuft");
+    let body = header(app, area, "Port scanner", "Finds open ports and reads which service is behind them");
     let br = Rect::new(area.right() - 150, area.y + 6, 150, 38);
     if running {
-        ui::button(&mut app.ui, br, "Stoppen", Act::PortsStop, BtnStyle::Danger, true);
+        ui::button(&mut app.ui, br, "Stop ping", Act::PortsStop, BtnStyle::Danger, true);
         let pr = Rect::new(br.x - 118, br.y, 110, 38);
-        ui::button(&mut app.ui, pr, if ports::paused() { "Weiter" } else { "Pause" }, Act::PortsPause, BtnStyle::Secondary, true);
+        ui::button(&mut app.ui, pr, if ports::paused() { "Continue" } else { "Pause" }, Act::PortsPause, BtnStyle::Secondary, true);
     } else {
-        ui::button(&mut app.ui, br, "Scan starten", Act::PortsStart, BtnStyle::Primary, !app.ports_pool.busy());
+        ui::button(&mut app.ui, br, "Start scan", Act::PortsStart, BtnStyle::Primary, !app.ports_pool.busy());
     }
     tabs(app, body.x, body.y - 8);
     settings_button(app, body);
@@ -149,7 +149,7 @@ pub fn draw(app: &mut App, area: Rect) {
 }
 
 fn draw_progress(app: &mut App, r: Rect, s: &Snap, running: bool) {
-    let c = ui::card(&mut app.ui, r, "SCAN-FORTSCHRITT");
+    let c = ui::card(&mut app.ui, r, "SCAN PROGRESS");
     let t = app.ui.t;
     let fb = &mut app.ui.fb;
     let frac = if s.total == 0 { 0.0 } else { s.scanned as f32 / s.total as f32 };
@@ -179,12 +179,12 @@ fn draw_progress(app: &mut App, r: Rect, s: &Snap, running: bool) {
     }
     let pct = format!("{}%", (frac * 100.0) as u32);
     fb.text_center(cx as i32, cy as i32 - 18, 30, FONT_BOLD, ui::TEXT, &pct);
-    fb.text_center(cx as i32, cy as i32 + 16, 11, FONT_REG, ui::TEXT_DIM, &format!("{} / {} Ports", s.scanned, s.total));
+    fb.text_center(cx as i32, cy as i32 + 16, 11, FONT_REG, ui::TEXT_DIM, &tr!("{} / {} ports", s.scanned, s.total));
 
     // Counters.
     let ty = (cy + rad + 32.0) as i32;
     let tw = (c.w - 16) / 3;
-    let counters = [("OFFEN", s.results.len() as u32, ui::GREEN), ("FEHLER", s.closed, ui::TEXT_DIM), ("UNBEKANNT", s.filtered, ui::YELLOW)];
+    let counters = [("OPEN", s.results.len() as u32, ui::GREEN), ("ERROR", s.closed, ui::TEXT_DIM), ("UNKNOWN", s.filtered, ui::YELLOW)];
     for (i, (l, v, col)) in counters.iter().enumerate() {
         let x = c.x + i as i32 * (tw + 8);
         fb.rrect(x, ty, tw, 54, 10, ui::PANEL_HI, 150);
@@ -197,24 +197,24 @@ fn draw_progress(app: &mut App, r: Rect, s: &Snap, running: bool) {
     let rate = if elapsed > 500 { s.scanned as u64 * 1000 / elapsed as u64 } else { 0 };
     let eta = if running && rate > 0 { util::fmt_duration(((s.total - s.scanned.min(s.total)) as u64 * 1000 / rate) as u32) } else { String::from("—") };
     let mut target = if !s.ip.is_unspecified() && util::parse_ip(&s.target).is_none() {
-        format!("{} ({})", s.target, format!("{}", s.ip))
+        tr!("{} ({})", s.target, format!("{}", s.ip))
     } else {
         ui::or_dash(&s.target)
     };
     if !s.ip.is_unspecified() {
         if let crate::geo::Tag::Country(c) = crate::geo::tag(s.ip) {
-            target = format!("{} · {}", target, crate::geo::name(c));
+            target = tr!("{} · {}", target, crate::geo::name(c));
         }
     }
     let facts = [
-        ("ZIEL", target),
-        ("TECHNIK", {
+        ("TARGET", target),
+        ("METHOD", {
             let d = ports::DELAY.load(Ordering::Relaxed);
-            let base = match s.proto { Proto::Udp => "UDP-Proben", Proto::Both => "TCP-Connect + UDP-Proben", Proto::Tcp => "TCP-Connect" };
-            if d > 0 && (running || s.finished == 0) { format!("{} · Slow, Pause {}", base, port_rules::fmt_delay(d)) } else { String::from(base) }
+            let base = match s.proto { Proto::Udp => "UDP probes", Proto::Both => "TCP connect + UDP probes", Proto::Tcp => "TCP connect" };
+            if d > 0 && (running || s.finished == 0) { tr!("{} · slow, pause {}", base, port_rules::fmt_delay(d)) } else { String::from(base) }
         }),
-        ("TEMPO", format!("{} Ports/s · Restzeit {}", rate, eta)),
-        ("DAUER", if s.started == 0 { String::from("—") } else { util::fmt_duration(elapsed) }),
+        ("SPEED", tr!("{} ports/s · remaining {}", rate, eta)),
+        ("DURATION", if s.started == 0 { String::from("—") } else { util::fmt_duration(elapsed) }),
     ];
     for (l, v) in facts.iter() {
         if y + 32 > c.bottom() - 24 {
@@ -240,16 +240,16 @@ const H_IP: u8 = 1;
 const H_NAME: u8 = 2;
 
 fn draw_results(app: &mut App, r: Rect, s: &Snap, running: bool) {
-    let c = ui::card(&mut app.ui, r, "OFFENE PORTS & DIENSTE");
+    let c = ui::card(&mut app.ui, r, "OPEN PORTS & SERVICES");
     {
         let fb = &mut app.ui.fb;
-        fb.text_right(r.right() - 18, r.y + 14, 11, FONT_REG, ui::TEXT_FAINT, "Klick zeigt Details & Aktionen");
+        fb.text_right(r.right() - 18, r.y + 14, 11, FONT_REG, ui::TEXT_FAINT, "Click shows details and actions");
     }
     // Compact columns in narrow windows so the action stays inside the card.
     let cols = if c.w < 720 {
-        [("PORT", 68, P_PORT), ("PROTO", 56, P_PROTO), ("DIENST", 112, P_SERVICE), ("BANNER / VERSION", 0, P_BANNER), ("", 100, ui::NO_SORT)]
+        [("PORT", 68, P_PORT), ("PROTO", 56, P_PROTO), ("SERVICE", 112, P_SERVICE), ("BANNER / VERSION", 0, P_BANNER), ("", 100, ui::NO_SORT)]
     } else {
-        [("PORT", 80, P_PORT), ("PROTO", 64, P_PROTO), ("DIENST", 150, P_SERVICE), ("BANNER / VERSION", 0, P_BANNER), ("", 110, ui::NO_SORT)]
+        [("PORT", 80, P_PORT), ("PROTO", 64, P_PROTO), ("SERVICE", 150, P_SERVICE), ("BANNER / VERSION", 0, P_BANNER), ("", 110, ui::NO_SORT)]
     };
     let fixed: i32 = cols.iter().map(|c| c.1).sum();
     let flex = (c.w - fixed - 10).max(40);
@@ -311,7 +311,7 @@ fn draw_results(app: &mut App, r: Rect, s: &Snap, running: bool) {
         let label = "Details ›";
         fb.text_right(rr.right() - 14, ty, 12, FONT_BOLD, if hov { ui::TEXT } else { ui::CYAN }, label);
         let hints=port_rules::advisories(res.port,res.proto==Proto::Udp,&res.service,&res.banner);
-        let text=hints.first().copied().unwrap_or("Erreichbar bedeutet nicht automatisch unsicher. Details zeigen die Messung.");
+        let text=hints.first().copied().unwrap_or("Reachable does not automatically mean unsafe. The details show the measurement.");
         fb.text_fit(c.x+16,y+29,10,FONT_REG,if hints.is_empty(){ui::TEXT_FAINT}else{ui::ORANGE},text,rr.w-26);
         app.ui.hit(rr, Act::PortOpen(res.port, res.proto == Proto::Udp));
     }
@@ -321,12 +321,12 @@ fn draw_results(app: &mut App, r: Rect, s: &Snap, running: bool) {
         let cy = c.y + c.h / 2;
         if running {
             ui::spinner(fb, cx as f32, cy as f32 - 20.0, 16.0, app.ui.t, ui::CYAN);
-            fb.text_center(cx, cy + 10, 13, FONT_REG, ui::TEXT_DIM, "Scanne… offene Ports erscheinen hier sofort");
+            fb.text_center(cx, cy + 10, 13, FONT_REG, ui::TEXT_DIM, "Scanning… open ports appear here right away");
         } else if s.started == 0 {
-            fb.text_center(cx, cy - 10, 14, FONT_BOLD, ui::TEXT_DIM, "Bereit");
-            fb.text_center(cx, cy + 12, 12, FONT_REG, ui::TEXT_FAINT, "Ziel eingeben, Modus wählen und „Scan starten“ drücken");
+            fb.text_center(cx, cy - 10, 14, FONT_BOLD, ui::TEXT_DIM, "Ready");
+            fb.text_center(cx, cy + 12, 12, FONT_REG, ui::TEXT_FAINT, "Enter a target, choose a mode and press “Start scan”");
         } else {
-            fb.text_center(cx, cy, 13, FONT_REG, ui::TEXT_DIM, "Keine offenen Ports gefunden");
+            fb.text_center(cx, cy, 13, FONT_REG, ui::TEXT_DIM, "No open ports found");
         }
     }
     ui::scrollbar(fb, Rect::new(list.right() - 6, list.y, 4, list.h), s.results.len(), visible, app.port_scroll);
@@ -335,15 +335,15 @@ fn draw_results(app: &mut App, r: Rect, s: &Snap, running: bool) {
 fn action_label(port: u16, service: &str) -> &'static str {
     let s = service.to_ascii_uppercase();
     if s.starts_with("HTTP") || s.contains("WEB") || matches!(port, 80 | 443 | 8080 | 8443) {
-        "Im Browser ›"
+        "In browser ›"
     } else if s == "SSH" || s == "TELNET" {
         "Terminal ›"
     } else if s == "FTP" {
-        "anyzilla ›"
+        "anyZilla ›"
     } else if s == "RDP" {
         "Remote ›"
     } else {
-        "Kopieren ›"
+        "Copy ›"
     }
 }
 
@@ -360,7 +360,7 @@ pub fn multi_start(app: &mut App) {
         _ => match ports::parse_ports(&app.field_text(TF_PORTS_RANGE)) {
             Some(p) => p,
             None => {
-                app.toast("Ungültiger Bereich – Beispiel: 1-1024, 3389, 8000-8100");
+                app.toast("Invalid range – example: 1-1024, 3389, 8000-8100");
                 return;
             }
         },
@@ -419,16 +419,16 @@ fn draw_multi(app: &mut App, area: Rect) {
         .collect();
     let running = netscan::RUN.load(Ordering::Relaxed);
     let subtitle = if s.started != 0 { s.status.as_str() } else {
-        "Scannt viele Rechner und ganze Netze und zeigt sie als 3D-Netzwerkgraph"
+        "Scans many computers and whole networks and shows them as a 3D network graph"
     };
-    let body = header(app, area, "Port-Scanner", subtitle);
+    let body = header(app, area, "Port scanner", subtitle);
     let br = Rect::new(area.right() - 150, area.y + 6, 150, 38);
     if running {
-        ui::button(&mut app.ui, br, "Stoppen", Act::MultiStop, BtnStyle::Danger, true);
+        ui::button(&mut app.ui, br, "Stop ping", Act::MultiStop, BtnStyle::Danger, true);
         let pr = Rect::new(br.x - 118, br.y, 110, 38);
-        ui::button(&mut app.ui, pr, if netscan::paused() { "Weiter" } else { "Pause" }, Act::MultiPause, BtnStyle::Secondary, true);
+        ui::button(&mut app.ui, pr, if netscan::paused() { "Continue" } else { "Pause" }, Act::MultiPause, BtnStyle::Secondary, true);
     } else {
-        ui::button(&mut app.ui, br, "Scan starten", Act::MultiStart, BtnStyle::Primary, !app.netscan_pool.busy());
+        ui::button(&mut app.ui, br, "Start scan", Act::MultiStart, BtnStyle::Primary, !app.netscan_pool.busy());
     }
     let tw = tabs(app, body.x, body.y - 8);
     settings_button(app, body);
@@ -436,9 +436,9 @@ fn draw_multi(app: &mut App, area: Rect) {
     {
         let root = util::is_root();
         let txt = if root {
-            String::from("root · zusätzliche Netze")
+            String::from("root · other networks too")
         } else {
-            format!("Benutzer · nur eigenes Netz {}", util::own_subnet())
+            tr!("user · own network only {}", util::own_subnet())
         };
         let fb = &mut app.ui.fb;
         let x = body.x + tw + 14;
@@ -460,7 +460,7 @@ fn draw_multi(app: &mut App, area: Rect) {
 
 fn draw_graph_card(app: &mut App, r: Rect, s: &MultiSnap, visible: &[Host], running: bool) {
     let open: usize = visible.iter().map(|h| h.ports.len()).sum();
-    let title = format!("{} · {} {} · {} {}", if app.graph.routes { "PFAD-GRAPH" } else { "NETZWERK-GRAPH" }, visible.len(), if visible.len() == 1 { "HOST" } else { "HOSTS" }, open, if open == 1 { "PORT" } else { "PORTS" });
+    let title = tr!("{} · {} {} · {} {}", if app.graph.routes { "PATH GRAPH" } else { "NETWORK GRAPH" }, visible.len(), if visible.len() == 1 { "HOST" } else { "HOSTS" }, open, if open == 1 { "PORT" } else { "PORTS" });
     ui::card(&mut app.ui, r, "");
     {
         let fb = &mut app.ui.fb;
@@ -471,7 +471,7 @@ fn draw_graph_card(app: &mut App, r: Rect, s: &MultiSnap, visible: &[Host], runn
     app.graph.draw(&mut app.ui, g, visible, s.gen, running);
     app.graph.draw_controls(&mut app.ui, r);
     if app.graph.routes {
-        app.ui.fb.text_fit(g.x + 12, g.y + 6, 11, FONT_REG, ui::TEXT_DIM, "Pfade aus Netzkonfiguration abgeleitet · keine Traceroute-Messung", g.w - 24);
+        app.ui.fb.text_fit(g.x + 12, g.y + 6, 11, FONT_REG, ui::TEXT_DIM, "Paths derived from the network configuration · not a traceroute measurement", g.w - 24);
     }
     if visible.is_empty() {
         let fb = &mut app.ui.fb;
@@ -480,11 +480,11 @@ fn draw_graph_card(app: &mut App, r: Rect, s: &MultiSnap, visible: &[Host], runn
         if running {
             fb.text_center(cx, cy, 13, FONT_BOLD, ui::TEXT_DIM, netscan_phase_text(s));
         } else if s.started == 0 {
-            fb.text_center(cx, cy, 14, FONT_BOLD, ui::TEXT_DIM, "Bereit");
-            let hint = format!("Ziele eingeben – z. B. dein Netz {} – und „Scan starten“ drücken", util::own_subnet());
+            fb.text_center(cx, cy, 14, FONT_BOLD, ui::TEXT_DIM, "Ready");
+            let hint = tr!("Enter targets – e.g. your network {} – and press “Start scan”", util::own_subnet());
             fb.text_center(cx, cy + 22, 12, FONT_REG, ui::TEXT_FAINT, &hint);
         } else {
-            fb.text_center(cx, cy, 13, FONT_REG, ui::TEXT_DIM, "Keine aktiven Hosts gefunden");
+            fb.text_center(cx, cy, 13, FONT_REG, ui::TEXT_DIM, "No active hosts found");
         }
     }
     app.graph.draw_tooltip(&mut app.ui, &s.hosts);
@@ -492,10 +492,10 @@ fn draw_graph_card(app: &mut App, r: Rect, s: &MultiSnap, visible: &[Host], runn
 
 fn netscan_phase_text(s: &MultiSnap) -> &'static str {
     match s.phase {
-        netscan::Phase::Resolve => "Löse Namen auf…",
-        netscan::Phase::Discover => "Suche aktive Hosts…",
-        netscan::Phase::Names => "Ermittle Namen…",
-        _ => "Scanne…",
+        netscan::Phase::Resolve => "Resolving names…",
+        netscan::Phase::Discover => "Looking for active hosts…",
+        netscan::Phase::Names => "Finding names…",
+        _ => "Scanning…",
     }
 }
 
@@ -503,7 +503,7 @@ fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, visible_hosts: &[Host]
     // Progress card.
     let ph = 214.min(r.h - 100);
     let pr = Rect::new(r.x, r.y, r.w, ph);
-    let c = ui::card(&mut app.ui, pr, "SCAN-FORTSCHRITT");
+    let c = ui::card(&mut app.ui, pr, "SCAN PROGRESS");
     let t = app.ui.t;
     let fb = &mut app.ui.fb;
     let frac = if s.total == 0 { if s.phase == netscan::Phase::Done { 1.0 } else { 0.0 } } else { s.scanned as f32 / s.total as f32 };
@@ -524,7 +524,7 @@ fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, visible_hosts: &[Host]
     fb.text_right(c.right(), c.y + 20, 12, FONT_BOLD, ui::CYAN, &format!("{}%", (frac * 100.0) as u32));
     let ty = c.y + 46;
     let tw = (c.w - 16) / 3;
-    let counters = [("HOSTS", format!("{}/{}", alive, s.hosts.len()), ui::CYAN), ("OFFEN", format!("{}", open), ui::GREEN), ("PROBEN", short_count(s.scanned), ui::TEXT_DIM)];
+    let counters = [("HOSTS", format!("{}/{}", alive, s.hosts.len()), ui::CYAN), ("OPEN", format!("{}", open), ui::GREEN), ("PROBES", short_count(s.scanned), ui::TEXT_DIM)];
     for (i, (l, v, col)) in counters.iter().enumerate() {
         let x = c.x + i as i32 * (tw + 8);
         fb.rrect(x, ty, tw, 50, 10, ui::PANEL_HI, 150);
@@ -537,8 +537,8 @@ fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, visible_hosts: &[Host]
         String::from("—")
     } else {
         let d = netscan::DELAY.load(Ordering::Relaxed);
-        let slow = if d > 0 { format!(" · Pause {}", port_rules::fmt_delay(d)) } else { String::new() };
-        format!("{} · {} {} je Host · {}{}", util::fmt_duration(elapsed), s.pph, if s.pph == 1 { "Port" } else { "Ports" }, match s.proto { Proto::Udp => "UDP", Proto::Both => "TCP + UDP", Proto::Tcp => "TCP" }, slow)
+        let slow = if d > 0 { tr!(" · pause {}", port_rules::fmt_delay(d)) } else { String::new() };
+        tr!("{} · {} {} per host · {}{}", util::fmt_duration(elapsed), s.pph, if s.pph == 1 { "port" } else { "ports" }, match s.proto { Proto::Udp => "UDP", Proto::Both => "TCP + UDP", Proto::Tcp => "TCP" }, slow)
     };
     fb.text_fit(c.x, ty + 62, 11, FONT_REG, ui::TEXT_DIM, &info, c.w);
     if !s.status.is_empty() {
@@ -547,11 +547,11 @@ fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, visible_hosts: &[Host]
 
     // Host list, most open ports first.
     let lr = Rect::new(r.x, r.y + ph + 14, r.w, r.h - ph - 14);
-    let c = ui::card(&mut app.ui, lr, "AKTIVE HOSTS");
+    let c = ui::card(&mut app.ui, lr, "ACTIVE HOSTS");
     let mut list: Vec<&Host> = visible_hosts.iter().collect();
     list.sort_by(|a, b| b.ports.len().cmp(&a.ports.len()).then(a.ip.cmp(&b.ip)));
     let sort = app.sorts[ui::SORT_HOSTS as usize];
-    ui::sort_chips(&mut app.ui, lr.right() - 18, lr.y + 14, &[("Ports", H_PORTS), ("Name", H_NAME), ("IP", H_IP)], ui::SORT_HOSTS, sort);
+    ui::sort_chips(&mut app.ui, lr.right() - 18, lr.y + 14, &[("ports", H_PORTS), ("Name", H_NAME), ("IP", H_IP)], ui::SORT_HOSTS, sort);
     ui::apply_sort(
         &mut list,
         sort,
@@ -605,7 +605,7 @@ fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, visible_hosts: &[Host]
         let col = if np > 0 { ui::GREEN } else { ui::CYAN_DIM };
         fb.glow(rr.x as f32 + 16.0, rr.y as f32 + 20.0, 9.0, col, 0.5);
         fb.disc(rr.x as f32 + 16.0, rr.y as f32 + 20.0, 3.5, col, 255);
-        let badge = if np > 0 { format!("{} offen", np) } else { String::new() };
+        let badge = if np > 0 { tr!("{} open", np) } else { String::new() };
         let bw = if badge.is_empty() { 0 } else { Fb::text_w(&badge, 11, FONT_BOLD) + 12 };
         fb.text_fit(rr.x + 30, rr.y + 5, 13, FONT_BOLD, ui::TEXT, &h.title(), rr.w - 44 - bw);
         let sub = if h.name.is_empty() {
@@ -621,7 +621,7 @@ fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, visible_hosts: &[Host]
     }
     let fb = &mut app.ui.fb;
     if list.is_empty() {
-        fb.text_center(c.x + c.w / 2, c.y + c.h / 2 - 8, 12, FONT_REG, ui::TEXT_FAINT, if running { "Noch keine Antworten…" } else { "Noch keine Hosts" });
+        fb.text_center(c.x + c.w / 2, c.y + c.h / 2 - 8, 12, FONT_REG, ui::TEXT_FAINT, if running { "No answers yet…" } else { "No hosts yet" });
     }
     ui::scrollbar(fb, Rect::new(area.right() - 6, area.y, 4, area.h), list.len(), visible, app.multi_scroll);
 }
@@ -650,21 +650,21 @@ fn options(app: &mut App) -> Option<port_rules::Options> {
 }
 
 fn settings_button(app:&mut App, body:Rect) {
-    ui::button(&mut app.ui,Rect::new(body.right()-144,body.y-8,144,34),"Einstellungen",Act::PortsSettings,BtnStyle::Secondary,true);
+    ui::button(&mut app.ui,Rect::new(body.right()-144,body.y-8,144,34),"Settings",Act::PortsSettings,BtnStyle::Secondary,true);
 }
 
 /// Rows wrap as units so controls stay inside a 984px-wide window.
 fn controls(app:&mut App, body:Rect, running:bool, multi:bool)->i32 {
     let y=body.y+18;
     let field=if multi {TF_MULTI}else{TF_PORTS_TARGET};
-    app.want_field(field,Rect::new(body.x,y,body.w,34),if multi {"ZIELE · IPv4/IPv6, Namen, Bereiche, Präfixfilter"}else{"ZIEL · IPv4, IPv6%Schnittstelle oder Hostname"});
+    app.want_field(field,Rect::new(body.x,y,body.w,34),if multi {"TARGETS · IPv4/IPv6, names, ranges, prefix filters"}else{"TARGET · IPv4, IPv6%interface or host name"});
     crate::book::draw_row(app,body.x,y+42,body.w,if multi {crate::book::K_MULTI}else{crate::book::K_PORTS});
     let mut x=body.x;
     let mut row=y+52+crate::book::ROW_H;
     let selected=if multi {app.multi_mode}else{app.ports_mode};
-    let labels: &[&str]=if !app.ports_expert { &["Normal · 40 Dienste"] }
-        else if multi { &["Normal · 40", "Top 60", "Bereich", "Voll · 1–65535"] }
-        else { &["Normal · 40", "Top 60", "Bereich", "Voll · 1–65535"] };
+    let labels: &[&str]=if !app.ports_expert { &["Normal · 40 services"] }
+        else if multi { &["Normal · 40", "Top 60", "Range", "Full · 1–65535"] }
+        else { &["Normal · 40", "Top 60", "Range", "Full · 1–65535"] };
     for (i,l) in labels.iter().enumerate() {
         let w=Fb::text_w(l,12,FONT_BOLD)+32;
         if x+w>body.right() {x=body.x;row+=40;}
@@ -680,36 +680,36 @@ fn controls(app:&mut App, body:Rect, running:bool, multi:bool)->i32 {
         app.want_field(TF_PORTS_RANGE,Rect::new(x,row-3,w,34),"PORTS");
     }
     row+=44; x=body.x;
-    for (l,proto) in [("TCP-Connect",0),("UDP-Dienste",1),("TCP + UDP",2)] {
+    for (l,proto) in [("TCP connect",0),("UDP services",1),("TCP + UDP",2)] {
         x+=ui::chip(&mut app.ui,x,row,l,app.ports_proto==proto,Act::PortsProto(proto),!running)+8;
     }
-    x+=ui::chip(&mut app.ui,x,row,"SYN-Scan",app.syn_scan,Act::PortsSyn,!running)+8;
-    ui::chip(&mut app.ui,x,row,"Slow-Scan",app.slow_scan,Act::PortsSlow,!running);
+    x+=ui::chip(&mut app.ui,x,row,"SYN scan",app.syn_scan,Act::PortsSyn,!running)+8;
+    ui::chip(&mut app.ui,x,row,"Slow scan",app.slow_scan,Act::PortsSlow,!running);
     row+=34;
     if multi && !running {
-        let preview=match crate::netscan::parse_targets(&app.field_text(TF_MULTI)){Ok((ips,names))=>format!("{} konkrete Adressen · {} Namen vor der Auflösung",ips.len(),names.len()),Err(e)=>e};
+        let preview=match crate::netscan::parse_targets(&app.field_text(TF_MULTI)){Ok((ips,names))=>tr!("{} concrete addresses · {} names before resolution",ips.len(),names.len()),Err(e)=>e};
         app.ui.fb.text_fit(body.x,row,11,FONT_REG,ui::TEXT_DIM,&preview,body.w);row+=22;
     }
-    let slow=if app.slow_scan {format!("Slow-Scan: eine Probe, dann {} Pause (Einstellungen). ",app.field_text(TF_SCAN_DELAY))}else{String::new()};
-    let syn=if app.syn_scan {"SYN-Scan: halb offene TCP-Proben über den Kernel (SYN-ACK = offen, RST = geschlossen, Stille = gefiltert); ohne Root nur im eigenen Netz, sonst Connect. "}else{""};
-    let base=if app.ports_proto==2 {"TCP + UDP: beide Proben laufen in einem Durchgang; UDP nur für bekannte Dienste, keine Antwort bedeutet offen oder gefiltert."}
-        else if app.ports_proto==1 {"UDP: nur bekannte Protokollanfragen; keine Antwort bedeutet offen oder gefiltert."}
-        else {"TCP: Timeout beweist keine Filterung."};
-    let note=format!("{}{}{}",slow,syn,base);
+    let slow=if app.slow_scan {tr!("Slow scan: one probe, then {} pause (Settings). ",app.field_text(TF_SCAN_DELAY))}else{String::new()};
+    let syn=if app.syn_scan {"SYN scan: half-open TCP probes through the kernel (SYN-ACK = open, RST = closed, silence = filtered); without root only in your own network, otherwise connect. "}else{""};
+    let base=if app.ports_proto==2 {"TCP + UDP: both probes run in one pass; UDP only for known services, no answer means open or filtered."}
+        else if app.ports_proto==1 {"UDP: known protocol requests only; no answer means open or filtered."}
+        else {"TCP: a timeout does not prove filtering."};
+    let note=tr!("{}{}{}",slow,syn,base);
     let note=note.as_str();
     app.ui.fb.text_fit(body.x,row,11,FONT_REG,ui::TEXT_FAINT,note,body.w);
     row+28
 }
 
 pub fn detail_report(ip:core::net::IpAddr,p:&ports::PortResult)->String {
-    let mut out=format!("{}:{}/{}\n{} · {}\nAntwortzeit: {} ms\nDienst/Banner: {}\n",format!("{}", ip),p.port,
+    let mut out=tr!("{}:{}/{}\n{} · {}\nResponse time: {} ms\nService/banner: {}\n",format!("{}", ip),p.port,
         if p.proto==Proto::Udp {"UDP"}else{"TCP"},port_rules::label(p.port,&p.service),p.service,p.elapsed_ms,p.banner);
     for h in port_rules::advisories(p.port,p.proto==Proto::Udp,&p.service,&p.banner) {out.push_str(h);out.push('\n');}
-    out.push_str("Portbasierte Dienstnamen sind Vermutungen; Banner sind Angaben des Gegenübers.\n");
-    if p.proto==Proto::Tcp && ip.is_ipv4() && crate::ports::SYN.load(Ordering::Acquire) {out.push_str("Erkannt per SYN-Probe: SYN-ACK des Gegenübers, Verbindung wurde mit RST verworfen. Der Banner kam danach über einen normalen Verbindungsaufbau. Timeout kann Filterung, Verlust oder einen ausgeschalteten Host bedeuten.\n");}
-    else if p.proto==Proto::Tcp {out.push_str("Antwortzeit = TCP-Verbindungsaufbau, ohne Banner. Schneller Verbindungsfehler ist kein sicherer RST-Nachweis; Timeout kann auch Verlust oder einen ausgeschalteten Host bedeuten.\n");}
-    else {out.push_str("Antwortzeit umfasst die UDP-Protokollanfrage. Keine Antwort unterscheidet offen und gefiltert nicht.\n");}
-    out.push_str("Rohbanner (max. 2048 Bytes, Steuerzeichen maskiert):\n"); out.push_str(&p.raw);
+    out.push_str(crate::tr::t("Service names based on ports are assumptions; banners are claims of the other side.\n"));
+    if p.proto==Proto::Tcp && ip.is_ipv4() && crate::ports::SYN.load(Ordering::Acquire) {out.push_str(crate::tr::t("Detected with a SYN probe: SYN-ACK of the other side, the connection was dropped with RST. The banner came afterwards over a normal connection. A timeout can mean filtering, loss or a host that is off.\n"));}
+    else if p.proto==Proto::Tcp {out.push_str(crate::tr::t("Response time = TCP connection setup without banner. A quick connection error does not prove an RST; a timeout can also mean loss or a host that is off.\n"));}
+    else {out.push_str(crate::tr::t("The response time includes the UDP protocol request. No answer does not distinguish open from filtered.\n"));}
+    out.push_str(crate::tr::t("Raw banner (at most 2048 bytes, control characters masked):\n")); out.push_str(&p.raw);
     out
 }
 
@@ -732,31 +732,31 @@ pub fn draw_modal(app:&mut App,w:i32,h:i32) {
     app.ui.fb.blend_rect(0,0,w,h,rgb(0,4,12),220);
     let mw=660.min(w-40); let mh=480.min(h-40);
     let r=Rect::new((w-mw)/2,(h-mh)/2,mw,mh);
-    let c=ui::card_opaque(&mut app.ui,r,if app.ports_settings {"SCANNER-EINSTELLUNGEN"}else if app.ssh_target.is_some(){"SSH-VERBINDUNG"}else if app.hist_detail.is_some(){"PORT-HISTORIE"}else{"PORTDETAILS"});
+    let c=ui::card_opaque(&mut app.ui,r,if app.ports_settings {"SCANNER SETTINGS"}else if app.ssh_target.is_some(){"SSH CONNECTION"}else if app.hist_detail.is_some(){"PORT HISTORY"}else{"PORT DETAILS"});
     let idle=!ports::RUN.load(Ordering::Acquire) && !netscan::RUN.load(Ordering::Acquire) && !app.ports_pool.busy() && !app.netscan_pool.busy();
     if app.ports_settings {
-        ui::button(&mut app.ui,Rect::new(c.x,c.y+8,220,34),if app.ports_expert {"Expertenmodus: An"}else{"Expertenmodus: Aus"},Act::PortsExpert,BtnStyle::Secondary,idle);
+        ui::button(&mut app.ui,Rect::new(c.x,c.y+8,220,34),if app.ports_expert {"Expert mode: on"}else{"Expert mode: off"},Act::PortsExpert,BtnStyle::Secondary,idle);
         let family=crate::address::Family::from_u32(util::PORT_FAMILY.load(Ordering::Acquire));
-        ui::button(&mut app.ui,Rect::new(c.x+232,c.y+8,290,34),&format!("Adressfamilie: {}",family.label()),Act::Family(false),BtnStyle::Secondary,idle);
-        app.ui.fb.text_fit(c.x,c.y+60,12,FONT_REG,ui::TEXT_DIM,"Normal prüft 40 häufige Dienste. Experten wählen Bereiche oder alle Ports.",c.w);
-        app.want_field(TF_SCAN_PARALLEL,Rect::new(c.x,c.y+112,200,34),"PARALLELITÄT · 1–64");
-        app.want_field(TF_SCAN_TIMEOUT,Rect::new(c.x+224,c.y+112,200,34),"TCP-TIMEOUT · 100–10000 ms");
-        app.want_field(TF_SCAN_DELAY,Rect::new(c.x,c.y+166,200,34),"SLOW-SCAN-PAUSE · 500ms, 5s, 2min");
+        ui::button(&mut app.ui,Rect::new(c.x+232,c.y+8,290,34),&tr!("Address family: {}",family.label()),Act::Family(false),BtnStyle::Secondary,idle);
+        app.ui.fb.text_fit(c.x,c.y+60,12,FONT_REG,ui::TEXT_DIM,"Normal checks 40 common services. Experts choose ranges or all ports.",c.w);
+        app.want_field(TF_SCAN_PARALLEL,Rect::new(c.x,c.y+112,200,34),"PARALLELISM · 1–64");
+        app.want_field(TF_SCAN_TIMEOUT,Rect::new(c.x+224,c.y+112,200,34),"TCP TIMEOUT · 100–10000 ms");
+        app.want_field(TF_SCAN_DELAY,Rect::new(c.x,c.y+166,200,34),"SLOW SCAN PAUSE · 500ms, 5s, 2min");
         let rw=(c.w-224).min(330).max(120);
-        ui::button(&mut app.ui,Rect::new(c.x+224,c.y+166,rw,34),if app.rescan {"Externe Ziele: neu scannen"}else{"Externe Ziele: nur Ungeprüftes"},Act::PortsRescan,BtnStyle::Secondary,idle);
-        app.ui.fb.text_fit(c.x,c.y+216,12,FONT_REG,ui::TEXT_DIM,"Werte gelten beim nächsten Experten-Scan. UDP nutzt höchstens 6 Worker.",c.w);
-        app.ui.fb.text_fit(c.x,c.y+240,12,FONT_REG,ui::TEXT_DIM,"Slow-Scan (Chip auf der Scan-Seite): 1 Probe, dann Pause. Bei mehreren Zielen reihum.",c.w);
-        app.ui.fb.text_fit(c.x,c.y+264,12,FONT_REG,ui::TEXT_DIM,"Externe Ziele werden je Port nur einmal geprüft, außer „neu scannen“ ist gewählt.",c.w);
-        app.ui.fb.text_fit(c.x,c.y+288,12,FONT_REG,ui::TEXT_FAINT,"Jeder offene Port wird sofort in der Historie gespeichert, auch wenn er nur kurz offen war.",c.w);
-        app.ui.fb.text_fit(c.x,c.y+312,12,FONT_REG,ui::TEXT_FAINT,"UDP-Proben verwenden feste Protokollfristen. Normale Scans: 32 Worker / 1200 ms.",c.w);
-        app.ui.fb.text_fit(c.x,c.y+336,12,FONT_REG,ui::TEXT_FAINT,"Nur eigene oder ausdrücklich autorisierte Geräte scannen.",c.w);
-        ui::button(&mut app.ui,Rect::new(c.x,c.bottom()-38,250,34),"Alle Daten exportieren (JSON)",Act::PortsExport,BtnStyle::Secondary,true);
-        ui::button(&mut app.ui,Rect::new(c.x+262,c.bottom()-38,250,34),"Export importieren (zusammenführen)",Act::PortsImport,BtnStyle::Secondary,idle);
+        ui::button(&mut app.ui,Rect::new(c.x+224,c.y+166,rw,34),if app.rescan {"External targets: scan again"}else{"External targets: unchecked only"},Act::PortsRescan,BtnStyle::Secondary,idle);
+        app.ui.fb.text_fit(c.x,c.y+216,12,FONT_REG,ui::TEXT_DIM,"The values apply to the next expert scan. UDP uses at most 6 workers.",c.w);
+        app.ui.fb.text_fit(c.x,c.y+240,12,FONT_REG,ui::TEXT_DIM,"Slow scan (chip on the scan page): 1 probe, then a pause. Several targets take turns.",c.w);
+        app.ui.fb.text_fit(c.x,c.y+264,12,FONT_REG,ui::TEXT_DIM,"External targets are checked only once per port, unless “scan again” is selected.",c.w);
+        app.ui.fb.text_fit(c.x,c.y+288,12,FONT_REG,ui::TEXT_FAINT,"Every open port is saved to the history right away, even if it was open only briefly.",c.w);
+        app.ui.fb.text_fit(c.x,c.y+312,12,FONT_REG,ui::TEXT_FAINT,"UDP probes use fixed protocol timeouts. Normal scans: 32 workers / 1200 ms.",c.w);
+        app.ui.fb.text_fit(c.x,c.y+336,12,FONT_REG,ui::TEXT_FAINT,"Only scan devices that are yours or that you are explicitly allowed to scan.",c.w);
+        ui::button(&mut app.ui,Rect::new(c.x,c.bottom()-38,250,34),"Export all data (JSON)",Act::PortsExport,BtnStyle::Secondary,true);
+        ui::button(&mut app.ui,Rect::new(c.x+262,c.bottom()-38,250,34),"Import an export (merge)",Act::PortsImport,BtnStyle::Secondary,idle);
     } else if app.ssh_target.is_some() {
-        app.ui.fb.text(c.x,c.y+15,13,FONT_REG,ui::TEXT,"Mit welchem Benutzernamen möchtest du dich anmelden?");
-        app.want_field(TF_SSH_USER,Rect::new(c.x,c.y+74,c.w,34),"SSH-BENUTZERNAME");
-        app.ui.fb.text_fit(c.x,c.y+132,12,FONT_REG,ui::TEXT_DIM,"Das Passwort fragt SSH im Terminal ab.",c.w);
-        ui::button(&mut app.ui,Rect::new(c.x,c.bottom()-38,160,34),"Verbinden",Act::SshConnect,BtnStyle::Primary,true);
+        app.ui.fb.text(c.x,c.y+15,13,FONT_REG,ui::TEXT,"Which user name do you want to sign in with?");
+        app.want_field(TF_SSH_USER,Rect::new(c.x,c.y+74,c.w,34),"SSH USER NAME");
+        app.ui.fb.text_fit(c.x,c.y+132,12,FONT_REG,ui::TEXT_DIM,"SSH asks for the password in Terminal.",c.w);
+        ui::button(&mut app.ui,Rect::new(c.x,c.bottom()-38,160,34),"Connect",Act::SshConnect,BtnStyle::Primary,true);
     } else if let Some((ip,port,udp))=app.hist_detail {
         let lines=wrapped(&history_report(ip,port,udp),c.w-4);
         let n=((c.h-84)/19).max(1) as usize;
@@ -775,13 +775,13 @@ pub fn draw_modal(app:&mut App,w:i32,h:i32) {
             app.ui.fb.text_fit(c.x,c.y+4+i as i32*19,12,FONT_MONO,ui::TEXT_DIM,line,c.w-4);
         }
         let y=c.bottom()-38;
-        let action=if ip==core::net::IpAddr::from(util::net_cfg().gw) && (p.service.starts_with("HTTP") || matches!(p.port,80|443|8080|8443)) {"Router-Menü"}else{action_label(p.port,&p.service)};
+        let action=if ip==core::net::IpAddr::from(util::net_cfg().gw) && (p.service.starts_with("HTTP") || matches!(p.port,80|443|8080|8443)) {"Router menu"}else{action_label(p.port,&p.service)};
         ui::button(&mut app.ui,Rect::new(c.x,y,138,34),action,Act::PortsDetailAction,BtnStyle::Primary,p.proto==Proto::Tcp);
-        ui::button(&mut app.ui,Rect::new(c.x+146,y,100,34),"Kopieren",Act::PortsCopy,BtnStyle::Secondary,true);
+        ui::button(&mut app.ui,Rect::new(c.x+146,y,100,34),"Copy",Act::PortsCopy,BtnStyle::Secondary,true);
         ui::button(&mut app.ui,Rect::new(c.x+254,y,34,34),"↑",Act::PortsDetailScroll(-5),BtnStyle::Secondary,app.detail_scroll>0);
         ui::button(&mut app.ui,Rect::new(c.x+294,y,34,34),"↓",Act::PortsDetailScroll(5),BtnStyle::Secondary,app.detail_scroll+n<lines.len());
     }
-    ui::button(&mut app.ui,Rect::new(c.right()-112,c.bottom()-38,112,34),"Schließen",Act::PortsModalClose,BtnStyle::Secondary,true);
+    ui::button(&mut app.ui,Rect::new(c.right()-112,c.bottom()-38,112,34),"Close",Act::PortsModalClose,BtnStyle::Secondary,true);
 }
 
 // ── History tab ─────────────────────────────────────────────────────────────
@@ -827,36 +827,36 @@ fn history_rows() -> (Vec<HistRow>, usize, usize) {
 
 pub fn history_report(ip: crate::address::PortAddress, port: u16, udp: bool) -> String {
     let log = port_history::snapshot();
-    let Some(h) = log.host(ip) else { return String::from("Keine Daten") };
+    let Some(h) = log.host(ip) else { return String::from("No data") };
     let proto = if udp { "UDP" } else { "TCP" };
     let Some(p) = h.find(port, udp) else {
-        return format!("{}:{}/{}\nNie offen festgestellt.\nErster Scan des Hosts: {}\n", ip.display(), port, proto, h.first_scan);
+        return tr!("{}:{}/{}\nNever found open.\nFirst scan of the host: {}\n", ip.display(), port, proto, h.first_scan);
     };
-    let state = |s: port_log::State| match s { port_log::State::Open => "offen", port_log::State::Closed => "geschlossen", port_log::State::Filtered => "gefiltert / keine Antwort" };
-    let mut out = format!("{}:{}/{}\n{} · {}\n\n", ip.display(), port, proto, port_rules::label(port, &p.service), p.service);
-    out.push_str(&format!("Zuletzt gesehen: {}\nLetzte Prüfung:  {}\n", state(p.last_state), p.last_checked));
-    out.push_str(&format!("Erstmals offen:  {}\nZuletzt offen:   {}\nOffen gemessen:  {}×\n", p.first_open, p.last_open, p.open_count));
-    out.push_str(&format!("Scans des Hosts: {} (erster {})\n\nVerlauf (nur Änderungen):\n", h.scans, h.first_scan));
-    for e in &p.events { out.push_str(&format!("  {}  {}\n", e.at, state(e.state))); }
-    if !p.banner.is_empty() { out.push_str(&format!("\nLetztes Banner:\n{}\n", p.banner)); }
-    out.push_str("\nZeiten stammen von der Systemuhr. Geschlossene Ports ohne frühere Öffnung werden nur als geprüft vermerkt.\n");
+    let state = |s: port_log::State| match s { port_log::State::Open => "open", port_log::State::Closed => "closed", port_log::State::Filtered => "filtered / no answer" };
+    let mut out = tr!("{}:{}/{}\n{} · {}\n\n", ip.display(), port, proto, port_rules::label(port, &p.service), p.service);
+    out.push_str(&tr!("Last seen:   {}\nLast check:  {}\n", state(p.last_state), p.last_checked));
+    out.push_str(&tr!("First open:  {}\nLast open:   {}\nFound open:  {}×\n", p.first_open, p.last_open, p.open_count));
+    out.push_str(&tr!("Scans of the host: {} (first {})\n\nHistory (changes only):\n", h.scans, h.first_scan));
+    for e in &p.events { out.push_str(&tr!("  {}  {}\n", e.at, state(e.state))); }
+    if !p.banner.is_empty() { out.push_str(&tr!("\nLast banner:\n{}\n", p.banner)); }
+    out.push_str(crate::tr::t("\nTimes come from the system clock. Closed ports that were never open are only noted as checked.\n"));
     out
 }
 
 fn draw_history(app: &mut App, area: Rect) {
     let (rows, hosts, total) = history_rows();
-    let body = header(app, area, "Port-Scanner", "Merkt sich jeden Port, der auch nur kurz offen war");
-    ui::button(&mut app.ui, Rect::new(area.right() - 150, area.y + 6, 150, 38), "Exportieren", Act::PortsExport, BtnStyle::Primary, true);
-    ui::button(&mut app.ui, Rect::new(area.right() - 308, area.y + 6, 150, 38), "Importieren", Act::PortsImport, BtnStyle::Secondary, true);
+    let body = header(app, area, "Port scanner", "Remembers every port, even if it was open only briefly");
+    ui::button(&mut app.ui, Rect::new(area.right() - 150, area.y + 6, 150, 38), "Export", Act::PortsExport, BtnStyle::Primary, true);
+    ui::button(&mut app.ui, Rect::new(area.right() - 308, area.y + 6, 150, 38), "Import", Act::PortsImport, BtnStyle::Secondary, true);
     tabs(app, body.x, body.y - 8);
     settings_button(app, body);
     let body = Rect::new(body.x, body.y + 44, body.w, body.h - 44);
     let confirm = app.hist_clear_at != 0 && util::now_ms().wrapping_sub(app.hist_clear_at) < 4000;
-    ui::button(&mut app.ui, Rect::new(body.x, body.y + 6, 220, 34), if confirm { "Wirklich löschen?" } else { "Historie löschen" }, Act::HistClear, BtnStyle::Danger, !rows.is_empty() || hosts > 0);
-    let sum = format!("{} {} geprüft · {} {} waren schon einmal offen", hosts, if hosts == 1 { "Host" } else { "Hosts" }, total, if total == 1 { "Port" } else { "Ports" });
+    ui::button(&mut app.ui, Rect::new(body.x, body.y + 6, 220, 34), if confirm { "Really delete?" } else { "Delete port history" }, Act::HistClear, BtnStyle::Danger, !rows.is_empty() || hosts > 0);
+    let sum = tr!("{} {} checked · {} {} were open at some time", hosts, if hosts == 1 { "host" } else { "hosts" }, total, if total == 1 { "port" } else { "ports" });
     app.ui.fb.text_fit(body.x + 236, body.y + 14, 12, FONT_REG, ui::TEXT_DIM, &sum, body.w - 236);
     let r = Rect::new(body.x, body.y + 52, body.w, body.h - 52);
-    let c = ui::card(&mut app.ui, r, "PORT-HISTORIE · ZULETZT OFFEN ZUERST");
+    let c = ui::card(&mut app.ui, r, "PORT HISTORY · LAST OPEN FIRST");
     let row_h = 52;
     let list = Rect::new(c.x - 6, c.y + 14, c.w + 12, c.bottom() - c.y - 10);
     let visible = (list.h / row_h).max(1) as usize;
@@ -878,9 +878,9 @@ fn draw_history(app: &mut App, area: Rect) {
         x += ui::pill(fb, x, y + 7, if h.udp { "UDP" } else { "TCP" }, if h.udp { ui::VIOLET } else { ui::CYAN }) + 8;
         let svc = if h.service.is_empty() { port_rules::label(h.port, "") } else { port_rules::label(h.port, &h.service) };
         fb.text_fit(x, y + 9, 13, FONT_BOLD, ui::TEAL, svc, (rr.right() - 150 - x).max(40));
-        let detail = format!("zuletzt offen {} · erstmals {} · {}× gemessen", h.last_open, h.first_open, h.count);
+        let detail = tr!("last open {} · first {} · found {}×", h.last_open, h.first_open, h.count);
         fb.text_fit(c.x + 16, y + 31, 11, FONT_REG, ui::TEXT_DIM, &detail, rr.w - 170);
-        let (label, pc) = if open_now { ("jetzt offen", ui::GREEN) } else { ("war offen", ui::ORANGE) };
+        let (label, pc) = if open_now { ("open now", ui::GREEN) } else { ("was open", ui::ORANGE) };
         let pw = Fb::text_w(label, 11, FONT_BOLD) + 16;
         ui::pill(fb, rr.right() - pw - 14, y + 14, label, pc);
         app.ui.hit(rr, Act::HistOpen(h.ip, h.port, h.udp));
@@ -889,8 +889,8 @@ fn draw_history(app: &mut App, area: Rect) {
     if rows.is_empty() {
         let cx = c.x + c.w / 2;
         let cy = c.y + c.h / 2;
-        fb.text_center(cx, cy - 10, 14, FONT_BOLD, ui::TEXT_DIM, "Noch keine offenen Ports gespeichert");
-        fb.text_center(cx, cy + 12, 12, FONT_REG, ui::TEXT_FAINT, "Jeder Scan trägt offene Ports hier sofort ein – auch wenn sie später wieder zu sind");
+        fb.text_center(cx, cy - 10, 14, FONT_BOLD, ui::TEXT_DIM, "No open ports saved yet");
+        fb.text_center(cx, cy + 12, 12, FONT_REG, ui::TEXT_FAINT, "Every scan enters open ports here right away – even if they are closed again later");
     }
     ui::scrollbar(fb, Rect::new(list.right() - 6, list.y, 4, list.h), rows.len(), visible, app.hist_scroll);
 }

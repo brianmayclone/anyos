@@ -5,12 +5,12 @@ pub struct Finding { pub title: &'static str, pub remedy: &'static str, pub weig
 pub fn findings(port: u16, udp: bool, service: &str) -> Vec<Finding> {
     let mut out = Vec::new();
     if udp { return out; }
-    if service == "SMBv1" { out.push(Finding { title: "SMBv1 erkannt", remedy: "SMBv1 am Server deaktivieren und SMB2/3 verwenden.", weight: 15 }); }
+    if service == "SMBv1" { out.push(Finding { title: "SMBv1 detected", remedy: "Turn SMBv1 off on the server and use SMB2/3.", weight: 15 }); }
     match port {
-        23 => out.push(Finding { title: "Telnet erreichbar", remedy: "Telnet deaktivieren oder auf ein isoliertes Netz begrenzen. SSH verwenden.", weight: 15 }),
-        21 => out.push(Finding { title: "FTP erreichbar", remedy: "TLS-Konfiguration prüfen oder SFTP verwenden. Verschlüsselung wurde nicht geprüft.", weight: 3 }),
-        6379|27017|3306|5432|1433 => out.push(Finding { title: "Datenbank erreichbar", remedy: "Zugriff auf benötigte Clients begrenzen und Anmeldung prüfen. Authentifizierung ist ungeprüft.", weight: 3 }),
-        3389|5900..=5909 => out.push(Finding { title: "Fernzugriff erreichbar", remedy: "Zugriff auf vertrauenswürdige Clients begrenzen und Updates prüfen.", weight: 3 }),
+        23 => out.push(Finding { title: "Telnet reachable", remedy: "Turn Telnet off or limit it to an isolated network. Use SSH.", weight: 15 }),
+        21 => out.push(Finding { title: "FTP reachable", remedy: "Check the TLS configuration or use SFTP. Encryption was not checked.", weight: 3 }),
+        6379|27017|3306|5432|1433 => out.push(Finding { title: "Database reachable", remedy: "Limit access to the clients that need it and check the sign-in. Authentication is not checked.", weight: 3 }),
+        3389|5900..=5909 => out.push(Finding { title: "Remote access reachable", remedy: "Limit access to trusted clients and check updates.", weight: 3 }),
         _ => {}
     }
     out

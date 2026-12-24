@@ -85,11 +85,11 @@ impl NetPage {
 pub fn draw(app: &mut App, area: Rect) {
     app.net.tick();
     geo::ensure(&mut app.geo_pool);
-    let body = header(app, area, "Mein Netzwerk", "Eigene Schnittstellen, öffentliche IP, Datenverkehr und aktive Verbindungen");
+    let body = header(app, area, "My network", "Own interfaces, public IP, traffic and active connections");
     let busy = diag::PUBLIC.lock().busy;
     let br = Rect::new(area.right() - 190, area.y + 6, 190, 38);
-    ui::button(&mut app.ui, br, if busy { "Ermittle…" } else { "Öffentliche IP neu" }, Act::PublicIp, BtnStyle::Secondary, !busy);
-    ui::button(&mut app.ui, Rect::new(br.x - 8 - 150, br.y, 150, 38), "Länderdaten", Act::TraceSettings, BtnStyle::Secondary, true);
+    ui::button(&mut app.ui, br, if busy { "Detecting…" } else { "Public IP again" }, Act::PublicIp, BtnStyle::Secondary, !busy);
+    ui::button(&mut app.ui, Rect::new(br.x - 8 - 150, br.y, 150, 38), "Country data", Act::TraceSettings, BtnStyle::Secondary, true);
 
     let Some(info) = app.net.info.take() else { return };
     let t = app.ui.t;
@@ -114,13 +114,13 @@ pub fn draw(app: &mut App, area: Rect) {
             let p = diag::PUBLIC.lock();
             (p.ip.clone(), p.source.clone(), p.error, p.busy)
         };
-        fb.text(x, hero.y + 30, 11, FONT_BOLD, ui::TEXT_FAINT, "ÖFFENTLICHE IP-ADRESSE");
+        fb.text(x, hero.y + 30, 11, FONT_BOLD, ui::TEXT_FAINT, "PUBLIC IP ADDRESS");
         let (pv, pc) = if !pip.is_empty() {
             (pip.clone(), ui::TEXT)
         } else if pbusy {
-            (String::from("wird ermittelt…"), ui::CYAN)
+            (String::from("being detected…"), ui::CYAN)
         } else if err {
-            (String::from("nicht erreichbar"), ui::RED)
+            (String::from("not reachable"), ui::RED)
         } else {
             (String::from("—"), ui::TEXT_DIM)
         };
@@ -134,18 +134,18 @@ pub fn draw(app: &mut App, area: Rect) {
             }
         }
         if !src.is_empty() {
-            fb.text(sx0, hero.y + 93, 11, FONT_REG, ui::TEXT_FAINT, &format!("{}ermittelt über {}", if sx0 > x { "· " } else { "" }, src));
+            fb.text(sx0, hero.y + 93, 11, FONT_REG, ui::TEXT_FAINT, &tr!("{}detected through {}", if sx0 > x { "· " } else { "" }, src));
         }
         let cfg = info.cfg;
         let link = cfg.link && cfg.ip != [0; 4];
         let col = if link { ui::GREEN } else { ui::RED };
         let lx = x;
         let ly = hero.y + 128;
-        ui::pill(fb, lx, ly, if link { "LINK AKTIV" } else { "KEIN LINK" }, col);
-        let w2 = Fb::text_w(if link { "LINK AKTIV" } else { "KEIN LINK" }, 11, FONT_BOLD) + 24;
+        ui::pill(fb, lx, ly, if link { "LINK ACTIVE" } else { "NO LINK" }, col);
+        let w2 = Fb::text_w(if link { "LINK ACTIVE" } else { "NO LINK" }, 11, FONT_BOLD) + 24;
         let mut px = lx + w2;
         if !info.driver.is_empty() {
-            let d = format!("Treiber {}", info.driver);
+            let d = tr!("Driver {}", info.driver);
             ui::pill(fb, px, ly, &d, ui::CYAN);
             px += Fb::text_w(&d, 11, FONT_BOLD) + 24;
         }
@@ -165,7 +165,7 @@ pub fn draw(app: &mut App, area: Rect) {
             let last_tx = app.net.tx_rate.last().copied().unwrap_or(0);
             let rx_s = format!("↓ {}", util::fmt_rate(last_rx as u64));
             let tx_s = format!("↑ {}", util::fmt_rate(last_tx as u64));
-            fb.text_fit(sx, hero.y + 30, 11, FONT_BOLD, ui::TEXT_FAINT, "DATENVERKEHR LIVE", sw);
+            fb.text_fit(sx, hero.y + 30, 11, FONT_BOLD, ui::TEXT_FAINT, "LIVE TRAFFIC", sw);
             // Rates side by side when there is room, else stacked.
             let stacked = sw < 240;
             fb.text(sx, hero.y + 48, 15, FONT_BOLD, ui::TEAL, &rx_s);
@@ -191,19 +191,19 @@ pub fn draw(app: &mut App, area: Rect) {
         let home = wan::home_str();
         // "Remember" only without a stronger reference; "forget" once set.
         let (btn, act) = if !home.is_empty() {
-            (Some("Gemerktes Land vergessen"), Act::WanForget)
+            (Some("Remembered country forgotten"), Act::WanForget)
         } else if wan_in.public_cc.is_some() && verdict == crate::wan_rules::Verdict::Unknown {
-            (Some("Als Anschlussland merken"), Act::WanRemember)
+            (Some("Remember as country of the connection"), Act::WanRemember)
         } else {
             (None, Act::Noop)
         };
         let bw = btn.map(|b| Fb::text_w(b, 12, FONT_BOLD) + 28).unwrap_or(0);
-        let text = if verdict_text.is_empty() && router_busy { String::from("Frage den Router nach seiner WAN-Adresse…") } else { verdict_text };
+        let text = if verdict_text.is_empty() && router_busy { String::from("Asking the router for its WAN address…") } else { verdict_text };
         let tw = hero.right() - 24 - x - if bw > 0 { bw + 12 } else { 0 };
         if !text.is_empty() {
-            app.ui.fb.text(x, y - 12, 11, FONT_BOLD, ui::TEXT_FAINT, "ANSCHLUSS");
+            app.ui.fb.text(x, y - 12, 11, FONT_BOLD, ui::TEXT_FAINT, "CONNECTION");
             if let Some((b, bc)) = wan::badge(verdict) {
-                ui::pill(&mut app.ui.fb, x + Fb::text_w("ANSCHLUSS", 11, FONT_BOLD) + 12, y - 17, b, bc);
+                ui::pill(&mut app.ui.fb, x + Fb::text_w("CONNECTION", 11, FONT_BOLD) + 12, y - 17, b, bc);
             }
             // Up to two lines; the second ends in an ellipsis if needed.
             let lines = word_wrap(&text, tw);
@@ -226,17 +226,17 @@ pub fn draw(app: &mut App, area: Rect) {
     let c3 = Rect::new(body.x + 2 * (cw + 14), top, body.right() - body.x - 2 * (cw + 14), ch);
 
     // Interfaces.
-    let c = ui::card(&mut app.ui, c1, "SCHNITTSTELLEN");
+    let c = ui::card(&mut app.ui, c1, "INTERFACES");
     {
         let fb = &mut app.ui.fb;
         let cfg = info.cfg;
         let mut y = c.y;
         let rows: Vec<(&str, String)> = alloc::vec![
-            ("IPv4-ADRESSE", util::ip_str(&cfg.ip)),
-            ("SUBNETZMASKE", format!("{}  (/{})", util::ip_str(&cfg.mask), util::prefix_len(&cfg.mask))),
-            ("STANDARD-GATEWAY", util::ip_str(&cfg.gw)),
-            ("DNS-SERVER", util::ip_str(&cfg.dns)),
-            ("MAC-ADRESSE", util::mac_str(&cfg.mac)),
+            ("IPv4 ADDRESS", util::ip_str(&cfg.ip)),
+            ("SUBNET MASK", tr!("{}  (/{})", util::ip_str(&cfg.mask), util::prefix_len(&cfg.mask))),
+            ("DEFAULT GATEWAY", util::ip_str(&cfg.gw)),
+            ("DNS SERVER", util::ip_str(&cfg.dns)),
+            ("MAC ADDRESS", util::mac_str(&cfg.mac)),
             ("IPv6 LINK-LOCAL", ui::or_dash(&info.v6_link)),
             ("IPv6 GLOBAL", ui::or_dash(&info.v6_global)),
         ];
@@ -251,9 +251,9 @@ pub fn draw(app: &mut App, area: Rect) {
             let mut x = c.x;
             for f in &info.ifaces {
                 let label = if f.ip == [0; 4] {
-                    format!("{} · {}", f.name, f.method)
+                    tr!("{} · {}", f.name, f.method)
                 } else {
-                    format!("{} · {} · {}", f.name, f.method, util::ip_str(&f.ip))
+                    tr!("{} · {} · {}", f.name, f.method, util::ip_str(&f.ip))
                 };
                 let w = Fb::text_w(&label, 11, FONT_BOLD) + 22;
                 if x + w > c.right() {
@@ -266,24 +266,24 @@ pub fn draw(app: &mut App, area: Rect) {
         }
         if let Some((ssid, ch, conn)) = &info.wifi {
             if y + 32 < c.bottom() {
-                let v = if *conn { format!("{}  (Kanal {})", ssid, ch) } else { String::from("nicht verbunden") };
-                ui::label_value(fb, c.x, y, c.w, "WLAN", &v, if *conn { ui::GREEN } else { ui::TEXT_DIM });
+                let v = if *conn { tr!("{}  (channel {})", ssid, ch) } else { String::from("not connected") };
+                ui::label_value(fb, c.x, y, c.w, "WI-FI", &v, if *conn { ui::GREEN } else { ui::TEXT_DIM });
             }
         }
     }
 
     // Statistics.
-    let c = ui::card(&mut app.ui, c2, "STATISTIK");
+    let c = ui::card(&mut app.ui, c2, "STATISTICS");
     {
         let fb = &mut app.ui.fb;
         let (rx, tx, rxp, txp) = app.net.totals;
         let (opens, retrans, est, segs) = app.net.tcp;
         let tiles: [(&str, String, u32); 6] = [
-            ("EMPFANGEN", util::fmt_bytes(rx), ui::TEAL),
-            ("GESENDET", util::fmt_bytes(tx), ui::VIOLET),
-            ("PAKETE ↓", format!("{}", rxp), ui::TEXT),
-            ("PAKETE ↑", format!("{}", txp), ui::TEXT),
-            ("TCP AKTIV", format!("{}", est), ui::GREEN),
+            ("RECEIVED", util::fmt_bytes(rx), ui::TEAL),
+            ("SENT", util::fmt_bytes(tx), ui::VIOLET),
+            ("PACKETS ↓", format!("{}", rxp), ui::TEXT),
+            ("PACKETS ↑", format!("{}", txp), ui::TEXT),
+            ("TCP ACTIVE", format!("{}", est), ui::GREEN),
             ("RETRANSMITS", format!("{}", retrans), if retrans > 0 && segs > 0 && retrans * 100 / segs.max(1) > 2 { ui::YELLOW } else { ui::TEXT }),
         ];
         let tw = (c.w - 10) / 2;
@@ -303,12 +303,12 @@ pub fn draw(app: &mut App, area: Rect) {
         }
         let y = c.y + 3 * 66 + 4;
         if y + 20 < c.bottom() {
-            fb.text_fit(c.x, y, 11, FONT_REG, ui::TEXT_FAINT, &format!("{} ausgehende TCP-Verbindungen seit Systemstart", opens), c.w);
+            fb.text_fit(c.x, y, 11, FONT_REG, ui::TEXT_FAINT, &tr!("{} outgoing TCP connections since system start", opens), c.w);
         }
     }
 
     // Active connections.
-    let c = ui::card(&mut app.ui, c3, "AKTIVE VERBINDUNGEN");
+    let c = ui::card(&mut app.ui, c3, "ACTIVE CONNECTIONS");
     let mut conns: Vec<_> = app.net.conns.iter().filter(|cn| cn.state != 0).collect();
     {
         let n = format!("{}", conns.len());
@@ -316,11 +316,11 @@ pub fn draw(app: &mut App, area: Rect) {
         app.ui.fb.text_right(c3.right() - 18, c3.y + 14, 11, FONT_BOLD, ui::CYAN, &n);
         // Sort switches between title and count, when there is room.
         let sort = app.sorts[ui::SORT_CONNS as usize];
-        let room = c3.w - 26 - Fb::text_w("AKTIVE VERBINDUNGEN", 12, FONT_BOLD) - nw - 18 - 24;
+        let room = c3.w - 26 - Fb::text_w("ACTIVE CONNECTIONS", 12, FONT_BOLD) - nw - 18 - 24;
         if room >= 190 {
-            ui::sort_chips(&mut app.ui, c3.right() - 18 - nw - 16, c3.y + 14, &[("Ziel", C_REMOTE), ("Land", C_LAND), ("Port", C_PORT), ("Status", C_STATE)], ui::SORT_CONNS, sort);
+            ui::sort_chips(&mut app.ui, c3.right() - 18 - nw - 16, c3.y + 14, &[("Target", C_REMOTE), ("Country", C_LAND), ("port", C_PORT), ("Status", C_STATE)], ui::SORT_CONNS, sort);
         } else if room >= 140 {
-            ui::sort_chips(&mut app.ui, c3.right() - 18 - nw - 16, c3.y + 14, &[("Ziel", C_REMOTE), ("Port", C_PORT), ("Status", C_STATE)], ui::SORT_CONNS, sort);
+            ui::sort_chips(&mut app.ui, c3.right() - 18 - nw - 16, c3.y + 14, &[("Target", C_REMOTE), ("port", C_PORT), ("Status", C_STATE)], ui::SORT_CONNS, sort);
         }
         let land = |cn: &anyos_std::net::TcpConnInfo| -> String {
             match geo::country(core::net::IpAddr::V4(cn.remote_ip.into())) {
@@ -363,8 +363,8 @@ pub fn draw(app: &mut App, area: Rect) {
         fb.disc(list.x as f32 + 14.0, y as f32 + 18.0, 3.5, col, 255);
         let text_w = list.w - 26 - Fb::text_w(state, 11, FONT_BOLD) - 30;
         fb.text_fit(list.x + 26, y + 4, 13, FONT_MONO, ui::TEXT, &line1, text_w);
-        let svc_s = if svc.is_empty() { String::new() } else { format!(" · {}", svc) };
-        let sub = if listening { format!("lauscht{}", svc_s) } else { format!("lokal :{}{}", cn.local_port, svc_s) };
+        let svc_s = if svc.is_empty() { String::new() } else { tr!(" · {}", svc) };
+        let sub = if listening { tr!("listening{}", svc_s) } else { tr!("local :{}{}", cn.local_port, svc_s) };
         // Country of the remote end in front of the second line.
         let tag_w = if listening { 0 } else { geo::draw_tag(fb, list.x + 26, y + 21, core::net::IpAddr::V4(cn.remote_ip.into()), false, text_w / 2) };
         let sx = list.x + 26 + if tag_w > 0 { tag_w + 8 } else { 0 };
@@ -372,7 +372,7 @@ pub fn draw(app: &mut App, area: Rect) {
         fb.text_right(list.right() - 16, y + 11, 11, FONT_BOLD, col, state);
     }
     if conns.is_empty() {
-        fb.text_center(c.x + c.w / 2, c.y + c.h / 2 - 8, 12, FONT_REG, ui::TEXT_FAINT, "Keine offenen TCP-Verbindungen");
+        fb.text_center(c.x + c.w / 2, c.y + c.h / 2 - 8, 12, FONT_REG, ui::TEXT_FAINT, "No open TCP connections");
     }
     ui::scrollbar(fb, Rect::new(list.right() - 6, list.y, 4, list.h), conns.len(), visible, app.net.conn_scroll);
     geo::draw_attribution(fb, c.x, c3.bottom() - 16, c.w);
@@ -383,8 +383,8 @@ pub fn draw(app: &mut App, area: Rect) {
 fn word_wrap(text: &str, w: i32) -> Vec<String> {
     let mut out = Vec::new();
     let mut line = String::new();
-    for word in text.split_whitespace() {
-        let next = if line.is_empty() { String::from(word) } else { format!("{} {}", line, word) };
+    for word in crate::tr::t(text).split_whitespace() {
+        let next = if line.is_empty() { String::from(word) } else { tr!("{} {}", line, word) };
         if !line.is_empty() && Fb::text_w(&next, 12, FONT_REG) > w {
             out.push(core::mem::replace(&mut line, String::from(word)));
         } else {
@@ -401,7 +401,7 @@ fn tcp_state(s: u8) -> (&'static str, u32) {
     // Kernel TcpState order (kernel/src/net/tcp/tcb.rs).
     match s {
         1 => ("SYN-SENT", ui::YELLOW),
-        2 => ("VERBUNDEN", ui::GREEN),
+        2 => ("CONNECTED", ui::GREEN),
         3 | 4 => ("FIN-WAIT", ui::TEXT_DIM),
         5 => ("TIME-WAIT", ui::TEXT_FAINT),
         6 => ("CLOSE-WAIT", ui::ORANGE),

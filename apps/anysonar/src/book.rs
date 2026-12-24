@@ -55,7 +55,7 @@ pub fn record(kind: u8, text: &str) {
 /// Star button: add the current field text to the favorites or remove it.
 pub fn toggle_star(app: &mut App, kind: u8) {
     let Some(t) = store::clean_target(&app.field_text(field(kind))) else {
-        app.toast("Zuerst ein Ziel eingeben, dann als Favorit markieren");
+        app.toast("Enter a target first, then mark it as a favorite");
         return;
     };
     let (mut fav, mut hist) = store::book_get(name(kind));
@@ -63,14 +63,14 @@ pub fn toggle_star(app: &mut App, kind: u8) {
         fav.remove(p);
         hist.insert(0, t);
         hist.truncate(MAX_HIST);
-        app.toast("Favorit entfernt");
+        app.toast("Favorite removed");
     } else if fav.len() >= MAX_FAV {
-        app.toast("Höchstens 12 Favoriten pro Eingabefeld");
+        app.toast("At most 12 favorites per field");
         return;
     } else {
         hist.retain(|h| *h != t);
         fav.push(t);
-        app.toast("Als Favorit gespeichert");
+        app.toast("Saved as favorite");
     }
     store::book_set(name(kind), &fav, &hist);
 }
@@ -90,7 +90,7 @@ pub fn draw_row(app: &mut App, x: i32, y: i32, w: i32, kind: u8) {
     ui::star_button(&mut app.ui, Rect::new(x, y, 28, 28), is_fav, Act::BookStar(kind));
     let mut cx = x + 36;
     if list.is_empty() {
-        app.ui.fb.text(cx, y + 8, 11, crate::gfx::FONT_REG, ui::TEXT_FAINT, "Stern: aktuelles Ziel als Favorit merken · Verlauf erscheint nach dem Start");
+        app.ui.fb.text(cx, y + 8, 11, crate::gfx::FONT_REG, ui::TEXT_FAINT, "Star: keep the current target as a favorite · History appears after the start");
         return;
     }
     for (i, (t, fav)) in list.iter().enumerate() {

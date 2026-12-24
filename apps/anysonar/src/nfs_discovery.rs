@@ -187,6 +187,6 @@ pub fn exports(ip: [u8; 4]) -> Result<Vec<String>, String> {
         return parse_exports(&call(ip, port as u16, 100005, version, 5, &[])?);
     }
     Err(String::from(
-        "Keine mountd-Exportliste (NFSv4-only möglich)",
+        "No mountd export list (possibly NFSv4 only)",
     ))
 }

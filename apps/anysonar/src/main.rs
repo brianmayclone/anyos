@@ -10,6 +10,8 @@
 #![no_main]
 
 
+#[macro_use]
+mod tr;
 mod activity;
 mod page_drives;
 mod nfs_discovery;
@@ -103,18 +105,18 @@ const FRAME_MS: u32 = 40;
 const WATCH_MS: u32 = 300_000;
 
 pub const PAGES: [(&str, &str); 12] = [
-    ("Sonar", "Geräte-Radar"),
-    ("Port-Scanner", "Dienste aufspüren"),
-    ("Ping-Monitor", "Latenz & Verlust"),
-    ("Traceroute", "Route verfolgen"),
-    ("DNS-Lookup", "Einträge abfragen"),
-    ("Mein Netzwerk", "Schnittstellen"),
-    ("Gesundheitscheck", "Verbindung prüfen"),
-    ("Gerätemonitor", "Alle Daten eines Geräts"),
-    ("Netzlaufwerke", "NAS verbinden"),
-    ("Speedtest", "Datenrate & Latenz"),
-    ("Werkzeuge", "Subnetz & Zertifikat"),
-    ("Sicherheit", "Befunde & Empfehlungen"),
+    ("Sonar", "Device radar"),
+    ("Port scanner", "Find services"),
+    ("Ping monitor", "Latency & loss"),
+    ("Traceroute", "Trace a route"),
+    ("DNS lookup", "Query records"),
+    ("My network", "Interfaces"),
+    ("Health check", "Check the connection"),
+    ("Device monitor", "All data of a device"),
+    ("Network drives", "Connect a NAS"),
+    ("Speed test", "Data rate & latency"),
+    ("Tools", "Subnet & certificate"),
+    ("Security", "Findings & advice"),
 ];
 
 pub const TF_PORTS_TARGET: usize = 0;
@@ -411,15 +413,15 @@ impl App {
         self.ui.fb.texts.clear(); // page text is queued above all pixels; drop it under the modal
         self.ui.fb.blend_rect(0,0,w,h,gfx::rgb(0,4,12),210);
         let r=Rect::new((w-560.min(w-40))/2,(h-270)/2,560.min(w-40),270);
-        let c=ui::card(&mut self.ui,r,"GERÄT BEARBEITEN");
-        self.want_field(TF_ALIAS,Rect::new(c.x,c.y+20,c.w,34),"EIGENER NAME");
-        self.ui.fb.text(c.x,c.y+74,11,FONT_BOLD,ui::TEXT_FAINT,"GERÄTETYP");
-        let kind=if self.edit_kind==0 {"Automatisch erkennen"}else{names::Kind::from_id(self.edit_kind-1).label()};
+        let c=ui::card(&mut self.ui,r,"EDIT DEVICE");
+        self.want_field(TF_ALIAS,Rect::new(c.x,c.y+20,c.w,34),"CUSTOM NAME");
+        self.ui.fb.text(c.x,c.y+74,11,FONT_BOLD,ui::TEXT_FAINT,"DEVICE TYPE");
+        let kind=if self.edit_kind==0 {"Detect automatically"}else{names::Kind::from_id(self.edit_kind-1).label()};
         self.ui.fb.text_fit(c.x+50,c.y+104,14,FONT_BOLD,ui::TEXT,kind,c.w-100);
         ui::button(&mut self.ui,Rect::new(c.x,c.y+94,38,32),"‹",Act::EditKind(-1),ui::BtnStyle::Secondary,true);
         ui::button(&mut self.ui,Rect::new(c.right()-38,c.y+94,38,32),"›",Act::EditKind(1),ui::BtnStyle::Secondary,true);
-        ui::button(&mut self.ui,Rect::new(c.right()-250,c.bottom()-38,118,34),"Abbrechen",Act::EditCancel,ui::BtnStyle::Secondary,true);
-        ui::button(&mut self.ui,Rect::new(c.right()-120,c.bottom()-38,120,34),"Speichern",Act::EditSave,ui::BtnStyle::Primary,true);
+        ui::button(&mut self.ui,Rect::new(c.right()-250,c.bottom()-38,118,34),"Cancel",Act::EditCancel,ui::BtnStyle::Secondary,true);
+        ui::button(&mut self.ui,Rect::new(c.right()-120,c.bottom()-38,120,34),"Save",Act::EditSave,ui::BtnStyle::Primary,true);
     }
 
     // ── Frame ───────────────────────────────────────────────────────────────
@@ -514,7 +516,7 @@ impl App {
         let mut area=viewport;
         let page_hits=self.ui.hits.len();let page_texts=self.ui.fb.texts.len();
         if self.page == 6 || (8..=10).contains(&self.page) {
-            let extent=if self.page==8 {1100}else{820};
+            let extent=if self.page==8 {1100}else{840};
             let scroll=&mut self.tool_scroll[if self.page == 6 {3} else {self.page-8}];
             *scroll=(*scroll).min((extent-viewport.h).max(0)as usize);
             area.y-=*scroll as i32;area.h=extent.max(viewport.h);area.w-=12;
@@ -542,7 +544,7 @@ impl App {
             for r in &mut self.tf_want {if let Some(rect)=r{if rect.y<viewport.y||rect.bottom()>viewport.bottom(){*r=None;}}}
             self.ui.scrolls.push((viewport,230+if self.page == 6 {3} else {(self.page-8)as u8}));
             self.ui.fb.reset_clip();
-            let extent=if self.page==8{1100}else{820};
+            let extent=if self.page==8{1100}else{840};
             ui::scrollbar(&mut self.ui.fb,Rect::new(viewport.right()-6,viewport.y,5,viewport.h),extent as usize,viewport.h as usize,self.tool_scroll[if self.page == 6 {3} else {self.page-8}]);
         }
         if self.editor.is_some() { self.draw_editor(w,h); }
@@ -634,14 +636,14 @@ impl App {
             let p = 0.5 + 0.5 * gfx::sin(t * 3.0);
             fb.glow(r.x as f32 + 20.0, r.y as f32 + 22.0, 10.0, col, 0.3 + 0.4 * p);
             fb.disc(r.x as f32 + 20.0, r.y as f32 + 22.0, 4.0, col, 255);
-            fb.text(r.x + 34, r.y + 14, 12, FONT_BOLD, ui::TEXT, if link { "Verbunden" } else { "Kein Netzwerk" });
+            fb.text(r.x + 34, r.y + 14, 12, FONT_BOLD, ui::TEXT, if link { "Connected" } else { "No network" });
             // Rights mode: root may do more (e.g. scan beyond the subnet).
-            let (mode, mc) = if util::is_root() { ("Admin (root)", ui::ORANGE) } else { ("Benutzer", ui::TEAL) };
+            let (mode, mc) = if util::is_root() { ("Admin (root)", ui::ORANGE) } else { ("User", ui::TEAL) };
             let mw = Fb::text_w(mode, 11, FONT_BOLD) + 16;
             ui::pill(fb, r.right() - 12 - mw, r.y + 36, mode, mc);
-            fb.text(r.x + 14, r.y + 40, 11, FONT_REG, ui::TEXT_FAINT, "Lokale IP");
+            fb.text(r.x + 14, r.y + 40, 11, FONT_REG, ui::TEXT_FAINT, "Local IP");
             gfx_text_mono(fb, r.x + 14, r.y + 55, &util::ip_str(&cfg.ip));
-            fb.text(r.x + 14, r.y + 78, 11, FONT_REG, ui::TEXT_FAINT, "Geräte online");
+            fb.text(r.x + 14, r.y + 78, 11, FONT_REG, ui::TEXT_FAINT, "Devices online");
             fb.text(r.x + 14, r.y + 92, 12, FONT_BOLD, ui::CYAN, &anyos_std::format!("{} / {}", n_on, n_dev));
         }
     }
@@ -750,10 +752,10 @@ impl App {
         match act {
             Act::SecurityWatch => security::toggle_watch(),
             Act::SecurityOwn => security::toggle_owned(),
-            Act::SecurityAccept(index) => {let reason=self.field_text(TF_SECURITY_REASON);if !security::accept(index,&reason){self.toast("Bitte eine Begründung eingeben");}}
-            Act::SecuritySave => {if let Some(path)=anyui::FileDialog::save_file("anysonar-sicherheit.txt"){if anyos_std::fs::write_bytes(&path,page_security::report().as_bytes()).is_err(){self.toast("Bericht konnte nicht gespeichert werden");}}}
+            Act::SecurityAccept(index) => {let reason=self.field_text(TF_SECURITY_REASON);if !security::accept(index,&reason){self.toast("Enter a reason");}}
+            Act::SecuritySave => {if let Some(path)=anyui::FileDialog::save_file("anysonar-security.txt"){if anyos_std::fs::write_bytes(&path,page_security::report().as_bytes()).is_err(){self.toast("The report could not be saved");}}}
             Act::SecurityPage(d) => page_security::step(d),
-            Act::SecurityCopy => {anyui::clipboard_set(&page_security::report());self.toast("Geschwärzter Sicherheitsbericht kopiert");}
+            Act::SecurityCopy => {anyui::clipboard_set(&page_security::report());self.toast("Redacted security report copied");}
             Act::DriveMounted(index) => page_drives::mounted(self,index),
             Act::DriveForget(index) => page_drives::forget(self,index),
             Act::DriveView(view) => page_drives::view(self,view),
@@ -778,7 +780,7 @@ impl App {
                 self.set_field(TF_PORTS_RANGE, &format!("{}", port));
                 self.goto(1);
                 if ports::RUN.load(Ordering::Acquire) || self.ports_pool.busy() {
-                    self.toast("Laufender Scan bleibt aktiv · Ziel und Port für den nächsten Scan gewählt");
+                    self.toast("The running scan stays active · target and port selected for the next scan");
                 }
             }
             Act::DriveRefresh => page_drives::refresh(self),
@@ -806,13 +808,13 @@ impl App {
             Act::DriveUnmount => page_drives::unmount(self),
             Act::SpeedStart => { let path=self.field_text(TF_SPEED); if let Err(e)=speed::start(&mut self.extra_pool,&path) {self.toast(e);} }
             Act::SpeedConsent => self.speed_consent = !self.speed_consent,
-            Act::SpeedHttp => {let url=self.field_text(TF_SPEED_URL);if !self.speed_consent {self.toast("Zuerst dem Testendpunkt zustimmen");} else if let Err(e)=speed::http_start(&mut self.extra_pool,&url){self.toast(e);}}
+            Act::SpeedHttp => {let url=self.field_text(TF_SPEED_URL);if !self.speed_consent {self.toast("Agree to the test endpoint first");} else if let Err(e)=speed::http_start(&mut self.extra_pool,&url){self.toast(e);}}
             Act::SpeedPeerClient | Act::SpeedPeerServer => {let host=self.field_text(TF_SPEED_HOST);let port=self.field_text(TF_SPEED_PORT).parse::<u16>().unwrap_or(0);if let Err(e)=speed::peer_start(&mut self.extra_pool,&host,port,act==Act::SpeedPeerServer){self.toast(e);}}
             Act::SpeedStop => speed::cancel(),
             Act::ReportPrivate => self.report_private = !self.report_private,
-            Act::ReportCopy => {anyui::clipboard_set(&tools_report::build(self.report_private,false));self.toast("Diagnosebericht kopiert");}
-            Act::ReportSave => {if let Some(path)=anyui::FileDialog::save_file("anysonar-diagnose.html"){let extension=path.to_ascii_lowercase();let html=extension.ends_with(".html")||extension.ends_with(".htm");if anyos_std::fs::write_bytes(&path,tools_report::build(self.report_private,html).as_bytes()).is_err(){self.toast("Bericht konnte nicht gespeichert werden");}}}
-            Act::ToolsCopy => {anyui::clipboard_set(&tools_worker::report());self.toast("Werkzeug-Ergebnis kopiert (enthält Zielinformationen)");}
+            Act::ReportCopy => {anyui::clipboard_set(&tools_report::build(self.report_private,false));self.toast("Diagnostic report copied");}
+            Act::ReportSave => {if let Some(path)=anyui::FileDialog::save_file("anysonar-diagnostics.html"){let extension=path.to_ascii_lowercase();let html=extension.ends_with(".html")||extension.ends_with(".htm");if anyos_std::fs::write_bytes(&path,tools_report::build(self.report_private,html).as_bytes()).is_err(){self.toast("The report could not be saved");}}}
+            Act::ToolsCopy => {anyui::clipboard_set(&tools_worker::report());self.toast("Tool result copied (contains target information)");}
             Act::DomainConsent => {tools_worker::PUBLIC.fetch_xor(true,Ordering::AcqRel);}
             Act::DomainStart => {let host=self.field_text(TF_CERT);let consent=tools_worker::PUBLIC.load(Ordering::Acquire);if let Err(e)=tools_worker::domain_start(&mut self.extra_pool,&host,consent){self.toast(e);}}
             Act::SubnetProbe => {let input=self.field_text(TF_SUBNET);if let Err(e)=tools_worker::subnet_probe(&mut self.extra_pool,&input){self.toast(e);}}
@@ -823,7 +825,7 @@ impl App {
                     self.selected = None;
                     self.dev_scroll = 0;
                 } else {
-                    self.toast("Der vorherige Scan wird noch beendet…");
+                    self.toast("The previous scan is still finishing…");
                 }
             }
             Act::ScanStop => scan::stop(),
@@ -831,26 +833,26 @@ impl App {
             Act::HealthPublicDns => { if let Err(e)=health::start(&mut self.health_pool,self.health_external,true,false) { self.toast(&e); } }
             Act::HealthPortal => {
                 // An HTTP URL that a captive portal intercepts and redirects to its login page.
-                if anyos_std::process::launch_app("/Applications/Surf.app","Surf http://connectivitycheck.gstatic.com/generate_204")==u32::MAX { self.toast("Surf konnte nicht gestartet werden"); }
+                if anyos_std::process::launch_app("/Applications/Surf.app","Surf http://connectivitycheck.gstatic.com/generate_204")==u32::MAX { self.toast("Surf could not be started"); }
             }
             Act::HealthRouter => {
                 let gw=util::net_cfg().gw;
-                if gw==[0;4] || anyos_std::process::launch_app("/Applications/Surf.app",&format!("http://{}/",util::ip_str(&gw)))==u32::MAX { self.toast("Router-Seite konnte nicht geöffnet werden"); }
+                if gw==[0;4] || anyos_std::process::launch_app("/Applications/Surf.app",&format!("http://{}/",util::ip_str(&gw)))==u32::MAX { self.toast("The router page could not be opened"); }
             }
             Act::HealthWatch => { self.health_watch=!self.health_watch; self.watch_at=util::now_ms(); }
             Act::HealthAuto => self.health_auto=!self.health_auto,
             Act::HealthCopy => {
                 let text=health_report::build(&health::ST.lock().clone(),&health::RUNS.lock());
-                anyui::clipboard_set(&text); self.toast("Bericht kopiert (private IPs maskiert)");
+                anyui::clipboard_set(&text); self.toast("Report copied (private IPs masked)");
             }
             Act::HealthSave => {
                 let text=health_report::build(&health::ST.lock().clone(),&health::RUNS.lock());
                 match store::dir() {
                     Some(dir) => {
                         let path=format!("{}/health-report.md",dir);
-                        if anyos_std::fs::write_bytes(&path,text.as_bytes()).is_ok() { self.toast(&format!("Bericht gespeichert: {}",path)); } else { self.toast("Bericht konnte nicht gespeichert werden"); }
+                        if anyos_std::fs::write_bytes(&path,text.as_bytes()).is_ok() { self.toast(&tr!("Report saved: {}",path)); } else { self.toast("The report could not be saved"); }
                     }
-                    None => self.toast("Kein Benutzerordner verfügbar"),
+                    None => self.toast("No user folder available"),
                 }
             }
             Act::HealthStop => health::stop(),
@@ -863,7 +865,7 @@ impl App {
             Act::EditSave => {
                 if let Some(ip)=self.editor.take() {
                     scan::edit(ip,&self.field_text(TF_ALIAS),if self.edit_kind==0 {None}else{Some(names::Kind::from_id(self.edit_kind-1))});
-                    self.toast("Gerätename und Typ gespeichert");
+                    self.toast("Device name and type saved");
                 }
             }
             Act::EditCancel => self.editor=None,
@@ -875,11 +877,11 @@ impl App {
                     else{let mut st=scan::ST.lock();if let Some(d)=st.devices.iter_mut().find(|d|d.ip==ip){d.ip=target.ip;d.address_choice=true;d.ports.clear();d.fingerprinted=false;self.selected=Some(target.ip);}}
                 }
             }
-            Act::DeviceTrust(ip) => { scan::trust(ip); self.toast("Gerät als bekannt markiert"); }
+            Act::DeviceTrust(ip) => { scan::trust(ip); self.toast("Device marked as known"); }
             Act::DeviceWake(ip) => {
                 match wake::start(&mut self.wake_pool,ip) {
                     Err(e)=>self.toast(&e),
-                    Ok(())=>{ self.wake_was_running=true; self.toast("Wake-on-LAN gestartet – warte auf Antwort"); }
+                    Ok(())=>{ self.wake_was_running=true; self.toast("Wake-on-LAN started – waiting for an answer"); }
                 }
             }
             Act::Family(ping) => {
@@ -958,7 +960,7 @@ impl App {
                     geo::SOURCE.store(geo::SRC_DBIP,Ordering::Release);
                 }
                 self.geo_confirm=false;
-                self.toast("DB-IP Lite aktiv – Quelle wird unter der Weltkarte genannt");
+                self.toast("DB-IP Lite active – the source is named below the world map");
             }
             Act::GeoCancel => { self.geo_confirm=false; if !geo::DBIP_OK.load(Ordering::Acquire) { geo::CITY_ON.store(false,Ordering::Release); } }
             Act::GeoCity => {
@@ -970,7 +972,7 @@ impl App {
                 geo::DBIP_OK.store(false,Ordering::Release);
                 geo::CITY_ON.store(false,Ordering::Release);
                 geo::SOURCE.store(geo::SRC_RIR,Ordering::Release);
-                self.toast("Zustimmung widerrufen – Registrierungsdaten der RIRs aktiv");
+                self.toast("Consent withdrawn – registration data of the RIRs is active");
             }
             Act::PortsExpert => {
                 self.ports_expert = !self.ports_expert;
@@ -983,7 +985,7 @@ impl App {
             Act::PortsExport => {
                 if let Some(path)=anyui::FileDialog::save_file("anysonar-export.json") {
                     let json=port_history::export_all();
-                    self.toast(if anyos_std::fs::write_bytes(&path,json.as_bytes()).is_ok() {"Daten als JSON exportiert"} else {"Export fehlgeschlagen"});
+                    self.toast(if anyos_std::fs::write_bytes(&path,json.as_bytes()).is_ok() {"Data exported as JSON"} else {"Export failed"});
                 }
             }
             Act::PortsImport => {
@@ -1008,8 +1010,8 @@ impl App {
             Act::HistClear => {
                 let now=util::now_ms();
                 if self.hist_clear_at!=0 && now.wrapping_sub(self.hist_clear_at)<4000 {
-                    port_history::clear(); self.hist_clear_at=0; self.hist_scroll=0; self.toast("Port-Historie gelöscht");
-                } else { self.hist_clear_at=now; self.toast("Nochmal klicken zum endgültigen Löschen"); }
+                    port_history::clear(); self.hist_clear_at=0; self.hist_scroll=0; self.toast("Port history deleted");
+                } else { self.hist_clear_at=now; self.toast("Click again to delete for good"); }
             }
             Act::PortsDetailScroll(d) => self.detail_scroll = (self.detail_scroll as i32+d as i32).max(0) as usize,
             Act::PortsDetailAction => {
@@ -1018,7 +1020,7 @@ impl App {
             Act::PortsCopy => {
                 if let Some((ip,p))=&self.port_detail {
                     let report=page_ports::detail_report(*ip,p);
-                    anyui::clipboard_set(&report); self.toast("Portdetails kopiert");
+                    anyui::clipboard_set(&report); self.toast("Port details copied");
                 }
             }
             Act::SshConnect => {
@@ -1026,9 +1028,9 @@ impl App {
                     if let Some(cmd)=port_rules::ssh_command(&format!("{}", ip),port,&self.field_text(TF_SSH_USER)) {
                         anyui::clipboard_set(&cmd);
                         let tid=anyos_std::process::launch_app("/Applications/Terminal.app", &anyos_std::format!("Terminal --run {}",cmd));
-                        self.toast(if tid==u32::MAX {"Terminal konnte nicht gestartet werden"}else{"SSH im Terminal gestartet"});
+                        self.toast(if tid==u32::MAX {"Terminal could not be started"}else{"SSH started in Terminal"});
                         self.ssh_target=None; self.set_field(TF_SSH_USER,"");
-                    } else { self.toast("Bitte einen gültigen SSH-Benutzernamen eingeben"); }
+                    } else { self.toast("Enter a valid SSH user name"); }
                 }
             }
             Act::PortsMode(m) => { if self.ports_expert || m==0 { self.ports_mode = m; } },
@@ -1083,7 +1085,7 @@ impl App {
                 let gw = util::net_cfg().gw;
                 let value = match i {
                     0 if gw != [0; 4] => util::ip_str(&gw),
-                    0 => { self.toast("Kein Router bekannt"); return; }
+                    0 => { self.toast("No router known"); return; }
                     1 => String::from("1.1.1.1"),
                     2 => String::from("9.9.9.9"),
                     _ => String::from("8.8.8.8"),
@@ -1092,7 +1094,7 @@ impl App {
                 let mut list: Vec<String> = text.split(|c: char| c == ',' || c == ';' || c.is_whitespace())
                     .filter(|t| !t.is_empty()).map(String::from).collect();
                 if let Some(p) = list.iter().position(|t| *t == value) { list.remove(p); }
-                else if list.len() >= diag::MAX_TARGETS { self.toast(&format!("Höchstens {} Ziele gleichzeitig", diag::MAX_TARGETS)); return; }
+                else if list.len() >= diag::MAX_TARGETS { self.toast(&tr!("At most {} targets at the same time", diag::MAX_TARGETS)); return; }
                 else { list.push(value); }
                 self.set_field(TF_PING, &list.join(", "));
             }
@@ -1119,7 +1121,7 @@ impl App {
             Act::DnsServer(i) => self.dns_server = i,
             Act::DnsRun => page_diag::dns_run(self),
             Act::PublicIp => { diag::public_ip_start(&mut self.pub_pool); wan::start(&mut self.wan_pool); }
-            Act::WanRemember => { if let Some(cc)=wan::public_ip().and_then(geo::code) { wan::set_home(&cc); self.toast("Anschlussland gemerkt"); } }
+            Act::WanRemember => { if let Some(cc)=wan::public_ip().and_then(geo::code) { wan::set_home(&cc); self.toast("Country of the connection remembered"); } }
             Act::WanForget => wan::set_home(""),
             Act::Sort(list, col) => {
                 let l = list as usize;
@@ -1204,7 +1206,7 @@ fn gfx_text_mono(fb: &mut Fb, x: i32, y: i32, s: &str) {
 fn read_import(path:&str)->Result<Vec<u8>,&'static str>{
     const LIMIT:usize=8*1024*1024;
     let fd=anyos_std::fs::open(path,0);
-    if fd==u32::MAX { return Err("Datei konnte nicht geöffnet werden"); }
+    if fd==u32::MAX { return Err("The file could not be opened"); }
     let mut bytes=Vec::new(); let mut chunk=[0u8;4096];
     while bytes.len()<=LIMIT {
         let n=anyos_std::fs::read(fd,&mut chunk);
@@ -1212,7 +1214,7 @@ fn read_import(path:&str)->Result<Vec<u8>,&'static str>{
         bytes.extend_from_slice(&chunk[..(n as usize).min(chunk.len())]);
     }
     anyos_std::fs::close(fd);
-    if bytes.len()>LIMIT { Err("Datei zu groß für einen anySonar-Export") } else { Ok(bytes) }
+    if bytes.len()>LIMIT { Err("The file is too large for an anySonar export") } else { Ok(bytes) }
 }
 
 fn main() {
@@ -1241,6 +1243,7 @@ fn main() {
     if !anyui::init() {
         return;
     }
+    anyos_std::i18n::init();
     gfx::init_math();
     store::init();
     security::init();
@@ -1259,22 +1262,22 @@ fn main() {
     win.add(&canvas);
 
     let placeholders = [
-        "IP-Adresse oder Domain",
-        "z. B. 1-1024, 3389, 8000-8100",
-        "z. B. 1.1.1.1 oder heise.de",
-        "z. B. anyos.org oder 8.8.8.8",
-        "Domain oder IP, z. B. wikipedia.org",
-        "Server-IP",
-        "z. B. 192.168.1.0/24, 10.0.0.5-40, nas.local",
-        "Eigener Gerätename (leer = automatisch)",
+        "IP address or domain",
+        "e.g. 1-1024, 3389, 8000-8100",
+        "e.g. 1.1.1.1 or example.com",
+        "e.g. anyos.org or 8.8.8.8",
+        "Domain or IP, e.g. wikipedia.org",
+        "Server IP",
+        "e.g. 192.168.1.0/24, 10.0.0.5-40, nas.local",
+        "Own device name (empty = automatic)",
         "", "", "",
-        "z. B. 500ms, 5s, 2min",
-        "//server/freigabe", "/mnt/nas", "/mnt/nas", "192.168.1.42/24", "example.org", "Benutzer", "Passwort", "Begründung", "LAN-Gegenstelle", "5201", "http://server/test", "CA-Datei (PEM/DER, leer = System)", "IP-Bereich oder mehrere Server",
+        "e.g. 500ms, 5s, 2min",
+        "//server/share", "/mnt/nas", "/mnt/nas", "192.168.1.42/24", "example.org", "User", "Password", "Reason", "LAN peer", "5201", "http://server/test", "CA file (PEM/DER, empty = system)", "IP range or several servers",
     ];
     let mut tf = Vec::new();
     for (i, ph) in placeholders.iter().enumerate() {
         let f = anyui::TextField::new();
-        f.set_placeholder(ph);
+        f.set_placeholder(tr::t(ph));
         f.set_color(0x0000_0000); // transparent: the canvas draws the frame
         f.set_text_color(0xFFDE_F0FF);
         f.set_font_size(14);

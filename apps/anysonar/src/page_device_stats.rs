@@ -12,7 +12,7 @@ use crate::{ports, util, App};
 use anyos_std::{format, String, Vec};
 
 /// Range choices in minutes (`App::mon_range`).
-pub const RANGES: [(&str, u32); 2] = [("24 Stunden", 1440), ("7 Tage", 10080)];
+pub const RANGES: [(&str, u32); 2] = [("24 hours", 1440), ("7 days", 10080)];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Card {
@@ -123,11 +123,11 @@ fn pct(a: u32, b: u32) -> u32 {
 
 fn dur(min: u32) -> String {
     if min >= 1440 {
-        format!("{} T {} Std", min / 1440, (min % 1440) / 60)
+        tr!("{} d {} h", min / 1440, (min % 1440) / 60)
     } else if min >= 60 {
-        format!("{} Std {} Min", min / 60, min % 60)
+        tr!("{} h {} min", min / 60, min % 60)
     } else {
-        format!("{} Min", min)
+        tr!("{} min", min)
     }
 }
 
@@ -146,13 +146,13 @@ fn nice_top(peak: u32) -> u32 {
 }
 
 fn time_label(min: u32, range: u32) -> String {
-    if range > 1440 { format!("{} {}", devdata::weekday(min), devdata::label(min)) } else { devdata::label(min) }
+    if range > 1440 { tr!("{} {}", devdata::weekday(min), devdata::label(min)) } else { devdata::label(min) }
 }
 
 /// Tabs and range switch at the top of the detail card; returns the rect below.
 pub fn toolbar(app: &mut App, c: Rect) -> Rect {
     let mut x = c.x;
-    for (i, label) in ["Daten", "Statistik"].iter().enumerate() {
+    for (i, label) in ["Data", "Statistics"].iter().enumerate() {
         let w = Fb::text_w(label, 13, FONT_BOLD) + 30;
         let style = if app.mon_tab as usize == i { BtnStyle::Primary } else { BtnStyle::Secondary };
         ui::button(&mut app.ui, Rect::new(x, c.y, w, 28), label, Act::MonTab(i as u8), style, true);
@@ -167,7 +167,7 @@ pub fn toolbar(app: &mut App, c: Rect) -> Rect {
             ui::button(&mut app.ui, Rect::new(rx, c.y, w, 28), label, Act::MonRange(i as u8), style, true);
             rx -= 8;
         }
-        app.ui.fb.text_right(rx, c.y + 8, 11, FONT_BOLD, ui::TEXT_FAINT, "ZEITRAUM");
+        app.ui.fb.text_right(rx, c.y + 8, 11, FONT_BOLD, ui::TEXT_FAINT, "PERIOD");
     }
     Rect::new(c.x, c.y + 40, c.w, c.h - 40)
 }
@@ -183,9 +183,9 @@ pub fn draw(app: &mut App, c: Rect, d: &Device) {
 
     if samples.is_empty() && evidence.is_empty() && pages.is_empty() && port_history::host(d.ip).is_none() {
         let fb = &mut app.ui.fb;
-        fb.text(c.x, c.y + 8, 14, FONT_BOLD, ui::TEXT_DIM, "Noch keine Verlaufsdaten");
-        fb.text_fit(c.x, c.y + 32, 12, FONT_REG, ui::TEXT_FAINT, "Der Monitor zeichnet alle 10 Minuten einen Messpunkt auf, solange der Sonar-Scan läuft.", c.w);
-        ui::button(&mut app.ui, Rect::new(c.x, c.y + 60, 150, 32), "Sonar öffnen", Act::MonJump(d.ip, crate::page_device::J_SCAN), BtnStyle::Primary, true);
+        fb.text(c.x, c.y + 8, 14, FONT_BOLD, ui::TEXT_DIM, "No history data yet");
+        fb.text_fit(c.x, c.y + 32, 12, FONT_REG, ui::TEXT_FAINT, "The monitor records a sample every 10 minutes while the Sonar scan runs.", c.w);
+        ui::button(&mut app.ui, Rect::new(c.x, c.y + 60, 150, 32), "Open Sonar", Act::MonJump(d.ip, crate::page_device::J_SCAN), BtnStyle::Primary, true);
         return;
     }
 
@@ -242,10 +242,10 @@ fn tiles(app: &mut App, r: Rect, st: &Stats, _w: i32) {
     let up = pct(st.online, st.total);
     let longest = st.outages.iter().map(|o| o.1).max().unwrap_or(0);
     let items: [(&str, String, u32, String); 4] = [
-        ("VERFÜGBARKEIT", if st.total == 0 { String::from("—") } else { format!("{} %", up) }, if st.total == 0 { ui::TEXT_FAINT } else { avail_color(up) }, format!("{} von {} Messpunkten", st.online, st.total)),
-        ("Ø LATENZ", if st.rtts.is_empty() { String::from("—") } else { util::fmt_us(st.avg) }, if st.rtts.is_empty() { ui::TEXT_FAINT } else { ui::latency_color(st.avg) }, if st.rtts.is_empty() { String::from("keine Messwerte") } else { format!("min {} · max {}", util::fmt_us(st.min), util::fmt_us(st.max)) }),
-        ("JITTER", if st.rtts.len() < 2 { String::from("—") } else { util::fmt_us(st.jitter) }, if st.rtts.len() < 2 { ui::TEXT_FAINT } else { ui::latency_color(st.jitter * 3) }, if st.rtts.is_empty() { String::from("—") } else { format!("Median {} · 95 % {}", util::fmt_us(st.med), util::fmt_us(st.p95)) }),
-        ("AUSFÄLLE", format!("{}", st.outages.len()), if st.outages.is_empty() { ui::GREEN } else { ui::ORANGE }, if st.outages.is_empty() { String::from("keine im Zeitraum") } else { format!("längster {}", dur(longest)) }),
+        ("AVAILABILITY", if st.total == 0 { String::from("—") } else { format!("{} %", up) }, if st.total == 0 { ui::TEXT_FAINT } else { avail_color(up) }, tr!("{} of {} samples", st.online, st.total)),
+        ("Ø LATENCY", if st.rtts.is_empty() { String::from("—") } else { util::fmt_us(st.avg) }, if st.rtts.is_empty() { ui::TEXT_FAINT } else { ui::latency_color(st.avg) }, if st.rtts.is_empty() { String::from("no measurements") } else { tr!("min {} · max {}", util::fmt_us(st.min), util::fmt_us(st.max)) }),
+        ("JITTER", if st.rtts.len() < 2 { String::from("—") } else { util::fmt_us(st.jitter) }, if st.rtts.len() < 2 { ui::TEXT_FAINT } else { ui::latency_color(st.jitter * 3) }, if st.rtts.is_empty() { String::from("—") } else { tr!("Median {} · 95 % {}", util::fmt_us(st.med), util::fmt_us(st.p95)) }),
+        ("OUTAGES", format!("{}", st.outages.len()), if st.outages.is_empty() { ui::GREEN } else { ui::ORANGE }, if st.outages.is_empty() { String::from("none in this period") } else { tr!("longest {}", dur(longest)) }),
     ];
     for (i, (l, v, c, sub)) in items.iter().enumerate() {
         ui::stat_tile(&mut app.ui, Rect::new(r.x + i as i32 * (tw + 12), r.y, tw, r.h - 4), l, v, *c, sub);
@@ -253,7 +253,7 @@ fn tiles(app: &mut App, r: Rect, st: &Stats, _w: i32) {
 }
 
 fn latency(app: &mut App, r: Rect, st: &Stats) {
-    let c = ui::card(&mut app.ui, r, "LATENZ-VERLAUF");
+    let c = ui::card(&mut app.ui, r, "LATENCY HISTORY");
     let plot = Rect::new(c.x + 52, c.y + 4, c.w - 62, c.h - 28);
     if plot.w < 60 || plot.h < 40 {
         return;
@@ -276,7 +276,7 @@ fn latency(app: &mut App, r: Rect, st: &Stats) {
         fb.text((x - lw / 2).clamp(plot.x - 10, plot.right() - lw), plot.bottom() + 6, 10, FONT_REG, ui::TEXT_FAINT, &l);
     }
     if st.s.is_empty() {
-        fb.text_center(plot.x + plot.w / 2, plot.y + plot.h / 2 - 8, 13, FONT_REG, ui::TEXT_FAINT, "Keine Messpunkte im Zeitraum");
+        fb.text_center(plot.x + plot.w / 2, plot.y + plot.h / 2 - 8, 13, FONT_REG, ui::TEXT_FAINT, "No samples in this period");
         return;
     }
     let ypos = |us: u32| -> f32 { plot.bottom() as f32 - (us.min(top) as f32 / top as f32) * plot.h as f32 };
@@ -328,7 +328,7 @@ fn latency(app: &mut App, r: Rect, st: &Stats) {
 }
 
 fn avail(app: &mut App, r: Rect, st: &Stats) {
-    let c = ui::card(&mut app.ui, r, "ERREICHBARKEIT");
+    let c = ui::card(&mut app.ui, r, "REACHABILITY");
     let up = pct(st.online, st.total);
     let col = if st.total == 0 { ui::TEXT_FAINT } else { avail_color(up) };
     let cx = c.x as f32 + 46.0;
@@ -344,16 +344,16 @@ fn avail(app: &mut App, r: Rect, st: &Stats) {
     fb.text_center(cx as i32, cy as i32 - 9, 17, FONT_BOLD, col, &t);
     // Facts next to the donut.
     let fx = c.x + 108;
-    let last_out = st.outages.last().map(|o| format!("{} ({})", time_label(o.0, st.range), dur(o.1))).unwrap_or_else(|| String::from("keine"));
-    fb.text(fx, c.y + 8, 11, FONT_BOLD, ui::TEXT_FAINT, "AUSFÄLLE");
+    let last_out = st.outages.last().map(|o| tr!("{} ({})", time_label(o.0, st.range), dur(o.1))).unwrap_or_else(|| String::from("none"));
+    fb.text(fx, c.y + 8, 11, FONT_BOLD, ui::TEXT_FAINT, "OUTAGES");
     fb.text(fx, c.y + 23, 14, FONT_BOLD, if st.outages.is_empty() { ui::GREEN } else { ui::ORANGE }, &format!("{}", st.outages.len()));
-    fb.text(fx, c.y + 48, 11, FONT_BOLD, ui::TEXT_FAINT, "LETZTER AUSFALL");
+    fb.text(fx, c.y + 48, 11, FONT_BOLD, ui::TEXT_FAINT, "LAST OUTAGE");
     fb.text_fit(fx, c.y + 63, 13, FONT_REG, ui::TEXT, &last_out, c.w - 112);
     // Timeline strip: one cell per time bucket.
     let sx = c.x;
     let sw = c.w;
     let sy = c.y + c.h - 54;
-    fb.text(sx, sy - 16, 11, FONT_BOLD, ui::TEXT_FAINT, "ZEITLEISTE");
+    fb.text(sx, sy - 16, 11, FONT_BOLD, ui::TEXT_FAINT, "TIMELINE");
     let cells = ((sw / 5).max(1) as u32).min(st.range / SAMPLE_MIN).max(1);
     let t0 = st.now.saturating_sub(st.range);
     let bucket = (st.range / cells).max(1);
@@ -374,11 +374,11 @@ fn avail(app: &mut App, r: Rect, st: &Stats) {
         fb.blend_rect(x, sy, (cw as i32 - 1).max(1), 22, color, alpha);
     }
     fb.text(sx, sy + 28, 10, FONT_REG, ui::TEXT_FAINT, &time_label(t0, st.range));
-    fb.text_right(sx + sw, sy + 28, 10, FONT_REG, ui::TEXT_FAINT, "jetzt");
+    fb.text_right(sx + sw, sy + 28, 10, FONT_REG, ui::TEXT_FAINT, "now");
 }
 
 fn day(app: &mut App, r: Rect, st: &Stats) {
-    let c = ui::card(&mut app.ui, r, "TAGESPROFIL (ALLE GESPEICHERTEN TAGE)");
+    let c = ui::card(&mut app.ui, r, "DAILY PROFILE (ALL SAVED DAYS)");
     let fb = &mut app.ui.fb;
     let plot = Rect::new(c.x + 30, c.y + 4, c.w - 36, c.h - 38);
     if plot.w < 100 {
@@ -404,16 +404,16 @@ fn day(app: &mut App, r: Rect, st: &Stats) {
             fb.text(x, plot.bottom() + 6, 10, FONT_REG, ui::TEXT_FAINT, &format!("{:02}", h));
         }
     }
-    fb.text_right(plot.right(), plot.bottom() + 6, 10, FONT_REG, ui::TEXT_FAINT, "Uhr · % online");
+    fb.text_right(plot.right(), plot.bottom() + 6, 10, FONT_REG, ui::TEXT_FAINT, "Hour · % online");
 }
 
 fn histogram(app: &mut App, r: Rect, st: &Stats) {
-    let c = ui::card(&mut app.ui, r, "LATENZ-VERTEILUNG (MS)");
+    let c = ui::card(&mut app.ui, r, "LATENCY DISTRIBUTION (MS)");
     let fb = &mut app.ui.fb;
     let plot = Rect::new(c.x + 4, c.y + 16, c.w - 8, c.h - 50);
     let peak = st.bins.iter().copied().max().unwrap_or(0);
     if peak == 0 || plot.w < 80 {
-        fb.text(c.x, c.y + 20, 12, FONT_REG, ui::TEXT_FAINT, "Keine Latenzwerte im Zeitraum");
+        fb.text(c.x, c.y + 20, 12, FONT_REG, ui::TEXT_FAINT, "No latency values in this period");
         return;
     }
     fb.hline(plot.x, plot.bottom(), plot.w, ui::GRID, 120);
@@ -432,21 +432,21 @@ fn histogram(app: &mut App, r: Rect, st: &Stats) {
 }
 
 fn port_card(app: &mut App, r: Rect, d: &Device) {
-    let c = ui::card(&mut app.ui, r, "PORT-AKTIVITÄT");
+    let c = ui::card(&mut app.ui, r, "PORT ACTIVITY");
     let Some(h) = port_history::host(d.ip) else {
-        app.ui.fb.text(c.x, c.y + 6, 12, FONT_REG, ui::TEXT_FAINT, "Noch nie gescannt");
-        ui::button(&mut app.ui, Rect::new(c.x, c.y + 32, 140, 30), "Ports scannen", Act::MonJump(d.ip, crate::page_device::J_PORTS), BtnStyle::Primary, true);
+        app.ui.fb.text(c.x, c.y + 6, 12, FONT_REG, ui::TEXT_FAINT, "Never scanned yet");
+        ui::button(&mut app.ui, Rect::new(c.x, c.y + 32, 140, 30), "Scan ports", Act::MonJump(d.ip, crate::page_device::J_PORTS), BtnStyle::Primary, true);
         return;
     };
     let changes: usize = h.ports.iter().map(|p| p.events.len()).sum();
-    app.ui.fb.text_fit(c.x, c.y + 2, 11, FONT_REG, ui::TEXT_DIM, &format!("{} Scans · {} Zustandswechsel · {} Ports je offen", h.scans, changes, h.ports.len()), c.w);
+    app.ui.fb.text_fit(c.x, c.y + 2, 11, FONT_REG, ui::TEXT_DIM, &tr!("{} scans · {} state changes · {} ports ever open", h.scans, changes, h.ports.len()), c.w);
     let mut list: Vec<_> = h.ports.iter().collect();
     list.sort_by(|a, b| b.open_count.cmp(&a.open_count));
     let peak = list.first().map(|p| p.open_count).unwrap_or(1).max(1);
     let row = 22;
     let rows = ((c.h - 24) / row).max(1) as usize;
     if list.is_empty() {
-        app.ui.fb.text(c.x, c.y + 30, 12, FONT_REG, ui::TEXT_FAINT, "In keinem Scan wurde ein Port offen gefunden");
+        app.ui.fb.text(c.x, c.y + 30, 12, FONT_REG, ui::TEXT_FAINT, "No scan found an open port");
     }
     for (i, p) in list.iter().take(rows).enumerate() {
         let y = c.y + 24 + i as i32 * row;
@@ -467,11 +467,11 @@ fn port_card(app: &mut App, r: Rect, d: &Device) {
 }
 
 fn tcp_card(app: &mut App, r: Rect, evidence: &[osfp::Syn], d: &Device) {
-    let c = ui::card(&mut app.ui, r, "TCP-BEOBACHTUNGEN");
+    let c = ui::card(&mut app.ui, r, "TCP OBSERVATIONS");
     if evidence.is_empty() {
-        app.ui.fb.text_fit(c.x, c.y + 6, 12, FONT_REG, ui::TEXT_FAINT, if d.is_self { "Für dieses Gerät gibt es keine Beobachtungen" } else { "Noch keine TCP-Header beobachtet" }, c.w);
+        app.ui.fb.text_fit(c.x, c.y + 6, 12, FONT_REG, ui::TEXT_FAINT, if d.is_self { "There are no observations for this device" } else { "No TCP headers observed yet" }, c.w);
         if !d.is_self {
-            ui::button(&mut app.ui, Rect::new(c.x, c.y + 32, 140, 30), "Ports scannen", Act::MonJump(d.ip, crate::page_device::J_PORTS), BtnStyle::Primary, true);
+            ui::button(&mut app.ui, Rect::new(c.x, c.y + 32, 140, 30), "Scan ports", Act::MonJump(d.ip, crate::page_device::J_PORTS), BtnStyle::Primary, true);
         }
         return;
     }
@@ -485,7 +485,7 @@ fn tcp_card(app: &mut App, r: Rect, evidence: &[osfp::Syn], d: &Device) {
     fb.arc(cx, cy, 40.0, 8.0, gfx::PI, gfx::PI, ui::CYAN_DIM, 70, false);
     fb.arc(cx, cy, 40.0, 8.0, gfx::PI, (gfx::PI * frac).max(0.05), ui::CYAN, 235, false);
     fb.text_center(cx as i32, cy as i32 - 22, 17, FONT_BOLD, ui::TEXT, &format!("{}", last.ttl));
-    fb.text_center(cx as i32, cy as i32 + 6, 10, FONT_REG, ui::TEXT_FAINT, &format!("TTL · Start {}", start));
+    fb.text_center(cx as i32, cy as i32 + 6, 10, FONT_REG, ui::TEXT_FAINT, &tr!("TTL · start {}", start));
     fb.text_center(cx as i32, cy as i32 + 22, 10, FONT_REG, ui::TEXT_DIM, &format!("≈ {} Hops", start.saturating_sub(last.ttl)));
     // One row per observation.
     let tx = c.x + 112;
@@ -517,11 +517,11 @@ fn tcp_card(app: &mut App, r: Rect, evidence: &[osfp::Syn], d: &Device) {
 }
 
 fn web_card(app: &mut App, r: Rect, pages: &[crate::devid::Page], d: &Device) {
-    let c = ui::card(&mut app.ui, r, "WEB-ANTWORTEN");
+    let c = ui::card(&mut app.ui, r, "WEB RESPONSES");
     if pages.is_empty() {
-        app.ui.fb.text_fit(c.x, c.y + 6, 12, FONT_REG, ui::TEXT_FAINT, if d.is_self { "Für dieses Gerät werden keine Seiten abgerufen" } else { "Noch keine Weboberfläche abgerufen" }, c.w);
+        app.ui.fb.text_fit(c.x, c.y + 6, 12, FONT_REG, ui::TEXT_FAINT, if d.is_self { "No pages are fetched for this device" } else { "No web interface fetched yet" }, c.w);
         if !d.is_self {
-            ui::button(&mut app.ui, Rect::new(c.x, c.y + 32, 140, 30), "Ports scannen", Act::MonJump(d.ip, crate::page_device::J_PORTS), BtnStyle::Primary, true);
+            ui::button(&mut app.ui, Rect::new(c.x, c.y + 32, 140, 30), "Scan ports", Act::MonJump(d.ip, crate::page_device::J_PORTS), BtnStyle::Primary, true);
         }
         return;
     }
@@ -545,7 +545,7 @@ fn web_card(app: &mut App, r: Rect, pages: &[crate::devid::Page], d: &Device) {
         fb.text(c.x, y + 4, 12, FONT_BOLD, ui::TEXT, &head);
         let hw = Fb::text_w(&head, 12, FONT_BOLD);
         ui::pill(fb, c.x + hw + 10, y + 1, &if p.status == 0 { String::from("—") } else { format!("{}", p.status) }, col);
-        let sub = if p.title.is_empty() { p.server.clone() } else if p.server.is_empty() { p.title.clone() } else { format!("{} · {}", p.title, p.server) };
+        let sub = if p.title.is_empty() { p.server.clone() } else if p.server.is_empty() { p.title.clone() } else { tr!("{} · {}", p.title, p.server) };
         fb.text_fit(c.x, y + 24, 11, FONT_REG, ui::TEXT_DIM, &sub, c.w - 4);
         app.ui.hit(rr, Act::DeviceWeb(d.ip, p.port));
     }

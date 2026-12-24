@@ -10,10 +10,10 @@ pub enum Result {
 impl Result {
     pub fn label(self) -> &'static str {
         match self {
-            Self::NotConfigured => "nicht konfiguriert",
-            Self::NotTested => "nicht geprüft",
+            Self::NotConfigured => "not configured",
+            Self::NotTested => "not checked",
             Self::Passed => "OK",
-            Self::Failed => "gestört",
+            Self::Failed => "disturbed",
         }
     }
 }
@@ -59,18 +59,18 @@ impl Family {
             || (self.router == Result::Failed && self.internet != Result::Passed))
     }
     pub fn label(&self) -> &'static str {
-        if !self.configured { "nicht konfiguriert" }
-        else if self.working() { "funktioniert" }
-        else if self.failed() { "gestört" }
-        else if self.internet == Result::Passed { "Internet erreichbar / DNS offen" }
-        else { "nur lokal / unvollständig geprüft" }
+        if !self.configured { "not configured" }
+        else if self.working() { "works" }
+        else if self.failed() { "disturbed" }
+        else if self.internet == Result::Passed { "Internet reachable / DNS open" }
+        else { "local only / not fully checked" }
     }
     pub fn detail(&self, name: &str) -> String {
-        format!("{}: {} · Konfiguration {} · Router {} · DNS-Transport {} · A {} · AAAA {} · Internet {}",name,self.label(),self.address.label(),self.router.label(),self.dns_transport.label(),self.a.label(),self.aaaa.label(),self.internet.label())
+        tr!("{}: {} · Configuration {} · Router {} · DNS transport {} · A {} · AAAA {} · Internet {}",name,self.label(),self.address.label(),self.router.label(),self.dns_transport.label(),self.a.label(),self.aaaa.label(),self.internet.label())
     }
 }
 pub fn summary(v4: &Family, v6: &Family) -> String {
-    format!("IPv4 {} · IPv6 {}", v4.label(), v6.label())
+    tr!("IPv4 {} · IPv6 {}", v4.label(), v6.label())
 }
 
 

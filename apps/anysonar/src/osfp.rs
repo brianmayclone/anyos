@@ -37,9 +37,9 @@ impl Family {
             Family::Windows => "Windows",
             Family::Apple => "macOS / iOS",
             Family::Bsd => "BSD",
-            Family::Network => "Netzwerkgerät",
-            Family::Embedded => "Eingebettetes Gerät",
-            Family::Other => "Unix-artig",
+            Family::Network => "Network device",
+            Family::Embedded => "Embedded device",
+            Family::Other => "Unix-like",
         }
     }
 }
@@ -176,9 +176,9 @@ const RULES: &[Rule] = &[
     Rule { os: "FreeBSD", fam: Family::Bsd, ittl: 64, layouts: &["MNWST"], windows: &[65535], wscales: &[6], df: Some(true) },
     Rule { os: "OpenBSD", fam: Family::Bsd, ittl: 64, layouts: &["MNNSNWNNT"], windows: &[16384], wscales: &[], df: Some(true) },
     Rule { os: "Solaris / illumos", fam: Family::Other, ittl: 64, layouts: &["NWNNTNNSM"], windows: &[], wscales: &[], df: Some(true) },
-    Rule { os: "Cisco IOS / Netzwerkgerät", fam: Family::Network, ittl: 255, layouts: &["M"], windows: &[4128, 16384], wscales: &[], df: None },
-    Rule { os: "Eingebettet (lwIP / RTOS)", fam: Family::Embedded, ittl: 255, layouts: &["M"], windows: &[], wscales: &[], df: None },
-    Rule { os: "Eingebettet (lwIP / RTOS)", fam: Family::Embedded, ittl: 64, layouts: &["M"], windows: &[], wscales: &[], df: None },
+    Rule { os: "Cisco IOS / network device", fam: Family::Network, ittl: 255, layouts: &["M"], windows: &[4128, 16384], wscales: &[], df: None },
+    Rule { os: "Embedded (lwIP / RTOS)", fam: Family::Embedded, ittl: 255, layouts: &["M"], windows: &[], wscales: &[], df: None },
+    Rule { os: "Embedded (lwIP / RTOS)", fam: Family::Embedded, ittl: 64, layouts: &["M"], windows: &[], wscales: &[], df: None },
 ];
 
 /// Score one observation against one rule (0 = no match).
@@ -304,9 +304,9 @@ pub struct OsGuess {
 /// Words for a confidence value, used wherever a guess is shown.
 pub fn certainty(confidence: u8) -> &'static str {
     match confidence {
-        0..=39 => "unsicher",
-        40..=69 => "wahrscheinlich",
-        _ => "sehr wahrscheinlich",
+        0..=39 => "unsure",
+        40..=69 => "likely",
+        _ => "very likely",
     }
 }
 
@@ -413,18 +413,18 @@ pub fn guess(items: &[Syn], hints: &Hints) -> Option<OsGuess> {
     // Port 62078 is Apple's lockdown service: a phone or tablet.
     // Two near-equal candidates without a matching rule: name both.
     if label[win].is_none() && close {
-        name = format!("{} oder {}", family.label(), ALL[run_idx].label());
+        name = tr!("{} or {}", family.label(), ALL[run_idx].label());
     }
     if family == Family::Apple && hints.ports.contains(&62078) {
         name = String::from("iOS / iPadOS");
     }
     if fp[win] > 0 {
-        basis = format!("TCP-Fingerprint: TTL {}, Optionen {}", initial_ttl(best_ttl), if best_layout.is_empty() { "-" } else { best_layout.as_str() });
+        basis = tr!("TCP fingerprint: TTL {}, options {}", initial_ttl(best_ttl), if best_layout.is_empty() { "-" } else { best_layout.as_str() });
         if hs[win] > 0 {
-            basis.push_str(", Hinweise passen");
+            basis.push_str(crate::tr::t(", evidence matches"));
         }
     } else {
-        basis.push_str("nur Hinweise (Hersteller, Ports, Banner)");
+        basis.push_str(crate::tr::t("evidence only (manufacturer, ports, banner)"));
     }
     Some(OsGuess { family, label: name, confidence: conf.clamp(0, 95) as u8, basis })
 }

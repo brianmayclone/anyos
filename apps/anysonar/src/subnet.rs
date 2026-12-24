@@ -12,17 +12,17 @@ pub struct Subnet {
 }
 pub fn calculate(input: &str) -> Result<Subnet, &'static str> {
     let input=input.trim();
-    let (address, prefix) = input.split_once('/').or_else(|| input.split_once(char::is_whitespace)).ok_or("Adresse mit Präfix eingeben, z. B. 192.168.1.20/24")?;
-    let address: IpAddr = address.parse().map_err(|_| "Ungültige IP-Adresse")?;
+    let (address, prefix) = input.split_once('/').or_else(|| input.split_once(char::is_whitespace)).ok_or("Enter an address with prefix, e.g. 192.168.1.20/24")?;
+    let address: IpAddr = address.parse().map_err(|_| "Invalid IP address")?;
     let prefix: u8 = if prefix.contains('.') {
-        if !address.is_ipv4() {return Err("IPv4-Maske benötigt IPv4-Adresse");}
-        let mask:u32=prefix.trim().parse::<Ipv4Addr>().map(u32::from).map_err(|_|"Ungültige Netzmaske")?;
+        if !address.is_ipv4() {return Err("An IPv4 mask needs an IPv4 address");}
+        let mask:u32=prefix.trim().parse::<Ipv4Addr>().map(u32::from).map_err(|_|"Invalid network mask")?;
         let inverse=!mask;
-        if inverse & inverse.wrapping_add(1)!=0 {return Err("Netzmaske ist nicht zusammenhängend");}
+        if inverse & inverse.wrapping_add(1)!=0 {return Err("The network mask is not contiguous");}
         mask.count_ones() as u8
-    } else {prefix.trim().parse().map_err(|_| "Ungültiges Präfix")?};
+    } else {prefix.trim().parse().map_err(|_| "Invalid prefix")?};
     let bits = if address.is_ipv4() { 32 } else { 128 };
-    if prefix > bits { return Err("Präfix außerhalb des Adressbereichs"); }
+    if prefix > bits { return Err("Prefix outside the address range"); }
     let host_bits = bits - prefix;
     let (network, last, first_host, last_host) = match address {
         IpAddr::V4(ip) => {

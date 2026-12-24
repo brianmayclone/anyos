@@ -1,6 +1,9 @@
 //! Network-free tests of the production wire parsers, diagnosis and WoL logic.
 //! rustc --edition=2021 --test tests/anysonar_features.rs -o /tmp/anysonar-features
 extern crate alloc;
+#[macro_use]
+#[path = "../apps/anysonar/src/tr.rs"]
+mod tr;
 #[path = "../apps/anysonar/src/health_rules.rs"]
 mod rules;
 #[path = "../apps/anysonar/src/discovery_wire.rs"]
@@ -188,10 +191,10 @@ fn public_dns_comparison_and_usage_reasons() {
     assert_eq!(rules::reason(20_000, 20_000, 0, 1), None);
     assert_eq!(
         rules::reason(20_000, 40_000, 0, 1),
-        Some("Hoher Jitter – Videoanrufe könnten ruckeln")
+        Some("High jitter – video calls could stutter")
     );
-    assert!(rules::reason(20_000, 0, 30, 0).unwrap().starts_with("Paketverlust"));
-    assert!(rules::reason(200_000, 0, 0, 0).unwrap().starts_with("Hohe Latenz"));
+    assert!(rules::reason(20_000, 0, 30, 0).unwrap().starts_with("Packet loss"));
+    assert!(rules::reason(200_000, 0, 0, 0).unwrap().starts_with("High latency"));
     // Worst series wins; unmeasured series are ignored.
     let good = Some((10_000, 2_000, 0));
     let bad = Some((10_000, 2_000, 60));
@@ -233,7 +236,7 @@ fn provider_hop_verdicts_runs_and_redaction() {
     assert!(rules::latency_note(60_000, Some(12_000)).unwrap().contains("5×"));
     assert!(rules::latency_note(15_000, Some(12_000)).is_none());
     assert!(rules::latency_note(60_000, None).is_none());
-    assert!(rules::change_note(runs.get(2), D::Healthy).unwrap().contains("Kein Netzwerk"));
+    assert!(rules::change_note(runs.get(2), D::Healthy).unwrap().contains("No network"));
     assert!(rules::change_note(runs.get(1), D::Healthy).is_none());
     assert!(rules::change_note(None, D::Healthy).is_none());
     assert_eq!(rules::since(&runs), Some((1, 0)));

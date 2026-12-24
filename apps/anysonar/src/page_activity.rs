@@ -19,7 +19,7 @@ pub fn kind_at(i: u8) -> Option<&'static str> {
 pub fn button(app: &mut App, area: Rect, kind: &str) {
     let Some(i) = activity::KINDS.iter().position(|k| *k == kind) else { return };
     let r = Rect::new(area.right() - 150 - 8 - 110, area.y + 6, 110, 38);
-    ui::button(&mut app.ui, r, "Verlauf", Act::ActOpen(i as u8), BtnStyle::Secondary, true);
+    ui::button(&mut app.ui, r, "History", Act::ActOpen(i as u8), BtnStyle::Secondary, true);
 }
 
 pub fn open(app: &mut App, i: u8) {
@@ -45,15 +45,15 @@ pub fn clear(app: &mut App) {
         app.act_clear_at = 0;
         app.act_sel = None;
         app.act_scroll = 0;
-        app.toast("Verlauf gelöscht");
+        app.toast("History deleted");
     } else {
         app.act_clear_at = now;
-        app.toast("Nochmal klicken zum endgültigen Löschen");
+        app.toast("Click again to delete for good");
     }
 }
 
 fn report(e: &Entry) -> String {
-    format!("{}\nNetz bei Abschluss {}\n{}\n{}\n\n{}", e.at, if e.network.is_empty(){"unbekannt (alter Eintrag)"}else{e.network.as_str()}, if e.target.is_empty() { "–" } else { e.target.as_str() }, e.summary, e.detail)
+    tr!("{}\nNetwork at the end {}\n{}\n{}\n\n{}", e.at, if e.network.is_empty(){"unknown (old entry)"}else{e.network.as_str()}, if e.target.is_empty() { "–" } else { e.target.as_str() }, e.summary, e.detail)
 }
 
 pub fn draw_modal(app: &mut App, w: i32, h: i32) {
@@ -68,7 +68,7 @@ pub fn draw_modal(app: &mut App, w: i32, h: i32) {
     let mh = 520.min(h - 40);
     let r = Rect::new((w - mw) / 2, (h - mh) / 2, mw, mh);
     geo::ensure(&mut app.geo_pool);
-    let title = format!("VERLAUF · {}", activity::kind_label(kind).to_uppercase());
+    let title = tr!("HISTORY · {}", crate::tr::t(activity::kind_label(kind)).to_uppercase());
     let c = ui::card_opaque(&mut app.ui, r, &title);
     let list = store::activity_list(kind);
     let by = c.bottom() - 38;
@@ -80,7 +80,7 @@ pub fn draw_modal(app: &mut App, w: i32, h: i32) {
         for (i, line) in lines.iter().skip(app.act_scroll).take(n).enumerate() {
             app.ui.fb.text_fit(c.x, c.y + 4 + i as i32 * 19, 12, FONT_MONO, ui::TEXT_DIM, line, c.w - 4);
         }
-        ui::button(&mut app.ui, Rect::new(c.x, by, 110, 34), "← Liste", Act::ActBack, BtnStyle::Secondary, true);
+        ui::button(&mut app.ui, Rect::new(c.x, by, 110, 34), "← List", Act::ActBack, BtnStyle::Secondary, true);
         ui::button(&mut app.ui, Rect::new(c.x + 118, by, 34, 34), "↑", Act::ActScroll(-5), BtnStyle::Secondary, app.act_scroll > 0);
         ui::button(&mut app.ui, Rect::new(c.x + 158, by, 34, 34), "↓", Act::ActScroll(5), BtnStyle::Secondary, app.act_scroll + n < lines.len());
     } else {
@@ -110,14 +110,14 @@ pub fn draw_modal(app: &mut App, w: i32, h: i32) {
         }
         let fb = &mut app.ui.fb;
         if list.is_empty() {
-            fb.text_center(c.x + c.w / 2, c.y + c.h / 2 - 20, 14, FONT_BOLD, ui::TEXT_DIM, "Noch kein Verlauf");
-            fb.text_center(c.x + c.w / 2, c.y + c.h / 2 + 2, 12, FONT_REG, ui::TEXT_FAINT, "Beendete Läufe werden hier automatisch gespeichert");
+            fb.text_center(c.x + c.w / 2, c.y + c.h / 2 - 20, 14, FONT_BOLD, ui::TEXT_DIM, "No history yet");
+            fb.text_center(c.x + c.w / 2, c.y + c.h / 2 + 2, 12, FONT_REG, ui::TEXT_FAINT, "Finished runs are saved here automatically");
         }
         ui::scrollbar(fb, Rect::new(area.right() - 6, area.y, 4, area.h), list.len(), visible, app.act_scroll);
         let confirm = app.act_clear_at != 0 && util::now_ms().wrapping_sub(app.act_clear_at) < 4000;
-        ui::button(&mut app.ui, Rect::new(c.x, by, 200, 34), if confirm { "Wirklich löschen?" } else { "Verlauf löschen" }, Act::ActClear, BtnStyle::Danger, !list.is_empty());
-        let note = format!("{} von höchstens {} Einträgen", list.len(), activity::MAX_PER_KIND);
+        ui::button(&mut app.ui, Rect::new(c.x, by, 200, 34), if confirm { "Really delete?" } else { "Delete history" }, Act::ActClear, BtnStyle::Danger, !list.is_empty());
+        let note = tr!("{} of at most {} entries", list.len(), activity::MAX_PER_KIND);
         app.ui.fb.text_fit(c.x + 212, by + 10, 12, FONT_REG, ui::TEXT_FAINT, &note, c.w - 340);
     }
-    ui::button(&mut app.ui, Rect::new(c.right() - 112, by, 112, 34), "Schließen", Act::ActClose, BtnStyle::Secondary, true);
+    ui::button(&mut app.ui, Rect::new(c.right() - 112, by, 112, 34), "Close", Act::ActClose, BtnStyle::Secondary, true);
 }

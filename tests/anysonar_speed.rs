@@ -12,7 +12,7 @@ fn throughput_does_not_overflow_before_division() {
     assert_eq!(rules::rate(u64::MAX, 1000), u64::MAX);
     assert_eq!(rules::rate(u64::MAX, 1), u64::MAX);
 }
-#[test] fn classifications(){assert_eq!(rules::classification(125_000_000),"Gigabit-Niveau");assert_eq!(rules::classification(0),"Unter 10 Mbit/s");}
+#[test] fn classifications(){assert_eq!(rules::classification(125_000_000),"Gigabit level");assert_eq!(rules::classification(0),"Below 10 Mbit/s");}
 #[test] fn peer_protocol_version(){assert!(rules::greeting_valid(b"ASONAR01"));assert!(!rules::greeting_valid(b"HTTP/1.0"));assert!(!rules::greeting_valid(b"ASONAR0"));}
 #[test]
 fn peer_fixture_fragmented_greeting_and_bidirectional_payload() {

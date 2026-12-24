@@ -153,23 +153,23 @@ impl Role {
     pub fn label(self) -> &'static str {
         match self {
             Role::Gateway => "Router",
-            Role::Local => "Heimnetz",
-            Role::Provider => "Anbieter (CGNAT)",
+            Role::Local => "Home network",
+            Role::Provider => "Provider (CGNAT)",
             Role::LinkLocal => "Link-Local",
-            Role::Target => "Ziel",
+            Role::Target => "Target",
             Role::Internet => "Internet",
-            Role::Silent => "stumm",
+            Role::Silent => "silent",
         }
     }
     pub fn long(self) -> &'static str {
         match self {
-            Role::Gateway => "dein Router (Standard-Gateway)",
-            Role::Local => "ein Gerät in deinem lokalen Netz",
-            Role::Provider => "Netz des Anbieters (Carrier-Grade-NAT, 100.64.0.0/10)",
-            Role::LinkLocal => "Link-Local-Adresse",
-            Role::Target => "das Ziel",
-            Role::Internet => "öffentliches Internet",
-            Role::Silent => "antwortet nicht auf Proben (oft nur gefiltert)",
+            Role::Gateway => "your router (default gateway)",
+            Role::Local => "a device in your local network",
+            Role::Provider => "provider network (carrier-grade NAT, 100.64.0.0/10)",
+            Role::LinkLocal => "link-local address",
+            Role::Target => "the target",
+            Role::Internet => "public internet",
+            Role::Silent => "does not answer probes (often just filtered)",
         }
     }
 }
@@ -207,9 +207,9 @@ pub fn slow_but_harmless(hops: &[(u8, u32)]) -> Vec<u8> {
 /// Short hint for the footer of the hop table.
 pub fn hop_hint(harmless: &[u8]) -> String {
     if harmless.is_empty() {
-        String::from("Ein einzelner langsamer Hop ist oft harmlos: Router beantworten Proben mit niedriger Priorität. Entscheidend sind die Hops danach.")
+        String::from("A single slow hop is often harmless: routers answer probes with low priority. What counts are the hops after it.")
     } else {
         let list: Vec<String> = harmless.iter().map(|t| format!("{}", t)).collect();
-        format!("Hop {} ist langsamer als spätere Hops. Das ist meist harmlos: Router beantworten Proben mit niedriger Priorität, der Datenverkehr ist nicht betroffen.", list.join(", "))
+        tr!("Hop {} is slower than later hops. This is usually harmless: routers answer probes with low priority, the traffic itself is not affected.", list.join(", "))
     }
 }

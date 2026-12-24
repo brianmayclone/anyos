@@ -153,11 +153,11 @@ pub fn port_color(port: u16, service: &str) -> u32 {
 
 pub const LEGEND: [(&str, u32); 6] = [
     ("Web", ui::CYAN),
-    ("Fernzugriff", ui::VIOLET),
-    ("Dateien", ui::YELLOW),
-    ("Datenbank", ui::ORANGE),
+    ("Remote access", ui::VIOLET),
+    ("Files", ui::YELLOW),
+    ("Database", ui::ORANGE),
     ("Mail", ui::TEAL),
-    ("Sonstige", ui::GREEN),
+    ("Other", ui::GREEN),
 ];
 
 /// Ports that should not be reachable openly (unencrypted logins,
@@ -774,10 +774,10 @@ impl Graph {
             x: me.x,
             y: me.y,
             r: 14.0,
-            text: String::from("Du"),
+            text: String::from("You"),
             sub: if multi || self.routes { util::ip_str(&own) } else {
                 let key = nets.first().and_then(|n| match n.0 { Group::Network(key) => Some(key), _ => None });
-                format!("{} · {}", util::ip_str(&own), net_label(key))
+                tr!("{} · {}", util::ip_str(&own), net_label(key))
             },
             color: ui::TEXT,
         });
@@ -796,9 +796,9 @@ impl Graph {
                         Group::Route(branch) => branch_title(*branch),
                     },
                     sub: match key {
-                        Group::Route(Branch::Gateway(_)) => format!("Standard-Gateway · {} Hosts", list.len()),
-                        Group::Route(Branch::Unknown(_)) => format!("{} Hosts · Pfad unbekannt", list.len()),
-                        _ => format!("{} {} · {} offen", list.len(), if list.len() == 1 { "Host" } else { "Hosts" }, open),
+                        Group::Route(Branch::Gateway(_)) => tr!("Default gateway · {} hosts", list.len()),
+                        Group::Route(Branch::Unknown(_)) => tr!("{} hosts · path unknown", list.len()),
+                        _ => tr!("{} {} · {} open", list.len(), if list.len() == 1 { "host" } else { "hosts" }, open),
                     },
                     color: if matches!(key, Group::Route(Branch::Unknown(_))) { ui::TEXT_DIM } else { ui::TEAL },
                 });
@@ -822,13 +822,13 @@ impl Graph {
             // Use the address the user picked even if this node represents several addresses.
             let display = if selected { selected_host.unwrap_or(host) } else { host };
             let sub = if gateway {
-                format!("Standard-Gateway · {} offen", np)
+                tr!("Default gateway · {} open", np)
             } else if !display.name.is_empty() && np > 0 {
-                format!("{} · {} offen", display.ip, np)
+                tr!("{} · {} open", display.ip, np)
             } else if !display.name.is_empty() {
                 format!("{}", display.ip)
             } else if np > 0 {
-                format!("{} offen", np)
+                tr!("{} open", np)
             } else {
                 String::new()
             };
@@ -930,47 +930,47 @@ impl Graph {
         match node {
             Node::Me => {
                 let cfg = util::net_cfg();
-                lines.push((String::from("Du – dieser Rechner"), ui::TEXT, 14, FONT_BOLD));
+                lines.push((String::from("You – this computer"), ui::TEXT, 14, FONT_BOLD));
                 lines.push((util::ip_str(&cfg.ip), ui::CYAN, 13, FONT_MONO));
-                lines.push((format!("Netz {}", util::own_subnet()), ui::TEXT_DIM, 12, FONT_REG));
-                lines.push((String::from(if util::is_root() { "Läuft als root" } else { "Läuft als Benutzer" }), ui::TEXT_FAINT, 11, FONT_REG));
+                lines.push((tr!("Network {}", util::own_subnet()), ui::TEXT_DIM, 12, FONT_REG));
+                lines.push((String::from(if util::is_root() { "Running as root" } else { "Running as user" }), ui::TEXT_FAINT, 11, FONT_REG));
             }
             Node::Net(key) => {
                 let list: Vec<&Host> = hosts.iter().filter(|h| (h.alive || !h.ports.is_empty()) && util::graph_net(h.ip) == key).collect();
                 let open: usize = list.iter().map(|h| h.ports.len()).sum();
                 lines.push((net_label(Some(key)), ui::TEAL, 14, FONT_BOLD));
-                lines.push((format!("{} aktive Hosts · {} offene Ports", list.len(), open), ui::TEXT, 12, FONT_REG));
-                lines.push((String::from(if util::is_local_ip(key.0) { "Eigenes Netz" } else { "Fremdes Netz" }), ui::TEXT_DIM, 11, FONT_REG));
+                lines.push((tr!("{} active hosts · {} open ports", list.len(), open), ui::TEXT, 12, FONT_REG));
+                lines.push((String::from(if util::is_local_ip(key.0) { "Own network" } else { "Other network" }), ui::TEXT_DIM, 11, FONT_REG));
             }
             Node::Branch(branch) => {
                 lines.push((branch_title(branch), ui::TEAL, 14, FONT_BOLD));
                 let hint = match branch {
-                    Branch::Gateway(_) => "Standard-Gateway laut Netzkonfiguration",
-                    Branch::Unknown(_) => "Kein bekannter nächster Router",
-                    Branch::Direct => "Direkt im eigenen Netz",
+                    Branch::Gateway(_) => "Default gateway from the network configuration",
+                    Branch::Unknown(_) => "No known next router",
+                    Branch::Direct => "Directly in your own network",
                 };
                 lines.push((String::from(hint), ui::TEXT, 12, FONT_REG));
-                lines.push((String::from("Pfad abgeleitet · keine Traceroute-Messung"), ui::TEXT_DIM, 11, FONT_REG));
+                lines.push((String::from("Path derived · not a traceroute measurement"), ui::TEXT_DIM, 11, FONT_REG));
             }
             Node::Host(ip) => {
                 let Some(h) = host_of(ip) else { return };
                 lines.push((h.title(), ui::TEXT, 14, FONT_BOLD));
-                for address in hosts.iter().filter(|a|a.device_id==h.device_id){lines.push((format!("{} · {}",address.ip,if address.ip.is_ipv4(){"IPv4"}else{"IPv6"}),ui::CYAN,13,FONT_MONO));}
+                for address in hosts.iter().filter(|a|a.device_id==h.device_id){lines.push((tr!("{} · {}",address.ip,if address.ip.is_ipv4(){"IPv4"}else{"IPv6"}),ui::CYAN,13,FONT_MONO));}
                 if !h.name.is_empty() && !h.name_src.is_empty() {
-                    lines.push((format!("Name via {}", h.name_src), ui::TEXT_FAINT, 11, FONT_REG));
+                    lines.push((tr!("Name via {}", h.name_src), ui::TEXT_FAINT, 11, FONT_REG));
                 }
                 if h.mac != [0; 6] {
-                    lines.push((format!("{}  {}", util::mac_str(&h.mac), h.vendor), ui::TEXT_DIM, 11, FONT_REG));
+                    lines.push((tr!("{}  {}", util::mac_str(&h.mac), h.vendor), ui::TEXT_DIM, 11, FONT_REG));
                 }
                 lines.push((
-                    if h.rtt_us != u32::MAX { format!("Antwortzeit {}", util::fmt_us(h.rtt_us)) } else { String::from("Keine Ping-Antwort") },
+                    if h.rtt_us != u32::MAX { tr!("Response time {}", util::fmt_us(h.rtt_us)) } else { String::from("No ping answer") },
                     ui::TEXT_DIM,
                     11,
                     FONT_REG,
                 ));
                 let np = h.ports.len();
                 lines.push((
-                    format!("{} {}  ·  {} zu  ·  {} gefiltert", np, if np == 1 { "offener Port" } else { "offene Ports" }, h.closed, h.filtered),
+                    tr!("{} {}  ·  {} closed  ·  {} filtered", np, if np == 1 { "open port" } else { "open ports" }, h.closed, h.filtered),
                     ui::TEXT,
                     12,
                     FONT_BOLD,
@@ -984,24 +984,24 @@ impl Graph {
                     lines.push((s, port_color(p.port, &p.service), 11, FONT_MONO));
                 }
                 if np > 9 {
-                    lines.push((format!("… und {} weitere", np - 9), ui::TEXT_FAINT, 11, FONT_REG));
+                    lines.push((tr!("… and {} more", np - 9), ui::TEXT_FAINT, 11, FONT_REG));
                 }
-                lines.push((String::from(if self.selected == Some(ip) { "Klick: Markierung aufheben" } else { "Klick: Host markieren" }), ui::TEXT_FAINT, 11, FONT_REG));
+                lines.push((String::from(if self.selected == Some(ip) { "Click: clear the selection" } else { "Click: select the host" }), ui::TEXT_FAINT, 11, FONT_REG));
             }
             Node::Port(ip, port, proto) => {
                 let Some(h) = host_of(ip) else { return };
                 let Some(p) = h.ports.iter().find(|p| p.port == port && p.proto == proto) else { return };
                 let c = port_color(p.port, &p.service);
-                lines.push((format!("{}/{} · {}", p.port, proto_str(p.proto), ui::or_dash(&p.service)), c, 14, FONT_BOLD));
-                lines.push((format!("{}  ({})", h.title(), format!("{}", h.ip)), ui::TEXT, 12, FONT_REG));
+                lines.push((tr!("{}/{} · {}", p.port, proto_str(p.proto), ui::or_dash(&p.service)), c, 14, FONT_BOLD));
+                lines.push((tr!("{}  ({})", h.title(), format!("{}", h.ip)), ui::TEXT, 12, FONT_REG));
                 if !p.banner.is_empty() {
                     lines.push((p.banner.clone(), ui::TEXT_DIM, 11, FONT_MONO));
                 }
                 if risky(p) {
-                    lines.push((String::from("Hinweis vorhanden · Details mit Klick"), ui::ORANGE, 11, FONT_BOLD));
+                    lines.push((String::from("Notice available · click for details"), ui::ORANGE, 11, FONT_BOLD));
                 }
                 if proto == Proto::Tcp {
-                    lines.push((String::from("Klick zeigt Portdetails & Aktionen"), ui::TEXT_FAINT, 11, FONT_REG));
+                    lines.push((String::from("Click shows port details and actions"), ui::TEXT_FAINT, 11, FONT_REG));
                 }
             }
         }
@@ -1049,15 +1049,15 @@ impl Graph {
         let mut x = r.right() - 12;
         let y = r.y + 10;
         let family=crate::address::Family::from_u32(util::VIEW_FAMILY.load(core::sync::atomic::Ordering::Acquire));
-        let filter=if family==crate::address::Family::Auto{"Alle"}else{family.label()};
+        let filter=if family==crate::address::Family::Auto{"All"}else{family.label()};
         let items: [(&str, Act, bool); 7] = [
             (filter,Act::GraphFamily,false),
-            ("Zentrieren", Act::GraphReset, false),
+            ("Center view", Act::GraphReset, false),
             ("+", Act::GraphZoom(1), false),
             ("-", Act::GraphZoom(-1), false),
-            ("Flach", Act::GraphView(true), self.flat),
+            ("Flat", Act::GraphView(true), self.flat),
             ("3D", Act::GraphView(false), !self.flat),
-            ("Pfade", Act::GraphRoutes, self.routes),
+            ("Paths", Act::GraphRoutes, self.routes),
         ];
         for (label, act, active) in items.iter() {
             let w = Fb::text_w(label, 12, FONT_BOLD) + 26;
@@ -1080,9 +1080,9 @@ impl Graph {
             lx += tw + 26;
         }
         let hint = if self.flat {
-            format!("Ziehen: verschieben · Rad: zoomen · ×{:.1}", self.zoom)
+            tr!("Drag: move · Wheel: zoom · ×{}", format_args!("{:.1}", self.zoom))
         } else {
-            format!("Ziehen: drehen · Rad: zoomen · ×{:.1}", self.zoom)
+            tr!("Drag: rotate · Wheel: zoom · ×{}", format_args!("{:.1}", self.zoom))
         };
         fb.text_right(r.right() - 14, ly, 11, FONT_REG, ui::TEXT_FAINT, &hint);
     }
@@ -1094,9 +1094,9 @@ fn overlaps(a: &Rect, b: &Rect) -> bool {
 
 fn branch_title(branch: Branch) -> String {
     match branch {
-        Branch::Direct => String::from("Direkt"),
+        Branch::Direct => String::from("Direct"),
         Branch::Gateway(ip) => format!("{}", ip),
-        Branch::Unknown(v6) => String::from(if v6 { "IPv6-Pfad unbekannt" } else { "IPv4-Pfad unbekannt" }),
+        Branch::Unknown(v6) => String::from(if v6 { "IPv6 path unknown" } else { "IPv4 path unknown" }),
     }
 }
 

@@ -388,14 +388,14 @@ pub fn check_scan_target(ip: &[u8; 4]) -> Result<(), String> {
     if is_root() || is_local(ip) {
         Ok(())
     } else {
-        Err(format!("{} liegt außerhalb deines Netzes {} – das darf nur root scannen", ip_str(ip), own_subnet()))
+        Err(tr!("{} is outside your network {} – only root may scan it", ip_str(ip), own_subnet()))
     }
 }
 
 /// Wall-clock label for persisted observations (never persist uptime as a date).
 pub fn date_label() -> String {
     let mut t = [0u8; 8];
-    if anyos_std::timezone::local_time(&mut t) == u32::MAX { return String::from("Datum unbekannt"); }
+    if anyos_std::timezone::local_time(&mut t) == u32::MAX { return String::from("Date unknown"); }
     format!("{:04}-{:02}-{:02} {:02}:{:02}", u16::from_le_bytes([t[0], t[1]]), t[2], t[3], t[4], t[5])
 }
 
@@ -498,7 +498,7 @@ pub fn resolve_target(host: &str) -> Result<crate::address::Target, String> {
         return Ok(target);
     }
     if host.contains(':') || host.contains('%') || host.contains('[') || host.contains(']') {
-        return Err(String::from("Ungültige IPv6-Zieladresse"));
+        return Err(String::from("Invalid IPv6 target address"));
     }
     // Without an IPv4 address, prefer AAAA even if the name also has A.
     if net_cfg().ip == [0; 4] {
@@ -519,7 +519,7 @@ pub fn resolve_target(host: &str) -> Result<crate::address::Target, String> {
         validate_target(&target)?;
         return Ok(target);
     }
-    Err(format!("„{}“ konnte nicht aufgelöst werden", host))
+    Err(tr!("“{}” could not be resolved", host))
 }
 
 pub fn connect_ip(ip: core::net::IpAddr, port: u16, timeout: u32) -> u32 {
@@ -580,7 +580,7 @@ pub fn is_local_ip(ip: core::net::IpAddr) -> bool {
 pub fn check_scan_ip(ip: core::net::IpAddr) -> Result<(), String> {
     validate_target(&target_for_ip(ip))?;
     if is_root() || is_local_ip(ip) { Ok(()) }
-    else { Err(format!("{} liegt außerhalb deines konfigurierten Netzes – das darf nur root scannen", ip)) }
+    else { Err(tr!("{} is outside your configured network – only root may scan it", ip)) }
 }
 
 /// Graph grouping uses the configured local prefix. External addresses stay
@@ -665,7 +665,7 @@ pub fn validate_target(target: &crate::address::Target) -> Result<(),String> {
     if let Some(zone) = &target.zone {
         let expected = if target.ip.is_loopback() {String::from("lo")} else {active_link()};
         let numeric = if target.ip.is_loopback() {"2"} else {"1"};
-        if zone != &expected && zone != numeric { return Err(format!("Schnittstelle {} hat keinen aktiven IPv6-Routingpfad",zone)); }
+        if zone != &expected && zone != numeric { return Err(tr!("Interface {} has no active IPv6 route",zone)); }
     }
     Ok(())
 }
@@ -687,16 +687,16 @@ pub static PING_FAMILY:AtomicU32=AtomicU32::new(0);
 pub static PORT_FAMILY:AtomicU32=AtomicU32::new(0);
 pub fn resolve_family(host:&str,family:crate::address::Family)->Result<crate::address::Target,String>{
     use crate::address::{Family,Target};
-    if let Ok(target)=Target::parse(host){validate_target(&target)?;return if family.accepts(target.ip){Ok(target)}else{Err(format!("Ziel passt nicht zur gewählten Familie {}",family.label()))};}
+    if let Ok(target)=Target::parse(host){validate_target(&target)?;return if family.accepts(target.ip){Ok(target)}else{Err(tr!("The target does not match the selected family {}",family.label()))};}
     if family==Family::Auto{return resolve_target(host);}
-    if host.contains(':')||host.contains('%')||host.contains('['){return Err(String::from("Ungültige Zieladresse"));}
+    if host.contains(':')||host.contains('%')||host.contains('['){return Err(String::from("Invalid target address"));}
     let target=if family==Family::V4{
-        let mut ip=[0;4];if lookup4(host,&mut ip)!=0{return Err(String::from("Kein IPv4-Ziel auflösbar"));}Target{ip:core::net::IpAddr::from(ip),zone:None}
+        let mut ip=[0;4];if lookup4(host,&mut ip)!=0{return Err(String::from("No IPv4 target resolvable"));}Target{ip:core::net::IpAddr::from(ip),zone:None}
     }else{
-        let mut ip=[0;16];if lookup6(host,&mut ip)!=0{return Err(String::from("Kein IPv6-Ziel auflösbar"));}Target::parse(&format!("{}",core::net::Ipv6Addr::from(ip)))?
+        let mut ip=[0;16];if lookup6(host,&mut ip)!=0{return Err(String::from("No IPv6 target resolvable"));}Target::parse(&format!("{}",core::net::Ipv6Addr::from(ip)))?
     };
     validate_target(&target)?;
-    if !family.accepts(target.ip){return Err(String::from("DNS-Ergebnis passt nicht zur gewählten Familie"));}Ok(target)
+    if !family.accepts(target.ip){return Err(String::from("The DNS result does not match the selected family"));}Ok(target)
 }
 
 pub static VIEW_FAMILY:AtomicU32=AtomicU32::new(0);

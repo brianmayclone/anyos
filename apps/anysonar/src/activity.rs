@@ -108,10 +108,10 @@ pub fn clear_kind(list: &mut Vec<Entry>, kind: &str) {
 /// German page name of a kind, used in titles.
 pub fn kind_label(kind: &str) -> &'static str {
     match kind {
-        "scan" => "Geräte-Scans",
-        "ping" => "Ping-Läufe",
+        "scan" => "Device scans",
+        "ping" => "Ping runs",
         "trace" => "Traceroutes",
-        "dns" => "DNS-Abfragen",
-        _ => "Verlauf",
+        "dns" => "DNS queries",
+        _ => "History",
     }
 }

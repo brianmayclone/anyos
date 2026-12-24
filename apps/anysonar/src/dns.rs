@@ -31,7 +31,7 @@ pub fn type_name(t: u16) -> String {
         T_AAAA => "AAAA",
         T_SRV => "SRV",
         T_CAA => "CAA",
-        T_ALL => "ALLE",
+        T_ALL => "ALL",
         41 => "OPT",
         46 => "RRSIG",
         48 => "DNSKEY",
@@ -48,7 +48,7 @@ pub fn rcode_name(r: u8) -> &'static str {
         3 => "NXDOMAIN",
         4 => "NOTIMP",
         5 => "REFUSED",
-        _ => "FEHLER",
+        _ => "ERROR",
     }
 }
 
@@ -228,7 +228,7 @@ pub fn ipv6_fmt(b: &[u8; 16]) -> String {
 fn rdata(msg: &[u8], rtype: u16, p: usize, len: usize) -> String {
     let rd = match msg.get(p..p + len) {
         Some(r) => r,
-        None => return String::from("(kaputt)"),
+        None => return String::from("(broken)"),
     };
     match rtype {
         T_A if len == 4 => format!("{}.{}.{}.{}", rd[0], rd[1], rd[2], rd[3]),
@@ -237,14 +237,14 @@ fn rdata(msg: &[u8], rtype: u16, p: usize, len: usize) -> String {
         T_MX => {
             let pref = be16(msg, p).unwrap_or(0);
             let host = read_name(msg, p + 2).map(|n| n.0).unwrap_or_default();
-            format!("{}  (Priorität {})", host, pref)
+            tr!("{}  (priority {})", host, pref)
         }
         T_SRV => {
             let prio = be16(msg, p).unwrap_or(0);
             let weight = be16(msg, p + 2).unwrap_or(0);
             let port = be16(msg, p + 4).unwrap_or(0);
             let host = read_name(msg, p + 6).map(|n| n.0).unwrap_or_default();
-            format!("{}:{}  (Prio {}, Gewicht {})", host, port, prio, weight)
+            tr!("{}:{}  (prio {}, weight {})", host, port, prio, weight)
         }
         T_TXT => {
             let mut s = String::new();
@@ -278,8 +278,7 @@ fn rdata(msg: &[u8], rtype: u16, p: usize, len: usize) -> String {
             let serial = be32(msg, p3).unwrap_or(0);
             let refresh = be32(msg, p3 + 4).unwrap_or(0);
             let minimum = be32(msg, p3 + 16).unwrap_or(0);
-            format!(
-                "{} {}  Serial {}  Refresh {}s  Min-TTL {}s",
+            tr!("{} {}  Serial {}  Refresh {}s  Min-TTL {}s",
                 mname, rname, serial, refresh, minimum
             )
         }
@@ -441,11 +440,11 @@ pub fn query_ip(
         _ => String::from(name.trim()),
     };
     if qname.is_empty() {
-        return Err(String::from("Kein Name angegeben"));
+        return Err(String::from("No name given"));
     }
     let domain = qname.strip_suffix('.').unwrap_or(&qname);
     if domain.len() > 253 || domain.split('.').any(|l| l.is_empty() || l.len() > 63) {
-        return Err(String::from("Ungültiger DNS-Name"));
+        return Err(String::from("Invalid DNS name"));
     }
     let mut nonce = [0; 2];
     #[cfg(not(test))]
@@ -482,7 +481,7 @@ pub fn query_ip(
         t.time_ms = util::now_ms().wrapping_sub(start);
         return Ok(t);
     }
-    Err(format!("Keine Antwort von {}", server))
+    Err(tr!("No answer from {}", server))
 }
 
 /// Types asked for by "Alle", in display order.
@@ -566,7 +565,7 @@ pub fn query_all_ip(
             m.time_ms = util::now_ms().wrapping_sub(start);
             Ok(m)
         }
-        None => Err(last_err.unwrap_or_else(|| format!("Keine Antwort von {}", server))),
+        None => Err(last_err.unwrap_or_else(|| tr!("No answer from {}", server))),
     }
 }
 

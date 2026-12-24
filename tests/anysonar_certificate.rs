@@ -1,6 +1,9 @@
 extern crate alloc;
 extern crate self as anyos_std;
 pub use alloc::{format,string::String,vec::Vec};
+#[macro_use]
+#[path = "../apps/anysonar/src/tr.rs"]
+mod tr;
 #[path="../apps/anysonar/src/port_certificate.rs"] mod certificate;
 #[test] fn dns_boundaries(){assert!(certificate::dns_matches("*.example.org","a.example.org"));assert!(!certificate::dns_matches("*.example.org","a.b.example.org"));assert!(!certificate::dns_matches("*.org","example.org"));assert!(certificate::dns_matches("EXAMPLE.org","example.org."));}
 #[test] fn dates(){assert_eq!(certificate::utc_date("491231235959Z").unwrap()[0],2049);assert_eq!(certificate::utc_date("500101000000Z").unwrap()[0],1950);assert!(certificate::utc_date("20230229000000Z").is_none());assert!(certificate::utc_date("20240229000000Z").is_some());assert!(certificate::utc_date("20240101240000Z").is_none());}
