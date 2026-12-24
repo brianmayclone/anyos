@@ -1717,7 +1717,7 @@ fn generated_style(vm: &mut Vm, el: &JsValue, after: bool) -> JsValue {
             }
         }
     }
-    finish_computed(vm, obj, node_id)
+    finish_computed(vm, obj, node_id, false)
 }
 
 fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -1793,6 +1793,24 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
+    // The engine knows the cascade. Inline text only stands in for elements
+    // that no style pass has seen yet, and for what it does not compute.
+    let style = get_bridge(vm).and_then(|bridge| {
+        let id = bridge.geometry_id(node_id)?;
+        bridge.geometry.controls.get(id).cloned()
+    }).or_else(|| get_bridge(vm)?.new_style(node_id).map(|style| style.values.clone()));
+    let pending = get_bridge(vm).is_some_and(|bridge| bridge.style_pending(node_id));
+    let mut complete = false;
+    if let (Some(style), Some(bridge), false) = (&style, get_bridge(vm), pending) {
+        complete = obj.properties.is_empty();
+        let inline = core::mem::replace(&mut obj, bridge.prepared.object(style, complete));
+        for (key, property) in inline.properties {
+            if !obj.has_own(&key) {
+                obj.set(key.into(), property.value);
+            }
+        }
+    }
+
     if obj.get("display").is_undefined() {
         let display = get_bridge(vm).and_then(|bridge| {
             let id = bridge.geometry_id(node_id)?;
@@ -1825,19 +1843,13 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
-    // The engine knows the cascade. Inline text only stands in for elements
-    // that no style pass has seen yet.
-    if let Some(style) = get_bridge(vm).and_then(|bridge| {
-        let id = bridge.geometry_id(node_id)?;
-        bridge.geometry.controls.get(id).cloned()
-    }).or_else(|| get_bridge(vm)?.new_style(node_id).map(|style| style.values.clone())) {
-        // A page's layout runs after the script. Until then what the script
-        // just wrote is newer than the cascade.
-        let pending = get_bridge(vm).is_some_and(|bridge| bridge.style_pending(node_id));
+    // A page's layout runs after the script. Until then what the script just
+    // wrote is newer than the cascade.
+    if let Some(style) = style.filter(|_| pending) {
         style.expose(|key, value| {
             let written = obj.get(key);
             let value = match &written {
-                JsValue::String(text) if pending && !text.contains("var(") => {
+                JsValue::String(text) if !text.contains("var(") => {
                     match crate::css::try_parse_color_pub(text) {
                         Some(color) => super::computed::color(color),
                         None => return,
@@ -1908,69 +1920,18 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
-    finish_computed(vm, obj, node_id)
+    finish_computed(vm, obj, node_id, complete)
 }
 
-/// Add what every computed style has.
-fn finish_computed(vm: &mut Vm, mut obj: JsObject, node_id: i64) -> JsValue {
+/// Add what every computed style has. A `complete` object only lacks what
+/// depends on the layout.
+fn finish_computed(vm: &mut Vm, mut obj: JsObject, node_id: i64, complete: bool) -> JsValue {
     super::element::attach_style_prototype(vm, &mut obj, true);
     obj.set_hidden(String::from(super::element::COMPUTED_NODE), JsValue::Number(node_id as f64));
 
     // Set default values for commonly queried CSS properties if not already set.
-    let defaults: &[(&str, &str)] = &[
-        ("display", "block"),
-        ("visibility", "visible"),
-        ("opacity", "1"),
-        ("position", "static"),
-        ("overflow", "visible"),
-        ("pointerEvents", "auto"),
-        ("userSelect", "auto"),
-        ("float", "none"),
-        ("clear", "none"),
-        ("boxSizing", "content-box"),
-        ("zIndex", "auto"),
-        ("cursor", "auto"),
-        ("textAlign", "start"),
-        ("textDecoration", "none"),
-        ("textTransform", "none"),
-        ("whiteSpace", "normal"),
-        ("wordBreak", "normal"),
-        ("overflowWrap", "normal"),
-        ("lineHeight", "normal"),
-        ("fontStyle", "normal"),
-        ("fontWeight", "400"),
-        ("fontSize", "16px"),
-        ("fontFamily", "serif"),
-        ("color", "rgb(0, 0, 0)"),
-        ("backgroundColor", "rgba(0, 0, 0, 0)"),
-        ("margin", "0px"),
-        ("marginTop", "0px"),
-        ("marginRight", "0px"),
-        ("marginBottom", "0px"),
-        ("marginLeft", "0px"),
-        ("padding", "0px"),
-        ("paddingTop", "0px"),
-        ("paddingRight", "0px"),
-        ("paddingBottom", "0px"),
-        ("paddingLeft", "0px"),
-        ("borderStyle", "none"),
-        ("borderWidth", "0px"),
-        ("borderColor", "rgb(0, 0, 0)"),
-        ("width", "auto"),
-        ("height", "auto"),
-        ("maxWidth", "none"),
-        ("maxHeight", "none"),
-        ("minWidth", "0px"),
-        ("minHeight", "0px"),
-        ("top", "auto"),
-        ("right", "auto"),
-        ("bottom", "auto"),
-        ("left", "auto"),
-        ("transform", "none"),
-        ("transition", "all 0s ease 0s"),
-        ("verticalAlign", "baseline"),
-    ];
-    for &(prop, default) in defaults {
+    let rest = if complete { &[][..] } else { super::computed::DEFAULTS };
+    for &(prop, default) in super::computed::LAYOUT_DEFAULTS.iter().chain(rest) {
         if !obj.has_own(prop) {
             obj.set(String::from(prop), JsValue::String(String::from(default).into()));
         }

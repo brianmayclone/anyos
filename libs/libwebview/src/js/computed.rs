@@ -1,7 +1,8 @@
 //! Values of the cascade that getComputedStyle() reports.
 
 use crate::style::*;
-use alloc::{format, string::String, sync::Arc};
+use alloc::{format, string::String, sync::Arc, vec::Vec};
+use libjs::{value::JsObject, JsValue};
 
 /// A compact copy. The styles themselves belong to the page and may change
 /// while a script runs in its worker.
@@ -579,3 +580,89 @@ fn detached_elements_have_no_computed_values() {
     let seen = page.js_runtime.eval_with_dom("window.seen", page.dom_val.as_ref().unwrap());
     assert_eq!(seen.to_js_string(), "true|true|true|rgb(255, 0, 0)|true|true");
 }
+
+/// Finished objects of the styles asked for last. Pages look at many equal
+/// elements, and each object has over a hundred entries.
+#[derive(Clone, Default)]
+pub(super) struct Prepared(alloc::rc::Rc<core::cell::RefCell<Vec<(QueryStyle, [JsObject; 2])>>>);
+
+impl Prepared {
+    const KEPT: usize = 24;
+
+    /// The values of the style. With `defaults` also those the engine does
+    /// not compute, except for what depends on the layout.
+    pub(super) fn object(&self, style: &QueryStyle, defaults: bool) -> JsObject {
+        let mut kept = self.0.borrow_mut();
+        let at = kept.iter().position(|(known, _)| known == style).unwrap_or_else(|| {
+            let mut plain = JsObject::new();
+            style.expose(|key, value| plain.set(key.into(), JsValue::String(value.into())));
+            let mut full = plain.clone();
+            for &(key, value) in DEFAULTS {
+                if !full.has_own(key) {
+                    full.set(key.into(), JsValue::String(String::from(value).into()));
+                }
+            }
+            if kept.len() == Self::KEPT {
+                kept.remove(0);
+            }
+            kept.push((style.clone(), [plain, full]));
+            kept.len() - 1
+        });
+        kept[at].1[usize::from(defaults)].clone()
+    }
+}
+
+/// What commonly queried properties say if nothing sets them.
+pub(super) const DEFAULTS: &[(&str, &str)] = &[
+    ("visibility", "visible"),
+    ("opacity", "1"),
+    ("position", "static"),
+    ("overflow", "visible"),
+    ("pointerEvents", "auto"),
+    ("userSelect", "auto"),
+    ("float", "none"),
+    ("clear", "none"),
+    ("boxSizing", "content-box"),
+    ("zIndex", "auto"),
+    ("cursor", "auto"),
+    ("textAlign", "start"),
+    ("textDecoration", "none"),
+    ("textTransform", "none"),
+    ("whiteSpace", "normal"),
+    ("wordBreak", "normal"),
+    ("overflowWrap", "normal"),
+    ("lineHeight", "normal"),
+    ("fontStyle", "normal"),
+    ("fontWeight", "400"),
+    ("fontSize", "16px"),
+    ("fontFamily", "serif"),
+    ("color", "rgb(0, 0, 0)"),
+    ("backgroundColor", "rgba(0, 0, 0, 0)"),
+    ("margin", "0px"),
+    ("marginTop", "0px"),
+    ("marginRight", "0px"),
+    ("marginBottom", "0px"),
+    ("marginLeft", "0px"),
+    ("padding", "0px"),
+    ("paddingTop", "0px"),
+    ("paddingRight", "0px"),
+    ("paddingBottom", "0px"),
+    ("paddingLeft", "0px"),
+    ("borderStyle", "none"),
+    ("borderWidth", "0px"),
+    ("borderColor", "rgb(0, 0, 0)"),
+    ("maxWidth", "none"),
+    ("maxHeight", "none"),
+    ("minWidth", "0px"),
+    ("minHeight", "0px"),
+    ("top", "auto"),
+    ("right", "auto"),
+    ("bottom", "auto"),
+    ("left", "auto"),
+    ("transform", "none"),
+    ("transition", "all 0s ease 0s"),
+    ("verticalAlign", "baseline"),
+];
+
+/// The same for those a layout decides about.
+pub(super) const LAYOUT_DEFAULTS: &[(&str, &str)] = &[("display", "block"), ("width", "auto"), ("height", "auto")];
