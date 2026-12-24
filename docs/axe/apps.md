@@ -23,8 +23,8 @@ of the window size. It does not say that every function works.
 software graphics. Most apps were tested without a network, those that loaded
 something from the Internet with one. **✓** means that the app was used for
 its purpose. **?** means that it opened and reacted, but its main task was not
-tried. **✗** means that it did not get that far. An empty field means that the
-app was not tried there. 140 apps were.
+tried. **✗** means that it did not get that far.
+
 
 ## Known limits
 
@@ -81,8 +81,8 @@ app was not tried there. 140 apps were.
 | Luanti | 5.18.1 | x86-64 | ✓ | **?** 3D. Switched tabs in the main menu. Games must be downloaded first. |
 | Ludo | 1.0.5 | x86-64 | ✓ | **?** Opened the setup of a game against three computer players. Nothing was played. |
 | MA Word Maker | v2.6.13 | ARM64 | ✓ | **?** Opened the first level. No word was entered. |
-| Mahjong Solitaire | 1.0.8 | x86-64 | ✓ |**?** Started the first level. No pair was taken. |
-| Mahjong Solitaire | 1.5.0 | x86-64 | ✓ |**?** Opened the list of levels. Nothing was played. |
+| Mahjong Solitaire | 1.0.8 | x86-64 | ✓ | **?** Started the first level. No pair was taken. |
+| Mahjong Solitaire | 1.5.0 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
 | Match 3 | 1.0.18 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
 | Matewave: Offline Chess & AI | 2.0.0 | x86-64 | ✓ | **?** Went through the introduction to the profile page. |
 | Mindustry | 8-fdroid-160.8 | x86-64 | ✓ | **?** 3D. Opened the map list for a custom game. Nothing was played. |
@@ -103,7 +103,7 @@ app was not tried there. 140 apps were.
 | Ruffle | 0.261214 | x86-64 | ✓ | **?** Opened the start page. No file was opened. |
 | Runny: Pixel Endless Runner | 1.0.0 | x86-64 | ✓ | **✓** Played a run with music, score and coins. |
 | Shikaku | 1.0.3 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
-| Square Chess | 1.9.0 | ARM64 | ✓ | **?** Opened the setup of a game against the computer. Nothing was played. |
+| Square Chess | 1.9.0 | ARM64 | ✓ | **✓** Started a game with evaluation and played a move. The ARM64 chess engine answered. |
 | SuperTuxKart | 1.4 | x86-64 | ✓ | **✓** 3D. Clicked through the menus and drove in the tutorial race with music. |
 | TheXTech | 1.7.4.3 | x86-64 | ✓ | **?** Opened the start screen. |
 | Torch Client | 0.1.16 | ARM64 | ✓ | **?** Opened. It needs game data from another company, which was not loaded. |

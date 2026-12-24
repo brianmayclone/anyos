@@ -186,7 +186,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Phiola 2.16](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Browsed folders in the explorer. No playback without audio. |
 | [PixEz 0.9.115](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Flutter. Went through the first setup pages. No sign-in. |
 | [Retro Drawing 0.0.4](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | ARM64. libGDX. Drew on the canvas. |
-| [Square Chess 1.9.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the setup of a game against the computer. Nothing was played. |
+| [Square Chess 1.9.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ✓ | ARM64. Installed from an APK on a system set up from the ISO, then opened. Started a game with evaluation and played a move. The ARM64 chess engine answered. |
 | [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
 
