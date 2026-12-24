@@ -466,7 +466,7 @@ fn dom_property_hook(data: *mut u8, key: &str, value: &JsValue) {
         "value" | "src" | "href" | "id" | "name" | "type" | "width" | "height" | "max"
         | "viewBox" | "fill" | "stroke" | "strokeWidth" | "strokeLinecap" | "strokeLinejoin"
         | "xmlns" | "role" | "aria-hidden" | "focusable" | "alt" | "decoding" | "loading"
-        | "target" | "rel" | "title" => {
+        | "target" | "rel" | "title" | "download" => {
             mutations.push(DomMutation::SetAttribute {
                 node_id,
                 name: String::from(key),
@@ -1051,6 +1051,17 @@ use history::History;
 pub struct PendingNavigationRequest {
     pub url: String,
     pub replace: bool,
+    /// The link asks for a file instead of a page.
+    pub download: Option<Download>,
+}
+
+/// What a link with a `download` attribute asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Download {
+    /// Suggested by the page, may be empty.
+    pub name: String,
+    /// Content of a `blob:` address. Pages release it right after the click.
+    pub data: Option<Vec<u8>>,
 }
 
 /// An event listener registered from JavaScript.
@@ -7786,6 +7797,34 @@ mod tests {
                 .any(|m| matches!(m, super::DomMutation::FormSubmit { .. })),
             "preventDefault on a synthetic click must cancel the submit default action"
         );
+    }
+
+    #[test]
+    fn clicked_links_ask_for_files_even_outside_the_document() {
+        let mut page = crate::WebView::new(400, 200);
+        page.set_url("https://example.test/");
+        page.set_html("<a id=l href=/file.bin download='x y.bin'><b id=b>File</b></a><a id=p href=/page>Page</a>");
+        page.execute_js(&[r#"
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob(['a,b\n'], { type: 'text/csv' }));
+            a.download = 'table.csv';
+            a.click();
+            URL.revokeObjectURL(a.href);
+            document.getElementById('l').click();
+            document.getElementById('p').click();
+            console.log(a.getAttribute('download') + ' ' + document.getElementById('l').download);
+        "#.into()]);
+        assert_eq!(page.js_console().join(""), "table.csv x y.bin");
+        let asked = page.take_pending_navigation_requests();
+        let file = |name: &str, data: Option<&[u8]>| Some(super::Download { name: name.into(), data: data.map(Vec::from) });
+        assert_eq!(asked.len(), 3);
+        assert_eq!(asked[0].download, file("table.csv", Some(b"a,b\n")));
+        assert_eq!((asked[1].url.as_str(), &asked[1].download), ("/file.bin", &file("x y.bin", None)));
+        assert_eq!((asked[2].url.as_str(), &asked[2].download), ("/page", &None));
+        let dom = page.dom().unwrap();
+        let find = |id: &str| (0..dom.nodes.len()).find(|n| dom.attr(*n, "id") == Some(id)).unwrap();
+        assert_eq!(page.link_download_for_node(find("b")), file("x y.bin", None));
+        assert_eq!(page.link_download_for_node(find("p")), None);
     }
 
     #[test]

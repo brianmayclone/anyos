@@ -1277,6 +1277,7 @@ const INSTANCE_REFLECTED_PROPERTIES: &[&str] = &[
     "target",
     "rel",
     "title",
+    "download",
 ];
 
 pub fn install_reflected_accessors_value(value: &JsValue, names: &[&str]) {
@@ -1489,7 +1490,7 @@ fn has_own_value(vm: &mut Vm, id: i64) -> bool {
 /// Properties whose only state is the content attribute.
 fn is_attribute_only(name: &str) -> bool {
     matches!(name, "id" | "dir" | "placeholder" | "src" | "srcdoc" | "href" | "name" | "type"
-        | "alt" | "target" | "rel" | "title" | "lang" | "content" | "httpEquiv")
+        | "alt" | "target" | "rel" | "title" | "lang" | "content" | "httpEquiv" | "download")
 }
 
 pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: String) -> JsValue {
@@ -3259,7 +3260,10 @@ fn el_click(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     target.set_hidden_property("__clickInProgress".into(), JsValue::Bool(true));
     let allowed = dispatch_synthetic_event(vm, super::event_listener_node_key(nid), "click", None);
     if allowed {
-        if let Some(real) = get_bridge(vm).and_then(|b| b.resolve_node_id(nid)) {
+        // A link follows its address even outside the document.
+        if read_tag_name(vm, nid).eq_ignore_ascii_case("a") {
+            follow_link(vm, nid);
+        } else if let Some(real) = get_bridge(vm).and_then(|b| b.resolve_node_id(nid)) {
             queue_click_default_action(vm, real);
         }
     }
@@ -3517,22 +3521,21 @@ fn synthetic_event_immediate_stopped(vm: &mut Vm) -> bool {
         .unwrap_or(false)
 }
 
+fn follow_link(vm: &mut Vm, node: i64) {
+    let JsValue::String(href) = read_attribute(vm, node, "href") else { return };
+    let wish = match read_attribute(vm, node, "download") {
+        JsValue::String(name) => Some(String::from(name)),
+        _ => None,
+    };
+    let Some(bridge) = get_bridge(vm).filter(|_| !href.trim().is_empty()) else { return };
+    let download = wish.map(|name| super::Download { data: bridge.media.borrow().blob(&href), name });
+    bridge.pending_navigation_requests.push(super::PendingNavigationRequest { url: href.into(), replace: false, download });
+}
+
 fn queue_click_default_action(vm: &mut Vm, node_id: usize) {
     let tag = read_tag_name(vm, node_id as i64).to_ascii_lowercase();
     if tag == "a" {
-        if let JsValue::String(href) = read_attribute(vm, node_id as i64, "href") {
-            if !href.trim().is_empty() {
-                if let Some(bridge) = get_bridge(vm) {
-                    bridge
-                        .pending_navigation_requests
-                        .push(super::PendingNavigationRequest {
-                            url: href.into(),
-                            replace: false,
-                        });
-                }
-            }
-        }
-        return;
+        return follow_link(vm, node_id as i64);
     }
 
     let ty = match read_attribute(vm, node_id as i64, "type") {

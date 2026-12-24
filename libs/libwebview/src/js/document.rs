@@ -280,7 +280,7 @@ fn queue_navigation(vm: &mut Vm, url: String, replace: bool) -> JsValue {
     if let Some(bridge) = get_bridge(vm) {
         bridge
             .pending_navigation_requests
-            .push(PendingNavigationRequest { url, replace });
+            .push(PendingNavigationRequest { url, replace, download: None });
     }
     JsValue::Undefined
 }

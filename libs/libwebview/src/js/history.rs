@@ -32,7 +32,7 @@ impl History {
     pub(super) fn record(&mut self, url: &str, state: JsValue, replace: bool) {
         self.requested = None;
         if !replace || url != self.url {
-            self.changes.push(PendingNavigationRequest {
+            self.changes.push(PendingNavigationRequest { download: None,
                 url: url.into(),
                 replace,
             });

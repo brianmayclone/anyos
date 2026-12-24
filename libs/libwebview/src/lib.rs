@@ -3442,6 +3442,16 @@ impl WebView {
         None
     }
 
+    /// What the link around `id` asks to download, if it has a `download`
+    /// attribute.
+    pub fn link_download_for_node(&self, mut id: usize) -> Option<js::Download> {
+        let dom = self.dom_val.as_ref()?;
+        while dom.tag(id) != Some(dom::Tag::A) {
+            id = dom.nodes.get(id)?.parent?;
+        }
+        self.js_runtime.link_download(dom, id)
+    }
+
     /// Find the submit-button DOM node_id at viewport position (vx, vy).
     pub fn hit_test_submit_viewport(&self, vx: i32, vy: i32, scroll_y: i32) -> Option<usize> {
         self.renderer.hit_test_submit_at(vx, scroll_y + vy).filter(|&id| self.interactive_target(id))

@@ -110,6 +110,10 @@ pub(super) struct Queue {
 }
 
 impl Queue {
+    pub(super) fn blob(&self, url: &str) -> Option<Vec<u8>> {
+        Some(self.blobs.get(url.split('#').next()?)?.0.borrow().clone())
+    }
+
     /// Elements that a script created get their final ID when they join the
     /// document. From then on calls on them arrive with that one.
     pub(super) fn nodes_committed(&mut self, ids: &BTreeMap<i64, usize>) {
@@ -404,6 +408,12 @@ pub(super) fn revoke_blob(vm: &mut Vm, url: &str) {
 }
 
 impl JsRuntime {
+    /// The file a link with a `download` attribute at `node` asks for.
+    pub(crate) fn link_download(&self, dom: &crate::dom::Dom, node: usize) -> Option<super::Download> {
+        let name = String::from(dom.attr(node, "download")?);
+        Some(super::Download { name, data: self.media.borrow().blob(dom.attr(node, "href")?) })
+    }
+
     pub(super) fn has_image_blob(&self, url: &str) -> bool {
         self.media.borrow().blobs.contains_key(url.split('#').next().unwrap_or(url))
     }
