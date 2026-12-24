@@ -204,12 +204,11 @@ fn closed() {
 
 fn say(text: &str, failed: bool) {
     let Some(d) = dialog() else { return };
-    let tc = ui::theme::colors();
     let updates = d.query.is_empty() && d.used.iter().filter(|p| newer(d, p).is_some()).count() > 1;
     d.status.set_size(d.room[!updates as usize], 20);
     d.status.set_text(text);
     d.status.set_tooltip(text);
-    d.status.set_text_color(if failed { tc.destructive } else { tc.text_secondary });
+    d.status.set_mark(if failed { ui::Mark::Error } else { ui::Mark::None });
 }
 
 fn tick() {

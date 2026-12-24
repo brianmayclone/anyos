@@ -109,7 +109,8 @@ pub fn show() {
     error.set_position(24, 160);
     error.set_size(DLG_W - 48, 24);
     error.set_font_size(12);
-    error.set_text_color(tc.badge_red);
+    error.set_text_color(tc.text);
+    error.set_mark(ui::Mark::Error);
     content.add(&error);
 
     let footer = ui::View::new();

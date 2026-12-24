@@ -421,7 +421,8 @@ pub fn parse_timeline(output: &str) -> Vec<GitTimelineEntry> {
     let mut entries = Vec::new();
     for line in output.split('\n') {
         let trimmed = line.trim_end();
-        if trimmed.is_empty() {
+        // A new repository has no commits, which Git reports as an error.
+        if trimmed.is_empty() || trimmed.starts_with("fatal: ") {
             continue;
         }
         entries.push(GitTimelineEntry {
@@ -475,5 +476,11 @@ mod tests {
     fn progress_is_one_line() {
         let output = "To origin\nWriting:  50% (1/2)\rWriting: 100% (2/2), done.\nend\r\n";
         assert_eq!(readable(output), "To origin\nWriting: 100% (2/2), done.\nend\n");
+    }
+
+    #[test]
+    fn a_new_repository_has_an_empty_timeline() {
+        assert!(parse_timeline("fatal: your current branch does not have any commits yet\n").is_empty());
+        assert_eq!(parse_timeline("* 1234567 First\n").len(), 1);
     }
 }

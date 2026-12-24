@@ -322,7 +322,7 @@ impl TestingPanel {
             parts.push(if total == 1 { String::from(t("One test")) } else { tf("{} tests", &[&total]) });
         }
         self.summary.set_text(&parts.join("  ·  "));
-        self.summary.set_text_color(if failed > 0 { tc.destructive } else { tc.text_secondary });
+        self.summary.set_mark(if failed > 0 { ui::Mark::Error } else { ui::Mark::None });
 
         let something = total > 0 || testing.coverage.is_some();
         self.split.set_visible(something);
@@ -535,8 +535,7 @@ impl TestingPanel {
         };
         self.name.set_text(&name);
         self.result.set_text(&result);
-        let tc = ui::theme::colors();
-        self.result.set_text_color(if case.is_some_and(|c| c.state == State::Failed) { tc.destructive } else { tc.text_secondary });
+        self.result.set_mark(if case.is_some_and(|c| c.state == State::Failed) { ui::Mark::Error } else { ui::Mark::None });
         if self.said != message {
             self.message.set_text(&message);
             self.message.set_visible(!message.is_empty());

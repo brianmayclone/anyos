@@ -94,6 +94,7 @@ If the computer crashes with a new driver, the next start leaves it out. Text mo
     status.set_position(EDGE, LIST + LIST_HEIGHT as i32 + 10);
     status.set_size(INNER, 36);
     status.set_font_size(13);
+    status.set_text_color(ui::theme::colors().text_secondary);
     content.add(&status);
 
     let project = crate::app().current_project.as_ref();
@@ -179,9 +180,9 @@ fn closed() {
 
 fn say(text: &str, failed: bool) {
     let Some(d) = dialog() else { return };
-    let tc = ui::theme::colors();
-    d.status.set_text(&wrap(text, INNER, 13, 2).join("\n"));
-    d.status.set_text_color(if failed { tc.destructive } else { tc.text_secondary });
+    let mark = if failed { ui::Mark::Error } else { ui::Mark::None };
+    d.status.set_mark(mark);
+    d.status.set_text(&wrap(text, INNER - mark.width(13), 13, 2).join("\n"));
 }
 
 fn begin(job: Job, argument: &str) {

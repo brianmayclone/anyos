@@ -93,9 +93,11 @@ impl MachinePanel {
         let colors: Vec<u32> = gdb
             .code
             .iter()
-            .flat_map(|line| if line.current { [tc.warning; 3] } else { [tc.text_secondary, tc.text, tc.text_secondary] })
+            .flat_map(|_| [tc.text_secondary, tc.text, tc.text_secondary])
             .collect();
         self.code.set_cell_colors(&colors);
+        let current = gdb.code.iter().flat_map(|line| [if line.current { tc.editor_selection } else { 0 }; 3]);
+        self.code.set_cell_bg_colors(&current.collect::<Vec<u32>>());
 
         let registers = gdb.registers.iter().map(|(name, value)| [name.clone(), value.clone()]);
         fill(&self.registers, registers.collect());

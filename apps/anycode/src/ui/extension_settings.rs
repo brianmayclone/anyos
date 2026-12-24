@@ -525,7 +525,8 @@ fn row(form: &ui::ScrollView, item: &Item, place: (usize, usize, usize), top: i3
         }
         set(&key, "reset", true.into());
     });
-    let error = label(&area, "", (x, 6 + tall + 4), FIELD, 11, tc.warning);
+    let error = label(&area, "", (x, 6 + tall + 4), FIELD, 11, tc.text_secondary);
+    error.set_mark(ui::Mark::Warning);
     // Room for a complaint below fields for text.
     let complaint = if matches!(item.kind, Kind::Text | Kind::Area) { 18 } else { 0 };
     let height = (28 + lines.len() as i32 * LINE).max(6 + tall + complaint) + 14;
@@ -537,7 +538,7 @@ fn row(form: &ui::ScrollView, item: &Item, place: (usize, usize, usize), top: i3
 /// Brings the controls of a setting up to date.
 fn present(row: &Row, item: &Item, value: bool) {
     row.reset.set_visible(item.changed);
-    row.error.set_text(&fitted(&item.error, FIELD, 11));
+    row.error.set_text(&fitted(&item.error, FIELD - ui::Mark::Warning.width(11), 11));
     row.error.set_tooltip(&item.error);
     if !value {
         return;

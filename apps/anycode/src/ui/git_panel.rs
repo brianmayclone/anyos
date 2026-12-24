@@ -267,8 +267,12 @@ impl GitPanel {
             // The name comes first, a long folder may be cut off.
             let path = file.path.trim_end_matches('/');
             let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-            let node = self.tree.add_child(root, &format!("{}  {}   {}", status_char(file.status), name, folder));
-            self.tree.set_node_text_color(node, status_color(file.status));
+            let node = self.tree.add_child(root, &format!("{name}   {folder}"));
+            self.tree.set_node_text_color(node, tc.text);
+            let (icon, color) = status_icon(file.status);
+            if let Some(icon) = ui::Icon::system(icon, IconType::Outline, color, 16) {
+                self.tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
+            }
             let menu = match file.status {
                 FileStatus::Conflicted => &self.conflict_menu,
                 _ if file.staged => &self.staged_menu,
@@ -387,17 +391,6 @@ impl GitPanel {
     }
 }
 
-fn status_char(s: FileStatus) -> char {
-    match s {
-        FileStatus::Modified => 'M',
-        FileStatus::Added => 'A',
-        FileStatus::Deleted => 'D',
-        FileStatus::Renamed => 'R',
-        FileStatus::Untracked => '?',
-        FileStatus::Conflicted => 'U',
-    }
-}
-
 fn action_button(icon: &str, text: &str, color: u32, width: u32, tooltip: &str) -> ui::PlainButton {
     let btn = ui::PlainButton::new(text);
     btn.set_size(width, 24);
@@ -415,14 +408,14 @@ fn icon_button(icon: &str, color: u32, tooltip: &str) -> ui::PlainButton {
     btn
 }
 
-fn status_color(s: FileStatus) -> u32 {
+fn status_icon(s: FileStatus) -> (&'static str, u32) {
     let tc = ui::theme::colors();
     match s {
-        FileStatus::Modified => tc.warning,
-        FileStatus::Added => tc.success,
-        FileStatus::Deleted => tc.destructive,
-        FileStatus::Renamed => tc.warning,
-        FileStatus::Untracked => tc.text_secondary,
-        FileStatus::Conflicted => tc.destructive,
+        FileStatus::Modified => ("pencil", tc.warning),
+        FileStatus::Added => ("plus", tc.success),
+        FileStatus::Deleted => ("minus", tc.destructive),
+        FileStatus::Renamed => ("arrow-right", tc.warning),
+        FileStatus::Untracked => ("question-mark", tc.text_secondary),
+        FileStatus::Conflicted => ("alert-triangle", tc.destructive),
     }
 }

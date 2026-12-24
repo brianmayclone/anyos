@@ -203,8 +203,9 @@ impl ExtensionsPanel {
     fn fill(&mut self, width: u32) {
         let state = &crate::app().extensions;
         if !state.note.is_empty() {
-            let lines = wrap(&state.note, width.saturating_sub(32), 12, 4);
-            self.text(&lines, ui::theme::colors().warning);
+            let mark = ui::Mark::Warning;
+            let lines = wrap(&state.note, width.saturating_sub(32 + mark.width(12)), 12, 4);
+            self.text(&lines, ui::theme::colors().text, mark);
         }
         let words = state.query.as_str();
         if words.is_empty() && !state.installed.is_empty() {
@@ -218,22 +219,27 @@ impl ExtensionsPanel {
         if !found.is_empty() {
             self.section(t(if words.is_empty() { "Popular" } else { "Results" }));
         } else if !words.is_empty() && !extensions::searching() {
-            self.text(&[String::from(t("Nothing found"))], ui::theme::colors().text_secondary);
+            self.text(&[String::from(t("Nothing found"))], ui::theme::colors().text_secondary, ui::Mark::None);
         }
         for entry in found {
             self.card(entry, known(entry), width);
         }
     }
 
-    fn text(&self, lines: &[String], color: u32) {
+    /// The mark stands before the first line, the others start below its text.
+    fn text(&self, lines: &[String], color: u32, mark: ui::Mark) {
         let area = ui::View::new();
         area.set_dock(ui::DOCK_TOP);
         area.set_size(200, lines.len() as u32 * 18 + 16);
         area.set_color(ui::theme::colors().sidebar_bg);
         for (i, line) in lines.iter().enumerate() {
             let label = ui::Label::new(line);
-            label.set_position(12, 8 + i as i32 * 18);
-            label.set_size(self.width.get().max(248) - 20, 18);
+            let indent = if i == 0 { 0 } else { mark.width(12) };
+            label.set_position(12 + indent as i32, 8 + i as i32 * 18);
+            label.set_size(self.width.get().max(248) - 20 - indent, 18);
+            if i == 0 {
+                label.set_mark(mark);
+            }
             label.set_font_size(12);
             label.set_text_color(color);
             area.add(&label);

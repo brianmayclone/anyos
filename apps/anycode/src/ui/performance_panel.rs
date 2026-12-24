@@ -476,16 +476,10 @@ impl PerformancePanel {
             [short_name(&f.name), format!("{} ms", f.own), share(f.own), format!("{} ms", f.total), share(f.total), place(&f.file, f.line)]
         });
         fill(&self.functions, rows.collect());
-        let colors: Vec<u32> = shown
-            .iter()
-            .flat_map(|f| {
-                // What is worth a look stands out.
-                let heavy = f.own * 10 >= ticks.max(1);
-                let own = if heavy { tc.warning } else { tc.text };
-                [tc.text, own, own, tc.text, tc.text, tc.text_secondary]
-            })
-            .collect();
+        let colors: Vec<u32> = shown.iter().flat_map(|_| [tc.text, tc.text, tc.text, tc.text, tc.text, tc.text_secondary]).collect();
         self.functions.set_cell_colors(&colors);
+        let marks: Vec<ui::Mark> = shown.iter().flat_map(|f| first(heavy(f.own, ticks), 6)).collect();
+        self.functions.set_cell_marks(&marks);
 
         self.whole.set(ticks);
         *self.open.borrow_mut() = hot(&tree);
@@ -527,11 +521,10 @@ impl PerformancePanel {
             .collect();
         let colors: Vec<u32> = rows
             .iter()
-            .flat_map(|&i| {
-                let heavy = nodes[i].function.own * 10 >= self.whole.get().max(1);
-                [tc.text, tc.text, tc.text, if heavy { tc.warning } else { tc.text }, tc.text_secondary]
-            })
+            .flat_map(|_| [tc.text, tc.text, tc.text, tc.text, tc.text_secondary])
             .collect();
+        let heavy_ones: Vec<ui::Mark> = rows.iter().flat_map(|&i| first(heavy(nodes[i].function.own, self.whole.get()), 5)).collect();
+        self.tree.set_cell_marks(&heavy_ones);
         self.tree.set_row_indents(&indents);
         self.tree.set_disclosure(&marks);
         self.tree.set_cell_colors(&colors);
@@ -561,6 +554,7 @@ impl PerformancePanel {
 
     fn show_events(&self, profile: &Profile, places: &Places, part: (u64, u64)) {
         let tc = ui::theme::colors();
+        let mut marks = Vec::new();
         let (mut rows, mut colors, mut found) = (Vec::new(), Vec::new(), Vec::new());
         for event in profile.events.iter().filter(|e| (part.0..part.1).contains(&e.time)).take(MOST_EVENTS) {
             let mut stack = event.stack.iter().filter_map(|a| places.get(a)).flatten();
@@ -576,8 +570,10 @@ impl PerformancePanel {
                 EventKind::Read | EventKind::Write => tc.text,
                 EventKind::Interrupt => tc.accent,
                 EventKind::Message => tc.text_secondary,
-                EventKind::Mistake => tc.warning,
+                EventKind::Mistake => tc.text,
             };
+            let mark = if event.kind == EventKind::Mistake { ui::Mark::Warning } else { ui::Mark::None };
+            marks.extend([ui::Mark::None, mark, ui::Mark::None, ui::Mark::None, ui::Mark::None, ui::Mark::None]);
             let details = match event.kind {
                 EventKind::Interrupt if event.text == "off" => t("Lost, because the driver has not switched interrupts on"),
                 _ => &event.text,
@@ -597,6 +593,7 @@ impl PerformancePanel {
         }
         fill(&self.events, rows);
         self.events.set_cell_colors(&colors);
+        self.events.set_cell_marks(&marks);
         *self.places.borrow_mut() = found;
     }
 
@@ -693,4 +690,14 @@ fn fill<const N: usize>(grid: &ui::DataGrid, rows: Vec<[String; N]>) {
     }
     grid.set_row_count(rows.len() as u32);
     grid.set_data_raw(&data);
+}
+
+/// What is worth a look stands out: a tenth of the whole time or more.
+fn heavy(own: u64, whole: u64) -> ui::Mark {
+    if own * 10 >= whole.max(1) { ui::Mark::Warning } else { ui::Mark::None }
+}
+
+/// The marks of a row with this one before the first text.
+fn first(mark: ui::Mark, columns: usize) -> impl Iterator<Item = ui::Mark> {
+    core::iter::once(mark).chain(core::iter::repeat(ui::Mark::None).take(columns - 1))
 }

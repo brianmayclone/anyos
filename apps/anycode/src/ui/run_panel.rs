@@ -355,7 +355,7 @@ impl RunPanel {
                 self.tree.set_node_text_color(
                     node,
                     if is_selected {
-                        color
+                        tc.text
                     } else {
                         tc.text_secondary
                     },
@@ -390,14 +390,14 @@ impl RunPanel {
             self.nodes.clear();
             return;
         };
-        let (text, color) = match gdb.state {
-            State::Starting => (t("Starting the program"), tc.text_secondary),
-            State::Running => (t("The program runs"), tc.success),
-            State::Stopped => (debug.reason.as_str(), tc.warning),
-            State::Ended => (t("The program was ended"), tc.text_secondary),
+        let (text, mark) = match gdb.state {
+            State::Starting => (t("Starting the program"), ui::Mark::None),
+            State::Running => (t("The program runs"), ui::Mark::None),
+            State::Stopped => (debug.reason.as_str(), ui::Mark::Info),
+            State::Ended => (t("The program was ended"), ui::Mark::None),
         };
         self.debug_status_label.set_text(text);
-        self.debug_status_label.set_text_color(color);
+        self.debug_status_label.set_mark(mark);
 
         let scroll = self.debug_tree.scroll();
         self.debug_tree.clear();
@@ -519,14 +519,10 @@ impl RunPanel {
             format!("{} = {}", variable.name, variable.value)
         };
         let node = self.debug_tree.add_child(parent, &label);
-        self.debug_tree.set_node_text_color(
-            node,
-            match () {
-                _ if variable.missing => tc.text_secondary,
-                _ if variable.changed => tc.destructive,
-                _ => tc.text,
-            },
-        );
+        self.debug_tree.set_node_text_color(node, if variable.missing { tc.text_secondary } else { tc.text });
+        if variable.changed {
+            self.debug_tree.set_node_style(node, STYLE_BOLD);
+        }
         let (path, name, value) = (variable.path.clone(), variable.name.clone(), variable.value.clone());
         self.nodes.push(if watch {
             Node::Watch { path, name, value }
