@@ -20,7 +20,7 @@ const EYE: f32 = 1.62;
 /// A bit more than the reach of the game, for places that lag behind.
 const REACH: f32 = 6.8;
 /// Metres per second nobody exceeds on foot, falling is not counted.
-const FAST: f32 = 13.0;
+const FAST: f32 = 18.0;
 /// Messages per second, and how many may come at once.
 const RATE: f32 = 90.0;
 const BURST: f32 = 240.0;
@@ -37,6 +37,9 @@ pub struct Guest {
     pub id: u32,
     pub name: Option<String>,
     pub pos: V3,
+    /// Gliding place and way walked, for the picture of the host.
+    pub shown: V3,
+    pub stride: f32,
     pub yaw: f32,
     pub pitch: f32,
     pub inventory: Inventory,
@@ -55,6 +58,13 @@ pub struct Guest {
     supplies: Option<[u16; block::BLOCK_COUNT]>,
 }
 
+/// What the host reads about guests.
+pub enum Notice {
+    Joined,
+    Left,
+    Said(String),
+}
+
 /// Things of a guest who left, for the case of a return.
 #[derive(Clone)]
 pub struct Absent {
@@ -70,8 +80,8 @@ pub struct Server {
     pub day_seconds: u32,
     /// Name of the player at the hosting machine, None for a server alone.
     pub host: Option<String>,
-    /// Lines for the host: name and text.
-    pub news: Vec<(String, String)>,
+    /// Name and what happened, for the host.
+    pub news: Vec<(String, Notice)>,
     next: u32,
     beat: f32,
     hour_in: f32,
@@ -107,6 +117,8 @@ impl Server {
             id,
             name: None,
             pos: [0.0; 3],
+            shown: [0.0; 3],
+            stride: 0.0,
             yaw: 0.0,
             pitch: 0.0,
             inventory: Inventory::new(),
@@ -133,7 +145,7 @@ impl Server {
         self.absent.retain(|a| a.name != name);
         self.absent.push(Absent { name: name.clone(), pos: guest.pos, counts: guest.inventory.counts_snapshot() });
         self.tell(&ToGuest::Left(guest.id), 0);
-        self.news.push((name, String::from("left")));
+        self.news.push((name, Notice::Left));
     }
 
     /// Everybody who plays as a guest.
@@ -204,13 +216,17 @@ impl Server {
             ToServer::Move { pos, yaw, pitch } => {
                 let step = sub(pos, guest.pos);
                 let way = sqrt(step[0] * step[0] + step[2] * step[2]) + step[1].max(0.0) * 0.6;
-                let inside = |h: f32| {
-                    let [x, y, z] = cell(add(pos, [0.0, h, 0.0]));
-                    sim.world.is_solid(x, y, z)
+                let inside = |p: V3| {
+                    [0.4, 1.4].iter().any(|h| {
+                        let [x, y, z] = cell(add(p, [0.0, *h, 0.0]));
+                        sim.world.is_solid(x, y, z)
+                    })
                 };
+                // Who got buried may dig and walk out.
+                let wall = inside(pos) && !inside(guest.pos);
                 guest.yaw = yaw;
                 guest.pitch = pitch;
-                if way > guest.way || inside(0.4) || inside(1.4) || !(-20.0..400.0).contains(&pos[1]) {
+                if way > guest.way || wall || !(-20.0..400.0).contains(&pos[1]) {
                     guest.out.extend(ToGuest::Teleport(guest.pos).encode());
                 } else {
                     guest.way -= way;
@@ -269,6 +285,13 @@ impl Server {
                 let (id, pos) = (guest.id, guest.pos);
                 sim.life.call_helper(id, pos);
             }
+            ToServer::Rescue => {
+                sim.world.ensure_chunks_around(0, 0, 2);
+                let (x, y, z) = sim.world.spawn();
+                guest.pos = [x, y, z];
+                guest.shown = guest.pos;
+                guest.out.extend(ToGuest::Teleport(guest.pos).encode());
+            }
             ToServer::Craft(n) => {
                 guest.inventory.craft(n as usize);
                 guest.supplies = None;
@@ -278,7 +301,7 @@ impl Server {
                 if !text.is_empty() {
                     let name = guest.name.clone().unwrap_or_default();
                     self.say(&name, &text);
-                    self.news.push((name, text));
+                    self.news.push((name, Notice::Said(text)));
                 }
             }
         }
@@ -315,6 +338,7 @@ impl Server {
             None => {}
         }
         guest.pos = pos;
+        guest.shown = pos;
         guest.name = Some(name.clone());
         let id = guest.id;
         let mut out = ToGuest::Welcome {
@@ -340,7 +364,7 @@ impl Server {
         }
         self.guests[at].out.extend(out);
         self.tell(&ToGuest::Joined { id, name: name.clone() }, id);
-        self.news.push((name, String::from("joined")));
+        self.news.push((name, Notice::Joined));
     }
 
     /// Pass on what a step of the world did, and show the scene.
@@ -352,7 +376,12 @@ impl Server {
         for (id, pos, count) in sim.bodies.bursts.drain(..) {
             self.tell(&ToGuest::Burst { id, pos, count: count.min(40) as u8 }, 0);
         }
+        // Helpers leave with their masters.
+        sim.life.creatures.retain(|c| c.species != Species::Helper || c.master == HOST || self.guests.iter().any(|g| g.id == c.master));
         for guest in &mut self.guests {
+            let way = scale(sub(guest.pos, guest.shown), if length(sub(guest.pos, guest.shown)) > 6.0 { 1.0 } else { (dt * 16.0).min(1.0) });
+            guest.shown = add(guest.shown, way);
+            guest.stride += sqrt(way[0] * way[0] + way[2] * way[2]);
             guest.messages = (guest.messages + RATE * dt).min(BURST);
             guest.dig = (guest.dig + dt).min(2.5);
             guest.way = (guest.way + FAST * dt).min(FAST);

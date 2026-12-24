@@ -2,7 +2,7 @@
 //! controls are those of the system and follow its light or dark look.
 
 use alloc::string::String;
-use anyos_std::i18n::t;
+use anyos_std::i18n::{t, tf};
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -23,12 +23,22 @@ pub struct MenuUi {
     title: ui::ImageView,
     start: ui::Card,
     play: ui::Button,
+    together: ui::Button,
     start_settings: ui::Button,
     quit: ui::Button,
     pause: ui::Card,
     resume: ui::Button,
     pause_settings: ui::Button,
     leave: ui::Button,
+    open: ui::Toggle,
+    open_note: ui::Label,
+    games: ui::Card,
+    player_name: ui::TextField,
+    games_scroll: ui::ScrollView,
+    games_list: ui::StackPanel,
+    address: ui::TextField,
+    join: ui::Button,
+    games_back: ui::Button,
     worlds: ui::Card,
     worlds_scroll: ui::ScrollView,
     worlds_list: ui::StackPanel,
@@ -97,8 +107,9 @@ pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameS
     let start = ui::Card::new();
     overlay.add(&start);
     let play = button(&start, t("Play"), PAD, PAD, inner);
-    let start_settings = button(&start, t("Settings"), PAD, PAD + 42, inner);
-    let quit = button(&start, t("Quit game"), PAD, PAD + 84, inner);
+    let together = button(&start, t("Play together"), PAD, PAD + 42, inner);
+    let start_settings = button(&start, t("Settings"), PAD, PAD + 84, inner);
+    let quit = button(&start, t("Quit game"), PAD, PAD + 126, inner);
 
     let pause = ui::Card::new();
     overlay.add(&pause);
@@ -106,6 +117,38 @@ pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameS
     let resume = button(&pause, t("Resume"), PAD, 60, inner);
     let pause_settings = button(&pause, t("Settings"), PAD, 102, inner);
     let leave = button(&pause, t("Main menu"), PAD, 144, inner);
+    label(&pause, t("Open to the local network"), PAD, 194, inner - 50, 14);
+    let open = ui::Toggle::new(false);
+    open.set_position(START_W - PAD - 44, 192);
+    open.set_size(44, 24);
+    pause.add(&open);
+    let open_note = label(&pause, "", PAD, 222, inner, 12);
+    open_note.set_size(inner as u32, 34);
+
+    let games = ui::Card::new();
+    overlay.add(&games);
+    label(&games, t("Play together"), PAD, 18, 220, 18);
+    let w = WORLDS_W - 2 * PAD;
+    label(&games, t("Your name"), PAD, 65, 140, 14);
+    let player_name = ui::TextField::new();
+    player_name.set_position(PAD + 150, 60);
+    player_name.set_size((w - 150) as u32, 32);
+    player_name.set_text(&settings.name());
+    games.add(&player_name);
+    label(&games, t("Games in the local network"), PAD, 106, w, 14);
+    let games_scroll = ui::ScrollView::new();
+    games_scroll.set_position(PAD, 132);
+    games_scroll.set_size(w as u32, 132);
+    games.add(&games_scroll);
+    let games_list = ui::StackPanel::vertical();
+    games_scroll.add(&games_list);
+    let address = ui::TextField::new();
+    address.set_placeholder(t("Address of another game"));
+    address.set_position(PAD, 278);
+    address.set_size((w - 122) as u32, 32);
+    games.add(&address);
+    let join = button(&games, t("Join"), WORLDS_W - PAD - 110, 278, 110);
+    let games_back = button(&games, t("Back"), PAD, 330, 110);
 
     let worlds = ui::Card::new();
     overlay.add(&worlds);
@@ -158,12 +201,22 @@ pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameS
         title,
         start,
         play,
+        together,
         start_settings,
         quit,
         pause,
         resume,
         pause_settings,
         leave,
+        open,
+        open_note,
+        games,
+        player_name,
+        games_scroll,
+        games_list,
+        address,
+        join,
+        games_back,
         worlds,
         worlds_scroll,
         worlds_list,
@@ -205,8 +258,9 @@ pub fn layout(ui: &MenuUi, canvas_w: u32, canvas_h: u32) {
     ui.title.set_position((cw - logo::WIDTH as i32) / 2, title_y);
     ui.title.set_size(logo::WIDTH, logo::HEIGHT);
 
-    centre(&ui.start, cw, ch, title_y + logo::HEIGHT as i32 + 36, START_W, 2 * PAD + 116);
-    centre(&ui.pause, cw, ch, 8, START_W, 60 + 116 + PAD);
+    centre(&ui.start, cw, ch, title_y + logo::HEIGHT as i32 + 36, START_W, 2 * PAD + 158);
+    centre(&ui.pause, cw, ch, 8, START_W, 262);
+    centre(&ui.games, cw, ch, 8, WORLDS_W, 386);
 
     let h = (ch - 80).clamp(260, 440);
     centre(&ui.worlds, cw, ch, 8, WORLDS_W, h);
@@ -232,6 +286,10 @@ fn show_mode(s: &GameState) {
     ui.pause.set_visible(mode == AppMode::Paused);
     ui.worlds.set_visible(mode == AppMode::WorldSelect);
     ui.settings.set_visible(mode == AppMode::Settings);
+    ui.games.set_visible(mode == AppMode::Together);
+    if mode == AppMode::Paused {
+        show_open(s);
+    }
     // Flying belongs to the open world, and only where it is allowed.
     let fly = s.in_world && !s.vitals.survival;
     ui.fly_label.set_visible(fly);
@@ -239,6 +297,23 @@ fn show_mode(s: &GameState) {
     if fly {
         ui.fly.set_state(s.player.is_flying() as u32);
     }
+}
+
+/// The switch for others, and where they find this game.
+fn show_open(s: &GameState) {
+    use crate::session::Session;
+    let ui = &s.menu_ui;
+    let guest = matches!(s.session, Session::Guest { .. });
+    let host = matches!(s.session, Session::Host { .. });
+    ui.open.set_enabled(!guest && !s.current_world_id.is_empty());
+    ui.open.set_state(host as u32);
+    let mut config = [0u8; 24];
+    anyos_std::net::get_config(&mut config);
+    ui.open_note.set_text(&match host {
+        true => tf("Others join with {}", &[&alloc::format!("{}.{}.{}.{}", config[0], config[1], config[2], config[3])]),
+        false if guest => String::from(t("You are a guest in this world")),
+        false => String::new(),
+    });
 }
 
 fn sync_settings(ui: &MenuUi, settings: &GameSettings) {
@@ -317,9 +392,23 @@ fn wire_callbacks(ui: MenuUi) {
     ui.pause_settings.on_click(|_| go(AppMode::Settings));
     ui.leave.on_click(|_| {
         let s = state();
-        crate::save_if_needed(s);
-        s.in_world = false;
-        go(AppMode::MainMenu);
+        crate::session::leave(s);
+        refresh_menu_state(s);
+    });
+    ui.together.on_click(|_| go(AppMode::Together));
+    ui.games_back.on_click(|_| back(state()));
+    ui.join.on_click(|_| join(state(), &read_text(&state().menu_ui.address)));
+    ui.address.on_submit(|_| join(state(), &read_text(&state().menu_ui.address)));
+    ui.open.on_checked_changed(|e| {
+        let s = state();
+        if e.checked {
+            if !crate::session::open(s) {
+                set_status(&s.menu_ui, t("The game could not be opened to others."));
+            }
+        } else if matches!(s.session, crate::session::Session::Host { .. }) {
+            crate::session::close(s);
+        }
+        show_open(s);
     });
     ui.worlds_back.on_click(|_| back(state()));
     ui.settings_back.on_click(|_| back(state()));
@@ -367,9 +456,84 @@ pub fn back(s: &mut GameState) {
     match s.app_mode {
         AppMode::Paused => return resume(s),
         AppMode::Settings if s.in_world => s.app_mode = AppMode::Paused,
+        AppMode::Together => {
+            crate::session::close(s);
+            s.app_mode = AppMode::MainMenu;
+        }
         _ => s.app_mode = AppMode::MainMenu,
     }
     refresh_menu_state(s);
+}
+
+fn join(s: &mut GameState, address: &str) {
+    if s.session.online() || address.trim().is_empty() {
+        return;
+    }
+    let name = read_text(&s.menu_ui.player_name);
+    let name = String::from(crate::net::protocol::clip(name.trim(), crate::net::protocol::NAME));
+    if name != s.settings.name() {
+        change(|c| c.player_name = name);
+    }
+    let called = crate::session::join(s, address);
+    set_status(&s.menu_ui, t(if called { "Connecting…" } else { "There is no game at this address." }));
+}
+
+/// A game with others is over, or never began.
+pub fn ended(s: &mut GameState, why: &str) {
+    if s.in_world {
+        crate::release_mouse(s);
+        crate::session::leave(s);
+        refresh_menu_state(s);
+    }
+    set_status(&s.menu_ui, why);
+}
+
+/// Keep the list of games up to date while it is shown.
+pub fn look_for_games(s: &mut GameState, now: u32) {
+    if s.app_mode != AppMode::Together {
+        s.search = None;
+        return;
+    }
+    let fresh = s.search.is_none();
+    if fresh {
+        s.search = crate::net::lan::Search::new();
+    }
+    let changed = s.search.as_mut().is_some_and(|search| search.step(now));
+    if !fresh && !changed {
+        return;
+    }
+    let list = s.menu_ui.games_list;
+    list.clear();
+    let w = WORLDS_W - 2 * PAD - 12;
+    let found = s.search.as_ref().map_or(&[][..], |search| &search.found);
+    if found.is_empty() {
+        let empty = ui::Label::new(t("Looking for games…"));
+        empty.set_size(w as u32, 24);
+        list.add(&empty);
+    }
+    for (game, _) in found {
+        let row = ui::View::new();
+        row.set_size(w as u32, 44);
+        list.add(&row);
+        let name = ui::Label::new(&game.title);
+        name.set_position(0, 4);
+        name.set_size((w - 110) as u32, 20);
+        name.set_font_size(14);
+        row.add(&name);
+        let [a, b, c, d] = game.ip;
+        let address = alloc::format!("{}.{}.{}.{}", a, b, c, d);
+        let note = ui::Label::new(&tf("{} players, {}", &[&alloc::format!("{}", game.players), &address]));
+        note.set_position(0, 24);
+        note.set_size((w - 110) as u32, 16);
+        note.set_font_size(11);
+        row.add(&note);
+        let open = ui::Button::new(t("Join"));
+        open.set_position(w - 96, 6);
+        open.set_size(90, 30);
+        open.on_click(move |_| join(state(), &address));
+        row.add(&open);
+    }
+    list.set_size(w as u32, (found.len() as u32 * 44).max(80));
 }
 
 pub fn refresh_menu_state(s: &mut GameState) {

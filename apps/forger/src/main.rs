@@ -13,6 +13,10 @@ use libgl_client as gl;
 mod block;
 mod game;
 mod inventory;
+mod life;
+mod net;
+mod session;
+mod sim;
 mod menu;
 mod demo;
 mod logo;
@@ -59,42 +63,80 @@ pub(crate) fn release_mouse(s: &mut GameState) {
 
 fn place_targeted_block(s: &mut GameState) {
     let (ex, ey, ez) = s.player.eye_position();
-    if let Some(hit) = player::raycast(&s.world, ex, ey, ez, s.player.yaw, s.player.pitch) {
-        if let Some(block_id) = s.inventory.selected_block() {
-            if s.world.can_place(hit.prev_x, hit.prev_y, hit.prev_z)
-                && !survival::overlaps_player(
-                    s.player.position(),
-                    player::PLAYER_WIDTH,
-                    player::PLAYER_HEIGHT,
-                    (hit.prev_x, hit.prev_y, hit.prev_z),
-                )
-                && s.inventory.consume_selected()
-            {
-                s.world
-                    .set_block(hit.prev_x, hit.prev_y, hit.prev_z, block_id);
-                game::changed(s, [hit.prev_x, hit.prev_y, hit.prev_z]);
-                game::sync_selected_block(&s.inventory, &mut s.player);
-            }
-        }
+    if let Some(hit) = player::raycast(&s.sim.world, ex, ey, ez, s.player.yaw, s.player.pitch) {
+        session::put(s, [hit.prev_x, hit.prev_y, hit.prev_z]);
+        game::sync_selected_block(&s.inventory, &mut s.player);
     }
 }
 
 pub(crate) fn save_if_needed(s: &GameState) {
-    if s.app_mode != AppMode::InGame || s.current_world_id.is_empty() {
-        return;
-    }
-    if let Some(player) = state::current_player_snapshot(s) {
-        let _ = save::save_runtime_world(
-            &s.current_world_id,
-            &s.current_world_name,
-            &s.world,
-            &player,
-            &s.inventory,
-        );
+    if let Some(snapshot) = state::snapshot(s) {
+        save::save_world_snapshot(&snapshot);
     }
 }
 
+/// Keys while a line is written or an order chosen. False if the key is for
+/// the game.
+fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
+    use libanyui_client::{KEY_BACKSPACE, KEY_ENTER, KEY_ESCAPE};
+    if let Some(line) = &mut s.chat {
+        match key {
+            KEY_ESCAPE => s.chat = None,
+            KEY_ENTER => {
+                let line = s.chat.take().unwrap_or_default();
+                session::talk(s, &line);
+            }
+            KEY_BACKSPACE => {
+                line.pop();
+            }
+            _ => {
+                if let Some(c) = char::from_u32(ch).filter(|c| ch != 0 && !c.is_control()) {
+                    if line.len() + c.len_utf8() <= net::protocol::CHAT {
+                        line.push(c);
+                    }
+                }
+            }
+        }
+        return true;
+    }
+    if s.orders {
+        let number = ch.wrapping_sub('1' as u32) as usize;
+        if let Some(&order) = life::Order::ALL.get(number) {
+            session::order(s, order);
+        } else if number == life::Order::ALL.len() {
+            session::call_helper(s);
+        } else if key != KEY_ESCAPE && ch != 'h' as u32 && ch != 'H' as u32 {
+            // Walking goes on while the list is open.
+            return false;
+        }
+        s.orders = false;
+        return true;
+    }
+    match char::from_u32(ch) {
+        Some('t' | 'T') if s.session.online() => {
+            s.player.clear_keys();
+            s.chat = Some(String::new());
+        }
+        Some('h' | 'H') => match session::helper(s) {
+            Some(_) => s.orders = true,
+            None => session::call_helper(s),
+        },
+        _ => return false,
+    }
+    true
+}
+
 fn main() {
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
+    let opts = anyos_std::process::args(&mut args);
+    if opts.split_whitespace().any(|arg| arg == "--server") {
+        net::alone::run(opts);
+        return;
+    }
+    // --company: a server and a second guest come along, for pictures.
+    if opts.split_whitespace().any(|arg| arg == "--company") {
+        demo::company();
+    }
     if !libanyui_client::init() {
         anyos_std::println!("forger: FATAL - failed to load libanyui.so");
         return;
@@ -121,8 +163,6 @@ fn main() {
         canvas_w,
         canvas_h
     );
-    let mut args = [0u8; anyos_std::process::ARGS_MAX];
-    let opts = anyos_std::process::args(&mut args);
     let fps_log = opts.split_whitespace().any(|arg| arg == "--fps-log");
     gl::gl_init(canvas_w, canvas_h);
     if opts.split_whitespace().any(|arg| arg == "--software") {
@@ -178,9 +218,16 @@ fn main() {
             fb_w: canvas_w,
             fb_h: canvas_h,
             render_divisor: 1,
-            world: preview_world,
-            bodies: physics::bodies::Bodies::new(1),
-            flow: Default::default(),
+            sim: sim::Sim::new(preview_world),
+            session: session::Session::Alone,
+            absent: Vec::new(),
+            search: None,
+            day_seconds: 600,
+            talk: Vec::new(),
+            chat: None,
+            orders: false,
+            struck: 0.0,
+            hit_at: 0,
             demo: None,
             renderer,
             player: Player::new_uninit(),
@@ -218,9 +265,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--torches") {
                 for (x, z) in [(4, -3), (3, -9), (9, -13), (-9, -19), (12, -22), (-2, 4)] {
-                    let ground = (1..120).rev().find(|&y| s.world.get_block(x, y - 1, z) != block::AIR);
-                    if let Some(y) = ground.filter(|&y| block::is_solid(s.world.get_block(x, y - 1, z))) {
-                        s.world.set_block(x, y, z, block::TORCH);
+                    let ground = (1..120).rev().find(|&y| s.sim.world.get_block(x, y - 1, z) != block::AIR);
+                    if let Some(y) = ground.filter(|&y| block::is_solid(s.sim.world.get_block(x, y - 1, z))) {
+                        s.sim.world.set_block(x, y, z, block::TORCH);
                     }
                 }
             }
@@ -236,6 +283,16 @@ fn main() {
             render::set_day(day.unwrap_or(s.settings.day_seconds()), hour.unwrap_or(9).min(23) as f32);
         }
         menu::refresh_menu_state(s);
+        // --host opens the showcase to others, --join=ADDRESS visits a game.
+        if opts.split_whitespace().any(|arg| arg == "--host") {
+            session::open(s);
+        }
+        if opts.split_whitespace().any(|arg| arg == "--zoo") {
+            demo::zoo(s);
+        }
+        if let Some(address) = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--join=")) {
+            session::join(s, address);
+        }
     }
 
     let window_ref = unsafe { &STATE.as_ref().unwrap().window };
@@ -260,6 +317,9 @@ fn main() {
         }
 
         let ch = ke.char_code;
+        if !s.backpack && typed(s, ke.keycode, ch) {
+            return;
+        }
         if ch == b'e' as u32 || ch == b'E' as u32 {
             if !s.inventory_key_down {
                 s.inventory_key_down = true;
@@ -350,7 +410,11 @@ fn main() {
         }
         if s.backpack {
             if button == 1 {
-                ui::inventory_click(&mut s.inventory, s.canvas_w, s.canvas_h, x, y);
+                if let Some(recipe) = ui::inventory_click(&mut s.inventory, s.canvas_w, s.canvas_h, x, y) {
+                    if let Some(client) = s.session.guest() {
+                        client.send(net::protocol::ToServer::Craft(recipe as u8));
+                    }
+                }
                 game::sync_selected_block(&s.inventory, &mut s.player);
             }
             return;
@@ -362,6 +426,7 @@ fn main() {
             return;
         }
         match button {
+            1 if session::hit(s) => {}
             1 => {
                 s.mining_active = true;
                 game::reset_mining(s);

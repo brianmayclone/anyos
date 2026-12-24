@@ -5,6 +5,8 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::block;
+use crate::session::Shown;
+use crate::life::Creature;
 use crate::math::*;
 use crate::mesh::{self, FLOATS_PER_VERTEX};
 use crate::physics::bodies::{Bodies, Body, Kind};
@@ -41,7 +43,7 @@ impl Movers {
 
     /// A box around `middle`. `sides` has a bit per side to draw.
     pub fn cuboid(&mut self, middle: V3, turn: &Turn, half: V3, id: u8, part: f32, sides: u8) {
-        let light = if id == block::TORCH { 5.0 } else { 0.95 };
+        let light = if id == block::TORCH || id == textures::FLAME || id == textures::GLOW { 5.0 } else { 0.95 };
         for (i, (n, u, v, face)) in SIDES.into_iter().enumerate() {
             if sides >> i & 1 == 0 {
                 continue;
@@ -61,8 +63,14 @@ impl Movers {
         }
     }
 
-    pub fn build(&mut self, world: &World, bodies: &Bodies, now: u32) {
+    pub fn build(&mut self, world: &World, bodies: &Bodies, creatures: &[Creature], people: &[Shown], now: u32) {
         self.vertices.clear();
+        for c in creatures {
+            self.creature(c);
+        }
+        for p in people {
+            self.person(p);
+        }
         self.trees.retain(|id, _| bodies.bodies.iter().any(|b| b.id == *id));
         for body in &bodies.bodies {
             if body.tips.is_some() && !self.trees.contains_key(&body.id) {

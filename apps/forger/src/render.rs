@@ -42,6 +42,14 @@ pub fn set_day_length(seconds: u32) {
         set_day(seconds, now * 24.0 + 6.0);
     }
 }
+/// Hour of the day in the world, 0 to 24.
+pub fn hour(now_ms: u32) -> f32 {
+    (day_phase(now_ms) * 24.0 + 6.0) % 24.0
+}
+/// Night walkers are about.
+pub fn dark(hour: f32) -> bool {
+    !(5.5..18.5).contains(&hour)
+}
 const SUN_VISIBLE_SIZE: f32 = 0.9985;
 const SUN_HIDDEN_SIZE: f32 = 2.0;
 
@@ -55,6 +63,8 @@ mod shaders;
 mod gpu_shaders;
 #[path = "render/movers.rs"]
 pub mod movers;
+#[path = "render/figures.rs"]
+mod figures;
 #[path = "render/lamps.rs"]
 mod lamps;
 #[path = "render/post.rs"]

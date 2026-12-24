@@ -5,8 +5,8 @@ use alloc::vec::Vec;
 
 // Both block and reflection shaders inset by half a texel on this grid.
 pub const TEX_SIZE: usize = 64;
-pub const ATLAS_COLS: usize = 5;
-pub const ATLAS_ROWS: usize = 5;
+pub const ATLAS_COLS: usize = 8;
+pub const ATLAS_ROWS: usize = 8;
 pub const ATLAS_W: usize = ATLAS_COLS * TEX_SIZE;
 pub const ATLAS_H: usize = ATLAS_ROWS * TEX_SIZE;
 
@@ -35,8 +35,21 @@ fn simple_hash(px: usize, py: usize, id: u8) -> i8 {
 const GRASS_BANK: u8 = block::BLOCK_COUNT as u8;
 const CUT_LOG: u8 = GRASS_BANK + 1;
 const CANOPY: u8 = CUT_LOG + 1;
-const FLAME: u8 = CANOPY + 1;
-const TILE_COUNT: usize = FLAME as usize + 1;
+pub const FLAME: u8 = CANOPY + 1;
+/// Clothes, skin and fur of figures.
+pub const WOOL: u8 = FLAME + 1;
+pub const SKIN: u8 = WOOL + 1;
+pub const HAIR: u8 = SKIN + 1;
+pub const FUR: u8 = HAIR + 1;
+pub const TROUSERS: u8 = FUR + 1;
+pub const METAL: u8 = TROUSERS + 1;
+pub const DARK: u8 = METAL + 1;
+pub const GLOW: u8 = DARK + 1;
+pub const HUSK: u8 = GLOW + 1;
+pub const RED: u8 = HUSK + 1;
+/// The first of five shirts.
+pub const SHIRT: u8 = RED + 1;
+const TILE_COUNT: usize = SHIRT as usize + 5;
 const _: () = assert!(TILE_COUNT <= ATLAS_COLS * ATLAS_ROWS);
 
 fn shade(rgb: [i16; 3], light: i16) -> (u8, u8, u8, u8) {
@@ -260,6 +273,36 @@ fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
                     -ring * 5,
                 )
             }
+        }
+        WOOL => {
+            let curl = field(x + field(x, y, 8, 8, 5) as usize % 64, y, 4, 4, 81);
+            (shade([232, 224, 208], curl + clump / 2), curl)
+        }
+        FUR | HAIR => {
+            let strand = field(x, y, 1, 8, 83);
+            let base = if id == FUR { [176, 132, 88] } else { [92, 62, 40] };
+            (shade(base, strand / 2 + clump / 2), strand / 2)
+        }
+        SKIN => (shade([226, 176, 138], clump / 5 + grain / 10), 0),
+        // Woven threads.
+        TROUSERS | RED | SHIRT..=u8::MAX => {
+            let base = match id {
+                TROUSERS => [62, 74, 108],
+                RED => [208, 62, 50],
+                _ => [[70, 126, 190], [84, 150, 86], [222, 170, 66], [186, 80, 70], [140, 98, 170]][(id - SHIRT) as usize % 5],
+            };
+            let weave = if (x / 2 + y / 2) % 2 == 0 { 4 } else { -4 };
+            (shade(base, weave + clump / 3 + grain / 8), weave / 2)
+        }
+        METAL => {
+            let seam = x % 32 < 2 || y % 32 < 2;
+            (shade([178, 188, 196], patch / 3 + grain / 8 - seam as i16 * 34), -(seam as i16) * 6)
+        }
+        DARK => (shade([26, 26, 32], grain / 8), 0),
+        GLOW => ((110, 226, 255, 255), 0),
+        HUSK => {
+            let crack = (field(x, y, 2, 8, 91) + field(x, y, 8, 2, 92) - 11).max(0);
+            (shade([82, 78, 84], patch / 2 + clump - crack * 4), clump / 2 - crack * 2)
         }
         _ => (base_color(id, x / 4, y / 4), 0),
     }

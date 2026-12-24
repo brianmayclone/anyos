@@ -45,6 +45,8 @@ def main():
     cli.add_argument("--menus", action="store_true", help="also show pause, settings and the start page")
     cli.add_argument("--app", help="only open this program and take a picture, to check other users of libgl")
     cli.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
+    cli.add_argument("--keys", nargs=2, action="append", default=[], metavar=("NAME", "KEYS"),
+                     help="press keys, comma separated with an optional time in ms, then take a picture")
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
     args = cli.parse_args()
     if args.software and args.host_gpu:
@@ -116,6 +118,12 @@ def main():
                 rates = [int(f[0]) for f in found]
                 print(name, "median fps", median(rates), rates, "hw", found[-1][1].decode(),
                       found[-1][3].decode(), flush=True)
+            for name, keys in args.keys:
+                for key in keys.split(","):
+                    guest.send("sendkey " + key)
+                    time.sleep(0.2 + (int(key.split()[1]) / 1000 if " " in key else 0))
+                time.sleep(1)
+                picture(name)
             if args.menus:
                 # The keyboard reaches everything: tab moves on, space presses.
                 for name, keys in [("pause", ("esc",)), ("settings", ("tab", "spc")),

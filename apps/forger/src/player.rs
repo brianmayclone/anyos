@@ -215,6 +215,13 @@ impl Player {
         }
     }
 
+    pub fn move_to(&mut self, x: f32, y: f32, z: f32) {
+        let flying = self.is_flying();
+        physics::physics_init(crate::state::world_query);
+        self.body_id = physics::create_player(x, y, z, PLAYER_WIDTH, PLAYER_HEIGHT);
+        self.set_flying(flying);
+    }
+
     pub fn toggle_fly(&mut self) {
         let flying = physics::is_flying(self.body_id);
         physics::set_flying(self.body_id, !flying);

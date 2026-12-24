@@ -43,10 +43,11 @@ pub fn draw_hud(
             let text = if rescued {
                 t("Rescued to the starting point")
             } else {
-                t("Click   Look around     E   Inventory     Esc   Pause")
+                t("Click   Look around     E   Inventory     H   Helper     Esc   Pause")
             };
-            canvas.fill_rect(cx - 157, cy + 54, 314, 26, 0xE2152430);
-            canvas.draw_text(cx - 143, cy + 60, 0xFFEDF6E8, 1, 12, text);
+            let w = libanyui_client::measure_text(text, 1, 12).0 as i32;
+            canvas.fill_rect(cx - w / 2 - 14, cy + 54, w as u32 + 28, 26, 0xE2152430);
+            canvas.draw_text(cx - w / 2, cy + 60, 0xFFEDF6E8, 1, 12, text);
         }
     }
 }
@@ -81,7 +82,7 @@ fn chip(c: &libanyui_client::Canvas, x: i32, y: i32, id: u8) {
 fn bag_origin(w: u32, h: u32) -> (i32, i32) {
     (w as i32 / 2 - 234, h as i32 / 2 - 191)
 }
-pub fn inventory_click(inventory: &mut Inventory, w: u32, h: u32, x: i32, y: i32) {
+pub fn inventory_click(inventory: &mut Inventory, w: u32, h: u32, x: i32, y: i32) -> Option<usize> {
     let (ox, oy) = bag_origin(w, h);
     let (dx, dy) = (x - ox - 18, y - oy - 64);
     if (0..432).contains(&dx) && (0..180).contains(&dy) && dx % 72 < 68 && dy % 60 < 56 {
@@ -90,8 +91,10 @@ pub fn inventory_click(inventory: &mut Inventory, w: u32, h: u32, x: i32, y: i32
     }
     let dy = dy - 208;
     if (0..432).contains(&dx) && (0..60).contains(&dy) && dx % 216 < 212 && dy % 30 < 27 {
-        inventory.craft((dy / 30 * 2 + dx / 216) as usize);
+        let recipe = (dy / 30 * 2 + dx / 216) as usize;
+        return inventory.craft(recipe).then_some(recipe);
     }
+    None
 }
 
 fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Inventory) {
@@ -284,4 +287,72 @@ fn draw_mining_overlay(
         12,
         t(block::BLOCK_NAMES[block_id as usize]),
     );
+}
+
+/// Text with a soft shadow, readable on any background.
+fn shaded(c: &libanyui_client::Canvas, x: i32, y: i32, text: &str) {
+    c.draw_text(x + 1, y + 1, 0xA0000000, 1, 13, text);
+    c.draw_text(x, y, 0xFFFFFFFF, 1, 13, text);
+}
+
+/// Names above the others, what they said, orders for the helper and blows.
+pub fn draw_company(s: &crate::state::GameState) {
+    use crate::math::*;
+    let c = &s.canvas;
+    let (w, h) = (s.canvas_w as i32, s.canvas_h as i32);
+    if s.struck > 0.0 {
+        let red = ((s.struck * 110.0) as u32) << 24 | 0xC02818;
+        for (x, y, w, h) in [(0, 0, w, 18), (0, h - 18, w, 18), (0, 18, 18, h - 36), (w - 18, 18, 18, h - 36)] {
+            c.fill_rect(x, y, w as u32, h as u32, red);
+        }
+    }
+    let (ex, ey, ez) = s.player.eye_position();
+    let (sy, cy) = sin_cos(s.player.yaw);
+    let (sp, cp) = sin_cos(s.player.pitch);
+    let ahead = [sy * cp, -sp, -cy * cp];
+    let right = [cy, 0.0, sy];
+    let up = cross(right, ahead);
+    for other in s.session.others() {
+        let to = sub(add(other.pos, [0.0, 2.1, 0.0]), [ex, ey, ez]);
+        let far = dot(to, ahead);
+        if !(0.5..60.0).contains(&far) {
+            continue;
+        }
+        // Half of the picture is tan 35 degrees high.
+        let unit = h as f32 * 0.5 / (0.7002 * far);
+        let tw = libanyui_client::measure_text(&other.name, 1, 13).0;
+        let x = w / 2 + (dot(to, right) * unit) as i32 - tw as i32 / 2;
+        let y = h / 2 - (dot(to, up) * unit) as i32 - 18;
+        c.fill_rect(x - 6, y - 3, tw + 12, 20, 0x70101418);
+        c.draw_text(x, y, 0xFFFFFFFF, 1, 13, &other.name);
+    }
+    let mut y = h - 120 - s.talk.len() as i32 * 19;
+    for (line, _) in &s.talk {
+        shaded(c, 14, y, line);
+        y += 19;
+    }
+    if let Some(line) = &s.chat {
+        c.fill_rect(8, h - 114, w as u32 / 2, 24, 0xB0101418);
+        c.draw_text(14, h - 109, 0xFFFFFFFF, 1, 13, &format!("{}_", line));
+    }
+    if s.orders {
+        draw_orders(s);
+    }
+}
+
+fn draw_orders(s: &crate::state::GameState) {
+    let c = &s.canvas;
+    let now = crate::session::helper(s);
+    let names = ["Follow me", "Gather", "Build a hut", "Guard", "Wait here"];
+    let (x, y) = (s.canvas_w as i32 - 226, s.canvas_h as i32 / 2 - 100);
+    c.fill_rect(x, y, 212, 196, 0xE2152430);
+    c.draw_text(x + 14, y + 12, 0xFFFFFFFF, 1, 15, t("Helper"));
+    for (i, name) in names.iter().chain(&["Come here"]).enumerate() {
+        let line = y + 40 + i as i32 * 24;
+        if now == crate::life::Order::from_u8(i as u8) {
+            c.fill_rect(x + 8, line - 4, 196, 22, 0x40FFFFFF);
+        }
+        c.draw_text(x + 16, line, 0xFFB4CFD4, 1, 13, &format!("{}", i + 1));
+        c.draw_text(x + 38, line, 0xFFFFFFFF, 1, 13, t(name));
+    }
 }

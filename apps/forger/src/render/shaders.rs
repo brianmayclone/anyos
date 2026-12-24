@@ -291,9 +291,9 @@ pub const FS_REFLECT: &str = water!(concat!(
             vec2 wall = vec2(mix(local.x, local.z, xFace), 1.0 - local.y);
             vec2 face = mix(wall, local.xz, underside);
             float material = floor(mix(voxel.r, voxel.g, underside) * 255.0 + 0.5);
-            float row = floor(material * 0.2);
-            vec2 tile = vec2(material - row * 5.0, row);
-            vec3 albedo = texture2D(uBlocks, (tile + face * 0.984375 + 0.0078125) * 0.2).rgb;
+            float row = floor(material * 0.125);
+            vec2 tile = vec2(material - row * 8.0, row);
+            vec3 albedo = texture2D(uBlocks, (tile + face * 0.984375 + 0.0078125) * 0.125).rgb;
             float fade = clamp((length(probe - start) - 21.0) * 0.09, 0.0, 1.0);
             float facing = max(dot(normal, uSunDir), 0.0) * uSunOpacity;
 

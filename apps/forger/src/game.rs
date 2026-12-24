@@ -66,6 +66,16 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
 
 fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     let now = anyos_std::sys::uptime_ms();
+    if s.session.online() {
+        crate::session::read(s);
+        if s.in_world {
+            return;
+        }
+    }
+    crate::menu::look_for_games(s, now);
+    s.renderer.movers.vertices.clear();
+    s.sim.world.stream_around(&[(0, 0, 3)], 1, |x, z| s.renderer.remove_chunk(x, z));
+    mesh_dirty(s, (0, 0), 2);
     let orbit = now as f32 * 0.00012;
     let cam_x = gl::cos(orbit) * 24.0;
     let cam_z = gl::sin(orbit) * 24.0;
@@ -74,7 +84,7 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     let top = (-6..=6)
         .step_by(3)
         .flat_map(|x| (-6..=6).step_by(3).map(move |z| (cx + x, cz + z)))
-        .map(|(x, z)| s.world.top(x, z))
+        .map(|(x, z)| s.sim.world.top(x, z))
         .max()
         .unwrap_or(70);
     let goal = top.max(70) as f32 + 9.0;
@@ -101,51 +111,40 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     }
 }
 
-/// The world as the player left it, below the menu.
+/// The world below the menu. It stands still unless others are in it.
 fn run_paused_tick(s: &mut crate::state::GameState) {
     let now = anyos_std::sys::uptime_ms();
+    if s.session.online() {
+        crate::session::read(s);
+        if !s.in_world {
+            return;
+        }
+        advance(s, now);
+        stream(s);
+        show_movers(s, now);
+    }
     let (x, y, z) = s.player.eye_position();
     s.renderer.yaw = s.player.yaw;
     s.renderer.pitch = s.player.pitch;
     s.renderer.render(x, y, z, s.fb_w, s.fb_h, s.settings.shadows_enabled, now);
     blit_frame_to_canvas(s, false);
-    // Time in the menu is no time in the world.
-    s.clock = crate::survival::Clock::default();
-}
-
-/// A cell got a new block or lost one: let go what has no hold any more.
-pub fn changed(s: &mut crate::state::GameState, at: [i32; 3]) {
-    let (x, _, z) = s.player.position();
-    let away = [at[0] as f32 + 0.5 - x, 0.0, at[2] as f32 + 0.5 - z];
-    s.flow.wake(at);
-    s.bodies.collapse(&mut s.world, &mut s.flow, &[at], away);
-}
-
-fn simulate_things(s: &mut crate::state::GameState) {
-    s.bodies.step(&mut s.world, &mut s.flow, STEP);
-    s.flow.step(&mut s.world);
-    let (x, y, z) = s.player.position();
-    let inventory = &mut s.inventory;
-    s.bodies.collect([x, y, z], STEP, |id| inventory.add_block(id));
-    // Falling masonry hurts.
-    for hit in s.bodies.impacts.drain(..) {
-        let far = crate::math::length(crate::math::sub(hit.pos, [x, y + 0.9, z]));
-        if s.vitals.survival && far < 1.4 && hit.speed > 5.0 {
-            s.vitals.health -= hit.speed * 1.5;
-            s.vitals.recovering = 5.0;
-        }
+    if !s.session.online() {
+        // Time in the menu is no time in the world.
+        s.clock = crate::survival::Clock::default();
     }
 }
 
 fn simulate(s: &mut crate::state::GameState) {
     let (x, y, z) = s.player.position();
     let wet = s
+        .sim
         .world
         .get_block(player::floor(x), player::floor(y + 0.3), player::floor(z))
         == block::WATER;
     s.player.update(STEP, wet);
     let (x, y, z) = s.player.eye_position();
     let submerged = s
+        .sim
         .world
         .get_block(player::floor(x), player::floor(y), player::floor(z))
         == block::WATER;
@@ -155,11 +154,14 @@ fn simulate(s: &mut crate::state::GameState) {
         wet,
         submerged,
     ) {
-        s.world.ensure_chunks_around(0, 0, 2);
-        let (x, y, z) = s.world.spawn();
+        s.sim.world.ensure_chunks_around(0, 0, 2);
+        let (x, y, z) = s.sim.world.spawn();
         libphysics_client::physics_init(crate::state::world_query);
         s.player = player::Player::new(x, y, z);
         sync_selected_block(&s.inventory, &mut s.player);
+        if let Some(client) = s.session.guest() {
+            client.send(crate::net::protocol::ToServer::Rescue);
+        }
         s.vitals.rescue();
         s.rescue_notice = 180;
         s.mining_active = false;
@@ -168,58 +170,80 @@ fn simulate(s: &mut crate::state::GameState) {
     s.rescue_notice = s.rescue_notice.saturating_sub(1);
 }
 
-fn run_ingame_tick(s: &mut crate::state::GameState) {
-    let now = anyos_std::sys::uptime_ms();
+/// Run the world up to now. Returns the number of steps.
+fn advance(s: &mut crate::state::GameState, now: u32) -> u32 {
     let steps = s.clock.steps(now);
-    if !s.backpack {
+    // Rummaging in the supplies stops a world without others.
+    if !s.backpack || s.session.online() {
         for _ in 0..steps {
             simulate(s);
-            simulate_things(s);
+            crate::session::step(s);
         }
     }
+    steps
+}
 
+/// Land around everybody, and meshes where the player of this machine is.
+fn stream(s: &mut crate::state::GameState) {
     let (px, _, pz) = s.player.position();
-    let view_chunks = (s.renderer.fog_distance / 16.0) as i32 + 1;
-    s.world.stream(
-        player::floor(px),
-        player::floor(pz),
-        view_chunks.min(s.renderer.max_chunk_radius()),
-        |x, z| {
-            s.renderer.remove_chunk(x, z);
-        },
-    );
-
-    let mut dirty_keys = [None; 2];
-    let mut dirty_count = 0usize;
-    for (&key, chunk) in &s.world.chunks {
-        if chunk.dirty {
-            dirty_keys[dirty_count] = Some(key);
-            dirty_count += 1;
-            if dirty_count >= dirty_keys.len() {
-                break;
-            }
-        }
+    let (px, pz) = (player::floor(px), player::floor(pz));
+    let view = ((s.renderer.fog_distance / 16.0) as i32 + 1).min(s.renderer.max_chunk_radius());
+    // One ring more than is drawn, so that every border is known.
+    let mut places = alloc::vec![(px, pz, view + 1)];
+    if let crate::session::Session::Host { server, .. } = &s.session {
+        places.extend(server.people().map(|p| (player::floor(p.pos[0]), player::floor(p.pos[2]), 3)));
     }
-    for key in dirty_keys.iter().copied() {
-        let Some((cx, cz)) = key else {
-            break;
-        };
-        let m = mesh::build_chunk_mesh(&s.world, cx, cz);
+    s.sim.world.stream_around(&places, 1, |x, z| s.renderer.remove_chunk(x, z));
+    mesh_dirty(s, (px >> 4, pz >> 4), view);
+}
+
+/// New meshes for at most two changed chunks, the nearest first.
+fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) {
+    for _ in 0..2 {
+        let world = &s.sim.world;
+        let next = world
+            .chunks
+            .iter()
+            .filter(|(_, chunk)| chunk.dirty)
+            .map(|(&(x, z), _)| ((x - px).pow(2) + (z - pz).pow(2), x, z))
+            .filter(|&(_, x, z)| (x - px).abs().max((z - pz).abs()) <= view && world.enclosed(x, z))
+            .min();
+        let Some((_, cx, cz)) = next else { return };
+        let m = mesh::build_chunk_mesh(&s.sim.world, cx, cz);
         s.renderer.upload_chunk(cx, cz, m);
-        if let Some(chunk) = s.world.chunks.get_mut(&(cx, cz)) {
+        if let Some(chunk) = s.sim.world.chunks.get_mut(&(cx, cz)) {
             chunk.dirty = false;
         }
     }
+}
+
+fn show_movers(s: &mut crate::state::GameState, now: u32) {
+    let (x, y, z) = s.player.position();
+    let mut others = s.session.others();
+    // Nobody wants to look into a head that stands in the same place.
+    others.retain(|o| crate::math::length(crate::math::sub(o.pos, [x, y, z])) > 0.7);
+    s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.life.creatures, &others, now);
+}
+
+fn run_ingame_tick(s: &mut crate::state::GameState) {
+    let now = anyos_std::sys::uptime_ms();
+    crate::session::read(s);
+    if !s.in_world {
+        return;
+    }
+    let steps = advance(s, now);
+    crate::session::forget_old_talk(s, now);
+    stream(s);
 
     let (ex, ey, ez) = s.player.eye_position();
-    let ray_hit = player::raycast(&s.world, ex, ey, ez, s.player.yaw, s.player.pitch);
+    let ray_hit = player::raycast(&s.sim.world, ex, ey, ez, s.player.yaw, s.player.pitch);
     update_mining(s, ray_hit.as_ref(), STEP * steps as f32);
     sync_selected_block(&s.inventory, &mut s.player);
     if let Some(mut demo) = s.demo.take() {
         demo.play(s, now);
         s.demo = Some(demo);
     }
-    s.renderer.movers.build(&s.world, &s.bodies, now);
+    show_movers(s, now);
     s.renderer.yaw = s.player.yaw;
     s.renderer.pitch = s.player.pitch;
     s.renderer
@@ -236,16 +260,8 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     if now.wrapping_sub(s.autosave_at_ms) >= 1 << 31 || s.current_world_id.is_empty() {
         return;
     }
-    if let Some(player) = crate::state::current_player_snapshot(s) {
-        let _ = save::save_runtime_world(
-            &s.current_world_id,
-            &s.current_world_name,
-            &s.world,
-            &player,
-            &s.inventory,
-        );
-        s.autosave_at_ms = now.wrapping_add(4000);
-    }
+    crate::save_if_needed(s);
+    s.autosave_at_ms = now.wrapping_add(15_000);
 }
 
 fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
@@ -300,6 +316,7 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
 
 fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
     if draw_hud {
+        crate::ui::draw_company(s);
         let mining_block = s.mining_target.map(|target| target.block_id);
         crate::ui::draw_hud(
             &s.canvas,
@@ -327,7 +344,7 @@ fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHi
         reset_mining(s);
         return;
     };
-    let block_id = s.world.get_block(hit.x, hit.y, hit.z);
+    let block_id = s.sim.world.get_block(hit.x, hit.y, hit.z);
     let target = MiningTarget {
         x: hit.x,
         y: hit.y,
@@ -348,11 +365,7 @@ fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHi
 
     s.mining_progress = (s.mining_progress + dt / break_time).min(1.0);
     if s.mining_progress >= 1.0 {
-        s.world.set_block(target.x, target.y, target.z, block::AIR);
-        let middle = [target.x as f32 + 0.5, target.y as f32 + 0.5, target.z as f32 + 0.5];
-        s.bodies.drop_item(target.block_id, middle);
-        s.bodies.chips(target.block_id, middle, 14, 2.4);
-        changed(s, [target.x, target.y, target.z]);
+        crate::session::dig(s, [target.x, target.y, target.z]);
         reset_mining(s);
     }
 }

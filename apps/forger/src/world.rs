@@ -105,7 +105,7 @@ impl Chunk {
 pub struct World {
     pub chunks: BTreeMap<(i32, i32), Chunk>,
     pub seed: u32,
-    resident: Option<(i32, i32, i32)>,
+    resident: alloc::vec::Vec<(i32, i32, i32)>,
     pub modifications: BTreeMap<(i32, i32, i32), u8>,
     /// Changes not told to guests yet. Whoever hosts takes them out.
     pub journal: alloc::vec::Vec<([i32; 3], u8)>,
@@ -117,7 +117,7 @@ impl World {
         World {
             chunks: BTreeMap::new(),
             seed,
-            resident: None,
+            resident: alloc::vec::Vec::new(),
             modifications: BTreeMap::new(),
             journal: alloc::vec::Vec::new(),
             hosting: false,
@@ -336,7 +336,7 @@ impl World {
         }
 
         self.chunks.insert((cx, cz), chunk);
-        self.resident = None;
+        self.resident.clear();
         self.dirty_borders(cx, cz);
 
         // Tree pass (after chunk is inserted so we can read block data)
@@ -444,18 +444,22 @@ impl World {
         }
     }
 
-    /// Keep a one-chunk margin to avoid allocating and dropping the same VBOs
-    /// on every crossing of a chunk boundary. Edits live outside the cache.
-    pub fn stream(&mut self, px: i32, pz: i32, radius: i32, mut evict: impl FnMut(i32, i32)) {
-        let center = (chunk_coord(px), chunk_coord(pz), radius);
-        if self.resident == Some(center) {
+    /// Keep the land around some places: x, z and a radius in chunks. What
+    /// lies more than a chunk further out is forgotten, edits live outside of
+    /// the cache. The ground below a place comes at once, everything else
+    /// `budget` chunks at a time, nearest first, so that walking never stops
+    /// the picture.
+    pub fn stream_around(&mut self, places: &[(i32, i32, i32)], budget: usize, mut evict: impl FnMut(i32, i32)) {
+        let centers: alloc::vec::Vec<_> = places.iter().map(|&(x, z, r)| (chunk_coord(x), chunk_coord(z), r)).collect();
+        if self.resident == centers {
             return;
         }
+        let far = |(x, z): (i32, i32), c: &(i32, i32, i32)| (x - c.0).abs().max((z - c.1).abs());
         let mut expired = alloc::vec::Vec::new();
-        self.chunks.retain(|&(x, z), _| {
-            let keep = (x - center.0).abs().max((z - center.1).abs()) <= radius + 1;
+        self.chunks.retain(|&key, _| {
+            let keep = centers.iter().any(|c| far(key, c) <= c.2 + 1);
             if !keep {
-                expired.push((x, z));
+                expired.push(key);
             }
             keep
         });
@@ -463,8 +467,39 @@ impl World {
             evict(x, z);
             self.dirty_borders(x, z);
         }
-        self.ensure_chunks_around(px, pz, radius);
-        self.resident = Some(center);
+        let mut missing = alloc::vec::Vec::new();
+        for c in &centers {
+            for z in -c.2..=c.2 {
+                for x in -c.2..=c.2 {
+                    let key = (c.0 + x, c.1 + z);
+                    if !self.chunks.contains_key(&key) {
+                        missing.push((x * x + z * z, key));
+                    }
+                }
+            }
+        }
+        missing.sort_unstable();
+        missing.dedup();
+        let mut left = budget;
+        let mut done = true;
+        for (distance, (x, z)) in missing {
+            if distance > 2 {
+                if left == 0 {
+                    done = false;
+                    break;
+                }
+                left -= 1;
+            }
+            self.generate_chunk(x, z);
+        }
+        if done {
+            self.resident = centers;
+        }
+    }
+
+    /// All four neighbours are there, so the borders of a mesh are final.
+    pub fn enclosed(&self, cx: i32, cz: i32) -> bool {
+        [(cx - 1, cz), (cx + 1, cz), (cx, cz - 1), (cx, cz + 1)].iter().all(|key| self.chunks.contains_key(key))
     }
 
     pub fn ensure_chunks_around(&mut self, px: i32, pz: i32, radius: i32) {
