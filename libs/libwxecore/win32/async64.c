@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// PE32+ user APCs and extended file transfers. Transfers finish inline in
-// the kernel. Their completion routine runs in the next alertable wait.
+// PE32+ user APCs and extended file transfers. Transfers of files finish
+// inline in the kernel, those of pipes may stay pending. Their completion
+// routine runs in the next alertable wait.
 #include "dispatcher.h"
 typedef DispatchHandle ApcHandle;
 DISPATCH_IMPORT u32 GetLastError(void);
@@ -25,8 +26,12 @@ typedef struct {
     uint64_t status, bytes, offset;
     DispatchHandle event;
 } Overlapped;
+DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
+int submit_pipe_routine(uintptr_t, uintptr_t, void *, u32, void *, int, void *);
 static int extended(DispatchHandle h, void *data, u32 n, Overlapped *ov, void *routine, int write) {
     if (!ov || !routine) return fail(87);
+    uintptr_t ticket = h >> 24 == 0x52 && WxeNamedPipe(15, h, 0, NULL) ? WxeNamedPipe(8, h, 0, NULL) : 0;
+    if (ticket) return submit_pipe_routine(h, ticket, data, n, ov, write, routine);
     // The event member belongs to the application in these calls.
     Overlapped record = {0, 0, ov->offset, 0};
     int ok = write ? WxeWriteFile(h, data, n, NULL, &record) : ReadFile(h, data, n, NULL, &record);

@@ -102,14 +102,23 @@ void wxe_drop_apcs(void) {
     }
     leave();
 }
+static void wake(uint32_t thread) {
+    enter();
+    for (Sleeper *s = sleepers; s; s = s->next)
+        if (s->thread == thread) SetEvent(s->event);
+    leave();
+}
+// The routine of a transfer that ended while its thread went on.
+int wxe_queue_transfer(uint32_t thread, void *routine, uint32_t error, uint32_t bytes, void *ov) {
+    if (!queue_apc(thread, routine, 1, error, bytes, (uintptr_t)ov)) return 0;
+    wake(thread);
+    return 1;
+}
 uint32_t WIN(QueueUserAPC, 12) QueueUserAPC(void *proc, ApcHandle thread, uintptr_t data) {
     if (!proc) return fail(87);
     uint32_t id = wxe_apc_thread(thread);
     if (!id) return 0;
     if (!queue_apc(id, proc, 0, data, 0, 0)) return 0;
-    enter();
-    for (Sleeper *s = sleepers; s; s = s->next)
-        if (s->thread == id) SetEvent(s->event);
-    leave();
+    wake(id);
     return 1;
 }

@@ -73,8 +73,11 @@ int wxe_overlapped(u32 h, const void *data, u32 n, u32 *done, void *overlap, int
     return ok;
 }
 // The event member belongs to the application in the extended calls.
+int submit_pipe_routine(u32, u32, void *, u32, void *, int, void *);
 static int extended(u32 h, const void *data, u32 n, Overlapped *ov, void *routine, int write) {
     if (!ov || !routine) return fail(87);
+    u32 ticket = h >> 24 == 0x52 && wxe_call(0x30d, 15, h, 0, 0) ? (u32)wxe_call(0x30d, 8, h, 0, 0) : 0;
+    if (ticket) return submit_pipe_routine(h, ticket, (void *)data, n, ov, write, routine);
     return positioned(h, data, n, NULL, ov, write) &&
            queue_apc(GetCurrentThreadId(), routine, 1, 0, ov->bytes, U(ov));
 }

@@ -7,7 +7,8 @@ trap 'rm -rf "$work"' EXIT
 names="ExitProcess:4 GetLastError:0 CreateNamedPipeW:32 ConnectNamedPipe:8 DisconnectNamedPipe:4 SetNamedPipeHandleState:16
 GetNamedPipeHandleStateW:28 PeekNamedPipe:24 WaitNamedPipeW:8 TransactNamedPipe:28 CreateFileW:28 ReadFile:20 WriteFile:20
 CloseHandle:4 CreateEventW:16 WaitForSingleObject:8 GetOverlappedResult:16 CancelIoEx:8 CreateIoCompletionPort:16
-GetQueuedCompletionStatus:20 CreateThread:24 GetExitCodeThread:8 Sleep:4"
+GetQueuedCompletionStatus:20 CreateThread:24 GetExitCodeThread:8 Sleep:4
+SleepEx:8 SetLastError:4 CancelIo:4 ReadFileEx:20 WriteFileEx:20"
 build() {
     printf 'LIBRARY kernel32.dll\nEXPORTS\n' >"$work/k.def"
     for n in $names; do

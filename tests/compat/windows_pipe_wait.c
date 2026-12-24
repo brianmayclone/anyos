@@ -33,6 +33,12 @@ I int API GetQueuedCompletionStatus(H, U *, uintptr_t *, Overlapped **, U);
 I H API CreateThread(void *, uintptr_t, U(API *)(void *), void *, U, U *);
 I int API GetExitCodeThread(H, U *);
 I void API Sleep(U);
+I U API SleepEx(U, int);
+I void API SetLastError(U);
+I int API CancelIo(H);
+typedef void(API *Routine)(U, U, Overlapped *);
+I int API ReadFileEx(H, void *, U, Overlapped *, Routine);
+I int API WriteFileEx(H, const void *, U, Overlapped *, Routine);
 #define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
 #define PIPE L"\\\\.\\pipe\\anyos-wait"
 #define NONE ((H)-1)
@@ -43,6 +49,15 @@ static U API answer(void *arg) {
     U n = 0;
     if (!ReadFile((H)arg, text, 8, &n, 0) || n != 4) return 1;
     return !WriteFile((H)arg, "reply!", 6, &n, 0) || n != 6;
+}
+
+static U ran, last_error, last_bytes;
+static Overlapped *last_record;
+static void API note(U error, U bytes, Overlapped *ov) {
+    ++ran;
+    last_error = error;
+    last_bytes = bytes;
+    last_record = ov;
 }
 
 enum { LONG = 3000001 };
@@ -176,5 +191,31 @@ void entry(void) {
     CHECK(74, WriteFile(server, sent, LONG, &n, 0) && n == LONG);
     for (U i = 0; i < LONG; i++) got[i] = 0;
     CHECK(75, ReadFile(client, got, LONG, &n, 0) && n == LONG && same());
+    CloseHandle(client);
+    CloseHandle(server);
+
+    // Completion routines: a started transfer succeeds and keeps the last
+    // error, its routine runs once the thread waits for one. The event member
+    // is the application's own.
+    server = CreateNamedPipeW(PIPE, DUPLEX | OVERLAPPED_FLAG, MESSAGES, 1, 4096, 4096, 0, 0);
+    client = CreateFileW(PIPE, GENERIC, 0, 0, 3, 0, 0);
+    CHECK(80, server != NONE && client != NONE);
+    Overlapped mine = {.event = 0x1234};
+    char part[8] = {0};
+    SetLastError(77);
+    CHECK(81, ReadFileEx(server, part, 4, &mine, note) && GetLastError() == 77 && !ran);
+    CHECK(82, !SleepEx(20, 1) && !ran);
+    CHECK(83, WriteFile(client, "abcdef", 6, &n, 0) && n == 6);
+    Sleep(50);
+    CHECK(84, !ran && SleepEx(5000, 1) == 0xc0 && ran == 1 && last_error == 234 && last_bytes == 4 && last_record == &mine);
+    CHECK(85, part[0] == 'a' && part[3] == 'd' && mine.event == 0x1234);
+    // What is already there still reports through the routine.
+    CHECK(86, ReadFileEx(server, part, 8, &mine, note) && ran == 1 && SleepEx(5000, 1) == 0xc0);
+    CHECK(87, ran == 2 && !last_error && last_bytes == 2 && part[0] == 'e');
+    CHECK(88, WriteFileEx(server, "xy", 2, &mine, note) && SleepEx(5000, 1) == 0xc0 && ran == 3 && !last_error && last_bytes == 2);
+    CHECK(89, ReadFile(client, part, 8, &n, 0) && n == 2 && part[1] == 'y');
+    CHECK(90, ReadFileEx(server, part, 8, &mine, note) && CancelIo(server) && SleepEx(5000, 1) == 0xc0 && ran == 4 && last_error == 995);
+    CHECK(91, ReadFileEx(server, part, 8, &mine, note) && CloseHandle(client) && SleepEx(5000, 1) == 0xc0 && ran == 5 && last_error == 109);
+    CHECK(92, !ReadFileEx(server, part, 8, &mine, note) && GetLastError() == 109 && ran == 5);
     ExitProcess(0);
 }

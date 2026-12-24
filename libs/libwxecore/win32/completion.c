@@ -196,6 +196,7 @@ typedef struct {
     uint64_t args[2];
     u32 owner;
     u32 write, done; // Bytes of a write that the pipe has already taken
+    void *routine;   // Runs in an alertable wait of the owner instead of a signal
 } PipeRead;
 enum { OV_EVENT = sizeof(void *) == 4 ? 4 : 3 }; // hEvent of OVERLAPPED
 static PipeRead pending[128];
@@ -207,11 +208,16 @@ static void lock_reads(void) {
 }
 static void unlock_reads(void) { __atomic_store_n(&pending_lock, 0, __ATOMIC_RELEASE); }
 
+int wxe_queue_transfer(u32 thread, void *routine, u32 error, u32 bytes, void *ov);
 static void finish_read(PipeRead *r, u32 bytes, u32 error) {
     uintptr_t status = !error ? 0 : error == 995 ? 0xc0000120u :
         error == 109 ? 0xc000014bu : error == 234 ? 0x80000005u : 0xc0070000u | error;
     r->ov[1] = bytes;
     __atomic_store_n(r->ov, status, __ATOMIC_RELEASE);
+    if (r->routine) {
+        wxe_queue_transfer(r->owner, r->routine, error, bytes, r->ov);
+        return;
+    }
     if (r->event) SetEvent(r->event);
     if (r->port) post_packet(r->port, bytes, r->key, (uintptr_t)r->ov, error);
 }
@@ -299,11 +305,12 @@ static int admit(const uintptr_t *ov) {
     return fail(error);
 }
 
-int submit_pipe_transfer(uintptr_t file, uintptr_t ticket, const uint64_t *binding,
-                         void *data, u32 len, uintptr_t *ov, u32 *count, int write) {
+static int submit(uintptr_t file, uintptr_t ticket, const uint64_t *binding, void *data, u32 len,
+                  uintptr_t *ov, u32 *count, int write, void *routine) {
     if (!admit(ov)) return 0;
-    PipeRead r = {file, ticket, 0, (uintptr_t)binding[0], (uintptr_t)binding[1], ov, ov[OV_EVENT],
-                  {(uintptr_t)data, len}, GetCurrentThreadId(), (u32)write, 0};
+    // The event member belongs to the application if there is a routine.
+    PipeRead r = {file, ticket, 0, (uintptr_t)binding[0], (uintptr_t)binding[1], ov, routine ? 0 : ov[OV_EVENT],
+                  {(uintptr_t)data, len}, GetCurrentThreadId(), (u32)write, 0, routine};
     if (!prepare(&r)) {
         unlock_reads();
         return 0;
@@ -324,6 +331,22 @@ int submit_pipe_transfer(uintptr_t file, uintptr_t ticket, const uint64_t *bindi
     if (count) *count = 0;
     return enqueue(&r);
 }
+int submit_pipe_transfer(uintptr_t file, uintptr_t ticket, const uint64_t *binding,
+                         void *data, u32 len, uintptr_t *ov, u32 *count, int write) {
+    return submit(file, ticket, binding, data, len, ov, count, write, NULL);
+}
+// ReadFileEx and WriteFileEx on a pipe opened for overlapped transfers. They
+// succeed as soon as the transfer has started and leave the last error alone.
+int submit_pipe_routine(uintptr_t file, uintptr_t ticket, void *data, u32 len, void *ov, int write, void *routine) {
+    static const uint64_t unbound[2];
+    u32 before = GetLastError();
+    if (!submit(file, ticket, unbound, data, len, ov, NULL, write, routine)) {
+        u32 error = GetLastError();
+        if (error != 997 && error != 234) return 0;
+    }
+    SetLastError(before);
+    return 1;
+}
 
 // ConnectNamedPipe on an overlapped pipe: request is the kernel's number for
 // this wait, binding the completion port or NULL.
@@ -331,7 +354,7 @@ int submit_pipe_connection(uintptr_t file, uintptr_t ticket, uintptr_t request,
                            const uint64_t *binding, uintptr_t *ov) {
     if (!admit(ov)) return 0;
     PipeRead r = {file, ticket, request, binding ? (uintptr_t)binding[0] : 0, binding ? (uintptr_t)binding[1] : 0,
-                  ov, ov[OV_EVENT], {0, 0}, GetCurrentThreadId(), 0, 0};
+                  ov, ov[OV_EVENT], {0, 0}, GetCurrentThreadId(), 0, 0, NULL};
     if (!prepare(&r)) {
         unlock_reads();
         return 0;
