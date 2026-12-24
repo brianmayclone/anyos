@@ -902,21 +902,6 @@ pub fn is_thread_stopped(tid: u32) -> bool {
     false
 }
 
-/// The threads of all programs that have not ended (for system shutdown).
-pub fn all_user_tids() -> Vec<u32> {
-    let guard = SCHEDULER.lock();
-    if let Some(sched) = guard.as_ref() {
-        sched
-            .threads
-            .iter()
-            .filter(|t| t.is_user && t.state != ThreadState::Terminated)
-            .map(|t| t.tid)
-            .collect()
-    } else {
-        Vec::new()
-    }
-}
-
 #[cfg(feature = "kunit")]
 pub fn kunit_signal_return_cache(ctx: &mut crate::kunit::TestContext) {
     use crate::ipc::signal::{SIGCHLD, SIGUSR1};

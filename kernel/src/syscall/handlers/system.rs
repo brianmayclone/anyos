@@ -1089,24 +1089,10 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     crate::serial_println!("kernel: displaying {} screen...", action);
     crate::drivers::shutdown_screen::show(is_reboot);
 
-    // ── Phase 4: Kill all remaining user threads ──
-    // With other CPUs halted and interrupts off, kill_thread cannot cascade-kill
-    // our own thread via the scheduler. Threads of the kernel go on, they may
-    // hold what the last sync needs.
-    let my_tid = crate::task::scheduler::current_tid();
-    let tids = crate::task::scheduler::all_user_tids();
-    let mut killed = 0u32;
-    for &tid in &tids {
-        if tid == my_tid {
-            continue;
-        }
-        if crate::task::scheduler::kill_thread(tid) == 0 {
-            killed += 1;
-        }
-    }
-    if killed > 0 {
-        crate::serial_println!("kernel: terminated {} threads", killed);
-    }
+    // ── Phase 4: Stop all remaining user threads ──
+    // Threads of the kernel go on, they may hold what the last sync needs.
+    let stopped = crate::task::scheduler::stop_user_threads();
+    crate::serial_println!("kernel: stopped {} threads", stopped);
 
     // ── Phase 5: Final filesystem sync ──
     // Flush any remaining kernel-side block cache and storage write caches.

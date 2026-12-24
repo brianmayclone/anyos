@@ -1147,6 +1147,28 @@ pub fn kill_thread(tid: u32) -> u32 {
     end_thread(tid, None)
 }
 
+/// No user thread but the caller runs any more. For the way to power off,
+/// with the other processors halted: nothing that the threads own is released,
+/// because a halted processor may hold the lock of a connection or a pipe.
+pub(crate) fn stop_user_threads() -> usize {
+    let own = super::current_tid();
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return 0 };
+    let mut stopped = 0;
+    for i in 0..sched.threads.len() {
+        let thread = &sched.threads[i];
+        let tid = thread.tid;
+        if !thread.is_user || thread.is_idle || tid == own || thread.state == ThreadState::Terminated {
+            continue;
+        }
+        // No tick: the reaper leaves the thread alone.
+        sched.threads[i].state.set(ThreadState::Terminated);
+        sched.remove_from_all_queues(tid);
+        stopped += 1;
+    }
+    stopped
+}
+
 /// The same for a task that may be writing to a disk. Not for callers that
 /// hold a file system lock or have stopped the other processors.
 pub(crate) fn kill_thread_calmly(tid: u32) -> u32 {
