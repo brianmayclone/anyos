@@ -269,7 +269,7 @@ class Builder:
                             ["-fvisibility=hidden", "-DHAVE_CONFIG_H", "-I", HERE / "curl", "-I", party / "curl/include", "-I", party / "curl/lib",
                              "-I", party / "zlib", "-I", party / "bearssl/inc", *self.system])
         terminal = self.objects("terminal", [HERE / "terminal/termcap.c"], self.system)
-        opengl = self.objects("opengl", [HERE / "opengl/cgl.c"], self.system)
+        opengl = self.objects("opengl", sorted((HERE / "opengl").glob("*.c")), self.system)
         xml = [HERE / "xml", party / "libxml2/include", party / "libxslt"]
         flags = ["-DHAVE_CONFIG_H", *(a for i in xml for a in ("-I", i)), "-I", party / "zlib", *self.system]
         xslt = self.objects("xslt", sorted((party / "libxslt/libxslt").glob("*.c")), flags)

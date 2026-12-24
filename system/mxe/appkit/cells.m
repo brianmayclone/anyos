@@ -64,6 +64,9 @@ static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey
 // A pull-down can show an item that is not in its menu.
 - (NSMenuItem *)menuItem { return _shown; } - (void)setMenuItem:(NSMenuItem *)i { [i retain]; [_shown release]; _shown = i; if ([_view isKindOfClass:[NSPopUpButton class]]) [(NSPopUpButton *)_view _showItem:i]; }
 - (BOOL)usesItemFromMenu { return !_fixed; } - (void)setUsesItemFromMenu:(BOOL)y { _fixed = !y; } - (void)dealloc { [_shown release]; [super dealloc]; }
+- (id)initTextCell:(NSString *)t pullsDown:(BOOL)y { if ((self = [super initTextCell:t])) _down = y; return self; }
+- (id)initTextCell:(NSString *)t { return [self initTextCell:t pullsDown:NO]; }
+- (BOOL)pullsDown { return _down; } - (void)setPullsDown:(BOOL)y { _down = y; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) _chosen = [c decodeObjectForKey:@"NSMenuItem"], _down = [c decodeBoolForKey:@"NSPullDown"]; return self; }
 @end
 @interface NSImageCell : NSCell { @public NSInteger _scale, _place, _look; }

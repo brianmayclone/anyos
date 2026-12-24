@@ -39,3 +39,22 @@ static CTFontSymbolicTraits traits(NSFontTraitMask t) { return (t & NSItalicFont
 - (NSFontTraitMask)traitsOfFont:(NSFont *)f { CTFontSymbolicTraits t = CTFontGetSymbolicTraits((CTFontRef)f); return (t & kCTFontItalicTrait ? NSItalicFontMask : 0) | (t & kCTFontBoldTrait ? NSBoldFontMask : 0) | (t & kCTFontMonoSpaceTrait ? NSFixedPitchFontMask : 0); }
 - (NSFont *)fontWithFamily:(NSString *)n traits:(NSFontTraitMask)t weight:(NSInteger)w size:(CGFloat)s { NSFont *f = [NSFont fontWithName:n size:s]; return f ? [self convertFont:f toHaveTrait:t | (w >= 9 ? NSBoldFontMask : 0)] : nil; }
 @end
+
+@implementation NSFontManager (Members)
+- (NSInteger)weightOfFont:(NSFont *)f { return [self traitsOfFont:f] & NSBoldFontMask ? 9 : 5; }
+// Each one: the name of the font, that of the style, its weight and its traits.
+- (NSArray *)availableMembersOfFontFamily:(NSString *)family {
+  CTFontDescriptorRef d = CTFontDescriptorCreateWithAttributes((CFDictionaryRef)[NSDictionary dictionaryWithObject:family forKey:(id)kCTFontFamilyNameAttribute]);
+  NSArray *all = [(NSArray *)CTFontDescriptorCreateMatchingFontDescriptors(d, NULL) autorelease];
+  NSMutableArray *members = [NSMutableArray array];
+  CFRelease(d);
+  for (id one in all) {
+    CTFontRef f = CTFontCreateWithFontDescriptor((CTFontDescriptorRef)one, 12, NULL);
+    if (!f) continue;
+    NSString *style = [(NSString *)CTFontCopyName(f, kCTFontStyleNameKey) autorelease];
+    [members addObject:[NSArray arrayWithObjects:[(NSFont *)f fontName], style ? style : @"Regular", [NSNumber numberWithInteger:[self weightOfFont:(NSFont *)f]], [NSNumber numberWithUnsignedInteger:[self traitsOfFont:(NSFont *)f]], nil]];
+    CFRelease(f);
+  }
+  return [members count] ? members : nil;
+}
+@end

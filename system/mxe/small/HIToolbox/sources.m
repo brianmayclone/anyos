@@ -1,5 +1,6 @@
 // More about the sources of input: only keyboard layouts exist, and every one
-// can write ASCII. Documents for input methods keep no properties.
+// can write ASCII. There is one document for input methods, always the active
+// one, and its properties change nothing.
 #include <CoreFoundation/CoreFoundation.h>
 const CFStringRef kTISPropertyBundleID = CFSTR("TISPropertyBundleID");
 const CFStringRef kTISPropertyInputSourceIsASCIICapable = CFSTR("TISPropertyInputSourceIsASCIICapable");
@@ -15,9 +16,9 @@ CFTypeRef TISCopyCurrentASCIICapableKeyboardLayoutInputSource(void) { return TIS
 CFArrayRef TISCreateASCIICapableInputSourceList(void) { return TISCreateInputSourceList(NULL, false); }
 UInt32 KBGetLayoutType(SInt16 keyboard) { return 'ISO '; }
 enum { NO_DOCUMENT = -2500, NOT_FOUND = -2510 };
-void *TSMGetActiveDocument(void) { return NULL; }
-OSStatus TSMSetDocumentProperty(void *d, UInt32 k, UInt32 n, const void *v) { return NO_DOCUMENT; }
-OSStatus TSMGetDocumentProperty(void *d, UInt32 k, UInt32 n, UInt32 *size, void *v) { return NO_DOCUMENT; }
-OSStatus TSMRemoveDocumentProperty(void *d, UInt32 k) { return NO_DOCUMENT; }
+void *TSMGetActiveDocument(void) { static int document; return &document; }
+OSStatus TSMSetDocumentProperty(void *d, UInt32 k, UInt32 n, const void *v) { return d ? 0 : NO_DOCUMENT; }
+OSStatus TSMGetDocumentProperty(void *d, UInt32 k, UInt32 n, UInt32 *size, void *v) { return d ? NOT_FOUND : NO_DOCUMENT; }
+OSStatus TSMRemoveDocumentProperty(void *d, UInt32 k) { return d ? 0 : NO_DOCUMENT; }
 // Controls of the older toolbox are not drawn; AppKit draws those of programs.
 OSStatus HIThemeDrawButton(const void *place, const void *info, void *context, UInt32 orientation, void *label) { return -4; }

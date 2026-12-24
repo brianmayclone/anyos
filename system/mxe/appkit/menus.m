@@ -22,3 +22,13 @@ static BOOL uses_user_keys = YES;
 @implementation NSWindow (NSCurrentEvent)
 - (NSEvent *)currentEvent { return [NSApp currentEvent]; }
 @end
+
+// Programs of others add nothing to a menu, and it reads from left to right.
+@implementation NSMenu (NSContextMenus)
+- (BOOL)allowsContextMenuPlugIns { return NO; }
+- (void)setAllowsContextMenuPlugIns:(BOOL)y {}
+- (NSInteger)userInterfaceLayoutDirection { return 0; }
+- (void)setUserInterfaceLayoutDirection:(NSInteger)d {}
+- (void)cancelTracking {}
+- (void)cancelTrackingWithoutAnimation {}
+@end

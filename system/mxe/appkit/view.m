@@ -91,7 +91,7 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
 - (void)removeFromSuperviewWithoutNeedingDisplay { [self removeFromSuperview]; }
 - (void)replaceSubview:(NSView *)v with:(NSView *)w { if (!w || v->_superview != self) return; [self addSubview:w positioned:1 relativeTo:v]; [v removeFromSuperview]; }
 - (void)setSubviews:(NSArray *)a { for (NSView *v in [self subviews]) if (![a containsObject:v]) [v removeFromSuperview]; for (NSView *v in a) [self addSubview:v]; }
-- (void)_moveTo:(NSWindow *)w { if (_window != w) { [self viewWillMoveToWindow:w]; _window = w; [self _realize]; for (NSView *v in [self subviews]) [v _moveTo:w]; [self viewDidMoveToWindow]; } else { [self _realize]; for (NSView *v in _subviews) [v _moveTo:w]; } }
+- (void)_moveTo:(NSWindow *)w { if (_window != w) { [self viewWillMoveToWindow:w]; _window = w; [self _realize]; for (NSView *v in [self subviews]) [v _moveTo:w]; [self viewDidMoveToWindow]; } else { [self _realize]; for (NSView *v in [self subviews]) [v _moveTo:w]; } }
 - (void)viewWillMoveToWindow:(NSWindow *)w { } - (void)viewDidMoveToWindow { } - (void)viewWillMoveToSuperview:(NSView *)v { } - (void)viewDidMoveToSuperview { } - (void)didAddSubview:(NSView *)v { } - (void)willRemoveSubview:(NSView *)v { } - (void)viewDidHide { } - (void)viewDidUnhide { } - (void)viewWillStartLiveResize { } - (void)viewDidEndLiveResize { } - (void)updateTrackingAreas { } - (void)resetCursorRects { }
 
 // ---- Geometry
@@ -132,7 +132,8 @@ static CGAffineTransform between(NSView *a, NSView *b) { if (a == b) return CGAf
 - (BOOL)needsDisplay { return _dirty; } - (void)_display:(BOOL)y { _dirty = y; if (y) { if ([self _fillsLayer]) [_layer setNeedsDisplay]; redraw_later(); } }
 // Subclasses may call either one from the other.
 - (void)setNeedsDisplay:(BOOL)y { [self _display:y]; } - (void)setNeedsDisplayInRect:(NSRect)r { [self _display:YES]; }
-- (void)display { _dirty = YES; [self displayIfNeeded]; } - (void)displayIfNeeded { [self layoutSubtreeIfNeeded]; [self _drawAll]; } - (void)_drawAll { [self _draw]; for (NSView *v in _subviews) [v _drawAll]; }
+- (void)display { _dirty = YES; [self displayIfNeeded]; } - (void)displayIfNeeded { [self layoutSubtreeIfNeeded]; [self _drawAll]; } // Drawing may change the views below.
+- (void)_drawAll { [self _draw]; for (NSView *v in [self subviews]) [v _drawAll]; }
 - (BOOL)_draws { return own(self, @selector(drawRect:), [NSView class]); }
 // The desktop reads a picture while the next one is made already, so it only gets finished ones.
 static uint32_t *spare; static size_t spare_size; // of the last picture, for the next one

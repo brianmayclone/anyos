@@ -2,6 +2,7 @@
 // a window with a triangle open.
 #import <AppKit/AppKit.h>
 #include <dlfcn.h>
+#include <IOSurface/IOSurface.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -29,6 +30,41 @@ static E shader(E kind, const char *text) { E s = glCreateShader(kind); glShader
 static E program(const char *v, const char *f) { E p = glCreateProgram(); glAttachShader(p, shader(0x8B31, v)); glAttachShader(p, shader(0x8B30, f)); glLinkProgram(p); I ok = 0; glGetProgramiv(p, 0x8B82, &ok); CHECK(ok); return p; }
 static void triangle(E p) { static const F at[] = {-1, -1, 3, -1, -1, 3}; E b; glGenBuffers(1, &b); glBindBuffer(0x8892, b); glBufferData(0x8892, sizeof at, at, 0x88E4); glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, 0x1406, 0, 0, NULL); glUseProgram(p); glDrawArrays(4, 0, 3); }
 
+extern int CGLTexImageIOSurface2D(void *, E, E, I, I, E, E, IOSurfaceRef, E);
+extern void glFlush(void), glDeleteTextures(I, const E *), glDeleteFramebuffers(I, const E *);
+// A texture with the memory of a surface: what is drawn shows there after a flush.
+static void surfaces(void) {
+  IOSurfaceRef s = IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @20, (id)kIOSurfaceHeight: @10, (id)kIOSurfaceBytesPerElement: @4, (id)kIOSurfacePixelFormat: @((unsigned)'BGRA')});
+  E t, f, *pixels = IOSurfaceGetBaseAddress(s);
+  size_t row = IOSurfaceGetBytesPerRow(s) / 4;
+  pixels[0] = 0xff0000ff;
+  glGenTextures(1, &t);
+  glBindTexture(0x84F5, t);
+  CHECK(!CGLTexImageIOSurface2D(CGLGetCurrentContext(), 0x84F5, 0x8058, 20, 10, 0x80E1, 0x8367, s, 0));
+  glGenFramebuffers(1, &f);
+  glBindFramebuffer(0x8D40, f);
+  glFramebufferTexture2D(0x8D40, 0x8CE0, 0x84F5, t, 0);
+  CHECK(glCheckFramebufferStatus(0x8D40) == 0x8CD5);
+  CHECK(near(pixel(0, 0), 0, 0, 255));
+  uint32_t seed = IOSurfaceGetSeed(s);
+  glClearColor(1, .5f, 0, 1);
+  glClear(0x4000);
+  glFlush();
+  CHECK(pixels[0] == 0xffff8000 && pixels[9 * row + 19] == 0xffff8000);
+  CHECK(IOSurfaceGetSeed(s) != seed);
+  // Also when the program has left the framebuffer before.
+  glClearColor(0, 1, 0, 1);
+  glClear(0x4000);
+  glBindFramebuffer(0x8D40, 0);
+  CHECK(pixels[0] == 0xffff8000);
+  glFlush();
+  CHECK(pixels[3 * row + 7] == 0xff00ff00);
+  glDeleteTextures(1, &t);
+  glDeleteFramebuffers(1, &f);
+  CHECK(!glGetError());
+  CFRelease(s);
+}
+
 @interface Picture : NSOpenGLView { @public int prepared, shaped, drawn; }
 @end
 @implementation Picture
@@ -53,6 +89,7 @@ int main(int argc, char **argv) {
     NSOpenGLContext *b = [[NSOpenGLContext alloc] initWithFormat:f shareContext:a]; [b makeCurrentContext]; I bound = 1; glGetIntegerv(0x806A, &bound); CHECK(bound == 0); glBindTexture(0x806F, deep); memset(back, 0, sizeof back); glGetTexImage(0x806F, 0, 0x1908, 0x1401, back); CHECK(back[7] == some);
     NSOpenGLContext *c = [[NSOpenGLContext alloc] initWithFormat:g shareContext:nil]; CHECK(c); [c makeCurrentContext]; I major = 0; glGetIntegerv(0x821B, &major); CHECK(major >= 3); CHECK(glGetStringi(0x1F03, 0)); target(16, 16); E array; glGenVertexArrays(1, &array); glBindVertexArray(array);
     triangle(program("#version 150\nin vec4 at; out vec2 p; void main() { gl_Position = at; p = at.xy; }", "#version 150\nin vec2 p; out vec4 colour; void main() { colour = vec4(p * .5 + .5, 0, 1); }")); E q = pixel(8, 8); CHECK(near(q, 136, 136, 0)); CHECK(!glGetError());
+    surfaces();
     __block BOOL fine = NO; NSThread *t = [[NSThread alloc] initWithBlock:^{ BOOL empty = ![NSOpenGLContext currentContext]; NSOpenGLContext *d = [[NSOpenGLContext alloc] initWithFormat:f shareContext:nil]; [d makeCurrentContext]; target(8, 8); glClearColor(0, 0, 1, 1); glClear(0x4000); fine = empty && near(pixel(1, 1), 0, 0, 255); [NSOpenGLContext clearCurrentContext]; }]; t.stackSize = 1 << 20; [t start]; while (!t.finished) usleep(1000); CHECK(fine); CHECK([NSOpenGLContext currentContext] == c); [NSOpenGLContext clearCurrentContext]; CHECK(!CGLGetCurrentContext());
     NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(200, 200, 320, 240) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO]; w.title = @"OpenGL"; Picture *v = [[Picture alloc] initWithFrame:NSMakeRect(0, 0, 320, 240) pixelFormat:f]; w.contentView = v; [w makeKeyAndOrderFront:nil];
     [NSTimer scheduledTimerWithTimeInterval:.5 repeats:NO block:^(NSTimer *x) { CHECK(v->prepared == 1 && v->shaped >= 1 && v->drawn >= 1); CHECK([v.openGLContext view] == v); int before = v->shaped; [w setContentSize:NSMakeSize(400, 300)]; CHECK(v->shaped > before); }];

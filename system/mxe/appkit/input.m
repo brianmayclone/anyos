@@ -42,7 +42,10 @@ CURSOR(arrowCursor) CURSOR(IBeamCursor) CURSOR(pointingHandCursor) CURSOR(closed
 @implementation NSTextInputContext @synthesize acceptsGlyphInfo, allowedInputSourceLocales, keyboardInputSources, selectedKeyboardInputSource;
 + (NSTextInputContext *)currentInputContext { NSResponder *r = [[NSApp keyWindow] firstResponder]; return [r isKindOfClass:[NSView class]] ? [(NSView *)r inputContext] : nil; }
 - (id)initWithClient:(id)c { if ((self = [super init])) _client = c; return self; } - (void)dealloc { [allowedInputSourceLocales release]; [keyboardInputSources release]; [selectedKeyboardInputSource release]; [super dealloc]; } - (id)client { return _client; }
-- (void)activate {} - (void)deactivate {} - (void)invalidateCharacterCoordinates {} - (void)discardMarkedText { if ([_client respondsToSelector:@selector(unmarkText)]) [_client unmarkText]; }
+- (void)activate {} - (void)deactivate {} - (void)invalidateCharacterCoordinates {} 
+// Keys arrive with their characters, so there is no conversion to give up. The program is
+// not told: many call this from their own unmarkText.
+- (void)discardMarkedText {}
 - (BOOL)handleEvent:(NSEvent *)e { if ([e type] != NSEventTypeKeyDown) return NO; [_client interpretKeyEvents:[NSArray arrayWithObject:e]]; return YES; }
 @end
 static char context_key, bar_key;
@@ -124,3 +127,10 @@ KEPT_NUMBER(BOOL, clipsToBounds, setClipsToBounds, clip_key, boolValue, [NSNumbe
 @implementation NSScrollView (NSElasticity) - (NSInteger)verticalScrollElasticity { return 1; } - (void)setVerticalScrollElasticity:(NSInteger)e {} - (NSInteger)horizontalScrollElasticity { return 1; } - (void)setHorizontalScrollElasticity:(NSInteger)e {} @end
 @implementation NSWindowController (NSPlaces) - (BOOL)shouldCascadeWindows { return YES; } - (void)setShouldCascadeWindows:(BOOL)y {} - (NSString *)windowFrameAutosaveName { return [[self window] frameAutosaveName]; } - (void)setWindowFrameAutosaveName:(NSString *)n { [[self window] setFrameAutosaveName:n]; } @end
 @implementation NSMenu (MXENames) - (void)_setMenuName:(NSString *)n {} @end
+@implementation NSCursor (NSDirections)
+CURSOR(zoomInCursor) CURSOR(zoomOutCursor)
++ (NSCursor *)columnResizeCursor { return [self resizeLeftRightCursor]; }
++ (NSCursor *)rowResizeCursor { return [self resizeUpDownCursor]; }
++ (NSCursor *)columnResizeCursorInDirections:(NSUInteger)d { return d == 1 ? [self resizeLeftCursor] : d == 2 ? [self resizeRightCursor] : [self resizeLeftRightCursor]; }
++ (NSCursor *)rowResizeCursorInDirections:(NSUInteger)d { return d == 1 ? [self resizeUpCursor] : d == 2 ? [self resizeDownCursor] : [self resizeUpDownCursor]; }
+@end

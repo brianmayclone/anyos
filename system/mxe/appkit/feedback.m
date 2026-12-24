@@ -1,6 +1,7 @@
 // Small classes for hardware and system windows that anyOS lacks: a trackpad
 // that taps back, badges of menu items, actions for screen readers.
 #import "view.h"
+#import <objc/runtime.h>
 
 @interface NSHapticFeedbackManager : NSObject
 @end
@@ -103,4 +104,11 @@
   [_icon release];
   [super dealloc];
 }
+@end
+
+// The menus of the desktop have no room for badges; they are kept for their owner.
+#define KEPT(type, get, set, how) - (type)get { return objc_getAssociatedObject(self, @selector(get)); } - (void)set:(type)v { objc_setAssociatedObject(self, @selector(get), v, how); }
+@implementation NSMenuItem (NSBadges)
+KEPT(NSMenuItemBadge *, badge, setBadge, OBJC_ASSOCIATION_COPY)
+KEPT(NSString *, identifier, setIdentifier, OBJC_ASSOCIATION_COPY)
 @end

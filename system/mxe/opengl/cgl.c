@@ -1,7 +1,7 @@
 // OpenGL.framework: contexts and pixel formats. The functions of OpenGL itself
 // are found in the host, except for those at the end.
 #include "cgl.h"
-#include <dlfcn.h>
+#include "surfaces.h"
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,11 +10,7 @@
 extern void *_mxe_gl_create(int core, void *share);
 extern void _mxe_gl_destroy(void *context);
 extern int _mxe_gl_current(void *context, uint32_t *pixels, int width, int height);
-extern uint64_t _mxe_gl_many(const char *name, const uint64_t *values);
 extern void glFinish(void);
-extern void glGetIntegerv(unsigned, int *);
-extern void glPixelStorei(unsigned, int);
-extern void glTexImage2D(unsigned, int, int, int, int, int, unsigned, unsigned, const void *);
 extern void glFlush(void);
 extern void glViewport(int, int, int, int);
 extern void glScissor(int, int, int, int);
@@ -57,7 +53,7 @@ CGLError CGLCreateContext(CGLPixelFormatObj p, CGLContextObj share, CGLContextOb
   c->wanted_width = c->wanted_height = 16; c->changed = true; *out = c; return 0;
 }
 CGLContextObj CGLRetainContext(CGLContextObj c) { if (c) c->references++; return c; }
-void CGLReleaseContext(CGLContextObj c) { if (!c || --c->references) return; _mxe_gl_destroy(c->mesa); free(c->pixels); CGLReleaseContext(c->share); CGLReleasePixelFormat(c->format); pthread_mutex_destroy(&c->lock); pthread_mutex_destroy(&c->state); free(c); }
+void CGLReleaseContext(CGLContextObj c) { if (!c || --c->references) return; _mxe_gl_destroy(c->mesa); if (!c->share) MXEGLForgetGroup(c); free(c->pixels); CGLReleaseContext(c->share); CGLReleasePixelFormat(c->format); pthread_mutex_destroy(&c->lock); pthread_mutex_destroy(&c->state); free(c); }
 CGLError CGLDestroyContext(CGLContextObj c) { if (!c) return BadContext; if (CGLGetCurrentContext() == c) CGLSetCurrentContext(NULL); CGLReleaseContext(c); return 0; }
 uint32_t CGLGetContextRetainCount(CGLContextObj c) { return c ? (uint32_t)c->references : 0; }
 CGLPixelFormatObj CGLGetPixelFormat(CGLContextObj c) { return c ? c->format : NULL; }
@@ -125,21 +121,3 @@ void glCopyImageSubData(E a, E b, I c, I d, I e, I f, E g, E h, I i, I j, I k, I
 void glGetTextureSubImage(E t, I l, I x, I y, I z, I w, I h, I d, E f, E k, I n, void *p) { MANY("glGetTextureSubImage", V(t), V(l), V(x), V(y), V(z), V(w), V(h), V(d), V(f), V(k), V(n), V(p)); }
 // The host cannot call into translated code, and hints about memory mean nothing here.
 void glDebugMessageCallback(void *f, P info) { } void glDebugMessageCallbackARB(void *f, P info) { } void glTextureRangeAPPLE(E t, I n, P p) { }
-
-// The picture of a surface as a texture: a copy as it is now.
-CGLError CGLTexImageIOSurface2D(CGLContextObj c, unsigned target, unsigned inside, int32_t w, int32_t h, unsigned format, unsigned type, const void *surface, unsigned plane) {
-  // IOSurface is above this library.
-  void *(*base)(const void *, size_t) = dlsym(RTLD_DEFAULT, "IOSurfaceGetBaseAddressOfPlane");
-  size_t (*row)(const void *, size_t) = dlsym(RTLD_DEFAULT, "IOSurfaceGetBytesPerRowOfPlane");
-  size_t (*element)(const void *, size_t) = dlsym(RTLD_DEFAULT, "IOSurfaceGetBytesPerElementOfPlane");
-  enum { BadValue = 10008, UNPACK_ROW_LENGTH = 0x0CF2 };
-  if (!c || c != CGLGetCurrentContext()) return BadContext;
-  void *pixels = surface && base ? base(surface, plane) : NULL;
-  if (!pixels || !row || !element || !element(surface, plane)) return BadValue;
-  int old = 0;
-  glGetIntegerv(UNPACK_ROW_LENGTH, &old);
-  glPixelStorei(UNPACK_ROW_LENGTH, (int)(row(surface, plane) / element(surface, plane)));
-  glTexImage2D(target, 0, (int)inside, w, h, 0, format, type, pixels);
-  glPixelStorei(UNPACK_ROW_LENGTH, old);
-  return 0;
-}
