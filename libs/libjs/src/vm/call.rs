@@ -1511,6 +1511,14 @@ impl Vm {
 
     /// `left instanceof right` — walks the left-hand prototype chain and
     /// compares it against `right.prototype`.
+    pub(crate) fn enter_try(&mut self, stack_depth: usize, catch_ip: usize) {
+        self.try_handlers.push(super::TryHandler { catch_ip, stack_depth, frame_depth: self.frames.len() });
+    }
+
+    pub(crate) fn leave_try(&mut self) {
+        self.try_handlers.pop();
+    }
+
     pub fn instance_of(&mut self, left: &JsValue, right: &JsValue) -> bool {
         if let JsValue::Function(bound) = right {
             if let Some(target) = bound.borrow().bound_target.clone() {

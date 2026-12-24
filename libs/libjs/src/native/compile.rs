@@ -149,6 +149,7 @@ fn is_supported(chunk: &Chunk, op: Op) -> bool {
             | Neg | BitAnd | BitOr | BitXor | BitNot | Shl | Shr | UShr | Eq | Ne | StrictEq | StrictNe | Lt
             | Le | Gt | Ge | Not | Jump(_) | JumpIfTrue(_) | JumpIfFalse(_) | JumpIfNullish(_) | GetProp
             | SetProp | LoadThis | Nop | Void | Typeof | NewObject | NewArray(_) | Pos | ForInNext
+            | IterNext | InstanceOf | RequireObjectCoercible | TryCatch(..) | TryEnd
             | Update { .. }
     )
 }
@@ -172,7 +173,7 @@ pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena) -> Opti
             continue;
         }
         useful += 1;
-        pushes += if matches!(op, Op::DupPair | Op::ForInNext) { 2 } else { 1 };
+        pushes += if matches!(op, Op::DupPair | Op::ForInNext | Op::IterNext) { 2 } else { 1 };
         if let Op::Jump(offset) | Op::JumpIfTrue(offset) | Op::JumpIfFalse(offset) | Op::JumpIfNullish(offset) = op {
             let target = jump_target(pc, offset);
             *starts.get_mut(target)? = true;
@@ -180,6 +181,9 @@ pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena) -> Opti
             if matches!(op, Op::Jump(_)) {
                 starts[pc + 1] = true;
             }
+        }
+        if let Op::TryCatch(catch, _) = op {
+            *starts.get_mut(jump_target(pc, catch))? = true;
         }
     }
     if useful < SHORTEST_ENTRY {
@@ -1599,7 +1603,7 @@ impl Compiler<'_> {
             }
             Op::Add => {
                 let text = |operand| matches!(operand, Operand::Constant { tag: STRING, .. });
-                if text(self.peek(0)) || text(self.peek(1)) {
+                if text(self.peek(0)) || text(self.peek(1)) || self.chunk.native.met_text(self.pc) {
                     self.exit = None;
                     self.spill();
                     self.peek(1);
@@ -1621,6 +1625,61 @@ impl Compiler<'_> {
                 } else if matches!(op, Op::ResetLocal(_)) {
                     self.reset_local(slot);
                 }
+                Flow::Next(1)
+            }
+            Op::Pos if self.chunk.native.met_text(self.pc) => {
+                self.spill();
+                self.peek(0);
+                let exit = self.exit();
+                self.asm.lea(RDI, R12, -16);
+                self.checked_call(to_number as *const (), exit);
+                Flow::Next(1)
+            }
+            Op::InstanceOf => {
+                self.exit = None;
+                self.spill();
+                self.peek(1);
+                let exit = self.exit();
+                self.asm.mov(RDI, RBX);
+                self.asm.lea(RSI, R12, -32);
+                self.checked_call(instance_of as *const (), exit);
+                self.drop_top(1);
+                Flow::Next(1)
+            }
+            Op::RequireObjectCoercible => {
+                self.exit = None;
+                self.spill();
+                self.peek(0);
+                let exit = self.exit();
+                for tag in [NULL, UNDEFINED] {
+                    self.asm.cmp32_mem_imm(R12, -16, tag as i8);
+                    self.asm.jump_if(Cond::Equal, exit);
+                }
+                Flow::Next(1)
+            }
+            Op::IterNext => {
+                self.exit = None;
+                self.spill();
+                self.peek(0);
+                let exit = self.exit();
+                self.asm.mov(RDI, R12);
+                self.checked_call(next_value as *const (), exit);
+                self.push_memory();
+                self.push_memory();
+                Flow::Next(1)
+            }
+            Op::TryCatch(catch, _) => {
+                self.spill();
+                self.asm.mov(RDI, RBX);
+                self.asm.mov(RSI, R12);
+                self.asm.imm(RDX, jump_target(self.pc, catch) as u64);
+                self.asm.call(enter_try as *const () as usize);
+                Flow::Next(1)
+            }
+            Op::TryEnd => {
+                self.free_registers();
+                self.asm.mov(RDI, RBX);
+                self.asm.call(leave_try as *const () as usize);
                 Flow::Next(1)
             }
             Op::Pos => {

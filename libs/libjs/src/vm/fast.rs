@@ -551,7 +551,19 @@ impl Vm {
                     left -= 1;
                     pc = (pc as i64 + 1 + if value.is_nullish() { offset as i64 } else { 0 }) as usize;
                 }
-                Op::Add => numbers!(|a, b| a + b),
+                Op::Add => {
+                    if let [.., a, b] = &stack[base..] {
+                        if operands::can_join(a, b) {
+                            #[cfg(target_arch = "x86_64")]
+                            chunk.native.note_text(pc);
+                            let b = stack.pop().unwrap();
+                            let a = stack.pop().unwrap();
+                            operands::join(a, b).push_to(stack);
+                            next!(1);
+                        }
+                    }
+                    numbers!(|a, b| a + b)
+                }
                 Op::Sub => numbers!(|a, b| a - b),
                 Op::Mul => numbers!(|a, b| a * b),
                 Op::Div => numbers!(|a, b| a / b),
@@ -608,7 +620,36 @@ impl Vm {
                     next!(1);
                 }
                 Op::Pos => {
-                    let Some(JsValue::Number(_)) = stack.last() else { break };
+                    let Some(value) = stack.last_mut() else { break };
+                    if let JsValue::String(_) = value {
+                        let Some(number) = operands::plain_number(value) else { break };
+                        #[cfg(target_arch = "x86_64")]
+                        chunk.native.note_text(pc);
+                        *value = JsValue::Number(number);
+                    }
+                    let JsValue::Number(_) = value else { break };
+                    next!(1);
+                }
+                Op::IterNext => {
+                    let Some((value, more)) = stack.last().and_then(iterators::next_plain) else { break };
+                    value.push_to(stack);
+                    JsValue::Bool(more).push_to(stack);
+                    next!(1);
+                }
+                Op::RequireObjectCoercible => {
+                    let (None | Some(JsValue::Null | JsValue::Undefined)) = stack.last() else { next!(1) };
+                    break;
+                }
+                Op::TryCatch(catch, _) => {
+                    self.try_handlers.push(TryHandler {
+                        catch_ip: (pc as i64 + 1 + i64::from(catch)) as usize,
+                        stack_depth: stack.len(),
+                        frame_depth: depth,
+                    });
+                    next!(1);
+                }
+                Op::TryEnd => {
+                    self.try_handlers.pop();
                     next!(1);
                 }
                 Op::ForInNext => {

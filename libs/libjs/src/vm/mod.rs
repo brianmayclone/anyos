@@ -86,6 +86,7 @@ mod builtin_call;
 mod dense;
 mod legacy_accessors;
 mod literals;
+pub(crate) mod operands;
 mod templates;
 pub mod native_array;
 mod native_bigint;

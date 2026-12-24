@@ -59,6 +59,19 @@ fn cursor_of(value: &JsValue) -> Option<&Rc<RefCell<JsObject>>> {
     }
 }
 
+/// The next value of a built-in iterator and whether there was one, unless
+/// that takes more than looking into a list.
+#[inline]
+pub(crate) fn next_plain(iterator: &JsValue) -> Option<(JsValue, bool)> {
+    let JsValue::Object(object) = iterator else { return None };
+    let Some(Slot::Cursor(cursor)) = &mut object.borrow_mut().collection else { return None };
+    match cursor.step() {
+        Step::Value(value) => Some((value, true)),
+        Step::End => Some((JsValue::Undefined, false)),
+        Step::Read => None,
+    }
+}
+
 impl Vm {
     pub(crate) fn iterator_over(&self, class: Class, source: Source, kind: IterKind) -> JsValue {
         let mut iterator = JsObject::with_tag("__iterator__");

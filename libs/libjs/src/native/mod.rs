@@ -21,7 +21,7 @@ use crate::text::JsStr;
 use crate::value::{elements, CapturedCell, Elements, JsArray, JsObject, JsValue, Property};
 use crate::vm::fast::computed_member;
 use crate::vm::lookup::Protos;
-use crate::vm::{fusion, is_symbol_value, LocalSlot, RealmAllocations, TypeNames, Vm};
+use crate::vm::{fusion, iterators, operands, LocalSlot, RealmAllocations, TypeNames, Vm};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -51,6 +51,9 @@ pub struct Slot {
     heat: Cell<u32>,
     state: Cell<State>,
     code: OnceCell<Option<Box<Native>>>,
+    /// Where `+` met a text before the translation. Machine code expects
+    /// numbers everywhere else.
+    texts: RefCell<Vec<u32>>,
 }
 
 impl Clone for Slot {
@@ -72,6 +75,21 @@ impl Slot {
             return None;
         }
         self.code.get()?.as_deref()
+    }
+
+    /// Tell that the operator at `pc` was used on a text.
+    #[inline]
+    pub(crate) fn note_text(&self, pc: usize) {
+        if self.state.get() == State::Cold {
+            let mut texts = self.texts.borrow_mut();
+            if !texts.contains(&(pc as u32)) {
+                texts.push(pc as u32);
+            }
+        }
+    }
+
+    fn met_text(&self, pc: usize) -> bool {
+        self.texts.borrow().contains(&(pc as u32))
     }
 
     /// Count one run. True if `prepare` has something to do.
@@ -586,31 +604,48 @@ unsafe extern "sysv64" fn type_name(context: *const Context, value: *mut JsValue
     *value = JsValue::String(name);
 }
 
-/// Join two operands if one is text and no conversion can run script.
+/// `+` for two numbers, or for texts where no conversion can run script.
 unsafe extern "sysv64" fn join(operands: *mut JsValue) -> u32 {
-    let (a, b) = (&*operands, &*operands.add(1));
-    let simple = |value: &JsValue| !matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_) | JsValue::Empty);
-    if !simple(a) || !simple(b) || is_symbol_value(a) || is_symbol_value(b) {
-        return 0;
-    }
-    let ((JsValue::String(_), _) | (_, JsValue::String(_))) = (a, b) else { return 0 };
-    let result = match (operands.read(), operands.add(1).read()) {
-        (JsValue::String(mut text), JsValue::String(tail)) => {
-            crate::units::append(text.make_mut(), &tail);
-            JsValue::String(text)
-        }
-        (JsValue::String(mut text), tail) => {
-            text.make_mut().push_str(&tail.to_js_string());
-            JsValue::String(text)
-        }
-        (head, tail) => {
-            let mut text = head.to_js_string();
-            text.push_str(&tail.to_js_string());
-            JsValue::String(text.into())
-        }
+    let result = match (&*operands, &*operands.add(1)) {
+        (JsValue::Number(a), JsValue::Number(b)) => JsValue::Number(a + b),
+        (a, b) if operands::can_join(a, b) => operands::join(operands.read(), operands.add(1).read()),
+        _ => return 0,
     };
     operands.write(result);
     1
+}
+
+/// Replace a text by its number.
+unsafe extern "sysv64" fn to_number(value: *mut JsValue) -> u32 {
+    let Some(number) = operands::plain_number(&*value) else { return 0 };
+    *value = JsValue::Number(number);
+    1
+}
+
+/// Replace two operands by whether the left one is an instance of the right.
+unsafe extern "sysv64" fn instance_of(context: *const Context, operands: *mut JsValue) -> u32 {
+    let Some(answer) = (*(*context).vm).plain_instance_of(&*operands, &*operands.add(1)) else { return 0 };
+    core::ptr::drop_in_place(operands.add(1));
+    *operands = JsValue::Bool(answer);
+    1
+}
+
+/// Put the next value of the iterator and whether there is one above it.
+unsafe extern "sysv64" fn next_value(end: *mut JsValue) -> u32 {
+    let Some((value, more)) = iterators::next_plain(&*end.sub(1)) else { return 0 };
+    end.write(value);
+    end.add(1).write(JsValue::Bool(more));
+    1
+}
+
+/// Exceptions from here on continue at `catch`.
+unsafe extern "sysv64" fn enter_try(context: *const Context, end: *const JsValue, catch: usize) {
+    let vm = &mut *(*context).vm;
+    vm.enter_try(end.offset_from(vm.stack.as_ptr()) as usize, catch);
+}
+
+unsafe extern "sysv64" fn leave_try(context: *const Context) {
+    (*(*context).vm).leave_try();
 }
 
 /// Compare and release two operands. Answers 2 if that needs conversions.
