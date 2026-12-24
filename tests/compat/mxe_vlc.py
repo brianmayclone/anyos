@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as folder:
     steps, sound, clip = (Path(folder) / name for name in ("steps", "sound.wav", "clip.mp4"))
     steps.write_text(STEPS)
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=25", "-f", "lavfi", "-i",
-                    "sine=frequency=440:sample_rate=44100", "-t", "40", "-c:v", "mpeg4", "-q:v", "4", "-c:a", "aac", clip], check=True)
+                    "sine=frequency=440:sample_rate=44100", "-t", "40", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", clip], check=True)
     status = subprocess.run([sys.executable, Path(__file__).parent / "mxe_app.py", *sys.argv[1:], "--audio-capture", sound,
                              "--file", f"{clip}=/Users/Shared/clip.mp4",
                              "--run", "mxe run /Applications/VLC.app/Contents/MacOS/VLC /Users/Shared/clip.mp4 &", steps],

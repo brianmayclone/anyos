@@ -46,9 +46,14 @@ reader!(be64, u64, from_be_bytes);
 
 /// NUL-terminated string starting at `at`.
 pub fn cstr(data: &[u8], at: usize) -> Result<&str> {
+    core::str::from_utf8(until_nul(data, at)?).map_err(|_| Error::Malformed("name is not UTF-8"))
+}
+
+/// The bytes from `at` up to a NUL.
+pub fn until_nul(data: &[u8], at: usize) -> Result<&[u8]> {
     let tail = data.get(at..).ok_or(Error::Truncated)?;
     let len = tail.iter().position(|&b| b == 0).ok_or(Error::Malformed("unterminated string"))?;
-    core::str::from_utf8(&tail[..len]).map_err(|_| Error::Malformed("name is not UTF-8"))
+    Ok(&tail[..len])
 }
 
 /// Fixed-size, NUL-padded name.

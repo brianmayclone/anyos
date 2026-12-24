@@ -29,9 +29,17 @@ pub struct Loaded {
     pub image: Image<'static>,
     libraries: Vec<Provider>,
     initialized: bool,
+    /// Made when the first address is looked up.
+    places: std::cell::OnceCell<Vec<(u64, u32)>>,
 }
 
 impl Loaded {
+    /// The last symbol at or before an address of the file.
+    fn nearest(&self, offset: u64) -> Option<libmacho::Symbol<'static>> {
+        let places = self.places.get_or_init(|| self.image.places());
+        let after = places.partition_point(|p| p.0 <= offset);
+        self.image.symbol(places.get(after.checked_sub(1)?)?.1)
+    }
     fn section_addr(&self, s: &Section) -> usize {
         self.slide.wrapping_add(s.addr as usize)
     }
@@ -211,6 +219,7 @@ impl Dyld {
             image,
             libraries: Vec::new(),
             initialized: false,
+            places: Default::default(),
         })));
         self.by_path.insert(path.to_string(), index);
 
@@ -496,7 +505,7 @@ pub fn describe(address: usize) -> Option<String> {
     let dyld = dyld.as_ref()?;
     let loaded = &dyld.images[dyld.containing(address)?];
     let offset = address.wrapping_sub(loaded.slide) as u64;
-    let nearest = loaded.image.symbols().filter(|s| !s.is_debug() && s.is_defined() && s.section != 0 && s.value <= offset).max_by_key(|s| s.value);
+    let nearest = loaded.nearest(offset);
     let file = loaded.path.to_string_lossy();
     let file = file.rsplit('/').next().unwrap_or("");
     Some(nearest.map_or(format!("{file}+{offset:#x}"), |s| format!("{file} {}+{:#x}", s.name, offset - s.value)))
@@ -767,11 +776,7 @@ pub mod api {
         let dyld = lock();
         let Some(loaded) = dyld.containing(address).map(|i| &dyld.images[i]) else { return 0 };
         let offset = address.wrapping_sub(loaded.slide) as u64;
-        let nearest = loaded
-            .image
-            .symbols()
-            .filter(|s| !s.is_debug() && s.is_defined() && s.section != 0 && s.value <= offset)
-            .max_by_key(|s| s.value);
+        let nearest = loaded.nearest(offset);
         *info = DlInfo { file: loaded.path.as_ptr(), base: loaded.header, name: std::ptr::null(), address: 0 };
         if let Some(s) = nearest {
             // Names lie NUL-terminated in the mapped file.

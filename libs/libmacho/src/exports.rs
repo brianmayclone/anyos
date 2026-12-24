@@ -1,6 +1,6 @@
 //! Export trie.
 use crate::image::Image;
-use crate::read::{bytes, cstr, uleb, Error, Result};
+use crate::read::{bytes, cstr, uleb, until_nul, Error, Result};
 use alloc::{string::String, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +75,7 @@ impl<'a> Image<'a> {
             at += 1;
             let mut found = None;
             for _ in 0..count {
-                let edge = cstr(trie, at)?.as_bytes();
+                let edge = until_nul(trie, at)?;
                 at += edge.len() + 1;
                 let next = uleb(trie, &mut at)? as usize;
                 if edge.is_empty() {

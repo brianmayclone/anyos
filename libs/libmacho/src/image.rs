@@ -353,10 +353,17 @@ impl<'a> Image<'a> {
 
     /// Entries of the symbol table. Unreadable names are skipped.
     pub fn symbols(&self) -> impl Iterator<Item = Symbol<'a>> + '_ {
+        (0..self.symtab.map_or(0, |t| t.1)).map_while(|i| self.symbol_entry(i)).flatten()
+    }
+
+    /// One entry. The outer value is missing after the last one, the inner one
+    /// if its name cannot be read.
+    fn symbol_entry(&self, index: u32) -> Option<Option<Symbol<'a>>> {
         let (offset, count, strings, size) = self.symtab.unwrap_or_default();
-        let table = bytes(self.data, offset as usize, (count as usize).saturating_mul(16)).unwrap_or(&[]);
+        let table = bytes(self.data, offset as usize, (count as usize).saturating_mul(16)).ok()?;
+        let n = table.get(index as usize * 16..index as usize * 16 + 16)?;
         let strings = bytes(self.data, strings as usize, size as usize).unwrap_or(&[]);
-        table.chunks_exact(16).filter_map(move |n| {
+        let read = || {
             Some(Symbol {
                 name: cstr(strings, le32(n, 0).ok()? as usize).ok()?,
                 kind: n[4],
@@ -364,7 +371,21 @@ impl<'a> Image<'a> {
                 desc: u16::from_le_bytes([n[6], n[7]]),
                 value: le64(n, 8).ok()?,
             })
-        })
+        };
+        Some(read())
+    }
+
+    /// The entry with this number, if it can be read.
+    pub fn symbol(&self, index: u32) -> Option<Symbol<'a>> {
+        self.symbol_entry(index)?
+    }
+
+    /// Value and number of the entries that name a place in a section, by value.
+    pub fn places(&self) -> Vec<(u64, u32)> {
+        let named = |i| self.symbol(i).filter(|s| !s.is_debug() && s.is_defined() && s.section != 0).map(|s| (s.value, i));
+        let mut all: Vec<_> = (0..self.symtab.map_or(0, |t| t.1)).map_while(|i| self.symbol_entry(i).map(|_| i)).filter_map(named).collect();
+        all.sort_unstable();
+        all
     }
 
     /// Whether the export trie is present. Old libraries only have symbols.
