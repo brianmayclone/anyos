@@ -474,6 +474,8 @@ fn cors_allows(headers: &[(String, String)], expected: &str, include: bool) -> b
 
 /// Only owned request data and transport functions may leave the JS thread.
 pub(super) enum Prepared {
+    /// Known without a transport.
+    Local(Reply),
     Simple {
         url: String,
         load: fn(&str) -> Option<(u16, Vec<u8>)>,
@@ -501,6 +503,14 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
         url.truncate(i);
     }
     let method = options.method.to_ascii_uppercase();
+    if super::local::after_scheme(&url, "data:").is_some() {
+        let (mime, body) = super::local::data_url(&url)?;
+        return Some(Prepared::Local(super::local::reply(&url, mime, body)));
+    }
+    if super::local::after_scheme(&url, "blob:").is_some() {
+        let (mime, body) = get_bridge(vm)?.media.borrow().typed_blob(&url).filter(|_| method == "GET")?;
+        return Some(Prepared::Local(super::local::reply(&url, mime, body)));
+    }
     if !matches!(method.as_str(), "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS")
         || !matches!(options.mode, "cors" | "no-cors" | "same-origin")
         || url
@@ -591,6 +601,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
 impl Prepared {
     pub(super) fn url(&self) -> &str {
         match self {
+            Self::Local(reply) => &reply.url,
             Self::Simple { url, .. } => url,
             Self::Full { request, .. } => &request.url,
         }
@@ -606,6 +617,7 @@ impl Prepared {
 
     pub(super) fn run_with_progress(self, progress: Option<&mut dyn FnMut(Reply, &[u8]) -> bool>) -> Option<Reply> {
         match self {
+            Self::Local(reply) => Some(reply),
             Self::Simple { url, load } => {
                 let (status, body) = load(&url)?;
                 Some(Reply {

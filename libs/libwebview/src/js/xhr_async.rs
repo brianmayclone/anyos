@@ -195,8 +195,10 @@ impl Queue {
             streaming: matches!(target, Target::Fetch { .. }),
         };
         self.pending.borrow_mut().push((target, slot));
-        if job.request.is_some() {
-            (self.submit)(job);
+        match job.request {
+            Some(Prepared::Local(_)) => job.run(),
+            Some(_) => (self.submit)(job),
+            None => {}
         }
         true
     }
@@ -208,16 +210,17 @@ impl Queue {
         })
     }
 
-    pub(super) fn next(&self) -> Option<(Target, Option<Reply>)> {
-        let mut pending = self.pending.borrow_mut();
-        // A cancelled reader must not retire a still-active clone.
-        pending.retain(|(target, _)| !matches!(target,
-            Target::Fetch { delivery, .. } if delivery.cancelled()));
+    /// Whether [`Queue::next`] has something to deliver right away.
+    pub(super) fn ready(&self) -> bool {
+        Self::first_ready(&self.pending.borrow()).is_some()
+    }
+
+    fn first_ready(pending: &[(Target, Arc<Response>)]) -> Option<usize> {
         // Dynamic classic scripts with async=false may fetch concurrently,
         // but only the first such script may execute. Other requests can
         // still complete while it is outstanding.
         let mut ordered_pending = false;
-        let index = pending.iter().position(|(target, slot)| {
+        pending.iter().position(|(target, slot)| {
             if matches!(target, Target::Script { ordered: true, .. }) {
                 if ordered_pending {
                     return false;
@@ -225,7 +228,15 @@ impl Queue {
                 ordered_pending = true;
             }
             slot.ready.load(Ordering::Acquire) || !slot.progress.load(Ordering::Acquire).is_null()
-        })?;
+        })
+    }
+
+    pub(super) fn next(&self) -> Option<(Target, Option<Reply>)> {
+        let mut pending = self.pending.borrow_mut();
+        // A cancelled reader must not retire a still-active clone.
+        pending.retain(|(target, _)| !matches!(target,
+            Target::Fetch { delivery, .. } if delivery.cancelled()));
+        let index = Self::first_ready(&pending)?;
         if let (Target::Fetch { promise, delivery, .. }, slot) = &pending[index] {
             if let Some(reply) = Response::take_from(&slot.progress) {
                 let target = Target::Chunk { promise: promise.clone(), delivery: delivery.clone() };

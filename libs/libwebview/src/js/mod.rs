@@ -30,6 +30,7 @@ mod storage;
 mod wrappers;
 use wrappers::Wrappers;
 mod late;
+mod local;
 mod transport;
 mod errors;
 mod images;
@@ -4843,7 +4844,7 @@ impl JsRuntime {
             .iter()
             .map(|timer| timer.delay_ms.saturating_sub(timer.elapsed_ms))
             .chain(self.live_frames.values().filter_map(|frame| frame.next_timer_delay_ms()))
-            .chain(self.xhr_queue().filter(|queue| queue.pending()).map(|_| 16))
+            .chain(self.xhr_queue().filter(|queue| queue.pending()).map(|queue| if queue.ready() { 0 } else { 16 }))
             .min()
     }
 

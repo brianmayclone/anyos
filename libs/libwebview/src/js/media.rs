@@ -98,7 +98,7 @@ pub(super) struct Queue {
     last_activation: Option<u32>,
     av1: Option<fn() -> bool>,
     // These are document resources even when video playback is disabled.
-    blobs: BTreeMap<String, (alloc::rc::Rc<core::cell::RefCell<Vec<u8>>>, bool)>,
+    blobs: BTreeMap<String, (alloc::rc::Rc<core::cell::RefCell<Vec<u8>>>, String)>,
     fullscreen: fullscreen::State,
     store: alloc::rc::Rc<core::cell::RefCell<source::Store>>,
     requests: Vec<(i64, bool)>,
@@ -112,6 +112,12 @@ pub(super) struct Queue {
 impl Queue {
     pub(super) fn blob(&self, url: &str) -> Option<Vec<u8>> {
         Some(self.blobs.get(url.split('#').next()?)?.0.borrow().clone())
+    }
+
+    /// Type and content of an object URL.
+    pub(super) fn typed_blob(&self, url: &str) -> Option<(String, Vec<u8>)> {
+        let (bytes, mime) = self.blobs.get(url)?;
+        Some((mime.clone(), bytes.borrow().clone()))
     }
 
     /// Elements that a script created get their final ID when they join the
@@ -387,7 +393,6 @@ pub(super) fn can_play_type(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub(super) fn register_blob(vm: &mut Vm, blob: &JsValue, url: &str) -> bool {
     let Some(bytes) = super::window::blob_data(blob) else { return false };
     let mime = blob.get_property("type").to_js_string();
-    let svg = matches!(mime.split(';').next().unwrap_or("").trim(), "image/svg+xml" | "image/svg");
     let Some(bridge) = get_bridge(vm) else { return false };
     let mut queue = bridge.media.borrow_mut();
     let used: usize = queue.blobs.values().map(|(data, _)| data.borrow().len()).sum();
@@ -396,7 +401,7 @@ pub(super) fn register_blob(vm: &mut Vm, blob: &JsValue, url: &str) -> bool {
         let error = vm.make_type_error("Document object URL limit exceeded");
         vm.throw_native(error);
     } else {
-        queue.blobs.insert(url.into(), (bytes, svg));
+        queue.blobs.insert(url.into(), (bytes, mime));
     }
     true
 }
@@ -421,9 +426,10 @@ impl JsRuntime {
     /// Resolve within the creating document only. No fallback to a network URL.
     pub fn image_blob(&self, url: &str) -> Option<(Vec<u8>, bool)> {
         let queue = self.media.borrow();
-        let (bytes, svg) = queue.blobs.get(url.split('#').next()?)?;
+        let (bytes, mime) = queue.blobs.get(url.split('#').next()?)?;
         let copy = bytes.borrow().clone();
-        Some((copy, *svg))
+        let svg = matches!(mime.split(';').next().unwrap_or("").trim(), "image/svg+xml" | "image/svg");
+        Some((copy, svg))
     }
 }
 

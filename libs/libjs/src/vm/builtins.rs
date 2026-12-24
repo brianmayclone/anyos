@@ -1948,8 +1948,12 @@ pub(super) fn resolve_specifier_against_base(base: &str, spec: &str) -> Option<a
     if base.is_empty() {
         return None;
     }
-    if spec.starts_with("http://") || spec.starts_with("https://") {
+    let has_scheme = |text: &str, scheme: &str| text.get(..scheme.len()).is_some_and(|start| start.eq_ignore_ascii_case(scheme));
+    if ["http://", "https://", "data:", "blob:"].iter().any(|scheme| has_scheme(spec, scheme)) {
         return Some(alloc::string::String::from(spec));
+    }
+    if has_scheme(base, "data:") || has_scheme(base, "blob:") {
+        return None;
     }
     let scheme_end = base.find("://")?;
     let host_end = base[scheme_end + 3..]
