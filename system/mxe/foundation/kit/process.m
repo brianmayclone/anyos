@@ -25,7 +25,7 @@ NSString *NSTemporaryDirectory(void) { const char *t = getenv("TMPDIR"); NSStrin
   for (char **e = *_NSGetEnviron(); e && *e; e++) { char *v = strchr(*e, '='); if (!v) continue; NSString *k = AUTO(CFStringCreateWithBytes(DEFAULT, (const UInt8 *)*e, v - *e, kCFStringEncodingUTF8, false)), *s = file(v + 1); if (k && s) [d setObject:s forKey:k]; }
   return d;
 }
-- (NSArray *)arguments { NSMutableArray *a = [NSMutableArray array]; char **v = *_NSGetArgv(); for (int i = 0; i < *_NSGetArgc(); i++) { NSString *s = file(v[i]); [a addObject:s ? s : @""]; } return a; }
+- (NSArray *)arguments { NSMutableArray *a = [NSMutableArray array]; char **v = *_NSGetArgv(); for (int i = 0; i < *_NSGetArgc() && v[i]; i++) { NSString *s = file(v[i]); [a addObject:s ? s : @""]; } return a; }
 - (NSString *)hostName { char b[256] = ""; gethostname(b, sizeof b - 1); return *b ? file(b) : @"localhost"; }
 - (NSString *)processName { @synchronized(self) { return _name ? [[_name retain] autorelease] : [[[self arguments] objectAtIndex:0] lastPathComponent]; } }
 - (void)setProcessName:(NSString *)n { @synchronized(self) { n = [n copy]; [_name release]; _name = n; } }

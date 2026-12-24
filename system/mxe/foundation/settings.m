@@ -12,8 +12,9 @@ NSNotificationName const NSUserDefaultsDidChangeNotification = @"NSUserDefaultsD
 static NSDictionary *arguments(void) {
   static NSDictionary *all; static dispatch_once_t once;
   dispatch_once(&once, ^{
+    // Programs take arguments out of the list, which then ends early.
     NSMutableDictionary *d = [[NSMutableDictionary alloc] init]; char **v = *_NSGetArgv(); int n = *_NSGetArgc();
-    for (int i = 1; i + 1 < n; i++) if (v[i][0] == '-' && v[i][1] && v[i][1] != '-' && v[i + 1][0] != '-') {
+    for (int i = 1; i + 1 < n && v[i] && v[i + 1]; i++) if (v[i][0] == '-' && v[i][1] && v[i][1] != '-' && v[i + 1][0] != '-') {
       NSString *k = [NSString stringWithUTF8String:v[i] + 1], *s = [NSString stringWithUTF8String:v[i + 1]]; if (k && s) [d setObject:s forKey:k]; i++;
     }
     all = d;

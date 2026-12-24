@@ -20,7 +20,10 @@ static NSWindow *key_window;
 
 @implementation NSWindow
 - (NSMenu *)menu { return [NSApp mainMenu]; } - (void)setMenu:(NSMenu *)m { }
-static CGFloat bar(NSWindowStyleMask m) { return m & NSWindowStyleMaskTitled ? BAR : 0; }
+// The desktop draws the title above everything the program draws, also when the content is to
+// reach below the title: then the whole frame is content, and the title is no part of it.
+#define WHOLE(m) (((m) & (NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView)) == (NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView))
+static CGFloat bar(NSWindowStyleMask m) { return m & NSWindowStyleMaskTitled && !WHOLE(m) ? BAR : 0; }
 + (NSRect)frameRectForContentRect:(NSRect)r styleMask:(NSWindowStyleMask)m { r.size.height += bar(m); return r; }
 + (NSRect)contentRectForFrameRect:(NSRect)r styleMask:(NSWindowStyleMask)m { r.size.height = fmax(0, r.size.height - bar(m)); return r; }
 - (NSRect)frameRectForContentRect:(NSRect)r { r.size.height += _top; return [NSWindow frameRectForContentRect:r styleMask:_style]; }
@@ -38,7 +41,14 @@ static CGFloat bar(NSWindowStyleMask m) { return m & NSWindowStyleMaskTitled ? B
 - (void)setContentView:(NSView *)v { if (v == _content) return; [v retain]; if (_content) { [_content _forget]; _content->_next = nil; [_content _moveTo:nil]; [_content release]; } _content = v; if (!v) return; if (v->_superview) [v removeFromSuperview]; NSRect r = [self contentRectForFrameRect:_frame]; v->_next = self; [v setFrame:NSMakeRect(0, 0, r.size.width, r.size.height)]; [v _moveTo:self]; }
 - (id)delegate { return _delegate; } - (void)setDelegate:(id)d { static NSString *const names[] = {@"windowWillClose:", @"windowDidResize:", @"windowDidMove:", @"windowDidBecomeKey:", @"windowDidResignKey:", @"windowDidBecomeMain:", @"windowDidResignMain:"}; NSString *notes[] = {NSWindowWillCloseNotification, NSWindowDidResizeNotification, NSWindowDidMoveNotification, NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification, NSWindowDidBecomeMainNotification, NSWindowDidResignMainNotification}; NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; for (int i = 0; i < 7; i++) { if (_delegate) [c removeObserver:_delegate name:notes[i] object:self]; SEL s = NSSelectorFromString(names[i]); if ([d respondsToSelector:s]) [c addObserver:d selector:s name:notes[i] object:self]; } _delegate = d; }
 - (NSRect)frame { return _frame; } - (NSInteger)windowNumber { return _number; } - (NSScreen *)screen { return [NSScreen mainScreen]; } - (CGFloat)backingScaleFactor { return display.scale / 100.; }
-- (NSWindowStyleMask)styleMask { return _style; } - (void)setStyleMask:(NSWindowStyleMask)m { _style = m; }
+- (NSWindowStyleMask)styleMask { return _style; } - (void)setStyleMask:(NSWindowStyleMask)m {
+  CGFloat change = bar(_style) - bar(m);
+  _style = m;
+  if (change == 0) return;
+  NSSize s = _frame.size;
+  _frame.size.height = -1; // the frame stays, its content does not
+  [self _size:s];
+}
 #define SIMPLE(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
 // The desktop shows windows with their full colours. One that has faded out completely is
 // not there, like one that is ordered out.
@@ -59,7 +69,10 @@ SIMPLE(NSInteger, level, setLevel, _level) SIMPLE(NSSize, maxSize, setMaxSize, _
 
 // ---- On the desktop
 - (void)_open {
-  if (_exists) return; NSRect r = [NSWindow contentRectForFrameRect:_frame styleMask:_style]; uint32_t f = 0; if (!(_style & NSWindowStyleMaskTitled)) f |= PANE_BORDERLESS | (_shadow ? PANE_SHADOW : 0) | ([self isOpaque] ? 0 : PANE_CLEAR); if (!(_style & NSWindowStyleMaskResizable)) f |= PANE_FIXED | PANE_NO_MAXIMIZE; if (!(_style & NSWindowStyleMaskClosable)) f |= PANE_NO_CLOSE; if (!(_style & NSWindowStyleMaskMiniaturizable)) f |= PANE_NO_MINIMIZE; if (_parent) f |= PANE_NO_CLOSE | PANE_NO_MINIMIZE | PANE_NO_MAXIMIZE; if (_level > 0) f |= PANE_ON_TOP; if ([self isKindOfClass:[NSPanel class]]) f |= PANE_HELPER; if (![self canBecomeKeyWindow]) f |= PANE_NO_ACTIVATE;
+  if (_exists) return;
+  CGFloat room = display.h - BAR; // with the title above it
+  if (WHOLE(_style) && _frame.size.height > room && room > 1) { _frame.origin.y += _frame.size.height - room; [self _size:NSMakeSize(_frame.size.width, room)]; }
+  NSRect r = [NSWindow contentRectForFrameRect:_frame styleMask:_style]; uint32_t f = 0; if (!(_style & NSWindowStyleMaskTitled)) f |= PANE_BORDERLESS | (_shadow ? PANE_SHADOW : 0) | ([self isOpaque] ? 0 : PANE_CLEAR); if (!(_style & NSWindowStyleMaskResizable)) f |= PANE_FIXED | PANE_NO_MAXIMIZE; if (!(_style & NSWindowStyleMaskClosable)) f |= PANE_NO_CLOSE; if (!(_style & NSWindowStyleMaskMiniaturizable)) f |= PANE_NO_MINIMIZE; if (_parent) f |= PANE_NO_CLOSE | PANE_NO_MINIMIZE | PANE_NO_MAXIMIZE; if (_level > 0) f |= PANE_ON_TOP; if ([self isKindOfClass:[NSPanel class]]) f |= PANE_HELPER; if (![self canBecomeKeyWindow]) f |= PANE_NO_ACTIVATE;
   int x = -1, y = -1; if (_moved) { x = (int)fmax(0, _frame.origin.x); y = (int)fmax(display.y, display.height - NSMaxY(_frame)); } display_create((uint32_t)_number, x, y, (int)r.size.width, (int)r.size.height, f, [_title UTF8String]); _exists = YES; drag_window((uint32_t)_number); [self _limits]; [_content _moveTo:self]; [self _bars]; [_strip _moveTo:self]; if (_background) control_set(_content, SET_COLOR, argb(_background)); menu_changed();
 }
 // Without a wish of the program, a window that gets the keyboard for the first time
