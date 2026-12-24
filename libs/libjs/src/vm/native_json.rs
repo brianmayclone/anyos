@@ -1,5 +1,6 @@
 //! JSON.parse and JSON.stringify.
 
+use alloc::borrow::Cow;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -108,11 +109,74 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         property_list,
         indent,
     };
-    match serialize_json_property(vm, &mut state, "", &wrapper, 0) {
-        Some(Some(s)) => JsValue::String(s.into()),
-        Some(None) => JsValue::Undefined,
-        None => JsValue::Undefined,
+    let mut out = String::new();
+    match serialize_json_property(vm, &mut state, &mut out, Key::Name(&String::new().into()), &wrapper, 0) {
+        Some(true) => JsValue::String(out.into()),
+        _ => JsValue::Undefined,
     }
+}
+
+/// Where a value sits in its holder.
+#[derive(Clone, Copy)]
+enum Key<'a> {
+    Name(&'a JsStr),
+    Index(usize),
+}
+
+impl Key<'_> {
+    fn text(self) -> JsStr {
+        match self {
+            Key::Name(name) => name.clone(),
+            Key::Index(index) => alloc::format!("{index}").into(),
+        }
+    }
+
+    /// An ordinary value of the holder itself. Nobody can watch it being read.
+    fn read(self, holder: &JsValue) -> Option<JsValue> {
+        match (self, holder) {
+            (Key::Name(name), JsValue::Object(object)) => {
+                let object = object.borrow();
+                if object.internal_tag.is_some() {
+                    return None;
+                }
+                object.properties.get_key(name).filter(|property| !property.is_accessor()).map(|property| property.value.clone())
+            }
+            (Key::Index(index), JsValue::Array(array)) => {
+                array.borrow().elements.get(&index).filter(|value| !matches!(value, JsValue::Empty)).cloned()
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Whether reading `toJSON` can give anything else than undefined.
+fn may_have_to_json(vm: &Vm, value: &JsValue) -> bool {
+    let name = "toJSON";
+    let mut above = match value {
+        JsValue::Object(object) => {
+            let object = object.borrow();
+            if object.internal_tag.is_some() || object.properties.contains_key(name) {
+                return true;
+            }
+            object.prototype.clone()
+        }
+        JsValue::Array(array) => {
+            let array = array.borrow();
+            if array.properties.contains_key(name) {
+                return true;
+            }
+            Some(array.prototype.clone().unwrap_or_else(|| vm.array_proto.clone()))
+        }
+        _ => return true,
+    };
+    while let Some(object) = above {
+        let object = object.borrow();
+        if object.internal_tag.is_some() || object.properties.contains_key(name) {
+            return true;
+        }
+        above = object.prototype.clone();
+    }
+    false
 }
 
 struct StringifyState {
@@ -122,28 +186,32 @@ struct StringifyState {
     indent: String,
 }
 
-/// §25.5.2.1 SerializeJSONProperty(state, key, holder).
+/// §25.5.2.1 SerializeJSONProperty(state, key, holder), appended to `out`.
 /// Returns:
-/// - `Some(Some(s))` — value serialized to `s`
-/// - `Some(None)` — value should be omitted (e.g. function, undefined)
+/// - `Some(true)` — value serialized
+/// - `Some(false)` — value should be omitted (e.g. function, undefined)
 /// - `None` — exception is pending; abort
 fn serialize_json_property(
     vm: &mut Vm,
     state: &mut StringifyState,
-    key: &str,
+    out: &mut String,
+    key: Key<'_>,
     holder: &JsValue,
     depth: usize,
-) -> Option<Option<String>> {
+) -> Option<bool> {
     if depth > MAX_JSON_DEPTH {
-        return Some(None);
+        return Some(false);
     }
     // Step 1: Get(holder, key) — must invoke accessors.
-    let mut value = vm.get_property_invoking_getter(holder, key);
+    let mut value = match key.read(holder) {
+        Some(value) => value,
+        None => vm.get_property_invoking_getter(holder, &key.text()),
+    };
     if vm.pending_exception.is_some() {
         return None;
     }
     // Step 2: objects and BigInts may have `toJSON` (with accessor support).
-    if matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::BigInt(_)) {
+    if matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::BigInt(_)) && may_have_to_json(vm, &value) {
         let to_json = vm.get_property_invoking_getter(&value, "toJSON");
         if vm.pending_exception.is_some() {
             return None;
@@ -151,7 +219,7 @@ fn serialize_json_property(
         if matches!(to_json, JsValue::Function(_)) {
             let result = vm.call_value(
                 &to_json,
-                &[JsValue::String(String::from(key).into())],
+                &[JsValue::String(key.text())],
                 value.clone(),
             );
             if let Some(exc) = vm.last_exception.take() {
@@ -168,7 +236,7 @@ fn serialize_json_property(
     if let Some(replacer) = state.replacer_fn.clone() {
         let result = vm.call_value(
             &replacer,
-            &[JsValue::String(String::from(key).into()), value.clone()],
+            &[JsValue::String(key.text()), value.clone()],
             holder.clone(),
         );
         if let Some(exc) = vm.last_exception.take() {
@@ -194,17 +262,12 @@ fn serialize_json_property(
     }
     // Step 5–10: serialize.
     match value {
-        JsValue::Null => Some(Some(String::from("null"))),
-        JsValue::Bool(true) => Some(Some(String::from("true"))),
-        JsValue::Bool(false) => Some(Some(String::from("false"))),
-        JsValue::String(s) => Some(Some(stringify_string(&s))),
-        JsValue::Number(n) => {
-            if n.is_nan() || n.is_infinite() {
-                Some(Some(String::from("null")))
-            } else {
-                Some(Some(format_number(n)))
-            }
-        }
+        JsValue::Null => out.push_str("null"),
+        JsValue::Bool(true) => out.push_str("true"),
+        JsValue::Bool(false) => out.push_str("false"),
+        JsValue::String(s) => stringify_string(&s, out),
+        JsValue::Number(n) if n.is_nan() || n.is_infinite() => out.push_str("null"),
+        JsValue::Number(n) => out.push_str(&format_number(n)),
         JsValue::Array(_) | JsValue::Object(_) => {
             // Per spec: dispatch via IsArray so Proxy([]) is handled as an
             // array (the trap may throw on the length read).
@@ -221,29 +284,31 @@ fn serialize_json_property(
             }
             state.ancestors.push(value.clone());
             let result = if is_arr {
-                serialize_json_array(vm, state, &value, depth + 1)
+                serialize_json_array(vm, state, out, &value, depth + 1)
             } else {
-                serialize_json_object(vm, state, &value, depth + 1)
+                serialize_json_object(vm, state, out, &value, depth + 1)
             };
             state.ancestors.pop();
-            result
+            result?;
         }
         JsValue::BigInt(_) => {
             let error = vm.make_type_error("Do not know how to serialize a BigInt");
             vm.throw_native(error);
-            None
+            return None;
         }
         // Functions, Undefined → omit (caller decides).
-        _ => Some(None),
+        _ => return Some(false),
     }
+    Some(true)
 }
 
 fn serialize_json_array(
     vm: &mut Vm,
     state: &mut StringifyState,
+    out: &mut String,
     value: &JsValue,
     depth: usize,
-) -> Option<Option<String>> {
+) -> Option<()> {
     let len_val = vm.get_property_invoking_getter(value, "length");
     if vm.pending_exception.is_some() {
         return None;
@@ -260,179 +325,91 @@ fn serialize_json_array(
         len_n as usize
     };
     if len == 0 {
-        return Some(Some(String::from("[]")));
+        out.push_str("[]");
+        return Some(());
     }
     let has_indent = !state.indent.is_empty();
     let indent = state.indent.clone();
-    let mut out = String::from("[");
+    out.push('[');
     for i in 0..len {
         if i > 0 {
             out.push(',');
         }
         if has_indent {
             out.push('\n');
-            push_indent(&mut out, &indent, depth);
+            push_indent(out, &indent, depth);
         }
-        let key = alloc::format!("{}", i);
-        match serialize_json_property(vm, state, &key, value, depth)? {
-            Some(s) => out.push_str(&s),
-            None => out.push_str("null"),
+        if !serialize_json_property(vm, state, out, Key::Index(i), value, depth)? {
+            out.push_str("null");
         }
     }
     if has_indent {
         out.push('\n');
-        push_indent(&mut out, &indent, depth - 1);
+        push_indent(out, &indent, depth - 1);
     }
     out.push(']');
-    Some(Some(out))
+    Some(())
 }
 
 fn serialize_json_object(
     vm: &mut Vm,
     state: &mut StringifyState,
+    out: &mut String,
     value: &JsValue,
     depth: usize,
-) -> Option<Option<String>> {
-    let keys: alloc::vec::Vec<JsStr> = if let Some(list) = &state.property_list {
+) -> Option<()> {
+    let keys: Vec<JsStr> = if let Some(list) = &state.property_list {
         list.clone()
     } else if let JsValue::Object(o) = value {
         o.borrow().keys()
     } else {
-        alloc::vec::Vec::new()
+        Vec::new()
     };
-    if keys.is_empty() {
-        return Some(Some(String::from("{}")));
-    }
     let has_indent = !state.indent.is_empty();
     let indent = state.indent.clone();
-    let mut out = String::from("{");
+    out.push('{');
     let mut first = true;
     for key in &keys {
-        let serialized = serialize_json_property(vm, state, key, value, depth)?;
-        if let Some(s) = serialized {
-            if !first {
-                out.push(',');
-            }
+        // The value may turn out to be one that is left out.
+        let start = out.len();
+        if !first {
+            out.push(',');
+        }
+        if has_indent {
+            out.push('\n');
+            push_indent(out, &indent, depth);
+        }
+        stringify_string(key, out);
+        out.push(':');
+        if has_indent {
+            out.push(' ');
+        }
+        if serialize_json_property(vm, state, out, Key::Name(key), value, depth)? {
             first = false;
-            if has_indent {
-                out.push('\n');
-                push_indent(&mut out, &indent, depth);
-            }
-            out.push_str(&stringify_string(key));
-            out.push(':');
-            if has_indent {
-                out.push(' ');
-            }
-            out.push_str(&s);
+        } else {
+            out.truncate(start);
         }
     }
-    if first {
-        // No serializable properties → still emit "{}"
-        return Some(Some(String::from("{}")));
-    }
-    if has_indent {
+    if has_indent && !first {
         out.push('\n');
-        push_indent(&mut out, &indent, depth - 1);
+        push_indent(out, &indent, depth - 1);
     }
     out.push('}');
-    Some(Some(out))
+    Some(())
 }
 
 /// Maximum nesting depth for JSON.stringify to prevent stack overflow.
 const MAX_JSON_DEPTH: usize = 128;
 
-fn stringify_value(val: &JsValue, indent: &str, depth: usize) -> Option<String> {
-    // Depth limit to prevent stack overflow from circular references
-    if depth > MAX_JSON_DEPTH {
-        return None; // treated as undefined → omitted or "null"
-    }
-    match val {
-        JsValue::Empty => None,
-        JsValue::Undefined | JsValue::Function(_) | JsValue::BigInt(_) => None,
-        JsValue::Null => Some(String::from("null")),
-        JsValue::Bool(true) => Some(String::from("true")),
-        JsValue::Bool(false) => Some(String::from("false")),
-        JsValue::Number(n) => {
-            if n.is_nan() || n.is_infinite() {
-                Some(String::from("null"))
-            } else {
-                Some(format_number(*n))
-            }
-        }
-        JsValue::String(s) => Some(stringify_string(s)),
-        JsValue::Array(arr) => {
-            let a = arr.borrow();
-            if a.length == 0 {
-                return Some(String::from("[]"));
-            }
-            let has_indent = !indent.is_empty();
-            let mut out = String::from("[");
-            let new_depth = depth + 1;
-            for i in 0..a.length {
-                if i > 0 {
-                    out.push(',');
-                }
-                if has_indent {
-                    out.push('\n');
-                    push_indent(&mut out, indent, new_depth);
-                }
-                let el = a.get(i);
-                match stringify_value(&el, indent, new_depth) {
-                    Some(s) => out.push_str(&s),
-                    None => out.push_str("null"),
-                }
-            }
-            if has_indent {
-                out.push('\n');
-                push_indent(&mut out, indent, depth);
-            }
-            out.push(']');
-            Some(out)
-        }
-        JsValue::Object(obj) => {
-            let o = obj.borrow();
-            let keys = o.keys();
-            if keys.is_empty() {
-                return Some(String::from("{}"));
-            }
-            let has_indent = !indent.is_empty();
-            let mut out = String::from("{");
-            let new_depth = depth + 1;
-            let mut first = true;
-            for key in &keys {
-                if let Some(prop) = o.properties.get(key) {
-                    if let Some(val_str) = stringify_value(&prop.value, indent, new_depth) {
-                        if !first {
-                            out.push(',');
-                        }
-                        first = false;
-                        if has_indent {
-                            out.push('\n');
-                            push_indent(&mut out, indent, new_depth);
-                        }
-                        out.push_str(&stringify_string(key));
-                        out.push(':');
-                        if has_indent {
-                            out.push(' ');
-                        }
-                        out.push_str(&val_str);
-                    }
-                }
-            }
-            if has_indent {
-                out.push('\n');
-                push_indent(&mut out, indent, depth);
-            }
-            out.push('}');
-            Some(out)
-        }
-    }
-}
-
-fn stringify_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
+fn stringify_string(s: &str, out: &mut String) {
+    out.reserve(s.len() + 2);
     out.push('"');
-    for c in s.chars() {
+    let mut rest = s;
+    // Lone surrogates are stored as characters of the last plane.
+    while let Some(at) = rest.bytes().position(|b| b < 0x20 || matches!(b, b'"' | b'\\') || b >= 0xF4) {
+        out.push_str(&rest[..at]);
+        let Some(c) = rest[at..].chars().next() else { break };
+        rest = &rest[at + c.len_utf8()..];
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
@@ -441,22 +418,14 @@ fn stringify_string(s: &str) -> String {
             '\t' => out.push_str("\\t"),
             '\x08' => out.push_str("\\b"),
             '\x0C' => out.push_str("\\f"),
-            c if crate::units::lone(c).is_some() => {
+            c if (c as u32) < 0x20 || crate::units::lone(c).is_some() => {
                 out.push_str(&alloc::format!("\\u{:04x}", crate::units::point(c)));
             }
-            c if (c as u32) < 0x20 => {
-                out.push_str("\\u");
-                let n = c as u32;
-                out.push(hex_char((n >> 12) as u8));
-                out.push(hex_char(((n >> 8) & 0xF) as u8));
-                out.push(hex_char(((n >> 4) & 0xF) as u8));
-                out.push(hex_char((n & 0xF) as u8));
-            }
-            _ => out.push(c),
+            c => out.push(c),
         }
     }
+    out.push_str(rest);
     out.push('"');
-    out
 }
 
 fn push_indent(out: &mut String, indent: &str, depth: usize) {
@@ -465,23 +434,15 @@ fn push_indent(out: &mut String, indent: &str, depth: usize) {
     }
 }
 
-fn hex_char(n: u8) -> char {
-    match n {
-        0..=9 => (b'0' + n) as char,
-        _ => (b'a' + n - 10) as char,
-    }
-}
-
 // ═══════════════════════════════════════════════════════════
 // JSON.parse
 // ═══════════════════════════════════════════════════════════
 
 pub fn json_parse(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let s = args.first().map(JsValue::to_js_text).unwrap_or_default();
     let bytes = s.as_bytes();
     let mut pos = 0;
-    skip_ws(bytes, &mut pos);
-    let result = parse_value(vm, bytes, &mut pos);
+    let result = parse_value(vm, &mut Vec::new(), &s, &mut pos);
     let val = match result {
         Some(val) => {
             // After parsing, only whitespace should remain
@@ -608,20 +569,20 @@ fn skip_ws(bytes: &[u8], pos: &mut usize) {
     }
 }
 
-fn parse_value(vm: &mut Vm, bytes: &[u8], pos: &mut usize) -> Option<JsValue> {
-    skip_ws(bytes, pos);
-    if *pos >= bytes.len() {
-        return None;
-    }
+/// Names of properties met so far. Lists repeat those of their entries.
+type Names = Vec<JsStr>;
 
-    match bytes[*pos] {
-        b'"' => parse_string_val(bytes, pos),
-        b'{' => parse_object(vm, bytes, pos),
-        b'[' => parse_array(vm, bytes, pos),
+fn parse_value(vm: &mut Vm, names: &mut Names, text: &str, pos: &mut usize) -> Option<JsValue> {
+    let bytes = text.as_bytes();
+    skip_ws(bytes, pos);
+    match bytes.get(*pos)? {
+        b'"' => parse_string(text, pos).map(|s| JsValue::String(s.into_owned().into())),
+        b'{' => parse_object(vm, names, text, pos),
+        b'[' => parse_array(vm, names, text, pos),
         b't' => parse_literal(bytes, pos, b"true", JsValue::Bool(true)),
         b'f' => parse_literal(bytes, pos, b"false", JsValue::Bool(false)),
         b'n' => parse_literal(bytes, pos, b"null", JsValue::Null),
-        _ => parse_number(bytes, pos),
+        _ => parse_number(text, pos),
     }
 }
 
@@ -634,123 +595,99 @@ fn parse_literal(bytes: &[u8], pos: &mut usize, expected: &[u8], val: JsValue) -
     }
 }
 
-fn parse_string_val(bytes: &[u8], pos: &mut usize) -> Option<JsValue> {
-    parse_string_raw(bytes, pos).map(JsValue::string)
-}
-
-fn parse_string_raw(bytes: &[u8], pos: &mut usize) -> Option<String> {
-    if *pos >= bytes.len() || bytes[*pos] != b'"' {
+/// The text of a string, borrowed if it has no escapes.
+fn parse_string<'a>(text: &'a str, pos: &mut usize) -> Option<Cow<'a, str>> {
+    let bytes = text.as_bytes();
+    if bytes.get(*pos) != Some(&b'"') {
         return None;
     }
     *pos += 1;
-    let mut s = String::new();
-    while *pos < bytes.len() {
-        let b = bytes[*pos];
-        if b == b'"' {
-            *pos += 1;
-            return Some(s);
-        }
-        if b == b'\\' {
-            *pos += 1;
-            if *pos >= bytes.len() {
-                return None;
-            }
-            match bytes[*pos] {
-                b'"' => s.push('"'),
-                b'\\' => s.push('\\'),
-                b'/' => s.push('/'),
-                b'n' => s.push('\n'),
-                b'r' => s.push('\r'),
-                b't' => s.push('\t'),
-                b'b' => s.push('\x08'),
-                b'f' => s.push('\x0C'),
-                b'u' => {
-                    *pos += 1;
-                    let mut code: u32 = 0;
-                    for _ in 0..4 {
-                        if *pos >= bytes.len() {
-                            return None;
-                        }
-                        let d = match bytes[*pos] {
-                            b'0'..=b'9' => (bytes[*pos] - b'0') as u32,
-                            b'a'..=b'f' => (bytes[*pos] - b'a' + 10) as u32,
-                            b'A'..=b'F' => (bytes[*pos] - b'A' + 10) as u32,
-                            _ => return None,
-                        };
-                        code = code * 16 + d;
-                        *pos += 1;
-                    }
-                    crate::units::push(&mut s, crate::units::unit_char(code as u16));
-                    continue; // don't increment pos again
-                }
-                _ => s.push(bytes[*pos] as char),
-            }
-        } else {
-            // Handle UTF-8 multi-byte sequences
-            if b < 0x80 {
-                s.push(b as char);
-            } else {
-                // Read full UTF-8 char
-                let start = *pos;
-                let width = if b & 0xE0 == 0xC0 {
-                    2
-                } else if b & 0xF0 == 0xE0 {
-                    3
-                } else if b & 0xF8 == 0xF0 {
-                    4
-                } else {
-                    1
-                };
-                *pos += width;
-                if let Ok(ch) = core::str::from_utf8(&bytes[start..*pos]) {
-                    s.push_str(ch);
-                }
-                continue;
-            }
-        }
+    let mut made = String::new();
+    loop {
+        let start = *pos;
+        *pos += bytes[start..].iter().position(|&b| b < 0x20 || matches!(b, b'"' | b'\\'))?;
+        let run = &text[start..*pos];
+        let mark = bytes[*pos];
         *pos += 1;
+        match mark {
+            b'"' if made.is_empty() => return Some(Cow::Borrowed(run)),
+            b'"' => {
+                // Halves of a pair may meet here.
+                crate::units::append(&mut made, run);
+                return Some(Cow::Owned(made));
+            }
+            b'\\' => crate::units::append(&mut made, run),
+            _ => return None,
+        }
+        let escape = *bytes.get(*pos)?;
+        *pos += 1;
+        match escape {
+            b'"' | b'\\' | b'/' => made.push(escape as char),
+            b'n' => made.push('\n'),
+            b'r' => made.push('\r'),
+            b't' => made.push('\t'),
+            b'b' => made.push('\x08'),
+            b'f' => made.push('\x0C'),
+            b'u' => {
+                let digits = bytes.get(*pos..*pos + 4)?;
+                let mut code = 0;
+                for &digit in digits {
+                    code = code * 16 + (digit as char).to_digit(16)?;
+                }
+                *pos += 4;
+                crate::units::push(&mut made, crate::units::unit_char(code as u16));
+            }
+            _ => return None,
+        }
     }
-    None // unterminated string
 }
 
-fn parse_number(bytes: &[u8], pos: &mut usize) -> Option<JsValue> {
+fn parse_number(text: &str, pos: &mut usize) -> Option<JsValue> {
+    let bytes = text.as_bytes();
     let start = *pos;
-    if *pos < bytes.len() && bytes[*pos] == b'-' {
-        *pos += 1;
-    }
-
-    let mut has_digits = false;
-    while *pos < bytes.len() && bytes[*pos] >= b'0' && bytes[*pos] <= b'9' {
-        *pos += 1;
-        has_digits = true;
-    }
-    if *pos < bytes.len() && bytes[*pos] == b'.' {
-        *pos += 1;
-        while *pos < bytes.len() && bytes[*pos] >= b'0' && bytes[*pos] <= b'9' {
-            *pos += 1;
-            has_digits = true;
-        }
-    }
-    if *pos < bytes.len() && (bytes[*pos] == b'e' || bytes[*pos] == b'E') {
-        *pos += 1;
-        if *pos < bytes.len() && (bytes[*pos] == b'+' || bytes[*pos] == b'-') {
+    let digits = |pos: &mut usize| {
+        let from = *pos;
+        while bytes.get(*pos).is_some_and(u8::is_ascii_digit) {
             *pos += 1;
         }
-        while *pos < bytes.len() && bytes[*pos] >= b'0' && bytes[*pos] <= b'9' {
-            *pos += 1;
-        }
+        *pos - from
+    };
+    if bytes.get(*pos) == Some(&b'-') {
+        *pos += 1;
     }
-
-    if !has_digits {
+    let zero = bytes.get(*pos) == Some(&b'0');
+    let whole = digits(pos);
+    if whole == 0 || zero && whole > 1 {
         return None;
     }
-
-    let s = core::str::from_utf8(&bytes[start..*pos]).ok()?;
-    let n = parse_js_float(s);
-    Some(JsValue::Number(n))
+    let mut plain = whole <= 9;
+    if bytes.get(*pos) == Some(&b'.') {
+        *pos += 1;
+        plain = false;
+        if digits(pos) == 0 {
+            return None;
+        }
+    }
+    if matches!(bytes.get(*pos), Some(b'e' | b'E')) {
+        *pos += 1;
+        plain = false;
+        if matches!(bytes.get(*pos), Some(b'+' | b'-')) {
+            *pos += 1;
+        }
+        if digits(pos) == 0 {
+            return None;
+        }
+    }
+    let number = &text[start..*pos];
+    let value = match number.parse::<u32>() {
+        Ok(value) if plain => value as f64,
+        _ => parse_js_float(number),
+    };
+    Some(JsValue::Number(value))
 }
 
-fn parse_object(vm: &mut Vm, bytes: &[u8], pos: &mut usize) -> Option<JsValue> {
+fn parse_object(vm: &mut Vm, names: &mut Names, text: &str, pos: &mut usize) -> Option<JsValue> {
+    let bytes = text.as_bytes();
     *pos += 1; // skip '{'
     skip_ws(bytes, pos);
 
@@ -764,14 +701,25 @@ fn parse_object(vm: &mut Vm, bytes: &[u8], pos: &mut usize) -> Option<JsValue> {
 
     loop {
         skip_ws(bytes, pos);
-        let key = parse_string_raw(bytes, pos)?;
+        let key = parse_string(text, pos)?;
+        // The entries of a list have the same few names in the same order.
+        let key = match names.iter().find(|name| name.as_str() == key) {
+            Some(name) => name.clone(),
+            None => {
+                let name: JsStr = key.into_owned().into();
+                if names.len() < 16 {
+                    names.push(name.clone());
+                }
+                name
+            }
+        };
         skip_ws(bytes, pos);
         if *pos >= bytes.len() || bytes[*pos] != b':' {
             return None;
         }
         *pos += 1;
-        let value = parse_value(vm, bytes, pos)?;
-        obj.set(key, value);
+        let value = parse_value(vm, names, text, pos)?;
+        obj.set_key(key, value);
 
         skip_ws(bytes, pos);
         if *pos >= bytes.len() {
@@ -789,7 +737,8 @@ fn parse_object(vm: &mut Vm, bytes: &[u8], pos: &mut usize) -> Option<JsValue> {
     }
 }
 
-fn parse_array(vm: &mut Vm, bytes: &[u8], pos: &mut usize) -> Option<JsValue> {
+fn parse_array(vm: &mut Vm, names: &mut Names, text: &str, pos: &mut usize) -> Option<JsValue> {
+    let bytes = text.as_bytes();
     *pos += 1; // skip '['
     skip_ws(bytes, pos);
 
@@ -803,7 +752,7 @@ fn parse_array(vm: &mut Vm, bytes: &[u8], pos: &mut usize) -> Option<JsValue> {
     }
 
     loop {
-        let value = parse_value(vm, bytes, pos)?;
+        let value = parse_value(vm, names, text, pos)?;
         elements.push(value);
 
         skip_ws(bytes, pos);
@@ -843,4 +792,31 @@ fn stringify_rejects_cycles_only_on_the_active_path() {
         [objectError, caught(arr), repeated, replaced].join('|')
     "#);
     assert_eq!(value.to_js_string(), r#"TypeError|TypeError|[{"n":1},{"n":1}]|{"n":1}"#);
+}
+
+#[test]
+fn json_text_follows_the_standard() {
+    let mut engine = crate::JsEngine::new();
+    let value = engine.eval(r##"
+        const bad = ['', '01', '1.', '.5', '-', '1e', '+1', '"\n"', '"\t"', '"\\x"', '"\\u12g4"', '"a', '[1,]', '{"a":1,}', '{a:1}', '1 2', 'tru']
+            .filter(text => { try { JSON.parse(text); return true; } catch (e) { return e.name != 'SyntaxError'; } });
+        const texts = ['0', '-0', '10', '-12.5e+2', '4294967296', '123456789012', '"a\\"b\\\\\\/\\u00e4ü\\ud83d\\ude00"', ' [ 1 , "x" , {"b":[],"a":{}} ] '];
+        const good = texts.map(text => JSON.stringify(JSON.parse(text)));
+        const same = '\u0001"\\\n\r\t\b\f/ ä😀 \ud800x \udc00';
+        const text = JSON.stringify(same);
+        const seen = [];
+        class Point { constructor() { this.x = 1; } get y() { return 2; } toJSON(key) { seen.push(key); return [key, this.x]; } }
+        const holder = { list: [new Point, , undefined, () => 1], p: new Point, skip: undefined, get got() { return 'g'; }, date: new Date(0), box: new Number(3) };
+        const lines = JSON.stringify({ a: [1, { b: [] }], c: {}, d: undefined, e: 'z' }, null, 1);
+        const pair = JSON.parse('{"a":"\\ud83d\\ude00","a":"\\ud83d😀"}');
+        [bad.length, good.join(' '), JSON.parse(text) === same, text, JSON.stringify(holder), seen.join(), lines, JSON.stringify(holder, ['p', 'x', 'box']),
+            pair.a.length, Object.is(JSON.parse('-0'), -0), JSON.stringify(undefined)].join('\n')
+    "##);
+    assert_eq!(value.to_js_string(), concat!(
+        "0\n0 0 10 -1250 4294967296 123456789012 \"a\\\"b\\\\/äü😀\" [1,\"x\",{\"b\":[],\"a\":{}}]\ntrue\n",
+        "\"\\u0001\\\"\\\\\\n\\r\\t\\b\\f/ ä😀 \\ud800x \\udc00\"\n",
+        "{\"list\":[[\"0\",1],null,null,null],\"p\":[\"p\",1],\"got\":\"g\",\"date\":\"1970-01-01T00:00:00.000Z\",\"box\":3}\n0,p\n",
+        "{\n \"a\": [\n  1,\n  {\n   \"b\": []\n  }\n ],\n \"c\": {},\n \"e\": \"z\"\n}\n",
+        "{\"p\":[\"p\",1],\"box\":3}\n3\ntrue\n",
+    ));
 }
