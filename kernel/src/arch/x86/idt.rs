@@ -2304,7 +2304,15 @@ pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
                 let secs = uptime_ms / 1000;
                 let mins = secs / 60;
                 let hrs = mins / 60;
-                serial_println!("uptime: {}h {}m {}s", hrs, mins % 60, secs % 60);
+                // The version belongs next to it: a picture of the last lines
+                // then shows which system wrote them.
+                serial_println!(
+                    "uptime: {}h {}m {}s, anyOS {}",
+                    hrs,
+                    mins % 60,
+                    secs % 60,
+                    option_env!("ANYOS_VERSION").unwrap_or("dev")
+                );
             }
             // Pet the hardware watchdog every ~1s (1024 ticks at 1000 Hz).
             if ctr % 1024 == 0 {
