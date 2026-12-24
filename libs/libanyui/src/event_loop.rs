@@ -589,6 +589,10 @@ pub fn run_once() -> u32 {
                 compositor::EVT_FOCUS_LOST => {
                     // The other window gets to know when the keys are released.
                     st.tracked_modifiers = 0;
+                    // The compositor drops a hidden cursor with the focus.
+                    if st.current_cursor == 0xFF {
+                        st.current_cursor = 0;
+                    }
                     fire_event_callback(&st.controls, win_id, control::EVENT_BLUR, &mut pending_cbs);
                 }
                 compositor::EVT_WINDOW_CLOSE => {
@@ -678,7 +682,9 @@ pub fn run_once() -> u32 {
                     // Update cursor shape (check SplitView dividers etc.).
                     // Skip while a drag is in progress — the drag code owns
                     // the cursor (Move shape) until the drop or cancel.
-                    if st.drag.is_none() {
+                    // A hidden cursor asks for relative motion. Events from
+                    // before the compositor knew must not bring it back.
+                    if st.drag.is_none() && st.current_cursor != 0xFF {
                         let desired_cursor =
                             control::cursor_at_point(&st.controls, win_id, mx, my, 0, 0);
                         if desired_cursor != st.current_cursor {
