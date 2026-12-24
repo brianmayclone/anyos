@@ -1,4 +1,4 @@
-//! Shown after login when devices have no driver: a card on the bare
+//! Shown at the first login when devices have no driver: a card on the bare
 //! background that finds and installs drivers by itself. The desktop appears
 //! when it closes.
 use super::{
@@ -8,8 +8,8 @@ use super::{
     row, state_label,
 };
 use crate::layout;
-use alloc::{format, string::String, vec::Vec};
-use anyos_std::{fs, i18n::t, net, process, sys};
+use alloc::{format, vec::Vec};
+use anyos_std::{i18n::t, net, process, sys};
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -102,6 +102,8 @@ pub fn run() {
     if !start() {
         return;
     }
+    // Only once, however it ends and whether there is a network or not
+    let _ = libconf_schema::profile("settings").write_bool("introduced", true);
     if let Some(s) = setup() {
         s.view = Some(open((s.devices.len() as u32).min(ROWS)));
     }
@@ -153,9 +155,6 @@ pub fn finish() {
         queue::advance();
         process::sleep(100);
     }
-    if queue().is_some_and(|q| q.error.as_deref() != Some("network")) {
-        remember();
-    }
     queue::close();
 }
 extern "C" fn connect(timer: u32, _: u32, _: u64) {
@@ -185,16 +184,6 @@ fn begin(s: &mut Setup) {
     if let Some(q) = queue() {
         q.check(false);
     }
-}
-/// Do not search for these devices at every login. System Update still does.
-/// The compositor reads it.
-fn remember() {
-    let mut text = String::new();
-    for t in missing() {
-        let version = env!("ANYOS_VERSION");
-        text.push_str(&format!("{version} {:04X}:{:04X}\n", t.id[0], t.id[1]));
-    }
-    let _ = fs::write_bytes("/System/Drivers/nt.searched", text.as_bytes());
 }
 /// Go on to the desktop. What runs already goes on without the card.
 fn close() {

@@ -107,8 +107,9 @@ loader can load a package itself.
   and the new one starts. Only a driver that cannot stop keeps its device until
   the next start. The same button removes the package.
   Installation needs an administrator.
-- **After login**, a card appears before the desktop when devices have no
-  driver. It searches, installs and starts drivers by itself and shows the state
+- **At the first sign-in** of an administrator, a card appears before the
+  desktop when devices have no driver; after an installation it is a page of the
+  introduction. It does not come back at later starts, however it ended. It searches, installs and starts drivers by itself and shows the state
   of each device. Without a network the desktop comes after 8 seconds and the
   search follows when there is one. A device whose driver the user removed is
   left alone.
@@ -417,7 +418,7 @@ requests on. In anyOS
 Verified with the unmodified Realtek driver 18.4032 and the physical RTL8922A
 radio (13D3:3617), started without firmware: firmware loaded, adapter ready
 after 3.5 seconds, search for devices runs to its end. Pairing through a driver
-is not verified yet. The setup card after login also found, installed and
+is not verified yet. The setup card at the first sign-in also found, installed and
 started this driver by itself.
 
 Drivers of the other vendors run against an emulated radio,
