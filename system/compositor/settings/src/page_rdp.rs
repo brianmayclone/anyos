@@ -220,12 +220,8 @@ fn note(panel: &ui::View, text: &str) -> ui::Label {
 }
 
 fn report(status: &ui::Label, message: &str, success: bool) {
-    let theme = ui::theme::colors();
-    status.set_text_color(if success {
-        theme.success
-    } else {
-        theme.destructive
-    });
+    status.set_text_color(layout::text());
+    status.set_mark(if success { ui::Mark::Success } else { ui::Mark::Error });
     status.set_text(message);
     status.set_tooltip(message);
 }

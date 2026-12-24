@@ -147,7 +147,7 @@ fn render() {
     p.progress.set_state(q.progress.unwrap_or(0));
 
     let failed = q.error.is_some() && q.items.is_empty() && !q.busy();
-    p.title.set_text_color(if failed { ui::theme::colors().destructive } else { layout::text() });
+    p.title.set_mark(if failed { ui::Mark::Error } else { ui::Mark::None });
     let (title, note) = summary(q, offered, root);
     p.title.set_text(&title);
     p.description.set_text(&note);
@@ -279,26 +279,28 @@ fn row(list: &ui::Card, item: &Item, simple: bool) -> (ui::View, ui::View) {
     (row, texts)
 }
 fn state_label(state: State) -> ui::Label {
-    let (text, color) = match state {
-        State::Offered | State::Waiting => ("Waiting…", layout::text_dim()),
-        State::Looking => ("Searching…", layout::accent()),
-        State::Searching => ("Downloading…", layout::accent()),
-        State::Installing => ("Installing…", layout::accent()),
-        State::Done => ("Installed", 0xFF2C_B07E),
-        State::Restart => ("Restart required", 0xFFE8_8B39),
-        State::Nothing => ("No suitable driver", layout::text_dim()),
-        State::Stopped => ("Not started", layout::text_dim()),
-        State::Reverted => ("Did not start, undone", layout::text_dim()),
-        State::Failed => ("Failed", ui::theme::colors().destructive),
+    use ui::Mark;
+    let (text, mark) = match state {
+        State::Offered | State::Waiting => ("Waiting…", Mark::None),
+        State::Looking => ("Searching…", Mark::None),
+        State::Searching => ("Downloading…", Mark::None),
+        State::Installing => ("Installing…", Mark::None),
+        State::Done => ("Installed", Mark::Success),
+        State::Restart => ("Restart required", Mark::Warning),
+        State::Nothing => ("No suitable driver", Mark::None),
+        State::Stopped => ("Not started", Mark::None),
+        State::Reverted => ("Did not start, undone", Mark::Warning),
+        State::Failed => ("Failed", Mark::Error),
     };
     let text = t(text);
     let label = ui::Label::new(text);
     label.set_dock(ui::DOCK_RIGHT);
-    label.set_size(ui::measure_text(text, 0, 13).0 + 8, 20);
+    label.set_size(ui::measure_text(text, 0, 13).0 + 8 + mark.width(13), 20);
     label.set_margin(8, 18, 0, 18);
     label.set_font_size(13);
     label.set_text_align(ui::TEXT_ALIGN_RIGHT);
-    label.set_text_color(color);
+    label.set_text_color(if mark == Mark::None { layout::text_dim() } else { layout::text() });
+    label.set_mark(mark);
     label
 }
 

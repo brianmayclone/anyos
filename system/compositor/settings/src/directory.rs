@@ -143,11 +143,8 @@ struct Form {
 }
 impl Form {
     fn report(&self, msg: &str, ok: bool) {
-        self.status.set_text_color(if ok {
-            ui::theme::colors().success
-        } else {
-            ui::theme::colors().destructive
-        });
+        self.status.set_text_color(ui::theme::colors().text);
+        self.status.set_mark(if ok { ui::Mark::Success } else { ui::Mark::Error });
         self.status.set_text(msg);
     }
     fn list(&mut self, uid: u16) {
@@ -441,6 +438,7 @@ impl Form {
                 self.thread = Some(t);
                 self.busy(true);
                 self.report(tr("Reading SYSVOL…", "SYSVOL wird gelesen…"), true);
+                self.status.set_mark(ui::Mark::None);
             }
             Err(_) => {
                 unsafe { drop(Box::from_raw(JOB.swap(ptr::null_mut(), Ordering::Acquire))) };

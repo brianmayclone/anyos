@@ -171,22 +171,15 @@ fn labelled_row(card: &ui::Card, label_text: &str, label_width: u32, first: bool
 
 /// Build a read-only information row (label on the left, value on the right).
 pub fn build_info_row(card: &ui::Card, label_text: &str, value_text: &str, first: bool) {
-    let row = labelled_row(card, label_text, 192, first);
-    let val = ui::Label::new(value_text);
-    val.set_dock(ui::DOCK_FILL);
-    val.set_margin(196, 12, 0, 12);
-    val.set_size(340, 20);
-    val.set_text_color(text_dim());
-    val.set_font_size(13);
-    row.add(&val);
+    build_info_row_marked(card, label_text, value_text, ui::Mark::None, first);
 }
 
-/// Build a read-only information row with a custom value colour.
-pub fn build_info_row_colored(
+/// Build a read-only information row with a symbol in front of the value.
+pub fn build_info_row_marked(
     card: &ui::Card,
     label_text: &str,
     value_text: &str,
-    color: u32,
+    mark: ui::Mark,
     first: bool,
 ) {
     let row = labelled_row(card, label_text, 192, first);
@@ -194,8 +187,9 @@ pub fn build_info_row_colored(
     val.set_dock(ui::DOCK_FILL);
     val.set_margin(196, 12, 0, 12);
     val.set_size(340, 20);
-    val.set_text_color(color);
+    val.set_text_color(text_dim());
     val.set_font_size(13);
+    val.set_mark(mark);
     row.add(&val);
 }
 

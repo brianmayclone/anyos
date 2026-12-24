@@ -20,13 +20,13 @@ fn wireless_card(panel: &ui::View, available: bool) {
         return;
     }
     let status = net::wifi_status();
-    let (label, color) = match status.state {
-        Connected if status.connected => ("Connected", ui::theme::colors().success),
-        Scanning => ("Scanning…", layout::accent()),
-        Associating | Authenticating => ("Joining…", layout::accent()),
-        _ => ("Disconnected", layout::text_dim()),
+    let (label, mark) = match status.state {
+        Connected if status.connected => ("Connected", ui::Mark::Success),
+        Scanning => ("Scanning…", ui::Mark::None),
+        Associating | Authenticating => ("Joining…", ui::Mark::None),
+        _ => ("Disconnected", ui::Mark::None),
     };
-    layout::build_info_row_colored(&card, i18n::t("Wi-Fi"), i18n::t(label), color, true);
+    layout::build_info_row_marked(&card, i18n::t("Wi-Fi"), i18n::t(label), mark, true);
     let measure = |s: &str| ui::measure_text(s, 0, 13).0;
     if status.connected {
         layout::build_separator(&card);
@@ -73,18 +73,11 @@ fn wireless_card(panel: &ui::View, available: bool) {
         if row.signal != i8::MIN {
             detail.push_str(&alloc::format!("  ·  {} dBm", row.signal));
         }
-        if row.active {
-            detail.insert_str(0, "✓  ");
-        }
-        layout::build_info_row_colored(
+        layout::build_info_row_marked(
             &networks,
             &wireless::title(&row.name, measure),
             &detail,
-            if row.active {
-                ui::theme::colors().success
-            } else {
-                layout::text_dim()
-            },
+            if row.active { ui::Mark::Success } else { ui::Mark::None },
             false,
         );
     }
@@ -146,13 +139,13 @@ fn find_entry(table: &[u8; 1024], count: usize, name: &str) -> [u8; ENTRY] {
 fn adapter_card(panel: &ui::View, a: &net::Adapter, entry: [u8; ENTRY]) {
     let card = layout::build_auto_card(panel);
     let title = if a.wifi { "Wi-Fi" } else { "Ethernet" };
-    let (status, color) = match (a.enabled, a.link) {
-        (false, _) => (i18n::t("Off"), layout::text_dim()),
-        (_, true) => (i18n::t("Connected"), ui::theme::colors().success),
-        _ => (i18n::t("Disconnected"), layout::text_dim()),
+    let (status, mark) = match (a.enabled, a.link) {
+        (false, _) => (i18n::t("Off"), ui::Mark::None),
+        (_, true) => (i18n::t("Connected"), ui::Mark::Success),
+        _ => (i18n::t("Disconnected"), ui::Mark::None),
     };
     let heading = anyos_std::format!("{title} · {}", a.name);
-    layout::build_info_row_colored(&card, &heading, status, color, true);
+    layout::build_info_row_marked(&card, &heading, status, mark, true);
     let ip = |v: &[u8; 4]| match v {
         [0, 0, 0, 0] => anyos_std::String::from("—"),
         [a, b, c, d] => anyos_std::format!("{a}.{b}.{c}.{d}"),
