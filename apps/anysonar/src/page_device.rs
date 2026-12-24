@@ -138,7 +138,7 @@ fn build(d: &Device, w: i32) -> Vec<Row> {
         text_rows(&mut r, "The MAC address is assigned locally (random or virtual). Manufacturer and device type cannot be derived from it.", ui::TEXT_FAINT, w);
     }
     if d.is_new {
-        r.push(Row::Kv(String::from("TRUST"), String::from("new in the network – not confirmed yet"), ui::YELLOW, Some(("Is known", Act::DeviceTrust(ip)))));
+        r.push(Row::Kv(String::from("TRUST"), String::from("new in the network – not confirmed yet"), ui::ORANGE, Some(("Is known", Act::DeviceTrust(ip)))));
     } else if d.trusted {
         kv(&mut r, "TRUST", "marked as known", ui::GREEN);
     }
@@ -470,7 +470,7 @@ fn kv_row(app: &mut App, dc: Rect, y: i32, label_w: i32, label: &str, value: &st
         let r = Rect::new(cx, y + 3, cw, 20);
         let live = *act != Act::Noop;
         let hov = live && app.ui.hovered(&r);
-        let col = if !live { ui::TEXT_DIM } else if hov { ui::CYAN } else { ui::ORANGE };
+        let col = if !live { ui::TEXT_DIM } else if hov { ui::CYAN } else { ui::CYAN_DIM };
         ui::pill(&mut app.ui.fb, cx, y + 3, text, col);
         if live {
             app.ui.hit(r, *act);
@@ -492,7 +492,7 @@ fn check_chip(ip: core::net::IpAddr, port: u16, udp: bool) -> Chip {
 fn with_check(base: String, color: u32, ip: core::net::IpAddr, port: u16, udp: bool) -> (String, u32) {
     match crate::portcheck::last(ip, port, udp) {
         Some(o) => {
-            let c = match o.state { State::Open => ui::TEAL, State::Closed => ui::RED, State::Filtered => ui::ORANGE };
+            let c = match o.state { State::Open => ui::TEAL, State::Closed | State::Filtered => ui::TEXT };
             (tr!("{} · check {}: {}", base, &o.at[o.at.len().min(11)..o.at.len().min(16)], crate::portcheck::state_text(o.state)), c)
         }
         None => (base, color),

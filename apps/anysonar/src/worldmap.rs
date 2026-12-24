@@ -400,7 +400,7 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
         } else {
             tr!("{} submarine cable candidates · schematic", view.cables.len())
         };
-        let color = if view.cables.is_empty() { ui::TEXT_FAINT } else { ui::ORANGE };
+        let color = if view.cables.is_empty() { ui::TEXT_FAINT } else { ui::TEXT };
         let inset = if view.cables.is_empty() { 4 } else {
             fb.hline(m.x + 4, y + 9, 6, ui::ORANGE, 235);
             fb.hline(m.x + 14, y + 9, 6, ui::ORANGE, 235);

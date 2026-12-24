@@ -404,7 +404,7 @@ fn tcp_state(s: u8) -> (&'static str, u32) {
         2 => ("CONNECTED", ui::GREEN),
         3 | 4 => ("FIN-WAIT", ui::TEXT_DIM),
         5 => ("TIME-WAIT", ui::TEXT_FAINT),
-        6 => ("CLOSE-WAIT", ui::ORANGE),
+        6 => ("CLOSE-WAIT", ui::TEXT),
         7 => ("LAST-ACK", ui::TEXT_DIM),
         8 => ("LISTEN", ui::CYAN),
         9 => ("SYN-RECV", ui::YELLOW),

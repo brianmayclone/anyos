@@ -204,7 +204,7 @@ pub fn draw(app: &mut App, area: Rect) {
             let r = Rect::new(body.x + i as i32 * (w + 12), qy, w, 64);
             app.ui.fb.rrect(r.x, r.y, r.w, r.h, 10, ui::PANEL, 190);
             app.ui.fb.disc((r.right() - 16) as f32, (r.y + 15) as f32, 4.0, col, 255);
-            app.ui.fb.text_fit(r.x + 10, r.y + 7, 12, FONT_BOLD, col, usage.name, r.w - 36);
+            app.ui.fb.text_fit(r.x + 10, r.y + 7, 12, FONT_BOLD, ui::TEXT, usage.name, r.w - 36);
             if let Some((avg, jitter, loss)) = shown {
                 app.ui.fb.text_fit(
                     r.x + 10,

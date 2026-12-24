@@ -519,7 +519,7 @@ fn draw_trace_tip(app: &mut App, bounds: Rect, tip: Tip, hops: &[Hop], lands: &[
     match tip {
         Tip::None => return,
         Tip::Cable(index) => {
-            lines.push((String::from("Possible submarine cables"), ui::ORANGE, 14, FONT_BOLD));
+            lines.push((String::from("Possible submarine cables"), ui::TEXT, 14, FONT_BOLD));
             lines.push((String::from("Schematic courses, use not confirmed"), ui::TEXT_DIM, 11, FONT_REG));
             lines.push((String::from("Evidence: router locations and RTT jump"), ui::TEXT_DIM, 11, FONT_REG));
             let selected = index.and_then(|i| app.map_view.cables.get(i));
@@ -527,7 +527,7 @@ fn draw_trace_tip(app: &mut App, bounds: Rect, tip: Tip, hops: &[Hop], lands: &[
                 // Shared cable corridors can have more than one landing
                 // branch; list them together even when their dashes overlap.
                 if selected.map(|s| s.name == c.name && s.from_ttl == c.from_ttl && s.to_ttl == c.to_ttl).unwrap_or(true) {
-                    lines.push((tr!("{} · Hop {} → {}", c.name, c.from_ttl, c.to_ttl), ui::ORANGE, 12, FONT_BOLD));
+                    lines.push((tr!("{} · Hop {} → {}", c.name, c.from_ttl, c.to_ttl), ui::TEXT, 12, FONT_BOLD));
                     lines.push((String::from(c.landings), ui::TEXT, 11, FONT_REG));
                 }
             }

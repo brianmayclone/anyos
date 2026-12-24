@@ -150,6 +150,15 @@ pub struct TextCmd {
     pub text: String,
 }
 
+/// Width of the symbol that belongs to a state colour
+fn state_width(size: u16, color: u32) -> i32 {
+    if color == crate::ui::RED || color == crate::ui::ORANGE {
+        size as i32 * 23 / 16
+    } else {
+        0
+    }
+}
+
 pub const FONT_REG: u32 = 0;
 pub const FONT_BOLD: u32 = 1;
 pub const FONT_MONO: u32 = 4;
@@ -190,7 +199,42 @@ impl Fb {
 
     /// Every text is looked up in the language of the system, here and in the
     /// helpers below, so measuring and drawing agree.
+    /// Text in a state colour stays in the normal text colour. A symbol in
+    /// front of it says that something failed (red) or needs a look (orange).
+    /// Returns the text colour and the width of the symbol.
+    fn state(&mut self, x: i32, y: i32, size: u16, color: u32) -> (u32, i32) {
+        let failed = match color {
+            crate::ui::RED => true,
+            crate::ui::ORANGE => false,
+            crate::ui::GREEN | crate::ui::YELLOW => return (crate::ui::TEXT, 0),
+            _ => return (color, 0),
+        };
+        let r = size as f32 * 0.46;
+        let cx = x as f32 + r + 0.5;
+        let cy = y as f32 + size as f32 * 0.6;
+        let line = (r * 0.24).max(1.2);
+        if failed {
+            self.ring(cx, cy, r, line, color, 255);
+            let k = r * 0.38;
+            self.line(cx - k, cy - k, cx + k, cy + k, line, color, 255, false);
+            self.line(cx - k, cy + k, cx + k, cy - k, line, color, 255, false);
+        } else {
+            let (top, low) = (cy - r, cy + r * 0.78);
+            self.line(cx, top, cx + r, low, line, color, 255, false);
+            self.line(cx + r, low, cx - r, low, line, color, 255, false);
+            self.line(cx - r, low, cx, top, line, color, 255, false);
+            self.line(cx, cy - r * 0.3, cx, cy + r * 0.15, line, color, 255, false);
+            self.disc(cx, cy + r * 0.48, line * 0.6, color, 255);
+        }
+        (crate::ui::TEXT, state_width(size, color))
+    }
+
     pub fn text(&mut self, x: i32, y: i32, size: u16, font: u32, color: u32, s: &str) {
+        if s.is_empty() {
+            return;
+        }
+        let (color, lead) = self.state(x, y, size, color);
+        let x = x + lead;
         self.text_as_is(x, y, size, font, color, t(s));
     }
 
@@ -223,21 +267,23 @@ impl Fb {
     }
 
     pub fn text_center(&mut self, cx: i32, y: i32, size: u16, font: u32, color: u32, s: &str) {
-        let w = Self::text_w(s, size, font);
+        let w = Self::text_w(s, size, font) + state_width(size, color);
         self.text(cx - w / 2, y, size, font, color, s);
     }
 
     pub fn text_right(&mut self, rx: i32, y: i32, size: u16, font: u32, color: u32, s: &str) {
-        let w = Self::text_w(s, size, font);
+        let w = Self::text_w(s, size, font) + state_width(size, color);
         self.text(rx - w, y, size, font, color, s);
     }
 
     /// Draw text truncated with an ellipsis to fit `max_w` pixels.
     pub fn text_fit(&mut self, x: i32, y: i32, size: u16, font: u32, color: u32, s: &str, max_w: i32) {
-        if max_w <= 8 {
+        if max_w <= 8 || s.is_empty() {
             return;
         }
         let s = t(s);
+        let (color, lead) = self.state(x, y, size, color);
+        let (x, max_w) = (x + lead, max_w - lead);
         // Cheap estimate first: most strings fit and need no measuring.
         let est = s.chars().count() as i32 * size as i32 * 6 / 10;
         if est <= max_w * 8 / 10 || Self::width_as_is(s, size, font) <= max_w {

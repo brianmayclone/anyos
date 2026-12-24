@@ -19,7 +19,7 @@ pub fn draw(app:&mut App,area:Rect){
  let mut y=b.y+122;
  for (index,e) in order.iter().skip(page*per).take(per){
   let a=accepted.iter().find(|a|a.subject==e.subject&&a.code==e.code);
-  let color=if a.is_some()||!e.current{ui::TEXT_DIM}else{ui::YELLOW};
+  let color=if a.is_some()||!e.current{ui::TEXT_DIM}else{ui::ORANGE};
   let fb=&mut app.ui.fb;
   fb.text_fit(b.x,y,14,FONT_BOLD,color,&tr!("{} · {} · {}",e.title,e.subject,if e.current{"current"}else{"past"}),b.w-135);
   fb.text_fit(b.x,y+23,12,FONT_REG,ui::TEXT,&e.remedy,b.w);

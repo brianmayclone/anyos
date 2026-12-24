@@ -458,12 +458,20 @@ pub fn book_chip(ui: &mut Ui, x: i32, y: i32, text: &str, fav: bool, active: boo
     w
 }
 
+/// Text beside a frame in a state colour: the frame already shows the state.
+fn state_text(color: u32) -> u32 {
+    match color {
+        RED | ORANGE | YELLOW | GREEN => TEXT,
+        _ => color,
+    }
+}
+
 /// Small colored pill label; returns width.
 pub fn pill(fb: &mut Fb, x: i32, y: i32, label: &str, color: u32) -> i32 {
     let w = Fb::text_w(label, 11, FONT_BOLD) + 16;
     fb.rrect(x, y, w, 20, 10, color, 40);
     fb.rrect_stroke(x, y, w, 20, 10, 1, color, 150);
-    fb.text(x + 8, y + 4, 11, FONT_BOLD, color, label);
+    fb.text(x + 8, y + 4, 11, FONT_BOLD, state_text(color), label);
     w
 }
 
@@ -493,7 +501,7 @@ pub fn stat_tile(ui: &mut Ui, r: Rect, label: &str, value: &str, color: u32, sub
         size -= 2;
     }
     let dy = (22 - size as i32) / 2;
-    fb.text_fit(r.x + 14, r.y + 30 + dy, size, FONT_BOLD, color, value, max_w);
+    fb.text_fit(r.x + 14, r.y + 30 + dy, size, FONT_BOLD, state_text(color), value, max_w);
     if !sub.is_empty() {
         fb.text_fit(r.x + 14, r.y + r.h - 22, 11, FONT_REG, TEXT_DIM, sub, r.w - 24);
     }
@@ -875,7 +883,7 @@ pub fn tooltip(fb: &mut Fb, mx: i32, my: i32, bounds: Rect, lines: &[(String, u3
         }
         used += *size as i32 + 7;
         count += 1;
-        w = w.max(Fb::text_w(s, *size, *font));
+        w = w.max(Fb::text_w(s, *size, *font) + *size as i32 * 3 / 2);
     }
     if count == 0 {
         return;
