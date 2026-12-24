@@ -160,9 +160,23 @@ pub fn sys_pty_set_winsize(input_pipe: u32, packed: u32) -> u32 {
 /// Whether Ctrl+C belongs into the input of the PTY with this named pipe.
 ///
 /// arg1=input_pipe_id. 1 while a Linux program runs there: it gets SIGINT or
-/// reads the key. Native programs do neither, so their terminal ends them.
+/// reads the key. Also 1 after SYS_PTY_KEYS. Other native programs do neither,
+/// so their terminal ends them.
 pub fn sys_pty_takes_interrupt(input_pipe: u32) -> u32 {
     crate::ipc::pty::takes_interrupt(input_pipe) as u32
+}
+
+/// Read single keys without echo from the caller's own terminal.
+///
+/// arg1=1 on, 0 off. Returns its size as (cols<<16)|rows, 0 without a PTY.
+/// Ends by itself when the calling thread ends.
+pub fn sys_pty_keys(on: u32) -> u32 {
+    let id = crate::task::scheduler::current_thread_pty_id();
+    if !crate::ipc::pty::set_keys(id, crate::task::scheduler::current_tid(), on != 0) {
+        return 0;
+    }
+    let (rows, cols) = crate::ipc::pty::get_winsize(id).unwrap_or((25, 80));
+    (cols as u32) << 16 | rows as u32
 }
 
 // =========================================================================

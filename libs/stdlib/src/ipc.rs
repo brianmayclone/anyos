@@ -91,6 +91,16 @@ pub fn pty_takes_interrupt(input_pipe: u32) -> bool {
     input_pipe != 0 && syscall1(SYS_PTY_TAKES_INTERRUPT, input_pipe as u64) == 1
 }
 
+/// Switches the terminal of this program to single keys without echo, or back.
+/// Returns its columns and rows, `None` if the program has no terminal. The
+/// kernel switches back when the calling thread ends.
+pub fn terminal_keys(on: bool) -> Option<(u32, u32)> {
+    match syscall1(SYS_PTY_KEYS, on as u64) {
+        0 | u32::MAX => None,
+        size => Some((size >> 16, size & 0xffff)),
+    }
+}
+
 // ─── Event Bus — System Events ────────────────────────────────────────
 
 /// Subscribe to system events. filter=0 means all events. Returns sub_id.

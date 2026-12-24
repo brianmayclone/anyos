@@ -5,7 +5,7 @@
 
 mod terminal;
 
-use anyos_std::{format, fs, ipc, println, process, shell, String, Vec};
+use anyos_std::{format, fs, ipc, print, println, process, shell, String, Vec};
 use libshellcommon::{
     interpreter::{self, ShellAction, ShellOutput, ShellState},
     LogicalOp,
@@ -183,7 +183,12 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
                     0
                 }
             }
-            ShellAction::PromptPassword { .. } | ShellAction::Reboot | ShellAction::Shutdown => {
+            ShellAction::PromptPassword { username } => {
+                // su asks itself, over the prompt that is already there.
+                print!("\r");
+                foreground("/System/bin/su", &format!("su {}", username), None, None)
+            }
+            ShellAction::Reboot | ShellAction::Shutdown => {
                 println!("sh: use the system terminal for this action");
                 1
             }

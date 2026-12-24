@@ -134,3 +134,55 @@ pub fn sync_directory_rights(dns: &str, domain: &str, dc: &str, pin: &str, right
     let request = [dns, domain, dc, pin, rights].join("\0");
     syscall5(SYS_CONFIGURE_DIRECTORY, 0, 0, 2, request.as_ptr() as u64, request.len() as u64)
 }
+
+/// Asks for a password in the terminal of this program and shows a `*` for
+/// each character. `None` if the input ends or Ctrl+C is pressed.
+pub fn read_password(prompt: &str) -> Option<crate::String> {
+    let show = |text: &str| {
+        crate::fs::write(1, text.as_bytes());
+    };
+    show(prompt);
+    // Without a terminal, the input comes from another program.
+    let terminal = crate::ipc::terminal_keys(true).is_some();
+    let mut line = crate::Vec::new();
+    let mut escape = false;
+    let done = loop {
+        let mut key = [0u8; 1];
+        match crate::fs::read(0, &mut key) {
+            1 => {}
+            0 if !terminal => {
+                crate::process::sleep(10);
+                continue;
+            }
+            _ => break false,
+        }
+        match key[0] {
+            // Cursor keys and the like: ESC [ ... letter
+            0x1b => escape = true,
+            b'[' | b'O' | b'0'..=b'9' | b';' if escape => {}
+            _ if escape => escape = false,
+            b'\r' | b'\n' => break true,
+            3 | 4 => break false,
+            8 | 127 => {
+                let empty = line.is_empty();
+                while line.pop().is_some_and(|byte: u8| byte & 0xc0 == 0x80) {}
+                if terminal && !empty {
+                    show("\x08 \x08");
+                }
+            }
+            byte if byte >= b' ' => {
+                line.push(byte);
+                if terminal && byte & 0xc0 != 0x80 {
+                    show("*");
+                }
+            }
+            _ => {}
+        }
+    };
+    if terminal {
+        crate::ipc::terminal_keys(false);
+        show("\n");
+    }
+    let text = crate::String::from_utf8(line);
+    done.then_some(text.ok()?)
+}

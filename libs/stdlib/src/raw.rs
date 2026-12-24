@@ -304,6 +304,7 @@ pub(crate) const SYS_CON_SET_MODE: u32 = 294;
 pub(crate) const SYS_CON_RESIZE: u32 = 295;
 pub(crate) const SYS_PTY_SET_WINSIZE: u32 = 296;
 pub(crate) const SYS_PTY_TAKES_INTERRUPT: u32 = 297;
+pub(crate) const SYS_PTY_KEYS: u32 = 298;
 
 // Debug / trace (anyTrace)
 pub(crate) const SYS_DEBUG_ATTACH: u32 = 300;

@@ -54,6 +54,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_no_zero_tids,
         },
         TestCase {
+            name: "pty_keys_end_with_program",
+            run: test_pty_keys,
+        },
+        TestCase {
             name: "thread_tids_unique",
             run: test_tids_unique,
         },
@@ -212,6 +216,39 @@ fn test_no_zero_tids(ctx: &mut TestContext) {
         !threads.is_empty(),
         "thread table must have at least one entry",
     );
+}
+
+/// A program that reads a password must not leave a terminal without echo.
+fn test_pty_keys(ctx: &mut TestContext) {
+    use crate::ipc::{pipe, pty};
+    let (input, output) = (pipe::create("kunit_pty_in"), pipe::create("kunit_pty_out"));
+    let id = pty::create(input, output);
+    let mut echo = |keys: &[u8]| {
+        pipe::write(input, keys);
+        let mut buf = [0u8; 32];
+        let n = pipe::read(output, &mut buf) as usize;
+        alloc::vec::Vec::from(&buf[..n])
+    };
+    let tid = scheduler::list_threads().iter().map(|t| t.tid).find(|tid| *tid != 0);
+    let Some(tid) = ctx.expect_some(tid, "a live thread") else { return };
+
+    ctx.expect_true(echo(b"a") == b"a", "echo before");
+    ctx.expect_false(pty::takes_interrupt(input), "the terminal ends the program");
+    ctx.expect_true(pty::set_keys(id, tid, true), "keys on");
+    ctx.expect_true(pty::takes_interrupt(input), "the program reads Ctrl+C");
+    ctx.expect_true(echo(b"b").is_empty(), "no echo");
+    ctx.expect_eq(pty::bytes_available(id), 2, "single keys, also those from before");
+    ctx.expect_true(pty::set_keys(id, tid + 1, false), "another program");
+    ctx.expect_true(echo(b"c").is_empty(), "stays off for its owner");
+    ctx.expect_true(pty::set_keys(id, tid, false), "keys off");
+    ctx.expect_true(echo(b"d") == b"d", "echo after");
+    ctx.expect_true(pty::set_keys(id, u32::MAX - 5, true), "a program that has ended");
+    ctx.expect_true(echo(b"e") == b"e", "echo is back");
+    ctx.expect_false(pty::set_keys(0, tid, true), "no terminal");
+
+    pty::destroy(id);
+    pipe::close(input);
+    pipe::close(output);
 }
 
 fn test_tids_unique(ctx: &mut TestContext) {

@@ -539,6 +539,7 @@ pub(crate) fn dispatch_inner(
         SYS_CON_RESIZE => handlers::sys_con_resize(arg1 as u32),
         SYS_PTY_SET_WINSIZE => handlers::sys_pty_set_winsize(arg1 as u32, arg2 as u32),
         SYS_PTY_TAKES_INTERRUPT => handlers::sys_pty_takes_interrupt(arg1 as u32),
+        SYS_PTY_KEYS => handlers::sys_pty_keys(arg1 as u32),
 
         // Platform / thermal / ACPI / I²C
         #[cfg(target_arch = "x86_64")]

@@ -167,6 +167,7 @@ impl Endpoint {
             typed_signals: 0,
             eof: false,
             closed: false,
+            keys_for: None,
             dynamic: Some(State {
                 output,
                 uid,

@@ -73,6 +73,9 @@ struct Pty {
     eof: bool,
     /// The terminal has closed its side. Reads end after what is left.
     closed: bool,
+    /// Native program that reads single keys without echo, for example for a
+    /// password. Ends with this program, however it ends.
+    keys_for: Option<u32>,
     dynamic: Option<multiplexer::State>,
 }
 
@@ -120,6 +123,7 @@ pub fn create(input_pipe: u32, output_pipe: u32) -> u32 {
         typed_signals: 0,
         eof: false,
         closed: false,
+        keys_for: None,
         dynamic: None,
     });
     id
@@ -160,9 +164,16 @@ pub fn take_unread(input_pipe: u32, buf: &mut [u8]) -> u32 {
     pty.copy_ready(buf)
 }
 
-/// A Linux program runs in the terminal with this input.
+/// A Linux program or one that reads single keys runs in the terminal with
+/// this input.
 pub fn takes_interrupt(input_pipe: u32) -> bool {
-    let id = PTYS.lock().iter().find(|pty| input_pipe != 0 && pty.input_pipe == input_pipe).map(|pty| pty.id);
+    let find = |pty: &Pty| input_pipe != 0 && pty.input_pipe == input_pipe;
+    check_keys(find);
+    let found = PTYS.lock().iter().find(|pty| find(pty)).map(|pty| (pty.id, pty.keys_for.is_some()));
+    if found.is_some_and(|(_, keys)| keys) {
+        return true;
+    }
+    let id = found.map(|(id, _)| id);
     id.is_some_and(crate::task::scheduler::pty_has_linux)
 }
 
@@ -189,6 +200,32 @@ pub fn destroy(id: u32) {
     }
     let mut ptys = PTYS.lock();
     ptys.retain(|pty| pty.id != id || pty.dynamic.is_some());
+}
+
+/// A native program starts or stops reading single keys without echo.
+pub fn set_keys(id: u32, tid: u32, on: bool) -> bool {
+    let mut ptys = PTYS.lock();
+    let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id && id != 0) else { return false };
+    // What was typed until now belongs to the old mode.
+    pty.pump_master_input();
+    if on {
+        pty.read_buf.extend(pty.line_buf.drain(..));
+        pty.keys_for = Some(tid);
+    } else if pty.keys_for == Some(tid) {
+        pty.keys_for = None;
+    }
+    true
+}
+
+/// Gives the terminal its echo back if the program with the keys has ended.
+fn check_keys(find: impl Fn(&Pty) -> bool) {
+    // Asking the scheduler takes its lock, so not under PTYS.
+    let owner = PTYS.lock().iter().find(|pty| find(pty)).and_then(|pty| pty.keys_for);
+    if owner.is_some_and(|tid| !crate::task::scheduler::thread_exists(tid)) {
+        if let Some(pty) = PTYS.lock().iter_mut().find(|pty| find(pty) && pty.keys_for == owner) {
+            pty.keys_for = None;
+        }
+    }
 }
 
 pub fn get_termios(id: u32) -> Option<Termios> {
@@ -274,6 +311,7 @@ pub fn notify_input_pipe_written(input_pipe: u32) {
         return;
     }
 
+    check_keys(|pty| pty.input_pipe == input_pipe);
     let typed = {
         let mut ptys = PTYS.lock();
         // Each pipe is the input of one terminal.
@@ -289,6 +327,7 @@ pub fn read_slave(id: u32, buf: &mut [u8], blocking: bool) -> u32 {
         return 0;
     }
 
+    check_keys(|pty| pty.id == id);
     loop {
         let (n, ended, typed) = {
             let mut ptys = PTYS.lock();
@@ -380,6 +419,11 @@ impl Pty {
         n as u32
     }
 
+    fn lflag(&self) -> u32 {
+        let off = if self.keys_for.is_some() { ICANON | ECHO } else { 0 };
+        self.termios.lflag & !off
+    }
+
     fn pump_master_input(&mut self) {
         let mut tmp = [0u8; 256];
         loop {
@@ -401,7 +445,7 @@ impl Pty {
             return;
         }
 
-        if (self.termios.lflag & ICANON) != 0 {
+        if self.lflag() & ICANON != 0 {
             match byte {
                 // Native programs get the key, as with Ctrl+C.
                 byte if self.signals && byte != 0 && byte == self.termios.cc[4] => {
@@ -412,27 +456,27 @@ impl Pty {
                     }
                 }
                 0x08 | 0x7f => {
-                    if self.line_buf.pop().is_some() && (self.termios.lflag & ECHO) != 0 {
+                    if self.line_buf.pop().is_some() && self.lflag() & ECHO != 0 {
                         self.echo(b"\x08 \x08");
                     }
                 }
                 b'\n' => {
                     self.line_buf.push(b'\n');
-                    if (self.termios.lflag & ECHO) != 0 {
+                    if self.lflag() & ECHO != 0 {
                         self.echo(b"\r\n");
                     }
                     self.read_buf.extend(self.line_buf.drain(..));
                 }
                 byte => {
                     self.line_buf.push(byte);
-                    if (self.termios.lflag & ECHO) != 0 {
+                    if self.lflag() & ECHO != 0 {
                         self.echo(&[byte]);
                     }
                 }
             }
         } else {
             self.read_buf.push_back(byte);
-            if (self.termios.lflag & ECHO) != 0 {
+            if self.lflag() & ECHO != 0 {
                 self.echo(&[byte]);
             }
         }

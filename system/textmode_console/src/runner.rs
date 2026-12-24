@@ -60,12 +60,17 @@ pub fn run_external(
         return 127;
     }
 
+    let (cols, rows) = sys::con_get_size();
+    ipc::pty_set_winsize(stdin_pipe, cols as u16, rows as u16);
+    // Keys go to the program unless its input is a file.
+    let keys = if stdin_data.is_some() { 0 } else { stdin_pipe };
+
     // Feed stdin data for input redirection (`< file`).
     if let Some(data) = stdin_data {
         ipc::pipe_write(stdin_pipe, data.as_bytes());
     }
 
-    let status = pump_pipe(stdout_pipe, tid, redirect);
+    let status = pump_pipe(stdout_pipe, keys, tid, redirect);
 
     ipc::pipe_close(stdout_pipe);
     ipc::pipe_close(stdin_pipe);
@@ -91,7 +96,7 @@ pub fn run_pipeline(
         }
     };
 
-    let status = pump_pipe(result.display_pipe, result.last_tid, redirect);
+    let status = pump_pipe(result.display_pipe, 0, result.last_tid, redirect);
 
     ipc::pipe_close(result.display_pipe);
     for p in result.extra_pipes {
@@ -120,7 +125,7 @@ pub fn sync_term_size() {
 
 /// Read all output from `pipe` and write it to the console (or `redirect`),
 /// handling Ctrl+C and process exit.
-fn pump_pipe(pipe: u32, tid: u32, redirect: Option<Redirect>) -> u32 {
+fn pump_pipe(pipe: u32, keys: u32, tid: u32, redirect: Option<Redirect>) -> u32 {
     let mut redirect = redirect;
     let mut buf = [0u8; 512];
 
@@ -137,11 +142,28 @@ fn pump_pipe(pipe: u32, tid: u32, redirect: Option<Redirect>) -> u32 {
         }
 
         // Ctrl+C: kill child, drain remaining output, stop.
-        if sys::con_poll_key() == 0x03 {
+        let key = sys::con_poll_key();
+        if key == 0x03 && !ipc::pty_takes_interrupt(keys) {
             process::kill(tid);
             sys::con_write("\n^C\n");
             drain_pipe(pipe, &mut redirect, &mut buf);
             return 130;
+        }
+
+        if keys != 0 && key != 0 {
+            match key {
+                // Cursor keys, as a terminal sends them.
+                0x10_0041..=0x10_0044 => {
+                    ipc::pipe_write(keys, &[0x1b, b'[', key as u8]);
+                }
+                // Other special keys are above all characters used here.
+                0x10_0000.. => {}
+                _ => {
+                    if let Some(key) = char::from_u32(key) {
+                        ipc::pipe_write(keys, key.encode_utf8(&mut [0; 4]).as_bytes());
+                    }
+                }
+            }
         }
 
         // Child has exited: drain remaining output and stop.

@@ -4,7 +4,7 @@
 anyos_std::entry!(main);
 
 use anyos_std::format;
-use anyos_std::{process, sys};
+use anyos_std::{ipc, process, users};
 
 fn main() -> u32 {
     let mut args_buf = [0u8; 256];
@@ -23,16 +23,12 @@ fn main() -> u32 {
         "root"
     };
 
-    // Always prompt for the target user's password interactively.
-    let prompt = format!("Password for {}: ", username);
-    sys::con_write(&prompt);
-    let mut pw_buf = [0u8; 128];
-    let pw_len = sys::con_read_password(&mut pw_buf);
-    sys::con_write("\n");
-    let password = core::str::from_utf8(&pw_buf[..pw_len]).unwrap_or("");
+    let Some(password) = users::read_password(&format!("Password for {}: ", username)) else {
+        return 1;
+    };
 
-    if !process::authenticate(username, password) {
-        sys::con_write("su: authentication failed\n");
+    if !process::authenticate(username, &password) {
+        anyos_std::println!("su: authentication failed");
         return 1;
     }
 
@@ -66,13 +62,16 @@ fn main() -> u32 {
     anyos_std::env::set("PWD", &home);
     anyos_std::env::set("UID", &format!("{}", uid));
 
-    // Spawn a new textmode_console in shell-only mode as the new user.
-    // It inherits the updated environment and the new UID, and skips
-    // the banner and login prompt via the --shell flag.
-    let console = "/System/bin/textmode_console";
-    let tid = process::spawn(console, &format!("{} --shell", console));
-    if tid == u32::MAX {
-        sys::con_write("su: could not start shell\n");
+    // The shell edits its line itself. The terminal is back to normal when
+    // this program ends.
+    let shell = "/System/bin/sh";
+    let args = match ipc::terminal_keys(true) {
+        Some((columns, rows)) => format!("sh -t {} {}", columns, rows),
+        None => anyos_std::String::from("sh"),
+    };
+    let tid = process::spawn_here(shell, &args);
+    if tid == 0 || tid >= process::STOPPED {
+        anyos_std::println!("su: could not start shell");
         return 1;
     }
 
@@ -80,7 +79,7 @@ fn main() -> u32 {
     loop {
         let exit = process::try_waitpid(tid);
         if exit != process::STILL_RUNNING {
-            return 0;
+            return exit;
         }
         process::sleep(10);
     }

@@ -187,6 +187,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_CON_SET_MODE, "con_set_mode"),
     (SYS_PTY_SET_WINSIZE, "pty_set_winsize"),
     (SYS_PTY_TAKES_INTERRUPT, "pty_takes_interrupt"),
+    (SYS_PTY_KEYS, "pty_keys"),
     // Platform / thermal / ACPI / I²C
     (SYS_THERMAL_READ, "thermal_read"),
     (SYS_THERMAL_CPU, "thermal_cpu"),

@@ -784,6 +784,7 @@ fn main() {
 |----------|-----------|-------------|
 | `adduser` | `fn adduser(username: &str, password: &str, fullname: &str, homedir: &str) -> u32` | Create user account. Returns UID or `u32::MAX`. |
 | `chpasswd` | `fn chpasswd(username: &str, old_password: &str, new_password: &str) -> u32` | Change password. 0 on success. |
+| `read_password` | `fn read_password(prompt: &str) -> Option<String>` | Ask in the terminal, with a `*` for each character. `None` on Ctrl+C or at the end of the input. |
 | `deluser` | `fn deluser(uid: u16) -> u32` | Delete user account. |
 | `listusers` | `fn listusers(buf: &mut [u8]) -> u32` | List all users. Returns bytes written. |
 | `addgroup` | `fn addgroup(name: &str, gid: u16) -> u32` | Create a group. |
