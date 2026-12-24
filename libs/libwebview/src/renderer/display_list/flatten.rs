@@ -490,6 +490,21 @@ impl DisplayList {
         if bx.visibility_hidden {
             break 'own;
         }
+        // A legend higher than the border of its fieldset moves the border
+        // and the background down.
+        let lowered;
+        let (bx, abs_y, draw_h) = match bx.legend.map(|[_, _, _, height]| (height - bx.border_top_width) / 2) {
+            Some(down @ 1..) if bx.bg_color != 0 || bx.border_top_width | bx.border_left_width | bx.border_right_width
+                | bx.border_bottom_width != 0 || !bx.box_shadows.is_empty() || bx.background_layers().next().is_some() =>
+            {
+                let mut surface = bx.without_children();
+                surface.height -= down;
+                surface.legend = bx.legend.map(|[x, y, w, h]| [x, y - down, w, h]);
+                lowered = surface;
+                (&lowered, abs_y + down, draw_h - down)
+            }
+            _ => (bx, abs_y, draw_h),
+        };
         // Box shadows (behind the background, outer shadows only).
         // The shadow is only visible outside the box, however transparent
         // the box may be (CSS Backgrounds 3, section 6.1.1).
@@ -656,6 +671,14 @@ impl DisplayList {
             || bx.border_right_width > 0
             || bx.border_bottom_width > 0
             || bx.border_left_width > 0;
+        if let Some([x, y, w, h]) = bx.legend.filter(|_| has_per_side) {
+            self.rounded_clip_stack.push(RoundedClip {
+                exclude: true,
+                rect: (abs_x + x, abs_y + y, w, h),
+                radii: [0; 4],
+                inverse: self.rotation_stack.last().copied().map(DrawRotation::inverse),
+            });
+        }
         if bx.native_look {
             // One thin line stands for the two of the default stylesheet.
             self.push(abs_x, abs_y, draw_w, draw_h, DrawKind::RoundedBorder {
@@ -787,6 +810,9 @@ impl DisplayList {
                         true,
                     );
                 }
+            }
+            if bx.legend.is_some() {
+                self.rounded_clip_stack.pop();
             }
         } else if bx.border_width > 0 && bx.border_color != 0 && bx.border_color != 0x00000000 {
             // Fallback: unified border (legacy path)

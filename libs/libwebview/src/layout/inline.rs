@@ -1434,7 +1434,7 @@ fn collect_inline_fragments(
     }
 
     if style.float != FloatVal::None && matches!(node.node_type, NodeType::Element { .. }) {
-        let mut float = super::build_float(
+        let mut float = super::build_fitting(
             dom, styles, pseudo, node_id, available_width, images, viewport_w, parent_height,
         );
         // Takes no part in the line, see `floating`.
@@ -1748,43 +1748,8 @@ fn collect_inline_fragments(
                 style.display,
                 Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
             ) {
-                use super::block::build_block;
-                let (_mt, mr, _mb, ml) = resolve_margins(style, available_width);
-                // Shrink-to-fit: if no explicit width, use max-content so the box is only as
-                // wide as its content (CSS §10.3.9 "Inline replaced elements, block-level
-                // replaced elements in normal flow, and inline-block elements").
-                let stf_w = if style.width.is_some() || style.width_pct.is_some() {
-                    available_width // explicit width → honour it
-                } else {
-                    let preferred = super::flex::measure_max_content(
-                        dom, styles, pseudo, node_id, images, viewport_w,
-                    ).max(1);
-                    // When a run cannot wrap, its minimum and preferred
-                    // widths coincide. Let the outer scrollport clip the
-                    // strip instead of wrapping its inline children.
-                    if style.display == Display::InlineBlock
-                        && style.white_space == WhiteSpace::Nowrap
-                        && style.width_calc.is_none()
-                    {
-                        preferred
-                    } else {
-                        preferred.min(available_width).max(1)
-                    }
-                };
-                let layout_width = if style.width.is_some() || style.width_pct.is_some() {
-                    stf_w
-                } else {
-                    stf_w.saturating_add(ml.max(0)).saturating_add(mr.max(0))
-                };
-                let mut block_box = build_block(
-                    dom,
-                    styles,
-                    pseudo,
-                    node_id,
-                    layout_width,
-                    images,
-                    viewport_w,
-                    parent_height,
+                let mut block_box = super::build_fitting(
+                    dom, styles, pseudo, node_id, available_width, images, viewport_w, parent_height,
                 );
                 block_box.box_type = BoxType::InlineBlock;
                 // Inline-level boxes use zero for horizontal auto margins.

@@ -184,6 +184,9 @@ pub struct LayoutBox {
     pub static_position_height: Option<i32>,
     /// Per-side border widths (litehtml-style).
     pub border_top_width: i32,
+    /// The legend on the top border of a fieldset. The border is not painted
+    /// behind it, and moves down to the middle of a higher legend.
+    pub(crate) legend: Option<[i32; 4]>,
     pub border_right_width: i32,
     pub border_bottom_width: i32,
     pub border_left_width: i32,
@@ -544,6 +547,11 @@ impl LayoutBox {
         (0..children.len()).map(move |i| reordered.as_ref().map_or_else(|| &children[i], |list| list[i]))
     }
 
+    /// The box alone, for painting its surface in another place.
+    pub(crate) fn without_children(&self) -> LayoutBox {
+        LayoutBox { children: Children::default(), ..self.clone() }
+    }
+
     /// Keep the native editor for input, selection and the caret, but let
     /// the CSS box own its surface. A transparent background is intentional.
     /// The native text editor already reserves eight pixels on either side.
@@ -633,6 +641,7 @@ impl LayoutBox {
             static_position_width: None,
             static_position_height: None,
             // Per-side borders
+            legend: None,
             border_top_width: 0,
             border_right_width: 0,
             border_bottom_width: 0,
@@ -2442,6 +2451,7 @@ fn contains_its_flow(dom: &Dom, styles: &[ComputedStyle], node: NodeId) -> bool 
     let around = core::iter::successors(dom.get(node).parent, |&id| dom.get(id).parent)
         .filter_map(|id| styles.get(id)).find(|style| style.display != Display::Contents);
     establishes_block_formatting_context(&styles[node])
+        || dom.tag(node) == Some(Tag::Fieldset)
         || around.is_some_and(|style| matches!(style.display,
             Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid))
 }
@@ -2678,7 +2688,7 @@ pub(super) fn layout_children_ex_with_budget(
         if is_block {
             // ── Floated elements ──
             if style.float != FloatVal::None {
-                let placed = build_float(dom, styles, pseudo, cid, flow_width, images, viewport_w, parent_height);
+                let placed = build_fitting(dom, styles, pseudo, cid, flow_width, images, viewport_w, parent_height);
                 parent.children.push(float_ctx.place(placed, style, cursor_y, bw + parent.padding.left));
                 i += 1;
                 continue;
@@ -2755,18 +2765,10 @@ pub(super) fn layout_children_ex_with_budget(
                 && !child_style.width_min_content
                 && !child_style.width_fit_content
                 && (has_explicit_self_alignment || is_widget_like);
-            let child_avail = if use_fit_content_width {
-                shrink_to_fit_width(
-                    dom,
-                    styles,
-                    pseudo,
-                    cid,
-                    effective_avail,
-                    images,
-                    viewport_w,
-                )
+            let fitting = if use_fit_content_width {
+                fitting_width(dom, styles, pseudo, cid, effective_avail, images, viewport_w)
             } else {
-                effective_avail
+                None
             };
 
             let child_box = if table::is_internal(child_style) {
@@ -2817,13 +2819,13 @@ pub(super) fn layout_children_ex_with_budget(
                         styles,
                         pseudo,
                         cid,
-                        child_avail,
+                        effective_avail,
                         images,
                         viewport_w,
                         parent_height,
                         abs_y + child_y,
                         layout_budget_bottom,
-                        None,
+                        fitting,
                         None,
                         ordinal,
                         None,
@@ -2879,19 +2881,6 @@ pub(super) fn layout_children_ex_with_budget(
             let mut placed = child_box;
             let relative_x = placed.x;
             let relative_y = placed.y;
-            if use_fit_content_width {
-                let remaining =
-                    (effective_avail - placed.width - placed.margin.left - placed.margin.right)
-                        .max(0);
-                if child_style.margin_left_auto && child_style.margin_right_auto {
-                    placed.margin.left = remaining / 2;
-                    placed.margin.right = remaining - placed.margin.left;
-                } else if child_style.margin_left_auto {
-                    placed.margin.left += remaining;
-                } else if child_style.margin_right_auto {
-                    placed.margin.right += remaining;
-                }
-            }
             let stretch_self = justify == AlignItems::Stretch
                 && has_explicit_self_alignment
                 && child_style.width.is_none()
@@ -3531,24 +3520,54 @@ impl LineSpace<'_> {
     }
 }
 
-/// Lay out a float. Only its place is still open.
-fn build_float(
-    dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, id: NodeId, flow_width: i32,
+/// Lay out a float, an inline block or an aligned block. Without a width of
+/// its own it is as wide as its content (CSS 2, section 10.3.5).
+fn build_fitting(
+    dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, id: NodeId, available: i32,
     images: &ImageCache, viewport_w: i32, parent_height: i32,
 ) -> LayoutBox {
+    let width = fitting_width(dom, styles, pseudo, id, available, images, viewport_w);
+    block::build_block_internal(
+        dom, styles, pseudo, id, available, images, viewport_w, parent_height, 0, None, width, None, None, None,
+    )
+}
+
+/// The legend that stands on the border of a fieldset
+/// (https://html.spec.whatwg.org/multipage/rendering.html#rendered-legend).
+fn rendered_legend(dom: &Dom, styles: &[ComputedStyle], children: &[NodeId], node: NodeId) -> Option<NodeId> {
+    if dom.tag(node) != Some(Tag::Fieldset) {
+        return None;
+    }
+    children.iter().copied().find(|&id| dom.tag(id) == Some(Tag::Legend) && {
+        let style = &styles[id];
+        style.display != Display::None && style.float == FloatVal::None
+            && !matches!(style.position, Position::Absolute | Position::Fixed)
+    })
+}
+
+/// The width of the border box, unless the box finds it on its own.
+fn fitting_width(
+    dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, id: NodeId, available: i32,
+    images: &ImageCache, viewport_w: i32,
+) -> Option<i32> {
     let style = &styles[id];
-    if table::part(style) == crate::style::TablePart::Table {
-        // A table finds its own width, at least that of its content.
-        return build_block(dom, styles, pseudo, id, flow_width, images, viewport_w, parent_height);
+    let by_ratio = style.aspect_ratio > 0 && (style.height_pct.is_some() || style.height_calc.is_some());
+    if !has_auto_width(style) || by_ratio || table::part(style) == crate::style::TablePart::Table
+        || matches!(dom.tag(id), Some(Tag::Input | Tag::Select | Tag::Textarea))
+    {
+        return None;
     }
-    let width = shrink_to_fit_width(dom, styles, pseudo, id, flow_width, images, viewport_w);
-    if style.width.is_some() || style.width_pct.is_some() || style.width_calc.is_some() {
-        build_block_with_forced_outer_width(
-            dom, styles, pseudo, id, width, images, viewport_w, parent_height, width,
-        )
-    } else {
-        build_block(dom, styles, pseudo, id, width, images, viewport_w, parent_height)
-    }
+    let (_, right, _, left) = resolve_margins(style, available);
+    let inner = available - left - right;
+    let width = filled_width(dom, id, images, style, available).unwrap_or_else(|| {
+        let padding = block::resolve_box_padding(style, available);
+        let percent = padding.left + padding.right - style.padding_left - style.padding_right;
+        content_size(dom, styles, pseudo, id, images, viewport_w, ContentSize::Fit, inner - percent) + percent
+    });
+    let width = flex::clamp_outer_width(style, width, inline_edges(style), available);
+    let keyword = |kind| content_size(dom, styles, pseudo, id, images, viewport_w, kind, inner);
+    let width = style.max_width_content.map_or(width, |kind| width.min(keyword(kind)));
+    Some(style.min_width_content.map_or(width, |kind| width.max(keyword(kind))))
 }
 
 /// Whether the content of a block flows around the floats beside it.
@@ -3957,57 +3976,6 @@ fn min_content_width(
     width.saturating_add(pad_border)
 }
 
-/// Compute shrink-to-fit width for a float element.
-/// Per CSS spec, the float's width = min(max-content, max(min-content, available)).
-/// We approximate this as max-content width capped at max_width.
-pub(super) fn shrink_to_fit_width(
-    dom: &Dom,
-    styles: &[ComputedStyle],
-    pseudo: &PseudoStyles,
-    node_id: NodeId,
-    max_width: i32,
-    images: &ImageCache,
-    viewport_w: i32,
-) -> i32 {
-    let style = &styles[node_id];
-    let pad_border = inline_edges(style);
-    let to_outer = |specified: i32| -> i32 {
-        if matches!(style.box_sizing, BoxSizing::BorderBox) {
-            specified
-        } else {
-            specified + pad_border
-        }
-    };
-    // If explicit width is set, use it.
-    if let Some(w) = style.width {
-        if w > 0 {
-            return to_outer(w).min(max_width);
-        }
-    }
-    // Percentage width.
-    if let Some(pct) = style.width_pct {
-        let w = (max_width as i64 * pct as i64 / 10000) as i32;
-        if w > 0 {
-            return to_outer(w).min(max_width);
-        }
-    }
-    // Resolve calc percentages against the containing block, before
-    // substituting the shrink-to-fit result as the forced outer width.
-    if let Some((px100, pct100)) = style.width_calc {
-        let w = px100 / 100 + (max_width as i64 * pct100 as i64 / 10000) as i32;
-        return to_outer(w.max(0)).min(max_width);
-    }
-    // Otherwise, use max-content width (natural width without forced line-wrapping).
-    // This is the correct CSS shrink-to-fit algorithm: it prevents block children
-    // (like <figcaption>) from expanding the float to the full container width.
-    let mc = filled_width(dom, node_id, images, style, max_width)
-        .unwrap_or_else(|| flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w));
-    let (_, margin_right, _, margin_left) = resolve_margins(style, max_width);
-    (mc + margin_left + margin_right)
-        .max(1)
-        .min(max_width)
-}
-
 fn shrink_abs_box_to_contents(abs_box: &mut LayoutBox) {
     if abs_box.children.is_empty() {
         return;
@@ -4202,4 +4170,37 @@ fn positioned_boxes_are_as_wide_as_their_content_asks() {
     };
     assert_eq!(["a", "b", "c", "d"].map(|id| bounds(id).2), [1014, 1116, 412, 300]);
     assert_eq!(bounds("e").0, 20, "flex-flow without a direction means a row");
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn widths_of_blocks_flex_items_and_fieldsets() {
+    // Left edge and width of every <b>, <legend> and <p>, as Chrome shows them.
+    for (html, expected) in [
+        ("<b style='margin:0 -10px'></b>", &[(-10, 620)][..]),
+        ("<b style='margin-right:-10px'></b>", &[(0, 610)]),
+        ("<div style='display:flex'><b style='flex:1;display:flex'><p></p><p></p></b></div>", &[(0, 800), (0, 400), (400, 400)]),
+        ("<div style='display:flex'><b style='flex:1;min-width:0;display:flex'><p></p><p></p></b></div>",
+            &[(0, 600), (0, 400), (400, 400)]),
+        ("<div style='display:flex'><b style='flex:0 0 auto;min-width:100%;display:flex'><p></p><p></p></b></div>",
+            &[(0, 800), (0, 400), (400, 400)]),
+        ("<div style='display:flex;justify-content:center'><p></p><p></p></div>", &[(-100, 400), (300, 400)]),
+        ("<div style='display:flex;justify-content:flex-end'><p></p><p></p></div>", &[(-200, 400), (200, 400)]),
+        ("<div style='display:flex;justify-content:space-around'><p></p><p></p></div>", &[(0, 400), (400, 400)]),
+        ("<div style='display:flex;flex-direction:column;align-items:center'><p style='width:700px'></p></div>", &[(-50, 700)]),
+        ("<b style='float:left;max-width:20%'><i></i><i></i><i></i><i></i><i></i></b>", &[(0, 120)]),
+        ("<b style='display:inline-block;min-width:50%'>x</b>", &[(0, 300)]),
+        ("<fieldset><legend><i></i></legend></fieldset>", &[(16, 34)]),
+        ("<fieldset style='display:flex;border:0;margin:0;padding:0'><legend><i></i></legend><b><i></i></b></fieldset>",
+            &[(0, 34), (0, 30)]),
+    ] {
+        let mut view = crate::WebView::new_headless(900, 547);
+        view.set_html_no_js(&format!("<style>body {{ margin:0; width:600px; font:16px/20px monospace }} b {{ display:block }}
+            p {{ width:400px; height:10px; margin:0; flex:0 0 auto }} i {{ display:inline-block; width:30px; height:10px }}</style>{html}"));
+        let dom = view.dom().unwrap();
+        let places: Vec<(i32, i32)> = (0..dom.nodes.len())
+            .filter(|&id| matches!(dom.tag(id), Some(Tag::B | Tag::P | Tag::Legend)))
+            .filter_map(|id| view.node_bounds(id)).map(|(x, _, w, _)| (x, w)).collect();
+        assert_eq!(places, expected, "{html}");
+    }
 }

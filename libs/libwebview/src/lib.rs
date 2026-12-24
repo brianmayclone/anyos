@@ -8908,6 +8908,8 @@ pre, code, kbd, samp, tt { font-family: monospace; }
 pre { margin: 1em 0; }
 blockquote, figure { margin: 1em 40px; }
 hr { margin: 0.5em auto; border: 1px inset gray; }
+fieldset { margin: 0 2px; border: 2px groove #c0c0c0; padding: 0.35em 0.75em 0.625em; min-width: min-content; }
+legend { padding: 0 2px; }
 strong, b { font-weight: bold; }
 em, i, cite, dfn, var, address { font-style: italic; }
 input, select, button, textarea {

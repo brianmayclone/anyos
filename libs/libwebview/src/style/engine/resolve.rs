@@ -589,7 +589,7 @@ fn resolve_styles_prepared_impl(
 
         // A later border-width must not revive a none/hidden border. Wait until
         // all declarations have run, since a later style can also make it visible.
-        // Leave the legacy width-only UA defaults for hr and fieldset intact.
+        // Leave the legacy width-only UA default for hr intact.
         if style.border_top.width > 0
             && matches!(style.border_top.style, BorderStyleVal::None | BorderStyleVal::Hidden)
         {

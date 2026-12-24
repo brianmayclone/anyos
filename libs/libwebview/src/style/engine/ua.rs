@@ -184,18 +184,8 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
             flags |= SET_TEXT_ALIGN;
         }
         // Form elements
-        Tag::Fieldset => {
-            s.border_width = 1;
-            s.padding_top = 8;
-            s.padding_right = 12;
-            s.padding_bottom = 8;
-            s.padding_left = 12;
-        }
-        Tag::Legend => {
-            s.display = Display::Inline;
-            s.font_weight = FontWeight::BOLD;
-            flags |= SET_FONT_WEIGHT;
-        }
+        // Their margins, borders and padding are in the default stylesheet.
+        Tag::Fieldset | Tag::Legend => {}
         Tag::Optgroup => {}
         Tag::Datalist | Tag::Output => {
             s.display = Display::Inline;

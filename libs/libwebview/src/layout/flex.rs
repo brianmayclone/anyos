@@ -208,11 +208,13 @@ fn justify_offset_before_item(
 ) -> i32 {
     let idx = idx as i64;
     let count = count as i64;
-    let remaining = remaining.max(0) as i64;
+    // Items that do not fit overflow at both edges or at the start. If only
+    // the space between them is asked for, they begin at the start.
+    let (free, remaining) = (remaining as i64, remaining.max(0) as i64);
     match justify {
         JustifyContent::Stretch | JustifyContent::FlexStart => 0,
-        JustifyContent::FlexEnd => remaining as i32,
-        JustifyContent::Center => round_div_i64(remaining, 2),
+        JustifyContent::FlexEnd => free as i32,
+        JustifyContent::Center => round_div_i64(free, 2),
         JustifyContent::SpaceBetween => {
             if count > 1 {
                 round_div_i64(idx * remaining, count - 1)
@@ -347,7 +349,21 @@ fn constraint_to_outer_width(style: &ComputedStyle, value: i32, pad_border: i32)
     }
 }
 
-fn clamp_intrinsic_outer_width(
+/// The limits for a width that comes from the content. The container is not
+/// known yet, so percentages do not limit anything
+/// (https://www.w3.org/TR/css-sizing-3/#percentage-sizing).
+fn limit_content_width(style: &ComputedStyle, width: i32, pad_border: i32) -> i32 {
+    let limit = |raw: Option<i32>, calc: Option<(i32, i32)>| match calc {
+        Some((px, 0)) => Some(px / 100),
+        Some(_) => None,
+        None => raw.filter(|&raw| raw >= 0),
+    }.map(|limit| constraint_to_outer_width(style, limit, pad_border));
+    let max = limit(style.max_width, style.max_width_calc).unwrap_or(i32::MAX);
+    let min = limit(Some(style.min_width).filter(|&min| min != 0), style.min_width_calc).unwrap_or(0);
+    width.min(max).max(min).max(0)
+}
+
+pub(super) fn clamp_outer_width(
     style: &ComputedStyle,
     width: i32,
     pad_border: i32,
@@ -359,10 +375,6 @@ fn clamp_intrinsic_outer_width(
         .min_width_calc
         .map(|calc| resolve_intrinsic_width_calc(calc, containing_w))
         .unwrap_or_else(|| resolve_intrinsic_width_constraint(style.min_width, containing_w));
-    if min_width != 0 {
-        out = out.max(constraint_to_outer_width(style, min_width, pad_border).max(0));
-    }
-
     let max_width = style
         .max_width_calc
         .map(|calc| resolve_intrinsic_width_calc(calc, containing_w))
@@ -375,6 +387,9 @@ fn clamp_intrinsic_outer_width(
         out = out.min(constraint_to_outer_width(style, max_width, pad_border).max(0));
     }
 
+    if min_width != 0 {
+        out = out.max(constraint_to_outer_width(style, min_width, pad_border).max(0));
+    }
     out
 }
 
@@ -481,6 +496,20 @@ pub(super) fn max_content_width(
     images: &ImageCache,
     viewport_w: i32,
 ) -> i32 {
+    let width = unlimited_content_width(dom, styles, pseudo, node_id, images, viewport_w);
+    limit_content_width(&styles[node_id], width, super::inline_edges(&styles[node_id]))
+}
+
+/// The same before `min-width` and `max-width` apply. This is what an item
+/// starts from when it grows or shrinks.
+fn unlimited_content_width(
+    dom: &Dom,
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    node_id: NodeId,
+    images: &ImageCache,
+    viewport_w: i32,
+) -> i32 {
     let st = &styles[node_id];
 
     match super::table::part(st) {
@@ -498,7 +527,7 @@ pub(super) fn max_content_width(
             } else {
                 w + pad_border
             };
-            return clamp_intrinsic_outer_width(st, outer_w, pad_border, viewport_w);
+            return outer_w;
         }
     }
 
@@ -511,25 +540,20 @@ pub(super) fn max_content_width(
     if st.aspect_ratio > 0 {
         if let Some(h) = st.height {
             let pad_border = super::inline_edges(st);
-            return clamp_intrinsic_outer_width(
-                st,
-                super::replaced::ratio_width(st, h) + pad_border,
-                pad_border,
-                viewport_w,
-            );
+            return super::replaced::ratio_width(st, h) + pad_border;
         }
     }
 
     if let Some(w) = super::intrinsic_form_control_width(dom, styles, node_id, false) {
         let pad_border = st.padding_left + st.padding_right
             + st.border_left.width + st.border_right.width;
-        return clamp_intrinsic_outer_width(st, w, pad_border, viewport_w);
+        return w;
     }
 
     let pad_border = super::inline_edges(st);
 
     if super::contains_inline_size(st) {
-        return clamp_intrinsic_outer_width(st, pad_border, pad_border, viewport_w);
+        return pad_border;
     }
 
     // Text node → measure text width.
@@ -572,7 +596,7 @@ pub(super) fn max_content_width(
     let children = pseudo.children(dom, node_id);
     if matches!(st.display, Display::Grid | Display::InlineGrid) {
         let width = super::grid::intrinsic_width(dom, styles, pseudo, node_id, images, viewport_w, false);
-        return clamp_intrinsic_outer_width(st, width.saturating_add(pad_border), pad_border, viewport_w);
+        return width.saturating_add(pad_border);
     }
 
     let is_flex = matches!(st.display, Display::Flex | Display::InlineFlex);
@@ -655,7 +679,7 @@ pub(super) fn max_content_width(
             }
             total += width;
         }
-        return clamp_intrinsic_outer_width(st, widest.max(total.saturating_add(floats)) + pad_border, pad_border, viewport_w);
+        return widest.max(total.saturating_add(floats)) + pad_border;
     }
 
     // Boxes of generated content that stand beside or above the children.
@@ -667,11 +691,12 @@ pub(super) fn max_content_width(
     // Flex container → sum of children's max-content widths + gaps.
     if is_row {
         let gap = st.column_gap;
+        let legend = super::rendered_legend(dom, styles, children, node_id);
         let mut count = generated.iter().flatten().count() as i32;
         let mut total = generated.iter().flatten().sum::<i32>() + gap * (count - 1).max(0);
         for &cid in children {
             let cst = &styles[cid];
-            if cst.display == Display::None {
+            if cst.display == Display::None || Some(cid) == legend {
                 continue;
             }
             if matches!(cst.position, Position::Absolute | Position::Fixed) {
@@ -693,7 +718,8 @@ pub(super) fn max_content_width(
             total += cw + cst.margin_left + cst.margin_right;
             count += 1;
         }
-        return clamp_intrinsic_outer_width(st, total + pad_border, pad_border, viewport_w);
+        let above = legend.map_or(0, |id| measure_max_content(dom, styles, pseudo, id, images, viewport_w));
+        return total.max(above) + pad_border;
     }
 
     // Float rows inside shrink-to-fit containers (classic nav bars, clearfix
@@ -733,7 +759,7 @@ pub(super) fn max_content_width(
     if floated_row_w > max_w {
         max_w = floated_row_w;
     }
-    clamp_intrinsic_outer_width(st, max_w + pad_border, pad_border, viewport_w)
+    max_w + pad_border
 }
 
 fn space_width(style: &ComputedStyle) -> i32 {
@@ -1049,8 +1075,12 @@ pub fn layout_flex(
                     None => {
                         let cross = definite_container_height
                             .filter(|_| matches!(resolve_align(align, st), AlignItems::Stretch));
-                        super::filling_width(dom, item.node_id, images, st, available_width, cross).unwrap_or_else(
-                            || measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w))
+                        let limited = st.min_width != 0 || st.min_width_calc.is_some()
+                            || st.max_width.is_some() || st.max_width_calc.is_some();
+                        super::filling_width(dom, item.node_id, images, st, available_width, cross).unwrap_or_else(|| {
+                            let measure = if limited { unlimited_content_width } else { measure_max_content };
+                            measure(dom, styles, pseudo, item.node_id, images, viewport_w)
+                        })
                     }
                 };
                 item.main_base = mc_w + percent_padding(st, available_width) + main_margins;
@@ -1685,11 +1715,11 @@ pub fn layout_flex(
                 } else {
                     match item_align {
                         AlignItems::FlexStart => 0,
-                        AlignItems::FlexEnd => (available_width - item_w).max(0),
-                        AlignItems::Center => (available_width - item_w).max(0) / 2,
+                        AlignItems::FlexEnd => available_width - item_w,
+                        AlignItems::Center => (available_width - item_w).div_euclid(2),
                         AlignItems::Stretch => {
                             if no_explicit_w {
-                                child_box.width = clamp_intrinsic_outer_width(
+                                child_box.width = clamp_outer_width(
                                     st, available_width - child_box.margin.left - child_box.margin.right,
                                     super::inline_edges(st), available_width,
                                 );

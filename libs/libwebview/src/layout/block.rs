@@ -55,87 +55,6 @@ fn flexed(style: &ComputedStyle, around: super::replaced::Surroundings, outer: O
     alloc::borrow::Cow::Owned(style)
 }
 
-fn clamp_auto_width_children_to_parent_content(parent: &mut LayoutBox, styles: &[ComputedStyle]) {
-    let display = parent
-        .node_id
-        .and_then(|id| styles.get(id))
-        .map(|s| s.display);
-    // A grid item is sized against its tracks. Fixed tracks may overflow
-    // a scroll container, and their children must keep the track width.
-    if matches!(display, Some(Display::Grid | Display::InlineGrid)) {
-        return;
-    }
-    let parent_tracks_inline_positions =
-        matches!(display, Some(Display::Flex | Display::InlineFlex));
-    let horizontal_border = parent.border_left_width + parent.border_right_width;
-    let content_w =
-        (parent.width - parent.padding.left - parent.padding.right - horizontal_border).max(0);
-    // Child coordinates start at the outer edge. Compare with the
-    // content box in the same coordinate system, including the inset.
-    let content_right = parent.padding.left + parent.border_left_width + content_w;
-    if content_w > 0 {
-        for child in &mut parent.children {
-            let auto_width = if matches!(child.box_type, BoxType::LineBox | BoxType::Anonymous) {
-                true
-            } else if let Some(node_id) = child.node_id {
-                styles
-                    .get(node_id)
-                    .map(|style| {
-                        let auto_or_parent_relative_width = style.width.is_none()
-                            && (style.width_pct.is_none()
-                                || style.width_pct.map(|pct| pct <= 10_000).unwrap_or(false))
-                            && (style.width_calc.is_none()
-                                || style
-                                    .width_calc
-                                    .map(|(_, pct)| pct > 0 && pct <= 10_000)
-                                    .unwrap_or(false));
-                        // Tables overflow rather than cut off their columns.
-                        auto_or_parent_relative_width
-                            && style.table_part == TablePart::None
-                            && style.min_width == 0 && style.min_width_calc.is_none() && style.min_width_content.is_none()
-                            && !style.width_max_content
-                            && !style.width_min_content
-                            && !style.width_fit_content
-                    })
-                    .unwrap_or(false)
-            } else {
-                false
-            };
-            if auto_width && !child.is_out_of_flow && child.width > content_w {
-                let overflow = child.width - content_w;
-                let correction = match child.text_align {
-                    crate::style::TextAlignVal::Center => overflow / 2,
-                    crate::style::TextAlignVal::Right => overflow,
-                    _ => 0,
-                };
-                if correction != 0 {
-                    for grandchild in &mut child.children {
-                        grandchild.x -= correction;
-                    }
-                }
-                child.width = content_w;
-                // build_block already handled every descendant. Revisit
-                // only the subtree whose available width actually changed.
-                clamp_auto_width_children_to_parent_content(child, styles);
-            } else if !parent_tracks_inline_positions
-                && !matches!(parent.box_type, BoxType::LineBox)
-                && !matches!(child.box_type, BoxType::Inline)
-                && !child.is_out_of_flow
-                && child.x > 0
-                && child.width <= content_w
-                && child.x + child.width > content_right
-            {
-                // Never apply this to inline fragments inside a line box:
-                // pulling the last word of a slightly overflowing line back
-                // onto its left sibling ate the word space and overlapped the
-                // glyphs (bild.de article text rendered as "einemAlbtraum").
-                let overflow = child.x + child.width - content_right;
-                child.x -= overflow;
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::resolve_definite_block_calc;
@@ -669,12 +588,6 @@ fn build_block_fresh(
         bx.width = forced_w.max(0);
     }
 
-    // Clamp to available space.
-    let max_allowed = available_width - bx.margin.left - bx.margin.right;
-    let preserve_explicit_width = explicit_w.is_some() || min_width_val != 0 || style.min_width_content.is_some();
-    if bx.width > max_allowed && max_allowed > 0 && !preserve_explicit_width {
-        bx.width = max_allowed;
-    }
     bx.width = bx.width.max(bx.padding.left + bx.padding.right + horizontal_border);
 
     // Handle margin:auto for in-flow boxes. Absolutely/fixed positioned boxes
@@ -893,7 +806,23 @@ fn build_block_fresh(
     // Lay out children — dispatch to flex, grid, or block flow.
     // Inject ::before / ::after block-level pseudo-element boxes.
     // Inline pseudo-elements are injected into the inline run by layout_children / layout_inline_content.
-    let children = pseudo.children(dom, node_id);
+    let mut children = pseudo.children(dom, node_id);
+
+    // The legend of a fieldset stands on its top border, everything else
+    // below it.
+    let mut below_legend = 0;
+    let mut rest = Vec::new();
+    let legend = super::rendered_legend(dom, styles, children, node_id).map(|id| {
+        rest.extend(children.iter().copied().filter(|&child| child != id));
+        children = &rest;
+        let mut legend = super::build_fitting(dom, styles, pseudo, id, inner_w, images, viewport_w, 0);
+        legend.x += bx.border_left_width + bx.padding.left + legend.margin.left;
+        legend.y += ((bx.border_top_width - legend.height) / 2).max(0);
+        below_legend = (legend.height + legend.margin.bottom - bx.border_top_width).max(0);
+        bx.legend = Some([legend.x, legend.y, legend.width, legend.height]);
+        legend
+    });
+    let definite_parent_content_h = definite_parent_content_h.map(|height| (height - below_legend).max(0));
 
     // Determine which pseudo-elements exist and whether they are block-level.
     let uses_inline_run = |ps: &ComputedStyle| {
@@ -1026,6 +955,13 @@ fn build_block_fresh(
         }
         ch
     };
+    let content_h = content_h + below_legend;
+    if let Some(legend) = legend {
+        for child in bx.children.iter_mut() {
+            child.y += below_legend;
+        }
+        bx.children.insert(0, legend);
+    }
 
     // ---- Height resolution ----
     let explicit_h = if let Some(h) = style.height {
@@ -1120,7 +1056,6 @@ fn build_block_fresh(
             dom, styles, pseudo, node_id, inner_w, &mut bx, images, viewport_w,
         );
     }
-    clamp_auto_width_children_to_parent_content(&mut bx, styles);
 
     finish_position(&mut bx, style, available_width, parent_height);
     bx
