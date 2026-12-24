@@ -602,3 +602,11 @@ Num Lock is `VK_NUMLOCK`, and `GetKeyState` and `GetKeyboardState` tell
 whether it is on. While it is off, the keys are cursor keys. On a US layout
 the slash of the number pad is reported as the slash of the main block.
 `windows_numpad.c` checks the codes with key presses in a guest.
+
+## Sizes set after the creation
+
+Every window with a caption can grow up to the size of the screen, also
+without a resize frame. If a program asks for more, WXE cuts the size as
+Windows does, unless the window is a popup or child without such a frame.
+WXE does not send `WM_GETMINMAXINFO` for this. `windows_window_size.c`
+checks it.

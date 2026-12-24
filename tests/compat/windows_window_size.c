@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT
+// Windows without a resize frame can be sized later, and a size beyond the
+// screen is cut instead of refused.
+typedef unsigned U;
+typedef unsigned short W;
+typedef unsigned long long H;
+#define API __declspec(dllimport) __stdcall
+typedef struct { U style; void *proc; int extra[2]; H instance, icon, cursor, brush; const W *menu, *name; } Class;
+API W RegisterClassW(const Class *);
+API H CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, void *);
+API long long DefWindowProcW(H, U, H, long long);
+API int SetWindowPos(H, H, int, int, int, int, U);
+API int GetWindowRect(H, int *);
+API int GetClientRect(H, int *);
+API int DestroyWindow(H);
+API int GetSystemMetrics(int);
+API __declspec(noreturn) void ExitProcess(U);
+void mainCRTStartup(void) {
+    static const Class class = {.proc = DefWindowProcW, .name = L"SizeProbe"};
+    if (!RegisterClassW(&class)) ExitProcess(1);
+    static const U styles[] = {0x00ca0000, 0x90c80000}; // main window and dialog, both of a fixed size
+    int r[4], sw = GetSystemMetrics(0), sh = GetSystemMetrics(1);
+    for (U i = 0; i < 2; ++i) {
+        H h = CreateWindowExW(0, L"SizeProbe", L"Size", styles[i], 40, 40, 200, 100, 0, 0, 0, 0);
+        if (!h) ExitProcess(10 * i + 2);
+        if (!SetWindowPos(h, 0, 0, 0, 500, 450, 0x16) || !GetWindowRect(h, r) || r[2] - r[0] != 500 || r[3] - r[1] != 450) ExitProcess(10 * i + 3);
+        if (i) { DestroyWindow(h); continue; }
+        if (!SetWindowPos(h, 0, 0, 0, 6000, 6000, 0x16) || !GetClientRect(h, r)) ExitProcess(4);
+        if (r[2] < sw / 2 || r[2] > sw || r[3] < sh / 2 || r[3] > sh) ExitProcess(5);
+        if (!SetWindowPos(h, 0, 0, 0, 300, 200, 0x16) || !GetWindowRect(h, r) || r[2] - r[0] != 300) ExitProcess(6);
+        DestroyWindow(h);
+    }
+    ExitProcess(0);
+}

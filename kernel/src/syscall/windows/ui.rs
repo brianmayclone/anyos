@@ -839,7 +839,14 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             let (w, h) = if fullscreen {
                 (w as u32, h as u32)
             } else if flags & 1 == 0 {
-                s.frame.client(w as u32, h as u32)
+                let (w, h) = s.frame.client(w as u32, h as u32);
+                // Windows cuts windows that are no popups at the size of the
+                // screen instead of refusing them (ptMaxTrackSize).
+                let style = surface.window_style.load(Ordering::Acquire);
+                match screen_size() {
+                    Some((sw, sh)) if style & WS_THICKFRAME != 0 || style & 0xc000_0000 == 0 => (w.min(sw), h.min(sh)),
+                    _ => (w, h),
+                }
             } else {
                 (s.width, s.height)
             };
@@ -1600,7 +1607,11 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     // A hidden popup can carry a child that another process shows in a window
     // of any size, see peers.rs. Its frames pass through this buffer.
     let lender = style & 0xd000_0000 == 0x8000_0000 && creation[3] <= 1; // none or the desktop
-    if standalone_popup || lender || embedded != 0 || style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
+    // Programs also size windows without a resize frame after they created
+    // them: main windows around their content, dialogs that unfold.
+    const WS_CAPTION: u32 = 0x00c0_0000;
+    let titled = style & WS_CAPTION == WS_CAPTION;
+    if standalone_popup || lender || titled || embedded != 0 || style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
         if let Some((w, h)) = screen_size() {
             if let Some(full) = surface_size(w.min(4096), h.min(4096)) {
                 size = size.max(full);
