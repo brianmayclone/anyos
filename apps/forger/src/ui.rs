@@ -1,17 +1,8 @@
 use anyos_std::i18n::{t, tf};
 use alloc::format;
-use alloc::string::String;
 
 use crate::block;
 use crate::inventory::{Inventory, HOTBAR_SLOTS};
-
-/// Format stats into a window title string.
-pub fn format_title(fps: u32, x: f32, y: f32, z: f32, block_name: &str, fog_chunks: f32) -> String {
-    format!(
-        "Forger | FPS: {} | Pos: {:.1}, {:.1}, {:.1} | Block: {} | View: {:.0} chunks",
-        fps, x, y, z, block_name, fog_chunks
-    )
-}
 
 pub fn draw_hud(
     canvas: &libanyui_client::Canvas,
@@ -24,26 +15,22 @@ pub fn draw_hud(
     vitals: &crate::survival::Vitals,
     captured: bool,
     rescued: bool,
+    fps: Option<u32>,
 ) {
     let cx = canvas_w as i32 / 2;
     let cy = canvas_h as i32 / 2;
-    canvas.fill_rect(4, 4, canvas_w.saturating_sub(8), 28, 0xCC0D1924);
+    if let Some(fps) = fps {
+        let text = format!("{} FPS", fps);
+        canvas.draw_text(13, 11, 0x90000000, 1, 13, &text);
+        canvas.draw_text(12, 10, 0xFFFFFFFF, 1, 13, &text);
+    }
     if vitals.survival {
-        canvas.fill_rect(12, 40, 164, 22, 0xDD12212D);
-        canvas.draw_text(20, 44, 0xFFFFEEE4, 1, 12, "Leben");
-        canvas.fill_rect(68, 47, 100, 8, 0xFF3C343A);
-        canvas.fill_rect(68, 47, vitals.health as u32, 8, 0xFFEF815B);
+        let y = canvas_h as i32 - 86;
+        let x = cx - hotbar_width() / 2;
+        bar(canvas, x, y, t("Health"), vitals.health / 100.0, 0xFFE8705A);
         if vitals.air < crate::survival::MAX_AIR {
-            canvas.fill_rect(12, 65, 164, 22, 0xDD12212D);
-            canvas.draw_text(20, 69, 0xFFD4F7FF, 1, 12, "Luft");
-            canvas.fill_rect(68, 72, 100, 8, 0xFF293C52);
-            canvas.fill_rect(
-                68,
-                72,
-                (vitals.air * 100.0 / crate::survival::MAX_AIR) as u32,
-                8,
-                0xFF52DAFF,
-            );
+            let x = cx + hotbar_width() / 2 - BAR_W;
+            bar(canvas, x, y, t("Breath"), vitals.air / crate::survival::MAX_AIR, 0xFF6CC8F0);
         }
     }
     draw_hotbar(canvas, canvas_w, canvas_h, inventory);
@@ -56,12 +43,22 @@ pub fn draw_hud(
             let text = if rescued {
                 t("Rescued to the starting point")
             } else {
-                t("Click   Look around     E   Inventory     Esc   Menu")
+                t("Click   Look around     E   Inventory     Esc   Pause")
             };
             canvas.fill_rect(cx - 157, cy + 54, 314, 26, 0xE2152430);
             canvas.draw_text(cx - 143, cy + 60, 0xFFEDF6E8, 1, 12, text);
         }
     }
+}
+
+const BAR_W: i32 = 200;
+
+/// A thin bar with its name above, readable on any background.
+fn bar(c: &libanyui_client::Canvas, x: i32, y: i32, name: &str, part: f32, color: u32) {
+    c.draw_text(x + 1, y - 13, 0x90000000, 1, 11, name);
+    c.draw_text(x, y - 14, 0xFFFFFFFF, 1, 11, name);
+    c.fill_rect(x, y + 2, BAR_W as u32, 6, 0x80101418);
+    c.fill_rect(x, y + 2, (BAR_W as f32 * part.clamp(0.0, 1.0)) as u32, 6, color);
 }
 
 /// Isometric material chips use the game's own palette.
@@ -173,59 +170,39 @@ fn draw_crosshair(canvas: &libanyui_client::Canvas, canvas_w: u32, canvas_h: u32
     canvas.draw_rect(cx - 1, cy - 1, 3, 3, 0xAA000000, 1);
 }
 
+const SLOT_W: i32 = 48;
+const SLOT_GAP: i32 = 4;
+
+fn hotbar_width() -> i32 {
+    HOTBAR_SLOTS as i32 * (SLOT_W + SLOT_GAP) - SLOT_GAP
+}
+
 fn draw_hotbar(
     canvas: &libanyui_client::Canvas,
     canvas_w: u32,
     canvas_h: u32,
     inventory: &Inventory,
 ) {
-    let slot_w = 56i32;
-    let slot_h = 40i32;
-    let gap = 6i32;
-    let total_w = HOTBAR_SLOTS as i32 * slot_w + (HOTBAR_SLOTS as i32 - 1) * gap;
-    let start_x = (canvas_w as i32 - total_w) / 2;
-    let y = canvas_h as i32 - slot_h - 18;
-
-    canvas.fill_rect(
-        start_x - 10,
-        y - 10,
-        (total_w + 20) as u32,
-        (slot_h + 20) as u32,
-        0x7A11151B,
-    );
-    canvas.draw_rect(
-        start_x - 10,
-        y - 10,
-        (total_w + 20) as u32,
-        (slot_h + 20) as u32,
-        0xCC8CA0B3,
-        1,
-    );
+    let slot_w = SLOT_W;
+    let slot_h = 44i32;
+    let start_x = (canvas_w as i32 - hotbar_width()) / 2;
+    let y = canvas_h as i32 - slot_h - 14;
 
     for slot in 0..HOTBAR_SLOTS {
-        let x = start_x + slot as i32 * (slot_w + gap);
+        let x = start_x + slot as i32 * (slot_w + SLOT_GAP);
         let selected = slot == inventory.selected_slot();
-        let fill = if selected { 0xDD2B333D } else { 0xB01B2027 };
-        let border = if selected { 0xFFF2C94C } else { 0xCC657280 };
-        canvas.fill_rect(x, y, slot_w as u32, slot_h as u32, fill);
-        canvas.draw_rect(
-            x,
-            y,
-            slot_w as u32,
-            slot_h as u32,
-            border,
-            if selected { 2 } else { 1 },
-        );
-        let label = alloc::format!("{}", slot + 1);
-        canvas.draw_text(x + 4, y + 4, 0xA0FFFFFF, 4, 10, &label);
-
+        let (w, h) = (slot_w as u32, slot_h as u32);
+        canvas.fill_rect(x, y, w, h, if selected { 0xB0303840 } else { 0x80181C20 });
+        if selected {
+            canvas.draw_rect(x - 1, y - 1, w + 2, h + 2, 0xFFFFFFFF, 2);
+        }
         if let Some(block_id) = inventory.slot_block(slot) {
-            chip(canvas, x + slot_w / 2, y + 13, block_id);
+            chip(canvas, x + slot_w / 2, y + 15, block_id);
             let count = alloc::format!("{}", inventory.slot_count(slot));
             canvas.draw_text(
                 x + slot_w - 5 - count.len() as i32 * 7,
-                y + 25,
-                0xFFD9E3EA,
+                y + 28,
+                0xFFFFFFFF,
                 1,
                 11,
                 &count,

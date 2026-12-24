@@ -1,0 +1,406 @@
+//! Everything that moves without a will: falling buildings and trees, loose
+//! blocks, things to pick up and chips.
+
+use alloc::vec::Vec;
+
+use super::flow::Flow;
+use super::structure::Group;
+use super::{structure, Cell};
+use crate::block;
+use crate::math::*;
+use crate::world::World;
+
+const GRAVITY: f32 = 24.0;
+/// Loose blocks tumbling at once. The rest of a large ruin drops in place.
+const LOOSE: usize = 320;
+/// Layers that break when a large body lands. The rest falls on.
+const CRUSHED: i32 = 3;
+const CHIPS: usize = 600;
+const ITEMS: usize = 256;
+/// Seconds until a thing nobody picks up is gone.
+const ITEM_LIFE: f32 = 300.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// A block that comes to rest in the world again.
+    Loose,
+    /// A thing to pick up.
+    Item,
+    /// Dust and splinters, only to look at.
+    Chip,
+}
+
+/// A single cube.
+#[derive(Clone)]
+pub struct Cube {
+    pub kind: Kind,
+    pub id: u8,
+    pub pos: V3,
+    pub vel: V3,
+    pub turn: Turn,
+    pub spin: V3,
+    /// Half of the edge.
+    pub half: f32,
+    pub age: f32,
+    resting: f32,
+}
+
+/// Blocks that still hold together while they fall.
+pub struct Body {
+    pub parts: Group,
+    /// Number for the renderer, which keeps a mesh per body.
+    pub id: u32,
+    /// Turns around this point, in the place where the body broke off.
+    pub pivot: V3,
+    pub moved: V3,
+    pub turn: Turn,
+    /// A tree tips over to this side, other bodies drop straight.
+    pub tips: Option<V3>,
+    speed: f32,
+    age: f32,
+}
+
+/// What others may want to know about: sound, damage, dust.
+#[derive(Clone, Copy, Debug)]
+pub struct Impact {
+    pub pos: V3,
+    pub speed: f32,
+    pub id: u8,
+}
+
+pub struct Bodies {
+    pub cubes: Vec<Cube>,
+    pub bodies: Vec<Body>,
+    pub impacts: Vec<Impact>,
+    pub random: Random,
+    next: u32,
+}
+
+impl Bodies {
+    pub fn new(seed: u32) -> Self {
+        Self { cubes: Vec::new(), bodies: Vec::new(), impacts: Vec::new(), random: Random(seed), next: 1 }
+    }
+
+    fn count(&self, kind: Kind) -> usize {
+        self.cubes.iter().filter(|c| c.kind == kind).count()
+    }
+
+    fn cube(&mut self, kind: Kind, id: u8, pos: V3, vel: V3, half: f32) {
+        let spin = self.random.vector(if kind == Kind::Loose { 4.0 } else { 7.0 });
+        self.cubes.push(Cube { kind, id, pos, vel, turn: Turn::NONE, spin, half, age: 0.0, resting: 0.0 });
+    }
+
+    /// Let a thing jump out of a broken block.
+    pub fn drop_item(&mut self, id: u8, pos: V3) {
+        if !block::is_collectible(id) {
+            return;
+        }
+        if self.count(Kind::Item) >= ITEMS {
+            if let Some(oldest) = self.cubes.iter().position(|c| c.kind == Kind::Item) {
+                self.cubes.remove(oldest);
+            }
+        }
+        let vel = [self.random.around(1.3), 3.2 + self.random.unit(), self.random.around(1.3)];
+        self.cube(Kind::Item, id, pos, vel, 0.14);
+    }
+
+    pub fn chips(&mut self, id: u8, pos: V3, amount: usize, force: f32) {
+        let room = CHIPS.saturating_sub(self.count(Kind::Chip));
+        for _ in 0..amount.min(room) {
+            let from = add(pos, self.random.vector(0.4));
+            let mut vel = self.random.vector(force);
+            vel[1] = vel[1].abs() + force * 0.3;
+            let half = 0.03 + self.random.unit() * 0.045;
+            self.cube(Kind::Chip, id, from, vel, half);
+        }
+    }
+
+    /// Check what the empty or new cells in `starts` leave without hold, take
+    /// it out of the world and let it fall. Trees fall towards `away`.
+    pub fn collapse(&mut self, world: &mut World, flow: &mut Flow, starts: &[Cell], away: V3) {
+        for parts in structure::falling(world, starts) {
+            for &([x, y, z], _) in &parts {
+                world.set_block(x, y, z, block::AIR);
+                flow.wake([x, y, z]);
+            }
+            let logs = parts.iter().filter(|(_, id)| *id == block::WOOD_LOG).count();
+            let tree = logs >= 2 && parts.iter().any(|(_, id)| *id == block::LEAVES);
+            let low = parts.iter().map(|(c, _)| c[1]).filter(|_| true).min().unwrap_or(0);
+            let base = parts
+                .iter()
+                .filter(|(c, id)| if tree { *id == block::WOOD_LOG } else { c[1] == low })
+                .min_by_key(|(c, _)| c[1])
+                .map_or([0; 3], |(c, _)| *c);
+            let mut pivot = [base[0] as f32 + 0.5, base[1] as f32, base[2] as f32 + 0.5];
+            let away = normalize([away[0] + 0.001, 0.0, away[2]]);
+            if tree {
+                pivot = add(pivot, scale(away, 0.4));
+            }
+            self.next += 1;
+            self.bodies.push(Body {
+                parts,
+                id: self.next,
+                pivot,
+                moved: [0.0; 3],
+                turn: Turn::NONE,
+                tips: tree.then_some(away),
+                speed: if tree { 0.35 } else { 0.0 },
+                age: 0.0,
+            });
+        }
+    }
+
+    pub fn step(&mut self, world: &mut World, flow: &mut Flow, dt: f32) {
+        let mut i = 0;
+        while i < self.bodies.len() {
+            if self.bodies[i].fall(world, dt) {
+                let body = self.bodies.swap_remove(i);
+                self.land(world, flow, body);
+            } else {
+                i += 1;
+            }
+        }
+        let mut i = 0;
+        while i < self.cubes.len() {
+            let mut cube = self.cubes[i].clone();
+            let hit = cube.fly(world, dt);
+            if hit > 4.0 && cube.kind == Kind::Loose {
+                self.impacts.push(Impact { pos: cube.pos, speed: hit, id: cube.id });
+                self.chips(cube.id, cube.pos, 3, 2.0);
+            }
+            let over = match cube.kind {
+                Kind::Chip => cube.age > 0.9 + (cube.half * 9.0),
+                Kind::Item => cube.age > ITEM_LIFE || cube.pos[1] < -8.0,
+                Kind::Loose if cube.resting > 0.25 || cube.age > 20.0 => {
+                    settle(world, flow, cell(cube.pos), cube.id, true);
+                    true
+                }
+                Kind::Loose => cube.pos[1] < -8.0,
+            };
+            self.cubes[i] = cube;
+            if over {
+                self.cubes.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// A body reached the ground. Short falls leave it whole.
+    fn land(&mut self, world: &mut World, flow: &mut Flow, mut body: Body) {
+        let speed = if body.tips.is_some() { 9.0 } else { body.speed };
+        let whole = body.tips.is_none() && (speed < 7.0 && body.parts.len() < 12 || body.parts.iter().all(|(_, id)| structure::granular(*id)));
+        let low = body.parts.iter().map(|(c, _)| c[1]).min().unwrap_or(0);
+        if !whole && body.tips.is_none() {
+            let above: Group = body.parts.iter().filter(|(c, _)| c[1] >= low + CRUSHED).copied().collect();
+            if !above.is_empty() {
+                body.parts.retain(|(c, _)| c[1] < low + CRUSHED);
+                self.next += 1;
+                let (pivot, moved) = (body.pivot, body.moved);
+                self.bodies.push(Body { parts: above, id: self.next, pivot, moved, turn: Turn::NONE, tips: None, speed: speed * 0.7, age: 0.0 });
+            }
+        }
+        let mut heavy = LOOSE.saturating_sub(self.count(Kind::Loose));
+        let mut parts: Vec<(V3, u8)> = body.parts.iter().map(|&(c, id)| (body.place(c), id)).collect();
+        parts.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
+        self.impacts.push(Impact { pos: add(body.pivot, body.moved), speed, id: parts[0].1 });
+        for (n, (pos, id)) in parts.into_iter().enumerate() {
+            if id == block::LEAVES && body.tips.is_some() {
+                self.chips(id, pos, 3, 2.5);
+            } else if id == block::WOOD_LOG && body.tips.is_some() {
+                self.drop_item(id, pos);
+                self.chips(id, pos, 2, 2.0);
+            } else if id == block::TORCH {
+                self.drop_item(id, pos);
+            } else if whole {
+                settle(world, flow, cell(pos), id, !whole);
+            } else if id == block::GLASS {
+                self.chips(id, pos, 6, 4.0);
+            } else if heavy > 0 {
+                heavy -= 1;
+                let push = self.random.vector(2.6);
+                let vel = [push[0], -speed * 0.25 + push[1].abs(), push[2]];
+                self.cube(Kind::Loose, id, pos, vel, 0.48);
+                if n % 4 == 0 {
+                    self.chips(id, pos, 3, 3.0);
+                }
+            } else {
+                settle(world, flow, cell(pos), id, !whole);
+            }
+        }
+    }
+
+    /// Draw things near a player towards them. `take` says whether there is
+    /// room for one, and then has it.
+    pub fn collect(&mut self, at: V3, dt: f32, mut take: impl FnMut(u8) -> bool) {
+        let middle = add(at, [0.0, 0.7, 0.0]);
+        self.cubes.retain_mut(|c| {
+            if c.kind != Kind::Item || c.age < 0.5 {
+                return true;
+            }
+            let way = sub(middle, c.pos);
+            let far = length(way);
+            if far < 0.7 {
+                return !take(c.id);
+            }
+            if far < 2.2 {
+                c.vel = add(c.vel, scale(way, 60.0 * dt / far));
+            }
+            true
+        });
+    }
+}
+
+impl Body {
+    /// Present place of the middle of a block.
+    pub fn place(&self, c: Cell) -> V3 {
+        self.point([c[0] as f32 + 0.5, c[1] as f32 + 0.5, c[2] as f32 + 0.5])
+    }
+
+    /// Present place of a point given where the body broke off.
+    pub fn point(&self, p: V3) -> V3 {
+        add(add(self.pivot, self.moved), self.turn.apply(sub(p, self.pivot)))
+    }
+
+    /// Move on. True when the body hits something.
+    fn fall(&mut self, world: &World, dt: f32) -> bool {
+        self.age += dt;
+        if let Some(away) = self.tips {
+            // An upright pole: the further it leans the faster it falls.
+            let height = self.parts.iter().map(|(c, _)| c[1] as f32 - self.pivot[1]).fold(2.0, f32::max);
+            let up = self.turn.0[1];
+            let lean = sqrt(1.0 - up[1] * up[1]).max(0.05);
+            self.speed += 1.5 * GRAVITY / (height + 1.0) * lean * dt;
+            self.turn.spin(scale(cross([0.0, 1.0, 0.0], away), self.speed * dt));
+            if !self.supported(world) {
+                self.moved[1] -= 4.0 * dt;
+            }
+            let hit = self.age > 0.25
+                && self.parts.iter().any(|&(c, id)| {
+                    id == block::WOOD_LOG && c[1] as f32 > self.pivot[1] + 0.9 && solid(world, self.place(c))
+                });
+            return hit || up[1] < -0.2 || self.age > 8.0;
+        }
+        self.speed = (self.speed + GRAVITY * dt).min(40.0);
+        let next = self.moved[1] - self.speed * dt;
+        // The parts keep to their columns, so whole cells decide.
+        for cells in floor(-self.moved[1])..=floor(-next) {
+            let blocked = self.parts.iter().any(|&([x, y, z], _)| {
+                y - cells - 1 < 0 || world.is_solid(x, y - cells - 1, z)
+            });
+            if blocked {
+                self.moved[1] = -(cells as f32);
+                return true;
+            }
+        }
+        self.moved[1] = next;
+        false
+    }
+
+    fn supported(&self, world: &World) -> bool {
+        let foot = add(self.pivot, self.moved);
+        solid(world, sub(foot, [0.0, 0.2, 0.0])) || solid(world, sub(foot, add(scale(self.tips.unwrap_or([0.0; 3]), 0.7), [0.0, 0.2, 0.0])))
+    }
+}
+
+fn solid(world: &World, p: V3) -> bool {
+    let [x, y, z] = cell(p);
+    world.is_solid(x, y, z)
+}
+
+/// Put a block back into the world, on top of what is there.
+fn settle(world: &mut World, flow: &mut Flow, [mut x, y, mut z]: Cell, id: u8, slide: bool) {
+    let mut y = y.max(1);
+    // Down, and over the edge of a heap that is steeper than a stair.
+    for turn in 0..64 {
+        if y > 1 && world.can_place(x, y - 1, z) {
+            y -= 1;
+            continue;
+        }
+        if !slide {
+            break;
+        }
+        let lower = (0..4).map(|i| super::SIDES[2 + (i + turn) % 4]).find(|side| {
+            let (x, z) = (x + side[0], z + side[2]);
+            (0..3).all(|down| world.can_place(x, y - down, z))
+        });
+        let Some(side) = lower else { break };
+        (x, z) = (x + side[0], z + side[2]);
+    }
+    for y in y..y + 12 {
+        if world.can_place(x, y, z) || world.get_block(x, y, z) == block::TORCH {
+            world.set_block(x, y, z, id);
+            flow.wake([x, y + 1, z]);
+            return;
+        }
+    }
+}
+
+impl Cube {
+    fn touches(&self, world: &World, pos: V3) -> bool {
+        // Loose blocks are a bit slimmer to the world, so they fit into gaps.
+        let r = self.half * 0.94;
+        let low = cell(sub(pos, [r; 3]));
+        let high = cell(add(pos, [r; 3]));
+        (low[1]..=high[1]).any(|y| {
+            (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| world.is_solid(x, y, z)))
+        })
+    }
+
+    /// Move on by a step. Returns the speed of a hit.
+    fn fly(&mut self, world: &World, dt: f32) -> f32 {
+        self.age += dt;
+        let [x, y, z] = cell(self.pos);
+        let wet = world.get_block(x, y, z) == block::WATER;
+        let floats = matches!(self.id, block::WOOD_LOG | block::WOOD_PLANKS | block::LEAVES) || self.kind == Kind::Item;
+        self.vel[1] -= GRAVITY * dt;
+        if wet {
+            // Wood and small things rise to the surface, stones sink slowly.
+            self.vel[1] += GRAVITY * dt * if floats { 1.25 } else { 0.7 };
+            self.vel = scale(self.vel, 1.0 - 2.5 * dt);
+        }
+        let stuck = self.touches(world, self.pos);
+        let mut hit = 0.0f32;
+        let mut grounded = false;
+        for axis in [1, 0, 2] {
+            let mut next = self.pos;
+            next[axis] += self.vel[axis] * dt;
+            // Pushed out of a block that came to lie here.
+            if stuck || !self.touches(world, next) {
+                self.pos = next;
+                continue;
+            }
+            hit = hit.max(self.vel[axis].abs());
+            grounded |= axis == 1 && self.vel[1] < 0.0;
+            let bounce = if self.vel[axis].abs() < 1.5 { 0.0 } else { 0.28 };
+            self.vel[axis] *= -bounce;
+        }
+        if stuck {
+            self.vel[1] = 4.0;
+        }
+        if grounded {
+            let rub = 1.0 - 5.0 * dt;
+            self.vel[0] *= rub;
+            self.vel[2] *= rub;
+            // Roll with the ground instead of sliding over it.
+            let r = 1.0 / self.half.max(0.1);
+            self.spin = [self.vel[2] * r, self.spin[1] * rub, -self.vel[0] * r];
+            if self.kind == Kind::Loose {
+                self.balance(world, dt);
+            }
+        }
+        let slow = dot(self.vel, self.vel) < 0.3;
+        self.resting = if (grounded || wet) && slow { self.resting + dt } else { 0.0 };
+        self.turn.spin(scale(self.spin, dt));
+        hit
+    }
+
+    /// A block on an edge slips over it, others come to lie in their cell.
+    fn balance(&mut self, world: &World, dt: f32) {
+        let [x, y, z] = cell(self.pos);
+        let below = world.is_solid(x, y - 1, z);
+        let pull = if below { 6.0 } else { 14.0 };
+        self.vel[0] += (x as f32 + 0.5 - self.pos[0]) * pull * dt;
+        self.vel[2] += (z as f32 + 0.5 - self.pos[2]) * pull * dt;
+    }
+}

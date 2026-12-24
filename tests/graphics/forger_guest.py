@@ -42,6 +42,7 @@ def main():
     cli.add_argument("--software", action="store_true", help="a card without 3D")
     cli.add_argument("--seconds", type=int, default=6, help="play time per view")
     cli.add_argument("--series", type=int, default=0, help="take this many pictures instead of three views")
+    cli.add_argument("--menus", action="store_true", help="also show pause, settings and the start page")
     cli.add_argument("--app", help="only open this program and take a picture, to check other users of libgl")
     cli.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
@@ -90,10 +91,14 @@ def main():
                 check(not re.search(rb"EXCEPTION:|Thread Crash Report|PANIC", guest.log.read_bytes()),
                       "guest diagnostic")
                 return
-            guest.enter("/Applications/Forger.app " + args.options)
             try:
-                seen = guest.wait(FPS.pattern + rb"|EXCEPTION:|Thread Crash Report|PANIC: |"
-                                  rb"ermission denied|not found: /App", 45)
+                # A busy host sometimes doubles a key. Then type again.
+                for _ in range(3):
+                    guest.enter("/Applications/Forger.app " + args.options)
+                    seen = guest.wait(FPS.pattern + rb"|EXCEPTION:|Thread Crash Report|PANIC: |"
+                                      rb"ermission denied|not found: /App|sys_spawn: FAILED", 45)
+                    if b"FAILED" not in seen and b"not found" not in seen:
+                        break
                 check(FPS.search(seen), f"Forger did not start, see {guest.log}")
             finally:
                 picture("start")
@@ -111,6 +116,16 @@ def main():
                 rates = [int(f[0]) for f in found]
                 print(name, "median fps", median(rates), rates, "hw", found[-1][1].decode(),
                       found[-1][3].decode(), flush=True)
+            if args.menus:
+                # The keyboard reaches everything: tab moves on, space presses.
+                for name, keys in [("pause", ("esc",)), ("settings", ("tab", "spc")),
+                                   ("paused", ("esc",)), ("resumed", ("esc",)),
+                                   ("title", ("esc", "tab", "tab", "spc"))]:
+                    for key in keys:
+                        guest.send("sendkey " + key)
+                        time.sleep(0.3)
+                    time.sleep(1)
+                    picture(name)
             check(not re.search(rb"EXCEPTION:|Thread Crash Report|PANIC", guest.log.read_bytes()),
                   "guest diagnostic")
     finally:

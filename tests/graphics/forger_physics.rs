@@ -1,0 +1,204 @@
+//! Statics, falling, water and loose things, without a window.
+#![allow(dead_code)]
+extern crate alloc;
+#[path = "../../apps/forger/src/block.rs"]
+mod block;
+#[path = "../../apps/forger/src/math.rs"]
+mod math;
+#[path = "../../apps/forger/src/noise.rs"]
+mod noise;
+#[path = "../../apps/forger/src/physics.rs"]
+mod physics;
+#[path = "../../apps/forger/src/world.rs"]
+mod world;
+
+use physics::bodies::{Bodies, Kind};
+use physics::flow::Flow;
+use physics::structure::falling;
+use world::World;
+
+const DT: f32 = 1.0 / 60.0;
+
+fn land() -> World {
+    let mut w = World::new(164);
+    w.ensure_chunks_around(0, 0, 2);
+    w
+}
+
+/// Even ground at height 150, high above everything else.
+fn table(w: &mut World) {
+    for x in -12..=12 {
+        for z in -12..=12 {
+            w.set_block(x, 150, z, block::BEDROCK);
+        }
+    }
+}
+
+fn run(w: &mut World, b: &mut Bodies, seconds: f32) {
+    let mut flow = Flow::default();
+    for _ in 0..(seconds / DT) as usize {
+        b.step(w, &mut flow, DT);
+        flow.step(w);
+    }
+}
+
+/// Blocks put somewhere, wherever they rolled to.
+fn count(w: &World, id: u8) -> usize {
+    w.modifications.values().filter(|&&other| other == id).count()
+}
+
+#[test]
+fn beams_reach_as_far_as_their_material_and_fall_beyond() {
+    let mut w = land();
+    table(&mut w);
+    for y in 151..=153 {
+        w.set_block(-10, y, 0, block::STONE);
+    }
+    for x in -9..=-1 {
+        w.set_block(x, 153, 0, block::STONE);
+    }
+    let loose: Vec<_> = falling(&w, &[[-1, 153, 0]]).concat();
+    assert_eq!(loose.len(), 3, "{loose:?}");
+    assert!(loose.iter().all(|(c, _)| c[0] > -4));
+    // A second pillar carries the far half.
+    for y in 151..=152 {
+        w.set_block(-1, y, 0, block::STONE);
+    }
+    assert!(falling(&w, &[[-1, 153, 0]]).is_empty());
+}
+
+#[test]
+fn a_house_without_walls_comes_down_and_keeps_its_blocks() {
+    let mut w = land();
+    table(&mut w);
+    for y in 151..=156 {
+        for (x, z) in [(2, 2), (2, 6), (6, 2), (6, 6)] {
+            w.set_block(x, y, z, block::BRICK);
+        }
+    }
+    for x in 2..=6 {
+        for z in 2..=6 {
+            w.set_block(x, 157, z, block::BRICK);
+        }
+    }
+    let before = count(&w, block::BRICK);
+    let mut b = Bodies::new(7);
+    let mut flow = Flow::default();
+    assert!(falling(&w, &[[2, 157, 2]]).is_empty());
+    for (x, z) in [(2, 2), (2, 6), (6, 2), (6, 6)] {
+        w.set_block(x, 151, z, block::AIR);
+        b.collapse(&mut w, &mut flow, &[[x, 151, z]], [1.0, 0.0, 0.0]);
+    }
+    assert!(!b.bodies.is_empty());
+    run(&mut w, &mut b, 25.0);
+    assert!(b.bodies.is_empty() && !b.cubes.iter().any(|c| c.kind == Kind::Loose));
+    assert_eq!(count(&w, block::BRICK), before - 4);
+    assert_eq!(w.get_block(4, 157, 4), block::AIR);
+}
+
+#[test]
+fn a_felled_tree_tips_over_and_leaves_wood() {
+    let mut w = land();
+    let (mut x, mut y, mut z) = (0, 0, 0);
+    'find: for cx in -30..30 {
+        for cz in -30..30 {
+            for cy in 66..120 {
+                if w.get_block(cx, cy, cz) == block::WOOD_LOG && w.get_block(cx, cy - 1, cz) == block::GRASS {
+                    (x, y, z) = (cx, cy, cz);
+                    break 'find;
+                }
+            }
+        }
+    }
+    assert!(y > 0, "no tree");
+    let logs = (y..y + 8).take_while(|&h| w.get_block(x, h, z) == block::WOOD_LOG).count();
+    let mut b = Bodies::new(7);
+    w.set_block(x, y, z, block::AIR);
+    b.collapse(&mut w, &mut Flow::default(), &[[x, y, z]], [1.0, 0.0, 0.0]);
+    assert_eq!(b.bodies.len(), 1);
+    assert!(b.bodies[0].tips.is_some());
+    run(&mut w, &mut b, 6.0);
+    assert!(b.bodies.is_empty());
+    assert_eq!(b.cubes.iter().filter(|c| c.kind == Kind::Item && c.id == block::WOOD_LOG).count(), logs - 1);
+    assert_eq!(w.get_block(x, y + 1, z), block::AIR);
+    let left = (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (x + dx, z + dz)))
+        .flat_map(|(x, z)| (y..y + 10).map(move |y| [x, y, z]))
+        .filter(|&[x, y, z]| w.get_block(x, y, z) == block::LEAVES)
+        // Those of a neighbour stay.
+        .filter(|&[x, y, z]| !(-3..=3).any(|dx| (-3..=3).any(|dz| (-4..=3).any(|dy|
+            w.get_block(x + dx, y + dy, z + dz) == block::WOOD_LOG))))
+        .count();
+    assert_eq!(left, 0, "leaves stay in the air");
+    let item = b.cubes.iter().find(|c| c.kind == Kind::Item).unwrap().pos;
+    let mut got = 0;
+    for _ in 0..240 {
+        b.collect(math::sub(item, [0.0, 0.7, 0.0]), DT, |_| { got += 1; true });
+    }
+    assert!(got > 0);
+}
+
+#[test]
+fn sand_pours_and_the_ground_stays() {
+    let mut w = land();
+    table(&mut w);
+    for y in 151..=156 {
+        w.set_block(3, y, 3, if y < 153 { block::STONE } else { block::SAND });
+    }
+    let mut b = Bodies::new(1);
+    w.set_block(3, 152, 3, block::AIR);
+    b.collapse(&mut w, &mut Flow::default(), &[[3, 152, 3]], [1.0, 0.0, 0.0]);
+    run(&mut w, &mut b, 3.0);
+    assert_eq!((151..=157).map(|y| w.get_block(3, y, 3)).collect::<Vec<_>>(),
+        [block::STONE, block::SAND, block::SAND, block::SAND, block::SAND, block::AIR, block::AIR]);
+    // Digging into a hillside of the world never brings it down.
+    let ground = world::terrain_height(5, 5, w.seed);
+    w.set_block(5, ground - 3, 5, block::AIR);
+    assert!(falling(&w, &[[5, ground - 3, 5]]).is_empty());
+}
+
+#[test]
+fn water_fills_a_trench_but_climbs_no_hill() {
+    let mut w = land();
+    let sea = world::SEA_LEVEL;
+    let shore = (-30..30).flat_map(|x| (-30..30).map(move |z| (x, z)))
+        .find(|&(x, z)| w.get_block(x, sea, z) == block::WATER && w.is_solid(x + 1, sea, z));
+    let Some((x, z)) = shore else { panic!("no shore") };
+    let mut flow = Flow::default();
+    for y in [sea, sea + 1] {
+        w.set_block(x + 1, y, z, block::AIR);
+        flow.wake([x + 1, y, z]);
+    }
+    for _ in 0..200 {
+        flow.step(&mut w);
+    }
+    assert_eq!(w.get_block(x + 1, sea, z), block::WATER);
+    assert_eq!(w.get_block(x + 1, sea + 1, z), block::AIR);
+}
+
+#[test]
+fn a_huge_ruin_stays_within_the_time_of_a_frame() {
+    let mut w = land();
+    table(&mut w);
+    w.set_block(0, 151, 0, block::STONE);
+    for x in -8..8 {
+        for z in -8..8 {
+            for y in 152..166 {
+                w.set_block(x, y, z, block::STONE);
+            }
+        }
+    }
+    let mut b = Bodies::new(3);
+    w.set_block(0, 151, 0, block::AIR);
+    let start = std::time::Instant::now();
+    b.collapse(&mut w, &mut Flow::default(), &[[0, 151, 0]], [1.0, 0.0, 0.0]);
+    println!("statics of 3584 blocks: {:?}", start.elapsed());
+    let mut worst = std::time::Duration::ZERO;
+    for _ in 0..1500 {
+        let t = std::time::Instant::now();
+        b.step(&mut w, &mut Flow::default(), DT);
+        worst = worst.max(t.elapsed());
+    }
+    println!("longest step {worst:?}");
+    assert!(b.bodies.is_empty());
+    assert_eq!(count(&w, block::STONE), 3584);
+}

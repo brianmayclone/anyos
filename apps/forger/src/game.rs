@@ -15,6 +15,7 @@ pub fn game_tick() {
 
     match s.app_mode {
         AppMode::InGame => run_ingame_tick(s),
+        _ if s.in_world => run_paused_tick(s),
         _ => run_menu_preview_tick(s),
     }
 }
@@ -68,7 +69,17 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     let orbit = now as f32 * 0.00012;
     let cam_x = gl::cos(orbit) * 24.0;
     let cam_z = gl::sin(orbit) * 24.0;
-    let cam_y = 78.0 + gl::sin(orbit * 0.37) * 4.0;
+    // Stay above hills and trees on the way.
+    let (cx, cz) = (player::floor(cam_x), player::floor(cam_z));
+    let top = (-6..=6)
+        .step_by(3)
+        .flat_map(|x| (-6..=6).step_by(3).map(move |z| (cx + x, cz + z)))
+        .map(|(x, z)| s.world.top(x, z))
+        .max()
+        .unwrap_or(70);
+    let goal = top.max(70) as f32 + 9.0;
+    s.preview_height += (goal - s.preview_height) * if s.preview_height == 0.0 { 1.0 } else { 0.02 };
+    let cam_y = s.preview_height;
     // Look back toward the generated chunks as the camera orbits them.
     s.renderer.yaw = orbit - gl::PI * 0.5;
     s.renderer.pitch = 0.36;
@@ -87,8 +98,42 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     s.fps_frame_count += 1;
     if elapsed >= 1000 {
         report_frames(s, now, elapsed);
-        s.window
-            .set_title(&alloc::format!("Forger | {} FPS", s.fps_display));
+    }
+}
+
+/// The world as the player left it, below the menu.
+fn run_paused_tick(s: &mut crate::state::GameState) {
+    let now = anyos_std::sys::uptime_ms();
+    let (x, y, z) = s.player.eye_position();
+    s.renderer.yaw = s.player.yaw;
+    s.renderer.pitch = s.player.pitch;
+    s.renderer.render(x, y, z, s.fb_w, s.fb_h, s.settings.shadows_enabled, now);
+    blit_frame_to_canvas(s, false);
+    // Time in the menu is no time in the world.
+    s.clock = crate::survival::Clock::default();
+}
+
+/// A cell got a new block or lost one: let go what has no hold any more.
+pub fn changed(s: &mut crate::state::GameState, at: [i32; 3]) {
+    let (x, _, z) = s.player.position();
+    let away = [at[0] as f32 + 0.5 - x, 0.0, at[2] as f32 + 0.5 - z];
+    s.flow.wake(at);
+    s.bodies.collapse(&mut s.world, &mut s.flow, &[at], away);
+}
+
+fn simulate_things(s: &mut crate::state::GameState) {
+    s.bodies.step(&mut s.world, &mut s.flow, STEP);
+    s.flow.step(&mut s.world);
+    let (x, y, z) = s.player.position();
+    let inventory = &mut s.inventory;
+    s.bodies.collect([x, y, z], STEP, |id| inventory.add_block(id));
+    // Falling masonry hurts.
+    for hit in s.bodies.impacts.drain(..) {
+        let far = crate::math::length(crate::math::sub(hit.pos, [x, y + 0.9, z]));
+        if s.vitals.survival && far < 1.4 && hit.speed > 5.0 {
+            s.vitals.health -= hit.speed * 1.5;
+            s.vitals.recovering = 5.0;
+        }
     }
 }
 
@@ -129,6 +174,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     if !s.backpack {
         for _ in 0..steps {
             simulate(s);
+            simulate_things(s);
         }
     }
 
@@ -168,10 +214,16 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     let (ex, ey, ez) = s.player.eye_position();
     let ray_hit = player::raycast(&s.world, ex, ey, ez, s.player.yaw, s.player.pitch);
     update_mining(s, ray_hit.as_ref(), STEP * steps as f32);
+    sync_selected_block(&s.inventory, &mut s.player);
+    if let Some(mut demo) = s.demo.take() {
+        demo.play(s, now);
+        s.demo = Some(demo);
+    }
+    s.renderer.movers.build(&s.world, &s.bodies, now);
     s.renderer.yaw = s.player.yaw;
     s.renderer.pitch = s.player.pitch;
     s.renderer
-        .render(ex, ey, ez, s.fb_w, s.fb_h, s.shadows_enabled, now);
+        .render(ex, ey, ez, s.fb_w, s.fb_h, s.settings.shadows_enabled, now);
     blit_frame_to_canvas(s, true);
 
     s.fps_frame_count += 1;
@@ -179,32 +231,6 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     if elapsed >= 1000 {
         report_frames(s, now, elapsed);
         s.renderer.adapt_view_distance(s.fps_display as f32);
-
-        let title = crate::ui::format_title(
-            s.fps_display,
-            ex,
-            ey,
-            ez,
-            selected_block_name(&s.inventory),
-            s.renderer.fog_distance / 16.0,
-        );
-        s.window.set_title(&title);
-        let backend = if gl::get_hw_backend() { "GPU" } else { "CPU" };
-        s.fps_label.set_text(&alloc::format!(
-            "{} FPS   {}   {}x",
-            s.fps_display,
-            backend,
-            s.render_divisor
-        ));
-        let sun = crate::render::compute_sun_debug(now);
-        s.sun_debug_label.set_visible(s.canvas_w >= 644);
-        s.sun_debug_label.set_position(s.canvas_w as i32 - 178, 9);
-        s.sun_debug_label.set_text(&alloc::format!(
-            "{:02}:{:02}     {}",
-            sun.hour,
-            sun.minute,
-            anyos_std::i18n::t("E   Inventory")
-        ));
     }
 
     if now.wrapping_sub(s.autosave_at_ms) >= 1 << 31 || s.current_world_id.is_empty() {
@@ -286,6 +312,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             &s.vitals,
             s.mouse_captured,
             s.rescue_notice > 0,
+            s.settings.show_fps.then_some(s.fps_display),
         );
     }
 }
@@ -321,19 +348,11 @@ fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHi
 
     s.mining_progress = (s.mining_progress + dt / break_time).min(1.0);
     if s.mining_progress >= 1.0 {
-        if !s.inventory.add_block(target.block_id) {
-            reset_mining(s);
-            return;
-        }
-        sync_selected_block(&s.inventory, &mut s.player);
         s.world.set_block(target.x, target.y, target.z, block::AIR);
+        let middle = [target.x as f32 + 0.5, target.y as f32 + 0.5, target.z as f32 + 0.5];
+        s.bodies.drop_item(target.block_id, middle);
+        s.bodies.chips(target.block_id, middle, 14, 2.4);
+        changed(s, [target.x, target.y, target.z]);
         reset_mining(s);
     }
-}
-
-fn selected_block_name(inventory: &Inventory) -> &'static str {
-    inventory
-        .selected_block()
-        .map(|block_id| anyos_std::i18n::t(block::BLOCK_NAMES[block_id as usize]))
-        .unwrap_or(anyos_std::i18n::t("Hands"))
 }

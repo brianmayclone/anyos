@@ -1,436 +1,413 @@
-use anyos_std::i18n::t;
+//! Start, worlds, pause and settings, as cards over the picture. The
+//! controls are those of the system and follow its light or dark look.
+
 use alloc::string::String;
-
+use anyos_std::i18n::t;
 use libanyui_client as ui;
+use ui::Widget;
 
+use crate::logo;
 use crate::save::WorldSummary;
-use crate::settings::GameSettings;
-use crate::state::{AppMode, STATE};
+use crate::settings::{DayLength, GameSettings};
+use crate::state::{AppMode, GameState, STATE};
+
+const PAD: i32 = 24;
+const START_W: i32 = 300;
+const WORLDS_W: i32 = 500;
+const SETTINGS_W: i32 = 460;
+const ROW: i32 = 40;
 
 #[derive(Clone, Copy)]
 pub struct MenuUi {
-    pub overlay: ui::View,
-    pub title: ui::Label,
-    pub subtitle: ui::Label,
-    pub hero_panel: ui::View,
-    pub play_btn: ui::Button,
-    pub settings_btn: ui::Button,
-    pub back_btn: ui::Button,
-    pub world_panel: ui::View,
-    pub world_title: ui::Label,
-    pub world_hint: ui::Label,
-    pub worlds_scroll: ui::ScrollView,
-    pub worlds_list: ui::StackPanel,
-    pub survival_label: ui::Label,
-    pub survival_toggle: ui::Toggle,
-    pub new_world_name: ui::TextField,
-    pub create_world_btn: ui::Button,
-    pub settings_panel: ui::View,
-    pub settings_title: ui::Label,
-    pub graphics_label: ui::Label,
-    pub graphics_drop: ui::DropDown,
-    pub shadows_label: ui::Label,
-    pub shadows_toggle: ui::Toggle,
-    pub shadow_quality_label: ui::Label,
-    pub shadow_quality_drop: ui::DropDown,
-    pub apply_btn: ui::Button,
-    pub status: ui::Label,
+    overlay: ui::View,
+    title: ui::ImageView,
+    start: ui::Card,
+    play: ui::Button,
+    start_settings: ui::Button,
+    quit: ui::Button,
+    pause: ui::Card,
+    resume: ui::Button,
+    pause_settings: ui::Button,
+    leave: ui::Button,
+    worlds: ui::Card,
+    worlds_scroll: ui::ScrollView,
+    worlds_list: ui::StackPanel,
+    survival: ui::Toggle,
+    name: ui::TextField,
+    create: ui::Button,
+    worlds_back: ui::Button,
+    settings: ui::Card,
+    graphics: ui::DropDown,
+    shadows: ui::Toggle,
+    shadow_quality: ui::DropDown,
+    reflections: ui::Toggle,
+    day_length: ui::DropDown,
+    mouse_speed: ui::Slider,
+    show_fps: ui::Toggle,
+    fly_label: ui::Label,
+    fly: ui::Toggle,
+    settings_back: ui::Button,
+    status: ui::Label,
+}
+
+fn state() -> &'static mut GameState {
+    unsafe { STATE.as_mut().unwrap() }
+}
+
+fn label(parent: &ui::Card, text: &str, x: i32, y: i32, w: i32, size: u32) -> ui::Label {
+    let label = ui::Label::new(text);
+    label.set_position(x, y);
+    label.set_size(w as u32, size + 8);
+    label.set_font_size(size);
+    parent.add(&label);
+    label
+}
+
+fn button(parent: &ui::Card, text: &str, x: i32, y: i32, w: i32) -> ui::Button {
+    let button = ui::Button::new(text);
+    button.set_position(x, y);
+    button.set_size(w as u32, 32);
+    parent.add(&button);
+    button
+}
+
+/// A named row of the settings, its control ends at the right edge.
+fn row(card: &ui::Card, n: i32, name: &str, control: &impl Widget, w: i32, h: i32) -> ui::Label {
+    let y = 64 + n * ROW;
+    let label = label(card, name, PAD, y + 5, 220, 14);
+    let place = ui::Control::from_id(control.id());
+    place.set_position(SETTINGS_W - PAD - w, y + (30 - h) / 2);
+    place.set_size(w as u32, h as u32);
+    card.add(control);
+    label
 }
 
 pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameSettings) -> MenuUi {
     let overlay = ui::View::new();
-    overlay.set_color(0x12000000);
+    overlay.set_color(0x50000000);
     window.add(&overlay);
 
-    let title = ui::Label::new("FORGER");
-    title.set_font_size(32);
-    title.set_text_color(0xFFF6F2D7);
-    title.set_text_align(ui::TEXT_ALIGN_CENTER);
-    title.set_color(0x00000000);
+    let title = ui::ImageView::new(logo::WIDTH, logo::HEIGHT);
+    title.set_scale_mode(ui::SCALE_FIT);
+    let pixels = logo::draw(&crate::textures::generate_atlas(), 2);
+    title.set_pixels(&pixels, logo::WIDTH * 2, logo::HEIGHT * 2);
     overlay.add(&title);
 
-    let subtitle = ui::Label::new(t("Block World Edition"));
-    subtitle.set_font_size(14);
-    subtitle.set_text_color(0xFFFFFFFF);
-    subtitle.set_text_align(ui::TEXT_ALIGN_CENTER);
-    subtitle.set_color(0x00000000);
-    overlay.add(&subtitle);
+    let inner = START_W - 2 * PAD;
+    let start = ui::Card::new();
+    overlay.add(&start);
+    let play = button(&start, t("Play"), PAD, PAD, inner);
+    let start_settings = button(&start, t("Settings"), PAD, PAD + 42, inner);
+    let quit = button(&start, t("Quit game"), PAD, PAD + 84, inner);
 
-    let hero_panel = ui::View::new();
-    hero_panel.set_color(0xAA1B120B);
-    overlay.add(&hero_panel);
+    let pause = ui::Card::new();
+    overlay.add(&pause);
+    label(&pause, t("Paused"), PAD, 18, inner, 18);
+    let resume = button(&pause, t("Resume"), PAD, 60, inner);
+    let pause_settings = button(&pause, t("Settings"), PAD, 102, inner);
+    let leave = button(&pause, t("Main menu"), PAD, 144, inner);
 
-    let play_btn = ui::Button::new(t("Play"));
-    play_btn.set_color(0xFF6A8B2F);
-    hero_panel.add(&play_btn);
-
-    let settings_btn = ui::Button::new(t("Settings"));
-    settings_btn.set_color(0xFF6C4B2C);
-    hero_panel.add(&settings_btn);
-
-    let back_btn = ui::Button::new(t("Back"));
-    back_btn.set_color(0xFF43362B);
-    overlay.add(&back_btn);
-
-    let world_panel = ui::View::new();
-    world_panel.set_color(0xC419120B);
-    overlay.add(&world_panel);
-
-    let world_title = ui::Label::new(t("Worlds"));
-    world_title.set_font_size(24);
-    world_title.set_text_color(0xFFF5E8C8);
-    world_panel.add(&world_title);
-
-    let survival_label = ui::Label::new(t("Survival"));
-    survival_label.set_text_color(0xFFFFDEA5);
-    world_panel.add(&survival_label);
-    let survival_toggle = ui::Toggle::new(true);
-    world_panel.add(&survival_toggle);
-    let world_hint = ui::Label::new(t("Create a new world or load a saved one."));
-    world_hint.set_text_color(0xFFD9C8AE);
-    world_panel.add(&world_hint);
-
+    let worlds = ui::Card::new();
+    overlay.add(&worlds);
+    label(&worlds, t("Worlds"), PAD, 18, 220, 18);
+    label(&worlds, t("Survival"), WORLDS_W - PAD - 150, 22, 90, 14).set_text_align(ui::TEXT_ALIGN_RIGHT);
+    let survival = ui::Toggle::new(true);
+    survival.set_position(WORLDS_W - PAD - 44, 20);
+    worlds.add(&survival);
+    let name = ui::TextField::new();
+    name.set_placeholder(t("Name of the new world"));
+    name.set_position(PAD, 60);
+    name.set_size((WORLDS_W - 2 * PAD - 122) as u32, 32);
+    worlds.add(&name);
+    let create = button(&worlds, t("Create"), WORLDS_W - PAD - 110, 60, 110);
     let worlds_scroll = ui::ScrollView::new();
-    world_panel.add(&worlds_scroll);
-
+    worlds_scroll.set_position(PAD, 108);
+    worlds.add(&worlds_scroll);
     let worlds_list = ui::StackPanel::vertical();
     worlds_scroll.add(&worlds_list);
+    let worlds_back = button(&worlds, t("Back"), PAD, 0, 110);
 
-    let new_world_name = ui::TextField::new();
-    new_world_name.set_placeholder(t("Name of the new world"));
-    world_panel.add(&new_world_name);
-
-    let create_world_btn = ui::Button::new(t("Create"));
-    create_world_btn.set_color(0xFF7D5A32);
-    world_panel.add(&create_world_btn);
-
-    let settings_panel = ui::View::new();
-    settings_panel.set_color(0xC419120B);
-    overlay.add(&settings_panel);
-
-    let settings_title = ui::Label::new(t("Settings"));
-    settings_title.set_font_size(24);
-    settings_title.set_text_color(0xFFF5E8C8);
-    settings_panel.add(&settings_title);
-
-    let graphics_label = ui::Label::new(t("Graphics quality"));
-    graphics_label.set_text_color(0xFFE4D8C0);
-    settings_panel.add(&graphics_label);
-
-    let graphics_drop = ui::DropDown::new(t("Fast|Normal|High"));
-    graphics_drop.set_selected_index(settings.graphics_quality_index());
-    settings_panel.add(&graphics_drop);
-
-    let shadows_label = ui::Label::new(t("Shadows"));
-    shadows_label.set_text_color(0xFFE4D8C0);
-    settings_panel.add(&shadows_label);
-
-    let shadows_toggle = ui::Toggle::new(settings.shadows_enabled);
-    settings_panel.add(&shadows_toggle);
-
-    let shadow_quality_label = ui::Label::new(t("Shadow quality"));
-    shadow_quality_label.set_text_color(0xFFE4D8C0);
-    settings_panel.add(&shadow_quality_label);
-
-    let shadow_quality_drop = ui::DropDown::new(t("Soft|Normal|Sharp"));
-    shadow_quality_drop.set_selected_index(settings.shadow_quality_index());
-    settings_panel.add(&shadow_quality_drop);
-
-    let apply_btn = ui::Button::new(t("Apply"));
-    apply_btn.set_color(0xFF6A8B2F);
-    settings_panel.add(&apply_btn);
+    let card = ui::Card::new();
+    overlay.add(&card);
+    label(&card, t("Settings"), PAD, 18, 220, 18);
+    let graphics = ui::DropDown::new(t("Fast|Normal|High"));
+    row(&card, 0, t("Graphics quality"), &graphics, 150, 28);
+    let shadows = ui::Toggle::new(settings.shadows_enabled);
+    row(&card, 1, t("Shadows"), &shadows, 44, 24);
+    let shadow_quality = ui::DropDown::new(t("Soft|Normal|Sharp"));
+    row(&card, 2, t("Shadow quality"), &shadow_quality, 150, 28);
+    let reflections = ui::Toggle::new(settings.reflections);
+    row(&card, 3, t("Water reflections"), &reflections, 44, 24);
+    let day_length = ui::DropDown::new(t("Short|Normal|Long"));
+    row(&card, 4, t("Day length"), &day_length, 150, 28);
+    let mouse_speed = ui::Slider::new(settings.mouse_speed);
+    row(&card, 5, t("Mouse speed"), &mouse_speed, 150, 24);
+    let show_fps = ui::Toggle::new(settings.show_fps);
+    row(&card, 6, t("Show frame rate"), &show_fps, 44, 24);
+    let fly = ui::Toggle::new(false);
+    let fly_label = row(&card, 7, t("Fly"), &fly, 44, 24);
+    let settings_back = button(&card, t("Back"), PAD, 0, 110);
 
     let status = ui::Label::new("");
-    status.set_text_color(0xFFE7D7C0);
+    status.set_text_color(0xFFFFFFFF);
+    status.set_text_align(ui::TEXT_ALIGN_CENTER);
     overlay.add(&status);
 
     let ui = MenuUi {
         overlay,
         title,
-        subtitle,
-        hero_panel,
-        play_btn,
-        settings_btn,
-        back_btn,
-        world_panel,
-        world_title,
-        world_hint,
+        start,
+        play,
+        start_settings,
+        quit,
+        pause,
+        resume,
+        pause_settings,
+        leave,
+        worlds,
         worlds_scroll,
         worlds_list,
-        survival_label,
-        survival_toggle,
-        new_world_name,
-        create_world_btn,
-        settings_panel,
-        settings_title,
-        graphics_label,
-        graphics_drop,
-        shadows_label,
-        shadows_toggle,
-        shadow_quality_label,
-        shadow_quality_drop,
-        apply_btn,
+        survival,
+        name,
+        create,
+        worlds_back,
+        settings: card,
+        graphics,
+        shadows,
+        shadow_quality,
+        reflections,
+        day_length,
+        mouse_speed,
+        show_fps,
+        fly_label,
+        fly,
+        settings_back,
         status,
     };
-
+    sync_settings(&ui, settings);
     layout(&ui, canvas_w, canvas_h);
     wire_callbacks(ui);
     ui
 }
 
-pub fn layout(ui: &MenuUi, canvas_w: u32, canvas_h: u32) {
-    let cw = canvas_w as i32;
-    let ch = canvas_h as i32;
-    let world_panel_w = 500i32;
-    let world_panel_h = (ch - 220).clamp(300, 430);
-    let world_panel_x = (cw / 2) - (world_panel_w / 2);
-    let world_panel_y = 136i32;
-    let create_row_y = 84i32;
-    let world_scroll_y = 132i32;
-    let world_scroll_h = (world_panel_h - world_scroll_y - 24).max(120);
+/// Centre a card below `top`, moved up where the window is low.
+fn centre(card: &ui::Card, cw: i32, ch: i32, top: i32, w: i32, h: i32) {
+    let y = ((ch - h) / 2).max(top).min(ch - h - 8).max(8);
+    card.set_position((cw - w) / 2, y);
+    card.set_size(w as u32, h as u32);
+}
 
+pub fn layout(ui: &MenuUi, canvas_w: u32, canvas_h: u32) {
+    let (cw, ch) = (canvas_w as i32, canvas_h as i32);
     ui.overlay.set_position(0, 0);
     ui.overlay.set_size(canvas_w, canvas_h);
+    let title_y = (ch / 8).max(16);
+    ui.title.set_position((cw - logo::WIDTH as i32) / 2, title_y);
+    ui.title.set_size(logo::WIDTH, logo::HEIGHT);
 
-    ui.title.set_position((cw / 2) - 170, 52);
-    ui.title.set_size(340, 40);
-    ui.subtitle.set_position((cw / 2) - 170, 90);
-    ui.subtitle.set_size(340, 24);
+    centre(&ui.start, cw, ch, title_y + logo::HEIGHT as i32 + 36, START_W, 2 * PAD + 116);
+    centre(&ui.pause, cw, ch, 8, START_W, 60 + 116 + PAD);
 
-    ui.hero_panel.set_position((cw / 2) - 170, 136);
-    ui.hero_panel.set_size(340, 150);
-    ui.play_btn.set_position(30, 34);
-    ui.play_btn.set_size(280, 40);
-    ui.settings_btn.set_position(30, 88);
-    ui.settings_btn.set_size(280, 34);
+    let h = (ch - 80).clamp(260, 440);
+    centre(&ui.worlds, cw, ch, 8, WORLDS_W, h);
+    let inner = (WORLDS_W - 2 * PAD) as u32;
+    ui.worlds_scroll.set_size(inner, (h - 108 - 72) as u32);
+    ui.worlds_list.set_size(inner - 12, 80);
+    ui.worlds_back.set_position(PAD, h - PAD - 32);
 
-    ui.back_btn.set_position(28, ch - 54);
-    ui.back_btn.set_size(110, 34);
+    let h = 64 + 8 * ROW + 16 + 32 + PAD;
+    centre(&ui.settings, cw, ch, 8, SETTINGS_W, h);
+    ui.settings_back.set_position(SETTINGS_W - PAD - 110, h - PAD - 32);
 
-    ui.world_panel.set_position(world_panel_x, world_panel_y);
-    ui.world_panel
-        .set_size(world_panel_w as u32, world_panel_h as u32);
-    ui.world_title.set_position(20, 18);
-    ui.world_title.set_size(200, 28);
-    ui.survival_label.set_position(330, 22);
-    ui.survival_label.set_size(92, 24);
-    ui.survival_toggle.set_position(438, 22);
-    ui.world_hint.set_position(20, 48);
-    ui.world_hint.set_size(420, 20);
-    ui.new_world_name.set_position(20, create_row_y);
-    ui.new_world_name.set_size(324, 34);
-    ui.create_world_btn.set_position(356, create_row_y);
-    ui.create_world_btn.set_size(124, 34);
-    ui.worlds_scroll.set_position(20, world_scroll_y);
-    ui.worlds_scroll.set_size(460, world_scroll_h as u32);
-    ui.worlds_list.set_position(0, 0);
-    ui.worlds_list.set_size(448, world_scroll_h as u32);
-    ui.worlds_list.set_padding(0, 0, 0, 0);
-
-    ui.settings_panel.set_position((cw / 2) - 220, 146);
-    ui.settings_panel.set_size(440, 248);
-    ui.settings_title.set_position(20, 18);
-    ui.settings_title.set_size(200, 28);
-    ui.graphics_label.set_position(20, 66);
-    ui.graphics_label.set_size(180, 20);
-    ui.graphics_drop.set_position(220, 62);
-    ui.graphics_drop.set_size(180, 28);
-    ui.shadows_label.set_position(20, 110);
-    ui.shadows_label.set_size(180, 20);
-    ui.shadows_toggle.set_position(220, 106);
-    ui.shadow_quality_label.set_position(20, 154);
-    ui.shadow_quality_label.set_size(180, 20);
-    ui.shadow_quality_drop.set_position(220, 150);
-    ui.shadow_quality_drop.set_size(180, 28);
-    ui.apply_btn.set_position(260, 198);
-    ui.apply_btn.set_size(140, 34);
-
-    ui.status.set_position((cw / 2) - 210, ch - 54);
-    ui.status.set_size(420, 22);
+    ui.status.set_position(0, ch - 34);
+    ui.status.set_size(canvas_w, 22);
 }
 
-pub fn show_mode(ui: &MenuUi, mode: AppMode) {
-    let in_menu = mode != AppMode::InGame;
-    ui.overlay.set_visible(in_menu);
-    ui.back_btn
-        .set_visible(matches!(mode, AppMode::WorldSelect | AppMode::Settings));
-    ui.hero_panel.set_visible(mode == AppMode::MainMenu);
-    ui.world_panel.set_visible(mode == AppMode::WorldSelect);
-    ui.settings_panel.set_visible(mode == AppMode::Settings);
+fn show_mode(s: &GameState) {
+    let ui = &s.menu_ui;
+    let mode = s.app_mode;
+    ui.overlay.set_visible(mode != AppMode::InGame);
+    ui.title.set_visible(mode == AppMode::MainMenu);
+    ui.start.set_visible(mode == AppMode::MainMenu);
+    ui.pause.set_visible(mode == AppMode::Paused);
+    ui.worlds.set_visible(mode == AppMode::WorldSelect);
+    ui.settings.set_visible(mode == AppMode::Settings);
+    // Flying belongs to the open world, and only where it is allowed.
+    let fly = s.in_world && !s.vitals.survival;
+    ui.fly_label.set_visible(fly);
+    ui.fly.set_visible(fly);
+    if fly {
+        ui.fly.set_state(s.player.is_flying() as u32);
+    }
 }
 
-pub fn sync_settings(ui: &MenuUi, settings: &GameSettings) {
-    ui.graphics_drop
-        .set_selected_index(settings.graphics_quality_index());
-    ui.shadows_toggle
-        .set_state(if settings.shadows_enabled { 1 } else { 0 });
-    ui.shadow_quality_drop
-        .set_selected_index(settings.shadow_quality_index());
+fn sync_settings(ui: &MenuUi, settings: &GameSettings) {
+    ui.graphics.set_selected_index(settings.graphics_quality_index());
+    ui.shadows.set_state(settings.shadows_enabled as u32);
+    ui.shadow_quality.set_selected_index(settings.shadow_quality_index());
+    ui.shadow_quality.set_enabled(settings.shadows_enabled);
+    ui.reflections.set_state(settings.reflections as u32);
+    ui.day_length.set_selected_index(settings.day_length as u32);
+    ui.mouse_speed.set_state(settings.mouse_speed);
+    ui.show_fps.set_state(settings.show_fps as u32);
 }
 
-pub fn set_status(ui: &MenuUi, text: &str) {
+fn set_status(ui: &MenuUi, text: &str) {
     ui.status.set_text(text);
 }
 
-pub fn refresh_world_list(ui: &MenuUi, worlds: &[WorldSummary]) {
+fn refresh_world_list(ui: &MenuUi, worlds: &[WorldSummary]) {
     ui.worlds_list.clear();
-    let mut content_h = 0u32;
-
+    let w = WORLDS_W - 2 * PAD - 12;
+    let mut height = 0u32;
     if worlds.is_empty() {
         let empty = ui::Label::new(t("No worlds yet."));
-        empty.set_size(420, 24);
-        empty.set_margin(0, 8, 0, 0);
-        empty.set_text_color(0xFFE8D4B6);
+        empty.set_size(w as u32, 24);
         ui.worlds_list.add(&empty);
-        content_h = 32;
-    } else {
-        for summary in worlds {
-            let row = ui::View::new();
-            row.set_size(448, 56);
-            row.set_margin(0, 0, 0, 10);
-            row.set_color(0x7A2A2016);
-            ui.worlds_list.add(&row);
-
-            let name = ui::Label::new(&summary.name);
-            name.set_position(14, 8);
-            name.set_size(286, 18);
-            name.set_text_color(0xFFF7E8C8);
-            row.add(&name);
-
-            let sub = ui::Label::new(&alloc::format!("Seed {}", summary.seed));
-            sub.set_position(14, 28);
-            sub.set_size(220, 16);
-            sub.set_text_color(0xFFC7B79C);
-            row.add(&sub);
-
-            let open_btn = ui::Button::new(t("Play"));
-            open_btn.set_position(332, 10);
-            open_btn.set_size(100, 34);
-            open_btn.set_color(0xFF6A8B2F);
-            let world_id = summary.id.clone();
-            open_btn.on_click(move |_| {
-                let s = unsafe { STATE.as_mut().unwrap() };
-                crate::menu::open_world(s, &world_id);
-            });
-            row.add(&open_btn);
-            content_h += 62;
-        }
     }
-
-    ui.worlds_list.set_size(448, content_h.max(80));
+    for summary in worlds {
+        let row = ui::View::new();
+        row.set_size(w as u32, 44);
+        ui.worlds_list.add(&row);
+        let name = ui::Label::new(&summary.name);
+        name.set_position(0, 12);
+        name.set_size((w - 110) as u32, 22);
+        name.set_font_size(14);
+        row.add(&name);
+        let open = ui::Button::new(t("Play"));
+        open.set_position(w - 96, 6);
+        open.set_size(90, 30);
+        let id = summary.id.clone();
+        open.on_click(move |_| open_world(state(), &id));
+        row.add(&open);
+        height += 44;
+    }
+    ui.worlds_list.set_size(w as u32, height.max(80));
 }
 
-pub fn read_text(field: &ui::TextField) -> String {
+fn read_text(field: &ui::TextField) -> String {
     let mut buf = [0u8; 128];
-    let len = field.get_text(&mut buf) as usize;
-    let len = len.min(buf.len());
+    let len = (field.get_text(&mut buf) as usize).min(buf.len());
     core::str::from_utf8(&buf[..len])
-        .ok()
         .map(|s| String::from(s.trim_end_matches('\0')))
         .unwrap_or_default()
 }
 
-pub fn wire_callbacks(ui: MenuUi) {
-    ui.play_btn.on_click(|_| {
-        let s = unsafe { STATE.as_mut().unwrap() };
-        s.app_mode = AppMode::WorldSelect;
-        crate::menu::refresh_menu_state(s);
-    });
-
-    ui.settings_btn.on_click(|_| {
-        let s = unsafe { STATE.as_mut().unwrap() };
-        s.app_mode = AppMode::Settings;
-        crate::menu::refresh_menu_state(s);
-    });
-
-    ui.back_btn.on_click(|_| {
-        let s = unsafe { STATE.as_mut().unwrap() };
-        s.app_mode = AppMode::MainMenu;
-        crate::menu::refresh_menu_state(s);
-    });
-
-    ui.create_world_btn.on_click(|_| {
-        let s = unsafe { STATE.as_mut().unwrap() };
-        crate::menu::create_world_from_field(s);
-    });
-
-    ui.new_world_name.on_submit(|_| {
-        let s = unsafe { STATE.as_mut().unwrap() };
-        crate::menu::create_world_from_field(s);
-    });
-
-    ui.apply_btn.on_click(|_| {
-        let s = unsafe { STATE.as_mut().unwrap() };
-        crate::menu::apply_settings_from_controls(s);
-    });
-}
-
-pub fn refresh_menu_state(s: &mut crate::state::GameState) {
-    sync_settings(&s.menu_ui, &s.settings);
-    refresh_world_list(&s.menu_ui, &s.world_summaries);
-    show_mode(&s.menu_ui, s.app_mode);
-    apply_ingame_visibility(s);
-    if s.app_mode == AppMode::WorldSelect {
-        set_status(&s.menu_ui, t("Enter a name and press Enter."));
-        s.menu_ui.new_world_name.focus();
-    }
-}
-
-pub fn create_world_from_field(s: &mut crate::state::GameState) {
-    let name = read_text(&s.menu_ui.new_world_name);
-    let seed = anyos_std::sys::uptime_ms()
-        .wrapping_mul(1664525)
-        .wrapping_add(1013904223);
-    if let Some(summary) =
-        crate::save::create_world(&name, seed, s.menu_ui.survival_toggle.get_state() != 0)
-    {
-        s.world_summaries = crate::save::load_world_summaries();
-        s.menu_ui.new_world_name.set_text("");
-        set_status(&s.menu_ui, t("World created."));
-        open_world(s, &summary.id);
-    } else {
-        set_status(&s.menu_ui, t("The world could not be created."));
-        s.menu_ui.new_world_name.focus();
-    }
-}
-
-pub fn apply_settings_from_controls(s: &mut crate::state::GameState) {
-    s.settings
-        .set_graphics_quality_from_index(s.menu_ui.graphics_drop.selected_index());
-    s.settings.shadows_enabled = s.menu_ui.shadows_toggle.get_state() != 0;
-    s.settings
-        .set_shadow_quality_from_index(s.menu_ui.shadow_quality_drop.selected_index());
-    s.settings.save();
-    crate::state::apply_settings(s);
-    set_status(&s.menu_ui, t("Settings saved."));
+fn go(mode: AppMode) {
+    let s = state();
+    s.app_mode = mode;
     refresh_menu_state(s);
 }
 
-pub fn open_world(s: &mut crate::state::GameState, world_id: &str) {
+/// Change a setting. It applies at once and is kept.
+fn change(edit: impl FnOnce(&mut GameSettings)) {
+    let s = state();
+    let old = s.settings.clone();
+    edit(&mut s.settings);
+    s.settings.save(&old);
+    crate::state::apply_settings(s);
+    s.menu_ui.shadow_quality.set_enabled(s.settings.shadows_enabled);
+}
+
+fn wire_callbacks(ui: MenuUi) {
+    ui.play.on_click(|_| go(AppMode::WorldSelect));
+    ui.start_settings.on_click(|_| go(AppMode::Settings));
+    ui.quit.on_click(|_| ui::quit());
+    ui.resume.on_click(|_| resume(state()));
+    ui.pause_settings.on_click(|_| go(AppMode::Settings));
+    ui.leave.on_click(|_| {
+        let s = state();
+        crate::save_if_needed(s);
+        s.in_world = false;
+        go(AppMode::MainMenu);
+    });
+    ui.worlds_back.on_click(|_| back(state()));
+    ui.settings_back.on_click(|_| back(state()));
+    ui.create.on_click(|_| create_world_from_field(state()));
+    ui.name.on_submit(|_| create_world_from_field(state()));
+
+    ui.graphics.on_selection_changed(|e| change(|c| c.set_graphics_quality_from_index(e.index)));
+    ui.shadows.on_checked_changed(|e| change(|c| c.shadows_enabled = e.checked));
+    ui.shadow_quality.on_selection_changed(|e| change(|c| c.set_shadow_quality_from_index(e.index)));
+    ui.reflections.on_checked_changed(|e| change(|c| c.reflections = e.checked));
+    ui.day_length.on_selection_changed(|e| {
+        change(|c| {
+            c.day_length = match e.index {
+                0 => DayLength::Short,
+                2 => DayLength::Long,
+                _ => DayLength::Normal,
+            }
+        })
+    });
+    ui.mouse_speed.on_value_changed(|e| change(|c| c.mouse_speed = e.value.min(100)));
+    ui.show_fps.on_checked_changed(|e| change(|c| c.show_fps = e.checked));
+    ui.fly.on_checked_changed(|e| {
+        let s = state();
+        if s.in_world && !s.vitals.survival {
+            s.player.set_flying(e.checked);
+        }
+    });
+}
+
+pub fn pause(s: &mut GameState) {
+    crate::save_if_needed(s);
+    s.app_mode = AppMode::Paused;
+    refresh_menu_state(s);
+}
+
+fn resume(s: &mut GameState) {
+    s.app_mode = AppMode::InGame;
+    refresh_menu_state(s);
+    s.canvas.focus();
+    crate::capture_mouse(s);
+}
+
+/// One step back, as the escape key and the buttons do it.
+pub fn back(s: &mut GameState) {
+    match s.app_mode {
+        AppMode::Paused => return resume(s),
+        AppMode::Settings if s.in_world => s.app_mode = AppMode::Paused,
+        _ => s.app_mode = AppMode::MainMenu,
+    }
+    refresh_menu_state(s);
+}
+
+pub fn refresh_menu_state(s: &mut GameState) {
+    sync_settings(&s.menu_ui, &s.settings);
+    show_mode(s);
+    set_status(&s.menu_ui, "");
+    if s.app_mode == AppMode::Paused {
+        s.menu_ui.resume.focus();
+    }
+    if s.app_mode == AppMode::WorldSelect {
+        refresh_world_list(&s.menu_ui, &s.world_summaries);
+        s.menu_ui.name.focus();
+    }
+}
+
+fn create_world_from_field(s: &mut GameState) {
+    let name = read_text(&s.menu_ui.name);
+    let seed = anyos_std::sys::uptime_ms()
+        .wrapping_mul(1664525)
+        .wrapping_add(1013904223);
+    if let Some(summary) = crate::save::create_world(&name, seed, s.menu_ui.survival.get_state() != 0) {
+        s.world_summaries = crate::save::load_world_summaries();
+        s.menu_ui.name.set_text("");
+        open_world(s, &summary.id);
+    } else {
+        set_status(&s.menu_ui, t("The world could not be created."));
+        s.menu_ui.name.focus();
+    }
+}
+
+fn open_world(s: &mut GameState, world_id: &str) {
     let Some(snapshot) = crate::save::load_world(world_id) else {
         set_status(&s.menu_ui, t("The world could not be loaded."));
         return;
     };
-
     crate::state::load_runtime_world(s, snapshot);
     crate::state::apply_settings(s);
     s.app_mode = AppMode::InGame;
-    set_status(&s.menu_ui, "");
     refresh_menu_state(s);
     s.canvas.focus();
-}
-
-fn apply_ingame_visibility(s: &mut crate::state::GameState) {
-    let in_game = s.app_mode == AppMode::InGame;
-    s.mode_toggle.set_visible(in_game && !s.vitals.survival);
-    s.mode_label.set_visible(in_game);
-    s.mode_label.set_size(75, 18);
-    s.mode_label
-        .set_text(if s.vitals.survival { t("Survival") } else { t("Fly") });
-    s.shadow_label.set_visible(in_game);
-    s.rt_label.set_visible(in_game);
-    s.rt_toggle.set_visible(in_game);
-    s.shadow_toggle.set_visible(in_game);
-    s.fps_label.set_visible(in_game);
-    s.sun_debug_label.set_visible(in_game);
 }
