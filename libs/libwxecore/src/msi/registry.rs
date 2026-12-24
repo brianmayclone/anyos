@@ -276,23 +276,45 @@ pub(super) fn plan(
     Some(values)
 }
 
-// The caller checks every destination immediately before updating it.
-// An inverse operation also compares its expected bytes, never replacing
-// an unrelated value that another application has changed.
-pub(super) fn apply(
-    values: &[Value],
-    remove: bool,
-    mut update: impl FnMut(&Value, bool) -> bool,
-) -> bool {
-    for (i, value) in values.iter().enumerate() {
-        if !update(value, remove) {
-            for rollback in values[..i].iter().rev() {
-                update(rollback, !remove);
+/// The kind and the bytes of a value that an operation found instead of its own.
+pub(super) type Previous = Option<(u32, Vec<u8>)>;
+
+/// Completed changes. The caller checks every destination immediately before
+/// updating it and returns different content that it replaced or left alone.
+#[derive(Default)]
+pub(super) struct Journal<'a>(Vec<(&'a Value, bool, Previous)>);
+
+impl<'a> Journal<'a> {
+    /// A failure takes back everything in this journal.
+    pub fn apply(
+        &mut self,
+        values: &'a [Value],
+        remove: bool,
+        update: &mut impl FnMut(&Value, bool) -> Option<Previous>,
+    ) -> bool {
+        for value in values {
+            let Some(previous) = update(value, remove) else {
+                self.undo(update);
+                return false;
+            };
+            self.0.push((value, remove, previous));
+        }
+        true
+    }
+
+    pub fn undo(&mut self, update: &mut impl FnMut(&Value, bool) -> Option<Previous>) {
+        while let Some((value, remove, previous)) = self.0.pop() {
+            update(value, !remove);
+            if let Some((kind, data)) = previous {
+                // Publishing brings the content back and adds a claim that
+                // the removal gives up again. The value itself stays.
+                let (key, name) = (value.key.clone(), value.name.clone());
+                let value = Value { root: value.root, key, name, kind, data };
+                update(&value, false);
+                update(&value, true);
             }
-            return false;
         }
     }
-    true
 }
 
 #[cfg(test)]
@@ -351,13 +373,14 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let mut recorded = Vec::new();
-        assert!(!apply(&values, false, |v, remove| {
+        assert!(!Journal::default().apply(&values, false, &mut |v, remove| {
             recorded.push((v.data[0], remove));
-            v.data[0] != 2
+            // The second value replaces other content.
+            (v.data[0] != 2).then(|| (v.data[0] == 1 && !remove).then(|| (4, vec![9])))
         }));
         assert_eq!(
             recorded,
-            [(0, false), (1, false), (2, false), (1, true), (0, true)]
+            [(0, false), (1, false), (2, false), (1, true), (9, false), (9, true), (0, true)]
         );
     }
 

@@ -51,7 +51,7 @@ sed -i '/^\(CreateFolders\|RegisterFonts\|UnregisterFonts\|StopServices\|DeleteS
 {
     printf 'StopServices\tVersionNT\t1900\r\nDeleteServices\tVersionNT\t2000\r\nUnregisterFonts\t\t2500\r\n'
     printf 'RegisterFonts\t\t5300\r\nInstallServices\tVersionNT\t5800\r\nMsiConfigureServices\tVersionNT>=600\t5850\r\n'
-    printf 'StartServices\tVersionNT\t5900\r\nRunProgram\tNOT REMOVE\t6599\r\n'
+    printf 'StartServices\tVersionNT\t5900\r\nRunProgram\tNOT REMOVE\t6599\r\nFailProgram\tFAIL=1\t6598\r\n'
 } >>InstallExecuteSequence.idt
 printf 'File_\tFontTitle\r\ns72\tS128\r\nFont\tFile_\r\nDemo\t\r\n' >Font.idt
 {
@@ -70,6 +70,7 @@ printf 'File_\tFontTitle\r\ns72\tS128\r\nFont\tFile_\r\nDemo\t\r\n' >Font.idt
 {
     printf 'Action\tType\tSource\tTarget\tExtendedType\r\ns72\ti2\tS72\tS255\tI4\r\nCustomAction\tAction\r\n'
     printf 'RunProgram\t3170\tINSTALLDIR\t"[#Program]" action\t\r\n' # program, directory, continue
+    printf 'FailProgram\t3106\tINSTALLDIR\t"[#Program]" action\t\r\n'
 } >CustomAction.idt
 msibuild parts.msi -i Font.idt -i ServiceInstall.idt -i ServiceControl.idt -i MsiServiceConfig.idt \
     -i CustomAction.idt -i InstallExecuteSequence.idt

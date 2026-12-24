@@ -4,6 +4,7 @@
     <Package InstallerVersion="200" InstallScope="perMachine"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Component Id="Keys" Guid="0C0E1B0F-2F0D-4C36-9B7F-6A6E2B3A7C04">
+        <RegistryValue Root="HKLM" Key="Software\AnyMsiShared" Name="Owner" Type="string" Value="[ProductName]"/>
         <RegistryValue Root="HKLM" Key="Software\AnyMsiEmpty" Name="Version" Type="string" Value="[ProductVersion]" KeyPath="yes"/>
       </Component>
     </Directory>

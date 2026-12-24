@@ -278,8 +278,8 @@ reinstall the program that wrote them.
 The same API path supports [Registry table](https://learn.microsoft.com/en-us/windows/win32/msi/registry-table)
 value publication and removal for selected file components. It accepts
 strings, expandable strings, binary data, DWORDs and references to installed
-files. Existing values block publication. If a value changes after installation,
-removal fails and the worker attempts to restore earlier changes. Empty
+files. An existing value is replaced and returns if the installation fails. If
+a program changes a value after the installation, removal fails and the worker attempts to restore earlier changes. Empty
 keys can remain. Registry trees, multi-string edits and arbitrary custom
 action code are outside this subset. The standalone file installer rejects
 packages requiring registry writes.

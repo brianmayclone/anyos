@@ -1432,13 +1432,15 @@ fn complete<T: super::staged::Source>(
                         return true;
                     }
                 }
-                let update = |v: &super::registry::Value, remove| {
+                let mut update = |v: &super::registry::Value, remove| {
                     // A "+" row creates a persistent key, never a value. Even
                     // rollback cannot delete a key that may already have existed.
                     if v.kind == 0 && (remove || op == 2) {
-                        return true;
+                        return Some(None);
                     }
-                    registry_message(v.root, &v.key, &v.name, Some((v, remove)), false).is_ok()
+                    registry_message(v.root, &v.key, &v.name, Some((v, remove)), false)
+                        .ok()
+                        .map(|previous| previous.filter(|(kind, _)| *kind != 0))
                 };
                 if op == 1 {
                     match font_values(&package.fonts, drive) {
@@ -1446,13 +1448,10 @@ fn complete<T: super::staged::Source>(
                         Err(_) => return false,
                     }
                 }
-                if !super::registry::apply(&package.registry, op == 2, update) {
-                    return false;
-                }
-                if !super::registry::apply(&fonts, op == 2, update) {
-                    for v in package.registry.iter().rev() {
-                        update(v, op != 2);
-                    }
+                let mut journal = super::registry::Journal::default();
+                if !journal.apply(&package.registry, op == 2, &mut update)
+                    || !journal.apply(&fonts, op == 2, &mut update)
+                {
                     return false;
                 }
                 if op == 1 {
@@ -1467,9 +1466,7 @@ fn complete<T: super::staged::Source>(
                             }
                         }
                         failure = status;
-                        for v in fonts.iter().rev().chain(package.registry.iter().rev()) {
-                            update(v, true);
-                        }
+                        journal.undo(&mut update);
                         return false;
                     }
                 }

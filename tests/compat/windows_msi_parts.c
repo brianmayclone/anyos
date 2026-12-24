@@ -157,5 +157,21 @@ void mainCRTStartup(void) {
         CHECK(41, !MsiConfigureProductExW(EMPTY, 0, 2, L"REMOVE=ALL"));
         CHECK(42, NONE(L"Software\\AnyMsiEmpty", L"Version"));
     }
+    // Two products write different content to one value. The later one wins.
+    static const Unit shared[] = L"Software\\AnyMsiShared";
+    #define OWNER(text) TEXT(shared, L"Owner", L"anyOS MSI " text)
+    CHECK(50, NONE(shared, L"Owner"));
+    for (int first = 0; first < 2; ++first) {
+        CHECK(51, !MsiInstallProductW(L"C:\\empty.msi", L"") && OWNER(L"Empty"));
+        // A failed installation brings the former content back.
+        CHECK(52, MsiInstallProductW(PACKAGE, L"FAIL=1") == 1603 && OWNER(L"Empty"));
+        CHECK(53, NONE(SERVICE, L"ServiceSidType"));
+        CHECK(54, !MsiInstallProductW(PACKAGE, L"") && OWNER(L"Parts"));
+        CHECK(55, !MsiConfigureProductExW(first ? PARTS : EMPTY, 0, 2, L"REMOVE=ALL"));
+        CHECK(56, OWNER(L"Parts"));
+        CHECK(57, !MsiConfigureProductExW(first ? EMPTY : PARTS, 0, 2, L"REMOVE=ALL"));
+        CHECK(58, NONE(shared, L"Owner"));
+        DeleteFileW(MARK);
+    }
     ExitProcess(0);
 }
