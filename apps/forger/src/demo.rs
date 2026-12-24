@@ -9,8 +9,16 @@ pub struct Demo {
     tower: [i32; 3],
     begin: u32,
     stage: u32,
-    /// Show the weather of a year instead of a collapse.
-    year: bool,
+    scene: Scene,
+}
+
+#[derive(PartialEq)]
+enum Scene {
+    Collapse,
+    /// The weather of a year.
+    Year,
+    /// Save the world, load it from disk and compare.
+    Reload,
 }
 
 const W: i32 = 6;
@@ -21,13 +29,50 @@ impl Demo {
         let (x, _, z) = s.sim.world.spawn();
         let (x, z) = (x as i32 - W / 2, z as i32 - 17);
         let y = (0..=W).flat_map(|i| [s.sim.world.top(x + i, z), s.sim.world.top(x + i, z + W)]).max().unwrap_or(70);
-        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, year: false };
+        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Collapse };
         demo.raise(s);
         demo
     }
 
     pub fn year() -> Demo {
-        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, year: true }
+        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Year }
+    }
+
+    pub fn reload() -> Demo {
+        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Reload }
+    }
+
+    /// What has to be the same after loading.
+    fn sums(s: &GameState) -> alloc::string::String {
+        let hash = s.sim.world.modifications.iter().fold(0u32, |h, (&(x, y, z), &id)| {
+            [x as u32, y as u32, z as u32, id as u32].iter().fold(h, |h, v| (h ^ v).wrapping_mul(0x0100_0193))
+        });
+        let supplies: u32 = s.inventory.counts_snapshot().iter().map(|&n| n as u32).sum();
+        let (x, y, z) = s.player.position();
+        let w = &s.sim.weather;
+        let helpers = s.sim.life.creatures.iter().filter(|c| c.species == crate::life::Species::Helper).count();
+        alloc::format!(
+            "edits={} hash={:08x} supplies={} helpers={} place={},{},{} season={} weather={:?} wet={} snow={}",
+            s.sim.world.modifications.len(), hash, supplies, helpers, x as i32, y as i32, z as i32,
+            (w.season * 100.0) as i32, w.kind, (w.wet * 20.0 + 0.5) as i32, (w.snow * 20.0 + 0.5) as i32
+        )
+    }
+
+    fn check_reload(&mut self, s: &mut GameState, second: u32) {
+        if self.stage == 0 && second >= 5 {
+            self.stage = 1;
+            let Some(summary) = crate::save::create_world("Reload", s.sim.world.seed, false) else {
+                anyos_std::println!("[forger/reload] cannot create a world");
+                return;
+            };
+            s.current_world_id = summary.id.clone();
+            s.current_world_name = summary.name;
+            crate::save_if_needed(s);
+            let before = Self::sums(s);
+            crate::menu::open_world(s, &summary.id);
+            let after = Self::sums(s);
+            anyos_std::println!("[forger/reload] same={} {} | {}", before == after, before, after);
+        }
     }
 
     /// Every four seconds another season or weather.
@@ -75,8 +120,10 @@ impl Demo {
 
     pub fn play(&mut self, s: &mut GameState, now: u32) {
         let second = now.wrapping_sub(self.begin) / 1000;
-        if self.year {
-            return self.show_year(s, second);
+        match self.scene {
+            Scene::Year => return self.show_year(s, second),
+            Scene::Reload => return self.check_reload(s, second),
+            Scene::Collapse => {}
         }
         let [x0, y0, z0] = self.tower;
         if self.stage == 0 && second >= 8 {

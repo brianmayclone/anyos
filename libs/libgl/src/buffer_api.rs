@@ -1,6 +1,13 @@
 //! Bound and direct-state-access buffer operations share the same storage.
 use super::{ctx, types::*};
 
+/// Draw calls that still read their vertices come before any change of them.
+fn finish_vertices() {
+    if crate::thread_pool::vertices_pending() {
+        crate::thread_pool::flush_frame(ctx());
+    }
+}
+
 fn names(n: GLsizei, out: *mut GLuint, create: bool) {
     if n < 0 {
         return ctx().set_error(GL_INVALID_VALUE);
@@ -32,6 +39,7 @@ pub extern "C" fn glIsBuffer(id: GLuint) -> GLboolean {
 
 #[no_mangle]
 pub extern "C" fn glDeleteBuffers(n: GLsizei, buffers: *const GLuint) {
+    finish_vertices();
     let c = ctx();
     if n < 0 {
         return c.set_error(GL_INVALID_VALUE);
@@ -92,6 +100,7 @@ fn allocate(
     usage: GLenum,
     storage: Option<GLbitfield>,
 ) {
+    finish_vertices();
     let c = ctx();
     if size < 0 || (storage.is_some() && size == 0) {
         return c.set_error(GL_INVALID_VALUE);
@@ -173,6 +182,7 @@ pub extern "C" fn glBufferSubData(
     size: GLsizeiptr,
     data: *const GLvoid,
 ) {
+    finish_vertices();
     if let Some(id) = bound(target) {
         glNamedBufferSubData(id, offset, size, data);
     }
@@ -185,6 +195,7 @@ pub extern "C" fn glNamedBufferSubData(
     size: GLsizeiptr,
     data: *const GLvoid,
 ) {
+    finish_vertices();
     let c = ctx();
     if offset < 0 || size < 0 || (size != 0 && data.is_null()) {
         return c.set_error(GL_INVALID_VALUE);
@@ -245,6 +256,7 @@ pub extern "C" fn glCopyNamedBufferSubData(
     dst: GLintptr,
     size: GLsizeiptr,
 ) {
+    finish_vertices();
     let c = ctx();
     if src < 0 || dst < 0 || size < 0 {
         return c.set_error(GL_INVALID_VALUE);
@@ -265,6 +277,7 @@ pub extern "C" fn glCopyBufferSubData(
     dst: GLintptr,
     size: GLsizeiptr,
 ) {
+    finish_vertices();
     if let (Some(from), Some(to)) = (bound(read), bound(write)) {
         glCopyNamedBufferSubData(from, to, src, dst, size);
     }
@@ -349,6 +362,7 @@ pub extern "C" fn glGetBufferParameteri64v(target: GLenum, pname: GLenum, out: *
 
 #[no_mangle]
 pub extern "C" fn glMapNamedBuffer(id: GLuint, access: GLenum) -> *mut GLvoid {
+    finish_vertices();
     let flags = match access {
         GL_READ_ONLY => GL_MAP_READ_BIT,
         GL_WRITE_ONLY => GL_MAP_WRITE_BIT,
@@ -378,6 +392,7 @@ pub extern "C" fn glMapNamedBufferRange(
     length: GLsizeiptr,
     access: GLbitfield,
 ) -> *mut GLvoid {
+    finish_vertices();
     let c = ctx();
     let result = if offset < 0 || length < 0 {
         Err(GL_INVALID_VALUE)

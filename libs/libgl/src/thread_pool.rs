@@ -8,6 +8,7 @@
 //! automatically at `gl_init` and workers are cleaned up at `gl_deinit`
 //! (or when the process exits, if the kernel supports it).
 
+use crate::geometry::{Fate, Stage};
 use crate::rasterizer::raster::ResolvedTexture;
 use crate::rasterizer::ClipVertex;
 use crate::rasterizer::FastPathInfo;
@@ -17,6 +18,13 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 /// Maximum number of worker threads (hard cap).
 const MAX_WORKERS: usize = 7;
+
+/// The drawing thread works along with the workers under this number.
+const CALLER: usize = MAX_WORKERS;
+
+/// Strips the target is cut into. Whoever is free takes the next one, so an
+/// empty sky does not leave a core idle while another draws all the ground.
+const BANDS: usize = 24;
 
 /// Maximum triangles per frame (screen-space, after clipping).
 const MAX_TRIS: usize = 16384;
@@ -56,18 +64,11 @@ pub struct ScreenTri {
     pub s2: [f32; 3],
 }
 
-/// Reference to one triangle together with the sub-batch/render state it uses.
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct BandTriRef {
-    tri_idx: u32,
-    sb_idx: u32,
-    depth_key: f32,
-}
-
 /// Per-draw-call render state + triangle range.
 #[repr(C)]
 struct SubBatch {
+    /// Vertices still to compute, triangle by triangle.
+    stage: Option<Stage>,
     tri_start: u32,
     tri_end: u32,
 
@@ -93,6 +94,8 @@ struct SubBatch {
 
     // General path shader data
     fs_ir_ptr: *const crate::compiler::ir::Program,
+    /// The fragment program may leave out pixels, even without a color.
+    discards: bool,
     uniforms: [[f32; 4]; crate::rasterizer::MAX_UNIFORM_SLOTS],
     uniforms_len: usize,
     num_varyings: usize,
@@ -106,15 +109,13 @@ unsafe impl Sync for SubBatch {}
 /// Worker state machine.
 const WORKER_IDLE: u32 = 0;
 const WORKER_WORK: u32 = 1;
-const WORKER_DONE: u32 = 2;
+const WORKER_BUSY: u32 = 2;
 const WORKER_EXIT: u32 = 3;
 
 /// Per-worker control block.
 #[repr(C)]
 struct WorkerCtl {
     state: AtomicU32,
-    band_min_y: u32,
-    band_max_y: u32,
 }
 
 /// Global thread pool state.
@@ -140,16 +141,53 @@ struct ThreadPool {
     sub_batches: [SubBatch; MAX_SUB_BATCHES],
     sub_batch_count: usize,
 
-    // Coarse screen-space binning by worker band. Each worker only walks the
-    // triangles that overlap its y-range instead of re-checking the whole frame.
-    band_refs: [[BandTriRef; MAX_TRIS]; MAX_WORKERS],
-    band_counts: [usize; MAX_WORKERS],
+    /// Draw calls among the sub-batches whose vertices are not computed yet.
+    deferred: usize,
+    /// Triangles to cut, whoever finds one adds it.
+    clip_list: [AtomicU32; MAX_CLIP],
+
+    /// Sub-batch and nearest depth of every triangle in `tri_buf`.
+    tri_batch: [u8; MAX_TRIS],
+    tri_depth: [f32; MAX_TRIS],
+
+    // Triangles that touch a strip, by their index in `tri_buf`.
+    band_h: u32,
+    band_refs: [[u16; MAX_TRIS]; BANDS],
+    band_counts: [usize; BANDS],
+}
+
+/// Slot without a visible triangle.
+const EMPTY: u8 = u8::MAX;
+
+/// Slots the cut triangles of a flush can take beyond their own.
+const MAX_CLIP: usize = 1024;
+
+/// Triangles one thread computes at a time.
+const JOB: usize = 64;
+
+/// Computing triangles, and the last job of it has ended.
+static NEXT_JOB: AtomicU32 = AtomicU32::new(0);
+static JOBS_DONE: AtomicU32 = AtomicU32::new(0);
+/// Jobs of this flush. Cutting adds triangles that need no computing.
+static JOBS: AtomicU32 = AtomicU32::new(0);
+static TRIS: AtomicU32 = AtomicU32::new(0);
+static CLIPS: AtomicU32 = AtomicU32::new(0);
+/// Set while the strips may be drawn.
+static FILL: AtomicU32 = AtomicU32::new(0);
+
+/// The next strip nobody has taken yet.
+static NEXT_BAND: AtomicU32 = AtomicU32::new(BANDS as u32);
+const _: () = assert!(MAX_TRIS <= 1 << 16 && MAX_SUB_BATCHES <= 1 << 8);
+
+fn band_height(fb_h: u32) -> u32 {
+    fb_h.div_ceil(BANDS as u32).max(1)
 }
 
 // Worker thread IDs and stacks
 static mut WORKER_TIDS: [u32; MAX_WORKERS] = [0; MAX_WORKERS];
 static mut WORKER_STACKS: [u64; MAX_WORKERS] = [0; MAX_WORKERS];
-static CURRENT_SUB_BATCH: [AtomicU32; MAX_WORKERS] = [
+static CURRENT_SUB_BATCH: [AtomicU32; MAX_WORKERS + 1] = [
+    AtomicU32::new(u32::MAX),
     AtomicU32::new(u32::MAX),
     AtomicU32::new(u32::MAX),
     AtomicU32::new(u32::MAX),
@@ -179,8 +217,6 @@ fn init_pool(n: usize, fb_h: u32) {
             num_workers: n,
             workers: core::array::from_fn(|_| WorkerCtl {
                 state: AtomicU32::new(WORKER_IDLE),
-                band_min_y: 0,
-                band_max_y: 0,
             }),
             color_ptr: core::ptr::null_mut(),
             depth_ptr: core::ptr::null_mut(),
@@ -192,20 +228,18 @@ fn init_pool(n: usize, fb_h: u32) {
             tri_count: 0,
             sub_batches: core::mem::zeroed(),
             sub_batch_count: 0,
+            deferred: 0,
+            clip_list: core::array::from_fn(|_| AtomicU32::new(0)),
+            tri_batch: [0; MAX_TRIS],
+            tri_depth: [0.0; MAX_TRIS],
+            band_h: 1,
             band_refs: core::mem::zeroed(),
-            band_counts: [0; MAX_WORKERS],
+            band_counts: [0; BANDS],
         });
         pool.num_workers = n;
 
-        // Divide framebuffer into bands
-        let band_h = fb_h / n as u32;
+        pool.band_h = band_height(fb_h);
         for i in 0..n {
-            pool.workers[i].band_min_y = i as u32 * band_h;
-            pool.workers[i].band_max_y = if i == n - 1 {
-                fb_h
-            } else {
-                (i as u32 + 1) * band_h
-            };
             pool.workers[i].state.store(WORKER_IDLE, Ordering::Relaxed);
         }
 
@@ -274,24 +308,23 @@ fn worker_entry_6() {
     worker_main(6);
 }
 
-/// Worker main loop. Sleeps until work arrives, processes ALL sub-batches
-/// for its y-band, then signals done.
+/// Worker main loop. Sleeps until work arrives and draws strips until none
+/// are left.
 fn worker_main(id: usize) {
     loop {
-        let pool = unsafe { POOL.as_ref().unwrap() };
-        let ctl = &pool.workers[id];
+        // SAFETY: the pool lives until this thread was told to exit.
+        let ctl = unsafe { &(*core::ptr::addr_of!(POOL)).as_ref().unwrap().workers[id] };
 
         // Wait for work — tight spin first, then sleep
         let mut idle_spins: u32 = 0;
         loop {
-            let s = ctl.state.load(Ordering::Acquire);
-            if s == WORKER_WORK {
-                break;
+            // The caller takes the order back if it finishes first.
+            match ctl.state.compare_exchange(WORKER_WORK, WORKER_BUSY, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => break,
+                Err(WORKER_EXIT) => return,
+                Err(_) => {}
             }
-            if s == WORKER_EXIT {
-                return;
-            }
-            if idle_spins < 50 {
+            if idle_spins < 2000 {
                 core::hint::spin_loop();
             } else {
                 syscall::sleep_ms(1);
@@ -299,26 +332,125 @@ fn worker_main(id: usize) {
             idle_spins = idle_spins.saturating_add(1);
         }
 
-        // Process only the triangles that were pre-binned for our y-band.
-        let pool = unsafe { POOL.as_ref().unwrap() };
-        let min_y = ctl.band_min_y as i32;
-        let max_y = ctl.band_max_y as i32 - 1; // inclusive
-        let refs = &pool.band_refs[id][..pool.band_counts[id]];
-        for tri_ref in refs {
-            let sb_idx = tri_ref.sb_idx as usize;
-            let sb = &pool.sub_batches[sb_idx];
-            let tri = &pool.tri_buf[tri_ref.tri_idx as usize];
-            CURRENT_SUB_BATCH[id].store(tri_ref.sb_idx, Ordering::Relaxed);
+        compute_triangles();
+        let mut spins: u32 = 0;
+        while FILL.load(Ordering::Acquire) == 0 {
+            spins += 1;
+            if spins < 2000 {
+                core::hint::spin_loop();
+            } else {
+                syscall::yield_cpu();
+            }
+        }
+        draw_bands(id);
+        ctl.state.store(WORKER_IDLE, Ordering::Release);
+    }
+}
+
+/// Run vertex programs until all triangles are known.
+fn compute_triangles() {
+    // SAFETY: as in `draw_bands`. A job owns its slots of the triangle lists.
+    let pool = unsafe { (*core::ptr::addr_of!(POOL)).as_ref().unwrap() };
+    let jobs = JOBS.load(Ordering::Relaxed) as usize;
+    let tris = TRIS.load(Ordering::Relaxed) as usize;
+    let mut exec: Option<crate::compiler::backend_sw::ShaderExec> = None;
+    loop {
+        let job = NEXT_JOB.fetch_add(1, Ordering::Relaxed) as usize;
+        if job >= jobs {
+            return;
+        }
+        for slot in job * JOB..((job + 1) * JOB).min(tris) {
+            let batch = pool.tri_batch[slot];
+            let sb = &pool.sub_batches[batch as usize];
+            let Some(stage) = &sb.stage else { continue };
+            let exec = exec.get_or_insert_with(|| crate::compiler::backend_sw::ShaderExec::new(0, 0));
+            // SAFETY: see above, no other thread touches this slot now.
+            let (tri, depth, mark) = unsafe {
+                (
+                    &mut *(core::ptr::addr_of!(pool.tri_buf[slot]) as *mut ScreenTri),
+                    core::ptr::addr_of!(pool.tri_depth[slot]) as *mut f32,
+                    core::ptr::addr_of!(pool.tri_batch[slot]) as *mut u8,
+                )
+            };
+            match stage.triangle(slot - sb.tri_start as usize, &sb.uniforms, exec, tri) {
+                Fate::Visible => unsafe { depth.write(nearest(tri)) },
+                Fate::Gone => unsafe { mark.write(EMPTY) },
+                Fate::Clip => {
+                    let n = CLIPS.fetch_add(1, Ordering::Relaxed) as usize;
+                    // Without room the caller finds it by looking at all.
+                    if let Some(entry) = pool.clip_list.get(n) {
+                        entry.store(slot as u32, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+        JOBS_DONE.fetch_add(1, Ordering::Release);
+    }
+}
+
+fn nearest(tri: &ScreenTri) -> f32 {
+    tri.s0[2].min(tri.s1[2]).min(tri.s2[2])
+}
+
+/// Draw strips until nobody has to. All sub-batches of a strip run in their
+/// order on one thread.
+fn draw_bands(id: usize) {
+    // SAFETY: nobody changes the pool while strips are drawn, except for the
+    // list of a strip, which belongs to the thread that took it.
+    let pool = unsafe { (*core::ptr::addr_of!(POOL)).as_ref().unwrap() };
+    // Its registers take 8 KiB, too much to clear for every triangle.
+    let mut exec = crate::compiler::backend_sw::ShaderExec::new(0, 0);
+    loop {
+        let band = NEXT_BAND.fetch_add(1, Ordering::Relaxed) as usize;
+        if band >= BANDS {
+            break;
+        }
+        let count = pool.band_counts[band];
+        if count == 0 {
+            continue;
+        }
+        let refs = unsafe {
+            let list = core::ptr::addr_of!(pool.band_refs[band]) as *mut u16;
+            core::slice::from_raw_parts_mut(list, count)
+        };
+        sort_band(pool, refs);
+        let min_y = (band as u32 * pool.band_h) as i32;
+        let max_y = min_y + pool.band_h as i32 - 1; // inclusive
+        for &at in refs.iter() {
+            let sb_idx = pool.tri_batch[at as usize];
+            let sb = &pool.sub_batches[sb_idx as usize];
+            let tri = &pool.tri_buf[at as usize];
+            CURRENT_SUB_BATCH[id].store(sb_idx as u32, Ordering::Relaxed);
+            if !pool.has_color && !sb.discards {
+                rasterize_tri_depth_band(pool, sb, tri, min_y, max_y);
+                continue;
+            }
             match sb.fast_mode {
                 1 => rasterize_tri_fast_band(pool, sb, tri, min_y, max_y),
                 2 => rasterize_tri_terrain_band(pool, sb, tri, min_y, max_y),
-                _ => rasterize_tri_band(pool, sb, tri, min_y, max_y, id),
+                _ => rasterize_tri_band(pool, sb, tri, min_y, max_y, id, &mut exec),
             }
         }
-        CURRENT_SUB_BATCH[id].store(u32::MAX, Ordering::Relaxed);
+    }
+    CURRENT_SUB_BATCH[id].store(u32::MAX, Ordering::Relaxed);
+}
 
-        // Signal done
-        ctl.state.store(WORKER_DONE, Ordering::Release);
+/// Nearest triangles first, but only within one opaque sub-batch. State
+/// changes such as blending or a sky without depth depend on their order.
+fn sort_band(pool: &ThreadPool, refs: &mut [u16]) {
+    let batch = |at: u16| pool.tri_batch[at as usize];
+    let mut start = 0;
+    while start < refs.len() {
+        let current = batch(refs[start]);
+        let end = start + refs[start..].iter().take_while(|&&at| batch(at) == current).count();
+        let sb = &pool.sub_batches[current as usize];
+        // Without a color only the nearest depth stays, in any order.
+        if sb.depth_test && sb.depth_mask && !sb.blend_enabled && pool.has_color {
+            refs[start..end].sort_unstable_by(|&a, &b| {
+                pool.tri_depth[a as usize].total_cmp(&pool.tri_depth[b as usize])
+            });
+        }
+        start = end;
     }
 }
 
@@ -359,19 +491,10 @@ pub fn ensure_pool(fb_h: u32) {
                 init_pool(n, fb_h);
             }
         } else {
-            // Update bands if framebuffer height changed
+            // Every change of the target flushes, so nothing is binned yet.
             let pool = POOL.as_mut().unwrap();
-            let n = pool.num_workers;
-            if n > 0 && pool.workers[n - 1].band_max_y != fb_h {
-                let band_h = fb_h / n as u32;
-                for i in 0..n {
-                    pool.workers[i].band_min_y = i as u32 * band_h;
-                    pool.workers[i].band_max_y = if i == n - 1 {
-                        fb_h
-                    } else {
-                        (i as u32 + 1) * band_h
-                    };
-                }
+            if pool.sub_batch_count == 0 {
+                pool.band_h = band_height(fb_h);
             }
         }
     }
@@ -457,6 +580,57 @@ pub fn begin_sub_batch() -> Option<u32> {
     Some(pool.tri_count as u32)
 }
 
+/// Whether draw calls wait whose vertices are still in their buffers.
+pub fn vertices_pending() -> bool {
+    // SAFETY: only the drawing thread changes the pool.
+    unsafe { (*core::ptr::addr_of!(POOL)).as_ref().is_some_and(|p| p.deferred > 0) }
+}
+
+/// Note an opaque draw call of `tris` triangles for the next flush.
+#[allow(clippy::too_many_arguments)]
+pub fn defer(
+    ctx: &mut crate::state::GlContext,
+    mut stage: Stage,
+    mut tris: usize,
+    fast: Option<&FastPathInfo>,
+    fs_ir: *const crate::compiler::ir::Program,
+    uniforms: &[[f32; 4]],
+    num_varyings: usize,
+    fs_jit: Option<crate::compiler::backend_jit::JitFn>,
+) {
+    let textures = ctx.bound_textures;
+    while tris > 0 {
+        // Leave room for what cutting adds.
+        if remaining_sub_batch_capacity() == 0 || remaining_tri_capacity() <= MAX_CLIP {
+            flush_frame(ctx);
+        }
+        // SAFETY: only the drawing thread changes the pool.
+        let pool = unsafe { (*core::ptr::addr_of_mut!(POOL)).as_mut().unwrap() };
+        let part = tris.min(MAX_TRIS - MAX_CLIP - pool.tri_count);
+        let start = pool.tri_count;
+        let batch = pool.sub_batch_count;
+        fill_sub_batch(
+            &mut pool.sub_batches[batch],
+            (start as u32, (start + part) as u32),
+            (true, ctx.depth_func, true),
+            (false, ctx.blend_src_rgb, ctx.blend_dst_rgb),
+            fast,
+            fs_ir,
+            uniforms,
+            num_varyings,
+            fs_jit,
+            &textures,
+        );
+        pool.sub_batches[batch].stage = Some(stage);
+        pool.tri_batch[start..start + part].fill(batch as u8);
+        pool.sub_batch_count += 1;
+        pool.tri_count += part;
+        pool.deferred += 1;
+        stage.first += part * 3;
+        tris -= part;
+    }
+}
+
 /// Finalize a sub-batch after appending triangles.
 pub fn end_sub_batch(
     tri_start: u32,
@@ -488,7 +662,39 @@ pub fn end_sub_batch(
     }
 
     let idx = pool.sub_batch_count;
-    let sb = &mut pool.sub_batches[idx];
+    fill_sub_batch(
+        &mut pool.sub_batches[idx],
+        (tri_start, tri_end),
+        (depth_test, depth_func, depth_mask),
+        (blend_enabled, blend_src, blend_dst),
+        fast,
+        fs_ir,
+        uniforms,
+        num_varyings,
+        fs_jit,
+        bound_textures,
+    );
+    pool.sub_batch_count = idx + 1;
+    for slot in tri_start as usize..tri_end as usize {
+        pool.tri_batch[slot] = idx as u8;
+        pool.tri_depth[slot] = nearest(&pool.tri_buf[slot]);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_sub_batch(
+    sb: &mut SubBatch,
+    (tri_start, tri_end): (u32, u32),
+    (depth_test, depth_func, depth_mask): (bool, u32, bool),
+    (blend_enabled, blend_src, blend_dst): (bool, u32, u32),
+    fast: Option<&FastPathInfo>,
+    fs_ir: *const crate::compiler::ir::Program,
+    uniforms: &[[f32; 4]],
+    num_varyings: usize,
+    fs_jit: Option<crate::compiler::backend_jit::JitFn>,
+    bound_textures: &[u32; MAX_TEXTURE_UNITS],
+) {
+    sb.stage = None;
     sb.tri_start = tri_start;
     sb.tri_end = tri_end;
     sb.depth_test = depth_test;
@@ -498,6 +704,11 @@ pub fn end_sub_batch(
     sb.blend_src = blend_src;
     sb.blend_dst = blend_dst;
     sb.fs_ir_ptr = fs_ir;
+    // SAFETY: the program belongs to the context and outlives the draw call.
+    sb.discards = unsafe { &*fs_ir }
+        .instructions
+        .iter()
+        .any(|op| matches!(op, crate::compiler::ir::Inst::Discard));
     let uni_len = uniforms.len().min(crate::rasterizer::MAX_UNIFORM_SLOTS);
     sb.uniforms_len = uni_len;
     for i in 0..uni_len {
@@ -537,31 +748,82 @@ pub fn end_sub_batch(
             }
         }
     }
+}
 
-    pool.sub_batch_count = idx + 1;
-
-    for tri_idx in tri_start as usize..tri_end as usize {
-        let tri = &pool.tri_buf[tri_idx];
-        let tri_min_y = min3(tri.s0[1], tri.s1[1], tri.s2[1]).max(0.0) as i32;
-        let tri_max_y = crate::rasterizer::math::ceil(max3(tri.s0[1], tri.s1[1], tri.s2[1])) as i32;
-        for worker_idx in 0..pool.num_workers {
-            let band_min_y = pool.workers[worker_idx].band_min_y as i32;
-            let band_max_y = pool.workers[worker_idx].band_max_y as i32 - 1;
-            if tri_max_y < band_min_y || tri_min_y > band_max_y {
-                continue;
-            }
-            let band_count = pool.band_counts[worker_idx];
-            if band_count >= MAX_TRIS {
-                continue;
-            }
-            pool.band_refs[worker_idx][band_count] = BandTriRef {
-                tri_idx: tri_idx as u32,
-                sb_idx: idx as u32,
-                depth_key: tri.s0[2].min(tri.s1[2]).min(tri.s2[2]),
-            };
-            pool.band_counts[worker_idx] = band_count + 1;
+/// Put the triangles into the lists of all strips they touch.
+fn bin(pool: &mut ThreadPool) {
+    pool.band_counts = [0; BANDS];
+    for slot in 0..pool.tri_count {
+        if pool.tri_batch[slot] == EMPTY {
+            continue;
+        }
+        let tri = &pool.tri_buf[slot];
+        let min_y = min3(tri.s0[1], tri.s1[1], tri.s2[1]).max(0.0) as u32;
+        let max_y = crate::rasterizer::math::ceil(max3(tri.s0[1], tri.s1[1], tri.s2[1])) as i32;
+        if max_y < 0 {
+            continue;
+        }
+        let first = (min_y / pool.band_h) as usize;
+        let last = ((max_y as u32 / pool.band_h) as usize).min(BANDS - 1);
+        for band in first..=last {
+            // Every triangle comes once, so a list cannot overflow.
+            let count = pool.band_counts[band];
+            pool.band_refs[band][count] = slot as u16;
+            pool.band_counts[band] = count + 1;
         }
     }
+}
+
+/// Cut the triangles that reach behind the camera. Returns what does not fit.
+fn clip(pool: &mut ThreadPool) -> alloc::vec::Vec<(u8, ScreenTri)> {
+    let found = CLIPS.load(Ordering::Relaxed) as usize;
+    let mut rest = alloc::vec::Vec::new();
+    if found == 0 {
+        return rest;
+    }
+    let mut slots: alloc::vec::Vec<usize> = if found <= MAX_CLIP {
+        pool.clip_list[..found].iter().map(|s| s.load(Ordering::Relaxed) as usize).collect()
+    } else {
+        // Too many to note. The ones to cut have no place on the screen yet.
+        (0..pool.tri_count).filter(|&slot| pool.tri_batch[slot] != EMPTY && needs_clip(&pool.tri_buf[slot])).collect()
+    };
+    slots.sort_unstable();
+    for slot in slots {
+        let batch = pool.tri_batch[slot];
+        let Some(stage) = pool.sub_batches[batch as usize].stage else { continue };
+        let tri = pool.tri_buf[slot];
+        let mut free = Some(slot);
+        pool.tri_batch[slot] = EMPTY;
+        for part in crate::rasterizer::clipper::clip_triangle(&[tri.v0, tri.v1, tri.v2]).chunks_exact(3) {
+            let mut piece = ScreenTri { v0: part[0], v1: part[1], v2: part[2], ..tri };
+            if stage.place(&mut piece) != Fate::Visible {
+                continue;
+            }
+            let at = free.take().or_else(|| {
+                let at = pool.tri_count;
+                (at < MAX_TRIS).then(|| {
+                    pool.tri_count += 1;
+                    at
+                })
+            });
+            match at {
+                Some(at) => {
+                    pool.tri_depth[at] = nearest(&piece);
+                    pool.tri_batch[at] = batch;
+                    pool.tri_buf[at] = piece;
+                }
+                None => rest.push((batch, piece)),
+            }
+        }
+    }
+    rest
+}
+
+fn needs_clip(tri: &ScreenTri) -> bool {
+    [&tri.v0, &tri.v1, &tri.v2].iter().any(|v| {
+        let [x, y, z, w] = v.position;
+        !(w > 1e-5 && x.abs() <= crate::geometry::GUARD * w && y.abs() <= crate::geometry::GUARD * w && z.abs() <= w)
+    })
 }
 
 /// Flush all accumulated sub-batches: wake workers, wait for completion, reset.
@@ -585,8 +847,6 @@ pub fn flush_frame(ctx: &mut crate::state::GlContext) {
         pool.sub_batch_count = 0;
         return;
     };
-
-    ensure_pool(target.height);
 
     // Set framebuffer pointers for this frame
     pool.color_ptr = target.color_ptr;
@@ -612,48 +872,39 @@ pub fn flush_frame(ctx: &mut crate::state::GlContext) {
         );
     }
 
-    for worker_idx in 0..n {
-        let count = pool.band_counts[worker_idx];
-        let refs = &mut pool.band_refs[worker_idx][..count];
-
-        // Keep global sub-batch order intact. Reordering across sub-batches is
-        // not generally safe because state changes (sky pass, blending,
-        // depth-write off, overlays) are order-dependent. We only sort within
-        // contiguous runs belonging to the same opaque depth-writing sub-batch.
-        let mut start = 0usize;
-        while start < refs.len() {
-            let sb_idx = refs[start].sb_idx as usize;
-            let mut end = start + 1;
-            while end < refs.len() && refs[end].sb_idx == refs[start].sb_idx {
-                end += 1;
+    for counter in [&NEXT_JOB, &JOBS_DONE, &CLIPS, &FILL, &NEXT_BAND] {
+        counter.store(0, Ordering::Relaxed);
+    }
+    let jobs = if pool.deferred > 0 { pool.tri_count.div_ceil(JOB) as u32 } else { 0 };
+    JOBS.store(jobs, Ordering::Relaxed);
+    TRIS.store(pool.tri_count as u32, Ordering::Relaxed);
+    for worker in &pool.workers[..n] {
+        worker.state.store(WORKER_WORK, Ordering::Release);
+    }
+    let mut rest = alloc::vec::Vec::new();
+    if jobs > 0 {
+        compute_triangles();
+        let mut spins: u32 = 0;
+        while JOBS_DONE.load(Ordering::Acquire) < jobs {
+            spins += 1;
+            if spins < 2000 {
+                core::hint::spin_loop();
+            } else {
+                syscall::yield_cpu();
             }
-
-            let sb = &pool.sub_batches[sb_idx];
-            if sb.depth_test && sb.depth_mask && !sb.blend_enabled {
-                refs[start..end].sort_unstable_by(|a, b| {
-                    a.depth_key
-                        .partial_cmp(&b.depth_key)
-                        .unwrap_or(core::cmp::Ordering::Equal)
-                });
-            }
-
-            start = end;
         }
+        rest = clip(pool);
     }
-
-    // Signal all workers to start
-    for i in 0..n {
-        pool.workers[i].state.store(WORKER_WORK, Ordering::Release);
-    }
-
-    // Wait for all workers to finish
-    for i in 0..n {
+    bin(pool);
+    FILL.store(1, Ordering::Release);
+    draw_bands(CALLER);
+    for worker in &pool.workers[..n] {
+        // One that is still asleep has nothing left to do.
+        if worker.state.compare_exchange(WORKER_WORK, WORKER_IDLE, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            continue;
+        }
         let mut wait_spins: u32 = 0;
-        loop {
-            let s = pool.workers[i].state.load(Ordering::Acquire);
-            if s == WORKER_DONE {
-                break;
-            }
+        while worker.state.load(Ordering::Acquire) != WORKER_IDLE {
             if wait_spins < 100 {
                 core::hint::spin_loop();
             } else {
@@ -661,15 +912,26 @@ pub fn flush_frame(ctx: &mut crate::state::GlContext) {
             }
             wait_spins += 1;
         }
-        pool.workers[i].state.store(WORKER_IDLE, Ordering::Release);
+    }
+
+    // Only opaque draw calls leave a rest, so it may come last.
+    for part in rest.chunks(MAX_TRIS) {
+        for (slot, (batch, tri)) in part.iter().enumerate() {
+            pool.tri_batch[slot] = *batch;
+            pool.tri_depth[slot] = nearest(tri);
+            pool.tri_buf[slot] = *tri;
+        }
+        pool.tri_count = part.len();
+        bin(pool);
+        NEXT_BAND.store(0, Ordering::Relaxed);
+        draw_bands(CALLER);
     }
 
     // Reset for next frame
+    pool.deferred = 0;
     pool.tri_count = 0;
     pool.sub_batch_count = 0;
-    for i in 0..MAX_WORKERS {
-        pool.band_counts[i] = 0;
-    }
+    pool.band_counts = [0; BANDS];
 }
 
 /// Get mutable ref to the triangle buffer for direct filling.
@@ -756,8 +1018,11 @@ fn worker_tex_sample_5(unit: u32, u: f32, v: f32) -> [f32; 4] {
 fn worker_tex_sample_6(unit: u32, u: f32, v: f32) -> [f32; 4] {
     worker_tex_sample(6, unit, u, v)
 }
+fn caller_tex_sample(unit: u32, u: f32, v: f32) -> [f32; 4] {
+    worker_tex_sample(CALLER, unit, u, v)
+}
 
-static WORKER_TEX_SAMPLE_FNS: [fn(u32, f32, f32) -> [f32; 4]; MAX_WORKERS] = [
+static WORKER_TEX_SAMPLE_FNS: [fn(u32, f32, f32) -> [f32; 4]; MAX_WORKERS + 1] = [
     worker_tex_sample_0,
     worker_tex_sample_1,
     worker_tex_sample_2,
@@ -765,7 +1030,68 @@ static WORKER_TEX_SAMPLE_FNS: [fn(u32, f32, f32) -> [f32; 4]; MAX_WORKERS] = [
     worker_tex_sample_4,
     worker_tex_sample_5,
     worker_tex_sample_6,
+    caller_tex_sample,
 ];
+
+/// Only the depth of a triangle, for shadow maps. The nearest wins.
+fn rasterize_tri_depth_band(pool: &ThreadPool, sb: &SubBatch, tri: &ScreenTri, band_min_y: i32, band_max_y: i32) {
+    if !pool.has_depth || !sb.depth_test || !sb.depth_mask {
+        return;
+    }
+    let (s0, s1, s2) = (&tri.s0, &tri.s1, &tri.s2);
+    let area = edge_fn(s0, s1, s2);
+    if area.abs() < 1e-6 {
+        return;
+    }
+    let ceil = crate::rasterizer::math::ceil;
+    let min_x = min3(s0[0], s1[0], s2[0]).max(0.0) as i32;
+    let max_x = (ceil(max3(s0[0], s1[0], s2[0])) as i32).min(pool.fb_w as i32 - 1);
+    let min_y = (min3(s0[1], s1[1], s2[1]).max(0.0) as i32).max(band_min_y);
+    let max_y = (ceil(max3(s0[1], s1[1], s2[1])) as i32).min(pool.fb_h as i32 - 1).min(band_max_y);
+    // Weights rise by these steps to the right and downwards.
+    let k = 1.0 / area;
+    let edges = [(s1, s2), (s2, s0), (s0, s1)].map(|(a, b)| {
+        let (dx, dy) = ((a[1] - b[1]) * k, (b[0] - a[0]) * k);
+        let at = |x: f32, y: f32| (x - a[0]) * dx + (y - a[1]) * dy;
+        (dx, dy, at(min_x as f32 + 0.5, min_y as f32 + 0.5))
+    });
+    let z = [s0[2], s1[2], s2[2]];
+    let mix = |part: [f32; 3]| part[0] * z[0] + part[1] * z[1] + part[2] * z[2];
+    let z_step = mix(edges.map(|e| e.0));
+    for py in min_y..=max_y {
+        let down = (py - min_y) as f32;
+        let row = edges.map(|e| e.2 + e.1 * down);
+        // The span where all three weights are positive.
+        let (mut left, mut right) = (0.0f32, (max_x - min_x) as f32);
+        for (e, w) in edges.iter().zip(row) {
+            if e.0 > 1e-12 {
+                left = left.max(-w / e.0);
+            } else if e.0 < -1e-12 {
+                right = right.min(-w / e.0);
+            } else if w < 0.0 {
+                right = -1.0;
+            }
+        }
+        if left > right {
+            continue;
+        }
+        let (left, right) = (ceil(left) as i32, right as i32);
+        if left > right {
+            continue;
+        }
+        let z_row = mix(row);
+        let start = py as usize * pool.fb_w as usize + (min_x + left) as usize;
+        // SAFETY: the span lies inside the target, and the strip belongs to
+        // this thread alone.
+        let line = unsafe { core::slice::from_raw_parts_mut(pool.depth_ptr.add(start), (right - left + 1) as usize) };
+        for (i, cell) in line.iter_mut().enumerate() {
+            let depth = z_row + z_step * (left + i as i32) as f32;
+            if fragment::depth_test(depth, *cell, sb.depth_func) {
+                *cell = depth;
+            }
+        }
+    }
+}
 
 /// Rasterize one triangle in fast path, restricted to [band_min_y, band_max_y].
 fn rasterize_tri_fast_band(
@@ -1180,6 +1506,7 @@ fn rasterize_tri_band(
     band_min_y: i32,
     band_max_y: i32,
     _worker_id: usize,
+    fs_exec: &mut crate::compiler::backend_sw::ShaderExec,
 ) {
     let s0 = &tri.s0;
     let s1 = &tri.s1;
@@ -1280,7 +1607,7 @@ fn rasterize_tri_band(
     let fs_ir = unsafe { &*sb.fs_ir_ptr };
     let fs_jit = sb.fs_jit;
 
-    let mut fs_exec = crate::compiler::backend_sw::ShaderExec::new(fs_ir.num_regs, nv);
+    fs_exec.num_varyings = nv;
     let mut varying_buf = [[0.0f32; 4]; MAX_VARYINGS];
 
     for py in min_y..=max_y {

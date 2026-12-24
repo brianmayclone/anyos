@@ -61,6 +61,8 @@ const SUN_HIDDEN_SIZE: f32 = 2.0;
 
 #[path = "render/fall.rs"]
 mod fall;
+#[path = "render/phases.rs"]
+mod phases;
 #[path = "render/shaders.rs"]
 mod shaders;
 #[path = "render/gpu_shaders.rs"]
@@ -102,6 +104,7 @@ pub struct Renderer {
     u_rich: [i32; 10],
     pub weather: Weather,
     fall: fall::Fall,
+    pub phases: phases::Phases,
     lamps: lamps::Lamps,
     pub block_program: u32,
     pub sky_program: u32,
@@ -505,6 +508,7 @@ impl Renderer {
             u_rich,
             weather: Weather::new(1),
             fall: fall::Fall::new(rich),
+            phases: phases::Phases::default(),
             lamps: lamps::Lamps::new(block_program),
             block_program,
             sky_program,
@@ -646,11 +650,19 @@ impl Renderer {
             self.rebuild();
         }
 
+        self.phases.mark(0);
         if !self.movers.vertices.is_empty() {
             gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.movers_vbo);
             gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.movers.vertices, gl::GL_STATIC_DRAW);
         }
-        let shadow_age = if self.movers.vertices.is_empty() { 100 } else { 30 };
+        // Creatures walk slowly enough for the processor to refresh less often.
+        let shadow_age = if !self.for_driver {
+            150
+        } else if self.movers.vertices.is_empty() {
+            100
+        } else {
+            30
+        };
 
         // ── Day/Night cycle ──────────────────────────────────────────
         let day_progress = day_phase(now);
@@ -711,6 +723,7 @@ impl Renderer {
             .shadow_cache
             .map_or_else(mat4_identity, |(_, _, _, matrix)| matrix);
 
+        self.phases.mark(1);
         // -- Depth clear + direct sky fill --
         gl::viewport(0, 0, width as i32, height as i32);
         if let Some(post) = &mut self.post {
@@ -788,6 +801,7 @@ impl Renderer {
             gl::forger_sky_fill(&sky_params);
         }
 
+        self.phases.mark(2);
         // -- Block pass (depth test ON, draws over sky) --
         gl::enable(gl::GL_DEPTH_TEST);
         gl::depth_func(gl::GL_LESS);
@@ -921,6 +935,7 @@ impl Renderer {
         // The CPU rasterizer batches triangles across multiple workers.
         // Complete the terrain pass before reading the lake bed underneath.
         gl::flush();
+        self.phases.mark(3);
         // Both the native driver and the CPU JIT run the water pass.
         // Each fragment reads immutable sky and terrain textures and blends
         // only its own destination pixel.
@@ -945,6 +960,7 @@ impl Renderer {
         gl::enable(gl::GL_BLEND);
         self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
         gl::disable(gl::GL_BLEND);
+        self.phases.mark(4);
         if self.glass_in_view(cam_x, cam_z, &mvp) {
             gl::flush();
             let behind = self.post.as_ref().map(|post| post.behind(self.sky_vbo));
@@ -977,12 +993,14 @@ impl Renderer {
         gl::disable_vertex_attrib_array(self.a_light as u32);
         gl::disable_vertex_attrib_array(self.a_normal as u32);
         gl::disable_vertex_attrib_array(self.a_translucency as u32);
+        self.phases.mark(5);
         if self.weather.fall > 0.01 {
             // Drops take the light of the air around them.
             let color = if self.post.is_some() { sun.sky_horizon.map(|c| c * c * 1.2 + 0.012) } else { sun.sky_horizon };
             let eye = [cam_x, cam_y, cam_z];
             self.fall.draw(&self.weather, &fall::Scene { mvp: &mvp, eye, right, color, now });
         }
+        self.phases.mark(6);
         if let Some(post) = &self.post {
             let lens = post::Lens { tan: tan_half_fov, aspect, right, up, forward: fwd };
             post.end(&lens, &sun, self.sky_vbo);
@@ -1045,6 +1063,7 @@ impl Renderer {
         self.shadow_strength = old.shadow_strength;
         self.shadow_softness_scale = old.shadow_softness_scale;
         self.set_reflections(old.raytrace_enabled);
+        self.phases.on = old.phases.on;
     }
 
     /// Take over the weather of the world, `None` for eternal summer.
@@ -1156,10 +1175,10 @@ impl Renderer {
             // A graphics card has room for a wider view.
             let step = if fps < 40.0 { -8.0 } else { 4.0 };
             self.target_fog_distance = (self.target_fog_distance + step).clamp(38.0, 124.0);
-        } else if fps < 8.0 {
-            self.target_fog_distance = (self.target_fog_distance - 8.0).max(24.0);
-        } else if fps > 12.0 {
-            self.target_fog_distance = (self.target_fog_distance + 4.0).min(64.0);
+        } else if fps < 29.0 {
+            self.target_fog_distance = (self.target_fog_distance - 3.0).max(30.0);
+        } else if fps > 34.0 {
+            self.target_fog_distance = (self.target_fog_distance + 3.0).min(72.0);
         }
     }
 

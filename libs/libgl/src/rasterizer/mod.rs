@@ -150,6 +150,20 @@ pub fn draw(ctx: &mut GlContext, mode: GLenum, first: i32, count: i32) {
         .map(|u| [u.value[0], u.value[1], u.value[2]])
         .unwrap_or([1.0, 1.0, 1.0]);
 
+    if mode == GL_TRIANGLES && count >= 3 {
+        if let Some(stage) = crate::geometry::Stage::new(ctx, first, count) {
+            thread_pool::ensure_pool(crate::framebuffer::current_target_size(ctx).1);
+            if thread_pool::pool_active() {
+                // SAFETY: IR is stored in GlContext and never modified during draw.
+                let fs_ir = unsafe { &*fs_ir_ptr };
+                let fast = detect_fast_path(ctx, program, fs_ir, &uniforms[..], mat_color);
+                let fs_jit = program.fs_jit.as_ref().map(|j| j.as_fn());
+                thread_pool::defer(ctx, stage, count as usize / 3, fast.as_ref(), fs_ir_ptr, &uniforms, num_varyings, fs_jit);
+                return;
+            }
+        }
+    }
+
     // Get JIT function pointers (compiled at link time)
     let vs_jit: Option<JitFn> = program.vs_jit.as_ref().map(|j| j.as_fn());
     let fs_jit: Option<JitFn> = program.fs_jit.as_ref().map(|j| j.as_fn());
@@ -771,6 +785,7 @@ fn queue_draw_for_thread_pool(
 
     if thread_pool::remaining_sub_batch_capacity() == 0
         || thread_pool::remaining_tri_capacity() < tris.len()
+        || thread_pool::vertices_pending()
     {
         thread_pool::flush_frame(ctx);
     }
@@ -937,22 +952,38 @@ fn collect_triangle_for_pool(
     }
 }
 
+/// Which side of a triangle stays invisible.
+#[derive(Clone, Copy)]
+pub struct Cull {
+    on: bool,
+    ccw: bool,
+    mode: GLenum,
+}
+
+impl Cull {
+    pub fn of(ctx: &GlContext) -> Self {
+        Self { on: ctx.cull_face, ccw: ctx.front_face == GL_CCW, mode: ctx.cull_face_mode }
+    }
+
+    #[inline(always)]
+    pub fn hides(&self, s0: &[f32; 3], s1: &[f32; 3], s2: &[f32; 3]) -> bool {
+        if !self.on {
+            return false;
+        }
+        let area = edge_function(s0, s1, s2);
+        let front = if self.ccw { area < 0.0 } else { area > 0.0 };
+        match self.mode {
+            GL_FRONT => front,
+            GL_BACK => !front,
+            GL_FRONT_AND_BACK => true,
+            _ => false,
+        }
+    }
+}
+
 #[inline(always)]
 fn triangle_is_culled(ctx: &GlContext, s0: &[f32; 3], s1: &[f32; 3], s2: &[f32; 3]) -> bool {
-    if !ctx.cull_face {
-        return false;
-    }
-    let area = edge_function(s0, s1, s2);
-    let front = match ctx.front_face {
-        GL_CCW => area < 0.0,
-        _ => area > 0.0,
-    };
-    match ctx.cull_face_mode {
-        GL_FRONT => front,
-        GL_BACK => !front,
-        GL_FRONT_AND_BACK => true,
-        _ => false,
-    }
+    Cull::of(ctx).hides(s0, s1, s2)
 }
 
 /// Process a single triangle: clip → cull → rasterize (single-threaded fallback).
@@ -1158,7 +1189,7 @@ fn process_triangle(
 
 /// Perspective divide + viewport transform in one step.
 #[inline(always)]
-fn to_screen(clip: &[f32; 4], vx: i32, vy: i32, vw: i32, vh: i32) -> [f32; 3] {
+pub fn to_screen(clip: &[f32; 4], vx: i32, vy: i32, vw: i32, vh: i32) -> [f32; 3] {
     let w = clip[3];
     if w.abs() < 1e-10 {
         return [0.0, 0.0, 0.0];
