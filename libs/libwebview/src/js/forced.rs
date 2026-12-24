@@ -93,6 +93,10 @@ fn same_node(a: &NodeType, b: &NodeType) -> bool {
 fn synchronize(copy: &mut Dom, dom: &Dom) {
     copy.nodes.truncate(dom.nodes.len());
     for (id, node) in dom.nodes.iter().enumerate() {
+        let mark = dom.nodes.marks()[id];
+        if copy.nodes.marks().get(id) == Some(&mark) {
+            continue;
+        }
         if id == copy.nodes.len() {
             copy.add_node(node.node_type.clone(), None);
         }
@@ -104,6 +108,7 @@ fn synchronize(copy: &mut Dom, dom: &Dom) {
         if target.children != node.children {
             target.children.clone_from(&node.children);
         }
+        copy.nodes.set_mark(id, mark);
     }
     copy.has_doctype = dom.has_doctype;
     copy.modal_dialogs.clone_from(&dom.modal_dialogs);

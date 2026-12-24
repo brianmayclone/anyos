@@ -1890,6 +1890,39 @@ fn js_exception_summary(exc: &JsValue) -> String {
     }
 }
 
+/// Where styles come from: the number of the pass, what it replaced, and which
+/// nodes have values of animations on top.
+#[derive(Default)]
+pub(crate) struct StyleBasis<'a> {
+    pub pass: u64,
+    pub replaced: Option<&'a [(usize, crate::style::ComputedStyle)]>,
+    pub altered: Vec<usize>,
+}
+
+impl<'a> StyleBasis<'a> {
+    /// Nothing is known unless the styles are those of the last pass.
+    pub fn new(last: &'a crate::style::StyleReuse, known: bool, altered: Vec<usize>) -> Self {
+        let (pass, replaced) = last.last_pass();
+        if known { Self { pass, replaced, altered } } else { Self::default() }
+    }
+}
+
+/// The style pass of kept values, 0 if unknown, and the nodes with values of
+/// animations on top. Equal values may come from different passes.
+#[derive(Clone, Debug, Default)]
+struct Source {
+    pass: u64,
+    altered: Vec<usize>,
+}
+
+impl PartialEq for Source {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Source {}
+
 /// Keep the inexpensive per-node CSS display values with the corresponding
 /// bounds so that worker handoff and frame history cannot mix revisions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1899,10 +1932,13 @@ pub(super) struct Geometry {
     displays: Vec<crate::style::Display>,
     table_parts: Vec<crate::style::TablePart>,
     controls: Vec<computed::QueryStyle>,
+    /// Entries of `controls` with values of the layout.
+    used: Vec<bool>,
+    source: Source,
     pub(super) variables: Vec<crate::style::Variables>,
-    /// CSS pixel dimensions of unboxed nodes (e.g. behind display:none).
-    /// These are computed values, never bounds for offset* or hit testing.
-    unboxed_sizes: BTreeMap<usize, [Option<i32>; 2]>,
+    /// Width and height in the style. Nodes without a box report them (e.g.
+    /// behind display:none), never as bounds for offset* or hit testing.
+    dimensions: Vec<[Option<i32>; 2]>,
     /// [client width, client height, scroll width, scroll height] in CSS px.
     /// Boxes where all sizes match their border box need no extra storage.
     scroll_sizes: BTreeMap<usize, [i32; 4]>,
@@ -1937,6 +1973,7 @@ impl Geometry {
                 }
                 if let Some(style) = out.controls.get_mut(id).filter(|_| b.box_type != crate::layout::BoxType::Inline) {
                     style.take_used(b);
+                    out.used[id] = true;
                 }
             }
             let width = b.width.saturating_sub(b.border_left_width).saturating_sub(b.border_right_width).max(0);
@@ -1973,7 +2010,13 @@ impl Geometry {
         self.grid_tracks.clear();
         self.fixed.resize(node_count, false);
         let mut inline = Vec::new();
+        let before = core::mem::replace(&mut self.used, alloc::vec![false; node_count]);
         let (right, bottom) = visit(root, 0, 0, false, self, &mut inline);
+        for id in (0..before.len().min(node_count)).filter(|&id| before[id] && !self.used[id]) {
+            if let Some((control, style)) = self.controls.get_mut(id).zip(styles.get(id)) {
+                control.forget_used(style);
+            }
+        }
         self.join_fragments(dom, &inline);
         self.extent = [root.x.saturating_add(right), root.y.saturating_add(bottom)];
         // The layout starts from the body. The root element contains it.
@@ -1989,6 +2032,48 @@ impl Geometry {
 }
 
 impl Geometry {
+    /// Take over the styles. After a pass that built on the last one, only
+    /// its changes have to be looked at.
+    fn set_styles(&mut self, styles: &[crate::style::ComputedStyle], basis: StyleBasis) {
+        let known = self.controls.len();
+        let changed = match basis.replaced {
+            _ if basis.pass == 0 || self.source.pass == 0 || known > styles.len() => None,
+            _ if basis.pass == self.source.pass => Some(&[][..]),
+            Some(replaced) if basis.pass == self.source.pass + 1 => Some(replaced),
+            _ => None,
+        };
+        self.source.pass = basis.pass;
+        let old = core::mem::replace(&mut self.source.altered, basis.altered);
+        let from = if let Some(changed) = changed {
+            let ids = changed.iter().map(|(id, _)| *id).chain(old).chain(self.source.altered.iter().copied());
+            for id in ids.filter(|&id| id < known) {
+                let style = &styles[id];
+                self.table_parts[id] = style.table_part;
+                self.displays[id] = style.display;
+                self.dimensions[id] = [style.width, style.height];
+                self.controls[id] = computed::QueryStyle::new(style);
+            }
+            known
+        } else {
+            self.table_parts.clear();
+            self.displays.clear();
+            self.dimensions.clear();
+            self.controls.clear();
+            0
+        };
+        let new = &styles[from..];
+        self.table_parts.extend(new.iter().map(|style| style.table_part));
+        self.displays.extend(new.iter().map(|style| style.display));
+        self.dimensions.extend(new.iter().map(|style| [style.width, style.height]));
+        self.controls.extend(new.iter().map(computed::QueryStyle::new));
+    }
+
+    /// The dimensions in the style of a node without a box.
+    fn unboxed_size(&self, id: usize) -> Option<[Option<i32>; 2]> {
+        let size = *self.dimensions.get(id)?;
+        (self.rects.get(id)?.is_none() && size != [None; 2]).then_some(size)
+    }
+
     /// An inline element has no box of its own. It covers what its text and
     /// its inline descendants cover (CSSOM View, 6: getBoundingClientRect).
     fn join_fragments(&mut self, dom: &Dom, fragments: &[(usize, [i32; 4], bool)]) {
@@ -2092,25 +2177,23 @@ impl JsRuntime {
         }
     }
 
-    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], variables: &[crate::style::Variables], css: Option<Arc<crate::style::PreparedStylesheets>>) {
+    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], basis: StyleBasis, variables: &[crate::style::Variables], css: Option<Arc<crate::style::PreparedStylesheets>>) {
         self.measurement_css = css;
         self.layout_stale = false;
         self.intersections.borrow_mut().invalidate();
         let snapshot = Arc::make_mut(&mut self.geometry);
-        snapshot.displays.clear();
-        snapshot.table_parts.clear();
-        snapshot.table_parts.extend(styles.iter().map(|style| style.table_part));
-        snapshot.displays.extend(styles.iter().map(|style| style.display));
         snapshot.variables.clear();
         snapshot.variables.extend_from_slice(variables);
-        snapshot.controls.clear();
-        snapshot.controls.extend(styles.iter().map(computed::QueryStyle::new));
+        snapshot.set_styles(styles, basis);
         snapshot.measure(root, dom, styles, (self.viewport_width as i32, self.viewport_height as i32));
-        snapshot.unboxed_sizes.clear();
-        for (id, (rect, style)) in snapshot.rects.iter().zip(styles).enumerate() {
-            if rect.is_none() && (style.width.is_some() || style.height.is_some()) {
-                snapshot.unboxed_sizes.insert(id, [style.width, style.height]);
-            }
+        #[cfg(test)]
+        {
+            let mut fresh = Geometry::default();
+            fresh.set_styles(styles, StyleBasis::default());
+            fresh.measure(root, dom, styles, (self.viewport_width as i32, self.viewport_height as i32));
+            assert!(snapshot.controls == fresh.controls && snapshot.displays == fresh.displays
+                && snapshot.table_parts == fresh.table_parts && snapshot.dimensions == fresh.dimensions,
+                "kept styles of the page differ from the cascade");
         }
     }
 

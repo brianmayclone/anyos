@@ -28,6 +28,26 @@ pub(super) struct Input {
     pub floats: Box<[super::PlacedFloat]>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Basis {
+    print: u64,
+    /// The target, if this is a link.
+    link: Option<u64>,
+    drawing: bool,
+    image: bool,
+}
+
+impl Basis {
+    fn new(dom: &Dom, id: NodeId) -> Self {
+        Self {
+            print: print(dom, id),
+            link: super::link_href(dom, id).map(|href| mix_text(7, &href)),
+            drawing: dom.tag(id) == Some(Tag::Svg),
+            image: dom.tag(id) == Some(Tag::Img) || dom.has_tag_name(id, "a-img"),
+        }
+    }
+}
+
 /// Smaller subtrees are built faster than they are compared and stored.
 const MIN_NODES: u32 = 3;
 /// Flex and grid measure an item before its final layout.
@@ -36,6 +56,9 @@ const KEPT_PER_NODE: usize = 3;
 #[derive(Default)]
 pub(crate) struct LayoutReuse {
     prints: Vec<u64>,
+    /// What each node itself contributes to `prints`.
+    basis: Vec<Basis>,
+    seen: crate::nodes::Seen,
     /// Style pass this layout is based on.
     pass: u64,
     /// Nodes whose styles an animation had altered.
@@ -108,11 +131,23 @@ impl LayoutReuse {
             (image.src.as_str(), size << 1 | u64::from(image.ratio_only))
         }).collect();
         let size = |src: &str| sizes.get(src).copied().unwrap_or(0);
-        let mut prints: Vec<u64> = (0..count).map(|id| print(dom, id)).collect();
+        match self.seen.update(dom) {
+            Some(changed) => {
+                self.basis.resize(count, Basis::default());
+                for id in changed {
+                    self.basis[id] = Basis::new(dom, id);
+                }
+            }
+            None => {
+                self.basis.clear();
+                self.basis.extend((0..count).map(|id| Basis::new(dom, id)));
+            }
+        }
+        let mut prints: Vec<u64> = self.basis.iter().map(|basis| basis.print).collect();
         for id in 0..count {
-            if dom.tag(id) == Some(Tag::Svg) {
+            if self.basis[id].drawing {
                 prints[id] = mix(prints[id], size(&super::svg_inline_key(id)));
-            } else if let Some(source) = dom.image_source(id) {
+            } else if let Some(source) = self.basis[id].image.then(|| dom.image_source(id)).flatten() {
                 // The density of the source decides about the size as well.
                 let shown = source.css_px(1000) as u64;
                 prints[id] = mix(mix(mix_text(prints[id], source.url), shown), size(source.url));
@@ -146,8 +181,8 @@ impl LayoutReuse {
         // Boxes know the target of the link around them.
         let mut links = alloc::vec![0u64; count];
         for &id in &order {
-            links[id] = match super::link_href(dom, id) {
-                Some(href) => mix_text(7, &href),
+            links[id] = match self.basis[id].link {
+                Some(link) => link,
                 None => dom.nodes[id].parent.map_or(0, |parent| links[parent]),
             };
             prints[id] = mix(prints[id], links[id]);

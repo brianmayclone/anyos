@@ -402,6 +402,12 @@ impl QueryStyle {
         self.padding = [bx.padding.top, bx.padding.right, bx.padding.bottom, bx.padding.left];
     }
 
+    /// Back to the values of the style, as the box is gone.
+    pub(super) fn forget_used(&mut self, style: &ComputedStyle) {
+        self.margin = [style.margin_top, style.margin_right, style.margin_bottom, style.margin_left];
+        self.padding = [style.padding_top, style.padding_right, style.padding_bottom, style.padding_left];
+    }
+
     /// Floats, positioned boxes and the root are block-level (CSS Display 3, 2.7).
     pub(super) fn is_blockified(&self) -> bool {
         matches!(self.position, Position::Absolute | Position::Fixed) || self.float != FloatVal::None

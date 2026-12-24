@@ -1811,7 +1811,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // observable while a script prepares to reveal the element.
     if let Some([width, height]) = get_bridge(vm).and_then(|bridge| {
         let id = bridge.resolve_node_id(node_id)?;
-        bridge.geometry.unboxed_sizes.get(&id).copied()
+        bridge.geometry.unboxed_size(id)
     }) {
         for (name, value) in [("width", width), ("height", height)] {
             if let Some(px) = value {

@@ -18,6 +18,9 @@ pub struct StyleReuse {
     /// Shadow roots with style sheets and their hosts.
     hosts: BTreeMap<NodeId, NodeId>,
     prints: Vec<Fingerprint>,
+    /// What each node itself contributes to `prints`.
+    basis: Vec<Fingerprint>,
+    seen: crate::nodes::Seen,
     tokens: Vec<Tokens>,
     /// Nodes without anything the `distant_index` asks for.
     near: Vec<bool>,
@@ -460,6 +463,43 @@ impl StyleReuse {
         self.styles = alloc::sync::Arc::clone(styles);
     }
 
+    /// Bring `basis` up to date. A node also tells about its parent and about
+    /// its children: the first and the last level around a changed node have
+    /// to be looked at again, and the places of all siblings there.
+    fn look(&mut self, dom: &Dom, features: &AttrRecalcFeatures, same_features: bool) {
+        let count = dom.nodes.len();
+        let changed = self.seen.update(dom).filter(|changed| same_features && changed.len() * 4 < count);
+        let Some(changed) = changed else {
+            self.basis.clear();
+            self.basis.extend((0..count).map(|id| fingerprint(dom, id, features)));
+            for id in 0..count {
+                place_children(dom, id, features, &mut self.basis);
+            }
+            return;
+        };
+        self.basis.resize(count, Fingerprint::default());
+        let mut lists = Vec::with_capacity(changed.len() * 3);
+        let mut again = changed.clone();
+        for id in changed {
+            let parent = dom.nodes[id].parent;
+            again.extend(parent);
+            lists.extend([Some(id), parent, parent.and_then(|parent| dom.nodes[parent].parent)].into_iter().flatten());
+        }
+        lists.sort_unstable();
+        lists.dedup();
+        for &list in &lists {
+            again.extend(dom.nodes[list].children.iter().copied().filter(|&child| child < count));
+        }
+        again.sort_unstable();
+        again.dedup();
+        for id in again {
+            self.basis[id] = fingerprint(dom, id, features);
+        }
+        for list in lists {
+            place_children(dom, list, features, &mut self.basis);
+        }
+    }
+
     fn plan(
         &mut self,
         dom: &Dom,
@@ -472,11 +512,12 @@ impl StyleReuse {
         let count = dom.nodes.len();
         let features = &prepared.attr_features;
         let mut candidates = Vec::new();
-        let mut prints: Vec<_> = (0..count).map(|id| fingerprint(dom, id, features)).collect();
-        for id in 0..count {
-            place_children(dom, id, features, &mut prints);
+        let same_sheets = self.prepared.as_deref().is_some_and(|old| core::ptr::eq(old, prepared));
+        self.look(dom, features, same_sheets);
+        let mut prints = self.basis.clone();
+        for (slot, nodes) in context.slots.assigned() {
             // A node in a slot inherits from there.
-            if let Some(slot) = context.slots.slot(id) {
+            for &id in nodes {
                 prints[id].inline = mix(prints[id].inline, slot as u64);
             }
         }
@@ -493,8 +534,7 @@ impl StyleReuse {
         let (distant, forms) = (&prepared.distant_index, &prepared.forms_index);
         let general = !distant.wildcard.is_empty() || !distant.outside.is_empty();
         let mut asked = true;
-        let same_sheets = self.prepared.as_deref().is_some_and(|old| core::ptr::eq(old, prepared))
-            && self.near.len() == self.prints.len();
+        let same_sheets = same_sheets && self.near.len() == self.prints.len();
         if !distant.selectors.is_empty() {
             // The answer of a `:has()` only changes with an element that has
             // one of the names it asks for, or that had one before.

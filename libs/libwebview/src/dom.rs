@@ -19,7 +19,7 @@ pub type NodeId = usize;
 // ---------------------------------------------------------------------------
 
 pub struct Dom {
-    pub nodes: Vec<DomNode>,
+    pub nodes: crate::nodes::Nodes,
     /// The HTML doctype precedes the root and has no layout box.
     pub has_doctype: bool,
     /// Host permission belongs to this document, never to the next navigation.
@@ -621,7 +621,7 @@ impl Tag {
 impl Dom {
     /// Create an empty DOM with no nodes.
     pub fn new() -> Dom {
-        Dom { nodes: Vec::new(), has_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768), ids: Default::default() }
+        Dom { nodes: crate::nodes::Nodes::new(), has_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768), ids: Default::default() }
     }
 
     /// Append a node to the arena, wiring up the parent/child link.
