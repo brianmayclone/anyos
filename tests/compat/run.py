@@ -113,6 +113,24 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
 
 
 def terminal_input(guest):
+    """The guest repeats a key if a busy host lets the desktop stand still
+    before the release. Only then type everything again."""
+    for attempt in range(3):
+        start = guest.log.stat().st_size
+        try:
+            return type_terminal_input(guest)
+        except TimeoutError:
+            with guest.log.open("rb") as log:
+                log.seek(start)
+                stalls = re.findall(rb"\[compositor/input\] wait (\d+) ms before", log.read())
+            if attempt == 2 or not any(int(ms) >= 300 for ms in stalls):
+                raise
+            print("typed again after the desktop stood still", stalls, flush=True)
+            guest.enter("")
+            time.sleep(5)
+
+
+def type_terminal_input(guest):
     """Size of the window, whole lines, single keys and Ctrl+D."""
     def step(name):
         text = guest.wait(b"KEYS " + name.encode() + b"\r?\n", 30)
