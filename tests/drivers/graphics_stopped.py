@@ -133,7 +133,7 @@ def main():
                 self.key(key)
             super().open_terminal()
 
-    keys = ("esc", *["down"] * 20, "up", "up", "ret")
+    keys = ("esc", *["down"] * 20, *["up"] * (1 if args.card == "amd" else 3), "ret")  # NVIDIA in place of Intel
     if args.later:
         return later(args, disk, card, keys)
     linux_gui.Guest = Guest

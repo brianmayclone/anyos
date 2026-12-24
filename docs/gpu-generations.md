@@ -82,7 +82,9 @@ draw, so no 3D picture has been checked. The desktop lets the card
 [copy its finished frame](gpu-initialisierung.md#kopieren-für-den-desktop) to the screen, on Gen8 to
 Gen12.0 with a shared cache. Nothing of this has run on Intel hardware. Other generations were not started at all.
 
-AMD's open amdgpu driver is built the same way, but is not part of any image. On a
+AMD's open amdgpu driver is built the same way. The image contains it with AMD's firmware for
+Radeon cards and Ryzen graphics since 2016. The normal start does not use it, only the start
+menu entry "AMD 3D driver test" loads it for that one start. On a
 [model](../tests/drivers/amd_gpu.py) of an RX 6000 card (1002:73bf) it shows the anyOS desktop
 through AMD's display engine code, and its copy engines fill and copy memory, also for Linux
 programs through `/dev/dri` and for the desktop. The model has no 3D or

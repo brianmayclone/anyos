@@ -149,7 +149,7 @@ Needed before the Bluetooth adapter answers. The anyOS Bluetooth stack talks to 
 <a id="driver-gpu-amd-navi-10"></a>
 ### AMD RDNA 1 Navi 10
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 10`, `RX 5600 XT`, `RX 5700 XT`
 - **Device IDs** `1002:731F`
@@ -160,7 +160,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-12"></a>
 ### AMD RDNA 1 Navi 12
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 12`, `Pro 5600M`
 - **Device IDs** `1002:7360`
@@ -171,7 +171,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-14"></a>
 ### AMD RDNA 1 Navi 14
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 14`, `RX 5500`, `RX 5500M`
 - **Device IDs** `1002:7340`
@@ -182,7 +182,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-21"></a>
 ### AMD RDNA 2 Navi 21
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 21`, `RX 6800`, `RX 6900 XT`, `RX 6950 XT`
 - **Device IDs** `1002:73A5`, `1002:73AF`, `1002:73BF`
@@ -193,7 +193,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-22"></a>
 ### AMD RDNA 2 Navi 22
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 22`, `RX 6700 XT`, `RX 6800M`
 - **Device IDs** `1002:73DF`
@@ -204,7 +204,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-23"></a>
 ### AMD RDNA 2 Navi 23
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 23`, `RX 6600`, `RX 6600M`, `RX 6800S`
 - **Device IDs** `1002:73EF`, `1002:73FF`
@@ -215,7 +215,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-24"></a>
 ### AMD RDNA 2 Navi 24
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 24`, `RX 6400`, `RX 6500 XT`, `RX 6500M`
 - **Device IDs** `1002:7424`, `1002:743F`
@@ -226,7 +226,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-raphael-granite-ridge"></a>
 ### AMD RDNA 2 Raphael / Granite Ridge
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Raphael`, `Granite Ridge`
 - **Device IDs** `1002:13C0`, `1002:164E`
@@ -237,7 +237,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-rembrandt"></a>
 ### AMD RDNA 2 Rembrandt
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Rembrandt`, `Radeon 680M`
 - **Device IDs** `1002:1681`
@@ -248,7 +248,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-31"></a>
 ### AMD RDNA 3 Navi 31
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 31`, `RX 7900 XT`, `RX 7900 XTX`, `RX 7900 GRE`, `RX 7900M`
 - **Device IDs** `1002:744C`
@@ -259,7 +259,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-32"></a>
 ### AMD RDNA 3 Navi 32
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 32`, `RX 7700 XT`, `RX 7800 XT`
 - **Device IDs** `1002:747E`
@@ -270,7 +270,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-33"></a>
 ### AMD RDNA 3 Navi 33
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 33`, `RX 7600`, `RX 7600M`, `RX 7700S`
 - **Device IDs** `1002:73F0`, `1002:7480`, `1002:7483`
@@ -281,7 +281,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-phoenix-and-phoenix-2"></a>
 ### AMD RDNA 3 Phoenix and Phoenix 2
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Phoenix`, `Phoenix 2`, `Radeon 780M`
 - **Device IDs** `1002:15BF`, `1002:15C8`
@@ -292,7 +292,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-krackan"></a>
 ### AMD RDNA 3.5 Krackan
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Krackan`, `Radeon 840M`, `Radeon 860M`
 - **Device IDs** `1002:1114`
@@ -303,7 +303,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-strix-halo"></a>
 ### AMD RDNA 3.5 Strix Halo
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Strix Halo`, `Radeon 8060S`, `Radeon 8050S`
 - **Device IDs** `1002:1586`
@@ -314,7 +314,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-strix-point"></a>
 ### AMD RDNA 3.5 Strix Point
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Strix Point`, `Radeon 890M`, `Radeon 880M`
 - **Device IDs** `1002:150E`
@@ -325,7 +325,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-44"></a>
 ### AMD RDNA 4 Navi 44
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 44`, `RX 9060 XT`
 - **Device IDs** `1002:7590`
@@ -336,7 +336,7 @@ Firmware framebuffer. PCI and graphics IP checks select compute programs. Host b
 <a id="driver-gpu-amd-navi-48"></a>
 ### AMD RDNA 4 Navi 48
 
-Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+Firmware framebuffer. PCI and graphics IP checks select compute programs. Host build or queue tests do not establish native acceleration. The start menu entry AMD 3D driver test loads the open driver of AMD with its firmware for that start, checked on a model only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Models** `Navi 48`, `RX 9070`, `RX 9070 XT`, `RX 9070 GRE`
 - **Device IDs** `1002:7550`

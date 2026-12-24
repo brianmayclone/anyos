@@ -1,0 +1,11 @@
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_ttm.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_ttm.c
+@@ -2076,6 +2076,8 @@
+ 					&adev->mman.sdma_access_ptr);
+ 	amdgpu_ttm_fw_reserve_vram_fini(adev);
+ 	amdgpu_ttm_drv_reserve_vram_fini(adev);
++	/* Later its memory manager is gone, and freeing it calls address 0. */
++	amdgpu_doorbell_fini(adev);
+ 
+ 	if (drm_dev_enter(adev_to_drm(adev), &idx)) {
+ 

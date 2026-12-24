@@ -90,7 +90,7 @@ def run(args, work, image, name, expect, model=(), stop=None, card="intel_gpu.py
                        "-drive", f"if=none,id=os,format=raw,cache=unsafe,file={image}", "-device", "ide-hd,drive=os,bus=ide.0",
                        "-device", '{"driver":"vfio-user-pci","addr":"2.0","socket":{"type":"unix","path":"%s"}}' % sock]
             monitor = work / "qmp"
-            up = {"menu": 0, "pointer": 1, "module": 2, "2d": 3}.get(name.split("-")[0])
+            up = {"menu": 0, "pointer": 2, "module": 3, "2d": 4}.get(name.split("-")[0])
             if up is not None:
                 command += ["-qmp", f"unix:{monitor},server=on,wait=off"]
             attach = vm_preview.standalone_monitor(command)

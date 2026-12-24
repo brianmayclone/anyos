@@ -177,7 +177,7 @@ struct BootEntry {
     params: &'static [u8],
 }
 
-const BOOT_ENTRIES: [BootEntry; 18] = [
+const BOOT_ENTRIES: [BootEntry; 19] = [
     BootEntry {
         title: "anyOS",
         params: b"",
@@ -247,6 +247,10 @@ const BOOT_ENTRIES: [BootEntry; 18] = [
     BootEntry {
         title: "anyOS (Intel hardware pointer test)",
         params: b"bootlog gpu=pointer",
+    },
+    BootEntry {
+        title: "anyOS (AMD 3D driver test)",
+        params: b"bootlog gpu=amdgpu",
     },
     BootEntry {
         title: "anyOS (No graphics acceleration)",

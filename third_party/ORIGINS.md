@@ -44,8 +44,14 @@ carries the MIT text in Linux 4.12. The notices of all files are written to
 RDNA 4 names no licence, also in Linux itself (checked on 24 December 2026, none of its four
 commits says anything about one). All other register lists of AMD there are under the MIT licence,
 also the one with the matching addresses, so this looks like an oversight. Linux's rules put a
-file without a notice under the licence of the whole, GPL-2.0. Until AMD has settled that, or
-the display of RDNA 4 is left out, `amdgpu` stays out of the image. AMD's firmware has its own licence and is not downloaded.
+file without a notice under the licence of the whole, GPL-2.0. The project owner decided on
+24 December 2026 to include the driver for now, with this point open. `-DANYOS_AMDGPU=OFF` builds
+an image without the driver and its firmware.
+
+The image build adds AMD's firmware unchanged from linux-firmware 20250917. The
+[manifest](../drivers/gpu/amd/linux/firmware.sha256) holds the checksum of each file.
+`LICENSE.amdgpu` permits copies in binary form together with its text, which lies beside the files
+in `/System/Drivers/firmware/amdgpu`.
 
 ## Fonts
 

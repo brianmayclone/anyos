@@ -87,6 +87,7 @@ pub fn t(english: &'static str) -> &'static str {
         "anyOS (Intel 2D acceleration test)" => "anyOS (Intel-Grafik: 2D-Beschleunigung testen)",
         "anyOS (Intel 3D driver test)" => "anyOS (Intel-Grafik: 3D-Treiber testen)",
         "anyOS (Intel hardware pointer test)" => "anyOS (Intel-Grafik: Mauszeiger testen)",
+        "anyOS (AMD 3D driver test)" => "anyOS (AMD-Grafik: 3D-Treiber testen)",
         "anyOS (No graphics acceleration)" => "anyOS (ohne Grafikbeschleunigung)",
         _ => english,
     }

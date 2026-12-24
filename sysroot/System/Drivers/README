@@ -30,7 +30,11 @@ wifi/
 
 gpu/
 ----
-  (reserved for future GPU firmware, e.g. AMD Radeon microcode)
+  (reserved for future GPU firmware)
+
+firmware/amdgpu/
+----------------
+  AMD Radeon microcode, see LICENSE.amdgpu there
 
 bluetooth/
 ----------

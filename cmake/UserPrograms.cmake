@@ -1799,6 +1799,7 @@ add_custom_command(
     "${_wifi_manifest}" ${_wifi_downloads} ${_wifi_sources}
   COMMENT "Staging verified network firmware and licenses"
 )
+include("${CMAKE_SOURCE_DIR}/cmake/AmdGraphics.cmake")
 # Driver modules built before, with their licence texts beside them. Nothing
 # loads them unless the start menu or modules.conf asks for it.
 set(ANYOS_DRIVER_MODULES "" CACHE STRING "Files from scripts/build_drm_module.py for the image, such as i915.mod")

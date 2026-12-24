@@ -262,7 +262,15 @@ python3 tests/drivers/module_boot.py --module build/amdgpu/amdgpu.mod --memory 4
 ```
 
 Geprüft sind die Schicht selbst und das Laden aller Teile des Treibers in einer
-VM ohne AMD-Karte. Es liegt nicht im Abbild. Firmware sucht es unter `/System/Drivers/firmware/amdgpu/`.
+VM ohne AMD-Karte. Firmware sucht es unter `/System/Drivers/firmware/amdgpu/`.
+
+Der Abbild-Bau nimmt das Modul mit [`stage_amdgpu.py`](../scripts/stage_amdgpu.py) auf, dazu die
+Lizenztexte und unverändert AMDs Firmware aus linux-firmware 20250917
+([Liste mit Prüfsummen](../drivers/gpu/amd/linux/firmware.sha256), 82 MiB): Polaris, Vega, RDNA 1 bis 4
+und die Ryzen-Grafik dieser Jahre. Karten vor 2016 und Rechenbeschleuniger ohne Bildausgang fehlen.
+Der fertige Bau liegt in `~/.cache/anyos/amdgpu` und wird wiederverwendet. `-DANYOS_AMDGPU=OFF`
+lässt alles weg und entfernt es aus einem vorhandenen Bauverzeichnis. Fehlt clang, warnt CMake und
+baut das Abbild ohne den Treiber.
 
 **Stand auf echter Hardware (22.12.2026):** In einer VM mit der durchgereichten
 Grafik eines Ryzen (1002:13c0, GC 10.3.6, DCN 3.1.5) lief der Treiber einmal
@@ -399,7 +407,8 @@ der Computer über das Systemmenü schlafen. Die nachgebildete Karte verliert da
 Register und (AMD) ihren Bildspeicher. Danach vergleicht der Test das Sperrbild und den entsperrten Schreibtisch. Auf echter Hardware ist
 dieser Weg noch nicht gelaufen, und ob er dort schneller ist, ist nicht gemessen.
 
-Für AMD gibt es denselben Weg mit `gpu=amdgpu`, ohne Eintrag im Startmenü. Mit der
+Für AMD gibt es denselben Weg über den Startmenüpunkt „AMD 3D driver test“ (`gpu=amdgpu`), auch er
+gilt nur für diesen einen Start. Mit der
 Nachbildung einer Radeon steht der Anmeldebildschirm auf AMDs Anzeigekern. Lehnt der Treiber
 die Karte ab, startet der Desktop auf dem Bild der Firmware. Auf echter Hardware lief das noch nicht. `tests/drivers/dead_cards.sh`
 lädt die Module von AMD und NVIDIA mit Karten, deren Register nur Einsen oder Nullen liefern.
@@ -407,7 +416,7 @@ Beide geben nach wenigen Sekunden auf und nennen den Grund im Protokoll. AMDs An
 Zwischenspeicher zeigen. Das Modul lässt deshalb die Bildwechsel-Unterbrechung laufen,
 solange der Desktop darauf zeichnet.
 
-Ins Abbild kommt das Modul mit den Lizenztexten daneben nur auf Wunsch:
+Das Intel-Modul kommt mit den Lizenztexten daneben nur auf Wunsch ins Abbild:
 
 ```bash
 scripts/build_drm_module.py --driver i915
