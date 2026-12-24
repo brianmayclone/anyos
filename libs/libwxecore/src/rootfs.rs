@@ -3437,6 +3437,7 @@ kernel32.dll!WxeExpandProfileEnvironment=win32:env:profile-w
 kernel32.dll!WxeEnvironmentBlock=win32:env:profile-w
 kernel32.dll!WxeActivation=win32:com:activation
 kernel32.dll!WxeSmbios=win32:system:smbios
+kernel32.dll!WxeDesktopLanguage=win32:system:language
 kernel32.dll!WxePowerQuery=win32:power:query
 kernel32.dll!WxeToWide=win32:text:to-wide
 kernel32.dll!WxeFromWide=win32:text:from-wide

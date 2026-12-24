@@ -164,7 +164,11 @@ fn resource(
     // A neutral request retains the existing host-language selection.
     // For an explicit LANGID, avoid silently taking a different translation.
     let leaf = if language == 0 {
-        entry(root, size, off, None)
+        // The language of the user comes first, then what `entry` prefers.
+        let own = u32::from(child_language());
+        entry(root, size, off, Some(own))
+            .or_else(|| entry(root, size, off, Some(own & 0x3ff)))
+            .or_else(|| entry(root, size, off, None))
     } else {
         let lang = u32::from(language);
         entry(root, size, off, Some(lang))

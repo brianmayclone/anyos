@@ -244,11 +244,16 @@ API(CompareStringEx, 36) int CompareStringEx(const Unit *locale, unsigned flags,
 }
 
 // Keep the LCID and locale-name APIs on the same comparison path on
-// both PE architectures. The locale profile accepts invariant, default
-// and en-US requests. Unsupported LCIDs must not silently change ordering.
+// both PE architectures. Unknown LCIDs are rejected.
+#ifdef _M_IX86
+int __stdcall LCIDToLocaleName(unsigned, Unit *, int, unsigned);
+#else
+int LCIDToLocaleName(unsigned, Unit *, int, unsigned);
+#endif
 API(CompareStringW, 24) int CompareStringW(unsigned locale, unsigned flags,
                                          const Unit *a, int na, const Unit *b, int nb) {
-    if (locale && locale != 0x400 && locale != 0x800 && locale != 0x7f && locale != 0x409) {
+    // The upper half selects one of the sort orders of a language.
+    if (locale & 0xffff && !LCIDToLocaleName(locale & 0xffff, NULL, 0, 0x08000000)) {
         SetLastError(INVALID_PARAMETER);
         return 0;
     }

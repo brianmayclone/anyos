@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT
+LANGUAGE 9, 1
+7 RCDATA { "en" }
+LANGUAGE 7, 1
+7 RCDATA { "de" }
+LANGUAGE 12, 1
+7 RCDATA { "fr" }

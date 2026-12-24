@@ -833,6 +833,7 @@ static int message(Buffer *b, const u16 *s, u32 flags, const Arg *args, int ansi
     return 0;
 }
 
+extern u16 __stdcall GetUserDefaultUILanguage(void);
 static u32 failed(u32 error) {
     SetLastError(error);
     return 0;
@@ -845,7 +846,8 @@ static u32 format_message(u32 flags, const void *source, u32 id, u32 lang, u16 *
         return failed(87);
     if ((flags & 255) && (flags & 255) != 255)
         return failed(50);
-    if (!(flags & FROM_STRING) && lang && lang != 0x400 && lang != 0x800 && lang != 0x409)
+    if (!(flags & FROM_STRING) && lang && lang != 0x400 && lang != 0x800 && lang != 0x409 &&
+        lang != GetUserDefaultUILanguage())
         return failed(1815);
     const u16 *s = flags & FROM_STRING ? source : NULL;
     if (flags & FROM_MODULE)

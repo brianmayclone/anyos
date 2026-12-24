@@ -277,6 +277,11 @@ u32 __stdcall GetLastError(void);
 #else
 __declspec(dllimport) u32 GetLastError(void);
 #endif
+#ifdef _M_IX86
+#define WxeDesktopLanguage() wxe_call(0x322, 0, 0, 0, 0)
+#else
+__declspec(dllimport) u32 WxeDesktopLanguage(void);
+#endif
 static u16 user_language(int ui) {
     u32 error = GetLastError();
     u16 name[128];
@@ -299,7 +304,11 @@ static u16 user_language(int ui) {
         }
     }
     SetLastError(error);
-    return id ? id : 0x409;
+    if (id) return id;
+    // Without a choice for Windows programs the one for the desktop counts.
+    // Formats need the data of the region, see locale_regions.h.
+    id = (u16)WxeDesktopLanguage();
+    return ui || id == 0x407 ? id : 0x409;
 }
 
 static int preferred(u16 id, u32 flags, u32 *count, u16 *out, u32 *size) {

@@ -838,6 +838,7 @@ pub(super) fn load(
     register_process(WxeProcessInit {
         session: desktop_session_id(),
         nt_build,
+        language: crate::syscall::windows::child_language(),
         local_d3d11: false,
         assemblies,
         pe32_imports: Some((alloc::sync::Arc::new(symbols), missing)),

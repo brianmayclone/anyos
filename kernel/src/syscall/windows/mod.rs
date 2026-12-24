@@ -203,6 +203,7 @@ pub(crate) type Pe32Imports = (alloc::sync::Arc<alloc::collections::BTreeMap<Str
 
 pub struct WxeProcessInit {
     pub(crate) nt_build: u32,
+    pub(crate) language: u16,
     pub(crate) local_d3d11: bool,
     pub(crate) pe32_imports: Option<Pe32Imports>,
     pub(crate) session: u32,
@@ -242,6 +243,8 @@ struct WxeProcessState {
     // Import indices belong to one process and reset on process creation.
     stub_counts: Vec<core::sync::atomic::AtomicU32>,
     nt_build: u32,
+    /// Language of the user when the first program started, as a LANGID.
+    language: u16,
     local_d3d11: bool,
     /// Distance from the normal priority, see `priority`
     boost: i8,
@@ -336,6 +339,7 @@ pub fn register_process(init: WxeProcessInit) {
         startup_show: None,
         stub_counts,
         nt_build: init.nt_build,
+        language: init.language,
         local_d3d11: init.local_d3d11,
         boost: 0,
         throttling: [0; 2],
@@ -606,6 +610,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return u32::MAX as u64;
         }
         0x02a5 => return super::handlers::sys_kbd_get_layout() as u64,
+        0x0322 => return child_language() as u64,
         ui::peers::PEERS => return ui::peers::dispatch(a1, a2, a3, a4),
         secrets::KEY => return secrets::key(a1, a2 as u32).err().unwrap_or(0) as u64,
         #[cfg(target_arch = "x86_64")]
@@ -2795,6 +2800,26 @@ pub(crate) fn child_nt_build() -> u32 {
     match crate::task::env::get(pd, "WXE_COMPAT_BUILD").as_deref() {
         Some("17763") => 17763,
         _ => DEFAULT,
+    }
+}
+
+/// The desktop hands its language to every program in LANG. Windows programs
+/// get their own environment, so the launcher's value is kept beside it.
+pub(crate) fn child_language() -> u16 {
+    let Some(pd) = current_process_pd() else { return 0x409 };
+    if let Some(parent) = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd) {
+        return parent.language;
+    }
+    language_id(crate::task::env::get(pd, "LANG").as_deref().unwrap_or(""))
+}
+
+/// The languages of the desktop, see `apply_language` in the compositor.
+fn language_id(name: &str) -> u16 {
+    match name.split(['_', '-', '.']).next().unwrap_or("") {
+        "de" | "gsw" => 0x407, // programs have no texts in Swiss German
+        "fr" => 0x40c,
+        "it" => 0x410,
+        _ => 0x409,
     }
 }
 
