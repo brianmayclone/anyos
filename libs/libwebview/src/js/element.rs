@@ -1663,10 +1663,12 @@ fn el_event_handler_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         else {super::event_listener_node_key(this_node_id(vm))};
     let event=String::from(name.strip_prefix("on").unwrap_or(&name));
     if let Some(bridge)=get_bridge(vm) {
-        let old: Vec<_> = bridge.active_listeners()
-            .filter(|l| l.node_id == node_id && l.inline && l.event == event)
+        let old: Vec<_> = bridge.listeners_of(node_id)
+            .filter(|l| l.inline && l.event == event)
             .map(|l| l.registration).collect();
-        bridge.remove_listeners.extend(old);
+        for registration in old {
+            bridge.remove_listener(registration);
+        }
         if matches!(callback, JsValue::Function(_) | JsValue::Object(_)) {
             bridge.event_listeners.push(super::EventListener {
                 node_id, event, callback, inline: true, capture: false,
@@ -3484,10 +3486,9 @@ pub(super) fn synthetic_event_callbacks(
     capture: Option<bool>,
 ) -> Vec<super::EventListener> {
     if let Some(bridge) = get_bridge(vm) {
-        bridge.active_listeners()
+        bridge.listeners_of(node_id)
             .filter(|listener| {
-                listener.node_id == node_id
-                    && listener.event == event_name
+                listener.event == event_name
                     && capture.map_or(true, |wanted| listener.capture == wanted)
             })
             .cloned()

@@ -1015,14 +1015,24 @@ fn next_registration() -> u64 {
 }
 
 impl DomBridge {
-    fn active_listeners(&self) -> impl Iterator<Item = &EventListener> {
+    /// The listeners of one node, in the order of their registration.
+    fn listeners_of(&self, node_id: usize) -> impl Iterator<Item = &EventListener> {
         self.installed_event_listeners().iter().chain(self.event_listeners.iter())
-            .filter(|l| !self.remove_listeners.contains(&l.registration))
+            .filter(move |l| l.node_id == node_id && !self.remove_listeners.contains(&l.registration))
+    }
+
+    /// A dispatch under way still finds the registration among the removed.
+    fn remove_listener(&mut self, registration: u64) {
+        self.remove_listeners.insert(registration);
+        // The newest are removed most often.
+        if let Some(at) = self.event_listeners.iter().rposition(|l| l.registration == registration) {
+            self.event_listeners.remove(at);
+        }
     }
 
     fn register_listener(&mut self, node_id: usize, event: String, callback: JsValue, capture: bool, once: bool) {
         if !matches!(callback, JsValue::Function(_) | JsValue::Object(_)) ||
-            self.active_listeners().any(|l| l.node_id == node_id && l.capture == capture
+            self.listeners_of(node_id).any(|l| l.capture == capture
                 && !l.inline && l.event == event && l.callback.strict_eq(&callback))
         {
             return;
@@ -1041,7 +1051,7 @@ impl EventListener {
                 return;
             }
             if self.once {
-                bridge.remove_listeners.insert(self.registration);
+                bridge.remove_listener(self.registration);
             }
         }
         call_event_listener(vm, &self.callback, event, target);
@@ -5727,12 +5737,12 @@ fn native_remove_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         event_listener_node_key(event_target_node_id(vm))
     };
     if let Some(bridge) = get_bridge(vm) {
-        let id = bridge.active_listeners().find(|l| {
-            l.node_id == node_id && !l.inline && l.event == event
+        let id = bridge.listeners_of(node_id).find(|l| {
+            !l.inline && l.event == event
                 && l.capture == capture && l.callback.strict_eq(&callback)
         }).map(|l| l.registration);
         if let Some(id) = id {
-            bridge.remove_listeners.insert(id);
+            bridge.remove_listener(id);
         }
     }
     JsValue::Undefined
