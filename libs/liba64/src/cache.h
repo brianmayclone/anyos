@@ -230,16 +230,29 @@ struct a64_cache {
             file_end = sizeof head;
         }
         if (list.empty()) return file_end;
-        std::vector<unsigned char> data;
+        // The data goes out in pieces: a second copy of all of it would be large.
+        std::vector<const unsigned char*> from;
+        std::uint64_t size = 0;
         for (Entry& e : list) {
-            const auto* from = e.bytes();
-            e.data = data.size();
-            data.insert(data.end(), from, from + e.size());
+            from.push_back(e.bytes());
+            e.data = size;
+            size += e.size();
         }
         const size_t entries = list.size() * sizeof(Entry);
-        const Part part{part_magic, list.size(), data.size(), mix(list.data(), entries, list.size() ^ data.size())};
+        const Part part{part_magic, list.size(), size, mix(list.data(), entries, list.size() ^ size)};
         // The start last: without it the part does not count.
-        if (!put(fd, list.data(), entries, file_end + sizeof part) || !put(fd, data.data(), data.size(), file_end + sizeof part + entries) || !put(fd, &part, sizeof part, file_end)) return -1;
-        return file_end += sizeof part + entries + data.size();
+        std::uint64_t at = file_end + sizeof part;
+        if (!put(fd, list.data(), entries, at)) return -1;
+        at += entries;
+        std::vector<unsigned char> piece;
+        for (size_t i = 0; i < list.size(); i++) {
+            piece.insert(piece.end(), from[i], from[i] + list[i].size());
+            if (piece.size() < 1 << 20 && i + 1 < list.size()) continue;
+            if (!put(fd, piece.data(), piece.size(), at)) return -1;
+            at += piece.size();
+            piece.clear();
+        }
+        if (!put(fd, &part, sizeof part, file_end)) return -1;
+        return file_end = at;
     }
 };
