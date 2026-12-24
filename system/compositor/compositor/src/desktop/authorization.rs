@@ -23,6 +23,7 @@ const MANAGER: &[u8] = include_bytes!("../../../../../apps/lxemanager/Icon.ico")
 const STORE: &[u8] = include_bytes!("../../../../../apps/store/Icon.ico");
 const TERMINAL: &[u8] = include_bytes!("../../../../utilities/terminal/Icon.ico");
 const SETTINGS: &[u8] = include_bytes!("../../../settings/Icon.ico");
+const STUDIO: &[u8] = include_bytes!("../../../../../apps/anycode/Icon.ico");
 pub(super) struct Dialog {
     prompt: Prompt,
     layer: u32,
@@ -301,6 +302,7 @@ impl Dialog {
             13 => tr("Own Drivers", "Eigene Treiber"),
             14 => tr("Settings", "Einstellungen"),
             15 => tr("macOS Apps", "macOS-Programme"),
+            16 => "anyOS Studio",
             _ => tr("Unknown application", "Unbekanntes Programm"),
         };
         p.fill(0);
@@ -474,6 +476,7 @@ fn icon(image: u32) -> Vec<u32> {
         2 => STORE,
         3 => TERMINAL,
         14 => SETTINGS,
+        16 => STUDIO,
         _ => return system_tile(image),
     };
     let Some(info) = libimage_client::probe_ico_size(source, ICON) else {

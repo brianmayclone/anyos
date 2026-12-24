@@ -1,12 +1,17 @@
 //! Puts the app of the open project beside the other apps of this computer.
 //! Settings > Apps removes it again.
-use alloc::{format, string::String};
+use alloc::{boxed::Box, format, string::String};
+use core::{
+    ptr,
+    sync::atomic::{AtomicBool, AtomicPtr, Ordering},
+};
 use anyos_std::{
+    authorization::Action,
     fs,
     i18n::{t, tf},
-    process,
+    process::{self, Thread},
 };
-use libanyui_client::{MessageBox, MessageBoxType};
+use libanyui_client::{self as anyui, MessageBox, MessageBoxType};
 
 use super::{app_project, commands};
 use crate::{app, ui::confirm_dialog, util::path};
@@ -15,8 +20,26 @@ const APPS: &str = "/Applications";
 /// Mode 0755 as the kernel stores it, the same as in bin/mxe/src/install.rs.
 const PROGRAM: u16 = 0xF311;
 
+/// Waiting for an administrator can take over a minute, and the permission is
+/// for the thread that asked: it copies the files as well.
+struct Job {
+    from: String,
+    name: String,
+    result: Result<(), &'static str>,
+}
+
+static BUSY: AtomicBool = AtomicBool::new(false);
+static JOB: AtomicPtr<Job> = AtomicPtr::new(ptr::null_mut());
+static DONE: AtomicPtr<Job> = AtomicPtr::new(ptr::null_mut());
+/// Only the interface touches these two.
+static mut WORKER: Option<Thread> = None;
+static mut TIMER: u32 = 0;
+
 /// Asks and then builds and installs.
 pub fn request() {
+    if BUSY.load(Ordering::Acquire) {
+        return;
+    }
     let s = app();
     let project = s.current_project.as_ref();
     let Some((root, name)) = project.and_then(|p| Some((p.root.clone(), p.app.clone()?))) else {
@@ -47,11 +70,50 @@ pub fn build_finished(good: bool) {
     if !good {
         return app().status.set_analysis_status(t("The build failed, so nothing was installed"));
     }
-    let target = place(&name);
-    match install(&app_project::bundle(&root, &name), &target) {
+    let job = Job { from: app_project::bundle(&root, &name), name, result: Ok(()) };
+    if BUSY.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    app().status.set_analysis_status(&tf("Installing {}...", &[&job.name.as_str()]));
+    JOB.store(Box::into_raw(Box::new(job)), Ordering::Release);
+    let thread = Thread::spawn_with_stack(work, 256 * 1024, "anycode-install").ok();
+    let started = thread.is_some();
+    unsafe { *ptr::addr_of_mut!(WORKER) = thread };
+    if started {
+        unsafe { TIMER = anyui::set_timer(100, poll) };
+    } else if let Some(job) = take(&JOB) {
+        BUSY.store(false, Ordering::Release);
+        finished(&Job { result: Err("The app could not be copied. The disk may be full."), ..job });
+    }
+}
+
+/// The pointer always comes from a box, and whoever swaps it out owns it.
+fn take(place: &AtomicPtr<Job>) -> Option<Job> {
+    let job = place.swap(ptr::null_mut(), Ordering::AcqRel);
+    (!job.is_null()).then(|| *unsafe { Box::from_raw(job) })
+}
+
+fn work() {
+    let Some(mut job) = take(&JOB) else { return };
+    job.result = Action::Applications
+        .request()
+        .and_then(|_approval| install(&job.from, &place(&job.name)));
+    DONE.store(Box::into_raw(Box::new(job)), Ordering::Release);
+}
+
+fn poll() {
+    let Some(job) = take(&DONE) else { return };
+    anyui::kill_timer(unsafe { TIMER });
+    BUSY.store(false, Ordering::Release);
+    finished(&job);
+}
+
+fn finished(job: &Job) {
+    let name = job.name.as_str();
+    match job.result {
         Ok(()) => {
-            app().status.set_analysis_status(&tf("{} is installed", &[&name.as_str()]));
-            notice(&tf("{} is installed. You find it with the other apps, and Settings removes it again.", &[&name.as_str()]));
+            app().status.set_analysis_status(&tf("{} is installed", &[&name]));
+            notice(&tf("{} is installed. You find it with the other apps, and Settings removes it again.", &[&name]));
         }
         Err(reason) => {
             app().status.set_analysis_status(t("The app was not installed"));
