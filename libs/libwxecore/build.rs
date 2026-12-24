@@ -78,6 +78,9 @@ fn main() {
     println!("cargo:rerun-if-changed=crt_exit.h");
     println!("cargo:rerun-if-changed=gdi_mapping.h");
     println!("cargo:rerun-if-changed=gdi_shapes.h");
+    println!("cargo:rerun-if-changed=gdi_curves.h");
+    println!("cargo:rerun-if-changed=gdi_frames.h");
+    println!("cargo:rerun-if-changed=shell_link.h");
     println!("cargo:rerun-if-changed=gdi_raster.h");
     println!("cargo:rerun-if-changed=monitor.h");
     println!("cargo:rerun-if-changed=display_config.h");

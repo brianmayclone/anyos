@@ -157,6 +157,7 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | [Steam](https://github.com/brianmayclone/anyos/issues/1175) | Windows · WXE | ✓ | ✗ | Setup completed. SteamWebHelper exits and the client window stays empty. |
 | [SumatraPDF 3.6.1](../tests/compat/windows_pdf.py) | Windows · WXE | ? | ✓ | Rendered two pages and navigated with the keyboard. Toolbar drawing remains incomplete. |
 | [SuperTuxKart 1.5](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | The same exception handling problem as Minetest stops startup. |
+| [TrackMania Nations Forever](https://github.com/brianmayclone/anyos/issues/2265) | Windows · WXE | ? | ✓ | Showed its menus and drove a race with the keyboard in a virtual machine without a graphics card, at about 10 FPS. Needs `d3dx9_30.dll` from Microsoft's DirectX runtime. The complete setup and sound remain to be checked. |
 | [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570) | Windows · WXE | ✗ | ✗ | With .NET Framework 4.8 installed, the bootstrapper downloads and starts the Visual Studio Installer, which loads the product catalog. The installation itself does not begin yet. |
 | [VLC 3.0.24](https://github.com/brianmayclone/anyos/issues/1956) | Windows · WXE | ? | ✗ | The Windows player stopped during startup before a local clip could be opened. |
 | [WinMerge 2.16.60.2](https://github.com/brianmayclone/anyos/issues/761) | Windows · WXE | ? | ✗ | OLE type library loading blocks a file comparison. |

@@ -151,7 +151,7 @@ static int text_at(Context *d, const TextMetrics *tm, int x, int y, const u16 *s
     u32 *pixels = wxe_dc_pixels(d->handle, &width, &height);
     if (!pixels) return 0;
     Rect line = {x, y, x, y};
-    clip = (Rect){max_i(clip.left, 0), max_i(clip.top, 0), min_i(clip.right, width), min_i(clip.bottom, height)};
+    clip = overlap(clip, dc_bounds(d, width, height));
     return draw_wide(d->surface, s, n, &line, 0x920, tm->height, pixels, width, height, width,
                      opaque_color(d->text), opaque_color(d->background), opaque, clip);
 }
@@ -187,7 +187,7 @@ int WIN(ExtTextOutW, 32) ExtTextOutW(u32 dc, int x, int y, u32 options, const Re
             u32 *pixels = wxe_dc_pixels(dc, &w, &h);
             if (!pixels) return 0;
             Image im = {pixels, w, h, 0};
-            Rect r = {max_i(0, area.left), max_i(0, area.top), min_i(w, area.right), min_i(h, area.bottom)};
+            Rect r = overlap(area, dc_bounds(d, w, h));
             if (r.left < r.right && r.top < r.bottom)
                 fill(&im, r.left, r.top, r.right, r.bottom, opaque_color(d->background));
         }
@@ -271,7 +271,9 @@ u32 WIN(SetPixel, 16) SetPixel(u32 dc, int x, int y, u32 color) {
     Context *d = context(dc);
     int w, h;
     u32 *pixels = d && device_point(d, &x, &y) ? wxe_dc_pixels(dc, &w, &h) : NULL;
-    if (!pixels || (u32)x >= (u32)w || (u32)y >= (u32)h) return UINT32_MAX;
+    if (!pixels) return UINT32_MAX;
+    Rect box = dc_bounds(d, w, h);
+    if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) return UINT32_MAX;
     pixels[y * w + x] = opaque_color(color);
     if (!d->local_pixels) wxe_dc_dirty(dc);
     return color & 0xffffff;

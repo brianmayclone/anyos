@@ -51,6 +51,18 @@ static u16 WxeLookupClassW(const u16 *key, Handle instance) {
     return wxe_call(0x15d, U(key), instance, 0, 0);
 }
 #include "builtin_class.h"
+// A program derives a class from a control by changing a copy of its
+// WNDCLASS. The extra bytes of the copy tell so before the first window
+// exists, which some frameworks need: their procedure takes the first message
+// of every window only once.
+enum { CONTROL_EXTRA = 64 };
+static int queried_control;
+static int queried_base(int window_extra) {
+    int control = __atomic_load_n(&queried_control, __ATOMIC_RELAXED);
+    return window_extra >= CONTROL_EXTRA && window_extra < CONTROL_EXTRA + 64 ? control : 0;
+}
+extern void wxe_classic_class(const u16 *name);
+extern u32 wxe_ansi_proc(u32 proc);
 #include "class_fields.h"
 extern u32 __stdcall LoadBitmapW(u32, const u16 *);
 extern u32 wxe_image_message(u32, u32, u32, int, int);
@@ -81,6 +93,7 @@ static u16 register_class(const u32 *wc, int extended, int wide) {
     item.wc.size = sizeof(Extended);
     __builtin_memcpy(&item.wc.style, wc, 10 * sizeof(u32));
     if (extended) item.wc.small_icon = wc[10];
+    item.control = queried_base(item.wc.window_extra);
     if (item.wc.name < 65536 || !copy_name(item.name, item.wc.name, wide) ||
         (item.wc.menu >= 65536 && !copy_name(item.menu, item.wc.menu, wide))) {
         SetLastError(87);
@@ -116,6 +129,9 @@ u16 WIN(RegisterClassW, 4) RegisterClassW(const u32 *wc) { return register_class
 u16 WIN(RegisterClassA, 4) RegisterClassA(const u32 *wc) { return register_class(wc, 0, 0); }
 
 extern u32 wxe_window_proc(u32 h);
+// The procedure of a window that the calling thread owns.
+extern DialogProc wxe_own_proc(u32 h);
+int __stdcall WxeClientRect(u32, int *);
 static DialogProc window_proc(u32 h) { return PTR(wxe_window_proc(h)); }
 #include "button.h"
 static int rich_edit_class(u32 cls, int wide) {
@@ -133,12 +149,23 @@ static int rich_edit_class(u32 cls, int wide) {
 }
 
 int __stdcall DestroyWindow(u32);
+// A child hears of its first size and place right after WM_CREATE. Panels lay
+// out their contents then.
+static u32 created(u32 h, u32 style, u32 x, u32 y) {
+    int r[4];
+    DialogProc proc = style & 0x40000000 ? wxe_own_proc(h) : NULL;
+    if (proc && WxeClientRect(h, r)) proc(h, 5, 0, (u16)r[2] | (u32)(u16)r[3] << 16);
+    if (proc && (proc = wxe_own_proc(h))) proc(h, 3, 0, (u16)x | (u32)(u16)y << 16);
+    return window_proc(h) ? h : 0;
+}
 static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x, u32 y, u32 cx, u32 cy,
                          u32 parent, u32 menu, u32 instance, u32 arg) {
     // A class derived from a control creates that control under its own name.
     const u16 *own_name = NULL;
     u16 key[256];
+    if (cls == LISTBOX_ATOM) cls = wide ? U(L"ListBox") : U("ListBox");
     int text = cls >= 65536 && copy_name(key, cls, wide);
+    if (text) wxe_classic_class(key);
     u32 derived = builtin_index(cls, wide) < 0 ? WxeLookupClassW(text ? key : PTR(cls), instance) - 0xc000u : UINT32_MAX;
     DialogProc hook = NULL;
     u32 class_name = cls;
@@ -198,11 +225,12 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
         }
         if (hook) {
             u32 info[12] = {arg, instance, menu, parent, cy, cx, y, x, style, title, class_name, ex};
-            if (!hook(h, 0x81, 0, U(info)) || hook(h, 1, 0, U(info)) == -1) {
+            // WM_NCCREATE may install the procedure of this one window.
+            if (!hook(h, 0x81, 0, U(info)) || !(hook = window_proc(h)) || hook(h, 1, 0, U(info)) == -1) {
                 DestroyWindow(h);
                 return 0;
             }
-            return window_proc(h) ? h : 0;
+            return created(h, style, x, y);
         }
         return h; // native child control
     }
@@ -237,7 +265,7 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
         unbind_window(h);
         return 0;
     }
-    return window_proc(h) ? h : 0;
+    return created(h, style, x, y);
 }
 u32 WIN(CreateWindowExW, 48) CreateWindowExW(u32 ex, u32 cls, u32 title, u32 style, u32 x, u32 y, u32 cx,
                                              u32 cy, u32 parent, u32 menu, u32 instance, u32 arg) {
@@ -247,7 +275,23 @@ u32 WIN(CreateWindowExA, 48) CreateWindowExA(u32 ex, u32 cls, u32 title, u32 sty
                                              u32 cy, u32 parent, u32 menu, u32 instance, u32 arg) {
     return create_window(0, ex, cls, title, style, x, y, cx, cy, parent, menu, instance, arg);
 }
+typedef struct {
+    u32 hwnd, after;
+    int x, y, w, h;
+    u32 flags;
+} WindowPos;
+// DefWindowProc derives WM_SIZE and WM_MOVE of a child from
+// WM_WINDOWPOSCHANGED. Those of a top-level window come from the desktop.
+static int placed(u32 h, const WindowPos *place) {
+    DialogProc proc = h >= 0x40000000 ? wxe_own_proc(h) : NULL;
+    if (!proc || !place || place->hwnd != h) return 0;
+    WindowPos p = *place;
+    if (!(p.flags & 1)) proc(h, 5, 0, (u16)p.w | (u32)(u16)p.h << 16);
+    if (!(p.flags & 2) && (proc = wxe_own_proc(h))) proc(h, 3, 0, (u16)p.x | (u32)(u16)p.y << 16);
+    return 0;
+}
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
+    if (msg == 0x47) return placed(h, PTR(l));
     if (msg == 0x0c) return SetWindowTextW(h, PTR(l));
     if (msg == 0x0d) return (int)w > 0 ? (int)wxe_call(0x122, h, l, w, 0) : 0;
     if (msg == 0x0e) // WM_GETTEXTLENGTH
@@ -428,7 +472,8 @@ u32 WIN(GetParent, 4) GetParent(u32 hwnd) {
     if (s && s->owner) return s->owner;
     return wxe_call(0x12c, hwnd, 0, 0, 0);
 }
-int WIN(SetWindowPos, 28) SetWindowPos(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
+int __stdcall GetWindowRect(u32, void *);
+static int place_window(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
     // A root without a caption that covers the monitor becomes fullscreen.
     // The kernel checks the bounds, this private bit only names candidates.
     if (hwnd > 1 && hwnd < 0x40000000 && !(GetWindowLongW(hwnd, -16) & 0x40c00000)) flags |= 0x80000000u;
@@ -437,14 +482,33 @@ int WIN(SetWindowPos, 28) SetWindowPos(u32 hwnd, u32 after, int x, int y, int w,
         wxe_dc_resized(hwnd, w, h);
     return ok;
 }
-int WIN(MoveWindow, 24) MoveWindow(u32 hwnd, int x, int y, int w, int h, int repaint) {
-    // Roots share the fullscreen detection of SetWindowPos.
-    if (hwnd > 1 && hwnd < 0x40000000)
-        return SetWindowPos(hwnd, 0, x, y, w, h, 0x14 | (repaint ? 0 : 8));
-    int ok = wxe_call12(0x129, hwnd, x, y, w, h, repaint, 0, 0, 0, 0, 0, 0);
-    if (ok)
-        wxe_dc_resized(hwnd, w, h);
+// The program hears of the new place before the call returns. Frameworks
+// keep their own copy of the bounds and base the next change on it.
+int WIN(SetWindowPos, 28) SetWindowPos(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
+    WindowPos p = {hwnd, after, x, y, w, h, flags};
+    DialogProc proc = wxe_own_proc(hwnd);
+    if (proc && !(flags & 0x400)) { // SWP_NOSENDCHANGING
+        proc(hwnd, 0x46, 0, U(&p));
+        if (!(proc = wxe_own_proc(hwnd))) return 0;
+        p.hwnd = hwnd;
+    }
+    int before[4], now[4];
+    int measured = proc && GetWindowRect(hwnd, before);
+    int ok = place_window(hwnd, p.after, p.x, p.y, p.w, p.h, p.flags);
+    if (!ok || !proc) return ok;
+    if (measured && GetWindowRect(hwnd, now)) {
+        if (before[0] == now[0] && before[1] == now[1]) p.flags |= 2;                             // SWP_NOMOVE
+        if (before[2] - before[0] == now[2] - now[0] && before[3] - before[1] == now[3] - now[1]) // SWP_NOSIZE
+            p.flags |= 1;
+        if ((p.flags & 7) == 7 && !(p.flags & 0xe0)) return ok; // nothing changed
+        if (hwnd < 0x40000000) // The desktop may have limited the size.
+            p.x = now[0], p.y = now[1], p.w = now[2] - now[0], p.h = now[3] - now[1];
+    }
+    if ((proc = wxe_own_proc(hwnd))) proc(hwnd, 0x47, 0, U(&p));
     return ok;
+}
+int WIN(MoveWindow, 24) MoveWindow(u32 hwnd, int x, int y, int w, int h, int repaint) {
+    return SetWindowPos(hwnd, 0, x, y, w, h, 0x14 | (repaint ? 0 : 8));
 }
 // The shared WXE desktop has the same pseudo HWND as PE32+. Its
 // bounds cover the whole screen, including the reserved work-area edges.
@@ -514,6 +578,8 @@ int WIN(GetWindowTextLengthW, 4) GetWindowTextLengthW(u32 hwnd) {
 // redispatching through the replacement GWL_WNDPROC.
 #include "edit_stream.h"
 int __stdcall wxe_control_w(u32 hwnd, u32 msg, u32 w, u32 l) {
+    if (msg == 0x46) return 0;
+    if (msg == 0x47) return placed(hwnd, PTR(l));
     if (msg == 0x87) return wxe_button_dialog_code(hwnd); // WM_GETDLGCODE
     if (msg == 0x449 && wxe_richedit_target(hwnd)) return edit_stream_in(hwnd, w, PTR(l)); // EM_STREAMIN
     if (msg == 0x170 || msg == 0x171)
@@ -535,7 +601,7 @@ int wxe_local_send(u32 hwnd, u32 msg, u32 w, u32 l, int wide) {
         return icon_message(hwnd, msg, w, l);
     DialogProc proc = window_proc(hwnd);
     if (proc && (proc != forward || msg >= 0x400))
-        return proc(hwnd, msg, w, l);
+        return (wide ? proc : (DialogProc)PTR(wxe_ansi_proc(U(proc))))(hwnd, msg, w, l);
     return (wide ? wxe_control_w : wxe_control_a)(hwnd, msg, w, l);
 }
 u32 __stdcall GetWindowLongW(u32, int);

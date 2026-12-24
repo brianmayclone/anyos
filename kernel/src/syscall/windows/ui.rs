@@ -3045,6 +3045,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         EDIT_LOAD_FAILED => request(surface, arg as u32, nr, &[], "").unwrap_or(0) as u64,
         CREATE_A | CREATE_W => control(pd, s, surface, regs, nr == CREATE_W).filter(|h| *h != 0)
             .unwrap_or_else(|| {
+                let class = read_wxe_string(regs.rdx, nr == CREATE_W).unwrap_or_default();
+                crate::serial_verbose_println!("wxe: window class {:?} refused", class);
                 write_user_u32(last_error_address(), 1407);
                 0
             }),

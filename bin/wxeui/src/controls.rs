@@ -50,7 +50,9 @@ struct Child {
     progress: (i32, i32, i32, i32), // low, high, position, step
     label_color: u32,
     appearance: u32,
+    shade: Option<u32>, // middle of the last frame a program-drawn window presented
     button_type: u32,
+    mark: Rc<Cell<u32>>, // BST_ value of buttons that the program checks itself
     caption_style: mnemonic::CaptionStyle,
     requested_font: u16,
     face: Option<ui::ImageView>,
@@ -121,8 +123,17 @@ impl Child {
         face.set_pixels(&frame, width, height);
     }
 
+    fn checked(&self) -> u32 {
+        match self.button_type {
+            _ if self.kind != BUTTON => 0,
+            2 | 4 | 5 => self.mark.get(),
+            3 | 6 | 9 => self.ctrl.get_state(),
+            _ => 0,
+        }
+    }
+
     fn transparent(&self) -> bool {
-        matches!(self.kind, STATIC | SYSLINK) || (self.kind == BUTTON && matches!(self.button_type, 3 | 9))
+        matches!(self.kind, STATIC | SYSLINK) || (self.kind == BUTTON && matches!(self.button_type, 2..=6 | 9))
     }
 }
 
@@ -223,6 +234,10 @@ impl Controls {
     pub fn present_child(&mut self, hwnd: u32, pixels: &[u32], width: u32, height: u32) {
         if let Some(child) = self.children.iter_mut().find(|c| c.hwnd == hwnd && (c.kind == CUSTOM_CHILD || c.owner_drawn())) {
             child.present(pixels, width, height);
+            child.shade = pixels.get((height / 2 * width + width / 2) as usize).copied();
+            self.match_contrast(hwnd, |x, y| {
+                (x < width).then(|| pixels.get(y as usize * width as usize + x as usize).copied()).flatten()
+            });
         }
     }
 
@@ -232,7 +247,20 @@ impl Controls {
         if !painted && !self.labels_changed {
             return;
         }
+        if self.labels_changed {
+            // Labels can arrive after their panel has painted itself.
+            for i in 0..self.children.len() {
+                let (hwnd, shade) = (self.children[i].hwnd, self.children[i].shade);
+                if shade.is_some() { self.match_contrast(hwnd, |_, _| shade); }
+            }
+        }
         self.labels_changed = false;
+        self.match_contrast(self.parent, |x, y| {
+            (x < width).then(|| pixels.get(y as usize * width as usize + x as usize).copied()).flatten()
+        });
+    }
+
+    fn match_contrast(&mut self, parent: u32, sample: impl Fn(u32, u32) -> Option<u32>) {
         fn brightness(color: u32) -> i32 {
             let rgb = color as i32;
             (54 * ((rgb >> 16) & 255) + 183 * ((rgb >> 8) & 255) + 19 * (rgb & 255)) / 256
@@ -240,17 +268,17 @@ impl Controls {
         let native = brightness(ui::theme::colors().text);
         for ch in &mut self.children {
             let group = ch.kind == BUTTON && ch.button_type == 7;
-            if ch.parent != self.parent {
+            if ch.parent != parent {
                 continue;
             }
             let (x, y) = ch.ctrl.get_position();
             let (w, h) = ch.ctrl.get_size();
             let x = dpi::edge(x.saturating_add((w / 2) as i32), self.scale);
             let y = dpi::edge(y.saturating_add((h / 2) as i32), self.scale);
-            if x < 0 || y < 0 || x as u32 >= width {
+            if x < 0 || y < 0 {
                 continue;
             }
-            let Some(&pixel) = pixels.get(y as usize * width as usize + x as usize) else {
+            let Some(pixel) = sample(x as u32, y as u32) else {
                 continue;
             };
             let bg = brightness(pixel);
@@ -339,7 +367,7 @@ impl Controls {
             return true;
         }
         match child.button_type {
-            3 => child.ctrl.set_state((child.ctrl.get_state() == 0) as u32),
+            3 | 6 => child.ctrl.set_state((child.ctrl.get_state() == 0) as u32),
             9 => self.check_radio(target),
             _ => {}
         }
@@ -659,6 +687,7 @@ impl Controls {
             // ES_MULTILINE with ES_CENTER or ES_RIGHT, without ES_AUTOHSCROLL.
             let aligned_edit = read_only && (a >> 16) & 0x84 == 4 && matches!((a >> 16) & 3, 1 | 2);
             let button_type = (a >> 16) & if kind == STATIC { 31 } else { 15 };
+            let mark = Rc::new(Cell::new(0));
             let caption_style = if kind == STATIC {
                 mnemonic::CaptionStyle::from_static(a >> 16)
             } else {
@@ -733,6 +762,26 @@ impl Controls {
                 }
                 PROGRESS => *ui::ProgressBar::new(0),
                 BUTTON if button_type == 7 => **ui::GroupBox::new(text),
+                // The program decides about the mark of these kinds: a click only
+                // reports, the state changes with BM_SETCHECK.
+                BUTTON if button_type == 4 => {
+                    let radio = ui::RadioButton::new(text);
+                    let (id, mark) = (radio.id(), mark.clone());
+                    radio.on_checked_changed(move |_| {
+                        ui::Control::from_id(id).set_state((mark.get() != 0) as u32);
+                        surface.push(WM_COMMAND, b & 0xffff, hwnd);
+                    });
+                    *radio
+                }
+                BUTTON if matches!(button_type, 2 | 5) => {
+                    let check = ui::Checkbox::new(text);
+                    let (id, mark) = (check.id(), mark.clone());
+                    check.on_checked_changed(move |_| {
+                        ui::Control::from_id(id).set_state((mark.get() != 0) as u32);
+                        surface.push(WM_COMMAND, b & 0xffff, hwnd);
+                    });
+                    *check
+                }
                 BUTTON if button_type == 9 => {
                     let radio = ui::RadioButton::new(text);
                     let clicked = self.radio_click.clone();
@@ -744,7 +793,7 @@ impl Controls {
                     });
                     *radio
                 }
-                BUTTON if button_type == 3 => {
+                BUTTON if matches!(button_type, 3 | 6) => {
                     let check = ui::Checkbox::new(text);
                     check.on_checked_changed(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
                     *check
@@ -812,6 +861,7 @@ impl Controls {
             self.children.push(Child {
                 z_order,
                 button_type,
+                mark,
                 caption_style,
                 requested_font: if caption_style.wrap { ctrl.get_font_size().max(1) as u16 } else { 0 },
                 face: None,
@@ -842,6 +892,7 @@ impl Controls {
                 progress: (0, 100, 0, 10),
                 label_color: 0,
                 appearance: 0,
+                shade: None,
             });
             self.children.last()?.reflow();
             surface.publish_visibility(hwnd, Some(visible));
@@ -1258,9 +1309,9 @@ impl Controls {
                 return Some(was_disabled as u32);
             }
             SEND_W if child.kind == BUTTON => match a {
-                0xf0 => return Some(if child.transparent() { ctrl.get_state() } else { 0 }),
+                0xf0 => return Some(child.checked()),
                 0xf2 => {
-                    let state = if child.transparent() { ctrl.get_state() } else { 0 };
+                    let state = child.checked();
                     return Some(state | ((child.pushed as u32) << 2) | (((self.focus == target) as u32) << 3));
                 }
                 0xf3 if matches!(child.button_type, 0 | 1) => {
@@ -1268,8 +1319,9 @@ impl Controls {
                     ctrl.set_color(button_color(child.button_type, child.pushed));
                     return Some(0);
                 }
-                0xf1 if child.transparent() && b < 2 => {
-                    ctrl.set_state(b);
+                0xf1 if child.transparent() && b < 2 + matches!(child.button_type, 5 | 6) as u32 => {
+                    child.mark.set(b);
+                    ctrl.set_state((b != 0) as u32);
                     return Some(0);
                 }
                 _ => return None,

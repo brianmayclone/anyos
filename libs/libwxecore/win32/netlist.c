@@ -261,3 +261,15 @@ int WIN(InternetGetConnectedState, 8) InternetGetConnectedState(u32 *flags, u32 
     if (!up) SetLastError(reserved ? 87 : 2250); // ERROR_NOT_CONNECTED
     return up;
 }
+u32 WIN(InternetAttemptConnect, 4) InternetAttemptConnect(u32 reserved) {
+    return InternetGetConnectedState(NULL, reserved) ? 0 : reserved ? 87 : 2250;
+}
+// Answered from the state of the network; no packet is sent to the address.
+int WIN(InternetCheckConnectionW, 12) InternetCheckConnectionW(const u16 *url, u32 flags, u32 reserved) {
+    (void)url, (void)flags;
+    return InternetGetConnectedState(NULL, reserved);
+}
+int WIN(InternetCheckConnectionA, 12) InternetCheckConnectionA(const char *url, u32 flags, u32 reserved) {
+    (void)url, (void)flags;
+    return InternetGetConnectedState(NULL, reserved);
+}

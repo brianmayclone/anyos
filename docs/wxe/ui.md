@@ -64,6 +64,11 @@ LLVM and runs both programs from the guest terminal.
   Each dimension is bounded to 4096 pixels. Window and dialog launch
   arguments must fit in the 255-byte native argument string.
 
+* 32-bit programs have the `ListBox` class with sorting, item data and search,
+  and accelerator tables from resources. `SetWindowPos` sends
+  `WM_WINDOWPOSCHANGING` and `WM_WINDOWPOSCHANGED` before it returns. The
+  [probe for setup programs and games](../../tests/compat/windows_setup_game32.c)
+  checks this.
 * Multiple class registrations, `WM_CREATE`, UTF-16 resource strings,
   keyboard translation and a subset of child control messages support
   the [external Win32 desktop tests](../../tests/compat/windows_apps.md).

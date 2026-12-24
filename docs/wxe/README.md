@@ -107,6 +107,10 @@ installs, verifies and is removed this way in a virtual machine. An assembly
 that another product has already put there stops the installation. A package
 that would replace another installed version ends with error 1638.
 
+Setup programs create shortcuts with `IShellLinkW` or `IShellLinkA` and
+`IPersistFile`. WXE writes and reads `.lnk` files with target, arguments,
+folder, description and icon. They do not appear in the anyOS menu yet.
+
 The setup program of the [Crysis demo](https://github.com/brianmayclone/anyos/issues/2222)
 installs this way in a virtual machine and can be removed again. With the
 full interface, `msiexec.exe` also runs the actions that a package puts between

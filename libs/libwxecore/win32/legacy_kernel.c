@@ -13,6 +13,7 @@ u32 __stdcall GetCurrentDirectoryW(u32, u16 *);
 int __stdcall SetEnvironmentVariableW(const u16 *, const u16 *);
 int __stdcall IsBadReadPtr(const void *, u32);
 void __stdcall OutputDebugStringA(const char *);
+u32 __stdcall CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, u32);
 u32 __stdcall CreateFileA(const char *, u32, u32, const u32 *, u32, u32, u32);
 int __stdcall ReadFile(u32, void *, u32, u32 *, void *);
 int __stdcall WriteFile(u32, const void *, u32, u32 *, void *);
@@ -267,19 +268,20 @@ int WIN(EnumSystemLocalesA, 8) EnumSystemLocalesA(LocaleProcA callback, u32 flag
     return 1;
 }
 
-// There is no video-for-windows writer. Release and exit stay harmless,
-// and a write reports AVIERR_UNSUPPORTED.
-u32 WIN(AVIFileRelease, 4) AVIFileRelease(void *file) { return (void)file, 0; }
-u32 WIN(AVIStreamRelease, 4) AVIStreamRelease(void *stream) { return (void)stream, 0; }
-void WIN(AVIFileInit, 0) AVIFileInit(void) {}
-void WIN(AVIFileExit, 0) AVIFileExit(void) {}
-u32 WIN(AVIStreamWrite, 32) AVIStreamWrite(void *stream, int start, int samples, void *data, int bytes, u32 flags,
-                                           int *written, int *size) {
-    (void)stream; (void)start; (void)samples; (void)data; (void)bytes; (void)flags;
-    if (written) *written = 0;
-    if (size) *size = 0;
-    return 0x80044065;
+// Volumes are known by drive letter only and have no volume names.
+u32 WIN(FindFirstVolumeW, 8) FindFirstVolumeW(u16 *name, u32 cap) {
+    if (name && cap) *name = 0;
+    SetLastError(18); // ERROR_NO_MORE_FILES
+    return UINT32_MAX;
 }
+int WIN(FindNextVolumeW, 12) FindNextVolumeW(u32 find, u16 *name, u32 cap) {
+    (void)find;
+    if (name && cap) *name = 0;
+    return fail(18);
+}
+int WIN(FindVolumeClose, 4) FindVolumeClose(u32 find) { return (void)find, fail(6); }
+
+#include "multimedia_io.h"
 
 // No waveform device beside DirectSound: both would share one mixer queue.
 u32 WIN(waveOutGetNumDevs, 0) waveOutGetNumDevs(void) { return 0; }

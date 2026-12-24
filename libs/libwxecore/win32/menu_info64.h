@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// MENUITEMINFO updates, default items and menu templates for PE32+.
+// MENUITEMINFO updates, default items and menu templates.
 enum { MF_BY_POSITION = 0x400, MFS_DEFAULT_ITEM = 0x1000, MIIM_STATE_ = 1, MIIM_ID_ = 2, MIIM_SUBMENU_ = 4, MIIM_CHECKS_ = 8,
        MIIM_TYPE_ = 0x10, MIIM_DATA_ = 0x20, MIIM_STRING_ = 0x40, MIIM_BITMAP_ = 0x80, MIIM_FTYPE_ = 0x100 };
 static int put_info(uintptr_t h, u32 item, int by_position, const MenuItemInfo *info, int insert) {
@@ -110,7 +110,11 @@ int WIN(InsertMenuItemA, 16) InsertMenuItemA(uintptr_t h, u32 item, int by_posit
 int WIN(SetMenuItemInfoA, 16) SetMenuItemInfoA(uintptr_t h, u32 item, int by_position, const MenuItemInfo *info) {
     return put_info_ansi(h, item, by_position, info, 0);
 }
+#ifdef _M_IX86
+int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+#else
 DISPATCH_IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+#endif
 int WIN(GetMenuStringA, 20) GetMenuStringA(uintptr_t h, u32 item, char *out, int cap, u32 flags) {
     int n = GetMenuStringW(h, item, NULL, 0, flags);
     u16 *wide = malloc(((size_t)n + 1) * 2);
@@ -165,9 +169,15 @@ u32 WIN(GetMenuDefaultItem, 12) GetMenuDefaultItem(uintptr_t h, u32 by_position,
 }
 
 // ---- RT_MENU templates, both the classic and the extended form
+#ifdef _M_IX86
+void *__stdcall FindResourceW(uintptr_t, const u16 *, const u16 *);
+void *__stdcall LoadResource(uintptr_t, void *);
+u32 __stdcall SizeofResource(uintptr_t, void *);
+#else
 void *FindResourceW(uintptr_t, const u16 *, const u16 *);
 void *LoadResource(uintptr_t, void *);
 u32 SizeofResource(uintptr_t, void *);
+#endif
 typedef struct { const u16 *at, *end, *base; } Template;
 static const u16 *template_text(Template *t) {
     const u16 *s = t->at;

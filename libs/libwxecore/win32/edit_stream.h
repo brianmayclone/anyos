@@ -10,15 +10,25 @@ static int edit_stream_in(u32 hwnd, u32 format, EditStream32 *stream) {
     if (!stream) return 0;
     stream->error = 87;
     if (!stream->read || (format != 1 && format != 17 && format != 2)) return 0;
-    const u32 limit = 131072;
-    u8 *bytes = malloc(limit + 1);
+    // Pictures make an RTF document far larger than its text.
+    const u32 shown = 512 << 10, limit = format == 2 ? 32 << 20 : shown;
+    u32 room = 65536;
+    u8 *bytes = malloc(room);
     if (!bytes) { stream->error = 8; return 0; }
     u16 *text = NULL;
     int result = 0;
     u32 received = 0;
     do {
-        u32 n = 0, ask = limit + 1 - received;
-        if (ask > 4096) ask = 4096;
+        enum { BLOCK = 4096 };
+        if (room - received < BLOCK) {
+            u8 *more = malloc(2 * room);
+            if (!more) { stream->error = 8; goto done; }
+            for (u32 i = 0; i < received; ++i) more[i] = bytes[i];
+            free(bytes);
+            bytes = more;
+            room *= 2;
+        }
+        u32 n = 0, ask = BLOCK;
         u32 err = stream->read(stream->cookie, bytes + received, ask, &n);
         if (err) { stream->error = err; goto done; }
         stream->error = 13;
@@ -28,9 +38,9 @@ static int edit_stream_in(u32 hwnd, u32 format, EditStream32 *stream) {
     } while (1);
     const void *input = bytes;
     if (format == 2) { // SF_RTF
-        text = malloc(limit);
+        text = malloc(shown);
         if (!text) { stream->error = 8; goto done; }
-        int units = rtf_text(bytes, received, text, limit / 2);
+        int units = rtf_text(bytes, received, text, shown / 2);
         if (units < 0) goto done;
         input = text;
         received = 2 * units;

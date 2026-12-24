@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Win64 legacy common controls. Register real child classes in the same
-// process as the toolbar. All item handles, labels and AVI frames stay here.
+// Legacy common controls. Register real child classes in the process. All item handles, labels and AVI frames stay here.
 #pragma once
+#ifdef _M_X64
 #include "resource.h"
 uintptr_t WIN(SetTimer, 16) SetTimer(uintptr_t, uintptr_t, u32, uintptr_t);
 int WIN(KillTimer, 8) KillTimer(uintptr_t, uintptr_t);
+#endif
 
 enum LegacyClass { HEADER_CTL, TREE_CTL, TRACK_CTL, SPIN_CTL, HOTKEY_CTL, ANIMATE_CTL };
 typedef struct {
@@ -24,8 +25,15 @@ typedef struct {
     LegacyItem *items;
     LegacyClip *clip;
 } LegacyControl;
+#ifdef _M_X64
 #include "classic_avi64.h"
+#endif
 
+// The part of a length that a position between two ends covers. The PE32
+// build has no 64-bit integer division.
+static int legacy_scale(int position, int low, int high, double length) {
+    return (int)(((double)position - low) * length / ((double)high - low));
+}
 static void legacy_box(uintptr_t dc, int x, int y, int w, int h, u32 color) {
     int rect[] = {x, y, x + w, y + h};
     SetBkColor(dc, color);
@@ -44,7 +52,11 @@ static int legacy_depth(LegacyControl *c, int index) {
     }
     return depth;
 }
+#ifdef _M_IX86
+static void legacy_draw(uintptr_t h, uintptr_t target, LegacyControl *c, enum LegacyClass kind) {
+#else
 static void legacy_paint(uintptr_t h, LegacyControl *c, enum LegacyClass kind) {
+#endif
     int rect[4];
     if (!GetClientRect(h, rect)) return;
     int width = rect[2], height = rect[3];
@@ -60,7 +72,7 @@ static void legacy_paint(uintptr_t h, LegacyControl *c, enum LegacyClass kind) {
         legacy_box(dc, 0, 0, width, height, GetSysColor(kind == TREE_CTL ? 5 : 15));
         if (kind == TRACK_CTL) {
             int x = c->high == c->low ? 0 :
-                (int)(((int64_t)c->position - c->low) * (width - 8) / ((int64_t)c->high - c->low));
+                legacy_scale(c->position, c->low, c->high, width - 8);
             legacy_box(dc, 0, height/2, width, 2, GetSysColor(16));
             legacy_box(dc, x, 1, 8, height - 2, GetSysColor(13));
         } else if (kind == SPIN_CTL) {
@@ -98,17 +110,30 @@ static void legacy_paint(uintptr_t h, LegacyControl *c, enum LegacyClass kind) {
                 }
             }
         }
+#ifdef _M_IX86
+        BitBlt(target, 0, 0, width, height, dc, 0, 0, 0xcc0020);
+#else
         int w, v, pitch;
         u32 *pixels = wxe_dc_pixels(dc, &w, &v, &pitch);
         if (pixels && w == width && v == height && pitch == w) {
             if (c->clip) legacy_clip_draw(c->clip, pixels, w, v);
             WxeControlPixels(h, w, v, pixels);
         }
+#endif
         SelectObject(dc, old);
     }
     DeleteDC(dc);
     if (bitmap) DeleteObject(bitmap);
 }
+#ifdef _M_IX86
+static void legacy_paint(uintptr_t h, LegacyControl *c, enum LegacyClass kind) {
+    u32 paint[16];
+    uintptr_t dc = BeginPaint(h, paint);
+    if (!dc) return;
+    legacy_draw(h, dc, c, kind);
+    EndPaint(h, paint);
+}
+#endif
 
 static void legacy_label(LegacyItem *item, const u16 *s) {
     if (!s || (uintptr_t)s == UINTPTR_MAX) return;
@@ -140,7 +165,9 @@ typedef struct {
     uintptr_t data;
 } LegacyTreeItem;
 
+#ifdef _M_X64
 DISPATCH_IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+#endif
 
 // NMTREEVIEW uses native-width item and data fields. Copy both items
 // before calling the parent, which may delete the tree while handling it.
@@ -148,7 +175,11 @@ static void legacy_selected(uintptr_t h, LegacyControl *c, uintptr_t previous, u
     if (previous == c->selected) return;
     struct {
         uintptr_t hwnd, id;
-        u32 code, padding, action;
+        u32 code;
+#ifdef _M_X64
+        u32 padding;
+#endif
+        u32 action;
         LegacyTreeItem old, current;
         int x, y;
     } n = {.hwnd = h, .id = GetWindowLongPtrW(h, -12),
@@ -174,7 +205,7 @@ static uintptr_t legacy_tree(LegacyControl *c, u32 m, uintptr_t w, uintptr_t l) 
         uintptr_t parent = *(uintptr_t *)l;
         if (parent == (uintptr_t)-65536) parent = 0;
         if (parent && legacy_find(c, parent) < 0) return 0;
-        LegacyTreeItem *src = (LegacyTreeItem *)(l + 16);
+        LegacyTreeItem *src = (LegacyTreeItem *)(l + 2 * sizeof(uintptr_t));
         LegacyItem item = {.id = ++c->sequence, .parent = parent};
         if (!c->notify_format) c->notify_format = m == 0x1100 ? 1 : 2;
         if (src->mask & 1) {
@@ -273,7 +304,7 @@ static uintptr_t legacy_change(LegacyControl *c, enum LegacyClass k, u32 m, uint
         if (m == 0x120a && l) { // HDM_INSERTITEMW
             LegacyItem item = {.width = 64};
             if (*(u32 *)l & 1) item.width = ((int *)l)[1];
-            if (*(u32 *)l & 2) legacy_label(&item, ((const u16 **)l)[1]);
+            if (*(u32 *)l & 2) legacy_label(&item, *(const u16 **)(l + 8));
             if (item.width < 0 || item.width > 65535 || w > INT32_MAX) return UINTPTR_MAX;
             int index = w > (uintptr_t)c->count ? c->count : (int)w;
             return legacy_insert(c, index, &item) ? (uintptr_t)index : UINTPTR_MAX;
@@ -339,19 +370,23 @@ static uintptr_t legacy_proc(enum LegacyClass kind, uintptr_t h, u32 m, uintptr_
     if (m == 0x82) {
         SetWindowLongPtrW(h, 0, 0);
         if (c->items) free(c->items);
+#ifdef _M_X64
         if (c->clip) legacy_clip_close(h, c);
+#endif
         free(c);
         return 0;
     }
     if (m == 15) { legacy_paint(h, c, kind); return 0; }
+#ifdef _M_X64
     if (kind == ANIMATE_CTL && (m == 0x113 || (m >= 0x464 && m <= 0x468)))
         return legacy_animate(h, c, m, w, l);
+#endif
     uintptr_t previous = c->selected;
     if (m == 0x201) {
         int r[4], x = (int16_t)l, y = (int16_t)(l >> 16);
         if (!GetClientRect(h, r) || r[2] <= 0 || x < 0 || y < 0 || x >= r[2] || y >= r[3]) return 0;
         if (kind == TRACK_CTL) {
-            c->position = c->low + ((int64_t)c->high - c->low) * x / (r[2] > 1 ? r[2]-1 : 1);
+            c->position = c->low + legacy_scale(x, 0, r[2] > 1 ? r[2]-1 : 1, (double)c->high - c->low);
         } else if (kind == SPIN_CTL) {
             legacy_change(c, kind, 0x100, y < r[3]/2 ? 38 : 40, 0);
         } else if (kind == TREE_CTL) {
@@ -375,8 +410,13 @@ static uintptr_t legacy_proc(enum LegacyClass kind, uintptr_t h, u32 m, uintptr_
     }
     return DefWindowProcW(h, m, w, l);
 }
+#ifdef _M_IX86
+#define LEGACY_CALL __stdcall
+#else
+#define LEGACY_CALL
+#endif
 #define LEGACY_PROC(kind) \
-    static uintptr_t proc_##kind(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) { \
+    static uintptr_t LEGACY_CALL proc_##kind(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) { \
         return legacy_proc(kind, h, m, w, l); \
     }
 LEGACY_PROC(HEADER_CTL)
@@ -384,29 +424,47 @@ LEGACY_PROC(TREE_CTL)
 LEGACY_PROC(TRACK_CTL)
 LEGACY_PROC(SPIN_CTL)
 LEGACY_PROC(HOTKEY_CTL)
+#ifdef _M_X64
 LEGACY_PROC(ANIMATE_CTL)
+#endif
 #undef LEGACY_PROC
 
+#ifdef _M_IX86
+enum { LIST_GROUP = 1 << 16 }; // apart from the documented ICC_ bits
+#include "list_box.h"
+#endif
 static int legacy_register(u32 groups) {
     static const struct {
         u32 group;
         const u16 *name;
-        uintptr_t (*proc)(uintptr_t, u32, uintptr_t, uintptr_t);
+        uintptr_t(LEGACY_CALL *proc)(uintptr_t, u32, uintptr_t, uintptr_t);
     } classes[] = {
         {1, L"SysHeader32", proc_HEADER_CTL},
         {2, L"SysTreeView32", proc_TREE_CTL},
         {4, L"msctls_trackbar32", proc_TRACK_CTL},
         {16, L"msctls_updown32", proc_SPIN_CTL},
         {64, L"msctls_hotkey32", proc_HOTKEY_CTL},
+#ifdef _M_IX86
+        {LIST_GROUP, L"ListBox", list_proc_w},
+#endif
+#ifdef _M_X64
         {128, L"SysAnimate32", proc_ANIMATE_CTL},
+#endif
     };
+#ifdef _M_IX86
+    enum { DOUBLE_CLICKS = 8 };
+#endif
     static u32 guard, registered;
     while (__atomic_exchange_n(&guard, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause();
     int ok = 1;
     for (unsigned i = 0; i < sizeof classes / sizeof classes[0]; i++) {
         if (!(classes[i].group & groups & ~registered)) continue;
+#ifdef _M_IX86
+        u32 wc[12] = {48, 0x4000 | (classes[i].group == LIST_GROUP ? DOUBLE_CLICKS : 0), (u32)classes[i].proc, 0, 8, 0, 0, 0, 16, 0, (u32)classes[i].name, 0};
+#else
         uintptr_t wc[10] = {80 | (0x4000ull << 32), (uintptr_t)classes[i].proc, 8ull << 32, 0, 0, 0, 16, 0,
                             (uintptr_t)classes[i].name, 0};
+#endif
         if (!RegisterClassExW(wc)) { ok = 0; break; }
         registered |= classes[i].group;
     }

@@ -895,6 +895,15 @@ int WIN(Direct3DCreate9Ex, 8) Direct3DCreate9Ex(u32 sdk, void **out) {
     return create ? create(sdk, out) : (int)UNAVAILABLE;
 }
 
+// Marks for a graphics debugger, which is never attached.
+void WIN(D3DPERF_SetOptions, 4) D3DPERF_SetOptions(u32 options) { (void)options; }
+u32 WIN(D3DPERF_GetStatus, 0) D3DPERF_GetStatus(void) { return 0; }
+int WIN(D3DPERF_QueryRepeatFrame, 0) D3DPERF_QueryRepeatFrame(void) { return 0; }
+int WIN(D3DPERF_BeginEvent, 8) D3DPERF_BeginEvent(u32 color, const u16 *name) { return (void)color, (void)name, -1; }
+int WIN(D3DPERF_EndEvent, 0) D3DPERF_EndEvent(void) { return -1; }
+void WIN(D3DPERF_SetMarker, 8) D3DPERF_SetMarker(u32 color, const u16 *name) { (void)color, (void)name; }
+void WIN(D3DPERF_SetRegion, 8) D3DPERF_SetRegion(u32 color, const u16 *name) { (void)color, (void)name; }
+
 Object *WIN(Direct3DCreate9, 4) Direct3DCreate9(u32 sdk) {
     if ((sdk & 0x7fffffffu) != 32)
         return NULL;

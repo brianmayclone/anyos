@@ -37,6 +37,16 @@ int WIN(OpenPrinterW, 12) OpenPrinterW(const u16 *name, u32 *handle, const void 
     return OpenPrinterA((const char *)name, handle, defaults);
 }
 int WIN(ClosePrinter, 4) ClosePrinter(u32 handle) { return (void)handle, refuse(BAD_HANDLE); }
+int WIN(DocumentPropertiesW, 24)
+DocumentPropertiesW(u32 window, u32 handle, const u16 *name, void *out, const void *in, u32 mode) {
+    (void)window, (void)handle, (void)name, (void)out, (void)in, (void)mode;
+    refuse(BAD_HANDLE);
+    return -1;
+}
+int WIN(DocumentPropertiesA, 24)
+DocumentPropertiesA(u32 window, u32 handle, const char *name, void *out, const void *in, u32 mode) {
+    return (void)name, DocumentPropertiesW(window, handle, NULL, out, in, mode);
+}
 int WIN(EnumPortsA, 24) EnumPortsA(const char *name, u32 level, void *out, u32 size, u32 *needed, u32 *count) {
     return (void)name, (void)level, (void)out, (void)size, list(needed, count);
 }

@@ -254,7 +254,8 @@ pub const LM_SETITEM: u32 = 0x702;
 pub const LM_GETITEM: u32 = 0x703;
 pub const LINK_ID_BYTES: usize = 48 * 2;
 pub const LINK_TEXT_BYTES: usize = LINK_ID_BYTES + 2084 * 2;
-pub const TEXT_CAP: usize = 64 * 1024;
+/// Long enough for a license in many languages.
+pub const TEXT_CAP: usize = 256 * 1024;
 pub const PIXELS: usize = 4096 + TEXT_CAP;
 
 /// One request at a time from the owning PE thread. The host writes the

@@ -197,11 +197,15 @@ static int query_class(Handle instance, const void *key, void *out, int wide, in
         // The arrow cursor, no icon, no background: controls paint themselves.
         Extended info = {.size = sizeof info, .style = builtin_classes[base].style,
                          .proc = U(wide ? builtin_classes[base].proc : builtin_classes[base].proc_a),
+                         .window_extra = CONTROL_EXTRA,
                          .instance = instance, .cursor = LoadCursorW(0, (const u16 *)32512),
                          .name = wide ? (Handle)builtin_classes[base].name : (Handle)builtin_classes[base].ansi};
+        __atomic_store_n(&queried_control, base + 1, __ATOMIC_RELAXED);
         __builtin_memcpy(out, extended ? &info.size : &info.style, extended ? sizeof info : 40);
         return 1;
     }
+    if ((Handle)key == LISTBOX_ATOM) key = L"ListBox";
+    if ((Handle)key >= 65536) wxe_classic_class(key);
 #endif
     lock();
     u32 index = WxeLookupClassW(key, instance) - FIRST_ATOM;
@@ -219,6 +223,9 @@ static int query_class(Handle instance, const void *key, void *out, int wide, in
         SetLastError(1113);
         return 0;
     }
+#ifdef _M_IX86
+    if (!wide) result.proc = wxe_ansi_proc(result.proc);
+#endif
     result.name = wide ? (Handle)slot->name : (Handle)ansi_name[index];
     if (result.menu >= 65536)
         result.menu = wide ? (Handle)slot->menu : (Handle)ansi_menu[index];

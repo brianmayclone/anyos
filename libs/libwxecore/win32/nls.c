@@ -180,6 +180,9 @@ u16 WIN(GetUserDefaultLangID, 0) GetUserDefaultLangID(void) { return user_langua
 u16 WIN(GetSystemDefaultUILanguage, 0) GetSystemDefaultUILanguage(void) { return 0x409; }
 u16 WIN(GetUserDefaultUILanguage, 0) GetUserDefaultUILanguage(void) { return user_language(1); }
 u32 WIN(GetUserDefaultLCID, 0) GetUserDefaultLCID(void) { return user_language(0); }
+u32 WIN(ConvertDefaultLocale, 4) ConvertDefaultLocale(u32 locale) {
+    return !locale || locale == 0x400 || locale == 0x800 ? GetUserDefaultLCID() : locale;
+}
 u32 WIN(GetSystemDefaultLCID, 0) GetSystemDefaultLCID(void) { return 0x409; }
 
 static const struct {
@@ -1146,18 +1149,20 @@ WIN(CharLowerA, 4) char *CharLowerA(char *s) { return map_user_ansi(s, 0); }
 // Unlike CharLowerA, every byte in the caller's span participates,
 // including embedded NULs. Never append a terminator or complete a split
 // UTF-8 sequence from bytes outside the buffer.
-u32 WIN(CharLowerBuffA, 8) CharLowerBuffA(char *text, u32 count) {
+static u32 map_buffer_ansi(char *text, u32 count, int upper) {
     if (!text || !count) return 0;
     int utf8 = utf8_page(0);
     u8 *bytes = (u8 *)text;
     u32 written = 0;
     for (u32 i = 0; i < count;) {
         unsigned n = utf8 ? bounded_char_bytes(bytes + i, count - i) : 1;
-        written += map_ansi_char(bytes + written, bytes + i, n, utf8, 0);
+        written += map_ansi_char(bytes + written, bytes + i, n, utf8, upper);
         i += n;
     }
     return written;
 }
+u32 WIN(CharLowerBuffA, 8) CharLowerBuffA(char *text, u32 count) { return map_buffer_ansi(text, count, 0); }
+u32 WIN(CharUpperBuffA, 8) CharUpperBuffA(char *text, u32 count) { return map_buffer_ansi(text, count, 1); }
 #endif
 
 // Both ANSI entry points take an LCID. Use the locale's ANSI page even on

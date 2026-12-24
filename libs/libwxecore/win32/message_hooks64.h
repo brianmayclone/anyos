@@ -7,7 +7,11 @@ enum {
     MOUSE_HOOK = 7, RETURN_HOOK = 12, MESSAGE_HOOKS = 128
 };
 enum { CBT_CREATE = 3, CBT_DESTROY = 4, CBT_FOCUS = 9 };
+#ifdef _M_IX86
+typedef uintptr_t(__stdcall *MessageHookProc)(int, uintptr_t, uintptr_t);
+#else
 typedef uintptr_t (*MessageHookProc)(int, uintptr_t, uintptr_t);
+#endif
 typedef struct {
     uintptr_t id;
     u32 tid;
@@ -39,6 +43,9 @@ uintptr_t WIN(SetWindowsHookExW, 16)
         return fail(1427);
     if (!tid || type < FILTER_HOOK || type > MOUSE_HOOK + 5 || !(1u << (type + 1) & 0x21f9))
         return fail(50);
+#ifdef _M_IX86
+    if (type == CBT_HOOK) return fail(50); // the PE32 window code has no creation event yet
+#endif
     if (!ensure_queue())
         return 0;
     enter();
@@ -125,10 +132,12 @@ int WIN(CallMsgFilterA, 8) CallMsgFilterA(WinMessage *msg, int code) { return Ca
 
 // A new window is announced before its first message. The hook may replace
 // its procedure; a nonzero answer refuses the window.
+#ifdef _M_X64
 static int creation_refused(uintptr_t h, const void *create) {
     const struct { const void *create; uintptr_t after; } info = {create, 0};
     return run_hook(CBT_HOOK, CBT_CREATE, h, (uintptr_t)&info) != 0;
 }
+#endif
 
 // True if a hook keeps this message from the program.
 static int input_refused(const WinMessage *m, int removed) {

@@ -170,6 +170,20 @@ enum { INVALID_PARAMETER = 87, INVALID_FLAGS = 1004 };
 
 // Negative counts use the terminating NUL. For counted strings an embedded
 // NUL is data and a zero count must not access the buffer at all.
+enum { IGNORE_KANA = 0x10000, IGNORE_WIDTH = 0x20000 };
+// Hiragana and katakana, full and half width forms compare equal on request.
+static Unit same_script(Unit c, unsigned flags) {
+    static const Unit half[] = u"\u30fb\u30f2\u30a1\u30a3\u30a5\u30a7\u30a9\u30e3\u30e5\u30e7\u30c3\u30fc"
+        u"\u30a2\u30a4\u30a6\u30a8\u30aa\u30ab\u30ad\u30af\u30b1\u30b3\u30b5\u30b7\u30b9\u30bb\u30bd\u30bf\u30c1\u30c4"
+        u"\u30c6\u30c8\u30ca\u30cb\u30cc\u30cd\u30ce\u30cf\u30d2\u30d5\u30d8\u30db\u30de\u30df\u30e0\u30e1\u30e2\u30e4"
+        u"\u30e6\u30e8\u30e9\u30ea\u30eb\u30ec\u30ed\u30ef\u30f3\u309b\u309c";
+    if (flags & IGNORE_WIDTH) {
+        if (c >= 0xff01 && c <= 0xff5e) c -= 0xfee0;
+        else if (c == 0x3000) c = ' ';
+        else if (c >= 0xff65 && c <= 0xff9f) c = half[c - 0xff65];
+    }
+    return flags & IGNORE_KANA && c >= 0x30a1 && c <= 0x30f6 ? c - 0x60 : c;
+}
 static int compare(const Unit *a, int na, const Unit *b, int nb, int fold, int linguistic) {
     if (!a || !b) {
         SetLastError(INVALID_PARAMETER);
@@ -181,7 +195,7 @@ static int compare(const Unit *a, int na, const Unit *b, int nb, int fold, int l
         int endb = !nb || (nb < 0 && !*b);
         if (enda || endb)
             return enda == endb ? secondary : enda ? LESS : GREATER;
-        Unit x = *a++, y = *b++;
+        Unit x = same_script(*a++, linguistic), y = same_script(*b++, linguistic);
         if (na > 0) na--;
         if (nb > 0) nb--;
         if (x == y) continue;
@@ -221,11 +235,12 @@ API(CompareStringEx, 36) int CompareStringEx(const Unit *locale, unsigned flags,
         SetLastError(INVALID_PARAMETER);
         return 0;
     }
-    if (flags & ~(IGNORE_CASE | LINGUISTIC_IGNORE_CASE | STRING_SORT | LINGUISTIC_CASING)) {
+    if (flags & ~(IGNORE_CASE | LINGUISTIC_IGNORE_CASE | STRING_SORT | LINGUISTIC_CASING | IGNORE_KANA | IGNORE_WIDTH)) {
         SetLastError(INVALID_FLAGS);
         return 0;
     }
-    return compare(a, na, b, nb, flags & (IGNORE_CASE | LINGUISTIC_IGNORE_CASE) ? IGNORE_CASE : 0, 1);
+    return compare(a, na, b, nb, flags & (IGNORE_CASE | LINGUISTIC_IGNORE_CASE) ? IGNORE_CASE : 0,
+                   1 | (flags & (IGNORE_KANA | IGNORE_WIDTH)));
 }
 
 // Keep the LCID and locale-name APIs on the same comparison path on

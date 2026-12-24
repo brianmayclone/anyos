@@ -315,8 +315,9 @@ typedef u32 (__stdcall *WindowProc32)(u32, u32, u32, u32);
 u32 WIN(CallWindowProcW, 20) CallWindowProcW(WindowProc32 proc, u32 h, u32 m, u32 w, u32 l) {
     return proc ? proc(h, m, w, l) : fail(87);
 }
+extern u32 wxe_ansi_proc(u32);
 u32 WIN(CallWindowProcA, 20) CallWindowProcA(WindowProc32 proc, u32 h, u32 m, u32 w, u32 l) {
-    return CallWindowProcW(proc, h, m, w, l);
+    return CallWindowProcW((WindowProc32)wxe_ansi_proc((u32)proc), h, m, w, l);
 }
 
 #else
@@ -346,6 +347,11 @@ static int mdi_show(uintptr_t, int);
 #else
 int __stdcall GetWindowRect(uintptr_t, void *);
 int __stdcall IsWindow(uintptr_t);
+short __stdcall GetKeyState(int);
+int __stdcall SendMessageW(u32, u32, u32, u32);
+void *malloc(size_t);
+#include "message_hooks64.h"
+#include "accelerator64.h"
 #include "dwm.h"
 #include "uxtheme.h"
 #endif
@@ -396,6 +402,12 @@ int __stdcall InvalidateRect(u32, const int *, int);
 int __stdcall UpdateWindow(u32);
 typedef Owner SendBinding;
 static SendBinding *send_binding(uintptr_t h) { return find_window(h); }
+int __stdcall DefWindowProcA(u32, u32, u32, u32);
+int __stdcall DefWindowProcW(u32, u32, u32, u32);
+u32 __stdcall GetWindow(u32, u32);
+int __stdcall ShowWindow(u32, int);
+typedef int(__stdcall *EnumOwnProc)(uintptr_t, intptr_t);
+int __stdcall EnumWindows(EnumOwnProc, intptr_t);
 #include "sent.h"
 
 // Resolve ownership while the window table is locked. The shared send
@@ -408,8 +420,93 @@ static uintptr_t control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, i
     leave();
     if (serial)
         return send_to_owner((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, serial);
-    return wxe_local_send(h, m, w, l, wide);
+    if (!h || !__atomic_load_n(&hook_count, __ATOMIC_ACQUIRE)) return wxe_local_send(h, m, w, l, wide);
+    const struct { uintptr_t l, w; u32 msg; uintptr_t hwnd; } call = {l, w, m, h};
+    run_hook(CALL_HOOK, 0, 1, (uintptr_t)&call);
+    uintptr_t result = wxe_local_send(h, m, w, l, wide);
+    const struct { uintptr_t result, l, w; u32 msg; uintptr_t hwnd; } info = {result, l, w, m, h};
+    run_hook(RETURN_HOOK, 0, 1, (uintptr_t)&info);
+    return result;
 }
+// Notifications and bounded calls reach the windows of this process.
+typedef struct { WinMessage m; int wide, bounded, ok; u32 ms; } Delivery;
+static int __stdcall deliver_to(uintptr_t h, intptr_t data) {
+    Delivery *d = (Delivery *)data;
+    WinMessage m = d->m;
+    m.h = h;
+    enter();
+    Owner *o = find_window(h);
+    u32 serial = o ? o->serial : 0, tid = o ? o->tid : 0;
+    leave();
+    if (!tid) d->ok = fail(1400);
+    else if (tid == me()) d->m.ticks = control_message(h, m.msg, m.w, m.l, d->wide);
+    else if (!d->bounded) d->ok &= queue_send(m, d->wide, serial, 1) != 0;
+    else {
+        int done = 1;
+        d->m.ticks = queue_bounded(m, d->wide, serial, 0, SEND_MESSAGE, d->ms, &done);
+        d->ok &= done;
+    }
+    return 1;
+}
+static int deliver_all(Delivery *d) {
+    if (d->m.h == 0xffff) return EnumWindows(deliver_to, (intptr_t)d) && (d->bounded || d->ok);
+    deliver_to(d->m.h, (intptr_t)d);
+    return d->ok;
+}
+static int notify_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
+    // System messages carrying caller-owned buffers cannot outlive this call.
+    switch (m) {
+    case 1: case 0x0c: case 0x0d: case 0x1a: case 0x1b: case 0x24: case 0x2b: case 0x2c: case 0x2d: case 0x39:
+    case 0x46: case 0x47: case 0x4a: case 0x4e: case 0x53: case 0x7c: case 0x7d: case 0x81: case 0x83:
+    case 0x214: case 0x216: case 0x2e0: return fail(1159);
+    }
+    return deliver_all(&(Delivery){{.h = h, .msg = m, .w = w, .l = l}, wide, 0, 1, 0});
+}
+int WIN(SendNotifyMessageW, 16) SendNotifyMessageW(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    return notify_message(h, m, w, l, 1);
+}
+int WIN(SendNotifyMessageA, 16) SendNotifyMessageA(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    return notify_message(h, m, w, l, 0);
+}
+static int message_timeout(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, u32 ms, uintptr_t *out, int wide) {
+    Delivery d = {{.h = h, .msg = m, .w = w, .l = l}, wide, 1, 1, ms};
+    int ok = deliver_all(&d);
+    if (out) *out = ok && h != 0xffff ? d.m.ticks : 0;
+    return ok;
+}
+// Hung receivers are only recognised by the timeout, so the flags do not matter.
+int WIN(SendMessageTimeoutW, 28) SendMessageTimeoutW(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, u32 flags, u32 ms, uintptr_t *out) {
+    return (void)flags, message_timeout(h, m, w, l, ms, out, 1);
+}
+int WIN(SendMessageTimeoutA, 28) SendMessageTimeoutA(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, u32 flags, u32 ms, uintptr_t *out) {
+    return (void)flags, message_timeout(h, m, w, l, ms, out, 0);
+}
+// Releases the sender of the innermost message this thread is handling.
+int WIN(ReplyMessage, 4) ReplyMessage(uintptr_t result) {
+    enter();
+    Sent *s = NULL;
+    for (unsigned i = 0; i < THREADS; ++i)
+        if (sends[i].state == SENT_RUNNING && sends[i].target == me() && (!s || sends[i].ticket > s->ticket)) s = sends + i;
+    int waiting = s && s->sender;
+    if (waiting) finish_send(s, result, SENT_DONE);
+    leave();
+    return waiting;
+}
+static int __stdcall show_popup(uintptr_t h, intptr_t data) {
+    const uintptr_t *owner = (const uintptr_t *)data;
+    if (GetWindow(h, 4) == owner[0]) ShowWindow(h, owner[1] ? 8 : 0);
+    return 1;
+}
+int WIN(ShowOwnedPopups, 8) ShowOwnedPopups(uintptr_t h, int show) {
+    const uintptr_t owner[2] = {h, show};
+    return IsWindow(h) ? (EnumWindows(show_popup, (intptr_t)owner), 1) : fail(1400);
+}
+// There is no MDICLIENT class, so frames and documents are ordinary windows.
+int WIN(DefFrameProcA, 20) DefFrameProcA(u32 h, u32 client, u32 m, u32 w, u32 l) { return (void)client, DefWindowProcA(h, m, w, l); }
+int WIN(DefFrameProcW, 20) DefFrameProcW(u32 h, u32 client, u32 m, u32 w, u32 l) { return (void)client, DefWindowProcW(h, m, w, l); }
+int WIN(DefMDIChildProcA, 16) DefMDIChildProcA(u32 h, u32 m, u32 w, u32 l) { return DefWindowProcA(h, m, w, l); }
+int WIN(DefMDIChildProcW, 16) DefMDIChildProcW(u32 h, u32 m, u32 w, u32 l) { return DefWindowProcW(h, m, w, l); }
+int WIN(TranslateMDISysAccel, 8) TranslateMDISysAccel(u32 client, const void *message) { return (void)client, (void)message, 0; }
 
 int WIN(SendMessageW, 16) SendMessageW(u32 h, u32 m, u32 w, u32 l) {
     return control_message(h, m, w, l, 1);
@@ -543,6 +640,13 @@ u32 wxe_window_proc(u32 h) {
     leave();
     return proc;
 }
+u32 wxe_own_proc(u32 h) {
+    enter();
+    Owner *owner = find_window(h);
+    u32 proc = owner && owner->tid == me() ? owner->info.proc : 0;
+    leave();
+    return proc;
+}
 extern int __stdcall wxe_control_w(u32, u32, u32, u32);
 extern int __stdcall wxe_control_a(u32, u32, u32, u32);
 extern int wxe_base_class(u32);
@@ -614,6 +718,7 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
     if (index == GWL_WNDPROC) {
         if (!old)
             old = wide ? U(wxe_control_w) : U(wxe_control_a);
+        if (!wide) old = wxe_ansi_proc(old);
         if (value == U(wxe_control_w) || value == U(wxe_control_a) || wxe_base_class(value) >= 0)
             value = 0;
     }
@@ -1123,6 +1228,9 @@ static void release_queue(void *token) {
     discard(tid, 0);
     leave();
 #ifdef _M_IX86
+    enter();
+    release_message_hooks(tid);
+    leave();
     extern void wxe_release_thread_dcs(void);
     wxe_release_thread_dcs();
 #endif
@@ -1666,6 +1774,15 @@ static int poll_native(uintptr_t painting) {
     uint64_t event[6];
 #ifdef _M_IX86
     int status = wxe_call(0x14c, U(event), 0, 0, 0);
+    if (status == 1 && event[1] == 0x111 && event[3]) {
+        // The desktop reports a control through its top-level window. The
+        // notification belongs to the direct parent, e.g. a page.
+        enter();
+        Owner *control = find_window((u32)event[3]);
+        if (control && control->info.style & 0x40000000 && find_window(control->info.parent))
+            event[0] = control->info.parent;
+        leave();
+    }
     if (status == 1) confine_mouse(event);
 #else
     int status = WxeTryMessage(event);
@@ -2273,13 +2390,13 @@ static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 fl
         }
 #ifdef _M_X64
         menu_input(out->msg);
+#endif
         if (input_refused(out, flags & 1)) {
             if (flags & 1)
                 continue;
             return 0;
         }
         run_hook(GET_HOOK, 0, flags & 1, (uintptr_t)out);
-#endif
         return 1;
     }
 }

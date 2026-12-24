@@ -58,7 +58,8 @@ int WIN(SaveDC, 4) SaveDC(u32 dc) {
     enter_dc();
     d->saved[d->depth++] = (SavedDC){d->font, d->brush, d->pen, d->bitmap, d->text,
                                     d->background, d->dc_brush, d->dc_pen, d->opaque, d->stretch, d->brush_origin, d->palette,
-                                    d->window_org, d->viewport_org, d->position, d->align};
+                                    d->window_org, d->viewport_org, d->position, d->align,
+                                    d->clip, d->clipped, d->rop, d->fill_mode};
     leave_dc();
     return d->depth;
 }
@@ -92,6 +93,10 @@ int WIN(RestoreDC, 8) RestoreDC(u32 dc, int level) {
     d->brush_origin = s.brush_origin;
     d->position = s.position;
     d->align = s.align;
+    d->clip = s.clip;
+    d->clipped = s.clipped;
+    d->rop = s.rop;
+    d->fill_mode = s.fill_mode;
     discard_levels(d, index);
     leave_dc();
     return 1;
@@ -185,7 +190,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
     }
     Context *d = context(dst);
     if (!d) return 0;
-    if (op == 0xcc0020 && !x && !y && !sx && !sy && presents(d)) {
+    if (op == 0xcc0020 && !x && !y && !sx && !sy && !d->clipped && presents(d)) {
         // Pass a complete frame on directly. The service rejects any size
         // other than the client area, which then takes the general path.
         enter_dc();
@@ -225,8 +230,9 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
         if (!from) return 0;
     }
     // Clip in copy-relative coordinates to preserve source alignment.
-    int l = max_i(0, max_i(-x, -sx)), r = min_i(w, min_i(dw - x, sw - sx));
-    int t = max_i(0, max_i(-y, -sy)), b = min_i(h, min_i(dh - y, sh - sy));
+    Rect bounds = dc_bounds(d, dw, dh);
+    int l = max_i(0, max_i(bounds.left - x, -sx)), r = min_i(w, min_i(bounds.right - x, sw - sx));
+    int t = max_i(0, max_i(bounds.top - y, -sy)), b = min_i(h, min_i(bounds.bottom - y, sh - sy));
     if (l >= r || t >= b) {
         if (foreign) leave_dc();
         return 1;
@@ -295,10 +301,11 @@ int WIN(AlphaBlend, 44) AlphaBlend(u32 dst, int x, int y, int w, int h, u32 src,
         from = snapshot;
     }
     u32 alpha = function >> 16 & 255, premultiplied = function >> 24, opaque = d->local_pixels ? 0 : 0xff000000;
-    for (int j = max_i(0, -y); j < min_i(h, dh - y); ++j) {
+    Rect bounds = dc_bounds(d, dw, dh);
+    for (int j = max_i(0, bounds.top - y); j < min_i(h, bounds.bottom - y); ++j) {
         const u32 *line = from + (sy + (int)((u32)j * sh / h)) * iw + sx;
         u32 *out = to + (j + y) * dw + x;
-        for (int i = max_i(0, -x); i < min_i(w, dw - x); ++i) {
+        for (int i = max_i(0, bounds.left - x); i < min_i(w, bounds.right - x); ++i) {
             u32 pixel = line[(u32)i * sw / w], old = out[i], mixed = 0;
             u32 rest = 255 - (premultiplied ? ((pixel >> 24) * alpha + 127) / 255 : alpha);
             for (u32 shift = 0; shift < 32; shift += 8) {

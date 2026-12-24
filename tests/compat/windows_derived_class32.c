@@ -44,6 +44,18 @@ static U __stdcall picture(U h, U msg, U w, U l) {
     if (msg == 0x111f) return 77;
     return CallWindowProcW(chained, h, msg, w, l);
 }
+// A framework's procedure: it serves one message per window and installs the
+// procedure of the object, which gets everything from then on.
+static U first, later;
+static U __stdcall object_proc(U h, U msg, U w, U l) {
+    if (msg == 1) ++later;
+    return CallWindowProcW(chained, h, msg, w, l);
+}
+static U __stdcall first_proc(U h, U msg, U w, U l) {
+    if (++first > 1) ExitProcess(21);
+    SetWindowLongW(h, -4, (U)object_proc);
+    return object_proc(h, msg, w, l);
+}
 static U __stdcall frame_proc(U h, U msg, U w, U l) {
     if (msg == 0x2b && w == 9) drawn = *(U *)l; // WM_DRAWITEM
     return DefWindowProcW(h, msg, w, l);
@@ -97,5 +109,12 @@ void mainCRTStartup(void) {
         }
         if (drawn != 5 || !DestroyWindow(child)) ExitProcess(19); // ODT_STATIC
     }
+    if (!GetClassInfoW(0, L"Edit", other)) ExitProcess(22);
+    chained = other[1];
+    other[1] = (U)first_proc;
+    other[9] = (U)L"ProbeObject";
+    if (!RegisterClassW(other)) ExitProcess(23);
+    U field = CreateWindowExW(0, L"ProbeObject", L"Field", 0x50000000, 20, 20, 90, 24, top, 9, 0, 0);
+    if (!field || first != 1 || later != 1 || GetWindowTextW(field, name, 32) != 5) ExitProcess(24);
     ExitProcess(DestroyWindow(top) ? 0 : 20);
 }

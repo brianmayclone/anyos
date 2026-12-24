@@ -19,6 +19,29 @@ pub(super) fn section_contains(data: &[u8], info: &PeImageInfo, rva: u32, len: u
     })
 }
 
+/// The TLS template. What a section has in memory but not in the file is zero;
+/// Delphi keeps the whole template in a section without file content.
+pub(super) fn initial_data(data: &[u8], info: &PeImageInfo, rva: u32, len: u32) -> Option<Vec<u8>> {
+    if let Some(off) = rva_to_file_offset(data, info, rva, len as usize) {
+        return Some(data[off..off + len as usize].to_vec());
+    }
+    if info.flat {
+        return None;
+    }
+    (0..info.section_count as usize).find_map(|i| {
+        let s = parse_section(data, info.sections_offset + i * 40).ok()?;
+        let skip = rva.checked_sub(s.virtual_address)?;
+        skip.checked_add(len).filter(|&end| end <= s.virtual_size)?;
+        let stored = s.raw_size.saturating_sub(skip).min(len) as usize;
+        let mut out = alloc::vec![0; len as usize];
+        if stored != 0 {
+            let off = (s.raw_ptr as usize).checked_add(skip as usize)?;
+            out[..stored].copy_from_slice(data.get(off..off.checked_add(stored)?)?);
+        }
+        Some(out)
+    })
+}
+
 /// Initialize every TLS slot before invoking any callback. Generate the
 /// startup code on separate pages and seal them before switching to ring 3.
 pub(super) fn install(
@@ -162,12 +185,8 @@ fn install_slot(
     module.slot = slot;
     module.size = size.max(1);
     if length != 0 {
-        let off =
-            rva_to_file_offset(data, info, rva(start, length)?, length as usize).ok_or(invalid)?;
-        copy_to_user_pd(pd, template, &data[off..off + length as usize]);
-        module
-            .initial
-            .extend_from_slice(&data[off..off + length as usize]);
+        module.initial = initial_data(data, info, rva(start, length)?, length as u32).ok_or(invalid)?;
+        copy_to_user_pd(pd, template, &module.initial);
     }
     copy_to_user_pd(pd, index, &slot.to_le_bytes());
     copy_to_user_pd(pd, SLOT_ARRAY + slot as u64 * 8, &template.to_le_bytes());

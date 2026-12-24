@@ -491,7 +491,6 @@ __declspec(dllexport) int CheckMenuRadioItem(uintptr_t h, u32 first, u32 last, u
     leave_tree();
     return found;
 }
-#include "menu_info64.h"
 u32 wxe_menu_count(void) {
     u32 count = 0;
     for (unsigned i = 0; i < 256; ++i)
@@ -499,3 +498,4 @@ u32 wxe_menu_count(void) {
     return count;
 }
 #endif
+#include "menu_info64.h"

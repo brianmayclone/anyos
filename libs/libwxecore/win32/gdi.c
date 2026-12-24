@@ -51,6 +51,8 @@ typedef struct {
     u32 palette;
     Point window_org, viewport_org, position;
     u32 align;
+    Rect clip; // in device pixels
+    int clipped, rop, fill_mode;
 } SavedDC;
 typedef struct {
     u32 handle, owner, surface, font, brush, pen, tid;
@@ -60,6 +62,8 @@ typedef struct {
     u32 palette;
     Point window_org, viewport_org, position;
     u32 align;
+    Rect clip; // in device pixels
+    int clipped, rop, fill_mode;
     u32 *local_pixels;
     u32 bitmap, stock_pixel;
     u32 width, height;
@@ -107,7 +111,7 @@ static u32 allocate_dc(u32 owner, u32 surface) {
                                 .pen = STOCK + 7,
                                 .background = 0xffffff,
                                 .dc_brush = 0xffffff,
-                                .opaque = 2, .stretch = 1};
+                                .opaque = 2, .stretch = 1, .rop = 13, .fill_mode = 1};
         leave_dc();
         return handle;
     }
@@ -138,6 +142,15 @@ static int device_point(const Context *d, int *x, int *y) {
     *x = (int)dx;
     *y = (int)dy;
     return 1;
+}
+
+static Rect overlap(Rect a, Rect b) {
+    return (Rect){max_i(a.left, b.left), max_i(a.top, b.top), min_i(a.right, b.right), min_i(a.bottom, b.bottom)};
+}
+// The part of a surface that a DC may change.
+static Rect dc_bounds(const Context *d, int w, int h) {
+    Rect r = {0, 0, w, h};
+    return d->clipped ? overlap(r, d->clip) : r;
 }
 
 static int origin(u32 dc, int viewport, int set, int x, int y, Point *out) {
@@ -582,13 +595,6 @@ static int get_object(u32 h, int size, u8 *out, int wide) {
 int WIN(GetObjectW, 12) GetObjectW(u32 h, int size, u8 *out) { return get_object(h, size, out, 1); }
 int WIN(GetObjectA, 12) GetObjectA(u32 h, int size, u8 *out) { return get_object(h, size, out, 0); }
 #include "regions.h"
-// A device context has no clip region here. Removing it is always correct,
-// setting one is refused so that callers do not rely on it.
-int WIN(SelectClipRgn, 8) SelectClipRgn(u32 dc, u32 region) {
-    if (!context(dc)) return 0;
-    if (region) { SetLastError(50); return 0; }
-    return 2; // SIMPLEREGION
-}
 // Extents have no effect in MM_TEXT, the only mapping mode.
 static int extent(u32 dc, Point *old) {
     if (!context(dc)) return 0;
@@ -597,6 +603,24 @@ static int extent(u32 dc, Point *old) {
 }
 int WIN(SetWindowExtEx, 16) SetWindowExtEx(u32 dc, int x, int y, Point *old) { return (void)x, (void)y, extent(dc, old); }
 int WIN(SetViewportExtEx, 16) SetViewportExtEx(u32 dc, int x, int y, Point *old) { return (void)x, (void)y, extent(dc, old); }
+int WIN(ScaleWindowExtEx, 24) ScaleWindowExtEx(u32 dc, int xn, int xd, int yn, int yd, Point *old) {
+    return (void)xn, (void)yn, xd && yd ? extent(dc, old) : 0;
+}
+int WIN(ScaleViewportExtEx, 24) ScaleViewportExtEx(u32 dc, int xn, int xd, int yn, int yd, Point *old) {
+    return (void)xn, (void)yn, xd && yd ? extent(dc, old) : 0;
+}
+int WIN(OffsetViewportOrgEx, 16) OffsetViewportOrgEx(u32 dc, int x, int y, Point *old) {
+    Point at;
+    return GetViewportOrgEx(dc, &at) && SetViewportOrgEx(dc, at.x + x, at.y + y, old);
+}
+int WIN(OffsetWindowOrgEx, 16) OffsetWindowOrgEx(u32 dc, int x, int y, Point *old) {
+    Point at;
+    return GetWindowOrgEx(dc, &at) && SetWindowOrgEx(dc, at.x + x, at.y + y, old);
+}
+// Driver escapes belong to printers. Zero says that none is implemented.
+int WIN(Escape, 20) Escape(u32 dc, int escape, int size, const char *in, void *out) {
+    return (void)dc, (void)escape, (void)size, (void)in, (void)out, 0;
+}
 int WIN(UnrealizeObject, 4) UnrealizeObject(u32 object) { return object != 0; }
 // Windows metafiles are not supported, so no handle can exist.
 u32 WIN(SetMetaFileBitsEx, 8) SetMetaFileBitsEx(u32 size, const void *data) {
@@ -605,12 +629,6 @@ u32 WIN(SetMetaFileBitsEx, 8) SetMetaFileBitsEx(u32 size, const void *data) {
 }
 int WIN(PlayMetaFile, 8) PlayMetaFile(u32 dc, u32 file) { return (void)dc, (void)file, SetLastError(6), 0; }
 int WIN(DeleteMetaFile, 4) DeleteMetaFile(u32 file) { return (void)file, SetLastError(6), 0; }
-// Fonts are chosen by name. There is no list to enumerate yet.
-int WIN(EnumFontFamiliesExA, 20) EnumFontFamiliesExA(u32 dc, const void *font, void *callback, u32 value, u32 flags) {
-    (void)font, (void)callback, (void)value, (void)flags;
-    return context(dc) ? 1 : 0;
-}
-// Logical palettes are per-DC selections even on true-color surfaces.
 typedef struct {
     u32 id, count;
     u32 colors[256];
@@ -1129,7 +1147,7 @@ static int paint_rect(Context *d, Rect area, u32 handle, u32 op) {
     u32 *pixels = wxe_dc_pixels(d->handle, &w, &h);
     if (!pixels) return 0;
     Image im = {pixels, w, h, 0};
-    if (!brush_rect(d, &im, area, handle, op)) return 0;
+    if (!brush_rect(d, &im, overlap(area, dc_bounds(d, w, h)), handle, op)) return 0;
     if (!d->local_pixels) wxe_dc_dirty(d->handle);
     return 1;
 }
@@ -1172,17 +1190,18 @@ int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
     }
     int inset = p->style == 6 ? width : 0;
     Rect interior = {l + inset, t + inset, r - inset, b - inset};
-    if (!brush_rect(d, &im, interior, d->brush, PATCOPY)) return 0;
+    Rect clip = dc_bounds(d, w, h);
+    if (!brush_rect(d, &im, overlap(interior, clip), d->brush, PATCOPY)) return 0;
     if (p->style == 6) {
         // PS_INSIDEFRAME keeps even a wide stroke inside the given bounds.
-        fill(&im, l, t, r, min_i(t + width, b), outline);
-        fill(&im, l, max_i(b - width, t), r, b, outline);
-        fill(&im, l, t + width, min_i(l + width, r), b - width, outline);
-        fill(&im, max_i(r - width, l), t + width, r, b - width, outline);
+        fill_clipped(&im, clip, l, t, r, min_i(t + width, b), outline);
+        fill_clipped(&im, clip, l, max_i(b - width, t), r, b, outline);
+        fill_clipped(&im, clip, l, t + width, min_i(l + width, r), b - width, outline);
+        fill_clipped(&im, clip, max_i(r - width, l), t + width, r, b - width, outline);
     } else if (p->style != 5) {
         if (p->style && d->opaque == 2)
-            raster_rectangle(&im, image_bounds(&im), l, t, r, b, 0, 0, 0, 1, opaque_color(d->background), 13);
-        raster_rectangle(&im, image_bounds(&im), l, t, r, b, 0, 0, p->style, width, outline, 13);
+            raster_rectangle(&im, clip, l, t, r, b, 0, 0, 0, 1, opaque_color(d->background), 13);
+        raster_rectangle(&im, clip, l, t, r, b, 0, 0, p->style, width, outline, d->rop);
     }
     if (!d->local_pixels) wxe_dc_dirty(dc);
     return 1;
@@ -1201,8 +1220,8 @@ int WIN(LineTo, 12) LineTo(u32 dc, int x, int y) {
     if (!pixels) return 0;
     Image im = {pixels, w, h, 0};
     // A one pixel line of an inside frame pen is an ordinary solid line.
-    raster_stroke(&im, image_bounds(&im), start, end, p->style == 6 ? 0 : p->style, max_i(p->width, 1),
-                  opaque_color(d->pen == STOCK + 19 ? d->dc_pen : p->color), 13);
+    raster_stroke(&im, dc_bounds(d, w, h), start, end, p->style == 6 ? 0 : p->style, max_i(p->width, 1),
+                  opaque_color(d->pen == STOCK + 19 ? d->dc_pen : p->color), d->rop);
     d->position = (Point){x, y};
     if (!d->local_pixels) wxe_dc_dirty(dc);
     return 1;
@@ -1217,10 +1236,11 @@ int WIN(DrawFocusRect, 8) DrawFocusRect(u32 dc, const Rect *r) {
     u32 *pixels = wxe_dc_pixels(dc, &w, &h);
     if (!pixels) return 0;
     Image im = {pixels, w, h, 0};
-    for (int y = max_i(box.top, 0); y < min_i(box.bottom, h); ++y) {
+    Rect clip = overlap(box, dc_bounds(d, w, h));
+    for (int y = clip.top; y < clip.bottom; ++y) {
         u32 *line = row(&im, y);
         int edge = y == box.top || y == box.bottom - 1;
-        for (int x = max_i(box.left, 0); x < min_i(box.right, w); ++x)
+        for (int x = clip.left; x < clip.right; ++x)
             if ((edge || x == box.left || x == box.right - 1) && !((x + y) & 1)) line[x] ^= 0xffffff;
     }
     if (!d->local_pixels) wxe_dc_dirty(dc);
@@ -1294,7 +1314,7 @@ int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags
     }
     int result = draw_wide(d->surface, s, n, r, flags, m.height, pixels, width, height, width,
                            opaque_color(d->text), opaque_color(d->background), d->opaque == 2,
-                           (Rect){0, 0, width, height});
+                           dc_bounds(d, width, height));
     if (pixels && result && !d->local_pixels)
         wxe_dc_dirty(dc);
     return result;
@@ -1439,10 +1459,11 @@ int WIN(StretchBlt, 44) StretchBlt(u32 dst, int x, int y, int w, int h, u32 src,
         __builtin_memcpy(snapshot, from, iw * ih * 4);
         from = snapshot;
     }
-    for (int j = max_i(0, -y); j < min_i(h, dh - y); ++j) {
+    Rect bounds = dc_bounds(to_dc, dw, dh);
+    for (int j = max_i(0, bounds.top - y); j < min_i(h, bounds.bottom - y); ++j) {
         int row = sy + (int)((u32)j * sh / h);
         if ((u32)row >= (u32)ih) continue;
-        for (int i = max_i(0, -x); i < min_i(w, dw - x); ++i) {
+        for (int i = max_i(0, bounds.left - x); i < min_i(w, bounds.right - x); ++i) {
             int col = sx + (int)((u32)i * sw / w);
             if ((u32)col < (u32)iw)
                 to[(j + y) * dw + i + x] = from[row * iw + col];
@@ -1463,8 +1484,9 @@ int wxe_draw_icon(uintptr_t dc, int x, int y, int w, int h, uintptr_t brush, u32
     int dw, dh;
     u32 *to = wxe_dc_pixels(dc, &dw, &dh);
     if (!to) return 0;
-    for (int j = max_i(0, -y); j < min_i(h, dh - y); ++j)
-        for (int i = max_i(0, -x); i < min_i(w, dw - x); ++i) {
+    Rect bounds = dc_bounds(d, dw, dh);
+    for (int j = max_i(0, bounds.top - y); j < min_i(h, bounds.bottom - y); ++j)
+        for (int i = max_i(0, bounds.left - x); i < min_i(w, bounds.right - x); ++i) {
             u32 src = pixels[((u32)j * sh / (u32)h) * sw + (u32)i * sw / (u32)w];
             u32 *out = to + (j + y) * dw + i + x, a = src >> 24, old = *out;
             if (planes == 1) *out = a ? 0 : 0xffffff;
@@ -1499,7 +1521,7 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
         return 0;
     }
     if (depth == 32 && down && !x && !y && !sx && !sy && w == sw && h == sh && w == columns &&
-        !d->local_pixels && !d->bitmap && d->owner && send_frame(d->surface, w, h, (const u32 *)bits)) {
+        !d->local_pixels && !d->bitmap && !d->clipped && d->owner && send_frame(d->surface, w, h, (const u32 *)bits)) {
         // The frame replaced everything this thread had drawn before.
         discard_canvas(d->surface);
         return sh;
@@ -1508,11 +1530,12 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
     u32 *to = wxe_dc_pixels(dc, &dw, &dh);
     if (!to) return 0;
     u32 size = depth / 8, stride = (columns * size + 3) & ~3u;
-    for (int j = max_i(0, -y); j < min_i(h, dh - y); ++j) {
+    Rect bounds = dc_bounds(d, dw, dh);
+    for (int j = max_i(0, bounds.top - y); j < min_i(h, bounds.bottom - y); ++j) {
         int v = (int)((u32)j * sh / h);
         const u8 *line = bits + stride * (sy + (down ? v : sh - 1 - v));
         u32 *out = to + (j + y) * dw + x;
-        for (int i = max_i(0, -x); i < min_i(w, dw - x); ++i) {
+        for (int i = max_i(0, bounds.left - x); i < min_i(w, bounds.right - x); ++i) {
             const u8 *p = line + (sx + (int)((u32)i * sw / w)) * size;
             out[i] = p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | 0xff000000;
         }
@@ -1521,6 +1544,7 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
     return sh;
 }
 #include "private_fonts.h"
+#include "shapes32.h"
 
 // The display has no hardware ramp. Report the identity and refuse a change,
 // so programs correct brightness in their own shaders.

@@ -591,10 +591,7 @@ fn parse_tls(data: &[u8], info: &PeImageInfo, module: &mut ThreadModule) -> Resu
     }
     module.size = size.max(1) as u64;
     if len != 0 {
-        let off = offset(data, info, va_rva(start)?, len as usize)?;
-        module
-            .initial
-            .extend_from_slice(&data[off..off + len as usize]);
+        module.initial = tls::initial_data(data, info, va_rva(start)?, len).ok_or(BAD_TLS)?;
     }
     if callbacks != 0 {
         let base = va_rva(callbacks)?;

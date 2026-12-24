@@ -136,6 +136,21 @@ uintptr_t WIN(CreateIconIndirect, 4) CreateIconIndirect(const IconInfo *info) {
     return publish(i, 0);
 }
 
+#ifdef _M_IX86
+u32 WIN(CreateIcon, 28) CreateIcon(u32 instance, int w, int h, u8 planes, u8 depth, const u8 *and, const u8 *xor) {
+    (void)instance;
+    if (w < 1 || h < 1 || !and || !xor) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 mask = CreateBitmap((u32)w, (u32)h, 1, 1, and), color = CreateBitmap((u32)w, (u32)h, planes, depth, xor), icon = 0;
+    if (mask && color) icon = CreateIconIndirect(&(IconInfo){1, 0, 0, mask, color});
+    if (mask) DeleteObject(mask);
+    if (color) DeleteObject(color);
+    return icon;
+}
+#endif
+
 // CreateBitmap copies both planes. The caller owns the returned bitmaps
 // even when the source icon is shared or destroyed before either bitmap.
 int WIN(GetIconInfo, 8) GetIconInfo(uintptr_t h, IconInfo *out) {
@@ -279,6 +294,7 @@ typedef struct {
     uintptr_t handle;
     int width, height, count;
     ListEntry *first;
+    u32 background; // CLR_NONE is stored as zero
 } ImageList;
 static ImageList lists[LIST_LIMIT];
 
@@ -310,12 +326,28 @@ uintptr_t WIN(ImageList_Create, 20) ImageList_Create(int w, int h, u32 flags, in
     for (unsigned i = 0; i < LIST_LIMIT; i++) {
         if (!lists[i].handle) {
             handle = 0x6d000000u | ((++sequence & 0x3ffffu) << 6) | i;
-            lists[i] = (ImageList){handle, w, h, 0, NULL};
+            lists[i] = (ImageList){handle, w, h, 0, NULL, 0};
             break;
         }
     }
     unlock();
     return handle;
+}
+// Images are drawn with their transparency, the colour is only remembered.
+u32 WIN(ImageList_SetBkColor, 8) ImageList_SetBkColor(uintptr_t h, u32 color) {
+    lock();
+    ImageList *list = lookup_list(h);
+    u32 old = list ? ~list->background : UINT32_MAX;
+    if (list) list->background = ~color;
+    unlock();
+    return old;
+}
+u32 WIN(ImageList_GetBkColor, 4) ImageList_GetBkColor(uintptr_t h) {
+    lock();
+    ImageList *list = lookup_list(h);
+    u32 color = list ? ~list->background : UINT32_MAX;
+    unlock();
+    return color;
 }
 int WIN(ImageList_GetIconSize, 12) ImageList_GetIconSize(uintptr_t h, int *width, int *height) {
     if (!width || !height)
@@ -508,7 +540,7 @@ static int reset_list(uintptr_t h, int width, int height) {
     ImageList *list = lookup_list(h);
     ListEntry *old = list ? list->first : NULL;
     if (list)
-        *list = (ImageList){width ? h : 0, width, height, 0, NULL};
+        *list = (ImageList){width ? h : 0, width, height, 0, NULL, 0};
     unlock();
     free_entries(old);
     return list != NULL;
