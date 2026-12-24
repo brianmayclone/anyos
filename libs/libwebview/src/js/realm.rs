@@ -74,13 +74,15 @@ impl JsRuntime {
                     };
                     pending.extend(f.object_proto.take());
                     pending.extend(f.this_binding.take());
-                    pending.extend(f.bound_target.take().map(JsValue::Function));
-                    pending.extend(f.super_class.take());
                     if let Some(proto) = f.prototype.take() {
                         pending.push(JsValue::Object(proto));
                     }
-                    pending.extend(take(&mut f.bound_args));
-                    pending.extend(take(&mut f.with_scopes).into_iter().map(JsValue::Object));
+                    if let Some(extras) = f.take_extras() {
+                        pending.extend(extras.bound_target.map(JsValue::Function));
+                        pending.extend(extras.super_class);
+                        pending.extend(extras.bound_args);
+                        pending.extend(extras.with_scopes.into_iter().map(JsValue::Object));
+                    }
                     pending.extend(
                         take(&mut f.own_props)
                             .into_values()
@@ -99,8 +101,10 @@ impl JsRuntime {
                 if !is_scalar(&property.value) {
                     pending.push(property.value);
                 }
-                pending.extend(property.getter);
-                pending.extend(property.setter);
+                if let Some(accessors) = property.accessors {
+                    pending.extend(accessors.getter);
+                    pending.extend(accessors.setter);
+                }
             }
         }
     }

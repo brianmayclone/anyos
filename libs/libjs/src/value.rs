@@ -696,23 +696,10 @@ pub struct JsObject {
     pub properties: crate::table::Table<Property>,
     pub prototype: Option<Rc<RefCell<JsObject>>>,
     pub internal_tag: Option<String>,
-    /// Private entries for WeakMap and WeakSet. These are never JS properties.
-    pub(crate) weak_entries: Option<Box<crate::vm::native_weakref::WeakEntries>>,
-    /// Storage of Map, Set and their iterators.
-    pub collection: Option<crate::collection::Slot>,
-    /// Owned storage shared by an ArrayBuffer and its typed views.
-    pub(crate) buffer_data: Option<Rc<RefCell<Vec<u8>>>>,
-    /// Which part of it a typed array shows, and as what.
-    pub(crate) view: Option<Box<crate::vm::native_typed_array::View>>,
     /// The `[[PrimitiveValue]]` for wrapper objects (Boolean, Number, String).
     /// Used in abstract equality (`==`) and ToPrimitive coercion so that e.g.
     /// `new Boolean(false) == false` evaluates to `true`.
     pub primitive_value: Option<Box<JsValue>>,
-    /// Optional hook called when a property is set. Args: (userdata, key, value).
-    pub set_hook: Option<fn(*mut u8, &str, &JsValue)>,
-    pub set_hook_data: *mut u8,
-    /// Scripts store strings here, like in a CSSStyleDeclaration.
-    pub stores_text: bool,
     /// Inline-cache shape identifier.
     ///
     /// Bumped to a fresh value whenever the object's structural layout
@@ -734,14 +721,15 @@ pub struct JsObject {
     /// a number for each new property costs more than storing it.
     shape_id: core::cell::Cell<u32>,
     next_property_order: u32,
+    extras: Extras<ObjectExtras>,
 }
 
 /// Places in an object and its properties for machine code.
 pub(crate) const PROPERTIES: usize = core::mem::offset_of!(JsObject, properties);
 pub(crate) const PRIMITIVE: usize = core::mem::offset_of!(JsObject, primitive_value);
 pub(crate) const VALUE: usize = core::mem::offset_of!(Property, value);
-pub(crate) const GETTER: usize = core::mem::offset_of!(Property, getter);
-pub(crate) const SETTER: usize = core::mem::offset_of!(Property, setter);
+/// Zero for plain data.
+pub(crate) const ACCESSORS: usize = core::mem::offset_of!(Property, accessors);
 
 /// A property descriptor.
 ///
@@ -758,9 +746,14 @@ pub struct Property {
     pub writable: bool,
     pub enumerable: bool,
     pub configurable: bool,
-    /// Getter function (accessor descriptor).
+    /// Getter and setter of an accessor property. Few properties have them,
+    /// and scripts create properties all the time.
+    pub accessors: Option<Box<Accessors>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Accessors {
     pub getter: Option<JsValue>,
-    /// Setter function (accessor descriptor).
     pub setter: Option<JsValue>,
 }
 
@@ -772,8 +765,7 @@ impl Property {
             writable: true,
             enumerable: true,
             configurable: true,
-            getter: None,
-            setter: None,
+            accessors: None,
         }
     }
 
@@ -784,8 +776,7 @@ impl Property {
             writable: false,
             enumerable: true,
             configurable: false,
-            getter: None,
-            setter: None,
+            accessors: None,
         }
     }
 
@@ -796,9 +787,21 @@ impl Property {
             writable: true,
             enumerable: false,
             configurable: true,
-            getter: None,
-            setter: None,
+            accessors: None,
         }
+    }
+
+    /// The accessors with these functions, or none for a data property.
+    pub fn pair(getter: Option<JsValue>, setter: Option<JsValue>) -> Option<Box<Accessors>> {
+        (getter.is_some() || setter.is_some()).then(|| Box::new(Accessors { getter, setter }))
+    }
+
+    pub fn getter(&self) -> Option<&JsValue> {
+        self.accessors.as_ref()?.getter.as_ref()
+    }
+
+    pub fn setter(&self) -> Option<&JsValue> {
+        self.accessors.as_ref()?.setter.as_ref()
     }
 
     /// Create an accessor property with a getter and/or setter.
@@ -809,14 +812,13 @@ impl Property {
             writable: false,
             enumerable: true,
             configurable: true,
-            getter,
-            setter,
+            accessors: Self::pair(getter, setter),
         }
     }
 
     /// True if this is an accessor descriptor (has getter or setter).
     pub fn is_accessor(&self) -> bool {
-        self.getter.is_some() || self.setter.is_some()
+        self.accessors.is_some()
     }
 }
 
@@ -826,14 +828,8 @@ impl JsObject {
             properties: crate::table::Table::new(),
             prototype: None,
             internal_tag: None,
-            weak_entries: None,
-            collection: None,
-            buffer_data: None,
-            view: None,
             primitive_value: None,
-            set_hook: None,
-            set_hook_data: core::ptr::null_mut(),
-            stores_text: false,
+            extras: Extras::default(),
             shape_id: core::cell::Cell::new(0),
             next_property_order: 1,
         }
@@ -859,14 +855,8 @@ impl JsObject {
             properties: crate::table::Table::new(),
             prototype: None,
             internal_tag: Some(String::from(tag)),
-            weak_entries: None,
-            collection: None,
-            buffer_data: None,
-            view: None,
             primitive_value: None,
-            set_hook: None,
-            set_hook_data: core::ptr::null_mut(),
-            stores_text: false,
+            extras: Extras::default(),
             shape_id: core::cell::Cell::new(0),
             next_property_order: 1,
         }
@@ -879,7 +869,7 @@ impl JsObject {
             // The VM's get_property_with_proto handles getter invocation.
             if prop.is_accessor() {
                 // Return Undefined for accessor without getter
-                if prop.getter.is_none() {
+                if prop.getter().is_none() {
                     return JsValue::Undefined;
                 }
             }
@@ -938,7 +928,7 @@ impl JsObject {
         // If the property already exists and is non-writable, reject the write
         // (ES2023 §10.1.2.1 OrdinarySet step 3).  Skip for accessor properties.
         if let Some(existing) = self.properties.get_key_mut(&key) {
-            if !existing.writable && existing.getter.is_none() {
+            if !existing.writable && existing.getter().is_none() {
                 return;
             }
             // Preserve the existing descriptor flags, only update the value.
@@ -1075,7 +1065,9 @@ impl JsObject {
 }
 
 mod elements;
+mod extras;
 pub use elements::Elements;
+pub use extras::{Extras, FunctionExtras, ObjectExtras};
 
 /// A JavaScript array with packed and sparse storage.
 ///
@@ -1442,29 +1434,21 @@ pub type Captures = Rc<Vec<Rc<CapturedCell>>>;
 #[derive(Clone)]
 pub struct JsFunction {
     pub name: Option<JsStr>,
-    pub params: Vec<String>,
     pub kind: FnKind,
     /// The function object's own `[[Prototype]]` for static inheritance
     /// (`Object.setPrototypeOf(SubClass, SuperClass)`).
     pub object_proto: Option<JsValue>,
     pub this_binding: Option<JsValue>,
-    /// Arguments pre-bound via `Function.prototype.bind()` — prepended to
-    /// the actual call arguments (ES2023 §10.4.1.1 [[Call]]).
-    pub bound_args: Vec<JsValue>,
-    /// Original constructor for [[Construct]]. Nested binds flatten their argument prefix.
-    pub bound_target: Option<Rc<RefCell<JsFunction>>>,
     /// Captured upvalue cells — shared `Rc<CapturedCell>` for each closed-over variable.
     pub upvalues: Captures,
-    /// Captured `with`-scope chain at function creation time.
-    pub with_scopes: Vec<Rc<RefCell<JsObject>>>,
     /// The function's `.prototype` object (instance methods for classes, shared across `new` calls).
     pub prototype: Option<Rc<RefCell<JsObject>>>,
     /// Own properties stored directly on the function (e.g. static class methods).
     pub own_props: crate::table::Table<JsValue>,
     /// Explicit arity for native functions (overrides params.len() for Function.length).
-    pub arity: Option<usize>,
-    /// For class constructors: the super class constructor (used by Op::SuperCall).
-    pub super_class: Option<JsValue>,
+    pub arity: Option<u32>,
+    /// Bound arguments and other parts that few functions have.
+    pub extras: Extras<FunctionExtras>,
 }
 
 impl fmt::Debug for JsFunction {
@@ -1801,35 +1785,27 @@ impl JsValue {
                 if key == "toString" {
                     return JsValue::Function(Rc::new(RefCell::new(JsFunction {
                         name: Some(String::from("toString").into()),
-                        params: Vec::new(),
                         kind: FnKind::Native(crate::vm::native_globals::boolean_to_string),
                         object_proto: None,
                         this_binding: Some(self.clone()),
-                        bound_args: Vec::new(),
-                        bound_target: None,
                         upvalues: Captures::default(),
-                        with_scopes: Vec::new(),
                         prototype: None,
                         own_props: crate::table::Table::new(),
                         arity: None,
-                        super_class: None,
+                        extras: Default::default(),
                     })));
                 }
                 if key == "valueOf" {
                     return JsValue::Function(Rc::new(RefCell::new(JsFunction {
                         name: Some(String::from("valueOf").into()),
-                        params: Vec::new(),
                         kind: FnKind::Native(crate::vm::native_globals::boolean_value_of),
                         object_proto: None,
                         this_binding: Some(self.clone()),
-                        bound_args: Vec::new(),
-                        bound_target: None,
                         upvalues: Captures::default(),
-                        with_scopes: Vec::new(),
                         prototype: None,
                         own_props: crate::table::Table::new(),
                         arity: None,
-                        super_class: None,
+                        extras: Default::default(),
                     })));
                 }
                 JsValue::Undefined
@@ -1839,35 +1815,27 @@ impl JsValue {
                 if key == "toString" {
                     return JsValue::Function(Rc::new(RefCell::new(JsFunction {
                         name: Some(String::from("toString").into()),
-                        params: Vec::new(),
                         kind: FnKind::Native(bigint_to_string_native),
                         object_proto: None,
                         this_binding: Some(self.clone()),
-                        bound_args: Vec::new(),
-                        bound_target: None,
                         upvalues: Captures::default(),
-                        with_scopes: Vec::new(),
                         prototype: None,
                         own_props: crate::table::Table::new(),
                         arity: None,
-                        super_class: None,
+                        extras: Default::default(),
                     })));
                 }
                 if key == "valueOf" {
                     return JsValue::Function(Rc::new(RefCell::new(JsFunction {
                         name: Some(String::from("valueOf").into()),
-                        params: Vec::new(),
                         kind: FnKind::Native(bigint_value_of_native),
                         object_proto: None,
                         this_binding: Some(self.clone()),
-                        bound_args: Vec::new(),
-                        bound_target: None,
                         upvalues: Captures::default(),
-                        with_scopes: Vec::new(),
                         prototype: None,
                         own_props: crate::table::Table::new(),
                         arity: None,
-                        super_class: None,
+                        extras: Default::default(),
                     })));
                 }
                 JsValue::Undefined

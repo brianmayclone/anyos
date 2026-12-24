@@ -366,7 +366,7 @@ fn define_missing(vm: &mut Vm, window: &JsValue, path: &str, name: &str, accesso
             if !object.properties.contains_key(name) {
                 // Scripts also call these through a saved descriptor, so
                 // each one knows its property.
-                let named = |function: &Option<JsValue>, setter, f| {
+                let named = |function: Option<&JsValue>, setter, f| {
                     let named = accessor_fn(name, setter, f);
                     if let (JsValue::Function(named), Some(JsValue::Function(shared))) = (&named, function) {
                         named.borrow_mut().bound_args = shared.borrow().bound_args.clone();
@@ -374,7 +374,7 @@ fn define_missing(vm: &mut Vm, window: &JsValue, path: &str, name: &str, accesso
                     Some(named)
                 };
                 let mut own = Property::accessor(
-                    named(&accessor.getter, false, load_get), named(&accessor.setter, true, load_set));
+                    named(accessor.getter(), false, load_get), named(accessor.setter(), true, load_set));
                 own.enumerable = accessor.enumerable;
                 object.properties.insert(name.into(), own);
             }
@@ -384,7 +384,7 @@ fn define_missing(vm: &mut Vm, window: &JsValue, path: &str, name: &str, accesso
             let mut function = function.borrow_mut();
             if function.own_props.get(name).is_none() {
                 let stub = native_fn(name, call_static);
-                if let (JsValue::Function(stub), Some(JsValue::Function(get))) = (&stub, &accessor.getter) {
+                if let (JsValue::Function(stub), Some(JsValue::Function(get))) = (&stub, accessor.getter()) {
                     let mut stub = stub.borrow_mut();
                     stub.bound_args = get.borrow().bound_args.clone();
                     stub.bound_args.push(JsValue::String(name.into()));

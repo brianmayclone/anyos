@@ -89,26 +89,29 @@ pub fn function_bind(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             // replace an existing binding, including an arrow's lexical this.
             let mut bound_args = original.bound_args.clone();
             bound_args.extend_from_slice(extra);
-            let arity = original.arity.unwrap_or(original.params.len());
+            let arity = original.arity.map_or(original.params.len(), |n| n as usize);
             let bound = JsFunction {
                 name: original.name.as_ref().map(|n| {
                     let mut s = String::from("bound ");
                     s.push_str(n);
                     s.into()
                 }),
-                params: original.params.clone(),
                 kind: original.kind.clone(),
                 object_proto: original.object_proto.clone(),
                 this_binding: original.this_binding.clone().or(Some(bound_this)),
-                bound_args,
-                bound_target: original.bound_target.clone().or_else(|| Some(f.clone())),
                 upvalues: original.upvalues.clone(),
-                with_scopes: original.with_scopes.clone(),
                 // ES2023 §10.4.1.3: Bound functions do NOT have own .prototype
                 prototype: None,
                 own_props: original.own_props.clone(),
-                arity: Some(arity.saturating_sub(extra.len())),
-                super_class: original.super_class.clone(),
+                arity: Some(arity.saturating_sub(extra.len()) as u32),
+                extras: FunctionExtras {
+                    params: original.params.clone(),
+                    bound_args,
+                    bound_target: original.bound_target.clone().or_else(|| Some(f.clone())),
+                    with_scopes: original.with_scopes.clone(),
+                    super_class: original.super_class.clone(),
+                }
+                .into(),
             };
             drop(original);
             JsValue::Function(Rc::new(RefCell::new(bound)))

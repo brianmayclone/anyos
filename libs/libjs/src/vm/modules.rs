@@ -10,7 +10,7 @@ impl Vm {
     pub(super) fn import_binding(&mut self, module: &JsValue, name: &str) -> LocalSlot {
         if let JsValue::Object(module) = module {
             let module = module.borrow();
-            if let Some(JsValue::Function(getter)) = module.properties.get(name).and_then(|p| p.getter.as_ref()) {
+            if let Some(JsValue::Function(getter)) = module.properties.get(name).and_then(|p| p.getter()) {
                 let getter = getter.borrow();
                 if getter.name.as_ref().is_some_and(|name| name.as_str() == EXPORT_GETTER) {
                     if let Some(cell) = getter.upvalues.first() {

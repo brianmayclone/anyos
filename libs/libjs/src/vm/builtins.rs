@@ -244,8 +244,7 @@ impl Vm {
                     writable: false,
                     enumerable: false,
                     configurable: true,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 },
             );
             // ES2023+
@@ -526,8 +525,7 @@ impl Vm {
                     writable: false,
                     enumerable: false,
                     configurable: true,
-                    getter: Some(thrower.clone()),
-                    setter: Some(thrower.clone()),
+                    accessors: Property::pair(Some(thrower.clone()), Some(thrower.clone())),
                 },
             );
             p.properties.insert(
@@ -538,8 +536,7 @@ impl Vm {
                     writable: false,
                     enumerable: false,
                     configurable: true,
-                    getter: Some(thrower.clone()),
-                    setter: Some(thrower),
+                    accessors: Property::pair(Some(thrower.clone()), Some(thrower)),
                 },
             );
         }
@@ -1921,18 +1918,14 @@ fn run_global_chunk(vm: &mut Vm, chunk: crate::bytecode::Chunk, name: &str) -> J
         &JsValue::Function(alloc::rc::Rc::new(core::cell::RefCell::new(
             crate::value::JsFunction {
                 name: Some(String::from(name).into()),
-                params: alloc::vec::Vec::new(),
                 kind: crate::value::FnKind::Bytecode(alloc::rc::Rc::new(chunk)),
                 object_proto: None,
                 this_binding: None,
-                bound_args: alloc::vec::Vec::new(),
-                bound_target: None,
                 upvalues: Captures::default(),
-                with_scopes: alloc::vec::Vec::new(),
                 prototype: None,
                 own_props: crate::table::Table::new(),
                 arity: None,
-                super_class: None,
+                extras: Default::default(),
             },
         ))),
         &[],
@@ -2119,18 +2112,14 @@ pub(super) fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<J
         let module_fn = JsValue::Function(alloc::rc::Rc::new(core::cell::RefCell::new(
             crate::value::JsFunction {
                 name: Some(alloc::format!("<module:{}>", specifier).into()),
-                params: alloc::vec::Vec::new(),
                 kind: crate::value::FnKind::Bytecode(alloc::rc::Rc::new(chunk)),
                 object_proto: None,
                 this_binding: None,
-                bound_args: alloc::vec::Vec::new(),
-                bound_target: None,
                 upvalues: Captures::default(),
-                with_scopes: alloc::vec::Vec::new(),
                 prototype: None,
                 own_props: crate::table::Table::new(),
                 arity: None,
-                super_class: None,
+                extras: Default::default(),
             },
         )));
         // A module's completion must only reflect exceptions raised while

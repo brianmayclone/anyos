@@ -54,8 +54,7 @@ fn string_exotic_own_property_descriptor(s: &str, key: &str) -> Option<Property>
             writable: false,
             enumerable: false,
             configurable: false,
-            getter: None,
-            setter: None,
+            accessors: None,
         });
     }
     if let Some(idx) = super::try_parse_index(key) {
@@ -68,8 +67,7 @@ fn string_exotic_own_property_descriptor(s: &str, key: &str) -> Option<Property>
                 writable: false,
                 enumerable: true,
                 configurable: false,
-                getter: None,
-                setter: None,
+                accessors: None,
             });
         }
     }
@@ -176,8 +174,7 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
                     writable: true,
                     enumerable: false,
                     configurable: false,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 });
             }
             if let Ok(idx) = key.parse::<usize>() {
@@ -191,8 +188,7 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
                         writable: true,
                         enumerable: true,
                         configurable: true,
-                        getter: None,
-                        setter: None,
+                        accessors: None,
                     });
                 }
             }
@@ -217,8 +213,7 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
                     writable: function_descriptor_flag(&func, key, "writable", true),
                     enumerable: function_descriptor_flag(&func, key, "enumerable", true),
                     configurable: function_descriptor_flag(&func, key, "configurable", true),
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 });
             }
             match key {
@@ -232,17 +227,15 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
                     writable: false,
                     enumerable: false,
                     configurable: true,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 }),
                 "length" if !function_builtin_deleted(&func, "length") => Some(Property {
                     order: 0,
-                    value: JsValue::Number(func.arity.unwrap_or(func.params.len()) as f64),
+                    value: JsValue::Number(func.arity.map_or(func.params.len(), |n| n as usize) as f64),
                     writable: false,
                     enumerable: false,
                     configurable: true,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 }),
                 "prototype"
                     if !func.kind.is_arrow() && !function_builtin_deleted(&func, "prototype") =>
@@ -253,8 +246,7 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
                         writable: true,
                         enumerable: false,
                         configurable: false,
-                        getter: None,
-                        setter: None,
+                        accessors: None,
                     })
                 }
                 _ => None,
@@ -686,8 +678,7 @@ pub(crate) fn freeze_value(value: Option<&JsValue>) {
                     writable: false,
                     enumerable: false,
                     configurable: false,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 },
             );
         }
@@ -712,8 +703,7 @@ pub(crate) fn freeze_value(value: Option<&JsValue>) {
                     writable: true,
                     enumerable: false,
                     configurable: false,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 });
             len_prop.value = JsValue::Number(current_len as f64);
             len_prop.writable = false;
@@ -726,8 +716,7 @@ pub(crate) fn freeze_value(value: Option<&JsValue>) {
                     writable: false,
                     enumerable: false,
                     configurable: false,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 },
             );
         }
@@ -859,13 +848,13 @@ pub(super) fn define_own_property(vm: &mut Vm, args: &[JsValue]) -> Option<Resul
             }
         }
         Some(old) if !old.configurable => {
-            let same = |new: &Option<JsValue>, old: &Option<JsValue>| {
-                new.as_ref().map_or(true, |new| same_value(new, old.as_ref().unwrap_or(&JsValue::Undefined)))
+            let same = |new: &Option<JsValue>, old: Option<&JsValue>| {
+                new.as_ref().map_or(true, |new| same_value(new, old.unwrap_or(&JsValue::Undefined)))
             };
             let refused = configurable == Some(true)
                 || enumerable.is_some_and(|new| new != old.enumerable)
                 || if old.is_accessor() {
-                    data || !same(&get, &old.getter) || !same(&set, &old.setter)
+                    data || !same(&get, old.getter()) || !same(&set, old.setter())
                 } else {
                     accessor
                         || !old.writable
@@ -886,8 +875,8 @@ pub(super) fn define_own_property(vm: &mut Vm, args: &[JsValue]) -> Option<Resul
             None => old,
         };
         Property::accessor(
-            pick(get, old.and_then(|p| p.getter.clone())),
-            pick(set, old.and_then(|p| p.setter.clone())),
+            pick(get, old.and_then(|p| p.getter().cloned())),
+            pick(set, old.and_then(|p| p.setter().cloned())),
         )
     } else {
         let old = old.filter(|old| !old.is_accessor());
@@ -944,7 +933,7 @@ pub(super) fn define_own_property(vm: &mut Vm, args: &[JsValue]) -> Option<Resul
                     // Store getter/setter as __get_key / __set_key pattern
                     let mut func = f.borrow_mut();
                     func.own_props.remove(&deleted_builtin_key);
-                    for (prefix, accessor) in [("__get_", &prop.getter), ("__set_", &prop.setter)] {
+                    for (prefix, accessor) in [("__get_", prop.getter()), ("__set_", prop.setter())] {
                         let slot = alloc::format!("{prefix}{key}");
                         match accessor {
                             Some(accessor) => {
@@ -1358,8 +1347,7 @@ pub fn object_get_own_property_descriptor(vm: &mut Vm, args: &[JsValue]) -> JsVa
                     writable: true,
                     enumerable: false,
                     configurable: false,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 });
             }
             JsValue::Undefined
@@ -1403,8 +1391,7 @@ fn fn_get_own_property_descriptor(fn_rc: &Rc<RefCell<JsFunction>>, key: &str) ->
             writable: function_descriptor_flag(&func, key, "writable", true),
             enumerable: function_descriptor_flag(&func, key, "enumerable", true),
             configurable: function_descriptor_flag(&func, key, "configurable", true),
-            getter: None,
-            setter: None,
+            accessors: None,
         };
         return prop_to_descriptor(&prop);
     }
@@ -1425,23 +1412,21 @@ fn fn_get_own_property_descriptor(fn_rc: &Rc<RefCell<JsFunction>>, key: &str) ->
                 writable: false,
                 enumerable: false,
                 configurable: true,
-                getter: None,
-                setter: None,
+                accessors: None,
             })
         }
         "length" => {
             if function_builtin_deleted(&func, "length") {
                 return JsValue::Undefined;
             }
-            let len = func.arity.unwrap_or(func.params.len());
+            let len = func.arity.map_or(func.params.len(), |n| n as usize);
             prop_to_descriptor(&Property {
                 order: 0,
                 value: JsValue::Number(len as f64),
                 writable: false,
                 enumerable: false,
                 configurable: true,
-                getter: None,
-                setter: None,
+                accessors: None,
             })
         }
         "prototype" => {
@@ -1460,8 +1445,7 @@ fn fn_get_own_property_descriptor(fn_rc: &Rc<RefCell<JsFunction>>, key: &str) ->
                 writable: true,
                 enumerable: false,
                 configurable: false,
-                getter: None,
-                setter: None,
+                accessors: None,
             })
         }
         _ => JsValue::Undefined,
@@ -1513,8 +1497,7 @@ pub fn object_get_own_property_descriptors(vm: &mut Vm, args: &[JsValue]) -> JsV
                     writable: true,
                     enumerable: false,
                     configurable: false,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 }),
             );
         }
@@ -1558,8 +1541,8 @@ pub fn object_get_own_property_descriptors(vm: &mut Vm, args: &[JsValue]) -> JsV
 fn prop_to_descriptor(prop: &Property) -> JsValue {
     let desc = JsValue::new_object();
     if prop.is_accessor() {
-        desc.set_property(String::from("get"), prop.getter.clone().unwrap_or(JsValue::Undefined));
-        desc.set_property(String::from("set"), prop.setter.clone().unwrap_or(JsValue::Undefined));
+        desc.set_property(String::from("get"), prop.getter().cloned().unwrap_or(JsValue::Undefined));
+        desc.set_property(String::from("set"), prop.setter().cloned().unwrap_or(JsValue::Undefined));
     } else {
         desc.set_property(String::from("value"), prop.value.clone());
         desc.set_property(String::from("writable"), JsValue::Bool(prop.writable));
@@ -1599,8 +1582,7 @@ pub fn object_prevent_extensions(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     writable: false,
                     enumerable: false,
                     configurable: false,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 },
             );
         }
@@ -1613,8 +1595,7 @@ pub fn object_prevent_extensions(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     writable: false,
                     enumerable: false,
                     configurable: false,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 },
             );
         }
@@ -1677,8 +1658,7 @@ pub fn object_seal(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     writable: false,
                     enumerable: false,
                     configurable: false,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 },
             );
         }
@@ -1702,8 +1682,7 @@ pub fn object_seal(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     writable: true,
                     enumerable: false,
                     configurable: false,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 });
             len_prop.value = JsValue::Number(current_len as f64);
             len_prop.configurable = false;
@@ -1715,8 +1694,7 @@ pub fn object_seal(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     writable: false,
                     enumerable: false,
                     configurable: false,
-                    getter: None,
-                    setter: None,
+                    accessors: None,
                 },
             );
         }

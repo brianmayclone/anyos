@@ -171,18 +171,14 @@ fn make_bound_native(
 ) -> JsValue {
     JsValue::Function(Rc::new(RefCell::new(JsFunction {
         name: Some(String::from(name).into()),
-        params: Vec::new(),
         kind: FnKind::Native(native),
         object_proto: None,
         this_binding: None,
-        bound_args,
-        bound_target: None,
         upvalues: Captures::default(),
-        with_scopes: Vec::new(),
         prototype: None,
         own_props: crate::table::Table::new(),
         arity: None,
-        super_class: None,
+        extras: crate::value::FunctionExtras::arguments(bound_args),
     })))
 }
 
@@ -443,18 +439,14 @@ fn enqueue_promise_reaction(
     // Create a native wrapper that calls the callback and settles the chained promise
     let wrapper_fn = JsFunction {
         name: Some(String::from("__promise_reaction__").into()),
-        params: Vec::new(),
         kind: FnKind::Native(promise_reaction_runner),
         object_proto: None,
         this_binding: None,
-        bound_args: Vec::new(),
-        bound_target: None,
         upvalues: Captures::default(),
-        with_scopes: Vec::new(),
         prototype: None,
         own_props: crate::table::Table::new(),
         arity: None,
-        super_class: None,
+        extras: Default::default(),
     };
     let wrapper = JsValue::Function(Rc::new(RefCell::new(wrapper_fn)));
     // Pass callback, value, new_promise, is_fulfill as args to the microtask

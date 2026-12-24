@@ -4349,7 +4349,7 @@ impl JsRuntime {
             for (name, value) in [("scrollTop", top), ("scrollLeft", left)] {
                 let value = JsValue::Number(value as f64);
                 if let Some(prop) = element.properties.get_mut(name) {
-                    if prop.getter.is_none() && prop.setter.is_none() && prop.writable {
+                    if prop.getter().is_none() && prop.setter().is_none() && prop.writable {
                         prop.value = value;
                     }
                 } else {

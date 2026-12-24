@@ -51,7 +51,7 @@ fn descriptor(property: &Property) -> Found {
     if !property.is_accessor() {
         return Found::Value(property.value.clone());
     }
-    match &property.getter {
+    match property.getter() {
         Some(getter) => Found::Getter(getter.clone()),
         None => Found::Value(JsValue::Undefined),
     }

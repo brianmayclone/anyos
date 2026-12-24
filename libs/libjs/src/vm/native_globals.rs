@@ -598,18 +598,14 @@ pub(super) fn dynamic_function(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsV
     let wrapper = JsValue::Function(alloc::rc::Rc::new(core::cell::RefCell::new(
         crate::value::JsFunction {
             name: Some(String::from("Function").into()),
-            params: alloc::vec::Vec::new(),
             kind: crate::value::FnKind::Bytecode(alloc::rc::Rc::new(chunk)),
             object_proto: None,
             this_binding: None,
-            bound_args: alloc::vec::Vec::new(),
-            bound_target: None,
             upvalues: Captures::default(),
-            with_scopes: alloc::vec::Vec::new(),
             prototype: None,
             own_props: crate::table::Table::new(),
             arity: None,
-            super_class: None,
+            extras: Default::default(),
         },
     )));
     vm.call_value(&wrapper, &[], JsValue::Undefined)

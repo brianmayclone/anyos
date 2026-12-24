@@ -12,7 +12,7 @@
 use super::asm::*;
 use super::*;
 use crate::bytecode::{Constant, Op};
-use crate::value::{GETTER, PRIMITIVE, PROPERTIES, SETTER, VALUE};
+use crate::value::{ACCESSORS, PRIMITIVE, PROPERTIES, VALUE};
 
 const CONTEXT_SP: i32 = 0;
 const CONTEXT_LOCALS: i32 = 8;
@@ -1129,10 +1129,8 @@ impl Compiler<'_> {
         self.asm.load(RAX, RSI, SITE_SEEN);
         self.asm.alu_mem(CMP, RAX, RCX, table.key);
         self.asm.jump_if(Cond::NotEqual, slow);
-        for accessor in [GETTER, SETTER] {
-            self.asm.cmp32_mem_imm(RCX, table.value + accessor as i32, self.layout.missing);
-            self.asm.jump_if(Cond::NotEqual, slow);
-        }
+        self.asm.cmp_mem_imm(RCX, table.value + ACCESSORS as i32, 0);
+        self.asm.jump_if(Cond::NotEqual, slow);
         self.asm.load(RAX, RCX, table.value + VALUE as i32);
         // These are copied and not shared.
         self.asm.cmp32_imm(RAX, BIGINT);

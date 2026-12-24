@@ -442,8 +442,7 @@ impl Table<Property> {
             addr_of_mut!((*property).writable).write(true);
             addr_of_mut!((*property).enumerable).write(true);
             addr_of_mut!((*property).configurable).write(true);
-            addr_of_mut!((*property).getter).write(None);
-            addr_of_mut!((*property).setter).write(None);
+            addr_of_mut!((*property).accessors).write(None);
             self.entries.set_len(at + 1);
         }
         self.index_last(hash);

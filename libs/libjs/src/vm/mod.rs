@@ -582,18 +582,14 @@ impl Vm {
     ) -> JsValue {
         JsValue::Function(Rc::new(RefCell::new(JsFunction {
             name: Some(String::from(name).into()),
-            params: Vec::new(),
             kind: FnKind::Native(native),
             object_proto: None,
             this_binding: None,
-            bound_args,
-            bound_target: None,
             upvalues: Captures::default(),
-            with_scopes: Vec::new(),
             prototype: None,
             own_props: crate::table::Table::new(),
             arity: None,
-            super_class: None,
+            extras: crate::value::FunctionExtras::arguments(bound_args),
         })))
     }
 
@@ -1258,7 +1254,7 @@ impl Vm {
         }
         let window = self.globals.borrow().get("window");
         if let JsValue::Object(window_obj) = &window {
-            let setter = window_obj.borrow().properties.get(name).and_then(|p| p.setter.clone());
+            let setter = window_obj.borrow().properties.get(name).and_then(|p| p.setter().cloned());
             if let Some(setter) = setter {
                 let outer = core::mem::replace(&mut self.current_property_name, String::from(name).into());
                 self.call_value(&setter, &[value.clone()], window.clone());
@@ -1378,18 +1374,14 @@ impl Vm {
     pub fn register_native(&mut self, name: &str, func: fn(&mut Vm, &[JsValue]) -> JsValue) {
         let f = JsFunction {
             name: Some(String::from(name).into()),
-            params: Vec::new(),
             kind: FnKind::Native(func),
             object_proto: None,
             this_binding: None,
-            bound_args: Vec::new(),
-            bound_target: None,
             upvalues: Captures::default(),
-            with_scopes: Vec::new(),
             prototype: None,
             own_props: crate::table::Table::new(),
             arity: None,
-            super_class: None,
+            extras: Default::default(),
         };
         self.set_global(name, JsValue::Function(Rc::new(RefCell::new(f))));
     }
@@ -2710,7 +2702,6 @@ impl Vm {
                     let mut slot = Rc::<RefCell<JsFunction>>::new_uninit();
                     let function = RefCell::new(JsFunction {
                         name: chunk.name.clone(),
-                        params: Vec::new(),
                         kind: FnKind::Bytecode(chunk.clone()),
                         object_proto: if chunk.is_async || chunk.is_generator {
                             Some(self.function_class(chunk.is_async, chunk.is_generator))
@@ -2718,18 +2709,15 @@ impl Vm {
                             None
                         },
                         this_binding,
-                        bound_args: Vec::new(),
-                        bound_target: None,
                         upvalues: if upvalue_cells.is_empty() {
                             self.no_captures.clone()
                         } else {
                             Rc::new(upvalue_cells)
                         },
-                        with_scopes: self.frames[frame_idx].with_scopes.clone(),
                         prototype: None,
                         own_props: crate::table::Table::new(),
-                        arity: Some(chunk.param_count as usize),
-                        super_class: None,
+                        arity: Some(chunk.param_count as u32),
+                        extras: crate::value::FunctionExtras::scopes(&self.frames[frame_idx].with_scopes),
                     });
                     Rc::get_mut(&mut slot).unwrap().write(function);
                     // SAFETY: Written just before.
@@ -4389,7 +4377,7 @@ impl Vm {
                     if let JsValue::Object(obj_rc) = &obj {
                         let mut o = obj_rc.borrow_mut();
                         let existing_setter =
-                            o.properties.get(&name).and_then(|p| p.setter.clone());
+                            o.properties.get(&name).and_then(|p| p.setter().cloned());
                         o.define_descriptor(name.into(), Property::accessor(Some(getter_fn), existing_setter));
                     } else if let JsValue::Function(fn_rc) = &obj {
                         // Static getters on class constructors (which are Functions).
@@ -4425,7 +4413,7 @@ impl Vm {
                     if let JsValue::Object(obj_rc) = &obj {
                         let mut o = obj_rc.borrow_mut();
                         let existing_setter =
-                            o.properties.get(&name).and_then(|p| p.setter.clone());
+                            o.properties.get(&name).and_then(|p| p.setter().cloned());
                         o.define_descriptor(name.into(), Property::accessor(Some(getter_fn), existing_setter));
                     } else if let JsValue::Function(fn_rc) = &obj {
                         let mut f = fn_rc.borrow_mut();
@@ -4449,7 +4437,7 @@ impl Vm {
                     if let JsValue::Object(obj_rc) = &obj {
                         let mut o = obj_rc.borrow_mut();
                         let existing_getter =
-                            o.properties.get(&name).and_then(|p| p.getter.clone());
+                            o.properties.get(&name).and_then(|p| p.getter().cloned());
                         o.define_descriptor(name.into(), Property::accessor(existing_getter, Some(setter_fn)));
                     } else if let JsValue::Function(fn_rc) = &obj {
                         let mut f = fn_rc.borrow_mut();
@@ -4475,7 +4463,7 @@ impl Vm {
                     if let JsValue::Object(obj_rc) = &obj {
                         let mut o = obj_rc.borrow_mut();
                         let existing_getter =
-                            o.properties.get(&name).and_then(|p| p.getter.clone());
+                            o.properties.get(&name).and_then(|p| p.getter().cloned());
                         o.define_descriptor(name.into(), Property::accessor(existing_getter, Some(setter_fn)));
                     } else if let JsValue::Function(fn_rc) = &obj {
                         let mut f = fn_rc.borrow_mut();
@@ -4522,8 +4510,7 @@ impl Vm {
                                 writable: true,
                                 enumerable: false,
                                 configurable: true,
-                                getter: None,
-                                setter: None,
+                                accessors: None,
                             },
                         );
                     } else if let JsValue::Function(fn_rc) = &obj {
@@ -4829,18 +4816,14 @@ impl Vm {
             Constant::Function(chunk) => {
                 let func = JsFunction {
                     name: chunk.name.clone(),
-                    params: Vec::new(),
                     kind: FnKind::Bytecode(chunk.clone()),
                     object_proto: None,
                     this_binding: None,
-                    bound_args: Vec::new(),
-                    bound_target: None,
                     upvalues: self.no_captures.clone(),
-                    with_scopes: Vec::new(),
                     prototype: None,
                     own_props: crate::table::Table::new(),
-                    arity: Some(chunk.param_count as usize),
-                    super_class: None,
+                    arity: Some(chunk.param_count as u32),
+                    extras: Default::default(),
                 };
                 JsValue::Function(Rc::new(RefCell::new(func)))
             }
@@ -5112,7 +5095,7 @@ impl Vm {
                 let accessor_without_setter = borrowed
                     .properties
                     .get(key)
-                    .map(|p| p.is_accessor() && p.setter.is_none())
+                    .map(|p| p.is_accessor() && p.setter().is_none())
                     .unwrap_or(false);
                 let readonly = borrowed
                     .properties
@@ -5137,7 +5120,7 @@ impl Vm {
                 let accessor_without_setter = borrowed
                     .properties
                     .get(key)
-                    .map(|p| p.is_accessor() && p.setter.is_none())
+                    .map(|p| p.is_accessor() && p.setter().is_none())
                     .unwrap_or(false);
                 let readonly = borrowed
                     .properties
@@ -5356,7 +5339,7 @@ impl Vm {
             let o = obj.borrow();
             if let Some(prop) = o.properties.get(key) {
                 if prop.is_accessor() {
-                    return prop.getter.clone();
+                    return prop.getter().cloned();
                 }
                 return None; // data property found, no getter
             }
@@ -5382,7 +5365,7 @@ impl Vm {
             let a = arr.borrow();
             if let Some(prop) = a.properties.get(key) {
                 if prop.is_accessor() {
-                    return prop.getter.clone();
+                    return prop.getter().cloned();
                 }
                 return None;
             }
@@ -5418,7 +5401,7 @@ impl Vm {
         if let JsValue::Object(obj) = val {
             let o = obj.borrow();
             if let Some(prop) = o.properties.get(key) {
-                if prop.is_accessor() && prop.setter.is_none() {
+                if prop.is_accessor() && prop.setter().is_none() {
                     return true;
                 }
                 if !prop.is_accessor() && !prop.writable {
@@ -5482,7 +5465,7 @@ impl Vm {
             let o = obj.borrow();
             if let Some(prop) = o.properties.get(key) {
                 if prop.is_accessor() {
-                    return prop.setter.clone();
+                    return prop.setter().cloned();
                 }
                 return None;
             }
@@ -5502,7 +5485,7 @@ impl Vm {
             let a = arr.borrow();
             if let Some(prop) = a.properties.get(key) {
                 if prop.is_accessor() {
-                    return prop.setter.clone();
+                    return prop.setter().cloned();
                 }
                 return None;
             }
@@ -5546,7 +5529,7 @@ impl Vm {
                     if prop.is_accessor() {
                         // Getter needs to be invoked by caller (VM run loop)
                         // Return undefined here; the VM will detect and call the getter
-                        return prop.getter.as_ref().cloned().unwrap_or(JsValue::Undefined);
+                        return prop.getter().cloned().unwrap_or(JsValue::Undefined);
                     }
                     return prop.value.clone();
                 }
@@ -5598,7 +5581,7 @@ impl Vm {
                 if let Some(idx) = try_parse_index(key) {
                     if let Some(prop) = a.properties.get(key) {
                         if prop.is_accessor() {
-                            return prop.getter.as_ref().cloned().unwrap_or(JsValue::Undefined);
+                            return prop.getter().cloned().unwrap_or(JsValue::Undefined);
                         }
                         return prop.value.clone();
                     }
@@ -5615,7 +5598,7 @@ impl Vm {
                 }
                 if let Some(prop) = a.properties.get(key) {
                     if prop.is_accessor() {
-                        return prop.getter.as_ref().cloned().unwrap_or(JsValue::Undefined);
+                        return prop.getter().cloned().unwrap_or(JsValue::Undefined);
                     }
                     return prop.value.clone();
                 }
@@ -5671,7 +5654,7 @@ impl Vm {
                         .unwrap_or(JsValue::String(String::new().into()));
                 }
                 if key == "length" && !builtin_deleted("length") {
-                    let len = func.arity.unwrap_or(func.params.len());
+                    let len = func.arity.map_or(func.params.len(), |n| n as usize);
                     return JsValue::Number(len as f64);
                 }
                 if key == "prototype" && !builtin_deleted("prototype") {
@@ -6331,7 +6314,7 @@ pub fn get_proto_prop_rc(proto: &Rc<RefCell<JsObject>>, key: &str) -> JsValue {
     let p = proto.borrow();
     if let Some(prop) = p.properties.get(key) {
         if prop.is_accessor() {
-            return prop.getter.as_ref().cloned().unwrap_or(JsValue::Undefined);
+            return prop.getter().cloned().unwrap_or(JsValue::Undefined);
         }
         return prop.value.clone();
     }
@@ -6361,18 +6344,14 @@ pub fn try_parse_index(s: &str) -> Option<usize> {
 pub fn native_fn(name: &str, f: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
     JsValue::Function(Rc::new(RefCell::new(JsFunction {
         name: Some(String::from(name).into()),
-        params: Vec::new(),
         kind: FnKind::Native(f),
         object_proto: None,
         this_binding: None,
-        bound_args: Vec::new(),
-        bound_target: None,
         upvalues: Captures::default(),
-        with_scopes: Vec::new(),
         prototype: None,
         own_props: crate::table::Table::new(),
         arity: None,
-        super_class: None,
+        extras: Default::default(),
     })))
 }
 
@@ -6384,7 +6363,7 @@ pub fn accessor_fn(property: &str, setter: bool, f: fn(&mut Vm, &[JsValue]) -> J
     if let JsValue::Function(function) = &function {
         let mut function = function.borrow_mut();
         function.params.push(String::from(property));
-        function.arity = Some(usize::from(setter));
+        function.arity = Some(u32::from(setter));
     }
     function
 }
@@ -6435,18 +6414,14 @@ pub fn native_fn_with_length(
 ) -> JsValue {
     JsValue::Function(Rc::new(RefCell::new(JsFunction {
         name: Some(String::from(name).into()),
-        params: Vec::new(),
         kind: FnKind::Native(f),
         object_proto: None,
         this_binding: None,
-        bound_args: Vec::new(),
-        bound_target: None,
         upvalues: Captures::default(),
-        with_scopes: Vec::new(),
         prototype: None,
         own_props: crate::table::Table::new(),
-        arity: Some(length),
-        super_class: None,
+        arity: Some(length as u32),
+        extras: Default::default(),
     })))
 }
 

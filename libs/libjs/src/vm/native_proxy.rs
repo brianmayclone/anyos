@@ -757,18 +757,14 @@ pub fn reflect_metadata(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     bound_args.push(metadata_value);
     JsValue::Function(Rc::new(RefCell::new(JsFunction {
         name: Some(String::from("metadata").into()),
-        params: Vec::new(),
         kind: FnKind::Native(reflect_metadata_decorator),
         object_proto: None,
         this_binding: None,
-        bound_args,
-        bound_target: None,
         upvalues: Captures::default(),
-        with_scopes: Vec::new(),
         prototype: None,
         own_props: crate::table::Table::new(),
         arity: Some(2),
-        super_class: None,
+        extras: crate::value::FunctionExtras::arguments(bound_args),
     })))
 }
 

@@ -231,8 +231,6 @@ pub(super) struct Layout {
     /// From an object's allocation to its fields.
     object: i32,
     table: Offsets,
-    /// Tag of a missing getter or setter.
-    missing: i8,
 }
 
 pub(super) const EMPTY: i32 = 0;
@@ -294,13 +292,9 @@ impl Layout {
         let cell_value = i32::try_from(value.checked_sub(start as usize)?).ok()?;
         let cell_tag = i8::try_from(cell_tag as i64).ok().filter(|&tag| tag < 0 || i32::from(tag) > BIGINT)?;
         let table = Table::offsets(|| Property::data(JsValue::Undefined))?;
-        let missing: Option<JsValue> = None;
-        // SAFETY: The tag of a value without payload is initialized.
-        let missing = unsafe { core::ptr::read(&missing as *const Option<JsValue> as *const i32) };
-        let missing = i8::try_from(missing).ok().filter(|&tag| tag < 0 || i32::from(tag) > BIGINT)?;
         let object = i32::try_from(behind.checked_sub(words(&object)[1] as usize)?).ok()?;
         (cell_value < 256 && size_of::<Option<JsValue>>() == 16)
-            .then_some(Self { cell_tag, cell_value, owners, object, table, missing })
+            .then_some(Self { cell_tag, cell_value, owners, object, table })
     }
 }
 
