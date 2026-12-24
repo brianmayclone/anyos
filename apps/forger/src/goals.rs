@@ -15,6 +15,8 @@ pub struct Facts<'a> {
     pub favours: u16,
     /// A lamp under power is near.
     pub lamp: bool,
+    /// On a craft.
+    pub rides: bool,
 }
 
 pub struct Goal {
@@ -23,7 +25,7 @@ pub struct Goal {
     reached: fn(&Facts) -> bool,
 }
 
-pub const GOALS: [Goal; 12] = [
+pub const GOALS: [Goal; 13] = [
     Goal { name: "The first tree", hint: "Hold the left button on a trunk and collect a log.", reached: |f| (f.count)(block::WOOD_LOG) > 0 },
     Goal { name: "Planks", hint: "Open the supplies with E and make planks from a log.", reached: |f| (f.count)(block::WOOD_PLANKS) > 0 },
     Goal { name: "A workbench", hint: "Make a workbench from planks and put it down with the right button.", reached: |f| f.bench },
@@ -34,6 +36,7 @@ pub const GOALS: [Goal; 12] = [
     Goal { name: "Iron", hint: "Look for iron in caves and on bare slopes.", reached: |f| (f.count)(block::IRON_ORE) > 0 },
     Goal { name: "Old walls", hint: "Find a ruined tower or a temple in the desert.", reached: |f| matches!(f.place, Some(crate::land::Kind::Tower | crate::land::Kind::Temple)) },
     Goal { name: "Electric light", hint: "Join a power cell, cables and a lamp.", reached: |f| f.lamp },
+    Goal { name: "All aboard", hint: "Build a raft of planks on the water, put a helm on it and use it with the right button.", reached: |f| f.rides },
     Goal { name: "The summit", hint: "Climb a mountain up to the snow.", reached: |f| f.height > 118.0 },
     Goal { name: "A good friend", hint: "Do five favours in the villages.", reached: |f| f.favours >= 5 },
 ];

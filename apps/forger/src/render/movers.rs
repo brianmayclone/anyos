@@ -106,15 +106,20 @@ impl Movers {
     }
 
     fn blocks(&mut self, body: &Body) {
-        let own: alloc::collections::BTreeSet<_> = body.parts.iter().map(|(c, _)| *c).collect();
+        let own: alloc::collections::BTreeSet<_> = body.parts.iter().filter(|(_, id)| !block::is_transparent(*id)).map(|(c, _)| *c).collect();
         for &(c, id) in &body.parts {
             let mut sides = 0;
             for (i, (n, ..)) in SIDES.iter().enumerate() {
                 let next = [c[0] + n[0] as i32, c[1] + n[1] as i32, c[2] + n[2] as i32];
                 sides |= (!own.contains(&next) as u8) << i;
             }
-            let half = if id == block::TORCH { [0.11, 0.41, 0.11] } else { [0.5; 3] };
-            self.cuboid(body.place(c), &body.turn, half, id, 1.0, sides);
+            let (half, low) = match id {
+                block::TORCH => ([0.11, 0.41, 0.11], 0.09),
+                id if block::is_slim(id) => ([0.42, 0.07, 0.42], 0.43),
+                _ => ([0.5; 3], 0.0),
+            };
+            let sides = if low > 0.0 { 0x3F } else { sides };
+            self.cuboid(sub(body.place(c), [0.0, low, 0.0]), &body.turn, half, id, 1.0, sides);
         }
     }
 }

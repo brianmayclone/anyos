@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use crate::block;
 use crate::circuit::{Circuit, AHEAD};
 use crate::physics::blast;
+use crate::physics::craft::Refusal;
 use crate::weather::Weather;
 use crate::life::{Deed, Life, Person};
 use crate::math::*;
@@ -97,6 +98,7 @@ impl Sim {
     pub fn step(&mut self, people: &[Person], dark: bool, dt: f32) -> Vec<Effect> {
         self.weather.step(dt, false);
         self.bodies.step(&mut self.world, &mut self.flow, dt);
+        self.bodies.sail(&mut self.world, &mut self.flow, |id| people.iter().any(|p| p.id == id), dt);
         self.flow.step(&mut self.world);
         let mut blasts = Vec::new();
         for at in self.circuit.step(&mut self.world, dt) {
@@ -108,6 +110,20 @@ impl Sim {
             self.carry_out(deed, &mut out);
         }
         out
+    }
+
+    /// Take the wheel of what is built around a helm.
+    pub fn board(&mut self, person: u32, helm: Cell, look: V3) -> Result<(), Refusal> {
+        self.bodies.board(&mut self.world, &mut self.flow, person, helm, look)
+    }
+
+    /// All changes of the world, with every craft put down where it is.
+    pub fn moored(&self) -> alloc::collections::BTreeMap<(i32, i32, i32), u8> {
+        let mut all = self.world.modifications.clone();
+        for body in self.bodies.bodies.iter().filter(|b| b.craft.is_some()) {
+            all.extend(body.parked(&self.world).into_iter().flatten().map(|([x, y, z], id)| ((x, y, z), id)));
+        }
+        all
     }
 
     /// Flip a switch or light a charge.

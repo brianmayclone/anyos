@@ -40,6 +40,8 @@ pub struct Player {
     pub look_down: bool,
     /// Chosen by the player, 1 is the ordinary speed.
     pub look_speed: f32,
+    /// Place of the feet on a craft, and its direction at that moment.
+    pub seat: Option<([f32; 3], f32)>,
 }
 
 impl Player {
@@ -62,6 +64,7 @@ impl Player {
             look_up: false,
             look_down: false,
             look_speed: 1.0,
+            seat: None,
         }
     }
 
@@ -84,15 +87,19 @@ impl Player {
             look_up: false,
             look_down: false,
             look_speed: 1.0,
+            seat: None,
         }
     }
 
     pub fn position(&self) -> (f32, f32, f32) {
+        if let Some(([x, y, z], _)) = self.seat {
+            return (x, y, z);
+        }
         physics::get_position(self.body_id)
     }
 
     pub fn eye_position(&self) -> (f32, f32, f32) {
-        let (x, y, z) = physics::get_position(self.body_id);
+        let (x, y, z) = self.position();
         (x, y + EYE_HEIGHT, z)
     }
 
@@ -113,6 +120,9 @@ impl Player {
         }
         if look_dx != 0.0 || look_dy != 0.0 {
             self.look_by(look_dx, look_dy);
+        }
+        if self.seat.is_some() {
+            return;
         }
 
         let fwd_x = gl::sin(self.yaw);

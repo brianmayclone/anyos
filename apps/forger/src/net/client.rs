@@ -32,6 +32,7 @@ pub struct Other {
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
     Speech(crate::life::village::Speech),
+    Cannot(crate::physics::craft::Refusal),
     /// The world is known, begin to play here.
     Begin { survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
     Supplies([u16; block::BLOCK_COUNT]),
@@ -54,7 +55,10 @@ pub struct Client {
     /// Places to glide to: cubes by key, creatures by number.
     cubes: BTreeMap<u32, V3>,
     beasts: BTreeMap<u32, V3>,
-    poses: BTreeMap<u32, V3>,
+    poses: BTreeMap<u32, (V3, Turn)>,
+    /// Body and seat of the craft this player is on.
+    pub ride: Option<(u32, V3)>,
+    wish: [i8; 2],
     /// Bodies announced but not yet moved by a pose.
     pub begun: bool,
     /// Whether the weather of the server is known.
@@ -72,6 +76,8 @@ impl Client {
             cubes: BTreeMap::new(),
             beasts: BTreeMap::new(),
             poses: BTreeMap::new(),
+            ride: None,
+            wish: [0; 2],
             begun: false,
             sky: false,
         }
@@ -174,8 +180,7 @@ impl Client {
                 self.poses.clear();
                 sim.bodies.bodies.retain_mut(|b| {
                     let Some(pose) = list.iter().find(|p| p.id == b.id) else { return false };
-                    self.poses.insert(b.id, pose.moved);
-                    b.turn = unpacked(pose.turn);
+                    self.poses.insert(b.id, (pose.moved, unpacked(pose.turn)));
                     true
                 });
             }
@@ -189,6 +194,11 @@ impl Client {
             ToGuest::Strike { damage, from } => news.push(News::Strike { damage, from }),
             ToGuest::Teleport(pos) => news.push(News::Teleport(pos)),
             ToGuest::Chat { from, text } => news.push(News::Said { from, text }),
+            ToGuest::Ride { body, seat } => {
+                self.ride = (body != 0).then_some((body, seat));
+                self.wish = [0; 2];
+            }
+            ToGuest::Cannot(why) => news.push(News::Cannot(why)),
             ToGuest::Speech(speech) => news.push(News::Speech(speech)),
             ToGuest::Hour(hour) => news.push(News::Hour(hour)),
             ToGuest::Weather { season, kind, wet, snow } => {
@@ -228,8 +238,12 @@ impl Client {
             }
         }
         for b in &mut sim.bodies.bodies {
-            if let Some(&goal) = self.poses.get(&b.id) {
+            if let Some(&(goal, turn)) = self.poses.get(&b.id) {
                 glide(&mut b.moved, goal);
+                for (axis, to) in b.turn.0.iter_mut().zip(turn.0) {
+                    *axis = add(*axis, scale(sub(to, *axis), k));
+                }
+                b.turn.spin([0.0; 3]);
             }
         }
         sim.bodies.step_chips(&sim.world, dt);
@@ -240,6 +254,14 @@ impl Client {
         if self.begun && self.beat <= 0.0 {
             self.beat = BEAT;
             self.send(ToServer::Move { pos, yaw, pitch });
+        }
+    }
+
+    /// Tell how a craft is to be steered, when that changes.
+    pub fn steer(&mut self, wish: [i8; 2]) {
+        if wish != self.wish {
+            self.wish = wish;
+            self.send(ToServer::Steer(wish));
         }
     }
 

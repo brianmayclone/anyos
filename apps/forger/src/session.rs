@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use anyos_std::i18n::{t, tf};
 
 use crate::block;
+use crate::physics::craft::{self, Refusal};
 use crate::life::village::{Favour, Speech, NAMES};
 use crate::life::{Order, Person, Species};
 use crate::math::*;
@@ -137,6 +138,7 @@ pub fn read(s: &mut GameState) {
                 News::Hour(hour) => render::set_day(s.day_seconds, hour),
                 News::Said { from, text } => say(s, &from, &text),
                 News::Speech(speech) => answer(s, speech),
+                News::Cannot(why) => refuse(s, why),
                 News::Lost(why) => lost = lost.or(Some(String::from(t(&why)))),
             }
         }
@@ -170,9 +172,103 @@ fn shake(s: &mut GameState, from: V3) {
     s.shake = s.shake.max((1.0 - far / 40.0).clamp(0.0, 1.0));
 }
 
+fn refuse(s: &mut GameState, why: Refusal) {
+    let text = match why {
+        Refusal::TooLarge => "Too much hangs on this helm. A craft has at most 96 blocks.",
+        Refusal::TooHeavy => "This is too heavy to float. Wood carries, stone pulls down.",
+        Refusal::NoWheels => "A helm needs water around the hull or at least two wheels.",
+    };
+    say(s, "", t(text));
+}
+
+/// Take the wheel. The bow is where the player looks.
+fn board(s: &mut GameState, at: Cell) {
+    if s.player.seat.is_some() {
+        return;
+    }
+    let look = turned(s.player.yaw);
+    match &mut s.session {
+        Session::Guest { client, .. } => client.send(ToServer::Board(at)),
+        _ => {
+            if let Err(why) = s.sim.board(HOST, at, look) {
+                refuse(s, why);
+            }
+        }
+    }
+}
+
+/// Step on the craft of somebody else. False if none is in view.
+pub fn join_craft(s: &mut GameState) -> bool {
+    if s.player.seat.is_some() {
+        return false;
+    }
+    let (x, y, z) = s.player.eye_position();
+    let (yaw, pitch) = (s.player.yaw, s.player.pitch);
+    let (up, level) = sin_cos(-pitch);
+    let ray = add(scale(turned(yaw), level), [0.0, up, 0.0]);
+    let Some((body, on)) = s.sim.bodies.craft_in_view([x, y, z], ray, crate::player::REACH) else { return false };
+    match &mut s.session {
+        Session::Guest { client, .. } => client.send(ToServer::Join { body, on }),
+        _ => {
+            s.sim.bodies.join(HOST, body, on);
+        }
+    }
+    true
+}
+
+/// Go along with a craft, steer it, or get off with the space bar.
+pub fn ride(s: &mut GameState) {
+    let place = match &s.session {
+        Session::Guest { client, .. } => match client.ride {
+            Some((id, seat)) => match s.sim.bodies.bodies.iter().find(|b| b.id == id) {
+                Some(body) => Some((body.point(seat), body.yaw())),
+                // Its blocks are still on the way.
+                None => return,
+            },
+            None => None,
+        },
+        _ => s.sim.bodies.riding(HOST).map(|(body, seat)| (body.point(seat), body.yaw())),
+    };
+    let Some((at, course)) = place else {
+        if let Some((at, _)) = s.player.seat.take() {
+            let [x, y, z] = craft::footing(&s.sim.world, at);
+            s.player.move_to(x, y, z);
+        }
+        return;
+    };
+    match s.player.seat {
+        Some((_, before)) => {
+            // The view turns with the craft.
+            let half = core::f32::consts::PI;
+            let mut by = course - before;
+            by -= if by > half { 2.0 * half } else if by < -half { -2.0 * half } else { 0.0 };
+            s.player.yaw += by;
+        }
+        None => {
+            s.player.jump = false;
+            say(s, "", t("W A S D: steer, space: get off"));
+        }
+    }
+    s.player.seat = Some((at, course));
+    let p = &mut s.player;
+    let axis = |more: bool, less: bool| more as i8 - less as i8;
+    let wish = [axis(p.forward, p.backward), axis(p.right, p.left)];
+    let off = core::mem::take(&mut p.jump);
+    match &mut s.session {
+        Session::Guest { client, .. } if off => client.send(ToServer::Leave),
+        Session::Guest { client, .. } => client.steer(wish),
+        _ if off => s.sim.bodies.leave(HOST),
+        _ => s.sim.bodies.steer(HOST, wish.map(|v| v as f32)),
+    }
+}
+
 /// Use what is in view: a switch or a charge. False for other blocks.
 pub fn touch(s: &mut GameState, at: Cell) -> bool {
     let [x, y, z] = at;
+    if s.sim.world.get_block(x, y, z) == block::HELM {
+        board(s, at);
+        return true;
+    }
     if !matches!(s.sim.world.get_block(x, y, z), block::SWITCH | block::SWITCH_ON | block::SWITCH_LIVE | block::CHARGE) {
         return false;
     }
@@ -395,6 +491,7 @@ pub fn look_at_goals(s: &mut GameState) {
         height: pos[1],
         favours: s.goals.favours,
         lamp,
+        rides: s.player.seat.is_some(),
     };
     let mut goals = s.goals;
     let done: Vec<&str> = goals.check(&facts).collect();

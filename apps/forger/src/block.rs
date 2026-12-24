@@ -37,9 +37,12 @@ pub const SANDSTONE: u8 = 31;
 pub const CACTUS: u8 = 32;
 /// Many things can only be made beside one.
 pub const WORKBENCH: u8 = 33;
+/// Turns what is built around it into a craft.
+pub const HELM: u8 = 34;
+pub const WHEEL: u8 = 35;
 
 /// Materials to own. Cells know more blocks, the states of parts below.
-pub const BLOCK_COUNT: usize = 34;
+pub const BLOCK_COUNT: usize = 36;
 
 pub const CABLE_ON: u8 = 64;
 pub const SWITCH_ON: u8 = 65;
@@ -59,6 +62,11 @@ pub fn gate_cell(kind: u8, direction: u8, on: bool) -> u8 {
 pub fn gate(id: u8) -> Option<(u8, u8, bool)> {
     let n = id.checked_sub(GATES).filter(|n| *n < 32)?;
     Some((GATE_AND + n / 8, n / 2 % 4, n % 2 == 1))
+}
+
+/// A cell after a turn to the right by quarters. Only gates have a direction.
+pub fn turned(id: u8, quarters: u8) -> u8 {
+    gate(id).map_or(id, |(kind, direction, on)| gate_cell(kind, direction + quarters, on))
 }
 
 /// The material a cell is made of.
@@ -144,6 +152,8 @@ pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
     "Sandstone",
     "Cactus",
     "Crafting bench",
+    "Helm",
+    "Wheel",
 ];
 
 pub fn is_solid(id: u8) -> bool {
@@ -185,7 +195,7 @@ pub fn material_kind(id: u8) -> MaterialKind {
         WATER => MaterialKind::Liquid,
         LEAVES | NEEDLES | CACTUS | SNOW => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY => MaterialKind::Dirt,
-        WOOD_PLANKS | WOOD_LOG | WORKBENCH => MaterialKind::Wood,
+        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL => MaterialKind::Wood,
         IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
@@ -237,6 +247,8 @@ pub fn block_color(id: u8, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         SANDSTONE => (0.80, 0.70, 0.48),
         CACTUS => (0.27, 0.50, 0.24),
         WORKBENCH => (0.62, 0.44, 0.26),
+        HELM => (0.55, 0.38, 0.22),
+        WHEEL => (0.30, 0.24, 0.20),
         GLASS => (0.75, 0.85, 0.90),
         IRON_ORE => (0.58, 0.55, 0.50),
         COAL_ORE => (0.30, 0.30, 0.30),

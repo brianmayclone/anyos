@@ -237,7 +237,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         inventory_counts: s.inventory.counts_snapshot(),
         inventory_hotbar: s.inventory.hotbar_snapshot(),
         inventory_selected_slot: s.inventory.selected_slot(),
-        modifications: s.sim.world.modifications.clone(),
+        modifications: s.sim.moored(),
         guests: match &s.session {
             Session::Host { server, .. } => crate::net::alone::everybody(server),
             _ => s.absent.clone(),
@@ -253,7 +253,11 @@ pub fn current_player_snapshot(s: &GameState) -> Option<PlayerSnapshot> {
     if s.player.body_id == u32::MAX {
         return None;
     }
-    let (x, y, z) = s.player.position();
+    let (x, mut y, z) = s.player.position();
+    if s.player.seat.is_some() {
+        // The craft is put down below, leave it some room.
+        y += 1.0;
+    }
     Some(PlayerSnapshot {
         new_spawn: false,
         vitals: s.vitals,

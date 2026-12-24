@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use crate::block;
 use crate::weather::Kind;
+use crate::physics::craft::Refusal;
 use crate::life::village::{Favour, Speech, NAMES};
 use crate::life::{Order, Species};
 use crate::math::V3;
@@ -42,6 +43,12 @@ pub enum ToServer {
     Rescue,
     /// Flip a switch or light a charge.
     Touch(Cell),
+    /// Take the wheel at a helm, step on the craft of somebody, get off.
+    Board(Cell),
+    Join { body: u32, on: Cell },
+    Leave,
+    /// Forward and to the right.
+    Steer([i8; 2]),
     /// Speak to somebody of a village.
     Talk(u32),
 }
@@ -108,6 +115,9 @@ pub enum ToGuest {
     Weather { season: f32, kind: Kind, wet: f32, snow: f32 },
     /// Somebody of a village answers.
     Speech(Speech),
+    /// Body and seat of the craft this guest is on, body 0 is none.
+    Ride { body: u32, seat: V3 },
+    Cannot(Refusal),
 }
 
 /// Writes one frame.
@@ -241,6 +251,10 @@ impl ToServer {
             Self::Rescue => Out::new(10).done(),
             Self::Touch(c) => Out::new(11).cell(*c).done(),
             Self::Talk(id) => Out::new(12).u32(*id).done(),
+            Self::Board(c) => Out::new(13).cell(*c).done(),
+            Self::Join { body, on } => Out::new(14).u32(*body).cell(*on).done(),
+            Self::Leave => Out::new(15).done(),
+            Self::Steer([a, b]) => Out::new(16).u8((a + 1) as u8).u8((b + 1) as u8).done(),
         }
     }
 
@@ -265,6 +279,13 @@ impl ToServer {
             10 => Self::Rescue,
             11 => Self::Touch(r.cell()?),
             12 => Self::Talk(r.u32()?),
+            13 => Self::Board(r.cell()?),
+            14 => Self::Join { body: r.u32()?, on: r.cell()? },
+            15 => Self::Leave,
+            16 => {
+                let mut axis = || r.u8().filter(|v| *v < 3).map(|v| v as i8 - 1);
+                Self::Steer([axis()?, axis()?])
+            }
             _ => return None,
         };
         r.0.is_empty().then_some(message)
@@ -343,6 +364,8 @@ impl ToGuest {
             Self::Chat { from, text } => Out::new(15).text(from, NAME).text(text, CHAT).done(),
             Self::Hour(hour) => Out::new(16).f32(*hour).done(),
             Self::Weather { season, kind, wet, snow } => Out::new(17).u8(*kind as u8).f32(*season).f32(*wet).f32(*snow).done(),
+            Self::Ride { body, seat } => Out::new(19).u32(*body).v3(*seat).done(),
+            Self::Cannot(why) => Out::new(20).u8(*why as u8).done(),
             Self::Speech(s) => {
                 let Favour { want, give } = s.favour;
                 Out::new(18).u8(s.name).u8(s.thanks as u8).u8(want.0).u16(want.1).u8(give.0).u16(give.1).done()
@@ -412,6 +435,8 @@ impl ToGuest {
                 let kind = Kind::from_u8(r.u8()?)?;
                 Self::Weather { kind, season: r.f32()?.clamp(0.0, 3.999), wet: r.f32()?.clamp(0.0, 1.0), snow: r.f32()?.clamp(0.0, 1.0) }
             }
+            19 => Self::Ride { body: r.u32()?, seat: r.place()? },
+            20 => Self::Cannot(Refusal::from_u8(r.u8()?)?),
             18 => {
                 let name = r.u8().filter(|n| (*n as usize) < NAMES.len())?;
                 let thanks = r.flag()?;

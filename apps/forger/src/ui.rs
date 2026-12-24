@@ -104,7 +104,7 @@ const ROWS: i32 = (MATERIALS.len() as i32 + COLUMNS - 1) / COLUMNS;
 const RECIPES_Y: i32 = 66 + ROWS * CELL_H + 32;
 const RECIPE_COLUMNS: i32 = 4;
 const RECIPE_W: i32 = COLUMNS * CELL_W / RECIPE_COLUMNS;
-const RECIPE_H: i32 = 45;
+const RECIPE_H: i32 = 41;
 const BAG_H: i32 = RECIPES_Y + (RECIPES.len() as i32 + RECIPE_COLUMNS - 1) / RECIPE_COLUMNS * RECIPE_H + 12;
 
 fn bag_origin(w: u32, h: u32) -> (i32, i32) {
@@ -175,13 +175,13 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
         p.fill(x, y, RECIPE_W - 4, RECIPE_H - 3, 6, if ready { 0x34FFFFFF } else { 0x0CFFFFFF });
         p.image(x + 3, y + 3, icons::SIZE, icons.get(r.product), !ready);
         let (bright, soft) = if ready { (0xFFFFFFFF, 0xFFD0D6DA) } else { (0xFF8C969E, 0xFF7C868E) };
-        c.draw_text(x + 43, y + 6, bright, 1, 11, &format!("{} {}", r.yield_count, t(block::BLOCK_NAMES[r.product as usize])));
+        c.draw_text(x + 43, y + 5, bright, 1, 11, &format!("{} {}", r.yield_count, t(block::BLOCK_NAMES[r.product as usize])));
         let mut needs = alloc::string::String::new();
         for (id, count) in r.needs {
             let gap = if needs.is_empty() { "" } else { " + " };
             needs = format!("{}{}{} {}", needs, gap, count, t(block::BLOCK_NAMES[*id as usize]));
         }
-        c.draw_text(x + 43, y + 23, soft, 1, 10, &needs);
+        c.draw_text(x + 43, y + 21, soft, 1, 10, &needs);
     }
 }
 

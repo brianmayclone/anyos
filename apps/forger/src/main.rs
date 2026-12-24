@@ -72,6 +72,9 @@ fn place_targeted_block(s: &mut GameState) {
     if session::speak(s) {
         return;
     }
+    if session::join_craft(s) {
+        return;
+    }
     let (ex, ey, ez) = s.player.eye_position();
     if let Some(hit) = player::raycast(&s.sim.world, ex, ey, ez, s.player.yaw, s.player.pitch) {
         if session::touch(s, [hit.x, hit.y, hit.z]) {
@@ -298,6 +301,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--talk") {
                 s.demo = Some(demo::talk(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--craft") {
+                s.demo = Some(demo::craft(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--pond") {
                 s.demo = Some(demo::pond(s));
