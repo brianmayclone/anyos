@@ -2180,5 +2180,8 @@
   "The document is too large for the printer.": "Il documento è troppo grande per la stampante.",
   "The document is on its way to the printer.": "Il documento è in viaggio verso la stampante.",
   "The printer did not take the document.": "La stampante non ha accettato il documento.",
-  "Printer": "Stampante"
+  "Printer": "Stampante",
+  "Checking the package": "Verifica del pacchetto",
+  "Only the app is installed. Drivers, services and programs that the package would run are left out.": "Viene installata solo l’app. Driver, servizi e programmi che il pacchetto eseguirebbe sono esclusi.",
+  "the package contains no application, only files for the system": "il pacchetto non contiene app, solo file per il sistema"
 }

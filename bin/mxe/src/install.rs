@@ -1,4 +1,7 @@
-//! Applications from disk images.
+//! Applications from disk images and installer packages.
+//!
+//! Of a package only its applications are taken. Its scripts would run with the
+//! rights of the system, so they never run.
 //!
 //! A bundle keeps its macOS layout below `/Applications/NAME.app`. Beside
 //! `Contents` it gets the three files that anyOS expects of an application:
@@ -6,7 +9,7 @@
 //! and appears under its name only when it is complete.
 use anyos_std::{format, fs, println, process, Box, String, Vec};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use libdmg::{udif, Error, Source, Volume};
+use libdmg::{pkg::{self, Inside, Scratch}, udif, xar::Archive, Error, Kind, Source, Volume};
 use libmxecore::{signature::{self, Signature}, App, Entry};
 
 const APPLICATIONS: &str = "/Applications";
@@ -95,14 +98,109 @@ fn exists(path: &str) -> bool {
     fs::lstat(path, &mut [0; 7]) == 0
 }
 
-/// Checks the image before anything of it is used.
-pub fn load(path: &str, progress: &Progress) -> Result<(Volume, Vec<(App, Signature)>)> {
-    if let udif::Opened::Image(image) = udif::Image::open(Image::open(path)?).map_err(text)? {
+/// Unpacked files of a package, deleted at the end.
+struct Unpacked {
+    file: Image,
+    path: String,
+}
+
+impl Unpacked {
+    fn new() -> Result<Unpacked> {
+        let path = format!("/tmp/.mxe-package-{}", process::getpid());
+        let fd = fs::open(&path, fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC);
+        if fd == u32::MAX {
+            return Err("cannot create a temporary file".into());
+        }
+        Ok(Unpacked { file: Image { fd, len: 0 }, path })
+    }
+}
+
+impl Drop for Unpacked {
+    fn drop(&mut self) {
+        fs::unlink(&self.path);
+    }
+}
+
+impl Source for Unpacked {
+    fn len(&self) -> u64 {
+        self.file.len
+    }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> libdmg::Result<()> {
+        self.file.read_at(at, buf)
+    }
+}
+
+impl Scratch for Unpacked {
+    fn append(&mut self, mut data: &[u8]) -> libdmg::Result<()> {
+        if fs::lseek64(self.file.fd, self.file.len as i64, fs::SEEK_SET) != Some(self.file.len) {
+            return Err(Error::Io);
+        }
+        while !data.is_empty() {
+            match fs::write(self.file.fd, data) {
+                0 | u32::MAX => return Err(Error::Unsupported("a package that needs more free space")),
+                n => {
+                    data = &data[n as usize..];
+                    self.file.len += n as u64;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a package holds besides its applications. None of it is installed.
+#[derive(Clone, Copy, Default)]
+pub struct Rest {
+    pub scripts: bool,
+    pub files: usize,
+}
+
+pub struct Loaded {
+    pub volume: Volume,
+    pub apps: Vec<(App, Signature)>,
+    pub rest: Rest,
+}
+
+fn package(source: Box<dyn Source>, progress: &Progress) -> Result<(Volume, Vec<usize>, Rest)> {
+    let archive = Archive::open(source).map_err(text)?;
+    if let Signature::Damaged(why) = signature::package(&archive) {
+        return Err(format!("the signature of the package is not valid: {}", why));
+    }
+    let package = pkg::open(&archive, Unpacked::new()?, &mut |_| progress.check().map_err(|_| Error::Io)).map_err(text)?;
+    let (apps, files) = libmxecore::apps_in_package(&package.volume);
+    if apps.is_empty() {
+        return Err("the package contains no application, only files for the system".into());
+    }
+    Ok((package.volume, apps, Rest { scripts: package.scripts, files }))
+}
+
+/// Finds the applications of an image or package.
+fn contents(path: &str, progress: &Progress) -> Result<(Volume, Vec<usize>, Rest)> {
+    let file = Image::open(path)?;
+    if Archive::is(&*file) {
+        return package(file, progress);
+    }
+    if let udif::Opened::Image(image) = udif::Image::open(file).map_err(text)? {
         image.verify().map_err(text)?;
     }
     let volume = libdmg::open(Image::open(path)?).map_err(text)?;
+    let apps = libmxecore::apps(&volume);
+    if !apps.is_empty() {
+        return Ok((volume, apps, Rest::default()));
+    }
+    match libmxecore::packages(&volume)[..] {
+        [] => Err("the image contains no application".into()),
+        [node] if volume.nodes[node].kind == Kind::File => package(Box::new(Inside { volume, node }), progress),
+        [_] => Err("the image contains an installer package of an old kind, which MXE does not support".into()),
+        _ => Err("the image contains several installer packages".into()),
+    }
+}
+
+/// Checks the image before anything of it is used.
+pub fn load(path: &str, progress: &Progress) -> Result<Loaded> {
+    let (volume, nodes, rest) = contents(path, progress)?;
     let mut apps = Vec::new();
-    for node in libmxecore::apps(&volume) {
+    for node in nodes {
         let named = |e| format!("{}: {}", volume.nodes[node].name, e);
         let app = libmxecore::inspect(&volume, node).map_err(named)?;
         let read = |n: usize, at: u64, buf: &mut [u8]| {
@@ -115,14 +213,7 @@ pub fn load(path: &str, progress: &Progress) -> Result<(Volume, Vec<(App, Signat
         }
         apps.push((app, signature));
     }
-    if apps.is_empty() {
-        return Err(if libmxecore::packages(&volume) {
-            "the image contains an installer package, which MXE does not support yet".into()
-        } else {
-            "the image contains no application".into()
-        });
-    }
-    Ok((volume, apps))
+    Ok(Loaded { volume, apps, rest })
 }
 
 pub fn signer(signature: &Signature) -> String {
@@ -152,8 +243,21 @@ fn describe((app, signature): &(App, Signature)) {
     println!("  Size:       {} MB in {} files", app.size.div_ceil(1_000_000), app.files);
 }
 
+impl Rest {
+    fn describe(self) {
+        if self.files != 0 {
+            println!("  Left out:   {} files outside of the application", self.files);
+        }
+        if self.scripts {
+            println!("  Left out:   programs that the package would run during the installation");
+        }
+    }
+}
+
 pub fn info(image: &str) -> Result<()> {
-    load(image, &Progress::new())?.1.iter().for_each(describe);
+    let found = load(image, &Progress::new())?;
+    found.apps.iter().for_each(describe);
+    found.rest.describe();
     Ok(())
 }
 
@@ -171,8 +275,9 @@ pub fn unsuitable(apps: &[(App, Signature)]) -> Option<String> {
 
 pub fn install(image: &str) -> Result<()> {
     let progress = Progress::new();
-    let (volume, apps) = load(image, &progress)?;
+    let Loaded { volume, apps, rest } = load(image, &progress)?;
     apps.iter().for_each(describe);
+    rest.describe();
     for path in install_all(&volume, &apps, &progress)? {
         println!("Installed {}", path);
     }

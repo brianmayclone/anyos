@@ -4,7 +4,7 @@
 //! image to itself, because an open file belongs to the thread that opened it.
 //! `NEWS` belongs to the worker while `STATE` is `BUSY` and to the user
 //! interface while it is `NEWS_READY`.
-use crate::install::{self, Progress};
+use crate::install::{self, Loaded, Progress, Rest};
 use anyos_std::{format, i18n::{self, t}, process::{self, Thread}, String, Vec};
 use core::sync::atomic::{AtomicU32, Ordering::*};
 use libanyui_client as ui;
@@ -25,7 +25,7 @@ static mut PATH: String = String::new();
 static mut NEWS: Option<News> = None;
 
 enum News {
-    Checked(Vec<(App, Signature)>),
+    Checked(Vec<(App, Signature)>, Rest),
     /// The applications as folders.
     Installed(Vec<String>),
     Failed(String),
@@ -42,11 +42,11 @@ fn worker() {
 }
 
 fn work(path: &str) -> Result<Vec<String>, String> {
-    let (volume, apps) = install::load(path, &PROGRESS)?;
+    let Loaded { volume, apps, rest } = install::load(path, &PROGRESS)?;
     if let Some(message) = install::unsuitable(&apps) {
         return Err(message);
     }
-    publish(News::Checked(apps.clone()));
+    publish(News::Checked(apps.clone(), rest));
     while STATE.load(Acquire) != BUSY {
         PROGRESS.check()?;
         process::sleep(30);
@@ -139,7 +139,7 @@ fn title(apps: &[(App, Signature)]) -> String {
     }
 }
 
-fn confirm(v: &ui::View, apps: Vec<(App, Signature)>) {
+fn confirm(v: &ui::View, apps: Vec<(App, Signature)>, rest: Rest) {
     let c = ui::theme::colors();
     let (app, signature) = &apps[0];
     let update = install::installed(app);
@@ -154,7 +154,12 @@ fn confirm(v: &ui::View, apps: Vec<(App, Signature)>) {
     row("Made for", t(install::made_for(app)), 164);
     row("Signed by", t(&install::signer(signature)), 190);
     let y = paragraph(v, t("Install apps only from sources you trust."), 226, c.text_secondary);
-    paragraph(v, t("Not every macOS app works in anyOS yet."), y, c.text_secondary);
+    let more = if rest.scripts || rest.files != 0 {
+        "Only the app is installed. Drivers, services and programs that the package would run are left out."
+    } else {
+        "Not every macOS app works in anyOS yet."
+    };
+    paragraph(v, t(more), y, c.text_secondary);
     anyos_std::println!("MXE_IMAGE_CONFIRM {}", app.id);
     button(v, t("Cancel"), 1, false, |_| {
         anyos_std::println!("MXE_IMAGE_CANCEL");
@@ -227,7 +232,7 @@ pub fn show(path: &str) {
     }
     i18n::init();
     let (win, v) = open(t("Install macOS App"));
-    page(&v, symbol("shield-check", ui::theme::colors().accent), t("Checking the disk image"), t("This can take a moment."));
+    page(&v, symbol("shield-check", ui::theme::colors().accent), t(if path.ends_with(".pkg") { "Checking the package" } else { "Checking the disk image" }), t("This can take a moment."));
     unsafe { *core::ptr::addr_of_mut!(PATH) = path.into() };
     let mut thread = Thread::spawn_with_stack(worker, STACK, "mxe-install").ok();
     if thread.is_none() {
@@ -251,7 +256,7 @@ pub fn show(path: &str) {
         STATE.store(WAITING, Release);
         BAR.store(0, Relaxed);
         match news {
-            Some(News::Checked(apps)) => confirm(&v, apps),
+            Some(News::Checked(apps, rest)) => confirm(&v, apps, rest),
             Some(News::Installed(apps)) => {
                 anyos_std::println!("MXE_IMAGE_SAVED");
                 page(&v, symbol("circle-check", ui::theme::colors().success), t("Installed"), t("You find the app in Applications."));

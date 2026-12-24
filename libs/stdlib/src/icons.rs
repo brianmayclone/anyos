@@ -79,6 +79,7 @@ apks|/System/bin/axe|/System/media/icons/package.ico\n\
 apkm|/System/bin/axe|/System/media/icons/package.ico\n\
 xapk|/System/bin/axe|/System/media/icons/package.ico\n\
 dmg|/System/bin/mxe|/System/media/icons/package.ico\n\
+pkg|/System/bin/mxe|/System/media/icons/package.ico\n\
 exe|/System/bin/wxe|/System/media/icons/program.ico\n\
 msi|/System/bin/wxe|/System/media/icons/package.ico\n\
 dlib||/System/media/icons/dll.ico\n\

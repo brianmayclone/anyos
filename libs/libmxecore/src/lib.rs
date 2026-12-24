@@ -49,9 +49,42 @@ pub fn apps(volume: &Volume) -> Vec<usize> {
         .collect()
 }
 
-/// Installer packages at the top of the image.
-pub fn packages(volume: &Volume) -> bool {
-    volume.nodes[0].children.iter().any(|&n| volume.nodes[n].name.ends_with(".pkg") || volume.nodes[n].name.ends_with(".mpkg"))
+/// Installer packages at the top of the image. Old ones are folders.
+pub fn packages(volume: &Volume) -> Vec<usize> {
+    let ends = |n: usize, end: &str| volume.nodes[n].name.to_ascii_lowercase().ends_with(end);
+    volume.nodes[0].children.iter().copied().filter(|&n| ends(n, ".pkg") || ends(n, ".mpkg")).collect()
+}
+
+/// Bundles that a package installs, and how many files belong to none of them.
+pub fn apps_in_package(volume: &Volume) -> (Vec<usize>, usize) {
+    let (mut apps, mut others) = (Vec::new(), 0);
+    let mut open = alloc::vec![(0, true)];
+    while let Some((folder, top)) = open.pop() {
+        for &n in &volume.nodes[folder].children {
+            let node = &volume.nodes[n];
+            // Helpers in the system folders are not for the user.
+            let system = top && ["Library", "System", "usr", "private", "etc", "var", "bin", "sbin"].contains(&node.name.as_str());
+            if node.kind != Kind::Folder {
+                others += 1;
+            } else if node.name.len() > 4 && node.name.ends_with(".app") {
+                apps.push(n);
+            } else if system {
+                others += count(volume, n);
+            } else {
+                open.push((n, false));
+            }
+        }
+    }
+    (apps, others)
+}
+
+fn count(volume: &Volume, folder: usize) -> usize {
+    let mut files = 0;
+    let _ = walk(volume, folder, &mut |n, _| {
+        files += (volume.nodes[n].kind != Kind::Folder) as usize;
+        Ok(())
+    });
+    files
 }
 
 /// One line of text for names and `Info.conf`.

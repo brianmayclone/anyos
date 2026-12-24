@@ -34,7 +34,10 @@ tracked in issue #2224.
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
 | Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, Audacity, GIMP and Transmission pass in the guest; the code is translated, see below |
-| Installer packages (`.pkg`) | missing |
+| Services in their own process (`NSXPCConnection`), `SMAppService`, `FileProvider`, GSS | the interfaces exist and report that nothing is there: a connection is invalid from the start, a program cannot add services or start with the desktop |
+| `Network` | the state of the network, connections over TCP can be opened and closed; no transfer of data, no TLS |
+| `AVAudioPlayer` | uncompressed WAV files |
+| Installer packages (`.pkg`, also inside a `.dmg`) | the applications in it are installed after a check of the signature; scripts, drivers, services and command line tools of a package are left out; no packages in Apple's newer archive format |
 
 Windows and controls belong to the `mxe` command, which is an ordinary program
 of anyOS. AppKit describes them over a local socket (`system/mxe/appkit/display.c`,
@@ -89,9 +92,9 @@ told that there is no OpenGL.
 
 ## Installation
 
-A double click on a `.dmg` opens a window that checks the image, shows the
+A double click on a `.dmg` or `.pkg` opens a window that checks the image, shows the
 application and copies it after confirmation. In a terminal,
-`mxe info IMAGE.dmg` shows the applications of an image, `mxe install` copies
+`mxe info FILE` shows the applications of an image or package, `mxe install` copies
 them to `/Applications`. `mxe list`, `mxe open` and `mxe uninstall` work with
 installed ones. That an application can be installed does not mean that it
 runs: many programs with windows do not start yet. The window also says
@@ -101,6 +104,11 @@ The bundle keeps its macOS layout. MXE adds `Info.conf`, `Icon.ico` and
 `Launch` beside `Contents`. All checksums of the image are compared first. The
 bundle is then written to a hidden folder and renamed when it is complete, so
 an interrupted installation leaves no half application under its name.
+
+Of an installer package MXE takes the applications and nothing else. On macOS a
+package may bring drivers, services and scripts that run with the rights of the
+system. MXE never unpacks or runs those scripts, and the window says that
+something was left out. A package without an application is refused.
 
 ### Signatures
 
@@ -142,7 +150,7 @@ again. They differ from Linux programs in three points:
 ## Parts
 
 - `libs/libmacho`: bounds-checked reader for Mach-O files, without unsafe code.
-- `libs/libdmg`: read-only disk images and property lists, without unsafe code.
+- `libs/libdmg`: read-only disk images, installer packages and property lists, without unsafe code.
 - `libs/libmxecore`: checks a bundle in an image and its signature, lists what
   to create, converts the icon.
 - `system/mxe/runtime`: `mxe-host`, a static Linux ABI program that loads the
@@ -211,6 +219,8 @@ address and could not reach a server that only has IPv4.
 result with the bundle unpacked on the host, and removes it again.
 `tests/compat/mxe_window.py` does the same with the mouse, with a Finder built
 from the same source.
+
+`PKG_SAMPLES=FOLDER` makes the test of `libmxecore` read local packages.
 
 `DMG_SIGNED=FILE`, a small image with a signed application, makes the test of
 `libmxecore` change single bytes and files and expect that each is noticed.

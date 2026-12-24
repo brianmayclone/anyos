@@ -135,7 +135,7 @@ impl<'a> Xml<'a> {
     }
 }
 
-fn unescape(text: &str) -> Result<String> {
+pub(crate) fn unescape(text: &str) -> Result<String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('&') {
@@ -163,7 +163,7 @@ fn unescape(text: &str) -> Result<String> {
     Ok(out)
 }
 
-fn base64(text: &str) -> Result<Vec<u8>> {
+pub(crate) fn base64(text: &str) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let (mut hold, mut bits) = (0u32, 0);
     for b in text.bytes() {

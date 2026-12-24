@@ -2032,6 +2032,7 @@ dependencies = [
 name = "libdmg"
 version = "0.1.0"
 dependencies = [
+ "libtls",
  "libzip",
 ]
 

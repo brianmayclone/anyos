@@ -2,13 +2,14 @@
 name = "libdmg"
 version = "0.1.0"
 edition = "2021"
-description = "Read-only access to macOS disk images: UDIF, HFS+ and APFS"
+description = "Read-only access to macOS disk images: UDIF, HFS+ and APFS, and to installer packages"
 
 [features]
 # Tests and tools on the development machine.
-host = ["libzip/host"]
+host = ["libzip/host", "libtls/host"]
 
 [dependencies]
+libtls = { path = "../libtls" }
 libzip = { path = "../libzip", features = ["embedded"] }
 
 [profile.dev]
@@ -24,4 +25,7 @@ name = "dmg"
 required-features = ["host"]
 [[test]]
 name = "images"
+required-features = ["host"]
+[[test]]
+name = "packages"
 required-features = ["host"]

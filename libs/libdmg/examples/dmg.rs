@@ -23,7 +23,14 @@ fn main() {
         }
         return;
     }
-    let v = libdmg::open(open()).unwrap_or_else(|e| panic!("{e}"));
+    let v = if libdmg::xar::Archive::is(&*open()) {
+        let archive = libdmg::xar::Archive::open(open()).unwrap_or_else(|e| panic!("{e}"));
+        let package = libdmg::pkg::open(&archive, Vec::new(), &mut |_| Ok(())).unwrap_or_else(|e| panic!("{e}"));
+        println!("signed {} scripts {}", archive.signature.is_some(), package.scripts);
+        package.volume
+    } else {
+        libdmg::open(open()).unwrap_or_else(|e| panic!("{e}"))
+    };
     println!("{}: {} entries", v.name, v.nodes.len() - 1);
     for (i, n) in v.nodes.iter().enumerate().skip(1) {
         let path = v.path(i);

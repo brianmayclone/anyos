@@ -36,6 +36,29 @@ fn samples() {
     }
 }
 
+/// Packages from `PKG_SAMPLES=FOLDER`.
+#[test]
+fn packages() {
+    let Some(folder) = std::env::var_os("PKG_SAMPLES") else { return };
+    for file in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {
+        if file.extension().is_none_or(|e| e != "pkg") {
+            continue;
+        }
+        let archive = libdmg::xar::Archive::open(Box::new(File(std::fs::File::open(&file).unwrap()))).unwrap();
+        let signer = signature::package(&archive);
+        let package = libdmg::pkg::open(&archive, Vec::new(), &mut |_| Ok(())).unwrap();
+        let (found, others) = libmxecore::apps_in_package(&package.volume);
+        println!("{} | {signer:?} | scripts {} | {} apps, {others} other files", file.display(), package.scripts, found.len());
+        assert!(matches!(signer, Signature::Developer { .. }));
+        for node in found {
+            let app = inspect(&package.volume, node).unwrap();
+            let own = signature::check(&package.volume, node, &|n, at, buf| package.volume.read(n, at, buf)).unwrap();
+            println!("  {} {} | intel {} arm {} | {} files | {own:?}", app.name, app.version, app.intel, app.arm, app.files);
+            assert_eq!(plan(&package.volume, &app).unwrap().len(), app.files);
+        }
+    }
+}
+
 /// Every change of a signed bundle must be noticed. Needs a small signed image
 /// as `DMG_SIGNED=FILE`.
 #[test]

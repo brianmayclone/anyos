@@ -7,6 +7,7 @@
 use crate::below;
 use alloc::{collections::BTreeSet, format, string::String, vec, vec::Vec};
 use libdmg::plist::{self, Value};
+use libdmg::xar::Archive;
 use libdmg::{Error, Kind, Result, Volume};
 use libtls::crypto::rsa::{verify_pkcs1_v15, HashAlgorithm};
 use libtls::crypto::sha256::{sha256, Sha256};
@@ -35,6 +36,8 @@ const ROOT: [u8; 32] = [
 ];
 /// Extensions of Developer ID certificates: application, and its issuer.
 const LEAF: &[u8] = b"\x06\x0a\x2a\x86\x48\x86\xf7\x63\x64\x06\x01\x0d";
+/// The same for the signer of an installer package.
+const INSTALLER: &[u8] = b"\x06\x0a\x2a\x86\x48\x86\xf7\x63\x64\x06\x01\x0e";
 const ISSUER: &[u8] = b"\x06\x0a\x2a\x86\x48\x86\xf7\x63\x64\x06\x02\x06";
 
 const BAD: Error = Error::Damaged("signature");
@@ -94,6 +97,25 @@ pub fn check(volume: &Volume, app: usize, read: Read) -> Result<Signature> {
         Err(Error::Damaged(why)) => Ok(Signature::Damaged(why)),
         Err(Error::Unsupported(why)) => Ok(Signature::Unknown(why)),
         Err(other) => Err(other),
+    }
+}
+
+/// The signature of an installer package. Its table names the checksums of all
+/// parts, which are compared when they are read.
+pub fn package(archive: &Archive) -> Signature {
+    let Some((method, value, certificates)) = &archive.signature else { return Signature::None };
+    let hash = match method.as_str() {
+        "sha1" => HashAlgorithm::Sha1,
+        "sha256" => HashAlgorithm::Sha256,
+        "sha512" => HashAlgorithm::Sha512,
+        _ => return Signature::Unknown("the method of the signature"),
+    };
+    let Some(certs) = certificates.iter().map(|c| Certificate::parse(c)).collect::<Option<Vec<_>>>() else {
+        return Signature::Damaged("signature");
+    };
+    match certs.first() {
+        Some(leaf) if leaf.signed(&archive.table, value, hash) => developer(leaf, &certs, INSTALLER).unwrap_or(Signature::Anonymous),
+        _ => Signature::Damaged("the package was changed after signing"),
     }
 }
 
@@ -502,7 +524,7 @@ fn cms(message: &[u8], data: &[u8], other: Option<&[u8]>) -> Option<Result<Signa
     if !leaf.signed(&statement, signature, digest) {
         return Some(Err(CHANGED));
     }
-    Some(Ok(developer(leaf, &certs).unwrap_or(Signature::Anonymous)))
+    Some(Ok(developer(leaf, &certs, LEAF).unwrap_or(Signature::Anonymous)))
 }
 
 struct Certificate<'a> {
@@ -568,10 +590,10 @@ impl<'a> Certificate<'a> {
 }
 
 /// `None` unless Apple's root issued the certificate for this purpose.
-fn developer(leaf: &Certificate, certs: &[Certificate]) -> Option<Signature> {
+fn developer(leaf: &Certificate, certs: &[Certificate], purpose: &[u8]) -> Option<Signature> {
     let issuer = certs.iter().find(|c| c.has(ISSUER) && c.issued(leaf))?;
     let root = certs.iter().find(|c| sha256(c.whole) == ROOT)?;
-    if !leaf.has(LEAF) || !root.issued(issuer) {
+    if !leaf.has(purpose) || !root.issued(issuer) {
         return None;
     }
     // Organisation and organisational unit.

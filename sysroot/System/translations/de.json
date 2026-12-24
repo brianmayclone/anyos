@@ -4248,7 +4248,6 @@
   "not enough memory": "Nicht genug Arbeitsspeicher",
   "the installation was cancelled": "Die Installation wurde abgebrochen",
   "the image is damaged": "Das Abbild ist beschädigt",
-  "the image contains an installer package, which MXE does not support yet": "Das Abbild enthält ein Installationspaket, das MXE noch nicht unterstützt",
   "the image contains no application": "Das Abbild enthält keine App",
   "This folder has no repository yet": "Hier gibt es noch kein Repository",
   "Roots Scanned": "Projekt wird eingelesen",
@@ -6091,5 +6090,8 @@
   "Not printed": "Nicht gedruckt",
   "The document is too large for the printer.": "Das Dokument ist zu groß für den Drucker.",
   "The document is on its way to the printer.": "Das Dokument ist unterwegs zum Drucker.",
-  "The printer did not take the document.": "Der Drucker hat das Dokument nicht angenommen."
+  "The printer did not take the document.": "Der Drucker hat das Dokument nicht angenommen.",
+  "Checking the package": "Das Paket wird geprüft",
+  "Only the app is installed. Drivers, services and programs that the package would run are left out.": "Nur die App wird installiert. Treiber, Dienste und Programme, die das Paket ausführen würde, bleiben weg.",
+  "the package contains no application, only files for the system": "das Paket enthält keine App, nur Dateien für das System"
 }

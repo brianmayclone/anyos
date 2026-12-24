@@ -19,8 +19,8 @@ anyos_std::entry!(main);
 const USAGE: &str = "Usage: mxe COMMAND
   run PROGRAM [ARGUMENT...]    start a macOS program in this terminal
   open APPLICATION [FILE...]   start an installed application
-  install IMAGE.dmg            install the applications of a disk image
-  info IMAGE.dmg               show what a disk image contains
+  install FILE                 install the applications of a .dmg or .pkg file
+  info FILE                    show what a .dmg or .pkg file contains
   uninstall APPLICATION        remove an installed application
   list                         show installed applications";
 const HOST: &str = "/System/mxe/bin/mxe-host";

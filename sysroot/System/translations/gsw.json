@@ -2175,5 +2175,8 @@
   "The document is too large for the printer.": "S Dokumänt isch z gross für de Drucker.",
   "The document is on its way to the printer.": "S Dokumänt isch unterwägs zum Drucker.",
   "The printer did not take the document.": "De Drucker hät s Dokumänt nöd aagnoh.",
-  "Printer": "Drucker"
+  "Printer": "Drucker",
+  "Checking the package": "S Paket wird prüeft",
+  "Only the app is installed. Drivers, services and programs that the package would run are left out.": "Nur d App wird installiert. Triiber, Dienscht und Programm, wo s Paket würd usfüere, bliibed wäg.",
+  "the package contains no application, only files for the system": "s Paket enthaltet kei App, nur Dateie fürs System"
 }

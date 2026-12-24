@@ -1,7 +1,8 @@
 //! Read-only access to macOS disk images, in user space.
 //!
 //! A [`Source`] supplies bytes. [`udif::Image`] unpacks a `.dmg`, [`open`]
-//! finds the file system in it and returns its [`Volume`]. Images are
+//! finds the file system in it and returns its [`Volume`]. [`pkg::open`] does the
+//! same for an installer package. Images are
 //! untrusted: every offset is checked, tables and depths are bounded, and
 //! there is no unsafe code.
 #![cfg_attr(not(feature = "host"), no_std)]
@@ -12,10 +13,13 @@ pub mod apfs;
 pub mod codec;
 mod decmpfs;
 pub mod hfs;
+pub mod pkg;
 pub mod plist;
 pub mod read;
 pub mod udif;
 pub mod volume;
+pub mod xar;
+mod xml;
 
 use alloc::boxed::Box;
 pub use read::{Error, Result, Source};
