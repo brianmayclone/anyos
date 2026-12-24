@@ -176,6 +176,18 @@ int WIN(GetWindowOrgEx, 8) GetWindowOrgEx(u32 dc, Point *out) {
 int WIN(GetViewportOrgEx, 8) GetViewportOrgEx(u32 dc, Point *out) {
     return origin(dc, 1, 0, 0, 0, out);
 }
+// MM_TEXT only moves the origin.
+static int convert_points(u32 dc, Point *p, int n, int sign) {
+    Point window, viewport;
+    if (n < 0 || (n && !p) || !origin(dc, 0, 0, 0, 0, &window) || !origin(dc, 1, 0, 0, 0, &viewport)) return 0;
+    for (; n; --n, ++p) {
+        p->x += sign * (viewport.x - window.x);
+        p->y += sign * (viewport.y - window.y);
+    }
+    return 1;
+}
+int WIN(LPtoDP, 12) LPtoDP(u32 dc, Point *p, int n) { return convert_points(dc, p, n, 1); }
+int WIN(DPtoLP, 12) DPtoLP(u32 dc, Point *p, int n) { return convert_points(dc, p, n, -1); }
 int WIN(GetMapMode, 4) GetMapMode(u32 dc) { return context(dc) ? 1 : 0; }
 int WIN(SetMapMode, 8) SetMapMode(u32 dc, int mode) {
     if (mode != 1) { SetLastError(50); return 0; }
@@ -650,6 +662,22 @@ u32 WIN(CreatePalette, 4) CreatePalette(const u16 *spec) {
         return id;
     }
     leave_dc();
+    return 0;
+}
+
+// The system colours, a cube of 6 x 6 x 6 colours and greys.
+u32 WIN(CreateHalftonePalette, 4) CreateHalftonePalette(u32 dc) {
+    if (dc && !context(dc)) return 0;
+    u32 spec[257] = {0x300 | 256u << 16}, n = 1;
+    for (u32 i = 0; i < 20; ++i) spec[n++] = default_palette.colors[i];
+    for (u32 i = 0; i < 216; ++i) spec[n++] = i / 36 * 51 << 16 | i / 6 % 6 * 51 << 8 | i % 6 * 51;
+    for (u32 i = 1; n < 257; ++i) spec[n++] = i * 12 * 0x010101;
+    return CreatePalette((const u16 *)spec);
+}
+// Bitmaps hold 32 bits per pixel here. Only smaller formats have a table.
+u32 WIN(GetDIBColorTable, 16) GetDIBColorTable(u32 dc, u32 first, u32 count, void *out) {
+    (void)first, (void)count;
+    if (!context(dc) || !out) SetLastError(87);
     return 0;
 }
 

@@ -1585,7 +1585,15 @@ long API(RegCreateKeyExA, 36)
     return RegCreateKeyExW(key, name ? path : NULL, 0, NULL, options, access, security, out, disp);
 }
 
+// The 16-bit forms open the key itself for an empty name.
+long API(RegCreateKeyA, 12) RegCreateKeyA(Handle key, const char *name, Handle *out) {
+    return out ? RegCreateKeyExA(key, name ? name : "", 0, NULL, 0, 0x02000000, NULL, out, NULL) : INVALID;
+}
 #ifdef _M_IX86
+long API(RegCreateKeyW, 12) RegCreateKeyW(Handle key, const Unit *name, Handle *out) {
+    static const Unit none[1];
+    return out ? RegCreateKeyExW(key, name ? name : none, 0, NULL, 0, 0x02000000, NULL, out, NULL) : INVALID;
+}
 // The registry of this computer is its own remote registry. There is no
 // service that reaches another one.
 static long connect_registry(int local, Handle root, Handle *out) {

@@ -65,12 +65,13 @@ static const DxItem dx_children[] = {
     {DX_SOUND, "DxDiag_SoundDevices", DX_OUTPUTS, NULL},
     {DX_DISPLAYS, "0", DX_DISPLAY, NULL}, {0}
 };
-// The runtime exposes the base D3D9 API. No revision letter, WHQL
-// certification or dedicated graphics hardware is inferred from that.
+// Windows has reported 9.0c here since 2004, also with later versions. The
+// Direct3D 9 API with shader model 3 matches it. No WHQL certification or
+// dedicated graphics hardware is inferred from that.
 static const DxItem dx_props[] = {
     {DX_SYSTEM, "dwDirectXVersionMajor", 9, NULL},
     {DX_SYSTEM, "dwDirectXVersionMinor", 0, NULL},
-    {DX_SYSTEM, "szDirectXVersionLetter", 0, ""},
+    {DX_SYSTEM, "szDirectXVersionLetter", 0, "c"},
     {DX_DISPLAY, "szDeviceName", 0, "\\\\.\\DISPLAY1"},
     {DX_DISPLAY, "szDescription", 0, "WXE software rasterizer"},
     {DX_DISPLAY, "szDriverName", 0, "d3d9.dll"},

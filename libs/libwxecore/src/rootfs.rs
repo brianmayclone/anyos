@@ -1942,6 +1942,7 @@ advapi32.dll!ImpersonateSelf=forward:wxegdi.dll!ImpersonateSelf
 advapi32.dll!AccessCheck=forward:wxegdi.dll!AccessCheck
 advapi32.dll!SetEntriesInAclA=forward:wxegdi.dll!SetEntriesInAclA
 advapi32.dll!RegCreateKeyW=forward:wxegdi.dll!RegCreateKeyW
+advapi32.dll!RegCreateKeyA=forward:wxegdi.dll!RegCreateKeyA
 advapi32.dll!RegConnectRegistryW=forward:wxegdi.dll!RegConnectRegistryW
 advapi32.dll!RegLoadKeyW=forward:wxegdi.dll!RegLoadKeyW
 kernel32.dll!GetDiskFreeSpaceExA=forward:wxegdi.dll!GetDiskFreeSpaceExA
@@ -6013,13 +6014,15 @@ const WXEGDI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxegdi.dll"));
 const WXE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxe32.dll"));
 // PE32 resolves kernel32, DirectX exports to the shared runtime. File-based version
 // queries through GetSystemDirectoryW must see that same image.
-const PE32_RUNTIME_PATHS: [&str; 6] = [
+const PE32_RUNTIME_PATHS: [&str; 7] = [
     "Windows/SysWOW64/wxe32.dll",
     "Windows/SysWOW64/kernel32.dll",
     "Windows/SysWOW64/d3d9.dll",
     "Windows/SysWOW64/ddraw.dll",
     "Windows/SysWOW64/dsound.dll",
     "Windows/SysWOW64/dinput8.dll",
+    // Setup programs look for the file before they load it.
+    "Windows/SysWOW64/psapi.dll",
 ];
 
 /// The VC redistributable can replace the unversioned compatibility image.

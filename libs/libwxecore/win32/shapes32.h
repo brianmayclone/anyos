@@ -296,6 +296,16 @@ int WIN(GetBitmapBits, 12) GetBitmapBits(u32 bitmap, int count, void *out) {
     return bytes;
 }
 
+int WIN(SetBitmapBits, 12) SetBitmapBits(u32 bitmap, u32 count, const void *bits) {
+    int w, h;
+    u32 *pixels = (u32 *)wxe_pixels_of(bitmap, &w, &h);
+    if (!pixels || !bits) return 0;
+    u32 bytes = (u32)w * (u32)h * 4;
+    if (bytes > count) bytes = count;
+    __builtin_memcpy(pixels, bits, bytes);
+    return (int)bytes;
+}
+
 int WIN(FrameRect, 12) FrameRect(u32 dc, const Rect *r, u32 brush) {
     if (!r || r->left >= r->right || r->top >= r->bottom) return 0;
     return FillRect(dc, &(Rect){r->left, r->top, r->right, r->top + 1}, brush) &&

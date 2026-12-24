@@ -174,6 +174,7 @@ fn system(dll: &str) -> bool {
             | "comdlg32.dll"
             | "comctl32.dll"
             | "version.dll"
+            | "lz32.dll"
             | "winmm.dll"
             | "winspool.drv"
             | "dwrite.dll"
