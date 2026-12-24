@@ -1,0 +1,140 @@
+llvmpipe: textures share one table of sampling functions until a shader uses them.
+Mesa keeps 32 KiB for every combination of texture type and sampler. An app with many of both
+runs into the limit of its allocator, 256 MiB for one size, and ends.
+
+--- a/src/gallium/drivers/llvmpipe/lp_texture_handle.c
++++ b/src/gallium/drivers/llvmpipe/lp_texture_handle.c
+@@ -221,7 +221,8 @@
+          sampler_count = MIN2(sampler_count, 1);
+ 
+       for (uint32_t sampler_index = 0; sampler_index < sampler_count; sampler_index++)
+-         free(texture->sample_functions[sampler_index]);
++         if (texture->sample_functions[sampler_index] != matrix->jit_sample_functions)
++            free(texture->sample_functions[sampler_index]);
+ 
+       free(texture->sample_functions);
+       free(texture->fetch_functions);
+@@ -788,8 +789,7 @@
+ }
+ 
+ static void
+-compile_sample_functions(struct llvmpipe_context *ctx, struct lp_static_texture_state *texture,
+-                        struct lp_static_sampler_state *sampler, void ***dst)
++compile_sample_functions(struct llvmpipe_context *ctx, struct lp_static_texture_state *texture, void ***dst)
+ {
+    void **functions;
+    if (*dst) {
+@@ -799,27 +799,14 @@
+       *dst = functions;
+    }
+ 
+-   bool has_sampler = !!sampler;
+-
+    struct lp_static_sampler_state dummy_sampler = { 0 };
+-   if (!sampler)
+-      sampler = &dummy_sampler;
+-
+    struct lp_sampler_matrix *matrix = &ctx->sampler_matrix;
+    for (uint32_t sample_key = 0; sample_key < LP_SAMPLE_KEY_COUNT; sample_key++) {
+       if (!BITSET_TEST(matrix->sample_keys, sample_key))
+          continue;
+ 
+-      enum lp_sampler_op_type op_type = (sample_key & LP_SAMPLER_OP_TYPE_MASK) >> LP_SAMPLER_OP_TYPE_SHIFT;
+-      if (has_sampler && op_type == LP_SAMPLER_OP_FETCH)
+-         continue;
+-
+-      if (!functions[sample_key]) {
+-         if (has_sampler)
+-            functions[sample_key] = matrix->jit_sample_functions[sample_key];
+-         else
+-            functions[sample_key] = compile_sample_function(ctx, texture, sampler, sample_key);
+-      }
++      if (!functions[sample_key])
++         functions[sample_key] = compile_sample_function(ctx, texture, &dummy_sampler, sample_key);
+    }
+ }
+ 
+@@ -876,15 +863,18 @@
+ 
+       if (state->format == PIPE_FORMAT_NONE) {
+          if (matrix->sampler_count)
+-            compile_sample_functions(ctx, state, NULL, entry->sample_functions);
++            compile_sample_functions(ctx, state, entry->sample_functions);
+          for (uint32_t i = 1; i < matrix->sampler_count; i++)
+             entry->sample_functions[i] = entry->sample_functions[0];
+       } else {
++         /* The functions find the texture and the sampler themselves, so one table serves
++          * all combinations until they are used. A copy takes 32 KiB for each of them.
++          */
+          for (uint32_t i = 0; i < matrix->sampler_count; i++)
+-            compile_sample_functions(ctx, state, matrix->samplers + i, entry->sample_functions + i);
++            entry->sample_functions[i] = matrix->jit_sample_functions;
+       }
+ 
+-      compile_sample_functions(ctx, state, NULL, &entry->fetch_functions);
++      compile_sample_functions(ctx, state, &entry->fetch_functions);
+ 
+       if (!entry->size_function)
+          entry->size_function = compile_size_function(ctx, state, false);
+@@ -931,7 +921,7 @@
+       if (texture->state.format == PIPE_FORMAT_NONE)  {
+          if (matrix->sampler_count == 1) {
+             *dst = NULL;
+-            compile_sample_functions(ctx, &texture->state, NULL, dst);
++            compile_sample_functions(ctx, &texture->state, dst);
+          } else {
+             *dst = texture->sample_functions[0];
+          }
+@@ -939,8 +929,7 @@
+          continue;
+       }
+ 
+-      *dst = NULL;
+-      compile_sample_functions(ctx, &texture->state, state, dst);
++      *dst = matrix->jit_sample_functions;
+    }
+ 
+    simple_mtx_unlock(&matrix->lock);
+@@ -980,7 +969,8 @@
+       }
+ 
+       for (uint32_t sampler_index = 0; sampler_index < matrix->sampler_count; sampler_index++)
+-         texture->sample_functions[sampler_index][sample_key] = matrix->jit_sample_functions[sample_key];
++         if (texture->sample_functions[sampler_index] != matrix->jit_sample_functions)
++            texture->sample_functions[sampler_index][sample_key] = matrix->jit_sample_functions[sample_key];
+    }
+ 
+    simple_mtx_unlock(&matrix->lock);
+@@ -1048,6 +1038,23 @@
+       nir_shader_instructions_pass(shader->ir.nir, register_instr, nir_metadata_all, ctx);
+ }
+ 
++/* A combination of texture and sampler gets a table of its own when it is used. */
++static void
++set_sample_function(struct lp_sampler_matrix *matrix, struct sample_function_cache_key *key, void *function)
++{
++   void ***functions = &key->texture_functions->sample_functions[key->sampler_index];
++   if (*functions == matrix->jit_sample_functions) {
++      void **copy = malloc(sizeof(matrix->jit_sample_functions));
++      if (!copy)
++         return;
++
++      memcpy(copy, matrix->jit_sample_functions, sizeof(matrix->jit_sample_functions));
++      *functions = copy;
++   }
++
++   (*functions)[key->sample_key] = function;
++}
++
+ void
+ llvmpipe_clear_sample_functions_cache(struct llvmpipe_context *ctx, struct pipe_fence_handle **fence)
+ {
+@@ -1065,7 +1072,7 @@
+    /* All work is finished, it's safe to move cache entries into the table. */
+    hash_table_foreach_remove(acquire_latest_sample_function_cache(matrix), entry) {
+       struct sample_function_cache_key *key = (void *)entry->key;
+-      key->texture_functions->sample_functions[key->sampler_index][key->sample_key] = entry->data;
++      set_sample_function(matrix, key, entry->data);
+       free(key);
+    }
+ 

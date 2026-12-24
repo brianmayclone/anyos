@@ -9,6 +9,8 @@ two later changes of Mesa: lines that come close to the camera no longer fill wh
 tiles of the picture. `lavapipe-micromap.patch` adds an extension that Mesa lacks for this
 driver, `VK_EXT_opacity_micromap`: maps that tell for the parts of a triangle whether a ray
 passes through. `tests/axe/micromap` compares it with the reference code of the extension.
+`lavapipe-samplers.patch` shares one table of functions between all textures. Mesa keeps
+32 KiB for every combination of texture type and sampler, which had grown to 256 MB in Solar Bay.
 
 - Pictures are drawn directly into the buffers the window shows.
 - Compressed textures (ETC2, EAC, ASTC with 8 bits per color) are unpacked when an app
