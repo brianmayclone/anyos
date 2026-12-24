@@ -100,6 +100,11 @@ pub(super) fn install(vm: &Vm, window: &mut JsObject, event_proto: Option<Rc<Ref
     window.set("XMLHttpRequest".into(), ctor);
 }
 
+/// UTF-8 decode drops a leading byte order mark (Encoding Standard, 6).
+pub(super) fn without_mark(body: &[u8]) -> &[u8] {
+    body.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(body)
+}
+
 fn xhr_ctor(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if !vm.is_in_constructor_call() {
         vm.throw_native(vm.make_type_error("XMLHttpRequest requires new"));
@@ -274,7 +279,7 @@ fn complete(vm: &mut Vm, reply: Option<http::Reply>) -> JsValue {
                 super::window::make_blob_object(vm, response.body, typ.into())
             }
             _ => {
-                let text = JsValue::String(String::from_utf8_lossy(&response.body).into_owned().into());
+                let text = JsValue::String(String::from_utf8_lossy(without_mark(&response.body)).into_owned().into());
                 set_this_prop(vm, "responseText", text.clone());
                 text
             }

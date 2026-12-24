@@ -1,5 +1,6 @@
 fn normalize_stylesheet_input(css: &str) -> &str {
-    let mut text = css.trim();
+    // A byte order mark belongs to the encoding, not to the first rule.
+    let mut text = css.strip_prefix('\u{feff}').unwrap_or(css).trim();
     if let Some(stripped) = text.strip_prefix("<!--") {
         text = stripped.trim_start();
     }
@@ -86,4 +87,13 @@ fn lower_ast_items(items: &[CssSyntaxNode], around: &Surroundings, sheet: &mut S
             CssSyntaxNode::AtRule(node) => lower_at_rule_ast(node, around, sheet),
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_byte_order_mark_is_not_part_of_the_first_rule() {
+    let sheet = parse_stylesheet("\u{feff}/* x */:root{--a:1}b{color:red}");
+    assert_eq!(sheet.rules.len(), 2);
+    let dom = crate::html::parse("\u{feff}<!doctype html><title>x</title><p>y");
+    assert!(dom.nodes.iter().all(|node| !matches!(&node.node_type, crate::dom::NodeType::Text(text) if text.contains('\u{feff}'))));
 }

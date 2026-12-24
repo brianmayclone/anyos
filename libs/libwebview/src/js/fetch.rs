@@ -680,7 +680,7 @@ fn make_response(vm: &mut Vm, status: f64, status_text: &str, url: &str, body: O
 fn body_text(vm: &Vm) -> String {
     let raw = vm.current_this.get_property("__body");
     if let Some(buf) = libjs::vm::native_typed_array::get_buffer(&raw) {
-        String::from_utf8_lossy(&buf.borrow()).into_owned()
+        String::from_utf8_lossy(super::xhr::without_mark(&buf.borrow())).into_owned()
     } else if raw.is_nullish() {
         String::new()
     } else {

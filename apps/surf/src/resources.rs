@@ -315,6 +315,7 @@ fn deferred_image_rank(
 /// incorrectly claim `ISO-8859-1` while sending UTF-8).  Falls back to
 /// Latin-1 → UTF-8 transcoding when the body is not valid UTF-8.
 pub(crate) fn decode_http_body(body: &[u8], headers: &str) -> String {
+    let body = body.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(body);
     // Happy path: valid UTF-8 — use it directly.
     if let Ok(s) = core::str::from_utf8(body) {
         return String::from(s);

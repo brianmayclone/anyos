@@ -1012,6 +1012,7 @@ fn attach_declared_shadows(dom: &mut Dom) {
 }
 
 pub fn parse(html: &str) -> Dom {
+    let html = html.strip_prefix('\u{feff}').unwrap_or(html);
     let tokens = tokenize(html);
     crate::debug_surf!("[html] tree build start: {} tokens", tokens.len());
     #[cfg(feature = "debug_surf")]
