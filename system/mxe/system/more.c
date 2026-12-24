@@ -306,3 +306,54 @@ int CCKeyDerivationPBKDF(uint32_t algorithm, const char *password, size_t len, c
   }
   return 0;
 }
+
+// ---- small functions that command line tools and toolkits use
+#include <sys/ioctl.h>
+#include <sys/time.h>
+#include <sys/uio.h>
+extern int getgroups(int, gid_t *), setsid(void), openpty(int *, int *, char *, void *, void *), ptsname_r(int, char *, size_t); extern char *ptsname(int); extern int _NSGetExecutablePath(char *, uint32_t *);
+int getgrouplist(const char *name, int base, int *out, int *count) {
+  gid_t all[256]; int have = getgroups(256, all), n = 0, room = *count; if (have < 0) have = 0;
+#define ADD(g) { if (n < room) out[n] = (g); n++; }
+  ADD(base) struct passwd *p = getpwnam(name); if (p && p->pw_uid == getuid()) for (int i = 0; i < have; i++) if ((int)all[i] != base) ADD((int)all[i])
+#undef ADD
+  *count = n < room ? n : room; return n > room ? -1 : 0;
+}
+char *ctermid_r(char *b) { if (b) strcpy(b, "/dev/tty"); return b; }
+int ptsname_r(int fd, char *b, size_t n) { char *s = ptsname(fd); if (!s) return -1; if (strlen(s) >= n) { errno = ERANGE; return -1; } strcpy(b, s); return 0; }
+int login_tty(int fd) { if (setsid() < 0 || ioctl(fd, 0x20007461 /* TIOCSCTTY */, 0) < 0) return -1; for (int i = 0; i < 3; i++) dup2(fd, i); if (fd > 2) close(fd); return 0; }
+int forkpty(int *master, char *name, void *t, void *w) {
+  int m, s; if (openpty(&m, &s, name, t, w) < 0) return -1; int p = fork(); if (p < 0) { close(m); close(s); return -1; }
+  if (!p) { close(m); if (login_tty(s)) _exit(1); return 0; } *master = m; close(s); return p;
+}
+ssize_t preadv(int fd, const struct iovec *v, int n, off_t at) { ssize_t all = 0; for (int i = 0; i < n; i++) { ssize_t k = pread(fd, v[i].iov_base, v[i].iov_len, at + all); if (k < 0) return all ? all : -1; all += k; if ((size_t)k < v[i].iov_len) break; } return all; }
+ssize_t pwritev(int fd, const struct iovec *v, int n, off_t at) { ssize_t all = 0; for (int i = 0; i < n; i++) { ssize_t k = pwrite(fd, v[i].iov_base, v[i].iov_len, at + all); if (k < 0) return all ? all : -1; all += k; if ((size_t)k < v[i].iov_len) break; } return all; }
+int creat(const char *p, mode_t m) { return open(p, O_CREAT | O_TRUNC | O_WRONLY, m); }
+int lutimes(const char *p, const struct timeval *t) { struct timespec s[2]; if (t) for (int i = 0; i < 2; i++) { s[i].tv_sec = t[i].tv_sec; s[i].tv_nsec = t[i].tv_usec * 1000; } return utimensat(AT_FDCWD, p, t ? s : NULL, AT_SYMLINK_NOFOLLOW); }
+// Files have no flags here. To clear them all is done already.
+int chflags(const char *p, uint32_t f) { if (!f) return access(p, F_OK); errno = ENOTSUP; return -1; } int lchflags(const char *p, uint32_t f) { return chflags(p, f); } int fchflags(int fd, uint32_t f) { if (!f) return 0; errno = ENOTSUP; return -1; }
+int mknod(const char *p, mode_t m, dev_t d) { errno = EPERM; return -1; } int mknodat(int at, const char *p, mode_t m, dev_t d) { errno = EPERM; return -1; }
+int sethostname(const char *s, int n) { errno = EPERM; return -1; } int clock_settime(int c, const struct timespec *t) { errno = EPERM; return -1; }
+void *getfsent(void) { return NULL; } int setfsent(void) { return 0; } void endfsent(void) { } void endservent(void) { }
+int proc_pidpath(int pid, void *b, uint32_t n) { uint32_t k = n; if (pid != getpid()) { errno = ESRCH; return 0; } return _NSGetExecutablePath(b, &k) ? 0 : (int)strlen(b); }
+int timingsafe_bcmp(const void *a, const void *b, size_t n) { unsigned char d = 0; for (size_t i = 0; i < n; i++) d |= ((const unsigned char *)a)[i] ^ ((const unsigned char *)b)[i]; return d != 0; }
+bool _dyld_shared_cache_contains_path(const char *p) { return false; }
+int posix_spawnattr_setbinpref_np(void *a, size_t n, int *c, size_t *done) { if (done) *done = n; return 0; }
+int pthread_getconcurrency(void) { return 0; } int pthread_setconcurrency(int n) { return n < 0 ? EINVAL : 0; }
+// No access lists: files have the plain permissions only.
+#define NO_LIST(R, N) R N(void) { errno = ENOTSUP; return (R)-1; }
+NO_LIST(int, acl_add_flag_np) NO_LIST(int, acl_add_perm) NO_LIST(int, acl_clear_flags_np) NO_LIST(int, acl_clear_perms) NO_LIST(int, acl_create_entry) NO_LIST(int, acl_get_entry) NO_LIST(int, acl_get_flag_np) NO_LIST(int, acl_get_flagset_np) NO_LIST(int, acl_get_perm_np) NO_LIST(int, acl_get_permset) NO_LIST(int, acl_get_tag_type)
+NO_LIST(int, acl_set_fd) NO_LIST(int, acl_set_fd_np) NO_LIST(int, acl_set_link_np) NO_LIST(int, acl_set_qualifier) NO_LIST(int, acl_set_tag_type) NO_LIST(int, mbr_gid_to_uuid) NO_LIST(int, mbr_uid_to_uuid) NO_LIST(int, mbr_uuid_to_id)
+#define NO_ENTRY(N) void *N(void) { errno = ENOENT; return NULL; }
+NO_ENTRY(acl_get_fd) NO_ENTRY(acl_get_fd_np) NO_ENTRY(acl_get_link_np) NO_ENTRY(acl_get_qualifier) NO_ENTRY(acl_dup) NO_ENTRY(acl_init)
+double _Complex __muldc3(double a, double b, double c, double d) { double _Complex r; __real__ r = a * c - b * d; __imag__ r = a * d + b * c; return r; }
+#if defined(__aarch64__)
+// The state of the arithmetic unit. Rounding has the same numbers as in the register.
+static uint64_t fpcr(void) { uint64_t v; __asm__ volatile("mrs %0, fpcr" : "=r"(v)); return v; } static uint64_t fpsr(void) { uint64_t v; __asm__ volatile("mrs %0, fpsr" : "=r"(v)); return v; }
+int fegetround(void) { return (int)(fpcr() & 0xc00000); } int fesetround(int r) { if (r & ~0xc00000) return -1; __asm__ volatile("msr fpcr, %0" :: "r"((fpcr() & ~0xc00000ull) | (uint64_t)r)); return 0; }
+int fetestexcept(int e) { return (int)fpsr() & e & 0x9f; } int feclearexcept(int e) { __asm__ volatile("msr fpsr, %0" :: "r"(fpsr() & ~(uint64_t)(e & 0x9f))); return 0; }
+#else
+static unsigned mxcsr(void) { unsigned v; __asm__ volatile("stmxcsr %0" : "=m"(v)); return v; } static void set_mxcsr(unsigned v) { __asm__ volatile("ldmxcsr %0" :: "m"(v)); }
+int fegetround(void) { return (int)(mxcsr() >> 3 & 0xc00); } int fesetround(int r) { if (r & ~0xc00) return -1; unsigned short c; __asm__ volatile("fnstcw %0" : "=m"(c)); c = (unsigned short)((c & ~0xc00) | r); __asm__ volatile("fldcw %0" :: "m"(c)); set_mxcsr((mxcsr() & ~0x6000u) | (unsigned)r << 3); return 0; }
+int fetestexcept(int e) { unsigned short w; __asm__ volatile("fnstsw %0" : "=m"(w)); return (int)(mxcsr() | w) & e & 0x3f; } int feclearexcept(int e) { __asm__ volatile("fnclex"); set_mxcsr(mxcsr() & ~(unsigned)(e & 0x3f)); return 0; }
+#endif

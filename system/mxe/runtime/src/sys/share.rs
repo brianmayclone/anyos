@@ -116,8 +116,31 @@ pub unsafe extern "C" fn nothing() {}
 pub unsafe extern "C" fn no_context() -> c_int {
     errno::fail(libc::ENOSYS)
 }
-pub unsafe extern "C" fn no_remap() -> c_int {
+pub extern "C" fn no_task() -> c_int {
     5 // KERN_FAILURE
+}
+/// The same memory at a second place. Programs use it for pages with code, which
+/// do not change, so a copy serves. Closures of libffi are made this way.
+pub unsafe extern "C" fn vm_remap(_task: u32, at: *mut usize, size: usize, _mask: usize, flags: c_int, _from: u32, source: usize, _copy: c_int, now: *mut c_int, most: *mut c_int, _inherit: c_int) -> c_int {
+    const ANYWHERE: c_int = 1;
+    const OVERWRITE: c_int = 0x4000;
+    let (hint, fixed) = match flags {
+        f if f & ANYWHERE != 0 => (0, 0),
+        f if f & OVERWRITE != 0 => (*at, libc::MAP_FIXED),
+        _ => (*at, libc::MAP_FIXED_NOREPLACE),
+    };
+    let p = libc::mmap(hint as *mut _, size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | fixed, -1, 0);
+    if p == libc::MAP_FAILED {
+        return 3; // KERN_NO_SPACE
+    }
+    std::ptr::copy_nonoverlapping(source as *const u8, p.cast(), size);
+    const READ_EXECUTE: c_int = 5;
+    libc::mprotect(p, size, super::misc::protection(READ_EXECUTE));
+    super::misc::code_is_new(p as usize, size);
+    *at = p as usize;
+    *now = READ_EXECUTE;
+    *most = READ_EXECUTE;
+    0
 }
 pub unsafe extern "C" fn no_resolver() -> c_int {
     -1

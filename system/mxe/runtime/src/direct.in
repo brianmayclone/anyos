@@ -51,4 +51,5 @@ direct! {
     wcstol wcstold wcstoll wcstombs wcstoul wcstoull wcswidth wcsxfrm wcsxfrm_l wctob wctomb
     wcwidth wmemchr wmemcmp wmemcpy wmemmove wmemset writev y0 y1 yn
     getprotobynumber lldiv
+    initstate setstate setlogmask setpgrp tcsendbreak getloadavg csqrt mkfifoat shm_unlink ilogbf
 }

@@ -255,6 +255,10 @@ impl Dyld {
             candidates.push(path);
         } else {
             candidates.push(self.expand(name, dir));
+            // A relative path also counts from each folder of the run path.
+            if !name.starts_with(['/', '@']) {
+                candidates.extend(self.rpaths.iter().rev().map(|r| format!("{r}/{name}")));
+            }
         }
         for path in candidates {
             if let Ok(path) = std::fs::canonicalize(&path) {

@@ -94,7 +94,13 @@ pub unsafe extern "C" fn setlocale(category: c_int, name: *const c_char) -> *mut
 /// Mask bits: collate, ctype, messages, monetary, numeric, time.
 pub unsafe extern "C" fn newlocale(mask: c_int, name: *const c_char, base: *mut libc::c_void) -> *mut libc::c_void {
     let mask = super::bits(mask as u32, &[(1, 1 << 3), (2, 1), (4, 1 << 5), (8, 1 << 4), (16, 1 << 1), (32, 1 << 2)]);
-    libc::newlocale(mask as c_int, name, base.cast()).cast()
+    // `base` stays with the caller here. The C library below would change and return it.
+    let copy = if base.is_null() { base.cast() } else { libc::duplocale(base.cast()) };
+    let made = libc::newlocale(mask as c_int, name, copy);
+    if made.is_null() && !copy.is_null() {
+        libc::freelocale(copy);
+    }
+    made.cast()
 }
 
 /// The name of the locale for the first category in `mask`.
