@@ -16,6 +16,9 @@ API U WaitForSingleObject(U, U);
 API void Sleep(U);
 API U GetTickCount(void);
 API U GetDesktopWindow(void);
+API U CoInitialize(void *);
+API void CoUninitialize(void);
+API U CoCreateInstance(const U *, void *, U, const U *, void *);
 #ifdef STATIC_IMPORT
 API U DirectSoundCreate8(const U *, Object **, void *);
 #endif
@@ -47,6 +50,26 @@ static void tone(int16_t *out, U stride, U frames, int cosine, int sine) {
         x = t;
     }
 }
+// Both classes make objects that work only after Initialize.
+static void classes(void) {
+    static const U plain[] = {0x47d4d946, 0x11cf62e8, 0x4544bc93, 0x00005453};
+    static const U extended[] = {0x3901cc3f, 0x4fa484b5, 0x81aa35ba, 0x9ba0b872};
+    static const U sound[] = {0x279afa83, 0x11ce4981, 0x200021a5, 0x60e50baf};
+    U caps[24] = {sizeof caps};
+    Object *o = 0;
+    OK(CoInitialize(0));
+    NEED(CoCreateInstance(plain, 0, 1, sound8, &o) == 0x80004002u && !o);
+    for (U i = 0; i < 2; ++i) {
+        OK(CoCreateInstance(i ? extended : plain, 0, 1, i ? sound8 : sound, &o));
+        NEED(o && M(o, 4, U *)(o, caps) == 0x887800aau); // DSERR_UNINITIALIZED
+        OK(M(o, 10, const U *)(o, 0));
+        OK(M(o, 4, U *)(o, caps));
+        NEED(M(o, 10, const U *)(o, 0) == 0x88780082u); // DSERR_ALREADYINITIALIZED
+        NEED(M(o, 2)(o) == 0);
+        o = 0;
+    }
+    CoUninitialize();
+}
 static U devices;
 static int __stdcall device(const U *guid, const char *text, const char *module, void *context) {
     NEED(text && text[0] && module && context == &devices);
@@ -57,6 +80,7 @@ static int __stdcall device(const U *guid, const char *text, const char *module,
 void mainCRTStartup(void) {
     U dll = LoadLibraryA("DSOUND.DLL");
     NEED(dll);
+    classes();
 #ifdef STATIC_IMPORT
     U(__stdcall *create)(const U *, Object **, void *) = DirectSoundCreate8;
 #else

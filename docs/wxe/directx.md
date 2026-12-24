@@ -226,6 +226,9 @@ the mixing position, about 40 ms ahead of the speakers.
   effects, property sets and capture are not available.
 - Buffers keep playing when their window loses the focus.
 - Without an audio device, creation returns `DSERR_NODRIVER`.
+- `CoCreateInstance` makes the classes `CLSID_DirectSound` and
+  `CLSID_DirectSound8`. Their objects work after `Initialize`.
+- `GetDeviceID` turns the default playback identifiers into that of the device.
 
 `tests/compat/build-pe-dsound32.sh` builds the probe. It plays 440 Hz left
 with 880 Hz right, the same tones at double rate, 1000 Hz on the right, then

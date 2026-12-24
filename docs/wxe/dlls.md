@@ -124,7 +124,8 @@ functions in user mode before the executable entry point.
 
 `LoadLibraryA/W` can attach plugins whose dependencies are already resident.
 These calls use the process module table and a user-mode initialization
-function. Runtime-loaded DLLs stay mapped until process exit. Relocation of
+function. In a PE32 process, the last
+`FreeLibrary` unloads a DLL. Win64 DLLs stay mapped until process exit. Relocation of
 conflicting images remains open.
 
 `CreateThread` and `_beginthreadex` use the anyOS scheduler. Each worker

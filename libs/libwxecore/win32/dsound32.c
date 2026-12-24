@@ -526,7 +526,7 @@ static u32 CALL duplicate(Device *d, Face *face, void **out) {
     return 0;
 }
 static u32 CALL device_caps(Device *d, u32 *caps) {
-    (void)d;
+    if (!d->ready) return DSERR(170);
     if (!caps || caps[0] < 96) return BAD;
     for (u32 i = 1; i < 24; ++i) caps[i] = 0;
     caps[1] = 0xf1f; // continuous rate, 8/16 bit, mono and stereo
@@ -958,24 +958,68 @@ static void *const listener_vt[18] = {
     listener_set_velocity, commit,
 };
 
+static Device *new_device(u32 extended) {
+    Device *d = malloc(sizeof *d);
+    if (!d) return NULL;
+    __builtin_memset(d, 0, sizeof *d);
+    d->vt = device_vt;
+    d->refs = 1;
+    d->extended = extended;
+    d->speakers = 0x140004; // DSSPEAKER_STEREO, 20 degrees
+    d->now = (Listener){sizeof(Listener), {0, 0, 0}, {0, 0, 0}, {0, 0, 1}, {0, 1, 0}, 1.0f, 1.0f, 1.0f};
+    d->next = d->now;
+    return d;
+}
 static u32 open(const u32 *guid, Device **out, void *outer, u32 extended) {
     if (!out) return BAD;
     *out = NULL;
     if (outer) return 0x80040110;
     if (!playback_device(guid) || !available()) return NO_DRIVER;
-    Device *d = malloc(sizeof *d);
+    Device *d = new_device(extended);
     if (!d) return OOM;
-    __builtin_memset(d, 0, sizeof *d);
-    d->vt = device_vt;
-    d->refs = 1;
     d->ready = 1;
-    d->extended = extended;
-    d->speakers = 0x140004; // DSSPEAKER_STEREO, 20 degrees
-    d->now = (Listener){sizeof(Listener), {0, 0, 0}, {0, 0, 0}, {0, 0, 1}, {0, 1, 0}, 1.0f, 1.0f, 1.0f};
-    d->next = d->now;
     *out = d;
     return 0;
 }
+
+// The classes DirectSound and DirectSound8. Their objects need Initialize.
+static u32 CALL factory_ref(void *f) { return (void)f, 1; }
+static u32 CALL factory_query(void *f, const u32 *iid, void **out) {
+    static const u32 unknown[] = {0, 0, 0xc0, 0x46000000}, factory[] = {1, 0, 0xc0, 0x46000000};
+    if (!iid || !out) return 0x80004003;
+    *out = same(iid, unknown) || same(iid, factory) ? f : NULL;
+    return *out ? 0 : 0x80004002;
+}
+static u32 create_object(u32 extended, void *outer, const u32 *iid, void **out) {
+    if (!iid || !out) return 0x80004003;
+    *out = NULL;
+    if (outer) return 0x80040110; // CLASS_E_NOAGGREGATION
+    Device *d = new_device(extended);
+    if (!d) return OOM;
+    u32 result = device_query(d, iid, out);
+    device_release(d);
+    return result;
+}
+static u32 CALL factory_create(void *f, void *outer, const u32 *iid, void **out) {
+    return (void)f, create_object(0, outer, iid, out);
+}
+static u32 CALL factory_create8(void *f, void *outer, const u32 *iid, void **out) {
+    return (void)f, create_object(1, outer, iid, out);
+}
+static u32 CALL factory_lock(void *f, int keep) { return (void)f, (void)keep, 0; }
+static int sound_class(const void *id) { // 1 or 8
+    static const u32 plain[] = {0x47d4d946, 0x11cf62e8, 0x4544bc93, 0x00005453};
+    static const u32 extended[] = {0x3901cc3f, 0x4fa484b5, 0x81aa35ba, 0x9ba0b872};
+    return same(id, plain) ? 1 : same(id, extended) ? 8 : 0;
+}
+int wxe_sound_class(const void *id) { return sound_class(id) != 0; }
+u32 wxe_sound_factory(const void *id, const void *iid, void **out) {
+    static void *const vt[5] = {factory_query, factory_ref, factory_ref, factory_create, factory_lock};
+    static void *const vt8[5] = {factory_query, factory_ref, factory_ref, factory_create8, factory_lock};
+    static void *const *const factory = vt, *const *const factory8 = vt8;
+    return factory_query(sound_class(id) == 8 ? (void *)&factory8 : (void *)&factory, iid, out);
+}
+
 u32 WIN(DirectSoundCreate, 12) DirectSoundCreate(const u32 *guid, Device **out, void *outer) {
     return open(guid, out, outer, 0);
 }
