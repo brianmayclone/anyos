@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "win32/accprop.h"
+#include "win32/program_manifest.h"
 #ifdef _M_IX86
 #define API __stdcall
 uint32_t API GetCurrentThreadId(void);
@@ -1090,15 +1091,23 @@ static int model_is(const uint16_t *value, const char *lower) {
 static u32 inproc_class(const Guid *id, const Guid *iid, void **out, u32 apt) {
     static uintptr_t pinned[128];
     uint16_t key[64] = L"CLSID\\", path[512], model[32];
+    ManifestClass declared;
+    const int manifest = wxe_manifest_class(id, &declared); // comes before the registry
     if (StringFromGUID2(id->bytes, key + 6, 39) != 39) return INVALID_ARG;
     __builtin_memcpy(key + 44, L"\\InprocServer32", sizeof L"\\InprocServer32");
-    long err = class_string(key, NULL, path, 512);
+    long err = manifest ? 0 : class_string(key, NULL, path, 512);
     if (err == 2 || err == 3) return CLASS_NOT_REG;
     if (err) return activation_error(err);
+    if (manifest) {
+        unsigned n = 0;
+        while (n < 511 && (path[n] = declared.path[n])) ++n;
+        path[n] = 0;
+        for (n = 0; (model[n] = declared.model[n]); ++n) {}
+    }
     if (!((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) ||
         path[1] != ':' || (path[2] != '\\' && path[2] != '/') || !path[3])
         return 0x800401f8; // CO_E_DLLNOTFOUND
-    err = class_string(key, L"ThreadingModel", model, 32);
+    if (!manifest) err = class_string(key, L"ThreadingModel", model, 32);
     if (err && err != 2 && err != 3) return activation_error(err);
     if (err || !model[0]) {
         int type, qualifier;

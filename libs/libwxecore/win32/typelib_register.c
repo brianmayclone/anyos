@@ -3,10 +3,10 @@
 // through the manifests of the program (registration-free COM).
 #include "typelib_file.h"
 #include "resource.h"
-#include "xml_parser.h"
+#include "program_manifest.h"
 #define OLE __declspec(dllexport)
 
-enum { READ = 0x80000000u, CLASSES = 0x80000000u, PATH_UNITS = 520, FILES = 512, KEPT = 64, NO_REGISTRY = 0x8002801cu };
+enum { READ = 0x80000000u, CLASSES = 0x80000000u, PATH_UNITS = 520, KEPT = 64, NO_REGISTRY = 0x8002801cu };
 uintptr_t LoadLibraryExW(const u16 *, uintptr_t, u32);
 int FreeLibrary(uintptr_t);
 uintptr_t GetModuleHandleW(const u16 *);
@@ -140,130 +140,10 @@ u32 type_library_open(const u16 *path, TypeLibrary **out) {
     return 0;
 }
 
-// ---- Manifests. The files of all assemblies that the program depends on.
-typedef struct { TypeGuid id; u16 major, minor; u16 *path; } Declared;
-static Declared *declared;
-static u32 declared_count, manifests_read; // 0 = not yet, 1 = done
-
-static int text_is(XmlSlice s, const u16 *text) {
-    u32 i = 0;
-    for (; i < s.len && text[i]; ++i)
-        if (s.p[i] != text[i]) return 0;
-    return i == s.len && !text[i];
-}
-static XmlSlice attribute(const XmlNode *node, const u16 *name) {
-    for (u32 i = 1; i <= node->attributes; ++i)
-        if (text_is(node[i].name, name)) return node[i].value;
-    return (XmlSlice){0};
-}
-static int join(u16 *path, const u16 *directory, XmlSlice name, const u16 *more) {
-    u32 at = length(directory);
-    if (!name.len || at + name.len + 16 >= PATH_UNITS) return 0;
-    for (u32 i = 0; i < name.len; ++i) // stay below the directory
-        if (name.p[i] == ':' || (name.p[i] == '.' && i + 1 < name.len && name.p[i + 1] == '.')) return 0;
-    __builtin_memcpy(path, directory, at * sizeof *path);
-    __builtin_memcpy(path + at, name.p, name.len * sizeof *path);
-    path[at + name.len] = 0;
-    return append(path, more);
-}
-static u32 number_in(XmlSlice s, u32 *at) {
-    u32 v = 0;
-    while (*at < s.len && s.p[*at] >= '0' && s.p[*at] <= '9' && v < 65536) v = v * 10 + s.p[(*at)++] - '0';
-    ++*at;
-    return v;
-}
-static void declare(const u16 *directory, XmlSlice file, const XmlNode *node) {
-    u16 path[PATH_UNITS], text[39];
-    Declared d;
-    XmlSlice id = attribute(node, L"tlbid"), version = attribute(node, L"version");
-    if (id.len != 38 || declared_count >= FILES || !join(path, directory, file, L"")) return;
-    __builtin_memcpy(text, id.p, 38 * sizeof *text);
-    text[38] = 0;
-    if (CLSIDFromString(text, &d.id)) return;
-    u32 at = 0;
-    d.major = (u16)number_in(version, &at);
-    d.minor = (u16)number_in(version, &at);
-    u32 bytes = (length(path) + 1) * sizeof *path;
-    if (!(d.path = malloc(bytes))) return;
-    __builtin_memcpy(d.path, path, bytes);
-    declared[declared_count++] = d;
-}
-static void read_manifest(const XmlTree *tree, const u16 *application, const u16 *directory, int depth);
-static void read_assembly(XmlSlice name, const u16 *application, int depth) {
-    // NAME.manifest next to the program, or in a directory of that name.
-    u16 path[PATH_UNITS];
-    for (int nested = 0; nested < 2; ++nested) {
-        u32 bytes, cut = 0;
-        if (nested) {
-            u16 inner[PATH_UNITS];
-            if (!join(inner, application, name, L"\\") || !join(path, inner, name, L".manifest")) return;
-        } else if (!join(path, application, name, L".manifest")) return;
-        uint8_t *data = whole_file(path, &bytes, NULL);
-        if (!data) continue;
-        XmlError *error = malloc(sizeof *error);
-        XmlTree *tree = error ? xml_parse_file(data, bytes, 0, error) : NULL;
-        free(error);
-        free(data);
-        if (!tree) return;
-        for (u32 i = 0; path[i]; ++i)
-            if (path[i] == '\\') cut = i + 1;
-        path[cut] = 0;
-        read_manifest(tree, application, path, depth + 1);
-        xml_release(tree);
-        return;
-    }
-}
-static void read_manifest(const XmlTree *tree, const u16 *application, const u16 *directory, int depth) {
-    if (!text_is(tree->nodes[tree->root].name, L"assembly") || depth > 8) return;
-    for (u32 i = tree->nodes[tree->root].first; i; i = tree->nodes[i].next) {
-        const XmlNode *node = tree->nodes + i;
-        if (node->type != XML_ELEMENT) continue;
-        if (text_is(node->name, L"file"))
-            for (u32 k = node->first; k; k = tree->nodes[k].next) {
-                if (tree->nodes[k].type == XML_ELEMENT && text_is(tree->nodes[k].name, L"typelib"))
-                    declare(directory, attribute(node, L"name"), tree->nodes + k);
-            }
-        else if (text_is(node->name, L"dependency"))
-            for (u32 k = node->first; k; k = tree->nodes[k].next) {
-                if (tree->nodes[k].type != XML_ELEMENT || !text_is(tree->nodes[k].name, L"dependentAssembly")) continue;
-                for (u32 a = tree->nodes[k].first; a; a = tree->nodes[a].next)
-                    if (tree->nodes[a].type == XML_ELEMENT && text_is(tree->nodes[a].name, L"assemblyIdentity") &&
-                        // Only private assemblies can lie next to the program.
-                        !attribute(tree->nodes + a, L"publicKeyToken").len)
-                        read_assembly(attribute(tree->nodes + a, L"name"), application, depth);
-            }
-    }
-}
-static void read_program_manifest(void) {
-    u16 directory[PATH_UNITS];
-    u32 n = GetModuleFileNameW(0, directory, PATH_UNITS), cut = 0;
-    if (!n || n >= PATH_UNITS) return;
-    for (u32 i = 0; i < n; ++i)
-        if (directory[i] == '\\') cut = i + 1;
-    directory[cut] = 0;
-    Resource *r = FindResourceW(GetModuleHandleW(NULL), (const u16 *)1, (const u16 *)24);
-    XmlError *error = r ? malloc(sizeof *error) : NULL;
-    XmlTree *tree = error ? xml_parse_file((const uint8_t *)r->address, r->length, 0, error) : NULL;
-    free(error);
-    if (tree && (declared = malloc(FILES * sizeof *declared))) read_manifest(tree, directory, directory, 0);
-    xml_release(tree);
-}
 static int declared_path(const TypeGuid *id, u16 major, u16 minor, u16 *path) {
-    static u32 reading;
-    if (!__atomic_load_n(&manifests_read, __ATOMIC_ACQUIRE)) {
-        while (__atomic_exchange_n(&reading, 1, __ATOMIC_ACQUIRE)) Sleep(1);
-        if (!manifests_read) {
-            read_program_manifest();
-            __atomic_store_n(&manifests_read, 1, __ATOMIC_RELEASE);
-        }
-        __atomic_store_n(&reading, 0, __ATOMIC_RELEASE);
-    }
-    for (u32 i = 0; i < declared_count; ++i)
-        if (!__builtin_memcmp(&declared[i].id, id, 16) && declared[i].major == major && declared[i].minor >= minor) {
-            path[0] = 0;
-            return append(path, declared[i].path);
-        }
-    return 0;
+    const u16 *found = wxe_manifest_typelib(id, major, minor);
+    path[0] = 0;
+    return found && append(path, found);
 }
 
 // ---- Registry

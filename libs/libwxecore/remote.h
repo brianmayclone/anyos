@@ -97,7 +97,7 @@ uint32_t WIN(CoGetPSClsid, 8) CoGetPSClsid(const Guid *iid, Guid *class) {
     while (p && !equal_id(&p->iid, iid)) p = p->next;
     if (p) *class = p->class;
     leave();
-    if (p) return 0;
+    if (p || wxe_manifest_proxy(iid, class)) return 0;
     static const Guid dispatch = {{0, 4, 2, [8] = 0xc0, [15] = 0x46}};
     if (equal_id(iid, &dispatch)) {
         *class = dispatch_proxy;
