@@ -540,6 +540,18 @@ pub(super) fn set_delete_pending(fd: u32, pending: bool) -> Result<(), u32> {
     })
 }
 
+/// FILE_FLAG_DELETE_ON_CLOSE. Devices and pipes have no name to remove.
+pub(super) fn delete_on_close(handle: u64) {
+    if let Some(fd) = map_fd_handle(handle) {
+        let _ = set_delete_pending(fd, true);
+    }
+}
+
+/// What the end of a program removes that it did not close before.
+pub(super) fn names_to_delete(files: &[Option<Open>]) -> Vec<String> {
+    files.iter().flatten().filter(|file| file.delete_pending).map(|file| file.path.clone()).collect()
+}
+
 /// Resolve a Restart Manager file set against this user's live WXE opens.
 /// The session and its resources belong to the PE runtime. Copy user data
 /// before locking WXE_PROCESSES and release it before returning any result.

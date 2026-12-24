@@ -427,7 +427,12 @@ pub fn cleanup_process(pd: u64) {
         let mut table = WXE_PROCESSES.lock();
         table.iter().position(|proc| proc.pd == pd).map(|i| table.swap_remove(i))
     };
+    // The end of the program closes its handles, and some names go with them.
+    let names = removed.as_ref().map_or(Vec::new(), |process| sharing::names_to_delete(&process.open_files));
     drop(removed);
+    for name in names {
+        let _ = crate::fs::vfs::delete(&name);
+    }
     // After the removal nobody can address the windows of this process.
     ui::peers::finish_process(pd);
 }
@@ -2340,6 +2345,8 @@ fn wxe_get_proc_address(module_base: u64, proc_name_or_ordinal: u64) -> u64 {
     })
 }
 
+const DELETE_ACCESS: u64 = 0x1_0000;
+
 fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide: bool) -> u64 {
     let Some(name) = read_wxe_string(name_ptr, wide) else {
         return INVALID_HANDLE_VALUE;
@@ -2353,6 +2360,9 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
         return INVALID_HANDLE_VALUE;
     }
     let overlapped = stack_arg(regs, 6).unwrap_or(0) & 0x4000_0000 != 0;
+    // FILE_FLAG_DELETE_ON_CLOSE asks for DELETE access by itself.
+    let temporary = stack_arg(regs, 6).unwrap_or(0) & 0x0400_0000 != 0;
+    let desired_access = if temporary { desired_access | DELETE_ACCESS } else { desired_access };
     if named_pipe::local(&name) {
         let opened = pipe_files::open(&name, creation).unwrap_or_else(|| {
             named_pipe::client(&name, desired_access as u32, creation, overlapped)
@@ -2375,6 +2385,9 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     };
     match opened {
         Ok((handle, info)) => {
+            if temporary {
+                sharing::delete_on_close(handle);
+            }
             if matches!(creation, CREATE_ALWAYS | OPEN_ALWAYS) {
                 write_user_u32(last_error_address(), if info == FILE_CREATED { 0 } else { 183 });
             }
@@ -2431,8 +2444,19 @@ fn nt_create_file(
             return STATUS_NOT_IMPLEMENTED;
         }
     };
-    let Some(share) = stack_arg(regs, 7) else { return STATUS_ACCESS_VIOLATION };
-    nt_open_path(&path, desired_access, creation, share as u32, file_handle_ptr, io_status)
+    let (Some(share), Some(options)) = (stack_arg(regs, 7), stack_arg(regs, 9)) else { return STATUS_ACCESS_VIOLATION };
+    let temporary = options & 0x1000 != 0; // FILE_DELETE_ON_CLOSE
+    if temporary && desired_access & DELETE_ACCESS == 0 {
+        write_io_status(io_status, STATUS_INVALID_PARAMETER, 0);
+        return STATUS_INVALID_PARAMETER;
+    }
+    let status = nt_open_path(&path, desired_access, creation, share as u32, file_handle_ptr, io_status);
+    if temporary && status == STATUS_SUCCESS {
+        if let Some(handle) = read_user_u64(file_handle_ptr) {
+            sharing::delete_on_close(handle);
+        }
+    }
+    status
 }
 
 fn nt_open_file(
