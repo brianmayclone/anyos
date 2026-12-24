@@ -36,8 +36,10 @@ use crate::ImageCache;
 mod breaks;
 mod children;
 mod controls;
+pub mod rare;
 mod reuse;
 mod view;
+use rare::{set_rare, BackgroundParts, EffectParts, FormParts, MaskParts, Rare};
 
 // Re-export sub-module public items.
 use block::{build_block, build_block_with_forced_outer_width};
@@ -116,45 +118,11 @@ pub struct LayoutBox {
     pub image_height: Option<i32>,
     /// Form field kind (for `<input>`, `<button>`, `<textarea>`, `<select>`).
     pub form_field: Option<FormFieldKind>,
-    pub control_text_indent: i32,
-    /// Placeholder text for form text inputs.
-    pub form_placeholder: Option<String>,
-    /// True when this text-like input originated from `<input type="search">`.
-    pub form_is_search: bool,
-    /// Default value for form text inputs.
-    pub form_value: Option<String>,
-    /// Pipe-separated option labels for `<select>` (used by native DropDown).
-    pub form_options: Option<String>,
-    /// Index of the initially selected `<option>` (0-based).
-    pub form_selected_index: i32,
-    /// Pipe-separated option values for `<select>` (parallel to form_options).
-    pub form_option_values: Option<String>,
-    /// Whether `<select>` has `multiple` attribute.
-    pub form_multiple: bool,
-    /// `size` attribute for `<select>` (number of visible rows, 0 = default dropdown).
-    pub form_size: u32,
-    /// `disabled` attribute.
-    pub form_disabled: bool,
-    /// `checked` state for checkbox/radio controls.
-    pub form_checked: bool,
-    /// `readonly` attribute.
-    pub form_readonly: bool,
-    /// `required` attribute.
-    pub form_required: bool,
-    /// `min` attribute (for number/range/date/time).
-    pub form_min: Option<String>,
-    /// `max` attribute (for number/range/date/time).
-    pub form_max: Option<String>,
-    /// `step` attribute (for number/range/date/time).
-    pub form_step: Option<String>,
-    /// `pattern` attribute (regex constraint).
-    pub form_pattern: Option<String>,
-    /// `maxlength` attribute (-1 = unset).
-    pub form_maxlength: i32,
-    /// `minlength` attribute (-1 = unset).
-    pub form_minlength: i32,
-    /// Pipe-separated datalist suggestions (from `<datalist>` referenced by `list` attr).
-    pub form_datalist: Option<String>,
+    /// More about a form field.
+    pub form: Rare<FormParts>,
+    pub background: Rare<BackgroundParts>,
+    pub mask: Rare<MaskParts>,
+    pub effects: Rare<EffectParts>,
     /// If true, children that extend outside this box should be clipped.
     pub overflow_hidden: bool,
     /// If true, this box is invisible but still takes up space.
@@ -185,9 +153,6 @@ pub struct LayoutBox {
     pub static_position_height: Option<i32>,
     /// Per-side border widths (litehtml-style).
     pub border_top_width: i32,
-    /// The legend on the top border of a fieldset. The border is not painted
-    /// behind it, and moves down to the middle of a higher legend.
-    pub(crate) legend: Option<[i32; 4]>,
     pub border_right_width: i32,
     pub border_bottom_width: i32,
     pub border_left_width: i32,
@@ -201,48 +166,12 @@ pub struct LayoutBox {
     pub border_top_right_radius: i32,
     pub border_bottom_right_radius: i32,
     pub border_bottom_left_radius: i32,
-    /// Outline.
-    pub outline_width: i32,
-    pub outline_style: crate::style::BorderStyleVal,
-    pub outline_color: u32,
-    pub outline_offset: i32,
     /// Box shadows.
     pub box_shadows: Vec<crate::style::BoxShadowVal>,
     /// Text shadows.
     pub text_shadows: Vec<crate::style::TextShadowVal>,
     /// Text overflow mode.
     pub text_overflow_ellipsis: bool,
-    /// Background image / gradient.
-    pub background_image: crate::style::BackgroundImageVal,
-    pub mask_image: crate::style::BackgroundImageVal,
-    pub background_size: crate::style::BackgroundSizeVal,
-    pub background_repeat: crate::style::BackgroundRepeatVal,
-    pub background_clip: crate::style::BackgroundClipVal,
-    pub(crate) background_origin: crate::style::BackgroundClipVal,
-    pub(crate) background_offset: [i32; 2],
-    pub(crate) mask_offset: [i32; 2],
-    /// Images below the first one, top to bottom.
-    pub(crate) background_rest: Vec<crate::style::ImageLayer>,
-    /// Inline-run bounds for `background-clip:text` gradients.
-    ///
-    /// Text layout splits inline text into fragments (usually words).  CSS paints
-    /// a text-clipped background over the inline box/line run, not independently
-    /// over every emitted word fragment, so the renderer needs these sibling-run
-    /// coordinates to sample gradients continuously.
-    pub text_clip_origin_x: i32,
-    pub text_clip_width: i32,
-    pub background_position_x: i32,
-    pub background_position_x_is_percent: bool,
-    pub background_position_y: i32,
-    pub background_position_y_is_percent: bool,
-    pub mask_size: crate::style::BackgroundSizeVal,
-    pub mask_repeat: crate::style::BackgroundRepeatVal,
-    pub mask_clip: crate::style::BackgroundClipVal,
-    pub mask_origin: crate::style::BackgroundClipVal,
-    pub mask_position_x: i32,
-    pub mask_position_x_is_percent: bool,
-    pub mask_position_y: i32,
-    pub mask_position_y_is_percent: bool,
     /// Letter spacing (px).
     /// Extra advance after each character, in hundredths of a pixel.
     pub letter_spacing: i32,
@@ -263,10 +192,6 @@ pub struct LayoutBox {
     pub border_right_style: crate::style::BorderStyleVal,
     pub border_bottom_style: crate::style::BorderStyleVal,
     pub border_left_style: crate::style::BorderStyleVal,
-    /// CSS filter effects.
-    pub filter: crate::style::FilterVal,
-    /// Clip path.
-    pub clip_path: crate::style::ClipPathVal,
     /// Text decoration color (0 = use text color).
     pub text_decoration_color: u32,
     /// Text decoration style.
@@ -275,12 +200,6 @@ pub struct LayoutBox {
     pub text_decoration_thickness: i32,
     /// Text underline offset (0 = auto).
     pub text_underline_offset: i32,
-    /// Object-fit for `<img>` elements.
-    pub object_fit: crate::style::ObjectFit,
-    pub object_position_x: i32,
-    pub object_position_x_is_percent: bool,
-    pub object_position_y: i32,
-    pub object_position_y_is_percent: bool,
     /// Custom font ID from web fonts (0 = use system font based on bold/italic).
     pub custom_font_id: u32,
     /// If true, this box is `position:sticky`, see `view`.
@@ -291,28 +210,9 @@ pub struct LayoutBox {
     pub(crate) view_shift: view::ViewShift,
     /// The box of a table row or row group.
     pub(crate) is_table_row: bool,
-    /// CSS `clip: rect(top, right, bottom, left)` for absolute elements.
-    /// Values are in px relative to the element's own top-left corner.
-    pub clip_rect: Option<[i32; 4]>,
     /// CSS transform translation in percent of the box size (pct * 100).
     /// How far a transform moved this box, None without any transform.
     pub shift: Option<[i32; 2]>,
-    pub transform_tx_pct: i32,
-    pub transform_ty_pct: i32,
-    /// CSS transform scale X (×1000 fixed-point, 1000 = 1.0).
-    pub transform_sx: i32,
-    /// CSS transform scale Y (×1000 fixed-point, 1000 = 1.0).
-    pub transform_sy: i32,
-    /// CSS transform origin X (px or pct*100 of box width).
-    pub transform_origin_x: i32,
-    pub transform_origin_x_is_percent: bool,
-    /// CSS transform origin Y (px or pct*100 of box height).
-    pub transform_origin_y: i32,
-    pub transform_origin_y_is_percent: bool,
-    /// CSS transform rotation in degrees (×100 fixed-point).
-    pub transform_rotate: i32,
-    /// CSS backdrop-filter blur radius (px).  0 = no effect.
-    pub backdrop_filter_blur: i32,
     /// Maximum Y extent of this subtree (relative to parent origin, like `y`).
     /// Computed by `compute_subtree_bottom()` after layout.  Used by the
     /// tile rasterizer to cull entire subtrees that are outside the tile.
@@ -457,49 +357,49 @@ impl LayoutBox {
     /// Take over the images of a style. The canvas gets its background from
     /// the root element, but not the mask.
     fn set_image_layers(&mut self, background: &crate::style::ComputedStyle, mask: &crate::style::ComputedStyle) {
-        self.background_image = background.background_image.clone();
-        self.mask_image = mask.mask_image.clone();
-        self.background_size = background.background_size;
-        self.background_repeat = background.background_repeat;
-        self.background_clip = background.background_clip;
-        self.background_position_x = background.background_position_x;
-        self.background_position_x_is_percent = background.background_position_x_is_percent;
-        self.background_position_y = background.background_position_y;
-        self.background_position_y_is_percent = background.background_position_y_is_percent;
-        self.mask_size = mask.mask_size;
-        self.mask_repeat = mask.mask_repeat;
-        self.mask_clip = mask.mask_clip;
-        self.mask_origin = mask.mask_origin;
-        self.mask_position_x = mask.mask_position_x;
-        self.mask_position_x_is_percent = mask.mask_position_x_is_percent;
-        self.mask_position_y = mask.mask_position_y;
-        self.mask_position_y_is_percent = mask.mask_position_y_is_percent;
-        self.background_origin = background.background_origin;
-        self.background_offset = background.background_offset;
-        self.mask_offset = mask.mask_offset;
-        self.background_rest = background.lower_background_layers();
+        set_rare!(self, background, image, background.background_image.clone());
+        set_rare!(self, mask, image, mask.mask_image.clone());
+        set_rare!(self, background, size, background.background_size);
+        set_rare!(self, background, repeat, background.background_repeat);
+        set_rare!(self, background, clip, background.background_clip);
+        set_rare!(self, background, position_x, background.background_position_x);
+        set_rare!(self, background, position_x_is_percent, background.background_position_x_is_percent);
+        set_rare!(self, background, position_y, background.background_position_y);
+        set_rare!(self, background, position_y_is_percent, background.background_position_y_is_percent);
+        set_rare!(self, mask, size, mask.mask_size);
+        set_rare!(self, mask, repeat, mask.mask_repeat);
+        set_rare!(self, mask, clip, mask.mask_clip);
+        set_rare!(self, mask, origin, mask.mask_origin);
+        set_rare!(self, mask, position_x, mask.mask_position_x);
+        set_rare!(self, mask, position_x_is_percent, mask.mask_position_x_is_percent);
+        set_rare!(self, mask, position_y, mask.mask_position_y);
+        set_rare!(self, mask, position_y_is_percent, mask.mask_position_y_is_percent);
+        set_rare!(self, background, origin, background.background_origin);
+        set_rare!(self, background, offset, background.background_offset);
+        set_rare!(self, mask, offset, mask.mask_offset);
+        set_rare!(self, background, rest, background.lower_background_layers());
     }
 
     /// All images of the background, top to bottom.
     pub(crate) fn background_layers(&self) -> impl DoubleEndedIterator<Item = crate::style::ImageLayer> + '_ {
-        let first = (self.background_image != crate::style::BackgroundImageVal::None).then(|| crate::style::ImageLayer {
-            image: self.background_image.clone(),
-            size: self.background_size,
-            repeat: self.background_repeat,
-            clip: self.background_clip,
-            origin: self.background_origin,
+        let first = (self.background.image != crate::style::BackgroundImageVal::None).then(|| crate::style::ImageLayer {
+            image: self.background.image.clone(),
+            size: self.background.size,
+            repeat: self.background.repeat,
+            clip: self.background.clip,
+            origin: self.background.origin,
             x: crate::style::LayerPosition {
-                value: self.background_position_x,
-                percent: self.background_position_x_is_percent,
-                offset: self.background_offset[0],
+                value: self.background.position_x,
+                percent: self.background.position_x_is_percent,
+                offset: self.background.offset[0],
             },
             y: crate::style::LayerPosition {
-                value: self.background_position_y,
-                percent: self.background_position_y_is_percent,
-                offset: self.background_offset[1],
+                value: self.background.position_y,
+                percent: self.background.position_y_is_percent,
+                offset: self.background.offset[1],
             },
         });
-        first.into_iter().chain(self.background_rest.iter().cloned())
+        first.into_iter().chain(self.background.rest.iter().cloned())
     }
 
     /// Nothing inside mixes with layers outside of this box.
@@ -508,10 +408,10 @@ impl LayoutBox {
             || self.is_fixed
             || self.is_sticky
             || self.opacity != 255
-            || self.transform_rotate != 0
-            || !self.filter.is_none()
-            || !matches!(self.mask_image, crate::style::BackgroundImageVal::None)
-            || !matches!(self.clip_path, crate::style::ClipPathVal::None)
+            || self.effects.transform_rotate != 0
+            || !self.effects.filter.is_none()
+            || !matches!(self.mask.image, crate::style::BackgroundImageVal::None)
+            || !matches!(self.effects.clip_path, crate::style::ClipPathVal::None)
     }
 
     /// The box is painted as a layer of the enclosing stacking context, not
@@ -528,10 +428,10 @@ impl LayoutBox {
 
     /// Whether the box contains absolute, and also fixed, descendants.
     pub(crate) fn contains_positioned(&self) -> (bool, bool) {
-        let effect = self.transform_rotate != 0
-            || (self.transform_sx, self.transform_sy) != (1000, 1000)
-            || (self.transform_tx_pct, self.transform_ty_pct) != (0, 0)
-            || !self.filter.is_none();
+        let effect = self.effects.transform_rotate != 0
+            || (self.effects.transform_sx, self.effects.transform_sy) != (1000, 1000)
+            || (self.effects.transform_tx_pct, self.effects.transform_ty_pct) != (0, 0)
+            || !self.effects.filter.is_none();
         (effect || self.is_positioned || self.is_out_of_flow || self.is_fixed || self.is_sticky, effect)
     }
 
@@ -558,7 +458,7 @@ impl LayoutBox {
     /// The native text editor already reserves eight pixels on either side.
     /// Keep any additional CSS inset clear for page-supplied icons.
     pub(crate) fn text_editor_bounds(&self, x: i32) -> (i32, i32) {
-        if self.form_datalist.is_some() {
+        if self.form.datalist.is_some() {
             return (x, self.width);
         }
         let left = (self.padding.left + self.border_left_width - 8).max(0);
@@ -608,26 +508,10 @@ impl LayoutBox {
             image_width: None,
             image_height: None,
             form_field: None,
-            control_text_indent: 0,
-            form_placeholder: None,
-            form_is_search: false,
-            form_value: None,
-            form_options: None,
-            form_selected_index: -1,
-            form_option_values: None,
-            form_multiple: false,
-            form_size: 0,
-            form_disabled: false,
-            form_checked: false,
-            form_readonly: false,
-            form_required: false,
-            form_min: None,
-            form_max: None,
-            form_step: None,
-            form_pattern: None,
-            form_maxlength: -1,
-            form_minlength: -1,
-            form_datalist: None,
+            form: Rare::default(),
+            background: Rare::default(),
+            mask: Rare::default(),
+            effects: Rare::default(),
             overflow_hidden: false,
             visibility_hidden: false,
             subtree_hidden: false,
@@ -641,8 +525,6 @@ impl LayoutBox {
             static_position_y: None,
             static_position_width: None,
             static_position_height: None,
-            // Per-side borders
-            legend: None,
             border_top_width: 0,
             border_right_width: 0,
             border_bottom_width: 0,
@@ -655,40 +537,11 @@ impl LayoutBox {
             border_top_right_radius: 0,
             border_bottom_right_radius: 0,
             border_bottom_left_radius: 0,
-            // Outline
-            outline_width: 0,
-            outline_style: crate::style::BorderStyleVal::None,
-            outline_color: 0,
-            outline_offset: 0,
             // Shadows
             box_shadows: Vec::new(),
             text_shadows: Vec::new(),
             // Text overflow
             text_overflow_ellipsis: false,
-            // Background image
-            background_image: crate::style::BackgroundImageVal::None,
-            mask_image: crate::style::BackgroundImageVal::None,
-            background_size: crate::style::BackgroundSizeVal::Auto,
-            background_repeat: crate::style::BackgroundRepeatVal::Repeat,
-            background_clip: crate::style::BackgroundClipVal::BorderBox,
-            background_origin: crate::style::BackgroundClipVal::PaddingBox,
-            background_offset: [0; 2],
-            mask_offset: [0; 2],
-            background_rest: Vec::new(),
-            text_clip_origin_x: 0,
-            text_clip_width: 0,
-            background_position_x: 0,
-            background_position_x_is_percent: true,
-            background_position_y: 0,
-            background_position_y_is_percent: true,
-            mask_size: crate::style::BackgroundSizeVal::Auto,
-            mask_repeat: crate::style::BackgroundRepeatVal::Repeat,
-            mask_clip: crate::style::BackgroundClipVal::BorderBox,
-            mask_origin: crate::style::BackgroundClipVal::BorderBox,
-            mask_position_x: 0,
-            mask_position_x_is_percent: true,
-            mask_position_y: 0,
-            mask_position_y_is_percent: true,
             // Letter spacing
             letter_spacing: 0,
             baseline_shift: 0,
@@ -700,40 +553,22 @@ impl LayoutBox {
             border_right_style: crate::style::BorderStyleVal::None,
             border_bottom_style: crate::style::BorderStyleVal::None,
             border_left_style: crate::style::BorderStyleVal::None,
-            filter: crate::style::FilterVal::none(),
-            clip_path: crate::style::ClipPathVal::None,
             text_decoration_color: 0,
             text_decoration_style: crate::style::TextDecorationStyle::Solid,
             text_decoration_thickness: 0,
             text_underline_offset: 0,
-            object_fit: crate::style::ObjectFit::Fill,
-            object_position_x: 5000,
-            object_position_x_is_percent: true,
-            object_position_y: 5000,
-            object_position_y_is_percent: true,
             custom_font_id: 0,
             is_sticky: false,
             stick_to: [None; 2],
             view_shift: Default::default(),
             is_table_row: false,
-            backdrop_filter_blur: 0,
             subtree_top: 0,
             subtree_bottom: 0,
             subtree_has_viewport_positioned: false,
             subtree_has_positioned: false,
             subtree_needs_alignment: false,
             subtree_has_rotation: false,
-            clip_rect: None,
             shift: None,
-            transform_tx_pct: 0,
-            transform_ty_pct: 0,
-            transform_sx: 1000,
-            transform_sy: 1000,
-            transform_origin_x: 5000,
-            transform_origin_x_is_percent: true,
-            transform_origin_y: 5000,
-            transform_origin_y_is_percent: true,
-            transform_rotate: 0,
             scroll_top: 0,
             scroll_left: 0,
         }
@@ -763,11 +598,11 @@ impl LayoutBox {
 /// Replaced elements can finish layout before the ordinary block epilogue.
 /// Keep their transform origin and rotation in the same coordinate system.
 fn apply_transform_rotation(bx: &mut LayoutBox, style: &ComputedStyle) {
-    bx.transform_origin_x = style.transform_origin_x;
-    bx.transform_origin_x_is_percent = style.transform_origin_x_is_percent;
-    bx.transform_origin_y = style.transform_origin_y;
-    bx.transform_origin_y_is_percent = style.transform_origin_y_is_percent;
-    bx.transform_rotate = style.transform_rotate;
+    set_rare!(bx, effects, transform_origin_x, style.transform_origin_x);
+    set_rare!(bx, effects, transform_origin_x_is_percent, style.transform_origin_x_is_percent);
+    set_rare!(bx, effects, transform_origin_y, style.transform_origin_y);
+    set_rare!(bx, effects, transform_origin_y_is_percent, style.transform_origin_y_is_percent);
+    set_rare!(bx, effects, transform_rotate, style.transform_rotate);
     bx.creates_stacking_context |= style.transform_rotate != 0;
 }
 
@@ -797,42 +632,42 @@ impl LayoutBox {
     /// Take over another transform. None if the box had none before, since
     /// a transform also changes where positioned descendants belong.
     pub(crate) fn retransform(&mut self, style: &ComputedStyle) -> Option<bool> {
-        let before = (self.shift, self.transform_rotate, self.transform_sx, self.transform_sy);
+        let before = (self.shift, self.effects.transform_rotate, self.effects.transform_sx, self.effects.transform_sy);
         let [x, y] = transform_shift(self, style);
         let after = (Some([x, y]), style.transform_rotate, style.transform_sx, style.transform_sy);
         let Some([old_x, old_y]) = self.shift else {
             return (after == (Some([0, 0]), 0, 1000, 1000)).then_some(false);
         };
         // A scale of zero hides the descendants as well.
-        if [self.transform_sx, self.transform_sy, style.transform_sx, style.transform_sy].contains(&0) {
+        if [self.effects.transform_sx, self.effects.transform_sy, style.transform_sx, style.transform_sy].contains(&0) {
             return None;
         }
         self.x += x - old_x;
         self.y += y - old_y;
         self.shift = after.0;
-        self.transform_rotate = style.transform_rotate;
-        (self.transform_sx, self.transform_sy) = (style.transform_sx, style.transform_sy);
-        (self.transform_tx_pct, self.transform_ty_pct) = (style.transform_tx_pct, style.transform_ty_pct);
+        set_rare!(self, effects, transform_rotate, style.transform_rotate);
+        (self.effects.transform_sx, self.effects.transform_sy) = (style.transform_sx, style.transform_sy);
+        (self.effects.transform_tx_pct, self.effects.transform_ty_pct) = (style.transform_tx_pct, style.transform_ty_pct);
         Some(before != after)
     }
 
     /// Take over other positions of the same background images.
     pub(crate) fn move_background(&mut self, style: &ComputedStyle) -> bool {
         let before: Vec<_> = self.background_layers().map(|layer| (layer.x, layer.y)).collect();
-        self.background_position_x = style.background_position_x;
-        self.background_position_x_is_percent = style.background_position_x_is_percent;
-        self.background_position_y = style.background_position_y;
-        self.background_position_y_is_percent = style.background_position_y_is_percent;
-        self.background_offset = style.background_offset;
-        self.background_rest = style.lower_background_layers();
+        set_rare!(self, background, position_x, style.background_position_x);
+        set_rare!(self, background, position_x_is_percent, style.background_position_x_is_percent);
+        set_rare!(self, background, position_y, style.background_position_y);
+        set_rare!(self, background, position_y_is_percent, style.background_position_y_is_percent);
+        set_rare!(self, background, offset, style.background_offset);
+        set_rare!(self, background, rest, style.lower_background_layers());
         !self.background_layers().map(|layer| (layer.x, layer.y)).eq(before)
     }
 
     /// No point of the subtree is further away from the corner of this box.
     pub(crate) fn reach(&self) -> i32 {
-        let scale = self.transform_sx.abs().max(self.transform_sy.abs()).max(1000) as i64;
+        let scale = self.effects.transform_sx.abs().max(self.effects.transform_sy.abs()).max(1000) as i64;
         let own = (self.width.max(0) as i64 + self.height.max(0) as i64) * scale / 1000;
-        let turned = if self.transform_rotate != 0 { 3 } else { 1 };
+        let turned = if self.effects.transform_rotate != 0 { 3 } else { 1 };
         let mut reach = own;
         for child in &self.children {
             reach = reach.max(child.x.unsigned_abs() as i64 + child.y.unsigned_abs() as i64 + child.reach() as i64);
@@ -850,7 +685,7 @@ impl LayoutBox {
         self.subtree_top = self.children.iter().map(|child| child.y + child.subtree_top).min().unwrap_or(0).min(0);
         self.subtree_bottom = self.children.iter().map(|child| child.y + child.subtree_bottom)
             .max().unwrap_or(0).max(self.height);
-        self.subtree_has_rotation = self.transform_rotate != 0
+        self.subtree_has_rotation = self.effects.transform_rotate != 0
             || self.children.iter().any(|child| child.subtree_has_rotation);
     }
 }
@@ -2343,7 +2178,7 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox, pseudo: Option<&PseudoS
     let mut max_b = bx.height;
     let mut has_viewport_positioned = bx.is_fixed || bx.is_sticky;
     let mut has_positioned = has_viewport_positioned || bx.is_positioned || bx.is_out_of_flow;
-    let mut has_rotation = bx.transform_rotate != 0;
+    let mut has_rotation = bx.effects.transform_rotate != 0;
     // Generated wrappers such as lines paint nothing themselves.
     let mut hidden = bx.visibility_hidden || (bx.node_id.is_none() && bx.text.is_none()
         && bx.image_src.is_none() && bx.bg_color == 0 && bx.border_width == 0
@@ -2379,7 +2214,7 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox, pseudo: Option<&PseudoS
     bx.subtree_has_positioned = has_positioned;
     bx.subtree_has_rotation = has_rotation;
     // A scale of zero leaves nothing of the descendants either.
-    bx.subtree_hidden = hidden || bx.transform_sx == 0 || bx.transform_sy == 0;
+    bx.subtree_hidden = hidden || bx.effects.transform_sx == 0 || bx.effects.transform_sy == 0;
     bx.subtree_needs_alignment = needs_alignment;
     bx.children.settled = true;
 }

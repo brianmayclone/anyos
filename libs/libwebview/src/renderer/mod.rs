@@ -66,7 +66,7 @@ use types::{
 
 /// Compute an inset against the border box, shared by paint and DOM hit testing.
 fn inset_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<RoundedClip> {
-    let crate::style::ClipPathVal::Inset { edges, radius } = &bx.clip_path else {
+    let crate::style::ClipPathVal::Inset { edges, radius } = &bx.effects.clip_path else {
         return None;
     };
     let [top, right, bottom, left] = *edges;
@@ -86,7 +86,7 @@ fn inset_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<RoundedC
 /// CSS 2.1 §11.1.2: rect() edges are coordinates from the top left
 /// of the border box, unlike the distances in clip-path: inset().
 fn positioned_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<RoundedClip> {
-    let [top, right, bottom, left] = bx.clip_rect?;
+    let [top, right, bottom, left] = bx.effects.clip_rect?;
     if !bx.is_out_of_flow && !bx.is_fixed {
         return None;
     }

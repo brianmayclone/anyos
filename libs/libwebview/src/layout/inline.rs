@@ -11,6 +11,7 @@ use crate::style::{
 };
 use crate::ImageCache;
 
+use super::rare::set_rare;
 use super::{
     apply_text_transform, ascii_lower_str, font_size_px, inherited_link,
     is_ascii_ws, is_bold, is_italic, measure_text, BoxType, FormFieldKind, LayoutBox,
@@ -325,7 +326,7 @@ fn build_empty_inline_visual_box(node_id: NodeId, style: &ComputedStyle) -> Layo
         || !matches!(style.overflow_y, OverflowVal::Visible);
     bx.pointer_events_none = matches!(style.pointer_events, crate::style::PointerEventsVal::None);
     bx.opacity = style.opacity;
-    bx.backdrop_filter_blur = style.backdrop_filter.blur_px;
+    set_rare!(bx, effects, backdrop_filter_blur, style.backdrop_filter.blur_px);
     bx.color = style.color;
     bx.bg_color = if style.background_color_is_current {
         style.color
@@ -358,16 +359,13 @@ fn build_empty_inline_visual_box(node_id: NodeId, style: &ComputedStyle) -> Layo
     bx.border_top_right_radius = style.border_top_right_radius;
     bx.border_bottom_right_radius = style.border_bottom_right_radius;
     bx.border_bottom_left_radius = style.border_bottom_left_radius;
-    bx.outline_width = style.outline_width;
-    bx.outline_style = style.outline_style;
-    bx.outline_color = style.outline_color;
-    bx.outline_offset = style.outline_offset;
+    bx.set_outline(style);
     bx.box_shadows = style.box_shadows.clone();
     bx.text_shadows = style.text_shadows.clone();
     bx.set_image_layers(style, style);
-    bx.filter = style.filter.clone();
-    bx.clip_path = style.clip_path.clone();
-    bx.clip_rect = style.clip_rect;
+    set_rare!(bx, effects, filter, style.filter.clone());
+    set_rare!(bx, effects, clip_path, style.clip_path.clone());
+    set_rare!(bx, effects, clip_rect, style.clip_rect);
     if let Some(ref family) = style.font_family {
         if let Some(wf_id) = crate::lookup_web_font_variant(family, style.font_weight.0, bx.italic) {
             bx.custom_font_id = wf_id;
@@ -541,7 +539,7 @@ fn control_baseline(bx: &LayoutBox) -> Option<i32> {
     match bx.form_field {
         Some(Checkbox | Radio) => Some(bx.margin.top + bx.height),
         Some(TextInput | Password | Submit | ButtonEl | Reset | File | Number | Date | Time | DatetimeLocal
-            | Month | Week) | Some(Select) if bx.form_size <= 1 => {
+            | Month | Week) | Some(Select) if bx.form.size <= 1 => {
             let (height, ascent) = super::font_metrics(bx.font_size, bx.custom_font_id, bx.bold, bx.italic);
             Some(bx.margin.top + (bx.height - height) / 2 + ascent)
         }
@@ -669,6 +667,10 @@ pub fn layout_inline_content_with_pseudo(
         if let Some(beside) = beside {
             let (x, width) = beside.at(next_y(lines), least_h);
             (line.x, line.width) = (start_x + x, width);
+        }
+        // Lines of one text hold about as many words as the one before.
+        if let Some(last) = lines.last().filter(|last| last.children.len() > 4) {
+            line.children.reserve(last.children.len() + 2);
         }
         line
     };
@@ -878,7 +880,7 @@ pub fn layout_inline_content_with_pseudo(
 
     // Return only empty, bounded scratch storage to this thread. Nested
     // formatting contexts own separate vectors and cannot alias this one.
-    if fragments.capacity() * core::mem::size_of::<InlineFragment>() <= 64 * 1024 {
+    if fragments.capacity() * core::mem::size_of::<InlineFragment>() <= 1024 * 1024 {
         text_measure_cache.scratch = fragments;
     }
 
@@ -1343,9 +1345,9 @@ fn ellipsize_line(line: &mut LayoutBox, width: i32, cache: &mut TextMeasureCache
 
 fn is_text_clip_linear_gradient(bx: &LayoutBox) -> bool {
     bx.text.is_some()
-        && matches!(bx.background_clip, crate::style::BackgroundClipVal::Text)
+        && matches!(bx.background.clip, crate::style::BackgroundClipVal::Text)
         && matches!(
-            bx.background_image,
+            bx.background.image,
             crate::style::BackgroundImageVal::Gradient(_)
         )
 }
@@ -1359,14 +1361,14 @@ fn annotate_text_clip_gradient_runs(lines: &mut [LayoutBox]) {
                 continue;
             }
 
-            let bg = line.children[i].background_image.clone();
+            let bg = line.children[i].background.image.clone();
             let mut min_x = line.children[i].x;
             let mut max_x = line.children[i].x + line.children[i].width;
             let mut end = i + 1;
 
             while end < line.children.len()
                 && is_text_clip_linear_gradient(&line.children[end])
-                && line.children[end].background_image == bg
+                && line.children[end].background.image == bg
             {
                 min_x = min_x.min(line.children[end].x);
                 max_x = max_x.max(line.children[end].x + line.children[end].width);
@@ -1375,8 +1377,8 @@ fn annotate_text_clip_gradient_runs(lines: &mut [LayoutBox]) {
 
             let run_width = (max_x - min_x).max(1);
             for child in &mut line.children[i..end] {
-                child.text_clip_origin_x = min_x;
-                child.text_clip_width = run_width;
+                set_rare!(child, background, text_origin_x, min_x);
+                set_rare!(child, background, text_width, run_width);
             }
 
             i = end;
@@ -1570,8 +1572,8 @@ fn collect_inline_fragments(
                         crate::style::BackgroundClipVal::Text
                     ) {
                         for frag in &mut out[start_idx..] {
-                            frag.layout_box.background_clip = parent_style.background_clip;
-                            frag.layout_box.background_image =
+                            set_rare!(frag.layout_box, background, clip, parent_style.background_clip);
+                            frag.layout_box.background.image =
                                 parent_style.background_image.clone();
                         }
                         break;
@@ -1647,7 +1649,7 @@ fn collect_inline_fragments(
                 });
                 frame.image_width = Some(content_w);
                 frame.image_height = Some(content_h);
-                frame.object_fit = style.object_fit;
+                set_rare!(frame, effects, object_fit, style.object_fit);
                 out.push(InlineFragment {
                     width: frame.width + frame.margin.left + frame.margin.right,
                     height: frame.height + frame.margin.top + frame.margin.bottom,
@@ -1689,11 +1691,11 @@ fn collect_inline_fragments(
                 };
                 img.image_width = Some(content_w);
                 img.image_height = Some(content_h);
-                img.object_fit = style.object_fit;
-                img.object_position_x = style.object_position_x;
-                img.object_position_x_is_percent = style.object_position_x_is_percent;
-                img.object_position_y = style.object_position_y;
-                img.object_position_y_is_percent = style.object_position_y_is_percent;
+                set_rare!(img, effects, object_fit, style.object_fit);
+                set_rare!(img, effects, object_position_x, style.object_position_x);
+                set_rare!(img, effects, object_position_x_is_percent, style.object_position_x_is_percent);
+                set_rare!(img, effects, object_position_y, style.object_position_y);
+                set_rare!(img, effects, object_position_y_is_percent, style.object_position_y_is_percent);
                 img.width = content_w + img.padding.left + img.padding.right + horizontal_border;
                 img.height = content_h + img.padding.top + img.padding.bottom + vertical_border;
                 let (frag_w, frag_h) = inline_replaced_fragment_metrics(&img);

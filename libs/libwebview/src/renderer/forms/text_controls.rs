@@ -30,14 +30,14 @@ impl Renderer {
             ctrl.set_color(bg);
             ctrl.set_text_color(fg);
             ctrl.set_font_size(font_size);
-            ctrl.set_textfield_placeholder(bx.form_placeholder.as_deref().unwrap_or(""));
-            if let Some(ref val) = bx.form_value {
+            ctrl.set_textfield_placeholder(bx.form.placeholder.as_deref().unwrap_or(""));
+            if let Some(ref val) = bx.form.value {
                 let mut buf = [0u8; 8];
                 if ctrl.get_text(&mut buf) == 0 && !val.is_empty() {
                     ctrl.set_text(val);
                 }
             }
-            ctrl.set_enabled(!bx.form_disabled);
+            ctrl.set_enabled(!bx.form.disabled);
             fc.seen = true;
             fc.doc_x = x;
             fc.doc_y = y;
@@ -46,19 +46,19 @@ impl Renderer {
             return;
         }
 
-        let id = if let Some(ref suggestions) = bx.form_datalist {
+        let id = if let Some(ref suggestions) = bx.form.datalist {
             let atf = ui::AutoCompleteTextField::new();
             atf.set_position(x, y);
             atf.set_size(w as u32, h as u32);
             atf.set_color(bg);
             atf.set_text_color(fg);
             atf.set_font_size(font_size);
-            atf.set_enabled(!bx.form_disabled);
+            atf.set_enabled(!bx.form.disabled);
             atf.set_suggestions(suggestions);
-            if let Some(ref ph) = bx.form_placeholder {
+            if let Some(ref ph) = bx.form.placeholder {
                 atf.set_placeholder(ph);
             }
-            if let Some(ref val) = bx.form_value {
+            if let Some(ref val) = bx.form.value {
                 atf.set_text(val);
             }
             if let Some(cb) = submit_cb {
@@ -76,11 +76,11 @@ impl Renderer {
             tf.set_color(bg);
             tf.set_text_color(fg);
             tf.set_font_size(font_size);
-            tf.set_enabled(!bx.form_disabled);
-            if let Some(ref ph) = bx.form_placeholder {
+            tf.set_enabled(!bx.form.disabled);
+            if let Some(ref ph) = bx.form.placeholder {
                 tf.set_placeholder(ph);
             }
-            if let Some(ref val) = bx.form_value {
+            if let Some(ref val) = bx.form.value {
                 tf.set_text(val);
             }
             if let Some(cb) = submit_cb {
@@ -133,7 +133,7 @@ impl Renderer {
             ctrl.set_color(bg);
             ctrl.set_text_color(fg);
             ctrl.set_font_size(font_size);
-            ctrl.set_enabled(!bx.form_disabled);
+            ctrl.set_enabled(!bx.form.disabled);
             fc.seen = true;
             fc.doc_x = x;
             fc.doc_y = y;
@@ -148,10 +148,10 @@ impl Renderer {
         ta.set_color(bg);
         ta.set_text_color(fg);
         ta.set_font_size(font_size);
-        if let Some(ref val) = bx.form_value {
+        if let Some(ref val) = bx.form.value {
             ta.set_text(val);
         }
-        ta.set_enabled(!bx.form_disabled);
+        ta.set_enabled(!bx.form.disabled);
         parent.add(&ta);
         let id = ta.id();
         self.watch_text(id);
@@ -209,7 +209,7 @@ impl Renderer {
             ctrl.set_color(bg);
             ctrl.set_text_color(fg);
             ctrl.set_font_size(font_size);
-            ctrl.set_enabled(!bx.form_disabled);
+            ctrl.set_enabled(!bx.form.disabled);
             fc.seen = true;
             fc.doc_x = x;
             fc.doc_y = y;
@@ -224,13 +224,13 @@ impl Renderer {
         tf.set_color(bg);
         tf.set_text_color(fg);
         tf.set_font_size(font_size);
-        if let Some(ref ph) = bx.form_placeholder {
+        if let Some(ref ph) = bx.form.placeholder {
             tf.set_placeholder(ph);
         }
-        if let Some(ref val) = bx.form_value {
+        if let Some(ref val) = bx.form.value {
             tf.set_text(val);
         }
-        tf.set_enabled(!bx.form_disabled);
+        tf.set_enabled(!bx.form.disabled);
         if let Some(cb) = submit_cb {
             tf.on_submit_raw(cb, submit_cb_ud);
         }
@@ -273,7 +273,7 @@ impl Renderer {
             let ctrl = ui::Control::from_id(fc.control_id);
             ctrl.set_position(x, y);
             ctrl.set_size(w as u32, h as u32);
-            ctrl.set_enabled(!bx.form_disabled);
+            ctrl.set_enabled(!bx.form.disabled);
             fc.seen = true;
             fc.doc_x = x;
             fc.doc_y = y;
@@ -285,33 +285,33 @@ impl Renderer {
         let control_id = match kind {
             FormFieldKind::Time => {
                 let tp = ui::TimePicker::new();
-                if let Some(ref val) = bx.form_value {
+                if let Some(ref val) = bx.form.value {
                     if let Some((h, m)) = parse_time_value(val) {
                         tp.set_time(h, m);
                     }
                 }
                 tp.set_position(x, y);
                 tp.set_size(w as u32, h as u32);
-                tp.set_enabled(!bx.form_disabled);
+                tp.set_enabled(!bx.form.disabled);
                 parent.add(&tp);
                 tp.id()
             }
             FormFieldKind::Date | FormFieldKind::Month | FormFieldKind::Week => {
                 let dp = ui::DatePicker::new();
-                if let Some(ref val) = bx.form_value {
+                if let Some(ref val) = bx.form.value {
                     if let Some((y, m, d)) = parse_date_value(val) {
                         dp.set_date(d, m, y);
                     }
                 }
                 dp.set_position(x, y);
                 dp.set_size(w as u32, h as u32);
-                dp.set_enabled(!bx.form_disabled);
+                dp.set_enabled(!bx.form.disabled);
                 parent.add(&dp);
                 dp.id()
             }
             _ => {
                 let dtp = ui::DateTimePicker::new();
-                if let Some(ref val) = bx.form_value {
+                if let Some(ref val) = bx.form.value {
                     if let (Some((y, mo, d)), Some((h, mi))) = (
                         parse_date_value(val.split('T').next().unwrap_or("")),
                         val.split('T').nth(1).and_then(parse_time_value),
@@ -321,7 +321,7 @@ impl Renderer {
                 }
                 dtp.set_position(x, y);
                 dtp.set_size(w as u32, h as u32);
-                dtp.set_enabled(!bx.form_disabled);
+                dtp.set_enabled(!bx.form.disabled);
                 parent.add(&dtp);
                 dtp.id()
             }

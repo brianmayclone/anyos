@@ -13,7 +13,7 @@ impl DisplayList {
         let (tw, _) = libfont_client::measure(font_id, font_size, &label_text);
         // Indentation consumes inline space before centering. Keep an
         // offscreen label in the form value, outside the button's paint.
-        let tx = x.saturating_add((bx.width - tw as i32).saturating_add(bx.control_text_indent) / 2);
+        let tx = x.saturating_add((bx.width - tw as i32).saturating_add(bx.form.text_indent) / 2);
         if tx.saturating_add(tw as i32) <= x || tx >= x.saturating_add(bx.width) {
             return;
         }
@@ -44,9 +44,9 @@ impl DisplayList {
         if !self.headless {
             return;
         }
-        let value = bx.form_value.as_deref().filter(|value| !value.is_empty());
+        let value = bx.form.value.as_deref().filter(|value| !value.is_empty());
         let color = if value.is_some() { self.default_control_fg(bx) } else { 0xFF757575 };
-        let Some(text) = value.or(bx.form_placeholder.as_deref()).filter(|text| !text.is_empty()) else { return };
+        let Some(text) = value.or(bx.form.placeholder.as_deref()).filter(|text| !text.is_empty()) else { return };
         let password = bx.form_field == Some(FormFieldKind::Password) && value.is_some();
         let (line, _) = crate::layout::font_metrics(bx.font_size, bx.custom_font_id, bx.bold, bx.italic);
         let left = x + bx.border_left_width + bx.padding.left;
@@ -85,19 +85,19 @@ impl DisplayList {
         let sz = bx.height.min(bx.width).min(16);
         let cx = x + (bx.width - sz) / 2;
         let cy = y + (bx.height - sz) / 2;
-        let bg = if bx.form_checked {
+        let bg = if bx.form.checked {
             self.effective_accent_color(bx)
         } else {
             self.default_control_bg(bx)
         };
-        let border = if bx.form_checked {
+        let border = if bx.form.checked {
             self.effective_accent_color(bx)
         } else {
             self.default_control_border(bx)
         };
         self.push(cx, cy, sz, sz, DrawKind::RoundedRect { color: bg, radii: [2; 4] });
         self.push(cx, cy, sz, sz, DrawKind::RoundedBorder { color: border, radii: [2; 4], widths: [1; 4] });
-        if bx.form_checked && sz >= 10 {
+        if bx.form.checked && sz >= 10 {
             let check = 0xFFFFFFFF;
             self.push(cx + 3, cy + sz / 2, 2, 1, DrawKind::Rect { color: check });
             self.push(
@@ -149,9 +149,9 @@ impl DisplayList {
                 radii: [r, r, r, r],
             },
         );
-        let border = if bx.form_checked { self.effective_accent_color(bx) } else { self.default_control_border(bx) };
+        let border = if bx.form.checked { self.effective_accent_color(bx) } else { self.default_control_border(bx) };
         self.push(cx, cy, sz, sz, DrawKind::RoundedBorder { color: border, radii: [r; 4], widths: [1; 4] });
-        if bx.form_checked && sz >= 8 {
+        if bx.form.checked && sz >= 8 {
             let inner = (sz / 2).max(4);
             let inset = (sz - inner) / 2;
             let ir = inner / 2;
@@ -177,10 +177,10 @@ impl DisplayList {
         let right = x + bx.width - bx.border_right_width - bx.padding.right;
         let top = bx.border_top_width + bx.padding.top;
         let height = bx.height - top - bx.border_bottom_width - bx.padding.bottom;
-        if bx.form_size > 1 {
+        if bx.form.size > 1 {
             self.push_clip((x, y, bx.width, bx.height), [0; 4]);
-            let step = (height / bx.form_size as i32).max(1);
-            for (row, text) in bx.form_options.as_deref().unwrap_or("").split('|').take(bx.form_size as usize).enumerate() {
+            let step = (height / bx.form.size as i32).max(1);
+            for (row, text) in bx.form.options.as_deref().unwrap_or("").split('|').take(bx.form.size as usize).enumerate() {
                 self.control_text(left, y + top + row as i32 * step, right - left, text, fg, bx);
             }
             self.pop_clip();
@@ -202,7 +202,7 @@ impl DisplayList {
     /// Draw an `<input type="range">` as a track with a thumb indicator.
     fn emit_range(&mut self, x: i32, y: i32, bx: &LayoutBox) {
         // Decode percentage from form_value (encoded as 0..1000 or "X" for 100%).
-        let pct = if let Some(ref v) = bx.form_value {
+        let pct = if let Some(ref v) = bx.form.value {
             if v == "X" {
                 1.0f32
             } else {
@@ -274,7 +274,7 @@ impl DisplayList {
     /// Draw a `<progress>` element as a track with a colored fill bar.
     fn emit_progress(&mut self, x: i32, y: i32, bx: &LayoutBox) {
         // Decode percentage from form_value (encoded as 0..1000 or "X" for 100%).
-        let pct = if let Some(ref v) = bx.form_value {
+        let pct = if let Some(ref v) = bx.form.value {
             if v == "X" {
                 1.0f32
             } else {
@@ -328,7 +328,7 @@ impl DisplayList {
 
     /// Draw a color swatch for `<input type="color">`.
     fn emit_color_swatch(&mut self, x: i32, y: i32, bx: &LayoutBox) {
-        let val = bx.form_value.as_deref().unwrap_or("#000000");
+        let val = bx.form.value.as_deref().unwrap_or("#000000");
         let color = parse_color_value(val);
         let w = bx.width;
         let h = bx.height;
@@ -340,7 +340,7 @@ impl DisplayList {
 
     /// Draw a `<meter>` element — like progress but with green/yellow/red coloring.
     fn emit_meter(&mut self, x: i32, y: i32, bx: &LayoutBox) {
-        let pct = if let Some(ref v) = bx.form_value {
+        let pct = if let Some(ref v) = bx.form.value {
             if v == "X" {
                 1.0f32
             } else {

@@ -5130,7 +5130,7 @@ impl WebView {
                 }
                 "outline-color" => {
                     if let Some(c) = crate::css::try_parse_color_pub(value) {
-                        bx.outline_color = c;
+                        bx.effects.outline_color = c;
                     }
                 }
                 "text-decoration-color" => {
@@ -5244,7 +5244,7 @@ impl WebView {
         if bx.node_id == Some(node_id) {
             match attr {
                 "value" => {
-                    bx.form_value = dom.attr(node_id, "value").map(String::from);
+                    bx.form.value = dom.attr(node_id, "value").map(String::from);
                     if matches!(
                         bx.form_field,
                         Some(
@@ -5254,7 +5254,7 @@ impl WebView {
                                 | FormFieldKind::File
                         )
                     ) {
-                        bx.text = bx.form_value.clone();
+                        bx.text = bx.form.value.clone();
                     }
                 }
                 "checked" => {
@@ -5262,7 +5262,7 @@ impl WebView {
                         bx.form_field,
                         Some(FormFieldKind::Checkbox | FormFieldKind::Radio)
                     ) {
-                        bx.form_checked = dom.attr(node_id, "checked").is_some();
+                        bx.form.checked = dom.attr(node_id, "checked").is_some();
                     }
                 }
                 _ => {}
@@ -5271,8 +5271,8 @@ impl WebView {
 
         if let Some((select_id, selected_idx)) = select_update {
             if bx.node_id == Some(select_id) && bx.form_field == Some(FormFieldKind::Select) {
-                bx.form_selected_index = selected_idx;
-                if let Some(options) = bx.form_options.as_ref() {
+                bx.form.selected_index = selected_idx;
+                if let Some(options) = bx.form.options.as_ref() {
                     bx.text = options
                         .split('|')
                         .nth(selected_idx.max(0) as usize)
@@ -8432,7 +8432,7 @@ mod tests {
         assert!(matches!(bx.form_field, Some(FormFieldKind::Progress)));
         assert_eq!(bx.width, 400);
         assert_eq!(bx.height, 6);
-        assert_eq!(bx.form_value.as_deref(), Some("500"));
+        assert_eq!(bx.form.value.as_deref(), Some("500"));
     }
 
     #[test]
@@ -8659,7 +8659,7 @@ mod tests {
         let bx = find_layout_box_by_node(root, q).expect("query layout box");
 
         assert!(matches!(bx.form_field, Some(FormFieldKind::TextInput)));
-        assert!(!bx.form_is_search);
+        assert!(!bx.form.is_search);
         assert!(bx.height <= 40);
     }
 

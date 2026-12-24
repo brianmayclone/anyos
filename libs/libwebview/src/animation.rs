@@ -166,7 +166,7 @@ impl WebView {
             *boxes.entry(id).or_default() |= near;
         }
         let unsure = unsure || (bx.node_id.is_none_or(|id| !animated.contains(&id))
-            && (bx.transform_rotate != 0 || bx.transform_sx != 1000 || bx.transform_sy != 1000));
+            && (bx.effects.transform_rotate != 0 || bx.effects.transform_sx != 1000 || bx.effects.transform_sy != 1000));
         for child in &bx.children {
             self.locate(child, y.saturating_sub(bx.scroll_top), unsure, animated, boxes);
         }
@@ -286,7 +286,7 @@ fn apply(
             let y = parent_y.saturating_add(bx.y);
             if fixed || bx.subtree_has_viewport_positioned {
                 screen
-            } else if bx.subtree_has_rotation || (bx.transform_sx, bx.transform_sy) != (1000, 1000) {
+            } else if bx.subtree_has_rotation || (bx.effects.transform_sx, bx.effects.transform_sy) != (1000, 1000) {
                 let reach = bx.reach();
                 (y.saturating_sub(reach), y.saturating_add(reach).saturating_add(1))
             } else {
@@ -299,7 +299,7 @@ fn apply(
             if update.transform {
                 let Some(moved) = bx.retransform(style) else { return false };
                 changed |= moved;
-                bx.subtree_has_rotation |= bx.transform_rotate != 0;
+                bx.subtree_has_rotation |= bx.effects.transform_rotate != 0;
                 bx.creates_stacking_context = true;
             }
             if changed {
@@ -321,7 +321,7 @@ fn apply(
     let y = parent_y.saturating_add(bx.y).saturating_sub(bx.scroll_top);
     let known = ranges.len();
     for (at, path) in &path.0 {
-        if !apply(&mut bx.children[*at], path, y, rotated_parent || bx.transform_rotate != 0, fixed, screen, updates, ranges) {
+        if !apply(&mut bx.children[*at], path, y, rotated_parent || bx.effects.transform_rotate != 0, fixed, screen, updates, ranges) {
             return false;
         }
     }

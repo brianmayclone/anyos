@@ -12,6 +12,7 @@ use crate::style::{BorderSide, TablePart,
 };
 use crate::ImageCache;
 
+use super::rare::set_rare;
 use super::flex::layout_flex;
 use super::grid::{layout_grid, GridSpace};
 use super::{
@@ -295,7 +296,7 @@ fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
     let mut bx = LayoutBox::new(node_id, BoxType::Block);
     bx.color = style.color;
     bx.background_color_specified = style.background_color_specified;
-    bx.control_text_indent = style.text_indent;
+    set_rare!(bx, form, text_indent, style.text_indent);
     bx.bg_color = if style.background_color_is_current {
         style.color
     } else {
@@ -330,7 +331,7 @@ fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
         || style.transform_sx == 0 || style.transform_sy == 0;
     bx.pointer_events_none = matches!(style.pointer_events, crate::style::PointerEventsVal::None);
     bx.opacity = style.opacity;
-    bx.backdrop_filter_blur = style.backdrop_filter.blur_px;
+    set_rare!(bx, effects, backdrop_filter_blur, style.backdrop_filter.blur_px);
     bx.is_positioned = style.position != Position::Static;
     copy_borders(&mut bx, style);
     bx.border_top_left_radius = style.border_top_left_radius;
@@ -338,10 +339,7 @@ fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
     bx.border_bottom_right_radius = style.border_bottom_right_radius;
     bx.border_bottom_left_radius = style.border_bottom_left_radius;
     // Outline
-    bx.outline_width = style.outline_width;
-    bx.outline_style = style.outline_style;
-    bx.outline_color = style.outline_color;
-    bx.outline_offset = style.outline_offset;
+    bx.set_outline(style);
     // Shadows
     bx.box_shadows = style.box_shadows.clone();
     bx.text_shadows = style.text_shadows.clone();
@@ -372,9 +370,9 @@ fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
         || style.transform_sy != 1000;
     super::apply_transform_rotation(&mut bx, style);
     // Filter & clip-path
-    bx.filter = style.filter.clone();
-    bx.clip_path = style.clip_path.clone();
-    bx.clip_rect = style.clip_rect;
+    set_rare!(bx, effects, filter, style.filter.clone());
+    set_rare!(bx, effects, clip_path, style.clip_path.clone());
+    set_rare!(bx, effects, clip_rect, style.clip_rect);
     bx
 }
 
@@ -654,7 +652,7 @@ fn build_block_fresh(
         });
         bx.image_width = Some(content_w);
         bx.image_height = Some(content_h);
-        bx.object_fit = style.object_fit;
+        set_rare!(bx, effects, object_fit, style.object_fit);
         bx.height = content_h + bx.padding.top + bx.padding.bottom + vertical_border;
         bx.width = content_w + bx.padding.left + bx.padding.right + horizontal_border;
         return bx;
@@ -681,11 +679,11 @@ fn build_block_fresh(
         };
         bx.image_width = Some(content_w);
         bx.image_height = Some(content_h);
-        bx.object_fit = style.object_fit;
-        bx.object_position_x = style.object_position_x;
-        bx.object_position_x_is_percent = style.object_position_x_is_percent;
-        bx.object_position_y = style.object_position_y;
-        bx.object_position_y_is_percent = style.object_position_y_is_percent;
+        set_rare!(bx, effects, object_fit, style.object_fit);
+        set_rare!(bx, effects, object_position_x, style.object_position_x);
+        set_rare!(bx, effects, object_position_x_is_percent, style.object_position_x_is_percent);
+        set_rare!(bx, effects, object_position_y, style.object_position_y);
+        set_rare!(bx, effects, object_position_y_is_percent, style.object_position_y_is_percent);
         bx.height = content_h + bx.padding.top + bx.padding.bottom + vertical_border;
         bx.width = content_w + bx.padding.left + bx.padding.right + horizontal_border;
         return bx;
@@ -820,7 +818,7 @@ fn build_block_fresh(
         legend.x += bx.border_left_width + bx.padding.left + legend.margin.left;
         legend.y += ((bx.border_top_width - legend.height) / 2).max(0);
         below_legend = (legend.height + legend.margin.bottom - bx.border_top_width).max(0);
-        bx.legend = Some([legend.x, legend.y, legend.width, legend.height]);
+        set_rare!(bx, effects, legend, Some([legend.x, legend.y, legend.width, legend.height]));
         legend
     });
     let definite_parent_content_h = definite_parent_content_h.map(|height| (height - below_legend).max(0));
@@ -1102,10 +1100,10 @@ pub(super) fn finish_position(bx: &mut LayoutBox, style: &ComputedStyle, availab
         bx.shift.get_or_insert([0, 0]);
     }
     // Apply CSS transform: scale.
-    bx.transform_tx_pct = style.transform_tx_pct;
-    bx.transform_ty_pct = style.transform_ty_pct;
-    bx.transform_sx = style.transform_sx;
-    bx.transform_sy = style.transform_sy;
+    set_rare!(bx, effects, transform_tx_pct, style.transform_tx_pct);
+    set_rare!(bx, effects, transform_ty_pct, style.transform_ty_pct);
+    set_rare!(bx, effects, transform_sx, style.transform_sx);
+    set_rare!(bx, effects, transform_sy, style.transform_sy);
 }
 
 pub(super) fn append_out_of_flow_children(
@@ -1431,8 +1429,8 @@ fn build_generated_box(
             ib.bg_color = ps.background_color;
             if !matches!(ps.display, Display::Inline) {
                 super::apply_transform_rotation(&mut ib, ps);
-                ib.transform_sx = ps.transform_sx;
-                ib.transform_sy = ps.transform_sy;
+                set_rare!(ib, effects, transform_sx, ps.transform_sx);
+                set_rare!(ib, effects, transform_sy, ps.transform_sy);
                 ib.visibility_hidden = ps.visibility != Visibility::Visible
                     || ps.transform_sx == 0 || ps.transform_sy == 0;
             }
@@ -1447,7 +1445,7 @@ fn build_generated_box(
     if is_block {
         // Build a block-level pseudo-element box.
         let mut pb = look(None, ps);
-        (pb.transform_sx, pb.transform_sy) = (ps.transform_sx, ps.transform_sy);
+        (pb.effects.transform_sx, pb.effects.transform_sy) = (ps.transform_sx, ps.transform_sy);
         pb.padding = resolve_box_padding(ps, available_w.max(0));
         let (pmargin_top, pmargin_right, pmargin_bottom, pmargin_left) =
             resolve_margins(ps, available_w);
@@ -1553,7 +1551,7 @@ fn build_generated_box(
             || pb.border_bottom_width > 0
             || pb.border_left_width > 0
             || pb.border_width > 0
-            || !matches!(pb.background_image, crate::style::BackgroundImageVal::None)
+            || !matches!(pb.background.image, crate::style::BackgroundImageVal::None)
             || pb.height > 0;
         if !has_visual && !has_text {
             return None;

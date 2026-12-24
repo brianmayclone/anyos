@@ -64,7 +64,7 @@ pub struct FilterVal {
 }
 
 impl FilterVal {
-    pub fn none() -> Self {
+    pub const fn none() -> Self {
         FilterVal { blur_px: 0, opacity: 10000, colors: Vec::new(), active: false }
     }
 
@@ -663,7 +663,7 @@ pub struct BorderSide {
 }
 
 impl BorderSide {
-    pub fn none() -> Self {
+    pub const fn none() -> Self {
         BorderSide {
             width: 0,
             style: BorderStyleVal::None,

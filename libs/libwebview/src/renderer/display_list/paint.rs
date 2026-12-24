@@ -361,7 +361,7 @@ impl DisplayList {
         }
         if !Self::fills_area(layer, bx) {
             let scaled = |(x, y, w, h): (i32, i32, i32, i32)| {
-                (x, y, (w as i64 * bx.transform_sx as i64 / 1000) as i32, (h as i64 * bx.transform_sy as i64 / 1000) as i32)
+                (x, y, (w as i64 * bx.effects.transform_sx as i64 / 1000) as i32, (h as i64 * bx.effects.transform_sy as i64 / 1000) as i32)
             };
             let clip_rect = scaled((bg_x, bg_y, bg_w, bg_h));
             let mut kind = crate::renderer::MaskLayer {
@@ -376,7 +376,7 @@ impl DisplayList {
                 position_y: layer.y.value,
                 position_y_is_percent: layer.y.percent,
                 offset: [layer.x.offset, layer.y.offset],
-                scale: [bx.transform_sx, bx.transform_sy],
+                scale: [bx.effects.transform_sx, bx.effects.transform_sy],
             };
             if clip_rect.2 > 0 && clip_rect.3 > 0 {
                 self.push(clip_rect.0, clip_rect.1, clip_rect.2, clip_rect.3, DrawKind::Layer(alloc::boxed::Box::new(kind)));
@@ -415,14 +415,14 @@ impl DisplayList {
                     // once the source dimensions are known. Moving the clip box
                     // itself would cull sprites whose origin lies outside it.
                     let explicit = matches!(layer.size, crate::style::BackgroundSizeVal::Explicit(..));
-                    let intrinsic_scale = [bx.transform_sx, bx.transform_sy];
+                    let intrinsic_scale = [bx.effects.transform_sx, bx.effects.transform_sy];
                     let scale = |n: i32, factor: i32| {
                         (n as i64 * factor as i64 / 1000).clamp(i32::MIN as i64, i32::MAX as i64) as i32
                     };
-                    let bg_w = scale(bg_w, bx.transform_sx);
-                    let bg_h = scale(bg_h, bx.transform_sy);
-                    let img_w = scale(img_w, bx.transform_sx);
-                    let img_h = scale(img_h, bx.transform_sy);
+                    let bg_w = scale(bg_w, bx.effects.transform_sx);
+                    let bg_h = scale(bg_h, bx.effects.transform_sy);
+                    let img_w = scale(img_w, bx.effects.transform_sx);
+                    let img_h = scale(img_h, bx.effects.transform_sy);
                     if bg_w <= 0 || bg_h <= 0 || img_w <= 0 || img_h <= 0 {
                         return;
                     }
@@ -436,10 +436,10 @@ impl DisplayList {
                         }
                     };
                     let (img_x, object_position_x, object_position_x_is_percent) = position(
-                        bg_x, bg_w - img_w, layer.x.value, layer.x.percent, bx.transform_sx,
+                        bg_x, bg_w - img_w, layer.x.value, layer.x.percent, bx.effects.transform_sx,
                     );
                     let (img_y, object_position_y, object_position_y_is_percent) = position(
-                        bg_y, bg_h - img_h, layer.y.value, layer.y.percent, bx.transform_sy,
+                        bg_y, bg_h - img_h, layer.y.value, layer.y.percent, bx.effects.transform_sy,
                     );
                     self.push_clip((bg_x, bg_y, bg_w, bg_h), [0; 4]);
                     self.push(
@@ -515,7 +515,7 @@ impl DisplayList {
         abs_y: i32,
         bx: &LayoutBox,
     ) -> (i32, i32, i32, i32) {
-        self.box_area_rect(abs_x, abs_y, bx, bx.background_clip)
+        self.box_area_rect(abs_x, abs_y, bx, bx.background.clip)
     }
 
     fn box_area_rect(
@@ -556,7 +556,7 @@ impl DisplayList {
 
     fn background_clip_radii(&self, bx: &LayoutBox, bg_w: i32, bg_h: i32) -> [i32; 4] {
         let radii = self.border_radii_for_rect(bx, bg_w, bg_h);
-        let inset_x = match bx.background_clip {
+        let inset_x = match bx.background.clip {
             BackgroundClipVal::BorderBox => 0,
             BackgroundClipVal::PaddingBox => bx.border_left_width.max(bx.border_right_width).max(0),
             BackgroundClipVal::ContentBox => (bx.border_left_width + bx.padding.left)
@@ -566,7 +566,7 @@ impl DisplayList {
                 .max(bx.border_right_width + bx.padding.right)
                 .max(0),
         };
-        let inset_y = match bx.background_clip {
+        let inset_y = match bx.background.clip {
             BackgroundClipVal::BorderBox => 0,
             BackgroundClipVal::PaddingBox => bx.border_top_width.max(bx.border_bottom_width).max(0),
             BackgroundClipVal::ContentBox => (bx.border_top_width + bx.padding.top)
@@ -661,7 +661,7 @@ impl DisplayList {
 
     fn should_clip_background(&self, bx: &LayoutBox) -> bool {
         matches!(
-            bx.background_clip,
+            bx.background.clip,
             BackgroundClipVal::PaddingBox | BackgroundClipVal::ContentBox
         )
     }

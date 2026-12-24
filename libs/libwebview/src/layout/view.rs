@@ -140,7 +140,7 @@ impl LayoutBox {
         if self.subtree_hidden || self.opacity <= 0 {
             return None;
         }
-        if self.subtree_has_rotation || (self.transform_sx, self.transform_sy) != (1000, 1000) {
+        if self.subtree_has_rotation || (self.effects.transform_sx, self.effects.transform_sy) != (1000, 1000) {
             let reach = self.reach().max(self.subtree_bottom);
             return Some((y - reach, y + reach + 1));
         }
@@ -148,9 +148,9 @@ impl LayoutBox {
         let plain = self.visibility_hidden
             || !self.children.is_empty()
                 && self.bg_color >> 24 == 0
-                && self.background_image == none
-                && self.background_rest.is_empty()
-                && (self.border_width, self.outline_width, self.backdrop_filter_blur) == (0, 0, 0)
+                && self.background.image == none
+                && self.background.rest.is_empty()
+                && (self.border_width, self.effects.outline_width, self.effects.backdrop_filter_blur) == (0, 0, 0)
                 && (self.border_top_width, self.border_bottom_width) == (0, 0)
                 && (self.border_left_width, self.border_right_width) == (0, 0)
                 && self.box_shadows.is_empty()
@@ -162,7 +162,7 @@ impl LayoutBox {
             let shadow = self.box_shadows.iter().map(|s| s.offset_y.abs() + 2 * s.blur.abs() + s.spread.abs());
             let text = self.text_shadows.iter().map(|s| s.offset_y.abs() + 2 * s.blur.abs());
             let edge = shadow.chain(text).max().unwrap_or(0)
-                .max(self.outline_width + self.outline_offset.max(0))
+                .max(self.effects.outline_width + self.effects.outline_offset.max(0))
                 .max(if self.text.is_some() { self.font_size / 2 } else { 0 });
             (y - edge, y + self.height + edge)
         });

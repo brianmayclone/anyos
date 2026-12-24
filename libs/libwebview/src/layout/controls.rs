@@ -1,6 +1,7 @@
 //! Natural sizes and contents of form controls. Everything else about them,
 //! from borders to minimum heights, is the ordinary box model.
 
+use super::rare::set_rare;
 use super::{ascii_lower_str, font_size_px, is_bold, is_italic, measure_text, parse_attr_int};
 use super::{textarea_should_use_single_line_search, FormFieldKind, LayoutBox};
 use crate::dom::{Dom, NodeId, Tag};
@@ -178,19 +179,19 @@ pub(super) fn describe(dom: &Dom, node_id: NodeId, kind: FormFieldKind, bx: &mut
     let has = |name: &str| dom.attr(node_id, name).is_some();
     let length = |name: &str| dom.attr(node_id, name).and_then(|n| n.trim().parse::<i32>().ok()).unwrap_or(-1);
     bx.form_field = Some(kind);
-    bx.form_disabled = has("disabled");
-    bx.form_readonly = has("readonly");
-    bx.form_required = has("required");
-    bx.form_value = text("value");
+    set_rare!(bx, form, disabled, has("disabled"));
+    set_rare!(bx, form, readonly, has("readonly"));
+    set_rare!(bx, form, required, has("required"));
+    set_rare!(bx, form, value, text("value"));
     match kind {
-        Checkbox | Radio => bx.form_checked = has("checked"),
+        Checkbox | Radio => bx.form.checked = has("checked"),
         Submit | ButtonEl | Reset | File => bx.text = Some(String::from(label(dom, node_id, kind))),
-        Range => bx.form_value = Some(progress(dom, node_id, true)),
-        Progress | Meter => bx.form_value = Some(progress(dom, node_id, false)),
+        Range => bx.form.value = Some(progress(dom, node_id, true)),
+        Progress | Meter => bx.form.value = Some(progress(dom, node_id, false)),
         Select => describe_select(dom, node_id, bx),
         Hidden | Color => {}
         _ => {
-            bx.form_placeholder = match kind {
+            bx.form.placeholder = match kind {
                 Date => Some(String::from("yyyy-mm-dd")),
                 Time => Some(String::from("hh:mm")),
                 DatetimeLocal => Some(String::from("yyyy-mm-ddThh:mm")),
@@ -198,20 +199,20 @@ pub(super) fn describe(dom: &Dom, node_id: NodeId, kind: FormFieldKind, bx: &mut
                 Week => Some(String::from("yyyy-Www")),
                 _ => text("placeholder"),
             };
-            bx.form_min = text("min");
-            bx.form_max = text("max");
-            bx.form_step = text("step");
-            bx.form_pattern = text("pattern");
-            bx.form_maxlength = length("maxlength");
-            bx.form_minlength = length("minlength");
+            set_rare!(bx, form, min, text("min"));
+            set_rare!(bx, form, max, text("max"));
+            set_rare!(bx, form, step, text("step"));
+            set_rare!(bx, form, pattern, text("pattern"));
+            set_rare!(bx, form, maxlength, length("maxlength"));
+            set_rare!(bx, form, minlength, length("minlength"));
             if dom.tag(node_id) == Some(Tag::Textarea) {
-                bx.form_value = bx.form_value.take().or_else(|| {
+                bx.form.value = bx.form.value.take().or_else(|| {
                     let content = dom.text_content(node_id);
                     let content = content.trim();
                     (!content.is_empty()).then(|| String::from(content))
                 });
             } else {
-                bx.form_datalist = super::inline::collect_datalist_suggestions(dom, node_id);
+                set_rare!(bx, form, datalist, super::inline::collect_datalist_suggestions(dom, node_id));
             }
         }
     }
@@ -244,11 +245,11 @@ fn describe_select(dom: &Dom, node_id: NodeId, bx: &mut LayoutBox) {
         index += 1;
     });
     bx.text = Some(shown);
-    bx.form_options = Some(labels);
-    bx.form_option_values = Some(values);
-    bx.form_multiple = dom.attr(node_id, "multiple").is_some();
-    bx.form_size = list_rows(dom, node_id) as u32;
+    set_rare!(bx, form, options, Some(labels));
+    set_rare!(bx, form, option_values, Some(values));
+    set_rare!(bx, form, multiple, dom.attr(node_id, "multiple").is_some());
+    set_rare!(bx, form, size, list_rows(dom, node_id) as u32);
     // Only a drop-down list always has a chosen entry.
-    let default = if bx.form_multiple || bx.form_size > 1 { None } else { enabled.or(Some(0)) };
-    bx.form_selected_index = selected.or(default).unwrap_or(-1);
+    let default = if bx.form.multiple || bx.form.size > 1 { None } else { enabled.or(Some(0)) };
+    set_rare!(bx, form, selected_index, selected.or(default).unwrap_or(-1));
 }

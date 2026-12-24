@@ -92,10 +92,10 @@ impl DisplayList {
     }
 
     fn text_clip_color(&self, bx: &LayoutBox) -> Option<u32> {
-        if !matches!(bx.background_clip, BackgroundClipVal::Text) {
+        if !matches!(bx.background.clip, BackgroundClipVal::Text) {
             return None;
         }
-        match &bx.background_image {
+        match &bx.background.image {
             BackgroundImageVal::Gradient(gradient) => {
                 let color = gradient.sample(5000, bx.color);
                 Some(if (color >> 24) == 0 {
@@ -113,10 +113,10 @@ impl DisplayList {
     }
 
     fn text_clip_gradient_color_at(&self, bx: &LayoutBox, t: i32) -> Option<u32> {
-        if !matches!(bx.background_clip, BackgroundClipVal::Text) {
+        if !matches!(bx.background.clip, BackgroundClipVal::Text) {
             return None;
         }
-        match &bx.background_image {
+        match &bx.background.image {
             BackgroundImageVal::Gradient(gradient) => {
                 let color = gradient.sample(t.clamp(0, 10000), bx.color);
                 Some(if (color >> 24) == 0 {
@@ -340,7 +340,7 @@ impl DisplayList {
                 self.cull_y_range
             );
         }
-        if bx.subtree_hidden || bx.opacity <= 0 || bx.transform_sx == 0 || bx.transform_sy == 0 {
+        if bx.subtree_hidden || bx.opacity <= 0 || bx.effects.transform_sx == 0 || bx.effects.transform_sy == 0 {
             #[cfg(feature = "host")]
             if debug_trace_node {
                 eprintln!(
@@ -383,20 +383,20 @@ impl DisplayList {
         }
 
         // Apply CSS transform: scale around the resolved transform origin.
-        let (abs_x, abs_y, draw_w, draw_h) = if bx.transform_sx != 1000 || bx.transform_sy != 1000 {
-            let sx = bx.transform_sx as f32 / 1000.0;
-            let sy = bx.transform_sy as f32 / 1000.0;
+        let (abs_x, abs_y, draw_w, draw_h) = if bx.effects.transform_sx != 1000 || bx.effects.transform_sy != 1000 {
+            let sx = bx.effects.transform_sx as f32 / 1000.0;
+            let sy = bx.effects.transform_sy as f32 / 1000.0;
             let cx = resolve_axis_origin(
                 orig_abs_x,
                 bx.width,
-                bx.transform_origin_x,
-                bx.transform_origin_x_is_percent,
+                bx.effects.transform_origin_x,
+                bx.effects.transform_origin_x_is_percent,
             );
             let cy = resolve_axis_origin(
                 orig_abs_y,
                 bx.height,
-                bx.transform_origin_y,
-                bx.transform_origin_y_is_percent,
+                bx.effects.transform_origin_y,
+                bx.effects.transform_origin_y_is_percent,
             );
             let new_w = (bx.width as f32 * sx) as i32;
             let new_h = (bx.height as f32 * sy) as i32;
@@ -419,11 +419,11 @@ impl DisplayList {
         // Filter each primitive while keeping the page behind the subtree
         // unchanged.
         let parent_colors = self.colors.clone();
-        if !bx.filter.colors.is_empty() {
+        if !bx.effects.filter.colors.is_empty() {
             let outer = parent_colors.iter().flat_map(|steps| steps.iter());
-            self.colors = Some(bx.filter.colors.iter().chain(outer).copied().collect());
+            self.colors = Some(bx.effects.filter.colors.iter().chain(outer).copied().collect());
         }
-        let own_opacity = (bx.opacity.clamp(0, 255) * bx.filter.opacity + 5000) / 10000;
+        let own_opacity = (bx.opacity.clamp(0, 255) * bx.effects.filter.opacity + 5000) / 10000;
         let parent_opacity = self.opacity_stack.last().copied().unwrap_or(255) as i32;
         let effective_opacity =
             ((parent_opacity * own_opacity + 127) / 255).clamp(0, 255) as u8;
@@ -434,16 +434,16 @@ impl DisplayList {
             false
         };
 
-        let pushed_rotation = bx.transform_rotate != 0;
+        let pushed_rotation = bx.effects.transform_rotate != 0;
         if pushed_rotation {
             // Preserve fractional pivots, notably the center of odd-sized boxes.
             let origin = |start: i32, size: i32, value: i32, pct: bool| {
                 start as f32 + if pct { size as f32 * value as f32 / 10000.0 } else { value as f32 }
             };
-            let ox = origin(abs_x, draw_w, bx.transform_origin_x, bx.transform_origin_x_is_percent);
-            let oy = origin(abs_y, draw_h, bx.transform_origin_y, bx.transform_origin_y_is_percent);
+            let ox = origin(abs_x, draw_w, bx.effects.transform_origin_x, bx.effects.transform_origin_x_is_percent);
+            let oy = origin(abs_y, draw_h, bx.effects.transform_origin_y, bx.effects.transform_origin_y_is_percent);
             let parent = self.rotation_stack.last().copied();
-            self.rotation_stack.push(DrawRotation::around(parent, ox, oy, bx.transform_rotate));
+            self.rotation_stack.push(DrawRotation::around(parent, ox, oy, bx.effects.transform_rotate));
         }
         if let Some(clip) = positioned {
             self.push_clip(clip.rect, clip.radii);
@@ -462,22 +462,22 @@ impl DisplayList {
 
         // A mask includes the element's own background and border.
         let mut pushed_mask = false;
-        if !matches!(bx.mask_image, BackgroundImageVal::None) {
-            let clip_rect = self.box_area_rect(abs_x, abs_y, bx, bx.mask_clip);
+        if !matches!(bx.mask.image, BackgroundImageVal::None) {
+            let clip_rect = self.box_area_rect(abs_x, abs_y, bx, bx.mask.clip);
             if clip_rect.2 > 0 && clip_rect.3 > 0 {
-                let origin_rect = self.box_area_rect(abs_x, abs_y, bx, bx.mask_origin);
+                let origin_rect = self.box_area_rect(abs_x, abs_y, bx, bx.mask.origin);
                 let mut mask = MaskLayer {
                     clip_rect,
                     origin_rect,
-                    image: bx.mask_image.clone(),
+                    image: bx.mask.image.clone(),
                     current: bx.color,
-                    size: bx.mask_size,
-                    repeat: bx.mask_repeat,
-                    position_x: bx.mask_position_x,
-                    position_x_is_percent: bx.mask_position_x_is_percent,
-                    position_y: bx.mask_position_y,
-                    position_y_is_percent: bx.mask_position_y_is_percent,
-                    offset: bx.mask_offset,
+                    size: bx.mask.size,
+                    repeat: bx.mask.repeat,
+                    position_x: bx.mask.position_x,
+                    position_x_is_percent: bx.mask.position_x_is_percent,
+                    position_y: bx.mask.position_y,
+                    position_y_is_percent: bx.mask.position_y_is_percent,
+                    offset: bx.mask.offset,
                     scale: [1000; 2],
                 };
                 self.mask_stack.push(mask);
@@ -493,13 +493,13 @@ impl DisplayList {
         // A legend higher than the border of its fieldset moves the border
         // and the background down.
         let lowered;
-        let (bx, abs_y, draw_h) = match bx.legend.map(|[_, _, _, height]| (height - bx.border_top_width) / 2) {
+        let (bx, abs_y, draw_h) = match bx.effects.legend.map(|[_, _, _, height]| (height - bx.border_top_width) / 2) {
             Some(down @ 1..) if bx.bg_color != 0 || bx.border_top_width | bx.border_left_width | bx.border_right_width
                 | bx.border_bottom_width != 0 || !bx.box_shadows.is_empty() || bx.background_layers().next().is_some() =>
             {
                 let mut surface = bx.without_children();
                 surface.height -= down;
-                surface.legend = bx.legend.map(|[x, y, w, h]| [x, y - down, w, h]);
+                surface.effects.legend = bx.effects.legend.map(|[x, y, w, h]| [x, y - down, w, h]);
                 lowered = surface;
                 (&lowered, abs_y + down, draw_h - down)
             }
@@ -509,7 +509,7 @@ impl DisplayList {
         // The shadow is only visible outside the box, however transparent
         // the box may be (CSS Backgrounds 3, section 6.1.1).
         let covered = (bx.bg_color >> 24) == 255
-            && bx.background_clip == BackgroundClipVal::BorderBox;
+            && bx.background.clip == BackgroundClipVal::BorderBox;
         let outside = !covered && draw_w > 0 && draw_h > 0
             && bx.box_shadows.iter().any(|shadow| !shadow.inset);
         if outside {
@@ -566,9 +566,9 @@ impl DisplayList {
             self.rounded_clip_stack.pop();
         }
 
-        if bx.backdrop_filter_blur > 0 {
+        if bx.effects.backdrop_filter_blur > 0 {
             self.push(abs_x, abs_y, draw_w, draw_h, DrawKind::BackdropBlur {
-                radius: bx.backdrop_filter_blur.min(64),
+                radius: bx.effects.backdrop_filter_blur.min(64),
                 radii,
             });
         }
@@ -576,14 +576,14 @@ impl DisplayList {
         let (bg_x, bg_y, bg_w, bg_h) = self.background_paint_rect(abs_x, abs_y, bx);
         let bg_radii = self.background_clip_radii(bx, bg_w, bg_h);
         let has_bg_radius = bg_radii.iter().any(|&r| r > 0);
-        let blurred_bg = bx.filter.blur_px > 0
+        let blurred_bg = bx.effects.filter.blur_px > 0
             && bx.bg_color != 0
             && bx.bg_color != 0x00000000
             && bg_w > 0
             && bg_h > 0;
 
         if blurred_bg {
-            let blur = bx.filter.blur_px.min(160);
+            let blur = bx.effects.filter.blur_px.min(160);
             let steps = (blur / 16).max(3).min(8);
             let alpha_frac = (220 / (steps + 2)).max(12) as u32;
             for s in (0..steps).rev() {
@@ -671,7 +671,7 @@ impl DisplayList {
             || bx.border_right_width > 0
             || bx.border_bottom_width > 0
             || bx.border_left_width > 0;
-        if let Some([x, y, w, h]) = bx.legend.filter(|_| has_per_side) {
+        if let Some([x, y, w, h]) = bx.effects.legend.filter(|_| has_per_side) {
             self.rounded_clip_stack.push(RoundedClip {
                 exclude: true,
                 rect: (abs_x + x, abs_y + y, w, h),
@@ -689,10 +689,10 @@ impl DisplayList {
         } else if has_per_side {
             // Scale each edge on its perpendicular axis. A CSS chevron
             // often shrinks its six-pixel borders along with the box.
-            let top = scaled_border(bx.border_top_width, bx.transform_sy, draw_h);
-            let bottom = scaled_border(bx.border_bottom_width, bx.transform_sy, draw_h);
-            let left = scaled_border(bx.border_left_width, bx.transform_sx, draw_w);
-            let right = scaled_border(bx.border_right_width, bx.transform_sx, draw_w);
+            let top = scaled_border(bx.border_top_width, bx.effects.transform_sy, draw_h);
+            let bottom = scaled_border(bx.border_bottom_width, bx.effects.transform_sy, draw_h);
+            let left = scaled_border(bx.border_left_width, bx.effects.transform_sx, draw_w);
+            let right = scaled_border(bx.border_right_width, bx.effects.transform_sx, draw_w);
             let widths = [top, right, bottom, left];
             let w = draw_w;
             let h = draw_h;
@@ -811,13 +811,13 @@ impl DisplayList {
                     );
                 }
             }
-            if bx.legend.is_some() {
+            if bx.effects.legend.is_some() {
                 self.rounded_clip_stack.pop();
             }
         } else if bx.border_width > 0 && bx.border_color != 0 && bx.border_color != 0x00000000 {
             // Fallback: unified border (legacy path)
-            let bw = scaled_border(bx.border_width, bx.transform_sx, draw_w);
-            let bh = scaled_border(bx.border_width, bx.transform_sy, draw_h);
+            let bw = scaled_border(bx.border_width, bx.effects.transform_sx, draw_w);
+            let bh = scaled_border(bx.border_width, bx.effects.transform_sy, draw_h);
             let w = draw_w;
             let h = draw_h;
             self.push(
@@ -951,9 +951,9 @@ impl DisplayList {
                     );
                 }
 
-                if matches!(bx.background_clip, BackgroundClipVal::Text)
+                if matches!(bx.background.clip, BackgroundClipVal::Text)
                     && matches!(
-                        bx.background_image,
+                        bx.background.image,
                         BackgroundImageVal::Gradient(_)
                     )
                     && draw_w > 1
@@ -987,10 +987,10 @@ impl DisplayList {
                                 abs_x + (((measured_x + char_w) as i64 * target) / total) as i32;
                             let w = (x1 - x0).max(1);
                             let midpoint = measured_x + char_w / 2;
-                            let t = if bx.text_clip_width > 1 {
+                            let t = if bx.background.text_width > 1 {
                                 let fragment_midpoint = ((midpoint as i64 * target) / total) as i32;
-                                let run_midpoint = bx.x - bx.text_clip_origin_x + fragment_midpoint;
-                                ((run_midpoint as i64 * 10000) / bx.text_clip_width.max(1) as i64)
+                                let run_midpoint = bx.x - bx.background.text_origin_x + fragment_midpoint;
+                                ((run_midpoint as i64 * 10000) / bx.background.text_width.max(1) as i64)
                                     .clamp(0, 10000) as i32
                             } else {
                                 ((midpoint as i64 * 10000) / total) as i32
@@ -1130,11 +1130,11 @@ impl DisplayList {
                         radii.map(|radius| (radius - edge).max(0))
                     },
                     intrinsic_scale: [1000; 2],
-                    object_fit: bx.object_fit,
-                    object_position_x: bx.object_position_x,
-                    object_position_x_is_percent: bx.object_position_x_is_percent,
-                    object_position_y: bx.object_position_y,
-                    object_position_y_is_percent: bx.object_position_y_is_percent,
+                    object_fit: bx.effects.object_fit,
+                    object_position_x: bx.effects.object_position_x,
+                    object_position_x_is_percent: bx.effects.object_position_x_is_percent,
+                    object_position_y: bx.effects.object_position_y,
+                    object_position_y_is_percent: bx.effects.object_position_y_is_percent,
                 },
             );
         }
@@ -1173,7 +1173,7 @@ impl DisplayList {
                     self.emit_color_swatch(abs_x, abs_y, bx);
                 }
                 FormFieldKind::Select => {
-                    if self.headless || bx.form_size <= 1 {
+                    if self.headless || bx.form.size <= 1 {
                         self.emit_select(abs_x, abs_y, bx);
                     }
                 }
@@ -1187,22 +1187,22 @@ impl DisplayList {
         }
 
         // Outline (drawn outside the border box).
-        if bx.outline_width > 0
-            && bx.outline_color != 0
+        if bx.effects.outline_width > 0
+            && bx.effects.outline_color != 0
             && !matches!(
-                bx.outline_style,
+                bx.effects.outline_style,
                 crate::style::BorderStyleVal::None | crate::style::BorderStyleVal::Hidden
             )
         {
-            let ow = bx.outline_width;
-            let off = bx.outline_offset;
+            let ow = bx.effects.outline_width;
+            let off = bx.effects.outline_offset;
             let ox = abs_x - ow - off;
             let oy = abs_y - ow - off;
             let ow_total = draw_w + (ow + off) * 2;
             let oh_total = draw_h + (ow + off) * 2;
             if has_radius {
                 self.push(ox, oy, ow_total, oh_total, DrawKind::RoundedBorder {
-                    color: bx.outline_color,
+                    color: bx.effects.outline_color,
                     radii: radii.map(|r| if r == 0 { 0 } else { (r + ow + off).max(0) }),
                     widths: [ow; 4],
                 });
@@ -1214,7 +1214,7 @@ impl DisplayList {
                 ow_total,
                 ow,
                 DrawKind::Rect {
-                    color: bx.outline_color,
+                    color: bx.effects.outline_color,
                 },
             );
             // Bottom
@@ -1224,7 +1224,7 @@ impl DisplayList {
                 ow_total,
                 ow,
                 DrawKind::Rect {
-                    color: bx.outline_color,
+                    color: bx.effects.outline_color,
                 },
             );
             // Left
@@ -1235,7 +1235,7 @@ impl DisplayList {
                 ow,
                 inner_h,
                 DrawKind::Rect {
-                    color: bx.outline_color,
+                    color: bx.effects.outline_color,
                 },
             );
             // Right
@@ -1245,7 +1245,7 @@ impl DisplayList {
                 ow,
                 inner_h,
                 DrawKind::Rect {
-                    color: bx.outline_color,
+                    color: bx.effects.outline_color,
                 },
             );
             }

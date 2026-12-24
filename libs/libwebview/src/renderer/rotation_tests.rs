@@ -11,9 +11,9 @@ fn block(x: i32, y: i32, width: i32, height: i32, degrees: i32) -> LayoutBox {
     node.y = y;
     node.width = width;
     node.height = height;
-    node.transform_origin_x = 0;
-    node.transform_origin_y = 0;
-    node.transform_rotate = degrees * 100;
+    node.effects.transform_origin_x = 0;
+    node.effects.transform_origin_y = 0;
+    node.effects.transform_rotate = degrees * 100;
     node
 }
 
@@ -91,7 +91,7 @@ fn inset_is_applied_in_local_space_inside_an_unrotated_window() {
     parent.overflow_hidden = true;
     let mut child = block(12, -6, 40, 8, 90);
     child.bg_color = COLOR;
-    child.clip_path = ClipPathVal::Inset {
+    child.effects.clip_path = ClipPathVal::Inset {
         edges: [ClipLength::Px(2); 4],
         radius: ClipLength::Px(0),
     };
@@ -164,8 +164,8 @@ fn css_rotates_replaced_images_and_svg_in_block_and_inline_layout() {
 fn odd_size_rotates_around_its_fractional_center() {
     let mut node = block(3, 5, 9, 3, 90);
     node.bg_color = COLOR;
-    node.transform_origin_x = 5000;
-    node.transform_origin_y = 5000;
+    node.effects.transform_origin_x = 5000;
+    node.effects.transform_origin_y = 5000;
     check_pixels(&tile(&mut node, 0, true), |x, y| {
         (6..9).contains(&x) && (2..11).contains(&y)
     });
@@ -178,9 +178,9 @@ fn narrow_window_clips_an_oblique_indicator_with_an_external_pivot() {
     let mut window = block(8, 260, 52, 22, 0);
     window.overflow_hidden = true;
     let mut indicator = block(130, -137, 4, 192, 0);
-    indicator.transform_rotate = -6920;
-    indicator.transform_origin_x = 5000;
-    indicator.transform_origin_y = 10000;
+    indicator.effects.transform_rotate = -6920;
+    indicator.effects.transform_origin_x = 5000;
+    indicator.effects.transform_origin_y = 10000;
     indicator.bg_color = 0x80e67020;
     window.children.push(indicator);
     let pixels = tile(&mut window, 256, true);
@@ -207,8 +207,8 @@ fn narrow_window_clips_an_oblique_indicator_with_an_external_pivot() {
 fn scaled_border_chevrons_match_their_final_size() {
     fn arrow(size: i32, thickness: i32, scale: i32, degrees: i32) -> LayoutBox {
         let mut node = block(25, 30, size, size, degrees);
-        node.transform_sx = scale;
-        node.transform_sy = scale;
+        node.effects.transform_sx = scale;
+        node.effects.transform_sy = scale;
         node.border_left_color = COLOR;
         node.border_bottom_color = COLOR;
         node.border_left_width = thickness;
