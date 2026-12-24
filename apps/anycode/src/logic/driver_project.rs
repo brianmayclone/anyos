@@ -223,6 +223,8 @@ enum { EIO = 5, ENOMEM = 12, EFAULT = 14, ENODEV = 19, EINVAL = 22 };
 
 static uint32_t get(unsigned offset) { return registers[offset / 4]; }
 static void set(unsigned offset, uint32_t value) { registers[offset / 4] = value; }
+/* The device takes addresses only as a whole, not in two halves. */
+static void set_long(unsigned offset, uint64_t value) { *(volatile uint64_t *)(registers + offset / 4) = value; }
 
 /* Runs when the device has finished something. Keep it short, never wait here. */
 static void on_interrupt(void *context)
@@ -262,12 +264,10 @@ static int factorial(uint32_t number, uint32_t *result)
 /* The device copies between its own buffer and our page. */
 static int transfer(uint64_t source, uint64_t destination, uint32_t command)
 {
-	set(DMA_SOURCE, source);
-	set(DMA_SOURCE + 4, source >> 32);
-	set(DMA_DESTINATION, destination);
-	set(DMA_DESTINATION + 4, destination >> 32);
-	set(DMA_BYTES, PAGE / 2);
-	set(DMA_COMMAND, DMA_START | DMA_INTERRUPT | command);
+	set_long(DMA_SOURCE, source);
+	set_long(DMA_DESTINATION, destination);
+	set_long(DMA_BYTES, PAGE / 2);
+	set_long(DMA_COMMAND, DMA_START | DMA_INTERRUPT | command);
 	return ak_down(done, SECOND);
 }
 

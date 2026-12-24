@@ -8,6 +8,7 @@
 //! - 0x80 source, 0x88 destination, 0x90 bytes and 0x98 command of a transfer
 //!   between memory and the 4 KiB at 0x40000. Command bit 0 starts it, bit 1
 //!   means towards memory, and bit 2 asks for interrupt 0x100 at its end.
+//!   A write of 4 bytes clears the upper half, which cannot be written alone.
 //!
 //! Interrupts are messages only (MSI).
 use alloc::{string::String, vec::Vec};
@@ -47,10 +48,7 @@ pub(super) struct Training {
 impl Training {
     pub fn read(&self, offset: u64, width: u8) -> u32 {
         if offset >= 0x80 {
-            return match self.slot(offset, width) {
-                Some((index, shift)) => (self.transfer[index] >> shift) as u32,
-                None => u32::MAX,
-            };
+            return self.slot(offset, width).map_or(u32::MAX, |index| self.transfer[index] as u32);
         }
         match (offset, width) {
             (0x00, 4) => IDENTIFICATION,
@@ -63,13 +61,12 @@ impl Training {
     }
 
     pub fn write(&mut self, offset: u64, width: u8, value: u64, now: u32) {
-        if let Some((index, shift)) = self.slot(offset, width) {
+        if let Some(index) = self.slot(offset, width) {
             // The registers belong to the transfer while it runs.
             if self.transferred.is_some() {
                 return self.note("a transfer register was written while a transfer runs");
             }
-            let mask = if width == 8 { u64::MAX } else { 0xffff_ffff << shift };
-            self.transfer[index] = (self.transfer[index] & !mask) | ((value << shift) & mask);
+            self.transfer[index] = if width == 8 { value } else { value & 0xffff_ffff };
             if index == 3 && self.transfer[3] & START != 0 {
                 self.transferred = Some(now.wrapping_add(TRANSFER_MS));
             }
@@ -87,14 +84,17 @@ impl Training {
             (0x20, 4) => self.status = (self.status & !INTERRUPT_AFTER) | (value & INTERRUPT_AFTER),
             (0x60, 4) => self.raise(value),
             (0x64, 4) => self.interrupts &= !value,
+            (0x84 | 0x8c | 0x94 | 0x9c, 4) => {
+                self.note("a transfer register was written in halves, but it takes its 8 bytes only at once")
+            }
             _ => self.note(&alloc::format!("there is no register to write at {offset:#x} with {width} bytes")),
         }
     }
 
-    /// Index and shift of a transfer register, which take 4 or 8 bytes.
-    fn slot(&self, offset: u64, width: u8) -> Option<(usize, u32)> {
-        let inside = (0x80..0xa0).contains(&offset) && matches!(width, 4 | 8) && offset % width as u64 == 0;
-        inside.then(|| ((offset as usize - 0x80) / 8, (offset as u32 & 4) * 8))
+    /// Index of a transfer register.
+    fn slot(&self, offset: u64, width: u8) -> Option<usize> {
+        let inside = (0x80..0xa0).contains(&offset) && matches!(width, 4 | 8) && offset % 8 == 0;
+        inside.then(|| (offset as usize - 0x80) / 8)
     }
 
     fn raise(&mut self, interrupts: u32) {
@@ -230,13 +230,18 @@ mod tests {
     }
 
     #[test]
-    fn transfer_registers_take_halves() {
+    fn transfer_registers_take_no_halves() {
         let mut device = Training::default();
-        device.write(0x84, 4, 7, 0);
+        device.write(0x80, 8, 7 << 32 | 1, 0);
+        assert_eq!(device.transfer[0], 7 << 32 | 1);
+        // As with the original, addresses beyond 4 GiB need one write.
         device.write(0x80, 4, 9, 0);
-        assert_eq!((device.read(0x80, 4), device.read(0x84, 4)), (9, 7));
+        assert_eq!(device.transfer[0], 9);
+        assert!(device.notes.is_empty());
+        device.write(0x84, 4, 7, 0);
+        device.write(0x84, 4, 7, 0);
+        assert_eq!((device.transfer[0], device.notes.len()), (9, 1));
         device.write(0x82, 4, 1, 0);
-        device.write(0x82, 4, 1, 0);
-        assert_eq!(device.notes.len(), 1);
+        assert_eq!(device.notes.len(), 2);
     }
 }
