@@ -67,8 +67,10 @@ class Client {
     const { threadId, reason, text } = await this.event('stopped');
     this.thread = { threadId };
     const { stackFrames } = await this.ask('stackTrace', this.thread);
+    if (!stackFrames.length) return { reason, text, frames: [] };
     const { scopes } = await this.ask('scopes', { frameId: stackFrames[0].id });
-    const locals = await this.variables(scopes[0].variablesReference);
+    // A program that failed has no variables any more.
+    const locals = scopes.length ? await this.variables(scopes[0].variablesReference) : {};
     this.frame = stackFrames[0].id;
     return { reason, text, frames: stackFrames, line: stackFrames[0].line, file: path.basename(stackFrames[0].source.path ?? ''), scopes, locals };
   }
@@ -196,6 +198,38 @@ half(list[1]);
   await c.go();
   await c.end(1);
   assert.match(c.output, /TypeError: odd/);
+});
+
+test('failures outside of the functions of a module', async () => {
+  const cwd = project({
+    'main.mjs': `import { check } from './check.mjs';
+try { check(0); } catch { console.log('caught'); }
+check(1);
+`,
+    'check.mjs': `export function check(n) {
+  JSON.parse('{}');
+  if (!n) throw new Error('none');
+  throw new RangeError('far');
+}
+`,
+    'late.mjs': 'await null;\nconst n = 1;\nn();\n',
+    'value.mjs': '\nthrow { code: 7 };\n',
+    'text.mjs': 'let a = 1;\nlet b = = 2;\n',
+    'plain.js': '\nthrow new Error("once");\n',
+  });
+  const run = async (program) => {
+    const c = new Client();
+    await c.start(cwd, { program });
+    const at = await c.stop();
+    await c.go();
+    await c.end(1);
+    return [at.reason, at.text, at.frames.map((f) => `${f.name} ${path.basename(f.source.path ?? '')}:${f.line}`)];
+  };
+  assert.deepStrictEqual(await run('main.mjs'), ['exception', 'RangeError: far', ['check check.mjs:4', '(module) main.mjs:3']]);
+  assert.deepStrictEqual(await run('late.mjs'), ['exception', 'TypeError: n is not a function', ['(module) late.mjs:3']]);
+  assert.deepStrictEqual(await run('text.mjs'), ['exception', "SyntaxError: Unexpected token '='", ['(module) text.mjs:2']]);
+  assert.deepStrictEqual(await run('plain.js'), ['exception', 'Error: once', ['(module) plain.js:2']]);
+  assert.deepStrictEqual(await run('value.mjs'), ['exception', '{code: 7}', []]);
 });
 
 test('sources that were translated', async () => {

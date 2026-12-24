@@ -25,6 +25,7 @@ if (folder && isMainThread && !starter.test(path.basename(file ?? '')) && fs.exi
     fs.writeFileSync(`${about}.new`, JSON.stringify({ url: inspector.url(), entry, pid: process.pid }));
     fs.renameSync(`${about}.new`, `${about}.json`);
     inspector.waitForDebugger();
+    require('./node-failed.js');
   } catch (error) {
     process.stderr.write(`The debugger cannot reach this program: ${error.message}\n`);
   }

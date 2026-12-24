@@ -15,6 +15,7 @@ const MANY = 1000;
 const FAR = 2000;
 const LARGE = 8 * 1024 * 1024;
 const ATTACH = path.join(__dirname, 'node-attach.js');
+const FAILED = path.join(__dirname, 'node-failed.js');
 // Written by Node.js for people who bring their own debugger.
 const CHATTER = /^(?:Debugger listening on ws:.*|Debugger ending on ws:.*|For help, see: https:\/\/nodejs\.org\/.*inspector|Debugger attached\.|Waiting for the debugger to disconnect\.\.\.)\r?\n/gm;
 const MODULE = ['exports', 'require', 'module', '__filename', '__dirname'];
@@ -220,7 +221,8 @@ class Program {
 
   event(method, params) {
     switch (method) {
-      case 'Debugger.scriptParsed': {
+      case 'Debugger.scriptParsed':
+      case 'Debugger.scriptFailedToParse': {
         const file = params.url.startsWith('file:') ? fileURLToPath(params.url) : undefined;
         const script = { id: params.scriptId, url: params.url, file };
         if (file && params.sourceMapURL && !file.includes('/node_modules/')) script.map = SourceMap.of(file, params.sourceMapURL);
@@ -250,7 +252,31 @@ class Program {
     }
   }
 
+  /** An exception that nobody caught has come to the end of the program. */
+  async lost({ callFrameId }) {
+    const { filters } = this.adapter;
+    const { result } = await this.ask('Debugger.evaluateOnCallFrame', { callFrameId, expression: 'error', generatePreview: true });
+    // It is known when the program already stopped where it was thrown.
+    const about = result.description ?? shown(result);
+    if (this.told === about || !(filters.has('all') || filters.has('uncaught'))) return void (await this.ask('Debugger.resume'));
+    const answer = result.subtype === 'error'
+      ? await this.ask('Runtime.getExceptionDetails', { errorObjectId: result.objectId }).catch(() => undefined)
+      : undefined;
+    const thrown = answer?.exceptionDetails;
+    let trace = thrown?.stackTrace?.callFrames ?? [];
+    const own = (call) => !(this.scripts.get(call.scriptId)?.url || 'node:').startsWith('node:');
+    // Text that is no JavaScript has a place, but nothing was called there.
+    if (!trace.some(own) && thrown && own(thrown)) trace = [thrown];
+    this.step = undefined;
+    this.pausing = false;
+    this.paused = { callFrames: [], trace, outermost: trace.findLastIndex(own) };
+    this.why = { reason: 'exception', text: result.subtype === 'error' ? first(about) : shown(result) };
+    this.adapter.arrived(this);
+  }
+
   async stopped(params) {
+    const [top] = params.callFrames;
+    if (this.scripts.get(top?.location.scriptId)?.file === FAILED) return this.lost(top);
     const hits = params.hitBreakpoints ?? [];
     const failed = params.reason === 'exception' || params.reason === 'promiseRejection';
     // V8 stops at every part of a line, the user wants to see the next one.
@@ -272,6 +298,7 @@ class Program {
       this.entry = undefined;
     }
     const own = hits.some((id) => this.set.has(id));
+    if (failed) this.told = params.data?.description ?? shown(params.data);
     this.why = failed
       ? { reason: 'exception', text: first(params.data?.description ?? shown(params.data)) }
       : { reason: own ? 'breakpoint' : atStart ? 'entry' : this.step ? 'step' : 'pause' };
@@ -720,6 +747,8 @@ class NodeDebugger {
       const outermost = lineNumber === 0 && columnNumber === 0;
       add(call.functionName || (outermost ? '(module)' : ''), call.location, call);
     }
+    const { trace = [], outermost } = program.paused;
+    trace.forEach((call, i) => add(call.functionName || (i === outermost ? '(module)' : ''), call));
     for (let above = program.paused.asyncStackTrace; above; above = above.parent) {
       for (const call of above.callFrames) add(`async ${call.functionName || '(anonymous)'}`, call);
     }
