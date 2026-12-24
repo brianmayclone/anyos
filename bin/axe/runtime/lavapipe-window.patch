@@ -1,0 +1,130 @@
+lavapipe: images of a closed window remain valid for a while.
+Android destroys them when a window closes, but the app may still submit commands that draw
+into them. That ended RetroArch each time its window closed. The memory goes back at once.
+
+--- a/src/gallium/frontends/lavapipe/lvp_device.c
++++ b/src/gallium/frontends/lavapipe/lvp_device.c
+@@ -1783,6 +1783,7 @@
+    device->noop_fs = device->queue.ctx->create_fs_state(device->queue.ctx, &shstate);
+    _mesa_hash_table_init(&device->bda, NULL, _mesa_hash_pointer, _mesa_key_pointer_equal);
+    simple_mtx_init(&device->bda_lock, mtx_plain);
++   simple_mtx_init(&device->retired_lock, mtx_plain);
+ 
+    uint32_t zero = 0;
+    device->zero_buffer = pipe_buffer_create_with_data(device->queue.ctx, 0, PIPE_USAGE_IMMUTABLE, sizeof(uint32_t), &zero);
+@@ -1831,6 +1832,8 @@
+    pipe_resource_reference(&device->zero_buffer, NULL);
+ 
+    lvp_queue_finish(&device->queue);
++   lvp_destroy_retired_images(device);
++   simple_mtx_destroy(&device->retired_lock);
+    vk_device_finish(&device->vk);
+    vk_free(&device->vk.alloc, device);
+ }
+--- a/src/gallium/frontends/lavapipe/lvp_image.c
++++ b/src/gallium/frontends/lavapipe/lvp_image.c
+@@ -29,6 +29,11 @@
+ #include "frontend/winsys_handle.h"
+ #include "vk_android.h"
+ 
++#if DETECT_OS_ANDROID
++#include <sys/mman.h>
++#include <unistd.h>
++#endif
++
+ static VkResult
+ lvp_image_create(VkDevice _device,
+                  const VkImageCreateInfo *pCreateInfo,
+@@ -260,6 +265,54 @@
+                            pImage);
+ }
+ 
++static void
++lvp_image_free(struct lvp_device *device, struct lvp_image *image, const VkAllocationCallbacks *pAllocator)
++{
++   for (unsigned p = 0; p < image->plane_count; p++)
++      pipe_resource_reference(&image->planes[p].bo, NULL);
++   vk_image_destroy(&device->vk, pAllocator, &image->vk);
++}
++
++void
++lvp_destroy_retired_images(struct lvp_device *device)
++{
++   for (unsigned i = 0; i < ARRAY_SIZE(device->retired_images); i++)
++      if (device->retired_images[i])
++         lvp_image_free(device, device->retired_images[i], NULL);
++}
++
++#if DETECT_OS_ANDROID
++/* Android destroys the images of a window that closes, but the app may still
++ * submit commands that draw into them. A graphics chip has an address space of
++ * its own for that, here it would end the program. So the memory goes back at
++ * once, and the address and the image remain valid for a while.
++ */
++static bool
++lvp_retire_image(struct lvp_device *device, struct lvp_image *image)
++{
++   LVP_FROM_HANDLE(lvp_device_memory, mem, image->vk.anb_memory);
++   if (!mem || mem->memory_type != LVP_DEVICE_MEMORY_TYPE_DMA_BUF)
++      return false;
++
++   struct llvmpipe_memory_allocation *alloc = (struct llvmpipe_memory_allocation *)mem->pmem;
++   if (mmap(alloc->cpu_addr, alloc->size, PROT_READ | PROT_WRITE,
++            MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED)
++      return false;
++   if (alloc->dmabuf_fd >= 0)
++      close(alloc->dmabuf_fd);
++   alloc->dmabuf_fd = -1;
++
++   simple_mtx_lock(&device->retired_lock);
++   struct lvp_image **slot = &device->retired_images[device->retired_next++ % ARRAY_SIZE(device->retired_images)];
++   struct lvp_image *oldest = *slot;
++   *slot = image;
++   simple_mtx_unlock(&device->retired_lock);
++   if (oldest)
++      lvp_image_free(device, oldest, NULL);
++   return true;
++}
++#endif
++
+ VKAPI_ATTR void VKAPI_CALL
+ lvp_DestroyImage(VkDevice _device, VkImage _image,
+                  const VkAllocationCallbacks *pAllocator)
+@@ -269,9 +322,11 @@
+ 
+    if (!_image)
+      return;
+-   for (unsigned p = 0; p < image->plane_count; p++)
+-      pipe_resource_reference(&image->planes[p].bo, NULL);
+-   vk_image_destroy(&device->vk, pAllocator, &image->vk);
++#if DETECT_OS_ANDROID
++   if (vk_image_is_android_native_buffer(&image->vk) && !pAllocator && lvp_retire_image(device, image))
++      return;
++#endif
++   lvp_image_free(device, image, pAllocator);
+ }
+ 
+ #include "lvp_conv.h"
+--- a/src/gallium/frontends/lavapipe/lvp_private.h
++++ b/src/gallium/frontends/lavapipe/lvp_private.h
+@@ -224,6 +224,11 @@
+    struct util_dynarray bda_image_handles;
+ 
+    uint32_t group_handle_alloc;
++
++   /* Images of closed windows, see lvp_retire_image(). */
++   simple_mtx_t retired_lock;
++   struct lvp_image *retired_images[64];
++   unsigned retired_next;
+ };
+ 
+ void lvp_device_get_cache_uuid(void *uuid);
+@@ -291,6 +296,8 @@
+    struct lvp_image_plane planes[3];
+ };
+ 
++void lvp_destroy_retired_images(struct lvp_device *device);
++
+ struct lvp_image_view {
+    struct vk_image_view vk;
+    const struct lvp_image *image; /**< VkImageViewCreateInfo::image */

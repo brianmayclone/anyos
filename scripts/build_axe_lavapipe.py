@@ -28,7 +28,7 @@ LLVM = ("llvm-project-19.1.7.src.tar.xz",
 DRM = ("libdrm-2.4.124.tar.xz", "https://dri.freedesktop.org/libdrm/libdrm-2.4.124.tar.xz",
        "ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379")
 SOURCES = (MESA, LLVM, DRM)
-PATCHES = tuple(RUNTIME / f"lavapipe{name}.patch" for name in ("", "-raster", "-micromap", "-samplers"))
+PATCHES = tuple(RUNTIME / f"lavapipe{name}.patch" for name in ("", "-raster", "-micromap", "-samplers", "-window"))
 PYTHON = ("meson==1.6.1", "mako==1.3.10", "pyyaml==6.0.2", "packaging==25.0")
 # Program and the Debian or Ubuntu package it comes from.
 TOOLS = {"m4": "m4", "bison": "bison", "flex": "flex", "glslangValidator": "glslang-tools"}
