@@ -200,7 +200,7 @@ while [ $i -lt ${#argv[@]} ]; do
             echo "  --uefi        Build UEFI disk image (default; accepted for compatibility)"
             echo "  --basic       Leave out the large optional parts: Android and macOS runtimes,"
             echo "                Direct3D for Windows programs, local AI model, offline Debian base"
-            echo "  --allow-missing  Continue when tools for Direct3D or the macOS runtime are missing"
+            echo "  --allow-missing  Continue when tools for Direct3D, the macOS runtime or AMD's driver are missing"
             echo "  --jobs N      Limit parallel compile jobs (use less on small machines)"
             echo "  --iso         Build bootable ISO 9660 image (El Torito, CD-ROM)"
             echo "  --all         Build BIOS, UEFI, and ISO images"
@@ -252,7 +252,7 @@ if [ "$CLEAN" -eq 1 ]; then
 fi
 
 # The marker lets a later full build return to CMake's defaults.
-OPTIONAL_PARTS=(ANYOS_AXE_RUNTIME ANYOS_MXE_RUNTIME ANYOS_WXE_D3D9 ANYOS_WXE_D3D11 ANYOS_MCP_MODEL ANYOS_ISO_LXE_BASE)
+OPTIONAL_PARTS=(ANYOS_AMDGPU ANYOS_AXE_RUNTIME ANYOS_MXE_RUNTIME ANYOS_WXE_D3D9 ANYOS_WXE_D3D11 ANYOS_MCP_MODEL ANYOS_ISO_LXE_BASE)
 if [ "$BASIC" -eq 1 ]; then
     for part in "${OPTIONAL_PARTS[@]}"; do CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -D$part=OFF"; done
     mkdir -p "$BUILD_DIR" && touch "$BUILD_DIR/.basic"
@@ -273,7 +273,7 @@ MISSING_PARTS=""
 if [ "$BASIC" -eq 0 ] && [ "$ANYOS_ARCH" = x86_64 ]; then
     # CMake wraps long warnings, so match across line ends.
     CONFIGURED="$(tr -s ' \n' ' ' < "$BUILD_DIR/configure.log")"
-    for part in "Direct3D 9 provider" "Direct3D 11 provider"; do
+    for part in "Direct3D 9 provider" "Direct3D 11 provider" "AMD's graphics driver"; do
         case "$CONFIGURED" in *"will not contain the $part"*) MISSING_PARTS="$MISSING_PARTS, $part" ;; esac
     done
     case "$CONFIGURED" in *"MXE: no macOS runtime"*|*"MXE: no libraries"*) MISSING_PARTS="$MISSING_PARTS, macOS runtime" ;; esac
@@ -358,6 +358,11 @@ else
     fi
 fi
 
+# This part only warns when its sources cannot be downloaded.
+if [ "$BASIC" -eq 0 ] && [ "$ANYOS_ARCH" = x86_64 ] && [ ! -e "$BUILD_DIR/amdgpu.stamp" ] &&
+    ! grep -q '^ANYOS_AMDGPU:[^=]*=OFF' "$BUILD_DIR/CMakeCache.txt" && [[ "$MISSING_PARTS" != *AMD* ]]; then
+    MISSING_PARTS="${MISSING_PARTS:+$MISSING_PARTS, }AMD's graphics driver (needs a network, the next build tries again)"
+fi
 [ -z "$MISSING_PARTS" ] || echo "Note: this system lacks: $MISSING_PARTS"
 ELAPSED=$(( $(date +%s) - BUILD_START ))
 printf "Build complete in %02d:%02d\n" $((ELAPSED / 60)) $((ELAPSED % 60))

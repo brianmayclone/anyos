@@ -48,7 +48,7 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p libami --features host 
 cmake -S . -B build -G Ninja -DANYOS_ISO_LXE_BASE=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"
 cmake --build build --parallel "${ANYOS_JOBS:-4}" --target iso image bios-image
 # A missing tool only makes CMake leave a part out. Releases need them all.
-for part in share/wxe/d3d9.dll share/wxe/d3d11.dll mxe/bin/mxe-host axe/SHA256SUMS; do
+for part in share/wxe/d3d9.dll share/wxe/d3d11.dll mxe/bin/mxe-host axe/SHA256SUMS Drivers/modules/amdgpu.mod; do
     test -s "build/sysroot/System/$part" || { echo "The system lacks $part" >&2; exit 1; }
 done
 python3 tests/compat/ntfs_resize_bridge.py build/sysroot/System/libexec/ntfsresize-bridge
