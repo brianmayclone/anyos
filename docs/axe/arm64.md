@@ -46,10 +46,10 @@ pinned sources, for Linux or for Android. `dynarmic.patch` holds our changes:
 - No signal handler of its own. Faults belong to the process. Its handler of
   SIGSEGV or SIGBUS can ask `a64_fault(cpu, &ip)`: for an access of translated
   code to memory it changes the instruction pointer, and `a64_run` returns
-  `A64_FAULT` with all registers as before that instruction. Every translated
-  block has a table for this behind its code, and a load whose result nobody
-  uses is still made. The average program is as fast as before; loops that only
-  copy take about 1.4 times as long.
+  `A64_FAULT` with all registers as before that instruction. This has to be
+  asked for with `exact_faults` in `a64_config`: then every translated block has
+  a table behind its code, and loops that only copy take about 1.4 times as
+  long. Without it `a64_fault` returns 0. A shared cache can hold both kinds.
 
 An exclusive store compares the value, not whether the address was written
 in between. A value that changed and changed back is not noticed (ABA). The

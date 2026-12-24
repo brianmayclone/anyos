@@ -51,6 +51,8 @@ typedef struct {
      * and does not change while it is translated. Required with a cache. */
     int (*stable)(void *user, uint64_t address);
     int verify;        /* for tests: abort if a cached block is not what a new translation gives */
+    int exact_faults;  /* 1: a64_fault works. Loops that only copy take about 1.4
+                        * times as long, so it is off unless asked for. */
 } a64_config;
 
 a64_cpu *a64_create(const a64_config *config); /* NULL without memory */
@@ -61,7 +63,8 @@ int a64_run(a64_cpu *cpu);
 void a64_stop(a64_cpu *cpu);
 
 /* For a handler of SIGSEGV or SIGBUS on the thread inside a64_run: ip is the
- * instruction pointer of the interrupted context. If an access to memory of
+ * instruction pointer of the interrupted context. Needs exact_faults in the
+ * configuration, returns 0 otherwise. If an access to memory of
  * the guest failed, this changes ip and returns 1. After the handler a64_run
  * then returns A64_FAULT, with all registers as before that instruction. */
 int a64_fault(a64_cpu *cpu, uint64_t *ip);

@@ -101,7 +101,7 @@ static void self() {
     Thread thread;
     a64_config c{};
     CHECK(!a64_create(&c));
-    c.size = sizeof c; c.user = &thread; c.svc = svc; c.fetch = fetch;
+    c.size = sizeof c; c.user = &thread; c.svc = svc; c.fetch = fetch; c.exact_faults = 1;
     a64_cpu* cpu = a64_create(&c);
     CHECK(cpu);
     for (int i = 0; i < 40; i++) {
@@ -194,7 +194,7 @@ int main(int argc, char** argv) {
         Thread thread;
         a64_config c{};
         c.size = sizeof c; c.user = &thread; c.svc = svc;
-        c.cache = cache; c.stable = [](void*, uint64_t) { return 1; }; c.verify = !!getenv("A64_VERIFY");
+        c.cache = cache; c.stable = [](void*, uint64_t) { return 1; }; c.verify = !!getenv("A64_VERIFY"); c.exact_faults = !!getenv("A64_EXACT");
         a64_cpu* cpu = a64_create(&c);
         auto* stack = (char*)mmap(0, 8 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         a64_set(cpu, A64_SP, (uint64_t)stack + (8 << 20) - 64);

@@ -148,8 +148,8 @@ struct a64_cache {
         return !std::memcmp(e.bytes(), reinterpret_cast<const void*>(pc), e.guest_size);
     }
 
-    void add(const StoredBlock& b, const void* guest) {
-        Entry e{b.location, 0, b.guest_size, b.code_size, b.fix_count, 0};
+    void add(std::uint64_t key, const StoredBlock& b, const void* guest) {
+        Entry e{key, 0, b.guest_size, b.code_size, b.fix_count, 0};
         const size_t size = e.size();
         if (size > max_block) return;
         std::lock_guard guard(lock);

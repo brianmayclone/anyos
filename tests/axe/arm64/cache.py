@@ -35,6 +35,12 @@ def program(p):
     assert out == plain and reused >= made and not added, (p, reused, made, added)
     out, compared, _ = run(p, file, A64_VERIFY="1")
     assert out == plain and compared >= made, p
+    # Blocks with exact faults go into the same file, beside the others.
+    out, _, exact = run(p, file, A64_EXACT="1")
+    assert out == plain and exact, p
+    for more in ({}, {"A64_EXACT": "1"}):
+        out, reused, added = run(p, file, A64_VERIFY="1", **more)
+        assert out == plain and reused >= made and not added, (p, more)
     return f"{p[0]} {made} blocks"
 
 

@@ -53,6 +53,7 @@ struct Config {
     cache: *mut c_void,
     stable: extern "C" fn(*mut c_void, u64) -> c_int,
     verify: c_int,
+    exact_faults: c_int,
 }
 #[cfg(mxe_arm64)]
 extern "C" {
@@ -248,7 +249,7 @@ pub fn discard(address: usize, length: usize) {
 unsafe fn create() -> &'static Thread {
     let config = Config {
         size: size_of::<Config>(), user: std::ptr::null_mut(), svc: system_call, fetch, code_changed,
-        cache_size: 256 << 20, cache: cache(), stable, verify: 0,
+        cache_size: 256 << 20, cache: cache(), stable, verify: 0, exact_faults: 1,
     };
     let cpu = a64_create(&config);
     if cpu.is_null() {

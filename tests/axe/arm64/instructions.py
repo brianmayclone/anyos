@@ -54,7 +54,7 @@ subprocess.run(['clang', '--target=aarch64-linux-gnu', '-c', '-x', 'assembler', 
 shown = subprocess.run([*shlex.split(objdump), '-d', work / 'words.o'], check=True, capture_output=True, text=True).stdout
 names = {}
 # Newer than what is tested here. Some disassemblers know them, others do not.
-NEWER = r'^(addg|subg|irg|gmi|subps?|[su](min|max)\s+[wx]|(ctz|cnt|abs)\s+[wx])'
+NEWER = r'^(addg|subg|irg|gmi|subps?|[su](min|max)\s+[wx]|(ctz|cnt|abs)\s+[wx]|(b?f\w+|[su]cvtf)\s.*\bh\d|(fcmla|fcadd|[su]cvtf|fcvtz[su])\s.*\.[48]h)'
 for text in shown.splitlines():
     m = re.match(r'\s+[0-9a-f]+: ([0-9a-f]{8})\s+(.*)', text)
     if m and not re.search(r'unknown|undefined|\bw?sp\b|\badrp?\b|\bx30\b', m[2]) and not re.search(NEWER, m[2]):

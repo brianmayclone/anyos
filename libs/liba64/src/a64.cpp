@@ -82,6 +82,9 @@ struct a64_cpu final : Direct, A64::BlockStore {
             a64_discard(this, start, length);
         }
     }
+    // Blocks with and without exact faults differ. A location has no use for
+    // this bit, it would be a part of FPCR that is always 0.
+    std::uint64_t key(std::uint64_t location) const { return location | std::uint64_t{config.exact_faults != 0} << 58; }
     static std::uint64_t pc_of(std::uint64_t location) {
         // The upper bits hold parts of FPCR.
         return static_cast<std::uint64_t>(static_cast<std::int64_t>(location << 8) >> 8);
@@ -90,7 +93,7 @@ struct a64_cpu final : Direct, A64::BlockStore {
         const std::uint64_t pc = pc_of(location);
         a64_cache::Entry e;
         std::uint32_t word;
-        if (!config.stable(config.user, pc) || !config.cache->get(location, e) || !config.stable(config.user, pc + e.guest_size - 1)) return false;
+        if (!config.stable(config.user, pc) || !config.cache->get(key(location), e) || !config.stable(config.user, pc + e.guest_size - 1)) return false;
         if (config.fetch && !config.fetch(config.user, pc, &word)) return false;
         if (!a64_cache::same_code(e, pc)) return false;
         block = {location, e.guest_size, e.code_size, e.fix_count, e.bytes() + e.code_at(), reinterpret_cast<const StoredFix*>(e.bytes() + e.fixes_at())};
@@ -100,7 +103,7 @@ struct a64_cpu final : Direct, A64::BlockStore {
     void Add(const StoredBlock& block) override {
         const std::uint64_t pc = pc_of(block.location);
         if (!config.verify && words_at <= pc && pc + block.guest_size <= words_at + words.size() * 4 && config.stable(config.user, pc) && config.stable(config.user, pc + block.guest_size - 1)) {
-            config.cache->add(block, reinterpret_cast<const unsigned char*>(words.data()) + (pc - words_at));
+            config.cache->add(key(block.location), block, reinterpret_cast<const unsigned char*>(words.data()) + (pc - words_at));
         }
         words.clear();
     }
@@ -132,6 +135,7 @@ a64_cpu* a64_create(const a64_config* config) try {
     c.define_unpredictable_behaviour = true;
     c.enable_cycle_counting = false;
     c.wall_clock_cntpct = true;
+    c.precise_faults = config->exact_faults;
     if (config->cache) {
         c.block_store = cpu;
         c.verify_block_store = config->verify;
