@@ -133,6 +133,16 @@ fn changes_are_noticed() {
         changed.nodes[folder].children.push(extra);
         assert_eq!(judge(&changed, None), Signature::Damaged(why));
     }
+    // A notary's ticket is added after signing, but only in one place.
+    for (folder, fits) in [(volume.child(app, "Contents").unwrap(), true), (parent(&volume, file), false)] {
+        let mut changed = open();
+        changed.nodes[folder].children.retain(|&n| volume.nodes[n].name != "CodeResources");
+        changed.nodes.push(open().nodes.swap_remove(file));
+        let ticket = changed.nodes.len() - 1;
+        changed.nodes[ticket].name = "CodeResources".into();
+        changed.nodes[folder].children.push(ticket);
+        assert_eq!(matches!(judge(&changed, None), Signature::Developer { .. }), fits);
+    }
     assert!(matches!(judge(&volume, None), Signature::Developer { .. }));
 }
 

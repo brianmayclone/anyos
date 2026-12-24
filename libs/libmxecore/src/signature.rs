@@ -439,6 +439,10 @@ impl Check<'_> {
                 {
                     continue;
                 }
+                // The ticket of Apple's notary, which is attached to the signed bundle.
+                if path == "CodeResources" && self.volume.nodes[n].kind == Kind::File {
+                    continue;
+                }
                 if self.volume.nodes[n].kind != Kind::Folder {
                     return Err(Error::Damaged("a file was added after signing"));
                 }
