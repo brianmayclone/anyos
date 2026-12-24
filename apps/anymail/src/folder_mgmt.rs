@@ -126,7 +126,8 @@ pub(crate) fn new_folder_dialog() {
     field.set_position(20, 48);
     field.set_size(340, 28);
     win.add(&field);
-    let msg = style::text("", 20, 82, 340, 12, colors.warning, false);
+    let msg = style::text("", 20, 82, 340, 12, colors.text, false);
+    msg.set_mark(anyui::Mark::Warning);
     win.add(&msg);
     let cancel = style::Pill::new(&win, 150, 116, 100, 32, t("Cancel"), style::Kind::Secondary);
     let ok = style::Pill::new(&win, 260, 116, 100, 32, t("Create"), style::Kind::Primary);
