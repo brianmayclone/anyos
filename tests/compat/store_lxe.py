@@ -124,8 +124,12 @@ def main():
 
                 def install():
                     click(*action)
-                    click(329, 470)
-                    guest.wait(rb"spawn: '/System/bin/lxe' -> T")
+                    click(329, 489)
+                    try:
+                        guest.wait(rb"spawn: '/System/bin/lxe' -> T")
+                    except TimeoutError:
+                        guest.screenshot("no-install")
+                        raise
                     time.sleep(1)
 
                 check(b"lxemanager: ui ready" not in guest.log.read_bytes(), "automatic prompt")
@@ -136,11 +140,11 @@ def main():
                 guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
                 time.sleep(1)
                 guest.key("ret")
-                guest.wait(rb"first_present tid=.*size=964x644")
+                guest.wait(rb"first_present tid=.*size=964x\d+")
                 time.sleep(1)
                 if args.package == "xboard":
-                    action = (552, 189)
-                    click(85, 87)
+                    action = (552, 209)
+                    click(125, 105)
                     for key in "xboard":
                         guest.key(key)
                     time.sleep(1)
@@ -165,8 +169,8 @@ def main():
                     wait_for_reply(guest)
                     return
                 if args.package == "calc":
-                    action = (552, 189)
-                    click(85, 87)
+                    action = (552, 209)
+                    click(125, 105)
                     for key in "libreoffice calc":
                         guest.key("spc" if key == " " else key)
                     time.sleep(1)
@@ -181,18 +185,18 @@ def main():
                     store_calc(guest, click)
                     return
                 if args.package == "claude-progress":
-                    action = (552, 189)
-                    click(85, 87)
+                    action = (552, 209)
+                    click(125, 105)
                     for key in "claude":
                         guest.key(key)
                     time.sleep(1)
                     guest.screenshot("results")
                 elif args.package == "code":
-                    action = (553, 410)  # Discover, first editor's pick
+                    action = (552, 428)  # Discover, first editor's pick
                     guest.screenshot("discover")
                 else:
-                    action = (552, 189)
-                    click(85, 87)
+                    action = (552, 209)
+                    click(125, 105)
                     for key in ("x", "y", "o", "o", "m"):
                         guest.key(key)
                     time.sleep(.7)
