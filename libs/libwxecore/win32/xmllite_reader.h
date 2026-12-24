@@ -14,6 +14,7 @@ typedef struct {
     XmlTree *tree;
     u16 *strings[5];
     struct ReaderText *texts; // Everything handed out since the last Read.
+    struct ReaderText *namespaces[32]; // One text for each namespace of the document.
     XmlError diagnostic;
 } Reader;
 
@@ -71,19 +72,42 @@ EXPORT CreateXmlReaderInputWithEncodingName(Stream *source, void *allocator, con
 
 typedef struct ReaderText {
     struct ReaderText *next;
+    u32 len;
     u16 text[];
 } ReaderText;
+static ReaderText *new_text(XmlSlice v, ReaderText **list) {
+    ReaderText *t = malloc(sizeof *t + (v.len + 1) * 2);
+    if (!t) return NULL;
+    __builtin_memcpy(t->text, v.p, v.len * 2);
+    t->text[v.len] = 0;
+    t->len = v.len;
+    t->next = *list;
+    return *list = t;
+}
+static void free_texts(ReaderText **list) {
+    while (*list) {
+        ReaderText *next = (*list)->next;
+        free(*list);
+        *list = next;
+    }
+}
+// Programs recognize a namespace by the address of its text. The declaration
+// and all elements in the namespace therefore share one text.
+static ReaderText *namespace_text(Reader *r, XmlSlice v) {
+    u32 hash = v.len;
+    for (u32 j = 0; j < v.len; ++j) hash = hash * 31 + v.p[j];
+    ReaderText **list = r->namespaces + hash % 32;
+    for (ReaderText *t = *list; t; t = t->next)
+        if (xml_equal((XmlSlice){t->text, t->len}, v)) return t;
+    return new_text(v, list);
+}
 static void forget_strings(Reader *r) {
     for (unsigned j = 0; j < 5; ++j) r->strings[j] = NULL;
     r->chunk = 0;
 }
 static void clear_strings(Reader *r) {
     forget_strings(r);
-    while (r->texts) {
-        ReaderText *next = r->texts->next;
-        free(r->texts);
-        r->texts = next;
-    }
+    free_texts(&r->texts);
 }
 static u32 set_input(Reader *r, Stream *object) {
     Input *input = NULL;
@@ -94,6 +118,7 @@ static u32 set_input(Reader *r, Stream *object) {
         TRY(CreateXmlReaderInputWithEncodingCodePage(object, NULL, 65001, 1, NULL, &input));
     }
     clear_strings(r);
+    for (u32 j = 0; j < 32; ++j) free_texts(r->namespaces + j);
     xml_release(r->tree);
     if (r->input) input_release(r->input);
     r->input = input;
@@ -316,12 +341,16 @@ static XmlSlice local_of(XmlSlice name) {
     if (!prefix.len) return name;
     return (XmlSlice){name.p + prefix.len + 1, name.len - prefix.len - 1};
 }
+static int is_declaration(XmlNode *n) {
+    XmlSlice xmlns = {L"xmlns", 5};
+    return n->type == XML_ATTRIBUTE && (xml_equal(n->name, xmlns) || xml_equal(prefix_of(n->name), xmlns));
+}
 static XmlSlice namespace_of(Reader *r, XmlNode *n) {
     if (!n || (n->type != XML_ATTRIBUTE && n->type != XML_ELEMENT)) return (XmlSlice){0};
     XmlSlice prefix = prefix_of(n->name), xmlns = {L"xmlns", 5};
     if (xml_equal(prefix, (XmlSlice){L"xml", 3})) return (XmlSlice){L"http://www.w3.org/XML/1998/namespace", 36};
     if (n->type == XML_ATTRIBUTE) {
-        if (xml_equal(prefix, xmlns) || xml_equal(n->name, xmlns))
+        if (is_declaration(n))
             return (XmlSlice){L"http://www.w3.org/2000/xmlns/", 29};
         if (!prefix.len) return (XmlSlice){0};
         n = r->tree->nodes + n->parent;
@@ -361,12 +390,9 @@ static u32 part(Reader *r, u32 field, const u16 **out, u32 *len) {
         case 4: v = n->value; break;
     }
     if (v.len && !r->strings[field]) {
-        ReaderText *t = malloc(sizeof *t + (v.len + 1) * 2);
+        int shared = field == 1 || (field == 4 && is_declaration(n));
+        ReaderText *t = shared ? namespace_text(r, v) : new_text(v, &r->texts);
         if (!t) return NOMEM;
-        __builtin_memcpy(t->text, v.p, v.len * 2);
-        t->text[v.len] = 0;
-        t->next = r->texts;
-        r->texts = t;
         r->strings[field] = t->text;
     }
     *out = v.len ? r->strings[field] : L"";
