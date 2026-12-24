@@ -211,7 +211,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [TheXTech 1.7.4.3](axe/apps.md) | Android · AXE | ? | ? | Opened the start screen. |
 | [Luanti 5.18.1](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Installed a game from the online catalogue, created a world and looked around in it. |
 | [OpenSGolf 0.9.20](axe/apps.md) | Android · AXE | ? | ? | Started a new game up to the choice of the site. A click on a site had no effect. |
-| [Baby Dots 1.10.0](axe/apps.md) | Android · AXE | ? | ✓ | Shapes appear, move and react to touch. |
+| [Baby Dots 1.10.0](axe/apps.md) | Android · AXE | ? | ✓ | The moving shapes appear, which is all the app is for. |
 | [Lichess 0.32.4](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Flutter. Opened the puzzle of the day and made a move, which was judged. No game against others. |
 | [Matewave: Offline Chess & AI 2.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a move against the computer, which answered. |
 | [PySolFC 3.7.0](axe/apps.md) | Android · AXE | ? | ✗ | ARM64. Python 3.14. Still unpacking its help files after more than 35 seconds. No game was reached. |
@@ -288,7 +288,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Color Stack: Logic Block Sort 1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Pushed blocks into two columns of the first level. |
 | [Colorgram 1.0.5](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
 | [Como 3.0.1](axe/apps.md) | Android · AXE | ? | ? | Showed the current state from the internet. Its games change Wikimedia projects, so none was played. |
-| [Dacit 3.0.7](axe/apps.md) | Android · AXE | ? | ✓ | Hearing training: played two recordings and answered correctly. |
+| [Dacit 3.0.7](axe/apps.md) | Android · AXE | ? | ✓ | Hearing training: started two recordings and answered correctly. |
 | [Daily Crossword 1.0.2](axe/apps.md) | Android · AXE | ? | ✓ | Entered the first word of the daily puzzle. |
 | [Dima Defense ⚔️ 1.4.1](axe/apps.md) | Android · AXE | ? | ✓ | Played the first level of the campaign: placed a figure and let a wave of monsters run. |
 | [Easter Eggs 5.8.2](axe/apps.md) | Android · AXE | ? | ? | Opened the entry of a version with its time line. No egg was started. |

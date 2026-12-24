@@ -75,7 +75,7 @@ tried. **✗** means that it did not get that far.
 | Colorgram | 1.0.5 | x86-64 | ✓ | **✓** Solved the first level. |
 | Como | 3.0.1 | x86-64 | ✓ | **?** Showed the current state from the internet. Its games change Wikimedia projects, so none was played. |
 | Couch & Cookies | 2.0.1 | ARM64 | ✓ | **✓** Godot. Solved the first level by drawing a line. |
-| Dacit | 3.0.7 | x86-64 | ✓ | **✓** Hearing training: played two recordings and answered correctly. |
+| Dacit | 3.0.7 | x86-64 | ✓ | **✓** Hearing training: started two recordings and answered correctly. |
 | Daily Crossword | 1.0.2 | x86-64 | ✓ | **✓** Entered the first word of the daily puzzle. |
 | Dima Defense ⚔️ | 1.4.1 | x86-64 | ✓ | **✓** Played the first level of the campaign: placed a figure and let a wave of monsters run. |
 | Disc Tracker | 0.28.1 | ARM64 | ✓ | **✓** Added a disc, which then showed in the collection. |
@@ -137,7 +137,7 @@ tried. **✗** means that it did not get that far.
 | Audio Recorder | 2.6.0 | x86-64 | ✓ | **✓** Recorded a test tone after anyOS had asked, and saved it as M4A. The app showed the recording. Before the permission and without a microphone it records silence. |
 | Audio Spectrum Analyzer | 3.2 | none | ✓ | **✓** Showed a test tone of 1 kHz at 999.9 Hz. |
 | Aurora Store | 4.8.6 | x86-64 | ✓ | **?** Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
-| Baby Dots | 1.10.0 | none | ✓ | **✓** Shapes appear, move and react to touch. |
+| Baby Dots | 1.10.0 | none | ✓ | **✓** The moving shapes appear, which is all the app is for. |
 | Binary Eye | 1.77.1 | x86-64 | ✓ | **✓** Read a QR code from the camera after anyOS had asked, and showed its text. |
 | Breezy Weather | 6.2.3_freenet | x86-64 | ✓ | **✓** Searched for a place and showed its weather and the forecast, also after a restart. |
 | Briar | 1.5.24 | x86-64 | ✓ | **?** Created an account that exists only on the computer and opened the contacts. No message was sent. |
