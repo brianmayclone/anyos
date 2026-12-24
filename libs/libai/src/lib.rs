@@ -224,7 +224,18 @@ fn answer(provider: Provider, body: &str) -> Result<String> {
                 }
             }
         }
-        Provider::Claude => add(&v["content"], "text"),
+        Provider::Claude => {
+            add(&v["content"], "text");
+            if parts.is_empty() {
+                match v["stop_reason"].as_str() {
+                    Some("refusal") => return Err("The model declined to answer."),
+                    Some("max_tokens") => {
+                        return Err("The answer was too long. Raise Max Tokens in the settings.")
+                    }
+                    _ => {}
+                }
+            }
+        }
         Provider::Local => {
             return clean(v["choices"][0]["message"]["content"].as_str().unwrap_or(""))
         }
@@ -337,6 +348,10 @@ mod tests {
             "yes"
         );
         assert!(answer(Provider::Claude, r#"{"error":{"text":"bad"}}"#).is_err());
+        assert_eq!(
+            answer(Provider::Claude, r#"{"content":[],"stop_reason":"refusal"}"#),
+            Err("The model declined to answer.")
+        );
     }
     #[test]
     fn protected_profile() {
