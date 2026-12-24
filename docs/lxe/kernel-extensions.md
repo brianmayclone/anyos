@@ -55,8 +55,12 @@ unsupported.
 
 The Linux mapping registry keeps ELF load segments, the stack, the heap,
 file offsets and mapping protections for `/proc/self/maps`. It follows
-fork, protection changes, remapping and partial unmaps. A caller can
-read maps only for a thread sharing its address space.
+fork, protection changes, remapping and partial unmaps. `/proc/PID/maps`
+of another process can be read by the same user in the same namespaces with
+at least the same rights, unless the process withdrew the permission with
+`PR_SET_DUMPABLE`. Debuggers look there for the libraries of a program. The
+rule is checked again on every read. `auxv` and `root` stay limited to
+threads sharing the address space.
 
 ## Linux thread teardown and demand faults
 
@@ -80,6 +84,14 @@ the fault. A runtime can update it through the signal context before
 returning. The [x86-64](../../tests/compat/linux_sigfault.c) and
 [i386](../../tests/compat/linux_signal32.c) tests handle two consecutive
 `UD2` instructions on an alternate stack and also exercise page faults.
+
+`INT3` and a single step that the program asked for with the trap flag give
+`SIGTRAP` with the codes `SI_KERNEL` and `TRAP_TRACE`. The debugger inside of
+.NET works with both.
+
+`sigaltstack` checks only size and flags of a stack, as Linux does: .NET puts a
+guard page into it. If the frame of a signal cannot be written, the whole
+program ends by `SIGSEGV`.
 
 LXE currently coalesces repeated pending instances of signal 32 in each
 queue. Delivery of signals 33 through 64 remains unsupported.

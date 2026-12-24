@@ -30,7 +30,7 @@ lxe desktop-remove <claude-desktop|claude-code|chatgpt|code|slack-desktop>
 lxe apt install <package> [package...]
 lxe apt plan <package> [package...]
 lxe apt remove <package> [package...]
-lxe toolchain <plan|install> <rust|node|coverage>
+lxe toolchain <plan|install> <rust|node|coverage|dotnet>
 ```
 
 ## Remove packages
@@ -69,6 +69,12 @@ same way. anyOS Studio runs extensions with it. It holds only the program itself
 For projects use `lxe apt install nodejs npm`.
 
 ## Test coverage for Rust
+
+`lxe toolchain install dotnet` installs in `/opt/dotnet` the .NET SDK, the
+C# language server of Roslyn in `roslyn` and the debugger netcoredbg in
+`debugger`. All three are under the MIT licence and come from their makers,
+with pinned versions and hashes. .NET needs the Debian package `libicu72` as
+well. A newer netcoredbg needs a newer C library than Debian 12 has.
 
 `lxe toolchain install coverage` installs `llvm-cov` and `llvm-profdata` in
 `/opt/rust-coverage`. They need the library in `/opt/rust/lib`, so start them

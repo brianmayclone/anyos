@@ -79,7 +79,8 @@ was not operated for this list.
 | Testing | Test list and run | works | Rust tests with modules, documentation examples and CTest. One test, a folder, all or only the failed ones, also in the debugger. Workspaces with several members are untested |
 | Testing | Tests of Node.js | works | tests that use `node:test` appear by themselves, with suites and tests within tests. All, one or only some of them run, also in the debugger. Other runners need their extension. No coverage |
 | Testing | Coverage | works | marks reached and missed lines in the editor, share of every file. Rust needs `lxe toolchain install coverage`, C and C++ use `gcov` |
-| .NET | Build C# projects | works | with a .NET SDK installed in WXE. Errors of the compiler appear under Problems and in the editor. No suggestions, no debugger |
+| .NET | C# programs in LXE | works | anyOS Studio installs the .NET SDK, the language server and a debugger. Template, suggestions, explanations, definitions, problems while typing, build, run and clean. The debugger has breakpoints, steps, variables, expressions, pause and uncaught exceptions. Tested in a VM with a small program. No tests in the test view, large solutions are unchecked |
+| .NET | C# programs for Windows | works | built with a .NET SDK installed in WXE. Errors of the compiler appear under Problems and in the editor. No suggestions, no debugger |
 | Git | Status, commit, history | works | asks once for name and email address. Projects in LXE use the Git there. Single files can be compared, staged, unstaged and discarded. Pull and push work with a repository on the same disk; signing in to a server is unchecked. Open files that Git changes are loaded again unless they hold unsaved text |
 | Git | Merge conflicts | works | a pull opens the first conflict. A bar above the editor keeps mine, theirs or both, then marks the file as resolved. No three-way view |
 
