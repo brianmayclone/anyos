@@ -157,6 +157,13 @@ fn layout(r: &Reader, d: usize) -> Option<Layout> {
     if part.0 == 0 || part.1 == 0 || part.0 > MAX_SIDE as usize || part.1 > MAX_SIDE as usize {
         return None;
     }
+    // A short damaged file must not ask for gigabytes: more than this does not
+    // come out of its bytes. Uncompressed files may be cut off.
+    let most = r.data.len() as u64 * match compression { 1 => 4, 32773 => 64, 5 => 2600, _ => 1032 } + (1 << 20);
+    let bytes = |across: usize, down: usize| (across * samples * bits).div_ceil(8) as u64 * down as u64;
+    if bytes(width as usize, height as usize) > most || bytes(part.0, part.1) > most {
+        return None;
+    }
     let (offsets, lengths) = if tiled { (324, 325) } else { (273, 279) };
     Some(Layout {
         width: width as usize,

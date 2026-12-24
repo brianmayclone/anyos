@@ -70,3 +70,13 @@ fn damaged_files_are_refused() {
     round[n - 4..].copy_from_slice(&12u32.to_le_bytes());
     assert!(tiff::pages(&round) >= 1);
 }
+
+#[test]
+fn sizes_that_cannot_be_in_the_file_are_refused() {
+    for compression in [1, 5, 8, 32773] {
+        let huge = file(false, &[(256, 16384), (257, 16384), (258, 8), (259, compression), (262, 1)], &[0; 64]);
+        assert!(tiff::probe(&huge).is_none());
+        let tile = [(256, 2), (257, 2), (258, 8), (259, compression), (262, 1), (322, 16384), (323, 16384), (324, 8), (325, 64)];
+        assert!(tiff::probe(&file(false, &tile, &[0; 64])).is_none());
+    }
+}
