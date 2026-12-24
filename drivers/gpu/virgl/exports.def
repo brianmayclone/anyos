@@ -45,3 +45,7 @@ EXPORTS
     drv_init_compute
     drv_upload_tensor
     drv_trace_paths_v1
+    drv_target_create_v1
+    drv_target_bind_v1
+    drv_upload_mips_v1
+    drv_bind_sampler_v2

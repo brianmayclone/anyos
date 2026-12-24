@@ -78,6 +78,10 @@ pub const GL_FRAMEBUFFER_COMPLETE: GLenum = 0x8CD5;
 pub const GL_COLOR_ATTACHMENT0: GLenum = 0x8CE0;
 pub const GL_DEPTH_ATTACHMENT: GLenum = 0x8D00;
 pub const GL_DEPTH_COMPONENT: GLenum = 0x1902;
+/// Only for textures to draw into. Without driver support it has 8 bits.
+pub const GL_RGBA16F: GLenum = 0x881A;
+pub const GL_LINEAR_MIPMAP_LINEAR: GLenum = 0x2703;
+pub const GL_TEXTURE_MAX_LEVEL: GLenum = 0x813D;
 pub const GL_TEXTURE_WRAP_S: GLenum = 0x2802;
 pub const GL_TEXTURE_WRAP_T: GLenum = 0x2803;
 pub const GL_REPEAT: GLenum = 0x2901;
@@ -595,6 +599,15 @@ pub fn tex_image_2d(
         format,
         type_,
         data.as_ptr(),
+    );
+}
+
+/// Give the bound texture a size and format without uploading pixels, for
+/// example to draw into it.
+pub fn tex_storage_2d(internal_format: GLenum, format: GLenum, width: i32, height: i32) {
+    (lib().tex_image_2d)(
+        GL_TEXTURE_2D, 0, internal_format as i32, width, height, 0, format,
+        GL_UNSIGNED_BYTE, core::ptr::null(),
     );
 }
 

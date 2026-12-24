@@ -288,6 +288,16 @@ pub struct GpuDrv {
     pub drv_shadow_begin: Option<extern "C" fn(u32, u32) -> u32>,
     pub drv_shadow_end: Option<extern "C" fn()>,
     pub drv_shadow_bind: Option<extern "C" fn(u32)>,
+
+    // Textures as render targets (optional). Kinds: 0 RGBA8, 1 RGBA16F,
+    // 2 depth. create(texture, width, height, kind) -> resource
+    pub drv_target_create: Option<extern "C" fn(u32, u32, u32, u32) -> u32>,
+    /// bind(color texture, depth texture) -> 1. Zeros select the main target.
+    pub drv_target_bind: Option<extern "C" fn(u32, u32) -> u32>,
+    /// upload(texture, level pointers, levels, width, height) -> resource
+    pub drv_upload_mips: Option<extern "C" fn(u32, *const *const u32, u32, u32, u32) -> u32>,
+    /// bind(slot, resource, min, mag, wrap s, wrap t) -> 1, with GL enums
+    pub drv_bind_sampler_v2: Option<extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32>,
 }
 
 /// Resolve a single symbol from a DlHandle, returning None on failure.
@@ -495,6 +505,10 @@ fn resolve_graphics(handle: DlHandle) -> Option<GpuDrv> {
             drv_shadow_begin: resolve(&handle, "drv_shadow_begin"),
             drv_shadow_end: resolve(&handle, "drv_shadow_end"),
             drv_shadow_bind: resolve(&handle, "drv_shadow_bind"),
+            drv_target_create: resolve(&handle, "drv_target_create_v1"),
+            drv_target_bind: resolve(&handle, "drv_target_bind_v1"),
+            drv_upload_mips: resolve(&handle, "drv_upload_mips_v1"),
+            drv_bind_sampler_v2: resolve(&handle, "drv_bind_sampler_v2"),
             _handle: handle,
         };
 

@@ -17,6 +17,7 @@ fn mapped_inputs(ctx: &GlContext, indexed: bool) -> bool {
 /// Execute glDrawArrays.
 pub fn draw_arrays(ctx: &mut GlContext, mode: GLenum, first: GLint, count: GLsizei) {
     if mapped_inputs(ctx, false) { return ctx.set_error(GL_INVALID_OPERATION); }
+    if !crate::targets::sync(ctx) { return ctx.set_error(0x0506); }
     if unsafe { crate::USE_HW_BACKEND } {
         draw_arrays_hw(ctx, mode, first, count);
     } else {
@@ -33,6 +34,7 @@ pub fn draw_elements(
     offset: usize,
 ) {
     if mapped_inputs(ctx, true) { return ctx.set_error(GL_INVALID_OPERATION); }
+    if !crate::targets::sync(ctx) { return ctx.set_error(0x0506); }
     if unsafe { crate::USE_HW_BACKEND } {
         draw_elements_hw(ctx, mode, count, type_, offset);
     } else {
@@ -41,6 +43,25 @@ pub fn draw_elements(
 }
 
 // ── Hardware draw path via drv_loader ──────────────────────────────────
+
+/// Hand over all levels of a texture that has them. `None` leaves it to the
+/// upload of a single level.
+fn upload_levels(drv: &GpuDrv, id: u32, t: &crate::texture::GlTexture) -> Option<u32> {
+    let upload = drv.drv_upload_mips?;
+    drv.drv_bind_sampler_v2?;
+    let count = t.mip_count.min(t.max_level + 1);
+    if count < 2 || t.internal_format == GL_DEPTH_COMPONENT { return None; }
+    let mut levels = [core::ptr::null(); crate::texture::MAX_MIP_LEVELS];
+    levels[0] = t.data.as_ptr();
+    for i in 1..count {
+        let (w, h) = ((t.width >> i).max(1), (t.height >> i).max(1));
+        if (t.mip_widths[i - 1], t.mip_heights[i - 1]) != (w, h)
+            || t.mip_data[i - 1].len() != (w * h) as usize { return None; }
+        levels[i] = t.mip_data[i - 1].as_ptr();
+    }
+    let resource = upload(id, levels.as_ptr(), count as u32, t.width, t.height);
+    (resource != 0).then_some(resource)
+}
 
 /// Bind every input the fragment program can sample. A predicated texture
 /// fetch may still execute when its result is discarded, so an incomplete
@@ -69,10 +90,18 @@ fn bind_textures_hw(ctx: &GlContext, drv: &GpuDrv) -> Result<(), GLenum> {
             }
         }
 
+        let mut wrap = None;
         let texture = ctx.textures.get(tex_id)
             .filter(|t| !shadow && !t.data.is_empty() && t.width > 0 && t.height > 0);
         let (res_id, min, mag) = if let Some(t) = texture {
-            let id = upload(tex_id, t.data.as_ptr().cast(), (t.data.len() * 4) as u32, t.width, t.height);
+            let id = if t.rendered && drv.drv_target_create.is_some() {
+                crate::targets::resource(drv, tex_id, t)
+            } else {
+                upload_levels(drv, tex_id, t).unwrap_or_else(|| {
+                    upload(tex_id, t.data.as_ptr().cast(), (t.data.len() * 4) as u32, t.width, t.height)
+                })
+            };
+            wrap = Some((t.wrap_s, t.wrap_t));
             (id, t.min_filter, t.mag_filter)
         } else {
             // TextureStore names index an allocated Vec. Reserve two private
@@ -82,7 +111,10 @@ fn bind_textures_hw(ctx: &GlContext, drv: &GpuDrv) -> Result<(), GLenum> {
             (upload(key, (&pixel as *const u32).cast(), 4, 1, 1), GL_NEAREST, GL_NEAREST)
         };
         if res_id == 0 || res_id == u32::MAX { return Err(GL_OUT_OF_MEMORY); }
-        if let Some(filtered) = drv.drv_bind_sampler_filtered {
+        if let (Some((s, t)), Some(bind)) = (wrap, drv.drv_bind_sampler_v2) {
+            // Sampling the texture that is being drawn has no defined result.
+            if bind(tgsi_slot, res_id, min, mag, s, t) == 0 { return Err(GL_INVALID_OPERATION); }
+        } else if let Some(filtered) = drv.drv_bind_sampler_filtered {
             filtered(tgsi_slot, res_id, min, mag);
         } else {
             drv.drv_bind_sampler_view.ok_or(GL_INVALID_OPERATION)?(tgsi_slot, res_id);

@@ -244,3 +244,26 @@ pub(super) fn inline_pixels(
     }
     true
 }
+
+/// Write one packed level of a texture in packets of whole rows.
+pub(super) fn inline_level(
+    cmd: &mut CmdBuf, resource: u32, level: u32, pixels: &[u32], width: u32,
+) -> bool {
+    if resource == 0 || width == 0 || width > PIXELS_PER_PACKET {
+        return false;
+    }
+    let rows = PIXELS_PER_PACKET / width;
+    for (i, part) in pixels.chunks((rows * width) as usize).enumerate() {
+        let height = part.len() as u32 / width;
+        cmd.push_cmd(VIRGL_CCMD_RESOURCE_INLINE_WRITE, 0, 11 + part.len() as u32);
+        if cmd.failed {
+            return false;
+        }
+        cmd.words.extend_from_slice(&[
+            resource, level, 0, width * 4, part.len() as u32 * 4,
+            0, i as u32 * rows, 0, width, height, 1,
+        ]);
+        cmd.words.extend_from_slice(part);
+    }
+    true
+}

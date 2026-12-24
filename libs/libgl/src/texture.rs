@@ -27,6 +27,12 @@ pub struct GlTexture {
     pub mip_widths: [u32; MAX_MIP_LEVELS - 1],
     pub mip_heights: [u32; MAX_MIP_LEVELS - 1],
     pub mip_count: usize,
+    /// Requested as RGBA16F. The software renderer keeps 8 bits.
+    pub half_float: bool,
+    /// Attached to a framebuffer, so the driver holds the pixels.
+    pub rendered: bool,
+    /// Smallest level a graphics driver uses.
+    pub max_level: usize,
 }
 
 impl GlTexture {
@@ -103,6 +109,9 @@ impl GlTexture {
             mip_widths: [0; MAX_MIP_LEVELS - 1],
             mip_heights: [0; MAX_MIP_LEVELS - 1],
             mip_count: 0,
+            half_float: false,
+            rendered: false,
+            max_level: MAX_MIP_LEVELS - 1,
         }
     }
 
