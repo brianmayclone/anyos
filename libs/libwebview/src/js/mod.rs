@@ -2936,6 +2936,13 @@ impl JsRuntime {
         self.execute_script_sources(dom, url, &scripts);
     }
 
+    /// The console also works in documents without any script.
+    pub fn prepare_console(&mut self, dom: &Dom, url: &str) {
+        if self.engine.vm().get_global("document").is_undefined() {
+            self.execute_script_sources(dom, url, &[String::from(";")]);
+        }
+    }
+
     /// Set up all native host objects — zero JS injection.
     ///
     /// * `url`     — current page URL (populates `window.location`).

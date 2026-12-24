@@ -230,7 +230,18 @@ fn resolve_styles_prepared_impl(
     // Slots and shadow trees bring rules and parents of their own.
     let mut twins = plan.as_ref().filter(|_| selector_context.scopes.is_empty()).map(|_| Twins::new(count));
 
+    let mut unit_width = viewport_width;
+    let mut below_root = false;
     for &id in &order {
+        // A scrollbar that is always there takes its place from `vw` (CSS
+        // Values 4, 5.1.2). The root element comes before all others.
+        if !below_root && root.is_some_and(|root| dom.nodes[id].parent == Some(root)) {
+            below_root = true;
+            if root.is_some_and(|root| matches!(styles[root].overflow_y, OverflowVal::Scroll)) {
+                unit_width = (viewport_width - dom.gutter).max(1);
+                set_viewport_size(unit_width, viewport_height);
+            }
+        }
         #[cfg(feature = "debug_surf")]
         {
             if id < 5 || id % 1000 == 0 {
@@ -255,7 +266,8 @@ fn resolve_styles_prepared_impl(
         if let (Some(plan), Some(old)) = (plan.as_mut(), reuse.as_ref()) {
             plan.subtree[id] = parent.is_some_and(|parent| plan.subtree[parent])
                 // Every rem length refers to the root element.
-                || Some(id) != root && root_font_size != old.root_font;
+                || Some(id) != root && root_font_size != old.root_font
+                || below_root && unit_width != old.unit_width;
             plan.variables[id] = parent.map_or(0, |parent| plan.variables[parent]);
             plan.restyle[id] |= plan.subtree[id]
                 || parent.is_some_and(|parent| plan.changed[parent])
@@ -886,6 +898,7 @@ fn resolve_styles_prepared_impl(
         old.inline_definitions = inline_definitions;
         old.pseudo = Some(pseudo.clone());
         old.root_font = root_font_size;
+        old.unit_width = unit_width;
     }
     (styles, pseudo)
 }

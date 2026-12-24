@@ -1,6 +1,22 @@
 // Grid template areas parsing
 // ---------------------------------------------------------------------------
 
+/// The cells of one row. Dots make an empty cell, with or without a space
+/// between them and the next name (CSS Grid 1, 7.3).
+fn area_cells(row: &str) -> Vec<&str> {
+    let mut cells = Vec::new();
+    for word in row.split_whitespace() {
+        let mut rest = word;
+        while !rest.is_empty() {
+            let dots = rest.starts_with('.');
+            let end = rest.find(|c| (c == '.') != dots).unwrap_or(rest.len());
+            cells.push(if dots { "." } else { &rest[..end] });
+            rest = &rest[end..];
+        }
+    }
+    cells
+}
+
 /// Parse `grid-template-areas` value into named grid areas.
 /// Example: `'header header' 'sidebar content' 'footer footer'`
 /// Returns a list of GridArea with 1-based line numbers.
@@ -26,7 +42,7 @@ fn parse_grid_template_areas_value(s: &str) -> Vec<GridArea> {
             } // skip closing quote
 
             // Parse cells in this row.
-            let cells: Vec<&str> = row_str.split_whitespace().collect();
+            let cells = area_cells(row_str);
             for (col_idx, &name) in cells.iter().enumerate() {
                 if name == "." {
                     continue;
@@ -69,6 +85,13 @@ fn parse_grid_template_areas_value(s: &str) -> Vec<GridArea> {
 #[cfg(test)]
 mod layout_regression_tests {
     use super::*;
+
+    #[test]
+    fn dots_need_no_space_before_the_next_name() {
+        let areas = parse_grid_template_areas_value("\".head head side.\" \"main main main main ...\"");
+        let found: Vec<_> = areas.iter().map(|a| (a.name.as_str(), a.row_start, a.col_start, a.col_end)).collect();
+        assert_eq!(found, [("head", 1, 2, 4), ("side", 1, 4, 5), ("main", 2, 1, 5)]);
+    }
 
     #[test]
     fn resolves_negative_margins_for_replaced_elements() {

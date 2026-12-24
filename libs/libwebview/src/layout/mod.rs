@@ -3792,6 +3792,16 @@ fn min_content_width(
     let unbroken = st.white_space == crate::style::WhiteSpace::Nowrap
         && !matches!(st.display, Display::Flex | Display::InlineFlex);
     let mut line = 0i32;
+    for made in [&pseudo.before, &pseudo.after] {
+        let least = made.get(node_id).and_then(|made| made.as_deref())
+            .map_or(0, |made| block::generated_min_width(made, images, viewport_w));
+        if row && least > 0 {
+            width = width.saturating_add(least).saturating_add(if first { 0 } else { st.column_gap });
+            first = false;
+        } else {
+            width = width.max(least);
+        }
+    }
     for &cid in pseudo.children(dom, node_id) {
         let child = &styles[cid];
         if unbroken && line > 0 && matches!(&dom.nodes[cid].node_type, NodeType::Text(t) if !t.is_empty() && t.trim().is_empty()) {

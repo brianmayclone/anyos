@@ -333,6 +333,7 @@ impl DomBridge {
         view.anim_overrides.clone_from(&page.anim_overrides);
         let mut dom = view.dom_val.take().unwrap_or_else(Dom::new);
         dom.viewport = (page.viewport.0, page.viewport.1 as i32);
+        dom.gutter = view.gutter();
         // The last pass of this turn, or the page itself, already measured
         // everything before the queued changes.
         let known = self.forced.synced || !self.forced.stale;

@@ -1676,6 +1676,7 @@ impl WebView {
 
         // Store DOM for title queries etc.
         parsed_dom.viewport = (self.viewport_width, self.viewport_height as i32);
+        parsed_dom.gutter = self.gutter();
         self.dom_val = Some(parsed_dom);
         debug_surf!("[webview] set_html complete");
     }
@@ -1707,6 +1708,7 @@ impl WebView {
 
         // Store DOM.
         parsed_dom.viewport = (self.viewport_width, self.viewport_height as i32);
+        parsed_dom.gutter = self.gutter();
         self.dom_val = Some(parsed_dom);
     }
 
@@ -1741,6 +1743,7 @@ impl WebView {
 
         self.prime_inline_stylesheets_from_dom(&parsed_dom);
         parsed_dom.viewport = (self.viewport_width, self.viewport_height as i32);
+        parsed_dom.gutter = self.gutter();
         self.dom_val = Some(parsed_dom);
     }
 
@@ -1908,6 +1911,7 @@ impl WebView {
 
         self.js_runtime
             .push_console_line(alloc::format!("> {}", source));
+        self.js_runtime.prepare_console(&dom, &self.current_url);
         let result = self.js_runtime.eval_with_dom(source, &dom);
         self.js_runtime
             .console
@@ -2283,7 +2287,9 @@ impl WebView {
     }
 
     fn pass_viewport(&mut self) {
+        let gutter = self.gutter();
         if let Some(dom) = &mut self.dom_val {
+            dom.gutter = gutter;
             dom.viewport = (self.viewport_width, self.viewport_height as i32);
         }
     }
@@ -5935,7 +5941,7 @@ impl WebView {
 
         layout::compute_subtree_bottom(&mut root, None);
         let height = document_height(dom, styles, &root, self.viewport_height);
-        if self.available_page_width(height) != self.page_width {
+        if self.available_page_width(dom, styles, height) != self.page_width {
             // A gutter change invalidates every line, not just this subtree.
             self.layout_root = Some(root);
             return false;
@@ -5973,7 +5979,7 @@ impl WebView {
 
         layout::compute_subtree_bottom(&mut root, None);
         let height = document_height(dom, styles, &root, self.viewport_height);
-        if self.available_page_width(height) != self.page_width {
+        if self.available_page_width(dom, styles, height) != self.page_width {
             // A gutter change invalidates every line, not just this subtree.
             self.layout_root = Some(root);
             return false;
@@ -6649,11 +6655,17 @@ impl WebView {
         self.layout_document(d, incremental_mutations, true);
     }
 
+    /// Width of a page scrollbar where this view has any.
+    fn gutter(&self) -> i32 {
+        if (!self.headless || self.scroll_gutter) && self.viewport_height > 4 { scroll_metrics::BAR_EXTENT as i32 } else { 0 }
+    }
+
     /// Synchronous geometry reads require current styles and layout. The
     /// child document may perform many such reads before the next composite.
-    fn available_page_width(&self, height: i32) -> i32 {
-        if (!self.headless || self.scroll_gutter) && self.viewport_height > 4 && height > self.viewport_height as i32 {
-            (self.viewport_width - scroll_metrics::BAR_EXTENT as i32).max(1)
+    fn available_page_width(&self, dom: &dom::Dom, styles: &[style::ComputedStyle], height: i32) -> i32 {
+        let always = || viewport_style(dom, styles).is_some_and(|s| matches!(s.overflow_y, style::OverflowVal::Scroll));
+        if self.gutter() > 0 && (height > self.viewport_height as i32 || always()) {
+            (self.viewport_width - self.gutter()).max(1)
         } else {
             self.viewport_width.max(1)
         }
@@ -6677,7 +6689,7 @@ impl WebView {
             )
         };
         let mut root = layout(self.page_width, pseudo);
-        let width = self.available_page_width(document_height(dom, styles, &root, self.viewport_height));
+        let width = self.available_page_width(dom, styles, document_height(dom, styles, &root, self.viewport_height));
         if width != self.page_width {
             self.page_width = width;
             drop(root);

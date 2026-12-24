@@ -3393,3 +3393,29 @@ fn text_belongs_to_its_inline_element_under_the_pointer() {
     assert_eq!(view.hit_test_link_viewport(100, 32, 0), Some("/x"));
     assert_eq!(view.hit_test_link_viewport(150, 70, 0), Some("/y"));
 }
+
+#[test]
+fn spaces_in_a_generated_block_make_no_line() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html("<!DOCTYPE html><style>body{margin:0}p{margin:0;height:10px}.t:before,.t:after{content:' ';display:table}\
+        .b:before{content:'\\a ';display:block}.i:before{content:' ';display:inline-block;height:7px}.k:before{content:' ';display:block;white-space:pre}</style>\
+        <div id=t class=t><p></p></div><div id=b class=b><p></p></div><div id=i class=i><p></p></div><div id=k class=k><p></p></div>");
+    let height = |id: &str| {
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&node| dom.attr(node, "id") == Some(id)).unwrap();
+        view.node_bounds(id).unwrap().3
+    };
+    assert_eq!((height("t"), height("b")), (10, 10));
+    assert!(height("i") >= 17);
+    assert!(height("k") > 20);
+}
+
+#[test]
+fn generated_content_holds_a_flex_item_open() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html("<!DOCTYPE html><style>.t{display:flex;width:300px}.d{max-width:30%}.n{width:100%}i{display:inline-block}\
+        i:before{content:'';display:inline-block;width:45px;height:40px}</style>\
+        <div class=t><div class=d id=d><i></i></div><div class=n>Some text that takes several lines in the space next to it</div></div>");
+    view.eval_js_for_devtools("d.getBoundingClientRect().width");
+    assert_eq!(view.js_console().last().unwrap(), "< 45");
+}

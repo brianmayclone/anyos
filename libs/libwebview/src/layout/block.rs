@@ -1284,6 +1284,31 @@ pub(super) fn generates_box(ps: &ComputedStyle) -> bool {
         && (ps.generated.content.is_some() || ps.generated.content_url.is_some())
 }
 
+/// The least width generated content needs with its margins: its longest
+/// word, or its own width.
+pub(super) fn generated_min_width(ps: &ComputedStyle, images: &crate::ImageCache, viewport_w: i32) -> i32 {
+    if !generates_box(ps) {
+        return 0;
+    }
+    let (_, right, _, left) = resolve_margins(ps, 0);
+    let width = if ps.generated.content_url.is_some() || ps.width.is_some() && ps.display != Display::Inline {
+        generated_outer_width(ps, 0, images, viewport_w)
+    } else {
+        let text = ps.generated.content.as_deref().unwrap_or("");
+        let italic = matches!(ps.font_style, FontStyleVal::Italic);
+        let font = ps.font_family.as_ref()
+            .and_then(|family| crate::lookup_web_font_variant(family, ps.font_weight.0, italic))
+            .unwrap_or(0);
+        let measure = |word: &str| super::measure_text(word, ps.font_size, font, ps.font_weight.is_bold(), italic).0;
+        super::inline_edges(ps) + if ps.white_space == crate::style::WhiteSpace::Nowrap {
+            measure(text)
+        } else {
+            text.split_ascii_whitespace().map(measure).max().unwrap_or(0)
+        }
+    };
+    width + left + right
+}
+
 /// Shrink-to-fit width of a generated border box.
 pub(super) fn generated_outer_width(
     ps: &ComputedStyle,
@@ -1402,9 +1427,16 @@ fn build_generated_box(
     images: &crate::ImageCache,
     viewport_w: i32,
 ) -> Option<LayoutBox> {
-    let content_text = ps.generated.content.as_deref().unwrap_or("");
-    let has_text = !content_text.is_empty();
+    let mut content_text = ps.generated.content.as_deref().unwrap_or("");
     let is_block = outer_width.is_some() || is_block_pseudo(ps);
+    // Spaces alone make no line in a box of their own. Pages write them for
+    // the empty box that contains floats.
+    if is_block && !matches!(ps.white_space, crate::style::WhiteSpace::Pre | crate::style::WhiteSpace::PreWrap)
+        && content_text.bytes().all(|byte| byte.is_ascii_whitespace())
+    {
+        content_text = "";
+    }
+    let has_text = !content_text.is_empty();
 
     // URL content: render as image box
     if let Some(ref url) = ps.generated.content_url {

@@ -36,6 +36,8 @@ pub struct StyleReuse {
     inline_definitions: bool,
     pseudo: Option<PseudoStyles>,
     root_font: i32,
+    /// The width of 100vw.
+    unit_width: i32,
     /// Number of the last pass, never zero after one.
     pass: u64,
     /// Entries the last pass replaced, unless it started from nothing.
