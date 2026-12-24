@@ -31,8 +31,16 @@ const SUN_HIDDEN_SIZE: f32 = 2.0;
 
 #[path = "render/shaders.rs"]
 mod shaders;
+#[path = "render/gpu_shaders.rs"]
+mod gpu_shaders;
+#[path = "render/post.rs"]
+mod post;
 use crate::surface;
+use alloc::string::String;
 use shaders::*;
+
+/// Values only the terrain shader for graphics cards has.
+const RICH: [&str; 6] = ["uEye", "uSunLight", "uSkyLight", "uBounce", "uGlow", "uFog"];
 
 // ---------------------------------------------------------------------------
 // Renderer
@@ -45,6 +53,11 @@ struct ChunkBuffer {
 
 pub struct Renderer {
     raytrace_enabled: bool,
+    /// Present while a graphics card draws the high quality picture.
+    post: Option<post::Post>,
+    /// Whether the programs below were built for a graphics driver.
+    for_driver: bool,
+    u_rich: [i32; 6],
     pub block_program: u32,
     pub sky_program: u32,
     pub shadow_program: u32,
@@ -171,8 +184,9 @@ struct Water {
 }
 
 impl Water {
-    fn new(fragment: &str) -> Self {
-        let program = compile_program(VS_WATER, fragment);
+    fn new(fragment: &str, linear: bool) -> Self {
+        let linear = linear.then(|| fragment.replace(gpu_shaders::WATER_END, gpu_shaders::WATER_LINEAR));
+        let program = compile_program(VS_WATER, linear.as_deref().unwrap_or(fragment));
         Self {
             program,
             sky: Atmosphere::new(program),
@@ -298,13 +312,31 @@ impl Renderer {
 
     pub fn init() -> Self {
         // -- Block shader program --
-        let block_program = compile_program(VS_BLOCK, FS_BLOCK);
+        let for_driver = gl::get_hw_backend();
+        let mut post = post::Post::new();
+        let mut block_program = 0;
+        if post.is_some() {
+            block_program = compile_program(gpu_shaders::VS_TERRAIN, gpu_shaders::FS_TERRAIN);
+            if !gl::get_program_link_status(block_program) {
+                post = None;
+            }
+        }
+        let rich = post.is_some();
+        if !rich {
+            block_program = compile_program(VS_BLOCK, FS_BLOCK);
+        }
+        let u_rich = RICH.map(|name| gl::get_uniform_location(block_program, name));
 
         // -- Sky shader program --
-        let sky_program = compile_program(VS_SKY, FS_SKY);
+        let sky_source = if rich {
+            FS_SKY.replace(gpu_shaders::SKY_END, gpu_shaders::SKY_LINEAR)
+        } else {
+            String::from(FS_SKY)
+        };
+        let sky_program = compile_program(VS_SKY, &sky_source);
         let shadow_program = compile_program(VS_SHADOW, FS_SHADOW);
 
-        let water = [Water::new(FS_WATER), Water::new(FS_REFLECT)];
+        let water = [Water::new(FS_WATER, rich), Water::new(FS_REFLECT, rich)];
         let resolution = crate::textures::CLOUD_SIZE as u32;
         let clouds = texture(
             resolution,
@@ -320,6 +352,16 @@ impl Renderer {
         let atlas_h = crate::textures::ATLAS_H as u32;
         let atlas_tex = texture(atlas_w, atlas_h, &atlas.color, gl::GL_LINEAR);
         let normal_tex = texture(atlas_w, atlas_h, &atlas.normals, gl::GL_LINEAR);
+        if rich {
+            // Three smaller levels keep eight texels per tile. Below that
+            // neighbouring materials of the atlas would run together.
+            for id in [atlas_tex, normal_tex] {
+                gl::bind_texture(gl::GL_TEXTURE_2D, id);
+                gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MIN_FILTER, gl::GL_LINEAR_MIPMAP_LINEAR as i32);
+                gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MAX_LEVEL, 3);
+                gl::generate_mipmap(gl::GL_TEXTURE_2D);
+            }
+        }
 
         // -- Sky quad VBO --
         let sky_verts: [f32; 12] = [
@@ -384,6 +426,9 @@ impl Renderer {
 
         Renderer {
             raytrace_enabled: false,
+            post,
+            for_driver,
+            u_rich,
             block_program,
             sky_program,
             shadow_program,
@@ -434,6 +479,11 @@ impl Renderer {
             shadow_softness_scale: 1.5,
             shadow_cache: None,
         }
+    }
+
+    /// Farthest ring of chunks worth loading.
+    pub fn max_chunk_radius(&self) -> i32 {
+        if self.post.is_some() { 8 } else { 4 }
     }
 
     pub fn clear_chunks(&mut self) {
@@ -506,6 +556,12 @@ impl Renderer {
         shadows_enabled: bool,
         now: u32,
     ) {
+        // The driver can appear or fail while the game runs. The programs
+        // of one path are of no use on the other.
+        if self.for_driver != gl::get_hw_backend() {
+            self.rebuild();
+        }
+
         // ── Day/Night cycle ──────────────────────────────────────────
         let day_progress = day_phase(now);
         let sun = compute_sun_state(day_progress);
@@ -566,6 +622,9 @@ impl Renderer {
 
         // -- Depth clear + direct sky fill --
         gl::viewport(0, 0, width as i32, height as i32);
+        if let Some(post) = &mut self.post {
+            post.begin(width, height);
+        }
         gl::clear(gl::GL_DEPTH_BUFFER_BIT);
         let aspect = width as f32 / height as f32;
         let fov_rad = 70.0 * gl::PI / 180.0;
@@ -646,7 +705,7 @@ impl Renderer {
         gl::use_program(self.block_program);
 
         // Build view-projection matrix for block pass
-        let proj = perspective(70.0, aspect, 0.1, 1000.0);
+        let proj = perspective(70.0, aspect, post::NEAR, post::FAR);
         let view = look_matrix(cam_x, cam_y, cam_z, self.yaw, self.pitch);
         let mvp = mat4_mul(&proj, &view);
 
@@ -719,6 +778,9 @@ impl Renderer {
         gl::uniform1f(self.u_sun_brightness, sun.brightness);
         gl::uniform3f(self.u_block_sun_dir, sun.dir[0], sun.dir[1], sun.dir[2]);
         gl::uniform_matrix4fv(self.u_light_mvp, false, &light_mvp);
+        if self.post.is_some() {
+            self.set_rich_light(&sun, [cam_x, cam_y, cam_z]);
+        }
         let shadow_map_size = gl::shadow_get_map_size().max(1) as f32;
         gl::uniform2f(
             self.u_shadow_texel_size,
@@ -797,6 +859,51 @@ impl Renderer {
         gl::disable_vertex_attrib_array(self.a_light as u32);
         gl::disable_vertex_attrib_array(self.a_normal as u32);
         gl::disable_vertex_attrib_array(self.a_translucency as u32);
+        if let Some(post) = &self.post {
+            let lens = post::Lens { tan: tan_half_fov, aspect, right, up, forward: fwd };
+            post.end(&lens, &sun, self.sky_vbo);
+        }
+    }
+
+    /// Sun or moon, sky and haze in linear light.
+    fn set_rich_light(&self, sun: &SunState, eye: [f32; 3]) {
+        let square = |c: [f32; 3], k: f32| c.map(|v| v * v * k);
+        let day = smoothstep(-0.05, 0.25, sun.elevation);
+        let moon = 1.0 - smoothstep(-0.12, 0.02, sun.elevation);
+        // The moon stands opposite the sun.
+        let dir = if sun.elevation < -0.06 { sun.dir.map(|v| -v) } else { sun.dir };
+        let mut light = square(sun.color, 2.3 * day);
+        let mut sky = square(lerp3(sun.sky_top, sun.sky_horizon, 0.5), 1.7);
+        let mut bounce = square(sun.sky_horizon, 0.6);
+        for (i, tone) in [0.42, 0.58, 1.0].into_iter().enumerate() {
+            light[i] += 0.11 * moon * tone;
+            sky[i] += 0.035 * moon * tone + 0.006;
+            bounce[i] += 0.012 * moon * tone + 0.004;
+        }
+        let fog = square(sun.sky_horizon, 1.25);
+        let glow = square(sun.color, 0.55 * sun.visible_opacity);
+        gl::uniform3f(self.u_block_sun_dir, dir[0], dir[1], dir[2]);
+        gl::uniform3f(self.u_fog_color, fog[0], fog[1], fog[2]);
+        for (at, v) in self.u_rich.iter().zip([eye, light, sky, bounce, glow]) {
+            gl::uniform3f(*at, v[0], v[1], v[2]);
+        }
+        let reach = self.fog_distance.max(16.0);
+        gl::uniform2f(self.u_rich[5], 1.1 / (reach * reach), reach);
+    }
+
+    /// Build all programs and textures again and keep the world.
+    fn rebuild(&mut self) {
+        let fresh = Self::init();
+        let old = core::mem::replace(self, fresh);
+        self.chunk_vbos = old.chunk_vbos;
+        self.surface.chunks = old.surface.chunks;
+        self.yaw = old.yaw;
+        self.pitch = old.pitch;
+        self.fog_distance = old.fog_distance;
+        self.target_fog_distance = old.target_fog_distance;
+        self.shadow_strength = old.shadow_strength;
+        self.shadow_softness_scale = old.shadow_softness_scale;
+        self.set_reflections(old.raytrace_enabled);
     }
 
     fn visible_chunk_delta(
@@ -874,7 +981,11 @@ impl Renderer {
     }
 
     pub fn adapt_view_distance(&mut self, fps: f32) {
-        if fps < 8.0 {
+        if self.post.is_some() {
+            // A graphics card has room for a wider view.
+            let step = if fps < 40.0 { -8.0 } else { 4.0 };
+            self.target_fog_distance = (self.target_fog_distance + step).clamp(38.0, 124.0);
+        } else if fps < 8.0 {
             self.target_fog_distance = (self.target_fog_distance - 8.0).max(24.0);
         } else if fps > 12.0 {
             self.target_fog_distance = (self.target_fog_distance + 4.0).min(64.0);

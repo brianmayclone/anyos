@@ -1,0 +1,318 @@
+//! Shaders for graphics cards. The scene is drawn in linear light into a
+//! half-float texture, then the passes below turn it into a picture.
+//! The compiler of libgl inlines only main() and knows no loops, hence the
+//! macros. Rendered textures start with their top row.
+
+pub const VS_TERRAIN: &str = "attribute vec3 aPosition;
+attribute vec2 aTexCoord;
+attribute float aLight;
+attribute vec3 aNormal;
+attribute float aTranslucency;
+uniform mat4 uMVP;
+uniform mat4 uLightMVP;
+varying vec2 vTexCoord;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec3 vSurface;
+varying vec3 vShadow;
+void main() {
+    vec4 world = vec4(aPosition, 1.0);
+    gl_Position = uMVP * world;
+    vTexCoord = aTexCoord;
+    vWorld = aPosition;
+    vNormal = aNormal;
+    vSurface = vec3(aLight, aTranslucency, gl_Position.w);
+    vec4 shadow = uLightMVP * world;
+    vShadow = vec3(shadow.x * 0.5 + 0.5, 0.5 - shadow.y * 0.5, shadow.z * 0.5 + 0.5);
+}
+";
+
+macro_rules! shadow_tap {
+    ($x:literal, $y:literal) => {
+        concat!(
+            "            tap = vec2(", $x, ", ", $y, ");
+            tap = vec2(tap.x * turn.x - tap.y * turn.y, tap.x * turn.y + tap.y * turn.x);
+            lit += depth <= texture2D(uShadowMap, vShadow.xy + tap * uShadowTexelSize).r ? 0.0833333 : 0.0;
+"
+        )
+    };
+}
+
+pub const FS_TERRAIN: &str = concat!(
+    "varying vec2 vTexCoord;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec3 vSurface;
+varying vec3 vShadow;
+uniform sampler2D uTexture;
+uniform sampler2D uNormalMap;
+uniform sampler2D uVariation;
+uniform sampler2D uShadowMap;
+uniform vec2 uShadowTexelSize;
+uniform float uShadowStrength;
+uniform vec3 uEye;
+uniform vec3 uSunDir;
+uniform vec3 uSunLight;
+uniform vec3 uSkyLight;
+uniform vec3 uBounce;
+uniform vec3 uFogColor;
+uniform vec3 uGlow;
+uniform vec2 uFog;
+void main() {
+    vec3 n = normalize(vNormal);
+    vec3 side = abs(n);
+    vec2 face = floor(vTexCoord * 5.0);
+    vec2 flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
+    // Smaller texture levels reach further into the neighbour in the atlas.
+    float inset = clamp(vSurface.z * 0.0011, 0.0078125, 0.0625);
+    vec2 uv = (face + fract(flat) * (1.0 - 2.0 * inset) + inset) * 0.2;
+    vec3 right = vec3(1.0 - side.x, 0.0, side.x);
+    vec3 down = vec3(0.0, side.y - 1.0, side.y);
+    if (vTexCoord.x < 0.0) {
+        uv = vec2(-vTexCoord.x, vTexCoord.y);
+        right = vec3(n.z, 0.0, -n.x);
+    }
+    vec4 tex = texture2D(uTexture, uv);
+    vec4 material = texture2D(uNormalMap, uv);
+    vec3 relief = material.rgb * 2.0 - 1.0;
+    float near = clamp(1.3 - vSurface.z * 0.03, 0.0, 1.0);
+    vec3 bumped = normalize(right * relief.x * 1.5 * near + down * relief.y * 1.5 * near + n);
+    float wide = texture2D(uVariation, fract(vWorld.xz * 0.047 + vWorld.y * vec2(0.012, 0.017))).r;
+    float patch = (wide - 0.43) * material.a;
+    vec3 albedo = tex.rgb * tex.rgb * (vec3(1.0) + vec3(0.9, 0.35, -0.35) * patch);
+
+    // Squaring makes the painted colours stronger than real ground.
+    albedo = mix(albedo, vec3(dot(albedo, vec3(0.3, 0.6, 0.1))), 0.2);
+
+    float facing = dot(n, uSunDir);
+    float direct = max(dot(bumped, uSunDir), 0.0) * clamp(facing * 6.0, 0.0, 1.0);
+    // Leaves and grass let light through from behind.
+    float through = vSurface.y * (0.22 + 0.4 * max(-facing, 0.0));
+    float lit = 1.0;
+    if (uShadowStrength > 0.001 && vShadow.x > 0.0 && vShadow.x < 1.0 &&
+        vShadow.y > 0.0 && vShadow.y < 1.0 && vShadow.z < 1.0) {
+        float depth = vShadow.z - uShadowTexelSize.x * 1.1 / max(abs(facing), 0.24);
+        // Turn the pattern per point. Noise hides better than steps.
+        float angle = fract(sin(dot(floor(vWorld.xz * 48.0) + floor(vWorld.y * 48.0), vec2(12.9898, 78.233))) * 43758.5) * 6.2831853;
+        vec2 turn = vec2(cos(angle), sin(angle));
+        vec2 tap;
+        lit = 0.0;
+",
+    shadow_tap!("0.32", "0.10"), shadow_tap!("-0.21", "0.46"),
+    shadow_tap!("-0.55", "-0.17"), shadow_tap!("0.12", "-0.62"),
+    shadow_tap!("0.86", "-0.24"), shadow_tap!("0.63", "0.75"),
+    shadow_tap!("-0.32", "1.10"), shadow_tap!("-1.12", "0.42"),
+    shadow_tap!("-0.98", "-0.86"), shadow_tap!("-0.14", "-1.42"),
+    shadow_tap!("1.02", "-1.08"), shadow_tap!("1.52", "0.30"),
+    "        vec2 rim = abs(vShadow.xy - 0.5) * 2.0;
+        lit = mix(lit, 1.0, clamp((max(rim.x, rim.y) - 0.85) * 6.7, 0.0, 1.0));
+    }
+    vec3 eye = vWorld - uEye;
+    float distance = length(eye);
+    vec3 ray = eye / max(distance, 0.001);
+    vec3 halfway = normalize(uSunDir - ray);
+    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35;
+    vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * vSurface.x;
+    vec3 light = sky + uSunLight * lit * (direct + through);
+    vec3 color = albedo * light + uSunLight * lit * gloss * direct;
+
+    // Haze gathers in low places and glows around the sun.
+    float low = clamp((82.0 - vWorld.y) * 0.03, 0.35, 1.0);
+    float haze = 1.0 - pow(0.36788, distance * distance * uFog.x * low);
+    haze = max(haze, clamp((distance - uFog.y * 0.8) / (uFog.y * 0.2), 0.0, 1.0));
+    float toward = max(dot(ray, uSunDir), 0.0);
+    vec3 air = uFogColor + uGlow * toward * toward * toward * toward;
+    gl_FragColor = vec4(mix(color, air, haze), 1.0);
+}
+"
+);
+
+/// Turn the last line of the sky and water shaders into linear light.
+pub const SKY_END: &str = "gl_FragColor = vec4(sky, 1.0);";
+pub const SKY_LINEAR: &str =
+    "gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0, 1.0);";
+pub const WATER_END: &str = "gl_FragColor = vec4(mix(color, uSkyHorizon, haze), alpha);";
+pub const WATER_LINEAR: &str = "color = mix(color, uSkyHorizon, haze);
+    gl_FragColor = vec4(color * color * 1.25 + uSunColor * glint * glint * uSunOpacity * openSky * 3.0, alpha);";
+
+pub const VS_SCREEN: &str = "attribute vec2 aPosition;
+varying vec2 vUv;
+void main() {
+    vUv = vec2(aPosition.x * 0.5 + 0.5, 0.5 - aPosition.y * 0.5);
+    gl_Position = vec4(aPosition, 0.0, 1.0);
+}
+";
+
+macro_rules! occlusion_tap {
+    ($x:literal, $y:literal) => {
+        concat!(
+            "    tap = vec2(", $x, ", ", $y, ");
+    tap = vUv + vec2(tap.x * turn.x - tap.y * turn.y, tap.x * turn.y + tap.y * turn.x) * reach;
+    other = uLens.z / (uLens.w - texture2D(uDepth, tap).r);
+    delta = vec3((tap - 0.5) * uLens.xy, 1.0) * other - here;
+    far = dot(delta, delta);
+    hidden += max(dot(delta, normal) - 0.03 * z * 0.05 - 0.02, 0.0) / (far + 0.06) * clamp(1.6 - far * 0.45, 0.0, 1.0);
+"
+        )
+    };
+}
+
+/// How much nearby geometry covers each point, from the depth alone.
+pub const FS_OCCLUSION: &str = concat!(
+    "varying vec2 vUv;
+uniform sampler2D uDepth;
+uniform vec4 uLens;
+uniform vec2 uTexel;
+void main() {
+    float raw = texture2D(uDepth, vUv).r;
+    float z = uLens.z / (uLens.w - raw);
+    vec3 here = vec3((vUv - 0.5) * uLens.xy, 1.0) * z;
+    vec2 dx = vec2(uTexel.x, 0.0);
+    vec2 dy = vec2(0.0, uTexel.y);
+    // Take the neighbour on the same surface on both axes.
+    float za = uLens.z / (uLens.w - texture2D(uDepth, vUv - dx).r);
+    float zb = uLens.z / (uLens.w - texture2D(uDepth, vUv + dx).r);
+    float zc = uLens.z / (uLens.w - texture2D(uDepth, vUv - dy).r);
+    float zd = uLens.z / (uLens.w - texture2D(uDepth, vUv + dy).r);
+    vec3 a = here - vec3((vUv - dx - 0.5) * uLens.xy, 1.0) * za;
+    vec3 b = vec3((vUv + dx - 0.5) * uLens.xy, 1.0) * zb - here;
+    vec3 c = here - vec3((vUv - dy - 0.5) * uLens.xy, 1.0) * zc;
+    vec3 d = vec3((vUv + dy - 0.5) * uLens.xy, 1.0) * zd - here;
+    vec3 along = abs(a.z) < abs(b.z) ? a : b;
+    vec3 below = abs(c.z) < abs(d.z) ? c : d;
+    vec3 normal = normalize(cross(below, along));
+    float angle = fract(sin(dot(floor(vUv / uTexel), vec2(12.9898, 78.233))) * 43758.5) * 6.2831853;
+    vec2 turn = vec2(cos(angle), sin(angle));
+    vec2 reach = vec2(1.1) / (uLens.xy * max(z, 0.8));
+    float hidden = 0.0;
+    vec2 tap;
+    float other;
+    vec3 delta;
+    float far;
+",
+    occlusion_tap!("0.10", "0.03"), occlusion_tap!("-0.11", "0.16"),
+    occlusion_tap!("-0.17", "-0.23"), occlusion_tap!("0.24", "-0.28"),
+    occlusion_tap!("0.45", "0.12"), occlusion_tap!("0.18", "0.55"),
+    occlusion_tap!("-0.47", "0.47"), occlusion_tap!("-0.74", "-0.12"),
+    occlusion_tap!("-0.38", "-0.75"), occlusion_tap!("0.40", "-0.84"),
+    occlusion_tap!("0.95", "-0.25"), occlusion_tap!("0.72", "0.68"),
+    "    float open = clamp(1.0 - hidden * 0.19, 0.0, 1.0);
+    open = mix(open * open, 1.0, clamp(z * 0.03 - 0.3, 0.0, 1.0));
+    gl_FragColor = vec4(raw > 0.99999 ? 1.0 : open, 0.0, 0.0, 1.0);
+}
+"
+);
+
+/// Keep what is brighter than the picture can show, at a quarter of the size.
+pub const FS_BRIGHT: &str = "varying vec2 vUv;
+uniform sampler2D uScene;
+uniform vec2 uTexel;
+void main() {
+    vec3 a = min(texture2D(uScene, vUv + vec2(-1.0, -1.0) * uTexel).rgb, 12.0);
+    vec3 b = min(texture2D(uScene, vUv + vec2(1.0, -1.0) * uTexel).rgb, 12.0);
+    vec3 c = min(texture2D(uScene, vUv + vec2(-1.0, 1.0) * uTexel).rgb, 12.0);
+    vec3 d = min(texture2D(uScene, vUv + vec2(1.0, 1.0) * uTexel).rgb, 12.0);
+    vec3 color = (a + b + c + d) * 0.25;
+    float light = max(color.r, max(color.g, color.b));
+    gl_FragColor = vec4(color * max(light - 0.95, 0.0) / max(light, 0.001), 1.0);
+}
+";
+
+pub const FS_BLUR: &str = "varying vec2 vUv;
+uniform sampler2D uScene;
+uniform vec2 uStep;
+void main() {
+    vec3 sum = texture2D(uScene, vUv).rgb * 0.227027;
+    sum += (texture2D(uScene, vUv + uStep * 1.384615).rgb + texture2D(uScene, vUv - uStep * 1.384615).rgb) * 0.316216;
+    sum += (texture2D(uScene, vUv + uStep * 3.230769).rgb + texture2D(uScene, vUv - uStep * 3.230769).rgb) * 0.070270;
+    gl_FragColor = vec4(sum, 1.0);
+}
+";
+
+macro_rules! ray_tap {
+    ($t:literal, $w:literal) => {
+        concat!(
+            "    seen += (texture2D(uDepth, mix(start, uSun.xy, ", $t, ")).r > 0.99999 ? ", $w, " : 0.0);
+"
+        )
+    };
+}
+
+/// Shafts of light: how much open sky lies between a point and the sun.
+pub const FS_RAYS: &str = concat!(
+    "varying vec2 vUv;
+uniform sampler2D uDepth;
+uniform vec3 uSun;
+uniform vec2 uTexel;
+void main() {
+    float jitter = fract(sin(dot(floor(vUv / uTexel), vec2(39.3468, 11.1351))) * 43758.5) * 0.07;
+    vec2 start = mix(vUv, uSun.xy, jitter);
+    float seen = 0.0;
+",
+    ray_tap!("0.00", "0.10"), ray_tap!("0.07", "0.10"), ray_tap!("0.14", "0.10"),
+    ray_tap!("0.21", "0.09"), ray_tap!("0.28", "0.09"), ray_tap!("0.35", "0.08"),
+    ray_tap!("0.42", "0.08"), ray_tap!("0.49", "0.08"), ray_tap!("0.56", "0.07"),
+    ray_tap!("0.63", "0.07"), ray_tap!("0.70", "0.05"), ray_tap!("0.77", "0.05"),
+    ray_tap!("0.84", "0.02"), ray_tap!("0.91", "0.02"),
+    "    vec2 off = (vUv - uSun.xy) * vec2(uTexel.y / uTexel.x, 1.0);
+    float near = clamp(1.0 - length(off) * 0.75, 0.0, 1.0);
+    gl_FragColor = vec4(vec3(seen * near * near * uSun.z), 1.0);
+}
+"
+);
+
+/// Bring everything together and fit it into the range of the screen.
+pub const FS_PICTURE: &str = "varying vec2 vUv;
+uniform sampler2D uScene;
+uniform sampler2D uOcclusion;
+uniform sampler2D uBloom;
+uniform sampler2D uWide;
+uniform sampler2D uRays;
+uniform vec2 uTexel;
+uniform vec3 uRayColor;
+uniform float uExposure;
+void main() {
+    float open = texture2D(uOcclusion, vUv + vec2(-1.5, -0.5) * uTexel).r;
+    open += texture2D(uOcclusion, vUv + vec2(0.5, -1.5) * uTexel).r;
+    open += texture2D(uOcclusion, vUv + vec2(1.5, 0.5) * uTexel).r;
+    open += texture2D(uOcclusion, vUv + vec2(-0.5, 1.5) * uTexel).r;
+    vec3 color = texture2D(uScene, vUv).rgb * open * 0.25;
+    color += texture2D(uBloom, vUv).rgb * 0.35 + texture2D(uWide, vUv).rgb * 0.45;
+    color += uRayColor * texture2D(uRays, vUv).r;
+    color = color * uExposure;
+    // Filmic curve by Narkowicz, a fit of the ACES reference.
+    color = clamp(color * (color * 2.51 + 0.03) / (color * (color * 2.43 + 0.59) + 0.14), 0.0, 1.0);
+    color = sqrt(color);
+    float grey = dot(color, vec3(0.299, 0.587, 0.114));
+    color = mix(vec3(grey), color, 1.08);
+    vec2 edge = vUv - 0.5;
+    color = color * (1.0 - dot(edge, edge) * 0.32);
+    gl_FragColor = vec4(color, dot(color, vec3(0.299, 0.587, 0.114)));
+}
+";
+
+/// Smooth jagged edges along their direction. Alpha carries the brightness.
+pub const FS_SMOOTH: &str = "varying vec2 vUv;
+uniform sampler2D uScene;
+uniform vec2 uTexel;
+void main() {
+    vec4 middle = texture2D(uScene, vUv);
+    float nw = texture2D(uScene, vUv + vec2(-1.0, -1.0) * uTexel).a;
+    float ne = texture2D(uScene, vUv + vec2(1.0, -1.0) * uTexel).a;
+    float sw = texture2D(uScene, vUv + vec2(-1.0, 1.0) * uTexel).a;
+    float se = texture2D(uScene, vUv + vec2(1.0, 1.0) * uTexel).a;
+    float low = min(middle.a, min(min(nw, ne), min(sw, se)));
+    float high = max(middle.a, max(max(nw, ne), max(sw, se)));
+    vec3 color = middle.rgb;
+    if (high - low > max(0.05, high * 0.11)) {
+        vec2 dir = vec2(sw + se - nw - ne, nw + sw - ne - se);
+        float weak = max((nw + ne + sw + se) * 0.03125, 0.0078125);
+        float scale = 1.0 / (min(abs(dir.x), abs(dir.y)) + weak);
+        dir = clamp(dir * scale, -8.0, 8.0) * uTexel;
+        vec4 inner = (texture2D(uScene, vUv - dir * 0.1666667) + texture2D(uScene, vUv + dir * 0.1666667)) * 0.5;
+        vec4 outer = inner * 0.5 + (texture2D(uScene, vUv - dir * 0.5) + texture2D(uScene, vUv + dir * 0.5)) * 0.25;
+        color = outer.a < low || outer.a > high ? inner.rgb : outer.rgb;
+    }
+    gl_FragColor = vec4(color, 1.0);
+}
+";

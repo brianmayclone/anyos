@@ -1,0 +1,246 @@
+//! The scene as a texture and the passes that turn it into a picture.
+//! Only used on graphics cards, see `gpu_shaders.rs`.
+
+use super::gpu_shaders::*;
+use super::{compile_program, SunState};
+use libgl_client as gl;
+
+/// Distances of the projection, shared with the passes that read depth.
+pub const NEAR: f32 = 0.1;
+pub const FAR: f32 = 1000.0;
+
+struct Pass {
+    program: u32,
+    position: u32,
+}
+
+impl Pass {
+    fn new(fragment: &str) -> Self {
+        let program = compile_program(VS_SCREEN, fragment);
+        Self { program, position: gl::get_attrib_location(program, "aPosition").max(0) as u32 }
+    }
+
+    fn at(&self, name: &str) -> i32 {
+        gl::get_uniform_location(self.program, name)
+    }
+
+    /// Draw over all of `target` with the given textures.
+    fn draw(&self, target: &Target, inputs: &[(&str, u32)], uniforms: impl FnOnce(&Self)) {
+        gl::bind_framebuffer(gl::GL_FRAMEBUFFER, target.framebuffer);
+        gl::viewport(0, 0, target.width as i32, target.height as i32);
+        gl::use_program(self.program);
+        for (unit, &(name, texture)) in inputs.iter().enumerate() {
+            gl::active_texture(gl::GL_TEXTURE0 + unit as u32);
+            gl::bind_texture(gl::GL_TEXTURE_2D, texture);
+            gl::uniform1i(self.at(name), unit as i32);
+        }
+        uniforms(self);
+        gl::enable_vertex_attrib_array(self.position);
+        gl::vertex_attrib_pointer(self.position, 2, gl::GL_FLOAT, false, 8, 0);
+        gl::draw_arrays(gl::GL_TRIANGLES, 0, 6);
+        gl::disable_vertex_attrib_array(self.position);
+        gl::active_texture(gl::GL_TEXTURE0);
+    }
+}
+
+#[derive(Default)]
+struct Target {
+    framebuffer: u32,
+    color: u32,
+    depth: u32,
+    width: u32,
+    height: u32,
+}
+
+impl Target {
+    fn new(width: u32, height: u32, hdr: bool, with_depth: bool) -> Self {
+        let mut ids = [0; 2];
+        gl::gen_textures(if with_depth { 2 } else { 1 }, &mut ids);
+        let mut framebuffer = [0];
+        gl::gen_framebuffers(1, &mut framebuffer);
+        gl::bind_framebuffer(gl::GL_FRAMEBUFFER, framebuffer[0]);
+        for (i, &id) in ids.iter().enumerate().filter(|(_, id)| **id != 0) {
+            let depth = i == 1;
+            let filter = if depth { gl::GL_NEAREST } else { gl::GL_LINEAR };
+            gl::bind_texture(gl::GL_TEXTURE_2D, id);
+            for (key, value) in [
+                (gl::GL_TEXTURE_MIN_FILTER, filter),
+                (gl::GL_TEXTURE_MAG_FILTER, filter),
+                (gl::GL_TEXTURE_WRAP_S, gl::GL_CLAMP_TO_EDGE),
+                (gl::GL_TEXTURE_WRAP_T, gl::GL_CLAMP_TO_EDGE),
+            ] {
+                gl::tex_parameteri(gl::GL_TEXTURE_2D, key, value as i32);
+            }
+            let (internal, format) = match (depth, hdr) {
+                (true, _) => (gl::GL_DEPTH_COMPONENT, gl::GL_DEPTH_COMPONENT),
+                (_, true) => (gl::GL_RGBA16F, gl::GL_RGBA),
+                _ => (gl::GL_RGBA, gl::GL_RGBA),
+            };
+            gl::tex_storage_2d(internal, format, width as i32, height as i32);
+            let place = if depth { gl::GL_DEPTH_ATTACHMENT } else { gl::GL_COLOR_ATTACHMENT0 };
+            gl::framebuffer_texture_2d(gl::GL_FRAMEBUFFER, place, gl::GL_TEXTURE_2D, id, 0);
+        }
+        Self { framebuffer: framebuffer[0], color: ids[0], depth: ids[1], width, height }
+    }
+
+    fn complete(&self) -> bool {
+        gl::bind_framebuffer(gl::GL_FRAMEBUFFER, self.framebuffer);
+        gl::check_framebuffer_status(gl::GL_FRAMEBUFFER) == gl::GL_FRAMEBUFFER_COMPLETE
+    }
+
+    fn release(&self) {
+        gl::delete_framebuffers(1, &[self.framebuffer]);
+        gl::delete_textures(&[self.color, self.depth][..if self.depth != 0 { 2 } else { 1 }]);
+    }
+}
+
+/// Everything that depends on the size of the picture.
+struct Targets {
+    scene: Target,
+    occlusion: Target,
+    rays: Target,
+    /// Two of a quarter and two of a sixteenth of the size, for blurring.
+    bloom: [Target; 4],
+    picture: Target,
+}
+
+impl Targets {
+    fn new(w: u32, h: u32) -> Self {
+        let part = |n: u32, hdr| Target::new((w / n).max(1), (h / n).max(1), hdr, false);
+        Self {
+            scene: Target::new(w, h, true, true),
+            occlusion: part(2, false),
+            rays: part(4, false),
+            bloom: [part(4, true), part(4, true), part(16, true), part(16, true)],
+            picture: part(1, false),
+        }
+    }
+
+    fn all(&self) -> [&Target; 8] {
+        let [a, b, c, d] = &self.bloom;
+        [&self.scene, &self.occlusion, &self.rays, a, b, c, d, &self.picture]
+    }
+}
+
+pub struct Post {
+    occlusion: Pass,
+    bright: Pass,
+    blur: Pass,
+    rays: Pass,
+    picture: Pass,
+    smooth: Pass,
+    targets: Option<Targets>,
+}
+
+/// The camera as the passes need it.
+pub struct Lens {
+    pub tan: f32,
+    pub aspect: f32,
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+    pub forward: [f32; 3],
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+impl Post {
+    /// `None` if the driver cannot draw into textures or rejects a shader.
+    pub fn new() -> Option<Self> {
+        if !gl::get_hw_backend() {
+            return None;
+        }
+        let probe = Target::new(16, 16, true, true);
+        let usable = probe.complete();
+        gl::bind_framebuffer(gl::GL_FRAMEBUFFER, 0);
+        probe.release();
+        if !usable {
+            anyos_std::println!("forger: no textures to draw into, using the simple picture");
+            return None;
+        }
+        let post = Self {
+            occlusion: Pass::new(FS_OCCLUSION),
+            bright: Pass::new(FS_BRIGHT),
+            blur: Pass::new(FS_BLUR),
+            rays: Pass::new(FS_RAYS),
+            picture: Pass::new(FS_PICTURE),
+            smooth: Pass::new(FS_SMOOTH),
+            targets: None,
+        };
+        let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.picture, &post.smooth]
+            .iter()
+            .all(|p| gl::get_program_link_status(p.program));
+        anyos_std::println!("forger: high quality picture on the graphics card, ready={}", linked);
+        linked.then_some(post)
+    }
+
+    /// Draw the scene into the texture from now on.
+    pub fn begin(&mut self, width: u32, height: u32) {
+        let fits = self.targets.as_ref().is_some_and(|t| (t.scene.width, t.scene.height) == (width, height));
+        if !fits {
+            if let Some(old) = self.targets.take() {
+                old.all().iter().for_each(|t| t.release());
+            }
+            self.targets = Some(Targets::new(width, height));
+        }
+        let scene = &self.targets.as_ref().unwrap().scene;
+        gl::bind_framebuffer(gl::GL_FRAMEBUFFER, scene.framebuffer);
+        gl::viewport(0, 0, width as i32, height as i32);
+    }
+
+    /// Finish the picture and leave it in the window.
+    pub(super) fn end(&self, lens: &Lens, sun: &SunState, quad: u32) {
+        let Some(t) = &self.targets else { return };
+        gl::disable(gl::GL_DEPTH_TEST);
+        gl::disable(gl::GL_BLEND);
+        gl::bind_buffer(gl::GL_ARRAY_BUFFER, quad);
+        let texel = |p: &Pass, of: &Target| {
+            gl::uniform2f(p.at("uTexel"), 1.0 / of.width as f32, 1.0 / of.height as f32)
+        };
+        let (sx, sy) = (2.0 * lens.tan * lens.aspect, 2.0 * lens.tan);
+        self.occlusion.draw(&t.occlusion, &[("uDepth", t.scene.depth)], |p| {
+            let k = 1.0 / (FAR - NEAR);
+            gl::uniform4f(p.at("uLens"), sx, sy, FAR * NEAR * k, FAR * k);
+            texel(p, &t.occlusion);
+        });
+        self.bright.draw(&t.bloom[0], &[("uScene", t.scene.color)], |p| texel(p, &t.scene));
+        for pair in [0, 2] {
+            // The wide glow starts from the finished narrow one.
+            for (source, to, x, y) in [(0, pair + 1, 1.0, 0.0), (pair + 1, pair, 0.0, 1.0)] {
+                let (input, output) = (&t.bloom[source], &t.bloom[to]);
+                self.blur.draw(output, &[("uScene", input.color)], |p| {
+                    gl::uniform2f(p.at("uStep"), x / output.width as f32, y / output.height as f32)
+                });
+            }
+        }
+        let ahead = dot(sun.dir, lens.forward);
+        let shafts = ((ahead - 0.1) * 2.0).clamp(0.0, 1.0) * sun.visible_opacity;
+        let depth = ahead.max(0.05);
+        self.rays.draw(&t.rays, &[("uDepth", t.scene.depth)], |p| {
+            gl::uniform3f(
+                p.at("uSun"),
+                0.5 + dot(sun.dir, lens.right) / (depth * sx),
+                0.5 - dot(sun.dir, lens.up) / (depth * sy),
+                shafts,
+            );
+            texel(p, &t.rays);
+        });
+        let inputs = [
+            ("uScene", t.scene.color),
+            ("uOcclusion", t.occlusion.color),
+            ("uBloom", t.bloom[0].color),
+            ("uWide", t.bloom[2].color),
+            ("uRays", t.rays.color),
+        ];
+        self.picture.draw(&t.picture, &inputs, |p| {
+            texel(p, &t.occlusion);
+            let c = sun.color.map(|c| c * c * 0.16);
+            gl::uniform3f(p.at("uRayColor"), c[0], c[1], c[2]);
+            // Eyes adapt to the night, though not completely.
+            gl::uniform1f(p.at("uExposure"), 1.7 - 0.85 * sun.brightness);
+        });
+        let window = Target { width: t.scene.width, height: t.scene.height, ..Target::default() };
+        self.smooth.draw(&window, &[("uScene", t.picture.color)], |p| texel(p, &t.picture));
+    }
+}

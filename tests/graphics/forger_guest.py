@@ -52,7 +52,9 @@ def main():
                           capture_output=True, text=True).stdout
     check(not mine, f"a VM of this worktree is still running: {mine}")
     disk = args.output / "guest.qcow2"
-    disk.unlink(missing_ok=True)
+    note = Path(f"{disk}.anyos-run.json")
+    for old in (disk, note):
+        old.unlink(missing_ok=True)
     put = [part for pair in args.put for part in ("--put", *pair)]
     subprocess.run([sys.executable, ROOT / "tests/compat/common_base.py", "--root",
                     os.environ.get("ANYOS_BASE_ROOT", ROOT / "build/common-base"),
@@ -80,7 +82,9 @@ def main():
             picture("desktop")
             guest.enter("/Applications/Forger.app " + args.options)
             try:
-                guest.wait(FPS.pattern, 90)
+                seen = guest.wait(FPS.pattern + rb"|EXCEPTION:|Thread Crash Report|PANIC: |"
+                                  rb"ermission denied|not found: /App", 45)
+                check(FPS.search(seen), f"Forger did not start, see {guest.log}")
             finally:
                 picture("start")
             for name, keys in (("view", ()), ("turned", ("right 500",)), ("walked", ("w 1500",))):
@@ -100,7 +104,8 @@ def main():
         if server:
             server.terminate()
             server.wait(timeout=10)
-        disk.unlink(missing_ok=True)
+        for old in (disk, note):
+            old.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

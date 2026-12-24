@@ -91,6 +91,79 @@ fn samplers_follow_linked_uniform_slots_independently_of_names() {
     assert!(!text.contains("SAMP[2]"));
 }
 
+#[path = "../../apps/forger/src/render/gpu_shaders.rs"]
+mod rich;
+
+/// TGSI has these operations for one number only, GLSL for vectors too.
+#[test]
+fn roots_and_powers_of_vectors_keep_all_components() {
+    let code = |body: &str| {
+        let source = format!("uniform vec3 c; uniform float f; void main() {{ {body} }}");
+        let tokens = lexer::tokenize(&source).unwrap();
+        let tree = parser::parse(&tokens, types::GL_FRAGMENT_SHADER).unwrap();
+        tgsi::compile(&lower::lower(&tree, types::GL_FRAGMENT_SHADER).unwrap(), false, 0, 0)
+    };
+    for (op, call, one) in [
+        ("SQRT", "sqrt(c)", "sqrt(f)"),
+        ("RSQ", "inversesqrt(c)", "inversesqrt(f)"),
+        ("SIN", "sin(c)", "sin(f)"),
+        ("COS", "cos(c)", "cos(f)"),
+        ("POW", "pow(c, vec3(2.2))", "pow(f, 2.2)"),
+    ] {
+        let text = code(&format!("gl_FragColor = vec4({call}, 1.0);"));
+        for lane in ["x", "y", "z"] {
+            let hit = text.lines().any(|l| {
+                l.contains(&format!("{op} ")) && l.contains(&format!("].{lane},"))
+                    && l.contains(&format!(".{}", lane.repeat(4)))
+            });
+            assert!(hit, "{call} lacks {lane}:\n{text}");
+        }
+        // One number still takes one instruction.
+        let text = code(&format!("float r = {one}; gl_FragColor = vec4(r);"));
+        assert_eq!(text.matches(&format!("{op} ")).count(), 1, "{one}:\n{text}");
+    }
+}
+
+/// The high quality picture of Forger fits the same limits.
+#[test]
+fn rich_programs_translate_and_fit_one_submission() {
+    let sky = forger::FS_SKY.replace(rich::SKY_END, rich::SKY_LINEAR);
+    let water = forger::FS_REFLECT.replace(rich::WATER_END, rich::WATER_LINEAR);
+    let plain = forger::FS_WATER.replace(rich::WATER_END, rich::WATER_LINEAR);
+    assert!(sky.contains(rich::SKY_LINEAR));
+    assert!(water.contains(rich::WATER_LINEAR) && plain.contains(rich::WATER_LINEAR));
+    for (name, vs, fs) in [
+        ("terrain", rich::VS_TERRAIN, rich::FS_TERRAIN),
+        ("sky", forger::VS_SKY, &sky),
+        ("reflection", forger::VS_WATER, &water),
+        ("water", forger::VS_WATER, &plain),
+        ("occlusion", rich::VS_SCREEN, rich::FS_OCCLUSION),
+        ("bright", rich::VS_SCREEN, rich::FS_BRIGHT),
+        ("blur", rich::VS_SCREEN, rich::FS_BLUR),
+        ("rays", rich::VS_SCREEN, rich::FS_RAYS),
+        ("picture", rich::VS_SCREEN, rich::FS_PICTURE),
+        ("smooth", rich::VS_SCREEN, rich::FS_SMOOTH),
+    ] {
+        let v = vertex(vs);
+        let tokens = lexer::tokenize(fs).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let tree = parser::parse(&tokens, types::GL_FRAGMENT_SHADER)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let f = lower::lower(&tree, types::GL_FRAGMENT_SHADER)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let names = |p: &ir::Program| -> Vec<_> {
+            p.varyings.iter().map(|v| (v.name.clone(), v.components)).collect()
+        };
+        assert_eq!(names(&v), names(&f), "{name}");
+        let (_, samplers) = tgsi::sampler_uniforms(&f);
+        assert!(samplers <= 8, "{name}");
+        let code = tgsi::compile(&f, false, samplers as u32, 0);
+        let bytes = 32 + 6 * 4 + (code.len() + 1).next_multiple_of(4);
+        println!("{name}: {bytes} bytes, {} registers", f.num_regs);
+        assert!(bytes <= 64 * 1024, "{name} requires {bytes} bytes");
+        assert!((f.num_regs as usize) < ir::MAX_REGS, "{name}");
+    }
+}
+
 #[path = "../../apps/forger/src/render/shaders.rs"]
 mod forger;
 

@@ -15,7 +15,18 @@ do
 done
 ```
 
+`tests/graphics/forger_host.sh` runs these and the tests of the drivers at the same time.
+
 ## Guest checks
+
+`forger_put.sh` builds the game, libgl, libanyui and the VirGL driver from this tree and prints the options that place them into a guest based on the shared image. `forger_guest.py` plays, takes pictures and reports the frame rate of three views:
+
+```sh
+export ANYOS_BASE_ROOT=<folder of the shared image> ANYOS_BUILDSYSTEM=<folder with anyld and anyelf>
+python3 tests/graphics/forger_guest.py --host-gpu nvidia $(tests/graphics/forger_put.sh) --output build/forger/run
+```
+
+The serial line `high quality picture on the graphics card, ready=true` shows that the scene goes through the textures of `render/post.rs`: occlusion, light shafts, glow, tone curve and smoothing. Without it the game uses the simple picture. The frame rate cannot exceed 62, the timer of the game sets this limit.
 
 Build an image containing the current apps, compositor, libanyui, libphysics, libgl and matching video driver. Restart the guest after changing the image. Keep the serial output for the whole run. The GPU label means a guest graphics driver is serving OpenGL commands. VirGL can use a software host renderer such as Mesa llvmpipe. Identify both renderers when reporting results.
 

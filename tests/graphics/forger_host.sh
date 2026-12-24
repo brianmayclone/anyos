@@ -1,0 +1,22 @@
+#!/bin/sh
+# Host tests of everything Forger's picture depends on, four at a time.
+cd "$(dirname "$0")/../.." || exit 1
+d=$PWD/build/check/tests
+mkdir -p "$d"
+export d
+{
+    ls tests/graphics/forger.rs tests/graphics/forger_visuals.rs tests/graphics/gpu_shaders.rs \
+        tests/graphics/shader_execution.rs tests/graphics/gl_framebuffer.rs \
+        tests/graphics/virgl_commands.rs tests/graphics/gpu_surface.rs \
+        tests/graphics/gpu_subimages.rs tests/graphics/gpu_contexts.rs \
+        tests/graphics/glassy_native.rs
+    echo libgpu
+} | xargs -P 4 -I{} sh -c '
+    n=$(basename "{}" .rs)
+    if [ "$n" = libgpu ]; then
+        (cd /tmp && nice cargo +stable test --release -j2 --target-dir "$d/libgpu" --manifest-path "$OLDPWD/libs/libgpu/Cargo.toml" --lib)
+    else
+        nice rustc +stable --edition 2021 -O --test "{}" -o "$d/$n" -Awarnings && "$d/$n"
+    fi > "$d/$n.log" 2>&1 && r=ok || r=FAILED
+    echo "$r $n: $(grep "^test result" "$d/$n.log" | cut -d. -f2 | head -1)"
+' | sort
