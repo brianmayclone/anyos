@@ -440,7 +440,10 @@ static void test_process_owner(unsigned uid) {
         !GetSecurityDescriptorGroup(sd, &field, &inferred) || field != group || inferred ||
         !IsValidSid(group) || ((unsigned *)group)[2] != 2 || LocalFree(sd))
         ExitProcess(204);
-    if (query(UINTPTR_MAX, 6, 4, NULL, NULL, &field, NULL, &sd) != 50 || field || sd ||
+    // The user and the administrators may open the process, nobody else.
+    if (query(UINTPTR_MAX, 6, 4, NULL, NULL, &field, NULL, &sd) || !field || !sd ||
+        ((unsigned short *)field)[2] != 2 || ((unsigned *)field)[3] != 0x1fffff || LocalFree(sd) ||
+        query(UINTPTR_MAX, 6, 8, NULL, NULL, NULL, &field, &sd) != 50 || field || sd ||
         query(UINTPTR_MAX, 1, 1, &owner, NULL, NULL, NULL, &sd) != 50 || owner || sd ||
         query(0, 6, 1, &owner, NULL, NULL, NULL, &sd) != 6 || owner || sd)
         ExitProcess(204);
@@ -454,7 +457,8 @@ static void test_process_owner(unsigned uid) {
         !IsValidSid(group) || ((unsigned *)group)[2] != 2 || LocalFree(sd))
         ExitProcess(1791);
     if (named(path, 1, 4, NULL, NULL, &field, NULL, &sd) != 50 || field || sd ||
-        named(path, 4, 1, &owner, NULL, NULL, NULL, &sd) != 50 || owner || sd ||
+        named(path, 4, 1, &owner, NULL, NULL, NULL, &sd) != 87 || owner || sd || // no key of that name
+        named(L"MACHINE\\Software", 4, 1, &owner, NULL, NULL, NULL, &sd) || !IsValidSid(owner) || LocalFree(sd) ||
         named(L"C:\\Windows\\System32\\wxe-no-such-file-1791", 1, 1, &owner, NULL,
               NULL, NULL, &sd) != 2 || owner || sd)
         ExitProcess(1791);
