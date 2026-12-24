@@ -642,6 +642,13 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
             }
             FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, stat_ptr, false),
             FdKind::Tty | FdKind::PtySlave { .. } => {
+                // The same file as /dev/tty, so that ttyname() finds its name.
+                if linux_fd_is_tty(fd) {
+                    let path = linux_translate_absolute_path("/dev/tty");
+                    if linux_stat_translated(&path, stat_ptr, false) == 0 {
+                        return 0;
+                    }
+                }
                 // Plain byte streams are pipes, see linux_fd_is_tty.
                 let kind = if linux_fd_is_tty(fd) { 2 } else { 4 };
                 write_linux_stat(stat_ptr, 0, 2, kind, 0, 0, 0, 0o666, 0);
@@ -773,6 +780,13 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
             }
             FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, statx_ptr, true),
             FdKind::Tty | FdKind::PtySlave { .. } => {
+                // The same file as /dev/tty, so that ttyname() finds its name.
+                if linux_fd_is_tty(fd) {
+                    let path = linux_translate_absolute_path("/dev/tty");
+                    if linux_statx_translated(&path, statx_ptr, false) == 0 {
+                        return 0;
+                    }
+                }
                 // Plain byte streams are pipes, see linux_fd_is_tty.
                 let kind = if linux_fd_is_tty(fd) { 2 } else { 4 };
                 write_linux_statx(statx_ptr, 0, 2, kind, 0, 0, 0, 0o666, 0);

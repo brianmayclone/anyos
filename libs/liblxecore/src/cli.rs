@@ -1236,12 +1236,13 @@ fn run_linux_process(config: &LxeConfig, label: &str, path: &str, args: &str) ->
         None
     } else {
         let status = crate::exit_status::shell_status(code);
+        // Not part of the output of the program, which may go to a file.
         match status {
             0 | crate::exit_status::INTERRUPTED => {}
             _ if status != code => {
-                log_error!("{}: '{}' was ended by signal {}", label, path, status - 128)
+                anyos_std::eprintln!("[ERROR]\t{}: '{}' was ended by signal {}", label, path, status - 128)
             }
-            _ => log_error!("{}: '{}' exited with status {}", label, path, code),
+            _ => anyos_std::eprintln!("[ERROR]\t{}: '{}' exited with status {}", label, path, code),
         }
         Some(status)
     }
