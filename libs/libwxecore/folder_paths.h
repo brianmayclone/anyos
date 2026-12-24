@@ -11,6 +11,8 @@ static const uint16_t *native_folder_path(uint32_t kind) {
         return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs";
     case 5:
         return u"C:\\Users\\Default\\Documents";
+    case 8:
+        return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Recent";
     case 11:
         return u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu";
     case 20:

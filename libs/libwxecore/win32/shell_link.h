@@ -5,4 +5,5 @@
 #include <stdint.h>
 
 int wxe_link_class(const void *id);
+typedef struct { uint8_t bytes[16]; } LinkClassId;
 uint32_t wxe_link_factory(const void *iid, void **out);

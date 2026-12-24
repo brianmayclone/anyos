@@ -2017,6 +2017,7 @@ kernel32.dll!LCMapStringA=forward:wxegdi.dll!LCMapStringA
 user32.dll!wsprintfA=forward:wxegdi.dll!wsprintfA
 user32.dll!wvsprintfA=forward:wxegdi.dll!wvsprintfA
 user32.dll!wvsprintfW=forward:wxegdi.dll!wvsprintfW
+shell32.dll!SHAddToRecentDocs=forward:wxegdi.dll!SHAddToRecentDocs
 shell32.dll!SHFileOperationW=forward:wxegdi.dll!SHFileOperationW
 shell32.dll!SHFileOperationA=forward:wxegdi.dll!SHFileOperationA
 rpcrt4.dll!UuidToStringA=forward:wxegdi.dll!UuidToStringA

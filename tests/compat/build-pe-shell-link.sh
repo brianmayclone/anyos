@@ -7,7 +7,8 @@ trap 'rm -rf "$work"' EXIT
 build() {
     local machine=$1 target=$2 arch=$3 out=$4 dll
     declare -A names=(
-        [kernel32]="ExitProcess@4 CreateFileW@28 ReadFile@20 CloseHandle@4 DeleteFileW@4"
+        [kernel32]="ExitProcess@4 CreateFileW@28 ReadFile@20 CloseHandle@4 DeleteFileW@4 GetFileAttributesW@4"
+        [shell32]="SHAddToRecentDocs@8"
         [ole32]="CoInitializeEx@8 CoCreateInstance@20 PropVariantClear@4"
     )
     for dll in "${!names[@]}"; do
@@ -19,7 +20,7 @@ build() {
     clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_shell_link.c" -o "$work/test.obj"
     lld-link /machine:"$machine" /nodefaultlib /entry:start /subsystem:console /timestamp:0 \
-        /out:"$out" "$work/test.obj" "$work"/{kernel32,ole32}.lib
+        /out:"$out" "$work/test.obj" "$work"/{kernel32,ole32,shell32}.lib
 }
 build x86 i686 i386 "$1"
 build x64 x86_64 i386:x86-64 "$2"

@@ -14,6 +14,8 @@ IMPORT usize API CreateFileW(const uint16_t *, uint32_t, uint32_t, void *, uint3
 IMPORT int API ReadFile(usize, void *, uint32_t, uint32_t *, void *);
 IMPORT int API CloseHandle(usize);
 IMPORT int API DeleteFileW(const uint16_t *);
+IMPORT uint32_t API GetFileAttributesW(const uint16_t *);
+IMPORT void API SHAddToRecentDocs(uint32_t, const void *);
 IMPORT uint32_t API CoInitializeEx(void *, uint32_t);
 IMPORT uint32_t API CoCreateInstance(const void *, void *, uint32_t, const void *, void **);
 IMPORT uint32_t API PropVariantClear(void *);
@@ -110,5 +112,26 @@ void start(void) {
     CALL0(link, 2), CALL0(props, 2);
     CHECK(42, !CALL0(disk, 2));
     CHECK(43, DeleteFileW(path));
+
+    // Documents of the user become shortcuts named after the file.
+#define RECENT u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Recent\\"
+    static const uint16_t document[] = u"C:\\Windows\\Temp\\recent test.txt", entry[] = RECENT u"recent test.txt.lnk";
+    f = CreateFileW(document, 0x40000000, 0, 0, 2, 0, 0);
+    CHECK(50, f != (usize)-1 && CloseHandle(f));
+    SHAddToRecentDocs(3, document);
+    CHECK(51, !CoCreateInstance(&class_link, 0, 1, &persist, (void **)&disk) && !CALL2(disk, 5, entry, 0));
+    CHECK(52, !CALL2(disk, 0, &link_wide, (void **)&link));
+    CHECK(53, !CALL4(link, 3, text, 64, (void *)0, 0u) && equal(text, document));
+    CHECK(54, DeleteFileW(entry));
+    SHAddToRecentDocs(6, link); // the same document, named by a shortcut
+    CHECK(55, GetFileAttributesW(entry) != ~0u && DeleteFileW(entry));
+    CALL0(link, 2), CALL0(disk, 2);
+    SHAddToRecentDocs(2, "C:\\Windows\\Temp\\recent test.txt");
+    CHECK(56, GetFileAttributesW(entry) != ~0u);
+    CHECK(57, DeleteFileW(document));
+    SHAddToRecentDocs(3, u"C:\\Windows\\Temp\\recent missing.txt");
+    CHECK(58, GetFileAttributesW(RECENT u"recent missing.txt.lnk") == ~0u);
+    SHAddToRecentDocs(3, 0); // empties the list
+    CHECK(59, GetFileAttributesW(entry) == ~0u);
     ExitProcess(0);
 }
