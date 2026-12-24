@@ -43,7 +43,13 @@ pinned sources, for Linux or for Android. `dynarmic.patch` holds our changes:
   instead of 3.9 MB, and its jump table of 16 MB only takes up the pages in
   use. Firefox with one page went from 6.8 to 2.8 GB on Linux.
 - Translating keeps the `errno` of the app.
-- No signal handler of its own. Faults belong to the process.
+- No signal handler of its own. Faults belong to the process. Its handler of
+  SIGSEGV or SIGBUS can ask `a64_fault(cpu, &ip)`: for an access of translated
+  code to memory it changes the instruction pointer, and `a64_run` returns
+  `A64_FAULT` with all registers as before that instruction. Every translated
+  block has a table for this behind its code, and a load whose result nobody
+  uses is still made. The average program is as fast as before; loops that only
+  copy take about 1.4 times as long.
 
 An exclusive store compares the value, not whether the address was written
 in between. A value that changed and changed back is not noticed (ABA). The
@@ -161,6 +167,7 @@ They needed the following additions:
 
 1. Disc Tracker still needs six seconds in anyOS, on the Linux host one.
    Kid3 may report a destroyed mutex of a system library while it closes.
-2. Crash handlers of an app are not called for faults in translated code.
+2. Crash handlers of an app are not called for faults in translated code. The
+   library can do it now (`a64_fault`), and MXE uses it; the bridge does not yet.
 3. C++ exceptions cannot cross native functions, `dlclose` does nothing.
 4. Vulkan runs on the processor, see [graphics](graphics.md).

@@ -58,6 +58,12 @@ The translator, `libs/liba64`, is shared with AXE
   with its thread-local variables.
 - A signal that arrives within translated code waits until the current piece of
   code ends, because the registers of the program are only known there.
+- A fault of the program itself (bad access to memory, undefined instruction,
+  BRK) is precise: `a64_fault` gives the registers before the instruction, and
+  `runtime/src/arm64/faults.rs` calls the handler like macOS does, on the signal
+  stack if there is one. The handler can change registers and the program
+  counter or leave with `siglongjmp`. Java needs this: HotSpot finds null
+  pointers and stops its threads through such faults.
 - Translated code is shared by the threads and kept for the next start in
   `~/Library/Caches/org.anyos.mxe` (`MXE_KEEP=0` turns the file off). It holds
   native code, so only a file that belongs to the user and that nobody else can

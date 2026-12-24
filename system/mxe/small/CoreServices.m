@@ -93,3 +93,5 @@ OSStatus LSGetApplicationForInfo(UInt32 t, UInt32 c, CFStringRef x, UInt32 r, vo
 OSStatus LSRegisterURL(CFURLRef u, Boolean y) { return 0; }
 CFTypeRef LSSharedFileListItemCopyProperty(CFTypeRef i, CFStringRef k) { return NULL; }
 CFURLRef LSSharedFileListItemCopyResolvedURL(CFTypeRef i, UInt32 f, CFErrorRef *e) { if (e) *e = NULL; return NULL; }
+CFArrayRef LSCopyApplicationURLsForURL(CFURLRef u, UInt32 roles) { return NULL; }
+OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef s, CFStringRef id) { return -10822; }

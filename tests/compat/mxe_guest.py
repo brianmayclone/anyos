@@ -19,7 +19,7 @@ NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
 TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
          "values", "editor", "panel", "layout", "layers", "network", "remote", "curl", "signals", "faults",
-         "share", "sound", "more", "video", "drag", "print", "service", "libs")
+         "share", "sound", "more", "video", "drag", "print", "service", "keychain", "libs")
 ACCESS = "/tmp/mxe-access"
 
 # Shell commands for programs that --program may supply, and their output.
@@ -113,7 +113,7 @@ def main():
                    ("mac text | grep -i -e checks -e fail", "text: 87 checks, 0 failures"),
                    ("mac appkit | grep -i -e checks -e fail", "88 checks, 0 failures"),
                    ("mac nib | grep -i -e checks -e fail", "87 checks, 0 failures"),
-                   ("mac table | grep -i -e checks -e fail", "57 checks, 0 failures"),
+                   ("mac table | grep -i -e checks -e fail", "60 checks, 0 failures"),
                    ("mac image | grep -i -e checks -e fail", "image: 62 checks, 0 failures"),
                    ("mac editor | grep -i -e checks -e fail", "editor: 31 checks, 0 failures"),
                    ("mac panel | grep -i -e checks -e fail", "panel: 18 checks, 0 failures"),
@@ -125,6 +125,7 @@ def main():
                    ("mac dispatch deadlock 2>&1 | grep -o 'dispatch_sync waits'", "dispatch_sync waits"),
                    ("mac share | grep -i -e checks -e fail", "share: 57 checks, 0 failures"),
                    ("mac service | grep -i -e checks -e fail", "service: 23 checks, 0 failures"),
+                   ("mac keychain | grep -i -e checks -e fail", "keychain: 15 checks, 0 failures"),
                    ("mac libs | grep -i -e checks -e fail", "libs: 37 checks, 0 failures"),
                    ("mac sound | grep -i -e checks -e fail", "sound: 53 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),

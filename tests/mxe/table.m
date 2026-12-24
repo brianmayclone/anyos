@@ -62,7 +62,11 @@ static void tables(void) {
   use(t, CHANGE, 1, @"-1 -1 0 1-1,\x1e"); CHECK(t.selectedRow == 1 && p.changes == 4); use(t, CLICK, 1, @"-1 -1 0 1-1,\x1e"); CHECK(p.clicks == 1 && t.clickedRow == 1 && t.clickedColumn == 0 && p.changes == 4);
   use(t, CHANGE, 4, @"-1 -1 0 4-4,\x1e"); CHECK(p.refused == 1 && t.selectedRow == 1); use(t, CHANGE, 3, @"-1 -1 0 0-3,\x1e"); CHECK(t.numberOfSelectedRows == 4); use(t, CHANGE, 3, @"-1 -1 0 0-3000000,\x1e"); CHECK(t.numberOfSelectedRows <= 4); use(t, CHANGE, 3, @"nonsense"); CHECK(t.numberOfSelectedRows <= 4);
   use(t, CHANGE, 0, @"5 -1 0 \x1e"); CHECK(p.sorts == 1 && [p.rows[0][@"name"] isEqual:@"Anton"]); use(t, CHANGE, 0, @"6 -1 0 \x1e"); CHECK(p.sorts == 2 && [p.rows[0][@"name"] isEqual:@"Row 30"]); CHECK(t.sortDescriptors.count == 1 && !t.sortDescriptors[0].ascending); int clicks = p.clicks; use(t, CLICK, 0, @"6 -1 0 \x1e"); CHECK(p.clicks == clicks); use(t, CLICK, 0, @"6 -1 2 \x1e"); CHECK([p.rows[0][@"on"] boolValue]);
-  use(t, SUBMIT, 0, @"6 -1 1 \x1e""231"); CHECK(p.doubles == 1); t.rowHeight = 28; CHECK([t rowAtPoint:NSMakePoint(5, 28 + 30 * 2 + 1)] == 2 && NSEqualRects([t rectOfRow:2], NSMakeRect(0, 28 + 60, 300, 30)) && [t rowAtPoint:NSMakePoint(5, 3)] == -1);
+  use(t, SUBMIT, 0, @"6 -1 1 \x1e""231"); CHECK(p.doubles == 1);
+  // The action for double clicks goes before editing, the end of editing is no double click.
+  use(t, SUBMIT, 0, @"6 -1 0  0\x1e""Row 30"); CHECK(p.doubles == 2); [t editColumn:0 row:0 withEvent:nil select:YES]; use(t, SUBMIT, 0, @"6 -1 0  0\x1e""New"); CHECK(p.doubles == 2);
+  [t editColumn:0 row:0 withEvent:nil select:YES]; use(t, CLICK, 0, @"6 -1 0  0\x1e"); use(t, SUBMIT, 0, @"6 -1 0  0\x1e""Row 30"); CHECK(p.doubles == 3); t.doubleAction = NULL; t.doubleAction = @selector(open:);
+  t.rowHeight = 28; CHECK([t rowAtPoint:NSMakePoint(5, 28 + 30 * 2 + 1)] == 2 && NSEqualRects([t rectOfRow:2], NSMakeRect(0, 28 + 60, 300, 30)) && [t rowAtPoint:NSMakePoint(5, 3)] == -1);
   NSScrollView *s = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 250, 120)]; s.documentView = t; CHECK(s.documentView == t && NSEqualSizes(t.frame.size, NSMakeSize(250, 120))); [s setFrameSize:NSMakeSize(400, 300)]; CHECK(NSEqualSizes(t.frame.size, NSMakeSize(400, 300)));
 }
 static void trees(void) {

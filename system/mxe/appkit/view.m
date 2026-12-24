@@ -162,7 +162,7 @@ static void placed(NSView *v, int out[4]) { NSRect f = [v _seen]; NSView *p = v-
   // Mouse events come from a canvas as well, so views that want them get one too.
   static const char *mouse[] = {"mouseDown:", "mouseUp:", "mouseDragged:", "mouseMoved:", "rightMouseDown:", "scrollWheel:"}; [self layer]; BOOL wants = kind == KIND_VIEW && ([self _draws] || [self _fillsLayer] || (_layer && ![_layer _empty]) || _context || own(self, @selector(menuForEvent:), [NSView class])); for (int i = 0; i < 6 && kind == KIND_VIEW && !wants; i++) wants = own(self, sel_registerName(mouse[i]), [NSView class]);
   if (wants || _drawable) [self _needCanvas];
-  _empty = [self _isEmpty]; if (_hidden || _empty) control_set(self, SET_VISIBLE, 0); if (_toolTip) control_text(self, TEXT_TOOLTIP, _toolTip); [self _describe];
+  _empty = [self _isEmpty]; if (_hidden || _empty) control_set(self, SET_VISIBLE, 0); if (_toolTip) control_text(self, TEXT_TOOLTIP, _toolTip); [self _describe]; if ([_window firstResponder] == self) control_set(self, SET_FOCUS, 1);
 }
 // The desktop removes everything inside together with a view.
 - (void)_gone { }

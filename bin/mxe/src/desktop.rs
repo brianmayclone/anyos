@@ -76,6 +76,8 @@ mod property {
     pub const FLAT: u32 = 19;
     pub const SCROLL_X: u32 = 20;
     pub const SCROLL_Y: u32 = 21;
+    /// Row times 256 plus column.
+    pub const EDIT_CELL: u32 = 22;
     pub const TEXT: u32 = 1;
     pub const PLACEHOLDER: u32 = 2;
     pub const ITEMS: u32 = 3;
@@ -485,7 +487,10 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
         }
         _ => {
             control.on_event(ui::EVENT_CHANGE, used(action::CHANGE));
-            control.on_event(ui::EVENT_SUBMIT, used(action::SUBMIT));
+            if kind != ui::KIND_TAB_BAR {
+                // For tabs it means that they can be closed.
+                control.on_event(ui::EVENT_SUBMIT, used(action::SUBMIT));
+            }
             control.on_event(ui::EVENT_FOCUS, used(action::FOCUS));
             control.on_event(ui::EVENT_BLUR, used(action::BLUR));
             if kind == ui::KIND_TEXT_AREA {
@@ -505,8 +510,8 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
     Some(())
 }
 
-/// What the user did to a table: order, triangle, column, selected rows and
-/// the text of the cell last used. Numbers are -1 if there is none.
+/// What the user did to a table: order, triangle, column, selected rows,
+/// whether a cell is being edited, and the text of the cell last used. Numbers are -1 if there is none.
 fn table_state(grid: &ui::DataGrid, row: u32, what: i32) -> String {
     let sort = grid.sort_order().map_or(-1, |(column, direction)| (column * 4 + direction) as i32);
     // Told once, and the focus arrives before the change.
@@ -527,7 +532,7 @@ fn table_state(grid: &ui::DataGrid, row: u32, what: i32) -> String {
         out.push_str(&format!("{row_from}-{end},"));
         row_from = end + 1;
     }
-    out.push('\u{1e}');
+    out.push_str(if grid.is_editing() { " 1\u{1e}" } else { " 0\u{1e}" });
     if column >= 0 && row < count {
         let mut cell = vec![0; 4096];
         let length = grid.get_cell(row, column as u32, &mut cell) as usize;
@@ -559,6 +564,9 @@ fn set(p: &Part, what: u32, value: u32) {
         property::HEADER_HEIGHT if table => grid.set_header_height(value.min(256)),
         property::MULTIPLE if table => grid.set_selection_mode((value != 0) as u32),
         property::EDITABLE if table => grid.set_editable_columns(value),
+        property::EDIT_CELL if table => {
+            grid.edit_cell(value / 256, value % 256);
+        }
         // Scrolls there. The program sends its selection again afterwards.
         property::SHOW_ROW if table => grid.set_selected_row(value),
         property::SCROLL_X | property::SCROLL_Y if p.kind == ui::KIND_SCROLL_VIEW => {

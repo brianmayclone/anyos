@@ -114,7 +114,7 @@ PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL sy
   NSMutableDictionary *_pictures; NSImage *_picture; NSColor *_pictureTint; NSSize _pictureSize; // sent ones by row * 256 + column; what the cell just asked for shows
   NSInteger _count, _clickedRow, _clickedColumn, _light, _sizes, _look; NSTableViewColumnAutoresizingStyle _style; NSUInteger _lines; int _order;
   BOOL _own; NSMutableDictionary *_rowViews, *_spare; NSMutableData *_tops; NSInteger _anchor, _pressed; NSPoint _press; BOOL _late; // rows made of views, see rows.m
-  BOOL _stale, _newColumns, _header_used, _many, _emptyAllowed, _reorders, _resizes, _columnsChosen, _types, _stripes, _floats, _saves;
+  BOOL _stale, _newColumns, _header_used, _many, _emptyAllowed, _reorders, _resizes, _columnsChosen, _types, _stripes, _floats, _saves, _typing, _fresh;
 }
 - (void)_columnsChanged;
 - (BOOL)_gives; // rows can be dragged

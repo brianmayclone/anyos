@@ -269,7 +269,7 @@ class Builder:
         sqlite = self.objects("sqlite", [party / "sqlite/sqlite3.c"], ["-DSQLITE_THREADSAFE=2", "-DSQLITE_ENABLE_FTS3", "-DSQLITE_ENABLE_FTS3_PARENTHESIS", "-DSQLITE_ENABLE_FTS5", "-DSQLITE_ENABLE_RTREE",
                                "-DSQLITE_ENABLE_COLUMN_METADATA", "-DSQLITE_ENABLE_SNAPSHOT", "-DSQLITE_ENABLE_PREUPDATE_HOOK", "-DSQLITE_ENABLE_SESSION", "-DSQLITE_ENABLE_MATH_FUNCTIONS", "-DSQLITE_USE_URI",
                                "-DHAVE_USLEEP=1", "-DSQLITE_ENABLE_LOCKING_STYLE=0", "-DSQLITE_TEMP_STORE=1", *self.system])
-        small = {f.stem: self.objects("small", [f], plain) for f in sorted((HERE / "small").glob("*.m"))}
+        small = {f.stem: self.objects("small", [f, *sorted((HERE / "small" / f.stem).glob("*.m"))], plain) for f in sorted((HERE / "small").glob("*.m"))}
         quartz = {n: self.objects("quartz", [HERE / f"quartz/{f}.m" for f in files], plain) for n, files in QUARTZ.items()}
         if ARCH == "arm64":
             jump = self.objects("jump", [HERE / "system/jump-arm64.S"], [])
@@ -391,6 +391,9 @@ class Builder:
         for name in ("network", "remote", "service"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)
+        security = self.root / f"{FRAMEWORKS}/Security.framework/Security".lstrip("/")
+        parts = self.objects("test", [source / "keychain.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants"])
+        run("ld64.lld", *common, *parts, security, core, objc, self.libsystem(parts, [cxx, abi, objc, core, security]), "-o", out / "keychain")
         party = HERE.parent.parent / "third_party"
         net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
         parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])

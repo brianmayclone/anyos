@@ -39,7 +39,8 @@ static void message(uint32_t kind, uint32_t window, const void *data, size_t n, 
 }
 void display_send(uint32_t kind, uint32_t window, const void *data, size_t n) { message(kind, window, data, n, -1); }
 void display_words(uint32_t kind, uint32_t window, int count, ...) { int32_t v[8]; va_list a; va_start(a, count); for (int i = 0; i < count && i < 8; i++) v[i] = va_arg(a, int); va_end(a); message(kind, window, v, (size_t)count * 4, -1); }
-void display_create(uint32_t window, int x, int y, int w, int h, uint32_t flags, const char *title) { size_t n = strnlen(title, 480); char b[512]; int32_t v[5] = {x, y, w, h, (int32_t)flags}; memcpy(b, v, sizeof v); memcpy(b + sizeof v, title, n); message(MESSAGE_CREATE, window, b, sizeof v + n, -1); }
+// A program may give a window its size later; the desktop takes none without one.
+void display_create(uint32_t window, int x, int y, int w, int h, uint32_t flags, const char *title) { size_t n = strnlen(title, 480); char b[512]; int32_t v[5] = {x, y, w > 1 ? w : 1, h > 1 ? h : 1, (int32_t)flags}; memcpy(b, v, sizeof v); memcpy(b + sizeof v, title, n); message(MESSAGE_CREATE, window, b, sizeof v + n, -1); }
 
 // A number block, then text of any length.
 // The desktop refuses longer ones and halves of a character.
