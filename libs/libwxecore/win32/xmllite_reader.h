@@ -13,6 +13,7 @@ typedef struct {
     Input *input;
     XmlTree *tree;
     u16 *strings[5];
+    struct ReaderText *texts; // Everything handed out since the last Read.
     XmlError diagnostic;
 } Reader;
 
@@ -68,12 +69,21 @@ EXPORT CreateXmlReaderInputWithEncodingName(Stream *source, void *allocator, con
     return CreateXmlReaderInputWithEncodingCodePage(source, allocator, code_page(name), hint, base, out);
 }
 
-static void clear_strings(Reader *r) {
-    for (unsigned j = 0; j < 5; ++j) {
-        free(r->strings[j]);
-        r->strings[j] = NULL;
-    }
+typedef struct ReaderText {
+    struct ReaderText *next;
+    u16 text[];
+} ReaderText;
+static void forget_strings(Reader *r) {
+    for (unsigned j = 0; j < 5; ++j) r->strings[j] = NULL;
     r->chunk = 0;
+}
+static void clear_strings(Reader *r) {
+    forget_strings(r);
+    while (r->texts) {
+        ReaderText *next = r->texts->next;
+        free(r->texts);
+        r->texts = next;
+    }
 }
 static u32 set_input(Reader *r, Stream *object) {
     Input *input = NULL;
@@ -287,7 +297,9 @@ static u32 move_attribute(Reader *r, u32 index) {
     u32 count;
     attribute_count(r, &count);
     if (index > count || (!index && !r->attribute)) return 1;
-    clear_strings(r);
+    // Programs compare the values of several attributes of one element.
+    // Their strings stay valid until the next Read.
+    forget_strings(r);
     r->attribute = index;
     return 0;
 }
@@ -349,11 +361,13 @@ static u32 part(Reader *r, u32 field, const u16 **out, u32 *len) {
         case 4: v = n->value; break;
     }
     if (v.len && !r->strings[field]) {
-        u16 *p = malloc((v.len + 1) * 2);
-        if (!p) return NOMEM;
-        __builtin_memcpy(p, v.p, v.len * 2);
-        p[v.len] = 0;
-        r->strings[field] = p;
+        ReaderText *t = malloc(sizeof *t + (v.len + 1) * 2);
+        if (!t) return NOMEM;
+        __builtin_memcpy(t->text, v.p, v.len * 2);
+        t->text[v.len] = 0;
+        t->next = r->texts;
+        r->texts = t;
+        r->strings[field] = t->text;
     }
     *out = v.len ? r->strings[field] : L"";
     if (len) *len = v.len;

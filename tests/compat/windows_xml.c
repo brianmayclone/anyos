@@ -1767,6 +1767,19 @@ static int xmllite(void) {
         !SLOT(r, 25)(r) || release(r))
         return 0;
     if (release(s)) return 0;
+    // Values of one element stay readable while the reader visits its other attributes.
+    static const char pair[] = "<Default Extension=\"rels\" ContentType=\"text\"/>";
+    const W *first;
+    if (CreateStreamOnHGlobal(NULL, 1, &s) ||
+        SLOT(s, 4, const void *, U, U *)(s, pair, sizeof pair - 1, &n) || n != sizeof pair - 1 ||
+        SLOT(s, 5, int64_t, U, void *)(s, 0, 0, NULL) || reader(rid, &r, NULL) ||
+        SLOT(r, 3, Dom *)(r, s) || SLOT(r, 6, U *)(r, &type) || SLOT(r, 8)(r) ||
+        SLOT(r, 16, const W **, U *)(r, &first, &n) || n != 4 || SLOT(r, 9)(r) ||
+        SLOT(r, 14, const W **, U *)(r, &value, &n) || n != 11 || value[0] != 'C' ||
+        SLOT(r, 16, const W **, U *)(r, &value, &n) || n != 4 || value[0] != 't' ||
+        SLOT(r, 11)(r) || first[0] != 'r' || first[1] != 'e' || first[2] != 'l' || first[3] != 's' ||
+        first[4] || release(r) || release(s))
+        return 0;
     static const char bad[] = "<item></other>";
     if (CreateStreamOnHGlobal(NULL, 1, &s) ||
         SLOT(s, 4, const void *, U, U *)(s, bad, sizeof bad - 1, &n) || n != sizeof bad - 1 ||
