@@ -25,13 +25,6 @@ EXPORT u32 SendInput(u32 count, const void *events, int size) {
     return !count || !events || size != 40 ? fail(87) : fail(5);
 }
 
-EXPORT int ImmAssociateContextEx(uintptr_t window, uintptr_t context, u32 flags) {
-    return (void)context, IsWindow(window) && !(flags & ~0x31u);
-}
-EXPORT int ImmGetCompositionStringW(uintptr_t context, u32 kind, void *out, u32 bytes) {
-    return (void)context, (void)kind, (void)out, (void)bytes, 0;
-}
-
 typedef struct { u32 flags; int enable; uintptr_t region; int maximized; } BlurBehind;
 EXPORT u32 DwmEnableBlurBehindWindow(uintptr_t window, const BlurBehind *blur) {
     return !blur ? 0x80070057u : !IsWindow(window) ? 0x80070006u : 0;
