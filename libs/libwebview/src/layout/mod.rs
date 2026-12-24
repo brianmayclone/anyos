@@ -3654,8 +3654,26 @@ fn measure_min_content(
     viewport_w: i32,
 ) -> i32 {
     pseudo.reuse.width(node_id, true, viewport_w, || {
-        min_content_width(dom, styles, pseudo, node_id, images, viewport_w)
+        let width = min_content_width(dom, styles, pseudo, node_id, images, viewport_w, true);
+        let style = &styles[node_id];
+        if style.min_width_content != Some(ContentSize::Max) || !takes_width(dom, styles, pseudo, node_id)
+            || matches!(dom.nodes[node_id].node_type, crate::dom::NodeType::Text(_)) || style.display == Display::None
+        {
+            return width;
+        }
+        width.max(flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w))
     })
+}
+
+/// The minimum content width of a box without regard to its own `width`
+/// (Flexbox 1, section 4.5: content size suggestion).
+pub(super) fn content_min_width(
+    dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node_id: NodeId, images: &ImageCache, viewport_w: i32,
+) -> i32 {
+    if styles[node_id].width.is_none() {
+        return measure_min_content(dom, styles, pseudo, node_id, images, viewport_w);
+    }
+    min_content_width(dom, styles, pseudo, node_id, images, viewport_w, false)
 }
 
 /// Sizes do not apply to inline boxes, unless they are replaced or act as
@@ -3692,6 +3710,7 @@ fn min_content_width(
     node_id: NodeId,
     images: &ImageCache,
     viewport_w: i32,
+    sized: bool,
 ) -> i32 {
     use crate::dom::NodeType;
     let st = &styles[node_id];
@@ -3716,15 +3735,18 @@ fn min_content_width(
     }
 
     // An explicit width is the min-content width. Cells combine both.
-    if let Some(w) = st.width.filter(|&w| w > 0 && st.table_part != TablePart::Cell && takes_width(dom, styles, pseudo, node_id)) {
+    if let Some(w) = st.width.filter(|&w| sized && w > 0 && st.table_part != TablePart::Cell && takes_width(dom, styles, pseudo, node_id)) {
         let edges = st.padding_left + st.padding_right + st.border_left.width + st.border_right.width;
         return if st.box_sizing == BoxSizing::BorderBox { w.max(edges) } else { w.saturating_add(edges) };
+    }
+    let pad_border = inline_edges(st);
+    if let Some(width) = controls::content_width(dom, st, node_id).filter(|_| !sized) {
+        return width.saturating_add(pad_border);
     }
     if let Some(w) = intrinsic_form_control_width(dom, styles, node_id, true) {
         return w;
     }
 
-    let pad_border = inline_edges(st);
     if contains_inline_size(st) {
         return pad_border;
     }
@@ -3765,6 +3787,9 @@ fn min_content_width(
         return max_w;
     }
 
+    if replaced && !sized {
+        return natural_size(dom, node_id, images, st.content_url.as_deref(), st).size.0.saturating_add(pad_border);
+    }
     if replaced {
         return flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);
     }
@@ -3823,7 +3848,8 @@ fn min_content_width(
             width = width.max(line);
         } else {
             line = 0;
-            width = width.max(cw);
+            let margins = if child.display == Display::Inline { 0 } else { child.margin_left + child.margin_right };
+            width = width.max(cw.saturating_add(margins));
         }
     }
     width.saturating_add(pad_border)

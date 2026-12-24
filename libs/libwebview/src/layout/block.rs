@@ -41,6 +41,20 @@ pub(super) fn resolve_definite_block_calc(calc: (i32, i32), containing_height: i
     Some((px100 / 100 + (containing_height.max(0) as i64 * pct100 as i64 / 10000) as i32).max(0))
 }
 
+/// The style of a replaced element whose container already chose its width.
+/// The height follows from it by the ratio.
+fn flexed(style: &ComputedStyle, around: super::replaced::Surroundings, outer: Option<i32>) -> alloc::borrow::Cow<'_, ComputedStyle> {
+    let Some(outer) = outer else { return alloc::borrow::Cow::Borrowed(style) };
+    let mut style = style.clone();
+    let edges = if style.box_sizing == BoxSizing::BorderBox { 0 } else { around.edges.0 };
+    style.width = Some((outer - edges).max(0));
+    (style.width_pct, style.width_calc) = (None, None);
+    (style.width_max_content, style.width_min_content, style.width_fit_content) = (false, false, false);
+    (style.min_width, style.min_width_calc, style.min_width_content) = (0, None, None);
+    (style.max_width, style.max_width_calc, style.max_width_content) = (None, None, None);
+    alloc::borrow::Cow::Owned(style)
+}
+
 fn clamp_auto_width_children_to_parent_content(parent: &mut LayoutBox, styles: &[ComputedStyle]) {
     let display = parent
         .node_id
@@ -703,7 +717,7 @@ fn build_block_fresh(
             ),
         };
         let natural = super::natural_size(dom, node_id, images, None, style);
-        let (content_w, content_h) = super::replaced::used_size(style, natural, around);
+        let (content_w, content_h) = super::replaced::used_size(&flexed(style, around, forced_outer_width), natural, around);
 
         bx.image_src = Some(match tag {
             Some(Tag::Canvas) => crate::canvas_snapshot_key(node_id),
@@ -729,7 +743,7 @@ fn build_block_fresh(
             ),
         };
         let natural = super::natural_size(dom, node_id, images, style.content_url.as_deref(), style);
-        let (content_w, content_h) = super::replaced::used_size(style, natural, around);
+        let (content_w, content_h) = super::replaced::used_size(&flexed(style, around, forced_outer_width), natural, around);
 
         // The browser keeps drawn icons in the image cache.
         bx.image_src = if tag == Some(Tag::Svg) {

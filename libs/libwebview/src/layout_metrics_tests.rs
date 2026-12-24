@@ -3040,6 +3040,44 @@ fn stretched_column_items_keep_their_limits_and_keywords() {
     assert_eq!(widths, [110, 210, 510, 210, 40, 400]);
 }
 
+#[test]
+fn content_minimums_and_margins_count_in_the_width_of_the_parent() {
+    let mut view = WebView::new_headless(800, 600);
+    view.set_html_no_js(r#"<style>body{margin:0}.f{display:flex;width:200px}.w{width:900px}</style>
+        <div class=f><div id=a style="display:flex"><p style="display:flex;min-width:max-content"><img width=30 height=20 style="max-width:100%"></p><i></i></div><p class=w><b style="display:block;width:190px"></b></p></div>
+        <div style="width:min-content" id=b><p style="margin:0 10px 0 5px"><b style="display:block;width:50px"></b></p></div>"#);
+    assert_eq!((rect(&view, "a").2, rect(&view, "b").2), (30, 65));
+}
+
+/// https://www.w3.org/TR/css-flexbox-1/#min-size-auto
+#[test]
+fn flex_items_with_a_width_shrink_to_their_content() {
+    let mut view = WebView::new_headless(800, 600);
+    let item = |tag: &str, css: &str, inside: &str| alloc::format!(
+        "<div style='display:flex;width:600px'><{tag} style='width:500px;{css}'>{inside}</{tag}><p style='width:300px'></p></div>"
+    );
+    let wide = "<b style='display:block;width:450px'></b>";
+    view.set_html_no_js(&["<style>body{margin:0}</style>".into(), item("div", "", ""), item("div", "", wide),
+        item("div", "min-width:500px", ""), item("div", "flex-shrink:0", ""), item("input", "box-sizing:border-box", ""),
+        item("div", "overflow:hidden", wide)].concat());
+    let dom = view.dom().unwrap();
+    let widths: Vec<i32> = (0..dom.nodes.len()).filter(|&id| dom.attr(id, "style").is_some_and(|css| css.starts_with("width:500px")))
+        .map(|id| view.node_bounds(id).unwrap().2).collect();
+    assert_eq!(widths, [375, 450, 500, 500, 376, 375]);
+}
+
+#[test]
+fn percentages_of_flex_items_refer_to_the_container() {
+    let mut view = WebView::new_headless(1000, 600);
+    view.set_html_no_js(r#"<style>*{box-sizing:border-box}body{margin:0}.f{display:flex}i{display:inline-block;width:150px;height:30px;margin:4px}</style>
+        <div class=f><p id=a style="flex:1 1 auto"></p><p id=b style="margin:1% 5%;padding:2%"><i></i></p></div>
+        <div class=f><p style="width:900px"></p><p id=c style="margin:0 5%;min-width:fit-content"><i></i><i></i><i></i></p></div>
+        <div class=f><canvas id=d width=40 height=20 style="flex:1;max-width:50%"></canvas><p style="width:200px"></p></div>"#);
+    let sizes = ["a", "b", "c", "d"].map(|id| (rect(&view, id).0, rect(&view, id).2));
+    assert_eq!(sizes, [(0, 702), (752, 198), (476, 474), (0, 500)]);
+    assert_eq!(rect(&view, "d").3, 250);
+}
+
 /// https://www.w3.org/TR/css-sizing-3/#compressible
 #[test]
 fn a_picture_with_a_percentage_limit_does_not_widen_its_column() {

@@ -77,15 +77,15 @@ fn automatic_minimum(
         Some(Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe | Tag::Input | Tag::Textarea | Tag::Select)
     );
     let (content, specified) = if is_row {
-        let content = super::measure_min_content(dom, styles, pseudo, item.node_id, images, viewport_w);
+        let content = super::content_min_width(dom, styles, pseudo, item.node_id, images, viewport_w);
         let percent = |pct: i32| (available_width as i64 * pct as i64 / 10000) as i32;
         let width = st.width
             .or_else(|| st.width_pct.map(percent))
             .or_else(|| st.width_calc.map(|(px, pct)| px / 100 + percent(pct)));
-        let margins = st.margin_left + st.margin_right;
-        (content + margins, width.map(|width| row_outer_width(st, available_width, width) + margins))
+        let margins = across(st, available_width);
+        (content + percent_padding(st, available_width) + margins, width.map(|width| row_outer_width(st, available_width, width) + margins))
     } else {
-        let margins = st.margin_top + st.margin_bottom;
+        let margins = along(st, available_width);
         let layout = item.layout.get_or_insert_with(|| build_block(
             dom, styles, pseudo, item.node_id, item.column_available, images, viewport_w, container_height.unwrap_or(0),
         ));
@@ -380,6 +380,23 @@ fn has_percent_sized_table_descendant(
         }
     }
     false
+}
+
+/// Margins of an item on both sides, with percentages of the container.
+fn across(st: &ComputedStyle, available: i32) -> i32 {
+    let (_, right, _, left) = crate::style::resolve_margins(st, available);
+    left + right
+}
+
+fn along(st: &ComputedStyle, available: i32) -> i32 {
+    let (top, _, bottom, _) = crate::style::resolve_margins(st, available);
+    top + bottom
+}
+
+/// What percentages add to the padding. Measured content only knows lengths.
+fn percent_padding(st: &ComputedStyle, available: i32) -> i32 {
+    let padding = super::block::resolve_box_padding(st, available);
+    padding.left + padding.right - st.padding_left - st.padding_right
 }
 
 // A flex line reserves the outer width. CSS width, basis and limits
@@ -975,14 +992,10 @@ pub fn layout_flex(
                 None => super::filling_width(dom, item.node_id, st, available_width, None).unwrap_or_else(
                     || measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w)),
             };
-            item.column_available = fit.saturating_add(st.margin_left)
-                .saturating_add(st.margin_right).clamp(0, available_width.max(0));
+            item.column_available = fit.saturating_add(across(st, available_width))
+                .clamp(0, available_width.max(0));
         }
-        let main_margins = if is_row {
-            st.margin_left + st.margin_right
-        } else {
-            st.margin_top + st.margin_bottom
-        };
+        let main_margins = if is_row { across(st, available_width) } else { along(st, available_width) };
         let outer = |width| {
             let size = if is_row { row_outer_width(st, available_width, width) } else { column_outer_height(st, available_width, width) };
             size.saturating_add(main_margins)
@@ -1018,14 +1031,14 @@ pub fn layout_flex(
                             || measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w))
                     }
                 };
-                item.main_base = mc_w + st.margin_left + st.margin_right;
+                item.main_base = mc_w + percent_padding(st, available_width) + main_margins;
             }
         } else {
             if let Some(h) = st.height {
                 item.main_base = outer(h);
             } else {
                 let child_box = if let Some(ps) = item.generated {
-                    let width = (item.column_available - st.margin_left - st.margin_right).max(0);
+                    let width = (item.column_available - across(st, available_width)).max(0);
                     super::block::build_generated_item(ps, width, None, available_width, images, viewport_w)
                 } else {
                     build_block(
@@ -1232,11 +1245,7 @@ pub fn layout_flex(
             let item_main = main_sizes[idx];
             let st = items[i].style(styles);
             // For row flex, child_avail is the resolved main size minus margins.
-            let item_margins = if is_row {
-                st.margin_left + st.margin_right
-            } else {
-                st.margin_top + st.margin_bottom
-            };
+            let item_margins = if is_row { across(st, available_width) } else { along(st, available_width) };
             let child_avail = if is_row {
                 (item_main - item_margins).max(0)
             } else {
@@ -1269,14 +1278,14 @@ pub fn layout_flex(
             });
             let mut child_box = if let Some(ps) = items[i].generated {
                 let width = forced_child_outer_width
-                    .unwrap_or((child_avail - st.margin_left - st.margin_right).max(0));
+                    .unwrap_or((child_avail - across(st, available_width)).max(0));
                 super::block::build_generated_item(
                     ps, width, forced_child_outer_height, available_width, images, viewport_w,
                 )
             } else if let Some(height) = stretch_height {
-                let outer = (height - st.margin_top - st.margin_bottom).max(0);
+                let outer = (height - along(st, available_width)).max(0);
                 super::block::build_block_internal(
-                    dom, styles, pseudo, items[i].node_id, child_avail, images, viewport_w,
+                    dom, styles, pseudo, items[i].node_id, available_width, images, viewport_w,
                     definite_container_height.unwrap_or(0), 0, None,
                     forced_child_outer_width, Some(outer), None, None,
                 )
@@ -1322,7 +1331,7 @@ pub fn layout_flex(
                             styles,
                             pseudo,
                             items[i].node_id,
-                            item_main.max(child_avail),
+                            available_width,
                             images,
                             viewport_w,
                             definite_container_height.unwrap_or(0),
@@ -1363,7 +1372,7 @@ pub fn layout_flex(
                         styles,
                         pseudo,
                         items[i].node_id,
-                        item_main.max(child_avail),
+                        available_width,
                         images,
                         viewport_w,
                         definite_container_height.unwrap_or(0),
@@ -1387,17 +1396,11 @@ pub fn layout_flex(
             // build_block may have set auto margins for block-centering — reset them.
             // The flex positioning code will distribute auto margins later.
             let st = items[i].style(styles);
-            if is_row {
-                // Cross axis = vertical for row flex.
-                // (vertical auto margins are rare, skip for now)
-            } else {
-                // Cross axis = horizontal for column flex.
-                if st.margin_left_auto {
-                    child_box.margin.left = 0;
-                }
-                if st.margin_right_auto {
-                    child_box.margin.right = 0;
-                }
+            if st.margin_left_auto {
+                child_box.margin.left = 0;
+            }
+            if st.margin_right_auto {
+                child_box.margin.right = 0;
             }
 
             // Force the resolved width for items that grew or shrank.
@@ -1411,7 +1414,7 @@ pub fn layout_flex(
                         styles,
                         pseudo,
                         items[i].node_id,
-                        item_main.max(target_w),
+                        available_width,
                         images,
                         viewport_w,
                         definite_container_height.unwrap_or(0),
