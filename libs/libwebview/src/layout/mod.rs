@@ -1726,6 +1726,43 @@ fn self_alignment_offset(align: AlignItems, available: i32, size: i32) -> i32 {
     }
 }
 
+/// How a flex or grid container places a child that is out of flow and has no
+/// insets, as if it were the only item: across and down.
+/// https://www.w3.org/TR/css-flexbox-1/#abspos-items
+fn static_alignment(parent: &ComputedStyle, child: &ComputedStyle) -> Option<(AlignItems, AlignItems)> {
+    use crate::style::{FlexDirection, FlexWrap, JustifyContent};
+    let flip = |align, reversed: bool| match align {
+        AlignItems::Center => AlignItems::Center,
+        AlignItems::FlexEnd if reversed => AlignItems::FlexStart,
+        AlignItems::FlexEnd => AlignItems::FlexEnd,
+        _ if reversed => AlignItems::FlexEnd,
+        _ => AlignItems::FlexStart,
+    };
+    let cross = child.align_self.filter(|_| !child.align_self_is_normal).unwrap_or(parent.align_items);
+    let rtl = parent.direction == Direction::Rtl;
+    match parent.display {
+        Display::Flex | Display::InlineFlex => {
+            let main = match parent.justify_content {
+                JustifyContent::Center | JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => AlignItems::Center,
+                JustifyContent::FlexEnd => AlignItems::FlexEnd,
+                _ => AlignItems::FlexStart,
+            };
+            let swapped = parent.flex_wrap == FlexWrap::WrapReverse;
+            Some(match parent.flex_direction {
+                FlexDirection::Row => (flip(main, rtl), flip(cross, swapped)),
+                FlexDirection::RowReverse => (flip(main, !rtl), flip(cross, swapped)),
+                FlexDirection::Column => (flip(cross, swapped != rtl), main),
+                FlexDirection::ColumnReverse => (flip(cross, swapped != rtl), flip(main, true)),
+            })
+        }
+        Display::Grid | Display::InlineGrid => {
+            let inline = child.justify_self.filter(|_| !child.justify_self_is_normal).unwrap_or(parent.justify_items);
+            Some((flip(inline, rtl), flip(cross, false)))
+        }
+        _ => None,
+    }
+}
+
 fn resolve_inline_alignment(
     keyword: Option<InlineAxisAlignment>,
     fallback_keyword: Option<InlineAxisAlignment>,
@@ -1903,9 +1940,14 @@ fn resolve_absolute_alignment_rec(
     let parent_content_abs_x = abs_x + bx.border_left_width + bx.padding.left;
     let parent_content_abs_y = abs_y + bx.border_top_width + bx.padding.top;
     let parent_border_abs_x = abs_x;
-    let parent_border_abs_y = abs_y;
     let parent_border_w = bx.width;
-    let parent_border_h = bx.height;
+    // Flex and grid containers may have grown since they placed the child.
+    let container = bx.node_id.map(|id| &styles[id])
+        .filter(|style| matches!(style.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid));
+    let content_size = (
+        (bx.width - bx.border_left_width - bx.border_right_width - bx.padding.left - bx.padding.right).max(0),
+        (bx.height - bx.border_top_width - bx.border_bottom_width - bx.padding.top - bx.padding.bottom).max(0),
+    );
     let mut before = None;
     let mut after = None;
     if let Some(id) = bx.node_id.filter(|_| holds_generated_boxes(bx)) {
@@ -1982,6 +2024,18 @@ fn resolve_absolute_alignment_rec(
                         style.align_self.unwrap_or(AlignItems::Stretch)
                     };
 
+                    let item = container.and_then(|parent| static_alignment(parent, style));
+                    // The grid area is the padding box if the grid contains the child.
+                    let whole = container.is_some_and(|parent| parent.position != Position::Static
+                        && matches!(parent.display, Display::Grid | Display::InlineGrid));
+                    let (static_start_abs_x, static_start_abs_y, static_size_x, static_size_y) = if whole {
+                        (next_cb_abs_x, next_cb_abs_y, next_cb_w, next_cb_h)
+                    } else if item.is_some() {
+                        (parent_content_abs_x, parent_content_abs_y, content_size.0, content_size.1)
+                    } else {
+                        (static_start_abs_x, static_start_abs_y, static_size_x, static_size_y)
+                    };
+
                     let resolve_axis = |start_auto: bool,
                                         end_auto: bool,
                                         start: i32,
@@ -1992,6 +2046,7 @@ fn resolve_absolute_alignment_rec(
                                         auto_margin_start: bool,
                                         auto_margin_end: bool,
                                         normal_start_align: AlignItems,
+                                        item_align: Option<AlignItems>,
                                         cb_start_abs: i32,
                                         cb_size: i32,
                                         static_start_abs: i32,
@@ -2035,7 +2090,7 @@ fn resolve_absolute_alignment_rec(
                             let available = static_size.max(0);
                             static_start_abs + *margin_start
                                 + self_alignment_offset(
-                                    normal_start_align,
+                                    item_align.unwrap_or(normal_start_align),
                                     available,
                                     *size + *margin_start + *margin_end,
                                 )
@@ -2074,8 +2129,8 @@ fn resolve_absolute_alignment_rec(
                     // again if shrink-to-fit changed, before resolving right.
                     if let Some(id) = child.node_id.filter(|_| {
                         !is_fixed && has_auto_width(style)
-                            && (in_anchor || matches!(style.display, Display::Flex | Display::InlineFlex))
-                            && (left.is_some() != right.is_some())
+                            && (in_anchor || item.is_some() || matches!(style.display, Display::Flex | Display::InlineFlex))
+                            && (left.is_some() != right.is_some() || item.is_some() && left.is_none())
                             && horizontal_cb_size != parent_border_w
                     }) {
                         let available = horizontal_cb_size
@@ -2112,6 +2167,7 @@ fn resolve_absolute_alignment_rec(
                         style.margin_left_auto,
                         style.margin_right_auto,
                         justify,
+                        item.map(|item| item.0),
                         if is_fixed { 0 } else { next_cb_abs_x },
                         horizontal_cb_size,
                         static_start_abs_x,
@@ -2152,6 +2208,7 @@ fn resolve_absolute_alignment_rec(
                         style.margin_top_auto,
                         style.margin_bottom_auto,
                         align,
+                        item.map(|item| item.1),
                         if is_fixed { 0 } else { next_cb_abs_y },
                         vertical_cb_size,
                         static_start_abs_y,
@@ -4059,6 +4116,33 @@ fn measure_abs_auto_width(
     let (_, right, _, left) = resolve_margins(style, max_width);
     content.max(pad_border).saturating_add(left).saturating_add(right)
         .min(max_width).max(1)
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn positioned_children_of_flex_and_grid_containers() {
+    // Boxes as Chrome computes them.
+    for (container, child, expected) in [
+        ("display:flex", "", (54, 11, 32, 20)),
+        ("display:flex", "right:16px", (544, 11, 32, 20)),
+        ("display:flex", "left:5px;top:7px", (9, 8, 32, 20)),
+        ("display:flex;justify-content:center;align-items:center", "", (265, 32, 32, 20)),
+        ("display:flex;justify-content:center;align-items:center", "bottom:4px", (265, 56, 32, 20)),
+        ("display:flex;justify-content:space-between", "align-self:center", (54, 32, 32, 20)),
+        ("display:flex;flex-direction:row-reverse", "", (476, 11, 32, 20)),
+        ("display:flex;flex-direction:column;align-items:center", "", (265, 11, 32, 20)),
+        ("display:grid;justify-items:center;align-items:end", "", (282, 60, 32, 20)),
+        ("display:grid;justify-items:center;align-items:end", "display:flex;right:16px", (544, 60, 32, 20)),
+    ] {
+        let mut view = crate::WebView::new_headless(900, 547);
+        view.set_html_no_js(&format!(r#"<style>body {{ margin:0 }}
+            #b {{ position:relative; width:594px; height:80px; padding:10px 84px 6px 50px; box-sizing:border-box }}
+            #d {{ position:absolute; margin:1px 2px 0 4px }} i {{ display:block; width:32px; height:20px }}</style>
+            <div id=b style="{container}"><b>x</b><div id=d style="{child}"><i></i></div></div>"#));
+        let dom = view.dom().unwrap();
+        let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("d")).unwrap();
+        assert_eq!(view.node_bounds(node), Some(expected), "{container} / {child}");
+    }
 }
 
 #[cfg(all(test, feature = "host"))]

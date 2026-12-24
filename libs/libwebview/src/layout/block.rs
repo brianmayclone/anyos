@@ -1188,7 +1188,6 @@ pub(super) fn append_out_of_flow_children(
     viewport_w: i32,
 ) {
     let child_ids = pseudo.children(dom, node_id);
-    let parent_style = &styles[node_id];
     for &abs_id in child_ids {
         let abs_style = &styles[abs_id];
         if abs_style.display == Display::None {
@@ -1209,16 +1208,14 @@ pub(super) fn append_out_of_flow_children(
             (parent.height - parent.padding.top - parent.padding.bottom - parent.border_top_width - parent.border_bottom_width)
                 .max(0);
 
-        // An absolutely positioned flex group anchored on only one
-        // horizontal side uses shrink-to-fit even in flex/grid parents.
-        // Lay its children out at that width before resolving the inset.
+        // Width of the containing block if this is the box that makes it.
+        // `resolve_absolute_alignment` corrects everything else.
         let left = resolve_inset(abs_style.left_offset, abs_style.left_calc, content_w, true);
         let right = resolve_inset(abs_style.right_offset, abs_style.right_calc, content_w, true);
-        let sizing_width = if abs_style.position == Position::Absolute
-            && matches!(abs_style.display, Display::Flex | Display::InlineFlex)
-            && super::has_auto_width(abs_style) && left.is_some() != right.is_some()
-        {
-            let available = content_w.saturating_sub(left.or(right).unwrap_or(0)).max(0);
+        let shrinks = super::has_auto_width(abs_style) && (left.is_none() || right.is_none());
+        let sizing_width = if shrinks {
+            let available = (parent.width - parent.border_left_width - parent.border_right_width)
+                .saturating_sub(left.or(right).unwrap_or(0)).max(0);
             super::measure_abs_auto_width(dom, styles, pseudo, abs_id, images, viewport_w, available)
         } else {
             content_w
@@ -1226,43 +1223,13 @@ pub(super) fn append_out_of_flow_children(
         let mut abs_box = build_block(
             dom, styles, pseudo, abs_id, sizing_width, images, viewport_w, content_h,
         );
-
-        let mut static_x = content_x;
-        let mut static_y = content_y;
-
-        match parent_style.display {
-            Display::Flex | Display::InlineFlex => {
-                if matches!(
-                    parent_style.flex_direction,
-                    crate::style::FlexDirection::Row | crate::style::FlexDirection::RowReverse
-                ) {
-                    static_y += match abs_style.align_self.unwrap_or(parent_style.align_items) {
-                        crate::style::AlignItems::Center => (content_h - abs_box.height).max(0) / 2,
-                        crate::style::AlignItems::FlexEnd => (content_h - abs_box.height).max(0),
-                        _ => 0,
-                    };
-                } else {
-                    static_x += match abs_style.align_self.unwrap_or(parent_style.align_items) {
-                        crate::style::AlignItems::Center => (content_w - abs_box.width).max(0) / 2,
-                        crate::style::AlignItems::FlexEnd => (content_w - abs_box.width).max(0),
-                        _ => 0,
-                    };
-                }
-            }
-            Display::Grid | Display::InlineGrid => {
-                static_x += match abs_style.justify_self.unwrap_or(parent_style.justify_items) {
-                    crate::style::AlignItems::Center => (content_w - abs_box.width).max(0) / 2,
-                    crate::style::AlignItems::FlexEnd => (content_w - abs_box.width).max(0),
-                    _ => 0,
-                };
-                static_y += match abs_style.align_self.unwrap_or(parent_style.align_items) {
-                    crate::style::AlignItems::Center => (content_h - abs_box.height).max(0) / 2,
-                    crate::style::AlignItems::FlexEnd => (content_h - abs_box.height).max(0),
-                    _ => 0,
-                };
-            }
-            _ => {}
+        if shrinks {
+            super::shrink_abs_box_to_contents(&mut abs_box);
         }
+
+        // Where it stands without insets follows once the parent is finished.
+        let static_x = content_x + parent.padding.left;
+        let static_y = content_y + parent.padding.top;
 
         let abs_left = left;
         let abs_top = resolve_inset(abs_style.top, abs_style.top_calc, content_h, content_h > 0);
