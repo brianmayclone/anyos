@@ -2026,7 +2026,7 @@ fn resolve_absolute_alignment_rec(
 
                     let item = container.and_then(|parent| static_alignment(parent, style));
                     // The grid area is the padding box if the grid contains the child.
-                    let whole = container.is_some_and(|parent| parent.position != Position::Static
+                    let whole = !is_fixed && container.is_some_and(|parent| parent.position != Position::Static
                         && matches!(parent.display, Display::Grid | Display::InlineGrid));
                     let (static_start_abs_x, static_start_abs_y, static_size_x, static_size_y) = if whole {
                         (next_cb_abs_x, next_cb_abs_y, next_cb_w, next_cb_h)
