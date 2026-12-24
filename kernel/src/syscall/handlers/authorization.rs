@@ -32,10 +32,15 @@ pub(crate) const WINDOWS_RUNTIME: u32 = 2;
 /// Drivers that the owner of the computer built. They run in the kernel, so
 /// every change needs an answer of its own, also from an administrator.
 pub(crate) const OWN_DRIVERS: u32 = 7;
+/// The applications of this computer, which every account starts.
+pub(crate) const APPLICATIONS: u32 = 9;
 pub(crate) const INSTALL_DRIVER: u32 = 7;
 pub(crate) const REMOVE_DRIVER: u32 = 8;
 /// Only this program asks for them.
 const DRIVERCTL: u32 = 13;
+/// LXE Manager, App Store and LXE; and WXE. See `protected::system_image`.
+const LINUX_TOOLS: [u32; 3] = [1, 2, 4];
+const WINDOWS_TOOL: u32 = 5;
 /// What the question is about, a text that ends with 0.
 type Subject = [u8; 64];
 
@@ -118,12 +123,27 @@ fn scope(action: u32) -> u32 {
         1 | 3 | 4 | 5 => LINUX_RUNTIME,
         2 | 6 => WINDOWS_RUNTIME,
         INSTALL_DRIVER | REMOVE_DRIVER => OWN_DRIVERS,
+        APPLICATIONS => APPLICATIONS,
         _ => 0,
     }
 }
 
 pub(crate) fn allowed(action: u32) -> bool {
     unasked(action) || granted(|r| scope(r.action) == action)
+}
+
+/// Whether the caller may change `/Applications`. The tools of LXE publish the
+/// programs of an approved installation there. WXE brings the start menu of
+/// Windows there after every installer, which an account may run for itself.
+pub(crate) fn applications() -> bool {
+    if allowed(APPLICATIONS) {
+        return true;
+    }
+    if scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::AnyOs {
+        return false;
+    }
+    scheduler::current_system_image() == WINDOWS_TOOL
+        || granted(|r| scope(r.action) == LINUX_RUNTIME && LINUX_TOOLS.contains(&r.image))
 }
 
 /// Whether driverctl may make this change to this driver.

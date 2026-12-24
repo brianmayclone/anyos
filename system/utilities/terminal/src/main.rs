@@ -2392,6 +2392,14 @@ struct Shell {
     script_depth: u32,
 }
 
+/// The home folder of the account, which cannot create files in `/`.
+fn start_folder() -> String {
+    let mut buf = [0u8; 256];
+    let len = anyos_std::env::get("HOME", &mut buf) as usize;
+    let home = buf.get(..len).and_then(|home| core::str::from_utf8(home).ok()).unwrap_or("/");
+    String::from(if home.starts_with('/') && fs::read_dir(home).is_ok() { home } else { "/" })
+}
+
 impl Shell {
     fn new() -> Self {
         let mut history = libshellcommon::History::new();
@@ -2399,7 +2407,7 @@ impl Shell {
         Shell {
             line: libshellcommon::InputLine::new(),
             history,
-            cwd: String::from("/"),
+            cwd: start_folder(),
             aliases: Vec::new(),
             bg_jobs: Vec::new(),
             next_job_id: 1,
@@ -6609,8 +6617,9 @@ fn main() {
 
     // Load environment
     let aliases = load_dotenv();
-    anyos_std::env::set("PWD", "/");
-    fs::chdir("/");
+    let folder = start_folder();
+    anyos_std::env::set("PWD", &folder);
+    fs::chdir(&folder);
 
     // Compute initial grid size from canvas (using profile font size)
     let (init_cw, init_ch) = cell_dims_for_font(active_profile.font_size);

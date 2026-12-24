@@ -7,7 +7,7 @@
 //! `Contents` it gets the three files that anyOS expects of an application:
 //! `Info.conf`, `Icon.ico` and `Launch`. It is prepared in a hidden folder
 //! and appears under its name only when it is complete.
-use anyos_std::{format, fs, println, process, Box, String, Vec};
+use anyos_std::{authorization::Action, format, fs, println, process, Box, String, Vec};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use libdmg::{pkg::{self, Inside, Scratch}, udif, xar::Archive, Error, Kind, Source, Volume};
 use libmxecore::{signature::{self, Signature}, App, Entry};
@@ -289,6 +289,7 @@ pub fn install_all(volume: &Volume, apps: &[(App, Signature)], progress: &Progre
     if let Some(message) = unsuitable(apps) {
         return Err(message);
     }
+    let _approval = Action::Applications.request().map_err(String::from)?;
     let paths = apps.iter().map(|(app, _)| install_app(volume, app, progress)).collect();
     fs::sync();
     paths
@@ -452,6 +453,7 @@ pub fn program(app: &str) -> Result<String> {
 
 pub fn uninstall(app: &str) -> Result<()> {
     let path = bundle(app)?;
+    let _approval = Action::Applications.request().map_err(String::from)?;
     // Out of sight first: an interrupted removal leaves no broken application.
     let stage = format!("{}/.mxe-{}", APPLICATIONS, process::getpid());
     if fs::rename(&path, &stage) != 0 {

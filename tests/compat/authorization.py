@@ -1,5 +1,6 @@
 """Run native authorization and WXE checks in isolated, offline anyOS guests."""
 import argparse
+import os
 from pathlib import Path
 import secrets
 import shutil
@@ -59,17 +60,7 @@ def check_user(guest, mouse):
     guest.wait(b"APPROVAL_SCOPED_OK", 10)
     guest.wait(guest.done, 5)
     time.sleep(1)
-    guest.enter("wxe setup")
-    time.sleep(2)
-    guest.screenshot("windows")
-    mouse((405, 505), "left-down", "left-up")
-    guest.wait(guest.done.replace(b"code=0 ", b"code=1 "), 15)
-    time.sleep(1)
-    guest.enter("wxe setup")
-    time.sleep(2)
-    mouse((651, 496), "left-down", "left-up")
-    guest.wait(guest.done, 45)
-    time.sleep(1)
+    # The system start has set up WXE, so this asks nobody.
     guest.command("wxe setup", timeout=10)
     guest.screenshot("runtime")
 
@@ -89,7 +80,8 @@ def main():
         work = Path(tmp)
         root = work / "root"
         disk = work / "guest.img"
-        shutil.copytree(build / "sysroot", root, symlinks=True)
+        # Links are enough: only the new probe is written.
+        shutil.copytree(build / "sysroot", root, symlinks=True, copy_function=os.link)
         build_probe(build, work, root / "System/bin/authtest")
         subprocess.run([
             build / "buildsystem/mkimage", "--uefi", "--bootloader", build / "bootx64.efi",

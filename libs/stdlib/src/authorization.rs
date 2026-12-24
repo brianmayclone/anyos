@@ -16,6 +16,8 @@ pub enum Action {
     /// so only driverctl may ask, and administrators are asked as well.
     InstallDriver = 7,
     RemoveDriver = 8,
+    /// Install, replace or remove an application in `/Applications`.
+    Applications = 9,
 }
 
 const WAIT: u32 = 1;
@@ -95,6 +97,7 @@ impl Prompt {
             6 => Action::WindowsRepair,
             7 => Action::InstallDriver,
             8 => Action::RemoveDriver,
+            9 => Action::Applications,
             _ => return None,
         };
         let mut subject = [0u8; 64];

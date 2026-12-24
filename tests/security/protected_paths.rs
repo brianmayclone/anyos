@@ -10,6 +10,10 @@ mod syscall {
             pub const LINUX_RUNTIME: u32 = 1;
             pub const WINDOWS_RUNTIME: u32 = 2;
             pub const OWN_DRIVERS: u32 = 7;
+            pub const APPLICATIONS: u32 = 9;
+            pub fn applications() -> bool {
+                false
+            }
             pub fn allowed(_: u32) -> bool {
                 false
             }
@@ -20,12 +24,19 @@ mod syscall {
     }
 }
 mod task {
+    pub mod capabilities {
+        pub const CAP_MANAGE_PERMS: u32 = 1;
+    }
     pub mod scheduler {
+        use super::capabilities;
         pub fn current_system_image() -> u32 {
             0
         }
         pub fn current_thread_uid() -> u16 {
             1000
+        }
+        pub fn current_thread_capabilities() -> u32 {
+            capabilities::CAP_MANAGE_PERMS
         }
     }
 }
@@ -81,11 +92,16 @@ mod vfs {
     pub mod protected;
     #[test]
     fn users_cannot_change_or_cover_system_folders() {
-        for p in ["/System/init", "/System/Drivers", "/boot"] {
+        for p in ["/System/init", "/System/Drivers", "/boot", "/x", "/Applications", "/Users", "/media/x"] {
             assert_eq!(protected::change(p), Err(FsError::PermissionDenied));
             assert_eq!(protected::mount(p), Err(FsError::PermissionDenied));
         }
-        assert_eq!(protected::change("/System/users/perm/1000/app"), Ok(()));
+        for p in ["/Applications/A.app", "/applications/a/B.app/Launch"] {
+            assert_eq!(protected::change(p), Err(FsError::PermissionDenied));
+        }
+        for p in ["/System/users/perm/1000/app", "/tmp/a", "/Users/a/b", "/mnt/usb/a", "/Volumes/x/a"] {
+            assert_eq!(protected::change(p), Ok(()));
+        }
         assert_eq!(protected::mount("/System/var/lxe/rootfs/mnt"), Ok(()));
         assert_eq!(protected::mount("/Volumes/x"), Ok(()));
     }

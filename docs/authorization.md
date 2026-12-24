@@ -48,6 +48,15 @@ attestation of arbitrary installed software.
 |---|---|
 | Linux setup, repair, package maintenance or removal | Shared LXE runtime files, package databases and metadata |
 | Windows setup, update or repair | Shared WXE database, Windows system libraries in System32 and SysWOW64 |
+| Applications for all users | `/Applications`, without the system programs that the kernel identifies |
+
+What lies directly in `/`, and the folders `/boot`, `/Libraries`, `/media`,
+`/install`, `/src` and most of `/System` belong to administrators. No approval
+opens them. Below `/Users`, `/tmp` and on other volumes the rights of the folder
+decide. LXE Manager, the App Store and LXE may also publish the programs of an
+approved Linux installation in `/Applications`. WXE brings the start menu of
+Windows there without a question, because an account can run an installer for
+itself.
 
 The distinct purposes share one filesystem boundary per runtime. A grant
 covers the corresponding protected tree for its lifetime. It does not

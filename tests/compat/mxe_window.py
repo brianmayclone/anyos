@@ -41,6 +41,9 @@ def exercise(guest, socket):
         guest.wait(rb"MXE_IMAGE_CONFIRM", 60)
         time.sleep(.6)
         click(*PRIMARY)
+        time.sleep(2)
+        guest.screenshot("approval")
+        click(*APPROVE)
         guest.wait(rb"MXE_IMAGE_SAVED", 90)
         guest.screenshot("installed")
         click(*SECOND)
@@ -62,6 +65,7 @@ def exercise(guest, socket):
 PRIMARY = (690, 554)
 SECOND = (564, 554)
 ALLOW = (640, 610)
+APPROVE = (620, 505)  # the question for an administrator
 PARTS = {"host": "/System/mxe/bin/mxe-host", "command": "/System/bin/mxe",
          "finder": "/Applications/Finder.app/Finder"}
 

@@ -1,11 +1,14 @@
 //! Additional gates for machine-wide runtime maintenance. Existing DAC checks
 //! remain in force. Classify the backing path after private mount translation.
 use super::{vfs_lock, FileDescriptor, FsError};
-use crate::syscall::handlers::authorization::{self, LINUX_RUNTIME, OWN_DRIVERS, WINDOWS_RUNTIME};
+use crate::syscall::handlers::authorization::{self, APPLICATIONS, LINUX_RUNTIME, OWN_DRIVERS, WINDOWS_RUNTIME};
 
 const SYSTEM_PARENT: u32 = u32::MAX;
 
-const IMAGES: [(&str, u32); 10] = [
+/// Folders of `/` that ship with the system, beside those with rules of their own.
+const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
+
+const IMAGES: [(&str, u32); 12] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -16,6 +19,8 @@ const IMAGES: [(&str, u32); 10] = [
     ("/System/bin/keyringd", 11),
     ("/System/bin/spoold", 12),
     ("/System/bin/driverctl", 13),
+    ("/Applications/Settings.app/Settings", 14),
+    ("/System/bin/mxe", 15),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.
@@ -58,14 +63,17 @@ fn classify(path: &str) -> Option<u32> {
                 return Some(SYSTEM_PARENT);
             }
         }
-        return None;
+        // The folder itself, or an application or a folder in it.
+        return Some(if parts.next().is_none() { SYSTEM_PARENT } else { APPLICATIONS });
     }
     // The boot volume and shared libraries run in every process.
-    if system.eq_ignore_ascii_case("boot") || system.eq_ignore_ascii_case("Libraries") {
+    if SHIPPED.iter().any(|d| system.eq_ignore_ascii_case(d)) {
         return Some(SYSTEM_PARENT);
     }
     if !system.eq_ignore_ascii_case("System") {
-        return None;
+        // Only administrators change what is directly in `/`. Below, the rights
+        // of the folder decide, as in `/Users`, `/tmp` and other volumes.
+        return parts.next().is_none().then_some(SYSTEM_PARENT);
     }
     let Some(var) = parts.next() else {
         return Some(SYSTEM_PARENT);
@@ -219,6 +227,9 @@ fn own_grants(path: &str, uid: u16) -> bool {
 
 fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
     if let Some(action) = action {
+        if action == APPLICATIONS {
+            return if authorization::applications() { Ok(()) } else { Err(FsError::PermissionDenied) };
+        }
         if !authorization::allowed(action)
             && (tools.is_empty() || !authorization::cache_worker(tools))
         {
@@ -249,7 +260,8 @@ pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
             .and_then(Option::as_ref)
             .ok_or(FsError::BadFd)?;
         let path = file.name();
-        if may_grant(path, uid) {
+        // Files without a place in the tree have no folder to protect.
+        if !path.contains('/') || may_grant(path, uid) {
             return Ok(());
         }
         (scope(path), cache_builder(path))
@@ -301,9 +313,13 @@ mod tests {
         for p in [
             "/System", "/system/init", "/System/Drivers/nt/a/b.sys", "/System/bin/ls",
             "/System/etc/svc/logd", "/System/users/passwd", "/boot/kernel.bin", "/Libraries/libfont.so",
-            "/System/shared/../lib/x",
+            "/System/shared/../lib/x", "/hello", "/Users", "/tmp", "/tmp/../x", "/Applications", "/media/a", "/SRC/a/b",
+            "/Applications/Terminal.app/Terminal", "/Applications/terminal.app",
         ] {
             assert_eq!(scope(p), Some(SYSTEM_PARENT), "{p}");
+        }
+        for p in ["/Applications/A.app", "/applications/B/c.app/Info.conf", "/Applications/.mxe-7", "/Applications/Terminal.app/x"] {
+            assert_eq!(scope(p), Some(APPLICATIONS), "{p}");
         }
         for p in ["/System/Drivers/dev", "/system/drivers/DEV/list"] {
             assert_eq!(scope(p), Some(OWN_DRIVERS), "{p}");
@@ -311,7 +327,7 @@ mod tests {
         for p in ["/System/Drivers", "/System/Drivers/devices/a", "/System/Drivers/modules/dev"] {
             assert_eq!(scope(p), Some(SYSTEM_PARENT), "{p}");
         }
-        for p in ["/System/shared/vmmanager/layout.conf", "/System/user_mimetypes.json", "/Users/a/System/x", "/tmp/x", "/Systems"] {
+        for p in ["/System/shared/vmmanager/layout.conf", "/System/user_mimetypes.json", "/Users/a/System/x", "/tmp/x", "/dev/null", "/mnt/usb/x", "/data/x"] {
             assert_eq!(scope(p), None, "{p}");
         }
         for p in [

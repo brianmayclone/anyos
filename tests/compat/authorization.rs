@@ -42,6 +42,7 @@ fn main() {
     fs::close(fd);
     assert_eq!(fs::rename(temp, FILE), ERROR);
     assert_eq!(fs::unlink(temp), 0);
+    system_folders(temp);
     println!("APPROVAL_DENY_READY");
     assert!(LinuxRuntime.request().is_err());
     assert_eq!(fs::open(FILE, WRITE), ERROR);
@@ -50,6 +51,8 @@ fn main() {
     assert_eq!(process::getuid(), uid);
     assert!(LinuxRuntime.allowed() && !WindowsRuntime.allowed());
     assert_eq!(fs::open(OTHER, WRITE), ERROR);
+    // This program is not one of the LXE tools that publish applications.
+    assert_eq!(fs::mkdir("/Applications/approval-test.app"), ERROR);
     let fd = fs::open(FILE, WRITE);
     assert_ne!(fd, ERROR);
     assert_eq!(fs::write(fd, b"abc"), 3);
@@ -64,4 +67,28 @@ fn main() {
     assert_eq!(fs::unlink(FILE), ERROR);
     assert_eq!(fs::read_to_vec(FILE).unwrap(), b"abc");
     println!("APPROVAL_SCOPED_OK");
+}
+
+/// Everybody starts what is in `/Applications`, and `/` holds the system.
+fn system_folders(temp: &str) {
+    for dir in ["/approval-test", "/Applications/approval-test.app", "/applications/approval-test", "/Libraries/approval-test"] {
+        assert_eq!(fs::open(dir, WRITE), ERROR, "{}", dir);
+        assert_eq!(fs::mkdir(dir), ERROR, "{}", dir);
+        assert_eq!(fs::symlink("/tmp", dir), ERROR, "{}", dir);
+    }
+    for path in ["/Applications/Calculator.app", "/Applications", "/tmp", "/Users", "/media"] {
+        assert_eq!(fs::rename(path, "/tmp/approval-moved"), ERROR, "{}", path);
+        assert_eq!(fs::chmod(path, 0xFFF), ERROR, "{}", path);
+    }
+    assert_eq!(fs::unlink("/Applications/Calculator.app/Info.conf"), ERROR);
+    assert_eq!(fs::open("/Applications/Calculator.app/Info.conf", fs::O_WRITE), ERROR);
+    // What belongs to users stays open.
+    for dir in ["/tmp/approval-test", "/Users/Shared/approval-test"] {
+        assert_eq!(fs::mkdir(dir), 0, "{}", dir);
+        let file = anyos_std::format!("{}/a", dir);
+        assert!(fs::write_bytes(&file, b"abc").is_ok());
+        assert_eq!(fs::rename(&file, temp), 0);
+        assert_eq!(fs::unlink(temp), 0);
+        assert_eq!(fs::unlink(dir), 0);
+    }
 }

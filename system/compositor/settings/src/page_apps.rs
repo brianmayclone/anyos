@@ -18,6 +18,8 @@ use ui::Widget;
 
 use crate::layout;
 
+mod removal;
+
 // ── Capability bit definitions (must match kernel) ──────────────────────────
 
 const CAP_FILESYSTEM: u32 = 1 << 0;
@@ -479,7 +481,8 @@ fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
             i18n::t("The program is deleted. Your documents stay."),
             i18n::t("Uninstall"),
             move || {
-                match remove_program(&bundle) {
+                let id = id.clone();
+                removal::start(&bundle, move |result| match result {
                     Ok(()) => {
                         permissions::perm_delete(&id);
                         card.remove();
@@ -487,48 +490,11 @@ fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
                     Err(reason) => {
                         ui::MessageBox::show(ui::MessageBoxType::Alert, i18n::t(reason), None);
                     }
-                }
+                });
             },
         );
     });
     Some(button)
-}
-
-/// The package a program was installed with, from the records of apkg.
-fn owning_package(records: &str, bundle: &str) -> Option<String> {
-    let records = anyos_std::json::Value::parse(records).ok()?;
-    let owner = records["packages"].as_object()?.iter().find(|(_, package)| {
-        package["files"].as_array().is_some_and(|files| {
-            files.iter().filter_map(|file| file.as_str()).any(|file| {
-                file.strip_prefix(bundle).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-            })
-        })
-    });
-    owner.map(|(name, _)| String::from(name))
-}
-
-/// apkg removes what it installed and refuses if another package needs it.
-fn remove_program(bundle: &str) -> Result<(), &'static str> {
-    let owner = || {
-        let records = fs::read_to_string("/System/etc/apkg/installed.json").ok()?;
-        owning_package(&records, bundle)
-    };
-    if let Some(name) = owner() {
-        let command = format!("apkg remove {} -y", name);
-        let child = process::spawn("/System/bin/apkg", &command);
-        if child != u32::MAX {
-            process::waitpid(child);
-        }
-        if owner().is_some() {
-            return Err("The program was not removed. Another package may need it.");
-        }
-    }
-    // Also the empty folders that apkg leaves behind.
-    if fs::lstat(bundle, &mut [0; 7]) != 0 || fs::remove_tree(bundle) {
-        Ok(())
-    } else {
-        Err("The program could not be removed completely.")
-    }
 }
 
 // ── Window destroy helper ───────────────────────────────────────────────────
