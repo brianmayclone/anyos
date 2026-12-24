@@ -98,6 +98,7 @@ pub unsafe extern "C" fn sandbox_init_with_parameters(_rules: *const c_char, _fl
     if let Some(name) = parameters.get("CRASH_PORT").and_then(|n| CString::new(n).ok()) {
         super::port::bootstrap::keep(&name);
     }
+    crate::debug!("sandbox: this process gives up its rights");
     crate::arm64::leave_cache();
     if libc::syscall(CONFINE, rules.as_ptr(), rules.len()) == 0 {
         return 0;

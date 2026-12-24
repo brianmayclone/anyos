@@ -318,6 +318,10 @@ pub unsafe extern "C" fn sigaction(signal: c_int, new: *const u8, old: *mut u8) 
             native.sa_flags &= !libc::SA_ONSTACK;
         }
         native.sa_sigaction = match handler {
+            0 if crate::debug() && matches!(linux, libc::SIGSEGV | libc::SIGBUS | libc::SIGILL | libc::SIGFPE) => {
+                native.sa_flags |= libc::SA_SIGINFO | libc::SA_NODEFER;
+                fault as *const () as usize
+            }
             0 => libc::SIG_DFL,
             1 => libc::SIG_IGN,
             _ => {
