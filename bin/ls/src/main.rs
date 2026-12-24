@@ -523,42 +523,18 @@ fn main() {
         return;
     }
 
-    // Enable color if --color is passed explicitly, or if $TERM is set (auto-detect terminal).
-    let mut term_buf = [0u8; 32];
-    let term_len = anyos_std::env::get("TERM", &mut term_buf);
-    let has_term = term_len != u32::MAX && term_len > 0;
-    let color = raw.contains("--color") || has_term;
-    // Strip --color from args so the standard parser doesn't choke on it
-    let mut cleaned_buf = [0u8; 256];
-    let parse_raw = if color {
-        // Remove "--color" from the raw string by copying without it
-        let mut dst = 0;
-        let src = raw.as_bytes();
-        let mut i = 0;
-        while i < src.len() {
-            if i + 7 <= src.len() && &src[i..i + 7] == b"--color" {
-                i += 7;
-                // skip trailing space
-                if i < src.len() && src[i] == b' ' {
-                    i += 1;
-                }
-            } else {
-                if dst < cleaned_buf.len() {
-                    cleaned_buf[dst] = src[i];
-                    dst += 1;
-                }
-                i += 1;
-            }
-        }
-        core::str::from_utf8(&cleaned_buf[..dst]).unwrap_or(raw)
-    } else {
-        raw
-    };
-    let args = anyos_std::args::parse(parse_raw, b"");
+    // Columns and colors are for a terminal, programs and files get plain
+    // lines. The argument parser does not know --color.
+    let terminal = anyos_std::fs::isatty(1) == 1;
+    let words = anyos_std::args::tokenize(raw);
+    let color = terminal || words.iter().any(|word| word == "--color");
+    let plain: anyos_std::Vec<_> = words.into_iter().filter(|word| word != "--color").collect();
+    let plain = anyos_std::shell::join(&plain);
+    let args = anyos_std::args::parse(&plain, b"");
 
     let long = args.has(b'l');
     let all = args.has(b'a');
-    let one_per_line = args.has(b'1');
+    let one_per_line = args.has(b'1') || !terminal;
     let human = args.has(b'h');
     let sort_size = args.has(b'S');
     let reverse = args.has(b'r');

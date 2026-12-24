@@ -2776,15 +2776,11 @@ impl Shell {
                 // Default args for specific commands (e.g. ls defaults to cwd)
                 if bg_tokens.is_empty() {
                     if bg_cmd == "ls" {
-                        bg_tokens.push(String::from("--color"));
                         bg_tokens.push(String::from(self.cwd.as_str()));
                     }
                 } else if bg_cmd == "ls" && bg_tokens.iter().all(|t| t.starts_with('-')) {
                     // ls with only flags, no path — append cwd
-                    bg_tokens.insert(0, String::from("--color"));
                     bg_tokens.push(String::from(self.cwd.as_str()));
-                } else if bg_cmd == "ls" {
-                    bg_tokens.insert(0, String::from("--color"));
                 }
 
                 // Resolve command path:

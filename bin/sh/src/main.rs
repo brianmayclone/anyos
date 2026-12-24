@@ -115,8 +115,13 @@ fn foreground(
         stdin = input.pipe;
     } else if terminal::active() {
         stdin = ipc::pipe_create(&format!("sh:in:{}", process::getpid()));
+    } else if redirect.is_some() {
+        // Only with an input of its own can one output of a program go to a
+        // file and the other one to the terminal.
+        stdin = shell::create_job_pipe();
+        ipc::pipe_set_eof(stdin);
     }
-    let keys = if input.is_some() { 0 } else { stdin };
+    let keys = if input.is_some() || !terminal::active() { 0 } else { stdin };
     let (tid, output) = shell::spawn_job(path, args, pipe, stdin, input.is_some(), redirect);
     let status = if tid == 0 || tid >= process::STOPPED {
         ipc::pipe_close(pipe);

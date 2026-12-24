@@ -1,6 +1,6 @@
 //! Variables, `~` and whole argument lists.
 
-use crate::shell_line::{split_marked, unmark, LITERAL};
+use crate::shell_line::{split_marked, tokenize, unmark, LITERAL, QUOTED};
 use crate::{env, format, process, String, Vec};
 use super::arithmetic::eval_arithmetic;
 use super::glob::expand_globs_vec;
@@ -26,13 +26,38 @@ pub fn expand_tilde(token: &str) -> String {
     }
 }
 
+/// Between the words of an inserted text, see [`expand_args`].
+const FIELD: char = '\u{3}';
+
 /// Expand `$VAR`, `${VAR}`, `$(cmd)`, `` `cmd` ``, `$$`, `$?` in a single token.
 pub fn expand_vars(token: &str) -> String {
+    expand_inserted(token, false)
+}
+
+/// Puts a mark before the characters that a later expansion would replace.
+fn literal(text: &str) -> String {
+    let mut marked = String::new();
+    for c in text.chars() {
+        if "~*?[".contains(c) {
+            marked.push(LITERAL);
+        }
+        marked.push(c);
+    }
+    marked
+}
+
+/// With `fields`, white space of a text inserted outside of quotes becomes
+/// [`FIELD`]. Text inserted inside of quotes is never changed any more.
+fn expand_inserted(token: &str, fields: bool) -> String {
     let bytes = token.as_bytes();
     let len = bytes.len();
     let mut result = String::new();
     let mut i = 0;
     while i < len {
+        let quoted = bytes[i] == QUOTED as u8 && i + 1 < len;
+        i += quoted as usize;
+        let inserts = matches!(bytes[i], b'$' | b'`');
+        let before = result.len();
         if bytes[i] == LITERAL as u8 && i + 1 < len {
             // Quoted: the mark stays for the expansions that follow.
             result.push(LITERAL);
@@ -192,6 +217,14 @@ pub fn expand_vars(token: &str) -> String {
             result.push(c);
             i += c.len_utf8();
         }
+        if inserts && (quoted || fields) {
+            let text = result.split_off(before);
+            if quoted {
+                result.push_str(&literal(&text));
+            } else {
+                result.extend(text.chars().map(|c| if matches!(c, ' ' | '\t' | '\n') { FIELD } else { c }));
+            }
+        }
     }
     result
 }
@@ -221,7 +254,7 @@ fn expand_braced_param(expr: &str) -> String {
                 ":=" | "=" => {
                     if use_default {
                         let expanded = expand_vars(word);
-                        env::set(name, &expanded);
+                        env::set(name, &unmark(&expanded));
                         expanded
                     } else {
                         value.unwrap_or_default()
@@ -261,7 +294,27 @@ pub(super) fn read_env(name: &str) -> Option<String> {
 }
 
 fn expand_vars_vec(tokens: Vec<String>) -> Vec<String> {
-    tokens.into_iter().map(|t| expand_vars(&t)).collect()
+    let mut words = Vec::new();
+    for token in tokens {
+        if matches!(token.trim_start_matches(QUOTED), "$@" | "$*") {
+            // The arguments of a script, each one a word as it was given.
+            let args = read_env("@").unwrap_or_default();
+            words.extend(tokenize(&args).iter().map(|arg| literal(arg)));
+            continue;
+        }
+        let expanded = expand_inserted(&token, true);
+        if expanded.contains(FIELD) {
+            words.extend(expanded.split(FIELD).filter(|word| !word.is_empty()).map(String::from));
+        } else {
+            words.push(expanded);
+        }
+    }
+    words
+}
+
+/// Expand a text that stays one word, such as a value or the name of a file.
+pub(super) fn expand_word(text: &str) -> String {
+    unmark(&expand_tilde(&expand_vars(&split_marked(text).concat())))
 }
 
 fn expand_tildes_vec(tokens: Vec<String>) -> Vec<String> {

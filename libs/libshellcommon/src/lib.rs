@@ -474,14 +474,14 @@ fn run_shell_stmt(
             }
         }
         ShellStmt::Case { word, arms } => {
-            let expanded = executor.expand_words(word);
-            let subject_buf;
-            let subject = if let Some(first) = expanded.first() {
-                first.as_str()
+            // The text between "case" and "in" stays one word, as in quotes.
+            let subject = if word.contains(['"', '\'']) {
+                executor.expand_words(word)
             } else {
-                subject_buf = String::new();
-                subject_buf.as_str()
+                executor.expand_words(&format!("\"{}\"", word))
             };
+            let subject = subject.join(" ");
+            let subject = subject.as_str();
             for (patterns, body) in arms {
                 if patterns
                     .iter()

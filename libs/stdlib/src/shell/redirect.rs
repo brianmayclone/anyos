@@ -1,7 +1,19 @@
 //! Files behind `>`, `>>` and `2>`.
 
-use crate::shell_line::Redirect;
-use crate::{fs, ipc, process};
+use super::expand::expand_word;
+use crate::shell_line::{self, InputRedirect, Redirect};
+use crate::{fs, ipc, process, String};
+
+/// Takes `>`, `>>`, `2>` and the like out of a line. The name of the file can
+/// have quotes and variables.
+pub fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
+    shell_line::parse_redirects(line, cwd, &expand_word)
+}
+
+/// The same for `< file`.
+pub fn parse_input_redirect(line: &str, cwd: &str) -> (String, Option<InputRedirect>) {
+    shell_line::parse_input_redirect(line, cwd, &expand_word)
+}
 
 /// Creates the file of a redirect. It is there even if nothing is printed.
 pub fn open_redirect(redirect: &mut Option<Redirect>) {

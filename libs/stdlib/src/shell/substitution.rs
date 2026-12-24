@@ -1,7 +1,7 @@
 //! `$(command)`.
 
 use crate::{ipc, process, String, Vec};
-use super::{create_job_pipe, join};
+use super::{create_job_pipe, join, InputFeed};
 
 /// Run `cmd` in a shell of its own and return its output without the line
 /// ends at the end.
@@ -12,9 +12,12 @@ pub fn capture_command_output(cmd: &str) -> String {
     }
     let pipe_id = create_job_pipe();
     let args = join(&[String::from("sh"), String::from("-c"), String::from(cmd)]);
-    let tid = process::spawn_piped("/System/bin/sh", &args, pipe_id);
+    // Plain streams: no terminal, so programs print neither colors nor columns.
+    let input = InputFeed::new(Vec::new());
+    let tid = process::spawn_streams("/System/bin/sh", &args, pipe_id, input.pipe);
     if tid == 0 || tid >= process::STOPPED {
         ipc::pipe_close(pipe_id);
+        ipc::pipe_close(input.pipe);
         return String::new();
     }
     let mut output = Vec::new();
@@ -37,6 +40,7 @@ pub fn capture_command_output(cmd: &str) -> String {
         process::sleep(2);
     }
     ipc::pipe_close(pipe_id);
+    ipc::pipe_close(input.pipe);
     let mut output = String::from_utf8_lossy(&output).into_owned();
     while output.ends_with('\n') {
         output.pop();

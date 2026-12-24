@@ -505,16 +505,8 @@ impl ShellState {
         }
 
         // Default args for ls
-        if bg_cmd == "ls" {
-            if bg_tokens.is_empty() {
-                bg_tokens.push(String::from("--color"));
-                bg_tokens.push(String::from(self.cwd.as_str()));
-            } else if bg_tokens.iter().all(|t| t.starts_with('-')) {
-                bg_tokens.insert(0, String::from("--color"));
-                bg_tokens.push(String::from(self.cwd.as_str()));
-            } else {
-                bg_tokens.insert(0, String::from("--color"));
-            }
+        if bg_cmd == "ls" && bg_tokens.iter().all(|t| t.starts_with('-')) {
+            bg_tokens.push(String::from(self.cwd.as_str()));
         }
 
         let path = shell::resolve_cmd_path(bg_cmd, &self.cwd);

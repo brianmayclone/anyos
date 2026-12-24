@@ -7,6 +7,10 @@ use alloc::vec::Vec;
 /// Only used between [`split_marked`] and [`unmark`].
 pub(crate) const LITERAL: char = '\u{1}';
 
+/// Stands before `$` or a backquote inside of double quotes: what is inserted
+/// there stays one word.
+pub(crate) const QUOTED: char = '\u{2}';
+
 /// Tokenize a shell command line respecting POSIX quoting rules.
 ///
 /// - Single quotes `'...'`: literal content, no escaping.
@@ -25,16 +29,19 @@ pub(crate) fn split_marked(input: &str) -> Vec<String> {
 
 /// Remove the marks after all expansions.
 pub(crate) fn unmark(token: &str) -> String {
-    token.chars().filter(|&c| c != LITERAL).collect()
+    token.chars().filter(|c| !matches!(*c, LITERAL | QUOTED)).collect()
 }
 
 fn split(input: &str, mark: bool) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
-    let mut chars = input.chars().filter(|&c| !mark || c != LITERAL).peekable();
+    let mut chars = input.chars().filter(|c| !mark || !matches!(*c, LITERAL | QUOTED)).peekable();
     let mut token = String::new();
     let mut quote = None;
     while let Some(c) = chars.next() {
         let next = chars.peek().copied();
+        if mark && quote == Some('"') && matches!(c, '$' | '`') {
+            token.push(QUOTED);
+        }
         // A command to insert is one piece with its spaces and quotes.
         if mark && quote != Some('\'') && (c == '`' || (c == '$' && next == Some('('))) {
             token.push(c);
@@ -154,12 +161,12 @@ mod tests {
 
     #[test]
     fn quoted_characters_are_marked() {
-        let marked = |line: &str| split_marked(line).join("|").replace(LITERAL, "^");
-        assert_eq!(marked("a '$x' \"$x\" $x \\$x"), "a|^$x|$x|$x|^$x");
+        let marked = |line: &str| split_marked(line).join("|").replace(LITERAL, "^").replace(QUOTED, "\"");
+        assert_eq!(marked("a '$x' \"$x\" $x \\$x"), "a|^$x|\"$x|$x|^$x");
         assert_eq!(marked("-name '*.rs' \"*.rs\" *.rs \\*.rs"), "-name|^*.rs|^*.rs|*.rs|^*.rs");
         assert_eq!(marked("'~/a' ~/a \"\\$x \\n\" 'a'*"), "^~/a|~/a|^$x \\n|a*");
         assert_eq!(marked("\"it's\" 'say \"$x\"' `a` '`a`'"), "it's|say \"^$x\"|`a`|^`a^`");
-        assert_eq!(marked("a $(echo 'b c' (d) e) \"$(f g)\" `h i`j '$(k l)'"), "a|$(echo 'b c' (d) e)|$(f g)|`h i`j|^$(k l)");
+        assert_eq!(marked("a $(echo 'b c' (d) e) \"$(f g)\" `h i`j '$(k l)'"), "a|$(echo 'b c' (d) e)|\"$(f g)|`h i`j|^$(k l)");
         assert_eq!(split_marked("'$ä' ü\\*").iter().map(|t| unmark(t)).collect::<Vec<_>>(), ["$ä", "ü*"]);
         assert_eq!(tokenize("'$a' \"\\$b\" end\\"), ["$a", "\\$b", "end\\"]);
     }

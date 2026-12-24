@@ -27,15 +27,15 @@ mod resolve;
 mod substitution;
 
 pub use crate::shell_line::{
-    parse_input_redirect, parse_redirects, split_logical_operators, split_pipe_segments, tokenize,
-    unquoted, InputRedirect, LogicalOp, Redirect,
+    split_logical_operators, split_pipe_segments, tokenize, unquoted, InputRedirect, LogicalOp,
+    Redirect,
 };
 pub use expand::{assignment, expand_args, expand_tilde, expand_vars};
 pub use glob::{glob_match, has_glob_chars};
 pub use pipeline::{
     create_job_pipe, has_pipe, run_pipeline, run_pipeline_err, spawn_job, InputFeed, PipelineResult,
 };
-pub use redirect::{open_redirect, write_redirect, FileOutput};
+pub use redirect::{open_redirect, parse_input_redirect, parse_redirects, write_redirect, FileOutput};
 pub use resolve::{resolve_cmd_path, resolve_from_applications, resolve_from_path};
 pub use substitution::capture_command_output;
 

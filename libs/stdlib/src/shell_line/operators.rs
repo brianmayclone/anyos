@@ -77,6 +77,6 @@ mod tests {
         assert_eq!(split("x=$(a; (b); c); d"), list(&[(None, "x=$(a; (b); c)"), (Semicolon, "d")]));
         assert_eq!(split("echo $(a; b"), list(&[(None, "echo $(a"), (Semicolon, "b")]));
         assert_eq!(split_pipe_segments("a '|' \"$(b | c)\" | d \\| e|"), ["a '|' \"$(b | c)\" ", " d \\| e", ""]);
-        assert!(parse_redirects("echo $(ls > a) `ls 2> b`", "/").1.is_none());
+        assert!(parse_redirects("echo $(ls > a) `ls 2> b`", "/", &|word| word.into()).1.is_none());
     }
 }

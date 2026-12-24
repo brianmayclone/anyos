@@ -123,16 +123,8 @@ pub fn run_pipeline_err(
         }
 
         // Inject cwd for bare `ls`
-        if cmd == "ls" {
-            if arg_tokens.is_empty() {
-                arg_tokens.push(String::from("--color"));
-                arg_tokens.push(String::from(cwd));
-            } else if arg_tokens.iter().all(|t| t.starts_with('-')) {
-                arg_tokens.insert(0, String::from("--color"));
-                arg_tokens.push(String::from(cwd));
-            } else {
-                arg_tokens.insert(0, String::from("--color"));
-            }
+        if cmd == "ls" && arg_tokens.iter().all(|t| t.starts_with('-')) {
+            arg_tokens.push(String::from(cwd));
         }
 
         let path = resolve_cmd_path(cmd, cwd);

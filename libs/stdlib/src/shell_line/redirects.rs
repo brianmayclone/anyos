@@ -1,6 +1,6 @@
 //! `<`, `>`, `>>` and `2>`.
 
-use super::words::{tokenize, unquoted};
+use super::words::unquoted;
 use alloc::format;
 use alloc::string::String;
 
@@ -26,21 +26,21 @@ fn find_unquoted(line: &str, pattern: &str) -> Option<usize> {
     line.match_indices(pattern).map(|(pos, _)| pos).find(|&pos| plain[pos])
 }
 
-/// Split "file rest". The name of the file can have quotes.
-fn split_target(text: &str) -> (String, &str) {
+/// Split "file rest". `expand` makes the name of the file out of the word.
+fn split_target<'a>(text: &'a str, expand: &dyn Fn(&str) -> String) -> (String, &'a str) {
     let plain = unquoted(text);
     let end = text
         .char_indices()
         .find(|&(i, c)| c.is_whitespace() && plain[i])
         .map_or(text.len(), |(i, _)| i);
-    (tokenize(&text[..end]).concat(), text[end..].trim())
+    (expand(&text[..end]), text[end..].trim())
 }
 
 /// Strip output redirect operators from `line` and return (clean_cmd, redirect).
 ///
 /// Handles: `>`, `>>`, `2>`, `2>>`, `1>`, `1>>`, `2>&1` (merged to stdout).
 /// Relative paths are resolved against `cwd`.
-pub fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
+pub(crate) fn parse_redirects(line: &str, cwd: &str, expand: &dyn Fn(&str) -> String) -> (String, Option<Redirect>) {
     // Check longer patterns first to avoid partial matches
     let patterns: &[(&str, bool)] = &[
         ("2>>", true),
@@ -59,10 +59,10 @@ pub fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
 
             // 2>&1: errors already go the same way as the output.
             if pattern == "2>&1" {
-                return parse_redirects(format!("{} {}", cmd_part, after).trim_end(), cwd);
+                return parse_redirects(format!("{} {}", cmd_part, after).trim_end(), cwd, expand);
             }
 
-            let (target, rest) = split_target(after);
+            let (target, rest) = split_target(after, expand);
             if target.is_empty() {
                 continue;
             }
@@ -89,7 +89,7 @@ pub fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
 }
 
 /// Strip input redirect `< file` from `line`. Returns (clean_cmd, redirect).
-pub fn parse_input_redirect(line: &str, cwd: &str) -> (String, Option<InputRedirect>) {
+pub(crate) fn parse_input_redirect(line: &str, cwd: &str, expand: &dyn Fn(&str) -> String) -> (String, Option<InputRedirect>) {
     let bytes = line.as_bytes();
     let plain = unquoted(line);
     for i in 0..bytes.len() {
@@ -106,7 +106,7 @@ pub fn parse_input_redirect(line: &str, cwd: &str) -> (String, Option<InputRedir
         }
 
         let cmd_part = line[..i].trim();
-        let (target, rest) = split_target(line[i + 1..].trim());
+        let (target, rest) = split_target(line[i + 1..].trim(), expand);
         if target.is_empty() {
             continue;
         }
@@ -133,7 +133,16 @@ fn resolve_redirect_path(target: &str, cwd: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::words::tokenize;
     use super::*;
+
+    fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
+        super::parse_redirects(line, cwd, &|word| tokenize(word).concat())
+    }
+
+    fn parse_input_redirect(line: &str, cwd: &str) -> (String, Option<InputRedirect>) {
+        super::parse_input_redirect(line, cwd, &|word| tokenize(word).concat())
+    }
 
     #[test]
     fn redirects_ignore_quoted_operators() {
