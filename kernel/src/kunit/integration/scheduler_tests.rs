@@ -177,6 +177,8 @@ pub static SUITE: TestSuite = TestSuite {
             name: "reject_before_switch",
             run: scheduler::scheduling_tests::reject_before_switch,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase { name: "kernel_threads_take_interrupts", run: kernel_threads_take_interrupts },
         TestCase {
             name: "reaper_frees_unwatched_helper",
             run: test_reaper_frees_unwatched_helper,
@@ -393,4 +395,23 @@ fn test_reaper_keeps_atomic_current_tid(ctx: &mut TestContext) {
         scheduler::kunit_reaper_keeps_atomic_current_tid(),
         "terminated thread is not reaped while any CPU still has it as atomic current TID",
     );
+}
+
+/// A kernel thread can be interrupted from its first instruction on.
+#[cfg(target_arch = "x86_64")]
+fn kernel_threads_take_interrupts(ctx: &mut TestContext) {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static SEEN: AtomicU32 = AtomicU32::new(0);
+    extern "C" fn look() {
+        SEEN.store(1 + crate::arch::hal::interrupts_enabled() as u32, Ordering::Release);
+    }
+    SEEN.store(0, Ordering::Release);
+    ctx.expect_true(crate::task::scheduler::spawn_worker(look, 100, "kunit/irq") != 0, "thread");
+    let start = crate::arch::hal::timer_current_ticks();
+    while SEEN.load(Ordering::Acquire) == 0
+        && crate::arch::hal::timer_current_ticks().wrapping_sub(start) < 2000
+    {
+        crate::task::scheduler::schedule();
+    }
+    ctx.expect_eq(SEEN.load(Ordering::Acquire), 2, "it starts with interrupts on");
 }

@@ -236,8 +236,17 @@ fn pause(attempts: &mut u32) {
     if scheduler::current_tid() > 0 && crate::arch::hal::interrupts_enabled() {
         scheduler::contention_backoff(attempts);
     } else {
-        core::hint::spin_loop();
+        spin();
     }
+}
+
+/// Without interrupts this processor still has to answer the others, which may
+/// wait for it before they release what is missing here.
+fn spin() {
+    if !crate::arch::hal::interrupts_enabled() {
+        crate::arch::x86::smp::poll_tlb_shootdown();
+    }
+    core::hint::spin_loop();
 }
 
 /// The controller publishes a slot by flipping its phase bit. A volatile
@@ -685,7 +694,7 @@ impl Drive {
                 self.recover(queue, mask);
                 start = now();
             } else if waited < SPIN || !sleeps {
-                core::hint::spin_loop();
+                spin();
             } else if queue.interrupts.load(Ordering::Relaxed) {
                 queue.sleep(mask);
             } else {

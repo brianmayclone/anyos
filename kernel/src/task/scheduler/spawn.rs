@@ -14,6 +14,21 @@ pub(crate) fn spawn_worker(entry: extern "C" fn(), priority: u8, name: &str) -> 
     spawn_kernel(entry, priority, name, Thread::new_worker)
 }
 
+// The switch to a new thread keeps interrupts off. A kernel thread that went on
+// like this could not be interrupted while it waits for a lock or a device, and
+// whoever holds the lock may wait for the same processor.
+#[cfg(target_arch = "x86_64")]
+core::arch::global_asm!(
+    ".global kernel_thread_start",
+    "kernel_thread_start:",
+    "sti",
+    "jmp rbx",
+);
+#[cfg(target_arch = "x86_64")]
+extern "C" {
+    fn kernel_thread_start();
+}
+
 fn spawn_kernel(
     entry: extern "C" fn(),
     priority: u8,
@@ -25,10 +40,17 @@ fn spawn_kernel(
         // Allocate the Thread object BEFORE acquiring SCHEDULER. The object
         // comes from the task::Thread slab cache, keeping scheduler metadata
         // isolated from the general heap.
-        let thread = match build(entry, priority, name).and_then(alloc_thread_box) {
+        #[allow(unused_mut)]
+        let mut thread = match build(entry, priority, name).and_then(alloc_thread_box) {
             Some(thread) => thread,
             None => return 0,
         };
+        #[cfg(target_arch = "x86_64")]
+        {
+            thread.context.rbx = entry as *const () as u64;
+            thread.context.rip = kernel_thread_start as *const () as u64;
+            thread.context.checksum = thread.context.compute_checksum();
+        }
         crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_SPAWN);
         let mut sched = SCHEDULER.lock();
         let sched = match sched.as_mut() {
