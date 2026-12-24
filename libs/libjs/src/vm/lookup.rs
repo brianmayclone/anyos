@@ -105,7 +105,7 @@ fn find_in(receiver: &JsObject, name: &str, hash: u32) -> Found {
 }
 
 /// Class statics keep their accessors under a prefixed name.
-fn has_static_accessor(function: &JsFunction, name: &str) -> bool {
+pub(super) fn has_static_accessor(function: &JsFunction, name: &str) -> bool {
     const PREFIX: &[u8] = b"__get_";
     if function.own_props.is_empty() {
         return false;

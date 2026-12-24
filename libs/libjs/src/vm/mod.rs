@@ -282,6 +282,8 @@ pub struct Vm {
     native_code: crate::native::Arena,
     #[cfg(target_arch = "x86_64")]
     pub(crate) native_after: u32,
+    /// What `Symbol.species` of the built-in classes is, and its hidden name.
+    species_getter: Option<(JsStr, JsValue)>,
     /// The getter that machine code found when it ended at a property.
     pub(crate) getter: Option<JsValue>,
     /// The function whose machine code gave control away last. It may still
@@ -478,6 +480,7 @@ impl Vm {
             frames: Vec::new(),
             spare_locals: Vec::new(),
             getter: None,
+            species_getter: None,
             left_code: None,
             names: Default::default(),
             library: None,
@@ -5363,9 +5366,10 @@ impl Vm {
         // Static getters on Function objects (class constructors).
         if let JsValue::Function(fn_rc) = val {
             let f = fn_rc.borrow();
-            let getter_key = alloc::format!("__get_{}", key);
-            if let Some(getter) = f.own_props.get(&getter_key) {
-                return Some(getter.clone());
+            if lookup::has_static_accessor(&f, key) {
+                if let Some(getter) = f.own_props.get(&alloc::format!("__get_{}", key)) {
+                    return Some(getter.clone());
+                }
             }
             if f.own_props.contains_key(key) || matches!(key, "name" | "length" | "prototype") {
                 return None;

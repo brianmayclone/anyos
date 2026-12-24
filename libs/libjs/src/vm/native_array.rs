@@ -1254,6 +1254,9 @@ fn is_ordinary_array_ctor(vm: &Vm, ctor: &JsValue) -> bool {
 }
 
 pub(super) fn array_species_create(vm: &mut Vm, original: &JsValue, length: usize) -> Option<JsValue> {
+    if matches!(original, JsValue::Array(array) if super::dense::usual_species(vm, &array.borrow())) {
+        return Some(JsValue::Array(Rc::new(RefCell::new(JsArray { length, ..JsArray::new() }))));
+    }
     let is_array = is_array_value(vm, original)?;
     if !is_array {
         let mut arr = JsArray::new();
@@ -1701,6 +1704,9 @@ fn concat_append_spread(
 }
 
 pub fn array_concat(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if let Some(joined) = super::dense::concat(vm, args) {
+        return joined;
+    }
     if !require_object_coercible(vm) {
         return JsValue::Undefined;
     }

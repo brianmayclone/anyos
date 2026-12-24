@@ -1397,6 +1397,10 @@ impl Regex {
         let last = if self.flags.sticky { start_index } else { len };
         let last = if self.start.anchored { last.min(start_index) } else { last };
         for i in start_index..=last {
+            // Most positions end here. That should not take a call.
+            if !self.start.fits(chars, i) {
+                continue;
+            }
             if state.remaining == 0 {
                 break;
             }

@@ -1633,10 +1633,11 @@ impl Vm {
     /// `get [Symbol.species]` answers with the constructor it is read from.
     fn init_species(&mut self) {
         let getter = native_fn("get [Symbol.species]", |vm, _| vm.current_this.clone());
+        let hidden = alloc::format!("__get_{}", native_symbol::WELL_KNOWN_SPECIES);
+        self.species_getter = Some((hidden.clone().into(), getter.clone()));
         for name in ["Array", "ArrayBuffer", "Map", "Promise", "RegExp", "Set"] {
             if let JsValue::Function(ctor) = self.globals.borrow().get(name) {
-                ctor.borrow_mut().own_props.insert(
-                    alloc::format!("__get_{}", native_symbol::WELL_KNOWN_SPECIES).into(), getter.clone());
+                ctor.borrow_mut().own_props.insert(hidden.clone().into(), getter.clone());
             }
         }
     }

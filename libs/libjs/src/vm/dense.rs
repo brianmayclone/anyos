@@ -15,6 +15,53 @@ fn this_array(vm: &Vm) -> Option<Rc<RefCell<JsArray>>> {
     (own.properties.is_empty() && own.elements.len() == own.length).then(|| array.clone())
 }
 
+/// Whether copies of this array are ordinary arrays. That takes the standard
+/// constructor with the `Symbol.species` it came with.
+pub(super) fn usual_species(vm: &Vm, array: &JsArray) -> bool {
+    if !vm.plain_array(array) {
+        return false;
+    }
+    let proto = vm.array_proto.borrow();
+    let Some(JsValue::Function(constructor)) = proto.properties.get("constructor").map(|property| &property.value) else {
+        return false;
+    };
+    let constructor = constructor.borrow();
+    let Some((name, JsValue::Function(original))) = &vm.species_getter else { return false };
+    constructor.prototype.as_ref().is_some_and(|own| Rc::ptr_eq(own, &vm.array_proto))
+        && matches!(constructor.own_props.get(name), Some(JsValue::Function(getter)) if Rc::ptr_eq(getter, original))
+}
+
+/// Joins arrays without gaps and primitive values.
+pub(super) fn concat(vm: &Vm, args: &[JsValue]) -> Option<JsValue> {
+    let first = this_array(vm)?;
+    if !usual_species(vm, &first.borrow()) {
+        return None;
+    }
+    let mut count = first.borrow().length;
+    for arg in args {
+        count += match arg {
+            JsValue::Array(array) => {
+                let array = array.borrow();
+                if array.elements.len() != array.length || !vm.plain_array(&array) {
+                    return None;
+                }
+                array.length
+            }
+            JsValue::Object(_) | JsValue::Function(_) | JsValue::Empty => return None,
+            _ => 1,
+        };
+    }
+    let mut values = Vec::with_capacity(count);
+    values.extend(first.borrow().elements.values().cloned());
+    for arg in args {
+        match arg {
+            JsValue::Array(array) => values.extend(array.borrow().elements.values().cloned()),
+            value => values.push(value.clone()),
+        }
+    }
+    Some(JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(values)))))
+}
+
 /// A position argument whose conversion cannot run script.
 fn index(value: Option<&JsValue>, missing: usize, len: usize) -> Option<usize> {
     match value {
