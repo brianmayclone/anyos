@@ -33,3 +33,11 @@ static void present(void *info, const uint32_t *pixels, int w, int h) {
 - (BOOL)isAsynchronous { return _follows; } - (void)setAsynchronous:(BOOL)y { if (y == _follows) return; _follows = y; [_beat invalidate]; _beat = nil; if (y) { __block CAOpenGLLayer *me = self; _beat = [NSTimer timerWithTimeInterval:1 / 60. repeats:YES block:^(NSTimer *t) { [me _beat:t]; }]; [[NSRunLoop mainRunLoop] addTimer:_beat forMode:NSRunLoopCommonModes]; } }
 - (CGColorSpaceRef)colorspace { return _space; } - (void)setColorspace:(CGColorSpaceRef)s { CGColorSpaceRetain(s); CGColorSpaceRelease(_space); _space = s; } - (BOOL)wantsExtendedDynamicRangeContent { return NO; } - (void)setWantsExtendedDynamicRangeContent:(BOOL)y { }
 @end
+
+// Draws layers into a texture. Nothing here can, so programs get none.
+@interface CARenderer : NSObject
+@end
+@implementation CARenderer
++ (id)rendererWithCGLContext:(void *)c options:(NSDictionary *)o { return nil; }
++ (id)rendererWithMTLTexture:(id)t options:(NSDictionary *)o { return nil; }
+@end

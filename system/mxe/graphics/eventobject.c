@@ -2,6 +2,7 @@
 // make them but not send them, because the input belongs to the desktop.
 #include "../foundation/type.h"
 #include <CoreGraphics/CGEvent.h>
+#include <stdarg.h>
 #include <time.h>
 
 enum { FIELDS = 200, MOST_TEXT = 20 };
@@ -66,3 +67,23 @@ void CGEventKeyboardGetUnicodeString(CGEventRef e, unsigned long room, unsigned 
 }
 void CGEventPost(CGEventTapLocation place, CGEventRef e) {}
 void CGEventPostToPid(pid_t pid, CGEventRef e) {}
+
+CGEventRef CGEventCreateScrollWheelEvent2(CGEventSourceRef source, uint32_t unit, uint32_t count, int32_t a, int32_t b, int32_t c) {
+    CGEventRef e = CGEventCreate(source);
+    enum { LINES = 11, PIXELS = 96, POINTS = 10 }; // the fields for one direction; the others follow
+    e->type = kCGEventScrollWheel;
+    int32_t by[] = {a, b, c};
+    for (uint32_t i = 0; i < 3 && i < count; i++) {
+        e->fields[LINES + i] = unit ? by[i] : by[i] / POINTS;
+        e->fields[PIXELS + i] = unit ? by[i] * POINTS : by[i];
+    }
+    return e;
+}
+CGEventRef CGEventCreateScrollWheelEvent(CGEventSourceRef source, uint32_t unit, uint32_t count, int32_t a, ...) {
+    va_list l;
+    va_start(l, a);
+    int32_t b = count > 1 ? va_arg(l, int32_t) : 0, c = count > 2 ? va_arg(l, int32_t) : 0;
+    va_end(l);
+    return CGEventCreateScrollWheelEvent2(source, unit, count, a, b, c);
+}
+uint32_t CGEventSourceCounterForEventType(int32_t state, CGEventType type) { return 0; }

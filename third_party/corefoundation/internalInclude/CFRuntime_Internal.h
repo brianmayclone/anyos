@@ -152,6 +152,7 @@ CF_PRIVATE const CFRuntimeClass __CFPFactoryClass;
 CF_PRIVATE const CFRuntimeClass __CFPreferencesDomainClass;
 
 CF_PRIVATE const CFRuntimeClass __CFMachPortClass;
+CF_PRIVATE const CFRuntimeClass __CFMessagePortClass; // MXE
 CF_PRIVATE const CFRuntimeClass __CFCharacterSetClass; // MXE
 
 

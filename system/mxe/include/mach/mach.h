@@ -18,7 +18,11 @@
 #define VM_MAKE_TAG(t) ((t) << 24)
 #define VM_MEMORY_FOUNDATION 41
 #define SYNC_POLICY_FIFO 0
+#define MACH_NOTIFY_FIRST 0x40
+#define MACH_NOTIFY_NO_SENDERS 0x46
+#define MACH_NOTIFY_SEND_ONCE 0x47
 #define MACH_NOTIFY_DEAD_NAME 0x48
+#define MACH_NOTIFY_LAST 0x55
 __BEGIN_DECLS
 extern mach_port_t mach_task_self_, bootstrap_port; extern vm_size_t vm_page_size;
 #define round_page(x) (((vm_offset_t)(x) + 4095) & ~(vm_offset_t)4095)

@@ -17,3 +17,22 @@ NSString *const NSUserNotificationDefaultSoundName = @"DefaultSoundName", *const
 - (void)deliverNotification:(NSUserNotification *)n { bool (*show)(const char *, const char *) = dlsym(RTLD_DEFAULT, "MXENotify"); if (!show || !n) return; NSMutableArray *a = [NSMutableArray array]; if ([n.subtitle length]) [a addObject:n.subtitle]; if ([n.informativeText length]) [a addObject:n.informativeText]; n.presented = show(n.title ? [n.title UTF8String] : "", [[a componentsJoinedByString:@"\n"] UTF8String]); [_shown addObject:n]; }
 - (void)scheduleNotification:(NSUserNotification *)n { [self performSelector:@selector(deliverNotification:) withObject:n afterDelay:fmax(0, [n.deliveryDate timeIntervalSinceNow])]; }
 @end
+
+@interface NSUserNotificationAction : NSObject <NSCopying> { NSString *_identifier, *_title; }
+@end
+@implementation NSUserNotificationAction
++ (id)actionWithIdentifier:(NSString *)i title:(NSString *)t {
+  NSUserNotificationAction *a = [[[self alloc] init] autorelease];
+  a->_identifier = [i copy];
+  a->_title = [t copy];
+  return a;
+}
+- (NSString *)identifier { return _identifier; }
+- (NSString *)title { return _title; }
+- (id)copyWithZone:(NSZone *)z { return [self retain]; }
+- (void)dealloc {
+  [_identifier release];
+  [_title release];
+  [super dealloc];
+}
+@end

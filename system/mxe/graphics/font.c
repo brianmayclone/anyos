@@ -159,3 +159,5 @@ CFStringRef CGFontCopyGlyphNameForGlyph(CGFontRef f, CGGlyph g) {
 }
 CGGlyph CGFontGetGlyphWithGlyphName(CGFontRef f, CFStringRef n) { if (!f || !n) return 0; for (int g = 1; g < f->glyphs; g++) { CFStringRef s = CGFontCopyGlyphNameForGlyph(f, (CGGlyph)g); bool same = s && CFEqual(s, n); if (s) CFRelease(s); if (same) return (CGGlyph)g; } return 0; }
 CGFontRef CGFontCreateWithPlatformFont(void *p) { return NULL; }
+const CFStringRef kCGFontVariationAxisName = CFSTR("kCGFontVariationAxisName"), kCGFontVariationAxisMinValue = CFSTR("kCGFontVariationAxisMinValue"),
+    kCGFontVariationAxisMaxValue = CFSTR("kCGFontVariationAxisMaxValue"), kCGFontVariationAxisDefaultValue = CFSTR("kCGFontVariationAxisDefaultValue");

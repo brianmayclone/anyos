@@ -5,6 +5,7 @@
 #include <Foundation/NSBase.h>
 #include <Foundation/NSCollections.h>
 #include <Foundation/NSString.h>
+#include <Foundation/NSOrderedSet.h>
 #include <Foundation/NSValues.h>
 #include <Foundation/NSPlaces.h>
 #include <Foundation/NSCalendar.h>

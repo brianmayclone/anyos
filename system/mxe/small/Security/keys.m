@@ -1,0 +1,29 @@
+// Keys and identities of the system. anyOS keeps none for programs, so there is
+// nothing to sign with; certificates are only their bytes.
+#include <CoreFoundation/CoreFoundation.h>
+enum { NO_ITEM = -25300 };
+const CFStringRef kSecKeyAlgorithmECDSASignatureDigestX962SHA1 = CFSTR("algid:sign:ECDSA:digest-X962:SHA1");
+const CFStringRef kSecKeyAlgorithmECDSASignatureDigestX962SHA256 = CFSTR("algid:sign:ECDSA:digest-X962:SHA256");
+const CFStringRef kSecKeyAlgorithmECDSASignatureDigestX962SHA384 = CFSTR("algid:sign:ECDSA:digest-X962:SHA384");
+const CFStringRef kSecKeyAlgorithmECDSASignatureDigestX962SHA512 = CFSTR("algid:sign:ECDSA:digest-X962:SHA512");
+const CFStringRef kSecKeyAlgorithmRSASignatureRaw = CFSTR("algid:sign:RSA:raw");
+const CFStringRef kSecKeyAlgorithmRSASignatureDigestPKCS1v15Raw = CFSTR("algid:sign:RSA:digest-PKCS1v15");
+const CFStringRef kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA1 = CFSTR("algid:sign:RSA:digest-PKCS1v15:SHA1");
+const CFStringRef kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA256 = CFSTR("algid:sign:RSA:digest-PKCS1v15:SHA256");
+const CFStringRef kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA384 = CFSTR("algid:sign:RSA:digest-PKCS1v15:SHA384");
+const CFStringRef kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA512 = CFSTR("algid:sign:RSA:digest-PKCS1v15:SHA512");
+const CFStringRef kSecAttrKeyType = CFSTR("type");
+const CFStringRef kSecAttrKeySizeInBits = CFSTR("bsiz");
+const CFStringRef kSecAttrKeyTypeRSA = CFSTR("42");
+const CFStringRef kSecAttrKeyTypeECSECPrimeRandom = CFSTR("73");
+const CFStringRef kSecDigestTypeAttribute = CFSTR("kSecDigestTypeAttribute");
+const CFStringRef kSecDigestLengthAttribute = CFSTR("kSecDigestLengthAttribute");
+const CFStringRef kSecDigestSHA2 = CFSTR("SHA2");
+
+OSStatus SecIdentityCopyPrivateKey(CFTypeRef i, CFTypeRef *out) { if (out) *out = NULL; return NO_ITEM; }
+CFTypeRef SecIdentityCopyPreferred(CFStringRef n, CFArrayRef use, CFArrayRef issuers) { return NULL; }
+CFDictionaryRef SecKeyCopyAttributes(CFTypeRef k) { return NULL; }
+CFTypeRef SecCertificateCopyPublicKey(CFTypeRef c) { return NULL; }
+static CFTypeRef refuse(CFErrorRef *e) { if (e) *e = CFErrorCreate(NULL, kCFErrorDomainOSStatus, NO_ITEM, NULL); return NULL; }
+CFDataRef SecKeyCopyExternalRepresentation(CFTypeRef k, CFErrorRef *e) { return refuse(e); }
+CFDataRef SecKeyCreateSignature(CFTypeRef k, CFStringRef how, CFDataRef d, CFErrorRef *e) { return refuse(e); }

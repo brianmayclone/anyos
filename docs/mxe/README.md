@@ -16,7 +16,7 @@ tracked in issue #2224.
 | C++ library, exceptions (libc++, libc++abi, libunwind) | the C++ test passes in the guest, no larger program uses them yet |
 | Objective-C runtime, ARC, blocks | the Objective-C test passes in the guest, every function that six larger applications import is there |
 | Signals while a program computes | registers, AVX state, FS, GS and the 128 bytes below the stack pointer survive in the guest |
-| libdispatch, `os_log` | the libdispatch test passes in the guest; sources for files, memory pressure and Mach ports never fire |
+| libdispatch, `os_log` | the libdispatch test passes in the guest; sources for files, memory pressure and the end of Mach ports never fire |
 | CoreFoundation, basic classes of Foundation (texts, numbers, collections, data, dates, URLs, locales, time zones, calendars, timers, run loops, streams, notifications, preferences, threads, locks, key-value coding and observing, files, bundles, starting other programs, regular expressions, predicates, JSON, operation queues, property lists, keyed archives, formatters for numbers, dates, durations and sizes, attributed texts) | the Foundation test passes in the guest; predicates cannot be archived |
 | CoreGraphics (paths, colours, gradients, patterns, images, shadows, layers, masks, glyphs of TrueType and OpenType fonts) in 8-bit bitmaps | the graphics test passes in the guest; pages of PDF files are drawn without their text; written PDF files have text as outlines and no shadows; no ICC conversion, no variable fonts |
 | CoreText (installed fonts, stand-ins for the fonts of macOS, OpenType rules, both writing directions, line breaks, paragraphs and frames) | the text test passes in the guest; no vertical text, no variable fonts, no colour emoji |
@@ -36,6 +36,10 @@ tracked in issue #2224.
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
 | Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, Audacity, GIMP, LibreOffice Writer, Transmission and Cyberduck pass in the guest; the code is translated, see below |
 | Services of an application in a process of their own (`NSXPCConnection` to `Contents/XPCServices`) | the test passes on the host; replies, progress, objects of the program and new starts after a crash work; no services of other programs or of the system, no C interface |
+| Mach ports, memory entries, `CFMessagePort`, `IOSurface` between processes | the tests pass on the host and in the guest for the ports, on the host for the others; ports go by name between programs of the same user, not to services of macOS |
+| `sandbox_init` | programs that lock themselves in are told that it worked, but **the rules are not applied**: such a process keeps the rights of its user in anyOS |
+| Allocators of a program (`malloc_zone_register`) | the test passes on the host |
+| Bluetooth, location, MIDI, screen recording, text recognition, `AVAssetReader`, voices, printers through CUPS | the interfaces exist and report that nothing is there |
 | `SMAppService`, `FileProvider`, GSS | the interfaces exist and report that nothing is there |
 | `Network` | the state of the network, connections over TCP can be opened and closed; no transfer of data, no TLS |
 | Libraries of macOS: libcurl, zlib, ncurses, ICU, libxml2, libxslt, SQLite, libffi | built from the free sources |

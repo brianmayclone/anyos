@@ -8,6 +8,12 @@ typedef struct { mach_msg_bits_t msgh_bits; mach_msg_size_t msgh_size; mach_port
 typedef struct { mach_msg_size_t msgh_descriptor_count; } mach_msg_body_t; typedef struct { mach_msg_header_t header; mach_msg_body_t body; } mach_msg_base_t;
 typedef struct { __uint32_t msgh_trailer_type, msgh_trailer_size; } mach_msg_trailer_t; typedef struct { __uint32_t val[8]; } audit_token_t;
 typedef struct { __uint32_t msgh_trailer_type, msgh_trailer_size, msgh_seqno, msgh_sender[2]; audit_token_t msgh_audit; mach_port_name_t msgh_context[2]; int msgh_ad; mach_port_name_t msgh_labels; } mach_msg_max_trailer_t;
+#pragma pack(push, 4)
+typedef struct { mach_port_t name; mach_msg_size_t pad1; unsigned pad2 : 16, disposition : 8, type : 8; } mach_msg_port_descriptor_t;
+typedef struct { void *address; unsigned deallocate : 8, copy : 8, pad1 : 8, type : 8; mach_msg_size_t size; } mach_msg_ool_descriptor_t;
+#pragma pack(pop)
+#define MACH_MSG_PORT_DESCRIPTOR 0
+#define MACH_MSG_OOL_DESCRIPTOR 1
 #define MAX_TRAILER_SIZE ((mach_msg_size_t)sizeof(mach_msg_max_trailer_t))
 #define round_msg(x) (((mach_msg_size_t)(x) + 3) & ~3u)
 #define MACH_MSG_TYPE_MOVE_RECEIVE 16
@@ -39,6 +45,8 @@ typedef struct { __uint32_t msgh_trailer_type, msgh_trailer_size, msgh_seqno, ms
 #define MACH_MSG_IPC_KERNEL 0x800
 #define MACH_MSG_VM_KERNEL 0x400
 #define MACH_SEND_INVALID_DEST 0x10000003
+#define MACH_SEND_TOO_LARGE 0x10000008
+#define MACH_SEND_NO_BUFFER 0x1000000d
 #define MACH_SEND_TIMED_OUT 0x10000004
 #define MACH_RCV_TIMED_OUT 0x10004003
 #define MACH_RCV_TOO_LARGE 0x10004004

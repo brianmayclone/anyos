@@ -12,12 +12,12 @@
 #include <unistd.h>
 using namespace dispatch;
 
-struct dispatch_source_type_s { enum What { ADD, OR, REPLACE, READ, WRITE, PROC, SIGNAL, TIMER, NEVER } what; };
+struct dispatch_source_type_s { enum What { ADD, OR, REPLACE, READ, WRITE, PROC, SIGNAL, TIMER, PORT, NEVER } what; };
 extern "C" {
 #define TYPE(name, what) extern const dispatch_source_type_s _dispatch_source_type_##name = {dispatch_source_type_s::what};
-TYPE(data_add, ADD) TYPE(data_or, OR) TYPE(data_replace, REPLACE) TYPE(read, READ) TYPE(write, WRITE) TYPE(proc, PROC) TYPE(signal, SIGNAL) TYPE(timer, TIMER)
+TYPE(data_add, ADD) TYPE(data_or, OR) TYPE(data_replace, REPLACE) TYPE(read, READ) TYPE(write, WRITE) TYPE(proc, PROC) TYPE(signal, SIGNAL) TYPE(timer, TIMER) TYPE(mach_recv, PORT)
 // These exist, but nothing on anyOS triggers them.
-TYPE(vnode, NEVER) TYPE(memorypressure, NEVER) TYPE(mach_send, NEVER) TYPE(mach_recv, NEVER)
+TYPE(vnode, NEVER) TYPE(memorypressure, NEVER) TYPE(mach_send, NEVER)
 }
 using What = dispatch_source_type_s::What;
 
@@ -116,8 +116,10 @@ static void deliver(dispatch_source_s *s) {
   s->busy = true; retain(s);
   dispatch_async_f(s->target, s, invoke);
 }
+static bool is_watched(What w) { return w == What::READ || w == What::WRITE || w == What::PORT; }
+static short filter(What w) { return w == What::READ ? EVFILT_READ : w == What::WRITE ? EVFILT_WRITE : w == What::PORT ? EVFILT_MACHPORT : EVFILT_PROC; }
 static void arm(dispatch_source_s *s) {  // for descriptors, after each event
-  struct kevent e; EV_SET(&e, s->handle, s->what == What::READ ? EVFILT_READ : EVFILT_WRITE, EV_ADD | EV_ENABLE | EV_DISPATCH, 0, 0, s);
+  struct kevent e; EV_SET(&e, s->handle, filter(s->what), EV_ADD | EV_ENABLE | EV_DISPATCH, 0, 0, s);
   kevent(manager().queue, &e, 1, nullptr, 0, nullptr);
 }
 static void invoke(void *p) {
@@ -137,7 +139,7 @@ static void invoke(void *p) {
   if (cancelled) {
     // Handlers often own the source, so they go now.
     for (auto x : {&s->event, &s->cancel, &s->registration}) { if (x->block) { void *b = x->block; x->block = nullptr; g.unlock(); _Block_release(b); g.lock(); } x->function = nullptr; }
-  } else if (fired && s->registered && (s->what == What::READ || s->what == What::WRITE)) arm(s);
+  } else if (fired && s->registered && (is_watched(s->what))) arm(s);
   deliver(s); g.unlock();
   release(s);
 }
@@ -180,7 +182,7 @@ static void begin_source(dispatch_source_s *s) {
   if (s->registered || s->cancelled) return;
   s->registered = true;
   auto &m = manager(); { Guard g(m.lock); m.sources.insert(s); }
-  if (s->what == What::READ || s->what == What::WRITE) arm(s);
+  if (is_watched(s->what)) arm(s);
   else if (s->what == What::TIMER) start_timer(s);
   else if (s->what == What::SIGNAL) watch_signal(s);
   else if (s->what == What::PROC) { struct kevent e; EV_SET(&e, s->handle, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, s); if (kevent(m.queue, &e, 1, nullptr, 0, nullptr)) { s->pending = DISPATCH_PROC_EXIT; s->fired = true; } }
@@ -190,8 +192,8 @@ static void end_source(dispatch_source_s *s) {
   s->registered = false;
   auto &m = manager();
   { Guard g(m.lock); m.sources.erase(s); if (s->what == What::SIGNAL) std::erase(signal_sources()[(int)s->handle], s); }
-  if (s->what == What::READ || s->what == What::WRITE || s->what == What::PROC) {
-    struct kevent e; EV_SET(&e, s->handle, s->what == What::READ ? EVFILT_READ : s->what == What::WRITE ? EVFILT_WRITE : EVFILT_PROC, EV_DELETE, 0, 0, nullptr);
+  if (is_watched(s->what) || s->what == What::PROC) {
+    struct kevent e; EV_SET(&e, s->handle, filter(s->what), EV_DELETE, 0, 0, nullptr);
     kevent(m.queue, &e, 1, nullptr, 0, nullptr);
   } else if (s->timer.number) { remove_timer(s->timer); s->timer = {}; }
 }

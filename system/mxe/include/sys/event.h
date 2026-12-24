@@ -11,6 +11,7 @@ struct kevent { uintptr_t ident; int16_t filter; uint16_t flags; uint32_t fflags
 #define EVFILT_PROC (-5)
 #define EVFILT_SIGNAL (-6)
 #define EVFILT_TIMER (-7)
+#define EVFILT_MACHPORT (-8)
 #define EVFILT_USER (-10)
 #define EV_ADD 1
 #define EV_DELETE 2

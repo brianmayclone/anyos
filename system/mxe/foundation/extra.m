@@ -68,8 +68,7 @@ CFRunLoopSourceRef CFMachPortCreateRunLoopSource(CFAllocatorRef allocator, CFMac
   if (!p->source) { CFRunLoopSourceContext1 c = {1, p, NULL, NULL, NULL, NULL, NULL, source_port, source_perform}; p->source = CFRunLoopSourceCreate(allocator, order, (CFRunLoopSourceContext *)&c); }
   CFRunLoopSourceRef s = p->source ? (CFRunLoopSourceRef)CFRetain(p->source) : NULL; pthread_mutex_unlock(&p->lock); return s;
 }
-// Rights in messages are only numbers here, so an unsent one leaves nothing behind.
-void __CFMachMessageCheckForAndDestroyUnsentMessage(kern_return_t result, mach_msg_header_t *message) {}
+void __CFMachMessageCheckForAndDestroyUnsentMessage(kern_return_t result, mach_msg_header_t *message) { if (result != KERN_SUCCESS) mach_msg_destroy(message); }
 
 // ---- CFCharacterSet: the same objects as NSCharacterSet
 
@@ -110,4 +109,13 @@ Boolean CFStringFindCharacterFromSet(CFStringRef s, CFCharacterSetRef set, CFRan
   NSRange x = [(NSString *)s rangeOfCharacterFromSet:SET(set) options:o & (kCFCompareBackwards | kCFCompareAnchored) range:ns_range(r)];
   if (x.length && found) *found = cf_range(x);
   return x.length != 0;
+}
+
+// This process runs programs of one kind of processor.
+Boolean CFBundleIsArchitectureLoadable(cpu_type_t type) { return type ==
+#if __arm64__
+    0x0100000c;
+#else
+    0x01000007;
+#endif
 }

@@ -230,6 +230,7 @@ _CFClassTables __CFRuntimeClassTables __attribute__((aligned)) = {
 
 #if TARGET_OS_MAC
     [_kCFRuntimeIDCFMachPort] = &__CFMachPortClass,
+    [_kCFRuntimeIDCFMessagePort] = &__CFMessagePortClass, // MXE
     [_kCFRuntimeIDCFCharacterSet] = &__CFCharacterSetClass, // MXE
 #endif
 

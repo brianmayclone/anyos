@@ -77,7 +77,7 @@ ICU = """-DU_ATTRIBUTE_DEPRECATED= -DU_SHOW_CPLUSPLUS_API=1 -DU_SHOW_INTERNAL_AP
 CF = """-x objective-c -std=gnu11 -fconstant-cfstrings -fdollars-in-identifiers -fno-common -DCF_BUILDING_CF
 -DDEPLOYMENT_RUNTIME_OBJC=1 -DDEPLOYMENT_RUNTIME_SWIFT=0 -DHAVE_STRUCT_TIMESPEC -DINCLUDE_OBJC=1
 -DDEPLOYMENT_ENABLE_LIBDISPATCH""".split()
-CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings attributed resource".split()
+CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings attributed resource messageport orderedset references".split()
 # On macOS the files are below `Versions`, with links to them. Here they have the
 # places of the links, and the loader knows both.
 FRAMEWORKS = "/System/Library/Frameworks"
@@ -128,6 +128,7 @@ class Builder:
         write(self.config / "__assertion_handler", (llvm / "libcxx/vendor/llvm/default_assertion_handler.in").read_text())
         self.common = ["-target", TARGET, "-O2", "-fPIC", "-fvisibility-inlines-hidden", "-nostdlibinc",
                        f"-ffile-prefix-map={llvm}=llvm", f"-ffile-prefix-map={HERE}=mxe", "-DNDEBUG", "-w"]
+        self.owners = {}
         self.system = ["-isystem", HERE / "include"]
         # The C++ headers wrap those of the C library and come first.
         self.cxx = ["-std=c++23", "-nostdinc++", "-isystem", self.config, "-isystem", llvm / "libcxx/include",
@@ -136,6 +137,12 @@ class Builder:
     def objects(self, name, sources, flags):
         folder = self.work / name
         folder.mkdir(parents=True, exist_ok=True)
+        # The objects of one library lie in one folder.
+        twice = {s.name for s in sources if sum(t.name == s.name for t in sources) > 1}
+        owners = self.owners.setdefault(name, {})
+        twice |= {s.name for s in sources if owners.setdefault(s.name, s) != s}
+        if twice:
+            raise SystemExit(f"error: two sources of {name} have the same name: {', '.join(sorted(twice))}")
 
         def compile(source):
             out, uses, how = (folder / (source.name + end) for end in (".o", ".d", ".cmd"))
@@ -280,13 +287,17 @@ class Builder:
             jump = self.objects("jump", [HERE / "system/jump-arm64.S"], [])
             self.link("/usr/lib/system/libmxe_jump.dylib", jump, self.libsystem(jump))
         self.codec()
+        # Small libraries of the system: one source file each.
+        single = {f.stem: self.objects("lib", [f], self.system) for f in sorted((HERE / "lib").glob("*.c"))}
         more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c")], [*self.system, "-fno-builtin"])
         self.link("/usr/lib/system/libsystem_more.dylib", more, self.libsystem(more))
         system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit + opengl
-                                + zlib + bzip2 + ssl + curl + terminal + xml + xslt + exslt + ffi + sqlite + [o for group in (small, quartz) for part in group.values() for o in part])
+                                + [o for parts in single.values() for o in parts] + zlib + bzip2 + ssl + curl + terminal + xml + xslt + exslt + ffi + sqlite + [o for group in (small, quartz) for part in group.values() for o in part])
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         zlib = self.link("/usr/lib/libz.1.dylib", zlib, system)
         self.link("/usr/lib/libbz2.1.0.dylib", bzip2, system)
+        self.link("/usr/lib/libbsm.0.dylib", single["bsm"], system)
+        self.link("/usr/lib/libcups.2.dylib", single["cups"], system)
         self.link("/usr/lib/libcurl.4.dylib", [*curl, *ssl], "-exported_symbol", "_curl_*", "-dead_strip", zlib, system)
         self.link("/usr/lib/libncurses.5.4.dylib", terminal, system)
         xml = self.link("/usr/lib/libxml2.2.dylib", xml, zlib, system)
@@ -406,7 +417,7 @@ class Builder:
         appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/AppKit".lstrip("/")
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/ImageIO".lstrip("/")
         layers, surface, opengl = (self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface", "OpenGL"))
-        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "arrange", "events", "layers", "cells", "values", "drag", "print", "opengl"):
+        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "arrange", "events", "layers", "surfaces", "cells", "values", "drag", "print", "opengl"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, opengl, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, opengl, appkit]), "-o", out / name)
         sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
@@ -425,6 +436,9 @@ class Builder:
         parts = self.objects("test", [source / "watch.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, services, core, objc, self.libsystem(parts, [cxx, abi, objc, core, services]), "-o", out / "watch")
         security = self.root / f"{FRAMEWORKS}/Security.framework/Security".lstrip("/")
+        media = self.root / f"{FRAMEWORKS}/CoreMedia.framework/CoreMedia".lstrip("/")
+        parts = self.objects("test", [source / "places.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants"])
+        run("ld64.lld", *common, *parts, security, services, media, core, objc, self.libsystem(parts, [cxx, abi, objc, core, security, services, media]), "-o", out / "places")
         parts = self.objects("test", [source / "keychain.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-four-char-constants"])
         run("ld64.lld", *common, *parts, security, core, objc, self.libsystem(parts, [cxx, abi, objc, core, security]), "-o", out / "keychain")
         party = HERE.parent.parent / "third_party"
@@ -435,7 +449,7 @@ class Builder:
         parts = self.objects("test", [source / "libs.c"], ["-I", HERE / "xml", "-I", party / "libxml2/include", "-I", party / "libxslt", "-I", party / "sqlite",
                              "-I", HERE / "ffi", "-I", party / f"libffi/src/{'aarch64' if ARCH == 'arm64' else 'x86'}", *self.system])
         run("ld64.lld", *common, *parts, *libs, self.libsystem(parts, libs), "-o", out / "libs")
-        for name in ("signals", "faults", "share", "fork", "more", "ports"):
+        for name in ("signals", "faults", "share", "fork", "more", "ports", "zones"):
             parts = self.objects("test", [source / f"{name}.c"], self.system)
             run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / name)
 

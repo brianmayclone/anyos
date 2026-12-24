@@ -62,6 +62,8 @@ void CGContextRestoreGState(CGContextRef c) { if (!c || !c->s->under || (c->top 
 void CGContextFlush(CGContextRef c) {}
 void CGContextSynchronize(CGContextRef c) {}
 void CGContextConcatCTM(CGContextRef c, CGAffineTransform t) { if (c) c->s->ctm = CGAffineTransformConcat(t, c->s->ctm); }
+void CGContextSetCTM(CGContextRef c, CGAffineTransform t) { if (c) c->s->ctm = t; }
+void CGContextSetBaseCTM(CGContextRef c, CGAffineTransform t) { } // patterns and shadows follow the size of the picture
 void CGContextScaleCTM(CGContextRef c, CGFloat x, CGFloat y) { CGContextConcatCTM(c, CGAffineTransformMakeScale(x, y)); }
 void CGContextTranslateCTM(CGContextRef c, CGFloat x, CGFloat y) { CGContextConcatCTM(c, CGAffineTransformMakeTranslation(x, y)); }
 void CGContextRotateCTM(CGContextRef c, CGFloat a) { CGContextConcatCTM(c, CGAffineTransformMakeRotation(a)); }

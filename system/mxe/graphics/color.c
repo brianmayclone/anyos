@@ -3,7 +3,7 @@
 #include "cg.h"
 
 #define NAME(n) const CFStringRef n = CFSTR(#n)
-NAME(kCGColorSpaceGenericGray); NAME(kCGColorSpaceGenericRGB); NAME(kCGColorSpaceGenericCMYK); NAME(kCGColorSpaceGenericRGBLinear); NAME(kCGColorSpaceAdobeRGB1998); NAME(kCGColorSpaceSRGB); NAME(kCGColorSpaceGenericGrayGamma2_2); NAME(kCGColorSpaceDisplayP3); NAME(kCGColorSpaceLinearSRGB); NAME(kCGColorSpaceExtendedSRGB); NAME(kCGColorSpaceExtendedLinearSRGB); NAME(kCGColorSpaceExtendedDisplayP3); NAME(kCGColorSpaceExtendedLinearDisplayP3); NAME(kCGColorSpaceLinearGray); NAME(kCGColorSpaceExtendedGray); NAME(kCGColorSpaceITUR_709); NAME(kCGColorSpaceITUR_2100_PQ);
+NAME(kCGColorSpaceGenericGray); NAME(kCGColorSpaceGenericRGB); NAME(kCGColorSpaceGenericCMYK); NAME(kCGColorSpaceGenericRGBLinear); NAME(kCGColorSpaceAdobeRGB1998); NAME(kCGColorSpaceSRGB); NAME(kCGColorSpaceGenericGrayGamma2_2); NAME(kCGColorSpaceDisplayP3); NAME(kCGColorSpaceLinearSRGB); NAME(kCGColorSpaceExtendedSRGB); NAME(kCGColorSpaceExtendedLinearSRGB); NAME(kCGColorSpaceExtendedDisplayP3); NAME(kCGColorSpaceExtendedLinearDisplayP3); NAME(kCGColorSpaceLinearGray); NAME(kCGColorSpaceExtendedGray); NAME(kCGColorSpaceITUR_709); NAME(kCGColorSpaceITUR_2100_PQ); NAME(kCGColorSpaceITUR_2100_HLG); NAME(kCGColorSpaceITUR_2020);
 NAME(kCGColorWhite); NAME(kCGColorBlack); NAME(kCGColorClear);
 
 static void space_free(CFTypeRef cf) { CGColorSpaceRef s = (CGColorSpaceRef)cf; if (s->name) CFRelease(s->name); if (s->icc) CFRelease(s->icc); if (s->under) CFRelease(s->under); free(s->table); }

@@ -288,3 +288,10 @@ CTFontCollectionRef CTFontCollectionCreateFromAvailableFonts(CFDictionaryRef o) 
 CFArrayRef CTFontCollectionCreateMatchingFontDescriptors(CTFontCollectionRef c) { NSMutableArray *a = [[NSMutableArray alloc] init]; NSArray *w = ((MXEFontCollection *)c)->_wanted; if (!w) { for (MXEFace *f in all()) [a addObject:matched(f, nil)]; [a addObjectsFromArray:stand_ins()]; } for (id d in w) { CFArrayRef m = CTFontDescriptorCreateMatchingFontDescriptors((CTFontDescriptorRef)d, NULL); for (id x in (NSArray *)m) if (![a containsObject:x]) [a addObject:x]; if (m) CFRelease(m); } return (CFArrayRef)a; }
 const CFStringRef kCTFontVariationAxesAttribute = CFSTR("NSCTFontVariationAxesAttribute");
 CTFontRef CTFontCreateForStringWithLanguage(CTFontRef f, CFStringRef s, CFRange r, CFStringRef language) { return CTFontCreateForString(f, s, r); }
+// With an answer in parts. All of it is there at once.
+void CTFontManagerRegisterFontURLs(CFArrayRef u, CTFontManagerScope s, bool enabled, bool (^b)(CFArrayRef, bool)) {
+  CFArrayRef e = NULL;
+  CTFontManagerRegisterFontsForURLs(u, s, &e);
+  if (b) b(e ? e : (CFArrayRef)[NSArray array], true);
+  if (e) CFRelease(e);
+}

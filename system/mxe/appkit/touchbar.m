@@ -38,3 +38,14 @@
 - (void)setAutomaticCustomizeTouchBarMenuItemEnabled:(BOOL)y { }
 - (void)toggleTouchBarCustomizationPalette:(id)sender { }
 @end
+
+@interface NSSharingServicePickerTouchBarItem : NSTouchBarItem
+@property (assign) id delegate;
+@property (getter=isEnabled) BOOL enabled;
+@property (copy) NSString *buttonTitle;
+@property (retain) NSImage *buttonImage;
+@end
+@implementation NSSharingServicePickerTouchBarItem
+@synthesize delegate = _delegate, enabled = _enabled, buttonTitle = _buttonTitle, buttonImage = _buttonImage;
+- (void)dealloc { [_buttonTitle release]; [_buttonImage release]; [super dealloc]; }
+@end
