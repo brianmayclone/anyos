@@ -91,7 +91,10 @@ fn main() {
     // A long name continues on a second line and moves the rest down.
     let extra = if ui::measure_text(&title, 1, 17).0 > CARD_W { 22 } else { 0 };
     let header_h = HEADER_H + extra;
-    let dialog_h = header_h + list_h + FOOTER_H;
+    let content_h = header_h + list_h;
+    // On a small screen the list scrolls and the buttons stay in sight.
+    let dialog_h = (content_h + FOOTER_H).min(ui::work_area().3).max(FOOTER_H + ROW_H);
+    let scrolls = dialog_h < content_h + FOOTER_H;
     let flags = ui::WIN_FLAG_BORDERLESS
         | ui::WIN_FLAG_NOT_RESIZABLE
         | ui::WIN_FLAG_ALWAYS_ON_TOP
@@ -105,6 +108,27 @@ fn main() {
     }
     win.set_color(tc.window_bg);
 
+    // ── Buttons below, everything else above ──
+    let footer = ui::View::new();
+    footer.set_dock(ui::DOCK_BOTTOM);
+    footer.set_size(DIALOG_W, FOOTER_H);
+    footer.set_color(tc.window_bg);
+    win.add(&footer);
+    let scroll = ui::ScrollView::new();
+    scroll.set_dock(ui::DOCK_FILL);
+    scroll.set_color(tc.window_bg);
+    win.add(&scroll);
+    let page = ui::View::new();
+    page.set_dock(ui::DOCK_TOP);
+    page.set_size(DIALOG_W, content_h);
+    page.set_color(tc.window_bg);
+    scroll.add(&page);
+    if scrolls {
+        let edge = ui::Divider::new();
+        edge.set_size(DIALOG_W, 1);
+        footer.add(&edge);
+    }
+
     // ── Icon and name of the app ──
     let icon = ui::ImageView::new(ICON, ICON);
     icon.set_position((DIALOG_W - ICON) as i32 / 2, 26);
@@ -114,7 +138,7 @@ fn main() {
     if let Some(image) = image {
         icon.set_pixels(&image.pixels, image.width, image.height);
     }
-    win.add(&icon);
+    page.add(&icon);
 
     let note = t("You can change this later in Settings.");
     for (text, y, h, size, bold, color) in [
@@ -130,14 +154,14 @@ fn main() {
         }
         label.set_text_color(color);
         label.set_text_align(ui::TEXT_ALIGN_CENTER);
-        win.add(&label);
+        page.add(&label);
     }
 
     // ── One switch per group, on by default ──
     let card = ui::Card::new();
     card.set_position(PAD, header_h as i32);
     card.set_size(CARD_W, list_h);
-    win.add(&card);
+    page.add(&card);
     let mut switch_ids = [0u32; PERM_GROUPS.len()];
     for i in 0..num_active {
         let group = &PERM_GROUPS[active_groups[i]];
@@ -168,12 +192,12 @@ fn main() {
 
     // ── "Don't Allow" and "Allow" share the width ──
     let button_w = (CARD_W - GAP) / 2;
-    let button_y = (dialog_h - BTN_H) as i32 - PAD;
+    let button_y = (FOOTER_H - BTN_H) as i32 - PAD;
     let button = |text, x| {
         let button = ui::Button::new(t(text));
         button.set_position(x, button_y);
         button.set_size(button_w, BTN_H);
-        win.add(&button);
+        footer.add(&button);
         button
     };
     let deny = button("Don't Allow", PAD);
