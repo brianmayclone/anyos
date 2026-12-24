@@ -723,7 +723,7 @@ Terminal "bg" → send_signal(tid, SIGCONT=18)
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 282 | `shutdown` | cmd | — | Power management. cmd: 0=shutdown, 1=reboot |
+| 282 | `shutdown` | cmd | — | Power management. cmd: 0=shutdown, 1=reboot. Add 2 if the caller has drawn the last picture itself |
 | 283 | `set_serial_verbose` | enable | 0 | Enable (1) or disable (0) verbose serial output. When enabled, driver and subsystem debug messages are printed to serial console |
 
 ## Debug / Trace

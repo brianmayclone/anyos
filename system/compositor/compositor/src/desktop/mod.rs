@@ -7,6 +7,7 @@ mod embedding;
 mod title_layout;
 pub mod cursors;
 pub mod drag;
+pub(crate) mod farewell;
 pub mod drawing;
 pub mod input;
 pub mod ipc;

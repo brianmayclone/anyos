@@ -36,6 +36,12 @@ The BIOS bootloader features:
 
 The bootloader passes a `BootInfo` struct at `0x9000` to the kernel containing framebuffer info, E820 memory map, disk geometry, boot mode, and boot parameters (64-byte string from `boot.cfg`).
 
+### Shutdown and restart
+
+The compositor fades the desktop to black and shows the logo, the ring of the start and a line of text in the language of
+the user (`desktop/farewell.rs`), before it ends the programs. It passes 2 (off) or 3 (restart) to the `shutdown`
+syscall, so the kernel leaves this picture alone. If a program calls the syscall with 0 or 1, the kernel draws the logo itself.
+
 See **[Bootloader Documentation](bootloader.md)** for the complete reference including boot.cfg format, memory layout, and source file inventory.
 
 ---

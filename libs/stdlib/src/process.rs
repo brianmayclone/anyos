@@ -196,6 +196,13 @@ pub fn reboot() -> ! {
     loop {}
 }
 
+/// Like `shutdown` and `reboot`, for the program that has already drawn the
+/// last picture: the kernel leaves it on the screen.
+pub fn power_off(restart: bool) -> ! {
+    syscall1(SYS_SHUTDOWN, 2 | restart as u64);
+    loop {}
+}
+
 /// Fork the current process. Returns:
 /// - In the parent: the child's TID (> 0)
 /// - In the child: 0

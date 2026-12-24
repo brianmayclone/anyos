@@ -4,8 +4,60 @@ use anyos_std::println;
 use anyos_std::process;
 use anyos_std::Vec;
 
-use crate::compositor;
-use crate::render::{acquire_lock, desktop_ref, release_lock};
+use crate::desktop::{farewell::Farewell, Desktop};
+use crate::render::{acquire_lock, desktop_ref, release_lock, signal_render};
+
+const FADE_MS: u32 = 280;
+const FRAME_MS: u32 = 16;
+/// Twelve steps of the ring per second, as during the start
+const RING_MS: u32 = 83;
+
+static mut FAREWELL: Option<Farewell> = None;
+
+fn with_screen(work: impl FnOnce(&mut Farewell, &mut Desktop)) {
+    acquire_lock();
+    if let Some(farewell) = unsafe { (*core::ptr::addr_of_mut!(FAREWELL)).as_mut() } {
+        work(farewell, unsafe { desktop_ref() });
+    }
+    release_lock();
+    signal_render();
+}
+
+/// Turns until the kernel stops this processor.
+fn ring() {
+    loop {
+        with_screen(|farewell, desktop| farewell.turn(desktop));
+        process::sleep(RING_MS);
+    }
+}
+
+/// Cover the desktop before its windows disappear one by one.
+fn cover(restart: bool) {
+    anyos_std::i18n::init();
+    let text = anyos_std::i18n::t(if restart { "Restarting…" } else { "Shutting down…" });
+    acquire_lock();
+    let desktop = unsafe { desktop_ref() };
+    let animate = desktop.frame_budget.controls_enabled();
+    let farewell = Farewell::new(desktop, text);
+    unsafe { FAREWELL = Some(farewell) };
+    release_lock();
+    let start = anyos_std::sys::uptime_ms();
+    loop {
+        let age = anyos_std::sys::uptime_ms().wrapping_sub(start);
+        let done = !animate || age >= FADE_MS;
+        let opacity = if done { 255 } else { (age * 255 / FADE_MS) as u8 };
+        with_screen(|farewell, desktop| farewell.show(desktop, opacity));
+        if done {
+            break;
+        }
+        process::sleep(FRAME_MS);
+    }
+    match process::Thread::spawn_with_stack(ring, 64 * 1024, "compositor/farewell") {
+        // Dropping the handle would wait for a thread that never ends.
+        Ok(thread) => core::mem::forget(thread),
+        Err(_) => with_screen(|farewell, desktop| farewell.turn(desktop)),
+    }
+}
 
 pub(crate) fn perform_shutdown(mode: u8, service_tids: &mut Vec<u32>) {
     let action = if mode == 2 { "restart" } else { "shutdown" };
@@ -13,6 +65,8 @@ pub(crate) fn perform_shutdown(mode: u8, service_tids: &mut Vec<u32>) {
         "compositor: {} requested — terminating all processes...",
         action
     );
+
+    cover(mode == 2);
 
     let mut tids_to_kill: Vec<u32>;
     {
@@ -54,154 +108,8 @@ pub(crate) fn perform_shutdown(mode: u8, service_tids: &mut Vec<u32>) {
         release_lock();
     }
 
-    println!("compositor: all processes terminated, drawing shutdown screen...");
-
-    {
-        acquire_lock();
-        let desktop = unsafe { desktop_ref() };
-        let c = &mut desktop.compositor;
-        let fb_ptr = c.fb_ptr;
-        let w = c.fb_width;
-        let h = c.fb_height;
-        let pitch = c.fb_pitch;
-        let fb_stride = (pitch / 4) as usize;
-
-        const TOP: u32 = 0xFF0D0D14;
-        const BOT: u32 = 0xFF020204;
-        let top_r = ((TOP >> 16) & 0xFF) as i32;
-        let top_g = ((TOP >> 8) & 0xFF) as i32;
-        let top_b = (TOP & 0xFF) as i32;
-        let bot_r = ((BOT >> 16) & 0xFF) as i32;
-        let bot_g = ((BOT >> 8) & 0xFF) as i32;
-        let bot_b = (BOT & 0xFF) as i32;
-
-        for y in 0..h {
-            let t = y as i32;
-            let hh = h.max(1) as i32;
-            let r = (top_r + (bot_r - top_r) * t / hh) as u32;
-            let g = (top_g + (bot_g - top_g) * t / hh) as u32;
-            let b = (top_b + (bot_b - top_b) * t / hh) as u32;
-            let color = 0xFF000000 | (r << 16) | (g << 8) | b;
-            for x in 0..w {
-                unsafe {
-                    core::ptr::write_volatile(
-                        fb_ptr.add(y as usize * fb_stride + x as usize),
-                        color,
-                    );
-                }
-            }
-        }
-
-        draw_shutdown_logo(
-            fb_ptr, w, h, fb_stride, top_r, top_g, top_b, bot_r, bot_g, bot_b,
-        );
-
-        #[cfg(target_arch = "x86_64")]
-        unsafe {
-            core::arch::asm!("sfence", options(nostack, preserves_flags));
-        }
-        #[cfg(target_arch = "aarch64")]
-        unsafe {
-            core::arch::asm!("dsb st", options(nostack, preserves_flags));
-        }
-
-        c.gpu_cmds
-            .push([compositor::gpu::GPU_CURSOR_SHOW, 0, 0, 0, 0, 0, 0, 0, 0]);
-        c.gpu_cmds
-            .push([compositor::gpu::GPU_UPDATE, 0, 0, w, h, 0, 0, 0, 0]);
-        c.flush_gpu();
-
-        release_lock();
-    }
-
+    // One more frame, the kernel leaves it on the screen.
     process::sleep(100);
-    println!("compositor: invoking kernel {}...", action);
-
-    if mode == 2 {
-        process::reboot();
-    } else {
-        process::shutdown();
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_shutdown_logo(
-    fb_ptr: *mut u32,
-    fb_w: u32,
-    fb_h: u32,
-    fb_stride: usize,
-    top_r: i32,
-    top_g: i32,
-    top_b: i32,
-    bot_r: i32,
-    bot_g: i32,
-    bot_b: i32,
-) {
-    let Some(data) = crate::desktop::read_file_bounded("/System/media/anyos_w.png", 64 * 1024)
-    else {
-        return;
-    };
-
-    let info = match libimage_client::probe(&data) {
-        Some(i) => i,
-        None => return,
-    };
-    let src_w = info.width;
-    let src_h = info.height;
-    let pixel_count = (src_w * src_h) as usize;
-    if pixel_count == 0 || pixel_count > 64 * 1024 {
-        return;
-    }
-
-    let mut pixels = alloc::vec![0u32; pixel_count];
-    let mut scratch = alloc::vec![0u8; info.scratch_needed as usize];
-    if libimage_client::decode(&data, &mut pixels, &mut scratch).is_err() {
-        return;
-    }
-
-    let start_x = if fb_w > src_w { (fb_w - src_w) / 2 } else { 0 };
-    let start_y = if fb_h > src_h { (fb_h - src_h) / 2 } else { 0 };
-    let hh = fb_h.max(1) as i32;
-    for ly in 0..src_h {
-        let sy = start_y + ly;
-        if sy >= fb_h {
-            break;
-        }
-
-        let t = sy as i32;
-        let bg_r = (top_r + (bot_r - top_r) * t / hh) as u32;
-        let bg_g = (top_g + (bot_g - top_g) * t / hh) as u32;
-        let bg_b = (top_b + (bot_b - top_b) * t / hh) as u32;
-
-        for lx in 0..src_w {
-            let sx = start_x + lx;
-            if sx >= fb_w {
-                break;
-            }
-
-            let argb = pixels[(ly * src_w + lx) as usize];
-            let a = (argb >> 24) & 0xFF;
-            if a == 0 {
-                continue;
-            }
-
-            let sr = (argb >> 16) & 0xFF;
-            let sg = (argb >> 8) & 0xFF;
-            let sb = argb & 0xFF;
-
-            let out = if a >= 255 {
-                0xFF000000 | (sr << 16) | (sg << 8) | sb
-            } else {
-                let inv = 255 - a;
-                let or = (sr * a + bg_r * inv) / 255;
-                let og = (sg * a + bg_g * inv) / 255;
-                let ob = (sb * a + bg_b * inv) / 255;
-                0xFF000000 | (or << 16) | (og << 8) | ob
-            };
-
-            unsafe {
-                core::ptr::write_volatile(fb_ptr.add(sy as usize * fb_stride + sx as usize), out);
-            }
-        }
-    }
+    println!("compositor: all processes terminated, invoking kernel {}...", action);
+    process::power_off(mode == 2);
 }

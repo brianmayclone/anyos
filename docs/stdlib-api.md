@@ -172,6 +172,7 @@ Output goes to file descriptor 1 (stdout) via the `fs::write()` syscall.
 | `exec` | `fn exec(path: &str, args: &str) -> u32` | Replace current process with a new program. On success, never returns. On failure, returns `u32::MAX`. |
 | `launch_app` | `fn launch_app(path: &str, args: &str) -> u32` | Launch a `.app` bundle via the Sessionhost process (handles permission checks). Returns TID or `u32::MAX`, or `LAUNCH_ASKING` as soon as the user is asked for permission: the program starts later, if they allow it. |
 | `launch_app_async` | `fn launch_app_async(path: &str, args: &str) -> Option<PendingLaunch>` | Same, but returns at once. Call `poll()` from a timer: `None` while the user is still being asked, then the TID or `u32::MAX`. |
+| `power_off` | `fn power_off(restart: bool) -> !` | Like `shutdown` and `reboot`, but leaves the last picture of the caller on the screen. |
 | `shutdown` | `fn shutdown() -> !` | Power off the system. Requires `CAP_SYSTEM`. Does not return. |
 | `reboot` | `fn reboot() -> !` | Reboot the system. Requires `CAP_SYSTEM`. Does not return. |
 | `sleep_us` | `fn sleep_us(us: u32)` | Sleep for `us` microseconds. For durations >= 1 ms uses scheduler blocking; for sub-ms uses TSC-based busy-wait. |

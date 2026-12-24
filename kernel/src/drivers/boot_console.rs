@@ -127,16 +127,36 @@ fn parse_logo() -> Option<(u32, u32, usize)> {
     Some((width, height, 8))
 }
 
+/// The logo alone, without a ring and without telling the graphics driver.
+pub fn draw_logo(addr: u64, pitch: u32, width: u32, height: u32) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    SPINNER_ACTIVE.store(false, Ordering::Relaxed);
+    FB_ADDR.store(addr, Ordering::Relaxed);
+    FB_PITCH.store(pitch, Ordering::Relaxed);
+    FB_WIDTH.store(width, Ordering::Relaxed);
+    FB_HEIGHT.store(height, Ordering::Relaxed);
+    paint_logo();
+}
+
 /// Show the boot splash: solid background with centered color logo + spinner.
-///
-/// Also used during shutdown to display the boot logo before power-off.
 pub fn show_splash() {
+    let Some(logo_bottom) = paint_logo() else { return };
+    let fb_w = FB_WIDTH.load(Ordering::Relaxed);
+    // Set spinner center: horizontally centered, below logo
+    SPINNER_CX.store(fb_w / 2, Ordering::Relaxed);
+    SPINNER_CY.store(logo_bottom + SPINNER_Y_BELOW_LOGO, Ordering::Relaxed);
+    SPINNER_ACTIVE.store(true, Ordering::Relaxed);
+    SPINNER_LAST_PHASE.store(u32::MAX, Ordering::Relaxed);
+    flush_fullscreen();
+}
+
+/// Returns the position below the logo.
+fn paint_logo() -> Option<u32> {
     clear_screen(BG_COLOR);
 
-    let (logo_w, logo_h, data_offset) = match parse_logo() {
-        Some(v) => v,
-        None => return, // No valid logo data
-    };
+    let (logo_w, logo_h, data_offset) = parse_logo()?;
 
     let fb_w = FB_WIDTH.load(Ordering::Relaxed);
     let fb_h = FB_HEIGHT.load(Ordering::Relaxed);
@@ -189,13 +209,7 @@ pub fn show_splash() {
         }
     }
 
-    // Set spinner center: horizontally centered, below logo
-    let logo_bottom = start_y + logo_h;
-    SPINNER_CX.store(fb_w / 2, Ordering::Relaxed);
-    SPINNER_CY.store(logo_bottom + SPINNER_Y_BELOW_LOGO, Ordering::Relaxed);
-    SPINNER_ACTIVE.store(true, Ordering::Relaxed);
-    SPINNER_LAST_PHASE.store(u32::MAX, Ordering::Relaxed);
-    flush_fullscreen();
+    Some(start_y + logo_h)
 }
 
 // --- Spinning loading indicator (Windows 11 style) ---

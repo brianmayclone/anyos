@@ -1002,7 +1002,8 @@ pub fn sys_set_hostname(name_ptr: u64, name_len: u32) -> u32 {
 
 /// Shut down or reboot the system.
 ///
-/// `mode`: 0 = power off, 1 = reboot.
+/// `mode`: 0 = power off, 1 = reboot. Bit 1: the caller has already drawn the
+/// last picture, it stays on the screen.
 ///
 /// The compositor is expected to have already drawn a shutdown screen and
 /// killed user processes before invoking this syscall. The kernel's job is:
@@ -1060,7 +1061,8 @@ fn sync_fd(fd: u32, flush_hardware: bool) -> u32 {
 ///
 /// This function does not return.
 pub fn sys_shutdown(mode: u32) -> u32 {
-    let is_reboot = mode == 1;
+    let is_reboot = mode & 1 != 0;
+    let drawn = mode & 2 != 0;
     let action = if is_reboot { "reboot" } else { "shutdown" };
     crate::serial_println!(
         "kernel: {} requested — beginning shutdown sequence...",
@@ -1099,8 +1101,10 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     // ── Phase 3: Show shutdown/reboot screen ──
     // Write directly to framebuffer. Other CPUs are halted, compositor is frozen,
     // so this is safe and the screen will be visible immediately.
-    crate::serial_println!("kernel: displaying {} screen...", action);
-    crate::drivers::shutdown_screen::show(is_reboot);
+    if !drawn {
+        crate::serial_println!("kernel: displaying {} screen...", action);
+        crate::drivers::shutdown_screen::show();
+    }
 
     // ── Phase 4: Stop all remaining user threads ──
     // Threads of the kernel go on, they may hold what the last sync needs.
