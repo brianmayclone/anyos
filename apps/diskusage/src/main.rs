@@ -85,12 +85,15 @@ fn format_percent(part: u64, total: u64) -> String {
 }
 
 fn format_items(files: u32, dirs: u32) -> String {
-    if dirs > 0 && files > 0 {
-        format!("{} files, {} dirs", files, dirs)
-    } else if dirs > 0 {
-        format!("{} dirs", dirs)
-    } else {
-        format!("{} files", files)
+    use anyos_std::i18n::{t, tf};
+    let files = match files {
+        1 => String::from(t("1 file")),
+        n => tf("{} files", &[&n]),
+    };
+    match dirs {
+        0 => files,
+        1 => format!("{}, {}", files, t("1 folder")),
+        n => format!("{}, {}", files, tf("{} folders", &[&n])),
     }
 }
 
@@ -621,6 +624,8 @@ struct AppState {
     progress: anyui::ProgressBar,
     theme_timer: u32,
     last_theme_light: bool,
+    /// Size of the chart when it was drawn last
+    chart_size: (u32, u32),
 }
 
 anyos_std::global_app_state!(AppState);
@@ -651,8 +656,16 @@ fn ensure_theme_timer() {
     if a.theme_timer != 0 {
         return;
     }
-    a.theme_timer = anyui::set_timer(500, || {
+    a.theme_timer = anyui::set_timer(100, || {
         let a = app();
+        // The canvas gets its size when the window is arranged, after the
+        // first drawing, and a new one with the window.
+        let size = (a.chart.get_stride(), a.chart.get_height());
+        if a.mode == Mode::Browsing && size != a.chart_size && size.0 > 0 && size.1 > 0 {
+            a.chart_size = size;
+            a.chart_segments =
+                draw_ring_chart(&a.chart, &a.tree, a.current_node, a.selected_row, size.0, size.1);
+        }
         let is_light = anyui::theme::is_light();
         if is_light == a.last_theme_light {
             return;
@@ -750,17 +763,10 @@ fn show_view() {
     let count = children.len();
     a.grid.set_row_count(count as u32);
 
-    let mut marks = Vec::with_capacity(count * 5);
 
     for (i, &child_idx) in children.iter().enumerate() {
         let child = a.tree.node(child_idx);
         let row = i as u32;
-        let pct = if total > 0 {
-            child.total_size * 100 / total
-        } else {
-            0
-        };
-
         if child.is_dir {
             a.grid.set_cell(row, 0, &format!("{}/", child.name));
         } else {
@@ -773,17 +779,9 @@ fn show_view() {
             a.grid
                 .set_cell(row, 3, &format_items(child.file_count, child.dir_count));
         } else {
-            a.grid.set_cell(row, 3, "1 file");
-        }
-        a.grid.set_cell(row, 4, "");
-
-        // What takes half of the space stands out.
-        marks.extend([anyui::Mark::None; 5]);
-        if pct >= 50 {
-            marks[i * 5] = anyui::Mark::Warning;
+            a.grid.set_cell(row, 3, &format_items(1, 0));
         }
     }
-    a.grid.set_cell_marks(&marks);
 
     // Draw chart
     let cw = a.chart.get_stride();
@@ -1025,8 +1023,7 @@ fn main() {
         anyui::ColumnDef::new("%")
             .width(60)
             .align(anyui::ALIGN_RIGHT),
-        anyui::ColumnDef::new(anyos_std::i18n::t("Contents")).width(120),
-        anyui::ColumnDef::new(anyos_std::i18n::t("Modified")).width(80),
+        anyui::ColumnDef::new(anyos_std::i18n::t("Contents")).width(190),
     ]);
     split.add(&grid);
 
@@ -1068,6 +1065,7 @@ fn main() {
             progress,
             theme_timer: 0,
             last_theme_light: anyui::theme::is_light(),
+            chart_size: (0, 0),
         });
     }
 

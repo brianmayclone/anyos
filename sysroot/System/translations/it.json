@@ -2549,5 +2549,8 @@
   "C# Program": "Programma in C#",
   "Start with a small C# program for the Linux environment.": "Inizia con un piccolo programma C# per l’ambiente Linux.",
   "The .NET tools are missing. Choose Build > Install Tools.": "Mancano gli strumenti .NET. Scegli Compila > Installa strumenti.",
-  "The build made no program that can be started.": "La compilazione non ha prodotto alcun programma eseguibile."
+  "The build made no program that can be started.": "La compilazione non ha prodotto alcun programma eseguibile.",
+  "{} files": "{} file",
+  "1 folder": "1 cartella",
+  "{} folders": "{} cartelle"
 }

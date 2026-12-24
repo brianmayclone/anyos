@@ -211,7 +211,7 @@
   "Clock": "Uhr",
   "World clocks": "Weltzeit",
   "mm:ss or minutes": "mm:ss",
-  "Use minutes or mm:ss": "Minuten oder mm:ss eingeben",
+  "Use minutes or mm:ss": "Minuten oder mm:ss",
   "Time is up": "Zeit abgelaufen",
   "Paused": "Pausiert",
   "Restart": "Neu starten",
@@ -4929,7 +4929,7 @@
   "TTL · start {}": "TTL · Start {}",
   "No pages are fetched for this device": "Für dieses Gerät werden keine Seiten abgerufen",
   "No web interface fetched yet": "Noch keine Weboberfläche abgerufen",
-  "Continuous ping with a live chart, median, P95, jitter and packet loss": "Kontinuierlicher Ping mit Live-Diagramm, Median, P95, Jitter und Paketverlust",
+  "Continuous ping with a live chart, median, P95, jitter and packet loss": "Live-Diagramm, Median, P95, Jitter und Paketverlust",
   "Stop ping": "Stoppen",
   "Start ping": "Ping starten",
   "TARGETS · UP TO 4, SEPARATED BY COMMAS": "ZIELE · BIS ZU 4, MIT KOMMA GETRENNT",
@@ -6443,5 +6443,6 @@
   "C# Program": "Programm in C#",
   "Start with a small C# program for the Linux environment.": "Beginne mit einem kleinen C#-Programm für die Linux-Umgebung.",
   "The .NET tools are missing. Choose Build > Install Tools.": "Die .NET-Werkzeuge fehlen. Wähle Bauen > Werkzeuge installieren.",
-  "The build made no program that can be started.": "Beim Bauen ist kein startbares Programm entstanden."
+  "The build made no program that can be started.": "Beim Bauen ist kein startbares Programm entstanden.",
+  "1 folder": "1 Ordner"
 }

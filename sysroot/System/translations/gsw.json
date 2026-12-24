@@ -2544,5 +2544,9 @@
   "C# Program": "Programm in C#",
   "Start with a small C# program for the Linux environment.": "Fang mit eme chliine C#-Programm für d’Linux-Umgäbig aa.",
   "The .NET tools are missing. Choose Build > Install Tools.": "D’.NET-Werkzüüg fähled. Baue > Werkzüüg installiere wähle.",
-  "The build made no program that can be started.": "Bim Baue isch keis startbars Programm entstande."
+  "The build made no program that can be started.": "Bim Baue isch keis startbars Programm entstande.",
+  "1 file": "1 Datei",
+  "{} files": "{} Dateie",
+  "1 folder": "1 Ordner",
+  "{} folders": "{} Ordner"
 }
