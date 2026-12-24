@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::{fs, path::{Path, PathBuf}};
 
 const RELEASES: &str = "https://api.github.com/repos/brianmayclone/anyos/releases?per_page=40";
+const SITE: &str = "https://github.com/brianmayclone/anyos/releases";
 const IMAGE: &str = "anyos-x86_64.iso";
 const SUMS: &str = "SHA256SUMS";
 
@@ -18,6 +19,32 @@ pub struct Release {
     image: String,
     sums: String,
 }
+/// A tag becomes a file name.
+fn plain(tag: &str) -> bool {
+    !tag.is_empty() && tag.len() < 60 && !tag.contains("..") && tag.bytes().all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c))
+}
+fn version(tag: &str) -> String {
+    tag.trim_start_matches('v').split('-').next().unwrap_or(tag).into()
+}
+/// `Thu, 24 Dec 2026 07:53:37 GMT` as year, month, day
+fn day(http: &str) -> Option<String> {
+    let mut f = http.split_whitespace().skip(1);
+    let (d, m, y) = (f.next()?, f.next()?, f.next()?);
+    let m = "JanFebMarAprMayJunJulAugSepOctNovDec".find(m).filter(|i| m.len() == 3 && i % 3 == 0)? / 3 + 1;
+    Some(format!("{y}-{m:02}-{d:0>2}"))
+}
+/// The newest release from the web pages. The interface for programs answers
+/// only 60 times an hour for everyone behind the same address.
+fn latest() -> Result<Release> {
+    let odd = || Error::Network("release".into());
+    let (at, _, _) = net::look(&format!("{SITE}/latest"), &Stop::default())?;
+    let tag = at.strip_prefix(SITE).and_then(|t| t.strip_prefix("/tag/")).filter(|t| plain(t)).ok_or_else(odd)?.to_string();
+    let asset = |name: &str| format!("{SITE}/download/{tag}/{name}");
+    let (image, sums) = (asset(IMAGE), asset(SUMS));
+    let (_, bytes, changed) = net::look(&image, &Stop::default())?;
+    let date = day(&changed).filter(|_| bytes > 0).ok_or_else(odd)?;
+    Ok(Release { version: version(&tag), date, preview: false, bytes, image, sums, tag })
+}
 /// Releases with an installer and its checksum, the newest first
 pub fn parse(text: &str) -> Vec<Release> {
     let all: Value = serde_json::from_str(text).unwrap_or_default();
@@ -27,11 +54,9 @@ pub fn parse(text: &str) -> Vec<Release> {
         let ours = |v: &Value| text(v).filter(|u| u.starts_with("https://github.com/brianmayclone/anyos/releases/download/"));
         let (image, sums) = (asset(IMAGE)?, asset(SUMS)?);
         let tag = text(&r["tag_name"])?;
-        // It becomes a file name.
-        let plain = !tag.is_empty() && tag.len() < 60 && !tag.contains("..") && tag.bytes().all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c));
-        (plain && r["draft"] != true).then_some(())?;
+        (plain(&tag) && r["draft"] != true).then_some(())?;
         Some(Release {
-            version: tag.trim_start_matches('v').split('-').next()?.into(),
+            version: version(&tag),
             tag,
             date: text(&r["published_at"])?.get(..10)?.into(),
             preview: r["prerelease"] == true,
@@ -58,7 +83,13 @@ pub fn list(cache: &Path) -> Result<(Vec<Release>, bool)> {
             Ok((parse(&text), true))
         }
         other => {
-            let old = parse(&fs::read_to_string(file).unwrap_or_default());
+            let mut old = parse(&fs::read_to_string(file).unwrap_or_default());
+            if let Ok(new) = latest() {
+                if !old.iter().any(|r| r.tag == new.tag) {
+                    old.insert(0, new);
+                }
+                return Ok((old, true));
+            }
             if old.is_empty() { Err(other.err().unwrap_or(Error::Network("empty".into()))) } else { Ok((old, false)) }
         }
     }
@@ -148,6 +179,24 @@ mod tests {
         let tags: Vec<_> = found.iter().map(|r| r.tag.as_str()).collect();
         assert_eq!(tags, ["v0.4.3-media", "v0.4.2", "v0.4.1"]);
         assert_eq!((newest(&found), found[0].version.as_str()), (1, "0.4.3"));
+    }
+    #[test]
+    fn reads_the_date_of_a_file() {
+        assert_eq!(day("Thu, 24 Dec 2026 07:53:37 GMT").as_deref(), Some("2026-12-24"));
+        assert_eq!(day("Fri, 1 Jan 2027 00:00:00 GMT").as_deref(), Some("2027-01-01"));
+        assert_eq!(day("soon"), None);
+    }
+    /// With a network: `cargo test -- --ignored`
+    #[test]
+    #[ignore]
+    fn finds_the_newest_without_the_interface() {
+        let r = latest().unwrap();
+        println!("{r:?}");
+        assert!(r.tag.starts_with('v') && r.bytes > 100 << 20);
+        let cache = std::env::temp_dir().join(format!("anyos-prep-{}", std::process::id()));
+        fs::create_dir_all(cache.join("iso")).unwrap();
+        r.sum(&cache, &Stop::default()).unwrap();
+        fs::remove_dir_all(cache).unwrap();
     }
     #[test]
     fn reads_checksums() {

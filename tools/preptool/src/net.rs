@@ -71,6 +71,12 @@ pub fn text(url: &str, form: Option<&str>, stop: &Stop) -> Result<String> {
     call(url, form, 0, stop)?.into_reader().take(16 << 20).read_to_string(&mut out).map_err(failed)?;
     Ok(out)
 }
+/// Where an address leads, with the size and the date of the file there
+pub fn look(url: &str, stop: &Stop) -> Result<(String, u64, String)> {
+    stop.check()?;
+    let r = agent().head(url).call().map_err(failed)?;
+    Ok((r.get_url().into(), length(&r), r.header("Last-Modified").unwrap_or("").into()))
+}
 fn length(r: &ureq::Response) -> u64 {
     r.header("Content-Length").and_then(|n| n.parse().ok()).unwrap_or(0)
 }

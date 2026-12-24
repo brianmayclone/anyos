@@ -12,7 +12,7 @@ use std::{
 use tiny_skia::Pixmap;
 use winit::{
     application::ApplicationHandler,
-    dpi::LogicalSize,
+    dpi::{LogicalSize, PhysicalPosition},
     event::{ElementState, MouseButton, MouseScrollDelta, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle},
     keyboard::{Key, NamedKey},
@@ -20,6 +20,8 @@ use winit::{
 };
 
 const SLIDE: f32 = 0.24;
+/// Height of a title bar and a task bar together
+const BARS: f32 = 88.0;
 type Surface = softbuffer::Surface<OwnedDisplayHandle, Arc<Window>>;
 struct App {
     shop: &'static Shop,
@@ -128,10 +130,21 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let size = LogicalSize::new(W, H);
+        // Everything has to fit between the title bar and a task bar.
+        let monitor = on.primary_monitor().or_else(|| on.available_monitors().next()).filter(|m| m.size().height > 0);
+        let (mut part, mut at) = (1.0, None);
+        if let Some(m) = monitor {
+            let (all, scale) = (m.size().to_logical::<f32>(m.scale_factor()), m.scale_factor());
+            part = ((all.height - BARS) / H).min(all.width / W).clamp(0.5, 1.0);
+            let place = |all: f32, own: f32| ((all - own) / 2.0).max(0.0) as f64 * scale;
+            let (x, y) = (place(all.width, W * part), place(all.height - BARS, H * part));
+            at = Some(PhysicalPosition::new(m.position().x + x as i32, m.position().y + y as i32));
+        }
+        let size = LogicalSize::new(W * part, H * part);
         let icon = Canvas::icon(self.shop, include_str!("../../../assets/icons/apps/installer.svg"), 64);
         let icon = winit::window::Icon::from_rgba(icon, 64, 64).ok();
         let how = Window::default_attributes().with_window_icon(icon).with_title("anyOS Install-Preparation").with_inner_size(size).with_resizable(false);
+        let how = if let Some(at) = at { how.with_position(at) } else { how };
         let Ok(window) = on.create_window(how).map(Arc::new) else { return on.exit() };
         let context = softbuffer::Context::new(self.display.clone());
         let surface = context.and_then(|c| softbuffer::Surface::new(&c, window.clone()));

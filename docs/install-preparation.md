@@ -88,10 +88,10 @@ Without a window, for tests:
 
 | Part | State |
 |------|-------|
-| Window, download, drivers and ISO file on Linux | Tested |
+| Window, download, drivers and ISO file on Linux and Windows | Tested. Both make the same ISO |
 | Start of such an ISO from a virtual USB stick, installation to NVMe | Tested in a VM with all 34 packages: every file arrived |
-| Windows and macOS | Not yet run there |
-| Writing a USB stick | Not yet tested, neither virtual nor real |
+| macOS | Tests of the parts pass. The whole way is not yet tested |
+| Writing a drive | Tested with virtual drives on all three systems, not yet with a real stick |
 | Added drivers with real devices | Mostly not tested, see *Details* in the program |
 
 ## Limits
