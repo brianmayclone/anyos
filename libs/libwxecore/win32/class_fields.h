@@ -128,14 +128,19 @@ static int window_class_name(Handle hwnd, void *out, int capacity, int wide) {
     u16 name[256];
     int length = 0;
     const u16 *source = NULL;
-#ifdef _M_IX86
-    source = wxe_builtin_name(hwnd);
+#ifndef _M_IX86
+    extern const u16 *wxe_builtin_name(uintptr_t);
 #endif
+    source = wxe_builtin_name(hwnd);
     lock();
     u32 atom = source ? 0 : WxeWindowClassAtom(hwnd, 1);
     u32 index = atom - FIRST_ATOM;
     if (atom == 0x82) source = L"Static";
     else if (index < COUNT && classes[index].wc.proc) source = classes[index].name;
+#ifndef _M_IX86
+    static const u16 dialog[] = L"WXE64Dialog"; // see dialog_atom
+    if (source && !__builtin_memcmp(source, dialog, sizeof dialog)) source = L"#32770";
+#endif
     if (source) {
         while (length < 255 && source[length]) {
             name[length] = source[length];

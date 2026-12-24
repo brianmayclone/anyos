@@ -98,7 +98,8 @@ static void release_children(uintptr_t h) {
 }
 
 static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
-                                  uintptr_t module, u32 style, u32 extended, int owner_button, int edit, int list_view) {
+                                  uintptr_t module, u32 style, u32 extended, int owner_button, int edit, int list_view,
+                                  const u16 *class_name) {
     if (!h || !(style & 0x40000000))
         return h;
     enter();
@@ -113,7 +114,7 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
             ++next_serial;
         *b = (Window64){.h = h, .parent = parent, .id = id, .instance = module,
                         .style = style, .extended = extended, .tid = me(), .serial = next_serial,
-                        .owner_button = owner_button, .edit = edit, .list_view = list_view};
+                        .owner_button = owner_button, .edit = edit, .list_view = list_view, .class_name = class_name};
     }
     leave();
     if (b) {
@@ -148,6 +149,33 @@ static int class_equals(uintptr_t cls, int wide, const char *name) {
         if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != (unsigned)name[i]) return 0;
         if (!c) return 1;
     }
+}
+
+// The desktop draws these controls, so no class of the process names them.
+// Programs still tell controls apart by class, e.g. to lay out a dialog.
+static const u16 *control_class(uintptr_t cls, int wide) {
+    static const u16 *const names[] = {
+        L"Button", L"Edit", L"Static", L"ListBox", L"ScrollBar", L"ComboBox", // atoms from 0x80
+        L"ComboBoxEx32", L"RichEdit20A", L"RichEdit20W", L"RICHEDIT50W", L"msctls_statusbar32",
+        L"msctls_progress32", L"SysLink", L"SysTabControl32", L"SysListView32", L"SysAnimate32",
+        L"ReBarWindow32", L"tooltips_class32",
+    };
+    if (cls <= 65535) return cls >= 0x80 && cls <= 0x85 ? names[cls - 0x80] : NULL;
+    for (unsigned i = 0; i < sizeof names / sizeof *names; ++i) {
+        for (unsigned j = 0; ; ++j) {
+            unsigned c = wide ? ((const u16 *)cls)[j] : ((const uint8_t *)cls)[j], n = names[i][j];
+            if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != (n >= 'A' && n <= 'Z' ? n + 32 : n)) break;
+            if (!c) return names[i];
+        }
+    }
+    return NULL;
+}
+const u16 *wxe_builtin_name(uintptr_t h) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    const u16 *name = b ? b->class_name : NULL;
+    leave();
+    return name;
 }
 
 // Document windows of an MDI client, see mdi64.h.
@@ -200,7 +228,8 @@ static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier
         h = remember_control(h, parent, id, module, style, ex, \
             h && (style & 0x4000000f) == 0x4000000b && is_button(cls, #S[0] == 'W'), \
             h && (style & 0x40000000) && edit_class(cls, #S[0] == 'W'), \
-            h && (style & 0x40000000) && class_equals(cls, #S[0] == 'W', "syslistview32")); \
+            h && (style & 0x40000000) && class_equals(cls, #S[0] == 'W', "syslistview32"), \
+            h ? control_class(cls, #S[0] == 'W') : NULL); \
         if (carrier) h = settle_carrier(h, parent, carrier); \
         if (!h || !__atomic_load_n(&hook_count, __ATOMIC_ACQUIRE)) return h; \
         const CreateData data = {parameter, module, id, parent, height, w, y, x, style, title, cls, ex}; \

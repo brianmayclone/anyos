@@ -51,6 +51,7 @@ typedef struct {
     // children itself. Each of them lives in a hidden carrier until SetParent
     // shows it elsewhere. `carrying` is the carrier of a child in creation.
     uintptr_t carrier, carrying;
+    const u16 *class_name; // of a control drawn by the desktop
 } Window64;
 static Window64 bindings[WINDOWS];
 static u32 pending_lists;
