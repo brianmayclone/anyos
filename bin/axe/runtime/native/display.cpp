@@ -793,7 +793,7 @@ jlongArray host_next(JNIEnv *e, jclass) {
   int file;
   for (;;) {
     if (!receive(in_fd, &v, sizeof v, &file)) return nullptr;
-    if (v.type != AXE_FILE && file >= 0) close(file);
+    if (v.type != AXE_FILE && v.type != AXE_ANSWER && file >= 0) close(file);
     if (pass_on(v)) continue;
     if (v.type != AXE_FRAME_DONE && v.type != AXE_SHOW) break;
     std::lock_guard<std::mutex> g(mutex);
@@ -802,9 +802,9 @@ jlongArray host_next(JNIEnv *e, jclass) {
     changed.notify_all();
   }
   if (v.type == AXE_RESIZE) host_size(e, nullptr, v.a, v.b);
-  if (v.type == AXE_FILE) v.d = file;
+  if (v.type == AXE_FILE || v.type == AXE_ANSWER) v.d = file;
   std::vector<jlong> values = {v.type, v.a, v.b, v.c, v.d};
-  if (v.type == AXE_CLIP || v.type == AXE_FILE) {
+  if (v.type == AXE_CLIP || v.type == AXE_FILE || v.type == AXE_ANSWER) {
     std::vector<uint8_t> text(std::clamp(v.a, 0, 1 << 20));
     if (!transfer(in_fd, text.data(), text.size(), true)) return nullptr;
     values.insert(values.end(), text.begin(), text.end());

@@ -475,7 +475,16 @@ final class Packages {
             return new ParceledListSlice<>(services(i, type));
         }
         ParceledListSlice queryIntentContentProviders(Intent i, String type, long flags, int user) {
-            return new ParceledListSlice<>(providers(i, type));
+            List<ResolveInfo> found = providers(i, type);
+            if (android.provider.DocumentsContract.PROVIDER_INTERFACE.equals(i.getAction())) {
+                found = new ArrayList<>(found);
+                for (ProviderInfo p : new ProviderInfo[] {Documents.info(), Folders.info()}) {
+                    ResolveInfo r = new ResolveInfo();
+                    r.providerInfo = p;
+                    found.add(r);
+                }
+            }
+            return new ParceledListSlice<>(found);
         }
         ParceledListSlice getInstalledPackages(long flags, int user) {
             ArrayList<PackageInfo> out = new ArrayList<>();

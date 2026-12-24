@@ -4,6 +4,7 @@ anyos_std::entry!(main);
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
 mod apps;
+mod folders;
 mod installer;
 mod play;
 mod repo;

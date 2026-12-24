@@ -11,11 +11,14 @@ enum {
   AXE_BUFFER = 11,  // width, height; comes with a descriptor of BGRA memory.
   AXE_PICK = 12,    // axe_pick, then extensions separated by commas, 0x1f and a name.
   AXE_OPENS = 13,   // for the installer: extensions the app can show, or an asterisk.
+  AXE_FOLDER = 15,  // axe_folder, then a path below the folder, 0x1f and an argument.
   AXE_RESTART = 14, // only from a further process of the app to the first: start again.
 };
 struct axe_frame { uint32_t surface_width, surface_height, x, y, width, height; };
 
-struct axe_pick { uint32_t request, flags; };  // flags: 1 save a file, 2 several files.
+struct axe_pick { uint32_t request, flags; };  // flags: 1 save a file, 2 several files, 4 a folder.
+// Answered by AXE_ANSWER. What each operation does is in src/folders.rs.
+struct axe_folder { uint32_t request, operation, folder; };
 
 struct axe_event { int32_t type, a, b, c, d, reserved[3]; };
 enum {
@@ -32,7 +35,10 @@ enum {
   // Comes with its descriptor. Without a name the choice is complete.
   // Request 0 is the document an app starts with, announced by AXE_OPEN=1.
   // The value after the request says whether the app may change the file.
+  // For a folder the name is its number, 0x1f and its name, without a descriptor.
   AXE_FILE = 11,
+  // a: length of the text that follows, b: request, c: 1 if it was carried out.
+  AXE_ANSWER = 12,
   AXE_FRAME_DONE = 100,
   AXE_SHOW = 101,   // only from the first process of the app to another: draw everything again.
 };

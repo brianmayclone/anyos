@@ -525,3 +525,10 @@ get out: files, other processes, signals, memory, descriptors, mounts and networ
 with `g++ -std=c++20 -O2 -static tests/axe/isolate.cpp` and start it as a normal user, in
 anyOS with `lxe run`. It ends with `all ok`. Systems that forbid user namespaces, such as
 Ubuntu by default, cannot run it.
+
+## Files and folders of the user
+
+`folders/` is a small app. Package `Main.java` with its manifest and sign it with any
+key. At the first start choose an empty folder: the app creates, writes, renames, reads and
+deletes in it and tries to leave it. Start it again: it still has the folder, gives it
+back, then saves one file and opens the same one. The window shows whether all checks passed.

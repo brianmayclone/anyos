@@ -13,7 +13,7 @@ import com.android.internal.inputmethod.InputConnectionCommandHeader;
 
 /** Desktop events. The layout of each record is defined in protocol.h. */
 final class Input {
-    static final int POINTER = 1, KEY = 2, RESIZE = 3, CLOSE = 4, FOCUS = 5, SCROLL = 6, BACK = 7, TEXT = 8, CLIP = 9, NETWORK = 10, FILE = 11;
+    static final int POINTER = 1, KEY = 2, RESIZE = 3, CLOSE = 4, FOCUS = 5, SCROLL = 6, BACK = 7, TEXT = 8, CLIP = 9, NETWORK = 10, FILE = 11, ANSWER = 12;
     static volatile boolean pressing;
     private static Windows.Win captured;
     private static long down;
@@ -23,6 +23,11 @@ final class Input {
         Thread t = new Thread(() -> {
             long[] e;
             while ((e = Host.next()) != null) {
+                if (e[0] == ANSWER) {
+                    // The main thread may be the one that waits for it.
+                    Folders.answered((int) e[2], e[3] != 0, words(e), (int) e[4]);
+                    continue;
+                }
                 final long[] event = e;
                 while (Activities.main == null) SystemClock.sleep(5);
                 Activities.main.post(() -> handle(event));

@@ -314,7 +314,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Catima — Loyalty Card Wallet 2.46.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a card. Codes cannot be scanned without a camera. |
 | [F-Droid 2.1.0-alpha1](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of apps from the internet and went through the first start. No app was installed. |
 | [FairEmail 1.2344](axe/apps.md) | Android · AXE | ? | ? | Opened the welcome page. No account was added. |
-| [Fossify Gallery 1.14.3](axe/apps.md) | Android · AXE | ? | ? | Opened the empty gallery. It cannot get a folder yet. |
+| [Fossify Gallery 1.14.3](axe/apps.md) | Android · AXE | ? | ? | Opened the empty gallery. It looks for folders on its own and finds none. |
 | [Godot Editor 3 3.6.3.stable](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the list of projects. No project was created. |
 | [Godot Engine 4 (release) 4.7.2.stable](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its store and loaded the list with pictures from the internet. No project was created. |
 | [Impress Remote 2.6.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a computer. No computer was connected. |

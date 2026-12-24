@@ -1,6 +1,7 @@
 //! The desktop window of one Android app. The app runs as an ordinary Linux
 //! process in its own container and shares its picture through memory. All it
 //! sends is untrusted: sizes are checked, texts are only shown.
+use crate::folders::Folders;
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
 use anyos_std::{format, fs, println, process, sys, vec, String, Vec};
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +32,7 @@ mod event {
     pub const CLIP: i32 = 9;
     pub const NETWORK: i32 = 10;
     pub const FILE: i32 = 11;
+    pub const ANSWER: i32 = 12;
     pub const FRAME_DONE: i32 = 100;
 }
 mod message {
@@ -46,6 +48,7 @@ mod message {
     pub const BUFFER: u32 = 11;
     pub const PICK: u32 = 12;
     pub const OPENS: u32 = 13;
+    pub const FOLDER: u32 = 15;
 }
 
 /// The app asks the user for files.
@@ -53,6 +56,7 @@ struct Wish {
     request: i32,
     save: bool,
     many: bool,
+    folder: bool,
     kinds: String,
     name: String,
 }
@@ -83,6 +87,7 @@ struct State {
     closing: bool,
     gone: bool,
     wishes: Vec<Wish>,
+    folders: Folders,
 }
 anyos_std::global_app_state!(State);
 
@@ -308,9 +313,17 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
                 request: word(data, 0)? as i32,
                 save: flags & 1 != 0,
                 many: flags & 2 != 0,
+                folder: flags & 4 != 0,
                 kinds: kinds.chars().filter(|c| plain(*c)).take(4096).collect(),
                 name: name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).take(120).collect(),
             });
+        }
+        message::FOLDER => {
+            let answer = a.folders.answer(data)?;
+            pass([event::ANSWER, answer.text.len() as i32, answer.request, answer.ok as i32], &answer.text, answer.file);
+            if let Some(fd) = answer.file {
+                fs::close(fd);
+            }
         }
         _ => {}
     }
@@ -440,6 +453,12 @@ impl Drop for Document {
 
 /// Pass one chosen file, or the end of the choice.
 fn offer(request: i32, file: Option<(u32, &str)>, writable: bool) {
+    let name = file.map_or("", |f| f.1);
+    pass([event::FILE, name.len() as i32, request, writable as i32], name, file.map(|f| f.0));
+}
+
+/// Send an event with a text and perhaps an open file.
+fn pass(head: [i32; 4], text: &str, file: Option<u32>) {
     // Everything before has to be on its way, a descriptor belongs to its event.
     for _ in 0..400 {
         flush();
@@ -450,15 +469,15 @@ fn offer(request: i32, file: Option<(u32, &str)>, writable: bool) {
     }
     let a = app();
     let Some(stream) = a.stream.as_ref().filter(|_| a.output.is_empty()) else { return };
-    let name = file.map_or("", |f| f.1);
     let mut bytes = Vec::new();
-    for value in [event::FILE, name.len() as i32, request, writable as i32, 0, 0, 0, 0] {
+    for value in head.into_iter().chain([0; 4]) {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    bytes.extend_from_slice(name.as_bytes());
-    let fds = file.map(|f| f.0);
+    bytes.extend_from_slice(text.as_bytes());
     for _ in 0..400 {
-        match stream.send(&bytes, fds.as_slice()) {
+        // The rest of a long text goes out with the next events.
+        let part = &bytes[..bytes.len().min(16384)];
+        match stream.send(part, file.as_slice()) {
             n if n > 0 => {
                 a.output.extend_from_slice(&bytes[(n as usize).min(bytes.len())..]);
                 return;
@@ -484,10 +503,12 @@ fn pick(wish: Wish) {
             ui::FilePanel::cancel();
         }
     });
-    let title = format!("{} for {}", if wish.save { "Save a File" } else { "Open a File" }, app().title);
+    let what = if wish.folder { "Open a Folder" } else if wish.save { "Save a File" } else { "Open a File" };
+    let title = format!("{} for {}", what, app().title);
     let paths = ui::FilePanel {
         owner: app().window.id(),
-        files: true,
+        files: !wish.folder,
+        folders: wish.folder,
         save: wish.save,
         many: wish.many,
         name: &wish.name,
@@ -497,6 +518,17 @@ fn pick(wish: Wish) {
     }.run();
     ui::kill_timer(timer);
     for path in paths.iter().take(if wish.many { 256 } else { 1 }) {
+        if wish.folder {
+            // The app may change everything in there.
+            if path.trim_end_matches('/').is_empty() || path == "/System" || path.starts_with("/System/") {
+                ui::MessageBox::show(ui::MessageBoxType::Alert, "This folder belongs to anyOS. Choose another one for the app.", None);
+                break;
+            }
+            let id = app().folders.add(path);
+            let text = format!("{}\x1f{}", id, path.trim_end_matches('/').rsplit('/').next().unwrap_or("Folder"));
+            pass([event::FILE, text.len() as i32, wish.request, 1], &text, None);
+            break;
+        }
         let flags = if wish.save { fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC } else { 0 };
         let fd = fs::open(path, flags);
         if fd == u32::MAX {
@@ -713,6 +745,7 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
             closing: false,
             gone: false,
             wishes: Vec::new(),
+            folders: Folders::of(package),
         });
     }
     connect_window();

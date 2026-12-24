@@ -11,7 +11,7 @@ use libzip::zip::ZipReader;
 pub const LIMIT: usize = 512 << 20;
 const SDK: u32 = 34;
 /// Native rights, four bits each for owner, group and others.
-const PRIVATE: u16 = 0xF00;
+pub const PRIVATE: u16 = 0xF00;
 const READABLE: u16 = 0xF11;
 type Result<T> = core::result::Result<T, String>;
 
@@ -197,7 +197,7 @@ fn is_folder(path: &str) -> bool {
     info(path).is_some_and(|s| s[0] == 1 && s[2] & 1 == 0)
 }
 
-fn folder(path: &str, mode: u16) -> Result<()> {
+pub fn folder(path: &str, mode: u16) -> Result<()> {
     if info(path).is_none() && fs::mkdir(path) == 0 {
         fs::chmod(path, mode);
     }
@@ -429,6 +429,7 @@ pub fn remove(id: &str) -> Result<()> {
     fs::unlink(&record_file(id)?);
     if let Some(store) = libaxe::store_dir() {
         crate::store::desktop::drop_entry(&store, &record.id);
+        fs::unlink(&format!("{store}/apps/{id}.folders"));
     }
     // The launcher made this folder, with the same rights. Root needs none.
     if process::getuid() != 0 {

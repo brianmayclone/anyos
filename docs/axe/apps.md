@@ -37,8 +37,9 @@ tried. **✗** means that it did not get that far.
   networks.
 - Programs that use AVX-512 without asking the system for it end with an error on
   processors that have it.
-- An app can open and save single files that you choose. It cannot ask for a
-  whole folder, and it has to ask again after it was restarted.
+- An app has to ask again for a single file after it was restarted. It can keep a
+  folder that you have opened for it. Apps that look for files on their own, such
+  as galleries and file managers, find none.
 
 ## Games
 
@@ -134,7 +135,7 @@ tried. **✗** means that it did not get that far.
 | FairEmail | 1.2344 | x86-64 | ✓ | **?** Opened the welcome page. No account was added. |
 | Fennec F-Droid | 162.0.0 | ARM64 | ✓ | **✓** Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | Fossify Calendar | 1.12.2 | x86-64 | ✓ | **?** Opened a day from the month view. |
-| Fossify Gallery | 1.14.3 | x86-64 | ✓ | **?** Opened the empty gallery. It cannot get a folder yet. |
+| Fossify Gallery | 1.14.3 | x86-64 | ✓ | **?** Opened the empty gallery. It looks for folders on its own and finds none. |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ | **?** Opened the sign-in page and its list of providers. No sign-in. |
 | Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ | **?** Opened the list of projects. No project was created. |
 | Godot Engine 4 (release) | 4.7.2.stable | ARM64 | ✓ | **?** Opened its store and loaded the list with pictures from the internet. No project was created. |

@@ -30,9 +30,9 @@ import java.util.TreeSet;
  */
 final class Documents extends ContentProvider {
     static final String AUTHORITY = "org.anyos.files";
-    private static final int SAVE = 1, MANY = 2;
+    private static final int SAVE = 1, MANY = 2, FOLDER = 4;
 
-    private static final class Entry {
+    static final class Entry {
         final ParcelFileDescriptor file;
         final String name;
         final boolean write;
@@ -43,6 +43,7 @@ final class Documents extends ContentProvider {
         final String who;
         final int request;
         final boolean save;
+        boolean folder;
         final ArrayList<Uri> chosen = new ArrayList<>();
         Wish(Activities.Record s, String w, int r, boolean save) { source = s; who = w; request = r; this.save = save; }
     }
@@ -55,6 +56,7 @@ final class Documents extends ContentProvider {
     static boolean ask(Activities.Record source, String who, int request, Intent i, String type) {
         String action = String.valueOf(i.getAction());
         boolean save = action.equals(Intent.ACTION_CREATE_DOCUMENT);
+        boolean folder = action.equals(Intent.ACTION_OPEN_DOCUMENT_TREE);
         boolean images = action.equals("android.provider.action.PICK_IMAGES");
         String[] types = i.getStringArrayExtra(Intent.EXTRA_MIME_TYPES);
         if (types == null || types.length == 0) types = new String[] {type != null ? type : images ? "image/*" : "*/*"};
@@ -64,7 +66,7 @@ final class Documents extends ContentProvider {
                 types = new String[] {i.getData().getPath().contains("/video") ? "video/*"
                         : i.getData().getPath().contains("/audio") ? "audio/*" : "image/*"};
             for (String t : types) if (!t.matches("(image|video|audio)/.*")) return false;
-        } else if (!save && !images && !action.equals(Intent.ACTION_OPEN_DOCUMENT) && !action.equals(Intent.ACTION_GET_CONTENT)) return false;
+        } else if (!save && !images && !folder && !action.equals(Intent.ACTION_OPEN_DOCUMENT) && !action.equals(Intent.ACTION_GET_CONTENT)) return false;
         if (source == null || request < 0) return false;
         boolean many = !save && (i.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
                 || i.getIntExtra("android.provider.extra.PICK_IMAGES_MAX", 1) > 1);
@@ -72,11 +74,13 @@ final class Documents extends ContentProvider {
         int id;
         synchronized (wishes) {
             id = ++next;
-            wishes.put(id, new Wish(source, who, request, save));
+            Wish w = new Wish(source, who, request, save);
+            w.folder = folder;
+            wishes.put(id, w);
         }
         byte[] text = (extensions(types, save) + "\u001f" + (name == null ? "" : name)).getBytes(StandardCharsets.UTF_8);
         Host.send(Host.PICK, java.nio.ByteBuffer.allocate(8 + text.length).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                .putInt(id).putInt((save ? SAVE : 0) | (many ? MANY : 0)).put(text).array());
+                .putInt(id).putInt((save ? SAVE : 0) | (folder ? FOLDER : many ? MANY : 0)).put(text).array());
         return true;
     }
 
@@ -147,6 +151,12 @@ final class Documents extends ContentProvider {
             return;
         }
         if (!name.isEmpty()) {
+            if (w.folder) {
+                android.os.FileUtils.closeQuietly(file);
+                String[] parts = name.split("\u001f", 2);
+                w.chosen.add(android.provider.DocumentsContract.buildTreeDocumentUri(Folders.AUTHORITY, parts[0] + ":"));
+                return;
+            }
             if (file == null) return;
             // The path has one part only, with the name for apps that look for an extension.
             String key;
@@ -169,8 +179,9 @@ final class Documents extends ContentProvider {
             ClipData clip = new ClipData("", new String[] {"*/*"}, new ClipData.Item(first));
             for (Uri u : w.chosen.subList(1, w.chosen.size())) clip.addItem(new ClipData.Item(u));
             data.setClipData(clip);
-            data.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | (w.save ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : 0)
-                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            data.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | (w.save || w.folder ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : 0)
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    | (w.folder ? Intent.FLAG_GRANT_PREFIX_URI_PERMISSION : 0));
         }
         android.util.Log.i("AXE", "AXE_PICKED " + w.chosen.size());
         Activities.deliver(w.source, w.who, w.request, data == null ? Activity.RESULT_CANCELED : Activity.RESULT_OK, data);
@@ -181,7 +192,7 @@ final class Documents extends ContentProvider {
         return instance;
     }
 
-    static synchronized android.app.ContentProviderHolder holder() {
+    static ProviderInfo info() {
         ProviderInfo info = new ProviderInfo();
         info.authority = AUTHORITY;
         info.name = "org.anyos.axe.Documents";
@@ -189,6 +200,10 @@ final class Documents extends ContentProvider {
         info.exported = true;
         info.grantUriPermissions = true;
         info.applicationInfo = Packages.system();
+        return info;
+    }
+    static synchronized android.app.ContentProviderHolder holder() {
+        ProviderInfo info = info();
         if (instance == null) {
             instance = new Documents();
             instance.attachInfo(android.app.ActivityThread.currentActivityThread().getSystemContext(), info);
@@ -207,7 +222,7 @@ final class Documents extends ContentProvider {
             return e;
         }
     }
-    private static String type(String name) {
+    static String type(String name) {
         int dot = name.lastIndexOf('.');
         String t = dot < 0 ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT));
         return t == null ? "application/octet-stream" : t;
@@ -222,7 +237,10 @@ final class Documents extends ContentProvider {
         }
     }
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        Entry e = entry(uri);
+        return open(entry(uri), mode);
+    }
+    /** The file once more, with a position of its own. */
+    static ParcelFileDescriptor open(Entry e, String mode) throws FileNotFoundException {
         int flags = ParcelFileDescriptor.parseMode(mode);
         if ((flags & ParcelFileDescriptor.MODE_WRITE_ONLY) != 0 && !e.write) throw new FileNotFoundException("This file was opened for reading.");
         FileDescriptor own = e.file.getFileDescriptor();

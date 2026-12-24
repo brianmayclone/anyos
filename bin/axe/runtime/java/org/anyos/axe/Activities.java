@@ -667,6 +667,8 @@ final class Activities {
             if ("settings".equals(name)) return Settings.holder();
             if (Documents.AUTHORITY.equals(name))
                 return Processes.first() ? Documents.holder() : Processes.provider(Documents.holder().info);
+            if (Folders.AUTHORITY.equals(name))
+                return Processes.first() ? Folders.holder() : Processes.provider(Folders.holder().info);
             ProviderInfo p = Packages.authority(name);
             if (p == null) return External.provider(name);
             if (!p.processName.equals(Processes.name()) && !p.multiprocess) return Processes.provider(p);

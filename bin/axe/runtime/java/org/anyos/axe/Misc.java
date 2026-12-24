@@ -22,6 +22,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 final class Misc {
     static void install() {
         Services.add("com.android.internal.inputmethod.IImeTracker", new ImeRequests());
+        Services.add("android.app.IUriGrantsManager", new Folders.Grants());
         Services.add("com.android.internal.view.IInputMethodManager", new InputMethods());
         Services.add("android.content.IClipboard", clipboard);
         Services.add("android.content.IContentService", new Content());
