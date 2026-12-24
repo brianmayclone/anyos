@@ -706,7 +706,8 @@ fn parse_object(vm: &mut Vm, names: &mut Names, text: &str, pos: &mut usize) -> 
         let key = match names.iter().find(|name| name.as_str() == key) {
             Some(name) => name.clone(),
             None => {
-                let name: JsStr = key.into_owned().into();
+                let mut name: JsStr = key.into_owned().into();
+                vm.names.share(&mut name);
                 if names.len() < 16 {
                     names.push(name.clone());
                 }

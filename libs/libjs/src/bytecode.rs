@@ -421,6 +421,46 @@ pub struct UpvalueRef {
     pub index: u16,
 }
 
+/// One copy of each name for all code of an engine. Machine code recognizes
+/// names by their address, but functions are compiled one by one.
+#[derive(Default)]
+pub(crate) struct SharedNames(crate::table::Table<()>);
+
+impl SharedNames {
+    /// Text above this length is hardly the name of a property.
+    const LONGEST: usize = 64;
+    /// Pages with more names than this keep the first ones.
+    const MOST: usize = 1 << 16;
+
+    pub fn share(&mut self, name: &mut JsStr) {
+        if name.len() > Self::LONGEST {
+            return;
+        }
+        match self.0.position(name) {
+            Some((_, known)) => *name = known.clone(),
+            None if self.0.len() < Self::MOST => {
+                self.0.insert_key(name.clone(), ());
+            }
+            None => {}
+        }
+    }
+
+    /// Use the common names in new code and the functions inside it.
+    pub fn adopt(&mut self, chunk: &mut Chunk) {
+        for constant in &mut chunk.constants {
+            match constant {
+                Constant::String(name) => self.share(name),
+                Constant::Function(inner) => {
+                    if let Some(inner) = Rc::get_mut(inner) {
+                        self.adopt(inner);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// A compiled function / code block.
 #[derive(Debug, Clone)]
 pub struct Chunk {
@@ -515,12 +555,18 @@ impl core::fmt::Debug for Pending {
 
 impl Chunk {
     /// The function with its code, compiled now if this is the first call.
-    pub(crate) fn ready(self: &Rc<Self>) -> Rc<Chunk> {
+    pub(crate) fn ready(self: &Rc<Self>, names: &mut SharedNames) -> Rc<Chunk> {
         match &self.pending {
             None => self.clone(),
             Some(pending) => pending
                 .compiled
-                .get_or_init(|| crate::compiler::Compiler::compile_pending(self, pending))
+                .get_or_init(|| {
+                    let mut chunk = crate::compiler::Compiler::compile_pending(self, pending);
+                    if let Some(chunk) = Rc::get_mut(&mut chunk) {
+                        names.adopt(chunk);
+                    }
+                    chunk
+                })
                 .clone(),
         }
     }
@@ -641,5 +687,21 @@ impl Constant {
             (Constant::BigInt(a), Constant::BigInt(b)) => a == b,
             _ => false,
         }
+    }
+}
+
+#[test]
+fn code_of_one_engine_shares_its_names() {
+    let mut engine = crate::JsEngine::new();
+    engine.eval("function make() { return { some_name: 1 }; } function other() { return { some_name: 2, more: { some_name: 3 } }; }");
+    engine.eval("var a = make(), b = other(), c = JSON.parse('{\"some_name\":4}'), d = new Function('return { some_name: 5 }')();");
+    let vm = engine.vm();
+    let name = |value: &crate::value::JsValue| match value {
+        crate::value::JsValue::Object(object) => object.borrow().properties.get_key_value("some_name").unwrap().0.clone(),
+        _ => panic!("no object"),
+    };
+    let first = name(&vm.get_global("a"));
+    for other in [vm.get_global("b"), vm.get_global("b").get_property("more"), vm.get_global("c"), vm.get_global("d")] {
+        assert!(first.ptr_eq(&name(&other)));
     }
 }

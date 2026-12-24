@@ -147,7 +147,7 @@ pub fn function_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsValue]) -> JsValue {
     match func {
         JsValue::Function(func_rc) => {
-            let kind = super::Vm::callable_kind(func_rc);
+            let kind = vm.callable_kind(func_rc);
             // GeneratorStart suspends a dedicated prologue run. Entering it
             // as an ordinary bytecode frame would stop the caller instead.
             if matches!(&kind, FnKind::Bytecode(chunk) if chunk.is_generator) {

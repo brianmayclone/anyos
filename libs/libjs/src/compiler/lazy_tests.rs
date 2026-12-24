@@ -19,7 +19,7 @@ fn functions(chunk: &Chunk) -> Vec<Rc<Chunk>> {
 
 /// Compare two functions and all inside them. Returns how many waited.
 fn compare(now: &Chunk, later: &Rc<Chunk>, path: &str) -> usize {
-    let ready = later.ready();
+    let ready = later.ready(&mut Default::default());
     let text: std::string::String = now.source.text().unwrap_or("").chars().take(160).collect();
     let at = format!("{path}/{:?}: {text}", now.name);
     for name in &now.upvalue_names {

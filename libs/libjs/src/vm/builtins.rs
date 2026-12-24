@@ -1901,7 +1901,8 @@ pub fn run_prepared_script(vm: &mut Vm, script: crate::prepared::Prepared) -> Re
     }
 }
 
-fn run_global_chunk(vm: &mut Vm, chunk: crate::bytecode::Chunk, name: &str) -> JsValue {
+fn run_global_chunk(vm: &mut Vm, mut chunk: crate::bytecode::Chunk, name: &str) -> JsValue {
+    vm.names.adopt(&mut chunk);
     // Run inline in the current VM. Browser pages also rely on indirect eval
     // (`(0, eval)(...)`) observing the global object as `this`; using the
     // configured `globalThis` here keeps generated bootstraps such as Google's
@@ -2110,7 +2111,8 @@ pub(super) fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<J
             return Err(vm.make_syntax_error(&parser.errors[0]));
         }
         let mut compiler = crate::compiler::Compiler::new();
-        let chunk = compiler.compile_module(&program);
+        let mut chunk = compiler.compile_module(&program);
+        vm.names.adopt(&mut chunk);
 
         // Execute the module body.
         let module_fn = JsValue::Function(alloc::rc::Rc::new(core::cell::RefCell::new(

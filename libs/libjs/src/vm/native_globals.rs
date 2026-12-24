@@ -586,7 +586,8 @@ pub(super) fn dynamic_function(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsV
     }
 
     let mut compiler = Compiler::new();
-    let chunk = compiler.compile_eval(&program);
+    let mut chunk = compiler.compile_eval(&program);
+    vm.names.adopt(&mut chunk);
 
     // Execute the compiled wrapper re-entrantly via call_value — the same
     // path global `eval` uses. `vm.execute()` must NOT be used here: it

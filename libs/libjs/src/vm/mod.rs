@@ -280,6 +280,7 @@ pub struct Vm {
     pub frames: Vec<CallFrame>,
     /// Reuse storage across nested calls, never live cells or JS references.
     spare_locals: Vec<Vec<LocalSlot>>,
+    pub(crate) names: crate::bytecode::SharedNames,
     /// Room for machine code, and the runs of a function before it gets some.
     #[cfg(target_arch = "x86_64")]
     native_code: crate::native::Arena,
@@ -479,6 +480,7 @@ impl Vm {
             frames: Vec::new(),
             spare_locals: Vec::new(),
             left_code: None,
+            names: Default::default(),
             #[cfg(target_arch = "x86_64")]
             native_code: Default::default(),
             #[cfg(all(target_arch = "x86_64", not(feature = "host")))]
@@ -848,12 +850,12 @@ impl Vm {
 
     /// Keep a full copy only if the compiler retained the arguments prologue.
     /// What to run for this function. Compiles it before its first call.
-    fn callable_kind(function: &Rc<RefCell<JsFunction>>) -> FnKind {
+    fn callable_kind(&mut self, function: &Rc<RefCell<JsFunction>>) -> FnKind {
         let waiting = match &function.borrow().kind {
             FnKind::Bytecode(chunk) if chunk.pending.is_some() => chunk.clone(),
             kind => return kind.clone(),
         };
-        let kind = FnKind::Bytecode(waiting.ready());
+        let kind = FnKind::Bytecode(waiting.ready(&mut self.names));
         function.borrow_mut().kind = kind.clone();
         kind
     }
@@ -1006,7 +1008,8 @@ impl Vm {
         }
     }
 
-    pub fn execute(&mut self, chunk: Chunk) -> JsValue {
+    pub fn execute(&mut self, mut chunk: Chunk) -> JsValue {
+        self.names.adopt(&mut chunk);
         self.steps = 0;
         self.next_check = STEP_CHECK_INTERVAL;
         self.last_exception = None;
