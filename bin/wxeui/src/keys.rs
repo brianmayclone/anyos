@@ -15,6 +15,11 @@ const VK_PACKET: u32 = 0xe7;
 /// The virtual key of a key event, None for keys without one.
 pub fn virtual_key(k: &ui::KeyEvent, layout: u32) -> Option<u32> {
     let scan = k.keycode;
+    // Digits and the decimal key of the number pad carry their scan code.
+    const PAD: [u32; 13] = [0x67, 0x68, 0x69, 0, 0x64, 0x65, 0x66, 0, 0x61, 0x62, 0x63, 0x60, 0x6e];
+    if let Some(&key) = scan.checked_sub(0x247).and_then(|i| PAD.get(i as usize)) {
+        return (key != 0).then_some(key);
+    }
     Some(match scan {
         ui::KEY_BACKSPACE => 8,
         ui::KEY_TAB => 9,
@@ -35,6 +40,9 @@ pub fn virtual_key(k: &ui::KeyEvent, layout: u32) -> Option<u32> {
         0x2a | 0x36 if k.char_code == 0 => 0x10,
         0x1d if k.char_code == 0 => 0x11,
         0x38 if k.char_code == 0 => 0x12,
+        0x45 => 0x90, // Num Lock
+        // The slash key itself is somewhere else on a German keyboard.
+        0x35 if layout == GERMAN && k.char_code == '/' as u32 => 0x6f,
         _ => return character_key(scan, k.char_code, k.ctrl(), layout),
     })
 }

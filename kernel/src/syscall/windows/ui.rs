@@ -3000,6 +3000,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         WINDOW_CURSOR if arg <= 1 => {
             request(surface, s.shm, nr, &[arg as u32], "").unwrap_or(0) as u64
         }
+        KEY_STATE if arg == 0x90 => crate::drivers::input::keyboard::modifiers().num_lock as u64,
         KEY_STATE if arg == 0x14 => crate::drivers::input::keyboard::modifiers().caps_lock as u64,
         KEY_STATE => {
             let down = match arg {

@@ -196,7 +196,7 @@ short WIN(GetKeyState, 4) GetKeyState(int vk) {
         int down = queue_button(vk);
         return down < 0 ? WxeGetKeyState(vk) : (short)(down << 15);
     }
-    if (vk == 0x14)
+    if (vk == 0x14 || vk == 0x90)
         return WxeGetKeyState(vk);
     enter();
     unsigned slot = queue_slot(me());
@@ -206,7 +206,7 @@ short WIN(GetKeyState, 4) GetKeyState(int vk) {
 }
 
 // Replaces the key state of the calling thread's queue. Mouse buttons and
-// Caps Lock stay with the native host.
+// Caps Lock and Num Lock stay with the native host.
 int WIN(SetKeyboardState, 4) SetKeyboardState(const unsigned char *state) {
     if (!state) return fail(87);
     if (!ensure_queue()) return 0;
@@ -224,8 +224,8 @@ int WIN(GetKeyboardState, 4) GetKeyboardState(unsigned char *state) {
     if (slot < THREADS) __builtin_memcpy(state, queue_keys[slot], 256);
     else __builtin_memset(state, 0, 256);
     leave();
-    // Buttons and Caps Lock come from the native host.
-    static const unsigned char keys[] = {1, 2, 4, 5, 6, 0x14};
+    // Buttons and the lock keys come from the native host.
+    static const unsigned char keys[] = {1, 2, 4, 5, 6, 0x14, 0x90};
     for (unsigned i = 0; i < sizeof keys; ++i) {
         short value = GetKeyState(keys[i]);
         state[keys[i]] = (value < 0 ? 0x80 : 0) | (value & 1);

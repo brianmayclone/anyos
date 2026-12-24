@@ -593,3 +593,12 @@ A process can address the windows of every process of the same user and session
 Not implemented: helper and message-only windows of other processes, handing the active title bar to the containing window
 while an embedded one has the focus, and destroying embedded windows together
 with their container (they are hidden).
+
+## Number pad
+
+Its digits and the decimal key arrive as `VK_NUMPAD0` to `VK_NUMPAD9` and
+`VK_DECIMAL`, with their scan codes and the character of the keyboard layout.
+Num Lock is `VK_NUMLOCK`, and `GetKeyState` and `GetKeyboardState` tell
+whether it is on. While it is off, the keys are cursor keys. On a US layout
+the slash of the number pad is reported as the slash of the main block.
+`windows_numpad.c` checks the codes with key presses in a guest.
