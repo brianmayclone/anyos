@@ -1,0 +1,422 @@
+//! Messages between games. A frame is its length in two bytes, a kind and the
+//! content, all numbers little endian. Nothing read here is trusted: lengths,
+//! numbers and names are checked before anybody sees them.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::block;
+use crate::life::{Order, Species};
+use crate::math::V3;
+use crate::physics::Cell;
+
+pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
+pub const VERSION: u16 = 1;
+/// TCP for the game, UDP to find it in the local network.
+pub const PORT: u16 = 25733;
+/// Longest frame a guest may send.
+pub const GUEST_FRAME: usize = 512;
+/// Longest frame a server may send.
+pub const SERVER_FRAME: usize = 60_000;
+pub const NAME: usize = 20;
+pub const CHAT: usize = 120;
+/// Cells per message of changes.
+pub const EDITS: usize = 2000;
+/// Places further out do not exist.
+const BORDER: f32 = 1.0e6;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ToServer {
+    Hello { name: String },
+    Move { pos: V3, yaw: f32, pitch: f32 },
+    Break(Cell),
+    Place(Cell, u8),
+    Hit(u32),
+    Order { helper: u32, order: Order },
+    CallHelper,
+    Craft(u8),
+    Chat(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    pub id: u32,
+    pub pos: V3,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Beast {
+    pub id: u32,
+    pub species: Species,
+    pub pos: V3,
+    pub ahead: V3,
+    pub stride: f32,
+    pub health: u8,
+    pub hurt: bool,
+    pub master: u32,
+    pub order: Order,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thing {
+    pub key: u32,
+    /// Loose block or a thing to pick up.
+    pub item: bool,
+    pub id: u8,
+    pub pos: V3,
+    /// Two axes of the rotation in parts of 127.
+    pub turn: [i8; 6],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pose {
+    pub id: u32,
+    pub moved: V3,
+    pub turn: [i8; 6],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ToGuest {
+    Welcome { id: u32, seed: u32, survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
+    Refused(String),
+    Edits(Vec<(Cell, u8)>),
+    Joined { id: u32, name: String },
+    Left(u32),
+    People(Vec<Look>),
+    Beasts(Vec<Beast>),
+    Things(Vec<Thing>),
+    /// A tree or building breaks off. `tips` is the side a tree falls to.
+    Body { id: u32, pivot: V3, tips: Option<V3>, parts: Vec<(Cell, u8)> },
+    Poses(Vec<Pose>),
+    Burst { id: u8, pos: V3, count: u8 },
+    Supplies([u16; block::BLOCK_COUNT]),
+    Strike { damage: f32, from: V3 },
+    Teleport(V3),
+    Chat { from: String, text: String },
+    /// Time of the day, sent now and then.
+    Hour(f32),
+}
+
+/// Writes one frame.
+struct Out(Vec<u8>);
+
+impl Out {
+    fn new(kind: u8) -> Self {
+        Out(alloc::vec![0, 0, kind])
+    }
+    fn u8(&mut self, v: u8) -> &mut Self {
+        self.0.push(v);
+        self
+    }
+    fn u16(&mut self, v: u16) -> &mut Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    fn u32(&mut self, v: u32) -> &mut Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    fn f32(&mut self, v: f32) -> &mut Self {
+        self.u32(v.to_bits())
+    }
+    fn v3(&mut self, v: V3) -> &mut Self {
+        self.f32(v[0]).f32(v[1]).f32(v[2])
+    }
+    fn cell(&mut self, c: Cell) -> &mut Self {
+        self.u32(c[0] as u32).u16(c[1] as u16).u32(c[2] as u32)
+    }
+    fn turn(&mut self, t: [i8; 6]) -> &mut Self {
+        self.0.extend(t.map(|v| v as u8));
+        self
+    }
+    fn text(&mut self, s: &str, limit: usize) -> &mut Self {
+        let s = clip(s, limit);
+        self.u8(s.len() as u8);
+        self.0.extend_from_slice(s.as_bytes());
+        self
+    }
+    fn done(&mut self) -> Vec<u8> {
+        let mut out = core::mem::take(&mut self.0);
+        let len = (out.len() - 2) as u16;
+        out[..2].copy_from_slice(&len.to_le_bytes());
+        out
+    }
+}
+
+/// The start of a text, cut between characters.
+pub fn clip(s: &str, limit: usize) -> &str {
+    let mut end = s.len().min(limit);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// Reads one frame. Every step fails at the end of the data.
+struct In<'a>(&'a [u8]);
+
+impl In<'_> {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (head, rest) = self.0.split_first_chunk::<N>()?;
+        self.0 = rest;
+        Some(*head)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        self.take::<1>().map(|b| b[0])
+    }
+    fn u16(&mut self) -> Option<u16> {
+        self.take().map(u16::from_le_bytes)
+    }
+    fn u32(&mut self) -> Option<u32> {
+        self.take().map(u32::from_le_bytes)
+    }
+    fn f32(&mut self) -> Option<f32> {
+        self.u32().map(f32::from_bits).filter(|v| v.is_finite())
+    }
+    /// A place in the world.
+    fn place(&mut self) -> Option<V3> {
+        let v = [self.f32()?, self.f32()?, self.f32()?];
+        v.iter().all(|c| c.abs() < BORDER).then_some(v)
+    }
+    fn cell(&mut self) -> Option<Cell> {
+        let c = [self.u32()? as i32, self.u16()? as i32, self.u32()? as i32];
+        let inside = c[0].unsigned_abs() < BORDER as u32 && c[2].unsigned_abs() < BORDER as u32;
+        (inside && (0..256).contains(&c[1])).then_some(c)
+    }
+    fn block(&mut self) -> Option<u8> {
+        self.u8().filter(|&id| (id as usize) < block::BLOCK_COUNT)
+    }
+    fn flag(&mut self) -> Option<bool> {
+        self.u8().filter(|v| *v < 2).map(|v| v == 1)
+    }
+    fn turn(&mut self) -> Option<[i8; 6]> {
+        self.take::<6>().map(|t| t.map(|v| v as i8))
+    }
+    fn text(&mut self, limit: usize) -> Option<String> {
+        let len = self.u8()? as usize;
+        if len > limit || len > self.0.len() {
+            return None;
+        }
+        let (head, rest) = self.0.split_at(len);
+        self.0 = rest;
+        let text = core::str::from_utf8(head).ok()?;
+        (!text.chars().any(char::is_control)).then(|| String::from(text))
+    }
+    /// A list with its length in front. `size` is the smallest entry, so a
+    /// false length cannot reserve memory.
+    fn list<T>(&mut self, size: usize, mut read: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
+        let count = self.u16()? as usize;
+        if count * size > self.0.len() {
+            return None;
+        }
+        (0..count).map(|_| read(self)).collect()
+    }
+}
+
+impl ToServer {
+    pub fn encode(&self) -> Vec<u8> {
+        match self {
+            Self::Hello { name } => Out::new(1).u32(MAGIC).u16(VERSION).text(name, NAME).done(),
+            Self::Move { pos, yaw, pitch } => Out::new(2).v3(*pos).f32(*yaw).f32(*pitch).done(),
+            Self::Break(c) => Out::new(3).cell(*c).done(),
+            Self::Place(c, id) => Out::new(4).cell(*c).u8(*id).done(),
+            Self::Hit(id) => Out::new(5).u32(*id).done(),
+            Self::Order { helper, order } => Out::new(6).u32(*helper).u8(*order as u8).done(),
+            Self::CallHelper => Out::new(7).done(),
+            Self::Craft(n) => Out::new(8).u8(*n).done(),
+            Self::Chat(text) => Out::new(9).text(text, CHAT).done(),
+        }
+    }
+
+    /// `frame` without the length. None for anything out of order.
+    pub fn decode(frame: &[u8]) -> Option<Self> {
+        let mut r = In(frame);
+        let message = match r.u8()? {
+            1 => {
+                if r.u32()? != MAGIC || r.u16()? != VERSION {
+                    return None;
+                }
+                Self::Hello { name: r.text(NAME)? }
+            }
+            2 => Self::Move { pos: r.place()?, yaw: r.f32()?, pitch: r.f32()?.clamp(-1.6, 1.6) },
+            3 => Self::Break(r.cell()?),
+            4 => Self::Place(r.cell()?, r.block()?),
+            5 => Self::Hit(r.u32()?),
+            6 => Self::Order { helper: r.u32()?, order: Order::from_u8(r.u8()?)? },
+            7 => Self::CallHelper,
+            8 => Self::Craft(r.u8()?),
+            9 => Self::Chat(r.text(CHAT)?),
+            _ => return None,
+        };
+        r.0.is_empty().then_some(message)
+    }
+}
+
+impl ToGuest {
+    pub fn encode(&self) -> Vec<u8> {
+        match self {
+            Self::Welcome { id, seed, survival, spawn, day_seconds, hour } => {
+                Out::new(1).u32(MAGIC).u16(VERSION).u32(*id).u32(*seed).u8(*survival as u8).v3(*spawn).u32(*day_seconds).f32(*hour).done()
+            }
+            Self::Refused(why) => Out::new(2).text(why, CHAT).done(),
+            Self::Edits(list) => {
+                let mut o = Out::new(3);
+                o.u16(list.len() as u16);
+                for (c, id) in list {
+                    o.cell(*c).u8(*id);
+                }
+                o.done()
+            }
+            Self::Joined { id, name } => Out::new(4).u32(*id).text(name, NAME).done(),
+            Self::Left(id) => Out::new(5).u32(*id).done(),
+            Self::People(list) => {
+                let mut o = Out::new(6);
+                o.u16(list.len() as u16);
+                for p in list {
+                    o.u32(p.id).v3(p.pos).f32(p.yaw).f32(p.pitch);
+                }
+                o.done()
+            }
+            Self::Beasts(list) => {
+                let mut o = Out::new(7);
+                o.u16(list.len() as u16);
+                for b in list {
+                    o.u32(b.id).u8(b.species as u8).v3(b.pos).f32(b.ahead[0]).f32(b.ahead[2]).f32(b.stride);
+                    o.u8(b.health).u8(b.hurt as u8).u32(b.master).u8(b.order as u8);
+                }
+                o.done()
+            }
+            Self::Things(list) => {
+                let mut o = Out::new(8);
+                o.u16(list.len() as u16);
+                for t in list {
+                    o.u32(t.key).u8(t.item as u8).u8(t.id).v3(t.pos).turn(t.turn);
+                }
+                o.done()
+            }
+            Self::Body { id, pivot, tips, parts } => {
+                let mut o = Out::new(9);
+                o.u32(*id).v3(*pivot).u8(tips.is_some() as u8).v3(tips.unwrap_or_default());
+                o.u16(parts.len() as u16);
+                for (c, id) in parts {
+                    o.cell(*c).u8(*id);
+                }
+                o.done()
+            }
+            Self::Poses(list) => {
+                let mut o = Out::new(10);
+                o.u16(list.len() as u16);
+                for p in list {
+                    o.u32(p.id).v3(p.moved).turn(p.turn);
+                }
+                o.done()
+            }
+            Self::Burst { id, pos, count } => Out::new(11).u8(*id).v3(*pos).u8(*count).done(),
+            Self::Supplies(counts) => {
+                let mut o = Out::new(12);
+                for n in counts {
+                    o.u16(*n);
+                }
+                o.done()
+            }
+            Self::Strike { damage, from } => Out::new(13).f32(*damage).v3(*from).done(),
+            Self::Teleport(pos) => Out::new(14).v3(*pos).done(),
+            Self::Chat { from, text } => Out::new(15).text(from, NAME).text(text, CHAT).done(),
+            Self::Hour(hour) => Out::new(16).f32(*hour).done(),
+        }
+    }
+
+    pub fn decode(frame: &[u8]) -> Option<Self> {
+        let mut r = In(frame);
+        let message = match r.u8()? {
+            1 => {
+                if r.u32()? != MAGIC || r.u16()? != VERSION {
+                    return None;
+                }
+                Self::Welcome {
+                    id: r.u32()?,
+                    seed: r.u32()?,
+                    survival: r.flag()?,
+                    spawn: r.place()?,
+                    day_seconds: r.u32()?.clamp(60, 86400),
+                    hour: r.f32()?.clamp(0.0, 24.0),
+                }
+            }
+            2 => Self::Refused(r.text(CHAT)?),
+            3 => Self::Edits(r.list(11, |r| Some((r.cell()?, r.block()?)))?),
+            4 => Self::Joined { id: r.u32()?, name: r.text(NAME)? },
+            5 => Self::Left(r.u32()?),
+            6 => Self::People(r.list(24, |r| {
+                Some(Look { id: r.u32()?, pos: r.place()?, yaw: r.f32()?, pitch: r.f32()? })
+            })?),
+            7 => Self::Beasts(r.list(36, |r| {
+                Some(Beast {
+                    id: r.u32()?,
+                    species: Species::from_u8(r.u8()?)?,
+                    pos: r.place()?,
+                    ahead: [r.f32()?.clamp(-1.0, 1.0), 0.0, r.f32()?.clamp(-1.0, 1.0)],
+                    stride: r.f32()?,
+                    health: r.u8()?,
+                    hurt: r.flag()?,
+                    master: r.u32()?,
+                    order: Order::from_u8(r.u8()?)?,
+                })
+            })?),
+            8 => Self::Things(r.list(24, |r| {
+                Some(Thing { key: r.u32()?, item: r.flag()?, id: r.block()?, pos: r.place()?, turn: r.turn()? })
+            })?),
+            9 => {
+                let (id, pivot, tree, side) = (r.u32()?, r.place()?, r.flag()?, r.place()?);
+                let parts = r.list(11, |r| Some((r.cell()?, r.block()?)))?;
+                Self::Body { id, pivot, tips: tree.then_some(side), parts }
+            }
+            10 => Self::Poses(r.list(22, |r| Some(Pose { id: r.u32()?, moved: r.place()?, turn: r.turn()? }))?),
+            11 => Self::Burst { id: r.block()?, pos: r.place()?, count: r.u8()? },
+            12 => {
+                let mut counts = [0; block::BLOCK_COUNT];
+                for n in &mut counts {
+                    *n = r.u16()?;
+                }
+                Self::Supplies(counts)
+            }
+            13 => Self::Strike { damage: r.f32()?.clamp(0.0, 100.0), from: r.place()? },
+            14 => Self::Teleport(r.place()?),
+            15 => Self::Chat { from: r.text(NAME)?, text: r.text(CHAT)? },
+            16 => Self::Hour(r.f32()?.clamp(0.0, 24.0)),
+            _ => return None,
+        };
+        r.0.is_empty().then_some(message)
+    }
+}
+
+/// Collects bytes and hands out whole frames.
+#[derive(Default)]
+pub struct Frames {
+    bytes: Vec<u8>,
+    at: usize,
+}
+
+impl Frames {
+    pub fn push(&mut self, more: &[u8]) {
+        self.bytes.drain(..self.at);
+        self.at = 0;
+        self.bytes.extend_from_slice(more);
+    }
+
+    /// The next frame without its length. An error if it is empty or longer
+    /// than `limit`: the other side does not speak this language.
+    pub fn next(&mut self, limit: usize) -> Result<Option<Vec<u8>>, ()> {
+        let left = &self.bytes[self.at..];
+        let Some((head, rest)) = left.split_first_chunk::<2>() else { return Ok(None) };
+        let len = u16::from_le_bytes(*head) as usize;
+        if len == 0 || len > limit {
+            return Err(());
+        }
+        let Some(frame) = rest.get(..len) else { return Ok(None) };
+        let frame = frame.to_vec();
+        self.at += 2 + len;
+        Ok(Some(frame))
+    }
+}

@@ -1,0 +1,315 @@
+//! Server and guests talk through memory. Also with broken, greedy and
+//! cheating guests.
+#![allow(dead_code)]
+extern crate alloc;
+#[path = "../../apps/forger/src/block.rs"]
+mod block;
+#[path = "../../apps/forger/src/inventory.rs"]
+mod inventory;
+#[path = "../../apps/forger/src/life.rs"]
+mod life;
+#[path = "../../apps/forger/src/math.rs"]
+mod math;
+#[path = "../../apps/forger/src/net.rs"]
+mod net;
+#[path = "../../apps/forger/src/noise.rs"]
+mod noise;
+#[path = "../../apps/forger/src/physics.rs"]
+mod physics;
+#[path = "../../apps/forger/src/sim.rs"]
+mod sim;
+#[path = "../../apps/forger/src/survival.rs"]
+mod survival;
+#[path = "../../apps/forger/src/world.rs"]
+mod world;
+
+use life::{Order, Species};
+use math::*;
+use net::client::{Client, News};
+use net::protocol::*;
+use net::server::{Server, GUESTS};
+use sim::Sim;
+use world::World;
+
+const DT: f32 = 1.0 / 60.0;
+
+struct Guest {
+    link: usize,
+    client: Client,
+    sim: Sim,
+    pos: V3,
+    news: Vec<News>,
+}
+
+struct Game {
+    server: Server,
+    sim: Sim,
+    guests: Vec<Guest>,
+}
+
+fn game(survival: bool) -> Game {
+    let mut world = World::new(164);
+    world.ensure_chunks_around(0, 0, 3);
+    world.hosting = true;
+    Game { server: Server::new(survival, 600, Some("Host".into())), sim: Sim::new(world), guests: Vec::new() }
+}
+
+impl Game {
+    fn join(&mut self, name: &str) -> usize {
+        let link = self.guests.len() + 10;
+        assert!(self.server.open(link));
+        self.guests.push(Guest { link, client: Client::new(name), sim: Sim::new(World::new(1)), pos: [0.0; 3], news: Vec::new() });
+        self.run(3);
+        let g = self.guests.last_mut().unwrap();
+        let Some(News::Begin { spawn, .. }) = g.news.first() else { panic!("{:?}", g.news) };
+        g.pos = *spawn;
+        g.sim.world.ensure_chunks_around(0, 0, 3);
+        self.guests.len() - 1
+    }
+
+    fn run(&mut self, steps: usize) {
+        for _ in 0..steps {
+            for g in &mut self.guests {
+                g.client.step(&mut g.sim, g.pos, 0.3, 0.1, DT);
+                let bytes = std::mem::take(&mut g.client.out);
+                self.server.receive(g.link, &bytes, &mut self.sim, 9.0);
+            }
+            let people: Vec<_> = self.server.people().collect();
+            let effects = self.sim.step(&people, false, DT);
+            self.server.step(&mut self.sim, &effects, None, 9.0, DT);
+            for g in &mut self.guests {
+                let Some(s) = self.server.guests.iter_mut().find(|s| s.link == g.link) else { continue };
+                // In odd pieces, like a real connection.
+                for piece in std::mem::take(&mut s.out).chunks(777) {
+                    g.news.extend(g.client.receive(piece, &mut g.sim));
+                }
+            }
+        }
+    }
+
+    fn gone(&self, link: usize) -> Option<&'static str> {
+        self.server.guests.iter().find(|g| g.link == link).unwrap().gone
+    }
+}
+
+fn below(g: &Game, at: usize) -> [i32; 3] {
+    let p = g.guests[at].pos;
+    [floor(p[0]), floor(p[1]) - 1, floor(p[2]) + 1]
+}
+
+fn same(a: &World, b: &World) {
+    for (at, id) in &a.modifications {
+        assert_eq!(b.get_block(at.0, at.1, at.2), a.get_block(at.0, at.1, at.2), "{at:?} {id}");
+    }
+}
+
+#[test]
+fn two_guests_share_a_world() {
+    let mut g = game(false);
+    g.sim.world.set_block(3, 100, 3, block::GLASS);
+    let a = g.join("Ada");
+    let b = g.join("Ada");
+    assert_eq!(g.guests[b].sim.world.get_block(3, 100, 3), block::GLASS);
+    g.run(20);
+    let names: Vec<_> = g.guests[a].client.others.iter().map(|o| o.name.clone()).collect();
+    assert_eq!(names, ["Host", "Ada 2"]);
+    assert_eq!(g.guests[b].client.seen().count(), 1);
+
+    let c = below(&g, a);
+    g.run(60);
+    let id = g.sim.world.get_block(c[0], c[1], c[2]);
+    assert!(block::is_breakable(id));
+    g.guests[a].client.send(ToServer::Break(c));
+    g.run(10);
+    assert_eq!(g.guests[b].sim.world.get_block(c[0], c[1], c[2]), g.sim.world.get_block(c[0], c[1], c[2]));
+    assert_ne!(g.sim.world.get_block(c[0], c[1], c[2]), id);
+    g.guests[b].client.send(ToServer::Place(c, block::BRICK));
+    g.guests[b].client.send(ToServer::Chat("hello".into()));
+    g.run(10);
+    assert_eq!(g.guests[a].sim.world.get_block(c[0], c[1], c[2]), block::BRICK);
+    assert!(g.guests[a].news.contains(&News::Said { from: "Ada 2".into(), text: "hello".into() }));
+    assert_eq!(g.server.guests[1].inventory.count(block::BRICK), 63);
+    same(&g.sim.world, &g.guests[a].sim.world);
+
+    g.guests[a].client.send(ToServer::CallHelper);
+    g.run(10);
+    let helper = g.guests[b].sim.life.creatures.iter().find(|c| c.species == Species::Helper).unwrap().id;
+    // Only the master gives orders.
+    g.guests[b].client.send(ToServer::Order { helper, order: Order::Stay });
+    g.run(10);
+    let order = |g: &Game| g.sim.life.creatures.iter().find(|c| c.id == helper).unwrap().order;
+    assert_eq!(order(&g), Order::Follow);
+    g.guests[a].client.send(ToServer::Order { helper, order: Order::Stay });
+    g.run(10);
+    assert_eq!(order(&g), Order::Stay);
+
+    g.server.close(g.guests[b].link);
+    g.run(5);
+    assert_eq!(g.guests[a].client.others.len(), 1);
+    // Back again with the same supplies.
+    let link = 99;
+    g.server.open(link);
+    g.guests[b] = Guest { link, client: Client::new("Ada 2"), sim: Sim::new(World::new(1)), pos: [0.0; 3], news: vec![] };
+    g.run(5);
+    assert!(g.guests[b].news.iter().any(|n| matches!(n, News::Supplies(c) if c[block::BRICK as usize] == 63)));
+}
+
+#[test]
+fn a_falling_tower_looks_the_same_at_the_guest() {
+    let mut g = game(false);
+    let a = g.join("Ada");
+    let p = g.guests[a].pos;
+    let (x, y, z) = (floor(p[0]), 110, floor(p[2]) - 4);
+    for h in 0..6 {
+        for d in 0..4 {
+            g.sim.world.set_block(x + d, y + h, z, block::BRICK);
+        }
+    }
+    g.sim.changed([x, y, z], p);
+    g.run(8);
+    assert!(!g.guests[a].sim.bodies.bodies.is_empty());
+    g.run(1500);
+    assert!(g.guests[a].sim.bodies.bodies.is_empty());
+    same(&g.sim.world, &g.guests[a].sim.world);
+}
+
+#[test]
+fn cheating_changes_nothing() {
+    let mut g = game(true);
+    let a = g.join("Eve");
+    g.run(120);
+    let c = below(&g, a);
+    let before = g.sim.world.modifications.clone();
+    let far = [c[0] + 30, c[1], c[2]];
+    for wish in [
+        ToServer::Break(far),
+        ToServer::Break([c[0], 0, c[2]]),
+        ToServer::Place([c[0], c[1] + 2, c[2]], block::DIAMOND_ORE),
+        ToServer::Craft(200),
+        ToServer::Hit(12345),
+        ToServer::Order { helper: 7, order: Order::Build },
+    ] {
+        g.guests[a].client.send(wish);
+    }
+    g.run(5);
+    assert_eq!(g.sim.world.modifications, before);
+    assert_eq!(g.server.guests[0].inventory.counts_snapshot(), [0; block::BLOCK_COUNT]);
+    // Faster than any hand: only the first few come through.
+    for d in 0..6 {
+        for e in 0..4 {
+            g.guests[a].client.send(ToServer::Break([c[0] - 2 + d, c[1], c[2] - 2 + e]));
+        }
+    }
+    g.run(2);
+    let dug = g.sim.world.modifications.values().filter(|&&id| id == block::AIR).count();
+    assert!((1..=7).contains(&dug), "{dug} at once");
+    // A leap across the land is taken back.
+    let real = g.server.guests[0].pos;
+    g.guests[a].pos = add(real, [80.0, 0.0, 0.0]);
+    g.run(10);
+    assert!(g.guests[a].news.iter().any(|n| matches!(n, News::Teleport(_))));
+    assert!(length(sub(g.server.guests[0].pos, real)) < 1.0);
+    // Everything else is dropped with the guest.
+    assert_eq!(g.gone(g.guests[a].link), None);
+}
+
+#[test]
+fn broken_and_hostile_bytes_only_end_the_connection() {
+    let mut random = Random(77);
+    for round in 0..3000u32 {
+        let mut g = Server::new(true, 600, None);
+        let mut sim = Sim::new(World::new(1));
+        g.open(1);
+        if round % 2 == 0 {
+            g.receive(1, &ToServer::Hello { name: "x".into() }.encode(), &mut sim, 1.0);
+        }
+        let mut bytes = ToServer::Move { pos: [0.5, 90.0, 0.5], yaw: 0.0, pitch: 0.0 }.encode();
+        bytes.extend(ToServer::Place([1, 2, 3], 4).encode());
+        for _ in 0..1 + random.next() % 4 {
+            let at = random.next() as usize % bytes.len();
+            bytes[at] = random.next() as u8;
+        }
+        g.receive(1, &bytes, &mut sim, 1.0);
+        let junk: Vec<u8> = (0..random.next() % 600).map(|_| random.next() as u8).collect();
+        g.receive(1, &junk, &mut sim, 1.0);
+    }
+    let mut g = game(true);
+    let a = g.join("Eve");
+    let link = g.guests[a].link;
+    for value in [f32::NAN, f32::INFINITY, 1.0e30] {
+        let bytes = ToServer::Move { pos: [value, 0.0, 0.0], yaw: 0.0, pitch: 0.0 }.encode();
+        assert_eq!(ToServer::decode(&bytes[2..]), None);
+    }
+    g.server.receive(link, &[0xFF, 0xFF], &mut g.sim, 1.0);
+    assert!(g.gone(link).is_some());
+
+    // A flood, a missing greeting, a full house and silence.
+    let mut g = game(true);
+    let a = g.join("Eve");
+    let flood: Vec<u8> = (0..5000).flat_map(|_| ToServer::CallHelper.encode()).collect();
+    let link = g.guests[a].link;
+    g.server.receive(link, &flood, &mut g.sim, 1.0);
+    assert_eq!(g.gone(link), Some("too many messages"));
+    let mut s = Server::new(true, 600, None);
+    for link in 0..GUESTS {
+        assert!(s.open(link));
+    }
+    assert!(!s.open(100));
+    s.receive(0, &ToServer::Craft(1).encode(), &mut g.sim, 1.0);
+    assert!(s.guests[0].gone.is_some());
+    for _ in 0..1000 {
+        s.step(&mut g.sim, &[], None, 1.0, DT);
+    }
+    assert!(s.guests.iter().all(|g| g.gone.is_some()));
+}
+
+#[test]
+fn a_hostile_server_cannot_harm_a_guest() {
+    let mut random = Random(5);
+    let messages = [
+        ToGuest::Welcome { id: 2, seed: 1, survival: true, spawn: [0.0; 3], day_seconds: 600, hour: 9.0 }.encode(),
+        ToGuest::Edits(vec![([1, 2, 3], 4); 50]).encode(),
+        ToGuest::Body { id: 1, pivot: [0.0; 3], tips: Some([1.0, 0.0, 0.0]), parts: vec![([0, 80, 0], 9); 20] }.encode(),
+        ToGuest::Supplies([3; block::BLOCK_COUNT]).encode(),
+        ToGuest::Chat { from: "a".into(), text: "b".into() }.encode(),
+    ];
+    for _ in 0..3000 {
+        let mut client = Client::new("x");
+        let mut sim = Sim::new(World::new(1));
+        let mut bytes: Vec<u8> = messages.concat();
+        for _ in 0..random.next() % 5 {
+            let at = random.next() as usize % bytes.len();
+            bytes[at] = random.next() as u8;
+        }
+        client.receive(&bytes, &mut sim);
+        client.step(&mut sim, [0.0; 3], 0.0, 0.0, DT);
+    }
+    // A list that claims more than it holds.
+    assert_eq!(ToGuest::decode(&[3, 0xFF, 0xFF, 1, 2, 3]), None);
+}
+
+#[test]
+fn every_message_survives_the_way() {
+    let all = [
+        ToGuest::Refused("full".into()),
+        ToGuest::Joined { id: 3, name: "Zoë".into() },
+        ToGuest::People(vec![Look { id: 1, pos: [1.0, 2.0, 3.0], yaw: 0.5, pitch: 0.1 }]),
+        ToGuest::Beasts(vec![Beast { id: 1, species: Species::Husk, pos: [1.0; 3], ahead: [1.0, 0.0, 0.0], stride: 2.0, health: 9, hurt: true, master: 1, order: Order::Guard }]),
+        ToGuest::Things(vec![Thing { key: 8, item: true, id: 3, pos: [-5.0; 3], turn: [1, -2, 3, -4, 5, -6] }]),
+        ToGuest::Poses(vec![Pose { id: 1, moved: [0.0, -4.0, 0.0], turn: [127, 0, 0, 0, 127, 0] }]),
+        ToGuest::Burst { id: 3, pos: [1.0; 3], count: 3 },
+        ToGuest::Strike { damage: 4.0, from: [1.0; 3] },
+        ToGuest::Left(4),
+        ToGuest::Hour(12.5),
+    ];
+    for m in all {
+        let bytes = m.encode();
+        assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]) as usize, bytes.len() - 2);
+        assert_eq!(ToGuest::decode(&bytes[2..]), Some(m));
+        for cut in 2..bytes.len() {
+            assert_eq!(ToGuest::decode(&bytes[2..cut]), None);
+        }
+    }
+    let (s, c) = sin_cos(100.0);
+    assert!((s - 100f32.sin()).abs() < 1e-4 && (c - 100f32.cos()).abs() < 1e-4);
+}

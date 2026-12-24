@@ -1,0 +1,241 @@
+//! The side of a guest: wishes go out, the world comes in.
+
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use super::protocol::*;
+use super::server::turned;
+use crate::block;
+use crate::life::Creature;
+use crate::math::*;
+use crate::physics::bodies::{Body, Cube, Kind};
+use crate::sim::Sim;
+use crate::world::World;
+
+/// Seconds between two reports of the own place.
+const BEAT: f32 = 0.05;
+
+#[derive(Clone)]
+pub struct Other {
+    pub id: u32,
+    pub name: String,
+    pub pos: V3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub stride: f32,
+    goal: V3,
+    seen: bool,
+}
+
+/// What the game has to do with itself.
+#[derive(Clone, Debug, PartialEq)]
+pub enum News {
+    /// The world is known, begin to play here.
+    Begin { survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
+    Supplies([u16; block::BLOCK_COUNT]),
+    Strike { damage: f32, from: V3 },
+    Teleport(V3),
+    Hour(f32),
+    Said { from: String, text: String },
+    /// The game is over for this reason.
+    Lost(String),
+}
+
+pub struct Client {
+    pub id: u32,
+    pub others: Vec<Other>,
+    pub out: Vec<u8>,
+    frames: Frames,
+    beat: f32,
+    /// Places to glide to: cubes by key, creatures by number.
+    cubes: BTreeMap<u32, V3>,
+    beasts: BTreeMap<u32, V3>,
+    poses: BTreeMap<u32, V3>,
+    /// Bodies announced but not yet moved by a pose.
+    pub begun: bool,
+}
+
+impl Client {
+    pub fn new(name: &str) -> Self {
+        Self {
+            id: 0,
+            others: Vec::new(),
+            out: ToServer::Hello { name: String::from(name) }.encode(),
+            frames: Frames::default(),
+            beat: 0.0,
+            cubes: BTreeMap::new(),
+            beasts: BTreeMap::new(),
+            poses: BTreeMap::new(),
+            begun: false,
+        }
+    }
+
+    pub fn send(&mut self, message: ToServer) {
+        self.out.extend(message.encode());
+    }
+
+    /// Bytes from the server. `sim` holds what the guest sees of its world.
+    pub fn receive(&mut self, bytes: &[u8], sim: &mut Sim) -> Vec<News> {
+        let mut news = Vec::new();
+        self.frames.push(bytes);
+        loop {
+            let message = match self.frames.next(SERVER_FRAME) {
+                Ok(None) => return news,
+                Ok(Some(frame)) => ToGuest::decode(&frame),
+                Err(()) => None,
+            };
+            let Some(message) = message.filter(|m| self.begun || matches!(m, ToGuest::Welcome { .. } | ToGuest::Refused(_))) else {
+                news.push(News::Lost(String::from("The server sent data this game does not understand.")));
+                return news;
+            };
+            self.take(message, sim, &mut news);
+        }
+    }
+
+    fn take(&mut self, message: ToGuest, sim: &mut Sim, news: &mut Vec<News>) {
+        match message {
+            ToGuest::Welcome { id, seed, survival, spawn, day_seconds, hour } => {
+                *sim = Sim::new(World::new(seed));
+                self.id = id;
+                self.begun = true;
+                news.push(News::Begin { survival, spawn, day_seconds, hour });
+            }
+            ToGuest::Refused(why) => news.push(News::Lost(why)),
+            ToGuest::Edits(list) => {
+                for ([x, y, z], id) in list {
+                    sim.world.set_block(x, y, z, id);
+                }
+                sim.world.journal.clear();
+            }
+            ToGuest::Joined { id, name } => {
+                self.others.retain(|o| o.id != id);
+                self.others.push(Other { id, name, pos: [0.0; 3], yaw: 0.0, pitch: 0.0, stride: 0.0, goal: [0.0; 3], seen: false });
+            }
+            ToGuest::Left(id) => self.others.retain(|o| o.id != id),
+            ToGuest::People(list) => {
+                for o in &mut self.others {
+                    let Some(look) = list.iter().find(|l| l.id == o.id) else {
+                        o.seen = false;
+                        continue;
+                    };
+                    o.goal = look.pos;
+                    if !o.seen {
+                        o.pos = look.pos;
+                    }
+                    o.seen = true;
+                    (o.yaw, o.pitch) = (look.yaw, look.pitch);
+                }
+            }
+            ToGuest::Beasts(list) => {
+                self.beasts.clear();
+                let mut old = core::mem::take(&mut sim.life.creatures);
+                for b in list {
+                    self.beasts.insert(b.id, b.pos);
+                    let known = old.iter().position(|c| c.id == b.id).map(|at| old.swap_remove(at));
+                    let mut c = known.unwrap_or_else(|| Creature::shown(b.id, b.species, b.pos));
+                    c.ahead = if length(b.ahead) > 0.1 { normalize(b.ahead) } else { [0.0, 0.0, -1.0] };
+                    c.stride = b.stride;
+                    c.health = b.health as f32 / 255.0 * c.species.health();
+                    c.hurt = if b.hurt { 0.0 } else { 9.0 };
+                    c.master = b.master;
+                    c.order = b.order;
+                    sim.life.creatures.push(c);
+                }
+            }
+            ToGuest::Things(list) => {
+                self.cubes.clear();
+                let mut old: BTreeMap<u32, Cube> = BTreeMap::new();
+                for c in core::mem::take(&mut sim.bodies.cubes) {
+                    // Chips live here alone.
+                    if c.kind == Kind::Chip { sim.bodies.cubes.push(c) } else { old.insert(c.key, c); }
+                }
+                for t in list {
+                    self.cubes.insert(t.key, t.pos);
+                    let kind = if t.item { Kind::Item } else { Kind::Loose };
+                    let mut cube = old.remove(&t.key).unwrap_or_else(|| Cube::shown(t.key, kind, t.id, t.pos));
+                    cube.turn = unpacked(t.turn);
+                    sim.bodies.cubes.push(cube);
+                }
+            }
+            ToGuest::Body { id, pivot, tips, parts } => {
+                if !parts.is_empty() && sim.bodies.bodies.len() < 64 {
+                    sim.bodies.bodies.retain(|b| b.id != id);
+                    sim.bodies.bodies.push(Body::shown(id, pivot, tips, parts));
+                }
+            }
+            ToGuest::Poses(list) => {
+                self.poses.clear();
+                sim.bodies.bodies.retain_mut(|b| {
+                    let Some(pose) = list.iter().find(|p| p.id == b.id) else { return false };
+                    self.poses.insert(b.id, pose.moved);
+                    b.turn = unpacked(pose.turn);
+                    true
+                });
+            }
+            ToGuest::Burst { id, pos, count } => sim.bodies.chips(id, pos, count.min(40) as usize, 2.6),
+            ToGuest::Supplies(counts) => news.push(News::Supplies(counts)),
+            ToGuest::Strike { damage, from } => news.push(News::Strike { damage, from }),
+            ToGuest::Teleport(pos) => news.push(News::Teleport(pos)),
+            ToGuest::Chat { from, text } => news.push(News::Said { from, text }),
+            ToGuest::Hour(hour) => news.push(News::Hour(hour)),
+        }
+    }
+
+    /// Let everything glide towards its last known place and report the own.
+    pub fn step(&mut self, sim: &mut Sim, pos: V3, yaw: f32, pitch: f32, dt: f32) {
+        let k = (dt * 16.0).min(1.0);
+        let glide = |at: &mut V3, goal: V3| {
+            let way = sub(goal, *at);
+            // Far jumps are no walk.
+            *at = if length(way) > 6.0 { goal } else { add(*at, scale(way, k)) };
+        };
+        for o in &mut self.others {
+            let before = o.pos;
+            glide(&mut o.pos, o.goal);
+            let way = sub(o.pos, before);
+            o.stride += sqrt(way[0] * way[0] + way[2] * way[2]);
+        }
+        for c in &mut sim.life.creatures {
+            if let Some(&goal) = self.beasts.get(&c.id) {
+                glide(&mut c.pos, goal);
+            }
+        }
+        for c in &mut sim.bodies.cubes {
+            if c.kind != Kind::Chip {
+                if let Some(&goal) = self.cubes.get(&c.key) {
+                    glide(&mut c.pos, goal);
+                }
+            }
+        }
+        for b in &mut sim.bodies.bodies {
+            if let Some(&goal) = self.poses.get(&b.id) {
+                glide(&mut b.moved, goal);
+            }
+        }
+        sim.bodies.step_chips(&sim.world, dt);
+        sim.bodies.bursts.clear();
+        self.beat -= dt;
+        if self.begun && self.beat <= 0.0 {
+            self.beat = BEAT;
+            self.send(ToServer::Move { pos, yaw, pitch });
+        }
+    }
+
+    pub fn seen(&self) -> impl Iterator<Item = &Other> {
+        self.others.iter().filter(|o| o.seen)
+    }
+}
+
+impl Other {
+    pub fn ahead(&self) -> V3 {
+        turned(self.yaw)
+    }
+}
+
+fn unpacked(t: [i8; 6]) -> Turn {
+    let v = t.map(|v| v as f32 / 127.0);
+    let mut turn = Turn([[v[0], v[1], v[2]], [v[3], v[4], v[5]], [0.0; 3]]);
+    turn.spin([0.0; 3]);
+    turn
+}

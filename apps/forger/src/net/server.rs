@@ -1,0 +1,474 @@
+//! The deciding side. It takes the bytes of every guest, checks each wish
+//! against the rules and the place of the guest, and tells what happened.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use super::protocol::*;
+use crate::block;
+use crate::inventory::Inventory;
+use crate::life::{Order, Person, Species};
+use crate::math::*;
+use crate::physics::bodies::Kind;
+use crate::physics::Cell;
+use crate::sim::{middle, Effect, Sim};
+use crate::survival;
+
+pub const GUESTS: usize = 8;
+const HEIGHT: f32 = 1.8;
+const EYE: f32 = 1.62;
+/// A bit more than the reach of the game, for places that lag behind.
+const REACH: f32 = 6.8;
+/// Metres per second nobody exceeds on foot, falling is not counted.
+const FAST: f32 = 13.0;
+/// Messages per second, and how many may come at once.
+const RATE: f32 = 90.0;
+const BURST: f32 = 240.0;
+/// Seconds between two pictures of the scene.
+const BEAT: f32 = 0.05;
+/// Bytes waiting for a guest before pictures of the scene are left out, and
+/// before the connection counts as dead.
+const SLOW: usize = 128 * 1024;
+const DEAD: usize = 8 * 1024 * 1024;
+
+pub struct Guest {
+    /// Number of the connection.
+    pub link: usize,
+    pub id: u32,
+    pub name: Option<String>,
+    pub pos: V3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub inventory: Inventory,
+    frames: Frames,
+    pub out: Vec<u8>,
+    /// Bytes the connection has not sent yet.
+    pub waiting: usize,
+    /// Set when the guest has to go.
+    pub gone: Option<&'static str>,
+    messages: f32,
+    dig: f32,
+    strike: f32,
+    way: f32,
+    silent: f32,
+    bodies: Vec<u32>,
+    supplies: Option<[u16; block::BLOCK_COUNT]>,
+}
+
+/// Things of a guest who left, for the case of a return.
+#[derive(Clone)]
+pub struct Absent {
+    pub name: String,
+    pub pos: V3,
+    pub counts: [u16; block::BLOCK_COUNT],
+}
+
+pub struct Server {
+    pub guests: Vec<Guest>,
+    pub absent: Vec<Absent>,
+    pub survival: bool,
+    pub day_seconds: u32,
+    /// Name of the player at the hosting machine, None for a server alone.
+    pub host: Option<String>,
+    /// Lines for the host: name and text.
+    pub news: Vec<(String, String)>,
+    next: u32,
+    beat: f32,
+    hour_in: f32,
+}
+
+/// Number of the player at the hosting machine.
+pub const HOST: u32 = 1;
+
+impl Server {
+    pub fn new(survival: bool, day_seconds: u32, host: Option<String>) -> Self {
+        Self {
+            guests: Vec::new(),
+            absent: Vec::new(),
+            survival,
+            day_seconds,
+            host,
+            news: Vec::new(),
+            next: HOST + 1,
+            beat: 0.0,
+            hour_in: 0.0,
+        }
+    }
+
+    /// A connection opened. False if there is no room.
+    pub fn open(&mut self, link: usize) -> bool {
+        if self.guests.len() >= GUESTS {
+            return false;
+        }
+        let id = self.next;
+        self.next += 1;
+        self.guests.push(Guest {
+            link,
+            id,
+            name: None,
+            pos: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            inventory: Inventory::new(),
+            frames: Frames::default(),
+            out: Vec::new(),
+            waiting: 0,
+            gone: None,
+            messages: BURST,
+            dig: 0.0,
+            strike: 0.0,
+            way: 4.0,
+            silent: 0.0,
+            bodies: Vec::new(),
+            supplies: None,
+        });
+        true
+    }
+
+    /// The connection is over.
+    pub fn close(&mut self, link: usize) {
+        let Some(at) = self.guests.iter().position(|g| g.link == link) else { return };
+        let guest = self.guests.swap_remove(at);
+        let Some(name) = guest.name else { return };
+        self.absent.retain(|a| a.name != name);
+        self.absent.push(Absent { name: name.clone(), pos: guest.pos, counts: guest.inventory.counts_snapshot() });
+        self.tell(&ToGuest::Left(guest.id), 0);
+        self.news.push((name, String::from("left")));
+    }
+
+    /// Everybody who plays as a guest.
+    pub fn people(&self) -> impl Iterator<Item = Person> + '_ {
+        self.guests.iter().filter(|g| g.name.is_some()).map(|g| Person {
+            id: g.id,
+            pos: g.pos,
+            ahead: turned(g.yaw),
+            mortal: self.survival,
+        })
+    }
+
+    fn tell(&mut self, message: &ToGuest, except: u32) {
+        let bytes = message.encode();
+        for g in self.guests.iter_mut().filter(|g| g.name.is_some() && g.id != except) {
+            g.out.extend_from_slice(&bytes);
+        }
+    }
+
+    pub fn say(&mut self, from: &str, text: &str) {
+        self.tell(&ToGuest::Chat { from: String::from(from), text: String::from(text) }, 0);
+    }
+
+    /// Bytes from a connection.
+    pub fn receive(&mut self, link: usize, bytes: &[u8], sim: &mut Sim, hour: f32) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let Some(at) = self.guests.iter().position(|g| g.link == link) else { return effects };
+        self.guests[at].frames.push(bytes);
+        self.guests[at].silent = 0.0;
+        while self.guests[at].gone.is_none() {
+            let guest = &mut self.guests[at];
+            let frame = match guest.frames.next(GUEST_FRAME) {
+                Ok(Some(frame)) => frame,
+                Ok(None) => break,
+                Err(()) => {
+                    guest.gone = Some("malformed data");
+                    break;
+                }
+            };
+            guest.messages -= 1.0;
+            if guest.messages < 0.0 {
+                guest.gone = Some("too many messages");
+                break;
+            }
+            let Some(message) = ToServer::decode(&frame) else {
+                guest.gone = Some("malformed data");
+                break;
+            };
+            self.obey(at, message, sim, hour, &mut effects);
+        }
+        effects
+    }
+
+    fn obey(&mut self, at: usize, message: ToServer, sim: &mut Sim, hour: f32, effects: &mut Vec<Effect>) {
+        if self.guests[at].name.is_none() {
+            // Nothing counts before the greeting.
+            match message {
+                ToServer::Hello { name } => self.greet(at, &name, sim, hour),
+                _ => self.guests[at].gone = Some("no greeting"),
+            }
+            return;
+        }
+        let guest = &mut self.guests[at];
+        let eye = add(guest.pos, [0.0, EYE, 0.0]);
+        let near = |c: Cell| length(sub(middle(c), eye)) <= REACH;
+        match message {
+            ToServer::Hello { .. } => guest.gone = Some("second greeting"),
+            ToServer::Move { pos, yaw, pitch } => {
+                let step = sub(pos, guest.pos);
+                let way = sqrt(step[0] * step[0] + step[2] * step[2]) + step[1].max(0.0) * 0.6;
+                let inside = |h: f32| {
+                    let [x, y, z] = cell(add(pos, [0.0, h, 0.0]));
+                    sim.world.is_solid(x, y, z)
+                };
+                guest.yaw = yaw;
+                guest.pitch = pitch;
+                if way > guest.way || inside(0.4) || inside(1.4) || !(-20.0..400.0).contains(&pos[1]) {
+                    guest.out.extend(ToGuest::Teleport(guest.pos).encode());
+                } else {
+                    guest.way -= way;
+                    guest.pos = pos;
+                }
+            }
+            ToServer::Break(c) => {
+                let id = sim.world.get_block(c[0], c[1], c[2]);
+                let time = block::break_time_seconds(id, block::ToolKind::Hand);
+                match time.filter(|t| near(c) && guest.dig >= t * 0.75) {
+                    Some(time) => {
+                        guest.dig -= time * 0.75;
+                        let from = guest.pos;
+                        sim.dig(c, from);
+                    }
+                    // The guest has already taken it away, show the truth.
+                    None => guest.out.extend(ToGuest::Edits(alloc::vec![(c, id)]).encode()),
+                }
+            }
+            ToServer::Place(c, id) => {
+                let from = guest.pos;
+                let holds = crate::physics::SIDES.iter().any(|s| {
+                    let [x, y, z] = crate::physics::step(c, *s);
+                    sim.world.is_solid(x, y, z)
+                });
+                let has = guest.inventory.count(id) > 0;
+                let taken = self.guests.iter().any(|g| {
+                    g.name.is_some() && survival::overlaps_player((g.pos[0], g.pos[1], g.pos[2]), 0.6, HEIGHT, (c[0], c[1], c[2]))
+                });
+                let guest = &mut self.guests[at];
+                if near(c) && holds && has && !taken && sim.put(c, id, from) {
+                    guest.inventory.spend(id);
+                } else {
+                    let real = sim.world.get_block(c[0], c[1], c[2]);
+                    guest.out.extend(ToGuest::Edits(alloc::vec![(c, real)]).encode());
+                    guest.supplies = None;
+                }
+            }
+            ToServer::Hit(id) => {
+                let from = guest.pos;
+                let target = sim.life.creatures.iter().find(|c| c.id == id);
+                // Nobody beats the helper of somebody.
+                let fair = target.is_some_and(|c| c.species != Species::Helper && length(sub(c.pos, from)) < REACH);
+                if fair && guest.strike <= 0.0 {
+                    guest.strike = 0.3;
+                    effects.extend(sim.hit(id, 9.0, from));
+                }
+            }
+            ToServer::Order { helper, order } => {
+                let own = guest.id;
+                if let Some(c) = sim.life.creatures.iter_mut().find(|c| c.id == helper && c.master == own) {
+                    c.order(order);
+                }
+            }
+            ToServer::CallHelper => {
+                let (id, pos) = (guest.id, guest.pos);
+                sim.life.call_helper(id, pos);
+            }
+            ToServer::Craft(n) => {
+                guest.inventory.craft(n as usize);
+                guest.supplies = None;
+            }
+            ToServer::Chat(text) => {
+                let text = String::from(text.trim());
+                if !text.is_empty() {
+                    let name = guest.name.clone().unwrap_or_default();
+                    self.say(&name, &text);
+                    self.news.push((name, text));
+                }
+            }
+        }
+    }
+
+    fn greet(&mut self, at: usize, wanted: &str, sim: &mut Sim, hour: f32) {
+        let mut name: String = wanted.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.')).collect();
+        name = String::from(name.trim());
+        if name.is_empty() {
+            name = String::from("Guest");
+        }
+        let used = |name: &str| {
+            self.host.as_deref() == Some(name) || self.guests.iter().any(|g| g.name.as_deref() == Some(name))
+        };
+        if used(&name) {
+            let base = String::from(clip(&name, NAME - 3));
+            name = (2..).map(|n| alloc::format!("{} {}", base, n)).find(|n| !used(n)).unwrap_or(base);
+        }
+        let (x, y, z) = sim.world.spawn();
+        let mut pos = [x, y, z];
+        let guest = &mut self.guests[at];
+        match self.absent.iter().find(|a| a.name == name) {
+            Some(old) => {
+                pos = old.pos;
+                guest.inventory.receive(&old.counts);
+            }
+            None if !self.survival => {
+                let mut full = [0; block::BLOCK_COUNT];
+                for id in crate::inventory::MATERIALS {
+                    full[id as usize] = 64;
+                }
+                guest.inventory.receive(&full);
+            }
+            None => {}
+        }
+        guest.pos = pos;
+        guest.name = Some(name.clone());
+        let id = guest.id;
+        let mut out = ToGuest::Welcome {
+            id,
+            seed: sim.world.seed,
+            survival: self.survival,
+            spawn: pos,
+            day_seconds: self.day_seconds,
+            hour,
+        }
+        .encode();
+        let edits: Vec<(Cell, u8)> = sim.world.modifications.iter().map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
+        for part in edits.chunks(EDITS) {
+            out.extend(ToGuest::Edits(part.to_vec()).encode());
+        }
+        if let Some(host) = &self.host {
+            out.extend(ToGuest::Joined { id: HOST, name: host.clone() }.encode());
+        }
+        for other in self.guests.iter().filter(|g| g.id != id) {
+            if let Some(name) = &other.name {
+                out.extend(ToGuest::Joined { id: other.id, name: name.clone() }.encode());
+            }
+        }
+        self.guests[at].out.extend(out);
+        self.tell(&ToGuest::Joined { id, name: name.clone() }, id);
+        self.news.push((name, String::from("joined")));
+    }
+
+    /// Pass on what a step of the world did, and show the scene.
+    pub fn step(&mut self, sim: &mut Sim, effects: &[Effect], host: Option<Look>, hour: f32, dt: f32) {
+        let edits = core::mem::take(&mut sim.world.journal);
+        for part in edits.chunks(EDITS) {
+            self.tell(&ToGuest::Edits(part.to_vec()), 0);
+        }
+        for (id, pos, count) in sim.bodies.bursts.drain(..) {
+            self.tell(&ToGuest::Burst { id, pos, count: count.min(40) as u8 }, 0);
+        }
+        for guest in &mut self.guests {
+            guest.messages = (guest.messages + RATE * dt).min(BURST);
+            guest.dig = (guest.dig + dt).min(2.5);
+            guest.way = (guest.way + FAST * dt).min(FAST);
+            guest.strike -= dt;
+            guest.silent += dt;
+            if guest.silent > 15.0 {
+                guest.gone = Some("no answer");
+            }
+            if guest.out.len() + guest.waiting > DEAD {
+                guest.gone = Some("too slow");
+            }
+            if guest.name.is_none() {
+                continue;
+            }
+            let inventory = &mut guest.inventory;
+            sim.bodies.collect(guest.pos, dt, |id| inventory.add_block(id));
+            for effect in effects {
+                match *effect {
+                    Effect::Strike { person, damage, from } if person == guest.id => {
+                        guest.out.extend(ToGuest::Strike { damage, from }.encode());
+                    }
+                    Effect::Give { person, id, count } if person == guest.id => {
+                        for _ in 0..count {
+                            guest.inventory.add_block(id);
+                        }
+                    }
+                    Effect::Impact(hit) if hit.speed > 5.0 && length(sub(hit.pos, add(guest.pos, [0.0, 0.9, 0.0]))) < 1.4 => {
+                        guest.out.extend(ToGuest::Strike { damage: hit.speed * 1.5, from: hit.pos }.encode());
+                    }
+                    _ => {}
+                }
+            }
+            let counts = guest.inventory.counts_snapshot();
+            if guest.supplies != Some(counts) {
+                guest.supplies = Some(counts);
+                guest.out.extend(ToGuest::Supplies(counts).encode());
+            }
+        }
+        self.hour_in -= dt;
+        if self.hour_in <= 0.0 {
+            self.hour_in = 10.0;
+            self.tell(&ToGuest::Hour(hour), 0);
+        }
+        self.beat -= dt;
+        if self.beat > 0.0 || self.guests.is_empty() {
+            return;
+        }
+        self.beat = BEAT;
+        let everybody: Vec<Look> = host
+            .into_iter()
+            .chain(self.guests.iter().filter(|g| g.name.is_some()).map(|g| Look { id: g.id, pos: g.pos, yaw: g.yaw, pitch: g.pitch }))
+            .collect();
+        for guest in &mut self.guests {
+            if guest.name.is_some() && guest.out.len() + guest.waiting < SLOW {
+                show(guest, sim, &everybody);
+            }
+        }
+    }
+}
+
+/// Direction of a view, level.
+pub fn turned(yaw: f32) -> V3 {
+    let (s, c) = sin_cos(yaw);
+    [s, 0.0, -c]
+}
+
+fn packed(turn: &Turn) -> [i8; 6] {
+    let [x, y, _] = turn.0;
+    [x[0], x[1], x[2], y[0], y[1], y[2]].map(|v| (v * 127.0) as i8)
+}
+
+fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
+    let near = |p: V3, far: f32| length(sub(p, guest.pos)) < far;
+    let mut out = Vec::new();
+    let people = everybody.iter().filter(|p| p.id != guest.id && near(p.pos, 200.0)).cloned().collect();
+    out.extend(ToGuest::People(people).encode());
+    let beasts = sim.life.creatures.iter().filter(|c| near(c.pos, 90.0)).map(|c| Beast {
+        id: c.id,
+        species: c.species,
+        pos: c.pos,
+        ahead: c.ahead,
+        stride: c.stride,
+        health: (c.health / c.species.health() * 255.0).clamp(0.0, 255.0) as u8,
+        hurt: c.hurt < 0.25,
+        master: c.master,
+        order: c.order,
+    });
+    out.extend(ToGuest::Beasts(beasts.collect()).encode());
+    let things = sim.bodies.cubes.iter().filter(|c| c.kind != Kind::Chip && near(c.pos, 64.0)).map(|c| Thing {
+        key: c.key,
+        item: c.kind == Kind::Item,
+        id: c.id,
+        pos: c.pos,
+        turn: packed(&c.turn),
+    });
+    out.extend(ToGuest::Things(things.collect()).encode());
+    let mut poses = Vec::new();
+    for body in sim.bodies.bodies.iter().filter(|b| near(b.pivot, 120.0)) {
+        if !guest.bodies.contains(&body.id) {
+            out.extend(ToGuest::Body { id: body.id, pivot: body.pivot, tips: body.tips, parts: body.parts.clone() }.encode());
+        }
+        poses.push(Pose { id: body.id, moved: body.moved, turn: packed(&body.turn) });
+    }
+    guest.bodies = poses.iter().map(|p| p.id).collect();
+    out.extend(ToGuest::Poses(poses).encode());
+    guest.out.extend(out);
+}
+
+impl crate::life::Life {
+    /// The helper of a player comes, or a new one if there is none.
+    pub fn call_helper(&mut self, master: u32, pos: V3) {
+        if let Some(c) = self.creatures.iter_mut().find(|c| c.species == Species::Helper && c.master == master) {
+            c.pos = pos;
+            c.order(Order::Follow);
+            return;
+        }
+        self.add(Species::Helper, pos).master = master;
+    }
+}
