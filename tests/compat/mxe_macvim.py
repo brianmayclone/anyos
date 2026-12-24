@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 
+# Vim passes on to a running command what is typed meanwhile. So each one gets time to end.
 STEPS = r"""
 wait 13
 click 520 110
@@ -24,6 +25,7 @@ wait 2
 shot shell
 key ret
 type ":r!echo $((6*7)) eingelesen"
+wait 2
 type ":w"
 type ":e /Users/Shared/long.txt"
 wait 1
