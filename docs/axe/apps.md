@@ -63,7 +63,7 @@ tried. **✗** means that it did not get that far.
 | Block Blast | 1.0.7 | x86-64 | ✓ | **?** Started the first level. No move was made. |
 | Block Sort - Reassemble Grid | 1.0.1 | x86-64 | ✓ | **✓** Turned a piece and placed it in the first level. |
 | BlockDrop: Block Puzzle | 1.0.82 | x86-64 | ✓ | **✓** Placed blocks in a running game. |
-| Brogue CE Android | 1.16.0.2 | x86-64 | ✓ | **?** Opened the main menu. No game was started. |
+| Brogue CE Android | 1.16.0.2 | x86-64 | ✓ | **✓** Started a game and walked through the first room. |
 | Cards With Cats | 1.6.1 | x86-64 | ✓ | **✓** Passed cards to another player in a game of Hearts. |
 | CBG -- Clavierhaus BackGammon | 1.0.6 | ARM64 | ✓ | **✓** Played a turn against GNU Backgammon, it answered. Opens in a wide window. |
 | Chess | 10.8.0 | x86-64 | ✓ | **✓** Moved a pawn by dragging it, the computer answered. |
@@ -84,7 +84,7 @@ tried. **✗** means that it did not get that far.
 | GoDroid | 1.6.1 | ARM64 | ✓ | **✓** Played moves against GNU Go, which runs as an ARM64 program of its own. |
 | Goose: Tap & Fly Arcade | 1.0.1 | x86-64 | ✓ | **✓** Played a round up to its end. |
 | HyleX (Entropy / Hyle 7) | 1.2.0 | x86-64 | ✓ | **✓** Placed a stone in a game against the computer. |
-| Idle Fantasy | 2.3.6 | x86-64 | ✓ | **?** Went through the introduction. Nothing was played. |
+| Idle Fantasy | 2.3.6 | x86-64 | ✓ | **✓** Created a character and sent it mining. |
 | Infra Arcana | 24.0.0.2 | x86-64 | ✓ | **?** Started a new journey and reached the choice of background. |
 | J2ME Loader | 1.9.1 | x86-64 | ✓ | **?** Opened the start page with a question for its folder. No game was loaded. |
 | Lichess | 0.32.4 | ARM64 | ✓ | **?** Flutter. Loaded the start page with current tournaments and opened the puzzles page. No game was played. |
@@ -95,7 +95,7 @@ tried. **✗** means that it did not get that far.
 | Mahjong Solitaire | 1.5.0 | x86-64 | ✓ | **✓** Removed pairs of tiles in the first level. |
 | Match 3 | 1.0.18 | x86-64 | ✓ | **✓** Swapped fruits in the first level and scored. |
 | Matewave: Offline Chess & AI | 2.0.0 | x86-64 | ✓ | **?** Went through the introduction to the profile page. |
-| Mindustry | 8-fdroid-160.8 | x86-64 | ✓ | **?** 3D. Opened the map list for a custom game. Nothing was played. |
+| Mindustry | 8-fdroid-160.8 | x86-64 | ✓ | **✓** 3D. Started a custom game and built a turret. |
 | Misty Cube: Memory Path Puzzle | 1.0.1 | x86-64 | ✓ | **?** Opened the daily challenge. Nothing was played. |
 | MoveAPiece: Offline Chess | 1.13.0 | x86-64 | ✓ | **✓** Played two moves against Stockfish, it answered both. |
 | Nonogram | 1.0.10 | x86-64 | ✓ | **✓** Solved the first level. |
@@ -108,7 +108,7 @@ tried. **✗** means that it did not get that far.
 | Puzzle Games | 2.0.9 | x86-64 | ✓ | **?** Opened the list of arithmetic puzzles. Nothing was played. |
 | PySolFC | 3.7.0 | ARM64 | ✓ | **✗** Python 3.14. Still unpacking its help files after more than 35 seconds. No game was reached. |
 | Queens | 1.0.12 | x86-64 | ✓ | **✓** Solved the first level. |
-| Quiet Grid: Logic Puzzles | 1.17.0 | x86-64 | ✓ | **?** Opened the game 2048 with its rules. Nothing was played. |
+| Quiet Grid: Logic Puzzles | 1.17.0 | x86-64 | ✓ | **✓** Played some moves of 2048 with swipes. |
 | RetroArch | 1.22.2 | x86-64 | ✓ | **?** Opened the main menu. No game was loaded. |
 | Ruffle | 0.261214 | x86-64 | ✓ | **?** Opened the start page. No file was opened. |
 | Runny: Pixel Endless Runner | 1.0.0 | x86-64 | ✓ | **✓** Played a run with music, score and coins. |
@@ -124,8 +124,8 @@ tried. **✗** means that it did not get that far.
 
 | Name | Version | Native code | Starts on the Linux host | In anyOS |
 |---|---|---|---|---|
-| Aegis Authenticator | 3.4.3 | x86-64 | ✓ | **?** Opened the introduction. |
-| Amaze File Manager | 3.11.5 | x86-64 | ✓ | **?** Opened a folder. No file was changed. |
+| Aegis Authenticator | 3.4.3 | x86-64 | ✓ | **✓** Set up a vault with a password and added an entry with test data, its code is shown. |
+| Amaze File Manager | 3.11.5 | x86-64 | ✓ | **✓** Created a folder in the shared storage of the app. |
 | AndStatus | 62.03 | none | ✓ | **?** Opened the page to add an account. No account was added. |
 | AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **✓** Added a card with a front and a back, the deck shows it as due. |
 | AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **?** Added a folder of the user as a podcast. Nothing was played. |

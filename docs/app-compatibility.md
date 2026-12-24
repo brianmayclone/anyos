@@ -202,7 +202,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [BlockDrop: Block Puzzle 1.0.82](axe/apps.md) | Android · AXE | ? | ✓ | Placed blocks in a running game. |
 | [Runny: Pixel Endless Runner 1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a run with music, score and coins. |
 | [Infra Arcana 24.0.0.2](axe/apps.md) | Android · AXE | ? | ? | Started a new journey and reached the choice of background. |
-| [Mindustry 8-fdroid-160.8](axe/apps.md) | Android · AXE | ? | ? | 3D. Opened the map list for a custom game. Nothing was played. |
+| [Mindustry 8-fdroid-160.8](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Started a custom game and built a turret. |
 | [Couch & Cookies 2.0.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Godot. Opened the main menu. |
 | [TheXTech 1.7.4.3](axe/apps.md) | Android · AXE | ? | ? | Opened the start screen. |
 | [Luanti 5.18.1](axe/apps.md) | Android · AXE | ? | ? | 3D. Switched tabs in the main menu. Games must be downloaded first. |
@@ -257,7 +257,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [GitNex for Forgejo and Gitea 15.1.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its list of providers. No sign-in. |
 | [Forkyz 88](axe/apps.md) | Android · AXE | ? | ? | Opened the start page and its menu to add puzzles. No puzzle was loaded. |
 | [Shader Editor 2.37.0](axe/apps.md) | Android · AXE | ? | ✓ | Showed the source and the moving picture of the example at 60 frames per second. |
-| [Amaze File Manager 3.11.5](axe/apps.md) | Android · AXE | ? | ? | Opened a folder. No file was changed. |
+| [Amaze File Manager 3.11.5](axe/apps.md) | Android · AXE | ? | ✓ | Created a folder in the shared storage of the app. |
 | [App Manager 4.1.1](axe/apps.md) | Android · AXE | ? | ? | Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
 | [Material Files 1.7.5](axe/apps.md) | Android · AXE | ? | ✓ | Created a file, the list shows it. |
 | [WiFiAnalyzer 3.3.1](axe/apps.md) | Android · AXE | ? | ? | Asks for the wireless networks in a dialog of anyOS and lists them. Tested with invented networks, not with a real adapter. Without an adapter the list stays empty and a notification says why. |
@@ -267,7 +267,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Tasks.org: Open-source To-Do Lists & Reminders 15.14.2](axe/apps.md) | Android · AXE | ? | ✓ | Added a task, the list shows it. |
 | [CBG -- Clavierhaus BackGammon 1.0.6](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Played a turn against GNU Backgammon, it answered. Opens in a wide window. |
 | [Librera Reader 10.3.0-fdroid](axe/apps.md) | Android · AXE | ? | ✓ | Opened the included book Alice in Wonderland and showed its first page. |
-| [Brogue CE Android 1.16.0.2](axe/apps.md) | Android · AXE | ? | ? | Opened the main menu. No game was started. |
+| [Brogue CE Android 1.16.0.2](axe/apps.md) | Android · AXE | ? | ✓ | Started a game and walked through the first room. |
 | [Mullvad VPN: privacy is a universal right 2026.14](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and the settings. No connection was made. |
 | [Proton VPN (non-reproducible builds) 5.22.38.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in and no connection. |
 | [OpenKeychain: Easy PGP 6.0.4](axe/apps.md) | Android · AXE | ? | ✓ | Created a key for a test person. |
@@ -292,7 +292,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Endless Sky 0.11.4-64](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the main menu. No game was started. |
 | [Goose: Tap & Fly Arcade 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Played a round up to its end. |
 | [HyleX (Entropy / Hyle 7) 1.2.0](axe/apps.md) | Android · AXE | ? | ✓ | Placed a stone in a game against the computer. |
-| [Idle Fantasy 2.3.6](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction. Nothing was played. |
+| [Idle Fantasy 2.3.6](axe/apps.md) | Android · AXE | ? | ✓ | Created a character and sent it mining. |
 | [Ludo 1.0.5](axe/apps.md) | Android · AXE | ? | ✓ | Rolled the dice in a game against three computer players. |
 | [MA Word Maker v2.6.13](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Solved the first level by swiping over the letters. |
 | [Match 3 1.0.18](axe/apps.md) | Android · AXE | ? | ✓ | Swapped fruits in the first level and scored. |
@@ -303,12 +303,12 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Pocket Foundry 0.9.7](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened, but calls the package from the store a modified copy. It was not continued. |
 | [Puzzle Games 2.0.9](axe/apps.md) | Android · AXE | ? | ? | Opened the list of arithmetic puzzles. Nothing was played. |
 | [Queens 1.0.12](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
-| [Quiet Grid: Logic Puzzles 1.17.0](axe/apps.md) | Android · AXE | ? | ? | Opened the game 2048 with its rules. Nothing was played. |
+| [Quiet Grid: Logic Puzzles 1.17.0](axe/apps.md) | Android · AXE | ? | ✓ | Played some moves of 2048 with swipes. |
 | [Shikaku 1.0.3](axe/apps.md) | Android · AXE | ? | ✓ | Solved the first level. |
 | [Torch Client 0.1.16](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened. It needs game data from another company, which was not loaded. |
 | [Unciv 5.0.7](axe/apps.md) | Android · AXE | ? | ? | Opened the choice of the language. This version was not played. |
 | [Water Sort 1.0.27](axe/apps.md) | Android · AXE | ? | ✓ | Poured a first color into the empty glass. |
-| [Aegis Authenticator 3.4.3](axe/apps.md) | Android · AXE | ? | ? | Opened the introduction. |
+| [Aegis Authenticator 3.4.3](axe/apps.md) | Android · AXE | ? | ✓ | Set up a vault with a password and added an entry with test data, its code is shown. |
 | [AndStatus 62.03](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add an account. No account was added. |
 | [AnkiDroid: Flashcards 2.25.3](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a front and a back, the deck shows it as due. |
 | [Catima — Loyalty Card Wallet 2.46.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a number and a name. Codes cannot be scanned without a camera. |
