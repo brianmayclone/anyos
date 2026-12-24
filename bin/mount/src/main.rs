@@ -11,7 +11,7 @@ const FS_TYPE_COREFS: u32 = 6;
 const FS_TYPE_SQUASHFS: u32 = 8;
 
 fn main() {
-    let mut args_buf = [0u8; 2048];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = anyos_std::process::args(&mut args_buf);
 
     if args.contains("--help") {

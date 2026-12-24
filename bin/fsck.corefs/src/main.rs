@@ -160,7 +160,7 @@ fn usage() {
 }
 
 fn main() -> u32 {
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut buf);
     let args = args::parse(raw);
 

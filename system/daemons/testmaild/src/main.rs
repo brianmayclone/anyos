@@ -154,7 +154,7 @@ fn pump(c: &mut Conn, store: &mut store::Store, serial: &mut u32) -> bool {
 }
 
 fn main() {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut args_buf);
     println!("starting, args='{}'", raw);
     if raw.contains("--help") {

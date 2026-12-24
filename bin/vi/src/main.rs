@@ -1845,7 +1845,7 @@ fn main() {
     let mut input = InputReader::new();
 
     // Parse arguments
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args_str = anyos_std::process::args(&mut args_buf);
 
     if args_str.contains("--help") {

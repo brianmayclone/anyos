@@ -24,7 +24,7 @@ anyos_std::entry!(main);
 static RESULT: AtomicU32 = AtomicU32::new(0);
 
 fn main() {
-    let mut buf = [0; 256];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut buf);
     if let Some(args) = raw.strip_prefix("virgl ") {
         return virgl::run(args);

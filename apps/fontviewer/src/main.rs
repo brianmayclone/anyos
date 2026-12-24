@@ -232,7 +232,7 @@ fn main() {
     let mut font_path = String::new();
     let mut font_name = String::new();
 
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = anyos_std::process::args(&mut args_buf);
     if !args.is_empty() {
         let path = args.trim();

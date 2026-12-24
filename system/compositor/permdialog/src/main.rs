@@ -33,7 +33,7 @@ fn main() {
     }
 
     // ── Parse args: "app_id\x1Fapp_name\x1Fcaps_hex\x1Fbundle_path" ──
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args_len = process::getargs(&mut args_buf);
     let args_str = if args_len > 0 {
         core::str::from_utf8(&args_buf[..args_len]).unwrap_or("")

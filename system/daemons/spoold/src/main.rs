@@ -27,7 +27,7 @@ fn main() {
     if process::getuid() != 0 {
         return;
     }
-    let mut args = [0; 512];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     let command = process::args(&mut args).trim();
     let mut svc = libsvc::ServiceLifecycle::connect("spoold").ok();
     if let Some(s) = svc.as_mut() {

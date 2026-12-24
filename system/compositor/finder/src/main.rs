@@ -3146,7 +3146,7 @@ fn main() {
 
     // ── Initial load ─────────────────────────────────────────────────────
     rebuild_sidebar();
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw_args = process::args(&mut args_buf);
     let initial_path = if !raw_args.is_empty() && raw_args.starts_with('/') {
         raw_args

@@ -1568,7 +1568,7 @@ fn main() {
     i18n::init();
 
     // Parse command line argument
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let arg_path = anyos_std::process::args(&mut args_buf).trim();
 
     // Create window

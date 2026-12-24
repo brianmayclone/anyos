@@ -13,7 +13,7 @@ fn print_usage() {
 }
 
 fn main() {
-    let mut args_buf = [0u8; 512];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut args_buf).trim();
 
     if raw.is_empty() || raw == "--help" || raw == "-h" {

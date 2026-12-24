@@ -790,7 +790,7 @@ fn main() {
 
     // Load configuration
     let config = MailConfig::load(&config_path);
-    let mut args = [0; 256];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     let args = anyos_std::process::args(&mut args).trim();
     let requested = args.strip_prefix("--show-local ");
     let mut source = None;

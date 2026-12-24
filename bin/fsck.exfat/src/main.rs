@@ -146,7 +146,7 @@ fn run() -> Result<(Report, bool), &'static str> {
 }
 
 fn parse_args() -> Result<Config, &'static str> {
-    let mut args_buf = [0u8; 512];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut args_buf);
     let argv = args::tokenize(raw);
     let mut device_id = None;

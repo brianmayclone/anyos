@@ -6,7 +6,7 @@ anyos_std::entry!(main);
 use anyos_std::process;
 
 fn main() -> u32 {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     if raw.contains("--help") {
         anyos_std::println!("reboot - Reboot the system\n\nUsage: reboot");

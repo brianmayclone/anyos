@@ -258,11 +258,11 @@ fn crash_log_arg<'a>(raw_args: &'a str, arg_tail: &'a str) -> Option<&'a str> {
 }
 
 fn main() {
-    let mut raw_arg_buf = [0u8; 256];
+    let mut raw_arg_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw_len = anyos_std::process::getargs(&mut raw_arg_buf);
     let raw_args = core::str::from_utf8(&raw_arg_buf[..raw_len]).unwrap_or("");
 
-    let mut arg_buf = [0u8; 256];
+    let mut arg_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = anyos_std::process::args(&mut arg_buf);
 
     let crash_log_path = match crash_log_arg(raw_args, args) {

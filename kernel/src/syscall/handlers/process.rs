@@ -1313,20 +1313,9 @@ pub fn sys_getargs(buf_ptr: u64, buf_size: u32) -> u32 {
     if buf_ptr == 0 || buf_size == 0 {
         return 0;
     }
-    // current_thread_args copies at most 256 bytes (the args field size).
-    // Build into a fixed kernel buffer, then copy out via the mapping-validated
-    // helper instead of forming a raw slice over user memory.
-    let mut kbuf = [0u8; 256];
-    let cap = (buf_size as usize).min(kbuf.len());
-    let n = crate::task::scheduler::current_thread_args(&mut kbuf[..cap]);
-    if n == 0 {
-        return 0;
-    }
-    if copy_to_user_bytes(buf_ptr, &kbuf[..n], n) {
-        n as u32
-    } else {
-        0
-    }
+    let Some(args) = crate::task::scheduler::current_thread_args() else { return 0 };
+    let n = args.len().min(buf_size as usize);
+    if copy_to_user_bytes(buf_ptr, &args.as_bytes()[..n], n) { n as u32 } else { 0 }
 }
 
 /// sys_fork - Create a child process that is a copy of the parent.
@@ -1447,11 +1436,8 @@ pub(crate) fn sys_fork_scoped(
     }
 
     // Args
-    let args_len = snap.args.iter().position(|&b| b == 0).unwrap_or(0);
-    if args_len > 0 {
-        if let Ok(args) = core::str::from_utf8(&snap.args[..args_len]) {
-            scheduler::set_thread_args(child_tid, args);
-        }
+    if let Some(args) = &snap.args {
+        scheduler::set_thread_args(child_tid, args);
     }
 
     // Capabilities, identity
@@ -1643,11 +1629,8 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
         }
     }
 
-    let args_len = snap.args.iter().position(|&b| b == 0).unwrap_or(0);
-    if args_len > 0 {
-        if let Ok(args) = core::str::from_utf8(&snap.args[..args_len]) {
-            scheduler::set_thread_args(child_tid, args);
-        }
+    if let Some(args) = &snap.args {
+        scheduler::set_thread_args(child_tid, args);
     }
 
     scheduler::set_thread_capabilities(child_tid, snap.capabilities);

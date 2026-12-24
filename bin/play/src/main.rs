@@ -66,7 +66,7 @@ fn play(path: &str) -> Result<(), &'static str> {
 }
 
 fn main() {
-    let mut args = [0u8; 256];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     let path = process::args(&mut args).trim();
     if path.is_empty() || path == "--help" {
         println!("play - Play audio files\n\nUsage: play FILE\n\nFormats: WAV, MP3, FLAC, Ogg Vorbis, Opus, AAC");

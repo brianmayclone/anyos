@@ -3482,7 +3482,7 @@ fn main() {
     let (surf_config, surf_bookmarks) = config::load();
 
     // Optional startup URL from the process argument string.
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw_args = anyos_std::process::args(&mut args_buf);
     let arg_url = raw_args.trim();
     let pending_start_url = if arg_url.is_empty() {

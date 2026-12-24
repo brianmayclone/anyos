@@ -5,6 +5,7 @@
  * libc64 — x86_64 stdlib implementation.
  */
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -321,15 +322,16 @@ int system(const char *command) {
     /* Skip spaces to find args */
     while (*p == ' ') p++;
     /* Build full args: "progname args..." */
-    char args[512];
+    char args[4096];
     int alen = 0;
     /* Copy program basename as argv[0] */
     const char *base = path;
     for (const char *s = path; *s; s++) if (*s == '/') base = s + 1;
-    for (const char *s = base; *s && alen < 510; s++) args[alen++] = *s;
+    for (const char *s = base; *s && alen < 254; s++) args[alen++] = *s;
     if (*p) {
         args[alen++] = ' ';
-        while (*p && alen < 510) args[alen++] = *p++;
+        while (*p && alen < 4095) args[alen++] = *p++;
+        if (*p) { errno = E2BIG; return -1; }
     }
     args[alen] = '\0';
     int tid = _resolve_and_spawn(path, args);

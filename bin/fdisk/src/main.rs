@@ -387,7 +387,7 @@ r resize   f format   w apply one preview   q discard and quit"
 }
 
 fn run() -> core::result::Result<(), String> {
-    let mut b = [0; 1024];
+    let mut b = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut b);
     let mut args: Vec<_> = raw.split_ascii_whitespace().collect();
     match args.as_slice() {

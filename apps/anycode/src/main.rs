@@ -55,7 +55,7 @@ fn main() {
     let config = config::Config::load();
 
     // ── Detect project from command-line args ──
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = anyos_std::process::args(&mut args_buf);
     let args = match args.trim_matches('"') {
         "" => String::new(),

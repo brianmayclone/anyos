@@ -378,7 +378,7 @@ fn handle_control(pipe_id: u32) -> Option<&'static str> {
 }
 
 fn main() {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     if raw.contains("--help") {
         anyos_std::println!("crond - Cron scheduler daemon\n\nUsage: crond");

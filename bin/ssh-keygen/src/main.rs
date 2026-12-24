@@ -17,7 +17,7 @@ Options:\n\
   -N PASSPHRASE  Passphrase instead of asking\n";
 
 fn main() -> u32 {
-    let mut buf = [0u8; 1024];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut buf);
     if raw.trim() == "--help" {
         anyos_std::print!("{}", USAGE);

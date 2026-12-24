@@ -11,7 +11,7 @@ fn main() {
     }
 }
 fn run() -> Result<(), &'static str> {
-    let mut buf = [0; 512];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = anyos_std::process::args(&mut buf).trim();
     let (cmd, arg) = args.split_once(' ').unwrap_or((args, ""));
     let arg = arg.trim();

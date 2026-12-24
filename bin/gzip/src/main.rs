@@ -20,7 +20,7 @@ fn main() {
     }
 
     // Get full args including argv[0] to detect "gunzip" invocation
-    let mut full_buf = [0u8; 256];
+    let mut full_buf = [0u8; anyos_std::process::ARGS_MAX];
     let full_len = anyos_std::process::getargs(&mut full_buf);
     let full_args = core::str::from_utf8(&full_buf[..full_len]).unwrap_or("");
     let argv0 = match full_args.find(' ') {
@@ -29,7 +29,7 @@ fn main() {
     };
     let is_gunzip = argv0.contains("gunzip");
 
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     let args = anyos_std::args::parse(raw, b"");
 

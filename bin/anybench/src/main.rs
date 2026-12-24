@@ -562,7 +562,7 @@ fn run_cli(args: &[String]) {
 }
 
 fn main() {
-    let mut arg_buf = [0u8; 512];
+    let mut arg_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw_args = anyos_std::process::args(&mut arg_buf);
     let args = anyos_std::args::tokenize(raw_args);
 

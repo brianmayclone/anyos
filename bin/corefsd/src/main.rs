@@ -259,7 +259,7 @@ fn main() -> u32 {
     // Parse `--device <id> --capacity <bytes>` (optional). If both are
     // given, bind a real `CoreFsHandler` to the referenced block device.
     // Otherwise fall back to the in-memory stub handler (demo mode).
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut buf);
     let parsed = args::parse(raw);
     let device_id = args::parse_device_id(&parsed);

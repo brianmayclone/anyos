@@ -15,14 +15,14 @@ fn parse_u32(s: &str) -> Option<u32> {
 }
 
 fn main() {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     if raw.contains("--help") {
         anyos_std::println!("kill - Terminate a thread\n\nUsage: kill TID");
         return;
     }
 
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = anyos_std::process::args(&mut buf);
 
     if args.is_empty() {

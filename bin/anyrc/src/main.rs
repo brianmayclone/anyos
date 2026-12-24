@@ -7,7 +7,7 @@ use anyrc::driver::{compile, CompileOptions, CrateType, EmitKind, ExternCrateSpe
 anyos_std::entry!(main);
 
 fn main() {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
 
     // Split raw argument string into individual args

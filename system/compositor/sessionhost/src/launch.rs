@@ -66,18 +66,17 @@ pub fn launch_app(
     }
     anyos_std::println!("[sessionhost/launch] shm mapped addr=0x{:x}", addr);
 
-    // Read path + args from SHM (max 512 bytes)
-    let mut buf = [0u8; 512];
+    // The region belongs to the caller, so never read past its size.
+    let size = (ipc::shm_size(shm_id) as usize).min(2 * process::ARGS_MAX);
     let shm_ptr = addr as *const u8;
-    let mut len = 0usize;
-    for i in 0..512 {
-        let b = unsafe { shm_ptr.add(i).read_volatile() };
-        if b == 0 {
-            break;
-        }
-        buf[i] = b;
-        len = i + 1;
+    let mut buf: Vec<u8> = (0..size)
+        .map(|i| unsafe { shm_ptr.add(i).read_volatile() })
+        .take_while(|&b| b != 0)
+        .collect();
+    if buf.len() == size {
+        buf.clear(); // no closing zero: refused, not cut
     }
+    let len = buf.len();
 
     ipc::shm_unmap(shm_id);
     ipc::shm_destroy(shm_id);

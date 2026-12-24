@@ -164,7 +164,7 @@ fn adapters() {
 }
 
 fn main() {
-    let mut args = [0; 512];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args);
     if raw == "--adapters" {
         adapters();

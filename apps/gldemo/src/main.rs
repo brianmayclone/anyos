@@ -1286,7 +1286,7 @@ fn setup_vertex_attribs(program: u32) {
 fn main() {
     anyos_std::println!("gldemo: starting Phong shading demo");
 
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = anyos_std::process::args(&mut args_buf);
     let fps_serial_log_default = args.contains("--fps-serial")
         || args.contains("--serial-fps")

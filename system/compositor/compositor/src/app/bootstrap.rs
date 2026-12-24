@@ -131,7 +131,7 @@ pub fn run() {
 
     let mut setup_mode = false;
     {
-        let mut args_buf = [0u8; 256];
+        let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
         let args_str = anyos_std::process::args(&mut args_buf);
         for token in args_str.split_ascii_whitespace() {
             if token == "setupmode" {

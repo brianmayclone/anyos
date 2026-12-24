@@ -45,7 +45,7 @@ fn main() {
     i18n::init();
 
     // ── Parse command-line args ──
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw_args = anyos_std::process::args(&mut args_buf);
     let arg_path = raw_args.trim();
 

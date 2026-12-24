@@ -168,7 +168,7 @@ fn error(bench: bool, why: &str) {
 }
 
 fn main() {
-    let mut args_buf = [0u8; 512];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = anyos_std::process::args(&mut args_buf).trim();
     let bench = args.split_whitespace().next() == Some("--bench");
     let path = if bench { args[7..].trim_start() } else { args }.trim_matches('"');

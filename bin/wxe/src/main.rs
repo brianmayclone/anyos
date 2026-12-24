@@ -10,7 +10,7 @@ use anyos_std::process;
 anyos_std::entry!(main);
 
 fn main() {
-    let mut args_buf = [0u8; 512];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut args_buf);
     if raw == "--license-pipe" {
         licensing::serve();

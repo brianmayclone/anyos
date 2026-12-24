@@ -27,7 +27,7 @@ Usage: dbgserver CONNECTION PROGRAM [ARGUMENTS]
   --attach ID     Debug a program that already runs";
 
 fn main() {
-    let mut buf = [0u8; 1024];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let mut rest = process::args(&mut buf).trim();
     let mut listener = None;
     let mut linux = None;

@@ -81,7 +81,7 @@ resources.
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
 | 27 | `spawn` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | tid or 0xFFFFFFFF | Spawn process from filesystem path with optional pipe I/O redirection |
-| 28 | `getargs` | buf_ptr, buf_size | bytes_written | Get command-line arguments string for current process |
+| 28 | `getargs` | buf_ptr, buf_size | bytes_written | Get the command line of the current process, up to 4095 bytes. A smaller buffer gets only its beginning. |
 | 314 | `detach` | child_tid | 0 or 0xFFFFFFFF | Detach a child process so it survives parent exit. Only the direct parent may detach. Sets the child's parent_tid to 0, exempting it from cascade-kill on parent termination. Returns 0 on success, 0xFFFFFFFF if child not found or not owned by caller |
 | 315 | `spawn_streams` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | child TID or 0xFFFFFFFF | Start a child with distinct nonzero stdout and stdin pipes. Binary streams bypass terminal echo and newline conversion. Requires both CAP_PROCESS and CAP_PIPE |
 | 728 | `spawn_redirected` | path_ptr, terminal_pipe, args_ptr, stdin_pipe, fd << 32 \| pipe | child TID or 0xFFFFFFFF | Start a child in a terminal. Its output 1 or 2 (`fd`) goes to `pipe` unchanged and is no terminal. Requires both CAP_PROCESS and CAP_PIPE |

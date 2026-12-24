@@ -107,7 +107,7 @@ impl Source {
 }
 
 fn run() -> Result<()> {
-    let mut buf = [0; 256];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut buf);
     let mut args = raw.split_ascii_whitespace();
     let action = args.next().unwrap_or("check");

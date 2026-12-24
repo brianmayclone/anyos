@@ -185,7 +185,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
 }
 
 fn main() {
-    let mut buf = [0; 256];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     if let Err(message) = launch(process::args(&mut buf)) {
         anyos_std::println!("lxe gui: {}", message);
         process::exit(1);

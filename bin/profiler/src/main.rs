@@ -150,7 +150,7 @@ fn write(fd: u32, mut data: &[u8]) -> bool {
 }
 
 fn main() {
-    let mut buf = [0u8; 1024];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let Some((file, mut command)) = process::args(&mut buf).trim().split_once(' ') else {
         println!("{}", USAGE);
         process::exit(2);

@@ -124,7 +124,7 @@ fn main() {
         fb_w,
         fb_h
     );
-    let mut args = [0; 128];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     let opts = anyos_std::process::args(&mut args);
     let fps_log = opts.split_whitespace().any(|arg| arg == "--fps-log");
     gl::gl_init(fb_w, fb_h);

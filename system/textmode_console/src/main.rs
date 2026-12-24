@@ -59,7 +59,7 @@ fn main() -> u32 {
 
     // When launched with `--shell` (e.g. by `su`), skip the banner and login
     // prompt and drop straight into the shell using the already-set identity.
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     let args = anyos_std::args::parse(raw, b"");
     let shell_only = (0..args.pos_count).any(|i| args.positional[i] == "--shell");

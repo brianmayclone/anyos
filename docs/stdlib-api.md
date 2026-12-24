@@ -157,7 +157,7 @@ Output goes to file descriptor 1 (stdout) via the `fs::write()` syscall.
 | `try_waitpid` | `fn try_waitpid(tid: u32) -> u32` | Non-blocking wait. Returns exit code, `STOPPED`, `STILL_RUNNING`, or `u32::MAX`. |
 | `kill` | `fn kill(tid: u32) -> u32` | Kill a thread (SIGKILL). Returns 0 on success. |
 | `send_signal` | `fn send_signal(tid: u32, sig: u32) -> u32` | Send a specific signal to a thread. Returns 0 on success. |
-| `getargs` | `fn getargs(buf: &mut [u8]) -> usize` | Get raw command-line arguments (includes argv[0]). |
+| `getargs` | `fn getargs(buf: &mut [u8]) -> usize` | Get raw command-line arguments (includes argv[0]). A buffer of `ARGS_MAX` bytes holds every command line; starting a program with a longer one fails. |
 | `args` | `fn args(buf: &mut [u8; 256]) -> &str` | Get arguments, skipping program name. Handles quoted argv[0] for paths with spaces (e.g. `"/Applications/My App.app" file.md`). |
 | `thread_create` | `fn thread_create(entry: fn(), stack_top: usize, name: &str) -> u32` | Create a new thread. Returns TID. |
 | `thread_create_with_priority` | `fn thread_create_with_priority(entry: fn(), stack_top: usize, name: &str, priority: u8) -> u32` | Create thread with priority. |

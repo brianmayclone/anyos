@@ -530,7 +530,7 @@ fn selftest() -> Result<()> {
 }
 
 fn main() -> u32 {
-    let mut buf = [0; 2048];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = process::args(&mut buf);
     match run(args) {
         Ok(()) => 0,

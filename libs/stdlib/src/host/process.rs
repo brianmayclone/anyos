@@ -85,6 +85,8 @@ pub fn send_signal(_tid: u32, _sig: u32) -> u32 {
     u32::MAX
 }
 
+pub const ARGS_MAX: usize = 4096;
+
 pub fn getargs(buf: &mut [u8]) -> usize {
     let args: Vec<std::string::String> = std::env::args().collect();
     let joined = quote_join_args(&args);

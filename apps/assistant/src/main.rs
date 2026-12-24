@@ -427,7 +427,7 @@ fn assistant(p: Profile, devices: alloc::vec::Vec<Device>) {
     win.on_close(|_| ui::quit());
 }
 fn main() {
-    let mut args = [0; 512];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     let check = process::args(&mut args) == "--devices";
     let p = Profile::load().unwrap_or_default();
     if check && !p.suggestions {

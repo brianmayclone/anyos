@@ -312,7 +312,7 @@ fn drive(
     }
 }
 fn run() -> Result<()> {
-    let mut args = [0; 1024];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     let input = process::args(&mut args);
     let cmd = input.split_whitespace().next().unwrap_or("");
     let info = probe(matches!(cmd, "driver" | "kernel"))?;

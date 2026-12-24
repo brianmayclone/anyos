@@ -7,7 +7,7 @@ use anyos_std::shell;
 use anyos_std::{args, env, eprintln, println, process, users};
 
 fn main() -> u32 {
-    let mut args_buf = [0u8; 4096];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     // The command goes on as it was typed, with its options and quotes.
     let raw = process::args(&mut args_buf).trim();
     if raw == "--help" {

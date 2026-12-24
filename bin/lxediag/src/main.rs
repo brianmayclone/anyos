@@ -85,7 +85,7 @@ fn main() {
 }
 
 fn parse_args() -> Option<Config> {
-    let mut raw_buf = [0u8; 768];
+    let mut raw_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut raw_buf);
     if raw.contains("--help") || raw.contains("-h") {
         println!("Usage: lxediag [--repeat N] [--url URL] [--out-dir PATH] [--no-write]");

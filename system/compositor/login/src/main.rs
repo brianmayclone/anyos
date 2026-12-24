@@ -184,7 +184,7 @@ fn user_list() -> &'static mut Vec<(u32, String, String)> {
 }
 
 fn main() -> u32 {
-    let mut args = [0u8; 64];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     unsafe { LOCK = process::args(&mut args).split_ascii_whitespace().any(|a| a == "lock") };
     match login_schema().register() {
         Ok(_) => println!("login: schema register OK"),

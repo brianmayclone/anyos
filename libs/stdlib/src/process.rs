@@ -204,20 +204,26 @@ pub fn fork() -> u32 {
     syscall0(SYS_FORK)
 }
 
+/// Buffer size that holds every command line, including its closing zero.
+/// A longer line is refused when a program is started, never cut.
+pub const ARGS_MAX: usize = 4096;
+
+fn c_string(text: &str) -> Option<alloc::vec::Vec<u8>> {
+    if text.len() >= ARGS_MAX {
+        return None;
+    }
+    let mut bytes = alloc::vec::Vec::with_capacity(text.len() + 1);
+    bytes.extend_from_slice(text.as_bytes());
+    bytes.push(0);
+    Some(bytes)
+}
+
 /// Replace the current process with a new program.
 /// `path` — filesystem path to the binary.
 /// `args` — command-line arguments string (space-separated).
 /// On success, never returns. On failure, returns u32::MAX.
 pub fn exec(path: &str, args: &str) -> u32 {
-    let mut path_buf = [0u8; 257];
-    let plen = path.len().min(256);
-    path_buf[..plen].copy_from_slice(&path.as_bytes()[..plen]);
-    path_buf[plen] = 0;
-
-    let mut args_buf = [0u8; 257];
-    let alen = args.len().min(256);
-    args_buf[..alen].copy_from_slice(&args.as_bytes()[..alen]);
-    args_buf[alen] = 0;
+    let (Some(path_buf), Some(args_buf)) = (c_string(path), c_string(args)) else { return u32::MAX };
 
     syscall2(SYS_EXEC, path_buf.as_ptr() as u64, args_buf.as_ptr() as u64)
 }
@@ -248,7 +254,7 @@ pub fn axe_spawn(path: &str, args: &str) -> u32 {
 
 /// Supply separate byte streams for the AXE activity host.
 pub fn axe_spawn_piped(path: &str, args: &str, stdin_pipe: u32, stdout_pipe: u32) -> u32 {
-    if path.len() > 256 || args.len() > 256 || path.contains('\0') || args.contains('\0') {
+    if path.contains('\0') || args.contains('\0') {
         return u32::MAX;
     }
     spawn_elf(SYS_AXE_SPAWN, path, args, stdin_pipe, stdout_pipe)
@@ -355,15 +361,7 @@ pub fn axe_spawn_activity(
 }
 
 fn spawn_elf(call: u32, path: &str, args: &str, input: u32, output: u32) -> u32 {
-    let mut path_buf = [0u8; 257];
-    let plen = path.len().min(256);
-    path_buf[..plen].copy_from_slice(&path.as_bytes()[..plen]);
-    path_buf[plen] = 0;
-
-    let mut args_buf = [0u8; 257];
-    let alen = args.len().min(256);
-    args_buf[..alen].copy_from_slice(&args.as_bytes()[..alen]);
-    args_buf[alen] = 0;
+    let (Some(path_buf), Some(args_buf)) = (c_string(path), c_string(args)) else { return u32::MAX };
 
     syscall4(
         call,
@@ -401,15 +399,7 @@ pub fn mxe_spawn(args: &[&str], env: &[&str]) -> u32 {
 
 /// Spawn a Windows x86_64 PE through wxe.
 pub fn wxe_spawn(path: &str, args: &str) -> u32 {
-    let mut path_buf = [0u8; 257];
-    let plen = path.len().min(256);
-    path_buf[..plen].copy_from_slice(&path.as_bytes()[..plen]);
-    path_buf[plen] = 0;
-
-    let mut args_buf = [0u8; 257];
-    let alen = args.len().min(256);
-    args_buf[..alen].copy_from_slice(&args.as_bytes()[..alen]);
-    args_buf[alen] = 0;
+    let (Some(path_buf), Some(args_buf)) = (c_string(path), c_string(args)) else { return u32::MAX };
 
     syscall2(
         SYS_WXE_SPAWN,
@@ -514,6 +504,9 @@ pub fn launch_app_async(path: &str, args: &str) -> Option<PendingLaunch> {
 
 fn begin_launch(path: &str, args: &str) -> Option<PendingLaunch> {
     use crate::ipc;
+    if path.len() >= ARGS_MAX || args.len() >= ARGS_MAX {
+        return None;
+    }
     const CMD_LAUNCH_APP: u32 = 0x5001;
     const EVT_LAUNCH_RESULT: u32 = 0x5002;
 
@@ -577,15 +570,7 @@ fn begin_launch(path: &str, args: &str) -> Option<PendingLaunch> {
 /// pipe_id=0 means no pipe (stdout goes to serial only).
 /// Returns TID or u32::MAX on error.
 pub fn spawn_piped(path: &str, args: &str, pipe_id: u32) -> u32 {
-    let mut path_buf = [0u8; 257];
-    let plen = path.len().min(256);
-    path_buf[..plen].copy_from_slice(&path.as_bytes()[..plen]);
-    path_buf[plen] = 0;
-
-    let mut args_buf = [0u8; 257];
-    let alen = args.len().min(256);
-    args_buf[..alen].copy_from_slice(&args.as_bytes()[..alen]);
-    args_buf[alen] = 0;
+    let (Some(path_buf), Some(args_buf)) = (c_string(path), c_string(args)) else { return u32::MAX };
 
     let args_ptr = if args.is_empty() {
         0u64
@@ -622,15 +607,7 @@ pub fn spawn_streams(path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32) 
 }
 
 fn spawn_with_stdio(call: u32, path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32, redirect: u64) -> u32 {
-    let mut path_buf = [0u8; 257];
-    let plen = path.len().min(256);
-    path_buf[..plen].copy_from_slice(&path.as_bytes()[..plen]);
-    path_buf[plen] = 0;
-
-    let mut args_buf = [0u8; 257];
-    let alen = args.len().min(256);
-    args_buf[..alen].copy_from_slice(&args.as_bytes()[..alen]);
-    args_buf[alen] = 0;
+    let (Some(path_buf), Some(args_buf)) = (c_string(path), c_string(args)) else { return u32::MAX };
 
     let args_ptr = if args.is_empty() {
         0u64
@@ -845,7 +822,11 @@ pub fn getargs(buf: &mut [u8]) -> usize {
 /// Handles quoted argv[0] for paths with spaces (e.g. `"/Applications/My App.app" file.md`).
 pub fn args(buf: &mut [u8]) -> &str {
     let len = getargs(buf);
-    let all = core::str::from_utf8(&buf[..len]).unwrap_or("");
+    let all = match core::str::from_utf8(&buf[..len]) {
+        Ok(all) => all,
+        // A small buffer can end within a character.
+        Err(e) => core::str::from_utf8(&buf[..e.valid_up_to()]).unwrap_or(""),
+    };
     if all.starts_with('"') {
         // Quoted argv[0]: skip to closing quote
         match all[1..].find('"') {

@@ -83,9 +83,9 @@ pub fn debug_wait4_snapshot(tag: &str, pid: i64, options: u64) {
         current_tid = sched.per_cpu[cpu_id].current_tid.unwrap_or(0);
         if let Some(t) = sched.threads.iter().find(|t| t.tid == current_tid) {
             let mut args = [0u8; 64];
-            let args_len = t.args.iter().position(|&b| b == 0).unwrap_or(t.args.len());
-            let args_copy_len = args_len.min(args.len() - 1);
-            args[..args_copy_len].copy_from_slice(&t.args[..args_copy_len]);
+            let line = t.args.as_deref().unwrap_or("").as_bytes();
+            let args_copy_len = line.len().min(args.len() - 1);
+            args[..args_copy_len].copy_from_slice(&line[..args_copy_len]);
             current = WaitThreadSnapshot {
                 tid: t.tid,
                 state: t.state.get(),
@@ -106,9 +106,9 @@ pub fn debug_wait4_snapshot(tag: &str, pid: i64, options: u64) {
                 }
                 if printed < children.len() {
                     let mut args = [0u8; 64];
-                    let args_len = t.args.iter().position(|&b| b == 0).unwrap_or(t.args.len());
-                    let args_copy_len = args_len.min(args.len() - 1);
-                    args[..args_copy_len].copy_from_slice(&t.args[..args_copy_len]);
+                    let line = t.args.as_deref().unwrap_or("").as_bytes();
+                    let args_copy_len = line.len().min(args.len() - 1);
+                    args[..args_copy_len].copy_from_slice(&line[..args_copy_len]);
                     children[printed] = WaitThreadSnapshot {
                         tid: t.tid,
                         state: t.state.get(),

@@ -11,7 +11,7 @@ use anyos_std::println;
 anyos_std::entry!(main);
 
 fn main() {
-    let mut buffer = [0u8; 256];
+    let mut buffer = [0u8; anyos_std::process::ARGS_MAX];
     let args = anyos_std::process::args(&mut buffer).trim();
     // Older compositors can still send this request during a staged upgrade.
     if args == "--welcome" {

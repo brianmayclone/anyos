@@ -16,7 +16,7 @@ use state::RuntimeState;
 anyos_std::entry!(main);
 
 fn main() {
-    let mut args_buf = [0u8; 128];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut args_buf);
     if raw.contains("--help") {
         println!("lxed - LXE runtime daemon\n\nUsage: lxed");

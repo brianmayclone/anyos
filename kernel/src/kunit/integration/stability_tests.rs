@@ -62,6 +62,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_pty_output,
         },
         TestCase {
+            name: "long_command_line",
+            run: test_long_command_line,
+        },
+        TestCase {
             name: "redirected_output_is_no_terminal",
             run: test_redirected_output,
         },
@@ -328,6 +332,29 @@ fn test_pty_output(ctx: &mut TestContext) {
     pty::destroy(id);
     pipe::close(input);
     pipe::close(output);
+}
+
+static ARGS_SEEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+extern "C" fn read_command_line() {
+    let line = "ä".repeat(2000);
+    scheduler::set_thread_args(scheduler::current_tid(), &line);
+    let seen = scheduler::current_thread_args().filter(|args| args[..] == line).map_or(1, |args| args.len());
+    ARGS_SEEN.store(seen, core::sync::atomic::Ordering::Release);
+    scheduler::exit_current(0);
+}
+
+/// A command line of several KiB stays complete.
+fn test_long_command_line(ctx: &mut TestContext) {
+    use core::sync::atomic::Ordering;
+    scheduler::spawn(read_command_line, 100, "kunit/args");
+    let start = crate::arch::hal::timer_current_ticks();
+    while ARGS_SEEN.load(Ordering::Acquire) == 0
+        && crate::arch::hal::timer_current_ticks().wrapping_sub(start) < 2000
+    {
+        scheduler::schedule();
+    }
+    ctx.expect_eq(ARGS_SEEN.load(Ordering::Acquire), 4000, "every byte of the command line");
 }
 
 /// `> file` and `2> file`: this output bypasses the terminal, which changes

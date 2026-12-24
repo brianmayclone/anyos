@@ -24,7 +24,7 @@ fn main() {
     }
     // The Finder passes the file to open the app with. AXE reports a path that
     // does not fit into the arguments.
-    let mut buf = [0; 256];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let file = process::args(&mut buf);
     let command = if !file.starts_with('/') {
         anyos_std::format!("axe open {id}")

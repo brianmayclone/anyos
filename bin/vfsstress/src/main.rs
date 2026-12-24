@@ -213,7 +213,7 @@ fn endless_writer(base: &str) -> ! {
 }
 
 fn main() {
-    let mut buf = [0u8; 512];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut buf);
     if let Some(base) = arg_value(raw, "--endless-writer") {
         endless_writer(base);
@@ -3404,7 +3404,7 @@ fn random_overwrite_perf_case(cfg: &Config) -> Result<String, &'static str> {
         return Err("open-write");
     }
     let mut rng = Lcg::new(cfg.seed ^ 0x0E41_2026);
-    let mut buf = [0u8; 4096];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let started = sys::uptime_ms();
     for op in 0..ops {
         let max_slot = total.saturating_sub(patch_len as u32) / patch_len as u32;
@@ -3521,7 +3521,7 @@ fn sync_latency_perf_case(cfg: &Config) -> Result<String, &'static str> {
     let mut sync_sum = 0u32;
     let mut fsync_samples = Vec::new();
     let mut sync_samples = Vec::new();
-    let mut buf = [0u8; 4096];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
 
     for round in 0..rounds {
         let path = format!("{}/sync{:03}.bin", dir, round);
@@ -5348,7 +5348,7 @@ fn verify_file_pattern(
     if fd == u32::MAX {
         return Err("open-read");
     }
-    let mut buf = [0u8; 4096];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let mut offset = 0u32;
     let mut idx = 0usize;
     while offset < total_bytes {
@@ -5493,7 +5493,7 @@ fn verify_file_bytes(path: &str, expected: &[u8]) -> Result<(), &'static str> {
     if fd == u32::MAX {
         return Err("open-read");
     }
-    let mut buf = [0u8; 4096];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let mut done = 0usize;
     while done < expected.len() {
         let want = (expected.len() - done).min(buf.len());
@@ -5550,7 +5550,7 @@ fn verify_seek_overwrite_with_reads(
     if fd == u32::MAX {
         return Err("open-read");
     }
-    let mut buf = [0u8; 4096];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let mut offset = 0u32;
     let mut read_index = 0usize;
     while offset < total_bytes {
@@ -6287,7 +6287,7 @@ fn parse_u32(s: &str) -> Option<u32> {
 }
 
 fn device_size_sectors(device_id: u32) -> Option<u64> {
-    let mut buf = [0u8; 4096];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let count = sys::disk_list(&mut buf);
     if count == u32::MAX {
         return None;

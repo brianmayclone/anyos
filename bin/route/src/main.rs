@@ -8,7 +8,7 @@ use anyos_std::{net, println, process};
 const ENTRY_SIZE: usize = 128;
 
 fn main() {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = process::args(&mut args_buf);
 
     if args.is_empty() || args == "show" {

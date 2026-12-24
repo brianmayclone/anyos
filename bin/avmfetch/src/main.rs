@@ -224,7 +224,7 @@ fn install(m: &Medium, path: &str, resume: bool) -> Result<()> {
 }
 
 fn run() -> Result<()> {
-    let mut buf = [0; 512];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let (kind, target) = process::args(&mut buf)
         .split_once(' ')
         .ok_or("Usage: avmfetch linux|windows [--resume] /path/to/media.iso")?;

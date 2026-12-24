@@ -1384,7 +1384,7 @@ fn cmd_remove(name: &str) {
 
 fn main() {
     anyos_std::println!("svc: main entered");
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     anyos_std::println!("svc: raw args='{}'", raw);
     if raw.contains("--help") {
@@ -1392,7 +1392,7 @@ fn main() {
         return;
     }
 
-    let mut arg_buf = [0u8; 256];
+    let mut arg_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args_str = anyos_std::process::args(&mut arg_buf);
     let parts: Vec<&str> = args_str.split_whitespace().collect();
     anyos_std::println!("svc: parsed {} arg parts", parts.len());

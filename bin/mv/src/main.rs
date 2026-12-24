@@ -11,7 +11,7 @@ fn main() {
         return;
     }
 
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = anyos_std::process::args(&mut args_buf).trim();
     let mut parts = args.splitn(2, ' ');
     let src = parts.next().unwrap_or("");

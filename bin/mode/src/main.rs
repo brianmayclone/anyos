@@ -17,14 +17,14 @@ anyos_std::entry!(main);
 const MODES: [(u32, u32); 3] = [(80, 25), (120, 37), (160, 50)];
 
 fn main() {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     if raw.contains("--help") {
         anyos_std::println!("mode - Switch console resolution\n\nUsage: mode [1|2|3]");
         return;
     }
 
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let arg = anyos_std::process::args(&mut buf).trim();
 
     if arg.is_empty() {

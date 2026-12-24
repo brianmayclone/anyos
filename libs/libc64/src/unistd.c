@@ -123,22 +123,35 @@ pid_t waitpid(pid_t pid, int *status, int options) {
     return pid;
 }
 
+/* One line for the kernel, quoted as anyos_std::shell::join does.
+   Returns -1 if it does not fit. */
 static int _build_args(char *const argv[], char *buf, int bufsize) {
     int pos = 0;
-    for (int i = 0; argv[i] != (void*)0; i++) {
-        int len = 0;
-        while (argv[i][len]) len++;
-        if (pos + len + 1 >= bufsize) break;
+    for (int i = 0; argv[i]; i++) {
+        const char *arg = argv[i];
+        int quote = 0;
+        for (const char *c = arg; *c; c++)
+            quote |= *c == ' ' || *c == '\t' || *c == '"' || *c == '\'' || *c == '\\';
+        if (pos + 4 > bufsize) return -1;
         if (pos > 0) buf[pos++] = ' ';
-        for (int j = 0; j < len; j++) buf[pos++] = argv[i][j];
+        if (quote) buf[pos++] = '"';
+        for (; *arg; arg++) {
+            if (pos + 4 > bufsize) return -1;
+            if (*arg == '"' || *arg == '\\') buf[pos++] = '\\';
+            buf[pos++] = *arg;
+        }
+        if (quote) buf[pos++] = '"';
     }
     buf[pos] = '\0';
     return pos;
 }
 
 int execv(const char *path, char *const argv[]) {
-    char args[512];
-    _build_args(argv, args, sizeof(args));
+    char args[4096];
+    if (_build_args(argv, args, sizeof(args)) < 0) {
+        errno = E2BIG;
+        return -1;
+    }
     _syscall(SYS_EXEC, (long)path, (long)args, 0, 0, 0);
     errno = ENOENT;
     return -1;

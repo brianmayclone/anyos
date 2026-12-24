@@ -245,7 +245,7 @@ impl Panel {
     }
 }
 fn main() {
-    let mut args = [0; 128];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     if anyos_std::process::args(&mut args).trim() == "--broker" {
         let mut buf = [0; 64];
         libaccounts::serve(&mut buf, |_, data| handle(data));

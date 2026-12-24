@@ -107,9 +107,10 @@ pub fn list_threads() -> Vec<ThreadInfo> {
                 let len = name_str.len().min(32);
                 let mut name_buf = [0u8; 32];
                 name_buf[..len].copy_from_slice(&name_str.as_bytes()[..len]);
-                let args_len = thread.args.iter().position(|&b| b == 0).unwrap_or(256);
+                let args = thread.args.as_deref().unwrap_or("");
+                let args_len = args.floor_char_boundary(256);
                 let mut args_buf = [0u8; 256];
-                args_buf[..args_len].copy_from_slice(&thread.args[..args_len]);
+                args_buf[..args_len].copy_from_slice(&args.as_bytes()[..args_len]);
                 buf.push(ThreadSnap {
                     tid: thread.tid,
                     priority: thread.priority,

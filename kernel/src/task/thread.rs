@@ -293,8 +293,8 @@ pub struct Thread {
     /// Lowest legal program break for this image. brk() may shrink back to this
     /// point, but not into the program's data/text mappings.
     pub brk_start: u64,
-    /// Command-line arguments (null-terminated string, set at spawn time).
-    pub args: [u8; 256],
+    /// Command line, set at spawn time. Shared with forked children.
+    pub args: Option<Arc<str>>,
     /// Pipe ID for stdout redirection (0 = no pipe, write to serial).
     pub stdout_pipe: u32,
     /// Pipe ID for stdin redirection (0 = no pipe, stdin not available).
@@ -617,7 +617,7 @@ impl Thread {
             worker_start: WorkerStart::Normal,
             brk: 0,
             brk_start: 0,
-            args: [0u8; 256],
+            args: None,
             stdout_pipe: 0,
             stdin_pipe: 0,
             owns_stdout: false,

@@ -560,7 +560,7 @@ const ANSI_GREEN: &str = "\x1B[1;32m"; // executables
 const ANSI_RESET: &str = "\x1B[0m";
 
 fn main() {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
 
     if raw.contains("--help") {

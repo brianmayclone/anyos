@@ -18,7 +18,7 @@ struct Options {
 }
 
 fn main() {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = process::args(&mut args_buf);
     let opts = parse_args(args);
 

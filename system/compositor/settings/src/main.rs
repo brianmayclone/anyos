@@ -86,7 +86,7 @@ fn main() {
     let pages = module_loader::builtin_pages();
     // Sessionhost sends the bundle arguments without argv[0]. A command
     // line launched by the shell includes the program path.
-    let mut args = [0; 256];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     let len = anyos_std::process::getargs(&mut args);
     let command = core::str::from_utf8(&args[..len]).unwrap_or("");
     let mode = command.split_whitespace().last().unwrap_or("");

@@ -216,7 +216,7 @@ fn wait_process_bounded(tid: u32) -> WaitOutcome {
 }
 
 fn parse_config() -> Option<Config> {
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut buf);
     if raw.contains("--help") || raw.contains("-h") {
         print_usage();

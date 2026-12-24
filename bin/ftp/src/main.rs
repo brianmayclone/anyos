@@ -1103,7 +1103,7 @@ fn parse_ip(s: &str) -> Option<[u8; 4]> {
 }
 
 fn main() {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args_raw = anyos_std::process::args(&mut args_buf);
 
     if args_raw.contains("--help") {

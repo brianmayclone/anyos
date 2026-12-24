@@ -475,7 +475,7 @@ pub fn create_linux_clone_thread(
             thread.mmap_next,
             thread.user_pages,
             fd_table,
-            thread.args,
+            thread.args.clone(),
             thread.name,
             thread.fpu_state.data,
         )

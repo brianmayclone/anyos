@@ -25,7 +25,7 @@ Only in a virtual machine for driver development:
        driverctl status NAME";
 
 fn main() {
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
     let line = process::args(&mut buf).trim();
     let args: Vec<&str> = line.split_ascii_whitespace().collect();
     // The path of a project may have blanks.

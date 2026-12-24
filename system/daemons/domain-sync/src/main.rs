@@ -41,7 +41,7 @@ fn main() {
     if process::getuid() != 0 {
         process::exit(1);
     }
-    let mut args = [0; 128];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     let once = process::args(&mut args).trim() == "--once";
     let mut service = ServiceLifecycle::connect("domain-sync").ok();
     if !once {

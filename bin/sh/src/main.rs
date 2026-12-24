@@ -230,7 +230,7 @@ fn script(raw: &str) -> String {
 }
 
 fn main() -> u32 {
-    let mut args = [0; 512];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut args).trim();
     let mut state = ShellState::new();
     state.cwd = cwd();

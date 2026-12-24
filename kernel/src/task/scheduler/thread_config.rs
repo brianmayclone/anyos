@@ -771,18 +771,14 @@ pub fn set_current_thread_mmap_next(val: u64) {
 
 /// Set thread args.
 pub fn set_thread_args(tid: u32, args: &str) {
+    // Allocated before and freed after the lock.
+    let mut args = Some(alloc::sync::Arc::<str>::from(args));
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_SET_THREAD_ARGS);
     let mut guard = SCHEDULER.lock();
-    let sched = match guard.as_mut() {
-        Some(s) => s,
-        None => return,
-    };
-    if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
-        let bytes = args.as_bytes();
-        let len = bytes.len().min(255);
-        thread.args[..len].copy_from_slice(&bytes[..len]);
-        thread.args[len] = 0;
+    if let Some(thread) = guard.as_mut().and_then(|s| s.threads.iter_mut().find(|t| t.tid == tid)) {
+        core::mem::swap(&mut thread.args, &mut args);
     }
+    drop(guard);
 }
 
 /// Set thread name.
@@ -801,21 +797,12 @@ pub fn set_thread_name(tid: u32, name: &str) {
     }
 }
 
-/// Get the current thread's args.
-pub fn current_thread_args(buf: &mut [u8]) -> usize {
+/// The command line of the current thread.
+pub fn current_thread_args() -> Option<alloc::sync::Arc<str>> {
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);
     let guard = SCHEDULER.lock();
-    let cpu_id = get_cpu_id();
-    if let Some(sched) = guard.as_ref() {
-        if let Some(idx) = sched.current_idx(cpu_id) {
-            let args = &sched.threads[idx].args;
-            let len = args.iter().position(|&b| b == 0).unwrap_or(256);
-            let copy_len = len.min(buf.len());
-            buf[..copy_len].copy_from_slice(&args[..copy_len]);
-            return copy_len;
-        }
-    }
-    0
+    let sched = guard.as_ref()?;
+    sched.threads[sched.current_idx(get_cpu_id())?].args.clone()
 }
 
 /// Set the current working directory for a thread.

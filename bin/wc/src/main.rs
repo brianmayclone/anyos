@@ -40,7 +40,7 @@ fn print_counts(l: u32, w: u32, b: u32, show_l: bool, show_w: bool, show_b: bool
 }
 
 fn main() {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     let args = anyos_std::args::parse(raw, b"");
 

@@ -17,8 +17,8 @@ extern void __init_environ(void);
 typedef void (*init_func)(void);
 extern init_func __init_array_start[];
 extern init_func __init_array_end[];
-#define MAX_ARGS    64
-#define ARG_BUF_SIZE 1024
+#define MAX_ARGS    512
+#define ARG_BUF_SIZE 4096
 
 void __libc_start_main(void) {
     static char arg_buf[ARG_BUF_SIZE];
@@ -30,17 +30,26 @@ void __libc_start_main(void) {
     if (len < 0) len = 0;
     arg_buf[len] = '\0';
 
-    /* Parse space-separated arguments */
-    char *p = arg_buf;
-    while (*p == ' ') p++;
-
-    while (*p != '\0' && argc < MAX_ARGS) {
-        argv[argc++] = p;
-        while (*p != '\0' && *p != ' ') p++;
-        if (*p == ' ') {
-            *p++ = '\0';
-            while (*p == ' ') p++;
+    /* Split at blanks. Quotes and backslashes keep an argument together,
+       with the same rules as anyos_std::args::tokenize. */
+    char *p = arg_buf, *out = arg_buf;
+    while (argc < MAX_ARGS) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0') break;
+        argv[argc++] = out;
+        char quote = 0;
+        for (; *p != '\0' && (quote || (*p != ' ' && *p != '\t')); p++) {
+            if (quote ? *p == quote : (*p == '"' || *p == '\'')) {
+                quote = quote ? 0 : *p;
+                continue;
+            }
+            if (*p == '\\' && quote != '\'' && p[1] != '\0'
+                && (!quote || p[1] == '"' || p[1] == '\\')) p++;
+            *out++ = *p;
         }
+        /* The end of the text must be seen before it is overwritten. */
+        if (*p != '\0') p++;
+        *out++ = '\0';
     }
 
     argv[argc] = (char *)0;

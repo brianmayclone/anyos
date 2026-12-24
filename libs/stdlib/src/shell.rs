@@ -49,6 +49,7 @@ pub fn join(tokens: &[String]) -> String {
             || token.contains('\t')
             || token.contains('"')
             || token.contains('\'')
+            || token.contains('\\')
         {
             let mut q = String::with_capacity(token.len() + 2);
             q.push('"');

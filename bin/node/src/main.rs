@@ -12,7 +12,7 @@ extern crate alloc;
 anyos_std::entry!(node_main);
 
 fn node_main() -> u32 {
-    let mut args_buf = [0u8; 1024];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = anyos_std::process::args(&mut args_buf);
     let cli = match cli::parse(raw) {
         Ok(cli) => cli,

@@ -667,7 +667,7 @@ fn worker_main(port: u16, sites: Vec<SiteConfig>) -> ! {
 // ─── Master Process ─────────────────────────────────────────────────
 
 fn main() {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args = process::args(&mut args_buf);
 
     // Check for --help

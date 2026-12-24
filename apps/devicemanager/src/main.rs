@@ -557,7 +557,7 @@ fn main() {
         return;
     }
     i18n::init();
-    let mut args = [0; 256];
+    let mut args = [0u8; anyos_std::process::ARGS_MAX];
     // The setup-only manifest also covers launches without command-line flags.
     let read_only = anyos_std::fs::stat("/install/update.manifest", &mut [0; 7]) == 0
         || anyos_std::process::args(&mut args)
