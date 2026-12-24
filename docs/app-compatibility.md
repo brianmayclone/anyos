@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**286 app and platform combinations** · 90 Linux · 32 Windows · 158 Android · 6 macOS
+**294 app and platform combinations** · 90 Linux · 32 Windows · 165 Android · 7 macOS
 
 Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
