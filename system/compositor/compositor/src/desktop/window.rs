@@ -1174,7 +1174,7 @@ impl Desktop {
         self.windows.iter().any(|w| w.modal_owner == id && !w.owner_usable)
     }
 
-    /// Put a window over the middle of its owner, inside the work area.
+    /// Put a window over the middle of its owner, on the same screen.
     pub(crate) fn center_over(&mut self, idx: usize, owner: u32) {
         let Some(below) = self.windows.iter().find(|w| w.id == owner && w.minimized_at.is_none()) else { return };
         let win = &self.windows[idx];
@@ -1183,7 +1183,8 @@ impl Desktop {
             below.x + (below.content_width as i32 - w as i32) / 2,
             below.y + (below.full_height() as i32 - h as i32) / 2,
         );
-        let placed = super::work_area::place(self.work_area(), at, w, h, false);
+        let area = self.area_at(below.x + below.content_width as i32 / 2, below.y);
+        let placed = super::work_area::place(area, at, w, h, false);
         let layer = win.layer_id;
         self.windows[idx].x = placed.x;
         self.windows[idx].y = placed.y;
@@ -1836,16 +1837,18 @@ impl Desktop {
         // legacy 0,0,screen_width,screen_height path.
         let titlebar_cx = x + (cw as i32 / 2);
         let titlebar_cy = y;
-        let (out_x, out_y, out_w, out_h) = {
-            let o = self.compositor.output_at(titlebar_cx, titlebar_cy);
-            (o.virtual_x, o.virtual_y, o.fb_width, o.fb_height)
-        };
-        let area = if out_x == 0 && out_y == 0 {
+        let area = self.area_at(titlebar_cx, titlebar_cy);
+        self.fit_window_to_area(idx, area);
+    }
+
+    /// Room for windows on the screen that shows this point.
+    fn area_at(&self, x: i32, y: i32) -> Rect {
+        let o = self.compositor.output_at(x, y);
+        if o.virtual_x == 0 && o.virtual_y == 0 {
             self.work_area()
         } else {
-            Rect::new(out_x, out_y, out_w, out_h)
-        };
-        self.fit_window_to_area(idx, area);
+            Rect::new(o.virtual_x, o.virtual_y, o.fb_width, o.fb_height)
+        }
     }
 
     /// Keep client-owned SHM dimensions untouched until the client
