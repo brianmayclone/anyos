@@ -60,6 +60,9 @@ function tables from callbacks, unwinding from prologues and epilogues, leaving
 an exception for good, directory queries by handle, maximum access rights,
 redirected children, sort keys and hashes.
 
+`NtCreateFile` and `NtOpenFile` accept a name below an open directory
+(`OBJECT_ATTRIBUTES.RootDirectory`). .NET lists directory trees this way.
+
 ## .NET Framework 4.8
 
 The unmodified offline setup of .NET Framework 4.8 installs in a guest. It

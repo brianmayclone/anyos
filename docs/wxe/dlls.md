@@ -709,10 +709,66 @@ this order: a running server, the service of its `AppID`, the command line in
 - References and `LockServer` belong to the client. If it ends without releasing them, the
   server drops them within a few seconds.
 
-Not supported yet: interface pointers, `SAFEARRAY` and `VT_BYREF` as parameters, interfaces
-that derive from `IDispatch` in MIDL proxies, `[call_as]` methods, and calling a proxy from
-another apartment. A 32-bit client of a 32-bit server with a message loop also uses the older
+- Interface pointers travel in both directions, as parameters, as results and inside a
+  `VARIANT`. So does an interface that derives from `IDispatch`: its proxy forwards the four
+  Automation methods and interprets the rest.
+- `CoSetProxyBlanket`, `CoQueryProxyBlanket` and `CoCopyProxy` keep the settings per proxy.
+  `CoImpersonateClient` gives the server thread the token of the caller, at the level that
+  the caller allowed.
+
+Not supported yet: `SAFEARRAY` as a parameter, `VT_BYREF` in a `VARIANT` of a MIDL proxy,
+`[call_as]` methods, and calling a proxy from another apartment. A 32-bit client of a 32-bit server with a message loop also uses the older
 way for Automation objects; the two do not share the identity of an object.
 
 Tests: `tests/compat/windows_com_remote.c` (two processes, both widths and apartments),
 `tests/compat/windows_com_stubs.c` (proxy and stub, forged messages).
+
+## Thread pool of both widths
+
+`CreateThreadpoolWork`, timers, waits and cleanup groups come from one source
+for PE32 and PE32+ (`libs/libwxecore/threadpool.c`, `threadpool_timer.h`). Timer queues
+(`win32/timer_queue.c`) use it as well. Test: `tests/compat/build-pe-pool.sh`.
+
+## Files as data, resources and large views
+
+`LoadLibraryEx` with `LOAD_LIBRARY_AS_DATAFILE`, `_EXCLUSIVE` or `AS_IMAGE_RESOURCE` opens a
+file on any path, also when a module of the same name is loaded. `EnumResourceTypes`,
+`EnumResourceNames` and `EnumResourceLanguages` read such a file and loaded modules alike.
+A view of an image larger than the limit of a shared memory object works from a snapshot.
+Tests: `build-pe-resource-names.sh`, `build-pe-large-view.sh`.
+
+## Application hives
+
+`RegLoadAppKey` opens a registry file as a private hive (`libs/libwxecore/registry_app.h`).
+All processes that open the same file share its contents. They go back to the file with
+`RegFlushKey`, with the last handle of a process and when a process ends, but not at
+regular times in between. Test: `build-pe-app-hive.sh`.
+
+## Type libraries
+
+64-bit programs read libraries in MSFT format from a file, a resource or the registry
+(`win32/typelib_format.c`), list their types, call through `ITypeInfo::Invoke` and
+`DispCallFunc`, and register them with `RegisterTypeLib`. `IRecordInfo` describes records in
+a `VARIANT` or a `SAFEARRAY`. WXE writes its own `stdole2.tlb` from the public Automation
+definitions (`libs/libwxecore/stdole.rs`). 32-bit programs keep their own reader, see the
+[overview](README.md). Writing libraries (`CreateTypeLib2`) and SLTG libraries in 64-bit
+programs are missing. Tests: `build-pe-typelib-walk.sh`, `build-pe-records.sh`.
+
+## XML events (SAX)
+
+`msxml6.dll` offers `SAXXMLReader`, `MXXMLWriter` and `SAXAttributes` in both widths
+(`win32/sax*.c`). The reader checks the whole document before the first event. DTDs are
+refused. The interfaces for scripts are missing. Test: `build-pe-sax.sh`.
+
+## Security information of files
+
+`GetFileSecurity` and `GetNamedSecurityInfo` build the owner, the group and the access list
+of a file from its anyOS owner, group and mode (`win32/file_security.c`). The auditing list
+needs a privilege and fails with `ERROR_PRIVILEGE_NOT_HELD`. Setting any of them fails with
+`ERROR_NOT_SUPPORTED`. Test: `build-pe-filesecurity32.sh`.
+
+## Error reports, cabinets and HTTP settings
+
+`wer.dll` accepts reports and discards them; nothing leaves the computer. `cabinet.dll`
+unpacks cabinets through FDI in both widths. WinHTTP answers the calls for proxy settings
+and time formats.
