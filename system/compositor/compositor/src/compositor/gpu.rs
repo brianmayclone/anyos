@@ -27,7 +27,7 @@ impl Compositor {
     /// Try to register the back buffer as a GPU GMR for DMA transfers.
     /// If successful, flush_region() skips the CPU memcpy to VRAM.
     pub fn try_enable_gmr(&mut self) {
-        if self.live_scanout || self.back_buffer.direct() || self.outputs.first().is_some_and(|o| o.rotation != 0) {
+        if self.back_buffer.direct() || self.outputs.first().is_some_and(|o| o.rotation != 0) {
             return;
         }
         let ptr = self.back_buffer.as_ptr() as u64;
@@ -115,7 +115,7 @@ impl Compositor {
     }
 
     pub fn queue_gpu_update(&mut self, x: u32, y: u32, w: u32, h: u32) {
-        if !self.live_scanout {
+        if !self.live_scanout || self.gmr_active {
             self.gpu_cmds.push([GPU_UPDATE, x, y, w, h, 0, 0, 0, 0]);
         }
     }

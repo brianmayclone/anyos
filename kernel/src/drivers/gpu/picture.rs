@@ -1,12 +1,40 @@
 //! The desktop on a picture that a driver module shows. The module sets the
 //! screen mode and keeps the memory. Writes reach the screen by themselves.
+//!
+//! If the card can copy, the compositor leaves its finished frame in memory and
+//! only names what has changed, which covers fills, moved windows and scrolling
+//! alike. The card fetches that. Small areas and everything after a failure are
+//! copied here by the processor, so the compositor never has to know.
 use super::GpuDriver;
 use crate::drivers::framebuffer;
 use crate::memory::{address::VirtAddr, virtual_mem, FRAME_SIZE};
 use alloc::{boxed::Box, string::String, vec::Vec};
+use core::sync::atomic::{fence, Ordering};
 
 /// The mapping window of the compositor
 const MOST: usize = 64 << 20;
+/// Bytes below which waiting for the card would take longer than copying
+const SMALL: usize = 32 << 10;
+
+/// The copy engine of a card
+pub(crate) trait Copier: Send {
+    /// Pages of the frame, where it starts in the first one, and bytes per row.
+    /// None: true once the card no longer reads the last ones.
+    fn source(&mut self, pages: Option<&[u64]>, offset: u32, pitch: u32) -> bool;
+    /// Copies the area to the same place on the screen and waits for it.
+    fn copy(&mut self, x: u32, y: u32, width: u32, height: u32) -> bool;
+    /// A mapping of pages for the processor
+    fn map(&self, pages: &[u64]) -> Option<u64>;
+    fn unmap(&self, at: u64, pages: usize);
+}
+
+/// The compositor's finished frame, rows without a gap
+struct Frame {
+    /// Mapping of the pages here, and where the frame starts in it
+    map: u64,
+    pages: usize,
+    offset: u32,
+}
 
 struct Picture<H> {
     name: String,
@@ -15,8 +43,67 @@ struct Picture<H> {
     pages: Vec<u64>,
     mode: [(u32, u32); 1],
     pitch: u32,
+    copier: Option<Box<dyn Copier>>,
+    /// The card has failed or not passed its test. The processor copies.
+    broken: bool,
+    frame: Option<Frame>,
+    copies: u64,
+    copied: u64,
     /// Keeps the module loaded.
     _hold: H,
+}
+
+impl<H: Send> Picture<H> {
+    fn row(&self, frame: &Frame, x: u32, y: u32) -> (*mut u8, *mut u8) {
+        let from = frame.map + u64::from(frame.offset) + (u64::from(y) * u64::from(self.mode[0].0) + u64::from(x)) * 4;
+        (from as *mut u8, (self.kernel + super::damage::scanout_offset(self.pitch, x, y)) as *mut u8)
+    }
+
+    fn copy_here(&self, frame: &Frame, x: u32, y: u32, width: u32, height: u32) {
+        for y in y..y + height {
+            let (from, to) = self.row(frame, x, y);
+            unsafe { core::ptr::copy_nonoverlapping(from, to, width as usize * 4) };
+        }
+        fence(Ordering::SeqCst); // the write-combining buffers
+    }
+
+    /// Whether the card copies exactly what it is told to: a pattern goes through
+    /// the frame and is read back from the screen, with the edge around it.
+    fn test(&mut self, frame: &Frame) -> bool {
+        let (width, height) = (self.mode[0].0.min(200), self.mode[0].1.min(40));
+        if width < 16 || height < 16 {
+            return false;
+        }
+        let words = |p: *mut u8| unsafe { core::slice::from_raw_parts_mut(p as *mut u32, width as usize) };
+        let mut kept = Vec::new();
+        if kept.try_reserve_exact((width * height) as usize).is_err() {
+            return false;
+        }
+        for y in 0..height {
+            let (from, to) = self.row(frame, 0, y);
+            kept.extend_from_slice(words(from));
+            for (x, word) in words(from).iter_mut().enumerate() {
+                *word = (y * width + x as u32).wrapping_mul(0x9E37_79B1);
+            }
+            words(to).fill(0x0055_AA33);
+        }
+        fence(Ordering::SeqCst); // the write-combining buffers
+        let (left, top) = (5, 3);
+        let done = self.copier.as_mut().is_some_and(|c| c.copy(left, top, width - 12, height - 8));
+        let mut good = done;
+        for y in 0..height {
+            let (from, to) = self.row(frame, 0, y);
+            for x in 0..width {
+                let inside = (left..left + width - 12).contains(&x) && (top..top + height - 8).contains(&y);
+                let wanted = if inside { words(from)[x as usize] } else { 0x0055_AA33 };
+                good &= words(to)[x as usize] & 0xFF_FFFF == wanted & 0xFF_FFFF;
+            }
+            words(from).copy_from_slice(&kept[(y * width) as usize..][..width as usize]);
+        }
+        crate::serial_println!("[{}] {}: copying by the card {}", if good { "OK" } else { "WARN" }, self.name,
+            if good { "works" } else if done { "gives wrong pixels, the processor copies" } else { "fails, the processor copies" });
+        good
+    }
 }
 
 impl<H: Send> GpuDriver for Picture<H> {
@@ -42,12 +129,72 @@ impl<H: Send> GpuDriver for Picture<H> {
     fn live_scanout(&self) -> bool {
         true
     }
+    fn has_accel(&self) -> bool {
+        self.has_dma_back_buffer() && !self.broken
+    }
+    fn stats(&self) -> libgpu_abi::adapter::Stats {
+        libgpu_abi::adapter::Stats { submissions: self.copies, transfer_bytes: self.copied, ..Default::default() }
+    }
+
+    fn register_back_buffer(&mut self, pages: &[u64], offset: u32) -> bool {
+        if self.broken || offset % 4 != 0 || !self.unregister_back_buffer() {
+            return false;
+        }
+        let Some(map) = self.copier.as_ref().and_then(|c| c.map(pages)) else { return false };
+        let frame = Frame { map, pages: pages.len(), offset };
+        let pitch = self.mode[0].0 * 4;
+        self.broken = !self.copier.as_mut().is_some_and(|c| c.source(Some(pages), offset, pitch)) || !self.test(&frame);
+        if self.broken {
+            // Should the card still read there, that reaches only the screen.
+            if let Some(c) = self.copier.as_mut() {
+                c.source(None, 0, 0);
+                c.unmap(frame.map, frame.pages);
+            }
+            return false;
+        }
+        self.frame = Some(frame);
+        true
+    }
+    fn unregister_back_buffer(&mut self) -> bool {
+        let free = self.frame.is_none() || self.copier.as_mut().is_none_or(|c| c.source(None, 0, 0));
+        if free {
+            if let Some((frame, c)) = self.frame.take().zip(self.copier.as_ref()) {
+                c.unmap(frame.map, frame.pages);
+            }
+        }
+        free
+    }
+    fn has_dma_back_buffer(&self) -> bool {
+        self.frame.is_some()
+    }
+    fn transfer_rect(&mut self, x: u32, y: u32, width: u32, height: u32) {
+        let (right, bottom) = self.mode[0];
+        if x >= right || y >= bottom {
+            return;
+        }
+        let (width, height) = (width.min(right - x), height.min(bottom - y));
+        let Some(frame) = self.frame.take() else { return };
+        let bytes = width as usize * height as usize * 4;
+        if self.broken || bytes < SMALL {
+            self.copy_here(&frame, x, y, width, height);
+        } else if self.copier.as_mut().is_some_and(|c| c.copy(x, y, width, height)) {
+            self.copies += 1;
+            self.copied += bytes as u64;
+        } else {
+            crate::serial_println!("[WARN] {}: the card stopped copying, the processor goes on", self.name);
+            self.broken = true;
+            // Nobody knows how far it came.
+            self.copy_here(&frame, 0, 0, right, bottom);
+        }
+        self.frame = Some(frame);
+    }
 }
 
 /// `kernel` is a write-combining mapping of the whole picture, 32 bits each.
 /// `owner` is the card. Only before the desktop has started.
 pub(crate) fn show<H: Send + 'static>(
-    name: String, kernel: u64, (width, height): (u32, u32), pitch: u32, owner: (u8, u8, u8), hold: H,
+    name: String, kernel: u64, (width, height): (u32, u32), pitch: u32, owner: (u8, u8, u8),
+    copier: Option<Box<dyn Copier>>, hold: H,
 ) -> bool {
     let bytes = pitch as usize * height as usize;
     let row = width.checked_mul(4);
@@ -68,7 +215,10 @@ pub(crate) fn show<H: Send + 'static>(
         }
     }
     crate::serial_println!("[OK] Desktop on {}: {}x{}, pitch {}", name, width, height, pitch);
-    super::register(Box::new(Picture { name, kernel, pages, mode: [(width, height)], pitch, _hold: hold }), None);
+    super::register(Box::new(Picture {
+        name, kernel, pages, mode: [(width, height)], pitch, copier,
+        broken: false, frame: None, copies: 0, copied: 0, _hold: hold,
+    }), None);
     framebuffer::update_of(Some(owner), kernel, pitch, width, height, 32);
     super::update_cursor_bounds(width, height);
     crate::drivers::input::vmmouse::update_screen_size(width, height);

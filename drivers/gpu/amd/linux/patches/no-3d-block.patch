@@ -1,0 +1,12 @@
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_rlc.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_rlc.c
+@@ -41,7 +41,8 @@
+ 		return;
+ 
+ 	/* if RLC is not enabled, do nothing */
+-	if (!adev->gfx.rlc.funcs->is_rlc_enabled(adev))
++	/* without the 3D block, the reset of a copy engine still comes here */
++	if (!adev->gfx.rlc.funcs || !adev->gfx.rlc.funcs->is_rlc_enabled(adev))
+ 		return;
+ 
+ 	if (adev->cg_flags &

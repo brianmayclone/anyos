@@ -19,6 +19,7 @@
 #include <drm/drm_vblank.h>
 
 #include "../../module/include/anyos_module.h"
+#include "desktop.h"
 const struct ak_pci *pci_function(void *device); /* drivers/linuxkpi/bus.c */
 
 /* One buffer per screen, given back when the card goes away. */
@@ -82,6 +83,7 @@ static bool give_to_desktop(struct drm_client_dev *client, struct drm_client_buf
 		.name = name, .picture = map.vaddr, .width = buffer->fb->width, .height = buffer->fb->height,
 		.pitch = buffer->fb->pitches[0], .card = pci_function(client->dev->dev->bsddev),
 	};
+	desktop_copies(buffer);
 	if (display.card != NULL && ak_display(&display))
 		return true;
 	drm_client_buffer_vunmap(buffer);

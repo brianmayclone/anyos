@@ -292,8 +292,8 @@ Adresstabellen schreiben (`--no-copy`: ohne sie, der Prozessor schreibt die Tabe
 die Karte über `/dev/dri/renderD128`: kopieren und füllen zwischen Rechner und Karte, krumme
 Adressen, Adressen neu vergeben, ein zweites Programm mit eigenem Adressraum. Jedes Wort wird
 verglichen. Die Firmware der Einheit ist dabei eine leere Datei. Nicht geprüft sind Zugriffe auf
-ungültige Adressen, ein Neustart der Einheit nach einem Hänger, gekachelte Bilder und echte
-Hardware. Der Desktop zeichnet weiterhin mit dem Prozessor.
+ungültige Adressen, gekachelte Bilder und echte Hardware. Der Desktop nutzt die Einheit ebenfalls,
+siehe [Kopieren für den Desktop](#kopieren-für-den-desktop).
 
 **Energiesteuerung:** nicht am Modell geprüft. Takte, Spannungen und Lüfter regelt die Firmware auf
 der Karte, der Treiber schickt ihr Nachrichten und liest ihre Tabellen. Eine Nachbildung würde nur
@@ -347,7 +347,7 @@ aus dem Konfigurationsraum liest.
 Der Startmenüpunkt „Intel 3D driver test“ (`gpu=i915`) lädt das Modul für genau
 diesen Start und lässt den eingebauten 2D-Treiber aus. Der Kernel wartet bis zu 30 Sekunden
 auf das Modul. Dieses übergibt mit `ak_display` seinen Bildpuffer, bevorzugt den
-des eingebauten Displays, und der Desktop zeichnet mit dem Prozessor hinein
+des eingebauten Displays, und dort erscheint der Desktop
 ([`gpu/picture.rs`](../kernel/src/drivers/gpu/picture.rs)). Weil der Treiber davon nichts
 erfährt, sind Bildkompression (FBC) und Selbstauffrischung (PSR) aus. Den Puffer
 gibt das Modul nie zurück. Fehlt das Modul oder lässt es sich nicht laden, startet
@@ -355,6 +355,31 @@ der Desktop auf dem Bild der Firmware. Das gilt auch, wenn die Karte nicht antwo
 oder das Modul länger als 30 Sekunden braucht: Vor dem Umschalten fragt es mit `ak_display_begin`,
 ob der Desktop noch wartet. Hängen nur die Rechenwerke, zeigt i915 das Bild trotzdem. Antwortet
 das eingebaute Display nicht, gibt i915 auf, bevor es etwas abschaltet, und das Bild der Firmware bleibt. Gespeichert wird nichts, der nächste Start ist wieder normal.
+
+#### Kopieren für den Desktop
+
+Für AMD und Intel gilt derselbe Weg: Der Compositor zeichnet mit dem Prozessor in einen Bildspeicher
+im Arbeitsspeicher und nennt die geänderten Rechtecke. Die Karte holt sie von dort selbst auf den
+Schirm (`ak_display_copy`, [`desktop.c`](../drivers/gpu/linux/desktop.c); je Karte nur `copy.c`).
+Verschobene Fenster und gerollter Text sind dabei gewöhnliche Rechtecke. Fenster zeichnet und mischt
+weiterhin der Prozessor. Intel kopiert so von Gen8 bis Gen12.0 mit gemeinsamem Cache (LLC), andere
+Generationen bleiben beim Prozessor.
+
+Bevor der Desktop die Karte nutzt, kopiert der Kernel ein Muster und vergleicht es. Flächen unter
+32 KiB kopiert immer der Prozessor. Ist das Muster falsch oder braucht eine Kopie länger als eine
+Sekunde, kopiert der Prozessor bis zum nächsten Start alles, der Compositor merkt davon nur die
+Pause. Lässt sich eine hängende Kopiereinheit nicht neu starten, legt amdgpu hier nur sie still.
+Die ganze Karte zurückzusetzen, wie unter Linux, würde das Bild abschalten.
+
+```bash
+python3 tests/drivers/desktop_copy.py --card amd --sysroot DIR --bootloader FILE --output DIR
+```
+
+Der Test meldet sich an, rollt in einem Terminal und verschiebt dessen Fenster. Nach jedem Schritt
+vergleicht die Nachbildung jeden Bildpunkt auf dem Schirm mit dem Bildspeicher des Compositors.
+Mit `--fault` kopiert die Einheit falsch (`wrong`), bleibt im Betrieb stehen (AMD `stop`, `dead`
+ohne möglichen Neustart, Intel `lose`) oder antwortet nie (Intel `hang`). Auf echter Hardware ist
+dieser Weg noch nicht gelaufen, und ob er dort schneller ist, ist nicht gemessen.
 
 Für AMD gibt es denselben Weg mit `gpu=amdgpu`, ohne Eintrag im Startmenü. Mit der
 Nachbildung einer Radeon steht der Anmeldebildschirm auf AMDs Anzeigekern. Lehnt der Treiber

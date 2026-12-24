@@ -77,7 +77,7 @@ def main():
                 model.kill()
     print(said, end="")
     good = result.returncode == 0 and "8 colours" not in said and "picture: 1920x1080" in said and picture.exists() \
-        and "stopped" not in said and ("copy engine 0: 0 KiB" in said) == args.no_copy \
+        and "stopped" not in said and ("copy engine 0: 0 KiB," in said) == args.no_copy \
         and (not args.client or b"CLIENT PASS" in (args.output / "boot.log").read_bytes())
     print("AMD model:", "PASS" if good else "FAIL")
     return not good

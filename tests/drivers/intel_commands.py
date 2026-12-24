@@ -37,6 +37,7 @@ class Engine:
         self.port, self.queue, self.write_index = [], [], 5
         self.read_index = 5
         self.done, self.skipped = 0, collections.Counter()
+        self.frame, self.frames = None, 0
 
     # Memory
 
@@ -47,9 +48,8 @@ class Engine:
             raise Fault(f"global address {address:x}, entry {entry:x}")
         return view
 
-    def view(self, context, address, size, everywhere):
-        if everywhere:
-            return self.global_view(address & 0xFFFFFFFF, size)
+    def place(self, context, address):
+        """Physical address and the bytes that follow it in one piece"""
         table = context.top
         for shift in (39, 30, 21, 12):
             at = self.device.memory((table & 0x7FFFFFF000) + (address >> shift & 511) * 8, 8)
@@ -58,12 +58,16 @@ class Engine:
                 raise Fault(f"address {address:x} is not mapped at level {shift}")
             if shift == 21 and table & 0x80:
                 break
-        low = (1 << shift) - 1
-        if (address & 4095) + size > 4096:
-            raise Fault(f"{size} bytes at {address:x} cross a page")
-        view = self.device.memory((table & 0x7FFFFFF000 & ~low) + (address & low), size)
+        inside = address & (1 << shift) - 1
+        return (table & 0x7FFFFFF000 & -(1 << shift)) + inside, (1 << shift) - inside
+
+    def view(self, context, address, size, everywhere):
+        if everywhere:
+            return self.global_view(address & 0xFFFFFFFF, size)
+        at, rest = self.place(context, address)
+        view = self.device.memory(at, size) if size <= rest else None
         if view is None:
-            raise Fault(f"address {address:x} leads to {table:x}")
+            raise Fault(f"address {address:x} points to {at:x}, {size} bytes")
         return view
 
     def global_dword(self, address):
@@ -190,13 +194,18 @@ class Engine:
             to = target + (top + y) * (words[1] & 0xFFFF) + 4 * left
             if copy:
                 start = (words[8] | words[9] << 32) + ((words[6] >> 16) + y) * (words[7] & 0xFFFF) + 4 * (words[6] & 0xFFFF)
-            for n in range(0, size, 4096):  # both are aligned to pages here
-                part = min(size - n, 4096)
+                place = self.device.on_screen(self.place(context, to)[0]) if y == 0 else None
+                if place is not None:
+                    self.frame, self.frames = (context, start, place), self.frames + 1
+            n = 0
+            while n < size:
+                part = min(size - n, 4096 - (to + n) % 4096, 4096 - (start + n) % 4096 if copy else 4096)
                 if copy:
                     data = self.view(context, start + n, part, False)
                 else:
                     data = struct.pack("<I", words[6]) * (part // 4)
                 self.view(context, to + n, part, False)[:] = data
+                n += part
 
     def pipe_control(self, context, words):
         flags, address = words[1], words[2] & ~3 | words[3] << 32

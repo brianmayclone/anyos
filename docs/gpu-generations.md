@@ -78,13 +78,14 @@ it drives a DisplayPort monitor or a notebook panel, sets the brightness and
 shows the anyOS desktop, fills and copies memory with the copy engine, also for a Linux program through
 `/dev/dri/renderD128`. Mesa's OpenGL and Vulkan drivers, 64-bit and 32-bit, start there, submit
 work and present their buffers in windows on the desktop, but the model does not
-draw, so no 3D picture has been checked. Nothing
-of this has run on Intel hardware. Other generations were not started at all.
+draw, so no 3D picture has been checked. The desktop lets the card
+[copy its finished frame](gpu-initialisierung.md#kopieren-für-den-desktop) to the screen, on Gen8 to
+Gen12.0 with a shared cache. Nothing of this has run on Intel hardware. Other generations were not started at all.
 
 AMD's open amdgpu driver is built the same way, but is not part of any image. On a
 [model](../tests/drivers/amd_gpu.py) of an RX 6000 card (1002:73bf) it shows the anyOS desktop
 through AMD's display engine code, and its copy engines fill and copy memory, also for Linux
-programs through `/dev/dri`. The desktop itself does not use them yet. The model has no 3D or
+programs through `/dev/dri` and for the desktop. The model has no 3D or
 power control and accepts every command to the display processor. Neither a picture nor copying
 for programs has been checked on AMD hardware.
 

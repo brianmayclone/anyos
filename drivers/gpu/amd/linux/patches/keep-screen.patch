@@ -1,0 +1,23 @@
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_job.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_job.c
+@@ -178,6 +178,20 @@
+ 		dev_err(adev->dev, "Ring %s reset failure\n", ring->sched.name);
+ 	}
+ 
++	/* A reset of the whole card would take the desktop off the screen, though
++	 * it does not need the copy engine. Its waiting jobs end with an error. */
++	if (ring->funcs->type == AMDGPU_RING_TYPE_SDMA) {
++		dev_err(adev->dev, "Ring %s stays off\n", ring->sched.name);
++		drm_sched_wqueue_stop(&ring->sched);
++		drm_sched_stop(&ring->sched, s_job);
++		if (ring == adev->mman.buffer_funcs_ring)
++			adev->mman.buffer_funcs_enabled = false;
++		amdgpu_fence_driver_force_completion(ring);
++		ring->sched.ready = false;
++		drm_sched_start(&ring->sched, 0);
++		goto exit;
++	}
++
+ 	if (amdgpu_device_should_recover_gpu(ring->adev)) {
+ 		struct amdgpu_reset_context reset_context;
+ 		memset(&reset_context, 0, sizeof(reset_context));

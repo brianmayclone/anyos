@@ -24,13 +24,14 @@ class Wait(Exception):
 
 
 class Engine:
-    def __init__(self, card, number):
+    def __init__(self, card, number, fault=None):
+        self.fault, self.frames, self.frame = fault, 0, None
         self.card, self.number, self.shift = card, number, 0x600 * number
         self.done, self.bytes, self.stopped, self.busy = collections.Counter(), 0, None, False
         self.at = {name: card.n.at[f"SDMA0_{name}"] + self.shift for name in (
             "GFX_RB_CNTL", "GFX_RB_BASE", "GFX_RB_BASE_HI", "GFX_RB_RPTR", "GFX_RB_RPTR_HI", "GFX_RB_WPTR",
             "GFX_RB_WPTR_HI", "GFX_RB_RPTR_ADDR_HI", "GFX_RB_RPTR_ADDR_LO", "GFX_IB_CNTL", "F32_CNTL", "CNTL",
-            "GFX_DOORBELL", "GFX_DOORBELL_OFFSET", "STATUS_REG")}
+            "GFX_DOORBELL", "GFX_DOORBELL_OFFSET", "STATUS_REG", "FREEZE")}
         card.v[self.at["STATUS_REG"]] = 1  # idle
         card.v[self.at["F32_CNTL"]] = 1  # halted until the driver starts it
         self.starts = {self.at[name] for name in ("GFX_RB_CNTL", "GFX_RB_WPTR", "GFX_RB_WPTR_HI", "F32_CNTL")}
@@ -142,7 +143,15 @@ class Engine:
         if op == COPY:
             count = (words[1] & 0x3FFFFF) + 1
             source, target = words[4] << 32 | words[3], words[6] << 32 | words[5]
-            self.store(target, self.load(source, count, vmid), vmid)
+            data = self.load(source, count, vmid)
+            place = self.card.on_screen(target) if not vmid else None
+            if place is not None and self.page(source, 0)[1]:  # from the computer to the screen
+                self.frame, self.frames = (source, place), self.frames + 1
+                if self.fault == "wrong":
+                    data = data[:-4]
+                if self.fault in ("stop", "dead") and self.frames > 6000:
+                    raise Fault("as asked for")
+            self.store(target, data, vmid)
             self.bytes += count
         elif op == FILL:
             count, kind = (words[4] & 0x3FFFFF) + 1, head >> 30
@@ -218,6 +227,16 @@ class Engine:
             if control & 0x1000:
                 self.store(self.pair("GFX_RB_RPTR_ADDR_LO", "GFX_RB_RPTR_ADDR_HI") & ~3, at.to_bytes(8, "little"), 0)
 
+    def restart(self, at, value):
+        """The driver holds an engine that hangs and resets it. A dead one does not even hold."""
+        if at == self.at["FREEZE"]:
+            held = value & 0x10 and self.fault != "dead"
+            self.card.v[at] = value & ~0x20 | (0x20 if held else 0)
+        elif at == self.card.n.at["GRBM_SOFT_RESET"] and value >> 23 + self.number & 1:
+            if self.stopped:
+                print(f"copy engine {self.number} was reset", flush=True)
+            self.stopped = None
+
     def ring_bell(self, at, value):
         if self.get("GFX_DOORBELL") >> 28 & 1 and at == self.get("GFX_DOORBELL_OFFSET") & 0x0FFFFFFC:
             self.put("GFX_RB_WPTR", "GFX_RB_WPTR_HI", value)
@@ -227,5 +246,5 @@ class Engine:
         names = {NOP: "nop", COPY: "copy", WRITE: "write", INDIRECT: "buffer", FENCE: "fence", TRAP: "trap",
                  POLL: "wait", CONDITION: "condition", FILL: "fill", TABLE: "table", REGISTER: "register", CACHE: "cache"}
         did = ", ".join(f"{who} {names[op]} {n}" for (who, op), n in sorted(self.done.items()) if op != NOP)
-        return f"copy engine {self.number}: {self.bytes >> 10} KiB; {did or 'nothing'}" \
+        return f"copy engine {self.number}: {self.bytes >> 10} KiB, {self.frames} times to the screen; {did or 'nothing'}" \
             + (f"; stopped: {self.stopped}" if self.stopped else "")

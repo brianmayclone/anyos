@@ -40,7 +40,7 @@ exports! {
     ak_device_new ak_device_free ak_fd_new ak_fd_file ak_fd_close ak_area_page ak_area_revoke
     ak_interrupted ak_privileged ak_process ak_user_present
     ak_file ak_random ak_user_hold ak_user_release ak_user_same ak_from_user ak_to_user ak_memory ak_acpi ak_backlight ak_power ak_program_32bit
-    ak_display ak_display_begin
+    ak_display ak_display_begin ak_display_copy
 }
 
 pub fn lookup(name: &str) -> Option<u64> {
@@ -803,5 +803,36 @@ unsafe extern "C" fn ak_display(display: *const Display) -> i32 {
     let name = CStr::from_ptr(d.name).to_string_lossy().into_owned();
     let card = ((*d.card).bus, (*d.card).slot, (*d.card).function);
     let hold = Use::of(d.name as u64, Kind::Mapping);
-    crate::drivers::gpu::picture::show(name, d.picture as u64, (d.width, d.height), d.pitch, card, hold).into()
+    let copier = COPY.lock().take().map(|c| Box::new(c) as Box<dyn Copier>);
+    crate::drivers::gpu::picture::show(name, d.picture as u64, (d.width, d.height), d.pitch, card, copier, hold).into()
+}
+
+use crate::drivers::gpu::picture::Copier;
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Copy {
+    source: extern "C" fn(*mut c_void, *const u64, usize, u32, u32) -> i32,
+    copy: extern "C" fn(*mut c_void, u32, u32, u32, u32) -> i32,
+    context: *mut c_void,
+}
+unsafe impl Send for Copy {}
+/// Waits for the picture that it belongs to.
+static COPY: Spinlock<Option<Copy>> = Spinlock::new(None);
+unsafe extern "C" fn ak_display_copy(copy: *const Copy) {
+    *COPY.lock() = copy.as_ref().copied();
+}
+impl Copier for Copy {
+    fn source(&mut self, pages: Option<&[u64]>, offset: u32, pitch: u32) -> bool {
+        let (list, count) = pages.map_or((core::ptr::null(), 0), |p| (p.as_ptr(), p.len()));
+        (self.source)(self.context, list, count, offset, pitch) != 0
+    }
+    fn copy(&mut self, x: u32, y: u32, width: u32, height: u32) -> bool {
+        (self.copy)(self.context, x, y, width, height) != 0
+    }
+    fn map(&self, pages: &[u64]) -> Option<u64> {
+        window::map(pages.len(), 0, |i| pages[i])
+    }
+    fn unmap(&self, at: u64, pages: usize) {
+        window::unmap(at, (pages * FRAME_SIZE) as u64);
+    }
 }

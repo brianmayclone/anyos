@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""The desktop on a modelled card that fetches what has changed by itself (Linux/KVM, OVMF).
+
+    python3 tests/drivers/desktop_copy.py --card amd|intel --sysroot DIR --bootloader FILE --output DIR
+
+Logs in, scrolls in a terminal and drags its window. After each step the picture
+on the screen is compared with the compositor's finished frame, pixel by pixel.
+--fault: the card copies wrongly or stops, and the desktop has to go on with the
+processor. --bootloader is one whose third last entry starts with the driver
+(gpu=i915 is there, for AMD the source has to be changed). --sysroot is changed.
+"""
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "tests/compat"), str(ROOT / "tests/drivers")]
+import amd_boot
+import amd_tables
+import intel_boot
+import linux_gui
+
+CARDS = {"amd": ("amd_gpu.py", "amdgpu.mod"), "intel": ("intel_gpu.py", "i915.mod")}
+
+
+def stage(args, folder):
+    root, build = args.sysroot, ROOT / "build"
+    modules = root / "System/Drivers/modules"
+    modules.mkdir(parents=True, exist_ok=True)
+    (root / "System/etc/modules.conf").write_text("")
+    module = CARDS[args.card][1]
+    firmware = root / "System/Drivers/firmware/amdgpu"
+    if args.card == "amd":
+        amd_boot.prepare(build / "amdgpu" / module, modules / module,
+                         amd_boot.SETTINGS | amd_boot.NO_COPY if args.no_copy else amd_boot.SETTINGS)
+        firmware.mkdir(parents=True, exist_ok=True)
+        (firmware / "sienna_cichlid_dmcub.bin").write_bytes(amd_tables.display_firmware())
+        (firmware / "sienna_cichlid_sdma.bin").write_bytes(amd_tables.copy_firmware())
+    else:
+        shutil.copy(build / "amdgpu" / module, modules / module)
+    shutil.copy(build / "sysroot/System/compositor/compositor", root / "System/compositor/compositor")
+    disk = folder / "disk.img"
+    with (folder / "mkimage.log").open("w") as log:
+        subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader", args.bootloader,
+                        "--kernel", build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
+                        "--output", disk, "--image-size", "4096", "--sysroot", root, "--reset"],
+                       stdout=log, stderr=subprocess.STDOUT, check=True)
+    (modules / module).unlink()
+    shutil.rmtree(firmware, ignore_errors=True)
+    return disk
+
+
+def main():
+    cli = linux_gui.parser()
+    cli.add_argument("--card", choices=CARDS, required=True)
+    cli.add_argument("--sysroot", type=Path, required=True)
+    cli.add_argument("--bootloader", type=Path, required=True)
+    cli.add_argument("--no-copy", action="store_true", help="start AMD's driver without the copy engine")
+    cli.add_argument("--fault", help="passed to the model")
+    args = cli.parse_args()
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True, exist_ok=True)
+    disk = stage(args, args.output)
+    socket, told = args.output / "card.sock", args.output / "model.log"
+    socket.unlink(missing_ok=True)
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", f"GPU/{args.card} model copies desktop {args.fault or ''}")
+    with told.open("w") as log:
+        model = subprocess.Popen(
+            [sys.executable, "-u", ROOT / "tests/drivers" / CARDS[args.card][0], "--socket", socket,
+             "--picture", args.output / "screen.png", *(["--fault", args.fault] if args.fault else [])],
+            stdout=log, stderr=log)
+
+    def adjust(command):
+        command = [c + ",addr=4" if c == "ahci,id=ahci0" else
+                   c + ",addr=5" if c == "virtio-net-pci,netdev=n0" else c for c in command]
+        return command + [
+            "-device", "qemu-xhci,addr=6", "-device", "usb-tablet",
+            "-machine", "q35,memory-backend=ram", "-object", "memory-backend-memfd,id=ram,size=6144M,share=on",
+            "-global", "q35-pcihost.pci-hole64-size=0", "-fw_cfg", "name=opt/ovmf/X-PciMmio64Mb,string=0",
+            "-device", '{"driver":"vfio-user-pci","addr":"2.0","socket":{"type":"unix","path":"%s"}}' % socket]
+
+    def look(step):
+        """The screen may change just now, so a few looks are allowed."""
+        for _ in range(6):
+            before, line = told.read_text().count("\npicture:"), "no answer from the model"
+            model.send_signal(signal.SIGUSR1)
+            for _ in range(100):
+                time.sleep(.1)
+                lines = told.read_text().splitlines()
+                if sum(l.startswith("picture:") for l in lines) > before:
+                    line = next(l for l in reversed(lines) if l.startswith(("desktop:", "picture: no")))
+                    break
+            if line.startswith("desktop: 0 of "):
+                break
+            time.sleep(.5)
+        shutil.copy(args.output / "screen.png", args.output / f"{step}.png")
+        print(f"{step}: {line}", flush=True)
+        if args.no_copy or args.fault in ("wrong", "hang"):  # the card no longer knows the frame
+            return line.startswith(("desktop: nothing", "desktop: the finished frame is gone"))
+        return line.startswith("desktop: 0 of ")
+
+    args.adjust_qemu = adjust
+    good = True
+    try:
+        while not socket.exists():
+            linux_gui.check(model.poll() is None, "the model did not start")
+            time.sleep(.05)
+        keys = ("esc", *["down"] * 20, "up", "up", "ret")
+        with linux_gui.boot(args, disk, fresh=True, boot_keys=keys, qmp=args.output / "qmp") as guest:
+            good &= look("login")
+            guest.enter("ls -la /System/bin")
+            time.sleep(4)
+            good &= look("scrolled")
+            place = lambda x, y: ask("input-send-event", events=[
+                {"type": "abs", "data": {"axis": a, "value": v * 32767 // n}} for a, v, n in (("x", x, 1919), ("y", y, 1079))])
+            button = lambda down: ask("input-send-event", events=[{"type": "btn", "data": {"button": "left", "down": down}}])
+            before = (args.output / "screen.png").read_bytes()
+            with intel_boot.monitor_of(args.output / "qmp") as ask:
+                for way in (range(60), range(60, 20, -1)):  # by the title of the terminal
+                    for step in way:
+                        place(860 - 9 * step, 352 + 5 * step)
+                        if step == way[0]:
+                            time.sleep(.3)
+                            button(True)
+                        time.sleep(.02)
+                    button(False)
+                    time.sleep(.3)
+            time.sleep(2)
+            good &= look("moved")
+            linux_gui.check((args.output / "screen.png").read_bytes() != before, "the window did not move")
+            if args.fault:
+                time.sleep(25)  # after 10 s the driver itself deals with a card that hangs
+            guest.enter("echo still here")
+            time.sleep(1)
+            linux_gui.check(guest.process.poll() is None, "the guest stopped")
+            good &= look("end")
+    finally:
+        try:
+            model.wait(5)  # it ends with the guest
+        except subprocess.TimeoutExpired:
+            model.kill()
+        disk.unlink(missing_ok=True)
+    text = (args.output / "verify.log").read_text(errors="replace")
+    for line in re.findall(r".*(?:copying by the card|gives wrong pixels|the processor copies|stopped copying|desktop: ).*", text):
+        print(line[:160])
+    # What the kernel has to say about the card
+    works, wrong, stops = ("copying by the card works" in text, "gives wrong pixels" in text,
+                           "stopped copying" in text)
+    good &= (works, wrong, stops) == {None: (True, False, False), "wrong": (False, True, False),
+                                      "stop": (True, False, True), "dead": (True, False, True), "lose": (True, False, True),
+                                      "hang": (False, False, False)}.get(
+                                          args.fault, (works, wrong, stops)) if not args.no_copy else not works
+    print("desktop copied by the card:", "PASS" if good else "FAIL")
+    return not good
+
+
+if __name__ == "__main__":
+    sys.exit(main())

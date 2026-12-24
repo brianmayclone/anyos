@@ -205,3 +205,22 @@ struct ak_display {
 	const struct ak_pci *card;
 };
 int ak_display(const struct ak_display *);
+
+/* Before ak_display, if the card can copy to that picture from the computer's
+ * memory. Both functions may sleep, are never called at the same time and return
+ * 1 for success. They stay in use as long as the picture.
+ *
+ * source names the pages of the desktop's finished frame, 32 bits per pixel and
+ * as wide and high as the picture, the first pixel offset bytes into the first
+ * page. The list is only valid during the call. NULL takes the frame away, 1
+ * means that the card no longer reads there.
+ *
+ * copy brings a rectangle, in pixels, to the same place in the picture and
+ * returns when it is there. It must not wait longer than about a second. After a
+ * failure it is not called again, and the processor copies from then on. */
+struct ak_display_copy {
+	int (*source)(void *context, const uint64_t *pages, size_t count, uint32_t offset, uint32_t pitch);
+	int (*copy)(void *context, uint32_t x, uint32_t y, uint32_t width, uint32_t height);
+	void *context;
+};
+void ak_display_copy(const struct ak_display_copy *);

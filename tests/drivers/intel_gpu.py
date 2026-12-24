@@ -22,13 +22,15 @@ import json
 import mmap
 import os
 import select
+import signal
 import socket
 import struct
 import sys
 import time
 import zlib
 
-from intel_commands import ENGINES, Engine
+from desktop_frame import compare
+from intel_commands import ENGINES, Engine, Fault
 from i2c_pad import CONFIG, DMA_MAP, INFO, IRQ, READ, REGION, RESET, SET_IRQS, VERSION, WRITE, answer
 
 MIB = 1 << 20
@@ -427,6 +429,37 @@ class Graphics:
     def busy(self):
         return self.registers.started or any(e.queue for e in self.registers.engines.values())
 
+    def on_screen(self, physical):
+        """Bytes from the start of the first active screen, None elsewhere"""
+        v = self.registers.values
+        for pipe in PIPES:
+            if pipe in self.registers.started and v.get(pipe + 0x180, 0) >> 31:
+                start = v.get(pipe + 0x1AC, 0) >> 12
+                bytes_ = v.get(pipe + 0x188, 0) * 64 * ((v.get(pipe + 0x190, 0) >> 16) + 1)
+                for page in range((bytes_ + 4095) >> 12):
+                    entry = struct.unpack_from("<Q", self.table, REGISTERS + 8 * (start + page))[0]
+                    if entry & 0x7FFFFFF000 == physical & ~4095:
+                        return page << 12 | physical & 4095
+                return None
+        return None
+
+    def compare(self, data, stride, width, height):
+        """The screen with the frame that the compositor has finished"""
+        engine = next(e for e in self.registers.engines.values() if e.name == "copy")
+        context, source, place = engine.frame or (None, None, None)
+
+        def load(address, size):
+            data = b""
+            while size:
+                part = min(size, engine.place(context, address)[1])
+                data += engine.view(context, address, part, False)
+                address, size = address + part, size - part
+            return data
+        try:
+            compare(data, stride, width, height, engine.frame and (source, place), load)
+        except Fault as fault:
+            print(f"desktop: the finished frame is gone, {fault}")
+
     def picture(self, path):
         """What the first plane of the first active screen shows"""
         v = self.registers.values
@@ -447,6 +480,7 @@ class Graphics:
                 if part is None:
                     return print(f"picture: page {page:x} is not in memory, entry {entry:x}")
                 data += part
+            self.compare(data, stride, width, height)
             self.pointer(pipe, data, stride, width, height)
             save(path, data, stride, width, height)
             colours = len(set(struct.unpack(f"<{len(data) // 4}I", data)))
@@ -558,6 +592,7 @@ def main():
         device.as_found = {0x40E0: 0x03030303, 0x40E4: 0x03030303, 0xCC00: 0x30, 0x68180: 0x90800000,
                            0x6F800: 0x00100001, 0x6F900: 0x00002811}
         device.registers.values |= device.as_found
+    signal.signal(signal.SIGUSR1, lambda *_: args.picture and device.picture(args.picture))
     connection = listener.accept()[0]
     try:
         while True:
@@ -592,7 +627,7 @@ def main():
         print("backlight: off")
     for engine in device.registers.engines.values():
         skipped = ", ".join(f"{code} ({n})" for code, n in engine.skipped.most_common(8))
-        print(f"{engine.name}: {engine.done} contexts finished, skipped: {skipped or 'nothing'}")
+        print(f"{engine.name}: {engine.done} contexts finished, {engine.frames} copies to the screen, skipped: {skipped or 'nothing'}")
     print("most read:", ", ".join(f"{at:x} ({n})" for at, n in device.registers.reads.most_common(12)))
 
 

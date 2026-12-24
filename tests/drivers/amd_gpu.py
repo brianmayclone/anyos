@@ -16,6 +16,7 @@ import collections
 import mmap
 import os
 import select
+import signal
 import socket
 import struct
 import sys
@@ -25,6 +26,7 @@ from pathlib import Path
 import amd_copy
 import amd_tables
 from dead_card import Card
+from desktop_frame import compare
 from i2c_pad import CONFIG, DMA_MAP, IRQ, READ, REGION, SET_IRQS, WRITE, answer
 from intel_gpu import Monitor, save
 
@@ -39,7 +41,7 @@ DISPLAY, STARTUP, UPDATE, FLIP = 4, 0x3C, 0x57, 0x4F  # who interrupts, and why
 
 
 class Radeon(Card):
-    def __init__(self, include, trace=None):
+    def __init__(self, include, trace=None, fault=None):
         super().__init__(0x1002, 0x73BF, 0)
         self.n, self.trace = amd_tables.Names(include), trace
         self.fd = os.memfd_create("memory")
@@ -79,7 +81,7 @@ class Radeon(Card):
         self.inuse = {at[f"HUBPREQ{n}_DCSURF_SURFACE_EARLIEST_INUSE{high}"]:
                       at[f"HUBPREQ{n}_DCSURF_PRIMARY_SURFACE_ADDRESS{high}"]
                       for n in range(SCREENS) for high in ("", "_HIGH")}
-        self.engines = [amd_copy.Engine(self, n) for n in range(2)]
+        self.engines = [amd_copy.Engine(self, n, fault) for n in range(2)]
 
     def get(self, name):
         return self.v.get(self.n.at[name], 0)
@@ -201,6 +203,7 @@ class Radeon(Card):
         if at in self.addresses:
             self.flips.add(self.addresses[at])
         for engine in self.engines:
+            engine.restart(at, value)
             if at in engine.starts:
                 engine.run()
         return None
@@ -293,6 +296,18 @@ class Radeon(Card):
                 self.write((at + i) // 4, value)
         return body[:16] + (bytes(size) if command == READ else b"")
 
+    def on_screen(self, address):
+        """Bytes from the start of the first active screen, None elsewhere"""
+        for n in range(SCREENS):
+            if not self.get(f"HUBP{n}_DCHUBP_CNTL") & 1 and self.get(f"HUBPREQ{n}_DCSURF_SURFACE_PITCH"):
+                start = self.get(f"HUBPREQ{n}_DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH") << 32 \
+                    | self.get(f"HUBPREQ{n}_DCSURF_PRIMARY_SURFACE_ADDRESS")
+                size = 4 * ((self.get(f"HUBPREQ{n}_DCSURF_SURFACE_PITCH") & 0x3FFF) + 1) \
+                    * (self.get(f"HUBP{n}_DCSURF_PRI_VIEWPORT_DIMENSION") >> 16 & 0x3FFF)
+                if start <= address < start + size:
+                    return address - start
+        return None
+
     def picture(self, path):
         """What the first active screen shows. Several units may draw a part each."""
         parts = {}
@@ -323,6 +338,11 @@ class Radeon(Card):
                 at = row * stride + 4 * x
                 data[at:at + 4 * w] = self.memory[start + at:start + at + 4 * w]
         save(path, data, stride, width, height)
+        engine = self.engines[0]
+        try:
+            compare(data, stride, width, height, engine.frame, lambda at, size: engine.load(at, size, 0))
+        except amd_copy.Fault as fault:
+            print(f"desktop: the finished frame is gone, {fault}")
         colours = len(set(struct.unpack(f"<{len(data) // 4}I", data)))
         return print(f"picture: {width}x{height}, format {kind}, {colours} colours, drawn by {len(areas)} units")
 
@@ -332,11 +352,15 @@ def main():
     p.add_argument("--socket", required=True)
     p.add_argument("--picture", help="save the picture on the screen at the end")
     p.add_argument("--include", default=INCLUDE, help="headers of the driver")
+    p.add_argument("--fault", choices=("wrong", "stop", "dead"),
+                   help="the copy engine loses the last word of each copy to the screen;"
+                        " or stops on the way; or stops and cannot be reset")
     p.add_argument("--trace", type=argparse.FileType("w"))
     args = p.parse_args()
     if os.path.exists(args.socket):
         os.unlink(args.socket)
-    card = Radeon(args.include, args.trace)
+    card = Radeon(args.include, args.trace, args.fault)
+    signal.signal(signal.SIGUSR1, lambda *_: args.picture and card.picture(args.picture))
     listener = socket.socket(socket.AF_UNIX)
     listener.bind(args.socket)
     listener.listen(1)
