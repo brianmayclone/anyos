@@ -109,8 +109,14 @@ NAME(NSGeneralPboard, "Apple CFPasteboard general") NAME(NSDragPboard, "Apple CF
 @implementation NSView (Asked)
 - (void)displayRect:(NSRect)r { [self setNeedsDisplayInRect:r]; [self displayIfNeeded]; }
 // Drawing outside of `drawRect:` has no surface here, only the colors can be asked for.
-- (void)lockFocus { [NSGraphicsContext saveGraphicsState]; } - (BOOL)lockFocusIfCanDraw { return NO; } - (void)unlockFocus { [NSGraphicsContext restoreGraphicsState]; }
+- (void)lockFocus { [NSGraphicsContext saveGraphicsState]; } - (BOOL)lockFocusIfCanDraw { if (![self window]) return NO; [self lockFocus]; return YES; } - (void)unlockFocus { [NSGraphicsContext restoreGraphicsState]; }
 @end
 @implementation NSColor (Asked)
 - (NSColor *)colorUsingColorSpaceName:(NSString *)n device:(NSDictionary *)d { return [self colorUsingColorSpaceName:n]; } + (NSColor *)selectedMenuItemColor { return [self selectedContentBackgroundColor]; }
+@end
+@implementation NSMenu (Asked)
++ (BOOL)menuBarVisible { return YES; } + (void)setMenuBarVisible:(BOOL)y { } // the bar belongs to the desktop
+@end
+@implementation NSCell (Asked)
+- (void)drawFocusRingMaskWithFrame:(NSRect)f inView:(NSView *)v { } - (NSRect)focusRingMaskBoundsForFrame:(NSRect)f inView:(NSView *)v { return NSZeroRect; }
 @end

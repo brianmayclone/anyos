@@ -181,6 +181,9 @@ pub unsafe fn deliver_waiting() {
     libc::pthread_sigmask(libc::SIG_SETMASK, &all, &mut old);
     let blocked = set_to_mac(&old);
     let waiting = WAITING.with(|w| w.swap(0, Relaxed));
+    if waiting & 1 != 0 {
+        crate::arm64::report();
+    }
     for signal in (1..32).filter(|n| waiting >> n & 1 != 0) {
         let action = &ACTIONS[signal as usize];
         let handler = action.handler.load(Acquire);
@@ -219,6 +222,13 @@ unsafe fn run_translated(signal: c_int, handler: usize, info: *mut u8, mask: u32
     crate::arm64::call(handler, &[signal as usize, info as usize, u as usize]);
 }
 
+/// With MXE_DEBUG, SIGPWR shows where a translated program is, which goes on after it.
+unsafe extern "C" fn look(_: c_int) {
+    if crate::arm64::active() && crate::arm64::interrupt() {
+        WAITING.with(|w| w.fetch_or(1, Relaxed));
+    }
+}
+
 /// With MXE_DEBUG, a program that has no handler of its own tells where it failed.
 pub fn report_faults() {
     unsafe {
@@ -228,6 +238,7 @@ pub fn report_faults() {
         for signal in [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE] {
             libc::sigaction(signal, &action, std::ptr::null_mut());
         }
+        libc::signal(libc::SIGPWR, look as *const () as usize);
     }
 }
 unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t) {
