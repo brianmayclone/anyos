@@ -31,6 +31,10 @@ EXPORT int vwprintf(const u16 *format, List args) { return vfwprintf(__acrt_iob_
 EXPORT int vsprintf(char *out, const char *format, List args) {
     return __stdio_common_vsprintf(LEGACY, out, INT32_MAX, format, NULL, args);
 }
+// A text that fills the buffer exactly has no terminator, a longer one is -1.
+EXPORT int _vsnwprintf(u16 *out, size_t size, const u16 *format, List args) {
+    return __stdio_common_vswprintf(LEGACY, out, size, format, NULL, args);
+}
 #define VARIADIC(call)                    \
     List args;                            \
     START(args, format);                  \

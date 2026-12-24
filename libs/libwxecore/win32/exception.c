@@ -1,28 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Dispatch software exceptions and registered data faults entirely at CPL3.
-#include "runtime.h"
+#include "exception32.h"
 
-typedef struct {
-    u32 code, flags, nested, address, count, args[15];
-} Record;
-typedef struct {
-    u32 flags, debug[6], fp[28], gs, fs, es, ds, edi, esi, ebx, edx, ecx, eax;
-    u32 ebp, eip, cs, eflags, esp, ss, extended[128];
-} Context;
-_Static_assert(sizeof(Context) == 716 && offsetof(Context, eip) == 184, "i386 CONTEXT");
-typedef struct {
-    Record *record;
-    Context *context;
-} Pointers;
 typedef int (__stdcall *Filter)(Pointers *);
 #include "vectored.h"
 
-typedef struct Frame Frame;
-typedef int(__cdecl *Handler)(Record *, Frame *, Context *, void *);
-struct Frame {
-    Frame *outer;
-    Handler handler;
-};
 typedef struct {
     Frame registration;
     Frame *protected_frame;
@@ -288,11 +270,10 @@ typedef struct {
     u32 saved_ebp;
 } Seh3Frame;
 _Static_assert(offsetof(Seh3Frame, saved_ebp) == 16 && sizeof(Seh3Scope) == 12, "SEH3 ABI");
-extern u32 __stdcall RtlUnwind(void *, void *, void *, u32);
 
 // A compiler funclet is allowed to use the containing function's saved
 // registers. Protect the dispatcher's registers on the returning paths.
-static __declspec(naked) int __cdecl seh3_call(u32 entry, u32 base, Pointers *info) {
+__declspec(naked) int __cdecl wxe_seh_call(u32 entry, u32 base, Pointers *info) {
     __asm__ volatile(
         "pushl %ebp; pushl %ebx; pushl %esi; pushl %edi\n"
         "movl 24(%esp), %ebp\n"
@@ -321,7 +302,7 @@ static void seh3_unwind(Seh3Frame *frame, int stop) {
         // run the same cleanup again.
         frame->level = s->parent;
         if (!s->filter)
-            seh3_call(U(s->body), U(&frame->saved_ebp), NULL);
+            wxe_seh_call(U(s->body), U(&frame->saved_ebp), NULL);
     }
 }
 
@@ -338,7 +319,7 @@ CRT int __cdecl _except_handler3(Record *record, Frame *registration, Context *c
     for (int level = frame->level; level != -1;) {
         const Seh3Scope *s = seh3_scope(frame, level);
         if (s->filter) {
-            int result = seh3_call(U(s->filter), U(&frame->saved_ebp), &info);
+            int result = wxe_seh_call(U(s->filter), U(&frame->saved_ebp), &info);
             if (result == -1)
                 return 0; // ExceptionContinueExecution
             if (result == 1) {
@@ -347,7 +328,7 @@ CRT int __cdecl _except_handler3(Record *record, Frame *registration, Context *c
                 RtlUnwind(frame, NULL, NULL, 0);
                 seh3_unwind(frame, level);
                 frame->level = s->parent;
-                seh3_call(U(s->body), U(&frame->saved_ebp), NULL);
+                wxe_seh_call(U(s->body), U(&frame->saved_ebp), NULL);
                 // __except transfers control into its enclosing function.
                 ExitProcess(0xc0000026);
             }

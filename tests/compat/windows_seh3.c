@@ -57,5 +57,9 @@ void mainCRTStartup(void) {
     outer();
     if (trace != 12345) ExitProcess(15);
     resume();
+#ifdef SEH4
+    void more(void); // windows_seh4.c
+    more();
+#endif
     ExitProcess(trace == 1234567 ? 0 : 16);
 }

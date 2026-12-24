@@ -170,6 +170,17 @@ u32 WIN(UuidToStringA, 8) UuidToStringA(const uint8_t *uuid, char **out) {
     wxe_rpc_free(wide);
     return *out ? 0 : NOMEM;
 }
+// The NTSTATUS for an error of the RPC runtime; others stay as they are.
+int WIN(I_RpcMapWin32Status, 4) I_RpcMapWin32Status(u32 error) {
+    static const u32 map[][2] = {
+        {5, 0xc0000022}, {6, 0xc0000008}, {8, 0xc0000017}, {14, 0xc0000017}, {87, 0xc000000d}, {122, 0xc0000023},
+        {998, 0xc0000005}, {1702, 0xc0020003}, {1703, 0xc0020004}, {1704, 0xc0020005}, {1705, 0xc0020006},
+        {1706, 0xc0020007}, {1707, 0xc0020008}, {1717, 0xc0020012}, {1722, 0xc0020017}, {1723, 0xc0020018},
+        {1726, 0xc002001b}, {1727, 0xc002001c}, {1728, 0xc002001d}, {1734, 0xc0020023}, {1753, 0xc0020034}};
+    for (u32 i = 0; i < sizeof map / sizeof *map; ++i)
+        if (map[i][0] == error) return (int)map[i][1];
+    return (int)error;
+}
 u32 WIN(RpcStringFreeW, 4) RpcStringFreeW(u16 **text) {
     if (!text)
         return INVALID;
