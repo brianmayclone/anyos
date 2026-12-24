@@ -13,12 +13,13 @@
 mod asm;
 mod compile;
 mod memory;
+mod site;
 
 use crate::bytecode::Chunk;
-use crate::table::{Entry, Offsets, Table};
+use crate::table::{Offsets, Table};
 use crate::text::JsStr;
 use crate::value::{elements, CapturedCell, Elements, JsArray, JsObject, JsValue, Property};
-use crate::vm::fast::{computed_member, member, scans_text};
+use crate::vm::fast::{computed_member, scans_text};
 use crate::vm::lookup::Protos;
 use crate::vm::{fusion, is_symbol_value, LocalSlot, RealmAllocations, TypeNames, Vm};
 use alloc::boxed::Box;
@@ -26,6 +27,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::{Cell, OnceCell, RefCell};
 pub use memory::Arena;
+use site::{Site, SITE_DISTANCE, SITE_SEEN, SITE_SLOT};
 
 /// Runs of a function, or of one of its loops, before it is translated. A
 /// run also begins behind each call the function makes, so pages reach this
@@ -192,49 +194,6 @@ impl Native {
         let start = self.code.start;
         let enter: unsafe extern "sysv64" fn(*mut Context, *const u8) -> u32 = core::mem::transmute(start);
         enter(context, start.add(entry as usize)) as usize
-    }
-}
-
-/// A named property or global variable in the code.
-#[repr(C)]
-pub(super) struct Site {
-    /// Where the last receiver itself had the property: the number of the
-    /// entry, its distance from the first one, and the name stored there.
-    /// Objects made in the same way have it at the same place.
-    slot: Cell<usize>,
-    distance: Cell<usize>,
-    /// Keeps the address of the name from being used for another one.
-    seen: RefCell<JsStr>,
-    seen_at: Cell<usize>,
-    key: JsStr,
-}
-
-const SITE_SLOT: i32 = core::mem::offset_of!(Site, slot) as i32;
-const SITE_DISTANCE: i32 = core::mem::offset_of!(Site, distance) as i32;
-const SITE_SEEN: i32 = core::mem::offset_of!(Site, seen_at) as i32;
-
-impl Site {
-    fn new(key: JsStr) -> Self {
-        Self {
-            slot: Cell::new(usize::MAX),
-            distance: Cell::new(0),
-            seen: RefCell::new(key.clone()),
-            seen_at: Cell::new(0),
-            key,
-        }
-    }
-
-    /// Remember where a property was that the code could not read itself.
-    fn learn(&self, receiver: &JsValue) {
-        let JsValue::Object(object) = receiver else { return };
-        let object = object.borrow();
-        if let Some((slot, name)) = object.properties.position(&self.key) {
-            self.slot.set(slot);
-            self.distance.set(slot * size_of::<Entry<Property>>());
-            // SAFETY: `Layout::probe` made sure that a name is one address.
-            self.seen_at.set(unsafe { core::ptr::read(name as *const JsStr as *const usize) });
-            self.seen.replace(name.clone());
-        }
     }
 }
 
@@ -419,10 +378,9 @@ unsafe extern "sysv64" fn truthy_take(value: *mut JsValue) -> u32 {
 
 /// Write the property to `out`, which holds no value yet.
 unsafe extern "sysv64" fn get_named(context: *const Context, receiver: *const JsValue, site: *const Site, out: *mut JsValue) -> u32 {
-    match member((*context).protos, &*receiver, &(*site).key) {
+    match (*site).read((*context).protos, &*receiver) {
         Some(value) => {
             out.write(value);
-            (*site).learn(&*receiver);
             1
         }
         None => 0,
@@ -431,9 +389,8 @@ unsafe extern "sysv64" fn get_named(context: *const Context, receiver: *const Js
 
 /// Replace the receiver by its property.
 unsafe extern "sysv64" fn get_named_top(context: *const Context, receiver: *mut JsValue, site: *const Site) -> u32 {
-    match member((*context).protos, &*receiver, &(*site).key) {
+    match (*site).read((*context).protos, &*receiver) {
         Some(value) => {
-            (*site).learn(&*receiver);
             *receiver = value;
             1
         }

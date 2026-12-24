@@ -103,10 +103,19 @@ impl<V> Table<V> {
         })
     }
 
-    /// Number of the entry with this name, and the name as stored there.
-    pub(crate) fn position(&self, key: &JsStr) -> Option<(usize, &JsStr)> {
-        let at = self.find_hashed(key, key.key_hash())?;
-        Some((at, &self.entries[at].key))
+    /// The name as stored in the entry for it.
+    pub(crate) fn stored(&self, key: &JsStr) -> Option<&JsStr> {
+        self.find_hashed(key, key.key_hash()).map(|at| &self.entries[at].key)
+    }
+
+    /// Number of the entry with this name. One entry is tried first.
+    #[inline]
+    pub(crate) fn position_near(&self, key: &JsStr, hash: u32, guess: usize) -> Option<usize> {
+        match self.entries.get(guess) {
+            Some(entry) if entry.key.ptr_eq(key) => Some(guess),
+            _ if self.entries.is_empty() => None,
+            _ => self.find_hashed(key, hash),
+        }
     }
 
     pub fn new() -> Self {

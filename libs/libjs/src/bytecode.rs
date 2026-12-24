@@ -436,8 +436,8 @@ impl SharedNames {
         if name.len() > Self::LONGEST {
             return;
         }
-        match self.0.position(name) {
-            Some((_, known)) => *name = known.clone(),
+        match self.0.stored(name) {
+            Some(known) => *name = known.clone(),
             None if self.0.len() < Self::MOST => {
                 self.0.insert_key(name.clone(), ());
             }
