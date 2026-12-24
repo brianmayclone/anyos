@@ -370,6 +370,16 @@ pub fn draw_choice(
     } else {
         crate::theme::checkbox_size()
     };
+    // A control that is too narrow for its text gets a smaller mark closer to
+    // the text. Dialogs of other systems leave less room for it.
+    let style = text.text_style;
+    let font = crate::draw::scale_font(style.font_size);
+    let (needed, _) = crate::draw::measure_text_ex(&text.text, style.font_id, font);
+    let gap = crate::theme::scale(6);
+    let missing = (size + gap + needed).saturating_sub(ctx.w);
+    let closer = missing.min(crate::theme::scale(2));
+    let gap = gap - closer;
+    let size = size - (missing - closer).min(crate::theme::scale(5));
     let size = size.min(ctx.w).min(ctx.h);
     if size == 0 {
         return;
@@ -430,7 +440,7 @@ pub fn draw_choice(
             }
         }
     }
-    let indent = size + crate::theme::scale(6);
+    let indent = size + gap;
     draw_caption(
         surface,
         text,
