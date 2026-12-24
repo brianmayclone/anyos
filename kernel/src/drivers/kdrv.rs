@@ -455,9 +455,17 @@ pub fn missing_pci_devices() -> Vec<[u8; 8]> {
         return Vec::new();
     }
     use crate::drivers::pci_drivers::{matches_pci, PCI_DRIVER_TABLE};
+    let devices = crate::drivers::pci::devices();
+    #[allow(unused_mut)]
+    let mut bound = hal::bound_pci_devices();
+    // Modules name a card for the sleep of the computer once it has started.
+    #[cfg(target_arch = "x86_64")]
+    bound.extend(devices.iter().filter(|d| {
+        crate::drivers::module::power::covers((d.bus, d.device, d.function))
+    }).cloned());
     missing::records(
-        &crate::drivers::pci::devices(),
-        &hal::bound_pci_devices(),
+        &devices,
+        &bound,
         |dev| PCI_DRIVER_TABLE.iter().any(|entry| matches_pci(&entry.match_rule, dev)),
     )
 }
