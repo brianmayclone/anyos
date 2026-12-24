@@ -2,7 +2,7 @@
 //! No calls to radio drivers or real network configuration. All inputs are
 //! public test data. Exercise delayed success, failure and auto-join.
 use anyos_std::{
-    net::{BssInfo, WifiSecurity as Security, WifiState, WifiStatus},
+    net::{BssInfo, WifiRefusal, WifiSecurity as Security, WifiState, WifiStatus},
     sys::uptime_ms,
     Vec,
 };
@@ -90,6 +90,19 @@ pub fn wifi_join(ap: &BssInfo, key: &[u8]) -> bool {
     );
     anyos_std::println!("NETMON_TEST association requested");
     true
+}
+/// Another reason for every network, all with the wrong password
+pub fn wifi_refusal() -> Option<WifiRefusal> {
+    if PHASE.load(Relaxed) != 3 {
+        return None;
+    }
+    Some(match INDEX.load(Relaxed) {
+        0 => WifiRefusal::Handshake,
+        1 => WifiRefusal::Association,
+        2 => WifiRefusal::Password,
+        5 => WifiRefusal::Unsupported,
+        _ => WifiRefusal::Name,
+    })
 }
 pub fn wifi_status() -> WifiStatus {
     let elapsed = uptime_ms().wrapping_sub(START.load(Relaxed));

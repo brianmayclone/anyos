@@ -65,7 +65,8 @@ networks before opening the menu. It then drives the desktop
 via QMP, checks eight identical password dots, waits for a successful join
 and a simulated link loss, then requires a second confirmed association.
 After a manual disconnect it requests a scan and checks that no third join
-was issued. The terminal test compares the actual tab pixels across a
+was issued. With any password but `test1234` every simulated network refuses
+for another reason, to look at the messages by hand. The terminal test compares the actual tab pixels across a
 border click, resize, restore and partial repaint.
 
 ## Software WPA2 data path

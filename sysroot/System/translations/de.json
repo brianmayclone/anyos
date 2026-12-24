@@ -3524,8 +3524,6 @@
   "Searching for networks…": "Netzwerke werden gesucht…",
   "anyOS uses it to load drivers and updates.": "anyOS lädt darüber Treiber und Updates.",
   "Open network": "Offenes Netzwerk",
-  "The connection failed. Check the password.": "Die Verbindung ist fehlgeschlagen. Prüfe das Passwort.",
-  "The connection failed.": "Die Verbindung ist fehlgeschlagen.",
   "Check the password length": "Prüfe die Länge des Passworts",
   "Unable to join this network": "Verbindung mit diesem Netzwerk nicht möglich",
   "Skip": "Überspringen",
@@ -6023,7 +6021,6 @@
   "Small": "Klein",
   "Large": "Groß",
   "The password has at least 8 characters.": "Das Passwort hat mindestens 8 Zeichen.",
-  "Could not connect. Check the password.": "Nicht verbunden. Prüfe das Passwort.",
   "Forward message": "Weiterleiten",
   "Test account test@anyos created": "Testkonto test@anyos angelegt",
   "Archive folder": "Archiv",
@@ -6145,5 +6142,10 @@
   "Cannot open a signed SYSVOL connection.": "Keine signierte Verbindung zu SYSVOL möglich.",
   "Cannot unmount SYSVOL. Disconnect it from Finder.": "SYSVOL konnte nicht getrennt werden. Trenne es im Finder.",
   "SYSVOL unavailable": "SYSVOL ist nicht verfügbar",
-  "Policy refresh failed.": "Die Richtlinien konnten nicht abgerufen werden."
+  "Policy refresh failed.": "Die Richtlinien konnten nicht abgerufen werden.",
+  "The password does not fit this network.": "Das Passwort passt nicht zu diesem Netzwerk.",
+  "Not connected. Check the password.": "Nicht verbunden. Prüfe das Passwort.",
+  "No answer. Move closer to the router.": "Keine Antwort. Geh näher an den Router.",
+  "The network has changed. Search again.": "Das Netzwerk hat sich geändert. Suche erneut.",
+  "The encryption of this network is not supported yet.": "Die Verschlüsselung dieses Netzwerks wird noch nicht unterstützt."
 }

@@ -47,7 +47,11 @@ fn wireless_card(panel: &ui::View, available: bool) {
             .into_iter()
             .map(|b| wireless::Network {
                 name: b.ssid[..b.ssid_len].to_vec(),
-                mode: b.security.label(),
+                // "Open" alone is what a button does with a file.
+                mode: match b.security.label() {
+                    "Open" => "Open network",
+                    label => label,
+                },
                 signal: b.rssi,
                 active: status.connected && b.bssid == status.bssid,
             })

@@ -411,15 +411,9 @@ fn poll() {
     if i.wifi.status.connected {
         i.joining = None;
     } else if i.wifi.status.state == WifiState::Disconnected {
-        if let Some(ap) = i.joining.take() {
-            // Ask again, most likely the password was wrong.
-            let at = i.wifi.networks.iter().position(|other| wireless::same(other, &ap));
-            if let Some(at) = at.filter(|_| ap.security.personal() && !i.wifi.known(&ap)) {
-                i.wifi.select(at);
-                i.wifi.message = "The connection failed. Check the password.";
-                return show(Transition::Forward);
-            }
-            i.wifi.message = "The connection failed.";
+        // The message says why, and the password is asked for again if it helps.
+        if i.joining.take().is_some() && matches!(i.wifi.view, Step::Prompt { .. }) {
+            return show(Transition::Forward);
         }
     }
     let after = (i.wifi.status.state, i.wifi.networks.len(), i.joining.is_some());

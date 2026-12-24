@@ -3,7 +3,7 @@
 //! arguments.
 use super::radio;
 use anyos_std::{
-    net::{BssInfo, WifiSecurity, WifiState, WifiStatus},
+    net::{BssInfo, WifiRefusal, WifiSecurity, WifiState, WifiStatus},
     String, Vec,
 };
 
@@ -55,6 +55,27 @@ impl Drop for Secret {
             }
         }
     }
+}
+
+/// Why the last attempt failed and what helps, for the user
+fn refusal() -> &'static str {
+    match radio::wifi_refusal() {
+        Some(WifiRefusal::Password) => "The password does not fit this network.",
+        Some(WifiRefusal::Handshake) => "Not connected. Check the password.",
+        Some(WifiRefusal::Association) => "No answer. Move closer to the router.",
+        Some(WifiRefusal::Name | WifiRefusal::Protection) => {
+            "The network has changed. Search again."
+        }
+        Some(WifiRefusal::Unsupported) => "The encryption of this network is not supported yet.",
+        None => "Unable to join this network",
+    }
+}
+/// Typing it again only helps then.
+fn password_to_blame() -> bool {
+    matches!(
+        radio::wifi_refusal(),
+        None | Some(WifiRefusal::Password | WifiRefusal::Handshake)
+    )
 }
 
 struct Profile {
@@ -252,7 +273,7 @@ impl Wireless {
         }
         if matches!(self.view, View::Details(_)) && self.known(&ap) {
             if !self.join_known(&ap, now) {
-                self.message = "Unable to join this network";
+                self.message = refusal();
             }
             return;
         }
@@ -261,7 +282,7 @@ impl Wireless {
             _ => &[],
         };
         if !radio::wifi_join(&ap, key) {
-            self.message = "Unable to join this network";
+            self.message = refusal();
             return;
         }
         self.auto = true;
@@ -281,9 +302,8 @@ impl Wireless {
         }
         if let Some((profile, remember)) = self.pending.take() {
             if !self.current(&profile.ap) {
-                // Ask again, most likely the password was wrong.
-                if profile.ap.security.personal() {
-                    self.message = "Could not connect. Check the password.";
+                self.message = refusal();
+                if profile.ap.security.personal() && password_to_blame() {
                     self.view = View::Prompt { ap: profile.ap, key: Secret::new(), remember };
                 }
             } else if remember {
@@ -386,7 +406,7 @@ impl Wireless {
             && self.status.state == WifiState::Disconnected
             && self.message.is_empty()
         {
-            self.message = "Connection failed";
+            self.message = refusal();
         }
         if old == WifiState::Scanning && self.status.state == WifiState::Disconnected
             || self.status.connected && changed
