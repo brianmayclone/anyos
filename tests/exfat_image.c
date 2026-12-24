@@ -28,6 +28,19 @@ static void filename_limits(void) {
     assert(exfat_encode_name("\xf4\x90\x80\x80", units) == -1);
 }
 
+static void forbidden_characters(void) {
+    const char *name = "File::Find\\x2d \"a\" <b>|c?*\t.gz";
+    char decoded[3 * 255 + 1];
+    uint16_t units[255];
+    int n = exfat_encode_name(name, units);
+    assert(n == (int)strlen(name) && units[4] == 0xf03a && units[10] == 0xf05c);
+    for (int i = 0; i < n; ++i) assert(units[i] >= 0x20 && (units[i] > 0x7f || !strchr("\"*:<>?\\|", units[i])));
+    assert(exfat_decode_name(units, n, decoded) && !strcmp(decoded, name));
+    // Names written before, and other characters of the private area.
+    const uint16_t old[] = {'a', ':', 'b', 0xf041, 0xf03a};
+    assert(exfat_decode_name(old, 5, decoded) && !strcmp(decoded, "a:b\xef\x81\x81:"));
+}
+
 static void filename_roundtrip(void) {
     // The rocket spans two FileName entries (UTF-16 units 14 and 15).
     const char *name = "Grüße aus Köln🚀";
@@ -65,7 +78,7 @@ static void directory_sizes(void) {
     uint32_t full = exfat_create_dir(&fs, 0, "full", 0, 0, 0755, 0);
     for (int i = 0; i < 100; ++i) {
         char name[40];
-        snprintf(name, sizeof(name), "a file with a longer name %d", i);
+        snprintf(name, sizeof(name), "a file: longer name? %d", i);
         exfat_add_file(&fs, full, name, (const uint8_t *)"ok", 2, 0, 0, 0644, 0);
     }
     exfat_add_file(&fs, 0, "no data", (const uint8_t *)"", 0, 0, 0, 0644, 0);
@@ -97,6 +110,7 @@ int main(void) {
     filename_limits();
     directory_sizes();
     filename_roundtrip();
+    forbidden_characters();
     const size_t high = (size_t)8 << 30;
     const size_t length = high + 8192;
     uint8_t *image = mmap(NULL, length, PROT_READ | PROT_WRITE,

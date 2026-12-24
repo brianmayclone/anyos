@@ -263,6 +263,13 @@ static uint16_t exfat_entry_set_checksum(const uint8_t *data, uint32_t len)
     return checksum;
 }
 
+/* exFAT forbids these characters in names, Linux programs use them. As in the
+ * kernel driver they are stored as U+F000 plus the character. */
+static int exfat_forbidden(uint32_t cp)
+{
+    return cp && cp < 0x80 && (cp < 0x20 || strchr("\"*:<>?\\|", (int)cp));
+}
+
 /* exFAT limits a component to 255 UTF-16 code units, not UTF-8 bytes.
  * Reject unrepresentable names rather than truncating two names to one. */
 static int exfat_encode_name(const char *name, uint16_t *out)
@@ -296,7 +303,7 @@ static int exfat_encode_name(const char *name, uint16_t *out)
             out[n++] = (uint16_t)(0xd800 + (cp >> 10));
             cp = 0xdc00 + (cp & 1023);
         }
-        out[n++] = (uint16_t)cp;
+        out[n++] = (uint16_t)(exfat_forbidden(cp) ? 0xf000 | cp : cp);
     }
     return n;
 }
@@ -313,6 +320,7 @@ static int exfat_decode_name(const uint16_t *units, unsigned count, char *out)
         } else if (cp >= 0xdc00 && cp <= 0xdfff) {
             return 0;
         }
+        if ((cp & 0xf000) == 0xf000 && exfat_forbidden(cp & 0xfff)) cp &= 0xfff;
         if (cp < 0x80) {
             *out++ = (char)cp;
             continue;

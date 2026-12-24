@@ -773,6 +773,20 @@ impl ExFatReadPlan {
     }
 }
 
+/// exFAT forbids these characters in names, Linux programs use them. As in
+/// Cygwin and WSL they are stored as U+F000 plus the character.
+fn allowed_unit(unit: u16) -> u16 {
+    match unit {
+        1..=0x1F | 0x22 | 0x2A | 0x3A | 0x3C | 0x3E | 0x3F | 0x5C | 0x7C => 0xF000 | unit,
+        _ => unit,
+    }
+}
+
+fn plain_unit(unit: u16) -> u16 {
+    let plain = unit & 0xFFF;
+    if unit & 0xF000 == 0xF000 && allowed_unit(plain) == unit { plain } else { unit }
+}
+
 impl ExFatFs {
     /// Returns (total_bytes, free_bytes) for this filesystem.
     pub fn fs_stats(&self) -> (u64, u64) {
@@ -1927,7 +1941,7 @@ impl ExFatFs {
         for ch in name.chars() {
             let mut buf = [0u16; 2];
             let encoded = ch.encode_utf16(&mut buf);
-            out.extend_from_slice(encoded);
+            out.extend(encoded.iter().map(|&unit| allowed_unit(unit)));
         }
         out
     }
@@ -1936,7 +1950,7 @@ impl ExFatFs {
         let mut out = String::new();
         let mut i = 0;
         while i < name.len() {
-            let ch = name[i];
+            let ch = plain_unit(name[i]);
             if (0xD800..=0xDBFF).contains(&ch) {
                 if i + 1 >= name.len() {
                     return None;
@@ -1964,7 +1978,8 @@ impl ExFatFs {
             return false;
         }
         for (i, &ch) in utf16.iter().enumerate() {
-            if Self::upcase(ch) != Self::upcase(rhs[i]) {
+            // Older volumes hold forbidden characters as they are.
+            if Self::upcase(allowed_unit(ch)) != Self::upcase(allowed_unit(rhs[i])) {
                 return false;
             }
         }
@@ -2266,7 +2281,7 @@ impl ExFatFs {
         let mut s = String::new();
         let mut i = 0;
         while i < chars.len() {
-            let ch = chars[i];
+            let ch = plain_unit(chars[i]);
             if ch == 0 {
                 break;
             }
