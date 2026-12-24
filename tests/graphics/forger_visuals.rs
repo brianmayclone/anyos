@@ -403,3 +403,32 @@ fn glass_and_parts_of_circuits_have_their_own_passes() {
     assert_eq!(parts.vertices.len(), parts.vertex_count as usize * mesh::FLOATS_PER_VERTEX);
     assert!(parts.vertices.iter().all(|v| v.is_finite()));
 }
+
+#[test]
+fn seasons_recolour_only_green_and_snow_covers_only_tops() {
+    use textures::*;
+    let plain = generate_atlas().color;
+    let still = [[1.0, 1.0, 1.0, 0.0]; 2];
+    let mean = |pixels: &[u8], id: u8| {
+        let (u, v, _, _) = block_uv(id);
+        let (x0, y0) = ((u * ATLAS_W as f32) as usize, (v * ATLAS_H as f32) as usize);
+        let mut sum = [0u32; 3];
+        for y in y0..y0 + TEX_SIZE {
+            for x in x0..x0 + TEX_SIZE {
+                for k in 0..3 {
+                    sum[k] += pixels[(y * ATLAS_W + x) * 4 + k] as u32;
+                }
+            }
+        }
+        sum.map(|s| s / (TEX_SIZE * TEX_SIZE) as u32)
+    };
+    assert_eq!(seasonal(&plain, &still, 0.0), plain);
+    let autumn = seasonal(&plain, &[[1.35, 1.05, 0.34, 0.6], [2.05, 0.78, 0.14, 0.92]], 0.0);
+    let leaves = mean(&autumn, block::LEAVES);
+    assert!(leaves[0] > leaves[1], "{leaves:?}");
+    let winter = seasonal(&plain, &still, 1.0);
+    assert!(mean(&winter, block::GRASS).iter().all(|&c| c > 190));
+    for id in [block::STONE, block::DIRT, block::LEAVES, block::WOOD_PLANKS] {
+        assert_eq!(mean(&winter, id), mean(&plain, id));
+    }
+}
