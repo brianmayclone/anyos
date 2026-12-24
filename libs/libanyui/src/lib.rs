@@ -3725,6 +3725,21 @@ pub extern "C" fn anyui_drag_set_payload(
     }
 }
 
+/// Begin a drag from `id` now, for sources that decide themselves when a
+/// movement becomes a drag. The left button has to be down on that control.
+/// Returns 1 on success. Install the payload right afterwards; EVENT_DRAG_END
+/// tells the result, and no mouse-up follows. DRAG_START is not sent.
+#[no_mangle]
+pub extern "C" fn anyui_drag_begin(id: ControlId) -> u32 {
+    let st = state();
+    if st.drag.is_some() || st.pressed != Some(id) || st.pressed_button & 1 == 0 {
+        return 0;
+    }
+    let (x, y) = (st.press_mouse_x, st.press_mouse_y);
+    event_loop::begin_drag_session(st, id, x, y);
+    1
+}
+
 /// Read the current drag payload's raw bytes into `buf`. Returns the total
 /// length (not the number copied — use `min(return, cap)` to know the
 /// copied slice). Writes the payload's format to `*format_out` when

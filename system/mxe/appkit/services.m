@@ -28,14 +28,6 @@ static char areas_key;
 - (NSAppearance *)effectiveAppearance { return [NSAppearance currentDrawingAppearance]; } - (NSAppearance *)appearance { return nil; } - (void)setAppearance:(NSAppearance *)a { }
 - (id)animator { return self; }
 @end
-static char drag_key;
-@implementation NSView (NSDragging)
-- (NSArray *)registeredDraggedTypes { NSArray *a = objc_getAssociatedObject(self, &drag_key); return a ? a : [NSArray array]; } - (void)registerForDraggedTypes:(NSArray *)a { objc_setAssociatedObject(self, &drag_key, a, OBJC_ASSOCIATION_COPY_NONATOMIC); } - (void)unregisterDraggedTypes { [self registerForDraggedTypes:nil]; }
-- (NSScrollView *)enclosingScrollView { NSView *v = self; while (v && ![v isKindOfClass:[NSScrollView class]]) v = v->_superview; return (NSScrollView *)v; }
-@end
-@implementation NSWindow (NSDragging)
-- (void)registerForDraggedTypes:(NSArray *)a { [_content registerForDraggedTypes:a]; } - (void)unregisterDraggedTypes { [_content unregisterDraggedTypes]; }
-@end
 @implementation NSWindow (NSAnimator)
 - (id)animator { return self; }
 @end

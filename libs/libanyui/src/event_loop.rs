@@ -1954,8 +1954,10 @@ pub fn run_once() -> u32 {
                     // Source-side: [EVT, src_window_id, completed, negotiated_effect, 0]
                     // The drag ended (either by drop or cancel). Tear down
                     // the source-side session and the SHM bridge.
-                    if let Some(drag) = st.drag.as_ref() {
+                    if let Some(drag) = st.drag.as_mut() {
                         let source_id = drag.source_id;
+                        // `anyui_drag_get_effect` tells the source what came of it.
+                        drag.negotiated_effect = if ev[2] != 0 { ev[3] } else { 0 };
                         fire_event_callback(
                             &st.controls,
                             source_id,
@@ -2690,6 +2692,26 @@ fn set_drop_hover(controls: &mut [Box<dyn Control>], id: ControlId, hovered: boo
     }
 }
 
+/// The source of a drag has no payload yet, so nobody else knows of it.
+pub(crate) fn begin_drag_session(st: &mut crate::AnyuiState, source_id: ControlId, mx: i32, my: i32) {
+    st.drag = Some(crate::DragSession {
+        source_id,
+        target_id: None,
+        data: Vec::new(),
+        // Default to text + copy|move. The source's DRAG_START callback can
+        // override these via anyui_drag_set_payload / anyui_drag_set_text.
+        format: crate::dnd::DND_FORMAT_TEXT,
+        allowed_effects: crate::dnd::DND_EFFECT_COPY | crate::dnd::DND_EFFECT_MOVE,
+        negotiated_effect: crate::dnd::DND_EFFECT_NONE,
+        target_accepted: false,
+        pointer_x: mx,
+        pointer_y: my,
+        modifiers: dnd_modifier_bits(st),
+        bridge: None,
+        accept_modifiers: 0,
+    });
+}
+
 fn maybe_begin_drag(
     st: &mut crate::AnyuiState,
     win_id: ControlId,
@@ -2726,22 +2748,7 @@ fn maybe_begin_drag(
         }
     };
 
-    st.drag = Some(crate::DragSession {
-        source_id,
-        target_id: None,
-        data: Vec::new(),
-        // Default to text + copy|move. The source's DRAG_START callback can
-        // override these via anyui_drag_set_payload / anyui_drag_set_text.
-        format: crate::dnd::DND_FORMAT_TEXT,
-        allowed_effects: crate::dnd::DND_EFFECT_COPY | crate::dnd::DND_EFFECT_MOVE,
-        negotiated_effect: crate::dnd::DND_EFFECT_NONE,
-        target_accepted: false,
-        pointer_x: mx,
-        pointer_y: my,
-        modifiers: dnd_modifier_bits(st),
-        bridge: None,
-        accept_modifiers: 0,
-    });
+    begin_drag_session(st, source_id, mx, my);
     fire_event_callback(&st.controls, source_id, control::EVENT_DRAG_START, pending);
 
     // Switch cursor to Move while dragging (see cursors::CursorShape::Move = 5).

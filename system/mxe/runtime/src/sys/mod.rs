@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod digest;
 pub mod errno;
 pub mod extra;
+pub mod names;
 pub mod fs;
 pub mod image;
 pub mod kqueue;

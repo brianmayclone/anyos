@@ -1020,7 +1020,10 @@ _CFStringFileSystemRepresentationError _CFStringGetFileSystemRepresentationWithE
         return _kCFStringFileSystemRepresentationErrorBufferFull; // Since we're using UTF-8, the byte length is never shorter than the char length. Also, it filters out 0 == maxBufLen
     }
 
-    if (NULL == characters) {
+    // MXE: names stay as they are, the runtime finds files under either form.
+    if (CFStringGetBytes(string, CFRangeMake(0, length), kCFStringEncodingUTF8, 0, false, (UInt8 *)buffer, maxBufLen, &usedBufLen) == length) {
+        buffer += usedBufLen;
+    } else if (NULL == characters) {
         UTF16Char charactersBuffer[MAX_STACK_BUFFER_LEN];
         CFRange range = CFRangeMake(0, 0);
         const char *bytes = CFStringGetCStringPtr(string, __CFStringGetEightBitStringEncoding());

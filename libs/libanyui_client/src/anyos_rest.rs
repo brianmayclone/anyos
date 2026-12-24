@@ -287,6 +287,7 @@ struct AnyuiLib {
     drag_set_text: extern "C" fn(*const u8, u32),
     drag_get_text: extern "C" fn(*mut u8, u32) -> u32,
     set_drop_formats: extern "C" fn(u32, u32),
+    drag_begin: extern "C" fn(u32) -> u32,
     drag_set_payload: extern "C" fn(u32, *const u8, u32, u32),
     drag_set_image: extern "C" fn(*const u32, u32, u32, i32, i32) -> u32,
     drag_get_payload: extern "C" fn(*mut u8, u32, *mut u32) -> u32,
@@ -690,6 +691,7 @@ pub fn init() -> bool {
             drag_set_text: resolve(&handle, "anyui_drag_set_text"),
             drag_get_text: resolve(&handle, "anyui_drag_get_text"),
             set_drop_formats: resolve(&handle, "anyui_set_drop_formats"),
+            drag_begin: resolve(&handle, "anyui_drag_begin"),
             drag_set_payload: resolve(&handle, "anyui_drag_set_payload"),
             drag_set_image: resolve(&handle, "anyui_drag_set_image"),
             drag_get_payload: resolve(&handle, "anyui_drag_get_payload"),
@@ -1556,6 +1558,14 @@ pub const fn dnd_format_mask(fmt: u32) -> u32 {
     } else {
         1u32 << (fmt & 31)
     }
+}
+
+/// Begin a drag from `control` now, while the left button is down on it. For
+/// sources that decide themselves when a movement becomes a drag. Install the
+/// payload right afterwards. The control gets EVENT_DRAG_END but no mouse-up;
+/// `drag_effect()` tells then what the target did.
+pub fn drag_begin(control: &impl Widget) -> bool {
+    (lib().drag_begin)(control.id()) != 0
 }
 
 /// Install a typed payload on the currently active drag session. Call from

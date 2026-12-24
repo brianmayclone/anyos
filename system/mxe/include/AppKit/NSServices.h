@@ -214,13 +214,6 @@ APPKIT_EXTERN NSString *const NSDocumentTypeDocumentAttribute, *const NSPlainTex
 @interface NSAttributedString (NSAttributedStringDocumentFormats)
 - (nullable instancetype)initWithData:(NSData *)d options:(nullable NSDictionary *)o documentAttributes:(NSDictionary *_Nullable *_Nullable)a error:(NSError **)e; - (nullable instancetype)initWithURL:(NSURL *)u options:(nullable NSDictionary *)o documentAttributes:(NSDictionary *_Nullable *_Nullable)a error:(NSError **)e; - (nullable instancetype)initWithRTF:(NSData *)d documentAttributes:(NSDictionary *_Nullable *_Nullable)a;
 @end
-// Dropping things on a view. Nothing can be dragged between programs yet.
-typedef NS_OPTIONS(NSUInteger, NSDragOperation) { NSDragOperationNone, NSDragOperationCopy = 1, NSDragOperationLink = 2, NSDragOperationGeneric = 4, NSDragOperationPrivate = 8, NSDragOperationMove = 16, NSDragOperationDelete = 32, NSDragOperationEvery = NSUIntegerMax };
-@interface NSView (NSDragging)
-@property (readonly, copy) NSArray<NSString *> *registeredDraggedTypes;
-- (void)registerForDraggedTypes:(NSArray<NSString *> *)a; - (void)unregisterDraggedTypes;
-@property (readonly, nullable) NSScrollView *enclosingScrollView;
-@end
 NS_ASSUME_NONNULL_END
 NS_ASSUME_NONNULL_BEGIN
 typedef NS_OPTIONS(NSUInteger, NSFontTraitMask) { NSItalicFontMask = 1, NSBoldFontMask = 2, NSUnboldFontMask = 4, NSNonStandardCharacterSetFontMask = 8, NSNarrowFontMask = 16, NSExpandedFontMask = 32, NSCondensedFontMask = 64, NSSmallCapsFontMask = 128, NSPosterFontMask = 256, NSCompressedFontMask = 512, NSFixedPitchFontMask = 1024, NSUnitalicFontMask = 1 << 24 };

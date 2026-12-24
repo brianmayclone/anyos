@@ -1,5 +1,5 @@
 //! Files and directories.
-use super::{bits, bits_back, errno, get, put, place};
+use super::{bits, bits_back, errno, get, names, put, place};
 use std::ffi::{c_char, c_int, c_long, c_void, CStr};
 
 const OPEN: &[(u32, u32)] = &[
@@ -194,7 +194,7 @@ unsafe fn put_statfs(out: *mut u8, s: &libc::statfs) {
 }
 pub unsafe extern "C" fn statfs(path: *const c_char, out: *mut u8) -> c_int {
     let mut s = std::mem::zeroed();
-    let r = libc::statfs(path, &mut s);
+    let r = names::with(path, |path| libc::statfs(path, &mut s));
     if r == 0 {
         put_statfs(out, &s);
     }
@@ -216,33 +216,33 @@ pub unsafe extern "C" fn access(path: *const c_char, mode: c_int) -> c_int {
     place::with(path, |path| libc::access(path, mode))
 }
 pub unsafe extern "C" fn fchmodat(dir: c_int, path: *const c_char, mode: u16, flags: c_int) -> c_int {
-    libc::fchmodat(at_fd(dir), path, mode as u32, at_flags(flags))
+    names::with(path, |path| libc::fchmodat(at_fd(dir), path, mode as u32, at_flags(flags)))
 }
 pub unsafe extern "C" fn fchownat(dir: c_int, path: *const c_char, uid: u32, gid: u32, flags: c_int) -> c_int {
-    libc::fchownat(at_fd(dir), path, uid, gid, at_flags(flags))
+    names::with(path, |path| libc::fchownat(at_fd(dir), path, uid, gid, at_flags(flags)))
 }
 pub unsafe extern "C" fn unlinkat(dir: c_int, path: *const c_char, flags: c_int) -> c_int {
-    libc::unlinkat(at_fd(dir), path, at_flags(flags))
+    names::with(path, |path| libc::unlinkat(at_fd(dir), path, at_flags(flags)))
 }
 pub unsafe extern "C" fn linkat(from: c_int, a: *const c_char, to: c_int, b: *const c_char, flags: c_int) -> c_int {
-    libc::linkat(at_fd(from), a, at_fd(to), b, at_flags(flags))
+    names::with(a, |a| names::with(b, |b| libc::linkat(at_fd(from), a, at_fd(to), b, at_flags(flags))))
 }
 pub unsafe extern "C" fn symlinkat(target: *const c_char, dir: c_int, path: *const c_char) -> c_int {
-    libc::symlinkat(target, at_fd(dir), path)
+    names::with(path, |path| libc::symlinkat(target, at_fd(dir), path))
 }
 pub unsafe extern "C" fn readlinkat(dir: c_int, path: *const c_char, out: *mut c_char, len: usize) -> isize {
-    libc::readlinkat(at_fd(dir), path, out, len)
+    names::with(path, |path| libc::readlinkat(at_fd(dir), path, out, len))
 }
 pub unsafe extern "C" fn mkdirat(dir: c_int, path: *const c_char, mode: u16) -> c_int {
-    libc::mkdirat(at_fd(dir), path, mode as u32)
+    names::with(path, |path| libc::mkdirat(at_fd(dir), path, mode as u32))
 }
 pub unsafe extern "C" fn renameat(from: c_int, a: *const c_char, to: c_int, b: *const c_char) -> c_int {
-    libc::renameat(at_fd(from), a, at_fd(to), b)
+    names::with(a, |a| names::with(b, |b| libc::renameat(at_fd(from), a, at_fd(to), b)))
 }
 pub unsafe extern "C" fn renameatx_np(from: c_int, a: *const c_char, to: c_int, b: *const c_char, flags: u32) -> c_int {
     // RENAME_SWAP and RENAME_EXCL
     let flags = bits(flags, &[(2, 2), (4, 1)]);
-    libc::syscall(libc::SYS_renameat2, at_fd(from), a, at_fd(to), b, flags) as c_int
+    names::with(a, |a| names::with(b, |b| libc::syscall(libc::SYS_renameat2, at_fd(from), a, at_fd(to), b, flags) as c_int))
 }
 pub unsafe extern "C" fn renamex_np(a: *const c_char, b: *const c_char, flags: u32) -> c_int {
     renameatx_np(-2, a, -2, b, flags)
@@ -264,7 +264,7 @@ unsafe fn times(times: *const libc::timespec) -> Option<[libc::timespec; 2]> {
 }
 pub unsafe extern "C" fn utimensat(dir: c_int, path: *const c_char, t: *const libc::timespec, flags: c_int) -> c_int {
     let t = times(t);
-    libc::utimensat(at_fd(dir), path, t.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()), at_flags(flags))
+    names::with(path, |path| libc::utimensat(at_fd(dir), path, t.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()), at_flags(flags)))
 }
 pub unsafe extern "C" fn futimens(fd: c_int, t: *const libc::timespec) -> c_int {
     let t = times(t);
@@ -276,11 +276,11 @@ unsafe fn timevals(t: *const u8) -> Option<[libc::timeval; 2]> {
 }
 pub unsafe extern "C" fn utimes(path: *const c_char, t: *const u8) -> c_int {
     let t = timevals(t);
-    libc::utimes(path, t.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()))
+    names::with(path, |path| libc::utimes(path, t.as_ref().map_or(std::ptr::null(), |t| t.as_ptr())))
 }
 /// Two times in seconds, the same on both systems.
 pub unsafe extern "C" fn utime(path: *const c_char, t: *const libc::utimbuf) -> c_int {
-    libc::utime(path, t)
+    names::with(path, |path| libc::utime(path, t))
 }
 pub unsafe extern "C" fn futimes(fd: c_int, t: *const u8) -> c_int {
     let t = timevals(t);
@@ -290,10 +290,10 @@ pub unsafe extern "C" fn futimes(fd: c_int, t: *const u8) -> c_int {
 const PATH_MAX: usize = 1024;
 pub unsafe extern "C" fn realpath(path: *const c_char, out: *mut c_char) -> *mut c_char {
     if out.is_null() {
-        return libc::realpath(path, out);
+        return names::with(path, |path| libc::realpath(path, out));
     }
     // The buffer of the program is only 1024 bytes long.
-    let full = libc::realpath(path, std::ptr::null_mut());
+    let full = names::with(path, |path| libc::realpath(path, std::ptr::null_mut()));
     if full.is_null() {
         return full;
     }
@@ -311,7 +311,7 @@ pub unsafe extern "C" fn realpath(path: *const c_char, out: *mut c_char) -> *mut
 
 pub unsafe extern "C" fn pathconf(path: *const c_char, name: c_int) -> c_long {
     // The first nine names are the same with a different base.
-    if (1..=9).contains(&name) { libc::pathconf(path, name - 1) } else { errno::fail(libc::EINVAL) as c_long }
+    if (1..=9).contains(&name) { names::with(path, |path| libc::pathconf(path, name - 1)) } else { errno::fail(libc::EINVAL) as c_long }
 }
 pub unsafe extern "C" fn fpathconf(fd: c_int, name: c_int) -> c_long {
     if (1..=9).contains(&name) { libc::fpathconf(fd, name - 1) } else { errno::fail(libc::EINVAL) as c_long }

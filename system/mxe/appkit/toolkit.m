@@ -44,8 +44,6 @@ CURSOR(busyButClickableCursor) CURSOR(_helpCursor) CURSOR(_windowResizeEastWestC
 NUMBER(NSUInteger, focusRingType, setFocusRingType, numberWithUnsignedInteger, 0) NUMBER(NSUInteger, allowedTouchTypes, setAllowedTouchTypes, numberWithUnsignedInteger, 0) NUMBER(BOOL, wantsBestResolutionOpenGLSurface, setWantsBestResolutionOpenGLSurface, numberWithBool, YES) NUMBER(BOOL, acceptsTouchEvents, setAcceptsTouchEvents, numberWithBool, NO) NUMBER(BOOL, wantsRestingTouches, setWantsRestingTouches, numberWithBool, NO)
 - (NSSize)convertSizeToBacking:(NSSize)s { return [self convertRectToBacking:NSMakeRect(0, 0, s.width, s.height)].size; } - (NSSize)convertSizeFromBacking:(NSSize)s { NSSize k = [self convertSizeToBacking:NSMakeSize(1, 1)]; return NSMakeSize(s.width / k.width, s.height / k.height); } - (NSPoint)convertPointToBacking:(NSPoint)p { return [self convertRectToBacking:NSMakeRect(p.x, p.y, 0, 0)].origin; } - (NSPoint)convertPointFromBacking:(NSPoint)p { NSSize k = [self convertSizeToBacking:NSMakeSize(1, 1)]; return NSMakePoint(p.x / k.width, p.y / k.height); }
 - (NSView *)nextValidKeyView { NSView *v = [self nextKeyView]; for (int i = 0; v && v != self && i < 1000 && ![v acceptsFirstResponder]; i++) v = [v nextKeyView]; return v == self ? nil : v; } - (NSView *)previousValidKeyView { return nil; }
-// Nothing can be dragged out of a window yet.
-- (id)beginDraggingSessionWithItems:(NSArray *)i event:(NSEvent *)e source:(id)s { return nil; } - (void)dragImage:(NSImage *)i at:(NSPoint)p offset:(NSSize)o event:(NSEvent *)e pasteboard:(NSPasteboard *)b source:(id)s slideBack:(BOOL)y {}
 @end
 
 @implementation NSWindow (NSToolkit)

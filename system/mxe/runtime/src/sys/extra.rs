@@ -1,6 +1,6 @@
 //! Attributes of files, call chains, numbers for names, and older functions
 //! that larger programs still use.
-use super::{errno, place, share::Pair32};
+use super::{errno, names, place, share::Pair32};
 use std::ffi::{c_char, c_int, c_long, c_ulong, c_void, CStr, CString};
 use std::sync::atomic::{fence, AtomicU32, Ordering::SeqCst};
 
@@ -32,16 +32,18 @@ pub unsafe extern "C" fn fsetxattr(fd: c_int, name: *const c_char, value: *const
 }
 pub unsafe extern "C" fn getxattr(path: *const c_char, name: *const c_char, value: *mut c_void, size: usize, _position: u32, options: c_int) -> isize {
     let name = owned(name);
-    found(if options & NO_FOLLOW != 0 { libc::lgetxattr(path, name.as_ptr(), value, size) } else { libc::getxattr(path, name.as_ptr(), value, size) })
+    names::with(path, |path| found(if options & NO_FOLLOW != 0 { libc::lgetxattr(path, name.as_ptr(), value, size) } else { libc::getxattr(path, name.as_ptr(), value, size) }))
 }
 pub unsafe extern "C" fn fgetxattr(fd: c_int, name: *const c_char, value: *mut c_void, size: usize, _position: u32, _options: c_int) -> isize {
     found(libc::fgetxattr(fd, owned(name).as_ptr(), value, size))
 }
 pub unsafe extern "C" fn removexattr(path: *const c_char, name: *const c_char, options: c_int) -> c_int {
     let name = owned(name);
-    found(if options & NO_FOLLOW != 0 { libc::lremovexattr(path, name.as_ptr()) } else { libc::removexattr(path, name.as_ptr()) })
+    names::with(path, |path| found(if options & NO_FOLLOW != 0 { libc::lremovexattr(path, name.as_ptr()) } else { libc::removexattr(path, name.as_ptr()) }))
 }
 pub unsafe extern "C" fn listxattr(path: *const c_char, out: *mut c_char, size: usize, options: c_int) -> isize {
+    let real = names::find(CStr::from_ptr(path));
+    let path = real.as_ptr();
     let ask = |b: *mut c_char, n| if options & NO_FOLLOW != 0 { libc::llistxattr(path, b, n) } else { libc::listxattr(path, b, n) };
     let n = ask(std::ptr::null_mut(), 0);
     if n <= 0 {

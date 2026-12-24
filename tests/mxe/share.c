@@ -1,5 +1,6 @@
 /* Memory and semaphores that programs share, waiting for a child by its
  * state, patterns of file names and the page that describes the processor. */
+#include <dirent.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -42,7 +43,22 @@ static void watched(void) {
     k[0].flags = EV_DELETE; CHECK(kevent(q, k, 1, 0, 0, 0) == 0); close(f); close(d); close(q); rmdir(folder);
 }
 
+// Accents: one name in two spellings, for old and new files.
+static void accents(void) {
+    static const char *const forms[][2] = {{"B\u00e4r", "Ba\u0308r"}, {"\u1ec7", "e\u0323\u0302"}, {"\ud55c\uae00", "\u1112\u1161\u11ab\u1100\u1173\u11af"}, {"\u304c", "\u304b\u3099"}};
+    char folder[] = "/tmp/mxe-names-XXXXXX", a[200], b[200]; struct stat s; CHECK(mkdtemp(folder) != 0);
+    for (int i = 0; i < 4; i++) {
+        snprintf(a, sizeof a, "%s/%s", folder, forms[i][0]); snprintf(b, sizeof b, "%s/%s", folder, forms[i][1]);
+        CHECK(mkdir(b, 0700) == 0 && stat(a, &s) == 0 && mkdir(a, 0700) == -1);
+        DIR *d = opendir(folder); int found = 0; for (struct dirent *e; (e = readdir(d));) found |= !strcmp(e->d_name, forms[i][0]); closedir(d); CHECK(found);
+        strcat(a, "/x"); strcat(b, "/y"); int f = open(b, O_CREAT | O_RDWR, 0600); CHECK(f >= 0); close(f); CHECK(rename(b, a) == 0); b[strlen(b) - 1] = 'x'; CHECK(access(b, F_OK) == 0 && unlink(b) == 0);
+        b[strlen(b) - 2] = 0; CHECK(chdir(b) == 0 && chdir("/") == 0 && rmdir(b) == 0 && stat(a, &s) == -1);
+    }
+    CHECK(rmdir(folder) == 0);
+}
+
 int main(void) {
+    accents();
     int m = shmget(0, 8192, CREATE | 0600), s = semget(0, 1, CREATE | 0600);
     CHECK(m >= 0); CHECK(s >= 0);
     volatile int *shared = shmat(m, 0, 0);

@@ -13,6 +13,7 @@ replace each other. These files were changed; most changes are marked with
 - `CFArray.c`, `CFData.c`, `CFNumber.c`, `CFString.c`, `CFRuntime.c`: classes and messages
 - `CFBundle.c`: finds the bundles of loaded frameworks
 - `CFTimeZone.c`: zones from the data of ICU
+- `CFStringEncodings.c`: file names keep their accents composed
 - `CFLocaleKeys.c`: older names of constants
 - `CFKnownLocations.c`: preferences in the home folder
 - `CFRunLoop.c`: a run with a time limit also ends when the clock shows exactly that time

@@ -83,6 +83,7 @@ PRIVATE void control_set(NSView *v, int what, int64_t value);
 PRIVATE void control_text(NSView *v, int what, NSString *t);
 // A picture for the desktop: its size, then pixels. At most as large as `most`;
 // a template takes the colour. For a control, or a segment or cell of it.
+PRIVATE void row_mark(NSTableRowView *v, int how); // where a drop goes: 1 on it, 2 above, 3 below, 0 not here
 PRIVATE NSData *picture_data(NSImage *i, NSSize most, NSColor *tint);
 PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL symbol, NSData *picture);
 @interface NSMenu (Nib)
@@ -105,10 +106,12 @@ PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL sy
   NSMutableArray *_columns, *_shown; id _source, _watcher; NSMutableIndexSet *_chosen; NSMutableDictionary *_nibs; NSArray *_sorts; NSTableHeaderView *_header; NSView *_corner; NSColor *_back, *_grid; NSString *_saved; SEL _double; CGFloat _height; NSSize _spacing;
   NSMutableDictionary *_pictures; NSImage *_picture; NSColor *_pictureTint; NSSize _pictureSize; // sent ones by row * 256 + column; what the cell just asked for shows
   NSInteger _count, _clickedRow, _clickedColumn, _light, _sizes, _look; NSTableViewColumnAutoresizingStyle _style; NSUInteger _lines; int _order;
-  BOOL _own; NSMutableDictionary *_rowViews, *_spare; NSMutableData *_tops; NSInteger _anchor; // rows made of views, see rows.m
+  BOOL _own; NSMutableDictionary *_rowViews, *_spare; NSMutableData *_tops; NSInteger _anchor, _pressed; NSPoint _press; BOOL _late; // rows made of views, see rows.m
   BOOL _stale, _newColumns, _header_used, _many, _emptyAllowed, _reorders, _resizes, _columnsChosen, _types, _stripes, _floats, _saves;
 }
 - (void)_columnsChanged;
+- (BOOL)_gives; // rows can be dragged
+- (BOOL)_drag:(NSInteger)r;
 - (NSArray *)_visible;
 - (id)_valueOf:(NSTableColumn *)c row:(NSInteger)r;
 - (NSView *)_viewOf:(NSTableColumn *)c row:(NSInteger)r;

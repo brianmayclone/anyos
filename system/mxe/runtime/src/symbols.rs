@@ -101,6 +101,7 @@ fn own(t: &mut Table) {
         "stat" => fs::stat, "stat64" => fs::stat, "lstat" => fs::lstat, "lstat64" => fs::lstat,
         "fstat" => fs::fstat, "fstat64" => fs::fstat, "fstatat" => fs::fstatat, "fstatat64" => fs::fstatat,
         "statfs" => fs::statfs, "statfs64" => fs::statfs, "fstatfs" => fs::fstatfs, "fstatfs64" => fs::fstatfs,
+        "mkdir" => names::mkdir, "rmdir" => names::rmdir, "unlink" => names::unlink, "remove" => names::remove, "chmod" => names::chmod, "chown" => names::chown, "lchown" => names::lchown, "truncate" => names::truncate, "mkfifo" => names::mkfifo, "readlink" => names::readlink, "rename" => names::rename, "link" => names::link, "symlink" => names::symlink,
         "faccessat" => fs::faccessat, "access" => fs::access, "chdir" => fs::chdir, "fnmatch" => fs::fnmatch, "fchmodat" => fs::fchmodat, "fchownat" => fs::fchownat,
         "unlinkat" => fs::unlinkat, "linkat" => fs::linkat, "symlinkat" => fs::symlinkat,
         "readlinkat" => fs::readlinkat, "mkdirat" => fs::mkdirat, "renameat" => fs::renameat,

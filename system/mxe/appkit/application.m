@@ -1,5 +1,7 @@
 // The application: its loop, events, menus and the clipboard.
 #import "view.h"
+#import "pasteboard.h"
+#import "drag.h"
 #include <crt_externs.h>
 
 NAMED(NSModalPanelRunLoopMode, "NSModalPanelRunLoopMode") NAMED(NSEventTrackingRunLoopMode, "NSEventTrackingRunLoopMode") NAMED(NSApplicationWillFinishLaunchingNotification, "NSApplicationWillFinishLaunchingNotification") NAMED(NSApplicationDidFinishLaunchingNotification, "NSApplicationDidFinishLaunchingNotification") NAMED(NSApplicationWillTerminateNotification, "NSApplicationWillTerminateNotification") NAMED(NSApplicationDidBecomeActiveNotification, "NSApplicationDidBecomeActiveNotification") NAMED(NSApplicationDidResignActiveNotification, "NSApplicationDidResignActiveNotification")
@@ -9,7 +11,7 @@ void NSBeep(void) { }
 // ---- Events
 // anyOS has Ctrl where macOS has Command, so shortcuts work as the user expects.
 NSEventModifierFlags modifiers(int m) { return (m & 1 ? NSEventModifierFlagShift : 0) | (m & 2 ? NSEventModifierFlagCommand : 0) | (m & 4 ? NSEventModifierFlagOption : 0); }
-static NSPoint pointer; static NSUInteger buttons;
+static NSPoint pointer; static NSUInteger buttons; static uint32_t held; // the canvas under the left button
 @implementation NSEvent
 - (void)dealloc { [_text release]; [_plain release]; [super dealloc]; } - (id)copyWithZone:(NSZone *)z { return [self retain]; }
 - (NSEventType)type { return _type; } - (NSEventModifierFlags)modifierFlags { return _flags; } - (NSTimeInterval)timestamp { return _time; } - (NSWindow *)window { return _window; } - (NSInteger)windowNumber { return _number; } - (NSInteger)clickCount { return _clicks; } - (NSInteger)buttonNumber { return _button; } - (NSInteger)data1 { return _one; } - (NSInteger)data2 { return _two; } - (NSPoint)locationInWindow { return _at; } - (short)subtype { return _subtype; }
@@ -39,11 +41,14 @@ static NSEvent *mouse_event(const Event *e, NSView *v) {
   static NSTimeInterval last; static NSPoint where; static NSInteger clicks; NSEvent *n = [[[NSEvent alloc] init] autorelease]; BOOL wheel = e->kind == EVENT_SCROLL; int x = wheel ? e->v[0] : e->v[1], y = wheel ? e->v[1] : e->v[2], m = wheel ? e->v[3] : e->v[3] >> 8, b = wheel ? 0 : e->v[3] & 255; n->_time = (uint32_t)e->v[4] / 1000.; n->_flags = modifiers(m); n->_window = v->_window; n->_number = [v->_window windowNumber]; n->_view = v; n->_button = b > 1 ? b - 1 : 0;
   NSRect o = v->_bounds; CGFloat kx = v->_frame.size.width > 0 ? o.size.width / v->_frame.size.width : 1, ky = v->_frame.size.height > 0 ? o.size.height / v->_frame.size.height : 1; n->_at = [v convertPoint:NSMakePoint(o.origin.x + x * kx, [v isFlipped] ? o.origin.y + y * ky : NSMaxY(o) - y * ky) toView:nil]; NSPoint s = [v->_window convertRectToScreen:NSMakeRect(n->_at.x, n->_at.y, 0, 0)].origin; n->_dx = s.x - pointer.x; n->_dy = pointer.y - s.y; pointer = s;
   if (wheel) { n->_type = NSEventTypeScrollWheel; n->_dx = 0; n->_dy = e->v[2]; return n; } int kind = b <= 1 ? 0 : b == 2 ? 1 : 2; static const NSEventType types[3][3] = {{NSEventTypeLeftMouseUp, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseDragged}, {NSEventTypeRightMouseUp, NSEventTypeRightMouseDown, NSEventTypeRightMouseDragged}, {NSEventTypeOtherMouseUp, NSEventTypeOtherMouseDown, NSEventTypeOtherMouseDragged}}; n->_type = e->v[0] == 2 && !b ? NSEventTypeMouseMoved : types[kind][e->v[0] % 3];
-  if (e->v[0] == 1) { clicks = n->_time - last < .5 && hypot(s.x - where.x, s.y - where.y) < 4 ? clicks + 1 : 1; last = n->_time; where = s; buttons |= 1u << kind; } else if (e->v[0] == 0) buttons &= ~(1u << kind); n->_clicks = e->v[0] == 2 ? 0 : clicks; return n;
+  if (e->v[0] == 1) { if (!kind) held = e->window; clicks = n->_time - last < .5 && hypot(s.x - where.x, s.y - where.y) < 4 ? clicks + 1 : 1; last = n->_time; where = s; buttons |= 1u << kind; } else if (e->v[0] == 0) buttons &= ~(1u << kind); n->_clicks = e->v[0] == 2 ? 0 : clicks; return n;
 }
 
+// The desktop has the pointer during a drag and tells no release.
+uint32_t drag_canvas(void) { return buttons & 1 ? held : 0; } void drag_pointer(NSPoint p) { pointer = p; } void drag_over(void) { buttons &= ~(NSUInteger)1; held = 0; }
+
 // ---- Loop
-static NSMutableArray *queue; static BOOL redraw, menus; static NSString *copied; static NSInteger changes; static void arrived(void); static void popup_used(int n); static void send_menu(BOOL always);
+static NSMutableArray *queue; static BOOL redraw, menus; static NSString *copied; static void arrived(void); static void popup_used(int n); static void send_menu(BOOL always);
 void redraw_later(void) { redraw = YES; CFRunLoopWakeUp(CFRunLoopGetMain()); } static BOOL asking;
 // While the menu is put together, programs set titles and marks. That is part of the answer.
 void menu_changed(void) { if (asking) return; menus = YES; redraw_later(); }
@@ -64,7 +69,8 @@ static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i)
 @end
 static void later(void (^b)(void)) { Turn *t = [[Turn alloc] init]; t->_run = [b copy]; [queue addObject:t]; [t release]; }
 static void received(const Event *event, const char *text) { opening = YES; check_later(); @autoreleasepool {
-  const Event copy = *event, *e = &copy; if (e->kind == EVENT_CLIPBOARD) { [copied release]; copied = [[NSString alloc] initWithUTF8String:text]; changes++; return; } if (e->kind == EVENT_MENU) { later(^{ if (copy.v[1]) popup_used(copy.v[0]); else [(id)NSApp _menu:copy.v[0]]; }); return; }
+  const Event copy = *event, *e = &copy; if (e->kind == EVENT_CLIPBOARD) { [copied release]; copied = [[NSString alloc] initWithUTF8String:text]; clipboard_changes++; return; } if (e->kind == EVENT_MENU) { later(^{ if (copy.v[1]) popup_used(copy.v[0]); else [(id)NSApp _menu:copy.v[0]]; }); return; }
+  if (e->kind == EVENT_DRAG) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ drag_event(&copy, t); }); return; }
   if (e->kind == EVENT_PICKED) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ NSWindow *w = [NSApp windowWithWindowNumber:copy.window]; if ([w isKindOfClass:[NSSavePanel class]]) [(NSSavePanel *)w _picked:t]; }); return; }
   for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if ([w windowNumber] == (NSInteger)e->window) { [[w retain] autorelease]; if (e->kind == EVENT_KEY) [queue addObject:key_event(e, w)]; else later(^{ [w _event:&copy]; }); return; }
   if (e->kind == EVENT_CLOSE && !e->window) { [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0]; return; }
@@ -192,30 +198,4 @@ static void send_menu(BOOL always) {
 }
 
 // ---- Clipboard
-NAMED(NSPasteboardTypeString, "public.utf8-plain-text") NAMED(NSStringPboardType, "NSStringPboardType") NAMED(NSPasteboardTypeURL, "public.url") NAMED(NSPasteboardTypeFileURL, "public.file-url") NAMED(NSPasteboardURLReadingFileURLsOnlyKey, "NSPasteboardURLReadingFileURLsOnlyKey") NAMED(NSPasteboardURLReadingContentsConformToTypesKey, "NSPasteboardURLReadingContentsConformToTypesKey")
-@implementation NSPasteboard { NSMutableDictionary *_data; BOOL _general; NSInteger _changes; }
-// The names that types had before they were type identifiers.
-NAMED(NSFilenamesPboardType, "NSFilenamesPboardType") NAMED(NSTIFFPboardType, "NeXT TIFF v4.0 pasteboard type") NAMED(NSRTFPboardType, "NeXT Rich Text Format v1.0 pasteboard type") NAMED(NSRTFDPboardType, "NeXT RTFD pasteboard type") NAMED(NSHTMLPboardType, "Apple HTML pasteboard type") NAMED(NSPDFPboardType, "Apple PDF pasteboard type") NAMED(NSPostScriptPboardType, "NeXT Encapsulated PostScript v1.2 pasteboard type") NAMED(NSColorPboardType, "NSColor pasteboard type") NAMED(NSFontPboardType, "NeXT font pasteboard type") NAMED(NSRulerPboardType, "NeXT ruler pasteboard type") NAMED(NSTabularTextPboardType, "NeXT tabular text pasteboard type") NAMED(NSMultipleTextSelectionPboardType, "NSMultipleTextSelectionPboardType") NAMED(NSVCardPboardType, "NeXT VCard pasteboard type") NAMED(NSInkTextPboardType, "NeXT Ink Text pasteboard type") NAMED(NSURLPboardType, "Apple URL pasteboard type") NAMED(NSFilesPromisePboardType, "Apple files promise pasteboard type")
-static NSString *type(NSString *t) {
-  static NSDictionary *now; if (!now) now = [[NSDictionary alloc] initWithObjectsAndKeys:NSPasteboardTypeString, NSStringPboardType, @"public.tiff", NSTIFFPboardType, @"public.rtf", NSRTFPboardType, @"com.apple.flat-rtfd", NSRTFDPboardType, @"public.html", NSHTMLPboardType, @"com.adobe.pdf", NSPDFPboardType, @"com.apple.cocoa.pasteboard.color", NSColorPboardType, NSPasteboardTypeURL, NSURLPboardType, nil];
-  NSString *n = [now objectForKey:t]; return n ? n : t;
-}
-+ (NSPasteboard *)generalPasteboard { static NSPasteboard *p; if (!p) { p = [[NSPasteboard alloc] init]; p->_general = YES; } return p; }
-+ (NSPasteboard *)pasteboardWithName:(NSString *)n { static NSMutableDictionary *all; if (!all) all = [[NSMutableDictionary alloc] init]; NSPasteboard *p = [all objectForKey:n]; if (!p) { p = [[[NSPasteboard alloc] init] autorelease]; [all setObject:p forKey:n]; } return p; }
-- (id)init { if ((self = [super init])) _data = [[NSMutableDictionary alloc] init]; return self; } - (void)dealloc { [_data release]; [super dealloc]; }
-// Text that another program has copied replaces everything.
-- (void)_refresh { if (!_general || !copied) return; [_data removeAllObjects]; [_data setObject:[copied dataUsingEncoding:NSUTF8StringEncoding] forKey:NSPasteboardTypeString]; [copied release]; copied = nil; }
-- (NSInteger)changeCount { return _changes + (_general ? changes : 0); } - (NSArray *)types { [self _refresh]; return [_data allKeys]; }
-- (NSInteger)clearContents { [self _refresh]; [_data removeAllObjects]; _changes++; return [self changeCount]; } - (NSInteger)declareTypes:(NSArray *)t owner:(id)o { return [self clearContents]; }
-- (BOOL)setData:(NSData *)d forType:(NSPasteboardType)t { [self _refresh]; if (!d) return NO; t = type(t); [_data setObject:[[d copy] autorelease] forKey:t]; if (_general && [t isEqual:NSPasteboardTypeString]) display_send(MESSAGE_CLIPBOARD, 0, [d bytes], [d length]); return YES; }
-- (NSData *)dataForType:(NSPasteboardType)t { [self _refresh]; return [_data objectForKey:type(t)]; } - (BOOL)setString:(NSString *)s forType:(NSPasteboardType)t { return [self setData:[s dataUsingEncoding:NSUTF8StringEncoding] forType:t]; } - (NSString *)stringForType:(NSPasteboardType)t { NSData *d = [self dataForType:t]; return d ? [[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] autorelease] : nil; }
-- (NSPasteboardType)availableTypeFromArray:(NSArray *)a { [self _refresh]; for (NSString *t in a) if ([_data objectForKey:type(t)]) return t; return nil; }
-// Objects that a pasteboard can hold here: texts, addresses, files.
-- (NSArray *)_found:(NSArray *)classes files:(BOOL)only { [self _refresh]; NSMutableArray *a = [NSMutableArray array]; NSString *f = [self stringForType:NSPasteboardTypeFileURL], *u = [self stringForType:NSPasteboardTypeURL], *s = [self stringForType:NSPasteboardTypeString]; if ([classes containsObject:[NSURL class]]) { NSURL *x = f ? [NSURL URLWithString:f] : !only && (u || [s rangeOfString:@"://"].location != NSNotFound || [s hasPrefix:@"magnet:"]) ? [NSURL URLWithString:u ? u : s] : nil; if (x) [a addObject:x]; } if (![a count] && s && [classes containsObject:[NSString class]]) [a addObject:s]; return a; }
-- (id)propertyListForType:(NSString *)t { NSData *d = [self dataForType:t]; return d ? [NSPropertyListSerialization propertyListWithData:d options:0 format:NULL error:NULL] : nil; } - (BOOL)setPropertyList:(id)o forType:(NSString *)t { return o && [self setData:[NSPropertyListSerialization dataWithPropertyList:o format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL] forType:t]; }
-- (NSArray *)readObjectsForClasses:(NSArray *)c options:(NSDictionary *)o { return [self _found:c files:[[o objectForKey:NSPasteboardURLReadingFileURLsOnlyKey] boolValue]]; } - (BOOL)canReadObjectForClasses:(NSArray *)c options:(NSDictionary *)o { return [[self readObjectsForClasses:c options:o] count] != 0; }
-- (BOOL)writeObjects:(NSArray *)a { BOOL any = NO; for (id o in a) { if ([o isKindOfClass:[NSURL class]]) { any = [self setString:[o absoluteString] forType:[o isFileURL] ? NSPasteboardTypeFileURL : NSPasteboardTypeURL]; if (![o isFileURL]) [self setString:[o absoluteString] forType:NSPasteboardTypeString]; } else if ([o isKindOfClass:[NSString class]]) any = [self setString:o forType:NSPasteboardTypeString]; else if ([o isKindOfClass:[NSAttributedString class]]) any = [self setString:[o string] forType:NSPasteboardTypeString]; } return any; }
-@end
-@implementation NSURL (NSPasteboardSupport)
-+ (NSURL *)URLFromPasteboard:(NSPasteboard *)p { return [[p readObjectsForClasses:[NSArray arrayWithObject:[NSURL class]] options:nil] firstObject]; }
-@end
+NSInteger clipboard_changes; NSString *clipboard_arrived(void) { NSString *s = [copied autorelease]; copied = nil; return s; }

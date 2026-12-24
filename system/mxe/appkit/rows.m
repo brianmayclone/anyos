@@ -9,7 +9,7 @@
 - (NSView *)hitTest:(NSPoint)p { return nil; } - (void)mouseDown:(NSEvent *)e { [super mouseDown:e]; } - (void)rightMouseDown:(NSEvent *)e { [super rightMouseDown:e]; }
 @end
 
-@interface NSTableRowView () { @public BOOL _on, _dim, _grouped, _odd; NSInteger _light; NSColor *_back; NSMutableDictionary *_cells; NSButton *_triangle; MXEGlass *_glass; }
+@interface NSTableRowView () { @public BOOL _on, _dim, _grouped, _odd; NSInteger _light; int _mark; NSColor *_back; NSMutableDictionary *_cells; NSButton *_triangle; MXEGlass *_glass; }
 @end
 @implementation NSTableRowView
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _cells = [[NSMutableDictionary alloc] init]; _glass = [[[MXEGlass alloc] initWithFrame:NSMakeRect(0, 0, r.size.width, r.size.height)] autorelease]; [_glass setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [self addSubview:_glass]; } return self; }
@@ -19,8 +19,11 @@
 - (NSInteger)interiorBackgroundStyle { return _on; } - (NSInteger)numberOfColumns { return (NSInteger)[_cells count]; } - (NSView *)viewAtColumn:(NSInteger)c { return [_cells objectForKey:[NSNumber numberWithInteger:c]]; }
 - (void)drawBackgroundInRect:(NSRect)r { NSColor *c = _back ? _back : _grouped && _light != 1 ? [NSColor quaternaryLabelColor] : _odd ? [[NSColor labelColor] colorWithAlphaComponent:.04] : nil; if (c) { [c set]; NSRectFillUsingOperation(_bounds, NSCompositingOperationSourceOver); } }
 - (void)drawSelectionInRect:(NSRect)r { [[[NSColor controlAccentColor] colorWithAlphaComponent:.35] set]; [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(_bounds, 4, 1) xRadius:6 yRadius:6] fill]; } - (void)drawSeparatorInRect:(NSRect)r { }
-- (void)drawRect:(NSRect)r { [self drawBackgroundInRect:r]; if (_on && _light != -1) [self drawSelectionInRect:r]; [self drawSeparatorInRect:r]; }
+- (void)drawRect:(NSRect)r { [self drawBackgroundInRect:r]; if (_on && _light != -1) [self drawSelectionInRect:r]; [self drawSeparatorInRect:r];
+  if (!_mark) return; [[NSColor controlAccentColor] set]; if (_mark == 1) { NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(_bounds, 5, 2) xRadius:6 yRadius:6]; [p setLineWidth:2]; [p stroke]; } else NSRectFill(NSMakeRect(4, _mark == 2 ? 0 : _bounds.size.height - 2, _bounds.size.width - 8, 2));
+}
 @end
+void row_mark(NSTableRowView *v, int how) { if (v->_mark == how) return; v->_mark = how; [v setNeedsDisplay:YES]; }
 
 // Whether a cell shows something that the grid cannot.
 static BOOL composed(NSView *v, NSView *text, NSView *picture) {
@@ -74,8 +77,11 @@ static NSNumber *key(NSInteger n) { return [NSNumber numberWithInteger:n]; }
   if (![n count] && !_emptyAllowed) return; NSIndexSet *want = [[n copy] autorelease]; [want enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) { if (![_chosen containsIndex:i] && ![self _may:(NSInteger)i]) [n removeIndex:i]; }]; if ([want count] && ![n count]) return; [self _choose:n];
 }
 - (void)mouseDown:(NSEvent *)e {
-  if (!_own) { [super mouseDown:e]; return; } [_window makeFirstResponder:self]; NSPoint p = [self convertPoint:[e locationInWindow] fromView:nil]; NSInteger r = [self rowAtPoint:p]; _clickedRow = r; _clickedColumn = r < 0 ? -1 : [self columnAtPoint:p]; if ([e clickCount] < 2 || [e modifierFlags] & (NSEventModifierFlagShift | NSEventModifierFlagCommand)) [self _pick:r flags:[e modifierFlags]]; if ([e clickCount] == 2 && _double && r >= 0) [self sendAction:_double to:_target]; else if (_action) [self sendAction:_action to:_target];
+  if (!_own) { [super mouseDown:e]; return; } [_window makeFirstResponder:self]; NSPoint p = [self convertPoint:[e locationInWindow] fromView:nil]; NSInteger r = [self rowAtPoint:p]; _clickedRow = r; _clickedColumn = r < 0 ? -1 : [self columnAtPoint:p]; _press = p; _late = NO; _pressed = r; if (r >= 0 && [e clickCount] < 2 && [_chosen count] > 1 && [_chosen containsIndex:(NSUInteger)r] && !([e modifierFlags] & (NSEventModifierFlagShift | NSEventModifierFlagCommand)) && [self _gives]) _late = YES; else if ([e clickCount] < 2 || [e modifierFlags] & (NSEventModifierFlagShift | NSEventModifierFlagCommand)) [self _pick:r flags:[e modifierFlags]]; if ([e clickCount] == 2 && _double && r >= 0) [self sendAction:_double to:_target]; else if (_action) [self sendAction:_action to:_target];
 }
+// Several rows stay selected until it is clear that they are not dragged.
+- (void)mouseUp:(NSEvent *)e { if (!_own) { [super mouseUp:e]; return; } if (_late) [self _pick:_pressed flags:0]; _late = NO; _pressed = -1; }
+- (void)mouseDragged:(NSEvent *)e { if (!_own) { [super mouseDragged:e]; return; } NSPoint p = [self convertPoint:[e locationInWindow] fromView:nil]; if (_pressed < 0 || _pressed >= _count || hypot(p.x - _press.x, p.y - _press.y) < 5 || ![self _gives]) return; NSInteger r = _pressed; _pressed = -1; _late = NO; [self _drag:r]; }
 - (void)rightMouseDown:(NSEvent *)e { if (_own) { NSInteger r = [self rowAtPoint:[self convertPoint:[e locationInWindow] fromView:nil]]; _clickedRow = r; if (r >= 0 && ![_chosen containsIndex:(NSUInteger)r]) [self _pick:r flags:0]; } [super rightMouseDown:e]; }
 - (void)keyDown:(NSEvent *)e {
   NSString *k = [e charactersIgnoringModifiers]; unichar c = [k length] ? [k characterAtIndex:0] : 0; NSInteger now = [_chosen count] ? (_anchor >= 0 && _anchor == (NSInteger)[_chosen firstIndex] ? (NSInteger)[_chosen lastIndex] : (NSInteger)[_chosen firstIndex]) : -1, to = -1; if (!_own || !_count) { [super keyDown:e]; return; }

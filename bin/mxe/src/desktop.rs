@@ -44,6 +44,9 @@ mod event {
     pub const LAYOUT: i32 = 13;
     /// To a helper of the program: the name of the listener for its windows.
     pub const ELSEWHERE: i32 = 14;
+    /// Something is dragged over a window: phase, place, effects, format and
+    /// the payload. When a drag of the program ends: phase and effect.
+    pub const DRAG: i32 = 15;
 }
 /// What `SET` and `TEXT` change.
 mod property {
@@ -90,6 +93,13 @@ mod action {
     /// The right button was released over a table.
     pub const CONTEXT: i32 = 6;
 }
+mod drag {
+    pub const ENTER: i32 = 1;
+    pub const OVER: i32 = 2;
+    pub const LEAVE: i32 = 3;
+    pub const DROP: i32 = 4;
+    pub const ENDED: i32 = 5;
+}
 mod message {
     pub const CREATE: u32 = 1;
     pub const DESTROY: u32 = 2;
@@ -120,6 +130,13 @@ mod message {
     /// Draw a control into the memory that comes along: kind, value, look, colour,
     /// width and height, pixels across and down, then the text.
     pub const DRAW: u32 = 23;
+    /// Whether anything can be dropped on this window.
+    pub const DROPS: u32 = 24;
+    /// The effect that the program wants for what is over its window, 0 for none.
+    pub const ACCEPT: u32 = 25;
+    /// Drag something out of a canvas: format, effects, the point of the
+    /// picture below the pointer, its size and pixels, payload.
+    pub const DRAG: u32 = 26;
 }
 
 struct Pane {
@@ -297,7 +314,54 @@ fn create(id: u32, data: &[u8]) -> Option<()> {
     });
     // The program decides, it may have an unsaved document.
     window.on_close_request(move |_| send(event::CLOSE, id, [0; 6]));
+    let target = ui::Control::from_id(window.id());
+    for (what, phase) in [(ui::EVENT_DRAG_ENTER, drag::ENTER), (ui::EVENT_DRAG, drag::OVER), (ui::EVENT_DRAG_LEAVE, drag::LEAVE), (ui::EVENT_DROP, drag::DROP)] {
+        target.on_event(what, move |_| dragged(id, phase));
+    }
     a.panes.push(Pane { id, window, popup: None });
+    Some(())
+}
+
+/// Files are separated by line ends on the way, as text cannot hold a NUL.
+fn dragged(id: u32, phase: i32) {
+    let (x, y) = ui::drag_pos().unwrap_or((0, 0));
+    let effects = if phase == drag::DROP { ui::drag_effect() } else { ui::drag_allowed_effects() };
+    let (payload, format) = if matches!(phase, drag::ENTER | drag::DROP) { ui::drag_get_payload() } else { (Vec::new(), ui::drag_format()) };
+    let text = match format {
+        ui::DND_FORMAT_FILES => ui::drag_get_files().iter().filter(|_| !payload.is_empty()).filter(|p| !p.contains('\n')).cloned().collect::<Vec<_>>().join("\n"),
+        ui::DND_FORMAT_TEXT | ui::DND_FORMAT_URI_LIST => String::from_utf8_lossy(&payload).replace('\0', ""),
+        _ => String::new(),
+    };
+    send(event::DRAG, id, [phase | (ui::get_modifiers() << 8) as i32, x, y, effects as i32, format as i32, text.len() as i32]);
+    app().output.extend_from_slice(text.as_bytes());
+}
+
+/// The program saw the button go down on this canvas and moves the pointer now.
+fn begin_drag(id: u32, data: &[u8]) -> Option<()> {
+    let (format, effects) = (word(data, 0)?, word(data, 1)? & ui::DND_EFFECT_ALL);
+    let (hot_x, hot_y, w, h) = (word(data, 2)? as i32, word(data, 3)? as i32, word(data, 4)?, word(data, 5)?);
+    if w > MAX_ICON || h > MAX_ICON {
+        return None;
+    }
+    let (image, text) = data.get(24..)?.split_at_checked(w as usize * h as usize * 4)?;
+    let text = core::str::from_utf8(text).ok()?;
+    let ended = move |effect: u32| send(event::DRAG, id, [drag::ENDED, 0, 0, effect as i32, 0, 0]);
+    let Some(p) = picture(id).filter(|p| ui::drag_begin(&p.canvas)) else {
+        ended(0);
+        return Some(());
+    };
+    // The end takes the place of the release of the button.
+    p.pressed = 0;
+    match format {
+        ui::DND_FORMAT_FILES => ui::drag_set_files(&text.split('\n').collect::<Vec<_>>(), effects),
+        ui::DND_FORMAT_TEXT => ui::drag_set_payload(format, text.as_bytes(), effects),
+        // Only the program itself understands it.
+        _ => ui::drag_set_payload(ui::DND_FORMAT_CUSTOM, b"mxe", effects),
+    }
+    if !image.is_empty() {
+        let pixels: Vec<u32> = image.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        ui::drag_set_image(&pixels, w, h, hot_x, hot_y);
+    }
     Some(())
 }
 
@@ -325,6 +389,9 @@ fn canvas(id: u32, w: u32, h: u32) -> ui::Canvas {
         if button != 0 {
             mouse(id, 0, x, y, button);
         }
+    });
+    ui::Control::from_id(canvas.id()).on_event(ui::EVENT_DRAG_END, move |_| {
+        send(event::DRAG, id, [drag::ENDED, 0, 0, ui::drag_effect() as i32, 0, 0]);
     });
     canvas.on_mouse_move(move |x, y| {
         if let Some(p) = picture(id) {
@@ -678,6 +745,15 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
     match kind {
         message::BUFFER => return buffer(id, data),
         message::DRAW => return draw(data),
+        message::DRAG => return begin_drag(id, data),
+        message::ACCEPT => {
+            pane(id)?;
+            match word(data, 0)? {
+                0 => ui::drag_reject(),
+                effect => drop(ui::drag_accept(effect)),
+            }
+            return Some(());
+        }
         message::FRAME => return frame(id, data),
         message::ADD => return add(id, data),
         _ => {}
@@ -731,6 +807,7 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
     let p = pane(id)?;
     let size = || Some((word(data, 0)?, word(data, 1)?)).filter(|(w, h)| (1..=MAX_EDGE).contains(w) && (1..=MAX_EDGE).contains(h));
     match kind {
+        message::DROPS => ui::Control::from_id(p.window.id()).set_drop_target(word(data, 0)? != 0),
         message::DESTROY => {
             p.window.destroy();
             app().panes.retain(|p| p.id != id);

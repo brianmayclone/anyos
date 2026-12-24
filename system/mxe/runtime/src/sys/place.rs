@@ -44,7 +44,7 @@ pub fn find(path: &CStr) -> Cow<'_, CStr> {
 /// The same for an argument of a C function, which may be null.
 pub unsafe fn with<T>(path: *const c_char, f: impl FnOnce(*const c_char) -> T) -> T {
     if path.is_null() || *path != b'/' as c_char {
-        return f(path);
+        return super::names::with(path, f);
     }
-    f(find(CStr::from_ptr(path)).as_ptr())
+    super::names::with(find(CStr::from_ptr(path)).as_ptr(), f)
 }

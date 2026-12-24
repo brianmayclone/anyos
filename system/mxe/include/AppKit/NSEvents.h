@@ -134,7 +134,32 @@ enum { NSControlStateValueMixed = -1, NSControlStateValueOff, NSControlStateValu
 typedef NSString *NSPasteboardType;
 APPKIT_EXTERN NSPasteboardType const NSPasteboardNameGeneral, NSPasteboardNameDrag, NSPasteboardTypeString, NSStringPboardType, NSPasteboardTypeURL, NSPasteboardTypeFileURL;
 APPKIT_EXTERN NSString *const NSPasteboardURLReadingFileURLsOnlyKey, *const NSPasteboardURLReadingContentsConformToTypesKey;
+@class NSPasteboard;
+// One of the things on a pasteboard, in several forms.
+@interface NSPasteboardItem : NSObject
+@property (readonly, copy) NSArray<NSPasteboardType> *types;
+- (BOOL)setData:(NSData *)d forType:(NSPasteboardType)t; - (BOOL)setString:(NSString *)s forType:(NSPasteboardType)t; - (BOOL)setPropertyList:(id)o forType:(NSPasteboardType)t;
+- (nullable NSData *)dataForType:(NSPasteboardType)t; - (nullable NSString *)stringForType:(NSPasteboardType)t; - (nullable id)propertyListForType:(NSPasteboardType)t;
+- (nullable NSPasteboardType)availableTypeFromArray:(NSArray<NSPasteboardType> *)t; - (BOOL)setDataProvider:(id)p forTypes:(NSArray<NSPasteboardType> *)t;
+@end
+// Who promises data gives it when asked.
+@interface NSObject (NSPasteboardOwner)
+- (void)pasteboard:(NSPasteboard *)p provideDataForType:(NSPasteboardType)t; - (void)pasteboard:(nullable NSPasteboard *)p item:(NSPasteboardItem *)i provideDataForType:(NSPasteboardType)t;
+@end
+@protocol NSPasteboardWriting <NSObject>
+- (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)p; - (nullable id)pasteboardPropertyListForType:(NSPasteboardType)t;
+@end
+@protocol NSPasteboardReading <NSObject>
++ (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)p;
+@optional
++ (NSUInteger)readingOptionsForType:(NSPasteboardType)t pasteboard:(NSPasteboard *)p; - (nullable id)initWithPasteboardPropertyList:(id)o ofType:(NSPasteboardType)t;
+@end
+APPKIT_EXTERN NSPasteboardType const NSFilenamesPboardType;
 @interface NSPasteboard : NSObject
+@property (readonly, copy) NSString *name; + (NSPasteboard *)pasteboardWithUniqueName;
+@property (nullable, readonly, copy) NSArray<NSPasteboardItem *> *pasteboardItems;
+- (NSInteger)addTypes:(NSArray<NSPasteboardType> *)t owner:(nullable id)o; - (BOOL)canReadItemWithDataConformingToTypes:(NSArray<NSString *> *)t;
+- (nullable id)propertyListForType:(NSPasteboardType)t; - (BOOL)setPropertyList:(id)o forType:(NSPasteboardType)t;
 @property (class, readonly) NSPasteboard *generalPasteboard;
 + (NSPasteboard *)pasteboardWithName:(NSString *)n;
 @property (readonly) NSInteger changeCount;
