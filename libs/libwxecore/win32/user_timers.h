@@ -97,7 +97,7 @@ static int stage_user_timer(uintptr_t hwnd, u32 low, u32 high, u32 mask) {
         return 0;
     u32 tid = me();
     enter();
-    if (!timer_count || count + reserved >= LIMIT) {
+    if (!timer_count || !queue_room(1)) {
         leave();
         return 0;
     }

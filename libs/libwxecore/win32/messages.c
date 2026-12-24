@@ -5,7 +5,7 @@
 #include "dispatcher.h"
 int wxe_pump_activation(void);
 
-enum { THREADS = 128, WINDOWS = 256, LIMIT = 512 };
+enum { THREADS = 128, WINDOWS = 256, LIMIT = 512, POSTED = 10000 };
 typedef struct {
     uintptr_t h;
     u32 msg;
@@ -23,7 +23,7 @@ typedef struct {
     WinMessage data;
 } Message;
 static u32 threads[THREADS], count, lock, reserved;
-static Message queue[LIMIT];
+#include "message_queue.h"
 #ifdef _M_X64
 static u32 last_input_ticks;
 #endif
@@ -1412,7 +1412,7 @@ static int enqueue(u32 tid, uintptr_t h, u32 msg, uintptr_t w, uintptr_t l, u32 
         leave();
         return fail(1444);
     }
-    if (count + reserved == LIMIT) {
+    if (!queue_room(1) || (count >= POSTED && queue_length(tid) >= POSTED)) {
         leave();
         return fail(1816);
     }
@@ -1422,7 +1422,8 @@ static int enqueue(u32 tid, uintptr_t h, u32 msg, uintptr_t w, uintptr_t l, u32 
     return 1;
 }
 int WIN(PostMessageW, 16) PostMessageW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
-    if (!ensure_queue())
+    // A thread that only posts needs no queue of its own.
+    if (!h && !ensure_queue())
         return 0;
     u32 tid = h ? GetWindowThreadProcessId(h, NULL) : me();
 #ifdef _M_X64
@@ -1432,6 +1433,8 @@ int WIN(PostMessageW, 16) PostMessageW(uintptr_t h, u32 msg, uintptr_t w, uintpt
     if (!local) {
         if (points_into_sender(msg) || msg == 0x4a || msg == 0x0c || msg == 0x0d)
             return fail(1159); // ERROR_MESSAGE_SYNC_ONLY
+        if (!ensure_queue())
+            return 0;
         return peer_send((WinMessage){.h = h, .msg = msg, .w = w, .l = l}, 1, PEER_POSTED, 0, NULL) != 0;
     }
 #endif
@@ -1819,7 +1822,7 @@ static int poll_native(uintptr_t painting) {
         leave();
         return POLL_STAGED;
     }
-    if (count + reserved == LIMIT) {
+    if (!queue_room(1)) {
         leave();
         return POLL_ERROR;
     }
@@ -1963,7 +1966,7 @@ static int poll_native(uintptr_t painting) {
 #ifdef _M_X64
     // The frame changes before the window does. Programs that paint their
     // own caption take its colors from this message.
-    if (msg == 6 && count + reserved + 1 < LIMIT)
+    if (msg == 6 && queue_room(2))
         queue[count++] = (Message){.tid = me(), .category = 0x108,
                                    .data = {.h = event[0], .msg = 0x86, .w = (u16)event[2] != 0,
                                             .ticks = GetTickCount()}};
@@ -2003,9 +2006,7 @@ void wxe_stage_input(void) {
 #endif
 
 static void remove_event(u32 i) {
-    --count;
-    for (u32 j = i; j < count; ++j)
-        queue[j] = queue[j + 1];
+    queue_remove(i);
 }
 
 #ifdef _M_IX86

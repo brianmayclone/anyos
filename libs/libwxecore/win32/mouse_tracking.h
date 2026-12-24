@@ -96,7 +96,7 @@ int WIN(TrackMouseEvent,4) TrackMouseEvent(MouseRequest *request) {
 // Called with the queue lock held. Do not query window geometry on every
 // idle PeekMessage, or deliver duplicates before the application dequeues.
 static int poll_tracking(void) {
-    if (!trackers || count + reserved == LIMIT) return 0;
+    if (!trackers || !queue_room(1)) return 0;
     u32 tid = me();
     unsigned i = queue_slot(tid);
     if (i == THREADS || !tracking[i].tid) return 0;
@@ -110,7 +110,7 @@ static int poll_tracking(void) {
     int p[2];
     int inside = track_position(r.h,r.flags & M_NC,p);
     enter();
-    if (t->tid != tid || t->request.h != r.h || count + reserved == LIMIT) return 0;
+    if (t->tid != tid || t->request.h != r.h || !queue_room(1)) return 0;
     int nc = r.flags & M_NC;
     WinMessage event = {.h=r.h,.ticks=now};
     if (!inside) {

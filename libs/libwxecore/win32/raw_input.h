@@ -246,7 +246,7 @@ static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l, const int *motion) {
     if (!key && !wheel && (msg < 0x200 || msg > 0x208 || msg == 0x203 || msg == 0x206))
         return;
     RawDevice reg = registration[key];
-    if (!reg.usage || count + reserved + 2 > LIMIT)
+    if (!reg.usage || !queue_room(2))
         return;
     u32 source_tid = raw_owner(h);
     uintptr_t target = reg.target ? reg.target : h;
