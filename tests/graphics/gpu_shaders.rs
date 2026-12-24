@@ -143,6 +143,7 @@ fn rich_programs_translate_and_fit_one_submission() {
         ("rays", rich::VS_SCREEN, rich::FS_RAYS),
         ("picture", rich::VS_SCREEN, rich::FS_PICTURE),
         ("smooth", rich::VS_SCREEN, rich::FS_SMOOTH),
+        ("far", rich::VS_FAR, rich::FS_FAR),
         ("fall", forger::VS_FALL, forger::FS_FALL),
         ("copy", rich::VS_SCREEN, rich::FS_COPY),
         ("glass", forger::VS_GLASS, forger::FS_GLASS_REFRACT),

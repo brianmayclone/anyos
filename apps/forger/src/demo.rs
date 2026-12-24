@@ -81,10 +81,10 @@ impl Demo {
         Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene: Scene::Tour(stops) }
     }
 
-    /// Five seconds at every stop.
+    /// Four seconds at every stop.
     fn travel(&mut self, s: &mut GameState, second: u32) {
         let Scene::Tour(stops) = &self.scene else { return };
-        let stage = second / 5 % stops.len().max(1) as u32;
+        let stage = second / 4 % stops.len().max(1) as u32;
         let Some(stop) = stops.get(stage as usize).filter(|_| stage != self.stage) else { return };
         self.stage = stage;
         s.player.set_flying(true);

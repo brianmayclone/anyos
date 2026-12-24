@@ -203,6 +203,8 @@ fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>
         match c.region {
             Region::Desert => (block::SAND, block::SAND, 4),
             Region::North => (block::SNOW, block::DIRT, 3),
+            // Little soil on the slopes.
+            _ if c.rock > 0.3 && steep >= 2 => (block::GRASS, block::STONE, 1),
             _ => (block::GRASS, block::DIRT, 4),
         }
     };
@@ -354,5 +356,50 @@ fn pine(chunk: &mut Chunk, [x, y, z]: [i32; 3], tall: i32) {
 fn cactus(chunk: &mut Chunk, [x, y, z]: [i32; 3], tall: i32) {
     for i in 0..tall {
         grow(chunk, [x, y + i, z], block::CACTUS);
+    }
+}
+
+/// A place seen from far away.
+pub struct Outlook {
+    pub height: f32,
+    /// Colour in linear light.
+    pub tint: [f32; 3],
+    /// 0 for ground, a half for leaves, 1 for water.
+    pub kind: f32,
+}
+
+pub fn outlook(seed: u32, x: i32, z: i32) -> Outlook {
+    let site = near(seed, x, z);
+    let c = column(seed, x, z, site.as_ref());
+    if c.height < SEA_LEVEL {
+        return Outlook { height: SEA_LEVEL as f32 + 0.9, tint: [0.02, 0.11, 0.14], kind: 1.0 };
+    }
+    let h = c.height as f32;
+    let slope = (column(seed, x + 2, z, site.as_ref()).height - c.height).abs().max((column(seed, x, z + 2, site.as_ref()).height - c.height).abs());
+    let n = dice(seed, x, z, 20);
+    let stone = [0.17, 0.175, 0.185];
+    let (tint, leaves) = match c.region {
+        _ if h <= SEA_LEVEL as f32 + 1.0 && c.rock < 0.8 => ([0.66, 0.53, 0.31], None),
+        _ if c.rock > 0.3 && h > 118.0 && slope < 6 => ([0.74, 0.80, 0.88], None),
+        _ if c.rock > 0.3 && (slope >= 5 || h > 100.0) => (stone, None),
+        Region::Desert => ([0.66, 0.53, 0.31], None),
+        Region::North => ([0.74, 0.80, 0.88], Some([0.035, 0.10, 0.065])),
+        Region::Mountains => ([0.13, 0.27, 0.06], Some([0.04, 0.11, 0.065])),
+        _ => ([0.13, 0.27, 0.06], Some([0.07, 0.17, 0.035])),
+    };
+    match leaves {
+        Some(tint) if unit(n) * 100.0 < c.trees * 1.3 => Outlook { height: h + 5.0 + (n & 3) as f32, tint, kind: 0.5 },
+        _ => Outlook { height: h + 1.0, tint, kind: 0.0 },
+    }
+}
+
+/// The same for the land of the first worlds.
+pub fn first_outlook(seed: u32, x: i32, z: i32) -> Outlook {
+    let h = crate::world::terrain_height(x, z, seed);
+    match h - SEA_LEVEL {
+        i32::MIN..=-1 => Outlook { height: SEA_LEVEL as f32 + 0.9, tint: [0.02, 0.11, 0.14], kind: 1.0 },
+        0 => Outlook { height: h as f32 + 1.0, tint: [0.66, 0.53, 0.31], kind: 0.0 },
+        _ if dice(seed, x, z, 20) % 100 < 26 => Outlook { height: h as f32 + 6.0, tint: [0.07, 0.17, 0.035], kind: 0.5 },
+        _ => Outlook { height: h as f32 + 1.0, tint: [0.13, 0.27, 0.06], kind: 0.0 },
     }
 }

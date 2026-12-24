@@ -277,6 +277,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
 fn show_weather(s: &mut crate::state::GameState, x: f32, z: f32, now: u32) {
     let weather = s.settings.weather.then_some(&s.sim.weather);
     s.renderer.set_weather(weather, &s.sim.world, x, z, now);
+    s.renderer.look_far(&s.sim.world, x, z);
 }
 
 fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
