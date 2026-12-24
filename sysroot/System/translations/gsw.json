@@ -603,6 +603,7 @@
   "Uninstall": "Deinstalliere",
   "Uninstall \"{}\"?": "«{}» deinstalliere?",
   "The program is deleted. Your documents stay.": "S Programm wird glöscht. Dini Dokumänt bliibe.",
+  "The program was not removed. Another package may need it.": "S Programm isch nöd entfärnt worde. Villicht bruucht s es anders Paket.",
   "The program could not be removed completely.": "S Programm het nid ganz chönne entfernt wärde.",
   "Unknown": "Unbekannt",
   "unknown": "unbekannt",
