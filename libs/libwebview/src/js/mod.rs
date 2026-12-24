@@ -1692,6 +1692,7 @@ pub struct ActiveAnimation {
 }
 
 /// A running CSS transition for one property on one DOM node.
+#[derive(Clone)]
 pub struct ActiveTransition {
     pub node_id: NodeId,
     /// CSS property name (e.g. `"opacity"`, `"color"`).
@@ -4808,20 +4809,18 @@ impl JsRuntime {
     /// start `ActiveTransition` entries for properties that have a
     /// `transition` definition and whose values changed.
     ///
-    /// Call this after re-resolving styles, passing both old and new style
-    /// arrays.  Only nodes present in both arrays are compared.
-    pub fn start_transitions<'a>(
+    /// Call this after re-resolving styles. `nodes` are those that may differ.
+    pub(crate) fn start_transitions(
         &mut self,
         dom: &Dom,
-        old_styles: impl Iterator<Item = (usize, &'a crate::style::ComputedStyle)> + Clone,
-        new_styles: &[crate::style::ComputedStyle],
+        nodes: impl Iterator<Item = usize>,
+        before: crate::transitions::Look,
+        after: crate::transitions::Look,
     ) {
-        let gone = |style: &crate::style::ComputedStyle| style.display == crate::style::Display::None;
         // Only elements that are shown before and after have transitions.
-        let was_hidden: BTreeSet<usize> = old_styles.clone().filter(|(_, style)| gone(style)).map(|(id, _)| id).collect();
-        let shown = |node: usize, before: bool| {
+        let shown = |node: usize, both: bool| {
             core::iter::successors(Some(node), |&id| dom.nodes.get(id)?.parent)
-                .all(|id| new_styles.get(id).is_some_and(|style| !gone(style)) && !(before && was_hidden.contains(&id)))
+                .all(|id| after.displays(id) && (!both || before.displays(id)))
         };
         for old in core::mem::take(&mut self.active_transitions) {
             if shown(old.node_id, false) {
@@ -4831,11 +4830,12 @@ impl JsRuntime {
                 self.note_style_event(old.node_id, "transitioncancel", || style_events::css_name(&old.to_decl.property), elapsed);
             }
         }
-        for (node_id, old_s) in old_styles {
-            let Some(new_s) = new_styles.get(node_id) else { continue };
+        for node_id in nodes {
+            let Some(new_s) = after.style(node_id) else { continue };
             if new_s.effects.transitions.iter().all(|known| known.duration_ms == 0) || !shown(node_id, true) {
                 continue;
             }
+            let Some(old_s) = before.style(node_id) else { continue };
 
             // For each transition definition on this node, check if the
             // corresponding property changed between old and new styles.
@@ -4854,63 +4854,55 @@ impl JsRuntime {
                 };
 
                 for prop in &props {
-                    let old_decl = computed_style_to_decl(old_s, prop);
-                    let new_decl = computed_style_to_decl(new_s, prop);
-
                     // Both must exist and differ.
-                    let (from, to) = match (old_decl, new_decl) {
-                        (Some(f), Some(t)) => {
-                            if f.value == t.value {
-                                continue;
-                            }
-                            (f, t)
-                        }
-                        _ => continue,
-                    };
-
-                    // Interrupt an in-flight transition at its current value.
-                    // Keeping the previous endpoint would let a rapid second
-                    // state change finish on the wrong side of a fade.
-                    let dominated = core::mem::discriminant(&to.property);
-                    let active = self.active_transitions.iter().position(|tr| {
-                        tr.node_id == node_id
-                            && core::mem::discriminant(&tr.to_decl.property) == dominated
-                    });
-                    let from = if let Some(index) = active {
-                        if self.active_transitions[index].to_decl.value == to.value {
-                            continue;
-                        }
-                        let old = self.active_transitions.remove(index);
-                        let elapsed = old.elapsed_ms.saturating_sub(u64::from(old.delay_ms));
-                        self.note_style_event(node_id, "transitioncancel", || style_events::css_name(prop), elapsed);
-                        let duration = u64::from(old.duration_ms.max(1));
-                        let fraction = (elapsed.min(duration) * 1000 / duration) as i32;
-                        let t = apply_timing(old.timing, fraction).clamp(0, 1000);
-                        let current = interpolate_decl(old.from_decl.as_ref(), &old.to_decl, t)
-                            .unwrap_or(from);
-                        if current.value == to.value {
-                            continue;
-                        }
-                        current
-                    } else {
-                        from
-                    };
-
-                    self.note_style_event(node_id, "transitionrun", || style_events::css_name(prop), 0);
-                    self.active_transitions.push(ActiveTransition {
-                        node_id,
-                        property: tdef.property.clone(),
-                        duration_ms: tdef.duration_ms,
-                        timing: tdef.timing,
-                        delay_ms: tdef.delay_ms,
-                        elapsed_ms: 0,
-                        started: false,
-                        from_decl: Some(from),
-                        to_decl: to,
-                    });
+                    let (Some(from), Some(to)) = (computed_style_to_decl(old_s, prop), computed_style_to_decl(new_s, prop))
+                        else { continue };
+                    if from.value != to.value {
+                        self.start_transition(ActiveTransition {
+                            node_id,
+                            property: tdef.property.clone(),
+                            duration_ms: tdef.duration_ms,
+                            timing: tdef.timing,
+                            delay_ms: tdef.delay_ms,
+                            elapsed_ms: 0,
+                            started: false,
+                            from_decl: Some(from),
+                            to_decl: to,
+                        });
+                    }
                 }
             }
         }
+    }
+
+    /// Interrupt an in-flight transition at its current value. Keeping the
+    /// previous endpoint would let a rapid second state change finish on the
+    /// wrong side of a fade.
+    pub(crate) fn start_transition(&mut self, mut new: ActiveTransition) {
+        let node = new.node_id;
+        let property = new.to_decl.property.clone();
+        let same = core::mem::discriminant(&property);
+        let active = self.active_transitions.iter()
+            .position(|tr| tr.node_id == node && core::mem::discriminant(&tr.to_decl.property) == same);
+        if let Some(index) = active {
+            if self.active_transitions[index].to_decl.value == new.to_decl.value {
+                return;
+            }
+            let old = self.active_transitions.remove(index);
+            let elapsed = old.elapsed_ms.saturating_sub(u64::from(old.delay_ms));
+            self.note_style_event(node, "transitioncancel", || style_events::css_name(&property), elapsed);
+            let duration = u64::from(old.duration_ms.max(1));
+            let fraction = (elapsed.min(duration) * 1000 / duration) as i32;
+            let t = apply_timing(old.timing, fraction).clamp(0, 1000);
+            if let Some(current) = interpolate_decl(old.from_decl.as_ref(), &old.to_decl, t) {
+                new.from_decl = Some(current);
+            }
+            if new.from_decl.as_ref().is_some_and(|from| from.value == new.to_decl.value) {
+                return;
+            }
+        }
+        self.note_style_event(node, "transitionrun", || style_events::css_name(&property), 0);
+        self.active_transitions.push(new);
     }
 
     /// Register `@keyframes` animation starts for every node whose computed

@@ -7,9 +7,10 @@
 use super::{virtual_element_type, DomBridge, DomMutation};
 use crate::{
     dom::{Dom, NodeType, Tag},
+    style::{ComputedStyle, Display},
     WebView,
 };
-use alloc::{boxed::Box, collections::BTreeMap, rc::Rc, string::String, sync::Arc, vec::Vec};
+use alloc::{boxed::Box, collections::{BTreeMap, BTreeSet}, rc::Rc, string::String, sync::Arc, vec::Vec};
 use core::cell::RefCell;
 
 /// Where the copy takes everything from that is not part of the document.
@@ -47,6 +48,74 @@ pub(super) struct Copy {
     images: Option<Arc<ImageSizes>>,
     /// The state of the document that this copy equals.
     commit: Option<u64>,
+    span: Option<Span>,
+}
+
+/// The layouts that scripts asked for since the page last took over changes.
+/// It never showed them, but transitions start from there: scripts measure
+/// something to give an element its first look.
+struct Span {
+    /// Numbers of the elements that the scripts made.
+    made: BTreeMap<i64, usize>,
+    /// The first of these layouts: elements with transitions, and all without
+    /// a box.
+    first: BTreeMap<usize, ComputedStyle>,
+    hidden: BTreeSet<usize>,
+}
+
+pub(crate) struct Measured {
+    span: Span,
+    /// Styles of the last one.
+    last: Arc<Vec<ComputedStyle>>,
+    /// Transitions between the first and the last one.
+    pub(crate) between: Vec<super::ActiveTransition>,
+    /// Nodes from here on are new and have other numbers in the copy.
+    first_new: usize,
+    made: BTreeMap<usize, usize>,
+}
+
+impl Measured {
+    fn number(&self, id: usize) -> Option<usize> {
+        if id < self.first_new { Some(id) } else { self.made.get(&id).copied() }
+    }
+
+    pub(crate) fn first(&self, id: usize) -> Option<&ComputedStyle> {
+        self.span.first.get(&self.number(id)?)
+    }
+
+    pub(crate) fn first_displays(&self, id: usize) -> bool {
+        self.number(id).is_some_and(|id| !self.span.hidden.contains(&id))
+    }
+
+    pub(crate) fn last(&self, id: usize) -> Option<&ComputedStyle> {
+        self.last.get(self.number(id)?)
+    }
+}
+
+impl super::JsRuntime {
+    /// Call this once the changes of the script are part of the document,
+    /// which had `first_new` nodes before.
+    pub(crate) fn take_measured(&mut self, first_new: usize) -> Option<Measured> {
+        let slot = self.layout_copy.clone();
+        let mut slot = slot.try_borrow_mut().ok()?;
+        let copy = slot.as_mut()?;
+        let span = copy.span.take()?;
+        let mut numbers = BTreeMap::new();
+        let mut made = BTreeMap::new();
+        for (&script, &id) in &span.made {
+            if let Some(real) = self.resolve_style_node(script) {
+                made.insert(real, id);
+                numbers.insert(id, real);
+            }
+        }
+        let between = core::mem::take(&mut copy.view.js_runtime.active_transitions).into_iter().filter_map(|mut transition| {
+            if transition.node_id >= first_new {
+                transition.node_id = *numbers.get(&transition.node_id)?;
+            }
+            Some(transition)
+        }).collect();
+        Some(Measured { span, last: copy.view.prev_styles.clone(), between, first_new, made })
+    }
 }
 
 static TOTAL_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -285,6 +354,9 @@ impl DomBridge {
             self.forced.stale = true;
             self.forced.applied = 0;
             self.forced.commit += 1;
+            if let Some(copy) = self.forced.slot.borrow_mut().as_mut() {
+                copy.span = None;
+            }
         }
         let changed = self.mutations[self.forced.applied..].iter().any(affects_layout);
         if !changed && (self.forced.synced || !self.forced.stale)
@@ -308,7 +380,7 @@ impl DomBridge {
                 let mut view = Box::new(WebView::new_headless(page.viewport.0 as u32, page.viewport.1));
                 view.current_url = page.url.clone();
                 view.skip_progressive_layout = true;
-                Copy { view, images: None, commit: None }
+                Copy { view, images: None, commit: None, span: None }
             });
         if !self.forced.synced && !changed && copy.commit == Some(self.forced.commit) {
             // An earlier turn already asked for this state.
@@ -395,6 +467,21 @@ impl DomBridge {
         view.js_runtime.element_wrappers = Default::default();
         view.js_runtime.sheet_document = None;
         view.dom_val = Some(dom);
+        if let Some(span) = &mut copy.span {
+            span.made.clone_from(&self.forced.ids);
+        } else {
+            // From here to the previous layout is up to the page.
+            view.js_runtime.active_transitions.clear();
+            let mut span = Span { made: self.forced.ids.clone(), first: BTreeMap::new(), hidden: BTreeSet::new() };
+            for (id, style) in view.prev_styles.iter().enumerate() {
+                if style.display == Display::None {
+                    span.hidden.insert(id);
+                } else if style.effects.transitions.iter().any(|known| known.duration_ms != 0) {
+                    span.first.insert(id, style.clone());
+                }
+            }
+            copy.span = Some(span);
+        }
         self.geometry = view.js_runtime.geometry.clone();
         *self.forced.slot.borrow_mut() = Some(copy);
         let took = anyos_std::sys::uptime_ms().wrapping_sub(started) as u32;

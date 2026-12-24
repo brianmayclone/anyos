@@ -704,6 +704,8 @@ pub struct WebView {
     prev_styles: Arc<Vec<style::ComputedStyle>>,
     /// Nodes whose styles scripts changed without a pass of the cascade.
     patched_styles: alloc::collections::BTreeSet<usize>,
+    /// What the script measured before its last changes.
+    measured: Option<js::forced::Measured>,
     style_reuse: style::StyleReuse,
     /// Complete layouts so far, for tests and measurements.
     layout_passes: u64,
@@ -872,6 +874,7 @@ impl WebView {
             system_fonts: Arc::new(Vec::new()),
             prev_styles: Arc::default(),
             patched_styles: Default::default(),
+            measured: None,
             style_reuse: Default::default(),
             layout_passes: 0,
             animated_styles: Default::default(),
@@ -6413,6 +6416,7 @@ impl WebView {
         }
         Self::repair_detached_iframes(dom, &pending_mutations, &id_map);
         self.sync_dom_value_mutations_into_native_controls(dom, &pending_mutations, &id_map);
+        self.measured = self.js_runtime.take_measured(first_new);
         let impact = self.with_transitions(impact, &pending_mutations);
 
         match impact {
@@ -6692,7 +6696,7 @@ impl WebView {
             self.sheet_cache = known;
             self.prepared_stylesheets = Some(Arc::new(prepared));
         }
-        let patched = self.take_patched_styles();
+        let shown = self.take_shown_styles();
         let prepared = self.prepared_stylesheets.as_ref().unwrap();
         // Styling only the start of a long page pays off for its first
         // picture. A second pass would repeat it without reusing anything.
@@ -6759,13 +6763,11 @@ impl WebView {
         self.js_runtime.start_animations(d, &styles);
 
         // Detect CSS property changes and start transitions.
-        let shown = patched.iter().map(|(id, style)| (*id, style));
-        let other = |(id, _): &(usize, &style::ComputedStyle)| !patched.contains_key(id);
         match self.style_reuse.last_pass() {
-            (_, Some(replaced)) if style_budget.is_none() => self.js_runtime.start_transitions(
-                d, shown.chain(replaced.iter().map(|(id, style)| (*id, style)).filter(other)), &styles),
-            _ => self.js_runtime.start_transitions(
-                d, shown.chain(self.prev_styles.iter().enumerate().filter(other)), &styles),
+            (_, Some(replaced)) if style_budget.is_none() => {
+                shown.start_transitions(&mut self.js_runtime, d, Some(replaced), &styles, &styles)
+            }
+            _ => shown.start_transitions(&mut self.js_runtime, d, None, &self.prev_styles, &styles),
         }
         // Save a snapshot of resolved styles *before* animation overrides
         // so transition detection compares the base styles next time.

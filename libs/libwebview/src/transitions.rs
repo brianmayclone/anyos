@@ -26,15 +26,85 @@ impl WebView {
             }
         }
         self.patched_styles.extend(changed.map(|(id, _)| id));
+        self.measured = None;
         impact
     }
 
-    /// What the page showed before the next pass, where the last one does not
-    /// know about it.
-    pub(crate) fn take_patched_styles(&mut self) -> BTreeMap<usize, style::ComputedStyle> {
-        core::mem::take(&mut self.patched_styles).into_iter()
-            .filter_map(|id| Some((id, self.resolved_styles_cache.get(id)?.clone())))
-            .collect()
+    /// What the page showed before the next pass of the cascade.
+    pub(crate) fn take_shown_styles(&mut self) -> Shown {
+        Shown {
+            known: self.style_reuse.previous().len().max(self.prev_styles.len()),
+            measured: self.measured.take(),
+            styles: core::mem::take(&mut self.patched_styles).into_iter()
+                .filter_map(|id| Some((id, self.resolved_styles_cache.get(id)?.clone())))
+                .collect(),
+        }
+    }
+}
+
+pub(crate) struct Shown {
+    /// Styles that the last pass does not know about.
+    styles: BTreeMap<usize, style::ComputedStyle>,
+    /// Number of nodes with a style.
+    known: usize,
+    measured: Option<js::forced::Measured>,
+}
+
+impl Shown {
+    /// `replaced` are the styles of the nodes that differ from `rest`.
+    pub(crate) fn start_transitions(
+        &self,
+        runtime: &mut js::JsRuntime,
+        dom: &dom::Dom,
+        replaced: Option<&[(usize, style::ComputedStyle)]>,
+        rest: &[style::ComputedStyle],
+        now: &[style::ComputedStyle],
+    ) {
+        let mut old: BTreeMap<usize, &style::ComputedStyle> = replaced.unwrap_or_default().iter().map(|(id, style)| (*id, style)).collect();
+        old.extend(self.styles.iter().map(|(id, style)| (*id, style)));
+        let before = Look::Page { changed: &old, rest: &rest[..rest.len().min(self.known)] };
+        if let Some(measured) = &self.measured {
+            runtime.start_transitions(dom, 0..now.len(), before, Look::First(measured));
+            for transition in &measured.between {
+                runtime.start_transition(transition.clone());
+            }
+            runtime.start_transitions(dom, 0..now.len(), Look::Last(measured), Look::All(now));
+        } else if replaced.is_some() {
+            runtime.start_transitions(dom, old.keys().copied(), before, Look::All(now));
+        } else {
+            runtime.start_transitions(dom, 0..now.len(), before, Look::All(now));
+        }
+    }
+}
+
+/// Styles of the page at some moment.
+#[derive(Clone, Copy)]
+pub(crate) enum Look<'a> {
+    All(&'a [style::ComputedStyle]),
+    Page { changed: &'a BTreeMap<usize, &'a style::ComputedStyle>, rest: &'a [style::ComputedStyle] },
+    /// The first and the last layout that a script asked for.
+    First(&'a js::forced::Measured),
+    Last(&'a js::forced::Measured),
+}
+
+impl<'a> Look<'a> {
+    /// None for nodes that did not exist. `First` has only elements with
+    /// transitions.
+    pub(crate) fn style(&self, id: usize) -> Option<&'a style::ComputedStyle> {
+        match *self {
+            Look::All(styles) => styles.get(id),
+            Look::Page { changed, rest } => rest.get(id).map(|style| changed.get(&id).copied().unwrap_or(style)),
+            Look::First(measured) => measured.first(id),
+            Look::Last(measured) => measured.last(id),
+        }
+    }
+
+    /// Whether the node existed and has no `display: none`.
+    pub(crate) fn displays(&self, id: usize) -> bool {
+        match *self {
+            Look::First(measured) => measured.first_displays(id),
+            _ => self.style(id).is_some_and(|style| style.display != style::Display::None),
+        }
     }
 }
 
@@ -91,6 +161,25 @@ mod tests {
         for (style, wanted) in [("", "a"), ("animation:none", ""), ("animation-name:none", "")] {
             let body = alloc::format!("<style>@keyframes k{{from{{opacity:0}}}}#a{{animation:k .1s}}</style><div id=a style='{style}'>x</div>");
             assert_eq!(run(&body, &["document.addEventListener('animationend',e=>log.push(e.target.id))"]), wanted, "{style}");
+        }
+    }
+
+    #[test]
+    fn measuring_ends_a_change() {
+        let make = "a.style.transition='opacity .1s,height .1s';var n=a.cloneNode();n.id='n';n.style.opacity=0;a.after(n);";
+        for (body, script, wanted) in [
+            ("", "a.style.opacity=0;a.offsetHeight;a.style.opacity=1", "cancel a"),
+            ("display:none;opacity:0", "a.style.display='block';a.offsetHeight;a.style.opacity=1", "a opacity"),
+            ("", "a.style.height='0px';a.offsetHeight;a.style.height='50px'", "cancel a,a height"),
+            // One element after the other.
+            ("display:none;opacity:0", &alloc::format!("a.style.display='block';a.offsetHeight;a.style.opacity=1;{make}n.style.display='block';n.offsetHeight;n.style.opacity=1"),
+                "a opacity,n opacity"),
+            // Without the first one there is nothing to start from.
+            ("", &alloc::format!("{make}n.offsetHeight;n.style.opacity=1"), "n opacity"),
+            ("", &alloc::format!("{make}n.style.opacity=1"), ""),
+            ("", &alloc::format!("{make}n.style.opacity=1;n.offsetHeight"), ""),
+        ] {
+            assert_eq!(run(&alloc::format!("<div id=a style='{body}'>x</div>"), &[script]), wanted, "{script}");
         }
     }
 }
