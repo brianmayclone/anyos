@@ -42,6 +42,8 @@ pub mod project;
 pub mod rust_backend;
 pub mod search;
 pub mod find_in_files;
+#[path = "../../../../libs/libanyui/src/controls/text_pattern.rs"]
+mod text_pattern;
 #[path = "../../../../libs/libanyui/src/controls/text_find.rs"]
 #[allow(dead_code)]
 pub mod text_find;

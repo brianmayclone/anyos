@@ -64,6 +64,8 @@ pub fn start() {
         s.search_panel.set_status(t("Searching..."));
         s.finder.shown = uptime_ms();
         s.finder.timer = anyui::set_timer(15, turn);
+    } else if !s.search_panel.get_query().is_empty() {
+        s.search_panel.set_status(t("Invalid expression"));
     }
 }
 
@@ -96,10 +98,11 @@ fn turn() {
     }
     anyui::kill_timer(s.finder.timer);
     s.finder.timer = 0;
-    let status = match (search.results.is_empty(), search.full) {
-        (true, _) => String::from(t("No matches")),
-        (_, true) => tf("Only the first {} lines are shown", &[&search::LIMIT]),
-        _ => tf("{} results in {} files", &[&search.matches, &search.file_names().len()]),
+    let status = match search.file_names().len() {
+        0 => String::from(t("No matches")),
+        _ if search.full => tf("Only the first {} lines are shown", &[&search::LIMIT]),
+        1 => tf("{} found in one file", &[&search.matches]),
+        files => tf("{} results in {} files", &[&search.matches, &files]),
     };
     s.search_panel.show_results(&search.results, &status);
     s.search_panel.allow_replacing(!search.results.is_empty() && !search.full);
@@ -111,9 +114,13 @@ pub fn replace_all() {
     let Some(search) = s.finder.search.as_ref().filter(|x| s.finder.timer == 0 && !x.full) else { return };
     let new = s.search_panel.get_replace_text();
     let files = search.file_names();
+    let question = match &files[..] {
+        [file] => tf("Replace all matches in {}?", &[&crate::util::path::basename(file)]),
+        _ => tf("Replace {} matches in {} files?", &[&search.matches, &files.len()]),
+    };
     crate::ui::confirm_dialog::show(
         t("Replace in Files"),
-        &tf("Replace {} matches in {} files?", &[&search.matches, &files.len()]),
+        &question,
         t("Files that are not open change for good."),
         t("Replace"),
         move || {
@@ -129,9 +136,9 @@ pub fn replace_all() {
 fn edits(search: &Search, file: &str, new: &str) -> Option<FileEdit> {
     let text = read(file)?;
     let at = |line, column| Position { line, column };
-    let edits = search.places(&text).into_iter().map(|(line, start, end)| TextEdit {
+    let edits = search.edits(&text, new).into_iter().map(|(line, start, end, text)| TextEdit {
         range: Range { start: at(line, start), end: at(line, end) },
-        text: String::from(new),
+        text,
     });
     Some(FileEdit { path: String::from(file), edits: edits.collect(), utf16: false })
 }

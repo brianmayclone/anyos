@@ -52,6 +52,7 @@ pub mod table_view;
 pub mod tag;
 pub(crate) mod text_columns;
 pub(crate) mod text_find;
+pub(crate) mod text_pattern;
 pub mod text_editor;
 pub mod rich_text_doc;
 pub mod rich_text_img;

@@ -3326,16 +3326,16 @@ pub extern "C" fn anyui_texteditor_replace_range(
 }
 
 /// Mark all matches of a text, or none if `len` is 0. Only the first line of
-/// it counts. `flags`: 1 upper and lower case differ, 2 whole words only.
+/// it counts. `flags`: 1 upper and lower case differ, 2 whole words only, 4 it
+/// is a regular expression. Returns 0 if that is not valid.
 #[no_mangle]
-pub extern "C" fn anyui_texteditor_set_find(id: ControlId, data: *const u8, len: u32, flags: u32) {
+pub extern "C" fn anyui_texteditor_set_find(id: ControlId, data: *const u8, len: u32, flags: u32) -> u32 {
     if data.is_null() && len > 0 {
-        return;
+        return 0;
     }
     let text = if len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data, len as usize) } };
-    if let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) {
-        te.set_find(text, flags);
-    }
+    let editor = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor);
+    editor.is_none_or(|te| te.set_find(text, flags)) as u32
 }
 
 /// Select a match. `step`: 0 only tell the state, 1 the nearest from the

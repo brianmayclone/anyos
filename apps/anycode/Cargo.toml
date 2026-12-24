@@ -9,6 +9,7 @@ anyos_std = { path = "../../libs/stdlib" }
 dynlink = { path = "../../libs/dynlink" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libwebview = { path = "../../libs/libwebview" }
+libregex = { path = "../../libs/libregex" }
 libfont_client = { path = "../../libs/libfont_client" }
 libimage_client = { path = "../../libs/libimage_client" }
 libsvg_client = { path = "../../libs/libsvg_client" }

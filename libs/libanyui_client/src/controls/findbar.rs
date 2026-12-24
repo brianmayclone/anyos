@@ -7,7 +7,7 @@ use core::cell::{Cell, RefCell};
 use crate::icon::IconType;
 use crate::{
     get_key_info, theme, FindStep, KeyEvent, Label, PlainButton, TextEditor, TextField, View, Widget,
-    DOCK_TOP, FIND_CASE, FIND_WORD, KEY_ESCAPE, KEY_F3,
+    DOCK_TOP, FIND_CASE, FIND_PATTERN, FIND_WORD, KEY_ESCAPE, KEY_F3,
 };
 use anyos_std::i18n::{t, tf};
 
@@ -32,8 +32,11 @@ struct Inner {
     more: PlainButton,
     case: PlainButton,
     word: PlainButton,
+    pattern: PlainButton,
     editor: RefCell<Option<TextEditor>>,
     flags: Cell<u32>,
+    /// The pattern can be searched for.
+    valid: Cell<bool>,
     open: Cell<bool>,
     replacing: Cell<bool>,
     changed: RefCell<Option<Box<dyn FnMut()>>>,
@@ -72,7 +75,7 @@ impl FindBar {
         let query = field(&panel, 5, t("Find"));
         let replacement = field(&second, 1, t("Replace with"));
         let count = Label::new("");
-        count.set_position(38 + FIELD as i32 + 208, 11);
+        count.set_position(38 + FIELD as i32 + 240, 11);
         count.set_size(130, 18);
         count.set_font_size(12);
         count.set_text_color(tc.text_secondary);
@@ -87,8 +90,10 @@ impl FindBar {
             more: PlainButton::new(""),
             case: PlainButton::new(""),
             word: PlainButton::new(""),
+            pattern: PlainButton::new(""),
             editor: RefCell::new(None),
             flags: Cell::new(0),
+            valid: Cell::new(true),
             open: Cell::new(false),
             replacing: Cell::new(false),
             changed: RefCell::new(None),
@@ -111,9 +116,10 @@ impl FindBar {
         place(&panel, &inner.more, 6, 5, t("Replace"), |i| i.show_replacement(!i.replacing.get()));
         place(&panel, &inner.case, right, 5, t("Match case"), |i| i.toggle(FIND_CASE));
         place(&panel, &inner.word, right + 32, 5, t("Whole words"), |i| i.toggle(FIND_WORD));
-        button(&panel, "arrow-up", right + 72, 5, t("Previous match (Shift+Enter)"), |i| i.step(FindStep::Previous));
-        button(&panel, "arrow-down", right + 104, 5, t("Next match (Enter)"), |i| i.step(FindStep::Next));
-        button(&panel, "x", right + 144, 5, t("Close"), Inner::close);
+        place(&panel, &inner.pattern, right + 64, 5, t("Regular expression"), |i| i.toggle(FIND_PATTERN));
+        button(&panel, "arrow-up", right + 104, 5, t("Previous match (Shift+Enter)"), |i| i.step(FindStep::Previous));
+        button(&panel, "arrow-down", right + 136, 5, t("Next match (Enter)"), |i| i.step(FindStep::Next));
+        button(&panel, "x", right + 176, 5, t("Close"), Inner::close);
         button(&second, "replace", right, 1, t("Replace this match"), |i| i.replace(false));
         let all = crate::Button::new(t("Replace All"));
         all.set_position(right + 36, 1);
@@ -236,13 +242,14 @@ impl Inner {
         let has = |flag| self.flags.get() & flag != 0;
         self.case.set_system_icon("letter-case", IconType::Outline, color(has(FIND_CASE)), 18);
         self.word.set_system_icon("abc", IconType::Outline, color(has(FIND_WORD)), 18);
+        self.pattern.set_system_icon("regex", IconType::Outline, color(has(FIND_PATTERN)), 18);
         let arrow = if self.replacing.get() { "chevron-down" } else { "chevron-right" };
         self.more.set_system_icon(arrow, IconType::Outline, tc.text_secondary, 16);
     }
 
     fn search(&self, step: FindStep) {
         if let Some(editor) = &*self.editor.borrow() {
-            editor.set_find(&text(&self.query), self.flags.get());
+            self.valid.set(editor.set_find(&text(&self.query), self.flags.get()));
         }
         self.count(step);
     }
@@ -256,6 +263,7 @@ impl Inner {
         let (number, count) = editor.find(step);
         let label = match (number, count) {
             _ if text(&self.query).is_empty() => String::new(),
+            _ if !self.valid.get() => String::from(t("Invalid expression")),
             (_, 0) => String::from(t("No matches")),
             (0, _) => tf("{} matches", &[&count]),
             _ => tf("{} of {}", &[&number, &count]),

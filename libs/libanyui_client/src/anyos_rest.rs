@@ -385,7 +385,7 @@ struct AnyuiLib {
     texteditor_get_caret_position: Option<extern "C" fn(u32, *mut i32)>,
     texteditor_get_hovered: Option<extern "C" fn(u32, *mut u32) -> u32>,
     texteditor_replace_range: Option<extern "C" fn(u32, *const u32, *const u8, u32)>,
-    texteditor_set_find: Option<extern "C" fn(u32, *const u8, u32, u32)>,
+    texteditor_set_find: Option<extern "C" fn(u32, *const u8, u32, u32) -> u32>,
     texteditor_find: Option<extern "C" fn(u32, u32, *mut u32)>,
     texteditor_replace_found: Option<extern "C" fn(u32, *const u8, u32, u32) -> u32>,
     texteditor_get_selected_text: Option<extern "C" fn(u32, *mut u8, u32) -> u32>,

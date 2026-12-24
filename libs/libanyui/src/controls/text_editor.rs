@@ -422,10 +422,12 @@ impl TextEditor {
         self.insert_text_at_cursor(text);
     }
 
-    /// Marks all matches of a text, none if it is empty.
-    pub fn set_find(&mut self, text: &[u8], flags: u32) {
+    /// Marks all matches of a text, none if it is empty. False if it is a
+    /// pattern that is not valid.
+    pub fn set_find(&mut self, text: &[u8], flags: u32) -> bool {
         self.find = Query::new(text, flags);
         self.base.mark_dirty();
+        text.is_empty() || self.find.is_some()
     }
 
     /// Selects a match. Returns its number from 1 on, 0 without one, and how
@@ -463,7 +465,10 @@ impl TextEditor {
             let chosen = self.find(Step::Stay).0 != 0;
             if let (true, Some(s)) = (chosen, &self.selection) {
                 let (row, start, _, end) = s.ordered();
-                self.replace_range((row, start), (row, end), text);
+                let edits = self.find.as_ref().map_or(Vec::new(), |q| q.edits(&self.lines[row], text));
+                if let Some(edit) = edits.into_iter().find(|e| (e.0, e.1) == (start, end)) {
+                    self.replace_range((row, start), (row, end), &edit.2);
+                }
             }
             self.find(Step::Here);
             return chosen as usize;
@@ -474,18 +479,26 @@ impl TextEditor {
         }
         self.push_undo();
         if let Some(query) = &self.find {
-            for line in &mut self.lines {
+            let mut lines = Vec::with_capacity(self.lines.len());
+            for line in &self.lines {
                 let (mut new, mut done) = (Vec::new(), 0);
-                for (start, end) in query.all(line) {
+                for (start, end, text) in query.edits(line, text) {
                     new.extend_from_slice(&line[done..start]);
-                    new.extend_from_slice(text);
+                    new.extend_from_slice(&text);
                     done = end;
                 }
-                if done > 0 {
-                    new.extend_from_slice(&line[done..]);
-                    *line = new;
+                if done == 0 {
+                    lines.push(line.clone());
+                    continue;
                 }
+                new.extend_from_slice(&line[done..]);
+                // A pattern can put in new lines.
+                lines.extend(new.split(|b| *b == b'\n').map(<[u8]>::to_vec));
             }
+            if lines.len() != self.lines.len() {
+                self.folded_ranges.clear();
+            }
+            self.lines = lines;
         }
         self.selection = None;
         self.set_cursor(self.cursor_row, self.cursor_col);

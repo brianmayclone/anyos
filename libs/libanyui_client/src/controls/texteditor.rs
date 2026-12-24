@@ -18,6 +18,8 @@ pub const MARK_CALLER: u32 = 16;
 pub const FIND_CASE: u32 = 1;
 /// Only whole words.
 pub const FIND_WORD: u32 = 2;
+/// The text is a regular expression as in JavaScript.
+pub const FIND_PATTERN: u32 = 4;
 
 /// Which match `TextEditor::find` selects.
 #[derive(Clone, Copy, PartialEq)]
@@ -268,11 +270,10 @@ impl TextEditor {
     }
 
     /// Marks all matches of a text, none if it is empty. Only its first line
-    /// counts. For `flags` see `FIND_CASE` and `FIND_WORD`.
-    pub fn set_find(&self, text: &str, flags: u32) {
-        if let Some(set) = lib().texteditor_set_find {
-            set(self.ctrl.id, text.as_ptr(), text.len() as u32, flags);
-        }
+    /// counts. For `flags` see `FIND_CASE`, `FIND_WORD` and `FIND_PATTERN`.
+    /// False if the pattern is not valid.
+    pub fn set_find(&self, text: &str, flags: u32) -> bool {
+        lib().texteditor_set_find.is_none_or(|set| set(self.ctrl.id, text.as_ptr(), text.len() as u32, flags) != 0)
     }
 
     /// Selects a match. Returns its number from 1 on, 0 without one, and how
@@ -286,7 +287,8 @@ impl TextEditor {
     }
 
     /// Replaces the selected match and selects the next one, or replaces all
-    /// of them as one undoable step. Returns how many were replaced.
+    /// of them as one undoable step. Returns how many were replaced. For a
+    /// pattern, `$1` stands for its first group and `$&` for the match.
     pub fn replace_found(&self, text: &str, all: bool) -> u32 {
         lib().texteditor_replace_found.map_or(0, |f| f(self.ctrl.id, text.as_ptr(), text.len() as u32, all as u32))
     }

@@ -933,9 +933,9 @@ fn hovered(&self) -> Option<(u32, u32)>  // Row and column under the pointer
 fn replace_range(&self, start: (u32, u32), end: (u32, u32), text: &str) // One undo step
 
 // Finding text. All matches are marked. FindBar offers this to the user
-fn set_find(&self, text: &str, flags: u32)       // FIND_CASE, FIND_WORD. Empty text ends it
+fn set_find(&self, text: &str, flags: u32) -> bool // FIND_CASE, FIND_WORD, FIND_PATTERN. Empty text ends it, false: invalid pattern
 fn find(&self, step: FindStep) -> (u32, u32)     // Selects a match: its number from 1, and how many
-fn replace_found(&self, text: &str, all: bool) -> u32  // The selected match or all, one undo step
+fn replace_found(&self, text: &str, all: bool) -> u32  // The selected match or all, one undo step. $1, $& with FIND_PATTERN
 fn selected_text(&self) -> String
 
 // Clipboard

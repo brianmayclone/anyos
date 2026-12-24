@@ -70,7 +70,7 @@ impl Search {
     }
 
     fn look_into(&mut self, file: &str, text: &str) {
-        for (number, line) in text.split('\n').enumerate() {
+        for (number, line) in lines(text) {
             let mut found = self.query.all(line.as_bytes());
             let Some((column, _)) = found.next() else { continue };
             if self.results.len() == LIMIT {
@@ -87,12 +87,13 @@ impl Search {
         }
     }
 
-    /// Line, start and end of all matches in a text.
-    pub fn places(&self, text: &str) -> Vec<(u32, u32, u32)> {
-        let lines = text.split('\n').enumerate();
-        lines
-            .flat_map(|(n, line)| self.query.all(line.as_bytes()).map(move |m| (n as u32, m.0 as u32, m.1 as u32)))
-            .collect()
+    /// Line, start and end of all matches in a text, and what takes their place.
+    pub fn edits(&self, text: &str, new: &str) -> Vec<(u32, u32, u32, String)> {
+        let edits = lines(text).flat_map(|(n, line)| {
+            let edits = self.query.edits(line.as_bytes(), new.as_bytes()).into_iter();
+            edits.map(move |e| (n as u32, e.0 as u32, e.1 as u32, String::from_utf8_lossy(&e.2).into_owned()))
+        });
+        edits.collect()
     }
 
     pub fn file_names(&self) -> Vec<String> {
@@ -100,6 +101,11 @@ impl Search {
         names.dedup();
         names
     }
+}
+
+/// The lines without their ends.
+fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).enumerate()
 }
 
 /// The part of a line around a match, not longer than a row can show.
@@ -146,13 +152,28 @@ mod tests {
     }
 
     #[test]
+    fn patterns() {
+        use super::super::text_find::{FIND_PATTERN, FIND_WORD};
+        let edits = |text: &str, flags, line: &str, new: &str| Search::new("/", text, flags).unwrap().edits(line, new);
+        // Signs only mean something together with a pattern.
+        assert_eq!(edits("a.", 0, "a. ab", "$&\\n"), [(0, 0, 2, "$&\\n".into())]);
+        assert_eq!(edits("a(.)", FIND_PATTERN, "a. ab", "$1"), [(0, 0, 2, ".".into()), (0, 3, 5, "b".into())]);
+        let words = edits(r"[a-z]\d", FIND_WORD | FIND_PATTERN, "a1 b22 xa3 A4", "");
+        assert_eq!(words.iter().map(|e| e.1).collect::<Vec<_>>(), [0, 11]);
+        assert!(Search::new("/", "(", FIND_PATTERN).is_none());
+        assert!(Search::new("/", "", FIND_PATTERN).is_none());
+    }
+
+    #[test]
     fn lines_and_places() {
         let mut search = Search::new("/", "über", 0).unwrap();
         search.look_into("a", "Über über\n\nnichts\nx über");
         let rows: Vec<_> = search.results.iter().map(|r| (r.line_number, r.column)).collect();
         assert_eq!(rows, [(1, 0), (4, 2)]);
         assert_eq!((search.matches, search.full), (3, false));
-        assert_eq!(search.places("Über über"), [(0, 0, 5), (0, 6, 11)]);
+        assert_eq!(search.edits("Über über", "u"), [(0, 0, 5, "u".into()), (0, 6, 11, "u".into())]);
+        let pattern = Search::new("/", r"(\w)\)$", super::super::text_find::FIND_PATTERN).unwrap();
+        assert_eq!(pattern.edits("f(a)\r\ng(b)", "$1;)"), [(0, 2, 4, "a;)".into()), (1, 2, 4, "b;)".into())]);
         search.look_into("b", &"über\n".repeat(LIMIT));
         assert_eq!((search.results.len(), search.full), (LIMIT, true));
         assert_eq!(search.file_names(), ["a", "b"]);

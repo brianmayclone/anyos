@@ -629,6 +629,7 @@ pub fn wire_search_panel() {
     panel.btn_replace_all.on_click(|_| find_in_files::replace_all());
     panel.btn_case.on_click(|_| toggle_search_option(anyui::FIND_CASE));
     panel.btn_word.on_click(|_| toggle_search_option(anyui::FIND_WORD));
+    panel.btn_pattern.on_click(|_| toggle_search_option(anyui::FIND_PATTERN));
     panel.results_tree.on_node_clicked(|_| open_search_result());
     panel.results_tree.on_enter(|_| open_search_result());
 }

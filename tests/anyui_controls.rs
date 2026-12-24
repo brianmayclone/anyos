@@ -39,6 +39,15 @@ mod list_box;
 mod timeline;
 #[path = "../libs/libanyui/src/controls/text_columns.rs"]
 mod text_columns;
+/// Patterns need libregex, which rustc alone does not find.
+mod text_pattern {
+    pub struct Pattern;
+    impl Pattern {
+        pub fn new(_: &str, _: bool) -> Option<Self> { None }
+        pub fn all(&self, _: &str) -> Vec<(usize, usize)> { Vec::new() }
+        pub fn edits(&self, _: &str, _: &str) -> Vec<(usize, usize, String)> { Vec::new() }
+    }
+}
 #[path = "../libs/libanyui/src/controls/text_find.rs"]
 mod text_find;
 #[path = "../libs/libanyui/src/controls/checkbox.rs"]

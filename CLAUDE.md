@@ -59,6 +59,7 @@ Affected files:
 - `libs/libhttp/` / `libs/libhttp_client/` -- HTTP client/server
 - `libs/libsvg/` / `libs/libsvg_client/` -- SVG rasterizer
 - `libs/libjs/` -- JavaScript engine
+- `libs/libregex/` -- The regular expressions of libjs alone, for programs and libraries without JavaScript
 - `libs/libwebview/` -- HTML/CSS/JS rendering engine
 - `libs/libm/` / `libs/libm_client/` -- Hardware-accelerated math (SSE2 + x87 FPU)
 - `libs/libgl/` / `libs/libgl_client/` -- OpenGL ES 2.0 3D engine

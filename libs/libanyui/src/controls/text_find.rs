@@ -1,31 +1,41 @@
 //! Finds text in the lines of an editor.
-use alloc::vec::Vec;
+use super::text_pattern::Pattern;
+use alloc::{string::String, vec::Vec};
 
 /// Upper and lower case count as different.
 pub const FIND_CASE: u32 = 1;
 /// Only whole words.
 pub const FIND_WORD: u32 = 2;
+/// The text is a regular expression.
+pub const FIND_PATTERN: u32 = 4;
 
 pub(crate) struct Query {
     text: Vec<char>,
     flags: u32,
+    pattern: Option<Pattern>,
 }
 
 impl Query {
-    /// Looks for the first line of `text`. None if there is nothing to look for.
+    /// Looks for the first line of `text`. None if there is nothing to look
+    /// for or the pattern is not valid.
     pub fn new(text: &[u8], flags: u32) -> Option<Self> {
         let line = text.split(|b| matches!(b, b'\n' | b'\r')).next()?;
+        if flags & FIND_PATTERN != 0 {
+            let text = core::str::from_utf8(line).ok().filter(|t| !t.is_empty())?;
+            let pattern = Pattern::new(text, flags & FIND_CASE != 0)?;
+            return Some(Self { text: Vec::new(), flags, pattern: Some(pattern) });
+        }
         let (mut chars, mut at) = (Vec::new(), 0);
         while at < line.len() {
             let (c, len) = char_at(line, at);
             chars.push(fold(c, flags));
             at += len;
         }
-        (!chars.is_empty()).then_some(Self { text: chars, flags })
+        (!chars.is_empty()).then_some(Self { text: chars, flags, pattern: None })
     }
 
     /// The first match at or behind the byte `from`, as a range of bytes.
-    pub fn next(&self, line: &[u8], from: usize) -> Option<(usize, usize)> {
+    fn next(&self, line: &[u8], from: usize) -> Option<(usize, usize)> {
         let mut at = from;
         while at < line.len() {
             if let Some(end) = self.end_of_match(line, at) {
@@ -39,11 +49,30 @@ impl Query {
     /// All matches of a line. They do not overlap.
     pub fn all<'a>(&'a self, line: &'a [u8]) -> impl Iterator<Item = (usize, usize)> + 'a {
         let mut from = 0;
-        core::iter::from_fn(move || {
+        let plain = core::iter::from_fn(move || {
             let found = self.next(line, from)?;
             from = found.1;
             Some(found)
-        })
+        });
+        let pattern = self.pattern.as_ref();
+        let found = pattern.zip(core::str::from_utf8(line).ok()).map_or(Vec::new(), |(p, line)| p.all(line));
+        let found = found.into_iter().filter(|m| self.fits(line, *m));
+        // Without a text to look for, the plain search would match everywhere.
+        plain.take(if pattern.is_some() { 0 } else { usize::MAX }).chain(found)
+    }
+
+    /// The matches of a line and what takes their place.
+    pub fn edits(&self, line: &[u8], new: &[u8]) -> Vec<(usize, usize, Vec<u8>)> {
+        let Some(pattern) = &self.pattern else {
+            return self.all(line).map(|(start, end)| (start, end, new.to_vec())).collect();
+        };
+        let Ok(line_text) = core::str::from_utf8(line) else { return Vec::new() };
+        let edits = pattern.edits(line_text, &String::from_utf8_lossy(new)).into_iter();
+        edits.filter(|e| self.fits(line, (e.0, e.1))).map(|e| (e.0, e.1, e.2.into_bytes())).collect()
+    }
+
+    fn fits(&self, line: &[u8], (start, end): (usize, usize)) -> bool {
+        self.flags & FIND_WORD == 0 || self.is_word(line, start, end)
     }
 
     fn end_of_match(&self, line: &[u8], start: usize) -> Option<usize> {
@@ -58,17 +87,15 @@ impl Query {
             }
             at += len;
         }
-        (self.flags & FIND_WORD == 0 || self.is_word(line, start, at)).then_some(at)
+        self.fits(line, (start, at)).then_some(at)
     }
 
     /// Words end where a letter meets something else.
     fn is_word(&self, line: &[u8], start: usize, end: usize) -> bool {
-        let before = (0..start).rev().find(|i| line[*i] & 0xC0 != 0x80).map(|i| char_at(line, i).0);
-        let after = (end < line.len()).then(|| char_at(line, end).0);
-        let joined = |inside: Option<&char>, outside: Option<char>| {
-            inside.is_some_and(|c| in_word(*c)) && outside.is_some_and(in_word)
-        };
-        !joined(self.text.first(), before) && !joined(self.text.last(), after)
+        let before = |at: usize| (0..at).rev().find(|i| line[*i] & 0xC0 != 0x80).map(|i| char_at(line, i).0);
+        let behind = |at: usize| (at < line.len()).then(|| char_at(line, at).0);
+        let joined = |at: usize| before(at).is_some_and(in_word) && behind(at).is_some_and(in_word);
+        !joined(start) && !joined(end)
     }
 }
 

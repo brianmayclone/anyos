@@ -27,8 +27,8 @@ was not operated for this list.
 | Editing | Format document | works | tested with the Prettier extension |
 | Editing | Characters outside ASCII | works | umlauts typed in a guest. Wide characters count as one column |
 | Editing | Tabs, indenting selected lines, word moves, undo per word | works | files that indent with tabs keep them |
-| Editing | Find and replace in the open file | works | upper and lower case, whole words. No patterns |
-| Editing | Find and replace in all files | works | in the background, with unsaved text. Leaves out files that tools have made. No patterns, no undo for files that are not open |
+| Editing | Find and replace in the open file | works | upper and lower case, whole words, regular expressions with `$1` in the new text. A match stays within a line |
+| Editing | Find and replace in all files | works | in the background, with unsaved text. Leaves out files that tools have made. Regular expressions as in the open file. No undo for files that are not open |
 | Navigation | Go to definition, across files | works | |
 | Navigation | Find all references | works | results use the search panel |
 | Navigation | Find a symbol in the project | works | Ctrl+T. Needs an open source file, whose language service knows the symbols |

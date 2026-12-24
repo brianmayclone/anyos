@@ -189,6 +189,7 @@ dependencies = [
  "libhttp_client",
  "libimage_client",
  "libkeyring",
+ "libregex",
  "libsvg_client",
  "libterminal",
  "libwebview",
@@ -2241,6 +2242,10 @@ dependencies = [
  "anyos_std",
  "dynlink",
 ]
+
+[[package]]
+name = "libregex"
+version = "0.1.0"
 
 [[package]]
 name = "librender_client"

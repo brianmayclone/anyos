@@ -20,6 +20,7 @@ pub struct SearchPanel {
     pub btn_replace_all: ui::PlainButton,
     pub btn_case: ui::PlainButton,
     pub btn_word: ui::PlainButton,
+    pub btn_pattern: ui::PlainButton,
     pub results_tree: ui::TreeView,
     status_label: ui::Label,
     flags: Cell<u32>,
@@ -74,6 +75,7 @@ impl SearchPanel {
         };
         let btn_case = button(ui::DOCK_LEFT, "letter-case", t("Match case"));
         let btn_word = button(ui::DOCK_LEFT, "abc", t("Whole words"));
+        let btn_pattern = button(ui::DOCK_LEFT, "regex", t("Regular expression"));
         let btn_replace_all = button(ui::DOCK_RIGHT, "replace", t("Replace in Files"));
         let btn_search = button(ui::DOCK_RIGHT, "search", t("Search"));
 
@@ -100,6 +102,7 @@ impl SearchPanel {
             btn_replace_all,
             btn_case,
             btn_word,
+            btn_pattern,
             results_tree,
             status_label,
             flags: Cell::new(0),
@@ -110,7 +113,7 @@ impl SearchPanel {
         new
     }
 
-    /// `FIND_CASE` and `FIND_WORD` of the shared editor.
+    /// `FIND_CASE`, `FIND_WORD` and `FIND_PATTERN` of the shared editor.
     pub fn flags(&self) -> u32 {
         self.flags.get()
     }
@@ -119,7 +122,11 @@ impl SearchPanel {
     pub fn toggle(&self, flag: u32) {
         self.flags.set(self.flags.get() ^ flag);
         let tc = ui::theme::colors();
-        for (button, icon, flag) in [(&self.btn_case, "letter-case", ui::FIND_CASE), (&self.btn_word, "abc", ui::FIND_WORD)] {
+        for (button, icon, flag) in [
+            (&self.btn_case, "letter-case", ui::FIND_CASE),
+            (&self.btn_word, "abc", ui::FIND_WORD),
+            (&self.btn_pattern, "regex", ui::FIND_PATTERN),
+        ] {
             let color = if self.flags.get() & flag != 0 { tc.accent } else { tc.text_secondary };
             button.set_system_icon(icon, ui::IconType::Outline, color, 18);
         }
