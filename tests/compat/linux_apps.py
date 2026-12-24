@@ -131,6 +131,8 @@ SPLASH = {"GIMP", "Krita", "Audacity", "Kdenlive", "LibreOffice Writer", "LibreO
 # Crashes that the same Debian package also shows on Linux. The plug-in helper of
 # Audacity 3.2.4 faults while it ends; the editor itself must not crash.
 UPSTREAM_CRASHES = {"Audacity": 1}
+# A terminal or an empty viewer that is black by design.
+DARK = {"Sakura", "Zathura", "mpv"}
 CRASH = b"Thread Crash Report ---"
 
 
@@ -214,9 +216,9 @@ def try_app(guest, app, settle, timeout):
         result["window"] = windows[-1].decode()
         result["seconds"] = round(time.monotonic() - began)
         time.sleep(settle)
-        while mostly_black(guest) and time.monotonic() - began < timeout:
+        while name not in DARK and mostly_black(guest) and time.monotonic() - began < timeout:
             time.sleep(1)
-        black = mostly_black(guest)
+        black = name not in DARK and mostly_black(guest)
     slug = re.sub(r"\W+", "-", name.lower()).strip("-")
     guest.screenshot(slug)
     result["exit"] = finished(guest, start)
