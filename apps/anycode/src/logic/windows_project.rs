@@ -6,7 +6,7 @@ use alloc::{format, string::String, vec, vec::Vec};
 pub const FORM: &str = "MainForm.Designer.cs";
 
 /// Letters and digits of the name; the first letters of words are capitals.
-fn namespace(title: &str) -> String {
+pub fn namespace(title: &str) -> String {
     let mut out = String::new();
     for word in title.split(|c: char| !c.is_ascii_alphanumeric()) {
         let mut chars = word.chars();

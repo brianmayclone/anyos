@@ -27,7 +27,7 @@ pub fn dotnet(name: &str) -> bool {
 
 /// Solution targets must be relative to the open workspace. Never resolve
 /// parent, drive-qualified, UNC, or placeholder paths as discovered targets.
-fn valid_target(name: &str) -> bool {
+pub fn valid_target(name: &str) -> bool {
     dotnet(name)
         && !name.contains(['|', ':', '\\', '"'])
         && !name.chars().any(char::is_control)
@@ -213,7 +213,7 @@ pub fn launcher(graphical: bool) -> &'static str {
 }
 
 // spawn_piped includes "lxe " / "wxe " in its 256-byte buffer.
-fn limited(args: String) -> Option<String> {
+pub fn limited(args: String) -> Option<String> {
     (args.len() < 252).then_some(args)
 }
 

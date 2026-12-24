@@ -151,7 +151,7 @@ pub fn start(begin: Begin) {
         status(t("Open a project before debugging"));
         return;
     };
-    let known = debugger::supports(project) || debugger::runs_node(project);
+    let known = debugger::supports(project) || debugger::hosted(project);
     if !known && begin != Begin::Record && !s.extensions.debuggers.is_empty() {
         choose_profile(begin, false);
         return;
@@ -185,7 +185,9 @@ pub fn ready() -> bool {
     let Some(project) = app().current_project.as_ref() else { return false };
     if !debugger::available(project) {
         status(t("Install the debugger first"));
-        workloads_dialog::offer(if project.driver.is_some() {
+        workloads_dialog::offer(if debugger::runs_dotnet(project) {
+            workloads::DOTNET
+        } else if project.driver.is_some() {
             workloads::DRIVERS
         } else if project.app.is_some() {
             workloads::APPS
@@ -230,6 +232,7 @@ fn launch(begin: Begin) {
     if debugger::runs_node(project) {
         return launch_node(begin);
     }
+    let dotnet = debugger::runs_dotnet(project);
     let programs = debugger::programs(project);
     let selected = s.task_mgr.selected_run().and_then(|task| task.program.clone());
     match (selected.filter(|p| programs.contains(p)), programs.len()) {
@@ -237,7 +240,7 @@ fn launch(begin: Begin) {
         (None, 0) => {
             status(t("No program found to debug"));
             s.output.show_debug_console();
-            note(t("The build made no Linux program in this project."));
+            note(t(if dotnet { "The build made no program that can be started." } else { "The build made no Linux program in this project." }));
         }
         (None, 1) => run(&programs[0], begin),
         _ => choose_target(Some(begin)),
@@ -265,14 +268,40 @@ fn launch_node(begin: Begin) {
         ("runtimeExecutable", debugger::NODE.into()),
         ("runtimeArgs", anyos_std::json::Value::Array(words)),
     ]);
+    launch_hosted(&name, configuration, begin);
+}
+
+/// Debugs a built C# program.
+fn launch_dotnet(program: &str, begin: Begin) {
+    let s = app();
+    let Some(project) = s.current_project.as_ref() else { return };
+    let linux = |path| super::workspace::relative(path, super::workspace::LINUX);
+    let (Some(folder), Some(file)) = (linux(&project.root), linux(program)) else { return };
+    let mut words = alloc::vec![file.into()];
+    words.extend(super::dotnet::words(s.debug.arguments(program)).iter().map(|w| w.as_str().into()));
+    let name = format!("{} ({})", project.name, path::basename(program));
+    let configuration = lsp::object(&[
+        ("type", "anycode-dotnet".into()),
+        ("request", "launch".into()),
+        ("name", name.as_str().into()),
+        ("cwd", folder.into()),
+        ("program", super::dotnet::HOST.into()),
+        ("args", anyos_std::json::Value::Array(words)),
+        ("justMyCode", anyos_std::json::Value::Bool(true)),
+    ]);
+    launch_hosted(&name, configuration, begin);
+}
+
+/// Starts a debugger of our own in the host of the extensions.
+fn launch_hosted(name: &str, configuration: anyos_std::json::Value, begin: Begin) {
     // The program reads the files from the disk.
     commands::save_all();
-    if !super::extensions::prepare_node() {
+    if !super::extensions::prepare_debugger() {
         return status(t("The debugger cannot start"));
     }
-    let run = begin_remote(&name, false);
+    let run = begin_remote(name, false);
     let s = app();
-    super::extensions::debug(run, &name, configuration, begin, &s.debug.breakpoints, &s.debug.watches);
+    super::extensions::debug(run, name, configuration, begin, &s.debug.breakpoints, &s.debug.watches);
 }
 
 // ── Debuggers of extensions ────────────────────────────────────
@@ -280,7 +309,7 @@ fn launch_node(begin: Begin) {
 /// Whether something in this window can be debugged.
 pub fn possible() -> bool {
     let s = app();
-    s.current_project.as_ref().is_some_and(|p| debugger::runs_node(p) || configurable())
+    s.current_project.as_ref().is_some_and(|p| debugger::hosted(p) || configurable())
 }
 
 /// Whether the user can choose what is debugged. Node.js projects have scripts
@@ -288,7 +317,7 @@ pub fn possible() -> bool {
 pub fn configurable() -> bool {
     let s = app();
     s.current_project.as_ref().is_some_and(|p| {
-        debugger::supports(p) || !debugger::runs_node(p) && !s.extensions.debuggers.is_empty()
+        debugger::supports(p) || debugger::runs_dotnet(p) || !debugger::hosted(p) && !s.extensions.debuggers.is_empty()
     })
 }
 
@@ -420,6 +449,9 @@ fn run(program: &str, begin: Begin) {
     let Some(project) = s.current_project.as_ref() else { return };
     if begin == Begin::Record {
         return super::profiling::run(program, s.debug.arguments(program));
+    }
+    if debugger::runs_dotnet(project) {
+        return launch_dotnet(program, begin);
     }
     let stop_at_main = begin == Begin::StopAtMain;
     let disk = super::kernel_project::disk(&project.root);

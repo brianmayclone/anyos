@@ -159,8 +159,8 @@ pub fn host() -> Option<String> {
         .then(|| format!("{node} {0}/host/host.js {0}", home()))
 }
 
-/// Starts the host for our own debugger and tests of Node.js, if it does not run yet.
-pub fn prepare_node() -> bool {
+/// Starts the host for our own debuggers and the tests of Node.js, if it does not run yet.
+pub fn prepare_debugger() -> bool {
     let s = app();
     let Some(project) = s.current_project.as_ref() else { return false };
     s.extensions.debugs = true;

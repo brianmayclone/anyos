@@ -6437,5 +6437,11 @@
   "There is not enough free space.": "Es ist nicht genug Speicherplatz frei.",
   "The installation could not be started.": "Die Installation konnte nicht gestartet werden.",
   "The package could not be read.": "Das Paket konnte nicht gelesen werden.",
-  "The package is damaged or of an unknown kind.": "Das Paket ist beschädigt oder von unbekannter Art."
+  "The package is damaged or of an unknown kind.": "Das Paket ist beschädigt oder von unbekannter Art.",
+  "C# and .NET": "C# und .NET",
+  ".NET SDK, debugger and code assistance": ".NET-SDK, Debugger und Codehilfe",
+  "C# Program": "Programm in C#",
+  "Start with a small C# program for the Linux environment.": "Beginne mit einem kleinen C#-Programm für die Linux-Umgebung.",
+  "The .NET tools are missing. Choose Build > Install Tools.": "Die .NET-Werkzeuge fehlen. Wähle Bauen > Werkzeuge installieren.",
+  "The build made no program that can be started.": "Beim Bauen ist kein startbares Programm entstanden."
 }

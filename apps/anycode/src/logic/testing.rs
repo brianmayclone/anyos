@@ -150,7 +150,7 @@ pub fn look() {
     let Some(project) = s.current_project.as_ref() else { return show() };
     if debugger::runs_node(project) {
         // The host has the tests of Node.js too.
-        extensions::prepare_node();
+        extensions::prepare_debugger();
     }
     let mut groups = Vec::new();
     let list = |folder: &str| -> Vec<String> {

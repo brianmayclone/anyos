@@ -135,7 +135,7 @@ pub fn stop() {
         anyui::kill_timer(s.assist.timer);
         s.assist.timer = 0;
     }
-    for kind in [Kind::Clangd, Kind::RustAnalyzer, Kind::Python, Kind::Extensions] {
+    for kind in [Kind::Clangd, Kind::RustAnalyzer, Kind::Python, Kind::CSharp, Kind::Extensions] {
         s.diagnostics.remove_source(kind.name());
     }
     super::extensions::ended();

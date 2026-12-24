@@ -17,15 +17,16 @@ const NODE: u32 = 1;
 const C: u32 = 2;
 const CPP: u32 = 3;
 const RUST: u32 = 4;
-const C_WINDOW: u32 = 5;
-const CPP_WINDOW: u32 = 6;
-const RUST_WINDOW: u32 = 7;
-const WINDOWS_FORM: u32 = 8;
-const DRIVER: u32 = 9;
-const KERNEL: u32 = 10;
-const TEMPLATES: [&str; 11] = [
-    "anyOS App", "Node.js UI App", "C Program", "C++ Program", "Rust Program", "C Desktop Program",
-    "C++ Desktop Program", "Rust Desktop Program", "C# Windows Program", "anyOS Driver", "anyOS Kernel",
+const CSHARP: u32 = 5;
+const C_WINDOW: u32 = 6;
+const CPP_WINDOW: u32 = 7;
+const RUST_WINDOW: u32 = 8;
+const WINDOWS_FORM: u32 = 9;
+const DRIVER: u32 = 10;
+const KERNEL: u32 = 11;
+const TEMPLATES: [&str; 12] = [
+    "anyOS App", "Node.js UI App", "C Program", "C++ Program", "Rust Program", "C# Program",
+    "C Desktop Program", "C++ Desktop Program", "Rust Desktop Program", "C# Windows Program", "anyOS Driver", "anyOS Kernel",
 ];
 
 pub fn show() {
@@ -170,6 +171,7 @@ pub fn show() {
             C => commands::create_program_project_named(Language::C, name, location),
             CPP => commands::create_program_project_named(Language::Cpp, name, location),
             RUST => commands::create_program_project_named(Language::Rust, name, location),
+            CSHARP => commands::create_dotnet_project_named(name, location),
             C_WINDOW => commands::create_window_project_named(Language::C, name, location),
             CPP_WINDOW => commands::create_window_project_named(Language::Cpp, name, location),
             RUST_WINDOW => commands::create_window_project_named(Language::Rust, name, location),
@@ -201,6 +203,7 @@ fn describe(template: u32) -> (&'static str, &'static str) {
         DRIVER => ("Driver Project", "Start with a driver in C that can be loaded and unloaded."),
         KERNEL => ("Kernel Project", "Change the kernel of this anyOS and try it in a virtual machine."),
         C | CPP | RUST => ("Program", "Start with a small program for the Linux environment and a test for it."),
+        CSHARP => ("Program", "Start with a small C# program for the Linux environment."),
         C_WINDOW | CPP_WINDOW | RUST_WINDOW => ("Desktop Program", "Start with a window for the Linux environment that you can design."),
         WINDOWS_FORM => ("Windows Program", "Design a form for Windows. It can be built here but not started yet."),
         _ => ("App Project", "Start with a window and a form that you can design."),
@@ -211,7 +214,7 @@ fn next_default_name(template: u32) -> String {
     let base = match template {
         DRIVER => "MyDriver",
         KERNEL => "MyKernel",
-        C | CPP | RUST => "MyProgram",
+        C | CPP | RUST | CSHARP => "MyProgram",
         _ => "MyApp",
     };
     let mut idx = 1u32;

@@ -128,6 +128,14 @@ pub const ALL: &[Workload] = &[
         ],
         toolchains: &[],
     },
+    Workload {
+        title: "C# and .NET",
+        detail: ".NET SDK, debugger and code assistance",
+        icon: "hash",
+        packages: &[("libicu72", super::dotnet::ICU)],
+        // The debugger is controlled by the host of the extensions.
+        toolchains: &["dotnet", "node"],
+    },
 ];
 
 /// Workloads that belong to one purpose, shown together.
@@ -137,7 +145,7 @@ pub struct Scenario {
 }
 
 pub const SCENARIOS: &[Scenario] = &[
-    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, WINDOWS, NODE_TOOLS] },
+    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, WINDOWS, NODE_TOOLS] },
     Scenario { title: "anyOS Development", members: &[APPS, DRIVERS, KERNEL] },
     Scenario { title: "Tests and Extensions", members: &[COVERAGE, EXTENSIONS] },
 ];
@@ -157,6 +165,8 @@ pub const EXTENSIONS: usize = 6;
 pub const COVERAGE: usize = 7;
 /// Index of the tools for windows in the Linux environment.
 pub const WINDOWS: usize = 8;
+/// Index of the tools for C# programs.
+pub const DOTNET: usize = 9;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -166,6 +176,7 @@ fn toolchain(name: &str) -> bool {
     match name {
         "rust" => ["rustc", "cargo", "rust-analyzer"].iter().all(|tool| present(&format!("{RUST}/bin/{tool}"))),
         "coverage" => ["llvm-cov", "llvm-profdata"].iter().all(|tool| present(&format!("{COVERAGE_TOOLS}/bin/{tool}"))),
+        "dotnet" => super::dotnet::installed(),
         _ => super::extensions::available(),
     }
 }
@@ -306,7 +317,7 @@ mod tests {
         assert!(!all.packages.contains(&"make"));
         assert_eq!(all.toolchains, ["rust"]);
         assert!(collect(&[0, 1, 2], |_| true, |_| true).is_empty());
-        assert!(collect(&[9], |_| false, |_| false).is_empty());
+        assert!(collect(&[99], |_| false, |_| false).is_empty());
     }
 
     #[test]

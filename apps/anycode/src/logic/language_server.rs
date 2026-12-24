@@ -4,7 +4,7 @@ use alloc::{format, string::String, vec::Vec};
 use anyos_std::json::Value;
 
 use super::lsp::{self, Client, Event};
-use super::{language, language::LanguageId, linux_tool::LinuxTool, workspace};
+use super::{dotnet, language, language::LanguageId, linux_tool::LinuxTool, workspace};
 use crate::util::path;
 
 /// Where anyOS Studio puts the official Rust toolchain inside LXE.
@@ -18,6 +18,7 @@ pub enum Kind {
     Clangd,
     RustAnalyzer,
     Python,
+    CSharp,
     /// The host of all extensions. It looks at every kind of file.
     Extensions,
 }
@@ -28,6 +29,7 @@ impl Kind {
             LanguageId::C | LanguageId::Cpp => Some(Self::Clangd),
             LanguageId::Rust => Some(Self::RustAnalyzer),
             LanguageId::Python => Some(Self::Python),
+            LanguageId::CSharp => Some(Self::CSharp),
             _ => None,
         }
     }
@@ -37,12 +39,13 @@ impl Kind {
             Self::Clangd => "clangd",
             Self::RustAnalyzer => "rust-analyzer",
             Self::Python => "pylsp",
+            Self::CSharp => "C#",
             Self::Extensions => "Extensions",
         }
     }
 
     /// Program and arguments for env inside LXE.
-    fn command(self) -> Option<String> {
+    fn command(self, allowed: bool) -> Option<String> {
         let exists = |p: &str| path::exists(&format!("{}{}", workspace::LINUX, p));
         match self {
             Self::Clangd => exists("/usr/bin/clangd")
@@ -60,6 +63,7 @@ impl Kind {
                     )
                 }),
             Self::Python => exists("/usr/bin/pylsp").then(|| String::from("/usr/bin/pylsp")),
+            Self::CSharp => [dotnet::HOST, dotnet::SERVER, dotnet::ICU].into_iter().all(exists).then(|| dotnet::server(allowed)),
             Self::Extensions => super::extensions::host(),
         }
     }
@@ -76,6 +80,7 @@ fn language_id(file: &str) -> &'static str {
         LanguageId::C => "c",
         LanguageId::Rust => "rust",
         LanguageId::Python => "python",
+        LanguageId::CSharp => "csharp",
         _ => "plaintext",
     }
 }
@@ -219,7 +224,7 @@ impl Server {
         if directory.contains(' ') || !path::exists("/System/bin/lxe") {
             return None;
         }
-        let mut command = kind.command()?;
+        let mut command = kind.command(allowed)?;
         if kind == Kind::Extensions {
             command = format!("{command} {directory}");
         }
@@ -233,7 +238,11 @@ impl Server {
             language_id,
             options(kind, root, allowed),
         );
-        let client = if kind == Kind::Extensions { client.open() } else { client };
+        let client = match kind {
+            Kind::Extensions => client.open(),
+            Kind::CSharp => client.asking_for_problems(),
+            _ => client,
+        };
         Some(Self { kind, client, tool })
     }
 
@@ -337,7 +346,7 @@ impl Servers {
         }
     }
 
-    /// True when the Rust server was stopped to start again with more rights.
+    /// True when a server was stopped to start again with more rights.
     pub fn allow(&mut self, root: &str) -> bool {
         if self.allowed.iter().any(|r| r == root) {
             return false;
@@ -347,7 +356,7 @@ impl Servers {
             host.client.tell("anycode/trusted", lsp::object(&[]));
             host.flush();
         }
-        let running = self.running.iter().position(|s| s.kind == Kind::RustAnalyzer);
+        let running = self.running.iter().position(|s| matches!(s.kind, Kind::RustAnalyzer | Kind::CSharp));
         if let Some(i) = running {
             self.running.remove(i).close();
         }

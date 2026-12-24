@@ -3,7 +3,7 @@
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use anyos_std::process;
 
-use super::{app_project, driver_project, kernel_project};
+use super::{app_project, dotnet, driver_project, kernel_project, workloads};
 use super::debug_engine::{Engine, Remote};
 use super::gdb::{Breakpoint, Event, Gdb};
 use super::language_server::RUST;
@@ -32,6 +32,9 @@ pub struct Debugger {
 }
 
 pub fn available(project: &Project) -> bool {
+    if runs_dotnet(project) {
+        return workloads::ALL[workloads::DOTNET].installed();
+    }
     if runs_node(project) {
         return path::exists(&format!("{}{NODE}", workspace::LINUX));
     }
@@ -58,6 +61,33 @@ pub fn runs_node(project: &Project) -> bool {
         && workspace::relative(&project.root, workspace::LINUX).is_some()
 }
 
+/// C# programs in the Linux environment. The host of the extensions talks to
+/// their debugger.
+pub fn runs_dotnet(project: &Project) -> bool {
+    project.dotnet.is_some() && workspace::relative(&project.root, workspace::LINUX).is_some()
+}
+
+/// Whether the host of the extensions debugs this project without any of them.
+pub fn hosted(project: &Project) -> bool {
+    runs_node(project) || runs_dotnet(project)
+}
+
+/// Built C# programs, as `programs` lists others.
+fn dotnet_programs(project: &Project) -> Vec<String> {
+    let Some(targets) = &project.dotnet else { return Vec::new() };
+    let release = project.active_configuration == BuildConfiguration::Release;
+    let inside = |folder: &String| -> Vec<(String, bool)> {
+        let entries = anyos_std::fs::read_dir(folder).into_iter().flatten();
+        entries.filter(|e| !e.name.starts_with('.')).map(|e| (path::join(folder, &e.name), e.is_dir())).collect()
+    };
+    let folders = dotnet::outputs(&project.root, targets, release);
+    let versions = folders.iter().flat_map(inside).filter(|e| e.1);
+    let mut found: Vec<String> = versions.flat_map(|e| inside(&e.0)).filter_map(|e| dotnet::program_of(&e.0)).collect();
+    found.retain(|program| path::exists(program));
+    found.sort();
+    found
+}
+
 /// The open file as the Linux environment names it, if Node.js can run it.
 pub fn open_script(project: &Project) -> Option<String> {
     if !runs_node(project) {
@@ -72,6 +102,9 @@ pub fn open_script(project: &Project) -> Option<String> {
 /// Built programs of the project, the most likely one first.
 pub fn programs(project: &Project) -> Vec<String> {
     let root = project.root.as_str();
+    if project.dotnet.is_some() {
+        return dotnet_programs(project);
+    }
     if project.kernel {
         let program = kernel_project::program(root, project.active_configuration == BuildConfiguration::Release);
         return if path::exists(&program) { alloc::vec![program] } else { Vec::new() };

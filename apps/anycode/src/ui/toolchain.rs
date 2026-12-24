@@ -84,9 +84,11 @@ fn fill(list: &ui::ScrollView) {
         ("Cargo", "cargo"),
         ("Node.js", "node"),
         ("npm", "npm"),
+        (".NET", "dotnet"),
     ] {
         let available = match binary {
             "rustc" | "cargo" => subsystem::rust(),
+            "dotnet" => crate::logic::dotnet::installed(),
             _ => subsystem::linux(binary),
         };
         groups[1].1.push((name, binary, available));

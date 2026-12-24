@@ -1,6 +1,7 @@
 //! Toolchain probes are read-only and use the same locations as launch.
 use super::{
-    app_project,
+    app_project, debugger,
+    dotnet::{self, Action},
     driver_project, kernel_project,
     language_server::RUST,
     project::{BuildConfiguration, Project, ProjectType, TargetKind},
@@ -100,6 +101,9 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
         let Some(name) = targets.selected() else {
             return Some("Choose a .NET project or solution in the status bar.");
         };
+        if debugger::runs_dotnet(project) {
+            return linux_dotnet_tasks(project, targets, name, tasks);
+        }
         if relative(root, WINDOWS).is_none() {
             return Some("Open a project under /System/var/wxe/drive_c to build.");
         }
@@ -327,6 +331,32 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
     }
 }
 
+/// C# in the Linux environment.
+fn linux_dotnet_tasks(project: &Project, targets: &DotnetTargets, name: &str, tasks: &mut Vec<Task>) -> Option<&'static str> {
+    use TaskCategory::*;
+    if !ALL[workloads::DOTNET].installed() {
+        return Some("The .NET tools are missing. Choose Build > Install Tools.");
+    }
+    let root = &project.root;
+    let release = project.active_configuration == BuildConfiguration::Release;
+    let tests = targets.names.iter().any(|name| {
+        anyos_std::fs::read_to_string(&path::join(root, name)).is_ok_and(|text| dotnet::has_tests(&text))
+    });
+    for (category, label, action) in
+        [(Build, "Build", Action::Build), (Run, "Run", Action::Run), (Test, "Test", Action::Test), (Clean, "Clean", Action::Clean)]
+    {
+        if category == Test && !tests {
+            continue;
+        }
+        if let Some(args) = dotnet::command(root, name, action, release) {
+            let mut task = Task::new(label, category, "/System/bin/lxe", &args, root);
+            task.display_label = format!("dotnet {}", args.rsplit_once(dotnet::HOST).map_or("", |a| a.1.trim()));
+            tasks.push(task);
+        }
+    }
+    tasks.is_empty().then_some("LXE needs a short project path without spaces.")
+}
+
 /// Building with the sources of the running anyOS, and cleaning up.
 fn add_make(project: &Project, tasks: &mut Vec<Task>) {
     let root = &project.root;
@@ -396,6 +426,9 @@ pub fn missing_for(project: &Project) -> Option<usize> {
 
 /// The workload that builds projects like this one.
 pub fn workload_for(project: &Project) -> Option<usize> {
+    if debugger::runs_dotnet(project) {
+        return Some(workloads::DOTNET);
+    }
     if !managed(project) || project.dotnet.is_some() {
         return None;
     }

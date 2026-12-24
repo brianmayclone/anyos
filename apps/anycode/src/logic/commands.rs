@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use crate::app;
 use crate::logic::{
-    ai, app_project, assist, build, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense, kernel_project, program_project, window_project, windows_project,
+    ai, app_project, assist, build, debugging, designer, diagnostics, dotnet, driver_project, file_manager, git, intellisense, kernel_project, program_project, window_project, windows_project,
     language, language_service, live_analysis, lsp, suggest, node_project, project, search,
     storyboard, subsystem, symbols, tasks,
 };
@@ -172,6 +172,18 @@ pub fn create_windows_project_named(project_name: String, project_root: String) 
     }
     if open_new_project(root, windows_project::FORM) && app().task_mgr.hint.is_none() {
         build();
+    }
+    true
+}
+
+/// A C# program for the Linux environment.
+pub fn create_dotnet_project_named(project_name: String, project_root: String) -> bool {
+    let (name, root) = (project_name.trim(), project_root.trim());
+    if !new_linux_project(name, root) || !write_project(root, &[], &dotnet::files(name)) {
+        return false;
+    }
+    if open_new_project(root, dotnet::MAIN) {
+        first_build(&[super::workloads::DOTNET]);
     }
     true
 }
@@ -2876,18 +2888,19 @@ pub fn update_action_state() {
     let configurable = debugging::configurable();
     let project = s.current_project.as_ref();
     let dotnet = project.is_some_and(|p| p.dotnet.is_some());
+    let windows = dotnet && !project.is_some_and(super::debugger::runs_dotnet);
     let buildable = dotnet
         || project.is_some_and(|p| p.project_type != project::ProjectType::Generic)
         || !s.task_mgr.tasks.is_empty();
     // A Makefile or a script decides by itself, except for those of our templates.
-    let profiles = !dotnet
+    let profiles = !windows
         && project.is_some_and(|p| {
             use super::project::ProjectType::{Make, NodeJS};
-            p.kernel || p.app.is_some() || p.driver.is_some() || !matches!(p.project_type, Make | NodeJS)
+            p.dotnet.is_some() || p.kernel || p.app.is_some() || p.driver.is_some() || !matches!(p.project_type, Make | NodeJS)
         });
     s.status.show_target(
         has_project && buildable && !debugging,
-        configurable && !dotnet,
+        configurable && !windows,
         profiles,
         !process_running,
     );

@@ -17,7 +17,18 @@ const NODE = {
   languages: ['javascript'],
   configurationAttributes: { launch: { properties: { program: {} } } },
 };
-const NODE_NAMES = new Set([NODE.type, 'node', 'pwa-node']);
+// The free debugger that anyOS Studio installs with the .NET SDK.
+const DOTNET = {
+  type: 'anycode-dotnet',
+  label: '.NET',
+  languages: [],
+  program: '/opt/dotnet/debugger/netcoredbg',
+  args: ['--interpreter=vscode'],
+  // It names no usual choice itself.
+  exceptions: ['user-unhandled'],
+  stopAtStart: 'stopAtEntry',
+};
+const BUILTIN = new Map([[NODE.type, NODE], ['node', NODE], ['pwa-node', NODE], [DOTNET.type, DOTNET], ['coreclr', DOTNET]]);
 
 const MAX_FRAMES = 100;
 const MAX_CHILDREN = 200;
@@ -114,11 +125,17 @@ class Session {
         env: { ...process.env, ...env },
         stdio: 'pipe',
       });
-      child.stderr.on('data', (data) => this.host.log(String(data).trimEnd()));
+      let said = '';
+      child.stderr.on('data', (data) => {
+        said = (said + data).slice(-2000);
+        this.host.log(String(data).trimEnd());
+      });
       child.on('error', (error) => this.gone(error.message));
-      child.on('exit', (code) => {
+      // After the last output.
+      child.on('close', (code) => {
         this.tell('onExit', code ?? undefined, undefined);
-        this.gone();
+        // One that cannot even start says why.
+        this.gone(code && this.state === 'starting' ? said.trim() || `The debugger ended with code ${code}` : undefined);
       });
       const wire = new Wire(child.stdout, child.stdin, (message) => this.receive(message));
       this.send = (message) => wire.send(message);
@@ -149,7 +166,13 @@ class Session {
   }
 
   builtin() {
-    return this.debug.debugger(this.configuration.type)?.about === NODE && new t.DebugAdapterInlineImplementation(new NodeDebugger(this.host.root));
+    const { about } = this;
+    if (about === NODE) return new t.DebugAdapterInlineImplementation(new NodeDebugger(this.host.root));
+    return about === DOTNET && new t.DebugAdapterExecutable(about.program, about.args);
+  }
+
+  get about() {
+    return this.debug.debugger(this.configuration.type)?.about ?? {};
   }
 
   /** The adapter that the extension names in its description. */
@@ -246,7 +269,7 @@ class Session {
       supportsANSIStyling: false,
     });
     const configuration = { ...this.configuration, ...(this.debug.plain ? { noDebug: true } : {}) };
-    if (stopAtStart && request === 'launch') configuration.stopOnEntry ??= true;
+    if (stopAtStart && request === 'launch') configuration[this.about.stopAtStart ?? 'stopOnEntry'] ??= true;
     // The answer may only come after the breakpoints are set.
     await this.request(request === 'attach' ? 'attach' : 'launch', configuration);
     if (this.state === 'starting') this.set('running');
@@ -366,7 +389,9 @@ class Session {
   }
 
   async exceptions() {
-    const filters = (this.can.exceptionBreakpointFilters ?? []).filter((f) => f.default).map((f) => f.filter);
+    const filters = (this.can.exceptionBreakpointFilters ?? [])
+      .filter((f) => f.default || this.about.exceptions?.includes(f.filter))
+      .map((f) => f.filter);
     if (this.can.exceptionBreakpointFilters?.length) await this.request('setExceptionBreakpoints', { filters }).catch(() => {});
   }
 }
@@ -410,7 +435,7 @@ class Debug {
       const about = (extension.manifest.contributes?.debuggers ?? []).find((d) => d.type === type);
       if (about) return { extension, about };
     }
-    return NODE_NAMES.has(type) ? { about: NODE } : undefined;
+    return BUILTIN.has(type) ? { about: BUILTIN.get(type) } : undefined;
   }
 
   /** Messages name the start they belong to, so that none reaches a later one. */

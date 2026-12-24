@@ -161,6 +161,8 @@ pub enum Request {
     ResolveAction,
     WorkspaceSymbols,
     Command,
+    /// The problems of a file, for servers that do not tell them unasked.
+    Problems,
 }
 
 /// The position a request was made for. Late answers are recognised by it.
@@ -185,10 +187,10 @@ pub enum Event {
     /// What the server is busy with, empty when done.
     Progress(String),
     Failed(Request, String),
-    /// Only from the host of extensions. It waits for `Client::answer`.
     /// The server wants to change files and waits for the result. `current` is
     /// false if it did not know the latest text.
     Apply { id: Value, edits: Vec<FileEdit>, current: bool },
+    /// Only from the host of extensions. It waits for `Client::answer`.
     Asked { id: Value, method: String, params: Value },
     Told { method: String, params: Value },
 }
@@ -197,6 +199,8 @@ struct Document {
     path: String,
     version: u32,
     text: String,
+    /// The problems of this text were asked for.
+    checked: bool,
 }
 
 struct Pending {
@@ -210,6 +214,10 @@ pub struct Client {
     framer: Framer,
     /// Prefix of server paths in the native file system.
     mount: String,
+    /// What stands before these paths in addresses, such as "/C:".
+    drive: &'static str,
+    /// Problems have to be asked for.
+    asks_problems: bool,
     language: fn(&str) -> &'static str,
     ready: bool,
     utf8: bool,
@@ -235,6 +243,8 @@ impl Client {
             outgoing: Vec::new(),
             framer: Framer::default(),
             mount: String::from(mount),
+            drive: if mount == super::workspace::WINDOWS { "/C:" } else { "" },
+            asks_problems: false,
             language,
             ready: false,
             utf8: false,
@@ -283,6 +293,30 @@ impl Client {
     pub fn open(mut self) -> Self {
         self.open = true;
         self
+    }
+
+    /// For servers that tell problems only when they are asked.
+    pub fn asking_for_problems(mut self) -> Self {
+        self.asks_problems = true;
+        self
+    }
+
+    /// Asks for the problems of one file after the other.
+    fn ask_problems(&mut self) {
+        if !self.asks_problems || self.pending.iter().any(|p| p.request == Some(Request::Problems)) {
+            return;
+        }
+        if let Some(d) = self.documents.iter_mut().find(|d| !d.checked) {
+            d.checked = true;
+            let path = d.path.clone();
+            self.ask("textDocument/diagnostic", Request::Problems, &path, Position::default(), object(&[]));
+        }
+    }
+
+    /// Something changed that all files depend on.
+    fn check_again(&mut self) {
+        self.documents.iter_mut().for_each(|d| d.checked = false);
+        self.ask_problems();
     }
 
     pub fn ready(&self) -> bool {
@@ -341,9 +375,10 @@ impl Client {
         }
         let uri = self.uri(path);
         match self.documents.iter_mut().find(|d| d.path == path) {
-            Some(d) if d.version == version => {}
+            Some(d) if d.version == version => return,
             Some(d) => {
                 d.version = version;
+                d.checked = false;
                 d.text = String::from(text);
                 let change = object(&[("text", text.into())]);
                 let document = object(&[("uri", uri.into()), ("version", version.into())]);
@@ -360,6 +395,7 @@ impl Client {
                     path: String::from(path),
                     version,
                     text: String::from(text),
+                    checked: false,
                 });
                 let document = object(&[
                     ("uri", uri.into()),
@@ -373,6 +409,7 @@ impl Client {
                 );
             }
         }
+        self.ask_problems();
     }
 
     pub fn saved(&mut self, path: &str) {
@@ -382,6 +419,7 @@ impl Client {
                 "textDocument/didSave",
                 object(&[("textDocument", document)]),
             );
+            self.check_again();
         }
     }
 
@@ -548,6 +586,10 @@ impl Client {
                             .map(|_| Value::Null)
                             .collect(),
                     ),
+                    "workspace/diagnostic/refresh" => {
+                        self.check_again();
+                        Value::Null
+                    }
                     _ => Value::Null,
                 };
                 self.send(object(&[
@@ -572,21 +614,7 @@ impl Client {
                 let Some(path) = params["uri"].as_str().and_then(|u| self.native(u)) else {
                     return;
                 };
-                let problems = items(&params["diagnostics"])
-                    .iter()
-                    .map(|d| Problem {
-                        range: self.range(&path, &d["range"]),
-                        severity: d["severity"].as_i64().unwrap_or(1) as u32,
-                        message: string(&d["message"]),
-                        code: match &d["code"] {
-                            Value::Number(_) => {
-                                format!("{}", d["code"].as_i64().unwrap_or(0))
-                            }
-                            other => string(other),
-                        },
-                        source: string(&d["source"]),
-                    })
-                    .collect();
+                let problems = self.problems(&path, &params["diagnostics"]);
                 events.push(Event::Problems { path, problems });
             }
             "$/progress" => {
@@ -618,12 +646,32 @@ impl Client {
                         .unwrap_or_default(),
                 ));
             }
+            // All that Roslyn said before was without the project.
+            "workspace/projectInitializationComplete" => self.check_again(),
             _ if self.open => events.push(Event::Told {
                 method: String::from(method),
                 params: params.clone(),
             }),
             _ => {}
         }
+    }
+
+    fn problems(&self, path: &str, list: &Value) -> Vec<Problem> {
+        items(list)
+        .iter()
+        .map(|d| Problem {
+            range: self.range(path, &d["range"]),
+            severity: d["severity"].as_i64().unwrap_or(1) as u32,
+            message: string(&d["message"]),
+            code: match &d["code"] {
+                Value::Number(_) => {
+                    format!("{}", d["code"].as_i64().unwrap_or(0))
+                }
+                other => string(other),
+            },
+            source: string(&d["source"]),
+        })
+        .collect()
     }
 
     fn answered(&mut self, pending: Pending, message: &Value, events: &mut Vec<Event>) {
@@ -635,6 +683,16 @@ impl Client {
             return;
         };
         let error = &message["error"];
+        if request == Request::Problems {
+            let result = &message["result"];
+            if result["kind"].as_str() == Some("full") {
+                let path = pending.context.path;
+                let problems = self.problems(&path, &result["items"]);
+                events.push(Event::Problems { path, problems });
+            }
+            self.ask_problems();
+            return;
+        }
         if !error.is_null() {
             events.push(Event::Failed(request, string(&error["message"])));
             return;
@@ -717,7 +775,7 @@ impl Client {
                     })
                     .collect(),
             ),
-            Request::Command => return,
+            Request::Command | Request::Problems => return,
         });
     }
 
@@ -827,7 +885,7 @@ impl Client {
             self.notify("$/cancelRequest", object(&[("id", old.id.into())]));
         }
         params.set("textDocument", self.identifier(path));
-        if !matches!(request, Request::Format | Request::Actions) {
+        if !matches!(request, Request::Format | Request::Actions | Request::Problems) {
             params.set("position", self.position_value(path, at));
         }
         let context = Context {
@@ -882,7 +940,7 @@ impl Client {
     }
 
     pub fn uri(&self, path: &str) -> String {
-        let mut out = String::from("file://");
+        let mut out = format!("file://{}", self.drive);
         for b in path.strip_prefix(&self.mount).unwrap_or(path).bytes() {
             if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
                 out.push(b as char);
@@ -895,7 +953,7 @@ impl Client {
 
     pub fn native(&self, uri: &str) -> Option<String> {
         let path = uri.strip_prefix("file://")?;
-        let mut bytes = Vec::from(self.mount.as_bytes());
+        let mut bytes = Vec::new();
         let mut rest = path.as_bytes();
         while let Some((&b, tail)) = rest.split_first() {
             let code = (b == b'%')
@@ -906,7 +964,11 @@ impl Client {
             bytes.push(code.unwrap_or(b));
             rest = if code.is_some() { &tail[2..] } else { tail };
         }
-        String::from_utf8(bytes).ok()
+        let path = String::from_utf8(bytes).ok()?;
+        // Windows does not care about the case of the letter.
+        let drive = path.get(..self.drive.len())?;
+        let rest = drive.eq_ignore_ascii_case(self.drive).then(|| &path[drive.len()..])?;
+        Some(format!("{}{rest}", self.mount))
     }
 
     fn line<'a>(&'a self, path: &str, line: u32) -> Option<&'a str> {
@@ -1197,6 +1259,48 @@ mod tests {
         assert_eq!(apply("ab\ncd", &[at(1, 0, 1, "X"), at(0, 1, 1, "1"), at(0, 1, 1, "2")]), "a12b\nXd");
         assert_eq!(apply("ab", &[at(9, 0, 0, "!"), at(0, 0, 99, "c")]), "c!");
         assert_eq!(apply("abc", &[at(0, 0, 2, "x"), at(0, 1, 3, "y")]), "xc");
+    }
+
+    #[test]
+    fn windows_paths_have_a_drive() {
+        const ROOT: &str = "/System/var/wxe/drive_c/Projects/a b";
+        let mut c = Client::new(super::super::workspace::WINDOWS, ROOT, |_| "csharp", Value::Null);
+        assert_eq!(sent(&mut c)[0]["params"]["rootUri"].as_str(), Some("file:///C:/Projects/a%20b"));
+        for uri in ["file:///C:/Projects/a%20b", "file:///c%3A/Projects/a b"] {
+            assert_eq!(c.native(uri).as_deref(), Some(ROOT));
+        }
+        assert_eq!(c.native("file:///d:/x"), None);
+        assert_eq!(c.native("file:///"), None);
+    }
+
+    #[test]
+    fn problems_are_asked_for_one_by_one() {
+        const OTHER: &str = "/System/var/lxe/rootfs/home/a b/other.c";
+        let mut c = started("utf-8").asking_for_problems();
+        c.sync(OTHER, 1, "x");
+        let id = |messages: &[Value]| {
+            let asked: Vec<_> = messages.iter().filter(|m| m["method"].as_str() == Some("textDocument/diagnostic")).collect();
+            let [one] = asked[..] else { panic!("{asked:?}") };
+            assert!(one["params"]["position"].is_null());
+            one["id"].as_i64().unwrap()
+        };
+        let first = id(&sent(&mut c));
+        // The text changes while the server still thinks.
+        c.sync(FILE, 2, "int z;");
+        sent(&mut c);
+        let answer = |id: i64, result: &str| frame(&format!(r#"{{"id":{id},"result":{result}}}"#));
+        let events = c.feed(&answer(
+            first,
+            r#"{"kind":"full","items":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"severity":1,"code":"CS1002","message":"; expected"}]}"#,
+        ));
+        let [Event::Problems { path, problems }] = &events[..] else { panic!() };
+        assert_eq!((path.as_str(), problems[0].code.as_str()), (FILE, "CS1002"));
+        let second = id(&sent(&mut c));
+        assert!(c.feed(&answer(second, r#"{"kind":"unchanged"}"#)).is_empty());
+        let third = id(&sent(&mut c));
+        assert!(c.feed(&answer(third, r#"{"kind":"full","items":[]}"#)).len() == 1 && sent(&mut c).is_empty());
+        c.feed(&frame(r#"{"method":"workspace/projectInitializationComplete"}"#));
+        id(&sent(&mut c));
     }
 
     #[test]

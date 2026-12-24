@@ -18,6 +18,7 @@ pub mod designer_arrange;
 pub mod form_editor;
 pub mod app_install;
 pub mod app_project;
+pub mod dotnet;
 pub mod driver_project;
 pub mod kernel_project;
 pub mod diagnostic_pipeline;
