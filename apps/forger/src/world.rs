@@ -107,6 +107,9 @@ pub struct World {
     pub seed: u32,
     resident: Option<(i32, i32, i32)>,
     pub modifications: BTreeMap<(i32, i32, i32), u8>,
+    /// Changes not told to guests yet. Whoever hosts takes them out.
+    pub journal: alloc::vec::Vec<([i32; 3], u8)>,
+    pub hosting: bool,
 }
 
 impl World {
@@ -116,6 +119,8 @@ impl World {
             seed,
             resident: None,
             modifications: BTreeMap::new(),
+            journal: alloc::vec::Vec::new(),
+            hosting: false,
         }
     }
 
@@ -191,6 +196,9 @@ impl World {
             chunk.dirty = true;
         }
         self.modifications.insert((x, y, z), id);
+        if self.hosting {
+            self.journal.push(([x, y, z], id));
+        }
         self.mark_neighbor_chunks_dirty(x, z);
     }
 

@@ -164,6 +164,28 @@ impl Inventory {
         true
     }
 
+    /// Take one block of a kind, whatever is in hand.
+    pub fn spend(&mut self, id: u8) -> bool {
+        let has = self.count(id) > 0;
+        if has {
+            self.remove(id, 1);
+        }
+        has
+    }
+
+    /// Take over counts from outside and keep the order of the hotbar.
+    pub fn receive(&mut self, counts: &[u16; block::BLOCK_COUNT]) {
+        for id in MATERIALS {
+            let (have, want) = (self.count(id), counts[id as usize]);
+            if want == 0 && have > 0 {
+                self.remove(id, have);
+            } else if want > 0 {
+                self.counts[id as usize] = want - 1;
+                self.add_block(id);
+            }
+        }
+    }
+
     fn remove(&mut self, id: u8, qty: u16) {
         self.counts[id as usize] -= qty;
         if self.count(id) == 0 {

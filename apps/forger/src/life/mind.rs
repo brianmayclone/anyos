@@ -1,0 +1,361 @@
+//! What creatures want. Every kind has its own day.
+
+use alloc::vec::Vec;
+
+use super::path;
+use super::{Creature, Deed, Order, Person, Species, Wish};
+use crate::block;
+use crate::math::*;
+use crate::physics::Cell;
+use crate::world::World;
+
+#[derive(Clone, Default)]
+pub struct Mind {
+    pub age: f32,
+    /// Cells still to go, the next one last.
+    way: Vec<Cell>,
+    goal: Cell,
+    /// Seconds until the way may be looked for again.
+    wait: f32,
+    rest: f32,
+    strike: f32,
+    work: f32,
+    stuck: f32,
+    last: V3,
+    /// Where a helper builds, and how far it is.
+    site: Option<(Cell, usize)>,
+}
+
+type Others<'a> = &'a [(u32, Species, V3)];
+
+#[allow(clippy::too_many_arguments)]
+pub fn think(
+    c: &mut Creature,
+    world: &World,
+    people: &[Person],
+    others: Others,
+    dark: bool,
+    random: &mut Random,
+    deeds: &mut Vec<Deed>,
+    fights: &mut Vec<(u32, f32, V3)>,
+    dt: f32,
+) -> Wish {
+    c.mind.wait -= dt;
+    c.mind.strike -= dt;
+    c.mind.work -= dt;
+    match c.species {
+        Species::Woolly | Species::Hopper => graze(c, world, people, dark, random, dt),
+        Species::Husk => hunt(c, world, people, others, random, deeds, fights, dt),
+        Species::Helper => help(c, world, people, others, random, deeds, fights, dt),
+    }
+}
+
+fn nearest(people: &[Person], pos: V3, only: impl Fn(&Person) -> bool) -> Option<(Person, f32)> {
+    people
+        .iter()
+        .filter(|p| only(p))
+        .map(|p| (*p, length(sub(p.pos, pos))))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// Walk towards a cell, along a way that is looked for now and then.
+fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f32, dt: f32) -> Wish {
+    let here = cell(add(c.pos, [0.0, 0.2, 0.0]));
+    let moved = (0..3).any(|i| (c.mind.goal[i] - to[i]).abs() > 1);
+    c.mind.stuck = if length(sub(c.pos, c.mind.last)) > 0.02 { 0.0 } else { c.mind.stuck + dt };
+    c.mind.last = c.pos;
+    if c.mind.wait <= 0.0 && (moved || c.mind.way.is_empty() || c.mind.stuck > 1.0) {
+        let tall = floor(c.species.size().1) + 1;
+        c.mind.way = path::find(world, here, to, close, tall);
+        c.mind.way.reverse();
+        c.mind.goal = to;
+        c.mind.stuck = 0.0;
+        // Spread the work, a crowd must not think at the same time.
+        c.mind.wait = 0.6 + (c.id % 7) as f32 * 0.09;
+    }
+    while let Some(&next) = c.mind.way.last() {
+        let gap = [next[0] as f32 + 0.5 - c.pos[0], 0.0, next[2] as f32 + 0.5 - c.pos[2]];
+        let far = length(gap);
+        if far < 0.35 && (c.pos[1] - next[1] as f32).abs() < 1.2 {
+            c.mind.way.pop();
+            continue;
+        }
+        return Wish { go: scale(gap, pace / far.max(0.01)), jump: next[1] as f32 > c.pos[1] + 0.5 && far < 1.3, look: None };
+    }
+    Wish::default()
+}
+
+fn graze(c: &mut Creature, world: &World, people: &[Person], dark: bool, random: &mut Random, dt: f32) -> Wish {
+    let shy = c.species == Species::Hopper;
+    if let Some((who, far)) = nearest(people, c.pos, |_| true) {
+        if c.hurt < 5.0 || shy && far < 4.5 {
+            let away = sub(c.pos, who.pos);
+            let to = add(c.pos, scale(normalize([away[0], 0.0, away[2]]), 7.0));
+            let (x, z) = (floor(to[0]), floor(to[2]));
+            let y = super::ground(world, x, z).unwrap_or(floor(c.pos[1]));
+            return go(c, world, [x, y, z], 1, 1.6, dt);
+        }
+    }
+    c.mind.rest -= dt;
+    // Animals sleep at night and stop often by day.
+    if dark || c.mind.rest > 0.0 {
+        c.mind.way.clear();
+        return Wish::default();
+    }
+    if c.mind.way.is_empty() {
+        if random.next() % 3 != 0 {
+            c.mind.rest = 1.0 + random.unit() * 5.0;
+            return Wish::default();
+        }
+        let (x, z) = (floor(c.pos[0] + random.around(9.0)), floor(c.pos[2] + random.around(9.0)));
+        if let Some(y) = super::ground(world, x, z).filter(|y| (*y as f32 - c.pos[1]).abs() < 5.0) {
+            return go(c, world, [x, y, z], 1, 0.5, dt);
+        }
+        return Wish::default();
+    }
+    let goal = c.mind.goal;
+    go(c, world, goal, 1, 0.5, dt)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hunt(c: &mut Creature, world: &World, people: &[Person], others: Others, random: &mut Random, deeds: &mut Vec<Deed>, fights: &mut Vec<(u32, f32, V3)>, dt: f32) -> Wish {
+    let prey = nearest(people, c.pos, |p| p.mortal).filter(|(_, far)| *far < 34.0);
+    // A helper in the way is attacked as well.
+    let helper = others
+        .iter()
+        .filter(|(_, species, _)| *species == Species::Helper)
+        .map(|&(id, _, pos)| (id, pos, length(sub(pos, c.pos))))
+        .min_by(|a, b| a.2.total_cmp(&b.2));
+    if let Some((id, pos, far)) = helper.filter(|(_, _, far)| *far < 1.7) {
+        if c.mind.strike <= 0.0 {
+            c.mind.strike = 1.2;
+            fights.push((id, 6.0, c.pos));
+        }
+        if prey.is_none_or(|(_, other)| far < other) {
+            return Wish { look: Some(sub(pos, c.pos)), ..Wish::default() };
+        }
+    }
+    let Some((who, far)) = prey else {
+        return graze(c, world, &[], false, random, dt);
+    };
+    let to = sub(who.pos, c.pos);
+    if far < 1.6 {
+        if c.mind.strike <= 0.0 {
+            c.mind.strike = 1.1;
+            deeds.push(Deed::Strike { person: who.id, damage: 11.0, from: c.pos });
+        }
+        return Wish { look: Some(to), ..Wish::default() };
+    }
+    let goal = cell(add(who.pos, [0.0, 0.2, 0.0]));
+    // The last steps go straight, a way of cells is too coarse for them.
+    if far < 2.6 && to[1].abs() < 0.6 {
+        return Wish { go: normalize([to[0], 0.0, to[2]]), jump: false, look: Some(to) };
+    }
+    go(c, world, goal, 0, 1.0, dt)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn help(c: &mut Creature, world: &World, people: &[Person], others: Others, random: &mut Random, deeds: &mut Vec<Deed>, fights: &mut Vec<(u32, f32, V3)>, dt: f32) -> Wish {
+    // Heal slowly in peace.
+    if c.hurt > 8.0 {
+        c.health = (c.health + dt).min(c.species.health());
+    }
+    let master = people.iter().find(|p| p.id == c.master).copied();
+    let watch = if c.order == Order::Guard { 14.0 } else { 6.0 };
+    let foe = others
+        .iter()
+        .filter(|(_, species, _)| *species == Species::Husk)
+        .map(|&(id, _, pos)| (id, pos, length(sub(pos, c.pos))))
+        .filter(|(_, _, far)| *far < watch)
+        .min_by(|a, b| a.2.total_cmp(&b.2));
+    if let Some((id, pos, far)) = foe {
+        if far < 1.9 {
+            if c.mind.strike <= 0.0 {
+                c.mind.strike = 0.8;
+                fights.push((id, 11.0, c.pos));
+            }
+            return Wish { look: Some(sub(pos, c.pos)), ..Wish::default() };
+        }
+        return go(c, world, cell(pos), 1, 1.0, dt);
+    }
+    match (c.order, master) {
+        (Order::Stay, _) => {
+            c.mind.way.clear();
+            Wish::default()
+        }
+        (Order::Gather, Some(who)) => gather(c, world, who, deeds, dt),
+        (Order::Build, Some(who)) => build(c, world, who, deeds, dt),
+        (_, Some(who)) => {
+            hand_over(c, who, deeds);
+            follow(c, world, who, 3.0, dt)
+        }
+        (_, None) => graze(c, world, &[], false, random, dt),
+    }
+}
+
+fn follow(c: &mut Creature, world: &World, who: Person, close: f32, dt: f32) -> Wish {
+    let to = sub(who.pos, c.pos);
+    if length(to) < close {
+        c.mind.way.clear();
+        return Wish { look: Some(to), ..Wish::default() };
+    }
+    let pace = if length(to) > 9.0 { 1.25 } else { 0.9 };
+    go(c, world, cell(add(who.pos, [0.0, 0.2, 0.0])), 1, pace, dt)
+}
+
+fn hand_over(c: &mut Creature, who: Person, deeds: &mut Vec<Deed>) {
+    if length(sub(who.pos, c.pos)) < 3.5 {
+        if let Some((id, count)) = c.load.take() {
+            deeds.push(Deed::Give { person: who.id, id, count });
+        }
+    }
+}
+
+/// Logs that can be reached from the ground, near the master.
+fn wood(world: &World, around: Cell, from: V3) -> Option<Cell> {
+    let mut best: Option<(f32, Cell)> = None;
+    for dx in -20..=20 {
+        for dz in -20..=20 {
+            let (x, z) = (around[0] + dx, around[2] + dz);
+            let top = world.top(x, z);
+            for y in (top - 9).max(1)..=top {
+                if world.get_block(x, y, z) == block::WOOD_LOG && world.get_block(x, y - 1, z) != block::WOOD_LOG {
+                    let far = length(sub([x as f32 + 0.5, y as f32, z as f32 + 0.5], from));
+                    if best.is_none_or(|(old, _)| far < old) {
+                        best = Some((far, [x, y, z]));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(_, at)| at)
+}
+
+/// Fell a tree near the master, bring what lies around, start again.
+fn gather(c: &mut Creature, world: &World, who: Person, deeds: &mut Vec<Deed>, dt: f32) -> Wish {
+    if c.load.is_some_and(|(_, count)| count >= 8) {
+        hand_over(c, who, deeds);
+        return follow(c, world, who, 2.5, dt);
+    }
+    let known = c.mind.site.map(|(at, _)| at).filter(|&[x, y, z]| world.get_block(x, y, z) == block::WOOD_LOG);
+    if known.is_none() {
+        c.mind.site = None;
+        if c.mind.work > 0.0 {
+            // Falling logs roll to a rest, the helper waits and collects.
+            return Wish::default();
+        }
+        c.mind.work = 2.0;
+        let Some(at) = wood(world, cell(who.pos), c.pos) else {
+            hand_over(c, who, deeds);
+            return follow(c, world, who, 3.0, dt);
+        };
+        c.mind.site = Some((at, 0));
+    }
+    let Some((at, _)) = c.mind.site else { return Wish::default() };
+    let to = sub([at[0] as f32 + 0.5, at[1] as f32, at[2] as f32 + 0.5], c.pos);
+    if length([to[0], 0.0, to[2]]) < 1.9 && to[1].abs() < 2.5 {
+        c.mind.way.clear();
+        if c.mind.work < -1.6 {
+            c.mind.work = 5.0;
+            c.mind.site = None;
+            deeds.push(Deed::Break(at));
+        }
+        return Wish { look: Some(to), ..Wish::default() };
+    }
+    c.mind.work = c.mind.work.max(0.0);
+    go(c, world, at, 1, 0.9, dt)
+}
+
+/// A hut: walls with a door and a window, a flat roof and a light inside.
+pub fn plan() -> Vec<(Cell, u8)> {
+    let mut out = Vec::new();
+    for y in 0..3 {
+        for x in 0..5 {
+            for z in 0..5 {
+                let wall = x == 0 || z == 0 || x == 4 || z == 4;
+                let door = z == 4 && x == 2 && y < 2;
+                if !wall || door {
+                    continue;
+                }
+                let corner = (x == 0 || x == 4) && (z == 0 || z == 4);
+                let window = y == 1 && (x == 2 || z == 2);
+                let id = if corner { block::WOOD_LOG } else if window { block::GLASS } else { block::WOOD_PLANKS };
+                out.push(([x, y, z], id));
+            }
+        }
+    }
+    // From the walls inwards, so every block has something to hold on to.
+    for ring in 0..3 {
+        for x in 0..5i32 {
+            for z in 0..5i32 {
+                if x.min(z).min(4 - x).min(4 - z) == ring {
+                    out.push(([x, 3, z], block::WOOD_PLANKS));
+                }
+            }
+        }
+    }
+    out.push(([1, 0, 1], block::TORCH));
+    out
+}
+
+fn build(c: &mut Creature, world: &World, who: Person, deeds: &mut Vec<Deed>, dt: f32) -> Wish {
+    let plan = plan();
+    let (site, mut done) = match c.mind.site {
+        Some(site) => site,
+        None => {
+            // In front of the master, on the height of the ground there.
+            let spot = add(who.pos, scale(normalize([who.ahead[0], 0.0, who.ahead[2]]), 6.0));
+            let (x, z) = (floor(spot[0]) - 2, floor(spot[2]) - 2);
+            let high = (0..5).flat_map(|dx| (0..5).map(move |dz| (x + dx, z + dz)))
+                .filter_map(|(x, z)| super::ground(world, x, z))
+                .max();
+            let Some(y) = high else {
+                c.order = Order::Follow;
+                return Wish::default();
+            };
+            c.mind.site = Some(([x, y, z], 0));
+            ([x, y, z], 0)
+        }
+    };
+    let place = |n: usize| {
+        let ([x, y, z], id) = plan[n];
+        ([site[0] + x, site[1] + y, site[2] + z], id)
+    };
+    while done < plan.len() {
+        let ([x, y, z], id) = place(done);
+        if world.get_block(x, y, z) != id && world.can_place(x, y, z) {
+            break;
+        }
+        done += 1;
+    }
+    c.mind.site = Some((site, done));
+    if done == plan.len() {
+        c.mind.site = None;
+        c.order = Order::Follow;
+        return Wish::default();
+    }
+    // Walk around outside, never stand where a wall is to come.
+    let middle = [site[0] as f32 + 2.5, site[1] as f32, site[2] as f32 + 2.5];
+    let ([x, y, z], id) = place(done);
+    let to = sub([x as f32 + 0.5, y as f32, z as f32 + 0.5], c.pos);
+    let inside = (c.pos[0] - middle[0]).abs() < 3.0 && (c.pos[2] - middle[2]).abs() < 3.0;
+    if length(to) < 7.5 && !inside {
+        c.mind.way.clear();
+        if c.mind.work <= 0.0 {
+            c.mind.work = 0.22;
+            // Fill up below the first layer on a slope.
+            let mut low = y;
+            while plan[done].0[1] == 0 && low > site[1] - 6 && world.can_place(x, low - 1, z) {
+                low -= 1;
+            }
+            let id = if low < y { block::COBBLESTONE } else { id };
+            deeds.push(Deed::Place([x, low, z], id));
+        }
+        return Wish { look: Some(to), ..Wish::default() };
+    }
+    let out = normalize([x as f32 + 0.5 - middle[0] + 0.01, 0.0, z as f32 + 0.5 - middle[2]]);
+    let stand = add(middle, scale(out, 5.0));
+    let (sx, sz) = (floor(stand[0]), floor(stand[2]));
+    let y = super::ground(world, sx, sz).unwrap_or(site[1]);
+    go(c, world, [sx, y, sz], 1, 1.0, dt)
+}

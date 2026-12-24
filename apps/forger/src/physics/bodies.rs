@@ -33,6 +33,7 @@ pub enum Kind {
 /// A single cube.
 #[derive(Clone)]
 pub struct Cube {
+    pub key: u32,
     pub kind: Kind,
     pub id: u8,
     pub pos: V3,
@@ -73,12 +74,14 @@ pub struct Bodies {
     pub bodies: Vec<Body>,
     pub impacts: Vec<Impact>,
     pub random: Random,
+    /// Dust of this step for guests: material, place and amount.
+    pub bursts: Vec<(u8, V3, usize)>,
     next: u32,
 }
 
 impl Bodies {
     pub fn new(seed: u32) -> Self {
-        Self { cubes: Vec::new(), bodies: Vec::new(), impacts: Vec::new(), random: Random(seed), next: 1 }
+        Self { cubes: Vec::new(), bodies: Vec::new(), impacts: Vec::new(), random: Random(seed), bursts: Vec::new(), next: 1 }
     }
 
     fn count(&self, kind: Kind) -> usize {
@@ -87,7 +90,8 @@ impl Bodies {
 
     fn cube(&mut self, kind: Kind, id: u8, pos: V3, vel: V3, half: f32) {
         let spin = self.random.vector(if kind == Kind::Loose { 4.0 } else { 7.0 });
-        self.cubes.push(Cube { kind, id, pos, vel, turn: Turn::NONE, spin, half, age: 0.0, resting: 0.0 });
+        self.next += 1;
+        self.cubes.push(Cube { key: self.next, kind, id, pos, vel, turn: Turn::NONE, spin, half, age: 0.0, resting: 0.0 });
     }
 
     /// Let a thing jump out of a broken block.
@@ -105,6 +109,9 @@ impl Bodies {
     }
 
     pub fn chips(&mut self, id: u8, pos: V3, amount: usize, force: f32) {
+        if self.bursts.len() < 64 {
+            self.bursts.push((id, pos, amount));
+        }
         let room = CHIPS.saturating_sub(self.count(Kind::Chip));
         for _ in 0..amount.min(room) {
             let from = add(pos, self.random.vector(0.4));
@@ -113,6 +120,16 @@ impl Bodies {
             let half = 0.03 + self.random.unit() * 0.045;
             self.cube(Kind::Chip, id, from, vel, half);
         }
+    }
+
+    /// Only the dust, for a guest that does not decide about blocks.
+    pub fn step_chips(&mut self, world: &World, dt: f32) {
+        self.cubes.retain_mut(|c| {
+            c.kind != Kind::Chip || {
+                c.fly(world, dt);
+                c.age <= 0.9 + c.half * 9.0
+            }
+        });
     }
 
     /// Check what the empty or new cells in `starts` leave without hold, take
@@ -252,6 +269,11 @@ impl Bodies {
 }
 
 impl Body {
+    /// One that only follows what a server tells.
+    pub fn shown(id: u32, pivot: V3, tips: Option<V3>, parts: Group) -> Self {
+        Self { parts, id, pivot, moved: [0.0; 3], turn: Turn::NONE, tips, speed: 0.0, age: 0.0 }
+    }
+
     /// Present place of the middle of a block.
     pub fn place(&self, c: Cell) -> V3 {
         self.point([c[0] as f32 + 0.5, c[1] as f32 + 0.5, c[2] as f32 + 0.5])
@@ -337,6 +359,12 @@ fn settle(world: &mut World, flow: &mut Flow, [mut x, y, mut z]: Cell, id: u8, s
 }
 
 impl Cube {
+    /// One that only follows what a server tells.
+    pub fn shown(key: u32, kind: Kind, id: u8, pos: V3) -> Self {
+        let half = if kind == Kind::Item { 0.14 } else { 0.48 };
+        Self { key, kind, id, pos, vel: [0.0; 3], turn: Turn::NONE, spin: [0.0; 3], half, age: 1.0, resting: 0.0 }
+    }
+
     fn touches(&self, world: &World, pos: V3) -> bool {
         // Loose blocks are a bit slimmer to the world, so they fit into gaps.
         let r = self.half * 0.94;

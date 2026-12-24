@@ -38,6 +38,22 @@ pub fn cell(p: V3) -> [i32; 3] {
     p.map(floor)
 }
 
+/// Sine and cosine of any angle, good to five digits.
+pub fn sin_cos(angle: f32) -> (f32, f32) {
+    const HALF: f32 = core::f32::consts::FRAC_PI_2;
+    let quarter = floor(angle.clamp(-1.0e6, 1.0e6) / HALF + 0.5);
+    let x = angle.clamp(-1.0e6, 1.0e6) - quarter as f32 * HALF;
+    let q = x * x;
+    let s = x * (1.0 - q / 6.0 * (1.0 - q / 20.0 * (1.0 - q / 42.0)));
+    let c = 1.0 - q / 2.0 * (1.0 - q / 12.0 * (1.0 - q / 30.0 * (1.0 - q / 56.0)));
+    match quarter & 3 {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    }
+}
+
 /// A rotation, kept as the images of the three axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Turn(pub [V3; 3]);
