@@ -24,7 +24,7 @@ software graphics. Most apps were tested without a network, those that loaded
 something from the Internet with one. **✓** means that the app was used for
 its purpose. **?** means that it opened and reacted, but its main task was not
 tried. **✗** means that it did not get that far. An empty field means that the
-app was not tried there. 82 apps were.
+app was not tried there. 140 apps were.
 
 ## Known limits
 
@@ -44,103 +44,103 @@ app was not tried there. 82 apps were.
 
 | Name | Version | Native code | Starts on the Linux host | In anyOS |
 |---|---|---|---|---|
-| 2048 (Privacy Friendly) | 1.4.2 | none | ✓ |  |
-| 21Life | 9.3.2 | ARM64 | ✓ |  |
-| 99Managers Futsal Edition | v1.0.0 | ARM64 | ✓ |  |
+| 2048 (Privacy Friendly) | 1.4.2 | none | ✓ | **?** Skipped the introduction and reached the choice of a board. No game was started. |
+| 21Life | 9.3.2 | ARM64 | ✓ | **?** Opened the start page with sign-in and quick game. Nothing was played. |
+| 99Managers Futsal Edition | v1.0.0 | ARM64 | ✓ | **?** Godot. Reached the choice of the language, the first start takes more than 20 seconds. Nothing was played. |
 | Armbat | 0.2.1 | ARM64 | ✓ | **?** Opened its empty start page. No app was added. |
-| Arrow Escape: Infinite Puzzle | 1.0.16 | x86-64 | ✓ |  |
-| Bati: Fitness RPG | 3.1.0 | ARM64 | ✓ |  |
-| Block Blast | 1.0.7 | x86-64 | ✓ |  |
-| Block Sort - Reassemble Grid | 1.0.1 | x86-64 | ✓ |  |
+| Arrow Escape: Infinite Puzzle | 1.0.16 | x86-64 | ✓ | **?** Opened the choice of a difficulty. Nothing was played. |
+| Bati: Fitness RPG | 3.1.0 | ARM64 | ✓ | **?** Opened its start page. Nothing was entered. |
+| Block Blast | 1.0.7 | x86-64 | ✓ | **?** Started the first level. No move was made. |
+| Block Sort - Reassemble Grid | 1.0.1 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
 | BlockDrop: Block Puzzle | 1.0.82 | x86-64 | ✓ | **✓** Placed blocks in a running game. |
 | Brogue CE Android | 1.16.0.2 | x86-64 | ✓ | **?** Opened the main menu. No game was started. |
-| Cards With Cats | 1.6.1 | x86-64 | ✓ |  |
+| Cards With Cats | 1.6.1 | x86-64 | ✓ | **?** Opened the choice for a new match. Nothing was played. |
 | CBG -- Clavierhaus BackGammon | 1.0.6 | ARM64 | ✓ | **?** Opened the settings of a match against GNU Backgammon. Nothing was played. |
-| Chess | 10.8.0 | x86-64 | ✓ |  |
-| Color Stack: Logic Block Sort | 1.0.0 | x86-64 | ✓ |  |
-| Colorgram | 1.0.5 | x86-64 | ✓ |  |
-| Como | 3.0.1 | x86-64 | ✓ |  |
+| Chess | 10.8.0 | x86-64 | ✓ | **?** Opened the board for a game against the computer. No move was made. |
+| Color Stack: Logic Block Sort | 1.0.0 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
+| Colorgram | 1.0.5 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
+| Como | 3.0.1 | x86-64 | ✓ | **?** Showed the current state from the internet. No sign-in. |
 | Couch & Cookies | 2.0.1 | ARM64 | ✓ | **?** Godot. Opened the main menu. |
-| Dacit | 3.0.7 | x86-64 | ✓ |  |
-| Daily Crossword | 1.0.2 | x86-64 | ✓ |  |
-| Dima Defense ⚔️ | 1.4.1 | x86-64 | ✓ |  |
-| Disc Tracker | 0.28.1 | ARM64 | ✓ |  |
+| Dacit | 3.0.7 | x86-64 | ✓ | **?** Opened an exercise. The recordings for it were not loaded. |
+| Daily Crossword | 1.0.2 | x86-64 | ✓ | **?** Opened the archive of puzzles. No puzzle was solved. |
+| Dima Defense ⚔️ | 1.4.1 | x86-64 | ✓ | **?** Opened the options from the main menu. Nothing was played. |
+| Disc Tracker | 0.28.1 | ARM64 | ✓ | **?** Opened the empty bag. No disc was added. |
 | Dolphin Emulator | 2603a | x86-64 | ✓ | **✗** Ends at start on processors with AVX-512, which anyOS does not offer to programs yet. |
 | Dungeon Crawl Stone Soup | 0.35.0-2-g68a83ab4c3 | x86-64 | ✓ | **?** Started the game up to the choice of the kind of game. |
-| Easter Eggs | 5.8.2 | x86-64 | ✓ |  |
-| Echo Tiles - Play Your Music | 1.0.2 | x86-64 | ✓ |  |
-| Endless Sky | 0.11.4-64 | ARM64 | ✓ |  |
+| Easter Eggs | 5.8.2 | x86-64 | ✓ | **?** Opened the overview of Android versions with its confetti. |
+| Echo Tiles - Play Your Music | 1.0.2 | x86-64 | ✓ | **?** Started the included song up to its first tile. It was not played. |
+| Endless Sky | 0.11.4-64 | ARM64 | ✓ | **?** Opened the main menu. No game was started. |
 | Forkyz | 88 | x86-64 | ✓ | **?** Opened the start page and its menu to add puzzles. No puzzle was loaded. |
 | GoDroid | 1.6.1 | ARM64 | ✓ | **✓** Played moves against GNU Go, which runs as an ARM64 program of its own. |
-| Goose: Tap & Fly Arcade | 1.0.1 | x86-64 | ✓ |  |
-| HyleX (Entropy / Hyle 7) | 1.2.0 | x86-64 | ✓ |  |
-| Idle Fantasy | 2.3.6 | x86-64 | ✓ |  |
+| Goose: Tap & Fly Arcade | 1.0.1 | x86-64 | ✓ | **✓** Played a round up to its end. |
+| HyleX (Entropy / Hyle 7) | 1.2.0 | x86-64 | ✓ | **?** Opened the menu for a single player. Nothing was played. |
+| Idle Fantasy | 2.3.6 | x86-64 | ✓ | **?** Went through the introduction. Nothing was played. |
 | Infra Arcana | 24.0.0.2 | x86-64 | ✓ | **?** Started a new journey and reached the choice of background. |
 | J2ME Loader | 1.9.1 | x86-64 | ✓ | **?** Opened the start page with a question for its folder. No game was loaded. |
 | Lichess | 0.32.4 | ARM64 | ✓ | **?** Flutter. Loaded the start page with current tournaments and opened the puzzles page. No game was played. |
 | Luanti | 5.18.1 | x86-64 | ✓ | **?** 3D. Switched tabs in the main menu. Games must be downloaded first. |
-| Ludo | 1.0.5 | x86-64 | ✓ |  |
-| MA Word Maker | v2.6.13 | ARM64 | ✓ |  |
-| Mahjong Solitaire | 1.0.8 | x86-64 | ✓ |  |
-| Mahjong Solitaire | 1.5.0 | x86-64 | ✓ |  |
-| Match 3 | 1.0.18 | x86-64 | ✓ |  |
+| Ludo | 1.0.5 | x86-64 | ✓ | **?** Opened the setup of a game against three computer players. Nothing was played. |
+| MA Word Maker | v2.6.13 | ARM64 | ✓ | **?** Opened the first level. No word was entered. |
+| Mahjong Solitaire | 1.0.8 | x86-64 | ✓ |**?** Started the first level. No pair was taken. |
+| Mahjong Solitaire | 1.5.0 | x86-64 | ✓ |**?** Opened the list of levels. Nothing was played. |
+| Match 3 | 1.0.18 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
 | Matewave: Offline Chess & AI | 2.0.0 | x86-64 | ✓ | **?** Went through the introduction to the profile page. |
 | Mindustry | 8-fdroid-160.8 | x86-64 | ✓ | **?** 3D. Opened the map list for a custom game. Nothing was played. |
-| Misty Cube: Memory Path Puzzle | 1.0.1 | x86-64 | ✓ |  |
-| MoveAPiece: Offline Chess | 1.13.0 | x86-64 | ✓ |  |
-| Nonogram | 1.0.10 | x86-64 | ✓ |  |
+| Misty Cube: Memory Path Puzzle | 1.0.1 | x86-64 | ✓ | **?** Opened the daily challenge. Nothing was played. |
+| MoveAPiece: Offline Chess | 1.13.0 | x86-64 | ✓ | **?** Opened the board for a game against Stockfish. No move was made. |
+| Nonogram | 1.0.10 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
 | Open Sudoku | 5.0.6 | x86-64 | ✓ | **?** Opened a puzzle. No number was entered. |
 | OpenSGolf | 0.9.20 | x86-64 | ✓ | **?** Opened the start page. Nothing was played. |
 | OpenTTD | 14.1.rev128 | x86-64 | ✓ | **?** Opened the title screen with its moving map and the list of saved games. No game was started. |
-| Planes Android | 0.5.0.8 | x86-64 | ✓ |  |
-| Pocket Foundry | 0.9.7 | ARM64 | ✓ |  |
+| Planes Android | 0.5.0.8 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
+| Pocket Foundry | 0.9.7 | ARM64 | ✓ | **?** Opened, but calls the package from the store a modified copy. It was not continued. |
 | PPSSPP | v2.0 | x86-64 | ✓ | **?** Opened the list of games. No game was loaded. |
-| Puzzle Games | 2.0.9 | x86-64 | ✓ |  |
+| Puzzle Games | 2.0.9 | x86-64 | ✓ | **?** Opened the list of arithmetic puzzles. Nothing was played. |
 | PySolFC | 3.7.0 | ARM64 | ✓ | **✗** Python 3.14. Still unpacking its help files after more than 35 seconds. No game was reached. |
-| Queens | 1.0.12 | x86-64 | ✓ |  |
-| Quiet Grid: Logic Puzzles | 1.17.0 | x86-64 | ✓ |  |
+| Queens | 1.0.12 | x86-64 | ✓ | **?** Started the first level. Nothing was solved. |
+| Quiet Grid: Logic Puzzles | 1.17.0 | x86-64 | ✓ | **?** Opened the game 2048 with its rules. Nothing was played. |
 | RetroArch | 1.22.2 | x86-64 | ✓ | **?** Opened the main menu. No game was loaded. |
 | Ruffle | 0.261214 | x86-64 | ✓ | **?** Opened the start page. No file was opened. |
 | Runny: Pixel Endless Runner | 1.0.0 | x86-64 | ✓ | **✓** Played a run with music, score and coins. |
-| Shikaku | 1.0.3 | x86-64 | ✓ |  |
-| Square Chess | 1.9.0 | ARM64 | ✓ |  |
+| Shikaku | 1.0.3 | x86-64 | ✓ | **?** Opened the list of levels. Nothing was played. |
+| Square Chess | 1.9.0 | ARM64 | ✓ | **?** Opened the setup of a game against the computer. Nothing was played. |
 | SuperTuxKart | 1.4 | x86-64 | ✓ | **✓** 3D. Clicked through the menus and drove in the tutorial race with music. |
 | TheXTech | 1.7.4.3 | x86-64 | ✓ | **?** Opened the start screen. |
-| Torch Client | 0.1.16 | ARM64 | ✓ |  |
-| Unciv | 5.0.7 | x86-64 | ✓ |  |
-| Water Sort | 1.0.27 | x86-64 | ✓ |  |
+| Torch Client | 0.1.16 | ARM64 | ✓ | **?** Opened. It needs game data from another company, which was not loaded. |
+| Unciv | 5.0.7 | x86-64 | ✓ | **?** Opened the choice of the language. This version was not played. |
+| Water Sort | 1.0.27 | x86-64 | ✓ | **?** Went from a greeting to the main menu. Nothing was played. |
 
 ## Apps
 
 | Name | Version | Native code | Starts on the Linux host | In anyOS |
 |---|---|---|---|---|
-| Aegis Authenticator | 3.4.3 | x86-64 | ✓ |  |
+| Aegis Authenticator | 3.4.3 | x86-64 | ✓ | **?** Opened the introduction. |
 | Amaze File Manager | 3.11.5 | x86-64 | ✓ | **?** Opened a folder. No file was changed. |
-| AndStatus | 62.03 | none | ✓ |  |
-| AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ |  |
+| AndStatus | 62.03 | none | ✓ | **?** Opened the page to add an account. No account was added. |
+| AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **?** Opened the empty collection. No card was added. |
 | AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **?** Opened the start page. No podcast was added. |
 | App Manager | 4.1.1 | x86-64 | ✓ | **?** Went through the first start. The list of apps stays empty. |
 | Aurora Store | 4.8.6 | x86-64 | ✓ | **?** Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | Baby Dots | 1.10.0 | none | ✓ | **?** Showed the moving shapes. |
 | Breezy Weather | 6.2.3_freenet | x86-64 | ✓ | **?** Opened the search for a place. No forecast was loaded. |
 | Briar | 1.5.24 | x86-64 | ✓ | **?** Opened the page for a new account. No account was created. |
-| Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ |  |
+| Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **?** Opened the page to add a card. Codes cannot be scanned without a camera. |
 | Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. It cannot listen without the microphone. |
 | Droid-ify | 0.7.8 | x86-64 | ✓ | **?** Loaded the list of apps from the internet, which took about a minute. No app was installed. |
 | DuckDuckGo Privacy Browser | 5.306.0 | x86-64 | ✓ | **?** Went through two pages of the introduction. No web page was opened. |
 | Element Classic | 1.6.62 | x86-64 | ✓ | **?** Opened the start page and the sign-in page. No sign-in. |
 | Element X - Secure Chat & Call | 26.12.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
-| F-Droid | 2.1.0-alpha1 | x86-64 | ✓ |  |
-| FairEmail | 1.2344 | x86-64 | ✓ |  |
+| F-Droid | 2.1.0-alpha1 | x86-64 | ✓ | **?** Loaded the list of apps from the internet and went through the first start. No app was installed. |
+| FairEmail | 1.2344 | x86-64 | ✓ | **?** Opened the welcome page. No account was added. |
 | Fennec F-Droid | 162.0.0 | ARM64 | ✓ | **✓** Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | Fossify Calendar | 1.12.2 | x86-64 | ✓ | **?** Opened a day from the month view. |
-| Fossify Gallery | 1.14.3 | x86-64 | ✓ |  |
+| Fossify Gallery | 1.14.3 | x86-64 | ✓ | **?** Opened the empty gallery. It cannot get a folder yet. |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ | **?** Opened the sign-in page and its list of providers. No sign-in. |
-| Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ |  |
-| Godot Engine 4 (release) | 4.7.2.stable | ARM64 | ✓ |  |
+| Godot Editor 3 | 3.6.3.stable | ARM64 | ✓ | **?** Opened the list of projects. No project was created. |
+| Godot Engine 4 (release) | 4.7.2.stable | ARM64 | ✓ | **?** Opened its store and loaded the list with pictures from the internet. No project was created. |
 | Home Assistant | 2026.11.1-minimal | x86-64 | ✓ | **?** Searched the network for a server. It needs an own server. |
 | Immich | 3.4.3 | x86-64 | ✓ | **?** Flutter. Opened the settings. It needs an own server. |
-| Impress Remote | 2.6.1 | none | ✓ |  |
+| Impress Remote | 2.6.1 | none | ✓ | **?** Opened the page to add a computer. No computer was connected. |
 | Jami | 20261208-01 | x86-64 | ✓ | **?** Opened the page to create an account. No account was created. |
 | Jellyfin | 2.7.3 | x86-64 | ✓ | **?** Opened the search for servers. It needs an own server. |
 | Joplin | 3.7.14 | x86-64 | ✓ | **?** Opened a note of the welcome notebook. Nothing was written. |
@@ -148,23 +148,23 @@ app was not tried there. 82 apps were.
 | K-9 Mail | 26.1 | x86-64 | ✓ | **?** Went from the welcome page to adding an account. No account was added. |
 | KDE Connect | 1.37.6 | x86-64 | ✓ | **?** Opened its menu. No device was paired. |
 | KeePassDX Passkey Vault | 4.6.2 | x86-64 | ✓ | **?** Opened the start page. No vault was created. |
-| Key Mapper | 4.7.2-foss | x86-64 | ✓ |  |
+| Key Mapper | 4.7.2-foss | x86-64 | ✓ | **?** Opened the list of key maps. The access it needs is not available. |
 | KOReader | v2026.07.1 | ARM64 | ✓ | **?** Opened its quick start guide. |
 | LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ | **?** Opened its start page and the file dialog of anyOS. No document was opened. |
 | Librera Reader | 10.3.0-fdroid | x86-64 | ✓ | **✓** Opened the included book Alice in Wonderland and showed its first page. |
 | LibreTorrent | 4.1.1 | x86-64 | ✓ | **?** Opened the empty list. Nothing was loaded. |
 | LibreTube | 32.1 | none | ✓ | **?** Opened the pages for subscriptions. No video was played. |
 | LocalSend | 1.19.1 | ARM64 | ✓ | **?** Flutter. Opened the settings. No file was sent. |
-| Markor | 2026.10.0 | none | ✓ |  |
+| Markor | 2026.10.0 | none | ✓ | **?** Went through the introduction. No note was written. |
 | Mastodon | 2.13.8 | none | ✓ | **?** Loaded the list of servers from the internet. No sign-in. |
 | Material Files | 1.7.5 | x86-64 | ✓ | **?** Opened its menu to create files. The list of files stays empty without a permission. |
 | mpv-android | 2026-09-17-release | x86-64 | ✓ | **?** Opened the settings. No video was played. |
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ | **?** Opened the sign-in page and the settings. No connection was made. |
 | MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
-| Neo Store | 1.3.3 | x86-64 | ✓ |  |
+| Neo Store | 1.3.3 | x86-64 | ✓ | **?** Opened the setup. No app was installed. |
 | NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. |
 | Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
-| Nextcloud Notes | 35.1.0 | x86-64 | ✓ |  |
+| Nextcloud Notes | 35.1.0 | x86-64 | ✓ | **?** Opened the start page. No account was added. |
 | NotallyX - Quick Notes/Tasks | 7.11.4 | x86-64 | ✓ | **✓** Wrote a note, saved a backup to the desktop and imported it again. |
 | Obtainium | 1.7.4 | ARM64 | ✓ | **?** Flutter. Went through the notes at the first start. No app was added. |
 | Open Camera | 1.57 | none | ✓ | **✗** Opens, but there is no camera and no way to allow one yet. |
@@ -175,19 +175,19 @@ app was not tried there. 82 apps were.
 | OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ | **?** Opened the start page and its import menu. No document was read. |
 | Pachli for Mastodon | 3.11.0 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
 | Proton VPN (non-reproducible builds) | 5.22.38.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in and no connection. |
-| qBitController | 2.3.1 | x86-64 | ✓ |  |
+| qBitController | 2.3.1 | x86-64 | ✓ | **?** Opened the page to add a server. No server was added. |
 | Shader Editor | 2.37.0 | x86-64 | ✓ | **✓** Showed the source and the moving picture of the example at 60 frames per second. |
 | SimpleX Chat | 7.1.9 | ARM64 | ✓ | **?** Opened the page to create a profile. No profile was created. |
 | Tasks.org: Open-source To-Do Lists & Reminders | 15.14.2 | x86-64 | ✓ | **?** Opened the empty list of tasks. No task was added. |
 | Termux | 0.119.0-beta.3 | x86-64 | ✓ | **✗** The setup stops because two of its files differ only in letter case. |
 | Thunderbird: Free Your Inbox | 26.1 | x86-64 | ✓ | **?** Went from the welcome page to the page for a new account. |
-| Tomato | 2.0.1 | x86-64 | ✓ |  |
+| Tomato | 2.0.1 | x86-64 | ✓ | **✓** Started a timer, which counted down. |
 | Tor VPN Beta | 1.10.0Beta | ARM64 | ✓ | **?** Go and Rust. Opened the welcome page. No connection was made. |
-| Tower Collector | 3.0.2 | none | ✓ |  |
-| TrackerControl | 2026.11.01 | x86-64 | ✓ |  |
+| Tower Collector | 3.0.2 | none | ✓ | **?** Opened its empty start page. There are no mobile networks. |
+| TrackerControl | 2026.11.01 | x86-64 | ✓ | **?** Opened the introduction. Nothing was protected. |
 | Tusky | 33.1 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
-| Tuta Mail | 373.261126.0 | x86-64 | ✓ |  |
+| Tuta Mail | 373.261126.0 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
 | VLC | 3.7.2 | x86-64 | ✓ | **✓** Played a local video that was opened from the Finder. The sound was not checked. |
 | WiFiAnalyzer | 3.3.1 | none | ✓ | **✗** Opens and switches between its pages, but gets no networks from anyOS. |
 | Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **?** Went through the first pages of the introduction. No article was opened. |
-| Xtra | 2.61.1 | x86-64 | ✓ |  |
+| Xtra | 2.61.1 | x86-64 | ✓ | **✓** Opened a live stream from the internet with its chat. |

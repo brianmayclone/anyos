@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**227 app and platform combinations** · 90 Linux · 32 Windows · 100 Android · 5 macOS
+**285 app and platform combinations** · 90 Linux · 32 Windows · 158 Android · 5 macOS
 
 Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -177,7 +177,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Feudal Tactics 1.5.5](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Recruited units, conquered territory and played a turn against the AI. |
 | [Orbit](../tests/compat/axe_guest.py) | Android · AXE | ? | ✓ | Played the bundled APK, scored with pointer input and restored the window from the Dock. |
 | [Stratum 1.7.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. .NET for Android. Started and went through all its welcome pages. No account was added. |
-| [Disc Tracker 0.28.1](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. React Native. Showed the empty bag and its first dialog. Nothing was entered. |
+| [Disc Tracker 0.28.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the empty bag. No disc was added. |
 | [Flicky Bee 1.3](axe/graphics.md) | Android · AXE | ✓ | ✓ | ARM64. Godot with Vulkan. Installed as a package of several APKs, which was made from the original for this test. Opened the menu. The 3D level was played with the original APK. |
 | [GravityMark 1.90](axe/graphics.md) | Android · AXE | ? | ? | ARM64. Vulkan. Showed its menu. The benchmark is too heavy without a graphics processor. |
 | [Keycard Pal 1.19.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. React Native. Finished the welcome screen and opened the main menu. The app needs a hardware wallet for its purpose. |
@@ -186,7 +186,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Phiola 2.16](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Browsed folders in the explorer. No playback without audio. |
 | [PixEz 0.9.115](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Flutter. Went through the first setup pages. No sign-in. |
 | [Retro Drawing 0.0.4](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | ARM64. libGDX. Drew on the canvas. |
-| [Square Chess 1.9.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ✓ | ARM64. Installed from an APK on a system set up from the ISO, then opened. Started a game with evaluation and played a move. The ARM64 chess engine answered. |
+| [Square Chess 1.9.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the setup of a game against the computer. Nothing was played. |
 | [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
 
@@ -272,6 +272,64 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Proton VPN (non-reproducible builds) 5.22.38.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in and no connection. |
 | [OpenKeychain: Easy PGP 6.0.4](axe/apps.md) | Android · AXE | ? | ? | Opened the pages to create a key. No key was created. |
 | [mpv-android 2026-09-17-release](axe/apps.md) | Android · AXE | ? | ? | Opened the settings. No video was played. |
+| [2048 (Privacy Friendly) 1.4.2](axe/apps.md) | Android · AXE | ? | ? | Skipped the introduction and reached the choice of a board. No game was started. |
+| [21Life 9.3.2](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page with sign-in and quick game. Nothing was played. |
+| [99Managers Futsal Edition v1.0.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Godot. Reached the choice of the language, the first start takes more than 20 seconds. Nothing was played. |
+| [Arrow Escape: Infinite Puzzle 1.0.16](axe/apps.md) | Android · AXE | ? | ? | Opened the choice of a difficulty. Nothing was played. |
+| [Bati: Fitness RPG 3.1.0](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its start page. Nothing was entered. |
+| [Block Blast 1.0.7](axe/apps.md) | Android · AXE | ? | ? | Started the first level. No move was made. |
+| [Block Sort - Reassemble Grid 1.0.1](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
+| [Cards With Cats 1.6.1](axe/apps.md) | Android · AXE | ? | ? | Opened the choice for a new match. Nothing was played. |
+| [Chess 10.8.0](axe/apps.md) | Android · AXE | ? | ? | Opened the board for a game against the computer. No move was made. |
+| [Color Stack: Logic Block Sort 1.0.0](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
+| [Colorgram 1.0.5](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
+| [Como 3.0.1](axe/apps.md) | Android · AXE | ? | ? | Showed the current state from the internet. No sign-in. |
+| [Dacit 3.0.7](axe/apps.md) | Android · AXE | ? | ? | Opened an exercise. The recordings for it were not loaded. |
+| [Daily Crossword 1.0.2](axe/apps.md) | Android · AXE | ? | ? | Opened the archive of puzzles. No puzzle was solved. |
+| [Dima Defense ⚔️ 1.4.1](axe/apps.md) | Android · AXE | ? | ? | Opened the options from the main menu. Nothing was played. |
+| [Easter Eggs 5.8.2](axe/apps.md) | Android · AXE | ? | ? | Opened the overview of Android versions with its confetti. |
+| [Echo Tiles - Play Your Music 1.0.2](axe/apps.md) | Android · AXE | ? | ? | Started the included song up to its first tile. It was not played. |
+| [Endless Sky 0.11.4-64](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the main menu. No game was started. |
+| [Goose: Tap & Fly Arcade 1.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Played a round up to its end. |
+| [HyleX (Entropy / Hyle 7) 1.2.0](axe/apps.md) | Android · AXE | ? | ? | Opened the menu for a single player. Nothing was played. |
+| [Idle Fantasy 2.3.6](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction. Nothing was played. |
+| [Ludo 1.0.5](axe/apps.md) | Android · AXE | ? | ? | Opened the setup of a game against three computer players. Nothing was played. |
+| [MA Word Maker v2.6.13](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the first level. No word was entered. |
+| [Match 3 1.0.18](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
+| [Misty Cube: Memory Path Puzzle 1.0.1](axe/apps.md) | Android · AXE | ? | ? | Opened the daily challenge. Nothing was played. |
+| [MoveAPiece: Offline Chess 1.13.0](axe/apps.md) | Android · AXE | ? | ? | Opened the board for a game against Stockfish. No move was made. |
+| [Nonogram 1.0.10](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
+| [Planes Android 0.5.0.8](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page. No sign-in. |
+| [Pocket Foundry 0.9.7](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened, but calls the package from the store a modified copy. It was not continued. |
+| [Puzzle Games 2.0.9](axe/apps.md) | Android · AXE | ? | ? | Opened the list of arithmetic puzzles. Nothing was played. |
+| [Queens 1.0.12](axe/apps.md) | Android · AXE | ? | ? | Started the first level. Nothing was solved. |
+| [Quiet Grid: Logic Puzzles 1.17.0](axe/apps.md) | Android · AXE | ? | ? | Opened the game 2048 with its rules. Nothing was played. |
+| [Shikaku 1.0.3](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
+| [Torch Client 0.1.16](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened. It needs game data from another company, which was not loaded. |
+| [Unciv 5.0.7](axe/apps.md) | Android · AXE | ? | ? | Opened the choice of the language. This version was not played. |
+| [Water Sort 1.0.27](axe/apps.md) | Android · AXE | ? | ? | Went from a greeting to the main menu. Nothing was played. |
+| [Aegis Authenticator 3.4.3](axe/apps.md) | Android · AXE | ? | ? | Opened the introduction. |
+| [AndStatus 62.03](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add an account. No account was added. |
+| [AnkiDroid: Flashcards 2.25.3](axe/apps.md) | Android · AXE | ? | ? | Opened the empty collection. No card was added. |
+| [Catima — Loyalty Card Wallet 2.46.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a card. Codes cannot be scanned without a camera. |
+| [F-Droid 2.1.0-alpha1](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of apps from the internet and went through the first start. No app was installed. |
+| [FairEmail 1.2344](axe/apps.md) | Android · AXE | ? | ? | Opened the welcome page. No account was added. |
+| [Fossify Gallery 1.14.3](axe/apps.md) | Android · AXE | ? | ? | Opened the empty gallery. It cannot get a folder yet. |
+| [Godot Editor 3 3.6.3.stable](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the list of projects. No project was created. |
+| [Godot Engine 4 (release) 4.7.2.stable](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its store and loaded the list with pictures from the internet. No project was created. |
+| [Impress Remote 2.6.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a computer. No computer was connected. |
+| [Key Mapper 4.7.2-foss](axe/apps.md) | Android · AXE | ? | ? | Opened the list of key maps. The access it needs is not available. |
+| [Markor 2026.10.0](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction. No note was written. |
+| [Neo Store 1.3.3](axe/apps.md) | Android · AXE | ? | ? | Opened the setup. No app was installed. |
+| [Nextcloud Notes 35.1.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No account was added. |
+| [qBitController 2.3.1](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add a server. No server was added. |
+| [Tomato 2.0.1](axe/apps.md) | Android · AXE | ? | ✓ | Started a timer, which counted down. |
+| [Tower Collector 3.0.2](axe/apps.md) | Android · AXE | ? | ? | Opened its empty start page. There are no mobile networks. |
+| [TrackerControl 2026.11.01](axe/apps.md) | Android · AXE | ? | ? | Opened the introduction. Nothing was protected. |
+| [Tuta Mail 373.261126.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page. No sign-in. |
+| [Xtra 2.61.1](axe/apps.md) | Android · AXE | ? | ✓ | Opened a live stream from the internet with its chat. |
+| [Mahjong Solitaire 1.0.8](axe/apps.md) | Android · AXE | ? | ? | Started the first level. No pair was taken. |
+| [Mahjong Solitaire 1.5.0](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
 
 ## macOS apps
 
