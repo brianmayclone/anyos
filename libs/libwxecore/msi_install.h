@@ -164,15 +164,16 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     return ok;
 }
 
-#include "msi_schedule.h"
 #include "msi_readonly.h"
 #include "msi_selfreg.h"
+#include "msi_schedule.h"
 
 // Operation 10 (8 plus client-side action support) sends package and property bytes
 // but only on demand. A worker that cannot open its private scratch (or
 // predates this protocol) can reject the header without a blocked writer.
-enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_SELFREG, MSI_READONLY, MSI_LOCATION, MSI_BLOCK = 65536 };
+enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_SELFREG, MSI_READONLY, MSI_LOCATION, MSI_SIGNATURE, MSI_STOP, MSI_BLOCK = 65536 };
 IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);
+#include "msi_signature.h"
 
 // Cabinets and loose files next to the package belong to it. The worker
 // accepts only a directory on drive C and reads it with the caller's rights.
@@ -290,6 +291,14 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         }
         if (status == MSI_LOCATION) {
             ok = action == 1 && location && location_request(in[1], location);
+            continue;
+        }
+        if (status == MSI_STOP) {
+            ok = action == 2 && stop_request(out[0], in[1]);
+            continue;
+        }
+        if (status == MSI_SIGNATURE) {
+            ok = action == 1 && location && signature_request(out[0], in[1], location);
             continue;
         }
         if (status == MSI_READONLY) {

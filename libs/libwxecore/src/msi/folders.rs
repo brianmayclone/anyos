@@ -107,6 +107,7 @@ const STANDARD: &[(&str, &str)] = &[
         r"C:\Users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Administrative Tools\",
     ),
     ("DesktopFolder", r"C:\Users\Default\Desktop\"),
+    ("FontsFolder", r"C:\Windows\Fonts\"),
 ];
 
 #[cfg(test)]

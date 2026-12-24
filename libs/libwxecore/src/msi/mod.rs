@@ -7,6 +7,7 @@ mod compound;
 mod deferred;
 mod duplicate;
 mod folders;
+mod font;
 mod installshield;
 mod lifecycle;
 mod media;
@@ -19,6 +20,7 @@ mod schedule;
 mod selfreg;
 mod sequence;
 mod shortcut;
+mod signature;
 pub mod stream;
 pub use sequence::Preview;
 
@@ -129,6 +131,8 @@ pub struct Package<T = Vec<u8>> {
     multi_root: bool,
     selfreg: Vec<String>,
     readonly: Vec<String>,
+    fonts: Vec<font::Font>,
+    services: Vec<String>,
     script: Vec<deferred::Action>,
     registry: Vec<registry::Value>,
     pub name: String,
@@ -758,13 +762,13 @@ fn plan_with<T: Content>(
                     // Dependencies of merged modules and hints for file protection.
                     | "!ModuleDependency" | "!MsiSFCBypass"
                     // Read by the dependency check of a removal only.
-                    | "!WixDependencyProvider"
+                    | "!WixDependencyProvider" | "!Wix4DependencyProvider"
                     // Costing evaluates these rows.
                     | "!LaunchCondition"
                     | "!Dialog" | "!EventMapping" | "!RadioButton" | "!TextStyle" | "!UIText"
                     | "!CreateFolder"
                     | "!ServiceInstall"
-                    | "!ServiceControl"
+                    | "!ServiceControl" | "!MsiServiceConfig" | "!Font"
                     | "!Wix4SecureObject"
                     | "!LockPermissions"
                     | "!CustomAction"
@@ -784,6 +788,8 @@ fn plan_with<T: Content>(
                     | "!Feature"
                     | "!FeatureComponents"
                     | "!MsiFileHash"
+                    // The worker has the caller check the cabinets.
+                    | "!MsiDigitalCertificate" | "!MsiDigitalSignature"
                     | "!MsiAssembly"
                     | "!MsiAssemblyName"
                     | "!Media"
@@ -817,8 +823,11 @@ fn plan_with<T: Content>(
     }
     let preview = sequence::cost(db, options, true)?;
     let mut install = false;
+    // Without File rows there is no step that has to come first.
+    let fileless = db.get("!File").is_none_or(|t| t.is_empty());
     let mut duplicate_files = false;
     let mut install_services = false;
+    let (mut configure_services, mut register_fonts) = (false, false);
     let mut finalized = false;
     let mut create_folders = false;
     let mut remove_folders = false;
@@ -867,14 +876,17 @@ fn plan_with<T: Content>(
         // and ResolveSource conditions. The private assembly index follows
         // package ownership even when there is no Fusion unpublish job.
         let checked = matches!(step.name, "SelfUnregModules" | "InstallFiles" | "ResolveSource")
-            || (matches!(step.name, "StopServices" | "DeleteServices" | "InstallServices" | "StartServices")
-                && step.condition == "VersionNT")
+            || (matches!(step.name, "StopServices" | "DeleteServices" | "InstallServices" | "StartServices"
+                    | "MsiConfigureServices")
+                && sequence::version_only(step.condition)
+                && sequence::fresh_condition(db, &pool, step.condition) == Some(true))
             || (step.name == "AllocateRegistrySpace"
                 && step.condition.eq_ignore_ascii_case("Not Installed"))
             || (step.name == "MsiUnpublishAssemblies" && step.condition == "MsiNetAssemblySupport");
         if (!custom_action && !checked && !step.condition.is_empty()) || step.order <= 0 {
             return None;
         }
+        let after = install || (fileless && finalized);
         match step.name {
             "InstallFiles" => {
                 if !finalized {
@@ -886,17 +898,19 @@ fn plan_with<T: Content>(
             "AppSearch" if !finalized => {}
             "RemoveFolders" if finalized => remove_folders = true,
             "CreateFolders" if finalized && !install => create_folders = true,
-            "CreateShortcuts" if install => create_shortcuts = true,
+            "CreateShortcuts" if after => create_shortcuts = true,
             "RemoveFiles" if finalized => remove_files = true,
             "RemoveRegistryValues" if !publish => unpublish = true,
-            "DuplicateFiles" if install && !duplicate_files => duplicate_files = true,
-            "InstallServices" if install && !install_services => install_services = true,
-            "WriteRegistryValues" if install => publish = true,
-            "MsiPublishAssemblies" if install => publish_assembly = true,
+            "DuplicateFiles" if after && !duplicate_files => duplicate_files = true,
+            "InstallServices" if after && !install_services => install_services = true,
+            "MsiConfigureServices" if install_services => configure_services = true,
+            "RegisterFonts" if after => register_fonts = true,
+            "WriteRegistryValues" if after => publish = true,
+            "MsiPublishAssemblies" if after => publish_assembly = true,
             "MsiUnpublishAssemblies" if !install => unpublish_assembly = true,
-            "RegisterClassInfo" if install => register_class = true,
+            "RegisterClassInfo" if after => register_class = true,
             "UnregisterClassInfo" if !install => unregister_class = true,
-            "RegisterProgIdInfo" if install => register_progid = true,
+            "RegisterProgIdInfo" if after => register_progid = true,
             "UnregisterProgIdInfo" if !install => unregister_progid = true,
             // Costing has evaluated the LaunchCondition table. The caller has
             // looked for the products of an Upgrade table.
@@ -909,19 +923,19 @@ fn plan_with<T: Content>(
             // The source is already opened and validated. Only one
             // transaction boundary is supported, after file installation.
             "ResolveSource" if !finalized => {}
-            "InstallExecute" if install => {}
+            "InstallExecute" if after => {}
             // No actionable rows remain after resource costing and the table
             // allowlist above.
             "MigrateFeatureStates" | "RemoveExistingProducts" if finalized && !install => {}
             "RemoveEnvironmentStrings" | "UnregisterComPlus" | "UnregisterTypeLibraries"
                 if finalized && !install => {}
-            "PatchFiles" | "RegisterComPlus" | "RegisterTypeLibraries" if install => {}
+            "PatchFiles" | "RegisterComPlus" | "RegisterTypeLibraries" if after => {}
             "SetODBCFolders" | "CreateShortcuts" | "RegisterExtensionInfo" | "RegisterMIMEInfo"
             | "PublishComponents" | "AllocateRegistrySpace" | "RemoveODBC"
             | "UnpublishComponents" | "StopServices" | "DeleteServices" | "SelfUnregModules"
             | "UnregisterFonts" | "UnregisterExtensionInfo" | "UnregisterMIMEInfo" | "RemoveIniValues"
             | "RemoveShortcuts" | "RemoveDuplicateFiles" | "MoveFiles"
-            | "WriteIniValues" | "WriteEnvironmentStrings" | "RegisterFonts"
+            | "WriteIniValues" | "WriteEnvironmentStrings"
             | "StartServices" | "BindImage" | "SelfRegModules" | "InstallODBC" => {}
             _ if custom_action => continue,
             _ => return None,
@@ -931,7 +945,7 @@ fn plan_with<T: Content>(
             return None;
         }
     }
-    if !install {
+    if !install && !(fileless && finalized) {
         return None;
     }
     let selection = preview
@@ -990,6 +1004,7 @@ fn plan_with<T: Content>(
     // A selected destination is independent of the single application root.
     let filled = |name: &str| db.get(name).is_some_and(|t| !t.is_empty());
     let media = media::table(db, &pool)?;
+    signature::cabinets(db, &pool)?;
     let shortcuts = filled("!Shortcut");
     if (shortcuts && !create_shortcuts) || (filled("!RemoveFile") && !remove_files) {
         return None;
@@ -1029,6 +1044,11 @@ fn plan_with<T: Content>(
     if assemblies && !(options.registry && publish_assembly && unpublish_assembly) {
         return None;
     }
+    let fonts = filled("!Font");
+    if fonts && !(options.registry && register_fonts) {
+        return None;
+    }
+    let mut owners = BTreeMap::new();
     let mut installed = BTreeMap::new();
     let mut missing = paths.clone();
     if let Some(table) = db.get("!Registry") {
@@ -1049,10 +1069,10 @@ fn plan_with<T: Content>(
     // component can consist of shortcuts, registry rows or nothing at all.
     missing.retain(|_, (_, key, _, _)| !key.is_empty());
     let mut data = source(&media)?;
-    let table = db.get("!File")?;
+    let table = db.get("!File").map_or(&[][..], |t| &t[..]);
     let sequences = media::sequences(db, &pool)?;
     let rows = sequences.len();
-    if data.len() != rows || media.last()?.last < rows {
+    if data.len() != rows || media.last().map_or(0, |m| m.last) < rows {
         return None;
     }
     let mut hashes = file_hashes(db, &pool, rows)?;
@@ -1068,6 +1088,7 @@ fn plan_with<T: Content>(
         let id = text(table, 2 * r)?;
         let file = target_name(text(table, 4 * rows + 2 * r)?, false)?;
         let owner = text(table, 2 * rows + 2 * r)?;
+        owners.insert(id, owner);
         let (subdir, key, active, flags) = paths.get(owner)?;
         if flags & REG_KEY == 0 && (key.is_empty() || *key == id) {
             missing.remove(owner);
@@ -1099,7 +1120,7 @@ fn plan_with<T: Content>(
             return None;
         }
         if *active {
-            if readonly || shortcuts || !modules.is_empty() || registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
+            if readonly || fonts || shortcuts || !modules.is_empty() || registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
                 let target = if multi_root {
                     alloc::format!(r"C:\{}", path.replace('/', "\\"))
                 } else {
@@ -1127,12 +1148,13 @@ fn plan_with<T: Content>(
             files.push((path, bytes));
         }
     }
-    if files.is_empty() || !missing.is_empty() || !hashes.is_empty() {
+    if (files.is_empty() && rows != 0) || !missing.is_empty() || !hashes.is_empty() {
         return None;
     }
     duplicate::append(db, &pool, &paths, &preview.aliases, &preview.overrides,
         if multi_root { None } else { Some(directory.as_str()) },
         duplicate_files, &folders, rows, &mut files)?;
+    let fonts = font::plan(db, &pool, &paths, &owners, &installed)?;
     let mut selfreg = Vec::new();
     for id in modules {
         if let Some((index, path)) = module_paths.remove(id) {
@@ -1232,7 +1254,8 @@ fn plan_with<T: Content>(
         &selection,
     )?;
     registry.extend(resources::services(db, &pool, &paths, &installed,
-        install_services && options.registry && all_users == Some("1") && sequence::privileged())?);
+        install_services && options.registry && all_users == Some("1") && sequence::privileged(),
+        configure_services)?);
     let mut shared = BTreeMap::new();
     for (_, key, active, flags) in paths.values() {
         if *active && !key.is_empty() && flags & SHARED_DLL != 0 {
@@ -1256,6 +1279,8 @@ fn plan_with<T: Content>(
         multi_root,
         selfreg,
         readonly,
+        fonts,
+        services: resources::stopped(db, &pool, &paths)?,
         script: preview.script,
         registry,
         name: name.into(),

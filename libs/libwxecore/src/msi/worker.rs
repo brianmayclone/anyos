@@ -1070,6 +1070,8 @@ fn property<'a>(db: &super::Streams, pool: &[&'a str], key: &str) -> Option<&'a 
 
 const READONLY: u32 = 0x5256473a;
 const LOCATION: u32 = 0x5256473b;
+const SIGNATURE: u32 = 0x5256473c;
+const STOP: u32 = 0x5256473d;
 
 /// The directory of the package on the guest drive. Its cabinets are read
 /// with the identity of the caller, which already holds the package open.
@@ -1173,10 +1175,65 @@ fn external(
     if op != 1 {
         return Err(FAILED);
     }
-    super::external::Payload::open(db, &pool, Media::request(drive)?).ok_or_else(|| {
+    let media = Media::request(drive)?;
+    for (name, certificate) in super::signature::cabinets(db, &pool).ok_or(BAD_PACKAGE)? {
+        // The caller verifies the file that the worker is going to read.
+        if media.resolve(name).is_none() {
+            return Err(1612);
+        }
+        let units: Vec<u16> = name.encode_utf16().collect();
+        let mut request = Vec::with_capacity(12 + 2 * units.len() + certificate.len());
+        for value in [SIGNATURE, units.len() as u32, certificate.len() as u32] {
+            request.extend_from_slice(&value.to_le_bytes());
+        }
+        for unit in units {
+            request.extend_from_slice(&unit.to_le_bytes());
+        }
+        request.extend_from_slice(certificate);
+        send(&request)?;
+        let mut reply = [0; 4];
+        receive(&mut reply)?;
+        if reply != [0; 4] {
+            fs::write(2, b"[wxe-msi] the signature of a cabinet does not match the package\n");
+            return Err(FAILED);
+        }
+    }
+    super::external::Payload::open(db, &pool, media).ok_or_else(|| {
         fs::write(2, b"[wxe-msi] package media are missing or do not match\n");
         1612u32
     })
+}
+
+/// The registration of fonts that are on the disk already.
+fn font_values(fonts: &[super::font::Font], drive: &str) -> Result<Vec<super::registry::Value>, u32> {
+    fonts
+        .iter()
+        .map(|font| {
+            let path = format!("{drive}/{}", super::folders::guest_path(&font.path).ok_or(FAILED)?);
+            let bytes = read(&path, 64 * 1024 * 1024).ok_or(FAILED)?;
+            super::font::value(font, &bytes).ok_or_else(|| {
+                fs::write(2, b"[wxe-msi] a font has no usable name\n");
+                FAILED
+            })
+        })
+        .collect()
+}
+
+/// Ask the caller to stop a service of the product and wait for its end.
+fn stop_service(name: &str) -> Result<(), u32> {
+    let units: Vec<u16> = name.encode_utf16().collect();
+    let mut request = STOP.to_le_bytes().to_vec();
+    request.extend_from_slice(&(units.len() as u32).to_le_bytes());
+    for unit in units {
+        request.extend_from_slice(&unit.to_le_bytes());
+    }
+    send(&request)?;
+    let mut reply = [0; 4];
+    receive(&mut reply)?;
+    match u32::from_le_bytes(reply) {
+        0 => Ok(()),
+        status => Err(status),
+    }
 }
 
 // If a later action fails, clear the DOS attribute before file rollback.
@@ -1288,7 +1345,7 @@ fn complete<T: super::staged::Source>(
         for path in &package.readonly {
             file_request(path, READONLY, 0)?;
         }
-        for v in &package.registry {
+        for v in package.registry.iter().chain(&font_values(&package.fonts, drive)?) {
             let (kind, data) =
                 registry_message(v.root, &v.key, &v.name, None, v.kind == 0)?.ok_or(FAILED)?;
             if kind != v.kind || data != v.data {
@@ -1297,6 +1354,12 @@ fn complete<T: super::staged::Source>(
         }
         fs::write(2, b"[wxe-msi] verified unchanged installation\n");
         return Ok(());
+    }
+    let mut fonts = if op == 2 { font_values(&package.fonts, drive)? } else { Vec::new() };
+    if op == 2 {
+        for name in &package.services {
+            stop_service(name)?;
+        }
     }
     let mut failure = FAILED;
     use super::{deferred, staged};
@@ -1377,7 +1440,19 @@ fn complete<T: super::staged::Source>(
                     }
                     registry_message(v.root, &v.key, &v.name, Some((v, remove)), false).is_ok()
                 };
+                if op == 1 {
+                    match font_values(&package.fonts, drive) {
+                        Ok(values) => fonts = values,
+                        Err(_) => return false,
+                    }
+                }
                 if !super::registry::apply(&package.registry, op == 2, update) {
+                    return false;
+                }
+                if !super::registry::apply(&fonts, op == 2, update) {
+                    for v in package.registry.iter().rev() {
+                        update(v, op != 2);
+                    }
                     return false;
                 }
                 if op == 1 {
@@ -1392,7 +1467,7 @@ fn complete<T: super::staged::Source>(
                             }
                         }
                         failure = status;
-                        for v in package.registry.iter().rev() {
+                        for v in fonts.iter().rev().chain(package.registry.iter().rev()) {
                             update(v, true);
                         }
                         return false;

@@ -79,6 +79,13 @@ fn public_inputs<'a>(expr: &'a str, props: &mut Props<'a>) {
     }
 }
 
+/// Whether a condition depends on the version of the system alone.
+pub(super) fn version_only(text: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).all(|word| {
+        matches!(word, "" | "VersionNT" | "VersionNT64") || word.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 /// Values of absent properties while a product is not installed.
 fn absent_inputs<'a>(expr: &'a str, props: &mut Props<'a>) {
     for key in FRESH {
@@ -152,10 +159,18 @@ const FRESH: [&str; 11] = [
     "RESUME", "UPGRADINGPRODUCTCODE", "CCP_TEST", "CCP_SUCCESS",
 ];
 
+/// The version that Windows Installer reports on Windows 10 (Microsoft KB
+/// 3202260), here and in the live session of the PE side.
+const SYSTEM: [(&str, &str); 2] = [("VersionNT", "603"), ("VersionNT64", "603")];
+
+/// Conditions read the environment of the installer service, a 64-bit program.
+const ARCHITECTURE: (&str, &str) = ("%PROCESSOR_ARCHITECTURE", "AMD64");
+
 /// Result of a condition for a first installation. None if it reads anything
 /// else, or a property that the package itself defines.
 pub(super) fn fresh_condition(db: &Streams, pool: &[&str], text: &str) -> Option<bool> {
-    let mut props: Props = FRESH.into_iter().map(|k| (k, Cow::Borrowed(""))).collect();
+    let mut props: Props = FRESH.into_iter().map(|k| (k, Cow::Borrowed("")))
+        .chain(SYSTEM.map(|(k, v)| (k, Cow::Borrowed(v)))).collect();
     let table = db.get("!Property").map_or(&[][..], |t| &t[..]);
     for row in 0..table.len() / 4 {
         props.remove(*pool.get(word(table, 2 * row)?)?);
@@ -473,6 +488,41 @@ pub(super) fn local_components<'a>(
 }
 
 // The resolved guest path of a Directory row, with a closing backslash.
+/// The command line of a program action, below a directory of the package.
+/// Only files that this installation puts in place can be referred to.
+fn command(db: &Streams, pool: &[&str], costed: &Preview, active: &BTreeMap<&str, Option<bool>>,
+           directory: &str, target: &str) -> Option<String> {
+    let text = |table: &[u8], at: usize| pool.get(word(table, at)?).copied();
+    let owner = |table: &[u8], width: usize, column: usize, id: &str| {
+        let n = table.len() / width;
+        let row = (0..n).find(|&r| text(table, 2 * r) == Some(id))?;
+        Some((n, row, text(table, 2 * (column * n + row))?))
+    };
+    let mut line = directory_path(db, pool, costed, directory)?;
+    line.push('|');
+    let mut rest = target;
+    while let Some((literal, next)) = rest.split_once('[') {
+        let (token, tail) = next.split_once(']')?;
+        line.push_str(literal);
+        if let Some(id) = token.strip_prefix(['#', '!']) {
+            let files = db.get("!File")?;
+            let count = super::media::sequences(db, pool)?.len();
+            let (n, row, component) = owner(files, files.len().checked_div(count)?, 1, id)?;
+            if active.get(component) != Some(&Some(true)) {
+                return None;
+            }
+            let (_, _, dir) = owner(db.get("!Component")?, 12, 2, component)?;
+            line.push_str(&directory_path(db, pool, costed, dir)?);
+            line.push_str(super::target_name(text(files, 2 * (2 * n + row))?, false)?);
+        } else {
+            line.push_str(&directory_path(db, pool, costed, token)?);
+        }
+        rest = tail;
+    }
+    line.push_str(rest);
+    (!rest.contains(']') && !target.contains(['{', '}', '|']) && !target.is_empty()).then_some(line)
+}
+
 fn directory_path(db: &Streams, pool: &[&str], costed: &Preview, id: &str) -> Option<String> {
     let dirs = db.get("!Directory")?;
     let n = dirs.len() / 6;
@@ -572,17 +622,14 @@ fn cost_for_user<'a>(
 ) -> Option<Preview<'a>> {
     let pool = super::strings(db)?;
     let actions = ordered_steps(db, &pool)?;
-    // Windows 10's Windows Installer compatibility value (Microsoft KB 3202260).
     let mut props: Props = [
-        ("VersionNT", "603"),
-        ("VersionNT64", "603"),
         ("WindowsVolume", r"C:\"),
         ("WindowsFolder", r"C:\Windows\"),
         ("ProgramFilesFolder", r"C:\Program Files (x86)\"),
         ("CommonFilesFolder", r"C:\Program Files (x86)\Common Files\"),
         ("ProgramFiles64Folder", r"C:\Program Files\"),
         ("CommonFiles64Folder", r"C:\Program Files\Common Files\"),
-    ].into_iter().map(|(k, v)| (k, Cow::Borrowed(v))).collect();
+    ].into_iter().chain(SYSTEM).chain([ARCHITECTURE]).map(|(k, v)| (k, Cow::Borrowed(v))).collect();
     if let Some(data) = db.get("!Property") {
         let n = data.len() / 4;
         if data.len() != n * 4 {
@@ -1165,7 +1212,13 @@ fn cost_for_user<'a>(
                         if written.contains(step.name) && !after.contains_key(step.name) {
                             return None;
                         }
-                        let data = after.get(step.name).map_or("", |v| v.as_ref());
+                        let program;
+                        let data = if super::deferred::program(ty) {
+                            program = command(db, &pool, &result, &owners, key, value)?;
+                            program.as_str()
+                        } else {
+                            after.get(step.name).map_or("", |v| v.as_ref())
+                        };
                         let mut action = super::deferred::Action::new(step.name, ty, data)?;
                         action.phase = phase;
                         result.script.push(action);

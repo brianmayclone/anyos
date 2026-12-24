@@ -192,6 +192,8 @@ mod tests {
             multi_root: false,
             selfreg: vec![],
             readonly: vec![],
+            fonts: Vec::new(),
+            services: Vec::new(),
             script: vec![],
             registry: vec![],
             name: "Demo".into(),

@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product UpgradeCode="6D4F9A57-0D0B-4F0B-8E0A-37A1F0C2B9D5" Id="0B7E31A4-7D1B-49C6-8B4A-6D7B6C2E9F52" Name="anyOS MSI Empty" Language="1033" Version="1.0.0" Manufacturer="anyOS">
+    <Package InstallerVersion="200" InstallScope="perMachine"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Component Id="Keys" Guid="0C0E1B0F-2F0D-4C36-9B7F-6A6E2B3A7C04">
+        <RegistryValue Root="HKLM" Key="Software\AnyMsiEmpty" Name="Version" Type="string" Value="[ProductVersion]" KeyPath="yes"/>
+      </Component>
+    </Directory>
+    <Feature Id="Main" Level="1"><ComponentRef Id="Keys"/></Feature>
+  </Product>
+</Wix>

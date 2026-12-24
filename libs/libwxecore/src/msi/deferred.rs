@@ -38,10 +38,16 @@ impl Action {
 }
 
 pub(super) fn supported(kind: usize) -> bool {
-    // DLL + in-script, optionally Continue, NoImpersonate, Rollback or Commit.
+    // DLL or program + in-script, optionally Continue, NoImpersonate, Rollback or Commit.
     // NoImpersonate never grants a different identity on anyOS.
     // HideTarget forbids logging action data. The worker reports counts only.
-    matches!(kind & !(64 | 2048 | 8192), 1025 | 1281 | 1537)
+    matches!(kind & !(64 | 2048 | 8192), 1025 | 1281 | 1537) || program(kind)
+}
+
+/// Type 34 runs a command line in a directory of the package. The installer
+/// waits for it and takes its exit code.
+pub(super) fn program(kind: usize) -> bool {
+    matches!(kind & !(64 | 2048 | 8192), 1058 | 1314 | 1570)
 }
 
 /// One installation script. Rollback actions stay armed across every later

@@ -1,7 +1,8 @@
 //! Service and permission rows are owned by components. Only an unambiguous,
 //! inactive owner can make a row irrelevant to a fresh file transaction.
 //! Demand-start service registration participates in the registry transaction.
-//! Running a service, modifying its state and changing ACLs remain unsupported.
+//! A removal stops the services of the product. Starting or stopping a service
+//! during installation and changing ACLs remain unsupported.
 use super::{long, registry::Value, sequence::identifier, word, ComponentPaths, Streams, REG_KEY};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -78,6 +79,79 @@ fn registrations<'a>(
     Some(result)
 }
 
+/// Extended settings of the services that an active component installs, as
+/// values of their keys: the kind of service SID and the required privileges.
+fn settings(
+    db: &Streams,
+    pool: &[&str],
+    names: &BTreeMap<&str, &str>,
+    active: impl Fn(&str) -> Option<bool>,
+) -> Option<Vec<(String, &'static str, u32, Vec<u8>)>> {
+    // Key, Name, Event, ConfigType with four bytes, Argument, Component_.
+    let rows = db.get("!MsiServiceConfig").map(Vec::as_slice).unwrap_or_default();
+    let n = rows.len() / 14;
+    if n > 4096 || rows.len() != n * 14 {
+        return None;
+    }
+    let mut result: Vec<(String, &'static str, u32, Vec<u8>)> = Vec::new();
+    for r in 0..n {
+        let text = |offset: usize| pool.get(word(rows, offset * n + 2 * r)?).copied();
+        let owner = text(12)?;
+        if !active(owner)? {
+            continue;
+        }
+        let (name, event, argument) = (text(2)?, word(rows, 4 * n + 2 * r)? ^ 0x8000, text(10)?);
+        // Only settings that take effect with the installation of the service.
+        if names.get(name) != Some(&owner) || event != 1 {
+            return None;
+        }
+        let (value, kind, data) = match long(rows, 6 * n + 4 * r)? ^ 0x80000000 {
+            5 => {
+                let sid: u32 = argument.parse().ok().filter(|v| matches!(v, 0 | 1 | 3))?;
+                ("ServiceSidType", 4, sid.to_le_bytes().to_vec())
+            }
+            6 => {
+                let mut list = Vec::new();
+                for privilege in argument.split("[~]") {
+                    if !privilege.starts_with("Se")
+                        || privilege.len() > 64
+                        || !privilege.bytes().all(|b| b.is_ascii_alphabetic())
+                    {
+                        return None;
+                    }
+                    list.extend(privilege.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+                }
+                list.extend([0, 0]);
+                ("RequiredPrivileges", 7, list)
+            }
+            _ => return None,
+        };
+        if result.iter().any(|s| s.0 == name && s.1 == value) {
+            return None;
+        }
+        result.push((name.into(), value, kind, data));
+    }
+    Some(result)
+}
+
+/// Services that a removal of the package has to stop.
+pub(super) fn stopped(db: &Streams, pool: &[&str], paths: &ComponentPaths) -> Option<Vec<String>> {
+    let rows = db.get("!ServiceControl").map(Vec::as_slice).unwrap_or_default();
+    let n = rows.len() / 12;
+    let mut names: Vec<String> = Vec::new();
+    for r in 0..n {
+        let name = *pool.get(word(rows, 2 * (n + r))?)?;
+        let owner = *pool.get(word(rows, 2 * (5 * n + r))?)?;
+        if paths.get(owner)?.2
+            && (word(rows, 2 * (2 * n + r))? ^ 0x8000) & 0x20 != 0
+            && !names.iter().any(|known| known == name)
+        {
+            names.push(name.into());
+        }
+    }
+    Some(names)
+}
+
 /// The caller checks InstallServices sequencing and machine scope. Only
 /// register the installed key file of an active component. Never run it.
 pub(super) fn services(
@@ -86,9 +160,16 @@ pub(super) fn services(
     paths: &ComponentPaths,
     installed: &BTreeMap<&str, String>,
     install_services: bool,
+    configure: bool,
 ) -> Option<Vec<Value>> {
     let mut values = Vec::new();
-    for s in registrations(db, pool, |id| Some(paths.get(id)?.2))? {
+    let services = registrations(db, pool, |id| Some(paths.get(id)?.2))?;
+    let names = services.iter().map(|s| (s.name, s.owner)).collect();
+    let settings = settings(db, pool, &names, |id| Some(paths.get(id)?.2))?;
+    if !settings.is_empty() && !configure {
+        return None;
+    }
+    for s in services {
         let (_, file, _, flags) = paths.get(s.owner)?;
         if !install_services || flags & REG_KEY != 0 || file.is_empty() {
             return None;
@@ -130,6 +211,9 @@ pub(super) fn services(
         }
         write("Start", 4, 3u32.to_le_bytes().to_vec());
         write("ErrorControl", 4, s.error.to_le_bytes().to_vec());
+        for (_, value, kind, data) in settings.iter().filter(|v| v.0 == s.name) {
+            write(value, *kind, data.clone());
+        }
         // OpenServiceW checks Type. Publish it last, as in services.c.
         write("Type", 4, 16u32.to_le_bytes().to_vec());
     }
@@ -141,7 +225,9 @@ pub(super) fn inactive(
     pool: &[&str],
     states: &BTreeMap<&str, Option<bool>>,
 ) -> Option<()> {
-    registrations(db, pool, |id| *states.get(id)?)?;
+    let services = registrations(db, pool, |id| *states.get(id)?)?;
+    let names: BTreeMap<_, _> = services.iter().map(|s| (s.name, s.owner)).collect();
+    settings(db, pool, &names, |id| *states.get(id)?)?;
     for (name, width, offset) in [("!ServiceControl", 12, 10), ("!Wix4SecureObject", 18, 16)] {
         let Some(rows) = db.get(name) else { continue };
         let n = rows.len() / width;
@@ -150,7 +236,11 @@ pub(super) fn inactive(
         }
         for r in 0..n {
             let id = *pool.get(word(rows, offset * n + 2 * r)?)?;
-            if states.get(id) != Some(&Some(false)) {
+            // Stop and delete the package's own service with its removal.
+            let own = name == "!ServiceControl"
+                && names.get(*pool.get(word(rows, 2 * n + 2 * r)?)?) == Some(&id)
+                && (word(rows, 4 * n + 2 * r)? ^ 0x8000) & !0xa0 == 0;
+            if !own && states.get(id) != Some(&Some(false)) {
                 return None;
             }
         }
@@ -229,9 +319,9 @@ mod tests {
         let mut paths = ComponentPaths::from([("Owner", (String::new(), "File", true, 0))]);
         let exe = r"C:\Program Files (x86)\Tools\example.exe";
         let files = BTreeMap::from([("File", exe.into())]);
-        assert!(services(&db, &POOL, &paths, &files, false).is_none());
-        assert!(services(&db, &POOL, &paths, &BTreeMap::new(), true).is_none());
-        let values = services(&db, &POOL, &paths, &files, true).unwrap();
+        assert!(services(&db, &POOL, &paths, &files, false, false).is_none());
+        assert!(services(&db, &POOL, &paths, &BTreeMap::new(), true, false).is_none());
+        let values = services(&db, &POOL, &paths, &files, true, false).unwrap();
         assert_eq!(values.len(), 7);
         assert!(values
             .iter()
@@ -250,9 +340,9 @@ mod tests {
         assert_eq!(values[6].name, "Type");
         assert_eq!(values[6].data, 16u32.to_le_bytes());
         paths.get_mut("Owner").unwrap().3 = REG_KEY;
-        assert!(services(&db, &POOL, &paths, &files, true).is_none());
+        assert!(services(&db, &POOL, &paths, &files, true, false).is_none());
         paths.get_mut("Owner").unwrap().2 = false;
-        assert!(services(&db, &POOL, &paths, &files, false)
+        assert!(services(&db, &POOL, &paths, &files, false, false)
             .unwrap()
             .is_empty());
     }

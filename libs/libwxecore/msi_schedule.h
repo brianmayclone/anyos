@@ -3,6 +3,8 @@
 // package in the caller, with the caller's Windows identity and registry.
 unsigned API MsiDoActionW(unsigned, const Unit *);
 static unsigned dispatch_action(unsigned, const Unit *, unsigned);
+static unsigned action_row(unsigned, const Unit *, const Unit *, unsigned *);
+#include "msi_program.h"
 
 // The PE32 execution host shares its address space with the interactive
 // installer. Scope the machine temporary directory to this thread and its
@@ -88,12 +90,30 @@ static unsigned action_session(struct ActionSource *source, unsigned *session) {
     return status;
 }
 
+// The command line has to belong to a row of the original package.
+static unsigned scheduled_program(unsigned session, const Unit *name, unsigned kind) {
+    lock_slots();
+    struct Slot *slot = lookup(session, SESSION);
+    unsigned db = slot ? add_slot(DATABASE, slot->db, NULL, 0) : 0;
+    finish(0);
+    if (!db)
+        return NO_MEMORY;
+    unsigned row = 0;
+    unsigned status = action_row(db, L"SELECT * FROM `CustomAction` WHERE `Action`=?", name, &row);
+    if (!status && (unsigned)MsiRecordGetInteger(row, 2) != kind)
+        status = NOT_SUPPORTED;
+    MsiCloseHandle(row);
+    MsiCloseHandle(db);
+    return status;
+}
+
 static int deferred_request(unsigned read_fd, unsigned write_fd, struct ActionSource *source) {
     unsigned header[3];
     Unit name[129];
     if (!read_bytes(read_fd, header, sizeof header)) return 0;
     unsigned kind = header[0], base = kind & ~(64u | 2048u | 8192u);
-    if ((base != 1025 && base != 1281 && base != 1537) || !header[1] ||
+    int program = base == 1058 || base == 1314 || base == 1570;
+    if ((base != 1025 && base != 1281 && base != 1537 && !program) || !header[1] ||
         header[1] > 128 || header[2] > 32767 || !read_bytes(read_fd, name, header[1] * 2))
         return 0;
     name[header[1]] = 0;
@@ -105,7 +125,16 @@ static int deferred_request(unsigned read_fd, unsigned write_fd, struct ActionSo
     data[header[2]] = 0;
     unsigned reply[2] = {NO_MEMORY, 0}, session = 0;
     reply[0] = action_session(source, &session);
-    if (!reply[0]) {
+    if (!reply[0] && program) {
+        reply[0] = scheduled_program(session, name, kind);
+        if (!reply[0]) {
+            unsigned previous = enter_execution_temp();
+            reply[0] = run_program(data);
+            leave_execution_temp(previous);
+            reply[1] = 1;
+        }
+        MsiCloseHandle(session);
+    } else if (!reply[0]) {
         reply[0] = MsiSetPropertyW(session, L"CustomActionData", data);
         if (!reply[0]) {
             lock_slots();

@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product UpgradeCode="6D4F9A57-0D0B-4F0B-8E0A-37A1F0C2B9D4" Id="5E2B2B0C-6A0E-4C2F-9C37-0A7C5B0F6D11" Name="anyOS MSI Parts" Language="1033" Version="1.0.0" Manufacturer="anyOS">
+    <Package InstallerVersion="500" InstallScope="perMachine" Compressed="yes"/>
+    <Media Id="1" Cabinet="parts.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFilesFolder">
+        <Directory Id="INSTALLDIR" Name="MsiParts">
+          <Component Id="Program" Guid="0C0E1B0F-2F0D-4C36-9B7F-6A6E2B3A7C01">
+            <Condition>%PROCESSOR_ARCHITECTURE="AMD64"</Condition>
+            <File Id="Program" Source="program.exe" KeyPath="yes"/>
+            <RegistryValue Root="HKLM" Key="Software\AnyMsiParts" Name="Empty" Type="string" Value=""/>
+          </Component>
+          <Component Id="Other" Guid="0C0E1B0F-2F0D-4C36-9B7F-6A6E2B3A7C02">
+            <Condition>%PROCESSOR_ARCHITECTURE="ARM64"</Condition>
+            <File Id="Other" Source="other.txt" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="FontsFolder">
+        <Component Id="Demo" Guid="0C0E1B0F-2F0D-4C36-9B7F-6A6E2B3A7C03">
+          <File Id="Demo" Name="anymsi-demo.ttf" Source="demo.ttf" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1"><ComponentRef Id="Program"/><ComponentRef Id="Other"/><ComponentRef Id="Demo"/></Feature>
+  </Product>
+</Wix>

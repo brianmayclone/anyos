@@ -9,7 +9,10 @@ pub(super) struct Medium<'a> {
 }
 
 pub(super) fn table<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Medium<'a>>> {
-    let data = db.get("!Media")?;
+    // A package can consist of registry rows and folders alone.
+    let Some(data) = db.get("!Media").filter(|t| !t.is_empty()) else {
+        return Some(Vec::new());
+    };
     // LastSequence has two or four bytes, like the Sequence column of File.
     let width = width(db, pool, "Media", [12, 14], |n, w| 2 * n + (w - 10) * n)?;
     let wide = width == 14;
@@ -39,7 +42,9 @@ pub(super) fn table<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Medium<'a>
 
 /// The number of File rows and the sequence number of each.
 pub(super) fn sequences(db: &Streams, pool: &[&str]) -> Option<Vec<usize>> {
-    let data = db.get("!File")?;
+    let Some(data) = db.get("!File").filter(|t| !t.is_empty()) else {
+        return Some(Vec::new());
+    };
     let width = width(db, pool, "File", [18, 20], |n, _| 16 * n)?;
     let n = data.len() / width;
     (0..n).map(|r| number(data, 16 * n, r, width == 20)).collect()

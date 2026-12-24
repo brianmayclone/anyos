@@ -242,9 +242,9 @@ pub(super) fn plan(
             || key
                 .split('\\')
                 .any(|p| p.is_empty() || matches!(p, "." | ".."))
-            // The unnamed default value can contain an empty string. Never
-            // reinterpret special key creation/deletion markers as values.
-            || (no_value && !name.is_empty() && !key_only)
+            // A value without data is an empty string. "*" stands for a key
+            // that a removal deletes with everything below it.
+            || (no_value && name == "*")
         {
             return None;
         }

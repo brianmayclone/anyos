@@ -101,6 +101,15 @@ A 32-bit program that starts something from `System32` gets the file from
 `SysWOW64` when it exists there, as on Windows. That matters here because
 32-bit actions need the 32-bit `msiexec.exe`.
 
+A package can also consist of registry rows and folders alone. If it names the
+certificate of an external cabinet, the signature of that file has to be valid
+and from exactly this certificate. Otherwise nothing is installed. Services get
+their service SID type and required privileges, and a removal stops them first.
+Fonts go to `C:\Windows\Fonts` and are registered under the title in the file.
+Scheduled actions can run a program that belongs to the package. The
+[parts test](../../tests/compat/build-pe-msi-parts.sh) covers these cases except
+for the signatures in 32-bit and 64-bit programs.
+
 Libraries for all programs go to `C:\Windows\WinSxS`, where the program loader
 looks for them. The Visual C++ 2005 runtime package (`vcredist_x86.exe /q`)
 installs, verifies and is removed this way in a virtual machine. An assembly
@@ -121,7 +130,8 @@ its dialogs. The Crysis setup uses them to start the packages of the Visual C++
 - Windows Firewall entries. The Crysis setup says so and asks whether to go on
 - actions of the package while it is removed
 - cancelling, repair, patches and administrative installation
-- LZX or split cabinets outside the package
+- split cabinets
+- making an installed font available to GDI. The file and its registration are there
 
 ### DirectX and other INF packages
 
