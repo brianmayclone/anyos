@@ -176,7 +176,9 @@ def main():
     for n, (command, wanted) in enumerate(checks):
         text = out.partition(f"MXE-BEGIN {n}\n")[2].partition(f"MXE-END {n}\n")[0]
         # Kernel messages share the serial port and start with a time stamp.
-        lines = [line.strip() for line in whole(text).splitlines() if not re.match(r"\s*(\[(\d+\] |cursor-hb)|GPU-|MGMT-)", line)]
+        # While a thread ends, the kernel writes marks without starting a new line.
+        text = re.sub(r"\[tx:.\]", "", whole(text))
+        lines = [line.strip() for line in text.splitlines() if not re.match(r"\s*(\[(\d+\] |cursor-hb)|GPU-|MGMT-)", line)]
         good = wanted in lines
         print("PASS" if good else "FAIL", command, "" if good else lines[-6:], flush=True)
         if not good:
