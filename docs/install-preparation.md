@@ -8,6 +8,10 @@ writes the result to a USB stick or into an ISO file.
 The source is in [`tools/preptool`](../tools/preptool). It is one program
 without an installation and without further packages.
 
+Download: [releases that start with `preptool-`](https://github.com/brianmayclone/anyos/releases?q=preptool)
+
+![Selection of the drivers](images/install-preparation/drivers-en.png)
+
 ## Steps
 
 1. **Welcome**
@@ -41,6 +45,10 @@ These checks use the same source as anyOS itself (`libs/libinf`, `libs/libcab`,
 `drivers/nt/image.rs`). The packages go to `/System/Drivers/nt/<name>/`, see
 [Windows kernel drivers](windows-drivers.md#packages). The installer copies
 them to the disk. A built-in driver keeps its device.
+
+The catalog does not give every computer the same list, so two runs can choose
+different versions of a driver. Each passed the checks above. `make` prints what
+was chosen.
 
 The list of devices is in `src/chips.rs`. Most of these drivers were not tried
 with anyOS on the real device, which the program says.
