@@ -2006,7 +2006,7 @@
   "Install {}": "Installer {}",
   "Remove {}": "Supprimer {}",
   "Open a driver project to install its driver.": "Ouvrez un projet de pilote pour installer son pilote.",
-  "Build the driver first, then you can install it.": "Compilez d’abord le pilote, vous pourrez ensuite l’installer.",
+  "The build failed, so nothing was installed. Close this window to see why.": "La compilation a échoué, rien n'a donc été installé. Fermez cette fenêtre pour voir pourquoi.",
   "The drivers of this computer cannot be changed.": "Les pilotes de cet ordinateur ne peuvent pas être modifiés.",
   "Waiting for permission...": "En attente d’autorisation…",
   "Installed. It starts with the next start. This computer cannot sleep while it runs, because it has no support for that.": "Installé. Il démarrera au prochain démarrage. Tant qu’il fonctionne, cet ordinateur ne peut pas se mettre en veille, car il ne le prend pas en charge.",

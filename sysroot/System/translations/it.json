@@ -2006,7 +2006,7 @@
   "Install {}": "Installa {}",
   "Remove {}": "Rimuovi {}",
   "Open a driver project to install its driver.": "Apri un progetto driver per installarne il driver.",
-  "Build the driver first, then you can install it.": "Compila prima il driver, poi potrai installarlo.",
+  "The build failed, so nothing was installed. Close this window to see why.": "La compilazione non è riuscita, quindi non è stato installato nulla. Chiudi questa finestra per vedere il motivo.",
   "The drivers of this computer cannot be changed.": "I driver di questo computer non possono essere modificati.",
   "Waiting for permission...": "In attesa di autorizzazione…",
   "Installed. It starts with the next start. This computer cannot sleep while it runs, because it has no support for that.": "Installato. Si avvierà al prossimo avvio. Finché è attivo, questo computer non può entrare in stop, perché non lo supporta.",

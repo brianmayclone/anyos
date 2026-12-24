@@ -8,7 +8,10 @@ use ui::Widget;
 use super::notice::{fitted, wrap};
 use anyos_std::{ipc, process};
 
-use crate::{logic::driver_project, util::path};
+use crate::{
+    logic::{commands, driver_project},
+    util::path,
+};
 
 const TOOL: &str = "/System/bin/driverctl";
 const WIDTH: u32 = 560;
@@ -40,6 +43,8 @@ struct Dialog {
     install: ui::Button,
     /// Name and file of the open driver project.
     driver: Option<(String, String)>,
+    /// The driver is being built, and then installed.
+    building: bool,
     tool: Option<Tool>,
     output: String,
     timer: u32,
@@ -110,10 +115,20 @@ If the computer crashes with a new driver, the next start leaves it out. Text mo
     close.set_color(tc.control_bg);
     content.add(&close);
 
-    install.on_click(|_| {
+    install.on_click(move |_| {
+        // An old build does not fit after a change or an update of anyOS.
+        if commands::offer_missing_tools() {
+            // The output or the tools say what is missing.
+            ui::Window::from_id(id).destroy();
+            return closed();
+        }
         let Some(d) = dialog() else { return };
-        if let Some(file) = d.driver.as_ref().map(|d| d.1.clone()) {
-            begin(Job::Install, &file);
+        d.building = commands::build_step();
+        if d.building {
+            say(t("Building"), false);
+            enable();
+        } else {
+            build_finished(false);
         }
     });
     close.on_click(move |_| {
@@ -128,15 +143,31 @@ If the computer crashes with a new driver, the next start leaves it out. Text mo
         }
     });
     let timer = ui::set_timer(100, poll);
-    unsafe { DIALOG = Some(Dialog { window: id, list, status, install, driver, tool: None, output: String::new(), timer }) };
+    unsafe { DIALOG = Some(Dialog { window: id, list, status, install, driver, building: false, tool: None, output: String::new(), timer }) };
     begin(Job::List, "");
     let d = dialog().unwrap();
-    let built = d.driver.as_ref().is_some_and(|(_, file)| path::exists(file));
     if d.driver.is_none() {
         say(t("Open a driver project to install its driver."), false);
-    } else if !built {
-        say(t("Build the driver first, then you can install it."), false);
     }
+}
+
+/// Goes on after the build that the button began.
+pub fn build_finished(good: bool) {
+    let Some(d) = dialog() else { return };
+    let wanted = core::mem::take(&mut d.building);
+    let file = d.driver.as_ref().map(|d| d.1.clone()).filter(|_| wanted && good);
+    match file {
+        Some(file) => begin(Job::Install, &file),
+        None => {
+            say(t("The build failed, so nothing was installed. Close this window to see why."), true);
+            enable();
+        }
+    }
+}
+
+/// Whether a build belongs to this window.
+pub fn waits_for_build() -> bool {
+    dialog().is_some_and(|d| d.building)
 }
 
 fn closed() {
@@ -182,7 +213,7 @@ fn begin(job: Job, argument: &str) {
 
 fn enable() {
     let Some(d) = dialog() else { return };
-    let ready = d.tool.is_none() && d.driver.as_ref().is_some_and(|(_, file)| path::exists(file));
+    let ready = d.tool.is_none() && !d.building && d.driver.is_some();
     d.install.set_enabled(ready);
 }
 

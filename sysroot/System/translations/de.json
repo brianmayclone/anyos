@@ -3979,7 +3979,7 @@
   "Install {}": "{} installieren",
   "Remove {}": "{} entfernen",
   "Open a driver project to install its driver.": "Öffne ein Treiberprojekt, um dessen Treiber zu installieren.",
-  "Build the driver first, then you can install it.": "Erstelle den Treiber zuerst, dann kannst du ihn installieren.",
+  "The build failed, so nothing was installed. Close this window to see why.": "Der Build schlug fehl, deshalb wurde nichts installiert. Schließe dieses Fenster, um den Grund zu sehen.",
   "The drivers of this computer cannot be changed.": "Die Treiber dieses Computers lassen sich nicht ändern.",
   "Waiting for permission...": "Warten auf Erlaubnis …",
   "Installed. It starts with the next start. This computer cannot sleep while it runs, because it has no support for that.": "Installiert. Er startet beim nächsten Start. Solange er läuft, kann dieser Computer nicht schlafen, weil er das nicht unterstützt.",

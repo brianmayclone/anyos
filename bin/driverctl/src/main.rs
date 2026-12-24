@@ -143,8 +143,9 @@ fn list() -> bool {
     for line in list.lines() {
         let mut parts = line.split('\t');
         let (name, state, why) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        let runs = matches!(state, "running" | "starting" | "waiting");
         let state = if state == "waiting" { "starts with the next start" } else { state };
-        let sleep = if parts.next() == Some("awake") { ", this computer cannot sleep while it runs" } else { "" };
+        let sleep = if runs && parts.next() == Some("awake") { ", this computer cannot sleep while it runs" } else { "" };
         println!("{}: {}{}{}", name, state, after(why), sleep);
     }
     true

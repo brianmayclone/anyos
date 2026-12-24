@@ -2001,7 +2001,7 @@
   "Install {}": "{} installiere",
   "Remove {}": "{} entferne",
   "Open a driver project to install its driver.": "Tue es Triiberprojekt uf, zum de Triiber z installiere.",
-  "Build the driver first, then you can install it.": "Erstell de Triiber zerscht, denn chasch en installiere.",
+  "The build failed, so nothing was installed. Close this window to see why.": "S Boue isch schiefgange, drum isch nüt installiert worde. Mach das Fänschter zue, zum de Grund z gseh.",
   "The drivers of this computer cannot be changed.": "D Triiber vo dem Computer lönd sich nöd ändere.",
   "Waiting for permission...": "Warte uf Erlaubnis …",
   "Installed. It starts with the next start. This computer cannot sleep while it runs, because it has no support for that.": "Installiert. Er startet bim nöchschte Start. Solang er lauft, cha de Computer nöd schlafe, will er das nöd unterstützt.",

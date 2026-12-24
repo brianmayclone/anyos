@@ -429,6 +429,14 @@ pub fn offer_missing_tools() -> bool {
     true
 }
 
+/// Builds as a part of something larger. False if there is nothing to wait for.
+pub fn build_step() -> bool {
+    let s = app();
+    let Some(task) = s.task_mgr.selected_build().filter(|_| s.build_process.is_none()).cloned() else { return false };
+    execute_task_direct(&task);
+    s.build_process.is_some()
+}
+
 pub fn build() {
     let s = app();
     if s.current_project.is_none() {
@@ -3428,6 +3436,9 @@ pub fn build_finished(mut good: bool) {
         execute(&task, true);
     }
     debugging::build_finished(good);
+    if crate::ui::drivers_dialog::waits_for_build() {
+        crate::ui::drivers_dialog::build_finished(good);
+    }
 }
 
 fn sources_present() -> bool {
