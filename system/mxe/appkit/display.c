@@ -92,6 +92,10 @@ __attribute__((visibility("default"))) bool MXENotify(const char *title, const c
   char m[2404]; if (a) memcpy(m, title, a); m[a] = 0x1f; if (b) memcpy(m + a + 1, text, b); display_send(MESSAGE_NOTE, 0, m, a + 1 + b); return true;
 }
 
+bool display_print(const void *data, size_t n, int copies) {
+  size_t room = (n + 3) & ~3ul; int f = display.online && n ? _mxe_shared_memory(room) : -1; if (f < 0) return false; void *p = mmap(NULL, room, PROT_READ | PROT_WRITE, MAP_SHARED, f, 0); if (p == MAP_FAILED) { close(f); return false; }
+  memcpy(p, data, n); munmap(p, room); int32_t v[2] = {(int32_t)n, copies}; message(MESSAGE_SPOOL, 0, v, sizeof v, f); close(f); return display.online;
+}
 void surface_free(Surface *s) { if (s->pixels) munmap(s->pixels, s->size); memset(s, 0, sizeof *s); }
 bool surface_resize(Surface *s, uint32_t window, int width, int height) {
   if (s->pixels && s->width == width && s->height == height) return true; if (width < 1 || height < 1 || width > 8192 || height > 8192) return false; size_t n = (size_t)width * (size_t)height * 4; int f = display.online ? _mxe_shared_memory(n) : -1; if (display.online && f < 0) return false;

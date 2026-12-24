@@ -14,8 +14,10 @@ mod colour;
 mod draw;
 mod filter;
 mod object;
+mod write;
 
 pub use draw::{Command, Path, Picture, Segment};
+pub use write::Writer;
 
 use alloc::vec::Vec;
 use object::{File, Value, DEEP};

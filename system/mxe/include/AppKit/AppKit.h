@@ -18,3 +18,4 @@
 #import <AppKit/NSServices.h>
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSInput.h>
+#import <AppKit/NSPrinting.h>

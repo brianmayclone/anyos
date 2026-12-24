@@ -63,6 +63,13 @@
 - (void)_size:(NSSize)s;
 - (void)_bars; // places what is above the content
 @end
+@interface MXEPrintDialog : NSPanel // like a file dialog, a window that only the desktop has
+- (void)_printed:(NSString *)paper event:(const Event *)e;
+- (id)initWithInfo:(NSPrintInfo *)i setup:(BOOL)y title:(NSString *)t; - (BOOL)_run; - (void)_runFor:(NSWindow *)w then:(void (^)(BOOL))f;
+@end
+@interface NSPrintInfo ()
+- (void)_paper:(NSSize)s wide:(BOOL)w;
+@end
 @interface NSSavePanel ()
 - (void)_picked:(NSString *)paths; // separated by 0x1E, empty after "Cancel"
 @end

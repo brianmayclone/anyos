@@ -3,7 +3,6 @@
 #include "../graphics/cg.h"
 #include "../../../third_party/zlib/zlib.h"
 
-typedef struct CGImageDestination *CGImageDestinationRef;
 struct CGImageDestination { CFRuntimeBase base; CFMutableDataRef data; CFURLRef url; bool tiff, done; CGImageRef image; };
 static void destination_free(CFTypeRef cf) { CGImageDestinationRef d = (CGImageDestinationRef)cf; if (d->data) CFRelease(d->data); if (d->url) CFRelease(d->url); if (d->image) CGImageRelease(d->image); }
 CG_CLASS(CGImageDestination, destination_free, NULL, NULL)

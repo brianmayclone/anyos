@@ -2165,5 +2165,20 @@
   "There is no crash to examine. A driver or kernel leaves one behind when it crashes in the test machine.": "Nessun arresto da esaminare. Viene conservato quando un driver o un kernel si arresta nella macchina di prova.",
   "\"Examine Last Crash\" in the Debug menu shows the variables at that moment.": "«Esamina l’ultimo arresto anomalo» nel menu Debug mostra le variabili in quel momento.",
   "Building": "Compilazione in corso",
-  "Couldn’t open LXE Manager.": "Impossibile aprire LXE Manager."
+  "Couldn’t open LXE Manager.": "Impossibile aprire LXE Manager.",
+  "Page Setup": "Imposta pagina",
+  "Save as PDF…": "Salva come PDF…",
+  "Looking for the printer…": "Ricerca della stampante…",
+  "Default printer": "Stampante predefinita",
+  "Pages": "Pagine",
+  "All, or for example 2-5": "Tutte, o per esempio 2-5",
+  "Copies": "Copie",
+  "Paper": "Carta",
+  "Takes no PDF": "Non accetta PDF",
+  "None, see Settings › Devices": "Nessuna, vedi Impostazioni › Dispositivi",
+  "Not printed": "Non stampato",
+  "The document is too large for the printer.": "Il documento è troppo grande per la stampante.",
+  "The document is on its way to the printer.": "Il documento è in viaggio verso la stampante.",
+  "The printer did not take the document.": "La stampante non ha accettato il documento.",
+  "Printer": "Stampante"
 }

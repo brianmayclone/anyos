@@ -9,8 +9,8 @@
 //! `system/mxe/appkit` has the other side. Nothing here runs before a program connects, so command
 //! line programs need no display.
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
-use anyos_std::{format, fs, println, process, sys, vec, String, Vec};
-use core::sync::atomic::Ordering;
+use anyos_std::{format, fs, i18n, Box, println, process, sys, vec, String, Vec};
+use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use libanyui_client::{self as ui, dpi, Widget};
 
 const MAX_EDGE: u32 = 8192;
@@ -47,6 +47,9 @@ mod event {
     /// Something is dragged over a window: phase, place, effects, format and
     /// the payload. When a drag of the program ends: phase and effect.
     pub const DRAG: i32 = 15;
+    /// The answer of the print dialog: 0 cancelled, 1 printer or 2 a file, copies,
+    /// first and last page, landscape. The text has width and height of the paper.
+    pub const PRINTED: i32 = 16;
 }
 /// What `SET` and `TEXT` change.
 mod property {
@@ -137,6 +140,12 @@ mod message {
     /// Drag something out of a canvas: format, effects, the point of the
     /// picture below the pointer, its size and pixels, payload.
     pub const DRAG: u32 = 26;
+    /// The print dialog: owner, 1 for paper alone, copies, first and last page
+    /// (0 for all), 1 for landscape, width and height of the paper in
+    /// hundredths of a point, then a title.
+    pub const PRINT: u32 = 27;
+    /// A PDF file for the printer, in shared memory: size and copies.
+    pub const SPOOL: u32 = 28;
 }
 
 struct Pane {
@@ -177,6 +186,10 @@ struct State {
     pick: Option<(u32, u32, u32, String)>,
     /// The one that is open.
     picking: u32,
+    /// Print dialogs that the user confirmed and whose job has not come yet.
+    /// Without one nothing goes to the printer.
+    jobs: u32,
+    printing: Vec<Job>,
     gone: bool,
     /// Keyboard layout that the program knows.
     layout: Option<u32>,
@@ -660,6 +673,111 @@ fn buffer(id: u32, data: &[u8]) -> Option<()> {
     p.canvas.set_pixel_size(w, h).then_some(())
 }
 
+fn print(id: u32, data: &[u8]) -> Option<()> {
+    let [owner, setup, copies, first, last, landscape, width, height] = {
+        let mut all = [0; 8];
+        for (i, v) in all.iter_mut().enumerate() {
+            *v = word(data, i)?;
+        }
+        all
+    };
+    let title = shortened(core::str::from_utf8(data.get(32..)?).ok()?, 60);
+    let points = |v: u32| v.clamp(7_200, 1_440_000) as f64 / 100.;
+    let options = ui::PrintOptions {
+        copies,
+        range: (first > 0 && first <= last).then_some((first, last)),
+        paper: (points(width), points(height)),
+        landscape: landscape != 0,
+    };
+    let done = move |target: i32, o: ui::PrintOptions| {
+        let paper = format!("{:.2} {:.2}", o.paper.0, o.paper.1);
+        let (first, last) = o.range.unwrap_or((0, 0));
+        send(event::PRINTED, id, [target, o.copies as i32, first as i32, last as i32, o.landscape as i32, paper.len() as i32]);
+        app().output.extend_from_slice(paper.as_bytes());
+    };
+    let owner = pane(owner).map(|p| &p.window);
+    if setup != 0 {
+        ui::PrintDialog::page_setup(owner, options, move |c| done(c.is_some() as i32, c.unwrap_or(options)));
+    } else {
+        ui::PrintDialog::show(owner, title, options, move |c| match c {
+            Some((ui::PrintTarget::Printer, o)) => {
+                app().jobs += 1;
+                done(1, o);
+            }
+            Some((ui::PrintTarget::Pdf, o)) => done(2, o),
+            None => done(0, options),
+        });
+    }
+    Some(())
+}
+
+fn spool(data: &[u8]) -> Option<()> {
+    let a = app();
+    let (size, copies) = (word(data, 0)? as usize, word(data, 1)?);
+    if a.descriptors.is_empty() {
+        return None;
+    }
+    let fd = a.descriptors.remove(0);
+    if a.jobs == 0 || size == 0 || size > anyos_std::printing::MAX_PDF_BYTES {
+        fs::close(fd);
+        a.jobs = a.jobs.saturating_sub(1);
+        ui::show_notification(i18n::t("Not printed"), i18n::t("The document is too large for the printer."), None, 5000);
+        return Some(());
+    }
+    a.jobs -= 1;
+    let buffer = LxeBuffer::memory(fd, size.next_multiple_of(4)).ok()?;
+    let mut file: Vec<u8> = buffer.words().iter().flat_map(|w| w.load(Ordering::Relaxed).to_le_bytes()).collect();
+    file.truncate(size);
+    a.printing.push((file, copies.clamp(1, 8)));
+    Some(())
+}
+
+type Job = (Vec<u8>, u32);
+/// The job of the thread that talks to the print service, which may take
+/// seconds to answer, and how far it is.
+static JOB: AtomicPtr<Job> = AtomicPtr::new(core::ptr::null_mut());
+static STATE: AtomicU32 = AtomicU32::new(IDLE);
+const IDLE: u32 = 0;
+const BUSY: u32 = 1;
+const SENT: u32 = 2;
+const FAILED: u32 = 3;
+
+fn deliver() {
+    use anyos_std::printing;
+    let job = JOB.swap(core::ptr::null_mut(), Ordering::AcqRel);
+    if job.is_null() {
+        return;
+    }
+    // The pointer comes from `Box::into_raw` below, and the swap took it for this thread alone.
+    let (file, copies) = *unsafe { Box::from_raw(job) };
+    let all = (0..copies).try_for_each(|_| printing::submit_pdf(&file).and_then(printing::release));
+    if let Err(why) = all {
+        println!("mxe: not printed: {}", why);
+    }
+    STATE.store(if all.is_ok() { SENT } else { FAILED }, Ordering::Release);
+}
+
+/// Starts the next job and tells the user about the last one.
+fn printing() {
+    let state = STATE.load(Ordering::Acquire);
+    if state == BUSY || state == IDLE && app().printing.is_empty() {
+        return;
+    }
+    STATE.store(IDLE, Ordering::Release);
+    match state {
+        SENT => ui::show_notification(i18n::t("Print"), i18n::t("The document is on its way to the printer."), None, 5000),
+        FAILED => ui::show_notification(i18n::t("Not printed"), i18n::t("The printer did not take the document."), None, 5000),
+        _ => {
+            let job = app().printing.remove(0);
+            JOB.store(Box::into_raw(Box::new(job)), Ordering::Release);
+            STATE.store(BUSY, Ordering::Release);
+            if process::Thread::spawn_with_stack(deliver, 128 * 1024, "mxe-print").is_err() {
+                deliver();
+            }
+        }
+    }
+}
+
 /// A picture of a control for cells. The program waits for the word behind the
 /// pixels: 1 is a picture, 2 none.
 fn draw(data: &[u8]) -> Option<()> {
@@ -746,6 +864,8 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
         message::BUFFER => return buffer(id, data),
         message::DRAW => return draw(data),
         message::DRAG => return begin_drag(id, data),
+        message::PRINT => return print(id, data),
+        message::SPOOL => return spool(data),
         message::ACCEPT => {
             pane(id)?;
             match word(data, 0)? {
@@ -971,6 +1091,7 @@ fn connect(stream: LxeStream, helpers: Helpers) -> bool {
         println!("mxe: no display");
         return false;
     }
+    i18n::init();
     let scale = ui::theme::get_scale_factor();
     let (mut w, mut h) = (0, 0);
     libsyscall::screen_size(&mut w, &mut h);
@@ -989,6 +1110,8 @@ fn connect(stream: LxeStream, helpers: Helpers) -> bool {
             closing: None,
             pick: None,
             picking: 0,
+            jobs: 0,
+            printing: Vec::new(),
             gone: false,
             layout: None,
             helpers,
@@ -1051,6 +1174,16 @@ pub fn help(name: &str, program: &str) {
 /// Until the program ends or closes the connection. Returns its status when it
 /// is known. Without a `tid`, the end of the connection is all there is.
 fn show(program: &str, tid: Option<u32>) -> Option<u32> {
+    let status = attend(program, tid);
+    // A program may end right after it has printed.
+    while STATE.load(Ordering::Acquire) != IDLE || !app().printing.is_empty() {
+        printing();
+        ui::run_once();
+        process::sleep(8);
+    }
+    status
+}
+fn attend(program: &str, tid: Option<u32>) -> Option<u32> {
     let _shown = crate::dock::announce(program);
     let mut last = sys::uptime_ms();
     loop {
@@ -1076,6 +1209,7 @@ fn show(program: &str, tid: Option<u32>) -> Option<u32> {
                 return None;
             }
         }
+        printing();
         if let Some(wishes) = app().pick.take() {
             pick(wishes);
             continue;

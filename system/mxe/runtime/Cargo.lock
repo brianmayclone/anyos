@@ -40,6 +40,7 @@ name = "libpdf"
 version = "0.1.0"
 dependencies = [
  "libimage",
+ "libzip",
 ]
 
 [[package]]

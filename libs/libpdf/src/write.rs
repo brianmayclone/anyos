@@ -1,0 +1,283 @@
+//! Writes PDF files from the commands that reading gives.
+//!
+//! Text is written as outlines: [`Writer::shape`] keeps the outline of a letter
+//! once, [`Writer::place`] shows it as often as needed.
+use crate::{Command, Path, Picture, Rect, Segment};
+use alloc::{collections::{BTreeMap, BTreeSet}, format, string::String, vec, vec::Vec};
+
+/// Boxes of groups; their content is limited by the clip around them.
+const WIDE: &str = "-100000 -100000 100000 100000";
+
+/// What a page or a group collects until it ends.
+struct Layer {
+    out: String,
+    /// Kind and object: `X` forms and pictures, `G` states, `S` gradients.
+    uses: BTreeSet<(char, usize)>,
+    /// Fill colours, one for each open `Save`.
+    fills: Vec<[f64; 3]>,
+}
+impl Layer {
+    fn new(fill: [f64; 3]) -> Self {
+        Layer { out: String::new(), uses: BTreeSet::new(), fills: vec![fill] }
+    }
+    fn fill(&mut self) -> &mut [f64; 3] {
+        self.fills.last_mut().unwrap()
+    }
+    fn resources(&self) -> String {
+        let mut all = String::from("<<");
+        for (kind, name) in [('X', "XObject"), ('G', "ExtGState"), ('S', "Shading")] {
+            let list: String = self.uses.iter().filter(|u| u.0 == kind).map(|u| format!(" /{kind}{0} {0} 0 R", u.1)).collect();
+            if !list.is_empty() {
+                all += &format!(" /{name} <<{list} >>");
+            }
+        }
+        all + " >>"
+    }
+    fn close(&mut self) {
+        while self.fills.len() > 1 {
+            self.fills.pop();
+            self.out += "Q\n";
+        }
+    }
+}
+
+pub struct Writer {
+    /// Object 1 is the first; 1 and 2 are written at the end.
+    objects: Vec<Vec<u8>>,
+    pages: Vec<usize>,
+    media: Rect,
+    layers: Vec<Layer>,
+    states: BTreeMap<String, usize>,
+    pictures: BTreeMap<(usize, usize, u64, u64), usize>,
+}
+impl Default for Writer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Writer {
+    pub fn new() -> Self {
+        Writer { objects: vec![Vec::new(); 2], pages: Vec::new(), media: [0.; 4], layers: Vec::new(), states: BTreeMap::new(), pictures: BTreeMap::new() }
+    }
+    /// Starts a page and ends the one before it. The size is in points.
+    pub fn begin_page(&mut self, media: Rect) {
+        self.end_page();
+        self.media = media;
+        self.layers.push(Layer::new([0.; 3]));
+    }
+    pub fn end_page(&mut self) {
+        while self.layers.len() > 1 {
+            self.end_group();
+        }
+        let Some(mut page) = self.layers.pop() else { return };
+        page.close();
+        let contents = self.stream("", page.out.as_bytes());
+        let text = format!("<< /Type /Page /Parent 2 0 R /MediaBox [{}] /Resources {} /Contents {contents} 0 R >>", list(&self.media), page.resources());
+        let page = self.object(text.into_bytes());
+        self.pages.push(page);
+    }
+    pub fn pages(&self) -> usize {
+        self.pages.len() + !self.layers.is_empty() as usize
+    }
+    /// Keeps an outline for [`Writer::place`].
+    pub fn shape(&mut self, path: &Path, even_odd: bool) -> usize {
+        let mut edges = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        for p in path.iter().flat_map(|s| match s {
+            Segment::Move(p) | Segment::Line(p) => vec![*p],
+            Segment::Curve(p) => p.to_vec(),
+            Segment::Close => vec![],
+        }) {
+            edges = [edges[0].min(p[0]), edges[1].min(p[1]), edges[2].max(p[0]), edges[3].max(p[1])];
+        }
+        if edges[0] > edges[2] {
+            edges = [0.; 4];
+        }
+        // A little room, as the box is also a clip.
+        let edges = [edges[0] - 1., edges[1] - 1., edges[2] + 1., edges[3] + 1.];
+        let data = outline(path) + if even_odd { "f*" } else { "f" };
+        self.stream(&format!("/Type /XObject /Subtype /Form /BBox [{}]", list(&edges)), data.as_bytes())
+    }
+    /// Fills a kept outline with the current colour, after `matrix`.
+    pub fn place(&mut self, shape: usize, matrix: [f64; 6]) {
+        if let Some(layer) = self.layers.last_mut() {
+            layer.uses.insert(('X', shape));
+            layer.out += &format!("q {} cm /X{shape} Do Q\n", list(&matrix));
+        }
+    }
+    /// Adds to the page. Without one nothing happens.
+    pub fn draw(&mut self, command: &Command) {
+        let Some(layer) = self.layers.last_mut() else { return };
+        let rule = |even_odd: &bool| if *even_odd { "*" } else { "" };
+        let text = match command {
+            Command::Save => {
+                let fill = *layer.fill();
+                layer.fills.push(fill);
+                "q".into()
+            }
+            Command::Restore if layer.fills.len() < 2 => return,
+            Command::Restore => {
+                layer.fills.pop();
+                "Q".into()
+            }
+            Command::Transform(m) => list(m) + " cm",
+            Command::LineWidth(v) => number(*v) + " w",
+            Command::LineCap(v) => format!("{v} J"),
+            Command::LineJoin(v) => format!("{v} j"),
+            Command::MiterLimit(v) => number(v.max(1.)) + " M",
+            Command::Dash(phase, lengths) => format!("[{}] {} d", list(lengths), number(*phase)),
+            Command::FillColour(c) => {
+                *layer.fill() = *c;
+                list(c) + " rg"
+            }
+            Command::StrokeColour(c) => list(c) + " RG",
+            Command::FillAlpha(v) => return self.state(format!("/ca {}", number(v.clamp(0., 1.)))),
+            Command::StrokeAlpha(v) => return self.state(format!("/CA {}", number(v.clamp(0., 1.)))),
+            Command::Blend(v) => return self.state(format!("/BM /{}", crate::draw::BLEND.get(*v as usize).unwrap_or(&"Normal"))),
+            Command::Fill { path, even_odd } => outline(path) + "f" + rule(even_odd),
+            Command::Stroke(path) => outline(path) + "S",
+            Command::FillStroke { path, even_odd } => outline(path) + "B" + rule(even_odd),
+            // An empty path would leave the clip as it is.
+            Command::Clip { path, even_odd } if path.is_empty() => format!("0 0 0 0 re W{} n", rule(even_odd)),
+            Command::Clip { path, even_odd } => outline(path) + "W" + rule(even_odd) + " n",
+            Command::Linear { points, extend, colours } => return self.gradient(2, &points.concat(), *extend, colours),
+            Command::Radial { circles, extend, colours } => return self.gradient(3, &circles.concat(), *extend, colours),
+            Command::Picture(picture) => {
+                let fill = *layer.fill();
+                return self.picture(picture, fill);
+            }
+            Command::BeginGroup => {
+                let fill = *layer.fill();
+                return self.layers.push(Layer::new(fill));
+            }
+            Command::EndGroup => return if self.layers.len() > 1 { self.end_group() },
+        };
+        layer.out += &text;
+        layer.out.push('\n');
+    }
+    /// The whole file. The title is what viewers show.
+    pub fn finish(mut self, title: &str) -> Vec<u8> {
+        self.end_page();
+        let kids: String = self.pages.iter().map(|p| format!("{p} 0 R ")).collect();
+        self.objects[0] = b"<< /Type /Catalog /Pages 2 0 R >>".to_vec();
+        self.objects[1] = format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", self.pages.len()).into_bytes();
+        let title: String = title.encode_utf16().map(|c| format!("{c:04X}")).collect();
+        let info = self.object(format!("<< /Title <FEFF{title}> /Producer (anyOS) >>").into_bytes());
+        // The bytes after the first line tell transports that this is no text.
+        let mut out = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
+        let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", self.objects.len() + 1);
+        for (n, object) in self.objects.iter().enumerate() {
+            table += &format!("{:010} 00000 n \n", out.len());
+            out.extend(format!("{} 0 obj\n", n + 1).bytes());
+            out.extend(object);
+            out.extend(b"\nendobj\n");
+        }
+        let start = out.len();
+        out.extend(table.bytes());
+        out.extend(format!("trailer\n<< /Size {} /Root 1 0 R /Info {info} 0 R >>\nstartxref\n{start}\n%%EOF\n", self.objects.len() + 1).bytes());
+        out
+    }
+
+    fn object(&mut self, data: Vec<u8>) -> usize {
+        self.objects.push(data);
+        self.objects.len()
+    }
+    fn stream(&mut self, about: &str, data: &[u8]) -> usize {
+        let packed = libzip::zlib::zlib_compress(data);
+        let mut all = format!("<< {about} /Filter /FlateDecode /Length {} >>\nstream\n", packed.len()).into_bytes();
+        all.extend(packed);
+        all.extend(b"\nendstream");
+        self.object(all)
+    }
+    fn add(&mut self, kind: char, object: usize, how: &str) {
+        let Some(layer) = self.layers.last_mut() else { return };
+        layer.uses.insert((kind, object));
+        layer.out += &format!("/{kind}{object} {how}\n");
+    }
+    fn state(&mut self, what: String) {
+        let object = match self.states.get(&what) {
+            Some(object) => *object,
+            None => {
+                let object = self.object(format!("<< /Type /ExtGState {what} >>").into_bytes());
+                self.states.insert(what, object);
+                object
+            }
+        };
+        self.add('G', object, "gs");
+    }
+    fn end_group(&mut self) {
+        let Some(mut layer) = self.layers.pop() else { return };
+        layer.close();
+        let about = format!("/Type /XObject /Subtype /Form /BBox [{WIDE}] /Group << /S /Transparency >> /Resources {}", layer.resources());
+        let form = self.stream(&about, layer.out.as_bytes());
+        self.add('X', form, "Do");
+    }
+    fn gradient(&mut self, kind: u8, place: &[f64], extend: [bool; 2], colours: &[[f64; 3]]) {
+        let Some(last) = colours.last() else { return };
+        let mut all = colours.to_vec();
+        if all.len() == 1 {
+            all.push(*last);
+        }
+        let samples: Vec<u8> = all.iter().flatten().map(|v| byte(*v)).collect();
+        let about = format!("/FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1] /Size [{}] /BitsPerSample 8", all.len());
+        let function = self.stream(&about, &samples);
+        let text = format!("<< /ShadingType {kind} /ColorSpace /DeviceRGB /Coords [{}] /Extend [{} {}] /Function {function} 0 R >>", list(place), extend[0], extend[1]);
+        let shading = self.object(text.into_bytes());
+        self.add('S', shading, "sh");
+    }
+    fn picture(&mut self, p: &Picture, fill: [f64; 3]) {
+        let count = p.width.saturating_mul(p.height);
+        if count == 0 || p.pixels.len() / 4 < count {
+            return;
+        }
+        let ink = fill.map(byte);
+        let pixels = p.pixels.chunks_exact(4).take(count);
+        let colours: Vec<u8> = pixels.clone().flat_map(|c| if p.stencil { ink } else { [c[0], c[1], c[2]] }).collect();
+        let alpha: Vec<u8> = pixels.map(|c| c[3]).collect();
+        let key = (p.width, p.height, hash(&colours), hash(&alpha));
+        let object = match self.pictures.get(&key) {
+            Some(object) => *object,
+            None => {
+                let about = format!("/Type /XObject /Subtype /Image /Width {} /Height {} /BitsPerComponent 8", p.width, p.height);
+                let mask = if alpha.iter().all(|a| *a == 255) {
+                    String::new()
+                } else {
+                    format!(" /SMask {} 0 R", self.stream(&format!("{about} /ColorSpace /DeviceGray"), &alpha))
+                };
+                let object = self.stream(&format!("{about} /ColorSpace /DeviceRGB{mask}"), &colours);
+                self.pictures.insert(key, object);
+                object
+            }
+        };
+        self.add('X', object, "Do");
+    }
+}
+
+fn byte(v: f64) -> u8 {
+    (v.clamp(0., 1.) * 255. + 0.5) as u8
+}
+fn hash(data: &[u8]) -> u64 {
+    data.iter().fold(0xcbf29ce484222325, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3))
+}
+fn number(v: f64) -> String {
+    // Readers have limits, and `inf` is no number in PDF.
+    let v = if v.is_finite() { v.clamp(-1e9, 1e9) } else { 0. };
+    let text = format!("{v:.5}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" { "0" } else { text }.into()
+}
+fn list(all: &[f64]) -> String {
+    all.iter().map(|v| number(*v)).collect::<Vec<_>>().join(" ")
+}
+fn outline(path: &Path) -> String {
+    let mut out = String::new();
+    for segment in path {
+        let (points, name) = match segment {
+            Segment::Move(p) => (list(p), "m"),
+            Segment::Line(p) => (list(p), "l"),
+            Segment::Curve(p) => (list(&p.concat()), "c"),
+            Segment::Close => (String::new(), "h"),
+        };
+        out += &format!("{points} {name}\n");
+    }
+    out
+}

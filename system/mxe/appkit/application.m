@@ -71,6 +71,7 @@ static void later(void (^b)(void)) { Turn *t = [[Turn alloc] init]; t->_run = [b
 static void received(const Event *event, const char *text) { opening = YES; check_later(); @autoreleasepool {
   const Event copy = *event, *e = &copy; if (e->kind == EVENT_CLIPBOARD) { [copied release]; copied = [[NSString alloc] initWithUTF8String:text]; clipboard_changes++; return; } if (e->kind == EVENT_MENU) { later(^{ if (copy.v[1]) popup_used(copy.v[0]); else [(id)NSApp _menu:copy.v[0]]; }); return; }
   if (e->kind == EVENT_DRAG) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ drag_event(&copy, t); }); return; }
+  if (e->kind == EVENT_PRINTED) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ NSWindow *w = [NSApp windowWithWindowNumber:copy.window]; if ([w isKindOfClass:[MXEPrintDialog class]]) [(MXEPrintDialog *)w _printed:t event:&copy]; }); return; }
   if (e->kind == EVENT_PICKED) { NSString *t = [NSString stringWithUTF8String:text]; later(^{ NSWindow *w = [NSApp windowWithWindowNumber:copy.window]; if ([w isKindOfClass:[NSSavePanel class]]) [(NSSavePanel *)w _picked:t]; }); return; }
   for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if ([w windowNumber] == (NSInteger)e->window) { [[w retain] autorelease]; if (e->kind == EVENT_KEY) [queue addObject:key_event(e, w)]; else later(^{ [w _event:&copy]; }); return; }
   if (e->kind == EVENT_CLOSE && !e->window) { [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0]; return; }

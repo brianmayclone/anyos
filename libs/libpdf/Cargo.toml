@@ -10,6 +10,7 @@ host = ["libimage/host"]
 
 [dependencies]
 libimage = { path = "../libimage" }
+libzip = { path = "../libzip", features = ["embedded"] }
 
 [lib]
 crate-type = ["rlib"]

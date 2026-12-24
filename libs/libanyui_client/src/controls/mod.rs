@@ -66,6 +66,7 @@ mod window;
 // ── Static dialogs ──
 mod filedialog;
 mod messagebox;
+mod printdialog;
 
 // ── Re-exports ──
 pub use badge::Badge;
@@ -144,5 +145,6 @@ pub use menubar::{
     MENU_FLAG_SEPARATOR,
 };
 pub use messagebox::{MessageBox, MessageBoxType};
+pub use printdialog::{PrintDialog, PrintOptions, PrintTarget, PAPERS};
 pub use about::{set_about_text, show_about, APP_MENU_ABOUT};
 pub use trayicon::TrayIcon;

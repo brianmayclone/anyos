@@ -1,29 +1,39 @@
 // Drawing into bitmaps. All painting ends in `paint`: a source of colours, the
 // coverage of a shape, the clip and a blend mode, one row at a time.
 #include "cg.h"
+#include <CoreGraphics/CGPDFContext.h>
 
 typedef struct { int uses; Box box; uint8_t a[]; } Mask; // the part of a clip that is no rectangle
+typedef struct { double fill[3], stroke[3], fill_alpha, stroke_alpha, blend; } Inks;
 typedef struct State {
   struct State *under; CGAffineTransform ctm; Box clip; Mask *mask; CGColorRef fill, stroke, shadow; CGColorSpaceRef fill_space, stroke_space;
   double alpha, width, miter, phase, blur; CGSize offset, pattern; CGFloat *dash; size_t dashes; CGLineCap cap; CGLineJoin join; CGBlendMode blend; bool smooth; CGInterpolationQuality quality; CGFontRef font; double size, spacing; CGTextDrawingMode text;
+  Inks sent; CGImageRef cut; CGRect cut_in; CGAffineTransform cut_by; // PDF: what the file knows, and the mask of `CGContextClipToMask`
 } State;
 typedef struct Surface { struct Surface *under; Pixel *px; Box box; State *first; } Surface; // a transparency layer
 enum { ARGB, BYTES, GRAY, ALPHA };
 struct CGContext {
   CFRuntimeBase base; State *s; Surface *top; CGMutablePathRef path; CGAffineTransform flip, matrix; bool allows;
   uint8_t *data; size_t w, h, bpc, bpp, row; CGColorSpaceRef space; uint32_t info; int format, r, g, b, a; bool own; CGBitmapContextReleaseDataCallback done; void *arg;
+  struct Pdf *pdf; // draws into a file, there are no pixels
 };
+static void pdf_put(CGContextRef c, int code, const double *v, size_t n);
+static void pdf_free(CGContextRef c);
 
 static void mask_drop(Mask *m) { if (m && __atomic_sub_fetch(&m->uses, 1, __ATOMIC_ACQ_REL) == 0) free(m); }
 static State *state_copy(State *o) {
-  State *s = malloc(sizeof *s); *s = *o; s->under = o; if (s->mask) __atomic_add_fetch(&s->mask->uses, 1, __ATOMIC_RELAXED); CGColorRetain(s->fill); CGColorRetain(s->stroke); CGColorRetain(s->shadow); CGFontRetain(s->font); CGColorSpaceRetain(s->fill_space); CGColorSpaceRetain(s->stroke_space);
+  State *s = malloc(sizeof *s); *s = *o; s->under = o; if (s->mask) __atomic_add_fetch(&s->mask->uses, 1, __ATOMIC_RELAXED); CGColorRetain(s->fill); CGColorRetain(s->stroke); CGColorRetain(s->shadow); CGFontRetain(s->font); CGImageRetain(s->cut); CGColorSpaceRetain(s->fill_space); CGColorSpaceRetain(s->stroke_space);
   if (s->dash) { s->dash = malloc(s->dashes * sizeof(CGFloat)); memcpy(s->dash, o->dash, s->dashes * sizeof(CGFloat)); } return s;
 }
-static void state_free(State *s) { mask_drop(s->mask); CGFontRelease(s->font); CGColorRelease(s->fill); CGColorRelease(s->stroke); CGColorRelease(s->shadow); CGColorSpaceRelease(s->fill_space); CGColorSpaceRelease(s->stroke_space); free(s->dash); free(s); }
-static void context_free(CFTypeRef cf) { CGContextRef c = (CGContextRef)cf; while (c->s) { State *s = c->s; c->s = s->under; state_free(s); } while (c->top) { Surface *t = c->top; c->top = t->under; free(t->px); free(t); } CGPathRelease(c->path); CGColorSpaceRelease(c->space); if (c->own) free(c->data); else if (c->done) c->done(c->arg, c->data); }
+static void state_free(State *s) { mask_drop(s->mask); CGImageRelease(s->cut); CGFontRelease(s->font); CGColorRelease(s->fill); CGColorRelease(s->stroke); CGColorRelease(s->shadow); CGColorSpaceRelease(s->fill_space); CGColorSpaceRelease(s->stroke_space); free(s->dash); free(s); }
+static void context_free(CFTypeRef cf) { CGContextRef c = (CGContextRef)cf; if (c->pdf) pdf_free(c); while (c->s) { State *s = c->s; c->s = s->under; state_free(s); } while (c->top) { Surface *t = c->top; c->top = t->under; free(t->px); free(t); } CGPathRelease(c->path); CGColorSpaceRelease(c->space); if (c->own) free(c->data); else if (c->done) c->done(c->arg, c->data); }
 CG_CLASS(CGContext, context_free, NULL, NULL)
 CG_COUNT(CGContext, CGContextRef)
 
+static void state_first(CGContextRef c) {
+  size_t w = c->w, h = c->h; State *t = c->s = calloc(1, sizeof *t); t->ctm = c->matrix = CGAffineTransformIdentity; t->size = 1; t->clip = (Box){0, 0, (int)w, (int)h}; t->alpha = t->width = 1; t->miter = 10; t->smooth = true;
+  t->fill_space = CGColorSpaceCreateDeviceGray(); t->stroke_space = CGColorSpaceCreateDeviceGray(); t->fill = CGColorCreate(t->fill_space, (CGFloat[]){0, 1}); t->stroke = CGColorRetain(t->fill);
+}
 CGContextRef CGBitmapContextCreateWithData(void *data, size_t w, size_t h, size_t bpc, size_t row, CGColorSpaceRef s, uint32_t info, CGBitmapContextReleaseDataCallback done, void *arg) {
   uint32_t a = info & kCGBitmapAlphaInfoMask, order = info & kCGBitmapByteOrderMask; int format; size_t bpp; int r = 0, g = 0, b = 0, al = -1;
   if (!w || !h || w > 65535 || h > 65535 || bpc != 8 || info & kCGBitmapFloatComponents) return NULL;
@@ -33,8 +43,7 @@ CGContextRef CGBitmapContextCreateWithData(void *data, size_t w, size_t h, size_
   } else return NULL;
   if (!row) row = data ? w * bpp / 8 : (w * bpp / 8 + 15) & ~15ull; if (row < w * bpp / 8) return NULL; bool own = !data; if (own && !(data = calloc(h, row))) return NULL;
   CGContextRef c = CG_NEW(CGContext); c->data = data; c->w = w; c->h = h; c->bpc = bpc; c->bpp = bpp; c->row = row; c->space = format == ALPHA ? NULL : CGColorSpaceRetain(s); c->info = info; c->format = format; c->r = r; c->g = g; c->b = b; c->a = al; c->own = own; c->done = done; c->arg = arg; c->allows = true;
-  c->flip = CGAffineTransformMake(1, 0, 0, -1, 0, h); c->path = CGPathCreateMutable(); State *t = c->s = calloc(1, sizeof *t); t->ctm = c->matrix = CGAffineTransformIdentity; t->size = 1; t->clip = (Box){0, 0, (int)w, (int)h}; t->alpha = t->width = 1; t->miter = 10; t->smooth = true;
-  t->fill_space = CGColorSpaceCreateDeviceGray(); t->stroke_space = CGColorSpaceCreateDeviceGray(); t->fill = CGColorCreate(t->fill_space, (CGFloat[]){0, 1}); t->stroke = CGColorRetain(t->fill); return c;
+  c->flip = CGAffineTransformMake(1, 0, 0, -1, 0, h); c->path = CGPathCreateMutable(); state_first(c); return c;
 }
 CGContextRef CGBitmapContextCreate(void *data, size_t w, size_t h, size_t bpc, size_t row, CGColorSpaceRef s, uint32_t info) { return CGBitmapContextCreateWithData(data, w, h, bpc, row, s, info, NULL, NULL); }
 void *CGBitmapContextGetData(CGContextRef c) { return c ? c->data : NULL; }
@@ -48,8 +57,8 @@ CGImageAlphaInfo CGBitmapContextGetAlphaInfo(CGContextRef c) { return c ? c->inf
 CGBitmapInfo CGBitmapContextGetBitmapInfo(CGContextRef c) { return c ? c->info : 0; }
 CGImageRef CGBitmapContextCreateImage(CGContextRef c) { return c ? image_from_pixels(c->data, c->w, c->h, c->bpc, c->bpp, c->row, c->space, c->info) : NULL; }
 
-void CGContextSaveGState(CGContextRef c) { if (c) c->s = state_copy(c->s); }
-void CGContextRestoreGState(CGContextRef c) { if (!c || !c->s->under || (c->top && c->top->first == c->s)) return; State *s = c->s; c->s = s->under; state_free(s); }
+void CGContextSaveGState(CGContextRef c) { if (!c) return; if (c->pdf) pdf_put(c, 0, NULL, 0); c->s = state_copy(c->s); }
+void CGContextRestoreGState(CGContextRef c) { if (!c || !c->s->under || (c->top && c->top->first == c->s)) return; if (c->pdf) pdf_put(c, 1, NULL, 0); State *s = c->s; c->s = s->under; state_free(s); }
 void CGContextFlush(CGContextRef c) {}
 void CGContextSynchronize(CGContextRef c) {}
 void CGContextConcatCTM(CGContextRef c, CGAffineTransform t) { if (c) c->s->ctm = CGAffineTransformConcat(t, c->s->ctm); }
@@ -151,13 +160,100 @@ static void paint(void *info, int y, int x0, int x1, const uint8_t *cover) {
   if (!to) store(c, y, x0, n, d);
 }
 static void paint_begin(Paint *p, CGContextRef c, const Source *s) { size_t n = (size_t)(c->s->clip.x1 - c->s->clip.x0) + 1; *p = (Paint){c, s, malloc(n * 8), NULL, c->s->blend}; p->under = p->line + n; }
-static void paint_lines(CGContextRef c, const Lines *l, bool eo, const Source *s) { if (box_empty(c->s->clip)) return; Paint p; paint_begin(&p, c, s); raster(l, eo, c->s->smooth && c->allows, c->s->clip, paint, &p); free(p.line); }
-static void paint_box(CGContextRef c, Box b, const Source *s) { b = box_and(b, c->s->clip); if (box_empty(b)) return; Paint p; paint_begin(&p, c, s); for (int y = b.y0; y < b.y1; y++) paint(&p, y, b.x0, b.x1, NULL); free(p.line); }
+static void paint_lines(CGContextRef c, const Lines *l, bool eo, const Source *s) { if (c->pdf || box_empty(c->s->clip)) return; Paint p; paint_begin(&p, c, s); raster(l, eo, c->s->smooth && c->allows, c->s->clip, paint, &p); free(p.line); }
+static void paint_box(CGContextRef c, Box b, const Source *s) { b = box_and(b, c->s->clip); if (c->pdf || box_empty(b)) return; Paint p; paint_begin(&p, c, s); for (int y = b.y0; y < b.y1; y++) paint(&p, y, b.x0, b.x1, NULL); free(p.line); }
+
+// ---- PDF
+//
+// Operations go into the file as they are, in the space of the page. What it has no
+// words for, patterns and masks, is painted into a picture first.
+
+typedef struct Output Output; typedef struct File File;
+extern Output *mxe_pdf_new(void); extern void mxe_pdf_new_page(Output *o, const double media[4]); extern void mxe_pdf_put(Output *o, int code, const double *v, size_t n); extern void mxe_pdf_put_picture(Output *o, size_t w, size_t h, const Pixel *px, int stencil);
+extern size_t mxe_pdf_letter(Output *o, const void *font, uint32_t g), mxe_pdf_new_letter(Output *o, const void *font, uint32_t g, const double *v, size_t n); extern void mxe_pdf_place(Output *o, size_t letter, const double m[6]);
+extern File *mxe_pdf_finish(Output *o, const char *title, size_t n, const void **data, size_t *size); extern void mxe_pdf_finished(File *f);
+enum { DETAIL = 3 }; // pixels per point of what becomes a picture
+struct Pdf { Output *out; CGDataConsumerRef to; CGRect media; CFMutableSetRef fonts; char *title; bool page; };
+
+static void pdf_put(CGContextRef c, int code, const double *v, size_t n) { if (c->pdf->out && c->pdf->page) mxe_pdf_put(c->pdf->out, code, v, n); }
+static void pdf_matrix(CGContextRef c, CGAffineTransform m) { pdf_put(c, 2, (double[]){m.a, m.b, m.c, m.d, m.tx, m.ty}, 6); }
+static void pdf_ink(CGContextRef c, CGColorRef v, bool stroke) {
+  CGFloat rgb[3] = {0}; if (v && !v->pattern) space_to_srgb(v->space, v->c, rgb); double a = (v ? CGColorGetAlpha(v) : 1) * c->s->alpha; Inks *k = &c->s->sent; double *old = stroke ? k->stroke : k->fill, *olda = stroke ? &k->stroke_alpha : &k->fill_alpha;
+  if (memcmp(old, rgb, sizeof rgb)) { memcpy(old, rgb, sizeof rgb); pdf_put(c, stroke ? 9 : 8, rgb, 3); } if (*olda != a) { *olda = a; pdf_put(c, stroke ? 11 : 10, &a, 1); }
+}
+static void pdf_alpha(CGContextRef c, double a) { if (c->s->sent.fill_alpha != a) { c->s->sent.fill_alpha = a; pdf_put(c, 10, &a, 1); } }
+static void pdf_blend(CGContextRef c) { double m = c->s->blend <= kCGBlendModeLuminosity ? c->s->blend : 0; if (c->s->sent.blend != m) { c->s->sent.blend = m; pdf_put(c, 12, &m, 1); } }
+// The first number is for the rule of filling.
+static double *pdf_words(CGPathRef p, bool eo, size_t *n) {
+  double *w = malloc((p->used * 7 + 1) * sizeof *w); size_t k = 0; w[k++] = eo; const CGPoint *q = p->points; CGPoint last = {0, 0}, start = last;
+  for (size_t i = 0; i < p->used; i++) switch (p->ops[i]) {
+    case kCGPathElementMoveToPoint: case kCGPathElementAddLineToPoint: w[k++] = p->ops[i] == kCGPathElementAddLineToPoint; w[k++] = q->x; w[k++] = q->y; last = *q++; if (p->ops[i] == kCGPathElementMoveToPoint) start = last; break;
+    case kCGPathElementAddQuadCurveToPoint: w[k++] = 2; w[k++] = last.x + (q[0].x - last.x) * 2 / 3; w[k++] = last.y + (q[0].y - last.y) * 2 / 3; w[k++] = q[1].x + (q[0].x - q[1].x) * 2 / 3; w[k++] = q[1].y + (q[0].y - q[1].y) * 2 / 3; w[k++] = q[1].x; w[k++] = q[1].y; last = q[1]; q += 2; break;
+    case kCGPathElementAddCurveToPoint: w[k++] = 2; for (int j = 0; j < 3; j++) { w[k++] = q[j].x; w[k++] = q[j].y; } last = q[2]; q += 3; break; default: w[k++] = 3; last = start; }
+  *n = k; return w;
+}
+static void pdf_path(CGContextRef c, int code, CGPathRef p, bool eo) { size_t n; double *w = pdf_words(p, eo, &n); pdf_put(c, code, w, n); free(w); }
+static void pdf_picture(CGContextRef c, CGAffineTransform m, size_t w, size_t h, const Pixel *px, bool stencil) { if (!c->pdf->out || !c->pdf->page) return; pdf_put(c, 0, NULL, 0); pdf_matrix(c, m); mxe_pdf_put_picture(c->pdf->out, w, h, px, stencil); pdf_put(c, 1, NULL, 0); }
+// A bitmap for `area` of the page with the state of `c`, to be drawn in place of it.
+static CGContextRef pdf_paint(CGContextRef c, CGRect area, CGRect *used) {
+  Box b = c->s->clip; CGRect all = CGRectApplyAffineTransform(CGRectMake(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0), CGAffineTransformInvert(c->flip)); area = CGRectIntersection(CGRectIntegral(area), all); if (CGRectIsEmpty(area)) return NULL;
+  size_t w = (size_t)ceil(area.size.width * DETAIL), h = (size_t)ceil(area.size.height * DETAIL); CGContextRef t = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space_shared(1), kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little); if (!t) return NULL;
+  state_free(t->s); State *s = t->s = state_copy(c->s); s->under = NULL; mask_drop(s->mask); s->mask = NULL; CGColorRelease(s->shadow); s->shadow = NULL; s->blend = kCGBlendModeNormal; s->clip = (Box){0, 0, (int)w, (int)h};
+  t->matrix = c->matrix; t->flip = CGAffineTransformMake(DETAIL, 0, 0, -DETAIL, -area.origin.x * DETAIL, CGRectGetMaxY(area) * DETAIL); *used = area; if (s->cut) { CGAffineTransform m = s->ctm; s->ctm = s->cut_by; CGContextClipToMask(t, s->cut_in, s->cut); s->ctm = m; } return t;
+}
+static void pdf_painted(CGContextRef c, CGContextRef t, CGRect area) { pdf_blend(c); pdf_alpha(c, 1); pdf_picture(c, CGAffineTransformMake((double)t->w / DETAIL, 0, 0, (double)t->h / DETAIL, area.origin.x, CGRectGetMaxY(area) - (double)t->h / DETAIL), t->w, t->h, (const Pixel *)(const void *)t->data, false); CGContextRelease(t); }
+#define PAINTED(area, draw) do { CGRect used_; CGContextRef t = pdf_paint(c, area, &used_); if (t) { draw; pdf_painted(c, t, used_); } } while (0)
+
+static void draw(CGContextRef c, CGPathRef device, CGPathRef user, CGPathDrawingMode m);
+static bool pdf_plain(CGContextRef c) { return !c->s->cut && c->s->blend < kCGBlendModeClear + 2 && c->s->blend != kCGBlendModeClear; }
+static void pdf_draw(CGContextRef c, CGPathRef device, CGPathRef user, CGPathDrawingMode m) {
+  State *s = c->s; if (box_empty(s->clip) || s->blend == kCGBlendModeClear) return; bool fill = m != kCGPathStroke, line = m >= kCGPathStroke; double reach = line ? s->width * MAX2(1, s->miter) * MAX2(hypot(s->ctm.a, s->ctm.b), hypot(s->ctm.c, s->ctm.d)) : 0;
+  if (!pdf_plain(c) || (fill && s->fill && s->fill->pattern) || (line && s->stroke && s->stroke->pattern)) { PAINTED(CGRectInset(CGPathGetBoundingBox(device), -reach, -reach), draw(t, device, user, m)); return; }
+  pdf_blend(c); if (fill) { pdf_ink(c, s->fill, false); pdf_path(c, 13, device, m == kCGPathEOFill || m == kCGPathEOFillStroke); } if (!line || s->ctm.a * s->ctm.d - s->ctm.b * s->ctm.c == 0) return;
+  pdf_ink(c, s->stroke, true); pdf_put(c, 0, NULL, 0); pdf_matrix(c, s->ctm); pdf_put(c, 3, &s->width, 1); if (s->cap) pdf_put(c, 4, (double[]){s->cap}, 1); if (s->join) pdf_put(c, 5, (double[]){s->join}, 1); if (s->miter != 10) pdf_put(c, 6, &s->miter, 1);
+  if (s->dashes) { double *v = malloc((s->dashes + 1) * sizeof *v); v[0] = s->phase; memcpy(v + 1, s->dash, s->dashes * sizeof *v); pdf_put(c, 7, v, s->dashes + 1); free(v); } pdf_path(c, 14, user, false); pdf_put(c, 1, NULL, 0);
+}
+static void pdf_ramp(CGContextRef c, const Pixel *ramp, bool radial, CGPoint a, double ra, CGPoint b, double rb, uint32_t o) {
+  enum { STEPS = 256 }; double v[8 + 3 * STEPS]; size_t n = radial ? 6 : 4; if (radial) memcpy(v, (double[]){a.x, a.y, ra, b.x, b.y, rb}, 6 * sizeof *v); else memcpy(v, (double[]){a.x, a.y, b.x, b.y}, 4 * sizeof *v); v[n++] = (o & kCGGradientDrawsBeforeStartLocation) != 0; v[n++] = (o & kCGGradientDrawsAfterEndLocation) != 0;
+  for (int i = 0; i < STEPS; i++) { Pixel p = ramp[i * (RAMP - 1) / (STEPS - 1)]; for (int k = 16; k >= 0; k -= 8) v[n++] = (p >> k & 255) / 255.0; } pdf_blend(c); pdf_alpha(c, c->s->alpha); pdf_put(c, 0, NULL, 0); pdf_matrix(c, c->s->ctm); pdf_put(c, radial ? 18 : 17, v, n); pdf_put(c, 1, NULL, 0);
+}
+// Letters are kept once for the whole file.
+static void pdf_letter(CGContextRef c, CGFontRef f, CGGlyph g, CGPathRef p, CGAffineTransform m) {
+  struct Pdf *d = c->pdf; if (!d->out || !d->page) return; size_t k = mxe_pdf_letter(d->out, f, g); if (!k) { CFSetAddValue(d->fonts, f); size_t n; double *w = pdf_words(p, false, &n); k = mxe_pdf_new_letter(d->out, f, g, w + 1, n - 1); free(w); }
+  pdf_blend(c); pdf_ink(c, c->s->fill, false); mxe_pdf_place(d->out, k, (double[]){m.a, m.b, m.c, m.d, m.tx, m.ty});
+}
+
+static CGRect media_box(CGRect r) { r = CGRectStandardize(r); return CGRectIsNull(r) || !(r.size.width >= 1 && r.size.height >= 1 && r.size.width <= 14400 && r.size.height <= 14400) ? CGRectMake(0, 0, 612, 792) : r; }
+static void pdf_begin(CGContextRef c, CGRect r) {
+  struct Pdf *d = c->pdf; if (!d->out) return; while (c->top) { Surface *t = c->top; c->top = t->under; free(t); } while (c->s) { State *s = c->s; c->s = s->under; state_free(s); } r = media_box(r); c->w = (size_t)ceil(r.size.width); c->h = (size_t)ceil(r.size.height); c->flip = CGAffineTransformMake(1, 0, 0, -1, -r.origin.x, CGRectGetMaxY(r));
+  state_first(c); c->s->sent.fill_alpha = c->s->sent.stroke_alpha = 1; CGContextBeginPath(c); mxe_pdf_new_page(d->out, (double[]){CGRectGetMinX(r), CGRectGetMinY(r), CGRectGetMaxX(r), CGRectGetMaxY(r)}); d->page = true;
+}
+CGContextRef CGPDFContextCreate(CGDataConsumerRef to, const CGRect *media, CFDictionaryRef info) {
+  if (!to) return NULL; CGContextRef c = CG_NEW(CGContext); struct Pdf *d = c->pdf = calloc(1, sizeof *d); d->out = mxe_pdf_new(); d->to = CGDataConsumerRetain(to); d->media = media_box(media ? *media : CGRectNull); d->fonts = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks); c->w = (size_t)ceil(d->media.size.width); c->h = (size_t)ceil(d->media.size.height);
+  CFTypeRef t = info ? CFDictionaryGetValue(info, kCGPDFContextTitle) : NULL; if (t && CFGetTypeID(t) == CFStringGetTypeID()) { CFIndex n = CFStringGetMaximumSizeForEncoding(CFStringGetLength(t), kCFStringEncodingUTF8) + 1; d->title = malloc((size_t)n); if (!CFStringGetCString(t, d->title, n, kCFStringEncodingUTF8)) d->title[0] = 0; }
+  c->allows = true; c->path = CGPathCreateMutable(); c->flip = CGAffineTransformMake(1, 0, 0, -1, -d->media.origin.x, CGRectGetMaxY(d->media)); state_first(c); return c;
+}
+CGContextRef CGPDFContextCreateWithURL(CFURLRef u, const CGRect *media, CFDictionaryRef info) { CGDataConsumerRef to = u ? CGDataConsumerCreateWithURL(u) : NULL; CGContextRef c = CGPDFContextCreate(to, media, info); CGDataConsumerRelease(to); return c; }
+void CGPDFContextBeginPage(CGContextRef c, CFDictionaryRef info) { if (!c || !c->pdf) return; CGRect r = c->pdf->media; CFTypeRef v = info ? CFDictionaryGetValue(info, kCGPDFContextMediaBox) : NULL; if (v && CFGetTypeID(v) == CFDataGetTypeID() && CFDataGetLength(v) == sizeof r) memcpy(&r, CFDataGetBytePtr(v), sizeof r); pdf_begin(c, r); }
+void CGPDFContextEndPage(CGContextRef c) { if (c && c->pdf) c->pdf->page = false; }
+void CGContextBeginPage(CGContextRef c, const CGRect *media) { if (c && c->pdf) pdf_begin(c, media ? *media : c->pdf->media); }
+void CGContextEndPage(CGContextRef c) { CGPDFContextEndPage(c); }
+void CGPDFContextClose(CGContextRef c) {
+  if (!c || !c->pdf || !c->pdf->out) return; struct Pdf *d = c->pdf; const void *data; size_t n; d->page = false; File *f = mxe_pdf_finish(d->out, d->title, d->title ? strlen(d->title) : 0, &data, &n); d->out = NULL; if (d->to->f.putBytes) d->to->f.putBytes(d->to->info, data, n); mxe_pdf_finished(f); CGDataConsumerRelease(d->to); d->to = NULL;
+}
+static void pdf_free(CGContextRef c) { CGPDFContextClose(c); CFRelease(c->pdf->fonts); free(c->pdf->title); free(c->pdf); }
+void CGPDFContextSetURLForRect(CGContextRef c, CFURLRef u, CGRect r) {}
+void CGPDFContextAddDestinationAtPoint(CGContextRef c, CFStringRef name, CGPoint p) {}
+void CGPDFContextSetDestinationForRect(CGContextRef c, CFStringRef name, CGRect r) {}
+void CGPDFContextAddDocumentMetadata(CGContextRef c, CFDataRef d) {}
+#define KEY(name) const CFStringRef name = CFSTR(#name);
+KEY(kCGPDFContextMediaBox) KEY(kCGPDFContextCropBox) KEY(kCGPDFContextBleedBox) KEY(kCGPDFContextTrimBox) KEY(kCGPDFContextArtBox) KEY(kCGPDFContextTitle) KEY(kCGPDFContextAuthor) KEY(kCGPDFContextSubject) KEY(kCGPDFContextKeywords) KEY(kCGPDFContextCreator)
+KEY(kCGPDFContextOwnerPassword) KEY(kCGPDFContextUserPassword) KEY(kCGPDFContextEncryptionKeyLength) KEY(kCGPDFContextAllowsPrinting) KEY(kCGPDFContextAllowsCopying) KEY(kCGPDFContextOutputIntent) KEY(kCGPDFContextOutputIntents)
 
 // ---- Layers and shadows
 
 static void layer_begin(CGContextRef c, Box b) {
-  Surface *t = calloc(1, sizeof *t); t->box = b; t->px = calloc(MAX2(1, (size_t)(b.x1 - b.x0) * (size_t)(b.y1 - b.y0)), 4); t->under = c->top; c->top = t; State *s = c->s = state_copy(c->s); mask_drop(s->mask); s->mask = NULL; s->clip = b; s->alpha = 1; s->blend = kCGBlendModeNormal; CGColorRelease(s->shadow); s->shadow = NULL; t->first = s;
+  if (c->pdf) { pdf_blend(c); pdf_alpha(c, c->s->alpha); pdf_put(c, 20, NULL, 0); } Surface *t = calloc(1, sizeof *t); t->box = b; if (!c->pdf) t->px = calloc(MAX2(1, (size_t)(b.x1 - b.x0) * (size_t)(b.y1 - b.y0)), 4); t->under = c->top; c->top = t; State *s = c->s = state_copy(c->s); mask_drop(s->mask); s->mask = NULL; s->clip = b; s->alpha = 1; s->blend = kCGBlendModeNormal; CGColorRelease(s->shadow); s->shadow = NULL; t->first = s; s->sent.fill_alpha = s->sent.stroke_alpha = 1; s->sent.blend = 0;
 }
 static void surface_row(const Source *s, int x, int y, int n, Pixel *o) { x -= (int)s->a.x; y -= (int)s->a.y; for (int i = 0; i < n; i++) o[i] = x + i >= 0 && x + i < s->w && y >= 0 && y < s->h ? s->px[(size_t)y * (size_t)s->w + (size_t)(x + i)] : 0; }
 static void blur_line(uint32_t *v, uint32_t *t, int n, int r) { uint32_t sum = 0, k = (uint32_t)(2 * r + 1); for (int i = 0; i < MIN2(r, n); i++) sum += v[i]; for (int i = 0; i < n; i++) { if (i + r < n) sum += v[i + r]; t[i] = (sum + k / 2) / k; if (i - r >= 0) sum -= v[i - r]; } memcpy(v, t, (size_t)n * 4); }
@@ -169,7 +265,7 @@ static void blur(Pixel *px, int w, int h, double sigma) {
   free(v);
 }
 static void layer_end(CGContextRef c) {
-  Surface *t = c->top; if (!t) return; while (c->s != t->first) CGContextRestoreGState(c); c->top = t->under; State *s = c->s; c->s = s->under; state_free(s); s = c->s; int w = t->box.x1 - t->box.x0, h = t->box.y1 - t->box.y0;
+  Surface *t = c->top; if (!t) return; while (c->s != t->first) CGContextRestoreGState(c); c->top = t->under; State *s = c->s; c->s = s->under; state_free(s); s = c->s; if (c->pdf) { pdf_put(c, 21, NULL, 0); free(t); return; } int w = t->box.x1 - t->box.x0, h = t->box.y1 - t->box.y0;
   Source src = {surface_row}; src.px = t->px; src.w = w; src.h = h; src.a = CGPointMake(t->box.x0, t->box.y0); src.alpha = (uint32_t)lrint(s->alpha * 255);
   if (s->shadow) {
     size_t n = (size_t)w * (size_t)h; Pixel *px = malloc(n * 4 + 4), tint = color_pixel(s->shadow, 1); for (size_t i = 0; i < n; i++) px[i] = t->px[i] & 0xFF000000; blur(px, w, h, s->blur / 2); for (size_t i = 0; i < n; i++) px[i] = pixel_scale(tint, px[i] >> 24);
@@ -179,7 +275,7 @@ static void layer_end(CGContextRef c) {
 }
 // What a layer needs around the clip, for shadows of things outside it.
 static Box layer_box(CGContextRef c) { State *s = c->s; Box b = s->clip; if (!s->shadow || box_empty(b)) return b; int e = (int)ceil(s->blur * 1.5) + 2, x = (int)rint(s->offset.width), y = -(int)rint(s->offset.height); return (Box){b.x0 - e - MAX2(x, 0), b.y0 - e - MAX2(y, 0), b.x1 + e - MIN2(x, 0), b.y1 + e - MIN2(y, 0)}; }
-static bool shaded(CGContextRef c) { State *s = c->s; if (!s->shadow || box_empty(s->clip) || CGColorGetAlpha(s->shadow) <= 0 || (!s->blur && !s->offset.width && !s->offset.height)) return false; double a = s->alpha; layer_begin(c, layer_box(c)); c->s->alpha = a; c->s->under->alpha = 1; return true; }
+static bool shaded(CGContextRef c) { State *s = c->s; if (c->pdf || !s->shadow || box_empty(s->clip) || CGColorGetAlpha(s->shadow) <= 0 || (!s->blur && !s->offset.width && !s->offset.height)) return false; double a = s->alpha; layer_begin(c, layer_box(c)); c->s->alpha = a; c->s->under->alpha = 1; return true; }
 static void unshade(CGContextRef c, double a) { layer_end(c); c->s->alpha = a; }
 #define SHADED(draw) do { double a_ = c->s->alpha; bool on_ = shaded(c); draw; if (on_) unshade(c, a_); } while (0)
 void CGContextBeginTransparencyLayer(CGContextRef c, CFDictionaryRef info) { if (c) layer_begin(c, layer_box(c)); }
@@ -258,6 +354,7 @@ static Pixel *color_source(CGContextRef c, CGColorRef v, Source *s) {
 }
 static void fill_lines(CGContextRef c, const Lines *l, bool eo, CGColorRef v) { Source s; Pixel *px = color_source(c, v, &s); paint_lines(c, l, eo, &s); free(px); }
 static void draw(CGContextRef c, CGPathRef device, CGPathRef user, CGPathDrawingMode m) {
+  if (c->pdf) { pdf_draw(c, device, user, m); return; }
   if (m != kCGPathStroke) { Lines l; lines_flatten(&l, device, &c->flip, 0.02); fill_lines(c, &l, m == kCGPathEOFill || m == kCGPathEOFillStroke, c->s->fill); lines_free(&l); }
   if (m >= kCGPathStroke) { Lines l; stroke_lines(c, user, &l); fill_lines(c, &l, false, c->s->stroke); lines_free(&l); }
 }
@@ -283,14 +380,15 @@ static Mask *mask_new(Box b) { Mask *m = calloc(1, sizeof *m + (size_t)(b.x1 - b
 static void clip_with(State *s, Mask *m) { Mask *o = s->mask; if (o) for (int y = m->box.y0; y < m->box.y1; y++) { uint8_t *a = m->a + (size_t)(y - m->box.y0) * (size_t)(m->box.x1 - m->box.x0); const uint8_t *b = o->a + (size_t)(y - o->box.y0) * (size_t)(o->box.x1 - o->box.x0) + (m->box.x0 - o->box.x0); for (int x = 0; x < m->box.x1 - m->box.x0; x++) a[x] = (uint8_t)mul255(a[x], b[x]); } mask_drop(o); s->mask = m; s->clip = m->box; }
 static bool near(double v) { return fabs(v - rint(v)) < 1.0 / 512; }
 static void clip_path(CGContextRef c, CGPathRef device, bool eo) {
-  State *s = c->s; CGRect r; if (CGPathIsRect(device, &r)) { r = CGRectApplyAffineTransform(r, c->flip); if (!(s->smooth && c->allows) || (near(r.origin.x) && near(r.origin.y) && near(CGRectGetMaxX(r)) && near(CGRectGetMaxY(r)))) { s->clip = box_and(s->clip, (Box){(int)fmax(-1e9, fmin(1e9, rint(r.origin.x))), (int)fmax(-1e9, fmin(1e9, rint(r.origin.y))), (int)fmax(-1e9, fmin(1e9, rint(CGRectGetMaxX(r)))), (int)fmax(-1e9, fmin(1e9, rint(CGRectGetMaxY(r))))}); return; } }
+  State *s = c->s; CGRect r; if (c->pdf) { pdf_path(c, 16, device, eo); s->clip = box_and(s->clip, box_around(CGRectApplyAffineTransform(CGPathGetBoundingBox(device), c->flip))); return; }
+  if (CGPathIsRect(device, &r)) { r = CGRectApplyAffineTransform(r, c->flip); if (!(s->smooth && c->allows) || (near(r.origin.x) && near(r.origin.y) && near(CGRectGetMaxX(r)) && near(CGRectGetMaxY(r)))) { s->clip = box_and(s->clip, (Box){(int)fmax(-1e9, fmin(1e9, rint(r.origin.x))), (int)fmax(-1e9, fmin(1e9, rint(r.origin.y))), (int)fmax(-1e9, fmin(1e9, rint(CGRectGetMaxX(r)))), (int)fmax(-1e9, fmin(1e9, rint(CGRectGetMaxY(r))))}); return; } }
   Lines l; lines_flatten(&l, device, &c->flip, 0.02); Mask *m = mask_new(box_and(s->clip, box_around(CGRectApplyAffineTransform(CGPathGetBoundingBox(device), c->flip)))); raster(&l, eo, s->smooth && c->allows, m->box, clip_row, m); lines_free(&l); clip_with(s, m);
 }
 void CGContextClip(CGContextRef c) { if (!c) return; clip_path(c, c->path, false); CGContextBeginPath(c); }
 void CGContextEOClip(CGContextRef c) { if (!c) return; clip_path(c, c->path, true); CGContextBeginPath(c); }
 void CGContextClipToRects(CGContextRef c, const CGRect *r, size_t n) { if (!c) return; CGMutablePathRef p = CGPathCreateMutable(); for (size_t i = 0; i < n; i++) CGPathAddRect(p, &c->s->ctm, CGRectStandardize(r[i])); clip_path(c, p, false); CGPathRelease(p); }
 void CGContextClipToRect(CGContextRef c, CGRect r) { if (!CGRectIsInfinite(r)) CGContextClipToRects(c, &r, 1); }
-void CGContextResetClip(CGContextRef c) { if (!c) return; mask_drop(c->s->mask); c->s->mask = NULL; c->s->clip = c->top ? c->top->box : (Box){0, 0, (int)c->w, (int)c->h}; }
+void CGContextResetClip(CGContextRef c) { if (!c || c->pdf) return; mask_drop(c->s->mask); c->s->mask = NULL; c->s->clip = c->top ? c->top->box : (Box){0, 0, (int)c->w, (int)c->h}; }
 CGRect CGContextGetClipBoundingBox(CGContextRef c) { if (!c || box_empty(c->s->clip)) return c ? CGRectZero : CGRectNull; Box b = c->s->clip; return CGRectApplyAffineTransform(CGRectMake(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0), CGAffineTransformInvert(DEVICE(c))); }
 
 // ---- Images
@@ -311,15 +409,24 @@ static bool image_source(CGContextRef c, CGRect r, CGImageRef i, Source *s, Pixe
   s->row = image_row; s->px = px; s->w = w; s->h = h; s->back = CGAffineTransformInvert(t); s->alpha = 255; if (i->mask) { s->recolor = true; s->solid = color_pixel(c->s->fill, c->s->alpha); } else s->alpha = (uint32_t)lrint(c->s->alpha * 255);
   if (fabs(s->back.a - 1) < 1e-6 && fabs(s->back.b) < 1e-9) { s->back.a = 1; s->back.b = 0; } return true;
 }
-static void draw_image(CGContextRef c, CGRect r, CGImageRef i, bool tiled) { Source s; Pixel *own; if (!image_source(c, r, i, &s, &own)) return; s.tiled = tiled; if (tiled) paint_box(c, c->s->clip, &s); else { Lines l; CGPathRef p = CGPathCreateWithRect(r, NULL); CGAffineTransform t = DEVICE(c); lines_flatten(&l, p, &t, 0.02); paint_lines(c, &l, false, &s); lines_free(&l); CGPathRelease(p); } free(own); }
+static void pdf_image(CGContextRef c, CGRect r, CGImageRef i, bool tiled) {
+  State *s = c->s; CGRect at = CGRectApplyAffineTransform(r, s->ctm); if (tiled || !pdf_plain(c) || (i->mask && s->fill && s->fill->pattern)) { PAINTED(tiled ? CGRectApplyAffineTransform(CGContextGetClipBoundingBox(c), s->ctm) : at, if (tiled) CGContextDrawTiledImage(t, r, i); else CGContextDrawImage(t, r, i)); return; }
+  const Pixel *px = image_pixels(i); if (!px || CGRectIsEmpty(at) || box_empty(box_and(s->clip, box_around(CGRectApplyAffineTransform(at, c->flip))))) return; int w = (int)i->w, h = (int)i->h; Pixel *own; double k = 300 / 72.0; // more than 300 pixels per inch only make the file larger
+  px = reduced(px, &w, &h, i->w / fmax(1e-9, r.size.width * hypot(s->ctm.a, s->ctm.b) * k), i->h / fmax(1e-9, r.size.height * hypot(s->ctm.c, s->ctm.d) * k), &own); pdf_blend(c); if (i->mask) pdf_ink(c, s->fill, false); else pdf_alpha(c, s->alpha);
+  pdf_picture(c, CGAffineTransformConcat(CGAffineTransformMake(r.size.width, 0, 0, r.size.height, r.origin.x, r.origin.y), s->ctm), (size_t)w, (size_t)h, px, i->mask); free(own);
+}
+static void draw_image(CGContextRef c, CGRect r, CGImageRef i, bool tiled) { if (c->pdf) { pdf_image(c, r, i, tiled); return; } Source s; Pixel *own; if (!image_source(c, r, i, &s, &own)) return; s.tiled = tiled; if (tiled) paint_box(c, c->s->clip, &s); else { Lines l; CGPathRef p = CGPathCreateWithRect(r, NULL); CGAffineTransform t = DEVICE(c); lines_flatten(&l, p, &t, 0.02); paint_lines(c, &l, false, &s); lines_free(&l); CGPathRelease(p); } free(own); }
 void CGContextDrawImage(CGContextRef c, CGRect r, CGImageRef i) { if (!c || !i || CGRectIsNull(r)) return; r = CGRectStandardize(r); SHADED(draw_image(c, r, i, false)); }
 void CGContextDrawTiledImage(CGContextRef c, CGRect r, CGImageRef i) { if (!c || !i || CGRectIsEmpty(r)) return; SHADED(draw_image(c, CGRectStandardize(r), i, true)); }
 void CGContextClipToMask(CGContextRef c, CGRect r, CGImageRef i) {
-  if (!c || !i) return; r = CGRectStandardize(r); State *s = c->s; Source z; Pixel *own; double alpha = s->alpha; s->alpha = 1; bool ok = image_source(c, r, i, &z, &own); s->alpha = alpha; if (!ok) return; z.recolor = false; z.alpha = 255;
+  if (!c || !i) return; r = CGRectStandardize(r); State *s = c->s; if (c->pdf) { CGContextClipToRect(c, r); CGImageRetain(i); CGImageRelease(s->cut); s->cut = i; s->cut_in = r; s->cut_by = s->ctm; return; }
+  Source z; Pixel *own; double alpha = s->alpha; s->alpha = 1; bool ok = image_source(c, r, i, &z, &own); s->alpha = alpha; if (!ok) return; z.recolor = false; z.alpha = 255;
   CGMutablePathRef p = CGPathCreateMutable(); CGPathAddRect(p, &s->ctm, r); clip_path(c, p, false); CGPathRelease(p); Mask *m = mask_new(s->clip); int w = m->box.x1 - m->box.x0; Pixel *line = malloc((size_t)w * 4 + 4); bool light = !i->mask && i->space;
   for (int y = m->box.y0; y < m->box.y1; y++) { image_row(&z, m->box.x0, y, w, line); uint8_t *a = m->a + (size_t)(y - m->box.y0) * (size_t)w; for (int x = 0; x < w; x++) a[x] = (uint8_t)(light ? line[x] >> 8 : line[x] >> 24); } free(line); free(own); clip_with(s, m);
 }
-static void draw_ramp(CGContextRef c, const Pixel *ramp, bool radial, CGPoint a, double ra, CGPoint b, double rb, uint32_t o) { CGAffineTransform d = DEVICE(c); if (d.a * d.d - d.b * d.c == 0) return; Source s = {ramp_row}; s.ramp = ramp; s.radial = radial; s.a = a; s.b = b; s.ra = ra; s.rb = rb; s.options = o; s.back = CGAffineTransformInvert(d); s.alpha = (uint32_t)lrint(c->s->alpha * 255); SHADED(paint_box(c, c->s->clip, &s)); }
+static void draw_ramp(CGContextRef c, const Pixel *ramp, bool radial, CGPoint a, double ra, CGPoint b, double rb, uint32_t o) { CGAffineTransform d = DEVICE(c); if (d.a * d.d - d.b * d.c == 0) return;
+  if (c->pdf) { bool solid = pdf_plain(c); for (int i = 0; solid && i < RAMP; i++) solid = A_(ramp[i]) == 255; if (solid) pdf_ramp(c, ramp, radial, a, ra, b, rb, o); else PAINTED(CGRectApplyAffineTransform(CGContextGetClipBoundingBox(c), c->s->ctm), draw_ramp(t, ramp, radial, a, ra, b, rb, o)); return; }
+  Source s = {ramp_row}; s.ramp = ramp; s.radial = radial; s.a = a; s.b = b; s.ra = ra; s.rb = rb; s.options = o; s.back = CGAffineTransformInvert(d); s.alpha = (uint32_t)lrint(c->s->alpha * 255); SHADED(paint_box(c, c->s->clip, &s)); }
 void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef g, CGPoint a, CGPoint b, CGGradientDrawingOptions o) { if (c && g) draw_ramp(c, g->ramp, false, a, 0, b, 0, o); }
 void CGContextDrawRadialGradient(CGContextRef c, CGGradientRef g, CGPoint a, CGFloat ra, CGPoint b, CGFloat rb, CGGradientDrawingOptions o) { if (c && g) draw_ramp(c, g->ramp, true, a, ra, b, rb, o); }
 void CGContextDrawShading(CGContextRef c, CGShadingRef h) { if (c && h) draw_ramp(c, h->ramp, h->radial, h->a, h->ra, h->b, h->rb, h->options); }
@@ -344,7 +451,7 @@ static CGAffineTransform glyph_place(CGContextRef c, CGPoint at) { double k = c-
 static void show(CGContextRef c, const CGGlyph *g, const CGPoint *at, size_t n) {
   State *s = c->s; int mode = s->text & 3; Box b = s->clip;
   for (size_t i = 0; i < n; i++) {
-    CGPathRef p = _MXEFontPath(s->font, g[i]); if (CGPathIsEmpty(p)) continue; CGAffineTransform t = glyph_place(c, at[i]), d = CGAffineTransformConcat(t, s->ctm); CGRect r = CGRectApplyAffineTransform(CGPathGetBoundingBox(p), CGAffineTransformConcat(d, c->flip)); if (mode == kCGTextFill && box_empty(box_and(b, box_around(r)))) continue;
+    CGPathRef p = _MXEFontPath(s->font, g[i]); if (CGPathIsEmpty(p)) continue; CGAffineTransform t = glyph_place(c, at[i]), d = CGAffineTransformConcat(t, s->ctm); CGRect r = CGRectApplyAffineTransform(CGPathGetBoundingBox(p), CGAffineTransformConcat(d, c->flip)); if (mode == kCGTextFill && box_empty(box_and(b, box_around(r)))) continue; if (c->pdf && mode == kCGTextFill && pdf_plain(c) && !(s->fill && s->fill->pattern)) { pdf_letter(c, s->font, g[i], p, d); continue; }
     CGPathRef o = CGPathCreateCopyByTransformingPath(p, &d), u = mode ? CGPathCreateCopyByTransformingPath(p, &t) : NULL; draw(c, o, u, mode == kCGTextFill ? kCGPathFill : mode == kCGTextStroke ? kCGPathStroke : kCGPathFillStroke); CGPathRelease(o); CGPathRelease(u);
   }
 }
@@ -368,7 +475,7 @@ struct CGLayer { CFRuntimeBase base; CGSize size; CGContextRef c; };
 static void cglayer_free(CFTypeRef cf) { CGContextRelease(((CGLayerRef)cf)->c); }
 CG_CLASS(CGLayer, cglayer_free, NULL, NULL)
 CG_COUNT(CGLayer, CGLayerRef)
-CGLayerRef CGLayerCreateWithContext(CGContextRef c, CGSize s, CFDictionaryRef info) { CGAffineTransform t = CGContextGetCTM(c); double kx = fmax(1, hypot(t.a, t.b)), ky = fmax(1, hypot(t.c, t.d)); CGContextRef b = CGBitmapContextCreate(NULL, (size_t)fmax(0, ceil(s.width * kx)), (size_t)fmax(0, ceil(s.height * ky)), 8, 0, space_shared(1), kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little); if (!b) return NULL; CGContextScaleCTM(b, kx, ky); CGLayerRef l = CG_NEW(CGLayer); l->size = s; l->c = b; return l; }
+CGLayerRef CGLayerCreateWithContext(CGContextRef c, CGSize s, CFDictionaryRef info) { CGAffineTransform t = CGContextGetCTM(c); if (c && c->pdf) t = CGAffineTransformScale(t, DETAIL, DETAIL); double kx = fmax(1, hypot(t.a, t.b)), ky = fmax(1, hypot(t.c, t.d)); CGContextRef b = CGBitmapContextCreate(NULL, (size_t)fmax(0, ceil(s.width * kx)), (size_t)fmax(0, ceil(s.height * ky)), 8, 0, space_shared(1), kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little); if (!b) return NULL; CGContextScaleCTM(b, kx, ky); CGLayerRef l = CG_NEW(CGLayer); l->size = s; l->c = b; return l; }
 CGSize CGLayerGetSize(CGLayerRef l) { return l ? l->size : CGSizeZero; }
 CGContextRef CGLayerGetContext(CGLayerRef l) { return l ? l->c : NULL; }
 void CGContextDrawLayerInRect(CGContextRef c, CGRect r, CGLayerRef l) { if (!l) return; CGImageRef i = CGBitmapContextCreateImage(l->c); CGContextDrawImage(c, r, i); CGImageRelease(i); }

@@ -2165,5 +2165,20 @@
   "There is no crash to examine. A driver or kernel leaves one behind when it crashes in the test machine.": "Aucun plantage à examiner. Il est conservé lorsqu’un pilote ou un noyau plante dans la machine de test.",
   "\"Examine Last Crash\" in the Debug menu shows the variables at that moment.": "« Examiner le dernier plantage » dans le menu Débogage affiche les variables à cet instant.",
   "Building": "Compilation en cours",
-  "Couldn’t open LXE Manager.": "Impossible d'ouvrir LXE Manager."
+  "Couldn’t open LXE Manager.": "Impossible d'ouvrir LXE Manager.",
+  "Page Setup": "Mise en page",
+  "Save as PDF…": "Enregistrer en PDF…",
+  "Looking for the printer…": "Recherche de l’imprimante…",
+  "Default printer": "Imprimante par défaut",
+  "Pages": "Pages",
+  "All, or for example 2-5": "Toutes, ou par exemple 2-5",
+  "Copies": "Copies",
+  "Paper": "Papier",
+  "Takes no PDF": "N’accepte pas le PDF",
+  "None, see Settings › Devices": "Aucune, voir Réglages › Appareils",
+  "Not printed": "Non imprimé",
+  "The document is too large for the printer.": "Le document est trop volumineux pour l’imprimante.",
+  "The document is on its way to the printer.": "Le document est en route vers l’imprimante.",
+  "The printer did not take the document.": "L’imprimante n’a pas accepté le document.",
+  "Printer": "Imprimante"
 }

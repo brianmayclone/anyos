@@ -28,6 +28,8 @@ typedef NS_OPTIONS(NSUInteger, NSBitmapFormat) { NSBitmapFormatAlphaFirst = 1, N
 + (nullable instancetype)imageRepWithData:(NSData *)d; - (nullable instancetype)initWithData:(NSData *)d;
 @property (readonly, copy) NSData *PDFRepresentation; @property (readonly) NSRect bounds; @property NSInteger currentPage; @property (readonly) NSInteger pageCount;
 @end
+typedef NS_ENUM(NSUInteger, NSBitmapImageFileType) { NSBitmapImageFileTypeTIFF, NSBitmapImageFileTypeBMP, NSBitmapImageFileTypeGIF, NSBitmapImageFileTypeJPEG, NSBitmapImageFileTypePNG, NSBitmapImageFileTypeJPEG2000 };
+typedef NSString *NSBitmapImageRepPropertyKey;
 @interface NSBitmapImageRep : NSImageRep
 + (nullable NSArray<NSImageRep *> *)imageRepsWithData:(NSData *)d;
 + (nullable instancetype)imageRepWithData:(NSData *)d;
@@ -40,6 +42,9 @@ typedef NS_OPTIONS(NSUInteger, NSBitmapFormat) { NSBitmapFormatAlphaFirst = 1, N
 @property (readonly) NSInteger bytesPerRow, bitsPerPixel, samplesPerPixel;
 @property (readonly) NSBitmapFormat bitmapFormat;
 - (nullable NSColor *)colorAtX:(NSInteger)x y:(NSInteger)y;
+// PNG and TIFF; nothing for the other types.
+- (nullable NSData *)representationUsingType:(NSBitmapImageFileType)t properties:(NSDictionary<NSBitmapImageRepPropertyKey, id> *)p;
+@property (readonly, copy, nullable) NSData *TIFFRepresentation;
 @end
 @interface NSGraphicsContext (NSImages)
 + (nullable NSGraphicsContext *)graphicsContextWithBitmapImageRep:(NSBitmapImageRep *)r;

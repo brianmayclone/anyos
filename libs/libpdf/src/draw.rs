@@ -66,7 +66,7 @@ pub enum Command {
     EndGroup,
 }
 
-const BLEND: [&str; 16] = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn", "SoftLight",
+pub(crate) const BLEND: [&str; 16] = ["Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn", "SoftLight",
     "HardLight", "Difference", "Exclusion", "Hue", "Saturation", "Color", "Luminosity"];
 const SAME: [f64; 6] = [1., 0., 0., 1., 0., 0.];
 

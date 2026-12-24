@@ -22,4 +22,10 @@ IMAGEIO_EXTERN CFDictionaryRef _Nullable CGImageSourceCopyPropertiesAtIndex(CGIm
 IMAGEIO_EXTERN CFArrayRef CGImageSourceCopyTypeIdentifiers(void);
 IMAGEIO_EXTERN const CFStringRef kCGImageSourceShouldCache, kCGImageSourceShouldCacheImmediately, kCGImageSourceShouldAllowFloat, kCGImageSourceTypeIdentifierHint, kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailFromImageIfAbsent, kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceThumbnailMaxPixelSize;
 IMAGEIO_EXTERN const CFStringRef kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight, kCGImagePropertyDepth, kCGImagePropertyHasAlpha, kCGImagePropertyColorModel, kCGImagePropertyOrientation, kCGImagePropertyFileSize;
+typedef struct CGImageDestination *CGImageDestinationRef;
+CF_EXPORT CGImageDestinationRef CGImageDestinationCreateWithData(CFMutableDataRef d, CFStringRef type, size_t count, CFDictionaryRef o), CGImageDestinationCreateWithURL(CFURLRef u, CFStringRef type, size_t count, CFDictionaryRef o);
+CF_EXPORT void CGImageDestinationAddImage(CGImageDestinationRef d, CGImageRef i, CFDictionaryRef o), CGImageDestinationAddImageFromSource(CGImageDestinationRef d, CGImageSourceRef s, size_t n, CFDictionaryRef o), CGImageDestinationSetProperties(CGImageDestinationRef d, CFDictionaryRef o);
+CF_EXPORT bool CGImageDestinationFinalize(CGImageDestinationRef d);
+CF_EXPORT CFArrayRef CGImageDestinationCopyTypeIdentifiers(void);
+CF_EXPORT const CFStringRef kCGImageDestinationLossyCompressionQuality, kCGImageDestinationBackgroundColor;
 CF_ASSUME_NONNULL_END

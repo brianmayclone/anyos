@@ -6078,5 +6078,18 @@
   "The file could not be shared.": "Die Datei konnte nicht geteilt werden.",
   "Open a Folder for {}": "Ordner für {} öffnen",
   "Save a File for {}": "Datei für {} sichern",
-  "Open a File for {}": "Datei für {} öffnen"
+  "Open a File for {}": "Datei für {} öffnen",
+  "Page Setup": "Seite einrichten",
+  "Save as PDF…": "Als PDF sichern …",
+  "Looking for the printer…": "Drucker wird gesucht …",
+  "Pages": "Seiten",
+  "All, or for example 2-5": "Alle oder zum Beispiel 2-5",
+  "Copies": "Kopien",
+  "Paper": "Papier",
+  "Takes no PDF": "Nimmt kein PDF an",
+  "None, see Settings › Devices": "Keiner, siehe Einstellungen › Geräte",
+  "Not printed": "Nicht gedruckt",
+  "The document is too large for the printer.": "Das Dokument ist zu groß für den Drucker.",
+  "The document is on its way to the printer.": "Das Dokument ist unterwegs zum Drucker.",
+  "The printer did not take the document.": "Der Drucker hat das Dokument nicht angenommen."
 }

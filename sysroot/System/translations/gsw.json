@@ -2160,5 +2160,20 @@
   "There is no crash to examine. A driver or kernel leaves one behind when it crashes in the test machine.": "Es git kei Absturz zum Aaluege. Är blybt erhalte, we ne Tryber oder Kernel ir Teschtmaschine abstürzt.",
   "\"Examine Last Crash\" in the Debug menu shows the variables at that moment.": "«Letschte Absturz aaluege» im Menü Debug zeigt d Variable i däm Momänt.",
   "Building": "Wird erstellt",
-  "Couldn’t open LXE Manager.": "De LXE Manager het nöd chönne göffnet wärde."
+  "Couldn’t open LXE Manager.": "De LXE Manager het nöd chönne göffnet wärde.",
+  "Page Setup": "Siite iirichte",
+  "Save as PDF…": "Als PDF sichere …",
+  "Looking for the printer…": "Drucker wird gsuecht …",
+  "Default printer": "Standarddrucker",
+  "Pages": "Siite",
+  "All, or for example 2-5": "Alli oder zum Bischpiil 2-5",
+  "Copies": "Kopie",
+  "Paper": "Papier",
+  "Takes no PDF": "Nimmt kei PDF aa",
+  "None, see Settings › Devices": "Keine, lueg Iistellige › Grät",
+  "Not printed": "Nöd druckt",
+  "The document is too large for the printer.": "S Dokumänt isch z gross für de Drucker.",
+  "The document is on its way to the printer.": "S Dokumänt isch unterwägs zum Drucker.",
+  "The printer did not take the document.": "De Drucker hät s Dokumänt nöd aagnoh.",
+  "Printer": "Drucker"
 }

@@ -66,6 +66,11 @@ static NSArray *data_reps(NSData *d) { if ([d length] > 8 && !memcmp([d bytes], 
   CGFloat a = (v >> 24) / 255.; return a ? [NSColor colorWithDeviceRed:fmin(1, (v & 255) / 255. / a) green:fmin(1, (v >> 8 & 255) / 255. / a) blue:fmin(1, (v >> 16 & 255) / 255. / a) alpha:a] : [NSColor colorWithDeviceRed:0 green:0 blue:0 alpha:0];
 }
 - (CGImageRef)CGImageForProposedRect:(NSRect *)r context:(NSGraphicsContext *)g hints:(NSDictionary *)h { return [self CGImage]; }
+- (NSData *)representationUsingType:(NSBitmapImageFileType)t properties:(NSDictionary *)p {
+  CFStringRef name = t == NSBitmapImageFileTypePNG ? CFSTR("public.png") : t == NSBitmapImageFileTypeTIFF ? CFSTR("public.tiff") : NULL; CGImageRef i = name ? [self CGImage] : NULL; if (!i) return nil;
+  NSMutableData *d = [NSMutableData data]; CGImageDestinationRef to = CGImageDestinationCreateWithData((CFMutableDataRef)d, name, 1, NULL); CGImageDestinationAddImage(to, i, NULL); BOOL good = CGImageDestinationFinalize(to); CFRelease(to); return good ? d : nil;
+}
+- (NSData *)TIFFRepresentation { return [self representationUsingType:NSBitmapImageFileTypeTIFF properties:@{}]; }
 - (BOOL)draw { NSSize s = [self size]; return [self drawInRect:NSMakeRect(0, 0, s.width, s.height)]; }
 - (BOOL)drawInRect:(NSRect)r { CGContextRef c = now(); CGImageRef i = [self CGImage]; if (!c || !i) return NO; CGContextDrawImage(c, r, i); return YES; }
 @end

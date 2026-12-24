@@ -50,6 +50,7 @@ typedef NS_ENUM(NSUInteger, NSCompositingOperation) { NSCompositingOperationClea
 @property (readonly, getter=isFlipped) BOOL flipped;
 @property BOOL shouldAntialias;
 @property NSCompositingOperation compositingOperation;
++ (BOOL)currentContextDrawingToScreen; @property (readonly, getter=isDrawingToScreen) BOOL drawingToScreen; // not into a file
 @end
 
 typedef NS_ENUM(NSUInteger, NSBezierPathElement) { NSBezierPathElementMoveTo, NSBezierPathElementLineTo, NSBezierPathElementCurveTo, NSBezierPathElementClosePath };

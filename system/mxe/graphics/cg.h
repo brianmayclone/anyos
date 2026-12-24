@@ -62,6 +62,8 @@ struct CGImage { CFRuntimeBase base; size_t w, h, bpc, bpp, row; CGColorSpaceRef
 PRIVATE const Pixel *image_pixels(CGImageRef i);
 PRIVATE CGImageRef image_from_pixels(const void *data, size_t w, size_t h, size_t bpc, size_t bpp, size_t row, CGColorSpaceRef s, CGBitmapInfo info);
 
+struct CGDataConsumer { CFRuntimeBase base; void *info; CGDataConsumerCallbacks f; };
+
 // A font file. CoreText uses the functions below too, so they are exported.
 struct CGFont { CFRuntimeBase base; CFDataRef data; const uint8_t *p; size_t size, tables; uint32_t cmap; int glyphs, units, metrics, ascent, descent, leading, cap, x_height; bool long_loca; uint32_t glyf, glyf_size, loca, loca_size, hmtx, hmtx_size; struct { uint32_t at, size, chars, global, local_font; uint32_t *local; uint8_t *select; int fonts; } cff; CGPathRef *paths; pthread_mutex_t lock; };
 CF_EXPORT CGFontRef _MXEFontCreate(CFDataRef data, int index); // index: the font inside a collection

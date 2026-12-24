@@ -31,7 +31,6 @@ CFDataRef CGDataProviderCopyData(CGDataProviderRef p) {
   pthread_mutex_unlock(&p->lock); return CFRetain(p->data);
 }
 
-struct CGDataConsumer { CFRuntimeBase base; void *info; CGDataConsumerCallbacks f; };
 static void consumer_free(CFTypeRef cf) { CGDataConsumerRef c = (CGDataConsumerRef)cf; if (c->f.releaseConsumer) c->f.releaseConsumer(c->info); }
 CG_CLASS(CGDataConsumer, consumer_free, NULL, NULL)
 CG_COUNT(CGDataConsumer, CGDataConsumerRef)

@@ -5,9 +5,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { EVENT_HELLO = 1, EVENT_MOUSE, EVENT_SCROLL, EVENT_KEY, EVENT_RESIZED, EVENT_CLOSE, EVENT_FOCUS, EVENT_MENU, EVENT_SHOWN, EVENT_CLIPBOARD, EVENT_CONTROL, EVENT_PICKED, EVENT_LAYOUT, EVENT_ELSEWHERE, EVENT_DRAG };
+enum { EVENT_HELLO = 1, EVENT_MOUSE, EVENT_SCROLL, EVENT_KEY, EVENT_RESIZED, EVENT_CLOSE, EVENT_FOCUS, EVENT_MENU, EVENT_SHOWN, EVENT_CLIPBOARD, EVENT_CONTROL, EVENT_PICKED, EVENT_LAYOUT, EVENT_ELSEWHERE, EVENT_DRAG, EVENT_PRINTED };
 enum { MESSAGE_CREATE = 1, MESSAGE_DESTROY, MESSAGE_TITLE, MESSAGE_BUFFER, MESSAGE_FRAME, MESSAGE_SIZE, MESSAGE_MOVE, MESSAGE_VISIBLE, MESSAGE_MENU, MESSAGE_CLIPBOARD, MESSAGE_LIMITS, MESSAGE_ADD, MESSAGE_REMOVE, MESSAGE_PLACE, MESSAGE_SET, MESSAGE_TEXT, MESSAGE_MODAL, MESSAGE_PICTURE, MESSAGE_PICK, MESSAGE_OPEN, MESSAGE_NOTE };
-enum { MESSAGE_DRAW = 23, MESSAGE_DROPS, MESSAGE_ACCEPT, MESSAGE_DRAG };
+enum { MESSAGE_DRAW = 23, MESSAGE_DROPS, MESSAGE_ACCEPT, MESSAGE_DRAG, MESSAGE_PRINT, MESSAGE_SPOOL };
 enum { LOOK_PRESSED = 1, LOOK_DISABLED = 2, LOOK_FOCUSED = 4, LOOK_HOVERED = 8 };
 enum { OPEN_PAGE = 1, OPEN_FILE, OPEN_FOLDER };
 enum { PICK_FILES = 1, PICK_FOLDERS = 2, PICK_MANY = 4, PICK_SAVE = 8, PICK_HIDDEN = 16, PICK_PACKAGES = 32 };
@@ -39,5 +39,7 @@ void display_text(uint32_t control, int what, const char *text);
 // Memory that a canvas shows, in pixels. Replaces the former one.
 bool surface_resize(Surface *s, uint32_t window, int width, int height);
 void surface_free(Surface *s);
+// Hands a PDF file to the printer.
+bool display_print(const void *data, size_t n, int copies);
 // A picture of a control of libanyui, colours multiplied by alpha. The caller frees it.
 uint32_t *display_picture(int kind, int value, int look, uint32_t color, int w, int h, int width, int height, const char *text);
