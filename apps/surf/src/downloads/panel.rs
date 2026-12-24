@@ -132,7 +132,8 @@ impl Panel {
             state.set_size(WIDTH - 56 - 48, 16);
             state.set_font_size(11);
             let bad = matches!(phase, Phase::Failed | Phase::NoSpace);
-            state.set_text_color(if bad { tc.destructive } else { tc.text_secondary });
+            state.set_text_color(if bad { tc.text } else { tc.text_secondary });
+            state.set_mark(if bad { ui::Mark::Error } else { ui::Mark::None });
             content.add(&state);
 
             let button = ui::IconButton::new("");

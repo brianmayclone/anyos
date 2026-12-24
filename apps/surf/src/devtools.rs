@@ -20,14 +20,8 @@ const COLOR_DIM: u32 = 0xFF888888;
 const COLOR_FILTER_ACTIVE: u32 = 0xFF0E639C;
 const COLOR_FILTER_INACTIVE: u32 = 0xFF333333;
 
-const STATUS_OK: u32 = 0xFF6BB36B; // green
-const STATUS_CACHE: u32 = 0xFF4EA1D3; // blue
-const STATUS_REDIRECT: u32 = 0xFFD7BA7D; // yellow
-const STATUS_ERROR: u32 = 0xFFE06C75; // red
-const STATUS_PENDING: u32 = 0xFF888888; // dim
-
 /// Status of a network request entry. Includes pending / error states so the
-/// row colour can be picked without parsing strings later.
+/// symbol of a row can be picked without parsing strings later.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum NetStatus {
     Pending,
@@ -61,13 +55,11 @@ impl NetStatus {
             Self::Blocked => String::from("⊘"),
         }
     }
-    pub fn color(&self) -> u32 {
+    pub fn mark(&self) -> ui_lib::Mark {
         match self {
-            Self::Pending => STATUS_PENDING,
-            Self::Cached => STATUS_CACHE,
-            Self::Ok(_) => STATUS_OK,
-            Self::Redirect(_) => STATUS_REDIRECT,
-            Self::ClientError(_) | Self::ServerError(_) | Self::Blocked => STATUS_ERROR,
+            Self::Pending | Self::Cached | Self::Redirect(_) => ui_lib::Mark::None,
+            Self::Ok(_) => ui_lib::Mark::Success,
+            Self::ClientError(_) | Self::ServerError(_) | Self::Blocked => ui_lib::Mark::Error,
         }
     }
 }
@@ -536,7 +528,7 @@ pub fn reset_for_navigation() {
     if st.devtools.open {
         st.devtools.net_grid.set_row_count(0);
         st.devtools.net_grid.set_data_raw(&[]);
-        st.devtools.net_grid.set_cell_colors(&[]);
+        st.devtools.net_grid.set_cell_marks(&[]);
         st.tabs[st.active_tab].debugger.detach();
         st.devtools.sources.clear();
         st.devtools.source_code.set_text("");
@@ -778,7 +770,7 @@ pub fn refresh_network() {
     let search_active = !search_str.is_empty();
 
     let mut buf: Vec<u8> = Vec::new();
-    let mut cell_colors: Vec<u32> = Vec::new();
+    let mut cell_marks: Vec<ui_lib::Mark> = Vec::new();
     let mut shown = 0u32;
     st.devtools.net_rows.clear();
 
@@ -815,15 +807,14 @@ pub fn refresh_network() {
             }
             buf.extend(c.bytes().map(|b| if b < 32 { b' ' } else { b }));
         }
-        // Per-cell text colours: only the Status cell gets a coloured tint;
-        // other cells default to 0 (theme default).
-        cell_colors.extend_from_slice(&[0, e.status.color(), 0, 0, 0]);
+        let none = ui_lib::Mark::None;
+        cell_marks.extend_from_slice(&[none, e.status.mark(), none, none, none]);
         shown += 1;
     }
     let selected = st.tabs[st.active_tab].net_selection;
     st.devtools.net_grid.set_row_count(shown);
     st.devtools.net_grid.set_data_raw(&buf);
-    st.devtools.net_grid.set_cell_colors(&cell_colors);
+    st.devtools.net_grid.set_cell_marks(&cell_marks);
     let row = selected.and_then(|id| st.devtools.net_rows.iter().position(|&n| n == id));
     st.tabs[st.active_tab].net_selection = row.map(|r| st.devtools.net_rows[r]);
     st.devtools
