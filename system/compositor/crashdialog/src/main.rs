@@ -316,12 +316,21 @@ fn main() {
     let tc = anyui::theme::colors();
     // The longest line needs about 460; a small screen gets a narrower dialog.
     let width = DIALOG_W.min(anyui::screen_size().0.saturating_sub(16)).max(460);
+    let text_w = width - TEXT_X as u32 - PAD as u32;
+    let note = t("anyOS captured a diagnostic report for this process.");
+    // Long texts continue on a second line and move the rest down.
+    let second_line = |text: &str, font, size: u32, step| {
+        if anyui::measure_text(text, font, size as u16).0 > text_w { step } else { 0 }
+    };
+    let headline_extra = second_line(&headline, 1, 17, 22);
+    let note_extra = second_line(note, 0, 13, 18);
+    let header_h = HEADER_H + headline_extra + note_extra;
     let win = anyui::Window::new_with_flags(
         &title,
         -1,
         -1,
         width,
-        HEADER_H + FOOTER_H,
+        header_h + FOOTER_H,
         anyui::WIN_FLAG_ALWAYS_ON_TOP
             | anyui::WIN_FLAG_SKIP_TASKBAR
             | anyui::WIN_FLAG_SHADOW
@@ -339,7 +348,7 @@ fn main() {
 
     let header = anyui::View::new();
     header.set_dock(anyui::DOCK_TOP);
-    header.set_size(width, HEADER_H);
+    header.set_size(width, header_h);
     header.set_color(tc.window_bg);
     win.add(&header);
 
@@ -349,14 +358,14 @@ fn main() {
         icon.set_position(PAD, 26);
         header.add(&icon);
     }
-    for (text, y, size, bold, color) in [
-        (headline.as_str(), 28, 17, true, tc.text),
-        (t("anyOS captured a diagnostic report for this process."), 58, 13, false, tc.text),
-        (cause.as_str(), 80, 12, false, tc.text_secondary),
+    for (text, y, h, size, bold, color) in [
+        (headline.as_str(), 28, 24 + headline_extra, 17, true, tc.text),
+        (note, 58 + headline_extra, 20 + note_extra, 13, false, tc.text),
+        (cause.as_str(), 80 + headline_extra + note_extra, 24, 12, false, tc.text_secondary),
     ] {
         let label = anyui::Label::new(text);
-        label.set_position(TEXT_X, y);
-        label.set_size(width - TEXT_X as u32 - PAD as u32, 24);
+        label.set_position(TEXT_X, y as i32);
+        label.set_size(text_w, h);
         label.set_font_size(size);
         if bold {
             label.set_font(1);
@@ -381,7 +390,7 @@ fn main() {
         open = !open;
         details.set_visible(open);
         toggle.set_text(t(if open { "Hide Details" } else { "Show Details" }));
-        win.resize(width, HEADER_H + FOOTER_H + if open { DETAILS_H } else { 0 });
+        win.resize(width, header_h + FOOTER_H + if open { DETAILS_H } else { 0 });
     });
 
     win.on_close(|_| anyui::quit());

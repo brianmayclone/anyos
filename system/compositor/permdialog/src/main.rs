@@ -87,7 +87,11 @@ fn main() {
     let t = anyos_std::i18n::t;
     let tc = ui::theme::colors();
     let list_h = num_active as u32 * ROW_H;
-    let dialog_h = HEADER_H + list_h + FOOTER_H;
+    let title = anyos_std::i18n::tf("Allow access for {}?", &[&t(app_name)]);
+    // A long name continues on a second line and moves the rest down.
+    let extra = if ui::measure_text(&title, 1, 17).0 > CARD_W { 22 } else { 0 };
+    let header_h = HEADER_H + extra;
+    let dialog_h = header_h + list_h + FOOTER_H;
     let flags = ui::WIN_FLAG_BORDERLESS
         | ui::WIN_FLAG_NOT_RESIZABLE
         | ui::WIN_FLAG_ALWAYS_ON_TOP
@@ -112,15 +116,14 @@ fn main() {
     }
     win.add(&icon);
 
-    let title = anyos_std::i18n::tf("Allow access for {}?", &[&t(app_name)]);
     let note = t("You can change this later in Settings.");
-    for (text, y, size, bold, color) in [
-        (title.as_str(), 102, 17, true, tc.text),
-        (note, 130, 12, false, tc.text_secondary),
+    for (text, y, h, size, bold, color) in [
+        (title.as_str(), 102, 24 + extra, 17, true, tc.text),
+        (note, 130 + extra as i32, 24, 12, false, tc.text_secondary),
     ] {
         let label = ui::Label::new(text);
         label.set_position(PAD, y);
-        label.set_size(CARD_W, 24);
+        label.set_size(CARD_W, h);
         label.set_font_size(size);
         if bold {
             label.set_font(1);
@@ -132,7 +135,7 @@ fn main() {
 
     // ── One switch per group, on by default ──
     let card = ui::Card::new();
-    card.set_position(PAD, HEADER_H as i32);
+    card.set_position(PAD, header_h as i32);
     card.set_size(CARD_W, list_h);
     win.add(&card);
     let mut switch_ids = [0u32; PERM_GROUPS.len()];
