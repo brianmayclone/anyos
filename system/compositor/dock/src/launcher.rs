@@ -29,6 +29,8 @@ const TYPE_FROM: i32 = 500;
 const RADIUS: i32 = 24;
 const SEARCH_FONT: u16 = 16;
 const GLYPH: i32 = 18;
+/// Height of a line under an icon.
+const LINE: i32 = 16;
 /// Start of the text behind the magnifying glass.
 const TEXT_X: i32 = 40;
 /// One notch of the wheel.
@@ -41,8 +43,8 @@ const UNKNOWN: i32 = 1 << 20;
 
 struct App {
     path: String,
-    /// The title, cut to the width of a cell.
-    label: String,
+    /// The title on one or two lines as wide as a cell.
+    label: (String, Option<String>),
     names: [String; 2],
     keywords: String,
     icon: Option<Icon>,
@@ -107,7 +109,7 @@ impl Catalog {
             self.apps.push(match old.iter().position(|a| a.path == p.path) {
                 Some(i) => old.swap_remove(i),
                 None => App {
-                    label: crate::fan::shorten(&p.title, CELL.0 as u32 - 6),
+                    label: crate::caption::lines(&p.title, |line| width(line) <= CELL.0 - 6),
                     path: p.path, names: p.names, keywords: p.keywords, icon: None, settled: false,
                 },
             });
@@ -538,6 +540,10 @@ fn faint(share: u32) -> u32 {
     (if is_light() { 0x000000 } else { 0xFFFFFF }) | share << 24
 }
 
+fn width(text: &str) -> i32 {
+    anyos_std::ui::window::font_measure(FONT_ID, FONT_SIZE, text).0 as i32
+}
+
 fn text_dim() -> u32 { faint(if is_light() { 0x8C } else { 0x99 }) }
 
 fn draw_list(l: &mut Launcher, catalog: &Catalog) {
@@ -556,7 +562,7 @@ fn draw_list(l: &mut Launcher, catalog: &Catalog) {
         if *selected == Some(i) {
             list.fill_rounded_rect(c.x + 4, y + 2, c.w as u32 - 8, c.h as u32 - 4, 14, faint(if is_light() { 0x14 } else { 0x1F }));
         }
-        let (x, top) = (c.x + (c.w - ICON) / 2, y + 12);
+        let (x, top) = (c.x + (c.w - ICON) / 2, y + 10);
         match &app.icon {
             Some(icon) => {
                 let tone = if *pressed == Some(i) { Tone::Pressed } else { Tone::Normal };
@@ -564,8 +570,9 @@ fn draw_list(l: &mut Launcher, catalog: &Catalog) {
             }
             None => list.fill_rounded_rect(x + 3, top + 3, ICON as u32 - 6, ICON as u32 - 6, 14, faint(0x18)),
         }
-        let (tw, _) = anyos_std::ui::window::font_measure(FONT_ID, FONT_SIZE, &app.label);
-        list.draw_text(c.x + (c.w - tw as i32) / 2, top + ICON + 9, &app.label, tooltip_text());
+        for (line, row) in [Some(&app.label.0), app.label.1.as_ref()].into_iter().flatten().zip(0..) {
+            list.draw_text(c.x + (c.w - width(line)) / 2, top + ICON + 7 + row * LINE, line, tooltip_text());
+        }
     }
 }
 

@@ -33,6 +33,10 @@ mod tracking;
 mod grouping;
 #[path = "../system/compositor/dock/src/fan_layout.rs"]
 mod fan_layout;
+#[path = "../system/daemons/desktopd/src/label.rs"]
+mod label;
+#[path = "../system/compositor/dock/src/caption.rs"]
+mod caption;
 #[path = "../system/compositor/dock/src/launcher_layout.rs"]
 mod launcher_layout;
 #[path = "../system/compositor/shared/src/window_previews.rs"]

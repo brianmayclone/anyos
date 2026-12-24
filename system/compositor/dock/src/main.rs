@@ -13,6 +13,7 @@ use libanyui_client as anyui;
 anyos_std::entry!(main);
 
 mod artwork;
+mod caption;
 mod config;
 #[path = "../../shared/src/dock_icon.rs"]
 mod dock_icon;
@@ -26,6 +27,8 @@ mod fan_layout;
 mod framebuffer;
 mod grouping;
 mod identity;
+#[path = "../../../daemons/desktopd/src/label.rs"]
+mod label;
 mod launcher;
 mod launcher_layout;
 mod motion;

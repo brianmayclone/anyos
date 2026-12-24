@@ -90,6 +90,7 @@ The change takes effect immediately and applies to the signed-in user.
 | File | Responsibility |
 |---|---|
 | [`launcher.rs`](../system/compositor/dock/src/launcher.rs) | Window, input, animation and drawing of the launcher |
+| [`caption.rs`](../system/compositor/dock/src/caption.rs) | Names on two lines, long words divided between syllables |
 | [`launcher_layout.rs`](../system/compositor/dock/src/launcher_layout.rs) | Places of the programs, arrow keys, search order. No drawing |
 | [`programs.rs`](../system/compositor/dock/src/programs.rs) | Reads programs and icons in a background thread |
 | [`starts.rs`](../system/compositor/dock/src/starts.rs) | Slots between the start of a program and its first window |

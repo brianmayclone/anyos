@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use crate::fan_layout::{Edge, Rect, DOCK_GAP};
 
 pub const PAD: i32 = 20;
-pub const CELL: (i32, i32) = (116, 104);
+pub const CELL: (i32, i32) = (116, 112);
 pub const ICON: i32 = 56;
 pub const SEARCH_H: i32 = 40;
 pub const HEADER_H: i32 = 36;
