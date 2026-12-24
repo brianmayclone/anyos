@@ -340,6 +340,13 @@ fn run() -> Result<()> {
                 _ => Err("usage: avm driver FILE.mod [SOCKET | - [RECORDING]] [--test[=NAME,...]]"),
             }
         }
+        "crash"=>{
+            let tokens = anyos_std::args::tokenize(input);
+            match &tokens[1..] {
+                [file, socket] => driver_test::view_crash(file, socket),
+                _ => Err("usage: avm crash FILE.crash SOCKET"),
+            }
+        }
         "kernel"=>{
             let mut tokens = anyos_std::args::tokenize(input);
             let count = tokens.iter().find_map(|t| t.strip_prefix("--cpus=")).map(|n| n.parse().ok().filter(|n| (1..=16).contains(n)));
@@ -352,7 +359,7 @@ fn run() -> Result<()> {
                 _ => Err("usage: avm kernel DISK.img [SOCKET | - [RECORDING]] [--cpus=N]"),
             }
         }
-        _=>Err("usage: avm info | test | boot --config PATH | driver FILE.mod | kernel DISK.img | linux --kernel FILE [--memory MiB] [--initrd FILE] [--disk FILE] [--append OPTIONS]"),
+        _=>Err("usage: avm info | test | boot --config PATH | driver FILE.mod | kernel DISK.img | crash FILE.crash SOCKET | linux --kernel FILE [--memory MiB] [--initrd FILE] [--disk FILE] [--append OPTIONS]"),
     }
 }
 
@@ -361,7 +368,7 @@ fn main() {
         // These speak to developers, the others also to test scripts.
         let mut args = [0; 1024];
         let args = process::args(&mut args);
-        let developer = args.starts_with("driver") || args.starts_with("kernel");
+        let developer = ["driver", "kernel", "crash"].iter().any(|word| args.starts_with(word));
         println!("{} {}", if developer { "error:" } else { "AVM ERROR" }, message);
         process::exit(1);
     }

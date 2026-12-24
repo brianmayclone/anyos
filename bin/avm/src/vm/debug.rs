@@ -8,7 +8,7 @@
 //! Many processes use the same addresses in user space. Those of a driver test
 //! belong to its test program, whatever process runs at the moment.
 
-use super::{driver::{Event, Library}, smp, VmError, VmExitInfo, VmInstance};
+use super::{driver::{Event, Library}, dump::walk, smp, VmError, VmExitInfo, VmInstance};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{debug::DebugRegs, process};
 use libavm::{AvmVcpu, AVM_DEBUG_ENABLE, AVM_DEBUG_PAGING, AVM_DEBUG_STEP};
@@ -452,7 +452,7 @@ fn set_general(vcpu: &AvmVcpu, r: &[u64; 18]) {
 }
 
 /// The document that `qXfer:libraries` answers with.
-fn libraries(list: &[Library]) -> String {
+pub(super) fn libraries(list: &[Library]) -> String {
     let mut out = String::from("<library-list>");
     for library in list {
         out.push_str(&format!("<library name=\"{}\">", library.name));
@@ -476,28 +476,6 @@ fn guest_debug(vcpu: &AvmVcpu, flags: u32) -> Result<(), VmError> {
 /// Linear address of the next instruction.
 fn pc(vcpu: &AvmVcpu) -> u64 {
     vcpu.sregs().map_or(0, |s| s.cs_base.wrapping_add(s.rip))
-}
-
-/// Follows 64-bit page tables in guest RAM of `size` bytes.
-fn walk(space: u64, addr: u64, size: usize, entry: impl Fn(usize) -> u64) -> Option<usize> {
-    const PLACE: u64 = 0x000f_ffff_ffff_f000;
-    const PRESENT: u64 = 1;
-    const LARGE: u64 = 1 << 7;
-    let mut table = space & PLACE;
-    for shift in [39, 30, 21, 12] {
-        let at = (table + (addr >> shift & 511) * 8) as usize;
-        let e = entry(Some(at).filter(|at| at + 8 <= size)?);
-        if e & PRESENT == 0 {
-            return None;
-        }
-        table = e & PLACE;
-        if shift == 12 || e & LARGE != 0 && shift < 39 {
-            let inside = (1 << shift) - 1;
-            let place = (table & !inside | addr & inside) as usize;
-            return (place < size).then_some(place);
-        }
-    }
-    None
 }
 
 /// Memory as the CPUs see it.
@@ -691,18 +669,4 @@ impl Target for Machine<'_> {
     fn attached(&self) -> bool {
         true
     }
-}
-
-#[test]
-fn addresses_of_a_process_lead_to_memory() {
-    let mut ram = [0u64; 5 * 512];
-    // 0x401234 with small pages, 0x600000 with a large one
-    (ram[512], ram[2 * 512], ram[3 * 512 + 2], ram[3 * 512 + 3]) = (0x2003, 0x3003, 0x4003, 0x20_0083);
-    ram[4 * 512 + 1] = 0x8000_0000_0000_1003;
-    let find = |addr, size| walk(0x1000, addr, size, |place| ram[place / 8]);
-    assert_eq!(find(0x401234, 0x40_0000), Some(0x1234));
-    assert_eq!(find(0x612345, 0x40_0000), Some(0x21_2345));
-    assert_eq!(find(0x612345, 0x20_0000), None);
-    assert_eq!(find(0x402000, 0x40_0000), None);
-    assert_eq!(find(0x401234, 0x4000), None);
 }

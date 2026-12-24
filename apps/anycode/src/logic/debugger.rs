@@ -152,13 +152,15 @@ pub enum Target<'a> {
     Driver { module: &'a str, stop_at_init: bool, tests: Option<&'a str> },
     /// Also in a virtual machine, which starts it from `disk`.
     Kernel { program: &'a str, disk: &'a str, option: &'a str, stop_at_main: bool },
+    /// What a virtual machine kept when the driver or the kernel crashed.
+    Crash { program: &'a str, file: &'a str, kernel: bool },
 }
 
 impl Target<'_> {
     /// The program that GDB connects to.
     pub fn server(&self) -> &'static str {
         match self {
-            Self::Driver { .. } | Self::Kernel { .. } => driver_project::TESTER,
+            Self::Driver { .. } | Self::Kernel { .. } | Self::Crash { .. } => driver_project::TESTER,
             _ => SERVER,
         }
     }
@@ -182,7 +184,7 @@ impl Debugger {
         // Only this user may enter the folder, so nobody else can connect.
         let socket = private_name();
         let native = match target {
-            Target::Launch { program, .. } | Target::Native { program, .. } | Target::Attach { program, .. } | Target::Kernel { program, .. } => program,
+            Target::Launch { program, .. } | Target::Native { program, .. } | Target::Attach { program, .. } | Target::Kernel { program, .. } | Target::Crash { program, .. } => program,
             Target::Driver { module, .. } => module,
         };
         let program = workspace::relative(native, workspace::LINUX)?;
@@ -220,6 +222,7 @@ impl Debugger {
                 };
                 arguments = format!("driver {module} {socket}{option}");
             }
+            Target::Crash { file, .. } => arguments = format!("crash {file} {socket}"),
             Target::Kernel { disk, option, .. } => arguments = format!("kernel {disk} {socket}{option}"),
         }
         if arguments.len() > MOST {
@@ -228,8 +231,8 @@ impl Debugger {
         // A project must not bring its own commands for GDB.
         let tool = LinuxTool::start("gdb", &format!("run --user {GDB} -q -nx --interpreter=mi3"))?;
         let mut gdb = match target {
-            Target::Driver { .. } => Gdb::driver(workspace::LINUX, path::parent(program), &socket, breakpoints),
-            Target::Kernel { .. } => Gdb::kernel(workspace::LINUX, program, &socket, breakpoints),
+            Target::Driver { .. } | Target::Crash { kernel: false, .. } => Gdb::driver(workspace::LINUX, path::parent(program), &socket, breakpoints),
+            Target::Kernel { .. } | Target::Crash { .. } => Gdb::kernel(workspace::LINUX, program, &socket, breakpoints),
             _ => Gdb::new(workspace::LINUX, program, &socket, breakpoints),
         };
         match target {

@@ -64,7 +64,7 @@ was not operated for this list.
 | Debugger | Registers, instructions, memory, GDB console | works | |
 | Debugger | 32-bit programs | works | tested with GDB through `dbgserver`, not from the window of anyCode |
 | Debugger | Attach to a running program of the project, value under the pointer | works | detaching lets the program run on |
-| Debugger | Crash dumps | missing | |
+| Debugger | Crash dumps | works | for drivers and kernels. The test machine keeps its state in a crash, Debug > Examine Last Crash shows variables, callers and memory as they were. Not yet for programs. Tested on AMD-V |
 | Debugger | Native anyOS programs | works | apps made from the template: breakpoints, steps, variables. Functions inside the system libraries have no names |
 | Debugger | Drivers in a test VM | works | breakpoints from the first line of the driver, steps, variables, names of kernel functions, stop at the faulty line of a crash. Tested on AMD-V |
 | Debugger | Kernel in a test VM | works | breakpoints, steps, variables, watches and the call stack down to the first instruction. After a panic it shows the line that caused it. Breakpoints with conditions and Release builds are unchecked here. Tested on AMD-V |

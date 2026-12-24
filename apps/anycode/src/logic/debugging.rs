@@ -11,6 +11,8 @@ use crate::app;
 use crate::ui::{choice_dialog, debug_target_dialog, input_dialog, workloads_dialog};
 use crate::util::path;
 
+/// Extension of the state that `avm` keeps.
+const CRASH: &str = ".crash";
 const TICK: u32 = 40;
 /// Data of one stop is shown together, unless an answer takes this many ticks.
 const PATIENCE: u32 = 12;
@@ -423,10 +425,61 @@ pub fn attach() {
     }
 }
 
+/// The state that a crash of the project's driver or kernel left behind.
+fn last_crash(project: &super::project::Project) -> Option<String> {
+    let log = match &project.driver {
+        Some(name) => String::from(super::driver_project::module(&project.root, name).trim_end_matches(".mod")),
+        None if project.kernel => String::from(super::kernel_project::disk(&project.root).trim_end_matches(".img")),
+        None => return None,
+    };
+    Some(alloc::format!("{log}{CRASH}"))
+}
+
+/// Shows variables and callers as they were at the last crash.
+pub fn examine_last_crash() {
+    let file = app().current_project.as_ref().and_then(last_crash).filter(|f| path::exists(f));
+    if !file.is_some_and(|file| open_crash(&file)) {
+        status(t("There is no crash to examine. A driver or kernel leaves one behind when it crashes in the test machine."));
+    }
+}
+
+/// False if the file is something else.
+pub fn open_crash(file: &str) -> bool {
+    let s = app();
+    let Some(project) = s.current_project.as_ref().filter(|p| file.ends_with(CRASH) && (p.driver.is_some() || p.kernel)) else {
+        return false;
+    };
+    if s.build_process.is_some() || s.debug.active() {
+        status(t("Something else is still running"));
+        return true;
+    }
+    if !ready() {
+        return true;
+    }
+    let program = match &project.driver {
+        Some(name) => super::driver_project::module(&project.root, name),
+        None => {
+            let release = project.active_configuration == super::project::BuildConfiguration::Release;
+            super::kernel_project::program(&project.root, release)
+        }
+    };
+    let changed = |file: &str| {
+        let mut info = [0; 7];
+        (anyos_std::fs::stat(file, &mut info) == 0).then_some(info[6])
+    };
+    let rebuilt = changed(&program) > changed(file);
+    begin_session(Target::Crash { program: &program, file, kernel: project.kernel });
+    if rebuilt {
+        note(t("It was built again after this crash. Lines and variables may not match."));
+    }
+    true
+}
+
 fn begin_session(target: Target) {
     let s = app();
     let attaching = matches!(target, Target::Attach { .. });
     let server = target.server();
+    let crash = matches!(target, Target::Crash { .. });
     let machine = matches!(target, Target::Driver { .. } | Target::Kernel { .. });
     let Some((session, arguments)) = Debugger::start(target, &s.debug.breakpoints) else {
         status(t("The debugger cannot start. The path or the arguments may be too long."));
@@ -458,6 +511,7 @@ fn begin_session(target: Target) {
     s.output.show_output();
     commands::switch_sidebar_view(3);
     status(match (attaching, machine) {
+        _ if crash => t("Opening the crash"),
         (true, _) => t("Attaching to the program"),
         (_, true) => t("Starting the test machine"),
         _ => t("Starting the program"),

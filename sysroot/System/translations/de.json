@@ -4237,5 +4237,10 @@
   "Saved {}": "{} gespeichert",
   "Code of {}": "Code von {}",
   "Firmware and programs": "Firmware und Programme",
+  "Examine Last Crash": "Letzten Absturz untersuchen",
+  "Opening the crash": "Absturz wird geöffnet",
+  "It was built again after this crash. Lines and variables may not match.": "Seit diesem Absturz wurde neu gebaut. Zeilen und Variablen passen möglicherweise nicht.",
+  "There is no crash to examine. A driver or kernel leaves one behind when it crashes in the test machine.": "Es gibt keinen Absturz zu untersuchen. Er bleibt erhalten, wenn ein Treiber oder Kernel in der Testmaschine abstürzt.",
+  "\"Examine Last Crash\" in the Debug menu shows the variables at that moment.": "„Letzten Absturz untersuchen“ im Menü „Debug“ zeigt die Variablen in diesem Moment.",
   "Building": "Wird erstellt"
 }

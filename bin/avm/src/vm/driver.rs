@@ -46,6 +46,8 @@ pub(super) struct DriverTest {
     pub returns: Vec<u64>,
     /// Which kernel code failed last, and its callers.
     pub crash: Vec<u64>,
+    /// The machine at that moment, for a dump.
+    pub state: Option<super::dump::Facts>,
     /// Something failed whose stack is not read yet. Later another processor
     /// may run, or the memory may be gone.
     pub fresh: bool,

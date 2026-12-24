@@ -152,6 +152,14 @@ GDB learns where the driver is before its first instruction runs. When kernel
 code fails, the machine stops at the faulty instruction. The names of the
 kernel's functions are in `kernel.sym`, next to the driver.
 
+When the kernel or a driver crashes and no debugger is there, `avm driver` and
+`avm kernel` keep the state in `NAME.crash` next to the log: the registers, all
+memory that is not empty and the places of the drivers. `avm crash FILE.crash
+SOCKET` shows it to GDB as a machine that has just failed. It cannot continue
+or be changed. The registers are those of the processor that failed. Those for
+floating-point numbers are not kept. The file contains whatever was in the
+memory of the test machine. `bin/avm/src/vm/dump.rs` describes the format.
+
 `avm driver FILE.mod - RECORDING` writes down what happens from the moment the
 driver is loaded: every millisecond where the processor is and who has called
 that, and every access to the training device, its interrupts and mistakes, and

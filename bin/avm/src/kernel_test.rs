@@ -35,8 +35,9 @@ pub fn run(disk: &str, socket: Option<&str>, recording: &str, cpus: u32) -> Resu
         record = Some(inst.record(recording, false).ok_or("the recording cannot be written")?);
     }
     let mut log = DriverLog::kernel();
-    let mut file = fs::File::create(&format!("{}.log", disk.trim_end_matches(".img"))).ok();
-    let result = drive(&mut inst, debugger.as_mut(), &mut log, file.as_mut(), record.as_mut());
+    let everything = format!("{}.log", disk.trim_end_matches(".img"));
+    let mut file = fs::File::create(&everything).ok();
+    let result = drive(&mut inst, debugger.as_mut(), &mut log, &everything, file.as_mut(), record.as_mut());
     if let Some(debugger) = &mut debugger {
         debugger.ended();
     }
@@ -53,6 +54,7 @@ fn drive(
     inst: &mut VmInstance,
     mut debugger: Option<&mut Debugger>,
     log: &mut DriverLog,
+    everything: &str,
     mut file: Option<&mut fs::File>,
     mut record: Option<&mut fs::File>,
 ) -> Result<()> {
@@ -90,6 +92,7 @@ fn drive(
         }
         if over && log.crashed {
             fs::write(1, inst.crash_places().as_bytes());
+            crate::driver_test::save_crash(inst, everything, None);
         }
         if asked || over {
             return Ok(());

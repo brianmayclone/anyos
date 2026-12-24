@@ -1195,7 +1195,7 @@ pub fn design_current_file() {
 
 pub fn open_file(file_path: &str) {
     clear_designer_drag_state();
-    if super::profiling::open_file(file_path) {
+    if super::profiling::open_file(file_path) || debugging::open_crash(file_path) {
         return;
     }
 

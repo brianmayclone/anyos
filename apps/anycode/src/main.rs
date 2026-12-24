@@ -464,6 +464,8 @@ fn build_and_run(
         .item(78, t("Remove All Breakpoints"), 0)
         .separator()
         .item(79, t("Program and Arguments..."), 0)
+        .item(85, t("Examine Last Crash"), 0)
+        .separator()
         .item(82, t("Record Performance"), 0)
         .item(84, t("Open Recording..."), 0)
         .end_menu()

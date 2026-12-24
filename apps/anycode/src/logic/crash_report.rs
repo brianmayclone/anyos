@@ -122,6 +122,9 @@ fn poll() {
     for place in &found {
         s.output.append_line(&alloc::format!("  {}  {}:{}", short_name(&place.function), path::basename(&place.file), place.line));
     }
+    if !crash.program {
+        s.output.append_line(t("\"Examine Last Crash\" in the Debug menu shows the variables at that moment."));
+    }
     s.diagnostics.diagnostics.retain(|d| {
         d.message != crash::MESSAGE && d.message != crash::KERNEL_MESSAGE && !d.message.starts_with(crash::PROGRAM_MESSAGE)
     });

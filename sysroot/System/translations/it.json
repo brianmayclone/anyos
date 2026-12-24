@@ -2127,5 +2127,10 @@
   "Saved {}": "{} salvato",
   "Code of {}": "Codice di {}",
   "Firmware and programs": "Firmware e programmi",
+  "Examine Last Crash": "Esamina l’ultimo arresto anomalo",
+  "Opening the crash": "Apertura dell’arresto anomalo",
+  "It was built again after this crash. Lines and variables may not match.": "Dopo questo arresto è stata eseguita una nuova compilazione. Righe e variabili potrebbero non corrispondere.",
+  "There is no crash to examine. A driver or kernel leaves one behind when it crashes in the test machine.": "Nessun arresto da esaminare. Viene conservato quando un driver o un kernel si arresta nella macchina di prova.",
+  "\"Examine Last Crash\" in the Debug menu shows the variables at that moment.": "«Esamina l’ultimo arresto anomalo» nel menu Debug mostra le variabili in quel momento.",
   "Building": "Compilazione in corso"
 }

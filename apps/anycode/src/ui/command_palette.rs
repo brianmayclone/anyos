@@ -198,6 +198,7 @@ impl CommandPalette {
             (184, "Remove All Breakpoints", "Debug", ""),
             (185, "Program and Arguments...", "Debug", ""),
             (187, "Attach to Running Program...", "Debug", ""),
+            (219, "Examine Last Crash", "Debug", ""),
             (188, "Record Performance", "Debug", ""),
             (218, "Open Recording...", "Debug", ""),
             (116, "Analyze Active File", "Analyze", ""),

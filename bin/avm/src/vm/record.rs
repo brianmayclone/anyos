@@ -202,6 +202,17 @@ pub(super) fn chain(vm: &VmInstance, rip: u64, rbp: u64, rsp: u64) -> Vec<u64> {
     out
 }
 
+/// Keeps the registers, those of the processor if the kernel has not sent any.
+#[cfg(not(target_os = "linux"))]
+fn remember(vm: &mut VmInstance, sent: Option<[u64; 18]>) {
+    let vcpu = vm.processors[vm.vcpu_id as usize].vcpu();
+    let (Ok(r), Ok(s)) = (vcpu.regs(), vcpu.sregs()) else { return };
+    let regs = sent.unwrap_or([
+        r.rax, r.rbx, r.rcx, r.rdx, r.rsi, r.rdi, r.rbp, s.rsp, r.r8, r.r9, r.r10, r.r11, r.r12, r.r13, r.r14, r.r15, s.rip, s.rflags,
+    ]);
+    vm.driver_test.state = Some(super::dump::Facts { regs, space: s.cr3, panic: sent.is_none(), ..Default::default() });
+}
+
 /// Remembers where the kernel or the test program fails, at that moment.
 #[cfg(not(target_os = "linux"))]
 pub(super) fn failed(vm: &mut VmInstance) {
@@ -211,8 +222,14 @@ pub(super) fn failed(vm: &mut VmInstance) {
     }
     let (at, frame, top) = match vm.driver_test.event {
         Some(Event::Trap { at, frame, top, .. }) => (at, frame, top),
-        Some(Event::Fault(r)) => return vm.driver_test.crash = chain(vm, r[16], r[6], r[7]),
-        Some(Event::Panic) => return vm.driver_test.crash = position(vm),
+        Some(Event::Fault(r)) => {
+            remember(vm, Some(r));
+            return vm.driver_test.crash = chain(vm, r[16], r[6], r[7]);
+        }
+        Some(Event::Panic) => {
+            remember(vm, None);
+            return vm.driver_test.crash = position(vm);
+        }
         _ => return,
     };
     // Nothing is ever in the first page.

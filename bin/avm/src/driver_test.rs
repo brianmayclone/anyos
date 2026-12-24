@@ -117,6 +117,26 @@ pub fn run(file: &str, socket: Option<&str>, recording: &str, test: Option<&str>
     Ok(())
 }
 
+/// Next to the complete log, for `avm crash`. The names of the kernel's
+/// functions come from `symbols`, unless it is the kernel that was built.
+pub fn save_crash(inst: &avm::vm::VmInstance, log: &str, symbols: Option<&str>) {
+    let file = format!("{}.crash", log.trim_end_matches(".log"));
+    if !inst.save_crash(&file) {
+        return;
+    }
+    if let (Some(symbols), Some((folder, _))) = (symbols, file.rsplit_once('/')) {
+        libzip_client::gzip_decompress_file(symbols, &format!("{folder}/kernel.sym"));
+    }
+    println!("The state at the crash is in {}", file);
+}
+
+/// `avm crash FILE.crash SOCKET`. The debugger finds the machine as it was.
+pub fn view_crash(file: &str, socket: &str) -> Result<()> {
+    let data = fs::read_to_vec(file).map_err(|_| "cannot read this file")?;
+    let dump = avm::vm::dump::Dump::parse(data).ok_or("this file is not from a crash")?;
+    avm::vm::dump::serve(dump, socket).ok_or("cannot wait for a debugger there")
+}
+
 fn drive(
     inst: &mut avm::vm::VmInstance,
     mut debugger: Option<&mut Debugger>,
@@ -176,6 +196,7 @@ fn drive(
         }
         if over {
             fs::write(1, inst.crash_places().as_bytes());
+            save_crash(inst, everything, Some(SYMBOLS));
         }
         if ends {
             if log.program_crashed {

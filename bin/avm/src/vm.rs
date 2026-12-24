@@ -8,6 +8,7 @@ mod assessment;
 #[cfg(not(target_os = "linux"))]
 mod debug;
 mod driver;
+pub mod dump;
 mod bootstrap;
 mod exit_reason;
 mod firmware;
@@ -199,6 +200,12 @@ impl VmInstance {
             return String::new();
         }
         driver::crash_places(&self.driver_test.crash, &self.driver_test.libraries)
+    }
+
+    /// Keeps the state of the guest at the crash of its kernel in a file.
+    #[cfg(not(target_os = "linux"))]
+    pub fn save_crash(&self, file: &str) -> bool {
+        dump::save(self, file)
     }
 
     /// The same after a crash of the test program.
