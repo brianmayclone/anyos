@@ -43,6 +43,7 @@ typedef NS_ENUM(NSUInteger, NSToolbarSizeMode) { NSToolbarSizeModeDefault, NSToo
 - (void)insertItemWithItemIdentifier:(NSToolbarItemIdentifier)i atIndex:(NSInteger)n; - (void)removeItemAtIndex:(NSInteger)n; - (void)runCustomizationPalette:(nullable id)s; - (void)validateVisibleItems;
 @end
 typedef NSInteger NSToolbarItemVisibilityPriority;
+@class NSSearchField;
 @interface NSToolbarItem : NSObject <NSCopying>
 - (instancetype)initWithItemIdentifier:(NSToolbarItemIdentifier)i;
 @property (readonly, copy) NSToolbarItemIdentifier itemIdentifier;
@@ -118,5 +119,16 @@ APPKIT_EXTERN NSNotificationName const NSPopoverWillShowNotification, NSPopoverD
 @property BOOL animates;
 @property (readonly, getter=isShown) BOOL shown;
 - (void)showRelativeToRect:(NSRect)r ofView:(NSView *)v preferredEdge:(NSRectEdge)e; - (void)performClose:(nullable id)s; - (void)close;
+@end
+// A button of the toolbar that opens a menu, and a field to search.
+@interface NSMenuToolbarItem : NSToolbarItem
+@property (strong) NSMenu *menu;
+@property BOOL showsIndicator;
+@end
+@interface NSSearchToolbarItem : NSToolbarItem
+@property (strong) NSSearchField *searchField;
+@property BOOL resignsFirstResponderWithCancel;
+@property CGFloat preferredWidthForSearchField;
+- (void)beginSearchInteraction; - (void)endSearchInteraction;
 @end
 NS_ASSUME_NONNULL_END

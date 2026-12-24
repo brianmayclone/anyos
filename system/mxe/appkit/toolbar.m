@@ -103,6 +103,10 @@ VALUE(NSInteger, selectedIndex, setSelectedIndex, _index)
 - (id)init { if ((self = [super init])) { _where = NSLayoutAttributeBottom; _adjusts = YES; } return self; }
 VALUE(NSLayoutAttribute, layoutAttribute, setLayoutAttribute, _where) VALUE(CGFloat, fullScreenMinHeight, setFullScreenMinHeight, _full) VALUE(BOOL, automaticallyAdjustsSize, setAutomaticallyAdjustsSize, _adjusts)
 - (BOOL)isHidden { return _off; } - (void)setHidden:(BOOL)y { if (_off == y) return; _off = y; [[self view] setHidden:y]; [[[self view] window] _bars]; }
+- (void)removeFromParentViewController {
+  NSWindow *w = [[self view] window]; NSUInteger i = [[w titlebarAccessoryViewControllers] indexOfObjectIdenticalTo:self];
+  if (w && i != NSNotFound) [w removeTitlebarAccessoryViewControllerAtIndex:(NSInteger)i]; else [super removeFromParentViewController];
+}
 @end
 
 @interface MXEStrip : NSView
@@ -155,6 +159,9 @@ NAMED(NSPopoverWillShowNotification, "NSPopoverWillShowNotification") NAMED(NSPo
 @implementation MXEPopoverWindow
 - (BOOL)canBecomeKeyWindow { return YES; } - (BOOL)canBecomeMainWindow { return NO; }
 - (void)keyDown:(NSEvent *)e { if ([[e characters] isEqual:@"\x1b"]) [_popover performClose:nil]; }
+@end
+@implementation NSPopover (NSDetaching)
+- (BOOL)isDetached { return NO; }
 @end
 @implementation NSPopover { id _delegate; NSViewController *_controller; NSPopoverBehavior _behavior; NSSize _size; NSRect _rect; BOOL _still, _closing; MXEPopoverWindow *_panel; }
 - (void)dealloc { [self _gone]; [_controller release]; [super dealloc]; }

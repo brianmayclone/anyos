@@ -7,3 +7,8 @@ NAME(kCFProxyHostNameKey, "kCFProxyHostNameKey") NAME(kCFProxyPasswordKey, "kCFP
 CFDictionaryRef CFNetworkCopySystemProxySettings(void) { return CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks); }
 CFArrayRef CFNetworkCopyProxiesForURL(CFURLRef u, CFDictionaryRef s) { return (CFArrayRef)[[NSArray alloc] initWithObjects:[NSDictionary dictionaryWithObject:(id)kCFProxyTypeNone forKey:(id)kCFProxyTypeKey], nil]; }
 CFRunLoopSourceRef CFNetworkExecuteProxyAutoConfigurationURL(CFURLRef a, CFURLRef u, void *f, void *c) { return NULL; }
+NAME(kCFProxyAutoConfigurationJavaScriptKey, "kCFProxyAutoConfigurationJavaScriptKey") NAME(kCFProxyTypeAutoConfigurationJavaScript, "kCFProxyTypeAutoConfigurationJavaScript")
+CFRunLoopSourceRef CFNetworkExecuteProxyAutoConfigurationScript(CFStringRef s, CFURLRef u, void *f, void *c) { return NULL; }
+// The assistant that looks for problems of the network does not exist.
+CFTypeRef CFNetDiagnosticCreateWithURL(CFAllocatorRef a, CFURLRef u) { return u ? CFRetain(u) : NULL; }
+SInt32 CFNetDiagnosticDiagnoseProblemInteractively(CFTypeRef d) { return -66560; }

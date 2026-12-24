@@ -71,6 +71,20 @@ typedef NSString *NSNibName;
 @property (getter=isHighlighted) BOOL highlighted;
 - (instancetype)initTextCell:(NSString *)s;
 @end
+@class NSText, NSEvent;
+@interface NSCell (NSLines)
+@property NSLineBreakMode lineBreakMode;
+@property BOOL wraps, usesSingleLineMode, truncatesLastVisibleLine;
+@property (getter=isScrollable) BOOL scrollable;
+@end
+typedef NS_OPTIONS(NSUInteger, NSCellHitResult) { NSCellHitNone, NSCellHitContentArea = 1, NSCellHitEditableTextArea = 2, NSCellHitTrackableArea = 4 };
+@interface NSCell (NSEditing)
+- (void)editWithFrame:(NSRect)r inView:(NSView *)v editor:(NSText *)t delegate:(nullable id)d event:(nullable NSEvent *)e;
+- (void)selectWithFrame:(NSRect)r inView:(NSView *)v editor:(NSText *)t delegate:(nullable id)d start:(NSInteger)s length:(NSInteger)n;
+- (void)endEditing:(NSText *)t;
+- (NSText *)setUpFieldEditorAttributes:(NSText *)t;
+- (NSCellHitResult)hitTestForEvent:(NSEvent *)e inRect:(NSRect)r ofView:(NSView *)v;
+@end
 @interface NSActionCell : NSCell
 @end
 @interface NSTextFieldCell : NSActionCell
@@ -123,7 +137,12 @@ typedef NSString *NSNibName;
 @property (copy) NSString *label;
 @property (strong, nullable) NSView *view;
 @end
+typedef NS_ENUM(NSUInteger, NSTabViewType) { NSTopTabsBezelBorder, NSLeftTabsBezelBorder, NSBottomTabsBezelBorder, NSRightTabsBezelBorder, NSNoTabsBezelBorder, NSNoTabsLineBorder, NSNoTabsNoBorder };
 @interface NSTabView : NSView
+@property NSTabViewType tabViewType;
+@property (readonly) NSRect contentRect;
+- (NSInteger)indexOfTabViewItem:(NSTabViewItem *)i; - (NSInteger)indexOfTabViewItemWithIdentifier:(id)k; - (NSTabViewItem *)tabViewItemAtIndex:(NSInteger)n;
+- (void)removeTabViewItem:(NSTabViewItem *)i; - (void)insertTabViewItem:(NSTabViewItem *)i atIndex:(NSInteger)n;
 @property (copy) NSArray<NSTabViewItem *> *tabViewItems;
 @property (readonly, nullable) NSTabViewItem *selectedTabViewItem;
 @property (assign, nullable) id delegate;

@@ -16,6 +16,10 @@ from run import check
 
 GUEST = "/System/var/lxe/rootfs/opt/mxe"
 NATIVE = "/Users/Shared/mxe"
+# The own test programs, see system/mxe/libraries.py.
+TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
+         "values", "editor", "panel", "layout", "layers", "network", "remote", "curl", "signals", "faults",
+         "share", "sound", "more", "video", "drag", "print", "service", "libs")
 ACCESS = "/tmp/mxe-access"
 
 # Shell commands for programs that --program may supply, and their output.
@@ -83,11 +87,11 @@ def main():
         files += [(path, f"{GUEST}/root/{name}") for path, name in libraries]
         # Linux programs do not see the fonts of anyOS.
         files += [(font, f"{GUEST}/fonts/{font.name}") for font in sorted((Path(__file__).resolve().parents[2] / "sysroot/System/fonts").glob("[ij]*.ttf"))]
-        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "network", "remote", "curl", "signals", "share", "sound", "more", "video", "drag", "print", "service", "libs")]
+        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("libcxx-test.dylib", *TESTS)]
     if args.command:
         files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
         if libraries:
-            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "network", "remote", "curl", "signals", "share", "sound", "more", "video", "drag", "print", "service", "libs")]
+            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("libcxx-test.dylib", *TESTS)]
             files.append((Path(__file__).resolve().parents[1] / "mxe/shell.sh", f"{NATIVE}/shell.sh"))
         files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
                   (args.command.resolve(strict=True), "/System/bin/mxe")]
@@ -110,7 +114,7 @@ def main():
                    ("mac appkit | grep -i -e checks -e fail", "88 checks, 0 failures"),
                    ("mac nib | grep -i -e checks -e fail", "87 checks, 0 failures"),
                    ("mac table | grep -i -e checks -e fail", "57 checks, 0 failures"),
-                   ("mac image | grep -i -e checks -e fail", "image: 59 checks, 0 failures"),
+                   ("mac image | grep -i -e checks -e fail", "image: 62 checks, 0 failures"),
                    ("mac editor | grep -i -e checks -e fail", "editor: 31 checks, 0 failures"),
                    ("mac panel | grep -i -e checks -e fail", "panel: 18 checks, 0 failures"),
                    ("mac layout | grep -i -e checks -e fail", "layout: 63 checks, 0 failures"),
@@ -124,7 +128,9 @@ def main():
                    ("mac libs | grep -i -e checks -e fail", "libs: 37 checks, 0 failures"),
                    ("mac sound | grep -i -e checks -e fail", "sound: 53 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
-                   ("mac more | grep -i -e checks -e fail", "more: 65 checks, 0 failures"),
+                   ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 86 checks, 0 failures"),
+                   ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
     checks += [item for name in programs for item in WORK[name]]
     # One script in the guest: typed commands are slow and lose quotes.
@@ -153,7 +159,8 @@ def main():
                             f"mxe run {NATIVE}/access put {GUEST}/b",
                             "lxe run /bin/sh /opt/mxe/shared.sh has b",
                             f"mxe run {NATIVE}/abi-chained",
-                            *([f"mxe run {NATIVE}/cxx", f"mxe run {NATIVE}/objc", f"mxe run {NATIVE}/dispatch", f"mxe run {NATIVE}/foundation", f"mxe run {NATIVE}/graphics", f"mxe run {NATIVE}/text", f"mxe run {NATIVE}/appkit", f"mxe run {NATIVE}/nib", f"mxe run {NATIVE}/table", f"mxe run {NATIVE}/image", f"mxe run {NATIVE}/editor", f"mxe run {NATIVE}/panel", f"mxe run {NATIVE}/layout", f"mxe run {NATIVE}/layers", f"mxe run {NATIVE}/network", f"mxe run {NATIVE}/remote", f"mxe run {NATIVE}/curl", f"mxe run {NATIVE}/signals", f"mxe run {NATIVE}/share", f"mxe run {NATIVE}/sound", f"mxe run {NATIVE}/drag", f"mxe run {NATIVE}/print", f"mxe run {NATIVE}/service", f"mxe run {NATIVE}/libs", f"mxe run /System/mxe/root/bin/sh {NATIVE}/shell.sh"] if libraries else [])):
+                            *([f"mxe run {NATIVE}/{name}" for name in TESTS if name not in ("more", "video")]
+                              + [f"mxe run /System/mxe/root/bin/sh {NATIVE}/shell.sh"] if libraries else [])):
                 start = guest.log.stat().st_size
                 try:
                     native[command] = guest.command(command, 40).decode(errors="replace")

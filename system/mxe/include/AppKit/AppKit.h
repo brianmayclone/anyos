@@ -19,3 +19,5 @@
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSInput.h>
 #import <AppKit/NSPrinting.h>
+#import <AppKit/NSValueViews.h>
+#import <AppKit/NSPromises.h>

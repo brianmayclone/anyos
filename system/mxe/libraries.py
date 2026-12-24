@@ -376,7 +376,7 @@ class Builder:
         appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/AppKit".lstrip("/")
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/ImageIO".lstrip("/")
         layers, surface, opengl = (self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface", "OpenGL"))
-        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "cells", "drag", "print", "opengl"):
+        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "cells", "values", "drag", "print", "opengl"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, opengl, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, opengl, appkit]), "-o", out / name)
         sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
@@ -399,7 +399,7 @@ class Builder:
         parts = self.objects("test", [source / "libs.c"], ["-I", HERE / "xml", "-I", party / "libxml2/include", "-I", party / "libxslt", "-I", party / "sqlite",
                              "-I", HERE / "ffi", "-I", party / f"libffi/src/{'aarch64' if ARCH == 'arm64' else 'x86'}", *self.system])
         run("ld64.lld", *common, *parts, *libs, self.libsystem(parts, libs), "-o", out / "libs")
-        for name in ("signals", "share", "fork", "more"):
+        for name in ("signals", "faults", "share", "fork", "more"):
             parts = self.objects("test", [source / f"{name}.c"], self.system)
             run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / name)
 

@@ -123,7 +123,11 @@ static int64_t whole(Value *v) { return !v || v->kind == VALUE_BYTES || v->kind 
 @interface NSNibOutletConnector : NSNibConnector
 @end
 @implementation NSNibOutletConnector
-- (void)_connect { if (_source && _label) [_source setValue:_destination forKey:_label]; }
+// The object may answer to the setter without having the method, as proxies do.
+- (void)_connect {
+  if (!_source || ![_label length]) return; SEL s = NSSelectorFromString([NSString stringWithFormat:@"set%@%@:", [[_label substringToIndex:1] uppercaseString], [_label substringFromIndex:1]]);
+  if ([_source respondsToSelector:s]) [_source performSelector:s withObject:_destination]; else [_source setValue:_destination forKey:_label];
+}
 @end
 @interface NSNibControlConnector : NSNibConnector
 @end

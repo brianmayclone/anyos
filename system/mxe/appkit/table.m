@@ -52,6 +52,9 @@ VALUE(NSTableViewColumnAutoresizingStyle, columnAutoresizingStyle, setColumnAuto
 // Rows of a sidebar have the size that the user has chosen for all of them, here the middle one.
 - (NSInteger)rowSizeStyle { return _sizes; } - (void)setRowSizeStyle:(NSInteger)n { _sizes = n; if (n) [self setRowHeight:n == 1 ? 24 : n == 3 ? 32 : 28]; } VALUE(NSInteger, style, setStyle, _look)
 #define KEPT(type, get, set, field, how) - (type)get { return field; } - (void)set:(type)v { if (v != field) { [field autorelease]; field = [v how]; } }
+// The header of the desktop has its own arrow for the order.
+- (NSImage *)indicatorImageInTableColumn:(NSTableColumn *)c { return objc_getAssociatedObject(c, @selector(indicatorImageInTableColumn:)); }
+- (void)setIndicatorImage:(NSImage *)i inTableColumn:(NSTableColumn *)c { if (c) objc_setAssociatedObject(c, @selector(indicatorImageInTableColumn:), i, OBJC_ASSOCIATION_RETAIN); }
 KEPT(NSColor *, backgroundColor, setBackgroundColor, _back, copy) KEPT(NSColor *, gridColor, setGridColor, _grid, copy) KEPT(NSString *, autosaveName, setAutosaveName, _saved, copy) KEPT(NSView *, cornerView, setCornerView, _corner, retain)
 - (NSTableHeaderView *)headerView { return _header; } - (void)setHeaderView:(NSTableHeaderView *)h { if (h != _header) { [_header autorelease]; _header = [h retain]; [h setTableView:self]; } control_set(self, SET_HEADER_HEIGHT, h ? 28 : 0); }
 - (CGFloat)rowHeight { return _height; } - (void)setRowHeight:(CGFloat)h { _height = h; control_set(self, SET_ROW_HEIGHT, [self _pitch]); } - (int)_pitch { return (int)fmax(20, lround(_height + _spacing.height)); } - (BOOL)allowsMultipleSelection { return _many; } - (void)setAllowsMultipleSelection:(BOOL)y { _many = y; control_set(self, SET_MULTIPLE, y); }

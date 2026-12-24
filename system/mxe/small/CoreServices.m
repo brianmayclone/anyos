@@ -85,3 +85,11 @@ OSStatus UCCompareTextDefault(UInt32 options, const UniChar *a, unsigned long n,
 }
 OSStatus LSOpenCFURLRef(CFURLRef u, CFURLRef *out) { LaunchSpec s = {.items = u ? (CFArrayRef)[NSArray arrayWithObject:(id)u] : NULL}; return u ? LSOpenFromURLSpec(&s, out) : -50; }
 NAME(kMDItemAuthors, "kMDItemAuthors") NAME(kMDItemDescription, "kMDItemDescription") NAME(kMDItemKeywords, "kMDItemKeywords") NAME(kMDItemKind, "kMDItemKind") NAME(kMDItemTitle, "kMDItemTitle")
+
+// Names of the computer, of files and their kinds; programs for files are chosen by the desktop.
+CFStringRef CSCopyMachineName(void) { return (CFStringRef)[[[NSProcessInfo processInfo] hostName] copy]; }
+OSStatus LSCopyKindStringForTypeInfo(UInt32 t, UInt32 c, CFStringRef x, CFStringRef *out) { if (out) *out = x ? CFStringCreateWithFormat(NULL, NULL, CFSTR("%@ file"), [(NSString *)x uppercaseString]) : CFStringCreateCopy(NULL, CFSTR("Document")); return 0; }
+OSStatus LSGetApplicationForInfo(UInt32 t, UInt32 c, CFStringRef x, UInt32 r, void *f, CFURLRef *u) { if (u) *u = NULL; return -10814; }
+OSStatus LSRegisterURL(CFURLRef u, Boolean y) { return 0; }
+CFTypeRef LSSharedFileListItemCopyProperty(CFTypeRef i, CFStringRef k) { return NULL; }
+CFURLRef LSSharedFileListItemCopyResolvedURL(CFTypeRef i, UInt32 f, CFErrorRef *e) { if (e) *e = NULL; return NULL; }

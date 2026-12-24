@@ -40,7 +40,8 @@ static NSArray *data_reps(NSData *d) { if ([d length] > 8 && !memcmp([d bytes], 
 - (void)dealloc { CGImageRelease(_image); if (_own) free(_data); [super dealloc]; }
 - (id)initWithCGImage:(CGImageRef)i { if (!i) { [self release]; return nil; } if ((self = [super init])) { _image = CGImageRetain(i); NSInteger w = (NSInteger)CGImageGetWidth(i), h = (NSInteger)CGImageGetHeight(i); CGImageAlphaInfo a = CGImageGetAlphaInfo(i); [self setPixelsWide:w]; [self setPixelsHigh:h]; [self setSize:NSMakeSize(w, h)]; [self setBitsPerSample:(NSInteger)CGImageGetBitsPerComponent(i)]; [self setAlpha:a != kCGImageAlphaNone && a != kCGImageAlphaNoneSkipFirst && a != kCGImageAlphaNoneSkipLast]; [self setColorSpaceName:NSCalibratedRGBColorSpace]; _row = (NSInteger)CGImageGetBytesPerRow(i); _depth = (NSInteger)CGImageGetBitsPerPixel(i); _samples = [self hasAlpha] ? 4 : 3; } return self; }
 + (NSArray *)imageRepsWithData:(NSData *)d {
-  CGImageSourceRef s = d ? CGImageSourceCreateWithData((CFDataRef)d, NULL) : NULL; if (!s) return nil; NSMutableArray *a = [NSMutableArray array]; for (size_t i = 0; i < CGImageSourceGetCount(s); i++) { CGImageRef m = CGImageSourceCreateImageAtIndex(s, i, NULL); if (!m) continue; NSBitmapImageRep *r = [[self alloc] initWithCGImage:m]; [a addObject:r]; [r release]; CGImageRelease(m); } CFRelease(s); return [a count] ? a : nil;
+  CGImageSourceRef s = d ? CGImageSourceCreateWithData((CFDataRef)d, NULL) : NULL; if (!s) return nil; NSMutableArray *a = [NSMutableArray array]; for (size_t i = 0; i < CGImageSourceGetCount(s); i++) { CGImageRef m = CGImageSourceCreateImageAtIndex(s, i, NULL); if (!m) continue; NSBitmapImageRep *r = [[self alloc] initWithCGImage:m]; NSDictionary *k = [(NSDictionary *)CGImageSourceCopyPropertiesAtIndex(s, i, NULL) autorelease]; double dots = [[k objectForKey:(id)kCGImagePropertyDPIWidth] doubleValue];
+    if (dots > 0) [r setSize:NSMakeSize([r pixelsWide] * 72 / dots, [r pixelsHigh] * 72 / dots)]; [a addObject:r]; [r release]; CGImageRelease(m); } CFRelease(s); return [a count] ? a : nil;
 }
 + (id)imageRepWithData:(NSData *)d { return [[[self alloc] initWithData:d] autorelease]; }
 - (id)initWithData:(NSData *)d { NSBitmapImageRep *r = [[NSBitmapImageRep imageRepsWithData:d] firstObject]; return [self initWithCGImage:r ? r->_image : NULL]; }
@@ -122,7 +123,7 @@ static NSImage *sign(NSString *n) {
   return nil;
 }
 static NSImage *file(NSBundle *b, NSString *n) {
-  NSString *e = [n pathExtension]; NSArray *types = [NSArray arrayWithObjects:@"png", @"icns", @"jpg", @"jpeg", @"gif", @"webp", @"bmp", @"ico", @"pdf", nil]; NSString *p = [types containsObject:[e lowercaseString]] ? [b pathForResource:[n stringByDeletingPathExtension] ofType:e] : nil;
+  NSString *e = [n pathExtension]; NSArray *types = [NSArray arrayWithObjects:@"png", @"icns", @"jpg", @"jpeg", @"gif", @"webp", @"bmp", @"ico", @"pdf", @"tiff", @"tif", nil]; NSString *p = [types containsObject:[e lowercaseString]] ? [b pathForResource:[n stringByDeletingPathExtension] ofType:e] : nil;
   for (NSString *t in types) { if (p) break; p = [b pathForResource:n ofType:t]; if (!p) p = [b pathForResource:[n stringByAppendingString:@"@2x"] ofType:t]; } return p ? [[[NSImage alloc] initWithContentsOfFile:p] autorelease] : nil;
 }
 // Most programs keep their pictures in one catalog.

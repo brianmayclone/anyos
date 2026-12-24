@@ -102,6 +102,16 @@ int main(int argc, char **argv) { @autoreleasepool {
   d = drawn(2, 2, NO, ^{ [c drawInRect:NSMakeRect(0, 0, 2, 2)]; }); CHECK(at(d, 0, 0) == 0x000005ff && at(d, 1, 0) == 0x000006ff && at(d, 0, 1) == 0x000009ff && at(d, 1, 1) == 0x00000aff);
   c = [bundle imageForResource:@"Direct"]; CHECK(c.isTemplate && NSEqualSizes(c.size, NSMakeSize(2, 1))); c = [bundle imageForResource:@"Rows"]; CHECK(NSEqualSizes(c.size, NSMakeSize(1, .5)) && c.representations[0].pixelsWide == 2); CHECK(![bundle imageForResource:@"Missing"] && ![NSImage imageNamed:@"Linked"]); [NSFileManager.defaultManager removeItemAtPath:box error:NULL];
 
+  // A TIFF file with one picture in two sizes
+  { NSMutableData *t = [NSMutableData dataWithBytes:"II*\0\0\0\0\0" length:8]; uint32_t before = 4;
+    for (uint32_t k = 1; k <= 2; k++) {
+      uint32_t strip = (uint32_t)t.length, bytes = 2 * k * k * 3; for (uint32_t p = 0; p < bytes; p++) [t appendBytes:(uint8_t[]){k == 1 ? 40 : 80} length:1];
+      uint32_t dots = (uint32_t)t.length; [t appendBytes:(uint32_t[]){72 * k, 1} length:8]; uint32_t at = (uint32_t)t.length; [t replaceBytesInRange:NSMakeRange(before, 4) withBytes:&at];
+      uint32_t tags[][4] = {{256, 4, 1, 2 * k}, {257, 4, 1, k}, {258, 4, 1, 8}, {262, 4, 1, 2}, {273, 4, 1, strip}, {277, 4, 1, 3}, {279, 4, 1, bytes}, {282, 5, 1, dots}}; [t appendBytes:(uint16_t[]){8} length:2];
+      for (int g = 0; g < 8; g++) { uint16_t two[] = {(uint16_t)tags[g][0], (uint16_t)tags[g][1]}; [t appendBytes:two length:4]; [t appendBytes:tags[g] + 2 length:8]; } before = (uint32_t)t.length; [t appendBytes:(uint32_t[]){0} length:4]; }
+    NSImage *m = [[NSImage alloc] initWithData:t]; CHECK(m.representations.count == 2 && NSEqualSizes(m.size, NSMakeSize(2, 1)) && m.representations[1].pixelsWide == 4);
+    d = drawn(2, 1, NO, ^{ [m drawInRect:NSMakeRect(0, 0, 2, 1)]; }); CHECK(at(d, 0, 0) == 0x282828ff); d = drawn(4, 2, NO, ^{ [m drawInRect:NSMakeRect(0, 0, 4, 2)]; }); CHECK(at(d, 0, 0) == 0x505050ff); }
+
   // Edges that keep their size
   NSImage *edge = [NSImage new]; NSBitmapImageRep *e = memory(6, 6); for (int k = 0; k < 36; k++) { uint8_t *p = e.bitmapData + k * 4; BOOL rim = k % 6 == 0 || k % 6 == 5 || k < 6 || k >= 30; p[rim ? 0 : 2] = p[3] = 255; } [edge addRepresentation:e]; edge.capInsets = NSEdgeInsetsMake(1, 1, 1, 1);
   d = drawn(30, 12, NO, ^{ [edge drawInRect:NSMakeRect(0, 0, 30, 12)]; }); CHECK(at(d, 0, 6) == 0xff0000ff && at(d, 1, 6) == 0x0000ffff && at(d, 28, 6) == 0x0000ffff && at(d, 29, 6) == 0xff0000ff && at(d, 15, 0) == 0xff0000ff && at(d, 15, 1) == 0x0000ffff);

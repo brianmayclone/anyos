@@ -3,10 +3,10 @@
 #define KEEP(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { [field autorelease]; field = [v retain]; [self _pass:@#get]; }
 #define PLAIN(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
 
-@implementation NSCell { @public NSView *_view; id _value, _object, _formatter, _target; NSFont *_font; NSMenu *_menu; NSControlStateValue _state; NSTextAlignment _alignment; NSInteger _tag; SEL _action; BOOL _disabled, _editable, _selectable, _bordered, _bezeled, _lit, _text; }
+@implementation NSCell { @public NSView *_view; id _value, _object, _formatter, _target; NSFont *_font; NSMenu *_menu; NSControlStateValue _state; NSTextAlignment _alignment; NSInteger _tag; SEL _action; NSLineBreakMode _break; BOOL _disabled, _editable, _selectable, _bordered, _bezeled, _lit, _text; }
 - (id)init { if ((self = [super init])) _alignment = NSTextAlignmentNatural; return self; } - (id)initTextCell:(NSString *)s { if ((self = [self init])) { _value = [s copy]; _text = YES; } return self; } - (id)initImageCell:(id)i { return [self init]; }
 - (void)dealloc { [_value release]; [_object release]; [_formatter release]; [_font release]; [_menu release]; [super dealloc]; }
-- (id)copyWithZone:(NSZone *)z { NSCell *c = [[[self class] alloc] init]; c->_value = [_value retain]; c->_object = [_object retain]; c->_formatter = [_formatter retain]; c->_font = [_font retain]; c->_menu = [_menu retain]; c->_target = _target; c->_action = _action; c->_state = _state; c->_alignment = _alignment; c->_tag = _tag; c->_disabled = _disabled; c->_editable = _editable; c->_selectable = _selectable; c->_bordered = _bordered; c->_bezeled = _bezeled; return c; }
+- (id)copyWithZone:(NSZone *)z { NSCell *c = [[[self class] alloc] init]; c->_value = [_value retain]; c->_object = [_object retain]; c->_formatter = [_formatter retain]; c->_font = [_font retain]; c->_menu = [_menu retain]; c->_target = _target; c->_action = _action; c->_state = _state; c->_alignment = _alignment; c->_tag = _tag; c->_disabled = _disabled; c->_editable = _editable; c->_selectable = _selectable; c->_bordered = _bordered; c->_bezeled = _bezeled; c->_break = _break; return c; }
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_value forKey:@"NSContents"]; [c encodeObject:_font forKey:@"NSSupport"]; }
 - (id)initWithCoder:(NSCoder *)c {
   if (!(self = [super init])) return nil; uint32_t a = (uint32_t)[c decodeIntForKey:@"NSCellFlags"], b = (uint32_t)[c decodeIntForKey:@"NSCellFlags2"]; _state = a >> 31; _disabled = a >> 29 & 1; _editable = a >> 28 & 1; _bordered = a >> 23 & 1; _bezeled = a >> 22 & 1; _selectable = a >> 21 & 1; _alignment = (NSTextAlignment)(b >> 26 & 7);
@@ -26,6 +26,12 @@ PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlign
 @implementation NSActionCell
 @end
 // Whatever else a cell is told, its control knows.
+@implementation NSCell (NSLines)
+- (NSLineBreakMode)lineBreakMode { return _break; } - (void)setLineBreakMode:(NSLineBreakMode)m { _break = m; [self _pass:@"lineBreakMode"]; }
+- (BOOL)wraps { return _break <= NSLineBreakByCharWrapping; } - (void)setWraps:(BOOL)y { [self setLineBreakMode:y ? NSLineBreakByWordWrapping : NSLineBreakByClipping]; }
+- (BOOL)isScrollable { return ![self wraps]; } - (void)setScrollable:(BOOL)y { if (y) [self setWraps:NO]; }
+- (BOOL)usesSingleLineMode { return NO; } - (void)setUsesSingleLineMode:(BOOL)y { } - (BOOL)truncatesLastVisibleLine { return YES; } - (void)setTruncatesLastVisibleLine:(BOOL)y { }
+@end
 @implementation NSCell (Forwarding)
 - (NSInteger)backgroundStyle { return 0; } - (void)setBackgroundStyle:(NSInteger)b { } - (NSUInteger)controlSize { return 0; } - (void)setControlSize:(NSUInteger)z { }
 - (id)forwardingTargetForSelector:(SEL)s { return [_view respondsToSelector:s] ? _view : [super forwardingTargetForSelector:s]; }
@@ -44,12 +50,12 @@ PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlign
 @end
 @implementation NSTableHeaderCell
 @end
-@implementation NSButtonCell { @public NSString *_key; int _kind; NSUInteger _bezel; NSImage *_image, *_second; NSCellImagePosition _position; BOOL _mixed; }
+@implementation NSButtonCell { @public NSString *_key; int _kind; NSUInteger _bezel; NSImage *_image, *_second; NSCellImagePosition _position; }
 - (int)_sort { return _kind; }
 static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey:k]; return [i isKindOfClass:[NSImage class]] ? i : nil; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _key = [[c decodeObjectForKey:@"NSKeyEquivalent"] copy]; _kind = [c decodeIntForKey:@"NSAuxButtonType"]; _bezel = (NSUInteger)[c decodeIntegerForKey:@"NSBezelStyle"]; uint32_t f = (uint32_t)[c decodeIntForKey:@"NSButtonFlags"]; _bordered = f >> 23 & 1; _image = [image_in(c, @"NSNormalImage") retain]; _second = [image_in(c, @"NSAlternateImage") retain];
   BOOL start = f >> 20 & 1; _position = !(f >> 19 & 1) ? _image ? NSImageOnly : NSNoImage : f >> 22 & 1 ? NSImageOverlaps : f >> 21 & 1 ? start ? NSImageLeft : NSImageRight : start ? NSImageBelow : NSImageAbove; } return self; } - (void)dealloc { [_key release]; [_image release]; [_second release]; [super dealloc]; } KEEP(NSString *, keyEquivalent, setKeyEquivalent, _key) - (void)setHighlightsBy:(NSUInteger)m { } - (void)setShowsStateBy:(NSUInteger)m { }
-- (NSImage *)image { return _image; } - (void)setImage:(NSImage *)i { [_image autorelease]; _image = [i retain]; } - (NSUInteger)focusRingType { return 0; } - (void)setFocusRingType:(NSUInteger)t { } - (BOOL)showsFirstResponder { return NO; } - (void)setShowsFirstResponder:(BOOL)y { } - (BOOL)allowsMixedState { return _mixed; } - (void)setAllowsMixedState:(BOOL)y { _mixed = y; }
+- (NSImage *)image { return _image; } - (void)setImage:(NSImage *)i { [_image autorelease]; _image = [i retain]; }
 @end
 @implementation NSPopUpButtonCell { @public NSMenuItem *_chosen; BOOL _down; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) _chosen = [c decodeObjectForKey:@"NSMenuItem"], _down = [c decodeBoolForKey:@"NSPullDown"]; return self; }
@@ -76,6 +82,7 @@ static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey
 @interface NSSegmentedCell : NSActionCell { @public NSMutableArray *_parts; NSInteger _chosen; }
 @end
 @implementation NSSegmentedCell
+- (void)setToolTip:(NSString *)t forSegment:(NSInteger)i { id v = [self controlView]; if ([v isKindOfClass:[NSSegmentedControl class]]) [v setToolTip:t forSegment:i]; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _parts = [[c decodeObjectForKey:@"NSSegmentImages"] retain]; _chosen = [c containsValueForKey:@"NSSelectedSegment"] ? [c decodeIntegerForKey:@"NSSelectedSegment"] : -1; } return self; } - (void)dealloc { [_parts release]; [super dealloc]; }
 @end
 
@@ -153,12 +160,24 @@ KEEP(id, identifier, setIdentifier, _identifier) KEEP(NSView *, view, setView, _
 - (void)_show { NSTabView *t = (NSTabView *)[self superview]; NSTabViewItem *i = [t selectedTabViewItem]; if (i) control_set(self, SET_STATE, (int64_t)[[t tabViewItems] indexOfObjectIdenticalTo:i]); }
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] == ACTION_CHANGE) [(NSTabView *)[self superview] selectTabViewItemAtIndex:e->v[1]]; }
 @end
-@implementation NSTabView { NSMutableArray *_items; NSTabViewItem *_chosen; MXETabs *_bar; id _delegate; }
-#define TABS 32
-- (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _items = [[NSMutableArray alloc] init]; _bar = [[MXETabs alloc] initWithFrame:NSMakeRect(0, r.size.height - TABS, r.size.width, TABS)]; [_bar setAutoresizingMask:NSViewWidthSizable | NSViewMinYMargin]; [self addSubview:_bar]; } return self; } - (void)dealloc { [_items release]; [_bar release]; [super dealloc]; }
-- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { for (NSView *v in [self subviews]) if (v != _bar) [v removeFromSuperview]; for (NSTabViewItem *i in [c decodeObjectForKey:@"NSTabViewItems"]) [_items addObject:i]; NSTabViewItem *i = [c decodeObjectForKey:@"NSSelectedTabViewItem"]; [self selectTabViewItem:i ? i : [_items firstObject]]; } return self; }
+// Kinds 4 to 6 have no tabs: the program switches the views itself.
+@implementation NSTabView { NSMutableArray *_items; NSTabViewItem *_chosen; MXETabs *_bar; id _delegate; NSUInteger _type; }
+#define TABS (_type < 4 ? 32 : 0)
+- (NSUInteger)tabViewType { return _type; }
+- (void)setTabViewType:(NSUInteger)t { _type = t; [_bar setHidden:!TABS]; [[_chosen view] setFrame:[self contentRect]]; }
+- (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _items = [[NSMutableArray alloc] init]; _bar = [[MXETabs alloc] initWithFrame:NSMakeRect(0, r.size.height - 32, r.size.width, 32)]; [_bar setAutoresizingMask:NSViewWidthSizable | NSViewMinYMargin]; [self addSubview:_bar]; } return self; } - (void)dealloc { [_items release]; [_bar release]; [super dealloc]; }
+- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { for (NSView *v in [self subviews]) if (v != _bar) [v removeFromSuperview]; [self setTabViewType:(NSUInteger)[c decodeIntegerForKey:@"NSTvFlags"] & 7]; for (NSTabViewItem *i in [c decodeObjectForKey:@"NSTabViewItems"]) [_items addObject:i]; NSTabViewItem *i = [c decodeObjectForKey:@"NSSelectedTabViewItem"]; [self selectTabViewItem:i ? i : [_items firstObject]]; } return self; }
 PLAIN(id, delegate, setDelegate, _delegate) - (NSArray *)tabViewItems { return [NSArray arrayWithArray:_items]; } - (void)setTabViewItems:(NSArray *)a { [_items setArray:a]; control_text(_bar, TEXT_TEXT, [_bar _startText]); [self selectTabViewItem:[a firstObject]]; } - (NSTabViewItem *)selectedTabViewItem { return _chosen; } - (NSInteger)numberOfTabViewItems { return (NSInteger)[_items count]; }
 - (NSRect)contentRect { return NSMakeRect(0, 0, _frame.size.width, fmax(0, _frame.size.height - TABS)); } - (NSSize)minimumSize { return NSMakeSize(0, TABS); }
 - (void)addTabViewItem:(NSTabViewItem *)i { [_items addObject:i]; control_text(_bar, TEXT_TEXT, [_bar _startText]); if (!_chosen) [self selectTabViewItem:i]; } - (void)selectTabViewItemAtIndex:(NSInteger)n { if (n >= 0 && n < (NSInteger)[_items count]) [self selectTabViewItem:[_items objectAtIndex:(NSUInteger)n]]; }
-- (void)selectTabViewItem:(NSTabViewItem *)i { if (!i || i == _chosen) return; [[_chosen view] removeFromSuperview]; _chosen = i; if (i->_view) { [i->_view setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [i->_view setFrame:NSMakeRect(0, 0, _frame.size.width, fmax(0, _frame.size.height - TABS))]; [self addSubview:i->_view]; } [_bar _show]; if ([_delegate respondsToSelector:@selector(tabView:didSelectTabViewItem:)]) [_delegate performSelector:@selector(tabView:didSelectTabViewItem:) withObject:self withObject:i]; }
+- (NSInteger)indexOfTabViewItem:(NSTabViewItem *)i { NSUInteger n = [_items indexOfObjectIdenticalTo:i]; return (NSInteger)n; }
+- (NSInteger)indexOfTabViewItemWithIdentifier:(id)k { for (NSUInteger n = 0; n < [_items count]; n++) if ([((NSTabViewItem *)[_items objectAtIndex:n])->_identifier isEqual:k]) return (NSInteger)n; return NSNotFound; }
+- (NSTabViewItem *)tabViewItemAtIndex:(NSInteger)n { return [_items objectAtIndex:(NSUInteger)n]; }
+- (void)selectTabViewItemWithIdentifier:(id)k { NSInteger n = [self indexOfTabViewItemWithIdentifier:k]; if (n != NSNotFound) [self selectTabViewItemAtIndex:n]; }
+- (void)insertTabViewItem:(NSTabViewItem *)i atIndex:(NSInteger)n { [_items insertObject:i atIndex:(NSUInteger)n]; control_text(_bar, TEXT_TEXT, [_bar _startText]); if (_chosen) [_bar _show]; else [self selectTabViewItem:i]; }
+- (void)removeTabViewItem:(NSTabViewItem *)i {
+  NSUInteger n = [_items indexOfObjectIdenticalTo:i]; if (n == NSNotFound) return; [[i retain] autorelease]; [_items removeObjectAtIndex:n]; control_text(_bar, TEXT_TEXT, [_bar _startText]);
+  if (i != _chosen) { [_bar _show]; return; } [[i view] removeFromSuperview]; _chosen = nil; if ([_items count]) [self selectTabViewItem:[_items objectAtIndex:MIN(n, [_items count] - 1)]];
+}
+- (void)selectTabViewItem:(NSTabViewItem *)i { if (!i || i == _chosen) return; [[_chosen view] removeFromSuperview]; _chosen = i; if (i->_view) { [i->_view setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [i->_view setFrame:[self contentRect]]; [self addSubview:i->_view]; } [_bar _show]; if ([_delegate respondsToSelector:@selector(tabView:didSelectTabViewItem:)]) [_delegate performSelector:@selector(tabView:didSelectTabViewItem:) withObject:self withObject:i]; }
 @end
