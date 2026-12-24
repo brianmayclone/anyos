@@ -37,7 +37,7 @@ q = str(args.output / "q")
 with boot(args, disk, fresh=True, qmp=q, cpus=2, online=False, standard_user=True) as guest:
     guest.open_terminal()
     guest.enter("mxe run /Users/Shared/mxe/abi-chained")
-    guest.wait(rb"141 checks, 0 failures", 40)
+    guest.wait(rb"149 checks, 0 failures", 40)
     guest.enter("mxe run /Users/Shared/mxe/window")
     guest.wait(rb"first_present tid=\d+ win=\d+ size=420x260", 12)
     time.sleep(1.5)

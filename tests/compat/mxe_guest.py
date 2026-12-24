@@ -101,7 +101,7 @@ def main():
         shared = args.output / "shared.sh"
         shared.write_text(SHARED)
         files.append((shared, f"{GUEST}/shared.sh"))
-    checks = [(f"mac {name} | grep -i -e checks -e fail", "141 checks, 0 failures") for name in ("abi-chained", "abi-opcodes")]
+    checks = [(f"mac {name} | grep -i -e checks -e fail", "149 checks, 0 failures") for name in ("abi-chained", "abi-opcodes")]
     if libraries:
         checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 55 checks, 0 failures"),
                    ("mac cxx throw 2>&1 | grep -o 'std::runtime_error: nobody.*'", "std::runtime_error: nobody catches this"),
@@ -130,7 +130,7 @@ def main():
                    ("mac undo | grep -i -e checks -e fail", "undo: 133 checks, 0 failures"),
                    ("mac libs | grep -i -e checks -e fail", "libs: 37 checks, 0 failures"),
                    ("mac xpc | grep -i -e checks -e fail", "xpc: 32 checks, 0 failures"),
-                   ("mac sound | grep -i -e checks -e fail", "sound: 192 checks, 0 failures"),
+                   ("mac sound | grep -i -e checks -e fail", "sound: 196 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
                    ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
