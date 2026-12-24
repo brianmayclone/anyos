@@ -203,8 +203,11 @@ impl Vm {
     /// What only the host knows about an object without this property.
     pub(super) fn find_named_property(&mut self, value: &JsValue, name: &str) -> Option<JsValue> {
         let find = self.named_property?;
-        let JsValue::Object(object) = value else { return None };
-        let mut next = object.borrow().prototype.clone();
+        let mut next = match value {
+            JsValue::Object(object) => object.borrow().prototype.clone(),
+            JsValue::Array(list) => list.borrow().prototype.clone(),
+            _ => return None,
+        };
         for _ in 0..MAX_DEPTH {
             let parent = next?;
             let parent = parent.borrow();

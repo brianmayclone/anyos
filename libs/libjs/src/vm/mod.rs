@@ -3260,7 +3260,7 @@ impl Vm {
                             return JsValue::Undefined;
                         }
                     } else {
-                        let val = self.get_property_with_proto(&obj, &name);
+                        let val = self.get_or_named(&obj, &name);
                         val.push_to(&mut self.stack);
                     }
                 }

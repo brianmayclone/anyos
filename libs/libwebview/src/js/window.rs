@@ -778,6 +778,9 @@ pub fn make_window(
     );
     let node_ctor = make_native_constructor(vm, "Node", win_dom_ctor, event_target_proto.clone());
     let window_ctor = make_native_constructor(vm, "Window", win_dom_ctor, event_target_proto.clone());
+    if let JsValue::Object(proto) = vm.get_property_with_proto(&window_ctor, "prototype") {
+        proto.borrow_mut().internal_tag = Some(libjs::vm::NAMED_TAG.into());
+    }
     if let JsValue::Function(func) = &window_ctor {
         obj.prototype = func.borrow().prototype.clone();
     }
@@ -812,6 +815,7 @@ pub fn make_window(
         _ => None,
     };
     if let Some(ref proto_rc) = document_proto {
+        proto_rc.borrow_mut().internal_tag = Some(libjs::vm::NAMED_TAG.into());
         let proto_val = JsValue::Object(proto_rc.clone());
         super::document::populate_document_prototype(&proto_val);
         super::document::expose_on_prototype(&document, &proto_val);

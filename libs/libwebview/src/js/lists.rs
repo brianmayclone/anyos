@@ -63,41 +63,43 @@ pub(super) fn install(vm: &mut Vm, list: List, ctor: &JsValue) {
         }
         let tag = if matches!(list, List::Nodes) { "NodeList" } else { "HTMLCollection" };
         proto.set_hidden(native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String(tag.into()));
+        if matches!(list, List::Collection) {
+            proto.internal_tag = Some(libjs::vm::NAMED_TAG.into());
+        }
     }
     vm.list_prototypes[list as usize] = Some(proto);
 }
 
-/// Named access on the Window (HTML, 7.2.2.3): `<p id=note>` answers to
-/// `note`, unless a variable or a property of the window has this name.
+/// `<p id=note>` answers to `note`, unless a variable or a property of the
+/// window has this name.
 pub(super) fn named_global(vm: &mut Vm, name: &str) -> Option<JsValue> {
-    let id = {
-        let bridge = get_bridge(vm)?;
-        let dom = bridge.dom();
-        (0..dom.nodes.len()).find(|&id| {
-            dom.attr(id, "id") == Some(name)
-                || dom.attr(id, "name") == Some(name)
-                    && matches!(dom.tag(id), Some(Tag::Form | Tag::Img | Tag::Iframe))
-        })
-    };
-    match id {
-        Some(id) => {
-            let element = element::make_element(vm, id as i64);
-            let frame = get_bridge(vm).is_some_and(|b| b.dom().tag(id) == Some(Tag::Iframe) && b.dom().attr(id, "id") != Some(name));
-            Some(if frame { vm.get_property_invoking_getter(&element, "contentWindow") } else { element })
-        }
-        // Added since the last commit.
-        None => {
-            let document = vm.get_global("document");
-            let find = vm.get_property_with_proto(&document, "getElementById");
-            let found = vm.call_value(&find, &[JsValue::String(name.into())], document);
-            (!found.is_nullish()).then_some(found)
-        }
+    document::named::Of::Window.find(vm, name)
+}
+
+/// What the document, the window, a collection or a form has under a name
+/// without a property of its own.
+pub(super) fn named_property(vm: &mut Vm, holder: &JsValue, name: &str) -> Option<JsValue> {
+    use document::named::Of;
+    if matches!(holder, JsValue::Array(_)) {
+        let find = vm.get_property_with_proto(holder, "namedItem");
+        let found = vm.call_value(&find, &[JsValue::String(name.into())], holder.clone());
+        return (!found.is_nullish()).then_some(found);
     }
+    if holder.strict_eq(&vm.get_global("window")) {
+        return Of::Window.find(vm, name);
+    }
+    if holder.strict_eq(&vm.get_global("document")) {
+        return Of::Document.find(vm, name);
+    }
+    if holder.get_property("tagName").is_undefined() {
+        return None;
+    }
+    form_field(vm, holder, name)
 }
 
 /// The fields of a form by name or number (HTML, 4.10.3). What the form has
 /// itself wins, unlike in the standard, as scripts here rely on it.
-pub(super) fn named_property(vm: &mut Vm, form: &JsValue, name: &str) -> Option<JsValue> {
+fn form_field(vm: &mut Vm, form: &JsValue, name: &str) -> Option<JsValue> {
     if name.is_empty() || name.starts_with(['\0', '#']) || name.starts_with("__") {
         return None;
     }

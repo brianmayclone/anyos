@@ -42,6 +42,26 @@ fn reflected_attributes_and_form_controls_follow_the_document() {
 }
 
 #[test]
+fn documents_and_windows_know_named_elements() {
+    let mut page = crate::WebView::new_headless(300, 200);
+    page.set_html_no_js("<form name=order id=o1></form><img name=logo id=bild><p id=note>x</p><form name=twice></form><form name=twice></form>");
+    page.execute_js(&[r#"
+        const forms = document.forms;
+        console.log('A', document.order === forms[0], forms.order === forms[0], forms['o1'] === forms[0], window.order === forms[0], order === forms[0]);
+        console.log('B', document.logo === document.bild, document.note, window.note.tagName, document.twice.length, String(document.twice));
+        console.log('C', 'order' in document, 'order' in window, document.missing, window.missing, forms.missing, forms.length);
+        const extra = document.createElement('form'); extra.name = 'late'; console.log('D', document.late, window.late);
+        document.body.append(extra); console.log('E', document.late === extra, window.late === extra, document.forms.late === extra);
+        extra.remove(); console.log('F', document.late, window.late);
+        document.order = 1; console.log('G', document.order, window.order === forms[0], typeof document.createElement, document.title);
+    "#.into()]);
+    assert_eq!(page.js_console(), [
+        "A true true true true true", "B true undefined P 2 [object HTMLCollection]", "C true true undefined undefined undefined 3",
+        "D undefined undefined", "E true true true", "F undefined undefined", "G 1 true function ",
+    ]);
+}
+
+#[test]
 fn a_form_knows_its_fields_by_name() {
     let out = run(r#"
         const div = document.createElement('div');

@@ -718,6 +718,7 @@ fn doc_get_active_element(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 pub(super) mod stylesheets;
 pub(super) mod query;
+pub(super) mod named;
 use query::Query;
 
 // Resolve the first connected base against the document URL. Keep a relative

@@ -35,8 +35,8 @@ pub struct Dom {
     ids: core::cell::RefCell<Ids>,
 }
 
-/// Nodes by the hash of their ID, sorted. An entry may be out of date, but
-/// each node with an ID has one.
+/// Nodes by the hash of their ID and their name, sorted. An entry may be out
+/// of date, but each node with an ID or a name has one.
 #[derive(Default)]
 struct Ids {
     /// Nodes behind these have not been looked at.
@@ -667,15 +667,27 @@ impl Dom {
 
     /// All nodes with this ID, connected or not, in the order of their numbers.
     pub(crate) fn nodes_with_id(&self, id: &str) -> Vec<NodeId> {
+        self.nodes_called(id, |node| self.attr(node, "id") == Some(id))
+    }
+
+    /// The same for nodes with this ID or name.
+    pub(crate) fn nodes_with_name(&self, name: &str) -> Vec<NodeId> {
+        self.nodes_called(name, |node| self.attr(node, "id") == Some(name) || self.attr(node, "name") == Some(name))
+    }
+
+    fn nodes_called(&self, id: &str, test: impl Fn(NodeId) -> bool) -> Vec<NodeId> {
         let mut ids = self.ids.borrow_mut();
         let count = self.nodes.len();
         if ids.known > count {
             *ids = Ids::default();
         }
-        let new = (ids.known..count).filter_map(|node| Some((self.attr(node, "id")?, node)));
+        let new = (ids.known..count).flat_map(|node| {
+            ["id", "name"].into_iter().filter_map(move |attribute| Some((self.attr(node, attribute)?, node)))
+        });
         if ids.known == 0 {
             ids.entries = new.map(|(id, node)| (Ids::hash(id), node as u32)).collect();
             ids.entries.sort_unstable();
+            ids.entries.dedup();
         } else {
             for (id, node) in new {
                 ids.insert(id, node);
@@ -687,14 +699,14 @@ impl Dom {
         ids.entries[first..].iter()
             .take_while(|entry| entry.0 == hash)
             .map(|entry| entry.1 as NodeId)
-            .filter(|&node| self.attr(node, "id") == Some(id))
+            .filter(|&node| test(node))
             .collect()
     }
 
     /// Replace what a node is.
     pub(crate) fn set_node_type(&mut self, id: NodeId, node_type: NodeType) {
         self.nodes[id].node_type = node_type;
-        if let Some(name) = self.attr(id, "id") {
+        for name in ["id", "name"].into_iter().filter_map(|attribute| self.attr(id, attribute)) {
             self.ids.borrow_mut().insert(name, id);
         }
     }
@@ -924,7 +936,7 @@ impl Dom {
             return;
         }
         if let NodeType::Element { attrs, .. } = &mut self.nodes[id].node_type {
-            if name.eq_ignore_ascii_case("id") {
+            if name.eq_ignore_ascii_case("id") || name.eq_ignore_ascii_case("name") {
                 self.ids.get_mut().insert(value, id);
             }
             if let Some(attr) = attrs.iter_mut().find(|a| a.name == name) {

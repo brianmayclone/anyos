@@ -144,7 +144,7 @@ impl<'a> Query<'a> {
 
     /// Whether a walk from the document's root arrives at this node. None if
     /// the recorded changes do not tell.
-    fn in_document(bridge: &super::super::DomBridge, pending: &selector::Pending, node: i64) -> Option<bool> {
+    pub(super) fn in_document(bridge: &super::super::DomBridge, pending: &selector::Pending, node: i64) -> Option<bool> {
         let dom = bridge.dom();
         if pending.renamed {
             return None;
