@@ -176,6 +176,8 @@ add_custom_command(
     ${SYSROOT_DIR}/.stamp
     ${SELFHOST_SYSROOT_DEPS}
     ${C_TOOLCHAIN_DEPS}
+    ${CXX_TOOLCHAIN_DEPS}
+    ${SYSROOT_DIR}/Libraries/system/buildsystem/.stamp
     ${IMAGE_BUILD_DEP}
     ${PROVISION_DEPS}
     ${BOOT_FONT_BIN}
@@ -446,6 +448,8 @@ add_custom_command(
     ${SYSROOT_DIR}/.stamp
     ${SELFHOST_SYSROOT_DEPS}
     ${C_TOOLCHAIN_DEPS}
+    ${CXX_TOOLCHAIN_DEPS}
+    ${SYSROOT_DIR}/Libraries/system/buildsystem/.stamp
     ${PROVISION_DEPS}
     ${MKIMAGE_EXECUTABLE}
   COMMENT "Creating UEFI bootable disk image (${ANYOS_IMAGE_SIZE_MIB} MiB, GPT + ESP + exFAT)"
@@ -606,6 +610,8 @@ add_custom_command(
     ${CMAKE_SOURCE_DIR}/config/release-users.conf
     ${CMAKE_SOURCE_DIR}/config/provision_users.cmake
     ${C_TOOLCHAIN_DEPS}
+    ${CXX_TOOLCHAIN_DEPS}
+    ${SYSROOT_DIR}/Libraries/system/buildsystem/.stamp
     ${MKIMAGE_EXECUTABLE}
   COMMENT "Creating bootable ISO 9660 image (El Torito, BIOS and UEFI boot)"
 )
