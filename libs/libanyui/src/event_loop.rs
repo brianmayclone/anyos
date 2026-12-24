@@ -207,12 +207,18 @@ pub fn run_once() -> u32 {
         st.applied_scale = scale;
         dismiss_popup(st);
         st.tooltip_pending_id = None;
-        for (wi, cw) in st.comp_windows.iter_mut().enumerate() {
+        for wi in 0..st.comp_windows.len() {
+            let cw = &mut st.comp_windows[wi];
             if all_events.iter().any(|e| e[0] == compositor::EVT_RESIZE && e[1] == cw.window_id) {
                 continue;
             }
             let win_id = st.windows[wi];
-            let logical = (cw.logical_width, cw.logical_height);
+            let fixed = crate::window_fit::applies(cw.flags);
+            let logical = if fixed {
+                crate::window_fit::size(cw.wanted, cw.flags)
+            } else {
+                (cw.logical_width, cw.logical_height)
+            };
             let physical = (crate::theme::scale(logical.0), crate::theme::scale(logical.1));
             if cw.saved_logical_size_fs.is_some() ||
                 !cw.replace_surface(st.channel_id, physical, logical) {
@@ -223,8 +229,10 @@ pub fn run_once() -> u32 {
             }
             cw.dirty = true;
             cw.dirty_rect = None;
+            let view = (cw.logical_width, cw.logical_height);
+            let wanted = if fixed { cw.wanted } else { view };
+            crate::window_fit::arrange(st, wi, view, wanted);
             if let Some(idx) = control::find_idx(&st.controls, win_id) {
-                st.controls[idx].set_size(cw.logical_width, cw.logical_height);
                 mark_tree_dirty(&mut st.controls, idx);
                 crate::layout::perform_layout(&mut st.controls, win_id);
                 fire_event_callback(&st.controls, win_id, control::EVENT_RESIZE, &mut pending_cbs);
@@ -1654,8 +1662,10 @@ pub fn run_once() -> u32 {
                         }
                     }
                     if let Some(idx) = control::find_idx(&st.controls, win_id) {
-                        // Control tree uses logical dimensions.
-                        st.controls[idx].set_size(logical_w, logical_h);
+                        // The content does not get smaller than the program
+                        // allows, it scrolls instead.
+                        let least = crate::window_fit::least(st, wi);
+                        crate::window_fit::arrange(st, wi, (logical_w, logical_h), least);
                         // Run layout BEFORE the resize callback so that
                         // children (e.g. DOCK_FILL canvas) already have
                         // their updated sizes when app code queries them.
@@ -2459,7 +2469,8 @@ pub(crate) fn external_resize(
         return;
     };
     if let Some(idx) = control::find_idx(&st.controls, win_id) {
-        st.controls[idx].set_size(logical_w, logical_h);
+        let least = crate::window_fit::least(st, wi);
+        crate::window_fit::arrange(st, wi, (logical_w, logical_h), least);
         crate::layout::perform_layout(&mut st.controls, win_id);
     }
     st.needs_layout = true;
@@ -2915,6 +2926,7 @@ fn cycle_focus(
         st.focused = Some(next_id);
         fire_event_callback(&st.controls, next_id, control::EVENT_FOCUS, pending);
     }
+    crate::window_fit::reveal(st, next_id);
 }
 
 fn is_point_in_control(controls: &[Box<dyn Control>], id: ControlId, px: i32, py: i32) -> bool {

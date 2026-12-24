@@ -87,6 +87,8 @@ pub mod syscall;
 pub mod theme;
 mod timer;
 mod type_ahead;
+mod window_fit;
+mod window_room;
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -105,6 +107,11 @@ pub(crate) struct CompWindow {
     /// Running change from one page to the next
     pub transition: Option<transition::Transition>,
     pub title_bar: title_bar::TitleBar,
+    pub flags: u32,
+    /// The size the program asked for
+    pub wanted: (u32, u32),
+    /// Present once the content did not fit on the screen
+    pub frame: Option<window_fit::Frame>,
     pub window_id: u32,
     pub shm_id: u32,
     pub surface: *mut u32,
@@ -193,6 +200,9 @@ pub extern "C" fn anyui_begin_transition(id: ControlId, kind: u32, duration_ms: 
     }
     let root = st.controls[root].id();
     let Some(i) = st.windows.iter().position(|w| *w == root) else { return 0 };
+    if kind != transition::FADE {
+        window_fit::to_start(st, i);
+    }
     let win = &mut st.comp_windows[i];
     win.transition = None;
     // The first frame is complete once nothing asks for a full repaint.
@@ -743,6 +753,18 @@ pub extern "C" fn anyui_create_window(
     // the first window creation).
     crate::theme::refresh_scale_cache();
 
+    let wanted = (w, h);
+    let (mut x, mut y, mut w, mut h) = (x, y, w, h);
+    if window_fit::applies(flags) {
+        (w, h) = window_fit::size(wanted, flags);
+        if (w, h) != wanted {
+            (x, y) = window_fit::place((x, y), (w, h));
+        }
+    } else if x >= 0 && y >= 0 && window_fit::too_large(wanted, flags) {
+        // The compositor fits windows that leave the place to it.
+        (x, y) = (-1, -1);
+    }
+
     // All coordinates from the app are LOGICAL pixels. Scale to physical.
     // x/y == -1 is the auto-placement sentinel (CW_USEDEFAULT = 0xFFFF) —
     // pass it through unscaled so the compositor detects it correctly.
@@ -800,6 +822,9 @@ pub extern "C" fn anyui_create_window(
         clip: None,
         transition: None,
         title_bar: title_bar::TitleBar::default(),
+        flags,
+        wanted,
+        frame: None,
         window_id,
         shm_id,
         surface,
@@ -818,6 +843,9 @@ pub extern "C" fn anyui_create_window(
         frame_x: initial_frame_x,
         frame_y: initial_frame_y,
     });
+    if (w, h) != wanted {
+        window_fit::arrange(st, st.windows.len() - 1, (w, h), wanted);
+    }
     id
 }
 
@@ -837,6 +865,7 @@ pub extern "C" fn anyui_add_control(
     text_len: u32,
 ) -> ControlId {
     let st = state();
+    let parent = window_fit::container(st, parent);
     let id = st.next_id;
     st.next_id += 1;
 
@@ -890,6 +919,7 @@ pub extern "C" fn anyui_create_control(kind: u32, text: *const u8, text_len: u32
 #[no_mangle]
 pub extern "C" fn anyui_add_child(parent: ControlId, child: ControlId) {
     let st = state();
+    let parent = window_fit::container(st, parent);
     let Some(index) = control::find_idx(&st.controls, child) else { return };
     let Some(destination) = control::find_idx(&st.controls, parent) else { return };
     let old = st.controls[index].parent_id();
@@ -4400,6 +4430,7 @@ pub extern "C" fn anyui_remove(id: ControlId) {
 pub extern "C" fn anyui_remove_child(parent: ControlId, child: ControlId) {
     // Verify the child actually belongs to this parent
     let st = state();
+    let parent = window_fit::container(st, parent);
     let is_child = st
         .controls
         .iter()
@@ -4418,6 +4449,7 @@ pub extern "C" fn anyui_remove_child(parent: ControlId, child: ControlId) {
 #[no_mangle]
 pub extern "C" fn anyui_clear_children(parent: ControlId) {
     let st = state();
+    let parent = window_fit::container(st, parent);
 
     // Collect direct children IDs
     let children: Vec<ControlId> = match st.controls.iter().find(|c| c.id() == parent) {
@@ -4465,17 +4497,30 @@ pub extern "C" fn anyui_clear_children(parent: ControlId) {
 #[no_mangle]
 pub extern "C" fn anyui_resize_window(win_id: ControlId, new_w: u32, new_h: u32) {
     let st = state();
+    let wanted = (new_w, new_h);
+    let (mut new_w, mut new_h) = wanted;
+    let window = st.windows.iter().position(|&w| w == win_id);
+    if let Some(cw) = window.map(|wi| &mut st.comp_windows[wi]) {
+        cw.wanted = wanted;
+        if window_fit::applies(cw.flags) {
+            (new_w, new_h) = window_fit::size(wanted, cw.flags);
+        }
+    }
     // Convert logical → physical for the compositor surface.
     let phys_w = crate::theme::scale(new_w);
     let phys_h = crate::theme::scale(new_h);
     if let Some(wi) = st.windows.iter().position(|&w| w == win_id) {
         let cw = &mut st.comp_windows[wi];
-        if cw.logical_width == new_w && cw.logical_height == new_h {
+        let same = cw.logical_width == new_w && cw.logical_height == new_h;
+        if same && cw.frame.is_none() && (new_w, new_h) == wanted {
             return;
         }
         if !cw.replace_surface(st.channel_id, (phys_w, phys_h), (new_w, new_h)) {
             return;
         }
+        window_fit::arrange(st, wi, (new_w, new_h), wanted);
+        mark_needs_layout();
+        return;
     }
     // Control tree uses logical dimensions.
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == win_id) {
@@ -4960,6 +5005,7 @@ pub extern "C" fn anyui_clipboard_get(out: *mut u8, capacity: u32) -> u32 {
 #[no_mangle]
 pub extern "C" fn anyui_get_size(id: ControlId, out_w: *mut u32, out_h: *mut u32) {
     let st = state();
+    let id = window_fit::container(st, id);
     if let Some(ctrl) = st.controls.iter().find(|c| c.id() == id) {
         if !out_w.is_null() {
             unsafe {

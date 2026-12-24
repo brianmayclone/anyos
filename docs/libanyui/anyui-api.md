@@ -225,6 +225,23 @@ WIN_FLAG_NO_MAXIMIZE    = 0x20    // Hide maximize button
 WIN_FLAG_SHADOW         = 0x40    // Draw drop shadow
 ```
 
+### Windows larger than the screen
+
+Programs ask for the size they need; the library keeps the window between the
+menu bar and the Dock. This matters on small screens and at a high scale.
+
+- A window with a fixed size, or a dialog without a frame but with
+  `WIN_FLAG_SHADOW`, gets smaller and its contents scroll. Controls keep their
+  positions, and `get_size()` still returns the requested size.
+- A resizable window shrinks and lays out its docked controls again. It scrolls
+  only below its `set_min_size()`, or below the requested size if its controls
+  have fixed positions and the program does not handle `EVENT_RESIZE`.
+- Moving on with Tab scrolls the focused control into view. A `Forward` or
+  `Back` page transition starts the new page at the top.
+
+Other windows without a frame, such as the Dock, keep exactly the size they ask
+for. Set `set_min_size()` for windows with docked controls that need more room.
+
 ### DataGrid Constants
 
 ```rust

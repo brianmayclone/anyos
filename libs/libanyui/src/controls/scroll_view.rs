@@ -36,6 +36,8 @@ pub struct ScrollView {
     /// Only the scrollbar strips need painting, not the content.
     pub(crate) bars_changed: bool,
     glide: Glide,
+    /// Do not wait for the pointer.
+    pub(crate) always_show_bars: bool,
 }
 
 impl ScrollView {
@@ -57,6 +59,7 @@ impl ScrollView {
             reveal_pending: true,
             bars_changed: false,
             glide: Glide::default(),
+            always_show_bars: false,
         }
     }
 
@@ -311,7 +314,7 @@ impl Control for ScrollView {
         let tc = crate::theme::colors();
         let across = crate::theme::scale(THUMB_W);
         let inset = BAR_PAD + (BAR_W - THUMB_W) as i32 / 2;
-        let shown = self.reveal.value(self.pointer_inside);
+        let shown = self.reveal.value(self.pointer_inside || self.always_show_bars);
         if shown == 0 {
             return;
         }
@@ -345,7 +348,7 @@ impl Control for ScrollView {
     }
 
     fn advance_motion(&mut self, now: u32) -> crate::motion::Step {
-        let show = self.pointer_inside || self.dragging_v_thumb || self.dragging_h_thumb;
+        let show = self.always_show_bars || self.pointer_inside || self.dragging_v_thumb || self.dragging_h_thumb;
         let step = self.reveal.advance(now, show, if show { 120 } else { 260 });
         self.reveal_pending = false;
         let has_bar = self.scrollbar_metrics().is_some() || self.h_scrollbar_metrics().is_some();
@@ -451,6 +454,10 @@ impl Control for ScrollView {
     }
 
     fn handle_scroll(&mut self, delta: i32) -> EventResponse {
+        if self.max_scroll_y() == 0 {
+            // Leave the wheel to a view around this one.
+            return EventResponse::IGNORED;
+        }
         let dy = -delta * WHEEL_STEP_PX;
         if !self.apply_scroll_delta(dy) {
             self.stop_kinetic_scroll();

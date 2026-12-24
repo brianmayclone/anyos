@@ -1881,9 +1881,21 @@ impl Desktop {
         }
         if self.windows[idx].maximized {
             self.fit_maximized(idx);
-        } else {
-            self.keep_on_screen(idx, Rect::new(0, 0, self.screen_width, self.screen_height));
+            return;
         }
+        let win = &self.windows[idx];
+        let (width, height) = (win.content_width as i32, win.full_height() as i32);
+        // A dialog can open before its program knows the new scale.
+        if !win.is_resizable() && (win.modal_owner != 0 || win.is_always_on_top()) {
+            let area = self.work_area();
+            let win = &mut self.windows[idx];
+            win.x = area.x + (area.width as i32 - width) / 2;
+            win.y = area.y + (area.height as i32 - height).max(0) / 2;
+            let (id, layer, x, y) = (win.id, win.layer_id, win.x, win.y);
+            self.compositor.move_layer(layer, x, y);
+            self.push_event(id, [EVENT_WINDOW_MOVED, x as u32, y as u32, 0, 0]);
+        }
+        self.keep_on_screen(idx, Rect::new(0, 0, self.screen_width, self.screen_height));
     }
 
     /// Tile all visible windows evenly across the desktop.
@@ -2131,7 +2143,9 @@ impl Desktop {
     ) -> (i32, i32, Option<(u32, u32)>) {
         let decorated = flags & WIN_FLAG_BORDERLESS == 0;
         let centered = self.resolve_initial_window_position(raw_x, raw_y, w, h, decorated);
-        if !decorated
+        // A dialog without a frame stays clear of the Dock like any other.
+        let dialog = decorated || flags & WIN_FLAG_SHADOW != 0;
+        if !dialog
             || raw_x != crate::ipc_protocol::CW_USEDEFAULT
             || raw_y != crate::ipc_protocol::CW_USEDEFAULT
         {
@@ -2141,7 +2155,7 @@ impl Desktop {
         let placed = super::work_area::place(self.work_area(), centered, w, h, resize);
         let size = (placed.width != w || placed.height != h).then_some((
             placed.width,
-            placed.height.saturating_sub(title_bar_height()).max(1),
+            placed.height.saturating_sub(if decorated { title_bar_height() } else { 0 }).max(1),
         ));
         (placed.x, placed.y, size)
     }
