@@ -586,7 +586,7 @@ pub(crate) fn queue_wanted_fonts(base_url: &crate::http::Url, tab_index: usize) 
     if wanted.is_empty() {
         return;
     }
-    let generation = crate::net_worker::current_generation();
+    let generation = page_generation(tab_index);
     let mut embedded = false;
     for face in wanted {
         if face.src_url.starts_with("data:") {
@@ -806,6 +806,12 @@ pub(crate) fn data_uri_content(src: &str) -> Option<Vec<u8>> {
 }
 
 /// Parse an image `data:` URI into raw bytes and whether it is SVG.
+/// The number of the page a tab shows. Answers with another number are
+/// dropped, so the number of the newest page in any tab would not do.
+fn page_generation(tab_index: usize) -> u32 {
+    crate::state().tabs.get(tab_index).map_or(0, |tab| tab.load_state.generation)
+}
+
 pub(crate) fn inline_image(src: &str) -> bool {
     starts_with_ignore_case(src, "data:") || starts_with_ignore_case(src, "blob:")
 }
@@ -862,7 +868,7 @@ pub(crate) fn requeue_evicted_images(tab_index: usize) {
         };
         (misses, base_url)
     };
-    let generation = crate::net_worker::current_generation();
+    let generation = page_generation(tab_index);
     for src in misses {
         if src.starts_with("__iframe_") {
             continue;
@@ -906,6 +912,7 @@ pub(crate) fn requeue_evicted_images(tab_index: usize) {
             generation,
         });
     }
+    crate::ensure_net_poll_timer();
 }
 
 pub(crate) fn queue_images(
@@ -914,7 +921,7 @@ pub(crate) fn queue_images(
     tab_index: usize,
     startup_critical_only: bool,
 ) {
-    let generation = crate::net_worker::current_generation();
+    let generation = page_generation(tab_index);
     let mut count = 0u32;
     let mut immediate_count = 0u32;
     // Before geometry is available, admit only a small speculative set.
@@ -1111,7 +1118,7 @@ pub(crate) fn queue_background_images(
     base_url: &crate::http::Url,
     tab_index: usize,
 ) -> usize {
-    let generation = crate::net_worker::current_generation();
+    let generation = page_generation(tab_index);
     let mut candidates: Vec<crate::tab::DeferredImageRequest> = Vec::new();
     let mut inline_decodes: Vec<String> = Vec::new();
 
@@ -1203,7 +1210,7 @@ struct IframeSnapshotCandidate {
 }
 
 pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usize) -> usize {
-    let generation = crate::net_worker::current_generation();
+    let generation = page_generation(tab_index);
     let mut candidates: Vec<IframeSnapshotCandidate> = Vec::new();
 
     {

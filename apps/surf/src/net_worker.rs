@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use libanyui_client as ui_lib;
 
+use crate::page_numbers::PAGES;
 use crate::http::{self, ConnPool, CookieJar, FetchError, Url};
 
 pub(crate) struct DecodedCss {
@@ -310,10 +311,6 @@ struct HostActiveCount {
     host: String,
     count: u32,
 }
-
-/// Generation counter — incremented on each Navigate request.
-/// Worker skips CSS/Image requests with a stale generation.
-static GENERATION: AtomicU32 = AtomicU32::new(0);
 
 /// Active worker counts per class.
 static WORKER_ACTIVE_CRITICAL: AtomicU32 = AtomicU32::new(0);
@@ -784,10 +781,10 @@ pub(crate) fn prepend_results_for_tab(tab_index: usize, mut results: Vec<FetchRe
     notify_result_ready();
 }
 
-/// Bump the generation counter and clear any pending CSS/Image requests
-/// from previous pages. Called when a new Navigate begins.
-pub(crate) fn new_generation() -> u32 {
-    let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+/// The number of the page that follows `previous` in its tab. Pending
+/// requests and results of pages that are gone are dropped.
+pub(crate) fn new_generation(previous: u32) -> u32 {
+    let gen = PAGES.follow(previous);
     // Clear pending resource requests for old generations.
     for class in [
         WorkerClass::Critical,
@@ -810,7 +807,7 @@ pub(crate) fn new_generation() -> u32 {
                     | FetchRequest::IframeSnapshot { generation, .. }
                     | FetchRequest::Font { generation, .. }
                     | FetchRequest::Script { generation, .. }
-                    | FetchRequest::ModuleScript { generation, .. } => *generation == gen,
+                    | FetchRequest::ModuleScript { generation, .. } => PAGES.is_valid(*generation),
                 });
             }
         }
@@ -829,18 +826,13 @@ pub(crate) fn new_generation() -> u32 {
                     | FetchResult::IframeSnapshotDone { generation, .. }
                     | FetchResult::FontDone { generation, .. }
                     | FetchResult::ScriptDone { generation, .. }
-                    | FetchResult::ModuleScriptDone { generation, .. } => *generation == gen,
+                    | FetchResult::ModuleScriptDone { generation, .. } => PAGES.is_valid(*generation),
                 });
             }
         }
     }
     release(&RESULT_LOCK);
     gen
-}
-
-/// Get the current generation counter.
-pub(crate) fn current_generation() -> u32 {
-    GENERATION.load(Ordering::Relaxed)
 }
 
 pub(crate) fn handle_closed_tab(closed_idx: usize) {
@@ -1931,7 +1923,6 @@ fn deliver_xhr(loaded: libwebview::js::Loaded) {
 
 /// Process a single fetch request.
 fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut ConnPool) {
-    let current_gen = GENERATION.load(Ordering::Relaxed);
     let request_id = queued.request_id;
     let submitted_ms = queued.submitted_ms;
     pool.referrer = queued.referrer;
@@ -2028,7 +2019,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
             url,
             generation,
         } => {
-            if generation != current_gen {
+            if !PAGES.is_valid(generation) {
                 return;
             }
 
@@ -2138,7 +2129,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
             from_deferred,
             generation,
         } => {
-            if generation != current_gen {
+            if !PAGES.is_valid(generation) {
                 return;
             }
 
@@ -2269,7 +2260,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
             height,
             generation,
         } => {
-            if generation != current_gen {
+            if !PAGES.is_valid(generation) {
                 return;
             }
 
@@ -2445,7 +2436,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
             display,
             generation,
         } => {
-            if generation != current_gen {
+            if !PAGES.is_valid(generation) {
                 return;
             }
 
@@ -2536,7 +2527,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
             url,
             generation,
         } => {
-            if generation != current_gen {
+            if !PAGES.is_valid(generation) {
                 return;
             }
 
@@ -2629,7 +2620,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
             url,
             generation,
         } => {
-            if generation != current_gen {
+            if !PAGES.is_valid(generation) {
                 return;
             }
 

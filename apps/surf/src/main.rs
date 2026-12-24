@@ -78,6 +78,7 @@ mod http;
 mod js_worker;
 mod event_source;
 mod net_worker;
+mod page_numbers;
 mod resources;
 mod svg_sprites;
 mod settings;

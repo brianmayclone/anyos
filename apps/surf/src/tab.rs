@@ -400,6 +400,7 @@ pub(crate) struct InlineSvgCacheEntry {
 
 impl Drop for PageLoadState {
     fn drop(&mut self) {
+        crate::page_numbers::PAGES.end(self.generation);
         self.cancelled.store(true, Ordering::Relaxed);
     }
 }
@@ -847,7 +848,7 @@ pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
     };
 
     // Bump generation so stale resource results are discarded.
-    let generation = crate::net_worker::new_generation();
+    let generation = crate::net_worker::new_generation(st.tabs[st.active_tab].load_state.generation);
     st.tabs[st.active_tab]
         .load_state
         .begin_navigation(generation, replace);
@@ -905,7 +906,7 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
         }
     };
 
-    let generation = crate::net_worker::new_generation();
+    let generation = crate::net_worker::new_generation(st.tabs[st.active_tab].load_state.generation);
     st.tabs[st.active_tab]
         .load_state
         .begin_navigation(generation, false);
@@ -947,7 +948,7 @@ fn navigate_file(path: &str, replace: bool) {
     let st = crate::state();
     let tab_idx = st.active_tab;
 
-    let generation = crate::net_worker::new_generation();
+    let generation = crate::net_worker::new_generation(st.tabs[tab_idx].load_state.generation);
     st.tabs[tab_idx].pending_keys.clear();
     st.tabs[tab_idx].pending_pointer.clear();
     st.tabs[tab_idx].pending_submit = None;
