@@ -22,11 +22,39 @@ pub fn has_program(makefile: &str, root: &str) -> bool {
 
 /// Runs a driver in a small anyOS of its own, a virtual machine.
 pub const TESTER: &str = "/System/bin/avm";
+const INTERFACE: &str = "/System/share/avm/anyos_module.h";
 const TEST_SYSTEM: &str = "/System/share/avm/driver-test.img.gz";
 
 /// Whether this anyOS brings the system that drivers are tested in.
 pub fn can_test() -> bool {
     path::exists(TESTER) && path::exists(TEST_SYSTEM)
+}
+
+/// Gives the project the interface of this kernel, which anyOS brings along.
+/// False when it has none for it. Then the build loads the published one.
+pub fn provide_interface(root: &str, kernel: &str) -> bool {
+    let commit = format!("{root}/sdk/commit");
+    let file = format!("{root}/sdk/drivers/module/include/anyos_module.h");
+    if path::exists(&file) && anyos_std::fs::read_to_string(&commit).is_ok_and(|c| c.trim() == kernel) {
+        return true;
+    }
+    let shipped = anyos_std::fs::read_to_string(INTERFACE).unwrap_or_default();
+    let Some(header) = interface_for(&shipped, kernel) else { return false };
+    let mut folder = String::from(root);
+    for name in ["sdk", "drivers", "module", "include"] {
+        folder = format!("{folder}/{name}");
+        anyos_std::fs::mkdir(&folder);
+    }
+    // The commit comes last, it says that the file is complete.
+    anyos_std::fs::write_bytes(&file, header.as_bytes()).is_ok()
+        && anyos_std::fs::write_bytes(&commit, format!("{kernel}\n").as_bytes()).is_ok()
+}
+
+/// The first line of the shipped file names its kernel.
+fn interface_for<'a>(shipped: &'a str, kernel: &str) -> Option<&'a str> {
+    let (first, header) = shipped.split_once('\n')?;
+    let own = first.strip_prefix("/* anyOS ")?.strip_suffix(" */")?;
+    (!kernel.is_empty() && own == kernel).then_some(header)
 }
 
 /// The driver file that a build makes, below the project folder.
@@ -70,7 +98,8 @@ const MAKEFILE: &str = r#"# anyOS driver for x86-64
 #
 # A driver runs only on the anyOS version it was built for. KERNEL is the
 # version's commit, as printed by /System/bin/uname -v. anyCode passes it.
-# The matching sources are loaded into sdk/ when they are missing.
+# anyCode puts the matching interface into sdk/. When it is missing there, it is
+# loaded from the published sources.
 NAME := @NAME@
 KERNEL ?= $(shell cat sdk/commit 2>/dev/null)
 SOURCES := https://github.com/brianmayclone/anyos.git
@@ -543,6 +572,15 @@ mod tests {
         assert!(flags.lines().any(|l| l == "-Isdk/drivers/module/include"));
         // The editor has to see the same code as the compiler.
         assert!(FLAGS.split(' ').all(|flag| makefile.contains(flag)));
+    }
+
+    #[test]
+    fn the_interface_belongs_to_one_kernel() {
+        let shipped = "/* anyOS 12ab+34 */\n#pragma once\n";
+        assert_eq!(interface_for(shipped, "12ab+34"), Some("#pragma once\n"));
+        assert_eq!(interface_for(shipped, "12ab"), None);
+        assert_eq!(interface_for("/* anyOS  */\n", ""), None);
+        assert_eq!(interface_for("", "12ab"), None);
     }
 
     #[test]

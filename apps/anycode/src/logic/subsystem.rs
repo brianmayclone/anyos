@@ -207,10 +207,11 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
         }
         ProjectType::CMake => Some("CMake is missing. Choose Build > Install Tools."),
         ProjectType::Make if project.driver.is_some() => {
-            if !["make", "gcc", "ld", "git"].iter().all(|tool| linux(tool)) {
+            let kernel = anyos_std::sys::kernel_source().map_or(Default::default(), |s| s.id);
+            let complete = driver_project::provide_interface(root, &kernel);
+            if !["make", "gcc", "ld"].iter().all(|tool| linux(tool)) || !complete && !linux("git") {
                 return Some("The driver tools are missing. Choose Build > Install Tools.");
             }
-            let kernel = anyos_std::sys::kernel_source().map_or(Default::default(), |s| s.id);
             add(Build, "Build", "make", &format!("KERNEL={kernel} PROFILE={}", if release { "release" } else { "debug" }));
             add(Clean, "Clean", "make", "clean");
             let name = project.driver.as_deref().unwrap_or_default();

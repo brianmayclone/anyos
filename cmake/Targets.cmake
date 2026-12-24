@@ -80,6 +80,21 @@ if(NOT ANYOS_ARCH STREQUAL "arm64")
     )
     list(APPEND DRIVER_TEST_SYSTEM "${_symbols}")
   endif()
+  # What drivers for this kernel can use. The first line names the kernel.
+  set(_header "${SYSROOT_DIR}/System/share/avm/anyos_module.h")
+  set(_interface "${CMAKE_SOURCE_DIR}/drivers/module/include/anyos_module.h")
+  if(KERNEL_SOURCE_STAMP)
+    add_custom_command(
+      OUTPUT "${_header}"
+      COMMAND sh -c "{ printf '/* anyOS %s */\\n' \"$(cat \"$1\")\" && cat \"$2\"; } > \"$3.part\"" sh
+        ${KERNEL_SOURCE_STAMP} ${_interface} ${_header}
+      COMMAND ${CMAKE_COMMAND} -E rename "${_header}.part" "${_header}"
+      DEPENDS ${KERNEL_ELF} ${_interface}
+      COMMENT "Adding the interface for drivers"
+      VERBATIM
+    )
+    list(APPEND DRIVER_TEST_SYSTEM "${_header}")
+  endif()
   add_custom_target(driver_test_system DEPENDS ${DRIVER_TEST_SYSTEM})
   add_dependencies(programs driver_test_system)
   list(APPEND PROVISION_DEPS ${DRIVER_TEST_SYSTEM})
