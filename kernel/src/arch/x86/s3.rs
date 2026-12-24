@@ -123,7 +123,7 @@ impl Ranges {
 
 #[repr(C, align(64))]
 struct Cpu {
-    fpu: [u8; 1024],
+    fpu: [u8; crate::task::thread::FPU_STATE_SIZE],
     rsp: u64,
     cr0: u64,
     cr2: u64,
@@ -137,7 +137,7 @@ struct Cpu {
 }
 static mut CPUS: [Cpu; smp::MAX_CPUS] = [const {
     Cpu {
-        fpu: [0; 1024], rsp: 0, cr0: 0, cr2: 0, cr3: 0, cr4: 0, efer: 0, debug: [0; 5],
+        fpu: [0; crate::task::thread::FPU_STATE_SIZE], rsp: 0, cr0: 0, cr2: 0, cr3: 0, cr4: 0, efer: 0, debug: [0; 5],
         registers: [0; REGISTERS.len()], ranges: Ranges::EMPTY, apic: apic::Saved::EMPTY,
     }
 }; smp::MAX_CPUS];
@@ -165,7 +165,7 @@ impl Cpu {
         core::arch::asm!("clts", options(nostack));
         let p = self.fpu.as_mut_ptr();
         if xsave() {
-            core::arch::asm!("xsave64 [{}]", in(reg) p, in("eax") cpuid::USER_XSTATE_MASK, in("edx") 0, options(nostack));
+            core::arch::asm!("xsave64 [{}]", in(reg) p, in("eax") cpuid::user_xstate_mask(), in("edx") 0, options(nostack));
         } else {
             core::arch::asm!("fxsave64 [{}]", in(reg) p, options(nostack));
         }
@@ -189,8 +189,8 @@ impl Cpu {
         core::arch::asm!("clts", options(nostack));
         let p = self.fpu.as_ptr();
         if xsave() {
-            core::arch::asm!("xsetbv", in("ecx") 0, in("eax") cpuid::USER_XSTATE_MASK, in("edx") 0, options(nostack));
-            core::arch::asm!("xrstor64 [{}]", in(reg) p, in("eax") cpuid::USER_XSTATE_MASK, in("edx") 0, options(nostack));
+            core::arch::asm!("xsetbv", in("ecx") 0, in("eax") cpuid::user_xstate_mask(), in("edx") 0, options(nostack));
+            core::arch::asm!("xrstor64 [{}]", in(reg) p, in("eax") cpuid::user_xstate_mask(), in("edx") 0, options(nostack));
         } else {
             core::arch::asm!("fxrstor64 [{}]", in(reg) p, options(nostack));
         }

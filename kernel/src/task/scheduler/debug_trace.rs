@@ -199,7 +199,19 @@ pub(crate) fn saved_fpu(tid: u32, out: &mut [u8; 512]) -> bool {
     if sched.threads[i].state == ThreadState::Running {
         return false;
     }
-    out.copy_from_slice(&sched.threads[i].fpu_state.data[..512]);
+    let data = &sched.threads[i].fpu_state.data;
+    out.copy_from_slice(&data[..512]);
+    // Parts in their initial state are only marked, not written.
+    if crate::arch::hal::has_xsave() {
+        if data[512] & 1 == 0 {
+            out[..24].fill(0);
+            out[32..160].fill(0);
+            out[..2].copy_from_slice(&0x37fu16.to_le_bytes());
+        }
+        if data[512] & 2 == 0 {
+            out[160..416].fill(0);
+        }
+    }
     true
 }
 
@@ -215,6 +227,8 @@ pub(crate) fn set_saved_fpu(tid: u32, new: &[u8; 512]) -> bool {
     let data = &mut sched.threads[i].fpu_state.data;
     // MXCSR has reserved bits that the processor refuses, and its mask of
     // valid bits behind it stays as saved.
+    // The caller sees the initial state where nothing was in use, so both
+    // parts are complete now.
     data[..24].copy_from_slice(&new[..24]);
     data[24..26].copy_from_slice(&new[24..26]);
     data[32..416].copy_from_slice(&new[32..416]);

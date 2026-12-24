@@ -8,6 +8,8 @@ pub mod buddy;
 pub mod heap;
 #[cfg(target_arch = "x86_64")]
 pub mod numa;
+#[cfg(target_arch = "x86_64")]
+pub mod ops;
 pub mod physical;
 #[cfg(target_arch = "x86_64")]
 pub mod pager;

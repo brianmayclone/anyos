@@ -86,3 +86,34 @@ pub fn handle_device_not_available() {
         PER_CPU_FPU_OWNER[cpu_id].store(current_tid, Ordering::Relaxed);
     }
 }
+
+/// Write the registers of the running thread to its buffer if they are still
+/// loaded here. `fork` and `clone` copy that buffer.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn store_live() {
+    let flags = crate::arch::hal::save_and_disable_interrupts();
+    let cpu_id = get_cpu_id();
+    let tid = PER_CPU_CURRENT_TID[cpu_id].load(Ordering::Relaxed);
+    let buffer = PER_CPU_FPU_PTR[cpu_id].load(Ordering::Relaxed);
+    if tid != 0 && buffer != 0 && PER_CPU_FPU_OWNER[cpu_id].load(Ordering::Relaxed) == tid {
+        crate::arch::hal::fpu_clear_trap();
+        crate::arch::hal::fpu_save(buffer as *mut u8);
+    }
+    crate::arch::hal::restore_interrupt_state(flags);
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub(super) fn store_live() {}
+
+/// The buffer of the running thread was replaced: load it at the next use
+/// instead of keeping the registers. Interrupts are off.
+pub(super) fn forget_live(tid: u32) {
+    let cpu_id = get_cpu_id();
+    if tid != 0
+        && PER_CPU_CURRENT_TID[cpu_id].load(Ordering::Relaxed) == tid
+        && PER_CPU_FPU_OWNER[cpu_id].load(Ordering::Relaxed) == tid
+    {
+        PER_CPU_FPU_OWNER[cpu_id].store(0, Ordering::Relaxed);
+        crate::arch::hal::fpu_set_trap();
+    }
+}

@@ -23,9 +23,10 @@ pub(super) fn init_cpu() {
     serial_println!("[OK] PIC remapped (IRQ 0-15 -> INT 32-47)");
 
     arch::x86::cpuid::detect();
+    crate::memory::ops::init();
     arch::x86::syscall_msr::enable_nx();
     if arch::x86::cpuid::enable_xsave() {
-        serial_println!("[OK] XSAVE x87/SSE/AVX, XCR0=7");
+        serial_println!("[OK] XSAVE, XCR0={:#x}", arch::x86::cpuid::user_xstate_mask());
     }
     arch::x86::cpuid::enable_smep();
     arch::x86::cpuid::enable_write_protect();

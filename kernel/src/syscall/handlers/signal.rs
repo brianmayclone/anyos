@@ -153,8 +153,18 @@ const LINUX_RT_SIGFRAME_MAGIC_OFFSET: u64 = LINUX_SIGINFO_OFFSET + LINUX_SIGINFO
 // The return address at frame_base is 8 mod 16. Align the public fpstate
 // to 16 bytes. Transfer via a kernel-owned 64-byte aligned XSAVE area.
 const LINUX_FPSTATE_OFFSET: u64 = LINUX_RT_SIGFRAME_MAGIC_OFFSET + 16;
-const LINUX_RT_SIGFRAME_SIZE: u64 =
-    LINUX_FPSTATE_OFFSET + crate::task::thread::FPU_STATE_SIZE as u64;
+
+/// Bytes of a signal frame, with as much register state as there is.
+fn linux_rt_sigframe_size() -> u64 {
+    LINUX_FPSTATE_OFFSET + fpstate_size() as u64
+}
+
+fn fpstate_size() -> usize {
+    #[cfg(target_arch = "x86_64")]
+    return crate::arch::x86::cpuid::user_xstate_size();
+    #[cfg(not(target_arch = "x86_64"))]
+    crate::task::thread::FPU_STATE_SIZE
+}
 const LINUX_X86_64_RED_ZONE_SIZE: u64 = 128;
 const LINUX_SA_RESETHAND: u64 = 0x8000_0000;
 const LINUX_SA_NODEFER: u64 = 0x4000_0000;
@@ -229,14 +239,14 @@ fn transfer_fpstate(address: u64, restore: bool, mut legacy: Option<&mut [u8]>) 
     let fp = address as *mut u8;
     if restore {
         unsafe {
-            core::ptr::copy_nonoverlapping(fp, state.data.as_mut_ptr(), state.data.len());
+            core::ptr::copy_nonoverlapping(fp, state.data.as_mut_ptr(), fpstate_size());
         }
         if let Some(prefix) = legacy.as_deref() {
             i386::import_i387(prefix, &mut state.data);
         }
-        // Only x87, SSE and AVX are enabled in XCR0. Require standard
+        // Only what XCR0 enables can be loaded. Require standard
         // (non-compacted) layout and mask reserved MXCSR bits.
-        state.data[512] &= crate::arch::x86::cpuid::USER_XSTATE_MASK as u8;
+        state.data[512] &= crate::arch::x86::cpuid::user_xstate_mask() as u8;
         state.data[513..576].fill(0);
     }
     let flags = hal::save_and_disable_interrupts();
@@ -260,7 +270,7 @@ fn transfer_fpstate(address: u64, restore: bool, mut legacy: Option<&mut [u8]>) 
             i386::export_i387(prefix, &state.data);
         }
         unsafe {
-            core::ptr::copy_nonoverlapping(state.data.as_ptr(), fp, state.data.len());
+            core::ptr::copy_nonoverlapping(state.data.as_ptr(), fp, fpstate_size());
         }
     }
 }
@@ -559,9 +569,9 @@ fn install_linux_signal(
         regs.rsp.wrapping_sub(LINUX_X86_64_RED_ZONE_SIZE)
     };
     let frame_base =
-        ((signal_stack_top.wrapping_sub(LINUX_RT_SIGFRAME_SIZE)) & !0xf).wrapping_sub(8);
+        ((signal_stack_top.wrapping_sub(linux_rt_sigframe_size())) & !0xf).wrapping_sub(8);
     if ((switch || on_stack) && frame_base < alt_base)
-        || !super::helpers::is_user_range_writable(frame_base, LINUX_RT_SIGFRAME_SIZE)
+        || !super::helpers::is_user_range_writable(frame_base, linux_rt_sigframe_size())
     {
         return false;
     }
@@ -648,7 +658,7 @@ pub fn linux_rt_sigreturn(regs: &mut super::super::SyscallRegs) -> u64 {
     }
     let frame_base = regs.rsp - 8;
     if frame_base & 15 != 8
-        || !super::helpers::is_user_range_writable(frame_base, LINUX_RT_SIGFRAME_SIZE)
+        || !super::helpers::is_user_range_writable(frame_base, linux_rt_sigframe_size())
     {
         return (-14i64) as u64;
     }

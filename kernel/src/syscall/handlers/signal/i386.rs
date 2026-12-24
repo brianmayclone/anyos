@@ -7,7 +7,7 @@ use crate::{
     arch::x86::{gdt, idt::InterruptFrame},
     ipc::signal::{signal_bit, SIGKILL, SIGSEGV, SIGSTOP},
     syscall::handlers::helpers,
-    task::{scheduler, thread::FPU_STATE_SIZE},
+    task::scheduler,
 };
 
 // Read-only executable page above the randomized stack. Linux i386 callers
@@ -34,7 +34,9 @@ const MAGIC: u32 = 0x464d_3332;
 // _fpstate starts with a 112-byte i387 prefix before its FXSAVE fields.
 const FX: usize = 14 * 64 + 4;
 const FP: usize = FX - 112;
-const SIZE: u64 = (FX + FPU_STATE_SIZE) as u64;
+fn size() -> u64 {
+    (FX + super::fpstate_size()) as u64
+}
 
 fn put(dst: &mut [u8], at: usize, value: u64) {
     dst[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
@@ -147,13 +149,13 @@ pub(super) fn install(
     let on_stack = frame.rsp.wrapping_sub(alt) < len;
     let switch = flags & SA_ONSTACK != 0 && len != 0 && !on_stack;
     let top = if switch { alt + len } else { frame.rsp };
-    let Some(base) = top.checked_sub(SIZE + 60).map(|p| (p & !63) + 60) else {
+    let Some(base) = top.checked_sub(size() + 60).map(|p| (p & !63) + 60) else {
         return false;
     };
     if top > 1u64 << 32
-        || base + SIZE > top
+        || base + size() > top
         || ((on_stack || switch) && base < alt)
-        || !helpers::is_user_range_writable(base, SIZE)
+        || !helpers::is_user_range_writable(base, size())
     {
         return false;
     }
@@ -253,8 +255,8 @@ pub(crate) fn linux_sigreturn32(frame: &mut InterruptFrame, rt: bool) -> u64 {
         return fault;
     };
     if base & 63 != 60
-        || base > (1u64 << 32) - SIZE
-        || !helpers::is_user_range_accessible(base, SIZE)
+        || base > (1u64 << 32) - size()
+        || !helpers::is_user_range_accessible(base, size())
     {
         return fault;
     }

@@ -3,7 +3,7 @@
 //! 128 priority levels (0–127, higher = more important) with O(1) bitmap-indexed
 //! priority lookup. Idle CPUs steal movable work from per-CPU ready queues,
 //! trying the busiest CPU first. Lazy FPU/SSE/AVX switching via CR0.TS avoids
-//! saving/restoring XSAVE state (832 bytes with AVX) on every context switch —
+//! saving/restoring XSAVE state (832 bytes with AVX, 2688 with AVX-512) on every context switch —
 //! only threads that actually use FPU/SSE/AVX pay the cost.
 //!
 //! # Lock Hierarchy (acquire in this order — NEVER reverse)
@@ -414,7 +414,7 @@ static mut SCRATCH_CTX: [CpuContext; MAX_CPUS] = {
 };
 
 /// Per-CPU scratch FPU buffer for the same reaped-outgoing-thread case.
-/// Sized for XSAVE (832 bytes), aligned to 64 bytes for XSAVE requirement.
+/// Sized for XSAVE, aligned to 64 bytes for XSAVE requirement.
 #[repr(C, align(64))]
 struct AlignedFpuBuf([u8; crate::task::thread::FPU_STATE_SIZE]);
 static mut SCRATCH_FPU: [AlignedFpuBuf; MAX_CPUS] = {
@@ -2959,7 +2959,7 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
     if let Some((old_ctx, new_ctx, old_fpu, _new_fpu, outgoing_tid, _next_tid)) = switch_info {
         let fpu_owner = PER_CPU_FPU_OWNER[cpu_id].load(Ordering::Relaxed);
         if fpu_owner != 0 && fpu_owner == outgoing_tid {
-            crate::arch::hal::fpu_save(old_fpu);
+            crate::arch::hal::fpu_save_switch(old_fpu);
             PER_CPU_FPU_OWNER[cpu_id].store(0, Ordering::Relaxed);
         }
         crate::arch::hal::fpu_set_trap();
@@ -3650,7 +3650,7 @@ fn schedule_inner(source: ScheduleSource) -> bool {
         // --- Lazy FPU: save outgoing thread's state if this CPU owns it ---
         let fpu_owner = PER_CPU_FPU_OWNER[cpu_id].load(Ordering::Relaxed);
         if fpu_owner != 0 && fpu_owner == outgoing_tid {
-            crate::arch::hal::fpu_save(old_fpu);
+            crate::arch::hal::fpu_save_switch(old_fpu);
             PER_CPU_FPU_OWNER[cpu_id].store(0, Ordering::Relaxed);
         }
 

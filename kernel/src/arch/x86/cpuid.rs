@@ -4,7 +4,7 @@
 //! `CpuFeatures` struct. Used to verify mandatory features (FPU, SSE, SSE2,
 //! FXSR) and to log available optional features.
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 static DETECTED: AtomicBool = AtomicBool::new(false);
 /// Set once at boot after detect(). Read by the idle loop for MONITOR/MWAIT.
@@ -443,6 +443,34 @@ pub fn enable_write_protect() {
 /// (non-compacted) FxState layout, independently of firmware XCR0. CPUID
 /// 0xD:0 ECX is the *maximum* area including components we never enable.
 pub const USER_XSTATE_MASK: u32 = 0b111;
+/// The mask registers and upper halves of AVX-512, as well as ZMM16 to ZMM31.
+pub const AVX512_XSTATE_MASK: u32 = 0xe0;
+
+/// What programs may use, the same on all CPUs. [`enable_xsave`] sets it.
+static XSTATE: AtomicU32 = AtomicU32::new(USER_XSTATE_MASK);
+/// XSAVEOPT leaves out what did not change since it was loaded.
+pub static HAS_XSAVEOPT: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+pub fn user_xstate_mask() -> u32 {
+    XSTATE.load(Ordering::Relaxed)
+}
+
+/// Bytes of the register state that hold something.
+pub fn user_xstate_size() -> usize {
+    if user_xstate_mask() & AVX512_XSTATE_MASK != 0 { 2688 } else { 832 }
+}
+
+/// AVX-512 with its parts where the standard layout has them.
+fn avx512_layout() -> bool {
+    cpuid(7, 0).1 & 1 << 16 != 0
+        && cpuid(0xd, 0).0 & AVX512_XSTATE_MASK == AVX512_XSTATE_MASK
+        && crate::task::thread::FPU_STATE_SIZE >= 2688
+        && [(5, 64, 1088), (6, 512, 1152), (7, 1024, 1664)].iter().all(|&(part, size, offset)| {
+            let (len, at, flags, _) = cpuid(0xd, part);
+            (len, at) == (size, offset) && flags & 1 == 0
+        })
+}
 
 pub fn enable_xsave() -> bool {
     let (_, _, features, _) = cpuid(1, 0);
@@ -456,6 +484,18 @@ pub fn enable_xsave() -> bool {
         || (offset + len) as usize > crate::task::thread::FPU_STATE_SIZE {
         return false;
     }
+    // The first CPU decides. The others have to offer the same.
+    let first = !HAS_XSAVE.load(Ordering::Acquire);
+    let avx512 = avx512_layout();
+    if first && avx512 {
+        XSTATE.store(USER_XSTATE_MASK | AVX512_XSTATE_MASK, Ordering::Relaxed);
+    } else if !first && user_xstate_mask() & AVX512_XSTATE_MASK != 0 && !avx512 {
+        return false;
+    }
+    let saves_changes = cpuid(0xd, 1).0 & 1 != 0;
+    if first || !saves_changes {
+        HAS_XSAVEOPT.store(saves_changes, Ordering::Relaxed);
+    }
     unsafe {
         let cr4: u64;
         core::arch::asm!("mov {}, cr4", out(reg) cr4, options(nostack, nomem, preserves_flags));
@@ -463,7 +503,7 @@ pub fn enable_xsave() -> bool {
         core::arch::asm!(
             "xsetbv",
             in("ecx") 0u32,
-            in("eax") USER_XSTATE_MASK,
+            in("eax") user_xstate_mask(),
             in("edx") 0u32,
             options(nostack, nomem, preserves_flags),
         );

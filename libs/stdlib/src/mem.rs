@@ -2,25 +2,52 @@
 //! can lower them back to these symbols. Win32 and SysV x86-64 ABIs both
 //! require DF to be clear on entry and exit.
 
+mod small;
+
+/// Whether the processor announces fast byte strings (ERMS). Asked once.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn fast_bytes() -> bool {
+    use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
+    static KNOWN: AtomicU8 = AtomicU8::new(0);
+    #[cold]
+    fn ask() -> u8 {
+        #[allow(unused_unsafe)]
+        let erms = unsafe {
+            use core::arch::x86_64::__cpuid_count;
+            __cpuid_count(0, 0).eax >= 7 && __cpuid_count(7, 0).ebx & 1 << 9 != 0
+        };
+        let answer = 1 + erms as u8;
+        KNOWN.store(answer, Relaxed);
+        answer
+    }
+    match KNOWN.load(Relaxed) {
+        0 => ask() == 2,
+        known => known == 2,
+    }
+}
+
 // Forward overlap is valid for memmove. Avoid invoking the memcpy
 // symbol for it, since compilers can assume its operands are disjoint.
 #[inline(always)]
 unsafe fn copy_forward(dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
-    #[cfg(target_arch = "x86_64")]
-    core::arch::asm!(
-        "rep movsb",
-        inout("rsi") src => _, inout("rdi") dest => _, inout("rcx") n => _,
-        options(nostack, preserves_flags),
-    );
-    #[cfg(not(target_arch = "x86_64"))]
-    for i in 0..n {
-        let byte = src
-            .add(i)
-            .cast::<core::mem::MaybeUninit<u8>>()
-            .read_volatile();
-        dest.add(i)
-            .cast::<core::mem::MaybeUninit<u8>>()
-            .write_volatile(byte);
+    if n <= small::MOST {
+        small::copy(dest, src, n);
+    } else if n <= small::STEPS {
+        small::copy_forward(dest, src, n);
+    } else {
+        #[cfg(target_arch = "x86_64")]
+        small::copy_long(dest, src, n, fast_bytes());
+        #[cfg(not(target_arch = "x86_64"))]
+        for i in 0..n {
+            let byte = src
+                .add(i)
+                .cast::<core::mem::MaybeUninit<u8>>()
+                .read_volatile();
+            dest.add(i)
+                .cast::<core::mem::MaybeUninit<u8>>()
+                .write_volatile(byte);
+        }
     }
     dest
 }
@@ -34,7 +61,11 @@ pub unsafe extern "C" fn memcpy(dest: *mut u8, src: *const u8, n: usize) -> *mut
 pub unsafe extern "C" fn memmove(dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
     let dst = dest as usize;
     let from = src as usize;
-    if n == 0 || dst == from {
+    if n <= small::MOST {
+        small::copy(dest, src, n);
+        return dest;
+    }
+    if dst == from {
         return dest;
     }
     if dst < from || dst - from >= n {
@@ -70,12 +101,12 @@ pub unsafe extern "C" fn memmove(dest: *mut u8, src: *const u8, n: usize) -> *mu
 #[cfg_attr(not(test), no_mangle)]
 pub unsafe extern "C" fn memset(dest: *mut u8, value: i32, n: usize) -> *mut u8 {
     let byte = value as u8;
+    if n <= small::MOST {
+        small::fill(dest, byte, n);
+        return dest;
+    }
     #[cfg(target_arch = "x86_64")]
-    core::arch::asm!(
-        "rep stosb",
-        in("al") byte, inout("rdi") dest => _, inout("rcx") n => _,
-        options(nostack, preserves_flags),
-    );
+    small::fill_long(dest, byte, n, fast_bytes());
     #[cfg(not(target_arch = "x86_64"))]
     for i in 0..n {
         dest.add(i).write_volatile(byte);

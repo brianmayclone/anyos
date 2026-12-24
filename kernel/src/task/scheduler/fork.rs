@@ -47,6 +47,7 @@ pub struct ForkSnapshot {
 /// Capture the current thread state without nesting VFS under the scheduler.
 pub fn current_thread_fork_snapshot() -> Option<ForkSnapshot> {
     let files = super::InheritedFiles::fork()?;
+    super::fpu::store_live();
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
@@ -157,6 +158,7 @@ pub fn exec_update_thread(tid: u32, new_pd: PhysAddr, brk: u64, user_pages: u32)
         thread.mmap_next =
             crate::memory::user_vmap::MMAP_BASE.wrapping_add(mmap_rand as u64 * 4096);
         thread.fpu_state = crate::task::thread::FxState::new_default();
+        super::fpu::forget_live(tid);
         thread.user_pages = user_pages;
         thread.context.checksum = thread.context.compute_checksum();
     }

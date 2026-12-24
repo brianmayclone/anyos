@@ -423,6 +423,7 @@ pub fn create_linux_clone_thread(
     share_fs: bool,
     share_sighand: bool,
 ) -> u32 {
+    super::fpu::store_live();
     let (
         pd,
         parent_abi,

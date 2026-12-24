@@ -99,8 +99,22 @@ pub static SUITE: TestSuite = TestSuite {
             name: "slab_cache_reuses_object_slot",
             run: test_slab_cache_reuses_object_slot,
         },
+        TestCase { name: "memory_copies_of_all_lengths", run: test_memory_copies },
     ],
 };
+
+fn test_memory_copies(ctx: &mut TestContext) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let wrong = crate::memory::ops::kunit_check();
+        if let Some(n) = wrong {
+            crate::serial_println!("  wrong at {} bytes", n);
+        }
+        ctx.expect_true(wrong.is_none(), "copies and fills touch exactly their bytes, overlapping too");
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = ctx;
+}
 
 // ── Heap ─────────────────────────────────────────────────────────────────────
 

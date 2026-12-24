@@ -219,11 +219,12 @@ impl PartialEq<ThreadState> for AtomicThreadState {
 }
 
 /// Size of the FPU/SSE/AVX save area.
-/// 832 bytes = XSAVE with x87 + SSE + AVX (512 legacy + 64 header + 256 YMM_Hi128).
+/// 2688 bytes = XSAVE with x87 + SSE + AVX + AVX-512 in the standard layout.
+/// Without AVX-512 the first 832 are in use (512 legacy + 64 header + 256 YMM_Hi128).
 /// Falls back to using only the first 512 bytes (FXSAVE) on CPUs without XSAVE.
-pub const FPU_STATE_SIZE: usize = 832;
+pub const FPU_STATE_SIZE: usize = 2688;
 
-/// Saved FPU/SSE/AVX state for XSAVE/XRSTOR (832 bytes, 64-byte aligned).
+/// Saved FPU/SSE/AVX state for XSAVE/XRSTOR (64-byte aligned).
 /// On CPUs without XSAVE, only the first 512 bytes are used (FXSAVE format).
 #[repr(C, align(64))]
 pub struct FxState {
@@ -348,7 +349,7 @@ pub struct Thread {
     /// Reaped PE32+ workers' kernel and user samples, held by their leader.
     #[cfg(target_arch = "x86_64")]
     pub windows_retired_ticks: (u64, u64),
-    /// Saved FPU/SSE/AVX register state (832 bytes, XSAVE format).
+    /// Saved FPU/SSE/AVX register state (XSAVE format).
     pub fpu_state: FxState,
     /// One-shot user return frame, owned by this child even if it is killed
     /// before the fork trampoline runs.

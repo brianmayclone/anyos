@@ -662,6 +662,33 @@ pub fn fpu_clear_trap() {
     }
 }
 
+/// Save the state of a thread that leaves the CPU into the buffer it was
+/// loaded from. Parts that did not change or hold nothing may stay unwritten:
+/// nobody may have changed the buffer since, and readers look at XSTATE_BV.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub fn fpu_save_switch(buf: *mut u8) {
+    use crate::arch::x86::cpuid;
+    if !cpuid::HAS_XSAVEOPT.load(core::sync::atomic::Ordering::Relaxed) {
+        return fpu_save(buf);
+    }
+    unsafe {
+        core::arch::asm!(
+            "xsaveopt [{}]",
+            in(reg) buf,
+            in("eax") cpuid::user_xstate_mask(),
+            in("edx") 0u32,
+            options(nostack, preserves_flags),
+        );
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline]
+pub fn fpu_save_switch(buf: *mut u8) {
+    fpu_save(buf)
+}
+
 /// Save FPU/SIMD state to a buffer.
 #[cfg(target_arch = "x86_64")]
 #[inline]
@@ -671,7 +698,7 @@ pub fn fpu_save(buf: *mut u8) {
             core::arch::asm!(
                 "xsave [{}]",
                 in(reg) buf,
-                in("eax") crate::arch::x86::cpuid::USER_XSTATE_MASK,
+                in("eax") crate::arch::x86::cpuid::user_xstate_mask(),
                 in("edx") 0u32,
                 options(nostack, preserves_flags),
             );
@@ -732,7 +759,7 @@ pub fn fpu_restore(buf: *const u8) {
             core::arch::asm!(
                 "xrstor [{}]",
                 in(reg) buf,
-                in("eax") crate::arch::x86::cpuid::USER_XSTATE_MASK,
+                in("eax") crate::arch::x86::cpuid::user_xstate_mask(),
                 in("edx") 0u32,
                 options(nostack, preserves_flags),
             );
