@@ -13,7 +13,7 @@ index 88f22b9..4dc69e0 100644
  #include <stdint.h>
  
 diff --git a/src/gallium/drivers/virgl/virgl_context.c b/src/gallium/drivers/virgl/virgl_context.c
-index 95e872e..1c4ebdc 100644
+index 95e872e..c31a0e9 100644
 --- a/src/gallium/drivers/virgl/virgl_context.c
 +++ b/src/gallium/drivers/virgl/virgl_context.c
 @@ -33,6 +33,7 @@
@@ -24,7 +24,31 @@ index 95e872e..1c4ebdc 100644
  #include "nir/nir_to_tgsi.h"
  #include "util/format/u_format.h"
  #include "indices/u_primconvert.h"
-@@ -693,6 +694,85 @@ lower_gles_arrayshadow_offset_filter(const nir_instr *instr,
+@@ -535,6 +536,23 @@ static void *virgl_create_vertex_elements_state(struct pipe_context *ctx,
+          break;
+       }
+    }
++   for (int i = 0; i < num_elements; ++i) {
++      /* virglrenderer rejects packed vertex formats with padding bits and
++       * then drops the whole context. The layout with alpha is the same.
++       */
++      enum pipe_format format = elements[i].src_format;
++      if (format == PIPE_FORMAT_R10G10B10X2_SNORM)
++         format = PIPE_FORMAT_R10G10B10A2_SNORM;
++      else if (format == PIPE_FORMAT_R10G10B10X2_USCALED)
++         format = PIPE_FORMAT_R10G10B10A2_USCALED;
++      else
++         continue;
++      if (elements != new_elements) {
++         memcpy(new_elements, elements, num_elements * sizeof(*elements));
++         elements = new_elements;
++      }
++      new_elements[i].src_format = format;
++   }
+    for (int i = 0; i < num_elements; ++i)
+       state->strides[elements[i].vertex_buffer_index] = elements[i].src_stride;
+ 
+@@ -693,6 +711,85 @@ lower_gles_arrayshadow_offset_filter(const nir_instr *instr,
     return false;
  }
  
@@ -110,7 +134,7 @@ index 95e872e..1c4ebdc 100644
  static void *virgl_shader_encoder(struct pipe_context *ctx,
                                    const struct pipe_shader_state *shader,
                                    unsigned type)
-@@ -725,6 +805,10 @@ static void *virgl_shader_encoder(struct pipe_context *ctx,
+@@ -725,6 +822,10 @@ static void *virgl_shader_encoder(struct pipe_context *ctx,
        }
  
        nir_shader *s = nir_shader_clone(NULL, shader->ir.nir);
