@@ -13,6 +13,10 @@ concurrency:
   group: preptool-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # The repository itself selects a nightly version.
+  RUSTUP_TOOLCHAIN: stable
+
 defaults:
   run:
     working-directory: tools/preptool
@@ -27,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup toolchain install stable --profile minimal
       - run: cargo build --release --locked --target $T
       - run: cargo test --release --locked --target $T
       - name: Write a virtual drive
@@ -50,11 +54,25 @@ jobs:
     timeout-minutes: 50
     env:
       T: x86_64-pc-windows-msvc
+      # Some names in other folders are reserved on Windows.
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: core.protectNTFS
+      GIT_CONFIG_VALUE_0: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal; rustup default stable
+          sparse-checkout: |
+            tools/preptool
+            libs/libcab
+            libs/libinf
+            libs/libtls
+            drivers/nt
+            bin/sysupdate
+            apps/installer
+            assets/icons
+            sysroot/System/fonts
+      - run: rustup toolchain install stable --profile minimal
       - run: cargo build --release --locked --target $env:T
       - run: cargo test --release --locked --target $env:T
       - name: Write a virtual drive
@@ -105,7 +123,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal -t aarch64-apple-darwin -t x86_64-apple-darwin && rustup default stable
+      - run: rustup toolchain install stable --profile minimal -t aarch64-apple-darwin -t x86_64-apple-darwin
       - run: cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
       - run: cargo test --release --locked --target aarch64-apple-darwin
       - name: Write a virtual drive
