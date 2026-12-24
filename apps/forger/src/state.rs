@@ -130,6 +130,9 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     world.ensure_chunks_around(spawn_x, spawn_z, 2);
 
     s.sim = Sim::new(world);
+    if let Some(weather) = snapshot.weather {
+        weather.restore(&mut s.sim.weather);
+    }
     s.absent = snapshot.guests;
     if let Some(old) = snapshot.helper {
         let helper = s.sim.life.add(crate::life::Species::Helper, old.pos);
@@ -231,6 +234,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
             Session::Host { server, .. } => crate::net::alone::everybody(server),
             _ => s.absent.clone(),
         },
+        weather: Some(crate::save::WeatherSnapshot::of(&s.sim.weather)),
         helper: helper.map(|c| crate::save::HelperSnapshot { pos: c.pos, order: c.order, load: c.load }),
     })
 }

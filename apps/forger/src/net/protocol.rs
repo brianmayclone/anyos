@@ -6,12 +6,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::block;
+use crate::weather::Kind;
 use crate::life::{Order, Species};
 use crate::math::V3;
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -101,6 +102,7 @@ pub enum ToGuest {
     Chat { from: String, text: String },
     /// Time of the day, sent now and then.
     Hour(f32),
+    Weather { season: f32, kind: Kind, wet: f32, snow: f32 },
 }
 
 /// Writes one frame.
@@ -333,6 +335,7 @@ impl ToGuest {
             Self::Teleport(pos) => Out::new(14).v3(*pos).done(),
             Self::Chat { from, text } => Out::new(15).text(from, NAME).text(text, CHAT).done(),
             Self::Hour(hour) => Out::new(16).f32(*hour).done(),
+            Self::Weather { season, kind, wet, snow } => Out::new(17).u8(*kind as u8).f32(*season).f32(*wet).f32(*snow).done(),
         }
     }
 
@@ -393,6 +396,10 @@ impl ToGuest {
             14 => Self::Teleport(r.place()?),
             15 => Self::Chat { from: r.text(NAME)?, text: r.text(CHAT)? },
             16 => Self::Hour(r.f32()?.clamp(0.0, 24.0)),
+            17 => {
+                let kind = Kind::from_u8(r.u8()?)?;
+                Self::Weather { kind, season: r.f32()?.clamp(0.0, 3.999), wet: r.f32()?.clamp(0.0, 1.0), snow: r.f32()?.clamp(0.0, 1.0) }
+            }
             _ => return None,
         };
         r.0.is_empty().then_some(message)

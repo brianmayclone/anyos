@@ -30,6 +30,9 @@ pub fn run(options: &str) {
     world.ensure_chunks_around(0, 0, 2);
     world.hosting = true;
     let mut sim = Sim::new(world);
+    if let Some(weather) = snapshot.weather {
+        weather.restore(&mut sim.weather);
+    }
     let Some(mut door) = Door::open(&summary.name) else {
         anyos_std::println!("forger: port {} is taken", super::protocol::PORT);
         return;
@@ -67,6 +70,7 @@ pub fn run(options: &str) {
             saved = now;
             snapshot.modifications = sim.world.modifications.clone();
             snapshot.guests = everybody(&server);
+            snapshot.weather = Some(save::WeatherSnapshot::of(&sim.weather));
             save::save_world_snapshot(&snapshot);
         }
         anyos_std::process::sleep(4);

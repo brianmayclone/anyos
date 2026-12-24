@@ -79,6 +79,9 @@ uniform vec3 uBounce;
 uniform vec3 uFogColor;
 uniform vec3 uGlow;
 uniform vec2 uFog;
+uniform vec4 uMeadow;
+uniform vec4 uFoliage;
+uniform vec2 uGround;
 uniform vec4 uLamp0;
 uniform vec4 uLamp1;
 uniform vec4 uLamp2;
@@ -113,6 +116,19 @@ void main() {
     // Squaring makes the painted colours stronger than real ground.
     albedo = mix(albedo, vec3(dot(albedo, vec3(0.3, 0.6, 0.1))), 0.2);
 
+    // Green takes the tone of the season, leaves turn more than grass.
+    float green = clamp((tex.g - max(tex.r, tex.b)) * 7.0, 0.0, 1.0);
+    vec4 tone = vSurface.y > 0.5 ? uFoliage : uMeadow;
+    vec3 dyed = dot(albedo, vec3(0.3, 0.6, 0.1)) * tone.rgb * (vec3(1.0) + vec3(0.7, -0.5, 0.2) * (wide - 0.43));
+    albedo = mix(albedo, dyed, green * tone.a);
+    // Rain and snow reach only what lies open.
+    float open = clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0);
+    float level = clamp(n.y * 4.0 - 2.0, 0.0, 1.0);
+    float snow = open * level * clamp((uGround.x * 1.5 - wide) * 4.0, 0.0, 1.0) * clamp(4.0 - vSurface.x * 2.0, 0.0, 1.0);
+    float wet = open * uGround.y * (1.0 - snow);
+    albedo = mix(albedo * (1.0 - 0.38 * wet), vec3(0.74, 0.79, 0.87), snow);
+    bumped = normalize(mix(bumped, n, snow * 0.8));
+
     float facing = dot(n, uSunDir);
     float direct = max(dot(bumped, uSunDir), 0.0) * clamp(facing * 6.0, 0.0, 1.0);
     // Leaves and grass let light through from behind.
@@ -146,12 +162,14 @@ void main() {
     float distance = length(eye);
     vec3 ray = eye / max(distance, 0.001);
     vec3 halfway = normalize(uSunDir - ray);
-    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35;
+    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * (1.0 + wet * 3.0);
     vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * min(vSurface.x, 1.25);
     vec3 light = sky + uSunLight * lit * (direct + through) + vec3(1.0, 0.46, 0.15) * warm * 1.5;
+    // A wet floor mirrors a little of the sky.
+    float slant = 1.0 + ray.y;
     // Only flames have a light value above that of the brightest leaf.
     light += vec3(6.0, 3.4, 1.4) * clamp(vSurface.x - 2.0, 0.0, 1.0);
-    vec3 color = albedo * light + uSunLight * lit * gloss * direct;
+    vec3 color = albedo * light + uSunLight * lit * gloss * direct + uSkyLight * wet * level * slant * slant * slant * 0.55;
 
     // Haze gathers in low places and glows around the sun.
     float low = clamp((82.0 - vWorld.y) * 0.03, 0.35, 1.0);

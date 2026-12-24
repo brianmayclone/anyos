@@ -15,6 +15,8 @@ mod noise;
 mod physics;
 #[path = "../../apps/forger/src/sim.rs"]
 mod sim;
+#[path = "../../apps/forger/src/weather.rs"]
+mod weather;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 
@@ -192,4 +194,29 @@ fn small_parts_need_ground_and_gates_look_away() {
     assert!(!s.put([0, Y + 3, 0], CABLE, [0.0, Y as f32, 3.0]));
     assert!(s.put([0, Y, 0], GATE_AND, [0.5, Y as f32, 4.0]));
     assert_eq!(gate(at(&s, 0, 0)), Some((GATE_AND, 0, false)));
+}
+
+#[test]
+fn a_year_passes_with_snow_only_in_the_cold() {
+    let mut w = weather::Weather::new(5);
+    let (mut rained, mut snowed, mut flashes) = (0, 0, 0);
+    for i in 0..(4.0 * weather::SEASON) as usize {
+        for _ in 0..10 {
+            w.step(0.1, false);
+        }
+        for v in [w.cloud, w.fall, w.flakes, w.wet, w.snow] {
+            assert!((0.0..=1.0).contains(&v), "{i} {w:?}", w = (w.season, v));
+        }
+        rained += (w.wet > 0.8) as u32;
+        snowed += (w.snow > 0.8) as u32;
+        flashes += (w.flash > 0.6) as u32;
+        if (0.5..2.7).contains(&w.season) {
+            assert_eq!(w.snow, 0.0, "snow in season {}", w.season);
+        }
+        if (3.4..3.9).contains(&w.season) {
+            assert!(w.snow > 0.2);
+        }
+        assert!(w.tones().iter().flatten().all(|v| (0.0..3.0).contains(v)));
+    }
+    assert!(rained > 200 && snowed > 60 && flashes > 5, "{rained} {snowed} {flashes}");
 }

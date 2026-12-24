@@ -173,11 +173,16 @@ fn pause_page(m: &Menu, v: &mut View, s: &GameState) -> Option<Action> {
     let host = matches!(s.session, Session::Host { .. });
     let guest = matches!(s.session, Session::Guest { .. });
     let own = !guest && !s.current_world_id.is_empty();
-    let mut y = ((v.p.h - 390) / 2).max(12);
+    let mut y = ((v.p.h - 398) / 2).max(12);
     let name = if s.current_world_name.is_empty() { "Forger" } else { &s.current_world_name };
     v.p.text(LEFT + 12, y, 14, QUIET, name);
     v.p.text(LEFT + 12, y + 20, 30, TEXT, t("Paused"));
-    y += 84;
+    if s.settings.weather {
+        let now = &s.sim.weather;
+        let line = format!("{}, {}", t(now.season_name()), t(now.name()));
+        v.p.text(LEFT + 12, y + 58, 13, QUIET, &line);
+    }
+    y += 92;
     let mut out = None;
     for (icon, title, action) in [
         (block::GRASS, "Resume", Action::Resume),
@@ -316,7 +321,7 @@ fn together(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
 
 fn settings(v: &mut View, s: &GameState) -> Option<Action> {
     let fly = s.in_world && !s.vitals.survival;
-    let rows = 7 + fly as i32;
+    let rows = 8 + fly as i32;
     let (x, mut y, w, foot) = page(v, t("Settings"), 74 + rows * ROW + 70);
     let mut c = s.settings.clone();
     let mut changed = false;
@@ -341,6 +346,7 @@ fn settings(v: &mut View, s: &GameState) -> Option<Action> {
         c.day_length = [DayLength::Short, DayLength::Normal, DayLength::Long][day as usize % 3];
         changed = true;
     }
+    changed |= v.switch(x, next(), w, t("Weather and seasons"), &mut c.weather);
     changed |= v.slider(x, next(), w, t("Mouse speed"), &mut c.mouse_speed);
     changed |= v.switch(x, next(), w, t("Show frame rate"), &mut c.show_fps);
     let mut out = changed.then(|| Action::Settings(c));

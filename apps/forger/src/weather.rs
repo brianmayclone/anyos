@@ -1,0 +1,164 @@
+//! Seasons, clouds, rain and snow. A few numbers that change slowly. The
+//! renderer reads them, saves and guests carry them on.
+
+use crate::math::Random;
+
+/// Seconds a season lasts, four days of the usual length.
+pub const SEASON: f32 = 2400.0;
+/// Snow lies this thick at least once winter has settled.
+const WINTER_COVER: f32 = 0.45;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Clear,
+    Cloudy,
+    /// Snow in winter.
+    Rain,
+    Storm,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 4] = [Kind::Clear, Kind::Cloudy, Kind::Rain, Kind::Storm];
+
+    pub fn from_u8(n: u8) -> Option<Kind> {
+        Self::ALL.get(n as usize).copied()
+    }
+}
+
+#[derive(Clone)]
+pub struct Weather {
+    /// 0 is the beginning of spring, 1 of summer, 2 of autumn, 3 of winter.
+    pub season: f32,
+    pub kind: Kind,
+    /// Seconds until the weather changes.
+    left: f32,
+    /// How much of the sky is covered, 0 to 1.
+    pub cloud: f32,
+    /// Strength of rain or snowfall.
+    pub fall: f32,
+    /// Part of the fall that is snow.
+    pub flakes: f32,
+    pub wet: f32,
+    pub snow: f32,
+    /// Light of a flash of lightning, fades quickly.
+    pub flash: f32,
+    random: Random,
+}
+
+fn toward(value: &mut f32, goal: f32, step: f32) {
+    *value += (goal - *value).clamp(-step, step);
+}
+
+impl Weather {
+    pub fn new(seed: u32) -> Self {
+        Self {
+            season: 1.15,
+            kind: Kind::Clear,
+            left: 240.0,
+            cloud: 0.12,
+            fall: 0.0,
+            flakes: 0.0,
+            wet: 0.0,
+            snow: 0.0,
+            flash: 0.0,
+            random: Random(seed ^ 0x5EA5_0125),
+        }
+    }
+
+    /// 0 in the warm half of the year, 1 in deep winter.
+    pub fn cold(&self) -> f32 {
+        // Frost begins shortly before winter and ends shortly after.
+        let inside = (self.season - 2.85).min(4.1 - self.season).max(0.1 - self.season);
+        (inside * 6.0).clamp(0.0, 1.0)
+    }
+
+    pub fn season_name(&self) -> &'static str {
+        ["Spring", "Summer", "Autumn", "Winter"][self.season as usize % 4]
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self.kind {
+            Kind::Clear => "clear",
+            Kind::Cloudy => "cloudy",
+            Kind::Rain if self.cold() > 0.5 => "snowfall",
+            Kind::Rain => "rain",
+            Kind::Storm if self.cold() > 0.5 => "snowstorm",
+            Kind::Storm => "thunderstorm",
+        }
+    }
+
+    /// Take over what was saved or what a server says.
+    pub fn set(&mut self, season: f32, kind: Kind, wet: f32, snow: f32) {
+        self.season = season.clamp(0.0, 3.9999);
+        self.kind = kind;
+        self.wet = wet.clamp(0.0, 1.0);
+        self.snow = snow.clamp(0.0, 1.0);
+    }
+
+    /// Jump there at once, for a loaded world and for pictures.
+    pub fn settle(&mut self) {
+        let (cloud, fall) = self.goal();
+        (self.cloud, self.fall, self.flakes) = (cloud, fall, self.cold());
+    }
+
+    fn goal(&self) -> (f32, f32) {
+        match self.kind {
+            Kind::Clear => (0.12, 0.0),
+            Kind::Cloudy => (0.6, 0.0),
+            Kind::Rain => (0.85, 0.6),
+            Kind::Storm => (1.0, 1.0),
+        }
+    }
+
+    /// `led` leaves the choice of the weather to a server.
+    pub fn step(&mut self, dt: f32, led: bool) {
+        self.season = (self.season + dt / SEASON) % 4.0;
+        self.left -= dt;
+        if self.left <= 0.0 && !led {
+            let n = self.random.unit();
+            let wet = [0.38, 0.22, 0.45, 0.42][self.season as usize % 4];
+            self.kind = if n < wet * 0.72 {
+                Kind::Rain
+            } else if n < wet {
+                Kind::Storm
+            } else if n < wet + 0.25 {
+                Kind::Cloudy
+            } else {
+                Kind::Clear
+            };
+            self.left = 90.0 + self.random.unit() * 210.0;
+        }
+        let (cloud, fall) = self.goal();
+        let cold = self.cold();
+        toward(&mut self.cloud, cloud, dt / 25.0);
+        // It rains only out of closed clouds.
+        toward(&mut self.fall, if self.cloud > 0.55 { fall } else { 0.0 }, dt / 12.0);
+        toward(&mut self.flakes, cold, dt / 20.0);
+        let rain = self.fall * (1.0 - self.flakes);
+        let falling = self.fall * self.flakes;
+        toward(&mut self.wet, if rain > 0.1 { 1.0 } else { 0.0 }, dt * if rain > 0.1 { rain / 25.0 } else { 0.012 });
+        if falling > 0.05 {
+            toward(&mut self.snow, 1.0, dt * falling / 60.0);
+        } else {
+            // Rain and warmth melt it.
+            let floor = WINTER_COVER * cold;
+            let speed = if self.snow > floor { (1.0 - cold) * (0.012 + rain * 0.03) + 0.001 } else { 0.01 };
+            toward(&mut self.snow, floor, dt * speed);
+        }
+        self.flash = (self.flash - dt * 5.0).max(0.0);
+        if self.kind == Kind::Storm && self.fall > 0.6 && self.flakes < 0.5 && self.random.unit() < dt * 0.14 {
+            self.flash = 0.7 + self.random.unit() * 0.6;
+        }
+    }
+
+    /// Colour and strength of the tone over green ground, then over leaves.
+    pub fn tones(&self) -> [[f32; 4]; 2] {
+        const GRASS: [[f32; 4]; 4] = [[0.62, 1.25, 0.30, 0.35], [0.9, 1.1, 0.3, 0.0], [1.35, 1.05, 0.34, 0.6], [1.0, 0.92, 0.55, 0.65]];
+        const LEAVES: [[f32; 4]; 4] = [[0.80, 1.30, 0.36, 0.45], [0.7, 1.1, 0.3, 0.0], [2.05, 0.78, 0.14, 0.92], [1.10, 0.78, 0.48, 0.85]];
+        // Each season is purest in its middle.
+        let at = self.season + 3.5;
+        let (i, k) = (at as usize, at % 1.0);
+        let k = k * k * (3.0 - 2.0 * k);
+        [GRASS, LEAVES].map(|t| core::array::from_fn(|c| t[i % 4][c] + (t[(i + 1) % 4][c] - t[i % 4][c]) * k))
+    }
+}

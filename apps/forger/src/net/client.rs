@@ -186,6 +186,7 @@ impl Client {
             ToGuest::Teleport(pos) => news.push(News::Teleport(pos)),
             ToGuest::Chat { from, text } => news.push(News::Said { from, text }),
             ToGuest::Hour(hour) => news.push(News::Hour(hour)),
+            ToGuest::Weather { season, kind, wet, snow } => sim.weather.set(season, kind, wet, snow),
         }
     }
 
@@ -223,6 +224,7 @@ impl Client {
         sim.bodies.step_chips(&sim.world, dt);
         sim.bodies.bursts.clear();
         sim.world.sparks.clear();
+        sim.weather.step(dt, true);
         self.beat -= dt;
         if self.begun && self.beat <= 0.0 {
             self.beat = BEAT;

@@ -47,6 +47,8 @@ struct MaskCell {
     tex_id: u8,
     face: usize,
     water_depth: u8,
+    /// Under a roof or in a cave, neither rain nor the sky reach it.
+    roofed: bool,
 }
 
 pub struct ChunkMesh {
@@ -69,7 +71,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
     let mut water_vertices = Vec::with_capacity(8 * 1024);
     let mut glass: Vec<f32> = Vec::new();
     let mut torches = Vec::new();
-    let mut plants = vegetation::Plants::default();
+    let mut plants = vegetation::Plants::new(world, cx, cz);
     let mut vertex_count: u32 = 0;
     let mut water_vertex_count: u32 = 0;
     let mut mask_a: Vec<Option<MaskCell>> = Vec::new();
@@ -413,6 +415,7 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         tex_id: textures::face_block_id(id, tex_face),
         face,
         water_depth,
+        roofed: false,
     })
 }
 
@@ -523,7 +526,7 @@ fn emit_quad(
     } else if cell.water_depth > 0 {
         cell.water_depth as f32 * 0.125
     } else {
-        FACE_LIGHT[cell.face]
+        FACE_LIGHT[cell.face] * if cell.roofed { 0.5 } else { 1.0 }
     };
     let normal = FACE_NORMALS[cell.face];
     let translucency = block::translucency(cell.block_id);

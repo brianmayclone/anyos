@@ -82,6 +82,7 @@ uniform float uSunSize;
 uniform float uSunOpacity;
 uniform vec3 uEye;
 uniform float uPhase;
+uniform float uVeil;
 "
     };
 }
@@ -104,7 +105,7 @@ macro_rules! sky_radiance {
     vec2 point = origin.xz + ray.xz * max(travel, 0.0);
     vec2 uv = fract(point * vec2(0.0024, 0.0032) + vec2(uPhase, 0.0));
     float density = texture2D(uClouds, uv).r;
-    float cover = clamp((density - 0.49) * 3.8, 0.0, 1.0);
+    float cover = clamp((density - uVeil) * 3.8, 0.0, 1.0);
     float edge = clamp((ray.y - 0.045) * 5.0, 0.0, 1.0);
     vec3 vapor = mix(uSkyHorizon, uSunColor, 0.62 * uSunOpacity);
     sky = mix(sky, vapor, cover * edge * 0.84 * clamp(travel, 0.0, 1.0));
@@ -408,3 +409,44 @@ pub const FS_REFLECT: &str = water!(concat!(
     }
 "
 ));
+
+// Rain and snow, see fall.rs.
+pub const VS_FALL: &str = "attribute vec3 aPosition;
+attribute vec2 aTexCoord;
+uniform mat4 uMVP;
+uniform vec3 uEye;
+uniform vec3 uCamRight;
+uniform vec3 uBox;
+uniform vec4 uDrop;
+uniform vec4 uTime;
+varying vec4 vDrop;
+varying vec3 vWorld;
+void main() {
+    vec3 at = aPosition * uBox;
+    at -= vec3(uTime.y, uTime.x, uTime.y * 0.4);
+    at.x += sin(uTime.z + aPosition.z * 40.0) * uDrop.z;
+    at.z += sin(uTime.z * 1.3 + aPosition.x * 50.0) * uDrop.z;
+    vec3 near = fract((at - uEye) / uBox + 0.5) - 0.5;
+    vec3 world = near * uBox + uEye;
+    vec3 along = vec3(uDrop.w, 1.0, uDrop.w * 0.4) * uDrop.y;
+    world += uCamRight * aTexCoord.x * uDrop.x + along * aTexCoord.y;
+    float edge = max(abs(near.x), max(abs(near.z), abs(near.y)));
+    vDrop = vec4(aTexCoord, clamp(4.0 - edge * 8.0, 0.0, 1.0) * clamp(length(near * uBox) * 0.5 - 0.7, 0.0, 1.0), uTime.w);
+    vWorld = world;
+    gl_Position = uMVP * vec4(world, 1.0);
+}
+";
+
+pub const FS_FALL: &str = "uniform sampler2D uRoof;
+uniform vec4 uColor;
+uniform float uRound;
+varying vec4 vDrop;
+varying vec3 vWorld;
+void main() {
+    float roof = texture2D(uRoof, fract((floor(vWorld.xz) + 0.5) * 0.015625)).r * 255.0;
+    float open = vWorld.y > roof ? 1.0 : 0.0;
+    float far = mix(abs(vDrop.x), length(vDrop.xy), uRound);
+    float shape = clamp((1.0 - far) * 2.0, 0.0, 1.0);
+    gl_FragColor = vec4(uColor.rgb, uColor.a * shape * open * vDrop.z);
+}
+";
