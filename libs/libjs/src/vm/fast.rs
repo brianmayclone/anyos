@@ -107,9 +107,56 @@ impl Vm {
         while self.frames.len() > self.run_target_depth && self.run_frame() {}
     }
 
+    /// Whether the complete loop has to act before the next instruction,
+    /// because of an exception or the end of a nested run.
+    #[inline(always)]
+    pub(crate) fn stopped(&self) -> bool {
+        self.unwinding || self.pending_exception.is_some() || self.frames.len() <= self.run_target_depth
+    }
+
+    /// Return the only operand of the frame to a caller in the same run.
+    /// False if nothing was done because the complete loop has to.
+    pub(crate) fn leave_frame(&mut self) -> bool {
+        let depth = self.frames.len();
+        if depth <= self.run_target_depth + 1
+            || self.try_handlers.last().is_some_and(|handler| handler.frame_depth >= depth)
+        {
+            return false;
+        }
+        let frame = self.frames.last_mut().unwrap();
+        if self.stack.len() != frame.stack_base + 1
+            || matches!(self.stack[frame.stack_base], JsValue::Empty)
+            || frame.bind_super_receiver
+            || frame.chunk.is_async
+        {
+            return false;
+        }
+        if frame.is_constructor {
+            match self.stack[frame.stack_base] {
+                JsValue::Undefined => {
+                    self.stack[frame.stack_base] = core::mem::replace(&mut frame.this_val, JsValue::Undefined);
+                }
+                JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_) => {}
+                _ => return false,
+            }
+        }
+        let mut locals = core::mem::take(&mut frame.locals);
+        // Its machine code may be what called this.
+        self.left_code = Some(frame.chunk.clone());
+        // Drop the frame in place rather than moving it out first.
+        self.frames.truncate(depth - 1);
+        if self.spare_locals.len() < 16 && (1..=128).contains(&locals.capacity()) {
+            locals.clear();
+            self.spare_locals.push(locals);
+        }
+        true
+    }
+
     /// Execute within the current frame. Returns true after entering or
     /// leaving a function.
     fn run_frame(&mut self) -> bool {
+        #[cfg(target_arch = "x86_64")]
+        let vm: *mut Self = self;
         let depth = self.frames.len();
         let Some(frame) = self.frames.last_mut() else { return false };
         let stack = &mut self.stack;
@@ -250,12 +297,24 @@ impl Vm {
                             old: [0; 2],
                             type_names: &self.type_names,
                             realm: &mut self.realm_allocations,
+                            vm,
+                            switched: crate::native::Switched::No,
                         };
                         pc = native.run(entry, &mut context);
                         // A block may finish although the steps ran out.
                         let rest = context.left as u32 as i32;
                         self.steps += u64::from(rest.min(0).unsigned_abs());
                         left = rest.max(0) as usize;
+                        if context.switched != crate::native::Switched::No {
+                            // Nothing from before is certain to exist.
+                            let vm = &mut *vm;
+                            vm.stack.set_len(context.sp.offset_from(vm.stack.as_ptr()) as usize);
+                            vm.steps += (budget - left) as u64;
+                            if context.switched == crate::native::Switched::Yes {
+                                vm.frames.last_mut().unwrap().ip = pc;
+                            }
+                            return !vm.stopped();
+                        }
                         stack.set_len(context.sp.offset_from(start) as usize);
                     }
                     #[cfg(feature = "exit-profile")]
@@ -629,24 +688,12 @@ impl Vm {
                     return false;
                 }
                 Op::Return => {
-                    if stack.len() != base + 1
-                        || matches!(stack[base], JsValue::Empty)
-                        || frame.is_constructor
-                        || frame.bind_super_receiver
-                        || chunk.is_async
-                        || depth <= self.run_target_depth + 1
-                        || self.try_handlers.last().is_some_and(|handler| handler.frame_depth >= depth)
-                    {
-                        break;
+                    frame.ip = pc;
+                    self.steps += (budget - left) as u64;
+                    if !self.leave_frame() {
+                        return false;
                     }
-                    self.steps += (budget - left) as u64 + 1;
-                    let mut locals = core::mem::take(&mut frame.locals);
-                    // Drop the frame in place rather than moving it out first.
-                    self.frames.truncate(depth - 1);
-                    if self.spare_locals.len() < 16 && (1..=128).contains(&locals.capacity()) {
-                        locals.clear();
-                        self.spare_locals.push(locals);
-                    }
+                    self.steps += 1;
                     return true;
                 }
                 _ => break,

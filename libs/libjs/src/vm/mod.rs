@@ -204,6 +204,12 @@ pub struct CallFrame {
     pub new_target: JsValue,
 }
 
+impl CallFrame {
+    pub(crate) fn uses_global_this(&self) -> bool {
+        self.global_this
+    }
+}
+
 /// Exception handler for try-catch.
 #[derive(Clone)]
 pub struct TryHandler {
@@ -279,6 +285,9 @@ pub struct Vm {
     native_code: crate::native::Arena,
     #[cfg(target_arch = "x86_64")]
     pub(crate) native_after: u32,
+    /// The function whose machine code gave control away last. It may still
+    /// have to run its last instructions after its frame is gone.
+    pub(crate) left_code: Option<Rc<Chunk>>,
     /// Shared by all functions without captured variables.
     no_captures: Captures,
     type_names: TypeNames,
@@ -349,7 +358,7 @@ pub struct Vm {
     /// Set by `handle_exception` when there is no handler.
     pub last_exception: Option<JsValue>,
     /// Set by a call instruction whose exception no handler of this run took.
-    unwinding: bool,
+    pub(crate) unwinding: bool,
     /// Set when a native call threw and control was already redirected into a
     /// JS catch handler. Internal helpers must stop normal execution in that case.
     pub control_flow_restored: bool,
@@ -469,6 +478,7 @@ impl Vm {
             stack: Vec::with_capacity(256),
             frames: Vec::new(),
             spare_locals: Vec::new(),
+            left_code: None,
             #[cfg(target_arch = "x86_64")]
             native_code: Default::default(),
             #[cfg(all(target_arch = "x86_64", not(feature = "host")))]
@@ -1498,6 +1508,13 @@ impl Vm {
             }
 
             self.run_fast();
+            // Machine code also makes calls that end in an exception.
+            if core::mem::take(&mut self.unwinding) {
+                return JsValue::Undefined;
+            }
+            if self.stopped() {
+                continue;
+            }
             let frame_idx = self.frames.len() - 1;
             let ip = self.frames[frame_idx].ip;
             if ip >= self.frames[frame_idx].chunk.code.len() {

@@ -429,7 +429,7 @@ impl Vm {
     /// Transfer arguments from the operand stack straight into ordinary
     /// bytecode frames. Native, bound-argument, generator and constructor
     /// calls still need the complete invocation protocol below.
-    pub(super) fn enter_stack_call(&mut self, callee_index: usize, method: bool) -> bool {
+    pub(crate) fn enter_stack_call(&mut self, callee_index: usize, method: bool) -> bool {
         if self.frames.len() >= Self::MAX_CALL_DEPTH {
             return false;
         }

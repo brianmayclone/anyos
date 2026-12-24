@@ -87,6 +87,9 @@ struct Compiler<'a> {
     loops: Vec<bool>,
     labels: Vec<Label>,
     leave: Label,
+    /// Goes on with the frame a call or return left.
+    switch: Label,
+    resume: Vec<u32>,
     operands: Vec<Operand>,
     /// Operands in memory that certainly belong to this function.
     in_memory: i32,
@@ -109,6 +112,11 @@ enum Flow {
 
 fn jump_target(pc: usize, offset: i32) -> usize {
     (pc as i64 + 1 + offset as i64) as usize
+}
+
+/// Calls and returns end a block, but not the machine code.
+fn is_transfer(op: Op) -> bool {
+    matches!(op, Op::Call(_) | Op::CallMethod(_) | Op::Return)
 }
 
 /// Whether the instruction is translated. All others end a block.
@@ -159,6 +167,7 @@ pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena) -> Opti
     for (pc, &op) in code.iter().enumerate() {
         if !is_supported(chunk, op) {
             starts[pc + 1] = true;
+            useful += usize::from(is_transfer(op));
             continue;
         }
         useful += 1;
@@ -177,7 +186,7 @@ pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena) -> Opti
     }
     let mut asm = Asm::default();
     let labels = (0..=code.len()).map(|_| asm.label()).collect();
-    let leave = asm.label();
+    let (leave, switch) = (asm.label(), asm.label());
     let names = code.iter().filter(|op| matches!(op, Op::GetPropNamed(_) | Op::SetPropNamed(_) | Op::LoadGlobal(_)));
     let mut compiler = Compiler {
         asm,
@@ -187,6 +196,8 @@ pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena) -> Opti
         loops,
         labels,
         leave,
+        switch,
+        resume: alloc::vec![0; code.len()],
         operands: Vec::new(),
         in_memory: 0,
         known: alloc::vec![Known::Nothing; chunk.local_count as usize],
@@ -200,9 +211,9 @@ pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena) -> Opti
         exit: None,
     };
     let entries = compiler.run();
-    let Compiler { asm, sites, .. } = compiler;
+    let Compiler { asm, sites, resume, .. } = compiler;
     let code = arena.add(&asm.finish())?;
-    Some(Native { code, entries, depth: pushes + 8, _sites: sites })
+    Some(Native { code, entries, resume, depth: pushes + 8, _sites: sites })
 }
 
 impl Compiler<'_> {
@@ -225,7 +236,11 @@ impl Compiler<'_> {
                 self.asm.bind(self.labels[pc]);
                 let length = self.block_length(pc);
                 (self.block, self.paid) = (pc, 0);
-                if length >= SHORTEST_ENTRY || self.loops[pc] && length > 0 {
+                let transfer = self.chunk.code.get(pc + length).is_some_and(|&op| is_transfer(op));
+                if length > 0 || transfer {
+                    self.resume[pc] = self.asm.code.len() as u32;
+                }
+                if length >= SHORTEST_ENTRY || transfer && length > 0 || self.loops[pc] && length > 0 {
                     entries[pc] = self.asm.code.len() as u32;
                 }
                 if length > 0 {
@@ -300,6 +315,14 @@ impl Compiler<'_> {
         asm.load(R15, RBX, CONTEXT_CELLS);
         asm.load(RBP, RBX, CONTEXT_BASE);
         asm.jump_reg(RSI);
+        asm.bind(self.switch);
+        asm.load(R12, RBX, CONTEXT_SP);
+        asm.load(R13, RBX, CONTEXT_LOCALS);
+        asm.load(R15, RBX, CONTEXT_CELLS);
+        asm.load(RBP, RBX, CONTEXT_BASE);
+        asm.cmp_imm(RAX, STOPPED as i32);
+        asm.jump_if(Cond::Equal, self.leave);
+        asm.jump_reg(RAX);
         asm.bind(self.leave);
         asm.store(RBX, CONTEXT_SP, R12);
         asm.store(RBX, CONTEXT_LEFT, R14);
@@ -1423,7 +1446,38 @@ impl Compiler<'_> {
         Flow::Ends
     }
 
+    /// Exchange the frame. All operands have to be in memory for it.
+    fn transfer(&mut self, op: Op) -> Flow {
+        self.exit = None;
+        self.spill();
+        debug_assert_eq!(self.refund(self.pc), 0);
+        self.asm.store(RBX, CONTEXT_SP, R12);
+        self.asm.mov(RDI, RBX);
+        let call = match op {
+            Op::Call(count) => Some((count, 0)),
+            Op::CallMethod(count) => Some((count, 1)),
+            _ => None,
+        };
+        if let Some((count, method)) = call {
+            self.asm.sub32_imm(R14, 1);
+            self.asm.imm(RSI, count as u64);
+            self.asm.imm(RDX, method);
+            self.asm.imm(RCX, self.pc as u64 + 1);
+            self.asm.call(call_script as *const () as usize);
+        } else {
+            self.asm.call(return_script as *const () as usize);
+            let exit = self.exit();
+            self.asm.test(RAX, RAX);
+            self.asm.jump_if(Cond::Equal, exit);
+        }
+        self.asm.jump(self.switch);
+        Flow::Ends
+    }
+
     fn instruction(&mut self, op: Op) -> Flow {
+        if is_transfer(op) {
+            return self.transfer(op);
+        }
         if !is_supported(self.chunk, op) {
             return self.interpret();
         }

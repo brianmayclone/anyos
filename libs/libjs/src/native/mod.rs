@@ -3,9 +3,12 @@
 //!
 //! `compile` translates the bytecode of a whole function ahead of its next
 //! run. The code works on the same operand stack and local variables as the
-//! interpreter. Whatever it does not handle, from calls to exceptions, ends
-//! it before that instruction with everything in place, so the interpreter
-//! can continue there and return to machine code at the next block.
+//! interpreter. Whatever it does not handle ends it before that instruction
+//! with everything in place, so the interpreter can continue there and return
+//! to machine code at the next block.
+//!
+//! Calls and returns exchange the frame and go on in the code of the other
+//! function. The machine stack does not grow with them.
 
 mod asm;
 mod compile;
@@ -145,13 +148,29 @@ pub(crate) struct Context<'a> {
     /// A replaced value until it is released.
     pub old: [u64; 2],
     pub type_names: &'a TypeNames,
-    pub realm: &'a mut Option<RealmAllocations>,
+    pub realm: *mut Option<RealmAllocations>,
+    /// Owns everything above.
+    pub vm: *mut Vm,
+    pub switched: Switched,
+}
+
+/// Whether the context still describes the frame it was made for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Switched {
+    No,
+    /// Another frame, or the same one after a call. The code tells where to
+    /// continue in it.
+    Yes,
+    /// The frame itself knows where to continue.
+    Stopped,
 }
 
 pub(crate) struct Native {
     code: memory::Code,
     /// Offset of each instruction that can be entered, or zero.
     entries: Vec<u32>,
+    /// The same for returning calls, which also enter short blocks.
+    resume: Vec<u32>,
     /// Operands one pass may add.
     pub depth: usize,
     _sites: Vec<Site>,
@@ -310,8 +329,81 @@ impl Layout {
     }
 }
 
+/// Answers of `call_script` and `return_script` in place of an address.
+const REFUSED: usize = 0;
+const STOPPED: usize = 1;
+
+/// Describe the current frame in the context. Returns where its machine code
+/// continues, or `STOPPED` if the interpreter has to.
+unsafe fn resume(context: *mut Context) -> usize {
+    let context = &mut *context;
+    let vm = &mut *context.vm;
+    context.switched = Switched::Stopped;
+    let stop = |context: &mut Context, vm: &mut Vm| {
+        context.sp = vm.stack.as_mut_ptr().add(vm.stack.len());
+        STOPPED
+    };
+    if vm.stopped() {
+        return stop(context, vm);
+    }
+    let Some(frame) = vm.frames.last_mut() else { return stop(context, vm) };
+    let Some(native) = frame.chunk.native.ready().filter(|_| frame.with_scopes.is_empty()) else {
+        return stop(context, vm);
+    };
+    let Some(&offset) = native.resume.get(frame.ip).filter(|&&at| at != 0) else { return stop(context, vm) };
+    vm.stack.reserve(native.depth + 64);
+    let start = vm.stack.as_mut_ptr();
+    if vm.stack.len() < frame.stack_base {
+        return stop(context, vm);
+    }
+    context.sp = start.add(vm.stack.len());
+    context.base = start.add(frame.stack_base);
+    context.limit = start.add(vm.stack.capacity() - native.depth);
+    context.locals = frame.locals.as_mut_ptr();
+    context.cells = frame.upvalue_cells.as_ptr();
+    context.this = if frame.uses_global_this() { core::ptr::null() } else { &frame.this_val };
+    context.switched = Switched::Yes;
+    native.code.start.add(offset as usize) as usize
+}
+
+/// Call the function on the operand stack, script or not. `method` tells
+/// that a receiver lies below it, `next` where the caller continues.
+unsafe extern "sysv64" fn call_script(context: *mut Context, count: usize, method: u32, next: usize) -> usize {
+    {
+        let vm = &mut *(*context).vm;
+        vm.stack.set_len((*context).sp.offset_from(vm.stack.as_ptr()) as usize);
+        let depth = vm.frames.len();
+        vm.frames[depth - 1].ip = next;
+        let callee = vm.stack.len() - count - 1;
+        if !vm.enter_stack_call(callee, method != 0) {
+            // An exception may remove the frame whose code this returns to.
+            let chunk = vm.frames[depth - 1].chunk.clone();
+            if method != 0 {
+                vm.call_method(count);
+            } else {
+                vm.call_function(count);
+            }
+            vm.left_code = Some(chunk);
+        }
+    }
+    resume(context)
+}
+
+/// Leave the frame with the value on the operand stack, unless that takes
+/// more than an ordinary function needs.
+unsafe extern "sysv64" fn return_script(context: *mut Context) -> usize {
+    {
+        let vm = &mut *(*context).vm;
+        vm.stack.set_len((*context).sp.offset_from(vm.stack.as_ptr()) as usize);
+        if !vm.leave_frame() {
+            return REFUSED;
+        }
+    }
+    resume(context)
+}
+
 // Called by machine code. All pointers come from `Context` and are valid for
-// the call. None of these functions runs script or moves the operand stack.
+// the call. None of the functions below runs script or moves the operand stack.
 
 unsafe extern "sysv64" fn drop_value(value: *mut JsValue) {
     core::ptr::drop_in_place(value);
@@ -489,7 +581,7 @@ unsafe extern "sysv64" fn update_cell(cell: *const Rc<CapturedCell>, out: *mut J
 }
 
 unsafe extern "sysv64" fn new_object(context: *mut Context, out: *mut JsValue) {
-    out.write(Vm::plain_object((*context).protos.object, (*context).realm));
+    out.write(Vm::plain_object((*context).protos.object, &mut *(*context).realm));
 }
 
 /// Push the next key of a `for`-`in` loop and whether there was one.
