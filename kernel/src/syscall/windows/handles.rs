@@ -287,6 +287,8 @@ pub(super) struct Life {
     pub(super) uid: AtomicU32,
     /// Creation, kernel and user ticks, then the end as a file time.
     times: [AtomicU64; 4],
+    /// Priority of the process at its end, relative to the normal class.
+    boost: core::sync::atomic::AtomicI8,
 }
 
 impl core::ops::Deref for Life {
@@ -300,8 +302,9 @@ impl core::ops::Deref for Life {
 #[cfg(target_arch = "x86_64")]
 pub(super) fn record_times(pd: u64) {
     let found = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)
-        .and_then(|p| Some((p.identity?.0, p.handles.status.clone())));
-    let Some((pid, life)) = found else { return };
+        .and_then(|p| Some((p.identity?.0, p.handles.status.clone(), p.boost)));
+    let Some((pid, life, boost)) = found else { return };
+    life.boost.store(boost, Ordering::Relaxed);
     if life.load(Ordering::Acquire) & EXIT_KNOWN == 0 {
         if let Some(code) = crate::task::scheduler::windows_exit_request(pid) {
             life.store(EXIT_KNOWN | u64::from(code), Ordering::Release);
@@ -331,6 +334,16 @@ pub(super) fn process_times(handle: u64) -> Result<[u64; 4], u32> {
     }
     // It ended before or just now.
     Ok([0, 1, 2, 3].map(|i| status.times[i].load(Ordering::Relaxed)))
+}
+
+/// The priority a process had at its end, for a handle that may query it.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn last_boost(handle: u64) -> Option<i8> {
+    match lookup(handle) {
+        Some(Object::Process { access, status, .. }) if access & (QUERY | LIMITED_QUERY) != 0
+            && status.load(Ordering::Acquire) & EXITED != 0 => Some(status.boost.load(Ordering::Relaxed)),
+        _ => None,
+    }
 }
 
 /// Whether the process behind a handle waits for input: 0 for a handle that

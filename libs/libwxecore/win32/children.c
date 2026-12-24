@@ -961,7 +961,12 @@ static u32 poll(uintptr_t h, u32 *code) {
     Child *c = lookup(h);
     u32 state = 0;
     if (c) {
+#ifdef _WIN64
+        // The thread ends together with the handle of its process.
+        state = ended(c) ? 1 : 2;
+#else
         state = c->done ? 1 : WxePollChild(c->tid, &c->code, 0);
+#endif
         if (state == 1)
             c->done = 1;
         if (state && code)

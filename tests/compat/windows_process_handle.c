@@ -92,6 +92,7 @@ void mainCRTStartup(void) {
     CHECK(24, job && AssignProcessToJobObject(job, child.process));
     CHECK(25, !AssignProcessToJobObject(job, child.process) && GetLastError() == 5);
     CHECK(26, TerminateJobObject(job, 77) && !WaitForSingleObject(child.process, 10000));
+    CHECK(36, GetPriorityClass(child.process) == 0x4000);
     CHECK(27, GetExitCodeProcess(child.process, &code) && code == 77 && CloseHandle(child.process) && CloseHandle(job));
     CHECK(28, start(4, &child) && TerminateProcess(child.process, 78) && !WaitForSingleObject(child.thread, 10000));
     CHECK(29, GetExitCodeProcess(child.process, &code) && code == 78 && !TerminateProcess(child.process, 1) && GetLastError() == 5);

@@ -84,6 +84,12 @@ fn run(handle: u64, wanted: u32) -> Result<u32, u32> {
         None if matches!(wanted, 0x80 | 0x100) => return Err(50),
         None => return Err(87),
     };
+    let class_of = |boost: i8| CLASSES.iter().find(|&&(_, b)| b == boost).map_or(0x20, |&(class, _)| class);
+    if boost.is_none() {
+        if let Some(last) = handles::last_boost(handle) {
+            return Ok(class_of(last));
+        }
+    }
     let right = if boost.is_some() { SET_INFORMATION } else { LIMITED_QUERY };
     let (pd, before, ids) = with_process(target(handle, right)?, |process| {
         let before = process.boost;
@@ -92,7 +98,7 @@ fn run(handle: u64, wanted: u32) -> Result<u32, u32> {
         (process.pd, before, first.into_iter().chain(process.workers.worker_ids()).collect::<Vec<_>>())
     })?;
     if boost.is_none_or(|boost| boost == before) {
-        return Ok(CLASSES.iter().find(|&&(_, boost)| boost == before).map_or(0x20, |&(class, _)| class));
+        return Ok(class_of(before));
     }
     // IDLE and TIME_CRITICAL threads have the same place in every class.
     // Scheduler operations must run outside the process table lock.
