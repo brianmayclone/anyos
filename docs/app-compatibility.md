@@ -243,7 +243,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [PPSSPP v2.0](axe/apps.md) | Android · AXE | ? | ? | Opened the list of games. No game was loaded. |
 | [RetroArch 1.22.2](axe/apps.md) | Android · AXE | ? | ? | Opened the main menu. No game was loaded. |
 | [OpenTTD 14.1.rev128](axe/apps.md) | Android · AXE | ? | ? | Opened the title screen with its moving map and the list of saved games. No game was started. |
-| [Dicio assistant 4.2](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. It cannot listen without the microphone. |
+| [Dicio assistant 4.2](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. Listening was not tried. |
 | [SimpleX Chat 7.1.9](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the page to create a profile. No profile was created. |
 | [Home Assistant 2026.11.1-minimal](axe/apps.md) | Android · AXE | ? | ? | Searched the network for a server. It needs an own server. |
 | [KDE Connect 1.37.6](axe/apps.md) | Android · AXE | ? | ? | Opened its menu. No device was paired. |
@@ -330,6 +330,11 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Xtra 2.61.1](axe/apps.md) | Android · AXE | ? | ✓ | Opened a live stream from the internet with its chat. |
 | [Mahjong Solitaire 1.0.8](axe/apps.md) | Android · AXE | ? | ? | Started the first level. No pair was taken. |
 | [Mahjong Solitaire 1.5.0](axe/apps.md) | Android · AXE | ? | ? | Opened the list of levels. Nothing was played. |
+| [Audio Recorder 2.6.0](axe/apps.md) | Android · AXE | ? | ✓ | Recorded a test tone after anyOS had asked, and saved it as M4A. The app showed the recording. Before the permission and without a microphone it records silence. |
+| [Audio Spectrum Analyzer 3.2](axe/apps.md) | Android · AXE | ? | ✓ | Showed a test tone of 1 kHz at 999.9 Hz. |
+| [Tuner (Bill Farmer) 1.58](axe/apps.md) | Android · AXE | ? | ✓ | Showed the note of a test tone. After the recording was refused or stopped in anyOS it heard nothing. |
+| [Tuner (Michael Moessner) 10.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Showed the note of a test tone. |
+| [Voice Recorder (Fossify) 1.7.5](axe/apps.md) | Android · AXE | ? | ? | Opened the choice of a folder and did not get past it. Nothing was recorded. |
 
 ## macOS apps
 

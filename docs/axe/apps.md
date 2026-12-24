@@ -3,14 +3,14 @@
 [Back to AXE](README.md) · [App compatibility](../app-compatibility.md)
 
 Current releases from F-Droid and IzzyOnDroid, tested on 23 and 24 December 2026.
-142 packages were tried, 65 of them games. The selection holds well-known apps
+147 packages were tried, 65 of them games. The selection holds well-known apps
 and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 142 | 142 |
+| All | 147 | 147 |
 | Games | 65 | 65 |
-| Apps | 77 | 77 |
+| Apps | 82 | 82 |
 | Only with ARM64 code, translated | 28 | 28 |
 
 ## What the columns mean
@@ -33,7 +33,9 @@ tried. **✗** means that it did not get that far.
 - Firefox needs about 3 GB of memory for one page.
 - Google Play services are unavailable. Encrypted packages and separate data
   files (OBB) are not supported.
-- Recording sound, the camera, the location, contacts and the calendar are not
+- An app can record sound. anyOS asks at every recording, and the app hears
+  silence until you allow it. Only the main process of an app can record.
+- The camera, the location, contacts and the calendar are not
   available. A notification says so when an app asks. Some apps close then. Apps
   get no list of wireless networks.
 - Programs that use AVX-512 without asking the system for it end with an error on
@@ -122,12 +124,14 @@ tried. **✗** means that it did not get that far.
 | AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ | **?** Opened the empty collection. No card was added. |
 | AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **?** Added a folder of the user as a podcast. Nothing was played. |
 | App Manager | 4.1.1 | x86-64 | ✓ | **?** Listed itself, the only app that it can see, opened its menu and details. Nothing was changed. |
+| Audio Recorder | 2.6.0 | x86-64 | ✓ | **✓** Recorded a test tone after anyOS had asked, and saved it as M4A. The app showed the recording. Before the permission and without a microphone it records silence. |
+| Audio Spectrum Analyzer | 3.2 | none | ✓ | **✓** Showed a test tone of 1 kHz at 999.9 Hz. |
 | Aurora Store | 4.8.6 | x86-64 | ✓ | **?** Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | Baby Dots | 1.10.0 | none | ✓ | **?** Showed the moving shapes. |
 | Breezy Weather | 6.2.3_freenet | x86-64 | ✓ | **?** Opened the search for a place. No forecast was loaded. |
 | Briar | 1.5.24 | x86-64 | ✓ | **?** Opened the page for a new account. No account was created. |
 | Catima — Loyalty Card Wallet | 2.46.1 | x86-64 | ✓ | **?** Opened the page to add a card. Codes cannot be scanned without a camera. |
-| Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. It cannot listen without the microphone. |
+| Dicio assistant | 4.2 | x86-64 | ✓ | **?** Opened the start page. Listening was not tried. |
 | Droid-ify | 0.7.8 | x86-64 | ✓ | **?** Loaded the list of apps from the internet, which took about a minute. No app was installed. |
 | DuckDuckGo Privacy Browser | 5.306.0 | x86-64 | ✓ | **?** Went through two pages of the introduction. No web page was opened. |
 | Element Classic | 1.6.62 | x86-64 | ✓ | **?** Opened the start page and the sign-in page. No sign-in. |
@@ -187,9 +191,12 @@ tried. **✗** means that it did not get that far.
 | Tor VPN Beta | 1.10.0Beta | ARM64 | ✓ | **?** Go and Rust. Opened the welcome page. No connection was made. |
 | Tower Collector | 3.0.2 | none | ✓ | **?** Opened its empty start page. There are no mobile networks. |
 | TrackerControl | 2026.11.01 | x86-64 | ✓ | **?** Opened the introduction. Nothing was protected. |
+| Tuner (Bill Farmer) | 1.58 | none | ✓ | **✓** Showed the note of a test tone. After the recording was refused or stopped in anyOS it heard nothing. |
+| Tuner (Michael Moessner) | 10.0.0 | x86-64 | ✓ | **✓** Showed the note of a test tone. |
 | Tusky | 33.1 | x86-64 | ✓ | **?** Opened the sign-in page and its help. No sign-in. |
 | Tuta Mail | 373.261126.0 | x86-64 | ✓ | **?** Opened the sign-in page. No sign-in. |
 | VLC | 3.7.2 | x86-64 | ✓ | **✓** Played a local video that was opened from the Finder. The sound was not checked. |
+| Voice Recorder (Fossify) | 1.7.5 | x86-64 | ✓ | **?** Opened the choice of a folder and did not get past it. Nothing was recorded. |
 | WiFiAnalyzer | 3.3.1 | none | ✓ | **✗** Closes after its first page, because it may not know the location. A notification says so. It would get no networks from anyOS either. |
 | Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **?** Went through the first pages of the introduction. No article was opened. |
 | Xtra | 2.61.1 | x86-64 | ✓ | **✓** Opened a live stream from the internet with its chat. |

@@ -744,7 +744,9 @@ void axe_heard(const char *sound, size_t size) {
   auto &s = microphone.sound;
   if (microphone.readers) s.insert(s.end(), sound, sound + size);
   microphone.started = size && (microphone.started || s.size() >= RESERVE);
-  if (s.size() > HEARD) s.erase(s.begin(), s.end() - HEARD);
+  // The clock of the device may be faster. One gap now and then disturbs less
+  // than a tiny one every time.
+  if (s.size() > HEARD) s.erase(s.begin(), s.end() - RESERVE);
   microphone.more.notify_all();
 }
 extern "C" {

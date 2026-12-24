@@ -25,7 +25,7 @@ a Google account or an Android virtual machine.
 | Feudal Tactics 1.5.5 | Tested the F-Droid tutorial, recruitment, conquest and a turn against the AI. |
 | Shattered Pixel Dungeon 4.0.3 | Tested the F-Droid introduction, warrior selection, movement and picking up a book. |
 | Local APK | Open a signed APK in Finder to inspect and install it for your account. Apps that consist of several APKs come as one `.apks`, `.apkm` or `.xapk` file: AXE checks that all parts have the same publisher and version and installs those for this processor. Encrypted packages and separate data files (OBB) are not supported. The separate `axe inspect FILE.apk` command reads metadata only. |
-| Sound | Apps and games play sound through the anyOS mixer. Recording is not available. |
+| Sound | Apps and games play sound through the anyOS mixer. Apps can record. anyOS asks at every recording, and the app hears silence until you allow it. Only the main process of an app can record. |
 | Video | Apps show video that Android's software decoders play. |
 | Network | Apps use the network connection of anyOS and are told when it changes. |
 | Several processes | Apps can run activities and services in processes of their own, as the Godot editor and Firefox do. When such a process ends, the rest of the app stays open. Processes that an app declares as isolated, and the web pages that apps embed (WebView), see neither the app's data nor its other processes and have no network. 21 apps that contain WebView showed their start screen in anyOS, not all of them open a page there. The extra process of a page takes about 50 to 60 MB of memory (measured with three apps on Linux). |
