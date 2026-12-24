@@ -2820,7 +2820,7 @@ impl Shell {
 
                 // Check for pipeline: "cmd1 | cmd2 | cmd3"
                 if anyos_std::shell::has_pipe(&line) {
-                    if let Some(fp) = self.execute_pipeline(&line, redirect, buf) {
+                    if let Some(fp) = self.execute_pipeline(&line, redirect, input_data, buf) {
                         return (true, Some(fp), None);
                     }
                     return (true, None, None);
@@ -3193,9 +3193,10 @@ impl Shell {
         &mut self,
         line: &str,
         redirect: Option<Redirect>,
+        input: Option<Vec<u8>>,
         buf: &mut TerminalBuffer,
     ) -> Option<ForegroundProcess> {
-        match anyos_std::shell::run_pipeline_err(line, &self.cwd, &mut self.pipe_counter) {
+        match anyos_std::shell::run_pipeline_err(line, &self.cwd, &mut self.pipe_counter, input) {
             Ok(r) => Some(ForegroundProcess {
                 filter_progress: false,
                 tid: r.last_tid,
@@ -3203,7 +3204,7 @@ impl Shell {
                 output: FileOutput::all(redirect, r.display_pipe),
                 stdin_pipe: 0,
                 extra_pipes: r.extra_pipes,
-                input: None,
+                input: Some(r.input),
                 command: String::from(line),
             }),
             Err(failed_cmd) => {

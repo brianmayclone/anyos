@@ -47,6 +47,7 @@ pub enum ShellAction {
     RunPipeline {
         line: String,
         redirect: Option<shell::Redirect>,
+        input_data: Option<Vec<u8>>,
     },
     /// Prompt the user for a password (su command).
     PromptPassword { username: String },
@@ -553,6 +554,7 @@ impl ShellState {
             return actions_one(ShellAction::RunPipeline {
                 line: String::from(line),
                 redirect,
+                input_data,
             });
         }
 

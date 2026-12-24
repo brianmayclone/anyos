@@ -947,11 +947,13 @@ fn main() {
                             libshellcommon::interpreter::ShellAction::RunPipeline {
                                 line,
                                 redirect,
+                                input_data,
                             } => {
                                 if let Some(result) = anyos_std::shell::run_pipeline(
                                     &line,
                                     &shell.cwd,
                                     &mut shell.pipe_counter,
+                                    input_data,
                                 ) {
                                     fg_proc = Some(ForegroundProcess {
                                         tid: result.last_tid,
@@ -959,7 +961,7 @@ fn main() {
                                         stdin_pipe: 0,
                                         command: String::from(line.as_str()),
                                         extra_pipes: result.extra_pipes,
-                                        input: None,
+                                        input: Some(result.input),
                                         output: anyos_std::shell::FileOutput::all(redirect, result.display_pipe),
                                     });
                                     chain_needs_fg = true;
@@ -1325,9 +1327,9 @@ fn main() {
                                                 buf.feed(msg.as_bytes());
                                             }
                                         }
-                                        libshellcommon::interpreter::ShellAction::RunPipeline { line, redirect } => {
+                                        libshellcommon::interpreter::ShellAction::RunPipeline { line, redirect, input_data } => {
                                             show_prompt = false;
-                                            if let Some(result) = anyos_std::shell::run_pipeline(&line, &shell.cwd, &mut shell.pipe_counter) {
+                                            if let Some(result) = anyos_std::shell::run_pipeline(&line, &shell.cwd, &mut shell.pipe_counter, input_data) {
                                                 let tid = result.last_tid;
                                                 fg_proc = Some(ForegroundProcess {
                                                     tid,
@@ -1335,7 +1337,7 @@ fn main() {
                                                     stdin_pipe: 0,
                                                     command: String::from(line.as_str()),
                                                     extra_pipes: result.extra_pipes,
-                                                    input: None,
+                                                    input: Some(result.input),
                                                     output: anyos_std::shell::FileOutput::all(redirect, result.display_pipe),
                                                 });
                                             } else {

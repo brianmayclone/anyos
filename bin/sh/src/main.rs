@@ -155,12 +155,12 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
                 input_data,
                 ..
             } => foreground(&path, &args, redirect, input_data),
-            ShellAction::RunPipeline { line, redirect } => {
-                let Some(p) = shell::run_pipeline(&line, &state.cwd, &mut state.pipe_counter)
+            ShellAction::RunPipeline { line, redirect, input_data } => {
+                let Some(p) = shell::run_pipeline(&line, &state.cwd, &mut state.pipe_counter, input_data)
                 else {
                     return 1;
                 };
-                let code = relay(p.last_tid, p.display_pipe, 0, None, shell::FileOutput::all(redirect, p.display_pipe));
+                let code = relay(p.last_tid, p.display_pipe, 0, Some(p.input), shell::FileOutput::all(redirect, p.display_pipe));
                 for pipe in p.extra_pipes {
                     ipc::pipe_close(pipe);
                 }

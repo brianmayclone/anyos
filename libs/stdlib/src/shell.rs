@@ -35,6 +35,8 @@ pub struct PipelineResult {
     pub display_pipe: u32,
     /// Intermediate pipe IDs (must be closed when the pipeline exits).
     pub extra_pipes: Vec<u32>,
+    /// Input of the first command. Call `pump` while the pipeline runs.
+    pub input: InputFeed,
 }
 
 // ─── Joining ────────────────────────────────────────────────────────────────
@@ -621,7 +623,7 @@ fn expand_tildes_vec(tokens: Vec<String>) -> Vec<String> {
 
 // ─── Glob expansion ──────────────────────────────────────────────────────────
 
-fn has_glob_chars(s: &str) -> bool {
+pub fn has_glob_chars(s: &str) -> bool {
     let b = s.as_bytes();
     let mut i = 0;
     while i < b.len() {
@@ -636,7 +638,7 @@ fn has_glob_chars(s: &str) -> bool {
     false
 }
 
-fn glob_match(name: &str, pattern: &str) -> bool {
+pub fn glob_match(name: &str, pattern: &str) -> bool {
     let pat = pattern.as_bytes();
     let nam = name.as_bytes();
     let mut pi = 0;
@@ -839,9 +841,16 @@ pub fn expand_args(raw: &str, cwd: &str) -> Vec<String> {
 /// and returns a [`PipelineResult`] with the display pipe and extra pipes to
 /// clean up.  Returns `None` if any command fails to spawn (pipes are closed).
 ///
+/// `input` comes from `< file` and goes to the first command.
+///
 /// `pipe_counter` still tracks allocated pipes for callers. Names are process-wide.
-pub fn run_pipeline(line: &str, cwd: &str, pipe_counter: &mut u32) -> Option<PipelineResult> {
-    run_pipeline_err(line, cwd, pipe_counter).ok()
+pub fn run_pipeline(
+    line: &str,
+    cwd: &str,
+    pipe_counter: &mut u32,
+    input: Option<Vec<u8>>,
+) -> Option<PipelineResult> {
+    run_pipeline_err(line, cwd, pipe_counter, input).ok()
 }
 
 /// Like [`run_pipeline`] but returns the name of the failed command on error.
@@ -849,6 +858,7 @@ pub fn run_pipeline_err(
     line: &str,
     cwd: &str,
     pipe_counter: &mut u32,
+    input: Option<Vec<u8>>,
 ) -> Result<PipelineResult, String> {
     let segments: Vec<&str> = split_pipe_segments(line);
     if segments.len() < 2 {
@@ -861,14 +871,11 @@ pub fn run_pipeline_err(
         *pipe_counter = pipe_counter.wrapping_add(1);
         pipes.push(create_job_pipe());
     }
-    // Stage 0 has no upstream: give it an already-finished (empty) stdin so
-    // readers see EOF immediately instead of blocking forever.
-    let first_stdin = {
-        *pipe_counter = pipe_counter.wrapping_add(1);
-        let id = create_job_pipe();
-        ipc::pipe_set_eof(id);
-        id
-    };
+    // Stage 0 has no upstream. Without a file its input is empty and already
+    // finished, so readers see EOF instead of blocking forever.
+    *pipe_counter = pipe_counter.wrapping_add(1);
+    let input = InputFeed::new(input.unwrap_or_default());
+    let first_stdin = input.pipe;
 
     let display_pipe = pipes[n - 1];
     let mut last_tid = 0u32;
@@ -950,6 +957,7 @@ pub fn run_pipeline_err(
         last_tid,
         display_pipe,
         extra_pipes,
+        input,
     })
 }
 

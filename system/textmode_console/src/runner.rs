@@ -81,9 +81,10 @@ pub fn run_pipeline(
     line: &str,
     cwd: &str,
     redirect: Option<Redirect>,
+    input: Option<Vec<u8>>,
     pipe_counter: &mut u32,
 ) -> u32 {
-    let result = match shell::run_pipeline(line, cwd, pipe_counter) {
+    let result = match shell::run_pipeline(line, cwd, pipe_counter, input) {
         Some(r) => r,
         None => {
             println("pipeline: command not found");
@@ -95,7 +96,7 @@ pub fn run_pipeline(
         result.display_pipe,
         0,
         result.last_tid,
-        None,
+        Some(result.input),
         FileOutput::all(redirect, result.display_pipe),
     );
 
