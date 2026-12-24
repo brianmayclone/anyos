@@ -65,6 +65,15 @@ fn main() {
             iso::add(&mut f, &files).unwrap();
         }
         Some(stick::FLAG) => std::process::exit(stick::Order::parse(&a).map_or(2, |o| stick::helper(&o))),
+        // Icon of the program for packages: folder of an icon set of macOS
+        Some("icon") => {
+            let shop = paint::Shop::new();
+            for (n, scale) in [16, 32, 128, 256, 512].into_iter().flat_map(|n| [(n, 1), (n, 2)]) {
+                let more = if scale == 2 { "@2x" } else { "" };
+                let map = shop.picture(include_str!("../../../assets/icons/apps/installer.svg"), n * scale, n * scale);
+                map.save_png(format!("{}/icon_{n}x{n}{more}.png", a[1])).unwrap();
+            }
+        }
         // The whole job without a window: file, then parts of chip names
         Some("make") => {
             let (all, _) = release::list(&cache()).unwrap();
@@ -81,7 +90,10 @@ fn main() {
                     }
                 }
                 job::Event::Done(n, missing) => println!("{:6.1}s {n} packages, missing {missing:?}", last.lock().unwrap().1.elapsed().as_secs_f32()),
-                job::Event::Failed(e) => println!("failed: {e:?}"),
+                job::Event::Failed(e) => {
+                    println!("failed: {e:?}");
+                    std::process::exit(1);
+                }
             });
         }
         Some("drives") => stick::list().iter().for_each(|d| println!("{d:?}")),

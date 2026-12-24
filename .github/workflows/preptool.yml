@@ -1,0 +1,140 @@
+name: Install-Preparation
+# Builds and tests tools/preptool on each system. Nothing is published here.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [tools/preptool/**, .github/workflows/preptool.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preptool-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: tools/preptool
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    env:
+      T: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release --locked --target $T
+      - run: cargo test --release --locked --target $T
+      - name: Write a virtual drive
+        run: |
+          truncate -s 64M /tmp/drive.img && mkfs.vfat /tmp/drive.img
+          loop=$(sudo losetup --show -f /tmp/drive.img); mkdir /tmp/at; sudo mount "$loop" /tmp/at
+          tests=$(cargo test --release --locked --target $T --no-run --message-format=json | jq -r 'select(.executable != null and .profile.test) | .executable')
+          sudo ANYOS_PREP_TEST_DRIVE="$(basename $loop),67108864" "$tests" writes_a_virtual_drive --nocapture
+          test -z "$(findmnt -n /tmp/at)"
+      - name: Prepare an ISO
+        run: target/$T/release/anyos-prep make /tmp/out.iso lan- && sha256sum /tmp/out.iso
+      - run: mkdir out && tar -C target/$T/release -czf out/anyOS-Install-Preparation-linux-x86_64.tar.gz anyos-prep
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: tools/preptool/out
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 50
+    env:
+      T: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal; rustup default stable
+      - run: cargo build --release --locked --target $env:T
+      - run: cargo test --release --locked --target $env:T
+      - name: Write a virtual drive
+        run: |
+          $vhd = "$env:RUNNER_TEMP\drive.vhdx"
+          "create vdisk file=$vhd maximum=256","attach vdisk","create partition primary","format fs=fat32 quick","assign" | Set-Content "$env:RUNNER_TEMP\d.txt"
+          diskpart /s "$env:RUNNER_TEMP\d.txt"
+          if ($LASTEXITCODE) { exit 1 }
+          $n = (Get-DiskImage $vhd).Number
+          $env:ANYOS_PREP_TEST_DRIVE = "$n,268435456"
+          cargo test --release --locked --target $env:T writes_a_virtual_drive -- --nocapture
+          if ($LASTEXITCODE) { exit 1 }
+          Dismount-DiskImage $vhd
+      - name: Prepare an ISO
+        run: |
+          & "target\$env:T\release\anyos-prep.exe" make "$env:RUNNER_TEMP\out.iso" lan- | Tee-Object log.txt
+          if ((Get-Content log.txt -Raw) -notmatch 'packages, missing \[\]') { exit 1 }
+          Get-FileHash "$env:RUNNER_TEMP\out.iso"
+      - name: Show the window
+        run: |
+          mkdir pictures | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $p = Start-Process "target\$env:T\release\anyos-prep.exe" -PassThru
+          foreach ($i in 1..3) {
+            Start-Sleep 6
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($m).CopyFromScreen(0, 0, 0, 0, $m.Size)
+            $m.Save("$pwd\pictures\windows-$i.png")
+            [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+          }
+          if ($p.HasExited) { exit 1 }
+          Stop-Process $p
+      - run: mkdir out; Compress-Archive "target\$env:T\release\anyos-prep.exe" out\anyOS-Install-Preparation-windows-x86_64.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows
+          path: |
+            tools/preptool/out
+            tools/preptool/pictures
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal -t aarch64-apple-darwin -t x86_64-apple-darwin && rustup default stable
+      - run: cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - run: cargo test --release --locked --target aarch64-apple-darwin
+      - name: Write a virtual drive
+        run: |
+          hdiutil create -size 64m -fs ExFAT -volname TEST /tmp/drive.dmg
+          disk=$(hdiutil attach /tmp/drive.dmg | head -1 | awk '{print $1}' | sed 's#/dev/##')
+          tests=$(cargo test --release --locked --target aarch64-apple-darwin --no-run --message-format=json | jq -r 'select(.executable != null and .profile.test) | .executable')
+          bytes=$(diskutil info -plist $disk | plutil -extract TotalSize raw -)
+          sudo ANYOS_PREP_TEST_DRIVE="$disk,$bytes" "$tests" writes_a_virtual_drive --nocapture
+      - name: Package
+        run: |
+          app="out/anyOS Install-Preparation.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" icon.iconset
+          lipo -create -output "$app/Contents/MacOS/anyos-prep" target/{aarch64,x86_64}-apple-darwin/release/anyos-prep
+          target/aarch64-apple-darwin/release/anyos-prep icon icon.iconset
+          iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" icon.iconset
+          cp macos/Info.plist "$app/Contents/"
+          codesign --force -s - "$app" && codesign --verify --strict "$app"
+          ditto -c -k --keepParent "$app" out/anyOS-Install-Preparation-macos.zip
+      - name: Prepare an ISO
+        run: |
+          "out/anyOS Install-Preparation.app/Contents/MacOS/anyos-prep" make /tmp/out.iso lan-
+          shasum -a 256 /tmp/out.iso
+      - name: Show the window
+        run: |
+          mkdir pictures; open "out/anyOS Install-Preparation.app"; sleep 8
+          pgrep -x anyos-prep; screencapture -x pictures/macos-1.png || true; pkill -x anyos-prep
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos
+          path: |
+            tools/preptool/out/*.zip
+            tools/preptool/pictures

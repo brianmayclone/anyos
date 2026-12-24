@@ -1,0 +1,91 @@
+# anyOS Install-Preparation
+
+Some computers need drivers that anyOS may not ship, mostly for Wi-Fi,
+Bluetooth and wired networks. *anyOS Install-Preparation* runs on Windows,
+macOS and Linux. It downloads the installer of anyOS, adds these drivers and
+writes the result to a USB stick or into an ISO file.
+
+The source is in [`tools/preptool`](../tools/preptool). It is one program
+without an installation and without further packages.
+
+## Steps
+
+1. **Welcome**
+2. **Version**: the newest release is selected. Older ones are behind a link.
+3. **Rights**: the user confirms to have the rights for the drivers. This does
+   not settle legal questions, and the program does not claim that it does.
+4. **Drivers** by class: Wi-Fi, Bluetooth, wired network, touchpad, storage.
+   *Details* selects single models and shows which were tested with anyOS.
+5. **Target**: a USB stick or an ISO file. A stick needs a second confirmation
+   with its name and size.
+6. **Progress**, then a clear result.
+
+The language follows the system (German or English), and so do light and dark.
+
+## What it keeps
+
+Installers and driver packages stay in the cache folder of the user, so that a
+second run needs only seconds. The checksum of an installer and the signature
+of a driver are checked every time, also for files from the cache.
+
+## Drivers
+
+Packages come from the Microsoft Update Catalog, straight to the computer of
+the user. anyOS does not host or pass on any of them. A package is used only if
+
+- the signature catalog leads to Microsoft and covers every file,
+- the INF names the device, and
+- the loader of the kernel accepts the driver file.
+
+These checks use the same source as anyOS itself (`libs/libinf`, `libs/libcab`,
+`drivers/nt/image.rs`). The packages go to `/System/Drivers/nt/<name>/`, see
+[Windows kernel drivers](windows-drivers.md#packages). The installer copies
+them to the disk. A built-in driver keeps its device.
+
+The list of devices is in `src/chips.rs`. Most of these drivers were not tried
+with anyOS on the real device, which the program says.
+
+## How an ISO is changed
+
+New files, changed folders and new path tables are appended. Then the
+references to them change, the volume descriptor last. The boot area stays as
+it was, so the file still starts from a disc and from a USB stick.
+
+## Writing a stick
+
+- Only removable USB drives and memory cards are offered, never the disk of
+  the running system. External hard disks are not offered.
+- Only the part that writes asks for administrator rights: polkit on Linux, the
+  account control of Windows, the usual dialog of macOS.
+- That part checks the drive again before it opens it.
+- The first block is written last, so an interrupted stick does not start.
+- Afterwards everything is read back and compared.
+
+## Build
+
+```sh
+cd tools/preptool
+cargo +stable build --release
+cargo +stable test --release
+```
+
+`.github/workflows/preptool.yml` builds and tests on all three systems. There
+it also writes to a virtual drive and prepares an ISO.
+
+Without a window, for tests:
+
+| Command | Effect |
+|---------|--------|
+| `make <file> <model>…` | Whole job into an ISO file |
+| `add <iso> <folder> <place>` | Add a folder to an ISO |
+| `drives` | Drives that would be offered |
+| `probe <cache> [model]` | Look up the package of each device |
+| `pictures <folder> [scale] [dark]` | Pictures of all pages |
+
+`ANYOS_PREP_CACHE` moves the cache, `ANYOS_PREP_LANG` sets the language.
+
+## Limits
+
+- The program is not signed, and not notarized by Apple. Windows and macOS warn
+  at the first start.
+- Screen readers cannot read the window yet. It can be used with the keyboard.

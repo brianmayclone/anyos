@@ -79,7 +79,7 @@ impl Shop {
         self.glyphs.borrow_mut().insert(key, made.clone());
         made
     }
-    fn picture(&self, svg: &'static str, w: u32, h: u32) -> Rc<Pixmap> {
+    pub fn picture(&self, svg: &'static str, w: u32, h: u32) -> Rc<Pixmap> {
         let key = (svg.as_ptr() as usize, w, h);
         if let Some(p) = self.pictures.borrow().get(&key) {
             return p.clone();

@@ -134,6 +134,9 @@ loader can load a package itself.
   signature is refused, one without a valid signature needs a decision after a
   warning. Dates and withdrawn certificates are not checked.
 - The store lies in a system folder that only administrators can change.
+- [Install-Preparation](install-preparation.md) adds packages to the installer
+  before anyOS is on the computer. The INF and CAT file with the driver files in
+  one folder below `/System/Drivers/nt` are enough, `driver.conf` is optional.
 
 ## Milestones
 

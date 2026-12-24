@@ -9,6 +9,7 @@
 | Set up a desktop | [Dock](dock.md) · [Account pictures](profile-art.md) · [Applications](applications.md) · [System updates](system-updates.md) |
 | Check app compatibility | [Installation and usability](app-compatibility.md) · [Linux](app-compatibility.md#linux-apps) · [Windows](app-compatibility.md#windows-apps) · [Android](app-compatibility.md#android-apps) |
 | Configure a managed desktop | [Join Active Directory](directory-login.md#join-active-directory) · [Automatic console policy](directory-login.md#automatic-computer-policy) · [LDAP](directory-login.md#advanced-ldap-and-manual-profiles) · [Network folders](smb.md) |
+| Prepare an installer with drivers | [Install-Preparation for Windows, macOS and Linux](install-preparation.md) |
 | Install apps | [App Store](app-store.md) · [Open installed Linux apps in Finder](lxe/cli.md#desktop-applications-in-finder) |
 | Run Linux software | [LXE setup](lxe/README.md) · [App guides](lxe/cli.md) · [OpenGL](lxe/glx.md) |
 | Run Android apps and games | [AXE preview and compatibility](axe/README.md) |
