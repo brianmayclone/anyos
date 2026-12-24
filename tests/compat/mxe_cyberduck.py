@@ -38,7 +38,7 @@ click 264 293
 wait 3
 click 264 293
 wait 3
-key x
+key end x
 key ret
 expect "create_window tid=[0-9]+ win=[0-9]+ size=420x" 20
 wait 2

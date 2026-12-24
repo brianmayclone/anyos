@@ -1856,6 +1856,8 @@ impl Control for DataGrid {
             let row = self.row_at_y(ly).map(|vis_row| self.data_row(vis_row));
             let col = self.column_at_x(lx).map(|c| self.display_order[c]);
             if row == self.editing_row && col == self.editing_col {
+                self.edit_all = false;
+                self.base.mark_dirty();
                 return EventResponse::CONSUMED;
             }
             self.commit_edit();
