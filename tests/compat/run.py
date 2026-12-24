@@ -229,12 +229,14 @@ class Guest:
         # and tolerate interleaved kernel output on the shared serial port.
         # The desktop misses the key while it sets up its very first session.
         field = rb"first_present tid=[\s\S]{0,256}?\bsize=580x64\b"
-        self.key("alt-r")
-        try:
-            self.wait(field, 15)
-        except TimeoutError:
+        for attempt in range(8):
             self.key("alt-r")
-            self.wait(field)
+            try:
+                self.wait(field, 15)
+                break
+            except TimeoutError:
+                if attempt == 7:
+                    raise
         time.sleep(.2)
         # The field can appear before it has the keyboard. Type again then.
         for attempt in range(3):
@@ -536,7 +538,9 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
             drive = f"blkdebug:{cfg}:{disk},werror=report,rerror=report"
         cmd = [args.qemu, *cpu, "-m", mem, "-smp", "4", "-display", "none", "-vga", "std",
                "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}",
-               "-drive", f"id=disk0,if=none,format=raw,file={drive}",
+               # A guest flush would wait for all other writes of the host. The
+               # data survives the guest, though not a power cut of the host.
+               "-drive", f"id=disk0,if=none,format=raw,cache=unsafe,file={drive}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
                "-netdev", "user,id=n0" + (",restrict=on" if reboot or args.pressure or built_image else ""),
                "-device", "virtio-net-pci,netdev=n0", "-no-reboot", "-serial", f"file:{log}",
