@@ -199,6 +199,7 @@ impl CommandPalette {
             (185, "Program and Arguments...", "Debug", ""),
             (187, "Attach to Running Program...", "Debug", ""),
             (188, "Record Performance", "Debug", ""),
+            (218, "Open Recording...", "Debug", ""),
             (116, "Analyze Active File", "Analyze", ""),
             (117, "Restart Live Analysis", "Analyze", ""),
             (118, "Clear Problems", "Analyze", ""),

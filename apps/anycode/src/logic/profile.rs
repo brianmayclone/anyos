@@ -5,6 +5,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 const HEAD: &[u8] = b"anyOSprofile 1\n\0";
+/// Block with the names, written by `to_save`.
+const SAVED: u32 = 11;
 /// Used by the program itself, see `anyos_std::debug::IN_PROGRAM`.
 const IN_PROGRAM: u32 = u32::MAX;
 
@@ -155,6 +157,20 @@ pub struct Profile {
     pub lost: u64,
     pub drivers: Vec<Driver>,
     pub events: Vec<Event>,
+    /// Addresses of the driver under test.
+    pub driver_code: BTreeSet<u64>,
+    /// Only in recordings that the user has saved.
+    pub saved: Option<Saved>,
+}
+
+/// What a saved recording needs without the program.
+#[derive(Default)]
+pub struct Saved {
+    /// Recorded by the test machine.
+    pub machine: bool,
+    pub program: String,
+    pub places: Places,
+    driver_code: BTreeSet<u64>,
 }
 
 /// Where an address belongs, from the inside to the outside if the compiler
@@ -252,6 +268,7 @@ impl Profile {
                         }
                     }
                 }
+                SAVED => profile.saved = Some(saved(&String::from_utf8_lossy(block.0))),
                 _ => {}
             }
         }
@@ -267,7 +284,33 @@ impl Profile {
                 && !profile.spans.iter().any(|s| (s.thread, s.start) == (o.thread, o.start) || s.thread == o.thread && s.start <= o.start && o.start < s.end)
         });
         profile.spans.append(&mut open);
+        if let Some(saved) = profile.saved.as_mut().filter(|s| s.machine) {
+            let code = core::mem::take(&mut saved.driver_code);
+            profile.mark_driver(|a| code.contains(&a));
+        }
         Some(profile)
+    }
+
+    /// The recording with everything that is needed to show it elsewhere.
+    pub fn to_save(&self, data: &[u8], machine: bool, program: &str, places: &Places) -> Vec<u8> {
+        let mut out = HEAD.to_vec();
+        let mut file = Reader(data.strip_prefix(HEAD).unwrap_or(&[]));
+        while let (Some(kind), Some(size)) = (file.u32(), file.u32()) {
+            // The end may be missing, and names may already be there.
+            let Some(block) = file.bytes(size as usize) else { break };
+            if kind != SAVED {
+                put(&mut out, kind, block);
+            }
+        }
+        let mut text = format!("{}\t{program}\n", if machine { "machine" } else { "program" });
+        for (address, places) in places {
+            let mark = if self.driver_code.contains(address) { "driver" } else { "" };
+            for p in places {
+                text.push_str(&format!("{address:x}\t{mark}\t{}\t{}\t{}\n", p.line, p.file, p.function));
+            }
+        }
+        put(&mut out, SAVED, text.as_bytes());
+        out
     }
 
     pub fn call_name(&self, number: u32) -> String {
@@ -317,6 +360,7 @@ impl Profile {
             }
             sample.driver = stack.iter().any(|&a| inside(a));
         }
+        self.driver_code = self.addresses().into_iter().filter(|&a| inside(a)).collect();
     }
 
     fn places<'a>(&self, sample: &Sample, places: &'a Places) -> impl DoubleEndedIterator<Item = &'a Place> {
@@ -516,6 +560,30 @@ fn closing(text: &str) -> Option<usize> {
         last = c;
     }
     None
+}
+
+fn put(out: &mut Vec<u8>, kind: u32, data: &[u8]) {
+    out.extend(kind.to_le_bytes());
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend(data);
+}
+
+fn saved(text: &str) -> Saved {
+    let mut lines = text.lines();
+    let (kind, program) = lines.next().and_then(|l| l.split_once('\t')).unwrap_or(("", ""));
+    let mut out = Saved { machine: kind == "machine", program: String::from(program), ..Default::default() };
+    for line in lines {
+        let mut parts = line.splitn(5, '\t');
+        let mut next = || parts.next().unwrap_or("");
+        let Ok(address) = u64::from_str_radix(next(), 16) else { continue };
+        if next() == "driver" {
+            out.driver_code.insert(address);
+        }
+        let line = next().parse().unwrap_or(0);
+        let file = String::from(next());
+        out.places.entry(address).or_default().push(Place { function: String::from(next()), file, line });
+    }
+    out
 }
 
 fn call(block: &mut Reader) -> Option<Call> {
@@ -777,6 +845,32 @@ pub mod tests {
         let functions = profile.functions(all, &places, false);
         let seen: Vec<_> = functions.iter().map(|f| (f.name.as_str(), f.own, f.total, f.line)).collect();
         assert_eq!(seen, [("outer", 2, 4, 8), ("inner", 2, 2, 3), ("main", 0, 4, 20)]);
+    }
+
+    #[test]
+    fn a_saved_recording_needs_no_program() {
+        let samples = [sample(1000, 1, 2, 0, &[0x10, 0x21, 0x31]), sample(2000, 1, 3, 0, &[0x20, 0x31])];
+        let mut data = [HEAD.to_vec(), block(6, b"demo 10,40"), block(1, &samples.concat()), block(7, b"9 read 50 0x1\n")].concat();
+        // Ended by force.
+        data.extend([1, 0, 0, 0, 99, 0, 0, 0, 7]);
+        let mut profile = Profile::parse(&data).unwrap();
+        profile.mark_driver(|a| a == 0x10 || a == 0x50);
+        let places = Places::from([
+            (0x10, alloc::vec![place("get<a, b>", 1), Place { function: "init".into(), ..Default::default() }]),
+            (0x31, alloc::vec![place("thread", 7)]),
+        ]);
+        let once = profile.to_save(&data, true, "/home/demo.mod", &places);
+        let read = Profile::parse(&once).unwrap();
+        let saved = read.saved.as_ref().unwrap();
+        assert_eq!((saved.machine, saved.program.as_str(), &saved.places), (true, "/home/demo.mod", &places));
+        let all = (0, u64::MAX);
+        assert_eq!((read.driver_ticks(all), read.system_ticks(all)), (profile.driver_ticks(all), profile.system_ticks(all)));
+        assert_eq!((read.addresses(), read.events.len()), (profile.addresses(), 1));
+        // Only addresses with a name keep their mark, all of them have one.
+        assert_eq!(read.to_save(&once, true, "/home/demo.mod", &places), once);
+        for end in HEAD.len()..once.len() {
+            Profile::parse(&once[..end]).unwrap();
+        }
     }
 
     #[test]

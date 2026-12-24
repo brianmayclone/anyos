@@ -30,10 +30,13 @@ pub struct PerformancePanel {
     empty: ui::View,
     hint: ui::Label,
     pub start: ui::Button,
+    pub open_other: ui::Button,
     result: ui::View,
     summary: ui::Label,
     pub views: ui::SegmentedControl,
     pub again: ui::PlainButton,
+    pub save: ui::PlainButton,
+    pub load: ui::PlainButton,
     pub everything: ui::PlainButton,
     pub chart: ui::Canvas,
     pub timeline: ui::Timeline,
@@ -94,6 +97,10 @@ impl PerformancePanel {
         start.set_size(190, 30);
         start.set_color(tc.accent);
         empty.add(&start);
+        let open_other = ui::Button::new(t("Open Recording..."));
+        open_other.set_position(214, 44);
+        open_other.set_size(190, 30);
+        empty.add(&open_other);
 
         let result = view(&panel);
         result.set_visible(false);
@@ -102,17 +109,26 @@ impl PerformancePanel {
         header.set_size(600, 36);
         header.set_color(tc.editor_bg);
         result.add(&header);
+        // The buttons have a row of their own, narrow windows have no place
+        // next to the views.
+        let tools = ui::View::new();
+        tools.set_dock(ui::DOCK_TOP);
+        tools.set_size(600, 28);
+        tools.set_color(tc.editor_bg);
+        result.add(&tools);
         let icon = |name: &str, tooltip: &str| {
             let button = ui::PlainButton::new("");
             button.set_dock(ui::DOCK_RIGHT);
-            button.set_size(28, 28);
-            button.set_margin(0, 4, 8, 4);
+            button.set_size(26, 26);
+            button.set_margin(0, 0, 6, 2);
             button.set_system_icon(name, IconType::Outline, tc.text_secondary, 17);
             button.set_tooltip(tooltip);
-            header.add(&button);
+            tools.add(&button);
             button
         };
         let again = icon("player-record", t("Record Again"));
+        let load = icon("folder-open", t("Open Recording..."));
+        let save = icon("device-floppy", t("Save Recording..."));
         let views = ui::SegmentedControl::new(&labels(Third::Calls));
         views.set_dock(ui::DOCK_LEFT);
         views.set_size(430, 26);
@@ -122,13 +138,11 @@ impl PerformancePanel {
         everything.set_visible(false);
         let only = icon("cpu", t("Only the Driver and What It Calls"));
         only.set_visible(false);
-        // A row of its own, narrow windows have no place next to the views.
         let summary = ui::Label::new("");
-        summary.set_dock(ui::DOCK_TOP);
-        summary.set_size(600, 22);
-        summary.set_margin(14, 0, 14, 0);
+        summary.set_dock(ui::DOCK_FILL);
+        summary.set_margin(14, 4, 10, 0);
         summary.set_text_color(tc.text);
-        result.add(&summary);
+        tools.add(&summary);
 
         let chart = ui::Canvas::new(600, HEIGHT);
         chart.set_dock(ui::DOCK_TOP);
@@ -203,10 +217,13 @@ impl PerformancePanel {
             empty,
             hint,
             start,
+            open_other,
             result,
             summary,
             views,
             again,
+            save,
+            load,
             everything,
             chart,
             timeline,
@@ -239,6 +256,7 @@ impl PerformancePanel {
     /// Shows a text instead of a result. Without one, it offers a recording.
     pub fn wait(&self, text: &str) {
         self.start.set_visible(text.is_empty());
+        self.open_other.set_visible(text.is_empty());
         self.hint.set_text(if text.is_empty() {
             t("See which functions of your program take the most time.")
         } else {
@@ -295,6 +313,7 @@ impl PerformancePanel {
             Kind::Several => t("Many short calls"),
             Kind::Open => t("Did not return"),
             Kind::Event(kind) => event_name(kind),
+            Kind::Memory => t("Memory"),
         });
         let mut add = |part: &str| {
             text.push_str("  ·  ");
@@ -323,6 +342,7 @@ impl PerformancePanel {
             Kind::Open | Kind::Event(EventKind::Mistake) => tc.destructive,
             Kind::Event(EventKind::Interrupt) => tc.success,
             Kind::Event(_) => tc.text_secondary,
+            Kind::Memory => tc.success,
         };
         // Without a driver there is nothing to tell apart.
         let plain = machine && !self.driver_seen.get();
@@ -331,7 +351,7 @@ impl PerformancePanel {
             end: b.end,
             row: b.row as u32,
             color: if plain && b.kind == Kind::System { tc.accent } else { color(b.kind) },
-            height: 100,
+            height: b.height,
             name: b.name.map_or(ui::Timeline::NONE, |n| n as u32),
         }).collect();
         let rows: Vec<String> = shown.rows.iter().map(|row| match row {
@@ -341,6 +361,7 @@ impl PerformancePanel {
                 _ => tf("Thread {}", &[id]),
             },
             Row::Calls(_) => format!("    {}", t("System Calls")),
+            Row::Memory => String::from(t("Memory")),
             Row::Registers => String::from(t("Registers")),
             Row::Interrupts => String::from(t("Interrupts")),
             Row::Messages => String::from(t("Messages")),

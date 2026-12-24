@@ -29,8 +29,10 @@ const CALLS: u32 = 8;
 const OPEN_CALLS: u32 = 9;
 const THREADS: u32 = 10;
 
-/// Milliseconds between two looks at the recording.
-const ROUND: u32 = 50;
+/// Milliseconds between two looks at the memory.
+const LOOK: u32 = 10;
+/// Looks between two at the recording.
+const ROUND: u32 = 5;
 /// Rounds between two looks at the files and system calls.
 const SELDOM: u32 = 10;
 const LARGEST: usize = 64 * 1024 * 1024;
@@ -70,6 +72,16 @@ impl Recording {
         }
     }
 
+    /// Memory comes and goes between two rounds.
+    fn memory(&mut self) -> bool {
+        let mut info = debug::ThreadInfoEx::default();
+        if !debug::thread_info_ex(self.leader, &mut info) || info.user_pages == 0 {
+            return true;
+        }
+        let memory = [sys::uptime_ms().wrapping_sub(self.start), info.user_pages.saturating_mul(4)];
+        self.block(MEMORY, &memory.map(u32::to_le_bytes).concat())
+    }
+
     /// False if the file cannot grow any more.
     fn round(&mut self, all: bool, ended: bool) -> bool {
         let mut buffer = core::mem::take(&mut self.buffer);
@@ -79,11 +91,6 @@ impl Recording {
         }
         if let Some(n @ 1..) = debug::record_calls(self.leader, false, &mut buffer) {
             good &= self.block(CALLS, &buffer[..n]);
-        }
-        let mut info = debug::ThreadInfoEx::default();
-        if debug::thread_info_ex(self.leader, &mut info) && info.user_pages != 0 {
-            let memory = [sys::uptime_ms().wrapping_sub(self.start), info.user_pages.saturating_mul(4)];
-            good &= self.block(MEMORY, &memory.map(u32::to_le_bytes).concat());
         }
         // Threads may be short-lived and get their name after their start.
         if !ended {
@@ -167,18 +174,23 @@ fn main() {
     }
     let start = sys::uptime_ms();
     let mut recording = Recording { fd, size: 0, leader, native: linux.is_none(), start, buffer: vec![0; 1024 * 1024], files: Vec::new(), threads: Vec::new(), open: Vec::new() };
-    let mut round = 0;
+    let (mut look, mut round) = (0, 0);
     loop {
         let mut event = debug::DebugEvent::default();
-        let kind = debug::wait_event(leader, &mut event, ROUND);
+        let kind = debug::wait_event(leader, &mut event, LOOK);
         let ended = matches!(kind, debug::EVENT_EXIT | u32::MAX);
         if kind != 0 && !ended {
             // Nothing is debugged here. The program gets its own faults.
             debug::resume(event.tid, 0);
         }
+        let mut good = recording.memory();
+        look += 1;
+        if good && !ended && look != 1 && look % ROUND != 0 {
+            continue;
+        }
         round += 1;
         // The first files are known soon, for short programs.
-        let good = recording.round(ended || round == 1 || round % SELDOM == 0, ended);
+        good &= recording.round(ended || round == 1 || round % SELDOM == 0, ended);
         if ended {
             break;
         }

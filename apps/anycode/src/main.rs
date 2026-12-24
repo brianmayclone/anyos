@@ -465,6 +465,7 @@ fn build_and_run(
         .separator()
         .item(79, t("Program and Arguments..."), 0)
         .item(82, t("Record Performance"), 0)
+        .item(84, t("Open Recording..."), 0)
         .end_menu()
         .menu(t("AI"))
         .item_with_keys(50, t("AI Assistant"), &crate::ui::keys("Ctrl+Shift+A"), 0)

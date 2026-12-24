@@ -2113,5 +2113,11 @@
   "Discard unsaved changes?": "Abandonner les modifications non enregistrées ?",
   "Could not save the file": "Impossible d’enregistrer le fichier",
   "Could not read the selected file": "Impossible de lire le fichier",
-  "Unsaved changes will be lost if you discard them.": "Les modifications non enregistrées seront perdues."
+  "Unsaved changes will be lost if you discard them.": "Les modifications non enregistrées seront perdues.",
+  "Open Recording...": "Ouvrir un enregistrement…",
+  "Open Recording": "Ouvrir un enregistrement",
+  "Save Recording...": "Enregistrer les mesures…",
+  "Save Recording": "Enregistrer les mesures",
+  "This file is not a recording": "Ce fichier n’est pas un enregistrement",
+  "Saved {}": "{} enregistré"
 }

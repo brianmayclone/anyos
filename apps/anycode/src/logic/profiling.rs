@@ -22,9 +22,13 @@ use crate::util::path;
 
 const PROFILER: &str = "/System/bin/profiler";
 const TICK: u32 = 50;
+/// Extension of saved recordings.
+const KIND: &str = "profile";
 
 pub struct Profiling {
     recording: String,
+    /// Its contents once it has ended.
+    data: Vec<u8>,
     program: String,
     kind: Kind,
     pub profile: Option<Profile>,
@@ -107,6 +111,7 @@ pub fn run(program: &str, arguments: &str) {
     s.active_task_category = Some(TaskCategory::Run);
     s.profiling = Some(Profiling {
         recording,
+        data: Vec::new(),
         program: String::from(program),
         kind,
         profile: None,
@@ -126,9 +131,9 @@ pub fn run(program: &str, arguments: &str) {
 pub fn ended() -> bool {
     let s = app();
     let Some(profiling) = s.profiling.as_mut().filter(|p| p.profile.is_none()) else { return false };
-    let data = super::file_manager::read_file(&profiling.recording);
+    profiling.data = super::file_manager::read_file(&profiling.recording).unwrap_or_default();
     fs::unlink(&profiling.recording);
-    let profile = data.and_then(|data| Profile::parse(&data)).filter(|p| !p.samples.is_empty() || !p.calls.is_empty() || !p.events.is_empty());
+    let profile = Profile::parse(&profiling.data).filter(has_something);
     s.output.show_performance();
     let Some(mut profile) = profile else {
         s.profiling = None;
@@ -155,6 +160,79 @@ pub fn ended() -> bool {
     true
 }
 
+fn has_something(profile: &Profile) -> bool {
+    !profile.samples.is_empty() || !profile.calls.is_empty() || !profile.events.is_empty()
+}
+
+/// Keeps the recording with the names of its functions.
+pub fn save() {
+    let s = app();
+    let Some(profiling) = s.profiling.as_ref().filter(|p| p.timer == 0) else { return };
+    let Some(profile) = &profiling.profile else { return };
+    let machine = matches!(profiling.kind, Kind::Driver | Kind::Kernel);
+    let data = profile.to_save(&profiling.data, machine, &profiling.program, &profiling.places);
+    let name = path::basename(&profiling.program);
+    let name = format!("{}.{KIND}", name.rsplit_once('.').map_or(name, |n| n.0));
+    let panel = ui::FilePanel { save: true, files: true, folder: &folder(), name: &name, title: t("Save Recording"), kinds: KIND, ..Default::default() };
+    let Some(file) = panel.run().pop() else { return };
+    if super::file_manager::write_file(&file, &data) {
+        commands::refresh_explorer();
+        status(&tf("Saved {}", &[&path::basename(&file)]));
+    } else {
+        status(t("Could not save the file"));
+    }
+}
+
+/// Shows a recording that was saved, also without its project.
+pub fn load() {
+    let panel = ui::FilePanel { files: true, folder: &folder(), title: t("Open Recording"), kinds: KIND, ..Default::default() };
+    let Some(file) = panel.run().pop() else { return };
+    if !open_file(&file) {
+        status(t("This file is not a recording"));
+    }
+}
+
+/// False if the file is something else.
+pub fn open_file(file: &str) -> bool {
+    if !file.ends_with(&format!(".{KIND}")) {
+        return false;
+    }
+    let data = super::file_manager::read_file(file).unwrap_or_default();
+    let Some(mut profile) = Profile::parse(&data).filter(has_something) else { return false };
+    if app().build_process.is_some() {
+        status(t("Something else is still running"));
+        return true;
+    }
+    let saved = profile.saved.take().unwrap_or_default();
+    forget();
+    let s = app();
+    s.performance_panel.offer_driver(profile.driver_ticks((0, u64::MAX)) > 0);
+    s.performance_panel.unmark();
+    s.profiling = Some(Profiling {
+        recording: String::new(),
+        data,
+        program: saved.program,
+        kind: if saved.machine { Kind::Driver } else { Kind::Linux },
+        profile: Some(profile),
+        places: saved.places,
+        finder: None,
+        timer: 0,
+        functions: Vec::new(),
+    });
+    show();
+    s.output.show_performance();
+    status(path::basename(file));
+    true
+}
+
+/// Where recordings are kept: next to the project.
+fn folder() -> String {
+    match &app().current_project {
+        Some(project) => project.root.clone(),
+        None => crate::ui::new_project_dialog::projects_folder(),
+    }
+}
+
 /// The project closes, or a new recording begins.
 pub fn forget() {
     let s = app();
@@ -162,7 +240,9 @@ pub fn forget() {
         if profiling.timer != 0 {
             ui::kill_timer(profiling.timer);
         }
-        fs::unlink(&profiling.recording);
+        if !profiling.recording.is_empty() {
+            fs::unlink(&profiling.recording);
+        }
         s.performance_panel.wait("");
     }
 }

@@ -2113,5 +2113,11 @@
   "Discard unsaved changes?": "Ungsichereti Änderige verwärfe?",
   "Could not save the file": "D Datei het sech nid la spychere",
   "Could not read the selected file": "D Datei het sech nid la läse",
-  "Unsaved changes will be lost if you discard them.": "Ungsichereti Änderige gö süsch verlore."
+  "Unsaved changes will be lost if you discard them.": "Ungsichereti Änderige gö süsch verlore.",
+  "Open Recording...": "Ufzeichnig ufmache …",
+  "Open Recording": "Ufzeichnig ufmache",
+  "Save Recording...": "Ufzeichnig spychere …",
+  "Save Recording": "Ufzeichnig spychere",
+  "This file is not a recording": "Die Datei isch ke Ufzeichnig",
+  "Saved {}": "{} gspycheret"
 }

@@ -28,12 +28,14 @@ pub enum Kind {
     /// A system call that never returned.
     Open,
     Event(EventKind),
+    Memory,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
     Thread(u32),
     Calls(u32),
+    Memory,
     Registers,
     Interrupts,
     Messages,
@@ -50,6 +52,8 @@ pub struct Bar {
     pub name: Option<usize>,
     /// Equal calls without a pause in between.
     pub count: u32,
+    /// Percent of the row.
+    pub height: u32,
 }
 
 #[derive(Default)]
@@ -108,6 +112,7 @@ impl Rows {
             .collect();
         out.running(profile, places, &place, &mut names);
         out.calls(profile, &place, &mut names);
+        out.memory(profile, &mut names);
         out.events(profile, &mut names);
         if out.bars.len() > MOST_BARS {
             out.bars.sort_by_key(|b| core::cmp::Reverse(b.end - b.start));
@@ -136,7 +141,7 @@ impl Rows {
                 }
             }
             last.insert(row, self.bars.len());
-            self.bars.push(Bar { start, end: sample.time, row, kind, name, count: 1 });
+            self.bars.push(Bar { start, end: sample.time, row, kind, name, count: 1, height: 100 });
         }
     }
 
@@ -151,7 +156,25 @@ impl Rows {
                 _ => (Kind::Call, Some(name)),
             };
             let name = name.map(|name| names.index(name));
-            self.bars.push(Bar { start: span.start, end: span.end, row, kind, name, count: span.count });
+            self.bars.push(Bar { start: span.start, end: span.end, row, kind, name, count: span.count, height: 100 });
+        }
+    }
+
+    /// As high as its share of the most memory that was used.
+    fn memory(&mut self, profile: &Profile, names: &mut Names) {
+        let most = profile.memory.iter().map(|m| m.1).max().unwrap_or(0);
+        if most == 0 {
+            return;
+        }
+        let row = self.rows.len();
+        self.rows.push(Row::Memory);
+        let mut looks = profile.memory.iter().peekable();
+        while let Some(&(time, size)) = looks.next() {
+            while looks.next_if(|m| m.1 == size).is_some() {}
+            let end = looks.peek().map_or(profile.length(), |m| m.0 as u64 * 1000);
+            let name = Some(names.index(memory(size)));
+            let height = (size as u64 * 100).div_ceil(most as u64) as u32;
+            self.bars.push(Bar { start: time as u64 * 1000, end, row, kind: Kind::Memory, name, count: 1, height });
         }
     }
 
@@ -171,9 +194,17 @@ impl Rows {
             for event in events {
                 let name = (!event.text.is_empty()).then(|| names.index(event.text.clone()));
                 let row = self.rows.len() - 1;
-                self.bars.push(Bar { start: event.time, end: event.time, row, kind: Kind::Event(event.kind), name, count: event.count });
+                self.bars.push(Bar { start: event.time, end: event.time, row, kind: Kind::Event(event.kind), name, count: event.count, height: 100 });
             }
         }
+    }
+}
+
+/// KiB with a fitting unit.
+fn memory(size: u32) -> String {
+    match size {
+        0..=1023 => format!("{size} KB"),
+        _ => format!("{}.{} MB", size / 1024, size % 1024 * 10 / 1024),
     }
 }
 
@@ -231,6 +262,16 @@ mod tests {
             (4, 60, 60, Kind::Event(EventKind::Mistake), Some("bad")),
         ]);
         assert_eq!(rows.bars[4].count, 3);
+    }
+
+    #[test]
+    fn memory_has_a_row() {
+        let look = |time: u32, size: u32| block(4, &[time.to_le_bytes(), size.to_le_bytes()].concat());
+        let data = [head(), look(0, 512), look(50, 512), look(100, 2048), look(150, 1536)].concat();
+        let rows = Rows::new(&Profile::parse(&data).unwrap(), &Places::new());
+        assert_eq!(rows.rows, [Row::Memory]);
+        let bars: Vec<_> = rows.bars.iter().map(|b| (b.start, b.end, b.height, rows.names[b.name.unwrap()].as_str())).collect();
+        assert_eq!(bars, [(0, 100_000, 25, "512 KB"), (100_000, 150_000, 100, "2.0 MB"), (150_000, 150_000, 75, "1.5 MB")]);
     }
 
     #[test]

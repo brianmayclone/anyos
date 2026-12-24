@@ -4223,5 +4223,11 @@
   "Containers": "Bereiche",
   "Media": "Medien",
   "Discard unsaved changes?": "Ungesicherte Änderungen verwerfen?",
-  "Could not save the file": "Die Datei ließ sich nicht speichern"
+  "Could not save the file": "Die Datei ließ sich nicht speichern",
+  "Open Recording...": "Aufzeichnung öffnen …",
+  "Open Recording": "Aufzeichnung öffnen",
+  "Save Recording...": "Aufzeichnung speichern …",
+  "Save Recording": "Aufzeichnung speichern",
+  "This file is not a recording": "Diese Datei ist keine Aufzeichnung",
+  "Saved {}": "{} gespeichert"
 }

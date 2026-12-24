@@ -442,6 +442,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         79 => debugging::choose_target(None),
         80 => debugging::attach(),
         82 => debugging::start(debugging::Begin::Record),
+        84 => crate::logic::profiling::load(),
         81 => assist::go_to_line(),
         83 => assist::show_symbols(),
         57 => commands::ai_settings(),
@@ -1302,6 +1303,7 @@ fn execute_palette_command(cmd_id: u32) {
         185 => debugging::choose_target(None),
         187 => debugging::attach(),
         188 => debugging::start(debugging::Begin::Record),
+        218 => crate::logic::profiling::load(),
         207 => assist::go_to_line(),
         186 => debugging::restart(),
         116 => commands::analyze_active_file(),
@@ -1372,6 +1374,9 @@ fn wire_performance_panel() {
     let panel = &app().performance_panel;
     panel.start.on_click(|_| debugging::start(debugging::Begin::Record));
     panel.again.on_click(|_| debugging::start(debugging::Begin::Record));
+    panel.open_other.on_click(|_| profiling::load());
+    panel.load.on_click(|_| profiling::load());
+    panel.save.on_click(|_| profiling::save());
     panel.views.on_active_changed(|e| {
         let panel = &app().performance_panel;
         // Another part may have been chosen on the time axis.

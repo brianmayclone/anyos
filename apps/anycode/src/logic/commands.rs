@@ -1195,6 +1195,9 @@ pub fn design_current_file() {
 
 pub fn open_file(file_path: &str) {
     clear_designer_drag_state();
+    if super::profiling::open_file(file_path) {
+        return;
+    }
 
     let s = app();
     // Hide welcome tab when opening a file
