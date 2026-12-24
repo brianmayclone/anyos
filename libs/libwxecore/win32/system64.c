@@ -60,14 +60,6 @@ EXPORT int LookupPrivilegeValueA(const char *system, const char *name, u32 *luid
     if (!MultiByteToWideChar(0, 0, name, -1, text, 64)) return fail(1313); // ERROR_NO_SUCH_PRIVILEGE
     return LookupPrivilegeValueW(host, text, luid);
 }
-EXPORT int ImpersonateSelf(u32 level) { return (void)level, fail(120); }
-EXPORT int AccessCheck(void *descriptor, uintptr_t token, u32 access, void *map, void *set, u32 *bytes, u32 *granted,
-                       int *status) {
-    (void)descriptor, (void)token, (void)access, (void)map, (void)set, (void)bytes;
-    if (granted) *granted = 0;
-    if (status) *status = 0;
-    return fail(120);
-}
 EXPORT u32 SetEntriesInAclA(u32 count, void *entries, void *old, void **out) {
     (void)count, (void)entries, (void)old;
     if (out) *out = NULL;

@@ -314,15 +314,6 @@ NO_BUFFER(waveOutUnprepareHeader)
 NO_BUFFER(waveOutWrite)
 u32 WIN(waveOutSetVolume, 8) waveOutSetVolume(u32 h, u32 volume) { return (void)h, (void)volume, 5; }
 
-int WIN(ImpersonateSelf, 4) ImpersonateSelf(u32 level) { return (void)level, fail(120); }
-int WIN(AccessCheck, 32) AccessCheck(void *descriptor, u32 token, u32 access, void *map, void *set, u32 *bytes,
-                                     u32 *granted, int *status) {
-    (void)descriptor; (void)token; (void)access; (void)map; (void)set; (void)bytes;
-    if (granted) *granted = 0;
-    if (status) *status = 0;
-    return fail(120);
-}
-
 void WIN(DebugBreak, 0) DebugBreak(void) { __asm__ volatile("int3"); }
 
 // An aggregated IMarshal. Its owner lives in one address space and may be
