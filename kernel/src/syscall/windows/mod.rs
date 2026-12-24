@@ -476,7 +476,13 @@ fn trace_service(nr: u32, op: u64, size: u64) -> bool {
         | 0x02a2..=0x02a5 | 0x02a8 | 0x02aa | 0x02b4 | 0x02c3 | 0x02d2 | 0x02d3 => {}
         _ => complete = 256,
     }
-    let Some(counter) = COUNTS.get(nr as usize) else { return true };
+    let counter = match nr {
+        // The runtime reads the registry and time zones here thousands of
+        // times while a large program starts.
+        library::FIRST..=library::LAST => trace::library_counter(nr - library::FIRST),
+        _ => COUNTS.get(nr as usize),
+    };
+    let Some(counter) = counter else { return true };
     let interval = if matches!(nr, handles::TLS_GET | 0x0309) { 262144 } else { 4096 };
     let Some(count) = trace::sample_after(counter, complete, interval) else { return false };
     if count > complete {

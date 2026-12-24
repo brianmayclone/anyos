@@ -38,6 +38,13 @@ pub(super) fn poll(index: usize) -> Option<u32> {
     sample(&COUNTS[index], 4096)
 }
 
+/// The counter of a library service, by its offset from the first one.
+/// Offsets beyond the table have none and stay complete.
+pub(super) fn library_counter(offset: u32) -> Option<&'static AtomicU32> {
+    static COUNTS: [AtomicU32; 256] = [const { AtomicU32::new(0) }; 256];
+    COUNTS.get(offset as usize)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,5 +85,13 @@ mod tests {
         let counter = AtomicU32::new(0);
         let seen = (0..10_000).filter(|_| sample_after(&counter, 256, 4096).is_some()).count();
         assert_eq!(seen, 256 + 2);
+    }
+
+    #[test]
+    fn library_services_have_their_own_counters() {
+        let a = library_counter(0x1a).unwrap();
+        let b = library_counter(0x2c).unwrap();
+        assert!(!core::ptr::eq(a, b));
+        assert!(library_counter(256).is_none());
     }
 }

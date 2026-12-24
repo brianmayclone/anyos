@@ -1527,6 +1527,13 @@ fn copy_creation(creation: [u64; 10], ptr: u64) -> bool {
     helpers::copy_to_user_bytes(ptr, &data, 80)
 }
 
+/// CREATESTRUCT packs cy,cx and y,x as two little-endian pairs. Return the
+/// horizontal value in the low half. CW_USEDEFAULT means zero for a helper.
+fn helper_extent(pair: u64) -> u64 {
+    let known = |v: u32| if v == 0x8000_0000 { 0 } else { v as u64 };
+    known((pair >> 32) as u32) | known(pair as u32) << 32
+}
+
 fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
     let index = usize::try_from(handle.checked_sub(HELPER_BASE)?).ok()?;
     let owner = scheduler::current_tid();
@@ -1534,11 +1541,19 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
     let process = table.iter_mut().find(|p| p.pd == pd)?;
     let slot = process.helper_windows.get_mut(index)?;
     let window = (*slot)?;
+    // Every thread may ask where a window is. A message-only window has
+    // a position and a size as well, even though nothing shows it.
+    if matches!(nr, CLIENT_TO_SCREEN | SCREEN_TO_CLIENT) {
+        return Some(helper_extent(window.creation[5]));
+    }
+    if matches!(nr, GET_RECT | GET_WINDOW_RECT) {
+        drop(table);
+        let size = helper_extent(window.creation[4]);
+        let pos = if nr == GET_WINDOW_RECT { helper_extent(window.creation[5]) } else { 0 };
+        return Some(copy_rect(ptr, pos as u32, (pos >> 32) as u32, size as u32, (size >> 32) as u32));
+    }
     if window.owner != owner {
         return None;
-    }
-    if matches!(nr, CLIENT_TO_SCREEN | SCREEN_TO_CLIENT) {
-        return window.popup.then_some(window.creation[5].rotate_left(32));
     }
     if nr == WINDOW_CLASS_ATOM {
         // The default query is also used to detect a drawable surface.
@@ -1552,15 +1567,6 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
         return Some(window.procedure.max(1));
     }
     drop(table);
-    if matches!(nr, GET_RECT | GET_WINDOW_RECT) {
-        if !window.popup {
-            return None;
-        }
-        // CREATESTRUCT packs cy,cx and y,x as two little-endian pairs.
-        let size = window.creation[4];
-        let pos = if nr == GET_WINDOW_RECT { window.creation[5] } else { 0 };
-        return Some(copy_rect(ptr, (pos >> 32) as u32, pos as u32, (size >> 32) as u32, size as u32));
-    }
     // A logical helper cannot be promoted to a visible surface by ShowWindow.
     // In particular, never allocate pixels from its unbounded logical size.
     if matches!(nr, SHOW | IS_VISIBLE | GET_DC | SET_POS | MOVE_WINDOW) {
