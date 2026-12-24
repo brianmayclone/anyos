@@ -2816,6 +2816,33 @@ fn slots_and_contents_show_the_flat_tree() {
 }
 
 #[test]
+fn a_page_styles_the_named_parts_of_a_component() {
+    let mut view = WebView::new_headless(400, 400);
+    view.set_html(r#"<!doctype html><style>body{margin:0}
+        x-a::part(one){height:20px;width:60px!important}.big::part(one two){height:40px}
+        ::part(hidden){height:90px}x-a::part(outer){height:12px}#n::part(one){margin-left:3px}</style>
+        <x-a id=h></x-a><div class=dark id=n></div>
+        <script>var r=h.attachShadow({mode:'open'});
+            r.innerHTML='<style>div{height:5px}:host::part(own){width:30px}#p{height:7px;width:50px!important}</style>'
+            +'<div part="one two" id=p></div><div part=own id=q></div><x-b exportparts="deep: outer" id=i></x-b>';
+            r.querySelector('x-b').attachShadow({mode:'open'}).innerHTML='<div part=deep id=u></div><div part=hidden id=v></div>'</script>"#);
+    // The page decides over the component, unless that calls it important.
+    assert_eq!((rect(&view, "p").2, rect(&view, "p").3), (50, 20));
+    assert_eq!((rect(&view, "q").2, rect(&view, "q").3), (30, 5));
+    // Parts of an inner component only count under the name passed on.
+    assert_eq!((rect(&view, "u").3, rect(&view, "v").3), (12, 0));
+    view.eval_js_for_devtools("h.className='big'");
+    view.relayout();
+    assert_eq!(rect(&view, "p").3, 40);
+    view.eval_js_for_devtools("h.shadowRoot.getElementById('p').setAttribute('part','two')");
+    view.relayout();
+    assert_eq!(rect(&view, "p").3, 7);
+    view.eval_js_for_devtools("h.shadowRoot.getElementById('i').setAttribute('exportparts','hidden:outer')");
+    view.relayout();
+    assert_eq!((rect(&view, "u").3, rect(&view, "v").3), (0, 12));
+}
+
+#[test]
 fn left_out_end_tags_are_implied() {
     let mut view = WebView::new_headless(400, 300);
     let html = "<select><option>a<option selected>b<optgroup label=g><option>c<optgroup label=h></select>\

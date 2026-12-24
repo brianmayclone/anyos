@@ -407,7 +407,7 @@ impl<'a> SheetDelta<'a> {
                 slotted = context.slots.slot(slot);
             }
         }
-        if self.trees.as_ref().is_some_and(|trees| trees.is_empty() || !context.within_reach(id, trees)) {
+        if self.trees.as_ref().is_some_and(|trees| trees.is_empty() || !context.within_reach(dom, id, trees)) {
             return false;
         }
         for index in &self.removed {
@@ -544,7 +544,7 @@ impl StyleReuse {
         }
         let mut near = vec![true; count];
         let (distant, forms) = (&prepared.distant_index, &prepared.forms_index);
-        let general = !distant.wildcard.is_empty() || !distant.outside.is_empty();
+        let general = !distant.wildcard.is_empty() || !distant.outside.is_empty() || !distant.parts.is_empty();
         let mut asked = true;
         let same_sheets = same_sheets && self.near.len() == self.prints.len();
         if !distant.selectors.is_empty() {
@@ -590,7 +590,7 @@ impl StyleReuse {
         }
         let mut formless = vec![true; count];
         if !forms.selectors.is_empty() {
-            let general = !forms.wildcard.is_empty() || !forms.outside.is_empty();
+            let general = !forms.wildcard.is_empty() || !forms.outside.is_empty() || !forms.parts.is_empty();
             for id in 0..count {
                 let known = same_sheets && self.formless.get(id) == Some(&true) && self.prints[id].own == prints[id].own;
                 formless[id] = known || !forms.concerns(dom, id, &mut candidates);

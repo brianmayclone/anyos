@@ -11,6 +11,8 @@ pub(super) enum Space {
     Definite(i32),
     MinContent,
     MaxContent,
+    /// A height that follows from the rows.
+    Open,
 }
 
 /// The size of an item that a track is asked to accommodate.
@@ -252,7 +254,7 @@ impl Sizing<'_> {
         let unit = match self.space {
             Space::Definite(space) => self.flex_unit(0..count, space),
             Space::MinContent => 0,
-            Space::MaxContent => {
+            Space::MaxContent | Space::Open => {
                 let mut unit = self.tracks.iter().filter(|track| track.is_flexible())
                     .map(|track| (i64::from(track.base) << 16) / i64::from(track.flex().max(100)))
                     .max().unwrap_or(0);
@@ -331,7 +333,7 @@ pub(super) fn size_tracks(
             let all: Vec<usize> = (0..sizing.tracks.len()).collect();
             grow(&mut sizing.tracks, &all, free);
         }
-        Space::MaxContent => sizing.tracks.iter_mut().for_each(|track| track.base = track.limit),
+        Space::MaxContent | Space::Open => sizing.tracks.iter_mut().for_each(|track| track.base = track.limit),
         Space::MinContent => {}
     }
     if has_flex {

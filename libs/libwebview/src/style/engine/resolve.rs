@@ -1070,7 +1070,7 @@ fn apply_author_rules(
     let mut sort = |matches: &mut Vec<RuleMatch>, important: bool| {
         let reversed = important && (layer_count != 0 || !selector_state.scopes.is_empty());
         if sorted != Some(reversed) {
-            sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_state, node_id);
+            sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_state, dom, node_id);
             sorted = Some(reversed);
         }
     };

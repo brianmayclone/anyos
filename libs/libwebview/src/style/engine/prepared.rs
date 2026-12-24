@@ -60,6 +60,12 @@ impl Names {
     }
 }
 
+/// Whether the rest of the compound describes another element, the slot or
+/// the host around the one that is styled.
+fn describes_other(class: &PseudoClass) -> bool {
+    matches!(class, PseudoClass::Slotted(_) | PseudoClass::Part(_))
+}
+
 fn own_bit(key: u64) -> u64 {
     1 << (key >> 12 & 63)
 }
@@ -76,7 +82,7 @@ impl Needs {
         // `:host` and `::slotted()` leave the tree of the element.
         fn leaves_tree(part: &SimpleSelector) -> bool {
             part.pseudo_classes.iter().any(|class| matches!(class,
-                PseudoClass::Host | PseudoClass::HostMatches(_) | PseudoClass::Slotted(_)))
+                PseudoClass::Host | PseudoClass::HostMatches(_) | PseudoClass::Slotted(_) | PseudoClass::Part(_)))
         }
         let mut needs = Self::default();
         let mut rest = selector;
@@ -201,7 +207,7 @@ struct Invalidation {
 impl Invalidation {
     fn collect(&mut self, selector: &Selector) {
         let slotted = |leaf: &&SimpleSelector| {
-            leaf.pseudo_classes.iter().any(|class| matches!(class, PseudoClass::Slotted(_)))
+            leaf.pseudo_classes.iter().any(describes_other)
         };
         let leaf = leaf_simple(selector).filter(|leaf| !slotted(leaf)).and_then(required_key).unwrap_or(0);
         self.walk(selector, true, leaf);
@@ -225,7 +231,7 @@ impl Invalidation {
 
     fn compound(&mut self, part: &SimpleSelector, subject: bool, leaf: u64) {
         // What stands next to `::slotted()` describes the slot.
-        let slot = part.pseudo_classes.iter().any(|class| matches!(class, PseudoClass::Slotted(_)));
+        let slot = part.pseudo_classes.iter().any(describes_other);
         if !subject || slot {
             self.tokens.extend(part.id.iter().map(|id| (mix_text(BY_ID, id), leaf)));
             self.tokens.extend(part.classes.iter().map(|class| (mix_text(BY_CLASS, class), leaf)));
@@ -237,6 +243,7 @@ impl Invalidation {
                     list.iter().for_each(|inner| self.walk(inner, subject && !slot, leaf));
                 }
                 PseudoClass::Slotted(list) => list.iter().for_each(|inner| self.walk(inner, subject, leaf)),
+                PseudoClass::Part(_) => self.tokens.push((mix_folded(BY_ATTRIBUTE, "exportparts"), leaf)),
                 PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::Nth(_) | PseudoClass::OnlyChild
                 | PseudoClass::OnlyOfType | PseudoClass::FirstOfType | PseudoClass::LastOfType | PseudoClass::Empty => {
                     self.structure.push(leaf);
@@ -279,7 +286,8 @@ fn step_names(step: &SimpleSelector, names: &mut Vec<u64>) {
             PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => {
                 list.iter().any(|inner| !matches!(inner, Selector::Simple(part) if !open(part)))
             }
-            PseudoClass::HostMatches(_) | PseudoClass::Host | PseudoClass::Slotted(_) | PseudoClass::Has(_) => true,
+            PseudoClass::HostMatches(_) | PseudoClass::Host | PseudoClass::Slotted(_) | PseudoClass::Part(_)
+                | PseudoClass::Has(_) => true,
             _ => false,
         })
     }
@@ -376,6 +384,8 @@ struct RuleIndex {
     starts: Vec<u32>,
     /// Rules of shadow trees for their host and the contents of their slots.
     outside: Vec<usize>,
+    /// Selectors with `::part()`, which only concern elements that are one.
+    parts: Vec<usize>,
     /// Rules without a required key (universal or pseudo-class only).
     wildcard: Vec<usize>,
 }
@@ -488,6 +498,9 @@ impl AttrRecalcFeatures {
                     for inner in list {
                         self.collect_selector(inner);
                     }
+                }
+                PseudoClass::Part(_) => {
+                    self.attr_names.extend(["part", "exportparts"].map(String::from));
                 }
                 PseudoClass::Has(list) => {
                     for (_, step) in list.iter().flatten() {
@@ -919,7 +932,7 @@ impl PreparedStylesheets {
                             };
                             let key = (
                                 d.important,
-                                scope_rank(scope, &context, id, d.important),
+                                scope_rank(scope, &context, dom, id, d.important),
                                 cascade_layer_key(rule.layer_index, d.important, self.layer_count),
                                 item.specificity,
                                 *order,
@@ -1033,7 +1046,7 @@ impl RuleIndex {
             });
             // The parts next to `::slotted()` belong to the slot.
             let slotted = |leaf: &&SimpleSelector| {
-                leaf.pseudo_classes.iter().any(|class| matches!(class, PseudoClass::Slotted(_)))
+                leaf.pseudo_classes.iter().any(describes_other)
             };
             if let Some(hash) = leaf_simple(selector).filter(|leaf| !slotted(leaf)).and_then(required_key) {
                 self.keyed.push((hash, key as u32));
@@ -1043,7 +1056,10 @@ impl RuleIndex {
                 leaf.pseudo_classes.iter().any(|class| matches!(class,
                     PseudoClass::Host | PseudoClass::HostMatches(_) | PseudoClass::Slotted(_)))
             });
-            if outside { self.outside.push(key) } else { self.wildcard.push(key) }
+            let part = leaf_simple(selector).is_some_and(|leaf| {
+                leaf.pseudo_classes.iter().any(|class| matches!(class, PseudoClass::Part(_)))
+            });
+            if part { self.parts.push(key) } else if outside { self.outside.push(key) } else { self.wildcard.push(key) }
         }
     }
 
@@ -1053,6 +1069,7 @@ impl RuleIndex {
         self.selectors.extend(part.selectors.iter().map(|item| IndexedSelector { rule: item.rule + first, ..*item }));
         self.keyed.extend(part.keyed.iter().map(|&(hash, key)| (hash, key + base as u32)));
         self.outside.extend(part.outside.iter().map(|key| key + base));
+        self.parts.extend(part.parts.iter().map(|key| key + base));
         self.wildcard.extend(part.wildcard.iter().map(|key| key + base));
     }
 
@@ -1098,6 +1115,7 @@ impl RuleIndex {
         self.keyed_candidates(tag, attrs, buf);
         buf.extend_from_slice(&self.wildcard);
         buf.extend_from_slice(&self.outside);
+        buf.extend_from_slice(&self.parts);
     }
 }
 
@@ -1148,13 +1166,22 @@ fn cascade_layer_key(layer_index: Option<usize>, important: bool, layer_count: u
 
 // On a host, outer-tree normal rules take priority over shadow rules,
 // while important declarations reverse that order.
-fn scope_rank(scope: RuleScope, context: &SelectorContext, node: NodeId, important: bool) -> u8 {
-    match scope {
-        RuleScope::UserAgent => if important { 3 } else { 0 },
-        RuleScope::Shadow(root) if context.scopes.get(node).copied().flatten() != Some(root) => {
-            if important { 2 } else { 1 }
-        }
-        _ => if important { 1 } else { 2 },
+fn scope_rank(scope: RuleScope, context: &SelectorContext, dom: &Dom, node: NodeId, important: bool) -> i32 {
+    let home = context.scopes.get(node).copied().flatten();
+    let tree = match scope {
+        RuleScope::UserAgent => return if important { 3 } else { 0 },
+        RuleScope::Shadow(root) => Some(root),
+        _ => None,
+    };
+    if tree == home {
+        return if important { 1 } else { 2 };
+    }
+    // `::part()` in a tree further out: the outer one decides, unless the
+    // declarations are important.
+    let mut hosts = context.hosts_of_part(dom, node);
+    match hosts.position(|host| context.scopes.get(host).copied().flatten() == tree) {
+        Some(steps) => if important { -(steps as i32) } else { 3 + steps as i32 },
+        None => if important { 2 } else { 1 },
     }
 }
 
@@ -1165,6 +1192,7 @@ fn sort_matches_for_phase(
     layer_count: usize,
     rule_scopes: &[RuleScope],
     context: &SelectorContext,
+    dom: &Dom,
     node: NodeId,
 ) {
     if matches.len() < 2 {
@@ -1173,8 +1201,8 @@ fn sort_matches_for_phase(
     matches.sort_by(|a, b| {
         let (rule_a, order_a) = all_rules[a.1];
         let (rule_b, order_b) = all_rules[b.1];
-        scope_rank(rule_scopes[a.1], context, node, important)
-            .cmp(&scope_rank(rule_scopes[b.1], context, node, important))
+        scope_rank(rule_scopes[a.1], context, dom, node, important)
+            .cmp(&scope_rank(rule_scopes[b.1], context, dom, node, important))
             .then_with(|| cascade_layer_key(rule_a.layer_index, important, layer_count)
                 .cmp(&cascade_layer_key(rule_b.layer_index, important, layer_count)))
             .then(a.0.cmp(&b.0))
@@ -1211,7 +1239,7 @@ fn resolve_pseudo_matches(
             local.retain(|(name, _)| initial_of_own_only(&custom_props[0], name).is_none());
         }
         for important in [false, true] {
-            sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_context, node_id);
+            sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_context, dom, node_id);
             for &(_, idx) in matches.iter() {
                 apply_custom_props_from_decls(&all_rules[idx].0.declarations, important, &mut local);
             }
@@ -1222,7 +1250,7 @@ fn resolve_pseudo_matches(
     };
     let mut flags = 0;
     for (basis, important) in [(true, false), (true, true), (false, false), (false, true)] {
-        sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_context, node_id);
+        sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_context, dom, node_id);
         for &(_, idx) in matches.iter() {
             apply_decls(
                 &mut ps, &all_rules[idx].0.declarations, important, basis, Some(base), dom,

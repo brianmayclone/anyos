@@ -261,6 +261,9 @@ pub enum PseudoClass {
     HostMatches(Vec<Selector>),
     /// `::slotted(…)`. The rest of the compound describes the slot.
     Slotted(Vec<Selector>),
+    /// `::part(…)` with its names. What stands before it describes the host,
+    /// what follows the element within.
+    Part(Vec<String>),
     Has(Vec<RelativeSelector>),
     Empty,
     Checked,
@@ -618,6 +621,7 @@ impl SimpleSelector {
                     let host = matches!(pseudo, PseudoClass::HostMatches(_)) as u32;
                     (a, b + host, c + 1 - host)
                 }
+                PseudoClass::Part(_) => (0, 0, 1),
                 _ => (0, 1, 0),
             };
             result.0 += weight.0;

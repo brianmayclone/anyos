@@ -57,7 +57,7 @@ struct SelectorContext<'a> {
     chains: Vec<core::cell::Cell<(usize, NodeId, bool)>>,
     /// Rules without a required key by index and tree: those for its own
     /// elements, and those for its host and slots.
-    general: core::cell::RefCell<Vec<(usize, BTreeMap<Option<NodeId>, [Vec<usize>; 2]>)>>,
+    general: core::cell::RefCell<Vec<(usize, BTreeMap<Option<NodeId>, [Vec<usize>; 3]>)>>,
     /// The ancestors of the last element, each with the names from there up.
     above: core::cell::RefCell<Vec<(NodeId, Names)>>,
 }
@@ -146,7 +146,7 @@ impl<'a> SelectorContext<'a> {
 
     /// Whether rules of one of these shadow trees may match `node`: it is in
     /// the tree, its host, or in one of its slots.
-    fn within_reach(&self, node: NodeId, trees: &BTreeSet<NodeId>) -> bool {
+    fn within_reach(&self, dom: &Dom, node: NodeId, trees: &BTreeSet<NodeId>) -> bool {
         let near = |root: Option<NodeId>| root.is_some_and(|root| trees.contains(&root));
         let home = |node: NodeId| self.scopes.get(node).copied().flatten();
         if near(home(node)) || near(self.slots.root(node)) {
@@ -159,7 +159,31 @@ impl<'a> SelectorContext<'a> {
             }
             slotted = self.slots.slot(slot);
         }
-        false
+        self.hosts_of_part(dom, node).any(|host| near(home(host)))
+    }
+
+    /// The hosts around an element that has part names, from the inside out.
+    fn hosts_of_part<'s>(&'s self, dom: &'s Dom, node: NodeId) -> impl Iterator<Item = NodeId> + 's {
+        let host = move |node: NodeId| dom.nodes[self.scopes.get(node).copied().flatten()?].parent;
+        let named = !self.scopes.is_empty() && dom.attr(node, "part").is_some();
+        core::iter::successors(named.then(|| host(node)).flatten(), move |&outer| host(outer))
+    }
+
+    /// The host whose part `node` is for the rules of the current tree. Hosts
+    /// in between pass names on with `exportparts`.
+    fn part_host(&self, dom: &Dom, node: NodeId, wanted: &[String]) -> Option<NodeId> {
+        let mut names: Vec<&str> = dom.attr(node, "part")?.split_ascii_whitespace().collect();
+        for host in self.hosts_of_part(dom, node) {
+            if self.allows(host) || self.host(dom) == Some(host) {
+                return wanted.iter().all(|name| names.contains(&name.as_str())).then_some(host);
+            }
+            let exported = dom.attr(host, "exportparts")?;
+            names = exported.split(',').filter_map(|entry| {
+                let (inner, outer) = entry.split_once(':').unwrap_or((entry, entry));
+                names.contains(&inner.trim()).then(|| outer.trim())
+            }).collect();
+        }
+        None
     }
 
     /// The selectors that may match `node`. Style sheets that cannot reach it
@@ -194,7 +218,7 @@ impl<'a> SelectorContext<'a> {
             let names = Self::names_above(&mut above, dom, node).unwrap_or(&none);
             found.retain(|&key| names.may_have(&index.selectors[key].needs.above));
         }
-        if index.wildcard.is_empty() && index.outside.is_empty() {
+        if index.wildcard.is_empty() && index.outside.is_empty() && index.parts.is_empty() {
             return;
         }
         // Thousands of components with a rule for `*` each would come up at
@@ -202,8 +226,8 @@ impl<'a> SelectorContext<'a> {
         let mut general = self.general.borrow_mut();
         let address = index.selectors.as_ptr() as usize;
         let at = general.iter().position(|(known, _)| *known == address).unwrap_or_else(|| {
-            let mut trees: BTreeMap<Option<NodeId>, [Vec<usize>; 2]> = BTreeMap::new();
-            for (kind, keys) in [&index.wildcard, &index.outside].into_iter().enumerate() {
+            let mut trees: BTreeMap<Option<NodeId>, [Vec<usize>; 3]> = BTreeMap::new();
+            for (kind, keys) in [&index.wildcard, &index.outside, &index.parts].into_iter().enumerate() {
                 for &key in keys {
                     let tree = match rules[index.selectors[key].rule] {
                         RuleScope::UserAgent => Some(NO_TREE),
@@ -226,6 +250,15 @@ impl<'a> SelectorContext<'a> {
             }
             for keys in trees.get(&tree).into_iter().flat_map(|lists| &lists[..kinds]) {
                 found.extend_from_slice(keys);
+            }
+        }
+        if !index.parts.is_empty() {
+            let homes = self.hosts_of_part(dom, node).map(|host| self.scopes.get(host).copied().flatten());
+            for (at, tree) in core::iter::once(home).chain(homes).enumerate() {
+                // An element outside of all shadow trees is no part.
+                if at > 0 || home.is_some() {
+                    found.extend(trees.get(&tree).into_iter().flat_map(|lists| &lists[2]));
+                }
             }
         }
     }
@@ -275,7 +308,9 @@ impl<'a> SelectorContext<'a> {
         if leaf.pseudo_classes.iter().any(|class| matches!(class, PseudoClass::Slotted(_))) {
             self.slot(node).unwrap_or(node)
         } else {
-            node
+            leaf.pseudo_classes.iter().find_map(|class| {
+                if let PseudoClass::Part(names) = class { self.part_host(dom, node, names) } else { None }
+            }).unwrap_or(node)
         }
     }
 
@@ -488,9 +523,11 @@ fn simple_matches(
         return false;
     }
     let mut slotted = None;
+    let mut part = None;
     let mut host = false;
-    for pc in &sel.pseudo_classes {
+    for (at, pc) in sel.pseudo_classes.iter().enumerate() {
         match pc {
+            PseudoClass::Part(names) => part = Some((at, names)),
             PseudoClass::Slotted(list) => slotted = slotted.or(Some(list)),
             PseudoClass::Host | PseudoClass::HostMatches(_) => host = true,
             _ => {}
@@ -500,6 +537,14 @@ fn simple_matches(
         Some(list) => match selector_state.slot(node_id) {
             Some(slot) if selector_state.matches_at_home(list, dom, node_id) => slot,
             _ => return false,
+        },
+        None => node_id,
+    };
+    let inner = node_id;
+    let node_id = match part {
+        Some((_, names)) => match selector_state.part_host(dom, node_id, names) {
+            Some(host) => host,
+            None => return false,
         },
         None => node_id,
     };
@@ -573,7 +618,8 @@ fn simple_matches(
     }
 
     // Pseudo-class check.
-    for pc in &sel.pseudo_classes {
+    for (at, pc) in sel.pseudo_classes.iter().enumerate() {
+        let node_id = if part.is_some_and(|(part, _)| at > part) { inner } else { node_id };
         if !pseudo_class_matches(pc, dom, node_id, selector_state) {
             return false;
         }
@@ -594,7 +640,7 @@ fn pseudo_class_matches(
             selector_state.host(dom) == Some(node_id) && selector_state.matches_at_home(list, dom, node_id)
         }
         // `simple_matches` already went on to the slot.
-        PseudoClass::Slotted(_) => true,
+        PseudoClass::Slotted(_) | PseudoClass::Part(_) => true,
         PseudoClass::Root => {
             // The tree starts with <html>. There is no node for the document.
             dom.nodes[node_id].parent.is_none()

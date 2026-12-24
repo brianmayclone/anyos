@@ -619,8 +619,9 @@ fn size_columns(
     })
 }
 
-/// Rows that the items need, and how high. A subgrid passes on its own rows.
-fn row_needs(items: &[Item], width: i32) -> (Vec<Span>, Vec<i32>) {
+/// Rows that the items need, and how high at least and in full. A subgrid
+/// passes on its own rows.
+fn row_needs(items: &[Item], width: i32) -> (Vec<Span>, Vec<[i32; 2]>) {
     let (mut spans, mut heights) = (Vec::with_capacity(items.len()), Vec::with_capacity(items.len()));
     for item in items {
         let (top, _, bottom, _) = item.margins(width);
@@ -630,14 +631,25 @@ fn row_needs(items: &[Item], width: i32) -> (Vec<Span>, Vec<i32>) {
             .filter(|_| matches!(item.source, Source::Element(_)) && uses_subgrid(item.style, &item.style.grid.grid_template_rows));
         let (Some(rows), Some(bx)) = (tracks, bx) else {
             spans.push(item.rows);
-            heights.push(bx.map_or(0, |bx| bx.height) + top + bottom);
+            let full = bx.map_or(0, |bx| bx.height);
+            // Only the edges of a scroll container keep a row open (6.6).
+            let least = item.own().zip(bx)
+                .filter(|(own, _)| !matches!(own.overflow_y, OverflowVal::Visible) && own.height.is_none()
+                    && own.mixed.height_calc.is_none())
+                .map_or(full, |(own, bx)| {
+                    let edges = bx.padding.top + bx.padding.bottom + bx.border_top_width + bx.border_bottom_width;
+                    let least = own.mixed.min_height_calc.map_or(own.min_height, |(px, _)| px / 100).max(0);
+                    let boxed = matches!(own.box_sizing, crate::style::BoxSizing::BorderBox);
+                    if boxed { least.max(edges) } else { least + edges }.min(full)
+                });
+            heights.push([least + top + bottom, full + top + bottom]);
             continue;
         };
         for (row, &height) in rows.iter().enumerate() {
             let above = if row == 0 { top + bx.padding.top + bx.border_top_width } else { 0 };
             let below = if row + 1 == item.rows.1 { bottom + bx.padding.bottom + bx.border_bottom_width } else { 0 };
             spans.push((item.rows.0 + row, 1));
-            heights.push(height + above + below);
+            heights.push([height + above + below; 2]);
         }
     }
     (spans, heights)
@@ -719,11 +731,13 @@ pub(super) fn layout_grid(
     } else {
         let (spans, needs) = row_needs(&items, width);
         let stretch = style.align_content == AlignContent::Stretch;
-        let size = |space| size_tracks(&rows.tracks, rows.gap, space, stretch, &spans, &mut |item, _| needs[item]);
+        let size = |space| size_tracks(&rows.tracks, rows.gap, space, stretch, &spans, &mut |item, kind| {
+            needs[item][(kind != Contribution::Minimum) as usize]
+        });
         match space.height {
             Some(height) => size(Space::Definite(height)),
             None => {
-                let heights = size(Space::MaxContent);
+                let heights = size(Space::Open);
                 if total(&heights, rows.gap) < space.min_height {
                     size(Space::Definite(space.min_height))
                 } else {
@@ -1045,6 +1059,17 @@ mod tests {
             "<div id=k style='display:grid;width:600px;grid-template-columns:1fr 1fr;row-gap:8px'>{}{}</div>",
             card(["a", "b", "c"], [50, 20, 20]), card(["d", "e", "f"], [20, 70, 20]),
         )), "0,0,600,158 1,1,298,50 1,59,298,20 1,137,298,20 301,1,298,20 301,59,298,70 301,137,298,20");
+    }
+
+    #[test]
+    fn a_row_without_a_share_closes_over_hidden_content() {
+        let page = |rows: &str| places(&alloc::format!(
+            "<div id=a style='display:grid;grid-template-rows:{rows}'><div id=b style='overflow:hidden'>\
+             <div style='height:50px'></div></div></div>"
+        ));
+        assert_eq!(page("0fr"), "0,0,620,0 0,0,620,0");
+        assert_eq!(page("1fr"), "0,0,620,50 0,0,620,50");
+        assert_eq!(page("auto"), "0,0,620,50 0,0,620,50");
     }
 
     #[test]

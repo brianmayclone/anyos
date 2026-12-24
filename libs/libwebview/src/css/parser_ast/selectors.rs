@@ -261,6 +261,18 @@ fn parse_simple_selector_ast(input: &str) -> Option<CssSimpleSelectorAst> {
                         .map_or(CssPseudoClassAst::Unsupported, CssPseudoClassAst::Slotted));
                     continue;
                 }
+                if lower == "part" && bytes.get(i) == Some(&b'(') {
+                    let start = i + 1;
+                    skip_balanced_parens(input, &mut i);
+                    let names: Vec<String> = input.get(start..i.saturating_sub(1)).unwrap_or("")
+                        .split_ascii_whitespace().map(String::from).collect();
+                    pseudo_classes.push(if names.is_empty() {
+                        CssPseudoClassAst::Unsupported
+                    } else {
+                        CssPseudoClassAst::Part(names)
+                    });
+                    continue;
+                }
                 pseudo_element = Some(match lower.as_str() {
                     "before" => CssPseudoElementAst::Before,
                     "after" => CssPseudoElementAst::After,
