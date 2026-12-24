@@ -42,3 +42,30 @@ pub(crate) fn place(
         .clamp(area.y, (area.bottom() - h as i32).max(area.y));
     Rect::new(x, y, w, h)
 }
+
+/// Where the content of a window was before the display scale changed. The
+/// window returns there with the old scale, unless someone moved it since.
+#[derive(Clone, Copy)]
+pub(crate) struct Home {
+    scale: u32,
+    at: Rect,
+    /// The place it got instead.
+    pub(crate) fitted: Rect,
+    /// The program has not answered the new scale yet.
+    pub(crate) pending: bool,
+}
+
+impl Home {
+    pub(crate) fn before(home: Option<Home>, now: Rect, scale: u32) -> Home {
+        match home {
+            Some(home) if home.fitted == now => Home { pending: true, ..home },
+            _ => Home { scale, at: now, fitted: now, pending: true },
+        }
+    }
+
+    /// The same content at another scale.
+    pub(crate) fn at_scale(&self, scale: u32) -> Rect {
+        let along = |size: u32| (size * scale + self.scale / 2) / self.scale.max(1);
+        Rect::new(self.at.x, self.at.y, along(self.at.width), along(self.at.height))
+    }
+}

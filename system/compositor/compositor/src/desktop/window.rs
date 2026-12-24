@@ -486,6 +486,8 @@ pub struct WindowInfo {
     pub saved_bounds_fs: Option<(i32, i32, u32, u32)>,
     /// The window fills one half of the screen.
     pub snapped: bool,
+    /// The place before the display scale changed.
+    pub(super) home: Option<super::work_area::Home>,
     /// Original flags before fullscreen (to restore borderless state etc.).
     pub saved_flags_fs: u32,
     /// Assigned F-key shortcut slot (0 = none, 1–12 = F1–F12).
@@ -567,6 +569,11 @@ impl WindowInfo {
     /// Full window width (same as content for borderless).
     pub fn full_width(&self) -> u32 {
         self.content_width
+    }
+
+    /// Place of the window with the size of its content.
+    fn content_rect(&self) -> Rect {
+        Rect::new(self.x, self.y, self.content_width, self.content_height)
     }
 
     /// Full window height (content + title bar for decorated windows).
@@ -826,6 +833,7 @@ impl Desktop {
             keeps_escape: false,
             saved_bounds_fs: None,
             snapped: false,
+            home: None,
             saved_flags_fs: 0,
             shortcut_slot: 0,
         };
@@ -1883,6 +1891,7 @@ impl Desktop {
             self.fit_maximized(idx);
             return;
         }
+        self.return_home(idx);
         let win = &self.windows[idx];
         let (width, height) = (win.content_width as i32, win.full_height() as i32);
         // A dialog can open before its program knows the new scale.
@@ -1896,6 +1905,35 @@ impl Desktop {
             self.push_event(id, [EVENT_WINDOW_MOVED, x as u32, y as u32, 0, 0]);
         }
         self.keep_on_screen(idx, Rect::new(0, 0, self.screen_width, self.screen_height));
+        let win = &mut self.windows[idx];
+        let now = win.content_rect();
+        if let Some(home) = &mut win.home {
+            home.fitted = now;
+        }
+    }
+
+    /// Remember where the windows are before they follow a new scale.
+    pub(super) fn remember_places(&mut self, scale: u32) {
+        let screen = Rect::new(0, 0, self.screen_width, self.screen_height);
+        for win in &mut self.windows {
+            let stays = win.is_borderless() || !win.is_resizable() || win.maximized || win.snapped
+                || win.fullscreen || !screen.contains(win.x + (win.content_width / 2) as i32, win.y);
+            win.home = (!stays).then(|| super::work_area::Home::before(win.home, win.content_rect(), scale));
+        }
+    }
+
+    /// The program offers the size it has now, which may have been reduced for
+    /// a larger scale. Only once, it may insist on another size.
+    fn return_home(&mut self, idx: usize) {
+        let win = &mut self.windows[idx];
+        let Some(home) = win.home.as_mut().filter(|home| home.pending) else { return };
+        home.pending = false;
+        let at = home.at_scale(scale_factor());
+        let bar = win.full_height() - win.content_height;
+        let placed = super::work_area::place(
+            self.work_area(), (at.x, at.y), at.width, at.height + bar, true,
+        );
+        self.fit_window_to_area(idx, placed);
     }
 
     /// Tile all visible windows evenly across the desktop.
@@ -2267,6 +2305,7 @@ impl Desktop {
             keeps_escape: false,
             saved_bounds_fs: None,
             snapped: false,
+            home: None,
             saved_flags_fs: 0,
             shortcut_slot: 0,
         };
@@ -2353,6 +2392,7 @@ impl Desktop {
             keeps_escape: false,
             saved_bounds_fs: None,
             snapped: false,
+            home: None,
             saved_flags_fs: 0,
             shortcut_slot: 0,
         };
@@ -2449,6 +2489,7 @@ impl Desktop {
             keeps_escape: false,
             saved_bounds_fs: None,
             snapped: false,
+            home: None,
             saved_flags_fs: 0,
             shortcut_slot: 0,
         };

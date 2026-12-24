@@ -226,6 +226,8 @@ pub struct Desktop {
     pub(crate) wallpaper_pixel_cache: Vec<u32>,
     /// Uptime of the last change of the display scale, 0 for none
     pub(crate) scale_changed_at: u32,
+    /// The scale the windows were laid out for.
+    scale_applied: u32,
     /// Window whose title bar was clicked last
     pub(crate) last_title: u32,
     /// Double-click detection: timestamp of last click (uptime_ms).
@@ -367,6 +369,7 @@ impl Desktop {
             wallpaper_pixel_cache: Vec::new(),
             last_title: 0,
             scale_changed_at: 0,
+            scale_applied: 100,
             last_click_time: 0,
             last_click_x: 0,
             last_click_y: 0,
@@ -968,6 +971,8 @@ impl Desktop {
     /// a full redraw.
     pub fn handle_scale_change(&mut self) {
         self.scale_changed_at = anyos_std::sys::uptime_ms().max(1);
+        let old = core::mem::replace(&mut self.scale_applied, theme::scale_factor());
+        self.remember_places(old);
         self.menu_bar.close_dropdown_with_compositor(&mut self.compositor);
         self.rescale_menu_logos();
         self.publish_work_area();

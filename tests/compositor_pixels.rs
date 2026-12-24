@@ -803,3 +803,22 @@ fn fading_layers_blend_with_their_shadow_and_return_unchanged() {
     assert_frame(&fb, &mut c);
     assert_eq!(c.back_buffer.to_vec(), shown);
 }
+
+#[test]
+fn windows_return_to_their_place_with_the_old_scale() {
+    use work_area::Home;
+    let key = |r: Rect| (r.x, r.y, r.width, r.height);
+    let first = Rect::new(32, 68, 960, 626);
+    let mut home = Home::before(None, first, 100);
+    assert_eq!(key(home.at_scale(200)), (32, 68, 1920, 1252));
+    // Smaller at 200 %, then back over 150 %.
+    home.fitted = Rect::new(0, 50, 1024, 514);
+    let mut home = Home::before(Some(home), Rect::new(0, 50, 1024, 514), 200);
+    assert_eq!(key(home.at_scale(150)), (32, 68, 1440, 939));
+    home.fitted = Rect::new(0, 38, 1024, 600);
+    let home = Home::before(Some(home), Rect::new(0, 38, 1024, 600), 150);
+    assert_eq!(key(home.at_scale(100)), (32, 68, 960, 626));
+    // Moved in the meantime: this is the place that counts now.
+    let home = Home::before(Some(home), Rect::new(10, 38, 800, 400), 200);
+    assert_eq!(key(home.at_scale(100)), (10, 38, 400, 200));
+}
