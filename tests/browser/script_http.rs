@@ -547,6 +547,8 @@ fn files_are_handed_over_with_their_connection() {
                     write!(socket, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
                     for part in zip.chunks(7000) {
                         write!(socket, "{:x}\r\n", part.len()).unwrap();
+                        // The length may arrive on its own.
+                        std::thread::sleep(Duration::from_millis(5));
                         socket.write_all(part).unwrap();
                         write!(socket, "\r\n").unwrap();
                     }

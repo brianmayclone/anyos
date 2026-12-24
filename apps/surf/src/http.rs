@@ -117,13 +117,18 @@ fn hand_over(
         (Files::Read, _) => false,
         (Files::HandOverAll, _) => (200..300).contains(&status),
         (_, Verdict::Look) => {
-            if body.is_empty() && parse_content_length(headers) != Some(0) {
+            let chunked = find_header_value(headers, "transfer-encoding").is_some();
+            // The length of the first chunk may arrive ahead of its bytes.
+            let start = |body: &[u8]| if chunked { find_crlf(body).map_or(body.len(), |n| n + 2) } else { 0 };
+            while body.len() <= start(body) && parse_content_length(headers) != Some(0) {
                 let mut buf = [0u8; RECV_BUF_SIZE];
                 let n = recv_some(sock, tls, &mut buf);
+                if n == 0 {
+                    break;
+                }
                 body.extend_from_slice(&buf[..n]);
             }
-            let chunked = find_header_value(headers, "transfer-encoding").is_some();
-            let start = if chunked { find_crlf(body).map_or(body.len(), |n| n + 2) } else { 0 };
+            let start = start(body);
             let known = download::media_type(headers).is_empty() && known_media(&body[start..]);
             !known && download::binary(&body[start..])
         }
