@@ -3042,6 +3042,26 @@ fn stretched_column_items_keep_their_limits_and_keywords() {
 
 /// A picture file with a view box alone has a ratio, but no size.
 #[test]
+fn spaces_at_the_edges_of_inline_elements_count_for_the_width() {
+    let mut page = WebView::new_headless(800, 400);
+    page.set_html("<style>a{float:left;clear:left}i{display:none}</style><body>\
+        <a id=a>Donate today (Great choice)</a><a id=b>Donate today<span> (Great choice)</span></a>\
+        <a id=c><b style='font-weight:400'><i> x</i>Donate <!-- --></b>today<span><span> (Great</span></span> choice)</a>\
+        <a id=d>Donate<span> </span>today (Great choice)</a><a id=e>Donate <span> today </span> (Great choice)</a>");
+    page.relayout();
+    let width = |id: &str| {
+        let dom = page.dom().unwrap();
+        let node = (0..dom.nodes.len()).find(|&node| dom.attr(node, "id") == Some(id)).unwrap();
+        let (_, _, w, h) = page.node_bounds(node).unwrap();
+        (w, h)
+    };
+    for id in ["b", "c", "d", "e"] {
+        let ((w, h), (expected, line)) = (width(id), width("a"));
+        assert!(h == line && (w - expected).abs() <= 3, "{id}: {w}x{h} instead of {expected}x{line}");
+    }
+}
+
+#[test]
 fn pictures_without_a_size_fill_their_place() {
     let mut view = WebView::new_headless(800, 600);
     view.add_ratio_only_svg("r", vec![0xffff0000; 40 * 20], 40, 20);

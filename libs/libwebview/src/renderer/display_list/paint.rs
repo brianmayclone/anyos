@@ -141,9 +141,9 @@ impl DisplayList {
                 h,
                 bx.border_top_color,
                 ts,
-                (0, top),
-                (w, top),
-                (apex_x, 0),
+                (0, 0),
+                (w, 0),
+                (apex_x, apex_y),
             );
         }
         if bottom > 0 && bx.border_bottom_color != 0 {
@@ -154,9 +154,9 @@ impl DisplayList {
                 h,
                 bx.border_bottom_color,
                 bs,
-                (0, h - bottom),
-                (w, h - bottom),
-                (apex_x, h),
+                (0, h),
+                (w, h),
+                (apex_x, apex_y),
             );
         }
         if left > 0 && bx.border_left_color != 0 {
@@ -167,9 +167,9 @@ impl DisplayList {
                 h,
                 bx.border_left_color,
                 ls,
-                (left, 0),
-                (left, h),
-                (0, apex_y),
+                (0, 0),
+                (0, h),
+                (apex_x, apex_y),
             );
         }
         if right > 0 && bx.border_right_color != 0 {
@@ -180,9 +180,9 @@ impl DisplayList {
                 h,
                 bx.border_right_color,
                 rs,
-                (w - right, 0),
-                (w - right, h),
-                (w, apex_y),
+                (w, 0),
+                (w, h),
+                (apex_x, apex_y),
             );
         }
     }

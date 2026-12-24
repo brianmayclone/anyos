@@ -266,6 +266,22 @@ mod tests {
     }
 
     #[test]
+    fn arrows_made_of_borders_point_away_from_their_side() {
+        let mut page = WebView::new_child_frame(80, 20);
+        page.set_html_no_js("<style>body{margin:0}i{position:absolute;top:0;width:0;height:0;border:10px solid transparent}</style>\
+            <body><i style='left:0;border-top-color:red'></i><i style='left:20px;border-bottom-color:red'></i>\
+            <i style='left:40px;border-left-color:red'></i><i style='left:60px;border-right-color:red'></i></body>");
+        page.render_viewport_at(0);
+        let mut pixels = alloc::vec![0; 80 * 20];
+        page.snapshot_viewport_pixels(&mut pixels, 80, 20, 0);
+        // Top, right, bottom and left part of each box.
+        for (at, side) in [0, 2, 3, 1].into_iter().enumerate() {
+            let red = [(10, 2), (17, 10), (10, 17), (2, 10)].map(|(x, y)| pixels[y * 80 + at * 20 + x] & 0xFFFFFF == 0xFF0000);
+            assert_eq!(red, core::array::from_fn(|i| i == side), "box {at}");
+        }
+    }
+
+    #[test]
     fn grayscale_filters_child_icons_without_altering_shared_pixels() {
         let mut page = WebView::new_child_frame(120, 60);
         page.set_html_no_js(

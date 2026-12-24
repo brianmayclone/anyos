@@ -1684,11 +1684,6 @@ fn collect_inline_fragments(
                 );
                 let w = block_box.width + block_box.margin.left + block_box.margin.right;
                 let h = block_box.height + block_box.margin.top + block_box.margin.bottom;
-                // Skip empty blocks (no content, no padding/border) to avoid
-                // spurious line breaks from empty containers like <ul></ul>.
-                if h <= 0 && block_box.children.is_empty() {
-                    return;
-                }
                 block_box.box_type = BoxType::InlineBlock;
                 block_box.x = block_box.margin.left;
                 block_box.y = block_box.margin.top;

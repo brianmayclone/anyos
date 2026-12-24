@@ -269,6 +269,33 @@ pub(super) fn anonymous_text(
     bx
 }
 
+/// Whether a text, also one inside inline elements, starts or ends with a
+/// space that collapses with its surroundings. None without any content.
+fn edge_space(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, id: NodeId, end: bool) -> Option<bool> {
+    let style = &styles[id];
+    match &dom.nodes[id].node_type {
+        NodeType::Text(text) => {
+            let text = text.as_bytes();
+            let edge = *if end { text.last() } else { text.first() }?;
+            let kept = matches!(style.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine);
+            Some(!kept && super::is_ascii_ws(edge))
+        }
+        NodeType::Comment(_) => None,
+        NodeType::Element { .. } => {
+            if style.display == Display::None || matches!(style.position, Position::Absolute | Position::Fixed) {
+                return None;
+            }
+            let generated = if end { &pseudo.after } else { &pseudo.before };
+            if style.display != Display::Inline || generated.get(id).is_some_and(|made| made.is_some()) {
+                return Some(false);
+            }
+            let children = &dom.nodes[id].children;
+            let look = |&child: &NodeId| edge_space(dom, styles, pseudo, child, end);
+            if end { children.iter().rev().find_map(look) } else { children.iter().find_map(look) }
+        }
+    }
+}
+
 /// Width of a text that only breaks where it must.
 pub(super) fn text_max_content(
     dom: &Dom,
@@ -580,23 +607,13 @@ pub(super) fn max_content_width(
             if matches!(dom.get(cid).node_type, NodeType::Comment(_)) {
                 continue;
             }
-            let mut trailing = false;
-            if let NodeType::Text(text) = &dom.nodes[cid].node_type {
-                if text
-                    .as_bytes()
-                    .first()
-                    .is_some_and(|&b| super::is_ascii_ws(b))
-                {
-                    pending_space.get_or_insert(cid);
-                }
-                if text.bytes().all(super::is_ascii_ws) {
-                    continue;
-                }
-                trailing = text
-                    .as_bytes()
-                    .last()
-                    .is_some_and(|&b| super::is_ascii_ws(b));
+            if edge_space(dom, styles, pseudo, cid, false) == Some(true) {
+                pending_space.get_or_insert(cid);
             }
+            if matches!(&dom.nodes[cid].node_type, NodeType::Text(text) if text.bytes().all(super::is_ascii_ws)) {
+                continue;
+            }
+            let trailing = edge_space(dom, styles, pseudo, cid, true) == Some(true);
             let contribution = measure_max_content(dom, styles, pseudo, cid, images, viewport_w)
                 + cst.margin_left
                 + cst.margin_right;
