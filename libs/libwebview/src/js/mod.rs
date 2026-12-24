@@ -3711,7 +3711,6 @@ impl JsRuntime {
             .cloned()
             .collect();
         let mut id_map: BTreeMap<i64, usize> = BTreeMap::new();
-        let mut created_ids: Vec<usize> = Vec::new();
         let first_new = dom.nodes.len();
         let mut changed_images = Vec::new();
 
@@ -3722,7 +3721,6 @@ impl JsRuntime {
                     let real_id = dom.add_node(node, None);
                     id_map.insert(*virtual_id, real_id);
                     self.real_node_ids.insert(*virtual_id, real_id);
-                    created_ids.push(real_id);
                 }
                 DomMutation::CreateTextNode { virtual_id, text }
                 | DomMutation::CreateComment { virtual_id, text } => {
@@ -3734,7 +3732,6 @@ impl JsRuntime {
                     let real_id = dom.add_node(kind, None);
                     id_map.insert(*virtual_id, real_id);
                     self.real_node_ids.insert(*virtual_id, real_id);
-                    created_ids.push(real_id);
                 }
                 _ => {}
             }
@@ -4019,9 +4016,6 @@ impl JsRuntime {
         // The DOM maintains parent links on each operation. Replaying earlier
         // appends here would resurrect children removed by a later textContent,
         // innerHTML or replaceChildren in the same commit.
-        if !created_ids.is_empty() {
-            self.adopt_detached_framework_roots(dom, &created_ids);
-        }
         for id in changed_images.into_iter().chain(first_new..dom.nodes.len()) {
             if dom.tag(id) != Some(crate::dom::Tag::Img) && !dom.has_tag_name(id, "a-img") {
                 continue;
@@ -4036,35 +4030,6 @@ impl JsRuntime {
         }
         self.mutations.extend(host_side_effects);
         id_map
-    }
-
-    fn adopt_detached_framework_roots(&self, dom: &mut Dom, created_ids: &[usize]) {
-        // Commits happen after every event. Look at the few new nodes before
-        // searching the whole document.
-        let roots: Vec<usize> = created_ids.iter().copied().filter(|&id| {
-            dom.nodes.get(id)
-                .is_some_and(|node| node.parent.is_none() && detached_node_is_visual_root(node))
-        }).collect();
-        if roots.is_empty() {
-            return;
-        }
-        let Some(root_id) = find_element_by_id(dom, "root") else {
-            return;
-        };
-        if !dom.nodes[root_id].children.is_empty() {
-            return;
-        }
-
-        if debug_dom_apply_enabled() {
-            #[cfg(feature = "host")]
-            eprintln!(
-                "[js-dom-apply] adopting {} detached framework root(s) into #root",
-                roots.len()
-            );
-        }
-        for node_id in roots {
-            dom.append_child(root_id, node_id);
-        }
     }
 
     /// Resolve script focus after any virtual node ids have been committed.
@@ -5500,40 +5465,6 @@ fn resolve_id(
             .copied()
             .or_else(|| persistent_map.get(&id).copied())
     }
-}
-
-fn find_element_by_id(dom: &Dom, id_value: &str) -> Option<usize> {
-    for (idx, node) in dom.nodes.iter().enumerate() {
-        let NodeType::Element { attrs, .. } = &node.node_type else {
-            continue;
-        };
-        if attrs
-            .iter()
-            .any(|attr| attr.name.eq_ignore_ascii_case("id") && attr.value == id_value)
-        {
-            return Some(idx);
-        }
-    }
-    None
-}
-
-fn detached_node_is_visual_root(node: &crate::dom::DomNode) -> bool {
-    let NodeType::Element { tag, attrs } = &node.node_type else {
-        return false;
-    };
-    if matches!(
-        tag,
-        Tag::Html | Tag::Head | Tag::Body | Tag::Link | Tag::Meta | Tag::Script | Tag::Style
-    ) {
-        return false;
-    }
-    !node.children.is_empty()
-        || attrs.iter().any(|attr| {
-            attr.name.eq_ignore_ascii_case("class")
-                || attr.name.eq_ignore_ascii_case("id")
-                || attr.name.eq_ignore_ascii_case("src")
-                || attr.name.eq_ignore_ascii_case("href")
-        })
 }
 
 // ═══════════════════════════════════════════════════════════
