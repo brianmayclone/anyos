@@ -259,7 +259,9 @@ pub fn request(data: &Data, cal_id: u32) {
     if cal.kind == Kind::Local {
         return;
     }
-    let tz = data.tz();
+    let tz = Tz(anyos_std::timezone::system());
+    let zone = anyos_std::timezone::system_id();
+    let stamp = anyos_std::timezone::now_utc().div_euclid(60);
     let mut pushes = Vec::new();
     let mut known = Vec::new();
     if cal.kind == Kind::CalDav && !cal.readonly {
@@ -280,7 +282,7 @@ pub fn request(data: &Data, cal_id: u32) {
                     pushes.push(Push { uid: e.uid.clone(), href, etag, ics: String::new(), delete: true });
                 }
             } else {
-                let text = ics::write(&group, tz, data.tzid(), now());
+                let text = ics::write(&group, tz, &zone, stamp);
                 pushes.push(Push { uid: e.uid.clone(), href, etag, ics: text, delete: false });
             }
         }

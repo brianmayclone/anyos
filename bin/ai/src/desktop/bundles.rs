@@ -211,7 +211,7 @@ fn snapshot(token: u32, b: &Bundle) -> Result<String> {
     match b.tool {
         "clock_time" | "calendar_date" => {
             let mut t = [0; 8];
-            if sys::time(&mut t) != u32::MAX {
+            if anyos_std::timezone::local_time(&mut t) != u32::MAX {
                 result.set(
                     "date",
                     string(&format!(

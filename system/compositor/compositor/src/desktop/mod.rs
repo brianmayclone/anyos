@@ -884,8 +884,9 @@ impl Desktop {
     /// damage was added (caller should compose). Returns `false` if no change.
     pub fn update_clock(&mut self) -> bool {
         let mut time_buf = [0u8; 8];
-        anyos_std::sys::time(&mut time_buf);
-        let min = time_buf[5] as u32;
+        anyos_std::timezone::local_time(&mut time_buf);
+        // A new time zone changes the hour alone.
+        let min = time_buf[4] as u32 * 60 + time_buf[5] as u32;
         if !self.menubar_effective_visible() {
             self.last_clock_min = min;
             return false;
@@ -1157,7 +1158,7 @@ impl Desktop {
 
 fn draw_clock_to_menubar(pixels: &mut [u32], stride: u32) {
     let mut time_buf = [0u8; 8];
-    anyos_std::sys::time(&mut time_buf);
+    anyos_std::timezone::local_time(&mut time_buf);
     let hour = time_buf[4];
     let minute = time_buf[5];
 

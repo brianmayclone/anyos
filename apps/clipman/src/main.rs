@@ -85,7 +85,7 @@ anyos_std::global_app_state!(AppState);
 
 fn now_string() -> String {
     let mut buf = [0u8; 8];
-    anyos_std::sys::time(&mut buf);
+    anyos_std::timezone::local_time(&mut buf);
     let year = buf[0] as u16 | ((buf[1] as u16) << 8);
     let month = buf[2];
     let day = buf[3];
@@ -105,7 +105,7 @@ fn now_string() -> String {
 
 fn now_days() -> u32 {
     let mut buf = [0u8; 8];
-    anyos_std::sys::time(&mut buf);
+    anyos_std::timezone::local_time(&mut buf);
     let year = (buf[0] as u32) | ((buf[1] as u32) << 8);
     let month = buf[2] as u32;
     let day = buf[3] as u32;

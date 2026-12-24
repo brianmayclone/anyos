@@ -747,7 +747,7 @@ impl Screen {
 
 fn update_clock(date_label: &ui::Label, time_label: &ui::Label, shown: &mut [u8; 6]) {
     let mut b = [0u8; 8];
-    sys::time(&mut b);
+    anyos_std::timezone::local_time(&mut b);
     if b[..6] == *shown {
         return;
     }

@@ -98,7 +98,7 @@ fn home_dir() -> String {
 
 pub(crate) fn now_string() -> String {
     let mut buf = [0u8; 8];
-    anyos_std::sys::time(&mut buf);
+    anyos_std::timezone::local_time(&mut buf);
     let year = buf[0] as u16 | ((buf[1] as u16) << 8);
     let month = buf[2];
     let day = buf[3];

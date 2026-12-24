@@ -21,7 +21,7 @@ Calendar reads the primary calendar through Microsoft Graph. It refreshes accoun
 `$HOME/.calendar/calendar.json`. **Passwords and OAuth refresh tokens are kept in the keyring** (`keyringd`, record
 `calendar/<id>/secret`), never in that file; older plaintext passwords are moved there on first start. If keyringd is
 unavailable the secret only lives in memory for that session. Times are local minutes since epoch; the
-time zone setting (Settings) only converts UTC timestamps. Events keep their original `TZID` on write-back.
+system time zone (`anyos_std::timezone`) converts UTC timestamps. Events keep their original `TZID` on write-back.
 
 ## Sync (`sync.rs`, `caldav.rs`)
 - **CalDAV** (iCloud app password, Nextcloud, Fastmail, Radicale…): discovery from server/principal/collection URL,

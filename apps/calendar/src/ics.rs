@@ -1,6 +1,7 @@
 //! iCalendar (RFC 5545) parsing and serialisation for VEVENT resources.
 use crate::date::*;
 use crate::model::*;
+use anyos_std::timezone::Zone;
 use alloc::{format, string::String, vec::Vec};
 
 /// Unfold content lines (CRLF followed by space/tab continues the previous line).
@@ -334,9 +335,10 @@ pub fn write(events: &[&Event], tz: Tz, tzid: &str, stamp_utc: i64) -> String {
                 // Keep the server's own zone instead of rewriting everything as UTC.
                 return format!(";TZID={}:{}", ev.tzid, fmt_ics_datetime(min, false));
             }
-            match tz {
-                Tz::CentralEurope => format!(";TZID={}:{}", tzid, fmt_ics_datetime(min, false)),
-                _ => format!(":{}", fmt_ics_datetime(tz.to_utc(min), true)),
+            if tz.0 == Zone::UTC {
+                format!(":{}", fmt_ics_datetime(min, true))
+            } else {
+                format!(";TZID={}:{}", tzid, fmt_ics_datetime(min, false))
             }
         };
         if ev.all_day {
@@ -394,6 +396,9 @@ pub fn write(events: &[&Event], tz: Tz, tzid: &str, stamp_utc: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn berlin() -> Tz {
+        Tz(Zone::parse("CET-1CEST,M3.5.0,M10.5.0/3").unwrap())
+    }
     const SAMPLE: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Zurich\r\nEND:VTIMEZONE\r\n\
 BEGIN:VEVENT\r\nUID:abc-1\r\nDTSTART;TZID=Europe/Zurich:20261218T093000\r\nDTEND;TZID=Europe/Zurich:20261218T103000\r\n\
 SUMMARY:Team\\, Sync\r\nDESCRIPTION:Line1\\nLine2 that is long enough to need\r\n  folding somewhere\r\n\
@@ -404,7 +409,7 @@ END:VCALENDAR\r\n";
 
     #[test]
     fn parses_sample() {
-        let evs = parse(SAMPLE, Tz::CentralEurope);
+        let evs = parse(SAMPLE, berlin());
         assert_eq!(evs.len(), 2);
         let a = &evs[0];
         assert_eq!(a.title, "Team, Sync");
@@ -423,12 +428,12 @@ END:VCALENDAR\r\n";
 
     #[test]
     fn roundtrip_keeps_data() {
-        let evs = parse(SAMPLE, Tz::CentralEurope);
-        let text = write(&[&evs[0]], Tz::CentralEurope, "Europe/Zurich", make(2026, 12, 1, 0, 0));
+        let evs = parse(SAMPLE, berlin());
+        let text = write(&[&evs[0]], berlin(), "Europe/Zurich", make(2026, 12, 1, 0, 0));
         assert!(text.contains("DTSTART;TZID=Europe/Zurich:20261218T093000"));
         assert!(text.contains("ATTENDEE;CN=Max:mailto:max@example.org"));
         assert!(text.contains("BEGIN:VALARM"));
-        let again = parse(&text, Tz::CentralEurope);
+        let again = parse(&text, berlin());
         assert_eq!(again.len(), 1);
         assert_eq!(again[0].start, evs[0].start);
         assert_eq!(again[0].title, evs[0].title);
@@ -442,39 +447,39 @@ END:VCALENDAR\r\n";
     #[test]
     fn utc_converted_to_local() {
         let t = "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20260701T120000Z\r\nDTEND:20260701T130000Z\r\nEND:VEVENT\r\n";
-        let e = parse(t, Tz::CentralEurope);
+        let e = parse(t, berlin());
         assert_eq!(split(e[0].start), (2026, 7, 1, 14, 0));
-        let w = write(&[&e[0]], Tz::Utc, "UTC", 0);
+        let w = write(&[&e[0]], Tz(Zone::UTC), "UTC", 0);
         assert!(w.contains("DTSTART:20260701T140000Z"));
     }
 
     #[test]
     fn approximated_rrule_is_preserved() {
         let t = "BEGIN:VEVENT\r\nUID:m\r\nDTSTART:20261201T090000\r\nRRULE:FREQ=MONTHLY;BYDAY=1MO\r\nEND:VEVENT\r\n";
-        let e = parse(t, Tz::Utc);
+        let e = parse(t, Tz(Zone::UTC));
         assert_eq!(e[0].rule.raw, "FREQ=MONTHLY;BYDAY=1MO");
-        let w = write(&[&e[0]], Tz::Utc, "UTC", 0);
+        let w = write(&[&e[0]], Tz(Zone::UTC), "UTC", 0);
         assert!(w.contains("RRULE:FREQ=MONTHLY;BYDAY=1MO"));
     }
 
     #[test]
     fn duration_and_default_end() {
         let t = "BEGIN:VEVENT\r\nUID:d\r\nDTSTART:20261201T090000\r\nDURATION:PT90M\r\nEND:VEVENT\r\n";
-        let e = parse(t, Tz::Utc);
+        let e = parse(t, Tz(Zone::UTC));
         assert_eq!(e[0].duration(), 90);
     }
 
     #[test]
     fn override_recurrence_id_uses_series_time() {
         let t = "BEGIN:VEVENT\r\nUID:s\r\nDTSTART:20261214T090000Z\r\nDTEND:20261214T100000Z\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n";
-        let m = parse(t, Tz::Utc).remove(0);
+        let m = parse(t, Tz(Zone::UTC)).remove(0);
         let mut o = make_override(&m, days_from_civil(2026, 12, 15));
         o.start += 300; // moved from 09:00 to 14:00
         o.end += 300;
-        let w = write(&[&m, &o], Tz::Utc, "UTC", 0);
+        let w = write(&[&m, &o], Tz(Zone::UTC), "UTC", 0);
         assert!(w.contains("RECURRENCE-ID:20261215T090000Z"), "{}", w);
         assert!(w.contains("DTSTART:20261215T140000Z"));
-        let back = parse(&w, Tz::Utc);
+        let back = parse(&w, Tz(Zone::UTC));
         assert_eq!(back.len(), 2);
         assert_eq!(back[1].rid, Some(days_from_civil(2026, 12, 15)));
     }
@@ -482,9 +487,9 @@ END:VCALENDAR\r\n";
     #[test]
     fn server_tzid_is_preserved() {
         let t = "BEGIN:VEVENT\r\nUID:z\r\nDTSTART;TZID=Europe/Zurich:20261216T100000\r\nDTEND;TZID=Europe/Zurich:20261216T113000\r\nEND:VEVENT\r\n";
-        let e = parse(t, Tz::Utc);
+        let e = parse(t, Tz(Zone::UTC));
         assert_eq!(e[0].tzid, "Europe/Zurich");
-        let w = write(&[&e[0]], Tz::Utc, "UTC", 0);
+        let w = write(&[&e[0]], Tz(Zone::UTC), "UTC", 0);
         assert!(w.contains("DTSTART;TZID=Europe/Zurich:20261216T100000"), "{}", w);
     }
 }

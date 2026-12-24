@@ -109,7 +109,7 @@ fn parse_u32(s: &str, default: u32) -> u32 {
 /// Format real-time clock as `[YYYY-MM-DD HH:MM:SS]`.
 fn format_timestamp(buf: &mut [u8; 22]) -> usize {
     let mut t = [0u8; 8];
-    anyos_std::sys::time(&mut t);
+    anyos_std::timezone::local_time(&mut t);
     // t = [year_lo, year_hi, month, day, hour, min, sec, 0]
     let year = t[0] as u32 | ((t[1] as u32) << 8);
 

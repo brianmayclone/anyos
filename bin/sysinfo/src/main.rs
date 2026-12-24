@@ -37,7 +37,7 @@ fn main() {
 
     // Time
     let mut time_buf = [0u8; 8];
-    if anyos_std::sys::time(&mut time_buf) == 0 {
+    if anyos_std::timezone::local_time(&mut time_buf) == 0 {
         let year = time_buf[0] as u16 | ((time_buf[1] as u16) << 8);
         let month = time_buf[2];
         let day = time_buf[3];

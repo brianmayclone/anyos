@@ -1,5 +1,5 @@
 //! Modal dialogs: event editor, account / calendar dialog, settings.
-use crate::data::{now, PALETTE, ZONES};
+use crate::data::PALETTE;
 use crate::date::*;
 use crate::model::*;
 use alloc::{format, string::String, vec::Vec};
@@ -832,31 +832,4 @@ impl AccountDlg {
             d.set_status(&msg);
         }
     }
-}
-
-// ── Settings ─────────────────────────────────────────────────────────────────
-
-pub fn open_settings() {
-    let a = crate::app();
-    let win = ui::Window::new("Calendar settings", -1, -1, 440, 190);
-    win.set_modal(&a.win);
-    label(&win, "Time zone", 20, 28, 100);
-    let items: Vec<&str> = ZONES.iter().map(|z| z.0).collect();
-    let dd = ui::DropDown::new(&items.join("|"));
-    dd.set_position(130, 24);
-    dd.set_size(290, 28);
-    dd.set_selected_index(a.data.zone as u32);
-    win.add(&dd);
-    let hint = label(&win, "Used to convert times from synchronised calendars.", 20, 66, 400);
-    hint.set_size(400, 40);
-    let ok = button(&win, "OK", 320, 130, 100);
-    let w2 = ui::Window::from_id(win.id());
-    ok.on_click(move |_| {
-        let a = crate::app();
-        a.data.zone = dd.selected_index() as usize;
-        a.data.changed = true;
-        w2.destroy();
-        a.after_edit(&[]);
-    });
-    let _ = now();
 }

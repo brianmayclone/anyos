@@ -1,7 +1,7 @@
 //! Guided start after the first sign-in on an installed system: welcome,
-//! Wi-Fi, drivers and appearance. Wi-Fi comes before the drivers because
+//! Wi-Fi, drivers, time zone and appearance. Wi-Fi comes before the drivers because
 //! their download needs a network. The desktop appears when it closes.
-use crate::{layout, page_update::new_devices};
+use crate::{layout, page_update::new_devices, zone_picker};
 use alloc::{string::String, vec::Vec};
 use anyos_std::{i18n::t, net::WifiState, process, sys};
 use libanyui_client as ui;
@@ -33,6 +33,7 @@ enum Page {
     Welcome,
     Wifi,
     Drivers,
+    TimeZone,
     Appearance,
 }
 
@@ -66,6 +67,7 @@ fn following(current: Page, seen: &[Page], wifi: bool, drivers: bool) -> Option<
         Page::Appearance => None,
         _ if wifi && new(Page::Wifi) => Some(Page::Wifi),
         _ if drivers && new(Page::Drivers) => Some(Page::Drivers),
+        _ if new(Page::TimeZone) => Some(Page::TimeZone),
         _ => Some(Page::Appearance),
     }
 }
@@ -264,6 +266,7 @@ fn build() {
             }
         }
         Page::Drivers => new_devices::attach(&i.page, PAGE),
+        Page::TimeZone => time_zone(&i.page),
         Page::Appearance => appearance(&i.page),
     }
     if i.current == Page::Appearance {
@@ -416,6 +419,26 @@ fn poll() {
     let after = (i.wifi.status.state, i.wifi.networks.len(), i.joining.is_some());
     if changed || before != after {
         networks();
+    }
+}
+
+fn time_zone(page: &ui::View) {
+    let tc = ui::theme::colors();
+    label(page, t("Where are you?"), 84, 34, 24, tc.text).set_font(1);
+    label(page, t("The clock follows your time zone, also in summer."), 122, 22, 14, tc.text_secondary);
+    let time = label(page, &zone_picker::time_text(), 178, 84, 64, tc.text);
+    time.set_font(2);
+    let lists = zone_picker::build(move |_| time.set_text(&zone_picker::time_text()));
+    let Some((area, city)) = lists else { return };
+    for (n, (title, list)) in [("Time zone", area), ("City", city)].into_iter().enumerate() {
+        let x = 44 + n as i32 * 242;
+        let title = label(page, t(title), 300, 20, 13, tc.text_secondary);
+        title.set_position(x + 2, 300);
+        title.set_size(228, 20);
+        title.set_text_align(ui::TEXT_ALIGN_LEFT);
+        list.set_position(x, 324);
+        list.set_size(230, 32);
+        page.add(&list);
     }
 }
 

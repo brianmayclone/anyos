@@ -222,9 +222,8 @@ impl App {
             }
         }
         // Footer actions.
-        c.fill_rect(14, h - 74, (w - 28) as u32, 1, tc.separator);
-        c.draw_text(18, h - 62, tc.text, 0, 13, if de { "Jetzt synchronisieren" } else { "Sync now" });
-        c.draw_text(18, h - 36, tc.text, 0, 13, if de { "Einstellungen" } else { "Settings" });
+        c.fill_rect(14, h - 48, (w - 28) as u32, 1, tc.separator);
+        c.draw_text(18, h - 36, tc.text, 0, 13, if de { "Jetzt synchronisieren" } else { "Sync now" });
     }
 
     /// The small month above the list of calendars
@@ -345,10 +344,8 @@ impl App {
             }
             return;
         }
-        if y >= h - 70 && y < h - 46 {
+        if y >= h - 44 {
             self.sync_all();
-        } else if y >= h - 44 {
-            dialogs::open_settings();
         }
     }
 

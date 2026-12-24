@@ -70,7 +70,7 @@ fn main() {
     }
 
     let mut time_buf = [0u8; 8];
-    anyos_std::sys::time(&mut time_buf);
+    anyos_std::timezone::local_time(&mut time_buf);
     let year = (time_buf[0] as u32) | ((time_buf[1] as u32) << 8);
     let month = time_buf[2] as u32;
     let today = time_buf[3] as u32;

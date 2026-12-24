@@ -24,14 +24,7 @@ fn t(s: &str) -> &str {
 
 /// Seconds since 1970 of the local clock.
 pub(crate) fn now() -> i64 {
-    let mut buf = [0u8; 8];
-    anyos_std::sys::time(&mut buf);
-    let year = buf[0] as i64 | ((buf[1] as i64) << 8);
-    rfc2822::epoch_secs(&format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        year, buf[2], buf[3], buf[4], buf[5], buf[6]
-    ))
-    .unwrap_or(0)
+    anyos_std::timezone::now().seconds()
 }
 
 /// Hand `data` to the server of `account`. `bcc` has to be passed on for

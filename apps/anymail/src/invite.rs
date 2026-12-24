@@ -41,7 +41,7 @@ pub(crate) fn answer(account_idx: usize, inv: &Invite, sender: &EmailAddress, to
     let organizer = if inv.organizer.contains('@') { inv.organizer.clone() } else { sender.address.clone() };
     let now = crate::outbox::now();
     let stamp = {
-        let s = rfc2822::from_epoch(now);
+        let s = rfc2822::from_epoch(anyos_std::timezone::now_utc());
         format!("{}{}{}T{}{}{}Z", &s[0..4], &s[5..7], &s[8..10], &s[11..13], &s[14..16], &s[17..19])
     };
     let ics = ical::build_reply(inv, &me, &account.display_name, how, &stamp);

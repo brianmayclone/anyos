@@ -4,7 +4,7 @@
 use anyos_std::{
     format,
     i18n::{self, t},
-    sys,
+    sys, timezone,
 };
 use libanyui_client as ui;
 use ui::Widget;
@@ -38,53 +38,16 @@ const COS60: [i32; 60] = [
 ];
 
 // ---- Timezones ----
-struct Timezone {
-    name: &'static str,
-    city: &'static str,
-    offset_min: i32,
-}
-
-const TIMEZONES: [Timezone; 8] = [
-    Timezone {
-        name: "UTC",
-        city: "London",
-        offset_min: 0,
-    },
-    Timezone {
-        name: "CET",
-        city: "Berlin",
-        offset_min: 60,
-    },
-    Timezone {
-        name: "EET",
-        city: "Helsinki",
-        offset_min: 120,
-    },
-    Timezone {
-        name: "MSK",
-        city: "Moscow",
-        offset_min: 180,
-    },
-    Timezone {
-        name: "IST",
-        city: "Mumbai",
-        offset_min: 330,
-    },
-    Timezone {
-        name: "CST",
-        city: "Shanghai",
-        offset_min: 480,
-    },
-    Timezone {
-        name: "JST",
-        city: "Tokyo",
-        offset_min: 540,
-    },
-    Timezone {
-        name: "EST",
-        city: "New York",
-        offset_min: -300,
-    },
+/// City and rule, as in `/System/timezones.tsv`
+const TIMEZONES: [(&str, &str); 8] = [
+    ("London", "GMT0BST,M3.5.0/1,M10.5.0"),
+    ("Berlin", "CET-1CEST,M3.5.0,M10.5.0/3"),
+    ("Helsinki", "EET-2EEST,M3.5.0/3,M10.5.0/4"),
+    ("Moscow", "MSK-3"),
+    ("Mumbai", "IST-5:30"),
+    ("Shanghai", "CST-8"),
+    ("Tokyo", "JST-9"),
+    ("New York", "EST5EDT,M3.2.0,M11.1.0"),
 ];
 
 // ---- Timer presets (seconds) ----
@@ -149,7 +112,7 @@ anyos_std::global_app_state!(AppState);
 // ---- Time helpers ----
 fn get_time() -> (u32, u32, u32, u32, u32, u32) {
     let mut buf = [0u8; 8];
-    sys::time(&mut buf);
+    timezone::local_time(&mut buf);
     let year = buf[0] as u32 | ((buf[1] as u32) << 8);
     (
         year,
@@ -159,11 +122,6 @@ fn get_time() -> (u32, u32, u32, u32, u32, u32) {
         buf[5] as u32,
         buf[6] as u32,
     )
-}
-
-fn apply_offset(hour: u32, min: u32, offset_min: i32) -> (u32, u32) {
-    let minutes = (hour as i32 * 60 + min as i32 + offset_min).rem_euclid(1440) as u32;
-    (minutes / 60, minutes % 60)
 }
 
 // ---- Timer actions ----
@@ -394,9 +352,19 @@ fn render_clock() {
         format!("{} {}", name, day)
     };
     a.date.set_text(&date);
-    for (zone, label) in TIMEZONES.iter().zip(&a.world_times) {
-        let (h, m) = apply_offset(hour, minute, zone.offset_min);
-        label.set_text(&format!("{:02}:{:02}", h, m));
+    let utc = timezone::now_utc();
+    for (n, (_, rule)) in TIMEZONES.iter().enumerate() {
+        let zone = timezone::Zone::parse(rule).unwrap_or(timezone::Zone::UTC);
+        let time = timezone::DateTime::from_seconds(zone.to_local(utc));
+        a.world_times[n].set_text(&format!("{:02}:{:02}", time.hour, time.minute));
+        let offset = zone.offset_at(utc) / 60;
+        let sign = if offset < 0 { '-' } else { '+' };
+        let (hours, minutes) = (offset.abs() / 60, offset.abs() % 60);
+        a.zone_names[n].set_text(&if minutes == 0 {
+            format!("UTC{}{}", sign, hours)
+        } else {
+            format!("UTC{}{}:{:02}", sign, hours, minutes)
+        });
     }
 }
 
@@ -560,9 +528,9 @@ fn main() {
             divider.set_size(WORLD_W - 50, 1);
             card.add(&divider);
         }
-        let name = label(t(TIMEZONES[i].city), 14, y, 140, 20, 14);
+        let name = label(t(TIMEZONES[i].0), 14, y, 140, 20, 14);
         card.add(&name);
-        let zone = label(TIMEZONES[i].name, 14, y + 19, 140, 16, 11);
+        let zone = label("", 14, y + 19, 140, 16, 11);
         card.add(&zone);
         zone
     });

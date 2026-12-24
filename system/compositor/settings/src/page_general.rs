@@ -9,7 +9,7 @@ use anyos_std::{env, i18n, kbd, process, sys};
 use libanyui_client as ui;
 use ui::Widget;
 
-use crate::layout;
+use crate::{layout, zone_picker};
 
 // ── Public entry point ──────────────────────────────────────────────────────
 
@@ -32,6 +32,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     build_preferences_card(&panel);
     build_keyboard_card(&panel);
     build_language_card(&panel);
+    build_time_zone_card(&panel);
 
     parent.add(&panel);
     panel.id()
@@ -392,4 +393,55 @@ fn build_language_card(panel: &ui::View) {
 
     row.add(&dd);
     card.add(&row);
+}
+
+// ── Time zone card ──────────────────────────────────────────────────────────
+
+fn build_time_zone_card(panel: &ui::View) {
+    let time = ui::Label::new(&zone_picker::time_text());
+    let lists = zone_picker::build(move |saved| {
+        time.set_text(&zone_picker::time_text());
+        if !saved {
+            ui::show_notification(
+                i18n::t("Settings"),
+                i18n::t("Could not save your preference."),
+                None,
+                3500,
+            );
+        }
+    });
+    let Some((area, city)) = lists else { return };
+    let card = layout::build_auto_card(panel);
+    for (n, (title, list)) in [("Time zone", area), ("City", city)].into_iter().enumerate() {
+        if n > 0 {
+            layout::build_separator(&card);
+        }
+        let row = row(&card, title);
+        list.set_dock(ui::DOCK_FILL);
+        list.set_margin(196, 8, 0, 8);
+        list.set_size(240, 28);
+        row.add(&list);
+    }
+    layout::build_separator(&card);
+    let row = row(&card, "Time");
+    time.set_position(196, 12);
+    time.set_size(240, 20);
+    time.set_text_color(layout::text_dim());
+    time.set_font_size(13);
+    row.add(&time);
+}
+
+fn row(card: &ui::Card, title: &str) -> ui::View {
+    let row = ui::View::new();
+    row.set_dock(ui::DOCK_TOP);
+    row.set_size(552, 44);
+    row.set_margin(20, 4, 20, 4);
+    let label = ui::Label::new(i18n::t(title));
+    label.set_position(0, 12);
+    label.set_size(188, 20);
+    label.set_text_color(layout::text());
+    label.set_font_size(13);
+    row.add(&label);
+    card.add(&row);
+    row
 }

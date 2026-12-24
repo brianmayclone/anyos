@@ -1,5 +1,6 @@
 //! Calendar date/time arithmetic. All times are "minutes since 1970-01-01 00:00"
 //! in the user's local (floating) time; there is no time zone inside the model.
+use anyos_std::timezone::Zone;
 use alloc::{format, string::String};
 
 pub const MIN_PER_DAY: i64 = 1440;
@@ -154,41 +155,16 @@ pub fn fmt_ics_date(day: i64) -> String {
     format!("{:04}{:02}{:02}", y, m, d)
 }
 
-/// Local-time zone rule used to convert UTC timestamps in synced data.
+/// Zone of the system, in the minutes this program works with.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tz {
-    Utc,
-    /// CET/CEST (Central Europe, EU DST rules).
-    CentralEurope,
-    /// Fixed offset in minutes east of UTC.
-    Fixed(i32),
-}
-
-fn last_sunday(y: i32, m: u32) -> i64 {
-    let last = days_from_civil(y, m, days_in_month(y, m));
-    last - ((weekday(last) as i64 + 1) % 7)
-}
+pub struct Tz(pub Zone);
 
 impl Tz {
-    /// Offset (minutes) in effect at the given UTC instant.
-    pub fn offset_at_utc(self, utc: i64) -> i64 {
-        match self {
-            Tz::Utc => 0,
-            Tz::Fixed(m) => m as i64,
-            Tz::CentralEurope => {
-                let (y, _, _) = civil_from_days(day_of(utc));
-                let start = last_sunday(y, 3) * MIN_PER_DAY + 60; // 01:00 UTC
-                let end = last_sunday(y, 10) * MIN_PER_DAY + 60;
-                if utc >= start && utc < end { 120 } else { 60 }
-            }
-        }
-    }
     pub fn to_local(self, utc: i64) -> i64 {
-        utc + self.offset_at_utc(utc)
+        self.0.to_local(utc * 60).div_euclid(60)
     }
     pub fn to_utc(self, local: i64) -> i64 {
-        let guess = local - self.offset_at_utc(local - 60);
-        local - self.offset_at_utc(guess)
+        self.0.to_utc(local * 60).div_euclid(60)
     }
 }
 
@@ -229,7 +205,7 @@ mod tests {
     }
     #[test]
     fn central_europe_dst() {
-        let tz = Tz::CentralEurope;
+        let tz = Tz(Zone::parse("CET-1CEST,M3.5.0,M10.5.0/3").unwrap());
         // 2026-07-01 12:00 UTC => 14:00 local
         let u = make(2026, 7, 1, 12, 0);
         assert_eq!(tz.to_local(u), u + 120);

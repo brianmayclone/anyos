@@ -338,7 +338,7 @@ fn day_of_week(year: u16, month: u8, day: u8) -> u8 {
 
 fn get_current_time() -> CurrentTime {
     let mut t = [0u8; 8];
-    anyos_std::sys::time(&mut t);
+    anyos_std::timezone::local_time(&mut t);
     let year = t[0] as u16 | ((t[1] as u16) << 8);
     CurrentTime {
         minute: t[5],

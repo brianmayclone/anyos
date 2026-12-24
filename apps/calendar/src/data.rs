@@ -9,36 +9,18 @@ pub const PALETTE: [u32; 10] = [
     0xFF33B679, 0xFFD50000,
 ];
 
-/// (label, tz rule, IANA id written to servers)
-pub const ZONES: [(&str, Tz, &str); 10] = [
-    ("UTC", Tz::Utc, "UTC"),
-    ("Europe/Zurich, Berlin (CET/CEST)", Tz::CentralEurope, "Europe/Zurich"),
-    ("UTC-8 (US Pacific)", Tz::Fixed(-480), "UTC"),
-    ("UTC-5 (US Eastern)", Tz::Fixed(-300), "UTC"),
-    ("UTC+0 fixed", Tz::Fixed(0), "UTC"),
-    ("UTC+2 fixed", Tz::Fixed(120), "UTC"),
-    ("UTC+3 fixed", Tz::Fixed(180), "UTC"),
-    ("UTC+5:30 (India)", Tz::Fixed(330), "UTC"),
-    ("UTC+8 (China, Singapore)", Tz::Fixed(480), "UTC"),
-    ("UTC+9 (Japan)", Tz::Fixed(540), "UTC"),
-];
-
 pub struct Data {
     pub calendars: Vec<Calendar>,
     pub events: Vec<Event>,
     pub next_cal: u32,
-    pub zone: usize,
     pub uid_counter: u32,
     pub path: String,
     pub changed: bool,
 }
 
-/// Current local time in minutes since the epoch (RTC is treated as local time).
+/// Current time in this zone, in minutes since the epoch.
 pub fn now() -> i64 {
-    let mut b = [0u8; 8];
-    anyos_std::sys::time(&mut b);
-    let y = b[0] as i32 | (b[1] as i32) << 8;
-    make(y, b[2].max(1) as u32, b[3].max(1) as u32, b[4] as u32, b[5] as u32)
+    anyos_std::timezone::now().seconds().div_euclid(60)
 }
 
 pub fn today() -> i64 {
@@ -46,13 +28,6 @@ pub fn today() -> i64 {
 }
 
 impl Data {
-    pub fn tz(&self) -> Tz {
-        ZONES[self.zone.min(ZONES.len() - 1)].1
-    }
-    pub fn tzid(&self) -> &'static str {
-        ZONES[self.zone.min(ZONES.len() - 1)].2
-    }
-
     pub fn new_uid(&mut self) -> String {
         self.uid_counter = self.uid_counter.wrapping_add(1);
         let up = anyos_std::sys::uptime_ms();
@@ -183,7 +158,6 @@ impl Data {
             calendars: Vec::new(),
             events: Vec::new(),
             next_cal: 1,
-            zone: if matches!(anyos_std::i18n::lang(), "de" | "gsw" | "fr" | "it") { 1 } else { 0 },
             uid_counter: 0,
             path,
             changed: false,
@@ -191,7 +165,6 @@ impl Data {
         let text = anyos_std::fs::read_to_string(&d.path).unwrap_or_default();
         if let Ok(root) = Value::parse(&text) {
             d.next_cal = root["next_cal"].as_i64().unwrap_or(1).max(1) as u32;
-            d.zone = root["zone"].as_i64().map(|z| z as usize).unwrap_or(d.zone).min(ZONES.len() - 1);
             if let Some(arr) = root["calendars"].as_array() {
                 for c in arr {
                     let id = c["id"].as_i64().unwrap_or(0) as u32;
@@ -285,7 +258,6 @@ impl Data {
     pub fn save(&mut self) {
         let mut root = Value::new_object();
         root.set("next_cal", (self.next_cal as i64).into());
-        root.set("zone", (self.zone as i64).into());
         let mut cals = Value::new_array();
         for c in &self.calendars {
             let mut o = Value::new_object();

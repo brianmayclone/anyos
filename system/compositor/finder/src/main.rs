@@ -563,7 +563,7 @@ fn save_trash_info(trash_dir: &str, info: &anyos_std::json::Value) {
 
 fn now_string() -> String {
     let mut buf = [0u8; 8];
-    anyos_std::sys::time(&mut buf);
+    anyos_std::timezone::local_time(&mut buf);
     let year = buf[0] as u16 | ((buf[1] as u16) << 8);
     let month = buf[2];
     let day = buf[3];
@@ -1847,57 +1847,8 @@ fn fmt_date(ts: u32) -> String {
     if ts == 0 {
         return String::from("--");
     }
-
-    let secs = ts as u64;
-    let days = secs / 86400;
-    let time_of_day = secs % 86400;
-    let hours = (time_of_day / 3600) as u32;
-    let minutes = ((time_of_day % 3600) / 60) as u32;
-
-    // Calculate year/month/day from days since 1970-01-01
-    let mut y = 1970u32;
-    let mut remaining = days;
-    loop {
-        let days_in_year = if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) {
-            366u64
-        } else {
-            365u64
-        };
-        if remaining < days_in_year {
-            break;
-        }
-        remaining -= days_in_year;
-        y += 1;
-    }
-    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-    let mdays: [u32; 12] = [
-        31,
-        if leap { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    let mut m = 0u32;
-    for i in 0..12 {
-        if remaining < mdays[i] as u64 {
-            m = i as u32 + 1;
-            break;
-        }
-        remaining -= mdays[i] as u64;
-    }
-    if m == 0 {
-        m = 12;
-    }
-    let d = remaining as u32 + 1;
-
-    anyos_std::format!("{}-{:02}-{:02} {:02}:{:02}", y, m, d, hours, minutes)
+    let t = anyos_std::timezone::local(ts as i64);
+    anyos_std::format!("{}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute)
 }
 
 /// Format Unix permission bits as "rwxrwxrwx" string.

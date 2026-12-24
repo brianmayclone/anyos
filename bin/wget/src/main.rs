@@ -321,7 +321,7 @@ fn derive_filename(url: &Url) -> String {
 
 fn fmt_timestamp() -> String {
     let mut t = [0u8; 8];
-    sys::time(&mut t);
+    anyos_std::timezone::local_time(&mut t);
     let year = t[0] as u32 | ((t[1] as u32) << 8);
     let month = t[2] as u32;
     let day = t[3] as u32;

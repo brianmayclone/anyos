@@ -395,7 +395,7 @@ pub fn check_scan_target(ip: &[u8; 4]) -> Result<(), String> {
 /// Wall-clock label for persisted observations (never persist uptime as a date).
 pub fn date_label() -> String {
     let mut t = [0u8; 8];
-    if anyos_std::sys::time(&mut t) == u32::MAX { return String::from("Datum unbekannt"); }
+    if anyos_std::timezone::local_time(&mut t) == u32::MAX { return String::from("Datum unbekannt"); }
     format!("{:04}-{:02}-{:02} {:02}:{:02}", u16::from_le_bytes([t[0], t[1]]), t[2], t[3], t[4], t[5])
 }
 

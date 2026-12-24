@@ -120,7 +120,7 @@ fn home_dir() -> String {
 
 fn now_string() -> String {
     let mut buf = [0u8; 8];
-    anyos_std::sys::time(&mut buf);
+    anyos_std::timezone::local_time(&mut buf);
     let year = buf[0] as u16 | ((buf[1] as u16) << 8);
     format!("{:04}-{:02}-{:02} {:02}:{:02}", year, buf[2], buf[3], buf[4], buf[5])
 }

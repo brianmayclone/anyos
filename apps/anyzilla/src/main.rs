@@ -816,50 +816,8 @@ fn format_mtime(ts: u32) -> String {
     if ts == 0 {
         return String::new();
     }
-    let mut days = ts / 86400;
-    let mut year = 1970u32;
-    loop {
-        let ydays = if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
-            366
-        } else {
-            365
-        };
-        if days < ydays {
-            break;
-        }
-        days -= ydays;
-        year += 1;
-    }
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let mdays: [u32; 12] = [
-        31,
-        if leap { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    let mut month = 0usize;
-    for m in 0..12 {
-        if days < mdays[m] {
-            month = m;
-            break;
-        }
-        days -= mdays[m];
-        if m == 11 {
-            month = 11;
-        }
-    }
-    let day = days + 1;
-    format!(
-        "{:02}.{:02}.{}", day, month + 1, year
-    )
+    let t = anyos_std::timezone::local(ts as i64);
+    format!("{:02}.{:02}.{}", t.day, t.month, t.year)
 }
 
 fn list_local_dir(path: &str) -> Vec<FileEntry> {

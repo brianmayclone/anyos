@@ -80,6 +80,7 @@ pub mod json;
 pub mod lines;
 pub mod partition;
 pub mod path;
+pub mod timezone;
 pub mod xml;
 
 // ── anyOS-only modules (not needed on host) ──────────────────────────────────

@@ -23,7 +23,7 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 pub fn now() -> String {
     let mut t = [0u8; 8];
-    if anyos_std::sys::time(&mut t) == u32::MAX {
+    if anyos_std::timezone::local_time(&mut t) == u32::MAX {
         return String::from("Datum unbekannt");
     }
     port_log::stamp(&t)

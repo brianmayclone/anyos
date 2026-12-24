@@ -12,7 +12,7 @@ fn main() {
     }
 
     let mut buf = [0u8; 8];
-    anyos_std::sys::time(&mut buf);
+    anyos_std::timezone::local_time(&mut buf);
     let year = u16::from_le_bytes([buf[0], buf[1]]) as u32;
     let month = buf[2] as u32;
     let day = buf[3] as u32;
