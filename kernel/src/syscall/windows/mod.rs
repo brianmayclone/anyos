@@ -3242,7 +3242,16 @@ pub(crate) fn set_startup_show(pd: u64, show: Option<u8>) {
     }
 }
 
+/// The file that a path of a program means.
 fn dos_path_to_native(path: &str) -> Option<String> {
+    let native = dos_path_as_written(path)?;
+    #[cfg(target_arch = "x86_64")]
+    let native = appv::view(native);
+    Some(native)
+}
+
+/// The same without a look at the files, for calls that only change the text.
+fn dos_path_as_written(path: &str) -> Option<String> {
     let mut raw = path.trim();
     if raw.is_empty() {
         return None;

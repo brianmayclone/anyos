@@ -641,7 +641,7 @@ pub(super) fn path_name(path: u64, size: u32, buf: u64, part: u64, existing: boo
         }
         return write_path_name(&resolved, size, buf, part);
     }
-    let native = dos_path_to_native(&path)?;
+    let native = if existing { dos_path_to_native(&path)? } else { super::dos_path_as_written(&path)? };
     if existing {
         crate::fs::vfs::stat(&native).ok()?;
     }

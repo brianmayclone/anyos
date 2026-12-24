@@ -158,9 +158,71 @@ fn discover(app: &str, image: &str) -> Option<Vec<String>> {
     )
 }
 
+/// The library directories of the package of a process, read once.
+#[cfg(not(test))]
+fn directories(pd: u64, app: &str) -> Option<Vec<String>> {
+    use super::WXE_PROCESSES;
+    // Release the process table before I/O.
+    let (dirs, image) = {
+        let table = WXE_PROCESSES.lock();
+        let process = table.iter().find(|p| p.pd == pd)?;
+        (process.package_dirs.clone(), process.image_path.clone())
+    };
+    if let Some(dirs) = dirs {
+        return Some(dirs);
+    }
+    let dirs = discover(app, &image).unwrap_or_default();
+    let mut table = WXE_PROCESSES.lock();
+    table.iter_mut().find(|p| p.pd == pd)?.package_dirs = Some(dirs.clone());
+    Some(dirs)
+}
+
+/// The folder of a package that stands for a path below drive C, and the rest
+/// of that path. The longer Windows folders come first.
+fn virtual_folder(path: &str) -> Option<(&'static str, &str)> {
+    const FOLDERS: [(&str, &str); 6] = [
+        ("/Program Files/Common Files/", "ProgramFilesCommonX64"),
+        ("/Program Files (x86)/Common Files/", "ProgramFilesCommonX86"),
+        ("/Program Files/", "ProgramFilesX64"),
+        ("/Program Files (x86)/", "ProgramFilesX86"),
+        ("/Windows/System32/", "System"),
+        ("/Windows/SysWOW64/", "SystemX86"),
+    ];
+    FOLDERS.iter().find_map(|(real, name)| {
+        let start = path.get(..real.len())?;
+        (start.eq_ignore_ascii_case(real) && path.len() > real.len()).then(|| (*name, &path[real.len()..]))
+    })
+}
+
+/// A program of a package also sees the files that the package keeps for the
+/// folders of Windows. A file that is really there comes first.
+#[cfg(not(test))]
+pub(super) fn view(native: String) -> String {
+    use crate::fs::vfs;
+    use super::{WXE_DRIVE_C_ROOT, WXE_PROCESSES};
+    let Some((folder, rest)) = native.strip_prefix(WXE_DRIVE_C_ROOT).and_then(virtual_folder) else {
+        return native;
+    };
+    if !matches!(vfs::lstat(&native), Err(vfs::FsError::NotFound)) {
+        return native;
+    }
+    let Some(pd) = super::current_process_pd() else { return native };
+    let app = {
+        let table = WXE_PROCESSES.lock();
+        table.iter().find(|p| p.pd == pd).map(|p| p.app_dir.clone())
+    };
+    let base = app.and_then(|app| directories(pd, &app))
+        .and_then(|dirs| Some(String::from(dirs.last()?.strip_suffix("/System")?)));
+    let Some(base) = base else { return native };
+    let inside = format!("{base}/{folder}/{rest}");
+    match vfs::lstat(&inside) {
+        Ok(st) if !st.is_symlink => inside,
+        _ => native,
+    }
+}
+
 #[cfg(not(test))]
 pub(super) fn find(pd: u64, app: &str, dll: &str) -> Option<String> {
-    use super::WXE_PROCESSES;
     if !component(dll)
         || !dll.ends_with(".dll")
         || dll == "ntdll.dll"
@@ -169,21 +231,8 @@ pub(super) fn find(pd: u64, app: &str, dll: &str) -> Option<String> {
     {
         return None;
     }
-    // load_plugin serializes lookups. Release the process table before I/O.
-    let (dirs, image) = {
-        let table = WXE_PROCESSES.lock();
-        let process = table.iter().find(|p| p.pd == pd)?;
-        (process.package_dirs.clone(), process.image_path.clone())
-    };
-    let dirs = match dirs {
-        Some(dirs) => dirs,
-        None => {
-            let dirs = discover(app, &image).unwrap_or_default();
-            let mut table = WXE_PROCESSES.lock();
-            table.iter_mut().find(|p| p.pd == pd)?.package_dirs = Some(dirs.clone());
-            dirs
-        }
-    };
+    // load_plugin serializes lookups.
+    let dirs = directories(pd, app)?;
     let mut found = None;
     for dir in dirs {
         let path = format!("{dir}/{dll}");
@@ -217,6 +266,14 @@ mod tests {
         }
         assert!(m.namespace && m.app && !m.invalid);
         assert_eq!(m.dirs, ["Acme Shared"]);
+    }
+    #[test]
+    fn folders_of_windows() {
+        assert_eq!(virtual_folder("/program files/common files/A/b.dll"), Some(("ProgramFilesCommonX64", "A/b.dll")));
+        assert_eq!(virtual_folder("/Program Files (x86)/A/b.dll"), Some(("ProgramFilesX86", "A/b.dll")));
+        assert_eq!(virtual_folder("/Windows/System32/x.ocx"), Some(("System", "x.ocx")));
+        assert_eq!(virtual_folder("/Program Files/"), None);
+        assert_eq!(virtual_folder("/Users/Default/x"), None);
     }
     #[test]
     fn unrelated_images_and_unsupported_markup() {
