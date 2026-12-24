@@ -285,6 +285,13 @@ fn to_property_key(vm: &mut Vm, val: &JsValue) -> Option<String> {
 // ═══════════════════════════════════════════════════════════
 
 pub fn object_has_own_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    // The usual question needs neither a copy of the name nor its hash.
+    if let (Some(JsValue::String(key)), JsValue::Object(object)) = (args.first(), &vm.current_this) {
+        let object = object.borrow();
+        if object.internal_tag.is_none() && object.view.is_none() && object.primitive_value.is_none() {
+            return JsValue::Bool(object.properties.get_key(key).is_some());
+        }
+    }
     let key = match args.first() {
         Some(v) => match to_property_key(vm, v) {
             Some(k) => k,

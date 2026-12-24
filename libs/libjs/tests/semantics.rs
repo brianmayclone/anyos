@@ -347,6 +347,23 @@ fn regular_expressions_know_every_unicode_property() {
 }
 
 #[test]
+fn own_properties_are_told_from_inherited_ones() {
+    let mut engine = libjs::JsEngine::new();
+    let result = engine.eval(
+        "var y=Symbol('y'), o=Object.create({up:1},{get:{get:function(){throw 1}},u:{value:undefined}}); o[y]=1; o[3]=1;\
+         var has=Object.prototype.hasOwnProperty, r=[];\
+         ['up','get','u','3','toString','no'].forEach(function(k){r.push(has.call(o,k))});\
+         r.push(has.call(o,y), has.call(o,Symbol('y')), has.call(o,3), has.call(new String('ab'),'1'),\
+         has.call(new String('ab'),'length'), has.call(new String('ab'),'2'), has.call(new Uint8Array(2),'1'), has.call(new Uint8Array(2),'2'));\
+         delete o.u; delete o[3]; r.push(has.call(o,'u'), has.call(o,3)); r.join()",
+    );
+    assert_eq!(
+        result.to_js_string(),
+        "false,true,true,true,false,false,true,false,true,true,true,false,true,false,true,false"
+    );
+}
+
+#[test]
 fn objects_behind_a_proxy_without_traps_behave_like_themselves() {
     let setup = "const t={a:1},p=new Proxy(t,{});";
     for (code, expected) in [
