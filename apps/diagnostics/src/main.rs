@@ -126,8 +126,8 @@ struct AppState {
     bench: BenchState,
     stress: StressState,
     hz: u32,
-    btn_start: anyui::Button,
-    btn_stress: anyui::Button,
+    btn_start: anyui::IconButton,
+    btn_stress: anyui::IconButton,
     lbl_line1: anyui::Label,
     lbl_line2: anyui::Label,
     lbl_stat1: anyui::Label,
@@ -373,6 +373,10 @@ fn bench_process_spawn(state: &mut BenchState, hz: u32) {
     state.add("Spawn /bin/ls", avg, iters);
 }
 
+fn symbol(button: &anyui::IconButton, name: &str) {
+    button.set_system_icon(name, anyui::IconType::Outline, colors().text, 16);
+}
+
 // ── Stress iteration ────────────────────────────────────────────────────────
 
 fn stress_iteration(_hz: u32) -> (u32, u32) {
@@ -537,8 +541,9 @@ fn update_ui() {
             a.progress.set_size(0, 0);
             a.grid.set_size(0, 0);
             a.btn_start.set_text(i18n::t("Start"));
+            symbol(&a.btn_start, "player-play");
             a.btn_stress.set_text(i18n::t("Stress Test"));
-            a.btn_stress.set_size(130, 28);
+            a.btn_stress.set_size(150, 28);
         }
         Mode::Bench => {
             let cur = a.bench.current_test;
@@ -574,8 +579,9 @@ fn update_ui() {
             a.grid.set_size(WIN_W.saturating_sub(20), 300);
             populate_grid(&a.grid, &a.bench);
             a.btn_start.set_text(i18n::t("Re-run"));
+            symbol(&a.btn_start, "refresh");
             a.btn_stress.set_text(i18n::t("Stress Test"));
-            a.btn_stress.set_size(130, 28);
+            a.btn_stress.set_size(150, 28);
         }
         Mode::Stress => {
             let elapsed = ticks_to_sec(ticks_now().wrapping_sub(a.stress.start_tick), a.hz);
@@ -621,6 +627,7 @@ fn update_ui() {
             a.progress.set_state((a.stress.iterations % 100) as u32);
             a.grid.set_size(0, 0);
             a.btn_start.set_text(i18n::t("Stop"));
+            symbol(&a.btn_start, "player-stop");
             a.btn_stress.set_size(0, 0);
         }
         Mode::StressDone => {
@@ -668,8 +675,9 @@ fn update_ui() {
             a.progress.set_size(0, 0);
             a.grid.set_size(0, 0);
             a.btn_start.set_text(i18n::t("Re-run"));
+            symbol(&a.btn_start, "refresh");
             a.btn_stress.set_text(i18n::t("Stress Test"));
-            a.btn_stress.set_size(130, 28);
+            a.btn_stress.set_size(150, 28);
         }
     }
 }
@@ -691,11 +699,15 @@ fn main() {
     toolbar.set_color(colors().toolbar_bg);
     toolbar.set_padding(12, 8, 12, 8);
 
-    let btn_start = toolbar.add_button(i18n::t("Start"));
-    btn_start.set_size(110, 28);
+    let btn_start = toolbar.add_icon_button(i18n::t("Start"));
+    btn_start.set_centered(true);
+    symbol(&btn_start, "player-play");
+    btn_start.set_size(120, 28);
 
-    let btn_stress = toolbar.add_button(i18n::t("Stress Test"));
-    btn_stress.set_size(130, 28);
+    let btn_stress = toolbar.add_icon_button(i18n::t("Stress Test"));
+    btn_stress.set_centered(true);
+    symbol(&btn_stress, "activity");
+    btn_stress.set_size(150, 28);
 
     win.add(&toolbar);
 

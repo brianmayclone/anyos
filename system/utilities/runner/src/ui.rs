@@ -86,6 +86,12 @@ pub fn build() {
         on_catchup_tick();
     });
 
+    // A click elsewhere closes the search, but never a running task.
+    win.on_blur(|_| {
+        if !state::get().task_active {
+            crate::task::cancel();
+        }
+    });
     win.on_close(|_| {
         crate::task::cancel();
     });

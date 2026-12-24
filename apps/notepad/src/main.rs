@@ -117,22 +117,27 @@ fn main() {
     status_panel.set_dock(anyui::DOCK_BOTTOM);
 
     let status_file = anyui::Label::new(&display_filename(&initial_path));
-    status_file.set_position(8, 3);
+    status_file.set_dock(anyui::DOCK_FILL);
+    status_file.set_padding(12, 3, 8, 0);
     status_file.set_font_size(11);
     status_file.set_text_color(anyui::theme::colors().text_secondary);
-    status_panel.add(&status_file);
 
     let status_cursor = anyui::Label::new(&format!("{} 1, {} 1", i18n::t("Ln"), i18n::t("Col")));
-    status_cursor.set_position(350, 3);
+    status_cursor.set_dock(anyui::DOCK_RIGHT);
+    status_cursor.set_size(150, 22);
+    status_cursor.set_padding(0, 3, 0, 0);
     status_cursor.set_font_size(11);
     status_cursor.set_text_color(anyui::theme::colors().text_secondary);
-    status_panel.add(&status_cursor);
 
     let status_encoding = anyui::Label::new("UTF-8");
-    status_encoding.set_position(550, 3);
+    status_encoding.set_dock(anyui::DOCK_RIGHT);
+    status_encoding.set_size(60, 22);
+    status_encoding.set_padding(0, 3, 0, 0);
     status_encoding.set_font_size(11);
     status_encoding.set_text_color(anyui::theme::colors().text_secondary);
     status_panel.add(&status_encoding);
+    status_panel.add(&status_cursor);
+    status_panel.add(&status_file);
 
     win.add(&status_panel);
 
@@ -353,7 +358,7 @@ fn save_current() {
 
 fn save_as() {
     let default = if app().file_path.is_empty() {
-        "untitled.txt"
+        anyos_std::i18n::t("untitled.txt")
     } else {
         basename(&app().file_path)
     };
