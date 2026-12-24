@@ -5,22 +5,22 @@ use crate::kunit::TestContext;
 use crate::sync::spinlock::Spinlock;
 use alloc::format;
 
-const DISK: u8 = 29;
+pub(super) const DISK: u8 = 29;
 const HEAP: u32 = 32;
 const CLUSTERS: u32 = 500;
 const SECTORS: u32 = HEAP + CLUSTERS * 8;
 const FILES: usize = 6;
 
-struct Disk {
-    stored: Vec<u8>,
-    log: Vec<(u32, [u8; 512])>,
-    flushes: u32,
+pub(super) struct Disk {
+    pub(super) stored: Vec<u8>,
+    pub(super) log: Vec<(u32, [u8; 512])>,
+    pub(super) flushes: u32,
 }
 
-static MEDIUM: Spinlock<Disk> = Spinlock::new(Disk { stored: Vec::new(), log: Vec::new(), flushes: 0 });
+pub(super) static MEDIUM: Spinlock<Disk> = Spinlock::new(Disk { stored: Vec::new(), log: Vec::new(), flushes: 0 });
 pub(super) static TORN: AtomicU64 = AtomicU64::new(0);
 
-fn read(_: u8, lba: u32, count: u32, out: &mut [u8]) -> bool {
+pub(super) fn read(_: u8, lba: u32, count: u32, out: &mut [u8]) -> bool {
     let disk = MEDIUM.lock();
     let start = lba as usize * 512;
     let len = count as usize * 512;
@@ -32,7 +32,7 @@ fn read(_: u8, lba: u32, count: u32, out: &mut [u8]) -> bool {
     true
 }
 
-fn write(_: u8, lba: u32, count: u32, data: &[u8]) -> bool {
+pub(super) fn write(_: u8, lba: u32, count: u32, data: &[u8]) -> bool {
     let mut disk = MEDIUM.lock();
     for i in 0..count {
         disk.log.push((lba + i, data[i as usize * 512..][..512].try_into().unwrap()));
@@ -44,7 +44,7 @@ pub(super) fn flushed(id: u8) {
     if id == DISK { store(|| true); }
 }
 
-fn store(mut keep: impl FnMut() -> bool) {
+pub(super) fn store(mut keep: impl FnMut() -> bool) {
     let mut disk = MEDIUM.lock();
     for (lba, data) in core::mem::take(&mut disk.log) {
         if keep() { disk.stored[lba as usize * 512..][..512].copy_from_slice(&data); }
@@ -52,7 +52,7 @@ fn store(mut keep: impl FnMut() -> bool) {
     disk.flushes += 1;
 }
 
-fn format() {
+pub(super) fn format() {
     let mut image = vec![0u8; SECTORS as usize * 512];
     image[..11].copy_from_slice(b"\xeb\x76\x90EXFAT   ");
     image[72..80].copy_from_slice(&(SECTORS as u64).to_le_bytes());
@@ -70,9 +70,9 @@ fn format() {
     crate::fs::blockcache::invalidate_disk(DISK);
 }
 
-struct Random(u64);
+pub(super) struct Random(pub(super) u64);
 impl Random {
-    fn below(&mut self, n: usize) -> usize {
+    pub(super) fn below(&mut self, n: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -80,11 +80,11 @@ impl Random {
     }
 }
 
-fn content(file: usize) -> Vec<u8> {
+pub(super) fn content(file: usize) -> Vec<u8> {
     (0..700 + file * 3100).map(|i| (i * 7 + file * 31 + (i >> 9)) as u8).collect()
 }
 
-fn inode_of(fs: &ExFatFs, dir: u32, name: &str) -> Result<(u32, u64, Option<u32>), FsError> {
+pub(super) fn inode_of(fs: &ExFatFs, dir: u32, name: &str) -> Result<(u32, u64, Option<u32>), FsError> {
     match fs.lookup_in_dir(dir, name) {
         Ok((inode, _, size, ..)) => Ok((inode, size, None)),
         Err(FsError::HardLink(id)) => {
@@ -330,7 +330,7 @@ fn across_clusters() -> Result<(), FsError> {
     format();
     let mut fs = ExFatFs::new(DISK as u32, 0)?;
     let dir = fs.create_dir(fs.root_cluster, "d")?;
-    for name in ["change", "mode", "rename", "Case", "delete", "link"] {
+    for name in ["change", "mode", "rename", "Case", "replace", "delete", "link"] {
         // 42 sets of three entries leave two unused ones in a cluster.
         while fs.read_dir(dir)?.len() < 42 {
             let filler = format!("file{}", fs.read_dir(dir)?.len());
@@ -378,6 +378,14 @@ fn across_clusters() -> Result<(), FsError> {
                 fs.rename_entry(dir, name, dir, last)?;
                 fs.dir_cache_clear_dir(dir);
                 if !fs.read_dir(dir)?.iter().any(|e| e.name == last) { return Err(FsError::NotFound); }
+            }
+            "replace" => {
+                fs.create_file(fs.root_cluster, "new")?;
+                let (inode, size) = fs.write_file(0, 0, &content(2), 0)?;
+                fs.update_entry(fs.root_cluster, "new", size, inode)?;
+                fs.rename_entry(fs.root_cluster, "new", dir, name)?;
+                fs.dir_cache_clear_dir(dir);
+                if fs.lookup_in_dir(dir, name)?.2 != size { return Err(FsError::IoError); }
             }
             "link" => {
                 fs.move_to_store(dir, name)?;

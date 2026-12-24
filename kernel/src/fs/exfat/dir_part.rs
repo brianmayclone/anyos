@@ -17,6 +17,12 @@ fn is_cut(data: &[u8]) -> bool {
     at > data.len()
 }
 
+impl DirPart {
+    pub(super) fn cluster(&self) -> u32 {
+        self.clusters[0]
+    }
+}
+
 impl ExFatFs {
     pub(super) fn read_dir_part(&self, cluster: u32) -> Result<DirPart, FsError> {
         let size = self.cluster_size() as usize;

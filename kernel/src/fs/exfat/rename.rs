@@ -1,0 +1,254 @@
+//! Renaming. The new name is stored before the old one disappears, and the
+//! clusters of a replaced file are released last. A failure therefore keeps
+//! both files, and an interruption keeps the renamed one.
+use super::dir_part::DirPart;
+use super::*;
+
+/// An entry set where it lies in its directory.
+struct Place {
+    part: DirPart,
+    found: FoundEntry,
+}
+
+impl Place {
+    fn range(&self) -> core::ops::Range<usize> {
+        let at = self.found.file_entry_offset;
+        at..at + (1 + self.found.secondary_count as usize) * 32
+    }
+
+    fn is(&self, other: &Place) -> bool {
+        self.part.cluster() == other.part.cluster() && self.range() == other.range()
+    }
+
+    /// A disk stores a sector completely or not at all.
+    fn in_one_sector(&self) -> bool {
+        let range = self.range();
+        range.start / 512 == (range.end - 1) / 512
+    }
+
+    /// Put a set here that is not longer than the present one.
+    fn put(&mut self, set: &[u8]) {
+        let range = self.range();
+        let old = &mut self.part.data[range];
+        old[..set.len()].copy_from_slice(set);
+        old[set.len()..].iter_mut().step_by(32).for_each(|kind| *kind &= 0x7f);
+    }
+
+    fn clear(&mut self) {
+        self.put(&[]);
+    }
+}
+
+impl ExFatFs {
+    fn place(&self, dir: u32, name: &str) -> Result<Place, FsError> {
+        let mut cur = dir;
+        loop {
+            let part = self.read_dir_part(cur)?;
+            if let Some(found) = self.find_entry_in_buf(&part.data, name) {
+                return Ok(Place { part, found });
+            }
+            cur = self.next_cluster(cur).ok_or(FsError::NotFound)?;
+        }
+    }
+
+    /// Change a directory. After an error the previous content is back.
+    fn change(&mut self, place: &mut Place, edit: impl FnOnce(&mut Place)) -> Result<(), FsError> {
+        let before = place.part.data.clone();
+        edit(place);
+        let result = self.write_dir_part(&place.part);
+        if result.is_err() {
+            place.part.data = before;
+            let _ = self.write_dir_part(&place.part);
+        }
+        self.metadata_dirty = true;
+        result
+    }
+
+    /// Rename (move) a file or directory. Replaces an existing target.
+    pub fn rename_entry(
+        &mut self, old_parent: u32, old_name: &str, new_parent: u32, new_name: &str,
+    ) -> Result<(), FsError> {
+        if old_parent == new_parent && old_name == new_name {
+            return Ok(());
+        }
+        let mut source = self.place(old_parent, old_name)?;
+        let found = source.found;
+        if found.unwritten || self.pinned_swap.contains(&found.first_cluster) {
+            return Err(FsError::PermissionDenied);
+        }
+        let utf16 = Self::validate_name_utf16_len(new_name)?;
+        let target = match self.lookup_in_dir(new_parent, new_name) {
+            Err(FsError::NotFound) => None,
+            Ok(_) | Err(FsError::HardLink(_)) => {
+                // The same entry if only the case of the name changes.
+                Some(self.place(new_parent, new_name)?).filter(|target| !target.is(&source))
+            }
+            Err(e) => return Err(e),
+        };
+        if let Some(target) = &target {
+            // Two names of one file: POSIX requires that nothing happens.
+            if found.link().is_some() && found.link() == target.found.link() {
+                return Ok(());
+            }
+            self.check_replace(&target.found)?;
+        }
+        let same_name = target.is_none() && old_parent == new_parent
+            && Self::names_equal_utf16(&Self::encode_name_utf16(old_name), &utf16);
+        if found.link().is_some() {
+            // An interruption can leave both names. The next mount counts them.
+            self.begin_link_change()?;
+            source = self.place(old_parent, old_name)?;
+        }
+
+        let (set, entry) = self.renamed_set(&source, &utf16)?;
+        if let Some(target) = target {
+            return self.replace(source, old_parent, old_name, target, new_parent, new_name, &set, entry);
+        }
+        let fits = old_parent == new_parent && set.len() <= source.range().len();
+        if !(fits && (same_name || source.in_one_sector())) {
+            match self.insert_entry_set(new_parent, new_name, &set, entry) {
+                Ok(()) => return self.leave_old_name(old_parent, old_name, new_parent, new_name),
+                Err(FsError::NoSpace) if fits => {}
+                Err(e) => return Err(e),
+            }
+        }
+        self.change(&mut source, |place| place.put(&set))?;
+        self.dir_cache_remove(old_parent, old_name);
+        self.dir_cache_insert(
+            new_parent, new_name, FoundEntry { file_entry_offset: found.file_entry_offset, ..entry },
+        );
+        Ok(())
+    }
+
+    fn check_replace(&self, target: &FoundEntry) -> Result<(), FsError> {
+        if self.pinned_swap.contains(&target.first_cluster) {
+            return Err(FsError::PermissionDenied);
+        }
+        if target.attributes & ATTR_DIRECTORY != 0 && target.first_cluster >= 2
+            && Self::dir_raw_has_active_entries(&self.read_dir_raw(target.first_cluster)?)
+        {
+            return Err(FsError::DirectoryNotEmpty);
+        }
+        Ok(())
+    }
+
+    /// The entry set of the source with another name. Attributes, ownership,
+    /// times and the valid length stay as they are.
+    fn renamed_set(&mut self, source: &Place, name: &[u16]) -> Result<(Vec<u8>, FoundEntry), FsError> {
+        let found = source.found;
+        let old = &source.part.data[source.range()];
+        // Do not trust that a file without FAT links is still contiguous: a
+        // reader would follow a missing chain or read foreign clusters.
+        let chained = found.contiguous && found.first_cluster >= 2 && found.data_length > 0;
+        if chained {
+            self.materialize_contiguous_chain(found.first_cluster, found.data_length)?;
+            self.link_barrier()?;
+        }
+        let contiguous = found.contiguous && !chained;
+        let mut set = Self::build_entry_set_from_utf16(
+            name, found.attributes, found.first_cluster, found.data_length, contiguous,
+            found.uid, found.gid, found.mode,
+        );
+        set[6..25].copy_from_slice(&old[6..25]);
+        set[40..48].copy_from_slice(&old[40..48]);
+        if found.link().is_some() {
+            Self::copy_link(old, &mut set);
+        }
+        let checksum = Self::entry_set_checksum(&set, set.len() / 32);
+        set[2..4].copy_from_slice(&checksum.to_le_bytes());
+        let entry = FoundEntry {
+            contiguous, file_entry_offset: 0, secondary_count: set[1], ..found
+        };
+        Ok((set, entry))
+    }
+
+    /// The new entry exists. Remove the old one, or the new one on failure.
+    fn leave_old_name(
+        &mut self, old_parent: u32, old_name: &str, new_parent: u32, new_name: &str,
+    ) -> Result<(), FsError> {
+        let result = self.link_barrier().and_then(|()| {
+            // Inserting may have changed the same cluster.
+            let mut source = self.place(old_parent, old_name)?;
+            self.change(&mut source, Place::clear)?;
+            self.set_dir_insert_hint(old_parent, source.part.cluster());
+            Ok(())
+        });
+        let (parent, name) = match result {
+            Ok(()) => (old_parent, old_name),
+            Err(_) => (new_parent, new_name),
+        };
+        if result.is_err() {
+            if let Ok(mut added) = self.place(new_parent, new_name) {
+                let _ = self.change(&mut added, Place::clear);
+            }
+        }
+        self.dir_cache_remove(parent, name);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn replace(
+        &mut self, mut source: Place, old_parent: u32, old_name: &str,
+        mut target: Place, new_parent: u32, new_name: &str, set: &[u8], entry: FoundEntry,
+    ) -> Result<(), FsError> {
+        let old = target.found;
+        if let Some(id) = old.link() {
+            self.begin_name_removal(id)?;
+            target = self.place(new_parent, new_name)?;
+            source = self.place(old_parent, old_name)?;
+        }
+        // Other systems can store a set with fewer or more entries.
+        if set.len() > target.range().len() {
+            return Err(FsError::NotSupported);
+        }
+        let before = target.part.data[target.range()].to_vec();
+        let together = source.part.cluster() == target.part.cluster()
+            && source.in_one_sector() && target.in_one_sector()
+            && source.range().start / 512 == target.range().start / 512;
+        if together {
+            let range = source.range();
+            self.change(&mut target, |place| {
+                place.put(set);
+                place.part.data[range].iter_mut().step_by(32).for_each(|kind| *kind &= 0x7f);
+            })?;
+        } else {
+            self.change(&mut target, |place| place.put(set))?;
+            let cleared = self.link_barrier().and_then(|()| {
+                let mut source = self.place(old_parent, old_name)?;
+                self.change(&mut source, Place::clear)
+            });
+            if let Err(e) = cleared {
+                if let Ok(mut target) = self.place(new_parent, new_name) {
+                    // The original set can have been longer than the new one.
+                    let at = target.found.file_entry_offset;
+                    let _ = self.change(&mut target, |place| {
+                        place.part.data[at..at + before.len()].copy_from_slice(&before);
+                    });
+                }
+                self.dir_cache_remove(new_parent, new_name);
+                return Err(e);
+            }
+        }
+        self.dir_cache_remove(old_parent, old_name);
+        self.dir_cache_remove(new_parent, new_name);
+        self.dir_cache_insert(
+            new_parent, new_name, FoundEntry { file_entry_offset: old.file_entry_offset, ..entry },
+        );
+        // From here on the rename has happened. An error can only leave
+        // clusters behind that nothing uses.
+        let released = self.link_barrier().and_then(|()| match old.link() {
+            Some(id) => self.drop_link(id),
+            None => {
+                if old.attributes & ATTR_DIRECTORY != 0 {
+                    self.dir_parents.get_mut().remove(&old.first_cluster);
+                    self.dir_cache_clear_dir(old.first_cluster);
+                }
+                self.free_chain(old.first_cluster, old.contiguous, old.data_length)
+            }
+        });
+        if let Err(e) = released {
+            crate::serial_println!("exFAT: clusters of the replaced '{}' stay in use: {:?}", new_name, e);
+        }
+        Ok(())
+    }
+}

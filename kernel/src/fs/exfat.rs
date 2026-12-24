@@ -7,6 +7,9 @@ pub(crate) mod links;
 #[cfg(feature = "kunit")]
 pub(crate) mod links_test;
 mod overwrite;
+mod rename;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) mod rename_test;
 mod runs;
 mod swap;
 mod timestamps;
@@ -3692,109 +3695,6 @@ impl ExFatFs {
             }
         }
         Ok(cluster)
-    }
-
-    /// Rename (move) a file: remove old entry (keeping clusters), create new entry.
-    pub fn rename_entry(
-        &mut self,
-        old_parent: u32,
-        old_name: &str,
-        new_parent: u32,
-        new_name: &str,
-    ) -> Result<(), FsError> {
-        if old_parent == new_parent && old_name == new_name {
-            return Ok(());
-        }
-
-        // Find old entry to get metadata
-        let raw = self.read_dir_raw(old_parent)?;
-        let found = self
-            .find_entry_in_buf(&raw, old_name)
-            .ok_or(FsError::NotFound)?;
-        if found.unwritten || self.pinned_swap.contains(&found.first_cluster) {
-            return Err(FsError::PermissionDenied);
-        }
-        let cluster = found.first_cluster;
-        let size = found.data_length;
-        let new_name_utf16 = Self::validate_name_utf16_len(new_name)?;
-        let contiguous = found.contiguous;
-        let src = found.file_entry_offset;
-
-        // Only the case changes: the new name already finds this very entry,
-        // which must not be deleted as the target.
-        let same_name = old_parent == new_parent
-            && self.find_entry_in_buf(&raw, new_name).is_some_and(|entry| entry.file_entry_offset == src);
-        match self.lookup_in_dir(new_parent, new_name) {
-            _ if same_name => {}
-            // Two names of one file: POSIX requires that nothing happens.
-            Err(FsError::HardLink(id)) if found.link() == Some(id) => return Ok(()),
-            Ok(_) | Err(FsError::HardLink(_)) => self.delete_file(new_parent, new_name)?,
-            _ => {}
-        }
-
-        if let Some(id) = found.link() {
-            if !same_name {
-                return self.rename_link(id, old_parent, old_name, new_parent, new_name);
-            }
-            self.begin_link_change()?;
-        }
-        // Delete old directory entries WITHOUT freeing cluster chain
-        let mut cur = old_parent;
-        loop {
-            let mut part = self.read_dir_part(cur)?;
-            let cbuf = &mut part.data;
-            if let Some(f) = self.find_entry_in_buf(cbuf, old_name) {
-                let total = 1 + f.secondary_count as usize;
-                let off = f.file_entry_offset;
-                for e in 0..total {
-                    let eoff = off + e * 32;
-                    if eoff < cbuf.len() {
-                        cbuf[eoff] &= 0x7F; // clear InUse bit
-                    }
-                }
-                self.write_dir_part(&part)?;
-                self.dir_cache_remove(old_parent, old_name);
-                self.set_dir_insert_hint(old_parent, cur);
-                break;
-            }
-            match self.next_cluster(cur) {
-                Some(next) => cur = next,
-                None => return Err(FsError::NotFound),
-            }
-        }
-        // A NoFatChain (contiguous) source carries no FAT links. Propagating
-        // the contiguous flag is only safe if the clusters are still physically
-        // contiguous; rather than trust that, materialize a real FAT chain and
-        // store the renamed entry as a normal FAT-backed file. This prevents a
-        // reader from either following a non-existent chain (truncated reads,
-        // "file too short") or walking start..start+n that is no longer
-        // contiguous (garbage / "Invalid archive member header").
-        let store_contiguous = if contiguous && cluster >= 2 && size > 0 {
-            self.materialize_contiguous_chain(cluster, size)?;
-            false
-        } else {
-            contiguous
-        };
-
-        // Preserve attributes (including symlinks), ownership and all timestamp
-        // bytes in the original write, without a second directory scan or I/O.
-        let mut set = Self::build_entry_set_from_utf16(
-            &new_name_utf16, found.attributes, cluster, size, store_contiguous,
-            found.uid, found.gid, found.mode,
-        );
-        set[6..25].copy_from_slice(&raw[src + 6..src + 25]);
-        if found.link().is_some() {
-            Self::copy_link(&raw[src..], &mut set);
-        }
-        let checksum = Self::entry_set_checksum(&set, set.len() / 32);
-        set[2..4].copy_from_slice(&checksum.to_le_bytes());
-        let entry = FoundEntry {
-            contiguous: store_contiguous,
-            file_entry_offset: 0,
-            secondary_count: set[1],
-            ..found
-        };
-        self.insert_entry_set(new_parent, new_name, &set, entry)
     }
 
     /// Delete a file or directory and free its cluster chain.

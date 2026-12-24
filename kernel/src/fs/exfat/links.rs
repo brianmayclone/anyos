@@ -447,17 +447,6 @@ impl ExFatFs {
         new[48..52].copy_from_slice(&old[48..52]);
     }
 
-    /// The object can have a single name. Store the new one before the old one
-    /// disappears, so that an interruption leaves at least one of them.
-    pub(super) fn rename_link(
-        &mut self, id: u32, old_dir: u32, old_name: &str, dir: u32, name: &str,
-    ) -> Result<(), FsError> {
-        self.add_name(old_dir, old_name, dir, name)?;
-        self.link_barrier()?;
-        self.forget_entry(old_dir, old_name)?;
-        self.change_count(id, -1).map(|_| ())
-    }
-
     /// Programs create a file under a temporary name, link the final one and
     /// remove the first. The removal must not be stored before the link.
     pub(super) fn begin_name_removal(&mut self, id: u32) -> Result<(), FsError> {
