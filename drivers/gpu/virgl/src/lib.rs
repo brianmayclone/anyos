@@ -17,6 +17,7 @@ mod abi;
 mod compose;
 mod targets;
 mod paths;
+mod render_textures;
 use targets::Target;
 
 use alloc::vec::Vec;
@@ -188,6 +189,10 @@ struct VirglState {
     sampler_states: [u32; 5],
 
     samplers: samplers::Bindings,
+    /// Sampler states by their first word.
+    wrapped_samplers: Vec<(u32, u32)>,
+    /// Color and depth texture being drawn into, zeros for the main target.
+    target: (u32, u32),
 
     // Shadow mapping state
     shadow_color_res_id: u32,
@@ -441,6 +446,8 @@ fn init_device(width: u32, height: u32, color_format: u32) -> u32 {
             tex_cache: Vec::new(),
             sampler_states,
             samplers: samplers::Bindings::default(),
+            wrapped_samplers: Vec::new(),
+            target: (0, 0),
             shadow_color_res_id: 0,
             shadow_color_surface_h: 0,
             shadow_depth_res_id: 0,
@@ -522,6 +529,8 @@ pub extern "C" fn drv_resize(width: u32, height: u32) -> u32 {
     if s.shadow_active || s.cmd.submit() != 0 {
         return 0;
     }
+    // A failure below leaves the old main target bound, never a texture.
+    if s.target != (0, 0) { render_textures::bind_main(s); }
     let previous = Target {
         width: s.width, height: s.height, color: s.color_res_id, depth: s.depth_res_id,
         color_view: s.color_surface_handle, depth_view: s.depth_surface_handle,
@@ -1367,6 +1376,9 @@ pub extern "C" fn drv_release_texture(gl_tex_id: u32) {
     let s = state();
     if gl_tex_id == 0 { return; }
     let Some(index) = s.tex_cache.iter().position(|t| t.id == gl_tex_id) else { return; };
+    if s.target.0 == gl_tex_id || s.target.1 == gl_tex_id {
+        render_textures::bind_main(s);
+    }
     let texture = &mut s.tex_cache[index];
     texture.release(&mut s.cmd, &mut s.samplers);
     if !s.cmd.flush() {
@@ -1561,6 +1573,7 @@ pub extern "C" fn drv_shadow_end() {
     let s = state();
     if !s.shadow_active { return; }
 
+    s.target = (0, 0);
     // Restore main framebuffer: 1 color buffer + depth
     s.cmd.push_cmd(VIRGL_CCMD_SET_FRAMEBUFFER_STATE, 0, 3);
     s.cmd.push(1); // nr_cbufs = 1

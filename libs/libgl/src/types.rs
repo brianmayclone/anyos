@@ -161,6 +161,11 @@ pub const GL_CCW: GLenum = 0x0901;
 
 pub const GL_FRAMEBUFFER: GLenum = 0x8D40;
 pub const GL_RENDERBUFFER: GLenum = 0x8D41;
+pub const GL_FRAMEBUFFER_UNSUPPORTED: GLenum = 0x8CDD;
+pub const GL_HALF_FLOAT: GLenum = 0x140B;
+pub const GL_HALF_FLOAT_OES: GLenum = 0x8D61;
+pub const GL_RGBA16F: GLenum = 0x881A;
+pub const GL_TEXTURE_MAX_LEVEL: GLenum = 0x813D;
 pub const GL_COLOR_ATTACHMENT0: GLenum = 0x8CE0;
 pub const GL_DEPTH_ATTACHMENT: GLenum = 0x8D00;
 pub const GL_STENCIL_ATTACHMENT: GLenum = 0x8D20;

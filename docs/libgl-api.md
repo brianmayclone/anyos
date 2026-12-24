@@ -566,6 +566,14 @@ pub fn flush();
 pub fn finish();
 ```
 
+#### Drawing into textures
+
+`tex_storage_2d(internal_format, format, width, height)` creates a texture without pixels. With `GL_RGBA`, `GL_RGBA16F` or `GL_DEPTH_COMPONENT` it can be attached to a framebuffer, drawn into and sampled by the next pass. Ask `check_framebuffer_status` before using it: a graphics driver without `drv_target_create_v1` and `drv_target_bind_v1` answers `GL_FRAMEBUFFER_UNSUPPORTED`. The VirGL driver has them. The software rasterizer stores `GL_RGBA16F` with 8 bits per channel.
+
+Row zero of a rendered texture is its top row, so a full screen pass samples at `v = 0.5 - 0.5 * y`. A texture cannot be an input of the pass that fills it. `glReadPixels` reads the main target.
+
+On drivers with `drv_upload_mips_v1`, `generate_mipmap` also provides the smaller levels to the graphics card. `GL_TEXTURE_MAX_LEVEL` limits them, for example in an atlas whose tiles must not run together.
+
 ### FXAA & Backend Selection
 
 ```rust

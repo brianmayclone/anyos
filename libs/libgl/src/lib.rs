@@ -34,6 +34,7 @@ pub mod svga3d;
 pub mod drv_loader;
 pub mod physics;
 pub mod shadow;
+pub mod targets;
 mod syscall;
 
 use types::*;
@@ -607,6 +608,7 @@ pub extern "C" fn glClear(mask: GLbitfield) {
     let c = ctx();
 
     // Hardware clear via loaded driver
+    if !targets::sync(c) { c.set_error(0x0506); return; }
     if unsafe { USE_HW_BACKEND } {
         if let Some(drv) = drv_loader::drv() {
             (drv.drv_clear)(mask, c.clear_r, c.clear_g, c.clear_b, c.clear_a, c.clear_depth);
@@ -720,11 +722,15 @@ pub extern "C" fn glBindTexture(target: GLenum, texture: GLuint) {
 pub extern "C" fn glTexImage2D(
     target: GLenum, _level: GLint, internal_format: GLint,
     width: GLsizei, height: GLsizei, _border: GLint,
-    format: GLenum, _type: GLenum, data: *const GLvoid,
+    format: GLenum, typ: GLenum, data: *const GLvoid,
 ) {
     flush_pending_sw_draws();
     let c = ctx();
     if target != GL_TEXTURE_2D { c.set_error(GL_INVALID_ENUM); return; }
+    // Half floats exist only as targets to draw into, not as an upload.
+    let half_float = internal_format as GLenum == GL_RGBA16F
+        || matches!(typ, GL_HALF_FLOAT | GL_HALF_FLOAT_OES);
+    if half_float && !data.is_null() { c.set_error(GL_INVALID_OPERATION); return; }
     let unit = c.active_texture_unit as usize;
     if unit >= state::MAX_TEXTURE_UNITS { return; }
     let tex_id = c.bound_textures[unit];
@@ -752,7 +758,7 @@ pub extern "C" fn glTexImage2D(
         release(tex_id);
     }
     c.textures.tex_image_2d(tex_id, width as u32, height as u32, format, data_slice);
-    let _ = internal_format;
+    if let Some(t) = c.textures.get_mut(tex_id) { t.half_float = half_float; }
 }
 
 /// Update a byte-format rectangle of the base texture, respecting row
@@ -803,6 +809,7 @@ pub extern "C" fn glTexParameteri(target: GLenum, pname: GLenum, param: GLint) {
             GL_TEXTURE_MAG_FILTER => tex.mag_filter = param as u32,
             GL_TEXTURE_WRAP_S => tex.wrap_s = param as u32,
             GL_TEXTURE_WRAP_T => tex.wrap_t = param as u32,
+            GL_TEXTURE_MAX_LEVEL => tex.max_level = param.max(0) as usize,
             _ => {}
         }
     }
@@ -833,6 +840,12 @@ pub extern "C" fn glGenerateMipmap(target: GLenum) {
     let tex_id = c.bound_textures[unit];
     if tex_id != 0 {
         c.textures.generate_mipmaps(tex_id);
+        // The next draw uploads the texture again, with its levels.
+        if c.textures.get(tex_id).is_some_and(|t| !t.rendered) {
+            if let Some(release) = drv_loader::drv().and_then(|d| d.drv_release_texture) {
+                release(tex_id);
+            }
+        }
     }
 }
 
@@ -1263,6 +1276,17 @@ pub extern "C" fn glFramebufferTexture2D(
         (0, 0)
     };
 
+    // The driver allocates textures for drawing differently. Drop a copy it
+    // may already have for sampling, the next use creates the right one.
+    if let Some(t) = c.textures.get_mut(texture) {
+        if !t.rendered {
+            t.rendered = true;
+            if let Some(release) = drv_loader::drv().and_then(|d| d.drv_release_texture) {
+                release(texture);
+            }
+        }
+    }
+
     if let Some(fbo) = c.fbos.iter_mut().find(|f| f.id == fbo_id) {
         match attachment {
             GL_COLOR_ATTACHMENT0 => {
@@ -1285,8 +1309,10 @@ pub extern "C" fn glCheckFramebufferStatus(_target: GLenum) -> GLenum {
     if c.bound_framebuffer == 0 {
         return GL_FRAMEBUFFER_COMPLETE;
     }
-    if framebuffer::current_target(c).is_some() {
-        GL_FRAMEBUFFER_COMPLETE
+    if !targets::available() {
+        GL_FRAMEBUFFER_UNSUPPORTED
+    } else if framebuffer::current_target(c).is_some() {
+        if targets::sync(c) { GL_FRAMEBUFFER_COMPLETE } else { GL_FRAMEBUFFER_UNSUPPORTED }
     } else {
         GL_INVALID_FRAMEBUFFER_OPERATION
     }

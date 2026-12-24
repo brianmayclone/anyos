@@ -8,6 +8,7 @@ mod abi;
 use std::cell::{Cell, RefCell};
 const VIRGL_CCMD_RESOURCE_INLINE_WRITE: u32 = 9;
 const VIRGL_CCMD_SET_SUB_CTX: u32 = 28;
+const VIRGL_OBJECT_SURFACE: u32 = 8;
 const VIRGL_CCMD_DESTROY_SUB_CTX: u32 = 30;
 #[path = "../../drivers/gpu/virgl/src/commands.rs"]
 mod commands;
@@ -387,4 +388,32 @@ fn compute_input_coordinates_are_texels_and_strides_are_bytes() {
         1
     ));
     assert!(cmd.words.is_empty());
+}
+
+#[test]
+fn textures_with_levels_name_all_of_them_and_release_their_surface() {
+    let mut cmd = CmdBuf::new();
+    let mut next = 40;
+    let mut texture = samplers::Texture::new(1, 9, 64, 64);
+    texture.levels = 4;
+    assert_eq!(texture.view(&mut cmd, &mut next), 40);
+    assert_eq!(texture.view(&mut cmd, &mut next), 40);
+    assert_eq!(cmd.words.len(), 7);
+    assert_eq!(cmd.words[5], 3 << 8, "last level");
+    cmd.words.clear();
+    texture.surface = 41;
+    texture.release(&mut cmd, &mut samplers::Bindings::default());
+    assert_eq!(cmd.words, [0x10000 | VIRGL_OBJECT_SAMPLER_VIEW << 8 | VIRGL_CCMD_DESTROY_OBJECT, 40,
+        0x10000 | VIRGL_OBJECT_SURFACE << 8 | VIRGL_CCMD_DESTROY_OBJECT, 41]);
+}
+
+#[test]
+fn sampler_words_follow_the_gl_modes() {
+    let word = samplers::sampler_word;
+    // Repeat, nearest, no levels.
+    assert_eq!(word(0x2600, 0, 0x2600, 0x2901, 0x2901), 2 << 6 | 2 << 11);
+    // Clamp on both axes, linear, no levels.
+    assert_eq!(word(0x2601, 1, 0x2601, 0x812F, 0x812F), 2 | 2 << 3 | 2 << 6 | 1 << 9 | 2 << 11 | 1 << 13);
+    // Blended levels are sharp at flat angles.
+    assert_eq!(word(0x2703, 0x2703, 0x2601, 0x2901, 0x8370), 4 << 3 | 2 << 6 | 1 << 9 | 1 << 11 | 1 << 13 | 8 << 20);
 }
