@@ -58,7 +58,6 @@ struct AppState {
     compact: bool,
     /// Display scale for which the symbols were drawn
     scale: u32,
-    screen: (u32, u32),
     active_idx: usize,
     content_scroll: ui::ScrollView,
     sidebar_scroll_id: u32,
@@ -120,8 +119,7 @@ fn main() {
     };
     let initial = pages.iter().position(|page| page.id == start_page).unwrap_or(0);
 
-    let screen = ui::screen_size();
-    let (width, height) = preferred_size(screen);
+    let (width, height) = preferred_size(ui::screen_size());
     let win = ui::Window::new(t("Settings"), -1, -1, width, height);
 
     // ── Left: Sidebar ───────────────────────────────────────────────
@@ -253,7 +251,6 @@ fn main() {
             empty_id: empty.id(),
             compact: false,
             scale: ui::theme::get_scale_factor(),
-            screen,
             active_idx: initial,
             content_scroll,
             sidebar_scroll_id: sidebar_scroll.id(),
@@ -270,16 +267,9 @@ fn main() {
     resize_navigation(width);
     win.on_resize(|_| {
         let s = app();
-        let screen = ui::screen_size();
-        let mut width = ui::Control::from_id(s.win_id).get_size().0;
-        if s.screen != screen && screen.0 > 0 && screen.1 > 0 {
-            s.screen = screen;
-            let (w, h) = preferred_size(screen);
-            width = w;
-            let win = ui::Window::from_id(s.win_id);
-            win.resize(w, h);
-            win.move_to(((screen.0 - w) / 2) as i32, (screen.1.saturating_sub(h + 62) / 2).max(28) as i32);
-        }
+        // Where a window fits after a change of the resolution is up to the
+        // compositor. Resizing here would undo a maximized window.
+        let width = ui::Control::from_id(s.win_id).get_size().0;
         resize_navigation(width);
         let scale = ui::theme::get_scale_factor();
         if s.scale != scale {

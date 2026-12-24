@@ -232,6 +232,17 @@ fn main() {
     canvas.clear(0xFFFFFFFF);
     desk.add(&canvas);
 
+    // In a large window the sheet lies in the middle.
+    let win_id = win.id();
+    win.on_resize(move |_| {
+        let (w, h) = ui::Control::from_id(win_id).get_size();
+        let middle = |room: u32, sheet: u32| (room.saturating_sub(sheet) / 2).max(20) as i32;
+        app().canvas.set_position(
+            middle(w.saturating_sub(SIDEBAR_W), CANVAS_W),
+            middle(h.saturating_sub(42 + 28), CANVAS_H),
+        );
+    });
+
     // ── Initialize app state ─────────────────────────────────────────
     unsafe {
         APP = Some(PaintApp {
