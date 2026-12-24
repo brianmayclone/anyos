@@ -130,10 +130,25 @@ void main() {
 /// Turn the last line of the sky and water shaders into linear light.
 pub const SKY_END: &str = "gl_FragColor = vec4(sky, 1.0);";
 pub const SKY_LINEAR: &str =
-    "gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0, 1.0);";
+    "float night = clamp(1.0 - dot(uSkyHorizon, vec3(1.2)), 0.0, 1.0);
+    vec3 field = ray * 85.0;
+    vec3 spot = floor(field);
+    float seed = fract(sin(dot(spot, vec3(12.9898, 78.233, 37.719))) * 43758.5);
+    // A star in every fortieth cell, of different brightness.
+    float star = clamp(1.0 - length(field - spot - 0.5) * 3.2, 0.0, 1.0) * clamp((seed - 0.975) * 40.0, 0.0, 1.0);
+    float toward = -dot(ray, uSunDir);
+    float moon = clamp((toward - 0.9986) * 4000.0, 0.0, 1.0);
+    vec3 spots = floor(ray * 160.0);
+    moon *= 0.8 + 0.2 * fract(sin(dot(spots, vec3(39.35, 11.13, 83.15))) * 4375.85);
+    float halo = pow(max(toward, 0.001), 60.0) * 0.05;
+    vec3 dark = vec3(0.008, 0.013, 0.03) + vec3(0.7, 0.8, 1.0) * (star * 1.6 * clamp(ray.y * 5.0, 0.0, 1.0) + halo);
+    dark = dark * (1.0 - cover * 0.7) + vec3(2.6, 2.7, 2.5) * moon * (1.0 - cover * 0.6);
+    gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0);";
 pub const WATER_END: &str = "gl_FragColor = vec4(mix(color, uSkyHorizon, haze), alpha);";
 pub const WATER_LINEAR: &str = "color = mix(color, uSkyHorizon, haze);
-    gl_FragColor = vec4(color * color * 1.25 + uSunColor * glint * glint * uSunOpacity * openSky * 3.0, alpha);";
+    color = color * color * clamp(uBrightness * 2.4, 0.0, 1.25);
+    float moon = clamp(-dot(ray, uSunDir) * 60.0 - 59.0, 0.0, 1.0) * (1.0 - uSunOpacity);
+    gl_FragColor = vec4(color + uSunColor * glint * glint * uSunOpacity * openSky * 3.0 + moon * 0.5, alpha);";
 
 pub const VS_SCREEN: &str = "attribute vec2 aPosition;
 varying vec2 vUv;

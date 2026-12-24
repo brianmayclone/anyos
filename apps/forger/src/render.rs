@@ -22,6 +22,19 @@ fn mat4_identity() -> Mat4 {
 
 /// Full day cycle duration in milliseconds (10 minutes).
 const DAY_CYCLE_MS: u32 = 10 * 60 * 1000;
+/// Length of a day, shorter in demonstrations.
+static DAY_LENGTH_MS: AtomicU32 = AtomicU32::new(DAY_CYCLE_MS);
+/// Phase of the day at `uptime` zero, as a part of 65536.
+static DAY_START: AtomicU32 = AtomicU32::new(65536 / 8);
+
+/// Let a day take `seconds` and begin now, at `hour`.
+pub fn set_day(seconds: u32, hour: f32) {
+    let length = seconds.clamp(10, 86400) * 1000;
+    DAY_LENGTH_MS.store(length, Ordering::Relaxed);
+    let passed = (anyos_std::sys::uptime_ms() % length) as f32 / length as f32;
+    let start = (hour / 24.0 + 1.75 - passed) * 65536.0;
+    DAY_START.store(start as u32 % 65536, Ordering::Relaxed);
+}
 const SUN_VISIBLE_SIZE: f32 = 0.9985;
 const SUN_HIDDEN_SIZE: f32 = 2.0;
 
@@ -37,6 +50,7 @@ mod gpu_shaders;
 mod post;
 use crate::surface;
 use alloc::string::String;
+use core::sync::atomic::{AtomicU32, Ordering};
 use shaders::*;
 
 /// Values only the terrain shader for graphics cards has.
@@ -876,11 +890,14 @@ impl Renderer {
         let mut sky = square(lerp3(sun.sky_top, sun.sky_horizon, 0.5), 1.7);
         let mut bounce = square(sun.sky_horizon, 0.6);
         for (i, tone) in [0.42, 0.58, 1.0].into_iter().enumerate() {
-            light[i] += 0.11 * moon * tone;
-            sky[i] += 0.035 * moon * tone + 0.006;
-            bounce[i] += 0.012 * moon * tone + 0.004;
+            light[i] += 0.26 * moon * tone;
+            sky[i] += 0.085 * moon * tone + 0.006;
+            bounce[i] += 0.03 * moon * tone + 0.004;
         }
-        let fog = square(sun.sky_horizon, 1.25);
+        let mut fog = square(sun.sky_horizon, 1.25);
+        for (f, dark) in fog.iter_mut().zip([0.008, 0.013, 0.03]) {
+            *f += dark * moon;
+        }
         let glow = square(sun.color, 0.55 * sun.visible_opacity);
         gl::uniform3f(self.u_block_sun_dir, dir[0], dir[1], dir[2]);
         gl::uniform3f(self.u_fog_color, fog[0], fog[1], fog[2]);
@@ -993,6 +1010,7 @@ impl Renderer {
     }
 
     pub fn set_view_quality(&mut self, distance: f32) {
+        let distance = if self.post.is_some() { distance * 2.0 } else { distance };
         self.fog_distance = distance;
         self.target_fog_distance = distance;
     }
@@ -1058,7 +1076,10 @@ fn compute_sun_state(day_progress: f32) -> SunState {
 
 fn day_phase(now_ms: u32) -> f32 {
     // Start near midmorning so new sessions have enough sunlight.
-    ((now_ms % DAY_CYCLE_MS + DAY_CYCLE_MS / 8) % DAY_CYCLE_MS) as f32 / DAY_CYCLE_MS as f32
+    let length = DAY_LENGTH_MS.load(Ordering::Relaxed);
+    let start = DAY_START.load(Ordering::Relaxed) as f32 / 65536.0;
+    let phase = (now_ms % length) as f32 / length as f32 + start;
+    if phase >= 1.0 { phase - 1.0 } else { phase }
 }
 
 pub fn compute_sun_debug(now_ms: u32) -> SunDebugInfo {
