@@ -103,6 +103,8 @@ pub(super) struct Pending {
     pub(super) parents: BTreeMap<i64, (Option<i64>, usize)>,
     /// Nodes that got new contents, and the change that did it.
     pub(super) cleared: BTreeMap<i64, usize>,
+    /// Some of these nodes are part of the arena under another number.
+    pub(super) renamed: bool,
 }
 
 impl Query {
@@ -173,6 +175,16 @@ impl Pending {
             AppendChild { .. } | InsertBefore { .. } | RemoveChild { .. } | ReplaceChild { .. }
             | RemoveNode { .. } | SetOuterHTML { .. } | SetInnerHTML { .. } | SetTextContent { .. } => {
                 self.moved = true;
+                let known = |id: i64| id >= 0 || bridge.resolve_node_id(id).is_none();
+                self.renamed |= match change {
+                    AppendChild { parent_id, child_id } | RemoveChild { parent_id, child_id }
+                    | InsertBefore { parent_id, new_child_id: child_id, .. } => !known(*parent_id) || !known(*child_id),
+                    ReplaceChild { parent_id, new_child_id, old_child_id } =>
+                        !known(*parent_id) || !known(*new_child_id) || !known(*old_child_id),
+                    RemoveNode { node_id } | SetOuterHTML { node_id, .. } | SetInnerHTML { node_id, .. }
+                    | SetTextContent { node_id, .. } => !known(*node_id),
+                    _ => false,
+                };
                 return;
             }
             _ => return,

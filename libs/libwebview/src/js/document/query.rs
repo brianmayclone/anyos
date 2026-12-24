@@ -136,19 +136,57 @@ impl<'a> Query<'a> {
         });
         let mut found = committed.chain(created);
         let Some(first) = found.next() else { return Some(None) };
-        if found.next().is_some() || !pending.is_empty() {
+        if found.next().is_some() {
             return None;
         }
-        // Without changes the committed tree is the whole truth.
-        let mut at = usize::try_from(first).ok()?;
-        while at != 0 {
-            let Some(parent) = dom.nodes.get(at)?.parent else { return Some(None) };
-            if dom.tag(parent) == Some(Tag::Template) || dom.is_shadow_root(at) {
-                return Some(None);
+        Some(Self::in_document(bridge, pending, first)?.then_some(first))
+    }
+
+    /// Whether a walk from the document's root arrives at this node. None if
+    /// the recorded changes do not tell.
+    fn in_document(bridge: &super::super::DomBridge, pending: &selector::Pending, node: i64) -> Option<bool> {
+        let dom = bridge.dom();
+        if pending.renamed {
+            return None;
+        }
+        let mut at = node;
+        for _ in 0..=dom.nodes.len() + bridge.virtual_nodes.len() {
+            if at == 0 {
+                return Some(true);
+            }
+            let real = bridge.resolve_node_id(at);
+            let parent = match (pending.parents.get(&at), real) {
+                (Some((None, _)), _) => return Some(false),
+                (Some((Some(parent), moved)), _) => {
+                    if pending.cleared.get(parent).is_some_and(|i| i > moved) {
+                        return Some(false);
+                    }
+                    *parent
+                }
+                (None, Some(real)) => {
+                    let Some(parent) = dom.nodes.get(real)?.parent else { return Some(false) };
+                    if pending.cleared.contains_key(&(parent as i64)) {
+                        return Some(false);
+                    }
+                    parent as i64
+                }
+                (None, None) => return None,
+            };
+            // Shadow trees and the contents of templates are not part of it.
+            let hidden = match real {
+                Some(real) => dom.is_shadow_root(real),
+                None => bridge.get_virtual(at)?.attrs.iter().any(|(name, _)| name == element::components::SHADOW),
+            };
+            let inert = match bridge.resolve_node_id(parent) {
+                Some(real) => dom.tag(real) == Some(Tag::Template),
+                None => bridge.get_virtual(parent)?.tag.eq_ignore_ascii_case("template"),
+            };
+            if hidden || inert {
+                return Some(false);
             }
             at = parent;
         }
-        Some(Some(first))
+        None
     }
 
     /// The JS thread does not own the layout DOM. Its live child collections
@@ -160,22 +198,40 @@ impl<'a> Query<'a> {
         roots: Option<Vec<(i64, Option<i64>)>>,
         mut emit: impl FnMut(i64) -> bool,
     ) {
-        let dom = bridge.dom();
         let scratch = selector::Query::live(bridge, 0);
         let pending = scratch.pending.clone();
-        let (parents, cleared) = (&pending.parents, &pending.cleared);
-        let attr = self.attribute();
         if let (Self::Id(id), None) = (self, &roots) {
-            if let Some(found) = Self::only_id(bridge, &pending, id) {
+            let known = Self::only_id(bridge, &pending, id);
+            #[cfg(test)]
+            if let Some(found) = known {
+                let mut first = None;
+                self.walk(bridge, &scratch, None, |node| { first = Some(node); false });
+                assert_eq!(found, first, "getElementById({id:?})");
+            }
+            if let Some(found) = known {
                 if let Some(node) = found {
                     emit(node);
                 }
                 return;
             }
         }
+        self.walk(bridge, &scratch, roots, emit);
+    }
+
+    fn walk(
+        &self,
+        bridge: &super::super::DomBridge,
+        scratch: &selector::Query,
+        roots: Option<Vec<(i64, Option<i64>)>>,
+        mut emit: impl FnMut(i64) -> bool,
+    ) {
+        let dom = bridge.dom();
+        let pending = &scratch.pending;
+        let (parents, cleared) = (&pending.parents, &pending.cleared);
+        let attr = self.attribute();
         if roots.is_none() && pending.is_empty() {
             for node in selector::document_order(dom) {
-                if self.matches(dom, node, &scratch) && !emit(node as i64) {
+                if self.matches(dom, node, scratch) && !emit(node as i64) {
                     break;
                 }
             }
@@ -206,10 +262,10 @@ impl<'a> Query<'a> {
                 }
                 (
                     match self {
-                        Self::Css(css) => css.matches_live(bridge, node, &scratch),
+                        Self::Css(css) => css.matches_live(bridge, node, scratch),
                         _ => match attr {
                             Some(name) => pending.attr(dom, real, name).is_some_and(|value| self.matches_value(value)),
-                            None => self.matches(dom, real, &scratch),
+                            None => self.matches(dom, real, scratch),
                         },
                     },
                     dom.tag(real) == Some(Tag::Template),
@@ -227,7 +283,7 @@ impl<'a> Query<'a> {
                         name.eq_ignore_ascii_case(a) && self.matches_value(value)
                     }),
                     None => match self {
-                        Self::Css(css) => css.matches_live(bridge, node, &scratch),
+                        Self::Css(css) => css.matches_live(bridge, node, scratch),
                         _ => self.matches_value(&v.tag),
                     },
                 };

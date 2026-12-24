@@ -7748,6 +7748,41 @@ mod tests {
         assert!(super::selector::find_first(&dom, "section > button#end").is_some());
     }
 
+    /// Every search by ID is compared with a walk through the tree.
+    #[test]
+    fn ids_are_found_while_nodes_are_on_the_move() {
+        let mut dom = html::parse("<body><div id=a><p id=b><i id=c></i></p></div><template id=t><b id=d></b></template><ul id=e></ul></body>");
+        let mut runtime = JsRuntime::new();
+        let script = String::from(r#"
+            var seed = window.seed || 7;
+            const rnd = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+            window.pool = window.pool || [..."abcet"].map(id => document.getElementById(id));
+            for (let step = 0; step < 150; step++) {
+                const node = pool[rnd(pool.length)], other = pool[rnd(pool.length)];
+                try {
+                    switch (rnd(9)) {
+                        case 0: { const made = document.createElement(rnd(9) ? "div" : "template"); made.id = "n" + rnd(12); pool.push(made); break; }
+                        case 1: case 2: node.appendChild(other); break;
+                        case 3: node.insertBefore(other, node.firstChild); break;
+                        case 4: other.remove(); break;
+                        case 5: if (!rnd(4)) node.innerHTML = `<i id=n${rnd(12)}></i>`; break;
+                        case 6: if (!rnd(4)) node.replaceWith(other); break;
+                        case 7: if (!rnd(6)) node.replaceChildren(); break;
+                        case 8: { const part = document.createDocumentFragment(); part.append(other); document.body.append(part); }
+                    }
+                } catch (e) {}
+                for (const id of ["a", "b", "c", "d", "e", "t", "n" + rnd(12)]) window.hits = (window.hits || 0) + !!document.getElementById(id);
+            }
+            window.seed = seed;
+        "#);
+        for _ in 0..12 {
+            runtime.execute_script_sources(&dom, "https://example.test/", &[script.clone()]);
+            runtime.apply_mutations(&mut dom);
+        }
+        let hits = runtime.engine.vm().get_global("window").get_property("hits").to_number();
+        assert!(hits > 1000.0, "{hits}");
+    }
+
     #[test]
     fn document_queries_share_prototypes_and_observe_pending_changes() {
         let dom = html::parse("<body><div class='one two'></div><template><i id='child'></i></template></body>");
